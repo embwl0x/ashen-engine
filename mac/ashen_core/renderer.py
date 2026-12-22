@@ -186,8 +186,14 @@ class Renderer:
         self.close()
 
     def render(self, scene: Scene, camera: Camera, *, shadows=True):
-        return self.expose(((scene,camera) for _ in range(self._subframes)),
-                           scene.surface_time, shadows=shadows)
+        # With a closed shutter only the camera sample changes. Expand the
+        # refined meshes once, without caching across edits or moving poses.
+        with self._lock:
+            vertices, casters = _geometry(scene, shadows)
+            geometry = (vertices, casters, _sun_matrix(casters, unit(scene.sun.direction, "sun direction")))
+            for i in range(self._subframes):
+                result = self._sample(scene, camera, shadows, i, scene.surface_time, geometry)
+            return result
 
     def expose(self, poses, frame_time, *, shadows=True):
         """Serialize a complete exposure so two callers cannot mix samples."""
@@ -198,7 +204,7 @@ class Renderer:
                 result = self._sample(scene,camera,shadows,i,frame_time)
             return result
 
-    def _sample(self, scene, camera, shadows, i, frame_time):
+    def _sample(self, scene, camera, shadows, i, frame_time, geometry=None):
         if not np.isfinite([scene.ambient, scene.fog]).all() or min(scene.ambient, scene.fog) < 0:
             raise ValueError("ambient and fog must be finite and nonnegative")
         horizon = vector(scene.horizon, "horizon")
@@ -233,8 +239,11 @@ class Renderer:
         plane = float(scene.reflection_z) if reflection else 0.0
         if not np.isfinite([plane, scene.surface_time]).all():
             raise ValueError("reflection_z and surface_time must be finite")
-        vertices, casters = _geometry(scene, shadows)
-        light = _sun_matrix(casters, direction)
+        if geometry is None:
+            vertices, casters = _geometry(scene, shadows)
+            light = _sun_matrix(casters, direction)
+        else:
+            vertices, casters, light = geometry
 
         def view(matrix, position, mirror_mode):
             # Layout matches CoreView in Core.metal, with column-major matrices.
@@ -248,7 +257,7 @@ class Renderer:
                 (*self._internal, casters is not None, mirror_mode),
                 (getattr(scene, 'clouds', 0), getattr(scene, 'stars', 0), self._gi, self._exposure),
                 (*jitter, i, total),
-                (self._bloom, self._detail, frame_time, 0),
+                (self._bloom, self._detail, frame_time, int(geometry is not None and i > 0)),
             ]
             return values
 

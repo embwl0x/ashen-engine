@@ -52,7 +52,8 @@ GUIDE = {
     "animate": {"tracks": {"camera.eye": [[0,[1,-8,3]], [4,[-2,-5,1]]]}},
     "patch": {"objects": {"orb": {"position": [0,0,1.5]}}},
     "bounds": "Normalized left/top/right/bottom. 0..1 is on screen. No occlusion check.",
-    "quality": "Sizes draft, hd, full or 4k. Default film at 4k, standard otherwise. Use film on boards to match. quick for ray drafts, cinema for GI + MetalFX + HDR, master for native GI. Set dry_run=true to plan.",
+    "quality": "Sizes draft, hd, full or 4k. Default film at 4k, standard otherwise. Use film on boards to match. Quick for MetalFX ray drafts, cinema for native GI + HDR (4 subframes), master for 8. Set dry_run=true to plan.",
+    "geometry": "Automatic smooth curves and bevels on Studio primitives. Choose geometry=original for facets. Check receipt.geometry for refinement and budget limits.",
     "film": "Four jittered subframes and 180 degree shutter. For product shots try aperture=4 mm, focus defaults to the camera target. Use shutter=0 for frozen motion. See STUDIO.md.",
     "custom": "For original Python geometry and Metal use ./run.sh shot FILE.py locally. See AGENTS.md.",
 }
@@ -291,6 +292,7 @@ def main(argv, script=False):
     parser.add_argument("--fps", type=int)
     parser.add_argument("--codec", choices=list(CODECS))
     parser.add_argument("--quality", choices=list(PRESETS), help=OPTIONS["quality"]["description"])
+    parser.add_argument("--geometry", choices=OPTIONS["geometry"]["enum"], help=OPTIONS["geometry"]["description"])
     for key in ("subframes","shutter","aperture","focus","bloom","detail"):
         parser.add_argument("--"+key, type=int if key=="subframes" else float, help=OPTIONS[key]["description"])
     parser.add_argument("--lighting", choices=OPTIONS["lighting"]["enum"])

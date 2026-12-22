@@ -16,7 +16,7 @@ struct CoreView {
     float4 viewportAndFlags; // width, height, shadows, mirror (-1 render, 0 off, 1 sample)
     float4 weather; // clouds, stars, diffuse sample count, exposure multiplier
     float4 shutter; // NDC jitter XY, zero-based sample index, sample count
-    float4 finish;  // highlight diffusion, detail, nominal frame time, reserved
+    float4 finish;  // highlight diffusion, detail, nominal frame time, repeat pose
 };
 
 struct CoreVertex {
@@ -397,17 +397,30 @@ fragment CoreSurfaceResult coreSurface(CoreVaryings in [[stage_in]],
             refNormal = normalize(facing+float3(.005f*sin(p.y*5.f+t),.012f*sin(p.y*12.f-t),0));
         }
         float3 dir = reflect(-v,refNormal);
-        // Wide reflection footprints (especially curved metal) can span
-        // thin lights. Sample a rotated grid instead of a single bright speck.
-        float3 reflected;
-        if (max(dot(dx,dx),dot(dy,dy)) > .000016f) {
-            float3 a = .375f*dx+.125f*dy, b = .125f*dx-.375f*dy;
-            reflected = .25f*(traceLight(origin,normalize(dir+a),sceneAS,mesh,view,shadow,true)
-                             +traceLight(origin,normalize(dir-a),sceneAS,mesh,view,shadow,true)
-                             +traceLight(origin,normalize(dir+b),sceneAS,mesh,view,shadow,true)
-                             +traceLight(origin,normalize(dir-b),sceneAS,mesh,view,shadow,true));
-        } else {
+        // Integrate the reflected direction over this subpixel's footprint.
+        // Tangent projection avoids widening rays normal to a silhouette.
+        dx -= dir*dot(dir,dx);
+        dy -= dir*dot(dir,dy);
+        float span = max(dot(dx,dx),dot(dy,dy));
+        float3 reflected = 0;
+        if (span < .000004f) {
             reflected = traceLight(origin,dir,sceneAS,mesh,view,shadow,true);
+        } else {
+            // A stable, symmetric pattern avoids a fresh noise field every
+            // frame. Thin polished rims get more rays than broad flat faces.
+            int pairs = span > .0004f ? 4 : (span > .00004f ? 2 : 1);
+            float radius = min(.5f, .22f*rsqrt(span))*rsqrt(max(1.f,view.shutter.w));
+            float angle = view.shutter.z*2.39996323f + .463648f;
+            float2 axis = float2(cos(angle),sin(angle));
+            for (int j=0; j<pairs; ++j) {
+                float2 uv = axis * (radius*sqrt((float(j)+.5f)/float(pairs)));
+                float3 delta = dx*uv.x + dy*uv.y;
+                reflected += traceLight(origin,normalize(dir+delta),sceneAS,mesh,view,shadow,true);
+                reflected += traceLight(origin,normalize(dir-delta),sceneAS,mesh,view,shadow,true);
+                axis = float2(-.737369f*axis.x-.675490f*axis.y,
+                               .675490f*axis.x-.737369f*axis.y);
+            }
+            reflected /= float(2*pairs);
         }
         float3 tint = mix(float3(1),base,metalness);
         float weight = mirrorWeight * (in.reflection>0.f ? .46f+.54f*rim : 1.f);
@@ -421,7 +434,8 @@ fragment CoreSurfaceResult coreSurface(CoreVaryings in [[stage_in]],
         float3 axis = abs(facing.z)<.995f ? float3(0,0,1) : float3(0,1,0);
         float3 tangent = normalize(cross(axis,facing));
         float3 bitangent = cross(facing,tangent);
-        float phase = 6.2831853f*fract(52.982f*fract(dot(floor(in.position.xy),float2(.06711056f,.00583715f))));
+        float phase = 6.2831853f*fract(52.982f*fract(dot(floor(in.position.xy),float2(.06711056f,.00583715f)))
+                                       + view.shutter.z*.381966f);
         float count = view.weather.z;
         for (int k=0; k<int(count); ++k) {
             float radius = (float(k)+.5f)/count;

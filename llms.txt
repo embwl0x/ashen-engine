@@ -18,7 +18,7 @@
 - [Afterglow](https://raw.githubusercontent.com/embwl0x/ashen-engine/main/examples/afterglow.py) — Direct the eyes, head turn and smile in a close-up.
 - [The Crossing](https://raw.githubusercontent.com/embwl0x/ashen-engine/main/examples/crossing.py) — Follow a walking character using a joint position.
 - [Escapement](https://raw.githubusercontent.com/embwl0x/ashen-engine/main/examples/escapement.py) — Film preset, mechanical detail and moving focus. Use --quality film --aperture 4.
-- [Halo](https://raw.githubusercontent.com/embwl0x/ashen-engine/main/examples/halo.json) — Camera tracks and ray-traced reflections.
+- [Halo](https://raw.githubusercontent.com/embwl0x/ashen-engine/main/examples/halo.json) — Use --quality cinema for native ray lighting and four subframes. Studio refines curves and bevels automatically. Use --geometry original for facets.
 - [First Light](https://raw.githubusercontent.com/embwl0x/ashen-engine/main/examples/observatory.py) — Original meshes, shaders and stereo score.
 
 ## Optional

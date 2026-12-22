@@ -19,6 +19,7 @@ Check `./run.sh agent capabilities` or MCP `ashen_capabilities` for GPU support.
 | Editable scene or small change | `./run.sh agent guide` gives a small scene. Use `./run.sh agent schema` for exact fields. [JSON and tracks](STUDIO.md#data-edits-and-agent-tools) |
 | People and movement | [Character guide](CHARACTERS.md) · [Editable person](examples/person.json). Use the `person` shape in JSON or `s.person()` in Python. Check the silhouette, stride and foot contact in motion. |
 | High-quality motion and fine detail | [Film and focus](STUDIO.md#film-and-focus). Use `--quality film` across boards, previews and final export. Automatic at 4K. Check `plan.scene_samples` before a long movie. |
+| Polished metal, hard surfaces and reflections | Choose `--quality cinema` for native ray lighting. [Automatic geometry](STUDIO.md#automatic-geometry) applies to all presets. Check `geometry.budget_limited` in the receipt. Use `--geometry original` for deliberate facets. |
 | Connected MCP client | Call `ashen_preview` with `{"scene":"start"}` or the user's scene. [All 11 tools](STUDIO.md#all-11-tools) accept data only. [Client setup](STUDIO.md#connecting-an-mcp-client) |
 | Original meshes, shaders or music | Write a trusted Python file in a fresh folder. Review before executing, even for dry runs. [Short example](STUDIO.md#python-shots) · [Complete film](examples/observatory.py) |
 | Original Bridge flight | `./run.sh photo` for the arch and `./run.sh full --fps 60` for the movie. [Bridge guide](MAC.md#bridge) |

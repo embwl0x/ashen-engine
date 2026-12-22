@@ -64,7 +64,11 @@ To reproduce the dial shot from the repository root, run `./run.sh shot examples
 
 ### Halo
 
-The three-second Halo film took **36.32 seconds** to render and encode through MCP at 1080p60 with Cinema. MetalFX scaled 1440 × 810 to 1920 × 1080. The scene had 99,044 triangles, 180 frames with ray passes and one acceleration structure build. The output was HEVC Main 10 with Rec.2020 primaries and PQ transfer. Its six-frame SDR storyboard took 0.70 seconds.
+With native Cinema, `./run.sh agent render halo --quality cinema --size full --fps 60 --codec h264` took **186.10 seconds** for three seconds of 1080p60 SDR footage. Automatic geometry refined all 87 objects from 99,044 to 259,604 triangles. Metal reused one acceleration structure for 720 ray passes over 180 frames. The six-frame Cinema board took 1.23 seconds.
+
+At 1.5 seconds, the native 4K Cinema preview took 4.16 seconds and used 382,036 triangles. Check the [full-size frame](docs/halo-cinema.webp) before planning a long shot. For quick lighting decisions, start with `--quality quick`.
+
+The earlier Cinema preset rendered the same camera move in 36.32 seconds using one scene sample, the base meshes and MetalFX scaling from 1440 × 810 to 1920 × 1080. That run used HEVC HDR. The two timings reflect different rendering and encoding settings.
 
 ### Bridge render times
 

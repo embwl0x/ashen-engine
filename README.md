@@ -60,18 +60,19 @@ Use `--quality standard` for the faster single-pass look. [Film controls and ren
 
 | Standard | Cinema |
 | --- | --- |
-| [![Sphere in the Halo corridor with raster lighting](docs/halo-standard.webp)](docs/halo-standard.webp) | [![The same sphere reflecting the corridor behind the camera](docs/halo-cinema.webp)](docs/halo-cinema.webp) |
+| [![Sphere in the Halo corridor with raster lighting](docs/halo-standard-preview.webp)](docs/halo-standard.webp) | [![The same sphere reflecting the corridor behind the camera](docs/halo-cinema-preview.webp)](docs/halo-cinema.webp) |
 
-Same scene and camera at 1.5 seconds. Look at the light strips in the sphere and the rings reflected in the floor. Both previews are SDR.
+Both SDR previews show Halo at 1.5 seconds. Open either image at native 4K to inspect the light strips in the sphere and the rings reflected in the floor.
 
-On a compatible Mac, Cinema adds ray-traced reflections, one diffuse bounce, MetalFX spatial upscaling and 10-bit HDR video. Plan the export before rendering.
+Studio automatically smooths curves and rounds the edges of boxes and cylinders. [Geometry settings](STUDIO.md#automatic-geometry) apply across CLI, Python shots and MCP. Cinema combines four native-resolution samples per frame with adaptive ray-traced reflections, one diffuse bounce and 10-bit HDR video.
 
 ```sh
+./run.sh agent preview halo --quality cinema --size 4k --at 1.5
 ./run.sh agent render halo --quality cinema --dry-run
 ./run.sh agent render halo --quality cinema
 ```
 
-Use `--quality quick` for lighting drafts, `--quality master` for native resolution or `--codec h264` for SDR delivery. [See how the presets work](STUDIO.md#choosing-render-quality).
+Use `--quality quick` for MetalFX lighting drafts, `--quality master` for eight native samples or `--codec h264` for SDR delivery. [See how the presets work](STUDIO.md#choosing-render-quality).
 
 ## Films
 

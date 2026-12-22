@@ -54,7 +54,10 @@ class Stage:
             mesh = mesh.at(self.t)
         mat = Surface(color, roughness, metallic, grain, reflection, emission, tag)
         self.meshes[key] = mesh
-        return self.scene.add(mesh, mat, pos, rot, scale, shadow)
+        instance = self.scene.add(mesh, mat, pos, rot, scale, shadow)
+        if isinstance(shape, str):
+            instance.studio_primitive = (shape, tube)
+        return instance
 
     def mesh(self, vertices, faces, *args, **kwargs):
         return self.add(triangles(vertices, faces), *args, **kwargs)

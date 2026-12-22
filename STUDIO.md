@@ -13,10 +13,18 @@ Check `./run.sh agent capabilities` on the rendering Mac. Start with `--quality 
 | `film` (4K default) | Raster, four full scene samples, 180° shutter and film finishing | Native | H.264 SDR |
 | `standard` (other sizes) | Single scene sample and optional planar reflections | Native | H.264 SDR |
 | `quick` | Ray reflections and 2 diffuse samples, 1× MSAA | 50% per axis, MetalFX spatial | H.264 SDR |
-| `cinema` | Ray reflections and 8 diffuse samples | 75% per axis, MetalFX spatial | HEVC Main 10 HDR |
-| `master` | Ray reflections and 24 diffuse samples | Native | HEVC Main 10 HDR |
+| `cinema` | 4 subframes with ray reflections and 8 diffuse samples each | Native | HEVC Main 10 HDR |
+| `master` | 8 subframes with ray reflections and 24 diffuse samples each | Native | HEVC Main 10 HDR |
 
-For the previous 4K rendering path, specify `--quality standard`. Cinema starts at 2880 × 1620 and uses MetalFX to reach 3840 × 2160. Stills and boards are always SDR. The shared H.264 and HEVC encoders now target up to 150 Mbps for high-resolution movies. Actual file size depends on the scene and encoder.
+Cinema and Master apply Film finishing with a 0° shutter for sharp motion. Add `--shutter 180` for motion blur. Use `--quality quick` for a fast lighting board or `--scale quality` for MetalFX at 75% per axis. Stills and boards are always SDR. The shared H.264 and HEVC encoders target up to 150 Mbps for high-resolution movies. Actual file size depends on the scene and encoder.
+
+### Automatic geometry
+
+Studio refines built-in spheres and rings, rounds the edges of boxes and cylinders and shades curved surfaces with smooth normals. All presets enable this by default. Metal traces the same geometry it draws. Reflections use up to eight rays per shaded point per subframe where the reflected direction changes rapidly.
+
+For JSON and MCP, the engine estimates the largest projected size from camera and object key ranges. It picks one subdivision level per object for the shot so a dolly move keeps the same mesh. For Python `s.add("box", ...)` and other named primitives, the internal render height sets the level. Custom meshes, people, city batches, terrain and particles retain their authored geometry. Core and Bridge have separate geometry paths.
+
+Read `receipt.geometry` for the first pose. `base_triangles` is the count before refinement, `refined` counts processed objects and `budget_limited` counts objects left at base detail to stay within 750,000 triangles. The top-level `triangles` gives the actual draw count in triangles. Validation and inspect use base meshes. For intentional flat facets or exact square edges, pass `--geometry original` on each draw or set `"geometry":"original"` in the MCP arguments.
 
 ### Film and focus
 
@@ -50,7 +58,7 @@ This example takes [Halo](examples/halo.json) from composition to a shareable mo
 ./run.sh agent render halo --quality cinema --size 4k --fps 60 --codec h264 --dry-run
 ```
 
-Inspect the board for motion and the full-size PNG for detail. For this shot, expect `plan.internal` of `[2880,1620]`, `plan.output` of `[3840,2160]`, 180 frames and H.264 SDR. Repeat the last command without `--dry-run` to export. To keep ray lighting at native resolution, switch to `--quality master` on the preview, plan and final render.
+Inspect the board for motion and the full-size PNG for detail. For this shot, expect both `plan.internal` and `plan.output` to be `[3840,2160]`, with 720 scene draws for 180 H.264 SDR frames. Repeat the last command without `--dry-run` to export. For more samples, switch to `--quality master` on the preview, plan and final render.
 
 ### Which arguments go where?
 
@@ -69,12 +77,13 @@ Use seconds for `--at`. For JSON scenes, `--patch` applies edits before the acti
 | CLI flag | MCP field | Values |
 | --- | --- | --- |
 | `--quality` | `quality` | `film`, `standard`, `quick`, `cinema`, `master` |
+| `--geometry` | `geometry` | `auto` (default) or `original` to preserve the base mesh |
 | `--subframes` | `subframes` | 1–32 whole scene draws per output frame. Film uses 4, or 8 with an open aperture. |
 | `--shutter` | `shutter` | 0–360 degrees. Positive angles need at least two subframes. Film uses 180°, other presets use 0°. |
 | `--aperture` | `aperture` | 0–150 mm opening diameter. Positive values need at least two subframes. |
 | `--focus` | `focus` | 0.001–10,000 metres along the camera axis. Requires an open aperture. Defaults to target distance. |
-| `--bloom` | `bloom` | 0–1 highlight diffusion. Film uses 0.085. |
-| `--detail` | `detail` | 0–1 local contrast. Film uses 0.16. |
+| `--bloom` | `bloom` | 0–1 highlight diffusion. Film uses 0.085. Cinema and Master use 0.075. |
+| `--detail` | `detail` | 0–1 local contrast. Film uses 0.16. Cinema and Master use 0.12. |
 | `--lighting` | `lighting` | `raster`, `reflections`, `gi` |
 | `--gi-samples` | `gi_samples` | 1 to 64 diffuse rays with `gi` only |
 | `--scale` | `scale` | `native`, `quality` (75%), `performance` (50%) |

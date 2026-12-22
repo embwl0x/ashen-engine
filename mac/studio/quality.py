@@ -7,13 +7,16 @@ PRESETS = {
     "film": dict(lighting="raster", scale="native", codec="h264", subframes=4,
                  shutter=180, bloom=.085, detail=.16),
     "quick": dict(lighting="gi", gi_samples=2, scale="performance", samples=1, codec="h264"),
-    "cinema": dict(lighting="gi", gi_samples=8, scale="quality", codec="hdr"),
-    "master": dict(lighting="gi", gi_samples=24, scale="native", codec="hdr"),
+    "cinema": dict(lighting="gi", gi_samples=8, scale="native", codec="hdr",
+                   subframes=4, shutter=0, bloom=.075, detail=.12),
+    "master": dict(lighting="gi", gi_samples=24, scale="native", codec="hdr",
+                   subframes=8, shutter=0, bloom=.075, detail=.12),
 }
 CODECS = {"h264": "H.264 SDR MP4", "prores": "ProRes 422 SDR MOV",
           "hdr": "HEVC Main 10 PQ BT.2020 MP4"}
 OPTIONS = {
-    "quality": {**choice(*PRESETS), "description": "film for native supersampling and shutter motion. quick for ray drafts. cinema for GI, MetalFX and HDR. master for native GI."},
+    "quality": {**choice(*PRESETS), "description": "Film for shutter motion. Quick for MetalFX ray drafts. Cinema for native GI, 4 subframes and HDR. Master for 8 subframes and 24 diffuse rays."},
+    "geometry": {**choice("auto","original"), "description": "Auto refines Studio sphere, ring, box and cylinder meshes with smooth curves and rounded edges. Original preserves the source facets."},
     "subframes": {**number(1,32,"integer"), "description":"Scene samples per frame, combined in linear light."},
     "shutter": {**number(0,360), "description":"Shutter angle in degrees. Zero freezes motion."},
     "aperture": {**number(0,150), "description":"Lens opening diameter in mm. Zero keeps all depths sharp."},
@@ -34,8 +37,6 @@ def feature_report():
     suggested = {"quality": "cinema"}
     if not caps["ray_tracing"]:
         suggested["lighting"] = "raster"
-    if not caps["metalfx_spatial"]:
-        suggested["scale"] = "native"
     if not caps["hevc_hardware_1080p"]:
         suggested["codec"] = "h264"
     return {**caps, "suggested_render": suggested,
@@ -47,7 +48,7 @@ def feature_report():
 def resolve(args, action, size, w, h, frames, fps):
     quality = args.get("quality", "film" if size=="4k" else "standard")
     preset = PRESETS[quality]
-    film = quality == "film" or any(k in args for k in ("subframes","shutter","aperture","focus","bloom","detail"))
+    film = "subframes" in preset or any(k in args for k in ("subframes","shutter","aperture","focus","bloom","detail"))
     aperture = args.get("aperture",0)
     if "focus" in args and not aperture:
         raise Problem("focus","Choose a positive aperture in mm to use a focus distance")
@@ -77,7 +78,8 @@ def resolve(args, action, size, w, h, frames, fps):
         settings.update(subframes=subframes, aperture=aperture, focus=args.get("focus"),
                         bloom=args.get("bloom",preset.get("bloom",.06)),
                         detail=args.get("detail",preset.get("detail",.1)))
-    plan = dict(quality=quality, **settings, output=[w,h], internal=[round(w*factor),round(h*factor)],
+    plan = dict(quality=quality, geometry=args.get("geometry","auto"), **settings,
+                output=[w,h], internal=[round(w*factor),round(h*factor)],
                 frames=frames, format=CODECS[codec] if codec else "SDR preview")
     if codec:
         plan.update(fps=fps, codec=codec)

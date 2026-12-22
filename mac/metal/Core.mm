@@ -256,26 +256,32 @@ struct CoreRenderer {
     void draw(const float *data, NSUInteger count, const float *points, NSUInteger n,
               const float *view, const float *reflected, unsigned char *rgb) {
         const bool trace = (flags & Trace) && count;
-        bool cached = trace && acceleration && count == triangleCount*3 &&
-                      !std::memcmp(vertices.contents, data, count*stride);
+        // The host holds the exposure lock throughout. Later samples of a
+        // frozen pose change the lens and pixel offset only. The previous
+        // command buffer has completed and both shadow textures are stored.
+        const bool repeat = integrate && view[20*4+3] > 0.f;
+        bool cached = repeat || (trace && acceleration && count == triangleCount*3 &&
+                      !std::memcmp(vertices.contents, data, count*stride));
         if (!cached) upload(vertices, data, count*stride);
-        upload(casters, points, n * 3 * sizeof(float));
         Command cmd = [queue commandBuffer];
         check(cmd, "No Metal command buffer");
         if (trace && !cached) {
             triangleCount = 0;
             buildScene(cmd, count);
         }
-        Encoder e = begin(cmd, slopes, shadow, nil, true);
-        e.label = @"Core shadow and caster slope";
-        if (n) {
-            [e setRenderPipelineState:caster];
-            [e setDepthStencilState:depthWrite];
-            [e setVertexBuffer:casters offset:0 atIndex:0];
-            [e setVertexBytes:view length:viewBytes atIndex:1];
-            [e drawPrimitives:MTLPrimitiveTypeTriangle vertexStart:0 vertexCount:n];
+        if (!repeat) {
+            upload(casters, points, n * 3 * sizeof(float));
+            Encoder e = begin(cmd, slopes, shadow, nil, true);
+            e.label = @"Core shadow and caster slope";
+            if (n) {
+                [e setRenderPipelineState:caster];
+                [e setDepthStencilState:depthWrite];
+                [e setVertexBuffer:casters offset:0 atIndex:0];
+                [e setVertexBytes:view length:viewBytes atIndex:1];
+                [e drawPrimitives:MTLPrimitiveTypeTriangle vertexStart:0 vertexCount:n];
+            }
+            [e endEncoding];
         }
-        [e endEncoding];
         if (reflected) {
             if (!mirror) {
                 NSUInteger mw = MAX(1ul, width / 2), mh = MAX(1ul, height / 2);

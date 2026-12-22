@@ -18,6 +18,7 @@ from .direct import CORE, Script
 from .scene import framing
 from .schema import Problem
 from .quality import resolve
+from .surfaces import Refinement
 
 ROOT = Path(__file__).resolve().parents[2]
 TAKES = ROOT / "takes"
@@ -88,28 +89,37 @@ def render(shot, action, args, revision):
         (directory/"scene.json").write_text(json.dumps(shot.data, indent=2)+"\n")
     report = dict(action=action, revision=revision, width=w, height=h, plan=plan,
                   shader=sha256(source).hexdigest(), options=args)
+    refine = Refinement(shot.data, plan["internal"][1]) if plan["geometry"] == "auto" else None
+
+    def pose_at(time):
+        scene, camera = shot.frame(time)
+        info = refine.apply(scene, shot.meshes) if refine else None
+        if "triangles" not in report:
+            report.update(triangles=sum(len(o.mesh.positions)//3 for o in scene.objects),
+                          objects=len(scene.objects))
+            if info:
+                report["geometry"] = info
+        return scene, camera
+
     with Renderer(w, h, 768 if size == "draft" else 2048, source=source, **settings) as renderer:
 
         def draw(t):
             total = plan.get("subframes",1)
             interval = plan.get("shutter_seconds",0)
             if total==1 or not interval or action=="preview":
-                scene, camera = shot.frame(t)
+                scene, camera = pose_at(t)
             else:
-                scene, camera = shot.frame(max(0.,t+interval*(.5/total-.5)))
-            if "triangles" not in report:
-                report.update(triangles=shot.triangles, objects=len(scene.objects))
+                scene, camera = pose_at(max(0.,t+interval*(.5/total-.5)))
             if action == "preview":
                 report["framing"] = framing(shot, scene, camera, w/h)
-            if total == 1:
+            if total == 1 or not interval:
                 return renderer.render(scene, camera)
-            # Evaluate animation at actual shutter times. A zero shutter reuses
-            # one pose for every pixel/lens sample, including Python geometry.
+            # Evaluate animation at actual shutter times, even for previews.
             def exposure():
                 for i in range(total):
                     sample = t+interval*((i+.5)/total-.5)
-                    if interval and (i or action=="preview"):
-                        yield shot.frame(min(duration,max(0.,sample)))
+                    if i or action=="preview":
+                        yield pose_at(min(duration,max(0.,sample)))
                     else:
                         yield scene,camera
             return renderer.expose(exposure(), t)
