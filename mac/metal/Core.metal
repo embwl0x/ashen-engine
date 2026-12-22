@@ -1,0 +1,180 @@
+// Metal port of Ashen Core 0.1.0rc6 surface, sky and depth shaders.
+// Copyright 2026 Nick, Apache-2.0. See Ashen Core/NOTICE and LICENSE.txt.
+#include <metal_stdlib>
+using namespace metal;
+
+// The host packs three column-major matrices then six float4 vectors per view.
+struct CoreView {
+    float4x4 camera;
+    float4x4 inverseCamera;
+    float4x4 sunMatrix;
+    float4 eyeAndPlane;
+    float4 directionAndPower;
+    float4 sunlightAndAmbient;
+    float4 horizonAndFog;
+    float4 zenithAndTime;
+    float4 viewportAndFlags; // width, height, shadows, mirror (-1 render, 0 off, 1 sample)
+};
+
+struct CoreVertex {
+    packed_float3 point, normal, albedo, finish;
+    float reflection;
+};
+
+struct CoreVaryings {
+    float4 position [[position]];
+    float3 worldPoint;
+    float3 normal;
+    float3 albedo;
+    float3 finish;
+    float reflection;
+    float4 lightClip [[centroid_perspective]];
+};
+
+// The source camera convention is Z in [-w,w]. Metal clips at [0,w].
+inline float4 coreProject(float4 p) {
+    p.z = (p.z + p.w) * 0.5f;
+    return p;
+}
+
+vertex float4 coreCaster(uint i [[vertex_id]],
+                         const device packed_float3 *points [[buffer(0)]],
+                         constant CoreView &view [[buffer(1)]]) {
+    float4 p = coreProject(view.sunMatrix * float4(float3(points[i]), 1));
+    // Shadow UVs grow upward in light space. Keep the corresponding rows in
+    // increasing memory order so caster and receiver slopes share one basis.
+    p.y = -p.y;
+    return p;
+}
+
+fragment float2 coreSlope(float4 p [[position]]) {
+    return clamp(float2(dfdx(p.z), dfdy(p.z)), float2(-1), float2(1));
+}
+
+struct CoreSky {
+    float4 position [[position]];
+    float2 ndc;
+};
+
+vertex CoreSky coreBackground(uint i [[vertex_id]]) {
+    float2 p = float2(float((i << 1) & 2u), float(i & 2u)) * 2.0f - 1.0f;
+    return {float4(p, 0, 1), p};
+}
+
+fragment float4 coreSky(CoreSky in [[stage_in]], constant CoreView &view [[buffer(1)]]) {
+    float4 farPoint = view.inverseCamera * float4(in.ndc, 1, 1);
+    float3 ray = normalize(farPoint.xyz / farPoint.w - view.eyeAndPlane.xyz);
+    float3 sky = mix(view.horizonAndFog.xyz, view.zenithAndTime.xyz, pow(max(0.f, ray.z), .58f));
+    float sun = max(dot(ray, view.directionAndPower.xyz), 0.f);
+    sky += float3(.25, .17, .08) * pow(sun, 24.f)
+         + float3(.6, .51, .32) * smoothstep(.9994f, .99983f, sun);
+    return float4(sky, 1);
+}
+
+vertex CoreVaryings coreGeometry(uint i [[vertex_id]],
+                                const device CoreVertex *vertices [[buffer(0)]],
+                                constant CoreView &view [[buffer(1)]]) {
+    CoreVertex v = vertices[i];
+    float4 p = float4(float3(v.point), 1);
+    return {coreProject(view.camera * p), p.xyz, float3(v.normal), float3(v.albedo),
+            float3(v.finish), v.reflection, view.sunMatrix * p};
+}
+
+inline float coreGrain(float3 p) {
+    float3 cell = floor(p);
+    float3 f = fract(p);
+    f = f*f*(3.f - 2.f*f);
+    float result = 0;
+    for (int i = 0; i < 8; ++i) {
+        float3 offset = float3(int3(i & 1, (i >> 1) & 1, (i >> 2) & 1));
+        float3 k = mix(1.f - f, f, offset);
+        float3 h = fract((cell + offset) * float3(.1031, .11369, .13787));
+        h += dot(h, h.yzx + 19.19f);
+        result += k.x*k.y*k.z*fract((h.x+h.y)*h.z);
+    }
+    return result;
+}
+
+inline float coreVisibility(float4 lightClip, bool enabled,
+                            depth2d<float, access::read> shadow,
+                            texture2d<float, access::read> slopes) {
+    float3 uv = lightClip.xyz / lightClip.w * .5f + .5f;
+    float3 plane = cross(dfdx(uv), dfdy(uv));
+    if (!enabled || any(uv < 0.f) || any(uv > 1.f)) return 1.f;
+    int2 dimensions = int2(uint2(shadow.get_width(), shadow.get_height()));
+    float2 xy = uv.xy * float2(dimensions);
+    int2 center = int2(floor(xy));
+    float2 dz = float2(0);
+    if (abs(plane.z) > 1e-6f * length(plane))
+        dz = -plane.xy / plane.z / float2(dimensions);
+    float tolerance = .000002f + min(dot(abs(dz), float2(1.f / 128.f)), .00008f);
+    float sum = 0;
+    for (int j = -1; j <= 1; ++j) {
+        for (int i = -1; i <= 1; ++i) {
+            int2 pixel = center + int2(i, j);
+            if (any(pixel < 0) || any(pixel >= dimensions)) {
+                sum += 1.f;
+                continue;
+            }
+            float2 delta = float2(pixel) + .5f - xy;
+            float2 caster = slopes.read(uint2(pixel)).rg;
+            // A facet must occlude the receiver at both ends of this tap.
+            float offset = min(dot(dz, delta), dot(caster, delta));
+            float depth = saturate(uv.z + offset);
+            sum += step(depth - tolerance, shadow.read(uint2(pixel)));
+        }
+    }
+    return sum / 9.f;
+}
+
+fragment float4 coreSurface(CoreVaryings in [[stage_in]],
+                            constant CoreView &view [[buffer(1)]],
+                            depth2d<float, access::read> shadow [[texture(0)]],
+                            texture2d<float, access::read> slopes [[texture(1)]],
+                            texture2d<float> mirror [[texture(2)]]) {
+    float lit = coreVisibility(in.lightClip, view.viewportAndFlags.z > 0.f, shadow, slopes);
+    float mirrorMode = view.viewportAndFlags.w;
+    float3 p = in.worldPoint;
+    if (mirrorMode < 0.f && (p.z < view.eyeAndPlane.w + .002f || in.reflection > 0.f))
+        discard_fragment();
+    float3 n = normalize(in.normal);
+    float3 eyeVector = view.eyeAndPlane.xyz - p;
+    float3 v = normalize(eyeVector);
+    float3 light = view.directionAndPower.xyz;
+    float nl = max(dot(n,light), 0.f);
+    float variation = in.finish.z * (.55f*(coreGrain(p*2.5f)-.5f) + .38f*(coreGrain(p*18.f)-.5f));
+    float3 base = in.albedo * (1.f + variation);
+    float3 sky = mix(float3(.50,.43,.39), float3(.81,.94,1.13), .5f+.5f*n.z);
+    float shine = pow(max(dot(n, normalize(light+v)), 0.f), mix(170.f,5.f,in.finish.x*in.finish.x));
+    float3 spec = mix(float3(.055), base, in.finish.y) * (1.f-.72f*in.finish.x) * shine;
+    float rim = pow(1.f-saturate(dot(n,v)), 3.f);
+    float3 radiance = view.sunlightAndAmbient.w * sky * base
+                    + lit * view.directionAndPower.w * view.sunlightAndAmbient.xyz
+                      * (base*nl + spec*nl*2.8f);
+    radiance += in.finish.y * (.08f+.28f*rim)*sky*base;
+    float3 rgb = pow(1.f-exp(-max(radiance, float3(0))), float3(1.f/2.2f));
+    rgb = mix(view.horizonAndFog.xyz, rgb, exp(-view.horizonAndFog.w * length(eyeVector)));
+    if (mirrorMode > 0.f && in.reflection > 0.f) {
+        float t = view.zenithAndTime.w;
+        float w1 = sin(p.y*4.3f + p.x*.69f + t*1.4f);
+        float w2 = sin(p.y*11.7f - p.x*1.4f - t*1.85f);
+        float2 uv = in.position.xy / view.viewportAndFlags.xy;
+        // Metal camera targets are top-down, including the reflected image.
+        float2 ripple = float2(.0018f*(w1+w2*.44f), -.0052f*(w1+w2*.62f))/(1.f+.025f*length(eyeVector));
+        constexpr sampler linearClamp(filter::linear, address::clamp_to_edge);
+        float3 reflected = mirror.sample(linearClamp, clamp(uv+ripple, float2(.002), float2(.998)), level(0)).rgb;
+        float grazing = 1.f - abs(dot(n,v));
+        rgb = mix(rgb, reflected, in.reflection * (.20f+.79f*grazing*grazing));
+    }
+    return float4(rgb, 1);
+}
+
+// Pack on the GPU. The sole CPU readback is exactly width * height * 3 bytes.
+kernel void corePack(texture2d<float, access::read> image [[texture(0)]],
+                     device uchar *output [[buffer(0)]], uint2 xy [[thread_position_in_grid]]) {
+    uint i = (xy.y * image.get_width() + xy.x) * 3;
+    uchar3 rgb = uchar3(round(image.read(xy).rgb * 255.f));
+    output[i] = rgb.r;
+    output[i+1] = rgb.g;
+    output[i+2] = rgb.b;
+}

@@ -1,0 +1,22 @@
+[build-system]
+requires = ["setuptools==84.2.1"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "ashen-core"
+version = "0.1.0rc6"
+license = "Apache-2.0 AND CC-BY-4.0"
+license-files = ["LICENSE.txt", "CC-BY-4.0.txt", "NOTICE", "NOTICES.md"]
+description = "A programmable offscreen renderer for cinematic procedural scenes"
+readme = "README.md"
+requires-python = ">=3.14.10,<3.15"
+dependencies = ["numpy==2.5.4", "moderngl==5.13.0", "glcontext==3.1.0", "Pillow==13.0.0"]
+
+[project.scripts]
+ashen = "ashen_core.cli:main"
+
+[tool.setuptools.packages.find]
+where = ["src"]
+
+[tool.setuptools.package-data]
+ashen_core = ["shaders/*.vert", "shaders/*.frag", "docs/*.md", "docs/*.lock", "docs/*.txt", "docs/NOTICE", "docs/pictures/*.jpg"]

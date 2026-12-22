@@ -1,0 +1,83 @@
+"""Isolated launcher for the macOS checkout. Run via ./run.sh."""
+import hashlib
+from pathlib import Path
+import runpy
+import sys
+
+MAC = Path(__file__).resolve().parent
+ROOT = MAC.parent
+CORE = ROOT / "Ashen Core"
+PACK = ROOT / "Ashen Bridge" / "Bridge"
+GALLERY = ROOT / "takes" / "gallery"
+
+
+def prepare_gallery():
+    """Install editable examples once, without writing into the release trees."""
+    manifest = (CORE / "SOURCE.sha256").read_bytes()
+    if hashlib.sha256(manifest).hexdigest() != "509d57e097a1592ab73e073506407dfb40e8549590f1e5026e9066497c15fca3":
+        raise SystemExit("The original Core manifest changed. Restore the verified rc6 release.")
+    pins = {name: digest for digest, name in
+            (line.split("  ", 1) for line in manifest.decode().splitlines())}
+    GALLERY.mkdir(exist_ok=True)
+    if GALLERY.resolve() != GALLERY:
+        raise SystemExit("Use a local gallery folder without symbolic links.")
+    for filename in ("shot.py", "scene.py", "gallery.py", "watch.py", "WHAT_CAN_I_DO.md"):
+        target = GALLERY / filename
+        if target.is_symlink():
+            raise SystemExit(f"Choose an unlinked gallery file for {filename}.")
+        if target.exists():
+            continue  # The artist may have edited the controls here.
+        source = (CORE / filename).read_bytes()
+        if hashlib.sha256(source).hexdigest() != pins[filename]:
+            raise SystemExit(f"Unexpected release file: {filename}")
+        if filename in ("shot.py", "scene.py", "gallery.py"):
+            source = (b"# Mac adaptation of Ashen Core rc6 by Nick. Metal device names and local links.\n"
+                      + source.replace(b"GL_RENDERER", b"name")
+                              .replace(b"source/WHAT_CAN_I_DO.md", b"WHAT_CAN_I_DO.md"))
+        with target.open("xb") as f:
+            f.write(source)
+
+
+def execute(path, args):
+    sys.argv = [str(path), *args]
+    runpy.run_path(str(path), run_name="__main__")
+
+
+def main(args):
+    if not (sys.flags.isolated and sys.dont_write_bytecode and sys.platform == "darwin"
+            and sys.version_info[:3] == (3, 14, 11)):
+        raise SystemExit("Launch the project using ./run.sh on Apple Silicon.")
+    sys.path[:0] = [str(MAC), str(PACK)]
+    command, *rest = args or ["photo"]
+    if command == "setup":
+        print(f"Ready on Apple Silicon with CPython {sys.version.split()[0]}. Try ./run.sh photo")
+    elif command == "core":
+        from ashen_core.cli import main as core
+        return core(rest)
+    elif command == "compare":
+        from compare import main as compare
+        return compare(rest)
+    elif command == "encode":
+        execute(MAC / "encode.py", rest)
+    elif command == "script":
+        if not rest or rest[0] in ("--help", "-h"):
+            raise SystemExit("Usage: ./run.sh script path/to/scene.py [arguments]")
+        path = Path(rest[0]).expanduser().resolve()
+        if not path.is_file() or path.suffix != ".py":
+            raise SystemExit(f"Expected a Python script: {path}")
+        if path.parent == CORE and path.name in ("shot.py", "scene.py", "gallery.py"):
+            prepare_gallery()
+            path = GALLERY / path.name
+        execute(path, rest[1:])
+    elif command == "gallery":
+        if rest and rest[0] not in ("shot", "scene"):
+            raise SystemExit("Usage: ./run.sh gallery [shot|scene TAKE [--film]]")
+        prepare_gallery()
+        execute(GALLERY / ((rest[0] if rest else "gallery") + ".py"), rest[1:])
+    else:
+        from bridge import main as bridge
+        return bridge(args or ["photo"])
+
+
+if __name__ == "__main__":
+    raise SystemExit(main(sys.argv[1:]))

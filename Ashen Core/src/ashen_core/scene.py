@@ -1,0 +1,146 @@
+"""Scene data and coordinate conventions for Ashen Core."""
+from dataclasses import dataclass, field
+import math
+
+import numpy as np
+
+
+def vector(value, name):
+    result = np.asarray(value, dtype=float)
+    if result.shape != (3,) or not np.isfinite(result).all():
+        raise ValueError(f"{name} requires three finite numbers")
+    return result
+
+
+def unit(value, name):
+    result = vector(value, name)
+    length = np.linalg.norm(result)
+    if length < 1e-9:
+        raise ValueError(f"{name} must have nonzero length")
+    return result / length
+
+
+@dataclass(eq=False)
+class Mesh:
+    """Local triangle vertices and their normals, expanded in draw order."""
+    positions: np.ndarray
+    normals: np.ndarray
+
+    def __post_init__(self):
+        p, n = (np.asarray(data, dtype='f4') for data in (self.positions, self.normals))
+        if p.ndim != 2 or p.shape[1] != 3 or len(p) == 0 or len(p) % 3 or p.shape != n.shape:
+            raise ValueError("Mesh needs N×3 positions and normals with N divisible by three")
+        if not np.isfinite(p).all() or not np.isfinite(n).all() or np.any(np.linalg.norm(n, axis=1) < 1e-8):
+            raise ValueError("Mesh vertices and normals must be finite with nonzero normals")
+        self.positions, self.normals = p, n
+
+
+@dataclass(frozen=True)
+class Material:
+    color: str
+    roughness: float = 0.7
+    metallic: float = 0.0
+    grain: float = 0.0
+    reflection: float = 0.0
+
+    def __post_init__(self):
+        color = self.color.removeprefix("#")
+        if len(color) != 6 or any(c not in "0123456789abcdefABCDEF" for c in color):
+            raise ValueError("color must be an RGB hex triplet such as #cb7545")
+        if not all(0 <= x <= 1 for x in (self.roughness, self.metallic, self.grain, self.reflection)):
+            raise ValueError("roughness, metallic, grain and reflection must lie between 0 and 1")
+
+    def linear_rgb(self):
+        value = self.color.removeprefix("#")
+        rgb = np.array([int(value[i:i+2], 16) / 255 for i in (0, 2, 4)])
+        return np.where(rgb <= 0.04045, rgb / 12.92, ((rgb + 0.055) / 1.055) ** 2.4)
+
+
+@dataclass(frozen=True)
+class Camera:
+    eye: tuple
+    target: tuple
+    fov: float = 45
+    near: float = 0.08
+    far: float = 250
+
+    @classmethod
+    def look_at(cls, eye, target, fov=45, near=0.08, far=250):
+        return cls(tuple(eye), tuple(target), fov, near, far)
+
+    @classmethod
+    def orbit(cls, target, radius, azimuth, elevation, fov=45):
+        if not math.isfinite(radius) or radius <= 0:
+            raise ValueError("orbit radius must be positive")
+        a, e = np.radians([azimuth, elevation])
+        offset = radius * np.array([np.cos(a)*np.cos(e), np.sin(a)*np.cos(e), np.sin(e)])
+        return cls.look_at(vector(target, "target") + offset, target, fov)
+
+    def matrix(self, aspect):
+        if not 0 < self.near < self.far or not 1 < self.fov < 175 or not np.isfinite(self.far):
+            raise ValueError("camera needs 0 < near < far and a vertical FOV in (1,175)")
+        view = view_matrix(self.eye, self.target)
+        focal = 1 / np.tan(np.radians(self.fov) / 2)
+        n, f = self.near, self.far
+        proj = np.array([[focal/aspect,0,0,0],[0,focal,0,0],[0,0,-(f+n)/(f-n),-2*f*n/(f-n)],[0,0,-1,0]])
+        return proj @ view
+
+
+def view_matrix(eye, target):
+    eye = vector(eye, "eye")
+    ahead = unit(vector(target, "target") - eye, "view direction")
+    up = (0, 1, 0) if abs(ahead[2]) > 0.999 else (0, 0, 1)
+    right = unit(np.cross(ahead, up), "camera right")
+    axes = np.array([right, np.cross(right, ahead), -ahead])
+    result = np.eye(4)
+    result[:3,:3], result[:3,3] = axes, -axes @ eye
+    return result
+
+
+@dataclass(frozen=True)
+class Sun:
+    direction: tuple = (-0.55, -0.55, 0.8)
+    power: float = 2.0
+    color: tuple = (1.0, 0.86, 0.67)
+
+    def __post_init__(self):
+        unit(self.direction, "sun direction")
+        if not np.isfinite(self.power) or self.power < 0 or (vector(self.color, "sun color") < 0).any():
+            raise ValueError("sun intensity and linear color must be nonnegative")
+
+
+@dataclass
+class Instance:
+    mesh: Mesh
+    material: Material
+    position: np.ndarray
+    transform: np.ndarray
+    casts_shadow: bool
+
+
+@dataclass
+class Scene:
+    sun: Sun = field(default_factory=Sun)
+    ambient: float = 0.39
+    fog: float = 0.009
+    horizon: tuple = (0.62, 0.69, 0.68)
+    zenith: tuple = (0.10, 0.23, 0.36)
+    reflection_z: float | None = None
+    surface_time: float = 0.0
+    objects: list = field(default_factory=list, init=False)
+
+    def add(self, mesh, material, position=(0,0,0), rotation=(0,0,0), scale=(1,1,1), casts_shadow=True):
+        if not isinstance(mesh, Mesh) or not isinstance(material, Material):
+            raise TypeError("add requires a Mesh and Material")
+        angles = np.radians(vector(rotation, "rotation"))
+        sx, sy, sz = np.sin(angles)
+        cx, cy, cz = np.cos(angles)
+        rx = np.array([[1,0,0],[0,cx,-sx],[0,sx,cx]])
+        ry = np.array([[cy,0,sy],[0,1,0],[-sy,0,cy]])
+        rz = np.array([[cz,-sz,0],[sz,cz,0],[0,0,1]])
+        sizes = np.full(3, scale, dtype=float) if np.isscalar(scale) else vector(scale, "scale")
+        if not np.isfinite(sizes).all() or np.any(sizes <= 0):
+            raise ValueError("scale must be finite and positive")
+        instance = Instance(mesh, material, vector(position, "position"), rz @ ry @ rx @ np.diag(sizes), bool(casts_shadow))
+        self.objects.append(instance)
+        return instance

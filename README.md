@@ -1,51 +1,66 @@
-# Ashen Engine
+# Ashen Engine for Apple Silicon
 
-**What would you like the audience to see?** Describe a shot in your own language. You can start with your own idea or try a film below.
+Fly through the stone arch into a city on fire, then change the camera, sunlight or stonework and render your own take. This independent fork brings [Nick’s Ashen Engine](https://github.com/nkieswetter/ashen-engine) to the Mac with native Metal renderers for **Core** and **Bridge**.
 
-Give a trusted assistant on your Windows PC the repository link and your idea. With your permission it can read this page and [ONBOARDING.md](ONBOARDING.md) and help you get the named downloads. Already have the files or a project? Open that folder instead.
+**[Download the 1080p60 demo · MP4 · 51 MiB](https://github.com/embwl0x/ashen-engine/releases/download/mac-metal-rc6/Ashen-Metal-60fps.mp4)** · [Full-resolution still](docs/bridge-metal.png) · [Download the Mac source](https://github.com/embwl0x/ashen-engine/archive/refs/tags/mac-metal-rc6.zip)
 
-Your assistant needs to open files, run commands and see pictures on this PC. It should explain each wait and ask before downloads, installation, graphics checks or a full film. You can pause at any time.
+[![Camera flying over the bridge, through a burning arch and toward the cathedral](docs/bridge-flight.webp)](https://github.com/embwl0x/ashen-engine/releases/tag/mac-metal-rc6)
 
-## Two ways to begin
+*The preview runs at 20 fps. The eight-second MP4 contains 480 individually rendered frames at 60 fps, with eight samples per frame. Original scene and artwork by Nick.*
 
-**Through the arch** · Fly over a stone bridge into a city on fire. Eight seconds in Full HD. Uses [Ashen-Core-0.1.0rc6.zip](https://github.com/nkieswetter/ashen-engine/releases/download/v0.1.0rc6/Ashen-Core-0.1.0rc6.zip) and [Ashen-Bridge-0.1.0rc6.zip](https://github.com/nkieswetter/ashen-engine/releases/download/v0.1.0rc6/Ashen-Bridge-0.1.0rc6.zip).
+## Render it on your Mac
 
-> Help me make the original Bridge flight. Show me the full-size picture under the arch, then ask before making the film. Let me watch it on its own before I decide what to change.
+You need an Apple Silicon Mac, [uv](https://docs.astral.sh/uv/getting-started/installation/) and Apple Command Line Tools or Xcode. Install the command line tools with `xcode-select --install` if needed. Allow about 2 GB for setup and one full 60 fps take.
 
-**A quicker sunset** · Glide towards a copper ring over the water. Five seconds with [Ashen-Core-0.1.0rc6.zip](https://github.com/nkieswetter/ashen-engine/releases/download/v0.1.0rc6/Ashen-Core-0.1.0rc6.zip) alone.
+```sh
+git clone https://github.com/embwl0x/ashen-engine.git
+cd ashen-engine
+./run.sh photo
+```
 
-> Help me make the copper sunset film. Show me the first picture and ask before making the whole film. Keep every take and let me direct the changes.
+The first run sets up Python and the pinned ARM64 packages inside the checkout, builds the Metal library and renders the arch at 1920 × 1080. The original scene assets are included. Subsequent renders work offline.
 
-## Watching and coming back tomorrow
+To make the movie shown above, run
 
-**Play my film** opens the original. For Bridge, your assistant may also offer a smaller Full HD MP4 without installing anything. If you ask for that copy, try it first.
+```sh
+./run.sh full --fps 60
+```
 
-Tomorrow, open your saved film in a compatible desktop player. Chrome or Edge can also open the original WebM. If playback pauses, try another local player. Keep the whole project and tell your assistant which take to continue.
+Open the new folder under `takes/` to find **Bridge-60fps.mp4**, the lossless PNG sequence, camera settings and a render receipt. Every run creates a fresh folder.
 
-## For your assistant
+| To try something else | Command |
+| --- | --- |
+| Preview the route at 640 × 360 | `./run.sh preview` |
+| Lower the camera under the arch | `./run.sh photo --edit Lower.json` |
+| Render the original 30 fps flight | `./run.sh full` |
+| Render the Meridian House water and reflections | `./run.sh core render meridian --time 2.5 --output takes/meridian.png` |
 
-Read both guides with permission. A repository link is a valid start. Follow the visitor’s idea in their language. If undecided with both kits, recommend the flight and offer the quicker sunset. Wait for their choice. Keep diagnostics private. Show a full-quality picture, then the approved film alone. Wait for their reaction.
+## What changed on the Mac
 
-If you can’t work on or inspect this PC, explain why. Give one short handoff in their language, starting with their exact idea and repository address or folder. Ask them to open it in a trusted local assistant. Permissions start again there.
+The fork uses the original scene geometry, artwork and camera path from [Ashen 0.1.0rc6](https://github.com/nkieswetter/ashen-engine/releases/tag/v0.1.0rc6). The Mac code lives in [mac/](mac/). Both original release directories remain intact.
 
-> Help me make this shot on my PC. Read both guides, check the files and ask before downloading, installing, using graphics or making the whole film. Keep every take.
+- **Core** draws the sky, shaded geometry, directional shadows, reflections and multisampled edges in Metal.
+- **Bridge** uses GPU compute for visibility and sample averaging. Metal shaders draw the terrain, city, water, smoke, fire, fog and embers.
+- **Export** writes PNGs while the next frame renders. AVFoundation and VideoToolbox encode H.264 for QuickTime. WebM is also available.
 
-## Windows · 0.1.0rc6
+## How fast is it?
 
-Use the named assets in [Releases](https://github.com/nkieswetter/ashen-engine/releases/tag/v0.1.0rc6). Have the assistant check the sizes below and compare each ZIP’s SHA-256 with the [owner’s independent fingerprints](https://ashenengine.com/help/ashen-rc6.sha256) and any separate pins before extraction. Stop and [get help](https://ashenengine.com/help/) if anything is missing or different. The named ZIPs include editable source. GitHub’s source archives and Code → Download ZIP cannot start a film.
+On one Apple M5 Max running macOS 27.0.1, the 30 fps flight finished **2.59× faster** than the earlier Mac port. Both runs used the same geometry, camera samples and 1080p output.
 
-Core is 2,677,544 bytes. Bridge is 72,111,117 bytes. Allow 1 GB for Core or 5 GB for both and two flights. Use Windows x64, compatible graphics and a supported 64-bit Python 3.14. Built-in graphics can work. Your assistant can check for you.
+| Mac renderer | Frames | Render time including PNGs |
+| --- | ---: | ---: |
+| Earlier OpenGL renderer with Metal sample averaging | 240 | 107.25 s |
+| Native Metal · 30 fps | 240 | 41.35 s |
+| Native Metal · 60 fps | 480 | 55.55 s |
 
-If Python is missing or unsuitable, ask your assistant to check whether it can already use PowerShell 7 on this PC for setup. If it can’t, pause and [get help](https://ashenengine.com/help/). You can still plan your film.
+The 60 fps MP4 took another 15.56 seconds to encode. These are single offline renders. The 60 fps figure describes playback. At full quality the M5 Max produced about 8.6 frames per second during that run. The speedup includes overlapping PNG writes. Other Apple Silicon models remain unverified, and Intel Macs are unsupported.
 
-Ashen needs no account. Downloads and some trust checks need internet. Once prepared, you can edit, make and play films locally offline. Check your assistant’s own connection, privacy, sharing and costs.
+[Mac guide and timing details](MAC.md) · [Python scene API](Ashen%20Core/API.md) · [Original Windows guide](WINDOWS.md)
 
-## What you can use
+## Credits
 
-See LICENSE.txt, NOTICE, NOTICES.md, CC-BY-4.0.txt and WHAT_CAN_I_DO.md in each download. Apache-2.0 covers eligible original software and guide text as listed. CC BY 4.0 covers the named pictures and textures. The USGS terrain and separately installed dependencies have their own terms. Keep the appropriate notices and attribution with anything you share.
+Nick created and directed Ashen Engine and Ashen Reach. This fork is an independent Mac adaptation. Eligible original code is covered by the [Apache License 2.0](Ashen%20Core/LICENSE.txt).
 
-Copyright 2026 Nick
+Ashen Bridge 0.1.0rc6 artwork © 2026 Nick, [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/), supplied without warranty. The demo uses the original camera path and filtered textures, rendered in Metal at 60 fps. The README animation is a reduced preview. The fictional terrain is adapted from U.S. Geological Survey 3DEP n44w111 20250122. No endorsement is implied.
 
-Ashen Engine was created and directed by Nick, with AI-assisted development.
-
-[Help](https://ashenengine.com/help/) · [Contact](mailto:support@ashenengine.com)
+See the [Core notices](Ashen%20Core/NOTICES.md) and [Bridge notices](Ashen%20Bridge/NOTICES.md) for the original credits, licence terms and disclaimers.
