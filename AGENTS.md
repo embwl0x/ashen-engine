@@ -4,11 +4,11 @@ Work from the root of [embwl0x/ashen-engine](https://github.com/embwl0x/ashen-en
 
 ## What did the user ask for?
 
-- **Setup** — follow [Mac setup](ONBOARDING.md) through step 3. Verify one preview and its Metal receipt. Show the still, checkout path, GPU and any relevant limits. If there’s no brief yet, stop here and ask “What would you like to see?”
+- **Setup** — reuse the current install. For a new one, choose the [Mac engine ZIP](ONBOARDING.md#2-get-the-engine) unless the user needs the original Bridge assets or full repository. Then follow [Mac setup](ONBOARDING.md) through step 3. Verify one preview and its Metal receipt. Show the still, checkout path, GPU and any relevant limits. If there’s no brief yet, stop here and ask “What would you like to see?”
 - **A new idea** — reuse the checkout or complete setup first. Choose unspecified details creatively. Ask only when a missing decision blocks the shot.
 - **A revision** — start with the previous take’s `scene.json` or revision ID for JSON, or the working `shot.py` and its assets for Python. Recover quality and delivery settings from `receipt.json`. Save changes separately and keep the earlier take.
 
-Keep the original `Ashen Core/` and `Ashen Bridge/` kits intact. On Windows use [the Windows guide](WINDOWS.md). A hosted agent without Mac access can supply source and a launch command. Claim a render only when you have its output.
+Keep the original `Ashen Core/` and `Ashen Bridge/` kits intact. On Windows use [the Windows guide](https://github.com/embwl0x/ashen-engine/blob/main/WINDOWS.md). A hosted agent without Mac access can supply source and a launch command. Claim a render only when you have its output.
 
 ## Turn a brief into a film
 
@@ -20,8 +20,9 @@ Check `./run.sh agent capabilities` or MCP `ashen_capabilities` for GPU support.
 | People and movement | [Character guide](CHARACTERS.md) · [Editable person](examples/person.json). Use the `person` shape in JSON or `s.person()` in Python. Check the silhouette, stride and foot contact in motion. |
 | High-quality motion and fine detail | [Film and focus](STUDIO.md#film-and-focus). Use `--quality film` across boards, previews and final export. Automatic at 4K. Check `plan.scene_samples` before a long movie. |
 | Polished metal, hard surfaces and reflections | Choose `--quality cinema` for native ray lighting. [Automatic geometry](STUDIO.md#automatic-geometry) applies to all presets. Check `geometry.budget_limited` in the receipt. Use `--geometry original` for deliberate facets. |
-| Connected MCP client | Call `ashen_preview` with `{"scene":"start"}` or the user's scene. [All 11 tools](STUDIO.md#all-11-tools) accept data only. [Client setup](STUDIO.md#connecting-an-mcp-client) |
-| Original meshes, shaders or music | Write a trusted Python file in a fresh folder. Review before executing, even for dry runs. [Short example](STUDIO.md#python-shots) · [Complete film](examples/observatory.py) |
+| Connected MCP client | Call `ashen_preview` with `{"scene":"start"}` or the user's scene. [All 13 tools](STUDIO.md#all-13-tools) accept data only. [Client setup](STUDIO.md#connecting-an-mcp-client) |
+| Music, sound effects or recordings | Add `--soundtrack auto` to a render or use `./run.sh agent score MOVIE` on a finished film. MCP uses `ashen_score` with the returned `take`. [Sound guide](SOUND.md) · [Original music](examples/ashen_theme.json) |
+| Original meshes, shaders or sample synthesis | Write a trusted Python file in a fresh folder. Review before executing, even for dry runs. [Short example](STUDIO.md#python-shots) · [Complete film](examples/observatory.py) |
 | Multiple shots with music and titles | [Astra 6.3](ASTRA.md) shows the five shots, render flags and edit points. Use the local CLI for Python. Preview at 4.95 seconds to check the mechanism. |
 | Original Bridge flight | `./run.sh photo` for the arch and `./run.sh full --fps 60` for the movie. [Bridge guide](MAC.md#bridge) |
 
@@ -33,6 +34,16 @@ Replace `SCENE` with a `.json` path, a saved revision or a built-in name (`start
 | Still | `./run.sh agent preview SCENE --at 0` | `./run.sh shot FILE.py preview --at 0` |
 | Plan | `./run.sh agent render SCENE --dry-run` | `./run.sh shot FILE.py render --dry-run` |
 | Export | `./run.sh agent render SCENE` | `./run.sh shot FILE.py render` |
+
+## When the brief includes sound
+
+Check `sound` in the capability report. Synthesized WAVs work after setup. Movies with sound need FFmpeg, and scoring an existing movie also needs ffprobe.
+
+- **New film** — add `--soundtrack auto` to the plan and render. For a precise hit, use `--soundtrack cinematic --cue 2:reveal` with the time in seconds. A plain JSON render is silent.
+- **Audio only** — run `./run.sh agent sound 8 --mix @examples/ashen_theme.json` or call `ashen_sound` with `seconds` and [musical parts or cues](SOUND.md#direct-a-mix).
+- **Change the score** — reuse the returned movie `take` with `./run.sh agent score TAKE --replace-audio --soundtrack ambient` or `ashen_score` with `replace_audio: true`. Omit the replacement flag to layer sound over the first audio track. The CLI also accepts a movie path.
+
+Deliver the returned `file` and keep the mix for edits. For a Studio render, `film.mp4` or `film.mov` is the silent picture. The full audio settings are in the receipt under `plan.sound` for rendered scenes or `sound` for standalone audio commands.
 
 ## Check and deliver
 

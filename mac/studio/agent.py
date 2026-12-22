@@ -14,6 +14,7 @@ import traceback
 
 from PIL import Image
 from .audio import soundtrack
+from . import sound
 from .direct import Script
 from .quality import PRESETS, CODECS, OPTIONS, feature_report
 from .render import ROOT, TAKES, SIZES, dimensions, render
@@ -40,8 +41,12 @@ ACTIONS = {
               {**TIME, "subject": {"type": "string"}, "fill": number(.05, 1)}),
     "preview": ("Render one still. Default 640x360.", {**TIME, **QUALITY, **FPS}),
     "board": ("Render a six-frame contact sheet in time order.", {**FPS, **OPTIONS}),
-    "render": ("Export a silent movie locally. Use 24, 30 or 60 fps. Defaults to full HD 60.",
-               {**QUALITY, **FPS, "codec": choice(*CODECS)}),
+    "render": ("Export a movie. Add soundtrack=auto for music and cut detection. Defaults to silent full HD 60.",
+               {**QUALITY, **FPS, **sound.OPTIONS, "codec": choice(*CODECS)}),
+    "score": ("Score a previous movie by take ID without redrawing. Existing sound is mixed unless replace_audio=true.",
+              {"take":sound.TAKE, **sound.OPTIONS, "replace_audio":{"type":"boolean"}, "dry_run":OPTIONS["dry_run"]}),
+    "sound": ("Create a stereo WAV. Pass seconds and a soundtrack, musical parts or timed effects.",
+              {"seconds":number(.01,3600), **sound.OPTIONS, "dry_run":OPTIONS["dry_run"]}),
 }
 GUIDE = {
     "loop": "capabilities, preview, patch by revision, board, render. Pass quality on each call. File paths are local. read returns editable JSON.",
@@ -54,6 +59,7 @@ GUIDE = {
     "bounds": "Normalized left/top/right/bottom. 0..1 is on screen. No occlusion check.",
     "quality": "Sizes draft, hd, full or 4k. Default film at 4k, standard otherwise. Use film on boards to match. Quick for MetalFX ray drafts, cinema for native GI + HDR (4 subframes), master for 8. Set dry_run=true to plan.",
     "geometry": "Automatic smooth curves and bevels on Studio primitives. Choose geometry=original for facets. Check receipt.geometry for refinement and budget limits.",
+    "sound": "Use soundtrack=auto on render or ashen_score with the returned take. Use ashen_sound for WAV. Try cues=[{\"at\":1.2,\"kind\":\"reveal\"}] or parts=[{\"voice\":\"strings\",\"notes\":\"D3+A3:2 - Bb3\"}]. Discover names with capabilities. See SOUND.md.",
     "film": "Four jittered subframes and 180 degree shutter. For product shots try aperture=4 mm, focus defaults to the camera target. Use shutter=0 for frozen motion. See STUDIO.md.",
     "custom": "For original Python geometry and Metal use ./run.sh shot FILE.py locally. See AGENTS.md.",
 }
@@ -130,22 +136,29 @@ def merge(data, patch):
     return updated
 
 
-def inputs(action, script=False, *, backend=None):
+def inputs(action, script=False, local=False, *, backend=None):
     if action in ("guide", "schema", "capabilities"):
         return record({})
-    fields = {**({} if script else SOURCE), **ACTIONS[action][1]}
+    standalone = action in ("score","sound")
+    fields = {**({} if script or standalone else SOURCE), **ACTIONS[action][1]}
     if backend and action in ("preview", "board", "render"):
         fields = {k: v for k, v in fields.items() if k not in OPTIONS}
         fields.update(backend.options)
         if action == "render":
             fields["codec"] = choice(*backend.codecs)
-    required = [] if script else ["scene"]
+    if local and action in ("score","sound","render"):
+        fields.update(sound.LOCAL)
+    required = [] if script or standalone else ["scene"]
+    if action=="sound":
+        required = ["seconds"]
+    elif action=="score" and not local:
+        required = ["take"]
     if action == "frame":
         required.append("subject")
     return record(fields, *required)
 
 
-def run(action, params, script=None, *, backend=None):
+def run(action, params, script=None, *, local=False, film=None, backend=None):
     if script and action == "score":
         validate(params, record({"film": {"type":"string"}}, "film"), "arguments")
         original = Path(params["film"]).resolve(strict=True)
@@ -153,6 +166,9 @@ def run(action, params, script=None, *, backend=None):
         if previous["action"] != "render" or original.name not in ("film.mp4","film.mov","scored.mp4","scored.mov"):
             raise Problem("film", "Choose the movie from a completed shot render")
         score = Script(script)
+        if score.soundtrack:
+            opts = sound.defaults(score.soundtrack)
+            return sound.create(TAKES,"score",dict(opts,replace_audio=True),film=original)
         if not callable(score.score):
             raise Problem("score", "Define score(t) in the shot file")
         folder = Path(tempfile.mkdtemp(prefix="score-", dir=TAKES))
@@ -166,9 +182,14 @@ def run(action, params, script=None, *, backend=None):
         return {"file":str(dest), "audio":report["audio"]}
     if action not in ACTIONS:
         raise Problem("action", "Choose " + ", ".join(ACTIONS))
-    validate(params, inputs(action, script is not None, backend=backend), "arguments")
+    validate(params, inputs(action, script is not None, local, backend=backend), "arguments")
+    if action in ("score","sound"):
+        if action=="score" and not film and not params.get("take"):
+            raise Problem("film","Pass a movie path or the take ID returned by render")
+        return sound.create(TAKES,action,params,film=film)
     if action == "capabilities":
-        return backend.capabilities() if backend else feature_report()
+        caps = backend.capabilities() if backend else feature_report()
+        return dict(caps, sound=sound.capabilities())
     if action == "guide":
         guide = backend.guide(GUIDE) if backend else GUIDE
         return {**guide, "scene": load("start")}
@@ -290,7 +311,8 @@ def main(argv, script=False, *, backend=None, launcher="./run.sh"):
         parser.add_argument("action", choices=["preview","board","inspect","render","score"], nargs="?", default="preview")
     else:
         parser.add_argument("action", choices=[*ACTIONS, "serve"], nargs="?", default="guide")
-        parser.add_argument("scene", nargs="?", help="start, halo, person, scene.json, revision, or - for stdin")
+        parser.add_argument("scene", nargs="?", help="Scene or revision. For score use a movie path or take ID. For sound use seconds.")
+        parser.add_argument("--replace-audio",action="store_true",default=None,help="Replace existing audio instead of mixing it")
         parser.add_argument("--patch", help="Inline JSON merge patch or @FILE")
         parser.add_argument("--subject")
         parser.add_argument("--fill", type=float)
@@ -311,9 +333,43 @@ def main(argv, script=False, *, backend=None, launcher="./run.sh"):
         parser.add_argument("--exposure", type=float, help="Exposure in stops, -6 to 6")
     parser.add_argument("--dry-run", action="store_true", default=None, help="Show the resolved plan without rendering")
     parser.add_argument("--at", type=float)
+    parser.add_argument("--soundtrack", choices=sound.STYLES,help=sound.OPTIONS["soundtrack"]["description"])
+    parser.add_argument("--cue", action="append", help="Repeat SECONDS:EFFECT[:GAIN]. List effects with agent capabilities")
+    parser.add_argument("--clip", action="append", help="Repeat SECONDS:LOCAL_AUDIO_FILE to mix recordings")
+    parser.add_argument("--mix", help="Audio options as JSON or @FILE. Direct flags take precedence")
+    parser.add_argument("--music", type=float, help="Music level 0 to 1")
+    parser.add_argument("--effects", type=float, help="Generated effects level 0 to 1")
+    parser.add_argument("--sound-seed", type=int)
     try:
         args = {k:v for k,v in vars(parser.parse_args(argv)).items() if v is not None}
         action = args.pop("action")
+        film = None
+        if "mix" in args:
+            raw = args.pop("mix")
+            settings = decode(Path(raw[1:]).read_bytes() if raw.startswith("@") else raw)
+            validate(settings,record({**sound.OPTIONS,**sound.LOCAL}),"mix")
+            args = {**settings,**args}
+        if "cue" in args:
+            args["cues"] = []
+            for cue in args.pop("cue"):
+                parts = cue.split(":")
+                if len(parts) not in (2,3):
+                    raise Problem("cue","Use SECONDS:EFFECT[:GAIN]")
+                args["cues"].append(dict(at=float(parts[0]),kind=parts[1],
+                                         gain=float(parts[2]) if len(parts)==3 else 1))
+        if "clip" in args:
+            args["clips"] = []
+            for clip in args.pop("clip"):
+                at,_,filename = clip.partition(":")
+                args["clips"].append(dict(at=float(at),file=filename))
+        if not script and action=="score" and "scene" in args:
+            value = args.pop("scene")
+            if re.fullmatch(sound.TAKE["pattern"],value):
+                args["take"] = value
+            else:
+                film = value
+        elif not script and action=="sound" and "scene" in args:
+            args["seconds"] = float(args.pop("scene"))
         if "scene" in args:
             value = args["scene"]
             if value == "-":
@@ -324,7 +380,7 @@ def main(argv, script=False, *, backend=None, launcher="./run.sh"):
             patch = args["patch"]
             args["patch"] = decode(Path(patch[1:]).read_bytes() if patch.startswith("@") else patch)
         script_file = args.pop("file", None)
-        result = run(action, args, script_file, backend=backend)
+        result = run(action, args, script_file, local=True, film=film, backend=backend)
         print(json.dumps(result, separators=(",", ":")))
         return 0
     except Exception as exc:

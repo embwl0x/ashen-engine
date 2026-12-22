@@ -6,12 +6,13 @@
 
 | The user wants | Use | Start with |
 | --- | --- | --- |
-| A scene built from shapes, camera moves or precise edits | JSON through the CLI or [11 MCP tools](STUDIO.md#all-11-tools) | [Minimal scene](examples/start.json) · [Animated scene](examples/halo.json) |
+| A scene built from shapes, camera moves or precise edits | JSON through the CLI or [13 MCP tools](STUDIO.md#all-13-tools) | [Minimal scene](examples/start.json) · [Animated scene](examples/halo.json) |
 | A person, a portrait or a walk | [Procedural adult characters](CHARACTERS.md) through JSON, MCP or Python | [Editable person](examples/person.json) · `./run.sh agent board person` |
-| Original geometry, procedural motion, custom Metal or a soundtrack | Trusted Python through the local CLI | [Short shot](STUDIO.md#python-shots) · [Complete film with music](examples/observatory.py) |
+| Music, effects or sound changes on an existing film | CLI or MCP with a preset, timed cues or original notes | [Sound guide](SOUND.md) · [Editable theme](examples/ashen_theme.json) |
+| Original geometry, procedural motion, custom Metal or a custom audio callback | Trusted Python through the local CLI | [Short shot](STUDIO.md#python-shots) · [Complete film with music](examples/observatory.py) |
 | A multi-shot title sequence with a score | One Python timeline for geometry, lens, shaders and music | [Astra 6.3 guide](ASTRA.md) · [Source](examples/astra_tidal_engine.py) |
 | A custom rendering loop, PNG sequence or reusable mesh | [Core](MAC.md#core-and-custom-scenes) | [Constructors](Ashen%20Core/API.md#constructors-and-limits) |
-| The original eight-second city flight | [Bridge](MAC.md#bridge) | `./run.sh photo` for the arch |
+| The original eight-second city flight | Full repository with [Bridge](MAC.md#bridge) | `./run.sh photo` for the arch |
 
 > Skim a dark lake at dawn, then rise to reveal a city of gold rings.
 
@@ -28,7 +29,7 @@ Run from the checkout root. Ask for the full schema only when you need exact fie
 | Which fields can I animate, and what are their ranges? | `./run.sh agent schema` | `ashen_schema` |
 | Which actions and arguments are available? | `./run.sh help`, `./run.sh agent --help`, `./run.sh shot --help` | `tools/list` |
 
-For [MCP over stdio](STUDIO.md#connecting-an-mcp-client), launch `./run.sh agent serve`. Pass a JSON object, built-in name or saved revision. Local files, stdin, Python, custom shaders and scoring require shell access. Review scripts before running them, even for a dry run.
+For [MCP over stdio](STUDIO.md#connecting-an-mcp-client), launch `./run.sh agent serve`. Pass a JSON object, built-in name or saved revision. Local files, stdin, Python, custom shaders and audio callbacks require shell access. Review scripts before running them, even for a dry run.
 
 ## Build and animate
 
@@ -41,7 +42,7 @@ For [MCP over stdio](STUDIO.md#connecting-an-mcp-client), launch `./run.sh agent
 | Atmosphere | Sun direction, color and power, ambient fill, shadows, distance fog, horizon and zenith colors, clouds and stars. |
 | Camera and motion | Eye, target, vertical field of view, XYZ translation, rotation and scale. [JSON tracks](STUDIO.md#scene-format) support linear or smooth interpolation for camera, light, transforms and numeric material fields. Python adds orbit, clipping planes and arbitrary per-frame logic. |
 | [Custom Metal](STUDIO.md#custom-metal) | `COMMON` for helpers, `SKY` for the background, `SURFACE` for tagged materials and `POST` for screen effects. Traced hits use Core materials. |
-| [Music and sound](STUDIO.md#python-shots) | Python `score(t)` supplies mono or stereo samples. FFmpeg adds 48 kHz stereo AAC. Use `./run.sh shot FILE.py score --film PATH` to replace audio on a completed shot without redrawing it. |
+| [Music and sound](SOUND.md) | Add `--soundtrack auto` on render. Use `agent sound` for a WAV or `agent score` to revise audio without redrawing. Compose with three synthesized voices, place 21 kinds of cues or use local clips. [Python shots](STUDIO.md#python-shots) can supply samples through `score(t)`. |
 
 JSON supports up to 60 seconds, 128 objects, 64 materials, 750,000 triangles and 1 MiB per scene. Python shots accept durations up to 3,600 seconds. Rendering is offline. [Measured timings](MAC.md#performance-on-the-m5-max)
 
@@ -69,4 +70,4 @@ Run the commands below with `./run.sh` from the checkout root.
 - **[Core](MAC.md#core-and-custom-scenes)** — `core render` and `core sequence` use `colonnade`, `courtyard`, `mobile` or `meridian`. Control size, time, light and view. Use a fresh output path. `core doctor` checks shadows. `script FILE.py` runs a trusted Core program. [Ordered passes](mac/ashen_core/ordered_v1.py) support custom stages and sample timing.
 - **Gallery** — `gallery shot "Take 1"` or `gallery scene "Take 2"` creates editable examples in `takes/gallery/`. Add `--film` for a movie. Run `./run.sh gallery` to rebuild the local gallery.
 - **[Bridge](MAC.md#bridge)** — `still`, `preview`, `photo`, `gate`, `crossing` and `full` use a dedicated renderer. Adjust camera and lighting with `--edit`. Export PNG, MP4 or WebM. Use `compare` for two takes and `encode` to recover an MP4 from completed frames. Studio presets apply to Studio shots only.
-- **[Engine internals](MAC.md#code-map)** — source locations for the renderer, shaders, agent tools, Bridge and video encoding. [Windows kits](WINDOWS.md) have separate setup instructions.
+- **[Engine internals](MAC.md#code-map)** — source locations for the renderer, shaders, agent tools, Bridge and video encoding. [Windows kits](https://github.com/embwl0x/ashen-engine/blob/main/WINDOWS.md) have separate setup instructions.

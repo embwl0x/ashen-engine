@@ -22,7 +22,7 @@ For [MCP](STUDIO.md#connecting-an-mcp-client), call `ashen_preview` with
 {"scene":"person","at":1,"size":"hd","patch":{"objects":{"hero":{"person":{"smile":0.7}}}}}
 ```
 
-Use `ashen_read` to recover the editable scene, `ashen_schema` for the fields and `ashen_inspect` for pose data. The same 11 tools handle characters and ordinary scenes.
+Use `ashen_read` to recover the editable scene, `ashen_schema` for the fields and `ashen_inspect` for pose data. The same 13 tools handle characters and ordinary scenes.
 
 ### Frame a portrait
 

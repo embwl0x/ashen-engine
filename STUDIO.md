@@ -2,7 +2,7 @@
 
 [Install on Mac](ONBOARDING.md) · [Feature index](FEATURES.md) · [Quality](#choosing-render-quality) · [Characters](CHARACTERS.md) · [Python](#python-shots) · [JSON edits](#data-edits-and-agent-tools) · [MCP](#connecting-an-mcp-client) · [Output](#output)
 
-Use the checkout root for all commands. Relative paths start there even when you launch the script from another directory. Choose JSON for editable scenes, Python for custom geometry or sound, and MCP for a local tool connection. These interfaces use Core. [Bridge](MAC.md#bridge) has its own commands and renderer.
+Use the checkout root for all commands. Relative paths start there even when you launch the script from another directory. Choose JSON for editable scenes, Python for custom geometry or audio callbacks, and MCP for a local tool connection. These interfaces use Core. [Bridge](MAC.md#bridge) has its own commands and renderer.
 
 ## Choosing render quality
 
@@ -141,6 +141,7 @@ Compute motion from time so a single preview matches the same instant in a film.
 | `s.person(motion="walk", name="hero")` | Add a procedural adult character. [Character controls and movement](CHARACTERS.md) |
 | `s.mesh(vertices,faces,color,...)` | Indexed triangles with zero-based indices. Use [Core constructors](Ashen%20Core/API.md#constructors-and-limits) for custom smooth normals, revolved profiles, prisms and other reusable meshes. |
 | `s.water(z=0,size=120)` | Add a reflective horizontal surface. Use one height per shot. |
+| `SOUNDTRACK` | Optional preset name or [mix dictionary](SOUND.md). For example, `SOUNDTRACK = "astra"`. |
 | `score(t)` | Optional NumPy function receiving a vector of absolute sample times at 48 kHz in blocks of up to one second. Return mono or N×2 stereo in −1 to 1. FFmpeg on PATH adds AAC while copying the native video stream. |
 
 Shapes include `sphere` and `ring` of radius 1, a unit `box` and `cylinder` rising from zero, a two-metre `terrain` or `city` tile, and ballistic `sparks`. Set `tube` on rings, `count` on cities or sparks, and `seed` on procedural shapes. Material options include `metallic`, `roughness`, `grain`, `reflection`, `emission` and `shadow`. Give subjects a `name` for inspection and a numeric `tag` to distinguish surfaces in Metal.
@@ -218,7 +219,7 @@ The example assumes Cinema support. Apply any required lighting and scale overri
 
 Check `isError` and parse JSON in `content[0].text`. Use `path` and `message` to repair a bad argument. Previews and boards also return a JPEG thumbnail. Movies and receipts stay on the rendering Mac. A client without file access can report the returned path and render metadata. It cannot verify the movie from the path alone.
 
-### All 11 tools
+### All 13 tools
 
 The CLI column follows `./run.sh agent`. Replace `SCENE` with a built-in name, revision or local JSON path.
 
@@ -234,7 +235,9 @@ The CLI column follows `./run.sh agent`. Replace `SCENE` with a built-in name, r
 | `ashen_frame` | `frame SCENE --subject orb` | Static camera on an object. For a [character](CHARACTERS.md#frame-a-portrait), use `hero.head` or `hero.chest`. |
 | `ashen_preview` | `preview SCENE --at 1` | One PNG and framing summary |
 | `ashen_board` | `board SCENE` | Six moments in reading order |
-| `ashen_render` | `render SCENE` | Silent movie from scene data |
+| `ashen_render` | `render SCENE` | Movie from scene data. Add `soundtrack` for [music and effects](SOUND.md). |
+| `ashen_sound` | `sound SECONDS` | Stereo WAV, with optional musical parts and timed cues |
+| `ashen_score` | `score TAKE` | New soundtrack for a movie, using the returned `take`. The local CLI also accepts a path. |
 
 ## Output
 
@@ -258,6 +261,6 @@ All three codecs require hardware encoding. SDR movies use RGB8 input. HDR keeps
 ffprobe -v error -show_entries stream=codec_name,width,height,avg_frame_rate,nb_frames,duration,channels,color_transfer,color_primaries "takes/NAME/film.mp4"
 ```
 
-Find the editable `scene.json` or `shot.py` beside the render receipt. For a film with audio, deliver the returned `file` (`scored.mp4` or `scored.mov`). The original `film.mp4` or `film.mov` stays silent. To change the music or recover a failed soundtrack without redrawing, keep the original receipt alongside the movie and run `./run.sh shot FILE.py score --film takes/NAME/film.mp4`. The new take contains the score script and a receipt pointing to the source film.
+Find the editable `scene.json` or `shot.py` beside the render receipt. For a film with audio, deliver the returned `file` (`scored.mp4` or `scored.mov`). The original `film.mp4` or `film.mov` stays silent. To change the music without redrawing, use [agent score](SOUND.md#add-recordings-or-revise-a-movie) with the silent film. To reapply a Python shot’s soundtrack, keep the original render receipt alongside the movie and run `./run.sh shot FILE.py score --film takes/NAME/film.mp4`.
 
 See [troubleshooting](MAC.md#troubleshooting) for setup and export problems.

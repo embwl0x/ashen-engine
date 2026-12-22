@@ -116,6 +116,19 @@ class Studio(unittest.TestCase):
         self.assertEqual(result["plan"]["fps"], 60)
         self.assertEqual(result["plan"]["codec"], "h264")
 
+    def test_soundtrack_plan_and_local_only_clip_paths(self):
+        from studio import agent
+        from studio.opengl import OpenGLStudio
+        backend = OpenGLStudio()
+        args = {"scene": "start", "dry_run": True, "soundtrack": "ambient"}
+        plan = agent.run("render", args, backend=backend)["plan"]
+        self.assertIn("sound", plan)
+        for action in ("render", "score", "sound"):
+            self.assertNotIn("clips", agent.inputs(action, backend=backend)["properties"])
+            self.assertIn("clips", agent.inputs(action, local=True, backend=backend)["properties"])
+        args["clips"] = [{"file": "local.wav", "at": 0}]
+        self.assertTrue(agent.tool_result("ashen_render", args, backend=backend)["isError"])
+
     def test_opengl_capabilities_and_mcp_options(self):
         from studio import agent
         from studio.opengl import OpenGLStudio

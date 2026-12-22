@@ -2,9 +2,11 @@
 
 [Install Ashen](ONBOARDING.md) · [Agent guide](AGENTS.md) · [Feature index](FEATURES.md) · [Quality and export](STUDIO.md#choosing-render-quality) · [Troubleshooting](#troubleshooting)
 
-Use the launcher from the checkout root. `./run.sh help` lists the main commands. Running `./run.sh` alone renders a Bridge photo. Use `./run.sh agent preview start` for one small Studio still. Shot commands print JSON. Bridge commands print progress and the take folder.
+Use the launcher from the checkout root. `./run.sh help` lists the main commands. Running `./run.sh` alone previews the gold sphere in the Mac engine ZIP or renders a Bridge photo in the full checkout. Use `./run.sh agent preview start` for one small Studio still. Shot commands print JSON. Bridge commands print progress and the take folder.
 
 ## Bridge
+
+Rendering the original flight requires the [full repository](ONBOARDING.md#2-get-the-engine) with terrain and artwork. You can score a local copy of the finished video using just the Mac engine ZIP.
 
 | Command | What it renders |
 | --- | --- |
@@ -23,6 +25,16 @@ Full-size modes use 1920 × 1080 with eight time and subpixel offsets per frame.
 - A finished render includes `receipt.json` and `settings.json`. The receipt identifies the shader, device, input checks, camera samples, scene geometry and timings. A missing receipt means the take is incomplete.
 - Use `./run.sh photo --edit Lower.json` for the alternate camera. To direct a shot, copy a take's settings to a new file and pass its path after `--edit`. Adjust `lower_metres` from 0 to 3, the three `sun_xyz` components from −1 to 1 with Z above 0.05, `stone_rgb` multipliers from 0 to 2 and the `slate_blocks` switch. The gate always uses the original settings.
 - Run `./run.sh compare OLD NEW` with two Metal take folder names under `takes/` using the same mode and frame rate. Open `takes/Compare.html` to inspect the pair. Use `--output Another.html` for another comparison.
+
+### Score the flight
+
+After `./run.sh full --fps 60`, replace `NAME` with the printed take folder name. With FFmpeg and ffprobe on PATH, run
+
+```sh
+./run.sh agent score takes/NAME/Bridge-60fps.mp4 --mix @examples/bridge_sound.json
+```
+
+The [nine cues](examples/bridge_sound.json) follow the eight-second camera move. Listen for wind moving across the frame, fire at each side and a low hit at the arch. The returned `file` points to a new scored MP4. The same [audio tools](SOUND.md) work on other films.
 
 ## Direct an original film
 
@@ -66,7 +78,7 @@ To reproduce the dial shot from the repository root, run `./run.sh shot examples
 
 With native Cinema, `./run.sh agent render halo --quality cinema --size full --fps 60 --codec h264` took **186.10 seconds** for three seconds of 1080p60 SDR footage. Automatic geometry refined all 87 objects from 99,044 to 259,604 triangles. Metal reused one acceleration structure for 720 ray passes over 180 frames. The six-frame Cinema board took 1.23 seconds.
 
-At 1.5 seconds, the native 4K Cinema preview took 4.16 seconds and used 382,036 triangles. Check the [full-size frame](docs/halo-cinema.webp) before planning a long shot. For quick lighting decisions, start with `--quality quick`.
+At 1.5 seconds, the native 4K Cinema preview took 4.16 seconds and used 382,036 triangles. Check the [full-size frame](https://github.com/embwl0x/ashen-engine/blob/main/docs/halo-cinema.webp) before planning a long shot. For quick lighting decisions, start with `--quality quick`.
 
 The earlier Cinema preset rendered the same camera move in 36.32 seconds using one scene sample, the base meshes and MetalFX scaling from 1440 × 810 to 1920 × 1080. That run used HEVC HDR. The two timings reflect different rendering and encoding settings.
 
@@ -105,7 +117,8 @@ The two 30 fps runs used identical time and subpixel samples and the same genera
 - [Bridge](mac/flight.py) builds the original scene and camera constants. [Bridge.mm](mac/metal/Bridge.mm) submits the visibility bake, shadows, scene, effects, grading and final RGB resolve. [Bridge.metal](mac/metal/Bridge.metal) contains the shader code.
 - [Agent commands](mac/studio/agent.py) share [quality settings](mac/studio/quality.py) and [render planning](mac/studio/render.py) with Python shots.
 - [Core shaders](mac/metal/Core.metal) handle direct and indirect light, reflections, grading and PQ conversion. [Core.mm](mac/metal/Core.mm) builds acceleration structures and runs MetalFX.
+- [Sound](mac/studio/sound.py) combines [instruments](mac/studio/orchestra.py), [effects](mac/studio/effects.py) and recordings, then exports a WAV or scores a movie.
 - [Video export](mac/metal/Encode.mm) accepts RGB8 or P010 frames from shots and PNG sequences from Bridge. AVFoundation feeds the hardware encoder.
-- The two original release directories remain intact. The Bridge launcher verifies their manifests and records access to the seven artwork maps, terrain and native shader file. The original GLSL files are retained for reference.
+- The full repository retains both complete original release directories. The Bridge launcher verifies their manifests and records access to the seven artwork maps, terrain and native shader file. The original GLSL files are retained for reference.
 
 See [the project overview](README.md) for artwork attribution and links to the original notices and licence terms.

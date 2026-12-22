@@ -1,0 +1,16 @@
+{
+  "parts": [
+    {"voice":"strings", "notes":"D2+A2+D3:4 Bb1+F2+D3:3 C2+G2+E3:2 D2+A2+D3+F#3:7"},
+    {"voice":"brass", "notes":"- D3:1.5 A3:0.5 D4:3 C4 A3 D3+A3+D4:7", "gain":1.3},
+    {"voice":"choir", "at":2, "notes":"F4+A4:3 E4+G4:2 F#4+A4+E5:7", "gain":0.72},
+    {"voice":"strings", "at":4.5, "notes":"D4+A4:3 E4+A4:2 F#4+D5:2", "gain":0.68}
+  ],
+  "cues": [
+    {"at":0.05, "kind":"thunder", "gain":0.38},
+    {"at":0.5, "kind":"drum", "count":4, "every":0.5, "gain":0.54},
+    {"at":2, "kind":"impact", "gain":0.7},
+    {"at":3.5, "kind":"drum", "count":3, "every":0.25, "gain":0.55},
+    {"at":4.5, "kind":"reveal"},
+    {"at":6, "kind":"chime", "gain":0.22, "pan":0.6}
+  ]
+}

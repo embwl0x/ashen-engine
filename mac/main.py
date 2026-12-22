@@ -47,10 +47,17 @@ def main(args):
     if not (sys.flags.isolated and sys.dont_write_bytecode and sys.platform == "darwin"
             and sys.version_info[:3] == (3, 14, 11)):
         raise SystemExit("Launch the project using ./run.sh on Apple Silicon.")
-    sys.path[:0] = [str(MAC), str(PACK)]
-    command, *rest = args or ["photo"]
+    bridge_installed = PACK.is_dir()
+    sys.path.insert(0, str(MAC))
+    if bridge_installed:
+        sys.path.insert(1, str(PACK))
+    if not args:
+        args = ["photo"] if bridge_installed else ["agent","preview","start"]
+    command, *rest = args
+    if not bridge_installed and command in ("photo","still","gate","crossing","preview","full","compare","encode"):
+        raise SystemExit("The original Bridge demo needs the full source with artwork. See ONBOARDING.md, step 2.")
     if command == "setup":
-        print(f"Ready on Apple Silicon with CPython {sys.version.split()[0]}. Try ./run.sh photo")
+        print(f"Ready on Apple Silicon with CPython {sys.version.split()[0]}. Try ./run.sh agent preview start")
     elif command in ("agent", "shot"):
         from studio.agent import main as agent
         return agent(rest, script=command == "shot")

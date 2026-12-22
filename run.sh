@@ -12,6 +12,9 @@ case "${1-}" in
 Ashen for Apple Silicon
 
   ./run.sh setup                             Install locally and build the Metal library
+  ./run.sh agent preview start               Render a data-only scene
+
+Optional Bridge demo (requires the full repository with artwork)
   ./run.sh photo                             Render the arch at full resolution
   ./run.sh full --fps 60 --format mp4        Render an eight-second flight
   ./run.sh preview                           Render a small draft
@@ -21,13 +24,16 @@ Ashen for Apple Silicon
 Bridge modes include still, preview, photo, gate, crossing and full.
 Use ./run.sh full --help for the available camera and output options.
 
+Studio, sound and Core
   ./run.sh shot examples/observatory.py       Preview a trusted Python shot
   ./run.sh shot examples/observatory.py render --size 4k --fps 60
   ./run.sh agent render halo --quality film --size 4k --fps 60
+  ./run.sh agent render halo --soundtrack auto
+  ./run.sh agent score /path/to/movie.mp4    Add sound without rendering the picture again
+  ./run.sh agent sound 3 --cue 1:reveal       Make a 48 kHz stereo WAV
   ./run.sh agent capabilities                Check local render features
   ./run.sh agent preview halo --quality cinema
   ./run.sh agent guide                       JSON scene and command guide
-  ./run.sh agent preview start               Render a data-only scene
   ./run.sh agent board person                Direct a built-in animated character
   ./run.sh agent serve                       Local MCP over stdio
 

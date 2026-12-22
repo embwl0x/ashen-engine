@@ -32,7 +32,7 @@ Use the returned `file` for the scored MP4. Its take directory also holds a sile
 
 ## Edit the film
 
-Copy the shot to a new file before changing it. Keep `build(s,t)`, the Metal branches and `score(t)` aligned when changing a cut. All times are in seconds.
+Copy the shot to a new file before changing it. Keep `build(s,t)`, the Metal branches and the [soundtrack](SOUND.md) aligned when changing a cut. All times are in seconds.
 
 | Time | Preview at | Change here |
 | --- | --- | --- |
@@ -44,4 +44,4 @@ Copy the shot to a new file before changing it. Keep `build(s,t)`, the Metal bra
 
 Metal traces secondary rays against scene triangles. The spiral and end card use just the sky and post shaders. A preview of either can report that there is no geometry to trace. For a separate example that also uses a diffuse bounce, see [Halo](examples/halo.json) with [Cinema](STUDIO.md#choosing-render-quality).
 
-The score builds from low strings into brass, choir-like tones and layered drums. In `tidal_score()`, edit `section` calls for harmony and timing, `drum` for the hits and `passby` for moving sound effects. The `hush` envelope pulls the sound away just before the reveal. The `ride` curve sets the relative level of each scene. NumPy and SciPy synthesize the performance and stereo hall at 48 kHz. FFmpeg adds AAC audio while copying the original H.264 video stream.
+The score builds from low strings into brass, choir-like tones and layered drums. The shot selects `SOUNDTRACK = "astra"`. To hear the score alone, run `./run.sh agent sound 17.5 --soundtrack astra`. The [engine arrangement](mac/studio/orchestra.py) uses `play` for harmony and timing, `drum` for hits and `passby` for moving effects. The `hush` envelope pulls the sound away just before the reveal. The `ride` curve sets the relative level of each scene. NumPy and SciPy synthesize the performance and stereo hall at 48 kHz. FFmpeg adds AAC audio while copying the original H.264 video stream.
