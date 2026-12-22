@@ -1,7 +1,7 @@
 """Compare two completed Metal takes of the same Bridge shot, side by side.
 
 Adapted from Ashen Bridge rc6 compare.py, copyright 2026 Nick, Apache-2.0.
-Uses Mac resource checks, native playback and 30 or 60 fps frame plans.
+Uses Mac resource checks, native playback and 30, 60 or 120 fps frame plans.
 """
 import argparse
 import hashlib
@@ -12,6 +12,7 @@ from pathlib import Path
 from urllib.parse import quote
 
 from PIL import Image
+from frame_rates import BRIDGE_FPS
 
 ROOT = Path(__file__).resolve().parents[1]
 TAKES = ROOT / "takes"
@@ -34,9 +35,11 @@ def take_path(name):
 
 
 def frame_plan(mode, fps):
-    if mode in ("still", "preview") and fps == 6:
+    if mode in ("still", "preview"):
+        if fps != 6:
+            raise ValueError("Bridge drafts use 6 fps.")
         return [143] if mode == "still" else list(range(0, 240, 5))
-    if fps not in (30, 60):
+    if fps not in BRIDGE_FPS:
         raise ValueError("Unexpected frame rate.")
     n = fps // 30
     return {

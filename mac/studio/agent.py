@@ -13,6 +13,7 @@ from contextlib import redirect_stdout
 import traceback
 
 from PIL import Image
+from frame_rates import STUDIO_FPS
 from .audio import soundtrack
 from . import sound
 from .direct import Script
@@ -28,7 +29,8 @@ SOURCE = {"scene": {"anyOf": [{"type":"string"}, {"type":"object"}], "descriptio
           "patch": {"type": "object", "description": "Optional recursive edit. null deletes a field."}}
 TIME = {"at": number(0, 3600)}
 QUALITY = {"size": choice(*SIZES), **OPTIONS}
-FPS = {"fps": {"type":"integer", "enum":[24,30,60]}}
+FPS = {"fps": {"type":"integer", "enum":list(STUDIO_FPS), "default":60,
+               "description":"Output frames per second. Sets shutter timing on boards and previews. 120 samples motion twice as often as 60 at the same duration."}}
 ACTIONS = {
     "capabilities": ("Check the local GPU, MetalFX, ray tracing and hardware HEVC. Returns suggested settings.", {}),
     "guide": ("Get a compact authoring guide and a minimal editable scene.", {}),
@@ -357,7 +359,7 @@ def main(argv, script=False):
         parser.add_argument("--footsteps",action="store_true",default=None,help="Render JSON people with foot contact sounds")
     parser.add_argument("--size", choices=list(SIZES))
     parser.add_argument("--samples", type=int)
-    parser.add_argument("--fps", type=int)
+    parser.add_argument("--fps", type=int, choices=STUDIO_FPS, help="Output frame rate and shutter timing (default 60)")
     parser.add_argument("--codec", choices=list(CODECS))
     parser.add_argument("--quality", choices=list(PRESETS), help=OPTIONS["quality"]["description"])
     parser.add_argument("--geometry", choices=OPTIONS["geometry"]["enum"], help=OPTIONS["geometry"]["description"])

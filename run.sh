@@ -24,6 +24,7 @@ Studio, sound and Core
   ./run.sh shot examples/observatory.py       Preview a trusted Python shot
   ./run.sh shot examples/observatory.py render --size 4k --fps 60
   ./run.sh agent render halo --quality film --size 4k --fps 60
+  ./run.sh agent render halo --fps 120       Sample 120 frames per second at full HD
   ./run.sh agent render halo --soundtrack auto
   ./run.sh agent score /path/to/movie.mp4    Add sound without rendering the picture again
   ./run.sh agent sound 3 --cue 1:reveal       Make a 48 kHz stereo WAV

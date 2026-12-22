@@ -265,12 +265,26 @@ The CLI column follows `./run.sh agent`. Replace `SCENE` with a built-in name, r
 | Option | Values |
 | --- | --- |
 | `--size` / `size` | `draft` 640 × 360, `hd` 1280 × 720, `full` 1920 × 1080, `4k` 3840 × 2160 |
-| `--fps` / `fps` | 24, 30 or 60 |
+| `--fps` / `fps` | 24, 30, 60 (default) or 120 |
 | `--codec` / `codec` | `h264` SDR MP4, `prores` SDR ProRes 422 MOV, `hdr` HEVC Main 10 MP4 |
 
 Portrait swaps dimensions. Square uses the shorter side. Stills default to draft. Boards use six draft frames. Films default to 1080p60. Frame count rounds to the nearest whole frame, starting at time zero. The quick preset uses one sample. Other presets default to one for draft and four for larger sizes.
 
 All three codecs require hardware encoding. SDR movies use RGB8 input. HDR keeps RGBA16Float scene light through scaling, applies a highlight roll-off toward 1,000 nits with a 203-nit reference white, converts to Rec.2020 PQ and writes video-range 10-bit 4:2:0. Playback depends on the display and player.
+
+### Render at 120 fps
+
+Use 120 fps for fast motion or footage you plan to slow down in an editor. Each frame samples the scene at its own time. The movie duration and audio timing stay the same. At 120 fps a 180° shutter covers 1/240 second. Match `--fps` on previews and boards so motion blur agrees with the export.
+
+```sh
+./run.sh agent describe render fps
+./run.sh agent render halo --size 4k --fps 120 --quality film --dry-run
+./run.sh agent render halo --size 4k --fps 120 --quality film
+```
+
+For Python, add `--fps 120` to `./run.sh shot FILE.py render`. For a single JSON request, pipe `{"action":"render","scene":"halo","fps":120}` to `./run.sh agent call`. MCP `ashen_render` takes the same fields without `action`.
+
+Check `plan.frames` and, for Film, `plan.scene_samples`. At the same settings 120 fps doubles the frame count and scene draws versus 60 fps. Render time depends on the scene and Mac. A dry run plans the shot without opening an encoder. Confirm the chosen codec on a short export. Full-speed viewing needs a player and display capable of 120 Hz.
 
 ### Verify a take
 

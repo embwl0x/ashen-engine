@@ -158,7 +158,7 @@ The first command renders the arch. The second saves `Bridge-60fps.mp4`, PNGs, s
 | Make and animate a person | [Character guide](CHARACTERS.md) · [Body and gesture example](CHARACTERS.md#change-a-build-and-gesture) · [Editable scene](examples/person.json) |
 | Direct a performance | [Walk to a bench with footsteps](CHARACTERS.md#direct-a-route) · [Animate a pointing hand](CHARACTERS.md#inspect-a-hand) |
 | Review film quality | [Improvement list and shot review priorities](QUALITY.md) |
-| Export a 4K movie | [Choose resolution and lighting](STUDIO.md#choosing-render-quality) · [Choose a format](STUDIO.md#output) |
+| Export a 4K movie | [Choose resolution and lighting](STUDIO.md#choosing-render-quality) · [Choose a format](STUDIO.md#output) · [Render at 120 fps](STUDIO.md#render-at-120-fps) |
 | Write a scene or a shader | [Shot API](STUDIO.md#python-shots) · [Metal hooks](STUDIO.md#custom-metal) · [Core constructors](Ashen%20Core/API.md#constructors-and-limits) |
 | Understand the performance numbers | [Render times on an M5 Max](MAC.md#performance-on-the-m5-max) |
 | Use the original Windows kits | [Windows guide](WINDOWS.md) |

@@ -9,6 +9,7 @@
 - [Mac engine ZIP](https://github.com/embwl0x/ashen-engine/releases/download/mac-studio-sound/Ashen-Mac-Engine.zip) — Extract once and follow ONBOARDING.md. Includes Studio, Core, audio and editable examples. The original Bridge renderer needs the full repository.
 - [Setup](https://raw.githubusercontent.com/embwl0x/ashen-engine/main/ONBOARDING.md) — Check prerequisites, choose a download, build and verify the first image.
 - [Shot reference](https://raw.githubusercontent.com/embwl0x/ashen-engine/main/STUDIO.md) — Python, custom Metal, MCP tools, quality presets, revisions and output.
+- [High frame rates](https://raw.githubusercontent.com/embwl0x/ashen-engine/main/STUDIO.md#render-at-120-fps) — Check ./run.sh agent describe render fps for 120 support. Set fps to 120 on renders, previews and boards. Studio defaults to 60.
 - [Sound](https://raw.githubusercontent.com/embwl0x/ashen-engine/main/SOUND.md) — Add --soundtrack auto to a render, write notes and cues, generate a WAV or rescore a movie without redrawing.
 - [Characters](https://raw.githubusercontent.com/embwl0x/ashen-engine/main/CHARACTERS.md) — Procedural bodies, faces, clothing and motion. Use ./run.sh agent describe person for ranges and agent inspect for gait, foot positions and joints.
 - [Mac reference](https://raw.githubusercontent.com/embwl0x/ashen-engine/main/MAC.md) — Bridge, troubleshooting and timings.

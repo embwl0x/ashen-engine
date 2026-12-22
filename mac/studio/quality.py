@@ -1,5 +1,6 @@
 """One set of image options for trusted shots, the JSON CLI and MCP."""
 from ashen_core.renderer import capabilities
+from frame_rates import STUDIO_FPS
 from .schema import Problem, choice, number
 
 PRESETS = {
@@ -41,7 +42,7 @@ def feature_report():
         suggested["codec"] = "h264"
     return {**caps, "suggested_render": suggested,
             "suggested_4k": {"quality":"film","size":"4k","fps":60,"codec":"h264"},
-            "presets": PRESETS, "codecs": CODECS,
+            "presets": PRESETS, "codecs": CODECS, "frame_rates": list(STUDIO_FPS),
             "note": "HEVC hardware probe uses 1080p. The writer checks the requested profile and dimensions at export."}
 
 

@@ -5,6 +5,7 @@ import json
 import os
 from pathlib import Path
 import tempfile
+from frame_rates import BRIDGE_FPS
 
 LIBRARY = Path(__file__).resolve().parents[1] / ".build" / "ashen.dylib"
 
@@ -17,8 +18,8 @@ def movie(directory: Path, ordered_paths: list[Path], fps: int, size: tuple[int,
     """Encode ordered PNGs via VideoToolbox and atomically publish a new MP4."""
     directory = Path(directory).resolve(strict=True)
     width, height = size
-    if type(fps) is not int or fps not in (6, 30, 60) or not ordered_paths:
-        raise ValueError("Expected a nonempty 6, 30, or 60 fps take.")
+    if type(fps) is not int or fps not in (6, *BRIDGE_FPS) or not ordered_paths:
+        raise ValueError("Expected a nonempty 6, 30, 60 or 120 fps take.")
     if any(type(x) is not int or x <= 0 or x % 2 for x in size):
         raise ValueError("H.264 requires positive even frame dimensions.")
     destination = directory / f"Bridge-{fps}fps.mp4"
@@ -58,14 +59,10 @@ def from_take(directory: Path) -> Path:
     if data.get("denied") != [] or not data.get("resources"):
         raise ValueError("Missing or failed resource audit.")
     mode, fps = data["mode"], data["fps"]
-    if mode == "full" and fps in (30, 60):
-        indices = range(8 * fps)
-    elif mode == "crossing" and fps in (30, 60):
-        indices = range(122 * fps // 30, 182 * fps // 30)
-    elif mode == "preview" and fps == 6:
-        indices = range(0, 240, 5)
-    else:
+    if mode not in ("full", "crossing", "preview") or type(fps) is not int:
         raise ValueError("Use a full, crossing, or preview take.")
+    from compare import frame_plan
+    indices = frame_plan(mode, fps)
     frames = data["frames"]
     paths = [directory / f"F{k:03}.png" for k in indices]
     if len(frames) != len(paths) or set(directory.glob("F*.png")) != set(paths):

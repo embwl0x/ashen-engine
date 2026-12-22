@@ -15,10 +15,11 @@ Rendering the original flight requires the [full repository](ONBOARDING.md#2-get
 | `./run.sh crossing` | Two seconds as the camera flies under the arch |
 | `./run.sh full` | The eight-second original at 30 fps |
 | `./run.sh full --fps 60` | The same route with 480 independently sampled frames |
+| `./run.sh full --fps 120` | The eight-second route with 960 frames. Allow room for twice as many PNGs as at 60 fps. |
 | `./run.sh still` | A 640 × 360 single-sample draft |
 | `./run.sh preview` | A 48-frame draft at 6 fps |
 
-Full-size modes use 1920 × 1080 with eight time and subpixel offsets per frame. At 60 fps the shutter covers the same fraction of a shorter frame interval. Preview and still keep their fixed draft sampling. The launcher prints each new take folder. It never resumes over a previous flight.
+Full-size modes use 1920 × 1080 with eight time and subpixel offsets per frame. At 60 and 120 fps the shutter covers the same fraction of a shorter frame interval. Preview and still keep their fixed draft sampling. The launcher prints each new take folder. It never resumes over a previous flight.
 
 - Choose `--format mp4` (default), `--format webm`, `--format both` or `--format png` for videos. All modes retain lossless PNGs.
 - MP4 uses AVFoundation and requires hardware H.264 encoding. To retry an interrupted export, run `./run.sh encode takes/NAME` on a completed `preview`, `crossing` or `full` take. It preserves existing movies. WebM uses the original Pillow writer.

@@ -4,6 +4,7 @@ For an engine improvement pass, start with the first open item in scope. Use the
 
 ## Verified in the Mac engine
 
+- [x] **120 fps delivery.** Decoded a one-second 3840 × 2160 Film export with 120 distinct H.264 frames, evenly spaced timestamps and one second of stereo audio. The M5 Max took 13.7 seconds for the moving lake camera with four subframes. Checked Bridge frames 0, 572 and 959 at 120 fps.
 - [x] **Footing and weight transfer.** Compared a planted sole at 0.16 and 0.33 seconds of a walk and reviewed an 86-frame run at 60 fps. Check heel roll, toe-off and the airborne interval when changing gait.
 - [x] **Body controls.** Reviewed three builds with different proportions. Waist, shoulder width, hip width, muscle and leg length adjust the same rig.
 - [x] **Expression and grip.** Reviewed eyelids, cheek motion during a smile and hand curling. The portrait and hands are still stylized.
