@@ -109,6 +109,14 @@ class Face:
         x = (w+thick*(1-t))*sin(a) - (5 if long else 16)*t
         y = 10 - (99+thick)*cos(phi)*cos(a) + (22 if long else 10)*t
         z = 5 + (121+thick*(1-t)+6*t)*sin(phi)
+        # The lateral sweep can pull the cap through one temple. Keep each
+        # section outside the actual skull ellipse, including the far side.
+        width, front, back = np.moveaxis(self.section(np.clip(z,-108,119)), -1, 0)
+        center = (back-front)*.5
+        radius = np.hypot(x/(width+2), (y-center)/((front+back)*.5+2))
+        expand = np.maximum(1,1/np.maximum(radius,.01))
+        x *= expand
+        y = center+(y-center)*expand
         # Keep the hairline embedded in the forehead.
         y -= np.maximum(0, self.depth(x, np.clip(z,-107,118.8))+y+1.0)*np.clip(cos(a)*3,0,1)
         color = self.hair*(1+.28*ridges[..., None])

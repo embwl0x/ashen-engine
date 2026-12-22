@@ -7,6 +7,7 @@ Run from the checkout root. Ashen synthesizes music and effects locally at 48 kH
 | Goal | Command |
 | --- | --- |
 | Render a new film with music and accents | `./run.sh agent render halo --soundtrack auto` |
+| Match sound to a character's footsteps | `./run.sh agent render arrival --footsteps` |
 | Score an existing film without redrawing | `./run.sh agent score /path/to/film.mp4` |
 | Place two effects without music | `./run.sh agent sound 3 --cue 0.5:whoosh --cue 1.6:impact:0.7` |
 | Hear an original theme | `./run.sh agent sound 8 --mix @examples/ashen_theme.json` |
@@ -16,6 +17,12 @@ Run from the checkout root. Ashen synthesizes music and effects locally at 48 kH
 Generated WAVs use 16-bit PCM and work with the standard Mac setup. Install [FFmpeg](ONBOARDING.md) for movies with sound or local clips. Scoring existing films also requires ffprobe. The engine mixes in floating point before encoding AAC at 256 kb/s for movies.
 
 Use the returned `file`. Each run creates a fresh take. The `receipt` keeps the full cue sheet and detected accents under `sound` or `plan.sound`. Replies summarize long lists. Use `--dry-run` to check timings and options before export. Cut detection runs during production.
+
+## Follow a character
+
+Use `--footsteps` on a JSON render or `"footsteps":true` in a render request. Ashen places a synthesized step at each landing in a continuous walk, run or [route](CHARACTERS.md#direct-a-route). It alternates pitch and stereo position, softens turns and skips pauses. Use `--soundtrack ambient` to include music. With only footsteps, the rest of the track is silent.
+
+Use `--dry-run` to check `plan.footsteps` and the grouped cues in `plan.sound.cues`. The usual 128 cue groups and 512 total sounds include generated steps. The timing follows the rig. It does not detect materials or weigh distance from the camera. For Python or an existing movie, supply timed `footstep` cues explicitly.
 
 ## Pick a soundtrack
 

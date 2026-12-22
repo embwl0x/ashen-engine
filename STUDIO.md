@@ -178,7 +178,9 @@ All four module-level strings are optional. They compile once per renderer. Keep
 
 ## Data edits and agent tools
 
-Use `start` for a [gold sphere above water](examples/start.json), `halo` for the [mirrored corridor](examples/halo.json), `person` for an [editable character](examples/person.json), or a path ending in `.json` for a new scene. The CLI also accepts `-` for JSON on stdin. Run `./run.sh agent guide` for a compact example.
+Use `start` for a [gold sphere above water](examples/start.json), `halo` for the [mirrored corridor](examples/halo.json), `person` for an [editable character](examples/person.json) or `arrival` for a [walk, turn and sit](examples/arrival.json). The CLI also accepts a path ending in `.json` or `-` for JSON on stdin. Run `./run.sh agent guide` for a compact example.
+
+Use [routes](CHARACTERS.md#direct-a-route) to chain actions. Check `routes` in the validation result for timing. To add footsteps, pipe `{"action":"render","scene":"arrival","footsteps":true}` to `./run.sh agent call`. For MCP send the same fields without `action` to `ashen_render`.
 
 ### Edit without losing a take
 
@@ -251,7 +253,7 @@ The CLI column follows `./run.sh agent`. Replace `SCENE` with a built-in name, r
 | `ashen_validate` | `validate SCENE` | Semantic checks, triangle count and duration |
 | `ashen_edit` | `edit SCENE --patch @changes.json` | Saved revision and JSON path |
 | `ashen_inspect` | `inspect SCENE --at 1` | Projected bounds without drawing |
-| `ashen_frame` | `frame SCENE --subject orb` | Static camera on an object. For a [character](CHARACTERS.md#frame-a-portrait), use `hero.head` or `hero.chest`. |
+| `ashen_frame` | `frame SCENE --subject orb` | Static camera on an object. For a [character](CHARACTERS.md#frame-a-portrait), use `hero.head`, `hero.chest`, `hero.left_hand` or `hero.right_hand`. |
 | `ashen_preview` | `preview SCENE --at 1` | One PNG and framing summary |
 | `ashen_board` | `board SCENE` | Six moments in reading order |
 | `ashen_render` | `render SCENE` | Movie from scene data. Add `soundtrack` for [music and effects](SOUND.md). |

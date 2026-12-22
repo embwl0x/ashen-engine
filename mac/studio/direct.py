@@ -68,7 +68,8 @@ class Stage:
         from .person import Person, rig
         from .schema import PERSON, SEED, validate
         settings = {k: v.item() if isinstance(v, np.generic) else v for k,v in settings.items()}
-        for key in ("gaze", "left_wrist", "right_wrist"):
+        for key in ("gaze", "left_wrist", "right_wrist", "left_fingers", "right_fingers",
+                    "left_palm", "right_palm"):
             if isinstance(settings.get(key), (tuple, np.ndarray)):
                 settings[key] = np.asarray(settings[key], float).tolist()
         validate(settings, PERSON, "person")

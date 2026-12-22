@@ -7,6 +7,7 @@ from ashen_core import Mesh
 
 from .sculpt import Sculpt, SKIN, FABRIC, LEATHER, pigment, rotate, norm, profile, xyz
 from .portrait import portrait
+from .locomotion import cycle_seconds, plan_route
 
 
 def hinge(a, b, pole, upper, lower):
@@ -37,27 +38,52 @@ def limb(s, a, joint, b, sections, color, kind, guide=(1, 0, 0)):
 
 
 @lru_cache(maxsize=24)
-def hand(side, skin, grip):
+def hand(side, skin, digits):
     palm = Sculpt()
     color = pigment(skin)
-    palm.oval((0, -4, -41), (16, 41, 53), color, SKIN, steps=20)
+    # A flattened, continuous section from inside the cuff to the knuckles.
+    z,w,h = profile([(-87,1,27),(-79,9,36),(-69,12,39),(-51,14,41),
+                     (-34,15,37),(-14,17,31),(1,18,27),(17,19,26),(25,3,9)],4)
+    angle = np.linspace(0,2*pi,41)
+    y = -3+h[:,None]*np.sin(angle)
+    x = w[:,None]*np.sign(np.cos(angle))*abs(np.cos(angle))**.65
+    # Soft pads on the palm side and shallow tendons on the back.
+    pad = np.exp(-((y+22)/15)**2-((z[:,None]+36)/26)**2)
+    knuckles = np.cos((y+12)*2*pi/19)*np.exp(-((z[:,None]+61)/25)**2)
+    x += side*np.where(x*side<0,-5*pad,1.1*knuckles)
+    palm.patch(xyz(x,y,z[:,None]),color,SKIN,loop=True)
+    markers = {"palm":np.array([-side*16,-4,-41])}
+    names = ("index","middle","ring","little")
     for j, length in enumerate((76, 83, 79, 63)):
         y = -31+19*j
         # Flex at the knuckle and both interphalangeal joints. The little
         # finger closes first and spread diminishes as the hand closes.
-        flex = grip**(1.12-.12*j)
+        flex = digits[j+1]**(1.12-.12*j)
         angles = np.radians(np.cumsum([4+72*flex, 5+91*flex, 3+54*flex]))
         path = [np.array([0.,y,-70.+abs(j-1)*2])]
         for angle, frac in zip(angles,(.46,.31,.23)):
             segment = norm(np.array([-side*sin(angle), (j-1.5)*.085*(1-flex), -cos(angle)]))
             delta = length*frac*segment
             path.extend((path[-1]+.66*delta,path[-1]+delta))
-        path.append(path[-1]+4*segment)
-        palm.tube(path, [10,9.1,9.5,8.2,8.3,7.4,5.9,1], color, SKIN, 12, (0,1,0))
-    palm.tube([(0,-23,-23),(-side*8,-42,-44),(-side*(18+12*grip),-54+10*grip,-65),
-               (-side*(29+18*grip),-57+28*grip,-80+6*grip),
-               (-side*(31+19*grip),-57+34*grip,-84+8*grip)], [15,14,12,9,2], color, SKIN)
-    return palm
+        tip = path[-1]+5*segment
+        path.extend((tip-2*segment,tip))
+        markers[names[j]+"_tip"] = tip
+        palm.tube(path, [10,9.1,9.5,8.2,8.3,7.4,6.6,5.1,.5], color, SKIN, 14, (0,1,0))
+        # The nail follows the last phalanx even as the finger curls back.
+        back = side*norm(np.cross(segment,[0,1,0]))
+        basis = np.column_stack((back,np.cross(segment,back),segment))
+        palm.oval(tip-9*segment+6.25*back,(1.4,4.8,6.3),
+                  color*.78+np.array([.18,.102,.086]),SKIN,basis,12)
+    grip = digits[0]
+    markers["thumb_tip"] = np.array([-side*(31+19*grip),-57+34*grip,-84+8*grip])
+    thumb = np.array([(0,-21,-21),(-side*8,-39,-42),(-side*(18+12*grip),-52+10*grip,-62),
+                      (-side*(29+18*grip),-57+28*grip,-79+6*grip),markers["thumb_tip"]])
+    # Interpolate a little webbing at the base and round the thumb pad.
+    u = np.linspace(0,4,17)
+    path = np.column_stack(profile(thumb,4))
+    palm.tube(path,np.interp(u,[0,1,1.6,2,2.8,3.4,3.8,4],[16,15,12,12.5,10.4,9,6,1]),
+              color,SKIN,16)
+    return palm,markers
 
 
 @lru_cache(maxsize=1)
@@ -110,18 +136,22 @@ def step(phase, motion, side, hips, stride):
     else:
         pitch = -toe + (toe+heel)*ramp((t-.18)/.75)
         pitch -= (23 if running else 9)*sin(pi*min(1,t/.59))**2
-    yaw = rotate(z=side*(10 if idle else 4))
+    foot = np.array([side*(121 if idle else 76)*hips,forward,lift])
+    return roll(foot,side*(10 if idle else 4),pitch,idle or phase<=stance)
+
+
+def roll(foot,heading,pitch,contact):
+    yaw = rotate(z=heading)
     orientation = yaw @ rotate(x=-pitch)
     y,_,_,z,arc = outsole()
     # Roll without sliding by matching the arc traversed to the ground
     # distance. Use the actual lowest vertex even at a steep toe-off.
     i = np.argmin(-y*orientation[2,1]+z*orientation[2,2]) if pitch else np.argmin(abs(y))
-    foot = np.array([side*(121 if idle else 76)*hips,forward,lift])
     sole = foot + yaw @ [0,-arc[i],0]
     origin = sole - orientation @ [0,-y[i],z[i]]
     marks = {"sole":sole,"heel":origin+orientation@[0,-y[0],z[0]],
              "toe":origin+orientation@[0,-y[-1],z[-1]]}
-    return origin+orientation@[0,0,80], orientation, idle or phase<=stance, marks
+    return origin+orientation@[0,0,80], orientation, contact, marks
 
 
 def soft_min(a, b, width):
@@ -169,10 +199,14 @@ class Person:
         leg_scale = get("leg_length", 1)
         height = get("height", 1.75)/1750
         motion = get("motion", "idle")
+        route = plan_route(opts)
+        pose = route.pose(time,hips) if route else None
+        incline = get("incline",0)
+        slope = rotate(x=-incline) if incline else None
         run = motion == "run"
         moving = motion != "idle"
         stride = (1820 if run else 1160)*get("stride",1)*leg_scale
-        period = (.72 if run else 1.04)/get("tempo", 1)
+        period = cycle_seconds(motion,get("tempo",1))
         cycle = time/period + get("phase", 0)
         theta = cycle*2*pi
         weight = sin(theta+(.36 if run else -.23)) if moving else sin(1.51*time+.27*self.seed)*.48
@@ -185,6 +219,17 @@ class Person:
         leg_delta = 875*(leg_scale-1)
         pelvis = np.array([(19 if run else 32)*weight,0.,base_height+leg_delta+bob*(48 if run else 19)])
         turn = swing*(10 if run else 7)*get("stride",1)
+        lean = (14 if run else (4 if moving else 0)) + incline*.36
+        seated = 0.
+        if pose:
+            seated = pose.seated
+            weight,swing = pose.weight,pose.swing
+            bob = pose.lift-.5*pose.activity
+            turn = 7*swing
+            lean = (4+max(0,pose.move.rise)*.04)*pose.activity+5*seated+25*sin(pi*seated)
+            stand_z = 946+leg_delta-39*pose.activity+28*pose.lift
+            pelvis = np.array([51*weight,385*leg_scale*seated,
+                               stand_z*(1-seated)+(pose.move.seat+115)*seated])
         hip_rot = rotate(0, -2.4*weight, -turn)
         # Solve both planted and swinging feet before placing the spine. Lower
         # the shared pelvis when a long stride would straighten either knee.
@@ -193,12 +238,17 @@ class Person:
         for side,label in ((-1,"right"),(1,"left")):
             offset = hip_rot @ [side*91*hips,0,0]
             phase = (cycle + (.5 if side<0 else 0))%1
-            ankle, foot_rot, contacts[label], marks = step(phase,motion,side,hips,stride)
+            if pose:
+                ankle, foot_rot, contacts[label], marks = roll(*pose.feet[side])
+            else:
+                ankle, foot_rot, contacts[label], marks = step(phase,motion,side,hips,stride)
+            if incline:
+                ankle,foot_rot = slope@ankle,slope@foot_rot
+                marks = {name:slope@v for name,v in marks.items()}
             delta = (pelvis+offset-ankle)[:2]
             limit = ankle[2]-offset[2]+sqrt(max(0,reach**2-delta@delta))
             pelvis[2] = soft_min(pelvis[2],limit,15)
             legs[label] = offset,ankle,foot_rot,marks
-        lean = 14 if run else (4 if moving else 0)
         torso = (464-leg_delta)/464
         chest = pelvis + [-12*weight, -lean*7.1*torso, (464-leg_delta)*cos(np.radians(lean))+3*breath]
         chest_rot = rotate(lean, 1.7*weight, turn)
@@ -254,12 +304,16 @@ class Person:
             arm = chest + chest_rot @ [side*177*shoulder*(.78+.22*build+.055*muscle),0,-35]
             # Contralateral arm swing with a little phase lag at the wrist.
             swing_arm = side*(42 if run else 20)*cos(theta-.45)*get("stride",1) if moving else 1.5*breath
+            if pose:
+                swing_arm = side*19*swing-15*seated-13*sin(pi*seated)
             arm_angle = np.radians((14 if run else 7)+swing_arm)
             spread = side*(43*build+13*muscle+max(0,hips-shoulder)*120)
             length = sqrt(316**2-spread**2)
             elbow = arm + [spread,length*sin(arm_angle),-length*cos(arm_angle)]
             flex = 88 if run else (22 if moving else 14)
-            if moving:
+            if pose:
+                flex = 14+8*pose.activity-side*7*swing+48*seated
+            elif moving:
                 flex -= side*(11 if run else 7)*cos(theta-.88)
             fore = arm_angle-np.radians(flex)
             wrist = elbow + 255*norm(np.array([-side*(.20 if run else .025),sin(fore),-cos(fore)]))
@@ -286,7 +340,12 @@ class Person:
             limb(s,arm,elbow,wrist,np.column_stack((k,w*size,h*size)),cloth,FABRIC,
                  guide=(1,.17,.08) if target is not None else (1,0,0))
             grip = get(label+"_grip",.64 if run else .21)
-            s.place(hand(side,skin,grip), wrist, hand_rot)
+            if label+"_palm" in opts:
+                hand_rot = hand_rot @ rotate(*get(label+"_palm"))
+            digits = tuple(get(label+"_fingers",(grip,)*5))
+            palm,tips = hand(side,skin,digits)
+            s.place(palm, wrist, hand_rot)
+            joints.update({label+"_"+k:wrist+hand_rot@v for k,v in tips.items()})
             for key, value in zip(("hip","knee","ankle","shoulder","elbow","wrist"),
                                   (hip,knee,ankle,arm,elbow,wrist)):
                 joints[label+"_"+key] = value
@@ -298,6 +357,9 @@ class Person:
         face, skull = portrait(self.seed, get("jaw",0), style, skin, hair, eyes, get("cut","swept"))
         look = get("look", 0) + .9*sin(time*1.72)+turn*.15
         nod = get("nod",0) + .85*breath + bob*.52
+        if pose:
+            look += pose.lead
+            nod -= 10*sin(pi*seated)
         rot = rotate(-nod, 1.25*weight, look)*(1+style*.2)
         s.place(skull, head, rot)
         features = Sculpt()
@@ -316,14 +378,25 @@ class Person:
         face.expression(features, blink, gaze, get("smile",.16), get("brow",0))
         s.place(features, head, rot)
         p, n, surface = s.arrays()
-        p[:,1] -= travel
+        origin = np.array([0.,-travel,0.])
+        joints.update(head=head, eyes=head+rot @ [0,-78,0])
+        if pose:
+            facing = rotate(z=pose.heading)
+            p,n = p@facing.T,n@facing.T
+            joints = {key:facing@point for key,point in joints.items()}
+            origin = pose.origin
+        elif incline:
+            origin = slope@origin
+        p += origin
         mesh = Mesh(p*height,n)
         mesh.surface = surface
-        joints.update(head=head, eyes=head+rot @ [0,-78,0])
-        mesh.joints = {name:(point-[0,travel,0])*height for name, point in joints.items()}
+        mesh.joints = {name:(point+origin)*height for name, point in joints.items()}
         mesh.contacts = contacts
         mesh.gait = {"motion":motion}
-        if moving:
+        if pose:
+            mesh.gait = dict(route.summary,motion=pose.move.kind,segment=pose.index,
+                             heading_now=round(pose.heading,4),seated=round(seated,4))
+        elif moving:
             # Relative to the rig, before extra scene transforms and tracks.
             first = get("phase",0)
             mesh.gait.update(cycle_seconds=period, travel_m=distance*height,

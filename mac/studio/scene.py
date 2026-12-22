@@ -83,11 +83,16 @@ class Shot:
         check_axes(data)
         self.data = data
         self.meshes = {}
+        self.routes = {}
         self.triangles = 0
         cache = {}
         for key, item in data["objects"].items():
             if item["shape"] == "person":
                 from .person import Person, figure_triangles
+                from .locomotion import plan_route
+                route = plan_route(item.get("person",{}),f"objects.{key}.person")
+                if route:
+                    self.routes[key] = route
                 figure = Person(item, data["materials"][item["material"]]["color"])
                 self.meshes[key] = figure
                 self.triangles += figure_triangles(item.get("person", {}).get("cut","swept"))
@@ -135,8 +140,8 @@ def reframe(shot, subject, time, occupancy, aspect):
     scene, camera = shot.frame(time)
     item = scene.objects[list(shot.meshes).index(subject)]
     if detail:
-        if not hasattr(item, "joints") or detail not in ("head","chest"):
-            raise Problem("subject", "Use a whole object, PERSON.head or PERSON.chest")
+        if not hasattr(item, "joints") or detail not in ("head","chest","left_hand","right_hand"):
+            raise Problem("subject", "Use a whole object, PERSON.head, PERSON.chest, PERSON.left_hand or PERSON.right_hand")
         joints = item.joints
         centre = joints["head"].copy()
         if detail == "chest":
@@ -144,6 +149,10 @@ def reframe(shot, subject, time, occupancy, aspect):
         params = shot.data["objects"][subject].get("person",{})
         scale = np.linalg.norm(item.transform,axis=0).max()*params.get("height",1.75)/1.75
         radius = (.155 if detail=="head" else .31)*scale*(1+.2*params.get("style",0))
+        if detail.endswith("_hand"):
+            side = detail.split("_")[0]
+            centre = joints[side+"_palm"]
+            radius = .138*scale
     else:
         lo, hi = bounds(item)
         centre = (lo+hi)*.5

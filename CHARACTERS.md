@@ -2,7 +2,7 @@
 
 Ashen generates a clothed adult figure, a joint pose and Metal surface detail on the Mac. It needs no character files, motion clips, texture downloads or additional packages. The result is **stylized**. Start with proportions and motion, then direct the eyes, head and hands.
 
-[Walking scene](examples/person.json) · [Close-up](examples/afterglow.py) · [Tracking shot](examples/crossing.py) · [Export settings](STUDIO.md#output)
+[Walking scene](examples/person.json) · [Walk to a bench](examples/arrival.json) · [Point and open a hand](examples/gesture.request.json) · [Close-up](examples/afterglow.py) · [Tracking shot](examples/crossing.py) · [Export settings](STUDIO.md#output)
 
 ## Start with a shot
 
@@ -62,6 +62,8 @@ The figure starts at ground height and faces −Y. A 90° heading turns it towar
 | Control | Values and intent |
 | --- | --- |
 | `motion`, `tempo`, `phase` | `idle` (default), `walk` or `run`. Tempo is a multiplier from 0.1 to 3. Phase offsets the cycle by 0 to 1. |
+| `route` | Up to 32 [ordered actions](#direct-a-route). The last pose holds until the shot ends. |
+| `incline` | Uniform slope from −18° to 18° for continuous motion or idle. Positive means uphill along local −Y. |
 | `in_place` | Default false. The figure advances automatically. Use true for a treadmill or to animate the root yourself. |
 | `height`, `build`, `shoulders`, `hips` | Nominal height 1.35–2.25 m, default 1.75. Build 0.72–1.48, shoulder and hip widths 0.75–1.32. Each multiplier defaults to 1. |
 | `waist`, `muscle` | Waist 0.8–1.25, default 1. Muscle volume 0–1, default 0.35, shapes the chest, sleeves, thighs and calves. |
@@ -73,6 +75,47 @@ The figure starts at ground height and faces −Y. A 90° heading turns it towar
 | `smile`, `brow` | −1 to 1. Raise mouth corners or brows with positive values. |
 | `left_wrist`, `right_wrist` | XYZ offsets from the respective shoulder in local metres at nominal height. Each axis accepts −1 to 1. Reach clamps to 0.075–0.569 m before overall height scaling. Omit for the normal arm swing. |
 | `left_grip`, `right_grip` | Keyframe each hand from 0 (open) to 1 (curled). Fingers bend at three joints and the thumb folds in. Defaults are 0.21 for idle or walk and 0.64 for run. |
+| `left_fingers`, `right_fingers` | Five curls from 0 to 1 in thumb, index, middle, ring, little order. A list overrides that side's grip. Try `[0.7,0,0.82,0.89,0.95]` for a pointing hand. |
+| `left_palm`, `right_palm` | Local rotation offsets in degrees around X, Y, Z, each −120 to 120. Z twists around the wrist. Both palm and finger controls accept tracks. |
+
+### Direct a route
+
+```sh
+./run.sh agent describe person route
+./run.sh agent validate arrival
+./run.sh agent inspect arrival --at 4.8
+./run.sh agent render arrival --size draft --fps 60 --footsteps
+```
+
+The [arrival scene](examples/arrival.json) uses this list inside `objects.hero.person`. In Python use the same list as `s.person(route=moves)`, spelling true as `True`.
+
+```json
+{"route":[{"walk":1.5},{"turn":90},{"sit":0.45},{"wait":0.6},{"stand":true}]}
+```
+
+Read `routes.hero` from validation before setting camera keys. The example takes 6.3 seconds and ends at `[0,-1.5,0]` relative to the initial placement, facing +X. Its initial position is `[0,1.5,0]`, so it stops at the world origin. The report gives the final stance center, heading change, step count, seated state and `cut_short` if the requested duration ends early. Inspect `framing.hero.gait` for the current action, zero-based segment, heading and fraction seated.
+
+| Move | Direction and placement |
+| --- | --- |
+| `{"walk":1.5}` | Walk forward in metres. The rig eases into motion and brings both feet to rest. Stride changes the number of steps. |
+| `{"turn":90}` | Turn in place by signed degrees, up to a full revolution. Positive turns left. Each foot lifts and replants. |
+| `{"stairs":2,"tread":0.32,"rise":0.16}` | Climb two steps, or use −2 to descend. Tread and rise are positive metres and default to these values. Start on the correct landing. For a 1.75 m figure with these steps, put the first edge 0.229 m ahead of the stance center, then space edges by 0.32 m. |
+| `{"sit":0.45}` | Seat height above the current floor in metres. At default height and leg length center the seat about 0.4 m behind the feet. Scale that distance by `height / 1.75 × leg_length`. |
+| `{"wait":0.6}` | Hold for this many seconds, seated or standing. |
+| `{"stand":true}` | Rise from a seat before walking, turning or sitting again. |
+
+The route controls stepping. Omit `run`, `phase`, `in_place` and `incline` when using one. Tempo affects movement and leaves waits in seconds. Build matching floors, stairs and seats separately. For a continuous uphill walk at 12°, set `motion` to `walk`, `incline` to 12 and use a 0.1 m thick box with rotation `[-12,0,0]` and base position `[0,0,-0.102234]`. The top surface then crosses the origin.
+
+### Inspect a hand
+
+Run `./run.sh agent call < examples/gesture.request.json` for a six-frame board. Use the returned revision in place of `ID` below.
+
+```sh
+./run.sh agent frame ID --subject hero.left_hand --at 0.8
+./run.sh agent inspect ID --at 0.8
+```
+
+Frame either `hero.left_hand` or `hero.right_hand`. Use the new framing revision to preview that crop. The world-space joints include `left_palm`, `left_thumb_tip`, `left_index_tip`, `left_middle_tip`, `left_ring_tip`, `left_little_tip` and their right-hand equivalents. These markers follow the mesh, including the character's turn. In Python read `hero.joints["left_index_tip"]`.
 
 ### Change a build and gesture
 
@@ -85,7 +128,7 @@ This example keeps the existing walk timing. The character opens the right hand 
 ### Timing and placement
 
 - At default settings, a walk travels 1.16 m in 1.04 s and a run travels 1.82 m in 0.72 s. Multiply distance by `height / 1.75 × leg_length × stride` and divide the period by `tempo`. Adding another translation track adds to the travel. For a tracking camera, follow the pelvis or adjust the camera keys when changing speed.
-- Moving figures report `framing.hero.gait` or Python `hero.gait`. Read `cycle_seconds` and `travel_m` before extra object transforms. For a timed footstep, start at `first_left_s` or `first_right_s` and repeat every cycle within the film. An idle figure reports only its motion. See [sound cues](SOUND.md#direct-a-mix).
+- Continuous walks and runs report `framing.hero.gait` or Python `hero.gait`. Read `cycle_seconds` and `travel_m` before extra object transforms. For a timed footstep, start at `first_left_s` or `first_right_s` and repeat every cycle within the film. An idle figure reports only its motion. For a JSON render, [add footsteps automatically](SOUND.md#follow-a-character).
 - Use `left_heel`, `left_toe`, `left_sole` and their right-side equivalents to check level ground. The sole marker follows the lowest point on the curved shoe, so it moves from heel to toe as the shoe rolls. During flat stance a planted shoe should stay put. Both feet can leave the ground in a run.
 - `joints` includes `eyes` (one aim point), `head`, `chest`, `pelvis` and left and right `shoulder`, `elbow`, `wrist`, `hip`, `knee` and `ankle`, for example `left_wrist`. Use the wrist to attach a prop or the eyes to frame a close-up. A camera locked to eye height will inherit the bounce of each step.
 - Keyframe `look`, `nod`, `gaze`, `blink`, `smile`, `brow`, either wrist or either grip. A smile lifts the cheeks and narrows the eyes. The eyelids follow vertical gaze. Put tracks at the scene root. The example walk already animates `look`, so change its track to redirect the face. Try the eyes leading the head by a few frames.
@@ -109,6 +152,6 @@ This example keeps the existing walk timing. The character opens the right hand 
 
 ### Current limits
 
-The rig solves joint positions on level ground. The pelvis adjusts to leg reach and the arms counter the leg swing. Slopes, balance under external forces and prop collision still need manual direction. Each hand has one curl control. Individual fingers cannot be keyed separately. The clothes follow the pose and the hair keeps its shape. Extreme proportions or wrist targets can intersect the body. Inspect a side view and intermediate poses. Facial controls cover a closed mouth, with no speech or lip sync. Skin uses a lighting approximation. Photoreal people remain a [development goal](QUALITY.md).
+The rig solves leg reach against the specified path. It cannot sense arbitrary terrain, balance against an external force or detect a prop touching the fingers. The clothes follow the pose and the hair keeps its shape. Extreme proportions, wrist targets or finger curls can intersect the body. Inspect a side view and intermediate poses. Facial controls cover a closed mouth, with no speech or lip sync. Skin uses a lighting approximation. Photoreal people remain a [development goal](QUALITY.md).
 
 The example walking scene uses about 110,000 triangles before automatic geometry refinement. The 750,000-triangle [JSON budget](STUDIO.md#scene-format) includes the set. Run `agent validate` on the whole scene. Python can build larger scenes at a cost in memory and render time.

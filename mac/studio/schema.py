@@ -102,12 +102,26 @@ TRANSFORM = {"position": XYZ, "rotation": array(number(-36000, 36000)),
 MATERIAL = {"color": {"type": "string", "pattern": "^#[a-fA-F0-9]{6}$"},
             "roughness": UNIT, "metallic": UNIT, "grain": UNIT, "reflection": UNIT,
             "emission": number(0, 16)}
+FINGERS = {**array(UNIT,5,5),"description":"Thumb, index, middle, ring, little. 0 open to 1 closed. Overrides grip on this side."}
+PALM = {**array(number(-120,120)),"description":"Hand-local X, Y, Z rotation offsets in degrees. Z twists around the wrist."}
 PERFORMANCE = {"look": number(-85,85), "nod": number(-40,40), "smile": number(-1,1),
                "gaze": array(number(-.65,.65), 2, 2), "brow": number(-1,1), "blink": UNIT,
                "left_grip": UNIT, "right_grip": UNIT,
+               "left_fingers": FINGERS, "right_fingers": FINGERS,
+               "left_palm": PALM, "right_palm": PALM,
                "left_wrist": array(number(-1,1)), "right_wrist": array(number(-1,1))}
+MOVE = {"anyOf":[record({"walk":number(.05,30)}, "walk"),
+                 record({"turn":number(-360,360)}, "turn"),
+                 record({"wait":number(.01,60)}, "wait"),
+                 record({"stairs":number(-40,40,"integer"),"tread":number(.22,.55),
+                         "rise":number(.04,.23)}, "stairs"),
+                 record({"sit":number(.28,.72)}, "sit"),
+                 record({"stand":{"type":"boolean"}}, "stand")],
+        "description":"Choose one move, e.g. {\"walk\":1.5}, {\"turn\":90}, {\"stairs\":3}, {\"wait\":1}, {\"sit\":0.45} or {\"stand\":true}."}
 PERSON = record({
     "motion": choice("idle", "walk", "run"), "tempo": number(.1,3),
+    "route":{**array(MOVE,1,32),"description":"Ordered moves in metres, degrees and seconds. Ends at rest."},
+    "incline":{**number(-18,18),"description":"Uniform slope in degrees for continuous travel. Positive is uphill."},
     "in_place": {"type":"boolean"}, "phase": UNIT, "height": number(1.35,2.25),
     "build": number(.72,1.48), "shoulders": number(.75,1.32), "hips": number(.75,1.32),
     "muscle": UNIT, "waist": number(.8,1.25), "leg_length": number(.94,1.06),

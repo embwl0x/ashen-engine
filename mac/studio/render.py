@@ -79,6 +79,11 @@ def render(shot, action, args, revision):
     custom = None
     if action=="render":
         audio_args = {k:v for k,v in args.items() if k in sound.OPTIONS or k in sound.LOCAL}
+        if args.get("footsteps"):
+            from .locomotion import footstep_cues
+            contacts = footstep_cues(shot,count/fps)
+            plan["footsteps"] = sum(c["count"] for c in contacts)
+            audio_args["cues"] = [*audio_args.get("cues",[]),*contacts]
         default = getattr(shot,"soundtrack",None)
         if default is not None and "soundtrack" not in audio_args:
             audio_args = {**sound.defaults(default),**audio_args}

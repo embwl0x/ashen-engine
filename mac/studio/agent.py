@@ -24,7 +24,7 @@ from .schema import SCENE, PERSON, ANIMATED, PERFORMANCE, Problem, choice, numbe
 STORE = TAKES/"scenes"
 REVISION = r"^[a-f0-9]{20}$"
 LIMIT = 1 << 20
-SOURCE = {"scene": {"anyOf": [{"type":"string"}, {"type":"object"}], "description": "Scene object, 'start', 'halo', 'person' or saved revision ID."},
+SOURCE = {"scene": {"anyOf": [{"type":"string"}, {"type":"object"}], "description": "Scene object, 'start', 'halo', 'person', 'arrival' or saved revision ID."},
           "patch": {"type": "object", "description": "Optional recursive edit. null deletes a field."}}
 TIME = {"at": number(0, 3600)}
 QUALITY = {"size": choice(*SIZES), **OPTIONS}
@@ -37,12 +37,13 @@ ACTIONS = {
     "validate": ("Check structure, camera paths, material references and geometry budget.", {}),
     "edit": ("Save an immutable scene revision. Use patch to change only selected fields.", {}),
     "inspect": ("Project bounds without rendering. People include world-space joints and foot contacts.", TIME),
-    "frame": ("Save a static camera. Use an object ID, hero.head or hero.chest. Replaces camera tracks in the new revision.",
+    "frame": ("Save a static camera. Use an object ID, hero.head, hero.chest, hero.left_hand or hero.right_hand. Replaces camera tracks in the new revision.",
               {**TIME, "subject": {"type": "string"}, "fill": number(.05, 1)}),
     "preview": ("Render one Metal still. Default 640x360. FPS sets shutter timing.", {**TIME, **QUALITY, **FPS}),
     "board": ("Render a six-frame contact sheet in time order.", {**FPS, **OPTIONS}),
     "render": ("Export a movie. Add soundtrack=auto for music and cut detection. Defaults to silent full HD 60.",
-               {**QUALITY, **FPS, **sound.OPTIONS, "codec": choice(*CODECS)}),
+               {**QUALITY, **FPS, **sound.OPTIONS, "codec": choice(*CODECS),
+                "footsteps":{"type":"boolean","description":"Add sound at each character's foot contacts. Optional with music."}}),
     "score": ("Score a previous movie by take ID without redrawing. Existing sound is mixed unless replace_audio=true.",
               {"take":sound.TAKE, **sound.OPTIONS, "replace_audio":{"type":"boolean"}, "dry_run":OPTIONS["dry_run"]}),
     "sound": ("Create a stereo WAV. Pass seconds and a soundtrack, musical parts or timed effects.",
@@ -53,7 +54,7 @@ GUIDE = {
     "loop": "capabilities, preview, patch by revision, board, render. Pass quality on each call. File paths are local. read returns editable JSON.",
     "units": "Metres, Z up. XYZ rotation in degrees. Vertical FOV. Seconds. Linear RGB light, hex materials.",
     "shapes": "Unit radius sphere/ring, unit box/cylinder based at Z=0, terrain, city, sparks, person.",
-    "person": "Preview person, frame hero.head, inspect hero gait and sole positions. Use objects.hero.person for motion, stride, build, waist, muscle, leg_length, gaze and left_grip/right_grip. Run ./run.sh agent describe person for ranges. See CHARACTERS.md.",
+    "person": "Try arrival for a walk, turn, sit and stand. Validate routes for duration and end pose. Render with footsteps=true for contact sounds. Inspect person for gait, soles and fingertips. Try left_fingers and left_palm, frame hero.left_hand. Use agent describe person for ranges. See CHARACTERS.md.",
     "example": {"tool":"ashen_preview","arguments":{"scene":"halo","quality":"cinema","at":1.5}},
     "animate": {"tracks": {"camera.eye": [[0,[1,-8,3]], [4,[-2,-5,1]]]}},
     "patch": {"objects": {"orb": {"position": [0,0,1.5]}}},
@@ -94,10 +95,10 @@ def local_store():
 def load(value):
     if isinstance(value, dict):
         return value
-    if value in ("start", "halo", "person"):
+    if value in ("start", "halo", "person", "arrival"):
         return decode((ROOT/"examples"/(value+".json")).read_bytes())
     if not isinstance(value, str) or not re.fullmatch(REVISION, value):
-        raise Problem("scene", "Pass a scene object, start, halo, person, or the revision from a previous result")
+        raise Problem("scene", "Pass a scene object, start, halo, person, arrival or a previous revision")
     local_store()
     path = STORE/(value+".json")
     if path.is_symlink() or not path.is_file() or path.stat().st_size > 2*LIMIT:
@@ -142,6 +143,8 @@ def inputs(action, script=False, local=False):
         return record({})
     standalone = action in ("score","sound")
     fields = {**({} if script or standalone else SOURCE), **ACTIONS[action][1]}
+    if script:
+        fields.pop("footsteps",None)
     if local and action in ("score","sound","render"):
         fields.update(sound.LOCAL)
     required = [] if script or standalone else ["scene"]
@@ -211,6 +214,9 @@ def run(action, params, script=None, *, local=False, film=None):
         at = args.get("at", 0)
         w, h = dimensions(data, "draft")
         info = {"objects": len(shot.meshes), "triangles": shot.triangles, "seconds": data["duration"]}
+        if shot.routes:
+            info["routes"] = {name:dict(r.summary,cut_short=r.summary["duration_s"]>data["duration"])
+                              for name,r in shot.routes.items()}
         if action == "validate":
             return info
         if action == "inspect":
@@ -348,6 +354,7 @@ def main(argv, script=False):
         parser.add_argument("--patch", help="Inline JSON merge patch or @FILE")
         parser.add_argument("--subject")
         parser.add_argument("--fill", type=float)
+        parser.add_argument("--footsteps",action="store_true",default=None,help="Render JSON people with foot contact sounds")
     parser.add_argument("--size", choices=list(SIZES))
     parser.add_argument("--samples", type=int)
     parser.add_argument("--fps", type=int)

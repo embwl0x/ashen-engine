@@ -4,6 +4,7 @@ Work from the root of [embwl0x/ashen-engine](https://github.com/embwl0x/ashen-en
 
 ## What did the user ask for?
 
+- **Engine improvements** — follow the first relevant open item in [the quality checklist](QUALITY.md) within the requested scope. Record render evidence and remaining limits. Keep the source for useful examples and clean up only the disposable reviews you created.
 - **Setup** — reuse the current install. For a new one, choose the [Mac engine ZIP](ONBOARDING.md#2-get-the-engine) unless the user needs the original Bridge assets or full repository. Then follow [Mac setup](ONBOARDING.md) through step 3. Verify one preview and its Metal receipt. Show the still, checkout path, GPU and any relevant limits. If there’s no brief yet, stop here and ask “What would you like to see?”
 - **A new idea** — reuse the checkout or complete setup first. Choose unspecified details creatively. Ask only when a missing decision blocks the shot.
 - **A revision** — start with the previous take’s `scene.json` or revision ID for JSON, or the working `shot.py` and its assets for Python. Recover quality and delivery settings from `receipt.json`. Save changes separately and keep the earlier take.
@@ -30,7 +31,9 @@ Check `./run.sh agent capabilities` or MCP `ashen_capabilities` for GPU support.
 | Multiple shots with music and titles | [Astra 6.3](ASTRA.md) shows the five shots, render flags and edit points. Use the local CLI for Python. Preview at 4.95 seconds to check the mechanism. |
 | Original Bridge flight | `./run.sh photo` for the arch and `./run.sh full --fps 60` for the movie. [Bridge guide](MAC.md#bridge) |
 
-Replace `SCENE` with a `.json` path, a saved revision or a built-in name (`start`, `halo`, `person`). For Python replace `FILE.py` with the trusted script path.
+Replace `SCENE` with a `.json` path, a saved revision or a built-in name (`start`, `halo`, `person`, `arrival`). For Python replace `FILE.py` with the trusted script path.
+
+For a sequence of actions, run `./run.sh agent validate arrival` and check `routes.hero.cut_short`. Try `./run.sh agent render arrival --footsteps` to hear the contacts or `./run.sh agent call < examples/gesture.request.json` to see a hand close-up.
 
 | Step | JSON | Python |
 | --- | --- | --- |

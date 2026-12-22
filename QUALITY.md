@@ -1,34 +1,41 @@
-# Ashen improvement list
+# Ashen improvement checklist
 
-Start with a shot where the problem is visible. Review the actual movie at playback speed, then inspect the relevant frames. Keep durable scenes and directions in source control. Remove temporary review renders when the review ends.
+For an engine improvement pass, start with the first open item in scope. Use the shot beside it to expose the problem. Inspect the actual render and record what changed, how it was checked and what still needs work. Keep reusable source scenes. Delete temporary media and review revisions created for the check. A checkmark covers only the behavior described beside it.
 
-## First pass · People
+## Verified in the Mac engine
 
-| Priority | Area | What to look for |
-| --- | --- | --- |
-| 1 | Weight and footing | Follow the same heel, ball and toe past a fixed floor mark. Check clearance, toe-off, flight, landing and both sides of the cycle boundary. |
-| 2 | Anatomy and proportions | Compare front, profile and three-quarter views. Check thigh and shin lengths, elbow bends, shoulder width, waist, hip volume and the fit of clothes across different builds. |
-| 3 | Performance | Watch the pelvis shift toward the support foot, shoulders counter-rotate, hands relax, chest breathe and eyes lead a turn. Keep gestures editable. |
-| 4 | Close-ups | Check the eye corners, lid contact, cheek movement, lip edges, skin texture, hairline and catchlights under more than one light direction. |
+- [x] **Footing and weight transfer.** Compared a planted sole at 0.16 and 0.33 seconds of a walk and reviewed an 86-frame run at 60 fps. Check heel roll, toe-off and the airborne interval when changing gait.
+- [x] **Body controls.** Reviewed three builds with different proportions. Waist, shoulder width, hip width, muscle and leg length adjust the same rig.
+- [x] **Expression and grip.** Reviewed eyelids, cheek motion during a smile and hand curling. The portrait and hands are still stylized.
+- [x] **Directed movement.** In `arrival`, walk 1.5 m, stop, turn 90°, sit on a 45 cm bench, pause and stand. The route finishes at 6.3 s. Reviewed frames from the 390-frame 640×360 export at 60 fps.
+- [x] **Stairs and ramps.** Reviewed two steps up and down and a 12° uphill walk from the side. The planted heel, sole and toe stayed fixed between 0.65 and 1.10 s on the first 16 cm step. Corrected a patch of scalp visible in profile.
+- [x] **Contact sounds.** Compared the encoded audio of `arrival` with its eight planned footfalls. Each onset was within 1 ms of the cue and there were no extra steps while seated.
+- [x] **Hand direction.** Reviewed six close-up poses with `hero.left_hand`. The index finger stays extended as the other fingers curl, then the palm turns and opens. Smoothed the wrist and checked all five fingertip coordinates.
 
-## Next passes
+## People and physical interaction
 
-| Area | Improvement target | A useful shot |
-| --- | --- | --- |
-| Locomotion | Acceleration, stopping, turning, stairs, sloped terrain and balance | Walk into a room, turn and sit |
-| Hands and props | Independent digits, palm orientation, contact constraints and two-hand grips | Pick up a mug by the handle |
-| Faces and dialogue | Individual facial structure, jaw, teeth, tongue, asymmetric expressions and speech timing | Speak a line, pause and smile |
-| Hair and garments | Strand groups, loose fabric, secondary motion and self-contact | Turn sharply in a coat |
-| Physical interaction | Mass, friction, restitution, collision and supported rest | Drop a heavy key onto a wooden table |
-| Environment | Wind response, ripples, spray, dust, smoke and coherent scale | A boot disturbs shallow water |
-| Materials | Brushed metals, glass thickness, transmission, layered skins and microdetail | Rotate a glass bottle in front of a bright window |
-| Lighting | Area lights, contact shadows, bounced light and stable glossy reflections | Move a soft light across a face and a polished surface |
-| Camera | Focus pulls, lens response, motion blur, camera easing and cut boundaries | Track a subject from a wide shot to a close-up |
-| Temporal detail | Edge crawl, highlight flicker, volumetric stability and texture filtering | Pan past wires, stars, cloud edges and luminous rings |
-| Color and delivery | SDR and HDR consistency, gradients, highlight roll-off, motion compression and audio sync | Cut from a dark interior to bright sky at 4K60 |
-| Sound | Footfalls and impacts tied to contacts, room response, music dynamics and dialogue levels | Cross stone and then carpet under a score |
-| Editing | Multi-shot continuity, reusable character settings, transitions and per-shot revisions | Reuse a character across a wide shot and reverse angle |
-| Render speed | Reduce repeated pose work and memory transfers without losing motion samples | Compare timing receipts on the same finished shot |
-| Agent workflow | Keep a short command, discoverable ranges, editable examples and actionable errors for every control | Start from a sentence, render, then change one detail |
+- [ ] **Grasp and release.** Pick up a mug by its handle, carry it, put it back and release. Check fingertip contact, wrist limits and object drift. Then use both hands on a wider prop.
+- [ ] **Body mechanics.** Compare front, profile and three-quarter views across builds. Check shoulder blades, elbow and knee folds, seated hip volume and clothing clearance.
+- [ ] **Balance and uneven terrain.** Walk across irregular ground with a load, take a push and recover. Check center of mass, contact loss and foot sliding, including when changing speed or direction.
+- [ ] **Portrait realism.** Check eye corners, tear line, skin texture, lip edges, hair roots and catchlights under soft side light and hard backlight. Vary facial structure across characters.
+- [ ] **Speech and expression.** Speak a line, pause and smile. Check jaw, teeth, tongue, asymmetric expression and the timing of lip closures.
+- [ ] **Hair and cloth.** Turn sharply in a coat. Check strand groups, lag, folds, settling and self-contact.
+- [ ] **Solid objects.** Drop a heavy key onto wood. Check mass, friction, bounce, collision, stable rest and impact timing.
 
-These are review targets. See [Features](FEATURES.md) for what is available now and [Characters](CHARACTERS.md) for rig limits.
+## Picture and world
+
+- [ ] **Environment.** Step into shallow water. Check ripples, spray and wet surfaces at the right scale. Check wind direction across hair, dust, smoke and vegetation.
+- [ ] **Materials.** Rotate a glass bottle with a brushed metal cap against a window. Check thickness, transmission and small surface details.
+- [ ] **Light.** Move an area light across a face and polished surface. Check contact shadows, bounced light and reflection stability.
+- [ ] **Camera.** Track a subject from wide to close. Check focus pulls, lens response, shutter blur, easing and motion at cut boundaries.
+- [ ] **Fine detail in motion.** Pan past the Cinema rings, wires, stars and clouds. Inspect the full-resolution master and compressed copy for stair-stepping, shimmer, texture aliasing and highlight flicker.
+- [ ] **Color and delivery.** Cut from a dark room to bright sky at 4K60. Check gradients, highlight roll-off, compression and audio sync. Compare SDR and HDR when both paths are available.
+
+## Sound, editing and agent workflow
+
+- [ ] **Sound.** Walk from stone to carpet under dialogue and music. Match the footfalls to each material, room response and mix level.
+- [ ] **Continuity.** Cut between a wide and reverse angle. Reuse character identity, prop placement and motion timing. Revise just one shot.
+- [ ] **Speed.** Compare render receipts for the same shot and settings. Reduce repeated pose work and memory transfers while preserving motion samples.
+- [ ] **Agent experience.** Start with the Mac package and a sentence. Discover controls, render, recover from a bad value and change one detail using the CLI or one JSON request. Keep the same controls discoverable through MCP.
+
+See [Features](FEATURES.md) for available capabilities and [Characters](CHARACTERS.md) for placement and rig limits.
