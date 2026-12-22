@@ -4,7 +4,7 @@ This independent fork brings [Nick’s Ashen Engine](https://github.com/nkieswet
 
 [**Astra 6.3 · 4K60**](#astra-63-orrery) · [**Bridge · 1080p60**](#bridge-flight) · [Run Bridge on your Mac](#render-bridge-on-your-mac) · [Download the Mac source](https://github.com/embwl0x/ashen-engine/archive/refs/heads/main.zip)
 
-[Create an original shot with Python, Metal or a local AI agent](STUDIO.md) · [Quick reference](AGENTS.md)
+[Create an original shot with Python, Metal or a local AI agent](STUDIO.md) · [Quick reference](AGENTS.md) · [Render headless on Linux](LINUX.md)
 
 [Render Ashen Core on a headless NVIDIA GPU](gpu/README.md) · The optional CUDA backend shares the scene and camera API. The Mac launcher continues to use Metal.
 
@@ -53,6 +53,10 @@ Open the new folder under `takes/` to find **Bridge-60fps.mp4**, the lossless PN
 | Render the original 30 fps flight | `./run.sh full` |
 | Render the Meridian House water and reflections | `./run.sh core render meridian --time 2.5 --output takes/meridian.png` |
 
+## Render on Linux
+
+On Linux the same `./run.sh` commands render headless through OpenGL and EGL, on a GPU or on the CPU with Mesa llvmpipe. Install `libegl1` and `libgl1-mesa-dri`, then run `./run.sh setup`. See the [Linux guide](LINUX.md).
+
 ## What changed on the Mac
 
 The fork uses the original scene geometry, artwork and camera path from [Ashen 0.1.0rc6](https://github.com/nkieswetter/ashen-engine/releases/tag/v0.1.0rc6). The Mac code lives in [mac/](mac/). Both original release directories remain intact.
@@ -73,7 +77,7 @@ On one Apple M5 Max running macOS 27.0.1, the 30 fps flight finished **2.59× fa
 
 The 60 fps MP4 took another 15.56 seconds to encode. These are single offline renders. The 60 fps figure describes playback. At full quality the M5 Max produced about 8.6 frames per second during that run. The speedup includes overlapping PNG writes. Other Apple Silicon models remain unverified, and Intel Macs are unsupported.
 
-[Mac guide and timing details](MAC.md) · [Python scene API](Ashen%20Core/API.md) · [Original Windows guide](WINDOWS.md)
+[Mac guide and timing details](MAC.md) · [Linux guide](LINUX.md) · [Python scene API](Ashen%20Core/API.md) · [Original Windows guide](WINDOWS.md)
 
 ## Credits
 
