@@ -26,7 +26,7 @@ Install only missing prerequisites within the user's permissions. If the shell c
 | --- | --- |
 | Apple developer tools or Git | Run `xcode-select --install` and let the user complete the [Apple installer](https://developer.apple.com/documentation/xcode/installing-the-command-line-tools). Check `xcrun --find clang++` again when it finishes. A working Xcode installation also qualifies. |
 | uv | If Homebrew is available, run `brew install uv`. Otherwise follow the standalone steps below. |
-| FFmpeg | Required only for Python soundtracks. Before a scored movie, check `command -v ffmpeg` in the shell running the shot. With Homebrew, use `brew install ffmpeg` if needed. Silent exports use Apple frameworks. |
+| FFmpeg | Required for movies with audio or imported recordings. Existing movies also need ffprobe. Check `sound` in `./run.sh agent capabilities`. Homebrew users can install both with `brew install ffmpeg`. Silent movies and synthesized WAVs work without it. |
 
 If uv is missing and Homebrew is unavailable, use the [versioned standalone installer](https://docs.astral.sh/uv/getting-started/installation/#standalone-installer). Download it into a fresh temporary folder and inspect it before execution.
 
@@ -97,7 +97,8 @@ Inspect the six frames before the movie. The plan should show 180 frames at 60 f
 
 | Next task | Guide |
 | --- | --- |
-| Create a scene from a brief or add sound | [Python shots](STUDIO.md#python-shots) |
+| Add music, sound effects or recordings | [Sound guide](SOUND.md) |
+| Create a scene from a brief | [Python shots](STUDIO.md#python-shots) |
 | Direct a character | [Character guide](CHARACTERS.md) · [Example scene](examples/person.json) |
 | Render a 4K60 film | [4K60 workflow](STUDIO.md#a-4k60-shot) |
 | Revise an object or animate the camera | [JSON scenes](STUDIO.md#data-edits-and-agent-tools) |

@@ -14,6 +14,7 @@ from PIL import Image
 from ashen_core import Renderer, save_png
 from encode import LIBRARY
 from .audio import soundtrack
+from . import sound
 from .direct import CORE, Script
 from .scene import framing
 from .schema import Problem
@@ -74,6 +75,23 @@ def render(shot, action, args, revision):
     count = max(1, round(duration*fps))
     frames = {"board":6, "preview":1, "render":count}[action]
     plan, settings = resolve(args,action,size,w,h,frames,fps)
+    music = None
+    custom = None
+    if action=="render":
+        audio_args = {k:v for k,v in args.items() if k in sound.OPTIONS or k in sound.LOCAL}
+        default = getattr(shot,"soundtrack",None)
+        if default is not None and "soundtrack" not in audio_args:
+            audio_args = {**sound.defaults(default),**audio_args}
+        if audio_args:
+            music = sound.plan(audio_args,count/fps)
+            if music:
+                plan["sound"] = music
+                if not args.get("dry_run"):
+                    sound.tool("ffmpeg")
+        else:
+            custom = getattr(shot,"score",None)
+            if custom:
+                plan["sound"] = "Python score(t)"
     at = args.get("at", 0)
     if not 0 <= at <= duration:
         raise Problem("at", f"Choose seconds between 0 and {duration}")
@@ -130,17 +148,20 @@ def render(shot, action, args, revision):
             stream(dest, draw, count, fps, w, h, hdr=settings["hdr"])
             report["device"] = renderer.device
             report.update(frames=count, fps=fps, seconds=count/fps, codec=codec)
-            if getattr(shot, "score", None):
+            if music or custom:
                 scored = directory/("scored"+dest.suffix)
                 # Keep a usable movie and receipt if an optional soundtrack fails.
                 report.update(file=str(dest), elapsed=round(perf_counter()-start, 3))
                 (directory/"receipt.json").write_text(json.dumps(report, indent=2)+"\n")
                 try:
                     with redirect_stdout(sys.stderr):
-                        soundtrack(shot.score, dest, scored, count/fps)
+                        if music:
+                            sound.produce(music,scored,dest)
+                        else:
+                            soundtrack(custom, dest, scored, count/fps)
                 except Exception as exc:
                     raise Problem("score", f"{exc}. Silent movie saved at {dest}") from exc
-                report["audio"] = "AAC stereo 48 kHz"
+                report["audio"] = sound.AUDIO
                 dest = scored
         elif action == "board":
             dest = directory/"board.jpg"
@@ -158,15 +179,15 @@ def render(shot, action, args, revision):
             luma = pixels[::4, ::4] @ [.2126, .7152, .0722]
             report["luma_5_50_95"] = np.percentile(luma, [5,50,95]).round(1).tolist()
         report["device"] = renderer.device
-    report.update(file=str(dest), elapsed=round(perf_counter()-start, 3))
+    report.update(file=str(dest), take=directory.name, elapsed=round(perf_counter()-start, 3))
     receipt = directory/"receipt.json"
     receipt.write_text(json.dumps(report, indent=2)+"\n")
-    result = {k: report[k] for k in ("revision","file","elapsed","frames","fps","luma_5_50_95","times")
+    result = {k: report[k] for k in ("revision","take","file","elapsed","frames","fps","audio","luma_5_50_95","times")
               if k in report}
     result["receipt"] = str(receipt)
-    if ("subframes" in plan or plan["quality"] != "standard" or settings["hdr"]
+    if ("sound" in plan or "subframes" in plan or plan["quality"] != "standard" or settings["hdr"]
             or plan["scale"] != "native" or plan["lighting"] != "raster"):
-        result["plan"] = plan
+        result["plan"] = dict(plan,sound=sound.summary(music)) if music else plan
         if plan["lighting"] != "raster" and report["device"]["ray_pass_frames"] == 0:
             result["warning"] = "No triangle geometry. Sky and post shaders alone do not trace rays."
     if action == "preview":

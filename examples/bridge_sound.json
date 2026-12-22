@@ -1,0 +1,17 @@
+{
+  "soundtrack": "cinematic",
+  "sound_seed": 633,
+  "music": 0.85,
+  "effects": 0.88,
+  "cues": [
+    {"at": 0, "kind": "wind", "duration": 8, "gain": 0.8, "pan": -0.5, "end_pan": 0.5},
+    {"at": 0.32, "kind": "thunder", "duration": 3.2, "pan": 0.35, "gain": 0.62},
+    {"at": 1.9, "kind": "fire", "duration": 1.5, "pan": -0.8},
+    {"at": 2.28, "kind": "whoosh", "pan": -0.1, "end_pan": -1, "gain": 0.85},
+    {"at": 3.64, "kind": "fire", "duration": 1.4, "pan": 0.7},
+    {"at": 4.37, "kind": "flyby", "duration": 1.6, "pitch": -9, "gain": 0.76},
+    {"at": 4.87, "kind": "reveal", "gain": 1.05},
+    {"at": 5.36, "kind": "bell", "pitch": -12, "pan": 0.2, "gain": 0.45},
+    {"at": 6.56, "kind": "whoosh", "pan": 0.3, "end_pan": -1, "gain": 0.6}
+  ]
+}

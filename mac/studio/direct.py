@@ -98,6 +98,7 @@ class Script:
             exec(compile(self.text, filename, "exec"), module)
         self.build = module.get("build")
         self.score = module.get("score")
+        self.soundtrack = module.get("SOUNDTRACK")
         if not callable(self.build):
             raise ValueError("Define build(s, t) in your shot")
         self.data = dict(duration=module.get("DURATION", 4), aspect=module.get("ASPECT", "wide"))

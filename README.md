@@ -2,7 +2,7 @@
 
 Make short films on a Mac with native Metal rendering. Give a local agent a brief, edit a JSON scene, or write a Python shot with custom Metal shaders and sound. This independent fork of [Nick’s Ashen Engine](https://github.com/nkieswetter/ashen-engine) includes the original Bridge flight.
 
-[**Agent instructions**](AGENTS.md) · [**Features**](FEATURES.md) · [**Mac setup**](ONBOARDING.md) · [**MCP tools**](STUDIO.md#connecting-an-mcp-client) · [**Python shots**](STUDIO.md#python-shots) · [**Download source**](https://github.com/embwl0x/ashen-engine/archive/refs/heads/main.zip)
+[**Agent instructions**](AGENTS.md) · [**Features**](FEATURES.md) · [**Sound**](SOUND.md) · [**Mac setup**](ONBOARDING.md) · [**MCP tools**](STUDIO.md#connecting-an-mcp-client) · [**Python shots**](STUDIO.md#python-shots) · [**Download source**](https://github.com/embwl0x/ashen-engine/archive/refs/heads/main.zip)
 
 ## Astra 6.3 · The Tidal Engine
 
@@ -10,7 +10,7 @@ Make short films on a Mac with native Metal rendering. Give a local agent a brie
 
 [**4K60 original · 310 MiB**](https://github.com/embwl0x/ashen-engine/releases/download/astra-tidal-engine-4k60/Astra-6.3-The-Tidal-Engine-4K60.mp4) · [**1080p60 download · 40 MiB**](https://github.com/embwl0x/ashen-engine/releases/download/astra-tidal-engine-4k60/Astra-6.3-The-Tidal-Engine-1080p60.mp4) · [Editable source](examples/astra_tidal_engine.py) · [Recreate the film](ASTRA.md)
 
-The full 17.5-second film has a stereo score and 1,050 frames rendered on Apple Silicon. The silent animation above shows excerpts at about 15 fps. Listen for the mechanical pulse and the pause before the title. One Python shot builds the traveler, mechanism, ice field, eclipse, lettering and score with no external art or audio files.
+The full 17.5-second film has a stereo score and 1,050 frames rendered on Apple Silicon. The silent animation above shows excerpts at about 15 fps. Listen for the mechanical pulse and the pause before the title. One Python shot builds the traveler, mechanism, ice field, eclipse and lettering. A single line selects the built-in `astra` score. The film uses no external art or audio files.
 
 ## Give this repo to your agent
 
@@ -52,6 +52,18 @@ For an optional example film, run
 ```
 
 The board shows six moments from [Halo](examples/halo.json). The render creates a silent three-second H.264 movie at 1080p60. Each command that renders a shot prints JSON with a `file` path and a `receipt` under `takes/`.
+
+## Music and sound effects
+
+Add `--soundtrack auto` to a render for orchestral music and accents timed to likely cuts. You can also score an existing video without redrawing a frame, or compose a theme with a few lines of notes.
+
+```sh
+./run.sh agent render halo --soundtrack auto
+./run.sh agent sound 8 --mix @examples/ashen_theme.json
+./run.sh agent score /path/to/movie.mp4 --soundtrack cinematic --cue 2:reveal
+```
+
+The engine synthesizes stereo WAVs locally. Movies with audio and imported clips use FFmpeg. [Sound guide](SOUND.md) · [Editable theme](examples/ashen_theme.json) · [Bridge cue sheet](examples/bridge_sound.json)
 
 ## Film on Metal
 
