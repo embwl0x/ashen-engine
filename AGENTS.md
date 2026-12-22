@@ -32,7 +32,7 @@ Check `./run.sh agent capabilities` or MCP `ashen_capabilities` for GPU support.
 | Multiple shots with music and titles | [Astra 6.3](ASTRA.md) shows the five shots, render flags and edit points. Use the local CLI for Python. Preview at 4.95 seconds to check the mechanism. |
 | Original Bridge flight | `./run.sh photo` for the arch and `./run.sh full --fps 60` for the movie. [Bridge guide](MAC.md#bridge) |
 
-Replace `SCENE` with a `.json` path, a saved revision or a name from `./run.sh agent describe`. For Python replace `FILE.py` with the trusted script path. Prefer the installed guides for that version. Studio 120 predates the following examples.
+Replace `SCENE` with a `.json` path, a saved revision or a name from `./run.sh agent describe`. For Python replace `FILE.py` with the trusted script path. The examples below ship in Studio Director. If a requested example is missing, [upgrade alongside the existing installation](ONBOARDING.md#2-get-the-engine). Keep the original takes and use their scene files for revisions.
 
 | Starting point | Discover one control | Review |
 | --- | --- | --- |
@@ -45,7 +45,7 @@ Replace `SCENE` with a `.json` path, a saved revision or a name from `./run.sh a
 
 Prefix each discovery command with `./run.sh`. For MCP use `ashen_guide`, `ashen_schema` and the render tool's input schema.
 
-For [prop handling](CHARACTERS.md#pick-up-a-prop), check `./run.sh agent describe person grasp` on the installed copy. Use `./run.sh agent inspect pickup --at 1.45` to see a hold. Check `grasp_summary` for missed contacts after rendering. The Studio 120 release predates this control.
+For [prop handling](CHARACTERS.md#pick-up-a-prop), check `./run.sh agent describe person grasp` on the installed copy. Use `./run.sh agent inspect pickup --at 1.45` to see a hold. Check `grasp_summary` for missed contacts after rendering.
 
 For a sequence of actions, run `./run.sh agent validate arrival` and check `routes.hero.cut_short`. Try `./run.sh agent render arrival --footsteps` to hear the contacts or `./run.sh agent call < examples/gesture.request.json` to see a hand close-up.
 
@@ -58,9 +58,9 @@ For a sequence of actions, run `./run.sh agent validate arrival` and check `rout
 
 ## When the brief includes sound
 
-Check `sound` in the capability report. Synthesized WAVs work after setup. Movies with sound need FFmpeg, and scoring an existing movie also needs ffprobe.
+Check `sound` in the capability report. Music and effects WAVs work after setup. Movies with sound and spoken dialogue need FFmpeg. Check `sound.dialogue` for local voice support. Scoring an existing movie also needs ffprobe.
 
-- **New film** — add `--soundtrack auto` to the plan and render. For a precise hit, use `--soundtrack cinematic --cue 2:reveal` with the time in seconds. A plain JSON render is silent.
+- **New film** — add `--soundtrack auto` to the plan and render. For a precise hit, use `--soundtrack cinematic --cue 2:reveal` with the time in seconds. A plain JSON render is silent. For dropped objects add `--impacts`. For a talking character, pair [mouth poses](PERFORMANCE.md) with [timed dialogue](SOUND.md#dialogue-and-room-sound).
 - **Audio only** — run `./run.sh agent sound 8 --mix @examples/ashen_theme.json` or call `ashen_sound` with `seconds` and [musical parts or cues](SOUND.md#direct-a-mix).
 - **Change the score** — reuse the returned movie `take` with `./run.sh agent score TAKE --replace-audio --soundtrack ambient` or `ashen_score` with `replace_audio: true`. Omit the replacement flag to layer sound over the first audio track. The CLI also accepts a movie path.
 

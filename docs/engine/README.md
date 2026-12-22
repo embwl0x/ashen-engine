@@ -1,4 +1,4 @@
-# Ashen Engine for Apple Silicon
+# Ashen Engine for Apple Silicon · Studio Director
 
 Start with `AGENTS.md` for an agent or `ONBOARDING.md` for manual setup. This folder is already the extracted engine. Check the prerequisites in step 1, then go to step 3.
 
@@ -8,11 +8,11 @@ Start with `AGENTS.md` for an agent or `ONBOARDING.md` for manual setup. This fo
 ./run.sh agent preview start
 ```
 
-Open the PNG at `file` and check the Metal device in `receipt`. Keep this directory for future work. The first setup downloads Python and the locked dependencies. Audio in movies requires FFmpeg.
+Open the PNG at `file` and check the Metal device in `receipt`. Keep this directory for future work. The first setup downloads Python and the locked dependencies. Movies with audio, local recordings and spoken dialogue need FFmpeg. Speech uses the installed macOS voice.
 
 An agent can use the launcher directly without a plugin. Try `./run.sh agent describe` for actions and `./run.sh agent call < examples/lake.request.json` for a three-second movie with sound.
 
-Start with [a two-angle scene](DIRECTING.md) or choose [glass and light](OPTICS.md), [carrying a load](MOVEMENT.md), [dialogue](PERFORMANCE.md) or [water and physical interaction](DYNAMICS.md). Run `./run.sh agent describe person speech` to see one field. The Studio 120 download predates these controls. Use this extracted package for them.
+Start with [a two-angle scene](DIRECTING.md) or choose [glass and light](OPTICS.md), [carrying a load](MOVEMENT.md), [dialogue](PERFORMANCE.md) or [water and physical interaction](DYNAMICS.md). Run `./run.sh agent describe person speech` to see one field. To revise an older shot, pass its saved `scene.json` to the launcher in this folder. Revision IDs are local to each installation.
 
 Studio defaults to 60 fps. For 120 fps, try `./run.sh agent render halo --fps 120`. See [frame rates and timing](STUDIO.md#render-at-120-fps) for 4K and JSON options.
 
