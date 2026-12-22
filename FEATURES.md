@@ -7,6 +7,7 @@
 | The user wants | Use | Start with |
 | --- | --- | --- |
 | A scene built from shapes, camera moves or precise edits | JSON through the CLI or [11 MCP tools](STUDIO.md#all-11-tools) | [Minimal scene](examples/start.json) · [Animated scene](examples/halo.json) |
+| A person, a portrait or a walk | [Procedural adult characters](CHARACTERS.md) through JSON, MCP or Python | [Editable person](examples/person.json) · `./run.sh agent board person` |
 | Original geometry, procedural motion, custom Metal or a soundtrack | Trusted Python through the local CLI | [Short shot](STUDIO.md#python-shots) · [Complete film with music](examples/observatory.py) |
 | A custom rendering loop, PNG sequence or reusable mesh | [Core](MAC.md#core-and-custom-scenes) | [Constructors](Ashen%20Core/API.md#constructors-and-limits) |
 | The original eight-second city flight | [Bridge](MAC.md#bridge) | `./run.sh photo` for the arch |
@@ -32,6 +33,7 @@ For [MCP over stdio](STUDIO.md#connecting-an-mcp-client), launch `./run.sh agent
 
 | Technique | Controls |
 | --- | --- |
+| [People](CHARACTERS.md) | `person` in JSON or `s.person()` in Python. Adjust body and face proportions, clothing and motion. Geometry and animation are generated locally. |
 | Shapes and scenery | `sphere`, `ring`, `box`, `cylinder`, `terrain`, `city`, `sparks`. Set ring thickness with `tube`, population with `count` for cities or sparks, and `seed` for repeatable procedural geometry. |
 | Custom models | Python `s.mesh` for indexed triangles. Pass reusable Core meshes to `s.add`. Use `lathe` for turned profiles, `prism` for extrusions and `Mesh` for custom normals. |
 | Materials and water | Hex color, roughness, metallic, grain, emission, reflection and shadow casting. Use `light.reflection_z` with a reflective surface or Python `s.water()` for one horizontal mirror plane. |
@@ -52,8 +54,8 @@ The commands below follow `./run.sh agent`. Substitute a scene name, JSON file o
 | Check composition | `inspect SCENE --at 1` projects bounds. `frame start --subject orb --fill .75` saves a static camera in a new revision. Inspect a still for occlusion. |
 | Check motion and fine detail | `board SCENE` shows six moments. `preview SCENE --at 1 --size hd` shows one. Choose a time within the shot. Both are SDR. |
 | Choose [lighting and quality](STUDIO.md#choosing-render-quality) | `standard` for native raster. For ray reflections and one diffuse bounce choose `quick` (50% per axis), `cinema` (75%) or `master` (native). Quick and Cinema use MetalFX. |
-| Tune the image | [Override](STUDIO.md#overrides-and-planning) lighting, GI samples, spatial scaling, exposure and MSAA. Repeat settings on every call. |
-| Plan the movie | `render SCENE --quality cinema --size 4k --fps 60 --dry-run` reports internal and output dimensions, frame count and format. Remove `--dry-run` to export. Encoder support depends on the Mac and output size. |
+| Tune the image | [Override](STUDIO.md#overrides-and-planning) lighting, GI samples, spatial scaling, exposure and MSAA. Repeat quality flags on each draw. Check [which flags each action accepts](STUDIO.md#which-arguments-go-where). |
+| Plan the movie | `render SCENE --quality cinema --size 4k --fps 60 --dry-run` reports internal and output dimensions, frame count and format. Remove `--dry-run` to export. [4K60 example](STUDIO.md#a-4k60-shot) |
 | Choose [delivery](STUDIO.md#output) | Wide, portrait or square. Draft, HD, full HD or 4K at 24, 30 or 60 fps. H.264 SDR MP4 for sharing, ProRes 422 SDR MOV for editing or HEVC Main 10 PQ MP4 for HDR. |
 | [Verify the take](STUDIO.md#verify-a-take) | Open the returned file and receipt. Check framing, dimensions, duration, playback rate and audio. Keep the scene or script and dependencies for revisions. |
 

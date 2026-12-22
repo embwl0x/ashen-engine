@@ -216,8 +216,9 @@ inline float3 traceLight(float3 from, float3 dir, primitive_acceleration_structu
             diffuse *= step(uv.z-.00035f, shadow.read(uint2(uv.xy * float(shadow.get_width()))));
     }
     float3 irradiance = diffuse * view.directionAndPower.w * view.sunlightAndAmbient.xyz;
-    float3 a = float3(tri[0].albedo);
-    float metallic = float3(tri[0].finish).y;
+    float3 a = float3(tri[0].albedo)*(1.f-bary.x-bary.y) +
+               float3(tri[1].albedo)*bary.x + float3(tri[2].albedo)*bary.y;
+    float metallic = tri[0].finish.z < 0 ? 0.f : tri[0].finish.y;
     float3 lit = a*(tri[0].emission + (1.f-.82f*metallic)*
                    (irradiance + view.sunlightAndAmbient.w * (.21f+.22f*normal.z)));
     float fog = exp(-view.horizonAndFog.w*hit.distance);
@@ -259,6 +260,64 @@ kernel void coreDenoise(texture2d<float,access::read> direct [[texture(0)]],
 typedef float4 CoreSurfaceResult;
 #endif
 
+// Generated characters store local millimetres or iris coordinates in finish.xy.
+// The coordinates move with the surface, even during a blink or a head turn.
+inline float3 figureSurface(float3 albedo, float3 finish, float3 n, float3 v, float3 light,
+                            float lit, float3 sun, float3 fill) {
+    int part = int(round(-finish.z));
+    float2 uv = finish.xy;
+    float rim = pow(1.f-saturate(dot(n,v)), 3.f);
+    float nl = dot(n,light);
+    float nh = saturate(dot(n,normalize(v+light)));
+    float3 base = albedo;
+    float3 diffuse = float3(saturate(nl));
+    float3 spec = float3(.02f*pow(nh,22.f));
+    float3 extra = float3(0);
+    float footprint = max(length(dfdx(uv)), length(dfdy(uv)));
+    if (part==1 || part==2) {
+        // Wavelength-dependent wrap and a broader secondary specular lobe.
+        float3 wrap = float3(.38f,.22f,.16f);
+        diffuse = saturate((nl+wrap)/(1.f+wrap));
+        float grain = coreGrain(float3(uv*3.8f,5.f))-.5f;
+        float pore = grain*(1.f-smoothstep(.12f,.6f,footprint));
+        float mottling = coreGrain(float3(uv*.34f,11.f))-.5f;
+        float freckles = smoothstep(.82f,.94f,coreGrain(float3(uv*.49f,87.f)))*
+                         (1.f-smoothstep(.4f,1.2f,footprint));
+        base *= 1.f-freckles*float3(.14f,.24f,.26f);
+        base *= 1.f+pore*.15f+mottling*float3(.07f,.13f,.13f);
+        spec = float3(.037f*pow(nh,28.f)+(part==2?.13f:.069f)*pow(nh,165.f))*(1.f+pore);
+        extra = base*(.14f*rim+float3(.18f,.043f,.02f)*pow(saturate(-nl),3.f)*rim)*sun;
+    } else if (part==3) {
+        float strand = .5f+.5f*sin(uv.x*5.f+4.f*coreGrain(float3(uv*.5f,1)))*
+                       (1.f-smoothstep(.32f,1.4f,footprint));
+        base *= .75f+.5f*strand;
+        spec = (.01f+.06f*strand)*float3(pow(nh,38.f));
+        extra = (.024f+base*.31f)*rim*(.3f+.7f*strand);
+    } else if (part==4) {
+        float r=length(uv), angle=atan2(uv.y,uv.x);
+        float w=clamp(footprint,.012f,.28f);
+        float fibre = coreGrain(float3(uv/max(.04f,r)*46.f,r*3.f));
+        float3 iris = base*(.56f+.82f*fibre+.16f*sin(61.f*angle+5.f*r));
+        iris *= 1.f-.68f*smoothstep(.74f,.98f,r);
+        iris = mix(float3(.003f,.002f,.005f),iris,smoothstep(.38f-w,.38f+w,r));
+        base = mix(iris,float3(.63f,.57f,.53f),smoothstep(.98f-w,1.f+w,r));
+        base *= (.91f-.54f*smoothstep(.04f,.94f,uv.y))*
+                (1.f-.37f*smoothstep(.86f,2.32f,r));
+        float glint = length(uv-float2(-.32f,.34f));
+        extra = float3(1.35f)*(1.f-smoothstep(.08f,.13f+w,glint))
+              + float3(.54f)*(1.f-smoothstep(.02f,.07f+w,length(uv-float2(.27f,.28f))));
+        spec = float3(.012f*pow(nh,32.f));
+    } else if (part==5) {
+        float weave=sin(uv.x*4.f)*sin(uv.y*4.f);
+        base *= 1.f+.06f*weave*(1.f-smoothstep(.24f,.8f,footprint));
+        extra = rim*(base*.36f+.017f);
+        spec *= .26f;
+    } else if (part==7) {
+        spec = float3(0);
+    }
+    return base*fill + lit*sun*(base*diffuse+spec*saturate(3.f*nl)) + extra;
+}
+
 fragment CoreSurfaceResult coreSurface(CoreVaryings in [[stage_in]],
                             constant CoreView &view [[buffer(1)]],
                             depth2d<float, access::read> shadow [[texture(0)]],
@@ -269,7 +328,28 @@ fragment CoreSurfaceResult coreSurface(CoreVaryings in [[stage_in]],
                             , const device CoreVertex *mesh [[buffer(3)]]
 #endif
                             ) {
-    float lit = coreVisibility(in.lightClip, view.viewportAndFlags.z > 0.f, shadow, slopes);
+    float4 lightClip = in.lightClip;
+    if (in.finish.z < 0.f) {
+        // An offset along the sculpted normal reduces self-shadow speckle on
+        // features whose thickness is close to a single shadow-map texel.
+        lightClip += view.sunMatrix * float4(normalize(in.normal)*.0013f,0);
+        lightClip.z -= .00022f*lightClip.w;
+    }
+    float lit = coreVisibility(lightClip, view.viewportAndFlags.z > 0.f, shadow, slopes);
+    if (in.finish.z < 0.f && view.viewportAndFlags.z > 0.f) {
+        // Smooth the contact transition over the cheek and under the eyebrows.
+        float3 uvw = lightClip.xyz/lightClip.w*.5f+.5f;
+        int side = int(shadow.get_width());
+        float cover = 0.f;
+        for (int i=0; i<24; i++) {
+            float a = float(i)*2.399963f;
+            float2 d = .85f*sqrt(float(i))*float2(cos(a),sin(a));
+            int2 sampleXY = int2(uvw.xy*float(side)+d);
+            float depth = shadow.read(uint2(clamp(sampleXY,int2(0),int2(side-1))));
+            cover += smoothstep(.00015f,.0028f,uvw.z-depth);
+        }
+        lit = 1.f-cover*(1.f/24.f);
+    }
     float mirrorMode = view.viewportAndFlags.w;
     float3 p = in.worldPoint;
     if (mirrorMode < 0.f && (p.z < view.eyeAndPlane.w + .002f || in.reflection > 0.f))
@@ -279,22 +359,30 @@ fragment CoreSurfaceResult coreSurface(CoreVaryings in [[stage_in]],
     float3 v = normalize(eyeVector);
     float3 light = view.directionAndPower.xyz;
     float nl = max(dot(n,light), 0.f);
-    float variation = in.finish.z * (.55f*(coreGrain(p*2.5f)-.5f) + .38f*(coreGrain(p*18.f)-.5f));
+    bool figure = in.finish.z < 0.f;
+    float roughness = figure ? .57f : in.finish.x;
+    float metalness = figure ? 0.f : in.finish.y;
+    float variation = max(0.f,in.finish.z) * (.55f*(coreGrain(p*2.5f)-.5f) + .38f*(coreGrain(p*18.f)-.5f));
     float3 base = in.albedo * (1.f + variation);
     float3 sky = mix(float3(.50,.43,.39), float3(.81,.94,1.13), .5f+.5f*n.z);
-    float shine = pow(max(dot(n, normalize(light+v)), 0.f), mix(170.f,5.f,in.finish.x*in.finish.x));
-    float3 spec = mix(float3(.055), base, in.finish.y) * (1.f-.72f*in.finish.x) * shine;
+    float shine = pow(max(dot(n, normalize(light+v)), 0.f), mix(170.f,5.f,roughness*roughness));
+    float3 spec = mix(float3(.055), base, metalness) * (1.f-.72f*roughness) * shine;
     float rim = pow(1.f-saturate(dot(n,v)), 3.f);
     float3 radiance = view.sunlightAndAmbient.w * sky * base
                     + lit * view.directionAndPower.w * view.sunlightAndAmbient.xyz
                       * (base*nl + spec*nl*2.8f);
-    radiance += in.finish.y * (.08f+.28f*rim)*sky*base;
+    radiance += metalness * (.08f+.28f*rim)*sky*base;
+    if (figure) {
+        radiance = figureSurface(base,in.finish,n,v,light,lit,
+                                 view.directionAndPower.w*view.sunlightAndAmbient.xyz,
+                                 view.sunlightAndAmbient.w*sky);
+    }
     radiance += in.emission * base;
 #if ASHEN_RT
     float3 facing = dot(n,v) < 0 ? -n : n;
     float3 origin = p + facing * max(.0009f, length(p)*.00001f);
-    float gloss = 1.f - in.finish.x;
-    float mirrorWeight = max(in.reflection, in.finish.y*(.18f+.78f*gloss*gloss));
+    float gloss = 1.f - roughness;
+    float mirrorWeight = max(in.reflection, metalness*(.18f+.78f*gloss*gloss));
     float3 ideal = reflect(-v,facing);
     float3 dx = dfdx(ideal), dy = dfdy(ideal);
     if (mirrorWeight > .001f) {
@@ -316,13 +404,13 @@ fragment CoreSurfaceResult coreSurface(CoreVaryings in [[stage_in]],
         } else {
             reflected = traceLight(origin,dir,sceneAS,mesh,view,shadow,true);
         }
-        float3 tint = mix(float3(1),base,in.finish.y);
+        float3 tint = mix(float3(1),base,metalness);
         float weight = mirrorWeight * (in.reflection>0.f ? .46f+.54f*rim : 1.f);
         radiance = mix(radiance - in.emission*base, reflected*tint, weight) + in.emission*base;
     }
 #if ASHEN_GI
     float3 bounce = 0;
-    float diffuseWeight = (1.f-in.finish.y)*(1.f-in.reflection);
+    float diffuseWeight = (1.f-metalness)*(1.f-in.reflection);
     if (diffuseWeight > .001f && in.emission < .01f) {
         // Cosine-weighted Fibonacci hemisphere. Screen-stable phase between frames.
         float3 axis = abs(facing.z)<.995f ? float3(0,0,1) : float3(0,1,0);

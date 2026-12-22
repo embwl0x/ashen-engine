@@ -102,10 +102,21 @@ TRANSFORM = {"position": XYZ, "rotation": array(number(-36000, 36000)),
 MATERIAL = {"color": {"type": "string", "pattern": "^#[a-fA-F0-9]{6}$"},
             "roughness": UNIT, "metallic": UNIT, "grain": UNIT, "reflection": UNIT,
             "emission": number(0, 16)}
-SHAPES = ("sphere", "ring", "box", "cylinder", "terrain", "city", "sparks")
+PERFORMANCE = {"look": number(-85,85), "nod": number(-40,40), "smile": number(-1,1),
+               "gaze": array(number(-.65,.65), 2, 2), "brow": number(-1,1), "blink": UNIT,
+               "left_wrist": array(number(-1,1)), "right_wrist": array(number(-1,1))}
+PERSON = record({
+    "motion": choice("idle", "walk", "run"), "tempo": number(.1,3),
+    "in_place": {"type":"boolean"}, "phase": UNIT, "height": number(1.35,2.25),
+    "build": number(.72,1.48), "shoulders": number(.75,1.32), "hips": number(.75,1.32),
+    "jaw": number(-1,1), "style": UNIT, "cut": choice("swept","bun","none"),
+    **{k:MATERIAL["color"] for k in ("skin","hair","eyes","trousers","shoes")},
+    **PERFORMANCE})
+SHAPES = ("sphere", "ring", "box", "cylinder", "terrain", "city", "sparks", "person")
 OBJECT = {**TRANSFORM, "material": {"type": "string", "pattern": ID},
           "shape": choice(*SHAPES), "casts_shadow": {"type": "boolean"},
-          "seed": SEED, "tube": number(.002, .99), "count": number(1, 4000, "integer")}
+          "seed": SEED, "tube": number(.002, .99), "count": number(1, 4000, "integer"),
+          "person": PERSON}
 SCENE = record({
     "version": choice("1"), "duration": number(.1, 60), "aspect": choice("wide", "portrait", "square"),
     "camera": record(CAMERA, "eye", "target"), "light": record(LIGHT),
@@ -122,6 +133,9 @@ ANIMATED = {"camera": CAMERA, "light": LIGHT, "objects": TRANSFORM,
 def track_spec(name, data):
     parts = name.split(".")
     group = parts[0]
+    if (len(parts)==4 and group=="objects" and parts[2]=="person" and parts[3] in PERFORMANCE
+            and data["objects"].get(parts[1],{}).get("shape")=="person"):
+        return PERFORMANCE[parts[3]]
     if (group in ANIMATED and parts[-1] in ANIMATED[group]
             and ((group in ("camera", "light") and len(parts) == 2)
                  or (group in ("objects", "materials") and len(parts) == 3 and parts[1] in data[group]))):
@@ -136,7 +150,7 @@ def check(data):
         if item["material"] not in data["materials"]:
             raise Problem(path + ".material", "Choose " + ", ".join(data["materials"]))
         for key, shapes in (("tube", ("ring",)), ("count", ("sparks", "city")),
-                            ("seed", ("terrain", "city", "sparks"))):
+                            ("person", ("person",)), ("seed", ("terrain", "city", "sparks", "person"))):
             if key in item and item["shape"] not in shapes:
                 raise Problem(path + "." + key, "Only used by " + ", ".join(shapes))
     for name, keys in data.get("tracks", {}).items():

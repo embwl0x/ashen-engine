@@ -65,6 +65,8 @@ def _geometry(scene, shadows):
         chunk[:, :3] = item.mesh.positions @ transforms[i].T + item.position
         chunk[:, 3:6] = item.mesh.normals @ inverse[i]
         chunk[:, 6:] = attributes[mat]
+        if hasattr(item.mesh, "surface"):
+            chunk[:, 6:12] = item.mesh.surface
         start = end
     normals = vertices[:, 3:6]
     normals /= np.linalg.norm(normals, axis=1, keepdims=True)

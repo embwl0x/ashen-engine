@@ -36,7 +36,7 @@ def pose(data, time):
         dest = out
         *parts, field = name.split(".")
         for key in parts:
-            dest = dest[key]
+            dest = dest.setdefault(key, {})
         dest[field] = sample(keys, time, data.get("ease") == "smooth")
     return out
 
@@ -86,11 +86,17 @@ class Shot:
         self.triangles = 0
         cache = {}
         for key, item in data["objects"].items():
-            signature = tuple(item.get(k) for k in ("shape", "seed", "count", "tube"))
-            if signature not in cache:
-                cache[signature] = geometry(item)
-            mesh = self.meshes[key] = cache[signature]
-            self.triangles += len(mesh.normals)//3
+            if item["shape"] == "person":
+                from .person import Person, figure_triangles
+                figure = Person(item, data["materials"][item["material"]]["color"])
+                self.meshes[key] = figure
+                self.triangles += figure_triangles(item.get("person", {}).get("cut","swept"))
+            else:
+                signature = tuple(item.get(k) for k in ("shape", "seed", "count", "tube"))
+                if signature not in cache:
+                    cache[signature] = geometry(item)
+                mesh = self.meshes[key] = cache[signature]
+                self.triangles += len(mesh.normals)//3
             if self.triangles > 750000:
                 raise Problem("$.objects." + key, "Reduce the scene to 750,000 triangles or fewer")
 
@@ -106,8 +112,13 @@ class Shot:
             mesh = self.meshes[key]
             if isinstance(mesh, Sparks):
                 mesh = mesh.at(time)
-            scene.add(mesh, materials[item["material"]],
-                      **{k: item[k] for k in ("position","rotation","scale","casts_shadow") if k in item})
+            if item["shape"] == "person":
+                mesh = mesh.build(time, item.get("person", {}))
+            instance = scene.add(mesh, materials[item["material"]],
+                                 **{k: item[k] for k in ("position","rotation","scale","casts_shadow") if k in item})
+            if item["shape"] == "person":
+                from .person import rig
+                rig(instance)
         return scene, Camera(**p["camera"])
 
 
@@ -118,14 +129,26 @@ def bounds(instance):
 
 def reframe(shot, subject, time, occupancy, aspect):
     """Fit a sphere around a subject, preserving the view direction."""
+    subject, _, detail = subject.partition(".")
     if subject not in shot.meshes:
         raise Problem("subject", "Choose " + ", ".join(shot.meshes))
     scene, camera = shot.frame(time)
     item = scene.objects[list(shot.meshes).index(subject)]
-    lo, hi = bounds(item)
-    centre = (lo+hi)*.5
-    points = item.mesh.positions @ item.transform.T + item.position
-    radius = np.linalg.norm(points-centre, axis=1).max()
+    if detail:
+        if not hasattr(item, "joints") or detail not in ("head","chest"):
+            raise Problem("subject", "Use a whole object, PERSON.head or PERSON.chest")
+        joints = item.joints
+        centre = joints["head"].copy()
+        if detail == "chest":
+            centre = (centre + joints["chest"])*.5
+        params = shot.data["objects"][subject].get("person",{})
+        scale = np.linalg.norm(item.transform,axis=0).max()*params.get("height",1.75)/1.75
+        radius = (.155 if detail=="head" else .31)*scale*(1+.2*params.get("style",0))
+    else:
+        lo, hi = bounds(item)
+        centre = (lo+hi)*.5
+        points = item.mesh.positions @ item.transform.T + item.position
+        radius = np.linalg.norm(points-centre, axis=1).max()
     slope = math.tan(math.radians(camera.fov/2)) * occupancy * min(aspect, 1)
     distance = max(radius + camera.near * 2, radius / math.sin(math.atan(slope)))
     if distance + radius >= camera.far:
@@ -151,6 +174,9 @@ def framing(shot, scene, camera, aspect):
         elif np.any(np.abs(clip[:, :3]) > w):
             state = "partial"
         record = report[name] = {"frame": state}
+        if hasattr(obj, "joints"):
+            record["joints"] = {k:v.round(5).tolist() for k,v in obj.joints.items()}
+            record["contacts"] = obj.contacts
         if w.min() > 1e-6:
             xy = clip[:, :2] / w * [.5, -.5] + .5
             record["box"] = np.concatenate((xy.min(0), xy.max(0))).round(3).tolist()

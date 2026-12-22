@@ -8,11 +8,15 @@
 - [Feature index](https://raw.githubusercontent.com/embwl0x/ashen-engine/main/FEATURES.md) — Match an idea to scene tools, shaders, audio, rendering, export, Core or Bridge.
 - [Setup](https://raw.githubusercontent.com/embwl0x/ashen-engine/main/ONBOARDING.md) — Check prerequisites, clone, build and verify the first image.
 - [Shot reference](https://raw.githubusercontent.com/embwl0x/ashen-engine/main/STUDIO.md) — Python, custom Metal, MCP tools, quality presets, revisions and output.
+- [Characters](https://raw.githubusercontent.com/embwl0x/ashen-engine/main/CHARACTERS.md) — Procedural adult bodies, faces, clothing and motion through JSON, MCP and Python.
 - [Mac reference](https://raw.githubusercontent.com/embwl0x/ashen-engine/main/MAC.md) — Bridge, troubleshooting and timings.
 
 ## Examples
 
 - [Gold sphere](https://raw.githubusercontent.com/embwl0x/ashen-engine/main/examples/start.json) — Minimal JSON scene.
+- [Person](https://raw.githubusercontent.com/embwl0x/ashen-engine/main/examples/person.json) — Editable character scene.
+- [Afterglow](https://raw.githubusercontent.com/embwl0x/ashen-engine/main/examples/afterglow.py) — Direct the eyes, head turn and smile in a close-up.
+- [The Crossing](https://raw.githubusercontent.com/embwl0x/ashen-engine/main/examples/crossing.py) — Follow a walking character using a joint position.
 - [Halo](https://raw.githubusercontent.com/embwl0x/ashen-engine/main/examples/halo.json) — Camera tracks and ray-traced reflections.
 - [First Light](https://raw.githubusercontent.com/embwl0x/ashen-engine/main/examples/observatory.py) — Original meshes, shaders and stereo score.
 

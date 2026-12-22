@@ -1,0 +1,24 @@
+{
+  "version": "1", "duration": 2.08,
+  "camera": {"eye": [2.4, -2.1, 1.14], "target": [0, 0, 0.94], "fov": 42},
+  "light": {"direction": [0.85, -0.66, 0.53], "power": 2.3, "ambient": 0.55,
+            "color": [1, 0.81, 0.67], "horizon": [0.52,0.65,0.72],
+            "zenith": [0.08,0.17,0.31], "fog": 0.016},
+  "materials": {
+    "jacket": {"color":"#206175"},
+    "stage": {"color":"#a4998b"},
+    "wall": {"color":"#374858"}
+  },
+  "objects": {
+    "hero": {"shape":"person", "material":"jacket", "seed":7,
+             "person":{"motion":"walk", "cut":"bun", "skin":"#be805f", "look":16, "smile":0.26}},
+    "ground": {"shape":"box","material":"stage","scale":[12,14,0.1],"position":[0,0,-0.1]},
+    "backdrop": {"shape":"box","material":"wall","scale":[1,48,10],"position":[-4,0,0],"casts_shadow":false},
+    "return_wall": {"shape":"box","material":"wall","scale":[16,1,10],"position":[0,5,0],"casts_shadow":false}
+  },
+  "tracks":{
+    "camera.eye":[[0,[2.4,-2.1,1.14]],[2.08,[2.4,-4.42,1.14]]],
+    "camera.target":[[0,[0,0,0.94]],[2.08,[0,-2.32,0.94]]],
+    "objects.hero.person.look":[[0,4],[1.3,29],[2.08,26]]
+  }
+}

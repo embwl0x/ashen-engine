@@ -145,7 +145,10 @@ def render(shot, action, args, revision):
     if action == "preview":
         boxes = report["framing"]
         if len(boxes) <= 12:
-            result["framing"] = boxes
+            # Keep the reply compact. Full rig coordinates stay in the receipt
+            # and are available from inspect without another draw.
+            result["framing"] = {key:{k:v for k,v in box.items() if k != "joints"}
+                                 for key,box in boxes.items()}
         else:
             result["objects"] = len(boxes)
             result["outside"] = sum(v["frame"] == "outside" for v in boxes.values())

@@ -23,6 +23,7 @@ Use ./run.sh full --help for the available camera and output options.
   ./run.sh agent preview halo --quality cinema
   ./run.sh agent guide                       JSON scene and command guide
   ./run.sh agent preview start               Render a data-only scene
+  ./run.sh agent board person                Direct a built-in animated character
   ./run.sh agent serve                       Local MCP over stdio
 
   ./run.sh core render meridian --output takes/meridian.png

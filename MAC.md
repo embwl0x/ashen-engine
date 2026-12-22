@@ -2,7 +2,7 @@
 
 [Install Ashen](ONBOARDING.md) · [Agent guide](AGENTS.md) · [Feature index](FEATURES.md) · [Quality and export](STUDIO.md#choosing-render-quality) · [Troubleshooting](#troubleshooting)
 
-Use the launcher from the checkout root. `./run.sh help` lists the main commands. Shot commands print JSON. Bridge commands print progress and the take folder.
+Use the launcher from the checkout root. `./run.sh help` lists the main commands. Running `./run.sh` alone renders a Bridge photo. Use `./run.sh agent preview start` for one small Studio still. Shot commands print JSON. Bridge commands print progress and the take folder.
 
 ## Bridge
 
@@ -19,7 +19,7 @@ Use the launcher from the checkout root. `./run.sh help` lists the main commands
 Full-size modes use 1920 × 1080 with eight time and subpixel offsets per frame. At 60 fps the shutter covers the same fraction of a shorter frame interval. Preview and still keep their fixed draft sampling. The launcher prints each new take folder. It never resumes over a previous flight.
 
 - Choose `--format mp4` (default), `--format webm`, `--format both` or `--format png` for videos. All modes retain lossless PNGs.
-- MP4 uses AVFoundation and requires hardware H.264 encoding. To retry an interrupted export, run `./run.sh encode takes/NAME` on the complete take. WebM uses the original Pillow writer.
+- MP4 uses AVFoundation and requires hardware H.264 encoding. To retry an interrupted export, run `./run.sh encode takes/NAME` on a completed `preview`, `crossing` or `full` take. It preserves existing movies. WebM uses the original Pillow writer.
 - A finished render includes `receipt.json` and `settings.json`. The receipt identifies the shader, device, input checks, camera samples, scene geometry and timings. A missing receipt means the take is incomplete.
 - Use `./run.sh photo --edit Lower.json` for the alternate camera. To direct a shot, copy a take's settings to a new file and pass its path after `--edit`. Adjust `lower_metres` from 0 to 3, the three `sun_xyz` components from −1 to 1 with Z above 0.05, `stone_rgb` multipliers from 0 to 2 and the `slate_blocks` switch. The gate always uses the original settings.
 - Run `./run.sh compare OLD NEW` with two Metal take folder names under `takes/` using the same mode and frame rate. Open `takes/Compare.html` to inspect the pair. Use `--output Another.html` for another comparison.
@@ -31,7 +31,7 @@ Full-size modes use 1920 × 1080 with eight time and subpixel offsets per frame.
 ./run.sh shot examples/observatory.py render --size 4k
 ```
 
-[First Light](examples/observatory.py) runs for six seconds. The board needs only the Mac setup. The stereo score requires FFmpeg on PATH. See [Python shots](STUDIO.md#python-shots) for the script API and [JSON scenes](STUDIO.md#data-edits-and-agent-tools) for editable data.
+[First Light](examples/observatory.py) runs for six seconds. The board needs only the Mac setup. The stereo score requires FFmpeg on PATH. See [Python shots](STUDIO.md#python-shots) for the script API, [JSON scenes](STUDIO.md#data-edits-and-agent-tools) for editable data and [characters](CHARACTERS.md) for people and motion.
 
 ## Core and custom scenes
 
@@ -75,7 +75,9 @@ The two 30 fps runs used identical time and subpixel samples and the same genera
 | --- | --- |
 | Launcher reports the wrong architecture or missing tools | Follow the [native Mac checks](ONBOARDING.md). If a GUI agent cannot find a command, compare its PATH with the shell where the command works. |
 | Incomplete `.venv-metal` or a package hash error | Preserve the checkout and takes. Check disk space, internet access and the lockfile. Use a separate clean checkout for recovery if needed. Leave hash verification enabled. |
-| `agent` or `halo` is unknown | Check the repository URL and branch. The current fork on `main` includes `mac/studio/quality.py`. |
+| `agent`, `halo` or `person` is unknown | Check the repository URL and branch. The current fork includes `mac/studio/quality.py` and `examples/person.json`. Restart the MCP process after updating its checkout. |
+| An action rejects a flag | [Check the action’s arguments](STUDIO.md#which-arguments-go-where). In particular, omit `--size` and `--codec` on a storyboard. |
+| A scene revision is unavailable | Check which checkout the agent or MCP client uses. For JSON, pass the earlier take’s `scene.json` in the CLI or its contents as the MCP `scene`. For Python use the original script and assets. |
 | Ray tracing, MetalFX or HEVC is unavailable | Read `./run.sh agent capabilities`. Apply the suggested settings when they satisfy the brief. For a basic preview use `./run.sh agent preview start` with default settings. Disclose any requested feature that cannot run. |
 | MCP cannot launch or times out | Run setup first. Use an executable absolute launcher path, `agent` and `serve` as separate arguments, and a timeout long enough for the movie. Check for a completed take before retrying. [MCP guide](STUDIO.md#connecting-an-mcp-client) |
 | Scene edits disappear | Pass the latest revision ID and the quality options again. If an animation track drives the field, update the track. |

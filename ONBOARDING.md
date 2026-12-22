@@ -2,7 +2,9 @@
 
 [Agent quick reference](AGENTS.md) · [Shot and MCP guide](STUDIO.md) · [Windows setup](WINDOWS.md) · [Windows assistant guide](docs/windows-onboarding.md)
 
-This is the Mac fork. It includes the original Core and Bridge sources and artwork. Use the current `main` branch for Cinema and the agent tools. The older release ZIPs are snapshots of earlier versions.
+This Mac fork includes Core, Bridge and the original artwork. Use the current `main` branch for the latest features. Older release ZIPs are snapshots.
+
+**Returning to a working Mac?** Open the existing checkout. Run `./run.sh agent capabilities` there and continue with [the brief](AGENTS.md#turn-a-brief-into-a-film). If the user asked to verify setup, [check a preview](#3-build-locally-and-verify-metal) first.
 
 ## 1. Find the Mac and check the tools
 
@@ -18,13 +20,13 @@ command -v uv
 
 Expect `Darwin arm64` and paths to the tools. If you see `Darwin x86_64`, check `sysctl -in sysctl.proc_translated`. A result of `1` means the process is running under Rosetta. Reopen a native terminal on that Mac. Intel Macs are unsupported.
 
-Install only missing prerequisites within the user's permissions.
+Install only missing prerequisites within the user's permissions. If the shell cannot find an existing uv installation, check `$HOME/.local/bin` and `/opt/homebrew/bin` first.
 
 | Missing tool | How to proceed |
 | --- | --- |
 | Apple developer tools or Git | Run `xcode-select --install` and let the user complete the [Apple installer](https://developer.apple.com/documentation/xcode/installing-the-command-line-tools). Check `xcrun --find clang++` again when it finishes. A working Xcode installation also qualifies. |
-| uv | If Homebrew is already available, run `brew install uv`. Otherwise use the [official uv installation instructions](https://docs.astral.sh/uv/getting-started/installation/). The launcher also searches `$HOME/.local/bin` and `/opt/homebrew/bin`. |
-| FFmpeg | Optional for shots with a Python score. With Homebrew, use `brew install ffmpeg`. Check `command -v ffmpeg` in the shell running the shot. Silent MP4, ProRes and HDR exports use Apple frameworks. |
+| uv | If Homebrew is available, run `brew install uv`. Otherwise follow the standalone steps below. |
+| FFmpeg | Required only for Python soundtracks. Before a scored movie, check `command -v ffmpeg` in the shell running the shot. With Homebrew, use `brew install ffmpeg` if needed. Silent exports use Apple frameworks. |
 
 If uv is missing and Homebrew is unavailable, use the [versioned standalone installer](https://docs.astral.sh/uv/getting-started/installation/#standalone-installer). Download it into a fresh temporary folder and inspect it before execution.
 
@@ -45,14 +47,14 @@ Keep the same shell for these commands or use the actual path printed by the ins
 
 ## 2. Get the fork
 
-Use a writable folder the user has chosen. For a new checkout, run
+Reuse an existing checkout first. Check `git status -sb` and `git remote -v` there. Keep existing takes and edits. This fork's remote may have a name other than `origin`. If `mac/studio/quality.py` or `examples/person.json` is missing, check the branch and repository URL. A separate checkout can keep local changes isolated.
+
+For a fresh installation, start in a writable project folder and run
 
 ```sh
 git clone https://github.com/embwl0x/ashen-engine.git
 cd ashen-engine
 ```
-
-If the repository is already present, work in that checkout. Check `git status -sb` and `git remote -v` first. Keep existing takes and edits. The remote for this fork may have a name other than `origin`. If the current checkout lacks `mac/studio/quality.py`, check the branch and repository URL before updating. A separate fresh checkout is an option when local changes must stay isolated.
 
 A [current source ZIP](https://github.com/embwl0x/ashen-engine/archive/refs/heads/main.zip) also works. Extract it first. If the executable bit is missing, use `bash run.sh` for CLI commands. For direct MCP launch, restore it with `chmod +x run.sh`.
 
@@ -68,7 +70,10 @@ From the checkout root, run each command in order. Stop on a nonzero exit and ad
 
 The initial setup needs internet access. The [launcher](run.sh) uses uv to provision ARM64 CPython 3.14.11 and install the [pinned packages](mac-arm64.lock). It builds the native library in `.build/`. Python and its environment live in `.python/` and `.venv-metal/`. Keep the checkout in place. Subsequent renders can run offline.
 
-The capability report names the device and suggests render settings. The preview is the first actual draw. Read its JSON, open the PNG at `file` and check the JSON at `receipt`. Expect a gold sphere above water, `device.backend` equal to `Metal` and the Mac's GPU in `device.name`. If you already have a scene, preview it instead. The terminal prints paths on the rendering Mac.
+The capability report names the GPU in `device` and suggests render settings. The preview is the first actual draw. Its final JSON gives paths on the Mac.
+
+- Open the PNG at `file`. For `start`, expect a gold sphere above water.
+- Open the JSON at `receipt`. Check that `device.backend` is `Metal` and `device.name` matches the GPU in the capability report.
 
 ### When setup is complete
 
@@ -93,6 +98,8 @@ Inspect the six frames before the movie. The plan should show 180 frames at 60 f
 | Next task | Guide |
 | --- | --- |
 | Create a scene from a brief or add sound | [Python shots](STUDIO.md#python-shots) |
+| Direct a character | [Character guide](CHARACTERS.md) · [Example scene](examples/person.json) |
+| Render a 4K60 film | [4K60 workflow](STUDIO.md#a-4k60-shot) |
 | Revise an object or animate the camera | [JSON scenes](STUDIO.md#data-edits-and-agent-tools) |
 | Connect a local agent | [MCP setup](STUDIO.md#connecting-an-mcp-client) |
 | Reproduce the original city flight | [Bridge commands](MAC.md#bridge) |

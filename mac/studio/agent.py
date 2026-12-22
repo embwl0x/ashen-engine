@@ -18,12 +18,12 @@ from .direct import Script
 from .quality import PRESETS, CODECS, OPTIONS, feature_report
 from .render import ROOT, TAKES, SIZES, dimensions, render
 from .scene import Shot, framing, reframe
-from .schema import SCENE, ANIMATED, Problem, choice, number, record, validate
+from .schema import SCENE, ANIMATED, PERFORMANCE, Problem, choice, number, record, validate
 
 STORE = TAKES/"scenes"
 REVISION = r"^[a-f0-9]{20}$"
 LIMIT = 1 << 20
-SOURCE = {"scene": {"anyOf": [{"type":"string"}, {"type":"object"}], "description": "Scene object, 'start', 'halo' or saved revision ID."},
+SOURCE = {"scene": {"anyOf": [{"type":"string"}, {"type":"object"}], "description": "Scene object, 'start', 'halo', 'person' or saved revision ID."},
           "patch": {"type": "object", "description": "Optional recursive edit. null deletes a field."}}
 TIME = {"at": number(0, 3600)}
 QUALITY = {"size": choice(*SIZES), **OPTIONS}
@@ -35,8 +35,8 @@ ACTIONS = {
     "read": ("Read a scene or revision as JSON.", {}),
     "validate": ("Check structure, camera paths, material references and geometry budget.", {}),
     "edit": ("Save an immutable scene revision. Use patch to change only selected fields.", {}),
-    "inspect": ("Project object bounds into the frame without rendering.", TIME),
-    "frame": ("Save a static camera framing a subject. Replaces camera tracks in the new revision.",
+    "inspect": ("Project bounds without rendering. People include world-space joints and foot contacts.", TIME),
+    "frame": ("Save a static camera. Use an object ID, hero.head or hero.chest. Replaces camera tracks in the new revision.",
               {**TIME, "subject": {"type": "string"}, "fill": number(.05, 1)}),
     "preview": ("Render one Metal still. Default 640x360. Returns framing and a thumbnail.", {**TIME, **QUALITY}),
     "board": ("Render a six-frame contact sheet in time order.", {**FPS, **OPTIONS}),
@@ -44,9 +44,10 @@ ACTIONS = {
                {**QUALITY, **FPS, "codec": choice(*CODECS)}),
 }
 GUIDE = {
-    "loop": "capabilities, preview halo, patch by revision, board, render. Pass quality on each call. File paths are local. read returns editable JSON.",
+    "loop": "capabilities, preview, patch by revision, board, render. Pass quality on each call. File paths are local. read returns editable JSON.",
     "units": "Metres, Z up. XYZ rotation in degrees. Vertical FOV. Seconds. Linear RGB light, hex materials.",
-    "shapes": "Unit radius sphere/ring, unit box/cylinder based at Z=0, terrain, city, sparks.",
+    "shapes": "Unit radius sphere/ring, unit box/cylinder based at Z=0, terrain, city, sparks, person.",
+    "person": "Preview scene 'person'. Frame hero.head for a portrait. Set objects.hero.person.motion to idle/walk/run. Travels toward -Y unless in_place. Animate objects.hero.person.look, nod, gaze, smile, brow, blink, left_wrist or right_wrist. See CHARACTERS.md.",
     "example": {"tool":"ashen_preview","arguments":{"scene":"halo","quality":"cinema","at":1.5}},
     "animate": {"tracks": {"camera.eye": [[0,[1,-8,3]], [4,[-2,-5,1]]]}},
     "patch": {"objects": {"orb": {"position": [0,0,1.5]}}},
@@ -84,10 +85,10 @@ def local_store():
 def load(value):
     if isinstance(value, dict):
         return value
-    if value in ("start", "halo"):
+    if value in ("start", "halo", "person"):
         return decode((ROOT/"examples"/(value+".json")).read_bytes())
     if not isinstance(value, str) or not re.fullmatch(REVISION, value):
-        raise Problem("scene", "Pass a scene object, start, halo, or the revision from a previous result")
+        raise Problem("scene", "Pass a scene object, start, halo, person, or the revision from a previous result")
     local_store()
     path = STORE/(value+".json")
     if path.is_symlink() or not path.is_file() or path.stat().st_size > 2*LIMIT:
@@ -164,7 +165,8 @@ def run(action, params, script=None):
     if action == "guide":
         return {**GUIDE, "scene": load("start")}
     if action == "schema":
-        return {"schema": SCENE, "tracks": {k: list(fields) for k, fields in ANIMATED.items()}}
+        return {"schema": SCENE, "tracks": {**{k: list(fields) for k, fields in ANIMATED.items()},
+                                           "objects.ID.person": list(PERFORMANCE)}}
     args = dict(params)
     if script:
         shot = Script(script)
@@ -279,7 +281,7 @@ def main(argv, script=False):
         parser.add_argument("action", choices=["preview","board","inspect","render","score"], nargs="?", default="preview")
     else:
         parser.add_argument("action", choices=[*ACTIONS, "serve"], nargs="?", default="guide")
-        parser.add_argument("scene", nargs="?", help="start, scene.json, revision, or - for stdin")
+        parser.add_argument("scene", nargs="?", help="start, halo, person, scene.json, revision, or - for stdin")
         parser.add_argument("--patch", help="Inline JSON merge patch or @FILE")
         parser.add_argument("--subject")
         parser.add_argument("--fill", type=float)
