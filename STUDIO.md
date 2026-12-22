@@ -1,8 +1,8 @@
-# Making films with Ashen on Mac
+# Ashen shot and agent reference
 
-An agent with shell access can take a short brief, write one file, inspect six moments and deliver a movie. The agent supplies the creative direction and code. Ashen renders the scene. No model, API key, web server or browser is required by the engine.
+[Install on Mac](ONBOARDING.md) · [Quality](#choosing-render-quality) · [Python](#python-shots) · [JSON edits](#data-edits-and-agent-tools) · [MCP](#connecting-an-mcp-client) · [Output](#output)
 
-Run `./run.sh setup` once from the checkout root on Apple Silicon. See [Mac setup](MAC.md) for prerequisites. Use a trusted local checkout. Each preview, board and film gets its own folder under `takes/`, including source and a receipt. The launcher resolves relative paths from the checkout root.
+Use the checkout root for all commands. Relative paths start there even when you launch the script from another directory. Choose JSON for editable scenes, Python for custom geometry or sound, and MCP for a local tool connection. These interfaces use Core. [Bridge](MAC.md#bridge) has its own commands and renderer.
 
 ## Choosing render quality
 
@@ -25,12 +25,27 @@ Start with [Halo](examples/halo.json), an editable corridor with a mirrored sphe
 
 For example, a 4K cinema movie starts at 2880 × 1620 and uses MetalFX to reach 3840 × 2160. Choose master for native 4K. Still previews and boards are always SDR. Check fine lines, reflections and titles at the intended output size. Use `--codec h264` with cinema for an SDR sharing copy.
 
-- Call `ashen_capabilities` with `{}` for the local GPU, supported features and a suggested rendering configuration. Follow it with `ashen_board` and `ashen_render`. Use `{"scene":"halo","quality":"cinema","dry_run":true}` on the latter to see the plan. Omit `dry_run` to make the movie. This checks settings and scene structure. Shader compilation and codec acceptance happen at render time. Trusted Python still runs top-level code during planning.
-- Each request selects its own quality. Scene revisions store the scene independently. Reuse the revision and pass `quality` again. The receipt includes `plan` and `device`. Compare `device.internal_size` with `device.output_size` and check `ray_pass_frames`, `acceleration_builds`, `scaler` and `pixel_format`. A ray pass count records frames containing geometry.
-- To override a preset, use `--lighting raster|reflections|gi`, `--gi-samples 1…64` for GI, `--scale native|quality|performance` for full, 75% or 50% per axis, and `--exposure -6…6` in stops. MCP uses `gi_samples` and `dry_run`. Unsupported options return a specific error. No automatic downgrade is applied.
-- The camera pass rasterizes geometry. In reflection mode Metal traces secondary rays against the triangle scene on reflective and metallic surfaces. GI adds one cosine-weighted diffuse bounce with a depth and color filter. Sun shadows use the shadow map. The acceleration structure is reused for unchanged vertex streams. Thin reflected details can shimmer, and low sample counts can show noise.
-- Reflected and indirect lighting use Core materials, emission and the environment gradient. They do not recursively execute custom shaders or reproduce sky-only procedural imagery. `shadow=False` excludes a mesh from the sun shadow map only. In the enhanced pipeline the raw `image` texture in `POST` is floating-point linear light. The `color` variable is display-encoded and can exceed one before PQ conversion.
-- These settings apply to Core shots, including the JSON and MCP tools. Bridge has its own Metal pipeline. MetalFX spatial scaling requires a compatible GPU and macOS 13 or later. Ray modes require Metal ray tracing in render passes.
+### Overrides and planning
+
+| CLI flag | MCP field | Values |
+| --- | --- | --- |
+| `--quality` | `quality` | `standard`, `quick`, `cinema`, `master` |
+| `--lighting` | `lighting` | `raster`, `reflections`, `gi` |
+| `--gi-samples` | `gi_samples` | 1 to 64 diffuse rays with `gi` only |
+| `--scale` | `scale` | `native`, `quality` (75%), `performance` (50%) |
+| `--exposure` | `exposure` | −6 to +6 stops |
+| `--samples` | `samples` | 1, 2 or 4 multisamples |
+| `--dry-run` | `dry_run` | Set to true for a plan on preview, board or render |
+
+Explicit flags override the preset. **Pass quality on each call.** Scene revisions store the scene independently of render options. A dry run checks the settings and returns the planned dimensions, frame count and format without creating a take. Python still executes top-level code. The actual render compiles shaders and checks the requested encoder.
+
+Check `./run.sh agent capabilities` before choosing a preset. MetalFX spatial scaling requires a compatible GPU and macOS 13 or later. Ray modes require Metal ray tracing in render passes. The hardware HEVC probe checks availability at 1080p. The final profile and size must also be supported. The engine reports an error when a requested mode is unavailable.
+
+### What the renderer computes
+
+The camera pass rasterizes triangles. Reflections trace secondary rays on metal and reflective surfaces. GI adds one diffuse bounce with a depth and color filter. Sun shadows use a shadow map. Thin reflected details can shimmer, and low sample counts can show noise.
+
+Secondary rays see Core materials, emission and the environment gradient. They do not re-run custom shaders. A procedural sky alone has no triangles to trace. `shadow=False` in Python excludes an object from the sun shadow map. In JSON use `casts_shadow`.
 
 ## Python shots
 
@@ -58,7 +73,7 @@ if (tag == 1.) rgb += float3(.12,.6,1.) * pow(1.-saturate(dot(n,v)),3.);
 ./run.sh shot takes/light.py render --size 4k --fps 60
 ```
 
-A trusted script can also come from stdin with `./run.sh shot - board`. Python has the same access as the launching user. The source copy in each take captures the top-level script. External files and imports stay where they were. Python revision hashes identify the source and cannot be passed as JSON scene IDs.
+Review Python before running it, including during a dry run. A trusted script can also come from stdin with `./run.sh shot - board`. Python has the same access as the launching user. The source copy in each take captures the top-level script. External files and imports stay where they were. Python revision hashes identify the source and cannot be passed as JSON scene IDs.
 
 | Call or field | Meaning |
 | --- | --- |
@@ -81,50 +96,106 @@ All four module-level strings are optional. They compile once per renderer. Keep
 | --- | --- |
 | `COMMON` | Shared Metal Shading Language helpers. `coreGrain(float3)` and `studioHash(float3)` are available. |
 | `SKY` | Write `sky` using the world-space `ray` and time `t`. |
-| `SURFACE` | Write `rgb` after lighting and reflections. Use world position `p`, normal `n`, direction to camera `v`, `light`, `tag` and `t`. This also runs in reflections. |
-| `POST` | Write `color` in the final Metal pass with top-left `uv`, pixel `xy`, `t` and read-only `image`. Clamp coordinates for neighboring pixels. |
+| `SURFACE` | Write `rgb` after lighting and reflections. Use world position `p`, normal `n`, direction to camera `v`, `light`, `tag` and `t`. It runs in the raster mirror pass. Traced secondary hits use Core materials. |
+| `POST` | Write `color` in the final Metal pass with top-left `uv`, pixel `xy`, `t` and read-only `image`. Clamp neighboring coordinates. Enhanced modes supply linear light in `image` and display-encoded values in `color`. HDR values may exceed one before PQ conversion. |
 
 ## Data edits and agent tools
 
+Use `start` for a [gold sphere above water](examples/start.json), `halo` for the [mirrored corridor](examples/halo.json), or a JSON file for a new scene. The CLI also accepts `-` for JSON on stdin. Run `./run.sh agent guide` for a compact example.
+
+### Edit without losing a take
+
+This example changes the sphere to blue and adds a camera move. Save the revision returned by the first command. Use that ID as `SCENE` on the next call.
+
 ```sh
-./run.sh agent preview start --patch '{"objects":{"orb":{"position":[0,0,1.55]}}}'
-./run.sh agent board start --patch '{"tracks":{"camera.eye":[[0,[1,-8,3]],[4,[-2,-5,1]]]}}'
-./run.sh agent frame start --subject orb --fill .75
+./run.sh agent preview start --at 2 --patch '{"materials":{"gold":{"color":"#008ACC"}},"tracks":{"camera.eye":[[0,[1,-8,3]],[4,[-2,-5,1]]]}}'
 ```
 
-Use a returned 20-character revision in place of `start` to continue a take. CLI inputs can also be a JSON path or stdin via `-`. Patches combine objects recursively, replace arrays and delete keys with JSON null. Use `--patch @changes.json` for larger edits. Revisions live in `takes/scenes/`. The same content reuses a revision. Patches leave the original intact. `frame` creates a static view at the chosen time, replacing camera animation in the new revision only.
+```sh
+./run.sh agent board SCENE
+./run.sh agent render SCENE --size full --fps 60 --codec h264
+```
 
-Start from [a minimal scene](examples/start.json) or construct one from `./run.sh agent schema`. Tracks use dotted property names and ordered pairs of seconds and values. Choose `"ease":"smooth"` or the linear default. Keys hold their end values outside their range. A track overrides its field. Edit the track to change a moving object. The data path allows 1 MiB documents, 128 named objects, 750,000 triangles and up to 60 seconds per film.
+The 20-character ID names a local revision under `takes/scenes/`. Pass a new `--patch` or `--patch @changes.json` to update it. Patches merge objects, replace whole arrays and remove keys with JSON null. Earlier revisions remain available. To move a scene to another Mac, copy the take’s `scene.json` and any required assets.
 
-| Command after `./run.sh agent` | Result |
-| --- | --- |
-| `guide`, `schema` | Compact example or the structural JSON Schema with animatable fields |
-| `read SCENE`, `edit SCENE` | Get the document or save a revised copy |
-| `validate SCENE`, `inspect SCENE --at 1` | Check inputs and report complexity or projected object bounds |
-| `frame SCENE --subject ID` | Fit the camera to the subject's bounding sphere |
-| `preview SCENE`, `board SCENE` | One still or six samples in reading order |
-| `render SCENE` | A silent movie from the same data |
+Use `./run.sh agent frame start --subject orb --fill .75` for a static camera fitted to the subject. This replaces camera animation in the new revision only. For animated framing, edit the camera track instead.
 
-Boxes use normalized left, top, right and bottom edges. Coordinates outside 0 to 1 indicate cropping. Objects crossing the camera plane may have no box. These are projection estimates. Check the preview for occlusion, light and composition. Errors return a path and message. Use `validate` for semantic rules such as timeline order and material references.
+### Scene format
 
-### Connecting an MCP client
+- Use the string `"1"` for `version`. Include `duration` in seconds, a camera with `eye` and `target`, named materials and named objects. Coordinates use metres with Z up. Angles are degrees. A material needs a hex color. Each object names a shape and a material.
+- Use `wide`, `portrait` or `square` for `aspect`. Use XYZ arrays for position, rotation and scale. Set a seed on procedural shapes to repeat a result.
+- Tracks use dotted property names such as `objects.orb.position` and ordered pairs of seconds and values. Set `"ease":"smooth"` for easing. Linear interpolation is the default. Values hold outside the key range. A track overrides the static field.
+- For exact field names and ranges, request `schema`. Run `validate` for timeline and material checks. The data interface allows 1 MiB, 128 named objects, 750,000 triangles and up to 60 seconds per film.
+- Framing boxes are normalized left, top, right and bottom edges. Coordinates outside 0 to 1 indicate cropping. An object crossing the camera plane may lack a box. Inspect the preview for occlusion and composition.
 
-Launch the executable with arguments `agent` and `serve` after setup. Example client configuration follows. Replace the path with the absolute path in your local checkout.
+## Connecting an MCP client
+
+Run [setup](ONBOARDING.md) on the rendering Mac. In the checkout, `pwd -P` gives the absolute directory. Append `/run.sh` and use that path in your client's local stdio configuration. The executable and the client must have access to the same checkout. Use the client's own configuration format if it differs from this example.
 
 ```json
-{"mcpServers":{"ashen":{"command":"/absolute/path/to/ashen-engine/run.sh","args":["agent","serve"]}}}
+{
+  "mcpServers": {
+    "ashen": {
+      "command": "/absolute/path/to/ashen-engine/run.sh",
+      "args": ["agent", "serve"]
+    }
+  }
+}
 ```
 
-This is a local, serial [MCP stdio server](https://modelcontextprotocol.io/specification/2025-06-18/basic/transports) with eleven [tools](https://modelcontextprotocol.io/specification/2025-06-18/server/tools) named after the data commands. Call `ashen_guide` with `{}` or `ashen_preview` with `{"scene":"start"}`. Previews include an inline JPEG. MCP accepts a scene object, `start`, `halo` or a revision ID. There is no client-supplied file path, script loader, remote listener or publishing tool. The client controls approvals and timeouts. A render occupies that server until it finishes. Use the CLI for long films.
+The client starts the process. There is no network listener or background service to start separately. The server speaks [MCP over stdio](https://modelcontextprotocol.io/specification/2025-06-18/basic/transports) and handles one call at a time. Configure a timeout long enough for the film or use the CLI for long exports.
+
+### First tool calls
+
+| Call | Arguments | Check |
+| --- | --- | --- |
+| `ashen_capabilities` | `{}` | Read `device` and `suggested_render`. |
+| `ashen_preview` | `{"scene":"halo","at":1.5,"quality":"cinema"}` | Look at the returned JPEG. Keep the revision. |
+| `ashen_render` | `{"scene":"halo","quality":"cinema","dry_run":true}` | On a compatible Mac, expect 180 frames of 1080p60 HEVC HDR. |
+| `ashen_render` | `{"scene":"halo","quality":"cinema"}` | Use `file` and `receipt` to inspect the finished movie. |
+
+The example assumes Cinema support. If the device suggests overrides, apply the lighting and scale to the preview and render, and the codec only to the render. For a patched scene, substitute its revision for `halo`. MCP accepts a scene object, built-in name or revision. File paths, Python scripts, custom Metal and soundtrack code stay on the CLI. Tool results contain JSON in `content[0].text`. Previews and boards also return a JPEG. Check `isError` before reading the result. Use `path` and `message` to fix a bad argument.
+
+### All 11 tools
+
+The CLI column follows `./run.sh agent`. Replace `SCENE` with a built-in name, revision or local JSON path.
+
+| MCP tool | CLI | Result |
+| --- | --- | --- |
+| `ashen_capabilities` | `capabilities` | GPU, modes and suggested settings |
+| `ashen_guide` | `guide` | Compact example and editing hints |
+| `ashen_schema` | `schema` | Scene schema and animatable fields |
+| `ashen_read` | `read SCENE` | Scene document |
+| `ashen_validate` | `validate SCENE` | Semantic checks, triangle count and duration |
+| `ashen_edit` | `edit SCENE --patch @changes.json` | Saved revision and JSON path |
+| `ashen_inspect` | `inspect SCENE --at 1` | Projected bounds without drawing |
+| `ashen_frame` | `frame SCENE --subject orb` | New static camera revision for a scene containing `orb` |
+| `ashen_preview` | `preview SCENE --at 1` | One PNG and framing summary |
+| `ashen_board` | `board SCENE` | Six moments in reading order |
+| `ashen_render` | `render SCENE` | Silent movie from scene data |
 
 ## Output
 
-Both interfaces support `--size draft|hd|full|4k` for 640×360, 1280×720, 1920×1080 and 3840×2160 in wide mode. Portrait swaps dimensions and square uses the shorter side. Still previews default to draft. Boards always use six draft frames. Stills and movies accept `--samples 1|2|4`. Draft defaults to one sample and larger sizes to four.
+| Option | Values |
+| --- | --- |
+| `--size` / `size` | `draft` 640 × 360, `hd` 1280 × 720, `full` 1920 × 1080, `4k` 3840 × 2160 |
+| `--fps` / `fps` | 24, 30 or 60 |
+| `--codec` / `codec` | `h264` SDR MP4, `prores` SDR ProRes 422 MOV, `hdr` HEVC Main 10 MP4 |
 
-Movies default to 1080p60. Choose `--fps 24|30|60` and `--codec h264|prores|hdr`. H.264 MP4 and ProRes 422 MOV use RGB8 input. HDR keeps RGBA16Float scene light through scaling, applies a highlight roll-off toward 1,000 nits with a 203-nit reference white, converts to Rec.2020 PQ, and writes 10-bit video-range 4:2:0 into HEVC Main 10 MP4. All three require hardware encoding. HDR playback depends on the display and player. Frame count rounds to the nearest whole frame, starting at time zero.
+Portrait swaps dimensions. Square uses the shorter side. Stills default to draft. Boards use six draft frames. Films default to 1080p60. Frame count rounds to the nearest whole frame, starting at time zero. The quick preset uses one sample. Other presets default to one for draft and four for larger sizes.
 
-To rescore a previous film without rendering again, use `./run.sh shot FILE.py score --film takes/NAME/film.mp4`. Keep its receipt alongside the original movie. Silent video is retained if FFmpeg fails.
+All three codecs require hardware encoding. SDR movies use RGB8 input. HDR keeps RGBA16Float scene light through scaling, applies a highlight roll-off toward 1,000 nits with a 203-nit reference white, converts to Rec.2020 PQ and writes video-range 10-bit 4:2:0. Playback depends on the display and player.
 
-## Further development
+### Verify a take
 
-The current release of this interface focuses on directing shots. A native timeline and viewport could edit the same camera tracks and scene IDs. Asset import and animation would need persistent mesh references, skinning and material conversion. Multi-bounce path tracing and temporal reconstruction remain future work. The terrain, city and spark generators are procedural geometry, with no general rigid-body, destruction or fluid solver. External agent apps have to connect explicitly.
+1. Check the exit status or tool result. Open the returned `file` on the rendering Mac. A CLI scene error returns a nonzero exit and a JSON error. Launcher and build failures may appear on stderr.
+2. Read the `receipt`. Check `device.name`, `device.backend`, `plan`, `frames`, `fps`, `seconds` and `codec` for a movie. Compare `device.internal_size` with `device.output_size`. For ray modes, `device.ray_pass_frames` counts frames with a geometry pass and `device.acceleration_builds` counts scene builds.
+3. Check the file itself when possible. If FFprobe is available, replace the path below with the returned movie. Inspect the first, middle and last moments. Report whether the film has audio.
+
+```sh
+ffprobe -v error -show_entries stream=codec_name,width,height,avg_frame_rate,nb_frames,duration,channels,color_transfer,color_primaries "takes/NAME/film.mp4"
+```
+
+A take contains its JSON scene or top-level Python source. Keep any external files the script uses. To rescore a completed shot without drawing the frames again, run `./run.sh shot FILE.py score --film takes/NAME/film.mp4` with the original receipt alongside the movie. A failed soundtrack leaves the silent film available.
+
+See [troubleshooting](MAC.md#troubleshooting) for setup and export problems.

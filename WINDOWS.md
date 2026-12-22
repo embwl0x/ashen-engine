@@ -1,8 +1,8 @@
-# Ashen Engine
+# Ashen Engine for Windows
 
 **What would you like the audience to see?** Describe a shot in your own language. You can start with your own idea or try a film below.
 
-Give a trusted assistant on your Windows PC the repository link and your idea. With your permission it can read this page and [ONBOARDING.md](ONBOARDING.md) and help you get the named downloads. Already have the files or a project? Open that folder instead.
+Give a trusted assistant on your Windows PC the repository link and your idea. With your permission it can read this page and [the Windows assistant guide](docs/windows-onboarding.md) and help you get the named downloads. Already have the files or a project? Open that folder instead.
 
 Your assistant needs to open files, run commands and see pictures on this PC. It should explain each wait and ask before downloads, installation, graphics checks or a full film. You can pause at any time.
 

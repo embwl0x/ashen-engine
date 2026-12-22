@@ -1,0 +1,20 @@
+# Ashen Engine for Apple Silicon
+
+> Native Metal film rendering on an Apple Silicon Mac. Use the embwl0x/ashen-engine main branch. A local terminal is needed for setup and Python shots. A configured MCP client can direct JSON scenes.
+
+## Start here
+
+- [Agent instructions](https://raw.githubusercontent.com/embwl0x/ashen-engine/main/AGENTS.md) — Choose a workflow from the user's brief.
+- [Setup](https://raw.githubusercontent.com/embwl0x/ashen-engine/main/ONBOARDING.md) — Check prerequisites, clone, build and verify the first image.
+- [Shot reference](https://raw.githubusercontent.com/embwl0x/ashen-engine/main/STUDIO.md) — Python, custom Metal, MCP tools, quality presets, revisions and output.
+- [Mac reference](https://raw.githubusercontent.com/embwl0x/ashen-engine/main/MAC.md) — Bridge, troubleshooting and timings.
+
+## Examples
+
+- [Gold sphere](https://raw.githubusercontent.com/embwl0x/ashen-engine/main/examples/start.json) — Minimal JSON scene.
+- [Halo](https://raw.githubusercontent.com/embwl0x/ashen-engine/main/examples/halo.json) — Camera tracks and ray-traced reflections.
+- [First Light](https://raw.githubusercontent.com/embwl0x/ashen-engine/main/examples/observatory.py) — Original meshes, shaders and stereo score.
+
+## Optional
+
+- [Original Windows setup](https://raw.githubusercontent.com/embwl0x/ashen-engine/main/WINDOWS.md) — Separate upstream kit workflow.

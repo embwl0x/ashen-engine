@@ -1,20 +1,36 @@
-# Directing an original shot on Apple Silicon
+# Ashen on Apple Silicon
 
-For a first look, run `./run.sh agent capabilities` and `./run.sh agent board halo --quality quick`. Choose `--quality cinema` for ray-traced reflections, one diffuse bounce, MetalFX spatial scaling and HDR movies. Choose `--quality master` for native resolution. Use `--codec h264` for SDR sharing. Add `--dry-run` to see dimensions and frame count. Repeat quality on each command. MCP uses the same names with underscores. See [quality options](STUDIO.md#choosing-render-quality).
+This is [embwl0x/ashen-engine](https://github.com/embwl0x/ashen-engine). For a link-only handoff, work on the user's Mac. A hosted agent without Mac access can write a scene and provide the exact launch command. Claim a render only when you have its output.
 
-Use the Mac launcher from the checkout root. Leave the two original release trees intact. For a new idea, write a small trusted Python file under `takes/` or in your working folder. Absolute paths work. Start with the subject, the camera move and what changes by the last frame.
+## Start here
 
-```python
-DURATION = 5
-def build(s, t):
-    s.orbit(7 - 2*s.u, -105 + 32*s.u, 12, (0,0,1.4))
-    s.light((-.5,.7,.24), clouds=.42)
-    s.water()
-    s.add("ring", "#fcc16a", (0,0,1.4), 1.2, (80,0,35*t), metallic=.9)
+- **New Mac or missing tools** — follow [ONBOARDING.md](ONBOARDING.md). It covers native ARM64, developer tools, uv, clone, setup and a first draw. The Mac checkout already contains both original kits. Keep `Ashen Core/` and `Ashen Bridge/` intact.
+- **Existing checkout** — work from the root. Use `./run.sh agent capabilities` for device support and `./run.sh agent guide` for a small scene. Request `agent schema` only when field details are needed.
+- **Connected MCP client** — call `ashen_capabilities` with `{}`, then `ashen_preview` with `{"scene":"start"}` or the user's scene. [Tool reference](STUDIO.md#connecting-an-mcp-client). MCP accepts scene data. Trusted Python runs through the local shell.
+- **Windows** — use [WINDOWS.md](WINDOWS.md) and the [Windows assistant guide](docs/windows-onboarding.md).
+
+## Turn a brief into a film
+
+Use the requested subject, motion, framing, duration, sound and delivery format. If the user already has an idea, start there. Choose the shortest route that fits.
+
+| Need | Route |
+| --- | --- |
+| Editable scene or small change | `./run.sh agent preview start --patch '{"materials":{"gold":{"color":"#008ACC"}}}'`. Pass the returned revision as the next scene. [JSON and tracks](STUDIO.md#data-edits-and-agent-tools) |
+| Original meshes, shaders or music | Write a trusted Python file in a fresh work folder. Use `./run.sh shot FILE.py board`, then `./run.sh shot FILE.py render --size 4k --fps 60` for 4K60. [Short example](STUDIO.md#python-shots) · [Complete film](examples/observatory.py) |
+| Original Bridge flight | `./run.sh photo` for the arch and `./run.sh full --fps 60` for the movie. [Bridge guide](MAC.md#bridge) |
+
+For an example with ray tracing, use the following commands on a compatible Mac.
+
+```sh
+./run.sh agent board halo --quality quick
+./run.sh agent preview halo --quality cinema --size hd --at 1.5
+./run.sh agent render halo --quality cinema --dry-run
+./run.sh agent render halo --quality cinema
 ```
 
-- `./run.sh shot FILE.py board` returns a six-frame sheet. Look at it before final export. For one moment use `./run.sh shot FILE.py --at 2`. Read the short JSON result first. The receipt has full details.
-- `./run.sh shot FILE.py render --size 4k --fps 60` streams frames to a new movie. Use the requested format. A file in `takes/` is local.
-- Each call to `build(s,t)` starts fresh. Time is seconds, `s.u` is normalized time, Z is up, angles use degrees. Use seeded randomness or cache geometry outside the function.
-- Add a primitive or a Core Mesh with `s.add(shape, color, pos, scale, rot, tag=1)`. For custom Metal set module strings `COMMON`, `SKY`, `SURFACE`, `POST`. For stereo audio define `score(t)`. See [the shot API](STUDIO.md#python-shots) or [a complete film](examples/observatory.py).
-- For data edits or MCP use `./run.sh agent guide`, then `./run.sh agent preview start`. Pass the returned revision and only the changes via `--patch`. Use `agent schema` only when needed. Python shots run local code. MCP accepts data only.
+## Check and deliver
+
+1. Open the preview or board. Inspect the subject, camera path and last frame. For a moving property, edit its track. A track overrides the static value.
+2. Repeat quality and output flags on each call. `cinema` uses MetalFX and HDR. Use `master` for native resolution, `--codec h264` for SDR, or the standard renderer for broad compatibility. [Presets](STUDIO.md#choosing-render-quality)
+3. Check exit status or MCP `isError`. Use `path` and `message` to repair the failing field. Preserve earlier takes. For JSON edits, keep the revision ID. For Python, keep the script and its dependencies.
+4. Return the actual movie, duration, dimensions, playback rate and audio status. Use the receipt to distinguish internal and output resolution. If a file is only on the Mac, say so. Keep takes local unless the user asks to share them.

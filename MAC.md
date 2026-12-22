@@ -1,14 +1,8 @@
-# Running Ashen on a Mac
+# Mac reference
 
-Use a native Apple Silicon terminal in the repository root. A first launch needs internet access, [uv](https://docs.astral.sh/uv/), Apple Command Line Tools or Xcode, and a writable checkout. If you downloaded a ZIP and the executable bit was lost, use `bash run.sh` in place of `./run.sh`.
+[Install Ashen](ONBOARDING.md) · [Agent guide](AGENTS.md) · [Quality and export](STUDIO.md#choosing-render-quality) · [Troubleshooting](#troubleshooting)
 
-```sh
-./run.sh setup
-./run.sh photo
-./run.sh full --fps 60
-```
-
-The launcher creates `.python/`, `.venv-metal/`, `.build/` and `takes/` locally. It uses CPython 3.14.11 and the ARM64 wheels pinned in [mac-arm64.lock](mac-arm64.lock). The operating system compiles the Metal shaders at runtime. Keep the checkout in place after setup. For another Mac, copy the source archive and run setup there.
+Use the launcher from the checkout root. `./run.sh help` lists the main commands. Shot commands print JSON. Bridge commands print progress and the take folder.
 
 ## Bridge
 
@@ -32,9 +26,12 @@ Full-size modes use 1920 × 1080 with eight time and subpixel offsets per frame.
 
 ## Direct an original film
 
-Check `./run.sh agent capabilities` for ray tracing, MetalFX spatial scaling and hardware HEVC. The [cinema preset](STUDIO.md#choosing-render-quality) uses these together on supported Macs. Use `./run.sh agent render halo --quality cinema --dry-run` for a plan before encoding.
+```sh
+./run.sh shot examples/observatory.py board
+./run.sh shot examples/observatory.py render --size 4k
+```
 
-Run `./run.sh shot examples/observatory.py board` for a six-frame storyboard or `./run.sh shot examples/observatory.py render --size 4k` for a six-second film with a stereo score. The score needs FFmpeg on PATH. Use `./run.sh agent guide` for the data-only interface. See [the shot and MCP guide](STUDIO.md) for shader hooks, camera tracks and hardware H.264 or ProRes export.
+[First Light](examples/observatory.py) runs for six seconds. The board needs only the Mac setup. The stereo score requires FFmpeg on PATH. See [Python shots](STUDIO.md#python-shots) for the script API and [JSON scenes](STUDIO.md#data-edits-and-agent-tools) for editable data.
 
 ## Core and custom scenes
 
@@ -52,7 +49,15 @@ The optional ordered pass API preserves frame planning, ordered stages, sample t
 
 ## Performance on the M5 Max
 
-Single local runs on macOS 27.0.1, Apple M5 Max. Timings include scene preparation, drawing and lossless PNG output. They exclude first-time installation, Python startup, kit verification and video conversion.
+Frames per second in these guides describe playback. Rendering runs offline. These are individual runs on one M5 Max. Timing varies by scene, settings, hardware and shader cache.
+
+### Halo
+
+The three-second Halo film took **36.32 seconds** to render and encode through MCP at 1080p60 with Cinema. MetalFX scaled 1440 × 810 to 1920 × 1080. The scene had 99,044 triangles, 180 frames with ray passes and one acceleration structure build. The output was HEVC Main 10 with Rec.2020 primaries and PQ transfer. Its six-frame SDR storyboard took 0.70 seconds.
+
+### Bridge render times
+
+The Bridge runs used macOS 27.0.1. Timings include scene preparation, drawing and lossless PNG output. They exclude first-time installation, Python startup, kit verification and video conversion.
 
 | Renderer | Frames | Draw loop | Total render |
 | --- | ---: | ---: | ---: |
@@ -64,11 +69,26 @@ The matched 30 fps run completed **2.59× faster**. The draw loop itself was **1
 
 The two 30 fps runs used identical time and subpixel samples and the same generated mesh of 1,752,391 triangles. RGB structural similarity (SSIM) compared with the earlier PNGs ranged from 0.99896 to 0.99979 at frames 0, 80, 126, 143, 174 and 239. The images differ slightly. Both MP4s decoded to eight seconds with evenly spaced presentation timestamps. The M5 Max was the only machine used for this comparison. Other Apple Silicon models and macOS versions remain unverified. Intel Macs are unsupported.
 
+## Troubleshooting
+
+| Symptom | Next step |
+| --- | --- |
+| Launcher reports the wrong architecture or missing tools | Follow the [native Mac checks](ONBOARDING.md). If a GUI agent cannot find a command, compare its PATH with the shell where the command works. |
+| Incomplete `.venv-metal` or a package hash error | Preserve the checkout and takes. Check disk space, internet access and the lockfile. Use a separate clean checkout for recovery if needed. Leave hash verification enabled. |
+| `agent` or `halo` is unknown | Check the repository URL and branch. The current fork on `main` includes `mac/studio/quality.py`. |
+| Ray tracing, MetalFX or HEVC is unavailable | Read `./run.sh agent capabilities`. Apply the suggested settings when they satisfy the brief. For a basic preview use `./run.sh agent preview start` with default settings. Disclose any requested feature that cannot run. |
+| MCP cannot launch or times out | Run setup first. Use an executable absolute launcher path, `agent` and `serve` as separate arguments, and a timeout long enough for the movie. Check for a completed take before retrying. [MCP guide](STUDIO.md#connecting-an-mcp-client) |
+| Scene edits disappear | Pass the latest revision ID and the quality options again. If an animation track drives the field, update the track. |
+| The score fails | Locate the silent film and receipt. Fix FFmpeg or the score, then [rescore the take](STUDIO.md#output). |
+| Bridge MP4 encoding fails | Run `./run.sh encode takes/NAME` on a completed Bridge take. This command expects the original PNG sequence and receipt. |
+
 ## Code map
 
 - [Core](mac/ashen_core/renderer.py) builds geometry for [Metal scene rendering](mac/metal/Core.mm), including slope-corrected shadows, sky, water reflections and multisample resolve.
 - [Bridge](mac/flight.py) builds the original scene and camera constants. [Bridge.mm](mac/metal/Bridge.mm) submits the visibility bake, shadows, scene, effects, grading and final RGB resolve. [Bridge.metal](mac/metal/Bridge.metal) contains the shader code.
-- [Video export](mac/metal/Encode.mm) decodes PNGs in bounded groups and feeds VideoToolbox through AVFoundation.
+- [Agent commands](mac/studio/agent.py) share [quality settings](mac/studio/quality.py) and [render planning](mac/studio/render.py) with Python shots.
+- [Core shaders](mac/metal/Core.metal) handle direct and indirect light, reflections, grading and PQ conversion. [Core.mm](mac/metal/Core.mm) builds acceleration structures and runs MetalFX.
+- [Video export](mac/metal/Encode.mm) accepts RGB8 or P010 frames from shots and PNG sequences from Bridge. AVFoundation feeds the hardware encoder.
 - The two original release directories remain intact. The Bridge launcher verifies their manifests and records access to the seven artwork maps, terrain and native shader file. The original GLSL files are retained for reference.
 
 See [the project overview](README.md) for artwork attribution and links to the original notices and licence terms.
