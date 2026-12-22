@@ -13,10 +13,11 @@ For an engine improvement pass, start with the first open item in scope. Use the
 - [x] **Contact sounds.** Compared the encoded audio of `arrival` with its eight planned footfalls. Each onset was within 1 ms of the cue and there were no extra steps while seated.
 - [x] **Hand direction.** Reviewed six close-up poses with `hero.left_hand`. The index finger stays extended as the other fingers curl, then the palm turns and opens. Smoothed the wrist and checked all five fingertip coordinates.
 
+- [x] **Grasp and release.** Reviewed the mug pickup and two-hand carrier on Metal. Each 72-frame movie had 37 full-hold samples per active hand and zero missed anchors. Also inspected a rotated mug and an out-of-reach placement. Corrected the little finger crossing the handle. Finger contact remains an approximation.
+- [x] **Seated posture and reach.** Compared three builds from front, profile and three-quarter views. Adjusted shoulder motion, folds at bent elbows and knees, seated hip volume, jacket clearance and hands resting on thighs. Checked the transition in `arrival`. Loose cloth and body collision are still open.
+
 ## People and physical interaction
 
-- [ ] **Grasp and release.** Pick up a mug by its handle, carry it, put it back and release. Check fingertip contact, wrist limits and object drift. Then use both hands on a wider prop.
-- [ ] **Body mechanics.** Compare front, profile and three-quarter views across builds. Check shoulder blades, elbow and knee folds, seated hip volume and clothing clearance.
 - [ ] **Balance and uneven terrain.** Walk across irregular ground with a load, take a push and recover. Check center of mass, contact loss and foot sliding, including when changing speed or direction.
 - [ ] **Portrait realism.** Check eye corners, tear line, skin texture, lip edges, hair roots and catchlights under soft side light and hard backlight. Vary facial structure across characters.
 - [ ] **Speech and expression.** Speak a line, pause and smile. Check jaw, teeth, tongue, asymmetric expression and the timing of lip closures.

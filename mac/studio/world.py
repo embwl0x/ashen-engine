@@ -61,11 +61,35 @@ class Sparks:
         return Mesh(p.reshape(-1, 3), self.normals)
 
 
+def vessel(wide):
+    """Hollow glazed vessel with a rounded rim, foot and one or two upright handles."""
+    from .sculpt import Sculpt, xyz, profile
+    r,grasp = (.15,.215) if wide else (.048,.11)
+    # Revolve the full section up the outer wall and down the inner one.
+    radius,z,_ = profile([(0,0,0),(r-.012,0,0),(r-.006,.002,0),
+                          (r-.002,.01,0),(r,.07,0),(r,.153,0),(r-.001,.158,0),
+                          (r-.003,.16,0),(r-.005,.158,0),(r-.006,.153,0),
+                          (r-.006,.07,0),(r-.009,.022,0),(r-.016,.013,0),(0,.013,0)],4)
+    a = np.linspace(0,2*np.pi,97)
+    obj = Sculpt()
+    obj.patch(xyz(radius[:,None]*np.cos(a),radius[:,None]*np.sin(a),z[:,None]),
+              [1,1,1],0,loop=True)
+    for side in ((1,-1) if wide else (1,)):
+        x,y,z = profile([(r-.005,0,.016),(grasp-.019,0,.016),(grasp-.005,0,.021),
+                         (grasp,0,.034),(grasp,0,.126),(grasp-.005,0,.139),
+                         (grasp-.019,0,.144),(r-.005,0,.144)],6)
+        obj.tube(xyz(side*x,y,z),np.full(len(x),.009),[1,1,1],0,24,(0,1,0))
+    p,n,_ = obj.arrays()
+    return Mesh(p,n)
+
+
 def geometry(item):
     shape = item["shape"]
     rng = np.random.default_rng(item.get("seed", 0))
     if shape == "terrain":
         return terrain(rng)
+    if shape in ("mug","carrier"):
+        return vessel(shape=="carrier")
     if shape == "city":
         return city(rng, item.get("count", 225))
     if shape == "sparks":

@@ -182,6 +182,8 @@ Use `start` for a [gold sphere above water](examples/start.json), `halo` for the
 
 Use [routes](CHARACTERS.md#direct-a-route) to chain actions. Check `routes` in the validation result for timing. To add footsteps, pipe `{"action":"render","scene":"arrival","footsteps":true}` to `./run.sh agent call`. For MCP send the same fields without `action` to `ashen_render`.
 
+Use `pickup` for the [mug scene](examples/pickup.json). The procedural `mug` and `carrier` shapes are 0.16 m tall with a base at Z = 0. Animate the prop and set [timed grasps](CHARACTERS.md#pick-up-a-prop) on the person. For MCP try `ashen_inspect` with `{"scene":"pickup","at":1.45}`. Check the active hand's `held` flag during the hold and `grasp_summary` after the render.
+
 ### Edit without losing a take
 
 This example changes the sphere to blue and adds a camera move. Save the revision returned by the first command. Use that ID as `SCENE` on the next call.

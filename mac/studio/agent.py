@@ -25,7 +25,7 @@ from .schema import SCENE, PERSON, ANIMATED, PERFORMANCE, Problem, choice, numbe
 STORE = TAKES/"scenes"
 REVISION = r"^[a-f0-9]{20}$"
 LIMIT = 1 << 20
-SOURCE = {"scene": {"anyOf": [{"type":"string"}, {"type":"object"}], "description": "Scene object, 'start', 'halo', 'person', 'arrival' or saved revision ID."},
+SOURCE = {"scene": {"anyOf": [{"type":"string"}, {"type":"object"}], "description": "Scene object, 'start', 'halo', 'person', 'arrival', 'pickup' or saved revision ID."},
           "patch": {"type": "object", "description": "Optional recursive edit. null deletes a field."}}
 TIME = {"at": number(0, 3600)}
 QUALITY = {"size": choice(*SIZES), **OPTIONS}
@@ -38,7 +38,7 @@ ACTIONS = {
     "read": ("Read a scene or revision as JSON.", {}),
     "validate": ("Check structure, camera paths, material references and geometry budget.", {}),
     "edit": ("Save an immutable scene revision. Use patch to change only selected fields.", {}),
-    "inspect": ("Project bounds without rendering. People include world-space joints and foot contacts.", TIME),
+    "inspect": ("Project bounds without rendering. People include world-space joints, foot contacts and active grasps with reach error.", TIME),
     "frame": ("Save a static camera. Use an object ID, hero.head, hero.chest, hero.left_hand or hero.right_hand. Replaces camera tracks in the new revision.",
               {**TIME, "subject": {"type": "string"}, "fill": number(.05, 1)}),
     "preview": ("Render one Metal still. Default 640x360. FPS sets shutter timing.", {**TIME, **QUALITY, **FPS}),
@@ -55,7 +55,8 @@ GUIDE = {
     "connect": "No plugin required. Run ./run.sh agent describe for actions, describe preview for its schema. Pipe one JSON object to ./run.sh agent call, e.g. {\"action\":\"preview\",\"scene\":\"start\"}.",
     "loop": "capabilities, preview, patch by revision, board, render. Pass quality on each call. File paths are local. read returns editable JSON.",
     "units": "Metres, Z up. XYZ rotation in degrees. Vertical FOV. Seconds. Linear RGB light, hex materials.",
-    "shapes": "Unit radius sphere/ring, unit box/cylinder based at Z=0, terrain, city, sparks, person.",
+    "shapes": "Unit radius sphere/ring, unit box/cylinder based at Z=0, terrain, city, sparks, person, mug and two-hand carrier.",
+    "grasp": "Try pickup. Animate the prop and set person.grasp with prop, start, end and left or right handle coordinates. Inspect framing.hero.grasps during the hold for held and error_m.",
     "person": "Try arrival for a walk, turn, sit and stand. Validate routes for duration and end pose. Render with footsteps=true for contact sounds. Inspect person for gait, soles and fingertips. Try left_fingers and left_palm, frame hero.left_hand. Use agent describe person for ranges. See CHARACTERS.md.",
     "example": {"tool":"ashen_preview","arguments":{"scene":"halo","quality":"cinema","at":1.5}},
     "animate": {"tracks": {"camera.eye": [[0,[1,-8,3]], [4,[-2,-5,1]]]}},
@@ -97,10 +98,10 @@ def local_store():
 def load(value):
     if isinstance(value, dict):
         return value
-    if value in ("start", "halo", "person", "arrival"):
+    if value in ("start", "halo", "person", "arrival", "pickup"):
         return decode((ROOT/"examples"/(value+".json")).read_bytes())
     if not isinstance(value, str) or not re.fullmatch(REVISION, value):
-        raise Problem("scene", "Pass a scene object, start, halo, person, arrival or a previous revision")
+        raise Problem("scene", "Pass a scene object, start, halo, person, arrival, pickup or a previous revision")
     local_store()
     path = STORE/(value+".json")
     if path.is_symlink() or not path.is_file() or path.stat().st_size > 2*LIMIT:

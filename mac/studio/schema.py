@@ -118,7 +118,11 @@ MOVE = {"anyOf":[record({"walk":number(.05,30)}, "walk"),
                  record({"sit":number(.28,.72)}, "sit"),
                  record({"stand":{"type":"boolean"}}, "stand")],
         "description":"Choose one move, e.g. {\"walk\":1.5}, {\"turn\":90}, {\"stairs\":3}, {\"wait\":1}, {\"sit\":0.45} or {\"stand\":true}."}
+GRASP = record({"prop":{"type":"string","pattern":ID}, "start":number(0,3600),
+                "end":number(0,3600), "blend":number(.05,10),
+                "left":XYZ, "right":XYZ}, "prop","start","end")
 PERSON = record({
+    "grasp":{**array(GRASP,1,16),"description":"Follow a prop during start..end seconds. Give left and/or right grip centers in prop-local coordinates. Allow blend seconds on either side for reach and release (default 0.55). Mug handle [0.11,0,0.08]."},
     "motion": choice("idle", "walk", "run"), "tempo": number(.1,3),
     "route":{**array(MOVE,1,32),"description":"Ordered moves in metres, degrees and seconds. Ends at rest."},
     "incline":{**number(-18,18),"description":"Uniform slope in degrees for continuous travel. Positive is uphill."},
@@ -129,7 +133,7 @@ PERSON = record({
     "jaw": number(-1,1), "style": UNIT, "cut": choice("swept","bun","none"),
     **{k:MATERIAL["color"] for k in ("skin","hair","eyes","trousers","shoes")},
     **PERFORMANCE})
-SHAPES = ("sphere", "ring", "box", "cylinder", "terrain", "city", "sparks", "person")
+SHAPES = ("sphere", "ring", "box", "cylinder", "terrain", "city", "sparks", "person", "mug", "carrier")
 OBJECT = {**TRANSFORM, "material": {"type": "string", "pattern": ID},
           "shape": choice(*SHAPES), "casts_shadow": {"type": "boolean"},
           "seed": SEED, "tube": number(.002, .99), "count": number(1, 4000, "integer"),
@@ -160,10 +164,30 @@ def track_spec(name, data):
     raise Problem("$.tracks." + name, "Use camera.eye, light.power, objects.ID.rotation or another animatable field")
 
 
+def check_grasps(entries, props, duration, path):
+    spans = {"left":[], "right":[]}
+    for i,entry in enumerate(entries):
+        name = f"{path}.grasp[{i}]"
+        if entry["prop"] not in props:
+            raise Problem(name+".prop","Choose a rigid prop in this scene")
+        a,b = entry["start"],entry["end"]
+        if not a<b<=duration:
+            raise Problem(name+".end","Use start < end within the shot")
+        blend = entry.get("blend",.55)
+        if not spans.keys() & entry.keys():
+            raise Problem(name,"Supply left or right coordinates for at least one hand")
+        for side in spans.keys() & entry.keys():
+            if any(a-blend<hi and b+blend>lo for lo,hi in spans[side]):
+                raise Problem(name+"."+side,"Separate holds on this hand, including both blend intervals")
+            spans[side].append((a-blend,b+blend))
+
+
 def check(data):
     validate(data, SCENE)
+    props = {k for k,v in data["objects"].items() if v["shape"] not in ("person","sparks")}
     for name, item in data["objects"].items():
         path = "$.objects." + name
+        check_grasps(item.get("person",{}).get("grasp",[]),props,data["duration"],path+".person")
         if item["material"] not in data["materials"]:
             raise Problem(path + ".material", "Choose " + ", ".join(data["materials"]))
         for key, shapes in (("tube", ("ring",)), ("count", ("sparks", "city")),

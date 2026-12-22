@@ -92,7 +92,7 @@ class Sculpt:
             p = p @ rot.T
         self.patch(p + center, color, kind, loop=True)
 
-    def tube(self, points, radii, color, kind, steps=10, guide=(1, 0, 0)):
+    def tube(self, points, radii, color, kind, steps=10, guide=(1, 0, 0), deform=None):
         """Sweep elliptical rings along a continuous path, including bent limbs."""
         p = np.asarray(points, float)
         d = norm(np.gradient(p, axis=0))
@@ -103,6 +103,8 @@ class Sculpt:
         if r.ndim == 1:
             r = np.column_stack((r, r))
         grid = p[:, None] + (a*r[:, :1])[:, None]*np.cos(angles) + (b*r[:, 1:])[:, None]*np.sin(angles)
+        if deform is not None:
+            grid = deform(grid)
         self.patch(grid, color, kind, loop=True)
 
 

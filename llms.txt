@@ -25,6 +25,7 @@
 - [Person](https://raw.githubusercontent.com/embwl0x/ashen-engine/main/examples/person.json) — Editable character scene.
 - [Arrival](https://raw.githubusercontent.com/embwl0x/ashen-engine/main/examples/arrival.json) — Run ./run.sh agent validate arrival for route timing and ./run.sh agent render arrival --footsteps for contact sounds.
 - [Hand gesture](https://raw.githubusercontent.com/embwl0x/ashen-engine/main/examples/gesture.request.json) — Run ./run.sh agent call < examples/gesture.request.json for a hand close-up.
+- Prop handling — On builds with ./run.sh agent describe person grasp, try ./run.sh agent board pickup or ./run.sh agent call < examples/carrier.request.json for two hands. Check grasp_summary in the movie receipt.
 - [Afterglow](https://raw.githubusercontent.com/embwl0x/ashen-engine/main/examples/afterglow.py) — Direct the eyes, head turn and smile in a close-up.
 - [The Crossing](https://raw.githubusercontent.com/embwl0x/ashen-engine/main/examples/crossing.py) — Follow a walking character using a joint position.
 - [Escapement](https://raw.githubusercontent.com/embwl0x/ashen-engine/main/examples/escapement.py) — Film preset, mechanical detail and moving focus. Use --quality film --aperture 4.

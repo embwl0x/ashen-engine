@@ -24,6 +24,7 @@ def primitive(shape, seed, count, tube):
 class Stage:
     def __init__(self, t, duration):
         self.t = t
+        self.duration = duration
         self.u = t / duration
         self.scene = Scene(surface_time=t)
         self.meshes = {}
@@ -74,7 +75,17 @@ class Stage:
                 settings[key] = np.asarray(settings[key], float).tolist()
         validate(settings, PERSON, "person")
         validate(seed, SEED, "seed")
-        model = Person({"seed":seed}, color).build(self.t, settings)
+        holds = {}
+        if settings.get("grasp"):
+            from .schema import check_grasps
+            from .grasp import targets
+            from .sculpt import rotate
+            props = {k:v for k,v in zip(self.meshes,self.scene.objects)
+                     if not hasattr(v,"joints") and getattr(v,"studio_primitive",(None,))[0]!="sparks"}
+            check_grasps(settings["grasp"],props,self.duration,"person")
+            holds = targets(settings["grasp"],self.t,lambda k:(props[k].position,props[k].transform),
+                            pos,rotate(z=heading),1)
+        model = Person({"seed":seed}, color).build(self.t, settings, holds)
         return rig(self.add(model, color, pos, rot=(0,0,heading), name=name, shadow=shadow, tag=tag))
 
     def water(self, z=0, size=120, color="#072439", **kwargs):

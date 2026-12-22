@@ -116,6 +116,11 @@ def render(shot, action, args, revision):
 
     def pose_at(time):
         scene, camera = shot.frame(time)
+        if action=="render":
+            for name,obj in zip(shot.meshes,scene.objects):
+                if getattr(obj,"grasps",None):
+                    from .grasp import summarize
+                    summarize(report,name,obj.grasps,time)
         info = refine.apply(scene, shot.meshes) if refine else None
         if "triangles" not in report:
             report.update(triangles=sum(len(o.mesh.positions)//3 for o in scene.objects),
@@ -190,6 +195,8 @@ def render(shot, action, args, revision):
     result = {k: report[k] for k in ("revision","take","file","elapsed","frames","fps","audio","luma_5_50_95","times")
               if k in report}
     result["receipt"] = str(receipt)
+    if "grasp_summary" in report:
+        result["grasp_summary"] = report["grasp_summary"]
     if ("sound" in plan or "subframes" in plan or plan["quality"] != "standard" or settings["hdr"]
             or plan["scale"] != "native" or plan["lighting"] != "raster"):
         result["plan"] = dict(plan,sound=sound.summary(music)) if music else plan

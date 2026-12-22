@@ -63,6 +63,7 @@ The figure starts at ground height and faces −Y. A 90° heading turns it towar
 | --- | --- |
 | `motion`, `tempo`, `phase` | `idle` (default), `walk` or `run`. Tempo is a multiplier from 0.1 to 3. Phase offsets the cycle by 0 to 1. |
 | `route` | Up to 32 [ordered actions](#direct-a-route). The last pose holds until the shot ends. |
+| `grasp` | Up to 16 [timed holds](#pick-up-a-prop). Animate the object and let the hands follow it. |
 | `incline` | Uniform slope from −18° to 18° for continuous motion or idle. Positive means uphill along local −Y. |
 | `in_place` | Default false. The figure advances automatically. Use true for a treadmill or to animate the root yourself. |
 | `height`, `build`, `shoulders`, `hips` | Nominal height 1.35–2.25 m, default 1.75. Build 0.72–1.48, shoulder and hip widths 0.75–1.32. Each multiplier defaults to 1. |
@@ -116,6 +117,45 @@ Run `./run.sh agent call < examples/gesture.request.json` for a six-frame board.
 ```
 
 Frame either `hero.left_hand` or `hero.right_hand`. Use the new framing revision to preview that crop. The world-space joints include `left_palm`, `left_thumb_tip`, `left_index_tip`, `left_middle_tip`, `left_ring_tip`, `left_little_tip` and their right-hand equivalents. These markers follow the mesh, including the character's turn. In Python read `hero.joints["left_index_tip"]`.
+
+### Pick up a prop
+
+The [pickup scene](examples/pickup.json) lifts, turns, moves and sets down a mug. The [carrier request](examples/carrier.request.json) changes it to a wider vessel with two handles. Start with either example and edit the prop's position and rotation tracks.
+
+```sh
+./run.sh agent describe person grasp
+./run.sh agent inspect pickup --at 1.45
+./run.sh agent render pickup --size draft --fps 24
+./run.sh agent call < examples/carrier.request.json
+```
+
+Set `objects.hero.person.grasp` to a list like this for a prop called `cup`.
+
+```json
+[{"prop":"cup","left":[0.11,0,0.08],"start":0.72,"end":2.28,"blend":0.65}]
+```
+
+- Use `left`, `right` or both from the character's perspective. Each point is the grip center in the prop's coordinates before scale, rotation and translation. The default mug handle is at `[0.11,0,0.08]`. Use `[0.215,0,0.08]` and `[-0.215,0,0.08]` for the carrier's left and right grips.
+- `start` and `end` bound the full hold in seconds. Allow `blend` seconds before and after it for reaching and releasing, default 0.55. Keep the prop still until the fingers close and return it to the surface before they open. Leave both blend intervals clear of other holds on that hand.
+- The wrist, palm and fingers follow the target during the hold. Outside the blend they return to the directed pose. Seated characters rest their hands on the thighs unless directed otherwise.
+- Inspect `framing.hero.grasps.left` or `.right` for `phase`, `target_m`, `curl`, `held` and `error_m`. Compare the target with `joints.left_grip_center` or `right_grip_center`. During a full hold a gap of 1 mm or more counts as a miss. Move the prop closer or adjust the body placement when the arm reaches its limit.
+- The render result and receipt report `grasp_summary` per character, hand and prop. Check `samples`, `missed`, `max_error_m` and `worst_at`. These count sampled poses during full holds, including shutter samples. A missing entry means no full hold was sampled. The measured gap is between grip centers. Check the actual fingers and clearances in a close-up.
+
+In Python add the named prop before calling `s.person`. Read the result on the returned instance's `grasps` attribute.
+
+```python
+DURATION = 3
+
+def build(s, t):
+    from math import sin, pi
+    u = min(1, max(0, (t - 0.8) / 1.4))
+    s.add("mug", "#e8aa57", (0.13, -0.405, 0.94 + 0.16*sin(pi*u)**2), name="cup")
+    s.add("box", "#bd9478", (0, -0.7, 0.88), (1.6, 0.9, 0.06))
+    s.person(name="hero", grasp=[dict(prop="cup", left=[0.11,0,0.08], start=0.7, end=2.3)])
+    s.camera((0.82,-1.35,1.39), (0.13,-0.38,1.1), 26)
+```
+
+The curl assumes an upright handle about 18 mm thick at default character height, with the wrist approaching from the prop's local +Y side. The handle follows the object's rotation. Other rigid props can supply their own points. A grasp does not simulate force, gravity or finger collisions. Unusual scales and orientations need visual review.
 
 ### Change a build and gesture
 

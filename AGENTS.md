@@ -32,7 +32,9 @@ Check `./run.sh agent capabilities` or MCP `ashen_capabilities` for GPU support.
 | Multiple shots with music and titles | [Astra 6.3](ASTRA.md) shows the five shots, render flags and edit points. Use the local CLI for Python. Preview at 4.95 seconds to check the mechanism. |
 | Original Bridge flight | `./run.sh photo` for the arch and `./run.sh full --fps 60` for the movie. [Bridge guide](MAC.md#bridge) |
 
-Replace `SCENE` with a `.json` path, a saved revision or a built-in name (`start`, `halo`, `person`, `arrival`). For Python replace `FILE.py` with the trusted script path.
+Replace `SCENE` with a `.json` path, a saved revision or a built-in name (`start`, `halo`, `person`, `arrival`, `pickup`). For Python replace `FILE.py` with the trusted script path.
+
+For [prop handling](CHARACTERS.md#pick-up-a-prop), check `./run.sh agent describe person grasp` on the installed copy. Use `./run.sh agent inspect pickup --at 1.45` to see a hold. Check `grasp_summary` for missed contacts after rendering. The Studio 120 release predates this control.
 
 For a sequence of actions, run `./run.sh agent validate arrival` and check `routes.hero.cut_short`. Try `./run.sh agent render arrival --footsteps` to hear the contacts or `./run.sh agent call < examples/gesture.request.json` to see a hand close-up.
 

@@ -118,7 +118,18 @@ class Shot:
             if isinstance(mesh, Sparks):
                 mesh = mesh.at(time)
             if item["shape"] == "person":
-                mesh = mesh.build(time, item.get("person", {}))
+                opts = item.get("person",{})
+                holds = {}
+                if opts.get("grasp"):
+                    from .grasp import targets
+                    from .sculpt import rotate
+                    def transform(name):
+                        prop = p["objects"][name]
+                        matrix = rotate(*prop.get("rotation",()))*np.asarray(prop.get("scale",1))
+                        return np.asarray(prop.get("position",[0,0,0])),matrix
+                    holds = targets(opts["grasp"],time,transform,item.get("position",[0,0,0]),
+                                    rotate(*item.get("rotation",())),item.get("scale",1))
+                mesh = mesh.build(time,opts,holds)
             instance = scene.add(mesh, materials[item["material"]],
                                  **{k: item[k] for k in ("position","rotation","scale","casts_shadow") if k in item})
             if item["shape"] == "person":
@@ -187,6 +198,8 @@ def framing(shot, scene, camera, aspect):
             record["joints"] = {k:v.round(5).tolist() for k,v in obj.joints.items()}
             record["contacts"] = obj.contacts
             record["gait"] = obj.gait
+            if obj.grasps:
+                record["grasps"] = obj.grasps
         if w.min() > 1e-6:
             xy = clip[:, :2] / w * [.5, -.5] + .5
             record["box"] = np.concatenate((xy.min(0), xy.max(0))).round(3).tolist()
