@@ -4,6 +4,34 @@ An agent with shell access can take a short brief, write one file, inspect six m
 
 Run `./run.sh setup` once from the checkout root on Apple Silicon. See [Mac setup](MAC.md) for prerequisites. Use a trusted local checkout. Each preview, board and film gets its own folder under `takes/`, including source and a receipt. The launcher resolves relative paths from the checkout root.
 
+## Choosing render quality
+
+Start with [Halo](examples/halo.json), an editable corridor with a mirrored sphere and emissive strips. These commands work from the checkout root. The same quality options work after `./run.sh shot FILE.py` for trusted scripts.
+
+```sh
+./run.sh agent capabilities
+./run.sh agent board halo --quality quick
+./run.sh agent preview halo --quality cinema --size hd --at 1.5
+./run.sh agent render halo --quality cinema --dry-run
+./run.sh agent render halo --quality cinema
+```
+
+| Quality | Lighting | Internal dimensions | Default film |
+| --- | --- | --- | --- |
+| `standard` (default) | Original raster pipeline and optional planar reflections | Native | H.264 SDR |
+| `quick` | Ray reflections and 2 diffuse samples, 1× MSAA | 50% per axis, MetalFX spatial | H.264 SDR |
+| `cinema` | Ray reflections and 8 diffuse samples | 75% per axis, MetalFX spatial | HEVC Main 10 HDR |
+| `master` | Ray reflections and 24 diffuse samples | Native | HEVC Main 10 HDR |
+
+For example, a 4K cinema movie starts at 2880 × 1620 and uses MetalFX to reach 3840 × 2160. Choose master for native 4K. Still previews and boards are always SDR. Check fine lines, reflections and titles at the intended output size. Use `--codec h264` with cinema for an SDR sharing copy.
+
+- Call `ashen_capabilities` with `{}` for the local GPU, supported features and a suggested rendering configuration. Follow it with `ashen_board` and `ashen_render`. Use `{"scene":"halo","quality":"cinema","dry_run":true}` on the latter to see the plan. Omit `dry_run` to make the movie. This checks settings and scene structure. Shader compilation and codec acceptance happen at render time. Trusted Python still runs top-level code during planning.
+- Each request selects its own quality. Scene revisions store the scene independently. Reuse the revision and pass `quality` again. The receipt includes `plan` and `device`. Compare `device.internal_size` with `device.output_size` and check `ray_pass_frames`, `acceleration_builds`, `scaler` and `pixel_format`. A ray pass count records frames containing geometry.
+- To override a preset, use `--lighting raster|reflections|gi`, `--gi-samples 1…64` for GI, `--scale native|quality|performance` for full, 75% or 50% per axis, and `--exposure -6…6` in stops. MCP uses `gi_samples` and `dry_run`. Unsupported options return a specific error. No automatic downgrade is applied.
+- The camera pass rasterizes geometry. In reflection mode Metal traces secondary rays against the triangle scene on reflective and metallic surfaces. GI adds one cosine-weighted diffuse bounce with a depth and color filter. Sun shadows use the shadow map. The acceleration structure is reused for unchanged vertex streams. Thin reflected details can shimmer, and low sample counts can show noise.
+- Reflected and indirect lighting use Core materials, emission and the environment gradient. They do not recursively execute custom shaders or reproduce sky-only procedural imagery. `shadow=False` excludes a mesh from the sun shadow map only. In the enhanced pipeline the raw `image` texture in `POST` is floating-point linear light. The `color` variable is display-encoded and can exceed one before PQ conversion.
+- These settings apply to Core shots, including the JSON and MCP tools. Bridge has its own Metal pipeline. MetalFX spatial scaling requires a compatible GPU and macOS 13 or later. Ray modes require Metal ray tracing in render passes.
+
 ## Python shots
 
 For an original shot, save this as `takes/light.py` after setup.
@@ -87,16 +115,16 @@ Launch the executable with arguments `agent` and `serve` after setup. Example cl
 {"mcpServers":{"ashen":{"command":"/absolute/path/to/ashen-engine/run.sh","args":["agent","serve"]}}}
 ```
 
-This is a local, serial [MCP stdio server](https://modelcontextprotocol.io/specification/2025-06-18/basic/transports) with ten [tools](https://modelcontextprotocol.io/specification/2025-06-18/server/tools) named after the data commands. Call `ashen_guide` with `{}` or `ashen_preview` with `{"scene":"start"}`. Previews include an inline JPEG. MCP accepts a scene object, `start` or a revision ID. There is no client-supplied file path, script loader, remote listener or publishing tool. The client controls approvals and timeouts. A render occupies that server until it finishes. Use the CLI for long films.
+This is a local, serial [MCP stdio server](https://modelcontextprotocol.io/specification/2025-06-18/basic/transports) with eleven [tools](https://modelcontextprotocol.io/specification/2025-06-18/server/tools) named after the data commands. Call `ashen_guide` with `{}` or `ashen_preview` with `{"scene":"start"}`. Previews include an inline JPEG. MCP accepts a scene object, `start`, `halo` or a revision ID. There is no client-supplied file path, script loader, remote listener or publishing tool. The client controls approvals and timeouts. A render occupies that server until it finishes. Use the CLI for long films.
 
 ## Output
 
 Both interfaces support `--size draft|hd|full|4k` for 640×360, 1280×720, 1920×1080 and 3840×2160 in wide mode. Portrait swaps dimensions and square uses the shorter side. Still previews default to draft. Boards always use six draft frames. Stills and movies accept `--samples 1|2|4`. Draft defaults to one sample and larger sizes to four.
 
-Movies default to 1080p60 H.264 MP4. Use `--fps 24|30|60` or `--codec prores` for ProRes 422 MOV on supported hardware. Frames stream from RGB8 through Accelerate into AVFoundation. Both codecs require a hardware encoder. This is an SDR pipeline. ProRes cannot recover higher precision from the RGB8 input. Frame count rounds to the nearest whole frame, starting at time zero.
+Movies default to 1080p60. Choose `--fps 24|30|60` and `--codec h264|prores|hdr`. H.264 MP4 and ProRes 422 MOV use RGB8 input. HDR keeps RGBA16Float scene light through scaling, applies a highlight roll-off toward 1,000 nits with a 203-nit reference white, converts to Rec.2020 PQ, and writes 10-bit video-range 4:2:0 into HEVC Main 10 MP4. All three require hardware encoding. HDR playback depends on the display and player. Frame count rounds to the nearest whole frame, starting at time zero.
 
 To rescore a previous film without rendering again, use `./run.sh shot FILE.py score --film takes/NAME/film.mp4`. Keep its receipt alongside the original movie. Silent video is retained if FFmpeg fails.
 
 ## Further development
 
-The current release of this interface focuses on directing shots. A native timeline and viewport could edit the same camera tracks and scene IDs. Asset import and animation would need persistent mesh references, skinning and material conversion. Ray tracing, temporal reconstruction and HDR would need new rendering passes and higher-precision targets. The terrain, city and spark generators are procedural geometry, with no general rigid-body, destruction or fluid solver. External agent apps have to connect explicitly.
+The current release of this interface focuses on directing shots. A native timeline and viewport could edit the same camera tracks and scene IDs. Asset import and animation would need persistent mesh references, skinning and material conversion. Multi-bounce path tracing and temporal reconstruction remain future work. The terrain, city and spark generators are procedural geometry, with no general rigid-body, destruction or fluid solver. External agent apps have to connect explicitly.

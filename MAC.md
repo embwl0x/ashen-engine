@@ -32,6 +32,8 @@ Full-size modes use 1920 × 1080 with eight time and subpixel offsets per frame.
 
 ## Direct an original film
 
+Check `./run.sh agent capabilities` for ray tracing, MetalFX spatial scaling and hardware HEVC. The [cinema preset](STUDIO.md#choosing-render-quality) uses these together on supported Macs. Use `./run.sh agent render halo --quality cinema --dry-run` for a plan before encoding.
+
 Run `./run.sh shot examples/observatory.py board` for a six-frame storyboard or `./run.sh shot examples/observatory.py render --size 4k` for a six-second film with a stereo score. The score needs FFmpeg on PATH. Use `./run.sh agent guide` for the data-only interface. See [the shot and MCP guide](STUDIO.md) for shader hooks, camera tracks and hardware H.264 or ProRes export.
 
 ## Core and custom scenes

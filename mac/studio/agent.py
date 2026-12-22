@@ -15,6 +15,7 @@ import traceback
 from PIL import Image
 from .audio import soundtrack
 from .direct import Script
+from .quality import PRESETS, CODECS, OPTIONS, feature_report
 from .render import ROOT, TAKES, SIZES, dimensions, render
 from .scene import Shot, framing, reframe
 from .schema import SCENE, ANIMATED, Problem, choice, number, record, validate
@@ -22,12 +23,13 @@ from .schema import SCENE, ANIMATED, Problem, choice, number, record, validate
 STORE = TAKES/"scenes"
 REVISION = r"^[a-f0-9]{20}$"
 LIMIT = 1 << 20
-SOURCE = {"scene": {"anyOf": [{"type":"string"}, {"type":"object"}], "description": "Scene object, 'start', or saved revision ID."},
+SOURCE = {"scene": {"anyOf": [{"type":"string"}, {"type":"object"}], "description": "Scene object, 'start', 'halo' or saved revision ID."},
           "patch": {"type": "object", "description": "Optional recursive edit. null deletes a field."}}
 TIME = {"at": number(0, 3600)}
-QUALITY = {"size": choice(*SIZES), "samples": {"type":"integer", "enum":[1,2,4]}}
+QUALITY = {"size": choice(*SIZES), **OPTIONS}
 FPS = {"fps": {"type":"integer", "enum":[24,30,60]}}
 ACTIONS = {
+    "capabilities": ("Check the local GPU, MetalFX, ray tracing and hardware HEVC. Returns suggested settings.", {}),
     "guide": ("Get a compact authoring guide and a minimal editable scene.", {}),
     "schema": ("Read full scene JSON Schema and animation target names.", {}),
     "read": ("Read a scene or revision as JSON.", {}),
@@ -37,18 +39,19 @@ ACTIONS = {
     "frame": ("Save a static camera framing a subject. Replaces camera tracks in the new revision.",
               {**TIME, "subject": {"type": "string"}, "fill": number(.05, 1)}),
     "preview": ("Render one Metal still. Default 640x360. Returns framing and a thumbnail.", {**TIME, **QUALITY}),
-    "board": ("Render a six-frame contact sheet in time order.", FPS),
+    "board": ("Render a six-frame contact sheet in time order.", {**FPS, **OPTIONS}),
     "render": ("Export a silent movie locally. Use 24, 30 or 60 fps. Defaults to full HD 60.",
-               {**QUALITY, **FPS, "codec": choice("h264", "prores")}),
+               {**QUALITY, **FPS, "codec": choice(*CODECS)}),
 }
 GUIDE = {
-    "loop": "preview start, patch by revision, board, render. File paths are local. read returns editable JSON.",
+    "loop": "capabilities, preview halo, patch by revision, board, render. Pass quality on each call. File paths are local. read returns editable JSON.",
     "units": "Metres, Z up. XYZ rotation in degrees. Vertical FOV. Seconds. Linear RGB light, hex materials.",
     "shapes": "Unit radius sphere/ring, unit box/cylinder based at Z=0, terrain, city, sparks.",
+    "example": {"tool":"ashen_preview","arguments":{"scene":"halo","quality":"cinema","at":1.5}},
     "animate": {"tracks": {"camera.eye": [[0,[1,-8,3]], [4,[-2,-5,1]]]}},
     "patch": {"objects": {"orb": {"position": [0,0,1.5]}}},
     "bounds": "Normalized left/top/right/bottom. 0..1 is on screen. No occlusion check.",
-    "quality": "draft, hd, full or 4k. Samples 1, 2 or 4. Render h264 or prores.",
+    "quality": "Sizes draft, hd, full or 4k. Use quick for drafts, cinema for rays + GI + MetalFX + HDR movies, master for native. Set dry_run=true to plan. See capabilities.",
     "custom": "For original Python geometry and Metal use ./run.sh shot FILE.py locally. See AGENTS.md.",
 }
 
@@ -81,10 +84,10 @@ def local_store():
 def load(value):
     if isinstance(value, dict):
         return value
-    if value == "start":
-        return decode((ROOT/"examples/start.json").read_bytes())
+    if value in ("start", "halo"):
+        return decode((ROOT/"examples"/(value+".json")).read_bytes())
     if not isinstance(value, str) or not re.fullmatch(REVISION, value):
-        raise Problem("scene", "Pass a scene object, start, or the revision from a previous result")
+        raise Problem("scene", "Pass a scene object, start, halo, or the revision from a previous result")
     local_store()
     path = STORE/(value+".json")
     if path.is_symlink() or not path.is_file() or path.stat().st_size > 2*LIMIT:
@@ -125,7 +128,7 @@ def merge(data, patch):
 
 
 def inputs(action, script=False):
-    if action in ("guide", "schema"):
+    if action in ("guide", "schema", "capabilities"):
         return record({})
     fields = {**({} if script else SOURCE), **ACTIONS[action][1]}
     required = [] if script else ["scene"]
@@ -156,6 +159,8 @@ def run(action, params, script=None):
     if action not in ACTIONS:
         raise Problem("action", "Choose " + ", ".join(ACTIONS))
     validate(params, inputs(action, script is not None), "arguments")
+    if action == "capabilities":
+        return feature_report()
     if action == "guide":
         return {**GUIDE, "scene": load("start")}
     if action == "schema":
@@ -188,7 +193,7 @@ def run(action, params, script=None):
         if action == "frame":
             data = reframe(shot, args["subject"], at, args.get("fill", .75), w/h)
             Shot(data)
-        rev = save(data)
+        rev = digest(data) if args.get("dry_run") else save(data)
         if action in ("frame", "edit"):
             return {**info, "revision": rev, "file": str(STORE/(rev+".json"))}
     return render(shot, action, args, rev)
@@ -211,7 +216,7 @@ def tool_result(name, args):
         action = name[6:]
         result = run(action, args)
         content = [{"type": "text", "text": json.dumps(result, separators=(",", ":"))}]
-        if action in ("preview", "board"):
+        if action in ("preview", "board") and "file" in result:
             with Image.open(result["file"]) as im:
                 im.thumbnail((960, 720))
                 buf = BytesIO()
@@ -242,7 +247,7 @@ def serve():
                 params = request.get("params", {})
                 if method == "initialize":
                     reply["result"] = {"protocolVersion": "2025-06-18", "capabilities": {"tools": {}},
-                                       "serverInfo": {"name": "ashen-metal", "version": "1.0.0"}}
+                                       "serverInfo": {"name": "ashen-metal", "version": "1.1.0"}}
                 elif method == "ping":
                     reply["result"] = {}
                 elif not ready:
@@ -281,7 +286,13 @@ def main(argv, script=False):
     parser.add_argument("--size", choices=list(SIZES))
     parser.add_argument("--samples", type=int)
     parser.add_argument("--fps", type=int)
-    parser.add_argument("--codec", choices=["h264", "prores"])
+    parser.add_argument("--codec", choices=list(CODECS))
+    parser.add_argument("--quality", choices=list(PRESETS), help=OPTIONS["quality"]["description"])
+    parser.add_argument("--lighting", choices=OPTIONS["lighting"]["enum"])
+    parser.add_argument("--scale", choices=OPTIONS["scale"]["enum"])
+    parser.add_argument("--gi-samples", type=int, help="Diffuse rays per shaded pixel, 1 to 64")
+    parser.add_argument("--exposure", type=float, help="Exposure in stops, -6 to 6")
+    parser.add_argument("--dry-run", action="store_true", default=None, help="Show the resolved plan without rendering")
     parser.add_argument("--at", type=float)
     try:
         args = {k:v for k,v in vars(parser.parse_args(argv)).items() if v is not None}

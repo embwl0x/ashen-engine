@@ -1,5 +1,7 @@
 # Directing an original shot on Apple Silicon
 
+For a first look, run `./run.sh agent capabilities` and `./run.sh agent board halo --quality quick`. Choose `--quality cinema` for ray-traced reflections, one diffuse bounce, MetalFX spatial scaling and HDR movies. Choose `--quality master` for native resolution. Use `--codec h264` for SDR sharing. Add `--dry-run` to see dimensions and frame count. Repeat quality on each command. MCP uses the same names with underscores. See [quality options](STUDIO.md#choosing-render-quality).
+
 Use the Mac launcher from the checkout root. Leave the two original release trees intact. For a new idea, write a small trusted Python file under `takes/` or in your working folder. Absolute paths work. Start with the subject, the camera move and what changes by the last frame.
 
 ```python

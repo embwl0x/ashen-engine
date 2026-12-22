@@ -24,13 +24,25 @@ def _library():
         raise RuntimeError("Run the Mac launcher once to build .build/ashen.dylib")
     lib = ct.CDLL(str(dylib))
     ptr, uint, size, char = ct.c_void_p, ct.c_uint, ct.c_size_t, ct.c_char_p
-    lib.ashen_core_create.argtypes = [uint, uint, uint, uint, char, char, size]
+    lib.ashen_core_create.argtypes = [uint, uint, uint, uint, char, char, size, uint, uint, uint]
     lib.ashen_core_create.restype = ptr
     lib.ashen_core_draw.argtypes = [ptr, ptr, size, ptr, size, ptr, ptr, ptr, char, size]
     lib.ashen_core_draw.restype = ct.c_int
     lib.ashen_core_close.argtypes = [ptr]
     lib.ashen_core_close.restype = None
+    lib.ashen_core_features.argtypes = [char, size]
+    lib.ashen_core_features.restype = uint
+    lib.ashen_core_stats.argtypes = [ptr, ct.POINTER(uint)]
+    lib.ashen_core_stats.restype = None
     return lib
+
+
+@cache
+def capabilities():
+    name = ct.create_string_buffer(512)
+    flags = _library().ashen_core_features(name, len(name))
+    return dict(device=name.value.decode(errors="replace"), ray_tracing=bool(flags & 1),
+                metalfx_spatial=bool(flags & 2), hevc_hardware_1080p=bool(flags & 4))
 
 
 def _geometry(scene, shadows):
@@ -84,26 +96,46 @@ def _sun_matrix(positions, direction):
 
 
 class Renderer:
-    """Offscreen Metal renderer. A render returns a top-down RGB8 NumPy array."""
+    """Offscreen Metal renderer. Returns top-down RGB8, or packed P010 for HDR video."""
 
-    def __init__(self, width=1280, height=720, shadow_size=1536, samples=4, *, source=None):
+    def __init__(self, width=1280, height=720, shadow_size=1536, samples=4, *, source=None,
+                 lighting="raster", gi_samples=8, scale="native", hdr=False, exposure=0):
         if not all(isinstance(n, int) and 0 < n <= 16384 for n in (width, height, shadow_size)):
             raise ValueError("Metal dimensions and shadow size must be integers from 1 to 16384")
         if not isinstance(samples, int) or samples not in (1, 2, 4):
             raise ValueError("Expected 1, 2 or 4 samples")
+        if lighting not in ("raster", "reflections", "gi") or scale not in ("native", "quality", "performance"):
+            raise ValueError("Unknown lighting or MetalFX mode")
+        if type(gi_samples) != int or not 1 <= gi_samples <= 64 or not -6 <= exposure <= 6:
+            raise ValueError("Use 1 to 64 diffuse samples and exposure from -6 to 6")
+        if hdr and (width % 2 or height % 2):
+            raise ValueError("HDR video requires even dimensions")
+        factor = {"native": 1, "quality": .75, "performance": .5}[scale]
+        self._internal = tuple(max(1, round(n * factor)) for n in (width, height))
         self._size = (width, height)
+        self._trace = lighting != "raster"
+        self._hdr = hdr
+        self._gi = gi_samples if lighting == "gi" else 0
+        self._exposure = 2.0**exposure
+        linear = self._trace or hdr or scale != "native" or exposure != 0
+        flags = int(self._trace) | (2 if self._gi else 0) | (4 if linear else 0) | (8 if hdr else 0)
         self._lock = Lock()
         self._lib = _library()
         if source is None:
             source = (_MAC / "metal/Core.metal").read_bytes()
         info = ct.create_string_buffer(16384)
-        self._handle = self._lib.ashen_core_create(width, height, shadow_size, samples,
-                                                   source, info, len(info))
+        self._handle = self._lib.ashen_core_create(*self._internal, shadow_size, samples,
+                                                   source, info, len(info), width, height, flags)
         name = info.value.decode(errors="replace")
         if not self._handle:
             raise RuntimeError(name)
         self._release = finalize(self, self._lib.ashen_core_close, self._handle)
-        self._device = dict(backend="Metal", name=name, samples=samples, shadow_size=shadow_size)
+        self._device = dict(backend="Metal", name=name, samples=samples, shadow_size=shadow_size,
+                            lighting=lighting, gi_samples=self._gi, exposure=exposure,
+                            scene_format="RGBA16Float" if linear else "RGBA8Unorm",
+                            internal_size=self._internal, output_size=self._size,
+                            scaler="MetalFX spatial" if self._internal != self._size else "none",
+                            pixel_format="P010" if hdr else "RGB8")
 
     @property
     def width(self):
@@ -115,7 +147,12 @@ class Renderer:
 
     @property
     def device(self):
-        return self._device.copy()
+        with self._lock:
+            if self._release.alive and self._trace:
+                stats = (ct.c_uint * 2)()
+                self._lib.ashen_core_stats(self._handle, stats)
+                self._device.update(acceleration_builds=stats[0], ray_pass_frames=stats[1])
+            return self._device.copy()
 
     def close(self):
         with self._lock:
@@ -152,21 +189,22 @@ class Renderer:
             values[12:] = [
                 (*position, plane), (*direction, scene.sun.power), (*color, scene.ambient),
                 (*horizon, scene.fog), (*zenith, scene.surface_time),
-                (self.width, self.height, casters is not None, mirror_mode),
-                (getattr(scene, 'clouds', 0), getattr(scene, 'stars', 0), 0, 0),
+                (*self._internal, casters is not None, mirror_mode),
+                (getattr(scene, 'clouds', 0), getattr(scene, 'stars', 0), self._gi, self._exposure),
             ]
             return values
 
         main = view(vp, eye, int(reflection))
         reflected = None
-        if reflection:
+        if reflection and not self._trace:
             mirror = np.diag([1., 1., -1., 1.])
             mirror[2, 3] = 2 * plane
             mirrored_eye = eye.copy()
             mirrored_eye[2] = 2 * plane - eye[2]
             reflected = view(vp @ mirror, mirrored_eye, -1)
 
-        rgb = np.empty((self.height, self.width, 3), np.uint8)
+        rgb = (np.empty((self.height * 3 // 2, self.width), np.uint16) if self._hdr
+               else np.empty((self.height, self.width, 3), np.uint8))
         error = ct.create_string_buffer(4096)
         with self._lock:
             if not self._release.alive:

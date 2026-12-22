@@ -14,7 +14,7 @@ struct CoreView {
     float4 horizonAndFog;
     float4 zenithAndTime;
     float4 viewportAndFlags; // width, height, shadows, mirror (-1 render, 0 off, 1 sample)
-    float4 weather; // clouds, stars, reserved, reserved
+    float4 weather; // clouds, stars, diffuse sample count, exposure multiplier
 };
 
 struct CoreVertex {
@@ -117,6 +117,9 @@ fragment float4 coreSky(CoreSky in [[stage_in]], constant CoreView &view [[buffe
          + float3(.6, .51, .32) * smoothstep(.9994f, .99983f, sun);
     sky = studioSky(sky, ray, view);
     // ASHEN_SKY
+#if ASHEN_LINEAR
+    sky = pow(max(sky,float3(0)),float3(2.2f));
+#endif
     return float4(sky, 1);
 }
 
@@ -176,11 +179,96 @@ inline float coreVisibility(float4 lightClip, bool enabled,
     return sum / 9.f;
 }
 
-fragment float4 coreSurface(CoreVaryings in [[stage_in]],
+#if ASHEN_RT
+using namespace metal::raytracing;
+
+// Query the same world-space triangle stream used for rasterization. A hit
+// receives direct sun, diffuse sky and its own emission, with no recursion.
+inline float3 traceLight(float3 from, float3 dir, primitive_acceleration_structure sceneAS,
+                         const device CoreVertex *mesh, constant CoreView &view,
+                         depth2d<float, access::read> shadow, bool glossy) {
+    ray r;
+    r.origin = from;
+    r.direction = dir;
+    r.min_distance = .0006f;
+    r.max_distance = 3000.f;
+    intersector<triangle_data> query;
+    query.assume_geometry_type(geometry_type::triangle);
+    auto hit = query.intersect(r, sceneAS);
+    if (hit.type == intersection_type::none) {
+        float3 env = mix(view.horizonAndFog.xyz, view.zenithAndTime.xyz, pow(saturate(dir.z),.58f));
+        float sun = pow(saturate(dot(dir,view.directionAndPower.xyz)),340.f);
+        return pow(max(float3(0),env),float3(2.2f)) * (glossy ? 1.f : view.sunlightAndAmbient.w)
+             + (glossy ? sun * view.directionAndPower.w * view.sunlightAndAmbient.xyz : float3(0));
+    }
+    const device CoreVertex *tri = mesh + hit.primitive_id*3;
+    float2 bary = hit.triangle_barycentric_coord;
+    float3 normal = normalize(float3(tri[0].normal)*(1.f-bary.x-bary.y) +
+                              float3(tri[1].normal)*bary.x + float3(tri[2].normal)*bary.y);
+    if (dot(normal,dir)>0) normal = -normal;
+    float3 wp = from + dir*hit.distance;
+    float3 sun = view.directionAndPower.xyz;
+    float diffuse = saturate(dot(normal,sun));
+    if (diffuse > 0 && view.viewportAndFlags.z > 0) {
+        float4 pos = view.sunMatrix * float4(wp + normal*.003f,1);
+        float3 uv = pos.xyz/pos.w*.5f+.5f;
+        if (all(uv >= 0.f) && all(uv < 1.f))
+            diffuse *= step(uv.z-.00035f, shadow.read(uint2(uv.xy * float(shadow.get_width()))));
+    }
+    float3 irradiance = diffuse * view.directionAndPower.w * view.sunlightAndAmbient.xyz;
+    float3 a = float3(tri[0].albedo);
+    float metallic = float3(tri[0].finish).y;
+    float3 lit = a*(tri[0].emission + (1.f-.82f*metallic)*
+                   (irradiance + view.sunlightAndAmbient.w * (.21f+.22f*normal.z)));
+    float fog = exp(-view.horizonAndFog.w*hit.distance);
+    return mix(pow(max(view.horizonAndFog.xyz,float3(0)),float3(2.2f)),lit,fog);
+}
+#endif
+
+#if ASHEN_GI
+struct CoreSurfaceResult {
+    float4 direct [[color(0)]];
+    float4 bounce [[color(1)]];
+};
+
+// Only filter indirect diffuse. Keep mirror detail and sharp silhouettes.
+kernel void coreDenoise(texture2d<float,access::read> direct [[texture(0)]],
+                        texture2d<float,access::read> indirect [[texture(1)]],
+                        texture2d<float,access::write> result [[texture(2)]],
+                        uint2 p [[thread_position_in_grid]]) {
+    float4 c = direct.read(p);
+    float4 sample0 = indirect.read(p);
+    if (sample0.w > 0) {
+        int2 limit = int2(direct.get_width(),direct.get_height()) - 1;
+        float3 total = 0;
+        float norm = 0;
+        for (int j=-2; j<=2; ++j) for (int i=-2; i<=2; ++i) {
+            uint2 q = uint2(clamp(int2(p)+int2(i,j),int2(0),limit));
+            float4 b = indirect.read(q);
+            float3 delta = direct.read(q).rgb - c.rgb;
+            float w = exp2(-.26f*float(i*i+j*j) - 88.f*abs(b.w-sample0.w)/sample0.w
+                           - 14.f*dot(delta,delta));
+            total += b.rgb*w;
+            norm += w;
+        }
+        c.rgb += total/max(norm,.0001f);
+    }
+    result.write(c,p);
+}
+#else
+typedef float4 CoreSurfaceResult;
+#endif
+
+fragment CoreSurfaceResult coreSurface(CoreVaryings in [[stage_in]],
                             constant CoreView &view [[buffer(1)]],
                             depth2d<float, access::read> shadow [[texture(0)]],
                             texture2d<float, access::read> slopes [[texture(1)]],
-                            texture2d<float> mirror [[texture(2)]]) {
+                            texture2d<float> mirror [[texture(2)]]
+#if ASHEN_RT
+                            , primitive_acceleration_structure sceneAS [[buffer(2)]]
+                            , const device CoreVertex *mesh [[buffer(3)]]
+#endif
+                            ) {
     float lit = coreVisibility(in.lightClip, view.viewportAndFlags.z > 0.f, shadow, slopes);
     float mirrorMode = view.viewportAndFlags.w;
     float3 p = in.worldPoint;
@@ -202,8 +290,65 @@ fragment float4 coreSurface(CoreVaryings in [[stage_in]],
                       * (base*nl + spec*nl*2.8f);
     radiance += in.finish.y * (.08f+.28f*rim)*sky*base;
     radiance += in.emission * base;
+#if ASHEN_RT
+    float3 facing = dot(n,v) < 0 ? -n : n;
+    float3 origin = p + facing * max(.0009f, length(p)*.00001f);
+    float gloss = 1.f - in.finish.x;
+    float mirrorWeight = max(in.reflection, in.finish.y*(.18f+.78f*gloss*gloss));
+    float3 ideal = reflect(-v,facing);
+    float3 dx = dfdx(ideal), dy = dfdy(ideal);
+    if (mirrorWeight > .001f) {
+        float3 refNormal = facing;
+        if (in.reflection>0.f && mirrorMode > 0.f) {
+            float t = view.zenithAndTime.w;
+            refNormal = normalize(facing+float3(.005f*sin(p.y*5.f+t),.012f*sin(p.y*12.f-t),0));
+        }
+        float3 dir = reflect(-v,refNormal);
+        // Wide reflection footprints (especially curved metal) can span
+        // thin lights. Sample a rotated grid instead of a single bright speck.
+        float3 reflected;
+        if (max(dot(dx,dx),dot(dy,dy)) > .000016f) {
+            float3 a = .375f*dx+.125f*dy, b = .125f*dx-.375f*dy;
+            reflected = .25f*(traceLight(origin,normalize(dir+a),sceneAS,mesh,view,shadow,true)
+                             +traceLight(origin,normalize(dir-a),sceneAS,mesh,view,shadow,true)
+                             +traceLight(origin,normalize(dir+b),sceneAS,mesh,view,shadow,true)
+                             +traceLight(origin,normalize(dir-b),sceneAS,mesh,view,shadow,true));
+        } else {
+            reflected = traceLight(origin,dir,sceneAS,mesh,view,shadow,true);
+        }
+        float3 tint = mix(float3(1),base,in.finish.y);
+        float weight = mirrorWeight * (in.reflection>0.f ? .46f+.54f*rim : 1.f);
+        radiance = mix(radiance - in.emission*base, reflected*tint, weight) + in.emission*base;
+    }
+#if ASHEN_GI
+    float3 bounce = 0;
+    float diffuseWeight = (1.f-in.finish.y)*(1.f-in.reflection);
+    if (diffuseWeight > .001f && in.emission < .01f) {
+        // Cosine-weighted Fibonacci hemisphere. Screen-stable phase between frames.
+        float3 axis = abs(facing.z)<.995f ? float3(0,0,1) : float3(0,1,0);
+        float3 tangent = normalize(cross(axis,facing));
+        float3 bitangent = cross(facing,tangent);
+        float phase = 6.2831853f*fract(52.982f*fract(dot(floor(in.position.xy),float2(.06711056f,.00583715f))));
+        float count = view.weather.z;
+        for (int k=0; k<int(count); ++k) {
+            float radius = (float(k)+.5f)/count;
+            float angle = phase+float(k)*2.39996323f;
+            float3 d = facing*sqrt(1.f-radius)+sqrt(radius)*(cos(angle)*tangent+sin(angle)*bitangent);
+            bounce += traceLight(origin,d,sceneAS,mesh,view,shadow,false);
+        }
+        // Replace the constant ambient fill with indirect light and a small sky floor.
+        radiance -= .82f*view.sunlightAndAmbient.w*sky*base*diffuseWeight;
+        bounce *= base * (diffuseWeight/count) * exp(-view.horizonAndFog.w*length(eyeVector));
+    }
+#endif
+#endif
+#if ASHEN_LINEAR
+    float3 rgb = pow(max(radiance,float3(0)),float3(1.f/2.2f));
+#else
     float3 rgb = pow(1.f-exp(-max(radiance, float3(0))), float3(1.f/2.2f));
+#endif
     rgb = mix(view.horizonAndFog.xyz, rgb, exp(-view.horizonAndFog.w * length(eyeVector)));
+#if !ASHEN_RT
     if (mirrorMode > 0.f && in.reflection > 0.f) {
         float t = view.zenithAndTime.w;
         float w1 = sin(p.y*4.3f + p.x*.69f + t*1.4f);
@@ -213,22 +358,91 @@ fragment float4 coreSurface(CoreVaryings in [[stage_in]],
         float2 ripple = float2(.0018f*(w1+w2*.44f), -.0052f*(w1+w2*.62f))/(1.f+.025f*length(eyeVector));
         constexpr sampler linearClamp(filter::linear, address::clamp_to_edge);
         float3 reflected = mirror.sample(linearClamp, clamp(uv+ripple, float2(.002), float2(.998)), level(0)).rgb;
+#if ASHEN_LINEAR
+        reflected = pow(max(reflected,float3(0)),float3(1.f/2.2f));
+#endif
         float grazing = 1.f - abs(dot(n,v));
         rgb = mix(rgb, reflected, in.reflection * (.20f+.79f*grazing*grazing));
     }
+#endif
     // ASHEN_SURFACE
-    return float4(rgb, 1);
+#if ASHEN_LINEAR
+    rgb = pow(max(rgb,float3(0)),float3(2.2f));
+#endif
+#if ASHEN_GI
+    return {float4(rgb,1),float4(bounce,length(eyeVector))};
+#else
+    return float4(rgb,1);
+#endif
 }
 
-// Pack on the GPU. The sole CPU readback is exactly width * height * 3 bytes.
+// Pack on the GPU. Both layouts use three bytes per output pixel on average.
+// The post hook runs once per output pixel, after optional MetalFX scaling.
+inline float3 coreGrade(constant CoreView &view, texture2d<float,access::read> image, uint2 xy) {
+    float3 color = image.read(xy).rgb;
+#if ASHEN_LINEAR
+    // Soft halation only from pixels above diffuse white. Evaluate the
+    // highlight layer at output resolution, preserving the sharp core.
+    float3 bloom = 0;
+    int2 size = int2(image.get_width(), image.get_height());
+    for (int i=0; i<20; ++i) {
+        float a = float(i)*2.39996323f;
+        float r = (float(i)+.5f)*.05f;
+        int2 delta = int2(round(float2(cos(a),sin(a))*float(size.y)*.021f*r*r));
+        float3 bright = image.read(uint2(clamp(int2(xy)+delta,int2(0),size-1))).rgb;
+        bloom += min(bright,float3(8))*smoothstep(1.f,3.f,max(bright.r,max(bright.g,bright.b)));
+    }
+    color = clamp((color + bloom*.004f)*view.weather.w,float3(0),float3(4096.f));
+#if !ASHEN_PQ
+    // A shoulder above middle gray retains bright detail on the SDR preview.
+    color = (color*(2.51f*color+.03f))/(color*(2.43f*color+.59f)+.14f);
+#endif
+    color = pow(color,float3(1.f/2.2f));
+#endif
+    // ASHEN_POST
+    return color;
+}
+
+#if ASHEN_PQ
+// Linear Rec.709 -> Rec.2020 -> ST 2084 -> video-range 10-bit 4:2:0.
+// One thread owns an entire 2x2 luma block and its interleaved chroma pair.
+inline float3 corePQ(float3 color) {
+    float3 rgb = pow(max(color,float3(0)),float3(2.2f));
+    float3 wide = float3(dot(rgb,float3(.627404f,.329283f,.043313f)),
+                         dot(rgb,float3(.069097f,.919540f,.011363f)),
+                         dot(rgb,float3(.016391f,.088013f,.895596f)));
+    float3 nits = wide*203.f;
+    float peak = max(nits.r,max(nits.g,nits.b));
+    if (peak>400.f) nits *= (1000.f-600.f*exp((400.f-peak)/600.f))/peak;
+    float3 m = pow(nits*.0001f,float3(2610.f/16384.f));
+    return pow((3424.f/4096.f+(2413.f/128.f)*m)/(1.f+(2392.f/128.f)*m),float3(2523.f/32.f));
+}
+
+kernel void corePack(constant CoreView &view [[buffer(1)]],
+                     texture2d<float,access::read> image [[texture(0)]],
+                     device ushort *output [[buffer(0)]], uint2 block [[thread_position_in_grid]]) {
+    uint w=image.get_width();
+    float2 chroma=0;
+    for (uint i=0; i<4; ++i) {
+        uint2 xy=block*2u+uint2(i&1u,i>>1u);
+        float3 c=corePQ(coreGrade(view,image,xy));
+        float y=dot(c,float3(.2627f,.6780f,.0593f));
+        output[xy.y*w+xy.x]=ushort(round(64.f+876.f*y))<<6;
+        chroma+=float2((c.b-y)/1.8814f,(c.r-y)/1.4746f);
+    }
+    uint idx=w*(image.get_height()+block.y)+2*block.x;
+    ushort2 uv=ushort2(round(512.f+224.f*chroma));
+    output[idx]=uv.x<<6;
+    output[idx+1]=uv.y<<6;
+}
+#else
 kernel void corePack(constant CoreView &view [[buffer(1)]],
                      texture2d<float, access::read> image [[texture(0)]],
                      device uchar *output [[buffer(0)]], uint2 xy [[thread_position_in_grid]]) {
     uint i = (xy.y * image.get_width() + xy.x) * 3;
-    float3 color = image.read(xy).rgb;
-    // ASHEN_POST
-    uchar3 rgb = uchar3(round(saturate(color) * 255.f));
+    uchar3 rgb = uchar3(round(saturate(coreGrade(view,image,xy)) * 255.f));
     output[i] = rgb.r;
     output[i+1] = rgb.g;
     output[i+2] = rgb.b;
 }
+#endif

@@ -6,6 +6,8 @@ This independent fork brings [Nick’s Ashen Engine](https://github.com/nkieswet
 
 [Create an original shot with Python, Metal or a local AI agent](STUDIO.md) · [Quick reference](AGENTS.md)
 
+Try `./run.sh agent board halo --quality quick` for a six-frame preview of the mirrored corridor. Use `./run.sh agent render halo --quality cinema` for a three-second HDR movie with ray-traced reflections, one bounce of diffuse light and MetalFX spatial upscaling. [Quality options and hardware checks](STUDIO.md#choosing-render-quality)
+
 ## Astra 6.3 Orrery
 
 [![A solar eclipse gives way to an intricate brass orrery as the planets orbit and the Astra 6.3 title appears](docs/astra-orrery.webp)](https://github.com/embwl0x/ashen-engine/releases/tag/astra-orrery-4k60)
