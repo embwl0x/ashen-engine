@@ -10,7 +10,7 @@ Make short films on a Mac with native Metal rendering. Give a local agent a brie
 
 [**4K60 original · 310 MiB**](https://github.com/embwl0x/ashen-engine/releases/download/astra-tidal-engine-4k60/Astra-6.3-The-Tidal-Engine-4K60.mp4) · [**1080p60 download · 40 MiB**](https://github.com/embwl0x/ashen-engine/releases/download/astra-tidal-engine-4k60/Astra-6.3-The-Tidal-Engine-1080p60.mp4) · [Editable source](examples/astra_tidal_engine.py) · [Recreate the film](ASTRA.md)
 
-The full 17.5-second film has a stereo score and 1,050 frames rendered on Apple Silicon. The silent animation above shows excerpts at about 15 fps. One Python shot builds the traveler, mechanism, ice field, eclipse, title lettering and music with no external art or audio files.
+The full 17.5-second film has a stereo score and 1,050 frames rendered on Apple Silicon. The silent animation above shows excerpts at about 15 fps. Listen for the mechanical pulse and the pause before the title. One Python shot builds the traveler, mechanism, ice field, eclipse, lettering and score with no external art or audio files.
 
 ## Give this repo to your agent
 

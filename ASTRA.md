@@ -44,4 +44,4 @@ Copy the shot to a new file before changing it. Keep `build(s,t)`, the Metal bra
 
 Metal traces secondary rays against scene triangles. The spiral and end card use just the sky and post shaders. A preview of either can report that there is no geometry to trace. For a separate example that also uses a diffuse bounce, see [Halo](examples/halo.json) with [Cinema](STUDIO.md#choosing-render-quality).
 
-The music uses timed chords, struck glass tones, mechanism ticks and a rising sweep. Python produces the samples at 48 kHz. FFmpeg adds AAC audio while copying the original H.264 video stream.
+The score builds from low strings into brass, choir-like tones and layered drums. In `tidal_score()`, edit `section` calls for harmony and timing, `drum` for the hits and `passby` for moving sound effects. The `hush` envelope pulls the sound away just before the reveal. The `ride` curve sets the relative level of each scene. NumPy and SciPy synthesize the performance and stereo hall at 48 kHz. FFmpeg adds AAC audio while copying the original H.264 video stream.
