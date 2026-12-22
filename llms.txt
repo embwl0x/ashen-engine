@@ -13,6 +13,7 @@
 
 ## Examples
 
+- [Astra 6.3 · The Tidal Engine](https://raw.githubusercontent.com/embwl0x/ashen-engine/main/ASTRA.md) — Five shots with character motion, ray reflections, procedural space, titles and a synthesized stereo score. Includes the exact native 4K60 render command.
 - [Gold sphere](https://raw.githubusercontent.com/embwl0x/ashen-engine/main/examples/start.json) — Minimal JSON scene.
 - [Person](https://raw.githubusercontent.com/embwl0x/ashen-engine/main/examples/person.json) — Editable character scene.
 - [Afterglow](https://raw.githubusercontent.com/embwl0x/ashen-engine/main/examples/afterglow.py) — Direct the eyes, head turn and smile in a close-up.

@@ -22,6 +22,7 @@ Check `./run.sh agent capabilities` or MCP `ashen_capabilities` for GPU support.
 | Polished metal, hard surfaces and reflections | Choose `--quality cinema` for native ray lighting. [Automatic geometry](STUDIO.md#automatic-geometry) applies to all presets. Check `geometry.budget_limited` in the receipt. Use `--geometry original` for deliberate facets. |
 | Connected MCP client | Call `ashen_preview` with `{"scene":"start"}` or the user's scene. [All 11 tools](STUDIO.md#all-11-tools) accept data only. [Client setup](STUDIO.md#connecting-an-mcp-client) |
 | Original meshes, shaders or music | Write a trusted Python file in a fresh folder. Review before executing, even for dry runs. [Short example](STUDIO.md#python-shots) · [Complete film](examples/observatory.py) |
+| Multiple shots with music and titles | [Astra 6.3](ASTRA.md) shows the five shots, render flags and edit points. Use the local CLI for Python. Preview at 4.95 seconds to check the mechanism. |
 | Original Bridge flight | `./run.sh photo` for the arch and `./run.sh full --fps 60` for the movie. [Bridge guide](MAC.md#bridge) |
 
 Replace `SCENE` with a `.json` path, a saved revision or a built-in name (`start`, `halo`, `person`). For Python replace `FILE.py` with the trusted script path.

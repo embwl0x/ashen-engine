@@ -4,6 +4,14 @@ Make short films on a Mac with native Metal rendering. Give a local agent a brie
 
 [**Agent instructions**](AGENTS.md) · [**Features**](FEATURES.md) · [**Mac setup**](ONBOARDING.md) · [**MCP tools**](STUDIO.md#connecting-an-mcp-client) · [**Python shots**](STUDIO.md#python-shots) · [**Download source**](https://github.com/embwl0x/ashen-engine/archive/refs/heads/main.zip)
 
+## Astra 6.3 · The Tidal Engine
+
+[![A traveler crosses a causeway under an eclipse, a brass instrument turns and the camera dives into a field of ice](docs/astra-tidal-engine.webp)](https://github.com/embwl0x/ashen-engine/releases/tag/astra-tidal-engine-4k60)
+
+[**4K60 original · 310 MiB**](https://github.com/embwl0x/ashen-engine/releases/download/astra-tidal-engine-4k60/Astra-6.3-The-Tidal-Engine-4K60.mp4) · [**1080p60 download · 40 MiB**](https://github.com/embwl0x/ashen-engine/releases/download/astra-tidal-engine-4k60/Astra-6.3-The-Tidal-Engine-1080p60.mp4) · [Editable source](examples/astra_tidal_engine.py) · [Recreate the film](ASTRA.md)
+
+The full 17.5-second film has a stereo score and 1,050 frames rendered on Apple Silicon. The silent animation above shows excerpts at about 15 fps. One Python shot builds the traveler, mechanism, ice field, eclipse, title lettering and music with no external art or audio files.
+
 ## Give this repo to your agent
 
 **1. Set up once.** Send this to an agent with terminal access on your Apple Silicon Mac.
@@ -76,6 +84,17 @@ Use `--quality quick` for MetalFX lighting drafts, `--quality master` for eight 
 
 ## Films
 
+### Four techniques to try
+
+Each silent MP4 pairs with an editable example. The camera, motion, lighting and materials are in the source.
+
+| Film | Look for | Source |
+| --- | --- | --- |
+| [Halo · 1080p60](https://github.com/embwl0x/ashen-engine/releases/download/astra-tidal-engine-4k60/Halo-Native-Cinema-1080p60.mp4) | The light strips reflected in a moving view of the sphere | [JSON](examples/halo.json) |
+| [Escapement · 4K60](https://github.com/embwl0x/ashen-engine/releases/download/astra-tidal-engine-4k60/Escapement-4K60.mp4) | Focus shifting from the front of the dial to its gears | [Python](examples/escapement.py) |
+| [The Crossing · 4K60](https://github.com/embwl0x/ashen-engine/releases/download/astra-tidal-engine-4k60/The-Crossing-4K60.mp4) | A camera tracking a walking character above water | [Python](examples/crossing.py) |
+| [Afterglow · 4K60](https://github.com/embwl0x/ashen-engine/releases/download/astra-tidal-engine-4k60/Afterglow-4K60.mp4) | The eyes leading a head turn | [Python](examples/afterglow.py) |
+
 ### Astra 6.3 Orrery
 
 [![A solar eclipse reveals a brass orrery with orbiting planets and the Astra 6.3 title](docs/astra-orrery.webp)](https://github.com/embwl0x/ashen-engine/releases/tag/astra-orrery-4k60)
@@ -90,7 +109,7 @@ Astra is a showcase film made with Core, custom Metal shaders and FFmpeg. For an
 
 [**Download Bridge in 1080p60**](https://github.com/embwl0x/ashen-engine/releases/download/mac-metal-rc6/Ashen-Metal-60fps.mp4) · [Full-resolution still](docs/bridge-metal.png) · 8 seconds · silent · 51 MiB
 
-Nick’s original flight uses a dedicated Metal renderer. Both animated previews run at 20 fps. The downloadable films contain all 480 frames at 60 fps.
+Nick’s original flight uses a dedicated Metal renderer. The Bridge and Orrery animations run at 20 fps. Each downloadable film in those two sections contains 480 frames at 60 fps.
 
 ## Render Bridge on your Mac
 

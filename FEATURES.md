@@ -9,6 +9,7 @@
 | A scene built from shapes, camera moves or precise edits | JSON through the CLI or [11 MCP tools](STUDIO.md#all-11-tools) | [Minimal scene](examples/start.json) · [Animated scene](examples/halo.json) |
 | A person, a portrait or a walk | [Procedural adult characters](CHARACTERS.md) through JSON, MCP or Python | [Editable person](examples/person.json) · `./run.sh agent board person` |
 | Original geometry, procedural motion, custom Metal or a soundtrack | Trusted Python through the local CLI | [Short shot](STUDIO.md#python-shots) · [Complete film with music](examples/observatory.py) |
+| A multi-shot title sequence with a score | One Python timeline for geometry, lens, shaders and music | [Astra 6.3 guide](ASTRA.md) · [Source](examples/astra_tidal_engine.py) |
 | A custom rendering loop, PNG sequence or reusable mesh | [Core](MAC.md#core-and-custom-scenes) | [Constructors](Ashen%20Core/API.md#constructors-and-limits) |
 | The original eight-second city flight | [Bridge](MAC.md#bridge) | `./run.sh photo` for the arch |
 
