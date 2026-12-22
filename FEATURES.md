@@ -12,7 +12,7 @@
 | Original geometry, procedural motion, custom Metal or a custom audio callback | Trusted Python through the local CLI | [Short shot](STUDIO.md#python-shots) · [Complete film with music](examples/observatory.py) |
 | A multi-shot title sequence with a score | One Python timeline for geometry, lens, shaders and music | [Astra 6.3 guide](ASTRA.md) · [Source](examples/astra_tidal_engine.py) |
 | A custom rendering loop, PNG sequence or reusable mesh | [Core](MAC.md#core-and-custom-scenes) | [Constructors](Ashen%20Core/API.md#constructors-and-limits) |
-| The original eight-second city flight | [Bridge](MAC.md#bridge) | `./run.sh photo` for the arch |
+| The original eight-second city flight | Full repository with [Bridge](MAC.md#bridge) | `./run.sh photo` for the arch |
 
 > Skim a dark lake at dawn, then rise to reveal a city of gold rings.
 
@@ -70,4 +70,4 @@ Run the commands below with `./run.sh` from the checkout root.
 - **[Core](MAC.md#core-and-custom-scenes)** — `core render` and `core sequence` use `colonnade`, `courtyard`, `mobile` or `meridian`. Control size, time, light and view. Use a fresh output path. `core doctor` checks shadows. `script FILE.py` runs a trusted Core program. [Ordered passes](mac/ashen_core/ordered_v1.py) support custom stages and sample timing.
 - **Gallery** — `gallery shot "Take 1"` or `gallery scene "Take 2"` creates editable examples in `takes/gallery/`. Add `--film` for a movie. Run `./run.sh gallery` to rebuild the local gallery.
 - **[Bridge](MAC.md#bridge)** — `still`, `preview`, `photo`, `gate`, `crossing` and `full` use a dedicated renderer. Adjust camera and lighting with `--edit`. Export PNG, MP4 or WebM. Use `compare` for two takes and `encode` to recover an MP4 from completed frames. Studio presets apply to Studio shots only.
-- **[Engine internals](MAC.md#code-map)** — source locations for the renderer, shaders, agent tools, Bridge and video encoding. [Windows kits](WINDOWS.md) have separate setup instructions.
+- **[Engine internals](MAC.md#code-map)** — source locations for the renderer, shaders, agent tools, Bridge and video encoding. [Windows kits](https://github.com/embwl0x/ashen-engine/blob/main/WINDOWS.md) have separate setup instructions.

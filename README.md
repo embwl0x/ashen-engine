@@ -2,7 +2,7 @@
 
 Make short films on a Mac with native Metal rendering. Give a local agent a brief, edit a JSON scene, or write a Python shot with custom Metal shaders and sound. This independent fork of [Nick’s Ashen Engine](https://github.com/nkieswetter/ashen-engine) includes the original Bridge flight.
 
-[**Agent instructions**](AGENTS.md) · [**Features**](FEATURES.md) · [**Sound**](SOUND.md) · [**Mac setup**](ONBOARDING.md) · [**MCP tools**](STUDIO.md#connecting-an-mcp-client) · [**Python shots**](STUDIO.md#python-shots) · [**Download source**](https://github.com/embwl0x/ashen-engine/archive/refs/heads/main.zip)
+[**Download Mac engine**](https://github.com/embwl0x/ashen-engine/releases/download/mac-studio-sound/Ashen-Mac-Engine.zip) · [**Agent instructions**](AGENTS.md) · [**Features**](FEATURES.md) · [**Sound**](SOUND.md) · [**Mac setup**](ONBOARDING.md) · [**MCP tools**](STUDIO.md#connecting-an-mcp-client) · [**Python shots**](STUDIO.md#python-shots) · [Full source with Bridge](https://github.com/embwl0x/ashen-engine/archive/refs/heads/main.zip)
 
 ## Astra 6.3 · The Tidal Engine
 
@@ -32,8 +32,11 @@ For a character shot, try “Follow a walker from the side, then move in for a p
 
 You’ll need Apple Silicon, Apple Command Line Tools or Xcode, and [uv](https://docs.astral.sh/uv/getting-started/installation/). [Start here if anything is missing](ONBOARDING.md).
 
+Download the [Mac engine ZIP](https://github.com/embwl0x/ashen-engine/releases/download/mac-studio-sound/Ashen-Mac-Engine.zip) and extract it. The engine includes Metal, Studio, the agent tools, editable examples, sound synthesis and guides. First setup downloads Python and the pinned packages. For movies with audio, install FFmpeg. The original Bridge demo needs the [full source with artwork](https://github.com/embwl0x/ashen-engine/archive/refs/heads/main.zip).
+
+In Terminal, start in the folder containing the extracted `ashen-engine` directory.
+
 ```sh
-git clone https://github.com/embwl0x/ashen-engine.git
 cd ashen-engine
 ./run.sh setup
 ./run.sh agent capabilities
@@ -54,6 +57,8 @@ For an optional example film, run
 The board shows six moments from [Halo](examples/halo.json). The render creates a silent three-second H.264 movie at 1080p60. Each command that renders a shot prints JSON with a `file` path and a `receipt` under `takes/`.
 
 ## Music and sound effects
+
+[**Listen to the Ashen theme**](https://github.com/embwl0x/ashen-engine/releases/download/mac-studio-sound/Ashen-Theme.wav) · [**Watch Bridge with sound**](https://github.com/embwl0x/ashen-engine/releases/download/mac-studio-sound/Bridge-Scored-1080p60.mp4)
 
 Add `--soundtrack auto` to a render for orchestral music and accents timed to likely cuts. You can also score an existing video without redrawing a frame, or compose a theme with a few lines of notes.
 
@@ -117,13 +122,15 @@ Astra is a showcase film made with Core, custom Metal shaders and FFmpeg. For an
 
 ### Bridge flight
 
-[![Flight through a burning arch toward the cathedral](docs/bridge-flight.webp)](https://github.com/embwl0x/ashen-engine/releases/tag/mac-metal-rc6)
+[![Flight through a burning arch toward the cathedral](docs/bridge-flight.webp)](https://github.com/embwl0x/ashen-engine/releases/tag/mac-studio-sound)
 
-[**Download Bridge in 1080p60**](https://github.com/embwl0x/ashen-engine/releases/download/mac-metal-rc6/Ashen-Metal-60fps.mp4) · [Full-resolution still](docs/bridge-metal.png) · 8 seconds · silent · 51 MiB
+[**Bridge with stereo sound**](https://github.com/embwl0x/ashen-engine/releases/download/mac-studio-sound/Bridge-Scored-1080p60.mp4) · [Silent original](https://github.com/embwl0x/ashen-engine/releases/download/mac-metal-rc6/Ashen-Metal-60fps.mp4) · [Full-resolution still](docs/bridge-metal.png) · 8 seconds · 1080p60 · 51 MiB each
 
 Nick’s original flight uses a dedicated Metal renderer. The Bridge and Orrery animations run at 20 fps. Each downloadable film in those two sections contains 480 frames at 60 fps.
 
 ## Render Bridge on your Mac
+
+Run these commands from the [full checkout](ONBOARDING.md#2-get-the-engine) with the original terrain and artwork.
 
 ```sh
 ./run.sh photo
@@ -138,6 +145,7 @@ The first command renders the arch. The second saves `Bridge-60fps.mp4`, PNGs, s
 | --- | --- |
 | Install Ashen or resume work on a Mac | [Setup](ONBOARDING.md) · [Troubleshooting](MAC.md#troubleshooting) |
 | Direct a film with an agent | [Agent guide](AGENTS.md) · [Plain-text index](llms.txt) · [JSON revisions](STUDIO.md#data-edits-and-agent-tools) · [MCP connection](STUDIO.md#connecting-an-mcp-client) |
+| Score a film or make a WAV | [Sound guide](SOUND.md) · [Write a theme](SOUND.md#compose-a-theme) · [Mix recordings](SOUND.md#add-recordings-or-revise-a-movie) |
 | Make and animate a person | [Character guide](CHARACTERS.md) · [Editable example](examples/person.json) |
 | Export a 4K movie | [Choose resolution and lighting](STUDIO.md#choosing-render-quality) · [Choose a format](STUDIO.md#output) |
 | Write a scene or a shader | [Shot API](STUDIO.md#python-shots) · [Metal hooks](STUDIO.md#custom-metal) · [Core constructors](Ashen%20Core/API.md#constructors-and-limits) |

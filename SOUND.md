@@ -1,5 +1,7 @@
 # Music and sound design
 
+[Hear the theme](https://github.com/embwl0x/ashen-engine/releases/download/mac-studio-sound/Ashen-Theme.wav) · [Watch the scored Bridge flight](https://github.com/embwl0x/ashen-engine/releases/download/mac-studio-sound/Bridge-Scored-1080p60.mp4) · [Recreate the flight](MAC.md#score-the-flight)
+
 Run from the checkout root. Ashen synthesizes music and effects locally at 48 kHz stereo. No samples, network calls or keys are needed. Use `./run.sh agent capabilities` to see the available soundtracks, voices, cues and audio tools under `sound`.
 
 | Goal | Command |
