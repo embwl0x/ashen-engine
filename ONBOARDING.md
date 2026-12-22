@@ -2,7 +2,7 @@
 
 [Agent quick reference](AGENTS.md) · [Shot and MCP guide](STUDIO.md) · [Windows setup](https://github.com/embwl0x/ashen-engine/blob/main/WINDOWS.md) · [Windows assistant guide](https://github.com/embwl0x/ashen-engine/blob/main/docs/windows-onboarding.md)
 
-Use the [Mac engine ZIP](https://github.com/embwl0x/ashen-engine/releases/download/mac-studio-sound/Ashen-Mac-Engine.zip) for Studio, Core, MCP, Python shots and sound. Choose the full repository for the original Bridge demo, Windows kits or development on the latest branch.
+Use the [Mac engine ZIP](https://github.com/embwl0x/ashen-engine/releases/download/mac-studio-120/Ashen-Mac-Engine.zip) for Studio, Core, MCP, Python shots and sound. Choose the full repository for the original Bridge demo, Windows kits or development on the latest branch.
 
 **Returning to a working Mac?** Open the existing checkout. Run `./run.sh agent capabilities` there and continue with [the brief](AGENTS.md#turn-a-brief-into-a-film). If the user asked to verify setup, [check a preview](#3-build-locally-and-verify-metal) first.
 
@@ -49,10 +49,12 @@ Keep the same shell for these commands or use the actual path printed by the ins
 
 **Reuse an existing installation.** If the folder contains `run.sh`, `mac/studio/quality.py` and `examples/person.json`, continue to step 3. Keep existing takes and edits. A release ZIP has no Git history. For a Git checkout, check `git status -sb` and `git remote -v` before updating it.
 
-**New Mac film or sound project.** Download and extract the [Mac engine ZIP](https://github.com/embwl0x/ashen-engine/releases/download/mac-studio-sound/Ashen-Mac-Engine.zip), or run these commands in a fresh writable project folder. Stop if a command fails.
+For 120 fps or character routes, check `./run.sh agent describe render fps` and `./run.sh agent describe person route` after setup. If the installed release lacks a requested control, extract the current ZIP into a fresh folder alongside the earlier copy. Bring over the shot source and its local assets. A saved revision ID belongs to the original installation.
+
+**New Mac film or sound project.** Download and extract the [Mac engine ZIP](https://github.com/embwl0x/ashen-engine/releases/download/mac-studio-120/Ashen-Mac-Engine.zip), or run these commands in a fresh writable project folder. Stop if a command fails.
 
 ```sh
-curl -fL https://github.com/embwl0x/ashen-engine/releases/download/mac-studio-sound/Ashen-Mac-Engine.zip -o Ashen-Mac-Engine.zip
+curl -fL https://github.com/embwl0x/ashen-engine/releases/download/mac-studio-120/Ashen-Mac-Engine.zip -o Ashen-Mac-Engine.zip
 unzip -n Ashen-Mac-Engine.zip
 cd ashen-engine
 ```

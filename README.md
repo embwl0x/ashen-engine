@@ -2,7 +2,7 @@
 
 Make short films on a Mac with native Metal rendering. Give a local agent a brief, edit a JSON scene, or write a Python shot with custom Metal shaders and sound. This independent fork of [Nick’s Ashen Engine](https://github.com/nkieswetter/ashen-engine) includes the original Bridge flight.
 
-[**Download Mac engine**](https://github.com/embwl0x/ashen-engine/releases/download/mac-studio-sound/Ashen-Mac-Engine.zip) · [**Agent instructions**](AGENTS.md) · [**Features**](FEATURES.md) · [**Sound**](SOUND.md) · [**Mac setup**](ONBOARDING.md) · [**MCP tools**](STUDIO.md#connecting-an-mcp-client) · [**Python shots**](STUDIO.md#python-shots) · [Full source with Bridge](https://github.com/embwl0x/ashen-engine/archive/refs/heads/main.zip)
+[**Download Mac engine**](https://github.com/embwl0x/ashen-engine/releases/download/mac-studio-120/Ashen-Mac-Engine.zip) · [**Agent instructions**](AGENTS.md) · [**Features**](FEATURES.md) · [**Sound**](SOUND.md) · [**Mac setup**](ONBOARDING.md) · [**MCP tools**](STUDIO.md#connecting-an-mcp-client) · [**Python shots**](STUDIO.md#python-shots) · [Full source with Bridge](https://github.com/embwl0x/ashen-engine/archive/refs/heads/main.zip)
 
 ## Astra 6.3 · The Tidal Engine
 
@@ -30,6 +30,8 @@ For a character shot, try “Follow a walker from the side, then move in for a p
 
 ## Connect any agent with terminal access
 
+The [Mac Studio 120 release](https://github.com/embwl0x/ashen-engine/releases/tag/mac-studio-120) adds [120 fps export](STUDIO.md#render-at-120-fps), [character routes](CHARACTERS.md#direct-a-route), [finger controls](CHARACTERS.md#inspect-a-hand) and [automatic footsteps](SOUND.md#follow-a-character). Studio still defaults to 1080p60.
+
 Use the launcher directly. Ashen accepts command flags or a [single JSON request](STUDIO.md#one-json-request) over standard input. MCP is optional. On an earlier release, check `./run.sh help` for `agent call` or use `./run.sh agent preview start`.
 
 ```sh
@@ -41,7 +43,7 @@ printf '%s\n' '{"action":"preview","scene":"start"}' | ./run.sh agent call
 
 You’ll need Apple Silicon, Apple Command Line Tools or Xcode, and [uv](https://docs.astral.sh/uv/getting-started/installation/). [Start here if anything is missing](ONBOARDING.md).
 
-Download the [Mac engine ZIP](https://github.com/embwl0x/ashen-engine/releases/download/mac-studio-sound/Ashen-Mac-Engine.zip) and extract it. The engine includes Metal, Studio, the agent tools, editable examples, sound synthesis and guides. First setup downloads Python and the pinned packages. For movies with audio, install FFmpeg. The original Bridge demo needs the [full source with artwork](https://github.com/embwl0x/ashen-engine/archive/refs/heads/main.zip).
+Download the [Mac engine ZIP](https://github.com/embwl0x/ashen-engine/releases/download/mac-studio-120/Ashen-Mac-Engine.zip) and extract it. The engine includes Metal, Studio, the agent tools, editable examples, sound synthesis and guides. First setup downloads Python and the pinned packages. For movies with audio, install FFmpeg. The original Bridge demo needs the [full source with artwork](https://github.com/embwl0x/ashen-engine/archive/refs/heads/main.zip).
 
 In Terminal, start in the folder containing the extracted `ashen-engine` directory.
 
