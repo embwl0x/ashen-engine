@@ -1,4 +1,5 @@
 // Ordered Ashen PNGs to a silent MP4. VideoToolbox hardware encoding is required.
+#import <Accelerate/Accelerate.h>
 #import <AVFoundation/AVFoundation.h>
 #import <CoreGraphics/CoreGraphics.h>
 #import <ImageIO/ImageIO.h>
@@ -7,6 +8,7 @@
 #include <algorithm>
 #include <cstdio>
 
+using RenderFrame = const unsigned char *(*)(int);
 namespace {
 // Keep a small working set even when exporting a long take. PNG decoding is
 // independent, but only the caller thread submits frames to the video writer.
@@ -62,7 +64,7 @@ bool drawPNG(const char *path, CVPixelBufferRef pixel) {
 }
 
 NSString *encode(AVAssetWriter *writer, const char *const *paths, int count, int fps,
-                 int width, int height) {
+                 int width, int height, bool proRes, RenderFrame render) {
     // About 26 Mbps at 1080p30 and 52 Mbps at 1080p60. Preserve fine, fast-moving detail.
     const auto rate = std::clamp(14LL * width * height * fps / 33, 2000000LL, 80000000LL);
     NSDictionary *settings = @{
@@ -84,8 +86,16 @@ NSString *encode(AVAssetWriter *writer, const char *const *paths, int count, int
             AVVideoAllowFrameReorderingKey: @NO
         }
     };
+    if (proRes) {
+        settings = @{
+            AVVideoCodecKey: AVVideoCodecTypeAppleProRes422,
+            AVVideoWidthKey: @(width), AVVideoHeightKey: @(height),
+            AVVideoColorPropertiesKey: settings[AVVideoColorPropertiesKey],
+            AVVideoEncoderSpecificationKey: settings[AVVideoEncoderSpecificationKey]
+        };
+    }
     if (![writer canApplyOutputSettings:settings forMediaType:AVMediaTypeVideo])
-        return @"The hardware H.264 encoder does not support this output format.";
+        return @"The requested hardware encoder does not support this output format.";
     auto input = [AVAssetWriterInput assetWriterInputWithMediaType:AVMediaTypeVideo
                                                  outputSettings:settings];
     input.expectsMediaDataInRealTime = NO;
@@ -102,7 +112,7 @@ NSString *encode(AVAssetWriter *writer, const char *const *paths, int count, int
     if (![writer canAddInput:input]) return @"Cannot attach H.264 video track.";
     [writer addInput:input];
     writer.shouldOptimizeForNetworkUse = YES;
-    if (![writer startWriting]) return writer.error.description ?: @"Could not start the MP4 writer.";
+    if (![writer startWriting]) return writer.error.description ?: @"Could not start the video writer.";
     [writer startSessionAtSourceTime:kCMTimeZero];
     // Keep a stable input pool. AVFoundation may renegotiate its own pool
     // as the hardware encoder starts accepting compressed frames.
@@ -122,19 +132,36 @@ NSString *encode(AVAssetWriter *writer, const char *const *paths, int count, int
                 if (CVPixelBufferPoolCreatePixelBuffer(nullptr, pool.value, &batch.pixels[j]) != kCVReturnSuccess)
                     return @"Could not allocate a video pixel buffer.";
             }
-            Batch *b = &batch;
-            dispatch_apply(n, dispatch_get_global_queue(QOS_CLASS_USER_INITIATED, 0), ^(size_t j) {
-                @autoreleasepool {
-                    b->decoded[j] = drawPNG(paths[first + j], b->pixels[j]);
-                }
-            });
+            if (!render) {
+                Batch *b = &batch;
+                dispatch_apply(n, dispatch_get_global_queue(QOS_CLASS_USER_INITIATED, 0), ^(size_t j) {
+                    @autoreleasepool {
+                        b->decoded[j] = drawPNG(paths[first+j], b->pixels[j]);
+                    }
+                });
+            }
             for (int j = 0; j < n; ++j) {
-                if (!batch.decoded[j])
+                if (render) {
+                    const auto *rgb = render(first+j);
+                    if (!rgb) return @"The scene did not produce a frame.";
+                    auto pixel = batch.pixels[j];
+                    if (CVPixelBufferLockBaseAddress(pixel, 0) != kCVReturnSuccess)
+                        return @"Could not lock a video buffer.";
+                    vImage_Buffer src = {const_cast<unsigned char *>(rgb), vImagePixelCount(height),
+                                         vImagePixelCount(width), size_t(width)*3};
+                    vImage_Buffer dst = {CVPixelBufferGetBaseAddress(pixel), vImagePixelCount(height),
+                                         vImagePixelCount(width), CVPixelBufferGetBytesPerRow(pixel)};
+                    auto status = vImageConvert_RGB888toBGRA8888(&src, nullptr, 255, &dst,
+                                                                 false, kvImageNoFlags);
+                    CVPixelBufferUnlockBaseAddress(pixel, 0);
+                    if (status != kvImageNoError) return @"RGB conversion failed.";
+                } else if (!batch.decoded[j]) {
                     return [NSString stringWithFormat:@"Cannot decode %s at %d×%d.", paths[first+j], width, height];
+                }
                 const auto deadline = NSProcessInfo.processInfo.systemUptime + 30;
                 while (!input.readyForMoreMediaData) {
                     if (writer.status != AVAssetWriterStatusWriting)
-                        return writer.error.description ?: @"MP4 writer stopped receiving frames.";
+                        return writer.error.description ?: @"video writer stopped receiving frames.";
                     if (NSProcessInfo.processInfo.systemUptime > deadline)
                         return @"Timed out waiting for the hardware encoder.";
                     [NSThread sleepForTimeInterval:0.001];
@@ -157,16 +184,17 @@ NSString *encode(AVAssetWriter *writer, const char *const *paths, int count, int
 }
 } // namespace
 
-extern "C" int ashen_video_movie(const char *output, const char *const *paths, int count, int fps,
-                                 int width, int height, char *error, size_t capacity) {
+extern "C" int ashen_video_stream(const char *output, const char *const *paths, int count, int fps,
+                                 int width, int height, char *error, size_t capacity, RenderFrame render) {
     @autoreleasepool {
+        const bool proRes = [fileURL(output).pathExtension isEqualToString:@"mov"];
         AVAssetWriter *writer = nil;
         NSString *failure = nil;
         @try {
             NSError *err = nil;
-            writer = [[AVAssetWriter alloc] initWithURL:fileURL(output) fileType:AVFileTypeMPEG4 error:&err];
-            failure = writer ? encode(writer, paths, count, fps, width, height)
-                             : (err.description ?: @"Cannot create the MP4 file.");
+            writer = [[AVAssetWriter alloc] initWithURL:fileURL(output) fileType:(proRes ? AVFileTypeQuickTimeMovie : AVFileTypeMPEG4) error:&err];
+            failure = writer ? encode(writer, paths, count, fps, width, height, proRes, render)
+                             : (err.description ?: @"Cannot create the movie file.");
         } @catch (NSException *e) {
             failure = e.description;
         }
@@ -175,4 +203,9 @@ extern "C" int ashen_video_movie(const char *output, const char *const *paths, i
         std::snprintf(error, capacity, "%s", failure.UTF8String);
         return 1;
     }
+}
+
+extern "C" int ashen_video_movie(const char *output, const char *const *paths, int count, int fps,
+                                 int width, int height, char *error, size_t capacity) {
+    return ashen_video_stream(output, paths, count, fps, width, height, error, capacity, nullptr);
 }

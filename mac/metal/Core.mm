@@ -9,7 +9,7 @@
 
 namespace {
 
-constexpr NSUInteger viewBytes = (3 * 16 + 6 * 4) * sizeof(float);
+constexpr NSUInteger viewBytes = (3 * 16 + 7 * 4) * sizeof(float);
 constexpr MTLPixelFormat colorFormat = MTLPixelFormatRGBA8Unorm;
 constexpr MTLPixelFormat depthFormat = MTLPixelFormatDepth32Float;
 constexpr MTLPixelFormat slopeFormat = MTLPixelFormatRG16Float;
@@ -150,7 +150,7 @@ struct CoreRenderer {
 
     void draw(const float *data, NSUInteger count, const float *points, NSUInteger n,
               const float *view, const float *reflected, unsigned char *rgb) {
-        upload(vertices, data, count * 13 * sizeof(float));
+        upload(vertices, data, count * 15 * sizeof(float));
         upload(casters, points, n * 3 * sizeof(float));
         Command cmd = [queue commandBuffer];
         check(cmd, "No Metal command buffer");
@@ -180,6 +180,7 @@ struct CoreRenderer {
         check(compute, "Could not encode RGB output");
         [compute setComputePipelineState:pack];
         [compute setTexture:color atIndex:0];
+        [compute setBytes:view length:viewBytes atIndex:1];
         [compute setBuffer:readback offset:0 atIndex:0];
         [compute dispatchThreads:MTLSizeMake(width, height, 1)
            threadsPerThreadgroup:MTLSizeMake(16, 16, 1)];

@@ -17,6 +17,12 @@ Ashen for Apple Silicon
 Bridge modes include still, preview, photo, gate, crossing and full.
 Use ./run.sh full --help for the available camera and output options.
 
+  ./run.sh shot examples/observatory.py       Preview a trusted Python shot
+  ./run.sh shot examples/observatory.py render --size 4k --fps 60
+  ./run.sh agent guide                       JSON scene and command guide
+  ./run.sh agent preview start               Render a data-only scene
+  ./run.sh agent serve                       Local MCP over stdio
+
   ./run.sh core render meridian --output takes/meridian.png
   ./run.sh core sequence mobile --frames 24 --fps 24 --output takes/mobile
   ./run.sh script path/to/my_scene.py
@@ -60,7 +66,7 @@ library=.build/ashen.dylib
 # Metal shading language source is compiled at runtime by the system Metal API.
 sources=(mac/metal/*.mm)
 flags=(-std=c++17 -O3 -fobjc-arc -dynamiclib -framework Metal -framework Foundation
-       -framework QuartzCore -framework AVFoundation -framework CoreMedia -framework CoreVideo
+       -framework Accelerate -framework QuartzCore -framework AVFoundation -framework CoreMedia -framework CoreVideo
        -framework VideoToolbox -framework ImageIO -framework CoreGraphics -framework CoreFoundation)
 shopt -s nullglob
 inputs=("${sources[@]}" mac/metal/*.h mac/metal/*.hpp)
@@ -70,7 +76,7 @@ if [[ ! -f "$library" || ! -f .build/compiler.key || "$key" != "$(cat .build/com
         echo "Install Apple Command Line Tools with xcode-select --install, then try again." >&2
         exit 1
     fi
-    echo "Building the native Metal renderer…"
+    echo "Building the native Metal renderer…" >&2
     temporary=$(mktemp -d "$PWD/.build/compile.XXXXXXXX")
     trap 'rm -f "$temporary/ashen.dylib"; rmdir "$temporary"' EXIT
     xcrun clang++ "${flags[@]}" "${sources[@]}" -o "$temporary/ashen.dylib"

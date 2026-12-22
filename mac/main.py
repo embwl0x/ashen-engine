@@ -51,6 +51,9 @@ def main(args):
     command, *rest = args or ["photo"]
     if command == "setup":
         print(f"Ready on Apple Silicon with CPython {sys.version.split()[0]}. Try ./run.sh photo")
+    elif command in ("agent", "shot"):
+        from studio.agent import main as agent
+        return agent(rest, script=command == "shot")
     elif command == "core":
         from ashen_core.cli import main as core
         return core(rest)

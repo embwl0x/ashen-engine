@@ -36,17 +36,18 @@ def _library():
 def _geometry(scene, shadows):
     items = scene.objects
     if not items:
-        return np.empty((0, 13), "f4"), None
+        return np.empty((0, 15), "f4"), None
     transforms = np.asarray([item.transform for item in items])
     inverse = np.linalg.inv(transforms)
     sizes = [len(item.mesh.positions) for item in items]
-    vertices = np.empty((sum(sizes), 13), "f4")
+    vertices = np.empty((sum(sizes), 15), "f4")
     attributes = {}
     start = 0
     for i, item in enumerate(items):
         mat = item.material
         if mat not in attributes:
-            attributes[mat] = (*mat.linear_rgb(), mat.roughness, mat.metallic, mat.grain, mat.reflection)
+            attributes[mat] = (*mat.linear_rgb(), mat.roughness, mat.metallic, mat.grain, mat.reflection,
+                               getattr(mat, 'emission', 0), getattr(mat, 'tag', 0))
         end = start + sizes[i]
         chunk = vertices[start:end]
         chunk[:, :3] = item.mesh.positions @ transforms[i].T + item.position
@@ -85,7 +86,7 @@ def _sun_matrix(positions, direction):
 class Renderer:
     """Offscreen Metal renderer. A render returns a top-down RGB8 NumPy array."""
 
-    def __init__(self, width=1280, height=720, shadow_size=1536, samples=4):
+    def __init__(self, width=1280, height=720, shadow_size=1536, samples=4, *, source=None):
         if not all(isinstance(n, int) and 0 < n <= 16384 for n in (width, height, shadow_size)):
             raise ValueError("Metal dimensions and shadow size must be integers from 1 to 16384")
         if not isinstance(samples, int) or samples not in (1, 2, 4):
@@ -93,7 +94,8 @@ class Renderer:
         self._size = (width, height)
         self._lock = Lock()
         self._lib = _library()
-        source = (_MAC / "metal/Core.metal").read_bytes()
+        if source is None:
+            source = (_MAC / "metal/Core.metal").read_bytes()
         info = ct.create_string_buffer(16384)
         self._handle = self._lib.ashen_core_create(width, height, shadow_size, samples,
                                                    source, info, len(info))
@@ -143,7 +145,7 @@ class Renderer:
 
         def view(matrix, position, mirror_mode):
             # Layout matches CoreView in Core.metal, with column-major matrices.
-            values = np.empty((18, 4), "f4")
+            values = np.empty((19, 4), "f4")
             values[:4] = matrix.T
             values[4:8] = np.linalg.inv(matrix).T
             values[8:12] = light.T
@@ -151,6 +153,7 @@ class Renderer:
                 (*position, plane), (*direction, scene.sun.power), (*color, scene.ambient),
                 (*horizon, scene.fog), (*zenith, scene.surface_time),
                 (self.width, self.height, casters is not None, mirror_mode),
+                (getattr(scene, 'clouds', 0), getattr(scene, 'stars', 0), 0, 0),
             ]
             return values
 

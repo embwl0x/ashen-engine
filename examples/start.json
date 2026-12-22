@@ -1,0 +1,14 @@
+{
+  "version": "1", "duration": 4,
+  "camera": {"eye": [1, -7, 2.1], "target": [0, 0, 1.35], "fov": 36},
+  "light": {"direction": [-0.9, -0.3, 0.45], "clouds": 0.58, "reflection_z": 0,
+            "horizon": [0.91, 0.63, 0.46], "zenith": [0.04, 0.09, 0.23]},
+  "materials": {
+    "gold": {"color": "#f5ac4c", "metallic": 0.85, "roughness": 0.2},
+    "ink": {"color": "#145073", "reflection": 0.98}
+  },
+  "objects": {
+    "orb": {"shape": "sphere", "material": "gold", "position": [0, 0, 1.35]},
+    "lake": {"shape": "box", "material": "ink", "position": [0, 0, -1], "scale": [80, 80, 1], "casts_shadow": false}
+  }
+}

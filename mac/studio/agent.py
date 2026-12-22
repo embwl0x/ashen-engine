@@ -1,0 +1,304 @@
+"""Local CLI and MCP tools share one operation table and error format."""
+import argparse
+import base64
+from hashlib import sha256
+from io import BytesIO
+import json
+import os
+from pathlib import Path
+import re
+import sys
+import tempfile
+from contextlib import redirect_stdout
+import traceback
+
+from PIL import Image
+from .audio import soundtrack
+from .direct import Script
+from .render import ROOT, TAKES, SIZES, dimensions, render
+from .scene import Shot, framing, reframe
+from .schema import SCENE, ANIMATED, Problem, choice, number, record, validate
+
+STORE = TAKES/"scenes"
+REVISION = r"^[a-f0-9]{20}$"
+LIMIT = 1 << 20
+SOURCE = {"scene": {"anyOf": [{"type":"string"}, {"type":"object"}], "description": "Scene object, 'start', or saved revision ID."},
+          "patch": {"type": "object", "description": "Optional recursive edit. null deletes a field."}}
+TIME = {"at": number(0, 3600)}
+QUALITY = {"size": choice(*SIZES), "samples": {"type":"integer", "enum":[1,2,4]}}
+FPS = {"fps": {"type":"integer", "enum":[24,30,60]}}
+ACTIONS = {
+    "guide": ("Get a compact authoring guide and a minimal editable scene.", {}),
+    "schema": ("Read full scene JSON Schema and animation target names.", {}),
+    "read": ("Read a scene or revision as JSON.", {}),
+    "validate": ("Check structure, camera paths, material references and geometry budget.", {}),
+    "edit": ("Save an immutable scene revision. Use patch to change only selected fields.", {}),
+    "inspect": ("Project object bounds into the frame without rendering.", TIME),
+    "frame": ("Save a static camera framing a subject. Replaces camera tracks in the new revision.",
+              {**TIME, "subject": {"type": "string"}, "fill": number(.05, 1)}),
+    "preview": ("Render one Metal still. Default 640x360. Returns framing and a thumbnail.", {**TIME, **QUALITY}),
+    "board": ("Render a six-frame contact sheet in time order.", FPS),
+    "render": ("Export a silent movie locally. Use 24, 30 or 60 fps. Defaults to full HD 60.",
+               {**QUALITY, **FPS, "codec": choice("h264", "prores")}),
+}
+GUIDE = {
+    "loop": "preview start, patch by revision, board, render. File paths are local. read returns editable JSON.",
+    "units": "Metres, Z up. XYZ rotation in degrees. Vertical FOV. Seconds. Linear RGB light, hex materials.",
+    "shapes": "Unit radius sphere/ring, unit box/cylinder based at Z=0, terrain, city, sparks.",
+    "animate": {"tracks": {"camera.eye": [[0,[1,-8,3]], [4,[-2,-5,1]]]}},
+    "patch": {"objects": {"orb": {"position": [0,0,1.5]}}},
+    "bounds": "Normalized left/top/right/bottom. 0..1 is on screen. No occlusion check.",
+    "quality": "draft, hd, full or 4k. Samples 1, 2 or 4. Render h264 or prores.",
+    "custom": "For original Python geometry and Metal use ./run.sh shot FILE.py locally. See AGENTS.md.",
+}
+
+
+def reject_duplicates(pairs):
+    result = {}
+    for key, value in pairs:
+        if key in result:
+            raise Problem(key, "Duplicate JSON key")
+        result[key] = value
+    return result
+
+
+def decode(text):
+    if len(text) > LIMIT:
+        raise Problem("$", "Maximum document size is 1 MiB")
+    return json.loads(text, object_pairs_hook=reject_duplicates)
+
+
+def digest(data):
+    return sha256(json.dumps(data, sort_keys=True, separators=(",", ":"), allow_nan=False).encode()).hexdigest()[:20]
+
+
+def local_store():
+    if TAKES.is_symlink() or STORE.is_symlink():
+        raise Problem("scene", "Use a local, unlinked takes/scenes directory")
+    STORE.mkdir(exist_ok=True)
+
+
+def load(value):
+    if isinstance(value, dict):
+        return value
+    if value == "start":
+        return decode((ROOT/"examples/start.json").read_bytes())
+    if not isinstance(value, str) or not re.fullmatch(REVISION, value):
+        raise Problem("scene", "Pass a scene object, start, or the revision from a previous result")
+    local_store()
+    path = STORE/(value+".json")
+    if path.is_symlink() or not path.is_file() or path.stat().st_size > 2*LIMIT:
+        raise Problem("scene", "Revision unavailable. Use read start to get a new scene")
+    data = decode(path.read_bytes())
+    if digest(data) != value:
+        raise Problem("scene", "Revision changed on disk. Import the edited JSON as a new scene")
+    return data
+
+
+def save(data):
+    local_store()
+    rev = digest(data)
+    target = STORE/(rev+".json")
+    content = json.dumps(data, sort_keys=True, separators=(",", ":")).encode()
+    if len(content) > LIMIT:
+        raise Problem("scene", "Reduce scene size to 1 MiB")
+    with tempfile.TemporaryDirectory(dir=STORE) as tmp:
+        new = Path(tmp)/"scene.json"
+        new.write_bytes(content)
+        try:
+            os.link(new, target)
+        except FileExistsError:
+            load(rev)
+    return rev
+
+
+def merge(data, patch):
+    if not isinstance(patch, dict):
+        return patch
+    updated = dict(data) if isinstance(data, dict) else {}
+    for key, val in patch.items():
+        if val is None:
+            updated.pop(key, None)
+        else:
+            updated[key] = merge(updated.get(key), val)
+    return updated
+
+
+def inputs(action, script=False):
+    if action in ("guide", "schema"):
+        return record({})
+    fields = {**({} if script else SOURCE), **ACTIONS[action][1]}
+    required = [] if script else ["scene"]
+    if action == "frame":
+        required.append("subject")
+    return record(fields, *required)
+
+
+def run(action, params, script=None):
+    if script and action == "score":
+        validate(params, record({"film": {"type":"string"}}, "film"), "arguments")
+        original = Path(params["film"]).resolve(strict=True)
+        previous = json.loads((original.parent/"receipt.json").read_bytes())
+        if previous["action"] != "render" or original.name not in ("film.mp4","film.mov","scored.mp4","scored.mov"):
+            raise Problem("film", "Choose the movie from a completed shot render")
+        score = Script(script)
+        if not callable(score.score):
+            raise Problem("score", "Define score(t) in the shot file")
+        folder = Path(tempfile.mkdtemp(prefix="score-", dir=TAKES))
+        dest = folder/("scored"+original.suffix)
+        with redirect_stdout(sys.stderr):
+            soundtrack(score.score, original, dest, previous["seconds"])
+        (folder/"shot.py").write_bytes(score.text)
+        report = {**previous, "source_film":str(original), "audio":"AAC stereo 48 kHz",
+                  "score_sha256":sha256(score.text).hexdigest(), "file":str(dest)}
+        (folder/"receipt.json").write_text(json.dumps(report, indent=2)+"\n")
+        return {"file":str(dest), "audio":report["audio"]}
+    if action not in ACTIONS:
+        raise Problem("action", "Choose " + ", ".join(ACTIONS))
+    validate(params, inputs(action, script is not None), "arguments")
+    if action == "guide":
+        return {**GUIDE, "scene": load("start")}
+    if action == "schema":
+        return {"schema": SCENE, "tracks": {k: list(fields) for k, fields in ANIMATED.items()}}
+    args = dict(params)
+    if script:
+        shot = Script(script)
+        rev = sha256(shot.text).hexdigest()[:20]
+        if action == "inspect":
+            if args.get("at", 0) > shot.data["duration"]:
+                raise Problem("at", "Choose a time within the shot")
+            scene, camera = shot.frame(args.get("at", 0))
+            w, h = dimensions(shot.data, "draft")
+            return {"triangles": shot.triangles, "framing": framing(shot, scene, camera, w/h)}
+    else:
+        data = merge(load(args.pop("scene")), args.pop("patch", {}))
+        # Canonical draw order must survive saving and loading a revision.
+        if isinstance(data, dict) and isinstance(data.get("objects"), dict):
+            data["objects"] = dict(sorted(data["objects"].items()))
+        shot = Shot(data)
+        if action == "read":
+            return {"scene": data}
+        at = args.get("at", 0)
+        w, h = dimensions(data, "draft")
+        info = {"objects": len(shot.meshes), "triangles": shot.triangles, "seconds": data["duration"]}
+        if action == "validate":
+            return info
+        if action == "inspect":
+            return {**info, "framing": framing(shot, *shot.frame(at), w/h)}
+        if action == "frame":
+            data = reframe(shot, args["subject"], at, args.get("fill", .75), w/h)
+            Shot(data)
+        rev = save(data)
+        if action in ("frame", "edit"):
+            return {**info, "revision": rev, "file": str(STORE/(rev+".json"))}
+    return render(shot, action, args, rev)
+
+
+def failure(exc):
+    result = {"error": type(exc).__name__, "path": getattr(exc, "path", "$"), "message": str(exc)[:3000]}
+    for frame in reversed(traceback.extract_tb(exc.__traceback__)):
+        if frame.filename.endswith(".py") and Path(frame.filename).parent != Path(__file__).parent:
+            if frame.name == "build" or frame.name == "<module>":
+                result["line"] = frame.lineno
+                break
+    return result
+
+
+def tool_result(name, args):
+    try:
+        if not isinstance(name, str) or not name.startswith("ashen_"):
+            raise Problem("name", "Use tools/list to discover Ashen tools")
+        action = name[6:]
+        result = run(action, args)
+        content = [{"type": "text", "text": json.dumps(result, separators=(",", ":"))}]
+        if action in ("preview", "board"):
+            with Image.open(result["file"]) as im:
+                im.thumbnail((960, 720))
+                buf = BytesIO()
+                im.save(buf, format="JPEG", quality=88)
+                content.append({"type": "image", "mimeType": "image/jpeg",
+                                "data": base64.b64encode(buf.getvalue()).decode()})
+        return {"content": content, "isError": False}
+    except Exception as exc:
+        return {"content": [{"type": "text", "text": json.dumps(failure(exc))}], "isError": True}
+
+
+def serve():
+    """Serial MCP stdio server. Only data tools are reachable from the wire."""
+    ready = False
+    for line in sys.stdin.buffer:
+        reply = {"jsonrpc": "2.0", "id": None}
+        try:
+            request = decode(line)
+            if not isinstance(request, dict) or request.get("jsonrpc") != "2.0" or not isinstance(request.get("method"), str):
+                reply["error"] = {"code": -32600, "message": "Invalid request"}
+            elif "id" not in request:
+                if request["method"] == "notifications/initialized":
+                    ready = True
+                continue
+            else:
+                reply["id"] = request["id"]
+                method = request["method"]
+                params = request.get("params", {})
+                if method == "initialize":
+                    reply["result"] = {"protocolVersion": "2025-06-18", "capabilities": {"tools": {}},
+                                       "serverInfo": {"name": "ashen-metal", "version": "1.0.0"}}
+                elif method == "ping":
+                    reply["result"] = {}
+                elif not ready:
+                    reply["error"] = {"code": -32600, "message": "Initialize the session first"}
+                elif method == "tools/list":
+                    reply["result"] = {"tools": [{"name": "ashen_"+k, "description": v[0],
+                                                  "inputSchema": inputs(k)} for k,v in ACTIONS.items()]}
+                elif method == "tools/call" and isinstance(params, dict):
+                    reply["result"] = tool_result(params.get("name"), params.get("arguments", {}))
+                else:
+                    reply["error"] = {"code": -32601, "message": "Method not found"}
+        except Exception as exc:
+            reply["error"] = {"code": -32700, "message": str(exc)[:500]}
+        print(json.dumps(reply, separators=(",", ":")), flush=True)
+
+
+class Parser(argparse.ArgumentParser):
+    def error(self, message):
+        raise Problem("arguments", message)
+
+
+def main(argv, script=False):
+    if not script and argv == ["serve"]:
+        return serve()
+    parser = Parser(prog="./run.sh " + ("shot" if script else "agent"))
+    if script:
+        parser.add_argument("file")
+        parser.add_argument("--film")
+        parser.add_argument("action", choices=["preview","board","inspect","render","score"], nargs="?", default="preview")
+    else:
+        parser.add_argument("action", choices=[*ACTIONS, "serve"], nargs="?", default="guide")
+        parser.add_argument("scene", nargs="?", help="start, scene.json, revision, or - for stdin")
+        parser.add_argument("--patch", help="Inline JSON merge patch or @FILE")
+        parser.add_argument("--subject")
+        parser.add_argument("--fill", type=float)
+    parser.add_argument("--size", choices=list(SIZES))
+    parser.add_argument("--samples", type=int)
+    parser.add_argument("--fps", type=int)
+    parser.add_argument("--codec", choices=["h264", "prores"])
+    parser.add_argument("--at", type=float)
+    try:
+        args = {k:v for k,v in vars(parser.parse_args(argv)).items() if v is not None}
+        action = args.pop("action")
+        if "scene" in args:
+            value = args["scene"]
+            if value == "-":
+                args["scene"] = decode(sys.stdin.buffer.read(LIMIT+1))
+            elif value.endswith(".json"):
+                args["scene"] = decode(Path(value).read_bytes())
+        if "patch" in args:
+            patch = args["patch"]
+            args["patch"] = decode(Path(patch[1:]).read_bytes() if patch.startswith("@") else patch)
+        script_file = args.pop("file", None)
+        result = run(action, args, script_file)
+        print(json.dumps(result, separators=(",", ":")))
+        return 0
+    except Exception as exc:
+        print(json.dumps(failure(exc)))
+        return 1

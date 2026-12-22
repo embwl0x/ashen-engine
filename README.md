@@ -4,6 +4,8 @@ This independent fork brings [Nick’s Ashen Engine](https://github.com/nkieswet
 
 [**Astra 6.3 · 4K60**](#astra-63-orrery) · [**Bridge · 1080p60**](#bridge-flight) · [Run Bridge on your Mac](#render-bridge-on-your-mac) · [Download the Mac source](https://github.com/embwl0x/ashen-engine/archive/refs/tags/mac-metal-rc6.zip)
 
+[Create an original shot with Python, Metal or a local AI agent](STUDIO.md) · [Quick reference](AGENTS.md)
+
 ## Astra 6.3 Orrery
 
 [![A solar eclipse gives way to an intricate brass orrery as the planets orbit and the Astra 6.3 title appears](docs/astra-orrery.webp)](https://github.com/embwl0x/ashen-engine/releases/tag/astra-orrery-4k60)

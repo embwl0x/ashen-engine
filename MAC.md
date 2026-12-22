@@ -30,6 +30,10 @@ Full-size modes use 1920 × 1080 with eight time and subpixel offsets per frame.
 - Use `./run.sh photo --edit Lower.json` for the alternate camera. To direct a shot, copy a take's settings to a new file and pass its path after `--edit`. Adjust `lower_metres` from 0 to 3, the three `sun_xyz` components from −1 to 1 with Z above 0.05, `stone_rgb` multipliers from 0 to 2 and the `slate_blocks` switch. The gate always uses the original settings.
 - Run `./run.sh compare OLD NEW` with two Metal take folder names under `takes/` using the same mode and frame rate. Open `takes/Compare.html` to inspect the pair. Use `--output Another.html` for another comparison.
 
+## Direct an original film
+
+Run `./run.sh shot examples/observatory.py board` for a six-frame storyboard or `./run.sh shot examples/observatory.py render --size 4k` for a six-second film with a stereo score. The score needs FFmpeg on PATH. Use `./run.sh agent guide` for the data-only interface. See [the shot and MCP guide](STUDIO.md) for shader hooks, camera tracks and hardware H.264 or ProRes export.
+
 ## Core and custom scenes
 
 ```sh

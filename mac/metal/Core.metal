@@ -3,7 +3,7 @@
 #include <metal_stdlib>
 using namespace metal;
 
-// The host packs three column-major matrices then six float4 vectors per view.
+// The host packs three column-major matrices then seven float4 vectors per view.
 struct CoreView {
     float4x4 camera;
     float4x4 inverseCamera;
@@ -14,11 +14,12 @@ struct CoreView {
     float4 horizonAndFog;
     float4 zenithAndTime;
     float4 viewportAndFlags; // width, height, shadows, mirror (-1 render, 0 off, 1 sample)
+    float4 weather; // clouds, stars, reserved, reserved
 };
 
 struct CoreVertex {
     packed_float3 point, normal, albedo, finish;
-    float reflection;
+    float reflection, emission, tag;
 };
 
 struct CoreVaryings {
@@ -27,7 +28,7 @@ struct CoreVaryings {
     float3 normal;
     float3 albedo;
     float3 finish;
-    float reflection;
+    float reflection, emission, tag;
     float4 lightClip [[centroid_perspective]];
 };
 
@@ -61,6 +62,52 @@ vertex CoreSky coreBackground(uint i [[vertex_id]]) {
     return {float4(p, 0, 1), p};
 }
 
+inline float coreGrain(float3 p);
+
+// World-anchored stars and a moving slab of participating cloud density.
+inline float studioHash(float3 p) {
+    p = fract(p * float3(.1031, .11369, .13787));
+    p += dot(p, p.yzx + 19.19f);
+    return fract((p.x + p.y)*p.z);
+}
+
+inline float3 studioSky(float3 rgb, float3 ray, constant CoreView &view) {
+    float t = view.zenithAndTime.w;
+    if (view.weather.y > 0) {
+        float3 p = ray * 184.f;
+        float3 c = floor(p);
+        float h = studioHash(c);
+        float d = length(fract(p) - .5f);
+        float sparkle = exp(-d*d*62.f) * smoothstep(.87f, 1.f, h);
+        rgb += view.weather.y * sparkle * mix(float3(.62,.8,1), float3(1,.82,.54), studioHash(c+1.f));
+    }
+    if (view.weather.x <= 0 || ray.z < .005f) return rgb;
+    float3 light = view.directionAndPower.xyz;
+    float3 p = view.eyeAndPlane.xyz * .018f + float3(.012f*t,0,0);
+    float3 stepRay = ray / max(ray.z, .08f);
+    p += stepRay * (1.2f - p.z);
+    float trans = 1;
+    float3 scatter = 0;
+    float phase = pow(saturate(dot(ray, light)), 9.f);
+    float3 warm = view.sunlightAndAmbient.xyz * min(1.6f,view.directionAndPower.w*.52f);
+    float jitter = studioHash(floor(ray*8192.f));
+    for (int i=0; i<20; ++i) {
+        float z = (float(i)+jitter)/20.f;
+        float3 q = (p + z*.52f*stepRay) * 3.1f;
+        float a = coreGrain(q);
+        float n = .64f*a + .26f*coreGrain(q*2.2f) + .10f*coreGrain(q*5.1f);
+        float gas = saturate((n-.77f+.47f*view.weather.x)*5.f - 2.4f*(z-.5f)*(z-.5f));
+        float opacity = 1.f-exp(-gas*.37f/max(ray.z,.24f));
+        float diffuse = saturate(.44f + 2.7f*(a-coreGrain(q+.36f*light)) + z*.36f);
+        float3 tint = view.horizonAndFog.xyz*.39f + warm * diffuse*(.57f+.48f*phase);
+        scatter += trans * opacity * tint;
+        trans *= 1.f-opacity;
+        if (trans < .01f) break;
+    }
+    return mix(rgb, rgb*trans + scatter, smoothstep(.005f,.14f,ray.z));
+}
+
+// ASHEN_COMMON
 fragment float4 coreSky(CoreSky in [[stage_in]], constant CoreView &view [[buffer(1)]]) {
     float4 farPoint = view.inverseCamera * float4(in.ndc, 1, 1);
     float3 ray = normalize(farPoint.xyz / farPoint.w - view.eyeAndPlane.xyz);
@@ -68,6 +115,8 @@ fragment float4 coreSky(CoreSky in [[stage_in]], constant CoreView &view [[buffe
     float sun = max(dot(ray, view.directionAndPower.xyz), 0.f);
     sky += float3(.25, .17, .08) * pow(sun, 24.f)
          + float3(.6, .51, .32) * smoothstep(.9994f, .99983f, sun);
+    sky = studioSky(sky, ray, view);
+    // ASHEN_SKY
     return float4(sky, 1);
 }
 
@@ -77,7 +126,7 @@ vertex CoreVaryings coreGeometry(uint i [[vertex_id]],
     CoreVertex v = vertices[i];
     float4 p = float4(float3(v.point), 1);
     return {coreProject(view.camera * p), p.xyz, float3(v.normal), float3(v.albedo),
-            float3(v.finish), v.reflection, view.sunMatrix * p};
+            float3(v.finish), v.reflection, v.emission, v.tag, view.sunMatrix * p};
 }
 
 inline float coreGrain(float3 p) {
@@ -152,6 +201,7 @@ fragment float4 coreSurface(CoreVaryings in [[stage_in]],
                     + lit * view.directionAndPower.w * view.sunlightAndAmbient.xyz
                       * (base*nl + spec*nl*2.8f);
     radiance += in.finish.y * (.08f+.28f*rim)*sky*base;
+    radiance += in.emission * base;
     float3 rgb = pow(1.f-exp(-max(radiance, float3(0))), float3(1.f/2.2f));
     rgb = mix(view.horizonAndFog.xyz, rgb, exp(-view.horizonAndFog.w * length(eyeVector)));
     if (mirrorMode > 0.f && in.reflection > 0.f) {
@@ -166,14 +216,18 @@ fragment float4 coreSurface(CoreVaryings in [[stage_in]],
         float grazing = 1.f - abs(dot(n,v));
         rgb = mix(rgb, reflected, in.reflection * (.20f+.79f*grazing*grazing));
     }
+    // ASHEN_SURFACE
     return float4(rgb, 1);
 }
 
 // Pack on the GPU. The sole CPU readback is exactly width * height * 3 bytes.
-kernel void corePack(texture2d<float, access::read> image [[texture(0)]],
+kernel void corePack(constant CoreView &view [[buffer(1)]],
+                     texture2d<float, access::read> image [[texture(0)]],
                      device uchar *output [[buffer(0)]], uint2 xy [[thread_position_in_grid]]) {
     uint i = (xy.y * image.get_width() + xy.x) * 3;
-    uchar3 rgb = uchar3(round(image.read(xy).rgb * 255.f));
+    float3 color = image.read(xy).rgb;
+    // ASHEN_POST
+    uchar3 rgb = uchar3(round(saturate(color) * 255.f));
     output[i] = rgb.r;
     output[i+1] = rgb.g;
     output[i+2] = rgb.b;

@@ -1,0 +1,151 @@
+"""The same small JSON Schema vocabulary drives tool discovery and validation."""
+import difflib
+import math
+import re
+
+
+class Problem(ValueError):
+    def __init__(self, path, message):
+        self.path = path
+        super().__init__(message)
+
+
+def number(lo, hi, kind="number"):
+    return {"type": kind, "minimum": lo, "maximum": hi}
+
+
+def choice(*values):
+    return {"type": "string", "enum": list(values)}
+
+
+def array(item, lo=3, hi=3):
+    return {"type": "array", "items": item, "minItems": lo, "maxItems": hi}
+
+
+def record(fields, *required):
+    return {"type": "object", "properties": fields, "required": list(required),
+            "additionalProperties": False}
+
+
+ID = r"^[a-z][a-z0-9_-]{0,47}$"
+
+
+def mapping(item, limit, pattern=ID, minimum=0):
+    return {"type": "object", "propertyNames": {"pattern": pattern},
+            "additionalProperties": item, "minProperties": minimum, "maxProperties": limit}
+
+
+def validate(value, spec, path="$"):
+    if not spec:
+        return
+    if "anyOf" in spec:
+        for sub in spec["anyOf"]:
+            try:
+                validate(value, sub, path)
+                return
+            except Problem:
+                continue
+        raise Problem(path, spec["description"])
+    kind = spec["type"]
+    if kind in ("number", "integer"):
+        if "enum" in spec:
+            if type(value) != int or value not in spec["enum"]:
+                raise Problem(path, "Choose " + ", ".join(map(str, spec["enum"])))
+            return
+        if (type(value) not in (int, float) or (kind == "integer" and type(value) != int)
+                or not spec["minimum"] <= value <= spec["maximum"]):
+            raise Problem(path, f"Expected {kind} in [{spec['minimum']}, {spec['maximum']}]")
+    elif kind == "string":
+        if not isinstance(value, str) or ("enum" in spec and value not in spec["enum"]):
+            raise Problem(path, "Choose " + ", ".join(spec.get("enum", ["a string"])))
+        if "pattern" in spec and not re.fullmatch(spec["pattern"], value):
+            raise Problem(path, "Expected a string matching " + spec["pattern"])
+    elif kind == "boolean":
+        if type(value) != bool:
+            raise Problem(path, "Expected true or false")
+    elif kind == "array":
+        lo, hi = spec["minItems"], spec["maxItems"]
+        if type(value) != list or not lo <= len(value) <= hi:
+            raise Problem(path, f"Expected an array with {lo} to {hi} entries")
+        for i, item in enumerate(value):
+            validate(item, spec["items"], f"{path}[{i}]")
+    elif kind == "object":
+        if type(value) != dict:
+            raise Problem(path, "Expected a JSON object")
+        if not spec.get("minProperties", 0) <= len(value) <= spec.get("maxProperties", math.inf):
+            raise Problem(path, f"Expected {spec['minProperties']} to {spec['maxProperties']} entries")
+        props = spec.get("properties", {})
+        for k in spec.get("required", []):
+            if k not in value:
+                raise Problem(path + "." + k, "Missing required field")
+        for k, item in value.items():
+            sub = props.get(k, spec.get("additionalProperties", {}))
+            if sub is False:
+                near = difflib.get_close_matches(k, props, n=1)
+                raise Problem(path + "." + k, "Unknown field. Try " + ", ".join(near or props))
+            if "propertyNames" in spec and not re.fullmatch(spec["propertyNames"]["pattern"], k):
+                raise Problem(path + "." + k, "Invalid name. Use " + spec["propertyNames"]["pattern"])
+            validate(item, sub, path + "." + k)
+
+
+UNIT = number(0, 1)
+XYZ = array(number(-10000, 10000))
+COLOR = array(number(0, 8))
+SEED = number(0, 2147483647, "integer")
+CAMERA = {"eye": XYZ, "target": XYZ, "fov": number(3, 140)}
+LIGHT = {"direction": array(number(-1, 1)), "power": number(0, 32),
+         "color": COLOR, "ambient": number(0, 4), "fog": number(0, 2),
+         "horizon": COLOR, "zenith": COLOR, "reflection_z": number(-500, 500),
+         "clouds": UNIT, "stars": UNIT}
+TRANSFORM = {"position": XYZ, "rotation": array(number(-36000, 36000)),
+             "scale": array(number(.001, 500))}
+MATERIAL = {"color": {"type": "string", "pattern": "^#[a-fA-F0-9]{6}$"},
+            "roughness": UNIT, "metallic": UNIT, "grain": UNIT, "reflection": UNIT,
+            "emission": number(0, 16)}
+SHAPES = ("sphere", "ring", "box", "cylinder", "terrain", "city", "sparks")
+OBJECT = {**TRANSFORM, "material": {"type": "string", "pattern": ID},
+          "shape": choice(*SHAPES), "casts_shadow": {"type": "boolean"},
+          "seed": SEED, "tube": number(.002, .99), "count": number(1, 4000, "integer")}
+SCENE = record({
+    "version": choice("1"), "duration": number(.1, 60), "aspect": choice("wide", "portrait", "square"),
+    "camera": record(CAMERA, "eye", "target"), "light": record(LIGHT),
+    "materials": mapping(record(MATERIAL, "color"), 64, minimum=1),
+    "objects": mapping(record(OBJECT, "shape", "material"), 128, minimum=1),
+    "ease": choice("linear", "smooth"),
+    "tracks": mapping(array(array({}, 2, 2), 2, 128), 128, r"^[a-z][a-z0-9_.-]{1,80}$")
+}, "version", "duration", "camera", "materials", "objects")
+
+ANIMATED = {"camera": CAMERA, "light": LIGHT, "objects": TRANSFORM,
+            "materials": {k: v for k, v in MATERIAL.items() if k != "color"}}
+
+
+def track_spec(name, data):
+    parts = name.split(".")
+    group = parts[0]
+    if (group in ANIMATED and parts[-1] in ANIMATED[group]
+            and ((group in ("camera", "light") and len(parts) == 2)
+                 or (group in ("objects", "materials") and len(parts) == 3 and parts[1] in data[group]))):
+        return ANIMATED[group][parts[-1]]
+    raise Problem("$.tracks." + name, "Use camera.eye, light.power, objects.ID.rotation or another animatable field")
+
+
+def check(data):
+    validate(data, SCENE)
+    for name, item in data["objects"].items():
+        path = "$.objects." + name
+        if item["material"] not in data["materials"]:
+            raise Problem(path + ".material", "Choose " + ", ".join(data["materials"]))
+        for key, shapes in (("tube", ("ring",)), ("count", ("sparks", "city")),
+                            ("seed", ("terrain", "city", "sparks"))):
+            if key in item and item["shape"] not in shapes:
+                raise Problem(path + "." + key, "Only used by " + ", ".join(shapes))
+    for name, keys in data.get("tracks", {}).items():
+        spec = track_spec(name, data)
+        previous = -1
+        for i, (time, val) in enumerate(keys):
+            path = f"$.tracks.{name}[{i}]"
+            validate(time, number(0, data["duration"]), path + "[0]")
+            if time <= previous:
+                raise Problem(path, "Put keyframes in strictly increasing time order")
+            validate(val, spec, path + "[1]")
+            previous = time
