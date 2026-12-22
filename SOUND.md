@@ -8,13 +8,15 @@ Run from the checkout root. Ashen synthesizes music and effects locally at 48 kH
 | --- | --- |
 | Render a new film with music and accents | `./run.sh agent render halo --soundtrack auto` |
 | Match sound to a character's footsteps | `./run.sh agent render arrival --footsteps` |
+| Walk from stone onto a rug with music and a spoken line | `./run.sh agent call < examples/foley.request.json` |
+| Score a speaking portrait | `./run.sh agent render examples/dialogue.json --mix @examples/dialogue.mix.json --size draft --fps 24` |
 | Score an existing film without redrawing | `./run.sh agent score /path/to/film.mp4` |
 | Place two effects without music | `./run.sh agent sound 3 --cue 0.5:whoosh --cue 1.6:impact:0.7` |
 | Hear an original theme | `./run.sh agent sound 8 --mix @examples/ashen_theme.json` |
 | Recreate the Astra soundtrack | `./run.sh agent sound 17.5 --soundtrack astra` |
 | Score the original eight-second Bridge flight | `./run.sh agent score /path/to/bridge.mp4 --mix @examples/bridge_sound.json` |
 
-Generated WAVs use 16-bit PCM and work with the standard Mac setup. Install [FFmpeg](ONBOARDING.md) for movies with sound or local clips. Scoring existing films also requires ffprobe. The engine mixes in floating point before encoding AAC at 256 kb/s for movies.
+Music and effects WAVs use 16-bit PCM and work with the standard Mac setup. Install [FFmpeg](ONBOARDING.md) for dialogue, movies with sound or local clips. Scoring existing films also requires ffprobe. The engine mixes in floating point before encoding AAC at 256 kb/s for movies.
 
 Use the returned `file`. Each run creates a fresh take. The `receipt` keeps the full cue sheet and detected accents under `sound` or `plan.sound`. Replies summarize long lists. Use `--dry-run` to check timings and options before export. Cut detection runs during production.
 
@@ -22,7 +24,35 @@ Use the returned `file`. Each run creates a fresh take. The `receipt` keeps the 
 
 Use `--footsteps` on a JSON render or `"footsteps":true` in a render request. Ashen places a synthesized step at each landing in a continuous walk, run or [route](CHARACTERS.md#direct-a-route). It alternates pitch and stereo position, softens turns and skips pauses. Use `--soundtrack ambient` to include music. With only footsteps, the rest of the track is silent.
 
-Use `--dry-run` to check `plan.footsteps` and the grouped cues in `plan.sound.cues`. The usual 128 cue groups and 512 total sounds include generated steps. The timing follows the rig. It does not detect materials or weigh distance from the camera. For Python or an existing movie, supply timed `footstep` cues explicitly.
+Use `--dry-run` to check `plan.footsteps` and the grouped cues in `plan.sound.cues`. The usual 128 cue groups and 512 total sounds include generated steps. The timing follows the rig. For Python or an existing movie, supply timed `footstep` cues explicitly.
+
+### Change floors during a walk
+
+The [rug crossing](examples/foley.request.json) places the first two steps on stone and the next two on carpet. A surface timeline applies to all walkers. Place the change just before the first landing on the new floor. Check the foot positions with `agent inspect` if you adjust stride or tempo. Ashen does not infer sound from the visible floor material.
+
+```sh
+./run.sh agent render person --footsteps --fps 30 --mix '{"room":"studio","surfaces":[{"at":0,"material":"stone"},{"at":0.95,"material":"carpet"}]}' --dry-run
+```
+
+Use `plain`, `stone`, `carpet`, `wood`, `gravel` or `water`. Start at zero and give up to 64 changes in increasing time order. To override the timeline on a particular cue, set `"material":"wood"` on that `footstep`. Inspect `footfall_counts` under `plan.sound` for the number of steps on each surface, including repeats.
+
+### Dialogue and room sound
+
+Set `room` to `studio` for close reflections or `hall` for a longer stereo decay. The default `dry` leaves the generated mix unchanged. The room processes the generated score, effects and speech. It leaves imported clips and the existing movie's audio alone. Allow space at the end of the shot for the tail.
+
+```json
+{
+  "soundtrack":"ambient", "music":0.45, "room":"studio", "duck":0.72,
+  "dialogue":[{"at":0.35,"duration":1.5,"text":"Meet me at the lake.","gain":1}]
+}
+```
+
+Speech uses the default installed macOS voice through `say` and requires FFmpeg, including for a standalone WAV. Check `sound.dialogue` in capabilities for the two executables. A dry run checks the inputs without speaking. The actual sound depends on the installed system voice. The text is saved in the receipt. For a performed voice, bring a local recording with `--clip`.
+
+- Give up to 32 phrases, each with `at`, `duration` (0.12–30 seconds) and `text` (1–320 printable characters without square brackets). The phrase must fit inside the output. Leave gaps for pauses. Stay near a normal speaking rate. If timing is too far from the synthesized length, the error suggests a duration.
+- Set each phrase's `gain` from 0 to 2. During speech, `duck` lowers the generated music in advance of the line and restores it gradually. The default 0.72 leaves 28% of the music level. Zero leaves it unchanged. This control does not change footstep levels or apply to imported clips.
+- For visible dialogue, match [phrase windows](examples/dialogue.mix.json) to the [mouth poses](examples/dialogue.json). Speech and facial animation share the shot clock. The agent authors the mouth timing, so check the rendered line for lip alignment.
+- With speech or room processing, inspect `generated_peak` in the completed sound receipt. This is the largest absolute generated sample before adding existing audio and local clips, with 1 equal to full scale.
 
 ## Pick a soundtrack
 
@@ -33,10 +63,10 @@ Use `--dry-run` to check `plan.footsteps` and the grouped cues in `plan.sound.cu
 | `ambient` | Slower harmonies without drums or brass. |
 | `tension` | Tighter intervals and faster percussion. |
 | `astra` | [The Tidal Engine](ASTRA.md) arrangement including the flybys and title break. Use 17.5 seconds and the default seed for the original timing. |
-| `effects` | Only the cues, musical parts and clips you specify. |
+| `effects` | Only the cues, musical parts, dialogue and clips you specify. |
 | `off` | Render silently, including Python shots with a score. Omit all other audio options. |
 
-A plain JSON render is silent. With no audio direction, `score` uses `auto` and `sound` uses `cinematic`. Providing cues, parts or clips alone selects `effects`. Set an explicit soundtrack to layer them over a preset. Use `--music` and `--effects` from 0 to 1 for generated levels. Both default to 1. Set `--sound-seed` to vary the performance, default 633.
+A plain JSON render is silent. With no audio direction, `score` uses `auto` and `sound` uses `cinematic`. Providing cues, parts, dialogue or clips alone selects `effects`. Set an explicit soundtrack to layer them over a preset. Use `--music` and `--effects` from 0 to 1 for generated levels. Both default to 1. Set `--sound-seed` to vary the performance, default 633.
 
 Automatic accents use changes in small grayscale frames sampled eight times per second. A flash can count as a cut. The engine skips automatic cues within 0.55 seconds of explicit ones. For exact timing, choose `cinematic` and mark the beats yourself. Timelines run from 0.01 to 3600 seconds. Long scores crossfade between movements, so preset themes can recur.
 

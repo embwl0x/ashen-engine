@@ -98,6 +98,11 @@ def extent(data, key, height):
     gap = np.maximum(0, np.maximum(eye.min(0)-pos.max(0), pos.min(0)-eye.max(0)))
     size = values(prefix+"scale", item.get("scale", (1,1,1))).max(0)
     fov = values("camera.fov", camera.get("fov",45)).min()
+    for name,view in data.get("views",{}).items():
+        eye = np.vstack((eye,values(f"views.{name}.eye",view["eye"])))
+        fov = min(fov,values(f"views.{name}.fov",view.get("fov",45)).min())
+    if data.get("views"):
+        gap = np.maximum(0,np.maximum(eye.min(0)-pos.max(0),pos.min(0)-eye.max(0)))
     radius = max(size)
     if item["shape"] == "cylinder":
         radius = max(size[:2])*.5

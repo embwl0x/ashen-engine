@@ -64,6 +64,9 @@ The figure starts at ground height and faces −Y. A 90° heading turns it towar
 | `motion`, `tempo`, `phase` | `idle` (default), `walk` or `run`. Tempo is a multiplier from 0.1 to 3. Phase offsets the cycle by 0 to 1. |
 | `route` | Up to 32 [ordered actions](#direct-a-route). The last pose holds until the shot ends. |
 | `grasp` | Up to 16 [timed holds](#pick-up-a-prop). Animate the object and let the hands follow it. |
+| `ground`, `load_kg`, `pushes` | [Follow terrain, carry a pack and recover from a push](MOVEMENT.md). Inspect `framing.hero.balance`. |
+| `coat`, `locks` | Lengths from 0 to 1. Both respond to turns and `light.wind`. |
+| `speech`, `mouth`, `smirk` | [Timed speech poses, manual mouth control and asymmetric expression](PERFORMANCE.md). |
 | `incline` | Uniform slope from −18° to 18° for continuous motion or idle. Positive means uphill along local −Y. |
 | `in_place` | Default false. The figure advances automatically. Use true for a treadmill or to animate the root yourself. |
 | `height`, `build`, `shoulders`, `hips` | Nominal height 1.35–2.25 m, default 1.75. Build 0.72–1.48, shoulder and hip widths 0.75–1.32. Each multiplier defaults to 1. |
@@ -192,6 +195,6 @@ This example keeps the existing walk timing. The character opens the right hand 
 
 ### Current limits
 
-The rig solves leg reach against the specified path. It cannot sense arbitrary terrain, balance against an external force or detect a prop touching the fingers. The clothes follow the pose and the hair keeps its shape. Extreme proportions, wrist targets or finger curls can intersect the body. Inspect a side view and intermediate poses. Facial controls cover a closed mouth, with no speech or lip sync. Skin uses a lighting approximation. Photoreal people remain a [development goal](QUALITY.md).
+The rig samples a named terrain tile and responds to directed pushes along the authored path. Extreme builds and poses can still produce intersections. Review contact, coat and hair from the side and mid-turn. Mouth poses and audio need separate timing. Skin and eye shading are approximate. Photoreal people remain a [development goal](QUALITY.md).
 
 The example walking scene uses about 110,000 triangles before automatic geometry refinement. The 750,000-triangle [JSON budget](STUDIO.md#scene-format) includes the set. Run `agent validate` on the whole scene. Python can build larger scenes at a cost in memory and render time.

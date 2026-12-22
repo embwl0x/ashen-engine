@@ -47,6 +47,8 @@ Keep the same shell for these commands or use the actual path printed by the ins
 
 ## 2. Get the engine
 
+If the extracted package includes `DIRECTING.md`, keep that copy and proceed to step 3. The Studio 120 download below predates multi-camera shots, terrain contact, refraction, drops and dialogue. Check `./run.sh agent describe` after setup for the examples and controls available locally.
+
 **Reuse an existing installation.** If the folder contains `run.sh`, `mac/studio/quality.py` and `examples/person.json`, continue to step 3. Keep existing takes and edits. A release ZIP has no Git history. For a Git checkout, check `git status -sb` and `git remote -v` before updating it.
 
 For 120 fps or character routes, check `./run.sh agent describe render fps` and `./run.sh agent describe person route` after setup. If the installed release lacks a requested control, extract the current ZIP into a fresh folder alongside the earlier copy. Bring over the shot source and its local assets. A saved revision ID belongs to the original installation.

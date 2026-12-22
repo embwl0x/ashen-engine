@@ -1,0 +1,23 @@
+{
+  "version":"1", "duration":5.6, "ease":"smooth",
+  "camera":{"eye":[4.1,-1.05,1.46],"target":[1.32,0.57,1.00],"fov":40},
+  "light":{"direction":[0.35,-0.94,0.70],"power":2.75,"ambient":0.65,
+           "color":[1,0.83,0.67],"horizon":[0.77,0.79,0.82],"zenith":[0.09,0.24,0.43],
+           "wind":[2.8,0.5]},
+  "materials":{
+    "ochre":{"color":"#cd692b","roughness":0.68},
+    "rock":{"color":"#6e7062","grain":0.7,"roughness":0.87}
+  },
+  "objects":{
+    "trail":{"shape":"terrain","material":"rock","seed":8,"scale":[4.6,4,0.36]},
+    "hero":{"shape":"person","material":"ochre","position":[1.32,1.3,0],"seed":12,
+            "person":{"ground":"trail","load_kg":13,"cut":"swept","locks":0.71,"coat":0.75,
+                      "pushes":[{"at":1.12,"impulse":[48,-12]}],
+                      "route":[{"walk":1.4},{"turn":100},{"wait":0.43},{"walk":0.88}]}}
+  },
+  "tracks":{
+    "light.wind":[[0,[2.8,0.5]],[1.25,[5.8,0.4]],[2.6,[0.3,2]],[3.65,[0.15,0.15]],[5.6,[2.5,0]]],
+    "camera.eye":[[0,[4.1,-1.05,1.46]],[2.1,[4.1,-2.15,1.3]],[3.35,[1.84,-3.36,1.3]],[5.6,[2.56,-3.30,1.5]]],
+    "camera.target":[[0,[1.32,1.2,1.0]],[2.08,[1.32,-0.1,1.0]],[3.85,[1.32,-0.1,1.0]],[5.41,[2.18,0.05,1.02]]]
+  }
+}

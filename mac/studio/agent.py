@@ -25,7 +25,12 @@ from .schema import SCENE, PERSON, ANIMATED, PERFORMANCE, Problem, choice, numbe
 STORE = TAKES/"scenes"
 REVISION = r"^[a-f0-9]{20}$"
 LIMIT = 1 << 20
-SOURCE = {"scene": {"anyOf": [{"type":"string"}, {"type":"object"}], "description": "Scene object, 'start', 'halo', 'person', 'arrival', 'pickup' or saved revision ID."},
+BUILTINS = ("start","halo","person","arrival","pickup","windwalk","dialogue","keyfall","shallows","glass","reverse","daybreak")
+SECTIONS = {"person":PERSON, "scene":SCENE,
+            "camera":SCENE["properties"]["camera"], "light":SCENE["properties"]["light"],
+            "material":SCENE["properties"]["materials"]["additionalProperties"],
+            "object":SCENE["properties"]["objects"]["additionalProperties"]}
+SOURCE = {"scene": {"anyOf": [{"type":"string"}, {"type":"object"}], "description": "Scene object, saved revision or "+", ".join(BUILTINS)},
           "patch": {"type": "object", "description": "Optional recursive edit. null deletes a field."}}
 TIME = {"at": number(0, 3600)}
 QUALITY = {"size": choice(*SIZES), **OPTIONS}
@@ -45,6 +50,8 @@ ACTIONS = {
     "board": ("Render a six-frame contact sheet in time order.", {**FPS, **OPTIONS}),
     "render": ("Export a movie. Add soundtrack=auto for music and cut detection. Defaults to silent full HD 60.",
                {**QUALITY, **FPS, **sound.OPTIONS, "codec": choice(*CODECS),
+                "impacts":{"type":"boolean","description":"Score landings and bounces of dropped props."},
+                "reuse":{"type":"boolean","default":True,"description":"Reuse static geometry and shadows across camera samples."},
                 "footsteps":{"type":"boolean","description":"Add sound at each character's foot contacts. Optional with music."}}),
     "score": ("Score a previous movie by take ID without redrawing. Existing sound is mixed unless replace_audio=true.",
               {"take":sound.TAKE, **sound.OPTIONS, "replace_audio":{"type":"boolean"}, "dry_run":OPTIONS["dry_run"]}),
@@ -52,10 +59,13 @@ ACTIONS = {
               {"seconds":number(.01,3600), **sound.OPTIONS, "dry_run":OPTIONS["dry_run"]}),
 }
 GUIDE = {
+    "examples":list(BUILTINS),
+    "discover":"Use agent describe camera focus, material transmission, light area_radius, object drop or person speech. MCP ashen_schema includes all sections.",
+    "direct":"Try reverse for cuts and a focus pull, windwalk for terrain, dialogue for speech, keyfall with impacts=true, shallows for wind and water, glass with lighting=reflections.",
     "connect": "No plugin required. Run ./run.sh agent describe for actions, describe preview for its schema. Pipe one JSON object to ./run.sh agent call, e.g. {\"action\":\"preview\",\"scene\":\"start\"}.",
     "loop": "capabilities, preview, patch by revision, board, render. Pass quality on each call. File paths are local. read returns editable JSON.",
     "units": "Metres, Z up. XYZ rotation in degrees. Vertical FOV. Seconds. Linear RGB light, hex materials.",
-    "shapes": "Unit radius sphere/ring, unit box/cylinder based at Z=0, terrain, city, sparks, person, mug and two-hand carrier.",
+    "shapes": "Unit radius sphere/ring, unit box/cylinder based at Z=0, terrain, city, sparks, person, mug, carrier, key, bottle, pool, spray, reeds, smoke, dust.",
     "grasp": "Try pickup. Animate the prop and set person.grasp with prop, start, end and left or right handle coordinates. Inspect framing.hero.grasps during the hold for held and error_m.",
     "person": "Try arrival for a walk, turn, sit and stand. Validate routes for duration and end pose. Render with footsteps=true for contact sounds. Inspect person for gait, soles and fingertips. Try left_fingers and left_palm, frame hero.left_hand. Use agent describe person for ranges. See CHARACTERS.md.",
     "example": {"tool":"ashen_preview","arguments":{"scene":"halo","quality":"cinema","at":1.5}},
@@ -98,10 +108,10 @@ def local_store():
 def load(value):
     if isinstance(value, dict):
         return value
-    if value in ("start", "halo", "person", "arrival", "pickup"):
+    if value in BUILTINS:
         return decode((ROOT/"examples"/(value+".json")).read_bytes())
     if not isinstance(value, str) or not re.fullmatch(REVISION, value):
-        raise Problem("scene", "Pass a scene object, start, halo, person, arrival, pickup or a previous revision")
+        raise Problem("scene", "Pass a scene object, revision or "+", ".join(BUILTINS))
     local_store()
     path = STORE/(value+".json")
     if path.is_symlink() or not path.is_file() or path.stat().st_size > 2*LIMIT:
@@ -148,6 +158,8 @@ def inputs(action, script=False, local=False):
     fields = {**({} if script or standalone else SOURCE), **ACTIONS[action][1]}
     if script:
         fields.pop("footsteps",None)
+        fields.pop("impacts",None)
+        fields.pop("reuse",None)
     if local and action in ("score","sound","render"):
         fields.update(sound.LOCAL)
     required = [] if script or standalone else ["scene"]
@@ -195,7 +207,7 @@ def run(action, params, script=None, *, local=False, film=None):
         return {**GUIDE, "scene": load("start")}
     if action == "schema":
         return {"schema": SCENE, "tracks": {**{k: list(fields) for k, fields in ANIMATED.items()},
-                                           "objects.ID.person": list(PERFORMANCE)}}
+                                           "views.ID":list(ANIMATED["camera"]),"objects.ID.person": list(PERFORMANCE)}}
     args = dict(params)
     if script:
         shot = Script(script)
@@ -217,16 +229,21 @@ def run(action, params, script=None, *, local=False, film=None):
         at = args.get("at", 0)
         w, h = dimensions(data, "draft")
         info = {"objects": len(shot.meshes), "triangles": shot.triangles, "seconds": data["duration"]}
+        if data.get("cuts"):
+            info["cuts"] = data["cuts"]
         if shot.routes:
             info["routes"] = {name:dict(r.summary,cut_short=r.summary["duration_s"]>data["duration"])
                               for name,r in shot.routes.items()}
         if action == "validate":
             return info
         if action == "inspect":
-            return {**info, "framing": framing(shot, *shot.frame(at), w/h)}
+            scene,camera = shot.frame(at)
+            return {**info,"view":shot.interval(at)[0],"focus_m":scene.focus_m,
+                    "framing":framing(shot,scene,camera,w/h)}
         if action == "frame":
             data = reframe(shot, args["subject"], at, args.get("fill", .75), w/h)
             Shot(data)
+            info.pop("cuts",None)
         rev = digest(data) if args.get("dry_run") else save(data)
         if action in ("frame", "edit"):
             return {**info, "revision": rev, "file": str(STORE/(rev+".json"))}
@@ -303,11 +320,12 @@ def direct_request(argv):
     if argv[0] == "describe":
         if len(argv) == 1:
             return {"actions": {name: entry[0] for name,entry in ACTIONS.items()},
+                    "sections":list(SECTIONS),"examples":list(BUILTINS),
                     "example": {"action":"preview", "scene":"start"}}
-        if len(argv) not in (2,3) or (argv[1] not in ACTIONS and argv[1]!="person"):
+        if len(argv) not in (2,3) or (argv[1] not in ACTIONS and argv[1] not in SECTIONS):
             raise Problem("action","Use ./run.sh agent describe to list available actions")
         name = argv[1]
-        fields = PERSON if name=="person" else inputs(name)
+        fields = SECTIONS[name] if name in SECTIONS else inputs(name)
         if len(argv) == 3:
             field = argv[2]
             if field not in fields["properties"]:
@@ -315,6 +333,8 @@ def direct_request(argv):
             return {"field":field,"required":field in fields["required"],"schema":fields["properties"][field]}
         if name=="person":
             return {"path":"objects.ID.person", "schema":fields,"animatable":list(PERFORMANCE)}
+        if name in SECTIONS:
+            return {"section":name,"schema":fields}
         return {"description":ACTIONS[name][0],
                 "schema":record({"action":choice(name), **fields["properties"]},
                                 "action", *fields["required"])}
@@ -358,6 +378,8 @@ def main(argv, script=False):
         parser.add_argument("--subject")
         parser.add_argument("--fill", type=float)
         parser.add_argument("--footsteps",action="store_true",default=None,help="Render JSON people with foot contact sounds")
+        parser.add_argument("--impacts",action="store_true",default=None,help="Score contact times of dropped props")
+        parser.add_argument("--no-reuse",dest="reuse",action="store_false",default=None,help="Rebuild static geometry on each pose")
     parser.add_argument("--size", choices=list(SIZES))
     parser.add_argument("--samples", type=int)
     parser.add_argument("--fps", type=int, choices=STUDIO_FPS, help="Output frame rate and shutter timing (default 60)")

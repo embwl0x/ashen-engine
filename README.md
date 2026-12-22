@@ -30,6 +30,8 @@ For a character shot, try “Follow a walker from the side, then move in for a p
 
 ## Connect any agent with terminal access
 
+This checkout adds [camera cuts and focus pulls](DIRECTING.md), [terrain and wind](MOVEMENT.md), [speaking portraits](PERFORMANCE.md), [water and falling props](DYNAMICS.md), [glass and area lights](OPTICS.md) and [dialogue mixing](SOUND.md#dialogue-and-room-sound). Run `./run.sh agent describe` to see which examples your copy has. These features require the newer engine source or package. The Studio 120 download below predates them.
+
 The [Mac Studio 120 release](https://github.com/embwl0x/ashen-engine/releases/tag/mac-studio-120) adds [120 fps export](STUDIO.md#render-at-120-fps), [character routes](CHARACTERS.md#direct-a-route), [finger controls](CHARACTERS.md#inspect-a-hand) and [automatic footsteps](SOUND.md#follow-a-character). Studio still defaults to 1080p60.
 
 Use the launcher directly. Ashen accepts command flags or a [single JSON request](STUDIO.md#one-json-request) over standard input. MCP is optional. On an earlier release, check `./run.sh help` for `agent call` or use `./run.sh agent preview start`.

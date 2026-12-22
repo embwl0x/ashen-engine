@@ -12,6 +12,8 @@ Open the PNG at `file` and check the Metal device in `receipt`. Keep this direct
 
 An agent can use the launcher directly without a plugin. Try `./run.sh agent describe` for actions and `./run.sh agent call < examples/lake.request.json` for a three-second movie with sound.
 
+Start with [a two-angle scene](DIRECTING.md) or choose [glass and light](OPTICS.md), [carrying a load](MOVEMENT.md), [dialogue](PERFORMANCE.md) or [water and physical interaction](DYNAMICS.md). Run `./run.sh agent describe person speech` to see one field. The Studio 120 download predates these controls. Use this extracted package for them.
+
 Studio defaults to 60 fps. For 120 fps, try `./run.sh agent render halo --fps 120`. See [frame rates and timing](STUDIO.md#render-at-120-fps) for 4K and JSON options.
 
 Use `FEATURES.md` for a map of the engine, `STUDIO.md` for MCP and Python, `CHARACTERS.md` for people, `SOUND.md` for scoring and `ASTRA.md` for a complete film. Editable examples live in `examples/`.

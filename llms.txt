@@ -17,6 +17,10 @@
 
 ## Examples
 
+- For the installed engine, run ./run.sh agent describe to list available examples and fields. Studio 120 predates the following controls. Use the local guides shipped with the newer source or package.
+- DIRECTING.md covers reverse and daybreak for camera cuts, focus and SDR/HDR. OPTICS.md covers glass and area lights. Try ./run.sh agent describe material transmission.
+- MOVEMENT.md covers windwalk for terrain and coat motion. PERFORMANCE.md covers dialogue and lip poses. DYNAMICS.md covers keyfall with --impacts and shallows for water and wind. For speech over moving footsteps run ./run.sh agent call < examples/foley.request.json.
+
 - [Single JSON request](https://raw.githubusercontent.com/embwl0x/ashen-engine/main/examples/lake.request.json) — On builds with agent call, run ./run.sh agent call < examples/lake.request.json for a moving shot with music. Use ./run.sh agent describe render quality to read one field.
 - [Orchestral theme](https://raw.githubusercontent.com/embwl0x/ashen-engine/main/examples/ashen_theme.json) — Run ./run.sh agent sound 8 --mix @examples/ashen_theme.json for a stereo WAV. Edit the four parts and six cues.
 - [Bridge sound](https://raw.githubusercontent.com/embwl0x/ashen-engine/main/examples/bridge_sound.json) — Score the eight-second flight with ./run.sh agent score MOVIE --mix @examples/bridge_sound.json. Replace MOVIE with the local video path.

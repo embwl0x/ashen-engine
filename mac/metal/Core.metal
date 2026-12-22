@@ -3,7 +3,7 @@
 #include <metal_stdlib>
 using namespace metal;
 
-// The host packs three column-major matrices then nine float4 vectors per view.
+// The host packs three column-major matrices then ten float4 vectors per view.
 struct CoreView {
     float4x4 camera;
     float4x4 inverseCamera;
@@ -17,11 +17,12 @@ struct CoreView {
     float4 weather; // clouds, stars, diffuse sample count, exposure multiplier
     float4 shutter; // NDC jitter XY, zero-based sample index, sample count
     float4 finish;  // highlight diffusion, detail, nominal frame time, repeat pose
+    float4 lamp;    // area light center and radius in metres, zero radius = sun
 };
 
 struct CoreVertex {
     packed_float3 point, normal, albedo, finish;
-    float reflection, emission, tag;
+    float reflection, emission, tag, optics;
 };
 
 struct CoreVaryings {
@@ -31,6 +32,7 @@ struct CoreVaryings {
     float3 albedo;
     float3 finish;
     float reflection, emission, tag;
+    float optics [[flat]];
     float4 lightClip [[centroid_perspective]];
 };
 
@@ -80,7 +82,12 @@ inline float3 studioSky(float3 rgb, float3 ray, constant CoreView &view) {
         float3 c = floor(p);
         float h = studioHash(c);
         float d = length(fract(p) - .5f);
-        float sparkle = exp(-d*d*62.f) * smoothstep(.87f, 1.f, h);
+        // Convolve the Gaussian core with the pixel footprint. Compensate
+        // for its wider profile so stars don't pulse during a slow pan.
+        float2 span = float2(length(dfdx(p)),length(dfdy(p)));
+        float width = 1.f+62.f*dot(span,span)/(12.f*max(1.f,view.shutter.w));
+        float sparkle = exp(-d*d*(62.f/width)) * smoothstep(.87f, 1.f, h)/width;
+        sparkle *= 1.f-smoothstep(.34f,.5f,d);
         rgb += view.weather.y * sparkle * mix(float3(.62,.8,1), float3(1,.82,.54), studioHash(c+1.f));
     }
     if (view.weather.x <= 0 || ray.z < .005f) return rgb;
@@ -146,7 +153,7 @@ vertex CoreVaryings coreGeometry(uint i [[vertex_id]],
     CoreVertex v = vertices[i];
     float4 p = float4(float3(v.point), 1);
     return {coreProject(view.camera * p), p.xyz, float3(v.normal), float3(v.albedo),
-            float3(v.finish), v.reflection, v.emission, v.tag, view.sunMatrix * p};
+            float3(v.finish), v.reflection, v.emission, v.tag, v.optics, view.sunMatrix * p};
 }
 
 inline float coreGrain(float3 p) {
@@ -211,8 +218,83 @@ inline float filteredWave(float phase, float2 gradient, float samples) {
     return sin(phase)*exp(-dot(gradient,gradient)/(24.f*max(1.f,samples)));
 }
 
+// Three unsigned bytes packed as one exactly representable float. The
+// negative encoding lets area shadow rays skip non-casting instances.
+inline float3 coreOptics(float encoded) {
+    uint bits = uint(encoded < 0.f ? -1.f-encoded : encoded);
+    return float3(float(bits & 255u)/255.f, float((bits>>8)&255u)/255.f, float(bits>>16)*.001f);
+}
+
+struct CoreEmitter {
+    float3 direction;
+    float3 energy;
+    float spread;
+};
+
+inline CoreEmitter coreEmitter(float3 point, constant CoreView &view) {
+    float3 energy = view.directionAndPower.w*view.sunlightAndAmbient.xyz;
+    if (view.lamp.w <= 0.f) return {view.directionAndPower.xyz,energy,0.f};
+    float3 d = view.lamp.xyz-point;
+    float d2 = dot(d,d);
+    float radius = view.lamp.w;
+    float3 axis = d2 > 1e-10f ? d*rsqrt(d2) : view.directionAndPower.xyz;
+    return {axis,energy/max(.01f,d2+radius*radius),radius*rsqrt(d2+radius*radius)};
+}
+
+inline float3 brushAxis(float3 n) {
+    return normalize(cross(abs(n.z)<.98f ? float3(0,0,1) : float3(0,1,0),n));
+}
+
+// Nominal RGB is the transmission after travelling 10 cm in the medium.
+inline float3 glassFilter(float3 tint, float metres) {
+    return pow(clamp(tint,.001f,1.f),float3(10.f*metres));
+}
+
 #if ASHEN_RT
 using namespace metal::raytracing;
+
+inline float emitterRay(float3 origin, float3 point, primitive_acceleration_structure sceneAS,
+                        const device CoreVertex *mesh) {
+    float3 delta = point-origin;
+    if (dot(delta,delta) < .000004f) return 1.f;
+    ray r;
+    r.origin = origin;
+    r.direction = normalize(delta);
+    r.min_distance = .00035f;
+    r.max_distance = length(delta)-.00035f;
+    intersector<triangle_data> query;
+    query.assume_geometry_type(geometry_type::triangle);
+    float visibility = 1.f;
+    for (int i=0; i<6; ++i) {
+        auto hit = query.intersect(r, sceneAS);
+        if (hit.type == intersection_type::none) break;
+        float bits = mesh[hit.primitive_id*3].optics;
+        if (bits>=0.f) {
+            visibility *= coreOptics(bits).x;
+            if (visibility < .001f) return 0.f;
+        }
+        r.min_distance = hit.distance+.00035f;
+        if (r.min_distance>=r.max_distance) break;
+    }
+    return visibility;
+}
+
+inline float emitterVisibility(float3 p, float3 n, float3 axis, constant CoreView &view,
+                               primitive_acceleration_structure sceneAS,
+                               const device CoreVertex *mesh) {
+    // Use a stable disk across neighbouring surfaces and a different
+    // rotation for each exposure sample. Blocker distance sets penumbra.
+    float3 u = brushAxis(axis), v = cross(axis,u);
+    float3 origin = p+n*.00065f;
+    float result = 0.f;
+    for (int i=0; i<12; ++i) {
+        float angle = 2.39996323f*(float(i)+view.shutter.z*.5f);
+        float radius = view.lamp.w*sqrt((float(i)+.5f)/12.f);
+        float3 point = view.lamp.xyz+radius*(cos(angle)*u+sin(angle)*v);
+        result += emitterRay(origin,point,sceneAS,mesh);
+    }
+    return result/12.f;
+}
 
 // Query the same world-space triangle stream used for rasterization. A hit
 // receives direct sun, diffuse sky and its own emission, with no recursion.
@@ -227,9 +309,19 @@ inline float3 traceLight(float3 from, float3 dir, primitive_acceleration_structu
     intersector<triangle_data> query;
     query.assume_geometry_type(geometry_type::triangle);
     auto hit = query.intersect(r, sceneAS);
+    if (glossy && view.lamp.w>0.f) {
+        float3 toLamp = view.lamp.xyz-from;
+        float along = dot(dir,toLamp);
+        float radial = length(toLamp-dir*along)/view.lamp.w;
+        if (along>0.f && radial<1.f &&
+            (hit.type == intersection_type::none || along<hit.distance)) {
+            float intensity = view.directionAndPower.w/max(.02f,view.lamp.w*view.lamp.w);
+            return view.sunlightAndAmbient.xyz*intensity*(1.f-smoothstep(.86f,1.f,radial));
+        }
+    }
     if (hit.type == intersection_type::none) {
         float3 env = mix(view.horizonAndFog.xyz, view.zenithAndTime.xyz, pow(saturate(dir.z),.58f));
-        float sun = pow(saturate(dot(dir,view.directionAndPower.xyz)),340.f);
+        float sun = view.lamp.w>0.f ? 0.f : pow(saturate(dot(dir,view.directionAndPower.xyz)),340.f);
         return pow(max(float3(0),env),float3(2.2f)) * (glossy ? 1.f : view.sunlightAndAmbient.w)
              + (glossy ? sun * view.directionAndPower.w * view.sunlightAndAmbient.xyz : float3(0));
     }
@@ -239,15 +331,17 @@ inline float3 traceLight(float3 from, float3 dir, primitive_acceleration_structu
                               float3(tri[1].normal)*bary.x + float3(tri[2].normal)*bary.y);
     if (dot(normal,dir)>0) normal = -normal;
     float3 wp = from + dir*hit.distance;
-    float3 sun = view.directionAndPower.xyz;
-    float diffuse = saturate(dot(normal,sun));
-    if (diffuse > 0 && view.viewportAndFlags.z > 0) {
+    CoreEmitter source = coreEmitter(wp,view);
+    float diffuse = saturate(dot(normal,source.direction));
+    if (diffuse > 0.f && source.spread > 0.f) {
+        diffuse *= emitterRay(wp+normal*.00065f,view.lamp.xyz,sceneAS,mesh);
+    } else if (diffuse > 0 && view.viewportAndFlags.z > 0) {
         float4 pos = view.sunMatrix * float4(wp + normal*.003f,1);
         float3 uv = pos.xyz/pos.w*.5f+.5f;
         if (all(uv >= 0.f) && all(uv.xy < 1.f))
             diffuse *= step(min(uv.z,1.f)-.00035f, shadow.read(uint2(uv.xy * float(shadow.get_width()))));
     }
-    float3 irradiance = diffuse * view.directionAndPower.w * view.sunlightAndAmbient.xyz;
+    float3 irradiance = diffuse * source.energy;
     float3 a = float3(tri[0].albedo)*(1.f-bary.x-bary.y) +
                float3(tri[1].albedo)*bary.x + float3(tri[2].albedo)*bary.y;
     float metallic = tri[0].finish.z < 0 ? 0.f : tri[0].finish.y;
@@ -255,6 +349,57 @@ inline float3 traceLight(float3 from, float3 dir, primitive_acceleration_structu
                    (irradiance + view.sunlightAndAmbient.w * (.21f+.22f*normal.z)));
     float fog = exp(-view.horizonAndFog.w*hit.distance);
     return mix(pow(max(view.horizonAndFog.xyz,float3(0)),float3(2.2f)),lit,fog);
+}
+
+// Trace a solid or the two walls of a hollow vessel. A bounded number of
+// interfaces keeps glass affordable and prevents unbounded internal bounces.
+inline float3 traceGlass(float3 p, float3 incoming, float3 n, float3 tint, float wall,
+                          primitive_acceleration_structure sceneAS, const device CoreVertex *mesh,
+                          constant CoreView &view, depth2d<float, access::read> shadow) {
+    constexpr float eta = 1.5f;
+    float3 d = refract(incoming,n,1.f/eta);
+    bool inside = true;
+    float3 filterColor = float3(1);
+    intersector<triangle_data> query;
+    query.assume_geometry_type(geometry_type::triangle);
+    ray r;
+    r.min_distance = .00016f;
+    r.max_distance = 3000.f;
+    for (int i=0; i<5; ++i) {
+        r.origin = p;
+        r.direction = d;
+        auto hit = query.intersect(r,sceneAS);
+        bool found = hit.type != intersection_type::none;
+        float opticalPath = wall>0.f ? wall/max(.12f,abs(dot(n,d))) : .006f;
+        if (found) {
+            if (wall==0.f) opticalPath = hit.distance;
+            else opticalPath = min(opticalPath,hit.distance);
+        }
+        if (inside) filterColor *= glassFilter(tint,opticalPath);
+        if (!found) break;
+        const device CoreVertex *tri = mesh+hit.primitive_id*3;
+        float3 optical = coreOptics(tri[0].optics);
+        if (optical.x<=0.f) break;
+        float2 uv = hit.triangle_barycentric_coord;
+        n = normalize(float3(tri[0].normal)*(1.f-uv.x-uv.y)+
+                      float3(tri[1].normal)*uv.x+float3(tri[2].normal)*uv.y);
+        if (dot(d,n)>0.f) n = -n;
+        p += d*hit.distance;
+        float3 bent = refract(d,n,inside ? eta : 1.f/eta);
+        if (dot(bent,bent)<.1f) {
+            d = reflect(d,n);
+        } else {
+            d = bent;
+            inside = !inside;
+            if (inside) {
+                tint = float3(tri[0].albedo);
+                wall = optical.z;
+            }
+            float grazing = 1.f-saturate(abs(dot(bent,n)));
+            filterColor *= .96f*(1.f-pow(grazing,5.f));
+        }
+    }
+    return filterColor*traceLight(p,d,sceneAS,mesh,view,shadow,true);
 }
 #endif
 
@@ -295,12 +440,13 @@ typedef float4 CoreSurfaceResult;
 // Generated characters store local millimetres or iris coordinates in finish.xy.
 // The coordinates move with the surface, even during a blink or a head turn.
 inline float3 figureSurface(float3 albedo, float3 finish, float3 n, float3 v, float3 light,
-                            float lit, float3 sun, float3 fill) {
+                            float lit, float3 sun, float3 fill, float spread) {
     int part = int(round(-finish.z));
     float2 uv = finish.xy;
     float rim = pow(1.f-saturate(dot(n,v)), 3.f);
     float nl = dot(n,light);
-    float nh = saturate(dot(n,normalize(v+light)));
+    float3 h = (v+light)*rsqrt(max(1.e-8f,dot(v+light,v+light)));
+    float nh = saturate(dot(n,h));
     float3 base = albedo;
     float3 diffuse = float3(saturate(nl));
     float3 spec = float3(.02f*pow(nh,22.f));
@@ -318,7 +464,8 @@ inline float3 figureSurface(float3 albedo, float3 finish, float3 n, float3 v, fl
         base *= 1.f-freckles*float3(.11f,.18f,.2f);
         base *= 1.f+pore*.115f+mottling*float3(.055f,.096f,.1f);
         float oil = coreGrain(float3(uv*.074f,21.f));
-        spec = float3(.026f*pow(nh,28.f)+(part==2?.094f:.048f)*pow(nh,145.f))*
+        float sheen = 1.f/(1.f+9.f*spread*spread);
+        spec = float3(.026f*pow(nh,28.f)+(part==2?.094f:.048f)*sheen*pow(nh,145.f*sheen))*
                (1.f+pore)*(.68f+.64f*oil);
         extra = base*(.14f*rim+float3(.18f,.043f,.02f)*pow(saturate(-nl),3.f)*rim)*sun;
     } else if (part==3) {
@@ -340,10 +487,19 @@ inline float3 figureSurface(float3 albedo, float3 finish, float3 n, float3 v, fl
         float3 sclera = mix(float3(.54f,.50f,.47f),float3(.39f,.21f,.17f),smoothstep(1.23f,2.4f,r));
         base = mix(iris,sclera,smoothstep(.93f-w,1.f+w,r));
         base *= occlusion*(1.f-.33f*smoothstep(.06f,.86f,uv.y));
-        float glint = length(uv-float2(-.28f,.32f));
-        float energy = .012f/(.012f+w*w);
-        extra = occlusion*energy*float3(.95f)*(1.f-smoothstep(.045f,.095f+w,glint));
-        spec = occlusion*float3(.017f*pow(nh,32.f)+.19f*pow(nh,720.f));
+        // Project the emitter onto a convex cornea in iris space. Widen its
+        // reflection with the emitter and attenuate when the eye turns away.
+        float3 horizontal = brushAxis(v);
+        float3 vertical = cross(v,horizontal);
+        float2 catchlight = float2(dot(h,horizontal),dot(h,vertical))*.98f;
+        float glint = length(uv-catchlight);
+        float radius = .075f+.41f*spread;
+        float energy = radius*radius/(radius*radius+.48f*w*w);
+        float visible = lit*occlusion*smoothstep(-.12f,.3f,nl)*smoothstep(-.65f,-.08f,dot(v,light));
+        extra = visible*energy*min(sun*.6f,float3(2.f))*
+                (1.f-smoothstep(max(0.f,radius-.025f-w),radius+.025f+w,glint));
+        float gloss = 1.f/(1.f+45.f*spread*spread);
+        spec = occlusion*float3(.017f*pow(nh,32.f)+.19f*gloss*pow(nh,720.f*gloss));
     } else if (part==5) {
         float weave=sin(uv.x*4.f)*sin(uv.y*4.f);
         base *= 1.f+.06f*weave*(1.f-smoothstep(.24f,.8f,footprint));
@@ -397,43 +553,111 @@ fragment CoreSurfaceResult coreSurface(CoreVaryings in [[stage_in]],
     float3 n = normalize(in.normal);
     float3 eyeVector = view.eyeAndPlane.xyz - p;
     float3 v = normalize(eyeVector);
-    float3 light = view.directionAndPower.xyz;
+    bool smoke = in.finish.z > 1.5f;
+    if (smoke) {
+        // Resolve overlapping puffs by stochastic coverage. Stable screen
+        // noise avoids reseeding between frames. Film integrates the layers.
+        float phase = fract(52.982f*fract(dot(floor(in.position.xy),float2(.06711056f,.00583715f)))
+                            + in.finish.z + view.shutter.z*.381966f);
+        float profile = saturate(dot(n,v));
+        if (phase > .065f*profile*profile) discard_fragment();
+    }
+    CoreEmitter emitter = coreEmitter(p,view);
+    float3 light = emitter.direction;
     float nl = max(dot(n,light), 0.f);
+    float spread = emitter.spread;
+    if (spread>0.f) {
+        // Smooth the terminator over the angular diameter of the source.
+        float facingLight = dot(n,light);
+        if (facingLight < spread) {
+            float edge = max(0.f,facingLight+spread);
+            nl = edge*edge/(4.f*spread);
+        }
+#if ASHEN_RT
+        if (facingLight > -max(.4f,spread) && view.viewportAndFlags.z>0.f)
+            lit = emitterVisibility(p,n,light,view,sceneAS,mesh);
+        else
+            lit = 1.f;
+#endif
+    }
     bool figure = in.finish.z < 0.f;
+    float3 optics = figure ? float3(0) : coreOptics(in.optics);
+    float transmission = optics.x, brush = optics.y;
     float roughness = figure ? .57f : in.finish.x;
     float metalness = figure ? 0.f : in.finish.y;
-    float variation = max(0.f,in.finish.z) * (
+    float variation = (smoke ? 0.f : max(0.f,in.finish.z)) * (
         .55f*(coreGrain(p*2.5f)-.5f)*(1.f-smoothstep(.4f,1.4f,footprint*2.5f)) +
         .38f*(coreGrain(p*18.f)-.5f)*(1.f-smoothstep(.4f,1.4f,footprint*18.f)));
     float3 base = in.albedo * (1.f + variation);
     float3 sky = mix(float3(.50,.43,.39), float3(.81,.94,1.13), .5f+.5f*n.z);
     // Convolve narrow specular lobes with the local angular footprint.
     // Scale down the peak as the lobe widens to keep its energy bounded.
-    float3 halfDir = normalize(light+v);
+    float3 halfDir = (light+v)*rsqrt(max(1.e-8f,dot(light+v,light+v)));
     float3 hx = dfdx(n-halfDir), hy = dfdy(n-halfDir);
     float power = mix(170.f,5.f,roughness*roughness);
-    float variance = min(.04f,(dot(hx,hx)+dot(hy,hy))/(24.f*coverage));
+    float variance = min(.04f,(dot(hx,hx)+dot(hy,hy))/(24.f*coverage))+spread*spread*.0625f;
     float filteredPower = power/(1.f+power*variance);
     float shine = pow(saturate(dot(n,halfDir)), filteredPower)*(filteredPower+2.f)/(power+2.f);
+    float3 streak = float3(0);
+    if (brush>0.f) {
+        // Circular brushing on upright shafts, planar strokes on caps.
+        // Broaden the specular lobe across the grooves and narrow it along
+        // them. Surface scratches fade before their period falls below a pixel.
+        float3 tangent = brushAxis(n);
+        streak = cross(n,tangent);
+        float stretch = 1.f+4.f*brush;
+        float2 lobe = power*float2(stretch,1.f/stretch);
+        float2 cone = lobe/(1.f+lobe*variance);
+        float2 h = float2(dot(halfDir,tangent),dot(halfDir,streak));
+        shine = exp(-.5f*dot(cone,h*h))*sqrt(cone.x*cone.y)/power*
+                smoothstep(0.f,.25f,dot(n,halfDir));
+        float2 width = float2(dot(px,streak),dot(py,streak));
+        float lines = filteredWave(dot(p,streak)*2700.f,width*2700.f,coverage);
+        base *= 1.f+.11f*brush*lines;
+    }
     float3 spec = mix(float3(.055), base, metalness) * (1.f-.72f*roughness) * shine;
     float rim = pow(1.f-saturate(dot(n,v)), 3.f);
     float3 radiance = view.sunlightAndAmbient.w * sky * base
-                    + lit * view.directionAndPower.w * view.sunlightAndAmbient.xyz
-                      * (base*nl + spec*nl*2.8f);
+                    + lit * emitter.energy * (base*nl + spec*nl*2.8f);
     radiance += metalness * (.08f+.28f*rim)*sky*base;
     if (figure) {
-        radiance = figureSurface(base,in.finish,n,v,light,lit,
-                                 view.directionAndPower.w*view.sunlightAndAmbient.xyz,
-                                 view.sunlightAndAmbient.w*sky);
+        radiance = figureSurface(base,in.finish,n,v,light,lit,emitter.energy,
+                                 view.sunlightAndAmbient.w*sky,spread);
+    }
+    float fresnel = .04f+.96f*pow(1.f-saturate(abs(dot(n,v))),5.f);
+    if (transmission>0.f) {
+        float3 faceNormal = dot(n,v)<0.f ? -n : n;
+#if ASHEN_RT
+        float3 through = traceGlass(p,-v,faceNormal,base,optics.z,sceneAS,mesh,view,shadow);
+#else
+        // No geometry queries in raster previews. Tint an environment ray
+        // instead, retaining the silhouette and view-dependent glass rim.
+        float3 dir = refract(-v,faceNormal,1.f/1.5f);
+        float3 env = mix(view.horizonAndFog.xyz,view.zenithAndTime.xyz,saturate(dir.z));
+        float3 through = pow(max(env,float3(0)),float3(2.2f))*
+                         glassFilter(base,optics.z>0.f ? optics.z : .006f);
+        through = mix(through,sky,fresnel);
+#endif
+        radiance = mix(radiance,through+spec*nl*lit*emitter.energy,transmission);
     }
     radiance += in.emission * base;
+    if (smoke)
+        radiance = base*(.82f*view.sunlightAndAmbient.w+.23f*emitter.energy+in.emission);
 #if ASHEN_RT
     float3 facing = dot(n,v) < 0 ? -n : n;
     float3 origin = p + facing * max(.0009f, length(p)*.00001f);
     float gloss = 1.f - roughness;
     float mirrorWeight = max(in.reflection, metalness*(.18f+.78f*gloss*gloss));
+    mirrorWeight = mix(mirrorWeight,fresnel,transmission);
     float3 ideal = reflect(-v,facing);
     float3 dx = dfdx(ideal), dy = dfdy(ideal);
+    if (brush>0.f) {
+        // Extend the same directional lobe to reflected scene geometry.
+        float3 along = streak-ideal*dot(ideal,streak);
+        float amount = brush*(.055f+.5f*roughness);
+        dx += amount*along;
+        dy += amount*.15f*cross(ideal,along);
+    }
     if (mirrorWeight > .001f) {
         float3 refNormal = facing;
         if (in.reflection>0.f && mirrorMode > 0.f) {
@@ -474,7 +698,7 @@ fragment CoreSurfaceResult coreSurface(CoreVaryings in [[stage_in]],
     }
 #if ASHEN_GI
     float3 bounce = 0;
-    float diffuseWeight = (1.f-metalness)*(1.f-in.reflection);
+    float diffuseWeight = (1.f-metalness)*(1.f-in.reflection)*(1.f-transmission);
     if (diffuseWeight > .001f && in.emission < .01f) {
         // Cosine-weighted Fibonacci hemisphere. Screen-stable phase between frames.
         float3 axis = abs(facing.z)<.995f ? float3(0,0,1) : float3(0,1,0);

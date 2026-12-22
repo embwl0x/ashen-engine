@@ -85,6 +85,22 @@ def vessel(wide):
 
 def geometry(item):
     shape = item["shape"]
+    from . import dynamics
+    if shape in dynamics.SHAPES:
+        return dynamics.geometry(item)
+    if shape == "bottle":
+        from .sculpt import Sculpt, xyz, profile
+        # One continuous section including the punt, lip and inner wall.
+        r,z,_ = profile([(0,.009,0),(.032,0,0),(.042,.002,0),(.045,.012,0),
+                         (.045,.142,0),(.042,.163,0),(.018,.19,0),(.016,.205,0),
+                         (.016,.237,0),(.018,.24,0),(.018,.246,0),(.013,.246,0),
+                         (.013,.2,0),(.015,.19,0),(.039,.16,0),(.042,.14,0),
+                         (.042,.017,0),(.035,.012,0),(0,.018,0)],5)
+        a = np.linspace(0,2*np.pi,145)
+        s = Sculpt()
+        s.patch(xyz(r[:,None]*np.cos(a),r[:,None]*np.sin(a),z[:,None]),[1,1,1],0,loop=True)
+        p,n,_ = s.arrays()
+        return Mesh(p,n)
     rng = np.random.default_rng(item.get("seed", 0))
     if shape == "terrain":
         return terrain(rng)

@@ -1,0 +1,17 @@
+{
+  "action":"render", "scene":"person", "size":"draft", "fps":24, "footsteps":true,
+  "patch":{
+    "duration":2,
+    "tracks":{
+      "camera.eye":[[0,[2.4,-2.1,1.14]],[2,[2.4,-4.33,1.14]]],
+      "camera.target":[[0,[0,0,0.94]],[2,[0,-2.23,0.94]]],
+      "objects.hero.person.look":[[0,4],[1.3,29],[2,26]]
+    },
+    "materials":{"rug":{"color":"#843537","roughness":1,"grain":0.62}},
+    "objects":{"runner":{"shape":"box","material":"rug","position":[0,-2.22,-0.009],
+                         "scale":[1.3,2.08,0.01]}}
+  },
+  "surfaces":[{"at":0,"material":"stone"},{"at":0.95,"material":"carpet"}],
+  "room":"studio","soundtrack":"ambient","music":0.47,"duck":0.74,
+  "dialogue":[{"at":0.34,"duration":1.27,"text":"It's quiet in here."}]
+}

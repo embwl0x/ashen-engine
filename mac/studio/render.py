@@ -74,11 +74,25 @@ def render(shot, action, args, revision):
     fps, duration = args.get("fps", 60), shot.data["duration"]
     count = max(1, round(duration*fps))
     frames = {"board":6, "preview":1, "render":count}[action]
-    plan, settings = resolve(args,action,size,w,h,frames,fps)
+    options = dict(args)
+    if getattr(shot,"has_focus",False):
+        options.setdefault("aperture",6)
+    plan, settings = resolve(options,action,size,w,h,frames,fps)
+    if getattr(shot,"has_focus",False) and options["aperture"] and "focus" not in args:
+        plan["focus"] = "scene"
+    if shot.data.get("cuts"):
+        plan["cuts"] = shot.data["cuts"]
+    reusable = getattr(shot,"static",False) and args.get("reuse",True)
+    plan["reuse_geometry"] = reusable
     music = None
     custom = None
     if action=="render":
         audio_args = {k:v for k,v in args.items() if k in sound.OPTIONS or k in sound.LOCAL}
+        if args.get("impacts"):
+            from .dynamics import impact_cues
+            hits = impact_cues(shot.drops,count/fps)
+            plan["impact_cues"] = len(hits)
+            audio_args["cues"] = [*audio_args.get("cues",[]),*hits]
         if args.get("footsteps"):
             from .locomotion import footstep_cues
             contacts = footstep_cues(shot,count/fps)
@@ -114,7 +128,11 @@ def render(shot, action, args, revision):
                   shader=sha256(source).hexdigest(), options=args)
     refine = Refinement(shot.data, plan["internal"][1]) if plan["geometry"] == "auto" else None
 
+    frozen = None
     def pose_at(time):
+        nonlocal frozen
+        if frozen is not None:
+            return shot.frame(time,frozen)
         scene, camera = shot.frame(time)
         if action=="render":
             for name,obj in zip(shot.meshes,scene.objects):
@@ -122,6 +140,9 @@ def render(shot, action, args, revision):
                     from .grasp import summarize
                     summarize(report,name,obj.grasps,time)
         info = refine.apply(scene, shot.meshes) if refine else None
+        if reusable:
+            scene._static_token = object()
+            frozen = scene
         if "triangles" not in report:
             report.update(triangles=sum(len(o.mesh.positions)//3 for o in scene.objects),
                           objects=len(scene.objects))
@@ -134,10 +155,13 @@ def render(shot, action, args, revision):
         def draw(t):
             total = plan.get("subframes",1)
             interval = plan.get("shutter_seconds",0)
+            lo,hi = 0.,duration
+            if shot.data.get("cuts"):
+                _,lo,hi = shot.interval(t)
             if total==1 or not interval or action=="preview":
                 scene, camera = pose_at(t)
             else:
-                scene, camera = pose_at(max(0.,t+interval*(.5/total-.5)))
+                scene, camera = pose_at(max(lo,t+interval*(.5/total-.5)))
             if action == "preview":
                 report["framing"] = framing(shot, scene, camera, w/h)
             if total == 1 or not interval:
@@ -147,7 +171,7 @@ def render(shot, action, args, revision):
                 for i in range(total):
                     sample = t+interval*((i+.5)/total-.5)
                     if i or action=="preview":
-                        yield pose_at(min(duration,max(0.,sample)))
+                        yield pose_at(min(hi,max(lo,sample)))
                     else:
                         yield scene,camera
             return renderer.expose(exposure(), t)

@@ -1,7 +1,7 @@
 """Native Metal port of Ashen Core 0.1.0rc6 renderer.py.
 
 Copyright 2026 Nick, Apache-2.0. See Ashen Core/NOTICE and LICENSE.txt.
-Geometry is rebuilt per frame. The GPU retains targets and pipeline states.
+Studio can retain immutable scene geometry across camera samples.
 """
 import ctypes as ct
 from functools import cache
@@ -48,33 +48,50 @@ def capabilities():
 def _geometry(scene, shadows):
     items = scene.objects
     if not items:
-        return np.empty((0, 15), "f4"), None
+        return np.empty((0, 16), "f4"), None
     transforms = np.asarray([item.transform for item in items])
     inverse = np.linalg.inv(transforms)
     sizes = [len(item.mesh.positions) for item in items]
-    vertices = np.empty((sum(sizes), 15), "f4")
+    vertices = np.empty((sum(sizes), 16), "f4")
     attributes = {}
     start = 0
     for i, item in enumerate(items):
         mat = item.material
-        if mat not in attributes:
-            attributes[mat] = (*mat.linear_rgb(), mat.roughness, mat.metallic, mat.grain, mat.reflection,
-                               getattr(mat, 'emission', 0), getattr(mat, 'tag', 0))
+        key = (mat,item.casts_shadow)
+        if key not in attributes:
+            packed = (round(getattr(mat,'transmission',0)*255)
+                      + 256*round(getattr(mat,'brush',0)*255)
+                      + 65536*round(getattr(mat,'thickness',0)*1000))
+            attributes[key] = (*mat.linear_rgb(), mat.roughness, mat.metallic, mat.grain, mat.reflection,
+                               getattr(mat, 'emission', 0), getattr(mat, 'tag', 0),
+                               packed if item.casts_shadow else -packed-1)
         end = start + sizes[i]
         chunk = vertices[start:end]
-        chunk[:, :3] = item.mesh.positions @ transforms[i].T + item.position
-        chunk[:, 3:6] = item.mesh.normals @ inverse[i]
-        chunk[:, 6:] = attributes[mat]
+        if np.array_equal(transforms[i],np.eye(3)):
+            chunk[:,:3] = item.mesh.positions
+            chunk[:,3:6] = item.mesh.normals
+        else:
+            chunk[:, :3] = item.mesh.positions @ transforms[i].T
+            chunk[:, 3:6] = item.mesh.normals @ inverse[i]
+        if np.any(item.position):
+            chunk[:,:3] += item.position
+        chunk[:, 6:] = attributes[key]
         if hasattr(item.mesh, "surface"):
             chunk[:, 6:12] = item.mesh.surface
+        elif hasattr(item.mesh, "smoke"):
+            # Grain is otherwise in [0, 1]. Reserve [2, 3] for plume seeds.
+            chunk[:, 11] = 2 + item.mesh.smoke
         start = end
     normals = vertices[:, 3:6]
     normals /= np.linalg.norm(normals, axis=1, keepdims=True)
     casters = None
     if shadows:
-        mask = np.repeat([item.casts_shadow for item in items], sizes)
-        if mask.any():
-            casters = np.ascontiguousarray(vertices[mask, :3])
+        if all(item.casts_shadow for item in items):
+            casters = np.ascontiguousarray(vertices[:,:3])
+        else:
+            mask = np.repeat([item.casts_shadow for item in items], sizes)
+            if mask.any():
+                casters = vertices[mask,:3]
     return vertices, casters
 
 
@@ -138,6 +155,7 @@ class Renderer:
         flags = int(self._trace) | (2 if self._gi else 0) | (4 if linear else 0) | (8 if hdr else 0)
         flags |= (16 if film else 0) | (32 if subframes>1 else 0)
         self._lock = RLock()
+        self._geometry_key = self._packed = self._uploaded = None
         self._lib = _library()
         if source is None:
             source = (_MAC / "metal/Core.metal").read_bytes()
@@ -153,7 +171,7 @@ class Renderer:
                             scene_format="RGBA16Float" if linear else "RGBA8Unorm",
                             internal_size=self._internal, output_size=self._size,
                             scaler="MetalFX spatial" if self._internal != self._size else "none",
-                            pixel_format="P010" if hdr else "RGB8")
+                            pixel_format="P010" if hdr else "RGB8", geometry_packs=0, geometry_reuses=0)
         if film:
             self._device.update(subframes=subframes, aperture_mm=aperture,
                                 focus_m=focus or "target", bloom=self._bloom, detail=detail)
@@ -178,6 +196,7 @@ class Renderer:
     def close(self):
         with self._lock:
             self._release()
+            self._packed = self._uploaded = None
 
     def __enter__(self):
         return self
@@ -185,12 +204,25 @@ class Renderer:
     def __exit__(self, *exc):
         self.close()
 
+    def _prepare(self,scene,shadows):
+        # Only immutable Studio geometry gets a token. Any moving pose,
+        # material change or sun direction change invalidates reuse.
+        stamp = getattr(scene,"_static_token",None)
+        key = (stamp,shadows,tuple(scene.sun.direction))
+        if stamp is not None and self._geometry_key == key:
+            return self._packed
+        vertices,casters = _geometry(scene,shadows)
+        packed = (vertices,casters,_sun_matrix(casters,unit(scene.sun.direction,"sun direction")))
+        self._device["geometry_packs"] += 1
+        self._geometry_key = key
+        self._packed = packed if stamp is not None else None
+        return packed
+
     def render(self, scene: Scene, camera: Camera, *, shadows=True):
         # With a closed shutter only the camera sample changes. Expand the
         # refined meshes once, without caching across edits or moving poses.
         with self._lock:
-            vertices, casters = _geometry(scene, shadows)
-            geometry = (vertices, casters, _sun_matrix(casters, unit(scene.sun.direction, "sun direction")))
+            geometry = self._prepare(scene,shadows)
             for i in range(self._subframes):
                 result = self._sample(scene, camera, shadows, i, scene.surface_time, geometry)
             return result
@@ -201,7 +233,7 @@ class Renderer:
             it = iter(poses)
             for i in range(self._subframes):
                 scene, camera = next(it)
-                result = self._sample(scene,camera,shadows,i,frame_time)
+                result = self._sample(scene,camera,shadows,i,frame_time,self._prepare(scene,shadows))
             return result
 
     def _sample(self, scene, camera, shadows, i, frame_time, geometry=None):
@@ -228,7 +260,7 @@ class Renderer:
                 radius = .0005*self._aperture*np.sqrt((i//2+.5)/((total+1)//2))
                 angle = (i//2)*2.3999632297+(i%2)*np.pi
                 pupil = radius*np.array([np.cos(angle),np.sin(angle)])
-                distance = self._focus or np.linalg.norm(np.asarray(camera.target)-eye)
+                distance = self._focus or getattr(scene,"focus_m",None) or np.linalg.norm(np.asarray(camera.target)-eye)
                 focal = np.linalg.norm(vp[:2,:3],axis=1)
                 delta = (pupil/focal) @ vp[:2,:3]
                 eye = eye+delta
@@ -239,15 +271,14 @@ class Renderer:
         plane = float(scene.reflection_z) if reflection else 0.0
         if not np.isfinite([plane, scene.surface_time]).all():
             raise ValueError("reflection_z and surface_time must be finite")
-        if geometry is None:
-            vertices, casters = _geometry(scene, shadows)
-            light = _sun_matrix(casters, direction)
-        else:
-            vertices, casters, light = geometry
+        vertices, casters, light = geometry
+        repeat = self._uploaded is geometry
+        if repeat:
+            self._device["geometry_reuses"] += 1
 
         def view(matrix, position, mirror_mode):
             # Layout matches CoreView in Core.metal, with column-major matrices.
-            values = np.empty((21, 4), "f4")
+            values = np.empty((22, 4), "f4")
             values[:4] = matrix.T
             values[4:8] = np.linalg.inv(matrix).T
             values[8:12] = light.T
@@ -257,7 +288,8 @@ class Renderer:
                 (*self._internal, casters is not None, mirror_mode),
                 (getattr(scene, 'clouds', 0), getattr(scene, 'stars', 0), self._gi, self._exposure),
                 (*jitter, i, total),
-                (self._bloom, self._detail, frame_time, int(geometry is not None and i > 0)),
+                (self._bloom, self._detail, frame_time, int(repeat)),
+                (*getattr(scene,"area_position",(0,0,0)),getattr(scene,"area_radius",0)),
             ]
             return values
 
@@ -278,6 +310,7 @@ class Renderer:
         with self._lock:
             if not self._release.alive:
                 raise RuntimeError("Renderer has been closed")
+            self._uploaded = None
             status = self._lib.ashen_core_draw(
                 self._handle, vertices.ctypes.data, len(vertices),
                 None if casters is None else casters.ctypes.data,
@@ -287,4 +320,7 @@ class Renderer:
             )
         if status:
             raise RuntimeError(error.value.decode(errors="replace"))
+        # Retain a reference only when a later sample can reuse this buffer.
+        if self._packed is geometry or i+1<total:
+            self._uploaded = geometry
         return rgb

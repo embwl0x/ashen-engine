@@ -2,6 +2,7 @@
 import difflib
 import math
 import re
+from . import dynamics
 
 
 class Problem(ValueError):
@@ -92,19 +93,29 @@ UNIT = number(0, 1)
 XYZ = array(number(-10000, 10000))
 COLOR = array(number(0, 8))
 SEED = number(0, 2147483647, "integer")
-CAMERA = {"eye": XYZ, "target": XYZ, "fov": number(3, 140)}
+CAMERA = {"eye": XYZ, "target": XYZ, "fov": number(3, 140),
+          "focus": {**number(.001,10000),"description":"Lens focus distance in metres. Animate for a focus pull."},
+          "breathing": {**number(-.15,.15),"description":"Fractional focal length change at one metre, default zero."}}
 LIGHT = {"direction": array(number(-1, 1)), "power": number(0, 32),
+         "area_position":{**XYZ,"description":"Centre of the area light in world metres. Set area_radius above zero."},
+         "area_radius":{**number(0,100),"description":"Disk radius in metres. Zero uses the sun. Choose reflections or gi for moving shadows."},
+         "wind":{**array(number(-60,60),2,2),"description":"World XY velocity in m/s for hair, coats, reeds, dust, smoke and spray."},
          "color": COLOR, "ambient": number(0, 4), "fog": number(0, 2),
          "horizon": COLOR, "zenith": COLOR, "reflection_z": number(-500, 500),
          "clouds": UNIT, "stars": UNIT}
 TRANSFORM = {"position": XYZ, "rotation": array(number(-36000, 36000)),
              "scale": array(number(.001, 500))}
 MATERIAL = {"color": {"type": "string", "pattern": "^#[a-fA-F0-9]{6}$"},
+            "transmission":{**UNIT,"description":"Glass clarity. Use reflections or gi for refraction through closed geometry."},
+            "thickness":{**number(0,.255),"description":"Glass absorption depth in metres, rounded to millimetres. Zero uses traced distance."},
+            "brush":{**UNIT,"description":"Strength of directional grooves and elongated highlights on a surface."},
             "roughness": UNIT, "metallic": UNIT, "grain": UNIT, "reflection": UNIT,
             "emission": number(0, 16)}
 FINGERS = {**array(UNIT,5,5),"description":"Thumb, index, middle, ring, little. 0 open to 1 closed. Overrides grip on this side."}
 PALM = {**array(number(-120,120)),"description":"Hand-local X, Y, Z rotation offsets in degrees. Z twists around the wrist."}
 PERFORMANCE = {"look": number(-85,85), "nod": number(-40,40), "smile": number(-1,1),
+               "mouth":{**array(UNIT,4,4),"description":"Opening, rounding, teeth and tongue. Overrides speech."},
+               "smirk":number(-1,1),
                "gaze": array(number(-.65,.65), 2, 2), "brow": number(-1,1), "blink": UNIT,
                "left_grip": UNIT, "right_grip": UNIT,
                "left_fingers": FINGERS, "right_fingers": FINGERS,
@@ -122,6 +133,11 @@ GRASP = record({"prop":{"type":"string","pattern":ID}, "start":number(0,3600),
                 "end":number(0,3600), "blend":number(.05,10),
                 "left":XYZ, "right":XYZ}, "prop","start","end")
 PERSON = record({
+    "ground":{"type":"string","pattern":ID,"description":"Name of a terrain object to walk on."},
+    "load_kg":number(0,35),"coat":UNIT,"locks":UNIT,
+    "pushes":array(record({"at":number(0,3600),"impulse":array(number(-60,60),2,2)},"at","impulse"),1,16),
+    "speech":{**array(record({"at":number(0,3600),"sound":choice("rest","M","F","A","E","O","U","L","S","T")},"at","sound"),1,128),
+              "description":"Timed mouth poses in increasing seconds. Use M for lip closure and rest for silence."},
     "grasp":{**array(GRASP,1,16),"description":"Follow a prop during start..end seconds. Give left and/or right grip centers in prop-local coordinates. Allow blend seconds on either side for reach and release (default 0.55). Mug handle [0.11,0,0.08]."},
     "motion": choice("idle", "walk", "run"), "tempo": number(.1,3),
     "route":{**array(MOVE,1,32),"description":"Ordered moves in metres, degrees and seconds. Ends at rest."},
@@ -133,14 +149,17 @@ PERSON = record({
     "jaw": number(-1,1), "style": UNIT, "cut": choice("swept","bun","none"),
     **{k:MATERIAL["color"] for k in ("skin","hair","eyes","trousers","shoes")},
     **PERFORMANCE})
-SHAPES = ("sphere", "ring", "box", "cylinder", "terrain", "city", "sparks", "person", "mug", "carrier")
+SHAPES = ("sphere", "ring", "box", "cylinder", "terrain", "city", "sparks", "person", "mug", "carrier", "bottle", *dynamics.SHAPES)
 OBJECT = {**TRANSFORM, "material": {"type": "string", "pattern": ID},
           "shape": choice(*SHAPES), "casts_shadow": {"type": "boolean"},
           "seed": SEED, "tube": number(.002, .99), "count": number(1, 4000, "integer"),
-          "person": PERSON}
+          "person": PERSON, **dynamics.FIELDS(array,number,record,ID)}
 SCENE = record({
     "version": choice("1"), "duration": number(.1, 60), "aspect": choice("wide", "portrait", "square"),
     "camera": record(CAMERA, "eye", "target"), "light": record(LIGHT),
+    "views":mapping(record(CAMERA,"eye","target"),24),
+    "cuts":{**array(record({"at":number(0,60),"view":{"type":"string","pattern":ID}},"at","view"),1,128),
+            "description":"Switch to a named view or camera at increasing scene times before the end. Tracks use absolute seconds."},
     "materials": mapping(record(MATERIAL, "color"), 64, minimum=1),
     "objects": mapping(record(OBJECT, "shape", "material"), 128, minimum=1),
     "ease": choice("linear", "smooth"),
@@ -154,6 +173,8 @@ ANIMATED = {"camera": CAMERA, "light": LIGHT, "objects": TRANSFORM,
 def track_spec(name, data):
     parts = name.split(".")
     group = parts[0]
+    if group=="views" and len(parts)==3 and parts[1] in data.get("views",{}) and parts[2] in CAMERA:
+        return CAMERA[parts[2]]
     if (len(parts)==4 and group=="objects" and parts[2]=="person" and parts[3] in PERFORMANCE
             and data["objects"].get(parts[1],{}).get("shape")=="person"):
         return PERFORMANCE[parts[3]]
@@ -182,16 +203,42 @@ def check_grasps(entries, props, duration, path):
             spans[side].append((a-blend,b+blend))
 
 
+def check_performance(opts, duration, path):
+    for field in ("speech","pushes"):
+        last = -1
+        for i,event in enumerate(opts.get(field,[])):
+            if not last < event["at"] <= duration:
+                raise Problem(f"{path}.{field}[{i}].at","Use increasing times within the shot")
+            last = event["at"]
+    if "ground" in opts and (opts.get("incline") or opts.get("in_place") or
+                             any("stairs" in cmd for cmd in opts.get("route",[]))):
+        raise Problem(path+".ground","Choose terrain without incline, stairs or in_place")
+
+
 def check(data):
     validate(data, SCENE)
-    props = {k for k,v in data["objects"].items() if v["shape"] not in ("person","sparks")}
+    previous = -1
+    for i,cut in enumerate(data.get("cuts",[])):
+        if not previous<cut["at"]<data["duration"]:
+            raise Problem(f"$.cuts[{i}].at","Use increasing cut times before the end")
+        previous = cut["at"]
+        if cut["view"]!="camera" and cut["view"] not in data.get("views",{}):
+            raise Problem(f"$.cuts[{i}].view","Select camera or a named entry in views")
+    if "camera" in data.get("views",{}):
+        raise Problem("$.views.camera","The name camera refers to the primary camera. Choose another name.")
+    props = {k for k,v in data["objects"].items() if v["shape"] not in ("person","sparks","pool","spray","dust","smoke","reeds")}
     for name, item in data["objects"].items():
         path = "$.objects." + name
+        opts = item.get("person",{})
+        check_performance(opts,data["duration"],path+".person")
+        if "ground" in opts and data["objects"].get(opts["ground"],{}).get("shape")!="terrain":
+            raise Problem(path+".person.ground","Choose the ID of a terrain object")
         check_grasps(item.get("person",{}).get("grasp",[]),props,data["duration"],path+".person")
         if item["material"] not in data["materials"]:
             raise Problem(path + ".material", "Choose " + ", ".join(data["materials"]))
-        for key, shapes in (("tube", ("ring",)), ("count", ("sparks", "city")),
-                            ("person", ("person",)), ("seed", ("terrain", "city", "sparks", "person"))):
+        scattered = ("sparks","city","reeds","dust","smoke","spray")
+        for key, shapes in (("tube", ("ring",)), ("count", scattered),
+                            ("person", ("person",)), ("seed", ("terrain", "person", *scattered))):
             if key in item and item["shape"] not in shapes:
                 raise Problem(path + "." + key, "Only used by " + ", ".join(shapes))
     for name, keys in data.get("tracks", {}).items():
@@ -204,3 +251,4 @@ def check(data):
                 raise Problem(path, "Put keyframes in strictly increasing time order")
             validate(val, spec, path + "[1]")
             previous = time
+    dynamics.check(data)

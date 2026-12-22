@@ -32,7 +32,18 @@ Check `./run.sh agent capabilities` or MCP `ashen_capabilities` for GPU support.
 | Multiple shots with music and titles | [Astra 6.3](ASTRA.md) shows the five shots, render flags and edit points. Use the local CLI for Python. Preview at 4.95 seconds to check the mechanism. |
 | Original Bridge flight | `./run.sh photo` for the arch and `./run.sh full --fps 60` for the movie. [Bridge guide](MAC.md#bridge) |
 
-Replace `SCENE` with a `.json` path, a saved revision or a built-in name (`start`, `halo`, `person`, `arrival`, `pickup`). For Python replace `FILE.py` with the trusted script path.
+Replace `SCENE` with a `.json` path, a saved revision or a name from `./run.sh agent describe`. For Python replace `FILE.py` with the trusted script path. Prefer the installed guides for that version. Studio 120 predates the following examples.
+
+| Starting point | Discover one control | Review |
+| --- | --- | --- |
+| [reverse, daybreak](DIRECTING.md) | `agent describe scene cuts` | Inspect the active view and focus on both sides of a cut. |
+| [windwalk](MOVEMENT.md) | `agent describe person ground` | Check sole positions, balance, pack and coat clearance. |
+| [dialogue](PERFORMANCE.md) | `agent describe person speech` | Add `--mix @examples/dialogue.mix.json` and compare voice timing with the mouth. |
+| [keyfall, shallows](DYNAMICS.md) | `agent describe object drop` | Add `--impacts` to keyfall. Check contact times and spray. |
+| [glass](OPTICS.md) | `agent describe material transmission` | Use `--lighting reflections` for refraction. |
+| [Footsteps and speech](SOUND.md#dialogue-and-room-sound) | `agent describe render surfaces` | Run `./run.sh agent call < examples/foley.request.json` and check `plan.sound.footfall_counts`. |
+
+Prefix each discovery command with `./run.sh`. For MCP use `ashen_guide`, `ashen_schema` and the render tool's input schema.
 
 For [prop handling](CHARACTERS.md#pick-up-a-prop), check `./run.sh agent describe person grasp` on the installed copy. Use `./run.sh agent inspect pickup --at 1.45` to see a hold. Check `grasp_summary` for missed contacts after rendering. The Studio 120 release predates this control.
 

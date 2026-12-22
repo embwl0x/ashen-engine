@@ -11,7 +11,7 @@
 
 namespace {
 
-constexpr NSUInteger viewBytes = (3 * 16 + 9 * 4) * sizeof(float);
+constexpr NSUInteger viewBytes = (3 * 16 + 10 * 4) * sizeof(float);
 enum Features : unsigned { Trace = 1, Bounce = 2, Linear = 4, PQ = 8, Film = 16, Accumulate = 32 };
 constexpr MTLPixelFormat depthFormat = MTLPixelFormatDepth32Float;
 constexpr MTLPixelFormat slopeFormat = MTLPixelFormatRG16Float;
@@ -45,7 +45,7 @@ struct CoreRenderer {
     Buffer scratch;
     NSUInteger triangleCount = 0;
     unsigned builds = 0, tracedFrames = 0;
-    static constexpr NSUInteger stride = 15 * sizeof(float);
+    static constexpr NSUInteger stride = 16 * sizeof(float);
 
     Texture texture(MTLPixelFormat format, NSUInteger w, NSUInteger h, NSUInteger count = 1,
                     bool transient = false, MTLTextureUsage extra = MTLTextureUsageUnknown) {
@@ -259,7 +259,7 @@ struct CoreRenderer {
         // The host holds the exposure lock throughout. Later samples of a
         // frozen pose change the lens and pixel offset only. The previous
         // command buffer has completed and both shadow textures are stored.
-        const bool repeat = integrate && view[20*4+3] > 0.f;
+        const bool repeat = view[20*4+3] > 0.f;
         bool cached = repeat || (trace && acceleration && count == triangleCount*3 &&
                       !std::memcmp(vertices.contents, data, count*stride));
         if (!cached) upload(vertices, data, count*stride);

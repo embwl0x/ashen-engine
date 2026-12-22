@@ -31,6 +31,10 @@ Studio, sound and Core
   ./run.sh agent capabilities                Check local render features
   ./run.sh agent describe [ACTION [FIELD]]   List actions or read just the schema you need
   ./run.sh agent describe person             Show body, motion and face controls
+  ./run.sh agent describe material transmission
+  ./run.sh agent board reverse --quality film
+  ./run.sh agent render keyfall --impacts
+  ./run.sh agent render dialogue --mix @examples/dialogue.mix.json
   ./run.sh agent call                        Read one JSON request on stdin, write one JSON result
   ./run.sh agent preview halo --quality cinema
   ./run.sh agent guide                       JSON scene and command guide

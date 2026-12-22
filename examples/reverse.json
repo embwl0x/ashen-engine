@@ -1,0 +1,25 @@
+{
+  "version":"1","duration":2.4,"ease":"smooth",
+  "camera":{"eye":[1.45,-2.3,1.4],"target":[0,-0.25,1.28],"fov":32,"focus":2.55,"breathing":0.02},
+  "views":{"detail":{"eye":[-0.56,-1.13,1.39],"target":[0.12,-0.37,1.18],"fov":28,"focus":1.05}},
+  "cuts":[{"at":1.2,"view":"detail"}],
+  "light":{"area_position":[0.7,-0.8,2.1],"area_radius":0.34,"power":3.1,"ambient":0.5,
+           "color":[1,0.87,0.68],"direction":[0.7,-0.6,0.8]},
+  "materials":{"jacket":{"color":"#236374"},"porcelain":{"color":"#edaa55","roughness":0.17},
+               "wall":{"color":"#485565"},"marble":{"color":"#c9ae90","roughness":0.21}},
+  "objects":{
+    "hero":{"shape":"person","material":"jacket","seed":7,
+            "person":{"nod":-14,"cut":"bun","grasp":[{"prop":"cup","left":[0.11,0,0.08],"start":0.61,"end":1.86,"blend":0.49}]}},
+    "cup":{"shape":"mug","material":"porcelain"},
+    "table":{"shape":"box","material":"marble","position":[0,-0.7,0.88],"scale":[1.6,0.9,0.06]},
+    "back":{"shape":"box","material":"wall","position":[0,1.4,0],"scale":[9,0.1,4]}
+  },
+  "tracks":{
+    "camera.eye":[[0,[1.45,-2.3,1.4]],[1.2,[0.5,-1.22,1.4]]],
+    "camera.target":[[0,[0,-0.25,1.28]],[1.2,[0.12,-0.2,1.38]]],
+    "camera.focus":[[0,2.55],[0.7,1.75],[1.2,0.96]],
+    "views.detail.eye":[[1.2,[-0.56,-1.13,1.39]],[2.4,[-0.25,-1,1.24]]],
+    "views.detail.focus":[[1.2,1.05],[2.4,0.72]],
+    "objects.cup.position":[[0.65,[0.12,-0.405,0.94]],[1.16,[0.12,-0.405,1.14]],[1.67,[0.12,-0.405,0.94]]]
+  }
+}

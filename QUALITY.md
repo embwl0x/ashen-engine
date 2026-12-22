@@ -1,6 +1,6 @@
 # Ashen improvement checklist
 
-For an engine improvement pass, start with the first open item in scope. Use the shot beside it to expose the problem. Inspect the actual render and record what changed, how it was checked and what still needs work. Keep reusable source scenes. Delete temporary media and review revisions created for the check. A checkmark covers only the behavior described beside it.
+For an engine improvement pass, choose the first open item in scope or a documented limit the user wants to improve. Use the shot beside it to expose the problem. Inspect the actual render and record what changed, how it was checked and what still needs work. Keep reusable source scenes. Delete temporary media and review revisions created for the check. A checkmark covers only the behavior described beside it.
 
 ## Verified in the Mac engine
 
@@ -12,32 +12,31 @@ For an engine improvement pass, start with the first open item in scope. Use the
 - [x] **Stairs and ramps.** Reviewed two steps up and down and a 12° uphill walk from the side. The planted heel, sole and toe stayed fixed between 0.65 and 1.10 s on the first 16 cm step. Corrected a patch of scalp visible in profile.
 - [x] **Contact sounds.** Compared the encoded audio of `arrival` with its eight planned footfalls. Each onset was within 1 ms of the cue and there were no extra steps while seated.
 - [x] **Hand direction.** Reviewed six close-up poses with `hero.left_hand`. The index finger stays extended as the other fingers curl, then the palm turns and opens. Smoothed the wrist and checked all five fingertip coordinates.
-
 - [x] **Grasp and release.** Reviewed the mug pickup and two-hand carrier on Metal. Each 72-frame movie had 37 full-hold samples per active hand and zero missed anchors. Also inspected a rotated mug and an out-of-reach placement. Corrected the little finger crossing the handle. Finger contact remains an approximation.
 - [x] **Seated posture and reach.** Compared three builds from front, profile and three-quarter views. Adjusted shoulder motion, folds at bent elbows and knees, seated hip volume, jacket clearance and hands resting on thighs. Checked the transition in `arrival`. Loose cloth and body collision are still open.
 
 ## People and physical interaction
 
-- [ ] **Balance and uneven terrain.** Walk across irregular ground with a load, take a push and recover. Check center of mass, contact loss and foot sliding, including when changing speed or direction.
-- [ ] **Portrait realism.** Check eye corners, tear line, skin texture, lip edges, hair roots and catchlights under soft side light and hard backlight. Vary facial structure across characters.
-- [ ] **Speech and expression.** Speak a line, pause and smile. Check jaw, teeth, tongue, asymmetric expression and the timing of lip closures.
-- [ ] **Hair and cloth.** Turn sharply in a coat. Check strand groups, lag, folds, settling and self-contact.
-- [ ] **Solid objects.** Drop a heavy key onto wood. Check mass, friction, bounce, collision, stable rest and impact timing.
+- [x] **Balance and uneven terrain.** In [Windwalk](MOVEMENT.md) a 13 kg load crossed a terrain tile. The planted left sole stayed at (1.42603, 0.69038, 0.08969) m at 0.62 and 0.94 s. The push response reached 3.54 cm at 1.25 s and returned to zero with both feet supporting the turn exit. Balance uses estimated body masses and a directed path.
+- [x] **Portrait realism.** Compared two seeds under a moving soft light and hard backlight. Inspected eyelids, tear lines, catchlights, cheek detail, hair roots and lip edges. Geometry, texture and hairlines remain stylized.
+- [x] **Speech and expression.** Reviewed and listened to the 72-frame [dialogue](PERFORMANCE.md) export. Checked lip closure at 0.55 s, open jaw at 0.99 s, teeth and raised tongue around 1.31 s, a pause and an asymmetric smile. Voice and mouth keys share time but need manual alignment.
+- [x] **Hair and cloth.** Reviewed the 134-frame Windwalk turn. Fixed trousers breaking through the coat and compared six matching poses. Turn lag fell from 21.5° at 2.63 s to zero at 3.78 s. Local clearances can still fail on extreme poses.
+- [x] **Solid objects.** Dropped the 180 g [key](DYNAMICS.md) onto wood at 60 fps. Four contacts lost momentum, friction stopped the slide at 0.8264 s and velocity was zero at 1 s. Decoded first impact at 0.308104 s against 0.308008 s planned. Fixed orientation on a flat box.
 
 ## Picture and world
 
-- [ ] **Environment.** Step into shallow water. Check ripples, spray and wet surfaces at the right scale. Check wind direction across hair, dust, smoke and vegetation.
-- [ ] **Materials.** Rotate a glass bottle with a brushed metal cap against a window. Check thickness, transmission and small surface details.
-- [ ] **Light.** Move an area light across a face and polished surface. Check contact shadows, bounced light and reflection stability.
-- [ ] **Camera.** Track a subject from wide to close. Check focus pulls, lens response, shutter blur, easing and motion at cut boundaries.
-- [ ] **Fine detail in motion.** Pan past the Cinema rings, wires, stars and clouds. Inspect the full-resolution master and compressed copy for stair-stepping, shimmer, texture aliasing and highlight flicker.
-- [ ] **Color and delivery.** Cut from a dark room to bright sky at 4K60. Check gradients, highlight roll-off, compression and audio sync. Compare SDR and HDR when both paths are available.
+- [x] **Environment.** Checked [Shallows](examples/shallows.json) on a board and a close-up at 0.60 s. Reviewed foot spray, wet shoes, expanding ripples, bending reeds and airborne particles. Softened the plume. Wind also drives the hair in Windwalk. Water and smoke are visual approximations.
+- [x] **Materials.** Rotated the [bottle](examples/glass.json) against a window. Compared traced absorption and a 2 mm thickness limit. Checked the refracted frame, base and brushed cap. See [limits of the glass model](OPTICS.md).
+- [x] **Light.** Moved a disk light across the face and polished bottle under ray lighting. Reviewed eye glints, contact shadows, bounced fill and shifting specular reflections. Raster uses directional shadow maps.
+- [x] **Camera.** Reviewed a 58-frame [push-in and reverse](DIRECTING.md) with easing, focus tracks, breathing, a 6 mm aperture and 180° shutter. Frames 28 and 29 changed angle cleanly without blending the two views.
+- [x] **Fine detail in motion.** Compared 4K Cinema and Film ring and wire crops with adjacent decoded H.264 frames. Reviewed cloud motion and a nine-frame star pan. Filtering preserves thin bright curves in the sampled frames. Compression still softens faint stars.
+- [x] **Color and delivery.** Decoded one-second [Daybreak](examples/daybreak.json) exports with 60 frames each at 3840 × 2160. Checked BT.709 H.264 and 10-bit BT.2020 PQ HEVC, dark and bright frame levels, the gradient and cut. Both 48 kHz stereo AAC tracks started the chime at 0.500125 s. HDR display calibration remains unverified.
 
 ## Sound, editing and agent workflow
 
-- [ ] **Sound.** Walk from stone to carpet under dialogue and music. Match the footfalls to each material, room response and mix level.
-- [ ] **Continuity.** Cut between a wide and reverse angle. Reuse character identity, prop placement and motion timing. Revise just one shot.
-- [ ] **Speed.** Compare render receipts for the same shot and settings. Reduce repeated pose work and memory transfers while preserving motion samples.
+- [x] **Sound.** Listened to the [rug crossing](examples/foley.request.json) with a studio response and music dipping under speech. Confirmed two stone and two carpet steps and a generated peak of 0.80245 before encoding. Speech uses the Mac's installed voice.
+- [x] **Continuity.** The [reverse angle](examples/reverse.json) kept the same character, mug and timeline with zero grip misses in 60 held samples. Changed just the second view from 28° to 32° and compared saved scene revisions.
+- [x] **Speed.** Two 640 × 360 Film takes of Daybreak on M5 Max at 24 fps with two shutter samples per frame gave identical decoded frame hashes. Geometry reuse reduced packing from 48 times to once with 47 reuses. Receipts showed 1.970 s and 0.327 s. This comparison covers one static set with a moving camera.
 - [ ] **Agent experience.** Start with the Mac package and a sentence. Discover controls, render, recover from a bad value and change one detail using the CLI or one JSON request. Keep the same controls discoverable through MCP.
 
 See [Features](FEATURES.md) for available capabilities and [Characters](CHARACTERS.md) for placement and rig limits.

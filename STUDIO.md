@@ -178,6 +178,10 @@ All four module-level strings are optional. They compile once per renderer. Keep
 
 ## Data edits and agent tools
 
+Run `./run.sh agent describe` to list built-ins and schema sections. For example, `./run.sh agent describe light area_radius` returns one field. MCP clients can use `ashen_guide` for the short list and `ashen_schema` for the scene and track targets.
+
+For additional examples see [cuts, focus and geometry reuse](DIRECTING.md), [terrain, hair and coat](MOVEMENT.md), [speaking faces](PERFORMANCE.md), [impacts, splashes and wind](DYNAMICS.md), [transmission, brushed metal and lighting](OPTICS.md) and [room sound](SOUND.md#dialogue-and-room-sound).
+
 Use `start` for a [gold sphere above water](examples/start.json), `halo` for the [mirrored corridor](examples/halo.json), `person` for an [editable character](examples/person.json) or `arrival` for a [walk, turn and sit](examples/arrival.json). The CLI also accepts a path ending in `.json` or `-` for JSON on stdin. Run `./run.sh agent guide` for a compact example.
 
 Use [routes](CHARACTERS.md#direct-a-route) to chain actions. Check `routes` in the validation result for timing. To add footsteps, pipe `{"action":"render","scene":"arrival","footsteps":true}` to `./run.sh agent call`. For MCP send the same fields without `action` to `ashen_render`.
