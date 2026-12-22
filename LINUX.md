@@ -69,4 +69,5 @@ Bridge setup (terrain, visibility and shadow maps) takes about 12 seconds per ta
 - Bridge uses the original OpenGL renderer, not the Mac's Metal port, so lighting and effects follow the original rc6 release.
 - Export uses FFmpeg and libx264 instead of VideoToolbox. Files carry the same codec, profile, colour tags and keyframe interval.
 - The MCP server still reports its name as `ashen-metal`, and some agent help text mentions Metal, because those modules are shared with the Mac unchanged.
+- For Core scenes and shots on an NVIDIA CUDA worker there is also the separate Warp backend in [gpu/README.md](gpu/README.md). It does not render Bridge.
 - Windows keeps the original guide in [WINDOWS.md](WINDOWS.md).
