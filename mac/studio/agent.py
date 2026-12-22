@@ -29,7 +29,7 @@ TIME = {"at": number(0, 3600)}
 QUALITY = {"size": choice(*SIZES), **OPTIONS}
 FPS = {"fps": {"type":"integer", "enum":[24,30,60]}}
 ACTIONS = {
-    "capabilities": ("Check the local GPU, MetalFX, ray tracing and hardware HEVC. Returns suggested settings.", {}),
+    "capabilities": ("Check the local rendering device and supported settings.", {}),
     "guide": ("Get a compact authoring guide and a minimal editable scene.", {}),
     "schema": ("Read full scene JSON Schema and animation target names.", {}),
     "read": ("Read a scene or revision as JSON.", {}),
@@ -38,7 +38,7 @@ ACTIONS = {
     "inspect": ("Project bounds without rendering. People include world-space joints and foot contacts.", TIME),
     "frame": ("Save a static camera. Use an object ID, hero.head or hero.chest. Replaces camera tracks in the new revision.",
               {**TIME, "subject": {"type": "string"}, "fill": number(.05, 1)}),
-    "preview": ("Render one Metal still. Default 640x360. FPS sets shutter timing.", {**TIME, **QUALITY, **FPS}),
+    "preview": ("Render one still. Default 640x360.", {**TIME, **QUALITY, **FPS}),
     "board": ("Render a six-frame contact sheet in time order.", {**FPS, **OPTIONS}),
     "render": ("Export a silent movie locally. Use 24, 30 or 60 fps. Defaults to full HD 60.",
                {**QUALITY, **FPS, "codec": choice(*CODECS)}),
@@ -130,17 +130,22 @@ def merge(data, patch):
     return updated
 
 
-def inputs(action, script=False):
+def inputs(action, script=False, *, backend=None):
     if action in ("guide", "schema", "capabilities"):
         return record({})
     fields = {**({} if script else SOURCE), **ACTIONS[action][1]}
+    if backend and action in ("preview", "board", "render"):
+        fields = {k: v for k, v in fields.items() if k not in OPTIONS}
+        fields.update(backend.options)
+        if action == "render":
+            fields["codec"] = choice(*backend.codecs)
     required = [] if script else ["scene"]
     if action == "frame":
         required.append("subject")
     return record(fields, *required)
 
 
-def run(action, params, script=None):
+def run(action, params, script=None, *, backend=None):
     if script and action == "score":
         validate(params, record({"film": {"type":"string"}}, "film"), "arguments")
         original = Path(params["film"]).resolve(strict=True)
@@ -161,11 +166,12 @@ def run(action, params, script=None):
         return {"file":str(dest), "audio":report["audio"]}
     if action not in ACTIONS:
         raise Problem("action", "Choose " + ", ".join(ACTIONS))
-    validate(params, inputs(action, script is not None), "arguments")
+    validate(params, inputs(action, script is not None, backend=backend), "arguments")
     if action == "capabilities":
-        return feature_report()
+        return backend.capabilities() if backend else feature_report()
     if action == "guide":
-        return {**GUIDE, "scene": load("start")}
+        guide = backend.guide(GUIDE) if backend else GUIDE
+        return {**guide, "scene": load("start")}
     if action == "schema":
         return {"schema": SCENE, "tracks": {**{k: list(fields) for k, fields in ANIMATED.items()},
                                            "objects.ID.person": list(PERFORMANCE)}}
@@ -200,7 +206,8 @@ def run(action, params, script=None):
         rev = digest(data) if args.get("dry_run") else save(data)
         if action in ("frame", "edit"):
             return {**info, "revision": rev, "file": str(STORE/(rev+".json"))}
-    return render(shot, action, args, rev)
+    draw = backend.render if backend else render
+    return draw(shot, action, args, rev)
 
 
 def failure(exc):
@@ -213,12 +220,12 @@ def failure(exc):
     return result
 
 
-def tool_result(name, args):
+def tool_result(name, args, *, backend=None):
     try:
         if not isinstance(name, str) or not name.startswith("ashen_"):
             raise Problem("name", "Use tools/list to discover Ashen tools")
         action = name[6:]
-        result = run(action, args)
+        result = run(action, args, backend=backend)
         content = [{"type": "text", "text": json.dumps(result, separators=(",", ":"))}]
         if action in ("preview", "board") and "file" in result:
             with Image.open(result["file"]) as im:
@@ -232,7 +239,7 @@ def tool_result(name, args):
         return {"content": [{"type": "text", "text": json.dumps(failure(exc))}], "isError": True}
 
 
-def serve():
+def serve(*, backend=None):
     """Serial MCP stdio server. Only data tools are reachable from the wire."""
     ready = False
     for line in sys.stdin.buffer:
@@ -251,16 +258,16 @@ def serve():
                 params = request.get("params", {})
                 if method == "initialize":
                     reply["result"] = {"protocolVersion": "2025-06-18", "capabilities": {"tools": {}},
-                                       "serverInfo": {"name": "ashen-metal", "version": "1.1.0"}}
+                                       "serverInfo": {"name": backend.name if backend else "ashen-metal", "version": "1.1.0"}}
                 elif method == "ping":
                     reply["result"] = {}
                 elif not ready:
                     reply["error"] = {"code": -32600, "message": "Initialize the session first"}
                 elif method == "tools/list":
                     reply["result"] = {"tools": [{"name": "ashen_"+k, "description": v[0],
-                                                  "inputSchema": inputs(k)} for k,v in ACTIONS.items()]}
+                                                  "inputSchema": inputs(k, backend=backend)} for k,v in ACTIONS.items()]}
                 elif method == "tools/call" and isinstance(params, dict):
-                    reply["result"] = tool_result(params.get("name"), params.get("arguments", {}))
+                    reply["result"] = tool_result(params.get("name"), params.get("arguments", {}), backend=backend)
                 else:
                     reply["error"] = {"code": -32601, "message": "Method not found"}
         except Exception as exc:
@@ -273,10 +280,10 @@ class Parser(argparse.ArgumentParser):
         raise Problem("arguments", message)
 
 
-def main(argv, script=False):
+def main(argv, script=False, *, backend=None, launcher="./run.sh"):
     if not script and argv == ["serve"]:
-        return serve()
-    parser = Parser(prog="./run.sh " + ("shot" if script else "agent"))
+        return serve(backend=backend)
+    parser = Parser(prog=launcher + " " + ("shot" if script else "agent"))
     if script:
         parser.add_argument("file")
         parser.add_argument("--film")
@@ -290,15 +297,18 @@ def main(argv, script=False):
     parser.add_argument("--size", choices=list(SIZES))
     parser.add_argument("--samples", type=int)
     parser.add_argument("--fps", type=int)
-    parser.add_argument("--codec", choices=list(CODECS))
-    parser.add_argument("--quality", choices=list(PRESETS), help=OPTIONS["quality"]["description"])
+    parser.add_argument("--codec", choices=list(backend.codecs if backend else CODECS))
     parser.add_argument("--geometry", choices=OPTIONS["geometry"]["enum"], help=OPTIONS["geometry"]["description"])
-    for key in ("subframes","shutter","aperture","focus","bloom","detail"):
-        parser.add_argument("--"+key, type=int if key=="subframes" else float, help=OPTIONS[key]["description"])
-    parser.add_argument("--lighting", choices=OPTIONS["lighting"]["enum"])
-    parser.add_argument("--scale", choices=OPTIONS["scale"]["enum"])
-    parser.add_argument("--gi-samples", type=int, help="Diffuse rays per shaded pixel, 1 to 64")
-    parser.add_argument("--exposure", type=float, help="Exposure in stops, -6 to 6")
+    if backend:
+        parser.add_argument("--quality", choices=backend.options["quality"]["enum"])
+    else:
+        parser.add_argument("--quality", choices=list(PRESETS), help=OPTIONS["quality"]["description"])
+        for key in ("subframes","shutter","aperture","focus","bloom","detail"):
+            parser.add_argument("--"+key, type=int if key=="subframes" else float, help=OPTIONS[key]["description"])
+        parser.add_argument("--lighting", choices=OPTIONS["lighting"]["enum"])
+        parser.add_argument("--scale", choices=OPTIONS["scale"]["enum"])
+        parser.add_argument("--gi-samples", type=int, help="Diffuse rays per shaded pixel, 1 to 64")
+        parser.add_argument("--exposure", type=float, help="Exposure in stops, -6 to 6")
     parser.add_argument("--dry-run", action="store_true", default=None, help="Show the resolved plan without rendering")
     parser.add_argument("--at", type=float)
     try:
@@ -314,7 +324,7 @@ def main(argv, script=False):
             patch = args["patch"]
             args["patch"] = decode(Path(patch[1:]).read_bytes() if patch.startswith("@") else patch)
         script_file = args.pop("file", None)
-        result = run(action, args, script_file)
+        result = run(action, args, script_file, backend=backend)
         print(json.dumps(result, separators=(",", ":")))
         return 0
     except Exception as exc:

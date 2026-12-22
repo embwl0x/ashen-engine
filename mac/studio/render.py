@@ -1,8 +1,7 @@
-"""Preview and stream the same camera samples through the native Metal backend."""
+"""Preview and stream the same camera samples through the selected renderer."""
 import ctypes as ct
 from contextlib import redirect_stdout
 import sys
-from hashlib import sha256
 import json
 import os
 from pathlib import Path
@@ -14,7 +13,7 @@ from PIL import Image
 from ashen_core import Renderer, save_png
 from encode import LIBRARY
 from .audio import soundtrack
-from .direct import CORE, Script
+from .direct import Script
 from .scene import framing
 from .schema import Problem
 from .quality import resolve
@@ -66,14 +65,14 @@ def stream(path, draw, frames, fps, width, height, *, hdr):
         os.link(staging, path)
 
 
-def render(shot, action, args, revision):
+def render(shot, action, args, revision, *, renderer_type=Renderer, writer=stream, resolve_settings=resolve):
     start = perf_counter()
     size = args.get("size", "full" if action == "render" else "draft")
     w, h = dimensions(shot.data, size)
     fps, duration = args.get("fps", 60), shot.data["duration"]
     count = max(1, round(duration*fps))
     frames = {"board":6, "preview":1, "render":count}[action]
-    plan, settings = resolve(args,action,size,w,h,frames,fps)
+    plan, settings = resolve_settings(args,action,size,w,h,frames,fps)
     at = args.get("at", 0)
     if not 0 <= at <= duration:
         raise Problem("at", f"Choose seconds between 0 and {duration}")
@@ -82,13 +81,12 @@ def render(shot, action, args, revision):
     if TAKES.is_symlink():
         raise ValueError("Use a local takes directory")
     directory = Path(tempfile.mkdtemp(prefix="shot-", dir=TAKES))
-    source = shot.source if isinstance(shot, Script) else CORE.read_bytes()
+    source = shot.source if isinstance(shot, Script) else None
     if isinstance(shot, Script):
         (directory/"shot.py").write_bytes(shot.text)
     else:
         (directory/"scene.json").write_text(json.dumps(shot.data, indent=2)+"\n")
-    report = dict(action=action, revision=revision, width=w, height=h, plan=plan,
-                  shader=sha256(source).hexdigest(), options=args)
+    report = dict(action=action, revision=revision, width=w, height=h, plan=plan, options=args)
     refine = Refinement(shot.data, plan["internal"][1]) if plan["geometry"] == "auto" else None
 
     def pose_at(time):
@@ -101,7 +99,8 @@ def render(shot, action, args, revision):
                 report["geometry"] = info
         return scene, camera
 
-    with Renderer(w, h, 768 if size == "draft" else 2048, source=source, **settings) as renderer:
+    with renderer_type(w, h, 768 if size == "draft" else 2048, source=source, **settings) as renderer:
+        report["shader"] = renderer.shader_sha256
 
         def draw(t):
             total = plan.get("subframes",1)
@@ -127,7 +126,7 @@ def render(shot, action, args, revision):
         if action == "render":
             codec = plan["codec"]
             dest = directory/("film.mov" if codec == "prores" else "film.mp4")
-            stream(dest, draw, count, fps, w, h, hdr=settings["hdr"])
+            writer(dest, draw, count, fps, w, h, hdr=settings.get("hdr", False))
             report["device"] = renderer.device
             report.update(frames=count, fps=fps, seconds=count/fps, codec=codec)
             if getattr(shot, "score", None):
@@ -164,10 +163,10 @@ def render(shot, action, args, revision):
     result = {k: report[k] for k in ("revision","file","elapsed","frames","fps","luma_5_50_95","times")
               if k in report}
     result["receipt"] = str(receipt)
-    if ("subframes" in plan or plan["quality"] != "standard" or settings["hdr"]
+    if ("subframes" in plan or plan["quality"] != "standard" or settings.get("hdr")
             or plan["scale"] != "native" or plan["lighting"] != "raster"):
         result["plan"] = plan
-        if plan["lighting"] != "raster" and report["device"]["ray_pass_frames"] == 0:
+        if plan["lighting"] in ("gi", "reflections") and report["device"]["ray_pass_frames"] == 0:
             result["warning"] = "No triangle geometry. Sky and post shaders alone do not trace rays."
     if action == "preview":
         boxes = report["framing"]

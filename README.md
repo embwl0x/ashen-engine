@@ -4,6 +4,8 @@ Make short films on a Mac with native Metal rendering. Give a local agent a brie
 
 [**Agent instructions**](AGENTS.md) · [**Features**](FEATURES.md) · [**Mac setup**](ONBOARDING.md) · [**MCP tools**](STUDIO.md#connecting-an-mcp-client) · [**Python shots**](STUDIO.md#python-shots) · [**Download source**](https://github.com/embwl0x/ashen-engine/archive/refs/heads/main.zip)
 
+[Render Ashen Core on Linux with NVIDIA CUDA](gpu/README.md) · The optional headless backend shares the scene and camera API. The Mac launcher continues to use Metal.
+
 ## Astra 6.3 · The Tidal Engine
 
 [![A traveler crosses a causeway under an eclipse, a brass instrument turns and the camera dives into a field of ice](docs/astra-tidal-engine.webp)](https://github.com/embwl0x/ashen-engine/releases/tag/astra-tidal-engine-4k60)

@@ -5,6 +5,7 @@ Geometry is rebuilt per frame. The GPU retains targets and pipeline states.
 """
 import ctypes as ct
 from functools import cache
+from hashlib import sha256
 from itertools import product
 from pathlib import Path
 from threading import RLock
@@ -141,6 +142,7 @@ class Renderer:
         self._lib = _library()
         if source is None:
             source = (_MAC / "metal/Core.metal").read_bytes()
+        self.shader_sha256 = sha256(source).hexdigest()
         info = ct.create_string_buffer(16384)
         self._handle = self._lib.ashen_core_create(*self._internal, shadow_size, samples,
                                                    source, info, len(info), width, height, flags)

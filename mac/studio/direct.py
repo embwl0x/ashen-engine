@@ -103,8 +103,12 @@ class Script:
         self.data = dict(duration=module.get("DURATION", 4), aspect=module.get("ASPECT", "wide"))
         if not 0 < self.data["duration"] <= 3600 or self.data["aspect"] not in ("wide", "square", "portrait"):
             raise ValueError("Use 0 < DURATION <= 3600 and wide, square or portrait ASPECT")
+        hooks = ("COMMON", "SKY", "SURFACE", "POST")
+        self.source = None
+        if not any(module.get(name) for name in hooks):
+            return
         shader = CORE.read_text()
-        for name in ("COMMON", "SKY", "SURFACE", "POST"):
+        for name in hooks:
             body = module.get(name, "")
             if not body:
                 continue
