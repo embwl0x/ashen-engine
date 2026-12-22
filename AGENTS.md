@@ -10,6 +10,10 @@ Work from the root of [embwl0x/ashen-engine](https://github.com/embwl0x/ashen-en
 
 Keep the original `Ashen Core/` and `Ashen Bridge/` kits intact. On Windows use [the Windows guide](https://github.com/embwl0x/ashen-engine/blob/main/WINDOWS.md). A hosted agent without Mac access can supply source and a launch command. Claim a render only when you have its output.
 
+## Connect from any local agent
+
+Use `./run.sh agent preview start` with terminal access alone. For a tool that launches processes, [pipe one JSON object](STUDIO.md#one-json-request) to `./run.sh agent call` and parse stdout. No plugin or agent-specific code is required. Use `./run.sh agent describe` for action names or `./run.sh agent describe render quality` for one field. On older installations without `agent call`, use the ordinary CLI commands below. MCP clients can use `./run.sh agent serve`.
+
 ## Turn a brief into a film
 
 Check `./run.sh agent capabilities` or MCP `ashen_capabilities` for GPU support. Honor the requested subject, motion, framing, duration, sound and format. The default shareable film is 1080p60 H.264 MP4.

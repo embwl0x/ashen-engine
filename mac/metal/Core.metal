@@ -92,14 +92,26 @@ inline float3 studioSky(float3 rgb, float3 ray, constant CoreView &view) {
     float3 scatter = 0;
     float phase = pow(saturate(dot(ray, light)), 9.f);
     float3 warm = view.sunlightAndAmbient.xyz * min(1.6f,view.directionAndPower.w*.52f);
-    float jitter = studioHash(floor(ray*8192.f));
-    for (int i=0; i<20; ++i) {
-        float z = (float(i)+jitter)/20.f;
+    // A moving camera must not reseed the density integral at every pixel.
+    // Stratify the distance through the cloud over the exposure instead.
+    float jitter = (view.shutter.z + .5f) / max(1.f, view.shutter.w);
+    // Long grazing rays span many density cells. Integrate more slices there
+    // and suppress noise octaves too fine for the spacing between samples.
+    float depth = .52f*3.1f*length(stepRay);
+    float slices = clamp(depth*5.f,20.f,60.f);
+    float spacing = depth/slices;
+    float middle = .26f*(1.f-smoothstep(.38f,1.1f,spacing*2.2f));
+    float fine = .10f*(1.f-smoothstep(.40f,1.1f,spacing*5.1f));
+    for (int i=0; i<60; ++i) {
+        float fraction = saturate(slices-float(i));
+        if (fraction <= 0.f) break;
+        float z = (float(i)+fraction*jitter)/slices;
         float3 q = (p + z*.52f*stepRay) * 3.1f;
         float a = coreGrain(q);
-        float n = .64f*a + .26f*coreGrain(q*2.2f) + .10f*coreGrain(q*5.1f);
+        float n = .5f + .64f*(a-.5f) + middle*(coreGrain(q*2.2f)-.5f);
+        if (fine>0.f) n += fine*(coreGrain(q*5.1f)-.5f);
         float gas = saturate((n-.77f+.47f*view.weather.x)*5.f - 2.4f*(z-.5f)*(z-.5f));
-        float opacity = 1.f-exp(-gas*.37f/max(ray.z,.24f));
+        float opacity = 1.f-exp(-gas*7.4f*fraction/(slices*max(ray.z,.24f)));
         float diffuse = saturate(.44f + 2.7f*(a-coreGrain(q+.36f*light)) + z*.36f);
         float3 tint = view.horizonAndFog.xyz*.39f + warm * diffuse*(.57f+.48f*phase);
         scatter += trans * opacity * tint;
@@ -157,7 +169,9 @@ inline float coreVisibility(float4 lightClip, bool enabled,
                             texture2d<float, access::read> slopes) {
     float3 uv = lightClip.xyz / lightClip.w * .5f + .5f;
     float3 plane = cross(dfdx(uv), dfdy(uv));
-    if (!enabled || any(uv < 0.f) || any(uv > 1.f)) return 1.f;
+    // The light frustum encloses casters. A receiving floor or lake can
+    // lie beyond the far plane and still be in shadow along the same ray.
+    if (!enabled || uv.z < 0.f || any(uv.xy < 0.f) || any(uv.xy > 1.f)) return 1.f;
     int2 dimensions = int2(uint2(shadow.get_width(), shadow.get_height()));
     float2 xy = uv.xy * float2(dimensions);
     int2 center = int2(floor(xy));
@@ -165,12 +179,19 @@ inline float coreVisibility(float4 lightClip, bool enabled,
     if (abs(plane.z) > 1e-6f * length(plane))
         dz = -plane.xy / plane.z / float2(dimensions);
     float tolerance = .000002f + min(dot(abs(dz), float2(1.f / 128.f)), .00008f);
+    // A separable quadratic B-spline has three nonzero taps per axis.
+    // Weights fade to zero at texel boundaries as the receiver moves.
+    float2 f = fract(xy);
+    float2 left = .5f*(1.f-f)*(1.f-f);
+    float2 right = .5f*f*f;
+    float2 weights[3] = {left, 1.f-left-right, right};
     float sum = 0;
     for (int j = -1; j <= 1; ++j) {
         for (int i = -1; i <= 1; ++i) {
+            float weight = weights[i+1].x * weights[j+1].y;
             int2 pixel = center + int2(i, j);
             if (any(pixel < 0) || any(pixel >= dimensions)) {
-                sum += 1.f;
+                sum += weight;
                 continue;
             }
             float2 delta = float2(pixel) + .5f - xy;
@@ -178,10 +199,16 @@ inline float coreVisibility(float4 lightClip, bool enabled,
             // A facet must occlude the receiver at both ends of this tap.
             float offset = min(dot(dz, delta), dot(caster, delta));
             float depth = saturate(uv.z + offset);
-            sum += step(depth - tolerance, shadow.read(uint2(pixel)));
+            sum += weight * step(depth - tolerance, shadow.read(uint2(pixel)));
         }
     }
-    return sum / 9.f;
+    return saturate(sum);
+}
+
+// Gaussian approximation to the pixel integral of sin(phase). Fade out
+// waves above the sampling limit at the horizon and at grazing angles.
+inline float filteredWave(float phase, float2 gradient, float samples) {
+    return sin(phase)*exp(-dot(gradient,gradient)/(24.f*max(1.f,samples)));
 }
 
 #if ASHEN_RT
@@ -217,8 +244,8 @@ inline float3 traceLight(float3 from, float3 dir, primitive_acceleration_structu
     if (diffuse > 0 && view.viewportAndFlags.z > 0) {
         float4 pos = view.sunMatrix * float4(wp + normal*.003f,1);
         float3 uv = pos.xyz/pos.w*.5f+.5f;
-        if (all(uv >= 0.f) && all(uv < 1.f))
-            diffuse *= step(uv.z-.00035f, shadow.read(uint2(uv.xy * float(shadow.get_width()))));
+        if (all(uv >= 0.f) && all(uv.xy < 1.f))
+            diffuse *= step(min(uv.z,1.f)-.00035f, shadow.read(uint2(uv.xy * float(shadow.get_width()))));
     }
     float3 irradiance = diffuse * view.directionAndPower.w * view.sunlightAndAmbient.xyz;
     float3 a = float3(tri[0].albedo)*(1.f-bary.x-bary.y) +
@@ -357,6 +384,9 @@ fragment CoreSurfaceResult coreSurface(CoreVaryings in [[stage_in]],
     }
     float mirrorMode = view.viewportAndFlags.w;
     float3 p = in.worldPoint;
+    float3 px = dfdx(p), py = dfdy(p);
+    float coverage = max(1.f,view.shutter.w);
+    float footprint = sqrt(max(dot(px,px),dot(py,py))/coverage);
     if (mirrorMode < 0.f && (p.z < view.eyeAndPlane.w + .002f || in.reflection > 0.f))
         discard_fragment();
     float3 n = normalize(in.normal);
@@ -367,10 +397,19 @@ fragment CoreSurfaceResult coreSurface(CoreVaryings in [[stage_in]],
     bool figure = in.finish.z < 0.f;
     float roughness = figure ? .57f : in.finish.x;
     float metalness = figure ? 0.f : in.finish.y;
-    float variation = max(0.f,in.finish.z) * (.55f*(coreGrain(p*2.5f)-.5f) + .38f*(coreGrain(p*18.f)-.5f));
+    float variation = max(0.f,in.finish.z) * (
+        .55f*(coreGrain(p*2.5f)-.5f)*(1.f-smoothstep(.4f,1.4f,footprint*2.5f)) +
+        .38f*(coreGrain(p*18.f)-.5f)*(1.f-smoothstep(.4f,1.4f,footprint*18.f)));
     float3 base = in.albedo * (1.f + variation);
     float3 sky = mix(float3(.50,.43,.39), float3(.81,.94,1.13), .5f+.5f*n.z);
-    float shine = pow(max(dot(n, normalize(light+v)), 0.f), mix(170.f,5.f,roughness*roughness));
+    // Convolve narrow specular lobes with the local angular footprint.
+    // Scale down the peak as the lobe widens to keep its energy bounded.
+    float3 halfDir = normalize(light+v);
+    float3 hx = dfdx(n-halfDir), hy = dfdy(n-halfDir);
+    float power = mix(170.f,5.f,roughness*roughness);
+    float variance = min(.04f,(dot(hx,hx)+dot(hy,hy))/(24.f*coverage));
+    float filteredPower = power/(1.f+power*variance);
+    float shine = pow(saturate(dot(n,halfDir)), filteredPower)*(filteredPower+2.f)/(power+2.f);
     float3 spec = mix(float3(.055), base, metalness) * (1.f-.72f*roughness) * shine;
     float rim = pow(1.f-saturate(dot(n,v)), 3.f);
     float3 radiance = view.sunlightAndAmbient.w * sky * base
@@ -394,7 +433,9 @@ fragment CoreSurfaceResult coreSurface(CoreVaryings in [[stage_in]],
         float3 refNormal = facing;
         if (in.reflection>0.f && mirrorMode > 0.f) {
             float t = view.zenithAndTime.w;
-            refNormal = normalize(facing+float3(.005f*sin(p.y*5.f+t),.012f*sin(p.y*12.f-t),0));
+            float2 along = float2(px.y,py.y);
+            refNormal = normalize(facing+float3(.005f*filteredWave(p.y*5.f+t,along*5.f,coverage),
+                                               .012f*filteredWave(p.y*12.f-t,along*12.f,coverage),0));
         }
         float3 dir = reflect(-v,refNormal);
         // Integrate the reflected direction over this subpixel's footprint.
@@ -458,8 +499,9 @@ fragment CoreSurfaceResult coreSurface(CoreVaryings in [[stage_in]],
 #if !ASHEN_RT
     if (mirrorMode > 0.f && in.reflection > 0.f) {
         float t = view.zenithAndTime.w;
-        float w1 = sin(p.y*4.3f + p.x*.69f + t*1.4f);
-        float w2 = sin(p.y*11.7f - p.x*1.4f - t*1.85f);
+        float2 across = float2(px.x,py.x), along = float2(px.y,py.y);
+        float w1 = filteredWave(p.y*4.3f + p.x*.69f + t*1.4f,along*4.3f+across*.69f,coverage);
+        float w2 = filteredWave(p.y*11.7f - p.x*1.4f - t*1.85f,along*11.7f-across*1.4f,coverage);
         float2 uv = in.position.xy / view.viewportAndFlags.xy;
         // Metal camera targets are top-down, including the reflected image.
         float2 ripple = float2(.0018f*(w1+w2*.44f), -.0052f*(w1+w2*.62f))/(1.f+.025f*length(eyeVector));

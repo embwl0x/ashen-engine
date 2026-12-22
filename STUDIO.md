@@ -4,6 +4,23 @@
 
 Use the checkout root for all commands. Relative paths start there even when you launch the script from another directory. Choose JSON for editable scenes, Python for custom geometry or audio callbacks, and MCP for a local tool connection. These interfaces use Core. [Bridge](MAC.md#bridge) has its own commands and renderer.
 
+## One JSON request
+
+An agent that can launch a local process can use Ashen directly. After setup, run the absolute path to `run.sh` with arguments `agent` and `call`. Write one UTF-8 JSON object to stdin and close it. Read one JSON result from stdout. Progress goes to stderr. No socket, plugin, API key or persistent process is needed. If `./run.sh help` lacks this command, use the ordinary CLI on that installation.
+
+```sh
+./run.sh agent describe
+./run.sh agent describe preview
+./run.sh agent describe render soundtrack
+printf '%s\n' '{"action":"preview","scene":"start"}' | ./run.sh agent call
+```
+
+For [a scored camera move](examples/lake.request.json), run `./run.sh agent call < examples/lake.request.json`. This request includes a small patch to the built-in scene, a Film render and a chime at 1.6 seconds. A movie with audio needs FFmpeg.
+
+- Pick any of the [13 tools](#all-13-tools). Drop the `ashen_` prefix for `action` and put the arguments beside it. Use `dry_run: true` on a render to inspect cost before exporting.
+- Request size is limited to 1 MiB. As with MCP, pass a scene object, built-in name or saved revision. For local paths, audio clips or Python, use the ordinary CLI.
+- Exit 0 means success. Open `file` for media and `receipt` for full settings. Reuse `revision` for scene edits and `take` for rescoring a movie. An error returns exit 1 and JSON with `error`, `path` and `message` from the agent command. Launcher failures during installation can occur before JSON is available.
+
 ## Choosing render quality
 
 Check `./run.sh agent capabilities` on the rendering Mac. Start with `--quality film --size 4k --fps 60 --codec h264` for a shareable 4K60 movie. Film is automatic at 4K. Smaller sizes and boards default to Standard, so pass the preset explicitly for a matching draft. Use `--codec hdr` for an HDR display or `--codec prores` for SDR editing.
@@ -19,6 +36,8 @@ Check `./run.sh agent capabilities` on the rendering Mac. Start with `--quality 
 Cinema and Master apply Film finishing with a 0° shutter for sharp motion. Add `--shutter 180` for motion blur. Use `--quality quick` for a fast lighting board or `--scale quality` for MetalFX at 75% per axis. Stills and boards are always SDR. The shared H.264 and HEVC encoders target up to 150 Mbps for high-resolution movies. Actual file size depends on the scene and encoder.
 
 ### Automatic geometry
+
+Core and Studio automatically smooth transitions between shadow samples and filter specular highlights, surface grain and water ripples at the scale of a pixel. Cloud sampling increases toward the horizon. These changes use the existing presets and apply to the built-in shaders. Custom shader details still need their own filtering.
 
 Studio refines built-in spheres and rings, rounds the edges of boxes and cylinders and shades curved surfaces with smooth normals. All presets enable this by default. Metal traces the same geometry it draws. Reflections use up to eight rays per shaded point per subframe where the reflected direction changes rapidly.
 

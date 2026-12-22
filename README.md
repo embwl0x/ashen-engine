@@ -28,6 +28,15 @@ The agent can build the scene, check a storyboard and deliver the movie with edi
 
 For a character shot, try “Follow a walker from the side, then move in for a portrait.” Ashen generates [stylized adult characters](CHARACTERS.md) from geometry and motion controls. See [The Crossing](examples/crossing.py) for a tracking shot and [Afterglow](examples/afterglow.py) for a close-up. Both run without external models or motion clips.
 
+## Connect any agent with terminal access
+
+Use the launcher directly. Ashen accepts command flags or a [single JSON request](STUDIO.md#one-json-request) over standard input. MCP is optional. On an earlier release, check `./run.sh help` for `agent call` or use `./run.sh agent preview start`.
+
+```sh
+./run.sh agent describe render soundtrack
+printf '%s\n' '{"action":"preview","scene":"start"}' | ./run.sh agent call
+```
+
 ## Manual setup
 
 You’ll need Apple Silicon, Apple Command Line Tools or Xcode, and [uv](https://docs.astral.sh/uv/getting-started/installation/). [Start here if anything is missing](ONBOARDING.md).

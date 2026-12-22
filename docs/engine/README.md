@@ -10,6 +10,8 @@ Start with `AGENTS.md` for an agent or `ONBOARDING.md` for manual setup. This fo
 
 Open the PNG at `file` and check the Metal device in `receipt`. Keep this directory for future work. The first setup downloads Python and the locked dependencies. Audio in movies requires FFmpeg.
 
+An agent can use the launcher directly without a plugin. Try `./run.sh agent describe` for actions and `./run.sh agent call < examples/lake.request.json` for a three-second movie with sound.
+
 Use `FEATURES.md` for a map of the engine, `STUDIO.md` for MCP and Python, `CHARACTERS.md` for people, `SOUND.md` for scoring and `ASTRA.md` for a complete film. Editable examples live in `examples/`.
 
 This package contains the Mac engine and selected Core sources. The original Bridge scene requires terrain and textures from the [full repository](https://github.com/embwl0x/ashen-engine). Downloadable videos and audio previews are optional.

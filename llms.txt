@@ -15,6 +15,7 @@
 
 ## Examples
 
+- [Single JSON request](https://raw.githubusercontent.com/embwl0x/ashen-engine/main/examples/lake.request.json) — On builds with agent call, run ./run.sh agent call < examples/lake.request.json for a moving shot with music. Use ./run.sh agent describe render quality to read one field.
 - [Orchestral theme](https://raw.githubusercontent.com/embwl0x/ashen-engine/main/examples/ashen_theme.json) — Run ./run.sh agent sound 8 --mix @examples/ashen_theme.json for a stereo WAV. Edit the four parts and six cues.
 - [Bridge sound](https://raw.githubusercontent.com/embwl0x/ashen-engine/main/examples/bridge_sound.json) — Score the eight-second flight with ./run.sh agent score MOVIE --mix @examples/bridge_sound.json. Replace MOVIE with the local video path.
 - [Astra 6.3 · The Tidal Engine](https://raw.githubusercontent.com/embwl0x/ashen-engine/main/ASTRA.md) — Five shots with character motion, ray reflections, procedural space, titles and a synthesized stereo score. Includes the exact native 4K60 render command.

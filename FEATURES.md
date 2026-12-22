@@ -28,6 +28,9 @@ Run from the checkout root. Ask for the full schema only when you need exact fie
 | How do I build a minimal scene? | `./run.sh agent guide` | `ashen_guide` |
 | Which fields can I animate, and what are their ranges? | `./run.sh agent schema` | `ashen_schema` |
 | Which actions and arguments are available? | `./run.sh help`, `./run.sh agent --help`, `./run.sh shot --help` | `tools/list` |
+| How can I request just one field? | `./run.sh agent describe render quality` | Read `quality` in the render input schema |
+
+Agents with local process access can use [one JSON request](STUDIO.md#one-json-request) through `./run.sh agent call`. The [lake example](examples/lake.request.json) contains a complete three-second movie request with sound.
 
 For [MCP over stdio](STUDIO.md#connecting-an-mcp-client), launch `./run.sh agent serve`. Pass a JSON object, built-in name or saved revision. Local files, stdin, Python, custom shaders and audio callbacks require shell access. Review scripts before running them, even for a dry run.
 

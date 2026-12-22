@@ -49,6 +49,7 @@ ACTIONS = {
               {"seconds":number(.01,3600), **sound.OPTIONS, "dry_run":OPTIONS["dry_run"]}),
 }
 GUIDE = {
+    "connect": "No plugin required. Run ./run.sh agent describe for actions, describe preview for its schema. Pipe one JSON object to ./run.sh agent call, e.g. {\"action\":\"preview\",\"scene\":\"start\"}.",
     "loop": "capabilities, preview, patch by revision, board, render. Pass quality on each call. File paths are local. read returns editable JSON.",
     "units": "Metres, Z up. XYZ rotation in degrees. Vertical FOV. Seconds. Linear RGB light, hex materials.",
     "shapes": "Unit radius sphere/ring, unit box/cylinder based at Z=0, terrain, city, sparks, person.",
@@ -288,6 +289,35 @@ def serve():
         print(json.dumps(reply, separators=(",", ":")), flush=True)
 
 
+def direct_request(argv):
+    """One data-only request per process, with the same validation as MCP."""
+    if argv[0] == "describe":
+        if len(argv) == 1:
+            return {"actions": {name: entry[0] for name,entry in ACTIONS.items()},
+                    "example": {"action":"preview", "scene":"start"}}
+        if len(argv) not in (2,3) or argv[1] not in ACTIONS:
+            raise Problem("action","Use ./run.sh agent describe to list available actions")
+        name = argv[1]
+        fields = inputs(name)
+        if len(argv) == 3:
+            field = argv[2]
+            if field not in fields["properties"]:
+                raise Problem("field","Choose " + ", ".join(fields["properties"]))
+            return {"field":field,"required":field in fields["required"],"schema":fields["properties"][field]}
+        return {"description":ACTIONS[name][0],
+                "schema":record({"action":choice(name), **fields["properties"]},
+                                "action", *fields["required"])}
+    if len(argv) != 1:
+        raise Problem("arguments","Pipe one JSON object to ./run.sh agent call on stdin")
+    request = decode(sys.stdin.buffer.read(LIMIT+1))
+    if not isinstance(request,dict):
+        raise Problem("$","Expected a JSON object with an action field")
+    action = request.pop("action",None)
+    if not isinstance(action,str) or action not in ACTIONS:
+        raise Problem("action","Choose " + ", ".join(ACTIONS))
+    return run(action,request)
+
+
 class Parser(argparse.ArgumentParser):
     def error(self, message):
         raise Problem("arguments", message)
@@ -296,13 +326,21 @@ class Parser(argparse.ArgumentParser):
 def main(argv, script=False):
     if not script and argv == ["serve"]:
         return serve()
+    if not script and argv and argv[0] in ("call","describe"):
+        try:
+            result = direct_request(argv)
+        except Exception as exc:
+            print(json.dumps(failure(exc),separators=(",", ":")))
+            return 1
+        print(json.dumps(result,separators=(",", ":")))
+        return 0
     parser = Parser(prog="./run.sh " + ("shot" if script else "agent"))
     if script:
         parser.add_argument("file")
         parser.add_argument("--film")
         parser.add_argument("action", choices=["preview","board","inspect","render","score"], nargs="?", default="preview")
     else:
-        parser.add_argument("action", choices=[*ACTIONS, "serve"], nargs="?", default="guide")
+        parser.add_argument("action", choices=[*ACTIONS, "serve","call","describe"], nargs="?", default="guide")
         parser.add_argument("scene", nargs="?", help="Scene or revision. For score use a movie path or take ID. For sound use seconds.")
         parser.add_argument("--replace-audio",action="store_true",default=None,help="Replace existing audio instead of mixing it")
         parser.add_argument("--patch", help="Inline JSON merge patch or @FILE")
