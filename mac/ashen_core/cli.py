@@ -11,7 +11,7 @@ from . import Camera, Renderer, Sun, render_sequence, save_png
 from .examples import SCENES
 
 
-def main(argv=None):
+def main(argv=None, *, renderer_type=Renderer):
     parser = argparse.ArgumentParser(prog="ashen")
     sub = parser.add_subparsers(dest="command",required=True)
     sub.add_parser("doctor",help="compile shaders, render a lit scene and verify shadow readback")
@@ -32,7 +32,7 @@ def main(argv=None):
     args=parser.parse_args(argv)
     try:
         if args.command=="doctor":
-            with Renderer(144,96,512) as r:
+            with renderer_type(144,96,512) as r:
                 world,cam=SCENES["colonnade"]()
                 rgb=r.render(world,cam)
                 control=r.render(world,cam,shadows=False)
@@ -51,7 +51,7 @@ def main(argv=None):
                 delta=np.asarray(camera.eye)-camera.target
                 camera=Camera.orbit(camera.target,float(np.linalg.norm(delta)),26,24,camera.fov)
             return scene,camera
-        with Renderer(args.width,args.height) as renderer:
+        with renderer_type(args.width,args.height) as renderer:
             if args.command=="render":
                 scene,camera=frame(args.time)
                 save_png(args.output,renderer.render(scene,camera))

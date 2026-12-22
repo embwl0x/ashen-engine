@@ -1,8 +1,7 @@
-"""Preview and stream the same camera samples through the native Metal backend."""
+"""Preview and stream the same camera samples through the selected backend."""
 import ctypes as ct
 from contextlib import redirect_stdout
 import sys
-from hashlib import sha256
 import json
 import os
 from pathlib import Path
@@ -14,7 +13,7 @@ from PIL import Image
 from ashen_core import Renderer, save_png
 from encode import LIBRARY
 from .audio import soundtrack
-from .direct import CORE, Script
+from .direct import Script
 from .scene import framing
 from .schema import Problem
 
@@ -60,7 +59,7 @@ def stream(path, draw, frames, fps, width, height):
         os.link(staging, path)
 
 
-def render(shot, action, args, revision):
+def render(shot, action, args, revision, *, renderer_type=Renderer, writer=stream):
     start = perf_counter()
     size = args.get("size", "full" if action == "render" else "draft")
     w, h = dimensions(shot.data, size)
@@ -73,15 +72,14 @@ def render(shot, action, args, revision):
     if TAKES.is_symlink():
         raise ValueError("Use a local takes directory")
     directory = Path(tempfile.mkdtemp(prefix="shot-", dir=TAKES))
-    source = shot.source if isinstance(shot, Script) else CORE.read_bytes()
+    source = shot.source if isinstance(shot, Script) else None
     if isinstance(shot, Script):
         (directory/"shot.py").write_bytes(shot.text)
     else:
         (directory/"scene.json").write_text(json.dumps(shot.data, indent=2)+"\n")
-    report = dict(action=action, revision=revision, width=w, height=h,
-                  shader=sha256(source).hexdigest(), options=args)
-    with Renderer(w, h, 768 if size == "draft" else 2048, samples, source=source) as renderer:
-        report["device"] = renderer.device
+    report = dict(action=action, revision=revision, width=w, height=h, options=args)
+    with renderer_type(w, h, 768 if size == "draft" else 2048, samples, source=source) as renderer:
+        report.update(device=renderer.device, shader=renderer.shader_sha256)
 
         def draw(t):
             scene, camera = shot.frame(t)
@@ -94,7 +92,7 @@ def render(shot, action, args, revision):
         if action == "render":
             codec = args.get("codec", "h264")
             dest = directory/("film.mov" if codec == "prores" else "film.mp4")
-            stream(dest, draw, count, fps, w, h)
+            writer(dest, draw, count, fps, w, h)
             report.update(frames=count, fps=fps, seconds=count/fps, codec=codec)
             if getattr(shot, "score", None):
                 scored = directory/("scored"+dest.suffix)

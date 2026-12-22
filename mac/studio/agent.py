@@ -36,7 +36,7 @@ ACTIONS = {
     "inspect": ("Project object bounds into the frame without rendering.", TIME),
     "frame": ("Save a static camera framing a subject. Replaces camera tracks in the new revision.",
               {**TIME, "subject": {"type": "string"}, "fill": number(.05, 1)}),
-    "preview": ("Render one Metal still. Default 640x360. Returns framing and a thumbnail.", {**TIME, **QUALITY}),
+    "preview": ("Render one still. Default 640x360. Returns framing and a thumbnail.", {**TIME, **QUALITY}),
     "board": ("Render a six-frame contact sheet in time order.", FPS),
     "render": ("Export a silent movie locally. Use 24, 30 or 60 fps. Defaults to full HD 60.",
                {**QUALITY, **FPS, "codec": choice("h264", "prores")}),
@@ -134,7 +134,7 @@ def inputs(action, script=False):
     return record(fields, *required)
 
 
-def run(action, params, script=None):
+def run(action, params, script=None, *, render_fn=render):
     if script and action == "score":
         validate(params, record({"film": {"type":"string"}}, "film"), "arguments")
         original = Path(params["film"]).resolve(strict=True)
@@ -191,7 +191,7 @@ def run(action, params, script=None):
         rev = save(data)
         if action in ("frame", "edit"):
             return {**info, "revision": rev, "file": str(STORE/(rev+".json"))}
-    return render(shot, action, args, rev)
+    return render_fn(shot, action, args, rev)
 
 
 def failure(exc):
@@ -204,12 +204,12 @@ def failure(exc):
     return result
 
 
-def tool_result(name, args):
+def tool_result(name, args, *, render_fn=render):
     try:
         if not isinstance(name, str) or not name.startswith("ashen_"):
             raise Problem("name", "Use tools/list to discover Ashen tools")
         action = name[6:]
-        result = run(action, args)
+        result = run(action, args, render_fn=render_fn)
         content = [{"type": "text", "text": json.dumps(result, separators=(",", ":"))}]
         if action in ("preview", "board"):
             with Image.open(result["file"]) as im:
@@ -223,7 +223,7 @@ def tool_result(name, args):
         return {"content": [{"type": "text", "text": json.dumps(failure(exc))}], "isError": True}
 
 
-def serve():
+def serve(*, render_fn=render, server_name="ashen-metal"):
     """Serial MCP stdio server. Only data tools are reachable from the wire."""
     ready = False
     for line in sys.stdin.buffer:
@@ -242,7 +242,7 @@ def serve():
                 params = request.get("params", {})
                 if method == "initialize":
                     reply["result"] = {"protocolVersion": "2025-06-18", "capabilities": {"tools": {}},
-                                       "serverInfo": {"name": "ashen-metal", "version": "1.0.0"}}
+                                       "serverInfo": {"name": server_name, "version": "1.0.0"}}
                 elif method == "ping":
                     reply["result"] = {}
                 elif not ready:
@@ -251,7 +251,7 @@ def serve():
                     reply["result"] = {"tools": [{"name": "ashen_"+k, "description": v[0],
                                                   "inputSchema": inputs(k)} for k,v in ACTIONS.items()]}
                 elif method == "tools/call" and isinstance(params, dict):
-                    reply["result"] = tool_result(params.get("name"), params.get("arguments", {}))
+                    reply["result"] = tool_result(params.get("name"), params.get("arguments", {}), render_fn=render_fn)
                 else:
                     reply["error"] = {"code": -32601, "message": "Method not found"}
         except Exception as exc:
@@ -264,10 +264,10 @@ class Parser(argparse.ArgumentParser):
         raise Problem("arguments", message)
 
 
-def main(argv, script=False):
+def main(argv, script=False, *, render_fn=render, launcher="./run.sh", server_name="ashen-metal"):
     if not script and argv == ["serve"]:
-        return serve()
-    parser = Parser(prog="./run.sh " + ("shot" if script else "agent"))
+        return serve(render_fn=render_fn, server_name=server_name)
+    parser = Parser(prog=launcher + " " + ("shot" if script else "agent"))
     if script:
         parser.add_argument("file")
         parser.add_argument("--film")
@@ -296,7 +296,7 @@ def main(argv, script=False):
             patch = args["patch"]
             args["patch"] = decode(Path(patch[1:]).read_bytes() if patch.startswith("@") else patch)
         script_file = args.pop("file", None)
-        result = run(action, args, script_file)
+        result = run(action, args, script_file, render_fn=render_fn)
         print(json.dumps(result, separators=(",", ":")))
         return 0
     except Exception as exc:

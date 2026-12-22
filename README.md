@@ -6,6 +6,8 @@ This independent fork brings [Nick’s Ashen Engine](https://github.com/nkieswet
 
 [Create an original shot with Python, Metal or a local AI agent](STUDIO.md) · [Quick reference](AGENTS.md)
 
+[Render Ashen Core on a headless NVIDIA GPU](gpu/README.md) · The optional CUDA backend shares the scene and camera API. The Mac launcher continues to use Metal.
+
 ## Astra 6.3 Orrery
 
 [![A solar eclipse gives way to an intricate brass orrery as the planets orbit and the Astra 6.3 title appears](docs/astra-orrery.webp)](https://github.com/embwl0x/ashen-engine/releases/tag/astra-orrery-4k60)
