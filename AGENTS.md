@@ -18,6 +18,7 @@ Check `./run.sh agent capabilities` or MCP `ashen_capabilities` for GPU support.
 | --- | --- |
 | Editable scene or small change | `./run.sh agent guide` gives a small scene. Use `./run.sh agent schema` for exact fields. [JSON and tracks](STUDIO.md#data-edits-and-agent-tools) |
 | People and movement | [Character guide](CHARACTERS.md) · [Editable person](examples/person.json). Use the `person` shape in JSON or `s.person()` in Python. Check the silhouette, stride and foot contact in motion. |
+| High-quality motion and fine detail | [Film and focus](STUDIO.md#film-and-focus). Use `--quality film` across boards, previews and final export. Automatic at 4K. Check `plan.scene_samples` before a long movie. |
 | Connected MCP client | Call `ashen_preview` with `{"scene":"start"}` or the user's scene. [All 11 tools](STUDIO.md#all-11-tools) accept data only. [Client setup](STUDIO.md#connecting-an-mcp-client) |
 | Original meshes, shaders or music | Write a trusted Python file in a fresh folder. Review before executing, even for dry runs. [Short example](STUDIO.md#python-shots) · [Complete film](examples/observatory.py) |
 | Original Bridge flight | `./run.sh photo` for the arch and `./run.sh full --fps 60` for the movie. [Bridge guide](MAC.md#bridge) |
@@ -34,6 +35,6 @@ Replace `SCENE` with a `.json` path, a saved revision or a built-in name (`start
 ## Check and deliver
 
 1. Inspect the six-frame board before export. Preview important moments with `--at` in seconds. Edit a moving property’s track when it overrides a static value.
-2. Repeat quality flags on each draw. Use `--size` on preview and render, `--fps` on board and render, and `--codec` only on render. [4K60 example](STUDIO.md#a-4k60-shot) · [Presets](STUDIO.md#choosing-render-quality)
+2. Repeat quality flags and `--fps` on each draw. Use `--size` on preview and render, and `--codec` only on render. [4K60 example](STUDIO.md#a-4k60-shot) · [Presets](STUDIO.md#choosing-render-quality)
 3. Check exit status or MCP `isError`. Use `path` and `message` to repair errors. Pass the returned JSON revision to subsequent calls.
 4. [Verify the take](STUDIO.md#verify-a-take). Return the movie, editable source location, duration, dimensions, playback rate and audio status. Distinguish internal and output resolution. Keep takes local unless the user asks to share them.

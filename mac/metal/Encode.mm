@@ -67,7 +67,7 @@ bool drawPNG(const char *path, CVPixelBufferRef pixel) {
 NSString *encode(AVAssetWriter *writer, const char *const *paths, int count, int fps,
                  int width, int height, bool proRes, bool hdr, RenderFrame render) {
     // About 26 Mbps at 1080p30 and 52 Mbps at 1080p60. Preserve fine, fast-moving detail.
-    const auto rate = std::clamp(14LL * width * height * fps / 33, 2000000LL, 80000000LL);
+    const auto rate = std::clamp(14LL * width * height * fps / 33, 2000000LL, 150000000LL);
     NSDictionary *settings = @{
         AVVideoCodecKey: AVVideoCodecTypeH264,
         AVVideoWidthKey: @(width), AVVideoHeightKey: @(height),

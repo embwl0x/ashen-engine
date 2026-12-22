@@ -17,6 +17,7 @@
 - [Person](https://raw.githubusercontent.com/embwl0x/ashen-engine/main/examples/person.json) — Editable character scene.
 - [Afterglow](https://raw.githubusercontent.com/embwl0x/ashen-engine/main/examples/afterglow.py) — Direct the eyes, head turn and smile in a close-up.
 - [The Crossing](https://raw.githubusercontent.com/embwl0x/ashen-engine/main/examples/crossing.py) — Follow a walking character using a joint position.
+- [Escapement](https://raw.githubusercontent.com/embwl0x/ashen-engine/main/examples/escapement.py) — Film preset, mechanical detail and moving focus. Use --quality film --aperture 4.
 - [Halo](https://raw.githubusercontent.com/embwl0x/ashen-engine/main/examples/halo.json) — Camera tracks and ray-traced reflections.
 - [First Light](https://raw.githubusercontent.com/embwl0x/ashen-engine/main/examples/observatory.py) — Original meshes, shaders and stereo score.
 

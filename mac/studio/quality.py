@@ -4,6 +4,8 @@ from .schema import Problem, choice, number
 
 PRESETS = {
     "standard": dict(lighting="raster", scale="native", codec="h264"),
+    "film": dict(lighting="raster", scale="native", codec="h264", subframes=4,
+                 shutter=180, bloom=.085, detail=.16),
     "quick": dict(lighting="gi", gi_samples=2, scale="performance", samples=1, codec="h264"),
     "cinema": dict(lighting="gi", gi_samples=8, scale="quality", codec="hdr"),
     "master": dict(lighting="gi", gi_samples=24, scale="native", codec="hdr"),
@@ -11,7 +13,13 @@ PRESETS = {
 CODECS = {"h264": "H.264 SDR MP4", "prores": "ProRes 422 SDR MOV",
           "hdr": "HEVC Main 10 PQ BT.2020 MP4"}
 OPTIONS = {
-    "quality": {**choice(*PRESETS), "description": "quick for drafts. cinema for reflections, diffuse GI, MetalFX and HDR movies. master for native resolution."},
+    "quality": {**choice(*PRESETS), "description": "film for native supersampling and shutter motion. quick for ray drafts. cinema for GI, MetalFX and HDR. master for native GI."},
+    "subframes": {**number(1,32,"integer"), "description":"Scene samples per frame, combined in linear light."},
+    "shutter": {**number(0,360), "description":"Shutter angle in degrees. Zero freezes motion."},
+    "aperture": {**number(0,150), "description":"Lens opening diameter in mm. Zero keeps all depths sharp."},
+    "focus": {**number(.001,10000), "description":"Focus distance in metres. Defaults to the camera target."},
+    "bloom": {**number(0,1), "description":"Highlight diffusion strength. Zero disables glow."},
+    "detail": {**number(0,1), "description":"Edge-limited local contrast."},
     "lighting": {**choice("raster", "reflections", "gi"), "description": "gi includes reflections. Overrides quality."},
     "scale": {**choice("native", "quality", "performance"), "description": "Native or MetalFX spatial from 75% or 50% per axis."},
     "gi_samples": number(1, 64, "integer"),
@@ -30,13 +38,23 @@ def feature_report():
         suggested["scale"] = "native"
     if not caps["hevc_hardware_1080p"]:
         suggested["codec"] = "h264"
-    return {**caps, "suggested_render": suggested, "presets": PRESETS, "codecs": CODECS,
+    return {**caps, "suggested_render": suggested,
+            "suggested_4k": {"quality":"film","size":"4k","fps":60,"codec":"h264"},
+            "presets": PRESETS, "codecs": CODECS,
             "note": "HEVC hardware probe uses 1080p. The writer checks the requested profile and dimensions at export."}
 
 
 def resolve(args, action, size, w, h, frames, fps):
-    quality = args.get("quality", "standard")
+    quality = args.get("quality", "film" if size=="4k" else "standard")
     preset = PRESETS[quality]
+    film = quality == "film" or any(k in args for k in ("subframes","shutter","aperture","focus","bloom","detail"))
+    aperture = args.get("aperture",0)
+    if "focus" in args and not aperture:
+        raise Problem("focus","Choose a positive aperture in mm to use a focus distance")
+    subframes = args.get("subframes", 8 if aperture else preset.get("subframes",4 if args.get("shutter") else 1))
+    shutter = args.get("shutter",preset.get("shutter",0)) if subframes>1 else 0
+    if subframes==1 and (aperture or args.get("shutter")):
+        raise Problem("subframes","Choose at least 2 subframes for shutter motion or lens blur")
     lighting = args.get("lighting", preset["lighting"])
     scale = args.get("scale", preset["scale"])
     codec = args.get("codec", preset["codec"]) if action == "render" else None
@@ -55,10 +73,17 @@ def resolve(args, action, size, w, h, frames, fps):
     settings = dict(lighting=lighting, scale=scale, exposure=args.get("exposure", 0),
                     gi_samples=args.get("gi_samples", preset.get("gi_samples", 8)) if lighting == "gi" else 0,
                     samples=args.get("samples", preset.get("samples", 1 if size == "draft" else 4)))
+    if film:
+        settings.update(subframes=subframes, aperture=aperture, focus=args.get("focus"),
+                        bloom=args.get("bloom",preset.get("bloom",.06)),
+                        detail=args.get("detail",preset.get("detail",.1)))
     plan = dict(quality=quality, **settings, output=[w,h], internal=[round(w*factor),round(h*factor)],
                 frames=frames, format=CODECS[codec] if codec else "SDR preview")
     if codec:
         plan.update(fps=fps, codec=codec)
+    if film:
+        plan.update(shutter=shutter, shutter_seconds=shutter/(360*fps), scene_samples=frames*subframes,
+                    sampling_fps=fps, focus=settings["focus"] or "target")
     if not settings["gi_samples"]:
         del settings["gi_samples"]
     return plan, dict(**settings, hdr=codec == "hdr")

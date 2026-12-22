@@ -53,7 +53,8 @@ The commands below follow `./run.sh agent`. Substitute a scene name, JSON file o
 | Read, validate or [revise](STUDIO.md#edit-without-losing-a-take) | `read SCENE`, `validate SCENE`, `edit SCENE --patch @changes.json`. Keep the returned revision for the next call. |
 | Check composition | `inspect SCENE --at 1` projects bounds. `frame start --subject orb --fill .75` saves a static camera in a new revision. Inspect a still for occlusion. |
 | Check motion and fine detail | `board SCENE` shows six moments. `preview SCENE --at 1 --size hd` shows one. Choose a time within the shot. Both are SDR. |
-| Choose [lighting and quality](STUDIO.md#choosing-render-quality) | `standard` for native raster. For ray reflections and one diffuse bounce choose `quick` (50% per axis), `cinema` (75%) or `master` (native). Quick and Cinema use MetalFX. |
+| Control motion and focus | [Film](STUDIO.md#film-and-focus) defaults to four scene samples at 4K. Set shutter angle, lens opening, focus distance, bloom and detail. [Moving focus example](examples/escapement.py) |
+| Choose [lighting and quality](STUDIO.md#choosing-render-quality) | `standard` for fast native raster. For ray reflections and one diffuse bounce choose `quick` (50% per axis), `cinema` (75%) or `master` (native). Quick and Cinema use MetalFX. |
 | Tune the image | [Override](STUDIO.md#overrides-and-planning) lighting, GI samples, spatial scaling, exposure and MSAA. Repeat quality flags on each draw. Check [which flags each action accepts](STUDIO.md#which-arguments-go-where). |
 | Plan the movie | `render SCENE --quality cinema --size 4k --fps 60 --dry-run` reports internal and output dimensions, frame count and format. Remove `--dry-run` to export. [4K60 example](STUDIO.md#a-4k60-shot) |
 | Choose [delivery](STUDIO.md#output) | Wide, portrait or square. Draft, HD, full HD or 4K at 24, 30 or 60 fps. H.264 SDR MP4 for sharing, ProRes 422 SDR MOV for editing or HEVC Main 10 PQ MP4 for HDR. |

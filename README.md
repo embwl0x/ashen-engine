@@ -45,6 +45,17 @@ For an optional example film, run
 
 The board shows six moments from [Halo](examples/halo.json). The render creates a silent three-second H.264 movie at 1080p60. Each command that renders a shot prints JSON with a `file` path and a `receipt` under `takes/`.
 
+## Film on Metal
+
+Studio renders 4K movies with the Film preset by default. It samples the moving scene four times per frame and blends the light on the GPU. Use it for sweeping landscapes, fine lines, particles and custom shaders. The [mechanical dial](examples/escapement.py) demonstrates a moving focus plane.
+
+```sh
+./run.sh shot examples/escapement.py board --quality film --aperture 4
+./run.sh shot examples/escapement.py render --size 4k --fps 60 --aperture 4 --subframes 12
+```
+
+Use `--quality standard` for the faster single-pass look. [Film controls and render cost](STUDIO.md#film-and-focus) · [All presets](STUDIO.md#choosing-render-quality)
+
 ## Cinema on Metal
 
 | Standard | Cinema |

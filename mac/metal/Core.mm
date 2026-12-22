@@ -11,8 +11,8 @@
 
 namespace {
 
-constexpr NSUInteger viewBytes = (3 * 16 + 7 * 4) * sizeof(float);
-enum Features : unsigned { Trace = 1, Bounce = 2, Linear = 4, PQ = 8 };
+constexpr NSUInteger viewBytes = (3 * 16 + 9 * 4) * sizeof(float);
+enum Features : unsigned { Trace = 1, Bounce = 2, Linear = 4, PQ = 8, Film = 16, Accumulate = 32 };
 constexpr MTLPixelFormat depthFormat = MTLPixelFormatDepth32Float;
 constexpr MTLPixelFormat slopeFormat = MTLPixelFormatRG16Float;
 using Texture = id<MTLTexture>;
@@ -39,7 +39,8 @@ struct CoreRenderer {
     MTLPixelFormat colorFormat;
     id<MTLFXSpatialScaler> scaler;
     Texture scaled, indirect, indirectMS, combined;
-    id<MTLComputePipelineState> filter;
+    id<MTLComputePipelineState> filter, integrate, highlights;
+    Texture average, glow;
     id<MTLAccelerationStructure> acceleration;
     Buffer scratch;
     NSUInteger triangleCount = 0;
@@ -101,7 +102,8 @@ struct CoreRenderer {
         auto optionsMSL = [MTLCompileOptions new];
         optionsMSL.preprocessorMacros = @{
             @"ASHEN_RT": @((flags & Trace) != 0 ? 1 : 0), @"ASHEN_GI": @((flags & Bounce) != 0 ? 1 : 0),
-            @"ASHEN_LINEAR": @((flags & Linear) != 0 ? 1 : 0), @"ASHEN_PQ": @((flags & PQ) != 0 ? 1 : 0)
+            @"ASHEN_LINEAR": @((flags & Linear) != 0 ? 1 : 0), @"ASHEN_PQ": @((flags & PQ) != 0 ? 1 : 0),
+            @"ASHEN_FILM": @((flags & Film) != 0 ? 1 : 0)
         };
         library = [device newLibraryWithSource:[NSString stringWithUTF8String:source]
                                       options:optionsMSL error:&error];
@@ -134,6 +136,23 @@ struct CoreRenderer {
             scaler.outputTexture = scaled;
         }
         color = texture(colorFormat, w, h, 1, false, scaler.colorTextureUsage);
+        if (flags & Accumulate) {
+            average = texture(colorFormat,w,h,1,false,scaler.colorTextureUsage | MTLTextureUsageShaderWrite);
+            integrate = [device newComputePipelineStateWithFunction:[library newFunctionWithName:@"coreIntegrate"]
+                                                              error:&error];
+            check(integrate, "Could not create shutter integration pipeline", error);
+        }
+        if (flags & Film) {
+            auto desc = [MTLTextureDescriptor texture2DDescriptorWithPixelFormat:MTLPixelFormatRGBA16Float
+                         width:(ow+1)/2 height:(oh+1)/2 mipmapped:YES];
+            desc.storageMode = MTLStorageModePrivate;
+            desc.usage = MTLTextureUsageShaderRead | MTLTextureUsageShaderWrite;
+            glow = [device newTextureWithDescriptor:desc];
+            check(glow, "Could not allocate highlight pyramid");
+            highlights = [device newComputePipelineStateWithFunction:[library newFunctionWithName:@"coreHighlights"]
+                                                               error:&error];
+            check(highlights, "Could not create highlight pipeline", error);
+        }
         if (flags & Bounce) {
             indirect = texture(MTLPixelFormatRGBA16Float, w, h);
             if (samples > 1) indirectMS = texture(MTLPixelFormatRGBA16Float, w, h, samples, true);
@@ -282,19 +301,54 @@ struct CoreRenderer {
             [denoise endEncoding];
             result = combined;
         }
+        if (integrate) {
+            auto acc = [cmd computeCommandEncoder];
+            check(acc, "Could not encode shutter integration");
+            [acc setComputePipelineState:integrate];
+            [acc setTexture:result atIndex:0];
+            [acc setTexture:average atIndex:1];
+            [acc setBytes:view length:viewBytes atIndex:1];
+            [acc dispatchThreads:MTLSizeMake(width,height,1) threadsPerThreadgroup:MTLSizeMake(16,16,1)];
+            [acc endEncoding];
+            result = average;
+            // Do not run scaling, grading or readback until the last sample.
+            if (!rgb) {
+                [cmd commit];
+                [cmd waitUntilCompleted];
+                if (cmd.status != MTLCommandBufferStatusCompleted)
+                    check(nil, "Metal exposure failed", cmd.error);
+                if (trace) triangleCount = count/3;
+                return;
+            }
+        }
         if (scaler) {
             scaler.colorTexture = result;
             [scaler encodeToCommandBuffer:cmd];
             result = scaled;
         }
+        if (highlights && view[20*4]>0.f) {
+            auto bright = [cmd computeCommandEncoder];
+            check(bright, "Could not encode highlight separation");
+            [bright setComputePipelineState:highlights];
+            [bright setTexture:result atIndex:0];
+            [bright setTexture:glow atIndex:1];
+            [bright dispatchThreads:MTLSizeMake(glow.width,glow.height,1) threadsPerThreadgroup:MTLSizeMake(16,16,1)];
+            [bright endEncoding];
+            auto blur = [cmd blitCommandEncoder];
+            check(blur, "Could not encode highlight pyramid");
+            [blur generateMipmapsForTexture:glow];
+            [blur endEncoding];
+        }
         auto compute = [cmd computeCommandEncoder];
         check(compute, "Could not encode RGB output");
         [compute setComputePipelineState:pack];
         [compute setTexture:result atIndex:0];
+        [compute setTexture:glow ?: dummy atIndex:1];
         float finalView[viewBytes / sizeof(float)];
         std::memcpy(finalView, view, viewBytes);
         finalView[17*4] = float(outWidth);
         finalView[17*4+1] = float(outHeight);
+        finalView[16*4+3] = view[20*4+2]; // POST runs once at the nominal timestamp.
         [compute setBytes:finalView length:viewBytes atIndex:1];
         [compute setBuffer:readback offset:0 atIndex:0];
         const NSUInteger block = flags & PQ ? 2 : 1;

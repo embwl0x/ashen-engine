@@ -7,7 +7,7 @@ import ctypes as ct
 from functools import cache
 from itertools import product
 from pathlib import Path
-from threading import Lock
+from threading import RLock
 from weakref import finalize
 
 import numpy as np
@@ -101,7 +101,8 @@ class Renderer:
     """Offscreen Metal renderer. Returns top-down RGB8, or packed P010 for HDR video."""
 
     def __init__(self, width=1280, height=720, shadow_size=1536, samples=4, *, source=None,
-                 lighting="raster", gi_samples=8, scale="native", hdr=False, exposure=0):
+                 lighting="raster", gi_samples=8, scale="native", hdr=False, exposure=0,
+                 subframes=1, aperture=0, focus=None, bloom=None, detail=0):
         if not all(isinstance(n, int) and 0 < n <= 16384 for n in (width, height, shadow_size)):
             raise ValueError("Metal dimensions and shadow size must be integers from 1 to 16384")
         if not isinstance(samples, int) or samples not in (1, 2, 4):
@@ -119,9 +120,24 @@ class Renderer:
         self._hdr = hdr
         self._gi = gi_samples if lighting == "gi" else 0
         self._exposure = 2.0**exposure
-        linear = self._trace or hdr or scale != "native" or exposure != 0
+        if type(subframes)!=int or not 1<=subframes<=32 or not 0<=aperture<=150:
+            raise ValueError("Use 1–32 subframes and a lens opening from 0 to 150 mm")
+        if (aperture and subframes<2) or (focus is not None and (not aperture or not .001<=focus<=10000)):
+            raise ValueError("Lens focus requires a positive aperture and multiple subframes")
+        if not 0<=detail<=1 or (bloom is not None and not 0<=bloom<=1):
+            raise ValueError("Bloom and detail must be in [0,1]")
+        self._subframes, self._aperture, self._focus = subframes, aperture, focus
+        rank = np.arange(subframes)
+        # Stratify each axis. Scramble both relative to time so motion along
+        # a horizontal or vertical edge cannot cancel the pixel jitter.
+        order = lambda step: np.argsort(np.argsort((rank*step) % 1))
+        self._offsets = (np.column_stack((order(.754877666),order(.569840291)))+.5)/subframes-.5
+        self._bloom, self._detail = bloom or 0, detail
+        film = subframes>1 or bloom is not None or detail>0
+        linear = film or self._trace or hdr or scale != "native" or exposure != 0
         flags = int(self._trace) | (2 if self._gi else 0) | (4 if linear else 0) | (8 if hdr else 0)
-        self._lock = Lock()
+        flags |= (16 if film else 0) | (32 if subframes>1 else 0)
+        self._lock = RLock()
         self._lib = _library()
         if source is None:
             source = (_MAC / "metal/Core.metal").read_bytes()
@@ -138,6 +154,9 @@ class Renderer:
                             internal_size=self._internal, output_size=self._size,
                             scaler="MetalFX spatial" if self._internal != self._size else "none",
                             pixel_format="P010" if hdr else "RGB8")
+        if film:
+            self._device.update(subframes=subframes, aperture_mm=aperture,
+                                focus_m=focus or "target", bloom=self._bloom, detail=detail)
 
     @property
     def width(self):
@@ -167,6 +186,19 @@ class Renderer:
         self.close()
 
     def render(self, scene: Scene, camera: Camera, *, shadows=True):
+        return self.expose(((scene,camera) for _ in range(self._subframes)),
+                           scene.surface_time, shadows=shadows)
+
+    def expose(self, poses, frame_time, *, shadows=True):
+        """Serialize a complete exposure so two callers cannot mix samples."""
+        with self._lock:
+            it = iter(poses)
+            for i in range(self._subframes):
+                scene, camera = next(it)
+                result = self._sample(scene,camera,shadows,i,frame_time)
+            return result
+
+    def _sample(self, scene, camera, shadows, i, frame_time):
         if not np.isfinite([scene.ambient, scene.fog]).all() or min(scene.ambient, scene.fog) < 0:
             raise ValueError("ambient and fog must be finite and nonnegative")
         horizon = vector(scene.horizon, "horizon")
@@ -175,6 +207,28 @@ class Renderer:
         color = vector(scene.sun.color, "sun color")
         vp = camera.matrix(self.width / self.height)
         eye = vector(camera.eye, "eye")
+        total = self._subframes
+        jitter = np.zeros(2)
+        if total > 1:
+            # A centred, fixed pattern avoids introducing noise between frames.
+            if total==4:
+                offset = ((-.375,-.125),(.125,-.375),(-.125,.375),(.375,.125))[i]
+            else:
+                offset = self._offsets[i]
+            jitter = 2*np.asarray(offset)/self._internal
+            if self._aperture:
+                # Off-axis thin lens. Translate the pupil and counter-shift
+                # projection so all rays agree on the chosen focal plane.
+                radius = .0005*self._aperture*np.sqrt((i//2+.5)/((total+1)//2))
+                angle = (i//2)*2.3999632297+(i%2)*np.pi
+                pupil = radius*np.array([np.cos(angle),np.sin(angle)])
+                distance = self._focus or np.linalg.norm(np.asarray(camera.target)-eye)
+                focal = np.linalg.norm(vp[:2,:3],axis=1)
+                delta = (pupil/focal) @ vp[:2,:3]
+                eye = eye+delta
+                vp[:,3] -= vp[:,:3] @ delta
+                vp[:2] += np.outer(pupil*focal/distance,vp[3])
+            vp[:2] -= np.outer(jitter,vp[3])
         reflection = scene.reflection_z is not None
         plane = float(scene.reflection_z) if reflection else 0.0
         if not np.isfinite([plane, scene.surface_time]).all():
@@ -184,7 +238,7 @@ class Renderer:
 
         def view(matrix, position, mirror_mode):
             # Layout matches CoreView in Core.metal, with column-major matrices.
-            values = np.empty((19, 4), "f4")
+            values = np.empty((21, 4), "f4")
             values[:4] = matrix.T
             values[4:8] = np.linalg.inv(matrix).T
             values[8:12] = light.T
@@ -193,6 +247,8 @@ class Renderer:
                 (*horizon, scene.fog), (*zenith, scene.surface_time),
                 (*self._internal, casters is not None, mirror_mode),
                 (getattr(scene, 'clouds', 0), getattr(scene, 'stars', 0), self._gi, self._exposure),
+                (*jitter, i, total),
+                (self._bloom, self._detail, frame_time, 0),
             ]
             return values
 
@@ -205,8 +261,10 @@ class Renderer:
             mirrored_eye[2] = 2 * plane - eye[2]
             reflected = view(vp @ mirror, mirrored_eye, -1)
 
-        rgb = (np.empty((self.height * 3 // 2, self.width), np.uint16) if self._hdr
-               else np.empty((self.height, self.width, 3), np.uint8))
+        rgb = None
+        if i+1==total:
+            rgb = (np.empty((self.height * 3 // 2, self.width), np.uint16) if self._hdr
+                   else np.empty((self.height, self.width, 3), np.uint8))
         error = ct.create_string_buffer(4096)
         with self._lock:
             if not self._release.alive:
@@ -216,7 +274,7 @@ class Renderer:
                 None if casters is None else casters.ctypes.data,
                 0 if casters is None else len(casters),
                 main.ctypes.data, None if reflected is None else reflected.ctypes.data,
-                rgb.ctypes.data, error, len(error),
+                None if rgb is None else rgb.ctypes.data, error, len(error),
             )
         if status:
             raise RuntimeError(error.value.decode(errors="replace"))

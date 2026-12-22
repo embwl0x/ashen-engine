@@ -91,12 +91,28 @@ def render(shot, action, args, revision):
     with Renderer(w, h, 768 if size == "draft" else 2048, source=source, **settings) as renderer:
 
         def draw(t):
-            scene, camera = shot.frame(t)
+            total = plan.get("subframes",1)
+            interval = plan.get("shutter_seconds",0)
+            if total==1 or not interval or action=="preview":
+                scene, camera = shot.frame(t)
+            else:
+                scene, camera = shot.frame(max(0.,t+interval*(.5/total-.5)))
             if "triangles" not in report:
                 report.update(triangles=shot.triangles, objects=len(scene.objects))
             if action == "preview":
                 report["framing"] = framing(shot, scene, camera, w/h)
-            return renderer.render(scene, camera)
+            if total == 1:
+                return renderer.render(scene, camera)
+            # Evaluate animation at actual shutter times. A zero shutter reuses
+            # one pose for every pixel/lens sample, including Python geometry.
+            def exposure():
+                for i in range(total):
+                    sample = t+interval*((i+.5)/total-.5)
+                    if interval and (i or action=="preview"):
+                        yield shot.frame(min(duration,max(0.,sample)))
+                    else:
+                        yield scene,camera
+            return renderer.expose(exposure(), t)
 
         if action == "render":
             codec = plan["codec"]
@@ -138,7 +154,8 @@ def render(shot, action, args, revision):
     result = {k: report[k] for k in ("revision","file","elapsed","frames","fps","luma_5_50_95","times")
               if k in report}
     result["receipt"] = str(receipt)
-    if plan["quality"] != "standard" or settings["hdr"] or plan["scale"] != "native" or plan["lighting"] != "raster":
+    if ("subframes" in plan or plan["quality"] != "standard" or settings["hdr"]
+            or plan["scale"] != "native" or plan["lighting"] != "raster"):
         result["plan"] = plan
         if plan["lighting"] != "raster" and report["device"]["ray_pass_frames"] == 0:
             result["warning"] = "No triangle geometry. Sky and post shaders alone do not trace rays."

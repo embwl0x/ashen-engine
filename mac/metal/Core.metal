@@ -3,7 +3,7 @@
 #include <metal_stdlib>
 using namespace metal;
 
-// The host packs three column-major matrices then seven float4 vectors per view.
+// The host packs three column-major matrices then nine float4 vectors per view.
 struct CoreView {
     float4x4 camera;
     float4x4 inverseCamera;
@@ -15,6 +15,8 @@ struct CoreView {
     float4 zenithAndTime;
     float4 viewportAndFlags; // width, height, shadows, mirror (-1 render, 0 off, 1 sample)
     float4 weather; // clouds, stars, diffuse sample count, exposure multiplier
+    float4 shutter; // NDC jitter XY, zero-based sample index, sample count
+    float4 finish;  // highlight diffusion, detail, nominal frame time, reserved
 };
 
 struct CoreVertex {
@@ -116,6 +118,9 @@ fragment float4 coreSky(CoreSky in [[stage_in]], constant CoreView &view [[buffe
     sky += float3(.25, .17, .08) * pow(sun, 24.f)
          + float3(.6, .51, .32) * smoothstep(.9994f, .99983f, sun);
     sky = studioSky(sky, ray, view);
+    // inverseCamera already includes the jitter for world-space rays. Screen
+    // shaders using in.ndc need the same subpixel sample position.
+    in.ndc += view.shutter.xy;
     // ASHEN_SKY
 #if ASHEN_LINEAR
     sky = pow(max(sky,float3(0)),float3(2.2f));
@@ -464,11 +469,80 @@ fragment CoreSurfaceResult coreSurface(CoreVaryings in [[stage_in]],
 #endif
 }
 
+#if ASHEN_FILM
+// Each pixel owns its running mean. No history is shared across frames.
+kernel void coreIntegrate(texture2d<float,access::read> image [[texture(0)]],
+                          texture2d<float,access::read_write> mean [[texture(1)]],
+                          constant CoreView &view [[buffer(1)]], uint2 p [[thread_position_in_grid]]) {
+    float3 c = clamp(image.read(p).rgb,0.f,65504.f);
+    if (view.shutter.z > 0.f)
+        c = mix(mean.read(p).rgb,c,1.f/(view.shutter.z+1.f));
+    mean.write(float4(c,1),p);
+}
+
+kernel void coreHighlights(texture2d<float,access::read> image [[texture(0)]],
+                           texture2d<float,access::write> output [[texture(1)]],
+                           uint2 p [[thread_position_in_grid]]) {
+    uint2 limit = uint2(image.get_width(),image.get_height())-1u;
+    float3 sum = 0;
+    for (uint i=0;i<4;i++) {
+        float3 c = clamp(image.read(min(2u*p+uint2(i&1u,i>>1u),limit)).rgb,0.f,32.f);
+        float peak = max(c.r,max(c.g,c.b));
+        sum += c*smoothstep(.40f,1.65f,peak);
+    }
+    output.write(float4(sum*.25f,1),p);
+}
+
+inline float3 filmFinish(float3 c, constant CoreView &view, texture2d<float,access::read> image,
+                         texture2d<float> glow, uint2 xy) {
+    c = max(c,float3(0));
+    uint2 size = uint2(image.get_width(),image.get_height());
+    if (view.finish.y > 0.f) {
+        // Bounded local contrast protects stars and graphic edges against ringing.
+        uint2 a = uint2(max(int2(xy)-1,int2(0))), b = min(xy+1u,size-1u);
+        float3 near = (image.read(a).rgb+image.read(b).rgb+
+                       image.read(uint2(a.x,b.y)).rgb+image.read(uint2(b.x,a.y)).rgb)*.25f;
+        float3 delta = c-near;
+        float3 limit = c*.28f;
+        c += view.finish.y*clamp(delta,-limit,limit);
+    }
+    if (view.finish.x > 0.f) {
+        constexpr sampler samp(coord::normalized, address::clamp_to_edge, filter::linear, mip_filter::linear);
+        float2 uv = (float2(xy)+.5f)/float2(size);
+        float lod = max(0.f,log2(float(min(size.x,size.y))/1080.f));
+        float3 spread = 0;
+        for (int j=0;j<5;j++) {
+            float radius = lod+float(j)*1.29f;
+            float2 s = exp2(radius)*.84f/float2(size);
+            float3 v = glow.sample(samp,uv+s,level(radius)).rgb + glow.sample(samp,uv-s,level(radius)).rgb;
+            s.x = -s.x;
+            v += glow.sample(samp,uv+s,level(radius)).rgb + glow.sample(samp,uv-s,level(radius)).rgb;
+            spread += v*(.25f*(.30f-.05f*float(j)));
+        }
+        c += spread*view.finish.x;
+    }
+    c = clamp(c*view.weather.w,0.f,4096.f);
+#if !ASHEN_PQ
+    // Keep shadow levels and compress bright colors toward white gradually.
+    float peak = max(c.r,max(c.g,c.b));
+    float3 over = max(c-.34f,float3(0));
+    float3 shoulder = min(c,float3(.34f)) + .66f*over/(over+.66f);
+    float x = max(0.f,peak-.34f);
+    float3 hue = c*((.34f+.66f*x/(x+.66f))/max(peak,.34f));
+    c = mix(shoulder,hue,.35f*(1.f-smoothstep(1.5f,6.f,peak)));
+#endif
+    return pow(c,float3(1.f/2.2f));
+}
+#endif
+
 // Pack on the GPU. Both layouts use three bytes per output pixel on average.
 // The post hook runs once per output pixel, after optional MetalFX scaling.
-inline float3 coreGrade(constant CoreView &view, texture2d<float,access::read> image, uint2 xy) {
+inline float3 coreGrade(constant CoreView &view, texture2d<float,access::read> image,
+                        texture2d<float> glow, uint2 xy) {
     float3 color = image.read(xy).rgb;
-#if ASHEN_LINEAR
+#if ASHEN_FILM
+    color = filmFinish(color,view,image,glow,xy);
+#elif ASHEN_LINEAR
     // Soft halation only from pixels above diffuse white. Evaluate the
     // highlight layer at output resolution, preserving the sharp core.
     float3 bloom = 0;
@@ -508,12 +582,13 @@ inline float3 corePQ(float3 color) {
 
 kernel void corePack(constant CoreView &view [[buffer(1)]],
                      texture2d<float,access::read> image [[texture(0)]],
+                     texture2d<float> glow [[texture(1)]],
                      device ushort *output [[buffer(0)]], uint2 block [[thread_position_in_grid]]) {
     uint w=image.get_width();
     float2 chroma=0;
     for (uint i=0; i<4; ++i) {
         uint2 xy=block*2u+uint2(i&1u,i>>1u);
-        float3 c=corePQ(coreGrade(view,image,xy));
+        float3 c=corePQ(coreGrade(view,image,glow,xy));
         float y=dot(c,float3(.2627f,.6780f,.0593f));
         output[xy.y*w+xy.x]=ushort(round(64.f+876.f*y))<<6;
         chroma+=float2((c.b-y)/1.8814f,(c.r-y)/1.4746f);
@@ -526,9 +601,16 @@ kernel void corePack(constant CoreView &view [[buffer(1)]],
 #else
 kernel void corePack(constant CoreView &view [[buffer(1)]],
                      texture2d<float, access::read> image [[texture(0)]],
+                     texture2d<float> glow [[texture(1)]],
                      device uchar *output [[buffer(0)]], uint2 xy [[thread_position_in_grid]]) {
     uint i = (xy.y * image.get_width() + xy.x) * 3;
-    uchar3 rgb = uchar3(round(saturate(coreGrade(view,image,xy)) * 255.f));
+    float3 c = coreGrade(view,image,glow,xy);
+#if ASHEN_FILM
+    // Fixed, zero-centred triangular dither keeps smooth skies from banding.
+    float noise = studioHash(float3(float2(xy),.93f))-studioHash(float3(float2(xy),4.37f));
+    c += noise/255.f;
+#endif
+    uchar3 rgb = uchar3(round(saturate(c) * 255.f));
     output[i] = rgb.r;
     output[i+1] = rgb.g;
     output[i+2] = rgb.b;

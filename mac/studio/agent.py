@@ -38,7 +38,7 @@ ACTIONS = {
     "inspect": ("Project bounds without rendering. People include world-space joints and foot contacts.", TIME),
     "frame": ("Save a static camera. Use an object ID, hero.head or hero.chest. Replaces camera tracks in the new revision.",
               {**TIME, "subject": {"type": "string"}, "fill": number(.05, 1)}),
-    "preview": ("Render one Metal still. Default 640x360. Returns framing and a thumbnail.", {**TIME, **QUALITY}),
+    "preview": ("Render one Metal still. Default 640x360. FPS sets shutter timing.", {**TIME, **QUALITY, **FPS}),
     "board": ("Render a six-frame contact sheet in time order.", {**FPS, **OPTIONS}),
     "render": ("Export a silent movie locally. Use 24, 30 or 60 fps. Defaults to full HD 60.",
                {**QUALITY, **FPS, "codec": choice(*CODECS)}),
@@ -52,7 +52,8 @@ GUIDE = {
     "animate": {"tracks": {"camera.eye": [[0,[1,-8,3]], [4,[-2,-5,1]]]}},
     "patch": {"objects": {"orb": {"position": [0,0,1.5]}}},
     "bounds": "Normalized left/top/right/bottom. 0..1 is on screen. No occlusion check.",
-    "quality": "Sizes draft, hd, full or 4k. Use quick for drafts, cinema for rays + GI + MetalFX + HDR movies, master for native. Set dry_run=true to plan. See capabilities.",
+    "quality": "Sizes draft, hd, full or 4k. Default film at 4k, standard otherwise. Use film on boards to match. quick for ray drafts, cinema for GI + MetalFX + HDR, master for native GI. Set dry_run=true to plan.",
+    "film": "Four jittered subframes and 180 degree shutter. For product shots try aperture=4 mm, focus defaults to the camera target. Use shutter=0 for frozen motion. See STUDIO.md.",
     "custom": "For original Python geometry and Metal use ./run.sh shot FILE.py locally. See AGENTS.md.",
 }
 
@@ -290,6 +291,8 @@ def main(argv, script=False):
     parser.add_argument("--fps", type=int)
     parser.add_argument("--codec", choices=list(CODECS))
     parser.add_argument("--quality", choices=list(PRESETS), help=OPTIONS["quality"]["description"])
+    for key in ("subframes","shutter","aperture","focus","bloom","detail"):
+        parser.add_argument("--"+key, type=int if key=="subframes" else float, help=OPTIONS[key]["description"])
     parser.add_argument("--lighting", choices=OPTIONS["lighting"]["enum"])
     parser.add_argument("--scale", choices=OPTIONS["scale"]["enum"])
     parser.add_argument("--gi-samples", type=int, help="Diffuse rays per shaded pixel, 1 to 64")

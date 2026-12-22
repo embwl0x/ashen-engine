@@ -6,16 +6,39 @@ Use the checkout root for all commands. Relative paths start there even when you
 
 ## Choosing render quality
 
-Check `./run.sh agent capabilities` on the rendering Mac. Pick the output format for the viewer and the lighting for the scene. A request for 4K60 specifies dimensions and playback rate. For a shareable widescreen movie, start with `--size 4k --fps 60 --codec h264`. Use `--codec hdr` for an HDR display or `--codec prores` for SDR editing.
+Check `./run.sh agent capabilities` on the rendering Mac. Start with `--quality film --size 4k --fps 60 --codec h264` for a shareable 4K60 movie. Film is automatic at 4K. Smaller sizes and boards default to Standard, so pass the preset explicitly for a matching draft. Use `--codec hdr` for an HDR display or `--codec prores` for SDR editing.
 
 | Quality | Lighting | Internal dimensions | Default film |
 | --- | --- | --- | --- |
-| `standard` (default) | Original raster pipeline and optional planar reflections | Native | H.264 SDR |
+| `film` (4K default) | Raster, four full scene samples, 180° shutter and film finishing | Native | H.264 SDR |
+| `standard` (other sizes) | Single scene sample and optional planar reflections | Native | H.264 SDR |
 | `quick` | Ray reflections and 2 diffuse samples, 1× MSAA | 50% per axis, MetalFX spatial | H.264 SDR |
 | `cinema` | Ray reflections and 8 diffuse samples | 75% per axis, MetalFX spatial | HEVC Main 10 HDR |
 | `master` | Ray reflections and 24 diffuse samples | Native | HEVC Main 10 HDR |
 
-For native widescreen 4K, use `standard` for raster or `master` for rays and diffuse lighting. Cinema starts at 2880 × 1620 and uses MetalFX to reach 3840 × 2160. Stills and boards are always SDR.
+For the previous 4K rendering path, specify `--quality standard`. Cinema starts at 2880 × 1620 and uses MetalFX to reach 3840 × 2160. Stills and boards are always SDR. The shared H.264 and HEVC encoders now target up to 150 Mbps for high-resolution movies. Actual file size depends on the scene and encoder.
+
+### Film and focus
+
+Use Film for fine geometry, particle fields, procedural skies, fast camera moves and reflective highlights. It samples different subpixel positions and times within each frame. Metal combines the samples in linear light, diffuses bright highlights at several scales and adds bounded local contrast. SDR output gets a soft highlight roll-off and fine dither. The `POST` hook runs once at the frame timestamp so screen titles stay sharp. Its `image` input contains linear light.
+
+For a close-up, try [Escapement](examples/escapement.py). The camera moves its target along the sight line to bring different parts of the dial into focus.
+
+```sh
+./run.sh shot examples/escapement.py board --quality film --aperture 4 --fps 60
+./run.sh shot examples/escapement.py preview --quality film --at 1.5 --size hd --aperture 4 --subframes 12
+./run.sh shot examples/escapement.py render --quality film --size 4k --fps 60 --aperture 4 --subframes 12
+```
+
+For JSON and MCP, use the same controls. To plan a 4K60 shot, call `ashen_render` with
+
+```json
+{"scene":"halo","quality":"film","size":"4k","fps":60,"shutter":180,"dry_run":true}
+```
+
+Check `plan.frames` (180 output frames) and `plan.scene_samples` (720 scene draws here). Four subframes at 60 fps and 180° cover a 1/120-second exposure. Samples stay inside the shot. Animation must be a function of time. If a cut blends two shots, split them or set `--shutter 0`. The latter keeps spatial sampling and freezes motion.
+
+For sharp focus throughout, leave the aperture at zero. Start with 4 mm for tabletop scenes. Reduce the aperture or increase subframes if blurred points split into visible copies. Lens blur changes projected geometry and world-space rays. Screen-space graphics drawn directly from `in.ndc` have no depth. For rays with Film, use `--quality film --lighting reflections` or `--lighting gi --gi-samples 4`. Each extra subframe repeats the ray work. For a native GI shot with the Film finish and a faster shutter, try `--quality master --subframes 4 --shutter 90`.
 
 ### A 4K60 shot
 
@@ -35,7 +58,7 @@ Inspect the board for motion and the full-size PNG for detail. For this shot, ex
 | --- | --- | --- |
 | `inspect` | `--at` | Projected bounds without drawing |
 | `frame` (JSON only) | `--at`, required `--subject`, optional `--fill` | Static camera revision |
-| `preview` | `--at`, `--size` | One PNG |
+| `preview` | `--at`, `--size`, `--fps` | One PNG. FPS sets shutter timing. |
 | `board` | `--fps` | JPEG with six draft frames |
 | `render` | `--size`, `--fps`, `--codec` | Movie |
 
@@ -45,7 +68,13 @@ Use seconds for `--at`. For JSON scenes, `--patch` applies edits before the acti
 
 | CLI flag | MCP field | Values |
 | --- | --- | --- |
-| `--quality` | `quality` | `standard`, `quick`, `cinema`, `master` |
+| `--quality` | `quality` | `film`, `standard`, `quick`, `cinema`, `master` |
+| `--subframes` | `subframes` | 1–32 whole scene draws per output frame. Film uses 4, or 8 with an open aperture. |
+| `--shutter` | `shutter` | 0–360 degrees. Positive angles need at least two subframes. Film uses 180°, other presets use 0°. |
+| `--aperture` | `aperture` | 0–150 mm opening diameter. Positive values need at least two subframes. |
+| `--focus` | `focus` | 0.001–10,000 metres along the camera axis. Requires an open aperture. Defaults to target distance. |
+| `--bloom` | `bloom` | 0–1 highlight diffusion. Film uses 0.085. |
+| `--detail` | `detail` | 0–1 local contrast. Film uses 0.16. |
 | `--lighting` | `lighting` | `raster`, `reflections`, `gi` |
 | `--gi-samples` | `gi_samples` | 1 to 64 diffuse rays with `gi` only |
 | `--scale` | `scale` | `native`, `quality` (75%), `performance` (50%) |
@@ -53,7 +82,7 @@ Use seconds for `--at`. For JSON scenes, `--patch` applies edits before the acti
 | `--samples` | `samples` | 1, 2 or 4 multisamples |
 | `--dry-run` | `dry_run` | Set to true for a plan on preview, board or render |
 
-Explicit flags override the preset. Repeat quality settings on each draw. Scene revisions store the scene independently of render options. A dry run returns a plan without saving a take or revision. Python still executes top-level code. The actual render compiles shaders and checks the requested encoder.
+Explicit flags override the preset. Adding any of the six Film controls to another preset enables Film finishing while retaining the chosen lighting, scale and codec. MSAA covers triangle edges within a draw. Subframes also sample shaders and movement. Repeat quality settings on each draw. Scene revisions store the scene independently of render options. A dry run returns a plan without saving a take or revision. Python still executes top-level code. The actual render compiles shaders and checks the requested encoder.
 
 MetalFX spatial scaling requires a compatible GPU and macOS 13 or later. Ray modes require Metal ray tracing in render passes. The hardware HEVC probe checks availability at 1080p. The final profile and size must also be supported. The engine reports an error when a requested mode is unavailable. Check `suggested_render` from the capability report for alternatives.
 
@@ -213,7 +242,7 @@ All three codecs require hardware encoding. SDR movies use RGB8 input. HDR keeps
 ### Verify a take
 
 1. Check the exit status or tool result. Open the returned `file` on the rendering Mac. A CLI scene error returns a nonzero exit and a JSON error. Launcher and build failures may appear on stderr.
-2. Read the `receipt`. Check `device.name`, `device.backend`, `plan`, `frames`, `fps`, `seconds` and `codec` for a movie. Compare `device.internal_size` with `device.output_size`. For ray modes, `device.ray_pass_frames` counts frames with a geometry pass and `device.acceleration_builds` counts scene builds.
+2. Read the `receipt`. Check `device.name`, `device.backend`, `plan`, `frames`, `fps`, `seconds` and `codec` for a movie. Compare `device.internal_size` with `device.output_size`. For ray modes, `device.ray_pass_frames` counts geometry passes, including each subframe, and `device.acceleration_builds` counts scene builds.
 3. Check the file itself when possible. If FFprobe is available, replace the path below with the returned movie. Inspect the first, middle and last moments. Report whether the film has audio.
 
 ```sh

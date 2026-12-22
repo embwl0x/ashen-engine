@@ -51,6 +51,17 @@ The optional ordered pass API preserves frame planning, ordered stages, sample t
 
 Frames per second in these guides describe playback. Rendering runs offline. These are individual runs on one M5 Max. Timing varies by scene, settings, hardware and shader cache.
 
+### Film at native 4K60
+
+Both shots rendered at 3840 × 2160 with 60 output frames per second. Each sample draws the scene again before the engine combines the samples into one frame.
+
+| Shot | Playback | Frames | Samples per frame | Render and encode |
+| --- | ---: | ---: | ---: | ---: |
+| Astra 6.3 · Event Horizon (local shader shot) | 10 s | 600 | 4 | 25.31 s |
+| [Escapement](examples/escapement.py) (macro focus pull) | 3 s | 180 | 12 | 38.15 s |
+
+To reproduce the dial shot from the repository root, run `./run.sh shot examples/escapement.py render --size 4k --fps 60 --aperture 4 --subframes 12`.
+
 ### Halo
 
 The three-second Halo film took **36.32 seconds** to render and encode through MCP at 1080p60 with Cinema. MetalFX scaled 1440 × 810 to 1920 × 1080. The scene had 99,044 triangles, 180 frames with ray passes and one acceleration structure build. The output was HEVC Main 10 with Rec.2020 primaries and PQ transfer. Its six-frame SDR storyboard took 0.70 seconds.
