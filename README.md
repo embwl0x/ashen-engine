@@ -2,17 +2,23 @@
 
 Make short films on a Mac with native Metal rendering. Give a local agent a brief, edit a JSON scene, or write a Python shot with custom Metal shaders and sound. This independent fork of [Nick’s Ashen Engine](https://github.com/nkieswetter/ashen-engine) includes the original Bridge flight.
 
-[**Agent instructions**](AGENTS.md) · [**Mac setup**](ONBOARDING.md) · [**MCP tools**](STUDIO.md#connecting-an-mcp-client) · [**Python shots**](STUDIO.md#python-shots) · [**Download source**](https://github.com/embwl0x/ashen-engine/archive/refs/heads/main.zip)
+[**Agent instructions**](AGENTS.md) · [**Features**](FEATURES.md) · [**Mac setup**](ONBOARDING.md) · [**MCP tools**](STUDIO.md#connecting-an-mcp-client) · [**Python shots**](STUDIO.md#python-shots) · [**Download source**](https://github.com/embwl0x/ashen-engine/archive/refs/heads/main.zip)
 
 ## Give this repo to your agent
 
-Copy this into an agent with terminal access on your Apple Silicon Mac. Replace the last sentence with your own idea.
+**1. Set up once.** Send this to an agent with terminal access on your Apple Silicon Mac.
 
-> Set up https://github.com/embwl0x/ashen-engine on this Mac. Read the root AGENTS.md and ONBOARDING.md. Reuse my checkout if present, check which features my GPU supports, and verify Metal with a preview. Make a three-second flight through the Halo corridor, inspect the storyboard, then deliver a 1080p60 MP4 I can share and keep the scene editable.
+> Set up https://github.com/embwl0x/ashen-engine on my Mac. Follow AGENTS.md, show me a Metal preview and ask for my idea when it’s ready.
 
-The engine runs locally. It needs no model account or API key. An agent working in the cloud needs access to a Mac to render.
+The agent checks your Mac, reuses an existing copy or installs Ashen, then renders one still. You may need to accept Apple’s developer tools installer. Keep the folder the agent gives you so you can reopen it in a new session.
 
-## First render
+**2. Give it an idea.** A sentence is enough.
+
+> Here’s my idea. Skim across a black lake at dawn. As the camera rises, reveal a city of gold rings reflected in the water. Make a five-second widescreen film I can share.
+
+The agent can build the scene, check a storyboard and deliver the movie with editable source. For a revision, try “Keep the camera move, make the rings copper and slow the reveal.” Ashen runs locally without a model account or API key.
+
+## Manual setup
 
 You’ll need Apple Silicon, Apple Command Line Tools or Xcode, and [uv](https://docs.astral.sh/uv/getting-started/installation/). [Start here if anything is missing](ONBOARDING.md).
 
@@ -21,6 +27,16 @@ git clone https://github.com/embwl0x/ashen-engine.git
 cd ashen-engine
 ./run.sh setup
 ./run.sh agent capabilities
+./run.sh agent preview start
+```
+
+Open the PNG at `file` and check the Metal device in `receipt`. [Troubleshooting](MAC.md#troubleshooting)
+
+## First render
+
+For an optional example film, run
+
+```sh
 ./run.sh agent board halo
 ./run.sh agent render halo
 ```

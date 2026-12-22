@@ -1,6 +1,14 @@
 # Ashen on Apple Silicon
 
-This is [embwl0x/ashen-engine](https://github.com/embwl0x/ashen-engine). For a link-only handoff, work on the user's Mac. A hosted agent without Mac access can write a scene and provide the exact launch command. Claim a render only when you have its output.
+This is [embwl0x/ashen-engine](https://github.com/embwl0x/ashen-engine). Use [FEATURES.md](FEATURES.md) to find the right tools for an idea. Use `./run.sh agent capabilities` to check which rendering options work on this Mac.
+
+## First conversation
+
+1. **Setup request** — follow [Mac setup](ONBOARDING.md) through step 3. Verify one preview and its Metal receipt. Report the checkout path, GPU and any relevant limits. Show the still or link it locally.
+2. **No idea yet** — stop after the still and ask “What would you like to see?” Leave the example films for users who request them.
+3. **Idea supplied now or later** — reuse the working checkout. Go straight to the brief below. Make reasonable creative choices for unspecified details. Ask only when a missing decision blocks the shot.
+
+A hosted agent without Mac access can write a scene and provide the exact launch command. Claim a render only when you have its output.
 
 ## Start here
 
@@ -11,7 +19,7 @@ This is [embwl0x/ashen-engine](https://github.com/embwl0x/ashen-engine). For a l
 
 ## Turn a brief into a film
 
-Use the requested subject, motion, framing, duration, sound and delivery format. If the user already has an idea, start there. Choose the shortest route that fits.
+Use the requested subject, motion, framing, duration, sound and delivery format. For a shareable film with no format specified, use 1080p60 H.264 MP4. Choose the shortest route that fits.
 
 | Need | Route |
 | --- | --- |

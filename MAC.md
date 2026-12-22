@@ -1,6 +1,6 @@
 # Mac reference
 
-[Install Ashen](ONBOARDING.md) · [Agent guide](AGENTS.md) · [Quality and export](STUDIO.md#choosing-render-quality) · [Troubleshooting](#troubleshooting)
+[Install Ashen](ONBOARDING.md) · [Agent guide](AGENTS.md) · [Feature index](FEATURES.md) · [Quality and export](STUDIO.md#choosing-render-quality) · [Troubleshooting](#troubleshooting)
 
 Use the launcher from the checkout root. `./run.sh help` lists the main commands. Shot commands print JSON. Bridge commands print progress and the take folder.
 

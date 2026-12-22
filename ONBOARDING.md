@@ -70,9 +70,17 @@ The initial setup needs internet access. The [launcher](run.sh) uses uv to provi
 
 The capability report names the device and suggests render settings. The preview is the first actual draw. Read its JSON, open the PNG at `file` and check the JSON at `receipt`. Expect a gold sphere above water, `device.backend` equal to `Metal` and the Mac's GPU in `device.name`. If you already have a scene, preview it instead. The terminal prints paths on the rendering Mac.
 
+### When setup is complete
+
+Give the user the checkout path from `pwd -P`, the GPU name and the preview. Mention any feature limits that affect their request. If they asked only for setup, ask “What would you like to see?” and wait for their idea. Keep the checkout for future shots. The launcher reuses the local environment and compiled library when their inputs are unchanged.
+
+If the preview failed, report the failing step and use [troubleshooting](MAC.md#troubleshooting) before calling the Mac ready.
+
 ## 4. Make the requested film
 
-Use the user's brief if they supplied one. For a complete first example, render the three-second [Halo](examples/halo.json) camera move. These commands use the default raster renderer and produce a silent 1080p60 MP4.
+When the user gives you an idea, choose a technique from the [feature index](FEATURES.md) and follow the [shot workflow](AGENTS.md#turn-a-brief-into-a-film). If they already gave you a brief during setup, continue with it immediately.
+
+For a requested demo, the three-second [Halo](examples/halo.json) camera move uses the default raster renderer and produces a silent 1080p60 MP4.
 
 ```sh
 ./run.sh agent board halo

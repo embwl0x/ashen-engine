@@ -4,7 +4,8 @@
 
 ## Start here
 
-- [Agent instructions](https://raw.githubusercontent.com/embwl0x/ashen-engine/main/AGENTS.md) — Choose a workflow from the user's brief.
+- [Agent instructions](https://raw.githubusercontent.com/embwl0x/ashen-engine/main/AGENTS.md) — For setup alone, verify one Metal still and ask for the idea. Otherwise continue with the brief.
+- [Feature index](https://raw.githubusercontent.com/embwl0x/ashen-engine/main/FEATURES.md) — Match an idea to scene tools, shaders, audio, rendering, export, Core or Bridge.
 - [Setup](https://raw.githubusercontent.com/embwl0x/ashen-engine/main/ONBOARDING.md) — Check prerequisites, clone, build and verify the first image.
 - [Shot reference](https://raw.githubusercontent.com/embwl0x/ashen-engine/main/STUDIO.md) — Python, custom Metal, MCP tools, quality presets, revisions and output.
 - [Mac reference](https://raw.githubusercontent.com/embwl0x/ashen-engine/main/MAC.md) — Bridge, troubleshooting and timings.
