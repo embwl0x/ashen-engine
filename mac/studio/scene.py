@@ -177,6 +177,7 @@ def framing(shot, scene, camera, aspect):
         if hasattr(obj, "joints"):
             record["joints"] = {k:v.round(5).tolist() for k,v in obj.joints.items()}
             record["contacts"] = obj.contacts
+            record["gait"] = obj.gait
         if w.min() > 1e-6:
             xy = clip[:, :2] / w * [.5, -.5] + .5
             record["box"] = np.concatenate((xy.min(0), xy.max(0))).round(3).tolist()

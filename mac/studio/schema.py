@@ -104,11 +104,14 @@ MATERIAL = {"color": {"type": "string", "pattern": "^#[a-fA-F0-9]{6}$"},
             "emission": number(0, 16)}
 PERFORMANCE = {"look": number(-85,85), "nod": number(-40,40), "smile": number(-1,1),
                "gaze": array(number(-.65,.65), 2, 2), "brow": number(-1,1), "blink": UNIT,
+               "left_grip": UNIT, "right_grip": UNIT,
                "left_wrist": array(number(-1,1)), "right_wrist": array(number(-1,1))}
 PERSON = record({
     "motion": choice("idle", "walk", "run"), "tempo": number(.1,3),
     "in_place": {"type":"boolean"}, "phase": UNIT, "height": number(1.35,2.25),
     "build": number(.72,1.48), "shoulders": number(.75,1.32), "hips": number(.75,1.32),
+    "muscle": UNIT, "waist": number(.8,1.25), "leg_length": number(.94,1.06),
+    "stride": number(.65,1.15),
     "jaw": number(-1,1), "style": UNIT, "cut": choice("swept","bun","none"),
     **{k:MATERIAL["color"] for k in ("skin","hair","eyes","trousers","shoes")},
     **PERFORMANCE})

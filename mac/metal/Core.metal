@@ -312,12 +312,14 @@ inline float3 figureSurface(float3 albedo, float3 finish, float3 n, float3 v, fl
         diffuse = saturate((nl+wrap)/(1.f+wrap));
         float grain = coreGrain(float3(uv*3.8f,5.f))-.5f;
         float pore = grain*(1.f-smoothstep(.12f,.6f,footprint));
-        float mottling = coreGrain(float3(uv*.34f,11.f))-.5f;
+        float mottling = (coreGrain(float3(uv*.34f,11.f))-.5f)*(1.f-smoothstep(1.f,4.f,footprint));
         float freckles = smoothstep(.82f,.94f,coreGrain(float3(uv*.49f,87.f)))*
                          (1.f-smoothstep(.4f,1.2f,footprint));
-        base *= 1.f-freckles*float3(.14f,.24f,.26f);
-        base *= 1.f+pore*.15f+mottling*float3(.07f,.13f,.13f);
-        spec = float3(.037f*pow(nh,28.f)+(part==2?.13f:.069f)*pow(nh,165.f))*(1.f+pore);
+        base *= 1.f-freckles*float3(.11f,.18f,.2f);
+        base *= 1.f+pore*.115f+mottling*float3(.055f,.096f,.1f);
+        float oil = coreGrain(float3(uv*.074f,21.f));
+        spec = float3(.026f*pow(nh,28.f)+(part==2?.094f:.048f)*pow(nh,145.f))*
+               (1.f+pore)*(.68f+.64f*oil);
         extra = base*(.14f*rim+float3(.18f,.043f,.02f)*pow(saturate(-nl),3.f)*rim)*sun;
     } else if (part==3) {
         float strand = .5f+.5f*sin(uv.x*5.f+4.f*coreGrain(float3(uv*.5f,1)))*
@@ -329,16 +331,19 @@ inline float3 figureSurface(float3 albedo, float3 finish, float3 n, float3 v, fl
         float r=length(uv), angle=atan2(uv.y,uv.x);
         float w=clamp(footprint,.012f,.28f);
         float fibre = coreGrain(float3(uv/max(.04f,r)*46.f,r*3.f));
-        float3 iris = base*(.56f+.82f*fibre+.16f*sin(61.f*angle+5.f*r));
+        float resolved = 1.f-smoothstep(.035f,.18f,w);
+        float3 iris = base*(.92f+resolved*(.82f*(fibre-.5f)+.16f*sin(61.f*angle+5.f*r)));
+        iris = mix(iris,iris*float3(1.22f,.88f,.52f),1.f-smoothstep(.36f,.74f,r));
         iris *= 1.f-.68f*smoothstep(.74f,.98f,r);
         iris = mix(float3(.003f,.002f,.005f),iris,smoothstep(.38f-w,.38f+w,r));
-        base = mix(iris,float3(.63f,.57f,.53f),smoothstep(.98f-w,1.f+w,r));
-        base *= (.91f-.54f*smoothstep(.04f,.94f,uv.y))*
-                (1.f-.37f*smoothstep(.86f,2.32f,r));
-        float glint = length(uv-float2(-.32f,.34f));
-        extra = float3(1.35f)*(1.f-smoothstep(.08f,.13f+w,glint))
-              + float3(.54f)*(1.f-smoothstep(.02f,.07f+w,length(uv-float2(.27f,.28f))));
-        spec = float3(.012f*pow(nh,32.f));
+        float occlusion = saturate(1.f+(finish.z+4.f)/.45f);
+        float3 sclera = mix(float3(.54f,.50f,.47f),float3(.39f,.21f,.17f),smoothstep(1.23f,2.4f,r));
+        base = mix(iris,sclera,smoothstep(.93f-w,1.f+w,r));
+        base *= occlusion*(1.f-.33f*smoothstep(.06f,.86f,uv.y));
+        float glint = length(uv-float2(-.28f,.32f));
+        float energy = .012f/(.012f+w*w);
+        extra = occlusion*energy*float3(.95f)*(1.f-smoothstep(.045f,.095f+w,glint));
+        spec = occlusion*float3(.017f*pow(nh,32.f)+.19f*pow(nh,720.f));
     } else if (part==5) {
         float weave=sin(uv.x*4.f)*sin(uv.y*4.f);
         base *= 1.f+.06f*weave*(1.f-smoothstep(.24f,.8f,footprint));

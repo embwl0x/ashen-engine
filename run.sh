@@ -29,6 +29,7 @@ Studio, sound and Core
   ./run.sh agent sound 3 --cue 1:reveal       Make a 48 kHz stereo WAV
   ./run.sh agent capabilities                Check local render features
   ./run.sh agent describe [ACTION [FIELD]]   List actions or read just the schema you need
+  ./run.sh agent describe person             Show body, motion and face controls
   ./run.sh agent call                        Read one JSON request on stdin, write one JSON result
   ./run.sh agent preview halo --quality cinema
   ./run.sh agent guide                       JSON scene and command guide

@@ -10,7 +10,7 @@
 - [Setup](https://raw.githubusercontent.com/embwl0x/ashen-engine/main/ONBOARDING.md) — Check prerequisites, choose a download, build and verify the first image.
 - [Shot reference](https://raw.githubusercontent.com/embwl0x/ashen-engine/main/STUDIO.md) — Python, custom Metal, MCP tools, quality presets, revisions and output.
 - [Sound](https://raw.githubusercontent.com/embwl0x/ashen-engine/main/SOUND.md) — Add --soundtrack auto to a render, write notes and cues, generate a WAV or rescore a movie without redrawing.
-- [Characters](https://raw.githubusercontent.com/embwl0x/ashen-engine/main/CHARACTERS.md) — Procedural adult bodies, faces, clothing and motion through JSON, MCP and Python.
+- [Characters](https://raw.githubusercontent.com/embwl0x/ashen-engine/main/CHARACTERS.md) — Procedural bodies, faces, clothing and motion. Use ./run.sh agent describe person for ranges and agent inspect for gait, foot positions and joints.
 - [Mac reference](https://raw.githubusercontent.com/embwl0x/ashen-engine/main/MAC.md) — Bridge, troubleshooting and timings.
 
 ## Examples

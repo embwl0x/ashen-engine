@@ -19,7 +19,7 @@ from .direct import Script
 from .quality import PRESETS, CODECS, OPTIONS, feature_report
 from .render import ROOT, TAKES, SIZES, dimensions, render
 from .scene import Shot, framing, reframe
-from .schema import SCENE, ANIMATED, PERFORMANCE, Problem, choice, number, record, validate
+from .schema import SCENE, PERSON, ANIMATED, PERFORMANCE, Problem, choice, number, record, validate
 
 STORE = TAKES/"scenes"
 REVISION = r"^[a-f0-9]{20}$"
@@ -53,7 +53,7 @@ GUIDE = {
     "loop": "capabilities, preview, patch by revision, board, render. Pass quality on each call. File paths are local. read returns editable JSON.",
     "units": "Metres, Z up. XYZ rotation in degrees. Vertical FOV. Seconds. Linear RGB light, hex materials.",
     "shapes": "Unit radius sphere/ring, unit box/cylinder based at Z=0, terrain, city, sparks, person.",
-    "person": "Preview scene 'person'. Frame hero.head for a portrait. Set objects.hero.person.motion to idle/walk/run. Travels toward -Y unless in_place. Animate objects.hero.person.look, nod, gaze, smile, brow, blink, left_wrist or right_wrist. See CHARACTERS.md.",
+    "person": "Preview person, frame hero.head, inspect hero gait and sole positions. Use objects.hero.person for motion, stride, build, waist, muscle, leg_length, gaze and left_grip/right_grip. Run ./run.sh agent describe person for ranges. See CHARACTERS.md.",
     "example": {"tool":"ashen_preview","arguments":{"scene":"halo","quality":"cinema","at":1.5}},
     "animate": {"tracks": {"camera.eye": [[0,[1,-8,3]], [4,[-2,-5,1]]]}},
     "patch": {"objects": {"orb": {"position": [0,0,1.5]}}},
@@ -295,15 +295,17 @@ def direct_request(argv):
         if len(argv) == 1:
             return {"actions": {name: entry[0] for name,entry in ACTIONS.items()},
                     "example": {"action":"preview", "scene":"start"}}
-        if len(argv) not in (2,3) or argv[1] not in ACTIONS:
+        if len(argv) not in (2,3) or (argv[1] not in ACTIONS and argv[1]!="person"):
             raise Problem("action","Use ./run.sh agent describe to list available actions")
         name = argv[1]
-        fields = inputs(name)
+        fields = PERSON if name=="person" else inputs(name)
         if len(argv) == 3:
             field = argv[2]
             if field not in fields["properties"]:
                 raise Problem("field","Choose " + ", ".join(fields["properties"]))
             return {"field":field,"required":field in fields["required"],"schema":fields["properties"][field]}
+        if name=="person":
+            return {"path":"objects.ID.person", "schema":fields,"animatable":list(PERFORMANCE)}
         return {"description":ACTIONS[name][0],
                 "schema":record({"action":choice(name), **fields["properties"]},
                                 "action", *fields["required"])}

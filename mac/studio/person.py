@@ -22,28 +22,52 @@ def hinge(a, b, pole, upper, lower):
 
 
 def limb(s, a, joint, b, sections, color, kind, guide=(1, 0, 0)):
-    # Skin a single sleeve or trouser leg across both bones.
+    # Round the centreline across the joint with a quadratic arc tangent
+    # to both bones. Sample more rings where the cloth changes direction.
     k, w, h = np.array(sections).T
+    grid = np.sort(np.r_[k,.86,.935,1.,1.072,1.15])
+    w,h = np.interp(grid,k,w),np.interp(grid,k,h)
+    k = grid
     path = np.where((k<1)[:,None], a + k[:,None]*(joint-a), joint + (k-1)[:,None]*(b-joint))
-    path[1:-1] = .16*path[:-2]+.68*path[1:-1]+.16*path[2:]
+    span = .21
+    mask = abs(k-1)<span
+    u = ((k[mask]-1+span)/(2*span))[:,None]
+    path[mask] = joint+span*((1-u)**2*(a-joint)+u**2*(b-joint))
     s.tube(path, np.column_stack((w,h)), color, kind, 24, guide)
 
 
 @lru_cache(maxsize=24)
-def hand(side, skin):
+def hand(side, skin, grip):
     palm = Sculpt()
     color = pigment(skin)
     palm.oval((0, -4, -41), (16, 41, 53), color, SKIN, steps=20)
     for j, length in enumerate((76, 83, 79, 63)):
         y = -31+19*j
-        curl = .55 + .15*j
-        path = []
-        for k in (0, .32, .52, .78, .95, 1):
-            path.append((-side*length*curl*.58*k*k, y + (j-1)*3*k, -69-length*k*(1-.12*k)))
-        palm.tube(path, [10, 9.2, 8.8, 7.9, 6.5, 1], color, SKIN)
-    palm.tube([(0,-23,-23),(-side*8,-42,-44),(-side*18,-54,-65),
-               (-side*29,-57,-80),(-side*31,-57,-84)], [15,14,12,9,2], color, SKIN)
+        # Flex at the knuckle and both interphalangeal joints. The little
+        # finger closes first and spread diminishes as the hand closes.
+        flex = grip**(1.12-.12*j)
+        angles = np.radians(np.cumsum([4+72*flex, 5+91*flex, 3+54*flex]))
+        path = [np.array([0.,y,-70.+abs(j-1)*2])]
+        for angle, frac in zip(angles,(.46,.31,.23)):
+            segment = norm(np.array([-side*sin(angle), (j-1.5)*.085*(1-flex), -cos(angle)]))
+            delta = length*frac*segment
+            path.extend((path[-1]+.66*delta,path[-1]+delta))
+        path.append(path[-1]+4*segment)
+        palm.tube(path, [10,9.1,9.5,8.2,8.3,7.4,5.9,1], color, SKIN, 12, (0,1,0))
+    palm.tube([(0,-23,-23),(-side*8,-42,-44),(-side*(18+12*grip),-54+10*grip,-65),
+               (-side*(29+18*grip),-57+28*grip,-80+6*grip),
+               (-side*(31+19*grip),-57+34*grip,-84+8*grip)], [15,14,12,9,2], color, SKIN)
     return palm
+
+
+@lru_cache(maxsize=1)
+def outsole():
+    """Longitudinal sole profile and signed arc length from the ankle."""
+    y, w, h = profile([(-64,2,42),(-56,33,80),(-30,42,102),(6,45,113),(37,44,104),
+                       (75,47,81),(113,52,59),(158,50,51),(191,34,39),(202,1,24)], 3)
+    z = .016*np.minimum(0,y+43)**2 + .0046*np.maximum(0,y-144)**2
+    arc = np.r_[0,np.cumsum(np.hypot(np.diff(y),np.diff(z)))]
+    return y,w,h,z,arc-np.interp(0,y,arc)
 
 
 @lru_cache(maxsize=16)
@@ -52,46 +76,57 @@ def shoe(color):
     sole = pigment("#24242a")
     for upper in (False, True):
         # Cross sections from heel to toe. The sole stays tangent to Z=0.
-        y, w, h = profile([(-64,2,42),(-56,33,80),(-30,42,102),(6,45,113),(37,44,104),
-                           (75,47,81),(113,52,59),(158,50,51),(191,34,39),(202,1,24)], 2)
+        y,w,h,base,_ = outsole()
         a = np.linspace(0, 2*pi, 29)
-        z0 = 14 if upper else 0
-        height = h-z0 if upper else 18+np.maximum(0, y-156)*.13
-        z = z0+height[:,None]*((np.sin(a)+1)*.5)**1.7
+        z0 = base+10 if upper else base
+        height = np.maximum(1,h-z0) if upper else np.full_like(base,15)
+        z = z0[:,None]+height[:,None]*((np.sin(a)+1)*.5)**1.7
         boot.patch(xyz(w[:,None]*np.cos(a), -y[:,None], z), pigment(color) if upper else sole,
                    LEATHER, loop=True)
     return boot
 
 
-def step(phase, motion, side, hips):
-    """Ankle position relative to the moving pelvis, and foot pitch in degrees."""
-    foot = np.array([side*(121 if motion == "idle" else 76)*hips,0.,0.])
-    if motion == "idle":
-        foot[1] = side*39
-        return foot+[0,0,80], rotate(z=side*10), True
+def step(phase, motion, side, hips, stride):
+    """Roll over the rendered sole with a fixed ground reference in stance."""
+    idle = motion == "idle"
     running = motion == "run"
     stance = .365 if running else .6
-    stride = 1820 if running else 1160
-    t = max(0, (phase-stance)/(1-stance))
+    t = 0 if idle else max(0, (phase-stance)/(1-stance))
     # A quintic transition between fixed footprints with zero ground speed
     # at both contact boundaries, plus a toe roll and a heel-first landing.
     ease = t**3*(10+t*(-15+6*t))
-    y = stride*(phase-stance*.5-ease)
-    foot[1] = y
-    foot[2] = (228 if running else 65)*sin(t*pi)**2*(1+.37*sin(2*pi*t))
-    heel, toe = (7,34) if running else (12,22)
+    # At a run the foot lands closer to the centre of mass, leaving more
+    # travel for push-off. Heel recovery keeps the toes clear in flight.
+    forward = side*39 if idle else stride*(phase-stance*.5-ease+(.046 if running else 0))
+    lift = (238 if running else 58)*sin(t*pi)**2*(1+.5*sin(2*pi*t))
+    heel, toe = (5,38) if running else (12,28)
     def ramp(x):
         u = min(1., max(0., x))
         return u*u*(3-2*u)
-    if phase <= stance:
-        pitch = heel*(1-ramp(phase/.11))-toe*ramp((phase-stance+.16)/.16)
+    if idle:
+        pitch = 0
+    elif phase <= stance:
+        pitch = heel*(1-ramp(phase/.1))-toe*ramp((phase-stance+.16)/.16)
     else:
-        pitch = -toe + (toe+heel)*ramp((t-.18)/.73)
-    yaw = rotate(z=side*4)
+        pitch = -toe + (toe+heel)*ramp((t-.18)/.75)
+        pitch -= (23 if running else 9)*sin(pi*min(1,t/.59))**2
+    yaw = rotate(z=side*(10 if idle else 4))
     orientation = yaw @ rotate(x=-pitch)
-    pivot = np.array([0,64 if pitch>0 else -202,0])
-    ankle = foot + yaw @ pivot + orientation @ ([0,0,80]-pivot)
-    return ankle, orientation, phase <= stance
+    y,_,_,z,arc = outsole()
+    # Roll without sliding by matching the arc traversed to the ground
+    # distance. Use the actual lowest vertex even at a steep toe-off.
+    i = np.argmin(-y*orientation[2,1]+z*orientation[2,2]) if pitch else np.argmin(abs(y))
+    foot = np.array([side*(121 if idle else 76)*hips,forward,lift])
+    sole = foot + yaw @ [0,-arc[i],0]
+    origin = sole - orientation @ [0,-y[i],z[i]]
+    marks = {"sole":sole,"heel":origin+orientation@[0,-y[0],z[0]],
+             "toe":origin+orientation@[0,-y[-1],z[-1]]}
+    return origin+orientation@[0,0,80], orientation, idle or phase<=stance, marks
+
+
+def soft_min(a, b, width):
+    """Smoothly approach a reach limit without crossing it."""
+    return min(a,b)-max(0.,width-abs(a-b))**2/(4*width)
 
 
 def rig(instance):
@@ -99,6 +134,7 @@ def rig(instance):
     instance.joints = {key: instance.transform @ point + instance.position
                        for key, point in instance.mesh.joints.items()}
     instance.contacts = instance.mesh.contacts
+    instance.gait = instance.mesh.gait
     return instance
 
 
@@ -128,67 +164,105 @@ class Person:
         shoulder = get("shoulders", 1)
         hips = get("hips", 1)
         build = get("build", 1)
+        muscle = get("muscle", .35)-.35
+        waist = get("waist", 1)
+        leg_scale = get("leg_length", 1)
         height = get("height", 1.75)/1750
         motion = get("motion", "idle")
         run = motion == "run"
         moving = motion != "idle"
-        period = .72 if run else 1.04
-        cycle = time*get("tempo", 1)/period + get("phase", 0)
+        stride = (1820 if run else 1160)*get("stride",1)*leg_scale
+        period = (.72 if run else 1.04)/get("tempo", 1)
+        cycle = time/period + get("phase", 0)
         theta = cycle*2*pi
-        weight = sin(theta-.25) if moving else sin(1.51*time+.27*self.seed)*.48
-        swing = cos(theta-.3) if moving else 0
-        bob = -cos(2*theta-(2.3 if run else .6)) if moving else 0
+        weight = sin(theta+(.36 if run else -.23)) if moving else sin(1.51*time+.27*self.seed)*.48
+        swing = cos(theta-.16) if moving else 0
+        bob = -cos(2*theta-(2.1 if run else .83)) if moving else 0
         breath = sin(2.4*time+.71*self.seed)
-        travel = 0 if get("in_place", False) or not moving else (1820 if run else 1160)*(cycle-get("phase",0))
-        base_height = (874 if run else 908) if moving else 946
-        pelvis = np.array([29*weight, 0, base_height+bob*(45 if run else 18)])
-        turn = swing*(10 if run else 7)
-        hip_rot = rotate(0, -2.1*weight, -turn)
-        lean = 12 if run else (4 if moving else 0)
-        chest = pelvis + [-14*weight, -lean*6.1, (490 if moving else 464) + 3*breath]
-        chest_rot = rotate(lean, -2*weight, turn)
+        distance = 0 if get("in_place",False) or not moving else stride
+        travel = distance*time/period
+        base_height = (882 if run else 919) if moving else 946
+        leg_delta = 875*(leg_scale-1)
+        pelvis = np.array([(19 if run else 32)*weight,0.,base_height+leg_delta+bob*(48 if run else 19)])
+        turn = swing*(10 if run else 7)*get("stride",1)
+        hip_rot = rotate(0, -2.4*weight, -turn)
+        # Solve both planted and swinging feet before placing the spine. Lower
+        # the shared pelvis when a long stride would straighten either knee.
+        legs, contacts = {}, {}
+        reach = 872*leg_scale
+        for side,label in ((-1,"right"),(1,"left")):
+            offset = hip_rot @ [side*91*hips,0,0]
+            phase = (cycle + (.5 if side<0 else 0))%1
+            ankle, foot_rot, contacts[label], marks = step(phase,motion,side,hips,stride)
+            delta = (pelvis+offset-ankle)[:2]
+            limit = ankle[2]-offset[2]+sqrt(max(0,reach**2-delta@delta))
+            pelvis[2] = soft_min(pelvis[2],limit,15)
+            legs[label] = offset,ankle,foot_rot,marks
+        lean = 14 if run else (4 if moving else 0)
+        torso = (464-leg_delta)/464
+        chest = pelvis + [-12*weight, -lean*7.1*torso, (464-leg_delta)*cos(np.radians(lean))+3*breath]
+        chest_rot = rotate(lean, 1.7*weight, turn)
         # Pelvis and a shaped long-sleeved jacket with a raised collar.
-        s.oval(pelvis+[0,13,6], (164*hips,119*build,121), pants, FABRIC, hip_rot, 32)
-        z, w, d, dy = profile([(-478,157*hips,113,1),(-467,167*hips,122,1),
-                   (-447,167*hips,122,0),(-392,156*hips,113,0),(-317,139,103,0),
+        s.oval(pelvis+[0,9,-9], (157*hips,112*build,106), pants, FABRIC, hip_rot, 32)
+        z, w, d, dy = profile([(-471,174*hips,128,5),(-462,180*hips,136,6),
+                   (-447,180*hips,136,6),(-392,162*hips,118,1),(-317,139,103,0),
                    (-266,139,105,-1),(-196,156,120,-7),(-111,177*shoulder,130,-11),
                    (-65,187*shoulder,120,-9),(-20,199*shoulder,106,0),(9,184*shoulder,90,0),
                    (31,113,69,0),(49,72,64,0),(52,67,63,0),(87,67,63,0),(89,55,55,0)], 3)
         a = np.linspace(-pi, pi, 65)
         k = z[:,None]
         pleat = np.sin(.082*k+5*np.sin(2*a))*np.exp(-((k+380)/92)**2)*2.9
-        x = (w[:,None]*(.68+.32*build)+pleat)*np.sin(a)
-        y = dy[:,None]-(d[:,None]*build+pleat)*np.cos(a)
-        points = xyz(x,y,k)
-        s.patch(points @ chest_rot.T+chest, cloth, FABRIC, loop=True, uv=(x,k))
+        mid = np.exp(-((k+280)/110)**2)
+        rib = np.exp(-((k+90)/73)**2)
+        width = 1+(waist-1)*mid+.12*muscle*rib
+        depth = 1+(waist-1)*mid+(.17*muscle+.016*breath)*rib
+        hem = np.clip((-k-350)/94,0,1)
+        # The neckline always fits the neck, even on a very slim torso.
+        fit = np.clip((40-k)/82,0,1)
+        x = (w[:,None]*(1+.32*(build-1)*(1-hem)*fit)*width+pleat)*np.sin(a)
+        y = dy[:,None]-(d[:,None]*(1+(build-1)*fit)*depth+pleat)*np.cos(a)
+        # Keep the hem on the hips while the shoulders turn in opposition.
+        local = xyz(x,y,np.where(k<0,k*torso,k))
+        follow = np.clip((-k-155)/310,0,1)[...,None]
+        follow = follow*follow*(3-2*follow)
+        points = (local @ chest_rot.T+chest)*(1-follow) + (
+            (local+[0,0,464-leg_delta]) @ hip_rot.T+pelvis)*follow
+        s.patch(points, cloth, FABRIC, loop=True, uv=(x,k))
         # Piping and cuffs keep the silhouette readable at a distance.
         seam = points[:,32].copy()
         seam[:,1] -= 2
-        s.tube(seam @ chest_rot.T+chest, np.full(len(seam), 2.5), cloth*1.7, LEATHER)
+        s.tube(seam, np.full(len(seam), 2.5), cloth*1.7, LEATHER)
         for level in (2, len(z)-4):
-            edge = points[level] @ chest_rot.T+chest
+            edge = points[level]
             s.tube(edge, np.full(len(edge), 3), cloth*.6, LEATHER, 8, (0,0,1))
 
         joints = {"pelvis":pelvis, "chest":chest}
-        contacts = {}
         for side in (-1, 1):
             label = "left" if side>0 else "right"
-            hip = pelvis + hip_rot @ [side*91*hips,0,0]
-            phase = (cycle + (.5 if side<0 else 0))%1
-            ankle, foot_rotation, contacts[label] = step(phase, motion, side, hips)
-            knee = hinge(hip, ankle, np.array([side*.15,-1,0]), 445, 430)
+            offset,ankle,foot_rotation,marks = legs[label]
+            hip = pelvis + offset
+            knee = hinge(hip, ankle, np.array([side*.10,-1,0]), 445*leg_scale, 430*leg_scale)
+            joints.update({label+"_"+k:v for k,v in marks.items()})
             leg = [(0,70,84),(.12,85,107),(.28,83,98),(.5,77,86),(.76,64,70),
                    (.91,59,61),(.98,57,62),(1.06,57,56),(1.26,60,67),(1.45,58,60),
                    (1.68,49,48),(1.86,46,43),(1.92,49,47),(1.97,48,46),(2.04,39,37)]
-            limb(s, hip, knee, ankle, [(k,w*hips**.55,h*build**.6) for k,w,h in leg], pants, FABRIC)
+            k,w,h = np.array(leg).T
+            volume = 1+muscle*(.24*np.exp(-((k-.37)/.35)**2)+.30*np.exp(-((k-1.34)/.23)**2))
+            volume *= 1-.13*np.exp(-(k/.18)**2)
+            limb(s,hip,knee,ankle,np.column_stack((k,w*hips**.55*volume,h*build**.6*volume)),pants,FABRIC)
             s.place(shoe(get("shoes","#382827")), ankle-foot_rotation @ [0,0,80], foot_rotation)
-            arm = chest + chest_rot @ [side*177*shoulder,0,-35]
+            arm = chest + chest_rot @ [side*177*shoulder*(.78+.22*build+.055*muscle),0,-35]
             # Contralateral arm swing with a little phase lag at the wrist.
-            swing_arm = side*(42 if run else 22)*cos(theta-.48) if moving else 1.5*breath
-            arm_angle = np.radians(8+swing_arm)
-            elbow = arm + [side*53*build,314*sin(arm_angle),-314*cos(arm_angle)]
-            fore = np.radians(swing_arm-(77 if run else 13))
-            wrist = elbow + [side*7,255*sin(fore),-255*cos(fore)]
+            swing_arm = side*(42 if run else 20)*cos(theta-.45)*get("stride",1) if moving else 1.5*breath
+            arm_angle = np.radians((14 if run else 7)+swing_arm)
+            spread = side*(43*build+13*muscle+max(0,hips-shoulder)*120)
+            length = sqrt(316**2-spread**2)
+            elbow = arm + [spread,length*sin(arm_angle),-length*cos(arm_angle)]
+            flex = 88 if run else (22 if moving else 14)
+            if moving:
+                flex -= side*(11 if run else 7)*cos(theta-.88)
+            fore = arm_angle-np.radians(flex)
+            wrist = elbow + 255*norm(np.array([-side*(.20 if run else .025),sin(fore),-cos(fore)]))
             target = get(label+"_wrist")
             hand_rot = rotate(np.degrees(fore)*.82, side*4, -12*side)
             if target is not None:
@@ -204,18 +278,21 @@ class Person:
                 if np.linalg.norm(tangent) < .5:
                     tangent = np.array([0.,1.,0.])
                 hand_rot = np.column_stack((tangent,np.cross(axis,tangent),axis))
-            sleeve = [(-.19,1,1),(-.13,54,60),(-.03,73,79),(.19,73,77),(.46,65,65),
+            sleeve = [(-.19,1,1),(-.16,37,41),(-.10,57,62),(-.03,68,74),(.19,70,74),(.46,65,65),
                       (.8,56,58),(.96,55,55),(1.04,55,56),(1.24,56,57),(1.56,49,49),
                       (1.84,40,40),(1.87,42,42),(1.98,41,41),(2,32,32)]
-            limb(s, arm, elbow, wrist, [(k,w*build**.5,h*build**.5) for k,w,h in sleeve], cloth, FABRIC,
+            k,w,h = np.array(sleeve).T
+            size = build**.5*(1+muscle*(.31*np.exp(-((k-.38)/.44)**2)+.19*np.exp(-((k-1.28)/.28)**2)))
+            limb(s,arm,elbow,wrist,np.column_stack((k,w*size,h*size)),cloth,FABRIC,
                  guide=(1,.17,.08) if target is not None else (1,0,0))
-            s.place(hand(side, skin), wrist, hand_rot)
+            grip = get(label+"_grip",.64 if run else .21)
+            s.place(hand(side,skin,grip), wrist, hand_rot)
             for key, value in zip(("hip","knee","ankle","shoulder","elbow","wrist"),
                                   (hip,knee,ankle,arm,elbow,wrist)):
                 joints[label+"_"+key] = value
 
         neck = chest + chest_rot @ [0, 0, 19]
-        head = chest + [-9*weight, -26-lean*3, 220-1.0*lean]
+        head = chest + [-6*weight, -26-lean*3, 220-lean-bob*(11 if run else 6)]
         s.tube([neck, neck+[0,0,70], head+[0,8,-69], head+[0,4,-20]],
                [(57,56),(51,52),(47,49),(48,50)], pigment(skin), SKIN, 32)
         face, skull = portrait(self.seed, get("jaw",0), style, skin, hair, eyes, get("cut","swept"))
@@ -224,9 +301,18 @@ class Person:
         rot = rotate(-nod, 1.25*weight, look)*(1+style*.2)
         s.place(skull, head, rot)
         features = Sculpt()
-        blink_t = (time+.45*self.seed+.9)%3.67
-        blink = get("blink", max(0, 1-abs(blink_t-1.64)/.092)**1.25)
-        gaze = get("gaze", (.046*sin(time*5.3), .02*sin(time*3.2)))
+        # Fast close, short hold and slower release. A keyed blink or gaze
+        # always replaces the automatic performance.
+        blink_t = (time+.45*self.seed+.9)%3.67-1.64
+        u = min(1.,max(0.,1+blink_t/.065),max(0.,1-(blink_t-.022)/.119))
+        blink = get("blink",u*u*(3-2*u))
+        beat = time*1.37+self.seed*.41
+        hold = int(beat)
+        u = min(1.,(beat-hold)/.085)
+        slide = u*u*(3-2*u)
+        def fixation(i):
+            return np.array([.064*sin(2.32*i),.028*sin(3.97*i+.4)])
+        gaze = get("gaze",fixation(hold)*(1-slide)+fixation(hold+1)*slide)
         face.expression(features, blink, gaze, get("smile",.16), get("brow",0))
         s.place(features, head, rot)
         p, n, surface = s.arrays()
@@ -236,4 +322,10 @@ class Person:
         joints.update(head=head, eyes=head+rot @ [0,-78,0])
         mesh.joints = {name:(point-[0,travel,0])*height for name, point in joints.items()}
         mesh.contacts = contacts
+        mesh.gait = {"motion":motion}
+        if moving:
+            # Relative to the rig, before extra scene transforms and tracks.
+            first = get("phase",0)
+            mesh.gait.update(cycle_seconds=period, travel_m=distance*height,
+                             first_left_s=(-first%1)*period, first_right_s=((.5-first)%1)*period)
         return mesh
