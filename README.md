@@ -2,7 +2,7 @@
 
 This independent fork brings [Nick’s Ashen Engine](https://github.com/nkieswetter/ashen-engine) to the Mac with native Metal renderers for **Core** and **Bridge**. See the engine at work in an original celestial animation and Nick’s flight through a burning city.
 
-[**Astra 6.3 · 4K60**](#astra-63-orrery) · [**Bridge · 1080p60**](#bridge-flight) · [Run Bridge on your Mac](#render-bridge-on-your-mac) · [Download the Mac source](https://github.com/embwl0x/ashen-engine/archive/refs/tags/mac-metal-rc6.zip)
+[**Astra 6.3 · 4K60**](#astra-63-orrery) · [**Bridge · 1080p60**](#bridge-flight) · [Run Bridge on your Mac](#render-bridge-on-your-mac) · [Download the Mac source](https://github.com/embwl0x/ashen-engine/archive/refs/heads/main.zip)
 
 [Create an original shot with Python, Metal or a local AI agent](STUDIO.md) · [Quick reference](AGENTS.md)
 
