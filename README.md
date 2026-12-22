@@ -1,14 +1,28 @@
 # Ashen Engine for Apple Silicon
 
-Fly through the stone arch into a city on fire, then change the camera, sunlight or stonework and render your own take. This independent fork brings [Nick’s Ashen Engine](https://github.com/nkieswetter/ashen-engine) to the Mac with native Metal renderers for **Core** and **Bridge**.
+This independent fork brings [Nick’s Ashen Engine](https://github.com/nkieswetter/ashen-engine) to the Mac with native Metal renderers for **Core** and **Bridge**. See the engine at work in an original celestial animation and Nick’s flight through a burning city.
 
-**[Download the 1080p60 demo · MP4 · 51 MiB](https://github.com/embwl0x/ashen-engine/releases/download/mac-metal-rc6/Ashen-Metal-60fps.mp4)** · [Full-resolution still](docs/bridge-metal.png) · [Download the Mac source](https://github.com/embwl0x/ashen-engine/archive/refs/tags/mac-metal-rc6.zip)
+[**Astra 6.3 · 4K60**](#astra-63-orrery) · [**Bridge · 1080p60**](#bridge-flight) · [Run Bridge on your Mac](#render-bridge-on-your-mac) · [Download the Mac source](https://github.com/embwl0x/ashen-engine/archive/refs/tags/mac-metal-rc6.zip)
+
+## Astra 6.3 Orrery
+
+[![A solar eclipse gives way to an intricate brass orrery as the planets orbit and the Astra 6.3 title appears](docs/astra-orrery.webp)](https://github.com/embwl0x/ashen-engine/releases/tag/astra-orrery-4k60)
+
+**[Download Astra in 4K at 60 fps](https://github.com/embwl0x/ashen-engine/releases/download/astra-orrery-4k60/Astra-6.3-Orrery-4K60.mp4)** · 3840 × 2160 · 8 seconds · stereo · 95 MiB
+
+The camera pulls back from an eclipse to reveal a mechanical model of the solar system. Ashen Core rendered the moving planets and brass rings on an M5 Max using custom Metal shaders for the star field, corona and planetary surfaces. FFmpeg added the glow, title, fades and original score.
+
+The silent preview runs at 20 fps. The MP4 contains all 480 rendered frames and the soundtrack. Astra is a separate scene made with this fork. The setup commands below render Bridge.
+
+## Bridge flight
+
+**[Download Bridge in 1080p at 60 fps](https://github.com/embwl0x/ashen-engine/releases/download/mac-metal-rc6/Ashen-Metal-60fps.mp4)** · [Full-resolution still](docs/bridge-metal.png) · 8 seconds · silent · 51 MiB
 
 [![Camera flying over the bridge, through a burning arch and toward the cathedral](docs/bridge-flight.webp)](https://github.com/embwl0x/ashen-engine/releases/tag/mac-metal-rc6)
 
 *The preview runs at 20 fps. The eight-second MP4 contains 480 individually rendered frames at 60 fps, with eight samples per frame. Original scene and artwork by Nick.*
 
-## Render it on your Mac
+## Render Bridge on your Mac
 
 You need an Apple Silicon Mac, [uv](https://docs.astral.sh/uv/getting-started/installation/) and Apple Command Line Tools or Xcode. Install the command line tools with `xcode-select --install` if needed. Allow about 2 GB for setup and one full 60 fps take.
 
@@ -20,7 +34,7 @@ cd ashen-engine
 
 The first run sets up Python and the pinned ARM64 packages inside the checkout, builds the Metal library and renders the arch at 1920 × 1080. The original scene assets are included. Subsequent renders work offline.
 
-To make the movie shown above, run
+To render the Bridge flight at 60 fps, run
 
 ```sh
 ./run.sh full --fps 60
@@ -43,7 +57,7 @@ The fork uses the original scene geometry, artwork and camera path from [Ashen 0
 - **Bridge** uses GPU compute for visibility and sample averaging. Metal shaders draw the terrain, city, water, smoke, fire, fog and embers.
 - **Export** writes PNGs while the next frame renders. AVFoundation and VideoToolbox encode H.264 for QuickTime. WebM is also available.
 
-## How fast is it?
+## Bridge render times
 
 On one Apple M5 Max running macOS 27.0.1, the 30 fps flight finished **2.59× faster** than the earlier Mac port. Both runs used the same geometry, camera samples and 1080p output.
 
@@ -61,6 +75,6 @@ The 60 fps MP4 took another 15.56 seconds to encode. These are single offline re
 
 Nick created and directed Ashen Engine and Ashen Reach. This fork is an independent Mac adaptation. Eligible original code is covered by the [Apache License 2.0](Ashen%20Core/LICENSE.txt).
 
-Ashen Bridge 0.1.0rc6 artwork © 2026 Nick, [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/), supplied without warranty. The demo uses the original camera path and filtered textures, rendered in Metal at 60 fps. The README animation is a reduced preview. The fictional terrain is adapted from U.S. Geological Survey 3DEP n44w111 20250122. No endorsement is implied.
+Ashen Bridge 0.1.0rc6 artwork © 2026 Nick, [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/), supplied without warranty. The Bridge demo uses the original camera path and filtered textures, rendered in Metal at 60 fps. Its README animation is a reduced preview. The fictional terrain is adapted from U.S. Geological Survey 3DEP n44w111 20250122. No endorsement is implied.
 
 See the [Core notices](Ashen%20Core/NOTICES.md) and [Bridge notices](Ashen%20Bridge/NOTICES.md) for the original credits, licence terms and disclaimers.
