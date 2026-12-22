@@ -6,6 +6,7 @@ optional half-size mirror view, the multisampled camera view and a final
 per-pixel pass that runs the shot's POST hook. Geometry is rebuilt per frame.
 """
 from contextlib import ExitStack
+from hashlib import sha256
 from itertools import product
 from pathlib import Path
 import re
@@ -91,6 +92,8 @@ def _geometry(scene, shadows):
         chunk[:, :3] = item.mesh.positions @ transforms[i].T + item.position
         chunk[:, 3:6] = item.mesh.normals @ inverse[i]
         chunk[:, 6:] = attributes[mat]
+        if hasattr(item.mesh, "surface"):
+            chunk[:, 6:12] = item.mesh.surface
         start = end
     normals = vertices[:, 3:6]
     normals /= np.linalg.norm(normals, axis=1, keepdims=True)
@@ -121,6 +124,16 @@ def _sun_matrix(positions, direction):
     return proj @ view
 
 
+def capabilities():
+    """Query the same OpenGL context used for rendering without allocating targets."""
+    context = gl.create_standalone_context(require=410)
+    try:
+        return dict(device=context.info["GL_RENDERER"], backend="OpenGL",
+                    samples=[n for n in (1, 2, 4) if n == 1 or n <= context.max_samples])
+    finally:
+        context.release()
+
+
 class Renderer:
     """Offscreen OpenGL renderer. A render returns a top-down RGB8 NumPy array."""
 
@@ -136,6 +149,7 @@ class Renderer:
         self._mirror = None
         if source is None:
             source = SOURCE.read_bytes()
+        self.shader_sha256 = sha256(source.encode() if isinstance(source, str) else source).hexdigest()
         try:
             self.ctx = self._keep(gl.create_standalone_context(require=410))
             ctx = self.ctx
@@ -282,7 +296,10 @@ class Renderer:
             surface = None
             if len(vertices):
                 buffer = own(ctx.buffer(vertices.tobytes()))
-                surface = own(ctx.vertex_array(programs["surface"], [(buffer, VERTEX, *ATTRIBUTES)]))
+                # GLSL can optimise out any input unused by the shot (e.g. tag
+                # without a SURFACE hook). Keep its slot in the packed stride.
+                surface = own(ctx.vertex_array(programs["surface"], [(buffer, VERTEX, *ATTRIBUTES)],
+                                               skip_errors=True))
             self.shadow.use(0)
             self.slopes.use(1)
 

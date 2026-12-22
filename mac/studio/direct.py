@@ -4,6 +4,8 @@ from functools import lru_cache
 from pathlib import Path
 import sys
 
+import numpy as np
+
 from ashen_core import Camera, Mesh, Scene, Sun, triangles
 from .scene import Surface
 from .world import geometry, Sparks
@@ -52,10 +54,27 @@ class Stage:
             mesh = mesh.at(self.t)
         mat = Surface(color, roughness, metallic, grain, reflection, emission, tag)
         self.meshes[key] = mesh
-        return self.scene.add(mesh, mat, pos, rot, scale, shadow)
+        instance = self.scene.add(mesh, mat, pos, rot, scale, shadow)
+        if isinstance(shape, str):
+            instance.studio_primitive = (shape, tube)
+        return instance
 
     def mesh(self, vertices, faces, *args, **kwargs):
         return self.add(triangles(vertices, faces), *args, **kwargs)
+
+    def person(self, pos=(0,0,0), *, color="#286776", heading=0, name=None,
+               seed=0, shadow=True, tag=0, **settings):
+        """Generate one articulated adult. Local forward is -Y, heading is degrees."""
+        from .person import Person, rig
+        from .schema import PERSON, SEED, validate
+        settings = {k: v.item() if isinstance(v, np.generic) else v for k,v in settings.items()}
+        for key in ("gaze", "left_wrist", "right_wrist"):
+            if isinstance(settings.get(key), (tuple, np.ndarray)):
+                settings[key] = np.asarray(settings[key], float).tolist()
+        validate(settings, PERSON, "person")
+        validate(seed, SEED, "seed")
+        model = Person({"seed":seed}, color).build(self.t, settings)
+        return rig(self.add(model, color, pos, rot=(0,0,heading), name=name, shadow=shadow, tag=tag))
 
     def water(self, z=0, size=120, color="#072439", **kwargs):
         self.scene.reflection_z = z

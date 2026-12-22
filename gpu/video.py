@@ -8,7 +8,9 @@ import tempfile
 import numpy as np
 
 
-def stream(path, draw, frames, fps, width, height):
+def stream(path, draw, frames, fps, width, height, *, hdr=False):
+    if hdr:
+        raise ValueError("The Warp backend exports SDR only")
     ffmpeg = shutil.which("ffmpeg")
     if not ffmpeg:
         raise RuntimeError("Install FFmpeg with libx264 or prores_ks for movie export")

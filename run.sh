@@ -23,8 +23,12 @@ Use ./run.sh full --help for the available camera and output options.
 
   ./run.sh shot examples/observatory.py       Preview a trusted Python shot
   ./run.sh shot examples/observatory.py render --size 4k --fps 60
+  ./run.sh agent render halo --quality film --size 4k --fps 60
+  ./run.sh agent capabilities                Check local render features
+  ./run.sh agent preview halo --quality cinema
   ./run.sh agent guide                       JSON scene and command guide
   ./run.sh agent preview start               Render a data-only scene
+  ./run.sh agent board person                Direct a built-in animated character
   ./run.sh agent serve                       Local MCP over stdio
 
   ./run.sh core render meridian --output takes/meridian.png
@@ -69,7 +73,7 @@ library=.build/ashen.dylib
 # Include the compiler flags and the complete list of source files in the key.
 # Metal shading language source is compiled at runtime by the system Metal API.
 sources=(mac/metal/*.mm)
-flags=(-std=c++17 -O3 -fobjc-arc -dynamiclib -framework Metal -framework Foundation
+flags=(-std=c++17 -O3 -fobjc-arc -dynamiclib -framework Metal -weak_framework MetalFX -framework Foundation
        -framework Accelerate -framework QuartzCore -framework AVFoundation -framework CoreMedia -framework CoreVideo
        -framework VideoToolbox -framework ImageIO -framework CoreGraphics -framework CoreFoundation)
 shopt -s nullglob

@@ -1,14 +1,8 @@
-# Running Ashen on a Mac
+# Mac reference
 
-Use a native Apple Silicon terminal in the repository root. A first launch needs internet access, [uv](https://docs.astral.sh/uv/), Apple Command Line Tools or Xcode, and a writable checkout. If you downloaded a ZIP and the executable bit was lost, use `bash run.sh` in place of `./run.sh`.
+[Install Ashen](ONBOARDING.md) · [Agent guide](AGENTS.md) · [Feature index](FEATURES.md) · [Quality and export](STUDIO.md#choosing-render-quality) · [Troubleshooting](#troubleshooting)
 
-```sh
-./run.sh setup
-./run.sh photo
-./run.sh full --fps 60
-```
-
-The launcher creates `.python/`, `.venv-metal/`, `.build/` and `takes/` locally. It uses CPython 3.14.11 and the ARM64 wheels pinned in [mac-arm64.lock](mac-arm64.lock). The operating system compiles the Metal shaders at runtime. Keep the checkout in place after setup. For another Mac, copy the source archive and run setup there.
+Use the launcher from the checkout root. `./run.sh help` lists the main commands. Running `./run.sh` alone renders a Bridge photo. Use `./run.sh agent preview start` for one small Studio still. Shot commands print JSON. Bridge commands print progress and the take folder.
 
 ## Bridge
 
@@ -25,14 +19,19 @@ The launcher creates `.python/`, `.venv-metal/`, `.build/` and `takes/` locally.
 Full-size modes use 1920 × 1080 with eight time and subpixel offsets per frame. At 60 fps the shutter covers the same fraction of a shorter frame interval. Preview and still keep their fixed draft sampling. The launcher prints each new take folder. It never resumes over a previous flight.
 
 - Choose `--format mp4` (default), `--format webm`, `--format both` or `--format png` for videos. All modes retain lossless PNGs.
-- MP4 uses AVFoundation and requires hardware H.264 encoding. To retry an interrupted export, run `./run.sh encode takes/NAME` on the complete take. WebM uses the original Pillow writer.
+- MP4 uses AVFoundation and requires hardware H.264 encoding. To retry an interrupted export, run `./run.sh encode takes/NAME` on a completed `preview`, `crossing` or `full` take. It preserves existing movies. WebM uses the original Pillow writer.
 - A finished render includes `receipt.json` and `settings.json`. The receipt identifies the shader, device, input checks, camera samples, scene geometry and timings. A missing receipt means the take is incomplete.
 - Use `./run.sh photo --edit Lower.json` for the alternate camera. To direct a shot, copy a take's settings to a new file and pass its path after `--edit`. Adjust `lower_metres` from 0 to 3, the three `sun_xyz` components from −1 to 1 with Z above 0.05, `stone_rgb` multipliers from 0 to 2 and the `slate_blocks` switch. The gate always uses the original settings.
 - Run `./run.sh compare OLD NEW` with two Metal take folder names under `takes/` using the same mode and frame rate. Open `takes/Compare.html` to inspect the pair. Use `--output Another.html` for another comparison.
 
 ## Direct an original film
 
-Run `./run.sh shot examples/observatory.py board` for a six-frame storyboard or `./run.sh shot examples/observatory.py render --size 4k` for a six-second film with a stereo score. The score needs FFmpeg on PATH. Use `./run.sh agent guide` for the data-only interface. See [the shot and MCP guide](STUDIO.md) for shader hooks, camera tracks and hardware H.264 or ProRes export.
+```sh
+./run.sh shot examples/observatory.py board
+./run.sh shot examples/observatory.py render --size 4k
+```
+
+[First Light](examples/observatory.py) runs for six seconds. The board needs only the Mac setup. The stereo score requires FFmpeg on PATH. See [Python shots](STUDIO.md#python-shots) for the script API, [JSON scenes](STUDIO.md#data-edits-and-agent-tools) for editable data and [characters](CHARACTERS.md) for people and motion.
 
 ## Core and custom scenes
 
@@ -50,7 +49,30 @@ The optional ordered pass API preserves frame planning, ordered stages, sample t
 
 ## Performance on the M5 Max
 
-Single local runs on macOS 27.0.1, Apple M5 Max. Timings include scene preparation, drawing and lossless PNG output. They exclude first-time installation, Python startup, kit verification and video conversion.
+Frames per second in these guides describe playback. Rendering runs offline. These are individual runs on one M5 Max. Timing varies by scene, settings, hardware and shader cache.
+
+### Film at native 4K60
+
+Both shots rendered at 3840 × 2160 with 60 output frames per second. Each sample draws the scene again before the engine combines the samples into one frame.
+
+| Shot | Playback | Frames | Samples per frame | Render and encode |
+| --- | ---: | ---: | ---: | ---: |
+| Astra 6.3 · Event Horizon (local shader shot) | 10 s | 600 | 4 | 25.31 s |
+| [Escapement](examples/escapement.py) (macro focus pull) | 3 s | 180 | 12 | 38.15 s |
+
+To reproduce the dial shot from the repository root, run `./run.sh shot examples/escapement.py render --size 4k --fps 60 --aperture 4 --subframes 12`.
+
+### Halo
+
+With native Cinema, `./run.sh agent render halo --quality cinema --size full --fps 60 --codec h264` took **186.10 seconds** for three seconds of 1080p60 SDR footage. Automatic geometry refined all 87 objects from 99,044 to 259,604 triangles. Metal reused one acceleration structure for 720 ray passes over 180 frames. The six-frame Cinema board took 1.23 seconds.
+
+At 1.5 seconds, the native 4K Cinema preview took 4.16 seconds and used 382,036 triangles. Check the [full-size frame](docs/halo-cinema.webp) before planning a long shot. For quick lighting decisions, start with `--quality quick`.
+
+The earlier Cinema preset rendered the same camera move in 36.32 seconds using one scene sample, the base meshes and MetalFX scaling from 1440 × 810 to 1920 × 1080. That run used HEVC HDR. The two timings reflect different rendering and encoding settings.
+
+### Bridge render times
+
+The Bridge runs used macOS 27.0.1. Timings include scene preparation, drawing and lossless PNG output. They exclude first-time installation, Python startup, kit verification and video conversion.
 
 | Renderer | Frames | Draw loop | Total render |
 | --- | ---: | ---: | ---: |
@@ -62,11 +84,28 @@ The matched 30 fps run completed **2.59× faster**. The draw loop itself was **1
 
 The two 30 fps runs used identical time and subpixel samples and the same generated mesh of 1,752,391 triangles. RGB structural similarity (SSIM) compared with the earlier PNGs ranged from 0.99896 to 0.99979 at frames 0, 80, 126, 143, 174 and 239. The images differ slightly. Both MP4s decoded to eight seconds with evenly spaced presentation timestamps. The M5 Max was the only machine used for this comparison. Other Apple Silicon models and macOS versions remain unverified. Intel Macs are unsupported.
 
+## Troubleshooting
+
+| Symptom | Next step |
+| --- | --- |
+| Launcher reports the wrong architecture or missing tools | Follow the [native Mac checks](ONBOARDING.md). If a GUI agent cannot find a command, compare its PATH with the shell where the command works. |
+| Incomplete `.venv-metal` or a package hash error | Preserve the checkout and takes. Check disk space, internet access and the lockfile. Use a separate clean checkout for recovery if needed. Leave hash verification enabled. |
+| `agent`, `halo` or `person` is unknown | Check the repository URL and branch. The current fork includes `mac/studio/quality.py` and `examples/person.json`. Restart the MCP process after updating its checkout. |
+| An action rejects a flag | [Check the action’s arguments](STUDIO.md#which-arguments-go-where). In particular, omit `--size` and `--codec` on a storyboard. |
+| A scene revision is unavailable | Check which checkout the agent or MCP client uses. For JSON, pass the earlier take’s `scene.json` in the CLI or its contents as the MCP `scene`. For Python use the original script and assets. |
+| Ray tracing, MetalFX or HEVC is unavailable | Read `./run.sh agent capabilities`. Apply the suggested settings when they satisfy the brief. For a basic preview use `./run.sh agent preview start` with default settings. Disclose any requested feature that cannot run. |
+| MCP cannot launch or times out | Run setup first. Use an executable absolute launcher path, `agent` and `serve` as separate arguments, and a timeout long enough for the movie. Check for a completed take before retrying. [MCP guide](STUDIO.md#connecting-an-mcp-client) |
+| Scene edits disappear | Pass the latest revision ID and the quality options again. If an animation track drives the field, update the track. |
+| The score fails | Locate the silent film and receipt. Fix FFmpeg or the score, then [rescore the take](STUDIO.md#output). |
+| Bridge MP4 encoding fails | Run `./run.sh encode takes/NAME` on a completed Bridge take. This command expects the original PNG sequence and receipt. |
+
 ## Code map
 
 - [Core](mac/ashen_core/renderer.py) builds geometry for [Metal scene rendering](mac/metal/Core.mm), including slope-corrected shadows, sky, water reflections and multisample resolve.
 - [Bridge](mac/flight.py) builds the original scene and camera constants. [Bridge.mm](mac/metal/Bridge.mm) submits the visibility bake, shadows, scene, effects, grading and final RGB resolve. [Bridge.metal](mac/metal/Bridge.metal) contains the shader code.
-- [Video export](mac/metal/Encode.mm) decodes PNGs in bounded groups and feeds VideoToolbox through AVFoundation.
+- [Agent commands](mac/studio/agent.py) share [quality settings](mac/studio/quality.py) and [render planning](mac/studio/render.py) with Python shots.
+- [Core shaders](mac/metal/Core.metal) handle direct and indirect light, reflections, grading and PQ conversion. [Core.mm](mac/metal/Core.mm) builds acceleration structures and runs MetalFX.
+- [Video export](mac/metal/Encode.mm) accepts RGB8 or P010 frames from shots and PNG sequences from Bridge. AVFoundation feeds the hardware encoder.
 - The two original release directories remain intact. The Bridge launcher verifies their manifests and records access to the seven artwork maps, terrain and native shader file. The original GLSL files are retained for reference.
 
 See [the project overview](README.md) for artwork attribution and links to the original notices and licence terms.

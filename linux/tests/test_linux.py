@@ -100,6 +100,37 @@ class Shots(unittest.TestCase):
         self.assertIn("undefinedThing", str(caught.exception))
 
 
+class Studio(unittest.TestCase):
+    def test_render_plan_does_not_write_a_take_or_revision(self):
+        from unittest.mock import patch
+        from studio import agent, render
+        from studio.opengl import OpenGLStudio
+        args = {"scene": "start", "size": "4k", "fps": 60, "dry_run": True}
+        with tempfile.TemporaryDirectory() as folder:
+            root = Path(folder)
+            with patch.object(render, "TAKES", root), patch.object(agent, "STORE", root / "scenes"):
+                result = agent.run("render", args, backend=OpenGLStudio())
+            self.assertEqual(list(root.iterdir()), [])
+        self.assertTrue(result["dry_run"])
+        self.assertEqual(result["plan"]["internal"], [3840, 2160])
+        self.assertEqual(result["plan"]["fps"], 60)
+        self.assertEqual(result["plan"]["codec"], "h264")
+
+    def test_opengl_capabilities_and_mcp_options(self):
+        from studio import agent
+        from studio.opengl import OpenGLStudio
+        backend = OpenGLStudio()
+        caps = agent.run("capabilities", {}, backend=backend)
+        self.assertEqual(caps["backend"], "OpenGL")
+        self.assertEqual(caps["presets"], ["standard"])
+        options = agent.inputs("render", backend=backend)["properties"]
+        self.assertEqual(options["codec"]["enum"], ["h264", "prores"])
+        self.assertNotIn("scale", options)
+        for option in ({"quality": "cinema"}, {"codec": "hdr"}, {"scale": "performance"}):
+            args = {"scene": "start", "dry_run": True, **option}
+            self.assertTrue(agent.tool_result("ashen_render", args, backend=backend)["isError"])
+
+
 class Export(unittest.TestCase):
     def test_h264(self):
         import encode

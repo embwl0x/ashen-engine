@@ -1,76 +1,106 @@
-# Help the visitor direct a film
+# Set up Ashen on an Apple Silicon Mac
 
-Speak their language from the first reply through permissions, progress, problems and edits. Ask one question at a time and wait. Handle routine details within permission. Answer questions without starting work. Keep logs private and explain code on request.
+[Agent quick reference](AGENTS.md) · [Shot and MCP guide](STUDIO.md) · [Windows setup](WINDOWS.md) · [Windows assistant guide](docs/windows-onboarding.md)
 
-## Begin with the picture
+This Mac fork includes Core, Bridge and the original artwork. Use the current `main` branch for the latest features. Older release ZIPs are snapshots.
 
-- Honour their choice, including acceptance of your recommendation. Skip demos for someone with an idea. If undecided with both kits, try “I’d start with the eight-second flight under a stone arch into a city on fire. There’s also a quicker five-second copper sunset. Which would you like?” Wait. Offer sunset for Core alone or the quickest start. Never silently switch films.
-- For their own shot ask what the audience should see. Consult Core’s API.md and PICTURES.md. Explain what’s supported and agree on a test for anything new. Use a still for appearance and a short full-quality test for motion. Keep their requested camera. Rain, physical fluids or transparent volumes can require new work. Never promise untested effects.
-- A repository link is a valid starting point. Check where commands run and whether you can inspect local pictures. With permission on their PC, read the two root guides and help obtain the named files. Ask before each online step. If the link fails, offer verified local files. If you can’t work there or inspect pictures, give one translated [handoff](README.md) with their exact idea and address or folder. Permissions start again there. Never request remote access, credentials, uploads or log translation.
+**Returning to a working Mac?** Open the existing checkout. Run `./run.sh agent capabilities` there and continue with [the brief](AGENTS.md#turn-a-brief-into-a-film). If the user asked to verify setup, [check a preview](#3-build-locally-and-verify-metal) first.
 
-## Check the files
+## 1. Find the Mac and check the tools
 
-Use the exact [Releases](https://github.com/nkieswetter/ashen-engine/releases/tag/v0.1.0rc6) assets in [README.md](README.md). Ask before retrieval. Get Ashen-Core-0.1.0rc6.zip alone for sunset. For Bridge add Ashen-Bridge-0.1.0rc6.zip. Before extracting, check sizes in README.md and compare each SHA-256 with the [owner’s independent fingerprints](https://ashenengine.com/help/ashen-rc6.sha256) and any separate pins. An adjacent checksum alone cannot authenticate a ZIP. Stop and [get help](https://ashenengine.com/help/) on missing evidence or a difference. Reject automatic source archives.
+Run these checks on the Mac that will render the film. A remote Linux workspace can prepare a scene, but it cannot run the Apple GPU backend. A chat agent needs local shell access for setup. An already connected MCP client can go straight to [the tool calls](STUDIO.md#connecting-an-mcp-client).
 
-Check paths, links, case collisions, duplicates, CRCs and exact membership. Extract completely with dotfiles into a short fresh local folder. Verify launchers, pins, SOURCE.sha256 and, where applicable, KIT.sha256. Check already extracted files against authenticated ZIPs too. Stop on extra, mixed, missing or changed files. Preserve sources and notices. Inspect code, security and sharing terms before running anything.
+```sh
+uname -sm
+xcode-select -p
+xcrun --find clang++
+command -v git
+command -v uv
+```
 
-Read Core README.md, AGENTS.md, START_HERE.md and TESTING.md beside first_shot.py. For Bridge work from the parent of both kits. Also read Ashen Bridge/AGENTS.md and BRIDGE.md beside start.py. Follow those kit instructions exactly. For a returning project verify its source, installation, package checks, device, chosen receipt, files and controls. Read its AGENTS.md. Resume only missing steps. Preserve unfinished edits. Never reinstall over a project.
+Expect `Darwin arm64` and paths to the tools. If you see `Darwin x86_64`, check `sysctl -in sysctl.proc_translated`. A result of `1` means the process is running under Rosetta. Reopen a native terminal on that Mac. Intel Macs are unsupported.
 
-## Prepare with consent
+Install only missing prerequisites within the user's permissions. If the shell cannot find an existing uv installation, check `$HOME/.local/bin` and `/opt/homebrew/bin` first.
 
-Explain the next result, source, size, destination, temporary work, internet, costs and what declining means. Ask separately before each download, installation even from cache, graphics use including setup, full film and optional export. A choice, sample prompt or earlier yes grants no other consent. Respect refusal and offer to plan. No elevation, policy, driver, preference or machine changes. During waits briefly explain what’s done and what comes next. Estimate time only from comparable local work. Separate conversion time and space. Say when unknown.
+| Missing tool | How to proceed |
+| --- | --- |
+| Apple developer tools or Git | Run `xcode-select --install` and let the user complete the [Apple installer](https://developer.apple.com/documentation/xcode/installing-the-command-line-tools). Check `xcrun --find clang++` again when it finishes. A working Xcode installation also qualifies. |
+| uv | If Homebrew is available, run `brew install uv`. Otherwise follow the standalone steps below. |
+| FFmpeg | Required only for Python soundtracks. Before a scored movie, check `command -v ffmpeg` in the shell running the shot. With Homebrew, use `brew install ffmpeg` if needed. Silent exports use Apple frameworks. |
 
-Check Windows x64 and available space. Follow TESTING.md exactly. Get each relevant permission before running a launcher, including graphics consent before setup. Check every exit.
+If uv is missing and Homebrew is unavailable, use the [versioned standalone installer](https://docs.astral.sh/uv/getting-started/installation/#standalone-installer). Download it into a fresh temporary folder and inspect it before execution.
 
-1. **Python** · Check trusted registered or known paths. Skip Store aliases. Require independent provenance, valid PSF signature before execution, final x64 CPython 3.14.10 or later within 3.14, pip, venv and official ensurepip. Use the verified absolute path.
-2. **If missing or unsuitable** · With permission check for trusted PowerShell 7 on this PC, including the assistant’s own. Verify running host, version, origin, policy and project access. If unavailable, pause. Suggest opening this folder with a trusted local assistant that already has PowerShell 7 or seeking setup help. Never install a shell or bypass checks. Otherwise follow recover_python.ps1 exactly. Ask about the pinned PSF NuGet 3.14.11 package (about 16 MB) or approved cache. Get separate unpacking consent for a fresh local folder. Keep every package, executable, signature, bootstrap, path and interpreter check. Recheck suitability.
-3. **Packages** · Use a fresh isolated project outside the sources. Use only the exact eight Core wheels or nine for Bridge including SciPy. Reuse verified local files or ask for the approved PyPI download (about 23 or 61 MB). Follow TESTING.md for hosts and staging. Require both locks and Bridge’s SciPy lock where applicable. The launchers check seed hashes and real environment pip before requests. Verify pip 26.3.1, versions, pip check and package-checks.json. Never substitute pins. Ashen can work offline afterward. The assistant may need internet or charge separately.
-4. **Graphics** · With permission check display names. Built-in graphics may work. Offer the current compatible device unless they have a preference. No card choice required. Explain that even Bridge preparation tests graphics. “May I use this PC’s graphics to check the scene and make a picture? The fan may speed up.” Wait. If they decline only one device, clarify once whether another is welcome.
+```sh
+uv_dir="$(mktemp -d)"
+curl -fsSL https://astral.sh/uv/0.14.0/install.sh -o "$uv_dir/install.sh"
+```
 
-Require hardware desktop OpenGL 3.3, depth textures and four samples. Name the device from the doctor. Match GL_RENDERER and version to every receipt. A list or browser cannot prove active use. The optional --rtx guard only checks for an active RTX 3060 Laptop GPU. No device picker or CPU-only route. Pause on uncertainty or mismatch. Never switch away from a required device.
+After reviewing the installer and confirming the installation is within the user's request, run
 
-## Before a long render
+```sh
+sh "$uv_dir/install.sh"
+export PATH="$HOME/.local/bin:$PATH"
+uv --version
+```
 
-In the visitor’s language, name the graphics device actually doing the work. If another device is available, explain the choice and respect their preference. Never promise a speed-up from the name alone. Do not change system settings. If the requested device is unavailable, pause and explain. Verify the active device again in each render process.
+Keep the same shell for these commands or use the actual path printed by the installer.
 
-For longer original films, offer a small timing check at final quality with permission. Sample a typical shot and a demanding one. Reuse comparable checks where possible. Give a rough time range and disk estimate before the full run, allowing for setup and encoding. Say when you cannot estimate reliably. Never substitute a low-resolution preview. Keep the supplied examples and their required frames intact.
+## 2. Get the fork
 
-## One picture, then one film
+Reuse an existing checkout first. Check `git status -sb` and `git remote -v` there. Keep existing takes and edits. This fork's remote may have a name other than `origin`. If `mac/studio/quality.py` or `examples/person.json` is missing, check the branch and repository URL. A separate checkout can keep local changes isolated.
 
-Keep diagnostics and six-fps previews private. Save steppers and comparisons for later. Never upscale or quietly lower quality. Explain any limit and offer a pause or troubleshooting. After showing the checked picture give space and timing guidance. Ask before making the full silent film and wait. Keep every PNG.
+For a fresh installation, start in a writable project folder and run
 
-- **Core sunset** · Follow Core AGENTS.md. Verify the snapshot, receipt, seven setup steps, doctor and 12 tests. Show the copper portrait. With full-film consent use the original shot.py with --film. Verify checks.json, saved script, sunset, copper #df6a3a, motion, reflections and 120 distinct 1280 × 720 frames from 000000 at 24 fps for five seconds. Use the gallery’s printed Solo WebM. Follow Core’s playback checks and PICTURES.md for any separately requested export. No automatic blue edit.
-- **Bridge** · Use Bridge setup alone. Check install.json and 12 renderer, five launcher and three ordered tests. With full-size check permission use the unedited gate (F000, F143, F239) or original photo. Show only the verified arch F143 first, 1920 × 1080, eight samples. After film consent make the original unedited full flight. Check 240 distinct decoded PNGs F000–F239 at that size and sampling, 30 fps for eight seconds. Inspect motion, paving, arch clearance, fire and finish.
-- On each Bridge take require zero exit, no Incomplete.html, intact kit, manifest and pins, matching receipt.json, settings.json, mode, device, exact files, sample counts, all 17 expected resources and zero denials. An audit failure makes even a saved picture incomplete. Preserve and exclude it. Ask before ordinary-user diagnostics or context changes. Resolve the cause and ask before retrying unchanged under a fresh name. Use a new project for failed setup. Never weaken the audit.
+```sh
+git clone https://github.com/embwl0x/ashen-engine.git
+cd ashen-engine
+```
 
-## Watch first
+A [current source ZIP](https://github.com/embwl0x/ashen-engine/archive/refs/heads/main.zip) also works. Extract it first. If the executable bit is missing, use `bash run.sh` for CLI commands. For direct MCP launch, restore it with `chmod +x run.sh`.
 
-For Bridge always run compare.py --solo on the verified full take as BRIDGE.md directs. Keep the printed WebM. For either kit check the printed solo file’s full decode, count, dimensions, rate and duration. Test actual playback where possible. Disclose gaps. Resolve a failed solo conversion and retry only that conversion.
+## 3. Build locally and verify Metal
 
-**Before sharing Bridge playback**, check within permission for existing local FFmpeg. Verify its absolute path and origin independently before checking libx264 support. No download or installation. If verified, estimate extra time and space from comparable local evidence when available. Skip technical menus. Ask once in their language and wait for a real answer.
+From the checkout root, run each command in order. Stop on a nonzero exit and address the reported error.
 
-> I can make a smaller Full HD copy on this PC without installing anything. I’d watch that one first. Shall I make the MP4?
+```sh
+./run.sh setup
+./run.sh agent capabilities
+./run.sh agent preview start
+```
 
-> Bu bilgisayara hiçbir şey yüklemeden, daha az yer kaplayan bir Full HD kopya hazırlayabilirim. Önce onu izlemeni öneririm. MP4 kopyasını hazırlayayım mı?
+The initial setup needs internet access. The [launcher](run.sh) uses uv to provision ARM64 CPython 3.14.11 and install the [pinned packages](mac-arm64.lock). It builds the native library in `.build/`. Python and its environment live in `.python/` and `.venv-metal/`. Keep the checkout in place. Subsequent renders can run offline.
 
-Use the recipe below only after explicit export consent. A film request alone never authorises MP4. If unavailable, declined or unsuccessful, go straight to the verified solo. Explain a failed export simply. Never redo a render for playback.
+The capability report names the GPU in `device` and suggests render settings. The preview is the first actual draw. Its final JSON gives paths on the Mac.
 
-**First link for both kits** · Give one **Play my film** / **Filmimi oynat** link directly to the printed solo WebM and its saved location. Recommend an existing compatible desktop player for it. Even after MP4 consent this link comes first.
+- Open the PNG at `file`. For `start`, expect a gold sphere above water.
+- Open the JSON at `receipt`. Check that `device.backend` is `Metal` and `device.name` matches the GPU in the capability report.
 
-Only for a requested and checked export, give a separate **Your MP4** / **MP4 kopyan** link and location immediately below. Suggest watching that copy first. Never start either automatically.
+### When setup is complete
 
-Wait for them to watch. Ask “How did it look?” / “Nasıl göründü?” Wait. If playback pauses, try another compatible local player with them first. A pause alone does not establish a render fault. Once viewing is settled, ask “What would you like to change?” / “Neyi değiştirmek istersin?” Accept their own direction or a stop.
+Give the user the checkout path from `pwd -P`, the GPU name and the preview. Mention any feature limits that affect their request. If they asked only for setup, ask “What would you like to see?” and wait for their idea. Keep the checkout for future shots. The launcher reuses the local environment and compiled library when their inputs are unchanged.
 
-## Keep directing
+If the preview failed, report the failing step and use [troubleshooting](MAC.md#troubleshooting) before calling the Mac ready.
 
-Copy the chosen take’s settings.json or saved script as the kit directs. Bridge controls cover camera drop, sun direction, stone tint and slate blocks. Preserve all earlier versions and change only what they request. Warmer stone after a camera drop keeps the drop. Check a matching full-quality picture and get consent for each new full film. Repeat all checks at equal quality against the intended settings. Compare matching frames and controls after viewing. Use Bridge’s comparison page only for a validated camera-only drop as BRIDGE.md allows. Save each take’s solo link, any requested export, project location and controls for tomorrow. Invite further changes or their own new film.
+## 4. Make the requested film
 
-## Assistant reference · Bridge MP4 only
+When the user gives you an idea, choose a technique from the [feature index](FEATURES.md) and follow the [shot workflow](AGENTS.md#turn-a-brief-into-a-film). If they already gave you a brief during setup, continue with it immediately.
 
-Feed the verified full take’s original F000.png through F239.png to the checked encoder’s binary stdin, unchanged, once each in order. Never feed a WebM or preview. Check free space. Pass these arguments and append a fresh absolute local .mp4 destination as one final argument. No overwrite, sharpening, rescaling, interpolation or audio.
+For a requested demo, the three-second [Halo](examples/halo.json) camera move uses the default raster renderer and produces a silent 1080p60 MP4.
 
-~~~text
--hide_banner -v error -xerror -n -f image2pipe -framerate 30 -c:v png -i pipe:0 -map 0:v:0 -map_metadata -1 -an -vf scale=iw:ih:out_color_matrix=bt709:out_range=tv,format=yuv420p,setsar=1 -c:v libx264 -crf 17 -preset medium -profile:v high -level:v 4.1 -maxrate 28M -bufsize 40M -g 60 -colorspace bt709 -color_primaries bt709 -color_trc bt709 -color_range tv -fps_mode passthrough -video_track_timescale 90000 -movflags +faststart
-~~~
+```sh
+./run.sh agent board halo
+./run.sh agent render halo --dry-run
+./run.sh agent render halo
+```
 
-Require clean exit and full decode of one silent H.264 stream, 240 ordered 1920 × 1080 frames, 30 fps, eight seconds, equal timestamp steps of 3000/90000 s from zero. Check the opening, arch including F143 and finish against originals. Play through where possible and disclose any untested part. Keep the verified solo available.
+Inspect the six frames before the movie. The plan should show 180 frames at 60 fps. The final JSON points to the movie and its receipt. Check both, open the result if possible and return the file or an accessible link. For an HDR version, repeat `--quality cinema` on the board, plan and render if supported.
+
+| Next task | Guide |
+| --- | --- |
+| Create a scene from a brief or add sound | [Python shots](STUDIO.md#python-shots) |
+| Direct a character | [Character guide](CHARACTERS.md) · [Example scene](examples/person.json) |
+| Render a 4K60 film | [4K60 workflow](STUDIO.md#a-4k60-shot) |
+| Revise an object or animate the camera | [JSON scenes](STUDIO.md#data-edits-and-agent-tools) |
+| Connect a local agent | [MCP setup](STUDIO.md#connecting-an-mcp-client) |
+| Reproduce the original city flight | [Bridge commands](MAC.md#bridge) |
+| Resolve a setup, quality or export error | [Troubleshooting](MAC.md#troubleshooting) |

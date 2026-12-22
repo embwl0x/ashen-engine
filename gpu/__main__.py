@@ -21,11 +21,11 @@ def main():
         return core(args.args, renderer_type=renderer)
 
     from studio.agent import main as agent
-    from studio.render import render, TAKES
-    from video import stream
+    from studio.render import TAKES
+    from studio_backend import WarpStudio
     TAKES.mkdir(exist_ok=True)
     return agent(args.args, script=args.command == "shot", launcher=parser.prog,
-                 server_name="ashen-warp", render_fn=partial(render, renderer_type=renderer, writer=stream))
+                 backend=WarpStudio(args.device))
 
 
 if __name__ == "__main__":

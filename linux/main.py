@@ -75,7 +75,8 @@ def main(args):
         return 0 if unittest.TextTestRunner(verbosity=2).run(suite).wasSuccessful() else 1
     if command in ("agent", "shot"):
         from studio.agent import main as agent
-        return agent(rest, script=command == "shot")
+        from studio.opengl import OpenGLStudio
+        return agent(rest, script=command == "shot", backend=OpenGLStudio())
     if command == "core":
         from ashen_core.cli import main as core
         return core(rest)

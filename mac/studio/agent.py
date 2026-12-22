@@ -15,40 +15,46 @@ import traceback
 from PIL import Image
 from .audio import soundtrack
 from .direct import Script
+from .quality import PRESETS, CODECS, OPTIONS, feature_report
 from .render import ROOT, TAKES, SIZES, dimensions, render
 from .scene import Shot, framing, reframe
-from .schema import SCENE, ANIMATED, Problem, choice, number, record, validate
+from .schema import SCENE, ANIMATED, PERFORMANCE, Problem, choice, number, record, validate
 
 STORE = TAKES/"scenes"
 REVISION = r"^[a-f0-9]{20}$"
 LIMIT = 1 << 20
-SOURCE = {"scene": {"anyOf": [{"type":"string"}, {"type":"object"}], "description": "Scene object, 'start', or saved revision ID."},
+SOURCE = {"scene": {"anyOf": [{"type":"string"}, {"type":"object"}], "description": "Scene object, 'start', 'halo', 'person' or saved revision ID."},
           "patch": {"type": "object", "description": "Optional recursive edit. null deletes a field."}}
 TIME = {"at": number(0, 3600)}
-QUALITY = {"size": choice(*SIZES), "samples": {"type":"integer", "enum":[1,2,4]}}
+QUALITY = {"size": choice(*SIZES), **OPTIONS}
 FPS = {"fps": {"type":"integer", "enum":[24,30,60]}}
 ACTIONS = {
+    "capabilities": ("Check the local rendering device and supported settings.", {}),
     "guide": ("Get a compact authoring guide and a minimal editable scene.", {}),
     "schema": ("Read full scene JSON Schema and animation target names.", {}),
     "read": ("Read a scene or revision as JSON.", {}),
     "validate": ("Check structure, camera paths, material references and geometry budget.", {}),
     "edit": ("Save an immutable scene revision. Use patch to change only selected fields.", {}),
-    "inspect": ("Project object bounds into the frame without rendering.", TIME),
-    "frame": ("Save a static camera framing a subject. Replaces camera tracks in the new revision.",
+    "inspect": ("Project bounds without rendering. People include world-space joints and foot contacts.", TIME),
+    "frame": ("Save a static camera. Use an object ID, hero.head or hero.chest. Replaces camera tracks in the new revision.",
               {**TIME, "subject": {"type": "string"}, "fill": number(.05, 1)}),
-    "preview": ("Render one still. Default 640x360. Returns framing and a thumbnail.", {**TIME, **QUALITY}),
-    "board": ("Render a six-frame contact sheet in time order.", FPS),
+    "preview": ("Render one still. Default 640x360.", {**TIME, **QUALITY, **FPS}),
+    "board": ("Render a six-frame contact sheet in time order.", {**FPS, **OPTIONS}),
     "render": ("Export a silent movie locally. Use 24, 30 or 60 fps. Defaults to full HD 60.",
-               {**QUALITY, **FPS, "codec": choice("h264", "prores")}),
+               {**QUALITY, **FPS, "codec": choice(*CODECS)}),
 }
 GUIDE = {
-    "loop": "preview start, patch by revision, board, render. File paths are local. read returns editable JSON.",
+    "loop": "capabilities, preview, patch by revision, board, render. Pass quality on each call. File paths are local. read returns editable JSON.",
     "units": "Metres, Z up. XYZ rotation in degrees. Vertical FOV. Seconds. Linear RGB light, hex materials.",
-    "shapes": "Unit radius sphere/ring, unit box/cylinder based at Z=0, terrain, city, sparks.",
+    "shapes": "Unit radius sphere/ring, unit box/cylinder based at Z=0, terrain, city, sparks, person.",
+    "person": "Preview scene 'person'. Frame hero.head for a portrait. Set objects.hero.person.motion to idle/walk/run. Travels toward -Y unless in_place. Animate objects.hero.person.look, nod, gaze, smile, brow, blink, left_wrist or right_wrist. See CHARACTERS.md.",
+    "example": {"tool":"ashen_preview","arguments":{"scene":"halo","quality":"cinema","at":1.5}},
     "animate": {"tracks": {"camera.eye": [[0,[1,-8,3]], [4,[-2,-5,1]]]}},
     "patch": {"objects": {"orb": {"position": [0,0,1.5]}}},
     "bounds": "Normalized left/top/right/bottom. 0..1 is on screen. No occlusion check.",
-    "quality": "draft, hd, full or 4k. Samples 1, 2 or 4. Render h264 or prores.",
+    "quality": "Sizes draft, hd, full or 4k. Default film at 4k, standard otherwise. Use film on boards to match. Quick for MetalFX ray drafts, cinema for native GI + HDR (4 subframes), master for 8. Set dry_run=true to plan.",
+    "geometry": "Automatic smooth curves and bevels on Studio primitives. Choose geometry=original for facets. Check receipt.geometry for refinement and budget limits.",
+    "film": "Four jittered subframes and 180 degree shutter. For product shots try aperture=4 mm, focus defaults to the camera target. Use shutter=0 for frozen motion. See STUDIO.md.",
     "custom": "For original Python geometry and Metal use ./run.sh shot FILE.py locally. See AGENTS.md.",
 }
 
@@ -81,10 +87,10 @@ def local_store():
 def load(value):
     if isinstance(value, dict):
         return value
-    if value == "start":
-        return decode((ROOT/"examples/start.json").read_bytes())
+    if value in ("start", "halo", "person"):
+        return decode((ROOT/"examples"/(value+".json")).read_bytes())
     if not isinstance(value, str) or not re.fullmatch(REVISION, value):
-        raise Problem("scene", "Pass a scene object, start, or the revision from a previous result")
+        raise Problem("scene", "Pass a scene object, start, halo, person, or the revision from a previous result")
     local_store()
     path = STORE/(value+".json")
     if path.is_symlink() or not path.is_file() or path.stat().st_size > 2*LIMIT:
@@ -124,17 +130,22 @@ def merge(data, patch):
     return updated
 
 
-def inputs(action, script=False):
-    if action in ("guide", "schema"):
+def inputs(action, script=False, *, backend=None):
+    if action in ("guide", "schema", "capabilities"):
         return record({})
     fields = {**({} if script else SOURCE), **ACTIONS[action][1]}
+    if backend and action in ("preview", "board", "render"):
+        fields = {k: v for k, v in fields.items() if k not in OPTIONS}
+        fields.update(backend.options)
+        if action == "render":
+            fields["codec"] = choice(*backend.codecs)
     required = [] if script else ["scene"]
     if action == "frame":
         required.append("subject")
     return record(fields, *required)
 
 
-def run(action, params, script=None, *, render_fn=render):
+def run(action, params, script=None, *, backend=None):
     if script and action == "score":
         validate(params, record({"film": {"type":"string"}}, "film"), "arguments")
         original = Path(params["film"]).resolve(strict=True)
@@ -155,11 +166,15 @@ def run(action, params, script=None, *, render_fn=render):
         return {"file":str(dest), "audio":report["audio"]}
     if action not in ACTIONS:
         raise Problem("action", "Choose " + ", ".join(ACTIONS))
-    validate(params, inputs(action, script is not None), "arguments")
+    validate(params, inputs(action, script is not None, backend=backend), "arguments")
+    if action == "capabilities":
+        return backend.capabilities() if backend else feature_report()
     if action == "guide":
-        return {**GUIDE, "scene": load("start")}
+        guide = backend.guide(GUIDE) if backend else GUIDE
+        return {**guide, "scene": load("start")}
     if action == "schema":
-        return {"schema": SCENE, "tracks": {k: list(fields) for k, fields in ANIMATED.items()}}
+        return {"schema": SCENE, "tracks": {**{k: list(fields) for k, fields in ANIMATED.items()},
+                                           "objects.ID.person": list(PERFORMANCE)}}
     args = dict(params)
     if script:
         shot = Script(script)
@@ -188,10 +203,11 @@ def run(action, params, script=None, *, render_fn=render):
         if action == "frame":
             data = reframe(shot, args["subject"], at, args.get("fill", .75), w/h)
             Shot(data)
-        rev = save(data)
+        rev = digest(data) if args.get("dry_run") else save(data)
         if action in ("frame", "edit"):
             return {**info, "revision": rev, "file": str(STORE/(rev+".json"))}
-    return render_fn(shot, action, args, rev)
+    draw = backend.render if backend else render
+    return draw(shot, action, args, rev)
 
 
 def failure(exc):
@@ -204,14 +220,14 @@ def failure(exc):
     return result
 
 
-def tool_result(name, args, *, render_fn=render):
+def tool_result(name, args, *, backend=None):
     try:
         if not isinstance(name, str) or not name.startswith("ashen_"):
             raise Problem("name", "Use tools/list to discover Ashen tools")
         action = name[6:]
-        result = run(action, args, render_fn=render_fn)
+        result = run(action, args, backend=backend)
         content = [{"type": "text", "text": json.dumps(result, separators=(",", ":"))}]
-        if action in ("preview", "board"):
+        if action in ("preview", "board") and "file" in result:
             with Image.open(result["file"]) as im:
                 im.thumbnail((960, 720))
                 buf = BytesIO()
@@ -223,7 +239,7 @@ def tool_result(name, args, *, render_fn=render):
         return {"content": [{"type": "text", "text": json.dumps(failure(exc))}], "isError": True}
 
 
-def serve(*, render_fn=render, server_name="ashen-metal"):
+def serve(*, backend=None):
     """Serial MCP stdio server. Only data tools are reachable from the wire."""
     ready = False
     for line in sys.stdin.buffer:
@@ -242,16 +258,16 @@ def serve(*, render_fn=render, server_name="ashen-metal"):
                 params = request.get("params", {})
                 if method == "initialize":
                     reply["result"] = {"protocolVersion": "2025-06-18", "capabilities": {"tools": {}},
-                                       "serverInfo": {"name": server_name, "version": "1.0.0"}}
+                                       "serverInfo": {"name": backend.name if backend else "ashen-metal", "version": "1.1.0"}}
                 elif method == "ping":
                     reply["result"] = {}
                 elif not ready:
                     reply["error"] = {"code": -32600, "message": "Initialize the session first"}
                 elif method == "tools/list":
                     reply["result"] = {"tools": [{"name": "ashen_"+k, "description": v[0],
-                                                  "inputSchema": inputs(k)} for k,v in ACTIONS.items()]}
+                                                  "inputSchema": inputs(k, backend=backend)} for k,v in ACTIONS.items()]}
                 elif method == "tools/call" and isinstance(params, dict):
-                    reply["result"] = tool_result(params.get("name"), params.get("arguments", {}), render_fn=render_fn)
+                    reply["result"] = tool_result(params.get("name"), params.get("arguments", {}), backend=backend)
                 else:
                     reply["error"] = {"code": -32601, "message": "Method not found"}
         except Exception as exc:
@@ -264,9 +280,9 @@ class Parser(argparse.ArgumentParser):
         raise Problem("arguments", message)
 
 
-def main(argv, script=False, *, render_fn=render, launcher="./run.sh", server_name="ashen-metal"):
+def main(argv, script=False, *, backend=None, launcher="./run.sh"):
     if not script and argv == ["serve"]:
-        return serve(render_fn=render_fn, server_name=server_name)
+        return serve(backend=backend)
     parser = Parser(prog=launcher + " " + ("shot" if script else "agent"))
     if script:
         parser.add_argument("file")
@@ -274,14 +290,26 @@ def main(argv, script=False, *, render_fn=render, launcher="./run.sh", server_na
         parser.add_argument("action", choices=["preview","board","inspect","render","score"], nargs="?", default="preview")
     else:
         parser.add_argument("action", choices=[*ACTIONS, "serve"], nargs="?", default="guide")
-        parser.add_argument("scene", nargs="?", help="start, scene.json, revision, or - for stdin")
+        parser.add_argument("scene", nargs="?", help="start, halo, person, scene.json, revision, or - for stdin")
         parser.add_argument("--patch", help="Inline JSON merge patch or @FILE")
         parser.add_argument("--subject")
         parser.add_argument("--fill", type=float)
     parser.add_argument("--size", choices=list(SIZES))
     parser.add_argument("--samples", type=int)
     parser.add_argument("--fps", type=int)
-    parser.add_argument("--codec", choices=["h264", "prores"])
+    parser.add_argument("--codec", choices=list(backend.codecs if backend else CODECS))
+    parser.add_argument("--geometry", choices=OPTIONS["geometry"]["enum"], help=OPTIONS["geometry"]["description"])
+    if backend:
+        parser.add_argument("--quality", choices=backend.options["quality"]["enum"])
+    else:
+        parser.add_argument("--quality", choices=list(PRESETS), help=OPTIONS["quality"]["description"])
+        for key in ("subframes","shutter","aperture","focus","bloom","detail"):
+            parser.add_argument("--"+key, type=int if key=="subframes" else float, help=OPTIONS[key]["description"])
+        parser.add_argument("--lighting", choices=OPTIONS["lighting"]["enum"])
+        parser.add_argument("--scale", choices=OPTIONS["scale"]["enum"])
+        parser.add_argument("--gi-samples", type=int, help="Diffuse rays per shaded pixel, 1 to 64")
+        parser.add_argument("--exposure", type=float, help="Exposure in stops, -6 to 6")
+    parser.add_argument("--dry-run", action="store_true", default=None, help="Show the resolved plan without rendering")
     parser.add_argument("--at", type=float)
     try:
         args = {k:v for k,v in vars(parser.parse_args(argv)).items() if v is not None}
@@ -296,7 +324,7 @@ def main(argv, script=False, *, render_fn=render, launcher="./run.sh", server_na
             patch = args["patch"]
             args["patch"] = decode(Path(patch[1:]).read_bytes() if patch.startswith("@") else patch)
         script_file = args.pop("file", None)
-        result = run(action, args, script_file, render_fn=render_fn)
+        result = run(action, args, script_file, backend=backend)
         print(json.dumps(result, separators=(",", ":")))
         return 0
     except Exception as exc:

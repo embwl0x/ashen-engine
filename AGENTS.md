@@ -1,18 +1,42 @@
-# Directing an original shot on Apple Silicon
+# Ashen on Apple Silicon
 
-Use the Mac launcher from the checkout root. Leave the two original release trees intact. For a new idea, write a small trusted Python file under `takes/` or in your working folder. Absolute paths work. Start with the subject, the camera move and what changes by the last frame.
+Work from the root of [embwl0x/ashen-engine](https://github.com/embwl0x/ashen-engine). [Feature index](FEATURES.md) · [Shot and MCP reference](STUDIO.md) · [Troubleshooting](MAC.md#troubleshooting)
 
-```python
-DURATION = 5
-def build(s, t):
-    s.orbit(7 - 2*s.u, -105 + 32*s.u, 12, (0,0,1.4))
-    s.light((-.5,.7,.24), clouds=.42)
-    s.water()
-    s.add("ring", "#fcc16a", (0,0,1.4), 1.2, (80,0,35*t), metallic=.9)
-```
+## What did the user ask for?
 
-- `./run.sh shot FILE.py board` returns a six-frame sheet. Look at it before final export. For one moment use `./run.sh shot FILE.py --at 2`. Read the short JSON result first. The receipt has full details.
-- `./run.sh shot FILE.py render --size 4k --fps 60` streams frames to a new movie. Use the requested format. A file in `takes/` is local.
-- Each call to `build(s,t)` starts fresh. Time is seconds, `s.u` is normalized time, Z is up, angles use degrees. Use seeded randomness or cache geometry outside the function.
-- Add a primitive or a Core Mesh with `s.add(shape, color, pos, scale, rot, tag=1)`. For custom Metal set module strings `COMMON`, `SKY`, `SURFACE`, `POST`. For stereo audio define `score(t)`. See [the shot API](STUDIO.md#python-shots) or [a complete film](examples/observatory.py).
-- For data edits or MCP use `./run.sh agent guide`, then `./run.sh agent preview start`. Pass the returned revision and only the changes via `--patch`. Use `agent schema` only when needed. Python shots run local code. MCP accepts data only.
+- **Setup** — follow [Mac setup](ONBOARDING.md) through step 3. Verify one preview and its Metal receipt. Show the still, checkout path, GPU and any relevant limits. If there’s no brief yet, stop here and ask “What would you like to see?”
+- **A new idea** — reuse the checkout or complete setup first. Choose unspecified details creatively. Ask only when a missing decision blocks the shot.
+- **A revision** — start with the previous take’s `scene.json` or revision ID for JSON, or the working `shot.py` and its assets for Python. Recover quality and delivery settings from `receipt.json`. Save changes separately and keep the earlier take.
+
+Keep the original `Ashen Core/` and `Ashen Bridge/` kits intact. On Windows use [the Windows guide](WINDOWS.md). A hosted agent without Mac access can supply source and a launch command. Claim a render only when you have its output.
+
+## Turn a brief into a film
+
+Check `./run.sh agent capabilities` or MCP `ashen_capabilities` for GPU support. Honor the requested subject, motion, framing, duration, sound and format. The default shareable film is 1080p60 H.264 MP4.
+
+| Need | Route |
+| --- | --- |
+| Editable scene or small change | `./run.sh agent guide` gives a small scene. Use `./run.sh agent schema` for exact fields. [JSON and tracks](STUDIO.md#data-edits-and-agent-tools) |
+| People and movement | [Character guide](CHARACTERS.md) · [Editable person](examples/person.json). Use the `person` shape in JSON or `s.person()` in Python. Check the silhouette, stride and foot contact in motion. |
+| High-quality motion and fine detail | [Film and focus](STUDIO.md#film-and-focus). Use `--quality film` across boards, previews and final export. Automatic at 4K. Check `plan.scene_samples` before a long movie. |
+| Polished metal, hard surfaces and reflections | Choose `--quality cinema` for native ray lighting. [Automatic geometry](STUDIO.md#automatic-geometry) applies to all presets. Check `geometry.budget_limited` in the receipt. Use `--geometry original` for deliberate facets. |
+| Connected MCP client | Call `ashen_preview` with `{"scene":"start"}` or the user's scene. [All 11 tools](STUDIO.md#all-11-tools) accept data only. [Client setup](STUDIO.md#connecting-an-mcp-client) |
+| Original meshes, shaders or music | Write a trusted Python file in a fresh folder. Review before executing, even for dry runs. [Short example](STUDIO.md#python-shots) · [Complete film](examples/observatory.py) |
+| Multiple shots with music and titles | [Astra 6.3](ASTRA.md) shows the five shots, render flags and edit points. Use the local CLI for Python. Preview at 4.95 seconds to check the mechanism. |
+| Original Bridge flight | `./run.sh photo` for the arch and `./run.sh full --fps 60` for the movie. [Bridge guide](MAC.md#bridge) |
+
+Replace `SCENE` with a `.json` path, a saved revision or a built-in name (`start`, `halo`, `person`). For Python replace `FILE.py` with the trusted script path.
+
+| Step | JSON | Python |
+| --- | --- | --- |
+| Storyboard | `./run.sh agent board SCENE` | `./run.sh shot FILE.py board` |
+| Still | `./run.sh agent preview SCENE --at 0` | `./run.sh shot FILE.py preview --at 0` |
+| Plan | `./run.sh agent render SCENE --dry-run` | `./run.sh shot FILE.py render --dry-run` |
+| Export | `./run.sh agent render SCENE` | `./run.sh shot FILE.py render` |
+
+## Check and deliver
+
+1. Inspect the six-frame board before export. Preview important moments with `--at` in seconds. Edit a moving property’s track when it overrides a static value.
+2. Repeat quality flags and `--fps` on each draw. Use `--size` on preview and render, and `--codec` only on render. [4K60 example](STUDIO.md#a-4k60-shot) · [Presets](STUDIO.md#choosing-render-quality)
+3. Check exit status or MCP `isError`. Use `path` and `message` to repair errors. Pass the returned JSON revision to subsequent calls.
+4. [Verify the take](STUDIO.md#verify-a-take). Return the movie, editable source location, duration, dimensions, playback rate and audio status. Distinguish internal and output resolution. Keep takes local unless the user asks to share them.

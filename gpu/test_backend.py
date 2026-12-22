@@ -16,6 +16,8 @@ import test_core
 import test_shadow_receivers
 import backend
 from video import stream
+from studio import agent
+from studio_backend import WarpStudio
 
 
 class HeadlessTests(unittest.TestCase):
@@ -42,6 +44,19 @@ class HeadlessTests(unittest.TestCase):
         with self.assertRaises(ValueError):
             self.renderer(samples=8)
 
+    def test_studio_plan_and_capabilities(self):
+        studio = WarpStudio(self.device)
+        caps = agent.run("capabilities", {}, backend=studio)
+        self.assertEqual(caps["backend"], "CPU" if self.device == "cpu" else "CUDA")
+        args = {"scene": "start", "size": "4k", "fps": 60, "dry_run": True}
+        plan = agent.run("render", args, backend=studio)["plan"]
+        self.assertEqual(plan["internal"], [3840, 2160])
+        self.assertEqual((plan["quality"], plan["codec"], plan["samples"]), ("standard", "h264", 4))
+        for option in ({"quality": "cinema"}, {"codec": "hdr"}, {"scale": "performance"}):
+            result = agent.tool_result("ashen_render", {**args, **option}, backend=studio)
+            self.assertTrue(result["isError"])
+        self.assertIn("hdr", agent.inputs("render")["properties"]["codec"]["enum"])
+
     def test_failed_stream_does_not_publish(self):
         def broken(t):
             raise ValueError("invalid frame")
@@ -60,6 +75,7 @@ if __name__ == "__main__":
     # Bind the shared contract tests without changing the release trees.
     test_core.Renderer = test_shadow_receivers.Renderer = renderer
     HeadlessTests.renderer = staticmethod(renderer)
+    HeadlessTests.device = args.device
     suite = unittest.TestSuite(unittest.defaultTestLoader.loadTestsFromModule(m)
                                for m in (test_core, test_shadow_receivers, sys.modules[__name__]))
     raise SystemExit(not unittest.TextTestRunner(verbosity=2).run(suite).wasSuccessful())

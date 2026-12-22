@@ -1,0 +1,72 @@
+# What can Ashen make on a Mac?
+
+[Set up once](ONBOARDING.md) · [Agent workflow](AGENTS.md) · [Shot reference](STUDIO.md) · [Troubleshooting](MAC.md#troubleshooting)
+
+## Choose a route
+
+| The user wants | Use | Start with |
+| --- | --- | --- |
+| A scene built from shapes, camera moves or precise edits | JSON through the CLI or [11 MCP tools](STUDIO.md#all-11-tools) | [Minimal scene](examples/start.json) · [Animated scene](examples/halo.json) |
+| A person, a portrait or a walk | [Procedural adult characters](CHARACTERS.md) through JSON, MCP or Python | [Editable person](examples/person.json) · `./run.sh agent board person` |
+| Original geometry, procedural motion, custom Metal or a soundtrack | Trusted Python through the local CLI | [Short shot](STUDIO.md#python-shots) · [Complete film with music](examples/observatory.py) |
+| A multi-shot title sequence with a score | One Python timeline for geometry, lens, shaders and music | [Astra 6.3 guide](ASTRA.md) · [Source](examples/astra_tidal_engine.py) |
+| A custom rendering loop, PNG sequence or reusable mesh | [Core](MAC.md#core-and-custom-scenes) | [Constructors](Ashen%20Core/API.md#constructors-and-limits) |
+| The original eight-second city flight | [Bridge](MAC.md#bridge) | `./run.sh photo` for the arch |
+
+> Skim a dark lake at dawn, then rise to reveal a city of gold rings.
+
+For this brief, use Python to place rings of different sizes along two banks, leaving a channel for the camera. Reuse one mesh, add `s.water()` and aim a low sun across it. In `build(s,t)`, ease the camera upward with `s.u`. Keep the skyline hidden behind a foreground ring until the rise. Check the reveal on a six-frame board, then preview the key moment at a larger size. A reflective lake can use the standard renderer.
+
+## Discover what works here
+
+Run from the checkout root. Ask for the full schema only when you need exact fields.
+
+| Question | CLI | MCP |
+| --- | --- | --- |
+| Which GPU, ray modes, MetalFX and HEVC settings can I use? | `./run.sh agent capabilities` | `ashen_capabilities` |
+| How do I build a minimal scene? | `./run.sh agent guide` | `ashen_guide` |
+| Which fields can I animate, and what are their ranges? | `./run.sh agent schema` | `ashen_schema` |
+| Which actions and arguments are available? | `./run.sh help`, `./run.sh agent --help`, `./run.sh shot --help` | `tools/list` |
+
+For [MCP over stdio](STUDIO.md#connecting-an-mcp-client), launch `./run.sh agent serve`. Pass a JSON object, built-in name or saved revision. Local files, stdin, Python, custom shaders and scoring require shell access. Review scripts before running them, even for a dry run.
+
+## Build and animate
+
+| Technique | Controls |
+| --- | --- |
+| [People](CHARACTERS.md) | `person` in JSON or `s.person()` in Python. Adjust body and face proportions, clothing and motion. Geometry and animation are generated locally. |
+| Shapes and scenery | `sphere`, `ring`, `box`, `cylinder`, `terrain`, `city`, `sparks`. Set ring thickness with `tube`, population with `count` for cities or sparks, and `seed` for repeatable procedural geometry. |
+| Custom models | Python `s.mesh` for indexed triangles. Pass reusable Core meshes to `s.add`. Use `lathe` for turned profiles, `prism` for extrusions and `Mesh` for custom normals. |
+| Materials and water | Hex color, roughness, metallic, grain, emission, reflection and shadow casting. Use `light.reflection_z` with a reflective surface or Python `s.water()` for one horizontal mirror plane. |
+| Atmosphere | Sun direction, color and power, ambient fill, shadows, distance fog, horizon and zenith colors, clouds and stars. |
+| Camera and motion | Eye, target, vertical field of view, XYZ translation, rotation and scale. [JSON tracks](STUDIO.md#scene-format) support linear or smooth interpolation for camera, light, transforms and numeric material fields. Python adds orbit, clipping planes and arbitrary per-frame logic. |
+| [Custom Metal](STUDIO.md#custom-metal) | `COMMON` for helpers, `SKY` for the background, `SURFACE` for tagged materials and `POST` for screen effects. Traced hits use Core materials. |
+| [Music and sound](STUDIO.md#python-shots) | Python `score(t)` supplies mono or stereo samples. FFmpeg adds 48 kHz stereo AAC. Use `./run.sh shot FILE.py score --film PATH` to replace audio on a completed shot without redrawing it. |
+
+JSON supports up to 60 seconds, 128 objects, 64 materials, 750,000 triangles and 1 MiB per scene. Python shots accept durations up to 3,600 seconds. Rendering is offline. [Measured timings](MAC.md#performance-on-the-m5-max)
+
+## Direct, revise and deliver
+
+The commands below follow `./run.sh agent`. Substitute a scene name, JSON file or revision for `SCENE`. For Python, use `./run.sh shot FILE.py` followed by `inspect`, `preview`, `board` or `render`.
+
+| Goal | Action |
+| --- | --- |
+| Read, validate or [revise](STUDIO.md#edit-without-losing-a-take) | `read SCENE`, `validate SCENE`, `edit SCENE --patch @changes.json`. Keep the returned revision for the next call. |
+| Check composition | `inspect SCENE --at 1` projects bounds. `frame start --subject orb --fill .75` saves a static camera in a new revision. Inspect a still for occlusion. |
+| Check motion and fine detail | `board SCENE` shows six moments. `preview SCENE --at 1 --size hd` shows one. Choose a time within the shot. Both are SDR. |
+| Control motion and focus | [Film](STUDIO.md#film-and-focus) defaults to four scene samples at 4K. Set shutter angle, lens opening, focus distance, bloom and detail. [Moving focus example](examples/escapement.py) |
+| [Smooth curves and round edges](STUDIO.md#automatic-geometry) | Applied automatically to Studio spheres, rings, boxes and cylinders. Use `--geometry original` for a faceted look. |
+| Choose [lighting and quality](STUDIO.md#choosing-render-quality) | `standard` for fast native raster. For ray reflections and one diffuse bounce choose `quick` (50% per axis with MetalFX), `cinema` (4 native samples) or `master` (8 native samples). |
+| Tune the image | [Override](STUDIO.md#overrides-and-planning) lighting, GI samples, spatial scaling, exposure and MSAA. Repeat quality flags on each draw. Check [which flags each action accepts](STUDIO.md#which-arguments-go-where). |
+| Plan the movie | `render SCENE --quality cinema --size 4k --fps 60 --dry-run` reports internal and output dimensions, frame count and format. Remove `--dry-run` to export. [4K60 example](STUDIO.md#a-4k60-shot) |
+| Choose [delivery](STUDIO.md#output) | Wide, portrait or square. Draft, HD, full HD or 4K at 24, 30 or 60 fps. H.264 SDR MP4 for sharing, ProRes 422 SDR MOV for editing or HEVC Main 10 PQ MP4 for HDR. |
+| [Verify the take](STUDIO.md#verify-a-take) | Open the returned file and receipt. Check framing, dimensions, duration, playback rate and audio. Keep the scene or script and dependencies for revisions. |
+
+## Other Mac workflows
+
+Run the commands below with `./run.sh` from the checkout root.
+
+- **[Core](MAC.md#core-and-custom-scenes)** — `core render` and `core sequence` use `colonnade`, `courtyard`, `mobile` or `meridian`. Control size, time, light and view. Use a fresh output path. `core doctor` checks shadows. `script FILE.py` runs a trusted Core program. [Ordered passes](mac/ashen_core/ordered_v1.py) support custom stages and sample timing.
+- **Gallery** — `gallery shot "Take 1"` or `gallery scene "Take 2"` creates editable examples in `takes/gallery/`. Add `--film` for a movie. Run `./run.sh gallery` to rebuild the local gallery.
+- **[Bridge](MAC.md#bridge)** — `still`, `preview`, `photo`, `gate`, `crossing` and `full` use a dedicated renderer. Adjust camera and lighting with `--edit`. Export PNG, MP4 or WebM. Use `compare` for two takes and `encode` to recover an MP4 from completed frames. Studio presets apply to Studio shots only.
+- **[Engine internals](MAC.md#code-map)** — source locations for the renderer, shaders, agent tools, Bridge and video encoding. [Windows kits](WINDOWS.md) have separate setup instructions.

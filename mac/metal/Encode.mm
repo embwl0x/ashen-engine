@@ -1,4 +1,4 @@
-// Ordered Ashen PNGs to a silent MP4. VideoToolbox hardware encoding is required.
+// Hardware video export from PNGs, RGB8 or native 10-bit bi-planar frames.
 #import <Accelerate/Accelerate.h>
 #import <AVFoundation/AVFoundation.h>
 #import <CoreGraphics/CoreGraphics.h>
@@ -7,6 +7,7 @@
 
 #include <algorithm>
 #include <cstdio>
+#include <cstring>
 
 using RenderFrame = const unsigned char *(*)(int);
 namespace {
@@ -64,9 +65,9 @@ bool drawPNG(const char *path, CVPixelBufferRef pixel) {
 }
 
 NSString *encode(AVAssetWriter *writer, const char *const *paths, int count, int fps,
-                 int width, int height, bool proRes, RenderFrame render) {
+                 int width, int height, bool proRes, bool hdr, RenderFrame render) {
     // About 26 Mbps at 1080p30 and 52 Mbps at 1080p60. Preserve fine, fast-moving detail.
-    const auto rate = std::clamp(14LL * width * height * fps / 33, 2000000LL, 80000000LL);
+    const auto rate = std::clamp(14LL * width * height * fps / 33, 2000000LL, 150000000LL);
     NSDictionary *settings = @{
         AVVideoCodecKey: AVVideoCodecTypeH264,
         AVVideoWidthKey: @(width), AVVideoHeightKey: @(height),
@@ -94,6 +95,25 @@ NSString *encode(AVAssetWriter *writer, const char *const *paths, int count, int
             AVVideoEncoderSpecificationKey: settings[AVVideoEncoderSpecificationKey]
         };
     }
+    if (hdr) {
+        settings = @{
+            AVVideoCodecKey: AVVideoCodecTypeHEVC,
+            AVVideoWidthKey: @(width), AVVideoHeightKey: @(height),
+            AVVideoEncoderSpecificationKey: settings[AVVideoEncoderSpecificationKey],
+            AVVideoColorPropertiesKey: @{
+                AVVideoColorPrimariesKey: AVVideoColorPrimaries_ITU_R_2020,
+                AVVideoTransferFunctionKey: AVVideoTransferFunction_SMPTE_ST_2084_PQ,
+                AVVideoYCbCrMatrixKey: AVVideoYCbCrMatrix_ITU_R_2020
+            },
+            AVVideoCompressionPropertiesKey: @{
+                AVVideoProfileLevelKey: (__bridge NSString *)kVTProfileLevel_HEVC_Main10_AutoLevel,
+                AVVideoAverageBitRateKey: @(rate),
+                AVVideoExpectedSourceFrameRateKey: @(fps),
+                AVVideoMaxKeyFrameIntervalKey: @(fps*2),
+                AVVideoAllowFrameReorderingKey: @NO
+            }
+        };
+    }
     if (![writer canApplyOutputSettings:settings forMediaType:AVMediaTypeVideo])
         return @"The requested hardware encoder does not support this output format.";
     auto input = [AVAssetWriterInput assetWriterInputWithMediaType:AVMediaTypeVideo
@@ -101,15 +121,15 @@ NSString *encode(AVAssetWriter *writer, const char *const *paths, int count, int
     input.expectsMediaDataInRealTime = NO;
     input.mediaTimeScale = 90000;
     NSDictionary *attributes = @{
-        (__bridge NSString *)kCVPixelBufferPixelFormatTypeKey: @(kCVPixelFormatType_32BGRA),
+        (__bridge NSString *)kCVPixelBufferPixelFormatTypeKey: @(hdr ? kCVPixelFormatType_420YpCbCr10BiPlanarVideoRange : kCVPixelFormatType_32BGRA),
         (__bridge NSString *)kCVPixelBufferWidthKey: @(width),
         (__bridge NSString *)kCVPixelBufferHeightKey: @(height),
         (__bridge NSString *)kCVPixelBufferIOSurfacePropertiesKey: @{},
-        (__bridge NSString *)kCVPixelBufferCGBitmapContextCompatibilityKey: @YES
+        (__bridge NSString *)kCVPixelBufferCGBitmapContextCompatibilityKey: @(!hdr)
     };
     auto adaptor = [AVAssetWriterInputPixelBufferAdaptor
         assetWriterInputPixelBufferAdaptorWithAssetWriterInput:input sourcePixelBufferAttributes:attributes];
-    if (![writer canAddInput:input]) return @"Cannot attach H.264 video track.";
+    if (![writer canAddInput:input]) return @"Cannot attach video track.";
     [writer addInput:input];
     writer.shouldOptimizeForNetworkUse = YES;
     if (![writer startWriting]) return writer.error.description ?: @"Could not start the video writer.";
@@ -122,7 +142,7 @@ NSString *encode(AVAssetWriter *writer, const char *const *paths, int count, int
     } pool;
     if (CVPixelBufferPoolCreate(nullptr, nullptr, (__bridge CFDictionaryRef)attributes,
                                 &pool.value) != kCVReturnSuccess)
-        return @"Could not create a BGRA input pool.";
+        return @"Could not create a video input pool.";
 
     for (int first = 0; first < count; first += batchSize) {
         @autoreleasepool {
@@ -147,14 +167,38 @@ NSString *encode(AVAssetWriter *writer, const char *const *paths, int count, int
                     auto pixel = batch.pixels[j];
                     if (CVPixelBufferLockBaseAddress(pixel, 0) != kCVReturnSuccess)
                         return @"Could not lock a video buffer.";
-                    vImage_Buffer src = {const_cast<unsigned char *>(rgb), vImagePixelCount(height),
-                                         vImagePixelCount(width), size_t(width)*3};
-                    vImage_Buffer dst = {CVPixelBufferGetBaseAddress(pixel), vImagePixelCount(height),
-                                         vImagePixelCount(width), CVPixelBufferGetBytesPerRow(pixel)};
-                    auto status = vImageConvert_RGB888toBGRA8888(&src, nullptr, 255, &dst,
-                                                                 false, kvImageNoFlags);
+                    bool converted = true;
+                    if (hdr) {
+                        converted = CVPixelBufferGetPlaneCount(pixel) == 2 &&
+                            CVPixelBufferGetPixelFormatType(pixel) == kCVPixelFormatType_420YpCbCr10BiPlanarVideoRange;
+                        const size_t row = size_t(width)*2;
+                        for (size_t plane=0; converted && plane<2; ++plane) {
+                            const size_t stride = CVPixelBufferGetBytesPerRowOfPlane(pixel, plane);
+                            const size_t rows = size_t(height) >> plane;
+                            auto dst = static_cast<unsigned char *>(CVPixelBufferGetBaseAddressOfPlane(pixel, plane));
+                            converted = dst && stride>=row && CVPixelBufferGetHeightOfPlane(pixel,plane)==rows;
+                            for (size_t y=0; converted && y<rows; ++y) {
+                                std::memcpy(dst + y*stride, rgb, row);
+                                rgb += row;
+                            }
+                        }
+                        CVBufferSetAttachment(pixel,kCVImageBufferColorPrimariesKey,
+                            kCVImageBufferColorPrimaries_ITU_R_2020,kCVAttachmentMode_ShouldPropagate);
+                        CVBufferSetAttachment(pixel,kCVImageBufferTransferFunctionKey,
+                            kCVImageBufferTransferFunction_SMPTE_ST_2084_PQ,kCVAttachmentMode_ShouldPropagate);
+                        CVBufferSetAttachment(pixel,kCVImageBufferYCbCrMatrixKey,
+                            kCVImageBufferYCbCrMatrix_ITU_R_2020,kCVAttachmentMode_ShouldPropagate);
+                    } else {
+                        vImage_Buffer src = {const_cast<unsigned char *>(rgb), vImagePixelCount(height),
+                                             vImagePixelCount(width), size_t(width)*3};
+                        vImage_Buffer dst = {CVPixelBufferGetBaseAddress(pixel), vImagePixelCount(height),
+                                             vImagePixelCount(width), CVPixelBufferGetBytesPerRow(pixel)};
+                        auto status = vImageConvert_RGB888toBGRA8888(&src, nullptr, 255, &dst,
+                                                                     false, kvImageNoFlags);
+                        converted = status == kvImageNoError;
+                    }
                     CVPixelBufferUnlockBaseAddress(pixel, 0);
-                    if (status != kvImageNoError) return @"RGB conversion failed.";
+                    if (!converted) return @"Unexpected video buffer format or conversion failure.";
                 } else if (!batch.decoded[j]) {
                     return [NSString stringWithFormat:@"Cannot decode %s at %d×%d.", paths[first+j], width, height];
                 }
@@ -184,8 +228,8 @@ NSString *encode(AVAssetWriter *writer, const char *const *paths, int count, int
 }
 } // namespace
 
-extern "C" int ashen_video_stream(const char *output, const char *const *paths, int count, int fps,
-                                 int width, int height, char *error, size_t capacity, RenderFrame render) {
+static int writeMovie(const char *output, const char *const *paths, int count, int fps,
+                                 int width, int height, char *error, size_t capacity, RenderFrame render, bool hdr) {
     @autoreleasepool {
         const bool proRes = [fileURL(output).pathExtension isEqualToString:@"mov"];
         AVAssetWriter *writer = nil;
@@ -193,7 +237,7 @@ extern "C" int ashen_video_stream(const char *output, const char *const *paths, 
         @try {
             NSError *err = nil;
             writer = [[AVAssetWriter alloc] initWithURL:fileURL(output) fileType:(proRes ? AVFileTypeQuickTimeMovie : AVFileTypeMPEG4) error:&err];
-            failure = writer ? encode(writer, paths, count, fps, width, height, proRes, render)
+            failure = writer ? encode(writer, paths, count, fps, width, height, proRes, hdr, render)
                              : (err.description ?: @"Cannot create the movie file.");
         } @catch (NSException *e) {
             failure = e.description;
@@ -203,6 +247,16 @@ extern "C" int ashen_video_stream(const char *output, const char *const *paths, 
         std::snprintf(error, capacity, "%s", failure.UTF8String);
         return 1;
     }
+}
+
+extern "C" int ashen_video_hdr(const char *output, const char *const *paths, int count, int fps,
+                               int width, int height, char *error, size_t capacity, RenderFrame render) {
+    return writeMovie(output, paths, count, fps, width, height, error, capacity, render, true);
+}
+
+extern "C" int ashen_video_stream(const char *output, const char *const *paths, int count, int fps,
+                                  int width, int height, char *error, size_t capacity, RenderFrame render) {
+    return writeMovie(output, paths, count, fps, width, height, error, capacity, render, false);
 }
 
 extern "C" int ashen_video_movie(const char *output, const char *const *paths, int count, int fps,

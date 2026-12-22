@@ -22,6 +22,7 @@ The first render compiles the kernels. Check that the doctor returns `passed: tr
 ## Render
 
 ```sh
+python -I -B gpu agent capabilities
 python -I -B gpu agent preview start --at 0.75
 python -I -B gpu agent board start
 python -I -B gpu agent render start --size 4k --samples 4 --fps 60
@@ -38,7 +39,7 @@ For a trusted local [Python shot](../STUDIO.md#python-shots), use `python -I -B 
 2. Warp builds a triangle acceleration structure on the selected device. The ray kernel evaluates direct light, shadow visibility, material highlights, procedural sky, fog and one planar reflection. Choose 1, 2 or 4 spatial samples per pixel. Ray shadows ignore the Metal shadow-map resolution.
 3. The renderer returns RGB8 to Studio for image output or streaming through FFmpeg. A higher sample count can soften jagged edges. Detail and realism still depend on geometry, animation, lighting and the shader.
 
-This backend implements its own shading. Metal-specific `COMMON`, `SKY`, `SURFACE` and `POST` hooks require the Mac launcher. The two renderers can produce different images. Bridge is outside the CUDA port.
+Use the standard SDR preset at all sizes, including 4K. The CLI and MCP expose samples and geometry options for this backend. Use the Mac launcher for Film, Cinema, Master, MetalFX and HDR. This backend implements its own shading. Metal-specific `COMMON`, `SKY`, `SURFACE` and `POST` hooks require the Mac launcher. The two renderers can produce different images. Bridge is outside the CUDA port.
 
 ## Validation scope
 
