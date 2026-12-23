@@ -18,8 +18,8 @@ jobs:
     runs-on: ${{ matrix.os }}
     timeout-minutes: 30
     steps:
-      - uses: actions/checkout@v4
-      - uses: astral-sh/setup-uv@v6
+      - uses: actions/checkout@v7
+      - uses: astral-sh/setup-uv@v7
       - name: Install Mesa EGL (software OpenGL, no GPU or display)
         run: sudo apt-get update && sudo apt-get install -y --no-install-recommends libegl1 libgl1-mesa-dri
       - name: Install headers for the two packages built from source on ARM
@@ -46,7 +46,7 @@ jobs:
           ./run.sh agent render keyfall --size draft --fps 24 --impacts
       - name: Bridge draft still
         run: ./run.sh still
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v7
         if: always()
         with:
           name: renders-${{ matrix.os }}
@@ -61,8 +61,10 @@ jobs:
     runs-on: ubuntu-24.04
     timeout-minutes: 20
     steps:
-      - uses: actions/checkout@v4
-      - uses: astral-sh/setup-uv@v6
+      - uses: actions/checkout@v7
+      - uses: astral-sh/setup-uv@v7
+      - name: Install FFmpeg for movie export
+        run: sudo apt-get update && sudo apt-get install -y --no-install-recommends ffmpeg
       - name: Install the pinned packages
         run: |
           uv venv --managed-python --python 3.14 .venv
@@ -71,7 +73,9 @@ jobs:
         run: .venv/bin/python -I -B gpu/test_backend.py --device cpu
       - name: Character preview
         run: .venv/bin/python -I -B gpu --device cpu agent preview person --at 0.8
-      - uses: actions/upload-artifact@v4
+      - name: Movie
+        run: .venv/bin/python -I -B gpu --device cpu agent render keyfall --size draft --fps 24 --impacts
+      - uses: actions/upload-artifact@v7
         if: always()
         with:
           name: renders-warp-cpu
@@ -82,8 +86,8 @@ jobs:
     runs-on: macos-15
     timeout-minutes: 20
     steps:
-      - uses: actions/checkout@v4
-      - uses: astral-sh/setup-uv@v6
+      - uses: actions/checkout@v7
+      - uses: astral-sh/setup-uv@v7
       - name: Set up and build the Metal library
         run: ./run.sh setup
       - name: Metal shadow check
@@ -93,7 +97,7 @@ jobs:
           ./run.sh agent preview start --at 0.8
           ./run.sh agent preview person --at 0.8
           ./run.sh shot examples/astra_tidal_engine.py --at 4.95
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v7
         if: always()
         with:
           name: renders-mac

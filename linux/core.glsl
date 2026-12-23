@@ -152,7 +152,8 @@ out vec3 vAlbedo;
 out vec3 vFinish;
 out float vReflection;
 out float vEmission;
-out float vTag;
+// Hooks compare tags with ==. Interpolation can turn 5 into 4.9999995.
+flat out float vTag;
 // Keep the receiver position on the covered triangle at multisample edges.
 centroid out vec4 vLightClip;
 void main() {
@@ -175,7 +176,7 @@ in vec3 vAlbedo;
 in vec3 vFinish;
 in float vReflection;
 in float vEmission;
-in float vTag;
+flat in float vTag;
 centroid in vec4 vLightClip;
 out vec4 fragColor;
 uniform sampler2D shadowMap;
