@@ -246,6 +246,24 @@ class Export(unittest.TestCase):
             path = encode.write(Path(folder) / "film.mp4", frames, 30, 64, 36)
             self.assertGreater(path.stat().st_size, 0)
 
+class NvidiaEgl(unittest.TestCase):
+    """An NVIDIA GPU whose EGL driver is not registered should get a clear hint, nothing else."""
+
+    def test_hint_only_when_software_and_unregistered(self):
+        from unittest import mock
+        if str(LINUX) not in sys.path:
+            sys.path.insert(0, str(LINUX))
+        import gl
+        with mock.patch.object(gl.shutil, "which", return_value="/usr/bin/nvidia-smi"), \
+                mock.patch.object(gl.os.path, "exists", return_value=False), \
+                mock.patch.object(gl.os.path, "isfile", side_effect=lambda p: p == gl.NVIDIA_EGL[0]):
+            hint = gl.nvidia_egl_hint("llvmpipe (LLVM 20.1, 256 bits)")
+            self.assertIn("register-nvidia-egl.sh", hint)
+            self.assertIn(gl.NVIDIA_EGL[0], hint)
+            self.assertIsNone(gl.nvidia_egl_hint("NVIDIA L4/PCIe/SSE2"))
+        with mock.patch.object(gl.shutil, "which", return_value=None):
+            self.assertIsNone(gl.nvidia_egl_hint("llvmpipe (LLVM 20.1, 256 bits)"))
+
 
 if __name__ == "__main__":
     unittest.main()

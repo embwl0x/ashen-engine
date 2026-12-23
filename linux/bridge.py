@@ -184,6 +184,9 @@ def main(argv):
         if software and args.require_gpu:
             raise SystemExit(f"{name} is a software rasteriser. Drop --require-gpu or check ASHEN_EGL_DEVICE.")
         note = " (software, expect long renders)" if software else ""
+        hint = gl.nvidia_egl_hint(name)
+        if hint:
+            print(hint, flush=True)
         print(f"OpenGL · {name}{note} · {len(frames)} frames at {fps} fps", flush=True)
         audit = RenderAudit(scene, out)
         try:
