@@ -494,7 +494,7 @@ class Person:
         u = min(1.,max(0.,1+blink_t/.065),max(0.,1-(blink_t-.022)/.119))
         blink = get("blink",u*u*(3-2*u))
         beat = time*1.37+self.seed*.41
-        hold = int(beat)
+        hold = int(np.floor(beat))
         u = min(1.,(beat-hold)/.085)
         slide = u*u*(3-2*u)
         def fixation(i):
