@@ -246,6 +246,8 @@ def main():
     p.add_argument("--end", type=int, default=55 * FPS)
     p.add_argument("--step", type=int, default=1)
     p.add_argument("--blur", type=int, default=1, help="Sub-frames per frame for a 180-degree shutter")
+    p.add_argument("--quality", default="standard", choices=("standard", "high"),
+                   help="high: film finish plus screen-space occlusion, reflections and bounce light")
     p.add_argument("--out", type=Path, required=True, help=".mp4 for a segment, or a folder for PNG stills")
     args = p.parse_args()
     w, h = SIZES[args.size]
@@ -253,11 +255,18 @@ def main():
     frames = range(args.start, args.end, args.step)
     shadow = 2048 if w >= 1920 else 1024
     started = time.perf_counter()
-    with Renderer(w, h, shadow, args.samples, source=shot.source) as renderer:
+    high = args.quality == "high"
+    options = dict(lighting="gi", gi_samples=4, subframes=max(4, args.blur), bloom=.085, detail=.16) if high else {}
+    with Renderer(w, h, shadow, 1 if high else args.samples, source=shot.source, **options) as renderer:
         def draw(k):
             t = k / FPS
             if t >= 51.6:  # The logo covers the frame on white from here.
                 return composite(np.full((h, w, 3), 255, np.uint8), t)
+            if high:
+                # One pose per subframe across a 180-degree shutter, combined by the renderer.
+                n = options["subframes"]
+                poses = (shot.frame(max(0., t + ((i + .5) / n - .5) * (.5 / FPS))) for i in range(n))
+                return composite(renderer.submit(poses, t)().astype(np.float32), t)
             acc = None
             for i in range(args.blur):
                 ts = t + (i / args.blur - .25) * (.5 / FPS) if args.blur > 1 else t
