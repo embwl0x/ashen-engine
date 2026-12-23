@@ -35,7 +35,7 @@ void check(id object, const char *what, NSError *error = nil) {
 // floats and the renderer fills in the mesh addresses.
 struct Object {
     float place[12], turn[12], albedo[4], finish[4];
-    uint64_t points, normals, surface, smoke, corners, unused;
+    uint64_t points, normals, surface, smoke, corners, later;
 };
 static_assert(sizeof(Object) == 176);
 constexpr NSUInteger rowBytes = 3 * sizeof(float);
@@ -94,6 +94,7 @@ struct CoreRenderer {
     // an object, a mesh or the light moves.
     struct Run { NSUInteger first, count; const Mesh *mesh; };
     std::vector<Object> pose;
+    std::vector<Mesh *> live;   // every mesh this pose reads, both ends of the shutter
     std::vector<uint64_t> cast; // mesh names in draw order, with the shadow flag
     std::vector<Run> drawn, casting;
     std::vector<id<MTLResource>> vertexMemory;
@@ -337,32 +338,46 @@ struct CoreRenderer {
         ++builds;
     }
 
-    // Returns false when this pose is already on the GPU.
-    bool place(const float *records, Mesh *const *order, const uint8_t *casts, NSUInteger count, bool known) {
-        std::vector<Object> next(count);
+    // Returns false when this pose is already on the GPU. No records means the
+    // caller knows that it is. A second set of records and meshes describes the
+    // same objects as the shutter closes.
+    bool place(const float *records, Mesh *const *order, const uint8_t *casts, NSUInteger count, bool known,
+               const float *closing, Mesh *const *closingOrder) {
+        if (!records && count) {
+            if (!known || cast.size() != count) throw std::runtime_error("This pose is no longer on the GPU");
+            return false;
+        }
+        const NSUInteger total = closing ? 2*count : count;
+        std::vector<Object> next(total);
         std::vector<uint64_t> members(count);
-        for (NSUInteger i = 0; i < count; ++i) {
+        for (NSUInteger i = 0; i < total; ++i) {
+            const bool end = i >= count;
             auto &o = next[i];
-            std::memcpy(&o, records + 32*i, 32*sizeof(float));
-            const Mesh &m = *order[i];
-            members[i] = 2*m.name + (casts[i] != 0);
+            std::memcpy(&o, end ? closing + 32*(i-count) : records + 32*i, 32*sizeof(float));
+            const Mesh &m = end ? *closingOrder[i-count] : *order[i];
+            if (end && (m.count != order[i-count]->count || m.detail != order[i-count]->detail))
+                throw std::runtime_error("A mesh changed its layout during the exposure");
+            if (!end) members[i] = 2*m.name + (casts[i] != 0);
             const uint64_t base = m.memory.data.gpuAddress, block = m.count*rowBytes;
             o.points = base;
             o.normals = base + block;
             o.surface = m.detail == 6 ? base + 2*block : 0;
             o.smoke = m.detail == 1 ? base + 2*block : 0;
             o.corners = m.corners ? base + m.cornerOffset : 0;
-            o.unused = 0;
+            o.later = 0;
         }
-        if (known && members == cast &&
+        if (!closing && known && members == cast && pose.size() == count &&
             (!count || !std::memcmp(next.data(), pose.data(), count*sizeof(Object)))) return false;
         pose = std::move(next);
         cast = std::move(members);
-        drawn.clear(); casting.clear(); vertexMemory.clear();
+        drawn.clear(); casting.clear(); vertexMemory.clear(); live.clear();
         if (!count) return true;
         recycle(objects);
-        objects = reserve(count*sizeof(Object));
-        std::memcpy(objects.data.contents, pose.data(), count*sizeof(Object));
+        objects = reserve(total*sizeof(Object));
+        if (closing)
+            for (NSUInteger i = 0; i < count; ++i)
+                pose[i].later = objects.data.gpuAddress + (count + i)*sizeof(Object);
+        std::memcpy(objects.data.contents, pose.data(), total*sizeof(Object));
         // Keep the draw order. It settles ties between coplanar surfaces.
         auto extend = [&](std::vector<Run> &runs, NSUInteger i) {
             if (!runs.empty() && runs.back().first + runs.back().count == i && order[i-1] == order[i])
@@ -373,9 +388,13 @@ struct CoreRenderer {
         for (NSUInteger i = 0; i < count; ++i) {
             extend(drawn, i);
             if (casts[i]) extend(casting, i);
-            if (order[i]->seen != serial) {
-                order[i]->seen = serial;
-                vertexMemory.push_back(order[i]->memory.data);
+        }
+        for (NSUInteger i = 0; i < total; ++i) {
+            Mesh *m = i < count ? order[i] : closingOrder[i-count];
+            if (m->seen != serial) {
+                m->seen = serial;
+                live.push_back(m);
+                vertexMemory.push_back(m->memory.data);
             }
         }
         return true;
@@ -486,14 +505,15 @@ struct CoreRenderer {
     }
 
     void draw(const float *records, Mesh *const *order, const uint8_t *casts, NSUInteger count,
-              const float *view, const float *reflected, int output) {
+              const float *view, const float *reflected, int output,
+              const float *closing, Mesh *const *closingOrder) {
         const bool trace = (flags & Trace) && count;
         Slot slot(slots);
         ++serial;
         const bool known = std::exchange(posed, false); // until this pose is safely encoded
-        const bool moved = place(records, order, casts, count, known);
+        const bool moved = place(records, order, casts, count, known, closing, closingOrder);
         const bool relit = moved || std::memcmp(sunMatrix, view + 32, sizeof(sunMatrix));
-        for (NSUInteger i = 0; i < count; ++i) order[i]->memory.lastUse = serial;
+        if (count) for (Mesh *m : live) m->memory.lastUse = serial;
         Command cmd = [queue commandBuffer];
         check(cmd, "No Metal command buffer");
         if (trace && moved) buildWorld(cmd, order, count);
@@ -512,7 +532,10 @@ struct CoreRenderer {
         }
         if (reflected) {
             if (!mirror) {
-                NSUInteger mw = MAX(1ul, width / 2), mh = MAX(1ul, height / 2);
+                // Film settles the jagged edges of a reflection over its samples,
+                // so it can afford every pixel. Single frames stay at half size.
+                const NSUInteger shrink = flags & Accumulate ? 1 : 2;
+                NSUInteger mw = MAX(1ul, width / shrink), mh = MAX(1ul, height / shrink);
                 mirrorSky = samples == 1 ? sky : pipeline(@"coreBackground", @"coreSky", colorFormat, 1);
                 mirrorSurface = samples == 1 ? surface : pipeline(@"coreGeometry", @"coreSurface", colorFormat, 1);
                 mirrorDepth = texture(depthFormat, mw, mh, 1, true);
@@ -675,11 +698,13 @@ extern "C" void ashen_mesh_bounds(const float *const *points, const size_t *coun
 // from 0 to 2, which stays reserved until ashen_core_read collects it.
 extern "C" int ashen_core_draw(void *handle, const float *records, void *const *meshes, const uint8_t *casts,
                               size_t count, const float *view, const float *reflected,
-                              int output, char *error, size_t length) {
+                              int output, const float *closing, void *const *closingMeshes,
+                              char *error, size_t length) {
     @autoreleasepool {
         try {
             static_cast<CoreRenderer *>(handle)->draw(records, reinterpret_cast<Mesh *const *>(meshes), casts,
-                                                      count, view, reflected, output);
+                                                      count, view, reflected, output, closing,
+                                                      reinterpret_cast<Mesh *const *>(closingMeshes));
             return 0;
         } catch (const std::exception &e) {
             std::snprintf(error, length, "%s", e.what());

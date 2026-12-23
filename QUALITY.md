@@ -14,6 +14,8 @@ For an engine improvement pass, choose the first open item in scope or a documen
 - [x] **Hand direction.** Reviewed six close-up poses with `hero.left_hand`. The index finger stays extended as the other fingers curl, then the palm turns and opens. Smoothed the wrist and checked all five fingertip coordinates.
 - [x] **Grasp and release.** Reviewed the mug pickup and two-hand carrier on Metal. Each 72-frame movie had 37 full-hold samples per active hand and zero missed anchors. Also inspected a rotated mug and an out-of-reach placement. Corrected the little finger crossing the handle. Finger contact remains an approximation.
 - [x] **Seated posture and reach.** Compared three builds from front, profile and three-quarter views. Adjusted shoulder motion, folds at bent elbows and knees, seated hip volume, jacket clearance and hands resting on thighs. Checked the transition in `arrival`. Loose cloth and body collision are still open.
+- [x] **Fast motion.** Compared a blended 32-sample shutter with 32 separate poses at 1280 × 720. The frame took 30 ms instead of 232 ms on the M5 Max, with a mean difference of 0.1 of 255 levels. Bars turning at 30 and 300 degrees a second blend. At 3,000 they take a pose per sample and match exactly.
+- [x] **Cloth.** Reviewed a six-second export of [Standard](examples/standard.py) with a gust at 2.2 s. The panel folds, lifts and settles. Cloth can pass through itself.
 
 ## People and physical interaction
 

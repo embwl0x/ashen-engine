@@ -5,6 +5,7 @@ Meshes stay on the GPU in their own coordinates. Each pose sends one short
 record per object, and the GPU places, shades and traces the shared meshes.
 """
 import ctypes as ct
+from copy import copy
 from functools import cache, lru_cache, partial
 from itertools import product
 from pathlib import Path
@@ -27,7 +28,7 @@ def _library():
     ptr, uint, size, char = ct.c_void_p, ct.c_uint, ct.c_size_t, ct.c_char_p
     lib.ashen_core_create.argtypes = [uint, uint, uint, uint, char, char, size, uint, uint, uint]
     lib.ashen_core_create.restype = ptr
-    lib.ashen_core_draw.argtypes = [ptr, ptr, ptr, ptr, size, ptr, ptr, ct.c_int, char, size]
+    lib.ashen_core_draw.argtypes = [ptr, ptr, ptr, ptr, size, ptr, ptr, ct.c_int, ptr, ptr, char, size]
     lib.ashen_core_draw.restype = ct.c_int
     lib.ashen_core_read.argtypes = [ptr, uint, ptr, char, size]
     lib.ashen_core_read.restype = ct.c_int
@@ -119,6 +120,19 @@ def _sun_matrix(low, high, direction):
     proj[0, 0], proj[1, 1], proj[2, 2] = np.array([2., 2., -2.]) / (upper - lower)
     proj[:3, 3] = -(upper + lower) / (upper - lower) * np.array([1, 1, -1])
     return proj @ view
+
+
+def _seen(swarm, view, plane):
+    """Which copies can touch the frame, directly or in the water below them."""
+    p, reach = swarm.records[:, 3:12:4], swarm.reach
+    sides = np.array([view[3]+s*view[k] for k in (0, 1) for s in (1, -1)]+[view[3]+view[2]])
+    sides = (sides/np.linalg.norm(sides[:, :3], axis=1, keepdims=True)).astype("f4")
+    inside = lambda q: ((q @ sides[:, :3].T + sides[:, 3]) > -1.05*reach[:, None]).all(axis=1)
+    keep = inside(p)
+    if plane is not None:
+        keep |= inside(p*np.float32([1, 1, -1])+np.float32([0, 0, 2*plane]))
+        keep &= p[:, 2]+reach > plane
+    return keep
 
 
 class Renderer:
@@ -246,6 +260,14 @@ class Renderer:
         direction = unit(scene.sun.direction, "sun direction")
         if not count:
             return np.empty((0, 32), "f4"), None, None, False, np.eye(4), items
+        if any(hasattr(item, "records") for item in items):
+            return self._crowd(items, shadows, direction)
+        records, handles, casts, shaded, box, held = self._singles(items, shadows)
+        light = np.eye(4) if box is None else _sun_matrix(*box, direction)
+        return records, handles, casts, shaded, light, held
+
+    def _singles(self, items, shadows):
+        count = len(items)
         uploads = [self._mesh(item.mesh) for item in items]
         handles = np.array([u.handle for u in uploads], np.uint64)
         casts = np.array([item.casts_shadow for item in items], np.uint8)
@@ -261,7 +283,7 @@ class Renderer:
         grid[:, :, 3] = finish[:, :3]
         records[:, 24:] = finish[:, 3:]
         lit = np.flatnonzero(casts) if shadows else ()
-        light = np.eye(4)
+        bounds = None
         if len(lit):
             box = np.empty((len(lit), 6), "f4")
             points = np.array([uploads[i].address for i in lit], np.uint64)
@@ -271,9 +293,34 @@ class Renderer:
                                         len(lit), box.ctypes.data)
             low = (box[:, :3] + places[lit]).min(axis=0)
             high = (box[:, 3:] + places[lit]).max(axis=0)
-            light = _sun_matrix(low, high, direction)
+            bounds = low, high
         # Hold the objects so their meshes outlive this pose on the GPU.
-        return records, handles, casts, len(lit) > 0, light, [item.mesh for item in items]
+        return records, handles, casts, len(lit) > 0, bounds, [item.mesh for item in items]
+
+    def _crowd(self, items, shadows, direction):
+        """Join swarms, which bring their own records, with single objects."""
+        blocks, handles, casts, low, high, start = [], [], [], [], [], 0
+        while start < len(items):
+            item, end = items[start], start+1
+            if hasattr(item, "records"):
+                blocks.append(item.records)
+                handles.append(np.full(item.count, self._mesh(item.mesh).handle, np.uint64))
+                casts.append(np.full(item.count, item.casts_shadow, np.uint8))
+                box = item.low, item.high
+            else:
+                while end < len(items) and not hasattr(items[end], "records"):
+                    end += 1
+                records, mesh, cast, _, box, _ = self._singles(items[start:end], shadows)
+                blocks.append(records)
+                handles.append(mesh)
+                casts.append(cast)
+            if shadows and casts[-1].any() and box is not None:
+                low.append(box[0])
+                high.append(box[1])
+            start = end
+        light = _sun_matrix(np.min(low, axis=0), np.max(high, axis=0), direction) if low else np.eye(4)
+        return (np.concatenate(blocks), np.concatenate(handles), np.concatenate(casts),
+                bool(low), light, [item.mesh for item in items])
 
     def _prepare(self,scene,shadows):
         # Only immutable Studio geometry gets a token. Any moving pose,
@@ -317,7 +364,52 @@ class Renderer:
                 result = self._sample(scene,camera,shadows,i,frame_time,self._prepare(scene,shadows))
             return result
 
-    def _sample(self, scene, camera, shadows, i, frame_time, geometry=None):
+    def sweep(self, opening, closing, frame_time, *, shadows=True):
+        """Start a frame from the two poses at either end of its exposure.
+
+        Both poses go up once and the GPU makes every sample between them, so
+        32 samples cost the host the same as two. The objects must match one
+        to one: the same order, and the same layout in meshes that deform.
+        """
+        if self._trace or self._aperture:
+            raise ValueError("A swept shutter needs raster lighting and a closed-down lens")
+        (first, a), (last, b) = opening, closing
+        with self._lock:
+            geometry = self._pair(first, last, a, b, shadows)
+            for i in range(self._subframes):
+                k = (i+.5)/self._subframes
+                between = lambda x, y: (1-k)*np.asarray(x, float)+k*np.asarray(y, float)
+                scene = copy(first)
+                scene.surface_time = float(between(first.surface_time, last.surface_time))
+                if hasattr(first, "area_position"):
+                    scene.area_position = tuple(between(first.area_position, last.area_position))
+                camera = Camera(tuple(between(a.eye, b.eye)), tuple(between(a.target, b.target)),
+                                float(between(a.fov, b.fov)), a.near, a.far)
+                result = self._sample(scene, camera, shadows, i, frame_time, geometry, k)
+            return result
+
+    def _pair(self, first, last, a, b, shadows):
+        starts, ends = list(first.objects), list(last.objects)
+        if len(starts) != len(ends):
+            raise ValueError("Objects may not appear or leave during a swept exposure")
+        plane = first.reflection_z
+        views = [c.matrix(self.width/self.height) for c in (a, b)]
+        for i, (x, y) in enumerate(zip(starts, ends)):
+            if hasattr(x, "records") != hasattr(y, "records") or getattr(x, "count", 1) != getattr(y, "count", 1):
+                raise ValueError("Objects may not change count during a swept exposure")
+            if len(x.mesh.positions) != len(y.mesh.positions) or hasattr(x.mesh, "surface") != hasattr(y.mesh, "surface"):
+                raise ValueError("Meshes may not change layout during a swept exposure")
+            if hasattr(x, "records") and not x.casts_shadow:
+                # Copies outside the frame and its reflection cost a draw each.
+                keep = _seen(x, views[0], plane) | _seen(y, views[1], plane)
+                starts[i], ends[i] = x.subset(keep), y.subset(keep)
+        first, last = copy(first), copy(last)
+        first.objects, last.objects = starts, ends
+        head, tail = self._place(first, shadows), self._place(last, False)
+        self._geometry_key = self._packed = None
+        return (*head, tail[0], tail[1], tail[5])
+
+    def _sample(self, scene, camera, shadows, i, frame_time, geometry=None, moment=0):
         if not np.isfinite([scene.ambient, scene.fog]).all() or min(scene.ambient, scene.fog) < 0:
             raise ValueError("ambient and fog must be finite and nonnegative")
         horizon = vector(scene.horizon, "horizon")
@@ -352,9 +444,11 @@ class Renderer:
         plane = float(scene.reflection_z) if reflection else 0.0
         if not np.isfinite([plane, scene.surface_time]).all():
             raise ValueError("reflection_z and surface_time must be finite")
-        records, handles, casts, shaded, light, _ = geometry
-        if self._uploaded is geometry:
+        records, handles, casts, shaded, light, _, *closing = geometry
+        known = self._uploaded is geometry
+        if known:
             self._device["geometry_reuses"] += 1
+        swept = bool(closing) and not known
 
         def view(matrix, position, mirror_mode):
             # Layout matches CoreView in Core.metal, with column-major matrices.
@@ -368,7 +462,7 @@ class Renderer:
                 (*self._internal, shaded, mirror_mode),
                 (getattr(scene, 'clouds', 0), getattr(scene, 'stars', 0), self._gi, self._exposure),
                 (*jitter, i, total),
-                (self._bloom, self._detail, frame_time, 0),
+                (self._bloom, self._detail, frame_time, moment),
                 (*getattr(scene,"area_position",(0,0,0)),getattr(scene,"area_radius",0)),
             ]
             return values
@@ -393,11 +487,12 @@ class Renderer:
                     raise RuntimeError("Collect an earlier frame before starting another")
                 output = self._outputs.pop()
             status = self._lib.ashen_core_draw(
-                self._handle, records.ctypes.data,
+                self._handle, None if closing and known else records.ctypes.data,
                 None if handles is None else handles.ctypes.data,
                 None if casts is None else casts.ctypes.data, len(records),
                 main.ctypes.data, None if reflected is None else reflected.ctypes.data,
-                output, error, len(error),
+                output, closing[0].ctypes.data if swept else None,
+                closing[1].ctypes.data if swept and closing[1] is not None else None, error, len(error),
             )
         if status:
             if output >= 0:
