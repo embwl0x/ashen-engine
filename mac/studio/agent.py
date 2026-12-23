@@ -395,6 +395,18 @@ def main(argv, script=False, *, backend=None, launcher="./run.sh"):
     parser.add_argument("--geometry", choices=OPTIONS["geometry"]["enum"], help=OPTIONS["geometry"]["description"])
     if backend:
         parser.add_argument("--quality", choices=backend.options["quality"]["enum"])
+        # A backend lists the film and lighting options it supports.
+        for key in ("subframes","shutter","aperture","focus","bloom","detail"):
+            if key in backend.options:
+                parser.add_argument("--"+key, type=int if key=="subframes" else float,
+                                    help=backend.options[key].get("description"))
+        if "lighting" in backend.options:
+            parser.add_argument("--lighting", choices=backend.options["lighting"]["enum"],
+                                help=backend.options["lighting"].get("description"))
+        if "gi_samples" in backend.options:
+            parser.add_argument("--gi-samples", type=int, help="Diffuse rays per shaded pixel, 1 to 64")
+        if "exposure" in backend.options:
+            parser.add_argument("--exposure", type=float, help="Exposure in stops, -6 to 6")
     else:
         parser.add_argument("--quality", choices=list(PRESETS), help=OPTIONS["quality"]["description"])
         for key in ("subframes","shutter","aperture","focus","bloom","detail"):

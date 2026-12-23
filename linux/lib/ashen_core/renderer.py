@@ -4,13 +4,19 @@ Copyright 2026 Nick, Apache-2.0. See Ashen Core/NOTICE and LICENSE.txt.
 Draws the same passes as the Mac: a sun shadow map with caster slopes, an
 optional half-size mirror view, the multisampled camera view and a final
 per-pixel pass that runs the shot's POST hook. Geometry is rebuilt per frame.
+
+Film settings (subframes, shutter, lens, bloom, detail, exposure) work in linear
+light like the Metal renderer. Metal traces rays for lighting="reflections" and
+"gi". OpenGL has no ray tracing here, so those modes use screen-space passes
+instead: ambient occlusion, reflections of what is on screen and, for "gi", one
+diffuse bounce. Standard settings draw exactly what they always drew.
 """
 from contextlib import ExitStack
 from hashlib import sha256
 from itertools import product
 from pathlib import Path
 import re
-from threading import Lock
+from threading import RLock
 
 import moderngl as gl
 import numpy as np
@@ -21,12 +27,17 @@ from .scene import Camera, Scene, unit, vector, view_matrix
 SOURCE = Path(__file__).resolve().parents[2] / "core.glsl"
 PROGRAMS = {"caster": ("caster.vert", "caster.frag"), "sky": ("screen.vert", "sky.frag"),
             "surface": ("surface.vert", "surface.frag"), "post": ("screen.vert", "post.frag")}
+FILM = {"integrate": ("screen.vert", "integrate.frag"), "highlights": ("screen.vert", "highlights.frag")}
+SCREEN = {"light": ("screen.vert", "light.frag"), "ao": ("screen.vert", "ao.frag"), "ssr": ("screen.vert", "ssr.frag"),
+          "gi": ("screen.vert", "gi.frag"), "compose": ("screen.vert", "compose.frag")}
+TRACED = {"ssr.frag", "gi.frag"}  # these also take the shared "trace" section
+VIEW_VECTORS = 21
 VERTEX = "3f 3f 3f 3f 1f 1f 1f"
 ATTRIBUTES = ("point", "normal", "albedo", "finish", "reflection", "emission", "tag")
 LOCAL = " 3f", ("local",)  # only for a hook that reads in.local
 
 
-def sections(source):
+def sections(source, kind=()):
     """Split core.glsl into named sections. Returns {name: text}."""
     if isinstance(source, bytes):
         source = source.decode()
@@ -42,16 +53,26 @@ def sections(source):
     if name:
         parts[name] = "\n".join(lines) + "\n"
     missing = {"prelude", "fragment"} | {s for pair in PROGRAMS.values() for s in pair}
+    if "screen" in kind:
+        missing |= {"trace"} | {s for pair in SCREEN.values() for s in pair}
+    if "film" in kind:
+        missing |= {s for pair in FILM.values() for s in pair}
     missing -= set(parts)
     if missing:
         raise ValueError(f"Core shader source is missing sections: {sorted(missing)}")
     return parts
 
 
-def stage_source(parts, stage):
+def stage_source(parts, stage, defines=None):
     text = parts["prelude"]
+    if defines:
+        # Defines must follow the version line, which opens the prelude.
+        head, _, rest = text.partition("#version 410 core\n")
+        text = head + "#version 410 core\n" + "".join(f"#define {k} {int(v)}\n" for k, v in defines.items()) + rest
     if stage.endswith(".frag"):
         text += parts["fragment"]
+    if stage in TRACED:
+        text += parts["trace"]
     return text + parts[stage]
 
 
@@ -106,31 +127,67 @@ def capabilities():
 class Renderer:
     """Offscreen OpenGL renderer. A render returns a top-down RGB8 NumPy array."""
 
-    def __init__(self, width=1280, height=720, shadow_size=1536, samples=4, *, source=None):
+    def __init__(self, width=1280, height=720, shadow_size=1536, samples=4, *, source=None,
+                 lighting="raster", gi_samples=8, scale="native", hdr=False, exposure=0,
+                 subframes=1, aperture=0, focus=None, bloom=None, detail=0):
         if not all(isinstance(n, int) and 0 < n <= 16384 for n in (width, height, shadow_size)):
             raise ValueError("Dimensions and shadow size must be integers from 1 to 16384")
         if not isinstance(samples, int) or samples not in (1, 2, 4):
             raise ValueError("Expected 1, 2 or 4 samples")
+        if lighting not in ("raster", "reflections", "gi"):
+            raise ValueError("Use lighting raster, reflections or gi")
+        if scale != "native":
+            raise ValueError("MetalFX scaling needs Metal. Use scale=native on Linux")
+        if hdr:
+            raise ValueError("The OpenGL backend exports SDR only. Use codec h264 or prores")
+        if type(gi_samples) != int or not 1 <= gi_samples <= 64 or not -6 <= exposure <= 6:
+            raise ValueError("Use 1 to 64 diffuse samples and exposure from -6 to 6")
+        if type(subframes) != int or not 1 <= subframes <= 32 or not 0 <= aperture <= 150:
+            raise ValueError("Use 1–32 subframes and a lens opening from 0 to 150 mm")
+        if (aperture and subframes < 2) or (focus is not None and (not aperture or not .001 <= focus <= 10000)):
+            raise ValueError("Lens focus requires a positive aperture and multiple subframes")
+        if not 0 <= detail <= 1 or (bloom is not None and not 0 <= bloom <= 1):
+            raise ValueError("Bloom and detail must be in [0,1]")
         self._size = (width, height)
-        self._samples = samples
-        self._lock = Lock()
+        self._screen = {"raster": 0, "reflections": 1, "gi": 2}[lighting]
+        # Screen-space passes read one depth and normal per pixel. The subframe
+        # jitter does the antialiasing there, as on Metal with ray tracing.
+        self._samples = 1 if self._screen else samples
+        self._rays = gi_samples if lighting == "gi" else 0
+        self._exposure = 2.0 ** exposure
+        self._subframes, self._aperture, self._focus = subframes, aperture, focus
+        rank = np.arange(subframes)
+        order = lambda step: np.argsort(np.argsort((rank * step) % 1))
+        self._offsets = (np.column_stack((order(.754877666), order(.569840291))) + .5) / subframes - .5
+        self._bloom, self._detail = bloom or 0, detail
+        self._film = subframes > 1 or bloom is not None or detail > 0
+        self._linear = self._film or exposure != 0 or bool(self._screen)
+        self._lock = RLock()
         self._resources = ExitStack()
         self._mirror = None
         if source is None:
             source = SOURCE.read_bytes()
         self.shader_sha256 = sha256(source.encode() if isinstance(source, str) else source).hexdigest()
+        defines = dict(ASHEN_LINEAR=self._linear, ASHEN_FILM=self._film, ASHEN_SCREEN=bool(self._screen))
+        programs = dict(PROGRAMS)
+        if self._linear:
+            programs.update(FILM)
+        if self._screen:
+            programs.update(SCREEN)
+        kind = (("film",) if self._linear else ()) + (("screen",) if self._screen else ())
+        scene_dtype = "f2" if self._linear else "f1"
         try:
             self.ctx = self._keep(gl.create_standalone_context(require=410))
             ctx = self.ctx
             limit = ctx.info["GL_MAX_TEXTURE_SIZE"]
             if max(width, height, shadow_size) > limit:
                 raise ValueError(f"This OpenGL device allows targets up to {limit} pixels")
-            if samples > 1 and samples > ctx.max_samples:
+            if self._samples > 1 and self._samples > ctx.max_samples:
                 raise ValueError(f"This OpenGL device allows at most {ctx.max_samples} samples")
-            parts = sections(source)
+            parts = sections(source, kind)
             self.programs = {}
-            for name, (vertex, fragment) in PROGRAMS.items():
-                texts = stage_source(parts, vertex), stage_source(parts, fragment)
+            for name, (vertex, fragment) in programs.items():
+                texts = stage_source(parts, vertex, defines), stage_source(parts, fragment, defines)
                 try:
                     program = ctx.program(vertex_shader=texts[0], fragment_shader=texts[1])
                 except gl.Error as exc:
@@ -140,13 +197,18 @@ class Renderer:
                 if program.get("CoreView", None) is not None:
                     program["CoreView"].binding = 0
             self._local = self.programs["surface"].get("local", None) is not None
-            self.view_buffer = self._keep(ctx.buffer(reserve=76 * 4))
+            self.view_buffer = self._keep(ctx.buffer(reserve=VIEW_VECTORS * 16))
             self.empty = self._keep(ctx.vertex_array(self.programs["sky"], []))
-            self.post_vao = self._keep(ctx.vertex_array(self.programs["post"], []))
+            self.vaos = {name: self._keep(ctx.vertex_array(self.programs[name], []))
+                         for name in self.programs if name not in ("caster", "surface", "sky")}
+            self.post_vao = self.vaos["post"]
             surface = self.programs["surface"]
             for name, unit_ in (("shadowMap", 0), ("slopeMap", 1), ("mirrorMap", 2)):
                 _set(surface, name, unit_)
-            _set(self.programs["post"], "coreImage", 3)
+            for name in ("post", "integrate", "highlights"):
+                if name in self.programs:
+                    _set(self.programs[name], "coreImage", 3)
+            _set(self.programs["post"], "glowMap", 4)
             # Shadow depth plus the caster slope of the winning triangle.
             self.shadow = self._keep(ctx.depth_texture((shadow_size, shadow_size)))
             self.shadow.compare_func = ""
@@ -155,25 +217,75 @@ class Renderer:
             self.slopes.filter = gl.NEAREST, gl.NEAREST
             self.shadow_target = self._keep(ctx.framebuffer([self.slopes], self.shadow))
             # Camera colour, resolved to a texture that the final pass reads.
-            self.color = self._keep(ctx.texture((width, height), 4))
+            self._scene_dtype = scene_dtype
+            self.color = self._keep(ctx.texture((width, height), 4, dtype=scene_dtype))
             self.color.filter = gl.NEAREST, gl.NEAREST
-            depth = self._keep(ctx.depth_renderbuffer((width, height), samples=0 if samples == 1 else samples))
-            if samples == 1:
-                self.camera_target = self._keep(ctx.framebuffer([self.color], depth))
-                self.resolved = None
+            if self._screen:
+                self._make_screen_targets()
             else:
-                msaa = self._keep(ctx.renderbuffer((width, height), 4, samples=samples))
-                self.camera_target = self._keep(ctx.framebuffer([msaa], depth))
-                self.resolved = self._keep(ctx.framebuffer([self.color]))
+                n = self._samples
+                depth = self._keep(ctx.depth_renderbuffer((width, height), samples=0 if n == 1 else n))
+                if n == 1:
+                    self.camera_target = self._keep(ctx.framebuffer([self.color], depth))
+                    self.resolved = None
+                else:
+                    msaa = self._keep(ctx.renderbuffer((width, height), 4, samples=n, dtype=scene_dtype))
+                    self.camera_target = self._keep(ctx.framebuffer([msaa], depth))
+                    self.resolved = self._keep(ctx.framebuffer([self.color]))
+            if self._linear:
+                # Running mean of the subframes and a mip chain of its highlights.
+                self.mean = self._keep(ctx.texture((width, height), 4, dtype="f4"))
+                self.mean.filter = gl.NEAREST, gl.NEAREST
+                self.mean_target = self._keep(ctx.framebuffer([self.mean]))
+                half = (max(1, width // 2), max(1, height // 2))
+                self.glow = self._keep(ctx.texture(half, 4, dtype="f2"))
+                self.glow.repeat_x = self.glow.repeat_y = False
+                self.glow_target = self._keep(ctx.framebuffer([self.glow]))
             self.output = self._keep(ctx.framebuffer([self._keep(ctx.renderbuffer((width, height), 4))]))
             self.dummy = self._keep(ctx.texture((1, 1), 4, bytes(4)))
         except BaseException:
             self._resources.close()
             raise
         info = ctx.info
-        self._device = dict(backend="OpenGL", name=info["GL_RENDERER"], samples=samples, shadow_size=shadow_size,
+        self._device = dict(backend="OpenGL", name=info["GL_RENDERER"], samples=self._samples,
+                            shadow_size=shadow_size,
                             **{k: info[k] for k in ("GL_VENDOR", "GL_RENDERER", "GL_VERSION",
                                                     "GL_MAX_TEXTURE_SIZE", "GL_MAX_SAMPLES")})
+        if self._linear:
+            self._device.update(lighting=lighting, lighting_method="screen space" if self._screen else "raster",
+                                diffuse_rays=self._rays, exposure=exposure, scene_format="RGBA16Float",
+                                subframes=subframes, aperture_mm=aperture, focus_m=focus or "target",
+                                bloom=self._bloom, detail=detail, ray_pass_frames=0)
+
+    def _make_screen_targets(self):
+        ctx, size = self.ctx, self._size
+
+        def texture(components=4, dtype="f2"):
+            t = self._keep(ctx.texture(size, components, dtype=dtype))
+            t.filter = gl.NEAREST, gl.NEAREST
+            t.repeat_x = t.repeat_y = False
+            return t
+
+        self.depth = self._keep(ctx.depth_texture(size))
+        self.depth.compare_func = ""
+        self.depth.filter = gl.NEAREST, gl.NEAREST
+        self.depth.repeat_x = self.depth.repeat_y = False
+        self.direct, self.ambient, self.normals, self.material, self.mirror_term = (texture() for _ in range(5))
+        self.camera_target = self._keep(ctx.framebuffer(
+            [self.direct, self.ambient, self.normals, self.material, self.mirror_term], self.depth))
+        self.resolved = None
+        self.occlusion, self.reflections, self.bounce = texture(4, "f1"), texture(), texture()
+        self.lit = texture()
+        self.lit.build_mipmaps()
+        self.lit.filter = gl.LINEAR_MIPMAP_LINEAR, gl.LINEAR
+        self.screen_targets = {name: self._keep(ctx.framebuffer([t])) for name, t in
+                               (("light", self.lit), ("ao", self.occlusion), ("ssr", self.reflections), ("gi", self.bounce),
+                                ("compose", self.color))}
+        units = dict(depthMap=5, directMap=6, ambientMap=7, normalMap=8, materialMap=9, mirrorMap=10,
+                     occlusionMap=11, reflectionMap=12, bounceMap=13, litMap=14)
+        for name in SCREEN:
+            for uniform, unit_ in units.items():
+                _set(self.programs[name], uniform, unit_)
 
     def _keep(self, resource):
         self._resources.callback(resource.release)
@@ -205,13 +317,40 @@ class Renderer:
     def _mirror_target(self):
         if self._mirror is None:
             size = (max(1, self.width // 2), max(1, self.height // 2))
-            texture = self._keep(self.ctx.texture(size, 4))
+            texture = self._keep(self.ctx.texture(size, 4, dtype=self._scene_dtype))
             texture.repeat_x = texture.repeat_y = False
             depth = self._keep(self.ctx.depth_renderbuffer(size))
             self._mirror = texture, self._keep(self.ctx.framebuffer([texture], depth))
         return self._mirror
 
     def render(self, scene: Scene, camera: Camera, *, shadows=True):
+        return self.still(scene, camera, shadows=shadows)()
+
+    def still(self, scene, camera, *, shadows=True):
+        """Start a frame of one frozen pose. With subframes only the camera sample changes."""
+        with self._lock:
+            geometry = self._geometry(scene, shadows)
+            for i in range(self._subframes):
+                result = self._sample(scene, camera, shadows, i, scene.surface_time, geometry)
+            return lambda: result
+
+    def expose(self, poses, frame_time, *, shadows=True):
+        return self.submit(poses, frame_time, shadows=shadows)()
+
+    def submit(self, poses, frame_time, *, shadows=True):
+        """Draw one pose per subframe and return a function that gives the pixels."""
+        with self._lock:
+            it = iter(poses)
+            for i in range(self._subframes):
+                scene, camera = next(it)
+                result = self._sample(scene, camera, shadows, i, frame_time, self._geometry(scene, shadows))
+            return lambda: result
+
+    def _geometry(self, scene, shadows):
+        vertices, casters = flatten(scene, shadows, self._local, figures=self._linear)
+        return vertices, casters, _sun_matrix(casters, unit(scene.sun.direction, "sun direction"))
+
+    def _sample(self, scene, camera, shadows, i, frame_time, geometry):
         if not np.isfinite([scene.ambient, scene.fog]).all() or min(scene.ambient, scene.fog) < 0:
             raise ValueError("ambient and fog must be finite and nonnegative")
         horizon = vector(scene.horizon, "horizon")
@@ -220,16 +359,35 @@ class Renderer:
         color = vector(scene.sun.color, "sun color")
         vp = camera.matrix(self.width / self.height)
         eye = vector(camera.eye, "eye")
+        total = self._subframes
+        jitter = np.zeros(2)
+        if total > 1:
+            # The same centred patterns and thin-lens model as the Metal renderer.
+            if total == 4:
+                offset = ((-.375, -.125), (.125, -.375), (-.125, .375), (.375, .125))[i]
+            else:
+                offset = self._offsets[i]
+            jitter = 2 * np.asarray(offset) / self._size
+            if self._aperture:
+                radius = .0005 * self._aperture * np.sqrt((i // 2 + .5) / ((total + 1) // 2))
+                angle = (i // 2) * 2.3999632297 + (i % 2) * np.pi
+                pupil = radius * np.array([np.cos(angle), np.sin(angle)])
+                distance = self._focus or np.linalg.norm(np.asarray(camera.target) - eye)
+                focal = np.linalg.norm(vp[:2, :3], axis=1)
+                delta = (pupil / focal) @ vp[:2, :3]
+                eye = eye + delta
+                vp[:, 3] -= vp[:, :3] @ delta
+                vp[:2] += np.outer(pupil * focal / distance, vp[3])
+            vp[:2] -= np.outer(jitter, vp[3])
         reflection = scene.reflection_z is not None
         plane = float(scene.reflection_z) if reflection else 0.0
         if not np.isfinite([plane, scene.surface_time]).all():
             raise ValueError("reflection_z and surface_time must be finite")
-        vertices, casters = flatten(scene, shadows, self._local)
-        light = _sun_matrix(casters, direction)
+        vertices, casters, light = geometry
 
         def view(matrix, position, mirror_mode):
             # Same layout as CoreView in Core.metal and core.glsl, column-major matrices.
-            values = np.empty((19, 4), "f4")
+            values = np.empty((VIEW_VECTORS, 4), "f4")
             values[:4] = matrix.T
             values[4:8] = np.linalg.inv(matrix).T
             values[8:12] = light.T
@@ -237,22 +395,25 @@ class Renderer:
                 (*position, plane), (*direction, scene.sun.power), (*color, scene.ambient),
                 (*horizon, scene.fog), (*zenith, scene.surface_time),
                 (self.width, self.height, casters is not None, mirror_mode),
-                (getattr(scene, "clouds", 0), getattr(scene, "stars", 0), 0, 0),
+                (getattr(scene, "clouds", 0), getattr(scene, "stars", 0), self._rays, self._exposure),
+                (*jitter, i, total),
+                (self._bloom, self._detail, frame_time, self._screen),
             ]
             return values
 
         main = view(vp, eye, int(reflection))
-        with self._lock:
-            if self.ctx is None:
-                raise RuntimeError("Renderer has been closed")
-            return self._draw(vertices, casters, main, reflection, vp, eye, plane, view)
+        reflected = None
+        if reflection:
+            flip = np.diag([1., 1., -1., 1.])
+            flip[2, 3] = 2 * plane
+            mirrored_eye = eye.copy()
+            mirrored_eye[2] = 2 * plane - eye[2]
+            reflected = view(vp @ flip, mirrored_eye, -1)
+        if self.ctx is None:
+            raise RuntimeError("Renderer has been closed")
+        return self._draw(vertices, casters, main, reflected, i, total)
 
-    def still(self, scene, camera, *, shadows=True):
-        """The shared Studio loop collects each frame with a call, as on Metal."""
-        rgb = self.render(scene, camera, shadows=shadows)
-        return lambda: rgb
-
-    def _draw(self, vertices, casters, main, reflection, vp, eye, plane, view):
+    def _draw(self, vertices, casters, main, reflected, i, total):
         ctx, programs = self.ctx, self.programs
         with ExitStack() as temporary:
             def own(obj):
@@ -281,7 +442,7 @@ class Renderer:
 
             def draw_view(target, size, values, mirror):
                 target.use()
-                target.clear(0, 0, 0, 1, depth=1)
+                target.clear(0, 0, 0, 1 if target is not self.camera_target or not self._screen else 0, depth=1)
                 self.view_buffer.write(values.tobytes())
                 for name in ("sky", "surface"):
                     _set(programs[name], "targetSize", size)
@@ -293,20 +454,58 @@ class Renderer:
                     surface.render()
 
             mirrored = self.dummy
-            if reflection:
+            if reflected is not None:
                 texture, target = self._mirror_target()
-                flip = np.diag([1., 1., -1., 1.])
-                flip[2, 3] = 2 * plane
-                mirrored_eye = eye.copy()
-                mirrored_eye[2] = 2 * plane - eye[2]
-                draw_view(target, texture.size, view(vp @ flip, mirrored_eye, -1), self.dummy)
+                draw_view(target, texture.size, reflected, self.dummy)
                 mirrored = texture
             draw_view(self.camera_target, self._size, main, mirrored)
             if self.resolved is not None:
                 ctx.copy_framebuffer(self.resolved, self.camera_target)
             ctx.disable(gl.DEPTH_TEST)
+            if self._screen:
+                self._screen_passes()
+                if surface is not None and i + 1 == total:
+                    # Studio reads this to warn when lighting passes had no geometry.
+                    self._device["ray_pass_frames"] += 1
+            image = self.color
+            if self._linear:
+                self.mean_target.use()
+                if i == 0:
+                    self.mean_target.clear(0, 0, 0, 0)
+                ctx.enable(gl.BLEND)
+                ctx.blend_func = gl.ONE, gl.ONE
+                self.color.use(3)
+                self.vaos["integrate"].render(vertices=3)
+                ctx.disable(gl.BLEND)
+                image = self.mean
+            if i + 1 < total:
+                return None
+            if self._linear:
+                self.glow_target.use()
+                self.mean.use(3)
+                self.vaos["highlights"].render(vertices=3)
+                self.glow.build_mipmaps()
+                self.glow.filter = gl.LINEAR_MIPMAP_LINEAR, gl.LINEAR
+                self.glow.use(4)
             self.output.use()
-            self.color.use(3)
+            image.use(3)
             self.post_vao.render(vertices=3)
             raw = self.output.read(components=3, alignment=1)
             return np.frombuffer(raw, np.uint8).reshape(self.height, self.width, 3)[::-1].copy()
+
+    def _screen_passes(self):
+        ctx = self.ctx
+        for unit_, t in ((5, self.depth), (6, self.direct), (7, self.ambient), (8, self.normals),
+                         (9, self.material), (10, self.mirror_term)):
+            t.use(unit_)
+        steps = ["light", "ao", "ssr"] + (["gi"] if self._screen >= 2 else []) + ["compose"]
+        for name in steps:
+            if name == "ao":
+                self.lit.build_mipmaps()
+                self.lit.use(14)
+            if name == "compose":
+                for unit_, t in ((11, self.occlusion), (12, self.reflections), (13, self.bounce)):
+                    t.use(unit_)
+            target = self.screen_targets[name]
+            target.use()
+            self.vaos[name].render(vertices=3)

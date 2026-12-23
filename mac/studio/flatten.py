@@ -47,10 +47,12 @@ def _swarm(chunk, item, pick):
     copies[..., 6:9], copies[..., 9:12], copies[..., 12:15] = r[:, None, 24:27], r[:, None, 28:31], normal[:, None, :, 3]
 
 
-def flatten(scene, shadows=True, local=False):
+def flatten(scene, shadows=True, local=False, figures=False):
     """Return (vertices, casters). Smoke needs a translucent pass, so it is left out.
 
     local adds three columns with each corner's position in its own mesh.
+    figures keeps a generated character's own surface data for a renderer that
+    shades skin, hair and eyes itself, as the Linux film path does.
     """
     width = 18 if local else 15
     items = [item for item in scene.objects if not hasattr(item.mesh, "smoke")]
@@ -72,7 +74,8 @@ def flatten(scene, shadows=True, local=False):
             continue
         (_swarm if hasattr(item, "records") else _single)(chunk, item, pick)
         if hasattr(mesh, "surface"):
-            chunk[:, 6:12] = np.tile(_figure(mesh.surface)[pick], (count, 1))
+            surface = np.asarray(mesh.surface, "f4") if figures else _figure(mesh.surface)
+            chunk[:, 6:12] = np.tile(surface[pick], (count, 1))
         if local:
             chunk[:, 15:] = np.tile(mesh.positions[pick], (count, 1))
     normals = vertices[:, 3:6]
