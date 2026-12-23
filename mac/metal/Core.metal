@@ -35,6 +35,15 @@ struct CoreObject {
     const device CoreObject *later;      // the same object as the shutter closes, or null
 };
 
+// An object has one tag, so the host compiles a shot's hooks once for each tag in
+// use. The compiler then drops every branch written for the others. Unused code
+// still slows a large shader, and a function constant here costs more than it saves.
+#ifdef ASHEN_TAG
+#define CORE_TAG(drawn) float(ASHEN_TAG)
+#else
+#define CORE_TAG(drawn) (drawn)
+#endif
+
 // One upload holds both ends of the exposure. Every sample in between is made
 // here, so smooth motion costs draws and never another pose.
 inline float coreMoment(const device CoreObject &o, constant CoreView &view) {
@@ -202,6 +211,7 @@ vertex CoreVaryings coreGeometry(uint i [[vertex_id]], uint id [[instance_id]],
         albedo = mix(albedo,coreAlbedo(end,i),s);
         emission = mix(emission,end.turn[1].w,s);
     }
+    // ASHEN_MOVE
     float4 p = float4(at, 1);
     return {coreProject(view.camera * p), p.xyz, normal, albedo, coreFinish(o,i),
             o.turn[0].w, emission, o.turn[2].w, o.albedo.w, view.sunMatrix * p, float3(o.points[i])};

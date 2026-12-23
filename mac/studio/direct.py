@@ -151,7 +151,7 @@ class Script:
         self.data = dict(duration=module.get("DURATION", 4), aspect=module.get("ASPECT", "wide"))
         if not 0 < self.data["duration"] <= 3600 or self.data["aspect"] not in ("wide", "square", "portrait"):
             raise ValueError("Use 0 < DURATION <= 3600 and wide, square or portrait ASPECT")
-        hooks = ("COMMON", "SKY", "SURFACE", "POST")
+        hooks = ("COMMON", "SKY", "MOVE", "SURFACE", "POST")
         self.source = None
         if not any(module.get(name) for name in hooks):
             return
@@ -161,7 +161,8 @@ class Script:
             if not body:
                 continue
             if name != "COMMON":
-                extra = "float tag = in.tag;" if name == "SURFACE" else ""
+                extra = {"SURFACE": "float tag = CORE_TAG(in.tag);",
+                         "MOVE": "float tag = CORE_TAG(o.turn[2].w); float3 local = float3(o.points[i]);"}.get(name, "")
                 if name == "POST":
                     extra = "float2 uv = (float2(xy)+.5f)/view.viewportAndFlags.xy;"
                 body = "{ float t=view.zenithAndTime.w; " + extra + "\n" + body + "\n}"

@@ -159,13 +159,24 @@ out vec3 vLocal; // the mesh's own coordinates
 // Keep the receiver position on the covered triangle at multisample edges.
 centroid out vec4 vLightClip;
 void main() {
-    vec4 p = vec4(point, 1.0);
-    vWorldPoint = point;
-    vNormal = normal;
-    vAlbedo = albedo;
+    vec3 at = point, facing = normal, tint = albedo;
+    float glow = emission;
+    {
+        // Attributes are read-only. Give a hook copies under the same names.
+        vec3 normal = facing, albedo = tint;
+        float emission = glow;
+        // ASHEN_MOVE
+        facing = normal;
+        tint = albedo;
+        glow = emission;
+    }
+    vec4 p = vec4(at, 1.0);
+    vWorldPoint = at;
+    vNormal = facing;
+    vAlbedo = tint;
     vFinish = finish;
     vReflection = reflection;
-    vEmission = emission;
+    vEmission = glow;
     vTag = tag;
     vLocal = local;
     vLightClip = view.sunMatrix * p;

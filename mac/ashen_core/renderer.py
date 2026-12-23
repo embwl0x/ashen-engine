@@ -373,21 +373,28 @@ class Renderer:
         32 samples cost the host the same as two. The objects must match one
         to one: the same order, and the same layout in meshes that deform.
         """
-        if self._trace or self._aperture:
-            raise ValueError("A swept shutter needs raster lighting and a closed-down lens")
+        if self._trace:
+            raise ValueError("A swept shutter needs raster lighting")
         (first, a), (last, b) = opening, closing
         with self._lock:
             geometry = self._pair(first, last, a, b, shadows)
-            for i in range(self._subframes):
+            # Visit the lens in a scattered order. In step with the shutter it
+            # would open as time passed and drag the blur to one end.
+            total = self._subframes
+            stride = next((n for n in range(max(1, round(total*.382)), total) if np.gcd(n, total) == 1), 1)
+            focus = [getattr(x, "focus_m", None) for x in (first, last)]
+            for i in range(total):
                 k = (i+.5)/self._subframes
                 between = lambda x, y: (1-k)*np.asarray(x, float)+k*np.asarray(y, float)
                 scene = copy(first)
                 scene.surface_time = float(between(first.surface_time, last.surface_time))
                 if hasattr(first, "area_position"):
                     scene.area_position = tuple(between(first.area_position, last.area_position))
+                if None not in focus:
+                    scene.focus_m = float(between(*focus))
                 camera = Camera(tuple(between(a.eye, b.eye)), tuple(between(a.target, b.target)),
                                 float(between(a.fov, b.fov)), a.near, a.far)
-                result = self._sample(scene, camera, shadows, i, frame_time, geometry, k)
+                result = self._sample(scene, camera, shadows, i, frame_time, geometry, k, i*stride % total)
             return result
 
     def _pair(self, first, last, a, b, shadows):
@@ -411,7 +418,7 @@ class Renderer:
         self._geometry_key = self._packed = None
         return (*head, tail[0], tail[1], tail[5])
 
-    def _sample(self, scene, camera, shadows, i, frame_time, geometry=None, moment=0):
+    def _sample(self, scene, camera, shadows, i, frame_time, geometry=None, moment=0, lens=None):
         if not np.isfinite([scene.ambient, scene.fog]).all() or min(scene.ambient, scene.fog) < 0:
             raise ValueError("ambient and fog must be finite and nonnegative")
         horizon = vector(scene.horizon, "horizon")
@@ -432,8 +439,9 @@ class Renderer:
             if self._aperture:
                 # Off-axis thin lens. Translate the pupil and counter-shift
                 # projection so all rays agree on the chosen focal plane.
-                radius = .0005*self._aperture*np.sqrt((i//2+.5)/((total+1)//2))
-                angle = (i//2)*2.3999632297+(i%2)*np.pi
+                at = i if lens is None else lens
+                radius = .0005*self._aperture*np.sqrt((at//2+.5)/((total+1)//2))
+                angle = (at//2)*2.3999632297+(at%2)*np.pi
                 pupil = radius*np.array([np.cos(angle),np.sin(angle)])
                 distance = self._focus or getattr(scene,"focus_m",None) or np.linalg.norm(np.asarray(camera.target)-eye)
                 focal = np.linalg.norm(vp[:2,:3],axis=1)
