@@ -19,23 +19,18 @@ from pathlib import Path
 
 import numpy as np
 from PIL import Image
-from scipy.interpolate import PchipInterpolator
 from scipy.ndimage import binary_erosion, distance_transform_edt, gaussian_filter, gaussian_filter1d, grey_erosion, label, map_coordinates
 from scipy.spatial import cKDTree
-from scipy.spatial.transform import Rotation
 
 from ashen_core import Material
+from .bones import BIND, SPAN, Bent, Limb, Skeleton, outer, smooth, told
 from .likeness import Lens, Light, Place, Warp, agree, borders, edge, fit, seen
-from .moves import Mover
-from .sculpt import Figure, rotate
-
-POOL = ThreadPoolExecutor()
+from .sculpt import Figure
 
 PICTURE = -8                                     # the surface in Core.metal that shows its colour as it is
 STORE = Path(__file__).resolve().parents[2]/".build/brought"
-FOV, SPAN = 28., 6                              # the lens a picture is taken to have, samples between two circles
+FOV = 28.                                        # the lens a picture is taken to have
 MERGE = .9, 1.7                                   # how far from its first joint a limb runs into its parent, in widths
-smooth = lambda a, b, x: (lambda t: t*t*(3-2*t))(np.clip((x-a)/(b-a), 0, 1))
 
 
 def cut_out(rgba, parts, found=None, core=.6, beyond=()):
@@ -73,32 +68,6 @@ def part_from(rgba, sure, never, rel=None):
     if rel is not None: odds *= np.exp(-1.5*np.maximum(rel[band]-1, 0))   # in doubt, what is far from every limb is not the figure
     mask[band] = odds/(1+odds); mask = gaussian_filter(mask, .8); name, n = label(mask > .5)
     return np.where(np.isin(name, np.unique(name[sure])) | (mask <= .5), mask, 0) if n > 1 else mask                      # without crumbs that touch nothing sure
-
-
-class Limb:
-    """One line of circles in the world: x to the right, -y towards the viewer, z up."""
-
-    def __init__(self, name, part, points, radii):
-        self.name, self.on, self.flat = name, part.get("on"), float(part.get("flat", 1))
-        self.joints, self.radii = points, radii
-        s = np.r_[0, np.cumsum(np.maximum(np.linalg.norm(np.diff(points, axis=0), axis=1), 1e-6))] if len(points) > 1 else np.zeros(1)
-        if len(points) > 1:
-            u = np.concatenate([np.linspace(a, b, SPAN, endpoint=False) for a, b in zip(s[:-1], s[1:])]+[s[-1:]])
-            self.line, self.wide = PchipInterpolator(s, points)(u), PchipInterpolator(s, radii)(u)
-        else:
-            self.line, self.wide = np.repeat(points, 2, 0)+[[0, 0, 0], [0, 0, 1e-5]], np.repeat(radii, 2)
-        self.stretch = np.array([1, 1/self.flat, 1]); self.reach = max(radii[0], .75*max(radii[:2]))   # how far around its first joint it runs into its parent
-
-    def near(self, p):
-        """Distance to the surface and how far along the line, in joints, each point is."""
-        x, y, z = (np.asarray(p, "f4")*self.stretch.astype("f4")).T; a, r = (self.line*self.stretch).astype("f4"), self.wide.astype("f4")
-        d, along = np.full(len(x), 1e9, "f4"), np.zeros(len(x), "f4")
-        for k in range(len(a)-1):
-            v = a[k+1]-a[k]; i, j, l = x-a[k, 0], y-a[k, 1], z-a[k, 2]
-            t = np.minimum(np.maximum((i*v[0]+j*v[1]+l*v[2])*np.float32(1/max(float(v @ v), 1e-12)), 0), 1)
-            i -= t*v[0]; j -= t*v[1]; l -= t*v[2]; e = np.sqrt(i*i+j*j+l*l)-(r[k]+(r[k+1]-r[k])*t)
-            m = e < d; d = np.where(m, e, d); along = np.where(m, (k+t)/SPAN, along)
-        return d*np.float32(min(1, self.flat*1.2)), along
 
 
 def melt(a, b, k):
@@ -148,7 +117,7 @@ def mesh(field, lo, hi, h):
     return np.concatenate([q[0] for q in done]), np.concatenate([q[1] for q in done]), faces
 
 
-class Brought:
+class Brought(Skeleton):
     """A figure read off a picture: a body at rest, its colours and its joints."""
 
     def __init__(self, reading, base=Path(".")):
@@ -161,11 +130,7 @@ class Brought:
         self.k_tall = rows[-1]+1-rows[0]; self.k = self.height/self.k_tall; self.foot = rows[-1]+1; self.middle = (cols[0]+cols[-1]+1)/2
         away = self.tall*self.k/2/np.tan(np.radians(FOV/2)); x, z = (self.wide/2-self.middle)*self.k, (self.foot-self.tall/2)*self.k
         self.camera = ((x, -away, z), (x, 0, z), FOV); self.lens = Lens(*self.camera, (self.wide, self.tall))
-        self.limbs = [Limb(name, q, *self.lift(q)) for name, q in self.parts.items()]
-        self.named = {l.name: i for i, l in enumerate(self.limbs)}
-        self.up = [self.named[l.on] if l.on else -1 for l in self.limbs]
-        self.order = sorted(range(len(self.limbs)), key=self.depth); self.start = np.cumsum([0]+[max(1, len(l.joints)-1) for l in self.limbs])
-        self.build()
+        self.string([Limb(name, q, *self.lift(q)) for name, q in self.parts.items()], self.height); self.build()
 
     # ---- the reading ---------------------------------------------------------
     def check(self, parts):
@@ -188,13 +153,6 @@ class Brought:
         if sum(not q.get("on") for q in out.values()) != 1:
             raise ValueError("Exactly one part, the trunk, has no 'on'. Every other part says what it grows from")
         return out
-
-    def depth(self, i):
-        d = 0
-        while self.up[i] >= 0:
-            i, d = self.up[i], d+1
-            if d > len(self.up): raise ValueError("The parts go round in a circle. Check 'on'")
-        return d
 
     def lift(self, q):
         """Circles in the picture to balls in the world."""
@@ -363,60 +321,21 @@ class Brought:
             n = max(1, len(self.limbs[up].joints)-1); hold = start[up]+self.held(i); a[own, 2] = hold; a[m & (c == i) & (self.who != i), 2] = start[i]
         w = w*(1-np.where(m, share, 0))[:, None]; w[:, 2] = np.where(m, share, 0); self.bones, self.weights = a, w
 
-    def held(self, i):
-        """The stretch of the parent that part i grows from."""
-        l, q = self.limbs[i], self.limbs[self.up[i]]; return int(np.clip(np.floor(q.near(l.joints[:1])[1][0]), 0, max(0, len(q.joints)-2)))
-
-    def turns(self, pose):
-        """Every stretch of every line, as a rotation and a shift of the resting body. A pose turns joints by degrees or matrices."""
-        R, T = np.zeros((self.start[-1], 3, 3)), np.zeros((self.start[-1], 3)); left = {k: v if np.ndim(v) == 2 else rotate(*v).astype(float) for k, v in (pose or {}).items()}
-        for i in self.order:
-            l = self.limbs[i]; n = max(1, len(l.joints)-1); spread = left.pop(l.name+".*", None)
-            if spread is not None: spread = Rotation.from_rotvec(Rotation.from_matrix(spread).as_rotvec()/n).as_matrix()
-            r, t = (R[b], T[b]) if self.up[i] >= 0 and (b := self.start[self.up[i]]+self.held(i)) >= 0 else (np.eye(3), np.zeros(3))
-            for k in range(n):
-                q = left.pop(l.name+(f".{k}" if k else ""), None); q = spread if q is None else q if spread is None else spread @ q
-                if q is not None: j = l.joints[k]; r, t = r @ q, t+r @ (j-q @ j)
-                R[self.start[i]+k], T[self.start[i]+k] = r, t
-        if left:
-            raise ValueError(f"No joint called {', '.join(map(repr, left))}. Joints: "+", ".join(f"{l.name}"+(f", {l.name}.1 to .{len(l.joints)-2}" if len(l.joints) > 2 else "") for l in self.limbs))
-        return R, T
-
-    def alive(self, t, much=1.):
-        """Breath and the small drift of a body that is awake. Limbs that carry it stay put."""
-        out = {}
-        for i, l in enumerate(self.limbs):
-            if l.on and l.joints[-1][2] < .12*self.height: continue
-            rng = np.random.default_rng(int(sha256(l.name.encode()).hexdigest()[:8], 16)); a, b = rng.uniform(0, 6.28, 2); size = (.5 if not l.on else 1.6)*much
-            out[l.name+".*"] = rotate(*size*np.array([np.sin(1.9*t+a), .5*np.sin(1.1*t+b), .8*np.sin(.8*t+a+b)])).astype(float)
-        return out
-
-    @property
-    def mover(self):
-        return Mover(self)
+    def rested(self, coarse, lit):
+        """The figure at rest and which bones move it, made once."""
+        if not hasattr(self, "ready"): self.ready = {}
+        if (coarse, lit) not in self.ready:
+            skin = self.skins[coarse]; p, a, w = skin["p"].astype("f4"), skin["bones"], skin["weights"]; bind = np.zeros(len(p), BIND); bind["bone"][:, :3], bind["weight"][:, :3] = a, np.round(w*65535); mid = np.zeros_like(p)
+            ends = [(l.joints if len(l.joints) > 1 else np.repeat(l.joints, 2, 0)).astype("f4") for l in self.limbs]; A, B = np.concatenate([j[:-1] for j in ends]), np.concatenate([j[1:] for j in ends])
+            for k in range(3): v = (B-A)[a[:, k]]; u = np.clip(((p-A[a[:, k]])*v).sum(1)/np.maximum((v*v).sum(1), 1e-12), 0, 1)[:, None]; mid += w[:, k:k+1]*(A[a[:, k]]+u*v)
+            bind["middle"] = mid; s = np.zeros((len(p), 6), "f4"); s[:, :3] = skin["plain" if lit else "colour"]; s[:, 3] = float(lit); s[:, 5] = PICTURE
+            rest = Figure(p, skin["n"], s, skin["f"].reshape(-1).astype("u4")); [q.setflags(write=False) for q in (rest.positions, rest.normals, s, rest.corners)]; self.ready[coarse, lit] = rest, bind, outer(p, bind, self.start[-1])
+        return self.ready[coarse, lit]
 
     def mesh(self, pose=None, t=0., life=0., lit=False, do=(), coarse=False, heading=None):
         """The figure at time t: awake, doing its moves, its joints turned by `pose`."""
-        total = self.alive(t, life) if life else {}; asked, go, face = self.mover.at(do, t, heading) if do else ({}, np.zeros(3), 0)
-        for more in (asked, {k: v if np.ndim(v) == 2 else rotate(*v).astype(float) for k, v in (pose or {}).items()}):
-            for k, m in more.items(): total[k] = total[k] @ m if k in total else m
-        skin = self.skins[coarse]; p, n, a, share = (skin[k] for k in ("p", "n", "bones", "weights"))
-        if life:
-            trunk = skin["who"] == self.order[0]; p = p+n*(trunk*.003*self.height*life*(.5+.5*np.sin(1.9*t)))[:, None]
-        R, T = self.turns(total); bones = np.concatenate((np.asarray(R), np.asarray(T)[:, :, None]), 2).reshape(-1, 12).astype("f4")
-        q, m = np.empty((len(p), 3), "f4"), np.empty((len(p), 3), "f4")
-
-        def carry(s):
-            """Each point follows a blend of its joints."""
-            M = (bones[a[s]]*share[s][:, :, None].astype("f4")).sum(1).reshape(-1, 3, 4); q[s] = np.einsum("nij,nj->ni", M[:, :, :3], p[s].astype("f4"))+M[:, :, 3]
-            v = np.einsum("nij,nj->ni", M[:, :, :3], n[s].astype("f4")); m[s] = v/np.maximum(np.sqrt((v*v).sum(1, keepdims=True)), 1e-9)
-        list(POOL.map(carry, [slice(i, i+16384) for i in range(0, len(p), 16384)]))
-        at = {l.name+(f".{k}" if k else ""): R[b := self.start[i]+min(k, max(0, len(l.joints)-2))] @ l.joints[k]+T[b] for i, l in enumerate(self.limbs) for k in range(len(l.joints))}
-        if asked: go = go-[0, 0, np.percentile(q[::7, 2], .05)-np.percentile(p[::7, 2], .05)]                          # its lowest foot stays on the ground
-        spin_ = rotate(0, 0, face).astype(float); q, m = (q+go) @ spin_.T, m @ spin_.T
-        s = np.zeros((len(p), 6), "f4"); s[:, :3] = skin["plain" if lit else "colour"]; s[:, 3] = float(lit); s[:, 5] = PICTURE
-        out = Figure(q, m, s, skin["f"].reshape(-1).astype("u4")); out.joints = {k: spin_ @ (v+go) for k, v in at.items()}
-        return out
+        rest, bind, some = self.rested(bool(coarse), bool(lit)); R, T = self.standing(t, do, pose, life, heading); trunk = self.order[0]; swell = np.zeros(len(R)); swell[self.start[trunk]:self.start[trunk+1]] = .003*self.height*life*(.5+.5*np.sin(1.9*t))/max(np.median(self.limbs[trunk].wide), 1e-6)
+        out = Bent(rest, bind, told(R, T, swell=swell), some); out.joints = self.places(R, T); return out
 
 
 @lru_cache(maxsize=8)

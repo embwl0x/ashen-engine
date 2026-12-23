@@ -100,7 +100,7 @@ def check_axes(data):
 
 
 class Shot:
-    def __init__(self, data):
+    def __init__(self, data, ready=None):
         check(data)
         check_axes(data)
         for name,view in data.get("views",{}).items():
@@ -110,6 +110,7 @@ class Shot:
             check_axes(dict(data,camera=view,tracks=tracks))
         self.data = data
         self.meshes = {}
+        self.sculptures = {}
         self.routes = {}
         self.triangles = 0
         cache = {}
@@ -130,6 +131,15 @@ class Shot:
                 from .figures import load
                 self.meshes[key] = load(item["figure"])
                 self.meshes[key].mover.at(item.get("do"), 0)
+            elif item["shape"] == "sculpture":
+                from .sculpture import load
+                self.sculptures[key] = (ready or {}).get(item["sculpture"]) or load(item["sculpture"])
+                made = self.sculptures[key]
+                self.meshes[key] = made.meshes[made.main]
+                try:
+                    made.at(0, item.get("do"), item.get("pose"), item.get("life"))
+                except ValueError as e:
+                    raise Problem(f"$.objects.{key}", str(e)) from None
             else:
                 signature = (item["shape"],item.get("seed"),item.get("count"),item.get("tube"),
                              repr(item.get("splashes")))
@@ -145,8 +155,11 @@ class Shot:
         brought = [m for k,m in self.meshes.items() if data["objects"][k]["shape"]=="figure"]
         self.coarse = sum(len(m.skins[0]["f"]) for m in brought)>4000000
         self.triangles += sum(len(m.skins[self.coarse]["f"]) for m in brought)
+        self.triangles += sum(m.triangles for m in self.sculptures.values())
         self.drops = dynamics.prepare(data,self.meshes)
-        self.static = (not self.drops and all(item["shape"] not in ("person","figure","sparks",*dynamics.SHAPES)
+        moving = any(made.bones and (data["objects"][k].get("do") or data["objects"][k].get("life",made.living))
+                     for k,made in self.sculptures.items())
+        self.static = (not self.drops and not moving and all(item["shape"] not in ("person","figure","sparks",*dynamics.SHAPES)
                        for item in data["objects"].values()) and not any(
                        key.startswith(("objects.","materials.","light.direction")) for key in data.get("tracks",{})))
         self.has_focus = (any("focus" in view for view in [data["camera"],*data.get("views",{}).values()])
@@ -190,12 +203,17 @@ class Shot:
             prop = p["objects"][name]
             matrix = rotate(*prop.get("rotation",()))*np.asarray(prop.get("scale",1))
             return np.asarray(prop.get("position",[0,0,0])),matrix
+        shaped = {}
         for key, item in p["objects"].items():
             mesh = self.meshes[key]
             if isinstance(mesh, Sparks):
                 mesh = mesh.at(time)
             if item["shape"] == "figure":
                 mesh = mesh.mesh(item.get("pose"),time,item.get("life",1),item.get("lit",False),item.get("do"),self.coarse,self.headings.get(key))
+            if item["shape"] == "sculpture":
+                made = self.sculptures[key]
+                parts, places = shaped[key] = made.at(time,item.get("do"),item.get("pose"),item.get("life"),self.headings.get(key))
+                mesh = parts[made.main]
             if item["shape"] in dynamics.SHAPES:
                 mesh = dynamics.animate(mesh,item,time,wind)
             if item["shape"] == "person":
@@ -214,10 +232,17 @@ class Shot:
                                  **{k: item[k] for k in ("position","rotation","scale","casts_shadow") if k in item})
             if item["shape"] == "figure":
                 instance.joints = {k:instance.transform @ v+instance.position for k,v in mesh.joints.items()}
+            if item["shape"] == "sculpture" and places:
+                instance.joints = {k:instance.transform @ v+instance.position for k,v in places.items()}
             if item["shape"] == "person":
                 from .person import rig
                 rig(instance)
                 dynamics.wet_shoes(instance,p)
+        for key, made in self.sculptures.items():                       # the largest part stands in for the whole above
+            item = p["objects"][key]
+            for part, mesh in shaped[key][0].items():
+                if part != made.main:
+                    scene.add(mesh, materials[item["material"]], **{k: item[k] for k in ("position","rotation","scale","casts_shadow") if k in item})
         return scene, Camera(**camera)
 
 

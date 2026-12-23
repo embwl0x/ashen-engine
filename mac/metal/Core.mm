@@ -41,6 +41,7 @@ struct Object {
 };
 static_assert(sizeof(Object) == 176);
 constexpr NSUInteger rowBytes = 3 * sizeof(float);
+constexpr NSUInteger bindBytes = 28, boneBytes = 32 * sizeof(float); // CoreBind and CoreBone in Core.metal
 
 // Buffers outlive the mesh that filled them. A mesh rebuilt for each pose
 // takes back the memory of an earlier pose once the GPU has finished with it.
@@ -57,6 +58,15 @@ struct Mesh {
     NSUInteger cornerOffset;
     uint64_t name;            // never reused, unlike a buffer address
     uint64_t seen = 0;
+    // A body bent by its bones keeps only points and normals of its own. The
+    // rest it shares with the mesh at rest, and the GPU bends it before it is drawn.
+    Mesh *rest = nullptr;
+    Buffer bind;              // at rest: which bones move each vertex
+    Buffer facing;            // at rest: which way the triangles around it face, unless it is made of strands
+    bool faced = false;
+    NSUInteger boneOffset = 0;
+    bool fresh = false;       // still to be bent
+    const Mesh &shared() const { return rest ? *rest : *this; }
 };
 
 // Split a large copy or scan over the performance cores.
@@ -74,11 +84,13 @@ struct CoreRenderer {
     id<MTLCommandQueue> queue;
     id<MTLLibrary> library;
     NSString *shaders;
-    id<MTLDepthStencilState> depthWrite;
-    id<MTLComputePipelineState> pack;
+    id<MTLDepthStencilState> depthWrite, depthMatch;
+    id<MTLComputePipelineState> pack, bend, faces, facing;
+    Buffer around;            // room for the same of a bent mesh
     Pipeline caster, sky, mirrorSky;
     // Surface pipelines by kind, for the camera and for its reflection.
     std::unordered_map<int, Pipeline> surfaces[2];
+    std::unordered_map<int, Pipeline> hidden[2]; // only the depth of living surfaces, for the same two
     bool tagged; // the shot's hooks can read the tag
     Texture shadow, slopes, color, depth, msaa, mirror, mirrorDepth, dummy;
     Buffer scratch;
@@ -139,11 +151,12 @@ struct CoreRenderer {
     // Smoke is a kind of its own, and so is anything seen in a mirror plane. Both
     // drop pixels, and the GPU lights every hidden layer of code that might. Solid
     // code has no such line, so it lights only what the camera sees.
-    static constexpr int anyTag = 64, porous = 128;
+    static constexpr int anyTag = 64, porous = 128, living = 256; // living kinds count from 1 to 4 above the rest
     int special(const Object &o) const {
         const float tag = o.turn[11];
         return (tagged && tag >= 0 && tag < 64 && tag == std::floor(tag) ? int(tag) : anyTag)
-             + (o.smoke || o.finish[2] > 1.5f ? porous : 0);
+             + (o.smoke || o.finish[2] > 1.5f ? porous : 0)
+             + (o.finish[2] < -8.5f && o.finish[2] > -12.5f ? living*int(-o.finish[2]-7.5f) : 0);
     }
 
     id<MTLLibrary> compile(int kind = anyTag) {
@@ -155,7 +168,9 @@ struct CoreRenderer {
         } mutableCopy];
         if ((kind & 127) != anyTag) macros[@"ASHEN_TAG"] = @(kind & 127);
         macros[@"ASHEN_SOLID"] = @(kind & porous ? 0 : 1);
+        macros[@"ASHEN_LIFE"] = @(kind/living);
         options.preprocessorMacros = macros;
+        options.preserveInvariance = kind/living > 0;
         NSError *error = nil;
         id<MTLLibrary> result = [device newLibraryWithSource:shaders options:options error:&error];
         check(result, "Could not compile Core.metal", error);
@@ -165,10 +180,10 @@ struct CoreRenderer {
     Pipeline pipeline(NSString *vertex, NSString *fragment, MTLPixelFormat format, NSUInteger count,
                       int kind = anyTag) {
         auto desc = [MTLRenderPipelineDescriptor new];
-        desc.label = kind == anyTag ? fragment : [fragment stringByAppendingFormat:@" kind %d", kind];
+        desc.label = kind == anyTag || !fragment ? fragment ?: vertex : [fragment stringByAppendingFormat:@" kind %d", kind];
         id<MTLLibrary> from = kind == anyTag ? library : compile(kind);
         desc.vertexFunction = [from newFunctionWithName:vertex];
-        desc.fragmentFunction = [from newFunctionWithName:fragment];
+        desc.fragmentFunction = fragment ? [from newFunctionWithName:fragment] : nil;
         desc.colorAttachments[0].pixelFormat = format;
         if ((flags & Bounce) && format == colorFormat) {
             desc.colorAttachments[1].pixelFormat = MTLPixelFormatRGBA16Float;
@@ -205,6 +220,9 @@ struct CoreRenderer {
                     failed[i] = e.what();
                 }
             });
+        for (const auto &run : drawn)
+            if (const int life = run.kind/living; life && !hidden[reflected][life])
+                hidden[reflected][life] = pipeline(@"coreGeometry", nil, colorFormat, count, anyTag + life*living);
         for (size_t i = 0; i < missing.size(); ++i)
             if (made[i]) built[missing[i]] = made[i];
             else built.erase(missing[i]);
@@ -241,6 +259,9 @@ struct CoreRenderer {
         ds.depthWriteEnabled = YES;
         depthWrite = [device newDepthStencilStateWithDescriptor:ds];
         check(depthWrite, "Could not create depth state");
+        ds.depthCompareFunction = MTLCompareFunctionLessEqual;
+        depthMatch = [device newDepthStencilStateWithDescriptor:ds];
+        check(depthMatch, "Could not create depth state");
         shadow = texture(depthFormat, size, size);
         slopes = texture(slopeFormat, size, size);
         if (w != ow || h != oh) {
@@ -349,6 +370,104 @@ struct CoreRenderer {
         return key;
     }
 
+    // What the bones of a mesh at rest hold, 28 bytes for every vertex.
+    void bindMesh(Mesh *rest, const void *bind, bool surface) {
+        const NSUInteger bytes = rest->count * bindBytes;
+        rest->bind = [device newBufferWithLength:bytes options:MTLResourceStorageModeShared];
+        check(rest->bind, "Geometry upload failed");
+        copy(static_cast<char *>(rest->bind.contents), bind, bytes);
+        rest->facing = surface && rest->corners ? [device newBufferWithLength:rest->count*rowBytes options:MTLResourceStorageModePrivate] : nil;
+        rest->faced = false;
+        if (!bend) {
+            NSError *error = nil;
+            auto kernel = [&](NSString *name) {
+                id<MTLComputePipelineState> made = [device newComputePipelineStateWithFunction:[library newFunctionWithName:name] error:&error];
+                check(made, "Could not create the bone pipeline", error);
+                return made;
+            };
+            bend = kernel(@"coreBend"), faces = kernel(@"coreFaces"), facing = kernel(@"coreFacing");
+        }
+    }
+
+    // The same mesh in another pose. Only its bones cross to the GPU.
+    Mesh *poseMesh(Mesh *rest, const float *bones, NSUInteger count) {
+        if (!rest->bind) throw std::runtime_error("This mesh has no bones");
+        auto mesh = std::make_unique<Mesh>();
+        mesh->count = rest->count;
+        mesh->detail = rest->detail;
+        mesh->corners = rest->corners;
+        mesh->cornerOffset = rest->cornerOffset;
+        mesh->name = ++names;
+        mesh->rest = rest;
+        mesh->fresh = true;
+        mesh->boneOffset = (2*rest->count*rowBytes + 255) / 256 * 256;
+        mesh->memory = reserve(mesh->boneOffset + count*boneBytes);
+        std::memcpy(static_cast<char *>(mesh->memory.data.contents) + mesh->boneOffset, bones, count*boneBytes);
+        Mesh *key = mesh.get();
+        meshes.emplace(key, std::move(mesh));
+        return key;
+    }
+
+    void bendMeshes(Command cmd) {
+        NSUInteger most = 0;
+        for (Mesh *m : live) if (m->fresh) most = std::max<NSUInteger>(most, m->rest->facing ? m->count*rowBytes : 16);
+        if (!most) return;
+        if (!around || around.length < most) around = [device newBufferWithLength:most options:MTLResourceStorageModePrivate];
+        check(around, "Could not allocate room for bones");
+        for (Mesh *m : live) {                    // once for every mesh at rest
+            Mesh *r = m->rest;
+            if (!m->fresh || !r->facing || r->faced) continue;
+            id<MTLBlitCommandEncoder> b = [cmd blitCommandEncoder];
+            [b fillBuffer:r->facing range:NSMakeRange(0, r->facing.length) value:0];
+            [b endEncoding];
+            id<MTLComputeCommandEncoder> e = [cmd computeCommandEncoder];
+            addFaces(e, r, r->memory.data, r->facing);
+            [e endEncoding];
+            r->faced = true;
+        }
+        id<MTLComputeCommandEncoder> e = [cmd computeCommandEncoder];
+        check(e, "Could not encode bones");
+        auto run = [&](id<MTLComputePipelineState> with, NSUInteger count) {
+            [e dispatchThreads:MTLSizeMake(count, 1, 1) threadsPerThreadgroup:MTLSizeMake(with.maxTotalThreadsPerThreadgroup, 1, 1)];
+        };
+        for (Mesh *m : live) {
+            if (!m->fresh) continue;
+            const NSUInteger block = m->count*rowBytes;
+            const bool surface = m->rest->facing != nil;
+            [e setComputePipelineState:bend];
+            [e setBuffer:m->rest->memory.data offset:0 atIndex:0];
+            [e setBuffer:m->rest->memory.data offset:block atIndex:1];
+            [e setBuffer:m->rest->bind offset:0 atIndex:2];
+            [e setBuffer:m->memory.data offset:m->boneOffset atIndex:3];
+            [e setBuffer:m->memory.data offset:0 atIndex:4];
+            [e setBuffer:m->memory.data offset:block atIndex:5];
+            [e setBuffer:around offset:0 atIndex:6];
+            [e setBytes:&surface length:sizeof(surface) atIndex:7];
+            run(bend, m->count);
+            if (surface) {
+                addFaces(e, m->rest, m->memory.data, around);
+                [e setComputePipelineState:facing];
+                [e setBuffer:m->rest->bind offset:0 atIndex:0];
+                [e setBuffer:m->memory.data offset:m->boneOffset atIndex:1];
+                [e setBuffer:m->rest->facing offset:0 atIndex:2];
+                [e setBuffer:around offset:0 atIndex:3];
+                [e setBuffer:m->memory.data offset:block atIndex:4];
+                run(facing, m->count);
+            }
+            m->fresh = false;
+        }
+        [e endEncoding];
+    }
+
+    void addFaces(id<MTLComputeCommandEncoder> e, Mesh *rest, Buffer points, Buffer sum) {
+        [e setComputePipelineState:faces];
+        [e setBuffer:points offset:0 atIndex:0];
+        [e setBuffer:rest->memory.data offset:rest->cornerOffset atIndex:1];
+        [e setBuffer:sum offset:0 atIndex:2];
+        [e dispatchThreads:MTLSizeMake(rest->corners/3, 1, 1)
+            threadsPerThreadgroup:MTLSizeMake(faces.maxTotalThreadsPerThreadgroup, 1, 1)];
+    }
+
     void dropMesh(Mesh *key) {
         auto it = meshes.find(key);
         if (it == meshes.end()) return;
@@ -390,7 +509,7 @@ struct CoreRenderer {
             shape.vertexStride = rowBytes;
             shape.triangleCount = (mesh.corners ?: mesh.count) / 3;
             if (mesh.corners) {
-                shape.indexBuffer = mesh.memory.data;
+                shape.indexBuffer = mesh.shared().memory.data;
                 shape.indexBufferOffset = mesh.cornerOffset;
                 shape.indexType = MTLIndexTypeUInt32;
             }
@@ -444,9 +563,10 @@ struct CoreRenderer {
             const uint64_t base = m.memory.data.gpuAddress, block = m.count*rowBytes;
             o.points = base;
             o.normals = base + block;
-            o.surface = m.detail == 6 ? base + 2*block : 0;
-            o.smoke = m.detail == 1 ? base + 2*block : 0;
-            o.corners = m.corners ? base + m.cornerOffset : 0;
+            const uint64_t shared = m.shared().memory.data.gpuAddress;
+            o.surface = m.detail == 6 ? shared + 2*block : 0;
+            o.smoke = m.detail == 1 ? shared + 2*block : 0;
+            o.corners = m.corners ? shared + m.cornerOffset : 0;
             o.later = 0;
         }
         if (!closing && known && members == cast && pose.size() == count &&
@@ -474,8 +594,8 @@ struct CoreRenderer {
             if (casts[i] & Casts) extend(casting, i, anyTag);
         }
         for (NSUInteger i = 0; i < total; ++i) {
-            Mesh *m = i < count ? order[i] : closingOrder[i-count];
-            if (m->seen != serial) {
+            for (Mesh *m = i < count ? order[i] : closingOrder[i-count]; m; m = m->rest) {
+                if (m->seen == serial) continue;
                 m->seen = serial;
                 live.push_back(m);
                 vertexMemory.push_back(m->memory.data);
@@ -489,19 +609,27 @@ struct CoreRenderer {
         [e useResources:vertexMemory.data() count:vertexMemory.size() usage:MTLResourceUsageRead stages:stages];
         [e setVertexBuffer:objects.data offset:0 atIndex:0];
         Pipeline current = nil;
-        for (const auto &run : runs) {
+        const auto send = [&](const Run &run, Pipeline with) {
             const Mesh &m = *run.mesh;
-            if (byKind && byKind->at(run.kind | add) != current) {
-                current = byKind->at(run.kind | add);
-                [e setRenderPipelineState:current];
-            }
+            if (with && with != current) [e setRenderPipelineState:current = with];
             if (m.corners)
                 [e drawIndexedPrimitives:MTLPrimitiveTypeTriangle indexCount:m.corners indexType:MTLIndexTypeUInt32
-                    indexBuffer:m.memory.data indexBufferOffset:m.cornerOffset
+                    indexBuffer:m.shared().memory.data indexBufferOffset:m.cornerOffset
                     instanceCount:run.count baseVertex:0 baseInstance:run.first];
             else
                 [e drawPrimitives:MTLPrimitiveTypeTriangle vertexStart:0 vertexCount:m.count
                     instanceCount:run.count baseInstance:run.first];
+        };
+        // A person is so many small triangles, and hair so many layers, that the
+        // GPU runs out of room to sort them and lights what nobody sees. So their
+        // depth goes first, and only what matches it is lit.
+        bool alive = false;
+        if (byKind)
+            for (const auto &run : runs)
+                if (const int life = run.kind/living) send(run, hidden[add != 0].at(life)), alive = true;
+        for (const auto &run : runs) {
+            if (alive) [e setDepthStencilState:run.kind/living ? depthMatch : depthWrite];
+            send(run, byKind ? byKind->at(run.kind | add) : nil);
         }
     }
 
@@ -607,6 +735,7 @@ struct CoreRenderer {
         if (count) for (Mesh *m : live) m->memory.lastUse = serial;
         Command cmd = [queue commandBuffer];
         check(cmd, "No Metal command buffer");
+        if (moved && count) bendMeshes(cmd);
         if (trace && moved) buildWorld(cmd, order, casts, count);
         objects.lastUse = world.lastUse = serial;
         if (relit) {
@@ -736,6 +865,29 @@ extern "C" void *ashen_mesh_create(void *handle, const float *points, const floa
     @autoreleasepool {
         try {
             return static_cast<CoreRenderer *>(handle)->addMesh(points, normals, extra, corners, detail, count, indices);
+        } catch (const std::exception &e) {
+            std::snprintf(error, length, "%s", e.what());
+            return nullptr;
+        }
+    }
+}
+
+extern "C" int ashen_mesh_bind(void *handle, void *rest, const void *bind, int surface, char *error, size_t length) {
+    @autoreleasepool {
+        try {
+            static_cast<CoreRenderer *>(handle)->bindMesh(static_cast<Mesh *>(rest), bind, surface);
+            return 0;
+        } catch (const std::exception &e) {
+            std::snprintf(error, length, "%s", e.what());
+            return -1;
+        }
+    }
+}
+
+extern "C" void *ashen_mesh_pose(void *handle, void *rest, const float *bones, size_t count, char *error, size_t length) {
+    @autoreleasepool {
+        try {
+            return static_cast<CoreRenderer *>(handle)->poseMesh(static_cast<Mesh *>(rest), bones, count);
         } catch (const std::exception &e) {
             std::snprintf(error, length, "%s", e.what());
             return nullptr;

@@ -144,6 +144,15 @@ class Stage:
         instance.joints = {k: instance.transform @ p+instance.position for k,p in mesh.joints.items()}
         return instance
 
+    def sculpt(self, sculpture, pos=(0,0,0), *, do=(), pose=None, life=None, heading=0, scale=1, name=None, shadow=True, tag=0):
+        """Add a sculpture made with `./run.sh agent sculpt NAME`, by its name or as its dictionary. `do`, `pose` and
+        `life` move its bones as in `bring`. Returns its parts by name, each with the places of its `joints`."""
+        from .sculpture import build, load
+        made = load(sculpture) if isinstance(sculpture, str) else build(sculpture); name = name or (sculpture if isinstance(sculpture, str) else "sculpture")
+        parts, places = made.at(self.t, do, pose, life); out = {part: self.add(mesh, "#ffffff", pos, scale, (0,0,heading), name=f"{name}.{part}", shadow=shadow, tag=tag) for part, mesh in parts.items()}
+        for one in out.values(): one.joints = {k: one.transform @ p+one.position for k,p in places.items()}
+        return out
+
     def water(self, z=0, size=120, color="#072439", **kwargs):
         self.scene.reflection_z = z
         return self.add("box", color, (0, 0, z-.05), (size, size, .05),

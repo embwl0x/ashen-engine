@@ -20,7 +20,7 @@ For wind through a field of poppies, try `./run.sh shot examples/meadow.py --qua
 
 Studio defaults to 60 fps. For 120 fps, try `./run.sh agent render halo --fps 120`. See [frame rates and timing](STUDIO.md#render-at-120-fps) for 4K and JSON options.
 
-Use `FEATURES.md` for a map of the engine, `STUDIO.md` for MCP and Python, `CHARACTERS.md` for people, `PICTURES.md` to bring a drawing or photo to life, `SOUND.md` for scoring and `ASTRA.md` for a complete film. Editable examples live in `examples/`.
+Use `FEATURES.md` for a map of the engine, `STUDIO.md` for MCP and Python, `CHARACTERS.md` for people, `PICTURES.md` to bring a drawing or photo to life, `SCULPTING.md` to make a person or anything else from scratch, `SOUND.md` for scoring and `ASTRA.md` for a complete film. Editable examples live in `examples/`.
 
 Run `./run.sh agent board arrival` for a walk, turn and seated pose. Try `./run.sh agent call < examples/gesture.request.json` for individual finger animation. `QUALITY.md` tracks verified improvements and open work.
 

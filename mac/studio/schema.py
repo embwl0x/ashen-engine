@@ -156,16 +156,17 @@ PERSON = record({
     "tailored": {"type":"boolean","description":"Sloped shoulders, a low collar and a shaped neck."},
     **{k:MATERIAL["color"] for k in ("skin","hair","eyes","trousers","shoes")},
     **PERFORMANCE})
-SHAPES = ("sphere", "ring", "box", "cylinder", "terrain", "city", "sparks", "person", "mug", "carrier", "bottle", "figure", *dynamics.SHAPES)
-MOVES = ("idle", "look", "nod", "wave", "cheer", "walk", "hop", "dance", "sway", "turn")
+SHAPES = ("sphere", "ring", "box", "cylinder", "terrain", "city", "sparks", "person", "mug", "carrier", "bottle", "figure", "sculpture", *dynamics.SHAPES)
+MOVES = ("idle", "walk", "run", "turn", "wave", "cheer", "point", "bow", "look", "nod", "hop", "dance", "sway", "flap")
 MOVE = {"anyOf":[choice(*MOVES), record({"move":choice(*MOVES), "from":number(0,60), "to":number(0,60), "by":{**number(-1080,1080),"description":"For turn: degrees, counterclockwise from above."}}, "move")]}
 OBJECT = {**TRANSFORM, "material": {"type": "string", "pattern": ID},
           "shape": choice(*SHAPES), "casts_shadow": {"type": "boolean"},
           "seed": SEED, "tube": number(.002, .99), "count": number(1, 4000, "integer"),
           "figure": {"type":"string", "pattern":r"^[a-z0-9][a-z0-9_-]{0,39}$", "description":"A figure brought in from a picture with ./run.sh agent bring PICTURE."},
-          "do": {"anyOf":[*MOVE["anyOf"], array(MOVE, 1, 12)], "description":"What a figure does: one move, or a list of moves with from and to in seconds. They add up."},
-          "pose": {**mapping(array(number(-180,180),3,3),64,r"^[a-z][a-z0-9_]*(\.(\d|\*))?$"), "description":"Extra turns for joints of a figure, XYZ degrees. Use arm for its first joint, arm.1 for the next and arm.* to bend it evenly."},
-          "life": {**UNIT, "description":"How much a figure breathes and drifts while it stands. 0 holds it still."},
+          "sculpture": {"type":"string", "pattern":r"^[a-z0-9][a-z0-9_-]{0,39}$", "description":"A sculpture made with ./run.sh agent sculpt NAME. It keeps its own colours."},
+          "do": {"anyOf":[*MOVE["anyOf"], array(MOVE, 1, 12)], "description":"What a figure or sculpture does: one move, or a list of moves with from and to in seconds. They add up."},
+          "pose": {**mapping(array(number(-180,180),3,3),64,r"^[a-z][a-z0-9_]*(\.(\d|\*))?$"), "description":"Extra turns for joints of a figure or sculpture, XYZ degrees. Use arm for its first joint, arm.1 for the next and arm.* to bend it evenly."},
+          "life": {**UNIT, "description":"How much a figure or sculpture with bones breathes, blinks and shifts while it stands. 0 holds it still."},
           "lit": {"type":"boolean", "description":"Light a figure with the scene instead of showing the picture's own light."},
           "person": PERSON, **dynamics.FIELDS(array,number,record,ID)}
 SCENE = record({
@@ -243,7 +244,7 @@ def check(data):
             raise Problem(f"$.cuts[{i}].view","Select camera or a named entry in views")
     if "camera" in data.get("views",{}):
         raise Problem("$.views.camera","The name camera refers to the primary camera. Choose another name.")
-    props = {k for k,v in data["objects"].items() if v["shape"] not in ("person","figure","sparks","pool","spray","dust","smoke","reeds")}
+    props = {k for k,v in data["objects"].items() if v["shape"] not in ("person","figure","sculpture","sparks","pool","spray","dust","smoke","reeds")}
     for name, item in data["objects"].items():
         path = "$.objects." + name
         opts = item.get("person",{})
@@ -257,7 +258,7 @@ def check(data):
             raise Problem(path + ".material", "Choose " + ", ".join(data["materials"]))
         scattered = ("sparks","city","reeds","dust","smoke","spray")
         for key, shapes in (("tube", ("ring",)), ("count", scattered),
-                            ("person", ("person",)), *((k, ("figure",)) for k in ("figure","do","pose","life","lit")), ("seed", ("terrain", "person", *scattered))):
+                            ("person", ("person",)), ("sculpture", ("sculpture",)), ("figure", ("figure",)), ("lit", ("figure",)), *((k, ("figure","sculpture")) for k in ("do","pose","life")), ("seed", ("terrain", "person", *scattered))):
             if key in item and item["shape"] not in shapes:
                 raise Problem(path + "." + key, "Only used by " + ", ".join(shapes))
     for name, keys in data.get("tracks", {}).items():

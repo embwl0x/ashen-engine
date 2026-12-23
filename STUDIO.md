@@ -17,7 +17,7 @@ printf '%s\n' '{"action":"preview","scene":"start"}' | ./run.sh agent call
 
 For [a scored camera move](examples/lake.request.json), run `./run.sh agent call < examples/lake.request.json`. This request includes a small patch to the built-in scene, a Film render and a chime at 1.6 seconds. A movie with audio needs FFmpeg.
 
-- Pick any of the [14 tools](#all-14-tools). Drop the `ashen_` prefix for `action` and put the arguments beside it. Use `dry_run: true` on a render to inspect cost before exporting.
+- Pick any of the [15 tools](#all-15-tools). Drop the `ashen_` prefix for `action` and put the arguments beside it. Use `dry_run: true` on a render to inspect cost before exporting.
 - Request size is limited to 1 MiB. As with MCP, pass a scene object, built-in name or saved revision. For local paths, audio clips or Python, use the ordinary CLI.
 - Exit 0 means success. Open `file` for media and `receipt` for full settings. Reuse `revision` for scene edits and `take` for rescoring a movie. An error returns exit 1 and JSON with `error`, `path` and `message` from the agent command. Launcher failures during installation can occur before JSON is available.
 
@@ -161,6 +161,7 @@ Compute motion from time so a single preview matches the same instant in a film.
 | `s.add(shape,color,pos,scale,rot)` | Supply a Core Mesh or a shape name. Color is hex. Scale is scalar or XYZ. Rotate about X then Y then Z. Returns the Core instance. |
 | `s.person(motion="walk", name="hero")` | Add a procedural adult character. [Character controls and movement](CHARACTERS.md) |
 | `s.bring(figure,pos,do="wave")` | Add a figure [brought in from a picture](PICTURES.md) by its name. Takes the same `do`, `pose`, `life` and `lit` as a JSON scene, with `heading` in degrees and `scale`. |
+| `s.sculpt(name,pos,do="walk")` | Add a [sculpture](SCULPTING.md) by its name, or straight from a dictionary of parts. Takes `do`, `pose`, `life`, `heading` and `scale` like `s.bring`. |
 | `s.mesh(vertices,faces,color,...)` | Indexed triangles with zero-based indices. Use [Core constructors](Ashen%20Core/API.md#constructors-and-limits) for custom smooth normals, revolved profiles, prisms and other reusable meshes. |
 | `s.swarm(shape,positions,rotation,scale,color,emission=...)` | Draw one mesh thousands of times from NumPy arrays. Positions are N×3. Rotation can be N×3×3 (see `studio.swarm.turns`). Scale, color and emission can vary per copy, colors are then linear RGB. Copies with `shadow=False` are skipped when they are outside the frame. Python only. |
 | `s.lamp(pos,color,power,radius,to=None)` | Light the scene from a glowing ball, or from a tube that ends at `to`. Up to 16 per frame, positions and radius in metres. A larger radius gives softer shadows. Choose `--lighting reflections` or `gi` for shadows and bounced light. Add the bulb itself with `s.add` and `traced=False`, so it does not block its own light. JSON scenes use [`lamps`](#lamps). |
@@ -309,7 +310,7 @@ The example assumes Cinema support. Apply any required lighting and scale overri
 
 Check `isError` and parse JSON in `content[0].text`. Use `path` and `message` to repair a bad argument. Previews and boards also return a JPEG thumbnail. Movies and receipts stay on the rendering Mac. A client without file access can report the returned path and render metadata. It cannot verify the movie from the path alone.
 
-### All 14 tools
+### All 15 tools
 
 The CLI column follows `./run.sh agent`. Replace `SCENE` with a built-in name, revision or local JSON path.
 
@@ -322,6 +323,7 @@ The CLI column follows `./run.sh agent`. Replace `SCENE` with a built-in name, r
 | `ashen_validate` | `validate SCENE` | Semantic checks, triangle count and duration |
 | `ashen_edit` | `edit SCENE --patch @changes.json` | Saved revision and JSON path |
 | `ashen_bring` | `bring PICTURE` | A picture turned into a [solid figure that moves](PICTURES.md). Repeat with `next` until `ready`. |
+| `ashen_sculpt` | `sculpt NAME` | A person, creature or thing [sculpted from plain strokes](SCULPTING.md). Send `set` until it looks right and `move` to see it walk, wave or fly. |
 | `ashen_inspect` | `inspect SCENE --at 1` | Projected bounds without drawing |
 | `ashen_frame` | `frame SCENE --subject orb` | Static camera on an object. For a [character](CHARACTERS.md#frame-a-portrait), use `hero.head`, `hero.chest`, `hero.left_hand` or `hero.right_hand`. |
 | `ashen_preview` | `preview SCENE --at 1` | One PNG and framing summary |

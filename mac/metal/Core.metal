@@ -80,7 +80,11 @@ inline float3 coreFinish(const device CoreObject &o, uint i) {
 }
 
 struct CoreVaryings {
+#if ASHEN_LIFE
+    float4 position [[position, invariant]]; // its depth is laid down first by other code, and has to match
+#else
     float4 position [[position]];
+#endif
     float3 worldPoint;
     float3 normal;
     float3 albedo;
@@ -95,6 +99,80 @@ struct CoreVaryings {
 inline float4 coreProject(float4 p) {
     p.z = (p.z + p.w) * 0.5f;
     return p;
+}
+
+// Bones bend a body before it is drawn. Every vertex turns about the middle of the
+// limb it is on, so an elbow or a shoulder keeps its thickness however far it goes.
+struct CoreBind {
+    packed_ushort4 weight;
+    packed_uchar4 bone;
+    packed_float3 middle;
+    float loose;       // how freely it hangs, 0 to 1
+};
+
+struct CoreBone {
+    float4 now[3];     // rows of where it takes a point at rest
+    float4 turn;       // the same turn as a quaternion
+    float4 late[3];    // how far something hanging from it is behind
+    float4 swell;      // x breathes the body out from its middle
+};
+
+inline float3 coreTurn(float4 q, float3 v) { float3 t = 2.f*cross(q.xyz,v); return v+q.w*t+cross(q.xyz,t); }
+
+kernel void coreBend(const device packed_float3 *points [[buffer(0)]], const device packed_float3 *normals [[buffer(1)]],
+                     const device CoreBind *bind [[buffer(2)]], const device CoreBone *bones [[buffer(3)]],
+                     device packed_float3 *bent [[buffer(4)]], device packed_float3 *turned [[buffer(5)]],
+                     device packed_float3 *facing [[buffer(6)]], constant bool &faces [[buffer(7)]],
+                     uint i [[thread_position_in_grid]]) {
+    const CoreBind b = bind[i];
+    float3 p = points[i], middle = b.middle;
+    float4 c = float4(middle,1), rest = float4(p,1), q = 0;
+    float3 at = 0, lag = 0;
+    float swell = 0;
+    for (int k = 0; k < 4; ++k) {
+        float w = float(b.weight[k])/65535.f;
+        if (w == 0.f) continue;
+        const device CoreBone &o = bones[b.bone[k]];
+        q += dot(q,o.turn) < 0.f ? -w*o.turn : w*o.turn;
+        at += w*float3(dot(o.now[0],c),dot(o.now[1],c),dot(o.now[2],c));
+        lag += w*float3(dot(o.late[0],rest),dot(o.late[1],rest),dot(o.late[2],rest));
+        swell += w*o.swell.x;
+    }
+    q = normalize(q);
+    float3 out = coreTurn(q,p-middle);
+    if (b.loose > 0.f) lag -= out*min(0.f,dot(lag,out)/max(dot(out,out),1e-12f)); // it swings away and never into the body
+    bent[i] = at+out*(1.f+swell)+b.loose*lag;
+    turned[i] = coreTurn(q,normals[i]);
+    if (faces) facing[i] = float3(0);
+}
+
+// Which way the triangles around every vertex face, added up.
+kernel void coreFaces(const device packed_float3 *points [[buffer(0)]], const device packed_uint3 *corners [[buffer(1)]],
+                      device atomic_float *facing [[buffer(2)]], uint i [[thread_position_in_grid]]) {
+    const uint3 k = corners[i];
+    const float3 a = points[k.x], n = 1e6f*cross(float3(points[k.y])-a,float3(points[k.z])-a);
+    for (int c = 0; c < 3; ++c) for (int x = 0; x < 3; ++x)
+        atomic_fetch_add_explicit(facing+3*k[c]+x,n[x],memory_order_relaxed);
+}
+
+// Skin that stretches over a bend faces another way than its bones alone would turn it.
+kernel void coreFacing(const device CoreBind *bind [[buffer(0)]], const device CoreBone *bones [[buffer(1)]],
+                       const device packed_float3 *before [[buffer(2)]], const device packed_float3 *after [[buffer(3)]],
+                       device packed_float3 *normals [[buffer(4)]], uint i [[thread_position_in_grid]]) {
+    float3 a = before[i], b = after[i];
+    const float la = length(a), lb = length(b);
+    if (la < 1e-9f || lb < 1e-9f) return;
+    float4 q = 0;
+    for (int k = 0; k < 4; ++k) {
+        const float w = float(bind[i].weight[k])/65535.f;
+        if (w > 0.f) { const float4 t = bones[bind[i].bone[k]].turn; q += dot(q,t) < 0.f ? -w*t : w*t; }
+    }
+    a = coreTurn(normalize(q),a/la);
+    b /= lb;
+    const float c = dot(a,b);
+    if (c > .99999f || c < -.5f) return;
+    const float3 v = cross(a,b), n = normals[i];
+    normals[i] = normalize(n+cross(v,n)+cross(v,cross(v,n))/(1.f+c));
 }
 
 vertex float4 coreCaster(uint i [[vertex_id]], uint id [[instance_id]],
@@ -228,6 +306,22 @@ fragment float4 coreSky(CoreSky in [[stage_in]], constant CoreView &view [[buffe
     return float4(sky, 1);
 }
 
+#if ASHEN_LIFE == 3
+// A strand is a flat ribbon for rays and turns to face the eye when it is drawn.
+// Its normals run along it and finish.y is half its width, negative on one edge.
+inline float3 strandPoint(const device CoreObject &o, uint i, constant CoreView &view, float3 along) {
+    float3 t = float3(o.normals[i]), side = normalize(cross(t,abs(t.z)<.95f ? float3(0,0,1) : float3(0,1,0)));
+    float half_ = float3(o.surface[2*i+1]).y;
+    float4 p = float4(float3(o.points[i])-side*half_,1.f);
+    float3 at = float3(dot(o.place[0],p),dot(o.place[1],p),dot(o.place[2],p));
+    float size = length(float3(dot(o.place[0].xyz,side),dot(o.place[1].xyz,side),dot(o.place[2].xyz,side)));
+    // From afar a strand is drawn at least most of a pixel wide, so it stays a line and not a row of dots.
+    float w = (view.camera*float4(at,1)).w, pixel = 2.f*w/(length(float3(view.camera[0][1],view.camera[1][1],view.camera[2][1]))*view.viewportAndFlags.y);
+    half_ *= size*clamp(.30f*pixel/max(abs(half_)*size,1e-7f),1.f,2.6f);
+    return at+normalize(cross(along,view.eyeAndPlane.xyz-at))*half_;
+}
+#endif
+
 vertex CoreVaryings coreGeometry(uint i [[vertex_id]], uint id [[instance_id]],
                                 const device CoreObject *objects [[buffer(0)]],
                                 constant CoreView &view [[buffer(1)]]) {
@@ -235,9 +329,16 @@ vertex CoreVaryings coreGeometry(uint i [[vertex_id]], uint id [[instance_id]],
     float s = coreMoment(o,view);
     float3 at = corePoint(o,i), normal = coreNormal(o,i), albedo = coreAlbedo(o,i);
     float emission = o.turn[1].w;
+#if ASHEN_LIFE == 3
+    at = strandPoint(o,i,view,normal);
+#endif
     if (s > 0.f) {
         const device CoreObject &end = *o.later;
+#if ASHEN_LIFE == 3
+        at = mix(at,strandPoint(end,i,view,coreNormal(end,i)),s);
+#else
         at = mix(at,corePoint(end,i),s);
+#endif
         normal = normalize(mix(normal,coreNormal(end,i),s));
         albedo = mix(albedo,coreAlbedo(end,i),s);
         emission = mix(emission,end.turn[1].w,s);
@@ -664,6 +765,228 @@ inline float3 figureSurface(float3 albedo, float3 finish, float3 n, float3 v, fl
     return base*fill + lit*sun*(base*diffuse+spec*saturate(3.f*nl)) + extra;
 }
 
+#if ASHEN_LIFE
+// ---- living things: 1 flesh, 2 an eye, 3 a strand of hair, 4 cloth ------------------------
+struct Arrival { float3 direction, light; };                             // where light comes from and how much gets here
+
+// Light that reaches a point directly. One lamp is drawn in proportion to what each would give.
+inline Arrival arriving(float3 p, float3 n, float wrap, float4 dice, constant CoreView &view
+#if ASHEN_RT
+                        , CoreWorld sceneAS, const device CoreObject *mesh
+#endif
+                        ) {
+    CoreEmitter e = coreEmitter(p,view);
+    float3 way = e.direction, target = p+way*200.f, axis = way;
+    if (view.lamp.w > 0.f) {
+        float3 u = brushAxis(axis), v = cross(axis,u); float a = 6.2831853f*dice.x;
+        target = view.lamp.xyz+view.lamp.w*sqrt(dice.y)*(cos(a)*u+sin(a)*v); way = normalize(target-p);
+    }
+    float3 light = e.energy;
+    float total = dot(light,float3(.3f,.5f,.2f))*max(saturate(dot(n,way)+wrap),.02f), kept = total, d = dice.z;
+    for (int i=0; i<int(view.room.x); ++i) {
+        float3 q = lampPoint(view.lamps[i],p,dice.x,dice.y), l = q-p; float d2 = dot(l,l);
+        float3 w = view.lamps[i].energy.rgb/max(.01f,d2), to = l*rsqrt(d2);
+        float share = dot(w,float3(.3f,.5f,.2f))*max(saturate(dot(n,to)+wrap),.02f); total += share;
+        if (d*total <= share) { d = saturate(d*total/max(share,1e-9f)); way = to; light = w; target = q; kept = share; }
+        else d = saturate((d*total-share)/max(1e-9f,total-share));
+    }
+    light *= total/max(kept,1e-9f);
+#if ASHEN_RT
+    if (dot(n,way)+wrap > 0.f) light *= emitterRay(p+n*.00012f,target,sceneAS,mesh);
+#endif
+    return {way,light};
+}
+
+inline float4 lifeDice(float2 pixel, float index) {
+    uint4 h = uint4(uint(pixel.x),uint(pixel.y),uint(pixel.x)^0x9e37u,uint(pixel.y)+0x7f4au)*1664525u+1013904223u;
+    h += h.yzxy*h.wxyz; h ^= h>>16u; h += h.yzxy*h.wxyz; h ^= h>>16u;
+    return fract(float4(h&0xffffffu)/16777216.f+index*float4(.9216f,.8494f,.7828f,.7214f));   // evenly spread in all eight choices at once
+}
+
+inline float lobe(float nh, float nv, float nl, float a) {                // GGX with its shadowing, times pi
+    float a2 = a*a, d = nh*nh*(a2-1.f)+1.f, k = a*.5f;
+    return a2/(d*d)*.25f/((nv*(1.f-k)+k)*(nl*(1.f-k)+k));
+}
+
+inline float3 bumped(float3 n, float3 p, float height) {                 // a height in metres turns the normal
+    float3 px = dfdx(p), py = dfdy(p), r1 = cross(py,n), r2 = cross(n,px); float det = dot(px,r1);
+    float3 g = sign(det)*(dfdx(height)*r1+dfdy(height)*r2);
+    return normalize(abs(det)*n-g);
+}
+
+#if ASHEN_LIFE == 1
+// Skin. Light enters at one place and leaves at another, red the furthest.
+inline float3 living(CoreVaryings in, float3 n, float3 v, float3 p, float3 base, float3 fill, float emitter, constant CoreView &view
+#if ASHEN_RT
+                     , CoreWorld sceneAS, const device CoreObject *mesh, depth2d<float, access::read> shadow
+#endif
+                     ) {
+    float2 uv = in.finish.xy; float foot = max(length(dfdx(uv)),length(dfdy(uv)))/min(2.f,sqrt(max(1.f,view.shutter.w))), wet = saturate((-in.finish.z-9.f)*2.5f);
+    // Pores, fine lines between them and slow changes of tone, all in millimetres.
+    float fine = 1.f-smoothstep(.10f,.55f,foot), cell = coreGrain(float3(uv*2.9f,3.f)), small = coreGrain(float3(uv*6.5f,9.f));
+    float pore = smoothstep(.62f,.9f,cell), line = abs(coreGrain(float3(uv.x*1.7f+.6f*uv.y,uv.y*2.6f,17.f))-.5f)*2.f;
+    float height = fine*(1.f-.55f*wet)*(-.030f*pore+.012f*(small-.5f)+.014f*line)*.001f+(1.f-smoothstep(.5f,1.6f,foot))*(1.f-wet)*.030f*(coreGrain(float3(uv*.75f,23.f))-.5f)*.001f+wet*(1.f-smoothstep(.2f,.8f,foot))*.00004f*coreGrain(float3(uv.x*2.6f,uv.y*.5f,31.f));
+    float3 nd = bumped(n,p,height*.6f), ns = bumped(n,p,height*1.5f);
+    float slow = coreGrain(float3(uv*.16f,41.f))-.5f, blotch = coreGrain(float3(uv*.55f,47.f))-.5f, spot = smoothstep(.86f,.96f,coreGrain(float3(uv*.62f,83.f)))*(1.f-wet);
+    base *= 1.f+float3(.05f,.13f,.14f)*slow+float3(.03f,.085f,.09f)*blotch*(1.f-smoothstep(1.f,4.f,foot));
+    base *= 1.f-spot*float3(.08f,.15f,.18f)*(1.f-smoothstep(.5f,1.6f,foot)); base *= 1.f-fine*pore*.10f;
+    const int looks = view.shutter.w > 8.f ? 2 : view.shutter.w > 2.f ? 5 : 12; const float at = view.shutter.z*float(looks);
+    const float3 deep = float3(.0017f,.00080f,.00046f);
+    const float far = 1.f-fine;                                          // pores too small to see still spread the shine
+    float3 scattered = float3(0), shine = float3(0); const float nv = max(dot(n,v),.02f);
+    for (int k=0; k<looks; ++k) {
+        float4 dice = lifeDice(in.position.xy,at+float(k)), other = fract(lifeDice(in.position.yx+97.f,0.f)+(at+float(k))*float4(.6649f,.6127f,.5647f,.5204f));
+#if ASHEN_RT
+        int c = min(2,int(other.x*3.f)); float d = deep[c]*(other.y < .25f ? 1.f : 3.f), r = min(-d*log(max(1e-4f,1.f-other.z)),.022f), turn = 6.2831853f*other.w;
+        float3 t = brushAxis(n), b = cross(n,t), q = p, m = nd; float up = max(r,.0015f);
+        float3 share = .25f*exp(-r/deep)/deep+.75f*exp(-r/(3.f*deep))/(3.f*deep); share /= max(dot(share,float3(1.f/3.f)),1e-9f);
+        ray probe; probe.origin = p+(cos(turn)*t+sin(turn)*b)*r+n*up; probe.direction = -n; probe.min_distance = 0.f; probe.max_distance = 2.5f*up;
+        CoreQuery query; query.assume_geometry_type(geometry_type::triangle); auto hit = query.intersect(probe,sceneAS);
+        if (r > .0004f && hit.type != intersection_type::none) {
+            const device CoreObject &o = mesh[hit.geometry_id];
+            if (o.surface && !o.smoke) { CoreHit s = coreHit(o,hit.primitive_id,hit.triangle_barycentric_coord); float kind = coreFinish(o,s.corner.x).z; if (kind < -8.5f && kind > -9.5f) { q = probe.origin-n*hit.distance; m = s.normal; if (dot(m,n) < 0.f) m = -m; } }
+        }
+        Arrival a = arriving(q,m,.0f,dice,view,sceneAS,mesh); scattered += share*a.light*saturate(dot(m,a.direction));
+        // Thin places glow when the light stands behind them.
+        float behind = -dot(n,a.direction);
+        if (behind > 0.f) {
+            ray in_; in_.origin = p-n*.0003f; in_.direction = a.direction; in_.min_distance = 0.f; in_.max_distance = .02f; auto out = query.intersect(in_,sceneAS);
+            if (out.type != intersection_type::none) {
+                float dd = -out.distance*out.distance*1e6f; float3 through = float3(.233f,.455f,.649f)*exp(dd/.0064f)+float3(.1f,.336f,.344f)*exp(dd/.0484f)+float3(.118f,.198f,0)*exp(dd/.187f)+float3(.113f,.007f,.007f)*exp(dd/.567f)+float3(.358f,.004f,0)*exp(dd/1.99f)+float3(.078f,0,0)*exp(dd/7.41f);
+                float3 far = in_.origin+a.direction*(out.distance+.0006f); CoreEmitter e = coreEmitter(far,view);
+                scattered += through*e.energy*saturate(.3f+behind)*emitterRay(far,view.lamp.w > 0.f ? view.lamp.xyz : far+e.direction*200.f,sceneAS,mesh);
+            }
+        }
+        Arrival s = arriving(p,ns,.0f,dice.yxzw,view,sceneAS,mesh);
+#else
+        Arrival s = arriving(p,ns,.3f,dice,view); float3 soft = float3(.36f,.20f,.14f); scattered += s.light*saturate((dot(nd,s.direction)+soft)/(1.f+soft))/(1.f+soft)*emitter;
+        s.light *= emitter;
+#endif
+        float nl = saturate(dot(ns,s.direction)); if (nl <= 0.f) continue;
+        float3 h = normalize(v+s.direction); float nh = saturate(dot(ns,h)), f = .028f+.972f*pow(1.f-saturate(dot(v,h)),5.f), oil = .52f+.5f*coreGrain(float3(uv*.05f,61.f));
+        shine += s.light*nl*f*mix(oil*(.62f*lobe(nh,nv,nl,.27f+.10f*far)+.38f*lobe(nh,nv,nl,.10f+.12f*far)),lobe(nh,nv,nl,.045f+.06f*far)*.62f+.5f*lobe(nh,nv,nl,.2f),wet);
+    }
+    float3 all = base*(fill+scattered/float(looks))+shine/float(looks);
+#if ASHEN_RT
+    float4 dice = lifeDice(in.position.xy+7.f,view.shutter.z); float a = 6.2831853f*dice.x, r = (mix(.30f,.10f,wet)+.12f*far)*sqrt(dice.y);
+    float3 t = brushAxis(ns), b = cross(ns,t), m = normalize(ns+r*(cos(a)*t+sin(a)*b)), dir = reflect(-v,m);
+    if (dot(dir,n) > 0.f) all += (.028f+.60f*pow(1.f-saturate(dot(m,v)),5.f))*traceLight(p+n*.0008f,dir,sceneAS,mesh,view,shadow,false);
+#endif
+    return all;
+}
+#endif
+
+#if ASHEN_LIFE == 2
+// An eye. finish.xy is across and up from its middle, in widths of the iris.
+inline float3 living(CoreVaryings in, float3 n, float3 v, float3 p, float3 base, float3 fill, float emitter, constant CoreView &view
+#if ASHEN_RT
+                     , CoreWorld sceneAS, const device CoreObject *mesh, depth2d<float, access::read> shadow
+#endif
+                     ) {
+    float2 uv = in.finish.xy, ux = dfdx(uv), uy = dfdy(uv); float foot = max(length(ux),length(uy))/sqrt(max(1.f,view.shutter.w)), out = length(uv);
+    // The eye's own axes, read back from how its coordinates run over the surface.
+    float3 px = dfdx(p), py = dfdy(p), r1 = cross(py,n), r2 = cross(n,px); float det = dot(px,r1); det = abs(det) < 1e-18f ? 1e-18f : det;
+    float3 gx = (r1*ux.x+r2*uy.x)/det, gz = (r1*ux.y+r2*uy.y)/det; float P = dot(gx,gz), D = dot(gz,gz)-dot(gx,gx), a2 = .5f*(D+sqrt(D*D+4.f*P*P));
+    float a = sqrt(max(a2,0.f))*(uv.x < 0.f ? -1.f : 1.f), b = sqrt(max(a2-D,0.f))*(uv.y < 0.f ? -1.f : 1.f), k = max(sqrt(dot(gx,gx)+a2),1e-6f);
+    float3 X = normalize(gx+n*a), Z = normalize(gz+n*b-X*dot(gz+n*b,X)), F = cross(X,Z);
+    // Look through the clear front at the iris lying behind it.
+    float2 at = uv; float3 down = refract(-v,n,1.f/1.336f);
+    if (out < 1.02f && foot < .25f) { float t = .46f*max(0.f,1.f-out*out)/max(.25f,-dot(down,F)); at = uv+t*float2(dot(down,X),dot(down,Z)); }
+    float r = length(at), w = clamp(foot,.012f,.3f), sharp = 1.f-smoothstep(.03f,.2f,foot); float2 dir = at/max(r,1e-4f);
+    float pupil = .34f, ring = .50f+.05f*(coreGrain(float3(dir*3.f,2.f))-.5f);
+    float strands = .5f*coreGrain(float3(dir*13.f,r*1.7f))+.3f*coreGrain(float3(dir*29.f,r*2.3f+5.f))+.2f*coreGrain(float3(dir*61.f,r*3.1f+9.f));
+    float3 iris = base*(1.f+sharp*2.1f*(strands-.5f)); iris *= mix(1.18f,.92f,smoothstep(ring-.05f,ring+.06f,r));
+    iris = mix(iris,iris*float3(1.5f,1.02f,.55f)+float3(.010f,.005f,0),.6f*(1.f-smoothstep(ring-.10f,ring+.10f,r)));
+    iris *= 1.f+sharp*.35f*smoothstep(.62f,.8f,coreGrain(float3(at*7.f,19.f)))*(1.f-smoothstep(.75f,.9f,r)); iris *= 1.f-.86f*smoothstep(.76f,1.0f,r);
+    iris = mix(float3(.0015f),iris,smoothstep(pupil-.5f*w-.015f,pupil+.5f*w+.02f,r));
+    float veins = smoothstep(.80f,1.f,1.f-abs(coreGrain(float3(uv*float2(1.1f,3.2f)+2.f*coreGrain(float3(uv*1.3f,3.f)),7.f))-.5f)*5.f)*smoothstep(1.25f,2.f,out)*sharp;
+    float3 white = mix(float3(.74f,.70f,.66f),float3(.66f,.42f,.36f),smoothstep(1.45f,2.15f,abs(uv.x))*.75f); white = mix(white,float3(.60f,.24f,.20f),.33f*veins); white *= mix(float3(.80f,.86f,.95f),float3(1),smoothstep(.98f,1.25f,out));
+    float edge = smoothstep(.93f-w*.5f,1.05f+w*.5f,out); base = mix(iris,white,edge);
+    const int looks = view.shutter.w > 8.f ? 1 : view.shutter.w > 2.f ? 4 : 12; const float at_ = view.shutter.z*float(looks);
+    float3 all = base*fill*mix(.85f,1.f,edge); float3 bowl = normalize(F-.42f*(X*at.x+Z*at.y));
+    for (int j=0; j<looks; ++j) {
+        float4 dice = lifeDice(in.position.xy,at_+float(j));
+#if ASHEN_RT
+        Arrival s = arriving(p,n,.2f,dice,view,sceneAS,mesh);
+#else
+        Arrival s = arriving(p,n,.2f,dice,view); s.light *= emitter;
+#endif
+        float3 soft = float3(.30f,.20f,.15f); float3 onWhite = saturate((dot(n,s.direction)+soft)/(1.f+soft))/(1.f+soft); float onIris = saturate(dot(bowl,s.direction))*1.15f;
+        all += base*s.light*mix(float3(onIris),onWhite,edge)/float(looks);
+    }
+#if ASHEN_RT
+    // A wet mirror: it shows the lights and the room.
+    float3 m = edge > .5f ? bumped(n,p,.00005f*coreGrain(float3(uv*3.f,71.f))) : n, back = reflect(-v,m); float f = .026f+.974f*pow(1.f-saturate(dot(m,v)),5.f);
+    if (dot(back,n) > 0.f) all += f*traceLight(p+n*.0002f,back,sceneAS,mesh,view,shadow,true);
+    for (int i=0; i<int(view.room.x); ++i) {
+        CoreLamp lamp = view.lamps[i]; float3 q = lampPoint(lamp,p,.5f,.5f)-p; float d2 = dot(q,q), along = dot(q,back), off = length(q-back*along);
+        if (along > 0.f && off < lamp.from.w) all += f*lamp.energy.rgb/max(1e-4f,lamp.from.w*lamp.from.w)*(1.f-smoothstep(.8f,1.f,off/lamp.from.w))*emitterRay(p+n*.0002f,p+q,sceneAS,mesh);
+    }
+#else
+    { CoreEmitter e = coreEmitter(p,view); all += emitter*e.energy*.03f*lobe(saturate(dot(n,normalize(v+e.direction))),max(dot(n,v),.02f),max(dot(n,e.direction),.02f),.05f)*saturate(dot(n,e.direction)); }
+#endif
+    return all;
+}
+#endif
+
+#if ASHEN_LIFE == 3
+// Hair: a bright glint off the strand, light through it and a coloured second glint from inside.
+inline float bellCurve(float b, float x) { return exp(-.5f*x*x/(b*b))/(2.5066f*b); }
+inline float glance(float c) { return .0465f+.9535f*pow(1.f-c,5.f); }
+inline float3 living(CoreVaryings in, float3 n, float3 v, float3 p, float3 base, float3 fill, float emitter, constant CoreView &view
+#if ASHEN_RT
+                     , CoreWorld sceneAS, const device CoreObject *mesh, depth2d<float, access::read> shadow
+#endif
+                     ) {
+    float3 T = normalize(in.normal); const float rough = .30f, shift = .045f; const float3 B = float3(rough*rough,rough*rough*.5f,rough*rough*2.f)+.02f;
+    float3 c = clamp(base,float3(.002f),float3(.96f)), all = c*fill*.55f; float sv = dot(T,v); float3 facing = normalize(v-T*sv);
+    const int looks = view.shutter.w > 8.f ? 1 : view.shutter.w > 2.f ? 3 : 8; const float at = view.shutter.z*float(looks);
+    for (int k=0; k<looks; ++k) {
+        float4 dice = lifeDice(in.position.xy,at+float(k));
+#if ASHEN_RT
+        Arrival a = arriving(p,facing,2.f,dice,view,sceneAS,mesh);
+#else
+        Arrival a = arriving(p,facing,2.f,dice,view); a.light *= mix(.25f,1.f,emitter);
+#endif
+        float3 l = a.direction; float sl = dot(T,l), vl = dot(v,l), cd = cos(.5f*abs(asin(clamp(sv,-1.f,1.f))-asin(clamp(sl,-1.f,1.f))));
+        float3 lp = l-sl*T, vp = v-sv*T; float cp = dot(lp,vp)*rsqrt(dot(lp,lp)*dot(vp,vp)+1e-4f), ch = sqrt(saturate(.5f+.5f*cp)), m = sl+sv;
+        float3 s = float3(bellCurve(B.x*1.414f*ch+.01f,m+2.f*shift)*.25f*ch*glance(sqrt(saturate(.5f+.5f*vl)))*(in.finish.z < -11.2f ? .25f : 1.6f));
+        float n1 = 1.19f/cd+.36f*cd, ia = 1.f/n1, h = ch*(1.f+ia*(.6f-.8f*cp)), f = glance(cd*sqrt(saturate(1.f-h*h)));
+        s += bellCurve(B.y,m-shift)*exp(-3.65f*cp-3.98f)*(1.f-f)*(1.f-f)*pow(c,float3(.5f*sqrt(saturate(1.f-h*h*ia*ia))/cd));
+        f = glance(cd*.5f); s += bellCurve(B.z,m-4.f*shift)*exp(17.f*cp-16.78f)*(1.f-f)*(1.f-f)*f*pow(c,float3(.8f/cd));
+        s += .32f*sqrt(c)*c/max(.05f,sqrt(dot(c,float3(.3f,.59f,.11f))))*saturate((dot(facing,l)+1.f)*.25f);   // what bounces on between strands
+        all += s*a.light*3.1416f/float(looks);
+    }
+    return all;
+}
+#endif
+
+#if ASHEN_LIFE == 4
+// Cloth: threads that cross, and a fuzz that catches light at the edge. finish.xy is millimetres.
+inline float3 living(CoreVaryings in, float3 n, float3 v, float3 p, float3 base, float3 fill, float emitter, constant CoreView &view
+#if ASHEN_RT
+                     , CoreWorld sceneAS, const device CoreObject *mesh, depth2d<float, access::read> shadow
+#endif
+                     ) {
+    float2 uv = in.finish.xy*4.2f; float foot = max(length(dfdx(uv)),length(dfdy(uv))), near = 1.f-smoothstep(.4f,1.1f,foot);
+    float2 wave = float2(sin(uv.x),sin(uv.y)); float over = sin(uv.x*.5f)*sin(uv.y*.5f) > 0.f ? abs(wave.x) : abs(wave.y), slub = (coreGrain(float3(uv*float2(.08f,.9f),3.f))-.5f)*(1.f-smoothstep(.4f,1.3f,foot));
+    float3 m = bumped(n,p,near*.00006f*over+.00004f*slub); base *= 1.f-near*.24f*(1.f-over)+.10f*slub;
+    const int looks = view.shutter.w > 8.f ? 1 : view.shutter.w > 2.f ? 3 : 8; const float at = view.shutter.z*float(looks); float3 all = base*fill; float edge = pow(1.f-saturate(dot(n,v)),3.f);
+    for (int k=0; k<looks; ++k) {
+        float4 dice = lifeDice(in.position.xy,at+float(k));
+#if ASHEN_RT
+        Arrival a = arriving(p,m,.0f,dice,view,sceneAS,mesh);
+#else
+        Arrival a = arriving(p,m,.0f,dice,view); a.light *= emitter;
+#endif
+        float nl = saturate(dot(m,a.direction)), nh = saturate(dot(m,normalize(v+a.direction)));
+        all += a.light*nl*(base*(1.f+.9f*edge)+.03f*lobe(nh,max(dot(n,v),.02f),nl,.55f)+.05f*edge*sqrt(max(base,0.f)))/float(looks);
+    }
+    return all;
+}
+#endif
+#endif
+
 fragment CoreSurfaceResult coreSurface(CoreVaryings in [[stage_in]],
                             constant CoreView &view [[buffer(1)]],
                             depth2d<float, access::read> shadow [[texture(0)]],
@@ -708,6 +1031,9 @@ fragment CoreSurfaceResult coreSurface(CoreVaryings in [[stage_in]],
     float3 n = normalize(in.normal);
     float3 eyeVector = view.eyeAndPlane.xyz - p;
     float3 v = normalize(eyeVector);
+#if ASHEN_LIFE == 3
+    n = normalize(v-n*dot(v,n)); // round, so it faces whoever looks
+#endif
 #if ASHEN_SOLID
     // The host draws smoke and mirrored views with other code. A line that can
     // drop a pixel makes the GPU light every layer behind it as well.
@@ -736,7 +1062,7 @@ fragment CoreSurfaceResult coreSurface(CoreVaryings in [[stage_in]],
     float clear = 0.f; // the share of light from behind that passes
     bool unlit = false; // show the base colour as it is and trace nothing
     // A figure brought from a picture keeps the picture's own light.
-    if (in.finish.z < -7.5f && in.finish.x < .5f) { unlit = true; base = onScreen(in.albedo,view); }
+    if (in.finish.z < -7.5f && in.finish.z > -8.5f && in.finish.x < .5f) { unlit = true; base = onScreen(in.albedo,view); }
     // ASHEN_MATERIAL
     if (clear > 0.f && coreShuffle(in.position.xy,view.shutter.z) < clear) { discard_fragment(); unlit = true; }
     CoreEmitter emitter = coreEmitter(p,view);
@@ -792,6 +1118,15 @@ fragment CoreSurfaceResult coreSurface(CoreVaryings in [[stage_in]],
         radiance = figureSurface(base,in.finish,n,v,light,lit,emitter.energy,
                                  view.sunlightAndAmbient.w*sky,spread);
     }
+#if ASHEN_LIFE
+    if (!unlit) {
+        radiance = living(in,n,v,p,base,view.sunlightAndAmbient.w*sky,lit,view
+#if ASHEN_RT
+                          ,sceneAS,mesh,shadow
+#endif
+                          );
+    }
+#endif
     float fresnel = .04f+.96f*pow(1.f-saturate(abs(dot(n,v))),5.f);
     if (transmission>0.f) {
         float3 faceNormal = dot(n,v)<0.f ? -n : n;
@@ -814,7 +1149,7 @@ fragment CoreSurfaceResult coreSurface(CoreVaryings in [[stage_in]],
     // single picture has no other samples to lean on and tests every lamp.
     const int draws = view.shutter.w > 8.f ? 1 : view.shutter.w > 2.f ? 4 : 0;
     const int looks = draws ? 1 : 8;
-    for (int k=0; k<(unlit ? 0 : max(draws,looks)); ++k) {
+    for (int k=0; k<(unlit || ASHEN_LIFE ? 0 : max(draws,looks)); ++k) {
         // Each look sees another point of the lamp, which adds up to a soft shadow.
         float at = view.shutter.z*float(max(draws,looks))+float(k), total = 0.f, chance = 0.f;
         float dice = coreShuffle(in.position.xy+float2(31.f,17.f),at);

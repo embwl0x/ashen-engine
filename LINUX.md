@@ -70,7 +70,7 @@ Bridge setup (terrain, visibility and shadow maps) takes about 12 seconds per ta
 - Export uses FFmpeg and libx264 instead of VideoToolbox. Files carry the same codec, profile, colour tags and keyframe interval.
 - Generated characters use plain matte materials. The Mac's skin, hair, fabric and eye shading, and its softer shadows on faces, are Metal only.
 - Glass draws as a solid surface, area lights fall back to the sun direction and smoke is left out. There is no lens blur, so a focus pull keeps everything sharp.
-- [Bringing in a picture](PICTURES.md) needs the Mac.
+- [Bringing in a picture](PICTURES.md) and [sculpting](SCULPTING.md) need the Mac.
 - Lamps, the `MATERIAL` hook, `clear` and `mark` need the Mac. A shot that uses them still draws here, lit by the sun and with solid surfaces.
 - Swarms become ordinary triangles, up to 8 million in a scene. Cloth from `studio.cloth` needs the Mac, so [Standard](examples/standard.py) stops with a message here.
 - The MCP server identifies itself as `ashen-opengl`. Check the device and sample counts with `./run.sh agent capabilities`. Studio uses standard SDR at native resolution with `--geometry auto` or `--geometry original`. Metal-specific presets, HDR and MetalFX are unavailable.

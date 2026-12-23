@@ -35,6 +35,10 @@ def _library():
     lib.ashen_core_read.restype = ct.c_int
     lib.ashen_mesh_create.argtypes = [ptr, ptr, ptr, ptr, ptr, uint, size, size, char, size]
     lib.ashen_mesh_create.restype = ptr
+    lib.ashen_mesh_bind.argtypes = [ptr, ptr, ptr, ct.c_int, char, size]
+    lib.ashen_mesh_bind.restype = ct.c_int
+    lib.ashen_mesh_pose.argtypes = [ptr, ptr, ptr, size, char, size]
+    lib.ashen_mesh_pose.restype = ptr
     lib.ashen_mesh_release.argtypes = [ptr, ptr]
     lib.ashen_mesh_release.restype = None
     lib.ashen_mesh_matches.argtypes = [ptr, ptr, ptr, ptr, ptr]
@@ -59,14 +63,14 @@ def capabilities():
 
 
 @lru_cache(maxsize=4096)
-def _finish(mat, casts):
+def _finish(mat, casts, alive=0):
     """Material fields in record order, colour in linear light."""
     packed = (round(getattr(mat, 'transmission', 0)*255)
               + 256*round(getattr(mat, 'brush', 0)*255)
               + 65536*round(getattr(mat, 'thickness', 0)*1000))
     return (mat.reflection, getattr(mat, 'emission', 0), getattr(mat, 'tag', 0),
             *mat.linear_rgb(), packed if casts else -packed-1,
-            mat.roughness, mat.metallic, mat.grain, 0)
+            mat.roughness, mat.metallic, -float(alive) if alive else mat.grain, 0)
 
 
 def _rays(item):
@@ -110,6 +114,33 @@ class _Upload:
             return True
         self._read()
         return bool(renderer._lib.ashen_mesh_matches(self.handle, *self._pointers()))
+
+
+class _Posed:
+    """A mesh its bones have bent on the GPU. It holds the mesh at rest that it shares."""
+
+    def __init__(self, renderer, mesh):
+        rest, self.bones = renderer._mesh(mesh.rest), np.ascontiguousarray(mesh.bones, "f4")
+        error, lib, self.rest = ct.create_string_buffer(1024), renderer._lib, rest
+        if getattr(rest, "bound", None) is not mesh.bind:
+            if len(mesh.bind) != rest.count or mesh.bind.dtype.itemsize != 28 or mesh.bind["bone"].max(initial=0) >= len(self.bones):
+                raise ValueError("Every vertex needs a place on the bones")
+            if lib.ashen_mesh_bind(renderer._handle, rest.handle, np.ascontiguousarray(mesh.bind).ctypes.data, getattr(mesh, "alive", 0) != 11, error, len(error)):
+                raise RuntimeError(error.value.decode(errors="replace"))
+            rest.bound = mesh.bind
+        self.handle = lib.ashen_mesh_pose(renderer._handle, rest.handle, self.bones.ctypes.data, len(self.bones), error, len(error))
+        if not self.handle:
+            raise RuntimeError(error.value.decode(errors="replace"))
+        # The light only needs to know how far the body reaches.
+        self.reach = np.ascontiguousarray(mesh.reach, "f4")
+        self.address, self.count = self.reach.ctypes.data, len(self.reach)
+
+    def current(self, renderer, arrays):
+        return True
+
+
+def _count(mesh):
+    return len(getattr(mesh, "rest", mesh).positions)
 
 
 def _sun_matrix(low, high, direction):
@@ -239,7 +270,8 @@ class Renderer:
     def _mesh(self, mesh):
         """Upload a mesh the first time it appears. It leaves with the object."""
         key = id(mesh)
-        arrays = (mesh.positions, mesh.normals,
+        bent = hasattr(mesh, "bones")
+        arrays = None if bent else (mesh.positions, mesh.normals,
                   getattr(mesh, "surface", None) if hasattr(mesh, "surface") else getattr(mesh, "smoke", None),
                   getattr(mesh, "corners", None))
         entry = self._meshes.get(key)
@@ -248,7 +280,7 @@ class Renderer:
                 return entry
             self._lib.ashen_mesh_release(self._handle, entry.handle)
             del self._meshes[key]
-        entry = _Upload(self, mesh, arrays)
+        entry = _Posed(self, mesh) if bent else _Upload(self, mesh, arrays)
         gone = self._gone
         # The callback may run on any thread. Free the memory at the next pose.
         entry.watch = ref(mesh, lambda _: gone.append((key, entry_ref())))
@@ -284,7 +316,7 @@ class Renderer:
         grid = records[:, :12].reshape(count, 3, 4)
         grid[:, :, :3] = turns
         grid[:, :, 3] = places
-        finish = np.array([_finish(item.material, item.casts_shadow) for item in items], "f4")
+        finish = np.array([_finish(item.material, item.casts_shadow, getattr(item.mesh, "alive", 0)) for item in items], "f4")
         grid = records[:, 12:24].reshape(count, 3, 4)
         grid[:, :, :3] = np.linalg.inv(turns).transpose(0, 2, 1)
         grid[:, :, 3] = finish[:, :3]
@@ -411,7 +443,7 @@ class Renderer:
         for i, (x, y) in enumerate(zip(starts, ends)):
             if hasattr(x, "records") != hasattr(y, "records") or getattr(x, "count", 1) != getattr(y, "count", 1):
                 raise ValueError("Objects may not change count during a swept exposure")
-            if len(x.mesh.positions) != len(y.mesh.positions) or hasattr(x.mesh, "surface") != hasattr(y.mesh, "surface"):
+            if _count(x.mesh) != _count(y.mesh) or hasattr(x.mesh, "surface") != hasattr(y.mesh, "surface"):
                 raise ValueError("Meshes may not change layout during a swept exposure")
             if hasattr(x, "records") and not x.casts_shadow:
                 # Copies outside the frame and its reflection cost a draw each.

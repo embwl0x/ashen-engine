@@ -74,9 +74,11 @@ In Python use `s.bring("fox", (-1, 0, 0), do="wave")`.
 | --- | --- |
 | `idle` | Stands and breathes |
 | `look`, `nod` | Turns or nods the head |
-| `wave`, `cheer` | Lifts one arm or all of them |
-| `walk` | Steps forward and covers ground. An animal seen from the side walks on all fours. |
+| `wave`, `cheer`, `point` | Lifts one arm, all of them, or one straight ahead |
+| `bow` | Bends forward and comes up again |
+| `walk`, `run` | Steps forward and covers ground. Feet stay where they land. An animal seen from the side goes on all fours. |
 | `hop`, `dance`, `sway` | Moves on the spot |
+| `flap` | Beats its wings |
 | `turn` | Turns by `by` degrees, counterclockwise from above. Ground already walked stays where it was. |
 
 Moves add up, so a figure can walk and wave. `from` and `to` are seconds. Without them a move lasts the whole shot.
