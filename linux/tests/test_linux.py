@@ -91,6 +91,28 @@ class Shots(unittest.TestCase):
         self.assertGreater(luma.std(), 10)
         self.assertGreater(np.percentile(luma, 95), 80)
 
+    def test_swarm_matches_single_objects(self):
+        """A swarm draws like the same copies added one by one, and hooks can read in.local."""
+        from ashen_core import Renderer
+        from studio.direct import Stage, shader
+        from studio.swarm import turns
+        places = np.array([(-1.2, 0, .6), (0, .5, .9), (1.3, -.2, .5)])
+        sizes, angles = np.array([(.5, .4, .6), (.7, .7, .3), (.3, .6, .5)]), np.radians([10, 75, 200])
+        spin = turns(np.tile([0, 0, 1.], (3, 1)), angles)
+        crowd, single = Stage(0, 1), Stage(0, 1)
+        crowd.swarm("box", places, spin, sizes, "#cc7722", name="crowd", metallic=.3, emission=.1)
+        for place, size, angle in zip(places, sizes, np.degrees(angles)):
+            single.add("box", "#cc7722", place, size, (0, 0, angle), metallic=.3, emission=.1)
+        for stage in (crowd, single):
+            stage.camera((0, -5, 2), (0, 0, .5), 45)
+            stage.water(0, 20)
+        source = shader({"SURFACE": "rgb *= .5+.5*abs(in.local);"})
+        for options in ({}, {"source": source}):
+            with Renderer(160, 90, 256, 1, **options) as r:
+                a, b = (r.render(s.scene, s.view).astype(int) for s in (crowd, single))
+            self.assertGreater(a.std(), 10)
+            self.assertLess(np.abs(a-b).mean(), .05)
+
     def test_hook_errors_point_at_the_line(self):
         from ashen_core import Renderer
         from studio.direct import shader

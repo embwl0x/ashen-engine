@@ -4,7 +4,8 @@ import math
 
 import numpy as np
 from ashen_core import Mesh
-from .world import grid
+from .sculpt import triangle_count
+from .world import grid, settle
 
 
 def rounded_box(scale, steps):
@@ -98,6 +99,11 @@ def extent(data, key, height):
     gap = np.maximum(0, np.maximum(eye.min(0)-pos.max(0), pos.min(0)-eye.max(0)))
     size = values(prefix+"scale", item.get("scale", (1,1,1))).max(0)
     fov = values("camera.fov", camera.get("fov",45)).min()
+    for name,view in data.get("views",{}).items():
+        eye = np.vstack((eye,values(f"views.{name}.eye",view["eye"])))
+        fov = min(fov,values(f"views.{name}.fov",view.get("fov",45)).min())
+    if data.get("views"):
+        gap = np.maximum(0,np.maximum(eye.min(0)-pos.max(0),pos.min(0)-eye.max(0)))
     radius = max(size)
     if item["shape"] == "cylinder":
         radius = max(size[:2])*.5
@@ -121,7 +127,7 @@ class Refinement:
         self.height = height
 
     def apply(self, scene, names):
-        original = sum(len(obj.mesh.positions)//3 for obj in scene.objects)
+        original = sum(triangle_count(obj.mesh) for obj in scene.objects)
         remaining = max(0, 750000-original)
         refined = limited = 0
         for key, obj in zip(names if self.objects else range(len(scene.objects)), scene.objects):
@@ -157,7 +163,7 @@ class Refinement:
             if cost-base > remaining:
                 limited += 1
                 continue
-            obj.mesh = surface(kind,tube,scale,count,steps)
+            obj.mesh = settle(surface(kind,tube,scale,count,steps))
             remaining -= cost-base
             refined += 1
         return dict(base_triangles=original, refined=refined, budget_limited=limited)

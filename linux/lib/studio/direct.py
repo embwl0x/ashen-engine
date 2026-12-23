@@ -22,6 +22,7 @@ HOOKS = ("COMMON", "SKY", "SURFACE", "POST")
 TYPES = [(r"\b(?:float|half)([234])x([234])\b", lambda m: "mat" + (m[1] if m[1] == m[2] else m[1] + "x" + m[2])),
          (r"\b(?:float|half)([234])\b", r"vec\1"), (r"\bint([234])\b", r"ivec\1"),
          (r"\buint([234])\b", r"uvec\1"), (r"\bbool([234])\b", r"bvec\1"), (r"\bhalf\b", "float"),
+         (r"\bconstexpr\s+(?:constant\s+)?", "const "),
          (r"\b(?:inline|constant|thread|device)\s+", ""), (r"\bmetal::", ""),
          (r"(?<![\w.])in\.", "fragIn."), (r"\bimage\.read\(", "imageRead("),
          (r"\bimage\.get_width\(\)", "uint(textureSize(coreImage, 0).x)"),
@@ -29,6 +30,8 @@ TYPES = [(r"\b(?:float|half)([234])x([234])\b", lambda m: "mat" + (m[1] if m[1] 
          # GLSL has no scalar-to-vector initialisation such as `float3 bloom = 0;`.
          (r"\b((?:[iub]?vec|mat)[234])\s+(\w+)\s*=\s*([-+]?(?:\d+\.?\d*|\.\d+)(?:[eE][-+]?\d+)?[fh]?)\s*;",
           r"\1 \2 = \1(\3);"),
+         # GLSL 4.10 spells `int a[2] = {1, 2};` as a constructor.
+         (r"\b(\w+)\s+(\w+)\s*\[(\d+)\]\s*=\s*\{([^{}]*)\}", r"\1 \2[\3] = \1[\3](\4)"),
          # GLSL float literals accept f but not h.
          (r"(\d(?:\.\d*)?|\.\d+)h\b", r"\1")]
 

@@ -28,10 +28,18 @@ Studio, sound and Core
   ./run.sh shot examples/observatory.py       Preview a trusted Python shot
   ./run.sh shot examples/observatory.py render --size 4k --fps 60
   ./run.sh agent render halo --quality film --size 4k --fps 60
+  ./run.sh agent render halo --fps 120       Sample 120 frames per second at full HD
   ./run.sh agent render halo --soundtrack auto
   ./run.sh agent score /path/to/movie.mp4    Add sound without rendering the picture again
   ./run.sh agent sound 3 --cue 1:reveal       Make a 48 kHz stereo WAV
   ./run.sh agent capabilities                Check local render features
+  ./run.sh agent describe [ACTION [FIELD]]   List actions or read just the schema you need
+  ./run.sh agent describe person             Show body, motion and face controls
+  ./run.sh agent describe material transmission
+  ./run.sh agent board reverse --quality film
+  ./run.sh agent render keyfall --impacts
+  ./run.sh agent render dialogue --mix @examples/dialogue.mix.json
+  ./run.sh agent call                        Read one JSON request on stdin, write one JSON result
   ./run.sh agent preview halo --quality cinema
   ./run.sh agent guide                       JSON scene and command guide
   ./run.sh agent board person                Direct a built-in animated character
@@ -78,7 +86,7 @@ mkdir -p .build takes
 library=.build/ashen.dylib
 # Include the compiler flags and the complete list of source files in the key.
 # Metal shading language source is compiled at runtime by the system Metal API.
-sources=(mac/metal/*.mm)
+sources=(mac/metal/*.mm mac/metal/*.cpp)
 flags=(-std=c++17 -O3 -fobjc-arc -dynamiclib -framework Metal -weak_framework MetalFX -framework Foundation
        -framework Accelerate -framework QuartzCore -framework AVFoundation -framework CoreMedia -framework CoreVideo
        -framework VideoToolbox -framework ImageIO -framework CoreGraphics -framework CoreFoundation)

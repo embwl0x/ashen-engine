@@ -6,8 +6,8 @@ from threading import Lock
 import numpy as np
 import warp as wp
 
-from ashen_core.renderer import _geometry
 from ashen_core.scene import unit, vector
+from studio.flatten import flatten
 import kernels
 
 
@@ -90,7 +90,7 @@ class Renderer:
 
     def render(self, scene, camera, *, shadows=True):
         view = view_for(scene, camera, self.width / self.height)
-        vertices, casters = _geometry(scene, shadows)
+        vertices, casters = flatten(scene, shadows)
         if not np.isfinite(vertices).all():
             raise ValueError("Expected finite geometry and materials")
         with self._lock, wp.ScopedDevice(self._device):
@@ -111,3 +111,8 @@ class Renderer:
                       inputs=[world, view, self.samples], outputs=[self._pixels])
             rgb = self._pixels.numpy()
             return rgb if self._device.is_cuda else rgb.copy()
+
+    def still(self, scene, camera, *, shadows=True):
+        """The shared Studio loop collects each frame with a call, as on Metal."""
+        rgb = self.render(scene, camera, shadows=shadows)
+        return lambda: rgb

@@ -4,7 +4,7 @@ from functools import lru_cache
 import numpy as np
 from scipy.interpolate import PchipInterpolator
 
-from ashen_core import Material
+from ashen_core import Material, Mesh
 
 # The negative grain channel selects a built-in surface in Core.metal. The other
 # two finish components carry continuous local coordinates for the shader.
@@ -32,10 +32,46 @@ def xyz(x, y, z):
     return np.stack(np.broadcast_arrays(x, y, z), axis=-1)
 
 
-@lru_cache(maxsize=96)
-def indices(h, w):
+@lru_cache(maxsize=256)
+def indices(h, w, flip=False, strips=1):
     a = (np.arange(h-1)[:, None]*w + np.arange(w-1)).ravel()
-    return (a[:, None] + [0, 1, w, w, 1, w+1]).ravel()
+    ids = (a[:, None] + [0, 1, w, w, 1, w+1]).reshape(-1, 3)
+    if flip:
+        ids = ids[:, ::-1]
+    ids = (ids.ravel()+np.arange(strips)[:, None]*h*w).ravel()
+    ids.flags.writeable = False
+    return ids
+
+
+class Figure(Mesh):
+    """A mesh whose triangles share vertices through three corners each."""
+
+    def __init__(self, positions, normals, surface, corners):
+        if not (np.isfinite(positions).all() and np.isfinite(normals).all()):
+            raise ValueError("Figure vertices and normals must be finite")
+        self.positions, self.normals = np.asarray(positions, "f4"), np.asarray(normals, "f4")
+        self.surface, self.corners = surface, corners
+
+
+def triangle_count(mesh):
+    return len(getattr(mesh, "corners", mesh.positions))//3
+
+
+# Corner lists depend only on the sizes of the parts. Poses share them.
+_joined = {}
+
+
+def join(parts):
+    key = tuple((id(ids), len(p)) for p, _, _, ids in parts)
+    if key not in _joined:
+        if len(_joined) >= 32:
+            _joined.pop(next(iter(_joined)))
+        starts = np.cumsum([0]+[len(part[0]) for part in parts[:-1]])
+        order = np.concatenate([part[3]+start for part, start in zip(parts, starts)]).astype(np.uint32)
+        order.flags.writeable = False
+        # Hold the part lists so their identities stay unique.
+        _joined[key] = order, [part[3] for part in parts]
+    return _joined[key][0]
 
 
 class Sculpt:
@@ -59,8 +95,7 @@ class Sculpt:
         attr[..., 3], attr[..., 4] = uv
         attr[..., 5] = kind
         self.parts.append((np.asarray(p, "f4").reshape(-1, 3), n.astype("f4").reshape(-1, 3),
-                           attr.reshape(-1, 6), indices(h, w).reshape(-1, 3)[:, ::-1].ravel()
-                           if flip else indices(h, w)))
+                           attr.reshape(-1, 6), indices(h, w, flip)))
 
     def place(self, piece, offset, rotation):
         for p, n, attr, ids in piece.parts:
@@ -74,15 +109,17 @@ class Sculpt:
         tangent = np.gradient(paths, axis=0)
         n = norm(np.cross(tangent, [1,0,0])).transpose(1,0,2)
         attrs = np.tile([*color,0,0,INK], (count*h*2,1))
-        ids = indices(h,2)[None,:]+np.arange(count)[:,None]*h*2
         self.parts.append((p.reshape(-1,3).astype("f4"), n.reshape(-1,3).repeat(2,0).astype("f4"),
-                           attrs.astype("f4"), ids.ravel()))
+                           attrs.astype("f4"), indices(h,2,strips=count)))
+
+    def shared(self):
+        """Vertices, normals, surface detail and the corners of each triangle."""
+        p, n, a, _ = zip(*self.parts)
+        return (*(np.concatenate(v) for v in (p, n, a)), join(self.parts))
 
     def arrays(self):
-        p, n, a, ids = zip(*self.parts)
-        starts = np.cumsum([0]+[len(v) for v in p[:-1]])
-        order = np.concatenate([i+start for i, start in zip(ids, starts)])
-        return tuple(np.concatenate(v)[order] for v in (p, n, a))
+        *vertices, order = self.shared()
+        return tuple(v[order] for v in vertices)
 
     def oval(self, center, radii, color, kind, rot=None, steps=16):
         a = np.linspace(0, np.pi*2, steps+1)
@@ -92,7 +129,7 @@ class Sculpt:
             p = p @ rot.T
         self.patch(p + center, color, kind, loop=True)
 
-    def tube(self, points, radii, color, kind, steps=10, guide=(1, 0, 0)):
+    def tube(self, points, radii, color, kind, steps=10, guide=(1, 0, 0), deform=None):
         """Sweep elliptical rings along a continuous path, including bent limbs."""
         p = np.asarray(points, float)
         d = norm(np.gradient(p, axis=0))
@@ -103,6 +140,8 @@ class Sculpt:
         if r.ndim == 1:
             r = np.column_stack((r, r))
         grid = p[:, None] + (a*r[:, :1])[:, None]*np.cos(angles) + (b*r[:, 1:])[:, None]*np.sin(angles)
+        if deform is not None:
+            grid = deform(grid)
         self.patch(grid, color, kind, loop=True)
 
 

@@ -9,13 +9,15 @@ from time import perf_counter
 import wave
 
 import numpy as np
-from .effects import LENGTHS, layer
+from .effects import LENGTHS, SURFACES, layer
+from .dialogue import SAY, ROOMS, duck, finish
 from .orchestra import RATE, movements, notes
 from .schema import Problem, SEED, array, choice, number, record, validate
 
 STYLES = ("auto","cinematic","astra","ambient","tension","effects","off")
 CUE = record(dict(at=number(0,3600), kind=choice(*LENGTHS), duration=number(.02,12),
                   gain=number(0,3), pan=number(-1,1), end_pan=number(-1,1),
+                  material=choice(*SURFACES),
                   count=number(1,128,"integer"), every=number(.02,3600),
                   attack=number(0,12),release=number(0,12),
                   wave=choice("sine","triangle","square","saw"),
@@ -25,10 +27,18 @@ PART = record(dict(voice=choice("strings","brass","choir"),at=number(0,3600),
                    bpm=number(30,300),gain=number(0,3),
                    notes={"type":"string","description":"Space-separated notes in beats. D3+A3:2 - Bb3 plays a chord, a rest and a note."}),
               "voice","notes")
+SURFACE = record(dict(at=number(0,3600),material=choice(*SURFACES)),"at","material")
+LINE = record(dict(at=number(0,3600),duration=number(.12,30),gain=number(0,2),
+                   text={"type":"string","description":"Up to 320 printable characters without square brackets."}),
+              "at","duration","text")
 OPTIONS = {
     "soundtrack": {**choice(*STYLES), "description":"auto accents likely cuts. astra follows The Tidal Engine. effects plays only specified parts, cues and clips."},
     "cues": {**array(CUE,0,128),"description":"Timed sound effects in seconds. Example [{\"at\":1.5,\"kind\":\"reveal\"}]."},
     "parts": array(PART,1,16),
+    "surfaces": {**array(SURFACE,1,64),"description":"Timed changes of floor material for footstep cues, including repeats. Start with at=0."},
+    "room": {**choice(*ROOMS),"description":"Reflections on generated music, speech and effects. Default dry."},
+    "dialogue": {**array(LINE,1,32),"description":"Plain text phrases. Each needs at, duration and text. Uses the installed macOS voice and FFmpeg."},
+    "duck": {**number(0,1),"description":"How much to lower generated music during dialogue. Default 0.72."},
     "music": number(0,1), "effects": number(0,1), "sound_seed": SEED,
 }
 CLIP = record(dict(file={"type":"string"}, at=number(0,3600), gain=number(0,3),
@@ -46,6 +56,8 @@ def defaults(value):
 
 def capabilities():
     return dict(soundtracks=STYLES, cues=list(LENGTHS), voices=PART["properties"]["voice"]["enum"], rate=RATE,
+                rooms=list(ROOMS),footstep_materials=list(SURFACES),
+                dialogue=bool(os.access(SAY,os.X_OK) and shutil.which("ffmpeg")),
                 ffmpeg=bool(shutil.which("ffmpeg")),ffprobe=bool(shutil.which("ffprobe")))
 
 
@@ -78,9 +90,23 @@ def probe(path):
     return duration, any(s["codec_type"]=="audio" for s in streams), video
 
 
+def placements(spec):
+    """Resolve a surface at each actual contact, even in a repeated cue."""
+    for c in spec.get("cues",[]):
+        for j in range(c.get("count",1)):
+            at = c["at"]+j*c.get("every",0)
+            item = dict(c,at=at)
+            if item["kind"]=="footstep" and "material" not in item:
+                for change in spec.get("surfaces",[]):
+                    if change["at"]>at+1e-9:
+                        break
+                    item["material"] = change["material"]
+            yield item
+
+
 def plan(args, seconds, default="auto", original=False):
     data = {k:v for k,v in args.items() if k in OPTIONS or k in LOCAL}
-    data.setdefault("soundtrack","effects" if any(data.get(k) for k in ("parts","cues","clips")) else default)
+    data.setdefault("soundtrack","effects" if any(data.get(k) for k in ("parts","cues","clips","dialogue")) else default)
     validate(data, record({**OPTIONS,**LOCAL}),"sound")
     if not .01 <= seconds <= 3600:
         raise Problem("seconds","Choose a duration from 0.01 to 3600 seconds")
@@ -88,6 +114,23 @@ def plan(args, seconds, default="auto", original=False):
         if len(data)>1:
             raise Problem("soundtrack","Remove the audio options or choose effects")
         return None
+    if "duck" in data and not data.get("dialogue"):
+        raise Problem("duck","Include dialogue to lower the music during a phrase")
+    for i,line in enumerate(data.get("dialogue",[])):
+        text = line["text"]
+        if not text.strip() or not text.isprintable() or len(text)>320 or "[" in text or "]" in text:
+            raise Problem(f"dialogue.{i}.text","Use 1 to 320 printable characters without square brackets")
+        if line["at"]+line["duration"]>seconds+1e-9:
+            raise Problem(f"dialogue.{i}.duration",f"End this phrase by {seconds:g} seconds")
+    if data.get("dialogue"):
+        if not os.access(SAY,os.X_OK):
+            raise Problem("dialogue","Use macOS with an installed speech voice")
+        tool("ffmpeg")
+    previous = -1
+    for i,change in enumerate(data.get("surfaces",[])):
+        if not previous<change["at"]<seconds or (i==0 and change["at"]!=0):
+            raise Problem(f"surfaces.{i}.at","Start at 0 and give increasing times before the end")
+        previous = change["at"]
     for group in ("cues","clips"):
         for i,item in enumerate(data.get(group,[])):
             if item["at"]>=seconds:
@@ -98,6 +141,8 @@ def plan(args, seconds, default="auto", original=False):
                     raise Problem(f"clips.{i}.file","Choose a local sound file")
             else:
                 kind = item["kind"]
+                if "material" in item and kind!="footstep":
+                    raise Problem(f"cues.{i}.material","Use material only for footsteps")
                 if ("hz" in item or "end_hz" in item) and kind not in ("tone","laser","noise"):
                     raise Problem(f"cues.{i}.hz","Use frequency controls on tone, laser or noise")
                 if "wave" in item and kind not in ("tone","laser"):
@@ -110,8 +155,17 @@ def plan(args, seconds, default="auto", original=False):
                     raise Problem(f"cues.{i}.count","Last repeat must start before the end")
     if sum(c.get("count",1) for c in data.get("cues",[]))>512:
         raise Problem("cues","Use at most 512 sounds including repeats")
+    if "surfaces" in data or any("material" in c for c in data.get("cues",[])):
+        counts = {}
+        for cue in placements(data):
+            if cue["kind"]=="footstep":
+                name = cue.get("material","plain")
+                counts[name] = counts.get(name,0)+1
+        if not counts:
+            raise Problem("surfaces","Enable footsteps or add a timed footstep cue")
+        data["footfall_counts"] = counts
     events = notes(data.get("parts",[]),seconds)
-    if data["soundtrack"]=="effects" and not events and not data.get("cues") and not data.get("clips"):
+    if data["soundtrack"]=="effects" and not events and not any(data.get(k) for k in ("cues","clips","dialogue")):
         raise Problem("cues","Add a cue, for example --cue 0:impact")
     return dict(**data,seconds=seconds,rate=RATE,
                 original="mix" if original and not args.get("replace_audio") else "replace" if original else "none")
@@ -146,8 +200,7 @@ def cuts(source, duration):
 def arrange(spec, source=None):
     length = spec["seconds"]
     accents = []
-    explicit = [dict(c,at=c["at"]+j*c.get("every",0))
-                for c in spec.get("cues",[]) for j in range(c.get("count",1))]
+    explicit = list(placements(spec))
     if spec["soundtrack"]=="auto" and spec.get("effects",1):
         points = cuts(source,length) if source else []
         if not points:
@@ -163,7 +216,13 @@ def arrange(spec, source=None):
     fx = spec.get("effects",1)
     events = notes(spec.get("parts",[]),length)
     music = movements(total,spec["soundtrack"],seed,spec.get("music",1),fx,events)
-    return layer(music,cues,fx,seed,total) if cues else music
+    dialogue = spec.get("dialogue",[])
+    if dialogue:
+        music = duck(music,dialogue,spec.get("duck",.72))
+    blocks = layer(music,cues,fx,seed,total) if cues else music
+    if dialogue or spec.get("room","dry")!="dry":
+        return finish(blocks,spec,tool("ffmpeg") if dialogue else None)
+    return blocks
 
 
 def write_wave(spec, dest, source=None):
@@ -240,7 +299,7 @@ def from_take(takes, take):
 def summary(spec):
     """Keep long cue sheets in the receipt and out of the agent's context."""
     result = spec.copy()
-    for key in ("cues","automatic_cues","clips","parts"):
+    for key in ("cues","automatic_cues","clips","parts","dialogue","surfaces"):
         if len(result.get(key,[]))>4 or (key=="parts" and key in result):
             result[key+"_count"] = len(result.pop(key))
     return result

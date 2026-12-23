@@ -1,0 +1,27 @@
+{
+  "version":"1","duration":1.22,
+  "camera":{"eye":[0.175,-0.55,0.293],"target":[0,0,0.10],"fov":29},
+  "light":{"direction":[-0.6,-0.46,0.9],"ambient":0.47,"power":2.7,
+           "color":[1,0.85,0.68],"horizon":[0.86,0.71,0.57],"zenith":[0.13,0.23,0.39]},
+  "materials":{
+    "brass":{"color":"#efb049","roughness":0.24,"metallic":0.79,"grain":0.06},
+    "oak":{"color":"#80482b","grain":0.35,"roughness":0.55},
+    "inlay":{"color":"#d9b781","roughness":0.4},"wall":{"color":"#254653"}
+  },
+  "objects":{
+    "key":{"shape":"key","material":"brass","position":[-0.096,-0.02,0.28],
+           "rotation":[0,0,-21],
+           "drop":{"support":"desk","at":0.08,"mass":0.18,"velocity":[0.45,0.06,0],
+                   "restitution":0.31,"friction":0.062}},
+    "desk":{"shape":"box","material":"oak","position":[0,0,-0.035],"scale":[1.2,0.82,0.06]},
+    "stripe":{"shape":"box","material":"inlay","position":[0,0.081,0.025],"scale":[1.18,0.002,0.001]},
+    "accent":{"shape":"box","material":"inlay","position":[0,0.093,0.025],"scale":[1.18,0.007,0.001]},
+    "back":{"shape":"box","material":"wall","position":[0,0.6,-0.12],"scale":[3,0.1,2]}
+  },
+  "tracks":{
+    "camera.target":[[0,[-0.096,-0.02,0.255]],[0.13,[-0.074,-0.017,0.24]],
+                     [0.23,[-0.029,-0.011,0.155]],[0.31,[0.008,-0.006,0.045]],
+                     [0.61,[0.04,0,0.032]],[1.22,[0.04,0,0.032]]],
+    "camera.eye":[[0,[0.175,-0.55,0.293]],[0.46,[0.148,-0.436,0.24]],[1.22,[0.067,-0.29,0.225]]]
+  }
+}

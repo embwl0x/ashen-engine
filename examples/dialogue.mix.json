@@ -1,0 +1,8 @@
+{
+  "soundtrack":"ambient","music":0.33,"duck":0.78,"room":"studio",
+  "dialogue":[
+    {"at":0.18,"duration":0.71,"text":"Meet me"},
+    {"at":0.89,"duration":0.40,"text":"at the"},
+    {"at":1.29,"duration":0.55,"text":"lake."}
+  ]
+}

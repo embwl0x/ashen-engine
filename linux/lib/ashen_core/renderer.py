@@ -15,6 +15,7 @@ from threading import Lock
 import moderngl as gl
 import numpy as np
 
+from studio.flatten import flatten
 from .scene import Camera, Scene, unit, vector, view_matrix
 
 SOURCE = Path(__file__).resolve().parents[2] / "core.glsl"
@@ -22,6 +23,7 @@ PROGRAMS = {"caster": ("caster.vert", "caster.frag"), "sky": ("screen.vert", "sk
             "surface": ("surface.vert", "surface.frag"), "post": ("screen.vert", "post.frag")}
 VERTEX = "3f 3f 3f 3f 1f 1f 1f"
 ATTRIBUTES = ("point", "normal", "albedo", "finish", "reflection", "emission", "tag")
+LOCAL = " 3f", ("local",)  # only for a hook that reads in.local
 
 
 def sections(source):
@@ -70,39 +72,6 @@ def _set(program, name, value):
     member = program.get(name, None)
     if member is not None:
         member.value = value
-
-
-def _geometry(scene, shadows):
-    items = scene.objects
-    if not items:
-        return np.empty((0, 15), "f4"), None
-    transforms = np.asarray([item.transform for item in items])
-    inverse = np.linalg.inv(transforms)
-    sizes = [len(item.mesh.positions) for item in items]
-    vertices = np.empty((sum(sizes), 15), "f4")
-    attributes = {}
-    start = 0
-    for i, item in enumerate(items):
-        mat = item.material
-        if mat not in attributes:
-            attributes[mat] = (*mat.linear_rgb(), mat.roughness, mat.metallic, mat.grain, mat.reflection,
-                               getattr(mat, "emission", 0), getattr(mat, "tag", 0))
-        end = start + sizes[i]
-        chunk = vertices[start:end]
-        chunk[:, :3] = item.mesh.positions @ transforms[i].T + item.position
-        chunk[:, 3:6] = item.mesh.normals @ inverse[i]
-        chunk[:, 6:] = attributes[mat]
-        if hasattr(item.mesh, "surface"):
-            chunk[:, 6:12] = item.mesh.surface
-        start = end
-    normals = vertices[:, 3:6]
-    normals /= np.linalg.norm(normals, axis=1, keepdims=True)
-    casters = None
-    if shadows:
-        mask = np.repeat([item.casts_shadow for item in items], sizes)
-        if mask.any():
-            casters = np.ascontiguousarray(vertices[mask, :3])
-    return vertices, casters
 
 
 def _sun_matrix(positions, direction):
@@ -170,6 +139,7 @@ class Renderer:
                 self.programs[name] = self._keep(program)
                 if program.get("CoreView", None) is not None:
                     program["CoreView"].binding = 0
+            self._local = self.programs["surface"].get("local", None) is not None
             self.view_buffer = self._keep(ctx.buffer(reserve=76 * 4))
             self.empty = self._keep(ctx.vertex_array(self.programs["sky"], []))
             self.post_vao = self._keep(ctx.vertex_array(self.programs["post"], []))
@@ -254,7 +224,7 @@ class Renderer:
         plane = float(scene.reflection_z) if reflection else 0.0
         if not np.isfinite([plane, scene.surface_time]).all():
             raise ValueError("reflection_z and surface_time must be finite")
-        vertices, casters = _geometry(scene, shadows)
+        vertices, casters = flatten(scene, shadows, self._local)
         light = _sun_matrix(casters, direction)
 
         def view(matrix, position, mirror_mode):
@@ -277,6 +247,11 @@ class Renderer:
                 raise RuntimeError("Renderer has been closed")
             return self._draw(vertices, casters, main, reflection, vp, eye, plane, view)
 
+    def still(self, scene, camera, *, shadows=True):
+        """The shared Studio loop collects each frame with a call, as on Metal."""
+        rgb = self.render(scene, camera, shadows=shadows)
+        return lambda: rgb
+
     def _draw(self, vertices, casters, main, reflection, vp, eye, plane, view):
         ctx, programs = self.ctx, self.programs
         with ExitStack() as temporary:
@@ -298,7 +273,8 @@ class Renderer:
                 buffer = own(ctx.buffer(vertices.tobytes()))
                 # GLSL can optimise out any input unused by the shot (e.g. tag
                 # without a SURFACE hook). Keep its slot in the packed stride.
-                surface = own(ctx.vertex_array(programs["surface"], [(buffer, VERTEX, *ATTRIBUTES)],
+                layout, names = (VERTEX+LOCAL[0], ATTRIBUTES+LOCAL[1]) if self._local else (VERTEX, ATTRIBUTES)
+                surface = own(ctx.vertex_array(programs["surface"], [(buffer, layout, *names)],
                                                skip_errors=True))
             self.shadow.use(0)
             self.slopes.use(1)
@@ -307,7 +283,8 @@ class Renderer:
                 target.use()
                 target.clear(0, 0, 0, 1, depth=1)
                 self.view_buffer.write(values.tobytes())
-                _set(programs["surface"], "targetSize", size)
+                for name in ("sky", "surface"):
+                    _set(programs[name], "targetSize", size)
                 ctx.disable(gl.DEPTH_TEST)
                 self.empty.render(vertices=3)
                 if surface is not None:

@@ -6,13 +6,23 @@ import numpy as np
 
 from ashen_core import Scene, Camera, Sun, Material
 from .schema import check, Problem
-from .world import geometry, Sparks
+from .world import geometry, settle, Sparks
+from . import dynamics
+from .sculpt import rotate
 
 
 @dataclass(frozen=True)
 class Surface(Material):
     emission: float = 0
     tag: float = 0
+    transmission: float = 0
+    brush: float = 0
+    thickness: float = 0
+
+    def __post_init__(self):
+        super().__post_init__()
+        if not (0<=self.transmission<=1 and 0<=self.brush<=1 and 0<=self.thickness<=.255):
+            raise Problem("material","Use transmission and brush in 0..1, thickness in 0..0.255 metres")
 
 
 def sample(keys, t, smooth):
@@ -30,13 +40,19 @@ def sample(keys, t, smooth):
 def pose(data, time):
     if not 0 <= time <= data["duration"]:
         raise Problem("at", f"Choose seconds from 0 to {data['duration']}")
-    out = deepcopy(data)
-    out.setdefault("light", {})
+    # Only copy the branches we animate. Large lists of actions and
+    # speech keys belong to the immutable scene, not to a shutter sample.
+    out = dict(data,light=dict(data.get("light",{})))
+    if any(item.get("drop") for item in data["objects"].values()):
+        out["objects"] = {k:dict(v) for k,v in data["objects"].items()}
     for name, keys in data.get("tracks", {}).items():
-        dest = out
+        dest,src = out,data
         *parts, field = name.split(".")
         for key in parts:
-            dest = dest.setdefault(key, {})
+            old = src.get(key,{})
+            if key not in dest or dest[key] is old:
+                dest[key] = dict(old)
+            dest,src = dest[key],old
         dest[field] = sample(keys, time, data.get("ease") == "smooth")
     return out
 
@@ -81,45 +97,106 @@ class Shot:
     def __init__(self, data):
         check(data)
         check_axes(data)
+        for name,view in data.get("views",{}).items():
+            prefix = f"views.{name}."
+            tracks = {"camera."+k[len(prefix):]:v for k,v in data.get("tracks",{}).items()
+                      if k.startswith(prefix)}
+            check_axes(dict(data,camera=view,tracks=tracks))
         self.data = data
         self.meshes = {}
+        self.routes = {}
         self.triangles = 0
         cache = {}
         for key, item in data["objects"].items():
             if item["shape"] == "person":
                 from .person import Person, figure_triangles
+                from .locomotion import plan_route
+                route = plan_route(item.get("person",{}),f"objects.{key}.person")
+                if route:
+                    self.routes[key] = route
                 figure = Person(item, data["materials"][item["material"]]["color"])
                 self.meshes[key] = figure
-                self.triangles += figure_triangles(item.get("person", {}).get("cut","swept"))
+                opts = item.get("person",{})
+                self.triangles += figure_triangles(opts.get("cut","swept"),bool(opts.get("coat")),
+                                                  bool(opts.get("locks")),bool(opts.get("load_kg")))
             else:
-                signature = tuple(item.get(k) for k in ("shape", "seed", "count", "tube"))
+                signature = (item["shape"],item.get("seed"),item.get("count"),item.get("tube"),
+                             repr(item.get("splashes")))
                 if signature not in cache:
-                    cache[signature] = geometry(item)
+                    cache[signature] = settle(geometry(item))
                 mesh = self.meshes[key] = cache[signature]
                 self.triangles += len(mesh.normals)//3
             if self.triangles > 750000:
                 raise Problem("$.objects." + key, "Reduce the scene to 750,000 triangles or fewer")
+        self.drops = dynamics.prepare(data,self.meshes)
+        self.static = (not self.drops and all(item["shape"] not in ("person","sparks",*dynamics.SHAPES)
+                       for item in data["objects"].values()) and not any(
+                       key.startswith(("objects.","materials.","light.direction")) for key in data.get("tracks",{})))
+        self.has_focus = (any("focus" in view for view in [data["camera"],*data.get("views",{}).values()])
+                          or any(k.endswith(".focus") for k in data.get("tracks",{})))
 
-    def frame(self, time):
+    def interval(self,time):
+        view,lo,hi = "camera",0.,self.data["duration"]
+        for cut in self.data.get("cuts",[]):
+            if cut["at"]>time:
+                hi = math.nextafter(cut["at"],-math.inf)
+                break
+            view,lo = cut["view"],cut["at"]
+        return view,lo,hi
+
+    def frame(self, time, frozen=None):
         p = pose(self.data, time)
+        dynamics.apply_drops(self.drops,p,time)
         light = p["light"]
         sun = Sun(**{k: light.pop(k) for k in ("direction", "power", "color") if k in light})
         clouds, stars = light.pop("clouds", 0), light.pop("stars", 0)
+        wind = light.pop("wind",[0.,0.])
+        lamp = light.pop("area_position",(0,0,0)),light.pop("area_radius",0)
         scene = Scene(sun=sun, surface_time=time, **light)
         scene.clouds, scene.stars = clouds, stars
+        scene.area_position,scene.area_radius = lamp
+        view = self.interval(time)[0]
+        camera = dict(p["camera"] if view=="camera" else p["views"][view])
+        scene.focus_m = camera.pop("focus",None)
+        breathing = camera.pop("breathing",0)
+        if breathing:
+            distance = scene.focus_m or np.linalg.norm(np.subtract(camera["eye"],camera["target"]))
+            zoom = 1+breathing/max(.5,distance)
+            camera["fov"] = math.degrees(2*math.atan(math.tan(math.radians(camera.get("fov",45))*.5)/zoom))
+        if frozen is not None:
+            scene.objects = frozen.objects
+            scene._static_token = frozen._static_token
+            return scene, Camera(**camera)
         materials = {k: Surface(**m) for k, m in p["materials"].items()}
+        def transform(name):
+            prop = p["objects"][name]
+            matrix = rotate(*prop.get("rotation",()))*np.asarray(prop.get("scale",1))
+            return np.asarray(prop.get("position",[0,0,0])),matrix
         for key, item in p["objects"].items():
             mesh = self.meshes[key]
             if isinstance(mesh, Sparks):
                 mesh = mesh.at(time)
+            if item["shape"] in dynamics.SHAPES:
+                mesh = dynamics.animate(mesh,item,time,wind)
             if item["shape"] == "person":
-                mesh = mesh.build(time, item.get("person", {}))
+                opts = item.get("person",{})
+                holds = {}
+                if opts.get("grasp"):
+                    from .grasp import targets
+                    holds = targets(opts["grasp"],time,transform,item.get("position",[0,0,0]),
+                                    rotate(*item.get("rotation",())),item.get("scale",1))
+                ground = opts.get("ground")
+                mesh = mesh.build(time,opts,holds,wind=wind,
+                                  ground=(self.meshes[ground],*transform(ground)) if ground else None,
+                                  position=item.get("position",[0,0,0]),rotation=rotate(*item.get("rotation",())),
+                                  scale=item.get("scale",1))
             instance = scene.add(mesh, materials[item["material"]],
                                  **{k: item[k] for k in ("position","rotation","scale","casts_shadow") if k in item})
             if item["shape"] == "person":
                 from .person import rig
                 rig(instance)
-        return scene, Camera(**p["camera"])
+                dynamics.wet_shoes(instance,p)
+        return scene, Camera(**camera)
 
 
 def bounds(instance):
@@ -135,8 +212,8 @@ def reframe(shot, subject, time, occupancy, aspect):
     scene, camera = shot.frame(time)
     item = scene.objects[list(shot.meshes).index(subject)]
     if detail:
-        if not hasattr(item, "joints") or detail not in ("head","chest"):
-            raise Problem("subject", "Use a whole object, PERSON.head or PERSON.chest")
+        if not hasattr(item, "joints") or detail not in ("head","chest","left_hand","right_hand"):
+            raise Problem("subject", "Use a whole object, PERSON.head, PERSON.chest, PERSON.left_hand or PERSON.right_hand")
         joints = item.joints
         centre = joints["head"].copy()
         if detail == "chest":
@@ -144,6 +221,10 @@ def reframe(shot, subject, time, occupancy, aspect):
         params = shot.data["objects"][subject].get("person",{})
         scale = np.linalg.norm(item.transform,axis=0).max()*params.get("height",1.75)/1.75
         radius = (.155 if detail=="head" else .31)*scale*(1+.2*params.get("style",0))
+        if detail.endswith("_hand"):
+            side = detail.split("_")[0]
+            centre = joints[side+"_palm"]
+            radius = .138*scale
     else:
         lo, hi = bounds(item)
         centre = (lo+hi)*.5
@@ -155,8 +236,9 @@ def reframe(shot, subject, time, occupancy, aspect):
         raise Problem("subject", "Reduce subject scale or increase camera FOV to fit inside the far plane")
     eye = centre + distance * direction(np.subtract(camera.eye, camera.target), "camera.eye")
     data = deepcopy(shot.data)
-    for name in ("camera.eye", "camera.target", "camera.fov"):
-        data.get("tracks", {}).pop(name, None)
+    data.pop("cuts",None)
+    data.pop("views",None)
+    data["tracks"] = {k:v for k,v in data.get("tracks",{}).items() if not k.startswith(("views.","camera."))}
     data["camera"] = dict(eye=eye.round(6).tolist(), target=centre.round(6).tolist(), fov=camera.fov)
     return data
 
@@ -165,7 +247,11 @@ def framing(shot, scene, camera, aspect):
     matrix = camera.matrix(aspect)
     report = {}
     for name, obj in zip(shot.meshes, scene.objects):
-        p = obj.mesh.positions @ obj.transform.T + obj.position
+        p = (obj.records[:,[3,7,11]] if hasattr(obj,"records") else
+             obj.mesh.positions @ obj.transform.T + obj.position)
+        if not len(p):
+            report[name] = {"frame":"outside"}
+            continue
         clip = p @ matrix[:, :3].T + matrix[:, 3]
         w = clip[:, 3:]
         state = "inside"
@@ -174,9 +260,18 @@ def framing(shot, scene, camera, aspect):
         elif np.any(np.abs(clip[:, :3]) > w):
             state = "partial"
         record = report[name] = {"frame": state}
+        if name in getattr(shot,"drops",{}):
+            record["drop"] = shot.drops[name].report(scene.surface_time)
         if hasattr(obj, "joints"):
             record["joints"] = {k:v.round(5).tolist() for k,v in obj.joints.items()}
             record["contacts"] = obj.contacts
+            record["gait"] = obj.gait
+            if getattr(obj,"balance",None):
+                record["balance"] = obj.balance
+            if hasattr(obj.mesh,"mouth"):
+                record["mouth"] = obj.mesh.mouth
+            if obj.grasps:
+                record["grasps"] = obj.grasps
         if w.min() > 1e-6:
             xy = clip[:, :2] / w * [.5, -.5] + .5
             record["box"] = np.concatenate((xy.min(0), xy.max(0))).round(3).tolist()

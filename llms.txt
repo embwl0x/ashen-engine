@@ -6,20 +6,31 @@
 
 - [Agent instructions](https://raw.githubusercontent.com/embwl0x/ashen-engine/main/AGENTS.md) — For setup alone, verify one Metal still and ask for the idea. Otherwise continue with the brief.
 - [Feature index](https://raw.githubusercontent.com/embwl0x/ashen-engine/main/FEATURES.md) — Match an idea to scene tools, shaders, audio, rendering, export, Core or Bridge.
-- [Mac engine ZIP](https://github.com/embwl0x/ashen-engine/releases/download/mac-studio-sound/Ashen-Mac-Engine.zip) — Extract once and follow ONBOARDING.md. Includes Studio, Core, audio and editable examples. The original Bridge renderer needs the full repository.
+- [Quality checklist](https://raw.githubusercontent.com/embwl0x/ashen-engine/main/QUALITY.md) — For requested engine work, use the local QUALITY.md for render evidence and remaining limits.
+- [Mac DMG](https://github.com/embwl0x/ashen-engine/releases/download/mac-studio-swarm/Ashen-Mac-Engine.dmg) — Open Start Here.html. Install Ashen.command builds the engine in a writable folder and renders one preview. For a mounted image, follow ONBOARDING.md on main.
+- [Mac engine ZIP](https://github.com/embwl0x/ashen-engine/releases/download/mac-studio-swarm/Ashen-Mac-Engine.zip) — Extract once and follow ONBOARDING.md. Includes Studio, Core, audio and editable examples. The original Bridge renderer needs the full repository.
 - [Setup](https://raw.githubusercontent.com/embwl0x/ashen-engine/main/ONBOARDING.md) — Check prerequisites, choose a download, build and verify the first image.
 - [Shot reference](https://raw.githubusercontent.com/embwl0x/ashen-engine/main/STUDIO.md) — Python, custom Metal, MCP tools, quality presets, revisions and output.
+- [High frame rates](https://raw.githubusercontent.com/embwl0x/ashen-engine/main/STUDIO.md#render-at-120-fps) — Check ./run.sh agent describe render fps for 120 support. Set fps to 120 on renders, previews and boards. Studio defaults to 60.
 - [Sound](https://raw.githubusercontent.com/embwl0x/ashen-engine/main/SOUND.md) — Add --soundtrack auto to a render, write notes and cues, generate a WAV or rescore a movie without redrawing.
-- [Characters](https://raw.githubusercontent.com/embwl0x/ashen-engine/main/CHARACTERS.md) — Procedural adult bodies, faces, clothing and motion through JSON, MCP and Python.
+- [Characters](https://raw.githubusercontent.com/embwl0x/ashen-engine/main/CHARACTERS.md) — Procedural bodies, faces, clothing and motion. Use ./run.sh agent describe person for ranges and agent inspect for gait, foot positions and joints.
 - [Mac reference](https://raw.githubusercontent.com/embwl0x/ashen-engine/main/MAC.md) — Bridge, troubleshooting and timings.
 
 ## Examples
 
+- For the installed engine, run ./run.sh agent describe to list available examples and fields. Studio Director includes 12 built-in scenes. For older copies, see the side-by-side upgrade steps in ONBOARDING.md.
+- [Directing](https://raw.githubusercontent.com/embwl0x/ashen-engine/main/DIRECTING.md) covers reverse and daybreak for camera cuts, focus and SDR/HDR. [Optics](https://raw.githubusercontent.com/embwl0x/ashen-engine/main/OPTICS.md) covers glass and area lights. Try ./run.sh agent describe material transmission.
+- [Movement](https://raw.githubusercontent.com/embwl0x/ashen-engine/main/MOVEMENT.md) covers windwalk for terrain and coat motion. [Performance](https://raw.githubusercontent.com/embwl0x/ashen-engine/main/PERFORMANCE.md) covers dialogue and lip poses. [Dynamics](https://raw.githubusercontent.com/embwl0x/ashen-engine/main/DYNAMICS.md) covers keyfall with --impacts and shallows for water and wind. For speech over moving footsteps run ./run.sh agent call < examples/foley.request.json.
+
+- [Single JSON request](https://raw.githubusercontent.com/embwl0x/ashen-engine/main/examples/lake.request.json) — Run ./run.sh agent call < examples/lake.request.json for a moving shot with music. Use ./run.sh agent describe render quality to read one field.
 - [Orchestral theme](https://raw.githubusercontent.com/embwl0x/ashen-engine/main/examples/ashen_theme.json) — Run ./run.sh agent sound 8 --mix @examples/ashen_theme.json for a stereo WAV. Edit the four parts and six cues.
 - [Bridge sound](https://raw.githubusercontent.com/embwl0x/ashen-engine/main/examples/bridge_sound.json) — Score the eight-second flight with ./run.sh agent score MOVIE --mix @examples/bridge_sound.json. Replace MOVIE with the local video path.
 - [Astra 6.3 · The Tidal Engine](https://raw.githubusercontent.com/embwl0x/ashen-engine/main/ASTRA.md) — Five shots with character motion, ray reflections, procedural space, titles and a synthesized stereo score. Includes the exact native 4K60 render command.
 - [Gold sphere](https://raw.githubusercontent.com/embwl0x/ashen-engine/main/examples/start.json) — Minimal JSON scene.
 - [Person](https://raw.githubusercontent.com/embwl0x/ashen-engine/main/examples/person.json) — Editable character scene.
+- [Arrival](https://raw.githubusercontent.com/embwl0x/ashen-engine/main/examples/arrival.json) — Run ./run.sh agent validate arrival for route timing and ./run.sh agent render arrival --footsteps for contact sounds.
+- [Hand gesture](https://raw.githubusercontent.com/embwl0x/ashen-engine/main/examples/gesture.request.json) — Run ./run.sh agent call < examples/gesture.request.json for a hand close-up.
+- Prop handling — Try ./run.sh agent board pickup or ./run.sh agent call < examples/carrier.request.json for two hands. Check grasp_summary in the movie receipt.
 - [Afterglow](https://raw.githubusercontent.com/embwl0x/ashen-engine/main/examples/afterglow.py) — Direct the eyes, head turn and smile in a close-up.
 - [The Crossing](https://raw.githubusercontent.com/embwl0x/ashen-engine/main/examples/crossing.py) — Follow a walking character using a joint position.
 - [Escapement](https://raw.githubusercontent.com/embwl0x/ashen-engine/main/examples/escapement.py) — Film preset, mechanical detail and moving focus. Use --quality film --aperture 4.

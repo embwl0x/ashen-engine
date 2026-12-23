@@ -1,0 +1,106 @@
+name: Render checks
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  linux:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-24.04, ubuntu-24.04-arm]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v7
+      - uses: astral-sh/setup-uv@v7
+      - name: Install Mesa EGL (software OpenGL, no GPU or display)
+        run: sudo apt-get update && sudo apt-get install -y --no-install-recommends libegl1 libgl1-mesa-dri
+      - name: Install headers for the two packages built from source on ARM
+        if: runner.arch == 'ARM64'
+        run: sudo apt-get install -y --no-install-recommends build-essential libgl-dev libx11-dev
+      - name: Set up the pinned runtime
+        run: ./run.sh setup
+      - name: Unit checks
+        run: ./run.sh test
+      - name: Core still
+        run: ./run.sh core render meridian --time 2.5 --width 640 --height 360 --output takes/meridian.png
+      - name: Every built-in scene
+        run: |
+          for scene in start halo person arrival pickup windwalk dialogue keyfall shallows glass reverse daybreak; do
+            ./run.sh agent preview "$scene" --at 0.8
+          done
+      - name: Python shots
+        run: |
+          ./run.sh shot examples/observatory.py --at 3
+          ./run.sh shot examples/astra_tidal_engine.py --at 4.95
+      - name: Movies with and without sound
+        run: |
+          ./run.sh agent render start --size draft --fps 24 --codec prores
+          ./run.sh agent render keyfall --size draft --fps 24 --impacts
+      - name: Bridge draft still
+        run: ./run.sh still
+      - uses: actions/upload-artifact@v7
+        if: always()
+        with:
+          name: renders-${{ matrix.os }}
+          path: |
+            takes/**/*.png
+            takes/**/*.mp4
+            takes/**/receipt.json
+          if-no-files-found: ignore
+
+  cuda-backend-on-cpu:
+    # GitHub's standard machines have no NVIDIA card. This runs the same kernels on the CPU.
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v7
+      - uses: astral-sh/setup-uv@v7
+      - name: Install FFmpeg for movie export
+        run: sudo apt-get update && sudo apt-get install -y --no-install-recommends ffmpeg
+      - name: Install the pinned packages
+        run: |
+          uv venv --managed-python --python 3.14 .venv
+          uv pip install --only-binary :all: --require-hashes -r gpu/requirements.lock
+      - name: Renderer tests
+        run: .venv/bin/python -I -B gpu/test_backend.py --device cpu
+      - name: Character preview
+        run: .venv/bin/python -I -B gpu --device cpu agent preview person --at 0.8
+      - name: Movie
+        run: .venv/bin/python -I -B gpu --device cpu agent render keyfall --size draft --fps 24 --impacts
+      - uses: actions/upload-artifact@v7
+        if: always()
+        with:
+          name: renders-warp-cpu
+          path: takes/**/*.png
+          if-no-files-found: ignore
+
+  mac:
+    runs-on: macos-15
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v7
+      - uses: astral-sh/setup-uv@v7
+      - name: Set up and build the Metal library
+        run: ./run.sh setup
+      - name: Metal shadow check
+        run: ./run.sh core doctor
+      - name: Previews
+        run: |
+          ./run.sh agent preview start --at 0.8
+          ./run.sh agent preview person --at 0.8
+          ./run.sh shot examples/astra_tidal_engine.py --at 4.95
+          ./run.sh shot examples/standard.py --at 2.3 --quality film --subframes 24
+      - uses: actions/upload-artifact@v7
+        if: always()
+        with:
+          name: renders-mac
+          path: takes/**/*.png
+          if-no-files-found: ignore

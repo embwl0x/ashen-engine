@@ -56,6 +56,8 @@ def main(args):
         sys.path[1:1] = [str(CORE / "src"), str(PACK)]
     else:
         sys.path[1:1] = [str(LINUX / "lib"), str(PACK)]
+    # Shared Mac modules such as frame_rates come last, so linux/ wins on names both have.
+    sys.path.append(str(MAC))
     if command in ("agent", "shot", "doctor", "setup", "test"):
         import encode
         try:

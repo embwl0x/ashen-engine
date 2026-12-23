@@ -2,6 +2,8 @@
 import numpy as np
 from .orchestra import RATE
 
+SURFACES = ("plain","stone","carpet","wood","gravel","water")
+
 # Default lengths in seconds. At is the onset except for a rise (end),
 # a pass (closest approach) and a reveal (impact after a moment of silence).
 LENGTHS = dict(impact=1.7, reveal=2.2, drum=.85, thunder=4, footstep=.28,
@@ -54,7 +56,27 @@ def synth(cue, seed):
         sound = (.46*np.sin(phase)+.17*np.sin(phase*1.52)+.11*np.sin(phase*2.37))*np.exp(-6*u)
         sound += .126*noise(56,290)*np.exp(-5*u)+.084*noise(480,5200)*np.exp(-64*u)
         if kind=="footstep":
-            sound = .29*sound+.086*noise(167,1930)*np.exp(-9*u)+.059*noise(400,2100)*np.exp(-((u-.38)/.16)**2)
+            # Heel strike followed by toe contact. Keep the floor independent of
+            # gait timing, including within a repeated group that crosses a rug.
+            floor = cue.get("material","plain")
+            toe = np.exp(-((u-.38)/.16)**2)
+            if floor=="stone":
+                sound = .36*sound+.12*noise(980,6700)*np.exp(-31*u)
+                sound += .059*voice(1960)*np.exp(-22*u)+.04*noise(650,3300)*toe
+            elif floor=="carpet":
+                sound = .13*sound+.052*noise(72,510)*np.exp(-9*u)
+                sound += .024*noise(260,1370)*toe
+            elif floor=="wood":
+                sound = .27*sound+.054*noise(290,2300)*np.exp(-10*u)
+                sound += (.088*voice(186)+.047*voice(393)+.023*voice(750))*np.exp(-7*u)
+            elif floor=="gravel":
+                crunch = np.minimum(2.,bursts(210,.006))
+                sound = .21*sound+.09*crunch*noise(340,6800)*np.exp(-3*u)
+            elif floor=="water":
+                spray = noise(900,8700)*np.minimum(2.,bursts(480,.005))
+                sound = .16*sound+.065*spray*np.exp(-3*u)+.062*noise(90,700)*toe
+            else:
+                sound = .29*sound+.086*noise(167,1930)*np.exp(-9*u)+.059*noise(400,2100)*toe
         if kind=="thunder":
             sound += .124*noise(29,170)*np.exp(-2.7*u)*(.6+bursts(6,.09))
     elif kind in ("flyby","whoosh","rise"):

@@ -1,0 +1,15 @@
+{
+  "action": "render",
+  "scene": "start",
+  "quality": "film",
+  "size": "hd",
+  "fps": 30,
+  "patch": {
+    "duration": 3,
+    "tracks": {
+      "camera.eye": [[0, [2, -8, 2.4]], [3, [-2, -5.8, 1.35]]]
+    }
+  },
+  "soundtrack": "ambient",
+  "cues": [{"at": 1.6, "kind": "chime", "gain": 0.45}]
+}

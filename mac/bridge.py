@@ -12,6 +12,7 @@ import resource
 import sys
 import tempfile
 from time import perf_counter
+from frame_rates import BRIDGE_FPS
 
 BASE = Path(__file__).resolve().parents[1]
 CORE = BASE / "Ashen Core"
@@ -99,7 +100,7 @@ def main(argv):
     from compare import frame_plan
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("mode", choices=("still","preview","photo","gate","crossing","full"))
-    parser.add_argument("--fps", type=int, choices=(30,60), default=30,
+    parser.add_argument("--fps", type=int, choices=BRIDGE_FPS, default=30,
                         help="Full-resolution output rate (draft preview is always 6 fps)")
     parser.add_argument("--format", choices=("mp4","webm","both","png"), default="mp4",
                         help="Movie format. Original PNGs are always kept.")

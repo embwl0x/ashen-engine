@@ -8,8 +8,20 @@
 | --- | --- | --- |
 | A scene built from shapes, camera moves or precise edits | JSON through the CLI or [13 MCP tools](STUDIO.md#all-13-tools) | [Minimal scene](examples/start.json) · [Animated scene](examples/halo.json) |
 | A person, a portrait or a walk | [Procedural adult characters](CHARACTERS.md) through JSON, MCP or Python | [Editable person](examples/person.json) · `./run.sh agent board person` |
+| A directed walk with sound | [Walk, turn, climb, sit and stand](CHARACTERS.md#direct-a-route) | [Arrival](examples/arrival.json) · `./run.sh agent render arrival --footsteps` |
+| A hand gesture | [Direct individual fingers and palm rotation](CHARACTERS.md#inspect-a-hand) | `./run.sh agent call < examples/gesture.request.json` |
+| Pick up and set down an object | [One or two hands](CHARACTERS.md#pick-up-a-prop) · [Mug](examples/pickup.json) · [Carrier](examples/carrier.request.json) | `./run.sh agent board pickup` |
+| Match action across angles | [Cuts, lens breathing and focus](DIRECTING.md) | `./run.sh agent board reverse --quality film` |
+| Dark interior to sky at 4K60 | [SDR, HDR and geometry reuse](DIRECTING.md#preserve-detail-on-delivery) | `./run.sh agent board daybreak` |
+| Walk with a load and turn into wind | [Terrain, balance, hair and coat](MOVEMENT.md) | `./run.sh agent inspect windwalk --at 2.63` |
+| Speak, pause and smile | [Mouth keys and voice](PERFORMANCE.md) | `./run.sh agent render dialogue --size draft --mix @examples/dialogue.mix.json` |
+| Drop a prop on a table | [Gravity, bounce and impact sound](DYNAMICS.md) | `./run.sh agent render keyfall --impacts` |
+| Splash through water | [Wind, vegetation and spray](DYNAMICS.md#walk-into-shallow-water) | `./run.sh agent board shallows` |
+| Glass and brushed metal | [Area light and refraction](OPTICS.md) | `./run.sh agent board glass --lighting reflections` |
+| Hear the floor change under a voice | [Footsteps, dialogue, room and ducking](SOUND.md#dialogue-and-room-sound) | `./run.sh agent call < examples/foley.request.json` |
 | Music, effects or sound changes on an existing film | CLI or MCP with a preset, timed cues or original notes | [Sound guide](SOUND.md) · [Editable theme](examples/ashen_theme.json) |
 | Original geometry, procedural motion, custom Metal or a custom audio callback | Trusted Python through the local CLI | [Short shot](STUDIO.md#python-shots) · [Complete film with music](examples/observatory.py) |
+| Thousands of moving copies, or cloth in the wind | [Swarms and cloth](STUDIO.md#swarms-and-cloth) in Python | [Standard](examples/standard.py) |
 | A multi-shot title sequence with a score | One Python timeline for geometry, lens, shaders and music | [Astra 6.3 guide](ASTRA.md) · [Source](examples/astra_tidal_engine.py) |
 | A custom rendering loop, PNG sequence or reusable mesh | [Core](MAC.md#core-and-custom-scenes) | [Constructors](Ashen%20Core/API.md#constructors-and-limits) |
 | The original eight-second city flight | Full repository with [Bridge](MAC.md#bridge) | `./run.sh photo` for the arch |
@@ -28,6 +40,9 @@ Run from the checkout root. Ask for the full schema only when you need exact fie
 | How do I build a minimal scene? | `./run.sh agent guide` | `ashen_guide` |
 | Which fields can I animate, and what are their ranges? | `./run.sh agent schema` | `ashen_schema` |
 | Which actions and arguments are available? | `./run.sh help`, `./run.sh agent --help`, `./run.sh shot --help` | `tools/list` |
+| How can I request just one field? | `./run.sh agent describe render quality` | Read `quality` in the render input schema |
+
+Agents with local process access can use [one JSON request](STUDIO.md#one-json-request) through `./run.sh agent call`. The [lake example](examples/lake.request.json) contains a complete three-second movie request with sound.
 
 For [MCP over stdio](STUDIO.md#connecting-an-mcp-client), launch `./run.sh agent serve`. Pass a JSON object, built-in name or saved revision. Local files, stdin, Python, custom shaders and audio callbacks require shell access. Review scripts before running them, even for a dry run.
 
@@ -35,10 +50,10 @@ For [MCP over stdio](STUDIO.md#connecting-an-mcp-client), launch `./run.sh agent
 
 | Technique | Controls |
 | --- | --- |
-| [People](CHARACTERS.md) | `person` in JSON or `s.person()` in Python. Adjust body and face proportions, clothing and motion. Geometry and animation are generated locally. |
-| Shapes and scenery | `sphere`, `ring`, `box`, `cylinder`, `terrain`, `city`, `sparks`. Set ring thickness with `tube`, population with `count` for cities or sparks, and `seed` for repeatable procedural geometry. |
+| [People](CHARACTERS.md) | `person` in JSON or `s.person()` in Python. Adjust build, waist, muscle volume, leg length and stride. Animate grips, wrists, gaze and expression. Inspect feet and timing with `agent inspect`. |
+| Shapes and scenery | `sphere`, `ring`, `box`, `cylinder`, `terrain`, `city`, `sparks`, `mug`, `carrier`, `key`, `bottle`, `pool`, `spray`, `reeds`, `dust`, `smoke`. Use `tube` on rings, `count` for populations and `seed` for repeatability. Check `./run.sh agent describe object shape`. |
 | Custom models | Python `s.mesh` for indexed triangles. Pass reusable Core meshes to `s.add`. Use `lathe` for turned profiles, `prism` for extrusions and `Mesh` for custom normals. |
-| Materials and water | Hex color, roughness, metallic, grain, emission, reflection and shadow casting. Use `light.reflection_z` with a reflective surface or Python `s.water()` for one horizontal mirror plane. |
+| Materials and water | Hex color, roughness, metallic, grain, emission, reflection, [transmission, thickness, brush](OPTICS.md) and shadow casting. Use `light.reflection_z` with a reflective surface or Python `s.water()` for one horizontal mirror plane. |
 | Atmosphere | Sun direction, color and power, ambient fill, shadows, distance fog, horizon and zenith colors, clouds and stars. |
 | Camera and motion | Eye, target, vertical field of view, XYZ translation, rotation and scale. [JSON tracks](STUDIO.md#scene-format) support linear or smooth interpolation for camera, light, transforms and numeric material fields. Python adds orbit, clipping planes and arbitrary per-frame logic. |
 | [Custom Metal](STUDIO.md#custom-metal) | `COMMON` for helpers, `SKY` for the background, `SURFACE` for tagged materials and `POST` for screen effects. Traced hits use Core materials. |
@@ -60,7 +75,7 @@ The commands below follow `./run.sh agent`. Substitute a scene name, JSON file o
 | Choose [lighting and quality](STUDIO.md#choosing-render-quality) | `standard` for fast native raster. For ray reflections and one diffuse bounce choose `quick` (50% per axis with MetalFX), `cinema` (4 native samples) or `master` (8 native samples). |
 | Tune the image | [Override](STUDIO.md#overrides-and-planning) lighting, GI samples, spatial scaling, exposure and MSAA. Repeat quality flags on each draw. Check [which flags each action accepts](STUDIO.md#which-arguments-go-where). |
 | Plan the movie | `render SCENE --quality cinema --size 4k --fps 60 --dry-run` reports internal and output dimensions, frame count and format. Remove `--dry-run` to export. [4K60 example](STUDIO.md#a-4k60-shot) |
-| Choose [delivery](STUDIO.md#output) | Wide, portrait or square. Draft, HD, full HD or 4K at 24, 30 or 60 fps. H.264 SDR MP4 for sharing, ProRes 422 SDR MOV for editing or HEVC Main 10 PQ MP4 for HDR. |
+| Choose [delivery](STUDIO.md#output) | Wide, portrait or square. Draft, HD, full HD or 4K at 24, 30, 60 or [120 fps](STUDIO.md#render-at-120-fps). H.264 SDR MP4 for sharing, ProRes 422 SDR MOV for editing or HEVC Main 10 PQ MP4 for HDR. |
 | [Verify the take](STUDIO.md#verify-a-take) | Open the returned file and receipt. Check framing, dimensions, duration, playback rate and audio. Keep the scene or script and dependencies for revisions. |
 
 ## Other Mac workflows

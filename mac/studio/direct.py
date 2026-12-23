@@ -8,7 +8,10 @@ import numpy as np
 
 from ashen_core import Camera, Mesh, Scene, Sun, triangles
 from .scene import Surface
-from .world import geometry, Sparks
+from .world import geometry, settle, Sparks
+from . import dynamics
+from .sculpt import rotate, triangle_count
+from .swarm import Swarm
 
 CORE = Path(__file__).resolve().parents[1] / "metal/Core.metal"
 
@@ -18,18 +21,22 @@ def primitive(shape, seed, count, tube):
     item = dict(shape=shape, seed=seed, tube=tube)
     if count is not None:
         item["count"] = count
-    return geometry(item)
+    return settle(geometry(item))
 
 
 class Stage:
     def __init__(self, t, duration):
         self.t = t
+        self.duration = duration
         self.u = t / duration
         self.scene = Scene(surface_time=t)
         self.meshes = {}
         self.camera((0, -6, 2))
 
-    def camera(self, eye, target=(0, 0, 0), fov=45, near=.08, far=250):
+    def camera(self, eye, target=(0, 0, 0), fov=45, near=.08, far=250, *, focus=None):
+        if focus is not None and not .001<=focus<=10000:
+            raise ValueError("Choose a positive focus distance in metres")
+        self.scene.focus_m = focus
         self.view = Camera.look_at(eye, target, fov, near, far)
 
     def orbit(self, radius, azimuth, elevation=15, target=(0, 0, 0), fov=45):
@@ -37,27 +44,49 @@ class Stage:
 
     def light(self, direction=Sun.direction, power=2, color=Sun.color,
               ambient=.39, fog=.009, horizon=Scene.horizon, zenith=Scene.zenith,
-              clouds=0, stars=0):
+              clouds=0, stars=0, wind=(0,0), area_position=(0,0,0), area_radius=0):
         s = self.scene
         s.sun = Sun(direction, power, color)
         s.ambient, s.fog, s.horizon, s.zenith = ambient, fog, horizon, zenith
         s.clouds, s.stars = clouds, stars
+        s.wind, s.area_position, s.area_radius = wind,area_position,area_radius
 
     def add(self, shape, color="#ffffff", pos=(0, 0, 0), scale=1, rot=(0, 0, 0),
             *, name=None, tag=0, emission=0, roughness=.55, metallic=0, grain=0,
-            reflection=0, shadow=True, seed=0, count=None, tube=.035):
+            reflection=0, shadow=True, seed=0, count=None, tube=.035,
+            transmission=0, thickness=0, brush=0, splashes=None):
         key = name or f"item{len(self.meshes)}"
         if key in self.meshes:
             raise ValueError(f"Duplicate object name {key}")
-        mesh = shape if isinstance(shape, Mesh) else primitive(shape, seed, count, tube)
+        if splashes is not None:
+            item = dict(shape=shape,seed=seed,splashes=splashes)
+            if count is not None:
+                item["count"] = count
+            mesh = dynamics.geometry(item)
+        else:
+            mesh = shape if isinstance(shape, Mesh) else primitive(shape, seed, count, tube)
+        if isinstance(shape,str) and shape in dynamics.SHAPES:
+            mesh = dynamics.animate(mesh,dict(shape=shape,scale=scale),self.t,getattr(self.scene,"wind",(0,0)))
         if isinstance(mesh, Sparks):
             mesh = mesh.at(self.t)
-        mat = Surface(color, roughness, metallic, grain, reflection, emission, tag)
+        mat = Surface(color, roughness, metallic, grain, reflection, emission, tag,transmission,brush,thickness)
         self.meshes[key] = mesh
         instance = self.scene.add(mesh, mat, pos, rot, scale, shadow)
         if isinstance(shape, str):
             instance.studio_primitive = (shape, tube)
         return instance
+
+    def swarm(self, shape, positions, rotation=None, scale=1, color="#ffffff", *, name=None,
+              seed=0, count=None, tube=.035, **material):
+        """Draw one shape at N positions. Rotation, scale, color and emission can vary per copy."""
+        key = name or f"item{len(self.meshes)}"
+        if key in self.meshes:
+            raise ValueError(f"Duplicate object name {key}")
+        mesh = shape if isinstance(shape, Mesh) else primitive(shape, seed, count, tube)
+        crowd = Swarm(mesh, positions, rotation, scale, color, **material)
+        self.meshes[key] = mesh
+        self.scene.objects.append(crowd)
+        return crowd
 
     def mesh(self, vertices, faces, *args, **kwargs):
         return self.add(triangles(vertices, faces), *args, **kwargs)
@@ -66,14 +95,32 @@ class Stage:
                seed=0, shadow=True, tag=0, **settings):
         """Generate one articulated adult. Local forward is -Y, heading is degrees."""
         from .person import Person, rig
-        from .schema import PERSON, SEED, validate
+        from .schema import PERSON, SEED, validate, check_performance, Problem
         settings = {k: v.item() if isinstance(v, np.generic) else v for k,v in settings.items()}
-        for key in ("gaze", "left_wrist", "right_wrist"):
+        for key in ("gaze", "mouth", "left_wrist", "right_wrist", "left_fingers", "right_fingers",
+                    "left_palm", "right_palm"):
             if isinstance(settings.get(key), (tuple, np.ndarray)):
                 settings[key] = np.asarray(settings[key], float).tolist()
         validate(settings, PERSON, "person")
+        check_performance(settings,self.duration,"person")
         validate(seed, SEED, "seed")
-        model = Person({"seed":seed}, color).build(self.t, settings)
+        holds = {}
+        if settings.get("grasp"):
+            from .schema import check_grasps
+            from .grasp import targets
+            props = {k:v for k,v in zip(self.meshes,self.scene.objects)
+                     if not hasattr(v,"joints") and getattr(v,"studio_primitive",(None,))[0]!="sparks"}
+            check_grasps(settings["grasp"],props,self.duration,"person")
+            holds = targets(settings["grasp"],self.t,lambda k:(props[k].position,props[k].transform),
+                            pos,rotate(z=heading),1)
+        ground = None
+        if "ground" in settings:
+            obj = dict(zip(self.meshes,self.scene.objects)).get(settings["ground"])
+            if getattr(obj,"studio_primitive",(None,))[0]!="terrain":
+                raise Problem("person.ground","Add a named terrain before this character")
+            ground = (obj.mesh,obj.position,obj.transform)
+        model = Person({"seed":seed}, color).build(self.t,settings,holds,ground=ground,position=pos,
+                    rotation=rotate(z=heading),wind=getattr(self.scene,"wind",(0,0)))
         return rig(self.add(model, color, pos, rot=(0,0,heading), name=name, shadow=shadow, tag=tag))
 
     def water(self, z=0, size=120, color="#072439", **kwargs):
@@ -126,5 +173,5 @@ class Script:
         with redirect_stdout(sys.stderr):
             self.build(stage, time)
         self.meshes = stage.meshes
-        self.triangles = sum(len(m.positions)//3 for m in self.meshes.values())
+        self.triangles = sum(triangle_count(o.mesh)*getattr(o,"count",1) for o in stage.scene.objects)
         return stage.scene, stage.view

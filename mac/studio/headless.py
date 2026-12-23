@@ -1,6 +1,7 @@
 """Shared SDR settings for the standalone OpenGL and Warp launchers."""
 from functools import partial
 
+from frame_rates import STUDIO_FPS
 from .quality import CODECS, OPTIONS
 from .render import render
 from .schema import choice
@@ -15,11 +16,11 @@ class HeadlessStudio:
         self.render = partial(render, renderer_type=renderer, writer=writer, resolve_settings=self.resolve)
 
     def capabilities(self):
-        return dict(codecs=self.codecs, presets=["standard"],
+        return dict(codecs=self.codecs, presets=["standard"], frame_rates=list(STUDIO_FPS),
                     suggested_render={"quality": "standard", "codec": "h264"})
 
     def guide(self, base):
-        guide = {k: v for k, v in base.items() if k != "film"}
+        guide = {k: v for k, v in base.items() if k not in ("film", "direct")}
         guide.update(example={"tool": "ashen_preview", "arguments": {"scene": "start", "at": 1.5}},
                      quality="Standard SDR at native resolution. Use 1, 2 or 4 samples. Export H.264 or ProRes.",
                      custom=self.custom)

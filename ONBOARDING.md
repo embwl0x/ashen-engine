@@ -2,7 +2,7 @@
 
 [Agent quick reference](AGENTS.md) · [Shot and MCP guide](STUDIO.md) · [Windows setup](https://github.com/embwl0x/ashen-engine/blob/main/WINDOWS.md) · [Windows assistant guide](https://github.com/embwl0x/ashen-engine/blob/main/docs/windows-onboarding.md)
 
-Use the [Mac engine ZIP](https://github.com/embwl0x/ashen-engine/releases/download/mac-studio-sound/Ashen-Mac-Engine.zip) for Studio, Core, MCP, Python shots and sound. Choose the full repository for the original Bridge demo, Windows kits or development on the latest branch.
+Use the [Mac DMG](https://github.com/embwl0x/ashen-engine/releases/download/mac-studio-swarm/Ashen-Mac-Engine.dmg) for guided setup or the [Mac engine ZIP](https://github.com/embwl0x/ashen-engine/releases/download/mac-studio-swarm/Ashen-Mac-Engine.zip) for Studio, Core, MCP, Python shots and sound. Choose the full repository for the original Bridge demo, Windows kits or development on the latest branch.
 
 **Returning to a working Mac?** Open the existing checkout. Run `./run.sh agent capabilities` there and continue with [the brief](AGENTS.md#turn-a-brief-into-a-film). If the user asked to verify setup, [check a preview](#3-build-locally-and-verify-metal) first.
 
@@ -18,7 +18,7 @@ command -v git
 command -v uv
 ```
 
-Expect `Darwin arm64` and paths to the tools. If you see `Darwin x86_64`, check `sysctl -in sysctl.proc_translated`. A result of `1` means the process is running under Rosetta. Reopen a native terminal on that Mac. Intel Macs are unsupported.
+Expect `Darwin arm64` and paths to the tools. If you see `Darwin x86_64`, check `sysctl -in sysctl.proc_translated`. A result of `1` means the process is running under Rosetta. Reopen a native terminal on that Mac. Intel Macs are unsupported. The renderer needs macOS 13 or later, which `sw_vers -productVersion` shows.
 
 Install only missing prerequisites within the user's permissions. If the shell cannot find an existing uv installation, check `$HOME/.local/bin` and `/opt/homebrew/bin` first.
 
@@ -26,7 +26,7 @@ Install only missing prerequisites within the user's permissions. If the shell c
 | --- | --- |
 | Apple developer tools or Git | Run `xcode-select --install` and let the user complete the [Apple installer](https://developer.apple.com/documentation/xcode/installing-the-command-line-tools). Check `xcrun --find clang++` again when it finishes. A working Xcode installation also qualifies. |
 | uv | If Homebrew is available, run `brew install uv`. Otherwise follow the standalone steps below. |
-| FFmpeg | Required for movies with audio or imported recordings. Existing movies also need ffprobe. Check `sound` in `./run.sh agent capabilities`. Homebrew users can install both with `brew install ffmpeg`. Silent movies and synthesized WAVs work without it. |
+| FFmpeg | Required for movies with audio, imported recordings or dialogue. Speech uses the installed macOS voice. Existing movies also need ffprobe. Check `sound` in `./run.sh agent capabilities`. Homebrew users can install both with `brew install ffmpeg`. Silent movies and music or effects WAVs work without it. |
 
 If uv is missing and Homebrew is unavailable, use the [versioned standalone installer](https://docs.astral.sh/uv/getting-started/installation/#standalone-installer). Download it into a fresh temporary folder and inspect it before execution.
 
@@ -47,12 +47,28 @@ Keep the same shell for these commands or use the actual path printed by the ins
 
 ## 2. Get the engine
 
-**Reuse an existing installation.** If the folder contains `run.sh`, `mac/studio/quality.py` and `examples/person.json`, continue to step 3. Keep existing takes and edits. A release ZIP has no Git history. For a Git checkout, check `git status -sb` and `git remote -v` before updating it.
+Both Studio Director downloads contain the same engine, 12 scenes and agent guides. If you already extracted the ZIP, go to [step 3](#3-build-locally-and-verify-metal).
 
-**New Mac film or sound project.** Download and extract the [Mac engine ZIP](https://github.com/embwl0x/ashen-engine/releases/download/mac-studio-sound/Ashen-Mac-Engine.zip), or run these commands in a fresh writable project folder. Stop if a command fails.
+**Disk image.** Open `Ashen-Mac-Engine.dmg` in Finder and read `Start Here.html`. Open `Install Ashen.command` to install into `~/Applications/Ashen Studio Director`. The installer needs the tools in step 1 and internet access. It leaves existing folders untouched. The disk is read-only. Run your shots from the installed folder.
+
+An agent can choose a fresh destination and receive the preview paths in Terminal. Adjust the volume name if Finder added a suffix.
 
 ```sh
-curl -fL https://github.com/embwl0x/ashen-engine/releases/download/mac-studio-sound/Ashen-Mac-Engine.zip -o Ashen-Mac-Engine.zip
+"/Volumes/Ashen Studio Director/Install Ashen.command" --destination "$HOME/Applications/Ashen Studio Director"
+```
+
+After success, check the preview and receipt from the installer, eject the disk and use the installed launcher for `./run.sh agent capabilities`. Continue at [When setup is complete](#when-setup-is-complete). If setup stops after copying, resolve the missing prerequisite and resume from step 3 in that folder.
+
+The disk image and installer are unsigned. If macOS blocks the installer, keep your security settings and copy the `ashen-engine` folder from the disk into a fresh, writable folder. Eject the disk and follow step 3 from that copy.
+
+**Reuse an existing installation.** If the folder contains `run.sh`, `mac/studio/quality.py` and `examples/person.json`, continue to step 3. Keep existing takes and edits. A release ZIP has no Git history. For a Git checkout, check `git status -sb` and `git remote -v` before updating it.
+
+**Upgrading from Studio 120 or earlier?** Check `./run.sh agent describe` for the installed examples. Studio Director includes `reverse`, `windwalk` and `dialogue`. If the installed release lacks a requested control, extract the current ZIP into a fresh folder alongside the earlier copy. Bring over the take’s `scene.json` or `shot.py` and any local assets. Point your MCP client at the new launcher. A saved revision ID belongs to the original installation.
+
+**New Mac film or sound project.** Download and extract the [Mac engine ZIP](https://github.com/embwl0x/ashen-engine/releases/download/mac-studio-swarm/Ashen-Mac-Engine.zip), or run these commands in a fresh writable project folder. Stop if a command fails.
+
+```sh
+curl -fL https://github.com/embwl0x/ashen-engine/releases/download/mac-studio-swarm/Ashen-Mac-Engine.zip -o Ashen-Mac-Engine.zip
 unzip -n Ashen-Mac-Engine.zip
 cd ashen-engine
 ```
@@ -109,7 +125,9 @@ Inspect the six frames before the movie. The plan should show 180 frames at 60 f
 | --- | --- |
 | Add music, sound effects or recordings | [Sound guide](SOUND.md) |
 | Create a scene from a brief | [Python shots](STUDIO.md#python-shots) |
-| Direct a character | [Character guide](CHARACTERS.md) · [Example scene](examples/person.json) |
+| Direct a character | [Character guide](CHARACTERS.md) · [Terrain](MOVEMENT.md) · [Speech](PERFORMANCE.md) |
+| Direct multiple angles and lens focus | [Two-angle workflow](DIRECTING.md) |
+| Light glass, drop a key or create water | [Optics](OPTICS.md) · [Dynamics](DYNAMICS.md) |
 | Render a 4K60 film | [4K60 workflow](STUDIO.md#a-4k60-shot) |
 | Revise an object or animate the camera | [JSON scenes](STUDIO.md#data-edits-and-agent-tools) |
 | Connect a local agent | [MCP setup](STUDIO.md#connecting-an-mcp-client) |
