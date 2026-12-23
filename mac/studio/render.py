@@ -1,9 +1,8 @@
-"""Preview and stream the same camera samples through the native Metal backend."""
+"""Preview and stream the same camera samples through the selected renderer."""
 from collections import deque
 import ctypes as ct
 from contextlib import redirect_stdout
 import sys
-from hashlib import sha256
 import json
 import os
 from pathlib import Path
@@ -13,10 +12,9 @@ from time import perf_counter
 import numpy as np
 from PIL import Image
 from ashen_core import Renderer, save_png
-from encode import LIBRARY
 from .audio import soundtrack
 from . import sound
-from .direct import CORE, Script
+from .direct import Script
 from .scene import framing
 from .schema import Problem
 from .quality import resolve
@@ -34,6 +32,7 @@ def dimensions(data, size):
 
 
 def stream(path, draw, frames, fps, width, height, *, hdr):
+    from encode import LIBRARY
     # The native loop consumes each contiguous RGB8 or P010 frame before calling again.
     callback = ct.CFUNCTYPE(ct.c_void_p, ct.c_int)
     pixels = error = None
@@ -75,7 +74,7 @@ def stream(path, draw, frames, fps, width, height, *, hdr):
         os.link(staging, path)
 
 
-def render(shot, action, args, revision):
+def render(shot, action, args, revision, *, renderer_type=Renderer, writer=stream, resolve_settings=resolve):
     start = perf_counter()
     size = args.get("size", "full" if action == "render" else "draft")
     w, h = dimensions(shot.data, size)
@@ -85,7 +84,7 @@ def render(shot, action, args, revision):
     options = dict(args)
     if getattr(shot,"has_focus",False):
         options.setdefault("aperture",6)
-    plan, settings = resolve(options,action,size,w,h,frames,fps)
+    plan, settings = resolve_settings(options,action,size,w,h,frames,fps)
     if getattr(shot,"has_focus",False) and options["aperture"] and "focus" not in args:
         plan["focus"] = "scene"
     if shot.data.get("cuts"):
@@ -127,13 +126,12 @@ def render(shot, action, args, revision):
     if TAKES.is_symlink():
         raise ValueError("Use a local takes directory")
     directory = Path(tempfile.mkdtemp(prefix="shot-", dir=TAKES))
-    source = shot.source if isinstance(shot, Script) else CORE.read_bytes()
+    source = shot.source if isinstance(shot, Script) else None
     if isinstance(shot, Script):
         (directory/"shot.py").write_bytes(shot.text)
     else:
         (directory/"scene.json").write_text(json.dumps(shot.data, indent=2)+"\n")
-    report = dict(action=action, revision=revision, width=w, height=h, plan=plan,
-                  shader=sha256(source).hexdigest(), options=args)
+    report = dict(action=action, revision=revision, width=w, height=h, plan=plan, options=args)
     refine = Refinement(shot.data, plan["internal"][1]) if plan["geometry"] == "auto" else None
 
     frozen = None
@@ -158,7 +156,8 @@ def render(shot, action, args, revision):
                 report["geometry"] = info
         return scene, camera
 
-    with Renderer(w, h, 768 if size == "draft" else 2048, source=source, **settings) as renderer:
+    with renderer_type(w, h, 768 if size == "draft" else 2048, source=source, **settings) as renderer:
+        report["shader"] = renderer.shader_sha256
 
         def draw(t):
             total = plan.get("subframes",1)
@@ -187,7 +186,7 @@ def render(shot, action, args, revision):
         if action == "render":
             codec = plan["codec"]
             dest = directory/("film.mov" if codec == "prores" else "film.mp4")
-            stream(dest, draw, count, fps, w, h, hdr=settings["hdr"])
+            writer(dest, draw, count, fps, w, h, hdr=settings.get("hdr", False))
             report["device"] = renderer.device
             report.update(frames=count, fps=fps, seconds=count/fps, codec=codec)
             if music or custom:
@@ -229,10 +228,10 @@ def render(shot, action, args, revision):
     result["receipt"] = str(receipt)
     if "grasp_summary" in report:
         result["grasp_summary"] = report["grasp_summary"]
-    if ("sound" in plan or "subframes" in plan or plan["quality"] != "standard" or settings["hdr"]
+    if ("sound" in plan or "subframes" in plan or plan["quality"] != "standard" or settings.get("hdr")
             or plan["scale"] != "native" or plan["lighting"] != "raster"):
         result["plan"] = dict(plan,sound=sound.summary(music)) if music else plan
-        if plan["lighting"] != "raster" and report["device"]["ray_pass_frames"] == 0:
+        if plan["lighting"] in ("gi", "reflections") and report["device"]["ray_pass_frames"] == 0:
             result["warning"] = "No triangle geometry. Sky and post shaders alone do not trace rays."
     if action == "preview":
         boxes = report["framing"]

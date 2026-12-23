@@ -4,6 +4,8 @@ Make short films on a Mac with native Metal rendering. Give a local agent a brie
 
 [**Download Mac DMG**](https://github.com/embwl0x/ashen-engine/releases/download/mac-studio-fast/Ashen-Mac-Engine.dmg) · [**Engine ZIP**](https://github.com/embwl0x/ashen-engine/releases/download/mac-studio-fast/Ashen-Mac-Engine.zip) · [**Agent instructions**](AGENTS.md) · [**Features**](FEATURES.md) · [**Sound**](SOUND.md) · [**Mac setup**](ONBOARDING.md) · [**MCP tools**](STUDIO.md#connecting-an-mcp-client) · [**Python shots**](STUDIO.md#python-shots) · [Full source with Bridge](https://github.com/embwl0x/ashen-engine/archive/refs/heads/main.zip)
 
+[Linux setup](LINUX.md) · [Optional NVIDIA CUDA backend](gpu/README.md)
+
 ## Astra 6.3 · The Tidal Engine
 
 [![A traveler crosses a causeway under an eclipse, a brass instrument turns and the camera dives into a field of ice](docs/astra-tidal-engine.webp)](https://github.com/embwl0x/ashen-engine/releases/tag/astra-tidal-engine-4k60)
@@ -41,6 +43,10 @@ Use the launcher directly. Ashen accepts command flags or a [single JSON request
 ./run.sh agent describe camera focus
 printf '%s\n' '{"action":"preview","scene":"reverse","at":1.2}' | ./run.sh agent call
 ```
+
+## Render on Linux
+
+The Linux launcher renders Core, Studio and Bridge headlessly through OpenGL and EGL. It can use a GPU or Mesa llvmpipe on the CPU. Install the [Linux prerequisites](LINUX.md#set-up), then run `./run.sh setup`. For Core and Studio on NVIDIA workers, see the [CUDA guide](gpu/README.md). The Mac launcher continues to use Metal.
 
 ## Manual setup
 
