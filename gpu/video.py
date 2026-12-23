@@ -25,7 +25,7 @@ def stream(path, draw, frames, fps, width, height, *, hdr=False):
         with subprocess.Popen(command, stdin=subprocess.PIPE) as encoder:
             try:
                 for i in range(frames):
-                    pixels = np.ascontiguousarray(draw(i / fps))
+                    pixels = np.ascontiguousarray(draw(i / fps)())
                     if pixels.shape != (height, width, 3) or pixels.dtype != np.uint8:
                         raise ValueError("Expected RGB8 at the requested dimensions")
                     encoder.stdin.write(pixels)

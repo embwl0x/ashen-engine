@@ -8,7 +8,7 @@ def stream(path, draw, frames, fps, width, height, *, hdr):
     if hdr:
         raise ValueError("The OpenGL backend exports SDR only")
     codec = "prores" if path.suffix == ".mov" else "h264"
-    write(path, (draw(index / fps) for index in range(frames)), fps, width, height, codec)
+    write(path, (draw(index / fps)() for index in range(frames)), fps, width, height, codec)
 
 
 class OpenGLStudio(HeadlessStudio):

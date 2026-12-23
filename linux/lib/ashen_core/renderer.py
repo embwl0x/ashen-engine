@@ -15,6 +15,7 @@ from threading import Lock
 import moderngl as gl
 import numpy as np
 
+from studio.flatten import flatten
 from .scene import Camera, Scene, unit, vector, view_matrix
 
 SOURCE = Path(__file__).resolve().parents[2] / "core.glsl"
@@ -70,39 +71,6 @@ def _set(program, name, value):
     member = program.get(name, None)
     if member is not None:
         member.value = value
-
-
-def _geometry(scene, shadows):
-    items = scene.objects
-    if not items:
-        return np.empty((0, 15), "f4"), None
-    transforms = np.asarray([item.transform for item in items])
-    inverse = np.linalg.inv(transforms)
-    sizes = [len(item.mesh.positions) for item in items]
-    vertices = np.empty((sum(sizes), 15), "f4")
-    attributes = {}
-    start = 0
-    for i, item in enumerate(items):
-        mat = item.material
-        if mat not in attributes:
-            attributes[mat] = (*mat.linear_rgb(), mat.roughness, mat.metallic, mat.grain, mat.reflection,
-                               getattr(mat, "emission", 0), getattr(mat, "tag", 0))
-        end = start + sizes[i]
-        chunk = vertices[start:end]
-        chunk[:, :3] = item.mesh.positions @ transforms[i].T + item.position
-        chunk[:, 3:6] = item.mesh.normals @ inverse[i]
-        chunk[:, 6:] = attributes[mat]
-        if hasattr(item.mesh, "surface"):
-            chunk[:, 6:12] = item.mesh.surface
-        start = end
-    normals = vertices[:, 3:6]
-    normals /= np.linalg.norm(normals, axis=1, keepdims=True)
-    casters = None
-    if shadows:
-        mask = np.repeat([item.casts_shadow for item in items], sizes)
-        if mask.any():
-            casters = np.ascontiguousarray(vertices[mask, :3])
-    return vertices, casters
 
 
 def _sun_matrix(positions, direction):
@@ -254,7 +222,7 @@ class Renderer:
         plane = float(scene.reflection_z) if reflection else 0.0
         if not np.isfinite([plane, scene.surface_time]).all():
             raise ValueError("reflection_z and surface_time must be finite")
-        vertices, casters = _geometry(scene, shadows)
+        vertices, casters = flatten(scene, shadows)
         light = _sun_matrix(casters, direction)
 
         def view(matrix, position, mirror_mode):
@@ -276,6 +244,11 @@ class Renderer:
             if self.ctx is None:
                 raise RuntimeError("Renderer has been closed")
             return self._draw(vertices, casters, main, reflection, vp, eye, plane, view)
+
+    def still(self, scene, camera, *, shadows=True):
+        """The shared Studio loop collects each frame with a call, as on Metal."""
+        rgb = self.render(scene, camera, shadows=shadows)
+        return lambda: rgb
 
     def _draw(self, vertices, casters, main, reflection, vp, eye, plane, view):
         ctx, programs = self.ctx, self.programs
@@ -307,7 +280,8 @@ class Renderer:
                 target.use()
                 target.clear(0, 0, 0, 1, depth=1)
                 self.view_buffer.write(values.tobytes())
-                _set(programs["surface"], "targetSize", size)
+                for name in ("sky", "surface"):
+                    _set(programs[name], "targetSize", size)
                 ctx.disable(gl.DEPTH_TEST)
                 self.empty.render(vertices=3)
                 if surface is not None:

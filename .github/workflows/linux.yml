@@ -25,7 +25,11 @@ jobs:
       - name: Core still
         run: ./run.sh core render meridian --time 2.5 --width 640 --height 360 --output takes/meridian.png
       - name: Python shot preview
-        run: ./run.sh shot examples/observatory.py --at 3
+        run: |
+          ./run.sh shot examples/observatory.py --at 3
+          ./run.sh shot examples/astra_tidal_engine.py --at 4.95
+      - name: Agent character preview
+        run: ./run.sh agent preview person --at 1
       - name: Bridge draft still
         run: ./run.sh still
       - uses: actions/upload-artifact@v4

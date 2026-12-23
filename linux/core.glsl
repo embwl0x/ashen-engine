@@ -80,6 +80,13 @@ void main() {
 //// sky.frag
 in vec2 ndc;
 out vec4 fragColor;
+uniform vec2 targetSize;
+
+// The fields Metal sky hooks read as in.name. position is top-down like Metal.
+struct SkyIn {
+    vec4 position;
+    vec2 ndc;
+};
 
 // World-anchored stars and a moving slab of participating cloud density.
 vec3 studioSky(vec3 rgb, vec3 ray) {
@@ -126,6 +133,7 @@ void main() {
     sky += vec3(.25, .17, .08) * pow(sun, 24.0)
          + vec3(.6, .51, .32) * smoothstep(.9994, .99983, sun);
     sky = studioSky(sky, ray);
+    SkyIn fragIn = SkyIn(vec4(gl_FragCoord.x, targetSize.y - gl_FragCoord.y, gl_FragCoord.zw), ndc);
     // ASHEN_SKY
     fragColor = vec4(sky, 1.0);
 }
