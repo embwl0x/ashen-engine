@@ -113,6 +113,24 @@ class Shots(unittest.TestCase):
             self.assertGreater(a.std(), 10)
             self.assertLess(np.abs(a-b).mean(), .05)
 
+    def test_move_hook_moves_only_its_tag(self):
+        """Lifting tag 1 in the vertex shader matches lifting the object itself."""
+        from ashen_core import Renderer
+        from studio.direct import Stage, shader
+        def stage(height):
+            s = Stage(0, 1)
+            s.camera((0, -5, 2), (0, 0, .5), 45)
+            s.add("box", "#cc7722", (-.8, 0, height), .5, tag=1, shadow=False)
+            s.add("box", "#2277cc", (.8, 0, .2), .5, tag=2, shadow=False)
+            return s.scene, s.view
+        source = shader({"MOVE": "if (tag == 1.f) at += float3(0, 0, .6f);"})
+        with Renderer(160, 90, 256, 1) as r:
+            low, high = (r.render(*stage(z)).astype(int) for z in (.2, .8))
+        with Renderer(160, 90, 256, 1, source=source) as r:
+            moved = r.render(*stage(.2)).astype(int)
+        self.assertGreater(np.abs(high-low).mean(), 1)
+        self.assertLess(np.abs(moved-high).mean(), .05)
+
     def test_hook_errors_point_at_the_line(self):
         from ashen_core import Renderer
         from studio.direct import shader
