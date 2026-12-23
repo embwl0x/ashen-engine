@@ -176,7 +176,7 @@ Shapes include `sphere` and `ring` of radius 1, a unit `box` and `cylinder` risi
 ./run.sh shot examples/standard.py render --quality film --subframes 24 --size hd --fps 60
 ```
 
-`studio.cloth` simulates sheets and strands on the CPU. `sheet` makes a panel, `weave` joins its particles, `Cloth(...).record(seconds, wind=...)` runs the motion once and returns a function of time, and `Fabric(...).mesh(points, color)` turns a pose into a smooth two-sided mesh. Pins hold particles in place. Bodies are tapered capsules `[ax, ay, az, radius, bx, by, bz, radius]` that the cloth cannot pass through. Wind, pins and bodies can be functions of time. Cloth does not collide with itself. Both are for Python shots. Swarms also draw on [Linux and CUDA](LINUX.md#what-differs-from-the-mac). Cloth needs a Mac.
+`studio.cloth` simulates sheets and strands on the CPU. `sheet` makes a panel, `weave` joins its particles, `Cloth(...).record(seconds, wind=...)` runs the motion once and returns a function of time, and `Fabric(...).mesh(points, color)` turns a pose into a smooth two-sided mesh. Pins hold particles in place. Bodies are tapered capsules `[ax, ay, az, radius, bx, by, bz, radius]` that the cloth cannot pass through. Wind, pins and bodies can be functions of time. Cloth does not collide with itself. Both are for Python shots. Swarms also draw on [Linux and CUDA](https://github.com/embwl0x/ashen-engine/blob/main/LINUX.md#what-differs-from-the-mac). Cloth needs a Mac.
 
 ### Custom Metal
 

@@ -14,6 +14,8 @@ An agent can use the launcher directly without a plugin. Try `./run.sh agent des
 
 Start with [a two-angle scene](DIRECTING.md) or choose [glass and light](OPTICS.md), [carrying a load](MOVEMENT.md), [dialogue](PERFORMANCE.md) or [water and physical interaction](DYNAMICS.md). Run `./run.sh agent describe person speech` to see one field. To revise an older shot, pass its saved `scene.json` to the launcher in this folder. Revision IDs are local to each installation.
 
+For cloth in the wind over 4,000 moving stones, try `./run.sh shot examples/standard.py --quality film --subframes 24 --at 2.3`. See [swarms and cloth](STUDIO.md#swarms-and-cloth) to use them in your own Python shots.
+
 Studio defaults to 60 fps. For 120 fps, try `./run.sh agent render halo --fps 120`. See [frame rates and timing](STUDIO.md#render-at-120-fps) for 4K and JSON options.
 
 Use `FEATURES.md` for a map of the engine, `STUDIO.md` for MCP and Python, `CHARACTERS.md` for people, `SOUND.md` for scoring and `ASTRA.md` for a complete film. Editable examples live in `examples/`.
