@@ -65,7 +65,7 @@ For JSON and MCP, use the same controls. To plan a 4K60 shot, call `ashen_render
 
 Check `plan.frames` (180 output frames) and `plan.scene_samples` (720 scene draws here). Four subframes at 60 fps and 180° cover a 1/120-second exposure. Samples stay inside the shot. Animation must be a function of time. If a cut blends two shots, split them or set `--shutter 0`. The latter keeps spatial sampling and freezes motion.
 
-For sharp focus throughout, leave the aperture at zero. Start with 4 mm for tabletop scenes. Reduce the aperture or increase subframes if blurred points split into visible copies. With more than eight subframes and raster lighting, lens and motion blur come from two poses per frame, so extra samples cost little when the scene itself is slow to build. Lens blur changes projected geometry and world-space rays. Screen-space graphics drawn directly from `in.ndc` have no depth. For rays with Film, use `--quality film --lighting reflections` or `--lighting gi --gi-samples 4`. Each extra subframe repeats the ray work. For a native GI shot with the Film finish and a faster shutter, try `--quality master --subframes 4 --shutter 90`.
+For sharp focus throughout, leave the aperture at zero. Start with 4 mm for tabletop scenes. Reduce the aperture or increase subframes if blurred points split into visible copies. Lens blur changes projected geometry and world-space rays. Screen-space graphics drawn directly from `in.ndc` have no depth. For rays with Film, use `--quality film --lighting reflections` or `--lighting gi --gi-samples 4`. Each extra subframe repeats the ray work. For a native GI shot with the Film finish and a faster shutter, try `--quality master --subframes 4 --shutter 90`.
 
 ### A 4K60 shot
 
@@ -114,7 +114,7 @@ Explicit flags override the preset. Adding any of the six Film controls to anoth
 
 The native renderer requires macOS 13 or later. MetalFX spatial scaling also requires a compatible GPU. Ray modes require Metal ray tracing in render passes. The hardware HEVC probe checks availability at 1080p. The final profile and size must also be supported. The engine reports an error when a requested mode is unavailable. Check `suggested_render` from the capability report for alternatives.
 
-For fast motion ask for more samples with `--subframes 24`. Above 8, in raster light with a closed lens, the scene is posed only at the start and end of the shutter and the GPU blends the samples in between. 32 samples then take a similar time to prepare as three. Each frame is checked against a pose in between. Fast spins, and objects that appear, leave or change geometry within one exposure, use a pose per sample as before. Film renders reflections in water at full size.
+For fast motion ask for more samples with `--subframes 24`. Above 8, in raster light and with the lens open or closed, the scene is posed only at the start and end of the shutter and the GPU blends the samples in between. 32 samples then take a similar time to prepare as three. Each frame is checked against a pose in between. Fast spins, and objects that appear, leave or change geometry within one exposure, use a pose per sample as before. Film renders reflections in water at full size.
 
 ### What the renderer computes
 

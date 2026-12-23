@@ -29,6 +29,7 @@ Check `./run.sh agent capabilities` or MCP `ashen_capabilities` for GPU support.
 | Connected MCP client | Call `ashen_preview` with `{"scene":"start"}` or the user's scene. [All 13 tools](STUDIO.md#all-13-tools) accept data only. [Client setup](STUDIO.md#connecting-an-mcp-client) |
 | Music, sound effects or recordings | Add `--soundtrack auto` to a render or use `./run.sh agent score MOVIE` on a finished film. MCP uses `ashen_score` with the returned `take`. [Sound guide](SOUND.md) · [Original music](examples/ashen_theme.json) |
 | Original meshes, shaders or sample synthesis | Write a trusted Python file in a fresh folder. Review before executing, even for dry runs. [Short example](STUDIO.md#python-shots) · [Complete film](examples/observatory.py) |
+| Fields, crowds, waves or wind | Place copies with [`s.swarm`](STUDIO.md#swarms-and-cloth) and bend them on the GPU with the [`MOVE` hook](STUDIO.md#custom-metal). Give each kind of surface a whole-number `tag` so its shader stays small. Start from [Meadow](examples/meadow.py). |
 | Multiple shots with music and titles | [Astra 6.3](ASTRA.md) shows the five shots, render flags and edit points. Use the local CLI for Python. Preview at 4.95 seconds to check the mechanism. |
 | Original Bridge flight | `./run.sh photo` for the arch and `./run.sh full --fps 60` for the movie. [Bridge guide](MAC.md#bridge) |
 

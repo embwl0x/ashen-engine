@@ -36,6 +36,8 @@
 - [Escapement](https://raw.githubusercontent.com/embwl0x/ashen-engine/main/examples/escapement.py) — Film preset, mechanical detail and moving focus. Use --quality film --aperture 4.
 - [Halo](https://raw.githubusercontent.com/embwl0x/ashen-engine/main/examples/halo.json) — Use --quality cinema for native ray lighting and four subframes. Studio refines curves and bevels automatically. Use --geometry original for facets.
 - [First Light](https://raw.githubusercontent.com/embwl0x/ashen-engine/main/examples/observatory.py) — Original meshes, shaders and stereo score.
+- [Standard](https://raw.githubusercontent.com/embwl0x/ashen-engine/main/examples/standard.py) — 4,000 stones from one mesh and a simulated banner. Use --quality film --subframes 24.
+- [Meadow](https://raw.githubusercontent.com/embwl0x/ashen-engine/main/examples/meadow.py) — Wind over 60,000 blades with the MOVE shader hook and a focus pull. Use --quality film --aperture 16 --subframes 24.
 
 ## Optional
 
