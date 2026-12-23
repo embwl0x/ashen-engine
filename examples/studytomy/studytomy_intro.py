@@ -370,7 +370,7 @@ def brain_sculpture():
     # over a dark body, each ending in a ball.
     ribbons, tips = [], []
     for side in (-1., 1.):
-        for k, (phi0, th0, th1) in enumerate(((.18, .16, .80), (.50, .12, .86), (.84, .15, .80), (1.16, .20, .72), (1.46, .26, .64))):
+        for k, (phi0, th0, th1) in enumerate(((.18, .16, .80), (.50, .12, .86), (.84, .15, .80), (1.16, .20, .72), (1.46, .22, .70), (1.78, .26, .62), (2.08, .32, .55))):
             th = np.linspace(np.pi * th0, np.pi * th1, 80)
             phi = phi0 + .22 * np.sin(3.3 * th + 1.7 * k + side) + .08 * np.sin(9 * th + k)
             ring = np.sin(th)
@@ -380,10 +380,10 @@ def brain_sculpture():
             q = q * 1.035
             cut = 30 + 7 * k  # break each fold in two, like the logo's separate lobes
             for part in (q[:cut], q[cut + 6:]):
-                ribbons.append(tube(part, .16 - .012 * k, 12))
-                tips.append(part[0])
-                tips.append(part[-1])
-    lobes = join(*ribbons, balls(np.array(tips), .17))
+                rad = max(.11, .19 - .012 * k)
+                ribbons.append(tube(part, rad, 12))
+                ribbons.append(balls(np.array([part[0], part[-1]]), rad * 1.02))
+    lobes = join(*ribbons)
     # The logo's stem: two strokes meeting in a V below the brain.
     stem = join(tube(np.array([(.75, 0, -1.0), (.35, 0, -2.2), (.15, 0, -3.0)]), .11, 12),
                 tube(np.array([(.05, 0, -.8), (.1, 0, -2.0), (.15, 0, -3.0)]), .11, 12))
@@ -415,19 +415,24 @@ def brain_targets(n=5600, seed=11):
 
 @lru_cache(None)
 def brain_paths(seed=5):
-    """Energy pathways that run over the brain surface."""
+    """Thin circuit traces over the front of the brain: short runs with sharp turns, like the logo's lines."""
     rng = np.random.default_rng(seed)
     out = []
-    for k in range(11):
-        axis = rng.normal(size=3)
-        axis /= np.linalg.norm(axis)
-        u = np.cross(axis, [0, 0, 1.]); u /= np.linalg.norm(u)
-        v = np.cross(axis, u)
-        a0 = rng.uniform(0, tau)
-        a = np.linspace(a0, a0 + rng.uniform(1.4, 2.8), 90)
-        d = np.cos(a)[:, None] * u + np.sin(a)[:, None] * v
-        p, _ = brain_surface(d)
-        out.append(p * 1.035)
+    for k in range(10):
+        d = np.array([rng.uniform(-1, -.25), rng.uniform(-.8, .8), rng.uniform(-.1, .9)])
+        d /= np.linalg.norm(d)
+        head = rng.normal(size=3)
+        pts = []
+        for i in range(70):
+            if i % 18 == 0:
+                head = head + rng.normal(size=3) * 1.2
+            head = head - head.dot(d) * d
+            head /= np.linalg.norm(head)
+            d = d + .022 * head
+            d /= np.linalg.norm(d)
+            pts.append(d.copy())
+        q, _ = brain_gyri(np.array(pts))
+        out.append(q * 1.04)
     return out
 
 
@@ -595,7 +600,8 @@ def scene3(s, t):
     """00:16-26:00 Learning comes alive: a mechanical book opens and ideas rise from it."""
     sky_navy(s, deep=.9, stars=.45, fog=.018, direction=(-.35, -.55, .76), power=1.9)
     s.water(-.02, color="#011a2b", tag=6)
-    open_ = ease_in_out(seg(t, 16.5, 19.0))
+    open_ = ease_in_out(seg(t, 16.3, 18.3))
+    ta = t + 1.5  # ideas rise sooner, as in the reference
     W, D, T, P = 2.5, 3.3, .1, .32
     z0 = .3
     s.add("cylinder", NAVY, (0, 0, -.02), (3.7, 3.7, .32), metallic=.6, roughness=.3, tag=3)
@@ -621,34 +627,34 @@ def scene3(s, t):
     # Loose pages flutter from right to left as the book opens.
     top = z0 + T + P
     for k in range(7):
-        f = ease_in_out(seg(t, 18.4 + k * .28, 19.9 + k * .28))
+        f = ease_in_out(seg(ta, 18.4 + k * .28, 19.9 + k * .28))
         if f <= 0 or f >= 1:
             continue
         ang = 180 * f
         s.add(box(W * .93, D * .9, .01), "#c9bfad", hinged((0, 0, top), ang, (W * .93 / 2, 0, 0)), 1, (0, ang, 0),
               roughness=.8, emission=.06, tag=2, shadow=False)
-    glow = ease(seg(t, 18.6, 20.0))
-    lift = ease(seg(t, 19.0, 21.6))
-    if t > 18.6:
+    glow = ease(seg(ta, 18.6, 20.0))
+    lift = ease(seg(ta, 19.0, 21.6))
+    if ta > 18.6:
         s.add("sparks", ORANGE, (0, 0, top), (1.4, 1.2, 1.2), count=600, emission=2.2 * glow, shadow=False, tag=1, seed=4)
     # Geometric plates assemble into a cube over the left page.
     gx, gz = -1.3, top + .7 + 1.1 * lift
     for k, (off, rot) in enumerate((((0, 0, -.5), (0, 0, 0)), ((0, 0, .5), (0, 0, 0)), ((.5, 0, 0), (0, 90, 0)),
                                     ((-.5, 0, 0), (0, 90, 0)), ((0, .5, 0), (90, 0, 0)), ((0, -.5, 0), (90, 0, 0)))):
-        f = ease_in_out(seg(t, 19.4 + k * .3, 20.8 + k * .3))
+        f = ease_in_out(seg(ta, 19.4 + k * .3, 20.8 + k * .3))
         if f <= 0:
             continue
         pos = np.array(off) * (.62 + 1.6 * (1 - f)) - [0, 0, .5 * (1 - f)]
         r = np.radians(30 * t)
         pos = (pos[0] * cos(r) - pos[1] * sin(r), pos[0] * sin(r) + pos[1] * cos(r), pos[2])
-        s.add(box(1.1, 1.1, .06), ORANGE if k % 2 else WHITE, (gx + pos[0], pos[1], gz + pos[2] - .03), .9 * f + .01,
+        s.add(box(1.1, 1.1, .06), ORANGE if k % 2 else WHITE, (gx + pos[0] * .55, pos[1] * .55, gz + pos[2] * .55 - .03), .5 * f + .01,
               (rot[0], rot[1], rot[2] + 30 * t), metallic=.9, roughness=.22, tag=3)
     pyr = prism([(-.5, 0), (.5, 0), (0, .9)], .9)
-    py = ease(seg(t, 20.6, 22.6))
+    py = ease(seg(ta, 20.6, 22.6))
     if py > 0:
         s.add(pyr, RED, (-1.5, -1.25, top + .1 + 1.2 * py), .55 * py + .01, (0, 0, 40 * t), metallic=.8, roughness=.25, tag=3)
     # A planet with orbiting moons over the right page.
-    pl = ease(seg(t, 19.6, 22.0))
+    pl = ease(seg(ta, 19.6, 22.0))
     if pl > 0:
         px, pz = 1.35, top + .5 + 1.4 * pl
         s.add("sphere", ORANGE, (px, 0, pz), .5 * pl + .01, (0, 0, 30 * t), emission=.35, metallic=.4, tag=4)
@@ -661,17 +667,17 @@ def scene3(s, t):
     # Letters and small solids lift off the pages.
     for k, (kind, col, x, y, h, size) in enumerate((("B", "#8fb4cc", -1.1, -.7, 1.5, .55), ("A", ORANGE, -.35, -1.0, 1.1, .5),
                                                     ("pi", "#8fb4cc", 1.6, .9, 1.3, .4), ("sigma", RED, -2.3, .4, 2.8, .5))):
-        f = ease(seg(t, 19.8 + .35 * k, 22.4 + .35 * k))
+        f = ease(seg(ta, 19.8 + .35 * k, 22.4 + .35 * k))
         if f > 0:
             s.add(letter(kind), col, (x, y, top + .05 + h * f), size * f + .01, (0, 0, -20 + 15 * sin(t * .6 + k)),
                   metallic=.85, roughness=.2, emission=.05, tag=3)
     for k, (x, y, h, col) in enumerate(((2.0, -1.2, 2.5, ORANGE), (-2.1, -1.4, 3.1, "#5f7f96"), (2.4, .6, 2.0, RED))):
-        f = ease(seg(t, 20.2 + .4 * k, 22.8 + .4 * k))
+        f = ease(seg(ta, 20.2 + .4 * k, 22.8 + .4 * k))
         if f > 0:
             s.add(batch(OCTA, [[0, 0, 0]], [1]), col, (x, y, top + h * f), (.3 if k != 1 else .4) * f + .01,
                   (35 * t + 40 * k, 30, 20 * t), metallic=.85, roughness=.22, emission=.05, tag=3)
     # A molecule turns above the spine.
-    mo = ease(seg(t, 20.4, 23.0))
+    mo = ease(seg(ta, 20.4, 23.0))
     if mo > 0:
         st, c1, h1 = molecule()
         mz = top + .6 + 2.0 * mo
@@ -680,8 +686,8 @@ def scene3(s, t):
         s.add(st, WHITE, (0, .9, mz), m, rot, metallic=.8, tag=3)
         s.add(c1, "#2a5a7c", (0, .9, mz), m, rot, metallic=.9, roughness=.2, tag=3)
         s.add(h1, ORANGE, (0, .9, mz), m, rot, metallic=.6, emission=.2, tag=3)
-    eye = path([(16, (-1.0, -8.8, 6.2)), (19.2, (-3.0, -7.0, 3.4)), (22.6, (1.8, -6.0, 2.2)), (26, (5.2, -3.8, 3.0))], t)
-    aim = path([(16, (0, 0, .6)), (19.2, (0, 0, 1.0)), (22.6, (-.2, 0, 1.9)), (26, (.4, .3, 2.1))], t)
+    eye = path([(16, (-1.0, -8.8, 6.2)), (19.2, (-2.6, -5.6, 2.3)), (22.6, (1.8, -6.8, 2.7)), (26, (5.2, -3.8, 3.0))], t)
+    aim = path([(16, (0, 0, .6)), (19.2, (0, 0, 1.5)), (22.6, (-.2, 0, 1.8)), (26, (.4, .3, 2.1))], t)
     s.camera(eye, aim, 40)
 
 
@@ -861,17 +867,20 @@ sky = mix(sky, float3(.004,.11,.19), smoothstep(.2f, .9f, h)*.35);
 // Nebula: blue wisps with darker lanes, strongest when the sun is high (deep space scenes).
 float3 sunDir = view.directionAndPower.xyz;
 float low = smoothstep(.42, .08, sunDir.z);
+// Take out the engine's hard sun disc at sunset; the glow below stands in for it.
+float cs = max(dot(ray, sunDir), 0.);
+sky -= low*(float3(.6, .51, .32)*smoothstep(.9994, .99983, cs)*.92 + float3(.25, .17, .08)*pow(cs, 24.)*.5);
 float n2 = fbm3(ray*6.7 + float3(3., t*.008, 1.));
 float wisp = smoothstep(.40, .80, n)*(.55 + .9*n2);
 float space = 1. - .9*low;
 sky *= 1. - .5*smoothstep(.56, .34, n2)*space;
 sky += (float3(.02, .09, .19)*wisp*.8 + float3(.05, .17, .30)*pow(wisp, 3.)*.35)*space;
 // A big warm sun low over the horizon in the sunset scenes.
-float3 toward = normalize(float3(sunDir.x, sunDir.y, max(sunDir.z, .03)));
+float3 toward = normalize(float3(sunDir.x, sunDir.y, max(sunDir.z, .0)));
 float c = max(dot(ray, toward), 0.);
 float hz = exp(-abs(ray.z)*7.);
-sky += low*(float3(1., .40, .10)*pow(c, 140.)*.9 + float3(.90, .22, .06)*pow(c, 30.)*.45
-            + float3(.60, .10, .05)*pow(c, 5.)*.22*hz);
+sky += low*(float3(1., .40, .10)*pow(c, 220.)*.55 + float3(.90, .22, .06)*pow(c, 40.)*.22
+            + float3(.70, .13, .05)*pow(c, 4.)*.42*hz);
 sky = mix(sky, sky*float3(1.1, .75, .7), low*.35*(1. - h));
 // Soft studio panels behind the camera in the opening, seen only in reflections.
 float studio = 1. - smoothstep(7., 7.6, t);
