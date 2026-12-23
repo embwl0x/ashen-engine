@@ -170,7 +170,7 @@ def lighting_stage():
     """A glossy floor meeting a wall, and a bright box resting on the floor. Box scales are half sizes."""
     from studio.direct import Stage
     stage = Stage(0, 1)
-    stage.add("box", "#5b6068", (0, 0, -.1), (4, 4, .1), roughness=.06, metallic=.5)
+    stage.add("box", "#5b6068", (0, 0, -.1), (4, 4, .1), roughness=.04, metallic=0)
     stage.add("box", "#9aa3ad", (0, 1.5, 1.5), (4, .1, 1.5), roughness=.9)
     stage.add("box", "#ffb347", (0, .6, .4), (.4, .4, .4), emission=1.5, roughness=.5)
     stage.camera((0, -3, 1.2), (0, .6, .4), 50)
