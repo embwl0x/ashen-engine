@@ -275,7 +275,8 @@ class NvidiaEgl(unittest.TestCase):
         with mock.patch.object(gl.shutil, "which", return_value="/usr/bin/nvidia-smi"), \
                 mock.patch.object(gl.os.path, "exists", return_value=False), \
                 mock.patch.object(gl.os.path, "isfile", side_effect=lambda p: p == gl.NVIDIA_EGL[0]):
-            hint = gl.nvidia_egl_hint("llvmpipe (LLVM 20.1, 256 bits)")
+            with mock.patch.object(gl.Path, "glob", side_effect=AssertionError("Fallback scan ran")):
+                hint = gl.nvidia_egl_hint("llvmpipe (LLVM 20.1, 256 bits)")
             self.assertIn("register-nvidia-egl.sh", hint)
             self.assertIn(gl.NVIDIA_EGL[0], hint)
             self.assertIsNone(gl.nvidia_egl_hint("NVIDIA L4/PCIe/SSE2"))
