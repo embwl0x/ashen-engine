@@ -169,6 +169,7 @@ The first command renders the arch. The second saves `Bridge-60fps.mp4`, PNGs, s
 | Direct a film with an agent | [Agent guide](AGENTS.md) · [Plain-text index](llms.txt) · [JSON revisions](STUDIO.md#data-edits-and-agent-tools) · [MCP connection](STUDIO.md#connecting-an-mcp-client) |
 | Score a film or make a WAV | [Sound guide](SOUND.md) · [Write a theme](SOUND.md#compose-a-theme) · [Mix recordings](SOUND.md#add-recordings-or-revise-a-movie) |
 | Make and animate a person | [Character guide](CHARACTERS.md) · [Body and gesture example](CHARACTERS.md#change-a-build-and-gesture) · [Editable scene](examples/person.json) |
+| Bring a drawing or photo to life | [Picture guide](PICTURES.md) · `./run.sh agent bring fox` |
 | Direct a performance | [Walk to a bench with footsteps](CHARACTERS.md#direct-a-route) · [Animate a pointing hand](CHARACTERS.md#inspect-a-hand) |
 | Pick up a prop | [Timed grasps](CHARACTERS.md#pick-up-a-prop) · [Mug](examples/pickup.json) · [Two-hand carrier](examples/carrier.request.json) |
 | Review film quality | [Improvement list and shot review priorities](QUALITY.md) |

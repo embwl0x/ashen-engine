@@ -19,7 +19,7 @@
 
 namespace {
 
-constexpr NSUInteger viewBytes = (3 * 16 + 10 * 4) * sizeof(float);
+constexpr NSUInteger viewBytes = (3 * 16 + 11 * 4 + 16 * 12) * sizeof(float);
 enum Features : unsigned { Trace = 1, Bounce = 2, Linear = 4, PQ = 8, Film = 16, Accumulate = 32 };
 constexpr MTLPixelFormat depthFormat = MTLPixelFormatDepth32Float;
 constexpr MTLPixelFormat slopeFormat = MTLPixelFormatRG16Float;
@@ -77,8 +77,8 @@ struct CoreRenderer {
     id<MTLDepthStencilState> depthWrite;
     id<MTLComputePipelineState> pack;
     Pipeline caster, sky, mirrorSky;
-    // Surface pipelines by tag, for the camera and for its reflection.
-    std::unordered_map<float, Pipeline> surfaces[2];
+    // Surface pipelines by kind, for the camera and for its reflection.
+    std::unordered_map<int, Pipeline> surfaces[2];
     bool tagged; // the shot's hooks can read the tag
     Texture shadow, slopes, color, depth, msaa, mirror, mirrorDepth, dummy;
     Buffer scratch;
@@ -98,15 +98,17 @@ struct CoreRenderer {
     std::vector<Storage> spare;
     // The pose on the GPU. Its shadow map and ray structure stay valid until
     // an object, a mesh or the light moves.
-    struct Run { NSUInteger first, count; const Mesh *mesh; float tag; };
+    struct Run { NSUInteger first, count; const Mesh *mesh; int kind; };
     std::vector<Object> pose;
     std::vector<Mesh *> live;   // every mesh this pose reads, both ends of the shutter
-    std::vector<uint64_t> cast; // mesh names in draw order, with the shadow flag
+    std::vector<uint64_t> cast; // mesh names in draw order, with the shadow and ray flags
+    std::vector<float> traced;  // where everything stood that rays can meet
     std::vector<Run> drawn, casting;
     std::vector<id<MTLResource>> vertexMemory;
     Storage objects, world;
     float sunMatrix[16];
     bool posed = false;
+    NSUInteger worldCount = 0;
     // Command buffers complete in order, so one counter covers every resource.
     uint64_t serial = 0, names = 0;
     std::shared_ptr<std::atomic<uint64_t>> finished = std::make_shared<std::atomic<uint64_t>>(0);
@@ -134,19 +136,25 @@ struct CoreRenderer {
 
     // The tag a surface is compiled for. Whole tags from 0 to 63 get their own code.
     // The rest share code that reads the tag of each object as it draws.
-    static constexpr float anyTag = INFINITY;
-    float special(float tag) const {
-        return tagged && tag >= 0 && tag < 64 && tag == std::floor(tag) ? tag : anyTag;
+    // Smoke is a kind of its own, and so is anything seen in a mirror plane. Both
+    // drop pixels, and the GPU lights every hidden layer of code that might. Solid
+    // code has no such line, so it lights only what the camera sees.
+    static constexpr int anyTag = 64, porous = 128;
+    int special(const Object &o) const {
+        const float tag = o.turn[11];
+        return (tagged && tag >= 0 && tag < 64 && tag == std::floor(tag) ? int(tag) : anyTag)
+             + (o.smoke || o.finish[2] > 1.5f ? porous : 0);
     }
 
-    id<MTLLibrary> compile(float tag = anyTag) {
+    id<MTLLibrary> compile(int kind = anyTag) {
         auto options = [MTLCompileOptions new];
         NSMutableDictionary *macros = [@{
             @"ASHEN_RT": @((flags & Trace) != 0 ? 1 : 0), @"ASHEN_GI": @((flags & Bounce) != 0 ? 1 : 0),
             @"ASHEN_LINEAR": @((flags & Linear) != 0 ? 1 : 0), @"ASHEN_PQ": @((flags & PQ) != 0 ? 1 : 0),
             @"ASHEN_FILM": @((flags & Film) != 0 ? 1 : 0)
         } mutableCopy];
-        if (tag != anyTag) macros[@"ASHEN_TAG"] = @(int(tag));
+        if ((kind & 127) != anyTag) macros[@"ASHEN_TAG"] = @(kind & 127);
+        macros[@"ASHEN_SOLID"] = @(kind & porous ? 0 : 1);
         options.preprocessorMacros = macros;
         NSError *error = nil;
         id<MTLLibrary> result = [device newLibraryWithSource:shaders options:options error:&error];
@@ -155,10 +163,10 @@ struct CoreRenderer {
     }
 
     Pipeline pipeline(NSString *vertex, NSString *fragment, MTLPixelFormat format, NSUInteger count,
-                      float tag = anyTag) {
+                      int kind = anyTag) {
         auto desc = [MTLRenderPipelineDescriptor new];
-        desc.label = tag == anyTag ? fragment : [fragment stringByAppendingFormat:@" tag %g", tag];
-        id<MTLLibrary> from = tag == anyTag ? library : compile(tag);
+        desc.label = kind == anyTag ? fragment : [fragment stringByAppendingFormat:@" kind %d", kind];
+        id<MTLLibrary> from = kind == anyTag ? library : compile(kind);
         desc.vertexFunction = [from newFunctionWithName:vertex];
         desc.fragmentFunction = [from newFunctionWithName:fragment];
         desc.colorAttachments[0].pixelFormat = format;
@@ -177,20 +185,22 @@ struct CoreRenderer {
 
     // Build what this pose needs and has not been drawn before, all at once.
     void buildSurfaces(bool reflected) {
-        auto &built = surfaces[reflected && samples > 1];
-        std::vector<float> missing;
-        for (const auto &run : drawn)
-            if (built.try_emplace(run.tag).second) missing.push_back(run.tag);
+        auto &built = surfaces[reflected];
+        std::vector<int> missing;
+        for (const auto &run : drawn) {
+            const int kind = run.kind | (reflected ? porous : 0);
+            if (built.try_emplace(kind).second) missing.push_back(kind);
+        }
         std::vector<Pipeline> made(missing.size());
         std::vector<std::string> errors(missing.size());
         const NSUInteger count = reflected ? 1 : samples;
         Pipeline __strong *into = made.data();
         std::string *failed = errors.data();
-        const float *tags = missing.data();
+        const int *kinds = missing.data();
         if (missing.size())
             dispatch_apply(missing.size(), dispatch_get_global_queue(QOS_CLASS_USER_INITIATED, 0), ^(size_t i) {
                 try {
-                    into[i] = pipeline(@"coreGeometry", @"coreSurface", colorFormat, count, tags[i]);
+                    into[i] = pipeline(@"coreGeometry", @"coreSurface", colorFormat, count, kinds[i]);
                 } catch (const std::exception &e) {
                     failed[i] = e.what();
                 }
@@ -346,9 +356,26 @@ struct CoreRenderer {
         meshes.erase(it);
     }
 
+    enum Flags : uint8_t { Casts = 1, Untraced = 2 };
+
     // The build places each mesh itself. Rays then cross one structure in
     // world space, which is faster than entering every object they pass.
-    void buildWorld(Command cmd, Mesh *const *order, NSUInteger count) {
+    // It stands until something that rays can meet has moved.
+    void buildWorld(Command cmd, Mesh *const *order, const uint8_t *casts, NSUInteger count) {
+        std::vector<float> now;
+        now.reserve(count * 14);
+        for (NSUInteger i = 0; i < count; ++i) {
+            if (casts[i] & Untraced) continue;
+            float key[2]; const uint32_t name[2] = {uint32_t(order[i]->name), uint32_t(i)};
+            std::memcpy(key, name, sizeof(key));
+            now.insert(now.end(), key, key + 2);
+            now.insert(now.end(), pose[i].place, pose[i].place + 12);
+        }
+        const bool same = world.tree && worldCount == count && now.size() == traced.size() &&
+                          !std::memcmp(now.data(), traced.data(), now.size()*sizeof(float));
+        if (same) return;
+        traced = std::move(now);
+        worldCount = count;
         auto list = [NSMutableArray arrayWithCapacity:count];
         recycle(world);
         world = reserve(count * sizeof(MTLPackedFloat4x3), true);
@@ -370,6 +397,11 @@ struct CoreRenderer {
             shape.transformationMatrixBuffer = world.data;
             shape.transformationMatrixBufferOffset = i * sizeof(MTLPackedFloat4x3);
             shape.opaque = YES;
+            if (casts[i] & Untraced) {
+                // Keep its place in the order, with one triangle shrunk to a point.
+                shape.triangleCount = 1;
+                for (auto &column : matrix[i].columns) column = MTLPackedFloat3Make(0, 0, 0);
+            }
             [list addObject:shape];
         }
         auto desc = [MTLPrimitiveAccelerationStructureDescriptor descriptor];
@@ -408,7 +440,7 @@ struct CoreRenderer {
             const Mesh &m = end ? *closingOrder[i-count] : *order[i];
             if (end && (m.count != order[i-count]->count || m.detail != order[i-count]->detail))
                 throw std::runtime_error("A mesh changed its layout during the exposure");
-            if (!end) members[i] = 2*m.name + (casts[i] != 0);
+            if (!end) members[i] = 4*m.name + casts[i];
             const uint64_t base = m.memory.data.gpuAddress, block = m.count*rowBytes;
             o.points = base;
             o.normals = base + block;
@@ -430,16 +462,16 @@ struct CoreRenderer {
                 pose[i].later = objects.data.gpuAddress + (count + i)*sizeof(Object);
         std::memcpy(objects.data.contents, pose.data(), total*sizeof(Object));
         // Keep the draw order. It settles ties between coplanar surfaces.
-        auto extend = [&](std::vector<Run> &runs, NSUInteger i, float tag) {
+        auto extend = [&](std::vector<Run> &runs, NSUInteger i, int kind) {
             if (!runs.empty() && runs.back().first + runs.back().count == i && order[i-1] == order[i]
-                && runs.back().tag == tag)
+                && runs.back().kind == kind)
                 ++runs.back().count;
             else
-                runs.push_back({i, 1, order[i], tag});
+                runs.push_back({i, 1, order[i], kind});
         };
         for (NSUInteger i = 0; i < count; ++i) {
-            extend(drawn, i, special(pose[i].turn[11]));
-            if (casts[i]) extend(casting, i, anyTag);
+            extend(drawn, i, special(pose[i]));
+            if (casts[i] & Casts) extend(casting, i, anyTag);
         }
         for (NSUInteger i = 0; i < total; ++i) {
             Mesh *m = i < count ? order[i] : closingOrder[i-count];
@@ -453,14 +485,14 @@ struct CoreRenderer {
     }
 
     void drawRuns(Encoder e, const std::vector<Run> &runs, MTLRenderStages stages,
-                  const std::unordered_map<float, Pipeline> *byTag = nullptr) {
+                  const std::unordered_map<int, Pipeline> *byKind = nullptr, int add = 0) {
         [e useResources:vertexMemory.data() count:vertexMemory.size() usage:MTLResourceUsageRead stages:stages];
         [e setVertexBuffer:objects.data offset:0 atIndex:0];
         Pipeline current = nil;
         for (const auto &run : runs) {
             const Mesh &m = *run.mesh;
-            if (byTag && byTag->at(run.tag) != current) {
-                current = byTag->at(run.tag);
+            if (byKind && byKind->at(run.kind | add) != current) {
+                current = byKind->at(run.kind | add);
                 [e setRenderPipelineState:current];
             }
             if (m.corners)
@@ -518,7 +550,7 @@ struct CoreRenderer {
             [e setFragmentTexture:slopes atIndex:1];
             [e setFragmentTexture:(!reflected && mirror) ? mirror : dummy atIndex:2];
             drawRuns(e, drawn, flags & Trace ? MTLRenderStageVertex | MTLRenderStageFragment : MTLRenderStageVertex,
-                     &surfaces[reflected && samples > 1]);
+                     &surfaces[reflected], reflected ? porous : 0);
         }
         [e endEncoding];
     }
@@ -575,7 +607,7 @@ struct CoreRenderer {
         if (count) for (Mesh *m : live) m->memory.lastUse = serial;
         Command cmd = [queue commandBuffer];
         check(cmd, "No Metal command buffer");
-        if (trace && moved) buildWorld(cmd, order, count);
+        if (trace && moved) buildWorld(cmd, order, casts, count);
         objects.lastUse = world.lastUse = serial;
         if (relit) {
             std::memcpy(sunMatrix, view + 32, sizeof(sunMatrix));

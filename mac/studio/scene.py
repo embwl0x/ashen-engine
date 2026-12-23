@@ -37,6 +37,12 @@ def sample(keys, t, smooth):
     return keys[-1][1]
 
 
+def glow(position, color="#ffd2a0", power=1, radius=.03, to=None):
+    """Pack one lamp for the renderer: two ends of a capsule, then its light."""
+    light = power*np.array(Surface(color).linear_rgb())
+    return (*position,radius),(*(position if to is None else to),0),(*light,0)
+
+
 def pose(data, time):
     if not 0 <= time <= data["duration"]:
         raise Problem("at", f"Choose seconds from 0 to {data['duration']}")
@@ -118,7 +124,12 @@ class Shot:
                 self.meshes[key] = figure
                 opts = item.get("person",{})
                 self.triangles += figure_triangles(opts.get("cut","swept"),bool(opts.get("coat")),
-                                                  bool(opts.get("locks")),bool(opts.get("load_kg")))
+                                                  bool(opts.get("locks")),bool(opts.get("load_kg")),
+                                                  bool(opts.get("tailored")))
+            elif item["shape"] == "figure":
+                from .figures import load
+                self.meshes[key] = load(item["figure"])
+                self.meshes[key].mover.at(item.get("do"), 0)
             else:
                 signature = (item["shape"],item.get("seed"),item.get("count"),item.get("tube"),
                              repr(item.get("splashes")))
@@ -128,8 +139,14 @@ class Shot:
                 self.triangles += len(mesh.normals)//3
             if self.triangles > 750000:
                 raise Problem("$.objects." + key, "Reduce the scene to 750,000 triangles or fewer")
+        # A figure that walks and then turns stays where it walked to.
+        turns = {k:data.get("tracks",{}).get(f"objects.{k}.rotation") for k in data["objects"]}
+        self.headings = {k:(lambda t, keys=keys: sample(keys,t,data.get("ease")=="smooth")[2]) for k,keys in turns.items() if keys}
+        brought = [m for k,m in self.meshes.items() if data["objects"][k]["shape"]=="figure"]
+        self.coarse = sum(len(m.skins[0]["f"]) for m in brought)>4000000
+        self.triangles += sum(len(m.skins[self.coarse]["f"]) for m in brought)
         self.drops = dynamics.prepare(data,self.meshes)
-        self.static = (not self.drops and all(item["shape"] not in ("person","sparks",*dynamics.SHAPES)
+        self.static = (not self.drops and all(item["shape"] not in ("person","figure","sparks",*dynamics.SHAPES)
                        for item in data["objects"].values()) and not any(
                        key.startswith(("objects.","materials.","light.direction")) for key in data.get("tracks",{})))
         self.has_focus = (any("focus" in view for view in [data["camera"],*data.get("views",{}).values()])
@@ -155,6 +172,7 @@ class Shot:
         scene = Scene(sun=sun, surface_time=time, **light)
         scene.clouds, scene.stars = clouds, stars
         scene.area_position,scene.area_radius = lamp
+        scene.lamps = [glow(v["position"],**{k:v[k] for k in v if k!="position"}) for v in p.get("lamps",{}).values()]
         view = self.interval(time)[0]
         camera = dict(p["camera"] if view=="camera" else p["views"][view])
         scene.focus_m = camera.pop("focus",None)
@@ -176,6 +194,8 @@ class Shot:
             mesh = self.meshes[key]
             if isinstance(mesh, Sparks):
                 mesh = mesh.at(time)
+            if item["shape"] == "figure":
+                mesh = mesh.mesh(item.get("pose"),time,item.get("life",1),item.get("lit",False),item.get("do"),self.coarse,self.headings.get(key))
             if item["shape"] in dynamics.SHAPES:
                 mesh = dynamics.animate(mesh,item,time,wind)
             if item["shape"] == "person":
@@ -192,6 +212,8 @@ class Shot:
                                   scale=item.get("scale",1))
             instance = scene.add(mesh, materials[item["material"]],
                                  **{k: item[k] for k in ("position","rotation","scale","casts_shadow") if k in item})
+            if item["shape"] == "figure":
+                instance.joints = {k:instance.transform @ v+instance.position for k,v in mesh.joints.items()}
             if item["shape"] == "person":
                 from .person import rig
                 rig(instance)
@@ -264,6 +286,7 @@ def framing(shot, scene, camera, aspect):
             record["drop"] = shot.drops[name].report(scene.surface_time)
         if hasattr(obj, "joints"):
             record["joints"] = {k:v.round(5).tolist() for k,v in obj.joints.items()}
+        if hasattr(obj, "contacts"):
             record["contacts"] = obj.contacts
             record["gait"] = obj.gait
             if getattr(obj,"balance",None):

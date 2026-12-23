@@ -28,6 +28,7 @@ LIMIT = 1 << 20
 BUILTINS = ("start","halo","person","arrival","pickup","windwalk","dialogue","keyfall","shallows","glass","reverse","daybreak")
 SECTIONS = {"person":PERSON, "scene":SCENE,
             "camera":SCENE["properties"]["camera"], "light":SCENE["properties"]["light"],
+            "lamp":SCENE["properties"]["lamps"]["additionalProperties"],
             "material":SCENE["properties"]["materials"]["additionalProperties"],
             "object":SCENE["properties"]["objects"]["additionalProperties"]}
 SOURCE = {"scene": {"anyOf": [{"type":"string"}, {"type":"object"}], "description": "Scene object, saved revision or "+", ".join(BUILTINS)},
@@ -53,6 +54,10 @@ ACTIONS = {
                 "impacts":{"type":"boolean","description":"Score landings and bounces of dropped props."},
                 "reuse":{"type":"boolean","default":True,"description":"Reuse static geometry and shadows across camera samples."},
                 "footsteps":{"type":"boolean","description":"Add sound at each character's foot contacts. Optional with music."}}),
+    "bring": ("Turn a picture into a figure that moves. Pass the picture, then run the `next` it answers with until ready is true. Every answer has the same fields.",
+              {"picture":{"type":"string","description":"Path of a PNG, JPEG or WebP, or the name of a figure already brought in."},
+               "set":{"type":"object","description":"Parts to correct, such as {\"right_arm\": [[x,y],[x,y],[x,y]]} in pixels of the picture. null removes a part."},
+               "kind":choice("person","animal","thing"), "height":number(.01,100)}),
     "score": ("Score a previous movie by take ID without redrawing. Existing sound is mixed unless replace_audio=true.",
               {"take":sound.TAKE, **sound.OPTIONS, "replace_audio":{"type":"boolean"}, "dry_run":OPTIONS["dry_run"]}),
     "sound": ("Create a stereo WAV. Pass seconds and a soundtrack, musical parts or timed effects.",
@@ -66,6 +71,7 @@ GUIDE = {
     "loop": "capabilities, preview, patch by revision, board, render. Pass quality on each call. File paths are local. read returns editable JSON.",
     "units": "Metres, Z up. XYZ rotation in degrees. Vertical FOV. Seconds. Linear RGB light, hex materials.",
     "shapes": "Unit radius sphere/ring, unit box/cylinder based at Z=0, terrain, city, sparks, person, mug, carrier, key, bottle, pool, spray, reeds, smoke, dust.",
+    "picture": "To bring a drawing or photo to life use bring with its path, look at the sheet, then follow next until ready is true. Try bring fox. In a scene use shape figure with do. See PICTURES.md.",
     "grasp": "Try pickup. Animate the prop and set person.grasp with prop, start, end and left or right handle coordinates. Inspect framing.hero.grasps during the hold for held and error_m.",
     "person": "Try arrival for a walk, turn, sit and stand. Validate routes for duration and end pose. Render with footsteps=true for contact sounds. Inspect person for gait, soles and fingertips. Try left_fingers and left_palm, frame hero.left_hand. Use agent describe person for ranges. See CHARACTERS.md.",
     "example": {"tool":"ashen_preview","arguments":{"scene":"halo","quality":"cinema","at":1.5}},
@@ -154,7 +160,7 @@ def merge(data, patch):
 def inputs(action, script=False, local=False, *, backend=None):
     if action in ("guide", "schema", "capabilities"):
         return record({})
-    standalone = action in ("score","sound")
+    standalone = action in ("score","sound","bring")
     fields = {**({} if script or standalone else SOURCE), **ACTIONS[action][1]}
     if script:
         fields.pop("footsteps",None)
@@ -170,6 +176,8 @@ def inputs(action, script=False, local=False, *, backend=None):
     required = [] if script or standalone else ["scene"]
     if action=="sound":
         required = ["seconds"]
+    elif action=="bring":
+        required = ["picture"]
     elif action=="score" and not local:
         required = ["take"]
     if action == "frame":
@@ -177,7 +185,7 @@ def inputs(action, script=False, local=False, *, backend=None):
     return record(fields, *required)
 
 
-def run(action, params, script=None, *, local=False, film=None, backend=None):
+def run(action, params, script=None, *, local=False, film=None, backend=None, way="cli"):
     if script and action == "score":
         validate(params, record({"film": {"type":"string"}}, "film"), "arguments")
         original = Path(params["film"]).resolve(strict=True)
@@ -206,6 +214,10 @@ def run(action, params, script=None, *, local=False, film=None, backend=None):
         if action=="score" and not film and not params.get("take"):
             raise Problem("film","Pass a movie path or the take ID returned by render")
         return sound.create(TAKES,action,params,film=film)
+    if action == "bring":
+        if backend: raise Problem("action", "Bring pictures in on a Mac. This backend does not draw figures yet")
+        from .figures import advance
+        return advance(params["picture"], params.get("set"), params.get("kind"), params.get("height"), way)
     if action == "capabilities":
         caps = backend.capabilities() if backend else feature_report()
         return dict(caps, sound=sound.capabilities())
@@ -273,10 +285,10 @@ def tool_result(name, args, *, backend=None):
         if not isinstance(name, str) or not name.startswith("ashen_"):
             raise Problem("name", "Use tools/list to discover Ashen tools")
         action = name[6:]
-        result = run(action, args, backend=backend)
+        result = run(action, args, backend=backend, way="mcp")
         content = [{"type": "text", "text": json.dumps(result, separators=(",", ":"))}]
-        if action in ("preview", "board") and "file" in result:
-            with Image.open(result["file"]) as im:
+        if action in ("preview", "board", "bring"):
+            with Image.open(result["look" if action=="bring" else "file"]) as im:
                 im.thumbnail((960, 720))
                 buf = BytesIO()
                 im.save(buf, format="JPEG", quality=88)
@@ -354,7 +366,7 @@ def direct_request(argv, *, backend=None):
     action = request.pop("action",None)
     if not isinstance(action,str) or action not in ACTIONS:
         raise Problem("action","Choose " + ", ".join(ACTIONS))
-    return run(action, request, backend=backend)
+    return run(action, request, backend=backend, way="call")
 
 
 class Parser(argparse.ArgumentParser):
@@ -383,6 +395,9 @@ def main(argv, script=False, *, backend=None, launcher="./run.sh"):
         parser.add_argument("scene", nargs="?", help="Scene or revision. For score use a movie path or take ID. For sound use seconds.")
         parser.add_argument("--replace-audio",action="store_true",default=None,help="Replace existing audio instead of mixing it")
         parser.add_argument("--patch", help="Inline JSON merge patch or @FILE")
+        parser.add_argument("--set", help="bring: parts to correct as JSON, or @FILE")
+        parser.add_argument("--kind", choices=["person","animal","thing"], help="bring: what the picture shows")
+        parser.add_argument("--height", type=float, help="bring: how tall it stands, in metres")
         parser.add_argument("--subject")
         parser.add_argument("--fill", type=float)
         parser.add_argument("--footsteps",action="store_true",default=None,help="Render JSON people with foot contact sounds")
@@ -448,6 +463,10 @@ def main(argv, script=False, *, backend=None, launcher="./run.sh"):
                 args["scene"] = decode(sys.stdin.buffer.read(LIMIT+1))
             elif value.endswith(".json"):
                 args["scene"] = decode(Path(value).read_bytes())
+        if not script and action=="bring" and "scene" in args:
+            args["picture"] = args.pop("scene")
+            if "set" in args:
+                args["set"] = decode(Path(args["set"][1:]).read_bytes() if args["set"].startswith("@") else args["set"])
         if "patch" in args:
             patch = args["patch"]
             args["patch"] = decode(Path(patch[1:]).read_bytes() if patch.startswith("@") else patch)

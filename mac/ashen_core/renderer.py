@@ -69,6 +69,11 @@ def _finish(mat, casts):
             mat.roughness, mat.metallic, mat.grain, 0)
 
 
+def _rays(item):
+    """Bit 0 casts a sun shadow, bit 1 hides the object from traced rays."""
+    return bool(item.casts_shadow) + 2*(not getattr(item, "traced", True))
+
+
 class _Upload:
     """The GPU copy of one Mesh, and the arrays it was made from."""
 
@@ -272,7 +277,7 @@ class Renderer:
         count = len(items)
         uploads = [self._mesh(item.mesh) for item in items]
         handles = np.array([u.handle for u in uploads], np.uint64)
-        casts = np.array([item.casts_shadow for item in items], np.uint8)
+        casts = np.array([_rays(item) for item in items], np.uint8)
         turns = np.asarray([item.transform for item in items], float)
         places = np.asarray([item.position for item in items], float)
         records = np.empty((count, 32), "f4")
@@ -284,7 +289,7 @@ class Renderer:
         grid[:, :, :3] = np.linalg.inv(turns).transpose(0, 2, 1)
         grid[:, :, 3] = finish[:, :3]
         records[:, 24:] = finish[:, 3:]
-        lit = np.flatnonzero(casts) if shadows else ()
+        lit = np.flatnonzero(casts & 1) if shadows else ()
         bounds = None
         if len(lit):
             box = np.empty((len(lit), 6), "f4")
@@ -307,7 +312,7 @@ class Renderer:
             if hasattr(item, "records"):
                 blocks.append(item.records)
                 handles.append(np.full(item.count, self._mesh(item.mesh).handle, np.uint64))
-                casts.append(np.full(item.count, item.casts_shadow, np.uint8))
+                casts.append(np.full(item.count, _rays(item), np.uint8))
                 box = item.low, item.high
             else:
                 while end < len(items) and not hasattr(items[end], "records"):
@@ -316,7 +321,7 @@ class Renderer:
                 blocks.append(records)
                 handles.append(mesh)
                 casts.append(cast)
-            if shadows and casts[-1].any() and box is not None:
+            if shadows and (casts[-1] & 1).any() and box is not None:
                 low.append(box[0])
                 high.append(box[1])
             start = end
@@ -460,13 +465,19 @@ class Renderer:
             self._device["geometry_reuses"] += 1
         swept = bool(closing) and not known
 
+        lamps = np.asarray(getattr(scene, "lamps", ()), "f4").reshape(-1, 3, 4)
+        if len(lamps) > 16 or not np.isfinite(lamps).all():
+            raise ValueError("Use up to 16 lamps with finite settings")
+
         def view(matrix, position, mirror_mode):
             # Layout matches CoreView in Core.metal, with column-major matrices.
-            values = np.empty((22, 4), "f4")
+            values = np.zeros((71, 4), "f4")
+            values[22, 0] = len(lamps)
+            values[23:23+3*len(lamps)] = lamps.reshape(-1, 4)
             values[:4] = matrix.T
             values[4:8] = np.linalg.inv(matrix).T
             values[8:12] = light.T
-            values[12:] = [
+            values[12:22] = [
                 (*position, plane), (*direction, scene.sun.power), (*color, scene.ambient),
                 (*horizon, scene.fog), (*zenith, scene.surface_time),
                 (*self._internal, shaded, mirror_mode),

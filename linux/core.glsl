@@ -279,6 +279,7 @@ void main() {
         float grazing = 1.0 - abs(dot(n, v));
         rgb = mix(rgb, reflected, vReflection * (.20 + .79 * grazing * grazing));
     }
+    float clear = 0.0, mark = 0.0; // Metal only, declared so the same shot compiles
     // ASHEN_SURFACE
     fragColor = vec4(rgb, 1.0);
 }
@@ -298,6 +299,7 @@ void main() {
     ivec2 size = textureSize(coreImage, 0);
     uvec2 xy = uvec2(uint(gl_FragCoord.x), uint(size.y - 1 - int(gl_FragCoord.y)));
     vec3 color = imageRead(xy).rgb;
+    float mark = 0.0;
     // ASHEN_POST
     fragColor = vec4(saturate(color), 1.0);
 }

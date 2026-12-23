@@ -3,7 +3,14 @@
 #include <metal_stdlib>
 using namespace metal;
 
-// The host packs three column-major matrices then ten float4 vectors per view.
+// A lamp is a glowing capsule. A point has both ends in one place.
+struct CoreLamp {
+    float4 from;   // one end in metres, w = radius
+    float4 to;     // the other end
+    float4 energy; // linear RGB times power
+};
+
+// The host packs three column-major matrices, ten float4 vectors and the lamps.
 struct CoreView {
     float4x4 camera;
     float4x4 inverseCamera;
@@ -18,6 +25,8 @@ struct CoreView {
     float4 shutter; // NDC jitter XY, zero-based sample index, sample count
     float4 finish;  // highlight diffusion, detail, nominal frame time, place within the shutter
     float4 lamp;    // area light center and radius in metres, zero radius = sun
+    float4 room;    // number of lamps
+    CoreLamp lamps[16];
 };
 
 // A mesh stays on the GPU in its own coordinates. A pose is only a list of
@@ -178,6 +187,28 @@ inline float3 studioSky(float3 rgb, float3 ray, constant CoreView &view) {
     return mix(rgb, rgb*trans + scatter, smoothstep(.005f,.14f,ray.z));
 }
 
+// The `base` to give an unlit surface so that `y`, linear and up to 1, is the colour
+// on screen. It undoes the finishing curve, so the surface can match a picture exactly.
+inline float3 onScreen(float3 y, constant CoreView &view) {
+    y = clamp(y,0.f,.97f);
+#if ASHEN_FILM && !ASHEN_PQ
+    float top = max(y.r,max(y.g,y.b));
+    if (top <= .34f) return y/view.weather.w;
+    float k = (top-.34f)/.66f, peak = .34f+.66f*k/(1.f-k), w = .35f*(1.f-smoothstep(1.5f,6.f,peak)), h = w*top/peak;
+    float3 low = y/(1.f-w+h);                                          // below the shoulder
+    float3 a = float3(h), b = .34f*h+.66f*h+(1.f-w)-y, q = .66f*(.34f*(1.f-w)+.34f*h-y);  // above it, x past .34
+    float3 x = 2.f*-q/max(b+sqrt(max(b*b-4.f*a*q,0.f)),1e-6f);
+    return select(low,.34f+x,low > .34f)/view.weather.w;
+#elif ASHEN_LINEAR && !ASHEN_PQ
+    float3 a = 2.51f-2.43f*y, b = .03f-.59f*y;
+    return (sqrt(max(b*b+.56f*a*y,0.f))-b)/(2.f*a)/view.weather.w;
+#elif ASHEN_LINEAR
+    return y/view.weather.w;
+#else
+    return -log(1.f-y);
+#endif
+}
+
 // ASHEN_COMMON
 fragment float4 coreSky(CoreSky in [[stage_in]], constant CoreView &view [[buffer(1)]]) {
     float4 farPoint = view.inverseCamera * float4(in.ndc, 1, 1);
@@ -302,8 +333,20 @@ inline CoreEmitter coreEmitter(float3 point, constant CoreView &view) {
     return {axis,energy/max(.01f,d2+radius*radius),radius*rsqrt(d2+radius*radius)};
 }
 
+// A fixed pattern per pixel, moved on by each sample of the exposure.
+inline float coreShuffle(float2 pixel, float index) {
+    return fract(52.982f*fract(dot(floor(pixel),float2(.06711056f,.00583715f)))+index*.61803399f);
+}
+
 inline float3 brushAxis(float3 n) {
     return normalize(cross(abs(n.z)<.98f ? float3(0,0,1) : float3(0,1,0),n));
+}
+
+// One point on a lamp, facing the receiver. U runs along it and V around it.
+inline float3 lampPoint(CoreLamp lamp, float3 p, float u, float v) {
+    float3 at = mix(lamp.from.xyz,lamp.to.xyz,u), axis = normalize(p-at), side = brushAxis(axis);
+    float angle = 6.2831853f*v, radius = lamp.from.w*sqrt(fract(v*7.f+u));
+    return at+radius*(cos(angle)*side+sin(angle)*cross(axis,side));
 }
 
 // Nominal RGB is the transmission after travelling 10 cm in the medium.
@@ -358,7 +401,7 @@ inline float emitterRay(float3 origin, float3 point, CoreWorld sceneAS,
     return visibility;
 }
 
-inline float emitterVisibility(float3 p, float3 n, float3 axis, constant CoreView &view,
+inline float emitterVisibility(float3 p, float3 n, float3 axis, float2 pixel, constant CoreView &view,
                                CoreWorld sceneAS,
                                const device CoreObject *mesh) {
     // Use a stable disk across neighbouring surfaces and a different
@@ -366,13 +409,40 @@ inline float emitterVisibility(float3 p, float3 n, float3 axis, constant CoreVie
     float3 u = brushAxis(axis), v = cross(axis,u);
     float3 origin = p+n*.00065f;
     float result = 0.f;
-    for (int i=0; i<12; ++i) {
-        float angle = 2.39996323f*(float(i)+view.shutter.z*.5f);
-        float radius = view.lamp.w*sqrt((float(i)+.5f)/12.f);
+    // A long exposure spreads its points over all the samples of the frame.
+    // Each pixel turns the pattern, or blinds and leaves would leave stripes.
+    const bool film = view.shutter.w > 8.f;
+    const int looks = film ? 2 : 12;
+    const float turn = film ? coreShuffle(pixel,0.f) : 0.f;
+    for (int i=0; i<looks; ++i) {
+        float at = film ? view.shutter.z*2.f+float(i) : float(i);
+        float angle = 2.39996323f*(film ? at : at+view.shutter.z*.5f)+6.2831853f*turn;
+        float radius = view.lamp.w*sqrt((at+(film ? turn : .5f))/(film ? view.shutter.w*2.f : 12.f));
         float3 point = view.lamp.xyz+radius*(cos(angle)*u+sin(angle)*v);
         result += emitterRay(origin,point,sceneAS,mesh);
     }
-    return result/12.f;
+    return result/float(looks);
+}
+
+// Light that a bounced ray finds where it lands. One lamp is drawn in
+// proportion to what each would give, so many lamps still cost one ray.
+inline float3 lampBounce(float3 p, float3 n, CoreWorld sceneAS, const device CoreObject *mesh,
+                         constant CoreView &view, float dice) {
+    float total = 0.f, chance = 0.f;
+    float3 light = float3(0), target = p;
+    for (int i=0; i<int(view.room.x); ++i) {
+        float3 q = lampPoint(view.lamps[i],p,fract(dice*17.f+float(i)*.37f),fract(dice*5.f)), d = q-p;
+        float d2 = dot(d,d);
+        float3 e = view.lamps[i].energy.rgb*saturate(dot(n,d)*rsqrt(d2))/max(.01f,d2);
+        float w = dot(e,float3(.3f,.5f,.2f));
+        total += w;
+        if (w > 0.f && dice*total <= w) {
+            dice = saturate(dice*total/w);
+            light = e; chance = w; target = q;
+        } else if (w > 0.f) dice = saturate((dice*total-w)/max(1e-9f,total-w));
+    }
+    if (chance <= 0.f) return float3(0);
+    return light*(total/chance)*emitterRay(p+n*.00065f,target,sceneAS,mesh);
 }
 
 // Query the same placed meshes used for rasterization. A hit
@@ -422,7 +492,14 @@ inline float3 traceLight(float3 from, float3 dir, CoreWorld sceneAS,
     float3 irradiance = diffuse * source.energy;
     float3 finish = coreFinish(o,surface.corner.x);
     float metallic = finish.z < 0 ? 0.f : finish.y;
-    float3 lit = surface.albedo*(o.turn[1].w + (1.f-.82f*metallic)*
+    float glow = o.turn[1].w;
+    if (view.room.x > 0.f) {
+        // Lamps stand in for the things that glow. A diffuse ray that struck a
+        // small bulb by chance would leave a bright speck.
+        irradiance += lampBounce(wp,normal,sceneAS,mesh,view,studioHash(dir*917.f+wp*53.f));
+        if (!glossy) glow = 0.f;
+    }
+    float3 lit = surface.albedo*(glow + (1.f-.82f*metallic)*
                    (irradiance + view.sunlightAndAmbient.w * (.21f+.22f*normal.z)));
     float fog = exp(-view.horizonAndFog.w*hit.distance);
     return mix(pow(max(view.horizonAndFog.xyz,float3(0)),float3(2.2f)),lit,fog);
@@ -624,12 +701,20 @@ fragment CoreSurfaceResult coreSurface(CoreVaryings in [[stage_in]],
     float3 px = dfdx(p), py = dfdy(p);
     float coverage = max(1.f,view.shutter.w);
     float footprint = sqrt(max(dot(px,px),dot(py,py))/coverage);
+#if !ASHEN_SOLID
     if (mirrorMode < 0.f && (p.z < view.eyeAndPlane.w + .002f || in.reflection > 0.f))
         discard_fragment();
+#endif
     float3 n = normalize(in.normal);
     float3 eyeVector = view.eyeAndPlane.xyz - p;
     float3 v = normalize(eyeVector);
+#if ASHEN_SOLID
+    // The host draws smoke and mirrored views with other code. A line that can
+    // drop a pixel makes the GPU light every layer behind it as well.
+    const bool smoke = false;
+#else
     bool smoke = in.finish.z > 1.5f;
+#endif
     if (smoke) {
         // Resolve overlapping puffs by stochastic coverage. Stable screen
         // noise avoids reseeding between frames. Film integrates the layers.
@@ -638,6 +723,22 @@ fragment CoreSurfaceResult coreSurface(CoreVaryings in [[stage_in]],
         float profile = saturate(dot(n,v));
         if (phase > .065f*profile*profile) discard_fragment();
     }
+    bool figure = in.finish.z < 0.f;
+    float3 optics = figure ? float3(0) : coreOptics(in.optics);
+    float transmission = optics.x, brush = optics.y;
+    float roughness = figure ? .57f : in.finish.x;
+    float metalness = figure ? 0.f : in.finish.y;
+    float emission = in.emission;
+    float variation = (smoke ? 0.f : max(0.f,in.finish.z)) * (
+        .55f*(coreGrain(p*2.5f)-.5f)*(1.f-smoothstep(.4f,1.4f,footprint*2.5f)) +
+        .38f*(coreGrain(p*18.f)-.5f)*(1.f-smoothstep(.4f,1.4f,footprint*18.f)));
+    float3 base = in.albedo * (1.f + variation);
+    float clear = 0.f; // the share of light from behind that passes
+    bool unlit = false; // show the base colour as it is and trace nothing
+    // A figure brought from a picture keeps the picture's own light.
+    if (in.finish.z < -7.5f && in.finish.x < .5f) { unlit = true; base = onScreen(in.albedo,view); }
+    // ASHEN_MATERIAL
+    if (clear > 0.f && coreShuffle(in.position.xy,view.shutter.z) < clear) { discard_fragment(); unlit = true; }
     CoreEmitter emitter = coreEmitter(p,view);
     float3 light = emitter.direction;
     float nl = max(dot(n,light), 0.f);
@@ -650,21 +751,12 @@ fragment CoreSurfaceResult coreSurface(CoreVaryings in [[stage_in]],
             nl = edge*edge/(4.f*spread);
         }
 #if ASHEN_RT
-        if (facingLight > -max(.4f,spread) && view.viewportAndFlags.z>0.f)
-            lit = emitterVisibility(p,n,light,view,sceneAS,mesh);
+        if (!unlit && facingLight > -max(.4f,spread) && view.viewportAndFlags.z>0.f)
+            lit = emitterVisibility(p,n,light,in.position.xy,view,sceneAS,mesh);
         else
             lit = 1.f;
 #endif
     }
-    bool figure = in.finish.z < 0.f;
-    float3 optics = figure ? float3(0) : coreOptics(in.optics);
-    float transmission = optics.x, brush = optics.y;
-    float roughness = figure ? .57f : in.finish.x;
-    float metalness = figure ? 0.f : in.finish.y;
-    float variation = (smoke ? 0.f : max(0.f,in.finish.z)) * (
-        .55f*(coreGrain(p*2.5f)-.5f)*(1.f-smoothstep(.4f,1.4f,footprint*2.5f)) +
-        .38f*(coreGrain(p*18.f)-.5f)*(1.f-smoothstep(.4f,1.4f,footprint*18.f)));
-    float3 base = in.albedo * (1.f + variation);
     float3 sky = mix(float3(.50,.43,.39), float3(.81,.94,1.13), .5f+.5f*n.z);
     // Convolve narrow specular lobes with the local angular footprint.
     // Scale down the peak as the lobe widens to keep its energy bounded.
@@ -716,9 +808,47 @@ fragment CoreSurfaceResult coreSurface(CoreVaryings in [[stage_in]],
 #endif
         radiance = mix(radiance,through+spec*nl*lit*emitter.energy,transmission);
     }
-    radiance += in.emission * base;
+    if (unlit) radiance = base;
+    // Film draws its shadow rays from all the lamps, each in proportion to the
+    // light it would give, so a room full of lamps costs no more than one. A
+    // single picture has no other samples to lean on and tests every lamp.
+    const int draws = view.shutter.w > 8.f ? 1 : view.shutter.w > 2.f ? 4 : 0;
+    const int looks = draws ? 1 : 8;
+    for (int k=0; k<(unlit ? 0 : max(draws,looks)); ++k) {
+        // Each look sees another point of the lamp, which adds up to a soft shadow.
+        float at = view.shutter.z*float(max(draws,looks))+float(k), total = 0.f, chance = 0.f;
+        float dice = coreShuffle(in.position.xy+float2(31.f,17.f),at);
+        float u = coreShuffle(in.position.xy,at), w = coreShuffle(in.position.yx+7.f,at*1.2207f);
+        float3 drawn = float3(0), target = p;
+        for (int i=0; i<int(view.room.x); ++i) {
+            CoreLamp lamp = view.lamps[i];
+            float3 q = lampPoint(lamp,p,u,w), d = q-p;
+            float d2 = dot(d,d), facing = dot(n,d)*rsqrt(d2);
+            float3 e = lamp.energy.rgb/max(.01f,d2);
+            if (facing <= 0.f || max(e.r,max(e.g,e.b))*facing < .0004f) continue;
+            float width = lamp.from.w*lamp.from.w/d2, sharp = power/(1.f+power*(variance+.25f*width));
+            float lobe = pow(saturate(dot(n,normalize(normalize(d)+v))),sharp)*(sharp+2.f)/(power+2.f);
+            e *= facing*(base+2.8f*lobe*(1.f-.72f*roughness)*mix(float3(.055),base,metalness))/float(max(draws,looks));
+#if ASHEN_RT
+            if (draws) {
+                float share = dot(e,float3(.3f,.5f,.2f));
+                total += share;
+                if (share <= 0.f) continue;
+                if (dice*total <= share) { dice = saturate(dice*total/share); drawn = e; chance = share; target = q; }
+                else dice = saturate((dice*total-share)/max(1e-9f,total-share));
+                continue;
+            }
+            e *= emitterRay(p+n*.00065f,q,sceneAS,mesh);
+#endif
+            radiance += e;
+        }
+#if ASHEN_RT
+        if (chance > 0.f) radiance += drawn*(total/chance)*emitterRay(p+n*.00065f,target,sceneAS,mesh);
+#endif
+    }
+    radiance += emission * base;
     if (smoke)
-        radiance = base*(.82f*view.sunlightAndAmbient.w+.23f*emitter.energy+in.emission);
+        radiance = base*(.82f*view.sunlightAndAmbient.w+.23f*emitter.energy+emission);
 #if ASHEN_RT
     float3 facing = dot(n,v) < 0 ? -n : n;
     float3 origin = p + facing * max(.0009f, length(p)*.00001f);
@@ -734,7 +864,7 @@ fragment CoreSurfaceResult coreSurface(CoreVaryings in [[stage_in]],
         dx += amount*along;
         dy += amount*.15f*cross(ideal,along);
     }
-    if (mirrorWeight > .001f) {
+    if (!unlit && mirrorWeight > .001f) {
         float3 refNormal = facing;
         if (in.reflection>0.f && mirrorMode > 0.f) {
             float t = view.zenithAndTime.w;
@@ -770,12 +900,12 @@ fragment CoreSurfaceResult coreSurface(CoreVaryings in [[stage_in]],
         }
         float3 tint = mix(float3(1),base,metalness);
         float weight = mirrorWeight * (in.reflection>0.f ? .46f+.54f*rim : 1.f);
-        radiance = mix(radiance - in.emission*base, reflected*tint, weight) + in.emission*base;
+        radiance = mix(radiance - emission*base, reflected*tint, weight) + emission*base;
     }
 #if ASHEN_GI
     float3 bounce = 0;
     float diffuseWeight = (1.f-metalness)*(1.f-in.reflection)*(1.f-transmission);
-    if (diffuseWeight > .001f && in.emission < .01f) {
+    if (!unlit && diffuseWeight > .001f && emission < .01f) {
         // Cosine-weighted Fibonacci hemisphere. Screen-stable phase between frames.
         float3 axis = abs(facing.z)<.995f ? float3(0,0,1) : float3(0,1,0);
         float3 tangent = normalize(cross(axis,facing));
@@ -819,14 +949,19 @@ fragment CoreSurfaceResult coreSurface(CoreVaryings in [[stage_in]],
         rgb = mix(rgb, reflected, in.reflection * (.20f+.79f*grazing*grazing));
     }
 #endif
+    float mark = 0.f; // a mask the finishing hook can read, with clean edges
     // ASHEN_SURFACE
+    // Every layer at a pixel draws the same number, so a veil shows what is
+    // behind it and never its own far side. The exposure adds the layers up.
+    if (clear > 0.f && coreShuffle(in.position.xy,view.shutter.z) < clear) discard_fragment();
 #if ASHEN_LINEAR
     rgb = pow(max(rgb,float3(0)),float3(2.2f));
 #endif
 #if ASHEN_GI
-    return {float4(rgb,1),float4(bounce,length(eyeVector))};
+    // Alpha carries the mask upside down, so the sky and older shots stay unmarked.
+    return {float4(rgb,1.f-saturate(mark)),float4(bounce,length(eyeVector))};
 #else
-    return float4(rgb,1);
+    return float4(rgb,1.f-saturate(mark));
 #endif
 }
 
@@ -835,10 +970,10 @@ fragment CoreSurfaceResult coreSurface(CoreVaryings in [[stage_in]],
 kernel void coreIntegrate(texture2d<float,access::read> image [[texture(0)]],
                           texture2d<float,access::read_write> mean [[texture(1)]],
                           constant CoreView &view [[buffer(1)]], uint2 p [[thread_position_in_grid]]) {
-    float3 c = clamp(image.read(p).rgb,0.f,65504.f);
+    float4 c = clamp(image.read(p),0.f,65504.f);
     if (view.shutter.z > 0.f)
-        c = mix(mean.read(p).rgb,c,1.f/(view.shutter.z+1.f));
-    mean.write(float4(c,1),p);
+        c = mix(mean.read(p),c,1.f/(view.shutter.z+1.f));
+    mean.write(c,p);
 }
 
 kernel void coreHighlights(texture2d<float,access::read> image [[texture(0)]],
@@ -922,6 +1057,7 @@ inline float3 coreGrade(constant CoreView &view, texture2d<float,access::read> i
 #endif
     color = pow(color,float3(1.f/2.2f));
 #endif
+    float mark = 1.f-saturate(image.read(xy).a);
     // ASHEN_POST
     return color;
 }
