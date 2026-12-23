@@ -430,6 +430,12 @@ void main() {
 #endif
     // ASHEN_SURFACE
 #if ASHEN_SCREEN
+    // With reflections drawn, metals take most of their colour from what they
+    // reflect, so their diffuse share drops as it would on a real metal.
+    float diffuseShare = 1.0 - .6 * metalness;
+    vec3 sunDiffuse = lit * view.directionAndPower.w * view.sunlightAndAmbient.xyz * base * nl;
+    if (!figure) direct -= sunDiffuse * (1.0 - diffuseShare);
+    ambient *= diffuseShare;
     if (mirrorMode < 0.0) {
         // The mirror view needs finished colour.
         fragColor = vec4(coreLinear(rgb), 1.0);
