@@ -16,6 +16,8 @@ Start with [a two-angle scene](DIRECTING.md) or choose [glass and light](OPTICS.
 
 For cloth in the wind over 4,000 moving stones, try `./run.sh shot examples/standard.py --quality film --subframes 24 --at 2.3`. See [swarms and cloth](STUDIO.md#swarms-and-cloth) to use them in your own Python shots.
 
+For wind through a field of poppies, try `./run.sh shot examples/meadow.py --quality film --aperture 16 --subframes 24 --at 1`. Its [`MOVE` shader hook](STUDIO.md#custom-metal) bends 60,000 blades of grass on the GPU.
+
 Studio defaults to 60 fps. For 120 fps, try `./run.sh agent render halo --fps 120`. See [frame rates and timing](STUDIO.md#render-at-120-fps) for 4K and JSON options.
 
 Use `FEATURES.md` for a map of the engine, `STUDIO.md` for MCP and Python, `CHARACTERS.md` for people, `SOUND.md` for scoring and `ASTRA.md` for a complete film. Editable examples live in `examples/`.
