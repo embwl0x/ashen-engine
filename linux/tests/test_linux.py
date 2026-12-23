@@ -157,13 +157,85 @@ class Studio(unittest.TestCase):
         backend = OpenGLStudio()
         caps = agent.run("capabilities", {}, backend=backend)
         self.assertEqual(caps["backend"], "OpenGL")
-        self.assertEqual(caps["presets"], ["standard"])
+        self.assertEqual(caps["presets"], ["standard", "film", "high"])
         options = agent.inputs("render", backend=backend)["properties"]
         self.assertEqual(options["codec"]["enum"], ["h264", "prores"])
         self.assertNotIn("scale", options)
         for option in ({"quality": "cinema"}, {"codec": "hdr"}, {"scale": "performance"}):
             args = {"scene": "start", "dry_run": True, **option}
             self.assertTrue(agent.tool_result("ashen_render", args, backend=backend)["isError"])
+
+
+def lighting_stage():
+    """A glossy floor meeting a wall, and a bright box resting on the floor. Box scales are half sizes."""
+    from studio.direct import Stage
+    stage = Stage(0, 1)
+    stage.add("box", "#5b6068", (0, 0, -.1), (4, 4, .1), roughness=.06, metallic=.5)
+    stage.add("box", "#9aa3ad", (0, 1.5, 1.5), (4, .1, 1.5), roughness=.9)
+    stage.add("box", "#ffb347", (0, .6, .4), (.4, .4, .4), emission=1.5, roughness=.5)
+    stage.camera((0, -3, 1.2), (0, .6, .4), 50)
+    return stage
+
+
+class ScreenLighting(unittest.TestCase):
+    """The high setting: film finish plus screen-space occlusion, reflections and bounce light."""
+
+    def render(self, **options):
+        from ashen_core import Renderer
+        stage = lighting_stage()
+        with Renderer(192, 108, 512, 1, **options) as r:
+            pixels = r.render(stage.scene, stage.view).astype(float)
+            device = r.device
+            occlusion = None
+            if hasattr(r, "occlusion"):
+                raw = np.frombuffer(r.occlusion.read(), np.uint8).reshape(108, 192, 4)[::-1, :, 0]
+                occlusion = raw / 255
+        return pixels, device, occlusion
+
+    def test_high_lighting_reports_screen_space(self):
+        pixels, device, _ = self.render(lighting="gi", gi_samples=2, subframes=2)
+        self.assertEqual(device["lighting_method"], "screen space")
+        self.assertEqual(device["diffuse_rays"], 2)
+        self.assertGreater(device["ray_pass_frames"], 0)
+        self.assertGreater(pixels.std(), 10)
+
+    def test_occlusion_darkens_where_box_meets_floor(self):
+        _, _, ao = self.render(lighting="reflections")
+        self.assertGreater(np.median(ao), .99)  # open floor and wall stay unshaded
+        self.assertLess(ao.min(), .9)           # the box's footing is occluded
+
+    def test_glossy_floor_reflects_the_box(self):
+        film, _, _ = self.render(subframes=2)
+        high, _, _ = self.render(lighting="reflections", subframes=2)
+        below = (slice(80, 96), slice(80, 112))  # floor in front of the bright box
+        self.assertGreater(high[below].mean(), film[below].mean() + 4)
+
+    def test_hooks_keep_their_colour(self):
+        from studio.direct import shader
+        source = shader({"SURFACE": "if (in.tag == 0.0) rgb = float3(1, 0, 0);"})
+        hooked, _, _ = self.render(lighting="gi", gi_samples=1, subframes=2, source=source)
+        self.assertGreater(hooked[..., 0].mean() - hooked[..., 1].mean(), 60)
+
+    def test_ray_traced_names_need_no_metal(self):
+        from ashen_core import Renderer
+        with self.assertRaises(ValueError):
+            Renderer(8, 8, 8, 1, lighting="path")
+        with self.assertRaises(ValueError):
+            Renderer(8, 8, 8, 1, hdr=True)
+
+    def test_presets_resolve(self):
+        from studio.opengl import OpenGLStudio
+        from studio.schema import Problem
+        backend = OpenGLStudio()
+        plan, settings = backend.resolve({"quality": "high"}, "render", "hd", 1280, 720, 60, 60)
+        self.assertEqual((settings["lighting"], settings["gi_samples"], settings["subframes"]), ("gi", 4, 4))
+        self.assertEqual(plan["lighting_method"], "screen space")
+        plan, settings = backend.resolve({"quality": "film"}, "preview", "draft", 640, 360, 1, 60)
+        self.assertEqual((settings["lighting"], settings["subframes"]), ("raster", 4))
+        plan, settings = backend.resolve({}, "preview", "draft", 640, 360, 1, 60)
+        self.assertEqual(settings, {"lighting": "raster", "exposure": 0, "samples": 1})
+        with self.assertRaises(Problem):
+            backend.resolve({"gi_samples": 4}, "preview", "draft", 640, 360, 1, 60)
 
 
 class Export(unittest.TestCase):
