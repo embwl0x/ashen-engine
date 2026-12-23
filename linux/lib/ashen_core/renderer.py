@@ -23,6 +23,7 @@ PROGRAMS = {"caster": ("caster.vert", "caster.frag"), "sky": ("screen.vert", "sk
             "surface": ("surface.vert", "surface.frag"), "post": ("screen.vert", "post.frag")}
 VERTEX = "3f 3f 3f 3f 1f 1f 1f"
 ATTRIBUTES = ("point", "normal", "albedo", "finish", "reflection", "emission", "tag")
+LOCAL = " 3f", ("local",)  # only for a hook that reads in.local
 
 
 def sections(source):
@@ -138,6 +139,7 @@ class Renderer:
                 self.programs[name] = self._keep(program)
                 if program.get("CoreView", None) is not None:
                     program["CoreView"].binding = 0
+            self._local = self.programs["surface"].get("local", None) is not None
             self.view_buffer = self._keep(ctx.buffer(reserve=76 * 4))
             self.empty = self._keep(ctx.vertex_array(self.programs["sky"], []))
             self.post_vao = self._keep(ctx.vertex_array(self.programs["post"], []))
@@ -222,7 +224,7 @@ class Renderer:
         plane = float(scene.reflection_z) if reflection else 0.0
         if not np.isfinite([plane, scene.surface_time]).all():
             raise ValueError("reflection_z and surface_time must be finite")
-        vertices, casters = flatten(scene, shadows)
+        vertices, casters = flatten(scene, shadows, self._local)
         light = _sun_matrix(casters, direction)
 
         def view(matrix, position, mirror_mode):
@@ -271,7 +273,8 @@ class Renderer:
                 buffer = own(ctx.buffer(vertices.tobytes()))
                 # GLSL can optimise out any input unused by the shot (e.g. tag
                 # without a SURFACE hook). Keep its slot in the packed stride.
-                surface = own(ctx.vertex_array(programs["surface"], [(buffer, VERTEX, *ATTRIBUTES)],
+                layout, names = (VERTEX+LOCAL[0], ATTRIBUTES+LOCAL[1]) if self._local else (VERTEX, ATTRIBUTES)
+                surface = own(ctx.vertex_array(programs["surface"], [(buffer, layout, *names)],
                                                skip_errors=True))
             self.shadow.use(0)
             self.slopes.use(1)

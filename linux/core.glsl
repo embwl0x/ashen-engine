@@ -146,6 +146,7 @@ in vec3 finish;
 in float reflection;
 in float emission;
 in float tag;
+in vec3 local;
 out vec3 vWorldPoint;
 out vec3 vNormal;
 out vec3 vAlbedo;
@@ -154,6 +155,7 @@ out float vReflection;
 out float vEmission;
 // Hooks compare tags with ==. Interpolation can turn 5 into 4.9999995.
 flat out float vTag;
+out vec3 vLocal; // the mesh's own coordinates
 // Keep the receiver position on the covered triangle at multisample edges.
 centroid out vec4 vLightClip;
 void main() {
@@ -165,6 +167,7 @@ void main() {
     vReflection = reflection;
     vEmission = emission;
     vTag = tag;
+    vLocal = local;
     vLightClip = view.sunMatrix * p;
     gl_Position = view.camera * p;
 }
@@ -177,6 +180,7 @@ in vec3 vFinish;
 in float vReflection;
 in float vEmission;
 flat in float vTag;
+in vec3 vLocal;
 centroid in vec4 vLightClip;
 out vec4 fragColor;
 uniform sampler2D shadowMap;
@@ -193,6 +197,7 @@ struct CoreIn {
     vec3 finish;
     float reflection, emission, tag;
     vec4 lightClip;
+    vec3 local;
 };
 
 float coreVisibility(vec4 lightClip, bool enabled) {
@@ -227,7 +232,7 @@ float coreVisibility(vec4 lightClip, bool enabled) {
 
 void main() {
     CoreIn fragIn = CoreIn(vec4(gl_FragCoord.x, targetSize.y - gl_FragCoord.y, gl_FragCoord.z, gl_FragCoord.w),
-                           vWorldPoint, vNormal, vAlbedo, vFinish, vReflection, vEmission, vTag, vLightClip);
+                           vWorldPoint, vNormal, vAlbedo, vFinish, vReflection, vEmission, vTag, vLightClip, vLocal);
     float lit = coreVisibility(vLightClip, view.viewportAndFlags.z > 0.0);
     float mirrorMode = view.viewportAndFlags.w;
     vec3 p = vWorldPoint;

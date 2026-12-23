@@ -97,6 +97,7 @@ jobs:
           ./run.sh agent preview start --at 0.8
           ./run.sh agent preview person --at 0.8
           ./run.sh shot examples/astra_tidal_engine.py --at 4.95
+          ./run.sh shot examples/standard.py --at 2.3 --quality film --subframes 24
       - uses: actions/upload-artifact@v7
         if: always()
         with:
