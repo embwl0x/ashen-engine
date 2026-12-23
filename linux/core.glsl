@@ -168,8 +168,10 @@ layout(location = 1) out vec4 gAmbient;
 layout(location = 2) out vec4 gNormal;
 layout(location = 3) out vec4 gMaterial;
 layout(location = 4) out vec4 gMirror;
+layout(location = 5) out vec4 gHook;
 #endif
 uniform vec2 targetSize;
+uniform int panorama; // 1: draw the whole sky around the eye for reflections
 
 // The fields Metal sky hooks read as in.name. position is top-down like Metal.
 struct SkyIn {
@@ -217,6 +219,12 @@ vec3 studioSky(vec3 rgb, vec3 ray) {
 void main() {
     vec4 farPoint = view.inverseCamera * vec4(ndc, 1.0, 1.0);
     vec3 ray = normalize(farPoint.xyz / farPoint.w - view.eyeAndPlane.xyz);
+    if (panorama == 1) {
+        // Equirectangular: x is the heading, y the elevation.
+        vec2 uv = gl_FragCoord.xy / targetSize;
+        float heading = (uv.x - .5) * 6.2831853, elevation = (uv.y - .5) * 3.1415927;
+        ray = vec3(cos(elevation) * cos(heading), cos(elevation) * sin(heading), sin(elevation));
+    }
     vec3 sky = mix(view.horizonAndFog.xyz, view.zenithAndTime.xyz, pow(max(0.0, ray.z), .58));
     float sun = max(dot(ray, view.directionAndPower.xyz), 0.0);
     sky += vec3(.25, .17, .08) * pow(sun, 24.0)
@@ -230,7 +238,7 @@ void main() {
 #endif
     fragColor = vec4(sky, 1.0);
 #if ASHEN_SCREEN
-    gAmbient = gNormal = gMaterial = gMirror = vec4(0.0);
+    gAmbient = gNormal = gMaterial = gMirror = gHook = vec4(0.0);
 #endif
 }
 
@@ -286,6 +294,7 @@ layout(location = 1) out vec4 gAmbient;  // sky light reaching the surface, eye 
 layout(location = 2) out vec4 gNormal;   // world normal, roughness (-1: keep as drawn)
 layout(location = 3) out vec4 gMaterial; // base colour, metalness
 layout(location = 4) out vec4 gMirror;   // planar mirror colour (linear), blend weight
+layout(location = 5) out vec4 gHook;     // what a SURFACE hook added, in linear light
 #endif
 uniform sampler2D shadowMap;
 uniform sampler2D slopeMap;
@@ -421,20 +430,22 @@ void main() {
 #endif
     // ASHEN_SURFACE
 #if ASHEN_SCREEN
-    if (mirrorMode < 0.0 || any(notEqual(rgb, drawn))) {
-        // The mirror view needs finished colour, and a shot hook that replaced the
-        // colour keeps it exactly as the hook drew it.
+    if (mirrorMode < 0.0) {
+        // The mirror view needs finished colour.
         fragColor = vec4(coreLinear(rgb), 1.0);
         gAmbient = vec4(0.0, 0.0, 0.0, length(eyeVector));
         gNormal = vec4(n, -1.0);
         gMaterial = vec4(base, 0.0);
-        gMirror = vec4(0.0);
+        gMirror = gHook = vec4(0.0);
     } else {
         fragColor = vec4(direct, 1.0);
         gAmbient = vec4(ambient, length(eyeVector));
         gNormal = vec4(n, figure ? 1.0 : clamp(roughness, 0.0, 1.0));
         gMaterial = vec4(base, figure ? 0.0 : metalness);
         gMirror = vec4(coreLinear(reflected), mirrorWeight);
+        // A shot hook's change is added back after the screen-space passes, so a
+        // rim glow or tint survives and the surface still gets occlusion and reflections.
+        gHook = vec4(coreLinear(rgb) - coreLinear(drawn), 0.0);
     }
 #elif ASHEN_LINEAR
     fragColor = vec4(coreLinear(rgb), 1.0);
@@ -656,6 +667,14 @@ uniform sampler2D mirrorMap;
 uniform sampler2D occlusionMap;
 uniform sampler2D reflectionMap;
 uniform sampler2D bounceMap;
+uniform sampler2D skyMap;
+uniform sampler2D hookMap;
+
+vec3 coreSkyReflection(vec3 r, float rough) {
+    vec2 uv = vec2(atan(r.y, r.x) / 6.2831853 + .5, asin(clamp(r.z, -1.0, 1.0)) / 3.1415927 + .5);
+    float levels = log2(float(textureSize(skyMap, 0).x));
+    return textureLod(skyMap, uv, rough * levels * .85).rgb;
+}
 
 // A small depth- and normal-aware blur keeps the noisy terms on their own surfaces.
 vec4 coreSmooth(sampler2D map, ivec2 g, float depth, vec3 n, int radius) {
@@ -712,12 +731,18 @@ void main() {
     vec3 fresnel = f0 + (1.0 - f0) * pow(1.0 - cosine, 5.0) * (1.0 - rough) * (1.0 - rough);
     float gloss = 1.0 - smoothstep(.25, .75, rough);
     vec3 mirrored = seen.a > 0.0 ? seen.rgb / seen.a : vec3(0.0);
-    color += mix(sheen * open, fresnel * mirrored * gloss, seen.a * gloss);
+    // Where nothing on screen is hit, the reflection shows the sky around the
+    // scene. Ground below the horizon reads as the dimmer horizon colour.
+    vec3 r = reflect(-v, n);
+    vec3 around = coreSkyReflection(r, rough) * mix(1.0, .35, smoothstep(0.0, -.25, r.z));
+    float env = 1.0 - smoothstep(.55, 1.0, rough);
+    vec3 missed = max(sheen, fresnel * around * env) * open;
+    color += mix(missed, fresnel * mirrored, seen.a * gloss);
     // Fog and the planar water mirror, as the standard pass applies them.
     vec3 rgb = coreGamma(color);
     rgb = mix(view.horizonAndFog.xyz, rgb, exp(-view.horizonAndFog.w * ambient.a));
     rgb = mix(rgb, coreGamma(mirror.rgb), mirror.a);
-    fragColor = vec4(coreLinear(rgb), 1.0);
+    fragColor = vec4(max(coreLinear(rgb) + texelFetch(hookMap, g, 0).rgb, vec3(0.0)), 1.0);
 }
 
 //// integrate.frag

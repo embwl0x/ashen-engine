@@ -270,19 +270,25 @@ class Renderer:
         self.depth.compare_func = ""
         self.depth.filter = gl.NEAREST, gl.NEAREST
         self.depth.repeat_x = self.depth.repeat_y = False
-        self.direct, self.ambient, self.normals, self.material, self.mirror_term = (texture() for _ in range(5))
+        self.direct, self.ambient, self.normals, self.material, self.mirror_term, self.hook = (
+            texture() for _ in range(6))
         self.camera_target = self._keep(ctx.framebuffer(
-            [self.direct, self.ambient, self.normals, self.material, self.mirror_term], self.depth))
+            [self.direct, self.ambient, self.normals, self.material, self.mirror_term, self.hook], self.depth))
         self.resolved = None
         self.occlusion, self.reflections, self.bounce = texture(4, "f1"), texture(), texture()
         self.lit = texture()
+        self.sky_panorama = self._keep(ctx.texture((512, 256), 4, dtype="f2"))
+        self.sky_panorama.repeat_x, self.sky_panorama.repeat_y = True, False
+        self.sky_panorama.build_mipmaps()
+        self.sky_panorama.filter = gl.LINEAR_MIPMAP_LINEAR, gl.LINEAR
+        self.sky_target = self._keep(ctx.framebuffer([self.sky_panorama]))
         self.lit.build_mipmaps()
         self.lit.filter = gl.LINEAR_MIPMAP_LINEAR, gl.LINEAR
         self.screen_targets = {name: self._keep(ctx.framebuffer([t])) for name, t in
                                (("light", self.lit), ("ao", self.occlusion), ("ssr", self.reflections), ("gi", self.bounce),
                                 ("compose", self.color))}
         units = dict(depthMap=5, directMap=6, ambientMap=7, normalMap=8, materialMap=9, mirrorMap=10,
-                     occlusionMap=11, reflectionMap=12, bounceMap=13, litMap=14)
+                     occlusionMap=11, reflectionMap=12, bounceMap=13, litMap=14, skyMap=15, hookMap=4)
         for name in SCREEN:
             for uniform, unit_ in units.items():
                 _set(self.programs[name], uniform, unit_)
@@ -458,6 +464,16 @@ class Renderer:
                 texture, target = self._mirror_target()
                 draw_view(target, texture.size, reflected, self.dummy)
                 mirrored = texture
+            if self._screen:
+                # The sky all around the eye, for reflections that miss the screen.
+                self.sky_target.use()
+                _set(programs["sky"], "targetSize", self.sky_panorama.size)
+                _set(programs["sky"], "panorama", 1)
+                self.view_buffer.write(main.tobytes())
+                ctx.disable(gl.DEPTH_TEST)
+                self.empty.render(vertices=3)
+                _set(programs["sky"], "panorama", 0)
+                self.sky_panorama.build_mipmaps()
             draw_view(self.camera_target, self._size, main, mirrored)
             if self.resolved is not None:
                 ctx.copy_framebuffer(self.resolved, self.camera_target)
@@ -504,7 +520,8 @@ class Renderer:
                 self.lit.build_mipmaps()
                 self.lit.use(14)
             if name == "compose":
-                for unit_, t in ((11, self.occlusion), (12, self.reflections), (13, self.bounce)):
+                for unit_, t in ((11, self.occlusion), (12, self.reflections), (13, self.bounce),
+                                 (15, self.sky_panorama), (4, self.hook)):
                     t.use(unit_)
             target = self.screen_targets[name]
             target.use()
