@@ -86,7 +86,7 @@ mkdir -p .build takes
 library=.build/ashen.dylib
 # Include the compiler flags and the complete list of source files in the key.
 # Metal shading language source is compiled at runtime by the system Metal API.
-sources=(mac/metal/*.mm)
+sources=(mac/metal/*.mm mac/metal/*.cpp)
 flags=(-std=c++17 -O3 -fobjc-arc -dynamiclib -framework Metal -weak_framework MetalFX -framework Foundation
        -framework Accelerate -framework QuartzCore -framework AVFoundation -framework CoreMedia -framework CoreVideo
        -framework VideoToolbox -framework ImageIO -framework CoreGraphics -framework CoreFoundation)

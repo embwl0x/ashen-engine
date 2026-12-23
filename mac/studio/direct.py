@@ -11,6 +11,7 @@ from .scene import Surface
 from .world import geometry, settle, Sparks
 from . import dynamics
 from .sculpt import rotate, triangle_count
+from .swarm import Swarm
 
 CORE = Path(__file__).resolve().parents[1] / "metal/Core.metal"
 
@@ -74,6 +75,18 @@ class Stage:
         if isinstance(shape, str):
             instance.studio_primitive = (shape, tube)
         return instance
+
+    def swarm(self, shape, positions, rotation=None, scale=1, color="#ffffff", *, name=None,
+              seed=0, count=None, tube=.035, **material):
+        """Draw one shape at N positions. Rotation, scale, color and emission can vary per copy."""
+        key = name or f"item{len(self.meshes)}"
+        if key in self.meshes:
+            raise ValueError(f"Duplicate object name {key}")
+        mesh = shape if isinstance(shape, Mesh) else primitive(shape, seed, count, tube)
+        crowd = Swarm(mesh, positions, rotation, scale, color, **material)
+        self.meshes[key] = mesh
+        self.scene.objects.append(crowd)
+        return crowd
 
     def mesh(self, vertices, faces, *args, **kwargs):
         return self.add(triangles(vertices, faces), *args, **kwargs)
@@ -160,5 +173,5 @@ class Script:
         with redirect_stdout(sys.stderr):
             self.build(stage, time)
         self.meshes = stage.meshes
-        self.triangles = sum(triangle_count(m) for m in self.meshes.values())
+        self.triangles = sum(triangle_count(o.mesh)*getattr(o,"count",1) for o in stage.scene.objects)
         return stage.scene, stage.view

@@ -247,7 +247,11 @@ def framing(shot, scene, camera, aspect):
     matrix = camera.matrix(aspect)
     report = {}
     for name, obj in zip(shot.meshes, scene.objects):
-        p = obj.mesh.positions @ obj.transform.T + obj.position
+        p = (obj.records[:,[3,7,11]] if hasattr(obj,"records") else
+             obj.mesh.positions @ obj.transform.T + obj.position)
+        if not len(p):
+            report[name] = {"frame":"outside"}
+            continue
         clip = p @ matrix[:, :3].T + matrix[:, 3]
         w = clip[:, 3:]
         state = "inside"

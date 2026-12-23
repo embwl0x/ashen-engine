@@ -74,6 +74,46 @@ def stream(path, draw, frames, fps, width, height, *, hdr):
         os.link(staging, path)
 
 
+def straight(opening, middle, closing, u, height):
+    """Whether motion between two poses is close enough to a line to blend.
+
+    The pose at u must land within a pixel of the blend. Fast spins, sharp
+    turns and changing geometry do not, and need a pose for every sample.
+    """
+    (a, ca), (m, cm), (b, cb) = opening, middle, closing
+    off = lambda x, y, z: np.asarray(y, float)-(1-u)*np.asarray(x, float)-u*np.asarray(z, float)
+    reach = lambda p: np.sqrt((np.asarray(p)**2).sum(axis=-1).max(initial=0))
+    if not len(a.objects) == len(m.objects) == len(b.objects):
+        return False
+    eye, target = np.asarray(cm.eye, float), np.asarray(cm.target, float)
+    pixels = height/(2*np.tan(np.radians(cm.fov)/2))
+    drift = reach(off(ca.eye, cm.eye, cb.eye))+reach(off(ca.target, cm.target, cb.target))
+    if drift*pixels > np.linalg.norm(target-eye) or abs(off(ca.fov, cm.fov, cb.fov))*height > cm.fov:
+        return False
+    for x, y, z in zip(a.objects, m.objects, b.objects):
+        if hasattr(y, "records"):
+            if not getattr(x, "count", 1) == y.count == getattr(z, "count", 1):
+                return False
+            move = off(x.records[:, :12], y.records[:, :12], z.records[:, :12]).reshape(-1, 3, 4)
+            size, place = reach(y.mesh.positions), y.records[:, 3:12:4]
+        else:
+            if hasattr(x, "records") or hasattr(z, "records"):
+                return False
+            move = np.column_stack((off(x.transform, y.transform, z.transform),
+                                    off(x.position, y.position, z.position)))[None]
+            size, place = reach(y.mesh.positions) if np.abs(move[0, :, :3]).max() > 1e-9 else 0, np.asarray(y.position)[None]
+        gap = np.linalg.norm(move[:, :, 3], axis=1)+size*np.linalg.norm(move[:, :, :3], axis=(1, 2))
+        if x.mesh is not y.mesh or y.mesh is not z.mesh:
+            p, q, r = (o.mesh.positions for o in (x, y, z))
+            if not p.shape == q.shape == r.shape:
+                return False
+            gap = gap+reach(off(p, q, r))*np.abs(y.transform).max()
+        away = np.maximum(np.linalg.norm(place-eye, axis=1)-size, cm.near)
+        if (gap*pixels > away).any():
+            return False
+    return True
+
+
 def render(shot, action, args, revision, *, renderer_type=Renderer, writer=stream, resolve_settings=resolve):
     start = perf_counter()
     size = args.get("size", "full" if action == "render" else "draft")
@@ -150,8 +190,8 @@ def render(shot, action, args, revision, *, renderer_type=Renderer, writer=strea
             scene._static_token = object()
             frozen = scene
         if "triangles" not in report:
-            report.update(triangles=sum(triangle_count(o.mesh) for o in scene.objects),
-                          objects=len(scene.objects))
+            report.update(triangles=sum(triangle_count(o.mesh)*getattr(o,"count",1) for o in scene.objects),
+                          objects=sum(getattr(o,"count",1) for o in scene.objects))
             if info:
                 report["geometry"] = info
         return scene, camera
@@ -165,6 +205,21 @@ def render(shot, action, args, revision, *, renderer_type=Renderer, writer=strea
             lo,hi = 0.,duration
             if shot.data.get("cuts"):
                 _,lo,hi = shot.interval(t)
+            # Many samples of smooth motion: two poses go up, the GPU makes the rest.
+            # Motion a line cannot follow takes a pose per sample, as does a changing cast.
+            if total>8 and interval and plan["lighting"]=="raster" and not plan.get("aperture") and hasattr(renderer,"sweep"):
+                near, far = max(lo,t-interval/2), min(hi,t+interval/2)
+                ends = [pose_at(near), pose_at(near+.4*(far-near)), pose_at(far)]
+                try:
+                    if not straight(*ends, .4, h):
+                        raise ValueError("Motion needs a pose per sample")
+                    frame = renderer.sweep(ends[0], ends[2], t)
+                except ValueError:
+                    pass
+                else:
+                    if action == "preview":
+                        report["framing"] = framing(shot, *pose_at(t), w/h)
+                    return frame
             if total==1 or not interval or action=="preview":
                 scene, camera = pose_at(t)
             else:

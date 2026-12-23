@@ -16,7 +16,7 @@ struct CoreView {
     float4 viewportAndFlags; // width, height, shadows, mirror (-1 render, 0 off, 1 sample)
     float4 weather; // clouds, stars, diffuse sample count, exposure multiplier
     float4 shutter; // NDC jitter XY, zero-based sample index, sample count
-    float4 finish;  // highlight diffusion, detail, nominal frame time, unused
+    float4 finish;  // highlight diffusion, detail, nominal frame time, place within the shutter
     float4 lamp;    // area light center and radius in metres, zero radius = sun
 };
 
@@ -32,8 +32,14 @@ struct CoreObject {
     const device packed_float3 *surface; // albedo and finish pairs of a figure
     const device float *smoke;           // or one plume seed per vertex
     const device uint *corners;          // shared vertices, three per triangle
-    ulong unused;
+    const device CoreObject *later;      // the same object as the shutter closes, or null
 };
+
+// One upload holds both ends of the exposure. Every sample in between is made
+// here, so smooth motion costs draws and never another pose.
+inline float coreMoment(const device CoreObject &o, constant CoreView &view) {
+    return o.later ? view.finish.w : 0.f;
+}
 
 inline float3 corePoint(const device CoreObject &o, uint i) {
     float4 p = float4(float3(o.points[i]),1.f);
@@ -64,6 +70,7 @@ struct CoreVaryings {
     float reflection, emission, tag;
     float optics [[flat]];
     float4 lightClip [[centroid_perspective]];
+    float3 local; // the mesh's own coordinates
 };
 
 // The source camera convention is Z in [-w,w]. Metal clips at [0,w].
@@ -75,7 +82,11 @@ inline float4 coreProject(float4 p) {
 vertex float4 coreCaster(uint i [[vertex_id]], uint id [[instance_id]],
                          const device CoreObject *objects [[buffer(0)]],
                          constant CoreView &view [[buffer(1)]]) {
-    float4 p = coreProject(view.sunMatrix * float4(corePoint(objects[id],i), 1));
+    const device CoreObject &o = objects[id];
+    float s = coreMoment(o,view);
+    float3 at = corePoint(o,i);
+    if (s > 0.f) at = mix(at,corePoint(*o.later,i),s);
+    float4 p = coreProject(view.sunMatrix * float4(at, 1));
     // Shadow UVs grow upward in light space. Keep the corresponding rows in
     // increasing memory order so caster and receiver slopes share one basis.
     p.y = -p.y;
@@ -181,9 +192,19 @@ vertex CoreVaryings coreGeometry(uint i [[vertex_id]], uint id [[instance_id]],
                                 const device CoreObject *objects [[buffer(0)]],
                                 constant CoreView &view [[buffer(1)]]) {
     const device CoreObject &o = objects[id];
-    float4 p = float4(corePoint(o,i), 1);
-    return {coreProject(view.camera * p), p.xyz, coreNormal(o,i), coreAlbedo(o,i), coreFinish(o,i),
-            o.turn[0].w, o.turn[1].w, o.turn[2].w, o.albedo.w, view.sunMatrix * p};
+    float s = coreMoment(o,view);
+    float3 at = corePoint(o,i), normal = coreNormal(o,i), albedo = coreAlbedo(o,i);
+    float emission = o.turn[1].w;
+    if (s > 0.f) {
+        const device CoreObject &end = *o.later;
+        at = mix(at,corePoint(end,i),s);
+        normal = normalize(mix(normal,coreNormal(end,i),s));
+        albedo = mix(albedo,coreAlbedo(end,i),s);
+        emission = mix(emission,end.turn[1].w,s);
+    }
+    float4 p = float4(at, 1);
+    return {coreProject(view.camera * p), p.xyz, normal, albedo, coreFinish(o,i),
+            o.turn[0].w, emission, o.turn[2].w, o.albedo.w, view.sunMatrix * p, float3(o.points[i])};
 }
 
 inline float coreGrain(float3 p) {
