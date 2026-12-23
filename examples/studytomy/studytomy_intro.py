@@ -222,6 +222,9 @@ def letter(ch):
     if ch == "pi":
         return join(_slab([(-.5, .78), (.5, .78), (.5, .96), (-.5, .96)]),
                     _slab([(-.3, 0), (-.13, 0), (-.13, .8), (-.3, .8)]), _slab([(.13, 0), (.3, 0), (.3, .8), (.13, .8)]))
+    if ch == "sigma":
+        return join(_slab([(-.4, 0), (.45, 0), (.45, .18), (-.4, .18)]), _slab([(-.4, .82), (.45, .82), (.45, 1), (-.4, 1)]),
+                    _slab([(-.08, .5), (.14, .5), (-.16, .82), (-.4, .82)]), _slab([(-.4, .18), (-.16, .18), (.14, .5), (-.08, .5)]))
     if ch == "+":
         return join(_slab([(-.5, .41), (.5, .41), (.5, .59), (-.5, .59)]), _slab([(-.09, 0), (.09, 0), (.09, 1), (-.09, 1)]))
     raise ValueError(ch)
@@ -239,6 +242,59 @@ def brain_surface(d):
 
 
 @lru_cache(None)
+def _icosa_vertices():
+    g = (1 + 5 ** .5) / 2
+    v = np.array([(-1, g, 0), (1, g, 0), (-1, -g, 0), (1, -g, 0), (0, -1, g), (0, 1, g),
+                  (0, -1, -g), (0, 1, -g), (g, 0, -1), (g, 0, 1), (-g, 0, -1), (-g, 0, 1)], float)
+    v /= np.linalg.norm(v[0])
+    edges = {(i, j) for i in range(12) for j in range(i + 1, 12) if abs(np.linalg.norm(v[i] - v[j]) - 1.0515) < .05}
+    return v, edges
+
+
+@lru_cache(None)
+def buckyball():
+    """A carbon-60 cage: atoms and bonds of a truncated icosahedron, radius about one."""
+    v, edges = _icosa_vertices()
+    at = lambda i, j: v[i] + (v[j] - v[i]) / 3
+    bonds = [(at(i, j), at(j, i)) for i, j in edges]
+    for i in range(12):
+        near = [j for j in range(12) if (min(i, j), max(i, j)) in edges]
+        for a in near:
+            for b in near:
+                if a < b and (a, b) in edges:
+                    bonds.append((at(i, a), at(i, b)))
+    atoms = np.unique(np.round(np.array([p for b in bonds for p in b]), 6), axis=0)
+    scale = 1 / np.linalg.norm(atoms[0])
+    return sticks([(a * scale, b * scale) for a, b in bonds], .035, 6), balls(atoms * scale, .075)
+
+
+@lru_cache(None)
+def nanotube(rings=14, around=10, radius=.5, step=.2):
+    """A rolled lattice tube along Z, centred on the origin."""
+    atom = lambda m, n: np.array([radius * cos(tau * (n + .5 * (m % 2)) / around),
+                                  radius * sin(tau * (n + .5 * (m % 2)) / around), (m - rings / 2) * step])
+    bonds, atoms = [], []
+    for m in range(rings):
+        for n in range(around):
+            atoms.append(atom(m, n))
+            if m + 1 < rings:
+                bonds += [(atom(m, n), atom(m + 1, n)), (atom(m, n), atom(m + 1, n - 1 + (m % 2)))]
+    return sticks(bonds, .022, 5), balls(np.array(atoms), .05)
+
+
+@lru_cache(None)
+def flat_ring(inner, outer, pieces=96, depth=.03):
+    """A flat annulus in the XY plane, like Saturn's rings."""
+    parts = []
+    for k in range(pieces):
+        a0, a1 = tau * k / pieces, tau * (k + 1.02) / pieces
+        parts.append(_slab([(inner * cos(a0), inner * sin(a0)), (outer * cos(a0), outer * sin(a0)),
+                            (outer * cos(a1), outer * sin(a1)), (inner * cos(a1), inner * sin(a1))][::-1], depth))
+    m = join(*parts)
+    turn = lambda a: np.column_stack([a[:, 0], -a[:, 2], a[:, 1]])
+    return Mesh(turn(m.positions) + [0, 0, 0], turn(m.normals))
+
+
 def icosphere(level=5):
     """Unit sphere vertices and triangles by repeated subdivision of an icosahedron."""
     g = (1 + 5 ** .5) / 2
@@ -264,12 +320,27 @@ def icosphere(level=5):
     return np.array(verts), np.array(f)
 
 
+def brain_gyri(d):
+    """Rounded, winding folds like the logo's lobes, instead of a grid of stripes."""
+    side = np.where(d[:, 1] >= 0, 1., -1.)
+    x, y, z = d[:, 0], d[:, 1], d[:, 2]
+    fold = (np.sin(6.5 * x + 2.2 * np.sin(3.1 * z + 1.7 * side) + 1.1 * np.sin(2.3 * y))
+            + .85 * np.sin(7.5 * z + 1.9 * np.sin(3.7 * x + side) + .6)
+            + .35 * np.sin(11 * (x + z) + 2 * side))
+    fold /= 2.2
+    r = 1 + .03 * np.tanh(2.0 * fold)
+    zz = np.where(z < 0, z * (.72 + .18 * np.exp(-((x + .1) / .45) ** 2)), z * (1 + .1 * np.clip(-x, 0, 1)))
+    gap = .07 * np.exp(-(y / .09) ** 2)  # the cleft between the two halves
+    p = np.column_stack([2.3 * x * r, (1.0 * y * r) + .1 * side, 1.5 * zz * r * (1 - gap)])
+    return p, fold
+
+
 @lru_cache(None)
 def brain_sculpture():
     """The assembled brain as smooth sculpted surfaces: raised folds and the grooves between them."""
     d, faces = icosphere(5)
     keep_v = ~((d[:, 2] < -.45) & (d[:, 0] > .35))
-    pts, fold = brain_surface(d)
+    pts, fold = brain_gyri(d)
     # Deeper, rounder folds than the particle targets, for a sculpted look.
     tri = pts[faces]
     n = np.cross(tri[:, 1] - tri[:, 0], tri[:, 2] - tri[:, 0])
@@ -278,9 +349,11 @@ def brain_sculpture():
         np.add.at(vn, faces[:, k], n)
     vn /= np.linalg.norm(vn, axis=1, keepdims=True) + 1e-9
     ok = keep_v[faces].all(axis=1)
-    ridge = (fold[faces].mean(axis=1) >= 0) & ok
+    ridge = ok  # one glossy surface; occlusion and reflections draw the grooves
     groove = (~ridge) & ok
     def mesh(sel):
+        if not sel.any():
+            return None
         idx = faces[sel].ravel()
         return Mesh(pts[idx], vn[idx])
     # Cerebellum and brain stem.
@@ -293,10 +366,28 @@ def brain_sculpture():
         np.add.at(cvn, cf[:, k], cn)
     cvn /= np.linalg.norm(cvn, axis=1, keepdims=True) + 1e-9
     cereb = Mesh(cp[cf.ravel()], cvn[cf.ravel()])
+    # Raised lobes like the logo's: thick rounded ribbons that sweep front to back
+    # over a dark body, each ending in a ball.
+    ribbons, tips = [], []
+    for side in (-1., 1.):
+        for k, (phi0, th0, th1) in enumerate(((.18, .16, .80), (.50, .12, .86), (.84, .15, .80), (1.16, .20, .72), (1.46, .26, .64))):
+            th = np.linspace(np.pi * th0, np.pi * th1, 80)
+            phi = phi0 + .22 * np.sin(3.3 * th + 1.7 * k + side) + .08 * np.sin(9 * th + k)
+            ring = np.sin(th)
+            d = np.column_stack([-np.cos(th), side * ring * np.sin(phi), ring * np.cos(phi)])
+            d /= np.linalg.norm(d, axis=1, keepdims=True)
+            q, _ = brain_gyri(d)
+            q = q * 1.035
+            cut = 30 + 7 * k  # break each fold in two, like the logo's separate lobes
+            for part in (q[:cut], q[cut + 6:]):
+                ribbons.append(tube(part, .16 - .012 * k, 12))
+                tips.append(part[0])
+                tips.append(part[-1])
+    lobes = join(*ribbons, balls(np.array(tips), .17))
     # The logo's stem: two strokes meeting in a V below the brain.
     stem = join(tube(np.array([(.75, 0, -1.0), (.35, 0, -2.2), (.15, 0, -3.0)]), .11, 12),
                 tube(np.array([(.05, 0, -.8), (.1, 0, -2.0), (.15, 0, -3.0)]), .11, 12))
-    return mesh(ridge), mesh(groove), cereb, stem
+    return mesh(ridge), lobes, cereb, stem
 
 
 @lru_cache(None)
@@ -473,6 +564,20 @@ def scene2(s, t):
             colour = RED if kind == "pi" else (WHITE if k % 3 else ORANGE)
             s.add(letter(kind), colour, p, 1.5 if kind == "pi" else 2.2, (0, 0, -25 + 30 * sin(u * .5 + k)),
                   metallic=.9, roughness=.16, emission=.08, tag=3)
+    # A ringed planet, a carbon cage and a lattice tube drift past early in the flight.
+    sat = (7.6, 40.0, 2.6)
+    s.add("sphere", "#e9a35a", sat, 1.7, (0, 0, 8 * u), metallic=.2, roughness=.45, emission=.05, tag=3)
+    tilt = (-18, 14, 0)
+    for inner, outer, col in ((2.2, 2.8, "#f1e3cf"), (2.9, 3.1, ORANGE), (3.2, 3.7, "#c9d6e2")):
+        s.add(flat_ring(inner, outer), col, sat, 1, tilt, metallic=.5, roughness=.3, emission=.06, tag=3)
+    for pos, size, rot in (((1.7, 5.2, 2.6), .75, (20 * u, 15, 30 * u)), ((-1.9, 40, 2.4), .9, (25 * u, 0, 18 * u))):
+        bonds, atoms = buckyball()
+        s.add(bonds, "#24435c", pos, size, rot, metallic=.8, roughness=.25, tag=3)
+        s.add(atoms, WHITE, pos, size, rot, metallic=.6, roughness=.25, emission=.08, tag=3)
+    bonds, atoms = nanotube()
+    for pos, rot in (((1.1, 7.6, .4), (60, 0, 40 + 22 * u)), ((-2.2, 27, 2.6), (75, 0, -30 + 18 * u))):
+        s.add(bonds, "#2a5a7c", pos, 1.1, rot, metallic=.85, roughness=.22, tag=3)
+        s.add(atoms, WHITE if pos[1] < 10 else ORANGE, pos, 1.1, rot, metallic=.6, roughness=.25, emission=.1, tag=3)
     # Dust of light that streams past the camera.
     rng = np.random.default_rng(21)
     dust = rng.uniform([-9, 0, -3], [9, 70, 6], (700, 3))
@@ -497,14 +602,14 @@ def scene3(s, t):
     s.add("ring", ORANGE, (0, 0, .3), 3.7, tube=.018, emission=.5, metallic=1, tag=3, shadow=False)
     # Right half: cover and page block, fixed.
     s.add(box(W, D, T), NAVY, (W / 2, 0, z0), metallic=.6, roughness=.3, tag=3, name="cover")
-    s.add(page_fan(W * .95, D * .94, P), "#e2d8c6", (0, 0, z0 + T), roughness=.7, tag=2, shadow=True)
+    s.add(page_fan(W * .95, D * .94, P), "#a89c88", (0, 0, z0 + T), roughness=.7, tag=2, shadow=True)
     for y in (-D / 2, D / 2):
         s.add(box(W, .07, .05), ORANGE, (W / 2, y, z0 + T * .4), metallic=1, roughness=.2, tag=3)
     # Left half turns about the spine, from closed (180) to open (0).
     angle = 180 * (1 - open_)
     hinge = (0, 0, z0)
     s.add(box(W, D, T), NAVY, hinged(hinge, angle, (-W / 2, 0, 0)), 1, (0, angle, 0), metallic=.6, roughness=.3, tag=3)
-    s.add(page_fan(W * .95, D * .94, P, -1), "#e2d8c6", hinged(hinge, angle, (0, 0, T)), 1, (0, angle, 0),
+    s.add(page_fan(W * .95, D * .94, P, -1), "#a89c88", hinged(hinge, angle, (0, 0, T)), 1, (0, angle, 0),
           roughness=.7, tag=2)
     for y in (-D / 2, D / 2):
         s.add(box(W, .07, .05), ORANGE, hinged(hinge, angle, (-W / 2, y, T * .4)), 1, (0, angle, 0), metallic=1, tag=3)
@@ -520,8 +625,8 @@ def scene3(s, t):
         if f <= 0 or f >= 1:
             continue
         ang = 180 * f
-        s.add(box(W * .93, D * .9, .01), "#fffaf2", hinged((0, 0, top), ang, (W * .93 / 2, 0, 0)), 1, (0, ang, 0),
-              roughness=.8, emission=.25, tag=2, shadow=False)
+        s.add(box(W * .93, D * .9, .01), "#c9bfad", hinged((0, 0, top), ang, (W * .93 / 2, 0, 0)), 1, (0, ang, 0),
+              roughness=.8, emission=.06, tag=2, shadow=False)
     glow = ease(seg(t, 18.6, 20.0))
     lift = ease(seg(t, 19.0, 21.6))
     if t > 18.6:
@@ -553,6 +658,18 @@ def scene3(s, t):
             rr = (1.1 + .35 * j) * pl + .01
             s.add("sphere", WHITE if j else RED, (px + rr * cos(a), rr * sin(a) * .5, pz + rr * sin(a) * .86),
                   .11 * pl + .01, metallic=.6, tag=3)
+    # Letters and small solids lift off the pages.
+    for k, (kind, col, x, y, h, size) in enumerate((("B", "#8fb4cc", -1.1, -.7, 1.5, .55), ("A", ORANGE, -.35, -1.0, 1.1, .5),
+                                                    ("pi", "#8fb4cc", 1.6, .9, 1.3, .4), ("sigma", RED, -2.3, .4, 2.8, .5))):
+        f = ease(seg(t, 19.8 + .35 * k, 22.4 + .35 * k))
+        if f > 0:
+            s.add(letter(kind), col, (x, y, top + .05 + h * f), size * f + .01, (0, 0, -20 + 15 * sin(t * .6 + k)),
+                  metallic=.85, roughness=.2, emission=.05, tag=3)
+    for k, (x, y, h, col) in enumerate(((2.0, -1.2, 2.5, ORANGE), (-2.1, -1.4, 3.1, "#5f7f96"), (2.4, .6, 2.0, RED))):
+        f = ease(seg(t, 20.2 + .4 * k, 22.8 + .4 * k))
+        if f > 0:
+            s.add(batch(OCTA, [[0, 0, 0]], [1]), col, (x, y, top + h * f), (.3 if k != 1 else .4) * f + .01,
+                  (35 * t + 40 * k, 30, 20 * t), metallic=.85, roughness=.22, emission=.05, tag=3)
     # A molecule turns above the spine.
     mo = ease(seg(t, 20.4, 23.0))
     if mo > 0:
@@ -563,7 +680,7 @@ def scene3(s, t):
         s.add(st, WHITE, (0, .9, mz), m, rot, metallic=.8, tag=3)
         s.add(c1, "#2a5a7c", (0, .9, mz), m, rot, metallic=.9, roughness=.2, tag=3)
         s.add(h1, ORANGE, (0, .9, mz), m, rot, metallic=.6, emission=.2, tag=3)
-    eye = path([(16, (-1.0, -8.8, 6.2)), (19.2, (-3.2, -7.4, 3.9)), (22.6, (2.8, -7.2, 3.3)), (26, (5.8, -4.2, 3.6))], t)
+    eye = path([(16, (-1.0, -8.8, 6.2)), (19.2, (-3.0, -7.0, 3.4)), (22.6, (1.8, -6.0, 2.2)), (26, (5.2, -3.8, 3.0))], t)
     aim = path([(16, (0, 0, .6)), (19.2, (0, 0, 1.0)), (22.6, (-.2, 0, 1.9)), (26, (.4, .3, 2.1))], t)
     s.camera(eye, aim, 40)
 
@@ -649,11 +766,12 @@ def scene5(s, t, settle=0.0):
         lerp((-12,), (-90,), ease_in_out(seg(t, 46, 49.6)))[0]
     a = np.radians(az)
     # The sun sits low behind the brain, whichever way the camera turns.
-    sky_navy(s, deep=.9, stars=.25, fog=.014, direction=(-cos(a) * .99, -sin(a) * .99, .08), power=2.4)
+    sun = a + np.radians(22)  # the sun sits low beside the brain, not behind it
+    sky_navy(s, deep=.9, stars=.25, fog=.014, direction=(-cos(sun) * .999, -sin(sun) * .999, .015), power=2.4)
     s.water(0, color="#011a2c", tag=6)
     s.add(city(), "#06182a", (0, 0, 0), (1, 1, .45), (0, 0, az + 90), metallic=.7, roughness=.3, tag=6, shadow=False)
-    for k, (r, c, e) in enumerate(((3.2, ORANGE, 1.6), (5.4, WHITE, .9), (8.0, ORANGE, 1.2), (11.5, WHITE, .6))):
-        s.add("ring", c, (0, 0, .02), r, (0, 0, 0), tube=.05 / r, emission=e, metallic=1, tag=7, shadow=False)
+    for k, (r, c, e) in enumerate(((3.2, ORANGE, .8), (5.4, WHITE, .35), (8.0, ORANGE, .55), (11.5, WHITE, .25))):
+        s.add("ring", c, (0, 0, .02), r, (0, 0, 0), tube=.022 / r, emission=e, metallic=1, tag=7, shadow=False)
     centre = np.array([0, 0, 3.0])
     pts, start, size, spin, kind, fold = brain_targets()
     delay = 35.9 + kind * 2.8
@@ -683,10 +801,9 @@ def scene5(s, t, settle=0.0):
         ridges, grooves, cereb, stem = brain_sculpture()
         k = .9 + .1 * solid
         place = centre + [0, 0, 0]
-        s.add(ridges, ORANGE, place, k * breathe, metallic=.85, roughness=.16, emission=.06, tag=4, shadow=False,
+        s.add(ridges, "#082a45", place, k * breathe, metallic=.85, roughness=.14, tag=4, shadow=False,
               name="sculpture")
-        s.add(grooves, "#0b3350", place, k * breathe, metallic=.8, roughness=.22, tag=4, shadow=False)
-        s.add(cereb, RED, place, k * breathe, metallic=.8, roughness=.2, tag=4, shadow=False)
+        s.add(grooves, ORANGE, place, k * breathe, metallic=.85, roughness=.12, emission=.05, tag=4, shadow=False)
         s.add(stem, "#0b3350", place, k, metallic=.85, roughness=.2, tag=4, shadow=False)
     energy = ease(seg(t, 40.0, 43.0))
     if energy > 0:
@@ -698,16 +815,16 @@ def scene5(s, t, settle=0.0):
             fade = 1 - ease(seg(t, 47.0, 49.0))
             if fade <= 0:
                 continue
-            s.add(tube(p[:n] + centre, .018, 6), RED if k % 3 == 0 else ORANGE, emission=(.8 + 1.6 * energy) * fade,
+            s.add(tube(p[:n] * 1.03 + centre, .011, 6), WHITE if k % 3 == 0 else ORANGE, emission=(.6 + .9 * energy) * fade,
                   shadow=False, tag=7)
-            for j in range(2):
-                q = p[int(((t * .55 + j * .5 + k * .13) % 1) * (len(p) - 1))] + centre
-                s.add(balls([q], (.05 + .04 * energy) * fade + .001), WHITE if j else ORANGE,
+            for j in range(1):
+                q = p[int(((t * .55 + j * .5 + k * .13) % 1) * (len(p) - 1))] * 1.03 + centre
+                s.add(balls([q], (.03 + .015 * energy) * fade + .001), WHITE if j else ORANGE,
                       emission=(3 + 3 * energy) * fade, shadow=False, tag=7)
     if t < 46:
         az = path([(36, (-120,)), (40, (-75,)), (43, (-40,)), (46, (-12,))], t)[0]
         el = path([(36, (10,)), (40, (16,)), (43, (8,)), (46, (6,))], t)[0]
-        rad = path([(36, (22,)), (40, (13,)), (43, (11,)), (46, (11.5,))], t)[0]
+        rad = path([(36, (22,)), (40, (12,)), (43, (9.2,)), (46, (10.5,))], t)[0]
         a, e = np.radians(az), np.radians(el)
         tgt = centre + [0, 0, -.2]
         s.camera(tgt + rad * np.array([cos(a) * cos(e), sin(a) * cos(e), sin(e)]), tgt, 40)
@@ -718,7 +835,7 @@ def scene6(s, t):
     scene5(s, t)
     u = ease_in_out(seg(t, 46, 49.6))
     a = np.radians(lerp((-12,), (-90,), u)[0])
-    rad = lerp((11.5,), (18.9,), u)[0]
+    rad = lerp((10.5,), (18.9,), u)[0]
     tgt = np.array(lerp((0, 0, 2.8), (0.15, 0, 0.9), u))
     eye = tgt + rad * np.array([cos(a), sin(a), 0]) + [0, 0, lerp((.9,), (0,), u)[0]]
     s.camera(eye, tgt, lerp((40,), (33,), u)[0])
@@ -746,15 +863,15 @@ float3 sunDir = view.directionAndPower.xyz;
 float low = smoothstep(.42, .08, sunDir.z);
 float n2 = fbm3(ray*6.7 + float3(3., t*.008, 1.));
 float wisp = smoothstep(.40, .80, n)*(.55 + .9*n2);
-float space = 1. - .6*low;
+float space = 1. - .9*low;
 sky *= 1. - .5*smoothstep(.56, .34, n2)*space;
 sky += (float3(.02, .09, .19)*wisp*.8 + float3(.05, .17, .30)*pow(wisp, 3.)*.35)*space;
 // A big warm sun low over the horizon in the sunset scenes.
 float3 toward = normalize(float3(sunDir.x, sunDir.y, max(sunDir.z, .03)));
 float c = max(dot(ray, toward), 0.);
 float hz = exp(-abs(ray.z)*7.);
-sky += low*(float3(1., .36, .09)*pow(c, 220.)*1.4 + float3(.85, .20, .06)*pow(c, 18.)*.6
-            + float3(.55, .10, .05)*pow(c, 3.)*.35*hz + float3(1., .72, .40)*smoothstep(.9990, .9996, c)*2.);
+sky += low*(float3(1., .40, .10)*pow(c, 140.)*.9 + float3(.90, .22, .06)*pow(c, 30.)*.45
+            + float3(.60, .10, .05)*pow(c, 5.)*.22*hz);
 sky = mix(sky, sky*float3(1.1, .75, .7), low*.35*(1. - h));
 // Soft studio panels behind the camera in the opening, seen only in reflections.
 float studio = 1. - smoothstep(7., 7.6, t);
@@ -775,7 +892,11 @@ if (tag == 1.) {
     float energy = smoothstep(40., 43., t) - .45*smoothstep(48.5, 51., t);
     float wave = pow(saturate(sin(dot(p, float3(.55, .25, .8))*3.2 - t*4.5)), 14.);
     float wave2 = pow(saturate(sin(dot(p, float3(-.7, .4, .3))*4.1 - t*3.1)), 18.);
-    rgb += (float3(1., .48, .12)*wave + float3(.84, .16, .15)*wave2)*energy*.6;
+    rgb += (float3(1., .48, .12)*wave + float3(.84, .16, .15)*wave2)*energy*.22;
+    float3 qq = (p - float3(0., 0., 3.))/float3(2.3, 1., 1.5);
+    float formed = smoothstep(38.6, 40.6, t);
+    float3 tint = mix(float3(1.0, .42, .62), float3(1.0, 1.0, 1.0), smoothstep(-.55, .35, qq.x));
+    rgb = mix(rgb, rgb*tint, formed);
     rgb += float3(.7, .82, 1.)*edge*.22;
     float b = smoothstep(46.6, 49.4, t);
     float3 q = (p - float3(0., 0., 3.))/float3(2.3, 1., 1.5);
