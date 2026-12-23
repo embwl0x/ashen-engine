@@ -1,14 +1,15 @@
 """Native Metal port of Ashen Core 0.1.0rc6 renderer.py.
 
 Copyright 2026 Nick, Apache-2.0. See Ashen Core/NOTICE and LICENSE.txt.
-Studio can retain immutable scene geometry across camera samples.
+Meshes stay on the GPU in their own coordinates. Each pose sends one short
+record per object, and the GPU places, shades and traces the shared meshes.
 """
 import ctypes as ct
-from functools import cache
+from functools import cache, lru_cache, partial
 from itertools import product
 from pathlib import Path
 from threading import RLock
-from weakref import finalize
+from weakref import finalize, ref
 
 import numpy as np
 
@@ -26,8 +27,18 @@ def _library():
     ptr, uint, size, char = ct.c_void_p, ct.c_uint, ct.c_size_t, ct.c_char_p
     lib.ashen_core_create.argtypes = [uint, uint, uint, uint, char, char, size, uint, uint, uint]
     lib.ashen_core_create.restype = ptr
-    lib.ashen_core_draw.argtypes = [ptr, ptr, size, ptr, size, ptr, ptr, ptr, char, size]
+    lib.ashen_core_draw.argtypes = [ptr, ptr, ptr, ptr, size, ptr, ptr, ct.c_int, char, size]
     lib.ashen_core_draw.restype = ct.c_int
+    lib.ashen_core_read.argtypes = [ptr, uint, ptr, char, size]
+    lib.ashen_core_read.restype = ct.c_int
+    lib.ashen_mesh_create.argtypes = [ptr, ptr, ptr, ptr, ptr, uint, size, size, char, size]
+    lib.ashen_mesh_create.restype = ptr
+    lib.ashen_mesh_release.argtypes = [ptr, ptr]
+    lib.ashen_mesh_release.restype = None
+    lib.ashen_mesh_matches.argtypes = [ptr, ptr, ptr, ptr, ptr]
+    lib.ashen_mesh_matches.restype = ct.c_int
+    lib.ashen_mesh_bounds.argtypes = [ptr, ptr, ptr, size, ptr]
+    lib.ashen_mesh_bounds.restype = None
     lib.ashen_core_close.argtypes = [ptr]
     lib.ashen_core_close.restype = None
     lib.ashen_core_features.argtypes = [char, size]
@@ -45,60 +56,56 @@ def capabilities():
                 metalfx_spatial=bool(flags & 2), hevc_hardware_1080p=bool(flags & 4))
 
 
-def _geometry(scene, shadows):
-    items = scene.objects
-    if not items:
-        return np.empty((0, 16), "f4"), None
-    transforms = np.asarray([item.transform for item in items])
-    inverse = np.linalg.inv(transforms)
-    sizes = [len(item.mesh.positions) for item in items]
-    vertices = np.empty((sum(sizes), 16), "f4")
-    attributes = {}
-    start = 0
-    for i, item in enumerate(items):
-        mat = item.material
-        key = (mat,item.casts_shadow)
-        if key not in attributes:
-            packed = (round(getattr(mat,'transmission',0)*255)
-                      + 256*round(getattr(mat,'brush',0)*255)
-                      + 65536*round(getattr(mat,'thickness',0)*1000))
-            attributes[key] = (*mat.linear_rgb(), mat.roughness, mat.metallic, mat.grain, mat.reflection,
-                               getattr(mat, 'emission', 0), getattr(mat, 'tag', 0),
-                               packed if item.casts_shadow else -packed-1)
-        end = start + sizes[i]
-        chunk = vertices[start:end]
-        if np.array_equal(transforms[i],np.eye(3)):
-            chunk[:,:3] = item.mesh.positions
-            chunk[:,3:6] = item.mesh.normals
-        else:
-            chunk[:, :3] = item.mesh.positions @ transforms[i].T
-            chunk[:, 3:6] = item.mesh.normals @ inverse[i]
-        if np.any(item.position):
-            chunk[:,:3] += item.position
-        chunk[:, 6:] = attributes[key]
-        if hasattr(item.mesh, "surface"):
-            chunk[:, 6:12] = item.mesh.surface
-        elif hasattr(item.mesh, "smoke"):
-            # Grain is otherwise in [0, 1]. Reserve [2, 3] for plume seeds.
-            chunk[:, 11] = 2 + item.mesh.smoke
-        start = end
-    normals = vertices[:, 3:6]
-    normals /= np.linalg.norm(normals, axis=1, keepdims=True)
-    casters = None
-    if shadows:
-        if all(item.casts_shadow for item in items):
-            casters = np.ascontiguousarray(vertices[:,:3])
-        else:
-            mask = np.repeat([item.casts_shadow for item in items], sizes)
-            if mask.any():
-                casters = vertices[mask,:3]
-    return vertices, casters
+@lru_cache(maxsize=4096)
+def _finish(mat, casts):
+    """Material fields in record order, colour in linear light."""
+    packed = (round(getattr(mat, 'transmission', 0)*255)
+              + 256*round(getattr(mat, 'brush', 0)*255)
+              + 65536*round(getattr(mat, 'thickness', 0)*1000))
+    return (mat.reflection, getattr(mat, 'emission', 0), getattr(mat, 'tag', 0),
+            *mat.linear_rgb(), packed if casts else -packed-1,
+            mat.roughness, mat.metallic, mat.grain, 0)
 
 
-def _sun_matrix(positions, direction):
-    if positions is None:
-        return np.eye(4)
-    low, high = positions.min(axis=0), positions.max(axis=0)
+class _Upload:
+    """The GPU copy of one Mesh, and the arrays it was made from."""
+
+    def __init__(self, renderer, mesh, arrays):
+        self.arrays = arrays
+        points, normals, extra, corners = arrays
+        self._read()
+        # Read-only arrays cannot change under us. Check the others each pose.
+        self.fixed = all(a is None or not a.flags.writeable for a in arrays)
+        self.count = len(points)
+        detail = 0 if extra is None else (1 if extra.ndim == 1 else 6)
+        if extra is not None and self.data[2].size != self.count*detail:
+            raise ValueError("Surface detail needs one plume seed or six floats per vertex")
+        error = ct.create_string_buffer(1024)
+        self.handle = renderer._lib.ashen_mesh_create(
+            renderer._handle, *self._pointers(), detail, self.count,
+            0 if corners is None else len(corners), error, len(error))
+        if not self.handle:
+            raise RuntimeError(error.value.decode(errors="replace"))
+
+    def _read(self):
+        # Keep the converted arrays. The bounds scan reads the points again.
+        self.data = [None if a is None else np.ascontiguousarray(a, kind)
+                     for a, kind in zip(self.arrays, ("f4", "f4", "f4", np.uint32))]
+        self.address = self.data[0].ctypes.data
+
+    def _pointers(self):
+        return [None if a is None else a.ctypes.data for a in self.data]
+
+    def current(self, renderer, arrays):
+        if any(a is not b for a, b in zip(arrays, self.arrays)):
+            return False
+        if self.fixed:
+            return True
+        self._read()
+        return bool(renderer._lib.ashen_mesh_matches(self.handle, *self._pointers()))
+
+
+def _sun_matrix(low, high, direction):
     centre = (low + high) / 2
     span = max(float(np.linalg.norm(high - low)), 1.0)
     view = view_matrix(centre + direction * (span + 1), centre)
@@ -156,6 +163,9 @@ class Renderer:
         flags |= (16 if film else 0) | (32 if subframes>1 else 0)
         self._lock = RLock()
         self._geometry_key = self._packed = self._uploaded = None
+        self._meshes = {}
+        self._gone = []
+        self._outputs = [0, 1, 2]
         self._lib = _library()
         if source is None:
             source = (_MAC / "metal/Core.metal").read_bytes()
@@ -197,12 +207,73 @@ class Renderer:
         with self._lock:
             self._release()
             self._packed = self._uploaded = None
+            self._meshes.clear()
 
     def __enter__(self):
         return self
 
     def __exit__(self, *exc):
         self.close()
+
+    def _mesh(self, mesh):
+        """Upload a mesh the first time it appears. It leaves with the object."""
+        key = id(mesh)
+        arrays = (mesh.positions, mesh.normals,
+                  getattr(mesh, "surface", None) if hasattr(mesh, "surface") else getattr(mesh, "smoke", None),
+                  getattr(mesh, "corners", None))
+        entry = self._meshes.get(key)
+        if entry is not None:
+            if entry.current(self, arrays):
+                return entry
+            self._lib.ashen_mesh_release(self._handle, entry.handle)
+            del self._meshes[key]
+        entry = _Upload(self, mesh, arrays)
+        gone = self._gone
+        # The callback may run on any thread. Free the memory at the next pose.
+        entry.watch = ref(mesh, lambda _: gone.append((key, entry_ref())))
+        entry_ref = ref(entry)
+        self._meshes[key] = entry
+        return entry
+
+    def _place(self, scene, shadows):
+        while self._gone:
+            key, entry = self._gone.pop()
+            if entry is not None and self._meshes.get(key) is entry:
+                self._lib.ashen_mesh_release(self._handle, entry.handle)
+                del self._meshes[key]
+        items = scene.objects
+        count = len(items)
+        direction = unit(scene.sun.direction, "sun direction")
+        if not count:
+            return np.empty((0, 32), "f4"), None, None, False, np.eye(4), items
+        uploads = [self._mesh(item.mesh) for item in items]
+        handles = np.array([u.handle for u in uploads], np.uint64)
+        casts = np.array([item.casts_shadow for item in items], np.uint8)
+        turns = np.asarray([item.transform for item in items], float)
+        places = np.asarray([item.position for item in items], float)
+        records = np.empty((count, 32), "f4")
+        grid = records[:, :12].reshape(count, 3, 4)
+        grid[:, :, :3] = turns
+        grid[:, :, 3] = places
+        finish = np.array([_finish(item.material, item.casts_shadow) for item in items], "f4")
+        grid = records[:, 12:24].reshape(count, 3, 4)
+        grid[:, :, :3] = np.linalg.inv(turns).transpose(0, 2, 1)
+        grid[:, :, 3] = finish[:, :3]
+        records[:, 24:] = finish[:, 3:]
+        lit = np.flatnonzero(casts) if shadows else ()
+        light = np.eye(4)
+        if len(lit):
+            box = np.empty((len(lit), 6), "f4")
+            points = np.array([uploads[i].address for i in lit], np.uint64)
+            sizes = np.array([uploads[i].count for i in lit], np.uint64)
+            local = np.ascontiguousarray(turns[lit], "f4")
+            self._lib.ashen_mesh_bounds(points.ctypes.data, sizes.ctypes.data, local.ctypes.data,
+                                        len(lit), box.ctypes.data)
+            low = (box[:, :3] + places[lit]).min(axis=0)
+            high = (box[:, 3:] + places[lit]).max(axis=0)
+            light = _sun_matrix(low, high, direction)
+        # Hold the objects so their meshes outlive this pose on the GPU.
+        return records, handles, casts, len(lit) > 0, light, [item.mesh for item in items]
 
     def _prepare(self,scene,shadows):
         # Only immutable Studio geometry gets a token. Any moving pose,
@@ -211,14 +282,17 @@ class Renderer:
         key = (stamp,shadows,tuple(scene.sun.direction))
         if stamp is not None and self._geometry_key == key:
             return self._packed
-        vertices,casters = _geometry(scene,shadows)
-        packed = (vertices,casters,_sun_matrix(casters,unit(scene.sun.direction,"sun direction")))
+        packed = self._place(scene,shadows)
         self._device["geometry_packs"] += 1
         self._geometry_key = key
         self._packed = packed if stamp is not None else None
         return packed
 
     def render(self, scene: Scene, camera: Camera, *, shadows=True):
+        return self.still(scene, camera, shadows=shadows)()
+
+    def still(self, scene, camera, *, shadows=True):
+        """Start a frame of one frozen pose. Collect it like submit()."""
         # With a closed shutter only the camera sample changes. Expand the
         # refined meshes once, without caching across edits or moving poses.
         with self._lock:
@@ -229,6 +303,13 @@ class Renderer:
 
     def expose(self, poses, frame_time, *, shadows=True):
         """Serialize a complete exposure so two callers cannot mix samples."""
+        return self.submit(poses, frame_time, shadows=shadows)()
+
+    def submit(self, poses, frame_time, *, shadows=True):
+        """Start a frame and return a function that waits for its pixels.
+
+        Up to three frames can be under way. Collect them in any order.
+        """
         with self._lock:
             it = iter(poses)
             for i in range(self._subframes):
@@ -271,9 +352,8 @@ class Renderer:
         plane = float(scene.reflection_z) if reflection else 0.0
         if not np.isfinite([plane, scene.surface_time]).all():
             raise ValueError("reflection_z and surface_time must be finite")
-        vertices, casters, light = geometry
-        repeat = self._uploaded is geometry
-        if repeat:
+        records, handles, casts, shaded, light, _ = geometry
+        if self._uploaded is geometry:
             self._device["geometry_reuses"] += 1
 
         def view(matrix, position, mirror_mode):
@@ -285,10 +365,10 @@ class Renderer:
             values[12:] = [
                 (*position, plane), (*direction, scene.sun.power), (*color, scene.ambient),
                 (*horizon, scene.fog), (*zenith, scene.surface_time),
-                (*self._internal, casters is not None, mirror_mode),
+                (*self._internal, shaded, mirror_mode),
                 (getattr(scene, 'clouds', 0), getattr(scene, 'stars', 0), self._gi, self._exposure),
                 (*jitter, i, total),
-                (self._bloom, self._detail, frame_time, int(repeat)),
+                (self._bloom, self._detail, frame_time, 0),
                 (*getattr(scene,"area_position",(0,0,0)),getattr(scene,"area_radius",0)),
             ]
             return values
@@ -302,25 +382,41 @@ class Renderer:
             mirrored_eye[2] = 2 * plane - eye[2]
             reflected = view(vp @ mirror, mirrored_eye, -1)
 
-        rgb = None
-        if i+1==total:
-            rgb = (np.empty((self.height * 3 // 2, self.width), np.uint16) if self._hdr
-                   else np.empty((self.height, self.width, 3), np.uint8))
         error = ct.create_string_buffer(4096)
         with self._lock:
             if not self._release.alive:
                 raise RuntimeError("Renderer has been closed")
             self._uploaded = None
+            output = -1
+            if i+1==total:
+                if not self._outputs:
+                    raise RuntimeError("Collect an earlier frame before starting another")
+                output = self._outputs.pop()
             status = self._lib.ashen_core_draw(
-                self._handle, vertices.ctypes.data, len(vertices),
-                None if casters is None else casters.ctypes.data,
-                0 if casters is None else len(casters),
+                self._handle, records.ctypes.data,
+                None if handles is None else handles.ctypes.data,
+                None if casts is None else casts.ctypes.data, len(records),
                 main.ctypes.data, None if reflected is None else reflected.ctypes.data,
-                None if rgb is None else rgb.ctypes.data, error, len(error),
+                output, error, len(error),
             )
         if status:
+            if output >= 0:
+                self._outputs.append(output)
             raise RuntimeError(error.value.decode(errors="replace"))
-        # Retain a reference only when a later sample can reuse this buffer.
+        # Retain a reference only when a later sample can reuse this pose.
         if self._packed is geometry or i+1<total:
             self._uploaded = geometry
+        return partial(self._collect, output) if output >= 0 else None
+
+    def _collect(self, output):
+        rgb = (np.empty((self.height * 3 // 2, self.width), np.uint16) if self._hdr
+               else np.empty((self.height, self.width, 3), np.uint8))
+        error = ct.create_string_buffer(4096)
+        with self._lock:
+            if not self._release.alive:
+                raise RuntimeError("Renderer has been closed")
+            status = self._lib.ashen_core_read(self._handle, output, rgb.ctypes.data, error, len(error))
+            self._outputs.append(output)
+        if status:
+            raise RuntimeError(error.value.decode(errors="replace"))
         return rgb

@@ -1,4 +1,5 @@
 """Preview and stream the same camera samples through the native Metal backend."""
+from collections import deque
 import ctypes as ct
 from contextlib import redirect_stdout
 import sys
@@ -19,6 +20,7 @@ from .direct import CORE, Script
 from .scene import framing
 from .schema import Problem
 from .quality import resolve
+from .sculpt import triangle_count
 from .surfaces import Refinement
 
 ROOT = Path(__file__).resolve().parents[2]
@@ -35,12 +37,18 @@ def stream(path, draw, frames, fps, width, height, *, hdr):
     # The native loop consumes each contiguous RGB8 or P010 frame before calling again.
     callback = ct.CFUNCTYPE(ct.c_void_p, ct.c_int)
     pixels = error = None
+    ahead = deque()
+    started = 0
 
     @callback
     def get(index):
-        nonlocal pixels, error
+        nonlocal pixels, error, started
         try:
-            pixels = np.ascontiguousarray(draw(index/fps))
+            # Let the GPU work on the next frames while this one is encoded.
+            while started < min(frames, index+3):
+                ahead.append(draw(started/fps))
+                started += 1
+            pixels = np.ascontiguousarray(ahead.popleft()())
             if hdr:
                 if pixels.shape != (height*3//2,width) or pixels.dtype != np.uint16:
                     raise ValueError("Expected P010 at the requested dimensions")
@@ -144,7 +152,7 @@ def render(shot, action, args, revision):
             scene._static_token = object()
             frozen = scene
         if "triangles" not in report:
-            report.update(triangles=sum(len(o.mesh.positions)//3 for o in scene.objects),
+            report.update(triangles=sum(triangle_count(o.mesh) for o in scene.objects),
                           objects=len(scene.objects))
             if info:
                 report["geometry"] = info
@@ -165,7 +173,7 @@ def render(shot, action, args, revision):
             if action == "preview":
                 report["framing"] = framing(shot, scene, camera, w/h)
             if total == 1 or not interval:
-                return renderer.render(scene, camera)
+                return renderer.still(scene, camera)
             # Evaluate animation at actual shutter times, even for previews.
             def exposure():
                 for i in range(total):
@@ -174,7 +182,7 @@ def render(shot, action, args, revision):
                         yield pose_at(min(hi,max(lo,sample)))
                     else:
                         yield scene,camera
-            return renderer.expose(exposure(), t)
+            return renderer.submit(exposure(), t)
 
         if action == "render":
             codec = plan["codec"]
@@ -202,12 +210,12 @@ def render(shot, action, args, revision):
             times = np.linspace(0, max(0, duration - 1/fps), 6)
             sheet = Image.new("RGB", (w*3, h*2))
             for i, t in enumerate(times):
-                sheet.paste(Image.fromarray(draw(float(t))), (i%3*w, i//3*h))
+                sheet.paste(Image.fromarray(draw(float(t))()), (i%3*w, i//3*h))
             sheet.save(dest, quality=91)
             report.update(times=times.round(4).tolist())
         else:
             dest = directory/"preview.png"
-            pixels = draw(at)
+            pixels = draw(at)()
             save_png(dest, pixels)
             report["at"] = at
             luma = pixels[::4, ::4] @ [.2126, .7152, .0722]

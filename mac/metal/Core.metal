@@ -16,14 +16,44 @@ struct CoreView {
     float4 viewportAndFlags; // width, height, shadows, mirror (-1 render, 0 off, 1 sample)
     float4 weather; // clouds, stars, diffuse sample count, exposure multiplier
     float4 shutter; // NDC jitter XY, zero-based sample index, sample count
-    float4 finish;  // highlight diffusion, detail, nominal frame time, repeat pose
+    float4 finish;  // highlight diffusion, detail, nominal frame time, unused
     float4 lamp;    // area light center and radius in metres, zero radius = sun
 };
 
-struct CoreVertex {
-    packed_float3 point, normal, albedo, finish;
-    float reflection, emission, tag, optics;
+// A mesh stays on the GPU in its own coordinates. A pose is only a list of
+// these records in draw order, so moving an object rewrites 176 bytes.
+struct CoreObject {
+    float4 place[3];   // rows of the 3x4 local-to-world matrix
+    float4 turn[3];    // inverse transpose, w = reflection, emission, tag
+    float4 albedo;     // rgb, w = packed optics
+    float4 finish;     // roughness, metallic, grain
+    const device packed_float3 *points;
+    const device packed_float3 *normals;
+    const device packed_float3 *surface; // albedo and finish pairs of a figure
+    const device float *smoke;           // or one plume seed per vertex
+    const device uint *corners;          // shared vertices, three per triangle
+    ulong unused;
 };
+
+inline float3 corePoint(const device CoreObject &o, uint i) {
+    float4 p = float4(float3(o.points[i]),1.f);
+    return float3(dot(o.place[0],p),dot(o.place[1],p),dot(o.place[2],p));
+}
+
+inline float3 coreNormal(const device CoreObject &o, uint i) {
+    float3 n = o.normals[i];
+    return normalize(float3(dot(o.turn[0].xyz,n),dot(o.turn[1].xyz,n),dot(o.turn[2].xyz,n)));
+}
+
+inline float3 coreAlbedo(const device CoreObject &o, uint i) {
+    return o.surface ? float3(o.surface[2*i]) : o.albedo.xyz;
+}
+
+inline float3 coreFinish(const device CoreObject &o, uint i) {
+    if (o.surface) return float3(o.surface[2*i+1]);
+    // Grain is otherwise in [0, 1]. Reserve [2, 3] for plume seeds.
+    return float3(o.finish.xy,o.smoke ? 2.f+o.smoke[i] : o.finish.z);
+}
 
 struct CoreVaryings {
     float4 position [[position]];
@@ -42,10 +72,10 @@ inline float4 coreProject(float4 p) {
     return p;
 }
 
-vertex float4 coreCaster(uint i [[vertex_id]],
-                         const device packed_float3 *points [[buffer(0)]],
+vertex float4 coreCaster(uint i [[vertex_id]], uint id [[instance_id]],
+                         const device CoreObject *objects [[buffer(0)]],
                          constant CoreView &view [[buffer(1)]]) {
-    float4 p = coreProject(view.sunMatrix * float4(float3(points[i]), 1));
+    float4 p = coreProject(view.sunMatrix * float4(corePoint(objects[id],i), 1));
     // Shadow UVs grow upward in light space. Keep the corresponding rows in
     // increasing memory order so caster and receiver slopes share one basis.
     p.y = -p.y;
@@ -147,13 +177,13 @@ fragment float4 coreSky(CoreSky in [[stage_in]], constant CoreView &view [[buffe
     return float4(sky, 1);
 }
 
-vertex CoreVaryings coreGeometry(uint i [[vertex_id]],
-                                const device CoreVertex *vertices [[buffer(0)]],
+vertex CoreVaryings coreGeometry(uint i [[vertex_id]], uint id [[instance_id]],
+                                const device CoreObject *objects [[buffer(0)]],
                                 constant CoreView &view [[buffer(1)]]) {
-    CoreVertex v = vertices[i];
-    float4 p = float4(float3(v.point), 1);
-    return {coreProject(view.camera * p), p.xyz, float3(v.normal), float3(v.albedo),
-            float3(v.finish), v.reflection, v.emission, v.tag, v.optics, view.sunMatrix * p};
+    const device CoreObject &o = objects[id];
+    float4 p = float4(corePoint(o,i), 1);
+    return {coreProject(view.camera * p), p.xyz, coreNormal(o,i), coreAlbedo(o,i), coreFinish(o,i),
+            o.turn[0].w, o.turn[1].w, o.turn[2].w, o.albedo.w, view.sunMatrix * p};
 }
 
 inline float coreGrain(float3 p) {
@@ -253,8 +283,26 @@ inline float3 glassFilter(float3 tint, float metres) {
 #if ASHEN_RT
 using namespace metal::raytracing;
 
-inline float emitterRay(float3 origin, float3 point, primitive_acceleration_structure sceneAS,
-                        const device CoreVertex *mesh) {
+// One structure holds every placed object, so a query never changes space.
+// The geometry index of a hit is the object's place in the draw order.
+typedef primitive_acceleration_structure CoreWorld;
+typedef intersector<triangle_data> CoreQuery;
+
+struct CoreHit {
+    uint3 corner;
+    float3 normal, albedo;
+};
+
+inline CoreHit coreHit(const device CoreObject &o, uint triangle, float2 uv) {
+    uint3 i = triangle*3u+uint3(0u,1u,2u);
+    if (o.corners) i = uint3(o.corners[i.x],o.corners[i.y],o.corners[i.z]);
+    float a = 1.f-uv.x-uv.y;
+    return {i,normalize(coreNormal(o,i.x)*a+coreNormal(o,i.y)*uv.x+coreNormal(o,i.z)*uv.y),
+            o.surface ? coreAlbedo(o,i.x)*a+coreAlbedo(o,i.y)*uv.x+coreAlbedo(o,i.z)*uv.y : o.albedo.xyz};
+}
+
+inline float emitterRay(float3 origin, float3 point, CoreWorld sceneAS,
+                        const device CoreObject *mesh) {
     float3 delta = point-origin;
     if (dot(delta,delta) < .000004f) return 1.f;
     ray r;
@@ -262,13 +310,13 @@ inline float emitterRay(float3 origin, float3 point, primitive_acceleration_stru
     r.direction = normalize(delta);
     r.min_distance = .00035f;
     r.max_distance = length(delta)-.00035f;
-    intersector<triangle_data> query;
+    CoreQuery query;
     query.assume_geometry_type(geometry_type::triangle);
     float visibility = 1.f;
     for (int i=0; i<6; ++i) {
         auto hit = query.intersect(r, sceneAS);
         if (hit.type == intersection_type::none) break;
-        float bits = mesh[hit.primitive_id*3].optics;
+        float bits = mesh[hit.geometry_id].albedo.w;
         if (bits>=0.f) {
             visibility *= coreOptics(bits).x;
             if (visibility < .001f) return 0.f;
@@ -280,8 +328,8 @@ inline float emitterRay(float3 origin, float3 point, primitive_acceleration_stru
 }
 
 inline float emitterVisibility(float3 p, float3 n, float3 axis, constant CoreView &view,
-                               primitive_acceleration_structure sceneAS,
-                               const device CoreVertex *mesh) {
+                               CoreWorld sceneAS,
+                               const device CoreObject *mesh) {
     // Use a stable disk across neighbouring surfaces and a different
     // rotation for each exposure sample. Blocker distance sets penumbra.
     float3 u = brushAxis(axis), v = cross(axis,u);
@@ -296,17 +344,17 @@ inline float emitterVisibility(float3 p, float3 n, float3 axis, constant CoreVie
     return result/12.f;
 }
 
-// Query the same world-space triangle stream used for rasterization. A hit
+// Query the same placed meshes used for rasterization. A hit
 // receives direct sun, diffuse sky and its own emission, with no recursion.
-inline float3 traceLight(float3 from, float3 dir, primitive_acceleration_structure sceneAS,
-                         const device CoreVertex *mesh, constant CoreView &view,
+inline float3 traceLight(float3 from, float3 dir, CoreWorld sceneAS,
+                         const device CoreObject *mesh, constant CoreView &view,
                          depth2d<float, access::read> shadow, bool glossy) {
     ray r;
     r.origin = from;
     r.direction = dir;
     r.min_distance = .0006f;
     r.max_distance = 3000.f;
-    intersector<triangle_data> query;
+    CoreQuery query;
     query.assume_geometry_type(geometry_type::triangle);
     auto hit = query.intersect(r, sceneAS);
     if (glossy && view.lamp.w>0.f) {
@@ -325,10 +373,9 @@ inline float3 traceLight(float3 from, float3 dir, primitive_acceleration_structu
         return pow(max(float3(0),env),float3(2.2f)) * (glossy ? 1.f : view.sunlightAndAmbient.w)
              + (glossy ? sun * view.directionAndPower.w * view.sunlightAndAmbient.xyz : float3(0));
     }
-    const device CoreVertex *tri = mesh + hit.primitive_id*3;
-    float2 bary = hit.triangle_barycentric_coord;
-    float3 normal = normalize(float3(tri[0].normal)*(1.f-bary.x-bary.y) +
-                              float3(tri[1].normal)*bary.x + float3(tri[2].normal)*bary.y);
+    const device CoreObject &o = mesh[hit.geometry_id];
+    CoreHit surface = coreHit(o,hit.primitive_id,hit.triangle_barycentric_coord);
+    float3 normal = surface.normal;
     if (dot(normal,dir)>0) normal = -normal;
     float3 wp = from + dir*hit.distance;
     CoreEmitter source = coreEmitter(wp,view);
@@ -342,10 +389,9 @@ inline float3 traceLight(float3 from, float3 dir, primitive_acceleration_structu
             diffuse *= step(min(uv.z,1.f)-.00035f, shadow.read(uint2(uv.xy * float(shadow.get_width()))));
     }
     float3 irradiance = diffuse * source.energy;
-    float3 a = float3(tri[0].albedo)*(1.f-bary.x-bary.y) +
-               float3(tri[1].albedo)*bary.x + float3(tri[2].albedo)*bary.y;
-    float metallic = tri[0].finish.z < 0 ? 0.f : tri[0].finish.y;
-    float3 lit = a*(tri[0].emission + (1.f-.82f*metallic)*
+    float3 finish = coreFinish(o,surface.corner.x);
+    float metallic = finish.z < 0 ? 0.f : finish.y;
+    float3 lit = surface.albedo*(o.turn[1].w + (1.f-.82f*metallic)*
                    (irradiance + view.sunlightAndAmbient.w * (.21f+.22f*normal.z)));
     float fog = exp(-view.horizonAndFog.w*hit.distance);
     return mix(pow(max(view.horizonAndFog.xyz,float3(0)),float3(2.2f)),lit,fog);
@@ -354,13 +400,13 @@ inline float3 traceLight(float3 from, float3 dir, primitive_acceleration_structu
 // Trace a solid or the two walls of a hollow vessel. A bounded number of
 // interfaces keeps glass affordable and prevents unbounded internal bounces.
 inline float3 traceGlass(float3 p, float3 incoming, float3 n, float3 tint, float wall,
-                          primitive_acceleration_structure sceneAS, const device CoreVertex *mesh,
+                          CoreWorld sceneAS, const device CoreObject *mesh,
                           constant CoreView &view, depth2d<float, access::read> shadow) {
     constexpr float eta = 1.5f;
     float3 d = refract(incoming,n,1.f/eta);
     bool inside = true;
     float3 filterColor = float3(1);
-    intersector<triangle_data> query;
+    CoreQuery query;
     query.assume_geometry_type(geometry_type::triangle);
     ray r;
     r.min_distance = .00016f;
@@ -377,12 +423,11 @@ inline float3 traceGlass(float3 p, float3 incoming, float3 n, float3 tint, float
         }
         if (inside) filterColor *= glassFilter(tint,opticalPath);
         if (!found) break;
-        const device CoreVertex *tri = mesh+hit.primitive_id*3;
-        float3 optical = coreOptics(tri[0].optics);
+        const device CoreObject &o = mesh[hit.geometry_id];
+        float3 optical = coreOptics(o.albedo.w);
         if (optical.x<=0.f) break;
-        float2 uv = hit.triangle_barycentric_coord;
-        n = normalize(float3(tri[0].normal)*(1.f-uv.x-uv.y)+
-                      float3(tri[1].normal)*uv.x+float3(tri[2].normal)*uv.y);
+        CoreHit surface = coreHit(o,hit.primitive_id,hit.triangle_barycentric_coord);
+        n = surface.normal;
         if (dot(d,n)>0.f) n = -n;
         p += d*hit.distance;
         float3 bent = refract(d,n,inside ? eta : 1.f/eta);
@@ -392,7 +437,7 @@ inline float3 traceGlass(float3 p, float3 incoming, float3 n, float3 tint, float
             d = bent;
             inside = !inside;
             if (inside) {
-                tint = float3(tri[0].albedo);
+                tint = surface.albedo;
                 wall = optical.z;
             }
             float grazing = 1.f-saturate(abs(dot(bent,n)));
@@ -517,8 +562,8 @@ fragment CoreSurfaceResult coreSurface(CoreVaryings in [[stage_in]],
                             texture2d<float, access::read> slopes [[texture(1)]],
                             texture2d<float> mirror [[texture(2)]]
 #if ASHEN_RT
-                            , primitive_acceleration_structure sceneAS [[buffer(2)]]
-                            , const device CoreVertex *mesh [[buffer(3)]]
+                            , CoreWorld sceneAS [[buffer(2)]]
+                            , const device CoreObject *mesh [[buffer(3)]]
 #endif
                             ) {
     float4 lightClip = in.lightClip;

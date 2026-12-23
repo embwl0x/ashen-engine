@@ -8,9 +8,9 @@ import numpy as np
 
 from ashen_core import Camera, Mesh, Scene, Sun, triangles
 from .scene import Surface
-from .world import geometry, Sparks
+from .world import geometry, settle, Sparks
 from . import dynamics
-from .sculpt import rotate
+from .sculpt import rotate, triangle_count
 
 CORE = Path(__file__).resolve().parents[1] / "metal/Core.metal"
 
@@ -20,7 +20,7 @@ def primitive(shape, seed, count, tube):
     item = dict(shape=shape, seed=seed, tube=tube)
     if count is not None:
         item["count"] = count
-    return geometry(item)
+    return settle(geometry(item))
 
 
 class Stage:
@@ -156,5 +156,5 @@ class Script:
         with redirect_stdout(sys.stderr):
             self.build(stage, time)
         self.meshes = stage.meshes
-        self.triangles = sum(len(m.positions)//3 for m in self.meshes.values())
+        self.triangles = sum(triangle_count(m) for m in self.meshes.values())
         return stage.scene, stage.view

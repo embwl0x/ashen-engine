@@ -44,7 +44,7 @@ printf '%s\n' '{"action":"preview","scene":"reverse","at":1.2}' | ./run.sh agent
 
 ## Manual setup
 
-You’ll need Apple Silicon, Apple Command Line Tools or Xcode, and [uv](https://docs.astral.sh/uv/getting-started/installation/). [Start here if anything is missing](ONBOARDING.md).
+You’ll need Apple Silicon, macOS 13 or later, Apple Command Line Tools or Xcode, and [uv](https://docs.astral.sh/uv/getting-started/installation/). [Start here if anything is missing](ONBOARDING.md).
 
 **Guided installation.** Open the [Mac DMG](https://github.com/embwl0x/ashen-engine/releases/download/mac-studio-director/Ashen-Mac-Engine.dmg), read `Start Here.html` and open `Install Ashen.command`. It creates a fresh folder at `~/Applications/Ashen Studio Director`, builds the renderer and opens a Metal preview. This is an unsigned source installer. If macOS blocks it, use the [manual setup](ONBOARDING.md#2-get-the-engine). Keep the installed folder after ejecting the disk.
 

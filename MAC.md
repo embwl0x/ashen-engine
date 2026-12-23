@@ -70,10 +70,27 @@ Both shots rendered at 3840 × 2160 with 60 output frames per second. Each sampl
 
 | Shot | Playback | Frames | Samples per frame | Render and encode |
 | --- | ---: | ---: | ---: | ---: |
-| Astra 6.3 · Event Horizon (local shader shot) | 10 s | 600 | 4 | 25.31 s |
-| [Escapement](examples/escapement.py) (macro focus pull) | 3 s | 180 | 12 | 38.15 s |
+| [Astra 6.3 · Tidal Engine](examples/astra_tidal_engine.py) (seven scenes with sound) | 17.5 s | 1,050 | 4 | 25.73 s |
+| [Escapement](examples/escapement.py) (macro focus pull) | 3 s | 180 | 12 | 3.58 s |
 
 To reproduce the dial shot from the repository root, run `./run.sh shot examples/escapement.py render --size 4k --fps 60 --aperture 4 --subframes 12`.
+
+### Geometry on the GPU
+
+Each mesh is uploaded once and stays on the GPU. A new pose sends one small record per object with its position, rotation and material. The GPU places the meshes for the camera, the shadow map and ray tracing. The engine also prepares the next frames while earlier ones finish.
+
+These timings compare that design with the previous one, which moved every vertex on the CPU. Each figure is the average of 60 raster Film frames with four samples per frame. Other work was running on the Mac.
+
+| Shot | Size | Before | After |
+| --- | --- | ---: | ---: |
+| Escapement | 1080p | 54.8 ms | 7.0 ms |
+| Tidal Engine | 1080p | 118.6 ms | 14.6 ms |
+| First Light | 1080p | 227.8 ms | 27.4 ms |
+| Crossing (walking figure) | 1080p | 402.9 ms | 39.6 ms |
+| Tidal Engine | 4K | 188.6 ms | 30.2 ms |
+| First Light | 4K | 388.6 ms | 54.9 ms |
+
+Frames with ray reflections or GI spend most of their time tracing rays, so shots like Halo take about as long as before. People are still shaped on the CPU for every pose.
 
 ### Halo
 
@@ -114,10 +131,10 @@ The two 30 fps runs used identical time and subpixel samples and the same genera
 
 ## Code map
 
-- [Core](mac/ashen_core/renderer.py) builds geometry for [Metal scene rendering](mac/metal/Core.mm), including slope-corrected shadows, sky, water reflections and multisample resolve.
+- [Core](mac/ashen_core/renderer.py) sends meshes and object records to [Metal scene rendering](mac/metal/Core.mm), including slope-corrected shadows, sky, water reflections and multisample resolve.
 - [Bridge](mac/flight.py) builds the original scene and camera constants. [Bridge.mm](mac/metal/Bridge.mm) submits the visibility bake, shadows, scene, effects, grading and final RGB resolve. [Bridge.metal](mac/metal/Bridge.metal) contains the shader code.
 - [Agent commands](mac/studio/agent.py) share [quality settings](mac/studio/quality.py) and [render planning](mac/studio/render.py) with Python shots.
-- [Core shaders](mac/metal/Core.metal) handle direct and indirect light, reflections, grading and PQ conversion. [Core.mm](mac/metal/Core.mm) builds acceleration structures and runs MetalFX.
+- [Core shaders](mac/metal/Core.metal) handle direct and indirect light, reflections, grading and PQ conversion. [Core.mm](mac/metal/Core.mm) keeps meshes on the GPU, builds acceleration structures and runs MetalFX.
 - [Sound](mac/studio/sound.py) combines [instruments](mac/studio/orchestra.py), [effects](mac/studio/effects.py) and recordings, then exports a WAV or scores a movie.
 - [Video export](mac/metal/Encode.mm) accepts RGB8 or P010 frames from shots and PNG sequences from Bridge. AVFoundation feeds the hardware encoder.
 - The full repository retains both complete original release directories. The Bridge launcher verifies their manifests and records access to the seven artwork maps, terrain and native shader file. The original GLSL files are retained for reference.

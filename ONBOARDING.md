@@ -18,7 +18,7 @@ command -v git
 command -v uv
 ```
 
-Expect `Darwin arm64` and paths to the tools. If you see `Darwin x86_64`, check `sysctl -in sysctl.proc_translated`. A result of `1` means the process is running under Rosetta. Reopen a native terminal on that Mac. Intel Macs are unsupported.
+Expect `Darwin arm64` and paths to the tools. If you see `Darwin x86_64`, check `sysctl -in sysctl.proc_translated`. A result of `1` means the process is running under Rosetta. Reopen a native terminal on that Mac. Intel Macs are unsupported. The renderer needs macOS 13 or later, which `sw_vers -productVersion` shows.
 
 Install only missing prerequisites within the user's permissions. If the shell cannot find an existing uv installation, check `$HOME/.local/bin` and `/opt/homebrew/bin` first.
 

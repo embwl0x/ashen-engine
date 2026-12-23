@@ -4,10 +4,16 @@
 #import <Metal/Metal.h>
 #import <MetalFX/MetalFX.h>
 #import <VideoToolbox/VideoToolbox.h>
+#include <simd/simd.h>
+#include <algorithm>
+#include <atomic>
 #include <cstdio>
 #include <cstring>
 #include <memory>
 #include <stdexcept>
+#include <unordered_map>
+#include <utility>
+#include <vector>
 
 namespace {
 
@@ -25,6 +31,42 @@ void check(id object, const char *what, NSError *error = nil) {
     if (!object) throw std::runtime_error(error ? error.localizedDescription.UTF8String : what);
 }
 
+// Layout shared with CoreObject in Core.metal. The host writes the first 32
+// floats and the renderer fills in the mesh addresses.
+struct Object {
+    float place[12], turn[12], albedo[4], finish[4];
+    uint64_t points, normals, surface, smoke, corners, unused;
+};
+static_assert(sizeof(Object) == 176);
+constexpr NSUInteger rowBytes = 3 * sizeof(float);
+
+// Buffers outlive the mesh that filled them. A mesh rebuilt for each pose
+// takes back the memory of an earlier pose once the GPU has finished with it.
+struct Storage {
+    Buffer data;
+    id<MTLAccelerationStructure> tree;
+    uint64_t lastUse = 0;
+};
+
+struct Mesh {
+    Storage memory;
+    NSUInteger count, detail; // vertices, floats of surface detail per vertex
+    NSUInteger corners;       // three indices per triangle, or 0 for plain triangles
+    NSUInteger cornerOffset;
+    uint64_t name;            // never reused, unlike a buffer address
+    uint64_t seen = 0;
+};
+
+// Split a large copy or scan over the performance cores.
+template <class Body> void spread(size_t count, size_t grain, const Body &body) {
+    const size_t parts = std::min<size_t>(8, (count + grain - 1) / grain);
+    if (parts < 2) { body(size_t(0), size_t(0), count); return; }
+    const Body *work = &body;
+    dispatch_apply(parts, dispatch_get_global_queue(QOS_CLASS_USER_INITIATED, 0), ^(size_t i) {
+        (*work)(i, count * i / parts, count * (i + 1) / parts);
+    });
+}
+
 struct CoreRenderer {
     id<MTLDevice> device;
     id<MTLCommandQueue> queue;
@@ -33,7 +75,11 @@ struct CoreRenderer {
     id<MTLComputePipelineState> pack;
     Pipeline caster, sky, surface, mirrorSky, mirrorSurface;
     Texture shadow, slopes, color, depth, msaa, mirror, mirrorDepth, dummy;
-    Buffer readback, vertices, casters;
+    Buffer scratch;
+    // Finished frames wait here while the host prepares the next ones.
+    static constexpr unsigned outputs = 3;
+    Buffer readback[outputs];
+    Command pending[outputs];
     NSUInteger width, height, samples, outWidth, outHeight;
     const unsigned flags;
     MTLPixelFormat colorFormat;
@@ -41,11 +87,25 @@ struct CoreRenderer {
     Texture scaled, indirect, indirectMS, combined;
     id<MTLComputePipelineState> filter, integrate, highlights;
     Texture average, glow;
-    id<MTLAccelerationStructure> acceleration;
-    Buffer scratch;
-    NSUInteger triangleCount = 0;
     unsigned builds = 0, tracedFrames = 0;
-    static constexpr NSUInteger stride = 16 * sizeof(float);
+    std::unordered_map<Mesh *, std::unique_ptr<Mesh>> meshes;
+    std::vector<Storage> spare;
+    // The pose on the GPU. Its shadow map and ray structure stay valid until
+    // an object, a mesh or the light moves.
+    struct Run { NSUInteger first, count; const Mesh *mesh; };
+    std::vector<Object> pose;
+    std::vector<uint64_t> cast; // mesh names in draw order, with the shadow flag
+    std::vector<Run> drawn, casting;
+    std::vector<id<MTLResource>> vertexMemory;
+    Storage objects, world;
+    float sunMatrix[16];
+    bool posed = false;
+    // Command buffers complete in order, so one counter covers every resource.
+    uint64_t serial = 0, names = 0;
+    std::shared_ptr<std::atomic<uint64_t>> finished = std::make_shared<std::atomic<uint64_t>>(0);
+    std::shared_ptr<std::atomic<bool>> broken = std::make_shared<std::atomic<bool>>(false);
+    dispatch_semaphore_t slots = dispatch_semaphore_create(inFlight);
+    static constexpr long inFlight = 8;
 
     Texture texture(MTLPixelFormat format, NSUInteger w, NSUInteger h, NSUInteger count = 1,
                     bool transient = false, MTLTextureUsage extra = MTLTextureUsageUnknown) {
@@ -164,43 +224,176 @@ struct CoreRenderer {
         depth = texture(depthFormat, w, h, samples, true);
         if (samples > 1) msaa = texture(colorFormat, w, h, samples, true);
         dummy = texture(colorFormat, 1, 1);
-        readback = [device newBufferWithLength:outWidth * outHeight * 3 options:MTLResourceStorageModeShared];
-        check(readback, "Could not allocate RGB readback buffer");
     }
 
-    void upload(Buffer __strong &dst, const float *src, NSUInteger bytes) {
-        if (!bytes) return;
+    // Ray structures circulate among themselves, never under a mesh.
+    Storage reserve(NSUInteger bytes, bool tree = false) {
         if (bytes > device.maxBufferLength) throw std::runtime_error("Geometry exceeds GPU buffer size");
-        if (!dst || dst.length < bytes) {
-            dst = [device newBufferWithLength:bytes
-                                     options:MTLResourceStorageModeShared | MTLResourceCPUCacheModeWriteCombined];
-            check(dst, "Geometry upload failed");
+        const uint64_t done = finished->load();
+        Storage result;
+        size_t best = spare.size();
+        for (size_t i = 0; i < spare.size(); ++i) {
+            const auto &s = spare[i];
+            if (s.lastUse > done || (s.tree != nil) != tree || s.data.length < bytes || s.data.length > 2*bytes + 65536) continue;
+            if (best == spare.size() || s.data.length < spare[best].data.length) best = i;
         }
-        std::memcpy(dst.contents, src, bytes);
+        if (best < spare.size()) {
+            result = spare[best];
+            spare.erase(spare.begin() + best);
+        } else {
+            // Leave a little room so a mesh that breathes keeps its buffer.
+            result.data = [device newBufferWithLength:bytes + bytes/16 options:MTLResourceStorageModeShared];
+            check(result.data, "Geometry upload failed");
+        }
+        return result;
     }
 
-    // One world-space triangle stream. Retain the structure when a shot only moves the camera.
-    void buildScene(Command cmd, NSUInteger count) {
-        auto mesh = [MTLAccelerationStructureTriangleGeometryDescriptor descriptor];
-        mesh.vertexBuffer = vertices;
-        mesh.vertexStride = stride;
-        mesh.triangleCount = count / 3;
-        mesh.opaque = YES;
+    void recycle(Storage &s) {
+        if (s.data) spare.push_back(s);
+        s = {};
+        const uint64_t done = finished->load();
+        size_t total = 0;
+        for (const auto &old : spare) total += old.data.length + old.tree.size;
+        for (size_t i = 0; (spare.size() > 96 || total > (1ul << 30)) && i < spare.size();) {
+            if (spare[i].lastUse > done) { ++i; continue; }
+            total -= spare[i].data.length + spare[i].tree.size;
+            spare.erase(spare.begin() + i);
+        }
+    }
+
+    static void copy(char *dst, const void *src, size_t bytes) {
+        spread(bytes, 2 << 20, [&](size_t, size_t a, size_t b) {
+            std::memcpy(dst + a, static_cast<const char *>(src) + a, b - a);
+        });
+    }
+
+    Mesh *addMesh(const float *points, const float *normals, const float *extra, const uint32_t *corners,
+                  NSUInteger detail, NSUInteger count, NSUInteger indices) {
+        auto mesh = std::make_unique<Mesh>();
+        mesh->count = count;
+        mesh->detail = detail;
+        mesh->name = ++names;
+        const NSUInteger block = count * rowBytes;
+        mesh->corners = indices;
+        mesh->cornerOffset = 2*block + count*detail*sizeof(float);
+        mesh->memory = reserve(mesh->cornerOffset + indices*sizeof(uint32_t));
+        auto dst = static_cast<char *>(mesh->memory.data.contents);
+        copy(dst, points, block);
+        copy(dst + block, normals, block);
+        if (detail) copy(dst + 2*block, extra, count*detail*sizeof(float));
+        if (indices) copy(dst + mesh->cornerOffset, corners, indices*sizeof(uint32_t));
+        Mesh *key = mesh.get();
+        meshes.emplace(key, std::move(mesh));
+        return key;
+    }
+
+    void dropMesh(Mesh *key) {
+        auto it = meshes.find(key);
+        if (it == meshes.end()) return;
+        recycle(it->second->memory);
+        meshes.erase(it);
+    }
+
+    // The build places each mesh itself. Rays then cross one structure in
+    // world space, which is faster than entering every object they pass.
+    void buildWorld(Command cmd, Mesh *const *order, NSUInteger count) {
+        auto list = [NSMutableArray arrayWithCapacity:count];
+        recycle(world);
+        world = reserve(count * sizeof(MTLPackedFloat4x3), true);
+        auto matrix = static_cast<MTLPackedFloat4x3 *>(world.data.contents);
+        for (NSUInteger i = 0; i < count; ++i) {
+            const Mesh &mesh = *order[i];
+            for (int row = 0; row < 3; ++row)
+                for (int column = 0; column < 4; ++column)
+                    matrix[i].columns[column].elements[row] = pose[i].place[row*4+column];
+            auto shape = [MTLAccelerationStructureTriangleGeometryDescriptor descriptor];
+            shape.vertexBuffer = mesh.memory.data;
+            shape.vertexStride = rowBytes;
+            shape.triangleCount = (mesh.corners ?: mesh.count) / 3;
+            if (mesh.corners) {
+                shape.indexBuffer = mesh.memory.data;
+                shape.indexBufferOffset = mesh.cornerOffset;
+                shape.indexType = MTLIndexTypeUInt32;
+            }
+            shape.transformationMatrixBuffer = world.data;
+            shape.transformationMatrixBufferOffset = i * sizeof(MTLPackedFloat4x3);
+            shape.opaque = YES;
+            [list addObject:shape];
+        }
         auto desc = [MTLPrimitiveAccelerationStructureDescriptor descriptor];
-        desc.geometryDescriptors = @[mesh];
+        desc.geometryDescriptors = list;
         auto sizes = [device accelerationStructureSizesWithDescriptor:desc];
-        if (!acceleration || acceleration.size < sizes.accelerationStructureSize)
-            acceleration = [device newAccelerationStructureWithSize:sizes.accelerationStructureSize];
+        if (!world.tree || world.tree.size < sizes.accelerationStructureSize)
+            world.tree = [device newAccelerationStructureWithSize:sizes.accelerationStructureSize];
         if (!scratch || scratch.length < sizes.buildScratchBufferSize)
             scratch = [device newBufferWithLength:MAX(sizes.buildScratchBufferSize, 256ul)
                                           options:MTLResourceStorageModePrivate];
-        check(acceleration, "Cannot allocate ray tracing structure");
+        check(world.tree, "Cannot allocate ray tracing structure");
         check(scratch, "Cannot allocate ray tracing scratch memory");
         auto e = [cmd accelerationStructureCommandEncoder];
         check(e, "Cannot start ray tracing structure build");
-        [e buildAccelerationStructure:acceleration descriptor:desc scratchBuffer:scratch scratchBufferOffset:0];
+        [e buildAccelerationStructure:world.tree descriptor:desc scratchBuffer:scratch scratchBufferOffset:0];
         [e endEncoding];
         ++builds;
+    }
+
+    // Returns false when this pose is already on the GPU.
+    bool place(const float *records, Mesh *const *order, const uint8_t *casts, NSUInteger count, bool known) {
+        std::vector<Object> next(count);
+        std::vector<uint64_t> members(count);
+        for (NSUInteger i = 0; i < count; ++i) {
+            auto &o = next[i];
+            std::memcpy(&o, records + 32*i, 32*sizeof(float));
+            const Mesh &m = *order[i];
+            members[i] = 2*m.name + (casts[i] != 0);
+            const uint64_t base = m.memory.data.gpuAddress, block = m.count*rowBytes;
+            o.points = base;
+            o.normals = base + block;
+            o.surface = m.detail == 6 ? base + 2*block : 0;
+            o.smoke = m.detail == 1 ? base + 2*block : 0;
+            o.corners = m.corners ? base + m.cornerOffset : 0;
+            o.unused = 0;
+        }
+        if (known && members == cast &&
+            (!count || !std::memcmp(next.data(), pose.data(), count*sizeof(Object)))) return false;
+        pose = std::move(next);
+        cast = std::move(members);
+        drawn.clear(); casting.clear(); vertexMemory.clear();
+        if (!count) return true;
+        recycle(objects);
+        objects = reserve(count*sizeof(Object));
+        std::memcpy(objects.data.contents, pose.data(), count*sizeof(Object));
+        // Keep the draw order. It settles ties between coplanar surfaces.
+        auto extend = [&](std::vector<Run> &runs, NSUInteger i) {
+            if (!runs.empty() && runs.back().first + runs.back().count == i && order[i-1] == order[i])
+                ++runs.back().count;
+            else
+                runs.push_back({i, 1, order[i]});
+        };
+        for (NSUInteger i = 0; i < count; ++i) {
+            extend(drawn, i);
+            if (casts[i]) extend(casting, i);
+            if (order[i]->seen != serial) {
+                order[i]->seen = serial;
+                vertexMemory.push_back(order[i]->memory.data);
+            }
+        }
+        return true;
+    }
+
+    void drawRuns(Encoder e, const std::vector<Run> &runs, MTLRenderStages stages) {
+        [e useResources:vertexMemory.data() count:vertexMemory.size() usage:MTLResourceUsageRead stages:stages];
+        [e setVertexBuffer:objects.data offset:0 atIndex:0];
+        for (const auto &run : runs) {
+            const Mesh &m = *run.mesh;
+            if (m.corners)
+                [e drawIndexedPrimitives:MTLPrimitiveTypeTriangle indexCount:m.corners indexType:MTLIndexTypeUInt32
+                    indexBuffer:m.memory.data indexBufferOffset:m.cornerOffset
+                    instanceCount:run.count baseVertex:0 baseInstance:run.first];
+            else
+                [e drawPrimitives:MTLPrimitiveTypeTriangle vertexStart:0 vertexCount:m.count
+                    instanceCount:run.count baseInstance:run.first];
+        }
     }
 
     Encoder begin(Command cmd, Texture target, Texture z, Texture resolve, bool storeDepth) {
@@ -228,57 +421,92 @@ struct CoreRenderer {
         return e;
     }
 
-    void drawView(Command cmd, const float *view, NSUInteger count, bool reflected) {
+    void drawView(Command cmd, const float *view, bool reflected) {
         Encoder e = reflected ? begin(cmd, mirror, mirrorDepth, nil, false) :
                     begin(cmd, samples > 1 ? msaa : color, depth, msaa ? color : nil, false);
         e.label = reflected ? @"Core reflected view" : @"Core camera";
         [e setRenderPipelineState:reflected ? mirrorSky : sky];
         [e setFragmentBytes:view length:viewBytes atIndex:1];
         [e drawPrimitives:MTLPrimitiveTypeTriangle vertexStart:0 vertexCount:3];
-        if (count) {
+        if (!drawn.empty()) {
             [e setDepthStencilState:depthWrite];
             [e setRenderPipelineState:reflected ? mirrorSurface : surface];
             if (flags & Trace) {
-                [e setFragmentAccelerationStructure:acceleration atBufferIndex:2];
-                [e setFragmentBuffer:vertices offset:0 atIndex:3];
+                [e setFragmentAccelerationStructure:world.tree atBufferIndex:2];
+                [e setFragmentBuffer:objects.data offset:0 atIndex:3];
                 ++tracedFrames;
             }
-            [e setVertexBuffer:vertices offset:0 atIndex:0];
             [e setVertexBytes:view length:viewBytes atIndex:1];
             [e setFragmentTexture:shadow atIndex:0];
             [e setFragmentTexture:slopes atIndex:1];
             [e setFragmentTexture:(!reflected && mirror) ? mirror : dummy atIndex:2];
-            [e drawPrimitives:MTLPrimitiveTypeTriangle vertexStart:0 vertexCount:count];
+            drawRuns(e, drawn, flags & Trace ? MTLRenderStageVertex | MTLRenderStageFragment : MTLRenderStageVertex);
         }
         [e endEncoding];
     }
 
-    void draw(const float *data, NSUInteger count, const float *points, NSUInteger n,
-              const float *view, const float *reflected, unsigned char *rgb) {
+    void submit(Command cmd) {
+        auto done = finished;
+        auto bad = broken;
+        auto gate = slots;
+        const uint64_t mine = serial;
+        [cmd addCompletedHandler:^(Command result) {
+            if (result.status != MTLCommandBufferStatusCompleted) bad->store(true);
+            done->store(mine);
+            dispatch_semaphore_signal(gate);
+        }];
+        [cmd commit];
+    }
+
+    // Wait for one finished frame and copy it out.
+    void read(unsigned output, unsigned char *rgb) {
+        Command cmd = output < outputs ? pending[output] : nil;
+        check(cmd, "No frame was drawn for this output");
+        pending[output] = nil;
+        [cmd waitUntilCompleted];
+        if (cmd.status != MTLCommandBufferStatusCompleted)
+            check(nil, "Core Metal command failed", cmd.error);
+        if (broken->load())
+            throw std::runtime_error("An earlier sample of this film failed on the GPU");
+        copy(reinterpret_cast<char *>(rgb), readback[output].contents, outWidth * outHeight * 3);
+    }
+
+    // Wait for a free slot, and return it if encoding throws before a commit.
+    struct Slot {
+        dispatch_semaphore_t gate;
+        bool held = true;
+        Slot(dispatch_semaphore_t s) : gate(s) { dispatch_semaphore_wait(gate, DISPATCH_TIME_FOREVER); }
+        ~Slot() { if (held) dispatch_semaphore_signal(gate); }
+    };
+
+    ~CoreRenderer() {
+        // Drain work that still reads our memory.
+        for (long i = 0; i < inFlight; ++i) dispatch_semaphore_wait(slots, DISPATCH_TIME_FOREVER);
+        for (long i = 0; i < inFlight; ++i) dispatch_semaphore_signal(slots);
+    }
+
+    void draw(const float *records, Mesh *const *order, const uint8_t *casts, NSUInteger count,
+              const float *view, const float *reflected, int output) {
         const bool trace = (flags & Trace) && count;
-        // The host holds the exposure lock throughout. Later samples of a
-        // frozen pose change the lens and pixel offset only. The previous
-        // command buffer has completed and both shadow textures are stored.
-        const bool repeat = view[20*4+3] > 0.f;
-        bool cached = repeat || (trace && acceleration && count == triangleCount*3 &&
-                      !std::memcmp(vertices.contents, data, count*stride));
-        if (!cached) upload(vertices, data, count*stride);
+        Slot slot(slots);
+        ++serial;
+        const bool known = std::exchange(posed, false); // until this pose is safely encoded
+        const bool moved = place(records, order, casts, count, known);
+        const bool relit = moved || std::memcmp(sunMatrix, view + 32, sizeof(sunMatrix));
+        for (NSUInteger i = 0; i < count; ++i) order[i]->memory.lastUse = serial;
         Command cmd = [queue commandBuffer];
         check(cmd, "No Metal command buffer");
-        if (trace && !cached) {
-            triangleCount = 0;
-            buildScene(cmd, count);
-        }
-        if (!repeat) {
-            upload(casters, points, n * 3 * sizeof(float));
+        if (trace && moved) buildWorld(cmd, order, count);
+        objects.lastUse = world.lastUse = serial;
+        if (relit) {
+            std::memcpy(sunMatrix, view + 32, sizeof(sunMatrix));
             Encoder e = begin(cmd, slopes, shadow, nil, true);
             e.label = @"Core shadow and caster slope";
-            if (n) {
+            if (!casting.empty()) {
                 [e setRenderPipelineState:caster];
                 [e setDepthStencilState:depthWrite];
-                [e setVertexBuffer:casters offset:0 atIndex:0];
                 [e setVertexBytes:view length:viewBytes atIndex:1];
-                [e drawPrimitives:MTLPrimitiveTypeTriangle vertexStart:0 vertexCount:n];
+                drawRuns(e, casting, MTLRenderStageVertex);
             }
             [e endEncoding];
         }
@@ -290,9 +518,9 @@ struct CoreRenderer {
                 mirrorDepth = texture(depthFormat, mw, mh, 1, true);
                 mirror = texture(colorFormat, mw, mh);
             }
-            drawView(cmd, reflected, count, true);
+            drawView(cmd, reflected, true);
         }
-        drawView(cmd, view, count, false);
+        drawView(cmd, view, false);
 
         Texture result = color;
         if (filter) {
@@ -318,12 +546,10 @@ struct CoreRenderer {
             [acc endEncoding];
             result = average;
             // Do not run scaling, grading or readback until the last sample.
-            if (!rgb) {
-                [cmd commit];
-                [cmd waitUntilCompleted];
-                if (cmd.status != MTLCommandBufferStatusCompleted)
-                    check(nil, "Metal exposure failed", cmd.error);
-                if (trace) triangleCount = count/3;
+            if (output < 0) {
+                slot.held = false;
+                submit(cmd);
+                posed = true;
                 return;
             }
         }
@@ -356,17 +582,18 @@ struct CoreRenderer {
         finalView[17*4+1] = float(outHeight);
         finalView[16*4+3] = view[20*4+2]; // POST runs once at the nominal timestamp.
         [compute setBytes:finalView length:viewBytes atIndex:1];
-        [compute setBuffer:readback offset:0 atIndex:0];
+        auto &target = readback[output];
+        if (!target) target = [device newBufferWithLength:outWidth * outHeight * 3 options:MTLResourceStorageModeShared];
+        check(target, "Could not allocate RGB readback buffer");
+        [compute setBuffer:target offset:0 atIndex:0];
         const NSUInteger block = flags & PQ ? 2 : 1;
         [compute dispatchThreads:MTLSizeMake(outWidth/block, outHeight/block, 1)
            threadsPerThreadgroup:MTLSizeMake(16, 16, 1)];
         [compute endEncoding];
-        [cmd commit];
-        [cmd waitUntilCompleted];
-        if (cmd.status != MTLCommandBufferStatusCompleted)
-            check(nil, "Core Metal command failed", cmd.error);
-        if (trace) triangleCount = count/3;
-        std::memcpy(rgb, readback.contents, outWidth * outHeight * 3);
+        slot.held = false;
+        submit(cmd);
+        pending[output] = cmd;
+        posed = true;
     }
 };
 
@@ -387,12 +614,84 @@ extern "C" void *ashen_core_create(unsigned w, unsigned h, unsigned shadow, unsi
     }
 }
 
-extern "C" int ashen_core_draw(void *handle, const float *data, size_t count,
-                              const float *points, size_t n, const float *view,
-                              const float *reflected, unsigned char *rgb, char *error, size_t length) {
+// Keep a mesh on the GPU. Points and normals are packed float3 in its own
+// coordinates, detail holds 0, 1 or 6 extra floats per vertex. With indices,
+// three corners name the vertices of each triangle.
+extern "C" void *ashen_mesh_create(void *handle, const float *points, const float *normals,
+                                   const float *extra, const uint32_t *corners, unsigned detail,
+                                   size_t count, size_t indices, char *error, size_t length) {
     @autoreleasepool {
         try {
-            static_cast<CoreRenderer *>(handle)->draw(data, count, points, n, view, reflected, rgb);
+            return static_cast<CoreRenderer *>(handle)->addMesh(points, normals, extra, corners, detail, count, indices);
+        } catch (const std::exception &e) {
+            std::snprintf(error, length, "%s", e.what());
+            return nullptr;
+        }
+    }
+}
+
+extern "C" void ashen_mesh_release(void *handle, void *mesh) {
+    @autoreleasepool { static_cast<CoreRenderer *>(handle)->dropMesh(static_cast<Mesh *>(mesh)); }
+}
+
+// Compare an array the caller may have edited in place with its upload.
+extern "C" int ashen_mesh_matches(void *mesh, const float *points, const float *normals, const float *extra,
+                                  const uint32_t *corners) {
+    const auto &m = *static_cast<Mesh *>(mesh);
+    const size_t block = m.count * rowBytes;
+    auto old = static_cast<const char *>(m.memory.data.contents);
+    return !std::memcmp(old, points, block) && !std::memcmp(old + block, normals, block) &&
+           (!m.detail || !std::memcmp(old + 2*block, extra, m.count*m.detail*sizeof(float))) &&
+           (!m.corners || !std::memcmp(old + m.cornerOffset, corners, m.corners*sizeof(uint32_t)));
+}
+
+// Bounds of each turned mesh around its own origin, for fitting the light.
+extern "C" void ashen_mesh_bounds(const float *const *points, const size_t *counts, const float *turns,
+                                  size_t objects, float *result) {
+    for (size_t k = 0; k < objects; ++k, turns += 9, result += 6) {
+        const float *source = points[k], *m = turns;
+        const simd_float3 x = {m[0], m[3], m[6]}, y = {m[1], m[4], m[7]}, z = {m[2], m[5], m[8]};
+        simd_float3 low[8], high[8];
+        for (int j = 0; j < 8; ++j) { low[j] = INFINITY; high[j] = -INFINITY; }
+        spread(counts[k], 65536, [&](size_t part, size_t a, size_t b) {
+            simd_float3 lo = INFINITY, hi = -INFINITY;
+            for (size_t i = a; i < b; ++i) {
+                const simd_float3 p = x*source[3*i] + y*source[3*i+1] + z*source[3*i+2];
+                lo = simd_min(lo, p);
+                hi = simd_max(hi, p);
+            }
+            low[part] = lo;
+            high[part] = hi;
+        });
+        for (int j = 1; j < 8; ++j) {
+            low[0] = simd_min(low[0], low[j]);
+            high[0] = simd_max(high[0], high[j]);
+        }
+        for (int j = 0; j < 3; ++j) { result[j] = low[0][j]; result[j+3] = high[0][j]; }
+    }
+}
+
+// Draw one sample without waiting. The last sample of a frame names an output
+// from 0 to 2, which stays reserved until ashen_core_read collects it.
+extern "C" int ashen_core_draw(void *handle, const float *records, void *const *meshes, const uint8_t *casts,
+                              size_t count, const float *view, const float *reflected,
+                              int output, char *error, size_t length) {
+    @autoreleasepool {
+        try {
+            static_cast<CoreRenderer *>(handle)->draw(records, reinterpret_cast<Mesh *const *>(meshes), casts,
+                                                      count, view, reflected, output);
+            return 0;
+        } catch (const std::exception &e) {
+            std::snprintf(error, length, "%s", e.what());
+            return -1;
+        }
+    }
+}
+
+extern "C" int ashen_core_read(void *handle, unsigned output, unsigned char *rgb, char *error, size_t length) {
+    @autoreleasepool {
+        try {
+            static_cast<CoreRenderer *>(handle)->read(output, rgb);
             return 0;
         } catch (const std::exception &e) {
             std::snprintf(error, length, "%s", e.what());

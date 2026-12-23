@@ -6,7 +6,7 @@ import numpy as np
 
 from ashen_core import Scene, Camera, Sun, Material
 from .schema import check, Problem
-from .world import geometry, Sparks
+from .world import geometry, settle, Sparks
 from . import dynamics
 from .sculpt import rotate
 
@@ -123,7 +123,7 @@ class Shot:
                 signature = (item["shape"],item.get("seed"),item.get("count"),item.get("tube"),
                              repr(item.get("splashes")))
                 if signature not in cache:
-                    cache[signature] = geometry(item)
+                    cache[signature] = settle(geometry(item))
                 mesh = self.meshes[key] = cache[signature]
                 self.triangles += len(mesh.normals)//3
             if self.triangles > 750000:

@@ -5,7 +5,7 @@ from functools import lru_cache
 import numpy as np
 from ashen_core import Mesh
 
-from .sculpt import Sculpt, SKIN, FABRIC, LEATHER, pigment, rotate, norm, profile, xyz
+from .sculpt import Sculpt, Figure, triangle_count, SKIN, FABRIC, LEATHER, pigment, rotate, norm, profile, xyz
 from .portrait import portrait
 from .locomotion import cycle_seconds, plan_route
 from .grasp import grip_center, reach as reach_handle, wrap_angles
@@ -212,7 +212,7 @@ def figure_triangles(cut, coat=False, locks=False, pack=False):
     # Cache the topology of the selected clothing, hair and gear.
     mesh = Person({}, "#ffffff").build(0, {"cut":cut, "coat":coat, "locks":locks,
                                            "load_kg":int(pack)})
-    return len(mesh.positions)//3
+    return triangle_count(mesh)
 
 
 class Person:
@@ -503,7 +503,7 @@ class Person:
         mouth = face.expression(features,blink,gaze,get("smile",.16),get("brow",0),
                                 get("smirk",0),get("mouth"),get("speech"),time)
         s.place(features, head, rot)
-        p, n, surface = s.arrays()
+        p, n, surface, corners = s.shared()
         joints.update(head=head, eyes=head+rot @ [0,-78,0])
         balance = {}
         if active:
@@ -514,8 +514,7 @@ class Person:
             p,n = p@facing.T,n@facing.T
             joints = {key:facing@point for key,point in joints.items()}
         p += origin
-        mesh = Mesh(p*height,n)
-        mesh.surface = surface
+        mesh = Figure(p*height,n,surface,corners)
         mesh.joints = {name:(point+origin)*height for name, point in joints.items()}
         mesh.contacts = contacts
         mesh.balance = balance

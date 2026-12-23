@@ -4,6 +4,13 @@ import numpy as np
 from ashen_core import Mesh, box, cylinder, ring
 
 
+def settle(mesh):
+    """Mark a shared mesh read-only. The renderer then trusts its GPU copy."""
+    if isinstance(mesh, Mesh):
+        mesh.positions.flags.writeable = mesh.normals.flags.writeable = False
+    return mesh
+
+
 def grid(points, normals):
     h, w = points.shape[:2]
     first = (np.arange(h - 1)[:, None] * w + np.arange(w - 1)).ravel()
