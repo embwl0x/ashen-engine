@@ -11,12 +11,13 @@ sudo apt install libegl1 libgl1-mesa-dri          # Debian, Ubuntu
 sudo dnf install mesa-libEGL mesa-dri-drivers      # Fedora
 ```
 
-Then, from the repository root:
+Download the [Linux engine](https://github.com/embwl0x/ashen-engine/releases/download/studio-film/Ashen-Linux-Engine.tar.gz), 4 MB, or clone the full repository for the original Bridge flight:
 
 ```sh
+curl -fL https://github.com/embwl0x/ashen-engine/releases/download/studio-film/Ashen-Linux-Engine.tar.gz | tar xz
+cd ashen-engine
 ./run.sh setup
-./run.sh photo
-./run.sh full --fps 60
+./run.sh agent preview start --quality film
 ```
 
 On Linux `./run.sh` hands over to [linux/run.sh](linux/run.sh). The launcher creates `.python/`, `.venv-linux/`, `.build/` and `takes/` locally. It installs CPython 3.14.11 and the hash-locked packages in [linux.lock](linux.lock): the versions pinned by the original Bridge kit (Pillow, NumPy, SciPy, ModernGL and glcontext) plus imageio-ffmpeg, which bundles the FFmpeg used for MP4 export. `./run.sh setup` and `./run.sh doctor` print the OpenGL device and render a small shadowed test scene. `./run.sh test` runs the Linux checks.
@@ -35,7 +36,7 @@ Colab and many GPU containers mount NVIDIA's EGL library without registering it 
 
 ## Bridge
 
-Every Bridge mode from the [Mac guide](MAC.md#bridge) works: `photo`, `gate`, `crossing`, `full`, `full --fps 60`, `still` and `preview`, with `--edit Lower.json`, `--format mp4|webm|both|png`, `./run.sh compare OLD NEW` and `./run.sh encode takes/NAME`.
+Bridge needs the full repository. Every mode from the [Mac guide](MAC.md#bridge) works: `photo`, `gate`, `crossing`, `full`, `full --fps 60`, `still` and `preview`, with `--edit Lower.json`, `--format mp4|webm|both|png`, `./run.sh compare OLD NEW` and `./run.sh encode takes/NAME`.
 
 Linux runs the original Reach passes and GLSL shaders from `Ashen Bridge/` through the original Core renderer, unchanged, so a Linux take shows the original OpenGL look rather than the Mac's Metal re-implementation. [linux/bridge.py](linux/bridge.py) adds the Mac fork's 60 fps frame plan, the four scene settings, the release checks, the resource audit and the receipt. Full-size modes draw 1920 × 1080 with eight jittered passes per frame. The original release refuses software rasterisers because its takes were matched to one GPU. The Linux launcher allows llvmpipe and records it in the receipt (`software_rasteriser`). Pass `--require-gpu` to stop instead.
 
@@ -97,4 +98,4 @@ Bridge setup (terrain, visibility and shadow maps) takes about 12 seconds per ta
 - The MCP server identifies itself as `ashen-opengl`. Check the device and sample counts with `./run.sh agent capabilities`. Studio renders SDR at native resolution with the standard, film and high presets and `--geometry auto` or `--geometry original`. Ray-traced lighting, the cinema and master presets, HDR and MetalFX are Metal only; high is the closest Linux setting.
 - Plan a movie without rendering frames with `./run.sh agent render start --size 4k --fps 60 --dry-run`.
 - For Core scenes and shots on an NVIDIA CUDA worker there is also the separate Warp backend in [gpu/README.md](gpu/README.md). It does not render Bridge.
-- Windows keeps the original guide in [WINDOWS.md](WINDOWS.md).
+- Windows keeps the original guide in [WINDOWS.md](https://github.com/embwl0x/ashen-engine/blob/main/WINDOWS.md).

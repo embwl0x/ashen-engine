@@ -9,7 +9,7 @@ Work from the root of [embwl0x/ashen-engine](https://github.com/embwl0x/ashen-en
 - **A new idea** — reuse the checkout or complete setup first. Choose unspecified details creatively. Ask only when a missing decision blocks the shot.
 - **A revision** — start with the previous take’s `scene.json` or revision ID for JSON, or the working `shot.py` and its assets for Python. Recover quality and delivery settings from `receipt.json`. Save changes separately and keep the earlier take.
 
-Keep the original `Ashen Core/` and `Ashen Bridge/` kits intact. On Windows use [the Windows guide](https://github.com/embwl0x/ashen-engine/blob/main/WINDOWS.md). A hosted agent without Mac access can supply source and a launch command. Claim a render only when you have its output.
+Keep the original `Ashen Core/` and `Ashen Bridge/` kits intact. On Linux follow [the Linux guide](https://github.com/embwl0x/ashen-engine/blob/main/LINUX.md) and render with `--quality film` or `high`; the same commands and scenes work there, a hosted workspace without a GPU included. On Windows use [the Windows guide](https://github.com/embwl0x/ashen-engine/blob/main/WINDOWS.md). An agent that can run neither can supply source and a launch command. Claim a render only when you have its output.
 
 ## Connect from any local agent
 
