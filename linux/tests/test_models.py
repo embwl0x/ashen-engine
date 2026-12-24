@@ -132,6 +132,29 @@ class ImportedModels(unittest.TestCase):
         with self.assertRaisesRegex(Problem, "saved model"):
             agent.run("validate", {"scene":{"objects":{"thing":{"shape":"model","model":"other.glb"}}}}, backend=backend)
 
+    def test_rigid_batches_and_blended_tail(self):
+        from ashen_core import deform
+        from studio.model import Moved, Solid, bent
+        count = 2*16384 + 2
+        rest = Solid(np.ones((count, 3), "f4"), np.tile(np.float32([1, 1, 0]), (count, 1)), None, None, None)
+        bones = np.array([[[-2,0,0,3], [0,1,0,1], [0,0,1,0]],
+                          [[1,0,0,0], [0,2,0,0], [0,0,1,0]]], "f4")
+        skin = np.zeros((count, 8), "u2")
+        skin[1::2, 0] = 1
+        skin[:, 4] = 65535
+        skin[-1, 4:6] = [49151, 16384]
+        moved = Moved(rest, skin, bones, None, [], None)
+        with patch.object(deform, "_cofactors", wraps=deform._cofactors) as cofactors:
+            result = deform.posed(moved)
+        # Two rigid batches share the two bone transforms. Only the mixed
+        # tail needs per-vertex cofactors.
+        self.assertEqual([len(c.args[0]) for c in cofactors.call_args_list], [2, 2])
+        np.testing.assert_allclose(result.positions, bent(rest.positions, skin, bones), atol=1e-6)
+        for i in (0, 1, count-1):
+            matrix = np.average(bones[skin[i, :4], :, :3], axis=0, weights=skin[i, 4:])
+            expected = np.linalg.solve(matrix.T, rest.normals[i])
+            np.testing.assert_allclose(result.normals[i], expected/np.linalg.norm(expected), atol=1e-6)
+
     def test_shape_before_skin_and_normal_transform(self):
         from ashen_core.deform import posed
         from studio.model import Moved, Solid

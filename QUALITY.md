@@ -45,6 +45,8 @@ For an engine improvement pass, choose the first open item in scope or a documen
 
 ## Models on Linux
 
+- [x] **Single-bone weights.** A generated glTF sheet with 65,536 vertices, 64 bones and one full weight per vertex took a median 5.97 ms to skin on one x86_64 CPU core, down from 22.49 ms on `84c692d`. Compared all positions and normals across 16 poses and the 320 × 180 Film preview at 0.5 s on a GeForce MX330. All matched exactly. Timing covers skinning only. Blended vertices still need per-vertex normal transforms.
+
 - [x] **Import and pose.** On `f5a3634`, Linux refused a two-material OBJ before reading it. The OpenGL build returned a four-view sheet and rendered both colors at 320 × 180 High on a GeForce MX330. A textured glTF panel with a moving bone shifted right by 42 pixels from 0 to 0.75 s at 320 × 180 Film. Small GLB, ASCII FBX, STL and PLY fixtures also rendered. Check orientation, units and the cost of CPU skinning on larger rigs. These samples do not establish Mac parity.
 
 ## Picture and world
