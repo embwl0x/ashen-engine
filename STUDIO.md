@@ -101,9 +101,9 @@ Ashen looks through the whole shot for you. `validate`, `inspect`, `preview` and
 
 It speaks up when a person, a face, a busy hand or the thing the camera looks at is hidden, when the frame cuts through a head, when the subject is tiny or never in the picture, when the camera is inside an object or right behind one, and when feet hang above the floor or sink into it. The shot is about whoever or whatever `focus` names or the camera looks at, and about people. No `found` means nothing stood out. Some faults are meant, such as a hero stepping out from behind a door. Leave those.
 
-`inspect` also returns `seen` for the time in `--at`: the share of each object's part in the frame that is `visible`, what it is mostly `hidden_by`, and the same for a person's head and hands.
+`inspect` also returns `seen` for the time in `--at`: the share of each object's part in the frame that is `visible`, what it is mostly `hidden_by`, and the same for a person's head and hands. A head or hand that is outside the frame is left out.
 
-Glass, smoke, dust, spray and water hide nothing. Pictures with clear parts, places made from a picture and surfaces with a `tag` that a `MATERIAL` or `MOVE` hook changes are taken as see-through too. It does not judge light, color, words on the picture or blur. A pass shorter than half a second is left out. When a scene is heavy it looks less often and says so in `looked`. Python shots work the same with `inspect`, `preview` and `board`. Names from `s.add` make its sentences easier to read.
+Glass, smoke, dust, spray and water hide nothing. Pictures with clear parts, places made from a picture and surfaces with a `tag` that a `MATERIAL` or `MOVE` hook changes are taken as see-through too. It does not judge light, color, words on the picture or blur. A pass shorter than half a second is left out. When a scene is heavy or has very many cuts it looks less often and says so in `looked`. Python shots work the same with `inspect`, `preview` and `board`. Names from `s.add` make its sentences easier to read.
 
 ### Overrides and planning
 

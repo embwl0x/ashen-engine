@@ -135,7 +135,7 @@ def lay(data, apart=()):
         return data
     from .agent import merge
     from .schema import ID, mapping, thing, validate
-    out = dict(data, objects={}, groups={}, layout={}, paths={}, split={}, said={}, members={}, tracks={k: v for k, v in tracks.items() if not k.startswith("objects.")})
+    out = dict(data, objects={}, groups={}, layout={}, paths={}, split={}, said={}, tracks={k: v for k, v in tracks.items() if not k.startswith("objects.")})
     views = [data["camera"], *data.get("views", {}).values()]
     named = [*apart, *(v["focus"] for v in views if isinstance(v.get("focus"), str)),
              *(w for keys in tracks.values() for _, v in keys if isinstance(v, dict) for w in (v.get("around"), v.get("follow")) if isinstance(w, str))]
@@ -156,19 +156,19 @@ def lay(data, apart=()):
             single, shared = {}, {}
             for field, said in own.items():
                 one = number(field)
+                if one and not one[2]:
+                    raise problem("$.tracks."+said, f"Say what of this copy moves, such as {said}.position")
                 if one and (one[1] not in names or not isinstance(change.get(one[1], {}), dict)):
                     raise problem("$.tracks."+said, here)
                 (single.setdefault(one[1], {}) if one else shared)[one[2] if one else field] = said
             for name in change:
                 if name not in names:
                     raise problem(f"{where}.except.{name}", here)
-            asked = {one[1] for w in named if w.startswith(key+".") and (one := number(w[len(key)+1:]))}
+            asked = {one[1] for w in named if (one := number(under(w, (key,))[1]))}
             depth = names[0].count(".")+1
             asked = {".".join(w.split(".")[:depth]) for w in asked}
             apart_ = change.keys() | single.keys() | asked
             rest = [i for i, name in enumerate(names) if name not in apart_]
-            if apart_:                                                       # its name still stands for all of them
-                out["members"][key] = [*(f"{key}.{n}" for n in names if n in apart_ and isinstance(change.get(n, {}), dict)), *([key] if rest else [])]
             for i, name in enumerate(names):
                 q = change.get(name, {})
                 if name not in apart_ or not isinstance(q, dict):
@@ -270,12 +270,28 @@ def put(one, R, T):
         one.frames = {k: (f := R[0] @ v)/np.linalg.norm(f, axis=0) for k, v in one.frames.items()}
     if hasattr(one, "whole"):
         one.whole = move(one.whole)
+    if getattr(one, "balance", None):
+        margin = one.balance["support_margin_m"]
+        one.balance = {**one.balance, "center_m": one.joints["center_of_mass"].round(6).tolist(),
+                       "support_margin_m": margin and round(margin*float(np.linalg.norm(R[0], axis=0).min()), 5)}
     return one
 
 
 def names(data):
-    """Everything somebody can point at in a flat scene."""
-    return {**data["objects"], **data.get("groups", {}), **data.get("members", {})}
+    """Everything somebody can point at in a flat scene. A group with every part left out is nothing."""
+    return [*data["objects"], *(g for g in data.get("groups", ()) if any(k.startswith(g+".") for k in data["objects"]))]
+
+
+@lru_cache(maxsize=1024)
+def spelled(name):
+    """A name as a pattern. A word stands for all of its copies unless a number says which, so bay.light is also bay.3.light."""
+    words = name.split(".")
+    return re.compile(r"\.".join(re.escape(w)+("" if w.isdigit() or after.isdigit() else r"(\.\d+)*") for w, after in zip(words, [*words[1:], ""])))
+
+
+def members(data, name):
+    """All that a name stands for: one thing, or it and those of its copies that became things of their own."""
+    return [k for k in names(data) if spelled(name).fullmatch(k)]
 
 
 def under(name, known):
@@ -283,7 +299,7 @@ def under(name, known):
     words = name.split(".")
     for n in range(len(words), 0, -1):
         key = ".".join(words[:n])
-        if key in known:
+        if any(spelled(key).fullmatch(k) for k in known):
             return key, ".".join(words[n:])
     return "", name
 
@@ -334,8 +350,19 @@ class Track(list):
     def at(self, t):
         return self.both(t)[0].tolist()
 
+    def looks(self, i):
+        """Moments that tell where the way to a key leads: 48, more when it goes round more than twice, and every corner of a path."""
+        (a, _), (b, way) = self.keys[i-1:i+1]
+        times = np.linspace(a, b, max(48, int(np.ceil(abs(way.get("turn", 0))/15)))+1)[1:]
+        self.end(i)                                                        # says what is wrong with the way
+        if "along" in way:
+            far = path(way, self.end(i-1)[0])[1]
+            f = (far[8:-1:8] if way.get("curve") else far[1:-1])/far[-1]
+            times = np.union1d(times, a+(b-a)*(.5-np.sin(np.arcsin(1-2*f)/3) if self.smooth else f))
+        return times
+
     def fill(self):
-        times = [t for i, (b, v) in enumerate(self.keys) for t in (np.linspace(self.keys[i-1][0], b, 49)[1:] if isinstance(v, dict) else [b])]
+        times = [t for i, (b, v) in enumerate(self.keys) for t in (self.looks(i) if isinstance(v, dict) else [b])]
         self[:] = [[float(t), self.at(t)] for t in times]
 
 
@@ -353,7 +380,7 @@ def tracks(data, where):
     return out
 
 
-def went(shot, name, item, t, turn):
+def went(shot, name, item, t, turn, posed):
     """How far a character has gone by itself, in metres from where it stands."""
     if item["shape"] == "person":
         from .locomotion import travelled
@@ -361,7 +388,7 @@ def went(shot, name, item, t, turn):
         origin, facing, unit = travelled(opts, t)
         if "ground" in opts:
             from .movement import Footing
-            ground = shot.data["objects"][opts["ground"]]
+            ground = posed("objects", opts["ground"])
             at, scale = (item.get(k, d) for k, d in (("position", [0, 0, 0]), ("scale", 1)))
             footing = Footing((shot.meshes[opts["ground"]], np.asarray(ground.get("position", [0, 0, 0])), rotate(*ground.get("rotation", ()))*np.asarray(ground.get("scale", 1))),
                               at, turn, scale, facing, origin, unit)
@@ -403,25 +430,26 @@ def whereabouts(shot, name, t):
         at = np.asarray(item.get("position", (0, 0, 0)), float)
         if kind == "objects":
             turn = rotate(*item.get("rotation", ()))
-            at = at+turn @ (went(shot, name, item, t, turn)*np.asarray(item.get("scale", 1.)))
+            at = at+turn @ (went(shot, name, item, t, turn, posed)*np.asarray(item.get("scale", 1.)))
         R, T = frames(data, name, {"groups": {k: posed("groups", k) for k in data.get("layout", {}).get(name, ()) if isinstance(k, str)}})
         return R @ at+T
     asking.append(name)
     try:
-        return np.concatenate([spots(k) for k in data.get("members", {}).get(name, (name,))]).mean(0)
+        return np.concatenate([spots(k) for k in members(data, name)]).mean(0)
     finally:
         asking.pop()
 
 
 def reaches(data, key, pose):
-    """Every place the copies of a laid out thing come to over a scene, as K×N×3, and the largest each of its sides gets."""
+    """The lowest and the highest place each copy of a laid out thing comes to over a scene, and the largest each of its sides gets."""
     names = [key, *(k for k in data["layout"][key] if isinstance(k, str))]
     times = {t for name, keys in data.get("tracks", {}).items() for t, _ in keys if any(name in (f"objects.{k}.{f}", f"groups.{k}.{f}") for k in names for f in PLACED)}
-    spots, size = [], np.zeros(3)
+    low, high, size = np.inf, -np.inf, np.zeros(3)
     for t in sorted(times) or [0]:
         now = pose(data, t)
         item = now["objects"][key]
         R, T = frames(data, key, now)
-        spots.append(R @ np.asarray(item.get("position", (0, 0, 0)), float)+T)
+        at = R @ np.asarray(item.get("position", (0, 0, 0)), float)+T
+        low, high = np.minimum(low, at), np.maximum(high, at)
         size = np.maximum(size, np.linalg.norm(R @ (rotate(*item.get("rotation", ()))*np.asarray(item.get("scale", 1.))), axis=1).max(0))
-    return np.array(spots), size
+    return low, high, size

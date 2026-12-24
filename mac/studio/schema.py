@@ -254,7 +254,7 @@ ANIMATED = {"camera": CAMERA, "light": LIGHT, "objects": TRANSFORM,
 def track_spec(name, data):
     parts = data.get("split",{}).get(name) or name.split(".")
     group = parts[0]
-    if group=="groups":
+    if group=="groups" and len(parts)==3 and parts[1] in data.get("groups",{}) and parts[2] in TRANSFORM:
         return TRANSFORM[parts[2]]
     if parts[-1]=="focus" and group in ("camera","views") and len(parts)==(2 if group=="camera" else 3):
         return number(.001,10000)                          # a word in focus moves by itself
@@ -281,11 +281,11 @@ def check_way(name, way, data, path):
     validate(way, WAY, path)
     ways.check(way, None, path)
     parts = data.get("split",{}).get(name) or name.split(".")
-    things = [k for k in ways.names(data) if k != (parts[1] if parts[0] in ("objects","groups") else "")]
+    own = parts[1] if parts[0] in ("objects","groups") else ""
     for word in ("around","follow"):
         if isinstance(way.get(word),str):
-            if way[word] not in things:
-                raise Problem(f"{path}.{word}", "Choose " + ", ".join(things))
+            if not {*ways.members(data, way[word])}-{own}:
+                raise Problem(f"{path}.{word}", "Choose " + ", ".join(k for k in ways.names(data) if k != own))
             if parts[0] in ("objects","groups") and data.get("layout",{}).get(parts[1]):
                 raise Problem(f"{path}.{word}", "Inside a group or among copies give a point [x, y, z]. Move the whole group to follow a name")
     if parts[0]=="objects" and data["objects"][parts[1]]["shape"] in dynamics.SHAPES[1:] and "follow" not in way and way.get("face",True):

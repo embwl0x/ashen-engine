@@ -321,13 +321,13 @@ class Moment:
         return dots, far, r, beyond
 
     def face(self, thing):
-        """How much of a head is hidden from the lens and by what. A hat or a mask belongs to it."""
+        """How much of a head is hidden from the lens and by what, or None if too little of it is in the frame to say. A hat or a mask belongs to it."""
         at, radius = thing.head()
         seen = self.disc(at, radius)
         if seen is None or seen[2] < 2.5:
             return None
         dots = seen[0][np.abs(thing.flat[seen[0]]-seen[1]) < 3*radius]
-        return (*self.cover(thing, dots, 1.2*radius), seen) if len(dots) >= 8 else (0., {}, seen)
+        return (*self.cover(thing, dots, 1.2*radius), seen) if len(dots) >= 8 else (None, {}, seen)
 
     def hand(self, thing, side):
         """The same for a hand. What it holds does not count, and its own body can hide it too."""
@@ -400,7 +400,7 @@ class Moment:
             body, by = self.cover(t, t.dots, .1*t.size) if len(t.dots) >= 12 else (0., {})
             if body > .8:
                 out["hidden", k] = dict(what="", share=body, by=by)
-            elif face and face[0] > .6:
+            elif face and (face[0] or 0) > .6:
                 out["hidden", k] = dict(what="head" if t.away(lens) or not t.frames else "face", share=face[0], by=face[1])
             if face and t.box:
                 x0, y0, x1, y1 = t.box
@@ -484,7 +484,8 @@ class Moment:
                 out[k] = told(*self.cover(t, t.dots))
                 if k in self.people:
                     if face := self.face(t):
-                        out[k]["head"] = told(*face[:2])
+                        if face[0] is not None:
+                            out[k]["head"] = told(*face[:2])
                         if t.frames:
                             out[k]["faces_camera"] = not t.away(self.lens)
                     for side in ("left", "right"):
@@ -519,19 +520,30 @@ def look(shot, aspect, start=0., end=None):
         see(t)                                        # what is needed once is read in
         began, t = perf_counter(), start+length*.5
         see(t)
-        can = min(want, BUDGET/(perf_counter()-began))
+        fit = BUDGET/(perf_counter()-began)
+        can = min(want, fit)
         if can < 2:
             return {"looked": f"Did not look for faults, because one moment of this scene takes {perf_counter()-began:.1f} s."}
-        parts = [(a, b, max(2, round(can*(b-a)/length))) for a, b in zip(edges, edges[1:])]
+        shots = [*zip(edges, edges[1:])]
+        plan = np.repeat(range(len(shots)), [max(2, round(can*(b-a)/length)) for a, b in shots])
+        if len(plan) > (most := int(min(MOST, fit))):                 # many cuts share the looks there are, and some shots go without
+            plan = plan[np.linspace(0, len(plan)-1, most).round().astype(int)]
+        parts = [(*shots[i], int(n)) for i, n in zip(*np.unique(plan, return_counts=True))]
         for i, (a, b, n) in enumerate(parts):
             for k in range(n):
+                if looks and perf_counter()-began > 2*BUDGET:       # later moments took longer than the first
+                    parts[i:] = [(a, a+(b-a)*k/n, k)] if k else []
+                    break
                 t = a+(b-a)*(k+.5)/n
                 looks.append(dict(see(t), part=i, at=t))
-        if found := said(shot, parts, looks, see, called):
+        every = len(parts) == len(shots) and parts[-1][1] == end
+        if found := said(shot, parts, looks, see, called, every):
             out["found"] = found
     except Exception as problem:
         return {"looked": f"Stopped looking at {clock(t)}: {str(problem)[:200]}"}
-    if can < .5*want:
+    if not every:
+        out["looked"] = f"Looked at {len(looks)} moments{f' in {len(parts)} of {len(shots)} shots between cuts' if len(parts) < len(shots) else ''}, up to {clock(parts[-1][1])}. Faults in the rest can slip through."
+    elif can < .5*want:
         out["looked"] = f"Only every {max((b-a)/n for a, b, n in parts):.2g} s, because this scene is heavy. Shorter faults can slip through."
     return out
 
@@ -544,8 +556,8 @@ def turning(key, out, within, see):
     return (out+within)/2
 
 
-def said(shot, parts, seen, see, called):
-    """The sentences. `see` looks at one more moment and `called` has a name for everything."""
+def said(shot, parts, seen, see, called, every):
+    """The sentences. `see` looks at one more moment, `called` has a name for everything and `every` says that no shot was left out."""
     found = []
     capital = lambda s: s[:1].upper()+s[1:] if s.startswith(("the ", "a ")) else s
     for i, (a, b, n) in enumerate(parts):
@@ -563,7 +575,7 @@ def said(shot, parts, seen, see, called):
                 if t1-t0 < lasts and not whole:
                     continue                          # it passes
                 facts = [s["facts"][key] for s in mine[x:y]]
-                when = "for the whole shot" if whole and len(parts) == 1 else f"from {t0:.1f} to {t1:.1f} s"
+                when = "for the whole shot" if whole and every and len(parts) == 1 else f"from {t0:.1f} to {t1:.1f} s"
                 at = mine[(x+y)//2]["at"]
                 tell = lambda what, fix: found.append(finding(kind, at, capital(what), fix))
                 if kind == "hidden":
@@ -595,10 +607,10 @@ def said(shot, parts, seen, see, called):
                     tell(f"The camera is inside {name} {when}.", f"Move the camera out of {name}.")
                 elif kind == "fills":
                     tell(f"{name} is right in front of the camera and fills the picture {when}.", f"Move the camera or {name}.")
-                elif whole and len(mine) == len(seen) and not getattr(shot, "source", None):
+                elif whole and every and len(mine) == len(seen) and not getattr(shot, "source", None):
                     tell("Nothing is in the picture for the whole shot.", "Turn the camera to the objects.")
     # What holds for the film as a whole.
-    if not any(k[0] in ("inside", "fills", "nothing") for s in seen for k in s["facts"]):
+    if every and not any(k[0] in ("inside", "fills", "nothing") for s in seen for k in s["facts"]):
         for name in dict.fromkeys(q for s in seen for q in s["shown"]):
             if not any(s["shown"].get(name) for s in seen) and not any(k[:2] == ("hidden", name) for s in seen for k in s["facts"]):
                 name = called[name]
