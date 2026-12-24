@@ -1,7 +1,7 @@
 """A title in polished metal. The letters fly in one by one, then a light passes over them.
 
 Change TITLE, LINE or the fonts and the shot follows. Any font on this Mac works by its name.
-Draw it with ./run.sh shot examples/titles.py render --quality film, or cinema for a mirror floor.
+Draw it with ./run.sh shot examples/titles.py render --quality film, or cinema for light that bounces.
 """
 from studio.sculpt import rotate
 

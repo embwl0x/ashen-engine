@@ -55,7 +55,11 @@ def beside(here, name):
     where = (here/unquote(name).replace("\\", "/")).resolve()
     if not where.is_relative_to(here.resolve()):
         raise Broken(f"The file asks for {name[:80]}, which is outside its own folder. Put everything it needs beside it")
+    beside.asked.add(where)
     return where
+
+
+beside.asked = set()                                # so an import knows what else to look at when it runs again
 
 
 def turn(angles, order):

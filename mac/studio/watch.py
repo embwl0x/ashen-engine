@@ -56,8 +56,10 @@ class Reel:
         step = max(1, round(self.fps/60))
         rows, self.bright, self.high, self.low, self.flat = [], [], [], [], []
         self.change, self.cells = [0.], []
-        before = None
+        before = kept = None
         self.rate = self.fps/step
+        # A film that stands still shimmers a little from its compression. Pictures half a second apart tell the difference.
+        self.half, self.drift = max(1, round(self.rate/2)), []
         for i, frame in enumerate(media.frames(path, w, h, gray=True)):
             if i % step:
                 continue
@@ -67,6 +69,10 @@ class Reel:
             self.low.append(float(np.percentile(x, 96)))
             if i//step % 6 == 0:
                 self.flat.append(self.empty(x))
+            if i//step % self.half == 0:
+                if kept is not None:
+                    self.drift.append(float(np.abs(x-kept).mean()))
+                kept = x
             if before is not None:
                 d = np.abs(x-before)
                 self.change.append(float(d.mean()))
@@ -174,9 +180,11 @@ def pictures(reel, shots, meant, fade_out):
             if .04 < still.mean() < .8 and np.median(d[~still]) > .35:
                 k = int(np.flatnonzero(still)[0])
                 found.append(finding("stutter", inside[k]/r, f"{name} stutters. {still.mean():.0%} of its frames repeat the one before.", "Draw it at the film's own frame rate, or pick a movie with as many frames a second.", shot=name))
-            for x, y in runs(d < .02):
-                if (y-x)/r > 1.2 and still.mean() >= .5 or (y-x)/r > 2.5:
-                    found.append(finding("still", inside[x]/r, f"Nothing moves in {name} from {clock(inside[x]/r)} to {clock(inside[y-1]/r)}.", "Let the camera drift or something in the scene live.", shot=name))
+            first, last = -(-int(inside[0])//reel.half), int(inside[-1])//reel.half
+            for x, y in runs(np.array(reel.drift[first:last]) < .3):
+                if (y-x)*reel.half/r >= min(2., .8*len(inside)/r):
+                    t0, t1 = (first+x)*reel.half/r, (first+y)*reel.half/r
+                    found.append(finding("still", t0, f"Nothing moves in {name} from {clock(t0)} to {clock(t1)}.", "Let the camera drift or something in the scene live.", shot=name))
                     break
         dark = runs(reel.low[a:b] < 9)
         for x, y in dark:
@@ -199,8 +207,8 @@ def pictures(reel, shots, meant, fade_out):
 
 # Sound.
 
-def heavy(x, rate):
-    """Loudness as people hear it, 0.4 s at a time, in LUFS."""
+def heavy(blocks, rate):
+    """Loudness as people hear it, 0.4 s at a time, in LUFS. Takes the sound in pieces of any length."""
     from scipy.signal import lfilter
     def shelf(f0, gain, q):
         k, v, b = math.tan(math.pi*f0/rate), 10**(gain/20), 10**(gain/20*.4996667741545416)
@@ -210,12 +218,19 @@ def heavy(x, rate):
         k = math.tan(math.pi*f0/rate)
         a0 = 1+k/q+k*k
         return [1, -2, 1], [1, 2*(k*k-1)/a0, (1-k/q+k*k)/a0]
-    y = lfilter(*shelf(1681.974450955533, 3.999843853973347, .7071752369554196), x, axis=0)
-    y = lfilter(*high(38.13547087602444, .5003270373238773), y, axis=0)
-    step, span = round(.1*rate), round(.4*rate)
-    power = np.concatenate([[0], np.cumsum((y**2).sum(1), dtype=np.float64)])
-    starts = np.arange(0, max(1, len(y)-span+1), step)
-    return -.691+10*np.log10(np.maximum((power[np.minimum(starts+span, len(y))]-power[starts])/span, 1e-10))
+    parts = shelf(1681.974450955533, 3.999843853973347, .7071752369554196), high(38.13547087602444, .5003270373238773)
+    held = [np.zeros((2, 2)) for _ in parts]
+    step, tenths, left = round(.1*rate), [], np.zeros(0)
+    for y in blocks:
+        for k, part in enumerate(parts):
+            y, held[k] = lfilter(*part, y, axis=0, zi=held[k])
+        power = np.concatenate((left, (y**2).sum(1)))
+        whole = len(power)//step*step
+        tenths.append(power[:whole].reshape(-1, step).sum(1))
+        left = power[whole:]
+    sums = np.concatenate((*tenths, [left.sum()] if len(left) else []))
+    sums = np.pad(sums, (0, max(0, 4-len(sums))))
+    return -.691+10*np.log10(np.maximum(np.convolve(sums, np.ones(4), "valid")/(4*step), 1e-10))
 
 
 def overall(blocks):
@@ -244,8 +259,7 @@ def listen(path, reel, cues, silent):
         return note, None
     x, rate = media.sound(path), 48000
     found = []
-    blocks = heavy(x, rate)
-    loud, peak = overall(blocks), float(np.abs(x).max(initial=0))
+    loud, peak = overall(heavy((x[i:i+rate*20] for i in range(0, len(x), rate*20)), rate)), float(np.abs(x).max(initial=0))
     small = np.abs(x).max(1) if len(x) else np.zeros(1)
     flat = int((small > .9985).sum())
     info = dict(lufs=round(loud, 1), peak_db=round(20*math.log10(max(peak, 1e-5)), 1))
@@ -389,7 +403,7 @@ def film(path, look, *, shots=None, cues=(), silent=False, fade_out=0, title="")
     found = pictures(reel, shots, meant, fade_out)
     found = sorted(found+heard, key=lambda f: (not f["wrong"], f["at"]))
     sheet(look, reel, shots, found, info, cues, title)
-    out = dict(look=str(look), found=[{k: v for k, v in f.items() if k != "pair"} for f in found[:12]])
+    out = dict(look=str(look), found=[{k: v for k, v in f.items() if k != "pair"} for f in found])
     if info:
         out["sound"] = {k: info[k] for k in ("lufs", "peak_db")}
     return out

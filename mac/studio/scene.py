@@ -296,7 +296,9 @@ class Shot:
             if item["shape"] == "model":                                  # it brings its own colours
                 look = Surface("#ffffff", emission=look.emission)
             if item["shape"] == "picture":
-                from .pictures import shine
+                from .pictures import panel, shine
+                if f"materials.{item['material']}.roughness" in self.data.get("tracks",{}) or f"materials.{item['material']}.metallic" in self.data.get("tracks",{}):
+                    mesh = panel(item["picture"], **{k:item[k] for k in ("width","height","corner","depth") if k in item}, roughness=look.roughness, metallic=look.metallic)
                 look = Surface(**shine(item.get("glow",0)))
             if item["shape"] == "text":
                 item = dict(item, scale=np.multiply(item.get("scale",1),item.get("size",1)))

@@ -83,7 +83,7 @@ def validate(value, spec, path="$"):
             sub = props.get(k, spec.get("additionalProperties", {}))
             if sub is False:
                 near = difflib.get_close_matches(k, props, n=1)
-                raise Problem(path + "." + k, "Unknown field. Try " + ", ".join(near or props))
+                raise Problem(path + "." + k, "Unknown field. " + ("Try " + ", ".join(near or props) if props else "Leave it out"))
             if "propertyNames" in spec and not re.fullmatch(spec["propertyNames"]["pattern"], k):
                 raise Problem(path + "." + k, "Invalid name. Use " + spec["propertyNames"]["pattern"])
             validate(item, sub, path + "." + k)

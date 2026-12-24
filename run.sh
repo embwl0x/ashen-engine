@@ -41,6 +41,8 @@ Studio, sound and Core
   ./run.sh agent render dialogue --mix @examples/dialogue.mix.json
   ./run.sh agent call                        Read one JSON request on stdin, write one JSON result
   ./run.sh agent preview halo --quality cinema
+  ./run.sh agent film lightkeeper            Make a whole film from a list of shots, with sound and titles
+  ./run.sh agent watch movie.mp4             See a whole movie in one picture, with what stands out
   ./run.sh agent bring robot.glb             Bring in a 3D model with its pictures, bones and clips
   ./run.sh agent bring fox                   Turn a drawing or photo into a figure that moves
   ./run.sh agent sculpt sam --start person   Make a person, a creature or anything from scratch

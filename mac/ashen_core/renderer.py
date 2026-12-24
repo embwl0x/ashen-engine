@@ -15,7 +15,7 @@ from weakref import finalize, ref
 
 import numpy as np
 
-from .scene import Camera, Scene, unit, vector, view_matrix
+from .scene import Camera, Scene, Sun, unit, vector, view_matrix
 
 _MAC = Path(__file__).resolve().parents[1]
 _SHADOW_WORK = 6e7                                 # triangles the sun may draw for one frame
@@ -537,11 +537,23 @@ class Renderer:
             total = self._subframes
             stride = next((n for n in range(max(1, round(total*.382)), total) if np.gcd(n, total) == 1), 1)
             focus = [getattr(x, "focus_m", None) for x in (first, last)]
+            lamps = [np.asarray(getattr(x, "lamps", ()), float) for x in (first, last)]
+            if lamps[0].shape != lamps[1].shape:
+                raise ValueError("Lamps may not appear or leave during a swept exposure")
             for i in range(total):
                 k = (i+.5)/self._subframes
                 between = lambda x, y: (1-k)*np.asarray(x, float)+k*np.asarray(y, float)
                 scene = copy(first)
                 scene.surface_time = float(between(first.surface_time, last.surface_time))
+                scene.sun = Sun(tuple(between(first.sun.direction, last.sun.direction)), float(between(first.sun.power, last.sun.power)),
+                                tuple(between(first.sun.color, last.sun.color)))
+                scene.ambient, scene.fog = float(between(first.ambient, last.ambient)), float(between(first.fog, last.fog))
+                scene.horizon, scene.zenith = tuple(between(first.horizon, last.horizon)), tuple(between(first.zenith, last.zenith))
+                for word in ("air", "clouds", "stars"):
+                    if hasattr(first, word):
+                        setattr(scene, word, float(between(getattr(first, word), getattr(last, word))))
+                if lamps[0].size:
+                    scene.lamps = between(*lamps)
                 if hasattr(first, "area_position"):
                     scene.area_position = tuple(between(first.area_position, last.area_position))
                 if None not in focus:
@@ -609,10 +621,11 @@ class Renderer:
         if not np.isfinite([plane, scene.surface_time]).all():
             raise ValueError("reflection_z and surface_time must be finite")
         records, handles, casts, shaded, sun, _, *closing = geometry
-        if sun and not i:
+        if not i:
+            self._sunlit, self._parts = None, 0
+        if sun and not self._parts:
             # Draw the shadows again and again through the exposure, each time from another
             # point of the sun and another moment, as often as the size of the scene allows.
-            self._sunlit = None
             near = sun.fit(scene, eye, camera.target, camera.fov, self.width/self.height, self._shadow)[2]
             work = float((sun.triangles*(1+(near >> 1 & 1)+(near >> 2 & 1)+(near >> 3 & 1))).sum())
             self._parts = int(np.clip(_SHADOW_WORK/max(1., work), 1, total))

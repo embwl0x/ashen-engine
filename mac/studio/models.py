@@ -17,7 +17,7 @@ from PIL import Image, ImageDraw
 
 from . import model as model_, paint
 from .cloth import LIBRARY
-from .found import Broken
+from .found import Broken, beside
 from .render import TAKES
 from .schema import Problem
 
@@ -125,15 +125,19 @@ def take_in(path, change=None, height=None, name=None):
     if not path.is_file():
         raise Problem("model", f"No file at {path}")
     path = path.resolve()
-    state = path.stat()
-    mark = [state.st_size, state.st_mtime_ns]
+    def stamp(p):
+        return [p.stat().st_size, p.stat().st_mtime_ns] if p.is_file() else None
+
+    mark = stamp(path)
     if name is None:
         base = re.sub(r"[^a-z0-9_-]+", "-", path.stem.lower()).strip("-_")[:36] or "model"
         name, n = base, 1
-        while (old := HOME/name/"model.json").is_file() and json.loads(old.read_text())["source"]["path"] != str(path):
+        while (HOME/name).exists() and not ((old := HOME/name/"model.json").is_file() and json.loads(old.read_text())["source"]["path"] == str(path)):
             n += 1
             name = f"{base}-{n}"
     here = HOME/name
+    if any(p.is_symlink() for p in (HOME.parent, HOME, here)):
+        raise Problem("model", "Use a local, unlinked takes/models directory")
     saved = json.loads((here/"model.json").read_text()) if (here/"model.json").is_file() else None
     own = dict(saved["own"]) if saved else {}
     for k, v in (change or {}).items():
@@ -154,9 +158,11 @@ def take_in(path, change=None, height=None, name=None):
     if height:
         own["height"] = height
     checked(own)
-    if saved and saved["format"] == FORMAT and saved["source"]["mark"] == mark and saved["own"] == own and not change:
+    if saved and saved["format"] == FORMAT and saved["source"]["mark"] == mark and saved["own"] == own and not change \
+            and all(stamp(Path(p)) == m for p, m in saved["source"].get("beside", {}).items()):
         return name, saved
     try:
+        beside.asked.clear()
         data = path.read_bytes()
         meta, arrays, paints = model_.read(data, path, {**own, "pictures": Path(own["pictures"]).expanduser().resolve()} if "pictures" in own else own)
         plain = model_.Model(meta, {k: v.copy() for k, v in arrays.items()}, [None]*len(paints))
@@ -173,11 +179,12 @@ def take_in(path, change=None, height=None, name=None):
     for q, _ in paints:                           # pictures that would not open
         meta["notes"] += [n for n in dict.fromkeys(f"{q['name']}: {n}" for n in q["notes"]) if n not in meta["notes"]]
     np.savez(fresh/"arrays.npz", **arrays)
+    near = beside.asked | {source for q, _ in paints for source, _ in q["pictures"].values() if isinstance(source, Path)}
     pictures = {}
     for q, _ in paints:
         pictures[q["name"]] = {use: name_ if use != "packed" else f"{source.name if isinstance(source, Path) else name_}" for use, (source, name_) in q["pictures"].items()}
     report = dict(size_m=[round(float(v), 4) for v in size], polygons=meta["polygons"], triangles=plain.triangles, parts=len(plain.parts), pictures=pictures)
-    saved = dict(format=FORMAT, source=dict(path=str(path), mark=mark, sha256=sha256(data).hexdigest()), own=own, meta=meta, paints=kept, place=place.tolist(), report=report)
+    saved = dict(format=FORMAT, source=dict(path=str(path), mark=mark, beside={str(p): stamp(p) for p in sorted(near)}, sha256=sha256(data).hexdigest()), own=own, meta=meta, paints=kept, place=place.tolist(), report=report)
     (fresh/"model.json").write_text(json.dumps(saved))
     if here.exists():
         shutil.rmtree(here)                       # only what this function made
@@ -287,7 +294,7 @@ def advance(source, change=None, height=None, way="cli"):
     if meta["notes"]:
         answer["notes"] = meta["notes"][:12]
     lost = [] if saved["own"].get("without_pictures") else meta["lost"]
-    use = {"json": {"shape": "model", "model": name, **first, "material": "floor"}, "python": f's.model("{name}"'+(f', clip="{made.clips[0].name}")' if made.clips else ")")}
+    use = {"json": {"shape": "model", "model": name, **first, "material": "floor"}, "python": f's.model("{name}"'+(f', clip={made.clips[0].name!r})' if made.clips else ")")}
     if lost:
         many = len(lost) > 1
         missing = [dict(material=m, use=use, picture=p) for m, use, p in lost]
