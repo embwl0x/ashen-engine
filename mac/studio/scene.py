@@ -146,7 +146,7 @@ class Shot:
             elif item["shape"] == "model":
                 from .models import load
                 if "model" not in item:
-                    raise Problem(f"$.objects.{key}.model", "Name a model brought in with ./run.sh agent bring FILE.fbx")
+                    raise Problem(f"$.objects.{key}.model", "Name a model brought in with ./run.sh agent bring FILE.glb")
                 made = self.models[key] = load(item["model"])
                 self.meshes[key] = list(made.meshes.values())[0]
                 try:

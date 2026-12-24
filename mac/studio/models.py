@@ -1,6 +1,6 @@
 """Bring in a model made somewhere else, look at it, and keep it by name.
 
-`./run.sh agent bring robot.fbx` reads the file once, finds its pictures, stands it
+`./run.sh agent bring robot.glb` reads the file once, finds its pictures, stands it
 on the floor and draws a sheet of it from four sides and in each of its clips.
 What it made lives in takes/models/NAME and opens in a moment after that."""
 from hashlib import sha256
@@ -17,12 +17,13 @@ from PIL import Image, ImageDraw
 
 from . import model as model_, paint
 from .cloth import LIBRARY
-from .fbx import Broken
+from .found import Broken
 from .render import TAKES
 from .schema import Problem
 
 HOME = TAKES/"models"
 NAME = r"^[a-z0-9][a-z0-9_-]{0,39}$"
+KINDS = tuple(model_.READERS)                       # how the files end that Ashen reads
 FORMAT = 1                                          # goes up when what is kept changes
 KNOBS = {"turn", "height", "materials", "pictures", "vertex_colors", "keep_origin", "without_pictures"}
 LOOKS = {*paint.ROLES, "color", "roughness", "metallic", "see_through", "glows", "normals"}
@@ -35,7 +36,7 @@ def folder(name):
     if HOME.is_symlink() or (HOME/name).is_symlink():
         raise Problem("model", "Use a local, unlinked takes/models directory")
     if not (HOME/name/"model.json").is_file():
-        raise Problem("model", f"No model called {name}. Bring one in with ./run.sh agent bring FILE.fbx. Here now: "+(", ".join(names()) or "none"))
+        raise Problem("model", f"No model called {name}. Bring one in with ./run.sh agent bring FILE.glb. Here now: "+(", ".join(names()) or "none"))
     return HOME/name
 
 
@@ -44,10 +45,10 @@ def names():
 
 
 def load(name):
-    """A model by its name, or by the path of its .fbx file."""
+    """A model by its name, or by the path of its file."""
     if not LIBRARY.exists():
-        raise RuntimeError("Models from .fbx files need the Mac renderer. Run ./run.sh setup on an Apple Silicon Mac")
-    if str(name).lower().endswith(".fbx"):
+        raise RuntimeError("Models from other programs need the Mac renderer. Run ./run.sh setup on an Apple Silicon Mac")
+    if str(name).lower().endswith(KINDS):
         name = take_in(Path(name).expanduser())[0]
     here = folder(name)
     stamp = (here/"model.json").stat().st_mtime_ns
@@ -57,7 +58,7 @@ def load(name):
     if saved["format"] != FORMAT:
         source = Path(saved["source"]["path"])
         if not source.is_file():
-            raise Problem("model", f"{name} was brought in by an earlier Ashen. Run ./run.sh agent bring on its .fbx file again")
+            raise Problem("model", f"{name} was brought in by an earlier Ashen. Run ./run.sh agent bring on its file again")
         take_in(source, name=name)
         return load(name)
     with np.load(here/"arrays.npz", allow_pickle=False) as z:
@@ -158,6 +159,10 @@ def take_in(path, change=None, height=None, name=None):
     try:
         data = path.read_bytes()
         meta, arrays, paints = model_.read(data, path, {**own, "pictures": Path(own["pictures"]).expanduser().resolve()} if "pictures" in own else own)
+        plain = model_.Model(meta, {k: v.copy() for k, v in arrays.items()}, [None]*len(paints))
+        place, size = stand(plain, own)
+        if size.max() == 0:
+            raise Broken("There is no surface to see in this file: it has no size")
         HOME.mkdir(parents=True, exist_ok=True)
         fresh = Path(tempfile.mkdtemp(prefix=".new-", dir=HOME))
         kept = [paint.store(fresh, k, *paint.pack(q, tile)) for k, (q, tile) in enumerate(paints)]
@@ -165,12 +170,12 @@ def take_in(path, change=None, height=None, name=None):
         raise Problem("model", str(e)) from None
     except ValueError as e:
         raise Problem("set", str(e)) from None
+    for q, _ in paints:                           # pictures that would not open
+        meta["notes"] += [n for n in dict.fromkeys(f"{q['name']}: {n}" for n in q["notes"]) if n not in meta["notes"]]
     np.savez(fresh/"arrays.npz", **arrays)
     pictures = {}
     for q, _ in paints:
         pictures[q["name"]] = {use: name_ if use != "packed" else f"{source.name if isinstance(source, Path) else name_}" for use, (source, name_) in q["pictures"].items()}
-    plain = model_.Model(meta, {k: v.copy() for k, v in arrays.items()}, [None]*len(paints))
-    place, size = stand(plain, own)
     report = dict(size_m=[round(float(v), 4) for v in size], polygons=meta["polygons"], triangles=plain.triangles, parts=len(plain.parts), pictures=pictures)
     saved = dict(format=FORMAT, source=dict(path=str(path), mark=mark, sha256=sha256(data).hexdigest()), own=own, meta=meta, paints=kept, place=place.tolist(), report=report)
     (fresh/"model.json").write_text(json.dumps(saved))
@@ -195,11 +200,14 @@ def stage(name, box, looks, aspect="wide", duration=4.):
     ratio = {"wide": 16/9, "square": 1, "portrait": 9/16}[aspect]
     need = max(tall*np.cos(lift)+around*np.sin(lift), around*.94/ratio)*1.08
     far = float(need/2/np.tan(np.radians(12))+around/2)
+    eye = centre+[0, -far*np.cos(lift), far*np.sin(lift)]
+    if not np.abs(eye).max() < 10000:
+        raise Problem("height", f"{name} needs {size.max():,.0f} m of room, more than a scene has. Give its height in metres, such as 1.8")
     rnd = lambda v: round(float(v), 5)
     ground = min(500, max(.001, rnd(max(far, around)*6)))  # a box reaches this far to each side
     thick = max(.001, rnd(ground*.01))
     return {"version": "1", "duration": duration, "aspect": aspect,
-            "camera": {"eye": [rnd(centre[0]), rnd(centre[1]-far*np.cos(lift)), rnd(centre[2]+far*np.sin(lift))], "target": [rnd(v) for v in centre], "fov": 24},
+            "camera": {"eye": [rnd(v) for v in eye], "target": [rnd(v) for v in centre], "fov": 24},
             "light": {"direction": [-.5, -.7, .8], "power": 1.7, "ambient": .5, "fog": 0},
             "materials": {"floor": {"color": "#8f9c98", "roughness": .9}},
             "objects": {"ground": {"shape": "box", "material": "floor", "casts_shadow": False, "position": [rnd(centre[0]), rnd(centre[1]), rnd(min(low[2], 0)-thick-.002*size.max())], "scale": [ground, ground, thick]},
@@ -234,8 +242,8 @@ def sheet(name, made):
 
 
 def advance(source, change=None, height=None, way="cli"):
-    """Bring in an .fbx file or change one that is here, and say what comes next. The same fields as for a picture."""
-    fresh = str(source).lower().endswith(".fbx")
+    """Bring in a model file or change one that is here, and say what comes next. The same fields as for a picture."""
+    fresh = str(source).lower().endswith(KINDS)
     if fresh:
         name, saved = take_in(Path(source).expanduser(), change, height)
     else:
@@ -243,7 +251,7 @@ def advance(source, change=None, height=None, way="cli"):
         name, saved = source, json.loads((here/"model.json").read_text())
         if change or height:
             if not Path(saved["source"]["path"]).is_file():
-                raise Problem("model", "Its .fbx file is no longer where it was. Run bring with the path of the file")
+                raise Problem("model", "Its file is no longer where it was. Run bring with the path of the file")
             name, saved = take_in(saved["source"]["path"], change, height, name)
 
     def say(**q):
@@ -287,5 +295,7 @@ def advance(source, change=None, height=None, way="cli"):
                     change=say(set={"pictures": "FOLDER"}), next=say(set={"without_pictures": True}), ready=False, **answer, missing=missing)
     tall = size[2]
     odd = f" It is {tall:.3g} m tall. If that is wrong, send its height in metres with `size`." if not .02 < tall < 60 else ""
+    if meta.get("unit") and "height" not in saved["own"]:
+        odd = f" This kind of file does not say its unit. Taken as {meta['unit']} it is {round(tall, 4):,g} m tall. If that is wrong, send its height in metres with `size`."
     return dict(step="2 of 2: ready", do="Look at the sheet: the model from four sides"+(" and in its clips" if clips else "")+". If it lies down or faces away, send `change` with other angles. Otherwise it is done, and `next` films it."+odd,
                 change=say(set={"turn": [0, 0, 180]}), size=say(height=1.8), next=follow, ready=True, **answer, scene=scene, use=use)

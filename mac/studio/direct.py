@@ -157,7 +157,7 @@ class Stage:
 
     def model(self, model, pos=(0,0,0), *, clip=None, shapes=None, pose=None, heading=0, scale=1, color="#ffffff",
               emission=0, name=None, shadow=True, tag=0):
-        """Add a model from an .fbx file, by its path or by the name `./run.sh agent bring FILE.fbx` gave it. It
+        """Add a model from a .glb, .gltf, .fbx, .obj, .stl or .ply file, by its path or by the name `./run.sh agent bring FILE` gave it. It
         plays its first clip unless `clip` names another, or lists some with `from` and `to` in seconds, or is
         "none". `shapes` sets its face shapes from 0 to 1 and `pose` turns bones in degrees on top of the clip.
         Give N positions, and headings if you like, for a crowd that moves as one. Returns its parts by name,

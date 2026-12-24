@@ -54,9 +54,9 @@ ACTIONS = {
                 "impacts":{"type":"boolean","description":"Score landings and bounces of dropped props."},
                 "reuse":{"type":"boolean","default":True,"description":"Reuse static geometry and shadows across camera samples."},
                 "footsteps":{"type":"boolean","description":"Add sound at each character's foot contacts. Optional with music."}}),
-    "bring": ("Bring in an .fbx model with its pictures, bones and clips, or turn a picture into a figure that moves. Pass the file, then run the `next` it answers with until ready is true. Every answer has the same fields.",
+    "bring": ("Bring in a 3D model (.glb, .gltf, .fbx, .obj, .stl or .ply) with its pictures, bones and clips, or turn a picture into a figure that moves. Pass the file, then run the `next` it answers with until ready is true. Every answer has the same fields.",
               {"picture":{"type":"string","description":"Path of a PNG, JPEG or WebP, or the name of a figure already brought in."},
-               "model":{"type":"string","description":"Path of an .fbx file, or the name of a model already brought in."},
+               "model":{"type":"string","description":"Path of a .glb, .gltf, .fbx, .obj, .stl or .ply file, or the name of a model already brought in."},
                "set":{"type":"object","description":"For a picture: parts to correct, such as {\"right_arm\": [[x,y],[x,y],[x,y]]} in pixels, null removes a part. For a model: {\"turn\": [90,0,0]}, {\"materials\": {\"Body\": {\"base\": \"skin.png\", \"roughness\": 0.4}}} or {\"keep_origin\": true}."},
                "kind":choice("person","animal","thing"), "height":number(.01,100)}),
     "sculpt": ("Sculpt anything, from a shoe to a dragon to a person. Pass a name, then follow `do` and `next` until ready is true. Every answer has the same fields.",
@@ -76,8 +76,8 @@ GUIDE = {
     "connect": "No plugin required. Run ./run.sh agent describe for actions, describe preview for its schema. Pipe one JSON object to ./run.sh agent call, e.g. {\"action\":\"preview\",\"scene\":\"start\"}.",
     "loop": "capabilities, preview, patch by revision, board, render. Pass quality on each call. File paths are local. read returns editable JSON.",
     "units": "Metres, Z up. XYZ rotation in degrees. Vertical FOV. Seconds. Linear RGB light, hex materials.",
-    "shapes": "Unit radius sphere/ring, unit box/cylinder based at Z=0, terrain, city, sparks, person, mug, carrier, key, bottle, pool, spray, reeds, smoke, dust. Shape model draws an .fbx file brought in with bring.",
-    "model": "To use a model made elsewhere run bring with its .fbx file. It finds the pictures and answers with the clips it can play. In a scene use shape model with model and clip. See MODELS.md.",
+    "shapes": "Unit radius sphere/ring, unit box/cylinder based at Z=0, terrain, city, sparks, person, mug, carrier, key, bottle, pool, spray, reeds, smoke, dust. Shape model draws a model file brought in with bring.",
+    "model": "To use a model made elsewhere run bring with its .glb, .gltf, .fbx, .obj, .stl or .ply file. It finds the pictures and answers with the clips it can play. In a scene use shape model with model and clip. See MODELS.md.",
     "picture": "To bring a drawing or photo to life use bring with its path, look at the sheet, then follow next until ready is true. Try bring fox. In a scene use shape figure with do. See PICTURES.md.",
     "sculpture": "To make a person, a creature or any object from scratch use sculpt with a name, and start person for a human, or start traveler for one in a jacket and boots. Look at the sheet, send set until it looks right. To make it look like a picture send set {\"match\": {\"face\": {\"picture\": \"face.jpg\"}}}, or body with a picture of the whole figure, and follow do. Try sculpt dragon. In a scene use shape sculpture. See SCULPTING.md.",
     "grasp": "Try pickup. Animate the prop and set person.grasp with prop, start, end and left or right handle coordinates. Inspect framing.hero.grasps during the hold for held and error_m.",
@@ -225,11 +225,11 @@ def run(action, params, script=None, *, local=False, film=None, backend=None, wa
     if action == "bring":
         if backend: raise Problem("action", "Bring pictures and models in on a Mac. This backend does not draw them yet")
         what = params.get("model") or params.get("picture")
-        if not what: raise Problem("picture", "Pass a picture, an .fbx file, or the name of one that is here")
+        if not what: raise Problem("picture", "Pass a picture, a model file such as robot.glb, or the name of one that is here")
         from . import models
-        if (kind := re.search(r"\.(glb|gltf|obj|usd[acz]?|blend|stl|ply|dae|abc|3ds|max|m[ab]|c4d)$", what, re.I)):
-            raise Problem("model", f"Ashen reads .fbx models. Open this {kind[0].lower()} file where it was made, or in Blender, export it as .fbx with its pictures and bring that")
-        if "model" in params or what.lower().endswith(".fbx") or what in models.names():
+        if (kind := re.search(r"\.(usd[acz]?|blend|dae|abc|3ds|3mf|step|stp|max|m[ab]|c4d)$", what, re.I)):
+            raise Problem("model", f"Ashen reads {', '.join(models.KINDS[:-1])} and {models.KINDS[-1]} models. Open this {kind[0].lower()} file where it was made, or in Blender, export it as .glb with its pictures and bring that")
+        if "model" in params or what.lower().endswith(models.KINDS) or what in models.names():
             if params.get("kind"): raise Problem("kind", "Only pictures need a kind")
             return models.advance(what, params.get("set"), params.get("height"), way)
         from .figures import advance
@@ -421,7 +421,7 @@ def main(argv, script=False, *, backend=None, launcher="./run.sh"):
         parser.add_argument("--move", help="sculpt: see it move, such as walk, or a JSON list of moves with from and to in seconds")
         parser.add_argument("--kind", choices=["person","animal","thing"], help="bring: what the picture shows")
         parser.add_argument("--height", type=float, help="bring: how tall it stands, in metres")
-        parser.add_argument("--model", help="bring: an .fbx file or a model by name, the same as giving it first")
+        parser.add_argument("--model", help="bring: a model file or a model by name, the same as giving it first")
         parser.add_argument("--subject")
         parser.add_argument("--fill", type=float)
         parser.add_argument("--footsteps",action="store_true",default=None,help="Render JSON people with foot contact sounds")
