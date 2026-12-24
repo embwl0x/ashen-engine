@@ -30,12 +30,17 @@ def _figure(surface):
     return out
 
 
+def material_row(mat):
+    """The nine values shared by every corner of a plain object."""
+    return (*mat.linear_rgb(), mat.roughness, mat.metallic, mat.grain, mat.reflection,
+            getattr(mat, "emission", 0), getattr(mat, "tag", 0))
+
+
 def _single(chunk, item, pick, optics):
     mesh, mat = item.mesh, item.material
     chunk[:, :3] = (mesh.positions @ item.transform.T + item.position)[pick]
     chunk[:, 3:6] = (mesh.normals @ np.linalg.inv(item.transform))[pick]
-    chunk[:, 6:15] = (*mat.linear_rgb(), mat.roughness, mat.metallic, mat.grain, mat.reflection,
-                      getattr(mat, "emission", 0), getattr(mat, "tag", 0))
+    chunk[:, 6:15] = material_row(mat)
     if optics:
         # How much light passes, brushing and wall thickness, packed as in a Metal record.
         packed = (round(getattr(mat, "transmission", 0)*255) + 256*round(getattr(mat, "brush", 0)*255)

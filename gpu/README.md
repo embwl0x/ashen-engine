@@ -45,6 +45,8 @@ Use the standard SDR preset at all sizes, including 4K. The CLI and MCP expose s
 
 When Studio marks a shot's geometry and materials as static, Warp keeps the meshes, normals and materials on the selected device while the camera and lighting change. Changing shadow mode or switching to a different scene releases the previous cache. Closing the renderer releases it too. Ordinary Core scenes and changing poses are packed on every frame.
 
+For material tracks on plain Studio meshes, Warp can keep the geometry and refresh just the material rows. This requires identical read-only position and normal arrays, placement, draw order and shadow membership. A change to any of these rebuilds the scene. Swarms, indexed meshes and meshes with per-vertex materials use the full packing path when their scene is animated.
+
 ## Validation scope
 
 | GPU | CUDA target | Evidence |

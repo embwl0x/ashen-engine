@@ -8,7 +8,7 @@ import numpy as np
 import warp as wp
 
 from ashen_core.scene import unit, vector
-from studio.flatten import flatten
+from studio.flatten import flatten, material_row
 import kernels
 
 
@@ -56,11 +56,37 @@ def mesh(points):
                    indices=wp.array(np.arange(len(points), dtype=np.int32), dtype=wp.int32))
 
 
+def _placements(objects):
+    """Snapshot plain Studio meshes. Keep the arrays alive for identity checks."""
+    parts = []
+    for item in objects:
+        m = item.mesh
+        if (hasattr(item, "records") or any(hasattr(m, k) for k in ("surface", "smoke", "paint", "rest"))
+                or getattr(m, "corners", None) is not None
+                or m.positions.flags.writeable or m.normals.flags.writeable):
+            return None
+        parts.append(SimpleNamespace(points=m.positions, normals=m.normals, casts=item.casts_shadow,
+                                     position=np.copy(item.position), transform=np.copy(item.transform)))
+    return parts or None
+
+
+def _same_placements(parts, old):
+    if parts is None or old is None or len(parts) != len(old):
+        return False
+    for a, b in zip(parts, old):
+        if a.points is not b.points or a.normals is not b.normals or a.casts != b.casts:
+            return False
+        for x, y in ((a.position, b.position), (a.transform, b.transform)):
+            if x.dtype != y.dtype or not np.array_equal(x, y):
+                return False
+    return True
+
+
 class Renderer:
     """One device per renderer. Shadow rays do not use the API's shadow map size."""
 
     def __init__(self, width=1280, height=720, shadow_size=1536, samples=4, *,
-                 source=None, device="cuda:0"):
+                 source=None, device="cuda:0", reuse_meshes=False):
         if source is not None:
             raise ValueError("Custom Metal shaders require ./run.sh shot on Apple Silicon")
         if not all(type(n) is int and 0 < n <= 16384 for n in (width, height, shadow_size)):
@@ -69,6 +95,7 @@ class Renderer:
             raise ValueError("Expected 1, 2 or 4 samples")
         self.width, self.height, self.samples = width, height, samples
         self._lock = Lock()
+        self._reuse_meshes = reuse_meshes
         self._frozen = None
         self._device = device_for(device)
         self.shader_sha256 = sha256(Path(kernels.__file__).read_bytes()).hexdigest()
@@ -95,10 +122,20 @@ class Renderer:
         # Studio shares one token only while geometry and materials are
         # frozen. Ordinary mutable scenes must be packed on every call.
         token = getattr(scene, "_static_token", None)
-        if self._frozen is not None:
-            if self._frozen.token is token and self._frozen.shadows == shadows:
+        parts = _placements(scene.objects) if self._reuse_meshes and token is None else None
+        if self._frozen is not None and self._frozen.shadows == shadows:
+            if token is not None and self._frozen.token is token:
                 return self._frozen
-            self._frozen = None
+            if _same_placements(parts, self._frozen.parts):
+                # Material tracks leave the mesh and its acceleration structure intact.
+                rows = np.asarray([material_row(item.material) for item in scene.objects], "f4")
+                if not np.isfinite(rows).all():
+                    raise ValueError("Expected finite geometry and materials")
+                counts = [len(part.points)//3 for part in parts]
+                mats = np.repeat(rows, counts, axis=0).reshape(-1, 3, 3)
+                self._frozen.world.materials = wp.array(mats, dtype=wp.vec3)
+                return self._frozen
+        self._frozen = None
         vertices, casters = flatten(scene, shadows)
         if not np.isfinite(vertices).all():
             raise ValueError("Expected finite geometry and materials")
@@ -114,8 +151,8 @@ class Renderer:
             mats = np.ascontiguousarray(vertices[::3, 6:]).reshape(-1, 3, 3)
             world.materials = wp.array(mats, dtype=wp.vec3)
         # World holds only mesh IDs. Keep both owners through readback.
-        packed = SimpleNamespace(token=token, shadows=shadows, world=world, geometry=geometry, shadow=shadow)
-        if token is not None:
+        packed = SimpleNamespace(token=token, parts=parts, shadows=shadows, world=world, geometry=geometry, shadow=shadow)
+        if token is not None or parts is not None:
             self._frozen = packed
         return packed
 

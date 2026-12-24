@@ -70,6 +70,52 @@ class HeadlessTests(unittest.TestCase):
                 self.assertEqual(build.call_count, 7)
         self.assertIsNone(r._frozen)
 
+    def test_material_tracks_refresh_without_rebuilding_fixed_meshes(self):
+        from studio.scene import Shot
+        data = dict(version="1", duration=1, camera=dict(eye=[2,-6,3], target=[0,0,0], fov=40),
+                    materials=dict(gold=dict(color="#fa8030"), blue=dict(color="#1266aa")),
+                    objects=dict(a=dict(shape="box", material="gold", position=[-.8,0,0]),
+                                 b=dict(shape="box", material="blue", position=[.8,0,0])),
+                    tracks={"materials.gold.emission": [[0,0], [1,2]],
+                            "materials.blue.roughness": [[0,.1], [1,.9]]})
+        shot = Shot(data)
+        self.assertFalse(shot.static)
+        frames = [shot.frame(t) for t in (0, .5, 1, 0)]
+        studio = WarpStudio(self.device)
+        with self.renderer(96,54,samples=1) as fresh:
+            expected = [fresh.render(*frame) for frame in frames]
+        self.assertFalse(np.array_equal(expected[0], expected[2]))
+        for reuse in (True, False):
+            _, settings = studio.resolve(dict(reuse=reuse, samples=1), "render", "draft", 96,54,4,24)
+            with self.renderer(96,54,**settings) as r, patch.object(backend, "mesh", wraps=backend.mesh) as build:
+                for frame, pixels in zip(frames, expected):
+                    np.testing.assert_array_equal(r.render(*frame), pixels)
+                self.assertEqual(build.call_count, 1 if reuse else 4)
+
+    def test_mesh_reuse_checks_placement_order_and_shadow_membership(self):
+        from studio.world import settle
+        scene = Scene()
+        cam = Camera.look_at((1,-6,3), (0,0,0))
+        shape = settle(box(1,1,1))
+        a = scene.add(shape, Material("#fa8030"), (-1,0,0))
+        scene.add(shape, Material("#1266aa"), (1,0,0))
+        with self.renderer(80,48,reuse_meshes=True) as r, patch.object(backend, "flatten", wraps=backend.flatten) as pack:
+            first = r.render(scene, cam)
+            a.position[2] += .5
+            moved = r.render(scene, cam)
+            self.assertFalse(np.array_equal(first, moved))
+            a.transform[0,0] *= .5
+            r.render(scene, cam)
+            scene.objects.reverse()
+            r.render(scene, cam)
+            a.casts_shadow = False
+            r.render(scene, cam)
+            self.assertEqual(pack.call_count, 5)
+            a.mesh = box(1,1,1)
+            r.render(scene, cam)
+            r.render(scene, cam)
+            self.assertEqual(pack.call_count, 7)
+
     def test_device_and_shader_boundaries(self):
         with self.assertRaisesRegex(RuntimeError, "unavailable"):
             backend.device_for("cuda:999999")
