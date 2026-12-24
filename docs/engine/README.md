@@ -8,7 +8,7 @@ Start with `AGENTS.md` for an agent or `ONBOARDING.md` for manual setup. This fo
 ./run.sh agent preview start
 ```
 
-Open the PNG at `file` and check the Metal device in `receipt`. Keep this directory for future work. The first setup downloads Python and the locked dependencies. Movies with audio, local recordings and spoken dialogue need FFmpeg. Speech uses the installed macOS voice.
+Open the PNG at `file` and check the Metal device in `receipt`. Keep this directory for future work. The first setup downloads Python and the locked dependencies. Movies with sound, local recordings and spoken dialogue need nothing more. Speech uses the installed macOS voice.
 
 An agent can use the launcher directly without a plugin. Try `./run.sh agent describe` for actions and `./run.sh agent call < examples/lake.request.json` for a three-second movie with sound.
 

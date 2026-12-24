@@ -89,7 +89,7 @@ The commands below follow `./run.sh agent`. Substitute a scene name, JSON file o
 | Choose [lighting and quality](STUDIO.md#choosing-render-quality) | `standard` for fast native raster. For ray reflections and one diffuse bounce choose `quick` (50% per axis with MetalFX), `cinema` (4 native samples) or `master` (8 native samples). |
 | Tune the image | [Override](STUDIO.md#overrides-and-planning) lighting, GI samples, spatial scaling, exposure and MSAA. Repeat quality flags on each draw. Check [which flags each action accepts](STUDIO.md#which-arguments-go-where). |
 | Plan the movie | `render SCENE --quality cinema --size 4k --fps 60 --dry-run` reports internal and output dimensions, frame count and format. Remove `--dry-run` to export. [4K60 example](STUDIO.md#a-4k60-shot) |
-| Choose [delivery](STUDIO.md#output) | Wide, portrait or square. Draft, HD, full HD or 4K at 24, 30, 60 or [120 fps](STUDIO.md#render-at-120-fps). H.264 SDR MP4 for sharing, ProRes 422 SDR MOV for editing or HEVC Main 10 PQ MP4 for HDR. |
+| Choose [delivery](STUDIO.md#output) | Wide, portrait or square. Draft, HD, full HD or 4K at 24, 30, 60 or [120 fps](STUDIO.md#render-at-120-fps). H.264 SDR MP4 for sharing, HEVC SDR MP4 for smaller files, ProRes 422 SDR MOV for editing or HEVC Main 10 PQ MP4 for HDR. |
 | [Verify the take](STUDIO.md#verify-a-take) | Open the returned file and receipt. Check framing, dimensions, duration, playback rate and audio. Keep the scene or script and dependencies for revisions. |
 
 ## Other Mac workflows

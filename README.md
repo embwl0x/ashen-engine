@@ -54,7 +54,7 @@ You’ll need Apple Silicon, macOS 13 or later, Apple Command Line Tools or Xcod
 
 **Guided installation.** Open the [Mac DMG](https://github.com/embwl0x/ashen-engine/releases/download/studio-film/Ashen-Mac-Engine.dmg), read `Start Here.html` and open `Install Ashen.command`. It creates a fresh folder at `~/Applications/Ashen Studio Director`, builds the renderer and opens a Metal preview. This is an unsigned source installer. If macOS blocks it, use the [manual setup](ONBOARDING.md#2-get-the-engine). Keep the installed folder after ejecting the disk.
 
-**Terminal installation.** Download the [Mac engine ZIP](https://github.com/embwl0x/ashen-engine/releases/download/studio-film/Ashen-Mac-Engine.zip) and extract it. The engine includes Metal, Studio, the agent tools, editable examples, sound synthesis and guides. First setup downloads Python and the pinned packages. For movies with audio, install FFmpeg. The original Bridge demo needs the [full source with artwork](https://github.com/embwl0x/ashen-engine/archive/refs/heads/main.zip).
+**Terminal installation.** Download the [Mac engine ZIP](https://github.com/embwl0x/ashen-engine/releases/download/studio-film/Ashen-Mac-Engine.zip) and extract it. The engine includes Metal, Studio, the agent tools, editable examples, sound synthesis and guides. First setup downloads Python and the pinned packages. Movies with sound and dialogue need nothing more. The original Bridge demo needs the [full source with artwork](https://github.com/embwl0x/ashen-engine/archive/refs/heads/main.zip).
 
 In Terminal, start in the folder containing the extracted `ashen-engine` directory.
 
@@ -90,7 +90,7 @@ Add `--soundtrack auto` to a render for orchestral music and accents timed to li
 ./run.sh agent score /path/to/movie.mp4 --soundtrack cinematic --cue 2:reveal
 ```
 
-The engine synthesizes stereo WAVs locally. Movies with audio, imported clips and dialogue use FFmpeg. Dialogue uses the installed macOS voice. [Sound guide](SOUND.md) · [Editable theme](examples/ashen_theme.json) · [Bridge cue sheet](examples/bridge_sound.json)
+The engine synthesizes stereo WAVs locally. On a Mac, movies with sound, imported clips and dialogue work without installing anything else. Dialogue uses the installed macOS voice. [Sound guide](SOUND.md) · [Editable theme](examples/ashen_theme.json) · [Bridge cue sheet](examples/bridge_sound.json)
 
 ## Film on Metal
 
@@ -140,7 +140,7 @@ Each silent MP4 pairs with an editable example. The camera, motion, lighting and
 
 [**Download Astra in 4K60**](https://github.com/embwl0x/ashen-engine/releases/download/astra-orrery-4k60/Astra-6.3-Orrery-4K60.mp4) · 8 seconds · stereo · 95 MiB
 
-Astra is a showcase film made with Core, custom Metal shaders and FFmpeg. For an editable film with a score, try [First Light](examples/observatory.py).
+Astra is a showcase film made with Core, custom Metal shaders and an original score. For an editable film with a score, try [First Light](examples/observatory.py).
 
 ### Bridge flight
 
