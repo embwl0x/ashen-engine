@@ -165,6 +165,15 @@ def save(data):
     return rev
 
 
+def own_pictures(data, old, path="$"):
+    """Data from the wire does not choose which files of this Mac are read. A scene saved here, `old`, already has."""
+    known = [o.get("picture") for o in old["objects"].values()] if old else []
+    things = data.get("objects") if isinstance(data, dict) else None
+    for name, item in (things if isinstance(things, dict) else {}).items():
+        if isinstance(item, dict) and item.get("picture", None) not in (None, *known):
+            raise Problem(f"{path}.objects.{name}.picture", "Add pictures on the command line with ./run.sh agent edit, then use the revision it returns")
+
+
 def merge(data, patch):
     if not isinstance(patch, dict):
         return patch
@@ -278,12 +287,7 @@ def run(action, params, script=None, *, local=False, film=None, backend=None, wa
         old = load(source)
         data = merge(old, args.pop("patch", {}))
         if not local:
-            # Data from the wire does not choose which files of this Mac are read. A revision saved here already has.
-            known = () if isinstance(source, dict) else [o.get("picture") for o in old["objects"].values()]
-            things = data.get("objects") if isinstance(data, dict) else None
-            for name, item in (things if isinstance(things, dict) else {}).items():
-                if isinstance(item, dict) and item.get("picture", None) not in (None, *known):
-                    raise Problem(f"$.objects.{name}.picture", "Add pictures on the command line with ./run.sh agent edit, then use the revision it returns")
+            own_pictures(data, None if isinstance(source, dict) else old)
         # Canonical draw order must survive saving and loading a revision.
         if isinstance(data, dict) and isinstance(data.get("objects"), dict):
             data["objects"] = dict(sorted(data["objects"].items()))

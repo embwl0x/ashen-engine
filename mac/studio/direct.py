@@ -265,6 +265,8 @@ class Script:
                 raise ValueError("Pass a trusted .py shot")
             filename = str(file)
             self.text = file.read_bytes()
+            if str(file.parent) not in sys.path:
+                sys.path.append(str(file.parent))       # a shot can import what lies beside it
         module = {"__file__": filename, "__name__": "__shot__"}
         with redirect_stdout(sys.stderr):
             exec(compile(self.text, filename, "exec"), module)
