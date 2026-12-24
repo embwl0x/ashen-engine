@@ -29,6 +29,10 @@ For an engine improvement pass, choose the first open item in scope or a documen
 - [x] **Everything in one shot.** Drew models from `.glb` and `.obj` files, letters, a playing movie, a person, a spotlight, a tube, haze and a title together in Film and Cinema.
 - [x] **Cloth.** Reviewed a six-second export of [Standard](examples/standard.py) with a gust at 2.2 s. The panel folds, lifts and settles. Cloth can pass through itself.
 
+## Linux swarm packing
+
+- [x] **Temporary memory.** Compared with `f5a3634` on Linux using 80,000 rotating boxes (2,880,000 corners). Median peak process RSS across three fresh packing runs fell from 323.3 to 268.5 MiB for OpenGL, 356.4 to 301.4 MiB with local coordinates, and 313.0 to 290.5 MiB for Warp with all copies casting shadows. The vertex and caster buffer checksums matched in every run. Three 320 × 180 frames of 28,800 boxes at four subframes and four GI samples matched byte for byte on a GeForce MX330. Frame timings varied. The final packed rows still scale with scene size, and a single mesh can exceed the 16,384-corner batch target.
+
 ## People and physical interaction
 
 - [x] **Balance and uneven terrain.** In [Windwalk](MOVEMENT.md) a 13 kg load crossed a terrain tile. The planted left sole stayed at (1.42603, 0.69038, 0.08969) m at 0.62 and 0.94 s. The push response reached 3.54 cm at 1.25 s and returned to zero with both feet supporting the turn exit. Balance uses estimated body masses and a directed path.

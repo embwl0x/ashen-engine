@@ -7,6 +7,7 @@ another.
 """
 import numpy as np
 
+BATCH = 16384  # corners per batch of temporary transforms and normal lengths
 EYE = -4  # studio.sculpt surface kinds are negative. An eye runs down to -4.45.
 LIMIT = 8_000_000  # triangles, about 1.5 GB of rows
 
@@ -46,12 +47,17 @@ def _swarm(chunk, item, pick, optics):
     """Place every copy from its record. See studio.swarm for the layout."""
     r, mesh = item.records, item.mesh
     copies = chunk.reshape(item.count, -1, chunk.shape[1])
-    place, normal = r[:, :12].reshape(-1, 3, 4), r[:, 12:24].reshape(-1, 3, 4)
-    copies[..., :3] = mesh.positions[pick] @ place[:, :, :3].transpose(0, 2, 1) + place[:, None, :, 3]
-    copies[..., 3:6] = mesh.normals[pick] @ normal[:, :, :3].transpose(0, 2, 1)
-    copies[..., 6:9], copies[..., 9:12], copies[..., 12:15] = r[:, None, 24:27], r[:, None, 28:31], normal[:, None, :, 3]
-    if optics:
-        copies[..., 15] = r[:, None, 27]
+    points, normals = mesh.positions[pick], mesh.normals[pick]
+    # Keep each copy intact, even if a single mesh exceeds the target.
+    step = max(1, BATCH // len(points))
+    for first in range(0, item.count, step):
+        out, rows = copies[first:first+step], r[first:first+step]
+        place, normal = rows[:, :12].reshape(-1, 3, 4), rows[:, 12:24].reshape(-1, 3, 4)
+        out[..., :3] = points @ place[:, :, :3].transpose(0, 2, 1) + place[:, None, :, 3]
+        out[..., 3:6] = normals @ normal[:, :, :3].transpose(0, 2, 1)
+        out[..., 6:9], out[..., 9:12], out[..., 12:15] = rows[:, None, 24:27], rows[:, None, 28:31], normal[:, None, :, 3]
+        if optics:
+            out[..., 15] = rows[:, None, 27]
 
 
 def flatten(scene, shadows=True, local=False, optics=False):
@@ -86,16 +92,21 @@ def flatten(scene, shadows=True, local=False, optics=False):
         (_swarm if hasattr(item, "records") else _single)(chunk, item, pick, optics)
         if hasattr(mesh, "surface"):
             surface = np.asarray(mesh.surface, "f4") if optics else _figure(mesh.surface)
-            chunk[:, 6:12] = np.tile(surface[pick], (count, 1))
+            chunk.reshape(count, -1, width)[..., 6:12] = surface[pick]
         if hasattr(mesh, "smoke"):
             chunk[:, 11] = 2+np.asarray(mesh.smoke, "f4")[pick]
         if local:
-            chunk[:, -3:] = np.tile(mesh.positions[pick], (count, 1))
-    normals = vertices[:, 3:6]
-    normals /= np.linalg.norm(normals, axis=1, keepdims=True)
+            chunk.reshape(count, -1, width)[..., -3:] = mesh.positions[pick]
+    for first in range(0, len(vertices), BATCH):
+        normals = vertices[first:first+BATCH, 3:6]
+        normals /= np.linalg.norm(normals, axis=1, keepdims=True)
     casters = None
     if shadows:
-        mask = np.repeat([item.casts_shadow for item in items], sizes)
-        if mask.any():
-            casters = np.ascontiguousarray(vertices[mask, :3])
+        casts = [item.casts_shadow for item in items]
+        if len(vertices) and all(casts):
+            casters = np.ascontiguousarray(vertices[:, :3])
+        elif any(casts):
+            mask = np.repeat(casts, sizes)
+            if mask.any():
+                casters = np.ascontiguousarray(vertices[mask, :3])
     return vertices, casters
