@@ -11,10 +11,10 @@ sudo apt install libegl1 libgl1-mesa-dri          # Debian, Ubuntu
 sudo dnf install mesa-libEGL mesa-dri-drivers      # Fedora
 ```
 
-Download the [Linux engine](https://github.com/embwl0x/ashen-engine/releases/download/studio-places/Ashen-Linux-Engine.tar.gz), 4 MB, or clone the full repository for the original Bridge flight:
+Download the [Linux engine](https://github.com/embwl0x/ashen-engine/releases/download/studio-places-1.1/Ashen-Linux-Engine.tar.gz), 4 MB, or clone the full repository for the original Bridge flight:
 
 ```sh
-curl -fL https://github.com/embwl0x/ashen-engine/releases/download/studio-places/Ashen-Linux-Engine.tar.gz | tar xz
+curl -fL https://github.com/embwl0x/ashen-engine/releases/download/studio-places-1.1/Ashen-Linux-Engine.tar.gz | tar xz
 cd ashen-engine
 ./run.sh setup
 ./run.sh agent preview start --quality film
@@ -115,3 +115,7 @@ Bridge setup (terrain, visibility and shadow maps) takes about 12 seconds per ta
 - Plan a movie without rendering frames with `./run.sh agent render start --size 4k --fps 60 --dry-run`.
 - For Core scenes and shots on an NVIDIA CUDA worker there is also the separate Warp backend in [gpu/README.md](gpu/README.md). It does not render Bridge.
 - Windows keeps the original guide in [WINDOWS.md](https://github.com/embwl0x/ashen-engine/blob/main/WINDOWS.md).
+
+## Who made it
+
+[nirzaf](https://github.com/nirzaf) brought Ashen to Linux and NVIDIA CUDA ([pull request 3](https://github.com/embwl0x/ashen-engine/pull/3)) and added Film and High quality ([4](https://github.com/embwl0x/ashen-engine/pull/4)). [qxp1X](https://github.com/qxp1X) made movies keep their color tags with FFmpeg 8 ([5](https://github.com/embwl0x/ashen-engine/pull/5)) and got X11 displays working ([6](https://github.com/embwl0x/ashen-engine/pull/6)). To help, read the [contributing guide](CONTRIBUTING.md).
