@@ -740,6 +740,8 @@ class Renderer:
                 self.thick_target = self._keep(ctx.framebuffer([self.thick]))
             self.thick_target.use()
             self.thick_target.clear()
+            if self._screen:
+                self.depth.use(UNITS["depthMap"])
             self.view_buffer.write(main.tobytes())
             ctx.enable_only(gl.BLEND)
             ctx.blend_func = gl.ONE, gl.ONE

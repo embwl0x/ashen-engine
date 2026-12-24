@@ -1044,9 +1044,23 @@ void main() {
 in vec3 vWorldPoint;
 in vec3 vNormal;
 out vec2 thick;
+#if ASHEN_SCREEN
+uniform sampler2D depthMap;
+#endif
 void main() {
     vec3 way = vWorldPoint - view.eyeAndPlane.xyz;
-    thick = vec2(dot(way, vNormal) < 0.0 ? -length(way) : length(way), 1.0);
+    float distanceToFace = length(way);
+#if ASHEN_SCREEN
+    float opaque = texelFetch(depthMap, ivec2(gl_FragCoord.xy), 0).r;
+    if (gl_FragCoord.z >= opaque) discard;
+    if (opaque < 1.0) {
+        // Measure from the opaque surface. Paired faces still subtract as
+        // usual, and a glass volume cut by that surface ends exactly there.
+        vec2 uv = gl_FragCoord.xy / vec2(textureSize(depthMap, 0));
+        distanceToFace -= length(coreWorldAt(uv, opaque) - view.eyeAndPlane.xyz);
+    }
+#endif
+    thick = vec2(dot(way, vNormal) < 0.0 ? -distanceToFace : distanceToFace, 1.0);
 }
 
 //// ao.frag

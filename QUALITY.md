@@ -45,7 +45,7 @@ For an engine improvement pass, choose the first open item in scope or a documen
 
 ## Picture and world
 
-- [x] **Linux glass at different scales.** In High on a GeForce MX330, shrinking a clear sphere, striped backdrop and camera setup eightfold changed the central 70 × 60 pixels by 0.04 levels out of 255 on average, down from 57.62. Compared 320 × 180 frames with four subframes and inspected [Glass](examples/glass.json) at 0.8 s. Standard and Film each matched their earlier sphere frames byte for byte. The screen pass estimates travel from front and back faces along the viewing ray. It cannot resolve nested glass.
+- [x] **Linux glass at different scales.** In High on a GeForce MX330, shrinking a clear sphere, striped backdrop and camera setup eightfold changed the central 70 × 60 pixels by 0.04 levels out of 255 on average, down from 57.62. Compared 320 × 180 frames with four subframes and inspected [Glass](examples/glass.json) at 0.8 s. Standard and Film each matched their earlier sphere frames byte for byte. Adding glass behind an opaque wall changed zero pixels in High and Reflections. The screen pass measures travel along the viewing ray up to the first opaque surface. It cannot resolve nested glass.
 
 - [x] **Environment.** Checked [Shallows](examples/shallows.json) on a board and a close-up at 0.60 s. Reviewed foot spray, wet shoes, expanding ripples, bending reeds and airborne particles. Softened the plume. Wind also drives the hair in Windwalk. Water and smoke are visual approximations.
 - [x] **Materials.** Rotated the [bottle](examples/glass.json) against a window. Compared traced absorption and a 2 mm thickness limit. Checked the refracted frame, base and brushed cap. See [limits of the glass model](OPTICS.md).

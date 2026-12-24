@@ -284,13 +284,17 @@ class ScreenLighting(unittest.TestCase):
         from ashen_core import Renderer
         from studio.direct import Stage
 
-        def draw(renderer, scale, wall=0):
+        def draw(renderer, scale, wall=0, hidden=False):
             s = Stage(0, 1)
             s.camera((0, -4*scale, 0), (0, 0, 0), 40, near=.08*scale, far=50*scale)
             s.scene.fog = 0
             for i in range(-9, 10):
                 s.add("box", "#ec5020" if i % 2 else "#175cfa", (i*.24*scale, 2*scale, -scale),
                       (.12*scale, .1*scale, 2*scale), emission=1, shadow=False)
+            # A solid backing closes even the tiny gaps between the stripes.
+            s.add("box", "#888888", (0, 2.2*scale, -4*scale), (12*scale, .1*scale, 8*scale), shadow=False)
+            if hidden:
+                s.add("sphere", "#ffffff", (0, 4*scale, 0), 1.4*scale, transmission=1, shadow=False)
             if wall is not None:
                 s.add("sphere", "#ffffff", (0, 0, 0), .85*scale, roughness=.02, transmission=1, thickness=wall*scale)
             return renderer.render(s.scene, s.view, shadows=False)[30:60, 63:97].astype(float)
@@ -299,13 +303,29 @@ class ScreenLighting(unittest.TestCase):
             background = draw(r, 1, None)
             solid = draw(r, 1)
             small = draw(r, .125)
+            hidden = draw(r, 1, hidden=True)
             thin = draw(r, 1, .008)
             thick = draw(r, 1, .12)
         # White glass isolates distortion from absorption. A fixed offset fails
         # the scale check. Changing only absorption depth must leave stripes in place.
         self.assertLess(np.abs(solid - small).mean(), 3)
+        np.testing.assert_array_equal(solid, hidden)
         self.assertLess(np.abs(thin - thick).mean(), 1)
         self.assertGreater(np.abs(solid - background).mean(), 15)
+
+    def test_glass_path_ends_at_opaque_surface(self):
+        from ashen_core import Renderer
+        from studio.direct import Stage
+        with Renderer(96, 54, 128, 1, lighting="reflections") as r:
+            for wall, expected in ((-3, 0), (-1, 1), (1, 3), (3, 4)):
+                s = Stage(0, 1)
+                s.camera((0, -4, 0), (0, 0, 0), 40)
+                s.add("box", "#888888", (0, wall + .05, -4), (12, .1, 8), shadow=False)
+                # The slab spans y = -2 to +2. Only the part in front of the wall counts.
+                s.add("box", "#ffffff", (0, 0, -1), (2, 4, 2), transmission=1, shadow=False)
+                r.render(s.scene, s.view, shadows=False)
+                thick = np.frombuffer(r.thick.read(), np.float32).reshape(54, 96, 2)
+                self.assertAlmostEqual(thick[27, 48, 0], expected, delta=.002)
 
     def test_glass_shows_what_is_behind_it(self):
         from ashen_core import Renderer
