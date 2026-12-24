@@ -62,6 +62,8 @@ For an engine improvement pass, choose the first open item in scope or a documen
 
 ## Linux solid lettering
 
+- [x] **Multilingual animation.** With DejaVu Sans at 480 × 270 High, the Lao syllable in `A ກຳ` stayed together with spacing 0.24. Raising the first letter of `אב` raised the rightmost letter. The Film preview of Titles at 1.4 s matched `f115371` byte for byte. Mixed-direction paragraph layout remains limited.
+
 - [x] **Animated digits.** Timed 30 calls to `singles(f"00:00:01:{frame:02}", spacing=.04)` in fresh processes with Nimbus Sans Bold on one x86_64 CPU core. Starting with cold mesh caches, the run took 0.25 s and 11 extrusions, down from 4.25 s and 330 extrusions on `9db78f5`. This measures geometry preparation only. The 480 × 270 Film preview of [Titles](examples/titles.py) at 1.4 s changed by one 8-bit level at one pixel.
 
 - [x] **Raised text.** On a GeForce MX330 at 480 × 270, [Titles](examples/titles.py) went from a Mac-only error on `f5a3634` to a Film preview at 4 s with separately placed letters and a floor reflection. [Solid letters](examples/solid-letters.json) at High showed the holes in B, O and D and shadows on the floor. The bundled-font O test checks a closed mesh with a hole. The Standard `start` control at 160 × 90 and 0.8 s matched the baseline PNG byte for byte. Font substitution and mixed-direction layout can differ across systems.

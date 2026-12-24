@@ -64,6 +64,28 @@ class SolidType(unittest.TestCase):
                 other = letters.singles("0", font="bundled", **settings)
                 self.assertIsNot(first[0][0], other[0][0])
 
+    def test_script_boundaries_with_one_font(self):
+        from studio.type_mesh import _runs
+        # Exercise Unicode itemization even on systems with no installed fonts.
+        with patch("studio.type_mesh.instead", return_value=None):
+            runs = list(_runs("A\u0301 ກຳ אב", None))
+        self.assertEqual(runs, [(0, None, "A\u0301 "), (3, None, "ກຳ "), (6, None, "אב")])
+
+    def test_animated_lao_syllable_and_hebrew_order(self):
+        from studio.direct import Stage
+        font = "DejaVu Sans"
+        which = letters.fonts()[0].get(letters.plain(font))
+        if not which or not all(letters.draws(which, c) for c in "ກຳאב"):
+            self.skipTest("Needs a font with both Lao and Hebrew outlines")
+        stage = Stage(0, 1)
+        latin, lao = stage.text("A ກຳ", font=font, spacing=.2, letters=True)
+        self.assertLess(latin.position[0], lao.position[0])
+        self.assertIs(lao.mesh, letters.singles("ກຳ", font=font, spacing=.2)[0][0])
+        aleph, bet = stage.text("אב", font=font, letters=True)
+        self.assertGreater(aleph.position[0], bet.position[0])
+        self.assertIs(aleph.mesh, letters.singles("א", font=font)[0][0])
+        self.assertIs(bet.mesh, letters.singles("ב", font=font)[0][0])
+
     def test_json_text_draws(self):
         from ashen_core import Renderer
         from studio.scene import Shot

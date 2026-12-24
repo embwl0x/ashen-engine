@@ -83,38 +83,59 @@ def _cluster(which, scale, glyphs):
     return sh.unary_union(pieces) if pieces else None
 
 
+@lru_cache(maxsize=4096)
+def _script(char):
+    """Use the shaper's Unicode data. Common and inherited characters return None."""
+    buf = hb.Buffer()
+    buf.add_str(char)
+    buf.guess_segment_properties()
+    return buf.script
+
+
+def _runs(words, own):
+    """Split on font or script changes, with marks and punctuation kept in context."""
+    script = which = None
+    start = 0
+    for i, char in enumerate(words):
+        font = which if i and unicodedata.combining(char) else instead(own, char)
+        current = _script(char)
+        if i and (font != which or (script and current and script != current)):
+            yield start, which, words[start:i]
+            start = i
+            script = None
+        script = current or script
+        which = font
+    if start < len(words):
+        yield start, which, words[start:]
+
+
 def _layout(text, font, align, spacing, line):
     own = face(font)
     primary = _font(own)
     height = primary.get_glyph_extents(primary.get_nominal_glyph(ord("H")) or 0)
     em = primary.face.upem / height.y_bearing if height and height.y_bearing > 0 else 1.4
     for row, words in enumerate(text.split("\n")):
-        runs = []
-        for char in words.rstrip():
-            which = runs[-1][0] if runs and unicodedata.combining(char) else instead(own, char)
-            if not runs or which != runs[-1][0]:
-                runs.append((which, []))
-            runs[-1][1].append(char)
         placed, x = [], 0.
-        for which, chars in runs:
+        for start, which, chars in _runs(words.rstrip(), own):
             f = _font(which)
             scale = em / f.face.upem
             buf = hb.Buffer()
-            buf.add_str("".join(chars))
+            buf.add_str(chars)
             buf.guess_segment_properties()
             hb.shape(f, buf, {"liga": False, "clig": False} if spacing else {})
             pairs = zip(buf.glyph_infos, buf.glyph_positions)
-            for _, group in groupby(pairs, lambda pair: pair[0].cluster):
+            for cluster, group in groupby(pairs, lambda pair: pair[0].cluster):
                 glyphs, advance = [], 0
                 for info, pos in group:
                     glyphs.append((info.codepoint, advance + pos.x_offset, pos.y_offset))
                     advance += pos.x_advance
                 shape = _cluster(which, scale, tuple(glyphs))
                 if shape is not None:
-                    placed.append((shape, x))
+                    placed.append((start + cluster, shape, x))
                 x += advance*scale + spacing
         shift = -(x-spacing) * {"left": 0, "center": .5, "right": 1}[align]
-        for shape, at in placed:
+        # Position in HarfBuzz visual order, then animate in source order.
+        for _, shape, at in sorted(placed, key=lambda item: item[0]):
             yield shape, at + shift, -row*line*em
 
 
