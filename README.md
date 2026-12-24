@@ -32,7 +32,7 @@ For a character shot, try “Follow a walker from the side, then move in for a p
 
 ## Connect any agent with terminal access
 
-The [Studio Sculpt download](https://github.com/embwl0x/ashen-engine/releases/tag/mac-studio-sculpt) includes [people and creatures sculpted from scratch](SCULPTING.md), [pictures that come to life](PICTURES.md), [lamps](STUDIO.md#lamps), [wind and bending shapes](STUDIO.md#custom-metal), [swarms and cloth](STUDIO.md#swarms-and-cloth), [camera cuts and focus pulls](DIRECTING.md), [terrain and wind](MOVEMENT.md), [speaking portraits](PERFORMANCE.md), [water and falling props](DYNAMICS.md), [glass and area lights](OPTICS.md) and [dialogue mixing](SOUND.md#dialogue-and-room-sound).
+The [Studio Sculpt download](https://github.com/embwl0x/ashen-engine/releases/tag/mac-studio-sculpt) includes [your own `.fbx` models](MODELS.md), [people and creatures sculpted from scratch](SCULPTING.md), [people shaped after a picture](SCULPTING.md#make-it-look-like-a-picture), [pictures that come to life](PICTURES.md), [lamps](STUDIO.md#lamps), [wind and bending shapes](STUDIO.md#custom-metal), [swarms and cloth](STUDIO.md#swarms-and-cloth), [camera cuts and focus pulls](DIRECTING.md), [terrain and wind](MOVEMENT.md), [speaking portraits](PERFORMANCE.md), [water and falling props](DYNAMICS.md), [glass and area lights](OPTICS.md) and [dialogue mixing](SOUND.md#dialogue-and-room-sound).
 
 Studio defaults to 1080p60 and supports [up to 120 fps](STUDIO.md#render-at-120-fps). Direct [routes](CHARACTERS.md#direct-a-route), [prop handling](CHARACTERS.md#pick-up-a-prop) and [automatic footsteps](SOUND.md#follow-a-character). See [render checks and current limits](QUALITY.md).
 
@@ -170,6 +170,7 @@ The first command renders the arch. The second saves `Bridge-60fps.mp4`, PNGs, s
 | Score a film or make a WAV | [Sound guide](SOUND.md) · [Write a theme](SOUND.md#compose-a-theme) · [Mix recordings](SOUND.md#add-recordings-or-revise-a-movie) |
 | Make and animate a person | [Character guide](CHARACTERS.md) · [Body and gesture example](CHARACTERS.md#change-a-build-and-gesture) · [Editable scene](examples/person.json) |
 | Bring a drawing or photo to life | [Picture guide](PICTURES.md) · `./run.sh agent bring fox` |
+| Bring in your own `.fbx` model with its pictures, bones and clips | [Model guide](MODELS.md) · `./run.sh agent bring robot.fbx` |
 | Sculpt a person, a creature or any object | [Sculpting guide](SCULPTING.md) · `./run.sh agent sculpt sam --start person` |
 | Direct a performance | [Walk to a bench with footsteps](CHARACTERS.md#direct-a-route) · [Animate a pointing hand](CHARACTERS.md#inspect-a-hand) |
 | Pick up a prop | [Timed grasps](CHARACTERS.md#pick-up-a-prop) · [Mug](examples/pickup.json) · [Two-hand carrier](examples/carrier.request.json) |
