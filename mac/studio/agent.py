@@ -76,7 +76,7 @@ GUIDE = {
     "connect": "No plugin required. Run ./run.sh agent describe for actions, describe preview for its schema. Pipe one JSON object to ./run.sh agent call, e.g. {\"action\":\"preview\",\"scene\":\"start\"}.",
     "loop": "capabilities, preview, patch by revision, board, render. Pass quality on each call. File paths are local. read returns editable JSON.",
     "units": "Metres, Z up. XYZ rotation in degrees. Vertical FOV. Seconds. Linear RGB light, hex materials.",
-    "shapes": "Unit radius sphere/ring, unit box/cylinder based at Z=0, terrain, city, sparks, person, mug, carrier, key, bottle, pool, spray, reeds, smoke, dust. Shape model draws an .fbx file brought in with bring.",
+    "shapes": "Unit radius sphere/ring, unit box/cylinder based at Z=0, terrain, city, sparks, person, mug, carrier, key, bottle, pool, spray, reeds, smoke, dust. Shape model draws an .fbx file brought in with bring. Shape text stands solid letters in any font, shape picture shows a PNG or JPEG as a print or a screen. Use agent describe object text and object picture.",
     "model": "To use a model made elsewhere run bring with its .fbx file. It finds the pictures and answers with the clips it can play. In a scene use shape model with model and clip. See MODELS.md.",
     "picture": "To bring a drawing or photo to life use bring with its path, look at the sheet, then follow next until ready is true. Try bring fox. In a scene use shape figure with do. See PICTURES.md.",
     "sculpture": "To make a person, a creature or any object from scratch use sculpt with a name, and start person for a human, or start traveler for one in a jacket and boots. Look at the sheet, send set until it looks right. To make it look like a picture send set {\"match\": {\"face\": {\"picture\": \"face.jpg\"}}}, or body with a picture of the whole figure, and follow do. Try sculpt dragon. In a scene use shape sculpture. See SCULPTING.md.",
@@ -258,7 +258,16 @@ def run(action, params, script=None, *, local=False, film=None, backend=None, wa
             w, h = dimensions(shot.data, "draft")
             return {"triangles": shot.triangles, "framing": framing(shot, scene, camera, w/h)}
     else:
-        data = merge(load(args.pop("scene")), args.pop("patch", {}))
+        source = args.pop("scene")
+        old = load(source)
+        data = merge(old, args.pop("patch", {}))
+        if not local:
+            # Data from the wire does not choose which files of this Mac are read. A revision saved here already has.
+            known = () if isinstance(source, dict) else [o.get("picture") for o in old["objects"].values()]
+            things = data.get("objects") if isinstance(data, dict) else None
+            for name, item in (things if isinstance(things, dict) else {}).items():
+                if isinstance(item, dict) and item.get("picture", None) not in (None, *known):
+                    raise Problem(f"$.objects.{name}.picture", "Add pictures on the command line with ./run.sh agent edit, then use the revision it returns")
         # Canonical draw order must survive saving and loading a revision.
         if isinstance(data, dict) and isinstance(data.get("objects"), dict):
             data["objects"] = dict(sorted(data["objects"].items()))

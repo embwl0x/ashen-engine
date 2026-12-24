@@ -163,6 +163,8 @@ Compute motion from time so a single preview matches the same instant in a film.
 | `s.bring(figure,pos,do="wave")` | Add a figure [brought in from a picture](PICTURES.md) by its name. Takes the same `do`, `pose`, `life` and `lit` as a JSON scene, with `heading` in degrees and `scale`. |
 | `s.model(model,pos,clip="Walk")` | Add a [model from an `.fbx` file](MODELS.md) by its name or path. Takes `clip`, `shapes`, `pose`, `heading` and `scale`. N positions make a crowd. Returns its parts by name, each with the places of its `joints`. |
 | `s.sculpt(name,pos,do="walk")` | Add a [sculpture](SCULPTING.md) by its name, or straight from a dictionary of parts. Takes `do`, `pose`, `life`, `heading` and `scale` like `s.bring`. |
+| `s.text("ASHEN",pos,size,font="Futura Bold")` | Stand [solid letters](#letters-and-pictures) in the scene in any font on the Mac. |
+| `s.picture("poster.png",pos,width,glow=0)` | Stand a [picture](#letters-and-pictures) in the scene as a print, a cut-out logo or a screen. |
 | `s.mesh(vertices,faces,color,...)` | Indexed triangles with zero-based indices. Use [Core constructors](Ashen%20Core/API.md#constructors-and-limits) for custom smooth normals, revolved profiles, prisms and other reusable meshes. |
 | `s.swarm(shape,positions,rotation,scale,color,emission=...)` | Draw one mesh thousands of times from NumPy arrays. Positions are N×3. Rotation can be N×3×3 (see `studio.swarm.turns`). Scale, color and emission can vary per copy, colors are then linear RGB. Copies with `shadow=False` are skipped when they are outside the frame. Python only. |
 | `s.lamp(pos,color,power,radius,to=None)` | Light the scene from a glowing ball, or from a tube that ends at `to`. Up to 16 per frame, positions and radius in metres. A larger radius gives softer shadows. Choose `--lighting reflections` or `gi` for shadows and bounced light. Add the bulb itself with `s.add` and `traced=False`, so it does not block its own light. JSON scenes use [`lamps`](#lamps). |
@@ -171,6 +173,33 @@ Compute motion from time so a single preview matches the same instant in a film.
 | `score(t)` | Optional NumPy function receiving a vector of absolute sample times at 48 kHz in blocks of up to one second. Return mono or N×2 stereo in −1 to 1. FFmpeg on PATH adds AAC while copying the native video stream. |
 
 Shapes include `sphere` and `ring` of radius 1, a unit `box` and `cylinder` that stand on their position, a two-metre `terrain` or `city` tile, and ballistic `sparks`. Set `tube` on rings, `count` on cities or sparks, and `seed` on procedural shapes. Material options include `metallic`, `roughness`, `grain`, `reflection`, `emission` and `shadow`. Pass `traced=False` to keep an object out of reflections, bounced light and traced shadows. Traced geometry that stands still is prepared once, so leaving out small moving parts saves time on every frame. Give subjects a `name` for inspection and a numeric `tag` to distinguish surfaces in Metal.
+
+### Letters and pictures
+
+```python
+s.text("ASHEN", (0, 0, .5), 1, font="Futura Bold", depth=.2, bevel=.03, color="#d8b06a", metallic=1, roughness=.2)
+s.picture("poster.png", (2, 0, 0), 1.2, corner=.03)
+s.picture("screen.png", (-2, 0, 0), 1.6, depth=.03, glow=1)
+```
+
+Both stand upright and face -y, toward a camera placed there. Turn them with `heading` or `rot`.
+
+- **Letters** are closed solid meshes. `pos` is on the baseline and `size` is the height of a capital in metres. `depth`, `bevel` and `spacing` are shares of that height. `\n` starts a line, and `line` sets how far down in font sizes. `align` is `left`, `center` or `right`. The rest is what `s.add` takes.
+- **Fonts** go by the name you know, such as `Didot Bold`, `Menlo` or `SF Pro Heavy`. An unknown name is an error that lists close ones. When a font lacks a letter, such as Japanese in Futura, the Mac picks another font for that letter. Emoji have no outline, so show them with a picture.
+- **One letter at a time**: `letters=True` returns a list with an object for each letter, already in place, with its own middle as its origin. Change `position` and `transform` to fly them in. [Titles](examples/titles.py) does this, then passes a light over the metal.
+- **Pictures** take a PNG or JPEG path, a Pillow image or a uint8 array of RGB or RGBA. `pos` is the middle of the lower edge. `width`, `height`, `corner` and `depth` are metres, and the height follows from the picture. Clear parts are see-through. A picture with clear parts is one flat sheet, seen from both sides.
+- **`glow`** goes from 0, a print lit by the scene, to 1, a screen about as bright as the picture itself. Higher blooms. Add `--lighting gi` for its light to fall on the room.
+- Text and pictures that stay the same are built and uploaded once. Drawing into the same array sends it again, so a screen can play.
+- Shadows on small letters look rough when a wide floor casts one too. Give the floor `shadow=False`, or `"casts_shadow": false` in JSON.
+
+JSON scenes have the shapes `text` and `picture` with the same settings beside them. The material colors text. Animate `objects.ID.glow` with a track. Run `./run.sh agent describe object text` or `picture` for details.
+
+```json
+"title": {"shape": "text", "text": "ASHEN", "font": "Futura Bold", "size": 0.8, "material": "gold"},
+"screen": {"shape": "picture", "picture": "screen.png", "width": 1.6, "glow": 1, "material": "gold"}
+```
+
+Picture paths are read on the command line only. Relative paths start at the checkout root. MCP and `agent call` can draw and edit a revision saved by `./run.sh agent edit`, but cannot name a new file.
 
 ### Swarms and cloth
 
@@ -307,7 +336,7 @@ For setup alone, call `ashen_capabilities` with `{}` and `ashen_preview` with `{
 | `ashen_render` | `{"scene":"halo","quality":"cinema","dry_run":true}` | On a compatible Mac, expect 180 frames of 1080p60 HEVC HDR. |
 | `ashen_render` | `{"scene":"halo","quality":"cinema"}` | Use `file` and `receipt` to inspect the finished movie. |
 
-The example assumes Cinema support. Apply any required lighting and scale overrides to every draw and the codec only to the render. For an edit, pass `patch` as a JSON object and substitute the returned revision for `halo` on the next call. MCP accepts a scene object, built-in name or revision. `ashen_bring` also reads a local picture or `.fbx` file by its path. Other file paths, Python scripts, custom Metal and soundtrack code stay on the CLI.
+The example assumes Cinema support. Apply any required lighting and scale overrides to every draw and the codec only to the render. For an edit, pass `patch` as a JSON object and substitute the returned revision for `halo` on the next call. MCP accepts a scene object, built-in name or revision. `ashen_bring` also reads a local picture or `.fbx` file by its path. [Pictures in a scene](#letters-and-pictures) are added on the CLI, then used by revision. Other file paths, Python scripts, custom Metal and soundtrack code stay on the CLI.
 
 Check `isError` and parse JSON in `content[0].text`. Use `path` and `message` to repair a bad argument. Previews and boards also return a JPEG thumbnail. Movies and receipts stay on the rendering Mac. A client without file access can report the returned path and render metadata. It cannot verify the movie from the path alone.
 

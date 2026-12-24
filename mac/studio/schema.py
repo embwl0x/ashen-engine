@@ -156,7 +156,7 @@ PERSON = record({
     "tailored": {"type":"boolean","description":"Sloped shoulders, a low collar and a shaped neck."},
     **{k:MATERIAL["color"] for k in ("skin","hair","eyes","trousers","shoes")},
     **PERFORMANCE})
-SHAPES = ("sphere", "ring", "box", "cylinder", "terrain", "city", "sparks", "person", "mug", "carrier", "bottle", "figure", "sculpture", "model", *dynamics.SHAPES)
+SHAPES = ("sphere", "ring", "box", "cylinder", "terrain", "city", "sparks", "person", "mug", "carrier", "bottle", "figure", "sculpture", "model", "text", "picture", *dynamics.SHAPES)
 MOVES = ("idle", "walk", "run", "turn", "wave", "cheer", "point", "bow", "look", "nod", "hop", "dance", "sway", "flap")
 MOVE = {"anyOf":[choice(*MOVES), record({"move":choice(*MOVES), "from":number(0,60), "to":number(0,60), "by":{**number(-1080,1080),"description":"For turn: degrees, counterclockwise from above."}}, "move")]}
 WAY = array(number(-1,1),3,3)
@@ -169,6 +169,20 @@ POSE = mapping({"anyOf":[array(number(-180,180),3,3), PUT]},64,r"^[A-Za-z][\w :.
 CLIP = {"anyOf":[{"type":"string"}, array(record({"clip":{"type":"string"}, "from":{**number(0,3600),"description":"Second of the scene it begins."}, "to":number(0,3600), "start":{**number(0,3600),"description":"Second of the clip it begins at."},
                                                   "speed":number(-10,10), "loop":{"type":"boolean"}, "blend":{**number(0,10),"description":"Seconds to ease in from the clip before it. Default 0.3."}}, "clip"),1,24)],
         "description":"What a model plays: the name of a clip in its file, or a list of clips with from in seconds. Leave out for its first clip. none holds it still."}
+LETTERING = {
+    "text": {"type":"string", "description":"What a text object says, in solid letters that stand on position and face -y. \\n starts a line. Set font, size, depth, bevel, align, spacing and line beside it. The material colours it."},
+    "font": {"type":"string", "description":"Any font on this Mac by its name, such as Didot Bold, Futura or SF Pro Heavy. Default Helvetica Neue Bold. Another font on the Mac steps in for letters it does not have."},
+    "size": {**number(.001,1000), "description":"Height of a capital letter in metres. Default 1."},
+    "bevel": {**number(0,20), "description":"How far the front edge is rounded, as a share of size. Default 0.012."},
+    "align": {**choice("left","center","right"), "description":"Which part of each line stands at position. Default center."},
+    "spacing": {**number(-1,20), "description":"Extra room between letters, as a share of size."},
+    "line": {**number(.1,20), "description":"From one line down to the next, in font sizes. Default 1.25."}}
+PANEL = {
+    "picture": {"type":"string", "description":"Path of the PNG or JPEG that a picture object shows. It stands on position and faces -y. Set width, height, corner, depth and glow beside it. It keeps its own colours and takes roughness and metallic from the material. Give paths on the command line. MCP and agent call can draw a revision that was saved there."},
+    "width": {**number(.0001,10000), "description":"Metres. Default 1."},
+    "height": {**number(.0001,10000), "description":"Metres. Leave out to keep the shape of the picture."},
+    "corner": {**number(0,5000), "description":"Radius of rounded corners in metres."},
+    "glow": {**number(0,100), "description":"0 is a print, lit by the scene. 1 is a screen about as bright as the picture itself. Can be animated. Choose gi for its light to fall on the room."}}
 OBJECT = {**TRANSFORM, "material": {"type": "string", "pattern": ID},
           "shape": choice(*SHAPES), "casts_shadow": {"type": "boolean"},
           "seed": SEED, "tube": number(.002, .99), "count": number(1, 4000, "integer"),
@@ -181,6 +195,8 @@ OBJECT = {**TRANSFORM, "material": {"type": "string", "pattern": ID},
                    "description":"How a figure or sculpture holds itself, on top of what it does. A joint takes XYZ degrees: arm for its first joint, arm.1 for the next, arm.* to bend it evenly. An arm, a leg or the body can be put somewhere instead: left_arm {\"at\": [30, -30, 120], \"palm\": [0, 0, 1]} brings that hand there, in centimetres as the figure stands: x to the right in front view, y away, z up. A list goes from pose to pose, each reached `at` its second."},
           "life": {**UNIT, "description":"How much a figure or sculpture with bones breathes, blinks and shifts while it stands. 0 holds it still."},
           "lit": {"type":"boolean", "description":"Light a figure with the scene instead of showing the picture's own light."},
+          **LETTERING, **PANEL,
+          "depth": {**number(0,100), "description":"Thickness. For text a share of size, default 0.12. For a picture metres, default 0.004."},
           "person": PERSON, **dynamics.FIELDS(array,number,record,ID)}
 SCENE = record({
     "version": choice("1"), "duration": number(.1, 60), "aspect": choice("wide", "portrait", "square"),
@@ -211,6 +227,8 @@ def track_spec(name, data):
         return PERFORMANCE[parts[3]]
     if (len(parts)>=4 and group=="objects" and parts[2]=="shapes" and data["objects"].get(parts[1],{}).get("shape")=="model"):
         return number(-2,2)
+    if len(parts)==3 and group=="objects" and parts[2]=="glow" and data["objects"].get(parts[1],{}).get("shape")=="picture":
+        return PANEL["glow"]
     if (group in ANIMATED and parts[-1] in ANIMATED[group]
             and ((group in ("camera", "light") and len(parts) == 2)
                  or (group in ("objects", "materials", "lamps") and len(parts) == 3 and parts[1] in data.get(group,{})))):
@@ -269,11 +287,14 @@ def check(data):
         check_grasps(item.get("person",{}).get("grasp",[]),props,data["duration"],path+".person")
         if item["shape"] == "figure" and "figure" not in item:
             raise Problem(path+".figure", "Name the figure. Bring one in with ./run.sh agent bring PICTURE")
+        for shape, missing in (("text","Say what it reads"), ("picture","Give the path of a PNG or JPEG")):
+            if item["shape"] == shape and shape not in item:
+                raise Problem(f"{path}.{shape}", missing)
         if item["material"] not in data["materials"]:
             raise Problem(path + ".material", "Choose " + ", ".join(data["materials"]))
         scattered = ("sparks","city","reeds","dust","smoke","spray")
         for key, shapes in (("tube", ("ring",)), ("count", scattered),
-                            ("person", ("person",)), ("sculpture", ("sculpture",)), ("figure", ("figure",)), ("lit", ("figure",)), ("model", ("model",)), ("clip", ("model",)), ("shapes", ("model",)), ("pose", ("figure","sculpture","model")), *((k, ("figure","sculpture")) for k in ("do","life")), ("seed", ("terrain", "person", *scattered))):
+                            ("person", ("person",)), ("sculpture", ("sculpture",)), ("figure", ("figure",)), ("lit", ("figure",)), ("model", ("model",)), ("clip", ("model",)), ("shapes", ("model",)), ("pose", ("figure","sculpture","model")), *((k, ("figure","sculpture")) for k in ("do","life")), *((k, ("text",)) for k in LETTERING), *((k, ("picture",)) for k in PANEL), ("depth", ("text","picture")), ("seed", ("terrain", "person", *scattered))):
             if key in item and item["shape"] not in shapes:
                 raise Problem(path + "." + key, "Only used by " + ", ".join(shapes))
     for name, keys in data.get("tracks", {}).items():

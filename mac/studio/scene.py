@@ -8,7 +8,7 @@ from ashen_core import Scene, Camera, Sun, Material
 from .schema import check, Problem
 from .world import geometry, settle, Sparks
 from . import dynamics
-from .sculpt import rotate
+from .sculpt import rotate, triangle_count
 
 
 @dataclass(frozen=True)
@@ -153,6 +153,26 @@ class Shot:
                     made.at(0, item.get("clip"), item.get("shapes"), item.get("pose"))
                 except (ValueError, TypeError) as e:
                     raise Problem(f"$.objects.{key}", str(e)) from None
+            elif item["shape"] == "text":
+                from .letters import FONT, face, solid
+                try:
+                    face(item.get("font",FONT))
+                except ValueError as e:
+                    raise Problem(f"$.objects.{key}.font", str(e)) from None
+                try:
+                    mesh = self.meshes[key] = solid(item["text"], **{k:item[k] for k in ("font","depth","bevel","align","spacing","line") if k in item})
+                except ValueError as e:
+                    raise Problem(f"$.objects.{key}", str(e)) from None
+                self.triangles += triangle_count(mesh)
+            elif item["shape"] == "picture":
+                from .pictures import panel
+                look = data["materials"][item["material"]]
+                try:
+                    mesh = self.meshes[key] = panel(item["picture"], **{k:item[k] for k in ("width","height","corner","depth") if k in item},
+                                                    **{k:look[k] for k in ("roughness","metallic") if k in look})
+                except ValueError as e:
+                    raise Problem(f"$.objects.{key}", str(e)) from None
+                self.triangles += triangle_count(mesh)
             else:
                 signature = (item["shape"],item.get("seed"),item.get("count"),item.get("tube"),
                              repr(item.get("splashes")))
@@ -249,6 +269,11 @@ class Shot:
             look = materials[item["material"]]
             if item["shape"] == "model":                                  # it brings its own colours
                 look = Surface("#ffffff", emission=look.emission)
+            if item["shape"] == "picture":
+                from .pictures import shine
+                look = Surface(**shine(item.get("glow",0)))
+            if item["shape"] == "text":
+                item = dict(item, scale=np.multiply(item.get("scale",1),item.get("size",1)))
             instance = scene.add(mesh, look,
                                  **{k: item[k] for k in ("position","rotation","scale","casts_shadow") if k in item})
             if item["shape"] == "model":

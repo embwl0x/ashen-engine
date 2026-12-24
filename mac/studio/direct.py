@@ -186,6 +186,29 @@ class Stage:
             for one in out.values(): one.joints = joints
         return out
 
+    def text(self, text, pos=(0,0,0), size=1, *, font="Helvetica Neue Bold", depth=.12, bevel=.012, align="center",
+             spacing=0, line=1.25, letters=False, heading=0, rot=(0,0,0), name=None, **look):
+        """Stand solid letters in the scene, in any font on this Mac by its name. `size` is the height of a capital
+        in metres. `depth`, `bevel` and `spacing` are shares of it. Every "\\n" starts a line, `line` font sizes further
+        down. `look` is what s.add takes: color, roughness, metallic, emission, shadow, tag. `letters=True` returns a
+        list with one object for each letter, turning around its own middle, already where it belongs."""
+        from .letters import singles, solid
+        settings, turn = dict(font=font, depth=depth, bevel=bevel, align=align, spacing=spacing, line=line), (*rot[:2], rot[2]+heading)
+        if not letters:
+            return self.add(solid(text, **settings), pos=pos, scale=size, rot=turn, name=name, **look)
+        name = name or f"text{len(self.meshes)}"
+        return [self.add(mesh, pos=pos+rotate(*turn) @ middle*size, scale=size, rot=turn, name=f"{name}.{k}", **look)
+                for k, (mesh, middle) in enumerate(singles(text, **settings))]
+
+    def picture(self, source, pos=(0,0,0), width=1, *, glow=0, height=None, corner=0, depth=.004, heading=0, rot=(0,0,0),
+                roughness=.55, metallic=0, name=None, shadow=True, tag=0, traced=True):
+        """Stand a picture in the scene, the middle of its lower edge at `pos`: a PNG or JPEG by its path, a Pillow
+        image or a uint8 array of RGB or RGBA. Lengths are metres and the height follows from the picture. The scene
+        lights it like a print. `glow` makes it a screen, and 1 shows it about as bright as it is."""
+        from .pictures import panel, shine
+        return self.add(panel(source, width, height, corner, depth, roughness, metallic), pos=pos, rot=(*rot[:2], rot[2]+heading),
+                        name=name, shadow=shadow, tag=tag, traced=traced, **shine(glow))
+
     def water(self, z=0, size=120, color="#072439", **kwargs):
         self.scene.reflection_z = z
         return self.add("box", color, (0, 0, z-.05), (size, size, .05),
