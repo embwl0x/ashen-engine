@@ -75,12 +75,18 @@ def spot(joints, end=""):
     return np.asarray(joints[min(names, key=len)]) if names else None
 
 
-def places_of(name, item, instance):
+def keen(joints, eye):
+    """The same, seen from somewhere: the eyes, unless the head is turned away."""
+    head, eyes = spot(joints), joints.get("eyes")
+    return head if head is None or eyes is None or np.linalg.norm(eyes-eye) > np.linalg.norm(head-eye) else np.asarray(eyes)
+
+
+def places_of(name, item, instance, eye):
     """Everybody an object holds, each with their point. A place may hold several people."""
     joints = getattr(instance, "joints", None) or {}
     if item["shape"] == "place":
         return {f"{name}.{k[:-5]}": np.asarray(v) for k, v in joints.items() if k.endswith(".head")}
-    head = spot(joints)
+    head = keen(joints, eye)
     if head is None:
         from .scene import bounds
         lo, hi = bounds(instance)
@@ -104,13 +110,13 @@ def sharp(shot, scene, camera, want, time):
         joints = getattr(objects[name], "joints", None) or {}
         if part and part not in joints and f"{part}.head" not in joints:
             raise Problem("$.camera.focus", f"{name} has no {part}. Here: "+(", ".join(list(joints)[:24]) or "nothing by name"))
-        point = joints.get(part, joints.get(f"{part}.head")) if part else next(iter(places_of(name, shot.data["objects"].get(name, {"shape": "group"}), objects[name]).values()), None)
+        point = joints.get(part, joints.get(f"{part}.head")) if part else next(iter(places_of(name, shot.data["objects"].get(name, {"shape": "group"}), objects[name], eye).values()), None)
         if point is None:
             from .scene import bounds
             point = np.mean(bounds(objects[name]), 0)
         near = deep(point)
         return (near, opened(camera, near)) if near > .02 else (None, 0)
-    everybody = {k: p for name in shot.attention.people for k, p in places_of(name, shot.data["objects"][name], objects[name]).items()}
+    everybody = {k: p for name in shot.attention.people for k, p in places_of(name, shot.data["objects"][name], objects[name], eye).items()}
     wide = math.tan(math.radians(camera.fov/2))
     seen = {}
     for k, p in everybody.items():

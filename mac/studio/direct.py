@@ -59,9 +59,9 @@ class Stage:
         `roll` leans the camera in degrees, to the right above zero, as in a right turn."""
         self.scene.focus_m, self.scene.aperture_mm = focus, 0
         if focus is not None and not isinstance(focus, (int, float)):
-            from .focus import opened, spot
+            from .focus import keen, opened
             if isinstance(focus, dict): focus = next(iter(focus.values()))
-            point = spot(getattr(focus, "joints", None) or {}) if hasattr(focus, "position") else np.asarray(focus, float)
+            point = keen(getattr(focus, "joints", None) or {}, np.asarray(eye, float)) if hasattr(focus, "position") else np.asarray(focus, float)
             point = np.asarray(focus.position, float) if point is None else point
             ahead = np.subtract(target, eye)/np.linalg.norm(np.subtract(target, eye))
             self.scene.focus_m = max(.02, float((point-np.asarray(eye, float)) @ ahead))

@@ -486,7 +486,9 @@ class Sculpture:
             binds = self.tied(); late = None; steady = not (do or life)
             if self.hangs and not steady: late, R, T = self.bones.trailing(t, do, pose, life, heading)
             else: R, T = self.bones.standing(t, do, pose, life, heading)
-            bones = told(R, T, late, self.bones.breath(t, life)); self.last = key, ({n: Bent(self.meshes[n], *b[:1], bones, b[1]) for n, b in binds.items()}, self.bones.places(R, T))
+            bones = told(R, T, late, self.bones.breath(t, life)); parts = {n: Bent(self.meshes[n], *b[:1], bones, b[1]) for n, b in binds.items()}; places = self.bones.places(R, T)
+            if eyes := [f.positions for n, f in parts.items() if "eye" in self.doc["parts"].get(n, {})]: places = {**places, "eyes": np.concatenate(eyes).mean(0)}
+            self.last = key, (parts, places)
         return self.last[1]
 
     @property
