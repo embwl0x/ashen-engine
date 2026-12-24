@@ -82,31 +82,39 @@ def write(destination, frames, fps, width, height, codec="h264"):
         raise ValueError("H.264 requires positive even frame dimensions.")
     with tempfile.TemporaryDirectory(prefix=".movie-", dir=destination.parent) as staging:
         temp = Path(staging) / destination.name
-        process = subprocess.Popen(command(temp, fps, width, height, codec),
-                                   stdin=subprocess.PIPE, stderr=subprocess.PIPE)
-        count = 0
-        try:
-            for rgb in frames:
-                rgb = np.ascontiguousarray(rgb)
-                if rgb.shape != (height, width, 3) or rgb.dtype != np.uint8:
-                    raise ValueError("Expected RGB8 frames at the requested dimensions")
-                process.stdin.write(rgb.tobytes())
-                count += 1
-        except BrokenPipeError:
-            pass
-        except BaseException:
-            process.kill()
-            process.wait()
-            raise
-        finally:
-            if process.stdin:
+        args = command(temp, fps, width, height, codec)
+        # FFmpeg can fill a stderr pipe while we are blocked writing video.
+        with tempfile.TemporaryFile(dir=staging) as errors, subprocess.Popen(
+                args, stdin=subprocess.PIPE, stderr=errors) as process:
+            count = 0
+            broken = False
+            try:
+                for rgb in frames:
+                    rgb = np.ascontiguousarray(rgb)
+                    if rgb.shape != (height, width, 3) or rgb.dtype != np.uint8:
+                        raise ValueError("Expected RGB8 frames at the requested dimensions")
+                    # A BrokenPipeError from the frame source is a draw failure.
+                    try:
+                        process.stdin.write(rgb.tobytes())
+                    except BrokenPipeError:
+                        broken = True
+                        break
+                    count += 1
+            except BaseException:
+                process.kill()
+                raise
+            finally:
                 try:
                     process.stdin.close()
                 except BrokenPipeError:
-                    pass
-        error = process.stderr.read().decode(errors="replace").strip()
-        if process.wait() or not count or not temp.is_file() or not temp.stat().st_size:
-            raise RuntimeError(f"FFmpeg could not write the movie. {error}".strip())
+                    broken = True
+            if process.wait() or broken or not count or not temp.is_file() or not temp.stat().st_size:
+                # Keep the final diagnostic without loading a long log into memory.
+                errors.seek(max(0, errors.tell() - 8192))
+                detail = errors.read(8192).decode(errors="replace").strip()
+                if broken and not detail:
+                    detail = "The encoder stopped accepting frames early."
+                raise RuntimeError(f"FFmpeg could not write the movie. {detail}".strip())
         # Same filesystem. Never replace a movie that appeared during encoding.
         os.link(temp, destination)
     return destination

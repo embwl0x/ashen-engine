@@ -53,6 +53,45 @@ class Fresh(unittest.TestCase):
         encode.ffmpeg.cache_clear()
 
 
+class InterruptedMovies(Fresh):
+    def test_draw_error_cannot_publish_a_partial_movie(self):
+        def frames():
+            yield next(moving())
+            raise BrokenPipeError("draw interrupted")
+
+        with self.assertRaisesRegex(BrokenPipeError, "draw interrupted"):
+            encode.write(self.folder / "film.mp4", frames(), FPS, WIDTH, HEIGHT)
+        self.assertFalse((self.folder / "film.mp4").exists())
+        self.assertFalse(list(self.folder.glob(".movie-*")))
+
+    def test_encoder_closing_early_cannot_publish_even_on_clean_exit(self):
+        # Leave a nonempty output but close the input before accepting the frames.
+        script = "import sys; open(sys.argv[1], 'wb').write(b'partial')"
+        def command(temp, *_):
+            return [sys.executable, "-I", "-c", script, str(temp)]
+
+        with patch.object(encode, "command", command), self.assertRaisesRegex(RuntimeError, "stopped accepting frames"):
+            encode.write(self.folder / "film.mp4", moving(), FPS, WIDTH, HEIGHT)
+        self.assertFalse((self.folder / "film.mp4").exists())
+
+    def test_large_diagnostic_before_input(self):
+        # The alarm bounds this regression test if the two pipes ever deadlock again.
+        script = """
+import signal, sys
+signal.alarm(5)
+sys.stderr.write("x" * (2**21) + "encoder detail")
+sys.stderr.flush()
+signal.alarm(0)
+sys.stdin.buffer.read()
+sys.exit(1)
+"""
+        with patch.object(encode, "command", return_value=[sys.executable, "-I", "-c", script]):
+            with self.assertRaisesRegex(RuntimeError, "encoder detail") as caught:
+                encode.write(self.folder / "film.mp4", moving(), FPS, WIDTH, HEIGHT)
+        self.assertLess(len(str(caught.exception)), 9000)
+        self.assertFalse((self.folder / "film.mp4").exists())
+
+
 class RealMovies(Fresh):
     def test_every_ffmpeg_keeps_the_colour_tags(self):
         """FFmpeg 8 drops primaries and transfer that are only given as output options."""

@@ -54,6 +54,8 @@ For an engine improvement pass, choose the first open item in scope or a documen
 
 ## Sound, editing and agent workflow
 
+- [x] **Linux movie export.** Verified that an interrupted frame source and an encoder that closes its input early both leave the destination absent. A test encoder wrote 2 MiB of diagnostics before reading frames and the writer reported its final error. Two [Glass](examples/glass.json) Film exports before and after the change matched byte for byte at 160 × 90, 24 fps, 48 frames. Diagnostic storage uses temporary disk space. A stalled encoder still has no timeout.
+
 - [x] **Sound.** Listened to the [rug crossing](examples/foley.request.json) with a studio response and music dipping under speech. Confirmed two stone and two carpet steps and a generated peak of 0.80245 before encoding. Speech uses the Mac's installed voice.
 - [x] **Continuity.** The [reverse angle](examples/reverse.json) kept the same character, mug and timeline with zero grip misses in 60 held samples. Changed just the second view from 28° to 32° and compared saved scene revisions.
 - [x] **Speed.** Two 640 × 360 Film takes of Daybreak on M5 Max at 24 fps with two shutter samples per frame gave identical decoded frame hashes. Geometry reuse reduced packing from 48 times to once with 47 reuses. After meshes moved to the GPU, the same pair still matched and took 0.216 s and 0.205 s. This comparison covers one static set with a moving camera.
