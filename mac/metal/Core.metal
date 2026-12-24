@@ -26,7 +26,7 @@ struct CoreView {
     float4 shutter; // NDC jitter XY, zero-based sample index, sample count
     float4 finish;  // highlight diffusion, detail, nominal frame time, place within the shutter
     float4 lamp;    // area light center and radius in metres, zero radius = sun
-    float4 room;    // number of lamps, dust in the air
+    float4 room;    // number of lamps, dust in the air, number of things whose glow is sought
     float4 level[6]; // each sun map's scale XY and offset XY, from the whole scene down to what stands close
     CoreLamp lamps[64];
 };
@@ -86,7 +86,7 @@ struct CoreObject {
     float4 place[3];   // rows of the 3x4 local-to-world matrix
     float4 turn[3];    // inverse transpose, w = reflection, emission, tag
     float4 albedo;     // rgb, w = packed optics
-    float4 finish;     // roughness, metallic, grain
+    float4 finish;     // roughness, metallic, grain, how often its glow is sought at each of its triangles
     const device packed_float3 *points;
     const device packed_float3 *normals;
     const device packed_float3 *surface; // albedo and finish pairs of a figure
@@ -96,7 +96,8 @@ struct CoreObject {
     const device packed_float3 *wrap;    // where each vertex is on its pictures, and a colour in the third number. Of a figure, where it is at rest
     const device CorePaint *paint;       // those pictures, or null
     const device CoreWear *wear;         // the pictures a figure wears, or null
-    ulong spare;
+    uint glows;                          // from the first record on: which objects glow,
+    float upto;                          // and the share of the light that they and those before them give
 };
 
 // An object has one tag, so the host compiles a shot's hooks once for each tag in
@@ -899,11 +900,8 @@ inline float3 lampBounce(float3 p, float3 n, CoreWorld sceneAS, const device Cor
     return light*(total/chance)*emitterRay(p+n*.00065f,target,sceneAS,mesh);
 }
 
-// Query the same placed meshes used for rasterization. A hit
-// receives direct sun, diffuse sky and its own emission, with no recursion.
-inline float3 traceLight(float3 from, float3 dir, CoreWorld sceneAS,
-                         const device CoreObject *mesh, constant CoreView &view,
-                         CoreShadow shadow, bool glossy) {
+// What a ray meets first.
+inline intersector<triangle_data>::result_type firstHit(float3 from, float3 dir, CoreWorld sceneAS, const device CoreObject *mesh, bool glossy) {
     ray r;
     r.origin = from;
     r.direction = dir;
@@ -923,6 +921,45 @@ inline float3 traceLight(float3 from, float3 dir, CoreWorld sceneAS,
         hit = query.intersect(r, sceneAS);
     }
 #endif
+    return hit;
+}
+
+// Small glowing things are sought by drawing a point on one of them, and big ones are found by
+// the rays that look all round. Both count, each by how likely it was to get there, so what a
+// thing gives is the same however small it is. This is how likely a drawn point lies `dir` away.
+inline float glowChance(const device CoreObject &o, uint3 corner, float3 dir, float distance) {
+    const float3 a = corePoint(o,corner.x), across = cross(corePoint(o,corner.y)-a,corePoint(o,corner.z)-a);
+    return 2.f*o.finish.w*distance*distance/max(1e-12f,abs(dot(across,dir)));
+}
+
+inline float3 glowLight(float3 p, float3 n, float4 dice, float seeks, float rays, CoreWorld sceneAS,
+                        const device CoreObject *mesh, constant CoreView &view) {
+    uint low = 0u, high = uint(view.room.z)-1u;
+    while (low < high) { const uint k = (low+high)/2u; if (dice.x < mesh[k].upto) high = k; else low = k+1u; }
+    const uint id = mesh[low].glows;
+    const device CoreObject &o = mesh[id];
+    const float before = low > 0u ? mesh[low-1u].upto : 0.f;
+    const uint facet = uint(clamp((dice.x-before)/(mesh[low].upto-before),0.f,.999999f)*rint((mesh[low].upto-before)/o.finish.w));
+    const float u = sqrt(dice.y);
+    const float2 at = float2(u*(1.f-dice.z),u*dice.z);
+    const CoreHit s = coreHit(o,facet,at);
+    const float3 way = corePoint(o,s.corner.x)*(1.f-at.x-at.y)+corePoint(o,s.corner.y)*at.x+corePoint(o,s.corner.z)*at.y-p;
+    const float far = length(way);
+    const float3 dir = way/max(far,1e-6f);
+    const float cosine = dot(n,dir)/M_PI_F;
+    if (cosine <= 0.f || far < .0006f) return float3(0.f);
+    const auto hit = firstHit(p,dir,sceneAS,mesh,false);
+    if (hit.type == intersection_type::none || hit.geometry_id != id || hit.primitive_id != facet) return float3(0.f);
+    return s.albedo*(o.turn[1].w*exp(-view.horizonAndFog.w*far)*cosine/(seeks*glowChance(o,s.corner,dir,far)+rays*cosine));
+}
+
+// Query the same placed meshes used for rasterization. A hit
+// receives direct sun, diffuse sky and its own emission, with no recursion.
+// `sought` is how many glowing points were drawn beside this ray and its own chance to go where it goes.
+inline float3 traceLight(float3 from, float3 dir, CoreWorld sceneAS,
+                         const device CoreObject *mesh, constant CoreView &view,
+                         CoreShadow shadow, bool glossy, float2 sought = float2(0.f)) {
+    const auto hit = firstHit(from,dir,sceneAS,mesh,glossy);
     if (glossy && view.lamp.w>0.f) {
         float3 toLamp = view.lamp.xyz-from;
         float along = dot(dir,toLamp);
@@ -953,6 +990,7 @@ inline float3 traceLight(float3 from, float3 dir, CoreWorld sceneAS,
     float3 finish = coreFinish(o,surface.corner.x);
     float metallic = finish.z < 0 ? 0.f : finish.y;
     float glow = o.turn[1].w;
+    if (sought.x > 0.f && o.finish.w > 0.f) glow *= sought.y/(sought.y+sought.x*glowChance(o,surface.corner,dir,hit.distance));
     float3 shine = float3(0);
 #if ASHEN_AMONG
     if (o.paint) {
@@ -1139,14 +1177,10 @@ inline float3 figureSurface(float3 albedo, float3 finish, float3 n, float3 v, fl
 
 #if ASHEN_LIFE
 // ---- living things: 1 flesh, 2 an eye, 3 a strand of hair, 4 cloth ------------------------
-struct Arrival { float3 direction, light; };                             // where light comes from and how much gets here
+struct Arrival { float3 direction, light, target; };                     // where light comes from, how much gets here and the place on the lamp
 
-// Light that reaches a point directly. One lamp is drawn in proportion to what each would give.
-inline Arrival arriving(float3 p, float3 n, float wrap, float4 dice, constant CoreView &view
-#if ASHEN_RT
-                        , CoreWorld sceneAS, const device CoreObject *mesh
-#endif
-                        ) {
+// Light on its way to a point. One lamp is drawn in proportion to what each would give.
+inline Arrival coming(float3 p, float3 n, float wrap, float4 dice, constant CoreView &view) {
     CoreEmitter e = coreEmitter(p,view);
     float3 way = e.direction, target = p+way*200.f, axis = way;
     if (view.lamp.w > 0.f) {
@@ -1162,11 +1196,20 @@ inline Arrival arriving(float3 p, float3 n, float wrap, float4 dice, constant Co
         if (d*total <= share) { d = saturate(d*total/max(share,1e-9f)); way = to; light = w; target = q; kept = share; }
         else d = saturate((d*total-share)/max(1e-9f,total-share));
     }
-    light *= total/max(kept,1e-9f);
+    return {way,light*(total/max(kept,1e-9f)),target};
+}
+
+// The part of it that nothing stops.
+inline Arrival arriving(float3 p, float3 n, float wrap, float4 dice, constant CoreView &view
 #if ASHEN_RT
-    if (dot(n,way)+wrap > 0.f) light *= emitterRay(p+n*.00012f,target,sceneAS,mesh);
+                        , CoreWorld sceneAS, const device CoreObject *mesh
 #endif
-    return {way,light};
+                        ) {
+    Arrival a = coming(p,n,wrap,dice,view);
+#if ASHEN_RT
+    if (dot(n,a.direction)+wrap > 0.f) a.light *= emitterRay(p+n*.00012f,a.target,sceneAS,mesh);
+#endif
+    return a;
 }
 
 inline float4 lifeDice(float2 pixel, float index) {
@@ -1271,13 +1314,12 @@ inline float3 living(CoreVaryings in, float3 n, float3 v, float3 p, float3 base,
         }
         Arrival a = arriving(q,m,.0f,dice,view,sceneAS,mesh); scattered += share*a.light*saturate(dot(m,a.direction));
         // Thin places glow when the light stands behind them.
-        float behind = -dot(n,a.direction);
+        Arrival l = coming(p,-n,.3f,dice,view); float behind = -dot(n,l.direction);
         if (behind > 0.f) {
-            ray in_; in_.origin = p-n*.0003f; in_.direction = a.direction; in_.min_distance = 0.f; in_.max_distance = .02f; auto out = query.intersect(in_,sceneAS);
+            ray in_; in_.origin = p-n*.0003f; in_.direction = l.direction; in_.min_distance = 0.f; in_.max_distance = .02f; auto out = query.intersect(in_,sceneAS);
             if (out.type != intersection_type::none) {
                 float dd = -out.distance*out.distance*1e6f; float3 through = float3(.233f,.455f,.649f)*exp(dd/.0064f)+float3(.1f,.336f,.344f)*exp(dd/.0484f)+float3(.118f,.198f,0)*exp(dd/.187f)+float3(.113f,.007f,.007f)*exp(dd/.567f)+float3(.358f,.004f,0)*exp(dd/1.99f)+float3(.078f,0,0)*exp(dd/7.41f);
-                float3 far = in_.origin+a.direction*(out.distance+.0006f); CoreEmitter e = coreEmitter(far,view);
-                scattered += through*e.energy*saturate(.3f+behind)*emitterRay(far,view.lamp.w > 0.f ? view.lamp.xyz : far+e.direction*200.f,sceneAS,mesh);
+                scattered += through*l.light*saturate(.3f+behind)*emitterRay(in_.origin+l.direction*(out.distance+.0006f),l.target,sceneAS,mesh);
             }
         }
         Arrival s = arriving(p,ns,.0f,dice.yxzw,view,sceneAS,mesh);
@@ -1363,6 +1405,24 @@ inline float3 living(CoreVaryings in, float3 n, float3 v, float3 p, float3 base,
 // Hair: a bright glint off the strand, light through it and a coloured second glint from inside.
 inline float bellCurve(float b, float x) { return exp(-.5f*x*x/(b*b))/(2.5066f*b); }
 inline float glance(float c) { return .0465f+.9535f*pow(1.f-c,5.f); }
+#if ASHEN_RT
+// Light from behind goes on through the strands in its way and takes their colour, so a
+// thin edge glows and a thick lock is dark. `much` is how far that light is behind.
+inline float3 throughHair(float3 origin, float3 point, float much, float dice, CoreWorld sceneAS, const device CoreObject *mesh) {
+    ray r; r.origin = origin; r.direction = normalize(point-origin); r.min_distance = .00035f; r.max_distance = length(point-origin)-.00035f;
+    CoreQuery query; query.assume_geometry_type(geometry_type::triangle); float3 left = float3(1.f);
+    for (int i=0; i<12 && r.min_distance<r.max_distance; ++i) {
+        auto hit = query.intersect(r,sceneAS); if (hit.type == intersection_type::none) return left;
+        const device CoreObject &o = mesh[hit.geometry_id]; const CoreHit s = coreHit(o,hit.primitive_id,hit.triangle_barycentric_coord); const float3 kind = coreFinish(o,s.corner.y);
+        if (kind.z > -10.5f || kind.z < -11.95f || kind.y >= 0.f) return left*emitterRay(origin+r.direction*(hit.distance-.0006f),point,sceneAS,mesh);
+        if (o.albedo.w >= 0.f) left *= much*.85f*sqrt(s.albedo);
+        const float on = min(1.f,8.f*max(left.r,max(left.g,left.b))); if (dice >= on) break; // the less is left, the fewer samples go on for it
+        left /= on; dice /= on;
+        r.min_distance = hit.distance+.0001f;
+    }
+    return float3(0.f);
+}
+#endif
 inline float3 living(CoreVaryings in, float3 n, float3 v, float3 p, float3 base, float3 fill, float emitter, constant CoreView &view
 #if ASHEN_RT
                      , CoreWorld sceneAS, const device CoreObject *mesh, CoreShadow shadow
@@ -1374,9 +1434,10 @@ inline float3 living(CoreVaryings in, float3 n, float3 v, float3 p, float3 base,
     for (int k=0; k<looks; ++k) {
         float4 dice = lifeDice(in.position.xy,at+float(k));
 #if ASHEN_RT
-        Arrival a = arriving(p,facing,2.f,dice,view,sceneAS,mesh);
+        Arrival a = coming(p,facing,2.f,dice,view); const float much = smoothstep(0.f,.5f,-dot(v,a.direction));
+        a.light *= much > 0.f ? throughHair(p+facing*.00012f,a.target,much,dice.w,sceneAS,mesh) : float3(emitterRay(p+facing*.00012f,a.target,sceneAS,mesh));
 #else
-        Arrival a = arriving(p,facing,2.f,dice,view); a.light *= mix(.25f,1.f,emitter);
+        Arrival a = arriving(p,facing,2.f,dice,view); a.light *= mix(.25f*smoothstep(-.5f,0.f,dot(v,a.direction)),1.f,emitter); // little of what a lock lets through goes straight on
 #endif
         float3 l = a.direction; float sl = dot(T,l), vl = dot(v,l), cd = cos(.5f*abs(asin(clamp(sv,-1.f,1.f))-asin(clamp(sl,-1.f,1.f))));
         float3 lp = l-sl*T, vp = v-sv*T; float cp = dot(lp,vp)*rsqrt(dot(lp,lp)*dot(vp,vp)+1e-4f), ch = sqrt(saturate(.5f+.5f*cp)), m = sl+sv;
@@ -1864,11 +1925,16 @@ fragment CoreSurfaceResult coreSurface(CoreVaryings in [[stage_in]],
         float phase = 6.2831853f*fract(52.982f*fract(dot(floor(in.position.xy),float2(.06711056f,.00583715f)))
                                        + view.shutter.z*.381966f);
         float count = view.weather.z;
+        const float seeks = view.room.z > 0.f ? ceil(count*.25f) : 0.f;
         for (int k=0; k<int(count); ++k) {
             float radius = (float(k)+.5f)/count;
             float angle = phase+float(k)*2.39996323f;
             float3 d = facing*sqrt(1.f-radius)+sqrt(radius)*(cos(angle)*tangent+sin(angle)*bitangent);
-            bounce += traceLight(origin,d,sceneAS,mesh,view,shadow,false);
+            bounce += traceLight(origin,d,sceneAS,mesh,view,shadow,false,float2(seeks,count*sqrt(1.f-radius)/M_PI_F));
+        }
+        for (int k=0; k<int(seeks); ++k) {
+            const float at = view.shutter.z*seeks+float(k);
+            bounce += count*glowLight(origin,facing,float4(coreShuffle(in.position.xy+13.f,at),coreScatter(in.position.xy+7.f,at),0.f),seeks,count,sceneAS,mesh,view);
         }
         // Replace the constant ambient fill with indirect light and a small sky floor.
         radiance -= .82f*view.sunlightAndAmbient.w*sky*base*diffuseWeight*crease;

@@ -37,7 +37,8 @@ void check(id object, const char *what, NSError *error = nil) {
 // floats and the renderer fills in the mesh addresses.
 struct Object {
     float place[12], turn[12], albedo[4], finish[4];
-    uint64_t points, normals, surface, smoke, corners, later, wrap, paint, wear, spare;
+    uint64_t points, normals, surface, smoke, corners, later, wrap, paint, wear;
+    uint32_t glows; float upto;
 };
 static_assert(sizeof(Object) == 208);
 constexpr NSUInteger rowBytes = 3 * sizeof(float);
@@ -69,6 +70,7 @@ static_assert(sizeof(WornRecord) == 8*wornMost + 16*wornMost*(1+wornSteps) + 16 
 
 struct Mesh {
     Storage memory;
+    float area = -1;          // of all its triangles, once something asks
     NSUInteger count, detail; // vertices, floats of surface detail per vertex
     NSUInteger corners;       // three indices per triangle, or 0 for plain triangles
     NSUInteger cornerOffset;
@@ -92,6 +94,21 @@ struct Mesh {
     const Worn *worn = nullptr;
     Buffer spots, wear;        // where every vertex is on the pictures it wears, and how the figure has turned since
     const Mesh &shared() const { return rest ? *rest : *this; }
+    float surface() {
+        if (rest) return rest->surface();
+        if (area >= 0) return area;
+        const float *p = static_cast<const float *>(memory.data.contents);
+        const uint32_t *c = corners ? reinterpret_cast<const uint32_t *>(static_cast<const char *>(memory.data.contents) + cornerOffset) : nullptr;
+        double sum = 0;
+        for (NSUInteger i = 0; i + 2 < (corners ?: count); i += 3) {
+            const float *q[3];
+            for (int k = 0; k < 3; ++k) q[k] = p + 3*(c ? c[i+k] : i+k);
+            float a[3], b[3];
+            for (int k = 0; k < 3; ++k) a[k] = q[1][k]-q[0][k], b[k] = q[2][k]-q[0][k];
+            sum += .5*std::hypot(a[1]*b[2]-a[2]*b[1], a[2]*b[0]-a[0]*b[2], a[0]*b[1]-a[1]*b[0]);
+        }
+        return area = float(sum);
+    }
 };
 
 // Split a large copy or scan over the performance cores.
@@ -149,7 +166,7 @@ struct CoreRenderer {
     Storage objects, world;
     float sunMatrix[16], sunFit[4 * sunLevels];
     bool posed = false, pictures = false, built = false, metal = false, coated = false; // built: rays can meet this pose
-    NSUInteger worldCount = 0;
+    NSUInteger worldCount = 0, glowing = 0; // glowing: how many things a shader can look for
     // Command buffers complete in order, so one counter covers every resource.
     uint64_t serial = 0, names = 0;
     std::shared_ptr<std::atomic<uint64_t>> finished = std::make_shared<std::atomic<uint64_t>>(0);
@@ -770,6 +787,30 @@ struct CoreRenderer {
         ++builds;
     }
 
+    // List what glows in the first records of a pose, each with its share of the light, so a
+    // shader can draw one of them. Pictures and smoke bring light of another kind.
+    static NSUInteger seek(std::vector<Object> &next, Mesh *const *order, const uint8_t *casts, NSUInteger count) {
+        std::vector<std::pair<uint32_t, double>> found;
+        double all = 0;
+        for (NSUInteger i = 0; i < count; ++i) {
+            const Object &o = next[i];
+            const float *p = o.place;
+            if (!(o.turn[7] > 0) || casts[i] & Untraced || o.smoke || o.paint) continue;
+            const double size = std::cbrt(std::abs(p[0]*(p[5]*p[10]-p[6]*p[9]) - p[1]*(p[4]*p[10]-p[6]*p[8]) + p[2]*(p[4]*p[9]-p[5]*p[8])));
+            const double gives = o.turn[7]*(.3*o.albedo[0]+.5*o.albedo[1]+.2*o.albedo[2])*order[i]->surface()*size*size;
+            if (gives > 0) found.push_back({uint32_t(i), gives}), all += gives;
+        }
+        double sum = 0;
+        for (size_t k = 0; k < found.size(); ++k) {
+            const auto [i, gives] = found[k];
+            next[k].glows = i;
+            const float before = float(sum/all);
+            next[k].upto = k + 1 == found.size() ? 1.f : float((sum += gives)/all);
+            next[i].finish[3] = (next[k].upto - before)*3/(order[i]->corners ?: order[i]->count);
+        }
+        return found.size();
+    }
+
     // Returns false when this pose is already on the GPU. No records means the
     // caller knows that it is. A second set of records and meshes describes the
     // same objects as the shutter closes.
@@ -801,11 +842,13 @@ struct CoreRenderer {
             o.wrap = m.detail == 3 ? shared + 2*block : m.detail == 6 ? shared : 0; // or a figure's points at rest
             o.paint = m.shared().paint ? m.shared().paint->record.gpuAddress : 0;
             o.wear = m.wear ? m.wear.gpuAddress : 0;
-            o.spare = 0;
+            o.glows = 0; o.upto = 0;
         }
+        const NSUInteger sought = flags & Bounce ? seek(next, order, casts, count) : 0;
         if (!closing && known && members == cast && pose.size() == count &&
             (!count || !std::memcmp(next.data(), pose.data(), count*sizeof(Object)))) return false;
         pose = std::move(next);
+        glowing = sought;
         cast = std::move(members);
         drawn.clear(); casting.clear(); vertexMemory.clear(); paintMemory.clear(); live.clear();
         if (!count) return true;
@@ -927,6 +970,7 @@ struct CoreRenderer {
     Buffer viewed(const float *view) {
         Buffer made = [device newBufferWithBytes:view length:viewBytes options:MTLResourceStorageModeShared];
         check(made, "Could not upload the camera");
+        if (view[22*4] == 0) static_cast<float *>(made.contents)[22*4+2] = glowing; // lamps stand in for what glows
         return made;
     }
 
