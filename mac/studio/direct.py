@@ -198,8 +198,12 @@ class Stage:
         then stands on `pos` and the others round it as they were. `without` leaves some out. `blinks` lists the seconds at which eyes close. Returns its parts by name."""
         from .places import load
         made, out = load(place), {}
+        if only is None and self.scene.sun == Sun() and self.scene.ambient == Scene.ambient:      # a shot that says nothing about its light gets the picture's
+            told = made.sunlight
+            self.scene.sun = Sun(tuple(rotate(z=heading) @ told["direction"]), told["power"])
+            self.scene.ambient, self.scene.softness = told["ambient"], told["softness"]
         for part, mesh, bright, shift in made.at(self.t, life, only, without, blinks):
-            one = out[part] = self.add(mesh, "#%02x%02x%02x" % ((round(255*bright),)*3), pos, scale, (0,0,heading), roughness=0, metallic=min(1, life), name=f"{name or place}.{part}", shadow=False, tag=tag.get(part, 0) if isinstance(tag, dict) else tag)
+            one = out[part] = self.add(mesh, "#%02x%02x%02x" % ((round(255*bright),)*3), pos, scale, (0,0,heading), roughness=mesh.takes, metallic=min(1, life), name=f"{name or place}.{part}", shadow=False, tag=tag.get(part, 0) if isinstance(tag, dict) else tag)
             one.joints = {k: one.transform @ p+one.position for k,p in made.joints(only).items()}
             one.position = one.transform @ shift+one.position
         return out

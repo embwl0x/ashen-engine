@@ -149,6 +149,7 @@ struct CoreRenderer {
     Storage objects, world;
     float sunMatrix[16], sunFit[4 * sunLevels];
     bool posed = false, pictures = false, built = false, metal = false, coated = false; // built: rays can meet this pose
+    bool aged = true, shaded = false; // the world has moved since it was built, and holds only what throws a shadow
     NSUInteger worldCount = 0;
     // Command buffers complete in order, so one counter covers every resource.
     uint64_t serial = 0, names = 0;
@@ -185,14 +186,18 @@ struct CoreRenderer {
     static constexpr int painted = 4096, among = 8192, veil = 16384; // it has pictures, another thing has, light passes it
     // Lamps throw shadows, for which rays are needed. A shot without lamps keeps its lighter code.
     static constexpr int lamplit = 32768, many = 65536, dressed = 131072; // many: the picture has several samples a pixel, dressed: it wears pictures
+    static constexpr int scenery = 262144; // a layer of a place, which what stands in it can shade
     static constexpr int alive(int kind) { return (kind & (painted - 1))/living; }
     int added = 0;            // what this frame adds to every kind
+    int grounded = 0;         // and to the layers of a place, once something is there to throw a shadow or a light on them
+    int adds(int kind) const { return added | (kind & scenery ? grounded : 0); }
     int special(const Object &o, const Paint *paint, const Worn *worn = nullptr) const {
         const float tag = o.turn[11];
         return (tagged && tag >= 0 && tag < 64 && tag == std::floor(tag) ? int(tag) : anyTag)
              + (o.smoke || o.finish[2] > 1.5f ? porous : 0)
              + (o.finish[2] < -8.5f && o.finish[2] > -12.5f ? living*int(-o.finish[2]-7.5f) : 0)
-             + (paint ? painted + (paint->veil ? veil : 0) : 0) + (worn ? dressed : 0);
+             + (paint ? painted + (paint->veil ? veil : 0) : 0) + (worn ? dressed : 0)
+             + (paint && o.finish[2] < -7.5f && o.finish[2] > -8.5f ? scenery : 0);
     }
 
     id<MTLLibrary> compile(int kind = anyTag, bool depthOnly = false) {
@@ -207,6 +212,7 @@ struct CoreRenderer {
         macros[@"ASHEN_LIFE"] = @(alive(kind));
         macros[@"ASHEN_PAINT"] = @(kind & painted ? 1 : 0);
         macros[@"ASHEN_WORN"] = @(kind & dressed ? 1 : 0);
+        macros[@"ASHEN_PLACE"] = @(kind & scenery ? 1 : 0);
         macros[@"ASHEN_VEIL"] = @(kind & veil ? 1 : 0);
         macros[@"ASHEN_AMONG"] = @(kind & among ? 1 : 0);
         macros[@"ASHEN_MANY"] = @(kind & many ? 1 : 0);
@@ -250,7 +256,7 @@ struct CoreRenderer {
         auto &built = surfaces[reflected];
         std::vector<int> missing, unseen;
         for (const auto &run : drawn) {
-            const int kind = run.kind | added | (reflected ? porous : 0);
+            const int kind = run.kind | adds(run.kind) | (reflected ? porous : 0);
             if (built.try_emplace(kind).second) missing.push_back(kind);
         }
         for (const auto &run : drawn)
@@ -710,11 +716,13 @@ struct CoreRenderer {
     // The build places each mesh itself. Rays then cross one structure in
     // world space, which is faster than entering every object they pass.
     // It stands until something that rays can meet has moved.
-    void buildWorld(Command cmd, Mesh *const *order, const uint8_t *casts, NSUInteger count) {
+    // `shades` leaves out what throws no shadow, for when nothing but shadows is asked of it.
+    void buildWorld(Command cmd, Mesh *const *order, const uint8_t *casts, NSUInteger count, bool shades) {
+        const auto absent = [&](NSUInteger i) { return casts[i] & Untraced || (shades && !(casts[i] & Casts)); };
         std::vector<float> now;
         now.reserve(count * 14);
         for (NSUInteger i = 0; i < count; ++i) {
-            if (casts[i] & Untraced) continue;
+            if (absent(i)) continue;
             float key[2]; const uint32_t name[2] = {uint32_t(order[i]->name), uint32_t(i)};
             std::memcpy(key, name, sizeof(key));
             now.insert(now.end(), key, key + 2);
@@ -746,7 +754,7 @@ struct CoreRenderer {
             shape.transformationMatrixBuffer = world.data;
             shape.transformationMatrixBufferOffset = i * sizeof(MTLPackedFloat4x3);
             shape.opaque = YES;
-            if (casts[i] & Untraced) {
+            if (absent(i)) {
                 // Keep its place in the order, with one triangle shrunk to a point.
                 shape.triangleCount = 1;
                 for (auto &column : matrix[i].columns) column = MTLPackedFloat3Make(0, 0, 0);
@@ -882,7 +890,7 @@ struct CoreRenderer {
                 if (alive(run.kind)) send(run, hidden[(add & porous) != 0].at(depthKind(run, add))), people = true;
         for (const auto &run : runs) {
             if (people) [e setDepthStencilState:CoreRenderer::alive(run.kind) ? depthMatch : depthWrite];
-            Pipeline with = byKind ? byKind->at(run.kind | add) : run.kind & veil ? veilCaster : caster;
+            Pipeline with = byKind ? byKind->at(run.kind | adds(run.kind) | add) : run.kind & veil ? veilCaster : caster;
             if (!within) { send(run, with); continue; }
             // Leave out what this map of the sun cannot see.
             for (NSUInteger i = run.first, end = i + run.count; i < end; ++i) {
@@ -931,10 +939,10 @@ struct CoreRenderer {
     }
 
     void drawAir(Command cmd, const float *view, Texture image) {
-        auto &with = air[!built ? 0 : added & among ? 2 : 1];
+        auto &with = air[!built ? 0 : grounded & among ? 2 : 1];
         if (!with) {
             NSError *error = nil;
-            auto code = compile(anyTag | (samples > 1 ? many : 0) | (built ? lamplit | (added & among) : 0));
+            auto code = compile(anyTag | (samples > 1 ? many : 0) | (built ? lamplit | (grounded & among) : 0));
             with = [device newComputePipelineStateWithFunction:[code newFunctionWithName:@"coreAir"] error:&error];
             check(with, "Could not create the pipeline for light in the air", error);
         }
@@ -980,7 +988,7 @@ struct CoreRenderer {
             [e setFragmentTexture:slopes atIndex:1];
             [e setFragmentTexture:(!reflected && mirror) ? mirror : dummy atIndex:2];
             drawRuns(e, drawn, built ? MTLRenderStageVertex | MTLRenderStageFragment : MTLRenderStageVertex,
-                     &surfaces[reflected], added | (reflected ? porous : 0));
+                     &surfaces[reflected], reflected ? porous : 0);
         }
         [e endEncoding];
     }
@@ -1044,11 +1052,13 @@ struct CoreRenderer {
             }
         }
         const bool rays = view[22*4] > 0 || view[21*4+3] > 0 || metal || (coated && !reflected);
-        const bool trace = (flags & Trace || (rays && device.supportsRaytracingFromRender)) && count;
         Slot slot(slots);
         ++serial;
         const bool known = std::exchange(posed, false); // until this pose is safely encoded
         const bool moved = place(records, order, casts, count, known, closing, closingOrder);
+        // What stands in a place darkens the picture round its feet, which only rays can tell. Nothing else asks for them then.
+        const bool stands = !casting.empty() && std::any_of(drawn.begin(), drawn.end(), [](const Run &r) { return r.kind & scenery; });
+        const bool trace = (flags & Trace || ((rays || stands) && device.supportsRaytracingFromRender)) && count;
         const float *fit = view + 23*4;
         const bool relit = moved || std::memcmp(sunMatrix, view + 32, sizeof(sunMatrix)) || std::memcmp(sunFit, fit, sizeof(sunFit));
         if (count) for (Mesh *m : live) m->memory.lastUse = serial;
@@ -1057,10 +1067,17 @@ struct CoreRenderer {
         Command cmd = [queue commandBuffer];
         check(cmd, "No Metal command buffer");
         if (moved && count) bendMeshes(cmd);
-        if (moved) built = false;
-        if (trace && !built) buildWorld(cmd, order, casts, count);
+        const bool shades = !(flags & Trace) && !rays;
+        const bool other = trace && std::exchange(shaded, shades) != shades;
+        aged |= moved || other;
+        // The dark under a foot is soft, so where things stood as the shutter opened will do for the whole frame.
+        if (trace && aged && (!shades || other || !world.tree || worldCount != count || view[19*4+2] < .5f)) {
+            buildWorld(cmd, order, casts, count, shades);
+            aged = false;
+        }
         built = trace;
-        added = (trace && !(flags & Trace) ? lamplit : 0) | (trace && pictures ? among : 0);
+        grounded = (trace && !(flags & Trace) ? lamplit : 0) | (trace && pictures ? among : 0);
+        added = flags & Trace || rays ? grounded : 0;
         objects.lastUse = world.lastUse = serial;
         if (relit) {
             std::memcpy(sunMatrix, view + 32, sizeof(sunMatrix));

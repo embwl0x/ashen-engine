@@ -266,7 +266,7 @@ def film(name, place, camera=None, seconds=None):
     q = {**place.reading.get("camera", {}), **(camera or {})}; own = place.w/place.h; aspect = q.get("aspect") or ("wide" if own > 1.2 else "portrait" if own < .8 else "square"); ratio = {"wide": 16/9, "square": 1, "portrait": 9/16}[aspect]; T = float(seconds or q.get("seconds", 6)); look = q.get("look") if q.get("look") in place.things else None
     n = int(np.clip(round(T*8), 24, 120)); u = np.linspace(0, 1, n+1); keys, fov, _ = place.path(q.get("move", "push"), ratio, look, float(q.get("strength", 1)), .5-np.cos(np.pi*u)/2, float(q.get("close", 0)))
     see = lambda i: [[round(float(s)*T, 4), [round(float(v), 5) for v in k[i]]] for s, k in zip(u, keys)]
-    return {"version": "1", "duration": T, "aspect": aspect, "ease": "linear", "camera": {"eye": see(0)[0][1], "target": see(1)[0][1], "fov": round(float(fov[0]), 3)}, "light": {"direction": [-.4, -.7, .8], "power": 1, "ambient": 1, "fog": 0},
+    return {"version": "1", "duration": T, "aspect": aspect, "ease": "linear", "camera": {"eye": see(0)[0][1], "target": see(1)[0][1], "fov": round(float(fov[0]), 3)}, "light": {**place.sunlight, "fog": 0},
             "materials": {"picture": {"color": "#ffffff"}}, "objects": {"place": {"shape": "place", "place": name, "material": "picture"}}, "tracks": {"camera.eye": see(0), "camera.target": see(1), **({"camera.fov": [[round(float(s)*T, 4), round(float(v), 4)] for s, v in zip(u, fov)]} if np.ptp(fov) > .05 else {})}}
 
 
