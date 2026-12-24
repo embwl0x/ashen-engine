@@ -21,6 +21,7 @@ from scipy.spatial import cKDTree
 from . import glb, usd
 from .glb import TURN, Clip, Piece, Stage, apart, eight, linear, quaternions, srgb
 from .lighter import Sheet, facing, thin, told, unit
+from .pictures import DARK, MOVIES
 from .render import TAKES
 from .schema import Problem
 from .sculpt import rotate
@@ -321,8 +322,18 @@ class Out:
         """Everything in a scene, moving as it does there, and its cameras."""
         from . import dynamics
         from .scene import Shot, pose
-        shot = Shot(data); data = shot.data; stage = self.stage; long = data["duration"]; times = np.linspace(0, long, int(np.clip(np.ceil(long*2*RATE), 1, 3600))+1); times = np.unique(np.r_[times, [min(k[0], long) for keys in data.get("tracks", {}).values() for k in keys]].round(6)); now = []
-        for t in times: p = pose(data, float(t)); dynamics.apply_drops(shot.drops, p, float(t)); now.append(p)
+        shot = Shot(data); data = shot.data; stage = self.stage; long = data["duration"]; even = np.linspace(0, long, int(np.clip(np.ceil(long*2*RATE), 1, 3600))+1)
+
+        def moments(t):
+            """Times as a file holds them, each one once, and everything as it is then."""
+            t = np.minimum(np.unique(np.asarray(t, "f4")).astype(float), long); now = [pose(data, float(q)) for q in t]
+            for q, p in zip(t, now): dynamics.apply_drops(shot.drops, p, float(q))
+            return t, now
+        times, now = moments(np.r_[even, [k[0] for keys in data.get("tracks", {}).values() for k in keys]])
+        # Other programs take the short way from one turn to the next, so half a turn or more gets moments between, enough for one that eases in and out.
+        turns = lambda p: np.array([*(q.get("rotation", (0, 0, 0)) for kind in ("objects", "groups") for q in p.get(kind, {}).values()), *((q.get("roll", 0), 0, 0) for q in (p["camera"], *p.get("views", {}).values()))], float)
+        far = np.array([np.abs(b-a).sum(1).max() for a, b in zip(map(turns, now), map(turns, now[1:]))]); wide = np.flatnonzero(far >= 180)
+        if len(wide): times, now = moments(np.concatenate([times, *(np.linspace(times[i], times[i+1], int(far[i]//120)+2) for i in wide)]))
         first = now[0]; seen = shot.frame(0)[0].objects; top = stage.add(name); clip = Clip(name, float(long), loop=False); looks, meshes = {}, {}; f = times.astype("f4")
         axes = lambda there, grow=None: (np.array([q.get("position", (0, 0, 0)) for q in there], float) @ TURN.T, quaternions(TURN @ np.array([rotate(*q.get("rotation", ())) for q in there], float) @ TURN.T),
                                          np.array([np.broadcast_to(np.asarray(q.get("scale", 1), float), 3) for q in there] if grow is None else grow)[:, [0, 2, 1]])
@@ -359,8 +370,10 @@ class Out:
                 else:
                     if look not in looks: looks[look] = self.shown(mesh, seen[k].material, item, key if shape == "picture" else item["material"])
                     piece = plain(mesh, looks[look]) if (id(mesh), look) not in meshes else None
-                if (id(mesh), look) not in meshes: meshes[id(mesh), look] = stage.put(key, [piece])
-                stage.nodes[node].mesh = meshes[id(mesh), look]; self.whole += len(stage.meshes[meshes[id(mesh), look]][1][0].f)
+                if (id(mesh), look) not in meshes: meshes[id(mesh), look] = stage.put(key, self.panel(mesh, piece, key) if shape == "picture" else [piece])
+                stage.nodes[node].mesh = meshes[id(mesh), look]; self.whole += sum(len(q.f) for q in stage.meshes[meshes[id(mesh), look]][1])
+                if shape == "picture" and Path(item["picture"]).suffix.lower() in MOVIES: self.say(f"{key} plays a movie. It keeps the picture it starts with.")
+                if any(q.get("glow", 0) != item.get("glow", 0) for q in there): self.say(f"The glow of {key} changes during the scene. It keeps how it starts.")
                 if shape == "person": self.say(f"{key} is a person Ashen draws anew for every picture. It comes along as it stands at the start. A sculpture made with --start person has bones and walks.")
                 if shape in ("pool", "reeds"): self.say(f"{key} moves with the wind and water of Ashen. It comes along as it is at the start.")
             new = clip.tracks[steps:]; self.whole = whole+(self.whole-whole)*len(ups)
@@ -386,6 +399,14 @@ class Out:
             for word, v in at[float(t)].items(): rest[near[word.lower()]] = 100*float(v)
             return T, L, S, rest
         return settings
+
+    def panel(self, mesh, piece, name):
+        """The front of a panel, and its back and rim, which are dark and do not shine."""
+        dark = np.ascontiguousarray(mesh.wrap[:, 2]).view("u4")[piece.f[:, 0]] == DARK
+        if not dark.any(): return [piece]
+        q = self.stage.looks[piece.look]; back = self.stage.look(name+"_back", (0., 0., 0., 1.), q.rough, q.metal); out = []
+        for some, look in ((~dark, piece.look), (dark, back)): own, f = np.unique(piece.f[some], return_inverse=True); out.append(Piece(piece.p[own], piece.n[own], f.reshape(-1, 3), look, None if look == back else piece.uv[own]))
+        return out
 
     def shown(self, mesh, m, item, name):
         """A material of a scene, or a picture on a wall."""

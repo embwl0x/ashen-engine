@@ -31,13 +31,15 @@ class Prim:
 class Layer:
     """Prims as the bytes of a .usdc file."""
 
-    def __init__(self): self.out, self.tokens, self.strings, self.fields, self.sets, self.known, self.paths, self.specs = bytearray(88), {}, {}, {}, [], {}, [], []
+    def __init__(self): self.out, self.tokens, self.strings, self.fields, self.sets, self.known, self.paths, self.specs, self.held = bytearray(88), {}, {}, {}, [], {}, [], [], {}
 
     def token(self, v): return self.tokens.setdefault(str(v), len(self.tokens))
     def here(self): self.out += b"\0"*(-len(self.out) % 8); return len(self.out)
 
     def value(self, kind, v):
-        """Eight bytes that say what a value is and where. Small ones are in there themselves."""
+        """Eight bytes that say what a value is and where. Small ones are in there themselves, and rows that come again are there once."""
+        key = id(v), kind
+        if key in self.held: return self.held[key][0]
         array = kind.endswith("[]"); kind = kind[:-2] if array else kind; kind = TYPES.get(kind, kind); code = KIND[kind] << 48; there = lambda at: code | at
         if kind == "token" and not array: return code | 1 << 62 | self.token(v)
         if kind == "asset": return code | 1 << 62 | self.token(v)
@@ -51,7 +53,7 @@ class Layer:
         else: rows = np.ascontiguousarray(v, FORM[kind])
         if array:
             if not len(rows): return code | 1 << 63
-            at = self.here(); self.out += struct.pack("<II", 1, len(rows))+rows.tobytes(); return there(at) | 1 << 63
+            at = self.here(); self.out += struct.pack("<II", 1, len(rows))+rows.tobytes(); self.held[key] = there(at) | 1 << 63, v; return self.held[key][0]
         at = self.here(); self.out += rows.tobytes(); return there(at)
 
     def samples(self, kind, times, values):
@@ -185,13 +187,24 @@ def write(stage, path, clip=None, say=lambda text: None):
         if q.normal is not None: shown("normal", "normal3f", q.normal, "rgb", (2, 2, 2, 1), (-1, -1, -1, 0))
         made[k] = m.path; return m.path
 
+    shaped = {}
+
+    def shape(q, spot):
+        """What a mesh says of its points. Copies share it, so the file holds it once."""
+        key = id(q), None if spot is None else spot.tobytes()
+        if key not in shaped:
+            m = Prim("", "Mesh"); m.set("points", "point3f[]", q.p).set("extent", "float3[]", [q.p.min(0), q.p.max(0)]).set("faceVertexCounts", "int[]", np.full(len(q.f), 3)).set("faceVertexIndices", "int[]", np.asarray(q.f).reshape(-1)).set("normals", "normal3f[]", q.n, spread="vertex").set("subdivisionScheme", "token", "none", uniform=True).set("doubleSided", "bool", True, uniform=True)
+            if q.uv is not None: m.set("primvars:st", "texCoord2f[]", np.c_[q.uv[:, 0], 1-q.uv[:, 1]], spread="vertex")
+            if spot is not None: m.set("primvars:skel:jointIndices", "int[]", spot[q.bones].reshape(-1), spread="vertex", size=4).set("primvars:skel:jointWeights", "float[]", (q.weights/65535.).reshape(-1), spread="vertex", size=4).set("primvars:skel:geomBindTransform", "matrix4d", np.eye(4))
+            shaped[key] = m.has
+        return shaped[key]
+
     def mesh(up, name, q, skin=None):
         look = stage.looks[q.look]; k = q.look
         if q.ink is not None and look.base is None: k = "ink", id(q); q, look = dyed.get(k) or dyed.setdefault(k, stained(q, look))
         elif q.ink is not None: say("Colors at the points of a surface that also has a picture stay out of a .usdz. A .glb has them.")
-        m = Prim(name, "Mesh", up, ("MaterialBindingAPI", *(("SkelBindingAPI",) if skin else ()))); m.set("points", "point3f[]", q.p).set("extent", "float3[]", [q.p.min(0), q.p.max(0)]).set("faceVertexCounts", "int[]", np.full(len(q.f), 3)).set("faceVertexIndices", "int[]", np.asarray(q.f).reshape(-1)).set("normals", "normal3f[]", q.n, spread="vertex").set("subdivisionScheme", "token", "none", uniform=True).set("doubleSided", "bool", True, uniform=True)
-        if q.uv is not None: m.set("primvars:st", "texCoord2f[]", np.c_[q.uv[:, 0], 1-q.uv[:, 1]], spread="vertex")
-        if skin: path, spot = skin; m.set("primvars:skel:jointIndices", "int[]", spot[q.bones].reshape(-1), spread="vertex", size=4).set("primvars:skel:jointWeights", "float[]", (q.weights/65535.).reshape(-1), spread="vertex", size=4).set("primvars:skel:geomBindTransform", "matrix4d", np.eye(4)); m.to["skel:skeleton"] = path
+        m = Prim(name, "Mesh", up, ("MaterialBindingAPI", *(("SkelBindingAPI",) if skin else ()))); m.has = shape(q, skin and skin[1])
+        if skin: m.to["skel:skeleton"] = skin[0]
         m.to["material:binding"] = material(k, look)
 
     needs = [n.mesh is not None and n.skin is None for n in stage.nodes]
