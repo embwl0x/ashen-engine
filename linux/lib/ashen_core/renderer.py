@@ -285,20 +285,20 @@ class Renderer:
         self.camera_target = self._keep(ctx.framebuffer(
             [self.direct, self.ambient, self.normals, self.material, self.mirror_term, self.hook, self.lean], self.depth))
         self.resolved = None
-        self.occlusion, self.reflections, self.bounce = texture(4, "f1"), texture(), texture()
-        self.lit, self.behind = texture(), texture()
+        # Composition reads only the red channel of ambient occlusion.
+        self.occlusion, self.reflections = texture(1, "f1"), texture()
+        self.bounce = texture() if self._screen >= 2 else None
+        self.lit = texture()
+        self.behind = None
         self.sky_panorama = self._keep(ctx.texture((512, 256), 4, dtype="f2"))
         self.sky_panorama.repeat_x, self.sky_panorama.repeat_y = True, False
         self.sky_panorama.build_mipmaps()
         self.sky_panorama.filter = gl.LINEAR_MIPMAP_LINEAR, gl.LINEAR
         self.sky_target = self._keep(ctx.framebuffer([self.sky_panorama]))
-        for t in (self.lit, self.behind):
-            t.build_mipmaps()
-            t.filter = gl.LINEAR_MIPMAP_LINEAR, gl.LINEAR
-        self.behind_target = self._keep(ctx.framebuffer([self.behind]))
+        self.lit.filter = gl.LINEAR_MIPMAP_LINEAR, gl.LINEAR
         self.screen_targets = {name: self._keep(ctx.framebuffer([t])) for name, t in
-                               (("light", self.lit), ("ao", self.occlusion), ("ssr", self.reflections), ("gi", self.bounce),
-                                ("compose", self.color))}
+                               (("light", self.lit), ("ao", self.occlusion), ("ssr", self.reflections),
+                                ("gi", self.bounce), ("compose", self.color)) if t is not None}
         units = dict(depthMap=5, directMap=6, ambientMap=7, normalMap=8, materialMap=9, mirrorMap=10,
                      occlusionMap=11, reflectionMap=12, bounceMap=13, litMap=14, skyMap=15, hookMap=4, leanMap=3, behindMap=2)
         for name in SCREEN:
@@ -760,9 +760,16 @@ class Renderer:
             ctx.copy_framebuffer(self.resolved, self.camera_target)
         ctx.disable(gl.DEPTH_TEST)
         if self._screen:
-            self._screen_passes(["light", "ao", "ssr"] + (["gi"] if self._screen >= 2 else []) + ["compose"])
-            if geometry.glass.any():
-                ctx.copy_framebuffer(self.behind_target, self.screen_targets["compose"])
+            # Compose directly into the background on glass frames. Allocate
+            # it on first use, since a later pose can introduce glass.
+            glass = geometry.glass.any()
+            if glass and self.behind is None:
+                self.behind = self._keep(ctx.texture(self._size, 4, dtype="f2"))
+                self.behind.repeat_x = self.behind.repeat_y = False
+                self.behind_target = self._keep(ctx.framebuffer([self.behind]))
+            steps = ["light", "ao", "ssr"] + (["gi"] if self._screen >= 2 else []) + ["compose"]
+            self._screen_passes(steps, background=glass)
+            if glass:
                 self.behind.build_mipmaps()
                 draw_view(self.camera_target, self._size, main, mirrored, geometry.glass, fresh=False)
                 ctx.disable(gl.DEPTH_TEST)
@@ -806,7 +813,7 @@ class Renderer:
         raw = self.output.read(components=3, alignment=1)
         return np.frombuffer(raw, np.uint8).reshape(self.height, self.width, 3)[::-1].copy()
 
-    def _screen_passes(self, steps, glass=0):
+    def _screen_passes(self, steps, glass=0, background=False):
         ctx = self.ctx
         for unit_, t in ((5, self.depth), (6, self.direct), (7, self.ambient), (8, self.normals),
                          (9, self.material), (10, self.mirror_term), (4, self.hook), (3, self.lean)):
@@ -817,9 +824,9 @@ class Renderer:
                 self.lit.build_mipmaps()
                 self.lit.use(14)
             if name == "compose":
-                for unit_, t in ((11, self.occlusion), (12, self.reflections), (13, self.bounce),
+                for unit_, t in ((11, self.occlusion), (12, self.reflections), (13, self.bounce or self.dummy),
                                  (15, self.sky_panorama)):
                     t.use(unit_)
-            target = self.screen_targets[name]
+            target = self.behind_target if background and name == "compose" else self.screen_targets[name]
             target.use()
             self.vaos[name].render(vertices=3)

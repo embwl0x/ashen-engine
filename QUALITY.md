@@ -52,6 +52,10 @@ For an engine improvement pass, choose the first open item in scope or a documen
 - [x] **Fine detail in motion.** Compared 4K Cinema and Film ring and wire crops with adjacent decoded H.264 frames. Reviewed cloud motion and a nine-frame star pan. Filtering preserves thin bright curves in the sampled frames. Compression still softens faint stars.
 - [x] **Color and delivery.** Decoded one-second [Daybreak](examples/daybreak.json) exports with 60 frames each at 3840 × 2160. Checked BT.709 H.264 and 10-bit BT.2020 PQ HEVC, dark and bright frame levels, the gradient and cut. Both 48 kHz stereo AAC tracks started the chime at 0.500125 s. HDR display calibration remains unverified.
 
+## Screen lighting on Linux
+
+- [x] **GPU memory.** Compared with `f5a3634` on a GeForce MX330 at 1920 × 1080 with two subframes, two GI samples and 256-pixel shadow maps. In two isolated runs, `nvidia-smi` reported 451 → 349 MiB with reflections and 451 → 367 MiB with GI after the first opaque frame. On adding a rough glass sphere the readings were 470 → 404 and 470 → 422 MiB respectively. These are device readings with a 5 MiB idle baseline, not peak allocations. The glass background stays allocated after first use. With and without glass, including a wall color change and a return to the opaque scene, all eight PNGs matched the baseline byte for byte on NVIDIA and another eight matched on Mesa llvmpipe at 321 × 180.
+
 ## Sound, editing and agent workflow
 
 - [x] **Sound.** Listened to the [rug crossing](examples/foley.request.json) with a studio response and music dipping under speech. Confirmed two stone and two carpet steps and a generated peak of 0.80245 before encoding. Speech uses the Mac's installed voice.
