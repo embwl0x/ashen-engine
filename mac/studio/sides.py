@@ -20,7 +20,7 @@ from .schema import Problem
 VERSION = 9                                      # a figure made by an older one is made again
 KINDS = (".png", ".jpg", ".jpeg", ".webp")
 ROUND = (0, 45, 90, 135, 180, -135, -90, -45)      # the sides that make a good set
-WIDEST = 60                                      # degrees between two whole pictures before one more is worth having
+WIDEST, HEADS = 60, 32                            # degrees between two whole pictures, and between two of the head, before one more is worth having
 
 
 def pictures_in(folder):
@@ -55,6 +55,25 @@ def ask_for(side, close=False, out=True):
     """What to tell an image tool so it draws the side that is missing."""
     body = "Head and shoulders, the same size in the frame as the other close pictures." if close else "The whole figure from the hair to the soles with a small margin, portrait format. Standing upright, "+("both arms straight and held out to the sides at 45 degrees, hands open with the palms to the front, fingers together, feet shoulder-width apart, so the backdrop shows between the arms and the body and between the legs." if out else "arms and legs exactly as in the other pictures.")
     return f"The same person as in the pictures I give you, seen {words(side)}. Nothing else changes, as if only the camera walked round: the same face, hair, clothes and light. {body} Level camera far away with a long lens. Plain dark backdrop, no floor, no shadow, no text."
+
+
+def between(pictures):
+    """The widest gaps in the pictures of the head, each with the two it lies between: an image tool draws the middle of two far better than a side it has only words for."""
+    near = sorted((q for q in pictures if q["close"]), key=lambda q: q["side"]); out = []
+    for a, b in zip(near, near[1:]+near[:1]):
+        wide = (b["side"]-a["side"]) % 360 or 360
+        if HEADS < wide < 180: side = turned(a["side"]+wide/2); out.append((wide, dict(side=round(side), save_as=saved(side, True), draw=f"The view exactly halfway between {a['name']} and {b['name']}, which I give you. Nothing else changes: the same person, face, hair, clothes, light and backdrop, the same size in the frame, level camera.")))
+    return [q for _, q in sorted(out, key=lambda q: -q[0])][:MOST-len(pictures)][:4]
+
+
+def armless(pictures, names):
+    """The side views once more without the arms, so that what hangs behind an arm is seen."""
+    out = []
+    for way in (90, -90):
+        some = [q for q in pictures if not q["close"] and abs(turned(q["side"]-way)) < 20]
+        if some and not any(re.search(r"bare|no.?arms", q["name"], re.I) for q in some):
+            q = min(some, key=lambda q: abs(turned(q["side"]-way))); out.append(dict(side=round(q["side"]), save_as=f"no-arms-{'right' if way > 0 else 'left'}-{abs(round(q['side']))}.jpg", draw=f"Edit {q['name']}. Take both arms and hands away, and draw the clothes, hip and belt that were behind them. Change nothing else: the same figure, angle, size, place in the frame, light and backdrop."))
+    return out if len(names)+len(out) <= MOST else []
 
 
 def key(here, reading):
@@ -145,6 +164,8 @@ def advance(source, change=None, height=None, way="cli", ask=None, tell=lambda *
     elif wide[False]: better.append(dict(why="Nobody has seen these sides.", pictures=to_draw(wide[False], out=out)))
     if not near and arms: better.append(dict(why="Close pictures of the head keep the face sharp in a close shot.", pictures=to_draw([a for a in ROUND if abs(a) <= 90], True)))
     elif wide[True]: better.append(dict(why="Nobody has seen these sides of the head.", pictures=to_draw(wide[True], True)))
+    elif halfway := between(figure.pictures): better.append(dict(why="The head turns more smoothly with one more picture in each of these gaps.", pictures=halfway))
+    if out and (bare := armless(figure.pictures, names)): better.append(dict(why="In a side view the arm hides the hip. The same picture without arms shows what is behind it.", pictures=bare))
     from .agent import save
     from .figures import stage
     lead = liked[0]; scene = save(dict(stage(name, figure, [{"do": [{"move": lead, "from": .5, "to": 3.5}]}], aspect="square"), duration=4)); notes = figure.report["notes"]
