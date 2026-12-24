@@ -7,6 +7,7 @@ Give Ashen a drawing or photo. Everything runs on the Mac. Nothing is uploaded a
 | The picture shows | It becomes | Try |
 | --- | --- | --- |
 | A whole scene | [A place](#a-whole-picture-as-a-place) the camera flies through, with the people in it alive | `./run.sh agent bring citadel` |
+| Many pictures, for one video | [A film](FILMS.md#make-a-video-from-a-folder-of-pictures) with every picture as a shot | `./run.sh agent film FOLDER` |
 | One figure on a plain backdrop | A solid figure that walks, waves and dances, as described below | `./run.sh agent bring fox` |
 
 The engine chooses by looking at the backdrop. Add `--kind place` or `--kind person` to choose yourself.

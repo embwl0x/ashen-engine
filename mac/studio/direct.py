@@ -48,6 +48,12 @@ class Stage:
         self.meshes = {}
         self.camera((0, -6, 2))
 
+    def __getattr__(self, name):
+        if name.startswith("__"):
+            raise AttributeError(name)
+        from .ask import missing
+        raise AttributeError(missing(name))
+
     def camera(self, eye, target=(0, 0, 0), fov=45, near=.08, far=250, *, focus=None, roll=0):
         """`focus` keeps something sharp while the rest falls soft: what s.add, s.bring or s.person returned, a point, or metres.
         `roll` leans the camera in degrees, to the right above zero, as in a right turn."""

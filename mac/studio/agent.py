@@ -14,6 +14,7 @@ import traceback
 
 from PIL import Image
 from frame_rates import STUDIO_FPS
+from .ask import ask, method, methods, missing, shot
 from .audio import soundtrack
 from . import film as films, sound
 from .direct import Script
@@ -40,7 +41,8 @@ FPS = {"fps": {"type":"integer", "enum":list(STUDIO_FPS), "default":60,
                "description":"Output frames per second. Sets shutter timing on boards and previews. 120 samples motion twice as often as 60 at the same duration."}}
 ACTIONS = {
     "capabilities": ("Check the local rendering device and supported settings.", {}),
-    "guide": ("Get a compact authoring guide and a minimal editable scene.", {}),
+    "guide": ("Get a compact authoring guide and a minimal editable scene, or an answer to a question with ask.",
+              {"ask":{"type":"string","maxLength":400,"description":"What you want to know, in plain words, such as: how do I make letters glow. A name such as s.text gives every argument."}}),
     "schema": ("Read full scene JSON Schema and animation target names.", {}),
     "read": ("Read a scene or revision as JSON.", {}),
     "validate": ("Check structure, camera paths, material references and geometry budget.", {}),
@@ -190,7 +192,9 @@ def merge(data, patch):
 
 
 def inputs(action, script=False, local=False, *, backend=None):
-    if action in ("guide", "schema", "capabilities"):
+    if action == "guide":
+        return record(ACTIONS[action][1])
+    if action in ("schema", "capabilities"):
         return record({})
     standalone = action in ("score","sound","bring","sculpt","film","watch")
     fields = {**({} if script or standalone else SOURCE), **ACTIONS[action][1]}
@@ -272,6 +276,8 @@ def run(action, params, script=None, *, local=False, film=None, backend=None, wa
     if action == "capabilities":
         caps = backend.capabilities() if backend else feature_report()
         return dict(caps, sound=sound.capabilities())
+    if action == "guide" and params.get("ask"):
+        return direct_request(["describe",params["ask"]], backend=backend)
     if action == "guide":
         guide = backend.guide(GUIDE) if backend else GUIDE
         return {**guide, "scene": load("start")}
@@ -331,6 +337,9 @@ def failure(exc):
         if frame.filename.endswith(".py") and Path(frame.filename).parent != Path(__file__).parent:
             if frame.name == "build" or frame.name == "<module>":
                 result["line"] = frame.lineno
+                used = re.search(r"\bs\.(\w+)\(",frame.line or "")
+                if used and used[1] in methods() and isinstance(exc,(TypeError,ValueError)):
+                    result["use"] = {k:v for k,v in method(used[1]).items() if k in ("call","example")}
                 break
     return result
 
@@ -397,9 +406,16 @@ def direct_request(argv, *, backend=None):
         if len(argv) == 1:
             return {"actions": {name: entry[0] for name,entry in ACTIONS.items()},
                     "sections":list(SECTIONS),"examples":list(BUILTINS),
+                    "python shot":"describe s lists all a shot can use, describe s.text one of them","ask":"describe \"how do I make letters glow\" answers a question in plain words",
                     "example": {"action":"preview", "scene":"start"}}
+        if argv[1] in ("s","s.*","python"):
+            return shot()
+        if re.fullmatch(r"s\.\w+",argv[1]):
+            if argv[1][2:] not in methods():
+                raise Problem("name",missing(argv[1][2:]))
+            return method(argv[1][2:])
         if len(argv) not in (2,3) or (argv[1] not in ACTIONS and argv[1] not in SECTIONS):
-            raise Problem("action","Use ./run.sh agent describe to list available actions")
+            return ask(" ".join(argv[1:]))
         name = argv[1]
         fields = SECTIONS[name] if name in SECTIONS else inputs(name, backend=backend)
         if len(argv) == 3:
@@ -444,7 +460,7 @@ def main(argv, script=False, *, backend=None, launcher="./run.sh"):
     parser = Parser(prog=launcher + " " + ("shot" if script else "agent"))
     if script:
         parser.add_argument("file")
-        parser.add_argument("--film")
+        parser.add_argument("--film", help="score: the finished movie to put sound on. Every other take gets a folder of its own")
         parser.add_argument("action", choices=["preview","board","inspect","render","score"], nargs="?", default="preview")
     else:
         parser.add_argument("action", choices=[*ACTIONS, "serve","call","describe"], nargs="?", default="guide")
@@ -556,6 +572,8 @@ def main(argv, script=False, *, backend=None, launcher="./run.sh"):
             patch = args["patch"]
             args["patch"] = decode(Path(patch[1:]).read_bytes() if patch.startswith("@") else patch)
         script_file = args.pop("file", None)
+        if script and action != "score" and "film" in args:
+            raise Problem("film","--film goes with score, where it names the movie to put sound on. Leave it out here: every take gets a folder of its own")
         result = run(action, args, script_file, local=True, film=film, backend=backend)
         print(json.dumps(result, separators=(",", ":")))
         return 0
