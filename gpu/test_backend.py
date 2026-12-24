@@ -6,6 +6,7 @@ import subprocess
 import sys
 import tempfile
 import unittest
+from unittest.mock import patch
 
 import numpy as np
 
@@ -36,6 +37,38 @@ class HeadlessTests(unittest.TestCase):
             self.assertFalse(np.array_equal(sky, r.render(s, cam)))
         with self.assertRaisesRegex(RuntimeError, "closed"):
             r.render(s, cam)
+
+    def test_frozen_geometry_tracks_camera_light_and_shadows(self):
+        from copy import copy
+        scene = Scene()
+        scene.add(box(9, 9, .2), Material("#927b60"), (0, 0, -.2), casts_shadow=False)
+        scene.add(box(2, 2, 2), Material("#af8058"))
+        camera = Camera.look_at((5, -7, 4), (0, 0, 1))
+        other = Camera.look_at((6, -4, 5), (0, 0, 1))
+        later = copy(scene)
+        later.ambient = .12
+        with self.renderer(96, 54, samples=1) as r:
+            first = r.render(scene, camera)
+            moved = r.render(later, other)
+            unshadowed = r.render(later, other, shadows=False)
+            self.assertFalse(np.array_equal(first, moved))
+            self.assertFalse(np.array_equal(moved, unshadowed))
+            scene._static_token = later._static_token = object()
+            with patch.object(backend, "mesh", wraps=backend.mesh) as build:
+                np.testing.assert_array_equal(r.render(scene, camera), first)
+                np.testing.assert_array_equal(r.render(later, other), moved)
+                self.assertEqual(build.call_count, 2)  # geometry and the one caster
+                np.testing.assert_array_equal(r.render(later, other, shadows=False), unshadowed)
+                self.assertEqual(build.call_count, 3)
+                np.testing.assert_array_equal(r.render(scene, camera), first)
+                self.assertEqual(build.call_count, 5)
+                empty = Scene()
+                empty._static_token = object()
+                sky = r.render(empty, camera)
+                self.assertFalse(np.array_equal(first, sky))
+                np.testing.assert_array_equal(r.render(scene, camera), first)
+                self.assertEqual(build.call_count, 7)
+        self.assertIsNone(r._frozen)
 
     def test_device_and_shader_boundaries(self):
         with self.assertRaisesRegex(RuntimeError, "unavailable"):

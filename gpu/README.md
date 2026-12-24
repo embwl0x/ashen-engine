@@ -41,10 +41,15 @@ For a trusted local [Python shot](../STUDIO.md#python-shots), use `python -I -B 
 
 Use the standard SDR preset at all sizes, including 4K. The CLI and MCP expose samples and geometry options for this backend. Use the [Linux OpenGL backend](../LINUX.md#quality) for Film and High, or the Mac launcher for Film, Cinema, Master, MetalFX and HDR. This backend implements its own shading. Metal-specific `COMMON`, `SKY`, `MOVE`, `MATERIAL`, `SURFACE` and `POST` hooks require the Mac or Linux OpenGL launcher. The two renderers can produce different images. Generated characters get plain matte materials, glass draws as a solid surface, area lights fall back to the sun direction, and lamps, smoke and focus are left out. Bridge is outside the CUDA port. Pictures, letters, models, sculptures and [whole films](../FILMS.md) need the Mac, and pictures and films also draw with the Linux OpenGL launcher.
 
+## Reusing geometry
+
+When Studio marks a shot's geometry and materials as static, Warp keeps the meshes, normals and materials on the selected device while the camera and lighting change. Changing shadow mode or switching to a different scene releases the previous cache. Closing the renderer releases it too. Ordinary Core scenes and changing poses are packed on every frame.
+
 ## Validation scope
 
 | GPU | CUDA target | Evidence |
 | --- | --- | --- |
+| GeForce MX330 | sm_61 | Linux driver 580.196.07 with the CUDA 12 wheel. Doctor, renderer tests and a 320 × 180 camera move passed. |
 | GeForce RTX 4090 | sm_89 | Daytona Spot hardware. Doctor, renderer tests, 4K preview and movie export passed. |
 | GeForce RTX 5090 | sm_120 | Kernels compiled. Hardware run pending. |
 | A100 | sm_80 | Kernels compiled. Hardware run pending. |

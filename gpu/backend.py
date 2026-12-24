@@ -2,6 +2,7 @@
 from hashlib import sha256
 from pathlib import Path
 from threading import Lock
+from types import SimpleNamespace
 
 import numpy as np
 import warp as wp
@@ -68,6 +69,7 @@ class Renderer:
             raise ValueError("Expected 1, 2 or 4 samples")
         self.width, self.height, self.samples = width, height, samples
         self._lock = Lock()
+        self._frozen = None
         self._device = device_for(device)
         self.shader_sha256 = sha256(Path(kernels.__file__).read_bytes()).hexdigest()
         self._pixels = wp.empty((height, width, 3), dtype=wp.uint8, device=self._device)
@@ -85,30 +87,46 @@ class Renderer:
         self.close()
 
     def close(self):
-        with self._lock:
+        with self._lock, wp.ScopedDevice(self._device):
+            self._frozen = None
             self._pixels = None
 
-    def render(self, scene, camera, *, shadows=True):
-        view = view_for(scene, camera, self.width / self.height)
+    def _world(self, scene, shadows):
+        # Studio shares one token only while geometry and materials are
+        # frozen. Ordinary mutable scenes must be packed on every call.
+        token = getattr(scene, "_static_token", None)
+        if self._frozen is not None:
+            if self._frozen.token is token and self._frozen.shadows == shadows:
+                return self._frozen
+            self._frozen = None
         vertices, casters = flatten(scene, shadows)
         if not np.isfinite(vertices).all():
             raise ValueError("Expected finite geometry and materials")
+        world = kernels.World()
+        geometry = shadow = None
+        if len(vertices):
+            geometry = mesh(vertices[:, :3])
+            world.mesh = geometry.id
+            if casters is not None:
+                shadow = geometry if len(casters) == len(vertices) else mesh(casters)
+                world.casters = shadow.id
+            world.normals = wp.array(np.ascontiguousarray(vertices[:, 3:6]), dtype=wp.vec3)
+            mats = np.ascontiguousarray(vertices[::3, 6:]).reshape(-1, 3, 3)
+            world.materials = wp.array(mats, dtype=wp.vec3)
+        # World holds only mesh IDs. Keep both owners through readback.
+        packed = SimpleNamespace(token=token, shadows=shadows, world=world, geometry=geometry, shadow=shadow)
+        if token is not None:
+            self._frozen = packed
+        return packed
+
+    def render(self, scene, camera, *, shadows=True):
+        view = view_for(scene, camera, self.width / self.height)
         with self._lock, wp.ScopedDevice(self._device):
             if self._pixels is None:
                 raise RuntimeError("Renderer has been closed")
-            world = kernels.World()
-            # Retain the Mesh objects through readback. The kernel only sees IDs.
-            if len(vertices):
-                geometry = mesh(vertices[:, :3])
-                world.mesh = geometry.id
-                if casters is not None:
-                    shadow = geometry if len(casters) == len(vertices) else mesh(casters)
-                    world.casters = shadow.id
-                world.normals = wp.array(np.ascontiguousarray(vertices[:, 3:6]), dtype=wp.vec3)
-                mats = np.ascontiguousarray(vertices[::3, 6:]).reshape(-1, 3, 3)
-                world.materials = wp.array(mats, dtype=wp.vec3)
+            packed = self._world(scene, shadows)
             wp.launch(kernels.render, dim=(self.height, self.width), device=self._device,
-                      inputs=[world, view, self.samples], outputs=[self._pixels])
+                      inputs=[packed.world, view, self.samples], outputs=[self._pixels])
             rgb = self._pixels.numpy()
             return rgb if self._device.is_cuda else rgb.copy()
 
