@@ -15,7 +15,7 @@ An agent that can launch a local process can use Ashen directly. After setup, ru
 printf '%s\n' '{"action":"preview","scene":"start"}' | ./run.sh agent call
 ```
 
-For [a scored camera move](examples/lake.request.json), run `./run.sh agent call < examples/lake.request.json`. This request includes a small patch to the built-in scene, a Film render and a chime at 1.6 seconds. A movie with audio needs FFmpeg.
+For [a scored camera move](examples/lake.request.json), run `./run.sh agent call < examples/lake.request.json`. This request includes a small patch to the built-in scene, a Film render and a chime at 1.6 seconds.
 
 - Pick any of the [15 tools](#all-15-tools). Drop the `ashen_` prefix for `action` and put the arguments beside it. Use `dry_run: true` on a render to inspect cost before exporting.
 - Request size is limited to 1 MiB. As with MCP, pass a scene object, built-in name or saved revision. For local paths, audio clips or Python, use the ordinary CLI.
@@ -168,7 +168,7 @@ Compute motion from time so a single preview matches the same instant in a film.
 | `s.lamp(pos,color,power,radius,to=None)` | Light the scene from a glowing ball, or from a tube that ends at `to`. Up to 16 per frame, positions and radius in metres. A larger radius gives softer shadows. Choose `--lighting reflections` or `gi` for shadows and bounced light. Add the bulb itself with `s.add` and `traced=False`, so it does not block its own light. JSON scenes use [`lamps`](#lamps). |
 | `s.water(z=0,size=120)` | Add a reflective horizontal surface. Use one height per shot. |
 | `SOUNDTRACK` | Optional preset name or [mix dictionary](SOUND.md). For example, `SOUNDTRACK = "astra"`. |
-| `score(t)` | Optional NumPy function receiving a vector of absolute sample times at 48 kHz in blocks of up to one second. Return mono or N×2 stereo in −1 to 1. FFmpeg on PATH adds AAC while copying the native video stream. |
+| `score(t)` | Optional NumPy function receiving a vector of absolute sample times at 48 kHz in blocks of up to one second. Return mono or N×2 stereo in −1 to 1. The movie gets it as AAC and its picture stays untouched. |
 
 Shapes include `sphere` and `ring` of radius 1, a unit `box` and `cylinder` that stand on their position, a two-metre `terrain` or `city` tile, and ballistic `sparks`. Set `tube` on rings, `count` on cities or sparks, and `seed` on procedural shapes. Material options include `metallic`, `roughness`, `grain`, `reflection`, `emission` and `shadow`. Pass `traced=False` to keep an object out of reflections, bounced light and traced shadows. Traced geometry that stands still is prepared once, so leaving out small moving parts saves time on every frame. Give subjects a `name` for inspection and a numeric `tag` to distinguish surfaces in Metal.
 
@@ -339,11 +339,11 @@ The CLI column follows `./run.sh agent`. Replace `SCENE` with a built-in name, r
 | --- | --- |
 | `--size` / `size` | `draft` 640 × 360, `hd` 1280 × 720, `full` 1920 × 1080, `4k` 3840 × 2160 |
 | `--fps` / `fps` | 24, 30, 60 (default) or 120 |
-| `--codec` / `codec` | `h264` SDR MP4, `prores` SDR ProRes 422 MOV, `hdr` HEVC Main 10 MP4 |
+| `--codec` / `codec` | `h264` SDR MP4, `hevc` SDR MP4 at about 60% of the size, `prores` SDR ProRes 422 MOV, `hdr` HEVC Main 10 MP4 |
 
 Portrait swaps dimensions. Square uses the shorter side. Stills default to draft. Boards use six draft frames. Films default to 1080p60. Frame count rounds to the nearest whole frame, starting at time zero. The quick preset uses one sample. Other presets default to one for draft and four for larger sizes.
 
-All three codecs require hardware encoding. SDR movies use RGB8 input. HDR keeps RGBA16Float scene light through scaling, applies a highlight roll-off toward 1,000 nits with a 203-nit reference white, converts to Rec.2020 PQ and writes video-range 10-bit 4:2:0. Playback depends on the display and player.
+All four codecs require hardware encoding. SDR movies use RGB8 input. HDR keeps RGBA16Float scene light through scaling, applies a highlight roll-off toward 1,000 nits with a 203-nit reference white, converts to Rec.2020 PQ and writes video-range 10-bit 4:2:0. Playback depends on the display and player.
 
 ### Render at 120 fps
 

@@ -26,7 +26,7 @@ Install only missing prerequisites within the user's permissions. If the shell c
 | --- | --- |
 | Apple developer tools or Git | Run `xcode-select --install` and let the user complete the [Apple installer](https://developer.apple.com/documentation/xcode/installing-the-command-line-tools). Check `xcrun --find clang++` again when it finishes. A working Xcode installation also qualifies. |
 | uv | If Homebrew is available, run `brew install uv`. Otherwise follow the standalone steps below. |
-| FFmpeg | Required for movies with audio, imported recordings or dialogue. Speech uses the installed macOS voice. Existing movies also need ffprobe. Check `sound` in `./run.sh agent capabilities`. Homebrew users can install both with `brew install ffmpeg`. Silent movies and music or effects WAVs work without it. |
+| FFmpeg | Only for adding sound to MKV, WebM or AVI movies. Everything else, sound and dialogue included, works without it. |
 
 If uv is missing and Homebrew is unavailable, use the [versioned standalone installer](https://docs.astral.sh/uv/getting-started/installation/#standalone-installer). Download it into a fresh temporary folder and inspect it before execution.
 

@@ -34,7 +34,7 @@ def ffmpeg():
     if not exe or not Path(exe).is_file():
         raise RuntimeError("FFmpeg is unavailable. Rerun ./run.sh setup or install ffmpeg. The PNGs are safe.")
     exe = str(Path(exe).resolve())
-    # The shared soundtrack helper looks for `ffmpeg` on PATH.
+    # lib/media.py looks for `ffmpeg` on PATH.
     BIN.mkdir(parents=True, exist_ok=True)
     link = BIN / "ffmpeg"
     if not link.is_symlink() or os.readlink(link) != exe:

@@ -64,7 +64,7 @@ For a sequence of actions, run `./run.sh agent validate arrival` and check `rout
 
 ## When the brief includes sound
 
-Check `sound` in the capability report. Music and effects WAVs work after setup. Movies with sound and spoken dialogue need FFmpeg. Check `sound.dialogue` for local voice support. Scoring an existing movie also needs ffprobe.
+Check `sound` in the capability report. Movies with sound, scores, clips and WAVs work after setup with nothing else to install. Check `sound.dialogue` for local voice support.
 
 - **New film** — add `--soundtrack auto` to the plan and render. For a precise hit, use `--soundtrack cinematic --cue 2:reveal` with the time in seconds. A plain JSON render is silent. For dropped objects add `--impacts`. For a talking character, pair [mouth poses](PERFORMANCE.md) with [timed dialogue](SOUND.md#dialogue-and-room-sound).
 - **Audio only** — run `./run.sh agent sound 8 --mix @examples/ashen_theme.json` or call `ashen_sound` with `seconds` and [musical parts or cues](SOUND.md#direct-a-mix).
