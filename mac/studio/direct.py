@@ -292,7 +292,7 @@ class Script:
             file = Path(path).resolve(strict=True)
             if file.suffix != ".py":
                 raise ValueError("Pass a trusted .py shot")
-            filename = str(file)
+            filename, self.name = str(file), file.stem
             self.text = file.read_bytes()
             if str(file.parent) not in sys.path:
                 sys.path.append(str(file.parent))       # a shot can import what lies beside it
