@@ -280,6 +280,33 @@ class ScreenLighting(unittest.TestCase):
         self.assertGreater(half[floor].std(), .3*plain[floor].std())
         self.assertLess(half[floor].mean(), .7*plain[floor].mean())
 
+    def test_glass_refraction_tracks_scene_scale_and_wall_thickness(self):
+        from ashen_core import Renderer
+        from studio.direct import Stage
+
+        def draw(renderer, scale, wall=0):
+            s = Stage(0, 1)
+            s.camera((0, -4*scale, 0), (0, 0, 0), 40, near=.08*scale, far=50*scale)
+            s.scene.fog = 0
+            for i in range(-9, 10):
+                s.add("box", "#ec5020" if i % 2 else "#175cfa", (i*.24*scale, 2*scale, -scale),
+                      (.12*scale, .1*scale, 2*scale), emission=1, shadow=False)
+            if wall is not None:
+                s.add("sphere", "#ffffff", (0, 0, 0), .85*scale, roughness=.02, transmission=1, thickness=wall*scale)
+            return renderer.render(s.scene, s.view, shadows=False)[30:60, 63:97].astype(float)
+
+        with Renderer(160, 90, 256, 1, lighting="gi", gi_samples=1, subframes=2) as r:
+            background = draw(r, 1, None)
+            solid = draw(r, 1)
+            small = draw(r, .125)
+            thin = draw(r, 1, .008)
+            thick = draw(r, 1, .12)
+        # White glass isolates distortion from absorption. A fixed offset fails
+        # the scale check. Changing only absorption depth must leave stripes in place.
+        self.assertLess(np.abs(solid - small).mean(), 3)
+        self.assertLess(np.abs(thin - thick).mean(), 1)
+        self.assertGreater(np.abs(solid - background).mean(), 15)
+
     def test_glass_shows_what_is_behind_it(self):
         from ashen_core import Renderer
         from studio.direct import Stage

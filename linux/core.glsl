@@ -1024,7 +1024,10 @@ void main() {
             // The tint of what is seen through it: two walls of a vessel, or a solid.
             vec2 thick = texelFetch(thickMap, ivec2(gl_FragCoord.xy), 0).rg;
             bool hollow = optics.z > 0.0 || thick.g > 3.5;
-            gMirror = vec4(glassFilter(base, optics.z > 0.0 ? 2.0 * optics.z / max(.12, abs(dot(n, dir))) : max(thick.r, 0.0)), 0.0);
+            float distanceInGlass = max(thick.r, 0.0);
+            float absorption = optics.z > 0.0 ? 2.0 * optics.z / max(.12, abs(dot(n, dir))) : distanceInGlass;
+            // Glass has no planar mirror weight. Carry its measured depth to the composition pass.
+            gMirror = vec4(glassFilter(base, absorption), distanceInGlass);
             gHook.a = hollow ? -transmission : transmission;
         }
     }
@@ -1410,12 +1413,14 @@ void main() {
     vec3 missed = max(sheen, fresnel * around * env * mix((1.0 - rough) * (1.0 - rough), 1.0, metal)) * open * lean.a;
     color += mix(missed, fresnel * mirrored, seen.a * gloss);
     if (glass == 1) {
-        // Look along the bent ray at the picture behind. A vessel bends it less than a
-        // solid, and every face it crosses keeps a little of the light.
+        // Bend over the measured glass depth, independent of the tint setting. Limit the
+        // offset at grazing angles so the projection stays in front of the eye.
+        float path = min(mirror.a, .9 * length(view.eyeAndPlane.xyz - p));
+        mirror.a = 0.0;
         bool hollow = hook.a < 0.0;
         vec3 face = dot(n, v) < 0.0 ? -n : n;
-        vec4 clip = view.camera * vec4(p + refract(-v, face, 1.0 / 1.5) * (hollow ? .02 : .12), 1.0);
-        vec4 plain = view.camera * vec4(p - v * (hollow ? .02 : .12), 1.0);
+        vec4 clip = view.camera * vec4(p + refract(-v, face, 1.0 / 1.5) * path, 1.0);
+        vec4 plain = view.camera * vec4(p - v * path, 1.0);
         vec2 at = (vec2(g) + .5) / size + .5 * (clip.xy / clip.w - plain.xy / plain.w);
         float lod = rough * log2(size.y) * .7, faces = hollow ? 4.0 : 2.0;
         vec3 seen = textureLod(behindMap, clamp(at, vec2(0.0), vec2(1.0)), lod).rgb;
