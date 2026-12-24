@@ -39,7 +39,7 @@ These people are ready to begin from. Each one has a face, a build and hair of t
 
 | `--start` | Who you get |
 | --- | --- |
-| `person` | A woman with light skin and long brown hair |
+| `person` | A woman with warm skin and dark brown hair in a ponytail, in a tank top and shorts |
 | `amara` | A woman with deep brown skin and full, wavy black hair |
 | `mei` | A woman with light skin and straight black hair |
 | `sofia` | A woman with olive skin and long dark waves |
@@ -50,7 +50,7 @@ These people are ready to begin from. Each one has a face, a build and hair of t
 Begin from any finished sculpture the same way. `--start traveler` copies a person in a jacket, vest, belt, trousers and laced boots, and `--start sam` copies one of your own. The copy is yours to change and the first one stays as it is.
 
 ```bash
-./run.sh agent sculpt sam --set '{"measures": {"male": 1, "jaw": 1.0, "nose": 1, "shoulders": 1.04}, "hair": {"length": 6, "color": "#2b1d15"}, "skin": {"color": "#a8714f"}, "shirt": {"color": "#2f4d63"}}'
+./run.sh agent sculpt sam --set '{"measures": {"jaw": 1.0, "lips": 1.2, "age": 0.3}, "hair": {"color": "#6b4a30", "ponytail": null, "length": 40}, "skin": {"color": "#a8714f"}, "shirt": {"color": "#2f4d63"}}'
 ```
 
 | Part | What to send |
@@ -58,10 +58,10 @@ Begin from any finished sculpture the same way. `--start traveler` copies a pers
 | `measures` | `male` and `muscle` from 0 to 1. A trained stomach shows once `muscle` is up. `jaw`, `cheeks`, `lips`, `nose`, `build`, `waist`, `hips`, `shoulders` and `bust` around 1. `smile` from 0 to 1. The mouth opens and shows its teeth from about 0.25, and `open` says how far, with 0 for closed lips. `full` from 0 to 1 rounds the cheeks. `age`, `freckles`, `pores` and `oil` [change the skin](#skin). |
 | `skin` | `color`, and any stroke you name to sculpt further |
 | `eyes` | `color`, `iris`, `gaze` as `[right, up]` in degrees |
-| `hair` | `color`, `length` in centimetres, `part`, `wave`, `sweep`, `volume`. `bun` as `[x, y, z, radius]`, or a list of them, puts it up, and `loose` above 1 lets more curls escape. `locks` are strands you draw yourself, each a path of `[x, y, z, radius]`. |
+| `hair` | `color`, `length` in centimetres, `part`, `wave`, `sweep`, `volume`. `bun` as `[x, y, z, radius]`, or a list of them, puts it up, and `loose` above 1 lets more curls escape. `ponytail` as `[x, y, z]` ties it there and lets `length` hang down. `locks` are strands you draw yourself, each a path of `[x, y, z, radius]`. |
 | `brows`, `lashes` | `color`, with `volume` for brows and `length` for lashes |
 | `beard` | Add it with `{"grow": "beard", "on": "skin", "color": "#1d1511", "length": 0.14}`. The length in centimetres takes it from stubble to a full beard. |
-| `shirt`, `jeans`, `shoes` | `color`. `slack` above 1 gives a garment more folds. Remove a garment with `null` and a fitted suit takes its place. |
+| `shirt`, `jeans`, `shoes` | `color`. `from` picks the cut: `shirt` or `tank`, and `jeans` or `shorts`. `slack` above 1 gives a garment more folds. Remove a garment with `null` and a fitted suit takes its place. |
 
 Use `--near face` for the face.
 
