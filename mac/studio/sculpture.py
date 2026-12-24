@@ -23,7 +23,7 @@ from scipy.spatial import cKDTree
 
 from . import bones as bones_, clay as clay_, human, match as match_, rig, strands, whole as whole_
 from .bones import BIND, Bent, Binding, lumps, outer, smooth, told
-from .clay import KEPT, LOOKS, VERBS, VIEWS, Clay, coat, keep, normals, pieces
+from .clay import LOOKS, VERBS, VIEWS, Clay, coat, held, keep, normals, pieces
 from .figures import font
 from .schema import Problem
 from .sculpt import Figure, indices
@@ -102,12 +102,12 @@ def pushes(doc):
 def matched(doc, made, m):
     """The change of shape that its pictures ask for, how each picture sees it, and what is still off. Kept once solved."""
     todo = {k: q for k, q in (doc.get("match") or {}).items() if whole_.shows(k, q) == "face"}
-    if not any(len(q.get("points") or {}) >= 5 for q in todo.values()): return None, {}, {}
+    if not any(len(q.get("points") or {}) >= 5 or q.get("read") for q in todo.values()): return None, {}, {}
     p, n = made[main(doc, made)][:2]; home = places(doc, made, m)
     for k, q in todo.items():
         odd = [v for v in q.get("points") or {} if v not in home]
         if odd: raise Problem(f"set.match.{k}.points", f"No place called {', '.join(odd)}. "+("Open the mouth first with measures {\"smile\": 0.6}. " if any("mouth" in v for v in odd) and not m.get("smile") else "")+f"There are: {', '.join(home)}")
-    told = json.dumps([{k: [q.get("points"), q.get("edges")] for k, q in todo.items()}, {k: np.round(v, 3).tolist() for k, v in home.items()}, len(p), Path(match_.__file__).stat().st_mtime_ns]); kept = KEPT/hashlib.sha1(("match"+told).encode()).hexdigest()[:20]
+    told = json.dumps([{k: [q.get("points"), q.get("edges"), *([q["read"]] if q.get("read") else [])] for k, q in todo.items()}, {k: np.round(v, 3).tolist() for k, v in home.items()}, len(p), Path(match_.__file__).stat().st_mtime_ns]); kept = held(hashlib.sha1(("match"+told).encode()).hexdigest()[:20])
     try: got = {k: np.load(kept/f"{k}.npy") for k in ("c", "w", "k", "v")}; text = json.loads((np.load(kept/"text.npy")).tobytes().decode())
     except (OSError, ValueError, EOFError):
         skin = ~((np.abs(p[:, 0]) > 6.4) & (p[:, 1] > -2.4) & (p[:, 2] > 144)) if person(doc) else slice(None); shape, views, off = match_.meet(todo, home, (p[skin], n[skin])); a = next(iter(views.values())); text = [list(views), off, a.far, a.mid.tolist()]
@@ -124,11 +124,11 @@ def tinted(doc, made, shape, views, known=()):
     for k, q in todo.items():
         if not Path(q["picture"]).expanduser().is_file(): raise Problem(f"set.match.{k}.picture", f"No picture at {q['picture']}")
     pick = {n for q in todo.values() for n in (q["paint"] if isinstance(q["paint"], list) else [n for n in made if n in doc["parts"] and "eye" not in doc["parts"][n] and doc["parts"][n].get("grow") != "lashes" and doc["parts"][n].get("from") != "teeth" and n != "glasses"])}
-    told = json.dumps([doc["match"], doc["parts"], doc.get("measures"), doc.get("spots"), sorted(pick), list(known), [Path(q["picture"]).expanduser().stat().st_mtime_ns for q in todo.values()], {n: len(q[0]) for n, q in made.items()}, CODE, Path(match_.__file__).stat().st_mtime_ns]); kept = KEPT/hashlib.sha1(("tint"+told).encode()).hexdigest()[:20]; lead = main(doc, made)
+    told = json.dumps([doc["match"], doc["parts"], doc.get("measures"), doc.get("spots"), sorted(pick), list(known), [Path(q["picture"]).expanduser().stat().st_mtime_ns for q in todo.values()], {n: len(q[0]) for n, q in made.items()}, CODE, Path(match_.__file__).stat().st_mtime_ns]); kept = held(hashlib.sha1(("tint"+told).encode()).hexdigest()[:20]); lead = main(doc, made)
     try: got = {n: np.load(kept/f"{n}.npy") for n in json.loads(np.load(kept/"text.npy").tobytes().decode())}
     except (OSError, ValueError, EOFError):
-        images = {k: (np.asarray(ImageOps.exif_transpose(Image.open(Path(q["picture"]).expanduser())).convert("RGB"), "f4")/255)**2.2 for k, q in todo.items()}; home = places(doc, made, human.settled({**human.MEASURES, **doc.get("measures", {})})); at = np.array([home[k] for q in todo.values() for k in q["points"] if k in home]); at = shape(at)
-        got = match_.colours(images, views, {n: (made[n][0], made[n][1], made[n][2][:, :3], float(made[n][2][0, 5])) for n in made if n in pick or n == lead}, shape, {k: np.array(list(q["points"].values()), float) for k, q in todo.items()}, (at.min(0)+at.max(0))/2, match_.spread(at), lead, [n for n in made if doc["parts"].get(n, {}).get("grow") == "brows"], known, before={n: pushed(q, match_.Mover(shape), whole=doc["parts"].get(n, {}).get("whole"))[0] for n, q in made.items() if n == "glasses" and n not in pick}); got = {n: c for n, c in got.items() if n in pick}
+        images = {k: (np.asarray(ImageOps.exif_transpose(Image.open(Path(q["picture"]).expanduser())).convert("RGB"), "f4")/255)**2.2 for k, q in todo.items()}; home = places(doc, made, human.settled({**human.MEASURES, **doc.get("measures", {})})); at = np.array([z for q in todo.values() for z in [*(home[k] for k in q.get("points") or () if k in home), *(q.get("read") or {}).get("at", ())]], float); at = shape(at)
+        got = match_.colours(images, views, {n: (made[n][0], made[n][1], made[n][2][:, :3], float(made[n][2][0, 5])) for n in made if n in pick or n == lead}, shape, {k: np.array([*(q.get("points") or {}).values(), *(q.get("read") or {}).get("to", ())], float) for k, q in todo.items()}, (at.min(0)+at.max(0))/2, match_.spread(at), lead, [n for n in made if doc["parts"].get(n, {}).get("grow") == "brows"], known, before={n: pushed(q, match_.Mover(shape), whole=doc["parts"].get(n, {}).get("whole"))[0] for n, q in made.items() if n == "glasses" and n not in pick}); got = {n: c for n, c in got.items() if n in pick}
         if person(doc) and lead in got: size = human.settled({**human.MEASURES, **doc.get("measures", {})})["nose"]; far = np.linalg.norm((np.abs(made[lead][0]*[1, 0, 0])+made[lead][0]*[0, 1, 1]-[.54*size, -10.3, human.EYES-3.95])/[.27, .48, .31], axis=1); got[lead] = got[lead]*(1-.9*(1-smooth(.8, 1.3, far)))[:, None].astype("f4")      # no picture lights the inside of a nose
         keep(kept, {**got, "text": np.frombuffer(json.dumps(list(got)).encode(), "u1")})
     out = dict(made)
@@ -387,7 +387,7 @@ def _build(text):
     doc = json.loads(text); parts, m = expand(doc); c = None; out = {}; o = np.array([0, 0, human.EYES])
     def told_(names, seen=()): return {n: (parts[n], {q: told_([q], (*seen, n)) for k in ("on", "worn") for q in ([parts[n][k]] if isinstance(parts[n].get(k), str) else parts[n].get(k, ())) if q not in seen}) for n in names}
     for n in layers(parts, parts):
-        p = parts[n]; kept = KEPT/hashlib.sha1((json.dumps([told_(parts if p.get("grow") == "fur" else [n]), [[v["grow"], v.get("color")] for v in parts.values() if "grow" in v and v.get("on") == n], doc.get("measures"), [q.get("from") for q in parts.values()], CODE, *([doc.get("match"), FIT] if p.get("drawn") else ())], sort_keys=True)+n).encode()).hexdigest()[:20]
+        p = parts[n]; kept = held(hashlib.sha1((json.dumps([told_(parts if p.get("grow") == "fur" else [n]), [[v["grow"], v.get("color")] for v in parts.values() if "grow" in v and v.get("on") == n], doc.get("measures"), [q.get("from") for q in parts.values()], CODE, *([doc.get("match"), FIT] if p.get("drawn") else ())], sort_keys=True)+n).encode()).hexdigest()[:20])
         try: out[n] = tuple(np.load(kept/f"{k}.npy") for k in "pqsic"); continue
         except (OSError, ValueError, EOFError): pass
         if "eye" in p:
@@ -441,7 +441,7 @@ class Sculpture:
             def final(n, q):
                 part = doc["parts"].get(n, {}); h = hashlib.sha1(told_+json.dumps([n, {k: part.get(k) for k in ("eye", "size", "mirror", "whole", "on", "grow")}], default=float).encode())
                 for a in (q[0], q[1], q[2][:1], q[3], *([binds[n]["bone"], binds[n]["weight"]] if fuller else ())): h.update(np.ascontiguousarray(a))
-                kept = KEPT/h.hexdigest()[:20]
+                kept = held(h.hexdigest()[:20])
                 try: return (*(np.load(kept/f"{k}.npy") for k in "pn"), *q[2:])
                 except (OSError, ValueError, EOFError): pass
                 if self.push: q = pushed(q, self.push, ball(part), part.get("whole"), lumps(q[3], len(q[0])) if doc.get("proportions") and part.get("on") and not part.get("grow") else None)
@@ -462,7 +462,7 @@ class Sculpture:
         self.box = np.array([np.min([f.positions.min(0) for f in self.meshes.values()], 0), np.max([f.positions.max(0) for f in self.meshes.values()], 0)])*100-lift
 
     def bonded(self, key):
-        kept = KEPT/hashlib.sha1((key+"bones").encode()).hexdigest()[:20]
+        kept = held(hashlib.sha1((key+"bones").encode()).hexdigest()[:20])
         try: return {n: np.load(kept/f"{n}.npy") for n in self.made}
         except (OSError, ValueError, EOFError): got = bound(self.doc, self.made); keep(kept, got); return got
 

@@ -253,8 +253,12 @@ def run(action, params, script=None, *, local=False, film=None, backend=None, wa
     if action == "bring":
         if backend: raise Problem("action", "Bring pictures and models in on a Mac. This backend does not draw them yet")
         what = params.get("model") or params.get("picture")
-        if way == "cli" and what and Path(what).expanduser().is_dir():
-            return films.advance(what if "/" in what else "./"+what, way=way)
+        if what and Path(what).expanduser().is_dir():
+            from . import sides
+            if params.get("kind") == "person" or not (Path(what).expanduser()/"film.json").is_file() and sides.given(Path(what).expanduser()):
+                from .figures import advance
+                return advance(what, params.get("set"), None, params.get("height"), way)
+            if way == "cli": return films.advance(what if "/" in what else "./"+what, way=way)
         if not what: raise Problem("picture", "Pass a picture, a model file such as robot.glb, or the name of one that is here")
         from . import models
         if (kind := re.search(r"\.(usd[acz]?|blend|dae|abc|3ds|3mf|step|stp|max|m[ab]|c4d)$", what, re.I)):
