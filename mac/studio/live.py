@@ -121,19 +121,24 @@ class Live:
         self.wake.set()
 
     def run(self):
-        while self.wake.wait() and not self.over:
+        while True:
+            self.wake.wait()
+            self.next = float("inf")                 # no other frame until this one is done
+            self.wake.clear()                        # before anything is read, so that what comes meanwhile wakes it again
+            if self.over:
+                return
             start = time.time()
+            pixels, self.newest = self.newest, None
             try:
-                if (pixels := self.newest) is not None:
+                if pixels is not None:
                     fresh = self.file.with_suffix(".jpg.new")
                     shown(pixels).save(fresh, "JPEG", quality=82)
                     os.replace(fresh, self.file.with_suffix(".jpg"))
                 self.write()
             except Exception:
                 pass
-            pixels = self.newest = None
+            pixels = None
             self.next = start+max(EVERY, (time.time()-start)/SHARE)
-            self.wake.clear()
 
     def write(self):
         fresh = self.file.with_suffix(".json.new")
