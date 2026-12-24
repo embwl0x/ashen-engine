@@ -82,6 +82,52 @@ class ImportedModels(unittest.TestCase):
         self.assertGreater(centers[1] - centers[0], 10)
         self.assertEqual(centers[0], centers[2])
 
+    def test_paint_runs_break_at_hidden_and_unpainted_parts(self):
+        from ashen_core.renderer import _paint_runs
+        keys = np.array([0, 0, 0, 0, -1, 5, 6, 6])
+        sizes = np.array([3, 6, 3, 3, 9, 3, 3, 6])
+        starts = np.cumsum(sizes) - sizes
+        chosen = np.ones(len(keys), bool)
+        chosen[2] = False
+        self.assertEqual(list(_paint_runs(keys, chosen, starts, sizes)),
+                         [(0, 0, 9), (0, 12, 3), (5, 24, 3), (6, 27, 9)])
+        self.assertEqual(list(_paint_runs(keys, ~chosen, starts, sizes)), [(0, 9, 3)])
+
+    def test_shared_material_preserves_animated_poses_and_draw_boundaries(self):
+        from ashen_core import Renderer
+        from ashen_core.renderer import SOURCE, _paint_runs
+        from studio import models
+        from studio.direct import Stage
+        name, _ = models.take_in(panel(self.folder))
+
+        def pose(at):
+            s = Stage(at, 1)
+            s.camera((0,-5,1), (0,0,1), 40)
+            for i in range(4):
+                s.model(name, (i*1.25-2, 0, .5), scale=.5, clip="slide",
+                        shadow=i != 2, emission=i*.2, name=f"copy{i}")
+            return s
+
+        def ranges(renderer, stage):
+            g = renderer._geometry(stage.scene, True)
+            return list(_paint_runs(g.paint, ~g.glass, g.starts, g.sizes))
+
+        stages = [pose(t) for t in (0, .7, 0)]
+        # Custom GLSL can use per-draw primitive indices, so it keeps separate draws.
+        with Renderer(160,90,128,1,source=SOURCE.read_bytes()) as renderer:
+            self.assertEqual(len(ranges(renderer, stages[0])), 4)
+            expected = [renderer.render(s.scene, s.view) for s in stages]
+        self.assertFalse(np.array_equal(expected[0], expected[1]))
+        with Renderer(160,90,128,1) as renderer:
+            self.assertEqual(ranges(renderer, stages[0]), [(0, 0, 24)])
+            for stage, reference in zip(stages, expected):
+                np.testing.assert_array_equal(renderer.render(stage.scene, stage.view), reference)
+            # Stochastic alpha coverage also relies on the primitive index.
+            paint = next(iter(models.load(name).meshes.values())).paint
+            for veil in (1, 2):
+                with patch.object(paint, "veil", veil):
+                    self.assertEqual(len(ranges(renderer, pose(.3))), 4)
+
     def test_maps_change_shading(self):
         from ashen_core import Renderer
         from studio import models

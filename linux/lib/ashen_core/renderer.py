@@ -133,6 +133,19 @@ def _axes(way):
     return right, np.cross(way, right)
 
 
+def _paint_runs(keys, chosen, starts, sizes):
+    """Selected ranges in scene order. A hidden part always breaks a range."""
+    if not len(keys):
+        return ()
+    draw = np.where(chosen, keys, -1)
+    edges = np.flatnonzero(draw[1:] != draw[:-1]) + 1
+    first, last = np.r_[0, edges], np.r_[edges, len(draw)] - 1
+    keep = draw[first] >= 0
+    first, last = first[keep], last[keep]
+    counts = starts[last] + sizes[last] - starts[first]
+    return zip(draw[first].tolist(), starts[first].tolist(), counts.tolist())
+
+
 def capabilities():
     """Query the same OpenGL context used for rendering without allocating targets."""
     context = create_standalone_context(require=410)
@@ -192,6 +205,8 @@ class Renderer:
         self._turns = (None,)                            # how many lamps, and which of them share the maps
         self._paints = {}
         self._white = None
+        # Custom GLSL can read gl_PrimitiveID, which restarts on each draw.
+        self._batch_paint = source is None
         if source is None:
             source = SOURCE.read_bytes()
         self.shader_sha256 = sha256(source.encode() if isinstance(source, str) else source).hexdigest()
@@ -448,7 +463,16 @@ class Renderer:
                 if paints[k]:
                     mesh = items[k][0].mesh
                     extra[start:start+size] = mesh.wrap[mesh.corners] if mesh.corners is not None else mesh.wrap
-        painted = np.array([bool(paints[k]) for k in owner], bool)
+        # Adjacent opaque parts can share a draw even with different transforms
+        # and tints. Alpha coverage uses gl_PrimitiveID, so keep its boundaries.
+        keys = np.full(len(paints), -1, dtype=int)
+        for k, paint in enumerate(paints):
+            if paint is not None:
+                merge = self._batch_paint and not paint.veil and k > 0 and paint is paints[k-1]
+                keys[k] = keys[k-1] if merge else k
+        paint_keys = keys[owner]
+        painted = paint_keys >= 0
+        has_veil = any(paint and paint.veil for paint in paints)
         glass = (clear > 0) & ~painted
         shiny = (first[:, 11] >= 0) & ((first[:, 10] > 0) | (first[:, 12] > 0) | self._anywhere) & ~glass & ~painted
         shiny |= np.array([bool(paints[k]) and paints[k].numbers[5] > 0 for k in owner], bool)
@@ -460,7 +484,7 @@ class Renderer:
             spheres = np.column_stack(((low + high) / 2, np.linalg.norm(high - low, axis=1) / 2)).astype(float)
             sun = _Sun(low[casts].min(axis=0), high[casts].max(axis=0), spheres * casts[:, None], sizes / 3 * casts)
         geometry = SimpleNamespace(vertices=vertices, extra=extra, starts=starts, sizes=sizes, casts=casts, glass=glass, shiny=shiny,
-                                   paint=np.where(painted, owner, -1), paints=paints, spheres=spheres, sun=sun,
+                                   paint=paint_keys, paints=paints, has_veil=has_veil, spheres=spheres, sun=sun,
                                    shades=casts & (clear < .5))
         self._geometry_key, self._packed = key, geometry if stamp is not None else None
         return geometry
@@ -577,6 +601,16 @@ class Renderer:
                     self._vaos[name+" paint"] = own(ctx.vertex_array(self._program(name+" paint"), content+wrap, skip_errors=True))
         self._loaded = geometry
 
+    def _bind_paint(self, name, paint):
+        program = self._program(name+" paint")
+        for uniform, at in (("paintColor", 0), ("paintMatter", 4), ("paintLight", 8)):
+            _set(program, uniform, tuple(paint.numbers[at:at+4]))
+        maps = self._paints[id(paint)][1]
+        _set(program, "hasNormalMap", maps[2] is not None)
+        for uniform, texture in zip(PAINT_MAPS, maps):
+            if uniform in program:
+                (texture or self._white).use(UNITS[uniform])
+
     def _picture(self, rgba, srgb):
         # Base and glow store display colors. Finish and normal maps store linear data.
         texture = self.ctx.texture(rgba.shape[1::-1], 4, np.ascontiguousarray(rgba).tobytes(),
@@ -591,19 +625,15 @@ class Renderer:
         if not chosen.any():
             return
         through = name != "surface"                      # only a cut-out casts anything but its outline
-        for k in np.unique(geometry.paint[chosen]):
-            paint = geometry.paints[k] if k >= 0 else None
-            if paint is None or (through and not paint.veil):
-                continue
-            program = self._program(name+" paint")
-            for uniform, at in (("paintColor", 0), ("paintMatter", 4), ("paintLight", 8)):
-                _set(program, uniform, tuple(paint.numbers[at:at+4]))
-            maps = self._paints[id(paint)][1]
-            _set(program, "hasNormalMap", maps[2] is not None)
-            for uniform, texture in zip(PAINT_MAPS, maps):
-                if uniform in program:
-                    (texture or self._white).use(UNITS[uniform])
-            for first, count in _runs(chosen & (geometry.paint == k), geometry.starts, geometry.sizes):
+        if geometry.extra is not None and (not through or geometry.has_veil):
+            bound = None
+            for k, first, count in _paint_runs(geometry.paint, chosen, geometry.starts, geometry.sizes):
+                paint = geometry.paints[k]
+                if through and not paint.veil:
+                    continue
+                if paint is not bound:
+                    self._bind_paint(name, paint)
+                    bound = paint
                 self._vaos[name+" paint"].render(vertices=count, first=first)
         plain = geometry.paint < 0
         if through and not plain.all():
