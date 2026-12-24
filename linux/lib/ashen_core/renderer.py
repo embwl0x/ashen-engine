@@ -480,10 +480,16 @@ class Renderer:
         paints, extra = [getattr(item.mesh, "paint", None) for item, _ in items], None
         if any(paints):
             extra = np.zeros((len(vertices), 3), "f4")
-            for start, size, k in zip(starts, sizes, owner):
-                if paints[k]:
-                    mesh = items[k][0].mesh
-                    extra[start:start+size] = mesh.wrap[mesh.corners] if mesh.corners is not None else mesh.wrap
+            # A swarm repeats the same UV and vertex color rows. Expand
+            # indexed corners once per item and broadcast to all its copies.
+            start = 0
+            for (item, count), size, paint in zip(items, each, paints):
+                end = start + count*size
+                if paint is not None and end > start:
+                    mesh = item.mesh
+                    rows = mesh.wrap[mesh.corners] if mesh.corners is not None else mesh.wrap
+                    extra[start:end].reshape(count, size, 3)[:] = rows
+                start = end
         # Adjacent opaque parts can share a draw even with different transforms
         # and tints. Alpha coverage uses gl_PrimitiveID, so keep its boundaries.
         keys = np.full(len(paints), -1, dtype=int)
@@ -496,7 +502,9 @@ class Renderer:
         has_veil = any(paint and paint.veil for paint in paints)
         glass = (clear > 0) & ~painted
         shiny = (first[:, 11] >= 0) & ((first[:, 10] > 0) | (first[:, 12] > 0) | self._anywhere) & ~glass & ~painted
-        shiny |= np.array([bool(paints[k]) and paints[k].numbers[5] > 0 for k in owner], bool)
+        if extra is not None:
+            metallic = np.array([p is not None and p.numbers[5] > 0 for p in paints], bool)
+            shiny |= metallic[owner]
         # The later passes of the screen-space modes light what is behind glass, so it casts no shadow there.
         casts = (first[:, 15] >= 0) & shadows & ~(glass & bool(self._screen))
         sun = spheres = None
@@ -659,7 +667,10 @@ class Renderer:
                     bound = paint
                 self._vaos[name+" paint"].render(vertices=count, first=first)
         plain = geometry.paint < 0
-        if through and not plain.all():
+        if through and not geometry.has_veil:
+            # Opaque painted parts cast their full silhouette.
+            plain = chosen
+        elif through and not plain.all():
             plain = plain | np.array([k >= 0 and not geometry.paints[k].veil for k in geometry.paint])
         for first, count in _runs(chosen & plain, geometry.starts, geometry.sizes, most):
             self._vaos[name].render(vertices=count, first=first)

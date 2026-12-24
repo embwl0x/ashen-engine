@@ -82,6 +82,32 @@ class ImportedModels(unittest.TestCase):
         self.assertGreater(centers[1] - centers[0], 10)
         self.assertEqual(centers[0], centers[2])
 
+    def test_model_swarm_preserves_uvs_colors_and_shadow_membership(self):
+        from ashen_core import Renderer
+        from studio import models
+        from studio.direct import Stage
+        name, _ = models.take_in(panel(self.folder))
+        places = np.array([[-1.5,0,.2], [-.5,0,.2], [.5,0,.2], [1.5,0,.2]])
+        crowd, separate = Stage(.3, 1), Stage(.3, 1)
+        for stage in (crowd, separate):
+            stage.camera((0,-5,1), (0,0,1), 40)
+            stage.add("box", "#405080", (0,.4,1), (3,.05,2), shadow=False)
+        crowd.model(name, places[:3], scale=.4, clip="slide", name="group")
+        for i, place in enumerate(places[:3]):
+            separate.model(name, place, scale=.4, clip="slide", name=f"part{i}")
+        for stage in (crowd, separate):
+            stage.add("box", "#223344", (0,0,-.1), (3,2,.1))
+            stage.model(name, places[3], scale=.4, clip="slide", shadow=False, name="last")
+        with Renderer(160,90,128,1,lighting="gi",gi_samples=1,subframes=2) as r:
+            packed, reference = (r._geometry(s.scene, True) for s in (crowd, separate))
+            # The third float stores four packed color bytes and can encode a NaN.
+            np.testing.assert_array_equal(packed.upload[1].view("u4"), reference.upload[1].view("u4"))
+            np.testing.assert_array_equal(packed.shiny, reference.shiny)
+            np.testing.assert_array_equal(packed.casts, [False, True, True, True, True, False])
+            a, b = (r.render(s.scene, s.view).astype(int) for s in (crowd, separate))
+            self.assertGreater(a.std(), 10)
+            self.assertLess(np.abs(a-b).mean(), .1)
+
     def test_paint_runs_break_at_hidden_and_unpainted_parts(self):
         from ashen_core.renderer import _paint_runs
         keys = np.array([0, 0, 0, 0, -1, 5, 6, 6])
