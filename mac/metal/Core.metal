@@ -542,7 +542,7 @@ inline float4 coreWornTurn(const device CoreWear &wear, uint i) {
     return normalize(q);
 }
 
-struct CoreWornAt { float2 at[4]; float4 facing, seen, share, away; int4 which; float over; bool lone, inside, own; };
+struct CoreWornAt { float2 at[4]; float4 facing, seen, share, away; int4 which; float over; bool lone, inside, own; bool4 whole; };
 inline CoreWornAt coreWornAt(const device CoreObject &o, uint facet, float3 where, float4 turn, constant CoreView &view) {
     const device CoreWear &wear = *o.wear;
     const device CoreWorn &set = *wear.set;
@@ -586,7 +586,7 @@ inline CoreWornAt coreWornAt(const device CoreObject &o, uint facet, float3 wher
             }
             out.at[at] = (spot/65535.f*2.f-.5f)*size+slide*(j ? 1.f-s : s)*size.y/2048.f;
             const float away = length(float2(j ? (1.f-s)*gap : s*gap,over)); square /= 255.f;
-            float facing = smoothstep(.08f,.4f,square)*(.4f+.6f*square)+1e-5f;
+            float facing = smoothstep(.08f,.4f,square)*(.4f+.6f*square)+1e-5f; out.whole[at] = ring && mine[0][k].facing == 200 && mine[1][k].facing == 200 && mine[2][k].facing == 200; if (out.whole[at]) facing = 1.f; // a sleeve is one picture's at a time
             if (!ring && abs(set.from[k].x) > 45.f && abs(set.from[j ? a : b].x) < 45.f) facing *= 1.f-feature*(1.f-pow(1e-3f,saturate((away-12.f)/5.f)));
             out.which[at] = k; out.away[at] = away; out.facing[at] = facing; out.seen[at] = seen/255.f;
             out.share[at] = j ? hold : 1.f-hold;
@@ -624,11 +624,11 @@ inline float4 coreWorn(const CoreWornAt in, const device CoreWear &wear, float3 
         }
         if (much < 1e-6f) continue;
         const float far = saturate((away-5.f)/9.f), own = max(0.f,1.f-away/9.f), deep = edge/from.y;
-        const float facing = in.facing[j]*mix(1.f,.004f+.996f*smoothstep(0.f,1.f,(deep-.03f)/(j < 2 ? .75f : 1.2f)),far);
+        const float facing = in.facing[j]*mix(1.f,in.whole[j] ? 1.f : .004f+.996f*smoothstep(0.f,1.f,(deep-.03f)/(j < 2 ? .75f : 1.2f)),far);
         const float t = much*known*max(facing*max(in.seen[j],1e-3f),.25f*own*own), u = much*max(facing*max(in.seen[j],.02f),4.f*own*own);
         const float step = clamp(deep*5.f-.5f,0.f,float(coreWornSteps-1)); const int low = min(int(step),coreWornSteps-2);
         const float3 even = mix(set.even[k*coreWornSteps+low].xyz,set.even[k*coreWornSteps+low+1].xyz,step-float(low));
-        sum += t*dot_.rgb*mix(float3(1),even*rims[j],far);
+        sum += t*mix(dot_.rgb,min(dot_.rgb*even*rims[j],max(dot_.rgb,base*1.3f)),far); // light is moved there, never piled on light
         total += t; sure += u; outside += u*saturate(.5f-.5f*edge)*(1.f-saturate(j < 2 ? (away-13.f)/9.f : (away-7.f)/8.f));
     }
     if (in.lone) return float4(0,0,0,1);
