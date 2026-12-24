@@ -15,7 +15,7 @@ import traceback
 from PIL import Image
 from frame_rates import STUDIO_FPS
 from .audio import soundtrack
-from . import sound
+from . import film as films, sound
 from .direct import Script
 from .quality import PRESETS, CODECS, OPTIONS, feature_report
 from .render import ROOT, TAKES, SIZES, dimensions, render
@@ -30,7 +30,8 @@ SECTIONS = {"person":PERSON, "scene":SCENE,
             "camera":SCENE["properties"]["camera"], "light":SCENE["properties"]["light"],
             "lamp":SCENE["properties"]["lamps"]["additionalProperties"],
             "material":SCENE["properties"]["materials"]["additionalProperties"],
-            "object":SCENE["properties"]["objects"]["additionalProperties"]}
+            "object":SCENE["properties"]["objects"]["additionalProperties"],
+            "filmed":films.FILM, "shot":films.SHOT}
 SOURCE = {"scene": {"anyOf": [{"type":"string"}, {"type":"object"}], "description": "Scene object, saved revision or "+", ".join(BUILTINS)},
           "patch": {"type": "object", "description": "Optional recursive edit. null deletes a field."}}
 TIME = {"at": number(0, 3600)}
@@ -64,6 +65,16 @@ ACTIONS = {
                 "set":{"type":"object","description":"Parts to add or change, each an object of settings and named strokes, such as {\"body\": {\"color\": \"#7a8f5a\", \"tail\": {\"add\": \"limb\", \"path\": [[0,8,12,4],[0,30,8,1]]}}}. Centimetres. null removes."},
                 "start":{"type":"string","description":"person, blank, or a finished sculpture to copy, such as traveler, a dressed person."}, "near":{"anyOf":[{"type":"string"},array(number(-1e5,1e5),4,4)],"description":"Look closer: a part, face, or [x, y, z, width] in centimetres."},
                 "move":{**OBJECT["do"],"description":"See it do a move, such as walk or wave. `can` in the answer lists what it can do."}}),
+    "film": ("Make a whole film from a list of shots. Pass a name, then follow `do` and `next` until ready is true. It draws a small version, watches it, says what a person would notice, and draws the full size when asked. Only what changed is drawn again.",
+             {"film":{"type":"string","description":"A name for it, such as harbor. The same name takes it further. It lives in takes/films/NAME. A folder with a film.json works too."},
+              "set":{"type":"object","description":"What to change in film.json, such as {\"shots\": [{\"name\": \"open\", \"scene\": \"halo\", \"seconds\": 3}], \"sound\": {\"soundtrack\": \"cinematic\"}}. A list replaces the list, null removes. `agent describe filmed` lists all."},
+              "final":{"type":"boolean","description":"Draw the full size, add the sound and make a smaller copy for a phone."},
+              "near":{"anyOf":[{"type":"string"},number(0,36000)],"description":"Look closer: a shot by name, or a second of the film."},
+              "wait":{**number(0,3600),"description":"Seconds to wait for it before answering. It goes on drawing either way."},
+              "stop":{"type":"boolean","description":"Stop drawing. Finished pieces are kept."}}),
+    "watch": ("Watch any movie from start to end. Answers with one picture of the whole film and a list of what a person would notice: jumps, black or still stretches, sound that clips or misses its mark.",
+              {"movie":{"type":"string","description":"A take ID, a film by name, or on the command line the path of a movie."},
+               "near":{"anyOf":[{"type":"string"},number(0,36000)],"description":"A second to look at closely, nine frames in a row."}}),
     "score": ("Score a previous movie by take ID without redrawing. Existing sound is mixed unless replace_audio=true.",
               {"take":sound.TAKE, **sound.OPTIONS, "replace_audio":{"type":"boolean"}, "dry_run":OPTIONS["dry_run"]}),
     "sound": ("Create a stereo WAV. Pass seconds and a soundtrack, musical parts or timed effects.",
@@ -89,7 +100,8 @@ GUIDE = {
     "quality": "Sizes draft, hd, full or 4k. Default film at 4k, standard otherwise. Use film on boards to match. Quick for MetalFX ray drafts, cinema for native GI + HDR (4 subframes), master for 8. Set dry_run=true to plan.",
     "geometry": "Automatic smooth curves and bevels on Studio primitives. Choose geometry=original for facets. Check receipt.geometry for refinement and budget limits.",
     "sound": "Use soundtrack=auto on render or ashen_score with the returned take. Use ashen_sound for WAV. Try cues=[{\"at\":1.2,\"kind\":\"reveal\"}] or parts=[{\"voice\":\"strings\",\"notes\":\"D3+A3:2 - Bb3\"}]. Discover names with capabilities. See SOUND.md.",
-    "film": "Four jittered subframes and 180 degree shutter. For product shots try aperture=4 mm, focus defaults to the camera target. Use shutter=0 for frozen motion. See STUDIO.md.",
+    "movie": "For more than one shot use film with a name. List the shots with set, look at the sheet, follow next until ready is true, then run it with final. It draws, scores, joins, watches and shrinks by itself. See FILMS.md.",
+    "motion": "Four jittered subframes and 180 degree shutter. For product shots try aperture=4 mm, focus defaults to the camera target. Use shutter=0 for frozen motion. See STUDIO.md.",
     "custom": "For original Python geometry and Metal use ./run.sh shot FILE.py locally. See AGENTS.md.",
 }
 
@@ -168,7 +180,7 @@ def merge(data, patch):
 def inputs(action, script=False, local=False, *, backend=None):
     if action in ("guide", "schema", "capabilities"):
         return record({})
-    standalone = action in ("score","sound","bring","sculpt")
+    standalone = action in ("score","sound","bring","sculpt","film","watch")
     fields = {**({} if script or standalone else SOURCE), **ACTIONS[action][1]}
     if script:
         fields.pop("footsteps",None)
@@ -184,8 +196,8 @@ def inputs(action, script=False, local=False, *, backend=None):
     required = [] if script or standalone else ["scene"]
     if action=="sound":
         required = ["seconds"]
-    elif action=="sculpt":
-        required = ["sculpture"]
+    elif action in ("sculpt","film","watch"):
+        required = [{"sculpt":"sculpture","film":"film","watch":"movie"}[action]]
     elif action=="score" and not local:
         required = ["take"]
     if action == "frame":
@@ -238,6 +250,10 @@ def run(action, params, script=None, *, local=False, film=None, backend=None, wa
         if backend: raise Problem("action", "Sculpt on a Mac. This backend does not draw sculptures yet")
         from .sculpture import advance
         return advance(params["sculpture"], params.get("set"), params.get("start"), params.get("near"), params.get("move"), way)
+    if action == "film":
+        return films.advance(params["film"], params.get("set"), params.get("final", False), params.get("near"), params.get("wait"), params.get("stop", False), way)
+    if action == "watch":
+        return films.look(params["movie"], params.get("near"), way)
     if action == "capabilities":
         caps = backend.capabilities() if backend else feature_report()
         return dict(caps, sound=sound.capabilities())
@@ -307,9 +323,10 @@ def tool_result(name, args, *, backend=None):
         action = name[6:]
         result = run(action, args, backend=backend, way="mcp")
         content = [{"type": "text", "text": json.dumps(result, separators=(",", ":"))}]
-        if action in ("preview", "board", "bring", "sculpt"):
-            with Image.open(result["look" if action in ("bring", "sculpt") else "file"]) as im:
-                im.thumbnail((960, 720))
+        shown = result.get("file" if action in ("preview", "board") else "look") if action in ("preview", "board", "bring", "sculpt", "film", "watch") else None
+        if shown:
+            with Image.open(shown) as im:
+                im.thumbnail((1200, 1600) if action in ("film", "watch") else (960, 720))
                 buf = BytesIO()
                 im.save(buf, format="JPEG", quality=88)
                 content.append({"type": "image", "mimeType": "image/jpeg",
@@ -415,9 +432,12 @@ def main(argv, script=False, *, backend=None, launcher="./run.sh"):
         parser.add_argument("scene", nargs="?", help="Scene or revision. For score use a movie path or take ID. For sound use seconds.")
         parser.add_argument("--replace-audio",action="store_true",default=None,help="Replace existing audio instead of mixing it")
         parser.add_argument("--patch", help="Inline JSON merge patch or @FILE")
-        parser.add_argument("--set", help="bring and sculpt: what to change as JSON, or @FILE")
+        parser.add_argument("--set", help="film, bring and sculpt: what to change as JSON, or @FILE")
+        parser.add_argument("--final", action="store_true", default=None, help="film: draw the full size, with sound and a copy for a phone")
+        parser.add_argument("--wait", type=float, help="film: seconds to wait before answering. It goes on drawing either way")
+        parser.add_argument("--stop", action="store_true", default=None, help="film: stop drawing and keep what is finished")
         parser.add_argument("--start", help="sculpt: person, blank or a finished sculpture to copy, such as traveler")
-        parser.add_argument("--near", help="sculpt: look closer at a part, face, or [x, y, z, width] in centimetres")
+        parser.add_argument("--near", help="film: look closer at a shot or a second. sculpt: at a part, face, or [x, y, z, width] in centimetres")
         parser.add_argument("--move", help="sculpt: see it move, such as walk, or a JSON list of moves with from and to in seconds")
         parser.add_argument("--kind", choices=["person","animal","thing"], help="bring: what the picture shows")
         parser.add_argument("--height", type=float, help="bring: how tall it stands, in metres")
@@ -497,15 +517,15 @@ def main(argv, script=False, *, backend=None, launcher="./run.sh"):
             value = args["scene"]
             if value == "-":
                 args["scene"] = decode(sys.stdin.buffer.read(LIMIT+1))
-            elif value.endswith(".json"):
+            elif value.endswith(".json") and action not in ("film","watch"):
                 args["scene"] = decode(Path(value).read_bytes())
         if not script and action=="bring" and "scene" in args:
             args["picture"] = args.pop("scene")
             if "set" in args:
                 args["set"] = decode(Path(args["set"][1:]).read_bytes() if args["set"].startswith("@") else args["set"])
-        if not script and action=="sculpt":
+        if not script and action in ("sculpt","film","watch"):
             if "scene" in args:
-                args["sculpture"] = args.pop("scene")
+                args[{"sculpt":"sculpture","film":"film","watch":"movie"}[action]] = args.pop("scene")
             if "set" in args:
                 args["set"] = decode(Path(args["set"][1:]).read_bytes() if args["set"].startswith("@") else args["set"])
             for key in ("near","move"):

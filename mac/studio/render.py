@@ -114,6 +114,91 @@ def straight(opening, middle, closing, u, height):
     return True
 
 
+class Drawing:
+    """One shot at one size. Call it with a time to start a frame, and call what it gives back for the pixels."""
+
+    def __init__(self, shot, plan, settings, size, name="full", *, action="render", report=None, reusable=None, renderer_type=Renderer):
+        self.shot, self.plan, self.size, self.action = shot, plan, size, action
+        self.report = {} if report is None else report
+        self.reusable = getattr(shot,"static",False) if reusable is None else reusable
+        self.duration = shot.data["duration"]
+        self.refine = Refinement(shot.data, plan["internal"][1]) if plan["geometry"] == "auto" else None
+        self.frozen = None
+        self.renderer = renderer_type(*size, {"draft":1024, "4k":3072}.get(name, 2048),
+                                      source=shot.source if isinstance(shot, Script) else None, **settings)
+        self.report["shader"] = self.renderer.shader_sha256
+
+    def __enter__(self):
+        self.renderer.__enter__()
+        return self
+
+    def __exit__(self, *problem):
+        return self.renderer.__exit__(*problem)
+
+    def pose_at(self, time):
+        shot, report = self.shot, self.report
+        if self.frozen is not None:
+            return shot.frame(time,self.frozen)
+        scene, camera = shot.frame(time)
+        if self.action=="render":
+            for name,obj in zip(shot.meshes,scene.objects):
+                if getattr(obj,"grasps",None):
+                    from .grasp import summarize
+                    summarize(report,name,obj.grasps,time)
+        info = self.refine.apply(scene, shot.meshes) if self.refine else None
+        if self.reusable:
+            scene._static_token = object()
+            self.frozen = scene
+        if "triangles" not in report:
+            report.update(triangles=sum(triangle_count(o.mesh)*getattr(o,"count",1) for o in scene.objects),
+                          objects=sum(getattr(o,"count",1) for o in scene.objects))
+            if info:
+                report["geometry"] = info
+        return scene, camera
+
+    def __call__(self, t):
+        shot, renderer, pose_at, (w, h) = self.shot, self.renderer, self.pose_at, self.size
+        total = self.plan.get("subframes",1)
+        interval = self.plan.get("shutter_seconds",0)
+        preview = self.action == "preview"
+        lo,hi = 0.,self.duration
+        if shot.data.get("cuts"):
+            _,lo,hi = shot.interval(t)
+        # Many samples of smooth motion: two poses go up, the GPU makes the rest.
+        # Motion a line cannot follow takes a pose per sample, as does a changing cast.
+        if total>8 and interval and hasattr(renderer,"sweep"):
+            near, far = max(lo,t-interval/2), min(hi,t+interval/2)
+            ends = [pose_at(near), pose_at(near+.4*(far-near)), pose_at(far)]
+            try:
+                if not straight(*ends, .4, h):
+                    raise ValueError("Motion needs a pose per sample")
+                frame = renderer.sweep(ends[0], ends[2], t)
+            except ValueError:
+                pass
+            else:
+                if preview:
+                    self.report["framing"] = framing(shot, *pose_at(t), w/h)
+                return frame
+        order = getattr(renderer, "order", range(total))
+        if total==1 or not interval or preview:
+            scene, camera = pose_at(t)
+        else:
+            scene, camera = pose_at(max(lo,t+interval*((order[0]+.5)/total-.5)))
+        if preview:
+            self.report["framing"] = framing(shot, scene, camera, w/h)
+        if total == 1 or not interval:
+            return renderer.still(scene, camera)
+        # Evaluate animation at actual shutter times, even for previews.
+        def exposure():
+            for i, turn in enumerate(order):
+                sample = t+interval*((turn+.5)/total-.5)
+                if i or preview:
+                    yield pose_at(min(hi,max(lo,sample)))
+                else:
+                    yield scene,camera
+        return renderer.submit(exposure(), t)
+
+
 def render(shot, action, args, revision, *, renderer_type=Renderer, writer=stream, resolve_settings=resolve):
     start = perf_counter()
     size = args.get("size", "full" if action == "render" else "draft")
@@ -166,77 +251,14 @@ def render(shot, action, args, revision, *, renderer_type=Renderer, writer=strea
     if TAKES.is_symlink():
         raise ValueError("Use a local takes directory")
     directory = Path(tempfile.mkdtemp(prefix="shot-", dir=TAKES))
-    source = shot.source if isinstance(shot, Script) else None
     if isinstance(shot, Script):
         (directory/"shot.py").write_bytes(shot.text)
     else:
         (directory/"scene.json").write_text(json.dumps(shot.data, indent=2)+"\n")
     report = dict(action=action, revision=revision, width=w, height=h, plan=plan, options=args)
-    refine = Refinement(shot.data, plan["internal"][1]) if plan["geometry"] == "auto" else None
-
-    frozen = None
-    def pose_at(time):
-        nonlocal frozen
-        if frozen is not None:
-            return shot.frame(time,frozen)
-        scene, camera = shot.frame(time)
-        if action=="render":
-            for name,obj in zip(shot.meshes,scene.objects):
-                if getattr(obj,"grasps",None):
-                    from .grasp import summarize
-                    summarize(report,name,obj.grasps,time)
-        info = refine.apply(scene, shot.meshes) if refine else None
-        if reusable:
-            scene._static_token = object()
-            frozen = scene
-        if "triangles" not in report:
-            report.update(triangles=sum(triangle_count(o.mesh)*getattr(o,"count",1) for o in scene.objects),
-                          objects=sum(getattr(o,"count",1) for o in scene.objects))
-            if info:
-                report["geometry"] = info
-        return scene, camera
-
-    with renderer_type(w, h, {"draft":1024, "4k":3072}.get(size, 2048), source=source, **settings) as renderer:
-        report["shader"] = renderer.shader_sha256
-
-        def draw(t):
-            total = plan.get("subframes",1)
-            interval = plan.get("shutter_seconds",0)
-            lo,hi = 0.,duration
-            if shot.data.get("cuts"):
-                _,lo,hi = shot.interval(t)
-            # Many samples of smooth motion: two poses go up, the GPU makes the rest.
-            # Motion a line cannot follow takes a pose per sample, as does a changing cast.
-            if total>8 and interval and hasattr(renderer,"sweep"):
-                near, far = max(lo,t-interval/2), min(hi,t+interval/2)
-                ends = [pose_at(near), pose_at(near+.4*(far-near)), pose_at(far)]
-                try:
-                    if not straight(*ends, .4, h):
-                        raise ValueError("Motion needs a pose per sample")
-                    frame = renderer.sweep(ends[0], ends[2], t)
-                except ValueError:
-                    pass
-                else:
-                    if action == "preview":
-                        report["framing"] = framing(shot, *pose_at(t), w/h)
-                    return frame
-            if total==1 or not interval or action=="preview":
-                scene, camera = pose_at(t)
-            else:
-                scene, camera = pose_at(max(lo,t+interval*(.5/total-.5)))
-            if action == "preview":
-                report["framing"] = framing(shot, scene, camera, w/h)
-            if total == 1 or not interval:
-                return renderer.still(scene, camera)
-            # Evaluate animation at actual shutter times, even for previews.
-            def exposure():
-                for i in range(total):
-                    sample = t+interval*((i+.5)/total-.5)
-                    if i or action=="preview":
-                        yield pose_at(min(hi,max(lo,sample)))
-                    else:
-                        yield scene,camera
-            return renderer.submit(exposure(), t)
+    with Drawing(shot, plan, settings, (w, h), size, action=action, report=report, reusable=reusable,
+                 renderer_type=renderer_type) as draw:
+        renderer = draw.renderer
 
         if action == "render":
             codec = plan["codec"]
