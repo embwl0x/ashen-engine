@@ -741,8 +741,10 @@ def advance(name, change=None, final=False, near=None, wait=None, stop=False, wa
         flags = "".join(f" --{k}" if v is True else f" --{k} {shlex.quote(v if isinstance(v, str) else json.dumps(v))}" for k, v in more.items())
         return f"./run.sh agent film {shlex.quote(str(name))}{flags}"
 
-    (folder/"pieces").mkdir(parents=True, exist_ok=True)
     listed = folder/"film.json"
+    if local and folder == FILMS/name and not listed.exists() and (ROOT/"examples"/name/"film.json").is_file():
+        shutil.copytree(ROOT/"examples"/name, folder, dirs_exist_ok=True, ignore=shutil.ignore_patterns("pieces", "*.mp4", "*.jpg", "__pycache__"))
+    (folder/"pieces").mkdir(parents=True, exist_ok=True)
     if not listed.exists():
         write(listed, {"title": folder.name.replace("-", " ").replace("_", " ").title(), "shots": []})
     if change:

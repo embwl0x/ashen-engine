@@ -1630,7 +1630,18 @@ fragment CoreSurfaceResult coreSurface(CoreVaryings in [[stage_in]],
         dy -= dir*dot(dir,dy);
         float span = max(dot(dx,dx),dot(dy,dy));
         float3 reflected = 0;
-        if (span < .000004f) {
+        if (in.reflection>0.f && !water && roughness>.03f) {
+            // A damp or brushed floor spreads what it mirrors, more the rougher it is.
+            const int rays = view.shutter.w > 6.f ? 2 : view.shutter.w > 1.f ? 6 : 16;
+            const float spread = pow(roughness,4.f);
+            float3 side = normalize(cross(abs(refNormal.z)<.995f ? float3(0,0,1) : float3(0,1,0),refNormal)), other = cross(refNormal,side);
+            for (int k=0; k<rays; ++k) {
+                const float2 two = coreScatter(in.position.xy+3.f,view.shutter.z*float(rays)+float(k));
+                float high = sqrt((1.f-.96f*two.x)/(1.f+(spread-1.f)*.96f*two.x)), low = sqrt(max(0.f,1.f-high*high));
+                float3 h = refNormal*high+low*(cos(6.2831853f*two.y)*side+sin(6.2831853f*two.y)*other);
+                reflected += traceLight(origin,reflect(-v,h),sceneAS,mesh,view,shadow,true)/float(rays);
+            }
+        } else if (span < .000004f) {
             reflected = traceLight(origin,dir,sceneAS,mesh,view,shadow,true);
         } else {
             // A stable, symmetric pattern avoids a fresh noise field every
