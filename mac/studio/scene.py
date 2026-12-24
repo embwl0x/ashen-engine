@@ -354,27 +354,28 @@ class Shot:
                 from .person import rig
                 rig(instance)
                 dynamics.wet_shoes(instance,p)
-        for lamp in p.get("lamps",{}).values():
+        for key, lamp in p.get("lamps",{}).items():
             if lamp.get("show"):
                 mesh, look, at, turn = bulb(**lamp)
                 one = scene.add(mesh,look,at,casts_shadow=False)
+                one.of = key                                           # whose it is, for all that comes after the objects
                 one.transform, one.traced = turn, False
         for key, made in self.sculptures.items():                       # the largest part stands in for the whole above
             item = p["objects"][key]
             for part, mesh in shaped[key][0].items():
                 if part != made.main:
-                    scene.add(mesh, materials[item["material"]], **{k: item[k] for k in ("position","rotation","scale","casts_shadow") if k in item})
+                    scene.add(mesh, materials[item["material"]], **{k: item[k] for k in ("position","rotation","scale","casts_shadow") if k in item}).of = key
         for key, made in self.models.items():
             item = p["objects"][key]
             for k, (_, mesh, M) in enumerate(modeled[key][0]):
                 if k != made.main:
                     one = scene.add(mesh, Surface("#ffffff", emission=materials[item["material"]].emission), **{k: item[k] for k in ("position","rotation","scale","casts_shadow") if k in item})
-                    one.transform, one.position = one.transform @ M[:3,:3], one.transform @ M[:3,3]+one.position
+                    one.transform, one.position, one.of = one.transform @ M[:3,:3], one.transform @ M[:3,3]+one.position, key
         for key in self.places:
             item = p["objects"][key]
             for _, mesh, bright, shift in shown[key][1:]:
                 one = scene.add(mesh, pictured(bright, item.get("life",1)), casts_shadow=False, **{k: item[k] for k in ("position","rotation","scale") if k in item})
-                one.position = one.transform @ shift+one.position
+                one.position, one.of = one.transform @ shift+one.position, key
         return self.focused(scene, self.lens(camera), word, time)
 
     def focused(self, scene, camera, word, time):

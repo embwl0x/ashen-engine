@@ -89,7 +89,7 @@ The commands below follow `./run.sh agent`. Substitute a scene name, JSON file o
 | Goal | Action |
 | --- | --- |
 | Read, validate or [revise](STUDIO.md#edit-without-losing-a-take) | `read SCENE`, `validate SCENE`, `edit SCENE --patch @changes.json`. Keep the returned revision for the next call. |
-| Check composition | `inspect SCENE --at 1` projects bounds. `frame start --subject orb --fill .75` saves a static camera in a new revision. Inspect a still for occlusion. |
+| Check composition | `inspect SCENE --at 1` projects bounds, shows how much of each object is hidden and tells [what a viewer would notice](STUDIO.md#what-a-viewer-would-notice), such as a face behind a pillar. `frame start --subject orb --fill .75` saves a static camera in a new revision. |
 | Check motion and fine detail | `board SCENE` shows six moments. `preview SCENE --at 1 --size hd` shows one. Choose a time within the shot. Both are SDR. |
 | Control motion and focus | [Film](STUDIO.md#film-and-focus) defaults to four scene samples at 4K. Set shutter angle, lens opening, focus distance, bloom and detail. [Moving focus example](examples/escapement.py) |
 | [Smooth curves and round edges](STUDIO.md#automatic-geometry) | Applied automatically to Studio spheres, rings, boxes and cylinders. Use `--geometry original` for a faceted look. |
