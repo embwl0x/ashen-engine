@@ -7,13 +7,14 @@ import sys
 
 import numpy as np
 
-from ashen_core import Camera, Mesh, Scene, Sun, triangles
+from ashen_core import Mesh, Scene, Sun, triangles
 from ashen_core.scene import Instance
 from .scene import Surface, bulb, glow
 from .world import geometry, settle, Sparks
 from . import dynamics
 from .sculpt import rotate, triangle_count
 from .swarm import Swarm
+from .view import Camera
 
 CORE = Path(__file__).resolve().parents[1] / "metal/Core.metal"
 
@@ -47,11 +48,12 @@ class Stage:
         self.meshes = {}
         self.camera((0, -6, 2))
 
-    def camera(self, eye, target=(0, 0, 0), fov=45, near=.08, far=250, *, focus=None):
+    def camera(self, eye, target=(0, 0, 0), fov=45, near=.08, far=250, *, focus=None, roll=0):
+        """`roll` leans the camera in degrees, to the right above zero, as in a right turn."""
         if focus is not None and not .001<=focus<=10000:
             raise ValueError("Choose a positive focus distance in metres")
         self.scene.focus_m = focus
-        self.view = Camera.look_at(eye, target, fov, near, far)
+        self.view = Camera(tuple(eye), tuple(target), fov, near, far, roll)
 
     def orbit(self, radius, azimuth, elevation=15, target=(0, 0, 0), fov=45):
         self.view = Camera.orbit(target, radius, azimuth, elevation, fov)

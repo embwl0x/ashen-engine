@@ -5,11 +5,12 @@ from functools import lru_cache
 import math
 import numpy as np
 
-from ashen_core import Scene, Camera, Sun, Material
+from ashen_core import Scene, Sun, Material
 from .schema import check, Problem
 from .world import geometry, settle, Sparks
 from . import dynamics
 from .sculpt import rotate, triangle_count
+from .view import Camera
 
 
 @dataclass(frozen=True)
@@ -394,7 +395,7 @@ def reframe(shot, subject, time, occupancy, aspect):
     data.pop("cuts",None)
     data.pop("views",None)
     data["tracks"] = {k:v for k,v in data.get("tracks",{}).items() if not k.startswith(("views.","camera."))}
-    data["camera"] = dict(eye=eye.round(6).tolist(), target=centre.round(6).tolist(), fov=camera.fov)
+    data["camera"] = dict(eye=eye.round(6).tolist(), target=centre.round(6).tolist(), fov=camera.fov, **({"roll": camera.roll} if camera.roll else {}))
     return data
 
 

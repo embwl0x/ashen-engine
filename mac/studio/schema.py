@@ -94,6 +94,7 @@ XYZ = array(number(-10000, 10000))
 COLOR = array(number(0, 8))
 SEED = number(0, 2147483647, "integer")
 CAMERA = {"eye": XYZ, "target": XYZ, "fov": number(3, 140),
+          "roll": {**number(-3600,3600),"description":"Lean in degrees, to the right above zero. Animate it to bank into a turn. Default 0."},
           "focus": {**number(.001,10000),"description":"Lens focus distance in metres. Animate for a focus pull."},
           "breathing": {**number(-.15,.15),"description":"Fractional focal length change at one metre, default zero."}}
 LIGHT = {"direction": array(number(-1, 1)), "power": number(0, 32),

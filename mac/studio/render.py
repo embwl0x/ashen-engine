@@ -54,6 +54,8 @@ def straight(opening, middle, closing, u, height):
     drift = reach(off(ca.eye, cm.eye, cb.eye))+reach(off(ca.target, cm.target, cb.target))
     if drift*pixels > np.linalg.norm(target-eye) or abs(off(ca.fov, cm.fov, cb.fov))*height > cm.fov:
         return False
+    if abs(off(ca.roll, cm.roll, cb.roll))*height > 57:                    # a corner that would land a dot away
+        return False
     for x, y, z in zip(a.objects, m.objects, b.objects):
         if hasattr(y, "records"):
             if not getattr(x, "count", 1) == y.count == getattr(z, "count", 1):
