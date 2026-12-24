@@ -135,7 +135,7 @@ Name each picture by its side, in degrees.
 
 | Need | Do |
 | --- | --- |
-| At least | 4 sides. 8 is a good set and 32 the most. |
+| At least | 4 sides. 8 is a good start and 32 the most. |
 | The best stance | Upright, both arms straight and held out at 45 degrees, palms to the front, feet apart, the same in every picture |
 | The best backdrop | Plain and unlike the clothes, with no floor, ring or shadow |
 | A side that was read wrong | `--set '{"back.jpg": 180}'` in degrees, minus for the left. `null` leaves a picture out. |
@@ -149,7 +149,7 @@ Name each picture by its side, in degrees.
 
 Use it like any other figure, with the moves in the table above. Everything stays on your Mac. The figure and its pictures are kept in `takes/figures`.
 
-What nobody photographed is filled in from what is next to it. Fingers move as one hand, and the face keeps the expression of the pictures. When an arm goes up, the cloth under it shows a plain color. Arms that hang against the body in every picture come out thick when they lift, so hold them out. Light that changes from picture to picture leaves patches, most of all on smooth white things such as a robot.
+With 8 pictures, close shots can show smudges on the cheeks, a line across the top of the hair and a loose flap under an arm. A set of 30 with close pictures of the head came out cleaner. What nobody photographed is filled in from what is next to it. Fingers move as one hand, and the face keeps the expression of the pictures. When an arm goes up, the cloth under it shows a plain color. Arms that hang against the body in every picture come out thick when they lift, so hold them out. Light that changes from picture to picture leaves patches, most of all on smooth white things such as a robot.
 
 ## A whole picture as a place
 
