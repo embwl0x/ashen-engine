@@ -116,14 +116,30 @@ def axes(data):
             np.array(data["light"].get("direction", Sun.direction)))
 
 
+def closest(way, a, b):
+    """Where a way comes closest to zero between two moments."""
+    for _ in range(24):
+        times = np.linspace(a, b, 9)
+        spots = np.array([way(t) for t in times])
+        far = np.linalg.norm(spots, axis=1)
+        k = int(far.argmin())
+        if far[k] > np.linalg.norm(np.diff(spots, axis=0), axis=1).max():      # farther off than it goes from one look to the next
+            break
+        a, b = times[max(k-1, 0)], times[min(k+1, 8)]
+    return spots[k]
+
+
 def check_axes(data):
     # Each interval is a line segment even with smooth timing. Detect a
     # camera passing through its target between keys, before scheduling a film.
     names = ("camera.eye", "camera.target", "light.direction")
-    tracks = data.get("tracks", {})
-    times = sorted({0, data["duration"], *(t for k in names for t, _ in tracks.get(k, []))})
-    for a, b in zip(times, times[1:]):
-        for field, x, y in zip(("camera.eye", "light.direction"), axes(pose(data, a)), axes(pose(data, b))):
+    tracks = {k: v for k, v in data.get("tracks", {}).items() if k in names}
+    data = dict(data, objects={}, tracks=tracks)
+    by_way = any(isinstance(v, ways.Track) for v in tracks.values())
+    times = sorted({0, data["duration"], *(t for v in tracks.values() for t, _ in v)})
+    ends = [axes(pose(data, t)) for t in times]
+    for a, b, *pair in zip(times, times[1:], ends, ends[1:]):
+        for i, (field, x, y) in enumerate(zip(("camera.eye", "light.direction"), *pair)):
             d = y-x
             if data.get("ease") == "smooth" and field == "camera.eye" and all(k in tracks for k in names[:2]):
                 # Different key times give a cubic relative trajectory. Check
@@ -131,12 +147,13 @@ def check_axes(data):
                 samples = [axes(pose(data, a + f*(b-a)))[0] for f in (0, 1/3, 2/3, 1)]
                 co = np.polynomial.polynomial.polyfit([0, 1/3, 2/3, 1], samples, 3)
                 poly = sum(np.polynomial.Polynomial(c)**2 for c in co.T)
-                for r in (0, 1, *poly.deriv().roots()):
-                    if np.isreal(r) and 0 <= r.real <= 1:
-                        direction(np.polynomial.polynomial.polyval(r.real, co), "$." + field)
+                near = min((np.polynomial.polynomial.polyval(r.real, co) for r in (0, 1, *poly.deriv().roots())
+                            if np.isreal(r) and 0 <= r.real <= 1), key=np.linalg.norm)
             else:
-                f = np.clip(-np.dot(x, d)/max(1e-20, np.dot(d, d)), 0, 1)
-                direction(x + f*d, "$." + field)
+                near = x + np.clip(-np.dot(x, d)/max(1e-20, np.dot(d, d)), 0, 1)*d
+            if by_way and np.linalg.norm(near) < np.linalg.norm(d):              # a way bends between two looks, so go by the way itself
+                near = closest(lambda t: axes(pose(data, t))[i], a, b)
+            direction(near, "$." + field)
 
 
 class Shot:
@@ -391,7 +408,7 @@ class Shot:
             if lamp.get("show"):
                 mesh, look, at, turn = bulb(**lamp)
                 one = scene.add(mesh,look,at,casts_shadow=False)
-                one.owner = "lamps."+key                                 # whose it is, for all that comes after the objects
+                one.owner = "lamp "+key                                  # whose it is, for all that comes after the objects. No object has a space in its name
                 one.transform, one.traced = turn, False
         for key, made in self.sculptures.items():                       # the largest part stands in for the whole above
             item = p["objects"][key]
@@ -418,7 +435,8 @@ class Shot:
 
     def found(self, scene, name):
         """What a name stands for: one thing, or everything in a group."""
-        mine = [o for k, o in zip(self.meshes, scene.objects) if k == name or k.startswith(name+".")]
+        own = ways.members(self.data, name)
+        mine = [o for k, o in zip(self.meshes, scene.objects) if any(k == n or k.startswith(n+".") for n in own)]
         return mine[0] if name in self.meshes and len(mine) == 1 else Several(mine)
 
     def focused(self, scene, camera, word, time):
@@ -456,14 +474,12 @@ def bounds(instance):
 
 def reframe(shot, subject, time, occupancy, aspect):
     """Fit a sphere around a subject, preserving the view direction."""
-    known = {*shot.meshes, *ways.names(shot.data)}
-    named, detail = ways.under(subject, known)
+    named, detail = ways.under(subject, ways.names(shot.data))
     if detail and "layout" in shot.data:                                    # one copy of many stands apart to be looked at
         shot = Shot(shot.written, apart=(subject,))
-        known = {*shot.meshes, *ways.names(shot.data)}
-        named, detail = ways.under(subject, known)
+        named, detail = ways.under(subject, ways.names(shot.data))
     subject = named
-    if subject not in known:
+    if not subject:
         raise Problem("subject", "Choose " + ", ".join(shot.meshes))
     scene, camera = shot.frame(time)
     item = shot.found(scene, subject)
