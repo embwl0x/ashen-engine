@@ -108,6 +108,30 @@ class ImportedModels(unittest.TestCase):
             self.assertGreater(a.std(), 10)
             self.assertLess(np.abs(a-b).mean(), .1)
 
+    def test_mixed_swarm_shadows_sample_only_cutouts(self):
+        from ashen_core import Renderer
+        from ashen_core.renderer import _paint_runs
+        from studio import models
+        from studio.direct import Stage
+        name, _ = models.take_in(panel(self.folder))
+        stage = Stage(.2, 1)
+        stage.add("box", "#ffffff", (0, 0, -.1), (3, 3, .1))
+        stage.model(name, np.array([[-1., 0, 0], [1., 0, 0]]), scale=.4, name="pair")
+        with Renderer(160, 90, 128, 1) as r:
+            self.assertIsNone(r._geometry(stage.scene, True).caster_paint)
+            pixels = np.full((32, 32, 4), 255, "u1")
+            pixels[8:24, 8:24, 3] = 0
+            stage.picture(pixels, (0, -1, 0), 2)
+            stage.model(name, (0, 1, 0), scale=.4, name="last")
+            g = r._geometry(stage.scene, True)
+            np.testing.assert_array_equal(g.paint, [-1, 1, 1, 2, 3])
+            np.testing.assert_array_equal(g.caster_paint, [-1, -1, -1, 2, -1])
+            self.assertEqual(list(_paint_runs(g.caster_paint, g.casts, g.starts, g.sizes)),
+                             [(2, g.starts[3], g.sizes[3])])
+            hidden = g.casts.copy()
+            hidden[3] = False
+            self.assertFalse(list(_paint_runs(g.caster_paint, hidden, g.starts, g.sizes)))
+
     def test_paint_runs_break_at_hidden_and_unpainted_parts(self):
         from ashen_core.renderer import _paint_runs
         keys = np.array([0, 0, 0, 0, -1, 5, 6, 6])

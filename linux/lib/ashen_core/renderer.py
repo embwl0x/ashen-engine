@@ -499,7 +499,12 @@ class Renderer:
                 keys[k] = keys[k-1] if merge else k
         paint_keys = keys[owner]
         painted = paint_keys >= 0
-        has_veil = any(paint and paint.veil for paint in paints)
+        # Only cutouts need texture lookups for shadows. Classify once per
+        # item before expanding swarms, then reuse across all lamp faces.
+        caster_paint = None
+        if any(paint and paint.veil for paint in paints):
+            veil = np.array([p is not None and bool(p.veil) for p in paints])
+            caster_paint = np.where(veil, keys, -1)[owner]
         glass = (clear > 0) & ~painted
         shiny = (first[:, 11] >= 0) & ((first[:, 10] > 0) | (first[:, 12] > 0) | self._anywhere) & ~glass & ~painted
         if extra is not None:
@@ -514,7 +519,7 @@ class Renderer:
             sun = _Sun(low[casts].min(axis=0), high[casts].max(axis=0), spheres * casts[:, None], sizes / 3 * casts)
         layout = ("2f 4f1", "wrap", "ink") if extra is not None else None
         geometry = SimpleNamespace(upload=(vertices, extra), extra=layout, starts=starts, sizes=sizes, casts=casts, glass=glass, shiny=shiny,
-                                   paint=paint_keys, paints=paints, has_veil=has_veil, spheres=spheres, sun=sun,
+                                   paint=paint_keys, paints=paints, caster_paint=caster_paint, spheres=spheres, sun=sun,
                                    shades=casts & (clear < .5))
         self._geometry_key, self._packed = key, geometry if stamp is not None else None
         return geometry
@@ -655,23 +660,16 @@ class Renderer:
         """Draw the chosen parts of a pose with the caster or the surface program."""
         if not chosen.any():
             return
-        through = name != "surface"                      # only a cut-out casts anything but its outline
-        if geometry.extra is not None and (not through or geometry.has_veil):
+        keys = geometry.paint if name == "surface" else geometry.caster_paint
+        if geometry.extra is not None and keys is not None:
             bound = None
-            for k, first, count in _paint_runs(geometry.paint, chosen, geometry.starts, geometry.sizes):
+            for k, first, count in _paint_runs(keys, chosen, geometry.starts, geometry.sizes):
                 paint = geometry.paints[k]
-                if through and not paint.veil:
-                    continue
                 if paint is not bound:
                     self._bind_paint(name, paint)
                     bound = paint
                 self._vaos[name+" paint"].render(vertices=count, first=first)
-        plain = geometry.paint < 0
-        if through and not geometry.has_veil:
-            # Opaque painted parts cast their full silhouette.
-            plain = chosen
-        elif through and not plain.all():
-            plain = plain | np.array([k >= 0 and not geometry.paints[k].veil for k in geometry.paint])
+        plain = keys < 0 if keys is not None else chosen
         for first, count in _runs(chosen & plain, geometry.starts, geometry.sizes, most):
             self._vaos[name].render(vertices=count, first=first)
 

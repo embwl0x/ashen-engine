@@ -45,6 +45,8 @@ For an engine improvement pass, choose the first open item in scope or a documen
 
 ## Models on Linux
 
+- [x] **Mixed shadow casters.** On a GeForce MX330, rendered a frozen swarm of 20,000 textured glTF panels, a cutout and a floor at 640 × 360 with four subframes, four GI samples and 512-pixel shadow maps. Classifying cutouts once per pose reduced the median of three ten-frame run medians from 91.98 ms on `de79da7` to 55.19 ms. All six PNGs matched byte for byte. This measures warm draws with fixed geometry. Mixed poses store an extra integer per part.
+
 - [x] **Textured swarms.** On a GeForce MX330, placed 16,000 copies of a joint-driven glTF panel in one swarm with a wall behind it. Compared with `89be3c7`, the median time to render a changing pose after scene construction fell from 147.16 to 67.16 ms across 12 frames (three runs, first frame of each excluded) at 320 × 180 with four subframes, four GI samples and 256-pixel shadow maps. All 15 PNG pairs including warm-ups matched exactly. Texture coordinates and vertex colors still use one row per corner in the final buffer. Cutouts keep their separate shadow handling.
 
 - [x] **Host memory during uploads.** Compared with `883b5ac` on a GeForce MX330 using 36,000 boxes with changing emission and one animated textured glTF panel. At 320 × 180 with four subframes, four GI samples and 128-pixel shadow maps, median peak process RSS across three separate three-frame runs fell from 573.9 to 479.4 MiB. Final-frame RSS fell from 484.2 to 399.9 MiB. All nine PNG pairs matched exactly. These are host measurements. The GPU still stores the full mesh, and packing still requires one complete set of host arrays. An interrupted UV upload retained those arrays for retry and released them after success.
