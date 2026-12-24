@@ -17,7 +17,7 @@ printf '%s\n' '{"action":"preview","scene":"start"}' | ./run.sh agent call
 
 For [a scored camera move](examples/lake.request.json), run `./run.sh agent call < examples/lake.request.json`. This request includes a small patch to the built-in scene, a Film render and a chime at 1.6 seconds.
 
-- Pick any of the [17 tools](#all-17-tools). Drop the `ashen_` prefix for `action` and put the arguments beside it. Use `dry_run: true` on a render to inspect cost before exporting.
+- Pick any of the [18 tools](#all-18-tools). Drop the `ashen_` prefix for `action` and put the arguments beside it. Use `dry_run: true` on a render to inspect cost before exporting.
 - Request size is limited to 1 MiB. As with MCP, pass a scene object, built-in name or saved revision. For local paths, audio clips or Python, use the ordinary CLI.
 - Exit 0 means success. Open `file` for media and `receipt` for full settings. Reuse `revision` for scene edits and `take` for rescoring a movie. An error returns exit 1 and JSON with `error`, `path` and `message` from the agent command. Launcher failures during installation can occur before JSON is available.
 
@@ -345,7 +345,7 @@ The example assumes Cinema support. Apply any required lighting and scale overri
 
 Check `isError` and parse JSON in `content[0].text`. Use `path` and `message` to repair a bad argument. Previews and boards also return a JPEG thumbnail. Movies and receipts stay on the rendering Mac. A client without file access can report the returned path and render metadata. It cannot verify the movie from the path alone.
 
-### All 17 tools
+### All 18 tools
 
 The CLI column follows `./run.sh agent`. Replace `SCENE` with a built-in name, revision or local JSON path.
 
@@ -359,6 +359,7 @@ The CLI column follows `./run.sh agent`. Replace `SCENE` with a built-in name, r
 | `ashen_edit` | `edit SCENE --patch @changes.json` | Saved revision and JSON path |
 | `ashen_bring` | `bring FILE` | A [3D model](MODELS.md) with its pictures, bones and clips, a whole picture turned into a [place to fly through](PICTURES.md#a-whole-picture-as-a-place), or one figure turned into a [solid one that moves](PICTURES.md). Repeat with `next` until `ready`. |
 | `ashen_sculpt` | `sculpt NAME` | A person, creature or thing [sculpted from plain strokes](SCULPTING.md). Send `set` until it looks right and `move` to see it walk, wave or fly. |
+| `ashen_export` | `export NAME` | A sculpture, a figure from pictures, a model or a scene as a [`.glb` or `.usdz` file](MODELS.md#open-it-somewhere-else) for Blender, a game engine, a web page or an iPhone, with its bones and moves. |
 | `ashen_inspect` | `inspect SCENE --at 1` | Projected bounds without drawing |
 | `ashen_frame` | `frame SCENE --subject orb` | Static camera on an object. For a [character](CHARACTERS.md#frame-a-portrait), use `hero.head`, `hero.chest`, `hero.left_hand` or `hero.right_hand`. |
 | `ashen_preview` | `preview SCENE --at 1` | One PNG and framing summary |

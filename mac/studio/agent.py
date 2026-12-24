@@ -68,6 +68,13 @@ ACTIONS = {
                 "set":{"type":"object","description":"Parts to add or change, each an object of settings and named strokes, such as {\"body\": {\"color\": \"#7a8f5a\", \"tail\": {\"add\": \"limb\", \"path\": [[0,8,12,4],[0,30,8,1]]}}}. Centimetres. null removes."},
                 "start":{"type":"string","description":"person, blank, or a finished sculpture to copy: man, amara, mei, sofia, marcus and rafael are dressed people, and traveler wears a jacket and boots."}, "near":{"anyOf":[{"type":"string"},array(number(-1e5,1e5),4,4)],"description":"Look closer: a part, face, or [x, y, z, width] in centimetres."},
                 "move":{**OBJECT["do"],"description":"See it do a move, such as walk or wave. `can` in the answer lists what it can do."}}),
+    "export": ("Take a sculpture, a figure from pictures, a model or a scene out of Ashen as a file other programs open, with its colors, bones and moves. .glb for Blender, game engines and the web, .usdz for iPhone and Quick Look. Answers with the file and what could not come along.",
+               {"name":{"anyOf":[{"type":"string"},{"type":"object"}],"description":"The name of a sculpture, figure, model or built-in scene, a saved scene revision, or a scene object."},
+                "format":{**choice("glb","usdz"),"default":"glb"},
+                "triangles":{"type":"integer","minimum":500,"maximum":20000000,"description":"About how many triangles it may have. Without it, a sculpture gets 100,000, and as many again for hair."},
+                "full":{"type":"boolean","description":"Every triangle and every hair strand. For a person that is about 400 MB and two minutes."},
+                "move":{"type":"string","description":"The clip a .usdz plays, such as wave. Default walk. A .glb holds all of them."},
+                "kind":{**choice("sculpture","figure","model","scene"),"description":"Which one, when two things here share a name."}}),
     "film": ("Make a whole film from a folder of pictures or from a list of shots. Pass the folder of pictures, or a name, then follow `do` and `next` until ready is true. It draws a small version, watches it, says what a person would notice, and draws the full size when asked. Only what changed is drawn again.",
              {"film":{"type":"string","description":"A name for it, such as harbor. The same name takes it further. It lives in takes/films/NAME. On the command line also a folder of pictures, which become a film with every picture alive, or a folder with a film.json."},
               "set":{"type":"object","description":"What to change in film.json, such as {\"shots\": [{\"name\": \"open\", \"scene\": \"halo\", \"seconds\": 3}], \"sound\": {\"soundtrack\": \"cinematic\"}}. Change one shot by its name: {\"shots\": {\"open\": {\"seconds\": 4}}}. A list replaces the list, null removes. `agent describe filmed` lists all."},
@@ -94,6 +101,7 @@ GUIDE = {
     "model": "To use a model made elsewhere run bring with its .glb, .gltf, .fbx, .obj, .stl or .ply file. It finds the pictures and answers with the clips it can play. In a scene use shape model with model and clip. See MODELS.md.",
     "picture": "To bring a drawing or photo to life use bring with its path, look at the sheet, then follow next until ready is true. A whole scene becomes a place to fly through, try bring citadel. One figure on a plain backdrop becomes a figure that walks, try bring fox. In a scene use shape place, or shape figure with do. See PICTURES.md.",
     "sculpture": "To make a person, a creature or any object from scratch use sculpt with a name, and start person for a woman, start man for a man, or start traveler for one in a jacket and boots. Look at the sheet, send set until it looks right. To make it look like a picture send set {\"match\": {\"face\": {\"picture\": \"face.jpg\"}}}, or body with a picture of the whole figure, and follow do. Try sculpt dragon. In a scene use shape sculpture. See SCULPTING.md.",
+    "export": "To open something from here in Blender, a game engine, a web page or on an iPhone use export with its name and format glb or usdz. It takes colors, bones and moves along and says what stays. See MODELS.md.",
     "grasp": "Try pickup. Animate the prop and set person.grasp with prop, start, end and left or right handle coordinates. Inspect framing.hero.grasps during the hold for held and error_m.",
     "person": "Try arrival for a walk, turn, sit and stand. Validate routes for duration and end pose. Render with footsteps=true for contact sounds. Inspect person for gait, soles and fingertips. Try left_fingers and left_palm, frame hero.left_hand. Use agent describe person for ranges. See CHARACTERS.md.",
     "example": {"tool":"ashen_preview","arguments":{"scene":"halo","quality":"cinema","at":1.5}},
@@ -196,7 +204,7 @@ def inputs(action, script=False, local=False, *, backend=None):
         return record(ACTIONS[action][1])
     if action in ("schema", "capabilities"):
         return record({})
-    standalone = action in ("score","sound","bring","sculpt","film","watch")
+    standalone = action in ("score","sound","bring","sculpt","export","film","watch")
     fields = {**({} if script or standalone else SOURCE), **ACTIONS[action][1]}
     if script:
         fields.pop("footsteps",None)
@@ -212,8 +220,8 @@ def inputs(action, script=False, local=False, *, backend=None):
     required = [] if script or standalone else ["scene"]
     if action=="sound":
         required = ["seconds"]
-    elif action in ("sculpt","film","watch"):
-        required = [{"sculpt":"sculpture","film":"film","watch":"movie"}[action]]
+    elif action in ("sculpt","export","film","watch"):
+        required = [{"sculpt":"sculpture","export":"name","film":"film","watch":"movie"}[action]]
     elif action=="score" and not local:
         required = ["take"]
     if action == "frame":
@@ -272,6 +280,9 @@ def run(action, params, script=None, *, local=False, film=None, backend=None, wa
         if backend: raise Problem("action", "Sculpt on a Mac. This backend does not draw sculptures yet")
         from .sculpture import advance
         return advance(params["sculpture"], params.get("set"), params.get("start"), params.get("near"), params.get("move"), way)
+    if action == "export":
+        from .export import export
+        with redirect_stdout(sys.stderr): return export(params["name"], **{k: v for k, v in params.items() if k != "name"}, way=way)
     if action == "film":
         if backend and not backend.films: raise Problem("action", "Make films on a Mac or with the Linux OpenGL launcher. This backend draws single shots")
         return films.advance(params["film"], params.get("set"), params.get("final", False), params.get("near"), params.get("wait"), params.get("stop", False), way)
@@ -481,8 +492,11 @@ def main(argv, script=False, *, backend=None, launcher="./run.sh"):
         parser.add_argument("--stop", action="store_true", default=None, help="film: stop drawing and keep what is finished")
         parser.add_argument("--start", help="sculpt: person, man, blank or a finished sculpture to copy, such as mei or traveler")
         parser.add_argument("--near", help="film: look closer at a shot or a second. sculpt: at a part, face, or [x, y, z, width] in centimetres. bring: at a thing in a place, or [x, y, width] in pixels")
-        parser.add_argument("--move", help="sculpt: see it move, such as walk, or a JSON list of moves with from and to in seconds")
-        parser.add_argument("--kind", choices=["person","animal","thing","place"], help="bring: what the picture shows")
+        parser.add_argument("--move", help="sculpt: see it move, such as walk, or a JSON list of moves with from and to in seconds. export: the clip a .usdz plays")
+        parser.add_argument("--kind", choices=["person","animal","thing","place","sculpture","figure","model","scene"], help="bring: what the picture shows. export: which one, when two things share a name")
+        parser.add_argument("--format", choices=["glb","usdz"], help="export: .glb for Blender, game engines and the web, .usdz for iPhone and Quick Look")
+        parser.add_argument("--triangles", type=int, help="export: about how many triangles it may have")
+        parser.add_argument("--full", action="store_true", default=None, help="export: every triangle and every hair strand")
         parser.add_argument("--height", type=float, help="bring: how tall it stands, in metres")
         parser.add_argument("--model", help="bring: a model file or a model by name, the same as giving it first")
         parser.add_argument("--subject")
@@ -560,7 +574,7 @@ def main(argv, script=False, *, backend=None, launcher="./run.sh"):
             value = args["scene"]
             if value == "-":
                 args["scene"] = decode(sys.stdin.buffer.read(LIMIT+1))
-            elif value.endswith(".json") and action not in ("film","watch"):
+            elif value.endswith(".json") and action not in ("export","film","watch"):
                 args["scene"] = decode(Path(value).read_bytes())
         if not script and action=="bring" and "scene" in args:
             args["picture"] = args.pop("scene")
@@ -568,9 +582,9 @@ def main(argv, script=False, *, backend=None, launcher="./run.sh"):
                 args["set"] = decode(Path(args["set"][1:]).read_bytes() if args["set"].startswith("@") else args["set"])
             if args.get("near","").startswith("["):
                 args["near"] = decode(args["near"])
-        if not script and action in ("sculpt","film","watch"):
+        if not script and action in ("sculpt","export","film","watch"):
             if "scene" in args:
-                args[{"sculpt":"sculpture","film":"film","watch":"movie"}[action]] = args.pop("scene")
+                args[{"sculpt":"sculpture","export":"name","film":"film","watch":"movie"}[action]] = args.pop("scene")
             if "set" in args:
                 args["set"] = decode(Path(args["set"][1:]).read_bytes() if args["set"].startswith("@") else args["set"])
             for key in ("near","move"):
