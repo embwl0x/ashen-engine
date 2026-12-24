@@ -125,6 +125,7 @@ Call `ashen_film` with `{"film": "harbor"}` and follow `next`. The sheet comes b
 
 ## Good to know
 
+- Films work the same on [Linux](LINUX.md), with the fonts of that computer.
 - Up to five helpers draw at once, each a process of its own. `--stop` ends them and keeps what is finished. They end by themselves when the film is done.
 - Pieces are kept in the film's `pieces` folder. Delete that folder to win the space back. The film can be drawn again from its shots.
 - The finished sound is set to about −14 LUFS, where most sites play films.

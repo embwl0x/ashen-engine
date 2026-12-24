@@ -108,6 +108,7 @@ Bridge setup (terrain, visibility and shadow maps) takes about 12 seconds per ta
 - Lamp shadows come from shadow maps instead of rays. A spotlight takes one map and any other lamp six, and 48 fit at a time. When a scene needs more, the lamps take turns of four subframes, so use `--subframes 24` or more for many bulbs. The weakest lamps that get no turn cast no shadow. Spread a spotlight up to 120 degrees to keep it at one map.
 - High stands in for cinema with screen-space passes, so mirrors, glass and lit rooms look different from the Mac's traced rays.
 - Letters that stand in the scene, `s.text` and the shape `text`, need the Mac. Use `s.title`, or a picture of the words with `s.picture`.
+- `./run.sh agent film` and `watch` work as on the Mac. The [NVIDIA backend](gpu/README.md) draws single shots only.
 - [Bringing in a picture](PICTURES.md) or a [3D model](MODELS.md) and [sculpting](SCULPTING.md) need the Mac.
 - Swarms become ordinary triangles, up to 8 million in a scene. Cloth from `studio.cloth` needs the Mac, so [Standard](examples/standard.py) stops with a message here.
 - The MCP server identifies itself as `ashen-opengl`. Check the device and sample counts with `./run.sh agent capabilities`. Studio renders SDR at native resolution with the standard, film and high presets and `--geometry auto` or `--geometry original`. Ray-traced lighting, the cinema and master presets, HDR and MetalFX are Metal only; high is the closest Linux setting.

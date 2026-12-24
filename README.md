@@ -55,7 +55,7 @@ printf '%s\n' '{"action":"preview","scene":"reverse","at":1.2}' | ./run.sh agent
 
 ## Render on Linux
 
-The Linux launcher renders Core, Studio and Bridge headlessly through OpenGL and EGL. It can use a GPU or Mesa llvmpipe on the CPU. Install the [Linux prerequisites](LINUX.md#set-up), download the [Linux engine](https://github.com/embwl0x/ashen-engine/releases/download/studio-film/Ashen-Linux-Engine.tar.gz) and run `./run.sh setup`. `--quality film` gives the Mac's film look and `--quality high` adds screen-space occlusion, reflections, see-through glass and bounce light ([Linux quality](LINUX.md#quality)). For Core and Studio on NVIDIA workers, see the [CUDA guide](gpu/README.md). The Mac launcher continues to use Metal.
+The Linux launcher renders Core, Studio and Bridge headlessly through OpenGL and EGL. It can use a GPU or Mesa llvmpipe on the CPU. Install the [Linux prerequisites](LINUX.md#set-up), download the [Linux engine](https://github.com/embwl0x/ashen-engine/releases/download/studio-film/Ashen-Linux-Engine.tar.gz) and run `./run.sh setup`. It makes [whole films](FILMS.md) too, with lamps, beams of light, metal, glass and titles. `--quality film`, the default, gives the Mac's film look and `--quality high` adds screen-space occlusion, reflections and bounce light ([Linux quality](LINUX.md#quality)). For Core and Studio on NVIDIA workers, see the [CUDA guide](gpu/README.md). The Mac launcher continues to use Metal.
 
 ## Manual setup
 

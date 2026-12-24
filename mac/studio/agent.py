@@ -262,6 +262,7 @@ def run(action, params, script=None, *, local=False, film=None, backend=None, wa
         from .sculpture import advance
         return advance(params["sculpture"], params.get("set"), params.get("start"), params.get("near"), params.get("move"), way)
     if action == "film":
+        if backend and not backend.films: raise Problem("action", "Make films on a Mac or with the Linux OpenGL launcher. This backend draws single shots")
         return films.advance(params["film"], params.get("set"), params.get("final", False), params.get("near"), params.get("wait"), params.get("stop", False), way)
     if action == "watch":
         return films.look(params["movie"], params.get("near"), way)

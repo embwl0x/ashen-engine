@@ -7,7 +7,7 @@ from .quality import CODECS, OPTIONS, feature_report, resolve
 
 class OpenGLStudio(HeadlessStudio):
     name = "ashen-opengl"
-    codecs, options = CODECS, OPTIONS
+    codecs, options, films = CODECS, OPTIONS, True
     custom = "Use ./run.sh shot FILE.py for trusted Python geometry and GLSL hooks. See LINUX.md."
     resolve = staticmethod(resolve)
 
