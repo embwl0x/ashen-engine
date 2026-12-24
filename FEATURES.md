@@ -28,6 +28,7 @@
 | Music, effects or sound changes on an existing film | CLI or MCP with a preset, timed cues or original notes | [Sound guide](SOUND.md) · [Editable theme](examples/ashen_theme.json) |
 | Original geometry, procedural motion, custom Metal or a custom audio callback | Trusted Python through the local CLI | [Short shot](STUDIO.md#python-shots) · [Complete film with music](examples/observatory.py) |
 | Thousands of moving copies, or cloth in the wind | [Swarms and cloth](STUDIO.md#swarms-and-cloth) in Python | [Standard](examples/standard.py) |
+| A title, a sign, a logo, a poster or a glowing screen | [Solid letters in any font, and pictures on panels](STUDIO.md#letters-and-pictures) in Python or JSON | [Titles](examples/titles.py) · `./run.sh shot examples/titles.py board --quality film` |
 | Wind through a field, waves or anything that bends | [`MOVE` in Metal](STUDIO.md#custom-metal) in Python | [Meadow](examples/meadow.py) |
 | A room lit by lamps, or a hologram, ghost or other see-through figure | [`lamps`](STUDIO.md#lamps) in JSON, [`MATERIAL` in Metal](STUDIO.md#custom-metal) in Python | [Short shot](STUDIO.md#custom-metal) |
 | A multi-shot title sequence with a score | One Python timeline for geometry, lens, shaders and music | [Astra 6.3 guide](ASTRA.md) · [Source](examples/astra_tidal_engine.py) |
@@ -62,6 +63,7 @@ For [MCP over stdio](STUDIO.md#connecting-an-mcp-client), launch `./run.sh agent
 | [Figures from pictures](PICTURES.md) | `figure` in JSON or `s.bring()` in Python. Fourteen moves that add up, single joints with `pose`, and the light of the picture or of the scene. |
 | [Sculptures](SCULPTING.md) | `sculpture` in JSON or `s.sculpt()` in Python. Solid shapes from plain strokes with skin, eyes, hair, fur, hanging cloth, scales and hard edges. Bones are found from the strokes, so it takes the same `do`, `pose` and `life` as a figure. |
 | [Models from other programs](MODELS.md) | `model` in JSON or `s.model()` in Python. Clips that follow or blend into each other, face shapes, single bones with `pose`, crowds, and materials you can set by name. |
+| [Letters and pictures](STUDIO.md#letters-and-pictures) | `text` and `picture` in JSON, `s.text()` and `s.picture()` in Python. Any font on the Mac with depth and a bevel, whole or letter by letter. Prints, see-through logos and screens with `glow`. |
 | Shapes and scenery | `sphere`, `ring`, `box`, `cylinder`, `terrain`, `city`, `sparks`, `mug`, `carrier`, `key`, `bottle`, `pool`, `spray`, `reeds`, `dust`, `smoke`. Use `tube` on rings, `count` for populations and `seed` for repeatability. Check `./run.sh agent describe object shape`. |
 | Custom models | Python `s.mesh` for indexed triangles. Pass reusable Core meshes to `s.add`. Use `lathe` for turned profiles, `prism` for extrusions and `Mesh` for custom normals. |
 | Materials and water | Hex color, roughness, metallic, grain, emission, reflection, [transmission, thickness, brush](OPTICS.md) and shadow casting. Use `light.reflection_z` with a reflective surface or Python `s.water()` for one horizontal mirror plane. |
