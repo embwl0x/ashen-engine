@@ -25,11 +25,11 @@ def FIELDS(array, number, record, ID):
 def check(data):
     from .schema import Problem
     objects = data["objects"]
-    tracks = data.get("tracks",{})
+    tracks, laid, paths = data.get("tracks",{}), data.get("layout",{}), data.get("paths",{})
     def moves(name):
         return any(f"objects.{name}.{field}" in tracks for field in ("position","rotation","scale"))
     for name,item in objects.items():
-        path = "$.objects."+name
+        path = paths.get(name,"$.objects."+name)
         shape = item["shape"]
         if "drop" in item:
             spec = item["drop"]
@@ -37,7 +37,7 @@ def check(data):
             contact = objects.get(support,{})
             if shape not in ("box","cylinder","sphere","ring","key","mug","carrier","bottle") or moves(name):
                 raise Problem(path+".drop","Use a rigid primitive without transform tracks")
-            if contact.get("shape")!="box" or "drop" in contact or moves(support) or any(contact.get("rotation",[])):
+            if support in laid or contact.get("shape")!="box" or "drop" in contact or moves(support) or any(contact.get("rotation",[])):
                 raise Problem(path+".drop.support","Choose a stationary box with no rotation or drop")
             if spec.get("at",0)>=data["duration"]:
                 raise Problem(path+".drop.at","Release before the end of the shot")
@@ -46,7 +46,7 @@ def check(data):
                 raise Problem(path+".splashes","Use splashes on pool or spray")
             actor = item["splashes"]
             if isinstance(actor,str):
-                figure = objects.get(actor,{})
+                figure = objects.get(actor,{}) if actor not in laid else {}
                 if (figure.get("shape")!="person" or not figure.get("person",{}).get("route")
                         or moves(actor) or any(figure.get("rotation",[0,0,0])[:2])):
                     raise Problem(path+".splashes","Use a route character without extra transform tracks or tilt, or supply timed events")

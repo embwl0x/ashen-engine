@@ -31,6 +31,7 @@
 | Hear the floor change under a voice | [Footsteps, dialogue, room and ducking](SOUND.md#dialogue-and-room-sound) | `./run.sh agent call < examples/foley.request.json` |
 | Music, effects or sound changes on an existing film | CLI or MCP with a preset, timed cues or original notes | [Sound guide](SOUND.md) · [Editable theme](examples/ashen_theme.json) |
 | Original geometry, procedural motion, custom Metal or a custom audio callback | Trusted Python through the local CLI | [Short shot](STUDIO.md#python-shots) · [Complete film with music](examples/observatory.py) |
+| A row, grid, ring or fence of one thing, or an orbit in one line | [Copies, groups](STUDIO.md#copies-and-groups) and [ways to move](STUDIO.md#ways-to-move) in JSON | [Corridor](examples/halo.json) |
 | Thousands of moving copies, or cloth in the wind | [Swarms and cloth](STUDIO.md#swarms-and-cloth) in Python | [Standard](examples/standard.py) |
 | Words on the picture: a title, a name, a caption | [Titles](FILMS.md#titles) in a film, `s.title()` in Python | `./run.sh agent film lightkeeper` |
 | A sign, a logo, a poster or a screen that plays a movie | [Solid letters in any font, and pictures on panels](STUDIO.md#letters-and-pictures) in Python or JSON | [Titles](examples/titles.py) · `./run.sh shot examples/titles.py board --quality film` |
@@ -76,11 +77,11 @@ For [MCP over stdio](STUDIO.md#connecting-an-mcp-client), launch `./run.sh agent
 | Materials and water | Hex color, roughness, metallic, grain, emission, reflection, [transmission, thickness, brush](OPTICS.md) and shadow casting. Metal and glass show what is around them in every preset. Use `light.reflection_z` with a reflective surface or Python `s.water()` for one level of water or wet floor, sharp or blurred by its `roughness`. |
 | Lamps | Up to 64 bulbs, tubes and spotlights with soft traced shadows, beams in dusty air and bounced light. [`lamps`](STUDIO.md#lamps) in JSON or `s.lamp()` in Python. |
 | Atmosphere | Sun direction, color, power and softness, ambient fill, dust that shows shafts of light, distance fog, horizon and zenith colors, clouds and stars. |
-| Camera and motion | Eye, target, vertical field of view, XYZ translation, rotation and scale. [JSON tracks](STUDIO.md#scene-format) support linear or smooth interpolation for camera, light, transforms and numeric material fields. Python adds orbit, clipping planes and arbitrary per-frame logic. |
+| Camera and motion | Eye, target, vertical field of view, XYZ translation, rotation and scale. [JSON tracks](STUDIO.md#scene-format) support linear or smooth interpolation for camera, light, transforms and numeric material fields, and [orbit, follow or fly a path](STUDIO.md#ways-to-move) in one key. Python adds clipping planes and arbitrary per-frame logic. |
 | [Custom Metal](STUDIO.md#custom-metal) | `COMMON` for helpers, `SKY` for the background, `MOVE` to bend meshes on the GPU, `MATERIAL` for textures, see-through and unlit surfaces, `SURFACE` for tagged effects and `POST` for screen effects. Traced hits use Core materials. |
 | [Music and sound](SOUND.md) | Add `--soundtrack auto` on render. Use `agent sound` for a WAV or `agent score` to revise audio without redrawing. Compose with three synthesized voices, place 21 kinds of cues or use local clips. [Python shots](STUDIO.md#python-shots) can supply samples through `score(t)`. |
 
-JSON supports up to 60 seconds, 128 objects, 64 materials, 750,000 triangles, not counting models, and 1 MiB per scene. Python shots accept durations up to 3,600 seconds. A [film](FILMS.md) joins up to 200 shots. Rendering is offline. [Measured timings](MAC.md#performance-on-the-m5-max)
+JSON supports up to 60 seconds, 128 objects, 64 materials, 750,000 triangles, not counting models or copies, and 1 MiB per scene. Python shots accept durations up to 3,600 seconds. A [film](FILMS.md) joins up to 200 shots. Rendering is offline. [Measured timings](MAC.md#performance-on-the-m5-max)
 
 ## Direct, revise and deliver
 

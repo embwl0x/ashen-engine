@@ -210,7 +210,7 @@ Picture paths are read on the command line only. Relative paths start at the che
 ./run.sh shot examples/standard.py render --quality film --subframes 24 --size hd --fps 60
 ```
 
-`studio.cloth` simulates sheets and strands on the CPU. `sheet` makes a panel, `weave` joins its particles, `Cloth(...).record(seconds, wind=...)` runs the motion once and returns a function of time, and `Fabric(...).mesh(points, color)` turns a pose into a smooth two-sided mesh. Pins hold particles in place. Bodies are tapered capsules `[ax, ay, az, radius, bx, by, bz, radius]` that the cloth cannot pass through. Wind, pins and bodies can be functions of time. Cloth does not collide with itself. Both are for Python shots. Swarms also draw on [Linux and CUDA](https://github.com/embwl0x/ashen-engine/blob/main/LINUX.md#what-differs-from-the-mac). Cloth needs a Mac.
+`studio.cloth` simulates sheets and strands on the CPU. `sheet` makes a panel, `weave` joins its particles, `Cloth(...).record(seconds, wind=...)` runs the motion once and returns a function of time, and `Fabric(...).mesh(points, color)` turns a pose into a smooth two-sided mesh. Pins hold particles in place. Bodies are tapered capsules `[ax, ay, az, radius, bx, by, bz, radius]` that the cloth cannot pass through. Wind, pins and bodies can be functions of time. Cloth does not collide with itself. Both are for Python shots. In JSON use [`copies`](#copies-and-groups). Swarms also draw on [Linux and CUDA](https://github.com/embwl0x/ashen-engine/blob/main/LINUX.md#what-differs-from-the-mac). Cloth needs a Mac.
 
 ### Custom Metal
 
@@ -300,7 +300,7 @@ This example changes the sphere to blue and adds a camera move. Save the revisio
 ./run.sh agent render SCENE --size full --fps 60 --codec h264
 ```
 
-The 20-character ID names a local revision under `takes/scenes/`. Pass it as the scene with a new `--patch` or `--patch @changes.json` to create another revision. Patches merge objects, replace whole arrays and remove keys with JSON null. Earlier revisions remain available. Use `edit` to save without drawing. To resume in another checkout, pass the take’s `scene.json` as the scene.
+The 20-character ID names a local revision under `takes/scenes/`. Pass it as the scene with a new `--patch` or `--patch @changes.json` to create another revision. Patches merge objects, replace whole arrays and remove keys with JSON null. Keys of a track can also change one at a time, named by their second. `{"tracks":{"camera.eye":{"2":[1,-7,3],"4":null}}}` sets the key at 2 seconds, adds it if there is none, and removes the one at 4. The rest stay. The same works for cuts, as in `{"cuts":{"1.2":{"view":"camera"}}}`. Earlier revisions remain available. Use `edit` to save without drawing. To resume in another checkout, pass the take’s `scene.json` as the scene.
 
 Use `./run.sh agent frame start --subject orb --fill .75` for a static camera fitted to the subject. This replaces camera animation in the new revision only. For animated framing, edit the camera track instead.
 
@@ -309,8 +309,49 @@ Use `./run.sh agent frame start --subject orb --fill .75` for a static camera fi
 - Use the string `"1"` for `version`. Include `duration` in seconds, a camera with `eye` and `target`, named materials and named objects. Coordinates use metres with Z up. Angles are degrees. A material needs a hex color. Each object names a shape and a material.
 - Use `wide`, `portrait` or `square` for `aspect`. Use XYZ arrays for position, rotation and scale. Set a seed on procedural shapes to repeat a result.
 - Tracks use dotted property names such as `objects.orb.position` and ordered pairs of seconds and values. Set `"ease":"smooth"` for easing. Linear interpolation is the default. Values hold outside the key range. A track overrides the static field.
-- For exact field names and ranges, request `schema`. Run `validate` for timeline and material checks. The data interface allows 1 MiB, 128 named objects, 750,000 triangles and up to 60 seconds per film.
+- For exact field names and ranges, request `schema`. Run `validate` for timeline and material checks. The data interface allows 1 MiB, 128 named objects, 750,000 triangles and up to 60 seconds per film. A row of copies counts once toward both limits. A copy with its own `except` or track counts as one more object.
 - Framing boxes are normalized left, top, right and bottom edges. Coordinates outside 0 to 1 indicate cropping. An object crossing the camera plane may lack a box. Inspect the preview for occlusion and composition.
+
+### Copies and groups
+
+Write a thing once and say how it repeats. The first copy, number 0, stands as written.
+
+| Write | Get |
+| --- | --- |
+| `"copies": {"count": 7, "step": [0, 3.4, 0]}` | A row |
+| `"copies": [{"count": 9, "step": [1, 0, 0]}, {"count": 5, "step": [0, 2, 0]}]` | A grid, which is a row of rows |
+| `"copies": {"count": 300, "around": [0, 0, 0]}` | A ring. Add `turn` for the degrees between two copies and `step` to climb, as in a spiral stair |
+| `"copies": {"count": 40, "along": [[6, 0, 0], [6, 9, 0]], "curve": true}` | A fence along a path that begins where the first one stands |
+
+A group holds named objects in `objects` instead of a shape and a material. Its position, rotation, scale and copies hold for all of them. `except` changes one copy, or leaves it out with `false`.
+
+```json
+{
+  "bay": {
+    "objects": {
+      "column": {"shape": "box", "material": "gold", "position": [-3, 0, 0], "scale": [0.4, 0.4, 3]},
+      "light": {"shape": "sphere", "material": "gold", "position": [-2.6, 0, 2], "scale": [0.1, 0.1, 0.1]}
+    },
+    "copies": {"count": 7, "step": [0, 2, 0]},
+    "except": {"3": {"objects": {"light": {"scale": [0.3, 0.3, 0.3]}}}, "5": false}
+  }
+}
+```
+
+Write an exception as if its copy were the first one. In a list of copies the number is `2.0`, with the last way last. Use the same names everywhere. `bay` is all of it, `bay.light` the light in every copy, `bay.3.light` one of them. A track named `objects.bay.3.position` moves one copy, and `agent frame SCENE --subject bay.3.light` frames it. Copies of a thing draw together, so hundreds cost little. Things that fall, splash, hold a prop or walk on a terrain stay outside groups and copies.
+
+### Ways to move
+
+A key can say how it gets there instead of where it ends. It begins at the key before it, or at second 0 from the field itself, so one key is enough.
+
+| Key | What happens |
+| --- | --- |
+| `"camera.eye": [[8, {"around": [0, 0, 1]}]]` | One orbit in 8 seconds. Add `turn` for fewer degrees, below 0 for the other way round, and `step` to climb |
+| `"camera.eye": [[8, {"around": "hero", "turn": 90}]]` | An orbit round something that moves |
+| `"camera.eye": [[8, {"follow": "hero"}]]` | Goes along with `hero` at the distance it had. Give `camera.target` the same key to keep `hero` in the middle |
+| `"objects.car.position": [[6, {"along": [[4, 0, 0], [4, 9, 0]], "curve": true}]]` | Drives through the points at an even pace, its front to the way ahead. `"face": false` keeps its own direction |
+
+Plain keys and ways mix in one track. `[[0, [0, -6, 2]], [4, {"around": [0, 0, 1], "turn": 180}], [6, [0, 6, 4]]]` orbits halfway, then moves to a point. Ways also work for the `views` that cuts go to, for lamps and for groups. `./run.sh agent describe way` lists the fields.
 
 ## Connecting an MCP client
 

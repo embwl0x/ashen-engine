@@ -1,7 +1,7 @@
 """Data-only shots. No evaluation of user code or paths."""
 from copy import deepcopy
 from dataclasses import dataclass
-from functools import lru_cache
+from functools import lru_cache, partial
 import math
 import numpy as np
 
@@ -9,7 +9,7 @@ from ashen_core import Scene, Sun, Material
 from .focus import Attention, sharp
 from .schema import check, Problem
 from .world import geometry, settle, Sparks
-from . import dynamics
+from . import dynamics, ways
 from .sculpt import rotate, triangle_count
 from .view import Camera
 
@@ -34,6 +34,8 @@ def pictured(bright=1., life=1.):
 
 
 def sample(keys, t, smooth):
+    if isinstance(keys, ways.Track):
+        return keys.at(t)
     if t <= keys[0][0]:
         return keys[0][1]
     for (start, a), (end, b) in zip(keys, keys[1:]):
@@ -84,13 +86,18 @@ def pose(data, time):
         out["objects"] = {k:dict(v) for k,v in data["objects"].items()}
     for name, keys in data.get("tracks", {}).items():
         dest,src = out,data
-        *parts, field = name.split(".", 3 if ".shapes." in name else -1)      # a face shape may have dots in its name
+        *parts, field = data.get("split",{}).get(name) or name.split(".", 3 if ".shapes." in name else -1)      # a face shape may have dots in its name
         for key in parts:
             old = src.get(key,{})
             if key not in dest or dest[key] is old:
                 dest[key] = dict(old)
             dest,src = dest[key],old
         dest[field] = sample(keys, time, data.get("ease") == "smooth")
+    for name, keys in data.get("tracks", {}).items():                   # what goes by a way turns with it
+        if isinstance(keys, ways.Track) and name.startswith(("objects.", "groups.")) and (turn := keys.both(time)[1]):
+            group, key, _ = data.get("split",{}).get(name) or name.split(".")
+            x, y, z = out[group][key].get("rotation", (0, 0, 0))
+            out[group][key]["rotation"] = [x, y, z+turn]
     return out
 
 
@@ -131,23 +138,21 @@ def check_axes(data):
 
 
 class Shot:
-    def __init__(self, data, ready=None):
-        check(data)
-        check_axes(data)
-        for name,view in data.get("views",{}).items():
-            prefix = f"views.{name}."
-            tracks = {"camera."+k[len(prefix):]:v for k,v in data.get("tracks",{}).items()
-                      if k.startswith(prefix)}
-            check_axes(dict(data,camera=view,tracks=tracks))
-        self.data = data
+    def __init__(self, data, ready=None, apart=()):
+        self.written, self.asking = data, []
+        self.data = data = check(data, partial(ways.whereabouts, self), apart)       # as it is drawn, with every group and copy laid out
+        by_way = [v for v in data.get("tracks",{}).values() if isinstance(v,ways.Track)]
+        if not by_way:
+            self.check_views()
         self.meshes = {}
         self.sculptures = {}
         self.models = {}
         self.places = {}
         self.routes = {}
         self.triangles = 0
-        cache = {}
+        cache, cost = {}, {}
         for key, item in data["objects"].items():
+            before = self.triangles
             if item["shape"] == "person":
                 from .person import Person, figure_triangles
                 from .locomotion import plan_route
@@ -224,6 +229,7 @@ class Shot:
                 self.triangles += len(mesh.normals)//3
             if self.triangles > 750000:
                 raise Problem("$.objects." + key, "Reduce the scene to 750,000 triangles or fewer")
+            cost[key] = self.triangles-before
         # A figure that walks and then turns stays where it walked to.
         turns = {k:data.get("tracks",{}).get(f"objects.{k}.rotation") for k in data["objects"]}
         self.headings = {k:(lambda t, keys=keys: sample(keys,t,data.get("ease")=="smooth")[2]) for k,keys in turns.items() if keys}
@@ -231,14 +237,22 @@ class Shot:
         self.coarse = sum(len(m.skins[0]["f"]) for m in brought)>4000000
         self.triangles += sum(len(m.skins[self.coarse]["f"]) for m in brought)
         self.triangles += sum(m.triangles for m in self.sculptures.values())+sum(m.triangles for m in self.models.values())+sum(m.triangles for m in self.places.values())
+        for key in data.get("layout",{}).keys() & cost.keys():
+            made = self.sculptures.get(key) or self.models.get(key)
+            many = np.prod([len(link[0]) for link in data["layout"][key] if isinstance(link,tuple)], dtype=int)
+            self.triangles += int(many-1)*(made.triangles if made else len(self.meshes[key].skins[self.coarse]["f"]) if data["objects"][key]["shape"]=="figure" else cost[key])
         self.drops = dynamics.prepare(data,self.meshes)
+        if by_way:
+            for keys in by_way:
+                keys.fill()
+            self.check_views()
         moving = any(made.bones and (data["objects"][k].get("do") or isinstance(data["objects"][k].get("pose"),list) or data["objects"][k].get("life",made.living))
                      for k,made in self.sculptures.items()) or any(
                          made.moving and data["objects"][k].get("clip") != "none" for k,made in self.models.items())
         moving = moving or any(made.moving and data["objects"][k].get("life",1) for k,made in self.places.items())
         self.static = (not self.drops and not moving and all(item["shape"] not in ("person","figure","sparks",*dynamics.SHAPES)
                        for item in data["objects"].values()) and not any(
-                       key.startswith(("objects.","materials.","light.direction","lamps.")) for key in data.get("tracks",{})))
+                       key.startswith(("objects.","groups.","materials.","light.direction","lamps.")) for key in data.get("tracks",{})))
         self.has_focus = (any("focus" in view for view in [data["camera"],*data.get("views",{}).values()])
                           or any(k.endswith(".focus") for k in data.get("tracks",{})))
         words = [view["focus"] for view in [data["camera"],*data.get("views",{}).values()] if isinstance(view.get("focus"),str)]
@@ -248,6 +262,15 @@ class Shot:
             scene, camera = self.frame(0)
             for word in words:
                 sharp(self,scene,camera,word,0)                   # a wrong name is told at once
+
+    def check_views(self):
+        data = self.data
+        check_axes(data)
+        for name,view in data.get("views",{}).items():
+            prefix = f"views.{name}."
+            tracks = {"camera."+k[len(prefix):]:v for k,v in data.get("tracks",{}).items()
+                      if k.startswith(prefix)}
+            check_axes(dict(data,camera=view,tracks=tracks))
 
     def interval(self,time):
         view,lo,hi = "camera",0.,self.data["duration"]
@@ -354,8 +377,10 @@ class Shot:
                 from .person import rig
                 rig(instance)
                 dynamics.wet_shoes(instance,p)
+        owners = [*p["objects"]]
         for lamp in p.get("lamps",{}).values():
             if lamp.get("show"):
+                owners.append(None)
                 mesh, look, at, turn = bulb(**lamp)
                 one = scene.add(mesh,look,at,casts_shadow=False)
                 one.transform, one.traced = turn, False
@@ -363,19 +388,30 @@ class Shot:
             item = p["objects"][key]
             for part, mesh in shaped[key][0].items():
                 if part != made.main:
+                    owners.append(key)
                     scene.add(mesh, materials[item["material"]], **{k: item[k] for k in ("position","rotation","scale","casts_shadow") if k in item})
         for key, made in self.models.items():
             item = p["objects"][key]
             for k, (_, mesh, M) in enumerate(modeled[key][0]):
                 if k != made.main:
+                    owners.append(key)
                     one = scene.add(mesh, Surface("#ffffff", emission=materials[item["material"]].emission), **{k: item[k] for k in ("position","rotation","scale","casts_shadow") if k in item})
                     one.transform, one.position = one.transform @ M[:3,:3], one.transform @ M[:3,3]+one.position
         for key in self.places:
             item = p["objects"][key]
             for _, mesh, bright, shift in shown[key][1:]:
+                owners.append(key)
                 one = scene.add(mesh, pictured(bright, item.get("life",1)), casts_shadow=False, **{k: item[k] for k in ("position","rotation","scale") if k in item})
                 one.position = one.transform @ shift+one.position
+        for i, key in enumerate(owners if "layout" in self.data else ()):
+            if key in self.data["layout"]:
+                scene.objects[i] = ways.put(scene.objects[i], *ways.frames(self.data, key, p))
         return self.focused(scene, self.lens(camera), word, time)
+
+    def found(self, scene, name):
+        """What a name stands for: one thing, or everything in a group."""
+        mine = [o for k, o in zip(self.meshes, scene.objects) if k == name or k.startswith(name+".")]
+        return mine[0] if name in self.meshes and len(mine) == 1 else Several(mine)
 
     def focused(self, scene, camera, word, time):
         if word:
@@ -392,6 +428,12 @@ class Shot:
         return Camera(**camera)
 
 
+class Several:
+    """The parts of a group as one, for looking at them together."""
+    def __init__(self, objects):
+        self.whole = np.concatenate([reached(o) for o in objects])
+
+
 def reached(instance):
     """Points in the world that show how far an object reaches."""
     if hasattr(instance, "whole"):
@@ -406,11 +448,17 @@ def bounds(instance):
 
 def reframe(shot, subject, time, occupancy, aspect):
     """Fit a sphere around a subject, preserving the view direction."""
-    subject, _, detail = subject.partition(".")
-    if subject not in shot.meshes:
+    known = {*shot.meshes, *shot.data.get("groups",{})}
+    named, detail = ways.under(subject, known)
+    if detail and "layout" in shot.data:                                    # one copy of many stands apart to be looked at
+        shot = Shot(shot.written, apart=(subject,))
+        known = {*shot.meshes, *shot.data["groups"]}
+        named, detail = ways.under(subject, known)
+    subject = named
+    if subject not in known:
         raise Problem("subject", "Choose " + ", ".join(shot.meshes))
     scene, camera = shot.frame(time)
-    item = scene.objects[list(shot.meshes).index(subject)]
+    item = shot.found(scene, subject)
     if detail and subject in shot.models:
         if detail not in item.joints:
             raise Problem("subject", f"{subject} has no bone called {detail}. Here: "+", ".join(list(item.joints)[:40] or ["none"]))
@@ -439,7 +487,7 @@ def reframe(shot, subject, time, occupancy, aspect):
     if distance + radius >= camera.far:
         raise Problem("subject", "Reduce subject scale or increase camera FOV to fit inside the far plane")
     eye = centre + distance * direction(np.subtract(camera.eye, camera.target), "camera.eye")
-    data = deepcopy(shot.data)
+    data = deepcopy(shot.written)
     data.pop("cuts",None)
     data.pop("views",None)
     data["tracks"] = {k:v for k,v in data.get("tracks",{}).items() if not k.startswith(("views.","camera."))}
@@ -451,7 +499,7 @@ def framing(shot, scene, camera, aspect):
     matrix = camera.matrix(aspect)
     report = {}
     for name, obj in zip(shot.meshes, scene.objects):
-        p = (obj.records[:,[3,7,11]] if hasattr(obj,"records") else
+        p = (obj.records[:,[3,7,11]] if hasattr(obj,"records") and not hasattr(obj,"whole") else
              reached(obj))
         if not len(p):
             report[name] = {"frame":"outside"}

@@ -17,6 +17,18 @@ def cycle_seconds(motion, tempo):
     return (.72 if motion=="run" else 1.04)/tempo
 
 
+def travelled(opts, time):
+    """How far a character has gone in rig millimetres, the way it faces and the size of a millimetre."""
+    unit, route = opts.get("height",1.75)/1750, plan_route(opts)
+    if route:
+        pose = route.pose(time,opts.get("hips",1))
+        return pose.origin,rotate(z=pose.heading),unit
+    motion, incline = opts.get("motion","idle"), opts.get("incline",0)
+    stride = 0 if motion=="idle" or opts.get("in_place") else (1820 if motion=="run" else 1160)*opts.get("stride",1)*opts.get("leg_length",1)
+    origin = np.array([0.,-stride*time/cycle_seconds(motion,opts.get("tempo",1)),0.])
+    return rotate(x=-incline)@origin if incline else origin,np.eye(3),unit
+
+
 def footstep_cues(shot, seconds):
     """Pack repeated contacts by side so a long walk only needs two cues."""
     cues = []

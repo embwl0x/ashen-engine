@@ -503,7 +503,8 @@ class Renderer:
                 casts.append(np.full(item.count, _rays(item), np.uint8))
                 sun = None
                 if shadows and item.casts_shadow and item.count:
-                    sun = _Sun(item.low, item.high, np.column_stack((item.records[:, 3:12:4], item.reach)),
+                    balls = getattr(item, "balls", None)
+                    sun = _Sun(item.low, item.high, np.column_stack((item.records[:, 3:12:4], item.reach)) if balls is None else balls,
                                np.full(item.count, upload.triangles))
             else:
                 while end < len(items) and not hasattr(items[end], "records"):

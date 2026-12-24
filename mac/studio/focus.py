@@ -5,6 +5,7 @@ import math
 
 import numpy as np
 
+from . import ways
 from .schema import Problem
 
 PEOPLE = ("person", "figure", "sculpture", "model", "place")
@@ -32,7 +33,7 @@ def busy(item, tracks, name, length):
         out.append([0, length, 1])
     for key, keys in tracks.items():
         if key.startswith(f"objects.{name}."):
-            field = key.split(".", 2)[2]
+            field = key[len(f"objects.{name}."):]
             weight = 3 if field in ("person.mouth", "shapes.jawOpen") else 2 if field.startswith(("person.", "pose.")) and not field.endswith(("blink", "gaze", "phase")) else 1 if field == "position" else 0
             for (a, x), (b, y) in zip(keys, keys[1:]):
                 if weight and x != y:
@@ -95,13 +96,15 @@ def sharp(shot, scene, camera, want, time):
     ahead /= np.linalg.norm(ahead)
     deep = lambda p: float((np.asarray(p)-eye) @ ahead)
     if want != "auto":
-        name, _, part = want.partition(".")
-        if name not in objects:
+        name, part = ways.under(want, {*objects, *shot.data.get("groups", {})})
+        if not name:
             raise Problem("$.camera.focus", "Use metres, auto, or a name: "+", ".join(shot.meshes))
+        if name not in objects:
+            objects[name] = shot.found(scene, name)
         joints = getattr(objects[name], "joints", None) or {}
         if part and part not in joints and f"{part}.head" not in joints:
             raise Problem("$.camera.focus", f"{name} has no {part}. Here: "+(", ".join(list(joints)[:24]) or "nothing by name"))
-        point = joints.get(part, joints.get(f"{part}.head")) if part else next(iter(places_of(name, shot.data["objects"][name], objects[name]).values()), None)
+        point = joints.get(part, joints.get(f"{part}.head")) if part else next(iter(places_of(name, shot.data["objects"].get(name, {"shape": "group"}), objects[name]).values()), None)
         if point is None:
             from .scene import bounds
             point = np.mean(bounds(objects[name]), 0)
@@ -120,7 +123,7 @@ def sharp(shot, scene, camera, want, time):
         return None, 0
 
     def of(who):
-        mine = [v for k, v in seen.items() if who and k.split(".")[0] == who] or list(seen.values())
+        mine = [v for k, v in seen.items() if who and (k == who or k.startswith(who+"."))] or list(seen.values())
         weight = np.array([math.exp(-(off/.35)**2)+1e-9 for _, off in mine])
         return float(np.array([v for v, _ in mine]) @ weight/weight.sum())
     who, before, left = shot.attention.at(time)

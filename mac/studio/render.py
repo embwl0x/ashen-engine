@@ -231,7 +231,7 @@ def render(shot, action, args, revision, *, renderer_type=Renderer, writer=strea
     if isinstance(shot, Script):
         (directory/"shot.py").write_bytes(shot.text)
     else:
-        (directory/"scene.json").write_text(json.dumps(shot.data, indent=2)+"\n")
+        (directory/"scene.json").write_text(json.dumps(shot.written, indent=2)+"\n")
     report = dict(action=action, revision=revision, width=w, height=h, plan=plan, options=args)
     with Drawing(shot, plan, settings, (w, h), size, action=action, report=report, reusable=reusable,
                  renderer_type=renderer_type) as draw:
