@@ -101,7 +101,7 @@ struct CoreRenderer {
     id<MTLLibrary> library;
     NSString *shaders;
     id<MTLDepthStencilState> depthWrite, depthMatch;
-    id<MTLComputePipelineState> air[2]; // light that shows in the air, without lamps and with
+    id<MTLComputePipelineState> air[3]; // light that shows in the air: without rays, with them, and among pictures
     id<MTLComputePipelineState> pack, bend, faces, facing, skinned, shaped;
     Buffer around;            // room for the same of a bent mesh
     Pipeline caster, veilCaster, sky, mirrorSky;
@@ -832,7 +832,7 @@ struct CoreRenderer {
         attachment.clearColor = MTLClearColorMake(0, 0, 0, 0);
         attachment.storeAction = resolve ? MTLStoreActionMultisampleResolve : MTLStoreActionStore;
         if (resolve) attachment.resolveTexture = resolve;
-        if ((flags & Bounce) && !storeDepth) {
+        if ((flags & Bounce) && target != slopes) {
             auto gi = pass.colorAttachments[1];
             gi.texture = indirectMS ? indirectMS : indirect;
             gi.loadAction = MTLLoadActionClear;
@@ -857,7 +857,7 @@ struct CoreRenderer {
     }
 
     void drawAir(Command cmd, const float *view, Texture image) {
-        auto &with = air[built];
+        auto &with = air[!built ? 0 : added & among ? 2 : 1];
         if (!with) {
             NSError *error = nil;
             auto code = compile(anyTag | (samples > 1 ? many : 0) | (built ? lamplit | (added & among) : 0));
@@ -963,6 +963,10 @@ struct CoreRenderer {
                 const unsigned optics = unsigned(o[27] < 0 ? -1 - o[27] : o[27]);
                 metal |= (o[29] > .3f && o[28] < .85f && o[30] > -.5f) || optics & 255; // or glass
                 coated |= o[15] > 0;
+                if (const Paint *paint = order[i]->shared().paint) { // a model or a picture brings its own finish
+                    const float *of = static_cast<const PaintRecord *>(paint->record.contents)->numbers;
+                    metal |= of[5] > .3f && of[4] < .85f;
+                }
             }
         }
         const bool rays = view[22*4] > 0 || view[21*4+3] > 0 || metal || (coated && !reflected);

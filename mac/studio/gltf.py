@@ -16,7 +16,7 @@ from .found import Broken, Drawn, Form, Found, beside, careful, clip, held, upri
 KINDS = {5120: "i1", 5121: "u1", 5122: "<i2", 5123: "<u2", 5125: "<u4", 5126: "<f4"}
 WIDE = {"SCALAR": 1, "VEC2": 2, "VEC3": 3, "VEC4": 4, "MAT2": 4, "MAT3": 9, "MAT4": 16}
 DRAWN = {4: "triangles", 5: "strip", 6: "fan"}
-MOST = 1 << 27                                      # rows an accessor may have that holds nothing but zeros
+MOST = 1 << 22, 1 << 28                             # rows of a list that states nothing but its length, and numbers in all such lists
 AGAIN = "Export it again where it was made, or in Blender, "
 COPIES = "It repeats shapes with GPU instancing. "+AGAIN+"with every copy as its own object"
 CLOSED = {                                          # what a file may need that Ashen does not open, and what to do
@@ -50,7 +50,7 @@ def numbers(v, other, count):
 
 class File:
     def __init__(self, data, path):
-        self.here, self.packed = path.parent, None
+        self.here, self.packed, self.empty = path.parent, None, 0
         text = data
         self.form = "gltf"
         if data[:4] == b"glTF":
@@ -142,9 +142,10 @@ class File:
             raise Broken("The file is damaged: a list of matrices has an unknown kind")
         if "bufferView" in one:
             found = self.table(one["bufferView"], whole(one.get("byteOffset"), 0), kind, count, width)
-        elif count > MOST:
-            raise Broken("The file is damaged: a list of numbers has a size that cannot be")
         else:
+            self.empty += count*width
+            if count > MOST[0] or self.empty > MOST[1]:
+                raise Broken("The file is damaged: a list of numbers has a size that cannot be")
             found = np.zeros((count, width), kind)
         if few := one.get("sparse"):
             n, at, to = whole(few["count"]), few["indices"], few["values"]

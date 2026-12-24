@@ -215,7 +215,7 @@ def gather(name, look, shelf, alone, own):
     return dict(name="plain" if name is None else name, pictures=pictures, lost=lost, color=[float(v) for v in color], opacity=1-opacity, rough=float(np.clip(rough, .03, 1)), metal=float(np.clip(metal, 0, 1)),
                 glow=[float(v) for v in glow], sheet=look["sheet"], scale=look["scale"], notes=list(look["notes"]), set={k: own[k] for k in ("roughness", "metallic") if k in own},
                 flip=own.get("normals", look["green"] if linked("normal") else None), bumps=look["bumps"] if linked("normal") else 1.,
-                times=look["times"] if not {"rough", "gloss", "metal", "ao", "packed"} & {*own} else {}, exact=look["exact"],
+                times={c: v for c, v in look["times"].items() if not {"packed", *{"r": ("rough", "gloss"), "m": ("metal",), "a": ("ao",)}[c]} & {*own}}, exact=look["exact"],
                 **({"clear": None, "least": 0} if {"opacity", "see_through"} & {*own} or "base" in pictures and not linked("base") else {k: look[k] for k in ("clear", "least")}), cutoff=look["cutoff"])
 
 
@@ -329,7 +329,8 @@ def tiles(path):
         return {}
     pattern = re.compile(re.escape(path.name[:m.start()])+r"(1\d\d\d)"+re.escape(path.name[m.end():])+"$", re.I)
     try:
-        return {int(f[1]): p for p in path.parent.iterdir() if (f := pattern.match(p.name))}
+        home = path.resolve().parent                            # a link to somewhere else is not one of them
+        return {int(f[1]): p for p in path.parent.iterdir() if (f := pattern.match(p.name)) and p.resolve().parent == home}
     except OSError:
         return {}
 

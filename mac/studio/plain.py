@@ -179,7 +179,7 @@ def obj(data, path):
 
     places, normals = layer(uv, 1), layer(N, 2)
     # Which part, material and smoothing group every face has.
-    begin, now, runs, books = np.cumsum([0]+[len(r[3]) for r in read]), {"o": "", "g": "", "usemtl": None, "s": 0}, {}, []
+    begin, now, runs, books = np.cumsum([0]+[len(r[3]) for r in read]), {"o": "", "g": "", "usemtl": None, "s": None}, {}, []
     for r, b in zip(read, begin):
         for k, word, name in r[6]:
             if word == "mtllib":
@@ -192,9 +192,10 @@ def obj(data, path):
                 now["g"] = ""
             runs[b+k] = dict(now)                   # the last word before a face holds
     at = sorted({0, *runs})
-    said, long = [runs.get(k, {"o": "", "g": "", "usemtl": None, "s": 0}) for k in at], np.diff(at+[len(sizes)])
-    group = np.array([q["s"] for q in said])
-    smooth = np.repeat(group, long) if len({*group[long > 0].tolist()}-{0}) > 1 else None
+    said, long = [runs.get(k, {"o": "", "g": "", "usemtl": None, "s": None}) for k in at], np.diff(at+[len(sizes)])
+    stated = {q["s"] for q, n in zip(said, long) if n}
+    # One group for everything says nothing about its edges. Anything else a file says about them holds.
+    smooth = np.repeat(np.array([q["s"] or 0 for q in said]), long) if len(stated-{None}) > 1 or stated == {0} else None
     keys = [(q["g"] if q["g"] not in ("", "default", "off") else q["o"], q["usemtl"]) for q, n in zip(said, long)]
     used = list(dict.fromkeys(k for k, n in zip(keys, long) if n))
     split = 1 < len({name for name, _ in used}) and len(used) <= MOST
