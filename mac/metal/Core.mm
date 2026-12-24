@@ -19,7 +19,7 @@
 
 namespace {
 
-constexpr NSUInteger sunLevels = 4, viewBytes = (3 * 16 + 11 * 4 + sunLevels * 4 + 64 * 16) * sizeof(float);
+constexpr NSUInteger sunLevels = 6, viewBytes = (3 * 16 + 11 * 4 + sunLevels * 4 + 64 * 16) * sizeof(float);
 enum Features : unsigned { Trace = 1, Bounce = 2, Linear = 4, PQ = 8, Film = 16, Accumulate = 32 };
 constexpr MTLPixelFormat depthFormat = MTLPixelFormatDepth32Float;
 constexpr MTLPixelFormat slopeFormat = MTLPixelFormatRG16Float;

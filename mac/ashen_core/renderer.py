@@ -234,8 +234,9 @@ def _sun_matrix(low, high, direction):
 
 
 class _Sun:
-    """What stands in the light, and the four maps that show its shadows: the
-    whole scene, then ever closer looks at what is near the camera."""
+    """What stands in the light, and up to six maps that show its shadows: the
+    whole scene, ever closer looks at what is near the camera, and one for what
+    the camera looks at, which nothing far away can blur."""
 
     def __init__(self, low, high, spheres, triangles):
         self.low, self.high, self.spheres, self.triangles = low, high, spheres, triangles
@@ -252,22 +253,27 @@ class _Sun:
         base = _sun_matrix(self.low, self.high, direction)
         stretch = np.linalg.norm(base[:2, :3], axis=1)         # map widths in a metre
         axes, start = base[:2, :3]/stretch[:, None], base[:2, 3]
-        levels, within = np.array([[1, 1, 0, 0]]+[[0, 0, 2, 2]]*3, "f4"), np.ones(len(self.spheres), np.uint8)
+        levels, within = np.array([[1, 1, 0, 0]]+[[0, 0, 2, 2]]*5, "f4"), np.ones(len(self.spheres), np.uint8)
         centre, reach = self.spheres[:, :3], self.spheres[:, 3]
-        away = np.linalg.norm(centre-eye, axis=1)
-        far = max(.1, float((away+reach).max(initial=0)))
-        close = away-reach
-        near = max(1.5*float(close[close > 0].min(initial=far)), far/216)
-        forward = (np.asarray(target, float)-eye)/max(1e-9, np.linalg.norm(np.asarray(target, float)-eye))
+        look = max(1e-9, np.linalg.norm(np.asarray(target, float)-eye))
+        forward = (np.asarray(target, float)-eye)/look
+        away, ball = np.linalg.norm(centre-eye, axis=1)[self.triangles > 0], reach[self.triangles > 0]
+        far = max(.1, float((away+ball).max(initial=0)))
+        # A room or a floor holds the camera. It is as near as what the camera looks at.
+        close = 1.5*float(np.where(away > ball, away-ball, np.minimum(look, away+ball)).min(initial=far))
+        near = max(close, far/216)
         rim = np.tan(np.radians(fov)/2)*np.hypot(1, aspect)
-        for k in (1, 2, 3):
+        k, last = 0, np.inf
+        # Three spread evenly, one finer when something stands too close for them, one for what the camera looks at.
+        for deep in sorted([near*(far/near)**(n/3) for n in range(3)]+[max(close, far/1296), 1.5*look], reverse=True):
             # A ball round everything seen up to this far. It keeps its size as the
             # camera turns, and moves by whole dots, so that shadows hold still.
-            deep = 2**(np.ceil(2*np.log2(near*(far/near)**((3-k)/3)))/2)
+            deep = 2**(np.ceil(2*np.log2(deep))/2)
             middle = deep*min(1, (1+rim*rim)/2)
             radius = 2**(np.ceil(8*np.log2(middle if rim < 1 else deep*rim))/8)
-            if (radius*stretch > .9).all():
+            if (radius*stretch > .9).all() or radius == last:
                 continue
+            k, last = k+1, radius
             dot = 2*radius/size
             place = (np.floor(axes @ (eye+forward*middle)/dot)+wide)*dot
             levels[k] = [*1/(stretch*radius), *(-start/stretch-place)/radius]
@@ -668,12 +674,12 @@ class Renderer:
             # Draw the shadows again and again through the exposure, each time from another
             # point of the sun and another moment, as often as the size of the scene allows.
             near = sun.fit(scene, eye, camera.target, camera.fov, self.width/self.height, self._shadow)[2]
-            work = float((sun.triangles*(1+(near >> 1 & 1)+(near >> 2 & 1)+(near >> 3 & 1))).sum())
+            work = float((sun.triangles*sum(near >> k & 1 for k in range(6))).sum())
             self._parts = int(np.clip(_SHADOW_WORK/max(1., work), 1, total))
         if sun and (part := i*self._parts//total, id(sun)) != self._sunlit:
             self._light = sun.fit(scene, eye, camera.target, camera.fov, self.width/self.height, self._shadow, part, self._parts)
             self._sunlit = part, id(sun)
-        light, levels, within = self._light if sun else (np.eye(4), np.array([[1, 1, 0, 0]]+[[0, 0, 2, 2]]*3), None)
+        light, levels, within = self._light if sun else (np.eye(4), np.array([[1, 1, 0, 0]]+[[0, 0, 2, 2]]*5), None)
         known = self._uploaded is geometry
         if known:
             self._device["geometry_reuses"] += 1
@@ -685,10 +691,10 @@ class Renderer:
 
         def view(matrix, position, mirror_mode):
             # Layout matches CoreView in Core.metal, with column-major matrices.
-            values = np.zeros((283, 4), "f4")
+            values = np.zeros((285, 4), "f4")
             values[22, :2] = len(lamps), getattr(scene, "air", 0)
-            values[23:27] = levels
-            values[27:27+4*len(lamps)] = lamps.reshape(-1, 4)
+            values[23:29] = levels
+            values[29:29+4*len(lamps)] = lamps.reshape(-1, 4)
             values[:4] = matrix.T
             values[4:8] = np.linalg.inv(matrix).T
             values[8:12] = light.T
