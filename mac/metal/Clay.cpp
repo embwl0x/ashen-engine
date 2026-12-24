@@ -290,8 +290,8 @@ void ashen_clay(const ClayStroke *strokes, int count, const float *data, int gro
             // What a cut leaves can be thinner than any stroke, so the form without its texture must be simple in every cell:
             // nothing hidden between two corners that agree, and no more than one side of it passing through.
             if (h*.5f >= cells[1]*.75f) {
-                Tape form = own[i]; size_t left = 0, all = 0; for (auto &g : form.of) { all += g.size(); g.erase(std::remove_if(g.begin(), g.end(), [&](const Use &u) { return c.s[u.i].mode == ROUGH || c.s[u.i].mode == PAINT; }), g.end()); left += g.size(); }
-                const std::vector<float> d = left == all ? b.d : lattice(form);
+                Tape form = own[i]; bool rough = false; for (auto &g : form.of) g.erase(std::remove_if(g.begin(), g.end(), [&](const Use &u) { rough |= c.s[u.i].mode == ROUGH; return c.s[u.i].mode == ROUGH; }), g.end());
+                const std::vector<float> d = rough ? lattice(form) : b.d;      // paint does not move the surface
                 for (int z = 0, k = 0; z < C; ++z) for (int y = 0; y < C; ++y) for (int x = 0; x < C; ++x, ++k) {
                     if (x < B && y < B && z < B) { int sign = 0; for (int e = 0; e < 8; ++e) sign |= (d[k+(e&1)+C*(e>>1&1)+C*C*(e>>2)] < 0)<<e; if (!simple(sign)) { what[i] = 2; b.d.clear(); return; } }
                     for (int a = 0; a < 3; ++a) {
