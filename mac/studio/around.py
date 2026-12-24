@@ -642,10 +642,10 @@ class Solid:
 
     hands, slit, face = (), None, None
 
-    def cut(self, p, top=.055, end=.16):
+    def cut(self, p):
         """How far points lie from the gap between a sleeve and the side below the armpit. It opens downwards, and above the armpit there is none."""
         if self.slit is None: return np.full(len(p), 99., "f4")
-        d, i = cKDTree(self.shoulders).query(p); d = d/TALL; wide = .4+2.*smooth(.055, .1, d)*(1-smooth(.11, .15, d)); return np.abs(self.body[0].sample(self.slit, p))-wide+99*((d < top) | (d > end) | (p[:, 2] > self.shoulders[i, 2]-(top-.02)*TALL))
+        d, i = cKDTree(self.shoulders).query(p); d = d/TALL; wide = .4+2.*smooth(.055, .1, d)*(1-smooth(.11, .15, d)); return np.abs(self.body[0].sample(self.slit, p))-wide+99*((d < .055) | (d > .16) | (p[:, 2] > self.shoulders[i, 2]-.035*TALL))
 
     def parted(self, p, f):
         """The facets that do not reach across that cut."""
@@ -946,7 +946,7 @@ def dressed(pictures, tell=lambda *a: None):
     if found["face"] is not None and len(found["marks"]) > 1: visage.into(field, visage.bent(found["face"], found["marks"], pictures, views, tell=tell)); field.face = cKDTree(found["face"]); tell("face in")
     marks = found["joints"] or {}; marks = {**{JOINTS[k]: v for k, v in marks.items() if k in JOINTS}, **jointed(pictures, views)}; limbs = limbed(marks, field, found["face"]); field.split(limbs)
     if "arm" in " ".join(l.name for l in limbs) and not field.arms: field.hands = [h for h in (Hand(l, np.sign(l.joints[3][0]-limbs[0].joints[-1][0]) or 1, pictures, views) for l in limbs if "arm" in l.name) if h.ok]; tell("hands", [(h.name, h.k, h.back, round(getattr(h, "fit", 0), 2)) for h in field.hands])
-    p, n, f, piece = field.mesh(); f = field.parted(p, f); inner = (field(p) < -.6) | (field.cut(p, .043, .19) < 1.3); tell("mesh", len(p), "hangs", int((piece == 1).sum())); order = [*sorted((k for k in pictures if pictures[k].close), key=lambda k: -side_now(views[k])), *sorted((k for k in pictures if not pictures[k].close), key=lambda k: -side_now(views[k]))]; heads = sum(pictures[k].close for k in order); pair = {k: o for k, o in found.get("twins", {}).items() if field.hands}
+    p, n, f, piece = field.mesh(); f = field.parted(p, f); inner = (field(p) < -.6) | (field.cut(p) < 1.); tell("mesh", len(p), "hangs", int((piece == 1).sum())); order = [*sorted((k for k in pictures if pictures[k].close), key=lambda k: -side_now(views[k])), *sorted((k for k in pictures if not pictures[k].close), key=lambda k: -side_now(views[k]))]; heads = sum(pictures[k].close for k in order); pair = {k: o for k, o in found.get("twins", {}).items() if field.hands}
     for o in pair.values(): order.remove(o)                              # its arms come from the picture it was drawn over
     ankle = 6 if not found["joints"] else max([6]+[found["joints"][k][2]+4 for k in ("left_foot_joint", "right_foot_joint") if k in found["joints"]])
     fringe = max(field.low+9, found["face"][:, 2].min()-5 if found["face"] is not None and len(found["face"]) else 0) if heads else marks["neck", 0][2] if ("neck", 0) in marks else ankle
