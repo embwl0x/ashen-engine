@@ -13,6 +13,7 @@ Ashen for Apple Silicon
 
   ./run.sh setup                             Install locally and build the Metal library
   ./run.sh agent preview start               Render a data-only scene
+  ./run.sh app                               Watch every take while it is being drawn, in a Mac app
 
 Optional Bridge demo (requires the full repository with artwork)
   ./run.sh photo                             Render the arch at full resolution
@@ -64,6 +65,11 @@ esac
 if [[ "$(uname -sm)" != "Darwin arm64" ]]; then
     echo "Use a native Apple Silicon terminal on macOS. Disable Rosetta for your terminal." >&2
     exit 1
+fi
+
+if [[ "${1-}" == "app" ]]; then
+    shift
+    exec ./mac/app/build.sh "$@"
 fi
 
 env_dir=.venv-metal
