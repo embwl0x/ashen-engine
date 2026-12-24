@@ -551,7 +551,9 @@ inline CoreWornAt coreWornAt(const device CoreObject &o, uint facet, float3 wher
     CoreWornAt out = {};
     out.which = int4(-1);
     out.lone = all(char4(mine[0]->slide) == char4(-128)); // cut from one picture, and seen only with it
-    for (int c=0; c<3; ++c) out.inside |= all(char4(mine[c]->slide) == char4(-127)); // where no picture ever saw it
+    float3 told = 1.f;
+    for (int c=0; c<3; ++c) if (all(char4(mine[c]->slide) == char4(-127))) told[c] = 0.f; // where no picture ever saw it
+    const float heard = dot(told,where); out.inside = heard < .5f;
     turn = normalize(turn);
     float feature = 0.f;
     if (wear.kind.y) {
@@ -578,7 +580,7 @@ inline CoreWornAt coreWornAt(const device CoreObject &o, uint facet, float3 wher
             for (int c=0; c<3; ++c) {
                 const CoreSeen q = mine[c][k];
                 spot += where[c]*float2(ushort2(q.at)); seen += where[c]*float(q.seen); square += where[c]*float(q.facing);
-                if (!out.lone && !out.inside) slide += where[c]*float2(j ? char2(q.slide.xy) : char2(q.slide.zw));
+                if (!out.lone && told[c] > 0.f) slide += where[c]/max(heard,1e-3f)*float2(j ? char2(q.slide.xy) : char2(q.slide.zw));
             }
             out.at[at] = (spot/65535.f*2.f-.5f)*size+slide*(j ? 1.f-s : s)*size.y/2048.f;
             const float away = length(float2(j ? (1.f-s)*gap : s*gap,over)); square /= 255.f;
@@ -623,7 +625,7 @@ inline float4 coreWorn(const CoreWornAt in, const device CoreWear &wear, float3 
         const float step = clamp(deep*5.f-.5f,0.f,float(coreWornSteps-1)); const int low = min(int(step),coreWornSteps-2);
         const float3 even = mix(set.even[k*coreWornSteps+low].xyz,set.even[k*coreWornSteps+low+1].xyz,step-float(low));
         sum += t*dot_.rgb*mix(float3(1),even*rims[j],far);
-        total += t; sure += u; outside += u*saturate(.5f-.5f*edge)*(1.f-saturate((away-7.f)/8.f));
+        total += t; sure += u; outside += u*saturate(.5f-.5f*edge)*(1.f-saturate(j < 2 ? (away-13.f)/9.f : (away-7.f)/8.f));
     }
     if (in.lone) return float4(0,0,0,1);
     return float4(min(sum/total,.97f),saturate((outside/sure-.12f)/.7f));
