@@ -92,7 +92,7 @@ Bridge setup (terrain, visibility and shadow maps) takes about 12 seconds per ta
 - Bridge uses the original OpenGL renderer, not the Mac's Metal port, so lighting and effects follow the original rc6 release.
 - Export uses FFmpeg and libx264 instead of VideoToolbox. Files carry the same codec, profile, colour tags and keyframe interval.
 - Standard and film match the Mac's. High stands in for cinema with screen-space passes, so mirrors, glass and lit rooms look different from the Mac's traced rays. Glass in standard and film shows a tinted sky, as on the Mac.
-- [Bringing in a picture](PICTURES.md) or an [`.fbx` model](MODELS.md) and [sculpting](SCULPTING.md) need the Mac.
+- [Bringing in a picture](PICTURES.md) or a [3D model](MODELS.md) and [sculpting](SCULPTING.md) need the Mac.
 - Lamps light surfaces without casting shadows. On the Mac that is also true of the raster presets, and ray-lit ones add the shadows.
 - Swarms become ordinary triangles, up to 8 million in a scene. Cloth from `studio.cloth` needs the Mac, so [Standard](examples/standard.py) stops with a message here.
 - The MCP server identifies itself as `ashen-opengl`. Check the device and sample counts with `./run.sh agent capabilities`. Studio renders SDR at native resolution with the standard, film and high presets and `--geometry auto` or `--geometry original`. Ray-traced lighting, the cinema and master presets, HDR and MetalFX are Metal only; high is the closest Linux setting.
