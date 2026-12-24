@@ -770,9 +770,9 @@ def advance(name, change=None, final=False, near=None, wait=None, stop=False, wa
     more = {"final": True} if final else {}
     if near is not None:
         from . import watch
-        movie = film.movie
-        if not movie.is_file():
+        if not (seen := film.movie.is_file() and film or latest(folder, local)):
             raise Problem("near", "Draw the film first, then look closer")
+        movie = seen.movie
         shot = next((s for s in answer["shots"] if s["name"] == near), None)
         if shot is None and not re.fullmatch(r"\d+(\.\d+)?", str(near)):
             raise Problem("near", "Give a second of the film or a shot: "+", ".join(s["name"] for s in answer["shots"]))
@@ -835,6 +835,12 @@ def told(note, done):
     raise Problem(done["failed"]["path"], done["failed"]["message"])
 
 
+def latest(folder, local):
+    """The film as it was last drawn, small or finished."""
+    drawn = [f for f in (Film(folder, final, local) for final in (True, False)) if f.movie.is_file()] if (folder/"film.json").is_file() else []
+    return max(drawn, key=lambda f: f.movie.stat().st_mtime, default=None)
+
+
 def look(name, near=None, way="cli"):
     """Watch any movie and say what stands out."""
     import media
@@ -848,11 +854,9 @@ def look(name, near=None, way="cli"):
     elif local and Path(name).suffix.lower() in (*MOVIES, ".mkv", ".webm", ".avi"):
         movie = Path(name).expanduser().resolve()
     else:
-        folder = place(name, local)
-        drawn = [f for f in (Film(folder, final, local) for final in (True, False)) if f.movie.is_file()] if (folder/"film.json").is_file() else []
-        if not drawn:
+        film = latest(place(name, local), local)
+        if not film:
             raise Problem("movie", f"There is no film called {name} yet. Pass the path of a movie, a take or a film")
-        film = max(drawn, key=lambda f: f.movie.stat().st_mtime)
         movie, shots, cues = film.movie, shown(film), heard(film)
     (ROOT/"takes").mkdir(exist_ok=True)
     folder = Path(tempfile.mkdtemp(prefix="watch-", dir=ROOT/"takes"))

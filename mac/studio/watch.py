@@ -56,8 +56,10 @@ class Reel:
         step = max(1, round(self.fps/60))
         rows, self.bright, self.high, self.low, self.flat = [], [], [], [], []
         self.change, self.cells = [0.], []
-        before = None
+        before = kept = None
         self.rate = self.fps/step
+        # A film that stands still shimmers a little from its compression. Pictures half a second apart tell the difference.
+        self.half, self.drift = max(1, round(self.rate/2)), []
         for i, frame in enumerate(media.frames(path, w, h, gray=True)):
             if i % step:
                 continue
@@ -67,6 +69,10 @@ class Reel:
             self.low.append(float(np.percentile(x, 96)))
             if i//step % 6 == 0:
                 self.flat.append(self.empty(x))
+            if i//step % self.half == 0:
+                if kept is not None:
+                    self.drift.append(float(np.abs(x-kept).mean()))
+                kept = x
             if before is not None:
                 d = np.abs(x-before)
                 self.change.append(float(d.mean()))
@@ -174,9 +180,11 @@ def pictures(reel, shots, meant, fade_out):
             if .04 < still.mean() < .8 and np.median(d[~still]) > .35:
                 k = int(np.flatnonzero(still)[0])
                 found.append(finding("stutter", inside[k]/r, f"{name} stutters. {still.mean():.0%} of its frames repeat the one before.", "Draw it at the film's own frame rate, or pick a movie with as many frames a second.", shot=name))
-            for x, y in runs(d < .02):
-                if (y-x)/r > 1.2 and still.mean() >= .5 or (y-x)/r > 2.5:
-                    found.append(finding("still", inside[x]/r, f"Nothing moves in {name} from {clock(inside[x]/r)} to {clock(inside[y-1]/r)}.", "Let the camera drift or something in the scene live.", shot=name))
+            first, last = -(-int(inside[0])//reel.half), int(inside[-1])//reel.half
+            for x, y in runs(np.array(reel.drift[first:last]) < .3):
+                if (y-x)*reel.half/r >= min(2., .8*len(inside)/r):
+                    t0, t1 = (first+x)*reel.half/r, (first+y)*reel.half/r
+                    found.append(finding("still", t0, f"Nothing moves in {name} from {clock(t0)} to {clock(t1)}.", "Let the camera drift or something in the scene live.", shot=name))
                     break
         dark = runs(reel.low[a:b] < 9)
         for x, y in dark:
