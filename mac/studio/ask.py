@@ -48,7 +48,7 @@ ALIKE = {"word": "text title", "words": "text title", "letter": "text", "logo": 
          "crowd": "swarm", "grass": "swarm move wind", "many": "swarm", "copies": "swarm", "instance": "swarm", "human": "person sculpt", "character": "person sculpt bring",
          "woman": "person sculpt", "man": "person sculpt", "talk": "speech mouth", "lipsync": "speech mouth", "walk": "motion route move", "fbx": "model", "glb": "model", "gltf": "model",
          "music": "soundtrack sound score", "audio": "sound soundtrack", "song": "sound soundtrack", "voice": "speech dialogue", "slow-motion": "speed fps", "slowmo": "speed fps",
-         "4k": "size", "resolution": "size", "fast": "quality draft", "shake": "camera", "zoom": "fov camera", "join": "film shots", "edit": "film patch",
+         "sides": "several folder pictures", "angles": "several folder pictures sides", "turnaround": "several folder pictures sides", "4k": "size", "resolution": "size", "fast": "quality draft", "shake": "camera", "zoom": "fov camera", "join": "film shots", "edit": "film patch",
          "transition": "fade dissolve cut film", "folder": "film pictures", "rain": "spray swarm", "snow": "swarm dust", "particle": "sparks swarm dust", "ocean": "water", "sea": "water",
          "mirror": "reflection metallic", "color": "material color", "colour": "material color", "sun": "light", "night": "light stars zenith", "shader": "hook material surface metal"}
 PLAIN = set("a an the i to do does how can of in on for and or my me is it its with make want what which use using get have from be that this so at by as add put set "

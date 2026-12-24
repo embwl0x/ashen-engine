@@ -30,7 +30,7 @@ def pictures_in(folder):
 def given(folder):
     """The pictures of a folder when they show one thing from all round, by the sides in their names. None when they do not."""
     files = pictures_in(folder); sides = {p: side_of(p.stem) for p in files}; told = {round(turned(a)/20) % 18 for a in sides.values() if a is not None}
-    return sides if len(told) > 3 and sum(a is not None for a in sides.values()) >= .7*len(files) else None
+    return sides if len(told) > 3 and sum(a is not None for a in sides.values()) >= .7*len(files) or len(told) > 1 and None not in sides.values() else None
 
 
 def words(side):
