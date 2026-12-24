@@ -61,7 +61,7 @@ def validate(value, spec, path="$"):
             raise Problem(path, f"Expected {kind} in [{spec['minimum']}, {spec['maximum']}]")
     elif kind == "string":
         if not isinstance(value, str) or ("enum" in spec and value not in spec["enum"]):
-            raise Problem(path, "Choose " + ", ".join(spec.get("enum", ["a string"])))
+            raise Problem(path, "Choose " + (", ".join(f'"{word}"' for word in spec["enum"]) if "enum" in spec else "a string"))
         if "pattern" in spec and not re.fullmatch(spec["pattern"], value):
             raise Problem(path, "Expected a string matching " + spec["pattern"])
     elif kind == "boolean":
