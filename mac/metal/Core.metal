@@ -1405,24 +1405,6 @@ inline float3 living(CoreVaryings in, float3 n, float3 v, float3 p, float3 base,
 // Hair: a bright glint off the strand, light through it and a coloured second glint from inside.
 inline float bellCurve(float b, float x) { return exp(-.5f*x*x/(b*b))/(2.5066f*b); }
 inline float glance(float c) { return .0465f+.9535f*pow(1.f-c,5.f); }
-#if ASHEN_RT
-// Light from behind goes on through the strands in its way and takes their colour, so a
-// thin edge glows and a thick lock is dark. `much` is how far that light is behind.
-inline float3 throughHair(float3 origin, float3 point, float much, float dice, CoreWorld sceneAS, const device CoreObject *mesh) {
-    ray r; r.origin = origin; r.direction = normalize(point-origin); r.min_distance = .00035f; r.max_distance = length(point-origin)-.00035f;
-    CoreQuery query; query.assume_geometry_type(geometry_type::triangle); float3 left = float3(1.f);
-    for (int i=0; i<12 && r.min_distance<r.max_distance; ++i) {
-        auto hit = query.intersect(r,sceneAS); if (hit.type == intersection_type::none) return left;
-        const device CoreObject &o = mesh[hit.geometry_id]; const CoreHit s = coreHit(o,hit.primitive_id,hit.triangle_barycentric_coord); const float3 kind = coreFinish(o,s.corner.y);
-        if (kind.z > -10.5f || kind.z < -11.95f || kind.y >= 0.f) return left*emitterRay(origin+r.direction*(hit.distance-.0006f),point,sceneAS,mesh);
-        if (o.albedo.w >= 0.f) left *= much*.85f*sqrt(s.albedo);
-        const float on = min(1.f,8.f*max(left.r,max(left.g,left.b))); if (dice >= on) break; // the less is left, the fewer samples go on for it
-        left /= on; dice /= on;
-        r.min_distance = hit.distance+.0001f;
-    }
-    return float3(0.f);
-}
-#endif
 inline float3 living(CoreVaryings in, float3 n, float3 v, float3 p, float3 base, float3 fill, float emitter, constant CoreView &view
 #if ASHEN_RT
                      , CoreWorld sceneAS, const device CoreObject *mesh, CoreShadow shadow
@@ -1434,8 +1416,7 @@ inline float3 living(CoreVaryings in, float3 n, float3 v, float3 p, float3 base,
     for (int k=0; k<looks; ++k) {
         float4 dice = lifeDice(in.position.xy,at+float(k));
 #if ASHEN_RT
-        Arrival a = coming(p,facing,2.f,dice,view); const float much = smoothstep(0.f,.5f,-dot(v,a.direction));
-        a.light *= much > 0.f ? throughHair(p+facing*.00012f,a.target,much,dice.w,sceneAS,mesh) : float3(emitterRay(p+facing*.00012f,a.target,sceneAS,mesh));
+        Arrival a = arriving(p,facing,2.f,dice,view,sceneAS,mesh);
 #else
         Arrival a = arriving(p,facing,2.f,dice,view); a.light *= mix(.25f*smoothstep(-.5f,0.f,dot(v,a.direction)),1.f,emitter); // little of what a lock lets through goes straight on
 #endif
