@@ -424,7 +424,8 @@ inline float studioHash(float3 p) {
     return fract((p.x + p.y)*p.z);
 }
 
-inline float3 studioSky(float3 rgb, float3 ray, constant CoreView &view) {
+// `span` is how far apart two pixels look on it.
+inline float3 studioSky(float3 rgb, float3 ray, float2 span, constant CoreView &view) {
     float t = view.zenithAndTime.w;
     if (view.weather.y > 0) {
         float3 p = ray * 184.f;
@@ -433,7 +434,7 @@ inline float3 studioSky(float3 rgb, float3 ray, constant CoreView &view) {
         float d = length(fract(p) - .5f);
         // Convolve the Gaussian core with the pixel footprint. Compensate
         // for its wider profile so stars don't pulse during a slow pan.
-        float2 span = float2(length(dfdx(p)),length(dfdy(p)));
+        span *= 184.f;
         float width = 1.f+62.f*dot(span,span)/(12.f*max(1.f,view.shutter.w));
         float sparkle = exp(-d*d*(62.f/width)) * smoothstep(.87f, 1.f, h)/width;
         sparkle *= 1.f-smoothstep(.34f,.5f,d);
@@ -505,9 +506,10 @@ fragment float4 coreSky(CoreSky in [[stage_in]], constant CoreView &view [[buffe
     float3 ray = normalize(farPoint.xyz / farPoint.w - view.eyeAndPlane.xyz);
     float3 sky = mix(view.horizonAndFog.xyz, view.zenithAndTime.xyz, pow(max(0.f, ray.z), .58f));
     float sun = max(dot(ray, view.directionAndPower.xyz), 0.f);
-    sky += float3(.25, .17, .08) * pow(sun, 24.f)
-         + float3(.6, .51, .32) * smoothstep(.9994f, .99983f, sun);
-    sky = studioSky(sky, ray, view);
+    // It has the colour of its light, and one that gives little is a moon.
+    sky += (float3(.25, .17, .08) * pow(sun, 24.f) + float3(.6, .51, .32) * smoothstep(.9994f, .99983f, sun))
+         * min(view.sunlightAndAmbient.xyz/float3(1.f,.86f,.67f),1.6f) * pow(min(1.f,view.directionAndPower.w),.45f);
+    sky = studioSky(sky, ray, float2(length(dfdx(ray)),length(dfdy(ray))), view);
     // inverseCamera already includes the jitter for world-space rays. Screen
     // shaders using in.ndc need the same subpixel sample position.
     in.ndc += view.shutter.xy;
@@ -973,6 +975,7 @@ inline float3 traceLight(float3 from, float3 dir, CoreWorld sceneAS,
     if (hit.type == intersection_type::none) {
         float3 env = mix(view.horizonAndFog.xyz, view.zenithAndTime.xyz, pow(saturate(dir.z),.58f));
         float sun = view.lamp.w>0.f ? 0.f : pow(saturate(dot(dir,view.directionAndPower.xyz)),340.f);
+        if (glossy) env = studioSky(env,dir,float2(2.f/(length(float3(view.camera[0][1],view.camera[1][1],view.camera[2][1]))*view.viewportAndFlags.y)),view); // a mirror shows its clouds and stars too
         return pow(max(float3(0),env),float3(2.2f)) * (glossy ? 1.f : view.sunlightAndAmbient.w)
              + (glossy ? sun * view.directionAndPower.w * view.sunlightAndAmbient.xyz : float3(0));
     }
@@ -1751,10 +1754,6 @@ fragment CoreSurfaceResult coreSurface(CoreVaryings in [[stage_in]],
     const float share_ = 1.f;
     float3 radiance = (view.sunlightAndAmbient.w*sky*crease+lit*emitter.energy*nl)*base*(1.f-metalness)
                     + mirrored*around + lit*emitter.energy*coreGloss(n,v,light,wide,face);
-#elif ASHEN_TRACE
-    float3 radiance = view.sunlightAndAmbient.w * sky * base * crease
-                    + lit * emitter.energy * (base*nl + spec*nl*2.8f);
-    radiance += metalness * (.08f+.28f*rim)*sky*base*crease;
 #else
     // Metal has no colour of its own but what it mirrors. The rest is lit as paint is.
     const float3 face = mix(float3(.04f),base,metalness);
@@ -1803,9 +1802,7 @@ fragment CoreSurfaceResult coreSurface(CoreVaryings in [[stage_in]],
     // Film draws its shadow rays from all the lamps, each in proportion to the
     // light it would give, so a room full of lamps costs no more than one. A
     // single picture has no other samples to lean on and tests every lamp.
-#if ASHEN_PAINT || !ASHEN_TRACE
     const float3 seen_ = reflect(-v,dot(n,v) < 0.f ? -n : n);
-#endif
     const int draws = view.shutter.w > 8.f ? 1 : view.shutter.w > 2.f ? 4 : 0;
     const int looks = draws ? 1 : 8;
     for (int k=0; k<(unlit || ASHEN_LIFE ? 0 : max(draws,looks)); ++k) {
@@ -1822,7 +1819,6 @@ fragment CoreSurfaceResult coreSurface(CoreVaryings in [[stage_in]],
             if (facing <= 0.f || max(e.r,max(e.g,e.b))*facing < .0004f) continue;
             float width = lamp.from.w*lamp.from.w/d2, sharp = power/(1.f+power*(variance+.25f*width));
             float lobe = pow(saturate(dot(n,normalize(normalize(d)+v))),sharp)*(sharp+2.f)/(power+2.f);
-#if ASHEN_PAINT || !ASHEN_TRACE
             // A tube leaves one clean streak, however few of its points are tried.
             float gain; const float3 g = lampGlint(lamp,p,seen_,wide,gain), way = normalize(g);
             const float3 glint = share_ > 0.f ? lampLight(lamp,way,dot(g,g))*gain*coreGloss(n,v,way,wide,face) : float3(0);
@@ -1830,9 +1826,6 @@ fragment CoreSurfaceResult coreSurface(CoreVaryings in [[stage_in]],
             e = (e*facing*base*(1.f-metalness)+glint)/float(max(draws,looks));
 #else
             e = mix(e*facing*(base+2.8f*.055f*lobe*(1.f-.72f*roughness)),glint,share_)/float(max(draws,looks));
-#endif
-#else
-            e *= facing*(base+2.8f*lobe*(1.f-.72f*roughness)*mix(float3(.055),base,metalness))/float(max(draws,looks));
 #endif
 #if ASHEN_RT
             if (draws) {
@@ -1860,11 +1853,14 @@ fragment CoreSurfaceResult coreSurface(CoreVaryings in [[stage_in]],
     float3 facing = dot(n,v) < 0 ? -n : n;
     float3 origin = ground + facing * max(.0009f, length(p)*.00001f);
 #endif
-#if ASHEN_RT && (ASHEN_PAINT || !ASHEN_TRACE)
+#if ASHEN_RT
     // What is really there takes the place of the guess, as far as the lobe is narrow enough to look for it.
     const float most = max(mirrored.r,max(mirrored.g,mirrored.b));
-#if ASHEN_TRACE
+#if ASHEN_TRACE && ASHEN_PAINT
     const float sharp_ = most > .012f ? 1.f-smoothstep(.5f,.85f,roughness) : 0.f, coat = 0.f;
+#elif ASHEN_TRACE
+    // Brushed metal and mirrors are looked for further down.
+    const float sharp_ = brush > 0.f || in.reflection > 0.f ? 0.f : share_*(1.f-smoothstep(.5f,.85f,roughness))*smoothstep(.06f,.14f,most), coat = 0.f;
 #else
     // Film looks for it in metal, at a slant, and in mirrors that lie in no mirror plane.
     const float sharp_ = share_*(1.f-smoothstep(.5f,.85f,roughness))*smoothstep(.06f,.14f,most);
@@ -1892,7 +1888,7 @@ fragment CoreSurfaceResult coreSurface(CoreVaryings in [[stage_in]],
 #endif
 #if ASHEN_TRACE
     float gloss = 1.f - roughness;
-    float mirrorWeight = max(in.reflection, metalness*(.18f+.78f*gloss*gloss));
+    float mirrorWeight = max(in.reflection, brush > 0.f || in.reflection > 0.f ? metalness*(.18f+.78f*gloss*gloss) : 0.f);
     mirrorWeight = mix(mirrorWeight,fresnel,transmission);
     float3 ideal = reflect(-v,facing);
     float3 dx = dfdx(ideal), dy = dfdy(ideal);
