@@ -60,4 +60,8 @@ For an engine improvement pass, choose the first open item in scope or a documen
 - [x] **GPU geometry.** Compared 47 frames from 24 raster, reflection, GI and HDR cases at 960 × 540 with the previous renderer. In the frame that changed most, a Halo reflection frame, 0.055% of pixels differed by more than four levels. Confirmed that meshes edited in place redraw correctly and that memory stays level over 240 moving ray-traced poses.
 - [x] **Agent experience.** From an extracted Mac package, directed a rotating tinted bottle with a gold cap. Used the existing Python environment and native build. Discovered `transmission`, corrected an out-of-range value using the error path, rendered 48 frames from one JSON request and changed only the tint by revision ID. Confirmed the same material range and view tracks through MCP and inspected the reverse shot at 1.2 s.
 
+## Linux solid lettering
+
+- [x] **Raised text.** On a GeForce MX330 at 480 × 270, [Titles](examples/titles.py) went from a Mac-only error on `f5a3634` to a Film preview at 4 s with separately placed letters and a floor reflection. [Solid letters](examples/solid-letters.json) at High showed the holes in B, O and D and shadows on the floor. The bundled-font O test checks a closed mesh with a hole. The Standard `start` control at 160 × 90 and 0.8 s matched the baseline PNG byte for byte. Font substitution and mixed-direction layout can differ across systems.
+
 See [Features](FEATURES.md) for available capabilities and [Characters](CHARACTERS.md) for placement and rig limits.

@@ -1,0 +1,55 @@
+"""Linux solid type through the same JSON and Python entry points as a shot."""
+import unittest
+from unittest.mock import patch
+
+import numpy as np
+
+from studio import letters
+
+
+class SolidType(unittest.TestCase):
+    def test_closed_bevel_with_counter(self):
+        # Pillow carries this font even on a worker with no system fonts.
+        with patch("studio.type_mesh.face", return_value=None):
+            mesh = letters.solid("O", font="bundled", depth=.2, bevel=.025)
+        self.assertFalse(mesh.positions.flags.writeable)
+        np.testing.assert_allclose(np.ptp(mesh.positions[:, 1]), .2, atol=1e-6)
+        np.testing.assert_allclose(np.linalg.norm(mesh.normals, axis=1), 1, atol=1e-5)
+        self.assertTrue(np.any((mesh.normals[:, 1] < -.1) & (mesh.normals[:, 1] > -.99)))
+        # Weld by position. Each edge must have exactly one opposite and the
+        # Euler characteristic of an extruded O (a torus) must be zero.
+        vertices, ids = np.unique(mesh.positions, axis=0, return_inverse=True)
+        faces = ids.reshape(-1, 3)
+        edges = np.stack((faces, np.roll(faces, -1, axis=1)), axis=2).reshape(-1, 2)
+        forward = np.unique(edges, axis=0)
+        self.assertEqual(len(forward), len(edges))
+        np.testing.assert_array_equal(forward, np.unique(edges[:, ::-1], axis=0))
+        self.assertEqual(len(vertices) - len(edges)//2 + len(faces), 0)
+
+    def test_layout_and_pivots(self):
+        from studio.direct import Stage
+        stage = Stage(0, 1)
+        a, b, c = stage.text("H H\nH", align="left", letters=True, spacing=.15, bevel=0)
+        self.assertGreater(b.position[0] - a.position[0], 1)
+        self.assertLess(c.position[2], a.position[2] - 1)
+        self.assertAlmostEqual(a.position[0], c.position[0])
+        np.testing.assert_allclose(a.mesh.positions.max(0) + a.mesh.positions.min(0), 0, atol=1e-5)
+        left = letters.solid("H", align="left")
+        right = letters.solid("H", align="right")
+        self.assertGreater(left.positions[:, 0].mean(), 0)
+        self.assertLess(right.positions[:, 0].mean(), 0)
+        self.assertIs(left, letters.solid("H", align="left"))
+        self.assertEqual(letters.singles("   "), [])
+        with self.assertRaisesRegex(ValueError, "bevel"):
+            letters.solid("H", depth=.1, bevel=.2)
+
+    def test_json_text_draws(self):
+        from ashen_core import Renderer
+        from studio.scene import Shot
+        shot = Shot(dict(version="1", duration=1,
+                         camera=dict(eye=[0,-3,.5], target=[0,0,.5], fov=40),
+                         materials={"red": dict(color="#ff1800", emission=1)},
+                         objects={"word": dict(shape="text", text="OH", material="red")}))
+        with Renderer(128, 80, 128, 1) as renderer:
+            frame = renderer.render(*shot.frame(0)).astype(int)
+        self.assertGreater(np.count_nonzero(frame[:, :, 0] - frame[:, :, 1] > 80), 150)

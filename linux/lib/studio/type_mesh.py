@@ -1,0 +1,200 @@
+"""Shape Studio text with HarfBuzz and extrude its outlines in the XZ plane."""
+from functools import lru_cache
+from itertools import groupby
+from pathlib import Path
+import unicodedata
+
+import numpy as np
+import shapely as sh
+from shapely.affinity import translate
+import uharfbuzz as hb
+
+from ashen_core import Mesh
+from .letters import face, instead, opened
+from .world import settle
+
+
+@lru_cache(maxsize=32)
+def _font(which):
+    if which is None:
+        return hb.Font(hb.Face(opened(None, 64).font_bytes))
+    path, index, style = which
+    font = hb.Font(hb.Face(Path(path).read_bytes(), index))
+    if style:
+        for i, instance in enumerate(font.face.named_instances):
+            if font.face.get_name(instance.subfamily_name_id) == style:
+                font.var_named_instance = i
+                break
+    return font
+
+
+class _Pen:
+    """Approximate curves to within a small fraction of a capital's height."""
+    def __init__(self, tolerance):
+        self.paths = []
+        self.tolerance = tolerance
+
+    def moveTo(self, point):
+        self.paths.append([point])
+
+    def lineTo(self, point):
+        self.paths[-1].append(point)
+
+    def closePath(self):
+        self.lineTo(self.paths[-1][0])
+
+    def _curve(self, *controls):
+        points = np.asarray([self.paths[-1][-1], *controls])
+        # Bound the chord error using the second differences of the controls.
+        bend = np.linalg.norm(np.diff(points, n=2, axis=0), axis=1).max()
+        steps = max(1, int(np.ceil(np.sqrt(bend / self.tolerance))))
+        t = (np.arange(1, steps + 1) / steps)[:, None, None]
+        while points.shape[-2] > 1:
+            points = (1-t)*points[..., :-1, :] + t*points[..., 1:, :]
+        self.paths[-1].extend(points[:, 0].tolist())
+
+    qCurveTo = curveTo = _curve
+
+
+@lru_cache(maxsize=1024)
+def _glyph(which, glyph):
+    font = _font(which)
+    pen = _Pen(font.face.upem * .00035)
+    font.draw_glyph_with_pen(glyph, pen)
+    # Subdivide intersecting contours first. The nonzero winding rule keeps
+    # overlapping strokes filled while preserving counters such as the two in B.
+    rings = [sh.LinearRing(p) for p in pen.paths if len(p) >= 4]
+    if not rings:
+        return sh.Polygon()
+    regions = sh.get_parts(sh.polygonize(sh.get_parts(sh.unary_union(rings))))
+    inside = sh.contains(sh.polygons(rings)[:, None], sh.point_on_surface(regions))
+    winding = np.where(sh.is_ccw(rings), 1, -1) @ inside
+    return sh.unary_union(regions[winding != 0])
+
+
+def _layout(text, font, align, spacing, line):
+    own = face(font)
+    primary = _font(own)
+    height = primary.get_glyph_extents(primary.get_nominal_glyph(ord("H")) or 0)
+    em = primary.face.upem / height.y_bearing if height and height.y_bearing > 0 else 1.4
+    for row, words in enumerate(text.split("\n")):
+        runs = []
+        for char in words.rstrip():
+            which = runs[-1][0] if runs and unicodedata.combining(char) else instead(own, char)
+            if not runs or which != runs[-1][0]:
+                runs.append((which, []))
+            runs[-1][1].append(char)
+        placed, x = [], 0.
+        for which, chars in runs:
+            f = _font(which)
+            scale = em / f.face.upem
+            buf = hb.Buffer()
+            buf.add_str("".join(chars))
+            buf.guess_segment_properties()
+            hb.shape(f, buf, {"liga": False, "clig": False} if spacing else {})
+            pairs = zip(buf.glyph_infos, buf.glyph_positions)
+            for _, group in groupby(pairs, lambda pair: pair[0].cluster):
+                pieces = []
+                for info, pos in group:
+                    shape = _glyph(which, info.codepoint)
+                    if not shape.is_empty:
+                        flat = sh.transform(shape, lambda p: p*scale)
+                        pieces.append(translate(flat, x + pos.x_offset*scale, pos.y_offset*scale))
+                    x += pos.x_advance*scale
+                if pieces:
+                    placed.append(sh.unary_union(pieces))
+                x += spacing
+        shift = -(x-spacing) * {"left": 0, "center": .5, "right": 1}[align]
+        for shape in placed:
+            yield translate(shape, shift, -row*line*em)
+
+
+def _cap(shape, y, back=False):
+    triangles = sh.get_parts(sh.constrained_delaunay_triangles(shape))
+    flat = sh.get_coordinates(sh.orient_polygons(triangles, exterior_cw=back)).reshape(-1, 4, 2)[:, :3]
+    xyz = np.empty((*flat.shape[:2], 3))
+    xyz[:, :, [0, 2]] = flat
+    xyz[:, :, 1] = y
+    return xyz
+
+
+def _extrude(shape, depth, bevel):
+    # Orient all exterior and hole edges with ink on their left.
+    rings = sh.get_rings(sh.get_parts(sh.orient_polygons(shape)))
+    edges = np.concatenate([np.stack((p[:-1], p[1:]), 1) for p in map(sh.get_coordinates, rings)])
+    front, back = -depth/2, depth/2
+    parts = [_cap(shape, back, back=True)]
+    # Inset the front in three steps. Narrow strokes may end before the
+    # requested radius, so limit the bevel to leave a readable front face.
+    while bevel > 1e-6 and sh.buffer(shape, -bevel, quad_segs=3).area < .3*shape.area:
+        bevel *= .5
+    if bevel <= 1e-6:
+        bevel = 0
+    if bevel < depth:
+        sides = np.empty((len(edges), 4, 3))
+        sides[:, :, [0, 2]] = edges[:, [0, 0, 1, 1]]
+        sides[:, :, 1] = [front+bevel, back, back, front+bevel]
+        parts.append(sides[:, [0,1,2,0,2,3]].reshape(-1, 3, 3))
+    if bevel:
+        outer, y = shape, front+bevel
+        for angle in np.linspace(0, np.pi/2, 4)[1:]:
+            inner = sh.buffer(shape, -bevel*(1-np.cos(angle)), quad_segs=3)
+            next_y = front + bevel*(1-np.sin(angle))
+            strip = _cap(outer.difference(inner), y)
+            coords = strip[:, :, [0, 2]].reshape(-1, 2)
+            on_inner = sh.intersects_xy(inner, coords[:, 0], coords[:, 1])
+            strip[:, :, 1][on_inner.reshape(-1, 3)] = next_y
+            parts.append(strip)
+            outer, y = inner, next_y
+        shape = outer
+    parts.append(_cap(shape, front))
+    xyz = np.concatenate(parts).astype("f4")
+    normals = np.cross(xyz[:, 1]-xyz[:, 0], xyz[:, 2]-xyz[:, 0])
+    lengths = np.linalg.norm(normals, axis=1)
+    keep = lengths > 0
+    return settle(Mesh(xyz[keep].reshape(-1, 3), np.repeat(normals[keep]/lengths[keep,None], 3, 0)))
+
+
+def _batches(shapes):
+    """Fuse overlapping strokes, then tessellate disconnected parts in bounded batches."""
+    parts = sh.get_parts(sh.disjoint_subset_union_all(shapes))
+    batch, count = [], 0
+    for polygon in parts:
+        batch.append(polygon)
+        count += sh.get_num_coordinates(polygon)
+        if count >= 4000:
+            yield sh.MultiPolygon(batch)
+            batch, count = [], 0
+    if batch:
+        yield sh.MultiPolygon(batch)
+
+
+@lru_cache(maxsize=8)
+def build(text, font, depth, bevel, align, spacing, line, separate):
+    if not isinstance(text, str) or len(text) > 5000:
+        raise ValueError("Text is up to 5,000 letters between quotes")
+    if align not in ("left", "center", "right"):
+        raise ValueError("Align text left, center or right")
+    for name, v, lo, hi in (("depth",depth,.001,20), ("bevel",bevel,0,depth),
+                            ("spacing",spacing,-1,20), ("line",line,.1,20)):
+        if not lo <= v <= hi:
+            raise ValueError(f"Choose a {name} from {lo} to {hi}")
+    shapes = _layout(text, font, align, spacing, line)
+    result, total = [], 0
+    for shape in shapes if separate else _batches(list(shapes)):
+        if separate:
+            x, z = np.asarray(shape.bounds).reshape(2, 2).mean(0)
+            shape = translate(shape, -x, -z)
+        mesh = _extrude(shape, depth, bevel)
+        total += len(mesh.positions)//3
+        if total > 750000:
+            raise ValueError("Reduce the lettering to 750,000 triangles or fewer. Try bevel=0")
+        result.append((mesh, np.array([x, 0., z])) if separate else mesh)
+    if separate:
+        return result
+    if not result:
+        return settle(Mesh(np.eye(3, dtype='f4')*1e-6, np.tile([0,-1,0], (3,1))))
+    if len(result) == 1:
+        return result[0]
+    return settle(Mesh(np.concatenate([m.positions for m in result]),
+                       np.concatenate([m.normals for m in result])))
