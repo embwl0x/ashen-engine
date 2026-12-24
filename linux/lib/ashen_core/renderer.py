@@ -203,6 +203,7 @@ class Renderer:
         self._geometry_key = self._packed = self._loaded = self._sunlit = self._lamplit = self._seen = None
         self._turns = (None,)                            # how many lamps, and which of them share the maps
         self._paints = {}
+        self._pictures = {}
         self._white = None
         # Custom GLSL can read gl_PrimitiveID, which restarts on each draw.
         self._batch_paint = source is None
@@ -372,11 +373,37 @@ class Renderer:
         return self._device.copy()
 
     def _release_paints(self, keep=()):
-        for key in self._paints.keys() - keep:
-            _, maps = self._paints.pop(key)
-            for texture in maps:
-                if texture is not None:
-                    texture.release()
+        self._paints.clear()
+        for key in self._pictures.keys() - keep:
+            _, _, texture = self._pictures.pop(key)
+            texture.release()
+
+    def _load_paints(self, paints):
+        # Imported images are read-only. Different material settings can use
+        # the same pixels, but color and data maps need different GL formats.
+        # Writable images stay scoped to their paint, as for video frames.
+        needed, slots = {}, {}
+        for paint in paints:
+            if paint is None or id(paint) in slots:
+                continue
+            keys = slots[id(paint)] = []
+            for i, image in enumerate(paint.pictures):
+                key = None
+                if image is not None:
+                    owner = paint if image.flags.writeable else None
+                    key = id(image), i in (0, 3), id(owner)
+                    needed[key] = image, owner
+                keys.append(key)
+        self._release_paints(needed)
+        if slots and self._white is None:
+            self._white = self._keep(self.ctx.texture((1, 1), 4, bytes([255])*4))
+        # Keep references to the identity keys and publish bindings only
+        # after every upload succeeds. A retry can reuse completed uploads.
+        for key, (image, owner) in needed.items():
+            if key not in self._pictures:
+                self._pictures[key] = image, owner, self._picture(image, key[1])
+        for paint_id, keys in slots.items():
+            self._paints[paint_id] = [None if k is None else self._pictures[k][2] for k in keys]
 
     def close(self):
         with self._lock:
@@ -569,16 +596,7 @@ class Renderer:
             self._uploads.callback(obj.release)
             return obj
 
-        needed = {id(paint): paint for paint in geometry.paints if paint is not None}
-        self._release_paints(needed)
-        if needed and self._white is None:
-            self._white = self._keep(ctx.texture((1, 1), 4, bytes([255])*4))
-        for key, paint in needed.items():
-            if key not in self._paints:
-                maps = []
-                self._paints[key] = paint, maps
-                for i, image in enumerate(paint.pictures):
-                    maps.append(None if image is None else self._picture(image, i in (0, 3)))
+        self._load_paints(geometry.paints)
         self._vaos = {}
         if len(geometry.vertices):
             buffer = own(ctx.buffer(geometry.vertices.tobytes()))
@@ -599,7 +617,7 @@ class Renderer:
         program = self._program(name+" paint")
         for uniform, at in (("paintColor", 0), ("paintMatter", 4), ("paintLight", 8)):
             _set(program, uniform, tuple(paint.numbers[at:at+4]))
-        maps = self._paints[id(paint)][1]
+        maps = self._paints[id(paint)]
         _set(program, "hasNormalMap", maps[2] is not None)
         for uniform, texture in zip(PAINT_MAPS, maps):
             if uniform in program:
@@ -609,10 +627,14 @@ class Renderer:
         # Base and glow store display colors. Finish and normal maps store linear data.
         texture = self.ctx.texture(rgba.shape[1::-1], 4, np.ascontiguousarray(rgba).tobytes(),
                                    internal_format=0x8C43 if srgb else 0x8058)
-        texture.build_mipmaps()
-        texture.filter = gl.LINEAR_MIPMAP_LINEAR, gl.LINEAR
-        texture.anisotropy = min(8., self.ctx.max_anisotropy)
-        return texture
+        try:
+            texture.build_mipmaps()
+            texture.filter = gl.LINEAR_MIPMAP_LINEAR, gl.LINEAR
+            texture.anisotropy = min(8., self.ctx.max_anisotropy)
+            return texture
+        except BaseException:
+            texture.release()
+            raise
 
     def _render(self, name, geometry, chosen, most=0):
         """Draw the chosen parts of a pose with the caster or the surface program."""

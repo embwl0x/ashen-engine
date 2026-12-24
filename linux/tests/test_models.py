@@ -149,6 +149,62 @@ class ImportedModels(unittest.TestCase):
             mesh.paint = original
             np.testing.assert_array_equal(renderer.render(*shot.frame(0)), reference)
 
+    def test_retry_partial_upload_and_reuse_maps_across_tints(self):
+        from ashen_core import Renderer
+        from studio import models
+        from studio.paint import Paint
+        from studio.scene import Shot
+        name, _ = models.take_in(panel(self.folder))
+        shot = Shot(models.stage(name, ([-1,-.1,0],[2,.1,2]), {"clip":"none"}))
+        mesh = next(iter(models.load(name).meshes.values()))
+        original = mesh.paint
+        with Renderer(128,80,128,1) as r:
+            upload = r._picture
+
+            def interrupt(image, srgb):
+                if image is original.pictures[1]:
+                    raise RuntimeError("interrupted upload")
+                return upload(image, srgb)
+
+            with patch.object(r, "_picture", side_effect=interrupt):
+                with self.assertRaisesRegex(RuntimeError, "interrupted upload"):
+                    r.render(*shot.frame(0))
+            with patch.object(r, "_picture", wraps=upload) as uploads:
+                reference = r.render(*shot.frame(0))
+                self.assertEqual(uploads.call_count, 3)
+                tint = original.numbers.copy()
+                tint[:3] *= .1
+                with patch.object(mesh, "paint", Paint(original.pictures, tint)):
+                    darker = r.render(*shot.frame(0))
+                self.assertGreater(np.count_nonzero(reference != darker), 100)
+                np.testing.assert_array_equal(reference, r.render(*shot.frame(0)))
+                self.assertEqual(uploads.call_count, 3)
+                self.assertEqual(r.ctx.error, "GL_NO_ERROR")
+
+    def test_map_color_space_lifetime_and_writable_frames(self):
+        from ashen_core import Renderer
+        from studio.paint import Paint
+        image = np.full((8,8,4), 128, "u1")
+        image.flags.writeable = False
+        paint = Paint([image]*4, np.ones(16))
+        with Renderer(64,36,128,1) as r, patch.object(r, "_picture", wraps=r._picture) as upload:
+            r._load_paints([paint])
+            base, finish, normal, glow = r._paints[id(paint)]
+            self.assertIs(base, glow)
+            self.assertIs(finish, normal)
+            self.assertIsNot(base, finish)
+            self.assertEqual([call.args[1] for call in upload.call_args_list], [True, False])
+            r._load_paints([])
+            self.assertFalse(r._pictures)
+            pixels = image.copy()
+            for value in (20, 240):
+                pixels[:] = value
+                frame = Paint([pixels, None, None, None], paint.numbers)
+                r._load_paints([frame])
+                self.assertEqual(r._paints[id(frame)][0].read(), pixels.tobytes())
+            self.assertEqual(upload.call_count, 4)
+        self.assertFalse(r._pictures)
+
     def test_plain_obj_and_saved_name(self):
         from ashen_core import Renderer
         from studio import agent, models
