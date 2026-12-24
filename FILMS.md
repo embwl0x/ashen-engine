@@ -15,7 +15,7 @@ That draws the film that ships with Ashen, four shots around a lighthouse. Use a
 | Field | What it holds |
 | --- | --- |
 | `look` | One picture of the whole film: six moments of every shot, the sound and the motion on one time line. What was found is marked on it. |
-| `found` | What a person would notice, each with `at` in seconds, `what` it is and how to `fix` it |
+| `found` | What a person would notice, each with `at` in seconds, `what` it is and how to `fix` it. Shots from JSON scenes are also checked for [hidden faces, cut-off heads and feet off the floor](STUDIO.md#what-a-viewer-would-notice). |
 | `do`, `next` | The one thing to do now, and the exact line to run after it |
 | `movie` | The film so far. A small draft first, the finished one after `--final`. |
 | `share`, `phone` | Smaller copies made with the finished film: one to upload, one to send to a phone |

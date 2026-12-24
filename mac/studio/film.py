@@ -803,7 +803,7 @@ def finish(film, pieces, state):
     state["doing"] = "watching"
     write(work/"now.json", state)
     seen = watch.film(movie, film.folder/("look-final.jpg" if film.final else "look.jpg"), shots=shown(film), cues=cues, silent=film.doc.get("sound") is False,
-                      fade_out=film.doc.get("fade_out", 0), title=film.doc.get("title", movie.stem))
+                      fade_out=film.doc.get("fade_out", 0), title=film.doc.get("title", movie.stem), known=noticed(film))
     return dict(files, **seen)
 
 
@@ -1047,6 +1047,20 @@ def look(name, near=None, way="cli"):
     seen = watch.film(movie, folder/"look.jpg", shots=shots, cues=cues)
     seen["found"] = seen["found"][:12]
     return dict(answer, **seen, do="Look at the sheet. "+(seen["found"][0]["what"]+" "+seen["found"][0]["fix"] if seen["found"] else "Nothing stands out."))
+
+
+def noticed(film):
+    """What is hidden, cut off or hanging in the air in the JSON scenes, by the name of the shot and in film time."""
+    from .notice import look
+    from .scene import Shot
+    found = []
+    for s in film.shots:
+        if s["kind"] == "scene" and "place" not in s:
+            with redirect_stdout(sys.stderr):
+                seen = look(Shot(s["data"]), film.wide/film.high, s["from"], s["from"]+s["seconds"])
+            found += [dict(f, id=f"{s['name']} {f['id']}", at=round(s["start"]/film.fps+f["at"]-s["from"], 3), shot=s["name"],
+                           what=f"In {s['name']}, {f['what']}") for f in seen.get("found", [])]
+    return found
 
 
 def shown(film):

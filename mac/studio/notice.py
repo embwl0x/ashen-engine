@@ -491,13 +491,14 @@ def seen(shot, scene, camera, aspect, time):
 
 
 # ---- the whole shot -----------------------------------------------------------------------------
-def look(shot, aspect):
-    """Look through a shot. Gives `found`, a list as `watch` gives it, when there is something to say,
+def look(shot, aspect, start=0., end=None):
+    """Look through a shot, or through the part of it that a film shows. Gives `found`, a list as `watch` gives it, when there is something to say,
     and `looked` when it could not look as often as it wanted to."""
-    length = shot.data["duration"]
-    edges = [0., *[c["at"] for c in shot.data.get("cuts", [])], length]
+    end = shot.data["duration"] if end is None else end
+    length = end-start
+    edges = [start, *[c["at"] for c in shot.data.get("cuts", []) if start < c["at"] < end], end]
     want = float(np.clip(round(length/EVERY), LEAST, MOST))
-    t, looks, called, out = 0., [], {}, {}
+    t, looks, called, out = start, [], {}, {}
 
     def see(time):
         now = Moment(shot, *shot.frame(time), aspect, time)
@@ -508,11 +509,11 @@ def look(shot, aspect):
                     shown={k: len(q.dots) > 0 and now.cover(q, q.dots, .1*q.size)[0] < .98 for k, q in now.people.items()})
     try:
         see(t)                                        # what is needed once is read in
-        start, t = perf_counter(), length*.5
+        began, t = perf_counter(), start+length*.5
         see(t)
-        can = min(want, BUDGET/(perf_counter()-start))
+        can = min(want, BUDGET/(perf_counter()-began))
         if can < 2:
-            return {"looked": f"Did not look for faults, because one moment of this scene takes {perf_counter()-start:.1f} s."}
+            return {"looked": f"Did not look for faults, because one moment of this scene takes {perf_counter()-began:.1f} s."}
         parts = [(a, b, max(2, round(can*(b-a)/length))) for a, b in zip(edges, edges[1:])]
         for i, (a, b, n) in enumerate(parts):
             for k in range(n):

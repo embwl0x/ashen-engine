@@ -391,8 +391,8 @@ def cuts(reel):
     return [i for i in kept[:199] if same[i][1] < .62 and same[i][1] < min(same[i][0], same[i][2])-.12]
 
 
-def film(path, look, *, shots=None, cues=(), silent=False, fade_out=0, title=""):
-    """Watch a movie from start to end. Gives the sheet and what stands out, the worst first."""
+def film(path, look, *, shots=None, cues=(), silent=False, fade_out=0, title="", known=()):
+    """Watch a movie from start to end. Gives the sheet and what stands out, the worst first. `known` was found before."""
     path = Path(path)
     reel = Reel(path)
     if not shots:
@@ -401,7 +401,7 @@ def film(path, look, *, shots=None, cues=(), silent=False, fade_out=0, title="")
     heard, info = listen(path, reel, cues, silent)
     meant = [c["at"] for c in cues if c["kind"] not in ("footstep", "rise")]+(info["hits"] if info else [])
     found = pictures(reel, shots, meant, fade_out)
-    found = sorted(found+heard, key=lambda f: (not f["wrong"], f["at"]))
+    found = sorted([*known, *found, *heard], key=lambda f: (not f["wrong"], f["at"]))
     sheet(look, reel, shots, found, info, cues, title)
     out = dict(look=str(look), found=[{k: v for k, v in f.items() if k != "pair"} for f in found])
     if info:
