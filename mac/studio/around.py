@@ -182,6 +182,21 @@ def covered(pictures, views, grid, known, limit, floor, rounds=3, reach=5., tell
     return known
 
 
+def jaw(pictures, views, grid, known, face, joints, tell=lambda *a: None):
+    """A chin that a few pictures draw lower would hang as a shelf before the neck, and it shows from every other side. Under the mouth most of them decide."""
+    if face is None or joints is None: return known
+    mouth, neck = face[:, 2].min(), joints["neck_1_joint"]; p = grid.at; at = np.flatnonzero((p[:, 2] < mouth) & (p[:, 2] > neck[2]+4) & (np.abs(p[:, 0]-face[:, 0].mean()) < 7) & (p[:, 1] < neck[1]) & (p[:, 1] > face[:, 1].min()-1))
+    own = {k: q.give for k, q in pictures.items()}
+    for q in pictures.values(): q.give = None
+    out = dict(zip(pictures, POOL.map(lambda k: beyond(pictures[k], views[k], p[at]), pictures))); cut = np.sum([a > .3 for a in out.values()], 0) >= max(3, .3*len(pictures)); tell("jaw", int(cut.sum()))
+    for k, q in pictures.items():
+        q.give = own[k]; m = cut & (out[k] > 0)
+        if q.give is None or not m.any(): continue
+        g = np.zeros(q.give.shape, "f4"); u = np.clip((q.on(views[k](p[at][m]))/4).astype(int), 0, [g.shape[1]-1, g.shape[0]-1]); g[u[:, 1], u[:, 0]] = 1; n = max(1, round(.4*np.exp(views[k].v[3])/4)); y, x = np.mgrid[-n:n+1, -n:n+1]
+        q.give = q.give*(1-gaussian_filter(grey_dilation(g, footprint=x*x+y*y <= n*n+1), .4*n))
+    return dict(zip(pictures, POOL.map(lambda k: grid.known(k, pictures[k], views[k]), pictures)))
+
+
 def lean(q, view, cloud, marks=None, near=None, rounds=14, loose=(6., 2.5, 2.5, .03), reach=6., much=1.):
     """Lay the outline of the solid on the outline of a picture by moving the camera. `marks` are places both know: (points, pixels, trust)."""
     first = view; k0 = np.exp(view.v[3]); p = cloud if near is None else cloud[cloud[:, 2] > near]
@@ -490,7 +505,7 @@ def around(pictures, tell=lambda *a: None):
         cloud = coarse.skin(body); base = low if joints is None else max(low, joints["neck_1_joint"][2]-10); up = cloud[cloud[:, 2] > low]; fine = Grid([*(up.min(0)[:2]-3), low-2], up.max(0)+4, .5); limit = coarse.sample(body.reshape(coarse.n), fine.at)-1.5-99*smooth(base+5, base+11, fine.at[:, 2]); known = placed(close, views, sure, fine, cloud, tell, low+4); known = eased(close, views, sure, fine, known, low+4, limit); more, known, others = settled(close, views, sure, fine, known, tell, limit); known = eased(close, views, sure, fine, known, low+4, limit); tracks += others
         # all of them hold one body between them, and the close ones the head in more detail
         learn = lambda grid, some: dict(zip(some, POOL.map(lambda k: grid.known(k, some[k], views[k]), some))); every = covered(pictures, views, coarse, learn(coarse, pictures), None, {k: base+4 if k in close else 7 for k in pictures}, tell=tell); body = coarse.both(list(every.values())); out["body"] = coarse, body
-        limit = coarse.sample(body.reshape(coarse.n), fine.at)-1.5-99*smooth(base+5, base+11, fine.at[:, 2]); known = covered(close, views, fine, learn(fine, close), limit, base+4, tell=tell); err.update(more); out.update(top=(fine, fine.both(list(known.values()))), low=base)
+        limit = coarse.sample(body.reshape(coarse.n), fine.at)-1.5-99*smooth(base+5, base+11, fine.at[:, 2]); known = covered(close, views, fine, learn(fine, close), limit, base+4, tell=tell); known = jaw(close, views, fine, known, face, joints, tell); err.update(more); out.update(top=(fine, fine.both(list(known.values()))), low=base)
     for k, o in twins.items():                                         # one without its arms was drawn over another: same camera, and it says nothing of the arms
         q, n = every_[k], pictures[o]; views[k], q.shift, q.give, q.floor = views[o], n.shift, n.give, n.floor; q.solid = solid(q, views[k])
         if joints: q.lost = [np.array([*(a := [np.array(joints[f"{s}_{j}_joint"], float) for j in ("shoulder_1", "forearm", "hand")]), a[2]+20*(a[2]-a[1])/np.linalg.norm(a[2]-a[1])]) for s in ("left", "right") if all(f"{s}_{j}_joint" in joints for j in ("shoulder_1", "forearm", "hand"))]
