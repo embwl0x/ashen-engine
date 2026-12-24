@@ -22,15 +22,26 @@ import numpy as np
 
 from . import sound
 from .quality import CODECS, OPTIONS, resolve
+from .render import SIZE, dimensions
 from .schema import Problem, array, choice, number, record, validate
+from .titles import PLACES, over, title
 
 ROOT = Path(__file__).resolve().parents[2]
 FILMS = ROOT/"takes"/"films"
 MOVIES = (".mp4", ".mov", ".m4v")
 SOUNDS = (".wav", ".mp3", ".m4a", ".aiff", ".aif", ".aac", ".flac", ".caf")
-SIZES = {"draft": (640, 360), "hd": (1280, 720), "full": (1920, 1080), "4k": (3840, 2160)}
 LOOK = {k: v for k, v in OPTIONS.items() if k != "dry_run"}
 WORD = {"type": "string"}
+TITLE = record({
+    "text": {"type": "string", "description": "\\n starts a line."},
+    "at": {**number(0, 36000), "description": "Second it appears, from the start of the shot, or of the film when it stands beside shots. Default 0."},
+    "seconds": {**number(.1, 36000), "description": "How long it stays. Defaults to the end."},
+    "place": {"anyOf": [choice(*PLACES), array(number(0, 1), 2, 2)], "description": ", ".join(PLACES)+", or [x, y] from 0 to 1 from the top left. Default bottom."},
+    "size": {**number(.002, 1), "description": "Height of a capital as a share of the picture. Default 0.05."},
+    "color": {"type": "string", "pattern": "^#[0-9a-fA-F]{6}$"}, "font": {"type": "string", "description": "Any font on this Mac by its name."},
+    "opacity": number(0, 1), "shade": {**number(0, 1), "description": "The soft dark behind the letters. Default 0.5."},
+    "align": choice("left", "center", "right"), "spacing": number(-1, 20), "line": number(.1, 20),
+    "fade": {**number(0, 5), "description": "Seconds to come and go. Default 0.35."}}, "text")
 SHOT = record({
     "name": {"type": "string", "pattern": r"^[A-Za-z0-9][A-Za-z0-9 _.-]{0,47}$"},
     "scene": {"anyOf": [WORD, {"type": "object"}], "description": "A scene .json, a trusted .py shot, a movie, a built-in scene, a saved revision, or a scene object. Files are found beside film.json."},
@@ -39,11 +50,13 @@ SHOT = record({
     "from": {**number(0, 3600), "description": "Second of the scene to start at."},
     "fade": {**number(0, 5), "description": "Seconds to blend in over the end of the shot before. The first shot fades in from black."},
     "cues": {**array(sound.CUE, 0, 64), "description": "Sound effects, timed from the start of this shot, so they move along with it."},
+    "titles": {**array(TITLE, 0, 32), "description": "Words on the picture: a title, a name, a caption."},
     "footsteps": {"type": "boolean"}, "impacts": {"type": "boolean"},
     "look": record(LOOK)}, "scene")
 FILM = record({
     "title": WORD, "shots": array(SHOT, 0, 200),
-    "size": {**choice("hd", "full", "4k"), "description": "Of the finished film. Default full, 1920 by 1080."},
+    "titles": {**array(TITLE, 0, 64), "description": "Words that stay across cuts, timed from the start of the film."},
+    "size": {**SIZE, "description": "Of the finished film: hd, full, 4k, or exact pixels such as 1080x1350. Default full."},
     "aspect": choice("wide", "portrait", "square"),
     "fps": {"type": "integer", "enum": [24, 25, 30, 50, 60, 120], "description": "Default 60."},
     "codec": choice(*CODECS), "look": record(LOOK),
@@ -147,10 +160,18 @@ class Film:
             self.shots.append(one)
         self.frames = at
         self.aspect = doc.get("aspect") or next((s["aspect"] for s in self.shots if s["aspect"]), "wide")
-        self.size = doc.get("size", "full") if final else "hd"
-        w, h = SIZES[self.size]
-        self.wide, self.high = {"portrait": (h, w), "square": (h, h), "wide": (w, h)}[self.aspect]
+        self.size = doc.get("size", "full")
+        self.wide, self.high = dimensions(dict(aspect=self.aspect), self.size)
+        if not final:                                 # small enough to come quickly, large enough to judge
+            small = min(1, 720/min(self.wide, self.high))
+            self.wide, self.high = (round(v*small/2)*2 for v in (self.wide, self.high))
         self.seconds = self.frames/self.fps
+        for i, item in enumerate([doc, *doc["shots"]]):
+            for k, one in enumerate(item.get("titles", [])):
+                if one.get("at", 0) >= (self.shots[i-1]["seconds"] if i else self.seconds):
+                    raise Problem((f"film.shots[{i-1}]" if i else "film")+f".titles[{k}].at", "Choose a time before the end")
+                if self.codec == "hdr":
+                    raise Problem("film.codec", "Titles go on SDR films. Choose h264 or hevc")
         if self.codec == "hdr" and (doc.get("fade_out") or any(s["fade"] or s["kind"] == "movie" for s in self.shots)):
             raise Problem("film.codec", "HDR films are made of whole shots. Leave out fades and movies, or choose h264")
 
@@ -234,6 +255,18 @@ class Film:
                 out.append(Piece(self, c, d-c, layers, [self.frames-c, dim] if dim and c >= self.frames-dim else None))
         return out
 
+    def words(self, start, frames):
+        """The titles that show in some frames, timed from the first of them."""
+        out = []
+        groups = [(self.doc.get("titles", []), 0, self.frames)]+[(item.get("titles", []), s["start"], s["start"]+s["frames"]) for item, s in zip(self.doc["shots"], self.shots)]
+        for titles, a, b in groups:
+            for t in titles:
+                first = a+round(t.get("at", 0)*self.fps)
+                last = min(b, first+round(t["seconds"]*self.fps)) if "seconds" in t else b
+                if first < start+frames and last > start:
+                    out.append(dict({k: v for k, v in t.items() if k not in ("at", "seconds", "fade")}, show=[first-start, last-start, round(t.get("fade", .35)*self.fps)]))
+        return out
+
 
 class Piece:
     def __init__(self, film, start, frames, layers, dim):
@@ -241,6 +274,8 @@ class Piece:
         shots = {s["name"]: s for s in film.shots}
         self.job = dict(size=[film.wide, film.high], name=film.size, fps=film.fps, codec=film.codec, draws=[film.draw(shots[l["shot"]]) for l in layers])
         self.task = dict(frames=frames, layers=[{k: l[k] for k in ("at", "fade")} for l in layers], dim=dim)
+        if words := film.words(start, frames):
+            self.task["words"] = words
         said = json.dumps([self.job, self.task], sort_keys=True)
         self.group = sha256(json.dumps(self.job, sort_keys=True).encode()).hexdigest()[:20]
         self.key = sha256(said.encode()).hexdigest()[:20]
@@ -350,8 +385,14 @@ def _blend(draws, task, i, fps, hdr):
         if l["fade"]:
             share[k] = (l["fade"][0]+i+1)/(l["fade"][1]+1)
     dim = min(1., (task["dim"][0]-i-1)/task["dim"][1]) if task["dim"] else 1.
+    words = []
+    for one in task.get("words", ()):
+        first, last, fade = one["show"]
+        if first <= i < last:
+            part = min(1, (i-first+1)/(fade+1), (last-i)/(fade+1))
+            words.append(title(**{**{k: tuple(v) if isinstance(v, list) else v for k, v in one.items() if k != "show"}, "opacity": one.get("opacity", 1)*part}))
     if hdr or (len(layers) == 1 and share[0] == 1 and dim == 1):
-        return started[-1]
+        return (lambda: over(started[-1](), words)) if words else started[-1]
 
     def mixed():
         images = [f() for f in started]
@@ -360,6 +401,8 @@ def _blend(draws, task, i, fps, hdr):
             out = a*np.float32(1-share[1])+b*np.float32(share[1])
         else:
             out = images[0]*np.float32(share[0])
+        if words:
+            out = over(np.rint(out).astype(np.uint8), words)
         return np.rint(out*np.float32(dim)).astype(np.uint8)
     return mixed
 
@@ -597,20 +640,21 @@ def finish(film, pieces, state):
     state["doing"] = "watching"
     write(work/"now.json", state)
     seen = watch.film(movie, film.folder/("look-final.jpg" if film.final else "look.jpg"), shots=shown(film), cues=cues, silent=film.doc.get("sound") is False,
-                      fade_out=film.doc.get("fade_out", 0))
+                      fade_out=film.doc.get("fade_out", 0), title=film.doc.get("title", name))
     return dict(files, **seen)
 
 
 def copies(movie, film, media):
     """One to share if the film itself is too large for that, and one for a phone."""
     made, big = {}, movie.stat().st_size/2**20
-    for word, limit, height in (("share", 480, film.high), ("phone", max(6, min(28, film.seconds*.47)), 1080)):
-        if big <= limit and film.codec in ("h264", "hevc"):
+    small = round(film.high*min(1, 1080/min(film.wide, film.high))/2)*2
+    for word, limit, height in (("share", 480, film.high), ("phone", max(6, min(28, film.seconds*.47)), small)):
+        if big <= limit and film.codec != "prores":
             continue
         to = movie.with_name(f"{movie.stem}-{word}.mp4")
         fresh = film.folder/"pieces"/to.name
         fresh.unlink(missing_ok=True)
-        media.copy(movie, fresh, height=min(height, film.high), megabytes=limit)
+        media.copy(movie, fresh, height=height, megabytes=limit)
         os.replace(fresh, to)
         made[word] = str(to)
     return made
@@ -739,7 +783,8 @@ def advance(name, change=None, final=False, near=None, wait=None, stop=False, wa
         raise Problem(wrong["path"], wrong["message"])
     fine = set(film.doc.get("fine", []))
     found = [f for f in done["found"] if f["id"] not in fine]
-    answer.update({k: done[k] for k in ("movie", "share", "phone", "look", "sound") if k in done}, drew=f"{done['drew']} of {done['pieces']} pieces in {done['took']} s")
+    answer.update({k: done[k] for k in ("movie", "share", "phone", "look", "sound") if k in done}, 
+                  drew="nothing, since nothing changed" if fresh else f"{done['drew']} of {done['pieces']} pieces in {done['took']} s")
     if found:
         answer["found"] = found
     wrong = [f for f in found if f["wrong"]]

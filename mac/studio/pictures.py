@@ -135,6 +135,48 @@ def held(source, roughness, metallic):
     return made
 
 
+class Reel:
+    """A movie as pictures by the second. It reads ahead in order and keeps the last few."""
+
+    def __init__(self, path):
+        import media
+        self.about, self.kept, self.want = media.info(path), OrderedDict(), 0
+        w, h = self.about["width"], self.about["height"]
+        small = min(1, 1920/max(w, h))
+        self.frames = media.frames(path, round(w*small), round(h*small), at=self.asked())
+
+    def asked(self):
+        while True:
+            yield (self.want+.5)/self.about["fps"]
+
+    def at(self, t):
+        k = int(t % self.about["seconds"]*self.about["fps"]+1e-6)
+        if k not in self.kept:
+            self.want = k
+            image = next(self.frames)
+            image.flags.writeable = False
+            self.kept[k] = image
+            while len(self.kept) > 6:
+                self.kept.popitem(last=False)
+        return self.kept[k]
+
+
+_reels = {}
+
+
+def playing(source, t):
+    """The picture a movie shows at a second. Any other picture stays what it is."""
+    if not isinstance(source, (str, Path)) or Path(source).suffix.lower() not in (".mp4", ".mov", ".m4v"):
+        return source
+    path = Path(source).expanduser()
+    if not path.is_file():
+        raise ValueError(f"No movie at {source}")
+    key = str(path.resolve()), path.stat().st_mtime_ns
+    if key not in _reels:
+        _reels[key] = Reel(path)
+    return _reels[key].at(max(0, t))
+
+
 def panel(source, width=1, height=None, corner=0, depth=.004, roughness=.55, metallic=0):
     """The mesh of a picture: upright, facing -y, the middle of its lower edge at the origin."""
     return held(source, float(roughness), float(metallic)).panel(float(width), height and float(height), float(corner), float(depth))

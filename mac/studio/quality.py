@@ -47,7 +47,7 @@ def feature_report():
 
 
 def resolve(args, action, size, w, h, frames, fps):
-    quality = args.get("quality", "film" if size=="4k" else "standard")
+    quality = args.get("quality", "film")
     preset = PRESETS[quality]
     film = "subframes" in preset or any(k in args for k in ("subframes","shutter","aperture","focus","bloom","detail"))
     aperture = args.get("aperture",0)

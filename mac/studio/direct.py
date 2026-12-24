@@ -8,6 +8,7 @@ import sys
 import numpy as np
 
 from ashen_core import Camera, Mesh, Scene, Sun, triangles
+from ashen_core.scene import Instance
 from .scene import Surface, bulb, glow
 from .world import geometry, settle, Sparks
 from . import dynamics
@@ -23,6 +24,18 @@ def primitive(shape, seed, count, tube):
     if count is not None:
         item["count"] = count
     return settle(geometry(item))
+
+
+class Placed(Instance):
+    """An object of a shot. It says so when a setting has another name, instead of taking it in silence."""
+    called = {"shadow": "casts_shadow", "pos": "position", "rot": "transform", "rotation": "transform", "scale": "transform",
+              **dict.fromkeys(("color", "emission", "roughness", "metallic", "tag", "reflection", "grain"), "material")}
+
+    def __setattr__(self, name, value):
+        if name in self.called:
+            instead = self.called[name]
+            raise AttributeError(f"Give {name} to s.add, or set {instead}"+(" with dataclasses.replace(o.material, ...)" if instead == "material" else ", a 3x3 matrix," if instead == "transform" else ""))
+        super().__setattr__(name, value)
 
 
 class Stage:
@@ -96,6 +109,7 @@ class Stage:
         mat = Surface(color, roughness, metallic, grain, reflection, emission, tag,transmission,brush,thickness)
         self.meshes[key] = mesh
         instance = self.scene.add(mesh, mat, pos, rot, scale, shadow)
+        instance.__class__ = Placed
         instance.traced = traced
         if isinstance(shape, str):
             instance.studio_primitive = (shape, tube)
@@ -216,12 +230,21 @@ class Stage:
         return [self.add(mesh, pos=pos+rotate(*turn) @ middle*size, scale=size, rot=turn, name=f"{name}.{k}", **look)
                 for k, (mesh, middle) in enumerate(singles(text, **settings))]
 
-    def picture(self, source, pos=(0,0,0), width=1, *, glow=0, height=None, corner=0, depth=.004, heading=0, rot=(0,0,0),
+    def title(self, text, place="bottom", size=.05, color="#ffffff", *, opacity=1, **look):
+        """Lay words on the finished picture: a title, a name or a caption. `place` is center, top, bottom left and so on,
+        or (x, y) from 0 to 1 from the top left. `size` is the height of a capital as a share of the picture. Fade them
+        with `opacity`. Also takes font, align, spacing, line and shade, the soft dark behind them."""
+        from .titles import title
+        self.scene.titles = [*getattr(self.scene, "titles", ()), title(text, place, size, color, opacity=opacity, **look)]
+
+    def picture(self, source, pos=(0,0,0), width=1, *, glow=0, start=0, speed=1, height=None, corner=0, depth=.004, heading=0, rot=(0,0,0),
                 roughness=.55, metallic=0, name=None, shadow=True, tag=0, traced=True):
         """Stand a picture in the scene, the middle of its lower edge at `pos`: a PNG or JPEG by its path, a Pillow
-        image or a uint8 array of RGB or RGBA. Lengths are metres and the height follows from the picture. The scene
-        lights it like a print. `glow` makes it a screen, and 1 shows it about as bright as it is."""
-        from .pictures import panel, shine
+        image or a uint8 array of RGB or RGBA. A movie plays, from its second `start`, again and again. Lengths are
+        metres and the height follows from the picture. The scene lights it like a print. `glow` makes it a screen, and
+        1 shows it about as bright as it is."""
+        from .pictures import panel, playing, shine
+        source = playing(source, start+self.t*speed)
         return self.add(panel(source, width, height, corner, depth, roughness, metallic), pos=pos, rot=(*rot[:2], rot[2]+heading),
                         name=name, shadow=shadow, tag=tag, traced=traced, **shine(glow))
 

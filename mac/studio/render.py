@@ -5,6 +5,7 @@ from contextlib import redirect_stdout
 import sys
 import json
 import os
+import re
 from pathlib import Path
 import tempfile
 from time import perf_counter
@@ -24,9 +25,16 @@ from .surfaces import Refinement
 ROOT = Path(__file__).resolve().parents[2]
 TAKES = ROOT / "takes"
 SIZES = {"draft": (640, 360), "hd": (1280, 720), "full": (1920, 1080), "4k": (3840, 2160)}
+EXACT = r"([1-9]\d{1,3})x([1-9]\d{1,3})"
+SIZE = {"type": "string", "pattern": "^("+"|".join(SIZES)+"|"+EXACT+")$", "description": ", ".join(SIZES)+", or exact pixels such as 1080x1350"}
 
 
 def dimensions(data, size):
+    if size not in SIZES:
+        w, h = map(int, re.fullmatch(EXACT, size).groups())
+        if w % 2 or h % 2 or not (64 <= w <= 8192 and 64 <= h <= 8192):
+            raise Problem("size", "Give a size as WIDTHxHEIGHT with even numbers from 64 to 8192")
+        return w, h
     w, h = SIZES[size]
     return {"portrait": (h, w), "square": (h, h), "wide": (w, h)}[data.get("aspect", "wide")]
 
@@ -124,7 +132,7 @@ class Drawing:
         self.duration = shot.data["duration"]
         self.refine = Refinement(shot.data, plan["internal"][1]) if plan["geometry"] == "auto" else None
         self.frozen = None
-        self.renderer = renderer_type(*size, {"draft":1024, "4k":3072}.get(name, 2048),
+        self.renderer = renderer_type(*size, 1024 if name == "draft" else 3072 if max(size) > 2600 else 2048,
                                       source=shot.source if isinstance(shot, Script) else None, **settings)
         self.report["shader"] = self.renderer.shader_sha256
 
@@ -140,6 +148,7 @@ class Drawing:
         if self.frozen is not None:
             return shot.frame(time,self.frozen)
         scene, camera = shot.frame(time)
+        self.words = getattr(scene, "titles", ())
         if self.action=="render":
             for name,obj in zip(shot.meshes,scene.objects):
                 if getattr(obj,"grasps",None):
@@ -157,6 +166,15 @@ class Drawing:
         return scene, camera
 
     def __call__(self, t):
+        self.words = ()
+        pixels = self.start(t)
+        words = self.words
+        if not words:
+            return pixels
+        from .titles import over
+        return lambda: over(pixels(), words)
+
+    def start(self, t):
         shot, renderer, pose_at, (w, h) = self.shot, self.renderer, self.pose_at, self.size
         total = self.plan.get("subframes",1)
         interval = self.plan.get("shutter_seconds",0)
@@ -200,7 +218,7 @@ class Drawing:
 
 def render(shot, action, args, revision, *, renderer_type=Renderer, writer=stream, resolve_settings=resolve):
     start = perf_counter()
-    size = args.get("size", "full" if action == "render" else "draft")
+    size = args.get("size", {"render":"full", "preview":"hd", "board":"draft"}[action])
     w, h = dimensions(shot.data, size)
     fps, duration = args.get("fps", 60), shot.data["duration"]
     count = max(1, round(duration*fps))

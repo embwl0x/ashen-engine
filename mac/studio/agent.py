@@ -18,7 +18,7 @@ from .audio import soundtrack
 from . import film as films, sound
 from .direct import Script
 from .quality import PRESETS, CODECS, OPTIONS, feature_report
-from .render import ROOT, TAKES, SIZES, dimensions, render
+from .render import ROOT, TAKES, SIZE, dimensions, render
 from .scene import Shot, framing, reframe
 from .schema import SCENE, OBJECT, PERSON, ANIMATED, PERFORMANCE, Problem, array, choice, number, record, validate
 
@@ -35,7 +35,7 @@ SECTIONS = {"person":PERSON, "scene":SCENE,
 SOURCE = {"scene": {"anyOf": [{"type":"string"}, {"type":"object"}], "description": "Scene object, saved revision or "+", ".join(BUILTINS)},
           "patch": {"type": "object", "description": "Optional recursive edit. null deletes a field."}}
 TIME = {"at": number(0, 3600)}
-QUALITY = {"size": choice(*SIZES), **OPTIONS}
+QUALITY = {"size": SIZE, **OPTIONS}
 FPS = {"fps": {"type":"integer", "enum":list(STUDIO_FPS), "default":60,
                "description":"Output frames per second. Sets shutter timing on boards and previews. 120 samples motion twice as often as 60 at the same duration."}}
 ACTIONS = {
@@ -48,7 +48,7 @@ ACTIONS = {
     "inspect": ("Project bounds without rendering. People include world-space joints, foot contacts and active grasps with reach error.", TIME),
     "frame": ("Save a static camera. Use an object ID, hero.head, hero.chest, hero.left_hand or hero.right_hand. Replaces camera tracks in the new revision.",
               {**TIME, "subject": {"type": "string"}, "fill": number(.05, 1)}),
-    "preview": ("Render one still. Default 640x360. FPS sets shutter timing.", {**TIME, **QUALITY, **FPS}),
+    "preview": ("Render one still. Default 1280x720. FPS sets shutter timing.", {**TIME, **QUALITY, **FPS}),
     "board": ("Render a six-frame contact sheet in time order.", {**FPS, **OPTIONS}),
     "render": ("Export a movie. Add soundtrack=auto for music and cut detection. Defaults to silent full HD 60.",
                {**QUALITY, **FPS, **sound.OPTIONS, "codec": choice(*CODECS),
@@ -335,7 +335,7 @@ def tool_result(name, args, *, backend=None):
         shown = result.get("file" if action in ("preview", "board") else "look") if action in ("preview", "board", "bring", "sculpt", "film", "watch") else None
         if shown:
             with Image.open(shown) as im:
-                im.thumbnail((1200, 1600) if action in ("film", "watch") else (960, 720))
+                im.thumbnail((1200, 1600) if action in ("film", "watch") else (1280, 960))
                 buf = BytesIO()
                 im.save(buf, format="JPEG", quality=88)
                 content.append({"type": "image", "mimeType": "image/jpeg",
@@ -456,7 +456,7 @@ def main(argv, script=False, *, backend=None, launcher="./run.sh"):
         parser.add_argument("--footsteps",action="store_true",default=None,help="Render JSON people with foot contact sounds")
         parser.add_argument("--impacts",action="store_true",default=None,help="Score contact times of dropped props")
         parser.add_argument("--no-reuse",dest="reuse",action="store_false",default=None,help="Rebuild static geometry on each pose")
-    parser.add_argument("--size", choices=list(SIZES))
+    parser.add_argument("--size", help=SIZE["description"])
     parser.add_argument("--samples", type=int)
     parser.add_argument("--fps", type=int, choices=STUDIO_FPS, help="Output frame rate and shutter timing (default 60)")
     parser.add_argument("--codec", choices=list(backend.codecs if backend else CODECS))
