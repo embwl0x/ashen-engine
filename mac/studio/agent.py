@@ -378,7 +378,9 @@ def run(action, params, script=None, *, local=False, film=None, backend=None, wa
             info.pop("cuts",None)
         rev = digest(data) if args.get("dry_run") else save(data)
         if action in ("frame", "edit"):
-            return {**info, "revision": rev, **({} if args.get("dry_run") else {"file": str(STORE/(rev+".json"))})}
+            if args.get("dry_run"):                                       # nothing is saved, so no ID to pass on
+                return {**info, **({"camera": data["camera"]} if action == "frame" else {})}
+            return {**info, "revision": rev, "file": str(STORE/(rev+".json"))}
     draw = backend.render if backend else render
     out = draw(shot, action, args, rev)
     if action in ("preview", "board") and not args.get("dry_run"):
