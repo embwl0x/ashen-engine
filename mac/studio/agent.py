@@ -328,7 +328,11 @@ def run(action, params, script=None, *, local=False, film=None, backend=None, wa
         if action in ("frame", "edit"):
             return {**info, "revision": rev, "file": str(STORE/(rev+".json"))}
     draw = backend.render if backend else render
-    return draw(shot, action, args, rev)
+    out = draw(shot, action, args, rev)
+    if action == "render" and way == "cli" and out.get("file") and not backend:
+        out["next"] = f"./run.sh agent watch {out['file']}"
+        out["several shots"] = "./run.sh agent film NAME joins them, adds sound and titles, and checks the whole"
+    return out
 
 
 def failure(exc):

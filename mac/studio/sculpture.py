@@ -750,7 +750,8 @@ def advance(name, change=None, start=None, near=None, move=None, way="cli"):
         return dict(step="1 of 3: block it in", do=do, change=say(set=example), closer=closer, next=say(near="face") if person else say(set=example), ready=False, words={**WORDS, **({"shift places": ", ".join(places(doc, done.made, human.settled({**human.MEASURES, **doc.get("measures", {})}))), "measures": ", ".join(human.MEASURES)+". 1 is usual, male and muscle start at 0"} if person else {})}, **answer)
     if wrong:
         return dict(step="2 of 3: put these right", do="; ".join(w["say"] for w in wrong[:4])+". Look at the sheet, then send better numbers with `change`. If it is meant that way, run `next`.", change=say(set=example), closer=closer, next=ask("render", scene=film(name, done), quality="film"), ready=False, words=WORDS, **answer)
-    use = {"json": {"shape": "sculpture", "sculpture": name, **({"do": move or lead} if lead else {}), "material": "any"}, "python": f's.sculpt("{name}", (0, 0, 0)'+(f", do={move or lead!r}" if lead else "")+")"}
+    use = {"json": {"shape": "sculpture", "sculpture": name, **({"do": move or lead} if lead else {}), "material": "any"}, "python": f's.sculpt("{name}", (0, 0, 0)'+(f", do={move or lead!r}" if lead else "")+")",
+           "kept": "Built once and kept, so every shot opens it at once. Its triangles cost little, hair included, so there is nothing to cut."}
     if move:
         points = {n: q["points"] for n, q in boned(doc)[0].items() if q.get("as") in ("leg", "arm", "wing", "tail", "head", "neck")}; n, p = next(iter(points.items()), ("body", [[0, 0, 0, 5], [0, 0, 20, 5]]))
         return dict(step="3 of 3: it moves", do="Look at the sheet: its bones in yellow, then four moments of the move. If a limb bends in the wrong place, send its points with `change`, null to take a bone away. Try any move in `can`. When it looks right, `next` films it.",

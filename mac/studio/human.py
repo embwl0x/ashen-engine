@@ -424,6 +424,7 @@ def hair(clay, mesh, color, o=(0, 0, EYES), *, length=36., part=-1.9, volume=1.,
     """Parted hair that falls over the shoulders, or goes up into a `bun`. `sweep` is how far it goes back off the face, 0 to 1,
     `locks` are drawn by hand, each a line of [x, y, z, radius] from root to tip, and `sheets` are strands laid side by side
     between drawn lines. `streaks` sets lighter and darker strands apart, as a drawing does. `o` is where the pupils' middle is."""
+    full = max(1., 40000/max(count, 1))**.8                             # fewer strands are wider, so the scalp stays covered
     rng = np.random.default_rng(seed); o = np.asarray(o, float); p = mesh[0]; root = np.linspace(0, 1, 26)[None, :, None]
     def drawn(path, wide, tone):                                         # with what was drawn by hand
         for more in ((*locked(locks, rng), None) if locks else None, *((a, b, c*float(q.get("tone", 1))) for q in sheets for a, b, c in [sheet(q, rng)])):
@@ -431,7 +432,7 @@ def hair(clay, mesh, color, o=(0, 0, EYES), *, length=36., part=-1.9, volume=1.,
         return path, wide, tone
     if bun or not length:
         path, wide, tone = updo(clay, mesh, o, rng, bun, part=part, volume=volume, count=int(count*.7), sweep=sweep, loose=loose, streaks=streaks) if bun else (np.zeros((0, 26, 3)), np.zeros(0), np.zeros(0))
-        path, wide, tone = drawn(path, wide, tone); path = clear(clay, path, .04, over); return ribbons(path, wide*rng.uniform(.012, .017, len(path)), (shades(color, len(path), rng)*tone[:, None])[:, None]*(.78+.32*root))
+        path, wide, tone = drawn(path, wide, tone); path = clear(clay, path, .04, over); return ribbons(path, wide*min(full, 6)*rng.uniform(.012, .017, len(path)), (shades(color, len(path), rng)*tone[:, None])[:, None]*(.78+.32*root))
     head = lambda q: (above_line(q-o) > 0) & (q[:, 2] > o[2]-7) & (np.abs(q[:, 0]) < 7.4)
     g, out = scatter(mesh, 1100, rng, head); q = g-o
     split = part*np.clip((5-q[:, 1])/12, 0, 1); side = np.tanh((q[:, 0]-split)/.35); front = np.clip((-q[:, 1]-1)/7, 0, 1); back = np.clip((q[:, 1]+3)/9, 0, 1); top = np.clip((q[:, 2]-2)/8, 0, 1)
@@ -449,7 +450,7 @@ def hair(clay, mesh, color, o=(0, 0, EYES), *, length=36., part=-1.9, volume=1.,
     wide = np.where(baby, .7, 1)
     path, wide, tone = drawn(path, wide, np.ones(len(path)))
     path = clear(clay, path, .04, over); c = (shades(color, len(path), rng)*tone[:, None])[:, None]*(.72+.42*root)
-    return ribbons(path, wide*rng.uniform(.010, .015, len(path)), c)
+    return ribbons(path, wide*min(full, 6)*rng.uniform(.010, .015, len(path)), c)
 
 
 def locked(lines, rng, *, count=2600, twist=.8, points=26):
