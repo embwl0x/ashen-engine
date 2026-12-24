@@ -6,6 +6,7 @@ import subprocess
 import sys
 import tempfile
 import unittest
+import weakref
 from unittest.mock import patch
 
 import numpy as np
@@ -93,6 +94,17 @@ sys.exit(1)
 
 
 class RealMovies(Fresh):
+    def test_release_frame_before_drawing_the_next(self):
+        def frames():
+            for i in range(3):
+                pixels = np.full((HEIGHT, WIDTH, 3), i * 80, np.uint8)
+                previous = weakref.ref(pixels)
+                yield pixels
+                del pixels
+                self.assertIsNone(previous(), "writer retained the previous frame")
+
+        encode.write(self.folder / "film.mp4", frames(), FPS, WIDTH, HEIGHT)
+
     def test_every_ffmpeg_keeps_the_colour_tags(self):
         """FFmpeg 8 drops primaries and transfer that are only given as output options."""
         for exe in builds():

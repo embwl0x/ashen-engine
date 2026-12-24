@@ -95,10 +95,12 @@ def write(destination, frames, fps, width, height, codec="h264"):
                         raise ValueError("Expected RGB8 frames at the requested dimensions")
                     # A BrokenPipeError from the frame source is a draw failure.
                     try:
-                        process.stdin.write(rgb.tobytes())
+                        # BufferedWriter accepts the contiguous RGB buffer directly.
+                        process.stdin.write(rgb)
                     except BrokenPipeError:
                         broken = True
                         break
+                    del rgb  # Release before requesting the next draw.
                     count += 1
             except BaseException:
                 process.kill()
