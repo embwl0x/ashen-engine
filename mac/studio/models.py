@@ -14,6 +14,7 @@ import tempfile
 
 import numpy as np
 from PIL import Image, ImageDraw
+from ashen_core import Renderer
 
 from . import model as model_, paint
 from .cloth import LIBRARY
@@ -21,6 +22,7 @@ from .found import Broken, beside
 from .render import TAKES
 from .schema import Problem
 
+LOCAL_IMPORT = getattr(Renderer, "supports_models", False)
 HOME = TAKES/"models"
 NAME = r"^[a-z0-9][a-z0-9_-]{0,39}$"
 KINDS = tuple(model_.READERS)                       # how the files end that Ashen reads
@@ -46,7 +48,7 @@ def names():
 
 def load(name):
     """A model by its name, or by the path of its file."""
-    if not LIBRARY.exists():
+    if not LIBRARY.exists() and not LOCAL_IMPORT:
         raise RuntimeError("Models from other programs need the Mac renderer. Run ./run.sh setup on an Apple Silicon Mac")
     if str(name).lower().endswith(KINDS):
         name = take_in(Path(name).expanduser())[0]
@@ -262,9 +264,9 @@ def advance(source, change=None, height=None, way="cli"):
             name, saved = take_in(saved["source"]["path"], change, height, name)
 
     def say(**q):
-        if way == "mcp":
+        if way == "mcp" and not LOCAL_IMPORT:
             return {"tool": "ashen_bring", "arguments": {"model": name, **q}}
-        if way == "call":
+        if way == "call" and not LOCAL_IMPORT:
             return {"action": "bring", "model": name, **q}
         return f"./run.sh agent bring {name}"+"".join(f" --{k} {shlex.quote(json.dumps(v))}" for k, v in q.items())
 

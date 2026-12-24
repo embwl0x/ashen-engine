@@ -173,8 +173,13 @@ def save(data):
 def own_pictures(data, old, path="$"):
     """Data from the wire does not choose which files of this Mac are read. A scene saved here, `old`, already has."""
     known = [o.get("picture") for o in old["objects"].values()] if old else []
+    known_models = [o.get("model") for o in old["objects"].values()] if old else []
     things = data.get("objects") if isinstance(data, dict) else None
     for name, item in (things if isinstance(things, dict) else {}).items():
+        if isinstance(item, dict) and item.get("model") not in (None, *known_models):
+            from .models import LOCAL_IMPORT, NAME
+            if LOCAL_IMPORT and not re.fullmatch(NAME, str(item["model"])):
+                raise Problem(f"{path}.objects.{name}.model", "Import files with ./run.sh agent bring, then use the saved model name")
         if isinstance(item, dict) and item.get("picture", None) not in (None, *known):
             raise Problem(f"{path}.objects.{name}.picture", "Add pictures on the command line with ./run.sh agent edit, then use the revision it returns")
 
@@ -251,9 +256,16 @@ def run(action, params, script=None, *, local=False, film=None, backend=None, wa
             raise Problem("film","Pass a movie path or the take ID returned by render")
         return sound.create(TAKES,action,params,film=film)
     if action == "bring":
-        if backend: raise Problem("action", "Bring pictures and models in on a Mac. This backend does not draw them yet")
         what = params.get("model") or params.get("picture")
-        if what and Path(what).expanduser().is_dir():
+        if backend:
+            if not getattr(backend, "models", False):
+                raise Problem("action", "This backend does not draw imported models or pictures")
+            from . import models
+            if not what or not (what.lower().endswith(models.KINDS) or what in models.names()):
+                raise Problem("model", "Give a supported 3D model file or a saved model name. Picture reconstruction needs a Mac")
+            if not local and (not re.fullmatch(models.NAME, what) or params.get("set") or params.get("height")):
+                raise Problem("model", "Import or change files with ./run.sh agent bring, then use the saved model name")
+        elif what and Path(what).expanduser().is_dir():
             from . import sides
             if params.get("kind") == "person" or not (Path(what).expanduser()/"film.json").is_file() and sides.given(Path(what).expanduser()):
                 from .figures import advance

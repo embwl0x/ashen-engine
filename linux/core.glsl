@@ -677,7 +677,8 @@ uniform vec2 targetSize;
 #if ASHEN_PAINT
 in vec2 vWrap;
 in vec4 vInk;
-uniform sampler2D paintMap;
+uniform sampler2D paintMap, finishMap, normalMap, glowMap;
+uniform bool hasNormalMap;
 uniform vec4 paintColor, paintMatter, paintLight;
 uniform int coverage_; // samples a pixel
 #endif
@@ -770,13 +771,26 @@ void main() {
     if (dot(facet, v) < 0.0) facet = -facet;
 #if ASHEN_PAINT
     // Many samples add up to a finer picture than one of them could hold.
-    vec4 look = texture(paintMap, vWrap, -.5 * log2(clamp(view.shutter.w, 1.0, 8.0))) * paintColor * vInk;
+    float bias = -.5 * log2(clamp(view.shutter.w, 1.0, 8.0));
+    vec4 look = texture(paintMap, vWrap, bias) * paintColor * vInk;
+    vec3 finish = texture(finishMap, vWrap, bias).rgb;
     base *= look.rgb;
-    roughness = clamp(paintMatter.x, .03, 1.0);
-    metalness = paintMatter.y;
-    aglow = paintLight.rgb;
+    roughness = clamp(finish.r * paintMatter.x, .03, 1.0);
+    metalness = finish.g * paintMatter.y;
+    crease = mix(1.0, finish.b, paintMatter.z);
+    aglow = texture(glowMap, vWrap, bias).rgb * paintLight.rgb;
     // Thin things have one surface for both sides. Turn it to whoever looks.
     if (dot(n, facet) < 0.0) n = -n;
+    if (hasNormalMap) {
+        vec3 bump = texture(normalMap, vWrap, bias).xyz * 2.0 - 1.0;
+        bump.y *= -paintMatter.w;  // image rows point down
+        vec2 ux = dFdx(vWrap), uy = dFdy(vWrap);
+        vec3 a = cross(py, n), b = cross(n, px);
+        vec3 t = a*ux.x + b*uy.x, s = a*ux.y + b*uy.y;
+        float scale = max(dot(t,t), dot(s,s));
+        if (scale > 1e-20)
+            n = normalize((t*bump.x + s*bump.y)*inversesqrt(scale)*sign(dot(a,px)) + n*max(.05, bump.z));
+    }
     if (paintLight.w > .5) {
         float solid = saturate(look.a);
         // Glass is clearest looked straight through, and turns to a mirror at a slant.

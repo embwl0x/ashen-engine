@@ -16,6 +16,7 @@ passes in place of rays: ambient occlusion, reflections of what is on screen and
 for "gi", one diffuse bounce.
 """
 from contextlib import ExitStack
+from copy import copy
 from hashlib import sha256
 import importlib.util
 from pathlib import Path
@@ -49,7 +50,9 @@ LAMPS, ROW, ROWS = 64, 8, 6  # lamps in a scene, and the lamp maps in one pictur
 VERTEX = "3f 3f 3f 3f 1f 1f 1f 1f"
 ATTRIBUTES = ("point", "normal", "albedo", "finish", "reflection", "emission", "tag", "optics")
 LOCAL = " 3f", ("local",)  # only for a hook that reads in.local
-UNITS = dict(shadowMap=0, slopeMap=1, mirrorMap=2, lampMap=16, paintMap=17, litMap=18, depthMap=19, thickMap=20)
+UNITS = dict(shadowMap=0, slopeMap=1, mirrorMap=2, lampMap=16, paintMap=17, litMap=18, depthMap=19, thickMap=20,
+             finishMap=21, normalMap=22, glowMap=23)
+PAINT_MAPS = ("paintMap", "finishMap", "normalMap", "glowMap")
 
 
 def sections(source, kind=()):
@@ -143,6 +146,8 @@ def capabilities():
 class Renderer:
     """Offscreen OpenGL renderer. A render returns a top-down RGB8 NumPy array."""
 
+    supports_models = True
+
     def __init__(self, width=1280, height=720, shadow_size=1536, samples=4, *, source=None,
                  lighting="raster", gi_samples=8, scale="native", hdr=False, exposure=0,
                  subframes=1, aperture=0, focus=None, bloom=None, detail=0):
@@ -186,6 +191,7 @@ class Renderer:
         self._geometry_key = self._packed = self._loaded = self._sunlit = self._lamplit = self._seen = None
         self._turns = (None,)                            # how many lamps, and which of them share the maps
         self._paints = {}
+        self._white = None
         if source is None:
             source = SOURCE.read_bytes()
         self.shader_sha256 = sha256(source.encode() if isinstance(source, str) else source).hexdigest()
@@ -199,6 +205,7 @@ class Renderer:
         scene_dtype = "f2" if self._linear else "f1"
         try:
             self.ctx = self._keep(create_standalone_context(require=410))
+            self._resources.callback(self._release_paints)
             ctx = self.ctx
             limit = ctx.info["GL_MAX_TEXTURE_SIZE"]
             if max(width, height, 2 * shadow_size) > limit:
@@ -350,6 +357,13 @@ class Renderer:
     def device(self):
         return self._device.copy()
 
+    def _release_paints(self, keep=()):
+        for key in self._paints.keys() - keep:
+            _, maps = self._paints.pop(key)
+            for texture in maps:
+                if texture is not None:
+                    texture.release()
+
     def close(self):
         with self._lock:
             self._resources.close()
@@ -409,6 +423,14 @@ class Renderer:
         key = stamp, shadows
         if stamp is not None and self._geometry_key == key:
             return self._packed
+        if any(hasattr(item.mesh, "rest") for item in scene.objects):
+            from studio.model import Moved
+            from .deform import posed
+            scene = copy(scene)
+            scene.objects = [copy(item) for item in scene.objects]
+            for item in scene.objects:
+                if isinstance(item.mesh, Moved):
+                    item.mesh = posed(item.mesh)
         vertices = flatten(scene, False, self._local, optics=True)[0]
         items = [(item, getattr(item, "count", 1)) for item in scene.objects]
         each = [len(getattr(item.mesh, "corners", None) if getattr(item.mesh, "corners", None) is not None else item.mesh.positions) for item, _ in items]
@@ -529,12 +551,16 @@ class Renderer:
             self._uploads.callback(obj.release)
             return obj
 
-        old, self._paints = self._paints, {}
-        for paint in filter(None, geometry.paints):
-            if id(paint) not in self._paints:
-                self._paints[id(paint)] = old.pop(id(paint), None) or (paint, self._picture(paint.pictures[0]))
-        for _, texture in old.values():
-            texture.release()
+        needed = {id(paint): paint for paint in geometry.paints if paint is not None}
+        self._release_paints(needed)
+        if needed and self._white is None:
+            self._white = self._keep(ctx.texture((1, 1), 4, bytes([255])*4))
+        for key, paint in needed.items():
+            if key not in self._paints:
+                maps = []
+                self._paints[key] = paint, maps
+                for i, image in enumerate(paint.pictures):
+                    maps.append(None if image is None else self._picture(image, i in (0, 3)))
         self._vaos = {}
         if len(geometry.vertices):
             buffer = own(ctx.buffer(geometry.vertices.tobytes()))
@@ -551,8 +577,10 @@ class Renderer:
                     self._vaos[name+" paint"] = own(ctx.vertex_array(self._program(name+" paint"), content+wrap, skip_errors=True))
         self._loaded = geometry
 
-    def _picture(self, rgba):
-        texture = self.ctx.texture(rgba.shape[1::-1], 4, np.ascontiguousarray(rgba).tobytes(), internal_format=0x8C43)  # sRGB
+    def _picture(self, rgba, srgb):
+        # Base and glow store display colors. Finish and normal maps store linear data.
+        texture = self.ctx.texture(rgba.shape[1::-1], 4, np.ascontiguousarray(rgba).tobytes(),
+                                   internal_format=0x8C43 if srgb else 0x8058)
         texture.build_mipmaps()
         texture.filter = gl.LINEAR_MIPMAP_LINEAR, gl.LINEAR
         texture.anisotropy = min(8., self.ctx.max_anisotropy)
@@ -570,7 +598,11 @@ class Renderer:
             program = self._program(name+" paint")
             for uniform, at in (("paintColor", 0), ("paintMatter", 4), ("paintLight", 8)):
                 _set(program, uniform, tuple(paint.numbers[at:at+4]))
-            self._paints[id(paint)][1].use(UNITS["paintMap"])
+            maps = self._paints[id(paint)][1]
+            _set(program, "hasNormalMap", maps[2] is not None)
+            for uniform, texture in zip(PAINT_MAPS, maps):
+                if uniform in program:
+                    (texture or self._white).use(UNITS[uniform])
             for first, count in _runs(chosen & (geometry.paint == k), geometry.starts, geometry.sizes):
                 self._vaos[name+" paint"].render(vertices=count, first=first)
         plain = geometry.paint < 0

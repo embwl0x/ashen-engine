@@ -1,0 +1,146 @@
+"""Linux Studio imports, poses and paints files with the shared model reader."""
+import json
+from pathlib import Path
+import tempfile
+import unittest
+from unittest.mock import patch
+
+import numpy as np
+from PIL import Image
+
+
+def panel(folder):
+    """A textured square with a single joint that moves to the right."""
+    data, views, accessors = bytearray(), [], []
+
+    def store(rows, kind='f4'):
+        values = np.asarray(rows, dtype=kind)
+        views.append(dict(buffer=0, byteOffset=len(data), byteLength=values.nbytes))
+        data.extend(values.tobytes())
+        accessors.append(dict(bufferView=len(views)-1, count=len(values),
+                              type={1:'SCALAR', 2:'VEC2', 3:'VEC3', 4:'VEC4'}[values.shape[1]],
+                              componentType=5126 if kind=='f4' else 5123))
+        return len(accessors)-1
+
+    attributes = dict(POSITION=store([[-1,0,0],[1,0,0],[1,2,0],[-1,2,0]]),
+                      NORMAL=store([[0,0,1]]*4), TEXCOORD_0=store([[0,1],[1,1],[1,0],[0,0]]),
+                      JOINTS_0=store([[0,0,0,0]]*4,'u2'), WEIGHTS_0=store([[1,0,0,0]]*4))
+    part = dict(attributes=attributes, indices=store([[i] for i in [0,1,2,0,2,3]],'u2'), material=0)
+    animation = dict(name="slide", samplers=[dict(input=store([[0],[1]]), output=store([[0,0,0],[1,0,0]]))],
+                     channels=[dict(sampler=0,target=dict(node=1,path="translation"))])
+    maps = []
+    for name, left, right in [('base',(240,30,20),(20,45,250)), ('finish',(255,190,0),(255,190,0)),
+                              ('normal',(128,128,255),(128,128,255)), ('glow',(30,0,0),(0,0,30))]:
+        pixels = np.empty((8,16,3),'u1')
+        pixels[:, :8], pixels[:, 8:] = left, right
+        Image.fromarray(pixels).save(folder/(name+'.png'))
+        maps.append(dict(uri=name+'.png'))
+    material = dict(name='panel', pbrMetallicRoughness=dict(baseColorTexture=dict(index=0),
+                    metallicRoughnessTexture=dict(index=1)), normalTexture=dict(index=2),
+                    emissiveTexture=dict(index=3), emissiveFactor=[1,1,1])
+    doc = dict(asset=dict(version='2.0'),scene=0,scenes=[dict(nodes=[0,1])],
+               nodes=[dict(mesh=0,skin=0),dict(name='joint')], skins=[dict(joints=[1])],
+               meshes=[dict(primitives=[part])], animations=[animation], materials=[material],
+               images=maps,textures=[dict(source=i) for i in range(4)],accessors=accessors,
+               bufferViews=views,buffers=[dict(uri='panel.bin',byteLength=len(data))])
+    (folder/'panel.bin').write_bytes(data)
+    path = folder/'panel.gltf'
+    path.write_text(json.dumps(doc))
+    return path
+
+
+class ImportedModels(unittest.TestCase):
+    def setUp(self):
+        from studio import models
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        self.folder = Path(tmp.name)
+        for name, value in (("HOME", self.folder/"models"), ("_open", {})):
+            stub = patch.object(models, name, value)
+            stub.start()
+            self.addCleanup(stub.stop)
+
+    def test_textured_joint_clip(self):
+        from ashen_core import Renderer
+        from studio import models
+        from studio.scene import Shot
+        name, saved = models.take_in(panel(self.folder))
+        self.assertEqual(len(saved["meta"]["bones"]), 1)
+        made = models.load(name)
+        self.assertTrue(all(p is not None for p in next(iter(made.meshes.values())).paint.pictures))
+        shot = Shot(models.stage(name, ([-1,-.1,0],[2,.1,2]), {"clip":"slide"}))
+        with Renderer(160,90,128,1) as renderer:
+            centers = []
+            for at in (0, .75, 0):
+                scene, camera = shot.frame(at)
+                frame = renderer.render(scene, camera).astype(int)
+                red = np.where(frame[:,:,0]-frame[:,:,2] > 80)[1]
+                blue = np.where(frame[:,:,2]-frame[:,:,0] > 80)[1]
+                self.assertGreater(min(len(red), len(blue)), 100)
+                self.assertLess(red.mean(), blue.mean())
+                centers.append(red.mean())
+        self.assertGreater(centers[1] - centers[0], 10)
+        self.assertEqual(centers[0], centers[2])
+
+    def test_maps_change_shading(self):
+        from ashen_core import Renderer
+        from studio import models
+        from studio.paint import Paint
+        from studio.scene import Shot
+        name, _ = models.take_in(panel(self.folder))
+        shot = Shot(models.stage(name, ([-1,-.1,0],[2,.1,2]), {"clip":"none"}))
+        mesh = next(iter(models.load(name).meshes.values()))
+        original = mesh.paint
+        with Renderer(128,80,128,1) as renderer:
+            reference = renderer.render(*shot.frame(0)).astype(int)
+            for index, rgb in enumerate([(0,255,0), (10,255,255), (255,128,128), (0,255,0)]):
+                with self.subTest(map=index):
+                    maps = list(original.pictures)
+                    maps[index] = np.full((4,4,4), (*rgb,255), 'u1')
+                    mesh.paint = Paint(maps, original.numbers)
+                    changed = renderer.render(*shot.frame(0)).astype(int)
+                    self.assertGreater(np.count_nonzero(abs(reference-changed) > 8), 100)
+            mesh.paint = original
+            np.testing.assert_array_equal(renderer.render(*shot.frame(0)), reference)
+
+    def test_plain_obj_and_saved_name(self):
+        from ashen_core import Renderer
+        from studio import agent, models
+        from studio.opengl import OpenGLStudio
+        from studio.scene import Shot
+        path = self.folder/"flag.obj"
+        path.write_text("mtllib flag.mtl\nv -1 0 0\nv 1 0 0\nv 0 2 0\nusemtl red\nf 1 2 3\n")
+        (self.folder/"flag.mtl").write_text("newmtl red\nKd 1 0.01 0.01\n")
+        backend = OpenGLStudio()
+        with patch.object(models, "sheet", return_value="sheet.png"), patch.object(agent, "save", return_value="revision"):
+            result = agent.run("bring", {"picture":str(path)}, local=True, backend=backend)
+            self.assertTrue(result["ready"])
+            path.unlink()
+            self.assertEqual(agent.run("bring", {"model":"flag"}, backend=backend)["model"], "flag")
+        shot = Shot(models.stage("flag", models.bounds(models.load("flag")), {}))
+        with Renderer(128,80,128,1) as renderer:
+            frame = renderer.render(*shot.frame(0)).astype(int)
+        self.assertGreater(np.count_nonzero(frame[:,:,0]-frame[:,:,1] > 80), 100)
+
+    def test_remote_requests_use_saved_models(self):
+        from studio import agent
+        from studio.opengl import OpenGLStudio
+        from studio.schema import Problem
+        backend = OpenGLStudio()
+        with self.assertRaisesRegex(Problem, "saved model"):
+            agent.run("bring", {"model":"elsewhere.obj"}, backend=backend)
+        with self.assertRaisesRegex(Problem, "saved model"):
+            agent.run("validate", {"scene":{"objects":{"thing":{"shape":"model","model":"other.glb"}}}}, backend=backend)
+
+    def test_shape_before_skin_and_normal_transform(self):
+        from ashen_core.deform import posed
+        from studio.model import Moved, Solid
+        rest = Solid(np.array([[1,0,0]],'f4'), np.array([[1,0,0]],'f4'), None, None, None)
+        changes = np.zeros(1, [('at','u4'), ('p','f4',3), ('n','f4',3)])
+        changes["p"], changes["n"] = [0,2,0], [0,2,0]
+        bones = np.array([[[-2,0,0,3],[0,1,0,1],[0,0,1,0]]], 'f4')
+        moved = Moved(rest, np.array([[0,65535]],'u2'), bones, changes, [(0,1,.5)], None)
+        result = posed(moved)
+        np.testing.assert_allclose(result.positions, [[1,2,0]])
+        np.testing.assert_allclose(result.normals, np.array([[-1,2,0]])/np.sqrt(5), atol=1e-6)
+        np.testing.assert_array_equal(rest.positions, [[1,0,0]])
