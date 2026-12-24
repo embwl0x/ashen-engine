@@ -165,6 +165,7 @@ struct CoreRenderer {
     std::vector<id<MTLResource>> vertexMemory, paintMemory;
     Storage objects, world;
     float sunMatrix[16], sunFit[4 * sunLevels];
+    NSUInteger sunSize = 0;
     bool posed = false, pictures = false, built = false, metal = false, coated = false; // built: rays can meet this pose
     bool aged = true, shaded = false; // the world has moved since it was built, and holds only what throws a shadow
     NSUInteger worldCount = 0, glowing = 0; // glowing: how many things a shader can look for
@@ -338,16 +339,8 @@ struct CoreRenderer {
         ds.depthCompareFunction = MTLCompareFunctionLessEqual;
         depthMatch = [device newDepthStencilStateWithDescriptor:ds];
         check(depthMatch, "Could not create depth state");
-        for (Texture __strong *map : {&shadow, &slopes}) {
-            auto layers = [MTLTextureDescriptor texture2DDescriptorWithPixelFormat:map == &shadow ? depthFormat : slopeFormat
-                                                                             width:size height:size mipmapped:NO];
-            layers.textureType = MTLTextureType2DArray;
-            layers.arrayLength = sunLevels;
-            layers.storageMode = MTLStorageModePrivate;
-            layers.usage = MTLTextureUsageRenderTarget | MTLTextureUsageShaderRead;
-            *map = [device newTextureWithDescriptor:layers];
-            check(*map, "Metal texture allocation failed. Reduce the shadow size.");
-        }
+        sunSize = size;
+        sunMaps(1);
         if (w != ow || h != oh) {
             if (![MTLFXSpatialScalerDescriptor supportsDevice:device])
                 throw std::runtime_error("MetalFX spatial scaling unavailable. Choose scale=native.");
@@ -733,6 +726,20 @@ struct CoreRenderer {
     // The build places each mesh itself. Rays then cross one structure in
     // world space, which is faster than entering every object they pass.
     // It stands until something that rays can meet has moved.
+    // As many shadow maps of the sun as the scene has asked for so far.
+    void sunMaps(NSUInteger levels) {
+        for (Texture __strong *map : {&shadow, &slopes}) {
+            auto layers = [MTLTextureDescriptor texture2DDescriptorWithPixelFormat:map == &shadow ? depthFormat : slopeFormat
+                                                                             width:sunSize height:sunSize mipmapped:NO];
+            layers.textureType = MTLTextureType2DArray;
+            layers.arrayLength = levels;
+            layers.storageMode = MTLStorageModePrivate;
+            layers.usage = MTLTextureUsageRenderTarget | MTLTextureUsageShaderRead;
+            *map = [device newTextureWithDescriptor:layers];
+            check(*map, "Metal texture allocation failed. Reduce the shadow size.");
+        }
+    }
+
     // `shades` leaves out what throws no shadow, for when nothing but shadows is asked of it.
     void buildWorld(Command cmd, Mesh *const *order, const uint8_t *casts, NSUInteger count, bool shades) {
         const auto absent = [&](NSUInteger i) { return casts[i] & Untraced || (shades && !(casts[i] & Casts)); };
@@ -1127,8 +1134,10 @@ struct CoreRenderer {
             std::memcpy(sunMatrix, view + 32, sizeof(sunMatrix));
             std::memcpy(sunFit, fit, sizeof(sunFit));
             Buffer from = viewed(view);
-            for (uint32_t level = 0; level < sunLevels; ++level) {
-                if (level && fit[4*level] <= 0) continue;  // no closer look needed
+            NSUInteger needed = 1;
+            while (needed < sunLevels && fit[4*needed] > 0) ++needed;
+            if (needed > shadow.arrayLength) sunMaps(needed);
+            for (uint32_t level = 0; level < needed; ++level) {
                 Encoder e = begin(cmd, slopes, shadow, nil, true, level);
                 e.label = @"Core shadow and caster slope";
                 if (!casting.empty()) {

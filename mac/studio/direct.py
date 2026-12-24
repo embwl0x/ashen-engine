@@ -45,6 +45,7 @@ class Stage:
         self.duration = duration
         self.u = t / duration
         self.scene = Scene(surface_time=t)
+        self.first_sun = self.scene.sun = Sun()
         self.meshes = {}
         self.camera((0, -6, 2))
 
@@ -200,7 +201,7 @@ class Stage:
         then stands on `pos` and the others round it as they were. `without` leaves some out. `blinks` lists the seconds at which eyes close. Returns its parts by name."""
         from .places import load
         made, out = load(place), {}
-        if only is None and self.scene.sun == Sun() and self.scene.ambient == Scene.ambient:      # a shot that says nothing about its light gets the picture's
+        if only is None and self.scene.sun is self.first_sun and self.scene.ambient == Scene.ambient:      # a shot that says nothing about its light gets the picture's
             told = made.sunlight
             self.scene.sun = Sun(tuple(rotate(z=heading) @ told["direction"]), told["power"])
             self.scene.ambient, self.scene.softness = told["ambient"], told["softness"]

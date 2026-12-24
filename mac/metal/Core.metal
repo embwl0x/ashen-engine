@@ -1862,7 +1862,7 @@ fragment CoreSurfaceResult coreSurface(CoreVaryings in [[stage_in]],
     const float sharp_ = most > .012f ? 1.f-smoothstep(.5f,.85f,roughness) : 0.f, coat = 0.f;
 #elif ASHEN_TRACE
     // Brushed metal and mirrors are looked for further down.
-    const float sharp_ = brush > 0.f || in.reflection > 0.f ? 0.f : share_*(1.f-smoothstep(.5f,.85f,roughness))*smoothstep(.06f,.14f,most), coat = 0.f;
+    const float sharp_ = brush > 0.f || in.reflection > 0.f ? 0.f : share_*(1.f-smoothstep(.5f,.85f,roughness)), coat = 0.f;
 #else
     // Film looks for it in metal, at a slant, and in mirrors that lie in no mirror plane.
     const float sharp_ = share_*(1.f-smoothstep(.5f,.85f,roughness))*smoothstep(.06f,.14f,most);

@@ -137,6 +137,7 @@ class Reel:
 
     def __init__(self, path):
         import media
+        with open(path, "rb"): pass             # a film notes what Python opens, to draw a shot again when it changes
         self.about, self.kept, self.want = media.info(path), OrderedDict(), 0
         w, h = self.about["width"], self.about["height"]
         small = min(1, 1920/max(w, h))
@@ -158,7 +159,7 @@ class Reel:
         return self.kept[k]
 
 
-_reels, MOVIES = {}, (".mp4", ".mov", ".m4v")
+_reels, MOVIES = OrderedDict(), (".mp4", ".mov", ".m4v")
 
 
 def playing(source, t):
@@ -170,7 +171,10 @@ def playing(source, t):
         raise ValueError(f"No movie at {source}")
     key = str(path.resolve()), path.stat().st_mtime_ns
     if key not in _reels:
+        for old in [k for k in _reels if k[0] == key[0]]+list(_reels)[:-15]:        # the same movie before it changed, and the longest unused
+            if old in _reels: _reels.pop(old).frames.close()
         _reels[key] = Reel(path)
+    _reels.move_to_end(key)
     return _reels[key].at(max(0, t))
 
 

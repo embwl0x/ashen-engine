@@ -621,6 +621,8 @@ class Renderer:
                 raise ValueError("Objects may not change count during a swept exposure")
             if _count(x.mesh) != _count(y.mesh) or hasattr(x.mesh, "surface") != hasattr(y.mesh, "surface"):
                 raise ValueError("Meshes may not change layout during a swept exposure")
+            if getattr(x.mesh, "paint", None) is not getattr(y.mesh, "paint", None):
+                raise ValueError("Pictures may not change during a swept exposure")
             if hasattr(x, "records") and not x.casts_shadow:
                 # Copies outside the frame and its reflection cost a draw each.
                 keep = _seen(x, views[0], plane) | _seen(y, views[1], plane)

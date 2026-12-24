@@ -57,7 +57,7 @@ Set `light.wind` to an XY vector in metres per second. Positive X carries airbor
 | --- | --- |
 | `reeds` | Tapered strips rooted over a one-metre square. XY scale changes coverage. Z scale changes height. Gusts bend the tips downwind. |
 | `dust` | Small moving specks over a scaled source volume. Try warm, slightly emissive grains in backlight. |
-| `smoke` | A widening plume of rising particles. Use Film to smooth the dithered edges and a muted grey material. It is mostly air, so it casts no shadow and leaves no reflection. |
+| `smoke` | A widening plume of rising particles. Use Film to smooth the dithered edges and a muted grey material. It is mostly air, so it casts no shadow and shows in water but not in metal or glass. |
 | `spray` | A pool's droplets, with wind drift increasing through each flight. |
 
 For Python, set wind before adding effects. Explicit contact times let a shot coordinate water with custom geometry.
