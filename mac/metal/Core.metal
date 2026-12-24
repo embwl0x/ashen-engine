@@ -52,7 +52,7 @@ struct CorePaint {
 
 // A figure that wears pictures taken all round it. Seen from where a picture was taken it is that picture,
 // and in between the nearest two share it.
-constant int coreWornMost = 24, coreWornSteps = 12;
+constant int coreWornMost = 32, coreWornSteps = 12;
 struct CoreSeen {            // where a vertex lies on one picture
     packed_ushort2 at;       // -.5 to 1.5 of its width and height
     uchar seen, facing;      // nothing hides it there, and how squarely it faces the lens
@@ -542,7 +542,7 @@ inline float4 coreWornTurn(const device CoreWear &wear, uint i) {
     return normalize(q);
 }
 
-struct CoreWornAt { float2 at[4]; float4 facing, seen, share, away; int4 which; float over; bool lone, inside; };
+struct CoreWornAt { float2 at[4]; float4 facing, seen, share, away; int4 which; float over; bool lone, inside, own; };
 inline CoreWornAt coreWornAt(const device CoreObject &o, uint facet, float3 where, float4 turn, constant CoreView &view) {
     const device CoreWear &wear = *o.wear;
     const device CoreWorn &set = *wear.set;
@@ -553,7 +553,9 @@ inline CoreWornAt coreWornAt(const device CoreObject &o, uint facet, float3 wher
     out.lone = all(char4(mine[0]->slide) == char4(-128)); // cut from one picture, and seen only with it
     float3 told = 1.f;
     for (int c=0; c<3; ++c) if (all(char4(mine[c]->slide) == char4(-127))) told[c] = 0.f; // where no picture ever saw it
-    const float heard = dot(told,where); out.inside = heard < .5f;
+    float apart = 0.f;
+    for (int c=0; c<3; ++c) if (all(char4(mine[c]->slide) == char4(-127,-127,-127,-126))) apart += where[c]; // a hand, which wears its own colours
+    const float heard = dot(told,where); out.inside = heard < .5f; out.own = apart > .5f;
     turn = normalize(turn);
     float feature = 0.f;
     if (wear.kind.y) {
@@ -602,12 +604,13 @@ inline float4 coreWorn(const CoreWornAt in, const device CoreWear &wear, float3 
     float3 rims[4];
     for (int j=0; j<4; ++j) { const int k = max(in.which[j],0); rims[j] = 1.f/sqrt(clamp(mix(set.even[k*coreWornSteps+near].xyz,set.even[k*coreWornSteps+near+1].xyz,round-float(near)),.38f,1.f)); }
     base *= rims[in.which[2] < 0 ? 0 : in.share[3] > in.share[2] ? 3 : 2];
+    if (in.own) return float4(min(base,.97f),0.f);
     const float plain = 1e-6f+.25f*smoothstep(12.f,45.f,in.over); // what no picture shows squarely keeps its plain colour
     float3 sum = base*plain; float total = plain, sure = 1e-12f, outside = 0.f;
     for (int j=0; j<4; ++j) {
         if (in.which[j] < 0) continue;
         const int k = in.which[j];
-        const float share = in.share[j], away = in.away[j], known = mix(1.f,smoothstep(0.f,.045f,in.seen[j])*float(!in.inside),wear.middle[0].w); // another limb hides it there, and has moved
+        const float share = in.share[j], away = in.away[j], known = smoothstep(0.f,.03f,in.seen[j])*mix(1.f,smoothstep(.033f,.06f,in.seen[j])*float(!in.inside),wear.middle[0].w); // another limb hides it there, and has moved. Arms held out never hang where they hung
         const float4 from = set.from[k];
         const float2 at = in.at[j];
         const float4 dot_ = set.picture[k].sample(smooth,at/from.zw);
@@ -617,6 +620,7 @@ inline float4 coreWorn(const CoreWornAt in, const device CoreWear &wear, float3 
         if (j < 2) {
             const float rim = saturate(min(min(at.x,from.z-at.x)/70.f,(from.w-at.y)/(9.f*from.y))); // it hands over to the whole pictures a hand's width above its lower edge
             much *= rim*rim/(1.025f-rim*rim)*(at.y > -200.f);
+            much *= mix(saturate(.5f+.5f*edge)+1e-4f,1.f,smoothstep(10.f,13.f,(from.w-at.y)/from.y)); // and on the shoulders at once where it shows nothing: they are held another way there
         }
         if (much < 1e-6f) continue;
         const float far = saturate((away-5.f)/9.f), own = max(0.f,1.f-away/9.f), deep = edge/from.y;

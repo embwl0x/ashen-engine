@@ -17,7 +17,7 @@ from . import around
 from .around import MOST, POOL, Around, Limb, side_of, turned
 from .schema import Problem
 
-VERSION = 7                                      # a figure made by an older one is made again
+VERSION = 8                                      # a figure made by an older one is made again
 KINDS = (".png", ".jpg", ".jpeg", ".webp")
 ROUND = (0, 45, 90, 135, 180, -135, -90, -45)      # the sides that make a good set
 WIDEST = 60                                      # degrees between two whole pictures before one more is worth having

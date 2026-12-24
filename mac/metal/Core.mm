@@ -61,7 +61,7 @@ struct PaintRecord { MTLResourceID pictures[4]; float numbers[16]; };
 static_assert(sizeof(PaintRecord) == 96);
 
 // Pictures taken all round a figure. CoreWorn, CoreSeen and CoreWear in Core.metal.
-constexpr int wornMost = 24, wornSteps = 12;
+constexpr int wornMost = 32, wornSteps = 12;
 struct Worn { std::vector<Texture> pictures; Buffer record; };
 struct WornRecord { MTLResourceID pictures[wornMost]; float from[wornMost][4], even[wornMost*wornSteps][4]; int rings[4]; };
 struct Wear { uint64_t set, seen, bind, bones; float middle[2][4]; int kind[4]; };
@@ -506,7 +506,7 @@ struct CoreRenderer {
 
     // Pictures taken all round a figure, 8-bit RGBA with the distance to the outline in the last.
     Worn *addWorn(const uint8_t *const *pixels, const unsigned *sizes, int count, const float *from, const float *even, const int *rings) {
-        if (count < 1 || count > wornMost) throw std::runtime_error("A figure can wear 1 to 24 pictures");
+        if (count < 1 || count > wornMost) throw std::runtime_error("A figure can wear 1 to 32 pictures");
         auto worn = std::make_unique<Worn>();
         WornRecord record = {};
         std::memcpy(record.from, from, count*sizeof(record.from[0]));
