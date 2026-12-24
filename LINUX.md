@@ -28,7 +28,7 @@ On aarch64 the launcher builds ModernGL and glcontext from their pinned source r
 | --- | --- |
 | `ASHEN_GL_BACKEND=x11` | Use the X display in `DISPLAY` instead of EGL |
 | `ASHEN_EGL_DEVICE=1` | Pick another EGL device when a machine exposes several |
-| `ASHEN_FFMPEG=/usr/bin/ffmpeg` | Use your own FFmpeg (it needs libx264, and libx265 for small copies) |
+| `ASHEN_FFMPEG=/usr/bin/ffmpeg` | Use your own FFmpeg (it needs libx264, and libx265 for HEVC and small copies) |
 
 ### NVIDIA GPUs on Google Colab and in containers
 
@@ -50,19 +50,32 @@ Linux runs the original Reach passes and GLSL shaders from `Ashen Bridge/` throu
 ./run.sh gallery scene "Take 2" --film
 ```
 
-Python shots, the data-only agent and MCP server, Core scenes, `./run.sh script` and the gallery behave as described in [STUDIO.md](STUDIO.md) and [AGENTS.md](AGENTS.md). They render with [linux/core.glsl](linux/core.glsl), an OpenGL translation of the Mac's `Core.metal`: the same light, clouds, skin, glass tint, brushed metal, lamps, smoke and shader hooks. Eighteen example stills drawn with both renderers at 1280 × 720 differ by at most 1.3 levels of 255 on average in standard and 2 in film, mostly along thin edges and grass. The Meridian House test checks that the mean absolute difference from the original rc6 render stays below 1 on the same scale. Movies are H.264 MP4 (High profile, BT.709, the Mac bit rates) or ProRes 422 with `--codec prores`, written by FFmpeg. Sound goes in as AAC, and `agent score` works on finished movies.
+Python shots, the data-only agent and MCP server, Core scenes, `./run.sh script` and the gallery behave as described in [STUDIO.md](STUDIO.md) and [AGENTS.md](AGENTS.md). They render with [linux/core.glsl](linux/core.glsl), an OpenGL translation of the Mac's `Core.metal`: the same light, clouds, skin, glass tint, brushed metal, up to 64 lamps, beams in dusty air, wet floors, pictures, smoke and shader hooks. Example stills drawn with both renderers at 640 × 360 differ by under 1.5 levels of 255 on average in standard and film. Scenes full of metal, glass and mirrors differ by 2 to 6, for the reasons [below](#what-differs-from-the-mac). The Meridian House test checks that the mean absolute difference from the original rc6 render stays below 3 on the same scale, most of it in metal that now mirrors the scene. Movies are H.264 MP4 (High profile, BT.709, the Mac bit rates), HEVC with `--codec hevc` or ProRes 422 with `--codec prores`, written by FFmpeg. Sound goes in as AAC, and `agent score` works on finished movies.
 
 The launcher translates a subset of Metal in `COMMON`, `SKY`, `MOVE`, `MATERIAL`, `SURFACE` and `POST` hooks to GLSL. The translation handles the vector and matrix types, `constexpr`, `saturate`, `f` and `h` literal suffixes, scalar vector and array initialisers, `in.field` and `image.read`. It cannot translate everything Metal allows, such as comparisons between whole vectors. If a hook fails to compile, the error names the line. Add a `GLSL_SKY`, `GLSL_MOVE`, `GLSL_MATERIAL`, `GLSL_SURFACE`, `GLSL_POST` or `GLSL_COMMON` string to the shot with a GLSL version of that hook. Linux uses it and the Mac ignores it. In GLSL hooks write `vec3` and `fragIn.tag`, and read the frame with `imageRead(uvec2)`.
 
+## Films and titles
+
+```sh
+./run.sh agent film lightkeeper
+./run.sh agent watch movie.mp4
+```
+
+[Films](FILMS.md) are made as on the Mac: the same list of shots, answers, sheet and `--stop`. A finished film draws 24 subframes a frame, which takes long without a GPU. Put `"look": {"subframes": 8}` in `film.json` for about a third of the time.
+
+Titles use the fonts in `/usr/share/fonts`, `/usr/local/share/fonts`, `~/.local/share/fonts` and `~/.fonts`, by name. A name close to one you have is an error that lists the close ones. A font with nothing like it here, such as Futura from a film made on a Mac, is replaced by a plain one such as Liberation Sans or DejaVu Sans, and a line on stderr says so (for a film, in `pieces/log.txt`). A computer with no fonts uses the one Pillow carries, which has English letters only. Arabic, Hebrew and Indic titles need FriBidi: `sudo apt install libfribidi0`.
+
 ## Quality
 
-Shots and agent scenes take `--quality standard`, `film` or `high`.
+Shots and agent scenes take `--quality standard`, `film` or `high`. Film is the default.
+
+The times are from before lamp shadows and metal that mirrors the scene, which add to them.
 
 | Quality | What it adds | 1080p `halo` frame, 4 cores, no GPU |
 | --- | --- | ---: |
 | `standard` | One pass with the Mac's standard shading | 1.7 s |
 | `film` | Four subframes for antialiasing and 180° shutter motion, bloom, local detail and exposure in linear light. This is the Mac's film look. | 5.7 s |
-| `high` | Film plus screen-space lighting: ambient occlusion in corners and under objects, reflections of what is on screen, see-through glass, and light collected from the sky and nearby surfaces | 10.6 s |
+| `high` | Film plus screen-space lighting: ambient occlusion in corners and under objects, reflections of what is on screen, and light collected from the sky and nearby surfaces | 10.6 s |
 
 ```sh
 ./run.sh agent preview halo --quality high
@@ -70,7 +83,7 @@ Shots and agent scenes take `--quality standard`, `film` or `high`.
 ./run.sh agent preview person --quality film --aperture 40 --focus 3
 ```
 
-`--subframes`, `--shutter`, `--aperture`, `--focus`, `--bloom`, `--detail` and `--exposure` work as on the Mac. `--lighting reflections` or `--lighting gi` with `--gi-samples N` choose the screen-space passes directly. On a Mac the same names trace rays. Here they can only use what is on screen: a reflection of something off-screen or hidden behind another object falls back to the sky sheen the standard pass draws, and a bounce only comes from visible surfaces. Rough surfaces read a blurred copy of the image instead of averaging noisy rays, so frames stay clean with four subframes. A `SURFACE` hook works on the finished color, as on the Mac: a color it sets outright stays exact, and a tint or glow is applied over the occlusion and reflections. Glass in high shows the picture behind it, bent and tinted. It does not show other glass, and its inner walls are not drawn.
+`--subframes`, `--shutter`, `--aperture`, `--focus`, `--bloom`, `--detail` and `--exposure` work as on the Mac. `--lighting reflections` or `--lighting gi` with `--gi-samples N` choose the screen-space passes directly. On a Mac the same names trace rays. Here they can only use what is on screen: a reflection of something off-screen or hidden behind another object falls back to the sky, and a bounce only comes from visible surfaces. Rough surfaces read a blurred copy of the image instead of averaging noisy rays, so frames stay clean with four subframes. A `SURFACE` hook works on the finished color, as on the Mac: a color it sets outright stays exact, and a tint or glow is applied over the occlusion and reflections. Glass in high shows the picture behind it, bent and tinted.
 
 ## Render times
 
@@ -90,10 +103,12 @@ Bridge setup (terrain, visibility and shadow maps) takes about 12 seconds per ta
 ## What differs from the Mac
 
 - Bridge uses the original OpenGL renderer, not the Mac's Metal port, so lighting and effects follow the original rc6 release.
-- Export uses FFmpeg and libx264 instead of VideoToolbox. Files carry the same codec, profile, colour tags and keyframe interval.
-- Standard and film match the Mac's. High stands in for cinema with screen-space passes, so mirrors, glass and lit rooms look different from the Mac's traced rays. Glass in standard and film shows a tinted sky, as on the Mac.
+- Export uses FFmpeg with libx264 and libx265 instead of VideoToolbox. Files carry the same codec, profile, colour tags and keyframe interval.
+- Metal, mirrors and clear glass show what is in the picture. Where a ray leaves the picture or passes behind something, they show the sky, or below the horizon the colour at the picture's lower edge. The Mac traces rays through the whole scene. Glass seen through glass is left out.
+- Lamp shadows come from shadow maps instead of rays. A spotlight takes one map and any other lamp six, and 48 fit at a time. When a scene needs more, the lamps take turns of four subframes, so use `--subframes 24` or more for many bulbs. The weakest lamps that get no turn cast no shadow. Spread a spotlight up to 120 degrees to keep it at one map.
+- High stands in for cinema with screen-space passes, so mirrors, glass and lit rooms look different from the Mac's traced rays.
+- Letters that stand in the scene, `s.text` and the shape `text`, need the Mac. Use `s.title`, or a picture of the words with `s.picture`.
 - [Bringing in a picture](PICTURES.md) or a [3D model](MODELS.md) and [sculpting](SCULPTING.md) need the Mac.
-- Lamps light surfaces without casting shadows. On the Mac that is also true of the raster presets, and ray-lit ones add the shadows.
 - Swarms become ordinary triangles, up to 8 million in a scene. Cloth from `studio.cloth` needs the Mac, so [Standard](examples/standard.py) stops with a message here.
 - The MCP server identifies itself as `ashen-opengl`. Check the device and sample counts with `./run.sh agent capabilities`. Studio renders SDR at native resolution with the standard, film and high presets and `--geometry auto` or `--geometry original`. Ray-traced lighting, the cinema and master presets, HDR and MetalFX are Metal only; high is the closest Linux setting.
 - Plan a movie without rendering frames with `./run.sh agent render start --size 4k --fps 60 --dry-run`.

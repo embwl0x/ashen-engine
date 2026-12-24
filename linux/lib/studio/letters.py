@@ -8,6 +8,7 @@ from functools import cache
 import os
 from pathlib import Path
 import re
+import sys
 import unicodedata
 
 import numpy as np
@@ -59,12 +60,16 @@ def face(name):
     want = plain(name)
     if want in named:
         return named[want]
-    if want == plain(FONT):                                              # what a title has when nobody chose
-        return next((named[plain(n)] for n in ALIKE if plain(n) in named), None)
     family = max((f for f in families if f and want.startswith(f)), key=len, default=None)
-    near = families[family] if family else [families[f][0] for f in get_close_matches(want, families, 5, .5)]
-    raise ValueError(f"No font called {name} on this computer. "+("Close to it: "+", ".join(near[:12]) if near else
-                     "Put its file in ~/.local/share/fonts, or leave font out"))
+    near = families[family] if family else [families[f][0] for f in get_close_matches(want, families, 5, .8)]
+    if near and want != plain(FONT):
+        raise ValueError(f"No font called {name} on this computer. Close to it: "+", ".join(near[:12]))
+    # A shot from another computer still draws, in the standard font and as heavy as it asked.
+    heavy = any(w in want for w in ("bold", "heavy", "black"))
+    alike = next((n if heavy else n.removesuffix(" Bold") for n in ALIKE if plain(n) in named), None)
+    if want != plain(FONT):
+        print(f"{name} is not on this computer, so its words are drawn in {alike or 'the font Pillow carries'}. A font file in ~/.local/share/fonts is found by name.", file=sys.stderr)
+    return named[plain(alike)] if alike else None
 
 
 @cache
@@ -146,7 +151,7 @@ def cover(text, font, align, spacing, line, high):
 
 
 def solid(*_, **__):
-    raise RuntimeError("Solid letters need a Mac. On Linux put words on the picture with s.title, or show them with s.picture")
+    raise ValueError("Solid letters need a Mac. On Linux put words on the picture with s.title, or show them with s.picture")
 
 
 singles = solid

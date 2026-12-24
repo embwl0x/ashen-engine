@@ -474,7 +474,7 @@ float lampSeen(int i, vec3 p, vec3 n, vec2 dice, int taps) {
             float depth = 2.0 * far * near / (far + near - (2.0 * w - 1.0) * (far - near));
             // The facet itself reaches this deep along the way of this tap.
             float slant = dot(n, f + wide * (q.x * r + q.y * u)), own = flat_ * slant > 1e-9 ? clamp(flat_ / slant, .5 * z, 2.0 * z) : z;
-            if (depth < own - slack) { hidden += 1.0; b += depth; }
+            if (w < 1.0 && depth < own - slack) { hidden += 1.0; b += depth; } // 1: nothing there, however far
         }
         if (pass == 1) return 1.0 - hidden / float(taps);
         if (hidden == 0.0) return 1.0;

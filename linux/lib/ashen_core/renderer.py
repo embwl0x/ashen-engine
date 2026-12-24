@@ -184,6 +184,7 @@ class Renderer:
         self._uploads = ExitStack()
         self._resources.callback(self._uploads.close)
         self._geometry_key = self._packed = self._loaded = self._sunlit = self._lamplit = self._seen = None
+        self._turns = (None,)                            # how many lamps, and which of them share the maps
         self._paints = {}
         if source is None:
             source = SOURCE.read_bytes()
@@ -254,6 +255,7 @@ class Renderer:
                 self.glow_target = self._keep(ctx.framebuffer([self.glow]))
             self.output = self._keep(ctx.framebuffer([self._keep(ctx.renderbuffer((width, height), 4))]))
             self.dummy = self._keep(ctx.texture((1, 1), 4, bytes(4)))
+            self.dummy.filter = gl.NEAREST, gl.NEAREST
         except BaseException:
             self._resources.close()
             raise
@@ -588,11 +590,13 @@ class Renderer:
         """The four maps of the sun, again and again through the exposure, each time from another
         point of its disc and another moment, as often as the size of the scene allows."""
         sun, total = geometry.sun, self._subframes
+        if not i:
+            self._sunlit, self._sun_parts = None, 0
         if sun is None:
             return np.eye(4), [(1, 1, 0, 0)]+[(0, 0, 2, 2)]*3
         fit = lambda *part: sun.fit(scene, eye, camera.target, camera.fov, self.width/self.height, self._shadow, *part)
-        if not i:
-            self._sunlit, near = None, fit()[2]
+        if not self._sun_parts:
+            near = fit()[2]
             work = float((sun.triangles*(1+(near >> 1 & 1)+(near >> 2 & 1)+(near >> 3 & 1))).sum())
             self._sun_parts = int(np.clip(self._work/max(1., work), 1, total))
         part = i*self._sun_parts//total
