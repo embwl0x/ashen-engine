@@ -1,6 +1,6 @@
 # Bring in your own 3D models
 
-[Agent workflow](AGENTS.md) · [Shot reference](STUDIO.md) · [Pictures to figures](PICTURES.md) · [Sculpting](SCULPTING.md)
+[Agent workflow](AGENTS.md) · [Shot reference](STUDIO.md) · [Pictures to figures](PICTURES.md) · [Sculpting](SCULPTING.md) · [Export](#open-it-somewhere-else)
 
 Give Ashen a `.glb`, `.gltf`, `.fbx`, `.obj`, `.stl` or `.ply` file from Blender, Maya, 3ds Max, Cinema 4D, a scan, a 3D printing site or a store. It reads the meshes, pictures, bones, clips and face shapes itself. Nothing else needs to be installed and nothing is uploaded. If you can choose, take `.glb`: one file holds everything.
 
@@ -91,6 +91,52 @@ Bones, face shapes and pictures run on the GPU, so big models play as easily as 
 | Six models with 36 million triangles, up to 120 bones each | A two-second film at 1080p60 with `--quality film` took 7.3 s and 4.8 GB |
 
 The limit of 750,000 triangles for JSON scenes does not count models.
+
+## Open it somewhere else
+
+```bash
+./run.sh agent export sam
+./run.sh agent export sam --format usdz --move wave
+```
+
+Give the name of a sculpture, a figure from pictures, a model or a scene, a saved revision or a `.json` file. The answer holds the path of the file in `takes/exports/`, its size, triangles, bones and clips, and one sentence in `left_behind` for each thing that had to stay.
+
+| File | Opens in | Moves |
+| --- | --- | --- |
+| `.glb`, the default | Blender, Unity, Unreal, Godot, three.js and most other programs | Every one, each as its own clip |
+| `.usdz` | iPhone, iPad and Quick Look on a Mac | One. A person walks unless you name another with `--move`. |
+
+| What you export | What comes along |
+| --- | --- |
+| A sculpture | Its shape, colors, roughness and metal in pictures, its hair as strands, its bones, and moves such as walk, wave and flap |
+| A figure from pictures | Its shape and its pictures with the light they were taken in, its bones and moves |
+| A model | The meshes, pictures, bones, clips and face shapes it came with |
+| A scene | Everything in it, moving as it does there, in one clip. [Groups](STUDIO.md#copies-and-groups) stay groups, and copies share one shape. A `.glb` also holds its cameras. |
+
+- Walk and run stay on the spot, as game engines expect. `metres_per_second` says how fast to move the figure so that its feet do not slide. In a scene it covers the ground itself.
+- A sculpture or figure is made lighter by itself: about 100,000 triangles, and as many again for hair. The fine shape stays in a picture. Choose another size with `--triangles 30000`, or take every triangle and strand with `--full`.
+- If two things share a name, say which with `--kind sculpture`, `figure`, `model` or `scene`.
+- Over MCP call `ashen_export` with `{"name": "sam", "format": "usdz"}`.
+
+| On an M5 Max | `.glb` | `.usdz` | Time |
+| --- | --- | --- | --- |
+| A sculpted person, 200,000 of 8.4 million triangles | 15 MB | 19 MB | 40 s |
+| The same with `--full` | 415 MB | 589 MB | 2 min |
+| A dragon, 100,000 of 10 million triangles | 17 MB | 19 MB | 80 s |
+| The fox from a picture, 100,000 triangles | 7 MB | 9 MB | 16 s |
+| A scene of simple shapes | under 1 MB | under 1 MB | under 1 s |
+
+The person needs up to 10 GB of memory while the file is made, the dragon 14 GB.
+
+What stays here:
+
+- Light inside skin, pores, the shine of hair, brushed lines on metal and your own Metal shaders. Other programs draw the plain surface.
+- The sun, the sky, lamps, sparks, smoke, dust and spray.
+- A `person` from a JSON scene, water and reeds come along as they stand at the start. A sculpture made with `--start person` has bones and walks.
+- A material that changes during a scene keeps how it starts, and a camera that zooms keeps its first zoom.
+- A `.usdz` has no face shapes and no cameras. Glass is only see-through there.
+- The move `turn`, which only changes the way a figure faces.
+- There is no `.fbx`. Blender opens the `.glb` and saves one.
 
 ## What it reads
 

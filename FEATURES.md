@@ -6,7 +6,7 @@
 
 | The user wants | Use | Start with |
 | --- | --- | --- |
-| A scene built from shapes, camera moves or precise edits | JSON through the CLI or [17 MCP tools](STUDIO.md#all-17-tools) | [Minimal scene](examples/start.json) · [Animated scene](examples/halo.json) |
+| A scene built from shapes, camera moves or precise edits | JSON through the CLI or [18 MCP tools](STUDIO.md#all-18-tools) | [Minimal scene](examples/start.json) · [Animated scene](examples/halo.json) |
 | A whole film of several shots, with music, titles and copies to share | [One command, repeated](FILMS.md). It draws, joins, scores and watches the film, and says what a person would notice. | `./run.sh agent film lightkeeper` |
 | To know how a movie looks and sounds without playing it | [One picture of the whole movie, and what stands out](FILMS.md#watch-any-movie) | `./run.sh agent watch movie.mp4` |
 | A whole picture turned into a place the camera flies through, with the people in it breathing and blinking | [A picture as a place](PICTURES.md#a-whole-picture-as-a-place) | `./run.sh agent bring citadel` |
@@ -17,6 +17,7 @@
 | A finished, dressed person to begin with, and a face changed place by place | [Copy the traveler](SCULPTING.md#start-with-a-person), then [move the chin, eyes or lips by centimetres](SCULPTING.md#change-a-face-by-its-places) | `./run.sh agent sculpt mia --start traveler` |
 | A sculpted person who looks like the one in a picture | [Mark the same places on both, and Ashen shapes and colors it to fit](SCULPTING.md#make-it-look-like-a-picture) | `./run.sh agent sculpt sam --set '{"match": {"face": {"picture": "face.jpg"}}}'` |
 | The pose, build and clothes colors of a person in a picture | [Mark the joints and draw the outline, and the figure stands and fills out the same way](SCULPTING.md#the-whole-figure) | `./run.sh agent sculpt sam --set '{"match": {"body": {"picture": "standing.jpg"}}}'` |
+| A sculpture, a figure, a model or a scene in Blender, a game engine, a web page or on an iPhone, with its bones and moves | [One `.glb` or `.usdz` file](MODELS.md#open-it-somewhere-else) | `./run.sh agent export sam` |
 | A person, a portrait or a walk | [Procedural adult characters](CHARACTERS.md) through JSON, MCP or Python | [Editable person](examples/person.json) · `./run.sh agent board person` |
 | A directed walk with sound | [Walk, turn, climb, sit and stand](CHARACTERS.md#direct-a-route) | [Arrival](examples/arrival.json) · `./run.sh agent render arrival --footsteps` |
 | A hand gesture | [Direct individual fingers and palm rotation](CHARACTERS.md#inspect-a-hand) | `./run.sh agent call < examples/gesture.request.json` |

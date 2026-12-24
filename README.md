@@ -184,6 +184,7 @@ The first command renders the arch. The second saves `Bridge-60fps.mp4`, PNGs, s
 | Turn pictures of one person from several sides into a figure that moves | [Several pictures](PICTURES.md#a-person-from-several-pictures) · `./run.sh agent bring FOLDER` |
 | Bring in your own `.glb`, `.gltf`, `.fbx`, `.obj`, `.stl` or `.ply` model with its pictures, bones and clips | [Model guide](MODELS.md) · `./run.sh agent bring robot.glb` |
 | Sculpt a person, a creature or any object | [Sculpting guide](SCULPTING.md) · `./run.sh agent sculpt sam --start person` |
+| Open what you made in Blender, a game engine, a web page or on an iPhone | [Export guide](MODELS.md#open-it-somewhere-else) · `./run.sh agent export sam` |
 | Direct a performance | [Walk to a bench with footsteps](CHARACTERS.md#direct-a-route) · [Animate a pointing hand](CHARACTERS.md#inspect-a-hand) |
 | Pick up a prop | [Timed grasps](CHARACTERS.md#pick-up-a-prop) · [Mug](examples/pickup.json) · [Two-hand carrier](examples/carrier.request.json) |
 | Review film quality | [Improvement list and shot review priorities](QUALITY.md) |

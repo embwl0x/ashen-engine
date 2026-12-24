@@ -277,6 +277,10 @@ In Python use `s.sculpt("dragon", (0, 0, 0), do="walk", heading=40)`. `do`, `pos
 
 Draw people and fur with `--quality cinema --lighting gi --subframes 16` for the closest look at skin, eyes and hair. Pores show when a face fills most of the picture, in every preset. A light from the side brings them out.
 
+## Open it somewhere else
+
+`./run.sh agent export dragon` saves it as a `.glb` file with its bones and every move as a clip. Add `--format usdz` for an iPhone. [What comes along](MODELS.md#open-it-somewhere-else)
+
 ## Limits
 
 - Feet meet level ground at the height the sculpture stands on. For stairs, seats, props and speech use a [procedural character](CHARACTERS.md).

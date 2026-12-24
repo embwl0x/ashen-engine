@@ -46,6 +46,7 @@ Studio, sound and Core
   ./run.sh agent bring robot.glb             Bring in a 3D model with its pictures, bones and clips
   ./run.sh agent bring fox                   Turn a drawing or photo into a figure that moves
   ./run.sh agent sculpt sam --start person   Make a person, a creature or anything from scratch
+  ./run.sh agent export sam                  Save it as a file for Blender, a game engine or an iPhone
   ./run.sh agent guide                       JSON scene and command guide
   ./run.sh agent board person                Direct a built-in animated character
   ./run.sh agent serve                       Local MCP over stdio
