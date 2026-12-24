@@ -931,8 +931,9 @@ class Around(Skeleton):
         c = self.coat = Coat(); c.pictures, c.start, c.even, c.rings = made["coats"], o["start"], o["even"], o["rings"]; p = o["p"]*np.float32(k); s = np.zeros((len(p), 6), "f4"); s[:, :3] = np.clip(o["colour"], 0, .97); s[:, 5] = -8
         self.rest = Figure(p, o["n"], s, o["f"].reshape(-1).astype("u4")); self.rest.alive = 0; [q.setflags(write=False) for q in (self.rest.positions, self.rest.normals, s, self.rest.corners)]
         self.still = np.array([[0, 0, .9*height, 0], [0, 0, .6*height, 0], [0, 0, 0, 1], [0, 0, 0, 1]], "f4"); self.rest.worn = SimpleNamespace(set=c, seen=o["seen"], cut=-1, features=0, still=self.still); self.skins = [dict(f=o["f"])]*2
-        self.bind = made["bind"] if "bind" in made else self.tied(p, piece, made["field"]); self.some = outer(p, self.bind, self.start[-1]); self.loose = bool(self.bind["loose"].max(initial=0) > 0)
+        self.bind = made["bind"] if "bind" in made else self.tied(p, piece, made["field"], o["f"]); self.some = outer(p, self.bind, self.start[-1]); self.loose = bool(self.bind["loose"].max(initial=0) > 0)
         self.palms = self.facing(p[:o["skin"]], o["piece"]); self.stance = {"turns": self.at_ease()}; size = np.ptp(p[:o["skin"]], axis=0); self.pictures = []
+        if "bind" not in made: self.unstretched(o, s)
         self.report = dict(notes=[] if "head" in self.named else ["No joints of a person were found in these pictures, so it moves as one piece."], outline=1., width_m=round(float(size[0]), 3), depth_m=round(float(size[1]), 3), joints={l.name: len(l.joints) for l in self.limbs}, triangles=len(o["f"]))
 
     def facing(self, p, piece):
@@ -959,13 +960,37 @@ class Around(Skeleton):
             out[l.name+".1"] = out[l.name].T @ R
         return out
 
-    def tied(self, p, piece, field):
+    def unstretched(self, o, s):
+        """Skin that a raised arm pulls out of the armpit was never in a picture. It wears the plain colour of what lies around it."""
+        arms = [self.start[self.named[l.name]] for l in self.limbs if "arm" in l.name]
+        if not arms or o["seen"].shape[1] < 4: return
+        p, n, f, b = self.rest.positions, o["skin"], o["f"], self.bind; f = f[(f < n).all(1)]; e = np.unique(np.sort(np.concatenate((f[:, :2], f[:, 1:], f[:, ::2])), 1), axis=0); w = b["weight"]/65535.; far = 0
+        for move, t in (("cheer", 2.), ("wave", 1.5)):
+            R, T = self.standing(t, [{"move": move, "from": 0, "to": 4}], None, 0., None); q = sum(w[:, i, None]*(np.einsum("nij,nj->ni", R[b["bone"][:, i]], p)+T[b["bone"][:, i]]) for i in range(4)); far = np.maximum(far, np.linalg.norm(q[e[:, 0]]-q[e[:, 1]], axis=1)/(np.linalg.norm(p[e[:, 0]]-p[e[:, 1]], axis=1)+2e-4*self.height))
+        share = np.max([(w*(b["bone"] == a)).sum(1) for a in arms], 0); trunk = (w*(b["bone"] < self.start[1])).sum(1); both = (share > .03) & (trunk > .03); hot = e[(far > 1.7) & both[e].any(1)]
+        if len(hot) < 50: return
+        near = cKDTree(p[hot].mean(1)).query(p[:n], 4, workers=-1)[0][:, 3]/self.height; much = 1-smooth(.004, .016, near); about = np.flatnonzero((near > .012) & (near < .05)); at = np.flatnonzero(much > .02); much = much[at]; c = o["colour"]; d, j = cKDTree(p[about]).query(p[at], 400, workers=-1); g = 1/(d+.01*self.height)**2; plain = np.median(c[about[j]], 1)*.5+(c[about[j]]*g[..., None]).sum(1)/g.sum(1, keepdims=True)*.5
+        plain = c[at]+(plain-c[at])*smooth(0, .3, much)[:, None]; c[at] = plain; see, spot = o["seen"]["see"], o["seen"]["at"]; grade = np.zeros(n, np.uint8); grade[at] = np.round(much*15)      # kept in the last bits of what four pictures say of a point
+        for k in range(4): see[:n, k] = see[:n, k] & 254 | grade >> k & 1
+        spot[:n, 0, 0] = spot[:n, 0, 0] & 65534 | (p[:n, 0] > self.limbs[0].joints[-1][0]); s.setflags(write=True); s[at, :3] = np.clip(plain, 0, .97); s.setflags(write=False)
+
+    def eased(self, p, W, f, which, reach=.04, rounds=400):
+        """Where skin that goes with an arm meets skin that does not, share the pull over a hand's breadth, or a raised arm tears the armpit."""
+        _, one = np.unique(np.round(p/(1e-5*self.height)).astype(np.int64), axis=0, return_inverse=True); one = one.ravel(); f = f[which[f].all(1)]; e = one[np.concatenate((f[:, :2], f[:, 1:], f[:, ::2]))]; first = np.full(one.max()+1, -1); first[one[::-1]] = np.arange(len(p))[::-1]
+        V = W[first]; q = p[first]; e = np.unique(np.sort(e[e[:, 0] != e[:, 1]], 1), axis=0); torn = np.abs(V[e[:, 0]]-V[e[:, 1]]).max(1) > .12
+        if not torn.any(): return W
+        far = cKDTree(q[e[torn]].mean(1)).query(q, distance_upper_bound=2*reach*self.height, workers=-1)[0]/self.height; at = np.flatnonzero(far < 1.6*reach); new = np.full(len(q), -1); new[at] = np.arange(len(at)); e = new[e]; e = e[(e >= 0).all(1)]
+        n = len(at); A = csr_matrix((np.ones(2*len(e), "f4"), (e.ravel(), e[:, ::-1].ravel())), (n, n)); many = np.maximum(np.asarray(A.sum(1)), 1); a = (1-smooth(reach, 1.6*reach, far[at]))[:, None].astype("f4"); X0 = V[at]; some = np.flatnonzero(X0.max(0) > 0); X0 = X0[:, some]; X = X0
+        for _ in range(rounds): X = X0*(1-a)+a*(.3*X+.7*(A @ X)/many)
+        V[np.ix_(at, some)] = X; out = W.copy(); m = np.isin(one, at); out[m] = V[one[m]]; return out
+
+    def tied(self, p, piece, field, f):
         """Which bones move what. What hangs goes with the hips and gives way to the legs, and loose hair goes with what it grows from."""
         k = self.scale; body = field.piece(-1); own = (piece == 0) | (piece == 2); q = p[own]; b = Binding(self, lambda at, h: np.where(np.abs(field.apart(at/k, True)) < .5*field.body[0].h, 9., body(at/k))*k, q.min(0), q.max(0), cells=170); W = np.zeros((len(p), self.start[-1]), "f4"); W[own] = b.weights(q)
         for l in field.arms:                                           # past the shoulder an arm moves by itself, and nothing else goes with it
             i = self.named[l.name]; mine = slice(self.start[i], self.start[i+1]); d, u = l.near(p/k); W[:, mine] *= np.where(piece == 0, 1-smooth(.045, .08, np.linalg.norm(p/k-l.joints[0], axis=1)/TALL), 1)[:, None]; o = np.flatnonzero(piece == 2); o = o[d[o] == np.min([a.near(p[o]/k)[0] for a in field.arms], 0)]; keep = W[o, mine].copy(); W[o] *= 1-smooth(.2, .55, u[o])[:, None]; W[o, mine] = keep; none = o[W[o].sum(1) < 1e-3]; W[none, self.start[i]+np.minimum(u[none].astype(int), mine.stop-mine.start-1)] = 1
         for hand in field.hands: i = np.flatnonzero((piece == 2) & hand.past(p/k)[1]); w = smooth(hand.START, hand.START+2, hand.past(p[i]/k)[0])[:, None]; W[i] *= 1-w; W[i, self.start[self.named[hand.name]]+2] += w[:, 0]
-        W[own] = np.where((t := W[own].sum(1, keepdims=True)) > 1e-3, W[own]/np.maximum(t, 1e-3), np.eye(W.shape[1])[self.start[self.named["body"]]]); loose = np.zeros(len(p), "f4"); m = piece == 1
+        W[own] = np.where((t := W[own].sum(1, keepdims=True)) > 1e-3, W[own]/np.maximum(t, 1e-3), np.eye(W.shape[1])[self.start[self.named["body"]]]); W = self.eased(p, W, f, own) if len(field.arms) else W; loose = np.zeros(len(p), "f4"); m = piece == 1
         if m.any():
             low = p[m][:, 2]; hip = field.hip*k; down = np.clip((hip-low)/max(hip-low.min(), 1e-6), 0, 1); give = .5*smooth(0, .35, down); top = b.weights(p[m]); W[m, self.start[self.named["body"]]] = 1-give; mid = np.mean([self.limbs[self.named[n]].joints[0][0] for n in ("left_leg", "right_leg")]); left = smooth(-.05, .05, (p[m][:, 0]-mid)/self.height)
             i = np.flatnonzero(m); W[i, self.start[self.named["left_leg"]]] = give*left; W[i, self.start[self.named["right_leg"]]] = give*(1-left); hold = (1-smooth(.02, .3, down))[:, None]; top[:, [q for n in ("left_arm", "right_arm") if n in self.named for q in range(self.start[self.named[n]], self.start[self.named[n]+1])]] = 0; W[m] = hold*top/np.maximum(top.sum(1, keepdims=True), 1e-3)+(1-hold)*W[m]; loose[m] = .7*down**1.5
@@ -980,6 +1005,10 @@ class Around(Skeleton):
         trunk = self.order[0]; swell = np.zeros(len(R)); swell[self.start[trunk]:self.start[trunk+1]] = .003*self.height*life*(.5+.5*np.sin(1.9*t))/max(np.median(self.limbs[trunk].wide), 1e-6)
         out = Bent(self.rest, self.bind, told(R, T, late, swell), self.some); out.joints = self.places(R, T); bones = (self.start[self.named["head"]] if "head" in self.named else 0, self.start[trunk+1]-1); turns = np.array(self.still)
         for i, b in enumerate(bones): turns[i, :3] = R[b] @ self.still[i, :3]+T[b]; turns[2+i] = Rotation.from_matrix(R[b]).as_quat()
+        up = [0., 0.]
+        for l in self.limbs:                                           # how far each arm is raised off the body
+            if "arm" in l.name: d = R[self.start[trunk]].T @ R[self.start[self.named[l.name]]] @ (l.joints[1]-l.joints[0]); up[int(l.joints[0][0] > self.limbs[0].joints[-1][0])] = smooth(30., 65., np.degrees(np.arccos(np.clip(-d[2]/np.linalg.norm(d), -1, 1))))
+        turns[1, 3] = np.round(up[0]*100)+.99*up[1]
         still = np.ones(len(R), bool)
         for l in self.limbs:
             if l.name in self.stance["turns"]: i = self.named[l.name]; still[self.start[i]:self.start[i+1]] = False      # arms that hang since they were taken: what they hid is left out for good

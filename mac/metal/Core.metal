@@ -542,7 +542,7 @@ inline float4 coreWornTurn(const device CoreWear &wear, uint i) {
     return normalize(q);
 }
 
-struct CoreWornAt { float2 at[4]; float4 facing, seen, share, away; int4 which; float over; bool lone, inside, own; bool4 whole; };
+struct CoreWornAt { float2 at[4]; float4 facing, seen, share, away; int4 which; float over, plain; bool lone, inside, own; bool4 whole; };
 inline CoreWornAt coreWornAt(const device CoreObject &o, uint facet, float3 where, float4 turn, constant CoreView &view) {
     const device CoreWear &wear = *o.wear;
     const device CoreWorn &set = *wear.set;
@@ -556,6 +556,11 @@ inline CoreWornAt coreWornAt(const device CoreObject &o, uint facet, float3 wher
     float apart = 0.f;
     for (int c=0; c<3; ++c) if (all(char4(mine[c]->slide) == char4(-127,-127,-127,-126))) apart += where[c]; // a hand, which wears its own colours
     const float heard = dot(told,where); out.inside = heard < .5f; out.own = apart > .5f;
+    const float raised = wear.middle[1].w, up = floor(raised+1e-3f);
+    if (raised > 0.f) for (int c=0; c<3; ++c) { // skin that a raised arm pulls out of the armpit
+        const int grade = (mine[c][0].seen&1)|(mine[c][1].seen&1)<<1|(mine[c][2].seen&1)<<2|(mine[c][3].seen&1)<<3;
+        out.plain += where[c]*float(grade)/15.f*(ushort2(mine[c][0].at).x&1 ? (raised-up)/.99f : up/100.f);
+    }
     turn = normalize(turn);
     float feature = 0.f;
     if (wear.kind.y) {
@@ -632,7 +637,8 @@ inline float4 coreWorn(const CoreWornAt in, const device CoreWear &wear, float3 
         total += t; sure += u; outside += u*saturate(.5f-.5f*edge)*(1.f-saturate(j < 2 ? (away-13.f)/9.f : (away-7.f)/8.f));
     }
     if (in.lone) return float4(0,0,0,1);
-    return float4(min(sum/total,.97f),saturate((outside/sure-.12f)/.7f));
+    const float bare = smoothstep(0.f,1.f,in.plain);
+    return float4(min(mix(sum/total,base,bare),.97f),saturate((outside/sure-.12f)/.7f)*(1.f-bare));
 }
 #endif
 
