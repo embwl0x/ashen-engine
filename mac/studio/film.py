@@ -38,7 +38,7 @@ TITLE = record({
     "seconds": {**number(.1, 36000), "description": "How long it stays. Defaults to the end."},
     "place": {"anyOf": [choice(*PLACES), array(number(0, 1), 2, 2)], "description": ", ".join(PLACES)+", or [x, y] from 0 to 1 from the top left. Default bottom."},
     "size": {**number(.002, 1), "description": "Height of a capital as a share of the picture. Default 0.05."},
-    "color": {"type": "string", "pattern": "^#[0-9a-fA-F]{6}$"}, "font": {"type": "string", "description": "Any font on this Mac by its name."},
+    "color": {"type": "string", "pattern": "^#[0-9a-fA-F]{6}$"}, "font": {"type": "string", "description": "Any font on this computer by its name."},
     "opacity": number(0, 1), "shade": {**number(0, 1), "description": "The soft dark behind the letters. Default 0.5."},
     "align": choice("left", "center", "right"), "spacing": number(-1, 20), "line": number(.1, 20),
     "fade": {**number(0, 5), "description": "Seconds to come and go. Default 0.35."}}, "text")
@@ -89,7 +89,7 @@ class Seen:
     def files(self):
         found = {os.path.abspath(p) for p in list(self.read)}-{os.path.abspath(p) for p in list(self.wrote)}
         found |= {os.path.abspath(m.__file__) for m in list(sys.modules.values()) if getattr(m, "__file__", None)}
-        away = tuple(str(Path(p).resolve())+os.sep for p in (sys.prefix, sys.base_prefix))+("/dev/", "/System/", "/usr/", "/Library/", "/private/var/")
+        away = tuple(str(Path(p).resolve())+os.sep for p in (sys.prefix, sys.base_prefix))+("/dev/", "/proc/", "/sys/", "/System/", "/usr/", "/Library/", "/private/var/")
         return sorted(p for p in found if not p.endswith(".pyc") and not p.startswith(away) and not os.path.realpath(p).startswith(away)
                       and not os.path.isdir(p))
 
@@ -301,7 +301,7 @@ def helper():
     open_ = []
     try:
         job = json.loads(sys.stdin.readline())
-        from .render import stream
+        from encode import stream
         w, h = job["size"]
         draws = [_Drawn(d, job, open_) for d in job["draws"]]
         said(ready=True, cues=[d.cues for d in draws])
@@ -409,7 +409,7 @@ def _blend(draws, task, i, fps, hdr):
 
 # The lead hands out the pieces, joins them and looks at what came of it.
 
-START = f"import sys; sys.path[:0] = [{str(ROOT/'mac')!r}]; from studio.film import "
+START = f"import sys; sys.path[:] = {sys.path!r}; from studio.film import "
 
 
 def python(call):
@@ -668,7 +668,8 @@ def running(folder):
         return None
     try:
         os.kill(now["pid"], 0)
-        words = subprocess.run(["ps", "-o", "command=", "-p", str(now["pid"])], capture_output=True, text=True).stdout
+        told = Path(f"/proc/{now['pid']}/cmdline")
+        words = told.read_text() if told.exists() else subprocess.run(["ps", "-o", "command=", "-p", str(now["pid"])], capture_output=True, text=True).stdout
     except OSError:
         return None
     return now if "studio.film" in words else None

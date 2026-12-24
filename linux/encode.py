@@ -1,4 +1,4 @@
-"""H.264 and ProRes export for Linux takes through FFmpeg.
+"""H.264, HEVC and ProRes export for Linux takes through FFmpeg.
 
 Replaces the Mac VideoToolbox writer (mac/metal/Encode.mm) with the same
 settings: High profile H.264, BT.709 colour tags, no B-frames, a keyframe every
@@ -61,6 +61,11 @@ def command(destination, fps, width, height, codec="h264"):
         return base + ["-vf", scale + ",format=yuv422p10le", "-c:v", "prores_ks", "-profile:v", "2",
                        "-vendor", "apl0", "-f", "mov", str(destination)]
     rate = bitrate(width, height, fps)
+    if codec == "hevc":
+        rate = rate * 3 // 5
+        return base + ["-vf", scale + ",format=yuv420p", "-c:v", "libx265", "-preset", "medium", "-b:v", str(rate),
+                       "-x265-params", f"log-level=error:keyint={fps * 2}:bframes=0:vbv-maxrate={rate * 3 // 2000}:vbv-bufsize={rate // 500}",
+                       "-tag:v", "hvc1", "-movflags", "+faststart", "-f", "mp4", str(destination)]
     return base + ["-vf", scale + ",format=yuv420p", "-c:v", "libx264", "-profile:v", "high",
                    "-preset", "medium", "-b:v", str(rate), "-maxrate", str(rate * 3 // 2),
                    "-bufsize", str(rate * 2), "-g", str(fps * 2), "-bf", "0",
@@ -104,6 +109,14 @@ def write(destination, frames, fps, width, height, codec="h264"):
         # Same filesystem. Never replace a movie that appeared during encoding.
         os.link(temp, destination)
     return destination
+
+
+def stream(path, draw, frames, fps, width, height, *, hdr=False, hevc=False):
+    """Draw and encode the frames of a Studio render. The same call as in mac/encode.py."""
+    if hdr:
+        raise ValueError("The OpenGL backend exports SDR only")
+    codec = "prores" if path.suffix == ".mov" else "hevc" if hevc else "h264"
+    write(path, (draw(index / fps)() for index in range(frames)), fps, width, height, codec)
 
 
 def _plain(path: Path) -> bool:

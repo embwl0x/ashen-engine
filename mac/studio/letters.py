@@ -9,6 +9,7 @@ from functools import cache, lru_cache
 import re
 
 import numpy as np
+from PIL import Image, ImageDraw
 from scipy.sparse.csgraph import connected_components
 
 from ashen_core import Mesh
@@ -16,6 +17,7 @@ from .cloth import LIBRARY
 from .world import settle
 
 FONT = "Helvetica Neue Bold"
+FINE = 4                                             # dots across one pixel of a title
 
 
 @cache
@@ -151,3 +153,22 @@ def _solid(text, font, depth, bevel, *rest):
 def solid(text, font=FONT, depth=.12, bevel=.012, align="center", spacing=0, line=1.25):
     """The whole text as one mesh, for capitals one metre high: standing on z = 0 and read from -y."""
     return _solid(*checked(text, font, depth, bevel, align, spacing, line))
+
+
+def cover(text, font, align, spacing, line, high):
+    """How much of each pixel flat words cover, for capitals `high` pixels tall."""
+    mesh = solid(text, font=font, depth=.1, bevel=0, align=align, spacing=spacing, line=line)
+    p, n = np.asarray(mesh.positions), np.asarray(mesh.normals)
+    faces = np.asarray(mesh.corners).reshape(-1, 3)
+    faces = faces[(n[faces][:, :, 1] < -.99).all(1)]
+    flat = p[:, (0, 2)]*high*FINE
+    low, top = np.floor(flat.min(0)/FINE)-1, np.ceil(flat.max(0)/FINE)+1
+    w, h = (top-low).astype(int)
+    if w*h*FINE*FINE > 4e8:
+        raise ValueError("These words are larger than any screen. Choose a smaller size")
+    sheet = Image.new("1", (int(w*FINE), int(h*FINE)))
+    draw = ImageDraw.Draw(sheet)
+    at = np.column_stack((flat[:, 0]-low[0]*FINE, top[1]*FINE-flat[:, 1]))
+    for corner in at[faces].reshape(-1, 6).tolist():
+        draw.polygon(corner, fill=1)
+    return np.asarray(sheet, "f4").reshape(h, FINE, w, FINE).mean((1, 3))

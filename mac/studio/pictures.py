@@ -7,7 +7,6 @@ import numpy as np
 from PIL import Image, ImageOps
 from scipy.ndimage import maximum_filter, minimum_filter
 
-from .cloth import LIBRARY
 from .model import Solid
 from .paint import MOST, ROOM, Paint, bleed, straight
 
@@ -101,8 +100,6 @@ def dots(source):
 
 def held(source, roughness, metallic):
     """The same file, image or array goes up once. One that was drawn on since goes up again."""
-    if not LIBRARY.exists():
-        raise RuntimeError("Pictures need the Mac renderer. Run ./run.sh setup on an Apple Silicon Mac")
     if isinstance(source, (str, Path)):
         path = Path(source).expanduser()
         if not path.is_file():

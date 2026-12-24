@@ -65,6 +65,8 @@ def flatten(scene, shadows=True, local=False, optics=False):
     """
     width = 15+optics+3*local
     items = [item for item in scene.objects if optics or not hasattr(item.mesh, "smoke")]
+    if not optics and any(getattr(item.mesh, "paint", None) for item in items):
+        raise RuntimeError("Pictures need the Metal or the OpenGL renderer")
     if not items:
         return np.empty((0, width), "f4"), None
     corners = [getattr(item.mesh, "corners", None) for item in items]

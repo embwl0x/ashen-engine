@@ -1,6 +1,4 @@
 """Preview and stream the same camera samples through the selected renderer."""
-from collections import deque
-import ctypes as ct
 from contextlib import redirect_stdout
 import sys
 import json
@@ -13,6 +11,7 @@ from time import perf_counter
 import numpy as np
 from PIL import Image
 from ashen_core import Renderer, save_png
+from encode import stream
 from .audio import soundtrack
 from . import sound
 from .direct import Script
@@ -37,49 +36,6 @@ def dimensions(data, size):
         return w, h
     w, h = SIZES[size]
     return {"portrait": (h, w), "square": (h, h), "wide": (w, h)}[data.get("aspect", "wide")]
-
-
-def stream(path, draw, frames, fps, width, height, *, hdr, hevc=False):
-    from encode import LIBRARY
-    # The native loop consumes each contiguous RGB8 or P010 frame before calling again.
-    callback = ct.CFUNCTYPE(ct.c_void_p, ct.c_int)
-    pixels = error = None
-    ahead = deque()
-    started = 0
-
-    @callback
-    def get(index):
-        nonlocal pixels, error, started
-        try:
-            # Let the GPU work on the next frames while this one is encoded.
-            while started < min(frames, index+3):
-                ahead.append(draw(started/fps))
-                started += 1
-            pixels = np.ascontiguousarray(ahead.popleft()())
-            if hdr:
-                if pixels.shape != (height*3//2,width) or pixels.dtype != np.uint16:
-                    raise ValueError("Expected P010 at the requested dimensions")
-            elif pixels.shape != (height, width, 3) or pixels.dtype != np.uint8:
-                raise ValueError("Expected RGB8 at the requested dimensions")
-            return pixels.ctypes.data
-        except BaseException as exc:
-            error = exc
-            return None
-
-    lib = ct.CDLL(str(LIBRARY))
-    writer = lib.ashen_video_hdr if hdr else lib.ashen_video_hevc if hevc else lib.ashen_video_stream
-    writer.argtypes = [ct.c_char_p, ct.c_void_p, ct.c_int, ct.c_int, ct.c_int, ct.c_int,
-                       ct.c_char_p, ct.c_size_t, callback]
-    writer.restype = ct.c_int
-    reason = ct.create_string_buffer(2048)
-    with tempfile.TemporaryDirectory(dir=path.parent) as tmp:
-        staging = Path(tmp)/path.name
-        status = writer(os.fsencode(staging), None, frames, fps, width, height, reason, len(reason), get)
-        if error:
-            raise error
-        if status or not staging.stat().st_size:
-            raise RuntimeError(reason.value.decode(errors="replace") or "Empty video")
-        os.link(staging, path)
 
 
 def straight(opening, middle, closing, u, height):

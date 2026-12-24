@@ -75,8 +75,7 @@ def frames(path, width, height, *, at=None, fps=None, gray=False):
     if at is None and fps is not None:
         at = np.arange(int(np.ceil(found["seconds"]*fps-1e-6)))/fps
     # A tenth of a millisecond forgives a time rounded just below its frame.
-    wanted = (range(len(times)) if at is None else
-              np.maximum(np.searchsorted(times, np.asarray(at,float)+1e-4, "right")-1, 0))
+    wanted = range(len(times)) if at is None else (max(int(np.searchsorted(times, float(t)+1e-4, "right"))-1, 0) for t in at)
     shape = (height,width) if gray else (height,width,3)
     look_like = "out_range=pc,format=yuv444p,extractplanes=y" if gray else "out_range=pc,format=rgb24"
     movie = image = None

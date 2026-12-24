@@ -3,35 +3,18 @@ whatever the camera, the light or the lens does behind them."""
 from functools import lru_cache
 
 import numpy as np
-from PIL import Image, ImageDraw
 from scipy.ndimage import gaussian_filter
 
 FONT = "Helvetica Neue Bold"
 PLACES = {f"{y} {x}".strip(): (h, v) for y, v in (("top", .07), ("", .5), ("bottom", .93)) for x, h in (("left", .055), ("", .5), ("right", .945))}
 PLACES["center"] = PLACES.pop("")
-FINE = 4                                             # dots across one pixel
 
 
 @lru_cache(maxsize=64)
 def _cut(text, font, align, spacing, line, high):
     """How much of each pixel the words cover, for capitals `high` pixels tall, and where their first baseline starts."""
-    from .letters import solid
-    mesh = solid(text, font=font, depth=.1, bevel=0, align=align, spacing=spacing, line=line)
-    p, n = np.asarray(mesh.positions), np.asarray(mesh.normals)
-    faces = np.asarray(mesh.corners).reshape(-1, 3)
-    faces = faces[(n[faces][:, :, 1] < -.99).all(1)]
-    flat = p[:, (0, 2)]*high*FINE
-    low, top = np.floor(flat.min(0)/FINE)-1, np.ceil(flat.max(0)/FINE)+1
-    w, h = (top-low).astype(int)
-    if w*h*FINE*FINE > 4e8:
-        raise ValueError("These words are larger than any screen. Choose a smaller size")
-    sheet = Image.new("1", (int(w*FINE), int(h*FINE)))
-    draw = ImageDraw.Draw(sheet)
-    at = np.column_stack((flat[:, 0]-low[0]*FINE, top[1]*FINE-flat[:, 1]))
-    for corner in at[faces].reshape(-1, 6).tolist():
-        draw.polygon(corner, fill=1)
-    a = np.asarray(sheet, "f4").reshape(h, FINE, w, FINE).mean((1, 3))
-    return a
+    from .letters import cover
+    return cover(text, font, align, spacing, line, high)
 
 
 @lru_cache(maxsize=64)
