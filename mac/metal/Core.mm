@@ -798,7 +798,7 @@ struct CoreRenderer {
             o.smoke = m.detail == 1 ? shared + 2*block : 0;
             o.corners = m.corners ? shared + m.cornerOffset : 0;
             o.later = 0;
-            o.wrap = m.detail == 3 ? shared + 2*block : 0;
+            o.wrap = m.detail == 3 ? shared + 2*block : m.detail == 6 ? shared : 0; // or a figure's points at rest
             o.paint = m.shared().paint ? m.shared().paint->record.gpuAddress : 0;
             o.wear = m.wear ? m.wear.gpuAddress : 0;
             o.spare = 0;
