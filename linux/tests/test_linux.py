@@ -234,6 +234,28 @@ def lighting_stage():
     return stage
 
 
+class FilmTargets(unittest.TestCase):
+    def test_optional_passes_match_full_pipeline(self):
+        from ashen_core import Renderer
+        source = (LINUX / "core.glsl").read_bytes()
+        stage = lighting_stage()
+        for options in (dict(exposure=.5), dict(bloom=0, detail=.4), dict(bloom=.6),
+                        dict(subframes=4, bloom=0), dict(subframes=2, bloom=.2),
+                        dict(lighting="reflections")):
+            with self.subTest(options=options):
+                # Explicit shader sources retain both passes for custom POST hooks.
+                with Renderer(97, 55, 128, 1, source=source, **options) as full:
+                    self.assertTrue(hasattr(full, "mean"))
+                    self.assertTrue(hasattr(full, "glow"))
+                    reference = full.render(stage.scene, stage.view)
+                with Renderer(97, 55, 128, 1, **options) as r:
+                    self.assertEqual(hasattr(r, "mean"), options.get("subframes", 1) > 1)
+                    self.assertEqual(hasattr(r, "glow"), bool(options.get("bloom")))
+                    for _ in range(2):
+                        np.testing.assert_array_equal(r.render(stage.scene, stage.view), reference)
+                    self.assertEqual(r.ctx.error, "GL_NO_ERROR")
+
+
 class ScreenLighting(unittest.TestCase):
     """The high setting: film finish plus screen-space occlusion, reflections and bounce light."""
 

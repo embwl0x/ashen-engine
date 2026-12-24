@@ -1552,21 +1552,32 @@ out vec4 fragColor;
 uniform sampler2D coreImage;
 uniform sampler2D glowMap;
 
+// With one linear sample, apply the integration clamp directly on read.
+// The half-float scene converts to float exactly, including for detail taps.
+vec4 coreSample(ivec2 at) {
+    vec4 c = texelFetch(coreImage, at, 0);
+#ifdef ASHEN_SINGLE_LINEAR
+    return clamp(c, 0.0, 65504.0);
+#else
+    return c;
+#endif
+}
+
 vec4 imageRead(uvec2 at) {
     ivec2 size = textureSize(coreImage, 0);
-    return texelFetch(coreImage, ivec2(int(at.x), size.y - 1 - int(at.y)), 0);
+    return coreSample(ivec2(int(at.x), size.y - 1 - int(at.y)));
 }
 
 vec3 coreGrade(ivec2 g) {
-    vec3 c = texelFetch(coreImage, g, 0).rgb;
+    vec3 c = coreSample(g).rgb;
     ivec2 size = textureSize(coreImage, 0);
 #if ASHEN_FILM
     c = max(c, vec3(0.0));
     if (view.finish.y > 0.0) {
         // Bounded local contrast protects stars and graphic edges against ringing.
         ivec2 a = max(g - 1, ivec2(0)), b = min(g + 1, size - 1);
-        vec3 near = (texelFetch(coreImage, a, 0).rgb + texelFetch(coreImage, b, 0).rgb +
-                     texelFetch(coreImage, ivec2(a.x, b.y), 0).rgb + texelFetch(coreImage, ivec2(b.x, a.y), 0).rgb) * .25;
+        vec3 near = (coreSample(a).rgb + coreSample(b).rgb +
+                     coreSample(ivec2(a.x, b.y)).rgb + coreSample(ivec2(b.x, a.y)).rgb) * .25;
         vec3 delta = c - near;
         vec3 limit = c * .28;
         c += view.finish.y * clamp(delta, -limit, limit);
@@ -1601,7 +1612,7 @@ vec3 coreGrade(ivec2 g) {
         float a = float(i) * 2.39996323;
         float r = (float(i) + .5) * .05;
         ivec2 delta = ivec2(round(vec2(cos(a), sin(a)) * float(size.y) * .021 * r * r));
-        vec3 bright = texelFetch(coreImage, clamp(g + delta, ivec2(0), size - 1), 0).rgb;
+        vec3 bright = coreSample(clamp(g + delta, ivec2(0), size - 1)).rgb;
         bloom += min(bright, vec3(8.0)) * smoothstep(1.0, 3.0, max(bright.r, max(bright.g, bright.b)));
     }
     c = clamp((c + bloom * .004) * view.weather.w, vec3(0.0), vec3(4096.0));
@@ -1616,7 +1627,7 @@ void main() {
     ivec2 size = textureSize(coreImage, 0);
     uvec2 xy = uvec2(uint(gl_FragCoord.x), uint(size.y - 1 - int(gl_FragCoord.y)));
     vec3 color = coreGrade(ivec2(gl_FragCoord.xy));
-    float mark = 1.0 - saturate(texelFetch(coreImage, ivec2(gl_FragCoord.xy), 0).a);
+    float mark = 1.0 - saturate(coreSample(ivec2(gl_FragCoord.xy)).a);
     // ASHEN_POST
 #if ASHEN_FILM
     // Fixed, zero-centred triangular dither keeps smooth skies from banding.

@@ -178,6 +178,9 @@ class Renderer:
         self._bloom, self._detail = bloom or 0, detail
         self._film = subframes > 1 or bloom is not None or detail > 0
         self._linear = self._film or exposure != 0 or bool(self._screen)
+        # A supplied shader can replace the integration or highlight pass,
+        # or sample glowMap even when the standard film bloom is off.
+        self._custom = source is not None
         self._lock = RLock()
         self._resources = ExitStack()
         self._mirror = None
@@ -192,7 +195,12 @@ class Renderer:
         defines = dict(ASHEN_LINEAR=self._linear, ASHEN_FILM=self._film, ASHEN_SCREEN=bool(self._screen))
         programs = dict(PROGRAMS)
         if self._linear:
-            programs.update(FILM)
+            if subframes > 1 or self._custom:
+                programs["integrate"] = FILM["integrate"]
+            else:
+                defines["ASHEN_SINGLE_LINEAR"] = True
+            if self._bloom or self._custom:
+                programs["highlights"] = FILM["highlights"]
         if self._screen:
             programs.update(SCREEN)
         kind = (("film",) if self._linear else ()) + (("screen",) if self._screen else ())
@@ -244,11 +252,11 @@ class Renderer:
                     msaa = self._keep(ctx.renderbuffer((width, height), 4, samples=n, dtype=scene_dtype))
                     self.camera_target = self._keep(ctx.framebuffer([msaa], depth))
                     self.resolved = self._keep(ctx.framebuffer([self.color]))
-            if self._linear:
-                # Running mean of the subframes and a mip chain of its highlights.
+            if "integrate" in programs:
                 self.mean = self._keep(ctx.texture((width, height), 4, dtype="f4"))
                 self.mean.filter = gl.NEAREST, gl.NEAREST
                 self.mean_target = self._keep(ctx.framebuffer([self.mean]))
+            if "highlights" in programs:
                 half = (max(1, width // 2), max(1, height // 2))
                 self.glow = self._keep(ctx.texture(half, 4, dtype="f2"))
                 self.glow.repeat_x = self.glow.repeat_y = False
@@ -788,25 +796,30 @@ class Renderer:
             finished.use()
             self.vaos["air"].render(vertices=3)
         image = self.color
-        if self._linear:
+        if "integrate" in programs:
             self.mean_target.use()
-            if i == 0:
+            # The first built-in sample covers the whole target. Later
+            # samples add to it. A custom shader may discard fragments.
+            if i == 0 and self._custom:
                 self.mean_target.clear(0, 0, 0, 0)
-            ctx.enable(gl.BLEND)
-            ctx.blend_func = gl.ONE, gl.ONE
+            if i or self._custom:
+                ctx.enable(gl.BLEND)
+                ctx.blend_func = gl.ONE, gl.ONE
             self.color.use(3)
             self.vaos["integrate"].render(vertices=3)
             ctx.disable(gl.BLEND)
             image = self.mean
         if i + 1 < total:
             return None
-        if self._linear:
+        if "highlights" in programs:
             self.glow_target.use()
-            self.mean.use(3)
+            image.use(3)
             self.vaos["highlights"].render(vertices=3)
             self.glow.build_mipmaps()
             self.glow.filter = gl.LINEAR_MIPMAP_LINEAR, gl.LINEAR
             self.glow.use(4)
+        elif self._film:
+            self.dummy.use(4)
         self.output.use()
         image.use(3)
         self.post_vao.render(vertices=3)
