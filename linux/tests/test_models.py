@@ -149,6 +149,43 @@ class ImportedModels(unittest.TestCase):
             mesh.paint = original
             np.testing.assert_array_equal(renderer.render(*shot.frame(0)), reference)
 
+    def test_cached_pose_releases_host_arrays_only_after_successful_upload(self):
+        from weakref import ref
+        from ashen_core import Renderer
+        from studio import models
+        from studio.direct import Stage
+        name, _ = models.take_in(panel(self.folder))
+        stage = Stage(0, 1)
+        stage.camera((0,-5,1), (0,0,1), 40)
+        stage.model(name)
+        stage.scene._static_token = object()
+        with Renderer(96,54,128,1,lighting="gi",gi_samples=1,subframes=2) as r:
+            geometry = r._geometry(stage.scene, True)
+            vertices, wrap = map(ref, geometry.upload)
+            upload = r.ctx.buffer
+
+            def interrupt(data):
+                if data is wrap():
+                    raise RuntimeError("interrupted UV upload")
+                return upload(data)
+
+            with patch.object(r.ctx, "buffer", interrupt):
+                with self.assertRaisesRegex(RuntimeError, "interrupted UV upload"):
+                    r.render(stage.scene, stage.view)
+            self.assertIsNotNone(vertices())
+            self.assertIsNotNone(wrap())
+            first = r.render(stage.scene, stage.view)
+            self.assertIsNone(vertices())
+            self.assertIsNone(wrap())
+            self.assertIs(r._geometry(stage.scene, True), geometry)
+            np.testing.assert_array_equal(r.render(stage.scene, stage.view), first)
+            self.assertEqual(r.device["ray_pass_frames"], 2)
+            empty = Stage(0, 1)
+            empty.camera((0,-5,1), (0,0,1), 40)
+            r.render(empty.scene, empty.view)
+            self.assertEqual(r.device["ray_pass_frames"], 2)
+            np.testing.assert_array_equal(r.render(stage.scene, stage.view), first)
+
     def test_retry_partial_upload_and_reuse_maps_across_tints(self):
         from ashen_core import Renderer
         from studio import models

@@ -504,7 +504,8 @@ class Renderer:
             low, high = (f.reduceat(vertices[:, :3], starts) for f in (np.minimum, np.maximum))
             spheres = np.column_stack(((low + high) / 2, np.linalg.norm(high - low, axis=1) / 2)).astype(float)
             sun = _Sun(low[casts].min(axis=0), high[casts].max(axis=0), spheres * casts[:, None], sizes / 3 * casts)
-        geometry = SimpleNamespace(vertices=vertices, extra=extra, starts=starts, sizes=sizes, casts=casts, glass=glass, shiny=shiny,
+        layout = ("2f 4f1", "wrap", "ink") if extra is not None else None
+        geometry = SimpleNamespace(upload=(vertices, extra), extra=layout, starts=starts, sizes=sizes, casts=casts, glass=glass, shiny=shiny,
                                    paint=paint_keys, paints=paints, has_veil=has_veil, spheres=spheres, sun=sun,
                                    shades=casts & (clear < .5))
         self._geometry_key, self._packed = key, geometry if stamp is not None else None
@@ -598,19 +599,25 @@ class Renderer:
 
         self._load_paints(geometry.paints)
         self._vaos = {}
-        if len(geometry.vertices):
-            buffer = own(ctx.buffer(geometry.vertices.tobytes()))
+        # ModernGL takes contiguous arrays through the buffer protocol.
+        # Keep them until all VAOs succeed so a failed upload can be retried.
+        vertices, extra = geometry.upload
+        if len(vertices):
+            buffer = own(ctx.buffer(vertices))
             # GLSL can optimise out any input unused by the shot (e.g. tag
             # without a SURFACE hook). Keep its slot in the packed stride.
             layout, names = (VERTEX+LOCAL[0], ATTRIBUTES+LOCAL[1]) if self._local else (VERTEX, ATTRIBUTES)
             if geometry.glass.any():
                 self._vaos["thick"] = own(ctx.vertex_array(self._program("thick"), [(buffer, layout, *names)], skip_errors=True))
             inputs = {"caster": [(buffer, "3f 64x" if self._local else "3f 52x", "point")], "surface": [(buffer, layout, *names)]}
-            wrap = [(own(ctx.buffer(geometry.extra.tobytes())), "2f 4f1", "wrap", "ink")] if geometry.extra is not None else None
+            wrap = [(own(ctx.buffer(extra)), *geometry.extra)] if extra is not None else None
             for name, content in inputs.items():
                 self._vaos[name] = own(ctx.vertex_array(self._program(name), content, skip_errors=True))
                 if wrap:
                     self._vaos[name+" paint"] = own(ctx.vertex_array(self._program(name+" paint"), content+wrap, skip_errors=True))
+        # A cached pose reuses these GPU buffers. Only the draw ranges,
+        # materials and lighting bounds are needed on the CPU from here.
+        geometry.upload = None
         self._loaded = geometry
 
     def _bind_paint(self, name, paint):
@@ -625,7 +632,7 @@ class Renderer:
 
     def _picture(self, rgba, srgb):
         # Base and glow store display colors. Finish and normal maps store linear data.
-        texture = self.ctx.texture(rgba.shape[1::-1], 4, np.ascontiguousarray(rgba).tobytes(),
+        texture = self.ctx.texture(rgba.shape[1::-1], 4, np.ascontiguousarray(rgba),
                                    internal_format=0x8C43 if srgb else 0x8058)
         try:
             texture.build_mipmaps()
@@ -846,7 +853,7 @@ class Renderer:
                 ctx.disable(gl.DEPTH_TEST)
                 self.behind.use(2)
                 self._screen_passes(["ssr", "compose"], glass=1)
-            if len(geometry.vertices) and i + 1 == total:
+            if len(geometry.sizes) and i + 1 == total:
                 # Studio reads this to warn when lighting passes had no geometry.
                 self._device["ray_pass_frames"] += 1
         if main[22, 1] > 0:
