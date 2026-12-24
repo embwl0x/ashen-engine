@@ -36,6 +36,11 @@ jobs:
           for scene in start halo person arrival pickup windwalk dialogue keyfall shallows glass reverse daybreak; do
             ./run.sh agent preview "$scene" --at 0.8
           done
+      - name: Film and high quality
+        run: |
+          ./run.sh agent preview halo --at 0.8 --quality film
+          ./run.sh agent preview halo --at 0.8 --quality high
+          ./run.sh agent preview person --at 1.2 --quality high
       - name: Python shots
         run: |
           ./run.sh shot examples/observatory.py --at 3

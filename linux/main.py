@@ -34,6 +34,13 @@ def doctor():
     from ashen_core.cli import main as core
     print(f"Linux {platform.machine()} · CPython {sys.version.split()[0]}", flush=True)
     status = core(["doctor"])
+    import gl
+    import moderngl
+    ctx = moderngl.create_standalone_context(require=410)
+    hint = gl.nvidia_egl_hint(ctx.info["GL_RENDERER"])
+    ctx.release()
+    if hint:
+        print(hint, flush=True)
     try:
         print(f"FFmpeg {encode.ffmpeg()}")
     except RuntimeError as exc:
