@@ -63,7 +63,7 @@ struct CoreObject {
     const device float *smoke;           // or one plume seed per vertex
     const device uint *corners;          // shared vertices, three per triangle
     const device CoreObject *later;      // the same object as the shutter closes, or null
-    const device packed_float3 *wrap;    // where each vertex is on its pictures, and a colour in the third number
+    const device packed_float3 *wrap;    // where each vertex is on its pictures, and a colour in the third number. Of a figure, where it is at rest
     const device CorePaint *paint;       // those pictures, or null
 };
 
@@ -123,6 +123,9 @@ struct CoreVaryings {
     float2 wrap;
     float4 ink;
     uint own [[flat]];
+#endif
+#if ASHEN_LIFE == 1
+    float3 rest; // where this skin is on the body at rest, so its pores stay on it however it bends
 #endif
 };
 
@@ -529,6 +532,9 @@ vertex CoreVaryings coreGeometry(uint i [[vertex_id]], uint id [[instance_id]],
             o.turn[0].w, emission, o.turn[2].w, o.albedo.w, view.sunMatrix * p, float3(o.points[i])
 #if ASHEN_PAINT
             , float3(o.wrap[i]).xy, coreInk(o,i), id
+#endif
+#if ASHEN_LIFE == 1
+            , float3(o.wrap[i])
 #endif
             };
 }
@@ -1091,25 +1097,76 @@ inline float3 bumped(float3 n, float3 p, float height) {                 // a he
 }
 
 #if ASHEN_LIFE == 1
+// The nearest of the points scattered through space, one to a unit cube, how far the next one is, and two numbers of its own.
+struct SkinCell { float near, next, dice, other; };
+inline SkinCell skinCell(float3 p) {
+    float3 low = floor(p-.5f); SkinCell c = {9.f,9.f,0.f,0.f};
+    for (uint i=0u; i<8u; ++i) {
+        float3 at = low+float3(i&1u,i>>1u&1u,i>>2u); uint3 k = uint3(int3(at)); uint h = k.x*73856093u^k.y*19349663u^k.z*83492791u;
+        h ^= h>>15u; h *= 2246822519u; h ^= h>>13u; h *= 3266489917u; h ^= h>>16u; uint g = h*1664525u+1013904223u; g ^= g>>14u;
+        float3 d = at+.5f+(float3(h&1023u,h>>10u&1023u,h>>20u&1023u)/1023.f-.5f)*.82f-p; float far = dot(d,d);
+        if (far < c.near) c = {far,c.near,float(g&4095u)/4095.f,float(g>>12u&4095u)/4095.f}; else c.next = min(c.next,far);
+    }
+    c.near = sqrt(c.near); c.next = sqrt(c.next); return c;
+}
+
 // Skin. Light enters at one place and leaves at another, red the furthest.
 inline float3 living(CoreVaryings in, float3 n, float3 v, float3 p, float3 base, float3 fill, float emitter, constant CoreView &view
 #if ASHEN_RT
                      , CoreWorld sceneAS, const device CoreObject *mesh, CoreShadow shadow
 #endif
                      ) {
-    float2 uv = in.finish.xy; float foot = max(length(dfdx(uv)),length(dfdy(uv)))/min(2.f,sqrt(max(1.f,view.shutter.w))), wet = saturate((-in.finish.z-9.f)*2.5f);
-    // Pores, fine lines between them and slow changes of tone, all in millimetres.
-    float fine = 1.f-smoothstep(.10f,.55f,foot), cell = coreGrain(float3(uv*2.9f,3.f)), small = coreGrain(float3(uv*6.5f,9.f));
-    float pore = smoothstep(.62f,.9f,cell), line = abs(coreGrain(float3(uv.x*1.7f+.6f*uv.y,uv.y*2.6f,17.f))-.5f)*2.f;
-    float height = fine*(1.f-.55f*wet)*(-.030f*pore+.012f*(small-.5f)+.014f*line)*.001f+(1.f-smoothstep(.5f,1.6f,foot))*(1.f-wet)*.030f*(coreGrain(float3(uv*.75f,23.f))-.5f)*.001f+wet*(1.f-smoothstep(.2f,.8f,foot))*.00004f*coreGrain(float3(uv.x*2.6f,uv.y*.5f,31.f));
-    float3 nd = bumped(n,p,height*.6f), ns = bumped(n,p,height*1.5f);
-    float slow = coreGrain(float3(uv*.16f,41.f))-.5f, blotch = coreGrain(float3(uv*.55f,47.f))-.5f, spot = smoothstep(.86f,.96f,coreGrain(float3(uv*.62f,83.f)))*(1.f-wet);
-    base *= 1.f+float3(.05f,.13f,.14f)*slow+float3(.03f,.085f,.09f)*blotch*(1.f-smoothstep(1.f,4.f,foot));
-    base *= 1.f-spot*float3(.08f,.15f,.18f)*(1.f-smoothstep(.5f,1.6f,foot)); base *= 1.f-fine*pore*.10f;
+    // What this place is like, and the whole numbers that hold for the whole body. told() in clay.py packs them.
+    const uint2 whole = uint2(max(in.finish.xy,0.f)*.25f); const float2 place = in.finish.xy-4.f*float2(whole);
+    const float open = place.x, lined = place.y, oily = float(whole.x&15u)*(2.f/15.f), size = float(whole.x>>4u&15u)*(2.f/15.f), freckled = float(whole.x>>8u&15u)/15.f, old = float(whole.y&15u)/15.f;
+    const float wet = saturate((-in.finish.z-9.f)*2.5f), sun = saturate((in.finish.z+9.f)*2.4f);
+    const float3 home = in.rest*1000.f, own = float3(dot(home,float3(.36f,.48f,-.8f)),dot(home,float3(-.8f,.6f,0.f)),dot(home,float3(.48f,.64f,.6f)))+float(whole.y>>4u)*float3(37.7f,91.3f,53.9f);   // millimetres on the body at rest, and nobody has the marks of another
+    const float foot = max(length(dfdx(home)),length(dfdy(home)))/min(2.f,sqrt(max(1.f,view.shutter.w)));
+    // Pores, the net of furrows between them and the creases that movement leaves. Each goes before it is too small to see.
+    const float fine = 1.f-smoothstep(.07f,.34f,foot), mid = 1.f-smoothstep(.22f,.9f,foot), broad = 1.f-smoothstep(.8f,3.f,foot);
+    float height = 0.f, pit = 0.f, crease = 0.f; const float dry = 1.f-wet;
+    if (mid > 0.f) {
+        float3 bend = float3(coreGrain(home*.45f),coreGrain(home*.45f+31.f),coreGrain(home*.45f+67.f))-.5f;
+        if (fine > 0.f) {
+            SkinCell net = skinCell((home+bend*.5f)*2.3f+bend.zxy*.6f); float furrow = 1.f-smoothstep(.0f,.52f,net.next-net.near);
+            SkinCell hole = skinCell(own*1.32f+bend*.35f); float wide = (.10f+.20f*hole.dice)*(.55f+.65f*open)*size*1.32f;
+            pit = (1.f-smoothstep(wide*.25f,wide,hole.near))*smoothstep(.02f,.30f,open*(.55f+hole.dice));
+            height -= fine*dry*(.017f*(1.f+.9f*old)*furrow+.095f*min(open*size,1.6f)*(.4f+.6f*hole.dice)*pit); height += fine*dry*.007f*(coreGrain(home*7.f)-.5f);
+        }
+        float3 way = home*float3(.13f,.13f,1.05f)+bend*float3(.7f,.7f,1.5f); float a = 1.f-abs(2.f*coreGrain(way)-1.f), b = 1.f-abs(2.f*coreGrain(way*2.3f+19.f)-1.f); a *= a; a *= a; b *= b; b *= b;
+        crease = dry*lined*(a*a*(.35f+1.1f*old)+.45f*b*b*(.5f+old)); height -= mid*.060f*crease;
+        if (lined > .8f) { float d = 1.f-abs(2.f*coreGrain(way*.42f+43.f)-1.f); d *= d; d *= d*d; d *= dry*smoothstep(.8f,1.25f,lined); crease = max(crease,d); height -= .16f*d*(1.f+old); }          // folds over a joint
+        if (wet > 0.f) {                                                 // lips crease from the mouth outward
+            float3 up = home*float3(1.15f,.25f,.16f)+bend*.55f; float c = 1.f-abs(2.f*coreGrain(up)-1.f), d = 1.f-abs(2.f*coreGrain(up*float3(2.4f,2.f,2.2f)+7.f)-1.f); c *= c*c; d *= d*d;
+            crease = max(crease,wet*lined*c); height -= wet*lined*(mid*.085f*c*(1.f+.5f*old)+fine*.030f*d);
+        }
+    }
+    if (broad > 0.f) height += broad*dry*(.055f+.05f*old)*(coreGrain(home*.42f)-.5f);
+    height *= .001f;
+    float3 nd = bumped(n,p,height*.7f), ns = bumped(n,p,height*1.35f);
+    // Colour comes from blood below and from melanin above it, each in its own patches.
+    const float hue = max(base.r,1e-3f), pale = smoothstep(.06f,.45f,hue);
+    float slow = coreGrain(own*.13f)-.5f, blotch = coreGrain(own*.42f+11.f)-.5f, dust = coreGrain(own*1.25f+23.f)-.5f;
+    float blood = (.16f*slow+.22f*blotch*(1.f-smoothstep(1.f,4.f,foot))+.16f*dust*mid)*(.35f+.65f*pale)*(1.f+.2f*old), ink = .10f*(coreGrain(own*.21f+41.f)-.5f)*(1.f+.4f*old)+.07f*dust*mid;
+    ink += dry*(.19f*pit*fine+.10f*mid*crease*(.4f+old)); blood += .22f*wet*mid*crease+.10f*pit*fine;
+    const float marks = 1.f-smoothstep(.9f,3.2f,foot);
+    if (marks*dry > 0.f) {
+        float ragged = .55f*(coreGrain(own*1.9f+5.f)-.5f);
+        if (freckled > 0.f) for (int k=0; k<2; ++k) {
+            const float per = k ? .62f : .33f; SkinCell s = skinCell(own*per+float(k)*17.f); float chance = freckled*(.08f+1.3f*sun*sun)*(.6f+1.1f*coreGrain(own*.09f+3.f)), wide = (.15f+.34f*s.dice*s.dice)*(.8f+.4f*freckled);
+            ink += marks*(s.other < chance ? 1.f : 0.f)*(.22f+.62f*fract(s.dice*7.f))*(1.f-smoothstep(.30f,1.f,(s.near+ragged*.30f)/wide))*(.45f+.55f*pale);
+        }
+        if (old > .3f) { float smear = coreGrain(own*.55f+13.f)-.5f; SkinCell s = skinCell(own*.115f+29.f); ink += marks*(s.other < (old-.3f)*1.0f*sun ? 1.f : 0.f)*(.10f+.24f*fract(s.dice*5.f))*(1.f-smoothstep(.55f,1.f,(s.near+ragged*.14f+smear*.26f)/(.08f+.36f*s.dice*s.dice))); }
+        { SkinCell s = skinCell(own*.055f+53.f); ink += marks*(s.other < .05f+.06f*sun ? 1.f : 0.f)*(.5f+.7f*s.dice)*(1.f-smoothstep(.6f,1.f,(s.near+ragged*.02f)/(.035f+.035f*s.dice))); }      // a mole here and there
+    }
+    base *= exp(-blood*float3(.10f,.74f,.60f)-ink*float3(.46f,.76f,1.f));
     const int looks = view.shutter.w > 8.f ? 2 : view.shutter.w > 2.f ? 5 : 12; const float at = view.shutter.z*float(looks);
     const float3 deep = float3(.0017f,.00080f,.00046f);
     const float far = 1.f-fine;                                          // pores too small to see still spread the shine
     float3 scattered = float3(0), shine = float3(0); const float nv = max(dot(n,v),.02f);
+    // Oil gathers where pores are open and lies in patches. The down of a face catches light that grazes it.
+    const float film = saturate((.10f+.55f*saturate(open*1.1f)+.16f*coreGrain(own*.06f+61.f))*oily*(.35f+1.15f*coreGrain(own*.8f+71.f))*(1.f-.7f*pit*fine)), gloss = .145f+.09f*far+.06f*coreGrain(own*.3f+83.f);
+    const float down = .055f*dry*pow(1.f-nv,3.f);
     for (int k=0; k<looks; ++k) {
         float4 dice = lifeDice(in.position.xy,at+float(k)), other = fract(lifeDice(in.position.yx+97.f,0.f)+(at+float(k))*float4(.6649f,.6127f,.5647f,.5204f));
 #if ASHEN_RT
@@ -1139,12 +1196,13 @@ inline float3 living(CoreVaryings in, float3 n, float3 v, float3 p, float3 base,
         s.light *= emitter;
 #endif
         float nl = saturate(dot(ns,s.direction)); if (nl <= 0.f) continue;
-        float3 h = normalize(v+s.direction); float nh = saturate(dot(ns,h)), f = .028f+.972f*pow(1.f-saturate(dot(v,h)),5.f), oil = .52f+.5f*coreGrain(float3(uv*.05f,61.f));
-        shine += s.light*nl*f*mix(oil*(.62f*lobe(nh,nv,nl,.27f+.10f*far)+.38f*lobe(nh,nv,nl,.10f+.12f*far)),lobe(nh,nv,nl,.045f+.06f*far)*.62f+.5f*lobe(nh,nv,nl,.2f),wet);
+        float3 h = normalize(v+s.direction); float nh = saturate(dot(ns,h)), f = .028f+.972f*pow(1.f-saturate(dot(v,h)),5.f);
+        shine += s.light*nl*f*mix(.72f*lobe(nh,nv,nl,.33f+.08f*far)+film*lobe(nh,nv,nl,gloss),lobe(nh,nv,nl,.10f+.08f*far)*.34f+.5f*lobe(nh,nv,nl,.26f),wet);
+        shine += s.light*nl*down*(.4f+.6f*pow(saturate(1.f-dot(v,-s.direction)*-.5f-.5f),2.f));
     }
     float3 all = base*(fill+scattered/float(looks))+shine/float(looks);
 #if ASHEN_RT
-    float4 dice = lifeDice(in.position.xy+7.f,view.shutter.z); float a = 6.2831853f*dice.x, r = (mix(.30f,.10f,wet)+.12f*far)*sqrt(dice.y);
+    float4 dice = lifeDice(in.position.xy+7.f,view.shutter.z); float a = 6.2831853f*dice.x, r = (mix(.36f,.15f,wet)+.10f*far)*sqrt(dice.y);
     float3 t = brushAxis(ns), b = cross(ns,t), m = normalize(ns+r*(cos(a)*t+sin(a)*b)), dir = reflect(-v,m);
 #if ASHEN_TRACE
     if (dot(dir,n) > 0.f) all += (.028f+.60f*pow(1.f-saturate(dot(m,v)),5.f))*traceLight(p+n*.0008f,dir,sceneAS,mesh,view,shadow,false);

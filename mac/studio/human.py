@@ -1,7 +1,7 @@
 """A human in strokes. Real measures of a grown body, in centimetres, that a few plain numbers move."""
 import numpy as np
 
-from .clay import smooth_line
+from .clay import smooth_line, told
 from .strands import cKDTree, cut, fall, follow, norm, ribbons, scatter, shades, slope
 
 
@@ -65,7 +65,28 @@ def head(m):
         *([{"paint": "#4a1d1c", "look": "lip", "shape": "ball", "at": [0, -8.4, -6.6], "size": [2.6, 1.35, 1.2], "width": .25, "strength": .9}] if apart else []),
         {"paint": "#b8685d", "look": "lip", "on": "front", "outline": by(LIPS, GLAD), "width": .30, "strength": .72-.24*low},
     ]
-    return receded(s)+ear(m)
+    return receded(s+aged(min(m["age"], 1.)))+ear(m)
+
+
+def aged(k):
+    """The folds that the years leave in a face, from the first faint ones to about eighty. They follow what the face does."""
+    if k < .05: return []
+    line = lambda much, wide, path, **o: {"crease": much*k, "path": path, "width": wide, "on": "front", "mirror": True, "sharp": False, **o}
+    brow = lambda z, w, dip: [[x*w, z+dip*np.cos(x*3.1)+.10*np.sin(x*7+z)] for x in np.linspace(-1, 1, 9)]
+    return [*(line(d, .20, brow(z, w, dip), mirror=False) for z, w, dip, d in ((3.15, 2.7, .16, .040), (4.0, 3.5, .20, .055), (4.95, 3.3, .17, .048), (5.8, 2.4, .12, .030))),
+            line(.075, .20, [[.55, 1.15], [.68, 1.9], [.60, 2.8]]), line(.03, .16, [[.98, 1.4], [1.12, 2.1]]),                                                                      # between the brows
+            {"swell": -.16*k, "on": "front", "path": [[2.05, -3.7], [2.75, -4.7], [3.25, -5.7], [3.45, -6.5]], "width": .75, "mirror": True}, line(.10, .24, [[1.75, -3.55], [2.4, -4.45], [2.95, -5.4], [3.2, -6.3]]),
+            line(.09, .24, [[2.75, -6.75], [3.0, -7.6], [2.9, -8.6]]), line(.05, .22, [[-1.5, -8.55], [0, -8.35], [1.5, -8.55]], mirror=False),                                      # beside the mouth and above the chin
+            {"swell": .07*k, "on": "front", "path": [[2.2, -.98], [3.0, -1.16], [3.9, -1.0]], "width": .42, "mirror": True}, line(.075, .18, [[1.75, -1.0], [2.4, -1.5], [3.2, -1.68], [4.2, -1.35]]), line(.04, .14, [[2.1, -1.95], [3.0, -2.2], [4.1, -1.95]]),       # under the eyes
+            *(line(d, .13, path, on="right") for d, path in ((.050, [[-6.5, .05], [-5.9, .12], [-5.1, .42]]), (.055, [[-6.5, -.18], [-5.8, -.28], [-4.9, -.26]]), (.045, [[-6.5, -.42], [-5.9, -.72], [-5.2, -1.05]]), (.030, [[-6.6, .32], [-6.0, .55], [-5.4, .98]]))),
+            *(line(.030, .10, [[x, -5.05], [x*1.04, -5.6]]) for x in (.42, .95, 1.5, 2.0)),                                                                                       # above the lip
+            {"swell": -.30*k, "on": "front", "at": [4.1, -4.9], "width": 1.7, "mirror": True}, {"swell": .22*k, "on": "front", "at": [3.7, -8.2], "width": 1.3, "mirror": True}, {"swell": -.16*k, "on": "right", "at": [-4.6, 1.6], "width": 1.5, "mirror": True}]
+
+
+def ringed(k):
+    """The lines round a neck. Everybody has them, faintly."""
+    return [{"crease": d*(.18+.82*k), "on": "front", "path": [[x, z-tip*(1-(x/3.6)**2)] for x in np.linspace(-3.6, 3.6, 9)], "width": .24, "sharp": False} for z, tip, d in ((-12.4, .5, .07), (-14.6, .8, .085), (-16.6, .9, .05))]+\
+           ([{"add": "limb", "path": [[.9, -4.2, -10.6, .3], [1.2, -3.6, -14, .28], [1.0, -2.9, -17.5, .25]], "soft": 1.2, "mirror": True}] if k > .45 else [])      # the bands under an old chin
 
 
 def seated(p):
@@ -208,7 +229,7 @@ def hand(m, curl=(.22, .26, .32, .40), thumb=.2):
             bend += turn*c; C, Q = R(bend); d = np.array([side*C, -Q, -C]); up = np.array([side*Q, C, -Q]); w = r*(.95, .84, .74)[n]; e = r*(.90, .78, .60)[n]
             path += [[*(p+d*l*.45-up*.04), w*.94], [*(p+d*l), e]]; p = p+d*l; joints.append((p, d, up, w))
         path[-1][:3] = (joints[-1][0]-joints[-1][1]*path[-1][3]*.75).tolist(); s.append({"add": "limb", "path": path, "soft": .42})
-        for q, d, up, w in joints[:2]: s.append({"add": "ball", "at": q+up*.08, "size": [w*1.02, w*.98, w*1.1], "soft": .35}); s += [{"crease": .035, "path": [q+up*w*.95+d*o-[.45, 0, 0], q+up*w*1.05+d*o, q+up*w*.95+d*o+[.45, 0, 0]], "width": .13} for o in (-.16, .05, .24)]
+        for q, d, up, w in joints[:2]: s.append({"add": "ball", "at": q+up*.08, "size": [w*.94, w*.94, w*1.05], "soft": .22}); s += [{"crease": .035, "path": [q+up*w*.95+d*o-[.45, 0, 0], q+up*w*1.05+d*o, q+up*w*.95+d*o+[.45, 0, 0]], "width": .13} for o in (-.16, .05, .24)]
         s += nail(*joints[-1][:3], r*.60)
     P = [np.array(q, float) for q in THUMB]
     s.append({"add": "limb", "path": [[*P[0], 1.1], [*P[1], 1.02], [*(P[1]+P[2])/2, .84], [*P[2], .92], [*(P[2]+P[3])/2, .86], [*(P[2]+(P[3]-P[2])*.82), .70]], "soft": .8})
@@ -264,7 +285,7 @@ def foot(m):
     return s
 
 
-MEASURES = dict(male=0., jaw=1., cheeks=1., lips=1., nose=1., build=1., waist=1., hips=1., shoulders=1., bust=1., muscle=0., smile=0., open=1., full=0.)
+MEASURES = dict(male=0., jaw=1., cheeks=1., lips=1., nose=1., build=1., waist=1., hips=1., shoulders=1., bust=1., muscle=0., smile=0., open=1., full=0., age=0., freckles=0., pores=1., oil=1.)
 
 
 EYES = 156.8                                                              # how high the pupils are
@@ -272,7 +293,8 @@ EYES = 156.8                                                              # how 
 
 def settled(m):
     """All measures, with what usually comes with a male build worked in."""
-    m = {**MEASURES, **m}; k = m["male"]; by = dict(jaw=.07, lips=-.16, nose=.10, build=.05, waist=.07, hips=-.09, shoulders=.09); m = {n: v*(1+by.get(n, 0)*k) for n, v in m.items()}
+    m = {**MEASURES, **m}; k = m["male"]; by = dict(jaw=.07, lips=-.16, nose=.10, build=.05, waist=.07, hips=-.09, shoulders=.09, pores=.15); m = {n: v*(1+by.get(n, 0)*k) for n, v in m.items()}
+    m["lips"] *= 1-.28*min(m["age"], 1)                                  # lips thin with the years
     return {**m, "bust": m["bust"]*max(0, 1-k), "muscle": m["muscle"]+.45*k}
 
 
@@ -334,7 +356,46 @@ def blinks(p, side):
 def body(m):
     """The whole skin, standing on z 0."""
     S, E, W = ARM(m); T = WRIST(m)
-    return torso(m)+leg(m)+raised(neck(m)[:1], (0, 0, EYES))+arm(m)+[{"mirror": True, "at": W, "turn": T, "strokes": hand(m)}]+raised(head(m), (0, 0, EYES))+raised(neck(m)[1:], (0, 0, EYES))
+    return torso(m)+leg(m)+raised(neck(m)[:1], (0, 0, EYES))+arm(m)+[{"mirror": True, "at": W, "turn": T, "strokes": hand(m)}]+raised(head(m), (0, 0, EYES))+raised(neck(m)[1:]+ringed(min(m["age"], 1.)), (0, 0, EYES))
+
+
+def grain(p, seed=0):
+    """Smooth noise between 0 and 1, one wave to a unit."""
+    c = np.floor(p).astype("i8"); f = p-c; f = f*f*(3-2*f); out = np.zeros(len(p))
+    for i in range(8):
+        o = np.array([i & 1, i >> 1 & 1, i >> 2]); h = ((c+o) @ np.array([73856093, 19349663, 83492791])+seed*7919).astype("u4"); h ^= h >> 15; h *= np.uint32(2246822519); h ^= h >> 13; h *= np.uint32(3266489917); h ^= h >> 16
+        out += np.where(o, f, 1-f).prod(1)*(h/4294967296.)
+    return out
+
+
+def complexion(looks, p, n, m):
+    """What each place of a body has for skin: where its pores open, where it lines, where the blood shows and where the
+    sun has been. In linear colour, so it holds for any tone, and before the hair and the beard shade it."""
+    x = np.abs(p[:, 0]); y = p[:, 1]; z = p[:, 2]-EYES; own = np.stack((x, y, z), 1); up = z > -13; low = ~up; old = min(m["age"], 1.); size = len(p)
+    def near(at, wide, on=None):
+        out = np.zeros(size); on = up if on is None else on; d = (own[on]-at)/wide; out[on] = np.exp(-(d*d).sum(1)); return out
+    nose = near((0, -11, -3.3), (1.3, 1.5, 1.2)); wings = near((1.15, -10, -3.7), (.8, 1.2, .9)); bridge = near((0, -9.5, -1), (1.1, 1.6, 2.2)); cheek = near((2.9, -8, -3.2), (1.9, 2.2, 1.7)); apple = near((4.4, -7.2, -3), (1.9, 2.4, 1.7))
+    brow = near((0, -8.2, 4.6), (4.6, 3.4, 2.3)); chin = near((0, -9.4, -9.3), (1.9, 2, 1.3)); lid = near((3.1, -8, .5), (1.8, 1.7, .75)); bag = near((3, -8, -1.2), (1.7, 1.6, .7)); crow = near((5.2, -6.4, -.2), (1.1, 1.6, 1.3)); mouth = near((0, -9.8, -6.6), (3.1, 2.4, 1.9))
+    ear = near((7, .8, -1), (1.3, 3, 3.2)); above = near((0, -10, -5.1), (2.3, 1.6, .7)); throat = np.where(z < -9, np.exp(-((z+15)/4.5)**2), 0)*(np.hypot(p[:, 0], y) < 9)
+    S, E, W = ARM(m); T = WRIST(m); B = bones(m); h = np.full((size, 3), 99.); arm = low & (x > 14); h[arm] = (np.stack((x, y, p[:, 2]), 1)[arm]-W) @ T; hand = np.clip((1.5-h[:, 2])/3, 0, 1)*(np.abs(h[:, 0]) < 9); out_ = np.stack((np.where(p[:, 0] < 0, -n[:, 0], n[:, 0]), n[:, 1], n[:, 2]), 1) @ T[:, 1]
+    back = np.clip(out_*1.6+.35, 0, 1); palm = hand*np.clip(-out_*1.8-.1, 0, 1); knuckle, tip = np.zeros(size), np.zeros(size); flat = np.stack((x, y, p[:, 2]), 1); on = hand > 0
+    for f in ("thumb", "index", "middle", "ring", "little"):
+        q = np.array(B["left_"+f]["points"])
+        for k, (a, wide) in enumerate(zip(q[:-1], (1.0, .62, .5))): knuckle[on] = np.maximum(knuckle[on], np.exp(-((np.linalg.norm(flat[on]-a[:3], axis=1)-a[3]*.8).clip(0)/wide)**2)*(1 if k else .7))
+        tip[on] = np.maximum(tip[on], np.exp(-(np.linalg.norm(flat[on]-q[-1, :3], axis=1)/1.3)**2))
+    knuckle *= back; elbow = np.exp(-((flat-(E+[.3, 3.2, 0]))**2/[9, 5, 12]).sum(1)); leg_ = p[:, 2] < 70; knee = np.where(leg_, np.exp(-((flat-[8.1, -5, 47])**2/[12, 8, 14]).sum(1)), 0); sole = np.where(p[:, 2] < 6, np.clip(-n[:, 2]*1.6-.3, 0, 1), 0)
+    pores = np.maximum.reduce([np.full(size, .12), .95*nose, 1.1*wings, .55*bridge, .75*cheek, .5*apple, .55*brow, .65*chin, .3*above, .3*ear, .2*throat])*(1-.85*lid)*(1-.6*bag)*(1-palm)*(1-sole)
+    lines = np.maximum.reduce([np.full(size, .18), .75*brow, .95*crow, .8*lid, .85*bag, .55*throat, .45*above, .22*hand, 1.35*knuckle, 1.2*elbow, 1.1*knee, .5*palm]); lines = np.where(looks[:, 5] < -9.15, np.clip(mouth*1.5-.2, 0, 1), lines)
+    sun = np.clip(np.maximum.reduce([.85*nose, .9*cheek, apple, .8*brow, .6*bridge, .5*ear, .18*throat, np.where(up, .22, .08), .75*hand*back, np.where(arm, .38, 0), .55*np.exp(-((flat-S)**2/60).sum(1))]), 0, 1)*(1-.6*lid)
+    base = looks[:, :3].astype(float); dark = 1-np.clip(np.median(base[::97], 0) @ [.3, .5, .2]/.42, 0, 1); patch = grain(own/1.1, 5)-.5; wide = grain(own/3.1, 9)-.5
+    blood = .30*nose+.55*wings+.16*apple+.12*cheek+.32*ear+.25*chin+.55*knuckle+.55*tip+.35*palm+.35*elbow+.35*knee-.20*above-.12*brow+.30*old*(nose+.6*apple); blood = blood*(1+1.1*patch)+.30*patch+.16*wide
+    ink = .22*lid+.30*bag+.10*mouth+.05*brow+.35*knuckle+.40*elbow+.40*knee+.10*throat+.18*wide*(1+old)+.10*patch-1.5*(palm+sole)*dark-.10*(palm+sole)
+    skin_ = (looks[:, 5] > -9.15)[:, None]*1.; k = .42*(1-.5*dark); c = np.exp(-np.outer(blood*k, (.10, .74, .60))-np.outer(ink*(.42+.75*dark), (.46, .72, .92)))
+    vein = np.zeros(size); on = (hand*back > .05) | (arm & (out_ < .2) & (p[:, 2] < E[2])) | (near((6, -4, 2.5), (1.2, 1.8, 2.4)) > .2)
+    g = np.abs(grain(own[on]/[1.5, 1.5, 4.2]+.5*grain(own[on]/2, 3)[:, None], 13)-.5); vein[on] = np.clip(1-g/.035, 0, 1)*np.clip(hand[on]*back[on]*(1-knuckle[on])+.45, 0, 1)*(1-np.clip(tip[on]*2, 0, 1)); c *= np.exp(-np.outer(vein*(.10+.16*old+.05*m["male"])*(1-.6*dark), (1.3, .62, .30)))
+    c *= 1-old*np.array([.02, .045, .06]); out = looks.copy(); out[:, :3] = base*(skin_*c+(1-skin_)*(.35+.65*np.exp(-np.outer(.5*patch, (.1, .7, .5)))+0))
+    seed = int(np.dot(np.median(base[::97], 0), (977, 3301, 7919))*10+31*(m["male"] > .5))
+    out[:, 3], out[:, 4] = told(pores, lines, oil=m["oil"]*(1-.45*old), size=m["pores"]*(1+.35*old), freckles=min(m["freckles"], 1), age=old, seed=seed); out[:, 5] = np.where(looks[:, 5] > -9.02, -9+.42*sun, looks[:, 5]); return out
 
 
 def suit(m, of="skin"):

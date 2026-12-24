@@ -348,9 +348,20 @@ def subdivide(p, s, t):
     m = k.reshape(3, -1).T+n; return np.vstack((new, mid)).astype("f4"), np.vstack((s, (s[a]+s[b])/2)), np.concatenate((np.stack((t[:, 0], m[:, 0], m[:, 2]), 1), np.stack((t[:, 1], m[:, 1], m[:, 0]), 1), np.stack((t[:, 2], m[:, 2], m[:, 1]), 1), m))
 
 
+def told(pores=.35, lines=.25, *, oil=1., size=1., freckles=0., age=0., seed=0):
+    """What skin is like, in the two numbers each of its points can spare. How open its pores are and how lined it is
+    change from place to place. The rest is one whole number for the whole body, which blending between points keeps."""
+    step = lambda v, most: int(round(min(max(v/most, 0), 1)*15))
+    return 4*(step(oil, 2)+16*step(size, 2)+256*step(freckles, 1))+np.clip(pores, 0, 1.9), 4*(step(age, 1)+16*(int(seed) % 64))+np.clip(lines, 0, 1.9)
+
+
 def coat(p, q, s, i, cut=None, scale=.01):
     """A mesh the engine can draw, in metres, with coordinates that ride on its surface. `cut` is where cloth lay before it hung."""
-    s = s.copy(); own = (s[:, 5] < 0) & (s[:, 5] != LOOKS["eye"]); c = p if cut is None else cut; s[own, 3], s[own, 4] = 10*(c[own, 0]+.37*c[own, 1]), 10*(c[own, 2]-.57*c[own, 1])
+    s = s.copy(); own = (s[:, 5] < 0) & (s[:, 5] != LOOKS["eye"]); c = p if cut is None else cut
+    skin = own & (s[:, 5] > -9.6)                                        # skin finds its own place. A creature's is alike all over, a person's comes with what each place is like
+    if skin.any() and not s[skin, 3].any(): s[skin, 3], s[skin, 4] = told()
+    own &= ~skin
+    s[own, 3], s[own, 4] = 10*(c[own, 0]+.37*c[own, 1]), 10*(c[own, 2]-.57*c[own, 1])
     out = Figure(p*np.float32(scale), q, s, i); kind = -float(s[0, 5])
     if kind > 8.5: out.alive = 9 if kind < 9.6 else round(kind)
     return out

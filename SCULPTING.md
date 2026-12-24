@@ -43,7 +43,7 @@ Begin from any finished sculpture the same way. `--start traveler` copies a pers
 
 | Part | What to send |
 | --- | --- |
-| `measures` | `male` and `muscle` from 0 to 1. `jaw`, `cheeks`, `lips`, `nose`, `build`, `waist`, `hips`, `shoulders` and `bust` around 1. `smile` from 0 to 1. The mouth opens and shows its teeth from about 0.25, and `open` says how far, with 0 for closed lips. `full` from 0 to 1 rounds the cheeks. |
+| `measures` | `male` and `muscle` from 0 to 1. `jaw`, `cheeks`, `lips`, `nose`, `build`, `waist`, `hips`, `shoulders` and `bust` around 1. `smile` from 0 to 1. The mouth opens and shows its teeth from about 0.25, and `open` says how far, with 0 for closed lips. `full` from 0 to 1 rounds the cheeks. `age`, `freckles`, `pores` and `oil` [change the skin](#skin). |
 | `skin` | `color`, and any stroke you name to sculpt further |
 | `eyes` | `color`, `iris`, `gaze` as `[right, up]` in degrees |
 | `hair` | `color`, `length` in centimetres, `part`, `wave`, `sweep`, `volume`. `bun` as `[x, y, z, radius]`, or a list of them, puts it up, and `loose` above 1 lets more curls escape. `locks` are strands you draw yourself, each a path of `[x, y, z, radius]`. |
@@ -52,6 +52,23 @@ Begin from any finished sculpture the same way. `--start traveler` copies a pers
 | `shirt`, `jeans`, `shoes` | `color`. `slack` above 1 gives a garment more folds. Remove a garment with `null` and a fitted suit takes its place. |
 
 Use `--near face` for the face.
+
+### Skin
+
+A person's skin needs no settings. Pores open on the nose and cheeks, lips and knuckles crease, the nose, ears and knuckles run redder, and palms are paler on dark skin. The marks stay in place when the figure moves. Four words in `measures` change it.
+
+| Word | What it does |
+| --- | --- |
+| `age` | 0 is a young adult, 0.5 about fifty and 1 about eighty. Adds folds to the face and neck, finer lines everywhere, thinner lips, veins and sun spots. Hair keeps its color, so make it gray yourself. |
+| `freckles` | 0 for none to 1 for many, mostly where the sun reaches |
+| `pores` | 1 is usual, 0 hides them and 1.6 opens them wide |
+| `oil` | 1 is usual, 0 is dry and powdered, 1.6 shines on the nose, cheeks and forehead |
+
+```bash
+./run.sh agent sculpt sam --near face --set '{"measures": {"age": 0.8, "oil": 0.7}, "hair": {"color": "#8d8882"}}'
+```
+
+Colors painted from [a picture](#make-it-look-like-a-picture) replace the colors here. The pores and lines stay.
 
 ### Change a face by its places
 
@@ -246,7 +263,7 @@ In JSON a sculpture is one object. Its size in metres comes from its centimetres
 
 In Python use `s.sculpt("dragon", (0, 0, 0), do="walk", heading=40)`. `do`, `pose` and `life` work [as they do for figures](PICTURES.md#use-it-in-a-scene). `tag` can be a dictionary with one for each part, so a shader can treat skin, hair and cloth differently. A floor far larger than the subject should have `"casts_shadow": false`, which keeps the shadows under it sharp.
 
-Draw people and fur with `--quality cinema --lighting gi --subframes 16` for the closest look at skin, eyes and hair.
+Draw people and fur with `--quality cinema --lighting gi --subframes 16` for the closest look at skin, eyes and hair. Pores show when a face fills most of the picture, in every preset. A light from the side brings them out.
 
 ## Limits
 
