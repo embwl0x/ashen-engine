@@ -18,6 +18,7 @@ from .ask import ask, method, methods, missing, shot
 from .audio import soundtrack
 from . import film as films, sound
 from .direct import Script
+from .notice import look, seen
 from .quality import PRESETS, CODECS, OPTIONS, feature_report
 from .render import ROOT, TAKES, SIZE, dimensions, render
 from .scene import Shot, framing, reframe
@@ -45,13 +46,13 @@ ACTIONS = {
               {"ask":{"type":"string","maxLength":400,"description":"What you want to know, in plain words, such as: how do I make letters glow. A name such as s.text gives every argument."}}),
     "schema": ("Read full scene JSON Schema and animation target names.", {}),
     "read": ("Read a scene or revision as JSON.", {}),
-    "validate": ("Check structure, camera paths, material references and geometry budget.", {}),
+    "validate": ("Check structure, camera paths, material references and geometry budget, and look through the shot for what a viewer would notice.", {}),
     "edit": ("Save an immutable scene revision. Use patch to change only selected fields.", {}),
-    "inspect": ("Project bounds without rendering. People include world-space joints, foot contacts and active grasps with reach error.", TIME),
+    "inspect": ("See the shot without rendering. framing has projected bounds, with joints, foot contacts and active grasps of people. seen has how much of each object shows at this time and what hides it. found says what a viewer would notice over the whole shot, such as a face behind a pillar, a cut-off head or feet above the floor, and what to do.", TIME),
     "frame": ("Save a static camera. Use an object ID, hero.head, hero.chest, hero.left_hand or hero.right_hand. Replaces camera tracks in the new revision.",
               {**TIME, "subject": {"type": "string"}, "fill": number(.05, 1)}),
-    "preview": ("Render one still. Default 1280x720. FPS sets shutter timing.", {**TIME, **QUALITY, **FPS}),
-    "board": ("Render a six-frame contact sheet in time order.", {**FPS, **OPTIONS}),
+    "preview": ("Render one still. Default 1280x720. FPS sets shutter timing. found says what a viewer would notice over the whole shot.", {**TIME, **QUALITY, **FPS}),
+    "board": ("Render a six-frame contact sheet in time order. found says what a viewer would notice over the whole shot.", {**FPS, **OPTIONS}),
     "render": ("Export a movie. Add soundtrack=auto for music and cut detection. Defaults to silent full HD 60.",
                {**QUALITY, **FPS, **sound.OPTIONS, "codec": choice(*CODECS),
                 "impacts":{"type":"boolean","description":"Score landings and bounces of dropped props."},
@@ -101,7 +102,7 @@ GUIDE = {
     "ways": "A key can say how it gets there. Orbit: {\"camera.eye\": [[8,{\"around\":[0,0,1]}]]}. Go with something: {\"camera.target\": [[8,{\"follow\":\"hero\"}]]}. Fly a path: [6,{\"along\":[[4,0,1],[4,9,2]],\"curve\":true}]. See describe way.",
     "copies": "Say a thing once: \"copies\": {\"count\":7,\"step\":[0,3.4,0]} for a row, around for a ring, along for a path, a list for a grid. A group is an object with objects in it. \"except\": {\"3\": {\"material\":\"red\"}} changes one copy, a track objects.NAME.3.position moves it. See describe object copies.",
     "patch": {"objects": {"orb": {"position": [0,0,1.5]}}, "tracks": {"camera.eye": {"4": [-2,-5,2]}}},
-    "bounds": "Normalized left/top/right/bottom. 0..1 is on screen. No occlusion check.",
+    "bounds": "Boxes are normalized left/top/right/bottom, 0..1 is on screen. inspect also gives seen, how much of each object shows and what hides it. validate, inspect, preview and board answer with found when a viewer would notice something, such as a hidden face. No found means nothing stood out.",
     "quality": "Sizes draft, hd, full or 4k. Default film at 4k, standard otherwise. Use film on boards to match. Quick for MetalFX ray drafts, cinema for native GI + HDR (4 subframes), master for 8. Set dry_run=true to plan.",
     "geometry": "Automatic smooth curves and bevels on Studio primitives. Choose geometry=original for facets. Check receipt.geometry for refinement and budget limits.",
     "sound": "Use soundtrack=auto on render or ashen_score with the returned take. Use ashen_sound for WAV. Try cues=[{\"at\":1.2,\"kind\":\"reveal\"}] or parts=[{\"voice\":\"strings\",\"notes\":\"D3+A3:2 - Bb3\"}]. Discover names with capabilities. See SOUND.md.",
@@ -329,7 +330,8 @@ def run(action, params, script=None, *, local=False, film=None, backend=None, wa
                 raise Problem("at", "Choose a time within the shot")
             scene, camera = shot.frame(args.get("at", 0))
             w, h = dimensions(shot.data, "draft")
-            return {"triangles": shot.triangles, "framing": framing(shot, scene, camera, w/h)}
+            return {"triangles": shot.triangles, "framing": framing(shot, scene, camera, w/h),
+                    "seen": seen(shot, scene, camera, w/h, args.get("at", 0)), **look(shot, w/h)}
     else:
         source = args.pop("scene")
         old = load(source)
@@ -351,11 +353,12 @@ def run(action, params, script=None, *, local=False, film=None, backend=None, wa
             info["routes"] = {name:dict(r.summary,cut_short=r.summary["duration_s"]>data["duration"])
                               for name,r in shot.routes.items()}
         if action == "validate":
-            return info
+            return {**info, **look(shot, w/h)}
         if action == "inspect":
             scene,camera = shot.frame(at)
             return {**info,"view":shot.interval(at)[0],"focus_m":scene.focus_m,
-                    "framing":framing(shot,scene,camera,w/h)}
+                    "framing":framing(shot,scene,camera,w/h),
+                    "seen":seen(shot,scene,camera,w/h,at), **look(shot,w/h)}
         if action == "frame":
             data = reframe(shot, args["subject"], at, args.get("fill", .75), w/h)
             Shot(data)
@@ -365,6 +368,9 @@ def run(action, params, script=None, *, local=False, film=None, backend=None, wa
             return {**info, "revision": rev, "file": str(STORE/(rev+".json"))}
     draw = backend.render if backend else render
     out = draw(shot, action, args, rev)
+    if action in ("preview", "board") and not args.get("dry_run"):
+        w, h = dimensions(shot.data, args.get("size", "draft"))
+        out.update(look(shot, w/h))
     if action == "render" and way == "cli" and out.get("file") and not backend:
         out["next"] = f"./run.sh agent watch {out['file']}"
         out["several shots"] = "./run.sh agent film NAME joins them, adds sound and titles, and checks the whole"

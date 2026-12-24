@@ -83,13 +83,27 @@ Inspect the board for motion and the full-size PNG for detail. For this shot, ex
 
 | Action | Action-specific flags | Result |
 | --- | --- | --- |
-| `inspect` | `--at` | Projected bounds without drawing |
+| `inspect` | `--at` | Projected bounds, how much of each object shows and [what a viewer would notice](#what-a-viewer-would-notice), without drawing |
 | `frame` (JSON only) | `--at`, required `--subject`, optional `--fill` | Static camera revision |
 | `preview` | `--at`, `--size`, `--fps` | One PNG. FPS sets shutter timing. |
 | `board` | `--fps` | JPEG with six draft frames |
 | `render` | `--size`, `--fps`, `--codec` | Movie |
 
 Use seconds for `--at`. For JSON scenes, `--patch` applies edits before the action. Only `preview`, `board` and `render` take the quality options below. MCP uses the same rules with field names such as `at` and `fps`.
+
+### What a viewer would notice
+
+Ashen looks through the whole shot for you. `validate`, `inspect`, `preview` and `board` answer with `found` when something stands out. Each entry has `what` it is, how to `fix` it and `at`, a second to look at:
+
+```json
+{"what": "hero's face is hidden behind pillar from 1.2 to 2.0 s.", "fix": "Move the camera or pillar.", "at": 1.6}
+```
+
+It speaks up when a person, a face, a busy hand or the thing the camera looks at is hidden, when the frame cuts through a head, when the subject is tiny or never in the picture, when the camera is inside an object or right behind one, and when feet hang above the floor or sink into it. The shot is about whoever or whatever `focus` names or the camera looks at, and about people. No `found` means nothing stood out. Some faults are meant, such as a hero stepping out from behind a door. Leave those.
+
+`inspect` also returns `seen` for the time in `--at`: the share of each object's part in the frame that is `visible`, what it is mostly `hidden_by`, and the same for a person's head and hands.
+
+Glass, smoke, dust, spray and water hide nothing. Pictures with clear parts, places made from a picture and surfaces with a `tag` that a `MATERIAL` or `MOVE` hook changes are taken as see-through too. It does not judge light, color, words on the picture or blur. A pass shorter than half a second is left out. When a scene is heavy it looks less often and says so in `looked`. Python shots work the same with `inspect`, `preview` and `board`. Names from `s.add` make its sentences easier to read.
 
 ### Overrides and planning
 
@@ -310,7 +324,7 @@ Use `./run.sh agent frame start --subject orb --fill .75` for a static camera fi
 - Use `wide`, `portrait` or `square` for `aspect`. Use XYZ arrays for position, rotation and scale. Set a seed on procedural shapes to repeat a result.
 - Tracks use dotted property names such as `objects.orb.position` and ordered pairs of seconds and values. Set `"ease":"smooth"` for easing. Linear interpolation is the default. Values hold outside the key range. A track overrides the static field.
 - For exact field names and ranges, request `schema`. Run `validate` for timeline and material checks. The data interface allows 1 MiB, 128 named objects, 750,000 triangles and up to 60 seconds per film. A row of copies counts once toward both limits. A copy with its own `except` or track counts as one more object.
-- Framing boxes are normalized left, top, right and bottom edges. Coordinates outside 0 to 1 indicate cropping. An object crossing the camera plane may lack a box. Inspect the preview for occlusion and composition.
+- Framing boxes are normalized left, top, right and bottom edges. Coordinates outside 0 to 1 indicate cropping. An object crossing the camera plane may lack a box. Read `found` for hidden faces and other [faults a viewer would notice](#what-a-viewer-would-notice), and inspect the preview for composition.
 
 ### Copies and groups
 
@@ -400,7 +414,7 @@ The CLI column follows `./run.sh agent`. Replace `SCENE` with a built-in name, r
 | `ashen_edit` | `edit SCENE --patch @changes.json` | Saved revision and JSON path |
 | `ashen_bring` | `bring FILE` | A [3D model](MODELS.md) with its pictures, bones and clips, a whole picture turned into a [place to fly through](PICTURES.md#a-whole-picture-as-a-place), or one figure turned into a [solid one that moves](PICTURES.md). Repeat with `next` until `ready`. |
 | `ashen_sculpt` | `sculpt NAME` | A person, creature or thing [sculpted from plain strokes](SCULPTING.md). Send `set` until it looks right and `move` to see it walk, wave or fly. |
-| `ashen_inspect` | `inspect SCENE --at 1` | Projected bounds without drawing |
+| `ashen_inspect` | `inspect SCENE --at 1` | Projected bounds, how much of each object shows and [what a viewer would notice](#what-a-viewer-would-notice), without drawing |
 | `ashen_frame` | `frame SCENE --subject orb` | Static camera on an object. For a [character](CHARACTERS.md#frame-a-portrait), use `hero.head`, `hero.chest`, `hero.left_hand` or `hero.right_hand`. |
 | `ashen_preview` | `preview SCENE --at 1` | One PNG and framing summary |
 | `ashen_board` | `board SCENE` | Six moments in reading order |

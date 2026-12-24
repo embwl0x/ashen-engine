@@ -377,35 +377,33 @@ class Shot:
                 from .person import rig
                 rig(instance)
                 dynamics.wet_shoes(instance,p)
-        owners = [*p["objects"]]
-        for lamp in p.get("lamps",{}).values():
+        for key, lamp in p.get("lamps",{}).items():
             if lamp.get("show"):
-                owners.append(None)
                 mesh, look, at, turn = bulb(**lamp)
                 one = scene.add(mesh,look,at,casts_shadow=False)
+                one.owner = "lamps."+key                                 # whose it is, for all that comes after the objects
                 one.transform, one.traced = turn, False
         for key, made in self.sculptures.items():                       # the largest part stands in for the whole above
             item = p["objects"][key]
             for part, mesh in shaped[key][0].items():
                 if part != made.main:
-                    owners.append(key)
-                    scene.add(mesh, materials[item["material"]], **{k: item[k] for k in ("position","rotation","scale","casts_shadow") if k in item})
+                    scene.add(mesh, materials[item["material"]], **{k: item[k] for k in ("position","rotation","scale","casts_shadow") if k in item}).owner = key
         for key, made in self.models.items():
             item = p["objects"][key]
             for k, (_, mesh, M) in enumerate(modeled[key][0]):
                 if k != made.main:
-                    owners.append(key)
                     one = scene.add(mesh, Surface("#ffffff", emission=materials[item["material"]].emission), **{k: item[k] for k in ("position","rotation","scale","casts_shadow") if k in item})
-                    one.transform, one.position = one.transform @ M[:3,:3], one.transform @ M[:3,3]+one.position
+                    one.transform, one.position, one.owner = one.transform @ M[:3,:3], one.transform @ M[:3,3]+one.position, key
         for key in self.places:
             item = p["objects"][key]
             for _, mesh, bright, shift in shown[key][1:]:
-                owners.append(key)
                 one = scene.add(mesh, pictured(bright, item.get("life",1)), casts_shadow=False, **{k: item[k] for k in ("position","rotation","scale") if k in item})
-                one.position = one.transform @ shift+one.position
-        for i, key in enumerate(owners if "layout" in self.data else ()):
-            if key in self.data["layout"]:
-                scene.objects[i] = ways.put(scene.objects[i], *ways.frames(self.data, key, p))
+                one.position, one.owner = one.transform @ shift+one.position, key
+        if "layout" in self.data:
+            for i, (key, one) in enumerate(zip([*p["objects"], *(getattr(one, "owner", None) for one in scene.objects[len(p["objects"]):])], scene.objects)):
+                if key in self.data["layout"]:
+                    scene.objects[i] = ways.put(one, *ways.frames(self.data, key, p))
+                    scene.objects[i].owner = key
         return self.focused(scene, self.lens(camera), word, time)
 
     def found(self, scene, name):
