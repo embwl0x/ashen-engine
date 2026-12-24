@@ -265,6 +265,8 @@ def listen(path, reel, cues, silent):
     # A cue that is meant for a hit in the picture but misses it by a little.
     usual = reel.usual(reel.change)
     for c in cues:
+        if c.get("exact") or any(c is not d and abs(c["at"]-d["at"]) < .3 for d in cues):
+            continue                                 # worked out from the motion, or too close to another to tell apart
         if c["kind"] not in ("impact", "hit", "explosion", "boom", "reveal", "door", "click", "crash", "glass", "thud"):
             continue
         a = round(c["at"]*reel.rate)

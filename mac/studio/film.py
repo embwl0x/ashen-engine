@@ -510,7 +510,7 @@ def ask(worker, words):
 
 
 def heard(film):
-    """The cues of every shot in film time."""
+    """The cues of every shot in film time. The ones worked out from the motion itself are `exact`."""
     cues = []
     for s in film.shots:
         own = list(s["cues"])
@@ -529,13 +529,13 @@ def heard(film):
             for j in range(c.get("count", 1)):
                 at = c["at"]+j*c.get("every", 0)-(0 if c in made else s["from"])
                 if 0 <= at < s["seconds"]:
-                    cues.append({**{k: v for k, v in c.items() if k not in ("count", "every")}, "at": round(at+s["start"]/film.fps, 5)})
+                    cues.append({**{k: v for k, v in c.items() if k not in ("count", "every")}, "at": round(at+s["start"]/film.fps, 5), "exact": c not in made})
     return sorted(cues, key=lambda c: c["at"])
 
 
 def track(film, cues):
     """The whole film's sound in blocks, or None for a silent one."""
-    want = film.doc.get("sound")
+    want, cues = film.doc.get("sound"), [{k: v for k, v in c.items() if k != "exact"} for c in cues]
     if want is False or (want is None and not cues):
         return None
     if isinstance(want, str) and Path(want).suffix.lower() == ".py":
