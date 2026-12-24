@@ -35,22 +35,9 @@ final class Library {
         return url
     }()
 
-    /// Whether a folder holds the engine.
-    static func isEngine(_ path: String) -> Bool {
-        FileManager.default.fileExists(atPath: path+"/run.sh") && FileManager.default.fileExists(atPath: path+"/mac/studio")
-    }
-
-    /// The checkout a worktree belongs to, or the folder itself.
-    static func main(of path: String) -> String {
-        guard let link = try? String(contentsOfFile: path+"/.git", encoding: .utf8), link.hasPrefix("gitdir: ") else { return path }
-        let admin = link.dropFirst(8).trimmingCharacters(in: .whitespacesAndNewlines)
-        guard let r = admin.range(of: "/.git/worktrees/") else { return path }
-        return String(admin[..<r.lowerBound])
-    }
-
     func open(_ path: String) {
         queue.async { [self] in
-            home = Library.main(of: path)
+            home = Folder.main(of: path)
             takes = [:]; known = false
             let file = index
             if let data = try? Data(contentsOf: file), let old = try? PropertyListDecoder().decode([String: [Take]].self, from: data) { takes = old }
@@ -63,14 +50,7 @@ final class Library {
 
     /// The folder and its worktrees, as git itself keeps them.
     private func find() {
-        var all = [home]
-        for name in Reader.list(home+"/.git/worktrees").sorted() {
-            if let link = try? String(contentsOfFile: home+"/.git/worktrees/\(name)/gitdir", encoding: .utf8) {
-                let path = (link.trimmingCharacters(in: .whitespacesAndNewlines) as NSString).deletingLastPathComponent
-                if Library.isEngine(path) { all.append(path) }
-            }
-        }
-        roots = all
+        roots = [home] + Folder.worktrees(of: home)
         listen()
         scan()
         look()
@@ -78,7 +58,7 @@ final class Library {
 
     private func listen() {
         if let stream { FSEventStreamStop(stream); FSEventStreamInvalidate(stream); FSEventStreamRelease(stream) }
-        let paths = roots.map { $0+"/takes" } + [home+"/.git/worktrees"] + watchedFilms
+        let paths = roots.map { $0+"/takes" } + [Folder.trees(of: home)] + watchedFilms
         var context = FSEventStreamContext(version: 0, info: Unmanaged.passUnretained(self).toOpaque(), retain: nil, release: nil, copyDescription: nil)
         stream = FSEventStreamCreate(nil, { _, info, count, paths, _, _ in
             let library = Unmanaged<Library>.fromOpaque(info!).takeUnretainedValue()
@@ -92,7 +72,7 @@ final class Library {
     private func heard(_ paths: [String]) {
         var dirty = Set<String>(), running = false, trees = false
         for path in paths {
-            if path.hasPrefix(home+"/.git/worktrees") { trees = trees || path.hasSuffix("/gitdir"); continue }
+            if path.hasPrefix(Folder.trees(of: home)) { trees = trees || path.hasSuffix("/gitdir"); continue }
             if let film = watchedFilms.first(where: { path.hasPrefix($0+"/") }) {
                 running = true
                 if !path.contains("/pieces/") { dirty.insert(film) }
@@ -161,8 +141,8 @@ final class Library {
         here.sort { $0.1 > $1.1 }
         let names = Set(here.map(\.0))
         var gone = false
-        for key in takes.keys where !names.contains(key) && !UserDefaults.standard.films.contains(key) { takes[key] = nil; gone = true }
-        for film in UserDefaults.standard.films where !names.contains(film) { here.append((film, 0)) }
+        for key in takes.keys where !names.contains(key) && !Folder.films.contains(key) { takes[key] = nil; gone = true }
+        for film in Folder.films where !names.contains(film) { here.append((film, 0)) }
         let stale = here.filter { folder, at in at == 0 || takes[folder]?.first?.stamp != at }
         // The newest few first, so that there is something to see, then all the rest side by side.
         var from = 0
@@ -240,7 +220,7 @@ final class Library {
         let outside = Set(drawing.map(\.folder)).filter { f in !roots.contains { f.hasPrefix($0+"/takes/") } }
         if !outside.isSubset(of: watchedFilms) {
             watchedFilms.formUnion(outside)
-            UserDefaults.standard.films = Array(Set(UserDefaults.standard.films).union(outside))
+            Folder.films = Array(Set(Folder.films).union(outside))
             listen()
         }
         if now != runs || drawing != films {
@@ -270,12 +250,5 @@ final class Library {
         }
         exits[pid] = source
         source.resume()
-    }
-}
-
-extension UserDefaults {
-    var films: [String] {
-        get { stringArray(forKey: "films") ?? [] }
-        set { set(newValue, forKey: "films") }
     }
 }

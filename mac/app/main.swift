@@ -29,14 +29,14 @@ final class App: NSObject, NSApplicationDelegate, NSWindowDelegate {
 
     /// The Ashen folder: the one it was opened with, the last one, or the one this app lives in.
     private func folder() -> String? {
-        var tries = [asked, UserDefaults.standard.string(forKey: "folder")].compactMap { $0 }
+        var tries = [asked, Folder.last].compactMap { $0 }
         var up = Bundle.main.bundleURL.deletingLastPathComponent()
         while up.path != "/" { tries.append(up.path); up.deleteLastPathComponent() }
-        return tries.first(where: Library.isEngine)
+        return tries.first(where: Folder.isEngine)
     }
 
     func application(_ sender: NSApplication, openFiles files: [String]) {
-        if let path = files.first(where: Library.isEngine) { if room == nil { asked = path } else { room.open(path) } }
+        if let path = files.first(where: Folder.isEngine) { if room == nil { asked = path } else { room.open(path) } }
         sender.reply(toOpenOrPrint: .success)
     }
     func applicationShouldTerminateAfterLastWindowClosed(_ sender: NSApplication) -> Bool { true }

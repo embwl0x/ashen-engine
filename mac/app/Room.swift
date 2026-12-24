@@ -132,8 +132,8 @@ final class Room: NSView {
 
     func open(_ folder: String?) {
         guard let folder else { empty(true); return }
-        let home = Library.main(of: folder)
-        UserDefaults.standard.set(home, forKey: "folder")
+        let home = Folder.main(of: folder)
+        Folder.last = home
         looks.folder = home
         on = .nothing; take = nil; following = true
         library.open(home)
@@ -146,7 +146,7 @@ final class Room: NSView {
         panel.message = "Choose the folder where Ashen lives. It is the one with run.sh in it."
         panel.beginSheetModal(for: window!) { [weak self] answer in
             guard answer == .OK, let path = panel.url?.path else { return }
-            if Library.isEngine(path) { self?.stage.clear(); self?.open(path) } else { self?.say("That folder has no Ashen in it") }
+            if Folder.isEngine(path) { self?.stage.clear(); self?.open(path) } else { self?.say("That folder has no Ashen in it") }
         }
     }
 
@@ -582,6 +582,6 @@ final class Room: NSView {
         stage.clear(); open(path); return true
     }
     private func dropped(_ sender: NSDraggingInfo) -> String? {
-        (sender.draggingPasteboard.readObjects(forClasses: [NSURL.self]) as? [URL])?.first.map(\.path).flatMap { Library.isEngine($0) ? $0 : nil }
+        (sender.draggingPasteboard.readObjects(forClasses: [NSURL.self]) as? [URL])?.first.map(\.path).flatMap { Folder.isEngine($0) ? $0 : nil }
     }
 }
