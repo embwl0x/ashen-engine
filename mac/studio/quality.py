@@ -74,7 +74,7 @@ def resolve(args, action, size, w, h, frames, fps):
     factor = {"native":1, "quality":.75, "performance":.5}[scale]
     settings = dict(lighting=lighting, scale=scale, exposure=args.get("exposure", 0),
                     gi_samples=args.get("gi_samples", preset.get("gi_samples", 8)) if lighting == "gi" else 0,
-                    samples=args.get("samples", preset.get("samples", 1 if size == "draft" else 4)))
+                    samples=args.get("samples", preset.get("samples", 1 if size == "draft" or subframes >= 12 else 4)))   # a long exposure smooths its own edges
     if film:
         settings.update(subframes=subframes, aperture=aperture, focus=args.get("focus"),
                         bloom=args.get("bloom",preset.get("bloom",.06)),

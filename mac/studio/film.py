@@ -276,7 +276,7 @@ def helper():
             hdr = job["codec"] == "hdr"
             file.unlink(missing_ok=True)
             stream(file, lambda t: _blend(draws, task, round(t*job["fps"]), job["fps"], hdr), task["frames"], job["fps"], w, h, **_codec(job["codec"]))
-            files = [*seen.files(), *(d.file for d in draws if d.file)]
+            files = [*(f for f in seen.files() if not Path(f).is_relative_to(file.parent)), *(d.file for d in draws if d.file)]
             write(file.with_suffix(".json"), {"frames": task["frames"], "seconds": round(time.time()-start, 2), "from": {p: mark(p) for p in files}})
             said(done=task["key"], seconds=time.time()-start)
     except Exception as exc:
@@ -290,7 +290,7 @@ def helper():
 
 
 def _codec(name):
-    return dict(hdr=name == "hdr")
+    return {"hdr": name == "hdr", **({"hevc": True} if name == "hevc" else {})}
 
 
 class _Drawn:
@@ -504,7 +504,7 @@ def track(film, cues):
         if not callable(score):
             raise Problem("film.sound", f"Define score(t) in {file.name}")
         blocks = scored(score, film.seconds)
-        return sound.layer(blocks, cues, 1, 633, round(film.seconds*sound.RATE)) if cues else blocks
+        return sound.limited(sound.layer(blocks, cues, 1, 633, round(film.seconds*sound.RATE)) if cues else blocks)
     options = {} if want is True or want is None else dict(want) if isinstance(want, dict) else dict(clips=[dict(file=want, at=0)], soundtrack="effects")
     if want is True:
         options["soundtrack"] = "auto"
@@ -516,7 +516,13 @@ def track(film, cues):
     if not spec:
         return None
     cuts = [s["start"]/film.fps for s in film.shots[1:]]
-    return sound.mixed(spec, cuts)
+    whole = np.concatenate(list(sound.mixed(spec, cuts)))
+    if isinstance(want, str):
+        return sound.limited([whole])
+    from .watch import heavy, overall
+    # As loud as films online, unless that asks for more than a quiet piece can bear.
+    lift = 10**(min(9, -14.5-overall(heavy(whole, sound.RATE)))/20) if whole.any() else 1
+    return sound.limited([whole*np.float32(lift)])
 
 
 def lead(folder, final):

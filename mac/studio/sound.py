@@ -61,10 +61,6 @@ def capabilities():
                 dialogue=os.access(SAY,os.X_OK))
 
 
-def tool(name):
-    """Nothing to look for any more. render.py still asks before a film with sound."""
-
-
 def placements(spec):
     """Resolve a surface at each actual contact, even in a repeated cue."""
     for c in spec.get("cues",[]):

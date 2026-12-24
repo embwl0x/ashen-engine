@@ -31,7 +31,7 @@ def dimensions(data, size):
     return {"portrait": (h, w), "square": (h, h), "wide": (w, h)}[data.get("aspect", "wide")]
 
 
-def stream(path, draw, frames, fps, width, height, *, hdr):
+def stream(path, draw, frames, fps, width, height, *, hdr, hevc=False):
     from encode import LIBRARY
     # The native loop consumes each contiguous RGB8 or P010 frame before calling again.
     callback = ct.CFUNCTYPE(ct.c_void_p, ct.c_int)
@@ -59,7 +59,7 @@ def stream(path, draw, frames, fps, width, height, *, hdr):
             return None
 
     lib = ct.CDLL(str(LIBRARY))
-    writer = lib.ashen_video_hdr if hdr else lib.ashen_video_stream
+    writer = lib.ashen_video_hdr if hdr else lib.ashen_video_hevc if hevc else lib.ashen_video_stream
     writer.argtypes = [ct.c_char_p, ct.c_void_p, ct.c_int, ct.c_int, ct.c_int, ct.c_int,
                        ct.c_char_p, ct.c_size_t, callback]
     writer.restype = ct.c_int
@@ -179,19 +179,18 @@ class Drawing:
                 if preview:
                     self.report["framing"] = framing(shot, *pose_at(t), w/h)
                 return frame
-        order = getattr(renderer, "order", range(total))
         if total==1 or not interval or preview:
             scene, camera = pose_at(t)
         else:
-            scene, camera = pose_at(max(lo,t+interval*((order[0]+.5)/total-.5)))
+            scene, camera = pose_at(max(lo,t+interval*(.5/total-.5)))
         if preview:
             self.report["framing"] = framing(shot, scene, camera, w/h)
         if total == 1 or not interval:
             return renderer.still(scene, camera)
         # Evaluate animation at actual shutter times, even for previews.
         def exposure():
-            for i, turn in enumerate(order):
-                sample = t+interval*((turn+.5)/total-.5)
+            for i in range(total):
+                sample = t+interval*((i+.5)/total-.5)
                 if i or preview:
                     yield pose_at(min(hi,max(lo,sample)))
                 else:
@@ -237,8 +236,6 @@ def render(shot, action, args, revision, *, renderer_type=Renderer, writer=strea
             music = sound.plan(audio_args,count/fps)
             if music:
                 plan["sound"] = music
-                if not args.get("dry_run"):
-                    sound.tool("ffmpeg")
         else:
             custom = getattr(shot,"score",None)
             if custom:
@@ -263,7 +260,8 @@ def render(shot, action, args, revision, *, renderer_type=Renderer, writer=strea
         if action == "render":
             codec = plan["codec"]
             dest = directory/("film.mov" if codec == "prores" else "film.mp4")
-            writer(dest, draw, count, fps, w, h, hdr=settings.get("hdr", False))
+            writer(dest, draw, count, fps, w, h, hdr=settings.get("hdr", False),
+                   **({"hevc": True} if codec == "hevc" else {}))
             report["device"] = renderer.device
             report.update(frames=count, fps=fps, seconds=count/fps, codec=codec)
             if music or custom:
