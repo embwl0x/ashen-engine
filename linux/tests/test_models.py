@@ -178,6 +178,41 @@ class ImportedModels(unittest.TestCase):
         with self.assertRaisesRegex(Problem, "saved model"):
             agent.run("validate", {"scene":{"objects":{"thing":{"shape":"model","model":"other.glb"}}}}, backend=backend)
 
+    def test_deformation_shared_only_for_matching_inputs_in_one_pose(self):
+        from types import SimpleNamespace
+        from ashen_core import deform
+        from studio.model import Moved, Solid
+        rest = Solid(np.array([[1,0,0]], 'f4'), np.array([[1,0,0]], 'f4'), None, None, None)
+        skin = np.array([[0,65535]], 'u2')
+        shapes = np.zeros(1, [('at','u4'), ('p','f4',3), ('n','f4',3)])
+        shapes["p"] = [0,2,0]
+        other = shapes.copy()
+        other["p"] *= 3
+        bones = np.tile(np.eye(3, 4, dtype="f4"), (2,1,1))
+        bones[1, 0, 3] = 4
+
+        def item(weight=.5, shift=0, table=shapes, binding=skin, rig=bones):
+            joints = None if rig is None else rig.copy()
+            if shift:
+                joints[0, 0, 3] = shift
+            return SimpleNamespace(mesh=Moved(rest, binding, joints, table, [(0,1,weight)], None))
+
+        scene = SimpleNamespace(objects=[item(), item(shift=1), item(), item(weight=.25),
+                                         item(table=other), item(binding=np.array([[1,65535]], 'u2')),
+                                         item(rig=None), item(rig=None)])
+        with patch.object(deform, "posed", wraps=deform.posed) as evaluate:
+            parts = deform.pose_scene(scene).objects
+        self.assertEqual(evaluate.call_count, 6)
+        self.assertIs(parts[0].mesh, parts[2].mesh)
+        self.assertIs(parts[6].mesh, parts[7].mesh)
+        for part, source in zip(parts, scene.objects):
+            self.assertIsInstance(source.mesh, Moved)
+            np.testing.assert_array_equal(part.mesh.positions, deform.posed(source.mesh).positions)
+        scene.objects[0].mesh.bones[0, 0, 3] = 2
+        later = deform.pose_scene(scene).objects
+        np.testing.assert_array_equal(later[0].mesh.positions, [[3,1,0]])
+        np.testing.assert_array_equal(parts[0].mesh.positions, [[1,1,0]])
+
     def test_rigid_batches_and_blended_tail(self):
         from ashen_core import deform
         from studio.model import Moved, Solid, bent

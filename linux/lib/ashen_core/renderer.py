@@ -16,7 +16,6 @@ passes in place of rays: ambient occlusion, reflections of what is on screen and
 for "gi", one diffuse bounce.
 """
 from contextlib import ExitStack
-from copy import copy
 from hashlib import sha256
 import importlib.util
 from pathlib import Path
@@ -439,13 +438,8 @@ class Renderer:
         if stamp is not None and self._geometry_key == key:
             return self._packed
         if any(hasattr(item.mesh, "rest") for item in scene.objects):
-            from studio.model import Moved
-            from .deform import posed
-            scene = copy(scene)
-            scene.objects = [copy(item) for item in scene.objects]
-            for item in scene.objects:
-                if isinstance(item.mesh, Moved):
-                    item.mesh = posed(item.mesh)
+            from .deform import pose_scene
+            scene = pose_scene(scene)
         vertices = flatten(scene, False, self._local, optics=True)[0]
         items = [(item, getattr(item, "count", 1)) for item in scene.objects]
         each = [len(getattr(item.mesh, "corners", None) if getattr(item.mesh, "corners", None) is not None else item.mesh.positions) for item, _ in items]

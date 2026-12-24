@@ -12,6 +12,29 @@ def _cofactors(linear):
     return cof
 
 
+def pose_scene(scene):
+    """Share local deformation within one pose, before applying each placement."""
+    from studio.model import Moved
+    result = copy(scene)
+    result.objects = []
+    shared = {}
+    for item in scene.objects:
+        mesh = item.mesh
+        if isinstance(mesh, Moved):
+            # Instances share the imported arrays but receive fresh joint
+            # matrices. Compare those exactly. The scene keeps the source
+            # arrays alive until this per-pose table goes out of scope.
+            bones = mesh.bones
+            joints = None if bones is None else (bones.shape, bones.dtype, bones.tobytes())
+            key = id(mesh.rest), id(mesh.skin), id(mesh.shapes), tuple(mesh.amounts), joints
+            if key not in shared:
+                shared[key] = posed(mesh)
+            item = copy(item)
+            item.mesh = shared[key]
+        result.objects.append(item)
+    return result
+
+
 def posed(mesh):
     """Apply shape deltas, then skin the vertices and inverse-transpose their normals."""
     out = copy(mesh.rest)
