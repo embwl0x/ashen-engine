@@ -162,6 +162,7 @@ Compute motion from time so a single preview matches the same instant in a film.
 | `s.person(motion="walk", name="hero")` | Add a procedural adult character. [Character controls and movement](CHARACTERS.md) |
 | `s.bring(figure,pos,do="wave")` | Add a figure [brought in from a picture](PICTURES.md) by its name. Takes the same `do`, `pose`, `life` and `lit` as a JSON scene, with `heading` in degrees and `scale`. |
 | `s.model(model,pos,clip="Walk")` | Add a [model](MODELS.md) by its name, or by the path of its `.glb`, `.gltf`, `.fbx`, `.obj`, `.stl` or `.ply` file. Takes `clip`, `shapes`, `pose`, `heading` and `scale`. N positions make a crowd. Returns its parts by name, each with the places of its `joints`. |
+| `s.place(place,pos,only="person_1")` | Add a [picture turned into a place](PICTURES.md#a-whole-picture-as-a-place) by its name. `only` takes one thing or a list out of it, `without` leaves some out, `life` from 0 to 1 sets how much it moves and `blinks` lists seconds. |
 | `s.sculpt(name,pos,do="walk")` | Add a [sculpture](SCULPTING.md) by its name, or straight from a dictionary of parts. Takes `do`, `pose`, `life`, `heading` and `scale` like `s.bring`. |
 | `s.text("ASHEN",pos,size,font="Futura Bold")` | Stand [solid letters](#letters-and-pictures) in the scene in any font on the Mac. |
 | `s.picture("poster.png",pos,width,glow=0)` | Stand a [picture](#letters-and-pictures) in the scene as a print, a cut-out logo or a screen. A movie plays. |
@@ -356,7 +357,7 @@ The CLI column follows `./run.sh agent`. Replace `SCENE` with a built-in name, r
 | `ashen_read` | `read SCENE` | Scene document |
 | `ashen_validate` | `validate SCENE` | Semantic checks, triangle count and duration |
 | `ashen_edit` | `edit SCENE --patch @changes.json` | Saved revision and JSON path |
-| `ashen_bring` | `bring FILE` | A [3D model](MODELS.md) with its pictures, bones and clips, or a picture turned into a [solid figure that moves](PICTURES.md). Repeat with `next` until `ready`. |
+| `ashen_bring` | `bring FILE` | A [3D model](MODELS.md) with its pictures, bones and clips, a whole picture turned into a [place to fly through](PICTURES.md#a-whole-picture-as-a-place), or one figure turned into a [solid one that moves](PICTURES.md). Repeat with `next` until `ready`. |
 | `ashen_sculpt` | `sculpt NAME` | A person, creature or thing [sculpted from plain strokes](SCULPTING.md). Send `set` until it looks right and `move` to see it walk, wave or fly. |
 | `ashen_inspect` | `inspect SCENE --at 1` | Projected bounds without drawing |
 | `ashen_frame` | `frame SCENE --subject orb` | Static camera on an object. For a [character](CHARACTERS.md#frame-a-portrait), use `hero.head`, `hero.chest`, `hero.left_hand` or `hero.right_hand`. |

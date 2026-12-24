@@ -373,6 +373,8 @@ class _Drawn:
         with redirect_stdout(sys.stderr):
             shot = Script(draw["file"]) if draw["kind"] == "shot" else Shot(draw["data"])
         look = dict(draw["look"])
+        if getattr(shot, "places", None) and look.get("subframes") == 24:
+            look["subframes"] = 48                                             # as many as the glow round a thing cut from a picture wants
         if getattr(shot, "has_focus", False) and look.get("subframes", 4) > 1:
             look.setdefault("aperture", 6)
         plan, settings = resolve(dict(look, codec=job["codec"]), "render", job["name"], w, h, 1, job["fps"])

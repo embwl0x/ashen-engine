@@ -179,6 +179,7 @@ The first command renders the arch. The second saves `Bridge-60fps.mp4`, PNGs, s
 | Make a film of several shots, or check a finished one | [Film guide](FILMS.md) · `./run.sh agent film lightkeeper` · `./run.sh agent watch movie.mp4` |
 | Score a film or make a WAV | [Sound guide](SOUND.md) · [Write a theme](SOUND.md#compose-a-theme) · [Mix recordings](SOUND.md#add-recordings-or-revise-a-movie) |
 | Make and animate a person | [Character guide](CHARACTERS.md) · [Body and gesture example](CHARACTERS.md#change-a-build-and-gesture) · [Editable scene](examples/person.json) |
+| Fly through a picture | [A picture as a place](PICTURES.md#a-whole-picture-as-a-place) · `./run.sh agent bring citadel` |
 | Bring a drawing or photo to life | [Picture guide](PICTURES.md) · `./run.sh agent bring fox` |
 | Bring in your own `.glb`, `.gltf`, `.fbx`, `.obj`, `.stl` or `.ply` model with its pictures, bones and clips | [Model guide](MODELS.md) · `./run.sh agent bring robot.glb` |
 | Sculpt a person, a creature or any object | [Sculpting guide](SCULPTING.md) · `./run.sh agent sculpt sam --start person` |

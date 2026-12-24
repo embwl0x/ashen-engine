@@ -184,6 +184,8 @@ def render(shot, action, args, revision, *, renderer_type=Renderer, writer=strea
     options = dict(args)
     if getattr(shot,"has_focus",False):
         options.setdefault("aperture",6)
+    if getattr(shot,"places",None) and args.get("quality","film")=="film":
+        options.setdefault("subframes",48)            # soft edges of a cut-out add up from many samples
     plan, settings = resolve_settings(options,action,size,w,h,frames,fps)
     if getattr(shot,"has_focus",False) and options["aperture"] and "focus" not in args and "subframes" in plan:
         plan["focus"] = "scene"
