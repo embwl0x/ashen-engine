@@ -363,6 +363,8 @@ class Shot:
                 item = dict(item, scale=np.multiply(item.get("scale",1),item.get("size",1)))
             instance = scene.add(mesh, look,
                                  **{k: item[k] for k in ("position","rotation","scale","casts_shadow") if k in item})
+            if hasattr(mesh, "smoke"):                                    # it is mostly air, so it neither shades nor shows up solid in a mirror
+                instance.casts_shadow = instance.traced = False
             if item["shape"] == "model":
                 turn, at = instance.transform, instance.position
                 instance.joints = {made.nodes[k]:turn @ nodes[k][:3,3]+at for k in made.bones}

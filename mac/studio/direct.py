@@ -128,6 +128,8 @@ class Stage:
         instance = self.scene.add(mesh, mat, pos, rot, scale, shadow)
         instance.__class__ = Placed
         instance.traced = traced
+        if hasattr(mesh, "smoke"):
+            instance.casts_shadow = instance.traced = False
         if isinstance(shape, str):
             instance.studio_primitive = (shape, tube)
         return instance
