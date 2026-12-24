@@ -10,16 +10,17 @@ from concurrent.futures import ThreadPoolExecutor
 import ctypes as ct
 import re
 from types import SimpleNamespace
+import warnings
 
 import numpy as np
 from PIL import Image, ImageOps
-from scipy.ndimage import binary_closing, binary_erosion, binary_opening, distance_transform_edt, binary_fill_holes, binary_propagation, gaussian_filter, grey_dilation, binary_dilation, label, map_coordinates, maximum_filter
+from scipy.ndimage import binary_closing, binary_erosion, binary_opening, distance_transform_edt, binary_fill_holes, binary_propagation, gaussian_filter, grey_dilation, grey_erosion, binary_dilation, label, map_coordinates, maximum_filter
 from scipy.sparse import csr_matrix
-from scipy.sparse.csgraph import dijkstra
+from scipy.sparse.csgraph import connected_components, dijkstra
 from scipy.spatial import cKDTree
 from scipy.spatial.transform import Rotation
 
-from . import eyes
+from . import eyes, visage
 from .bones import Bent, Binding, Limb, Skeleton, outer, told
 from .match import View, seat, shared
 from .place import native, notice
@@ -485,7 +486,7 @@ def around(pictures, tell=lambda *a: None):
         q = pictures[k]
         if abs(q.side) > 105: return None
         at = eyes.head_of(q.image); return None if at is None else eyes.face(q.image, *at)
-    marks = {k: m[MARKS] for k, m in zip(pictures, shared(look, list(pictures))) if m is not None}; far = {k: 6*TALL if k in whole else 6*(TALL-low) for k in pictures}
+    full = {k: m for k, m in zip(pictures, shared(look, list(pictures))) if m is not None}; marks = {k: m[MARKS] for k, m in full.items()}; far = {k: 6*TALL if k in whole else 6*(TALL-low) for k in pictures}
     if len(marks) > 1:
         trust = {k: seen_marks(pictures[k], m) for k, m in marks.items()}; X, seen, err = faced(marks, trust, far, {k: pictures[k].side for k in marks if 62 <= abs(pictures[k].side) <= 105}); good = {k for k in marks if err[k] < .35 and abs(turned(side_now(seen[k])-pictures[k].side)) < 45}; tell("face", {k: (round(side_now(seen[k]), 1), round(err[k], 2)) for k in marks})
         if len(good) > 1:
@@ -500,7 +501,7 @@ def around(pictures, tell=lambda *a: None):
         v = View([*seen_from(q.side), np.log(size[k]), 0, 0], far[k], [0, 0, TALL/2] if k in whole else high); own = q.mask > .5; top = v([[0, 0, TALL]])[0]; y, x = np.nonzero(own); m = (y > np.percentile(y, 25)) & (y < np.percentile(y, 75)) if k in whole else y < q.rows[0]+.6*(TALL-low)*size[k]; views[k] = View([*v.v[:4], float(np.median(x[m])), float(q.rows[0]-top[1])], v.far, v.mid)
     joints = stood(whole, views, sure, tell)
     if joints: bent(whole, views, joints)
-    wide = max(np.ptp(np.flatnonzero((q.mask > .5).any(0)))/size[k] for k, q in whole.items())*.62; coarse = Grid([-wide, -wide, -3], [wide, wide, TALL+6], 1.); off, known = fitted(whole, views, sure, coarse, tell, laid=joints is not None); known = eased(whole, views, sure, coarse, known, wide=30., tall=16.); err, known, tracks = settled(whole, views, sure, coarse, known, tell); known = eased(whole, views, sure, coarse, known, wide=30., tall=16.); known = covered(whole, views, coarse, known, None, 7, tell=tell); body = coarse.both(list(known.values())); out = dict(joints=joints, views=views, off=err, face=face, body=(coarse, body), top=None, tracks=tracks)
+    wide = max(np.ptp(np.flatnonzero((q.mask > .5).any(0)))/size[k] for k, q in whole.items())*.62; coarse = Grid([-wide, -wide, -3], [wide, wide, TALL+6], 1.); off, known = fitted(whole, views, sure, coarse, tell, laid=joints is not None); known = eased(whole, views, sure, coarse, known, wide=30., tall=16.); err, known, tracks = settled(whole, views, sure, coarse, known, tell); known = eased(whole, views, sure, coarse, known, wide=30., tall=16.); known = covered(whole, views, coarse, known, None, 7, tell=tell); body = coarse.both(list(known.values())); out = dict(joints=joints, views=views, off=err, face=face, marks={k: full[k] for k in sure}, body=(coarse, body), top=None, tracks=tracks)
     if close:
         cloud = coarse.skin(body); base = low if joints is None else max(low, joints["neck_1_joint"][2]-10); up = cloud[cloud[:, 2] > low]; fine = Grid([*(up.min(0)[:2]-3), low-2], up.max(0)+4, .5); limit = coarse.sample(body.reshape(coarse.n), fine.at)-1.5-99*smooth(base+5, base+11, fine.at[:, 2]); known = placed(close, views, sure, fine, cloud, tell, low+4); known = eased(close, views, sure, fine, known, low+4, limit); more, known, others = settled(close, views, sure, fine, known, tell, limit); known = eased(close, views, sure, fine, known, low+4, limit); tracks += others
         # all of them hold one body between them, and the close ones the head in more detail
@@ -515,7 +516,7 @@ def around(pictures, tell=lambda *a: None):
 # ---- the solid -------------------------------------------------------------------------------------
 JOINTS = {"left_shoulder_1_joint": ("left_arm", 0), "left_forearm_joint": ("left_arm", 1), "left_hand_joint": ("left_arm", 2), "right_shoulder_1_joint": ("right_arm", 0), "right_forearm_joint": ("right_arm", 1), "right_hand_joint": ("right_arm", 2),
           "left_upLeg_joint": ("left_leg", 0), "left_leg_joint": ("left_leg", 1), "left_foot_joint": ("left_leg", 2), "right_upLeg_joint": ("right_leg", 0), "right_leg_joint": ("right_leg", 1), "right_foot_joint": ("right_leg", 2), "neck_1_joint": ("neck", 0)}
-SEEN = np.dtype([("at", "<u2", 2), ("see", "u1"), ("face", "u1"), ("slide", "i1", 4)])        # CoreSeen in Core.metal
+SEEN = np.dtype([("at", "<u2", 2), ("see", "u1"), ("face", "u1"), ("own", "i1", 4)])        # CoreSeen in Core.metal
 STEPS = 12                                     # coreWornSteps
 
 
@@ -626,15 +627,30 @@ class Solid:
         self.body = self.close_to(Grid(cloud.min(0)-2, cloud.max(0)+2, .6), lambda p: coarse.sample(body.reshape(coarse.n), p), 3., list(pictures), pictures, views, .8); self.top = None
         if close:
             fine, F = found["top"]; up = fine.skin(F); limit = lambda p: self.body[0].sample(self.body[1], p)-1.-99*smooth(self.low+5, self.low+11, p[:, 2])
-            self.top = self.close_to(Grid([*(up.min(0)[:2]-1.5), self.low-1], up.max(0)+1.5, .2), lambda p: fine.sample(F.reshape(fine.n), p), 1.8, close, pictures, views, 1.6, limit)
+            some = {k: turned(side_now(views[k])) for k in close}; hold = {min(some, key=lambda k: abs(turned(some[k]-a))) for a in (0, 90, 180, -90)}; own = {k: pictures[k].give for k in close}      # the four it wears most keep their outlines to the letter, the others trim what lies between
+            for k in hold: pictures[k].give = None
+            for k in close:                                                # from the front and the back loose strands beside the jaw are hair, not a wider face
+                if abs(turned(side_now(views[k]))) < 25 or abs(turned(side_now(views[k]))) > 155: pictures[k].solid = np.maximum(pictures[k].solid, solid(pictures[k], views[k], 1.1))
+            self.top = self.close_to(Grid([*(up.min(0)[:2]-1.5), self.low-1], up.max(0)+1.5, .2), lambda p: fine.sample(F.reshape(fine.n), p), 1.8, close, pictures, views, 1.3, limit, {k: .3 for k in close if k not in hold})
+            for k in close: pictures[k].give = own[k]
 
     @staticmethod
-    def close_to(grid, near, reach, some, pictures, views, soft, limit=None):
-        d = near(grid.at); i = np.flatnonzero(np.abs(d) < reach); far = list(POOL.map(lambda k: beyond(pictures[k], views[k], grid.at[i]).astype("f4"), some)); F = np.clip(d, -reach, reach).astype("f4"); F[i] = Grid.both(far)
+    def close_to(grid, near, reach, some, pictures, views, soft, limit=None, slack={}):
+        d = near(grid.at); i = np.flatnonzero(np.abs(d) < reach); far = list(POOL.map(lambda k: beyond(pictures[k], views[k], grid.at[i]).astype("f4")-slack.get(k, 0), some)); F = np.clip(d, -reach, reach).astype("f4"); F[i] = Grid.both(far)
         if limit is not None: F[i] = np.maximum(F[i], limit(grid.at[i]))
         return grid, gaussian_filter(F.reshape(grid.n), soft)
 
-    hands = ()
+    hands, slit, face = (), None, None
+
+    def cut(self, p, top=.055, end=.16):
+        """How far points lie from the gap between a sleeve and the side below the armpit. It opens downwards, and above the armpit there is none."""
+        if self.slit is None: return np.full(len(p), 99., "f4")
+        d, i = cKDTree(self.shoulders).query(p); d = d/TALL; wide = .4+2.*smooth(.055, .1, d)*(1-smooth(.11, .15, d)); return np.abs(self.body[0].sample(self.slit, p))-wide+99*((d < top) | (d > end) | (p[:, 2] > self.shoulders[i, 2]-(top-.02)*TALL))
+
+    def parted(self, p, f):
+        """The facets that do not reach across that cut."""
+        if self.slit is None: return f
+        near = self.cut(p) < 2; a = (self.body[0].sample(self.slit, p) < 0)[f]; return f[~(near[f].all(1) & (a.any(1) & ~a.all(1)))]
 
     def __call__(self, p):
         p = np.asarray(p); out = self.body[0].sample(self.body[1], p)
@@ -669,8 +685,12 @@ class Solid:
         def side(m, soft=.8):
             """A soft wall between the places of `m` and the others, in centimetres."""
             M = np.where(m, 1., -1.); full_ = np.zeros(full.shape); full_[full] = M; near = distance_transform_edt(~full, return_distances=False, return_indices=True); return -gaussian_filter(full_[tuple(near)], soft).astype("f4")*h
+
+        def apart_(m):
+            full_ = np.zeros(full.shape, bool); full_[full] = m; near = distance_transform_edt(~full, return_distances=False, return_indices=True); full_ = full_[tuple(near)]; return gaussian_filter(np.clip(distance_transform_edt(~full_)-distance_transform_edt(full_), -9, 9), .8).astype("f4")*h
         own = nearest((rest < -.35*np.where(leg < rest+.01, 6, 9)) | (rest < 0) & (rest < arm-2) | (arm < 0) & (along < .12), (arm < 0) & (along > .3) & (arm < rest)); apart = min(np.degrees(np.arctan2(abs(d[0]), -d[2])) for d in (l.joints[1]-l.joints[0] for l in self.arms)) >= 25
-        if apart: self.arms = []                                      # held out, they touch nothing: one skin, and no seam to tear
+        near_, i = cKDTree(self.shoulders).query(q); way = np.array([l.joints[1]-l.joints[0] for l in self.arms]); way /= np.linalg.norm(way, axis=1, keepdims=True); to = np.array([[-np.sign(l.joints[1][0]-l.joints[0][0]), 0, 0] for l in self.arms]); to = to-(to*way).sum(1, keepdims=True)*way; to /= np.linalg.norm(to, axis=1, keepdims=True); inward = ((q-self.shoulders[i])*to[i]).sum(1)      # how far towards the body from the middle of the arm
+        if apart: self.arms, self.slit = [], apart_((own == 1) & (inward < .018*TALL+.6*np.maximum(near_-.08*TALL, 0)))       # held out they are one skin with the body, and no seam to tear. Only cloth that hangs together below the armpit is cut open, or a raised arm would lift the whole side with it
         else: self.between[2] = side(own == 1)
         # between an arm and the side it hangs beside no picture sees. What is thin there is neither of them
         ball = lambda n: np.linalg.norm(np.stack(np.meshgrid(*[np.arange(-n, n+1)]*3, indexing="ij")), axis=0) <= n+.3
@@ -693,11 +713,12 @@ class Solid:
         """The surface of one piece: 0 the figure, 1 what hangs, 2 the arms, -1 all of it."""
         def f(p):
             p = np.asarray(p); out = self(p)
-            if k < 0: return out
+            if k < 0: return out if self.slit is None else np.maximum(out, -self.cut(p))
             for j, wall in self.between.items():
                 d = self.body[0].sample(wall, p)
                 if j == 1: d = np.maximum(d, p[:, 2]-self.hip-1)
                 out = np.maximum(out, d if j == k else -d) if k in (0, j) else out
+            if self.slit is not None and k == 0: out = np.maximum(out, -self.cut(p))
             if self.gone is not None: out = np.maximum(out, -self.body[0].sample(self.gone, p))
             for hand in self.hands if k == 0 else (): t, near = hand.past(p); out = np.where(near, np.maximum(out, t-hand.START-.6), out)
             return out.astype("f4")
@@ -754,22 +775,53 @@ def laid(field, p, n, view, q, piece, tree, arms=None):
     see = np.where(blind & ok, 8/255, np.maximum(np.maximum(see, 16/255)*faded(whose, piece, 1.4, 3.), 8/255))      # what is hidden for as long as nothing moves is never less than 8
     if arms is not None and not q.bare: held = np.full(deep.shape, -1); held[cell[:, 1], cell[:, 0]] = arms[near]; other = held[c[:, 1], c[:, 0]]; see = see*over(field, q, view, p, own, arms)*faded(held, arms, .5, 1.6, 2.5)*~(ok & (hide > 1.) & (other != arms) & (other >= 0))
     if arms is not None and q.close: see = see*smooth(6.5, 10, clear(p, [np.array([h.path[0]*.7+h.path[1]*.3, *h.path[1:3]]) for h in field.hands]))      # a close picture of the head has the arms hanging another way, from the shoulder down
+    own_ = 1. if field.face is None else smooth(2.2, 3.4, field.face.query(p)[0])      # the nose is no such edge: the face is the one place that is sure
+    for r, left in ((1., .4), (.5, .1)):                               # beside the edge of what stands before it, a chin over a neck or an ear over hair, a picture and the solid never quite agree which of the two it shows
+        n_ = max(1, round(r*np.exp(view.v[3])/step)); y, x = np.mgrid[-n_:n_+1, -n_:n_+1]; before = grey_erosion(deep, footprint=x*x+y*y <= n_*n_+1)[c[:, 1], c[:, 0]]; gap = d-before-r*np.minimum(np.sqrt(np.maximum(1-square**2, 0))/np.clip(square, .2, 1), 3.); see = see*(1-(1-left)*smooth(.5, 1.1, gap)*own_)
     return own.astype("f4"), np.where(under, 0, see).astype("f4"), np.clip(square, 0, 1).astype("f4")
 
 
-def lone(field, p, n, view, q, floor):
-    """What a picture shows beyond the solid, loose hair above all: a sheet for it that belongs to that picture alone, which also cuts it out."""
-    size = np.exp(view.v[3]); u, P, cell = traced(field, view, q, 1); cover = np.zeros((q.tall, q.wide), bool); c = np.clip(q.on(u).astype(int), 0, [q.wide-1, q.tall-1]); cover[c[:, 1], c[:, 0]] = True; cover = binary_closing(cover, iterations=3); own = q.mask > .3; m = own & (distance_transform_edt(cover) < .18*size); name, count = label(m, np.ones((3, 3))); area = np.bincount(name.ravel()); reach = np.zeros(count+1); np.maximum.at(reach, name.ravel(), distance_transform_edt(~cover).ravel()); m &= (area[name] > 30) & (reach[name] > 1.5)
-    row = view([[0, 0, floor]])[0, 1]; m[int(np.clip(row, 0, q.tall)):] = False
-    if not m.any(): return None
-    step = max(2, round(.14*size)); tall, wide = -(-q.tall//step), -(-q.wide//step); full = np.zeros((tall*step, wide*step), bool); full[:q.tall, :q.wide] = binary_dilation(m, iterations=2); cells = full.reshape(tall, step, wide, step).any((1, 3))
-    y, x = np.nonzero(cells); corner = np.zeros((tall+1, wide+1), bool)
-    for a in (0, 1):
-        for b in (0, 1): corner[y+a, x+b] = True
-    i = np.full(corner.shape, -1); gy, gx = np.nonzero(corner); i[gy, gx] = np.arange(len(gx)); at = np.stack((gx, gy), 1)*float(step)
-    side = np.abs(n @ view.eye) < .35; w = q.on(view(p[side])); depth = (p[side]-view.mid) @ view.turn[1]; z = np.zeros(corner.shape); z[gy, gx] = depth[cKDTree(w).query(at, 8)[1]].mean(1); s = max(1., .25*size/step); z = (gaussian_filter(z, s)/np.maximum(gaussian_filter(corner.astype(float), s), 1e-6))[gy, gx]
-    a, d = view.line(q.off(at)); A, B, C, D = i[y, x], i[y, x+1], i[y+1, x+1], i[y+1, x]
-    return (a+d*z[:, None]).astype("f4"), np.tile(view.eye, (len(at), 1)).astype("f4"), np.concatenate((np.stack((A, D, C), 1), np.stack((A, C, B), 1))), at.astype("f4")
+def thinned(m):
+    """A shape worn down to the line along its middle."""
+    m = np.pad(m, 1).copy()
+    for _ in range(60):
+        before = m.sum()
+        for odd in (False, True):
+            r = [np.roll(m, s, (0, 1)) for s in ((1, 0), (1, -1), (0, -1), (-1, -1), (-1, 0), (-1, 1), (0, 1), (1, 1))]; many = np.sum(r, 0, dtype=int); turns = np.sum([~r[i] & r[(i+1) % 8] for i in range(8)], 0); a, b, c, d = r[0], r[2], r[4], r[6]
+            m &= ~((many >= 2) & (many <= 6) & (turns == 1) & (~(a & b & d) & ~(a & c & d) if odd else ~(a & b & c) & ~(b & c & d)))
+        if m.sum() == before: break
+    return m[1:-1, 1:-1]
+
+
+def strands(field, p, n, view, q, floor, face=None, sides=6):
+    """Hair that stands off the solid in a picture, every lock of it round and grown from where it leaves the head, so it is the same hair from anywhere."""
+    size = np.exp(view.v[3]); step = max(1, round(.035*size)); unit = size/step; u, P, cell = traced(field, view, q, step); tall, wide = len(range(step//2, q.tall, step)), len(range(step//2, q.wide, step)); y, x = np.mgrid[:tall, :wide]; own = q.mask[step//2::step, step//2::step] > .4
+    rgb = np.stack([gaussian_filter(q.rgb[..., c], .4*step)[step//2::step, step//2::step] for c in range(3)], -1); open_ = distance_transform_edt(~own) > 2*unit; towards = np.median(rgb[own], 0)-np.median(rgb[open_], 0) if open_.sum() > 50 else np.ones(3); lit = rgb @ (towards/max(np.linalg.norm(towards), 1e-6)); own |= (lit-gaussian_filter(lit, .22*unit) > .035) & (distance_transform_edt(~own) < 4*unit)      # an outline misses what is as thin as a hair, the light on it does not
+    cover = np.zeros((tall, wide), bool); c = np.clip((q.on(u)/step).astype(int), 0, [wide-1, tall-1]); cover[c[:, 1], c[:, 0]] = True; cover = binary_closing(np.pad(cover, 4), iterations=3)[4:-4, 4:-4]; off = distance_transform_edt(~cover)/unit; m = own & ~cover & (y*step < view([[0, 0, floor]])[0, 1])
+    broad = max(1, round(.32*unit)); fat = distance_transform_edt(~binary_erosion(np.pad(m, broad), np.hypot(*np.mgrid[-broad:broad+1, -broad:broad+1]) <= broad)[broad:-broad, broad:-broad]) <= broad*1.3; m &= ~fat; m = np.isin(label(m, np.ones((3, 3)))[0], np.flatnonzero(np.bincount(label(m, np.ones((3, 3)))[0].ravel()) > .06*unit**2)[1:]); line = thinned(m); wide_ = distance_transform_edt(m)/unit
+    gy, gx = np.nonzero(line)
+    if len(gx) < 5: return None
+    at = np.stack((gx, gy), 1); near = np.array(sorted(cKDTree(at).query_pairs(1.5))).reshape(-1, 2); long = np.linalg.norm(at[near[:, 0]]-at[near[:, 1]], axis=1); graph = csr_matrix((long, near.T), (len(at),)*2); name = connected_components(graph, False)[1]; roots = np.array([(i := np.flatnonzero(name == k))[np.argmin(off[gy[i], gx[i]])] for k in range(name.max()+1)]); far, back, _ = dijkstra(graph, False, roots, return_predecessors=True, min_only=True)
+    side = np.abs(n @ view.eye) < .35; tree = cKDTree(q.on(view(p[side]))); depth = (p[side]-view.mid) @ view.turn[1]; used = np.zeros(len(at), bool); out, N, F, tones, count = [], [], [], [], 0; home = distance_transform_edt(~cover, return_indices=True)[1]; within = distance_transform_edt(cover) > .6*unit
+    for tip in np.argsort(-far):
+        if used[tip]: continue
+        path = [tip]
+        while back[path[-1]] >= 0 and not used[path[-1]]: path.append(back[path[-1]])
+        used[path] = True; path = np.array(path[::-1]); length = far[tip]-far[path[0]]
+        away = off[gy[path], gx[path]]
+        if length < .8*unit or away.max() < .55 or np.median(away) < .3 or away.min() > 1.2: continue      # along the outline it is the outline, and nothing hangs in the air
+        shine = rgb[gy[path], gx[path]]; bright = shine.sum(1); by = home[:, gy[path[0]], gx[path[0]]]; box = tuple(slice(max(0, c-int(1.5*unit)), c+int(1.5*unit)+1) for c in by); there = within[box]; tone = np.median(shine[bright >= np.median(bright)], 0); tone = .3*tone+.7*np.median(rgb[box][there], 0) if there.any() else tone; a = (at[path]+.5)*step; root = tree.query(a[:1], 12)[1][0]; k = max(4, int(length/unit/.12)); t = np.linspace(0, 1, k+1); a = np.stack([np.interp(t, np.linspace(0, 1, len(a)), np.convolve(np.pad(a[:, i], 4, mode="reflect", reflect_type="odd") if len(a) > 4 else np.pad(a[:, i], 4, mode="edge"), np.ones(9)/9, "valid")) for i in (0, 1)], 1)
+        if away[0] < 1.2: a = np.concatenate(([(home[::-1, gy[path[0]], gx[path[0]]]+.5)*step], a)); t = np.r_[0, t]      # it starts at the head
+        for _ in range(12): a[1:-1] = .5*a[1:-1]+.25*(a[:-2]+a[2:])
+        o, d = view.line(q.off(a)); line3 = o+d*np.median(depth[root]); chord = line3[-1]-line3[0]; chord /= max(np.linalg.norm(chord), 1e-6); bow = line3-line3[0]; bow -= np.outer(bow @ chord, chord); line3 = line3+np.cross(chord, bow)*(-1)**len(out)*.8      # a lock that curls to the side curls to the front or the back as well
+        if face is not None and len(face) and np.median(cKDTree(face).query(line3)[0]) < 3.5: continue
+        r = np.interp(np.linspace(0, 1, len(a)), np.linspace(0, 1, len(path)), np.clip(.8*wide_[gy[path], gx[path]], .02, .11)); r = np.maximum(gaussian_filter(r, 2)*np.minimum(1, (1-t)*4+.15), .012); way = np.gradient(line3, axis=0); way /= np.maximum(np.linalg.norm(way, axis=1, keepdims=True), 1e-6); one = np.cross(way, view.eye); one /= np.maximum(np.linalg.norm(one, axis=1, keepdims=True), 1e-6); two = np.cross(way, one)
+        turn = np.arange(sides)*2*np.pi/sides; ring = np.cos(turn)[None, :, None]*one[:, None]+np.sin(turn)[None, :, None]*two[:, None]; k = len(a); i = (np.arange(k-1)[:, None]*sides+np.arange(sides)).ravel()+count; e = (np.arange(k-1)[:, None]*sides+(np.arange(sides)+1) % sides).ravel()+count
+        out.append((line3[:, None]+ring*r[:, None, None]).reshape(-1, 3)); N.append(ring.reshape(-1, 3)); F += [np.stack((i, i+sides, e), 1), np.stack((e, i+sides, e+sides), 1)]; tones.append(np.tile(tone, (k*sides, 1))); count += k*sides
+    if not out: return None
+    f = np.concatenate(F); v = np.concatenate(out); w = np.concatenate(N)
+    if np.einsum("ij,ij->i", np.cross(v[f[:, 1]]-v[f[:, 0]], v[f[:, 2]]-v[f[:, 0]]), w[f[:, 0]]).mean() < 0: f = f[:, ::-1]
+    return v.astype("f4"), w.astype("f4"), f, np.concatenate(tones).astype("f4")
 
 
 def evened(colour, own_away, size):
@@ -787,7 +839,7 @@ def spread(D, w, sizes=(48, 16, 5)):
     return out
 
 
-def slid(field, pictures, views, a, b, wide=560, rounds=4):
+def slid(field, pictures, views, a, b, wide=400, rounds=4):
     """How two pictures have to give so both show the same thing at the same place half way between them. A view from there, and a shift for each of its dots in both."""
     va, vb, qa, qb = views[a], views[b], pictures[a], pictures[b]; mid = spun(va, side_now(va)+turned(side_now(vb)-side_now(va))/2, np.array([[0, 0, va.mid[2]]])); step = max(1, round(max(qa.rgb.shape[:2])/wide)); _, p, cell = traced(field, mid, Blank(qa, mid, field), step)
     side = max(qa.tall, qa.wide)//step+2; at = cell[:, 1], cell[:, 0]; e = .3; g = np.stack([field(p+np.eye(3)[j]*e)-field(p-np.eye(3)[j]*e) for j in range(3)], 1); g /= np.maximum(np.linalg.norm(g, axis=1, keepdims=True), 1e-6); y, x = np.mgrid[:side, :side].astype(float); sides = []
@@ -822,16 +874,82 @@ class Blank:
         self.wide, self.tall, self.shift = q.wide, q.tall, None; self.away = np.full((q.tall, q.wide), -9., "f4"); self.on = self.off = lambda u: np.asarray(u, float)
 
 
+def owned(p, n, put, colours, deep, order, pictures, views, piece, heads, inner, face=None, tell=lambda *a: None, cell=.7, rounds=200):
+    """Which picture every spot of the surface wears, from wherever it is looked at: few of them, each in one large piece, and seams where two show the same."""
+    _, own = np.unique(np.c_[np.floor(p/cell), piece, np.round(n*1.2)].astype(int), axis=0, return_inverse=True); own = own.ravel(); many = np.bincount(own); rims = [.02+.98*smooth(0, .4, a) for a in deep]; mean = lambda a: np.stack([np.bincount(own, a[:, j]) for j in range(a.shape[1])], 1)/many[:, None]
+    q, m = mean(p), mean(n); m /= np.maximum(np.linalg.norm(m, axis=1, keepdims=True), 1e-6); see = mean(np.stack([a[1] for a in put], 1)); deep = mean(np.stack(deep, 1)); tree = cKDTree(np.c_[q, 2.5*m]); d, i = tree.query(np.c_[q, 2.5*m], 10, workers=-1); share = np.exp(-(d/(1.6*cell))**2)*(d < 4*cell); share[:, 0] = 0; share /= np.maximum(share.sum(1), 1e-6)[:, None]
+    wide = m.copy()
+    for _ in range(40): wide = m*.15+.85*(wide[i]*share[..., None]).sum(1)                       # the way a whole region faces, not a wrinkle of it
+    wide /= np.maximum(np.linalg.norm(wide, axis=1, keepdims=True), 1e-6); sides = np.array([side_now(views[k]) for k in order]); near = np.array([pictures[k].close for k in order]); cost = np.zeros((len(q), len(order)), "f4")
+    marks_ = face
+    if face is not None and len(face): mine = 1-smooth(2.2, 3.8, cKDTree(face*(1, .45, 1)).query(q*(1, .45, 1))[0]); mine *= smooth(-.1, .3, wide @ [0, -1, 0]); front = np.argmin(np.where(near == bool(heads), np.abs(sides), 999))      # one picture has all of the face
+    else: mine = None
+    for j, k in enumerate(order):
+        some = np.flatnonzero(near == near[j]); best = [some[np.argmin(np.abs(turned(sides[some]-a)))] for a in (0, 90, 180, -90)]; face = wide @ views[k].eye
+        cost[:, j] = 1.5*(1-face)+3*(1-smooth(.15, .75, see[:, j]))+2*(1-smooth(.05, .3, m @ views[k].eye))+(0 if j in best else .55 if near[j] else .25)+(0 if near[j] or not heads else .35)
+        cost[:, j] += 2.5*(1-smooth(.15, 1.1, deep[:, j]))+(3.5*mine if mine is not None and j != front else 0)      # the edge of a picture shows its light, not the figure
+        if near[j]: low = (pictures[k].tall-pictures[k].on(views[k](q))[:, 1])/np.exp(views[k].v[3]); cost[:, j] += 6*(1-smooth(2, 8, low))
+    soft = lambda e, t: (lambda x: x/x.sum(1, keepdims=True))(np.exp(-(e-e.min(1, keepdims=True))/t)); P = soft(cost, .25)
+    for r in range(rounds//2): P = soft(cost+2.2*(1-(P[i]*share[..., None]).sum(1)), .25-.15*2*r/rounds)
+    used = np.flatnonzero(np.bincount(P.argmax(1), minlength=len(order)) > .003*len(q)); tell("used", [order[j] for j in used]); cost, C = cost[:, used], np.stack([mean(colours[j]) for j in used], 1); apart = np.sqrt(((C[:, :, None]-C[:, None])**2).sum(-1)).astype("f4"); apart = .6*apart+.4*(apart[i]*share[..., None, None]).sum(1); apart = apart/max(np.median(apart[apart > 0]), 1e-4); P = soft(cost, .25)
+    for r in range(rounds): N = (P[i]*share[..., None]).sum(1); P = soft(cost+np.einsum("nb,nab->na", N, 1.6*(1-np.eye(len(used)))+1.1*np.minimum(apart, 3)), .25-.19*r/rounds)      # a seam costs more where the two differ
+    H = np.eye(len(used), dtype="f4")[P.argmax(1)]; H = .5*H+.5*(H[i]*share[..., None]).sum(1); d, i = tree.query(np.c_[p, 2.5*n], 4, workers=-1); w = 1/(d+.15)**2; W = np.zeros((len(p), len(order)), "f4")
+    for c in range(4): W[:, used] += H[i[:, c]]*w[:, c, None].astype("f4")
+    W /= w.sum(1)[:, None]; sure = np.zeros((len(p), len(order)), "f4")
+    if mine is not None: sure[:, front] = 1-smooth(2., 3.2, cKDTree(marks_).query(p)[0]); W *= 1-sure[:, front, None]; W[:, front] = np.maximum(W[:, front], sure[:, front])      # the sides of the nose too, which another would draw a second time
+    W *= np.stack([np.maximum(smooth(.1, .45, a[1])*smooth(.02, .25, a[2])*deeper, sure[:, j]) for j, (a, deeper) in enumerate(zip(put, rims))], 1).astype("f4"); W[W < .04*W.max(1, keepdims=True)] = 0; t = W.sum(1); W /= np.maximum(t, 1e-6)[:, None]; W[(t < .12) | inner] = 0; return W
+
+
+def usual(a):
+    """The middle one of what several pictures say, where any of them says something."""
+    with warnings.catch_warnings(): warnings.simplefilter("ignore", RuntimeWarning); return np.nanmedian(a, axis=1)
+
+
+class Level:
+    """Broad averages over a surface: what is said of one spot, said of the hand's breadth around it."""
+
+    def __init__(self, p, n, cell=1.2):
+        own = np.unique(np.c_[np.floor(p/cell), np.round(n*.8)].astype(int), axis=0, return_inverse=True)[1].ravel(); self.own, self.many = own, np.bincount(own); mean = lambda a: np.stack([np.bincount(own, a[:, j]) for j in range(3)], 1)/self.many[:, None]
+        self.q = np.c_[mean(p), 2*mean(n)]; self.tree = cKDTree(self.q); d, self.i = self.tree.query(np.c_[p, 2*n], min(8, len(self.q)), workers=-1); w = np.exp(-(d/cell)**2)+1e-6; self.w = w/w.sum(1, keepdims=True)
+
+    def back(self, a): return (a[self.i]*(self.w if a.ndim < 2 else self.w[..., None])).sum(1)
+    def level(self, a): return self.back(np.bincount(self.own, a)/self.many)
+
+    def shine(self, own, others, known):
+        """Light painted on one picture, on a shoulder or along a lock of hair, stays behind when a figure turns: how much to take off where the one a spot wears is brighter than most that show it."""
+        at = np.full((len(self.many), len(others), 3), np.nan, "f4"); sums = np.stack([np.bincount(self.own, own[:, c]) for c in range(3)], 1)/self.many[:, None]
+        def one(j):
+            n = np.bincount(self.own, known[j].astype(float)); ok = n > .5*self.many
+            for c in range(3): at[ok, j, c] = (np.bincount(self.own, others[j][:, c]*known[j])/np.maximum(n, 1))[ok]
+        list(POOL.map(one, range(len(others)))); few = np.isfinite(at[..., 0]).sum(1) < 2; at[few] = sums[few, None]; told = usual(at); sure = np.flatnonzero(~few)
+        if len(sure) > 100 and few.any(): near = np.median(told[sure][cKDTree(self.q[sure]).query(self.q[few], 60, workers=-1)[1]], 1); much = sums[few].sum(1)/np.maximum(near.sum(1), 1e-4); told[few] = np.where((much > 1.5)[:, None], near*1.3, told[few])      # seen by one alone, it is held to what lies around it
+        told = self.back(told); return np.clip(1.08*told.sum(1)/np.maximum(self.back(sums).sum(1), 1e-4), .4, 1), told
+
+
+def differing(p, n, put, order, pictures, views, sheet, low=None):
+    """How far each picture is from what the others say: the colours it gives the same places, and how much of its outline the solid they agree on leaves out."""
+    broad = Level(p, n, 2.); count = len(broad.many); at = np.full((count, len(order), 3), np.nan, "f4")
+    def told(j):
+        k = order[j]; u, see, square = put[j]; q = [u[:, 1]-.5, u[:, 0]-.5]; ok = (see > .6) & (square > .45) & (map_coordinates(sheet[k].away, q, order=1, mode="nearest") < -np.exp(views[k].v[3])); m = np.bincount(broad.own, ok.astype(float)); some = m > .5*broad.many
+        for c in range(3): at[some, j, c] = (np.bincount(broad.own, map_coordinates(sheet[k].rgb[..., c], q, order=1, mode="nearest")*ok)/np.maximum(m, 1))[some]
+        cell = .4*np.exp(views[k].v[3]); wide, tall = int(pictures[k].wide/cell)+1, int(pictures[k].tall/cell)+1; c = (pictures[k].on(views[k](p))/cell).astype(int); c = c[((c >= 0) & (c < [wide, tall])).all(1)]; there = np.zeros((tall, wide), bool); there[c[:, 1], c[:, 0]] = True; there = binary_dilation(there, iterations=2)
+        y, x = np.minimum((np.arange(tall)+.5)*cell, pictures[k].tall-1).astype(int), np.minimum((np.arange(wide)+.5)*cell, pictures[k].wide-1).astype(int); own = binary_opening(pictures[k].mask[y][:, x] > .5, iterations=1); last = min(pictures[k].floor or 1e9, views[k]([[0, 0, low+6]])[0, 1] if low is not None and pictures[k].close else 1e9); own[y > last] = False; return float((own & ~there).sum()/max(own.sum(), 1))
+    shape = list(POOL.map(told, range(len(order)))); out = []
+    far = np.abs(at-usual(at)[:, None]).sum(2); far[np.isfinite(at[..., 0]).sum(1) < 3] = np.nan; colour = [float(np.median(a)) if len(a := far[np.isfinite(far[:, j]), j]) > 40 else 0. for j in range(len(order))]
+    return {k: dict(colour=round(colour[j], 3), shape=round(shape[j], 3)) for j, k in enumerate(order)}
+
+
 def dressed(pictures, tell=lambda *a: None):
     """The whole figure: its surface, what it wears, and where its joints are."""
     found = around(pictures, tell); views, tracks = found["views"], found["tracks"]; field = Solid(found, pictures); tell("solid")
     X = [(t[2], ((t[7]-t[2])*t[5]).sum(1), t[6]) for t in tracks]; field.sink(np.concatenate([q[0] for q in X]), np.clip(np.concatenate([q[1] for q in X]), -1.6, .6), np.concatenate([q[2] for q in X])); tell("sunk")
+    if found["face"] is not None and len(found["marks"]) > 1: visage.into(field, visage.bent(found["face"], found["marks"], pictures, views, tell=tell)); field.face = cKDTree(found["face"]); tell("face in")
     marks = found["joints"] or {}; marks = {**{JOINTS[k]: v for k, v in marks.items() if k in JOINTS}, **jointed(pictures, views)}; limbs = limbed(marks, field, found["face"]); field.split(limbs)
     if "arm" in " ".join(l.name for l in limbs) and not field.arms: field.hands = [h for h in (Hand(l, np.sign(l.joints[3][0]-limbs[0].joints[-1][0]) or 1, pictures, views) for l in limbs if "arm" in l.name) if h.ok]; tell("hands", [(h.name, h.k, h.back, round(getattr(h, "fit", 0), 2)) for h in field.hands])
-    p, n, f, piece = field.mesh(); inner = field(p) < -.6; tell("mesh", len(p), "hangs", int((piece == 1).sum())); order = [*sorted((k for k in pictures if pictures[k].close), key=lambda k: -side_now(views[k])), *sorted((k for k in pictures if not pictures[k].close), key=lambda k: -side_now(views[k]))]; heads = sum(pictures[k].close for k in order); pair = {k: o for k, o in found.get("twins", {}).items() if field.hands}
+    p, n, f, piece = field.mesh(); f = field.parted(p, f); inner = (field(p) < -.6) | (field.cut(p, .043, .19) < 1.3); tell("mesh", len(p), "hangs", int((piece == 1).sum())); order = [*sorted((k for k in pictures if pictures[k].close), key=lambda k: -side_now(views[k])), *sorted((k for k in pictures if not pictures[k].close), key=lambda k: -side_now(views[k]))]; heads = sum(pictures[k].close for k in order); pair = {k: o for k, o in found.get("twins", {}).items() if field.hands}
     for o in pair.values(): order.remove(o)                              # its arms come from the picture it was drawn over
     ankle = 6 if not found["joints"] else max([6]+[found["joints"][k][2]+4 for k in ("left_foot_joint", "right_foot_joint") if k in found["joints"]])
-    fringe = field.low+9 if heads else marks["neck", 0][2] if ("neck", 0) in marks else ankle
+    fringe = max(field.low+9, found["face"][:, 2].min()-5 if found["face"] is not None and len(found["face"]) else 0) if heads else marks["neck", 0][2] if ("neck", 0) in marks else ankle
     tree = cKDTree(p); limb = np.where(piece == 2, 0, piece) if field.hands else piece; arms = None if not field.hands else np.max([(i+1)*(h.held(p) > .5) for i, h in enumerate(field.hands)], 0); sleeve = np.any([arms > 0, *(h.sleeve(p) for h in field.hands)], 0) if field.hands else np.zeros(len(p), bool); put = list(POOL.map(lambda k: laid(field, p, n, views[k], pictures[k], limb, tree, arms), order)); sheet = dict(pictures)
     for k, o in pair.items():
         q = sheet[k] = Sheet(pictures[k], pictures[o]); them = laid(field, p, n, views[o], pictures[o], limb, tree, arms); mine = put[order.index(k)]; size = np.exp(views[k].v[3])
@@ -839,44 +957,43 @@ def dressed(pictures, tell=lambda *a: None):
         cut = f[(some := m[f]).any(1) & ~some.all(1)]; twice = np.unique(cut[~m[cut]]); name = np.arange(len(p)); name[twice] = len(p)+np.arange(len(twice)); f = np.where((some.any(1) & ~some.all(1))[:, None], name[f], f)      # no facet has corners in both, so the ones along the seam are there twice
         put = [tuple(np.concatenate((a, a[twice])) for a in one) for one in put]; mine = put[order.index(k)]; them = them[0], np.r_[them[1], mine[1][len(p):]], np.r_[them[2], mine[2][len(p):]]; over_ = np.concatenate((them[0], them[0][twice])); them = over_, *them[1:]; m = np.r_[m, np.ones(len(twice), bool)]
         p, n, piece, inner, arms, limb, sleeve = (np.concatenate((a, a[twice])) for a in (p, n, piece, inner, arms, limb, sleeve)); put[order.index(k)] = tuple(np.where(m[:, None] if a.ndim > 1 else m, b+[q.start, 0] if a.ndim > 1 else b, a).astype("f4") for a, b in zip(mine, them))
-    tell("laid"); slivers = list(POOL.map(lambda k: lone(field, p, n, views[k], pictures[k], fringe) if pictures[k].close or not heads else None, order)); tell("slivers", [0 if s is None else len(s[0]) for s in slivers])
-    rings = [list(range(heads)), list(range(heads, len(order)))]; pairs = [(r[i], r[(i+1) % len(r)]) for r in rings if len(r) > 1 for i in range(len(r))]; gap = lambda a, b: abs(turned(side_now(views[order[a]])-side_now(views[order[b]]))); pairs = [q for q in pairs if gap(*q) < 75]
-    slides = dict(zip(pairs, POOL.map(lambda q: slid(field, pictures, views, order[q[0]], order[q[1]]), pairs))); other = [q for q in pairs if order[q[0]] in pair or order[q[1]] in pair]; armed = dict(zip(other, POOL.map(lambda q: slid(field, pictures, views, *(pair.get(order[i], order[i]) for i in q)), other))); tell("slid")
-    size = np.array([[sheet[k].wide, sheet[k].tall] for k in order], float); total = len(p)+sum(len(s[0]) for s in slivers if s); seen = np.zeros((total, len(order)), SEEN); code = lambda u, j: np.clip((u/size[j]+.5)/2*65535+.5, 0, 65534)
-    for j, (u, see, face) in enumerate(put): seen["at"][:len(p), j], seen["see"][:len(p), j], seen["face"][:len(p), j] = code(u, j), 255*see, 255*face
-    if field.hands:                                                    # no two pictures fold a sleeve alike, or put a badge at the same place on it: the nearest one shows all of it
-        seen["face"][:len(p)] -= seen["face"][:len(p)] == 200; below = sleeve & np.any([(p-h.path[0]) @ (m := h.path[1]-h.path[0])/(m @ m) > .15 for h in field.hands], 0); m = np.flatnonzero(below); seen["face"][m] = np.where(seen["face"][m] > 25, 200, seen["face"][m])
-        for k in pair:                                                 # and where the next one round is too far off to be slid on it, what faces the side is drawn from the side
-            mine = order.index(k); it = put[mine]; much = np.max([smooth(.15, .35, h.round(p) @ views[k].eye)*(clear(p, [h.path[:3]]) < 12) for h in field.hands], 0)*(it[1] > .05)*below
-            for j in {i for q in pairs for i in q if mine in q and gap(*q) > 45}-{mine}: seen["see"][:len(p), j] = np.where(much > 0, np.minimum(seen["see"][:len(p), j], 255*(1-much)), seen["see"][:len(p), j])
-    for some, who in ((slides, slice(None)), (armed, np.flatnonzero(sleeve) if len(armed) else [])):      # the arms go by the pictures that have them
-        for (a, b), (mid, step, *D) in some.items():
-            u = mid(p[who])/step-.5
-            for k, d, part in ((a, D[0], slice(2, 4)), (b, D[1], slice(0, 2))): seen["slide"][:len(p)][who, k, part] = np.clip(np.stack([map_coordinates(d[..., j], [u[:, 1], u[:, 0]], order=1, mode="nearest") for j in (0, 1)], 1)*2048/size[k, 1], -126, 126)
+    some = [k for k in order if pictures[k].close or not heads]; some = {min(some, key=lambda k: abs(turned(side_now(views[k])-a))) for a in (0, 90, 180, -90)}      # loose hair as the four that show it best have it
+    tell("laid"); hair = [(order.index(k), *q) for k, q in zip(some, POOL.map(lambda k: strands(field, p, n, views[k], pictures[k], fringe, found["face"]), some)) if q]; tell("strands", [len(q[1]) for q in hair])
+    size = np.array([[sheet[k].wide, sheet[k].tall] for k in order], float); total = len(p)+sum(len(q[1]) for q in hair); seen = np.zeros((total, len(order)), SEEN); code = lambda u, j: np.clip((u/size[j]+.5)/2*65535+.5, 0, 65534)
     light = lambda c: np.where(c < .04045, c/12.92, ((c+.055)/1.055)**2.4).astype("f4"); full = list(POOL.map(lambda k: grown(sheet[k].rgb, sheet[k].mask > .5, 1.6), order)); even = list(POOL.map(lambda j: evened(light(full[j]), sheet[order[j]].away, np.exp(views[order[j]].v[3])), range(len(order))))
+    def shade(j, u): k = order[j]; q = [u[:, 1]-.5, u[:, 0]-.5]; deep = -map_coordinates(sheet[k].away, q, order=1, mode="nearest")/np.exp(views[k].v[3]); return np.stack([map_coordinates(lit[j][..., a], q, order=1, mode="nearest")*np.interp(deep, np.arange(STEPS)*.2+.1, even[j][:, a]) for a in range(3)], 1).astype("f4")
+    lit = list(POOL.map(light, full)); every = list(POOL.map(lambda j: shade(j, put[j][0]), range(len(order)))); W = owned(p, n, put, [np.sqrt(a) for a in every], list(POOL.map(lambda j: -map_coordinates(sheet[order[j]].away, [put[j][0][:, 1]-.5, put[j][0][:, 0]-.5], order=1, mode="nearest")/np.exp(views[order[j]].v[3]), range(len(order)))), order, pictures, views, np.where(sleeve, 2, piece == 1), heads, inner, found["face"], tell); share = W.sum(0)/max(W.sum(), 1); tell("owned", [(k, round(float(s), 3)) for k, s in zip(order, share) if s > .001])
+    used = np.flatnonzero(share > .001); meet = [(a, b) for x, a in enumerate(used) for b in used[x+1:] if ((W[:, a] > .1) & (W[:, b] > .1)).sum() > 200 and abs(turned(side_now(views[order[a]])-side_now(views[order[b]]))) < 65]; tell("meet", len(meet)); even_out = Level(p, n); moves = [np.zeros_like(put[j][0]) for j in range(len(order))]
+    for armed_ in (False, True):
+        who = np.flatnonzero(sleeve == armed_) if len(field.hands) else np.arange(0 if armed_ else len(p))
+        if not len(who): continue
+        name = lambda j: pair.get(order[j], order[j]) if armed_ else order[j]
+        for (a, b), (mid, step, *D) in zip(meet, POOL.map(lambda q: slid(field, pictures, views, name(q[0]), name(q[1])), meet)):
+            on = np.flatnonzero((W[:, a] > 0) & (W[:, b] > 0) & (sleeve == armed_)) if len(field.hands) else np.flatnonzero((W[:, a] > 0) & (W[:, b] > 0))
+            if len(on) < 200: continue
+            u = mid(p[on])/step-.5; A, B = (np.stack([map_coordinates(d[..., j], [u[:, 1], u[:, 0]], order=1, mode="nearest") for j in (0, 1)], 1) for d in D); here = Level(p[on], n[on]); level = here.level; gone = lambda s: level(np.abs(shade(a, put[a][0][on]+.5*s*A)-shade(b, put[b][0][on]+.5*s*B)).sum(1)); good = 1-smooth(.75, .95, gone(1)/np.maximum(gone(0), 1e-4)); good = level(good)*(1-smooth(1.5, 3., np.maximum(np.hypot(*A.T)/np.exp(views[order[a]].v[3]), np.hypot(*B.T)/np.exp(views[order[b]].v[3]))))      # only where it brings the two together
+            moves[a][on] += A*(W[on, b]*good)[:, None]; moves[b][on] += B*(W[on, a]*good)[:, None]
+    shown = np.zeros((len(p), 3), "f4")
+    for j in used: m = np.flatnonzero(W[:, j] > 0); shown[m] += W[m, j, None]*shade(j, put[j][0][m]+moves[j][m])
+    dim, plain = even_out.shine(shown, every, [(a[1] > .6) & (a[2] > .3) for a in put]); dim[W.sum(1) < .5] = 1; tell("shine", round(float((dim < .8).mean()), 3))
+    for j, (u, *_) in enumerate(put): u += moves[j]; seen["see"][:len(p), j] = np.round(255*dim); seen["at"][:len(p), j] = code(u, j); seen["face"][:len(p), j] = np.round(255*W[:, j])
     # one coat for what no picture sees
-    colour, much, well = np.zeros((len(p), 3), "f4"), np.zeros(len(p), "f4"), np.zeros(len(p), "f4")
-    for j, k in enumerate(order):
-        u, see, face = put[j]; i = np.flatnonzero(see > .3); q = [u[i, 1]-.5, u[i, 0]-.5]; inside = -map_coordinates(sheet[k].away, q, order=1, mode="nearest")/np.exp(views[k].v[3]); w = (see[i]*face[i]**8*smooth(.05, .8, inside)+1e-9)*(np.exp(views[k].v[3])/20)**2
-        c = np.stack([map_coordinates(light(full[j][..., a]), q, order=1, mode="nearest") for a in range(3)], 1); gain = np.stack([np.interp(inside, np.arange(STEPS)*.2+.1, even[j][:, a]) for a in range(3)], 1); colour[i] += c*gain*w[:, None]; much[i] += w; well[i] = np.maximum(well[i], see[i]*smooth(.1, .7, inside)*smooth(.1, .35, face[i]))
-    ok = (much > 1e-4) & (well > .3) & ~inner; colour[ok] /= much[ok, None]
+    ok = (W.sum(1) > .5) & ~inner; colour = np.where(ok[:, None], plain*((shown.sum(1)*dim)/np.maximum(plain.sum(1), 1e-4))[:, None], 0).astype("f4")
     for k in np.unique(piece):                                         # each piece by what is seen of that piece
         src = np.flatnonzero(ok & (piece == k)); to = np.flatnonzero(~ok & (piece == k)); src = src[np.random.default_rng(0).permutation(len(src))[:150000]]
         if not len(to) or len(src) < 12: continue
-        near = np.c_[p, 3*n]; d, i = cKDTree(near[src]).query(near[to], 12, workers=-1); w = 1/(d+.2)**2; colour[to] = (colour[src][i]*w[..., None]).sum(1)/w.sum(1, keepdims=True)
+        near = np.c_[p, 3*n]; cells = np.unique(np.floor(near[to]/1.5).astype(int), axis=0, return_inverse=True)[1].ravel(); many = np.bincount(cells); mid = np.stack([np.bincount(cells, near[to][:, c])/many for c in range(6)], 1); d, i = cKDTree(near[src]).query(mid, min(200, len(src)), workers=-1); told = np.median(colour[src][i], 1); d, i = cKDTree(mid).query(near[to], min(8, len(mid)), workers=-1); d, i = d.reshape(len(to), -1), i.reshape(len(to), -1); w = 1/(d+.5)**2; colour[to] = (told[i]*w[..., None]).sum(1)/w.sum(1, keepdims=True)      # what is usual near there, for no picture shows it
     def coat(k, u): j = order.index(k); q = [u[:, 1]-.5, u[:, 0]-.5]; deep = -map_coordinates(sheet[k].away, q, order=1, mode="nearest")/np.exp(views[k].v[3]); return np.stack([map_coordinates(light(full[j][..., a]), q, order=1, mode="nearest")*np.maximum(np.interp(deep, np.arange(STEPS)*.2+.1, even[j][:, a]), .3) for a in range(3)], 1)
     alone = []
     for hand in field.hands: i = np.flatnonzero((piece == 2) & hand.past(p)[1]); colour[i] = hand.paint(p[i], n[i], coat); alone.append(i)      # these wear their own colours, from any side
-    colour = np.maximum(colour, 1e-4); seen["slide"][:len(p)][inner] = -127
-    for i in alone: seen["slide"][i] = -127, -127, -127, -126
+    colour = np.maximum(colour, 1e-4); seen["own"][:len(p)][inner] = -127
+    for i in alone: seen["own"][i] = -127
     P, N, F, C, at = [p], [n], [f], [colour], len(p)
-    for j, s in enumerate(slivers):                                    # its slide says which picture a sliver was cut from
-        if s is None: continue
-        own = slice(at, at+len(s[0])); seen["slide"][own] = -128; seen["at"][own] = 65535; seen["at"][own, j] = code(s[3], j); P.append(s[0]); N.append(s[1]); F.append(s[2]+at); C.append(np.zeros_like(s[0])); at += len(s[0])
+    for _, v, w, tri, tone in hair: seen["own"][at:at+len(v)] = -127; P.append(v); N.append(w); F.append(tri+at); C.append(light(tone)); at += len(v)
     coats = []
     for j, k in enumerate(order): e = -sheet[k].away/(2.6*np.exp(views[k].v[3])); e[int(sheet[k].floor or 1e9):] = 1; coats.append(np.uint8(np.dstack((full[j], np.sign(e)*np.sqrt(np.minimum(np.abs(e), 1))*.5+.5))*255+.5))
     start = np.array([[-side_now(views[k]), np.exp(views[k].v[3]), *size[j]] for j, k in enumerate(order)], "f4"); even = np.concatenate([np.pad(e, ((0, 0), (0, 1))) for e in even]).astype("f4"); tell("coat")
-    return dict(p=np.concatenate(P).astype("f4"), n=np.concatenate(N).astype("f4"), f=np.concatenate(F).astype("u4"), colour=np.concatenate(C).astype("f4"), seen=seen, start=start, even=even, rings=np.array([0, heads, heads, len(order)-heads]), skin=len(p), piece=piece, face=found["face"] if found["face"] is not None else np.zeros((0, 3)), limbs=limbs), coats, order, found, field
+    return dict(p=np.concatenate(P).astype("f4"), n=np.concatenate(N).astype("f4"), f=np.concatenate(F).astype("u4"), colour=np.concatenate(C).astype("f4"), seen=seen, start=start, even=even, rings=np.array([len(order), 0, 0, 0]), skin=len(p), piece=piece, differ=differing(p, n, put, order, pictures, views, sheet, field.low if heads else None), face=found["face"] if found["face"] is not None else np.zeros((0, 3)), limbs=limbs), coats, order, found, field
 
 
 def jointed(pictures, views):
@@ -986,9 +1103,13 @@ class Around(Skeleton):
 
     def tied(self, p, piece, field, f):
         """Which bones move what. What hangs goes with the hips and gives way to the legs, and loose hair goes with what it grows from."""
-        k = self.scale; body = field.piece(-1); own = (piece == 0) | (piece == 2); q = p[own]; b = Binding(self, lambda at, h: np.where(np.abs(field.apart(at/k, True)) < .5*field.body[0].h, 9., body(at/k))*k, q.min(0), q.max(0), cells=170); W = np.zeros((len(p), self.start[-1]), "f4"); W[own] = b.weights(q)
+        k = self.scale; body = field.piece(-1); own = (piece == 0) | (piece == 2); q = p[own]; b = Binding(self, lambda at, h: np.where((np.abs(field.apart(at/k, True)) < .5*field.body[0].h) | (field.cut(at/k) < np.clip(.2*h/k-.4, 0, .1)), 9., body(at/k))*k, q.min(0), q.max(0), cells=170); W = np.zeros((len(p), self.start[-1]), "f4"); W[own] = b.weights(q)
         for l in field.arms:                                           # past the shoulder an arm moves by itself, and nothing else goes with it
             i = self.named[l.name]; mine = slice(self.start[i], self.start[i+1]); d, u = l.near(p/k); W[:, mine] *= np.where(piece == 0, 1-smooth(.045, .08, np.linalg.norm(p/k-l.joints[0], axis=1)/TALL), 1)[:, None]; o = np.flatnonzero(piece == 2); o = o[d[o] == np.min([a.near(p[o]/k)[0] for a in field.arms], 0)]; keep = W[o, mine].copy(); W[o] *= 1-smooth(.2, .55, u[o])[:, None]; W[o, mine] = keep; none = o[W[o].sum(1) < 1e-3]; W[none, self.start[i]+np.minimum(u[none].astype(int), mine.stop-mine.start-1)] = 1
+        if field.slit is not None:                                     # on one side of the cut below the armpit it goes with the arm, on the other with the body
+            at = p/k; d, i = cKDTree(field.shoulders).query(at); low = field.shoulders[i, 2]-.035*TALL-at[:, 2]; t = smooth(.055*TALL, .055*TALL+3.5, d)*(1-smooth(.22*TALL, .26*TALL, d))*smooth(0, 2, low); limbs = [l for l in self.limbs if "arm" in l.name]; first = np.array([self.start[self.named[l.name]] for l in limbs]); near = first[cKDTree([l.joints[0]/k for l in limbs]).query(at)[1]]
+            mine = np.zeros(W.shape[1], bool); mine[[n for l in limbs for n in range(self.start[self.named[l.name]], self.start[self.named[l.name]+1])]] = True; have = W[:, mine].sum(1); want = have+((field.body[0].sample(field.slit, at) < 0)-have)*t; some = np.flatnonzero(own & (t > 0)); chest = self.start[self.named["body"]+1]-1
+            W[np.ix_(some, mine)] *= (want/np.maximum(have, 1e-3))[some, None]; W[np.ix_(some, ~mine)] *= ((1-want)/np.maximum(1-have, 1e-3))[some, None]; W[some, near[some]] += np.maximum(want[some]-W[np.ix_(some, mine)].sum(1), 0); W[some, chest] += np.maximum(1-W[some].sum(1), 0)
         for hand in field.hands: i = np.flatnonzero((piece == 2) & hand.past(p/k)[1]); w = smooth(hand.START, hand.START+2, hand.past(p[i]/k)[0])[:, None]; W[i] *= 1-w; W[i, self.start[self.named[hand.name]]+2] += w[:, 0]
         W[own] = np.where((t := W[own].sum(1, keepdims=True)) > 1e-3, W[own]/np.maximum(t, 1e-3), np.eye(W.shape[1])[self.start[self.named["body"]]]); W = self.eased(p, W, f, own) if len(field.arms) else W; loose = np.zeros(len(p), "f4"); m = piece == 1
         if m.any():

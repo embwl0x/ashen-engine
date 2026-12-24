@@ -114,7 +114,9 @@ The engine sees one side. The front and a turned view follow the picture closely
 ./run.sh agent bring FOLDER
 ```
 
-Put pictures of one person or character from different sides in a folder and pass the folder. Ashen works out the shape, wears your pictures on it and gives it joints. From each side you photographed or drew, it looks like that picture. A set of eight takes about half a minute on an M-series Mac.
+Put pictures of one person or character from different sides in a folder and pass the folder. Ashen works out the shape, wears your pictures on it and gives it joints. From each side you photographed or drew, it looks like that picture. The figure is one solid thing in one coat of color, so nothing jumps or changes as a camera goes round it. A person gets a real face in the round, with its nose, cheeks and jaw fitted to all your pictures at once. A set of eight takes about 40 seconds on an M5 Max.
+
+The sheet in `look` shows your pictures, the figure from the same sides under them, a full turn of the body and the head, and the figure in motion.
 
 Name each picture by its side, in degrees.
 
@@ -129,7 +131,7 @@ Name each picture by its side, in degrees.
 
 **Only one or two pictures?** Begin with those. The answer lists the sides that are missing under `pictures`, each with words for an image tool in `draw` and a file name in `save_as`. Give your image tool the words and your own pictures, save what it makes in the same folder and run `next`.
 
-**Already good?** `ready` is true once the figure can move. `better` then lists what would improve it most, in the same form: a side nobody has seen, close pictures of the head, a head halfway between two others, or a side view without arms. Add some and run the same line again.
+**Already good?** `ready` is true once the figure can move. `better` then lists what would improve it most, in the same form: a picture that does not match the ones beside it, a side nobody has seen, close pictures of the head, a head halfway between two others, or a side view without arms. Add some and run the same line again.
 
 | Need | Do |
 | --- | --- |
@@ -138,6 +140,7 @@ Name each picture by its side, in degrees.
 | The best backdrop | Plain and unlike the clothes, with no floor, ring or shadow |
 | A side that was read wrong | `--set '{"back.jpg": 180}'` in degrees, minus for the left. `null` leaves a picture out. |
 | The right size | `--height 1.75` in metres |
+| A picture that does not match the others | Ashen names it in `better`. Have it drawn again with the words given there, or leave it out with `null`. |
 | A folder that became a film | `--kind person` |
 
 - An image tool turns people less than it is asked to. Ashen measures the real angle of each picture and shows it on the sheet.
@@ -146,7 +149,7 @@ Name each picture by its side, in degrees.
 
 Use it like any other figure, with the moves in the table above. Everything stays on your Mac. The figure and its pictures are kept in `takes/figures`.
 
-What nobody photographed is filled in from what is next to it. Fingers move as one hand, and the face keeps the expression of the pictures. When an arm goes up, the cloth under it stretches in a plain color.
+What nobody photographed is filled in from what is next to it. Fingers move as one hand, and the face keeps the expression of the pictures. When an arm goes up, the cloth under it shows a plain color. Arms that hang against the body in every picture come out thick when they lift, so hold them out. Light that changes from picture to picture leaves patches, most of all on smooth white things such as a robot.
 
 ## A whole picture as a place
 

@@ -17,7 +17,7 @@ from . import around
 from .around import MOST, POOL, Around, Limb, side_of, turned
 from .schema import Problem
 
-VERSION = 9                                      # a figure made by an older one is made again
+VERSION = 10                                     # a figure made by an older one is made again
 KINDS = (".png", ".jpg", ".jpeg", ".webp")
 ROUND = (0, 45, 90, 135, 180, -135, -90, -45)      # the sides that make a good set
 WIDEST, HEADS = 60, 32                            # degrees between two whole pictures, and between two of the head, before one more is worth having
@@ -66,6 +66,19 @@ def between(pictures):
     return [q for _, q in sorted(out, key=lambda q: -q[0])][:MOST-len(pictures)][:4]
 
 
+def at_odds(pictures):
+    """The pictures that show something else than the rest: other colours or light, or another shape. Each with the two beside it, to have it drawn again to match."""
+    out = []
+    for close in (False, True):
+        some = sorted((q for q in pictures if q["close"] == close and "differ" in q), key=lambda q: q["side"])
+        if len(some) < 4: continue
+        usual = {k: float(np.median([q["differ"][k] for q in some])) for k in ("colour", "shape")}
+        for i, q in enumerate(some):
+            what = [word for k, word, least, times in (("colour", "other colours or light", .22, 2.), ("shape", "another pose or shape", .07, 3.)) if q["differ"][k] > max(least, times*usual[k])]
+            if what: a, b = some[i-1]["name"], some[(i+1) % len(some)]["name"]; out.append((max(q["differ"].values()), dict(side=round(q["side"]), save_as=q["name"], shows=" and ".join(what), draw=f"Edit {q['name']} so it shows exactly the same person as {a} and {b}, the views to either side of it, which I give you as well: the same face and expression, hair, clothes, pose, colours and light. Keep its angle, its size and its place in the frame.")))
+    return [q for _, q in sorted(out, key=lambda q: -q[0])][:4]
+
+
 def armless(pictures, names):
     """The side views once more without the arms, so that what hangs behind an arm is seen."""
     out = []
@@ -91,7 +104,7 @@ def load(here, reading, tell=lambda *a: None):
     if all(q.close for q in some.values()): raise Problem("picture", "All of these are cut off below. Add pictures that show the whole figure, from top to toe")
     out, coats, order, found, field = around.dressed(some, tell); made = dict(out=out, coats=coats, field=field); figure = Around(made, reading.get("height", 1.7)); [old.unlink() for old in here.glob("coat-*.png")]
     list(POOL.map(lambda i: Image.fromarray(coats[i]).save(here/f"coat-{i:02d}.png", compress_level=1), range(len(coats)))); limbs = [dict(name=l.name, on=l.on, joints=l.joints.tolist(), radii=l.radii.tolist()) for l in out["limbs"]]
-    seen = [dict(name=n, side=round(-float(out["start"][i][0]), 1), close=bool(some[n].close)) for i, n in enumerate(order)]
+    seen = [dict(name=n, side=round(-float(out["start"][i][0]), 1), close=bool(some[n].close), differ=out["differ"][n]) for i, n in enumerate(order)]
     np.savez(file, key=code, limbs=json.dumps(limbs), pictures=json.dumps(seen), bind=figure.bind, **{k: out[k] for k in ("p", "n", "f", "colour", "seen", "start", "even", "rings", "skin", "piece")}); figure.pictures = seen
     return figure
 
@@ -108,18 +121,26 @@ def gaps(pictures, close):
     return sorted(((turned(x+((y-x) % 360 or 360)/2), (y-x) % 360 or 360) for x, y in zip(a, a[1:]+a[:1])), key=lambda g: -g[1])
 
 
+def close_to(im):
+    """A picture without the empty set above and below what stands in it."""
+    a = np.asarray(im, float); lit = np.flatnonzero(np.abs(a-a[:, :3].mean(1, keepdims=True)).sum(2).max(1) > 90); return im.crop((0, max(0, lit[0]-20), im.width, min(im.height, lit[-1]+20))) if len(lit) else im
+
+
 def beside(name, figure, here, moves):
-    """Every whole picture over the figure from the same side, then the figure in motion."""
+    """Every whole picture over the figure from the same side, a full turn of it between those sides, then the figure in motion."""
     from .figures import font, stage, views
     from .render import render
     from .scene import Shot
     some = sorted((q for q in figure.pictures if not q["close"]), key=lambda q: q["side"]); some = [some[i] for i in np.unique(np.linspace(0, len(some)-1, min(6, len(some))).round().astype(int))]
     plan = stage(name, figure, [{"life": 0} for _ in some]); far = -plan["camera"]["eye"][1]
     for i, q in enumerate(some): item = plan["objects"][f"figure_{i}"]; item["rotation"] = [0, 0, q["side"]-float(np.degrees(np.arctan2(item["position"][0], far)))]      # turned so the lens sees exactly that side
-    take = render(Shot(plan), "preview", {"at": 0, "size": "hd", "quality": "film"}, "0"*20); drawn = Image.open(take["file"]).convert("RGB"); lit = np.flatnonzero(np.abs(np.asarray(drawn, float)-np.asarray(drawn, float)[:, :3].mean(1, keepdims=True)).sum(2).max(1) > 90); drawn = drawn.crop((0, max(0, lit[0]-20), drawn.width, min(drawn.height, lit[-1]+20))) if len(lit) else drawn
+    take = render(Shot(plan), "preview", {"at": 0, "size": "hd", "quality": "film"}, "0"*20); drawn = close_to(Image.open(take["file"]).convert("RGB"))
     wide = drawn.width/len(some); shown = [ImageOps.contain(Image.open(here/"around"/q["name"]).convert("RGB"), (int(wide)-6, 600)) for q in some]; top = Image.new("RGB", (drawn.width, max(i.height for i in shown)+26)); d = ImageDraw.Draw(top)
     for i, (q, im) in enumerate(zip(some, shown)): top.paste(im, (int((i+.5)*wide-im.width/2), 0)); n = Path(q["name"]).stem; d.text(((i+.5)*wide, top.height-6), f"{n if len(n) < 20 else n[:8]+'..'+n[-9:]}, {q['side']:.0f}°", font=font(15), fill="white", anchor="mb")
-    rows = [top, drawn, views(name, figure, moves)[1]]; page = Image.new("RGB", (drawn.width, sum(r.height for r in rows))); y = 0
+    def turning(plan): return Image.open(render(Shot(plan), "preview", {"at": 0, "size": "hd", "quality": "film"}, "0"*20)["file"]).convert("RGB")
+    round_ = [{"life": 0, "rotation": [0, 0, a+22]} for a in range(0, 360, 45)]; body = stage(name, figure, round_); rows = [top, drawn, close_to(turning(body))]; h = figure.height
+    if "head" in figure.named: near = stage(name, figure, round_); step = float(.34*h); [q.update(position=[round((i-3.5)*step, 4), 0, 0]) for i, q in enumerate(o for k, o in near["objects"].items() if k != "ground")]; far = float(4*step/(16/9)/np.tan(np.radians(12))); near["camera"].update(eye=[0, round(-far, 4), round(.9*h, 4)], target=[0, 0, round(.9*h, 4)]); im = turning(near); rows.append(im.crop((0, int(im.height*.27), im.width, int(im.height*.68))))
+    rows.append(views(name, figure, moves)[1]); page = Image.new("RGB", (drawn.width, sum(r.height for r in rows))); y = 0
     for r in rows: page.paste(r, (0, y)); y += r.height
     return page
 
@@ -158,17 +179,18 @@ def advance(source, change=None, height=None, way="cli", ask=None, tell=lambda *
         many = f"A figure takes up to {MOST} pictures and here are {len(names)}. "*(len(names) > MOST)
         return dict(step="1 of 2: say the sides", do=many+(f"Look at the sheet and give the side of {', '.join(unsaid)} in degrees with `change`: 0 from the front, 90 facing the right edge of the picture, -90 facing the left edge, 180 from behind. null leaves one out." if unsaid else "Leave some out with null."),
                     change=say(set={n: 90 if unsaid else None for n in unsaid or names[MOST:]}), next=say(), ready=False, **answer)
-    figure = load(here, reading, tell); can = figure.mover.can(); liked = [m for m in ("walk", "wave", "cheer", "dance", "look", "hop", "sway", "turn") if m in can][:4]; beside(name, figure, here, liked).save(sheet); better = []; out = bool(figure.stance.get("turns")); arms = any("arm" in l.name for l in figure.limbs); near = [q for q in figure.pictures if q["close"]]
+    figure = load(here, reading, tell); can = figure.mover.can(); liked = [m for m in ("walk", "wave", "cheer", "dance", "look", "hop", "sway", "turn") if m in can][:4]; beside(name, figure, here, liked).save(sheet); better = []; odd = at_odds(figure.pictures); out = bool(figure.stance.get("turns")); arms = any("arm" in l.name for l in figure.limbs); near = [q for q in figure.pictures if q["close"]]
     wide = {c: [a for a, w in gaps(figure.pictures, c) if w > WIDEST][:3] for c in (False, True)}
+    if odd: better.append(dict(why=f"{', '.join(q['save_as'] for q in odd)} {'does' if len(odd) == 1 else 'do'} not show the same as the pictures beside {'it' if len(odd) == 1 else 'them'}, so a seam can show where they meet. Have {'it' if len(odd) == 1 else 'them'} drawn again to match, or leave {'it' if len(odd) == 1 else 'them'} out with null.", pictures=odd))
     if arms and not out: better.append(dict(why="The arms hang against the body, so what is behind them is guessed when they lift. Have the whole figure drawn anew with the arms held out, and put these in place of the whole pictures you have.", pictures=to_draw(ROUND)))
     elif wide[False]: better.append(dict(why="Nobody has seen these sides.", pictures=to_draw(wide[False], out=out)))
     if not near and arms: better.append(dict(why="Close pictures of the head keep the face sharp in a close shot.", pictures=to_draw([a for a in ROUND if abs(a) <= 90], True)))
     elif wide[True]: better.append(dict(why="Nobody has seen these sides of the head.", pictures=to_draw(wide[True], True)))
-    elif halfway := between(figure.pictures): better.append(dict(why="The head turns more smoothly with one more picture in each of these gaps.", pictures=halfway))
+    elif halfway := between(figure.pictures): better.append(dict(why="The head is sharpest where a picture saw it straight on. One more in each of these gaps fills in what lies between.", pictures=halfway))
     if out and (bare := armless(figure.pictures, names)): better.append(dict(why="In a side view the arm hides the hip. The same picture without arms shows what is behind it.", pictures=bare))
     from .agent import save
     from .figures import stage
     lead = liked[0]; scene = save(dict(stage(name, figure, [{"do": [{"move": lead, "from": .5, "to": 3.5}]}], aspect="square"), duration=4)); notes = figure.report["notes"]
     more = " It will do as it is. `better` lists what would make it better, with the words to give an image tool for each picture and the name to save it under in the folder." if better else ""
-    return dict(step="2 of 2: alive", do="Look at the sheet: your pictures, the figure from the same sides under them, and the figure in motion. If a picture was read from the wrong side, send its degrees with `change`. Otherwise it is done, and `next` films it."+(" Worth knowing: "+" ".join(notes) if notes else "")+more,
+    return dict(step="2 of 2: alive", do="Look at the sheet: your pictures, the figure from the same sides under them, a full turn of the body and the head, and the figure in motion. It is one solid thing and wears one coat, so nothing changes as a camera goes round it. If a picture was read from the wrong side, send its degrees with `change`. Otherwise it is done, and `next` films it."+(" Worth knowing: "+" ".join(notes) if notes else "")+more,
                 change=say(set={sorted(reading["around"])[0]: 0}), next=ask("render", scene=scene), ready=True, can=can, joints=figure.report["joints"], better=better, scene=scene, use={"json": {"shape": "figure", "figure": name, "do": lead, "material": "floor"}, "python": f's.bring("{name}", do="{lead}")'}, **answer)
