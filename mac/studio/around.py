@@ -753,7 +753,7 @@ def laid(field, p, n, view, q, piece, tree, arms=None):
         return fade
     see = np.where(blind & ok, 8/255, np.maximum(np.maximum(see, 16/255)*faded(whose, piece, 1.4, 3.), 8/255))      # what is hidden for as long as nothing moves is never less than 8
     if arms is not None and not q.bare: held = np.full(deep.shape, -1); held[cell[:, 1], cell[:, 0]] = arms[near]; other = held[c[:, 1], c[:, 0]]; see = see*over(field, q, view, p, own, arms)*faded(held, arms, .5, 1.6, 2.5)*~(ok & (hide > 1.) & (other != arms) & (other >= 0))
-    if arms is not None and q.close: see = see*smooth(6.5, 10, clear(p, [h.path[:3] for h in field.hands]))      # a close picture of the head has the arms hanging another way
+    if arms is not None and q.close: see = see*smooth(6.5, 10, clear(p, [np.array([h.path[0]*.7+h.path[1]*.3, *h.path[1:3]]) for h in field.hands]))      # a close picture of the head has the arms hanging another way, from the shoulder down
     return own.astype("f4"), np.where(under, 0, see).astype("f4"), np.clip(square, 0, 1).astype("f4")
 
 
