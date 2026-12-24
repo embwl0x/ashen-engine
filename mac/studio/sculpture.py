@@ -34,6 +34,7 @@ NAME = r"[a-z0-9][a-z0-9_-]{0,39}"
 READY = {"body": human.body, "suit": human.suit, "shirt": human.shirt, "jeans": human.jeans, "shoes": human.shoes, "teeth": human.teeth}
 GROWN = ("hair", "brows", "lashes", "beard", "fur")
 CODE = "".join(str(Path(q).stat().st_mtime_ns) for q in (__file__, *(m.__file__ for m in (bones_, clay_, human, rig, strands))))      # what is kept is made again when any of these changes
+PROBE = np.stack(np.meshgrid(np.linspace(-40, 40, 9), np.linspace(-20, 20, 7), np.linspace(0, 190, 24), indexing="ij"), -1).reshape(-1, 3)      # where a change of shape is looked at to know it again
 PLAIN = {"look", "color", "from", "worn", "slack", "stiff", "gap", "grow", "on", "length", "part", "wave", "sweep", "volume", "count", "lie", "width", "spread", "curl", "bun", "locks", "loose", "drawn", "streaks",
          "eye", "lids", "size", "iris", "gaze", "pupil", "mirror", "roughness", "metalness", "grain", "finest", "coarse", "whole"}
 PERSON = {"measures": {"jaw": 0.9, "cheeks": 1.05, "full": 0.45, "nose": 0.82}, "parts": {
@@ -432,9 +433,21 @@ class Sculpture:
             self.push.steps.append(match_.Build({l.name: np.asarray(l.joints, float)*100 for l in rig.skeleton(json.loads(json.dumps(bones)), .01, 0, stance, palms).limbs}, doc["proportions"]))
             for q in bones.values(): along(q, self.push.steps[-1])
         ball = lambda p: [(np.array(p["eye"], float)*[k, 1, 1], p.get("size", 1.24)) for k in ((1, -1) if p.get("mirror") else (1,))] if "eye" in p else ()
-        if self.push: made = {n: pushed(q, self.push, ball(doc["parts"].get(n, {})), doc["parts"].get(n, {}).get("whole"), lumps(q[3], len(q[0])) if doc.get("proportions") and doc["parts"].get(n, {}).get("on") and not doc["parts"][n].get("grow") else None) for n, q in made.items()}
-        if doc.get("flesh") and bones:                                   # thinner or fuller around the same bones
-            frame = rig.skeleton(json.loads(json.dumps(bones)), .01, 0, stance, palms); girth = match_.Girth([(l.name, np.asarray(l.joints, float)*100) for l in frame.limbs], frame.start); made = {n: (girth(q[0], self.bonded(key)[n], doc["flesh"]), *q[1:]) for n, q in made.items()}
+        fuller = doc.get("flesh") and bones; girth = binds = None
+        if fuller:                                                       # thinner or fuller around the same bones
+            frame = rig.skeleton(json.loads(json.dumps(bones)), .01, 0, stance, palms); girth = match_.Girth([(l.name, np.asarray(l.joints, float)*100) for l in frame.limbs], frame.start); binds = self.bonded(key)
+        if self.push or fuller:                                          # what came of the same points and the same changes is read back
+            told_ = json.dumps([CODE, Path(match_.__file__).stat().st_mtime_ns, {k: v for k, v in doc.items() if k != "parts"}, {n: q for n, q in bones.items()} if fuller else 0], sort_keys=True, default=float).encode()+(self.push(PROBE).tobytes() if self.push else b"")
+            def final(n, q):
+                part = doc["parts"].get(n, {}); h = hashlib.sha1(told_+json.dumps([n, {k: part.get(k) for k in ("eye", "size", "mirror", "whole", "on", "grow")}], default=float).encode())
+                for a in (q[0], q[1], q[2][:1], q[3], *([binds[n]["bone"], binds[n]["weight"]] if fuller else ())): h.update(np.ascontiguousarray(a))
+                kept = KEPT/h.hexdigest()[:20]
+                try: return (*(np.load(kept/f"{k}.npy") for k in "pn"), *q[2:])
+                except (OSError, ValueError, EOFError): pass
+                if self.push: q = pushed(q, self.push, ball(part), part.get("whole"), lumps(q[3], len(q[0])) if doc.get("proportions") and part.get("on") and not part.get("grow") else None)
+                if fuller: q = (girth(q[0], binds[n], doc["flesh"]), *q[1:])
+                keep(kept, dict(p=q[0], n=q[1])); return q
+            made = {n: final(n, q) for n, q in made.items()}
         low = min(float(q[0][:, 2].min()) for q in made.values()); high = max(float(q[0][:, 2].max()) for q in made.values()); self.low, self.height = low, (high-low)*.01; self.meshes = {}
         lift = np.array([0, 0, 0 if doc.get("floats") else -low], "f4")
         for n, (p, q, s, i, cut) in made.items():

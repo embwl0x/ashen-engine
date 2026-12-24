@@ -152,6 +152,14 @@ def solve(pictures, skin, wide, twin=True, stiff=.5, rounds=16, tell=False, deep
     return shape, views, signs
 
 
+def shared(work, items):
+    """Do a thing for every item, on all cores."""
+    from concurrent.futures import ThreadPoolExecutor
+    items = list(items)
+    if len(items) < 2: return [work(i) for i in items]
+    with ThreadPoolExecutor() as pool: return list(pool.map(work, items))
+
+
 class Mover:
     """Everything that moves what is already there: the change of shape a picture asked for, then the pushes."""
 
@@ -160,6 +168,8 @@ class Mover:
     def __bool__(self): return bool(self.steps)
 
     def __call__(self, p):
+        p = np.asarray(p); many = p.ndim == 2 and len(p) > 60000
+        if many: return np.concatenate(shared(self, (p[i:i+30000] for i in range(0, len(p), 30000))))
         for q in self.steps: p = q(p)
         return np.asarray(p, float).reshape(-1, 3)
 
@@ -429,7 +439,7 @@ class Girth:
             sides = [(kind, 1.)]; way = r/np.maximum(np.linalg.norm(r, axis=1), 1e-6)[:, None]; ahead, behind = (ease((k*way[:, 1]-.25)/.7) for k in (-1, 1))
             if kind == "leg": inner = ease((-way[:, 0]*np.sign(a[0]-self.mid)-.15)/.75)*(1-ahead-behind); sides = [("leg", 1-inner-ahead-behind), ("thigh", inner), ("shin", ahead), ("calf", behind)]
             if kind == "body": sides = [("body", 1-ahead-behind), ("chest", ahead), ("back", behind)]
-            for n, much in sides: x = v*np.reshape(much, (-1, 1)); np.add.at(out, (hit, self.first[n]+k), (1-f)[:, None]*x); np.add.at(out, (hit, self.first[n]+k+1), f[:, None]*x)
+            for n, much in sides: x = v*np.reshape(much, (-1, 1)); out[hit, self.first[n]+k] += (1-f)[:, None]*x; out[hit, self.first[n]+k+1] += f[:, None]*x      # every point comes once
         if self.slope:                                                   # shoulders go down with what lies on them, the neck and the arms below stay
             wide, high = self.slope; much = (w*np.isin(bind["bone"], self.bones["shoulders"])).sum(1); x = np.abs(p[:, 0]-self.mid)/wide; low = much*ease((x-.27)/.27)*ease((p[:, 2]-high+.75*wide)/(.6*wide)); s = np.clip((x-.4)/.7, 0, 1)*(GIRTHS["shoulders"]-1)
             for k in range(GIRTHS["shoulders"]): out[:, self.first["shoulders"]+k, 2] -= .5*wide*low*np.clip(1-np.abs(s-k), 0, 1)
@@ -438,8 +448,8 @@ class Girth:
     def named(self, g): return {n: [round(float(v)+1, 3) for v in g[self.first[n]:self.first[n]+k]] for n, k in GIRTHS.items()}
     def __call__(self, p, bind, sizes):
         p = np.asarray(p); g = self.spread(sizes); out = p.copy()
-        for i in range(0, len(p), 100000): out[i:i+100000] += np.einsum("nkj,k->nj", self.rows(p[i:i+100000].astype(float), bind[i:i+100000]), g).astype(p.dtype)
-        return out
+        def some(i): out[i:i+50000] += np.einsum("nkj,k->nj", self.rows(p[i:i+50000].astype(float), bind[i:i+50000]), g).astype(p.dtype)
+        shared(some, range(0, len(p), 50000)); return out
 
 
 def flesh(points, normals, bind, girth, shots, tall, rounds=8, tell=False):
