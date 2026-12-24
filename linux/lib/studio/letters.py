@@ -157,4 +157,5 @@ def solid(text, font=FONT, depth=.12, bevel=.012, align="center", spacing=0, lin
 
 def singles(text, font=FONT, depth=.12, bevel=.012, align="center", spacing=0, line=1.25):
     from .type_mesh import build
-    return build(text, font, depth, bevel, align, spacing, line, True)
+    layout = build(text, font, depth, bevel, align, spacing, line, True)
+    return [(mesh, pivot.copy()) for mesh, pivot in layout]

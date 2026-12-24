@@ -72,6 +72,17 @@ def _glyph(which, glyph):
     return sh.unary_union(regions[winding != 0])
 
 
+@lru_cache(maxsize=512)
+def _cluster(which, scale, glyphs):
+    """Keep marks relative to their base glyph, independent of the line origin."""
+    pieces = []
+    for glyph, x, y in glyphs:
+        shape = _glyph(which, glyph)
+        if not shape.is_empty:
+            pieces.append(sh.transform(shape, lambda p: (p + (x, y))*scale))
+    return sh.unary_union(pieces) if pieces else None
+
+
 def _layout(text, font, align, spacing, line):
     own = face(font)
     primary = _font(own)
@@ -94,19 +105,17 @@ def _layout(text, font, align, spacing, line):
             hb.shape(f, buf, {"liga": False, "clig": False} if spacing else {})
             pairs = zip(buf.glyph_infos, buf.glyph_positions)
             for _, group in groupby(pairs, lambda pair: pair[0].cluster):
-                pieces = []
+                glyphs, advance = [], 0
                 for info, pos in group:
-                    shape = _glyph(which, info.codepoint)
-                    if not shape.is_empty:
-                        flat = sh.transform(shape, lambda p: p*scale)
-                        pieces.append(translate(flat, x + pos.x_offset*scale, pos.y_offset*scale))
-                    x += pos.x_advance*scale
-                if pieces:
-                    placed.append(sh.unary_union(pieces))
-                x += spacing
+                    glyphs.append((info.codepoint, advance + pos.x_offset, pos.y_offset))
+                    advance += pos.x_advance
+                shape = _cluster(which, scale, tuple(glyphs))
+                if shape is not None:
+                    placed.append((shape, x))
+                x += advance*scale + spacing
         shift = -(x-spacing) * {"left": 0, "center": .5, "right": 1}[align]
-        for shape in placed:
-            yield translate(shape, shift, -row*line*em)
+        for shape, at in placed:
+            yield shape, at + shift, -row*line*em
 
 
 def _cap(shape, y, back=False):
@@ -169,6 +178,13 @@ def _batches(shapes):
         yield sh.MultiPolygon(batch)
 
 
+@lru_cache(maxsize=128)
+def _letter(shape, depth, bevel):
+    """One reusable mesh for every occurrence of a separately animated cluster."""
+    x, z = np.asarray(shape.bounds).reshape(2, 2).mean(0)
+    return _extrude(translate(shape, -x, -z), depth, bevel), x, z
+
+
 @lru_cache(maxsize=8)
 def build(text, font, depth, bevel, align, spacing, line, separate):
     if not isinstance(text, str) or len(text) > 5000:
@@ -179,17 +195,22 @@ def build(text, font, depth, bevel, align, spacing, line, separate):
                             ("spacing",spacing,-1,20), ("line",line,.1,20)):
         if not lo <= v <= hi:
             raise ValueError(f"Choose a {name} from {lo} to {hi}")
-    shapes = _layout(text, font, align, spacing, line)
+    layout = _layout(text, font, align, spacing, line)
+    if not separate:
+        # A single object must still fuse touching letters before extrusion.
+        batches = _batches([translate(shape, x, z) for shape, x, z in layout])
+        layout = ((shape, 0, 0) for shape in batches)
     result, total = [], 0
-    for shape in shapes if separate else _batches(list(shapes)):
+    for shape, x, z in layout:
         if separate:
-            x, z = np.asarray(shape.bounds).reshape(2, 2).mean(0)
-            shape = translate(shape, -x, -z)
-        mesh = _extrude(shape, depth, bevel)
+            mesh, dx, dz = _letter(shape, depth, bevel)
+            result.append((mesh, np.array([x + dx, 0., z + dz])))
+        else:
+            mesh = _extrude(shape, depth, bevel)
+            result.append(mesh)
         total += len(mesh.positions)//3
         if total > 750000:
             raise ValueError("Reduce the lettering to 750,000 triangles or fewer. Try bevel=0")
-        result.append((mesh, np.array([x, 0., z])) if separate else mesh)
     if separate:
         return result
     if not result:

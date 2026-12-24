@@ -43,6 +43,27 @@ class SolidType(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "bevel"):
             letters.solid("H", depth=.1, bevel=.2)
 
+    def test_changing_digits_reuse_meshes_with_independent_pivots(self):
+        from studio import type_mesh
+        type_mesh.build.cache_clear()
+        type_mesh._letter.cache_clear()
+        with patch("studio.type_mesh.face", return_value=None), \
+             patch.object(type_mesh, "_extrude", wraps=type_mesh._extrude) as extrude:
+            # The same digit shifts when the line is realigned or the timer ticks.
+            first = letters.singles("00", font="bundled", spacing=.04, depth=.17)
+            second = letters.singles("01", font="bundled", align="left", depth=.17)
+            self.assertEqual(extrude.call_count, 2)
+            self.assertIs(first[0][0], first[1][0])
+            self.assertIs(first[0][0], second[0][0])
+            self.assertIsNot(first[0][0], second[1][0])
+            self.assertLess(first[0][1][0], second[0][1][0])
+            first[0][1][:] = 42
+            repeat = letters.singles("00", font="bundled", spacing=.04, depth=.17)
+            self.assertLess(repeat[0][1][0], 0)
+            for settings in ({"depth": .23}, {"depth": .17, "bevel": 0}):
+                other = letters.singles("0", font="bundled", **settings)
+                self.assertIsNot(first[0][0], other[0][0])
+
     def test_json_text_draws(self):
         from ashen_core import Renderer
         from studio.scene import Shot
