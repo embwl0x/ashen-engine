@@ -1044,13 +1044,10 @@ void main() {
 in vec3 vWorldPoint;
 in vec3 vNormal;
 out vec2 thick;
-#if ASHEN_SCREEN
 uniform sampler2D depthMap;
-#endif
 void main() {
     vec3 way = vWorldPoint - view.eyeAndPlane.xyz;
     float distanceToFace = length(way);
-#if ASHEN_SCREEN
     float opaque = texelFetch(depthMap, ivec2(gl_FragCoord.xy), 0).r;
     if (gl_FragCoord.z >= opaque) discard;
     if (opaque < 1.0) {
@@ -1059,7 +1056,6 @@ void main() {
         vec2 uv = gl_FragCoord.xy / vec2(textureSize(depthMap, 0));
         distanceToFace -= length(coreWorldAt(uv, opaque) - view.eyeAndPlane.xyz);
     }
-#endif
     thick = vec2(dot(way, vNormal) < 0.0 ? -distanceToFace : distanceToFace, 1.0);
 }
 
@@ -1243,7 +1239,9 @@ vec3 coreThrough(vec3 p, vec3 v, vec3 dir, vec3 facing, vec3 tint, float wall, f
     bool hollow = wall > 0.0 || thick.g > 3.5;
     float fresnel = .04 + .96 * pow(1.0 - slant, 5.0), path = wall > 0.0 ? 2.0 * wall / inside : max(thick.r, 0.0), ball = 2.0 * inside / max(curve, 1e-6);
     vec3 at = p, way = -v;
-    if (!hollow && ball < 4.0 * path) {
+    // A curved exit only exists when both faces are visible. If a wall
+    // cuts the solid, keep the measured path to the wall.
+    if (!hollow && thick.g == 2.0 && ball < 4.0 * path) {
         path = ball;
         vec3 bent = refract(dir, normalize(facing - dir * path * curve), 1.5); // out on the far side of the ball
         if (dot(bent, bent) > .1) way = bent;

@@ -313,6 +313,29 @@ class ScreenLighting(unittest.TestCase):
         self.assertLess(np.abs(thin - thick).mean(), 1)
         self.assertGreater(np.abs(solid - background).mean(), 15)
 
+        # Raster modes read the resolved opaque depth, including with MSAA.
+        for samples, options in ((1, {}), (4, dict(subframes=2, bloom=.1))):
+            with self.subTest(samples=samples), Renderer(160, 90, 128, samples, **options) as r:
+                np.testing.assert_array_equal(draw(r, 1), draw(r, 1, hidden=True))
+                self.assertEqual(r.ctx.error, "GL_NO_ERROR")
+
+    def test_film_tint_stops_inside_curved_glass(self):
+        from ashen_core import Renderer
+        from studio.direct import Stage
+        with Renderer(160, 90, 128, 1, subframes=2, bloom=0) as r:
+            reds = []
+            for wall in (-.2, .6):
+                s = Stage(0, 1)
+                s.camera((0,-4,0), (0,0,0), 40)
+                s.scene.fog = 0
+                s.add("box", "#ffffff", (0,wall+.05,-4), (12,.1,8), emission=1, shadow=False)
+                s.add("sphere", "#f4f8ff", (0,0,0), 1, roughness=.02, transmission=1, shadow=False)
+                rgb = r.render(s.scene, s.view, shadows=False)
+                reds.append(int(rgb[45,80,0]))
+        # Moving the wall deeper into the sphere must increase absorption.
+        # Treating the occluded back face as a visible exit gives equal reds.
+        self.assertGreater(reds[0] - reds[1], 20)
+
     def test_glass_path_ends_at_opaque_surface(self):
         from ashen_core import Renderer
         from studio.direct import Stage
