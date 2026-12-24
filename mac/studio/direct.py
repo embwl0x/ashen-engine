@@ -49,10 +49,19 @@ class Stage:
         self.camera((0, -6, 2))
 
     def camera(self, eye, target=(0, 0, 0), fov=45, near=.08, far=250, *, focus=None, roll=0):
-        """`roll` leans the camera in degrees, to the right above zero, as in a right turn."""
-        if focus is not None and not .001<=focus<=10000:
+        """`focus` keeps something sharp while the rest falls soft: what s.add, s.bring or s.person returned, a point, or metres.
+        `roll` leans the camera in degrees, to the right above zero, as in a right turn."""
+        self.scene.focus_m, self.scene.aperture_mm = focus, 0
+        if focus is not None and not isinstance(focus, (int, float)):
+            from .focus import opened, spot
+            if isinstance(focus, dict): focus = next(iter(focus.values()))
+            point = spot(getattr(focus, "joints", None) or {}) if hasattr(focus, "position") else np.asarray(focus, float)
+            point = np.asarray(focus.position, float) if point is None else point
+            ahead = np.subtract(target, eye)/np.linalg.norm(np.subtract(target, eye))
+            self.scene.focus_m = max(.02, float((point-np.asarray(eye, float)) @ ahead))
+            self.scene.aperture_mm = opened(Camera(tuple(eye), tuple(target), fov), self.scene.focus_m)
+        elif focus is not None and not .001<=focus<=10000:
             raise ValueError("Choose a positive focus distance in metres")
-        self.scene.focus_m = focus
         self.view = Camera(tuple(eye), tuple(target), fov, near, far, roll)
 
     def orbit(self, radius, azimuth, elevation=15, target=(0, 0, 0), fov=45):

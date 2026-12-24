@@ -44,6 +44,7 @@ TITLE = record({
     "opacity": number(0, 1), "shade": {**number(0, 1), "description": "The soft dark behind the letters. Default 0.5."},
     "align": choice("left", "center", "right"), "spacing": number(-1, 20), "line": number(.1, 20),
     "fade": {**number(0, 5), "description": "Seconds to come and go. Default 0.35."}}, "text")
+FOCUS = {"anyOf": [WORD, {"type": "boolean"}, number(.001, 10000)], "description": "Who stays sharp while the rest falls soft. auto, the default where there are people, follows whoever speaks, else whoever acts, else whoever the camera looks at. A name such as hero stays with them. false keeps everything sharp."}
 SHOT = record({
     "name": {"type": "string", "pattern": r"^[A-Za-z0-9][A-Za-z0-9 _.-]{0,47}$"},
     "scene": {"anyOf": [WORD, {"type": "object"}], "description": "A picture, a scene .json, a trusted .py shot, a movie, a built-in scene, a saved revision, or a scene object. A picture comes alive by itself: the camera flies through it, people breathe and blink, and light runs along its streaks. Files are found beside film.json."},
@@ -54,7 +55,7 @@ SHOT = record({
     "fade": {**number(0, 5), "description": "Seconds to blend in over the end of the shot before. The first shot fades in from black."},
     "cues": {**array(sound.CUE, 0, 64), "description": "Sound effects, timed from the start of this shot, so they move along with it."},
     "titles": {**array(TITLE, 0, 32), "description": "Words on the picture: a title, a name, a caption."},
-    "footsteps": {"type": "boolean"}, "impacts": {"type": "boolean"},
+    "focus": FOCUS, "footsteps": {"type": "boolean"}, "impacts": {"type": "boolean"},
     "look": record(LOOK)}, "scene")
 FILM = record({
     "title": WORD, "shots": array(SHOT, 0, 200),
@@ -62,7 +63,7 @@ FILM = record({
     "size": {**SIZE, "description": "Of the finished film: hd, full, 4k, or exact pixels such as 1080x1350. Default full."},
     "aspect": choice("wide", "portrait", "square"),
     "fps": {"type": "integer", "enum": [24, 25, 30, 50, 60, 120], "description": "Default 60."},
-    "codec": choice(*CODECS), "look": record(LOOK),
+    "codec": choice(*CODECS), "look": record(LOOK), "focus": FOCUS,
     "fade_out": {**number(0, 10), "description": "Seconds to go to black at the end."},
     "fine": {**array(WORD, 0, 200), "description": "What `found` names that is meant to be so, by its id, such as \"open jump\". It is not brought up again."},
     "sound": {"anyOf": [WORD, {"type": "boolean"}, record({**sound.OPTIONS, **sound.LOCAL})],
@@ -149,6 +150,25 @@ def tell(file):
 def length(file):
     from .direct import Script
     print(json.dumps(list(Script(file).data.values())))
+
+
+def watched(data, want, chosen=False):
+    """Set the lens of a scene for a film. Where a scene has its own focus, only the shot itself can change it."""
+    from .focus import PEOPLE
+    if not isinstance(data, dict) or not isinstance(data.get("camera"), dict) or not isinstance(data.get("objects"), dict):
+        return data
+    views = [data["camera"], *(v for v in data.get("views", {}).values() if isinstance(v, dict))]
+    own = any("focus" in v for v in views) or any(k.endswith(".focus") for k in data.get("tracks", {}))
+    people = any(isinstance(q, dict) and q.get("shape") in PEOPLE for q in data["objects"].values())
+    if own and not chosen or want in (True, "auto") and not people:
+        return data
+    keep = lambda v: {**{k: q for k, q in v.items() if k != "focus"}, **({} if want is False else {"focus": "auto" if want is True else want})}
+    out = {**data, "camera": keep(data["camera"])}
+    if data.get("views"):
+        out["views"] = {k: keep(v) for k, v in data["views"].items()}
+    if own:
+        out["tracks"] = {k: v for k, v in data["tracks"].items() if not k.endswith(".focus")}
+    return out
 
 
 def alive(file, known={}):
@@ -326,6 +346,7 @@ class Film:
             lasts = start+item.get("seconds", (camera or {}).get("seconds", 5))
             shape = self.doc.get("aspect") or "wide"
             data = merge(places.shot(one["place"], camera, lasts, shape), item.get("patch", {}))
+            data = watched(data, item.get("focus", self.doc.get("focus", True)))
             validate(data, SCENE, path+".scene")
             whole, one["aspect"], one["data"] = lasts, shape, data
         elif kind == ".py":
@@ -342,6 +363,7 @@ class Film:
             data = merge(old, item.get("patch", {}))
             if not self.local:
                 own_pictures(data, None if isinstance(scene, dict) else old, path+".scene")
+            data = watched(data, item.get("focus", self.doc.get("focus", True)), chosen="focus" in item)
             validate(data, SCENE, path+".scene")
             data["objects"] = dict(sorted(data["objects"].items()))
             whole, one["aspect"] = data["duration"], data.get("aspect", "wide")
@@ -484,7 +506,9 @@ class _Drawn:
         look = dict(draw["look"])
         if getattr(shot, "places", None) and look.get("subframes") == 24:
             look["subframes"] = 48                                             # as many as the glow round a thing cut from a picture wants
-        if getattr(shot, "has_focus", False) and look.get("subframes", 4) > 1:
+        elif getattr(shot, "soft", False) and look.get("subframes") in (4, 24):
+            look["subframes"] = 32 if look["subframes"] == 24 else 16 if getattr(shot, "places", None) else 8                   # a soft edge is many sharp ones
+        if getattr(shot, "has_focus", False) and not getattr(shot, "soft", False) and look.get("subframes", 4) > 1:
             look.setdefault("aperture", 6)
         plan, settings = resolve(dict(look, codec=job["codec"]), "render", job["name"], w, h, 1, job["fps"])
         shot.data["duration"] = max(shot.data["duration"], self.first+draw["seconds"])

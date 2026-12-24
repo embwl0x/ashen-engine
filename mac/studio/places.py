@@ -60,6 +60,8 @@ def second(rgb, m, body, face):
         if not len(seen): continue
         near = np.asarray(Image.fromarray(np.max(seen, 0)).resize((x1-x0, y1-y0), Image.BOX)); at = lambda q: near[int(np.clip(q[1]-y0, 0, y1-y0-1)), int(np.clip(q[0]-x0, 0, x1-x0-1))]
         if at(p) < .5: continue
+        arm = np.array(body[side+"_forearm_joint"][:2]) if side+"_forearm_joint" in body else p; tip = p+(p-arm)/max(np.hypot(*(p-arm)), 1)*.6*r; own = lambda q: m[int(np.clip(q[1], 0, h-1)), int(np.clip(q[0], 0, w-1))] > .5
+        if own(p) and (own(tip) or own((p+tip)/2)) and own((p+arm)/2): continue          # it was all there
         g = 1-np.clip((np.hypot(x[part]-p[0], y[part]-p[1])/r-1.3)/.6, 0, 1); m[part] = np.maximum(m[part], near*g)
     return m
 

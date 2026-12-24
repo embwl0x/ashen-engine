@@ -604,11 +604,12 @@ class Renderer:
             else:
                 offset = self._offsets[i]
             jitter = 2*np.asarray(offset)/self._internal
-            if self._aperture:
+            aperture = self._aperture or getattr(scene, "aperture_mm", 0)        # a scene can open its own lens
+            if aperture:
                 # Off-axis thin lens. Translate the pupil and counter-shift
                 # projection so all rays agree on the chosen focal plane.
                 at = i if lens is None else lens
-                radius = .0005*self._aperture*np.sqrt((at//2+.5)/((total+1)//2))
+                radius = .0005*aperture*np.sqrt((at//2+.5)/((total+1)//2))
                 angle = (at//2)*2.3999632297+(at%2)*np.pi
                 pupil = radius*np.array([np.cos(angle),np.sin(angle)])
                 distance = self._focus or getattr(scene,"focus_m",None) or np.linalg.norm(np.asarray(camera.target)-eye)
