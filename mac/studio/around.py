@@ -731,8 +731,18 @@ class Around(Skeleton):
         self.rest = Figure(p, o["n"], s, o["f"].reshape(-1).astype("u4")); self.rest.alive = 0; [q.setflags(write=False) for q in (self.rest.positions, self.rest.normals, s, self.rest.corners)]
         self.still = np.array([[0, 0, .9*height, 0], [0, 0, .6*height, 0], [0, 0, 0, 1], [0, 0, 0, 1]], "f4"); self.rest.worn = SimpleNamespace(set=c, seen=o["seen"], cut=-1, features=0, still=self.still); self.skins = [dict(f=o["f"])]*2
         self.bind = made["bind"] if "bind" in made else self.tied(p, piece, made["field"]); self.some = outer(p, self.bind, self.start[-1]); self.loose = bool(self.bind["loose"].max(initial=0) > 0)
-        self.stance = {"turns": self.at_ease()}; size = np.ptp(p[:o["skin"]], axis=0); self.pictures = []
+        self.palms = self.facing(p[:o["skin"]], o["piece"]); self.stance = {"turns": self.at_ease()}; size = np.ptp(p[:o["skin"]], axis=0); self.pictures = []
         self.report = dict(notes=[] if "head" in self.named else ["No joints of a person were found in these pictures, so it moves as one piece."], outline=1., width_m=round(float(size[0]), 3), depth_m=round(float(size[1]), 3), joints={l.name: len(l.joints) for l in self.limbs}, triangles=len(o["f"]))
+
+    def facing(self, p, piece):
+        """The way each palm faces in the pictures: out of the flat of the hand, on the side of the body or the front."""
+        out = {}
+        for l in self.limbs:
+            if "arm" not in l.name or len(l.joints) < 4: continue
+            a, b = l.joints[2:4]; along = (b-a)/np.linalg.norm(b-a); s = np.sign(b[0]-self.limbs[0].joints[-1][0]) or 1; to = np.array([-s, -.6, -.3]); q = p[piece == 2]; q = q[q[:, 0]*s > 0]; t = (q-a) @ along/np.linalg.norm(b-a); q = q[(t > .25) & (t < 1.6)]
+            if len(q) > 30: q = q-q.mean(0); q -= np.outer(q @ along, along); w, v = np.linalg.eigh(q.T @ q); flat = v[:, 1]; to = flat*np.sign(flat @ to) if w[1] < .7*w[2] else to
+            to = to-along*(to @ along); out[l.name] = to/np.linalg.norm(to)
+        return out
 
     def at_ease(self):
         """Pictures with the arms held out show more. Left to itself the figure lets them hang."""
@@ -742,7 +752,10 @@ class Around(Skeleton):
             j = l.joints; s = np.sign(j[-1][0]-self.limbs[0].joints[-1][0]) or 1; d = (j[1]-j[0])/np.linalg.norm(j[1]-j[0]); wide = np.degrees(np.arctan2(s*d[0], -d[2]))
             if wide < 25: continue
             to = np.array([s*np.sin(np.radians(13)), d[1]*.5, -np.cos(np.radians(13))]); to /= np.linalg.norm(to); axis = np.cross(d, to); out[l.name] = Rotation.from_rotvec(axis/np.linalg.norm(axis)*np.arccos(np.clip(d @ to, -1, 1))).as_matrix()
-            e = (j[2]-j[1])/np.linalg.norm(j[2]-j[1]); f = out[l.name] @ e; to = np.array([s*.10, -.20, -1.]); to /= np.linalg.norm(to); axis = np.cross(f, to); R = Rotation.from_rotvec(axis/max(np.linalg.norm(axis), 1e-9)*np.arccos(np.clip(f @ to, -1, 1))).as_matrix(); out[l.name+".1"] = out[l.name].T @ R @ out[l.name]
+            e = (j[2]-j[1])/np.linalg.norm(j[2]-j[1]); f = out[l.name] @ e; to = np.array([s*.10, -.20, -1.]); to /= np.linalg.norm(to); axis = np.cross(f, to); R = Rotation.from_rotvec(axis/max(np.linalg.norm(axis), 1e-9)*np.arccos(np.clip(f @ to, -1, 1))).as_matrix(); R = R @ out[l.name]; H = R
+            if l.name in self.palms:                                   # and the palm turns to the thigh, the forearm rolling with it
+                a, b = (q-to*(q @ to) for q in (R @ self.palms[l.name], np.array([-s, .25, 0]))); a = np.arctan2(np.cross(a, b) @ to, a @ b); H = Rotation.from_rotvec(to*a).as_matrix() @ R; R = Rotation.from_rotvec(to*a*.55).as_matrix() @ R; out[l.name+".2"] = R.T @ H
+            out[l.name+".1"] = out[l.name].T @ R
         return out
 
     def tied(self, p, piece, field):

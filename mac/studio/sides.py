@@ -53,7 +53,7 @@ def to_draw(sides, close=False, out=True):
 
 def ask_for(side, close=False, out=True):
     """What to tell an image tool so it draws the side that is missing."""
-    body = "Head and shoulders, the same size in the frame as the other close pictures." if close else "The whole figure from the hair to the soles with a small margin, portrait format. Standing upright, "+("both arms straight and held out to the sides at 45 degrees, fingers together, feet shoulder-width apart, so the backdrop shows between the arms and the body and between the legs." if out else "arms and legs exactly as in the other pictures.")
+    body = "Head and shoulders, the same size in the frame as the other close pictures." if close else "The whole figure from the hair to the soles with a small margin, portrait format. Standing upright, "+("both arms straight and held out to the sides at 45 degrees, hands open with the palms to the front, fingers together, feet shoulder-width apart, so the backdrop shows between the arms and the body and between the legs." if out else "arms and legs exactly as in the other pictures.")
     return f"The same person as in the pictures I give you, seen {words(side)}. Nothing else changes, as if only the camera walked round: the same face, hair, clothes and light. {body} Level camera far away with a long lens. Plain dark backdrop, no floor, no shadow, no text."
 
 
