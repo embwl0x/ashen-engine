@@ -55,11 +55,11 @@ Use `--near face` for the face.
 
 ### Skin
 
-A person's skin needs no settings. Pores open on the nose and cheeks, lips and knuckles crease, the nose, ears and knuckles run redder, and palms are paler on dark skin. The marks stay in place when the figure moves. Four words in `measures` change it.
+A person's skin needs no settings. Pores open on the nose and cheeks, lips and knuckles crease, the nose, ears and knuckles run redder, and palms are paler on dark skin. The marks stay in place when the figure moves, and a `smile` creases the corners of the eyes. Four words in `measures` change it.
 
 | Word | What it does |
 | --- | --- |
-| `age` | 0 is a young adult, 0.5 about fifty and 1 about eighty. Adds folds to the face and neck, finer lines everywhere, thinner lips, veins and sun spots. Hair keeps its color, so make it gray yourself. |
+| `age` | 0 is a young adult, 0.5 about fifty and 1 about eighty. Adds folds to the face and neck, hollow cheeks and temples, a softer jaw, finer lines everywhere, thinner lips, veins and sun spots. Hair keeps its color, so make it gray yourself. |
 | `freckles` | 0 for none to 1 for many, mostly where the sun reaches |
 | `pores` | 1 is usual, 0 hides them and 1.6 opens them wide |
 | `oil` | 1 is usual, 0 is dry and powdered, 1.6 shines on the nose, cheeks and forehead |

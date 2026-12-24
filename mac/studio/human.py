@@ -63,14 +63,17 @@ def head(m):
         {"paint": "#2e1914", "on": "front", "path": EYE[1:7], "width": .10, "strength": .8, "mirror": True}, {"paint": "#7a4a3d", "on": "front", "path": EYE[7:11], "width": .08, "strength": .45, "mirror": True},      # where the lashes grow
         {"paint": "#5d2c22", "shape": "ball", "at": [.54*nose, -10.3, -3.95], "size": [.24, .42, .26], "width": .14, "mirror": True},
         *([{"paint": "#4a1d1c", "look": "lip", "shape": "ball", "at": [0, -8.4, -6.6], "size": [2.6, 1.35, 1.2], "width": .25, "strength": .9}] if apart else []),
-        {"paint": "#b8685d", "look": "lip", "on": "front", "outline": by(LIPS, GLAD), "width": .30, "strength": .72-.24*low},
+        {"paint": "#b8685d", "look": "lip", "on": "front", "outline": by(LIPS, GLAD), "width": .13, "strength": .70-.24*low},
+        {"swell": .022, "on": "front", "path": by(LIPS[:7], GLAD[:7]), "width": .16},                                                                   # the fine ridge where the lips begin
     ]
-    return receded(s+aged(min(m["age"], 1.)))+ear(m)
+    return receded(s+aged(min(m["age"], 1.), glad))+ear({**m, "ears": m.get("ears", 1)*(1+.10*min(m["age"], 1.))})
 
 
-def aged(k):
-    """The folds that the years leave in a face, from the first faint ones to about eighty. They follow what the face does."""
-    if k < .05: return []
+def aged(k, glad=0.):
+    """The folds that the years leave in a face, from the first faint ones to about eighty. They follow what the face does,
+    and a smile brings some of them to any face."""
+    corners = max(k, .55*min(glad, 1.))
+    if corners < .05: return []
     line = lambda much, wide, path, **o: {"crease": much*k, "path": path, "width": wide, "on": "front", "mirror": True, "sharp": False, **o}
     brow = lambda z, w, dip: [[x*w, z+dip*np.cos(x*3.1)+.10*np.sin(x*7+z)] for x in np.linspace(-1, 1, 9)]
     return [*(line(d, .20, brow(z, w, dip), mirror=False) for z, w, dip, d in ((3.15, 2.7, .16, .040), (4.0, 3.5, .20, .055), (4.95, 3.3, .17, .048), (5.8, 2.4, .12, .030))),
@@ -78,9 +81,11 @@ def aged(k):
             {"swell": -.16*k, "on": "front", "path": [[2.05, -3.7], [2.75, -4.7], [3.25, -5.7], [3.45, -6.5]], "width": .75, "mirror": True}, line(.10, .24, [[1.75, -3.55], [2.4, -4.45], [2.95, -5.4], [3.2, -6.3]]),
             line(.09, .24, [[2.75, -6.75], [3.0, -7.6], [2.9, -8.6]]), line(.05, .22, [[-1.5, -8.55], [0, -8.35], [1.5, -8.55]], mirror=False),                                      # beside the mouth and above the chin
             {"swell": .07*k, "on": "front", "path": [[2.2, -.98], [3.0, -1.16], [3.9, -1.0]], "width": .42, "mirror": True}, line(.075, .18, [[1.75, -1.0], [2.4, -1.5], [3.2, -1.68], [4.2, -1.35]]), line(.04, .14, [[2.1, -1.95], [3.0, -2.2], [4.1, -1.95]]),       # under the eyes
-            *(line(d, .13, path, on="right") for d, path in ((.050, [[-6.5, .05], [-5.9, .12], [-5.1, .42]]), (.055, [[-6.5, -.18], [-5.8, -.28], [-4.9, -.26]]), (.045, [[-6.5, -.42], [-5.9, -.72], [-5.2, -1.05]]), (.030, [[-6.6, .32], [-6.0, .55], [-5.4, .98]]))),
+            *(line(d*corners/max(k, 1e-6), .13, path, on="right") for d, path in ((.050, [[-6.5, .05], [-5.9, .12], [-5.1, .42]]), (.055, [[-6.5, -.18], [-5.8, -.28], [-4.9, -.26]]), (.045, [[-6.5, -.42], [-5.9, -.72], [-5.2, -1.05]]), (.030, [[-6.6, .32], [-6.0, .55], [-5.4, .98]]))),
             *(line(.030, .10, [[x, -5.05], [x*1.04, -5.6]]) for x in (.42, .95, 1.5, 2.0)),                                                                                       # above the lip
-            {"swell": -.30*k, "on": "front", "at": [4.1, -4.9], "width": 1.7, "mirror": True}, {"swell": .22*k, "on": "front", "at": [3.7, -8.2], "width": 1.3, "mirror": True}, {"swell": -.16*k, "on": "right", "at": [-4.6, 1.6], "width": 1.5, "mirror": True}]
+            # flesh thins over the bone and hangs from it
+            {"swell": -.42*k, "on": "front", "at": [4.1, -4.9], "width": 1.8, "mirror": True}, {"swell": .34*k, "on": "front", "at": [3.75, -8.1], "width": 1.3, "mirror": True}, {"swell": -.36*k, "on": "right", "at": [-4.4, 1.9], "width": 1.7, "mirror": True},
+            {"swell": -.16*k, "on": "front", "at": [1.75, .75], "width": .7, "mirror": True}, {"swell": .13*k, "on": "front", "path": [[2.6, .95], [3.6, .95], [4.5, .55]], "width": .5, "mirror": True}, {"swell": .10*k, "on": "front", "at": [0, -3.75], "width": .6}]
 
 
 def ringed(k):
@@ -227,7 +232,7 @@ def hand(m, curl=(.22, .26, .32, .40), thumb=.2):
         p, bend = np.array([x, y, z], float), 0.; path = [[*p, r]]; side = np.sin(np.radians(splay)); joints = []
         for n, (l, turn) in enumerate(zip(long, (62, 78, 46))):
             bend += turn*c; C, Q = R(bend); d = np.array([side*C, -Q, -C]); up = np.array([side*Q, C, -Q]); w = r*(.95, .84, .74)[n]; e = r*(.90, .78, .60)[n]
-            path += [[*(p+d*l*.45-up*.04), w*.94], [*(p+d*l), e]]; p = p+d*l; joints.append((p, d, up, w))
+            path += [[*(p+d*l*.45-up*.04), w*.98], [*(p+d*l), e]]; p = p+d*l; joints.append((p, d, up, w))
         path[-1][:3] = (joints[-1][0]-joints[-1][1]*path[-1][3]*.75).tolist(); s.append({"add": "limb", "path": path, "soft": .42})
         for q, d, up, w in joints[:2]: s.append({"add": "ball", "at": q+up*.08, "size": [w*.94, w*.94, w*1.05], "soft": .22}); s += [{"crease": .035, "path": [q+up*w*.95+d*o-[.45, 0, 0], q+up*w*1.05+d*o, q+up*w*.95+d*o+[.45, 0, 0]], "width": .13} for o in (-.16, .05, .24)]
         s += nail(*joints[-1][:3], r*.60)
@@ -391,9 +396,13 @@ def complexion(looks, p, n, m):
     blood = .30*nose+.55*wings+.16*apple+.12*cheek+.32*ear+.25*chin+.55*knuckle+.55*tip+.35*palm+.35*elbow+.35*knee-.20*above-.12*brow+.30*old*(nose+.6*apple); blood = blood*(1+1.1*patch)+.30*patch+.16*wide
     ink = .22*lid+.30*bag+.10*mouth+.05*brow+.35*knuckle+.40*elbow+.40*knee+.10*throat+.18*wide*(1+old)+.10*patch-1.5*(palm+sole)*dark-.10*(palm+sole)
     skin_ = (looks[:, 5] > -9.15)[:, None]*1.; k = .42*(1-.5*dark); c = np.exp(-np.outer(blood*k, (.10, .74, .60))-np.outer(ink*(.42+.75*dark), (.46, .72, .92)))
+    nail_ = on & (looks[:, 5] < -9.15); tone = np.zeros(size); rim_ = np.zeros(size)      # a pale half moon at the root of a nail and a white edge at its end
+    for f, r in zip(("thumb", "index", "middle", "ring", "little"), (.60, *(q[5]*.60 for q in FINGERS))):
+        a, b = np.array(B["left_"+f]["points"])[-2:, :3]; d = (b-a)/np.linalg.norm(b-a); v = flat[nail_]-(b-d*r*1.25); u = v @ d/r; w = np.linalg.norm(v-np.outer(v @ d, d), axis=1); own_ = w < 2.2*r
+        tone[nail_] = np.where(own_, np.clip((-.62-u)/.12, 0, 1), tone[nail_]); rim_[nail_] = np.where(own_, np.clip((u-1.0)/.08, 0, 1), rim_[nail_])
     vein = np.zeros(size); on = (hand*back > .05) | (arm & (out_ < .2) & (p[:, 2] < E[2])) | (near((6, -4, 2.5), (1.2, 1.8, 2.4)) > .2)
     g = np.abs(grain(own[on]/[1.5, 1.5, 4.2]+.5*grain(own[on]/2, 3)[:, None], 13)-.5); vein[on] = np.clip(1-g/.035, 0, 1)*np.clip(hand[on]*back[on]*(1-knuckle[on])+.45, 0, 1)*(1-np.clip(tip[on]*2, 0, 1)); c *= np.exp(-np.outer(vein*(.10+.16*old+.05*m["male"])*(1-.6*dark), (1.3, .62, .30)))
-    c *= 1-old*np.array([.02, .045, .06]); out = looks.copy(); out[:, :3] = base*(skin_*c+(1-skin_)*(.35+.65*np.exp(-np.outer(.5*patch, (.1, .7, .5)))+0))
+    c *= 1-old*np.array([.02, .045, .06]); out = looks.copy(); out[:, :3] = base*(skin_*c+(1-skin_)*(.35+.65*np.exp(-np.outer(.5*patch, (.1, .7, .5))))); white = (.45*tone+.75*rim_)[:, None]*nail_[:, None]; out[:, :3] = out[:, :3]*(1-white)+white*(base*.45+np.array([.42, .37, .32])*(1-.35*dark))
     seed = int(np.dot(np.median(base[::97], 0), (977, 3301, 7919))*10+31*(m["male"] > .5))
     out[:, 3], out[:, 4] = told(pores, lines, oil=m["oil"]*(1-.45*old), size=m["pores"]*(1+.35*old), freckles=min(m["freckles"], 1), age=old, seed=seed); out[:, 5] = np.where(looks[:, 5] > -9.02, -9+.42*sun, looks[:, 5]); return out
 

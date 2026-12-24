@@ -1119,16 +1119,16 @@ inline float3 living(CoreVaryings in, float3 n, float3 v, float3 p, float3 base,
     // What this place is like, and the whole numbers that hold for the whole body. told() in clay.py packs them.
     const uint2 whole = uint2(max(in.finish.xy,0.f)*.25f); const float2 place = in.finish.xy-4.f*float2(whole);
     const float open = place.x, lined = place.y, oily = float(whole.x&15u)*(2.f/15.f), size = float(whole.x>>4u&15u)*(2.f/15.f), freckled = float(whole.x>>8u&15u)/15.f, old = float(whole.y&15u)/15.f;
-    const float wet = saturate((-in.finish.z-9.f)*2.5f), sun = saturate((in.finish.z+9.f)*2.4f);
+    const float wet = smoothstep(.22f,.62f,(-in.finish.z-9.f)*2.5f), sun = saturate((in.finish.z+9.f)*2.4f);
     const float3 home = in.rest*1000.f, own = float3(dot(home,float3(.36f,.48f,-.8f)),dot(home,float3(-.8f,.6f,0.f)),dot(home,float3(.48f,.64f,.6f)))+float(whole.y>>4u)*float3(37.7f,91.3f,53.9f);   // millimetres on the body at rest, and nobody has the marks of another
     const float foot = max(length(dfdx(home)),length(dfdy(home)))/min(2.f,sqrt(max(1.f,view.shutter.w)));
     // Pores, the net of furrows between them and the creases that movement leaves. Each goes before it is too small to see.
     const float fine = 1.f-smoothstep(.07f,.34f,foot), mid = 1.f-smoothstep(.22f,.9f,foot), broad = 1.f-smoothstep(.8f,3.f,foot);
-    float height = 0.f, pit = 0.f, crease = 0.f; const float dry = 1.f-wet;
+    float height = 0.f, pit = 0.f, crease = 0.f, net_ = 0.f; const float dry = 1.f-wet;
     if (mid > 0.f) {
         float3 bend = float3(coreGrain(home*.45f),coreGrain(home*.45f+31.f),coreGrain(home*.45f+67.f))-.5f;
         if (fine > 0.f) {
-            SkinCell net = skinCell((home+bend*.5f)*2.3f+bend.zxy*.6f); float furrow = 1.f-smoothstep(.0f,.52f,net.next-net.near);
+            SkinCell net = skinCell((home+bend*.5f)*2.3f+bend.zxy*.6f); float furrow = 1.f-smoothstep(.0f,.52f,net.next-net.near); net_ = furrow-.4f;
             SkinCell hole = skinCell(own*1.32f+bend*.35f); float wide = (.10f+.20f*hole.dice)*(.55f+.65f*open)*size*1.32f;
             pit = (1.f-smoothstep(wide*.25f,wide,hole.near))*smoothstep(.02f,.30f,open*(.55f+hole.dice));
             height -= fine*dry*(.017f*(1.f+.9f*old)*furrow+.095f*min(open*size,1.6f)*(.4f+.6f*hole.dice)*pit); height += fine*dry*.007f*(coreGrain(home*7.f)-.5f);
@@ -1143,12 +1143,12 @@ inline float3 living(CoreVaryings in, float3 n, float3 v, float3 p, float3 base,
     }
     if (broad > 0.f) height += broad*dry*(.055f+.05f*old)*(coreGrain(home*.42f)-.5f);
     height *= .001f;
-    float3 nd = bumped(n,p,height*.7f), ns = bumped(n,p,height*1.35f);
+    const float hue = max(base.r,1e-3f), pale = smoothstep(.06f,.45f,hue), show = 1.f+.5f*pale;   // light that wanders under pale skin softens its relief
+    float3 nd = bumped(n,p,height*.8f*show), ns = bumped(n,p,height*1.35f*show);
     // Colour comes from blood below and from melanin above it, each in its own patches.
-    const float hue = max(base.r,1e-3f), pale = smoothstep(.06f,.45f,hue);
     float slow = coreGrain(own*.13f)-.5f, blotch = coreGrain(own*.42f+11.f)-.5f, dust = coreGrain(own*1.25f+23.f)-.5f;
     float blood = (.16f*slow+.22f*blotch*(1.f-smoothstep(1.f,4.f,foot))+.16f*dust*mid)*(.35f+.65f*pale)*(1.f+.2f*old), ink = .10f*(coreGrain(own*.21f+41.f)-.5f)*(1.f+.4f*old)+.07f*dust*mid;
-    ink += dry*(.19f*pit*fine+.10f*mid*crease*(.4f+old)); blood += .22f*wet*mid*crease+.10f*pit*fine;
+    ink += dry*(.19f*pit*fine+.05f*fine*net_+.10f*mid*crease*(.4f+old)); blood += .22f*wet*mid*crease+.10f*pit*fine;
     const float marks = 1.f-smoothstep(.9f,3.2f,foot);
     if (marks*dry > 0.f) {
         float ragged = .55f*(coreGrain(own*1.9f+5.f)-.5f);
@@ -1166,7 +1166,7 @@ inline float3 living(CoreVaryings in, float3 n, float3 v, float3 p, float3 base,
     float3 scattered = float3(0), shine = float3(0); const float nv = max(dot(n,v),.02f);
     // Oil gathers where pores are open and lies in patches. The down of a face catches light that grazes it.
     const float film = saturate((.10f+.55f*saturate(open*1.1f)+.16f*coreGrain(own*.06f+61.f))*oily*(.35f+1.15f*coreGrain(own*.8f+71.f))*(1.f-.7f*pit*fine)), gloss = .145f+.09f*far+.06f*coreGrain(own*.3f+83.f);
-    const float down = .055f*dry*pow(1.f-nv,3.f);
+    const float hairs = coreGrain(home*float3(6.5f,6.5f,.45f)), down = .075f*dry*pow(1.f-nv,2.8f)*mix(.7f,.35f+.8f*smoothstep(.35f,.85f,hairs),fine);
     for (int k=0; k<looks; ++k) {
         float4 dice = lifeDice(in.position.xy,at+float(k)), other = fract(lifeDice(in.position.yx+97.f,0.f)+(at+float(k))*float4(.6649f,.6127f,.5647f,.5204f));
 #if ASHEN_RT
