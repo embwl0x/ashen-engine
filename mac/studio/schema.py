@@ -102,7 +102,9 @@ LIGHT = {"direction": array(number(-1, 1)), "power": number(0, 32),
          "wind":{**array(number(-60,60),2,2),"description":"World XY velocity in m/s for hair, coats, reeds, dust, smoke and spray."},
          "color": COLOR, "ambient": number(0, 4), "fog": number(0, 2),
          "horizon": COLOR, "zenith": COLOR, "reflection_z": number(-500, 500),
-         "clouds": UNIT, "stars": UNIT}
+         "clouds": UNIT, "stars": UNIT,
+         "air": {**number(0,50),"description":"Dust in the air that shows beams from lamps and shafts of sun. 0 is clear, 1 a hazy room."},
+         "softness": {**number(0,20),"description":"Width of the sun in degrees. Wider gives softer shadows, 0.27 is the real one."}}
 TRANSFORM = {"position": XYZ, "rotation": array(number(-36000, 36000)),
              "scale": array(number(.001, 500))}
 MATERIAL = {"color": {"type": "string", "pattern": "^#[a-fA-F0-9]{6}$"},
@@ -113,7 +115,11 @@ MATERIAL = {"color": {"type": "string", "pattern": "^#[a-fA-F0-9]{6}$"},
             "emission": number(0, 16)}
 LAMP = {"position": XYZ, "to": {**XYZ,"description":"Other end of a tube light. Leave out for a round bulb."},
         "color": MATERIAL["color"], "power": number(0,1000),
-        "radius": {**number(.001,10),"description":"Bulb or tube radius in metres. Larger gives softer shadows."}}
+        "radius": {**number(.001,10),"description":"Bulb or tube radius in metres. Larger gives softer shadows."},
+        "aim": {**XYZ,"description":"A point to shine at, which makes the lamp a spotlight. Leave out to shine all round."},
+        "spread": {**number(1,175),"description":"How wide a spotlight opens, in degrees. Default 60."},
+        "air": {**number(0,100),"description":"How much this lamp shows in the air when light.air is above zero. Default 1."},
+        "show": {"type":"boolean","description":"Add the glowing bulb or tube itself."}}
 FINGERS = {**array(UNIT,5,5),"description":"Thumb, index, middle, ring, little. 0 open to 1 closed. Overrides grip on this side."}
 PALM = {**array(number(-120,120)),"description":"Hand-local X, Y, Z rotation offsets in degrees. Z twists around the wrist."}
 PERFORMANCE = {"look": number(-85,85), "nod": number(-40,40), "smile": number(-1,1),
@@ -185,8 +191,8 @@ OBJECT = {**TRANSFORM, "material": {"type": "string", "pattern": ID},
 SCENE = record({
     "version": choice("1"), "duration": number(.1, 60), "aspect": choice("wide", "portrait", "square"),
     "camera": record(CAMERA, "eye", "target"), "light": record(LIGHT),
-    "lamps":{**mapping(record(LAMP,"position"),16),
-             "description":"Bulbs and tubes that light the scene. Choose reflections or gi for their shadows. Add the glowing object separately."},
+    "lamps":{**mapping(record(LAMP,"position"),64),
+             "description":"Bulbs, tubes and spotlights that light the scene and cast soft shadows. Set show to add the glowing bulb itself."},
     "views":mapping(record(CAMERA,"eye","target"),24),
     "cuts":{**array(record({"at":number(0,60),"view":{"type":"string","pattern":ID}},"at","view"),1,128),
             "description":"Switch to a named view or camera at increasing scene times before the end. Tracks use absolute seconds."},
@@ -198,7 +204,7 @@ SCENE = record({
 
 ANIMATED = {"camera": CAMERA, "light": LIGHT, "objects": TRANSFORM,
             "materials": {k: v for k, v in MATERIAL.items() if k != "color"},
-            "lamps": {k: v for k, v in LAMP.items() if k != "color"}}
+            "lamps": {k: v for k, v in LAMP.items() if k not in ("color","show")}}
 
 
 def track_spec(name, data):

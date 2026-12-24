@@ -414,7 +414,7 @@ class Renderer:
         if not np.isfinite([plane, scene.surface_time]).all():
             raise ValueError("reflection_z and surface_time must be finite")
         casters, light = geometry[1:3]
-        lamps = np.asarray(getattr(scene, "lamps", ()), "f4").reshape(-1, 3, 4)
+        lamps = np.asarray(getattr(scene, "lamps", ()), "f4").reshape(-1, 4, 4)[:, :3]
         if len(lamps) > 16 or not np.isfinite(lamps).all():
             raise ValueError("Use up to 16 lamps with finite settings")
 

@@ -196,7 +196,7 @@ def render(shot, action, args, revision, *, renderer_type=Renderer, writer=strea
                 report["geometry"] = info
         return scene, camera
 
-    with renderer_type(w, h, 768 if size == "draft" else 2048, source=source, **settings) as renderer:
+    with renderer_type(w, h, {"draft":1024, "4k":3072}.get(size, 2048), source=source, **settings) as renderer:
         report["shader"] = renderer.shader_sha256
 
         def draw(t):
@@ -207,7 +207,7 @@ def render(shot, action, args, revision, *, renderer_type=Renderer, writer=strea
                 _,lo,hi = shot.interval(t)
             # Many samples of smooth motion: two poses go up, the GPU makes the rest.
             # Motion a line cannot follow takes a pose per sample, as does a changing cast.
-            if total>8 and interval and plan["lighting"]=="raster" and hasattr(renderer,"sweep"):
+            if total>8 and interval and hasattr(renderer,"sweep"):
                 near, far = max(lo,t-interval/2), min(hi,t+interval/2)
                 ends = [pose_at(near), pose_at(near+.4*(far-near)), pose_at(far)]
                 try:

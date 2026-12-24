@@ -8,7 +8,7 @@ import sys
 import numpy as np
 
 from ashen_core import Camera, Mesh, Scene, Sun, triangles
-from .scene import Surface, glow
+from .scene import Surface, bulb, glow
 from .world import geometry, settle, Sparks
 from . import dynamics
 from .sculpt import rotate, triangle_count
@@ -45,19 +45,35 @@ class Stage:
 
     def light(self, direction=Sun.direction, power=2, color=Sun.color,
               ambient=.39, fog=.009, horizon=Scene.horizon, zenith=Scene.zenith,
-              clouds=0, stars=0, wind=(0,0), area_position=(0,0,0), area_radius=0):
+              clouds=0, stars=0, wind=(0,0), area_position=(0,0,0), area_radius=0, air=0, softness=.27):
+        """`air` is dust that shows beams of light, about 1 in a hazy room. `softness` is how wide the sun is, in degrees."""
+        if not 0 <= air <= 50 or not 0 <= softness <= 20:
+            raise ValueError("Use air from 0 to 50 and softness from 0 to 20 degrees")
         s = self.scene
         s.sun = Sun(direction, power, color)
         s.ambient, s.fog, s.horizon, s.zenith = ambient, fog, horizon, zenith
         s.clouds, s.stars = clouds, stars
         s.wind, s.area_position, s.area_radius = wind,area_position,area_radius
+        s.air, s.softness = air, softness
 
-    def lamp(self, pos, color="#ffd2a0", power=1, radius=.03, to=None):
-        """Light the scene from a glowing ball, or from a tube that ends at `to`. Add the bulb itself separately."""
+    def lamp(self, pos, color="#ffd2a0", power=1, radius=.03, to=None, *, aim=None, spread=60, air=1, show=False):
+        """Light the scene from a glowing ball, or from a tube that ends at `to`.
+
+        `aim` is a place to point a spotlight at and `spread` how wide it opens, in degrees.
+        `show` adds the bulb or tube itself. `air` is how much this lamp shows in dusty air."""
         ends = np.array([pos, pos if to is None else to], float)
         if ends.shape != (2, 3) or not np.isfinite(ends).all() or not 0 < radius <= 10 or not 0 <= power <= 1e6:
             raise ValueError("A lamp needs finite positions, a radius up to 10 metres and a positive power")
-        self.scene.lamps = getattr(self.scene, "lamps", [])+[glow(ends[0], color, power, radius, ends[1])]
+        if aim is not None and (np.shape(aim) != (3,) or not np.isfinite(np.asarray(aim, float)).all() or not 1 <= spread <= 175):
+            raise ValueError("Aim a lamp at a point (x, y, z) and open it from 1 to 175 degrees")
+        if not 0 <= air <= 100:
+            raise ValueError("Use air from 0 to 100 for a lamp")
+        lamps = getattr(self.scene, "lamps", [])
+        self.scene.lamps = lamps+[glow(ends[0], color, power, radius, ends[1], aim, spread, air)]
+        if show:
+            mesh, look, at, turn = bulb(ends[0], color, power, radius, ends[1])
+            one = self.add(mesh, color, at, name=f"lamp{len(lamps)}", emission=look.emission, shadow=False, traced=False)
+            one.transform = turn
 
     def add(self, shape, color="#ffffff", pos=(0, 0, 0), scale=1, rot=(0, 0, 0),
             *, name=None, tag=0, emission=0, roughness=.55, metallic=0, grain=0,
