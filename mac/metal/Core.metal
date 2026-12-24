@@ -47,7 +47,7 @@ struct CorePaint {
     float4 color;        // rgb, opacity
     float4 matter;       // roughness, metal, strength of the creases, -1 where green points down
     float4 light;        // glow rgb, how light passes: 0 not, 1 through holes, 2 as through gauze
-    float4 spare;
+    float4 flow;         // how much light runs along the streaks of a picture, how far their dots move with it, how fast
 };
 
 // A mesh stays on the GPU in its own coordinates. A pose is only a list of
@@ -290,6 +290,28 @@ template <typename Blur> inline CoreLook coreLook(const device CorePaint &q, flo
     float3 glow = is_null_texture(q.glow) ? float3(1) : q.glow.sample(coreWrap,uv,blur).rgb;
     return {base.rgb*q.color.rgb*ink.rgb, glow*q.light.rgb, base.a*q.color.a*ink.a,
             clamp(finish.r*q.matter.x,.03f,1.f), finish.g*q.matter.y, mix(1.f,finish.b,q.matter.z)};
+}
+
+// Light runs along the bright streaks of a picture, and their dots move with it. `finish` holds how much of a
+// streak a spot is and how far along it lies, as the sine and cosine of an angle, so the way it runs is the slope.
+template <typename Blur> inline float3 coreFlow(const device CorePaint &q, float2 uv, float t, float much, Blur blur) {
+    float3 base = q.base.sample(coreWrap,uv,blur).rgb;
+    float2 size = float2(q.finish.get_width(),q.finish.get_height());
+    float3 here = q.finish.sample(coreWrap,uv,level(0.f)).xyz;
+    float2 turn = here.yz*2.f-1.f;
+    float streak = here.x*much;
+    if (streak < .004f) return base;
+    float2 right = q.finish.sample(coreWrap,uv+float2(2.f/size.x,0.f),level(0.f)).yz*2.f-1.f;
+    float2 down = q.finish.sample(coreWrap,uv+float2(0.f,2.f/size.y),level(0.f)).yz*2.f-1.f;
+    float2 way = float2(turn.y*right.x-turn.x*right.y,turn.y*down.x-turn.x*down.y);
+    way *= rsqrt(max(dot(way,way),1e-7f));
+    // Two copies slide along and take turns, each unseen while it jumps back.
+    float angle = atan2(turn.x,turn.y), pace = t*q.flow.z;
+    float2 slide = fract(float2(0.f,.5f)+pace*.55f+.5f*turn.x)-.5f;
+    float3 a = q.base.sample(coreWrap,uv-way*(slide.x*q.flow.y)/size,blur).rgb, b = q.base.sample(coreWrap,uv-way*(slide.y*q.flow.y)/size,blur).rgb;
+    base = mix(base,mix(b,a,1.f-2.f*abs(slide.x)),saturate(streak*1.6f));
+    float first = pow(.5f+.5f*cos(angle-pace*2.4f),6.f), next = pow(.5f+.5f*cos(2.f*angle-pace*3.7f+1.f),8.f);
+    return base*(1.f+streak*(1.9f*first+.9f*next-.3f));
 }
 
 inline float4 coreInk(const device CoreObject &o, uint i) {
@@ -1364,6 +1386,10 @@ fragment CoreSurfaceResult coreSurface(CoreVaryings in [[stage_in]],
     // Many samples add up to a finer picture than one of them could hold.
     const float finer = -.5f*log2(clamp(view.shutter.w,1.f,8.f));
     CoreLook look = coreLook(paint,in.wrap,in.ink,bias(finer));
+    if (paint.flow.x > 0.f) {
+        look.color = coreFlow(paint,in.wrap,view.zenithAndTime.w,paint.flow.x*in.finish.y,bias(finer))*paint.color.rgb*in.ink.rgb;
+        look.rough = paint.matter.x;
+    }
     base *= look.color;
     roughness = look.rough;
     metalness = look.metal;

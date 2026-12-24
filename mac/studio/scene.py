@@ -27,9 +27,9 @@ class Surface(Material):
             raise Problem("material","Use transmission and brush in 0..1, thickness in 0..0.255 metres")
 
 
-def pictured(bright=1.):
-    """The finish of a picture that keeps its own light."""
-    return Surface("#%02x%02x%02x" % ((round(255*bright),)*3), roughness=0)
+def pictured(bright=1., life=1.):
+    """The finish of a picture that keeps its own light. How metallic it is says how much light runs along its streaks."""
+    return Surface("#%02x%02x%02x" % ((round(255*bright),)*3), roughness=0, metallic=min(1., life))
 
 
 def sample(keys, t, smooth):
@@ -315,7 +315,7 @@ class Shot:
                 made = self.places[key]
                 shown[key] = made.at(time,item.get("life",1),item.get("only"),item.get("without",()),item.get("blinks"))
                 (_, mesh, bright, shift), look = shown[key][0], None
-                look = pictured(bright)
+                look = pictured(bright, item.get("life",1))
             if item["shape"] == "model":                                  # it brings its own colours
                 look = Surface("#ffffff", emission=look.emission)
             if item["shape"] == "picture":
@@ -362,7 +362,7 @@ class Shot:
         for key in self.places:
             item = p["objects"][key]
             for _, mesh, bright, shift in shown[key][1:]:
-                one = scene.add(mesh, pictured(bright), casts_shadow=False, **{k: item[k] for k in ("position","rotation","scale") if k in item})
+                one = scene.add(mesh, pictured(bright, item.get("life",1)), casts_shadow=False, **{k: item[k] for k in ("position","rotation","scale") if k in item})
                 one.position = one.transform @ shift+one.position
         return scene, self.lens(camera)
 
