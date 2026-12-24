@@ -193,6 +193,15 @@ In a scene a place is one object, and a [film](FILMS.md) takes its scene as a sh
 
 In Python use `s.place("citadel")` or `s.place("citadel", (0, 40, 0), only="cathedral")`.
 
+A person, a model or anything else you add to a place stands in it. It throws its shadow on the floor and the walls of the picture, the floor gets darker where a foot or a box touches it, and [lamps](STUDIO.md#lamps) light the picture too. Where nothing stands in the way, the picture stays as it was.
+
+```json
+"city": {"shape": "place", "place": "citadel", "material": "floor"},
+"hero": {"shape": "person", "material": "floor", "position": [0, 9, 0]}
+```
+
+The floor of the picture is at height 0. Leave out `direction`, `power`, `ambient` and `softness` in `light` and they come from the picture. The engine reads the shadow beside something that stands on the floor. Without a clear one it takes the brightest lamp or window, and without that a soft light from above. If the new shadows fall another way than the ones in the picture, set `light.direction`, which points toward the light. A scene has a little haze unless it says otherwise, so send `"light": {"fog": 0}` to keep the distance as clear as in the picture.
+
 What works well:
 
 - Large pictures. One 2,000 pixels wide stays sharp when the camera goes close.

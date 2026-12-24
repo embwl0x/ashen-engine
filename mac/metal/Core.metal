@@ -1459,6 +1459,54 @@ inline float3 living(CoreVaryings in, float3 n, float3 v, float3 p, float3 base,
 #endif
 #endif
 
+#if ASHEN_PLACE
+// A picture already holds its own light, so what a scene adds only changes it by a ratio: the light that still gets
+// here over the light that would without it. Nothing in the way makes that exactly one. `n` is the way the layer
+// really lies, since its own normals only face the camera, and `lit` how much of the sun is left. Layers of a place
+// throw no shadow and rays pass them by, so none of this can come from the picture itself. `shade` is how bright the
+// floor is where the picture shows a shadow on it. There the sun is gone already, and all light left comes from around.
+inline float3 placeLight(float3 base, float shade, float3 p, float3 n, float lit, float3 clip, float2 pixel, constant CoreView &view
+#if ASHEN_RT
+                         ,CoreWorld sceneAS, const device CoreObject *mesh
+#endif
+                         ) {
+    const CoreEmitter emitter = coreEmitter(p,view);
+    const float slant = saturate(dot(n,emitter.direction));
+    float3 sun = emitter.energy*slant*smoothstep(0.f,.16f,slant); // a wall the light only grazes shows no hard shadow
+    const float3 sky = view.sunlightAndAmbient.w*mix(float3(.50,.43,.39),float3(.81,.94,1.13),.5f+.5f*n.z), tone = float3(.2126f,.7152f,.0722f);
+    sun *= saturate((1.f-shade/max(dot(base,tone),1e-5f))*dot(sun+sky,tone)/max(dot(sun,tone),1e-5f));
+    float shut = 0.f;
+    float3 more = float3(0);
+#if ASHEN_RT
+    if (emitter.spread > 0.f) lit = slant > 0.f ? emitterVisibility(p,n,emitter.direction,pixel,view,sceneAS,mesh) : 1.f;
+    const int looks = view.shutter.w > 8.f ? 2 : view.shutter.w > 2.f ? 8 : 64, glows = min(looks,24);
+    const float far = 3.f; // metres. What is further off than this takes away too little light to see
+    const float3 reach = far*float3(length(float3(view.sunMatrix[0].x,view.sunMatrix[1].x,view.sunMatrix[2].x)),
+                                    length(float3(view.sunMatrix[0].y,view.sunMatrix[1].y,view.sunMatrix[2].y)),
+                                    length(float3(view.sunMatrix[0].z,view.sunMatrix[1].z,view.sunMatrix[2].z)));
+    const bool near = view.viewportAndFlags.z > 0.f && all(abs(clip) < 1.f+reach); // the sun's map ends where the last thing does
+    const float3 side = brushAxis(n), other = cross(n,side);
+    for (int k=0; k<looks; ++k) {
+        const float at = view.shutter.z*float(looks)+float(k);
+        if (near) {
+            const float2 two = coreScatter(pixel,at);
+            const float r = sqrt(two.x), a = 6.2831853f*two.y;
+            const float3 way = n*sqrt(1.f-two.x)+r*(cos(a)*side+sin(a)*other);
+            // What was pictured stood on a floor already, so another one under it takes nothing away.
+            if (way.z > 0.f) shut += 1.f-emitterRay(p+n*.0015f,p+way*(far*sqrt(coreShuffle(pixel+23.f,at))),sceneAS,mesh);
+        }
+        if (k < glows && view.room.x > 0.f) more += lampBounce(p,n,sceneAS,mesh,view,coreShuffle(pixel.yx+7.f,at));
+    }
+    shut /= float(looks);
+    more /= float(glows);
+#endif
+    // How much of a lamp the surface gives back follows from how bright it is in the light it has.
+    const float3 still = sun*lit+sky, full = max(sun+sky,float3(1e-5f));
+    shut *= dot(sky,tone)/max(dot(still,tone),1e-5f);
+    return base*(1.f-sun*(1.f-lit)/full)*(1.f-shut)+min(base/full,float3(.9f))*more;
+}
+#endif
+
 #if ASHEN_PAINT && ASHEN_VEIL
 #define ASHEN_PARTLY 1
 // Which of the samples of a pixel a see-through surface covers.
@@ -1496,7 +1544,7 @@ fragment CoreSurfaceResult coreSurface(CoreVaryings in [[stage_in]],
     float4 lightClip = in.lightClip;
     const float side = float(shadow.get_width()), whole = 2.f/length(float3(view.sunMatrix[0].x,view.sunMatrix[1].x,view.sunMatrix[2].x));
     const float deep = 2.f/length(float3(view.sunMatrix[0].z,view.sunMatrix[1].z,view.sunMatrix[2].z)); // metres from front to back
-    if (in.finish.z < 0.f) {
+    if (in.finish.z < 0.f && !ASHEN_PLACE) {
         // An offset along the sculpted normal reduces self-shadow speckle on
         // features whose thickness is close to a single shadow-map texel.
         lightClip += view.sunMatrix * float4(normalize(in.normal)*.0013f,0);
@@ -1513,7 +1561,7 @@ fragment CoreSurfaceResult coreSurface(CoreVaryings in [[stage_in]],
     }
 #endif
     float lit = coreVisibility(lightClip, coreShuffle(in.position.yx+5.f,view.shutter.z), view, shadow, slopes);
-    if (in.finish.z < 0.f && view.viewportAndFlags.z > 0.f) {
+    if (in.finish.z < 0.f && !ASHEN_PLACE && view.viewportAndFlags.z > 0.f) {
         // Smooth the contact transition over the cheek and under the eyebrows.
         const uint level = coreLevel(lightClip.xy,view,side,8.f/side,.002f);
         const float2 at = (lightClip.xy*view.level[level].xy+view.level[level].zw)*.5f+.5f;
@@ -1630,6 +1678,17 @@ fragment CoreSurfaceResult coreSurface(CoreVaryings in [[stage_in]],
     }
 #else
     if (in.finish.z < -7.5f && in.finish.z > -8.5f && in.finish.x < .5f) { unlit = true; base = onScreen(base,view); }
+#endif
+#if ASHEN_PLACE
+    // Light that runs along a streak is its own, and so is a layer that glows.
+    if (in.finish.x < .2f) {
+        const float own = paint.flow.x > 0.f ? saturate(1.6f*paint.flow.x*paint.finish.sample(coreWrap,in.wrap,bias(finer)).x) : 0.f;
+        base = mix(placeLight(base,in.finish.x*(.5f/.19f)/view.weather.w,ground,level_,lit,in.lightClip.xyz,in.position.xy,view
+#if ASHEN_RT
+                              ,sceneAS,mesh
+#endif
+                              ),base,own);
+    }
 #endif
     // ASHEN_MATERIAL
     if (clear > 0.f && coreShuffle(in.position.xy,view.shutter.z) < clear) { discard_fragment(); unlit = true; }

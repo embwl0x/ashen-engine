@@ -29,9 +29,10 @@ class Surface(Material):
             raise Problem("material","Use transmission and brush in 0..1, thickness in 0..0.255 metres")
 
 
-def pictured(bright=1., life=1.):
-    """The finish of a picture that keeps its own light. How metallic it is says how much light runs along its streaks."""
-    return Surface("#%02x%02x%02x" % ((round(255*bright),)*3), roughness=0, metallic=min(1., life))
+def pictured(bright=1., life=1., takes=0.):
+    """The finish of a picture that keeps its own light. How metallic it is says how much light runs along its streaks, and how
+    rough how it takes a shadow, see `Place.takes`."""
+    return Surface("#%02x%02x%02x" % ((round(255*bright),)*3), roughness=takes, metallic=min(1., life))
 
 
 def sample(keys, t, smooth):
@@ -286,6 +287,11 @@ class Shot:
         p = pose(self.data, time)
         dynamics.apply_drops(self.drops,p,time)
         light = p["light"]
+        inside = next((k for k in self.places if not p["objects"][k].get("only")), None)
+        if inside and not light.get("area_radius"):                       # what the scene leaves out about its light, the picture tells
+            told = self.places[inside].sunlight
+            for word, v in dict(told, direction=rotate(*p["objects"][inside].get("rotation",())) @ told["direction"]).items():
+                light.setdefault(word, v)
         sun = Sun(**{k: light.pop(k) for k in ("direction", "power", "color") if k in light})
         clouds, stars = light.pop("clouds", 0), light.pop("stars", 0)
         wind = light.pop("wind",[0.,0.])
@@ -350,7 +356,7 @@ class Shot:
                 made = self.places[key]
                 shown[key] = made.at(time,item.get("life",1),item.get("only"),item.get("without",()),item.get("blinks"))
                 (_, mesh, bright, shift), look = shown[key][0], None
-                look = pictured(bright, item.get("life",1))
+                look = pictured(bright, item.get("life",1), mesh.takes)
             if item["shape"] == "model":                                  # it brings its own colours
                 look = Surface("#ffffff", emission=look.emission)
             if item["shape"] == "picture":
@@ -401,7 +407,7 @@ class Shot:
         for key in self.places:
             item = p["objects"][key]
             for _, mesh, bright, shift in shown[key][1:]:
-                one = scene.add(mesh, pictured(bright, item.get("life",1)), casts_shadow=False, **{k: item[k] for k in ("position","rotation","scale") if k in item})
+                one = scene.add(mesh, pictured(bright, item.get("life",1), mesh.takes), casts_shadow=False, **{k: item[k] for k in ("position","rotation","scale") if k in item})
                 one.position, one.owner = one.transform @ shift+one.position, key
         if "layout" in self.data:
             for i, (key, one) in enumerate(zip([*p["objects"], *(getattr(one, "owner", None) for one in scene.objects[len(p["objects"]):])], scene.objects)):

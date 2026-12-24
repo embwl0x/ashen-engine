@@ -8,7 +8,7 @@ Points are in pixels of the picture. From these the floor lies flat, the walls r
 its own distance with its own relief, and what it hid is painted in behind it. Seen from where the picture was taken
 it is the picture again, to the pixel. Life is a sum of slow waves the GPU adds up, so a place costs no more in motion."""
 import ctypes as ct
-from functools import lru_cache
+from functools import cached_property, lru_cache
 from hashlib import sha1
 import json
 from pathlib import Path
@@ -372,6 +372,37 @@ class Place:
         if t is None: return [self.w/2, self.h/2]
         c, r = t.head(); neck = t.joints.get("neck_1_joint"); return [float(v) for v in (neck+[0, 1.2*r] if neck is not None else c+[0, 2.4*r])]
 
+    # ---- the light it was taken in ----------------------------------------------------------------------
+    @property
+    def sunlight(self): return self.told[0]
+
+    @cached_property
+    def told(self):
+        """The light for what is put into it, as far as the picture tells, and how bright the floor is where a shadow lies on it.
+        A thing that stands on the floor has its shadow there, and that says where the light comes from and how strong it is.
+        Without one, what shines brightest in the picture is the light, and without that it is soft and from above. How bright
+        the floor and the rest are says how much there is of it."""
+        h, w, room, lens = self.h, self.w, self.room, self.lens; k = max(1., max(h, w)/600); H, W = round(h/k), round(w/k); less = lambda a: np.asarray(Image.fromarray(a.astype("f4")).resize((W, H), Image.BOX)); y, x = np.mgrid[:H, :W]+.5; d = lens.rays(x*w/W, y*h/H)
+        shown = sum(q*less(light(self.rgb[..., c])) for c, q in enumerate((.2126, .7152, .0722))); s = np.clip((shown-.34)/.66, 0, .88); L = np.where(shown > .34, .34+.66*s/(1-s), shown); cover = np.zeros((H, W), bool)          # before the finishing curve
+        for t in self.things.values(): cover |= less(t.mask > .1) > 0
+        floor = (room.floor(d) <= room.wall(d)) & ~binary_dilation(cover, iterations=2); G = np.log(np.maximum(blur(L, 1.), 2e-3)); round_ = np.arange(48)*np.pi/24; c, s = np.cos(lens.pitch), np.sin(lens.pitch); best = 0, None; shade = 0.
+        for t in self.things.values():
+            if t.hangs or t.cut or "away" in t.q or not floor.any(): continue
+            r = .5*t.wide+t.tall*np.linspace(0, 2.5, 26); X, Y = np.cos(round_)[:, None]*r+t.at[0], np.sin(round_)[:, None]*r+t.at[1]+.35*t.wide; ahead = np.maximum(Y*c+lens.eye*s, 1e-3); px, py = (w/2+X/ahead*lens.f)/k, (h/2-(Y*s-lens.eye*c)/ahead*lens.f)/k
+            i, j = np.clip(py, 0, H-1).astype(int), np.clip(px, 0, W-1).astype(int); ok = (Y > .2) & (px > 1) & (py > 1) & (px < W-2) & (py < H-2) & floor[i, j]; g = np.where(ok, G[i, j], 0); n = ok[:, :7].sum(1)
+            if (n > 2).sum() < 12: continue                                    # too little of the floor round it is in the picture
+            near = g[:, :7].sum(1)/np.maximum(n, 1); lit = np.percentile(near[n > 2], 70); dark = np.where(n > 2, lit-near, 0); top = float(dark.max()); on = dark > .6*top
+            if top < max(.35, best[0]) or on.mean() > .4: continue             # dark on one side only is a shadow, dark all round is the floor
+            way = float(np.angle((dark*on) @ np.exp(1j*round_))); line = round(way/(np.pi/24)) % 48; line = line if on[line] else int(dark.argmax()); deep = np.flatnonzero(ok[line] & (lit-g[line] > .5*top)); long = r[deep[-1]]-.5*t.wide if len(deep) else t.tall
+            shade = 1.15*float(np.exp(lit-1.3*top)); best = top, (-np.cos(way), -np.sin(way), float(np.clip(.7*t.tall/max(long, 1e-3), .45, 2.1)))          # its first part is hidden behind the thing, so it looks shorter than it is
+        shine = smooth(shown, .6, .95); p = lens.at+d*room.reach(d)[..., None]; shine = shine*(p[..., 2] > .8*lens.eye)
+        if best[1]: way, share, wide = best[1], 1-np.exp(-1.3*best[0]), .8
+        elif shine.mean() > .0015:
+            v = p-[0, min(6., .6*float(room.wall(lens.rays(w/2, h/2)))), 1]; v = ((v/np.linalg.norm(v, axis=2)[..., None])*shine[..., None]).sum((0, 1)); way, share, wide = (v[0], v[1], max(v[2], .55*float(np.hypot(*v[:2])))), .4, 2.
+        else: way, share, wide = (-.35, -.45, .82), .3, 2.5
+        way = np.array(way)/np.linalg.norm(way); all_ = float(np.clip(np.mean([np.median(L[floor])/.2, np.percentile(L, 90)/.5] if floor.any() else np.percentile(L, 90)/.5), .45, 1.8))
+        return dict(direction=[round(float(v), 3) for v in way], power=round(float(all_*share/way[2]), 3), ambient=round(float(all_*(1-share)/.93), 3), softness=wide), shade
+
     # ---- layers ----------------------------------------------------------------------------------------
     def build(self):
         """Cut the picture into layers and paint what each one hid. Slow, so it is kept on disk."""
@@ -447,6 +478,12 @@ class Place:
             if q.get("eye"): self.solids[n, "open"] = Solid(p, face, wrap, f, Paint([np.zeros((4, 4, 4), "u1"), None, None, None], [1, 1, 1, 1, .5, 0, 0, 1, 0, 0, 0, 2, 0, 0, 0, 0]))
         self.moving = bool(meta.get("flow")) or any(q["waves"] or q.get("eye") for q in self.layers); return self
 
+    def takes(self, name):
+        """How a layer takes a shadow, one number for the GPU. .3 is light itself, on which none falls: what glows, and a backdrop
+        without a floor, which is mostly sky. Less than .2 tells how bright its floor is in the shade, so that nothing there gets
+        any darker: a shadow in the shadow of a house would be one too many."""
+        q = self.things[name].q if name else {}; return .3 if (q.get("halo") or "glow" in q.get("does", []) if name else self.room.flat) else 0. if name else .19*min(1., 2*self.told[1])
+
     def parts(self, only=None, without=()):
         only = [only] if isinstance(only, str) else only
         for n in (*(only or ()), *without):
@@ -466,7 +503,7 @@ class Place:
             if q["part"] and "glow" in self.things[q["part"]].q.get("does", []) and life: glow = 1-.13*life*(.5+.3*np.sin(5.1*t)+.2*np.sin(12.7*t+1))
             moves = [(a, n, float(life*np.sin(pace*t+start))) for a, n, pace, start in q["waves"]] if life else []; mesh = solid
             if q["looks"] is not None: mesh = Moved(solid, None, None, q["looks"], moves, solid.positions[::max(1, len(solid.positions)//400)])
-            mesh.alive = 8; out.append((q["name"], mesh, glow, -shift))
+            mesh.alive, mesh.takes = 8, self.takes(q["part"]); out.append((q["name"], mesh, glow, -shift))
         return out
 
     def joints(self, only=None):
