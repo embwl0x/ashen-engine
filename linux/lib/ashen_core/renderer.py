@@ -31,9 +31,9 @@ FILM = {"integrate": ("screen.vert", "integrate.frag"), "highlights": ("screen.v
 SCREEN = {"light": ("screen.vert", "light.frag"), "ao": ("screen.vert", "ao.frag"), "ssr": ("screen.vert", "ssr.frag"),
           "gi": ("screen.vert", "gi.frag"), "compose": ("screen.vert", "compose.frag")}
 TRACED = {"ssr.frag", "gi.frag"}  # these also take the shared "trace" section
-VIEW_VECTORS = 21
-VERTEX = "3f 3f 3f 3f 1f 1f 1f"
-ATTRIBUTES = ("point", "normal", "albedo", "finish", "reflection", "emission", "tag")
+VIEW_VECTORS = 71
+VERTEX = "3f 3f 3f 3f 1f 1f 1f 1f"
+ATTRIBUTES = ("point", "normal", "albedo", "finish", "reflection", "emission", "tag", "optics")
 LOCAL = " 3f", ("local",)  # only for a hook that reads in.local
 
 
@@ -165,6 +165,9 @@ class Renderer:
         self._lock = RLock()
         self._resources = ExitStack()
         self._mirror = None
+        self._uploads = ExitStack()
+        self._resources.callback(self._uploads.close)
+        self._geometry_key = self._packed = self._loaded = self._surface = None
         if source is None:
             source = SOURCE.read_bytes()
         self.shader_sha256 = sha256(source.encode() if isinstance(source, str) else source).hexdigest()
@@ -270,25 +273,27 @@ class Renderer:
         self.depth.compare_func = ""
         self.depth.filter = gl.NEAREST, gl.NEAREST
         self.depth.repeat_x = self.depth.repeat_y = False
-        self.direct, self.ambient, self.normals, self.material, self.mirror_term, self.hook = (
-            texture() for _ in range(6))
+        self.direct, self.ambient, self.normals, self.material, self.mirror_term, self.hook, self.lean = (
+            texture() for _ in range(7))
         self.camera_target = self._keep(ctx.framebuffer(
-            [self.direct, self.ambient, self.normals, self.material, self.mirror_term, self.hook], self.depth))
+            [self.direct, self.ambient, self.normals, self.material, self.mirror_term, self.hook, self.lean], self.depth))
         self.resolved = None
         self.occlusion, self.reflections, self.bounce = texture(4, "f1"), texture(), texture()
-        self.lit = texture()
+        self.lit, self.behind = texture(), texture()
         self.sky_panorama = self._keep(ctx.texture((512, 256), 4, dtype="f2"))
         self.sky_panorama.repeat_x, self.sky_panorama.repeat_y = True, False
         self.sky_panorama.build_mipmaps()
         self.sky_panorama.filter = gl.LINEAR_MIPMAP_LINEAR, gl.LINEAR
         self.sky_target = self._keep(ctx.framebuffer([self.sky_panorama]))
-        self.lit.build_mipmaps()
-        self.lit.filter = gl.LINEAR_MIPMAP_LINEAR, gl.LINEAR
+        for t in (self.lit, self.behind):
+            t.build_mipmaps()
+            t.filter = gl.LINEAR_MIPMAP_LINEAR, gl.LINEAR
+        self.behind_target = self._keep(ctx.framebuffer([self.behind]))
         self.screen_targets = {name: self._keep(ctx.framebuffer([t])) for name, t in
                                (("light", self.lit), ("ao", self.occlusion), ("ssr", self.reflections), ("gi", self.bounce),
                                 ("compose", self.color))}
         units = dict(depthMap=5, directMap=6, ambientMap=7, normalMap=8, materialMap=9, mirrorMap=10,
-                     occlusionMap=11, reflectionMap=12, bounceMap=13, litMap=14, skyMap=15, hookMap=4)
+                     occlusionMap=11, reflectionMap=12, bounceMap=13, litMap=14, skyMap=15, hookMap=4, leanMap=3, behindMap=2)
         for name in SCREEN:
             for uniform, unit_ in units.items():
                 _set(self.programs[name], uniform, unit_)
@@ -353,8 +358,27 @@ class Renderer:
             return lambda: result
 
     def _geometry(self, scene, shadows):
-        vertices, casters = flatten(scene, shadows, self._local, figures=self._linear)
-        return vertices, casters, _sun_matrix(casters, unit(scene.sun.direction, "sun direction"))
+        # Only immutable Studio geometry gets a token, as on the Mac. Every other
+        # pose is packed again, and a frozen one stays on the GPU between subframes.
+        stamp = getattr(scene, "_static_token", None)
+        key = stamp, shadows, tuple(scene.sun.direction)
+        if stamp is not None and self._geometry_key == key:
+            return self._packed
+        vertices, casters = flatten(scene, shadows, self._local, optics=True)
+        clear = np.zeros(len(vertices), bool)
+        if self._screen and len(vertices):
+            # Glass goes over the finished picture of everything behind it. Traced
+            # light on the Mac passes through it, so it does not shade the rest.
+            packed = vertices[:, 15]
+            clear = np.where(packed < 0, -1-packed, packed).astype(np.uint32) % 256 > 0
+            if clear.any():
+                if casters is not None:
+                    casters = np.ascontiguousarray(vertices[(packed >= 0) & ~clear, :3])
+                    casters = casters if len(casters) else None
+                vertices = np.concatenate((vertices[~clear], vertices[clear]))
+        geometry = vertices, casters, _sun_matrix(casters, unit(scene.sun.direction, "sun direction")), int((~clear).sum())
+        self._geometry_key, self._packed = key, geometry if stamp is not None else None
+        return geometry
 
     def _sample(self, scene, camera, shadows, i, frame_time, geometry):
         if not np.isfinite([scene.ambient, scene.fog]).all() or min(scene.ambient, scene.fog) < 0:
@@ -378,7 +402,7 @@ class Renderer:
                 radius = .0005 * self._aperture * np.sqrt((i // 2 + .5) / ((total + 1) // 2))
                 angle = (i // 2) * 2.3999632297 + (i % 2) * np.pi
                 pupil = radius * np.array([np.cos(angle), np.sin(angle)])
-                distance = self._focus or np.linalg.norm(np.asarray(camera.target) - eye)
+                distance = self._focus or getattr(scene, "focus_m", None) or np.linalg.norm(np.asarray(camera.target) - eye)
                 focal = np.linalg.norm(vp[:2, :3], axis=1)
                 delta = (pupil / focal) @ vp[:2, :3]
                 eye = eye + delta
@@ -389,21 +413,27 @@ class Renderer:
         plane = float(scene.reflection_z) if reflection else 0.0
         if not np.isfinite([plane, scene.surface_time]).all():
             raise ValueError("reflection_z and surface_time must be finite")
-        vertices, casters, light = geometry
+        casters, light = geometry[1:3]
+        lamps = np.asarray(getattr(scene, "lamps", ()), "f4").reshape(-1, 3, 4)
+        if len(lamps) > 16 or not np.isfinite(lamps).all():
+            raise ValueError("Use up to 16 lamps with finite settings")
 
         def view(matrix, position, mirror_mode):
             # Same layout as CoreView in Core.metal and core.glsl, column-major matrices.
-            values = np.empty((VIEW_VECTORS, 4), "f4")
+            values = np.zeros((VIEW_VECTORS, 4), "f4")
+            values[22, 0] = len(lamps)
+            values[23:23+3*len(lamps)] = lamps.reshape(-1, 4)
             values[:4] = matrix.T
             values[4:8] = np.linalg.inv(matrix).T
             values[8:12] = light.T
-            values[12:] = [
+            values[12:22] = [
                 (*position, plane), (*direction, scene.sun.power), (*color, scene.ambient),
                 (*horizon, scene.fog), (*zenith, scene.surface_time),
                 (self.width, self.height, casters is not None, mirror_mode),
                 (getattr(scene, "clouds", 0), getattr(scene, "stars", 0), self._rays, self._exposure),
                 (*jitter, i, total),
                 (self._bloom, self._detail, frame_time, self._screen),
+                (*getattr(scene, "area_position", (0, 0, 0)), getattr(scene, "area_radius", 0)),
             ]
             return values
 
@@ -417,111 +447,132 @@ class Renderer:
             reflected = view(vp @ flip, mirrored_eye, -1)
         if self.ctx is None:
             raise RuntimeError("Renderer has been closed")
-        return self._draw(vertices, casters, main, reflected, i, total)
+        return self._draw(geometry, main, reflected, i, total)
 
-    def _draw(self, vertices, casters, main, reflected, i, total):
+    def _load(self, geometry):
+        """Put a pose on the GPU and draw its shadow map, once for all subframes that share it."""
+        if self._loaded is geometry:
+            return self._surface
+        self._loaded = self._surface = None
+        self._uploads.close()
+        ctx, (vertices, casters, *_) = self.ctx, geometry
+
+        def own(obj):
+            self._uploads.callback(obj.release)
+            return obj
+
+        ctx.enable_only(gl.DEPTH_TEST)
+        ctx.depth_func = "<"
+        self.shadow_target.use()
+        self.shadow_target.clear(0, 0, 0, 0, depth=1)
+        if casters is not None:
+            buffer = own(ctx.buffer(casters.tobytes()))
+            own(ctx.vertex_array(self.programs["caster"], [(buffer, "3f", "point")])).render()
+        if len(vertices):
+            buffer = own(ctx.buffer(vertices.tobytes()))
+            # GLSL can optimise out any input unused by the shot (e.g. tag
+            # without a SURFACE hook). Keep its slot in the packed stride.
+            layout, names = (VERTEX+LOCAL[0], ATTRIBUTES+LOCAL[1]) if self._local else (VERTEX, ATTRIBUTES)
+            self._surface = own(ctx.vertex_array(self.programs["surface"], [(buffer, layout, *names)],
+                                                 skip_errors=True))
+        self._loaded = geometry
+        return self._surface
+
+    def _draw(self, geometry, main, reflected, i, total):
         ctx, programs = self.ctx, self.programs
-        with ExitStack() as temporary:
-            def own(obj):
-                temporary.callback(obj.release)
-                return obj
+        count, solid = len(geometry[0]), geometry[3]
+        self.view_buffer.bind_to_uniform_block(0)
+        self.view_buffer.write(main.tobytes())
+        surface = self._load(geometry)
+        ctx.enable_only(gl.DEPTH_TEST)
+        ctx.depth_func = "<"
+        self.shadow.use(0)
+        self.slopes.use(1)
 
-            self.view_buffer.bind_to_uniform_block(0)
+        def draw_view(target, size, values, mirror, first=0, vertices=count):
+            target.use()
+            self.view_buffer.write(values.tobytes())
+            for name in ("sky", "surface"):
+                _set(programs[name], "targetSize", size)
+            if not first:
+                target.clear(0, 0, 0, 0, depth=1)
+                ctx.disable(gl.DEPTH_TEST)
+                self.empty.render(vertices=3)
+            if vertices:
+                ctx.enable(gl.DEPTH_TEST)
+                mirror.use(2)
+                surface.render(vertices=vertices, first=first)
+
+        mirrored = self.dummy
+        if reflected is not None:
+            texture, target = self._mirror_target()
+            draw_view(target, texture.size, reflected, self.dummy)
+            mirrored = texture
+        if self._screen:
+            # The sky all around the eye, for reflections that miss the screen.
+            self.sky_target.use()
+            _set(programs["sky"], "targetSize", self.sky_panorama.size)
+            _set(programs["sky"], "panorama", 1)
             self.view_buffer.write(main.tobytes())
-            ctx.enable_only(gl.DEPTH_TEST)
-            ctx.depth_func = "<"
-            self.shadow_target.use()
-            self.shadow_target.clear(0, 0, 0, 0, depth=1)
-            if casters is not None:
-                buffer = own(ctx.buffer(casters.tobytes()))
-                own(ctx.vertex_array(programs["caster"], [(buffer, "3f", "point")])).render()
-            surface = None
-            if len(vertices):
-                buffer = own(ctx.buffer(vertices.tobytes()))
-                # GLSL can optimise out any input unused by the shot (e.g. tag
-                # without a SURFACE hook). Keep its slot in the packed stride.
-                layout, names = (VERTEX+LOCAL[0], ATTRIBUTES+LOCAL[1]) if self._local else (VERTEX, ATTRIBUTES)
-                surface = own(ctx.vertex_array(programs["surface"], [(buffer, layout, *names)],
-                                               skip_errors=True))
-            self.shadow.use(0)
-            self.slopes.use(1)
-
-            def draw_view(target, size, values, mirror):
-                target.use()
-                target.clear(0, 0, 0, 1 if target is not self.camera_target or not self._screen else 0, depth=1)
-                self.view_buffer.write(values.tobytes())
-                for name in ("sky", "surface"):
-                    _set(programs[name], "targetSize", size)
-                ctx.disable(gl.DEPTH_TEST)
-                self.empty.render(vertices=3)
-                if surface is not None:
-                    ctx.enable(gl.DEPTH_TEST)
-                    mirror.use(2)
-                    surface.render()
-
-            mirrored = self.dummy
-            if reflected is not None:
-                texture, target = self._mirror_target()
-                draw_view(target, texture.size, reflected, self.dummy)
-                mirrored = texture
-            if self._screen:
-                # The sky all around the eye, for reflections that miss the screen.
-                self.sky_target.use()
-                _set(programs["sky"], "targetSize", self.sky_panorama.size)
-                _set(programs["sky"], "panorama", 1)
-                self.view_buffer.write(main.tobytes())
-                ctx.disable(gl.DEPTH_TEST)
-                self.empty.render(vertices=3)
-                _set(programs["sky"], "panorama", 0)
-                self.sky_panorama.build_mipmaps()
-            draw_view(self.camera_target, self._size, main, mirrored)
-            if self.resolved is not None:
-                ctx.copy_framebuffer(self.resolved, self.camera_target)
             ctx.disable(gl.DEPTH_TEST)
-            if self._screen:
-                self._screen_passes()
-                if surface is not None and i + 1 == total:
-                    # Studio reads this to warn when lighting passes had no geometry.
-                    self._device["ray_pass_frames"] += 1
-            image = self.color
-            if self._linear:
-                self.mean_target.use()
-                if i == 0:
-                    self.mean_target.clear(0, 0, 0, 0)
-                ctx.enable(gl.BLEND)
-                ctx.blend_func = gl.ONE, gl.ONE
-                self.color.use(3)
-                self.vaos["integrate"].render(vertices=3)
-                ctx.disable(gl.BLEND)
-                image = self.mean
-            if i + 1 < total:
-                return None
-            if self._linear:
-                self.glow_target.use()
-                self.mean.use(3)
-                self.vaos["highlights"].render(vertices=3)
-                self.glow.build_mipmaps()
-                self.glow.filter = gl.LINEAR_MIPMAP_LINEAR, gl.LINEAR
-                self.glow.use(4)
-            self.output.use()
-            image.use(3)
-            self.post_vao.render(vertices=3)
-            raw = self.output.read(components=3, alignment=1)
-            return np.frombuffer(raw, np.uint8).reshape(self.height, self.width, 3)[::-1].copy()
+            self.empty.render(vertices=3)
+            _set(programs["sky"], "panorama", 0)
+            self.sky_panorama.build_mipmaps()
+        draw_view(self.camera_target, self._size, main, mirrored, vertices=solid)
+        if self.resolved is not None:
+            ctx.copy_framebuffer(self.resolved, self.camera_target)
+        ctx.disable(gl.DEPTH_TEST)
+        if self._screen:
+            self._screen_passes(["light", "ao", "ssr"] + (["gi"] if self._screen >= 2 else []) + ["compose"])
+            if solid < count:
+                ctx.copy_framebuffer(self.behind_target, self.screen_targets["compose"])
+                self.behind.build_mipmaps()
+                draw_view(self.camera_target, self._size, main, mirrored, solid, count-solid)
+                ctx.disable(gl.DEPTH_TEST)
+                self.behind.use(2)
+                self._screen_passes(["ssr", "compose"], glass=1)
+            if surface is not None and i + 1 == total:
+                # Studio reads this to warn when lighting passes had no geometry.
+                self._device["ray_pass_frames"] += 1
+        image = self.color
+        if self._linear:
+            self.mean_target.use()
+            if i == 0:
+                self.mean_target.clear(0, 0, 0, 0)
+            ctx.enable(gl.BLEND)
+            ctx.blend_func = gl.ONE, gl.ONE
+            self.color.use(3)
+            self.vaos["integrate"].render(vertices=3)
+            ctx.disable(gl.BLEND)
+            image = self.mean
+        if i + 1 < total:
+            return None
+        if self._linear:
+            self.glow_target.use()
+            self.mean.use(3)
+            self.vaos["highlights"].render(vertices=3)
+            self.glow.build_mipmaps()
+            self.glow.filter = gl.LINEAR_MIPMAP_LINEAR, gl.LINEAR
+            self.glow.use(4)
+        self.output.use()
+        image.use(3)
+        self.post_vao.render(vertices=3)
+        raw = self.output.read(components=3, alignment=1)
+        return np.frombuffer(raw, np.uint8).reshape(self.height, self.width, 3)[::-1].copy()
 
-    def _screen_passes(self):
+    def _screen_passes(self, steps, glass=0):
         ctx = self.ctx
         for unit_, t in ((5, self.depth), (6, self.direct), (7, self.ambient), (8, self.normals),
-                         (9, self.material), (10, self.mirror_term)):
+                         (9, self.material), (10, self.mirror_term), (4, self.hook), (3, self.lean)):
             t.use(unit_)
-        steps = ["light", "ao", "ssr"] + (["gi"] if self._screen >= 2 else []) + ["compose"]
         for name in steps:
+            _set(self.programs[name], "glass", glass)
             if name == "ao":
                 self.lit.build_mipmaps()
                 self.lit.use(14)
             if name == "compose":
                 for unit_, t in ((11, self.occlusion), (12, self.reflections), (13, self.bounce),
-                                 (15, self.sky_panorama), (4, self.hook)):
+                                 (15, self.sky_panorama)):
                     t.use(unit_)
             target = self.screen_targets[name]
             target.use()

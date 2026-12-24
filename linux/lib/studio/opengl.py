@@ -1,10 +1,10 @@
 """Connect headless OpenGL and FFmpeg to the shared Studio shot loop.
 
-Linux has three quality presets. Standard is the plain raster pass. Film adds
-the Metal film finish: subframes for shutter motion and antialiasing, lens
-blur, bloom, local detail and exposure, all in linear light. High is film plus
-screen-space lighting: ambient occlusion, reflections of what is on screen and
-one diffuse bounce. On a Mac, lighting="reflections" and "gi" trace rays; here
+Linux has three quality presets. Standard is one pass with the Mac's shading.
+Film adds the Metal film finish: subframes for shutter motion and antialiasing,
+lens blur, bloom, local detail and exposure, all in linear light. High is film
+plus screen-space lighting: ambient occlusion, reflections of what is on
+screen, see-through glass and one diffuse bounce. On a Mac, lighting="reflections" and "gi" trace rays; here
 the same names choose the screen-space passes.
 """
 from ashen_core.renderer import Renderer, capabilities
@@ -37,9 +37,9 @@ class OpenGLStudio(HeadlessStudio):
         super().__init__(Renderer, stream)
         self.options = dict(self.options)
         self.options["quality"] = {**choice(*PRESETS), "description":
-                                   "Standard is the plain raster pass. Film adds shutter motion, antialiasing, "
+                                   "Standard is one raster pass. Film adds shutter motion, antialiasing, "
                                    "bloom and detail in linear light. High adds screen-space ambient occlusion, "
-                                   "reflections and one diffuse bounce."}
+                                   "reflections, see-through glass and one diffuse bounce."}
         for key in FILM_KEYS + ("exposure",):
             self.options[key] = OPTIONS[key]
         self.options["lighting"] = {**choice("raster", "reflections", "gi"), "description":

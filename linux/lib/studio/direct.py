@@ -1,9 +1,9 @@
 """Trusted Python shots on Linux. Only the local CLI loads scripts.
 
 Shots written for the Mac may carry Metal snippets in COMMON, SKY, MOVE,
-SURFACE and POST. They are translated to GLSL here: Metal vector and matrix types, saturate,
+MATERIAL, SURFACE and POST. They are translated to GLSL here: Metal vector and matrix types, saturate,
 literal suffixes, in.field and image.read. A shot can instead supply GLSL_COMMON,
-GLSL_SKY, GLSL_MOVE, GLSL_SURFACE or GLSL_POST, which are used as written on Linux.
+GLSL_SKY, GLSL_MOVE, GLSL_MATERIAL, GLSL_SURFACE or GLSL_POST, which are used as written on Linux.
 """
 from contextlib import redirect_stdout
 import importlib.util
@@ -18,12 +18,13 @@ _spec.loader.exec_module(_metal)
 Stage, primitive = _metal.Stage, _metal.primitive
 
 CORE = Path(__file__).resolve().parents[2] / "core.glsl"
-HOOKS = ("COMMON", "SKY", "MOVE", "SURFACE", "POST")
+HOOKS = ("COMMON", "SKY", "MOVE", "MATERIAL", "SURFACE", "POST")
 TYPES = [(r"\b(?:float|half)([234])x([234])\b", lambda m: "mat" + (m[1] if m[1] == m[2] else m[1] + "x" + m[2])),
          (r"\b(?:float|half)([234])\b", r"vec\1"), (r"\bint([234])\b", r"ivec\1"),
          (r"\buint([234])\b", r"uvec\1"), (r"\bbool([234])\b", r"bvec\1"), (r"\bhalf\b", "float"),
          (r"\bconstexpr\s+(?:constant\s+)?", "const "),
          (r"\b(?:inline|constant|thread|device)\s+", ""), (r"\bmetal::", ""), (r"\batan2\(", "atan("),
+         (r",\s*view\s*\)", ")"),  # helpers here read the view themselves
          (r"(?<![\w.])in\.", "fragIn."), (r"\bimage\.read\(", "imageRead("),
          (r"\bimage\.get_width\(\)", "uint(textureSize(coreImage, 0).x)"),
          (r"\bimage\.get_height\(\)", "uint(textureSize(coreImage, 0).y)"),
@@ -55,7 +56,7 @@ def shader(module, core_text=None):
             continue
         if name != "COMMON":
             extra = ""
-            if name == "SURFACE":
+            if name in ("MATERIAL", "SURFACE"):
                 extra = "float tag = fragIn.tag;"
             elif name == "POST":
                 extra = "vec2 uv = (vec2(xy) + .5) / view.viewportAndFlags.xy;"

@@ -49,19 +49,19 @@ Linux runs the original Reach passes and GLSL shaders from `Ashen Bridge/` throu
 ./run.sh gallery scene "Take 2" --film
 ```
 
-Python shots, the data-only agent and MCP server, Core scenes, `./run.sh script` and the gallery behave as described in [STUDIO.md](STUDIO.md) and [AGENTS.md](AGENTS.md). They render with [linux/core.glsl](linux/core.glsl), an OpenGL port of the Mac's `Core.metal` with the same clouds, stars, emission, tags, reflections and shader hooks. The Meridian House regression test checks that the mean absolute difference from the original rc6 render stays below 0.5 on an 8-bit channel scale. Movies are H.264 MP4 (High profile, BT.709, the Mac bit rates) or ProRes 422 with `--codec prores`, written by FFmpeg. A shot's `score(t)` is mixed in as AAC.
+Python shots, the data-only agent and MCP server, Core scenes, `./run.sh script` and the gallery behave as described in [STUDIO.md](STUDIO.md) and [AGENTS.md](AGENTS.md). They render with [linux/core.glsl](linux/core.glsl), an OpenGL translation of the Mac's `Core.metal`: the same light, clouds, skin, glass tint, brushed metal, lamps, smoke and shader hooks. Eighteen example stills drawn with both renderers at 1280 × 720 differ by at most 1.3 levels of 255 on average in standard and 2 in film, mostly along thin edges and grass. The Meridian House test checks that the mean absolute difference from the original rc6 render stays below 1 on the same scale. Movies are H.264 MP4 (High profile, BT.709, the Mac bit rates) or ProRes 422 with `--codec prores`, written by FFmpeg. A shot's `score(t)` is mixed in as AAC.
 
-The launcher translates a subset of Metal in `COMMON`, `SKY`, `MOVE`, `SURFACE` and `POST` hooks to GLSL. The translation handles the vector and matrix types, `constexpr`, `saturate`, `f` and `h` literal suffixes, scalar vector and array initialisers, `in.field` and `image.read`. It cannot translate everything Metal allows, such as comparisons between whole vectors. If a hook fails to compile, the error names the line. Add a `GLSL_SKY`, `GLSL_MOVE`, `GLSL_SURFACE`, `GLSL_POST` or `GLSL_COMMON` string to the shot with a GLSL version of that hook. Linux uses it and the Mac ignores it. In GLSL hooks write `vec3` and `fragIn.tag`, and read the frame with `imageRead(uvec2)`.
+The launcher translates a subset of Metal in `COMMON`, `SKY`, `MOVE`, `MATERIAL`, `SURFACE` and `POST` hooks to GLSL. The translation handles the vector and matrix types, `constexpr`, `saturate`, `f` and `h` literal suffixes, scalar vector and array initialisers, `in.field` and `image.read`. It cannot translate everything Metal allows, such as comparisons between whole vectors. If a hook fails to compile, the error names the line. Add a `GLSL_SKY`, `GLSL_MOVE`, `GLSL_MATERIAL`, `GLSL_SURFACE`, `GLSL_POST` or `GLSL_COMMON` string to the shot with a GLSL version of that hook. Linux uses it and the Mac ignores it. In GLSL hooks write `vec3` and `fragIn.tag`, and read the frame with `imageRead(uvec2)`.
 
 ## Quality
 
 Shots and agent scenes take `--quality standard`, `film` or `high`.
 
-| Quality | What it adds | 1080p frame here, no GPU |
+| Quality | What it adds | 1080p `halo` frame, 4 cores, no GPU |
 | --- | --- | ---: |
-| `standard` | The plain raster pass, exactly as before | 0.6 s |
-| `film` | Four subframes for antialiasing and 180° shutter motion, bloom, local detail and exposure in linear light. Characters get the Mac's skin, hair, fabric and eye shading. | 4 s |
-| `high` | Film plus screen-space lighting: ambient occlusion in corners and under objects, reflections of what is on screen, and one bounce of light between nearby surfaces | 11 s |
+| `standard` | One pass with the Mac's standard shading | 1.7 s |
+| `film` | Four subframes for antialiasing and 180° shutter motion, bloom, local detail and exposure in linear light. This is the Mac's film look. | 5.7 s |
+| `high` | Film plus screen-space lighting: ambient occlusion in corners and under objects, reflections of what is on screen, see-through glass, and light collected from the sky and nearby surfaces | 10.6 s |
 
 ```sh
 ./run.sh agent preview halo --quality high
@@ -69,7 +69,7 @@ Shots and agent scenes take `--quality standard`, `film` or `high`.
 ./run.sh agent preview person --quality film --aperture 40 --focus 3
 ```
 
-`--subframes`, `--shutter`, `--aperture`, `--focus`, `--bloom`, `--detail` and `--exposure` work as on the Mac. `--lighting reflections` or `--lighting gi` with `--gi-samples N` choose the screen-space passes directly. On a Mac the same names trace rays. Here they can only use what is on screen: a reflection of something off-screen or hidden behind another object falls back to the sky sheen the standard pass draws, and a bounce only comes from visible surfaces. Rough surfaces read a blurred copy of the image instead of averaging noisy rays, so frames stay clean with four subframes. Shot hooks keep working; a surface whose colour a `SURFACE` hook replaces is drawn exactly as the hook leaves it, without the screen-space passes.
+`--subframes`, `--shutter`, `--aperture`, `--focus`, `--bloom`, `--detail` and `--exposure` work as on the Mac. `--lighting reflections` or `--lighting gi` with `--gi-samples N` choose the screen-space passes directly. On a Mac the same names trace rays. Here they can only use what is on screen: a reflection of something off-screen or hidden behind another object falls back to the sky sheen the standard pass draws, and a bounce only comes from visible surfaces. Rough surfaces read a blurred copy of the image instead of averaging noisy rays, so frames stay clean with four subframes. A `SURFACE` hook works on the finished color, as on the Mac: a color it sets outright stays exact, and a tint or glow is applied over the occlusion and reflections. Glass in high shows the picture behind it, bent and tinted. It does not show other glass, and its inner walls are not drawn.
 
 ## Render times
 
@@ -90,13 +90,11 @@ Bridge setup (terrain, visibility and shadow maps) takes about 12 seconds per ta
 
 - Bridge uses the original OpenGL renderer, not the Mac's Metal port, so lighting and effects follow the original rc6 release.
 - Export uses FFmpeg and libx264 instead of VideoToolbox. Files carry the same codec, profile, colour tags and keyframe interval.
-- Standard quality draws generated characters with plain matte materials. Film and high use the Mac's skin, hair, fabric and eye shading and its softer shadows on faces.
-- Glass draws as a solid surface, area lights fall back to the sun direction and smoke is left out. Lens blur needs `--aperture` with film or high quality.
-- [Bringing in a picture](PICTURES.md) and [sculpting](SCULPTING.md) need the Mac.
-- Lamps, the `MATERIAL` hook, `clear` and `mark` need the Mac. A shot that uses them still draws here, lit by the sun and with solid surfaces.
+- Standard and film match the Mac's. High stands in for cinema with screen-space passes, so mirrors, glass and lit rooms look different from the Mac's traced rays. Glass in standard and film shows a tinted sky, as on the Mac.
+- [Bringing in a picture](PICTURES.md) or an [`.fbx` model](MODELS.md) and [sculpting](SCULPTING.md) need the Mac.
+- Lamps light surfaces without casting shadows. On the Mac that is also true of the raster presets, and ray-lit ones add the shadows.
 - Swarms become ordinary triangles, up to 8 million in a scene. Cloth from `studio.cloth` needs the Mac, so [Standard](examples/standard.py) stops with a message here.
 - The MCP server identifies itself as `ashen-opengl`. Check the device and sample counts with `./run.sh agent capabilities`. Studio renders SDR at native resolution with the standard, film and high presets and `--geometry auto` or `--geometry original`. Ray-traced lighting, the cinema and master presets, HDR and MetalFX are Metal only; high is the closest Linux setting.
 - Plan a movie without rendering frames with `./run.sh agent render start --size 4k --fps 60 --dry-run`.
 - For Core scenes and shots on an NVIDIA CUDA worker there is also the separate Warp backend in [gpu/README.md](gpu/README.md). It does not render Bridge.
 - Windows keeps the original guide in [WINDOWS.md](WINDOWS.md).
-- [`.fbx` models](MODELS.md) need the Mac.

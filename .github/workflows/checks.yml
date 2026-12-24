@@ -41,6 +41,10 @@ jobs:
           ./run.sh agent preview halo --at 0.8 --quality film
           ./run.sh agent preview halo --at 0.8 --quality high
           ./run.sh agent preview person --at 1.2 --quality high
+          ./run.sh agent preview glass --at 0.8 --quality high
+          for quality in standard film high; do
+            ./run.sh agent preview halo --at 0.8 --quality $quality --size full
+          done
       - name: Python shots
         run: |
           ./run.sh shot examples/observatory.py --at 3

@@ -46,7 +46,7 @@ printf '%s\n' '{"action":"preview","scene":"reverse","at":1.2}' | ./run.sh agent
 
 ## Render on Linux
 
-The Linux launcher renders Core, Studio and Bridge headlessly through OpenGL and EGL. It can use a GPU or Mesa llvmpipe on the CPU. Install the [Linux prerequisites](LINUX.md#set-up), then run `./run.sh setup`. `--quality film` adds the film finish and `--quality high` adds screen-space occlusion, reflections and bounce light ([Linux quality](LINUX.md#quality)). For Core and Studio on NVIDIA workers, see the [CUDA guide](gpu/README.md). The Mac launcher continues to use Metal.
+The Linux launcher renders Core, Studio and Bridge headlessly through OpenGL and EGL. It can use a GPU or Mesa llvmpipe on the CPU. Install the [Linux prerequisites](LINUX.md#set-up), then run `./run.sh setup`. `--quality film` gives the Mac's film look and `--quality high` adds screen-space occlusion, reflections, see-through glass and bounce light ([Linux quality](LINUX.md#quality)). For Core and Studio on NVIDIA workers, see the [CUDA guide](gpu/README.md). The Mac launcher continues to use Metal.
 
 ## Manual setup
 
