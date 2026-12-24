@@ -23,6 +23,7 @@ from . import eyes
 from .bones import Bent, Binding, Limb, Skeleton, outer, told
 from .match import View, seat, shared
 from .place import native, notice
+from .schema import Problem
 from .sculpt import Figure
 
 POOL = ThreadPoolExecutor(10)
@@ -130,6 +131,7 @@ def eased(pictures, views, sure, grid, known, near=None, limit=None, rounds=3, w
     shell = (lambda F: F) if limit is None else (lambda F: np.maximum(F, limit))
     for _ in range(rounds):
         cloud = grid.skin(shell(grid.both(list(known.values()))))
+        if len(cloud) < 100: raise Problem("set", "These pictures do not fit together as one figure. Look at each side in `sides`: 0 from the front, 90 facing the right edge of the picture, -90 the left, 180 from behind. Leave out a page that shows several views at once")
         def one(k):
             q, v = pictures[k], views[k]; size = np.exp(v.v[3]); q.solid = solid(q, v); at, rim, way, e = edges(q, v, cloud, near); flat = np.abs(way[:, 0]); a, d, w = v(cloud[at]), -e*np.sign(way[:, 0]), flat**2/(1+(e/2.5)**2)
             if k in sure: m, px, trust = sure[k]; f = v(m); a, d, w = np.concatenate((a, f)), np.r_[d, (px-q.on(f))[:, 0]/size], np.r_[w, 3*trust]      # the face stays where it is

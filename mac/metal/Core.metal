@@ -542,7 +542,7 @@ inline float4 coreWornTurn(const device CoreWear &wear, uint i) {
     return normalize(q);
 }
 
-struct CoreWornAt { float2 at[4]; float4 facing, seen, share, away; int4 which; bool lone, inside; };
+struct CoreWornAt { float2 at[4]; float4 facing, seen, share, away; int4 which; float over; bool lone, inside; };
 inline CoreWornAt coreWornAt(const device CoreObject &o, uint facet, float3 where, float4 turn, constant CoreView &view) {
     const device CoreWear &wear = *o.wear;
     const device CoreWorn &set = *wear.set;
@@ -564,7 +564,8 @@ inline CoreWornAt coreWornAt(const device CoreObject &o, uint facet, float3 wher
         if (count < 1) continue;
         const float3 far = view.eyeAndPlane.xyz-float3(o.place[0].w,o.place[1].w,o.place[2].w);
         const float3 eye = coreTurn(float4(-turn.xyz,turn.w),o.turn[0].xyz*far.x+o.turn[1].xyz*far.y+o.turn[2].xyz*far.z-wear.middle[ring].xyz);
-        const float side = atan2(eye.x,-eye.y)*57.29578f;
+        const float side = atan2(eye.x,-eye.y)*57.29578f, over = max(0.f,abs(atan2(eye.z,length(eye.xy)))*57.29578f-10.f); // pictures are taken level: from above or below they are all off by that much
+        out.over = max(out.over,over);
         int a = first+count-1, b = first;
         for (int k=0; k<count-1; ++k) if (side >= set.from[first+k].x && side < set.from[first+k+1].x) { a = first+k; b = a+1; }
         const float ya = set.from[a].x, gap = max(.01f,set.from[b].x-ya+(b > a ? 0.f : 360.f)), s = saturate((side-ya+(side < ya ? 360.f : 0.f))/gap);
@@ -580,7 +581,7 @@ inline CoreWornAt coreWornAt(const device CoreObject &o, uint facet, float3 wher
                 if (!out.lone && !out.inside) slide += where[c]*float2(j ? char2(q.slide.xy) : char2(q.slide.zw));
             }
             out.at[at] = (spot/65535.f*2.f-.5f)*size+slide*(j ? 1.f-s : s)*size.y/2048.f;
-            const float away = j ? (1.f-s)*gap : s*gap; square /= 255.f;
+            const float away = length(float2(j ? (1.f-s)*gap : s*gap,over)); square /= 255.f;
             float facing = smoothstep(.08f,.4f,square)*(.4f+.6f*square)+1e-5f;
             if (!ring && abs(set.from[k].x) > 45.f && abs(set.from[j ? a : b].x) < 45.f) facing *= 1.f-feature*(1.f-pow(1e-3f,saturate((away-12.f)/5.f)));
             out.which[at] = k; out.away[at] = away; out.facing[at] = facing; out.seen[at] = seen/255.f;
@@ -599,7 +600,8 @@ inline float4 coreWorn(const CoreWornAt in, const device CoreWear &wear, float3 
     float3 rims[4];
     for (int j=0; j<4; ++j) { const int k = max(in.which[j],0); rims[j] = 1.f/sqrt(clamp(mix(set.even[k*coreWornSteps+near].xyz,set.even[k*coreWornSteps+near+1].xyz,round-float(near)),.38f,1.f)); }
     base *= rims[in.which[2] < 0 ? 0 : in.share[3] > in.share[2] ? 3 : 2];
-    float3 sum = base*1e-6f; float total = 1e-6f, sure = 1e-12f, outside = 0.f;
+    const float plain = 1e-6f+.25f*smoothstep(12.f,45.f,in.over); // what no picture shows squarely keeps its plain colour
+    float3 sum = base*plain; float total = plain, sure = 1e-12f, outside = 0.f;
     for (int j=0; j<4; ++j) {
         if (in.which[j] < 0) continue;
         const int k = in.which[j];

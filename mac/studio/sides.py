@@ -19,11 +19,12 @@ from .schema import Problem
 
 VERSION = 6                                      # a figure made by an older one is made again
 KINDS = (".png", ".jpg", ".jpeg", ".webp")
+ROUND = (0, 45, 90, 135, 180, -135, -90, -45)      # the sides that make a good set
 WIDEST = 60                                      # degrees between two whole pictures before one more is worth having
 
 
 def pictures_in(folder):
-    return sorted(p for p in folder.iterdir() if p.is_file() and p.suffix.lower() in KINDS and not p.name.startswith(".") and not re.search(r"contact.?sheet|thumbnail|preview", p.name, re.I))
+    return sorted(p for p in folder.iterdir() if p.is_file() and p.suffix.lower() in KINDS and not p.name.startswith(".") and not re.search(r"contact.?sheet|thumbnail|preview|\d.?views?", p.name, re.I))
 
 
 def given(folder):
@@ -40,10 +41,20 @@ def words(side):
     return f"turned {a} degrees from the camera towards the {way} edge of the picture"+(", so we see mostly the back" if a > 98 else "")
 
 
-def ask_for(side, close=False):
+def saved(side, close=False):
+    """A file name that says its side."""
+    a = abs(round(side)); return ("close-" if close else "")+("front-0" if a < 1 else "back-180" if a > 179 else f"{'right' if side > 0 else 'left'}-{a}")+".jpg"
+
+
+def to_draw(sides, close=False, out=True):
+    """One entry for each picture to have drawn: its side, the words for it and the name to save it under."""
+    return [dict(side=round(a), save_as=saved(a, close), draw=ask_for(a, close, out)) for a in sides]
+
+
+def ask_for(side, close=False, out=True):
     """What to tell an image tool so it draws the side that is missing."""
-    body = "Head and shoulders, the same size in the frame as the other close pictures." if close else "The whole figure from the hair to the soles with a small margin, portrait format. Standing upright, both arms straight and held out to the sides at 45 degrees, fingers together, feet shoulder-width apart, so the backdrop shows between the arms and the body and between the legs."
-    return f"The same person as in the pictures I give you, seen {words(side)}. Nothing else changes, as if only the camera walked round: the same face, hair, clothes, pose and light. {body} Level camera far away with a long lens. Plain dark backdrop, no floor, no shadow, no text."
+    body = "Head and shoulders, the same size in the frame as the other close pictures." if close else "The whole figure from the hair to the soles with a small margin, portrait format. Standing upright, "+("both arms straight and held out to the sides at 45 degrees, fingers together, feet shoulder-width apart, so the backdrop shows between the arms and the body and between the legs." if out else "arms and legs exactly as in the other pictures.")
+    return f"The same person as in the pictures I give you, seen {words(side)}. Nothing else changes, as if only the camera walked round: the same face, hair, clothes and light. {body} Level camera far away with a long lens. Plain dark backdrop, no floor, no shadow, no text."
 
 
 def key(here, reading):
@@ -101,8 +112,11 @@ def advance(source, change=None, height=None, way="cli", ask=None, tell=lambda *
     reading = json.loads(file.read_text()) if file.is_file() else None
     if fresh and (reading is None or "around" not in reading or reading.get("from") != str(path.resolve())):
         if reading is not None: name = f"{name[:33]}-around"; here = HOME/name; file = here/"reading.json"; reading = json.loads(file.read_text()) if file.is_file() else None
+    if not fresh and reading and Path(reading.get("from", "")).is_dir(): path = Path(reading["from"]); fresh = bool(pictures_in(path))      # by its name, with what has come into its folder since
     if fresh:
-        old = (reading or {}).get("around", {}); out = (reading or {}).get("without", []); files = pictures_in(path); names = {re.sub(r"[^A-Za-z0-9_.-]+", "-", p.stem)+".jpg": p for p in files}; (here/"around").mkdir(parents=True, exist_ok=True)
+        old = (reading or {}).get("around", {}); out = (reading or {}).get("without", []); files = pictures_in(path)
+        if not files: raise Problem("picture", f"There are no pictures in {path.name}. Put a PNG, JPEG or WebP of each side in it, named by side, such as front-0.jpg, right-90.jpg and back-180.jpg")
+        names = {re.sub(r"[^A-Za-z0-9_.-]+", "-", p.stem)+".jpg": p for p in files}; (here/"around").mkdir(parents=True, exist_ok=True)
         def bring_in(n):
             p, to = names[n], here/"around"/n
             if to.is_file() and to.stat().st_mtime >= p.stat().st_mtime: return
@@ -119,14 +133,21 @@ def advance(source, change=None, height=None, way="cli", ask=None, tell=lambda *
     if unsaid or len(reading["around"]) < 4 or len(reading["around"]) > MOST:
         names = sorted(reading["around"]); across = min(6, max(1, len(names))); page = Image.new("RGB", (across*300, -(-len(names)//across)*340)); d = ImageDraw.Draw(page)
         for i, n in enumerate(names): im = ImageOps.contain(Image.open(here/"around"/n), (292, 300)); x, y = i % across*300, i//across*340; page.paste(im, (x+(300-im.width)//2, y)); a = reading["around"][n]; d.text((x+150, y+320), f"{n}: {'which side?' if a is None else f'{a:.0f}°'}", font=font(15), fill="#ffd166" if a is None else "white", anchor="mm")
-        page.save(sheet); few = f"A figure takes 4 to {MOST} pictures and here are {len(names)}. "*(not 4 <= len(names) <= MOST)
-        return dict(step="1 of 2: say the sides", do=few+(f"Look at the sheet and give the side of {', '.join(unsaid)} in degrees with `change`: 0 from the front, 90 facing the right edge of the picture, -90 facing the left edge, 180 from behind. null leaves one out." if unsaid else "Leave some out with null, or put more in the folder and run this again."),
-                    change=say(set={(unsaid or names or ['front.jpg'])[0]: 90}), next=say(), ready=False, **answer)
-    figure = load(here, reading, tell); can = figure.mover.can(); liked = [m for m in ("walk", "wave", "cheer", "dance", "look", "hop", "sway", "turn") if m in can][:4]; beside(name, figure, here, liked).save(sheet); missing = []
-    for close in (False, True): missing += [dict(side=round(a), gap=round(w), draw=ask_for(a, close)) for a, w in gaps(figure.pictures, close) if w > WIDEST][:2]
+        page.save(sheet); few = len(names) < 4 and not unsaid; far = lambda a: min((abs(turned(a-b)) for b in reading["around"].values() if b is not None), default=180)
+        if few: return dict(step="1 of 2: more sides", do=f"A figure takes at least 4 sides, best 8, and here {'is' if len(names) == 1 else 'are'} {len(names)}. Give each `draw` below to an image tool together with your pictures, save what it makes in the folder under `save_as`, and run `next`. If the arms hang in your own whole pictures, have those sides drawn too and leave yours out with null, so the arms are the same in all.",
+                            pictures=to_draw([a for a in ROUND if far(a) > 25]), change=say(set={names[0]: None}), next=say(), ready=False, **answer)
+        many = f"A figure takes up to {MOST} pictures and here are {len(names)}. "*(len(names) > MOST)
+        return dict(step="1 of 2: say the sides", do=many+(f"Look at the sheet and give the side of {', '.join(unsaid)} in degrees with `change`: 0 from the front, 90 facing the right edge of the picture, -90 facing the left edge, 180 from behind. null leaves one out." if unsaid else "Leave some out with null."),
+                    change=say(set={n: 90 if unsaid else None for n in unsaid or names[MOST:]}), next=say(), ready=False, **answer)
+    figure = load(here, reading, tell); can = figure.mover.can(); liked = [m for m in ("walk", "wave", "cheer", "dance", "look", "hop", "sway", "turn") if m in can][:4]; beside(name, figure, here, liked).save(sheet); better = []; out = bool(figure.stance.get("turns")); arms = any("arm" in l.name for l in figure.limbs); near = [q for q in figure.pictures if q["close"]]
+    wide = {c: [a for a, w in gaps(figure.pictures, c) if w > WIDEST][:3] for c in (False, True)}
+    if arms and not out: better.append(dict(why="The arms hang against the body, so what is behind them is guessed when they lift. Have the whole figure drawn anew with the arms held out, and put these in place of the whole pictures you have.", pictures=to_draw(ROUND)))
+    elif wide[False]: better.append(dict(why="Nobody has seen these sides.", pictures=to_draw(wide[False], out=out)))
+    if not near and arms: better.append(dict(why="Close pictures of the head keep the face sharp in a close shot.", pictures=to_draw([a for a in ROUND if abs(a) <= 90], True)))
+    elif wide[True]: better.append(dict(why="Nobody has seen these sides of the head.", pictures=to_draw(wide[True], True)))
     from .agent import save
     from .figures import stage
     lead = liked[0]; scene = save(dict(stage(name, figure, [{"do": [{"move": lead, "from": .5, "to": 3.5}]}], aspect="square"), duration=4)); notes = figure.report["notes"]
-    more = f" No picture shows it from {missing[0]['side']}°, the middle of a gap of {missing[0]['gap']}°. It will do as it is. For a better one give `missing[0].draw` to an image tool with the nearest pictures, put the result in the folder and run this again." if missing else ""
+    more = " It will do as it is. `better` lists what would make it better, with the words to give an image tool for each picture and the name to save it under in the folder." if better else ""
     return dict(step="2 of 2: alive", do="Look at the sheet: your pictures, the figure from the same sides under them, and the figure in motion. If a picture was read from the wrong side, send its degrees with `change`. Otherwise it is done, and `next` films it."+(" Worth knowing: "+" ".join(notes) if notes else "")+more,
-                change=say(set={sorted(reading["around"])[0]: 0}), next=ask("render", scene=scene), ready=True, can=can, joints=figure.report["joints"], missing=missing, scene=scene, use={"json": {"shape": "figure", "figure": name, "do": lead, "material": "floor"}, "python": f's.bring("{name}", do="{lead}")'}, **answer)
+                change=say(set={sorted(reading["around"])[0]: 0}), next=ask("render", scene=scene), ready=True, can=can, joints=figure.report["joints"], better=better, scene=scene, use={"json": {"shape": "figure", "figure": name, "do": lead, "material": "floor"}, "python": f's.bring("{name}", do="{lead}")'}, **answer)
