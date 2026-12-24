@@ -635,11 +635,25 @@ inline float3 brushAxis(float3 n) {
     return normalize(cross(abs(n.z)<.98f ? float3(0,0,1) : float3(0,1,0),n));
 }
 
-// One point on a lamp, facing the receiver. U runs along it and V around it.
-inline float3 lampPoint(CoreLamp lamp, float3 p, float u, float v) {
-    float3 at = mix(lamp.from.xyz,lamp.to.xyz,u), axis = normalize(p-at), side = brushAxis(axis);
+// One point on a lamp, facing the receiver. U runs along it and V around it. A tube
+// is tried most where it is nearest, and `far2` is the squared distance to count with.
+inline float3 lampPoint(CoreLamp lamp, float3 p, float u, float v, thread float &far2) {
+    float3 along = lamp.to.xyz-lamp.from.xyz;
+    const float size = length(along);
+    float3 at = lamp.from.xyz;
+    far2 = 0.f;
+    if (size > 1e-5f) {
+        along /= size;
+        const float foot = dot(p-at,along), off = max(length(p-at-along*foot),max(1e-3f,lamp.from.w));
+        const float a = atan(-foot/off), b = atan((size-foot)/off);
+        at += along*clamp(foot+off*tan(mix(a,b,u)),0.f,size);
+        far2 = size*off/max(1e-6f,b-a);
+    }
+    float3 axis = normalize(p-at), side = brushAxis(axis);
     float angle = 6.2831853f*v, radius = lamp.from.w*sqrt(fract(v*7.f+u));
-    return at+radius*(cos(angle)*side+sin(angle)*cross(axis,side));
+    at += radius*(cos(angle)*side+sin(angle)*cross(axis,side));
+    if (far2 == 0.f) far2 = dot(at-p,at-p);
+    return at;
 }
 
 // What a lamp gives a place from one of its points. A lamp with an aim fades out at the edge of its cone.
@@ -752,10 +766,10 @@ inline float3 lampBounce(float3 p, float3 n, CoreWorld sceneAS, const device Cor
     float total = 0.f, chance = 0.f;
     float3 light = float3(0), target = p;
     for (int i=0; i<int(view.room.x); ++i) {
-        float3 q = lampPoint(view.lamps[i],p,fract(dice*17.f+float(i)*.37f),fract(dice*5.f)), d = q-p;
+        float far2; float3 q = lampPoint(view.lamps[i],p,fract(dice*17.f+float(i)*.37f),fract(dice*5.f),far2), d = q-p;
         float d2 = dot(d,d);
         d *= rsqrt(d2);
-        float3 e = lampLight(view.lamps[i],d,d2)*saturate(dot(n,d));
+        float3 e = lampLight(view.lamps[i],d,far2)*saturate(dot(n,d));
         float w = dot(e,float3(.3f,.5f,.2f));
         total += w;
         if (w > 0.f && dice*total <= w) {
@@ -1024,8 +1038,8 @@ inline Arrival arriving(float3 p, float3 n, float wrap, float4 dice, constant Co
     float3 light = e.energy;
     float total = dot(light,float3(.3f,.5f,.2f))*max(saturate(dot(n,way)+wrap),.02f), kept = total, d = dice.z;
     for (int i=0; i<int(view.room.x); ++i) {
-        float3 q = lampPoint(view.lamps[i],p,dice.x,dice.y), l = q-p; float d2 = dot(l,l);
-        float3 to = l*rsqrt(d2), w = lampLight(view.lamps[i],to,d2);
+        float far2; float3 q = lampPoint(view.lamps[i],p,dice.x,dice.y,far2), l = q-p; float d2 = dot(l,l);
+        float3 to = l*rsqrt(d2), w = lampLight(view.lamps[i],to,far2);
         float share = dot(w,float3(.3f,.5f,.2f))*max(saturate(dot(n,to)+wrap),.02f); total += share;
         if (d*total <= share) { d = saturate(d*total/max(share,1e-9f)); way = to; light = w; target = q; kept = share; }
         else d = saturate((d*total-share)/max(1e-9f,total-share));
@@ -1163,7 +1177,7 @@ inline float3 living(CoreVaryings in, float3 n, float3 v, float3 p, float3 base,
     if (dot(back,n) > 0.f) all += f*traceLight(p+n*.0002f,back,sceneAS,mesh,view,shadow,true);
 #endif
     for (int i=0; i<int(view.room.x); ++i) {
-        CoreLamp lamp = view.lamps[i]; float3 q = lampPoint(lamp,p,.5f,.5f)-p; float d2 = dot(q,q), along = dot(q,back), off = length(q-back*along);
+        CoreLamp lamp = view.lamps[i]; float far2; float3 q = lampPoint(lamp,p,.5f,.5f,far2)-p; float d2 = dot(q,q), along = dot(q,back), off = length(q-back*along);
         if (along > 0.f && off < lamp.from.w) all += f*lamp.energy.rgb/max(1e-4f,lamp.from.w*lamp.from.w)*(1.f-smoothstep(.8f,1.f,off/lamp.from.w))*emitterRay(p+n*.0002f,p+q,sceneAS,mesh);
     }
 #else
@@ -1513,9 +1527,9 @@ fragment CoreSurfaceResult coreSurface(CoreVaryings in [[stage_in]],
         float3 drawn = float3(0), target = p;
         for (int i=0; i<int(view.room.x); ++i) {
             CoreLamp lamp = view.lamps[i];
-            float3 q = lampPoint(lamp,p,u,w), d = q-p;
+            float far2; float3 q = lampPoint(lamp,p,u,w,far2), d = q-p;
             float d2 = dot(d,d), facing = dot(n,d)*rsqrt(d2);
-            float3 e = lampLight(lamp,d*rsqrt(d2),d2);
+            float3 e = lampLight(lamp,d*rsqrt(d2),far2);
             if (facing <= 0.f || max(e.r,max(e.g,e.b))*facing < .0004f) continue;
             float width = lamp.from.w*lamp.from.w/d2, sharp = power/(1.f+power*(variance+.25f*width));
             float lobe = pow(saturate(dot(n,normalize(normalize(d)+v))),sharp)*(sharp+2.f)/(power+2.f);
