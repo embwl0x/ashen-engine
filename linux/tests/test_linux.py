@@ -249,6 +249,48 @@ class ScreenLighting(unittest.TestCase):
                 occlusion = raw / 255
         return pixels, device, occlusion
 
+    def test_panorama_reuse_and_sky_changes(self):
+        from unittest.mock import patch
+        from ashen_core import Renderer
+        s = lighting_stage()
+        with Renderer(96, 54, 128, 1, lighting="gi", gi_samples=1, subframes=2) as r:
+            sky = r.sky_panorama
+            with patch.object(sky, "build_mipmaps", wraps=sky.build_mipmaps) as builds:
+                r.render(s.scene, s.view)
+                s.scene.surface_time = 3
+                s.camera((1, -4, 2))
+                r.render(s.scene, s.view)
+                self.assertEqual(builds.call_count, 1)
+                light = {}
+                for field, value in (("stars", 1), ("direction", (1, 1, 1)),
+                                     ("horizon", (.9, .1, .1)), ("zenith", (.1, .9, .1))):
+                    previous = sky.read()
+                    light[field] = value
+                    s.light(**light)
+                    r.render(s.scene, s.view)
+                    self.assertTrue(sky.read() != previous, field)
+                self.assertEqual(builds.call_count, 5)
+                clear = sky.read()
+                s.light(**light, clouds=.8)
+                r.render(s.scene, s.view)
+                self.assertEqual(builds.call_count, 7)
+                s.light(**light)
+                r.render(s.scene, s.view)
+                self.assertEqual(builds.call_count, 8)
+                self.assertTrue(sky.read() == clear)
+
+    def test_animated_sky_hook_refreshes_panorama(self):
+        from ashen_core import Renderer
+        from studio.direct import shader
+        s = lighting_stage()
+        source = shader({"GLSL_SKY": "sky = vec3(t, 0.0, 0.0);"})
+        with Renderer(96, 54, 128, 1, lighting="reflections", source=source) as r:
+            r.render(s.scene, s.view)
+            first = r.sky_panorama.read()
+            s.scene.surface_time = 1
+            r.render(s.scene, s.view)
+            self.assertTrue(r.sky_panorama.read() != first)
+
     def test_high_lighting_reports_screen_space(self):
         pixels, device, _ = self.render(lighting="gi", gi_samples=2, subframes=2)
         self.assertEqual(device["lighting_method"], "screen space")
