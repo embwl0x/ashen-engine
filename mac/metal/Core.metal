@@ -27,7 +27,7 @@ struct CoreView {
     float4 finish;  // highlight diffusion, detail, nominal frame time, place within the shutter
     float4 lamp;    // area light center and radius in metres, zero radius = sun
     float4 room;    // number of lamps, dust in the air
-    float4 level[4]; // each sun map's scale XY and offset XY, from the whole scene down to what stands close
+    float4 level[6]; // each sun map's scale XY and offset XY, from the whole scene down to what stands close
     CoreLamp lamps[64];
 };
 typedef depth2d_array<float, access::read> CoreShadow;
@@ -647,7 +647,7 @@ inline float coreGrain(float3 p) {
 // The sharpest sun map that reaches a place in the light. `coarse` is a dot size in metres to stop at.
 inline uint coreLevel(float2 clip, constant CoreView &view, float side, float border, float coarse) {
     const float whole = 2.f/length(float3(view.sunMatrix[0].x,view.sunMatrix[1].x,view.sunMatrix[2].x)); // metres across
-    for (uint k=3u; k>0u; --k)
+    for (uint k=5u; k>0u; --k)
         if (view.level[k].x*coarse*side <= whole && all(abs(clip*view.level[k].xy+view.level[k].zw) < 1.f-border)) return k;
     return 0u;
 }

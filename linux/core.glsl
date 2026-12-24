@@ -5,7 +5,7 @@
 //
 // Sections start with "//// name". The prelude goes into every stage and the
 // fragment section into every fragment stage. The host keeps the Metal layout:
-// three column-major matrices, eleven vec4 values, the four sun maps and the
+// three column-major matrices, eleven vec4 values, the six sun maps and the
 // lamps, and adds where the lamps drew their shadows. It puts ASHEN_LINEAR,
 // ASHEN_FILM, ASHEN_SCREEN, ASHEN_PAINT and ASHEN_MANY defines after the version
 // line: linear light for film effects, the film finish, the screen-space lighting
@@ -51,7 +51,7 @@ layout(std140) uniform CoreView {
     vec4 finish;           // highlight diffusion, detail, nominal frame time, lighting mode
     vec4 lamp;             // area light centre and radius in metres, zero radius = sun
     vec4 room;             // number of lamps, dust in the air
-    vec4 level[4];         // each sun map's scale XY and offset XY, from the whole scene down to what stands close
+    vec4 level[6];         // each sun map's scale XY and offset XY, from the whole scene down to what stands close
     CoreLamp lamps[64];
     vec4 shade[65];        // where a lamp drew its shadows from, w = its first map or -1. The last is the area light
     vec4 shades;           // lamp maps in a row, how much of a lamp's width is left to soften, nearest and farthest metre
@@ -360,20 +360,20 @@ void main() {
 }
 
 //// shadows
-// The four sun maps lie two by two in one picture, the lamps' in rows in another.
+// The sun maps lie three in a row, two rows deep, in one picture, the lamps' in rows in another.
 uniform sampler2D shadowMap;
 uniform sampler2D slopeMap;
 uniform sampler2D lampMap;
 
-int sunSide() { return textureSize(shadowMap, 0).x / 2; }
+int sunSide() { return textureSize(shadowMap, 0).y / 2; }
 float sunAcross() { return 2.0 / length(vec3(view.sunMatrix[0].x, view.sunMatrix[1].x, view.sunMatrix[2].x)); } // metres
 float sunDeep() { return 2.0 / length(vec3(view.sunMatrix[0].z, view.sunMatrix[1].z, view.sunMatrix[2].z)); }
-float sunDepth(ivec2 at, int level) { return texelFetch(shadowMap, at + sunSide() * ivec2(level & 1, level >> 1), 0).r; }
+float sunDepth(ivec2 at, int level) { return texelFetch(shadowMap, at + sunSide() * ivec2(level % 3, level / 3), 0).r; }
 
 // The sharpest sun map that reaches a place in the light. `coarse` is a dot size in metres to stop at.
 int coreLevel(vec2 clip, float border, float coarse) {
     float whole = sunAcross(), side = float(sunSide());
-    for (int k = 3; k > 0; --k)
+    for (int k = 5; k > 0; --k)
         if (view.level[k].x * coarse * side <= whole &&
             all(lessThan(abs(clip * view.level[k].xy + view.level[k].zw), vec2(1.0 - border)))) return k;
     return 0;
@@ -413,7 +413,7 @@ float coreVisibility(vec4 lightClip, float dice) {
                 continue;
             }
             vec2 delta = vec2(pixel) + .5 - xy;
-            vec2 caster = texelFetch(slopeMap, pixel + dots * ivec2(level & 1, level >> 1), 0).rg;
+            vec2 caster = texelFetch(slopeMap, pixel + dots * ivec2(level % 3, level / 3), 0).rg;
             // A facet must occlude the receiver at both ends of this tap.
             float offset = min(dot(dz, delta), dot(caster, delta));
             float depth = saturate(uv.z + offset);

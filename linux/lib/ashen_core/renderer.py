@@ -1,7 +1,7 @@
 """Headless OpenGL port of the Ashen Core Metal renderer (mac/ashen_core/renderer.py).
 
 Copyright 2026 Nick, Apache-2.0. See Ashen Core/NOTICE and LICENSE.txt.
-Draws the same passes as the Mac: four sun shadow maps with caster slopes, an
+Draws the same passes as the Mac: six sun shadow maps with caster slopes, an
 optional half-size mirror view, the multisampled camera view, light in dusty air
 and a final per-pixel pass that runs the shot's POST hook.
 
@@ -44,7 +44,7 @@ FILM = {"integrate": ("screen.vert", "integrate.frag"), "highlights": ("screen.v
 SCREEN = {"light": ("screen.vert", "light.frag"), "ao": ("screen.vert", "ao.frag"), "ssr": ("screen.vert", "ssr.frag"),
           "gi": ("screen.vert", "gi.frag"), "compose": ("screen.vert", "compose.frag")}
 SHARED = {"ssr.frag": ("trace",), "gi.frag": ("trace",), "air.frag": ("shadows",), "surface.frag": ("shadows", "thickness", "trace", "looking")}
-VIEW_VECTORS = 349
+VIEW_VECTORS = 351
 LAMPS, ROW, ROWS = 64, 8, 6  # lamps in a scene, and the lamp maps in one picture
 VERTEX = "3f 3f 3f 3f 1f 1f 1f 1f"
 ATTRIBUTES = ("point", "normal", "albedo", "finish", "reflection", "emission", "tag", "optics")
@@ -201,7 +201,7 @@ class Renderer:
             self.ctx = self._keep(create_standalone_context(require=410))
             ctx = self.ctx
             limit = ctx.info["GL_MAX_TEXTURE_SIZE"]
-            if max(width, height, 2 * shadow_size) > limit:
+            if max(width, height, 3 * shadow_size) > limit:
                 raise ValueError(f"This OpenGL device allows targets up to {limit} pixels")
             if self._samples > 1 and self._samples > ctx.max_samples:
                 raise ValueError(f"This OpenGL device allows at most {ctx.max_samples} samples")
@@ -221,9 +221,9 @@ class Renderer:
                 if name in self.programs:
                     _set(self.programs[name], "coreImage", 3)
             _set(self.programs["post"], "glowMap", 4)
-            # Shadow depth plus the caster slope of the winning triangle, for four maps of the sun.
+            # Shadow depth plus the caster slope of the winning triangle, for six maps of the sun.
             self._shadow, self._lamp_side = shadow_size, max(256, shadow_size // 3)
-            size = 2 * shadow_size, 2 * shadow_size
+            size = 3 * shadow_size, 2 * shadow_size
             self.shadow = self._depth(size)
             self.slopes = self._keep(ctx.texture(size, 2, dtype="f2"))
             self.slopes.filter = gl.NEAREST, gl.NEAREST
@@ -490,9 +490,9 @@ class Renderer:
             # Same layout as CoreView in Core.metal and core.glsl, column-major matrices.
             values = np.zeros((VIEW_VECTORS, 4), "f4")
             values[22, :2] = len(lamps), getattr(scene, "air", 0)
-            values[23:27] = levels
-            values[27:27+4*len(lamps)] = lamps.reshape(-1, 4)
-            values[283:348], values[348] = shade, shades
+            values[23:29] = levels
+            values[29:29+4*len(lamps)] = lamps.reshape(-1, 4)
+            values[285:350], values[350] = shade, shades
             values[:4] = matrix.T
             values[4:8] = np.linalg.inv(matrix).T
             values[8:12] = light.T
@@ -587,17 +587,17 @@ class Renderer:
         self._render("caster", geometry, chosen, 0 if geometry.extra is not None else 48)
 
     def _draw_sun(self, scene, camera, eye, geometry, i):
-        """The four maps of the sun, again and again through the exposure, each time from another
+        """The maps of the sun, again and again through the exposure, each time from another
         point of its disc and another moment, as often as the size of the scene allows."""
         sun, total = geometry.sun, self._subframes
         if not i:
             self._sunlit, self._sun_parts = None, 0
         if sun is None:
-            return np.eye(4), [(1, 1, 0, 0)]+[(0, 0, 2, 2)]*3
+            return np.eye(4), [(1, 1, 0, 0)]+[(0, 0, 2, 2)]*5
         fit = lambda *part: sun.fit(scene, eye, camera.target, camera.fov, self.width/self.height, self._shadow, *part)
         if not self._sun_parts:
             near = fit()[2]
-            work = float((sun.triangles*(1+(near >> 1 & 1)+(near >> 2 & 1)+(near >> 3 & 1))).sum())
+            work = float((sun.triangles*sum(near >> k & 1 for k in range(6))).sum())
             self._sun_parts = int(np.clip(self._work/max(1., work), 1, total))
         part = i*self._sun_parts//total
         if self._sunlit != (part, id(geometry)):
@@ -610,7 +610,7 @@ class Renderer:
             self.shadow_target.clear(0, 0, 0, 0, depth=1)
             for k, level in enumerate(levels):
                 if not k or level[0]:
-                    ctx.viewport = size*(k & 1), size*(k >> 1), size, size
+                    ctx.viewport = size*(k % 3), size*(k // 3), size, size
                     self._cast(geometry, geometry.casts & (within >> k & 1 > 0), light, level)
         return self._light[:2]
 
