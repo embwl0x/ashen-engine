@@ -43,4 +43,6 @@ A positive `light.area_radius` (up to 100 m) replaces the directional key on sur
 
 Reflections and GI use twelve disk samples per shaded point for direct shadows. Glass attenuates shadow rays according to transmission. An object's `casts_shadow:false` excludes it from those rays. GI adds a diffuse bounce. Raster uses the directional shadow map, so point `light.direction` roughly from the subject toward the lamp. For moving shadows use ray lighting.
 
+Polished metal and mirrors show the clouds and stars above them in every preset on a Mac.
+
 For a pan past thin lines, bright reflections and stars, inspect several adjacent frames at the intended output resolution. The shader filters star cores, grain and grooves according to the size of a pixel on the surface. Use the Film preset for multiple shutter samples and a consistent frame rate on every draw.

@@ -310,11 +310,11 @@ def stage(name, figure, spots, at=0., aspect="wide", duration=4.):
 
 def views(name, figure, moves):
     """Four sides, then the moves, drawn by the engine itself."""
-    from .render import render
+    from .render import glimpse
     from .scene import Shot
     out = []
     for spots, words, at in (([{"rotation": [0, 0, a], "life": 0} for a in (0, 45, 90, 180)], ("front", "turned", "side", "back"), 0), ([{"do": m, "position": (-figure.mover.at(m, .42)[1]*[1, 1, 0]).round(4).tolist()} for m in moves], moves, .42)):
-        take = render(Shot(stage(name, figure, spots)), "preview", {"at": at, "size": "hd", "quality": "film"}, "0"*20); im = Image.open(take["file"]).convert("RGB"); d = ImageDraw.Draw(im)
+        im = glimpse(Shot(stage(name, figure, spots)), at=at, size="hd", quality="film"); d = ImageDraw.Draw(im)
         for i, word in enumerate(words): d.text((im.width*(i+.5)/len(words), im.height-16), word, font=font(26), fill="white", stroke_width=3, stroke_fill="black", anchor="mb")
         out.append(im)
     return out

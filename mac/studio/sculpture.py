@@ -571,8 +571,8 @@ SIDES = {"front": (0, 0), "right": (90, 0), "back": (180, 0), "left": (-90, 0), 
 
 
 def draw(shot, tile, at=0., lit=True):
-    from .render import render
-    take = render(shot, "preview", dict(at=at, size="hd", quality="cinema", lighting="gi", subframes=8) if lit else dict(at=at, size="hd", quality="film"), "0"*20); return Image.open(take["file"]).convert("RGB").resize((tile, tile), Image.LANCZOS)
+    from .render import glimpse
+    return glimpse(shot, at=at, size="hd", **(dict(quality="cinema", lighting="gi", subframes=8) if lit else dict(quality="film"))).resize((tile, tile), Image.LANCZOS)
 
 
 def moving(name, sculpture, do, tile=600):

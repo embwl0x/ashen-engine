@@ -106,7 +106,7 @@ Bridge setup (terrain, visibility and shadow maps) takes about 12 seconds per ta
 - Export uses FFmpeg with libx264 and libx265 instead of VideoToolbox. Files carry the same codec, profile, colour tags and keyframe interval.
 - Metal, mirrors and clear glass show what is in the picture. Where a ray leaves the picture or passes behind something, they show the sky, or below the horizon the colour at the picture's lower edge. The Mac traces rays through the whole scene. Glass seen through glass is left out.
 - Lamp shadows come from shadow maps instead of rays. A spotlight takes one map and any other lamp six, and 48 fit at a time. When a scene needs more, the lamps take turns of four subframes, so use `--subframes 24` or more for many bulbs. The weakest lamps that get no turn cast no shadow. Spread a spotlight up to 120 degrees to keep it at one map.
-- High stands in for cinema with screen-space passes, so mirrors, glass and lit rooms look different from the Mac's traced rays.
+- High stands in for cinema with screen-space passes, so mirrors, glass and lit rooms look different from the Mac's traced rays. Metal reflects the color of the sky there, without its clouds and stars.
 - Letters that stand in the scene, `s.text` and the shape `text`, need the Mac. Use `s.title`, or a picture of the words with `s.picture`.
 - `./run.sh agent film` and `watch` work as on the Mac. The [NVIDIA backend](gpu/README.md) draws single shots only.
 - [Bringing in a picture](PICTURES.md), as a figure or a place, or a [3D model](MODELS.md) and [sculpting](SCULPTING.md) need the Mac. [Saving a scene](MODELS.md#open-it-somewhere-else) as `.glb` or `.usdz` does not.

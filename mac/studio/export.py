@@ -74,7 +74,7 @@ def small(stage, parts, want, name, unlit=False, roots=None, coat=None):
         if np.ptp(rough) > .02 or np.ptp(metal) > .02: q["finish"] = sheet.filled(eight(np.stack((np.ones(len(rough)), rough, metal), 1)))
         else: q["rough"], q["metal"] = float(rough.mean()), float(metal.mean())
         if light:                                               # the shape the triangles no longer have
-            shape = unit(shape); right, over = (unit(v-up*(v*up).sum(1, keepdims=True)) for v in sheet.spread(whole, sheet.right, sheet.up)); bump = np.stack([(shape*v).sum(1) for v in (right, over, up)], 1); bump[:, 2] = np.maximum(bump[:, 2], .2); q["normal"] = sheet.filled(eight(unit(bump)*.5+.5))
+            shape = unit(shape); right, = sheet.spread(whole, sheet.right); right = unit(right-up*(right*up).sum(1, keepdims=True)); over = np.cross(up, right); bump = np.stack([(shape*v).sum(1) for v in (right, over, up)], 1); bump[:, 2] = np.maximum(bump[:, 2], .2); q["normal"] = sheet.filled(eight(unit(bump)*.5+.5))
     mat = stage.look(name, base=sheet.filled(eight(srgb(color))), unlit=unlit, **{"rough": 1., "metal": 1. if "finish" in q else 0., **q})
     return Piece((p[src] @ TURN.T).astype("f4"), (n[src] @ TURN.T).astype("f4"), sheet.f, mat, sheet.uv, None, None if B is None else B[src], None if W is None else W[src])
 
@@ -103,7 +103,7 @@ def tresses(stage, parts, want, name, wide=2048):
     out, sheets, high = [], [], 0
     for k, m, n, steps, rows, lead in sorted(cut):
         p, _, s, B, W, body = parts[k]; P, S = p.reshape(n, m, 3).astype(float), s.reshape(n, m, 6); mid = (P[:, ::2]+P[:, 1::2])/2; half = np.abs(S[:, ::2, 4]); row = np.unique(np.round(np.linspace(0, steps-1, rows)).astype(int)); rows = len(row); chosen = np.sort(np.random.default_rng(5).permutation(n)[:lead])
-        many = int(np.clip(round(n/lead), 1, 16)); near = chosen[:, None]
+        many = int(np.clip(round(n/lead), 1, 16)) if n > 6 else 1; near = chosen[:, None]
         if many > 1:                                                     # it runs down the middle of them, and a stray hair does not lead
             mark = np.concatenate((mid[:, 0], mid[:, steps//2], mid[:, -1]), 1); tree = cKDTree(mark); far = tree.query(mark, 6, workers=-1)[0][:, 5]; tame = np.flatnonzero(far <= np.quantile(far, .9)); chosen = np.sort(np.random.default_rng(5).permutation(tame)[:lead]); near = tree.query(mark[chosen], many, workers=-1)[1]; lead = len(chosen)
         q = mid[near[:, :5]].mean(1)[:, row]; way = unit(np.gradient(q, axis=1)); out_, deep = outward(q, body, mid); out_ = unit(out_-way*(out_*way).sum(2, keepdims=True)); side = np.cross(way, out_); h = (half[chosen][:, row]*min((n/lead)**.96, 40)*(np.r_[.35, .8, np.ones(rows)][:rows] if many > 1 else 1))[..., None]; round_ = .3*side*(lead < n)
@@ -153,7 +153,7 @@ class Rig:
     def held(self, bind):
         """Four bones for every point, those that swing with it among them."""
         w = bind["weight"].astype(float)/65535; l = np.where(bind["loose"] > .02, bind["loose"], 0)[:, None]; s = self.swing[bind["bone"]]; l = np.where(s >= 0, l, 0); b = np.concatenate((bind["bone"].astype(int), np.where(s >= 0, s, 0)), 1); w = np.concatenate((w*(1-l), w*l), 1)
-        top = np.argsort(-w, 1, kind="stable")[:, :4]; w = np.take_along_axis(w, top, 1); b = np.take_along_axis(b, top, 1); return self.spot[np.where(w > 0, b, self.order[0])], shares(w)
+        top = np.argsort(-w, 1, kind="stable")[:, :4]; w = shares(np.take_along_axis(w, top, 1)); b = np.take_along_axis(b, top, 1); return np.where(w > 0, self.spot[b], 0), w
 
     def stands(self, t, do=(), life=0., pose=None, heading=None, stay=True):
         """Every bone at a time as a turn and a place. A clip that will be played over and over stays on the spot."""
@@ -430,10 +430,12 @@ def scenes():
 
 def kinds(name):
     """Everything here that goes by a name: what it is, and how to take it into a stage."""
-    from . import figures, models, sculpture
+    from . import clay, figures, models, sculpture
     from .agent import load
     out = {}
-    if name in sculpture.names(): out["sculpture"] = lambda o: o.sculpture(sculpture.load(name), name)
+    if name in sculpture.names():
+        if not clay.LIBRARY.exists(): raise Problem("name", "Exporting a sculpture needs an Apple Silicon Mac, after ./run.sh setup. Scenes made of shapes export here")
+        out["sculpture"] = lambda o: o.sculpture(sculpture.load(name), name)
     if name in figures.names(): out["figure"] = lambda o: o.figure(figures.load(name), name)
     if name in models.names(): out["model"] = lambda o: o.model(models.load(name), name)
     if name in scenes() or re.fullmatch(r"[0-9a-f]{20}", name): out["scene"] = lambda o: o.scene(load(name), name if name in scenes() else f"scene-{name[:8]}")

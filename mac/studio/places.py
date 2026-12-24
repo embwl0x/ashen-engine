@@ -272,12 +272,11 @@ def film(name, place, camera=None, seconds=None):
 
 def views(name, place):
     """The place from where the picture was taken and from the ends of its moves, drawn by the engine itself."""
-    from .render import render
+    from .render import glimpse
     from .scene import Shot
     own = place.w/place.h; aspect = "wide" if own > 1.2 else "portrait" if own < .8 else "square"; out = []; size = {"wide": "960x540", "portrait": "540x960", "square": "720x720"}[aspect]
     for word, move, at in (("as it was taken", "still", 0), ("from the left", "orbit", 0), ("from the right", "orbit", 6), ("close", "push", 6)):
-        q = film(name, place, {"move": move, "aspect": aspect, "strength": 1, "look": place.reading.get("camera", {}).get("look")}, 6); q["duration"] = 6.05; take = render(Shot(q), "preview", {"at": at, "size": size, "quality": "film"}, "0"*20); im = Image.open(take["file"]).convert("RGB"); note(ImageDraw.Draw(im), (im.width/2, im.height-20), word, 26, "white", "mm"); out.append(im)
-        shutil.rmtree(Path(take["file"]).parent, ignore_errors=True)
+        q = film(name, place, {"move": move, "aspect": aspect, "strength": 1, "look": place.reading.get("camera", {}).get("look")}, 6); q["duration"] = 6.05; im = glimpse(Shot(q), at=at, size=size, quality="film"); note(ImageDraw.Draw(im), (im.width/2, im.height-20), word, 26, "white", "mm"); out.append(im)
     shut = [q for q in place.layers if q.get("eye")]; faces = []
     for n in dict.fromkeys(q["part"] for q in shut):                       # and everyone with their eyes shut
         with Image.open(place.here/f"layer-{n}.png") as im: whole = im.convert("RGBA")

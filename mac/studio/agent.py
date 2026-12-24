@@ -47,10 +47,10 @@ ACTIONS = {
     "schema": ("Read full scene JSON Schema and animation target names.", {}),
     "read": ("Read a scene or revision as JSON.", {}),
     "validate": ("Check structure, camera paths, material references and geometry budget, and look through the shot for what a viewer would notice.", {}),
-    "edit": ("Save an immutable scene revision. Use patch to change only selected fields.", {}),
+    "edit": ("Save an immutable scene revision. Use patch to change only selected fields.", {"dry_run":OPTIONS["dry_run"]}),
     "inspect": ("See the shot without rendering. framing has projected bounds, with joints, foot contacts and active grasps of people. seen has how much of each object shows at this time and what hides it. found says what a viewer would notice over the whole shot, such as a face behind a pillar, a cut-off head or feet above the floor, and what to do.", TIME),
     "frame": ("Save a static camera. Use an object ID, hero.head, hero.chest, hero.left_hand or hero.right_hand. Replaces camera tracks in the new revision.",
-              {**TIME, "subject": {"type": "string"}, "fill": number(.05, 1)}),
+              {**TIME, "subject": {"type": "string"}, "fill": number(.05, 1), "dry_run":OPTIONS["dry_run"]}),
     "preview": ("Render one still. Default 1280x720. FPS sets shutter timing. found says what a viewer would notice over the whole shot.", {**TIME, **QUALITY, **FPS}),
     "board": ("Render a six-frame contact sheet in time order. found says what a viewer would notice over the whole shot.", {**FPS, **OPTIONS}),
     "render": ("Export a movie. Add soundtrack=auto for music and cut detection. Defaults to silent full HD 60.",
@@ -378,7 +378,7 @@ def run(action, params, script=None, *, local=False, film=None, backend=None, wa
             info.pop("cuts",None)
         rev = digest(data) if args.get("dry_run") else save(data)
         if action in ("frame", "edit"):
-            return {**info, "revision": rev, "file": str(STORE/(rev+".json"))}
+            return {**info, "revision": rev, **({} if args.get("dry_run") else {"file": str(STORE/(rev+".json"))})}
     draw = backend.render if backend else render
     out = draw(shot, action, args, rev)
     if action in ("preview", "board") and not args.get("dry_run"):
@@ -408,11 +408,13 @@ def tool_result(name, args, *, backend=None):
         if not isinstance(name, str) or not name.startswith("ashen_"):
             raise Problem("name", "Use tools/list to discover Ashen tools")
         action = name[6:]
-        result = run(action, args, backend=backend, way="mcp")
+        with redirect_stdout(sys.stderr):                                 # the wire carries replies only
+            result = run(action, args or {}, backend=backend, way="mcp")
         content = [{"type": "text", "text": json.dumps(result, separators=(",", ":"))}]
         shown = result.get("file" if action in ("preview", "board") else "look") if action in ("preview", "board", "bring", "sculpt", "film", "watch") else None
         if shown:
             with Image.open(shown) as im:
+                im = im.convert("RGB")
                 im.thumbnail((1200, 1600) if action in ("film", "watch") else (1280, 960))
                 buf = BytesIO()
                 im.save(buf, format="JPEG", quality=88)
@@ -427,6 +429,8 @@ def serve(*, backend=None):
     """Serial MCP stdio server. Only data tools are reachable from the wire."""
     ready = False
     for line in sys.stdin.buffer:
+        if not line.strip():
+            continue
         reply = {"jsonrpc": "2.0", "id": None}
         try:
             request = decode(line)
@@ -439,9 +443,10 @@ def serve(*, backend=None):
             else:
                 reply["id"] = request["id"]
                 method = request["method"]
-                params = request.get("params", {})
+                params = request.get("params") or {}
                 if method == "initialize":
-                    reply["result"] = {"protocolVersion": "2025-06-18", "capabilities": {"tools": {}},
+                    asked = params.get("protocolVersion") if isinstance(params, dict) else None
+                    reply["result"] = {"protocolVersion": asked if asked in ("2025-03-26", "2024-11-05") else "2025-06-18", "capabilities": {"tools": {}},
                                        "serverInfo": {"name": backend.name if backend else "ashen-metal", "version": "1.1.0"}}
                 elif method == "ping":
                     reply["result"] = {}
@@ -449,7 +454,8 @@ def serve(*, backend=None):
                     reply["error"] = {"code": -32600, "message": "Initialize the session first"}
                 elif method == "tools/list":
                     reply["result"] = {"tools": [{"name": "ashen_"+k, "description": v[0],
-                                                  "inputSchema": inputs(k, backend=backend)} for k,v in ACTIONS.items()]}
+                                                  "inputSchema": inputs(k, backend=backend)} for k,v in ACTIONS.items()
+                                                 if not (backend and k in ("bring", "sculpt"))]}
                 elif method == "tools/call" and isinstance(params, dict):
                     reply["result"] = tool_result(params.get("name"), params.get("arguments", {}), backend=backend)
                 else:

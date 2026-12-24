@@ -130,27 +130,29 @@ def write(stage, path, clip=None, say=lambda text: None):
     names, taken = [], set()
     for n in stage.nodes:
         base = name = plain(n.name); k = 2
-        while name.lower() in taken or name.lower() in ("looks", "bodies"): name = f"{base}_{k}"; k += 1
+        while name.lower() in taken or re.fullmatch(r"looks|bodies|skeleton\d*", name.lower()): name = f"{base}_{k}"; k += 1
         taken.add(name.lower()); names.append(name)
     N = len(stage.nodes); above = [n.up for n in stage.nodes]; under = [[] for _ in range(N)]
     for i, u in enumerate(above): u >= 0 and under[u].append(i)
     skinned = bool(stage.skins); top = Prim(names[0], "SkelRoot" if skinned else "Xform"); looks = Prim("Looks", "Scope", top); files, pictures = [], {}; tracks = {}; times = np.zeros(1)
     for node, what, t, v in clip.tracks if clip else ():
         if what == "shapes": say("A .usdz from here has no shapes to blend, so a face keeps still. A .glb has them."); continue
-        tracks[node, what] = t, v; times = t if len(t) > len(times) else times
+        tracks[node, what] = t, v; times = np.union1d(times, np.round(t, 5))
     beats = np.asarray(times, float)*BEAT
 
     def at(node, what):
         """A track at every moment of the clip."""
         n = stage.nodes[node]; rest = np.asarray({"move": n.move, "turn": n.turn, "size": n.size}[what], float)
         if (node, what) not in tracks: return np.tile(rest, (len(times), 1))
-        t, v = tracks[node, what]; out = np.stack([np.interp(times, t, v[:, k]) for k in range(v.shape[1])], 1); return out/np.linalg.norm(out, axis=1, keepdims=True) if what == "turn" else out
+        t, v = tracks[node, what]
+        if what == "turn": v = v*np.cumprod(np.r_[1, np.where((v[1:]*v[:-1]).sum(1) < 0, -1, 1)])[:, None]      # the short way round
+        out = np.stack([np.interp(times, t, v[:, k]) for k in range(v.shape[1])], 1); return out/np.maximum(np.linalg.norm(out, axis=1, keepdims=True), 1e-9) if what == "turn" else out
 
     def picture(a, exact):
         if id(a) not in pictures: data, kind = packed(a, exact); file = f"textures/{len(files)}.{'jpg' if kind == 'jpeg' else 'png'}"; files.append((file, data)); pictures[id(a)] = file, a
         return pictures[id(a)][0]
 
-    made = {}
+    made, dyed = {}, {}
 
     def material(k, q):
         """What UsdPreviewSurface can say of a material."""
@@ -161,7 +163,7 @@ def write(stage, path, clip=None, say=lambda text: None):
         def shown(word, kind, a, out, scale, shift=(0, 0, 0, 0), color=False):
             nonlocal st
             if st is None: st = Prim("st", "Shader", m).set("info:id", "token", "UsdPrimvarReader_float2", uniform=True).set("inputs:varname", "string", "st").set("outputs:result", "float2")
-            word_ = f"picture_{len(m.under)}"; t = Prim(word_, "Shader", m).set("info:id", "token", "UsdUVTexture", uniform=True).set("inputs:file", "asset", picture(a, False)).set("inputs:st", "float2", to=st.path+".outputs:result").set("inputs:sourceColorSpace", "token", "sRGB" if color else "raw").set("inputs:wrapS", "token", "repeat").set("inputs:wrapT", "token", "repeat").set("inputs:scale", "float4", scale).set("inputs:bias", "float4", shift).set("outputs:"+out, "float3" if out == "rgb" else "float"); s.set("inputs:"+word, kind, to=t.path+".outputs:"+out); return t
+            word_ = f"picture_{len(m.under)}"; t = Prim(word_, "Shader", m).set("info:id", "token", "UsdUVTexture", uniform=True).set("inputs:file", "asset", picture(a, word == "normal")).set("inputs:st", "float2", to=st.path+".outputs:result").set("inputs:sourceColorSpace", "token", "sRGB" if color else "raw").set("inputs:wrapS", "token", "repeat").set("inputs:wrapT", "token", "repeat").set("inputs:scale", "float4", scale).set("inputs:bias", "float4", shift).set("outputs:"+out, "float3" if out == "rgb" else "float"); s.set("inputs:"+word, kind, to=t.path+".outputs:"+out); return t
         color = np.clip(q.color, 0, 1); base = None if q.unlit else q.base
         if q.unlit:                                                      # it shines as its picture is, and nothing else does
             s.set("inputs:diffuseColor", "color3f", (0, 0, 0)).set("inputs:useSpecularWorkflow", "int", 1).set("inputs:specularColor", "color3f", (0, 0, 0))
@@ -185,7 +187,7 @@ def write(stage, path, clip=None, say=lambda text: None):
 
     def mesh(up, name, q, skin=None):
         look = stage.looks[q.look]; k = q.look
-        if q.ink is not None and look.base is None: k = "ink", id(q); q, look = stained(q, look)
+        if q.ink is not None and look.base is None: k = "ink", id(q); q, look = dyed.get(k) or dyed.setdefault(k, stained(q, look))
         elif q.ink is not None: say("Colors at the points of a surface that also has a picture stay out of a .usdz. A .glb has them.")
         m = Prim(name, "Mesh", up, ("MaterialBindingAPI", *(("SkelBindingAPI",) if skin else ()))); m.set("points", "point3f[]", q.p).set("extent", "float3[]", [q.p.min(0), q.p.max(0)]).set("faceVertexCounts", "int[]", np.full(len(q.f), 3)).set("faceVertexIndices", "int[]", np.asarray(q.f).reshape(-1)).set("normals", "normal3f[]", q.n, spread="vertex").set("subdivisionScheme", "token", "none", uniform=True).set("doubleSided", "bool", True, uniform=True)
         if q.uv is not None: m.set("primvars:st", "texCoord2f[]", np.c_[q.uv[:, 0], 1-q.uv[:, 1]], spread="vertex")

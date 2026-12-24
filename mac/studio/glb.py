@@ -169,7 +169,7 @@ def write(stage, path, author="Ashen Engine"):
         base = {"baseColorFactor": plain(np.clip(q.color, 0, 1)), "metallicFactor": float(q.metal), "roughnessFactor": float(q.rough)}; m = {"name": q.name, "pbrMetallicRoughness": base, "doubleSided": True}; more = {}
         if q.base is not None: base["baseColorTexture"] = out.picture(q.base)
         if q.finish is not None: base["metallicRoughnessTexture"] = out.picture(q.finish)
-        if q.normal is not None: m["normalTexture"] = out.picture(q.normal)
+        if q.normal is not None: m["normalTexture"] = out.picture(q.normal, True)
         if q.shade is not None: m["occlusionTexture"] = out.picture(q.shade)
         top = max(q.glow)
         if top > 0:

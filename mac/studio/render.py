@@ -4,6 +4,7 @@ import sys
 import json
 import os
 import re
+import shutil
 from pathlib import Path
 import tempfile
 from time import perf_counter
@@ -172,6 +173,15 @@ class Drawing:
                 else:
                     yield scene,camera
         return renderer.submit(exposure(), t)
+
+
+def glimpse(shot, **args):
+    """One still for a sheet. Nothing of it stays on disk."""
+    take = Path(render(shot, "preview", args, "0"*20)["file"])
+    with Image.open(take) as im:
+        out = im.convert("RGB")
+    shutil.rmtree(take.parent, ignore_errors=True)
+    return out
 
 
 def render(shot, action, args, revision, *, renderer_type=Renderer, writer=stream, resolve_settings=resolve):

@@ -56,10 +56,12 @@ def thin(p, f, want, weight=None, even=2e-3):
     del full, n, area
     for turn in range(120):
         if len(f) <= want: break
-        a, b, many, key = edges(f, N); E = len(a); both = Q[a]+Q[b]; long = ((p[a]-p[b])**2).sum(1); to_b, to_a = off(both, p[b]), off(both, p[a]); swap = to_a < to_b; a, b = np.where(swap, b, a), np.where(swap, a, b)
-        cost = np.minimum(to_a, to_b)+even*long*share; edgy = np.bincount(np.r_[a[many == 1], b[many == 1]], minlength=N) > 0; cost[edgy[a] & (many != 1)] = np.inf; cost[many > 2] = np.inf          # a goes to b
+        a, b, many, key = edges(f, N); E = len(a); both = Q[a]+Q[b]; long = ((p[a]-p[b])**2).sum(1); to_b, to_a = off(both, p[b]), off(both, p[a]); edgy = np.bincount(np.r_[a[many == 1], b[many == 1]], minlength=N) > 0
+        swap = np.where((many != 1) & (edgy[a] != edgy[b]), edgy[a], to_a < to_b); cost = np.where(swap, to_a, to_b)+even*long*share; a, b = np.where(swap, b, a), np.where(swap, a, b); cost[edgy[a] & (many != 1)] = np.inf; cost[many > 2] = np.inf          # a goes to b
         if refused: cost[np.isin(key, np.concatenate(refused[-12:]))] = np.inf
-        able = cost <= np.quantile(cost, .55 if len(f) > 3*want else .35); rank = np.full(E, E); order = np.argsort(cost); rank[order] = np.arange(E); rank[~able] = E
+        open_ = np.isfinite(cost)
+        if not open_.any(): break
+        able = open_ & (cost <= np.quantile(cost[open_], .55 if len(f) > 3*want else .35)); rank = np.full(E, E); order = np.argsort(cost); rank[order] = np.arange(E); rank[~able] = E
         least = np.full(N, E); np.minimum.at(least, a, rank); np.minimum.at(least, b, rank); pick = np.flatnonzero((rank == least[a]) & (rank == least[b]) & (rank < E)); pick = pick[np.argsort(rank[pick])][:max(8, (len(f)-want+1)//2)]
         # Two points that share more than the two corners beside their edge would fold the surface on itself.
         A, B = a[pick], b[pick]; x, y = np.r_[a, b], np.r_[b, a]; order = np.argsort(x, kind="stable"); x, y = x[order], y[order]; first = np.searchsorted(x, A); size = np.searchsorted(x, A, "right")-first
@@ -85,7 +87,7 @@ def charts(p, f, over):
         vote = np.zeros((T, 6)); np.add.at(vote, (i, axis[j]), 1); np.add.at(vote, (j, axis[i]), 1); new = np.where(see > .25, see+.45*vote, see-9).argmax(1)
         if (new == axis).all(): break
         axis = new
-    join = (axis[i] == axis[j]) & (over[i] == over[j]); piece = connected_components(coo_matrix((np.ones(join.sum(), "u1"), (i[join], j[join])), (T, T)), directed=False)[1]; return piece, axis
+    join = (axis[i] == axis[j]) & (over[i] == over[j]); piece = connected_components(coo_matrix((np.ones(join.sum(), "u1"), (i[join], j[join])), (T, T)), directed=False)[1]; return piece.astype(np.int64), axis
 
 
 def packed(w, h, size, cell=4):

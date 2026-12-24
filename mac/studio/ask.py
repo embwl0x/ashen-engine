@@ -46,7 +46,9 @@ ALIKE = {"word": "text title", "words": "text title", "letter": "text", "logo": 
          "bokeh": "focus aperture lens", "dof": "focus aperture lens", "depth": "focus aperture", "glow": "emission bloom", "shine": "emission metallic roughness", "neon": "emission lamp",
          "fog": "fog air", "haze": "air fog", "beam": "air lamp", "hologram": "clear material", "transparent": "transmission clear glass", "see-through": "transmission clear glass",
          "crowd": "swarm copies", "grass": "swarm move wind", "many": "swarm copies", "copies": "swarm", "instance": "swarm copies", "duplicate": "copies", "clone": "copies", "fence": "copies along", "follow": "tracks", "chase": "follow tracks", "human": "person sculpt", "character": "person sculpt bring",
-         "woman": "person sculpt", "man": "person sculpt", "talk": "speech mouth", "lipsync": "speech mouth", "walk": "motion route move", "fbx": "model", "glb": "model", "gltf": "model",
+         "woman": "person sculpt", "man": "person sculpt", "talk": "speech mouth", "lipsync": "speech mouth", "walk": "motion route move", "fbx": "model", "glb": "model export", "gltf": "model export", "usdz": "export", "usd": "export", "blender": "export model", "unity": "export", "unreal": "export", "godot": "export", "threejs": "export", "iphone": "export usdz",
+         "orbit": "around way", "circle": "around", "keyframe": "tracks", "row": "copies", "grid": "copies", "blocked": "seen hides", "occluded": "seen hides", "hidden": "seen hides", "cutoff": "found framing",
+         "spectacles": "glasses", "eyeglasses": "glasses", "wrinkle": "skin age", "blemish": "skin", "freckle": "skin", "smoke": "smoke plume", "chimney": "smoke",
          "music": "soundtrack sound score", "audio": "sound soundtrack", "song": "sound soundtrack", "voice": "speech dialogue", "slow-motion": "speed fps", "slowmo": "speed fps",
          "sides": "several folder pictures", "angles": "several folder pictures sides", "turnaround": "several folder pictures sides", "4k": "size", "resolution": "size", "fast": "quality draft", "shake": "camera", "zoom": "fov camera", "join": "film shots", "edit": "film patch",
          "transition": "fade dissolve cut film", "folder": "film pictures", "rain": "spray swarm", "snow": "swarm dust", "particle": "sparks swarm dust", "ocean": "water", "sea": "water",
@@ -58,7 +60,7 @@ PLAIN = set("a an the i to do does how can of in on for and or my me is it its w
 def words(text):
     out = []
     for w in re.findall(r"[a-z0-9][a-z0-9-]*", re.sub(r"([a-z])([A-Z])", r"\1 \2", text).lower().replace("_", " ")):
-        for end in ("ings", "ing", "ies", "es", "s", "ed"):
+        for end in () if w == "glasses" else ("ings", "ing", "ies", "es", "s", "ed"):
             if len(w) > len(end)+3 and w.endswith(end) and not w.endswith("ss"):
                 w = w[:-len(end)]+("y" if end == "ies" else ""); break
         out.append(w.rstrip("e") if len(w) > 4 else w)
@@ -138,10 +140,10 @@ def library():
     for name, entry in ACTIONS.items():
         out.append(("action", name, f"{name} {name} {name} {entry[0]}", {"about": entry[0], "more": f"./run.sh agent describe {name}"}))
         for field, q in inputs(name)["properties"].items():
-            if q.get("description") and name in ("render", "film", "bring", "sculpt", "watch", "score"):
+            if q.get("description") and name in ("render", "film", "bring", "sculpt", "watch", "score", "export"):
                 out.append(("action", f"{name} {field}", f"{field} {field} {name} {q['description']}", {"about": q["description"], "more": f"./run.sh agent describe {name} {field}"}))
     seen = set()
-    for section in ("scene", "filmed"):
+    for section in ("scene", "way", "filmed"):
         for path, q in fields(SECTIONS[section], section):
             text = q.get("description")
             if text and (path.split(".")[-1], text) not in seen:

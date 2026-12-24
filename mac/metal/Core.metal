@@ -424,8 +424,9 @@ inline float studioHash(float3 p) {
     return fract((p.x + p.y)*p.z);
 }
 
-// `span` is how far apart two pixels look on it.
-inline float3 studioSky(float3 rgb, float3 ray, float2 span, constant CoreView &view) {
+// `span` is how far apart two pixels look on it. A mirror asks many times a pixel, so each of its
+// rays walks a few steps of its own through the cloud and together they see all of it.
+inline float3 studioSky(float3 rgb, float3 ray, float2 span, constant CoreView &view, bool mirrored = false) {
     float t = view.zenithAndTime.w;
     if (view.weather.y > 0) {
         float3 p = ray * 184.f;
@@ -451,14 +452,15 @@ inline float3 studioSky(float3 rgb, float3 ray, float2 span, constant CoreView &
     float3 warm = view.sunlightAndAmbient.xyz * min(1.6f,view.directionAndPower.w*.52f);
     // A moving camera must not reseed the density integral at every pixel.
     // Stratify the distance through the cloud over the exposure instead.
-    float jitter = (view.shutter.z + .5f) / max(1.f, view.shutter.w);
+    float jitter = mirrored ? fract(studioHash(ray*913.f)+view.shutter.z*.61803399f) : (view.shutter.z + .5f) / max(1.f, view.shutter.w);
     // Long grazing rays span many density cells. Integrate more slices there
     // and suppress noise octaves too fine for the spacing between samples.
     float depth = .52f*3.1f*length(stepRay);
     float slices = clamp(depth*5.f,20.f,60.f);
     float spacing = depth/slices;
+    if (mirrored) slices = 6.f;
     float middle = .26f*(1.f-smoothstep(.38f,1.1f,spacing*2.2f));
-    float fine = .10f*(1.f-smoothstep(.40f,1.1f,spacing*5.1f));
+    float fine = mirrored ? 0.f : .10f*(1.f-smoothstep(.40f,1.1f,spacing*5.1f));
     for (int i=0; i<60; ++i) {
         float fraction = saturate(slices-float(i));
         if (fraction <= 0.f) break;
@@ -975,7 +977,7 @@ inline float3 traceLight(float3 from, float3 dir, CoreWorld sceneAS,
     if (hit.type == intersection_type::none) {
         float3 env = mix(view.horizonAndFog.xyz, view.zenithAndTime.xyz, pow(saturate(dir.z),.58f));
         float sun = view.lamp.w>0.f ? 0.f : pow(saturate(dot(dir,view.directionAndPower.xyz)),340.f);
-        if (glossy) env = studioSky(env,dir,float2(2.f/(length(float3(view.camera[0][1],view.camera[1][1],view.camera[2][1]))*view.viewportAndFlags.y)),view); // a mirror shows its clouds and stars too
+        if (glossy) env = studioSky(env,dir,float2(2.f/(length(float3(view.camera[0][1],view.camera[1][1],view.camera[2][1]))*view.viewportAndFlags.y)),view,true); // a mirror shows its clouds and stars too
         return pow(max(float3(0),env),float3(2.2f)) * (glossy ? 1.f : view.sunlightAndAmbient.w)
              + (glossy ? sun * view.directionAndPower.w * view.sunlightAndAmbient.xyz : float3(0));
     }

@@ -223,7 +223,7 @@ def stage(name, box, looks, aspect="wide", duration=4.):
 
 def sheet(name, made):
     """Four sides and up to eight clips, drawn by the engine itself."""
-    from .render import render
+    from .render import glimpse
     from .scene import Shot
     from .figures import font
     low, high = bounds(made, "none")
@@ -237,8 +237,7 @@ def sheet(name, made):
         tiles.append((f"{c.name}  {c.length:.1f} s", bounds(made, c.name, (at,)), {"clip": [{"clip": c.name, "start": at}]}))
     pictures = []
     for word, box, looks in tiles:
-        take = render(Shot(stage(name, box, looks, "square")), "preview", {"at": 0, "size": "hd"}, "0"*20)
-        im = Image.open(take["file"]).convert("RGB").resize((640, 640), Image.LANCZOS)
+        im = glimpse(Shot(stage(name, box, looks, "square")), at=0, size="hd").resize((640, 640), Image.LANCZOS)
         ImageDraw.Draw(im).text((320, 626), word if len(word) < 44 else word[:42]+"…", font=font(24), fill="white", stroke_width=3, stroke_fill="black", anchor="mb")
         pictures.append(im)
     page = Image.new("RGB", (2560, 640*((len(pictures)+3)//4)), "#8f9c98")
