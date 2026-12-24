@@ -55,6 +55,30 @@ class Swarm:
         self.low, self.high = ((p-reach).min(axis=0), (p+reach).max(axis=0)) if n else (np.zeros(3),)*2
         self.position, self.transform = np.zeros(3), np.eye(3)
 
+    @classmethod
+    def of(cls, one, turns, places):
+        """A thing that is already in a scene, many times over, with all of its material."""
+        look, own = one.material, np.eye(4)
+        own[:3, :3], spots = one.transform, places+turns @ one.position
+        extra = {k: getattr(look, k, 0) for k in ("emission", "tag")}
+        many = cls(one.mesh, spots, color=look.color, roughness=look.roughness, metallic=look.metallic, grain=look.grain, shadow=one.casts_shadow,
+                   traced=getattr(one, "traced", True), **extra).placed(turns, own)
+        optics = sum(round(getattr(look, k, 0)*n)*m for k, n, m in (("transmission", 255, 1), ("brush", 255, 256), ("thickness", 1000, 65536)))
+        many.material, many.records[:, 15], many.records[:, 27] = look, look.reflection, optics if one.casts_shadow else -optics-1
+        if getattr(one.mesh, "alive", 0):
+            many.records[:, 30] = -one.mesh.alive
+        # The corners of each copy say how far it reaches, which keeps the shadow maps as sharp as for single things.
+        p = one.mesh.positions
+        low, high = p.min(0), p.max(0)
+        box = np.array([[x, y, z] for x in (low[0], high[0]) for y in (low[1], high[1]) for z in (low[2], high[2])], "f4")
+        turned = turns @ one.transform
+        whole = turned.astype("f4") @ box.T+spots[:, :, None]
+        lows, highs = whole.min(2), whole.max(2)
+        many.low, many.high, many.whole = lows.min(0), highs.max(0), whole.transpose(0, 2, 1).reshape(-1, 3)
+        many.balls = np.column_stack(((lows+highs)/2, np.linalg.norm(highs-lows, axis=1)/2))
+        many.transform, many.position = turned[0], spots[0]
+        return many
+
     def placed(self, turn, own):
         """The same swarm, with each copy turned by its matrix and `own` telling where the mesh is in a copy."""
         place, normal = self.records[:, :12].reshape(-1, 3, 4), self.records[:, 12:24].reshape(-1, 3, 4)
@@ -71,5 +95,7 @@ class Swarm:
         """The same swarm with only the chosen copies."""
         part = copy(self)
         part.records, part.reach = self.records[keep], self.reach[keep]
+        if hasattr(self, "balls"):
+            part.balls = self.balls[keep]
         part.count = len(part.records)
         return part

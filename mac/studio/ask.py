@@ -45,7 +45,7 @@ ALIKE = {"word": "text title", "words": "text title", "letter": "text", "logo": 
          "photo": "picture", "image": "picture", "jpg": "picture", "png": "picture", "screen": "picture glow", "video": "movie film", "blur": "focus aperture lens",
          "bokeh": "focus aperture lens", "dof": "focus aperture lens", "depth": "focus aperture", "glow": "emission bloom", "shine": "emission metallic roughness", "neon": "emission lamp",
          "fog": "fog air", "haze": "air fog", "beam": "air lamp", "hologram": "clear material", "transparent": "transmission clear glass", "see-through": "transmission clear glass",
-         "crowd": "swarm", "grass": "swarm move wind", "many": "swarm", "copies": "swarm", "instance": "swarm", "human": "person sculpt", "character": "person sculpt bring",
+         "crowd": "swarm copies", "grass": "swarm move wind", "many": "swarm copies", "copies": "swarm", "instance": "swarm copies", "duplicate": "copies", "clone": "copies", "fence": "copies along", "follow": "tracks", "chase": "follow tracks", "human": "person sculpt", "character": "person sculpt bring",
          "woman": "person sculpt", "man": "person sculpt", "talk": "speech mouth", "lipsync": "speech mouth", "walk": "motion route move", "fbx": "model", "glb": "model", "gltf": "model",
          "music": "soundtrack sound score", "audio": "sound soundtrack", "song": "sound soundtrack", "voice": "speech dialogue", "slow-motion": "speed fps", "slowmo": "speed fps",
          "sides": "several folder pictures", "angles": "several folder pictures sides", "turnaround": "several folder pictures sides", "4k": "size", "resolution": "size", "fast": "quality draft", "shake": "camera", "zoom": "fov camera", "join": "film shots", "edit": "film patch",

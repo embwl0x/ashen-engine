@@ -2,7 +2,7 @@
 import difflib
 import math
 import re
-from . import dynamics
+from . import dynamics, ways
 
 
 class Problem(ValueError):
@@ -40,6 +40,9 @@ def validate(value, spec, path="$"):
     if not spec:
         return
     if "anyOf" in spec:
+        fits = [sub for sub in spec["anyOf"] if type(value) in (dict, list) and sub.get("type") == ("object" if type(value) == dict else "array")]
+        if len(fits) == 1:                                 # only one reading, so its own message says more
+            return validate(value, fits[0], path)
         for sub in spec["anyOf"]:
             try:
                 validate(value, sub, path)
@@ -58,7 +61,7 @@ def validate(value, spec, path="$"):
             raise Problem(path, f"Expected {kind} in [{spec['minimum']}, {spec['maximum']}]")
     elif kind == "string":
         if not isinstance(value, str) or ("enum" in spec and value not in spec["enum"]):
-            raise Problem(path, "Choose " + ", ".join(spec.get("enum", ["a string"])))
+            raise Problem(path, "Choose " + (", ".join(f'"{word}"' for word in spec["enum"]) if "enum" in spec else "a string"))
         if "pattern" in spec and not re.fullmatch(spec["pattern"], value):
             raise Problem(path, "Expected a string matching " + spec["pattern"])
     elif kind == "boolean":
@@ -76,7 +79,8 @@ def validate(value, spec, path="$"):
         if not spec.get("minProperties", 0) <= len(value) <= spec.get("maxProperties", math.inf):
             raise Problem(path, f"Expected {spec['minProperties']} to {spec['maxProperties']} entries")
         props = spec.get("properties", {})
-        for k in spec.get("required", []):
+        needs = [one["required"] for one in spec.get("oneOf", [spec]) if "required" in one]
+        for k in next((n for n in needs if n and n[0] in value), needs[-1] if needs else []):
             if k not in value:
                 raise Problem(path + "." + k, "Missing required field")
         for k, item in value.items():
@@ -190,7 +194,22 @@ PANEL = {
     "height": {**number(.0001,10000), "description":"Metres. Leave out to keep the shape of the picture."},
     "corner": {**number(0,5000), "description":"Radius of rounded corners in metres."},
     "glow": {**number(0,100), "description":"0 is a print, lit by the scene. 1 is a screen about as bright as the picture itself. Can be animated. Choose gi for its light to fall on the room."}}
+WAY = {"step": {**XYZ,"description":"Metres [x, y, z] from one to the next."},
+       "around": {**XYZ,"description":"Go round the upright line through this point and turn with it. Left out, turn works on the spot."},
+       "turn": {**number(-36000,36000),"description":"Degrees from one to the next, counterclockwise from above. With around the default goes all the way round."},
+       "along": {**array(XYZ,1,128),"description":"Points of a path that begins where the first one stands. Evenly spaced, each with its front, -y, to the way ahead. End on the first point to close it."},
+       "curve": {"type":"boolean","description":"Bend a path smoothly through its points."},
+       "face": {"type":"boolean","description":"false keeps everything facing as it did instead of turning with the way."}}
+COPIES = record({"count": {**number(1,4000,"integer"),"description":"How many in all, with the first."}, **WAY}, "count")
+WAY = record({**WAY, "step": {**XYZ,"description":"Metres [x, y, z] it moves on the way. With around it climbs."},
+              "turn": {**WAY["turn"],"description":"Degrees, counterclockwise from above. With around the default is once round, 360."},
+              "along": {**WAY["along"],"description":"Points it passes at an even pace, from where it is to the last one. An object turns its front, -y, to the way ahead."},
+              "around": {"anyOf":[XYZ,{"type":"string"}],"description":"Go round the upright line through a point, or round an object by name while it moves."},
+              "follow": {"type":"string","description":"Go wherever this object goes, at the distance there was at the key before."}})
 OBJECT = {**TRANSFORM, "material": {"type": "string", "pattern": ID},
+          "copies": {"anyOf":[COPIES, array(COPIES,1,3)], "description":"Say a thing once and how it repeats: {\"count\": 7, \"step\": [0, 3.4, 0]} is a row, {\"count\": 12, \"around\": [0, 0, 0]} a ring, {\"count\": 40, \"along\": [[6, 0, 0], [6, 9, 0]]} a path. The first copy, 0, stands as written. A list repeats again what the one before made: a row of rows is a grid. Hundreds cost little."},
+          "except": {**mapping({"anyOf":[{"type":"object"},{"type":"boolean"}],"description":"Fields for this copy, or false to leave it out"},128,r"^\d+(\.\d+)*$"), "description":"What is different about single copies, by number from 0: {\"3\": {\"material\": \"red\"}, \"5\": false}. false leaves a copy out. In a list of copies the number is 2.0, the last way last. Write a copy as if it were the first one. Tracks move one copy as objects.NAME.3.position."},
+          "objects": {**mapping({},128,minimum=1), "description":"A group: named objects that belong together, instead of shape and material. The position, rotation, scale and copies of the group hold for all of them. A part is called GROUP.PART, and GROUP.3.PART in one copy."},
           "shape": choice(*SHAPES), "casts_shadow": {"type": "boolean"},
           "seed": SEED, "tube": number(.002, .99), "count": number(1, 4000, "integer"),
           "figure": {"type":"string", "pattern":r"^[a-z0-9][a-z0-9_-]{0,39}$", "description":"A figure brought in from a picture with ./run.sh agent bring PICTURE."},
@@ -209,6 +228,7 @@ OBJECT = {**TRANSFORM, "material": {"type": "string", "pattern": ID},
           **LETTERING, **PANEL,
           "depth": {**number(0,100), "description":"Thickness. For text a share of size, default 0.12. For a picture metres, default 0.004."},
           "person": PERSON, **dynamics.FIELDS(array,number,record,ID)}
+thing = {**record(OBJECT), "oneOf": [{"required":["objects"]}, {"required":["shape","material"]}]}
 SCENE = record({
     "version": choice("1"), "duration": number(.1, 60), "aspect": choice("wide", "portrait", "square"),
     "camera": record(CAMERA, "eye", "target"), "light": record(LIGHT),
@@ -218,9 +238,10 @@ SCENE = record({
     "cuts":{**array(record({"at":number(0,60),"view":{"type":"string","pattern":ID}},"at","view"),1,128),
             "description":"Switch to a named view or camera at increasing scene times before the end. Tracks use absolute seconds."},
     "materials": mapping(record(MATERIAL, "color"), 64, minimum=1),
-    "objects": mapping(record(OBJECT, "shape", "material"), 128, minimum=1),
+    "objects": mapping(thing, 128, minimum=1),
     "ease": choice("linear", "smooth"),
-    "tracks": mapping(array(array({}, 2, 2), 2, 128), 128, r"^([a-z][a-z0-9_.-]{1,80}|objects\.[a-z][a-z0-9_-]{0,47}\.shapes\..{1,80})$")
+    "tracks": {**mapping(array(array({}, 2, 2), 1, 128), 128, r"^([a-z][a-z0-9_.-]{1,120}|objects\.[a-z][a-z0-9_.-]{0,120}\.shapes\..{1,80})$"),
+               "description":"Keys [second, value] by dotted name, such as camera.eye or objects.orb.position. A point can also go by a way: [8, {\"around\": [0, 0, 1]}] orbits until second 8, [8, {\"follow\": \"hero\"}] goes with hero, [6, {\"along\": [[4, 0, 1], [4, 9, 2]]}] flies a path. It begins at the key before, or at second 0 from the field itself. See describe way. A patch changes single keys by their second: {\"tracks\": {\"camera.eye\": {\"2\": [1, -8, 3], \"4\": null}}}."}
 }, "version", "duration", "camera", "materials", "objects")
 
 ANIMATED = {"camera": CAMERA, "light": LIGHT, "objects": TRANSFORM,
@@ -229,8 +250,10 @@ ANIMATED = {"camera": CAMERA, "light": LIGHT, "objects": TRANSFORM,
 
 
 def track_spec(name, data):
-    parts = name.split(".")
+    parts = data.get("split",{}).get(name) or name.split(".")
     group = parts[0]
+    if group=="groups":
+        return TRANSFORM[parts[2]]
     if parts[-1]=="focus" and group in ("camera","views") and len(parts)==(2 if group=="camera" else 3):
         return number(.001,10000)                          # a word in focus moves by itself
     if group=="views" and len(parts)==3 and parts[1] in data.get("views",{}) and parts[2] in CAMERA:
@@ -247,6 +270,24 @@ def track_spec(name, data):
                  or (group in ("objects", "materials", "lamps") and len(parts) == 3 and parts[1] in data.get(group,{})))):
         return ANIMATED[group][parts[-1]]
     raise Problem("$.tracks." + name, "Use camera.eye, light.power, objects.ID.rotation or another animatable field")
+
+
+def check_way(name, way, data, path):
+    field = name.split(".")[-1]
+    if field not in ways.POINTS:
+        raise Problem(path, "A way moves a point, such as camera.eye or objects.ID.position. Give this track plain values")
+    validate(way, WAY, path)
+    ways.check(way, None, path)
+    parts = data.get("split",{}).get(name) or name.split(".")
+    things = [k for k in (*data["objects"], *data.get("groups",{})) if k != (parts[1] if parts[0] in ("objects","groups") else "")]
+    for word in ("around","follow"):
+        if isinstance(way.get(word),str):
+            if way[word] not in things:
+                raise Problem(f"{path}.{word}", "Choose " + ", ".join(things))
+            if parts[0] in ("objects","groups") and data.get("layout",{}).get(parts[1]):
+                raise Problem(f"{path}.{word}", "Inside a group or among copies give a point [x, y, z]. Move the whole group to follow a name")
+    if parts[0]=="objects" and data["objects"][parts[1]]["shape"] in dynamics.SHAPES[1:] and "follow" not in way and way.get("face",True):
+        raise Problem(path, "Keep weather and water world aligned. Add \"face\": false")
 
 
 def check_grasps(entries, props, duration, path):
@@ -279,8 +320,15 @@ def check_performance(opts, duration, path):
         raise Problem(path+".ground","Choose terrain without incline, stairs or in_place")
 
 
-def check(data):
+def check(data, where=None, apart=()):
+    """Check a scene and return it as it is drawn, with groups and copies laid out."""
+    keys = data.get("tracks") if isinstance(data, dict) else None
+    for name, one in keys.items() if isinstance(keys, dict) else ():
+        if isinstance(one, dict):
+            raise Problem("$.tracks." + name, "This track has no keys to change yet. Send them all as a list, such as [[0, VALUE], [4, VALUE]]")
     validate(data, SCENE)
+    data = ways.lay(data, apart)
+    laid, paths, said = (data.get(k,{}) for k in ("layout","paths","said"))
     previous = -1
     for i,cut in enumerate(data.get("cuts",[])):
         if not previous<cut["at"]<data["duration"]:
@@ -290,12 +338,12 @@ def check(data):
             raise Problem(f"$.cuts[{i}].view","Select camera or a named entry in views")
     if "camera" in data.get("views",{}):
         raise Problem("$.views.camera","The name camera refers to the primary camera. Choose another name.")
-    props = {k for k,v in data["objects"].items() if v["shape"] not in ("person","figure","sculpture","model","place","sparks","pool","spray","dust","smoke","reeds")}
+    props = {k for k,v in data["objects"].items() if k not in laid and v["shape"] not in ("person","figure","sculpture","model","place","sparks","pool","spray","dust","smoke","reeds")}
     for name, item in data["objects"].items():
-        path = "$.objects." + name
+        path = paths.get(name, "$.objects." + name)
         opts = item.get("person",{})
         check_performance(opts,data["duration"],path+".person")
-        if "ground" in opts and data["objects"].get(opts["ground"],{}).get("shape")!="terrain":
+        if "ground" in opts and (opts["ground"] in laid or data["objects"].get(opts["ground"],{}).get("shape")!="terrain"):
             raise Problem(path+".person.ground","Choose the ID of a terrain object")
         check_grasps(item.get("person",{}).get("grasp",[]),props,data["duration"],path+".person")
         if item["shape"] == "figure" and "figure" not in item:
@@ -313,11 +361,21 @@ def check(data):
     for name, keys in data.get("tracks", {}).items():
         spec = track_spec(name, data)
         previous = -1
+        if len(keys)<2 and not isinstance(keys[0][1],dict):
+            raise Problem("$.tracks."+said.get(name,name), "Expected an array with 2 to 128 entries")
         for i, (time, val) in enumerate(keys):
-            path = f"$.tracks.{name}[{i}]"
+            path = f"$.tracks.{said.get(name,name)}[{i}]"
             validate(time, number(0, data["duration"]), path + "[0]")
             if time <= previous:
                 raise Problem(path, "Put keyframes in strictly increasing time order")
-            validate(val, spec, path + "[1]")
+            if isinstance(val,dict):
+                check_way(name, val, data, path + "[1]")
+                if not time:
+                    raise Problem(path + "[0]", "A way begins at the key before it, or at second 0. Give the second it arrives")
+            else:
+                validate(val, spec, path + "[1]")
             previous = time
     dynamics.check(data)
+    if any(isinstance(val,dict) for keys in data.get("tracks",{}).values() for _,val in keys):
+        data = dict(data, tracks=ways.tracks(data, where))
+    return data

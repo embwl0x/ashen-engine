@@ -159,7 +159,8 @@ def watched(data, want, chosen=False):
         return data
     views = [data["camera"], *(v for v in data.get("views", {}).values() if isinstance(v, dict))]
     own = any("focus" in v for v in views) or any(k.endswith(".focus") for k in data.get("tracks", {}))
-    people = any(isinstance(q, dict) and q.get("shape") in PEOPLE for q in data["objects"].values())
+    someone = lambda things: any(isinstance(q, dict) and (q.get("shape") in PEOPLE or isinstance(q.get("objects"), dict) and someone(q["objects"])) for q in things.values())
+    people = someone(data["objects"])
     if own and not chosen or want in (True, "auto") and not people:
         return data
     keep = lambda v: {**{k: q for k, q in v.items() if k != "focus"}, **({} if want is False else {"focus": "auto" if want is True else want})}

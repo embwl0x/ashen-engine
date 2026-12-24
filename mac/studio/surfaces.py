@@ -5,6 +5,7 @@ import math
 import numpy as np
 from ashen_core import Mesh
 from .sculpt import triangle_count
+from . import ways
 from .world import grid, settle
 
 
@@ -96,8 +97,11 @@ def extent(data, key, height):
     camera = data["camera"]
     eye = values("camera.eye", camera["eye"])
     pos = values(prefix+"position", item.get("position", (0,0,0)))
-    gap = np.maximum(0, np.maximum(eye.min(0)-pos.max(0), pos.min(0)-eye.max(0)))
     size = values(prefix+"scale", item.get("scale", (1,1,1))).max(0)
+    if key in data.get("layout", {}):                                      # every copy by its own distance
+        from .scene import pose
+        pos, size = ways.reaches(data, key, pose)
+    gap = np.maximum(0, np.maximum(eye.min(0)-pos.max(0), pos.min(0)-eye.max(0)))
     fov = values("camera.fov", camera.get("fov",45)).min()
     for name,view in data.get("views",{}).items():
         eye = np.vstack((eye,values(f"views.{name}.eye",view["eye"])))
@@ -108,12 +112,24 @@ def extent(data, key, height):
     if item["shape"] == "cylinder":
         radius = max(size[:2])*.5
     focal = height*.5/math.tan(math.radians(fov*.5))
-    return focal*radius/max(.01, np.linalg.norm(gap)-radius)
+    return focal*radius/np.maximum(.01, np.linalg.norm(gap, axis=-1)-radius)
 
 
 def segments(pixels):
     # Approximate chord error R*pi^2/(2*N^2) below 0.12 px, within limits.
     return min(256, max(48, 8*math.ceil(math.sqrt(42*pixels)/8)))
+
+
+def level(kind, tube, pixels):
+    """How finely a shape is cut for its size on screen."""
+    count = segments(pixels)
+    if kind == "box":
+        return 0, 2 if pixels < 120 else 3 if pixels < 500 else 5
+    if kind == "cylinder":
+        return max(80, count), 2 if pixels < 120 else 3 if pixels < 500 else 5
+    if kind == "sphere":
+        return max(80, count), max(80, count)//2
+    return max(144, count), min(64, max(16, 4*math.ceil(math.sqrt(42*pixels*tube)/4)))
 
 
 class Refinement:
@@ -125,12 +141,22 @@ class Refinement:
         # Arbitrary Python animation has no enumerable camera tracks. Use
         # the target size for a stable detail level without running it ahead.
         self.height = height
+        # Copies near the camera are cut finer than those far away.
+        self.levels = {}
+        for key, pixels in self.radii.items():
+            if np.size(pixels) > 1:
+                item, groups = self.objects[key], {}
+                for i in np.argsort(-pixels, kind="stable"):
+                    groups.setdefault(level(item["shape"], item.get("tube",.035), pixels[i]), []).append(int(i))
+                self.levels[key] = [(cut, np.sort(some)) for cut, some in groups.items()]
 
     def apply(self, scene, names):
         original = sum(triangle_count(obj.mesh) for obj in scene.objects)
         remaining = max(0, 750000-original)
         refined = limited = 0
-        for key, obj in zip(names if self.objects else range(len(scene.objects)), scene.objects):
+        many = lambda obj: getattr(obj, "count", 1) if self.objects else 1      # the receipt counts every copy a scene lays out
+        base = sum(triangle_count(obj.mesh)*many(obj) for obj in scene.objects)
+        for place, (key, obj) in enumerate(zip(names if self.objects else range(len(scene.objects)), list(scene.objects))):
             if self.objects:
                 item = self.objects[key]
                 kind, tube = item["shape"], item.get("tube",.035)
@@ -138,32 +164,31 @@ class Refinement:
                 kind, tube = getattr(obj,"studio_primitive",(None,None))
             if kind not in ("ring","cylinder","sphere","box"):
                 continue
-            pixels = self.radii.get(key, self.height*.45)
-            count = segments(pixels)
             scale = ()
             if kind in ("box","cylinder"):
                 size = np.linalg.norm(obj.transform, axis=0)
                 scale = tuple(np.round(size/size.min(), 7))
-                steps = 2 if pixels < 120 else 3 if pixels < 500 else 5
-                if kind == "box":
-                    count = 0
-                else:
-                    count = max(80, count)
-            elif kind == "sphere":
-                count = max(80, count)
-                steps = count//2
+            if key not in self.levels:
+                cuts = [(level(kind, tube, float(np.max(self.radii.get(key, self.height*.45)))), obj)]
             else:
-                count = max(144, count)
-                steps = min(64, max(16, 4*math.ceil(math.sqrt(42*pixels*tube)/4)))
-            base = len(obj.mesh.positions)//3
-            # Reserve every remaining object's base cost. Avoid an allocation
-            # if the requested level would exceed the scene triangle budget.
-            cost = (12*(2*steps+1)**2 if kind=="box" else
-                    4*count*(steps+1) if kind=="cylinder" else 2*count*steps)
-            if cost-base > remaining:
-                limited += 1
-                continue
-            obj.mesh = settle(surface(kind,tube,scale,count,steps))
-            remaining -= cost-base
-            refined += 1
-        return dict(base_triangles=original, refined=refined, budget_limited=limited)
+                cuts = [(cut, obj.subset(some)) for cut, some in self.levels[key]] if len(self.levels[key]) > 1 else [(self.levels[key][0][0], obj)]
+                scene.objects[place] = cuts[0][1]
+                scene.objects += [part for _, part in cuts[1:]]
+            for (count, steps), obj in cuts:
+                done, spent = self.cut(obj, kind, tube, scale, count, steps, remaining, many(obj))
+                refined, limited, remaining = refined+done*many(obj), limited+(not done)*many(obj), remaining-spent
+        return dict(base_triangles=base, refined=refined, budget_limited=limited)
+
+    @staticmethod
+    def cut(obj, kind, tube, scale, count, steps, remaining, many):
+        """Give one object, or the copies of one, its finer mesh. Says whether it did and how many triangles that took."""
+        base = len(obj.mesh.positions)//3
+        # Reserve every remaining object's base cost. Avoid an allocation
+        # if the requested level would exceed the scene triangle budget.
+        cost = (12*(2*steps+1)**2 if kind=="box" else
+                4*count*(steps+1) if kind=="cylinder" else 2*count*steps)
+        extra = (cost-base)*many
+        if extra > remaining:
+            return False, 0
+        obj.mesh = settle(surface(kind,tube,scale,count,steps))
+        return True, extra

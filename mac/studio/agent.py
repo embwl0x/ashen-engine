@@ -21,7 +21,7 @@ from .direct import Script
 from .quality import PRESETS, CODECS, OPTIONS, feature_report
 from .render import ROOT, TAKES, SIZE, dimensions, render
 from .scene import Shot, framing, reframe
-from .schema import SCENE, OBJECT, PERSON, ANIMATED, PERFORMANCE, Problem, array, choice, number, record, validate
+from .schema import SCENE, OBJECT, WAY, PERSON, ANIMATED, PERFORMANCE, Problem, array, choice, number, record, validate
 
 STORE = TAKES/"scenes"
 REVISION = r"^[a-f0-9]{20}$"
@@ -32,9 +32,9 @@ SECTIONS = {"person":PERSON, "scene":SCENE,
             "lamp":SCENE["properties"]["lamps"]["additionalProperties"],
             "material":SCENE["properties"]["materials"]["additionalProperties"],
             "object":SCENE["properties"]["objects"]["additionalProperties"],
-            "filmed":films.FILM, "shot":films.SHOT}
+            "way":WAY, "filmed":films.FILM, "shot":films.SHOT}
 SOURCE = {"scene": {"anyOf": [{"type":"string"}, {"type":"object"}], "description": "Scene object, saved revision or "+", ".join(BUILTINS)},
-          "patch": {"type": "object", "description": "Optional recursive edit. null deletes a field."}}
+          "patch": {"type": "object", "description": "Optional recursive edit. null deletes a field. Lists are replaced whole, except that keys of a track change by their second: {\"tracks\": {\"camera.eye\": {\"2\": [1,-8,3], \"4\": null}}}."}}
 TIME = {"at": number(0, 3600)}
 QUALITY = {"size": SIZE, **OPTIONS}
 FPS = {"fps": {"type":"integer", "enum":list(STUDIO_FPS), "default":60,
@@ -66,7 +66,7 @@ ACTIONS = {
     "sculpt": ("Sculpt anything, from a shoe to a dragon to a person. Pass a name, then follow `do` and `next` until ready is true. Every answer has the same fields.",
                {"sculpture":{"type":"string","description":"A name for it, such as dragon. The same name takes it further."},
                 "set":{"type":"object","description":"Parts to add or change, each an object of settings and named strokes, such as {\"body\": {\"color\": \"#7a8f5a\", \"tail\": {\"add\": \"limb\", \"path\": [[0,8,12,4],[0,30,8,1]]}}}. Centimetres. null removes."},
-                "start":{"type":"string","description":"person, blank, or a finished sculpture to copy: man, amara, mei, sofia, marcus and rafael are dressed people, and traveler wears a jacket and boots."}, "near":{"anyOf":[{"type":"string"},array(number(-1e5,1e5),4,4)],"description":"Look closer: a part, face, or [x, y, z, width] in centimetres."},
+                "start":{"type":"string","description":"person, blank, or a finished sculpture to copy: man, amara, mei, sofia, marcus and rafael are dressed people, and traveler wears a jacket and boots."}, "near":{"anyOf":[{"type":"string"},array(number(-1e5,1e5),4,4)],"description":"Look closer: a part, face, or [x, y, z, width] in centimetres. words answers with the list of words again, which comes with the first answer only."},
                 "move":{**OBJECT["do"],"description":"See it do a move, such as walk or wave. `can` in the answer lists what it can do."}}),
     "film": ("Make a whole film from a folder of pictures or from a list of shots. Pass the folder of pictures, or a name, then follow `do` and `next` until ready is true. It draws a small version, watches it, says what a person would notice, and draws the full size when asked. Only what changed is drawn again.",
              {"film":{"type":"string","description":"A name for it, such as harbor. The same name takes it further. It lives in takes/films/NAME. On the command line also a folder of pictures, which become a film with every picture alive, or a folder with a film.json."},
@@ -98,7 +98,9 @@ GUIDE = {
     "person": "Try arrival for a walk, turn, sit and stand. Validate routes for duration and end pose. Render with footsteps=true for contact sounds. Inspect person for gait, soles and fingertips. Try left_fingers and left_palm, frame hero.left_hand. Use agent describe person for ranges. See CHARACTERS.md.",
     "example": {"tool":"ashen_preview","arguments":{"scene":"halo","quality":"cinema","at":1.5}},
     "animate": {"tracks": {"camera.eye": [[0,[1,-8,3]], [4,[-2,-5,1]]]}},
-    "patch": {"objects": {"orb": {"position": [0,0,1.5]}}},
+    "ways": "A key can say how it gets there. Orbit: {\"camera.eye\": [[8,{\"around\":[0,0,1]}]]}. Go with something: {\"camera.target\": [[8,{\"follow\":\"hero\"}]]}. Fly a path: [6,{\"along\":[[4,0,1],[4,9,2]],\"curve\":true}]. See describe way.",
+    "copies": "Say a thing once: \"copies\": {\"count\":7,\"step\":[0,3.4,0]} for a row, around for a ring, along for a path, a list for a grid. A group is an object with objects in it. \"except\": {\"3\": {\"material\":\"red\"}} changes one copy, a track objects.NAME.3.position moves it. See describe object copies.",
+    "patch": {"objects": {"orb": {"position": [0,0,1.5]}}, "tracks": {"camera.eye": {"4": [-2,-5,2]}}},
     "bounds": "Normalized left/top/right/bottom. 0..1 is on screen. No occlusion check.",
     "quality": "Sizes draft, hd, full or 4k. Default film at 4k, standard otherwise. Use film on boards to match. Quick for MetalFX ray drafts, cinema for native GI + HDR (4 subframes), master for 8. Set dry_run=true to plan.",
     "geometry": "Automatic smooth curves and bevels on Studio primitives. Choose geometry=original for facets. Check receipt.geometry for refinement and budget limits.",
@@ -172,22 +174,52 @@ def save(data):
 
 def own_pictures(data, old, path="$"):
     """Data from the wire does not choose which files of this Mac are read. A scene saved here, `old`, already has."""
-    known = [o.get("picture") for o in old["objects"].values()] if old else []
-    things = data.get("objects") if isinstance(data, dict) else None
-    for name, item in (things if isinstance(things, dict) else {}).items():
-        if isinstance(item, dict) and item.get("picture", None) not in (None, *known):
-            raise Problem(f"{path}.objects.{name}.picture", "Add pictures on the command line with ./run.sh agent edit, then use the revision it returns")
+    def named(item, where):                                   # groups and single copies hold pictures too
+        if isinstance(item, dict):
+            if isinstance(item.get("picture"), str):
+                yield where+".picture", item["picture"]
+            for key, inner in item.items():
+                yield from named(inner, f"{where}.{key}")
+    known = [picture for _, picture in named(old["objects"], "")] if old else []
+    for where, picture in named(data.get("objects") if isinstance(data, dict) else None, path+".objects"):
+        if picture not in known:
+            raise Problem(where, "Add pictures on the command line with ./run.sh agent edit, then use the revision it returns")
 
 
-def merge(data, patch):
+def second(key):
+    return float(key) if re.fullmatch(r"\d+(\.\d+)?", key) else None
+
+
+def by_time(keys, patch, path):
+    """Change single entries of a list that runs in time, each [second, value] or {"at": second}, by their second."""
+    out = {k[0] if isinstance(k, list) else k["at"]: k for k in keys}
+    for key, val in patch.items():
+        at = next((t for t in out if abs(t-second(key)) < 1e-6), None)
+        if val is None:
+            if at is None:
+                raise Problem(f"{path}.{key}", "Nothing at this second. There is "+", ".join(f"{t:g}" for t in sorted(out)))
+            del out[at]
+        elif isinstance(keys[0], list):
+            at = second(key) if at is None else at
+            out[at] = [at, merge(out[at][1] if at in out else None, val, f"{path}.{key}")]
+        else:
+            at = second(key) if at is None else at
+            out[at] = {"at": at, **merge(out.get(at), val, f"{path}.{key}")}
+    return [out[t] for t in sorted(out)]
+
+
+def merge(data, patch, path="patch"):
     if not isinstance(patch, dict):
         return patch
+    if isinstance(data, list) and patch and all(second(key) is not None for key in patch) and data and all(
+            isinstance(k, list) and len(k) == 2 and type(k[0]) in (int, float) or isinstance(k, dict) and "at" in k for k in data):
+        return by_time(data, patch, path)
     updated = dict(data) if isinstance(data, dict) else {}
     for key, val in patch.items():
         if val is None:
             updated.pop(key, None)
         else:
-            updated[key] = merge(updated.get(key), val)
+            updated[key] = merge(updated.get(key), val, f"{path}.{key}")
     return updated
 
 
@@ -430,7 +462,7 @@ def direct_request(argv, *, backend=None):
             field = argv[2]
             if field not in fields["properties"]:
                 raise Problem("field","Choose " + ", ".join(fields["properties"]))
-            return {"field":field,"required":field in fields["required"],"schema":fields["properties"][field]}
+            return {"field":field,"required":field in (*fields["required"], *fields.get("oneOf",[fields])[-1]["required"]),"schema":fields["properties"][field]}
         if name=="person":
             return {"path":"objects.ID.person", "schema":fields,"animatable":list(PERFORMANCE)}
         if name in SECTIONS:
@@ -480,7 +512,7 @@ def main(argv, script=False, *, backend=None, launcher="./run.sh"):
         parser.add_argument("--wait", type=float, help="film: seconds to wait before answering. It goes on drawing either way")
         parser.add_argument("--stop", action="store_true", default=None, help="film: stop drawing and keep what is finished")
         parser.add_argument("--start", help="sculpt: person, man, blank or a finished sculpture to copy, such as mei or traveler")
-        parser.add_argument("--near", help="film: look closer at a shot or a second. sculpt: at a part, face, or [x, y, z, width] in centimetres. bring: at a thing in a place, or [x, y, width] in pixels")
+        parser.add_argument("--near", help="film: look closer at a shot or a second. sculpt: at a part, face, or [x, y, z, width] in centimetres, or words for the list of words again. bring: at a thing in a place, or [x, y, width] in pixels")
         parser.add_argument("--move", help="sculpt: see it move, such as walk, or a JSON list of moves with from and to in seconds")
         parser.add_argument("--kind", choices=["person","animal","thing","place"], help="bring: what the picture shows")
         parser.add_argument("--height", type=float, help="bring: how tall it stands, in metres")

@@ -17,7 +17,7 @@ To make a draft and widen just the second angle, send one request. Use the same 
 printf '%s\n' '{"action":"render","scene":"reverse","size":"draft","fps":24,"quality":"film","patch":{"views":{"detail":{"fov":32}}}}' | ./run.sh agent call
 ```
 
-For a revision, use the returned `revision` as the scene. Keep the delivery flags. Replace the whole track if one controls the property you want. A failed request reports `path` and `message`. Ask for one field with `./run.sh agent describe material transmission`, for example, then correct the patch against the last good revision. See [editing](STUDIO.md#edit-without-losing-a-take).
+For a revision, use the returned `revision` as the scene. Keep the delivery flags. If a track controls the property you want, change [one key by its second](STUDIO.md#edit-without-losing-a-take) or replace the whole track. A failed request reports `path` and `message`. Ask for one field with `./run.sh agent describe material transmission`, for example, then correct the patch against the last good revision. See [editing](STUDIO.md#edit-without-losing-a-take).
 
 ## Keep one clock across shots
 

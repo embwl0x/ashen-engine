@@ -737,11 +737,16 @@ def advance(name, change=None, start=None, near=None, move=None, way="cli"):
         if not mover: raise Problem("move", 'This has no bones to move. Give it some with set, such as {"bones": {"body": [[0, 0, 0], [0, 0, 20]]}}')
         try: mover.at(move, 0)
         except (ValueError, KeyError, TypeError) as e: raise Problem("move", str(e)) from None
-    here.mkdir(parents=True, exist_ok=True); person = any(p.get("from") == "body" for p in doc["parts"].values())
+    person = any(p.get("from") == "body" for p in doc["parts"].values())
+    if new or near == "words" or not (change or near or move):               # every word at the start and whenever asked, not with each answer
+        words = {**WORDS, **({"shift places": ", ".join(places(doc, done.made, human.settled({**human.MEASURES, **doc.get("measures", {})}))), "measures": ", ".join(human.MEASURES)+". 1 is usual, male and muscle start at 0"} if person else {})}
+        if near == "words": return dict(sculpture=name, words=words)
+    else: words = say(near="words")
+    here.mkdir(parents=True, exist_ok=True)
     asked = near in (doc.get("match") or {}) if isinstance(near, str) else any(n == "match" for n, _ in touched); beside = matching(name, done) if asked and not move else None
     page = here/"sheet.png"; (moving(name, done, move) if move else beside or sheet(name, done, near)).save(page); file.write_text(json.dumps(doc, indent=1)); lo, hi = (done.box.astype(float).round(1)+0.).tolist()
     answer = dict(sculpture=name, look=str(page), size_cm=dict(low=lo, high=hi), parts={n: list(strokes(p)) for n, p in doc["parts"].items()}, can=can, move=say(move=lead) if lead else None, joints={l.name: len(l.joints) for l in done.bones.limbs} if mover else {}, file=str(file))
-    if beside: return dict(**compared(doc, done, say, near if isinstance(near, str) else next((k for n, k in touched if n == "match"), None), ask("render", scene=film(name, done), quality="film")), words={k: WORDS[k] for k in ("match", "options", "shift", "push")}, **answer)
+    if beside: return dict(**compared(doc, done, say, near if isinstance(near, str) else next((k for n, k in touched if n == "match"), None), ask("render", scene=film(name, done), quality="film")), words=words, **answer)
     touched = [q for q in touched if q[0] not in ("match", "spots")]+[w["at"] for w in wrong if "at" in w][:1]
     n, k = touched[-1] if touched and touched[-1][1] in strokes(doc["parts"].get(touched[-1][0], {})) else next(((n, k) for n, p in doc["parts"].items() for k in strokes(p)), (None, None)); example = {"measures": {"jaw": .95}, "hair": {"length": 22}} if person else {"body": {"head": {"add": "ball", "at": [0, -9, 32], "size": 7, "soft": 2}}} if (new and not change) or not n else {n: {k: doc["parts"][n][k]}}
     closer = say(near="face" if person else next(iter(doc["parts"])))
@@ -749,19 +754,19 @@ def advance(name, change=None, start=None, near=None, move=None, way="cli"):
         if given: do = f"Look at the sheet: a copy of {start}, finished and yours to change. Say who this one is with `change`: shift moves places of the face, hair, eyes and clothes are parts with colours of their own, and null takes a part away. "+("Its clothes are cut for this body, so change the build with proportions and flesh rather than measures. " if person and "from" not in doc["parts"].get("shirt", {"from": 0}) or start == "traveler" else "")+"If it is already right, run `next`."; example = {"shift": {"chin": [0, -.2, .1]}, "hair": {"color": "#2b1d15"}} if person else example
         elif start == "person": do = "Look at the sheet: a dressed person from every side. Say who this one is with `change`: measures shape the body and face, shift moves places of the face, hair, eyes and clothes are parts, and any stroke you name on skin sculpts it further. For a man begin another one from man, for other faces from amara, mei, sofia, marcus or rafael, and for a jacket, belt and boots from traveler. If it is already right, run `next`."
         else: do = "Look at the sheet: one ball on rulers in centimetres. Say what you are making as parts with named strokes and send them with `change`, big shapes first. Send `body: {\"middle\": null}` once yours stands."
-        return dict(step="1 of 3: block it in", do=do, change=say(set=example), closer=closer, next=say(near="face") if person else say(set=example), ready=False, words={**WORDS, **({"shift places": ", ".join(places(doc, done.made, human.settled({**human.MEASURES, **doc.get("measures", {})}))), "measures": ", ".join(human.MEASURES)+". 1 is usual, male and muscle start at 0"} if person else {})}, **answer)
+        return dict(step="1 of 3: block it in", do=do, change=say(set=example), closer=closer, next=say(near="face") if person else say(set=example), ready=False, words=words, **answer)
     if wrong:
-        return dict(step="2 of 3: put these right", do="; ".join(w["say"] for w in wrong[:4])+". Look at the sheet, then send better numbers with `change`. If it is meant that way, run `next`.", change=say(set=example), closer=closer, next=ask("render", scene=film(name, done), quality="film"), ready=False, words=WORDS, **answer)
+        return dict(step="2 of 3: put these right", do="; ".join(w["say"] for w in wrong[:4])+". Look at the sheet, then send better numbers with `change`. If it is meant that way, run `next`.", change=say(set=example), closer=closer, next=ask("render", scene=film(name, done), quality="film"), ready=False, words=words, **answer)
     use = {"json": {"shape": "sculpture", "sculpture": name, **({"do": move or lead} if lead else {}), "material": "any"}, "python": f's.sculpt("{name}", (0, 0, 0)'+(f", do={move or lead!r}" if lead else "")+")",
            "kept": "Built once and kept, so every shot opens it at once. Its triangles cost little, hair included, so there is nothing to cut."}
     if move:
         points = {n: q["points"] for n, q in boned(doc)[0].items() if q.get("as") in ("leg", "arm", "wing", "tail", "head", "neck")}; n, p = next(iter(points.items()), ("body", [[0, 0, 0, 5], [0, 0, 20, 5]]))
         return dict(step="3 of 3: it moves", do="Look at the sheet: its bones in yellow, then four moments of the move. If a limb bends in the wrong place, send its points with `change`, null to take a bone away. Try any move in `can`. When it looks right, `next` films it.",
-                    change=say(set={"bones": {n: [[round(float(v), 1) for v in q] for q in p]}}), closer=closer, next=ask("render", scene=film(name, done, move), quality="film"), ready=True, words=WORDS, use=use, **answer)
+                    change=say(set={"bones": {n: [[round(float(v), 1) for v in q] for q in p]}}), closer=closer, next=ask("render", scene=film(name, done, move), quality="film"), ready=True, words=words, use=use, **answer)
     todo = next((k for k, q in (doc.get("match") or {}).items() if not (k in done.views and "paint" in q)), None)
-    if todo: return dict(step="2 of 3: like the picture", do=f"Look at the sheet. When this change is right, `next` goes back to laying it beside the picture called {todo}.", change=say(set=example), closer=closer, next=say(near=todo), ready=False, words=WORDS, **answer)
+    if todo: return dict(step="2 of 3: like the picture", do=f"Look at the sheet. When this change is right, `next` goes back to laying it beside the picture called {todo}.", change=say(set=example), closer=closer, next=say(near=todo), ready=False, words=words, **answer)
     return dict(step="3 of 3: it stands", do="Look at the sheet from every side. Work on with `change`: big shapes, then smaller ones, then colour. Use `closer` with any part or [x, y, z, width] to see detail. "+("It has bones: run `move` to see it "+lead+", or name any move in `can`. " if lead else "")+"When it looks right, `next` films it.",
-                change=say(set=example), closer=closer, next=ask("render", scene=film(name, done), quality="film"), ready=True, words=WORDS, use=use, **answer)
+                change=say(set=example), closer=closer, next=ask("render", scene=film(name, done), quality="film"), ready=True, words=words, use=use, **answer)
 
 
 def compared(doc, done, say, name, last):
@@ -784,13 +789,10 @@ def compared(doc, done, say, name, last):
 def film(name, done, do=None):
     """The camera goes around it, or along with it while it moves. Saved as a scene to render or edit."""
     from .agent import save
-    at, wide = frame(done, None); long = 6 if do else 8; s = scene(name, done, 25, 5, [*at, wide*1.25] if do else None, aspect="wide", fov=20., bright=2.3, ambient=.2, duration=long); eye, aim = (np.array(s["camera"][k]) for k in ("eye", "target")); keys = {"eye": [], "target": []}
+    at, wide = frame(done, None); long = 6 if do else 8; s = scene(name, done, 25, 5, [*at, wide*1.25] if do else None, aspect="wide", fov=20., bright=2.3, ambient=.2, duration=long)
     if do: s["objects"][name]["do"] = do
     if not done.doc.get("floats"):                                       # a floor in the sun, so feet have something to stand on
         a = np.radians(-23); s["light"] = {"direction": np.round([np.sin(a)*.72, -np.cos(a)*.72, .69], 4).tolist(), "power": 2.7, "ambient": .3, "fog": 0}; wide_ = round(float(wide)*.01*30, 3)
         s["materials"]["floor"] = {"color": "#8c9a98", "roughness": .95}; s["objects"]["ground" if name != "ground" else "floor"] = {"shape": "box", "material": "floor", "position": [0, 0, -.1], "scale": [wide_, wide_, .1], "casts_shadow": False}
-    for t in np.linspace(0, long, 24*(1 if do else 2)+1):
-        a = np.radians(-50*t/long if do else 360*t/long); c, n = np.cos(a), np.sin(a); v = eye-aim; go = done.bones.mover.at(do, t, None, 1)[1]*[1, 1, 0] if do else 0
-        for k, p in (("eye", aim+[c*v[0]-n*v[1], n*v[0]+c*v[1], v[2]]+go), ("target", aim+go)): keys[k].append([round(float(t), 4), np.round(p, 4).tolist()])
-    s["tracks"] = {f"camera.{k}": v for k, v in keys.items() if do or k == "eye"}
+    s["tracks"] = {"camera.eye": [[long, {"around": name, "turn": -50}]], "camera.target": [[long, {"follow": name}]]} if do else {"camera.eye": [[long, {"around": np.round(s["camera"]["target"], 4).tolist()}]]}
     return save(s)
