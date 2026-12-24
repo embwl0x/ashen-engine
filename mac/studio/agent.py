@@ -196,7 +196,7 @@ def own_pictures(data, old, path="$"):
 
 
 def second(key):
-    return float(key) if re.fullmatch(r"\d+(\.\d+)?", key) else None
+    return float(key) if re.fullmatch(r"\d+(\.\d*)?|\.\d+", key) else None
 
 
 def by_time(keys, patch, path):
@@ -210,7 +210,9 @@ def by_time(keys, patch, path):
             del out[at]
         elif isinstance(keys[0], list):
             at = second(key) if at is None else at
-            out[at] = [at, merge(out[at][1] if at in out else None, val, f"{path}.{key}")]
+            old = out[at][1] if at in out else None
+            kinds = [{"along", "around", "follow"} & v.keys() if isinstance(v, dict) else set() for v in (old, val)]
+            out[at] = [at, merge(None if kinds[0] and kinds[1]-kinds[0] else old, val, f"{path}.{key}")]          # another way takes the place of the one before
         else:
             at = second(key) if at is None else at
             out[at] = {"at": at, **merge(out.get(at), val, f"{path}.{key}")}

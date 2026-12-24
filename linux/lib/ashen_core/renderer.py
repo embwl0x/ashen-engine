@@ -201,7 +201,8 @@ class Renderer:
             self.ctx = self._keep(create_standalone_context(require=410))
             ctx = self.ctx
             limit = ctx.info["GL_MAX_TEXTURE_SIZE"]
-            if max(width, height, 3 * shadow_size) > limit:
+            shadow_size = min(shadow_size, limit // 3)      # three of its maps lie side by side
+            if max(width, height) > limit:
                 raise ValueError(f"This OpenGL device allows targets up to {limit} pixels")
             if self._samples > 1 and self._samples > ctx.max_samples:
                 raise ValueError(f"This OpenGL device allows at most {ctx.max_samples} samples")

@@ -214,6 +214,8 @@ JSON scenes have the shapes `text` and `picture` with the same settings beside t
 "screen": {"shape": "picture", "picture": "screen.png", "width": 1.6, "glow": 1, "material": "gold"}
 ```
 
+A movie path plays there too, from its start and again and again.
+
 Picture paths are read on the command line only. Relative paths start at the checkout root. MCP and `agent call` can draw and edit a revision saved by `./run.sh agent edit`, but cannot name a new file.
 
 ### Swarms and cloth

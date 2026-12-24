@@ -158,12 +158,12 @@ class Reel:
         return self.kept[k]
 
 
-_reels = {}
+_reels, MOVIES = {}, (".mp4", ".mov", ".m4v")
 
 
 def playing(source, t):
     """The picture a movie shows at a second. Any other picture stays what it is."""
-    if not isinstance(source, (str, Path)) or Path(source).suffix.lower() not in (".mp4", ".mov", ".m4v"):
+    if not isinstance(source, (str, Path)) or Path(source).suffix.lower() not in MOVIES:
         return source
     path = Path(source).expanduser()
     if not path.is_file():

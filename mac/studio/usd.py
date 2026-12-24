@@ -185,7 +185,7 @@ def write(stage, path, clip=None, say=lambda text: None):
 
     def mesh(up, name, q, skin=None):
         look = stage.looks[q.look]; k = q.look
-        if q.ink is not None and look.base is None: q, look = stained(q, look); k = "ink", id(q)
+        if q.ink is not None and look.base is None: k = "ink", id(q); q, look = stained(q, look)
         elif q.ink is not None: say("Colors at the points of a surface that also has a picture stay out of a .usdz. A .glb has them.")
         m = Prim(name, "Mesh", up, ("MaterialBindingAPI", *(("SkelBindingAPI",) if skin else ()))); m.set("points", "point3f[]", q.p).set("extent", "float3[]", [q.p.min(0), q.p.max(0)]).set("faceVertexCounts", "int[]", np.full(len(q.f), 3)).set("faceVertexIndices", "int[]", np.asarray(q.f).reshape(-1)).set("normals", "normal3f[]", q.n, spread="vertex").set("subdivisionScheme", "token", "none", uniform=True).set("doubleSided", "bool", True, uniform=True)
         if q.uv is not None: m.set("primvars:st", "texCoord2f[]", np.c_[q.uv[:, 0], 1-q.uv[:, 1]], spread="vertex")

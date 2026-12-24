@@ -9,6 +9,8 @@ from scipy.sparse import coo_matrix
 from scipy.sparse.csgraph import connected_components
 from scipy.spatial import cKDTree
 
+from .schema import Problem
+
 AXES = np.concatenate((np.eye(3), -np.eye(3)))
 ACROSS = np.array([[0, 1, 0], [-1, 0, 0], [1, 0, 0], [0, -1, 0], [1, 0, 0], [-1, 0, 0]], float)     # which way is right, and
 UP = np.cross(AXES, ACROSS)                                                                         # up, on a piece that faces each axis
@@ -121,11 +123,16 @@ class Sheet:
                 u = q @ np.array([[np.cos(a), np.sin(a)], [-np.sin(a), np.cos(a)]]); lo, hi = np.full((count, 2), np.inf), np.full((count, 2), -np.inf); np.minimum.at(lo, own, u); np.maximum.at(hi, own, u); size_ = (hi-lo).prod(1)
                 if best is None: best, turned, box, r = size_.copy(), u-lo[own], hi-lo, np.zeros(count)
                 else: new = size_ < .95*best; best[new], box[new], r[new] = size_[new], (hi-lo)[new], a; turned[new[own]] = (u-lo[own])[new[own]]
-            q = turned; low, high = 0., 2*size/np.sqrt(box.prod(1).sum())
-            for _ in range(18):                                          # as large as fits
-                mid = (low+high)/2; got = packed(*(np.ceil(box*mid)+2*room).T, size)
-                if got is None: high = mid
-                else: low, at = mid, got
+            q = turned; at = None
+            while at is None:
+                low, high = 0., 2*size/np.sqrt(box.prod(1).sum())
+                for _ in range(18):                                      # as large as fits
+                    mid = (low+high)/2; got = packed(*(np.ceil(box*mid)+2*room).T, size)
+                    if got is None: high = mid
+                    else: low, at = mid, got
+                if at is None:                                           # too many pieces for it, so they get more room
+                    if size >= 16384: raise Problem("name", f"Its surface falls into {count:,} pieces, more than one picture holds. Take fewer triangles")
+                    size *= 2; self.size = size
             q = q*low+at[own]+room; dot, tri_, part = cover(q, tri, size)
             deep = (p[source]*AXES[way]).sum(1); z = (deep[tri[tri_]]*part).sum(1); order = np.lexsort((-z, dot)); d, o = dot[order], tri_[order]; z = z[order]; top = np.r_[True, d[1:] != d[:-1]]; first = np.flatnonzero(top)[np.cumsum(top)-1]
             scale = low*np.exp(np.bincount(own, np.log(detail[source]), count)/np.bincount(own, minlength=count)); under = z[first]-z > 3/scale[piece[o]]; hidden = np.unique(o[under])

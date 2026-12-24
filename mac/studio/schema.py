@@ -67,6 +67,8 @@ def validate(value, spec, path="$"):
     elif kind == "boolean":
         if type(value) != bool:
             raise Problem(path, "Expected true or false")
+        if value not in spec.get("enum", (value,)):
+            raise Problem(path, "Only false goes here")
     elif kind == "array":
         lo, hi = spec["minItems"], spec["maxItems"]
         if type(value) != list or not lo <= len(value) <= hi:
@@ -189,7 +191,7 @@ LETTERING = {
     "spacing": {**number(-1,20), "description":"Extra room between letters, as a share of size."},
     "line": {**number(.1,20), "description":"From one line down to the next, in font sizes. Default 1.25."}}
 PANEL = {
-    "picture": {"type":"string", "description":"Path of the PNG or JPEG that a picture object shows. It stands on position and faces -y. Set width, height, corner, depth and glow beside it. It keeps its own colours and takes roughness and metallic from the material. Give paths on the command line. MCP and agent call can draw a revision that was saved there."},
+    "picture": {"type":"string", "description":"Path of the PNG, JPEG, MP4 or MOV that a picture object shows. A movie plays from its start, again and again. It stands on position and faces -y. Set width, height, corner, depth and glow beside it. It keeps its own colours and takes roughness and metallic from the material. Give paths on the command line. MCP and agent call can draw a revision that was saved there."},
     "width": {**number(.0001,10000), "description":"Metres. Default 1."},
     "height": {**number(.0001,10000), "description":"Metres. Leave out to keep the shape of the picture."},
     "corner": {**number(0,5000), "description":"Radius of rounded corners in metres."},
@@ -208,7 +210,7 @@ WAY = record({**WAY, "step": {**XYZ,"description":"Metres [x, y, z] it moves on 
               "follow": {"type":"string","description":"Go wherever this object goes, at the distance there was at the key before."}})
 OBJECT = {**TRANSFORM, "material": {"type": "string", "pattern": ID},
           "copies": {"anyOf":[COPIES, array(COPIES,1,3)], "description":"Say a thing once and how it repeats: {\"count\": 7, \"step\": [0, 3.4, 0]} is a row, {\"count\": 12, \"around\": [0, 0, 0]} a ring, {\"count\": 40, \"along\": [[6, 0, 0], [6, 9, 0]]} a path. The first copy, 0, stands as written. A list repeats again what the one before made: a row of rows is a grid. Hundreds cost little."},
-          "except": {**mapping({"anyOf":[{"type":"object"},{"type":"boolean"}],"description":"Fields for this copy, or false to leave it out"},128,r"^\d+(\.\d+)*$"), "description":"What is different about single copies, by number from 0: {\"3\": {\"material\": \"red\"}, \"5\": false}. false leaves a copy out. In a list of copies the number is 2.0, the last way last. Write a copy as if it were the first one. Tracks move one copy as objects.NAME.3.position."},
+          "except": {**mapping({"anyOf":[{"type":"object"},{"type":"boolean","enum":[False]}],"description":"Fields for this copy, or false to leave it out"},128,r"^\d+(\.\d+)*$"), "description":"What is different about single copies, by number from 0: {\"3\": {\"material\": \"red\"}, \"5\": false}. false leaves a copy out. In a list of copies the number is 2.0, the last way last. Write a copy as if it were the first one. Tracks move one copy as objects.NAME.3.position."},
           "objects": {**mapping({},128,minimum=1), "description":"A group: named objects that belong together, instead of shape and material. The position, rotation, scale and copies of the group hold for all of them. A part is called GROUP.PART, and GROUP.3.PART in one copy."},
           "shape": choice(*SHAPES), "casts_shadow": {"type": "boolean"},
           "seed": SEED, "tube": number(.002, .99), "count": number(1, 4000, "integer"),
@@ -279,7 +281,7 @@ def check_way(name, way, data, path):
     validate(way, WAY, path)
     ways.check(way, None, path)
     parts = data.get("split",{}).get(name) or name.split(".")
-    things = [k for k in (*data["objects"], *data.get("groups",{})) if k != (parts[1] if parts[0] in ("objects","groups") else "")]
+    things = [k for k in ways.names(data) if k != (parts[1] if parts[0] in ("objects","groups") else "")]
     for word in ("around","follow"):
         if isinstance(way.get(word),str):
             if way[word] not in things:

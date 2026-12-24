@@ -10,6 +10,7 @@ from .focus import Attention, sharp
 from .schema import check, Problem
 from .world import geometry, settle, Sparks
 from . import dynamics, ways
+from .pictures import MOVIES
 from .sculpt import rotate, triangle_count
 from .view import Camera
 
@@ -212,10 +213,10 @@ class Shot:
                     raise Problem(f"$.objects.{key}", str(e)) from None
                 self.triangles += triangle_count(mesh)
             elif item["shape"] == "picture":
-                from .pictures import panel
+                from .pictures import panel, playing
                 look = data["materials"][item["material"]]
                 try:
-                    mesh = self.meshes[key] = panel(item["picture"], **{k:item[k] for k in ("width","height","corner","depth") if k in item},
+                    mesh = self.meshes[key] = panel(playing(item["picture"],0), **{k:item[k] for k in ("width","height","corner","depth") if k in item},
                                                     **{k:look[k] for k in ("roughness","metallic") if k in look})
                 except ValueError as e:
                     raise Problem(f"$.objects.{key}", str(e)) from None
@@ -250,7 +251,7 @@ class Shot:
                      for k,made in self.sculptures.items()) or any(
                          made.moving and data["objects"][k].get("clip") != "none" for k,made in self.models.items())
         moving = moving or any(made.moving and data["objects"][k].get("life",1) for k,made in self.places.items())
-        self.static = (not self.drops and not moving and all(item["shape"] not in ("person","figure","sparks",*dynamics.SHAPES)
+        self.static = (not self.drops and not moving and all(item["shape"] not in ("person","figure","sparks",*dynamics.SHAPES) and not str(item.get("picture","")).lower().endswith(MOVIES)
                        for item in data["objects"].values()) and not any(
                        key.startswith(("objects.","groups.","materials.","light.direction","lamps.")) for key in data.get("tracks",{})))
         self.has_focus = (any("focus" in view for view in [data["camera"],*data.get("views",{}).values()])
@@ -353,9 +354,10 @@ class Shot:
             if item["shape"] == "model":                                  # it brings its own colours
                 look = Surface("#ffffff", emission=look.emission)
             if item["shape"] == "picture":
-                from .pictures import panel, shine
-                if f"materials.{item['material']}.roughness" in self.data.get("tracks",{}) or f"materials.{item['material']}.metallic" in self.data.get("tracks",{}):
-                    mesh = panel(item["picture"], **{k:item[k] for k in ("width","height","corner","depth") if k in item}, roughness=look.roughness, metallic=look.metallic)
+                from .pictures import panel, playing, shine
+                shows = playing(item["picture"],time)
+                if shows is not item["picture"] or f"materials.{item['material']}.roughness" in self.data.get("tracks",{}) or f"materials.{item['material']}.metallic" in self.data.get("tracks",{}):
+                    mesh = panel(shows, **{k:item[k] for k in ("width","height","corner","depth") if k in item}, roughness=look.roughness, metallic=look.metallic)
                 look = Surface(**shine(item.get("glow",0)))
             if item["shape"] == "text":
                 item = dict(item, scale=np.multiply(item.get("scale",1),item.get("size",1)))
@@ -446,11 +448,11 @@ def bounds(instance):
 
 def reframe(shot, subject, time, occupancy, aspect):
     """Fit a sphere around a subject, preserving the view direction."""
-    known = {*shot.meshes, *shot.data.get("groups",{})}
+    known = {*shot.meshes, *ways.names(shot.data)}
     named, detail = ways.under(subject, known)
     if detail and "layout" in shot.data:                                    # one copy of many stands apart to be looked at
         shot = Shot(shot.written, apart=(subject,))
-        known = {*shot.meshes, *shot.data["groups"]}
+        known = {*shot.meshes, *ways.names(shot.data)}
         named, detail = ways.under(subject, known)
     subject = named
     if subject not in known:

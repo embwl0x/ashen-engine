@@ -67,6 +67,8 @@ def flatten(scene, shadows=True, local=False, optics=False):
     items = [item for item in scene.objects if optics or not hasattr(item.mesh, "smoke")]
     if not optics and any(getattr(item.mesh, "paint", None) for item in items):
         raise RuntimeError("Pictures need the Metal or the OpenGL renderer")
+    if any(hasattr(item.mesh, "rest") for item in items):
+        raise ValueError("Sculptures, figures and models that move are drawn on a Mac. Everything else in this scene can be drawn here")
     if not items:
         return np.empty((0, width), "f4"), None
     corners = [getattr(item.mesh, "corners", None) for item in items]
@@ -88,7 +90,7 @@ def flatten(scene, shadows=True, local=False, optics=False):
             surface = np.asarray(mesh.surface, "f4") if optics else _figure(mesh.surface)
             chunk[:, 6:12] = np.tile(surface[pick], (count, 1))
         if hasattr(mesh, "smoke"):
-            chunk[:, 11] = 2+np.asarray(mesh.smoke, "f4")[pick]
+            chunk[:, 11] = np.tile(2+np.asarray(mesh.smoke, "f4")[pick], count)
         if local:
             chunk[:, -3:] = np.tile(mesh.positions[pick], (count, 1))
     normals = vertices[:, 3:6]

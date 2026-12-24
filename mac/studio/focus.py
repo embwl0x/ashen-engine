@@ -102,10 +102,10 @@ def sharp(shot, scene, camera, want, time):
     ahead /= np.linalg.norm(ahead)
     deep = lambda p: float((np.asarray(p)-eye) @ ahead)
     if want != "auto":
-        name, part = ways.under(want, {*objects, *shot.data.get("groups", {})})
+        name, part = ways.under(want, {*objects, *ways.names(shot.data)})
         if not name:
             raise Problem("$.camera.focus", "Use metres, auto, or a name: "+", ".join(shot.meshes))
-        if name not in objects:
+        if name not in objects or name in shot.data.get("members", {}):
             objects[name] = shot.found(scene, name)
         joints = getattr(objects[name], "joints", None) or {}
         if part and part not in joints and f"{part}.head" not in joints:

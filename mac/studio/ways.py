@@ -135,7 +135,7 @@ def lay(data, apart=()):
         return data
     from .agent import merge
     from .schema import ID, mapping, thing, validate
-    out = dict(data, objects={}, groups={}, layout={}, paths={}, split={}, said={}, tracks={k: v for k, v in tracks.items() if not k.startswith("objects.")})
+    out = dict(data, objects={}, groups={}, layout={}, paths={}, split={}, said={}, members={}, tracks={k: v for k, v in tracks.items() if not k.startswith("objects.")})
     views = [data["camera"], *data.get("views", {}).values()]
     named = [*apart, *(v["focus"] for v in views if isinstance(v.get("focus"), str)),
              *(w for keys in tracks.values() for _, v in keys if isinstance(v, dict) for w in (v.get("around"), v.get("follow")) if isinstance(w, str))]
@@ -156,7 +156,7 @@ def lay(data, apart=()):
             single, shared = {}, {}
             for field, said in own.items():
                 one = number(field)
-                if one and (one[1] not in names or change.get(one[1]) is False):
+                if one and (one[1] not in names or not isinstance(change.get(one[1], {}), dict)):
                     raise problem("$.tracks."+said, here)
                 (single.setdefault(one[1], {}) if one else shared)[one[2] if one else field] = said
             for name in change:
@@ -167,9 +167,11 @@ def lay(data, apart=()):
             asked = {".".join(w.split(".")[:depth]) for w in asked}
             apart_ = change.keys() | single.keys() | asked
             rest = [i for i, name in enumerate(names) if name not in apart_]
+            if apart_:                                                       # its name still stands for all of them
+                out["members"][key] = [*(f"{key}.{n}" for n in names if n in apart_ and isinstance(change.get(n, {}), dict)), *([key] if rest else [])]
             for i, name in enumerate(names):
                 q = change.get(name, {})
-                if q is False or name not in apart_:
+                if name not in apart_ or not isinstance(q, dict):
                     continue
                 if q.keys() & {"copies", "except"}:
                     raise problem(f"{where}.except.{name}", "One copy has no copies of its own. Put them in an object beside it")
@@ -264,9 +266,16 @@ def put(one, R, T):
     one.transform, one.position = R[0] @ one.transform, move(one.position)
     if hasattr(one, "joints"):
         one.joints = {k: move(v) for k, v in one.joints.items()}
+    if hasattr(one, "frames"):
+        one.frames = {k: (f := R[0] @ v)/np.linalg.norm(f, axis=0) for k, v in one.frames.items()}
     if hasattr(one, "whole"):
         one.whole = move(one.whole)
     return one
+
+
+def names(data):
+    """Everything somebody can point at in a flat scene."""
+    return {**data["objects"], **data.get("groups", {}), **data.get("members", {})}
 
 
 def under(name, known):
@@ -283,25 +292,33 @@ class Track(list):
     """Keys with ways in them. Asked for a moment, it goes the way. As a list it holds enough of it to tell how far it reaches."""
 
     def __init__(self, keys, start, smooth, where, said):
-        self.keys = [[0, start], *keys] if isinstance(keys[0][1], dict) else keys
-        self.smooth, self.where, self.said, self.ends = smooth, where, said, {}
+        self.first = start if isinstance(keys[0][1], dict) else None
+        self.keys = [[0, start], *keys] if self.first is not None else keys
+        self.smooth, self.where, self.said, self.ends, self.met = smooth, where, said, {}, {}
 
     def end(self, i):
         if i not in self.ends:
             value = self.keys[i][1]
             before = self.end(i-1)[1] if i else 0.
+            if not i and len(self.keys) > 1 and isinstance(way := self.keys[1][1], dict) and "along" in way and way.get("face", True):
+                before = self.leg(1, self.keys[0][0])[1]                    # it looks down the path before it sets off
             self.ends[i] = self.leg(i, self.keys[i][0]) if isinstance(value, dict) else (np.asarray(value, float), before)
         return self.ends[i]
 
     def leg(self, i, t):
         (a, _), (b, way) = self.keys[i-1:i+1]
-        (start, faced), f = self.end(i-1), (t-a)/(b-a)
+        (start, faced), f = self.end(i-1) if i > 1 else (np.asarray(self.keys[0][1], float), 0.), (t-a)/(b-a)
         if self.smooth:
             f = f*f*(3-2*f)
         if not isinstance(way, dict):
             return start*(1-f)+np.asarray(way, float)*f, faced
         around = way.get("around", way.get("follow"))
-        centre, now = (self.where(around, a), self.where(around, t)) if isinstance(around, str) else (around, None)
+        centre, now = around, None
+        if isinstance(around, str):
+            if i not in self.met:
+                self.met[i] = self.where(around, a)
+            centre, now = self.met[i], self.where(around, t)
+        check(way, start, f"$.tracks.{self.said}[{i-(self.keys[0][1] is self.first)}][1]")
         spot, turn = go(way, start, f, 1, centre, now)
         if not way.get("face", True) or "follow" in way:
             return spot, faced
@@ -351,7 +368,10 @@ def went(shot, name, item, t, turn):
             origin = origin+[0, 0, footing.root_height()]
         return np.asarray(origin)*unit
     mover = getattr(shot.meshes[name], "mover", None) if item["shape"] == "figure" else getattr(getattr(shot.sculptures.get(name), "bones", None), "mover", None)
-    return mover.at(item["do"], t, shot.headings.get(name))[1]*[1, 1, 0] if mover and item.get("do") else np.zeros(3)
+    if not mover or not item.get("do"):
+        return np.zeros(3)
+    _, gone, face = mover.at(item["do"], t, shot.headings.get(name))
+    return rotate(0, 0, face) @ (gone*[1, 1, 0])
 
 
 def whereabouts(shot, name, t):
@@ -366,13 +386,16 @@ def whereabouts(shot, name, t):
         for field in PLACED:
             keys = data.get("tracks", {}).get(f"{kind}.{key}.{field}")
             if keys is not None:
-                thing[field] = sample(keys, t, data.get("ease") == "smooth")
-                turn = keys.both(t)[1] if isinstance(keys, Track) else turn
+                if isinstance(keys, Track):
+                    thing[field], turn = keys.both(t)
+                else:
+                    thing[field] = sample(keys, t, data.get("ease") == "smooth")
         if turn:
             thing["rotation"] = np.add(thing.get("rotation", (0, 0, 0)), (0, 0, turn))
         return thing
-    asking.append(name)
-    try:
+
+    def spots(name):
+        """Where every copy of it is."""
         kind = "groups" if name in data.get("groups", {}) else "objects"
         item = posed(kind, name)
         if name in shot.drops:
@@ -382,7 +405,10 @@ def whereabouts(shot, name, t):
             turn = rotate(*item.get("rotation", ()))
             at = at+turn @ (went(shot, name, item, t, turn)*np.asarray(item.get("scale", 1.)))
         R, T = frames(data, name, {"groups": {k: posed("groups", k) for k in data.get("layout", {}).get(name, ()) if isinstance(k, str)}})
-        return (R @ at+T).mean(0)
+        return R @ at+T
+    asking.append(name)
+    try:
+        return np.concatenate([spots(k) for k in data.get("members", {}).get(name, (name,))]).mean(0)
     finally:
         asking.pop()
 

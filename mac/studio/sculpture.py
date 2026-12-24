@@ -742,7 +742,8 @@ def advance(name, change=None, start=None, near=None, move=None, way="cli"):
     person = any(p.get("from") == "body" for p in doc["parts"].values())
     if new or near == "words" or not (change or near or move):               # every word at the start and whenever asked, not with each answer
         words = {**WORDS, **({"shift places": ", ".join(places(doc, done.made, human.settled({**human.MEASURES, **doc.get("measures", {})}))), "measures": ", ".join(human.MEASURES)+". 1 is usual, male and muscle start at 0"} if person else {})}
-        if near == "words": return dict(sculpture=name, words=words)
+        if near == "words" and not (new or change): return dict(sculpture=name, words=words)
+        near = None if near == "words" else near
     else: words = say(near="words")
     here.mkdir(parents=True, exist_ok=True)
     asked = near in (doc.get("match") or {}) if isinstance(near, str) else any(n == "match" for n, _ in touched); beside = matching(name, done) if asked and not move else None

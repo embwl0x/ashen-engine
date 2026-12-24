@@ -24,6 +24,7 @@ class Node:
     mesh: int = None
     skin: int = None
     eye: dict = None
+    shapes: tuple = ()                                   # how much of each shape of its mesh it has at rest
 
 
 @dataclass
@@ -82,7 +83,7 @@ class Stage:
     def again(self, nodes, skins, up, tracks):
         """Some nodes once more under another one, with the same meshes. Gives their tracks once more too."""
         shift, bodies = len(self.nodes)-nodes.start, len(self.skins)-skins.start; start = nodes.start
-        for n in self.nodes[nodes]: self.add(re.sub(r"_\d+$", "", n.name), up if n.up < start else n.up+shift, move=n.move, turn=n.turn, size=n.size, mesh=n.mesh, skin=None if n.skin is None else n.skin+bodies)
+        for n in self.nodes[nodes]: self.add(re.sub(r"_\d+$", "", n.name), up if n.up < start else n.up+shift, move=n.move, turn=n.turn, size=n.size, mesh=n.mesh, shapes=n.shapes, skin=None if n.skin is None else n.skin+bodies)
         self.skins += [([j+shift for j in joints], binds) for joints, binds in self.skins[skins]]
         return [(node+shift, *rest) for node, *rest in tracks]
 
@@ -204,6 +205,7 @@ def write(stage, path, author="Ashen Engine"):
             if not np.allclose(v, rest, atol=1e-7): q[word] = plain(v)
         if n.mesh is not None: q["mesh"] = n.mesh
         if n.skin is not None: q["skin"] = n.skin
+        if len(n.shapes): q["weights"] = plain(n.shapes)
         if n.eye: q["camera"] = len(cameras); cameras.append({"name": n.name, "type": "perspective", "perspective": {"yfov": n.eye["fov"], "aspectRatio": n.eye["aspect"], "znear": .05}})
         nodes.append(q)
     skins = [{"joints": [int(j) for j in joints], "inverseBindMatrices": out.numbers(np.asarray(binds, "f4").transpose(0, 2, 1).reshape(-1, 16))} for joints, binds in stage.skins]

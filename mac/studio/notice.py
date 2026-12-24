@@ -11,6 +11,7 @@ from weakref import WeakKeyDictionary
 
 import numpy as np
 
+from . import ways
 from .focus import spot
 from .watch import clock, finding, runs
 
@@ -67,20 +68,20 @@ class Lens:
         self.eye, self.target = np.asarray(camera.eye, float), np.asarray(camera.target, float)
         m = camera.matrix(aspect)
         self.view = np.stack(((m[0]*.5+m[3]*.5)*self.w, (m[3]*.5-m[1]*.5)*self.h, m[3]))     # dots times distance, distance
-        self.near = max(camera.near, 1e-4)
+        self.near, self.far = max(camera.near, 1e-4), camera.far
         self.dots = self.h/(2*np.tan(np.radians(camera.fov)/2))      # the size of a metre at a metre
         self.away = float(np.linalg.norm(self.target-self.eye))
 
     def see(self, p):
         """Across, down and how far away. What is behind the lens has no place."""
         q = np.asarray(p) @ self.view[:, :3].T+self.view[:, 3]
-        far = np.where(q[..., 2] > self.near, q[..., 2], np.nan)
+        far = np.where((q[..., 2] > self.near) & (q[..., 2] <= self.far), q[..., 2], np.nan)
         return q[..., 0]/far, q[..., 1]/far, far
 
 
 def fill(flat, lens, tri):
     """Lay triangles, given as across, down and distance before the division, on a picture of distances."""
-    w, h, near = lens.w, lens.h, lens.near
+    w, h, near, far = lens.w, lens.h, lens.near, lens.far
     ahead = tri[:, :, 2] > near
     tri, ahead = tri[ahead.any(1)], ahead[ahead.any(1)]
     if not len(tri):
@@ -112,7 +113,7 @@ def fill(flat, lens, tri):
         p, q, r = (m[0]*u+(m[1]*v+m[2]) for m in way[i])
         total = p+q+r
         spot = flat.reshape(h, w)[y0[i]:y1[i]+1, x0[i]:x1[i]+1]
-        inside = (p >= 0) & (q >= 0) & (r >= 0) & (total*near <= 1) & (total*spot > 1)
+        inside = (p >= 0) & (q >= 0) & (r >= 0) & (total*near <= 1) & (total*far >= 1) & (total*spot > 1)
         spot[inside] = 1/total[inside]
     way, x0, y0, wide, count = (q[~large] for q in (way, x0, y0, wide, count))
     for part in np.array_split(np.arange(len(count)), count.sum()//2000000+1):
@@ -123,7 +124,7 @@ def fill(flat, lens, tri):
         u, v = u+x0[which], v+y0[which]
         p, q, r = (way[:, i, 0][which]*(u+.5)+way[:, i, 1][which]*(v+.5)+way[:, i, 2][which] for i in range(3))
         total = p+q+r
-        inside = (p >= 0) & (q >= 0) & (r >= 0) & (total > 0) & (total*near <= 1)
+        inside = (p >= 0) & (q >= 0) & (r >= 0) & (total*far >= 1) & (total*near <= 1)
         np.minimum.at(flat, v[inside]*w+u[inside], 1/total[inside])
 
 
@@ -149,6 +150,7 @@ class Thing:
 
     def __init__(self, name):
         self.name, self.parts, self.shape, self.clear, self.water = name, [], None, True, False
+        self.panes = set()                                # which of its parts one looks through, as the windows of a car
         self.called = name
         self.joints, self.frames, self.one = {}, None, None
 
@@ -157,6 +159,8 @@ class Thing:
         if getattr(one, "joints", None) and not self.joints:
             self.joints, self.frames, self.one = one.joints, getattr(one, "frames", None), one
         self.clear &= clear
+        if clear:
+            self.panes.add(len(self.parts))
         self.water |= getattr(one.material, "reflection", 0) > .5
         p, corners, gap = points(one.mesh)
         if not hasattr(one, "records"):
@@ -183,8 +187,10 @@ class Thing:
     def lay(self, lens):
         self.flat = np.full(lens.w*lens.h, np.inf)
         ends = []
-        for p, corners, gap in self.parts:
+        for k, (p, corners, gap) in enumerate(self.parts):
             ends += [p.min(0), p.max(0)]
+            if k in self.panes and not self.clear:
+                continue
             if corners is None:
                 dab(self.flat, lens, p, gap)
             else:
@@ -239,9 +245,11 @@ def levels(p, things):
     for t in things:
         if t.clear or not (t.low[:2] <= p[:2]).all() or not (p[:2] <= t.high[:2]).all():
             continue
-        for q, corners, _ in t.parts:
+        for q, corners, gap in t.parts:
             if corners is None:
-                return None
+                if (np.abs(q[:, :2]-p[:2]).max(1) < 2*gap).any():
+                    return None
+                continue
             tri = q[corners].reshape(-1, 3, 3)
             xy = tri[:, :, :2]-p[:2]
             near = ((xy.min(1) <= 0) & (xy.max(1) >= 0)).all(1)
@@ -350,7 +358,7 @@ class Moment:
         view = self.shot.interval(self.time)[0] if hasattr(self.shot, "interval") else "camera"
         look = self.shot.data.get("camera", {}) if view == "camera" else self.shot.data["views"][view]
         named = look.get("focus")
-        named, _, part = named.partition(".") if isinstance(named, str) else ("", "", "")
+        named, part = ways.under(named, {*self.things, "auto"}) if isinstance(named, str) else ("", "")
         if named == "auto":
             named = self.shot.attention.at(self.time)[0]
         T, wide = self.lens.target, 2*self.lens.away*np.tan(np.radians(self.lens.camera.fov)/2)
@@ -594,9 +602,9 @@ def said(shot, parts, seen, see, called):
         for name in dict.fromkeys(q for s in seen for q in s["shown"]):
             if not any(s["shown"].get(name) for s in seen) and not any(k[:2] == ("hidden", name) for s in seen for k in s["facts"]):
                 name = called[name]
-                found.append(finding("unseen", 0, f"{name} is never in the picture.", f"Turn the camera to {name}, or take {name} out."))
+                found.append(finding("unseen", parts[0][0], f"{name} is never in the picture.", f"Turn the camera to {name}, or take {name} out."))
         for name in dict.fromkeys(q for s in seen for q in s["size"]):
             sizes = [s["size"][name] for s in seen if name in s["size"]]
             if len(sizes) == len(seen) and max(sizes) < (.04 if any(name in s["people"] for s in seen) else .02):
-                found.append(finding("small", 0, f"{capital(called[name])} is tiny, at most {max(1, round(100*max(sizes)))}% of the picture, for the whole shot.", "Bring the camera closer or make its fov smaller."))
+                found.append(finding("small", parts[0][0], f"{capital(called[name])} is tiny, at most {max(1, round(100*max(sizes)))}% of the picture, for the whole shot.", "Bring the camera closer or make its fov smaller."))
     return sorted(found, key=lambda f: f["at"])
