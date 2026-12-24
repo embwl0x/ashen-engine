@@ -158,12 +158,17 @@ final class Stage: NSView {
     func fit(_ size: CGSize) -> CGRect {
         guard bounds.width > 0, size.width > 0 else { return bounds }
         let w = bounds.width/size.width, h = bounds.height/size.height
-        let s = (max(w, h)/min(w, h) < 1.035 ? max(w, h) : min(w, h))*zoom
+        let s = (isLong(size) ? min(w*0.62, 1.2) : max(w, h)/min(w, h) < 1.035 ? max(w, h) : min(w, h))*zoom
         let full = CGSize(width: size.width*s, height: size.height*s)
         return CGRect(x: (bounds.width-full.width)/2+pan.x, y: (bounds.height-full.height)/2+pan.y, width: full.width, height: full.height)
     }
 
+    /// A sheet far taller than any film is read from the top, like a page.
+    private func isLong(_ size: CGSize) -> Bool { other == nil && size.height > size.width*1.9 && bounds.width/size.width*0.62 > bounds.height/size.height }
+
     private func arrange() {
+        if zoom == 1, isLong(pane.size) { hold() }
+        if zoom == 1, !isLong(pane.size) { pan = .zero }
         pane.place(fit(pane.size))
         if let other {
             other.place(fit(other.size))
@@ -214,7 +219,7 @@ final class Stage: NSView {
                         DispatchQueue.main.asyncAfter(deadline: .now()+2) { cover.removeFromSuperlayer() }
                     }
                 }
-                if way != .swap { zoom = 1; pan = .zero }
+                if way != .swap { zoom = 1; pan = CGPoint(x: 0, y: 1e6) }          // the top of a long one
                 bring(fresh, light, way)
                 then?()
             }
@@ -233,7 +238,7 @@ final class Stage: NSView {
                     let fresh = Pane()
                     fresh.size = size
                     fresh.picture.contents = image
-                    zoom = 1; pan = .zero
+                    zoom = 1; pan = CGPoint(x: 0, y: 1e6)
                     bring(fresh, light, .arrive)
                 } else {
                     let a = CATransition()
@@ -362,7 +367,7 @@ final class Stage: NSView {
 
     /// The picture does not leave its window.
     private func hold() {
-        if zoom <= 1.001 { zoom = 1; pan = .zero; return }
+        if zoom <= 1.001 { zoom = 1; if !isLong(pane.size) { pan = .zero; return } }
         let here = pan
         pan = .zero
         let r = fit(pane.size), x = max(0, (r.width-bounds.width)/2), y = max(0, (r.height-bounds.height)/2)
@@ -386,7 +391,7 @@ final class Stage: NSView {
     override func magnify(with event: NSEvent) { zoom(to: zoom*(1+event.magnification), around: convert(event.locationInWindow, from: nil)) }
 
     override func scrollWheel(with event: NSEvent) {
-        guard zoom > 1 else { return }
+        guard zoom > 1 || isLong(pane.size) else { return }
         pan.x += event.scrollingDeltaX; pan.y += event.scrollingDeltaY
         hold(); needsLayout = true
     }

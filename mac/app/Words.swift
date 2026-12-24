@@ -47,6 +47,9 @@ enum Words {
             let name = run.name.map(Reader.plain)
             switch run.doing {
             case "sound": lines.append("Adding sound"+(name.map { " to \($0)" } ?? ""))
+            case "sculpt": lines.append("Shaping "+(name ?? "something new"))
+            case "bring": lines.append("Bringing "+(name ?? "a picture")+" to life")
+            case "watch": lines.append("Watching "+(name ?? "a film")+" through")
             case "board": lines.append("Drawing a storyboard"+(name.map { " of \($0)" } ?? ""))
             case "preview": lines.append("Drawing "+(name ?? "a picture"))
             default: lines.append("Drawing "+(name ?? "a film")+(run.left.map { ", "+Words.left($0-(now-run.pictured)) } ?? ""))

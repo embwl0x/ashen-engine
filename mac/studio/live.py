@@ -54,7 +54,9 @@ def shown(pixels):
 
 
 class Live:
-    """`with Live(frames=240) as live` and draw with `live(draw)`. Nothing that goes wrong in here reaches the render."""
+    """`with Live(frames=240) as live` and draw with `live(draw)`. Nothing that goes wrong in here reaches the render.
+    One inside another, such as the preview a sculptor draws, shows its frames under the name of the whole."""
+    now = None
 
     def __init__(self, **about):
         self.about = dict(pid=os.getpid(), began=round(time.time(), 3), frame=0, **{k: v for k, v in about.items() if v is not None})
@@ -62,6 +64,9 @@ class Live:
         self.wake, self.over, self.thread = threading.Event(), False, None
 
     def __enter__(self):
+        self.outer, Live.now = Live.now, self
+        if self.outer:
+            self.about.update({k: self.outer.about[k] for k in ("doing", "name") if k in self.outer.about})
         try:
             FOLDER.mkdir(parents=True, exist_ok=True)
             sweep()
@@ -77,9 +82,13 @@ class Live:
         self.wake.set()
         if self.thread:
             self.thread.join(2)
-        for file in (self.file, self.file.with_suffix(".jpg")):
+        Live.now = self.outer
+        for file in (self.file.with_suffix(".jpg"), self.file):
             try:
-                file.unlink(missing_ok=True)
+                if self.outer and file == self.file:
+                    self.outer.write()
+                else:
+                    file.unlink(missing_ok=True)
             except OSError:
                 pass
 

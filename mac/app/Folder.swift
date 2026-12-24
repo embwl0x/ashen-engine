@@ -23,7 +23,10 @@ enum Folder {
     // Worktrees, read from the files git keeps about them.
 
     /// The checkout a worktree belongs to, or the folder itself.
+    /// Without links on the way, because that is how the system and the engine name it.
     static func main(of path: String) -> String {
+        var path = path
+        if let real = realpath(path, nil) { path = String(cString: real); free(real) }
         guard let link = try? String(contentsOfFile: path+"/.git", encoding: .utf8), link.hasPrefix("gitdir: ") else { return path }
         let admin = link.dropFirst(8).trimmingCharacters(in: .whitespacesAndNewlines)
         guard let r = admin.range(of: "/.git/worktrees/") else { return path }

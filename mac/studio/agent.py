@@ -18,6 +18,7 @@ from .ask import ask, method, methods, missing, shot
 from .audio import soundtrack
 from . import film as films, sound
 from .direct import Script
+from .live import Live
 from .notice import look, seen
 from .quality import PRESETS, CODECS, OPTIONS, feature_report
 from .render import ROOT, TAKES, SIZE, dimensions, render
@@ -254,7 +255,16 @@ def inputs(action, script=False, local=False, *, backend=None):
     return record(fields, *required)
 
 
-def run(action, params, script=None, *, local=False, film=None, backend=None, way="cli", called=None):
+def run(action, params, *args, **how):
+    """Do one action, and let anyone who watches know when it is a long one."""
+    if action not in ("sculpt", "bring", "watch") or not isinstance(params, dict):
+        return act(action, params, *args, **how)
+    what = next((params[k] for k in ("sculpture", "model", "picture", "movie") if isinstance(params.get(k), str)), None)
+    with Live(doing=action, name=what and Path(what).stem):
+        return act(action, params, *args, **how)
+
+
+def act(action, params, script=None, *, local=False, film=None, backend=None, way="cli", called=None):
     if script and action == "score":
         validate(params, record({"film": {"type":"string"}}, "film"), "arguments")
         original = Path(params["film"]).resolve(strict=True)

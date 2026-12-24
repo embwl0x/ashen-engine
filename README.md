@@ -61,7 +61,7 @@ The Linux launcher renders Core, Studio and Bridge headlessly through OpenGL and
 
 You’ll need Apple Silicon, macOS 13 or later, Apple Command Line Tools or Xcode, and [uv](https://docs.astral.sh/uv/getting-started/installation/). [Start here if anything is missing](ONBOARDING.md).
 
-**Guided installation.** Open the [Mac DMG](https://github.com/embwl0x/ashen-engine/releases/download/studio-figures/Ashen-Mac-Engine.dmg), read `Start Here.html` and open `Install Ashen.command`. It creates a fresh folder at `~/Applications/Ashen Studio Director`, builds the renderer and opens a Metal preview. This is an unsigned source installer. If macOS blocks it, use the [manual setup](ONBOARDING.md#2-get-the-engine). Keep the installed folder after ejecting the disk.
+**Mac app.** Open the [Mac DMG](https://github.com/embwl0x/ashen-engine/releases/download/studio-figures/Ashen-Mac-Engine.dmg), drag Ashen to Applications and choose **Set Up Ashen**. It puts the engine in `~/Ashen`, ready to use, and shows everything your agent makes while it is being drawn. Nothing else to install.
 
 **Terminal installation.** Download the [Mac engine ZIP](https://github.com/embwl0x/ashen-engine/releases/download/studio-figures/Ashen-Mac-Engine.zip) and extract it. The engine includes Metal, Studio, the agent tools, editable examples, sound synthesis and guides. First setup downloads Python and the pinned packages. Movies with sound and dialogue need nothing more. The original Bridge demo needs the [full source with artwork](https://github.com/embwl0x/ashen-engine/archive/refs/heads/main.zip).
 

@@ -37,6 +37,8 @@ final class Room: NSView {
     private var works: [Work] = [], runs: [Running] = [], films: [Drawing] = []
     private enum On: Equatable { case nothing, take(String), live(String) }
     private var on = On.nothing, take: Take?, beside: Take?
+    private var newer = false, renews = UserDefaults.standard.bool(forKey: "renew")
+    private var copiedFor: String?                     // the folder whose line was copied
     private var following = true, shown = "", piece: String?, pictured = 0.0
     private var arrived = Date.distantPast, next: Timer?, until = Date.distantPast
     private var clock: Timer?, hide: Timer?, minute: Timer?, ticks: (AVPlayer, Any)?
@@ -124,6 +126,8 @@ final class Room: NSView {
         looks.newest = { [weak self] in self?.newest() }
         looks.choose = { [weak self] in self?.chooseFolder() }
         looks.copy = { [weak self] in Room.copy(Words.invite(self?.looks.folder)) }
+        looks.settle = { [weak self] in self?.setUp() }
+        looks.accept = { [weak self] in self?.accept() }
         looks.send = { [weak self] in self?.send() }
         looks.drop = { [weak self] in self?.unpoint() }
     }
@@ -150,6 +154,81 @@ final class Room: NSView {
         }
     }
 
+    /// Put down the engine the app carries and draw the first film with it.
+    private func setUp() {
+        guard !looks.settling else { return }
+        looks.settling = true; looks.trouble = nil
+        DispatchQueue.global(qos: .userInitiated).async {
+            let made = Result { try Engine.install() }
+            DispatchQueue.main.async { [self] in
+                switch made {
+                case .success(let folder):
+                    open(folder)
+                    Engine.first(in: folder) { [weak self] well in
+                        self?.looks.settling = false
+                        if !well { self?.say("The first film did not finish. Ask your agent for one") }
+                    }
+                case .failure(let error):
+                    looks.settling = false
+                    looks.trouble = "That did not work. \(error.localizedDescription)"
+                }
+            }
+        }
+    }
+
+    /// The next thing worth doing: the line for the agent while there is only the first film, or a newer engine.
+    private func suggest() {
+        let folder = looks.folder
+        let next: Offer? = newer ? .update : folder.map(Engine.isOlder) == true ? .renew : Engine.packed != nil && works.count == 1 && works[0].takes.count == 1 && folder != copiedFor ? .ask : nil
+        if looks.offer != next { looks.offer = next }
+        // After an update of the app the engine follows by itself, as soon as nothing is being drawn.
+        if next == .renew, renews, runs.isEmpty, films.isEmpty { renews = false; accept() }
+    }
+
+    /// Once a day, or when somebody asks in the menu.
+    func lookForUpdate() {
+        Update.look { [weak self] in if $0 == true { self?.newer = true; self?.suggest() } }
+    }
+    @objc func lookNow() {
+        Update.look(now: true) { [weak self] found in
+            self?.newer = found == true
+            self?.suggest()
+            if found != true { self?.say(found == nil ? "Could not reach the download page" : "This is the newest Ashen") }
+        }
+    }
+    @objc func lookDaily(_ item: NSMenuItem) {
+        Update.isDaily.toggle()
+        item.state = Update.isDaily ? .on : .off
+    }
+
+    private func accept() {
+        guard let folder = looks.folder else { return }
+        switch looks.offer {
+        case .ask: copyInvite(); copiedFor = folder; suggest()
+        case .renew:
+            guard runs.isEmpty, films.isEmpty else { say("When this is drawn"); return }
+            looks.offer = nil
+            looks.said = "Updating the engine…"
+            DispatchQueue.global(qos: .userInitiated).async {
+                let made = Result { try Engine.renew(folder) }
+                DispatchQueue.main.async { [self] in
+                    looks.said = nil
+                    if case .failure(let error) = made { say(error.localizedDescription) } else { say("The engine is up to date") }
+                    stage.clear(); open(folder)
+                }
+            }
+        case .update:
+            newer = false
+            looks.offer = nil
+            looks.said = "Getting the new Ashen…"
+            Update.install { [weak self] _ in
+                self?.say("That did not work. Here is the download page")
+                NSWorkspace.shared.open(Update.page)
+            }
+        case nil: break
+        }
+    }
+
     private func empty(_ yes: Bool) {
         if yes, welcome == nil {
             let w = Float(rootView: Welcome(face: looks))
@@ -168,6 +247,7 @@ final class Room: NSView {
 
     private func changed(_ works: [Work], _ new: Set<String>) {
         self.works = works
+        suggest()
         let newest = works.first?.takes.first
         empty(newest == nil && growing().isEmpty)
         if let now = take, let fresh = find(now.path), fresh.date != now.date, case .take = on { show(fresh, .swap) }      // drawn again in the same place
@@ -189,7 +269,9 @@ final class Room: NSView {
     /// New takes come one at a time. When many come at once the last one is the one to see, and one that is thrown away at once is not seen.
     private func arrive(_ take: Take, settled: Bool = false) {
         next?.invalidate(); next = nil
-        let mine = on == .live(take.path), wait = mine ? 0 : max(settled ? 0 : 0.5, 1.5-Date().timeIntervalSince(arrived))
+        // With several agents at work the stage stays with one piece of work until that rests.
+        let same = self.take == nil || works.first { w in w.takes.contains { $0.path == take.path } }?.takes.contains { $0.path == self.take?.path } == true
+        let mine = on == .live(take.path), wait = mine ? 0 : max(settled ? 0 : 0.5, (same ? 1.5 : 7)-Date().timeIntervalSince(arrived))
         if wait > 0 {
             next = .scheduledTimer(withTimeInterval: wait, repeats: false) { [weak self] _ in
                 guard let self, self.following else { return }

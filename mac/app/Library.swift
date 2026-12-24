@@ -58,7 +58,8 @@ final class Library {
 
     private func listen() {
         if let stream { FSEventStreamStop(stream); FSEventStreamInvalidate(stream); FSEventStreamRelease(stream) }
-        let paths = roots.map { $0+"/takes" } + [Folder.trees(of: home)] + watchedFilms
+        // The system does not watch what is not there yet, so before the first take it is the folder around it.
+        let paths = roots.map { FileManager.default.fileExists(atPath: $0+"/takes") ? $0+"/takes" : $0 } + [Folder.trees(of: home)] + watchedFilms
         var context = FSEventStreamContext(version: 0, info: Unmanaged.passUnretained(self).toOpaque(), retain: nil, release: nil, copyDescription: nil)
         stream = FSEventStreamCreate(nil, { _, info, count, paths, _, _ in
             let library = Unmanaged<Library>.fromOpaque(info!).takeUnretainedValue()

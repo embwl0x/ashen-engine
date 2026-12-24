@@ -25,12 +25,14 @@ final class App: NSObject, NSApplicationDelegate, NSWindowDelegate {
         window.makeKeyAndOrderFront(nil)
         window.makeFirstResponder(room.subviews.first)
         room.open(folder())
+        room.lookForUpdate()
     }
 
     /// The Ashen folder: the one it was opened with, the last one, or the one this app lives in.
     private func folder() -> String? {
         var tries = [asked, Folder.last].compactMap { $0 }
         var up = Bundle.main.bundleURL.deletingLastPathComponent()
+        tries.append(Engine.home)
         while up.path != "/" { tries.append(up.path); up.deleteLastPathComponent() }
         return tries.first(where: Folder.isEngine)
     }
@@ -41,6 +43,7 @@ final class App: NSObject, NSApplicationDelegate, NSWindowDelegate {
     }
     func applicationShouldTerminateAfterLastWindowClosed(_ sender: NSApplication) -> Bool { true }
     func applicationSupportsSecureRestorableState(_ app: NSApplication) -> Bool { true }
+    func applicationDidBecomeActive(_ note: Notification) { room?.lookForUpdate() }
     func windowDidChangeOcclusionState(_ note: Notification) { room.seen(window.occlusionState.contains(.visible)) }
 
     private func menu() {
@@ -59,10 +62,18 @@ final class App: NSObject, NSApplicationDelegate, NSWindowDelegate {
             bar.addItem(item)
             return menu
         }
-        _ = add("Ashen", [("About Ashen", #selector(NSApplication.orderFrontStandardAboutPanel(_:)), "", .command, nil), ("", nil, "", [], nil),
+        let first = add("Ashen", [("About Ashen", #selector(NSApplication.orderFrontStandardAboutPanel(_:)), "", .command, nil), ("", nil, "", [], nil),
                           ("Hide Ashen", #selector(NSApplication.hide(_:)), "h", .command, nil),
                           ("Hide Others", #selector(NSApplication.hideOtherApplications(_:)), "h", [.command, .option], nil), ("", nil, "", [], nil),
                           ("Quit Ashen", #selector(NSApplication.terminate(_:)), "q", .command, nil)])
+        if Engine.packed != nil {
+            for (n, (name, act)) in [("Check for Updates…", #selector(Room.lookNow)), ("Check Every Day", #selector(Room.lookDaily(_:)))].enumerated() {
+                let item = NSMenuItem(title: name, action: act, keyEquivalent: "")
+                item.target = room
+                if n == 1 { item.state = Update.isDaily ? .on : .off }
+                first.insertItem(item, at: 1+n)
+            }
+        }
         _ = add("File", [("Watch Another Folder…", #selector(Room.chooseFolder), "o", .command, room), ("Show in Finder", #selector(Room.finder), "r", .command, room), ("", nil, "", [], nil),
                          ("Close", #selector(NSWindow.performClose(_:)), "w", .command, nil)])
         _ = add("Edit", [("Cut", #selector(NSText.cut(_:)), "x", .command, nil), ("Copy", #selector(NSText.copy(_:)), "c", .command, nil),

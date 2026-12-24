@@ -69,6 +69,8 @@ fi
 
 if [[ "${1-}" == "app" ]]; then
     shift
+    # The engine that came with the app has it already.
+    if [[ $# == 0 && -f .ashen-app ]] && open -b io.github.embwl0x.ashen "$PWD" 2>/dev/null; then exit; fi
     exec ./mac/app/build.sh "$@"
 fi
 

@@ -16,10 +16,21 @@ final class Looks: ObservableObject {
     @Published var said: String?                      // a word that goes away again
     @Published var folder: String?
     @Published var copied = false
+    @Published var offer: Offer?                      // the one thing worth doing next
+    @Published var settling = false                   // the engine is being put in its place
+    @Published var trouble: String?
     @Published var note = ""
 
     var play: () -> Void = {}, mute: () -> Void = {}, compare: () -> Void = {}, newest: () -> Void = {}
+    var accept: () -> Void = {}, settle: () -> Void = {}
     var choose: () -> Void = {}, copy: () -> Void = {}, send: () -> Void = {}, drop: () -> Void = {}
+}
+
+/// What the status line suggests when nothing is being drawn.
+enum Offer: String {
+    case ask = "Now ask your agent. Copy the line"
+    case renew = "A new engine is ready. Update"
+    case update = "A new Ashen is out. Update"
 }
 
 extension View {
@@ -54,10 +65,10 @@ struct Name: View {
 struct Status: View {
     @ObservedObject var face: Looks
     var body: some View {
-        let words = face.said ?? face.status ?? (face.waiting ? "There is a new take" : nil)
+        let words = face.said ?? face.status ?? (face.waiting ? "There is a new take" : face.offer?.rawValue)
         ZStack {
             if let words {
-                Button(action: face.newest) {
+                Button(action: face.status == nil && !face.waiting && face.offer != nil ? face.accept : face.newest) {
                     HStack(spacing: 9) {
                         if face.said == nil { Ember(alive: face.status != nil) }
                         Text(words).font(.system(size: 13, weight: .medium)).monospacedDigit().lineLimit(1)
@@ -166,31 +177,52 @@ struct Welcome: View {
                 }
                 LinearGradient(stops: [.init(color: .black.opacity(0.66), location: 0), .init(color: .black.opacity(0.4), location: 0.42), .init(color: .clear, location: 0.72)], startPoint: .bottom, endPoint: .top)
                 VStack(alignment: .leading, spacing: 0) {
-                    Text("Nothing here yet.\nAsk your agent for a picture.").font(.system(size: 34, weight: .semibold)).tracking(-0.4).lineSpacing(1)
-                    Text("Give it this line. What it makes appears here while it is being drawn.")
-                        .font(.system(size: 15)).foregroundStyle(.white.opacity(0.78)).padding(.top, 12)
-                    HStack(spacing: 12) {
-                        Text(Words.invite(face.folder)).font(.system(size: 13)).lineLimit(3).fixedSize(horizontal: false, vertical: true)
-                            .textSelection(.enabled).frame(maxWidth: 400, alignment: .leading)
-                        Button {
-                            face.copy(); face.copied = true
-                            DispatchQueue.main.asyncAfter(deadline: .now()+2) { face.copied = false }
-                        } label: {
-                            Text(face.copied ? "Copied" : "Copy").font(.system(size: 13, weight: .semibold)).foregroundStyle(.black.opacity(0.88))
-                                .frame(width: 72, height: 32).background(.white, in: Capsule())
-                        }
-                        .buttonStyle(.plain)
-                    }
-                    .padding(.leading, 20).padding(.trailing, 12).padding(.vertical, 12)
-                    .glass(RoundedRectangle(cornerRadius: 24, style: .continuous))
-                    .padding(.top, 26)
-                    Button(face.folder == nil ? "Or choose an Ashen folder you already have" : "Watch another Ashen folder", action: face.choose)
-                        .buttonStyle(.plain).font(.system(size: 13)).foregroundStyle(.white.opacity(0.7)).padding(.top, 18).padding(.leading, 2)
+                    if Engine.packed != nil, face.folder == nil || face.settling { setup } else { ask }
                 }
                 .foregroundStyle(.white)
                 .padding(.leading, max(36, room.size.width*0.055)).padding(.bottom, max(36, room.size.height*0.09)).padding(.trailing, 30)
             }
         }
         .ignoresSafeArea()
+    }
+
+    /// The app brought the engine along. One button puts it down and draws the first film.
+    @ViewBuilder private var setup: some View {
+        Text("Watch your agent\nmake pictures and films.").font(.system(size: 34, weight: .semibold)).tracking(-0.4).lineSpacing(1)
+        Text(face.trouble ?? "Ashen puts its film engine in a folder called Ashen in your home folder and draws a first film. Nothing else to install.")
+            .font(.system(size: 15)).foregroundStyle(.white.opacity(0.78)).fixedSize(horizontal: false, vertical: true).frame(maxWidth: 440, alignment: .leading).padding(.top, 12)
+        Button(action: face.settle) {
+            HStack(spacing: 9) {
+                if face.settling { ProgressView().controlSize(.small).environment(\.colorScheme, .light) }
+                Text(!face.settling ? "Set Up Ashen" : face.folder == nil ? "Setting up…" : "Drawing your first film…").font(.system(size: 15, weight: .semibold)).foregroundStyle(.black.opacity(0.88))
+            }
+            .padding(.horizontal, 24).frame(height: 44).background(.white, in: Capsule())
+        }
+        .buttonStyle(.plain).keyboardShortcut(.defaultAction).padding(.top, 26)
+        Button("Or choose an Ashen folder you already have", action: face.choose)
+            .buttonStyle(.plain).font(.system(size: 13)).foregroundStyle(.white.opacity(0.7)).padding(.top, 18).padding(.leading, 2).opacity(face.settling ? 0 : 1).disabled(face.settling)
+    }
+
+    @ViewBuilder private var ask: some View {
+        Text("Nothing here yet.\nAsk your agent for a picture.").font(.system(size: 34, weight: .semibold)).tracking(-0.4).lineSpacing(1)
+        Text("Give it this line. What it makes appears here while it is being drawn.")
+            .font(.system(size: 15)).foregroundStyle(.white.opacity(0.78)).padding(.top, 12)
+        HStack(spacing: 12) {
+            Text(Words.invite(face.folder)).font(.system(size: 13)).lineLimit(3).fixedSize(horizontal: false, vertical: true)
+                .textSelection(.enabled).frame(maxWidth: 400, alignment: .leading)
+            Button {
+                face.copy(); face.copied = true
+                DispatchQueue.main.asyncAfter(deadline: .now()+2) { face.copied = false }
+            } label: {
+                Text(face.copied ? "Copied" : "Copy").font(.system(size: 13, weight: .semibold)).foregroundStyle(.black.opacity(0.88))
+                    .frame(width: 72, height: 32).background(.white, in: Capsule())
+            }
+            .buttonStyle(.plain)
+        }
+        .padding(.leading, 20).padding(.trailing, 12).padding(.vertical, 12)
+        .glass(RoundedRectangle(cornerRadius: 24, style: .continuous))
+        .padding(.top, 26)
+        Button(face.folder == nil ? "Or choose an Ashen folder you already have" : "Watch another Ashen folder", action: face.choose)
+            .buttonStyle(.plain).font(.system(size: 13)).foregroundStyle(.white.opacity(0.7)).padding(.top, 18).padding(.leading, 2)
     }
 }
