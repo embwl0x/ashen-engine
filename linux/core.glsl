@@ -221,6 +221,17 @@ vec3 glassFilter(vec3 tint, float metres) {
     return pow(clamp(tint, vec3(.001), vec3(1.0)), vec3(10.0 * metres));
 }
 
+// Unpolarized Fresnel reflectance from solid glass (1.5) into air.
+// The transmitted cosine falls to zero at the critical angle.
+float coreExitFresnel(float incident) {
+    float transmitted2 = 1.0 - 2.25 * (1.0 - incident * incident);
+    if (transmitted2 <= 0.0) return 1.0;
+    float transmitted = sqrt(transmitted2);
+    float s = (1.5 * incident - transmitted) / (1.5 * incident + transmitted);
+    float p = (incident - 1.5 * transmitted) / (incident + 1.5 * transmitted);
+    return .5 * (s * s + p * p);
+}
+
 // The `base` to give an unlit surface so that `y`, linear and up to 1, is the colour
 // on screen. It undoes the finishing curve, so the surface can match a picture exactly.
 vec3 onScreen(vec3 y) {
@@ -1556,7 +1567,7 @@ vec3 coreThrough(vec3 p, vec3 v, vec3 dir, vec3 facing, vec3 tint, float wall, b
     if (clip.w > 0.0) behind = mix(behind, coreTransmitted(clamp(uv, 0.0, 1.0), lod), smoothstep(0.0, .06, min(edge.x, edge.y)));
     if (hit.z > 0.0) behind = mix(behind, coreTransmitted(hit.xy, lod), hit.z);
     vec3 filterColor = glassFilter(tint, path);
-    if (exiting) return filterColor * mix(behind, reflected, fresnel);
+    if (exiting) return filterColor * mix(behind, reflected, coreExitFresnel(slant));
     return mix(behind * filterColor * pow(1.0 - fresnel, hollow ? 3.0 : 1.0), reflected, fresnel);
 }
 
@@ -1731,8 +1742,8 @@ void main() {
     vec3 fresnel = f0 + (1.0 - f0) * pow(1.0 - cosine, 5.0) * (1.0 - rough) * (1.0 - rough);
     float gloss = 1.0 - smoothstep(.25, .75, rough);
     bool exiting = glass == 1 && mirror.a < 0.0;
-    bool internal = exiting && 2.25 * (1.0 - cosine * cosine) > 1.0;
-    if (exiting) fresnel = mirror.rgb * (internal ? vec3(1.0) : fresnel);
+    float exitReflection = exiting ? coreExitFresnel(cosine) : 0.0;
+    if (exiting) fresnel = mirror.rgb * exitReflection;
     vec3 mirrored = seen.a > 0.0 ? seen.rgb / seen.a : vec3(0.0);
     // Where nothing on screen is hit, the reflection shows the sky around the
     // scene. Ground below the horizon reads as the dimmer horizon colour.
@@ -1752,11 +1763,12 @@ void main() {
         vec4 clip = view.localCamera * vec4(p + refract(-v, face, exiting ? 1.5 : 1.0 / 1.5) * path, 1.0);
         vec4 plain = view.localCamera * vec4(p - v * path, 1.0);
         vec2 at = (vec2(g) + .5) / size + .5 * (clip.xy / clip.w - plain.xy / plain.w);
-        float lod = rough * log2(size.y) * .7, faces = exiting ? 1.0 : (hollow ? 4.0 : 2.0);
+        float lod = rough * log2(size.y) * .7, faces = hollow ? 4.0 : 2.0;
         at = clamp(at, vec2(0.0), vec2(1.0));
         lod = coreTransmissionLod(depthMap, hookMap, at, depth, lod);
         vec3 seen = lod < 0.0 ? texelFetch(behindMap, g, 0).rgb : textureLod(behindMap, at, lod).rgb;
-        if (!internal) color += abs(hook.a) * mirror.rgb * seen * pow(.96 * (1.0 - pow(1.0 - cosine, 5.0)), faces);
+        float transmission = exiting ? 1.0 - exitReflection : pow(.96 * (1.0 - pow(1.0 - cosine, 5.0)), faces);
+        color += abs(hook.a) * mirror.rgb * seen * transmission;
     }
     // Fog and the planar water mirror, as the standard pass applies them.
     vec3 rgb = coreGamma(color);
