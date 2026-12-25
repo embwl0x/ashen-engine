@@ -134,8 +134,9 @@ def local(here):
 
 
 def copied(source, to, last, *leave):
-    """Copy a folder that comes with Ashen. The file that says the thing is here goes last, so half a copy does not count."""
-    shutil.copytree(source, to, dirs_exist_ok=True, ignore=shutil.ignore_patterns(last, *leave, "__pycache__", ".*"))
+    """Copy a folder that comes with Ashen, and leave what is there already. The file that says the thing is here goes last, so half a copy does not count."""
+    one = lambda a, b: os.path.lexists(b) or put(Path(b), Path(a).read_bytes())
+    shutil.copytree(source, to, dirs_exist_ok=True, copy_function=one, ignore=shutil.ignore_patterns(last, *leave, "__pycache__", ".*"))
     put(Path(to)/last, (Path(source)/last).read_bytes())
 
 
