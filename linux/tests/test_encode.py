@@ -17,6 +17,7 @@ for folder in ("mac", "linux/lib", "linux"):
         sys.path.insert(0, str(ROOT / folder))
 
 import encode
+import media
 
 WIDTH, HEIGHT, FPS, FRAMES = 320, 180, 12, 30
 
@@ -55,6 +56,31 @@ class Fresh(unittest.TestCase):
 
 
 class InterruptedMovies(Fresh):
+    def test_join_propagates_interrupted_input(self):
+        source = self.folder / "shot.mp4"
+        encode.write(source, [np.zeros((36, 64, 3), np.uint8)], 24, 64, 36)
+        movie = self.folder / "whole.mp4"
+
+        def broken():
+            raise BrokenPipeError("input interrupted")
+            yield
+
+        # Bound the old deadlock where FFmpeg waited for stdin while
+        # the parent waited for the end of its diagnostics.
+        import signal
+        def timeout(*_):
+            raise TimeoutError("join stalled")
+        previous = signal.signal(signal.SIGALRM, timeout)
+        signal.alarm(5)
+        try:
+            with self.assertRaisesRegex(BrokenPipeError, "input interrupted"):
+                media.join([source], movie, sound=broken())
+        finally:
+            signal.alarm(0)
+            signal.signal(signal.SIGALRM, previous)
+        self.assertFalse(movie.exists())
+        self.assertFalse(list(self.folder.glob(".media-*")))
+
     def test_draw_error_cannot_publish_a_partial_movie(self):
         def frames():
             yield next(moving())
@@ -104,6 +130,30 @@ class RealMovies(Fresh):
                 self.assertIsNone(previous(), "writer retained the previous frame")
 
         encode.write(self.folder / "film.mp4", frames(), FPS, WIDTH, HEIGHT)
+
+    def test_join_preserves_frames_with_different_track_clocks(self):
+        def decoded(path):
+            return media.run(["-i", path, "-map", "0:v:0", "-fps_mode", "passthrough",
+                              "-pix_fmt", "rgb24", "-f", "rawvideo", "-"]).stdout
+
+        for codec, ext in (("h264", "mp4"), ("hevc", "mp4"), ("prores", "mov")):
+            with self.subTest(codec=codec), tempfile.TemporaryDirectory(dir=self.folder) as out:
+                shots = []
+                for i, scale in enumerate((1200, 24000)):
+                    source = Path(out) / f"source-{i}.{ext}"
+                    frames = (np.full((36, 64, 3), i*120+j*10, np.uint8) for j in range(12))
+                    encode.write(source, frames, 24, 64, 36, codec)
+                    clip = Path(out) / f"clip-{i}.{ext}"
+                    media.run(["-i", source, "-c", "copy", "-video_track_timescale", scale, clip])
+                    shots.append(clip)
+                self.assertEqual([media.look(p)[2] for p in shots], [1200, 24000])
+                for j, order in enumerate((shots, shots[::-1])):
+                    movie = Path(out) / f"joined-{j}.{ext}"
+                    media.join(order, movie)
+                    info, times, *_ = media.look(movie)
+                    self.assertEqual((info["frames"], info["fps"], info["seconds"]), (24, 24, 1))
+                    np.testing.assert_allclose(times, np.arange(24)/24, atol=1e-6)
+                    self.assertEqual(decoded(movie), b"".join(decoded(path) for path in order))
 
     def test_every_ffmpeg_keeps_the_colour_tags(self):
         """FFmpeg 8 drops primaries and transfer that are only given as output options."""

@@ -133,7 +133,17 @@ def join(paths, dest, sound=None):
         if len(paths)>1:
             # Whole microseconds that add up, so no joint drifts however many there are.
             stops = np.rint(ends*1e6).astype(int)
-            names = [str(Path(path).absolute()).replace("'", r"'\''") for path in paths]
+            # The concat demuxer interprets every packet in the first track's
+            # time base. A duration directive alone cannot rescale timestamps.
+            names = []
+            for i, (path, (_, _, clock, _)) in enumerate(zip(paths, movies)):
+                path = Path(path).absolute()
+                if clock != scale:
+                    aligned = staging.with_suffix(f".{i}.mov")
+                    run(["-i", path, "-map", "0:V:0", "-c:v", "copy",
+                         "-video_track_timescale", scale, aligned])
+                    path = aligned.absolute()
+                names.append(str(path).replace("'", r"'\''"))
             reel = staging.with_suffix(".txt")
             reel.write_text("ffconcat version 1.0\n"+"".join(
                 f"file '{name}'\nduration {step/1e6:.6f}\n" for name,step in zip(names,np.diff(stops,prepend=0))))
@@ -147,28 +157,40 @@ def join(paths, dest, sound=None):
             args += ["-tag:v","hvc1"]
         if dest.suffix.lower() in (".mp4",".mov"):
             args += ["-video_track_timescale",scale,"-movflags","+faststart"]
-        with subprocess.Popen([*START[:1],*START[2:],"-v","error",*map(str,args),str(staging)],
-                              stdin=subprocess.PIPE, stderr=subprocess.PIPE) as movie:
+        # Stderr must drain even while a soundtrack block fills the input pipe.
+        with tempfile.TemporaryFile(dir=staging.parent) as errors, subprocess.Popen(
+                [*START[:1],*START[2:],"-v","error",*map(str,args),str(staging)],
+                stdin=subprocess.PIPE, stderr=errors) as movie:
             left = round(ends[-1]*48000)
+            broken = False
             try:
                 for block in [sound] if isinstance(sound,np.ndarray) else sound if sound is not None else ():
                     block = np.asarray(block, "<f4")
                     if block.ndim!=2 or block.shape[1]!=2:
                         raise ValueError("Sound needs two channels")
-                    # Sound stops with the picture.
-                    movie.stdin.write(block[:left].tobytes())
+                    # Only pipe errors from FFmpeg itself are encoder failures.
+                    try:
+                        movie.stdin.write(block[:left].tobytes())
+                    except BrokenPipeError:
+                        broken = True
+                        break
                     left -= min(left,len(block))
                     if not left:
                         break
-                movie.stdin.close()
-            except BrokenPipeError:
-                pass
             except BaseException:
                 movie.kill()
                 raise
-            reason = movie.stderr.read().decode(errors="replace").strip()
-        if movie.returncode:
-            raise RuntimeError("FFmpeg could not join these movies. "+reason[-300:])
+            finally:
+                try:
+                    movie.stdin.close()
+                except BrokenPipeError:
+                    broken = True
+            if movie.wait() or broken or not staging.is_file() or not staging.stat().st_size:
+                errors.seek(max(0, errors.tell()-8192))
+                reason = errors.read(8192).decode(errors="replace").strip()
+                if broken and not reason:
+                    reason = "The encoder stopped accepting sound early."
+                raise RuntimeError(("FFmpeg could not join these movies. "+reason[-300:]).strip())
 
     publish(dest, write, (".mp4",".mov",".mkv"))
 
