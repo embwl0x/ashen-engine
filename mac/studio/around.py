@@ -19,6 +19,7 @@ from scipy.ndimage import binary_closing, binary_erosion, binary_opening, distan
 from scipy.sparse import csr_matrix, diags, identity
 from scipy.sparse.csgraph import connected_components, dijkstra
 from scipy.sparse.linalg import cg
+from scipy.optimize import nnls
 from scipy.spatial import cKDTree
 from scipy.spatial.transform import Rotation
 
@@ -1218,6 +1219,20 @@ def evened(colour, own_away, size):
     return np.array(out, "f4")
 
 
+def glowing(shown):
+    """The light along the outline as the pictures have it, in steps inwards: how much brighter a colour gets there, what light comes to it on skin and on black cloth alike, and in w of the first three how bright it can get.
+    `shown` holds for every picture what it shows, the colour without that light, and how many centimetres inside. None where they have none, as most photographs."""
+    q = np.linspace(.3, .9, 9); shown = [(y, x, d*5-.5) for y, x, d in shown]; out = np.zeros((2, STEPS, 4))
+    edge = np.concatenate([y[(d > .3) & (d < 2)] for y, _, d in shown]); most = np.minimum(1.05*np.quantile(edge, .9, axis=0), 1) if len(edge) else 0
+    for k in range(STEPS):
+        pairs = [(np.quantile(x[m], q, axis=0), np.quantile(y[m], q, axis=0)) for y, x, d in shown for m in [(np.abs(d-k) < .5) & (d > .4*(k < 1))] if m.sum() > 200]      # as light and as dark as they are there, dot by dot they never lie on each other that well
+        if len(pairs) < 3: return None
+        for c in range(3):
+            x, y = (np.concatenate([p[i][:, c] for p in pairs]) for i in (0, 1)); y = -most[c]*np.log(1-np.minimum(y/most[c], .95)); few = .17*len(x)**.5; more, least = nnls(np.r_[np.c_[x/most[c], np.ones_like(x)], [[few, 0]]], np.r_[np.maximum(y-x, 0)/most[c], 0])[0]; out[0, k, c], out[1, k, c] = 1+more, least*most[c]      # light that comes to all of it, before more of its own
+    out[:, 0] = out[:, 1]; out = gaussian_filter(out, (0, .7, 0), mode="nearest"); fade = np.linspace(0, 1, STEPS)[:, None]; out = np.stack((out[0]-fade*(out[0, -1:]-1), np.maximum(0, out[1]-fade*out[1, -1:]))); out[0, :3, 3] = most      # it ends where it no longer changes
+    return out.astype("f4") if (out[0, 0]*.3+out[1, 0]).max() > .45 else None
+
+
 def spread(D, w, sizes=(48, 16, 5)):
     """Fill what is not known well from what is known around it, from afar first."""
     out = np.stack([np.full(w.shape, (D[..., j]*w).sum()/(w.sum()+1e-6)) for j in range(D.shape[2])], -1)
@@ -1472,7 +1487,9 @@ def dressed(pictures, tell=lambda *a: None):
     dim, plain = even_out.shine(shown, every, [(a[1] > .6) & (a[2] > .3) for a in put]); dim[W.sum(1) < .5] = 1; gain = even_out.agreed(W[:, used], [every[j].sum(1) for j in used], [(put[j][1] > .5) & (put[j][2] > .3) for j in used], piece); shown *= (gain*W[:, used]).sum(1)[:, None]/np.maximum(W[:, used].sum(1), 1e-6)[:, None]; tell("gain", np.quantile(gain, [.02, .5, .98]).round(2)); every_ = np.ones((len(p), len(order)), "f4"); every_[:, used] = gain; tell("shine", round(float((dim < .8).mean()), 3))
     for j, (u, *_) in enumerate(put): u += moves[j]; seen["see"][:len(p), j] = np.round(np.clip(dim*every_[:, j]/LIT, 0, 1)*255); seen["at"][:len(p), j] = code(u, j); seen["face"][:len(p), j] = np.round(255*W[:, j])
     # one coat for what no picture sees
-    ok = (W.sum(1) > .5) & ~inner; colour = np.where(ok[:, None], plain*((shown.sum(1)*dim)/np.maximum(plain.sum(1), 1e-4))[:, None], 0).astype("f4")
+    ok = (W.sum(1) > .5) & ~inner; some = np.flatnonzero(ok); some = some[np.random.default_rng(0).permutation(len(some))[:400000]]; inside = lambda j: -map_coordinates(sheet[order[j]].away, [put[j][0][some, 1]-.5, put[j][0][some, 0]-.5], order=1, mode="nearest")/np.exp(views[order[j]].v[3])
+    glow = glowing([(np.stack([map_coordinates(lit[j][..., a], [put[j][0][some[m], 1]-.5, put[j][0][some[m], 0]-.5], order=1, mode="nearest") for a in range(3)], 1), shown[some[m]], deep[m]) for j, k in enumerate(order) if pictures[k].over is None for deep in [inside(j)] for m in [np.flatnonzero((put[j][1][some] > .8) & (deep > 0) & (deep < 2.5))] if len(m) > 2000]); tell("glow", None if glow is None else glow[:, 0].round(2))
+    colour = np.where(ok[:, None], plain*((shown.sum(1)*dim)/np.maximum(plain.sum(1), 1e-4))[:, None], 0).astype("f4")
     for k in np.unique(piece):                                         # each piece by what is seen of that piece
         src = np.flatnonzero(ok & (piece == k)); to = np.flatnonzero(~ok & (piece == k)); src = src[np.random.default_rng(0).permutation(len(src))[:150000]]
         if not len(to) or len(src) < 12: continue
@@ -1498,8 +1515,8 @@ def dressed(pictures, tell=lambda *a: None):
     coats = []
     for j, k in enumerate(order): e = -sheet[k].away/(2.6*np.exp(views[k].v[3])); e[int(sheet[k].floor or 1e9):] = 1; coats.append(np.uint8(np.dstack((full[j], np.sign(e)*np.sqrt(np.minimum(np.abs(e), 1))*.5+.5))*255+.5))
     start = np.array([[-side_now(views[k]), np.exp(views[k].v[3]), *size[j]] for j, k in enumerate(order)], "f4"); even = np.stack([np.pad(e, ((0, 0), (0, 1))) for e in even]).astype("f4"); differ = differing(p, n, put, order, pictures, views, sheet, field.low if heads else None); [differ[k].update(side=round(side_now(views[k]), 1)) for k in order]
-    share = seen["face"].sum(0, dtype=float); some = np.sort(np.argsort(-share, kind="stable")[:min(MOST, max(4, int((share > 0).sum())))]); tell("worn", len(some), "of", len(order)); seen, start, even, coats = seen[:, some], start[some], even[some].reshape(-1, 4), [coats[j] for j in some]      # only what it wears goes with it
-    return dict(p=np.concatenate(P).astype("f4"), n=np.concatenate(N).astype("f4"), f=np.concatenate(F).astype("u4"), colour=np.concatenate(C).astype("f4"), seen=seen, start=start, even=even, rings=np.array([len(some), 0, 0, stiff]), skin=len(p), piece=piece, differ=differ, face=found["face"] if found["face"] is not None else np.zeros((0, 3)), limbs=limbs), coats, order, found, field
+    share = seen["face"].sum(0, dtype=float); some = np.sort(np.argsort(-share, kind="stable")[:min(MOST, max(4, int((share > 0).sum())))]); tell("worn", len(some), "of", len(order)); seen, start, even, coats = seen[:, some], start[some], even[some].reshape(-1, 4), [coats[j] for j in some]; even = even if glow is None else np.concatenate((even, glow.reshape(-1, 4)))      # only what it wears goes with it
+    return dict(p=np.concatenate(P).astype("f4"), n=np.concatenate(N).astype("f4"), f=np.concatenate(F).astype("u4"), colour=np.concatenate(C).astype("f4"), seen=seen, start=start, even=even, rings=np.array([len(some), glow is not None, 0, stiff]), skin=len(p), piece=piece, differ=differ, face=found["face"] if found["face"] is not None else np.zeros((0, 3)), limbs=limbs), coats, order, found, field
 
 
 def onward(p, n, piece, W, put, seen_by, inner, most=9.):
@@ -1600,7 +1617,7 @@ class Around(Skeleton):
 
     def __init__(self, made, height=1.7):
         k = height/TALL; o = made["out"]; piece = np.concatenate((o["piece"], np.full(len(o["p"])-o["skin"], 3))); piece[len(piece)-int(o["rings"][3]):] = 4; self.whole = bool((o["piece"] == 5).any()); self.string([Limb(l.name, dict(on=l.on), l.joints*k, l.radii*k) for l in o["limbs"]], height); self.scale = k
-        c = self.coat = Coat(); c.pictures, c.start, c.even, c.rings = made["coats"], o["start"], o["even"], o["rings"]; p = o["p"]*np.float32(k); s = np.zeros((len(p), 6), "f4"); s[:, :3] = np.clip(o["colour"], 0, .97); s[:, 5] = -8
+        c = self.coat = Coat(); c.pictures, c.start, c.even, c.rings = made["coats"], o["start"], o["even"], np.array([*o["rings"][:2], round(1e6*k), o["rings"][3]]); p = o["p"]*np.float32(k); s = np.zeros((len(p), 6), "f4"); s[:, :3] = np.clip(o["colour"], 0, .97); s[:, 5] = -8
         self.rest = Figure(p, o["n"], s, o["f"].reshape(-1).astype("u4")); self.rest.alive = 0; [q.setflags(write=False) for q in (self.rest.positions, self.rest.normals, s, self.rest.corners)]
         self.still = np.array([[0, 0, .9*height, 0], [0, 0, .6*height, 0], [0, 0, 0, 1], [0, 0, 0, 1]], "f4"); self.rest.worn = SimpleNamespace(set=c, seen=o["seen"], cut=-1, features=0, still=self.still); self.skins = [dict(f=o["f"])]*2
         self.bind = made["bind"] if "bind" in made else self.tied(p, piece, made["field"], o["f"]); self.some = outer(p, self.bind, self.start[-1]); self.loose = bool(self.bind["loose"].max(initial=0) > 0)
