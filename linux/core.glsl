@@ -915,6 +915,9 @@ void main() {
         ambient *= 1.0 - transmission;
         sheen *= 1.0 - transmission;
     }
+    // As with the sun, only the opaque share scatters diffuse lamp light.
+    // The reflection at the glass surface still catches highlights.
+    vec3 lampDiffuse = base * (1.0 - transmission);
     // Film draws its shadow lookups from all the lamps, each in proportion to the
     // light it would give, so a room full of lamps costs no more than one. A
     // single picture has no other samples to lean on and tests every lamp.
@@ -939,16 +942,16 @@ void main() {
             float width = lamp.from.w * lamp.from.w / d2, sharp = power / (1.0 + power * (variance + .25 * width));
             float lobe = pow(saturate(dot(n, normalize(normalize(d) + v))), sharp) * (sharp + 2.0) / (power + 2.0);
 #if ASHEN_SCREEN
-            e *= facingLamp * (base + 2.8 * lobe * (1.0 - .72 * roughness) * mix(vec3(.055), base, metalness)) / float(max(draws, looks));
+            e *= facingLamp * (lampDiffuse + 2.8 * lobe * (1.0 - .72 * roughness) * mix(vec3(.055), base, metalness)) / float(max(draws, looks));
 #else
             // A tube leaves one clean streak, however few of its points are tried.
             float gain;
             vec3 g = lampGlint(lamp, p, seen_, wide, gain), way = normalize(g);
             vec3 glint = share_ > 0.0 ? lampLight(lamp, way, dot(g, g)) * gain * coreGloss(n, v, way, wide, face) : vec3(0.0);
 #if ASHEN_PAINT
-            e = (e * facingLamp * base * (1.0 - metalness) + glint) / float(max(draws, looks));
+            e = (e * facingLamp * lampDiffuse * (1.0 - metalness) + glint) / float(max(draws, looks));
 #else
-            e = mix(e * facingLamp * (base + 2.8 * .055 * lobe * (1.0 - .72 * roughness)), glint, share_) / float(max(draws, looks));
+            e = mix(e * facingLamp * (lampDiffuse + 2.8 * .055 * lobe * (1.0 - .72 * roughness)), glint, share_) / float(max(draws, looks));
 #endif
 #endif
             if (draws > 0) {
