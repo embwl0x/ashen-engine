@@ -159,4 +159,4 @@ Call `ashen_film` with `{"film": "harbor"}` and follow `next`. The sheet comes b
 - Several agents can work on one film. Whoever waits for `--final` gets the full size, even if another changes the film meanwhile. The change is drawn after it, and both are told.
 - Pieces are kept in the film's `pieces` folder. Delete that folder to win the space back. The film can be drawn again from its shots.
 - The finished sound is set to about −14 LUFS, where most sites play films. Turn `music` or `effects` down in `sound` and that part gets quieter, while the rest stays as loud as it was. Up to `2` brings it forward.
-- The engine never replaces a movie or a sheet that it did not make. It says which file is in the way.
+- The engine never replaces a movie or a sheet that it did not make. In `takes/films` it gives such a file another name, such as `look-before.jpg`, and goes on. Anywhere else it stops and says which file is in the way.
