@@ -507,12 +507,12 @@ class Shot:
         return scene, camera
 
     def lens(self, camera):
-        """A model can be a ring or a harbour, so its shots see as near and as far as they need to."""
+        """A model can be a ring or a harbour, so its shots see as near as they need to. `whole_view` sees to how far."""
         if self.places:
             camera = dict(camera, near=.03, far=max(250.,6*max(m.room.far for m in self.places.values())))
         elif self.models:
             away = float(np.linalg.norm(np.subtract(camera["eye"],camera["target"])))
-            camera = dict(camera, near=min(.08,away*.03), far=max(250.,away*8))
+            camera = dict(camera, near=min(.08,away*.03))
         return Camera(**camera)
 
 
