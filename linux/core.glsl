@@ -1405,25 +1405,33 @@ vec3 coreSkyReflection(vec3 r, float rough) {
 }
 
 // A small depth- and normal-aware blur keeps the noisy terms on their own surfaces.
-vec4 coreSmooth(sampler2D map, ivec2 g, float depth, vec3 n, int radius) {
-    ivec2 limit = textureSize(map, 0) - 1;
-    vec4 sum = vec4(0.0);
-    float weight = 0.0;
+// Occlusion, bounce and reflections share the same 5x5 footprint and weights.
+void coreSmooth(ivec2 g, float depth, vec3 n, bool indirect, bool glossy,
+                out float open, out vec3 bounce, out vec4 seen) {
+    open = 1.0;
+    bounce = vec3(0.0);
+    seen = vec4(0.0);
+    if (glass == 1 && !glossy) return;
+    ivec2 limit = textureSize(depthMap, 0) - 1;
+    float occlusion = 0.0, weight = 0.0;
     float here = length(view.eyeAndPlane.xyz - coreWorldAt((vec2(g) + .5) / vec2(limit + 1), depth));
     for (int j = -2; j <= 2; ++j) {
         for (int i = -2; i <= 2; ++i) {
-            if (max(abs(i), abs(j)) > radius) continue;
             ivec2 q = clamp(g + ivec2(i, j), ivec2(0), limit);
             float d = texelFetch(depthMap, q, 0).r;
             if (d >= 1.0) continue;
             vec3 m = texelFetch(normalMap, q, 0).xyz;
             float there = length(view.eyeAndPlane.xyz - coreWorldAt((vec2(q) + .5) / vec2(limit + 1), d));
             float w = pow(max(dot(m, n), 0.0), 8.0) * exp(-abs(there - here) / (.02 * here + .02));
-            sum += texelFetch(map, q, 0) * w;
+            if (glass == 0) occlusion += texelFetch(occlusionMap, q, 0).r * w;
+            if (indirect) bounce += texelFetch(bounceMap, q, 0).rgb * w;
+            if (glossy) seen += texelFetch(reflectionMap, q, 0) * w;
             weight += w;
         }
     }
-    return weight > 0.0 ? sum / weight : texelFetch(map, g, 0);
+    if (glass == 0) open = weight > 0.0 ? occlusion / weight : texelFetch(occlusionMap, g, 0).r;
+    if (indirect) bounce = weight > 0.0 ? bounce / weight : texelFetch(bounceMap, g, 0).rgb;
+    if (glossy) seen = weight > 0.0 ? seen / weight : texelFetch(reflectionMap, g, 0);
 }
 
 void main() {
@@ -1446,20 +1454,22 @@ void main() {
     vec3 base = material.rgb;
     float metal = material.a, rough = normal.w;
     int mode = int(view.finish.w); // 1 reflections, 2 reflections and bounce light
-    float open = glass == 1 ? 1.0 : coreSmooth(occlusionMap, g, depth, n, 2).r;
+    float open;
+    vec3 bounce;
+    vec4 seen;
+    bool indirect = mode >= 2 && glass == 0;
+    coreSmooth(g, depth, n, indirect, rough <= .75, open, bounce, seen);
     vec3 sky = mix(vec3(.50, .43, .39), vec3(.81, .94, 1.13), .5 + .5 * n.z);
     float rim = pow(1.0 - saturate(dot(n, v)), 3.0);
     vec3 sheen = metal * (.08 + .28 * rim) * sky * base;
     vec3 color = direct + ambient.rgb * open;
-    if (mode >= 2 && glass == 0) {
+    if (indirect) {
         // Replace the constant ambient fill with collected light and a small sky floor.
         float diffuse = 1.0 - metal;
-        vec3 bounce = coreSmooth(bounceMap, g, depth, n, 2).rgb;
         color += (base * bounce - .82 * ambient.rgb) * open * diffuse;
     }
     // Reflections: Schlick Fresnel, weaker as surfaces roughen. Where nothing
     // on screen is hit, metals keep the sky sheen the standard pass draws.
-    vec4 seen = rough <= .75 ? coreSmooth(reflectionMap, g, depth, n, 2) : vec4(0.0);
     float cosine = saturate(dot(n, v));
     vec3 f0 = mix(vec3(.04), base, metal);
     vec3 fresnel = f0 + (1.0 - f0) * pow(1.0 - cosine, 5.0) * (1.0 - rough) * (1.0 - rough);
@@ -1616,27 +1626,43 @@ void main() {
 }
 
 //// post.frag
+#ifdef ASHEN_TOP_DOWN
+// OpenGL reads the bottom row first. Grade the top row there so the
+// framebuffer can be read directly into a top-down RGB array.
+layout(origin_upper_left) in vec4 gl_FragCoord;
+#endif
 // One pass per output pixel, like corePack. xy and image reads are top-down.
 in vec2 ndc;
 out vec4 fragColor;
 uniform sampler2D coreImage;
 uniform sampler2D glowMap;
 
+// With one linear sample, apply the integration clamp directly on read.
+// The half-float scene converts to float exactly, including for detail taps.
+vec4 coreSample(ivec2 at) {
+    vec4 c = texelFetch(coreImage, at, 0);
+#ifdef ASHEN_SINGLE_LINEAR
+    return clamp(c, 0.0, 65504.0);
+#else
+    return c;
+#endif
+}
+
 vec4 imageRead(uvec2 at) {
     ivec2 size = textureSize(coreImage, 0);
-    return texelFetch(coreImage, ivec2(int(at.x), size.y - 1 - int(at.y)), 0);
+    return coreSample(ivec2(int(at.x), size.y - 1 - int(at.y)));
 }
 
 vec3 coreGrade(ivec2 g) {
-    vec3 c = texelFetch(coreImage, g, 0).rgb;
+    vec3 c = coreSample(g).rgb;
     ivec2 size = textureSize(coreImage, 0);
 #if ASHEN_FILM
     c = max(c, vec3(0.0));
     if (view.finish.y > 0.0) {
         // Bounded local contrast protects stars and graphic edges against ringing.
         ivec2 a = max(g - 1, ivec2(0)), b = min(g + 1, size - 1);
-        vec3 near = (texelFetch(coreImage, a, 0).rgb + texelFetch(coreImage, b, 0).rgb +
-                     texelFetch(coreImage, ivec2(a.x, b.y), 0).rgb + texelFetch(coreImage, ivec2(b.x, a.y), 0).rgb) * .25;
+        vec3 near = (coreSample(a).rgb + coreSample(b).rgb +
+                     coreSample(ivec2(a.x, b.y)).rgb + coreSample(ivec2(b.x, a.y)).rgb) * .25;
         vec3 delta = c - near;
         vec3 limit = c * .28;
         c += view.finish.y * clamp(delta, -limit, limit);
@@ -1671,7 +1697,7 @@ vec3 coreGrade(ivec2 g) {
         float a = float(i) * 2.39996323;
         float r = (float(i) + .5) * .05;
         ivec2 delta = ivec2(round(vec2(cos(a), sin(a)) * float(size.y) * .021 * r * r));
-        vec3 bright = texelFetch(coreImage, clamp(g + delta, ivec2(0), size - 1), 0).rgb;
+        vec3 bright = coreSample(clamp(g + delta, ivec2(0), size - 1)).rgb;
         bloom += min(bright, vec3(8.0)) * smoothstep(1.0, 3.0, max(bright.r, max(bright.g, bright.b)));
     }
     c = clamp((c + bloom * .004) * view.weather.w, vec3(0.0), vec3(4096.0));
@@ -1686,7 +1712,7 @@ void main() {
     ivec2 size = textureSize(coreImage, 0);
     uvec2 xy = uvec2(uint(gl_FragCoord.x), uint(size.y - 1 - int(gl_FragCoord.y)));
     vec3 color = coreGrade(ivec2(gl_FragCoord.xy));
-    float mark = 1.0 - saturate(texelFetch(coreImage, ivec2(gl_FragCoord.xy), 0).a);
+    float mark = 1.0 - saturate(coreSample(ivec2(gl_FragCoord.xy)).a);
     // ASHEN_POST
 #if ASHEN_FILM
     // Fixed, zero-centred triangular dither keeps smooth skies from banding.

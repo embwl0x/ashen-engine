@@ -178,9 +178,12 @@ class Renderer:
         self._bloom, self._detail = bloom or 0, detail
         self._film = subframes > 1 or bloom is not None or detail > 0
         self._linear = self._film or exposure != 0 or bool(self._screen)
+        # A supplied shader can replace the integration or highlight pass,
+        # or sample glowMap even when the standard film bloom is off.
+        self._custom = source is not None
         self._lock = RLock()
         self._resources = ExitStack()
-        self._mirror = None
+        self._mirror = self._scratch = self._air = None
         self._uploads = ExitStack()
         self._resources.callback(self._uploads.close)
         self._geometry_key = self._packed = self._loaded = self._sunlit = self._lamplit = self._seen = None
@@ -192,7 +195,12 @@ class Renderer:
         defines = dict(ASHEN_LINEAR=self._linear, ASHEN_FILM=self._film, ASHEN_SCREEN=bool(self._screen))
         programs = dict(PROGRAMS)
         if self._linear:
-            programs.update(FILM)
+            if subframes > 1 or self._custom:
+                programs["integrate"] = FILM["integrate"]
+            else:
+                defines["ASHEN_SINGLE_LINEAR"] = True
+            if self._bloom or self._custom:
+                programs["highlights"] = FILM["highlights"]
         if self._screen:
             programs.update(SCREEN)
         kind = (("film",) if self._linear else ()) + (("screen",) if self._screen else ())
@@ -244,11 +252,11 @@ class Renderer:
                     msaa = self._keep(ctx.renderbuffer((width, height), 4, samples=n, dtype=scene_dtype))
                     self.camera_target = self._keep(ctx.framebuffer([msaa], depth))
                     self.resolved = self._keep(ctx.framebuffer([self.color]))
-            if self._linear:
-                # Running mean of the subframes and a mip chain of its highlights.
+            if "integrate" in programs:
                 self.mean = self._keep(ctx.texture((width, height), 4, dtype="f4"))
                 self.mean.filter = gl.NEAREST, gl.NEAREST
                 self.mean_target = self._keep(ctx.framebuffer([self.mean]))
+            if "highlights" in programs:
                 half = (max(1, width // 2), max(1, height // 2))
                 self.glow = self._keep(ctx.texture(half, 4, dtype="f2"))
                 self.glow.repeat_x = self.glow.repeat_y = False
@@ -285,20 +293,20 @@ class Renderer:
         self.camera_target = self._keep(ctx.framebuffer(
             [self.direct, self.ambient, self.normals, self.material, self.mirror_term, self.hook, self.lean], self.depth))
         self.resolved = None
-        self.occlusion, self.reflections, self.bounce = texture(4, "f1"), texture(), texture()
-        self.lit, self.behind = texture(), texture()
+        # Composition reads only the red channel of ambient occlusion.
+        self.occlusion, self.reflections = texture(1, "f1"), texture()
+        self.bounce = texture() if self._screen >= 2 else None
+        self.lit = texture()
+        self.behind = None
         self.sky_panorama = self._keep(ctx.texture((512, 256), 4, dtype="f2"))
         self.sky_panorama.repeat_x, self.sky_panorama.repeat_y = True, False
         self.sky_panorama.build_mipmaps()
         self.sky_panorama.filter = gl.LINEAR_MIPMAP_LINEAR, gl.LINEAR
         self.sky_target = self._keep(ctx.framebuffer([self.sky_panorama]))
-        for t in (self.lit, self.behind):
-            t.build_mipmaps()
-            t.filter = gl.LINEAR_MIPMAP_LINEAR, gl.LINEAR
-        self.behind_target = self._keep(ctx.framebuffer([self.behind]))
+        self.lit.filter = gl.LINEAR_MIPMAP_LINEAR, gl.LINEAR
         self.screen_targets = {name: self._keep(ctx.framebuffer([t])) for name, t in
-                               (("light", self.lit), ("ao", self.occlusion), ("ssr", self.reflections), ("gi", self.bounce),
-                                ("compose", self.color))}
+                               (("light", self.lit), ("ao", self.occlusion), ("ssr", self.reflections),
+                                ("gi", self.bounce), ("compose", self.color)) if t is not None}
         units = dict(depthMap=5, directMap=6, ambientMap=7, normalMap=8, materialMap=9, mirrorMap=10,
                      occlusionMap=11, reflectionMap=12, bounceMap=13, litMap=14, skyMap=15, hookMap=4, leanMap=3, behindMap=2)
         for name in SCREEN:
@@ -323,6 +331,8 @@ class Renderer:
             if vertex is None:
                 vertex, fragment = (PROGRAMS | EXTRA)[name.split()[0]]
             defines = self._defines | dict(ASHEN_PAINT="paint" in name, ASHEN_MANY=name == "air" and self._samples > 1)
+            if name == "post" and not self._custom:
+                defines["ASHEN_TOP_DOWN"] = True
             texts = stage_source(self._parts, vertex, defines), stage_source(self._parts, fragment, defines)
             try:
                 program = self.ctx.program(vertex_shader=texts[0], fragment_shader=texts[1])
@@ -370,11 +380,28 @@ class Renderer:
             self._mirror = texture, self._keep(self.ctx.framebuffer([texture], depth))
         return self._mirror
 
+    def _scratch_color(self):
+        # Raster reflections need the opaque picture only until the second
+        # surface draw. Air can overwrite it once that draw has finished.
+        if self._scratch is None:
+            self._scratch = self._keep(self.ctx.texture(self._size, 4, dtype=self._scene_dtype))
+            self._scratch.repeat_x = self._scratch.repeat_y = False
+        return self._scratch
+
+    def _air_target(self):
+        if self._screen:
+            # Composition has finished reading the light pyramid. The next
+            # subframe redraws level zero and rebuilds all its mip levels.
+            return self.lit, self.screen_targets["light"]
+        if self._air is None:
+            texture = self._scratch_color()
+            self._air = texture, self._keep(self.ctx.framebuffer([texture]))
+        return self._air
+
     def _seen_target(self):
         """The picture and its depth, for what looks at it while more is drawn."""
         if self._seen is None:
-            texture = self._keep(self.ctx.texture(self._size, 4, dtype=self._scene_dtype))
-            texture.repeat_x = texture.repeat_y = False
+            texture = self._scratch_color()
             depth = self._depth(self._size)
             self._seen = texture, depth, self._keep(self.ctx.framebuffer([texture], depth)), self._keep(self.ctx.framebuffer([self.color]))
         return self._seen
@@ -766,9 +793,16 @@ class Renderer:
             ctx.copy_framebuffer(self.resolved, self.camera_target)
         ctx.disable(gl.DEPTH_TEST)
         if self._screen:
-            self._screen_passes(["light", "ao", "ssr"] + (["gi"] if self._screen >= 2 else []) + ["compose"])
-            if geometry.glass.any():
-                ctx.copy_framebuffer(self.behind_target, self.screen_targets["compose"])
+            # Compose directly into the background on glass frames. Allocate
+            # it on first use, since a later pose can introduce glass.
+            glass = geometry.glass.any()
+            if glass and self.behind is None:
+                self.behind = self._keep(ctx.texture(self._size, 4, dtype="f2"))
+                self.behind.repeat_x = self.behind.repeat_y = False
+                self.behind_target = self._keep(ctx.framebuffer([self.behind]))
+            steps = ["light", "ao", "ssr"] + (["gi"] if self._screen >= 2 else []) + ["compose"]
+            self._screen_passes(steps, background=glass)
+            if glass:
                 self.behind.build_mipmaps()
                 draw_view(self.camera_target, self._size, main, mirrored, geometry.glass, fresh=False)
                 ctx.disable(gl.DEPTH_TEST)
@@ -777,42 +811,58 @@ class Renderer:
             if len(geometry.vertices) and i + 1 == total:
                 # Studio reads this to warn when lighting passes had no geometry.
                 self._device["ray_pass_frames"] += 1
+        image = self.color
         if main[22, 1] > 0:
-            picture, _, target, finished = self._seen_target()
-            ctx.copy_framebuffer(target, finished)
+            if self._custom:
+                # A supplied air pass may discard fragments. Preserve the
+                # original picture underneath it in that case.
+                picture, _, target, finished = self._seen_target()
+                ctx.copy_framebuffer(target, finished)
+            else:
+                picture = self.color
+                image, finished = self._air_target()
             if "air" not in programs:
                 self.vaos["air"] = self._keep(ctx.vertex_array(self._program("air"), []))
             picture.use(UNITS["litMap"])
             self.depth.use(UNITS["depthMap"])
             finished.use()
             self.vaos["air"].render(vertices=3)
-        image = self.color
-        if self._linear:
+        if "integrate" in programs:
             self.mean_target.use()
-            if i == 0:
+            # The first built-in sample covers the whole target. Later
+            # samples add to it. A custom shader may discard fragments.
+            if i == 0 and self._custom:
                 self.mean_target.clear(0, 0, 0, 0)
-            ctx.enable(gl.BLEND)
-            ctx.blend_func = gl.ONE, gl.ONE
-            self.color.use(3)
+            if i or self._custom:
+                ctx.enable(gl.BLEND)
+                ctx.blend_func = gl.ONE, gl.ONE
+            image.use(3)
             self.vaos["integrate"].render(vertices=3)
             ctx.disable(gl.BLEND)
             image = self.mean
         if i + 1 < total:
             return None
-        if self._linear:
+        if "highlights" in programs:
             self.glow_target.use()
-            self.mean.use(3)
+            image.use(3)
             self.vaos["highlights"].render(vertices=3)
             self.glow.build_mipmaps()
             self.glow.filter = gl.LINEAR_MIPMAP_LINEAR, gl.LINEAR
             self.glow.use(4)
+        elif self._film:
+            self.dummy.use(4)
         self.output.use()
         image.use(3)
         self.post_vao.render(vertices=3)
+        if not self._custom:
+            pixels = np.empty((self.height, self.width, 3), np.uint8)
+            self.output.read_into(pixels, components=3, alignment=1)
+            return pixels
+        # A custom post pass can depend on native gl_FragCoord or ndc.
         raw = self.output.read(components=3, alignment=1)
         return np.frombuffer(raw, np.uint8).reshape(self.height, self.width, 3)[::-1].copy()
 
-    def _screen_passes(self, steps, glass=0):
+    def _screen_passes(self, steps, glass=0, background=False):
         ctx = self.ctx
         for unit_, t in ((5, self.depth), (6, self.direct), (7, self.ambient), (8, self.normals),
                          (9, self.material), (10, self.mirror_term), (4, self.hook), (3, self.lean)):
@@ -823,9 +873,9 @@ class Renderer:
                 self.lit.build_mipmaps()
                 self.lit.use(14)
             if name == "compose":
-                for unit_, t in ((11, self.occlusion), (12, self.reflections), (13, self.bounce),
+                for unit_, t in ((11, self.occlusion), (12, self.reflections), (13, self.bounce or self.dummy),
                                  (15, self.sky_panorama)):
                     t.use(unit_)
-            target = self.screen_targets[name]
+            target = self.behind_target if background and name == "compose" else self.screen_targets[name]
             target.use()
             self.vaos[name].render(vertices=3)

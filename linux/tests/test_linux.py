@@ -234,6 +234,82 @@ def lighting_stage():
     return stage
 
 
+class FilmTargets(unittest.TestCase):
+    def test_top_down_frames_have_independent_storage(self):
+        from ashen_core import Renderer
+        from unittest.mock import patch
+        s = lighting_stage()
+        with Renderer(99, 57, 128, 1, subframes=2, bloom=.1) as r:
+            with patch.object(r.output, "read_into", wraps=r.output.read_into) as read:
+                collect = r.still(s.scene, s.view)
+                first = collect().copy()
+                later = r.submit([(s.scene, s.view)]*2, 0.)()
+                self.assertEqual(read.call_count, 2)
+                self.assertTrue(later.flags.c_contiguous and later.flags.writeable)
+                np.testing.assert_array_equal(later, first)
+                later[:] = 0
+                self.assertGreater(first.std(), 10)
+        np.testing.assert_array_equal(collect(), first)
+
+    def test_air_reuses_color_after_lighting(self):
+        from ashen_core import Renderer
+        from unittest.mock import patch
+        source = (LINUX / "core.glsl").read_bytes()
+        poses = []
+        for air, glass in ((0,False), (1,False), (1,True), (0,True)):
+            s = lighting_stage()
+            s.light(air=air)
+            s.lamp((.85,-.55,1.6), "#ffc36a", 3)
+            if glass:
+                s.add("sphere", "#ffffff", (-.5,-.5,.6), .43, transmission=1, roughness=.12)
+            poses.append((s.scene, s.view))
+
+        def frames(r):
+            # Air can change between exposures and within one exposure.
+            return [r.render(*pose) for pose in poses] + [
+                r.expose([poses[2], poses[0]], 0.), r.expose([poses[0], poses[1]], 0.)]
+
+        for mode in ("raster", "gi"):
+            options = dict(lighting=mode, gi_samples=1, subframes=2, bloom=.1)
+            with self.subTest(mode=mode):
+                with Renderer(97, 55, 128, 1, source=source, **options) as full:
+                    reference = frames(full)
+                    self.assertFalse(np.array_equal(reference[0], reference[1]))
+                with Renderer(97, 55, 128, 1, **options) as r:
+                    with patch.object(r.ctx, "copy_framebuffer", wraps=r.ctx.copy_framebuffer) as copies:
+                        r.render(*poses[1])
+                        self.assertEqual(copies.call_count, 0)
+                        self.assertIsNone(r._seen)
+                    for actual, expected in zip(frames(r), reference):
+                        np.testing.assert_array_equal(actual, expected)
+                    if mode == "gi":
+                        self.assertIsNone(r._scratch)
+                        self.assertIsNone(r._seen)
+                    else:
+                        self.assertIs(r._air[0], r._seen[0])
+                    self.assertEqual(r.ctx.error, "GL_NO_ERROR")
+
+    def test_optional_passes_match_full_pipeline(self):
+        from ashen_core import Renderer
+        source = (LINUX / "core.glsl").read_bytes()
+        stage = lighting_stage()
+        for options in (dict(exposure=.5), dict(bloom=0, detail=.4), dict(bloom=.6),
+                        dict(subframes=4, bloom=0), dict(subframes=2, bloom=.2),
+                        dict(lighting="reflections")):
+            with self.subTest(options=options):
+                # Explicit shader sources retain both passes for custom POST hooks.
+                with Renderer(97, 55, 128, 1, source=source, **options) as full:
+                    self.assertTrue(hasattr(full, "mean"))
+                    self.assertTrue(hasattr(full, "glow"))
+                    reference = full.render(stage.scene, stage.view)
+                with Renderer(97, 55, 128, 1, **options) as r:
+                    self.assertEqual(hasattr(r, "mean"), options.get("subframes", 1) > 1)
+                    self.assertEqual(hasattr(r, "glow"), bool(options.get("bloom")))
+                    for _ in range(2):
+                        np.testing.assert_array_equal(r.render(stage.scene, stage.view), reference)
+                    self.assertEqual(r.ctx.error, "GL_NO_ERROR")
+
+
 class ScreenLighting(unittest.TestCase):
     """The high setting: film finish plus screen-space occlusion, reflections and bounce light."""
 
@@ -245,7 +321,7 @@ class ScreenLighting(unittest.TestCase):
             device = r.device
             occlusion = None
             if hasattr(r, "occlusion"):
-                raw = np.frombuffer(r.occlusion.read(), np.uint8).reshape(108, 192, 4)[::-1, :, 0]
+                raw = np.frombuffer(r.occlusion.read(), np.uint8).reshape(108, 192)[::-1]
                 occlusion = raw / 255
         return pixels, device, occlusion
 
@@ -255,6 +331,29 @@ class ScreenLighting(unittest.TestCase):
         self.assertEqual(device["diffuse_rays"], 2)
         self.assertGreater(device["ray_pass_frames"], 0)
         self.assertGreater(pixels.std(), 10)
+
+    def test_screen_targets_follow_lighting_and_glass(self):
+        from ashen_core import Renderer
+        opaque, clear = lighting_stage(), lighting_stage()
+        # Exercise both sides of the reflection filter cutoff in one pass.
+        for x, roughness in ((-.55, .2), (.55, .85)):
+            clear.add("sphere", "#ffffff", (x, -.5, .55), .45, roughness=roughness, transmission=1)
+        for mode in ("reflections", "gi"):
+            with self.subTest(mode=mode), Renderer(97, 55, 128, 1, lighting=mode, gi_samples=1, subframes=2) as r:
+                base = r.render(opaque.scene, opaque.view)
+                self.assertEqual(r.occlusion.components, 1)
+                self.assertEqual(r.bounce is not None, mode == "gi")
+                self.assertEqual("gi" in r.screen_targets, mode == "gi")
+                self.assertIsNone(r.behind)
+                first = r.render(clear.scene, clear.view)
+                for half in np.array_split(np.abs(first.astype(float) - base), 2, axis=1):
+                    self.assertGreater(half.max(), 10)
+                background = r.behind
+                self.assertEqual(background.size, (97, 55))
+                np.testing.assert_array_equal(r.render(opaque.scene, opaque.view), base)
+                np.testing.assert_array_equal(r.render(clear.scene, clear.view), first)
+                self.assertIs(r.behind, background)
+                self.assertEqual(r.ctx.error, "GL_NO_ERROR")
 
     def test_occlusion_darkens_where_box_meets_floor(self):
         _, _, ao = self.render(lighting="reflections")
