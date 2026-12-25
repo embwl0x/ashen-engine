@@ -927,6 +927,110 @@ class FilmTargets(unittest.TestCase):
                 self.assertGreater(first.std(), 10)
         np.testing.assert_array_equal(collect(), first)
 
+    def test_bloom_keeps_opposite_edges_at_every_level(self):
+        from ashen_core import Renderer
+        from studio.direct import Stage, shader
+        s = Stage(0, 1)
+        s.camera((0, -4, 2), (0, 0, .5), 44)
+        source = shader({"GLSL_SKY": """
+            vec2 edge = min(gl_FragCoord.xy, targetSize - gl_FragCoord.xy);
+            sky = vec3(min(edge.x, edge.y) < 1.0 ? 2.0 : 0.0);
+        """})
+        # 320x180 also reaches an 80x45 to 40x22 reduction in the mip chain.
+        for w, h in ((97, 55), (320, 180), (65, 64), (1, 33), (32, 1)):
+            with self.subTest(size=(w, h)), Renderer(w, h, 128, 1, source=source, subframes=2, bloom=.4) as r:
+                image = r.render(s.scene, s.view, shadows=False)
+                np.testing.assert_array_equal(image, r.render(s.scene, s.view, shadows=False))
+                expected = np.frombuffer(r.mean.read(), "f4")[::4].mean()
+                self.assertGreater(expected, 0)
+                x, y = r.glow.size
+                for level in range(max(x, y).bit_length()):
+                    data = np.frombuffer(r.glow.read(level), "f2").reshape(y, x, 4)
+                    red = data[:, :, 0].astype(float)
+                    self.assertAlmostEqual(red.mean(), expected, delta=.006*expected)
+                    np.testing.assert_allclose(red, red[::-1], atol=.005)
+                    np.testing.assert_allclose(red, red[:, ::-1], atol=.005)
+                    x, y = max(1, x//2), max(1, y//2)
+                self.assertEqual(r.ctx.error, "GL_NO_ERROR")
+
+    def test_frosted_glass_excludes_thin_foreground_posts(self):
+        from ashen_core import Renderer
+        from studio.direct import Stage
+
+        def draw(y):
+            s = Stage(0, 1)
+            s.camera((0, -4, 0), (0, 0, 0), 40)
+            s.light(power=0, ambient=0, fog=0, horizon=(0,)*3, zenith=(0,)*3)
+            s.add("box", "#001563", (0, 2, -4), (12, .1, 8), emission=1)
+            s.add("box", "#ff0000", (0, y, -2), (.023, .05, 4), emission=12)
+            s.add("box", "#ffffff", (0, 0, -3), (12, .1, 6), roughness=.95, transmission=1)
+            red = r.render(s.scene, s.view, shadows=False)[..., 0]
+            self.assertGreater(red[:, 120].max(), 80)
+            # Exclude the post itself and allow a few reflected highlights.
+            return np.count_nonzero(red[:, np.abs(np.arange(241) - 120) > 4] > 100)
+
+        for mode in ("raster", "gi"):
+            with self.subTest(mode=mode), Renderer(241, 135, 128, 1, lighting=mode,
+                                                   gi_samples=2, subframes=2, bloom=0) as r:
+                self.assertLess(draw(-2), 500)
+                self.assertGreater(draw(1.6), 1000)
+                self.assertLess(draw(-2), 500)
+                self.assertEqual(r.ctx.error, "GL_NO_ERROR")
+
+    def test_glass_depth_tiles_include_partial_rows_and_columns(self):
+        from ashen_core import Renderer
+        with Renderer(129, 67, 128, 1) as r:
+            z = np.random.default_rng(11).random((67, 129), dtype=np.float32)
+            depth = r.ctx.texture(r._size, 1, z.tobytes(), dtype="f4")
+            try:
+                depth.repeat_x = depth.repeat_y = False
+                r._glass_depth(depth)
+            finally:
+                depth.release()
+            for tile, _, _ in r._glass_tiles:
+                h, w = z.shape
+                z = np.minimum.reduceat(z, np.arange(0, h, 8), axis=0)
+                z = np.minimum.reduceat(z, np.arange(0, w, 8), axis=1)
+                np.testing.assert_array_equal(np.frombuffer(tile.read(), "f4").reshape(z.shape), z)
+            self.assertEqual(r.ctx.error, "GL_NO_ERROR")
+
+    def test_frosted_glass_preserves_both_edges(self):
+        from ashen_core import Renderer
+        from studio.direct import Stage, shader
+        s = Stage(0, 1)
+        s.camera((0, -4, 0), (0, 0, 0), 45)
+        s.light(power=0, ambient=0, fog=0, horizon=(0, 0, 0), zenith=(0, 0, 0))
+        s.add("box", "#ffffff", (0, 0, -5), (12, .1, 10), roughness=.95, transmission=1, shadow=False)
+        source = shader({"GLSL_SKY": """
+            sky = vec3(min(gl_FragCoord.x, targetSize.x - gl_FragCoord.x) < 1.0 ? 6.0 : 0.0);
+        """})
+        for mode in ("raster", "gi"):
+            with self.subTest(mode=mode), Renderer(320, 180, 128, 1, source=source, lighting=mode,
+                                                   gi_samples=2, subframes=2, bloom=0) as r:
+                image = r.render(s.scene, s.view, shadows=False)
+                left, right = image[:, 0, 0].mean(), image[:, -1, 0].mean()
+                self.assertGreater(left, 5)
+                self.assertAlmostEqual(left, right, delta=1)
+                texture = r.behind if mode == "gi" else r._seen_target()[0]
+                expected = np.frombuffer(texture.read(), "f2")[::4].mean(dtype=float)
+                for level in range(1, 9):
+                    red = np.frombuffer(texture.read(level), "f2")[::4]
+                    self.assertAlmostEqual(red.mean(dtype=float), expected, delta=.006*expected)
+                self.assertEqual(r.ctx.error, "GL_NO_ERROR")
+
+    def test_glass_after_bloom_grows_the_filter_target(self):
+        from ashen_core import Renderer
+        from studio.direct import Stage
+        s = Stage(0, 1)
+        s.camera((0, -4, 0), (0, 0, 0), 45)
+        with Renderer(99, 57, 128, 1, subframes=2, bloom=.1) as r:
+            r.render(s.scene, s.view, shadows=False)
+            s.add("sphere", "#ffffff", (0, 0, 0), 1, transmission=1, roughness=.8)
+            result = r.render(s.scene, s.view, shadows=False)
+            self.assertEqual(r.ctx.error, "GL_NO_ERROR")
+        with Renderer(99, 57, 128, 1, subframes=2, bloom=.1) as r:
+            np.testing.assert_array_equal(result, r.render(s.scene, s.view, shadows=False))
+
     def test_air_reuses_color_after_lighting(self):
         from ashen_core import Renderer
         from unittest.mock import patch

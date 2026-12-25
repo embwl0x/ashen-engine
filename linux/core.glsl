@@ -291,16 +291,42 @@ bool coreBlocked(sampler2D depths, sampler2D hooks, vec2 uv, float entry) {
     return any(lessThan(z, vec4(entry)));
 }
 
+// Nearest opaque depth in 8x8 and 64x64 tiles, captured before glass.
+uniform sampler2D nearTiles;
+uniform sampler2D wideTiles;
+
+bool coreOccluded(sampler2D tiles, ivec2 lo, ivec2 hi, float entry) {
+    // Gather adjacent pairs, overlapping the last pair on odd spans.
+    vec2 size = vec2(textureSize(tiles, 0));
+    for (int y = lo.y; y <= hi.y; y += 2)
+        for (int x = lo.x; x <= hi.x; x += 2) {
+            vec2 at = vec2(min(ivec2(x,y) + 1, hi)) / size;
+            vec4 z = textureGather(tiles, at);
+            // A singleton uses only the right column or top row of the gather.
+            if (lo.x == hi.x) z = z.yyzz;
+            if (lo.y == hi.y) z = z.xxyy;
+            if (any(lessThan(z, vec4(entry)))) return true;
+        }
+    return false;
+}
+
 float coreTransmissionLod(sampler2D depths, sampler2D hooks, vec2 uv, float entry, float lod) {
     if (coreBlocked(depths, hooks, uv, entry)) return -1.0;
-    // Trilinear filtering can pull foreground colour from either mip level.
-    const vec2 offsets[8] = vec2[8](vec2(1,0), vec2(-1,0), vec2(0,1), vec2(0,-1),
-                                    vec2(1,1), vec2(-1,1), vec2(1,-1), vec2(-1,-1));
-    int probes = lod <= 0.0 ? 0 : lod <= 1.0 ? 8 : 16;
-    vec2 scale = exp2(ceil(lod)) / vec2(textureSize(depths, 0));
-    for (int i = 0; i < probes; ++i) {
-        vec2 at = uv + offsets[i % 8] * scale * (i < 8 ? 1.0 : .5);
-        if (coreBlocked(depths, hooks, at, entry)) return 0.0;
+    // A mip texel covers 2^level original pixels plus the remainders
+    // from odd reductions. The two bilinear neighbours at the coarser
+    // level also cover the finer trilinear taps. Narrow the blur only
+    // until its entire footprint clears the foreground.
+    ivec2 size = textureSize(depths, 0);
+    while (lod > 0.0) {
+        int level = int(ceil(lod));
+        int span = 1 << level;
+        ivec2 taps = ivec2(floor(uv * vec2(max(size >> level, 1)) - .5));
+        ivec2 lo = max(taps * span, 0);
+        ivec2 hi = min((taps + 2) * span + (size & (span - 1)), size) - 1;
+        bool blocked = level > 4 ? coreOccluded(wideTiles, lo >> 6, hi >> 6, entry)
+                                 : coreOccluded(nearTiles, lo >> 3, hi >> 3, entry);
+        if (!blocked) break;
+        lod = float(level - 1);
     }
     return lod;
 }
@@ -1695,20 +1721,51 @@ void main() {
     fragColor = clamp(texelFetch(coreImage, ivec2(gl_FragCoord.xy), 0), 0.0, 65504.0) / max(view.shutter.w, 1.0);
 }
 
+//// nearest.frag
+uniform sampler2D opaqueDepth;
+out float nearestDepth;
+void main() {
+    vec2 size = vec2(textureSize(opaqueDepth, 0));
+    vec2 start = 8.0 * floor(gl_FragCoord.xy);
+    vec4 z = vec4(1.0);
+    for (int y = 1; y < 8; y += 2)
+        for (int x = 1; x < 8; x += 2)
+            z = min(z, textureGather(opaqueDepth, (start + vec2(x,y)) / size));
+    nearestDepth = min(min(z.x, z.y), min(z.z, z.w));
+}
+
 //// highlights.frag
 // Half-resolution highlights for the film bloom, before the mip chain is built.
 out vec4 fragColor;
 uniform sampler2D coreImage;
+uniform int glowLevel; // zero extracts highlights, later levels reduce them
+
+vec3 glowTap(ivec2 at) {
+    vec3 c = texelFetch(coreImage, at, max(glowLevel - 1, 0)).rgb;
+    if (glowLevel > 0) return c;
+    c = clamp(c, 0.0, 32.0);
+    return c * smoothstep(.40, 1.65, max(c.r, max(c.g, c.b)));
+}
+
 void main() {
-    ivec2 limit = textureSize(coreImage, 0) - 1;
+    ivec2 size = textureSize(coreImage, max(glowLevel - 1, 0));
     ivec2 p = ivec2(gl_FragCoord.xy);
+    ivec2 odd = size & 1;
     vec3 sum = vec3(0.0);
-    for (int i = 0; i < 4; i++) {
-        vec3 c = clamp(texelFetch(coreImage, min(2 * p + ivec2(i & 1, i >> 1), limit), 0).rgb, 0.0, 32.0);
-        float peak = max(c.r, max(c.g, c.b));
-        sum += c * smoothstep(.40, 1.65, peak);
+    if (odd == ivec2(0)) {
+        for (int i = 0; i < 4; ++i)
+            sum += glowTap(2 * p + ivec2(i & 1, i >> 1));
+        fragColor = vec4(sum * .25, 1.0);
+        return;
     }
-    fragColor = vec4(sum * .25, 1.0);
+    // Downsampling 2n+1 pixels to n spans parts of three pixels.
+    // Cell p covers [2p+p/n, 2p+2+(p+1)/n]. Weight by overlap.
+    ivec2 n = size / 2;
+    vec2 weight[3] = vec2[3](vec2(n - p * odd), vec2(n), vec2((p + 1) * odd));
+    for (int y = 0; y < 2 + odd.y; ++y)
+        for (int x = 0; x < 2 + odd.x; ++x)
+            sum += glowTap(min(2 * p + ivec2(x, y), size - 1)) * (weight[x].x * weight[y].y);
+    fragColor = vec4(sum / float(size.x * size.y), 1.0);
 }
 
 //// post.frag
