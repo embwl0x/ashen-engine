@@ -174,6 +174,30 @@ class ImportedModels(unittest.TestCase):
             self.assertEqual(pictures[1:], [None]*3)
             self.assertEqual(numbers, tinted)
 
+    def test_gltf_texture_rotation_and_reimport(self):
+        from studio import models
+        path = panel(self.folder)
+        doc = json.loads(path.read_text())
+        mat = doc["materials"][0]
+        pbr = mat["pbrMetallicRoughness"]
+        doc["extensionsUsed"] = ["KHR_texture_transform"]
+        # Rotate by a quarter turn after scaling, then translate in glTF UVs.
+        transform = dict(rotation=np.pi/2, scale=[.5, .25], offset=[.75, .125])
+        for info in (pbr["baseColorTexture"], pbr["metallicRoughnessTexture"],
+                     mat["normalTexture"], mat["emissiveTexture"]):
+            info["extensions"] = {"KHR_texture_transform": transform}
+        path.write_text(json.dumps(doc))
+        name, saved = models.take_in(path)
+        mesh = next(iter(models.load(name).meshes.values()))
+        np.testing.assert_allclose(mesh.wrap[:, :2], [[.5,.125], [.5,.625], [.75,.625], [.75,.125]], atol=1e-6)
+        # A source reimport must refresh UVs saved by the old reader once.
+        saved["source"].pop("reader", None)
+        (models.folder(name)/"model.json").write_text(json.dumps(saved))
+        with patch.object(models.model_, "read", wraps=models.model_.read) as read:
+            models.take_in(path)
+            models.take_in(path)
+            self.assertEqual(read.call_count, 1)
+
     def test_textured_joint_clip(self):
         from ashen_core import Renderer
         from studio import models

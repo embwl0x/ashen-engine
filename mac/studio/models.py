@@ -130,6 +130,9 @@ def take_in(path, change=None, height=None, name=None):
     def stamp(p):
         return [p.stat().st_size, p.stat().st_mtime_ns] if p.is_file() else None
 
+    # Refresh glTF UVs on the next source import. Saved names still work
+    # without the original file and other formats keep their cache entries.
+    reader = 2 if path.suffix.lower() in (".gltf", ".glb") else 1
     mark = stamp(path)
     if name is None:
         base = re.sub(r"[^a-z0-9_-]+", "-", path.stem.lower()).strip("-_")[:36] or "model"
@@ -160,7 +163,8 @@ def take_in(path, change=None, height=None, name=None):
     if height:
         own["height"] = height
     checked(own)
-    if saved and saved["format"] == FORMAT and saved["source"]["mark"] == mark and saved["own"] == own and not change \
+    if saved and saved["format"] == FORMAT and saved["source"].get("reader", 1) == reader \
+            and saved["source"]["mark"] == mark and saved["own"] == own and not change \
             and all(stamp(Path(p)) == m for p, m in saved["source"].get("beside", {}).items()):
         return name, saved
     try:
@@ -187,7 +191,7 @@ def take_in(path, change=None, height=None, name=None):
     for q, _ in paints:
         pictures[q["name"]] = {use: name_ if use != "packed" else f"{source.name if isinstance(source, Path) else name_}" for use, (source, name_) in q["pictures"].items()}
     report = dict(size_m=[round(float(v), 4) for v in size], polygons=meta["polygons"], triangles=plain.triangles, parts=len(plain.parts), pictures=pictures)
-    saved = dict(format=FORMAT, source=dict(path=str(path), mark=mark, beside={str(p): stamp(p) for p in sorted(near)}, sha256=sha256(data).hexdigest()), own=own, meta=meta, paints=kept, place=place.tolist(), report=report)
+    saved = dict(format=FORMAT, source=dict(path=str(path), reader=reader, mark=mark, beside={str(p): stamp(p) for p in sorted(near)}, sha256=sha256(data).hexdigest()), own=own, meta=meta, paints=kept, place=place.tolist(), report=report)
     (fresh/"model.json").write_text(json.dumps(saved))
     if here.exists():
         shutil.rmtree(here)                       # only what this function made

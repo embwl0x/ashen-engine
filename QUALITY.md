@@ -45,6 +45,8 @@ For an engine improvement pass, choose the first open item in scope or a documen
 
 ## Models on Linux
 
+- [x] **glTF texture rotation.** Compared [KHR_texture_transform](https://github.com/KhronosGroup/glTF/tree/main/extensions/2.0/Khronos/KHR_texture_transform) with coordinates baked into a moving four-color panel. Tested +90°, −90°, +35°, −60° and an unrotated mirror, including unequal scales and offsets. On a GeForce MX330 at 320 × 180, 16 of 20 glTF and GLB Film and High comparisons differed on `c64e1ad`. All 20 now match pixel for pixel. All maps on a material still need the same transform.
+
 - [x] **Shared maps with different tints.** A 32 × 18 grid of glTF panels shared four maps across 576 materials. Relative to `255154a`, the panels went from 576 surface draws per pass to one on the GeForce MX330. At 640 × 360 with four subframes, median warm frame times over 12 frames fell from 110 to 13 ms in Film and 59 to 44 ms in High. RGB matched in both. This measures a frozen pose. Different texture sets, writable maps and transparency keep separate material draws.
 
 - [x] **Drawing a palette.** On a GeForce MX330, froze the same 1,024-panel glTF at 640 × 360 with four subframes. Adjacent opaque untextured panels went from 1,024 surface draws per pass on `c184c5e` to one. All pixels matched in Film and High. Over 12 warm frames per build, High medians were 166 and 43 ms. Baseline timings varied under load. Custom GLSL and alpha coverage keep their original boundaries.
