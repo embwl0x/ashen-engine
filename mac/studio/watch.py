@@ -2,6 +2,7 @@
 list of what a person would notice: a jump, a hole, a dead stretch, a sound off its mark."""
 from pathlib import Path
 import math
+import sys
 
 import numpy as np
 from PIL import Image, ImageDraw, ImageFont
@@ -46,12 +47,18 @@ def found_again(before, after, y, x, half=20, reach=12):
 class Reel:
     """Every frame of a movie, small and grey, and what follows from one to the next."""
 
-    def __init__(self, path):
+    def __init__(self, path, shots=None):
         import media
         self.path, about = Path(path), media.info(path)
         self.fps, self.seconds, self.size = about["fps"], about["seconds"], (about["width"], about["height"])
         w, h = (W, max(2, round(W*self.size[1]/self.size[0]/2)*2)) if self.size[0] >= self.size[1] else (max(2, round(W*self.size[0]/self.size[1]/2)*2), W)
         self.shape = h, w
+        # Where the shots are known, a Mac keeps the pictures for the sheet on the way instead of reading the film twice.
+        self.kept, more = {}, {}
+        if shots and sys.platform == "darwin":
+            *_, cell_w, cell_h, at = grid(self, shots)
+            self.kept = {self.near(t): None for row in at for t in row}
+            more["also"] = cell_w, cell_h, self.kept
         # A film at 120 frames a second still shows its jumps at 60.
         step = max(1, round(self.fps/60))
         rows, self.bright, self.high, self.low, self.flat = [], [], [], [], []
@@ -60,7 +67,7 @@ class Reel:
         self.rate = self.fps/step
         # A film that stands still shimmers a little from its compression. Pictures half a second apart tell the difference.
         self.half, self.drift = max(1, round(self.rate/2)), []
-        for i, frame in enumerate(media.frames(path, w, h, gray=True)):
+        for i, frame in enumerate(media.frames(path, w, h, gray=True, **more)):
             if i % step:
                 continue
             x = frame.astype(np.float32)
@@ -84,6 +91,10 @@ class Reel:
         self.cells = np.array([np.zeros((9, 16))]+self.cells, np.float32)
         self.count = len(self.bright)
         self.times = np.arange(self.count)/self.rate
+
+    def near(self, t):
+        """A second of the film that has a picture."""
+        return round(min(max(t, 0), self.seconds-1/self.fps), 5)
 
     @staticmethod
     def tiles(x, down=9, across=16):
@@ -141,10 +152,11 @@ def pictures(reel, shots, meant, fade_out):
     for at in meant:
         a = round(at*r)
         allowed[max(0, a-near_by):a+near_by+1] = True
+    ending = round((shots[-1]["end"]-fade_out)*r)
     for s in shots:
         a, b = round(s["start"]*r), min(reel.count, round(s["end"]*r))
         lead_in = a+max(2, round(s["fade"]*r)+1)
-        tail = b-(round(fade_out*r) if s is shots[-1] and fade_out else 0)
+        tail = min(b, ending) if fade_out else b
         if b-a < 4:
             continue
         name, inside = s["name"], np.arange(lead_in, max(lead_in, tail))
@@ -186,6 +198,10 @@ def pictures(reel, shots, meant, fade_out):
                     t0, t1 = (first+x)*reel.half/r, (first+y)*reel.half/r
                     found.append(finding("still", t0, f"Nothing moves in {name} from {clock(t0)} to {clock(t1)}.", "Let the camera drift or something in the scene live.", shot=name))
                     break
+        # How bright it is and how much it shows goes by what is not in a fade.
+        a, b = (lead_in if s["fade"] else a), tail
+        if b-a < 4:
+            continue
         dark = runs(reel.low[a:b] < 9)
         for x, y in dark:
             ends = (x == 0 and s is shots[0]) or (y == b-a and s is shots[-1])
@@ -301,22 +317,27 @@ def strips(count):
     return 6 if count <= 5 else 5 if count <= 8 else 4 if count <= 14 else 3 if count <= 24 else 2
 
 
-def sheet(path, reel, shots, found, info, cues, title=""):
-    import media
+def grid(reel, shots):
+    """The moments of each shot that go on the sheet, their size and how many shots stand side by side."""
     n = strips(len(shots))
     rows_of = 1 if n > 3 else 2                        # shots side by side when there are many
-    left = 0
-    cell_w = (WIDE-left)//(n*rows_of)
+    cell_w = WIDE//(n*rows_of)
     cell_h = round(cell_w*reel.size[1]/reel.size[0])
     if cell_h > 300:
         cell_h, cell_w = 300, round(300*reel.size[0]/reel.size[1])
-    at = [[s["start"]+(s["end"]-s["start"])*(k+.5)/n for k in range(n)] for s in shots]
+    return n, rows_of, cell_w, cell_h, [[s["start"]+(s["end"]-s["start"])*(k+.5)/n for k in range(n)] for s in shots]
+
+
+def sheet(path, reel, shots, found, info, cues, title=""):
+    import media
+    n, rows_of, cell_w, cell_h, at = grid(reel, shots)
     pairs = [f for f in found if f.get("pair")][:3]
     frame = 1/reel.fps
     looks = [t for row in at for t in row]
-    wanted = sorted({round(min(max(t, 0), reel.seconds-frame), 5) for t in looks+[p["at"]+d*frame for p in pairs for d in (-1.5, -.5, .5, 1.5)]})
-    images = dict(zip(wanted, media.frames(reel.path, cell_w, cell_h, at=wanted)))
-    get = lambda t: Image.fromarray(images[round(min(max(t, 0), reel.seconds-frame), 5)])
+    images = {t: image for t, image in reel.kept.items() if image is not None}
+    wanted = sorted({reel.near(t) for t in looks+[p["at"]+d*frame for p in pairs for d in (-1.5, -.5, .5, 1.5)]}-images.keys())
+    images.update(zip(wanted, media.frames(reel.path, cell_w, cell_h, at=wanted)))
+    get = lambda t: Image.fromarray(images[reel.near(t)])
     label, gap, head, graph = 22, 6, 34, 150
     lines = -(-len(shots)//rows_of)
     tall = head+lines*(cell_h+label+gap)+graph+(len(pairs)*(cell_h+label+gap)+label if pairs else 0)
@@ -394,7 +415,7 @@ def cuts(reel):
 def film(path, look, *, shots=None, cues=(), silent=False, fade_out=0, title="", known=()):
     """Watch a movie from start to end. Gives the sheet and what stands out, the worst first. `known` was found before."""
     path = Path(path)
-    reel = Reel(path)
+    reel = Reel(path, shots)
     if not shots:
         edges = [0, *cuts(reel), reel.count]
         shots = [dict(name=f"shot {i+1}" if len(edges) > 2 else path.stem, start=a/reel.rate, end=b/reel.rate, fade=0) for i, (a, b) in enumerate(zip(edges, edges[1:]))]

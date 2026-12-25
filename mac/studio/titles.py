@@ -12,14 +12,16 @@ PLACES["center"] = PLACES.pop("")
 
 @lru_cache(maxsize=64)
 def _cut(text, font, align, spacing, line, high):
-    """How much of each pixel the words cover, for capitals `high` pixels tall, and where their first baseline starts."""
+    """How much of each pixel the words cover, for capitals `high` pixels tall, and how far below its top the first and
+    the last line of letters stand."""
     from .letters import cover
-    return cover(text, font, align, spacing, line, high)
+    got = cover(text, font, align, spacing, line, high)
+    return got if isinstance(got, tuple) else (got, high+1, len(got)-1)     # a cover that gives no lines is one block
 
 
 @lru_cache(maxsize=64)
 def _shade(text, font, align, spacing, line, high):
-    a = _cut(text, font, align, spacing, line, high)
+    a = _cut(text, font, align, spacing, line, high)[0]
     room = max(2, round(high*.5))
     soft = gaussian_filter(np.pad(a, room), high*.14)
     return np.minimum(1, soft*1.25), room
@@ -33,15 +35,17 @@ def title(text, place="bottom", size=.05, color="#ffffff", *, opacity=1, font=FO
         if place not in PLACES:
             raise ValueError("Place a title at "+", ".join(PLACES)+" or at (x, y) from 0 to 1")
         x, y = PLACES[place]
+        hold = 0. if "top" in place else 1. if "bottom" in place else .5
         align = align or ("left" if "left" in place else "right" if "right" in place else "center")
     else:
         x, y = (float(v) for v in place)
+        hold = None
     if not .002 <= size <= 1 or not 0 <= opacity <= 1 or not 0 <= shade <= 1:
         raise ValueError("Use a size from 0.002 to 1, and an opacity and shade from 0 to 1")
     if len(color) != 7 or color[0] != "#":
         raise ValueError("Use a color such as #ffd9a0")
     rgb = tuple(int(color[i:i+2], 16) for i in (1, 3, 5))
-    return dict(text=text, x=x, y=y, size=float(size), rgb=rgb, opacity=float(opacity), shade=float(shade),
+    return dict(text=text, x=x, y=y, hold=hold, size=float(size), rgb=rgb, opacity=float(opacity), shade=float(shade),
                 how=(font, align or "center", float(spacing), float(line)))
 
 
@@ -67,10 +71,15 @@ def over(image, titles):
     h, w = image.shape[:2]
     for t in titles:
         high = max(2, round(t["size"]*h))
-        mask = _cut(t["text"], *t["how"], high)
+        mask, first, last = _cut(t["text"], *t["how"], high)
         align = t["how"][1]
         x = round(t["x"]*w-mask.shape[1]*{"left": 0, "center": .5, "right": 1}[align])
-        y = round(t["y"]*h-mask.shape[0]*(0 if t["y"] < .33 else 1 if t["y"] > .67 else .5))
+        # Placed by its lines, from the top of a capital to the foot of the last line, whatever letters stand in them.
+        # At (x, y) it is held by its top near the top and by its foot near the bottom. In between the hold glides, slowly
+        # enough that a title on its way up never stops or turns back, however tall it is.
+        tall = last-first+high+2
+        hold = min(1, max(0, .5+(t["y"]-.5)*min(5/3, .4*h/tall))) if t["hold"] is None else t["hold"]
+        y = round(t["y"]*h-tall*hold-(first-high-1))
         if t["shade"]:
             soft, room = _shade(t["text"], *t["how"], high)
             _lay(image, soft, x-room, y-room+max(1, round(high*.05)), (0, 0, 0), t["shade"]*t["opacity"])
