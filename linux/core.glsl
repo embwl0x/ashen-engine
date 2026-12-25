@@ -323,6 +323,13 @@ vec3 coreAround(vec3 dir, float rough) {
     return mix(ground, max(sky, .7 * fill), up);
 }
 
+// Bound the broad metal sheen by available light in each channel.
+// A black environment with no ambient fill contributes nothing.
+vec3 coreMetalSheen(vec3 base, float metal, float rim, vec3 sky, vec3 around) {
+    vec3 fill = view.sunlightAndAmbient.w * sky;
+    return metal * (.08 + .28 * rim) * min(sky, max(fill, around)) * base;
+}
+
 // What a clear mirror sees where it meets nothing: the sky, and the sun or the area light in it.
 vec3 coreOpen(vec3 from, vec3 dir) {
     vec3 sky = coreLinear(mix(view.horizonAndFog.xyz, view.zenithAndTime.xyz, pow(saturate(dir.z), .58)));
@@ -876,7 +883,9 @@ void main() {
     vec3 ambient = view.sunlightAndAmbient.w * sky * base * crease;
 #if ASHEN_SCREEN
     vec3 direct = lit * emitter.energy * (base * nl + spec * nl * 2.8);
-    vec3 sheen = metalness * (.08 + .28 * rim) * sky * base * crease;
+    // The planar mirror and surface hooks see this pass before composition.
+    vec3 surroundings = coreAround(reflect(-v, n), roughness);
+    vec3 sheen = coreMetalSheen(base, metalness, rim, sky, surroundings) * crease;
 #else
     // Metal has no colour of its own but what it mirrors. The rest is lit as paint is.
     vec3 face = mix(vec3(.04), base, metalness);
@@ -1468,15 +1477,13 @@ void main() {
     coreSmooth(g, depth, n, indirect, rough <= .75, open, bounce, seen);
     vec3 sky = mix(vec3(.50, .43, .39), vec3(.81, .94, 1.13), .5 + .5 * n.z);
     float rim = pow(1.0 - saturate(dot(n, v)), 3.0);
-    vec3 sheen = metal * (.08 + .28 * rim) * sky * base;
     vec3 color = direct + ambient.rgb * open;
     if (indirect) {
         // Replace the constant ambient fill with collected light and a small sky floor.
         float diffuse = 1.0 - metal;
         color += (base * bounce - .82 * ambient.rgb) * open * diffuse;
     }
-    // Reflections: Schlick Fresnel, weaker as surfaces roughen. Where nothing
-    // on screen is hit, metals keep the sky sheen the standard pass draws.
+    // Reflections: Schlick Fresnel, weaker as surfaces roughen.
     float cosine = saturate(dot(n, v));
     vec3 f0 = mix(vec3(.04), base, metal);
     vec3 fresnel = f0 + (1.0 - f0) * pow(1.0 - cosine, 5.0) * (1.0 - rough) * (1.0 - rough);
@@ -1489,6 +1496,7 @@ void main() {
     // scene. Ground below the horizon reads as the dimmer horizon colour.
     vec3 r = reflect(-v, n);
     vec3 around = coreSkyReflection(r, rough) * mix(1.0, .35, smoothstep(0.0, -.25, r.z));
+    vec3 sheen = coreMetalSheen(base, metal, rim, sky, around);
     float env = 1.0 - smoothstep(.55, 1.0, rough);
     vec3 missed = max(sheen, fresnel * around * env * mix((1.0 - rough) * (1.0 - rough), 1.0, metal)) * open * lean.a;
     color += mix(missed, fresnel * mirrored, seen.a * gloss);
