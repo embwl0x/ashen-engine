@@ -119,6 +119,52 @@ sys.exit(1)
         self.assertFalse((self.folder / "film.mp4").exists())
 
 
+class FilmFades(unittest.TestCase):
+    def test_fades_keep_rounding_and_title_order(self):
+        from studio import film
+        # A partial last strip, a non-contiguous input and every RGB8 code.
+        a = np.arange(211*331*3, dtype=np.uint8).reshape(211, 331, 3)
+        b = a[::-1, ::-1]
+        a.flags.writeable = b.flags.writeable = False
+        word = dict(text="Light", size=.12, place="center", opacity=.75)
+        for count in (1, 2):
+            draws = [lambda i: lambda: a, lambda i: lambda: b][:count]
+            layers = [dict(at=0, fade=None) for _ in draws]
+            layers[-1]["fade"] = [0, 7]
+            for i in (0, 3, 6):
+                share = (i+1)/8
+                for words in (False, True):
+                    for dim in (None, [7, 9]):
+                        task = dict(layers=layers, dim=dim, words=[dict(word, show=[0, 7, 0])] if words else [])
+                        expected = a*np.float32(share)
+                        if count == 2:
+                            expected = a*np.float32(1-share)+b*np.float32(share)
+                        if words:
+                            expected = film.over(np.rint(expected).astype(np.uint8), [film.title(**word)])
+                        expected = np.rint(expected*np.float32((6-i)/9 if dim else 1)).astype(np.uint8)
+                        with self.subTest(count=count, frame=i, words=words, dim=dim):
+                            actual = film._blend(draws, task, i, 24, False)()
+                            self.assertEqual(actual.dtype, np.uint8)
+                            self.assertTrue(actual.flags.c_contiguous)
+                            np.testing.assert_array_equal(actual, expected)
+
+    def test_crossfade_limits_float_workspace(self):
+        import tracemalloc
+        from studio import film
+        a = np.zeros((1080, 1920, 3), np.uint8)
+        task = dict(layers=[dict(at=0, fade=None), dict(at=0, fade=[0, 23])], dim=None)
+        draw = film._blend([lambda i: lambda: a]*2, task, 7, 24, False)
+        if tracemalloc.is_tracing():
+            self.skipTest("A tracing session is already active")
+        tracemalloc.start()
+        try:
+            result = draw()
+            peak = tracemalloc.get_traced_memory()[1]
+        finally:
+            tracemalloc.stop()
+        self.assertLess(peak, 2*result.nbytes)
+
+
 class RealMovies(Fresh):
     def test_release_frame_before_drawing_the_next(self):
         def frames():
