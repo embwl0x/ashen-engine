@@ -1,8 +1,10 @@
 """Isolated launcher for the macOS checkout. Run via ./run.sh."""
 import hashlib
+import os
 from pathlib import Path
 import runpy
 import sys
+import tempfile
 
 MAC = Path(__file__).resolve().parent
 ROOT = MAC.parent
@@ -25,17 +27,23 @@ def prepare_gallery():
         target = GALLERY / filename
         if target.is_symlink():
             raise SystemExit(f"Choose an unlinked gallery file for {filename}.")
-        if target.exists():
-            continue  # The artist may have edited the controls here.
-        source = (CORE / filename).read_bytes()
-        if hashlib.sha256(source).hexdigest() != pins[filename]:
-            raise SystemExit(f"Unexpected release file: {filename}")
-        if filename in ("shot.py", "scene.py", "gallery.py"):
-            source = (b"# Mac adaptation of Ashen Core rc6 by Nick. Metal device names and local links.\n"
-                      + source.replace(b"GL_RENDERER", b"name")
-                              .replace(b"source/WHAT_CAN_I_DO.md", b"WHAT_CAN_I_DO.md"))
-        with target.open("xb") as f:
-            f.write(source)
+        old = target.read_bytes() if target.exists() else b""
+        new = old  # The artist may have edited the controls here.
+        if not old:
+            new = (CORE / filename).read_bytes()
+            if hashlib.sha256(new).hexdigest() != pins[filename]:
+                raise SystemExit(f"Unexpected release file: {filename}")
+            if filename in ("shot.py", "scene.py", "gallery.py"):
+                new = (b"# Mac adaptation of Ashen Core rc6 by Nick. Metal device names and local links.\n"
+                       + new.replace(b"GL_RENDERER", b"name")
+                            .replace(b"source/WHAT_CAN_I_DO.md", b"WHAT_CAN_I_DO.md"))
+        # Here the device also holds the size of the picture, which differs between the stills and the motion.
+        new = new.replace(b'if r.device != info["device"]:', b'if r.device["name"] != info["device"]["name"]:')
+        if new != old:  # Whole or not at all, also when two commands start at once.
+            with tempfile.TemporaryDirectory(prefix=".", dir=GALLERY) as staging:
+                whole = Path(staging) / filename
+                whole.write_bytes(new)
+                os.replace(whole, target)
 
 
 def execute(path, args):
