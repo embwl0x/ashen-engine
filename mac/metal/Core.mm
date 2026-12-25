@@ -17,6 +17,7 @@
 #include <unordered_set>
 #include <utility>
 #include <vector>
+#include "Turns.h"
 
 namespace {
 
@@ -1207,7 +1208,9 @@ struct CoreRenderer {
         auto gate = slots;
         const uint64_t mine = serial;
         auto held = trees;                             // a mesh may leave while the GPU still reads its tree
+        const int turn = ashen::Turns::shared().take();
         [cmd addCompletedHandler:^(Command result) {
+            ashen::Turns::shared().give(turn);
             (void)held;
             if (result.status != MTLCommandBufferStatusCompleted) bad->store(true);
             done->store(mine);
