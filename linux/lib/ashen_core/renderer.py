@@ -234,6 +234,8 @@ class Renderer:
             self._work = _SHADOW_WORK / (16 if describe(ctx.info)[1] else 1)  # a processor draws far fewer triangles
             self._parts, self._defines, self.programs = sections(source, kind), defines, {}
             default = sections(SOURCE.read_bytes())
+            # Python shots without hooks also supply the stock shader as bytes.
+            self._builtin_lighting = self._parts == default
             self._builtin_sky = all(stage_source(self._parts, stage) == stage_source(default, stage)
                                     for stage in PROGRAMS["sky"])
             # Depth-tested multisample sky draws can be slower on llvmpipe.
@@ -543,10 +545,20 @@ class Renderer:
             raise ValueError(f"Use up to {LAMPS} lamps with finite settings")
         self._load(geometry)
         area = *getattr(scene, "area_position", (0, 0, 0)), getattr(scene, "area_radius", 0)
+        dark = scene.sun.power == 0 or not color.any()
+        if self._builtin_lighting:
+            # Even an unlit bulb can take a shadow turn or shift the sample
+            # positions of a tube in dusty air. Custom hooks can read every slot.
+            if len(lamps):
+                active = lamps[:, 2, :3].any(axis=1)
+                if not active.all():
+                    lamps = lamps[active]
+            if area[3] > 0 and dark:
+                area = (0, 0, 0, 0)
         # An area emitter uses the lamp atlas instead. Keep geometry.sun
         # intact: it also tells the lamps whether there are shadow casters.
         sun = geometry.sun
-        if self._reuse_sun and (area[3] > 0 or scene.sun.power == 0):
+        if self._builtin_lighting and (area[3] > 0 or dark):
             sun = None
         light, levels = self._draw_sun(scene, camera, eye, geometry, i, sun)
         lamps, shade, shades = self._draw_lamps(lamps, area, geometry, i)

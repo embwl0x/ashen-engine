@@ -257,6 +257,43 @@ class ShadowBatches(unittest.TestCase):
             np.testing.assert_array_equal(first, r.render(*spot))
             self.assertIs(full, r.lamp_maps)
 
+    def test_dark_lamps_do_not_take_shadow_turns(self):
+        from ashen_core import Renderer
+        from studio.direct import shader
+
+        def pose(extra, power):
+            s = lighting_stage()
+            s.light(power=0, area_radius=.4 if extra else 0, air=.3)
+            if extra:
+                for i in range(7):
+                    s.lamp((i-3, -1, 2), power=0)
+                s.lamp((0, 0, 1), "#000000", power=3)
+            if power:
+                s.lamp((-.8, -.5, 2), "#ff9123", power, radius=.12, to=(.5, .2, 1.8))
+            return s.scene, s.view
+
+        for source in (None, shader({}).encode()):
+            with self.subTest(script=source is not None), Renderer(96, 54, 128, 1, subframes=8, source=source) as r:
+                r.render(*pose(True, 0))
+                self.assertIsNone(r.lamp_maps)
+                powers = (3, 2, 1, 0, 0, 1, 2, 3)
+                expected = r.expose([pose(False, p) for p in powers], 0)
+                actual = r.expose([pose(True, p) for p in powers], 0)
+                np.testing.assert_array_equal(actual, expected)
+                self.assertEqual(r.lamp_maps.size, (6*r._lamp_side, r._lamp_side))
+
+    def test_custom_shader_keeps_dark_lamp_slots(self):
+        from ashen_core import Renderer
+        from studio.direct import shader
+        s = lighting_stage()
+        s.light(power=0, ambient=0)
+        source = shader({"GLSL_MATERIAL": "aglow = vec3(view.room.x);"})
+        with Renderer(96, 54, 128, 1, subframes=4, source=source) as r:
+            empty = r.render(s.scene, s.view)
+            s.lamp((0, 0, 2), power=0)
+            lit = r.render(s.scene, s.view)
+            self.assertGreater(lit.mean(), empty.mean()+10)
+
     def test_shadow_flags_survive_draw_order(self):
         from ashen_core import Renderer
         from studio.direct import Stage
