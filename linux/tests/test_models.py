@@ -441,14 +441,43 @@ class ImportedModels(unittest.TestCase):
             self.assertEqual(len(r._pictures), 1)
             self.assertEqual(len(r._samplers), 1)
             np.testing.assert_array_equal(shared, reference)
-            # The nearest override must not affect the next smooth draw.
+            # Both slots can switch to the same smooth sampler.
             smooth_frame = draw(pixels, smooth)
-            self.assertFalse(r._samplers)
+            self.assertEqual(len(r._samplers), 1)
             self.assertGreater(np.count_nonzero(smooth_frame != shared), 50)
             np.testing.assert_array_equal(draw(pixels, nearest), reference)
             self.assertEqual(r.ctx.error, "GL_NO_ERROR")
         self.assertFalse(r._samplers)
         self.assertFalse(r._pictures)
+
+    def test_reordered_samplers_extend_one_upload(self):
+        from ashen_core import Renderer
+        from studio.paint import Paint
+        pixels = np.arange(16*16*4, dtype="u1").reshape(16, 16, 4)
+        pixels.flags.writeable = False
+
+        def paint(minimum):
+            return Paint([pixels, None, None, None], np.ones(16), [(10497, 10497, minimum, 9728)])
+
+        nearest, mip = paint(9728), paint(9987)
+        with Renderer(64,36,128,1) as r, patch.object(r, "_picture", wraps=r._picture) as upload:
+            r._load_paints([nearest])
+            texture = r._paints[id(nearest)][0]
+            with patch.object(texture, "build_mipmaps", wraps=texture.build_mipmaps) as build:
+                r._load_paints([mip, nearest])
+                sampler = r._paints[id(mip)][0]
+                self.assertIs(sampler.texture, texture)
+                self.assertEqual(sampler.filter, (9987, 9728))
+                self.assertEqual(texture.filter, (9728, 9728))
+                r._load_paints([nearest, mip])
+                self.assertIs(r._paints[id(mip)][0], sampler)
+                r._load_paints([nearest])
+                self.assertFalse(r._samplers)
+                r._load_paints([mip])
+                self.assertIs(r._paints[id(mip)][0].texture, texture)
+                self.assertEqual(build.call_count, 1)
+            self.assertEqual(upload.call_count, 1)
+            self.assertEqual(r.ctx.error, "GL_NO_ERROR")
 
     def test_gltf_nearest_keeps_pixel_edges(self):
         from ashen_core import Renderer

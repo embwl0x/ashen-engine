@@ -840,15 +840,13 @@ class Renderer:
             sampler.clear(unit)
         self._bound_samplers.clear()
 
-    def _release_paints(self, keep=()):
+    def _release_paints(self, keep=(), settings=()):
         self._clear_samplers()
-        for sampler in self._samplers.values():
-            sampler.release()
-        self._samplers.clear()
+        for key in self._samplers.keys() - settings:
+            self._samplers.pop(key).release()
         self._paints.clear()
         for key in self._pictures.keys() - keep:
-            _, _, texture = self._pictures.pop(key)
-            texture.release()
+            self._pictures.pop(key).texture.release()
 
     def _load_paints(self, paints):
         # Imported images are read-only. Different material settings can use
@@ -871,26 +869,42 @@ class Renderer:
                     key = base, settings
                     needed[key] = image, owner
                 keys.append(key)
-        self._release_paints(set(primary.items()))
+        self._release_paints(primary, needed)
         if slots and self._white is None:
             self._white = self._keep(self.ctx.texture((1, 1), 4, bytes([255])*4))
         # Keep references to the identity keys and publish bindings only
         # after every upload succeeds. A retry can reuse completed uploads.
-        for key in primary.items():
-            if key not in self._pictures:
-                image, owner = needed[key]
-                (_, srgb, _), settings = key
-                self._pictures[key] = image, owner, self._picture(image, srgb, settings)
+        for base, settings in primary.items():
+            mipmaps = settings[2] not in (gl.NEAREST, gl.LINEAR)
+            picture = self._pictures.get(base)
+            if picture is None:
+                image, owner = needed[base, settings]
+                texture = self._picture(image, base[1], settings)
+                self._pictures[base] = SimpleNamespace(image=image, owner=owner, texture=texture,
+                                                       settings=settings, mipmaps=mipmaps)
+            elif mipmaps and not picture.mipmaps:
+                # A later pose can request lower levels. ModernGL changes
+                # the filter when generating them, so restore the first slot.
+                original = picture.texture.filter
+                picture.texture.build_mipmaps()
+                picture.texture.filter = original
+                picture.mipmaps = True
         bindings = {None: None}
-        for base, settings in needed:
-            source = primary[base]
-            texture = self._pictures[base, source][2]
-            if settings != source:
-                sampler = self.ctx.sampler(texture=texture)
-                self._samplers[base, settings] = sampler
-                self._sampling(sampler, settings)
-                texture = sampler
-            bindings[base, settings] = texture
+        for key in needed:
+            base, settings = key
+            picture = self._pictures[base]
+            if settings == picture.settings:
+                bindings[key] = picture.texture
+                continue
+            if key not in self._samplers:
+                sampler = self.ctx.sampler(texture=picture.texture)
+                try:
+                    self._sampling(sampler, settings)
+                except BaseException:
+                    sampler.release()
+                    raise
+                self._samplers[key] = sampler
+            bindings[key] = self._samplers[key]
         for paint_id, keys in slots.items():
             self._paints[paint_id] = [bindings[k] for k in keys]
 
