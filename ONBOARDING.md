@@ -49,27 +49,29 @@ Keep the same shell for these commands or use the actual path printed by the ins
 
 Both Studio Director downloads contain the same engine, 12 scenes and agent guides. If you already extracted the ZIP, go to [step 3](#3-build-locally-and-verify-metal).
 
-**Disk image.** Open `Ashen-Mac-Engine.dmg` in Finder and read `Start Here.html`. Open `Install Ashen.command` to install into `~/Applications/Ashen Studio Director`. The installer needs the tools in step 1 and internet access. It leaves existing folders untouched. The disk is read-only. Run your shots from the installed folder.
+**Disk image.** Open `Ashen-Mac-Engine.dmg` in Finder and read `Start Here.html`. Open `Install Ashen.command` to install into `~/Applications/Ashen Studio Director`. The installer needs the tools in step 1 and, the first time, internet access. The disk is read-only. Run your shots from the installed folder.
 
-An agent can choose a fresh destination and receive the preview paths in Terminal. Adjust the volume name if Finder added a suffix.
+If the installation stops, fix the reason it gives and open it again. It goes on from there. If Ashen is already in that folder, the installer updates it. Takes and files you added stay, and engine files that changed are kept in `earlier engine`.
+
+An agent can choose a destination and receive the preview paths in Terminal. Adjust the volume name if Finder added a suffix.
 
 ```sh
 "/Volumes/Ashen Studio Director/Install Ashen.command" --destination "$HOME/Applications/Ashen Studio Director"
 ```
 
-After success, check the preview and receipt from the installer, eject the disk and use the installed launcher for `./run.sh agent capabilities`. Continue at [When setup is complete](#when-setup-is-complete). If setup stops after copying, resolve the missing prerequisite and resume from step 3 in that folder.
+After success, check the preview and receipt from the installer, eject the disk and use the installed launcher for `./run.sh agent capabilities`. Continue at [When setup is complete](#when-setup-is-complete).
 
 The disk image and installer are unsigned. If macOS blocks the installer, keep your security settings and copy the `ashen-engine` folder from the disk into a fresh, writable folder. Eject the disk and follow step 3 from that copy.
 
 **Reuse an existing installation.** If the folder contains `run.sh`, `mac/studio/quality.py` and `examples/person.json`, continue to step 3. Keep existing takes and edits. A release ZIP has no Git history. For a Git checkout, check `git status -sb` and `git remote -v` before updating it.
 
-**Upgrading from Studio 120 or earlier?** Check `./run.sh agent describe` for the installed examples. Studio Director includes `reverse`, `windwalk` and `dialogue`. If the installed release lacks a requested control, extract the current ZIP into a fresh folder alongside the earlier copy. Bring over the take’s `scene.json` or `shot.py` and any local assets. Point your MCP client at the new launcher. A saved revision ID belongs to the original installation.
+**Upgrading from Studio 120 or earlier?** Check `./run.sh agent describe` for the installed examples. Studio Director includes `reverse`, `windwalk` and `dialogue`. If the installed release lacks a requested control, update it with the disk image above, or extract the current ZIP over it with the commands below, from the folder that holds `ashen-engine`. Takes, saved revisions and files you added stay. Extracting replaces the files that came with Ashen, so first save a copy of any you edited. Restart your MCP client. To keep the earlier version too, extract into a fresh folder and bring over the take’s `scene.json` or `shot.py` and any local assets.
 
-**New Mac film or sound project.** Download and extract the [Mac engine ZIP](https://github.com/embwl0x/ashen-engine/releases/download/studio-figures/Ashen-Mac-Engine.zip), or run these commands in a fresh writable project folder. Stop if a command fails.
+**New Mac film or sound project.** Download and extract the [Mac engine ZIP](https://github.com/embwl0x/ashen-engine/releases/download/studio-figures/Ashen-Mac-Engine.zip), or run these commands in a writable folder of your own. Stop if a command fails.
 
 ```sh
 curl -fL https://github.com/embwl0x/ashen-engine/releases/download/studio-figures/Ashen-Mac-Engine.zip -o Ashen-Mac-Engine.zip
-unzip -n Ashen-Mac-Engine.zip
+unzip -oq Ashen-Mac-Engine.zip
 cd ashen-engine
 ```
 
@@ -94,7 +96,7 @@ From the checkout root, run each command in order. Stop on a nonzero exit and ad
 ./run.sh agent preview start
 ```
 
-The initial setup needs internet access. The [launcher](run.sh) uses uv to provision ARM64 CPython 3.14.11 and install the [pinned packages](mac-arm64.lock). It builds the native library in `.build/`. Python and its environment live in `.python/` and `.venv-metal/`. Keep the checkout in place. Subsequent renders can run offline.
+The first setup on a Mac needs internet access and about 450 MB of disk space. If it stops, run the same command again. The [launcher](run.sh) uses uv to provision ARM64 CPython 3.14.11 and install the [pinned packages](mac-arm64.lock). It builds the native library in `.build/`. Python and the packages live in `.venv-metal/`. Renders run offline, and you can move or rename the folder. Another copy of Ashen on the same Mac uses what is already downloaded and needs no internet.
 
 The capability report names the GPU in `device` and suggests render settings. The preview is the first actual draw. Its final JSON gives paths on the Mac.
 

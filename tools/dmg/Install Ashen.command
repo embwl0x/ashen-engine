@@ -1,5 +1,5 @@
 #!/bin/bash
-# Install a fresh Studio workspace. Never merge into an existing engine.
+# Install a Studio workspace, finish one that was interrupted or bring an older one up to date.
 set -euo pipefail
 source_dir="$(cd "$(dirname "$0")" && pwd -P)/ashen-engine"
 dest="$HOME/Applications/Ashen Studio Director"
@@ -8,7 +8,7 @@ if [[ $# == 2 && $1 == --destination && $2 == /* && $2 != / ]]; then
     dest="$2"
     show=0
 elif [[ $# != 0 ]]; then
-    echo 'Usage: Install Ashen.command [--destination /absolute/path/to/new-folder]' >&2
+    echo 'Usage: Install Ashen.command [--destination /absolute/path/to/folder]' >&2
     exit 2
 fi
 
@@ -17,9 +17,13 @@ echo "Installing to $dest"
 echo 'The first setup downloads a private Python environment and builds the Metal renderer.'
 export PATH="$PATH:$HOME/.local/bin:/opt/homebrew/bin:/usr/local/bin"
 
-if [[ -e "$dest" || -L "$dest" ]]; then
-    echo 'This folder already exists. Your files are unchanged.'
-    echo 'Use the existing installation or choose a fresh destination. See Start Here.html.'
+if [[ -L "$dest" ]] || [[ -e "$dest" && ! ( -f "$dest/run.sh" && -d "$dest/mac/studio" ) ]]; then
+    echo 'This folder already exists and Ashen is not in it. Your files are unchanged.'
+    echo 'Choose another destination. See Start Here.html.'
+    exit 1
+fi
+if [[ -e "$dest/.git" ]]; then
+    echo 'This folder is a Git checkout. Bring it up to date with git pull.'
     exit 1
 fi
 if [[ "$(uname -sm)" != 'Darwin arm64' ]]; then
@@ -39,15 +43,39 @@ if [[ ! -x "$source_dir/run.sh" || ! -f "$source_dir/mac-arm64.lock" ]]; then
     exit 1
 fi
 
-mkdir -p "$(dirname "$dest")"
-mkdir "$dest"
-ditto "$source_dir" "$dest"
+stopped() {
+    rm -rf "$dest.installing"
+    echo 'The engine was not copied completely. Fix what it says above, then open Install Ashen again.'
+}
+trap stopped EXIT
+if [[ -e "$dest" ]]; then
+    # Takes and your own files stay. A file of the engine that is different now is kept in "earlier engine".
+    echo 'Ashen is here already. Bringing it up to date…'
+    kept="earlier engine/$(date '+%Y-%m-%d %H.%M.%S')"
+    cd "$source_dir"
+    find . -type f -print0 | while IFS= read -r -d '' file; do
+        if cmp -s "$file" "$dest/$file"; then continue; fi
+        if [[ -e "$dest/$file" ]]; then
+            mkdir -p "$dest/$kept/$(dirname "$file")"
+            cp -p "$dest/$file" "$dest/$kept/$file"
+        fi
+        mkdir -p "$(dirname "$dest/$file")"
+        cp -p "$file" "$dest/$file.new"
+        mv -f "$dest/$file.new" "$dest/$file"
+    done
+    if [[ -d "$dest/$kept" ]]; then echo "The files that were replaced are in $dest/$kept"; fi
+else
+    # A copy that is cut off never stands at the destination.
+    mkdir -p "$(dirname "$dest")"
+    rm -rf "$dest.installing"
+    ditto "$source_dir" "$dest.installing"
+    mv "$dest.installing" "$dest"
+fi
+trap - EXIT
 cd "$dest"
-echo 'Setting up the renderer. To resume after a setup error, run the following in Terminal.'
-printf 'cd %q && ./run.sh setup && ./run.sh agent preview start\n' "$PWD"
 ./run.sh setup
 echo 'Rendering your first Metal preview…'
-preview=$(./run.sh agent preview start)
+preview=$(./run.sh agent preview start) || { printf '%s\n' "$preview"; exit 1; }
 printf '%s\n' "$preview"
 image=$(printf '%s' "$preview" | .venv-metal/bin/python -I -B -c '
 import json, sys

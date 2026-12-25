@@ -119,7 +119,8 @@ The two 30 fps runs used identical time and subpixel samples and the same genera
 | Symptom | Next step |
 | --- | --- |
 | Launcher reports the wrong architecture or missing tools | Follow the [native Mac checks](ONBOARDING.md). If a GUI agent cannot find a command, compare its PATH with the shell where the command works. |
-| Incomplete `.venv-metal` or a package hash error | Preserve the checkout and takes. Check disk space, internet access and the lockfile. Use a separate clean checkout for recovery if needed. Leave hash verification enabled. |
+| Setup did not finish | Read the reason above that line. Mostly it is the internet connection or disk space: the first setup needs about 450 MB. Then run the same command again. It keeps what is already downloaded. |
+| Packages are damaged, or a file is missing in `.venv-metal` | Run `./run.sh setup`. It checks the packages and makes them new if they do not open. Takes are not touched. Leave hash verification enabled. |
 | `agent`, `halo` or `person` is unknown | Check the repository URL and branch. The current fork includes `mac/studio/quality.py` and `examples/person.json`. Restart the MCP process after updating its checkout. |
 | An action rejects a flag | [Check the action’s arguments](STUDIO.md#which-arguments-go-where). In particular, omit `--size` and `--codec` on a storyboard. |
 | A scene revision is unavailable | Check which checkout the agent or MCP client uses. For JSON, pass the earlier take’s `scene.json` in the CLI or its contents as the MCP `scene`. For Python use the original script and assets. |

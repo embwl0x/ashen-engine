@@ -26,8 +26,8 @@ install -m 755 "$disk_files/Install Ashen.command" "$stage/"
 install -m 644 "$disk_files/Start Here.html" "$stage/"
 volume='Ashen Studio Director'
 if diskutil image create from -help >/dev/null 2>&1; then
-    diskutil image create from --format UDZO --volumeName "$volume" "$stage" "$output"
+    diskutil image create from --format UDZO --volumeName "$volume" "$stage" "$output" >&2
 else
-    hdiutil create -srcfolder "$stage" -volname "$volume" -format UDZO "$output"
+    hdiutil create -srcfolder "$stage" -volname "$volume" -format UDZO "$output" >&2
 fi
 shasum -a 256 "$output"

@@ -37,7 +37,7 @@ For a character shot, try “Follow a walker from the side, then move in for a p
 ./run.sh agent film lightkeeper --final
 ```
 
-[The Lightkeeper](examples/lightkeeper) is four shots and one short [list](examples/lightkeeper/film.json). Ashen draws them side by side, blends and joins them, adds music, effects and titles, then watches the film from start to end. Your agent gets one picture of all of it and a list of what a person would notice, such as a jump, a black stretch or a hit that misses its sound. Change one shot and only that one is drawn again. The finished film comes with a smaller copy to upload and one for a phone. [Make your own](FILMS.md)
+[The Lightkeeper](examples/lightkeeper) is four shots and one short [list](examples/lightkeeper/film.json). Ashen draws them side by side, blends and joins them, adds music, effects and titles, then watches the film from start to end. Your agent gets one picture of all of it and a list of what a person would notice, such as a jump, a black stretch or a hit that misses its sound. Change one shot and only that one is drawn again. A large finished film also comes as a smaller copy to upload and one for a phone. [Make your own](FILMS.md)
 
 ## Connect any agent with terminal access
 
@@ -61,7 +61,7 @@ The Linux launcher renders Core, Studio and Bridge headlessly through OpenGL and
 
 You’ll need Apple Silicon, macOS 13 or later, Apple Command Line Tools or Xcode, and [uv](https://docs.astral.sh/uv/getting-started/installation/). [Start here if anything is missing](ONBOARDING.md).
 
-**Guided installation.** Open the [Mac DMG](https://github.com/embwl0x/ashen-engine/releases/download/studio-figures/Ashen-Mac-Engine.dmg), read `Start Here.html` and open `Install Ashen.command`. It creates a fresh folder at `~/Applications/Ashen Studio Director`, builds the renderer and opens a Metal preview. This is an unsigned source installer. If macOS blocks it, use the [manual setup](ONBOARDING.md#2-get-the-engine). Keep the installed folder after ejecting the disk.
+**Guided installation.** Open the [Mac DMG](https://github.com/embwl0x/ashen-engine/releases/download/studio-figures/Ashen-Mac-Engine.dmg), read `Start Here.html` and open `Install Ashen.command`. It installs into `~/Applications/Ashen Studio Director`, builds the renderer and opens a Metal preview. Open it again to finish an installation that was interrupted or, from a newer disk image, to update one. Your takes stay. This is an unsigned source installer. If macOS blocks it, use the [manual setup](ONBOARDING.md#2-get-the-engine). Keep the installed folder after ejecting the disk. You can move or rename it.
 
 **Terminal installation.** Download the [Mac engine ZIP](https://github.com/embwl0x/ashen-engine/releases/download/studio-figures/Ashen-Mac-Engine.zip) and extract it. The engine includes Metal, Studio, the agent tools, editable examples, sound synthesis and guides. First setup downloads Python and the pinned packages. Movies with sound and dialogue need nothing more. The original Bridge demo needs the [full source with artwork](https://github.com/embwl0x/ashen-engine/archive/refs/heads/main.zip).
 
@@ -103,7 +103,7 @@ The engine synthesizes stereo WAVs locally. On a Mac, movies with sound, importe
 
 ## Film on Metal
 
-Studio renders 4K movies with the Film preset by default. It samples the moving scene four times per frame and blends the light on the GPU. Use it for sweeping landscapes, fine lines, particles and custom shaders. The [mechanical dial](examples/escapement.py) demonstrates a moving focus plane.
+Studio renders with the Film preset by default, at every size. It samples the moving scene four times per frame and blends the light on the GPU. Use it for sweeping landscapes, fine lines, particles and custom shaders. The [mechanical dial](examples/escapement.py) demonstrates a moving focus plane.
 
 ```sh
 ./run.sh shot examples/escapement.py board --quality film --aperture 4

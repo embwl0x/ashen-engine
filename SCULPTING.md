@@ -90,7 +90,7 @@ Colors painted from [a picture](#make-it-look-like-a-picture) replace the colors
 ./run.sh agent sculpt sam --near face --set '{"shift": {"chin": [0, -0.3, 0.2], "left eye outer": [0.2, 0, 0.1]}}'
 ```
 
-x runs to the figure's left, y away and z up, so a chin that comes forward has a negative y. The places are the forehead, the top, tip, base and sides of the nose, the corners, top and bottom of each eye, the inner end, peak and outer end of each brow, the corners of the mouth, the top and bottom of the lips, the chin and the top and bottom of each ear. `shift places` in the answer lists their names. On anything else name your own with [`spots`](#anything-else). Send a place again to replace its shift, or `null` to take it back.
+x runs to the figure's left, y away and z up, so a chin that comes forward has a negative y. The places are the forehead, the top, tip, base and sides of the nose, the corners, top and bottom of each eye, the inner end, peak and outer end of each brow, the corners of the mouth, the top and bottom of the lips, the chin and the top and bottom of each ear. Run `./run.sh agent sculpt sam --near words` to list their names under `shift places`. On anything else name your own with [`spots`](#anything-else). Send a place again to replace its shift, or `null` to take it back.
 
 A few tenths of a centimetre change who somebody is. Look at the front and the side after each change.
 
