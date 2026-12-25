@@ -15,7 +15,7 @@ from scipy.ndimage import binary_opening, gaussian_filter as blur
 from .pictures import kept, opened
 from .place import rounded, streaks, DOES, FINE, MOVES, Lens, Place, Room, _ready, notice, ready, stamp
 from .schema import Problem
-from .shared import alone, copied, font, put, read, said, slug
+from .shared import alone, copied, font, local, put, read, said, slug
 
 ROOT = Path(__file__).resolve().parents[2]
 HOME, SHIPPED = ROOT/"takes/places", ROOT/"examples/places"
@@ -178,10 +178,9 @@ def fitted(im): im = im.convert("RGB"); im.thumbnail((MOST, MOST), Image.LANCZOS
 def take(file):
     """The place of a picture that a film uses, read and put right by the engine alone. The one an agent worked on is kept."""
     im = whole(file); base = slug(Path(file).stem, "picture")
-    if any(p.is_symlink() for p in (HOME, HOME.parent)): raise Problem("place", "Use a local, unlinked takes/places directory")
-    with alone(HOME/base):                                            # another picture of the same name waits, and then gets the next
+    with alone(local(HOME/base)):                                            # another picture of the same name waits, and then gets the next
         while True:
-            name = kept((HOME, SHIPPED), base, im); here = HOME/name
+            name = kept((HOME, SHIPPED), base, im); here = local(HOME/name)
             with alone(here):
                 if name != kept((HOME, SHIPPED), base, im): continue      # one that is called so itself may have come first
                 if not (here/"reading.json").is_file():
@@ -318,7 +317,7 @@ def load(name):
 def mine(name):
     """The folder of a place that can be written to. One that comes with Ashen is copied first."""
     with alone(HOME/name):
-        if not (HOME/name/"reading.json").is_file(): copied(folder(name), HOME/name, "reading.json")
+        if not (HOME/name/"reading.json").is_file(): copied(folder(name), local(HOME/name), "reading.json")
     return HOME/name
 
 
@@ -328,8 +327,7 @@ def keep(here, reading):
 
 def advance(source, change=None, way="cli", ask=None, fresh=None, near=None):
     """One step further with a picture as a place. `fresh` is the picture when it was just passed."""
-    name = source; here = HOME/name
-    if any(p.is_symlink() for p in (HOME, HOME.parent, here)): raise Problem("place", "Use a local, unlinked takes/places directory")
+    name = source; here = local(HOME/name)
     if fresh is not None:
         here.mkdir(parents=True, exist_ok=True)
         if not (here/"reading.json").is_file(): put(here/"picture.png", fitted(fresh))

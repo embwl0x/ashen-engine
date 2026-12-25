@@ -23,7 +23,7 @@ from scipy.spatial import cKDTree
 from .bring import bring, cut_out, part_from
 from .pictures import kept, opened
 from .schema import Problem
-from .shared import alone, font, put, read, said, slug
+from .shared import alone, font, local, put, read, said, slug
 
 ROOT = Path(__file__).resolve().parents[2]
 HOME, SHIPPED = ROOT/"takes/figures", ROOT/"examples/figures"
@@ -372,7 +372,7 @@ def write(file, reading):
 def advance(source, change=None, kind=None, height=None, way="cli", near=None):
     """Take a picture or a figure one step further and say what comes next, as a line to run, a JSON request or an MCP call."""
     path = Path(source).expanduser(); fresh = path.is_file() or path.suffix.lower() in (".png", ".jpg", ".jpeg", ".webp"); name = slug(path.stem, "figure"); here = HOME/name
-    if HOME.is_symlink() or HOME.parent.is_symlink() or here.is_symlink(): raise Problem("figure", "Use a local, unlinked takes/figures directory")
+    local(here)
     def ask(action, **q):
         if way == "mcp": return {"tool": "ashen_"+action, "arguments": q}
         if way == "call": return {"action": action, **q}
@@ -381,7 +381,7 @@ def advance(source, change=None, kind=None, height=None, way="cli", near=None):
     if path.is_dir() or not fresh and (HOME/source/"reading.json").is_file() and "around" in said(HOME/source/"reading.json"):
         from .sides import advance
         here = HOME/slug(path.resolve().name, "figure") if path.is_dir() else HOME/source
-        with alone(here, patience): mended(here); return advance(source, change, height, way, ask)
+        with alone(local(here), patience): mended(here); return advance(source, change, height, way, ask)
     if fresh and not path.is_file(): raise Problem("picture", f"No picture at {source}")
     from . import places                                              # a whole scene becomes a place, one plain figure a figure
     whole = im = None
@@ -394,7 +394,7 @@ def advance(source, change=None, kind=None, height=None, way="cli", near=None):
         free = lambda: (kept((HOME, SHIPPED), name, im), kept((places.HOME, places.SHIPPED), name, places.fitted(whole))) if fresh else (name, name)
         while True:
             one, room = free()
-            with alone(HOME/one, patience), alone(places.HOME/room, patience):
+            with alone(local(HOME/one), patience), alone(local(places.HOME/room), patience):
                 if (one, room) == free(): return step(one, room, whole, im, change, kind, height, way, near, ask)      # a picture called fox-2.png may have come first
 
 
