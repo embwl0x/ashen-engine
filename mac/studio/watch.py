@@ -463,7 +463,7 @@ def film(path, look, *, shots=None, cues=(), silent=False, fade_out=0, title="",
     heard, info = listen(path, reel, cues, silent)
     meant = [c["at"] for c in cues if c["kind"] not in ("footstep", "rise")]+(info["hits"] if info else [])
     found = pictures(reel, shots, meant, fade_out)
-    found = sorted([*known, *found, *heard], key=lambda f: (not f["wrong"], f["at"]))
+    found = sorted([*map(dict, known), *found, *heard], key=lambda f: (not f["wrong"], f["at"]))
     kinds = {}
     for f in sorted(found, key=lambda f: f["at"]):               # the second of a kind gets a number, so that `fine` can name each
         kinds[f["id"]] = nth = kinds.get(f["id"], 0)+1

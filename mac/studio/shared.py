@@ -28,7 +28,7 @@ def whole(path):
     """A name beside `path` to write to. What stands there at the end takes the place of `path`."""
     path = Path(path)
     new = path.with_name(f"{NEW}{os.urandom(6).hex()}-{path.name}")
-    for old in path.parent.glob(NEW+"*"):                        # left by a run that was ended while it wrote
+    for old in path.parent.glob(NEW+"[0-9a-f]"*12+"-*"):         # left by a run that was ended while it wrote
         with suppress(OSError):
             if time.time()-old.stat().st_mtime > 3600:
                 old.unlink()

@@ -146,7 +146,7 @@ A shot by its name gives nine moments of it. A second gives nine frames in a row
 ./run.sh agent watch movie.mp4 --near 35.9
 ```
 
-The same sheet and the same findings for a movie from anywhere, a take, or a film by its name or its `draft.mp4`.
+The same sheet and the same findings for a movie from anywhere, a take, or a film by its name or its `draft.mp4`. No script that lies beside a movie is run.
 
 ## Over MCP
 
@@ -159,4 +159,4 @@ Call `ashen_film` with `{"film": "harbor"}` and follow `next`. The sheet comes b
 - Several agents can work on one film. Whoever waits for `--final` gets the full size, even if another changes the film meanwhile. The change is drawn after it, and both are told.
 - Pieces are kept in the film's `pieces` folder. Delete that folder to win the space back. The film can be drawn again from its shots.
 - The finished sound is set to about −14 LUFS, where most sites play films. Turn `music` or `effects` down in `sound` and that part gets quieter, while the rest stays as loud as it was. Up to `2` brings it forward.
-- The engine never replaces a movie that it did not make.
+- The engine never replaces a movie or a sheet that it did not make. It says which file is in the way.
