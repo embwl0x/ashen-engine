@@ -73,14 +73,22 @@ def _swarm(chunk, item, pick, optics):
     step = max(1, BATCH // len(points))
     for first in range(0, item.count, step):
         out, rows = copies[first:first+step], r[first:first+step]
-        place, normal = rows[:, :12].reshape(-1, 3, 4), rows[:, 12:24].reshape(-1, 3, 4)
-        out[..., :3] = points @ place[:, :, :3].transpose(0, 2, 1) + place[:, None, :, 3]
-        directions = np.asarray(normals @ normal[:, :, :3].transpose(0, 2, 1), "f4")
+        # Translations and material fields sit in the last column. When the
+        # other columns agree, transform and normalize just one mesh.
+        matrices = rows[:, :24].reshape(-1, 6, 4)[:, :, :3]
+        if len(rows) > 1 and (matrices == matrices[:1]).all():
+            matrices = matrices[:1]
+        place, normal = matrices[:, :3], matrices[:, 3:]
+        np.add(points @ place.transpose(0, 2, 1), rows[:, None, 3:12:4], out=out[..., :3])
+        directions = np.asarray(normals @ normal.transpose(0, 2, 1), "f4")
         _normalize(directions.reshape(-1, 3))
         out[..., 3:6] = directions
-        swarm_materials(out[..., 6:15], rows)
+        # Assemble the material once per copy before broadcasting to corners.
+        material = np.empty((len(rows), 1, 9+optics), "f4")
+        swarm_materials(material, rows)
         if optics:
-            out[..., 15] = rows[:, None, 27]
+            material[:, 0, 9] = rows[:, 27]
+        out[..., 6:15+optics] = material
 
 
 def flatten(scene, shadows=True, local=False, optics=False):
