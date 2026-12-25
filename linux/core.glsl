@@ -836,10 +836,7 @@ void main() {
         lit = 1.0 - cover * (1.0 / 24.0);
     }
     float mirrorMode = view.viewportAndFlags.w;
-    bool pool = vReflection > 0.0 && mirrorMode != 0.0; // it shows the mirrored view
-#if ASHEN_SCREEN
-    pool = pool && vLies > .5;
-#endif
+    bool pool = vReflection > 0.0 && mirrorMode != 0.0 && vLies > .5; // it shows the mirrored view, and has ripples
     vec3 p = vWorldPoint;
     vec3 px = dFdx(vCameraPoint), py = dFdy(vCameraPoint);
     float coverage = max(1.0, view.shutter.w);
@@ -1138,6 +1135,13 @@ void main() {
         // OpenGL targets are bottom-up, so the vertical ripple has the opposite
         // sign to Metal's top-down version. Both move the image the same way.
         vec2 ripple = vec2(.0018 * (w1 + w2 * .44), .0052 * (w1 + w2 * .62)) / (1.0 + .025 * length(eyeVector));
+        // Splashes and rings that the mesh itself has bend what is seen in it.
+        vec3 up = normalize(vNormal);
+        if (up.z < .99999) {
+            vec3 back = reflect(-v, up);
+            vec4 there = view.localCamera * vec4(vCameraPoint + vec3(back.xy, -abs(back.z)) * (.5 * length(eyeVector)), 1.0);
+            if (there.w > 0.0) uv = there.xy / there.w * .5 + .5;
+        }
         if (water) reflected = textureLod(mirrorMap, clamp(uv + ripple, vec2(.002), vec2(.998)), 0.0).rgb;
         else {
             // A wet or polished floor lies still and blurs what it shows, more so along the view.
