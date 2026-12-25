@@ -1,8 +1,8 @@
 #!/bin/bash
 # Make the Mac DMG: Ashen.app with the committed engine, its own Python and its built renderer inside.
 #   bash tools/package-app.sh OUTPUT.dmg
-# Beside it go Ashen-Mac-App.aar and .json, with which an installed app and ./run.sh update get a newer Ashen. Put both into
-# the release under these names. tools/news.txt holds what they say about it: the name in the first line, then a line for each thing.
+# Beside it goes Ashen-Mac-App.aar, with which an installed app and ./run.sh update get a newer Ashen. tools/package-list.sh
+# says how a release is made of this and the other packages.
 # Sign it with SIGN="Developer ID Application: …" and have Apple check it with NOTARY=KEYCHAIN_PROFILE.
 set -euo pipefail
 cd "$(dirname "$0")/.."
@@ -81,16 +81,8 @@ if [[ -n ${NOTARY-} ]]; then
     check "$work/app.zip"
     xcrun stapler staple "$app" >&2
 fi
-# What the app fetches when it updates itself. These two go into the release beside the DMG.
-parts="$(dirname "$output")/Ashen-Mac-App"
-aa archive -a lz4 -d "$work/disk" -o "$parts.aar"
-/usr/bin/python3 - "$version" "$parts.aar" "$root/tools/news.txt" > "$parts.json" <<'END'
-import hashlib, json, os, sys
-version, app, news = sys.argv[1:]
-name, *lines = [line.strip() for line in open(news, encoding="utf-8") if line.strip()]
-with open(app, "rb") as file:
-    print(json.dumps({"version": version, "name": name, "news": lines, "sha256": {os.path.basename(app): hashlib.sha256(file.read()).hexdigest()}}, indent=1))
-END
+# What the app fetches when it updates itself. It goes into the release beside the DMG.
+aa archive -a lz4 -d "$work/disk" -o "$(dirname "$output")/Ashen-Mac-App.aar"
 
 command uv tool run --quiet --from dmgbuild==1.6.5 dmgbuild -s "$root/tools/dmg/layout.py" -D app="$app" -D art="$root/tools/dmg" Ashen "$output" >&2
 if [[ $sign != - ]]; then codesign --force --sign "$sign" --timestamp "$output"; fi
