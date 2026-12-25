@@ -94,7 +94,7 @@ def narrow(im):
 def kept(homes, name, im):
     """The name under which some homes hold a picture that was brought in. Another picture that took the name keeps it, and this one gets the next."""
     base, n = name, 1
-    while here := next((h/name for h in homes if (h/name/"reading.json").is_file()), None):
+    while here := next((h/name for h in homes if any((h/name/f).is_file() for f in ("reading.json", "picture.png"))), None):
         if (here/"picture.png").is_file():
             with Image.open(here/"picture.png") as old:
                 if old.size == im.size and old.convert(im.mode).tobytes() == im.tobytes():

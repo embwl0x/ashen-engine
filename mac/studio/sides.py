@@ -18,7 +18,7 @@ from .around import MOST, POOL, WORDS, Around, Limb, side_of, tip_of, turned
 from .models import HERE, INSIDE, moved
 from .pictures import opened
 from .schema import Problem
-from .shared import font, put, said, slug, whole
+from .shared import font, local, put, said, slug, whole
 
 VERSION = 15                                     # a figure made by an older one is made again
 KINDS = (".png", ".jpg", ".jpeg", ".webp")
@@ -187,10 +187,10 @@ def beside(name, figure, here, moves):
 def advance(source, change=None, height=None, way="cli", ask=None, tell=lambda *a: None):
     """Take a folder of pictures, or the figure made of it, one step further."""
     from .figures import HOME
-    path = Path(source).expanduser(); fresh = path.is_dir(); name = slug(path.resolve().name, "figure") if fresh else source; here = HOME/name; file = here/"reading.json"; say = lambda **q: ask("bring", picture=name, **q)
+    path = Path(source).expanduser(); fresh = path.is_dir(); name = slug(path.resolve().name, "figure") if fresh else source; here = local(HOME/name); file = here/"reading.json"; say = lambda **q: ask("bring", picture=name, **q)
     known = lambda: moved(said(file), INSIDE, HERE) if file.is_file() else None; reading = known()
     if fresh and (reading is None or "around" not in reading or reading.get("from") != str(path.resolve())):
-        if reading is not None: name = f"{name[:33]}-around"; here = HOME/name; file = here/"reading.json"; reading = known()
+        if reading is not None: name = f"{name[:33]}-around"; here = local(HOME/name); file = here/"reading.json"; reading = known()
     if not fresh and reading and Path(reading.get("from", "")).is_dir(): path = Path(reading["from"]); fresh = bool(pictures_in(path))      # by its name, with what has come into its folder since
     if fresh:
         old = (reading or {}).get("around", {}); out = (reading or {}).get("without", []); files = pictures_in(path)
