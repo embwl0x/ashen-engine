@@ -2124,7 +2124,7 @@ fragment CoreSurfaceResult coreSurface(CoreVaryings in [[stage_in]],
     // Glass is clearest looked straight through, and turns to a mirror at a slant.
     if (paint.light.w > 1.5f && paint.light.w < 2.5f && solid > .02f)
         solid = mix(solid,1.f,(1.f-roughness)*(1.f-roughness)*pow(1.f-saturate(abs(dot(n,v))),5.f));
-    if (paint.light.w < 1.5f) solid = saturate((solid-paint.way.y)/max(fwidth(solid),.004f)+.5f); // a hole has a sharp edge up close
+    if (paint.light.w < 1.5f) solid = saturate((solid-paint.way.y)/max(fwidth(solid),1e-4f)+.5f); // a hole has a sharp edge up close, and an even surface none
     const uint total = get_num_samples();
     // Each layer covers samples of its own choice, so what lies behind shows through in proportion.
     const float die = coreShuffle(in.position.xy+float2(float(facet%61u)*7.f,float(in.own%53u)*11.f),view.shutter.z);

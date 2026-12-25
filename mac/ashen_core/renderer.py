@@ -448,7 +448,7 @@ class Renderer:
             pixels = (ct.c_void_p*4)(*[None if a is None else a.ctypes.data for a in pictures])
             sizes = (ct.c_uint*8)(*[n for a in pictures for n in ((0, 0) if a is None else a.shape[1::-1])])
             # An opacity that equals the cutoff is still seen. Without a cutoff the edge of a hole lies at half.
-            edge = paint.cutoff-.002 if paint.cutoff >= 0 else .5
+            edge = paint.cutoff-1e-4 if paint.cutoff >= 0 else .5
             numbers, error = np.array([*paint.numbers, paint.unlit, edge, paint.cutoff >= 0, 0], "f4"), ct.create_string_buffer(1024)
             handle = self._lib.ashen_paint_create(self._handle, pixels, sizes, numbers.ctypes.data, error, len(error))
             if not handle:
