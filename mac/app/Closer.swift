@@ -11,6 +11,8 @@ final class Closer {
         var size: CGSize                               // in dots
     }
 
+    enum Answer { case picture(CGImage), notHere, no }  // there is none at this moment of a film, or none of this take at all
+
     private let queue = DispatchQueue(label: "ashen.closer", qos: .userInitiated)
     private var run: Process?, questions: FileHandle?, answers: FileHandle?, root = ""
     private var next = 0, count = 0
@@ -26,23 +28,24 @@ final class Closer {
     }
     static func able(_ root: String) -> Bool { FileManager.default.fileExists(atPath: root+"/mac/studio/closer.py") }
 
-    /// Only the newest question is answered. `nil` when it cannot be drawn or no longer looks like the take.
-    func ask(_ ask: Ask, _ done: @escaping (CGImage?) -> Void) {
+    /// Only the newest question is answered. `no` when it cannot be drawn or no longer looks like the take.
+    func ask(_ ask: Ask, _ done: @escaping (Answer) -> Void) {
         lock.lock(); next += 1; let mine = next; lock.unlock()
         queue.async { [self] in
             guard mine == newest, let root = Closer.engine(of: ask.take) else { return }
-            let image = draw(ask, root).flatMap { same($0, ask) ? $0 : nil }
+            var answer = draw(ask, root)
+            if case .picture(let image) = answer, !same(image, ask) { answer = .no }
             guard mine == newest else { return }
-            DispatchQueue.main.async { done(image) }
+            DispatchQueue.main.async { done(answer) }
         }
     }
     func forget() { lock.lock(); next += 1; lock.unlock() }
     private var newest: Int { lock.lock(); defer { lock.unlock() }; return next }
 
-    private func draw(_ ask: Ask, _ root: String) -> CGImage? {
+    private func draw(_ ask: Ask, _ root: String) -> Answer {
         for _ in 0..<2 {                                // it may have gone to rest just now
             if run?.isRunning != true || root != self.root { start(root) }
-            guard let questions, let answers else { return nil }
+            guard let questions, let answers else { return .no }
             count += 1
             let out = Library.cache.appendingPathComponent("closer-\(count % 2).jpg").path
             let words: [String: Any] = ["take": ask.take.path, "media": ask.take.media, "at": ask.at, "out": out,
@@ -55,17 +58,18 @@ final class Closer {
                 if poll(&there, 1, Int32(max(0, until.timeIntervalSinceNow)*1000)) < 1 {          // it hangs. The next question gets another one
                     if let run { kill(run.processIdentifier, SIGKILL) }
                     run = nil
-                    return nil
+                    return .no
                 }
                 let more = answers.availableData
                 if more.isEmpty { break }
                 said += more
             }
             if said.last != 10 { run = nil; continue }
-            guard let answer = try? JSONSerialization.jsonObject(with: said) as? [String: Any], answer["file"] != nil else { return nil }
-            return Pixels.picture(out, side: 8192)
+            let answer = (try? JSONSerialization.jsonObject(with: said)) as? [String: Any] ?? [:]
+            guard answer["file"] != nil else { return answer["here"] == nil ? .no : .notHere }
+            return Pixels.picture(out, side: 8192).map { .picture($0) } ?? .no
         }
-        return nil
+        return .no
     }
 
     private func start(_ root: String) {

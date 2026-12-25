@@ -690,11 +690,14 @@ final class Room: NSView {
             self.asked = ask
             let slow = DispatchWorkItem { [weak self] in if self?.asked == ask { self?.looks.sharpening = true } }
             DispatchQueue.main.asyncAfter(deadline: .now()+0.5, execute: slow)
-            self.finer.ask(ask) { [weak self] image in
+            self.finer.ask(ask) { [weak self] answer in
                 slow.cancel()
                 guard let self, self.asked == ask, !self.looks.playing, self.stage.pane.take?.path == take.path else { return }
                 self.looks.sharpening = false
-                if let image { self.stage.pane.closer(image, ask) } else {
+                switch answer {
+                case .picture(let image): self.stage.pane.closer(image, ask)
+                case .notHere: break                     // a fade or a title. The film's own picture stays
+                case .no:
                     self.stage.reaches = false
                     self.say("This is as close as this take goes")
                 }
