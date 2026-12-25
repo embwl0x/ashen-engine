@@ -50,7 +50,7 @@ def resolve(args, action, size, w, h, frames, fps):
     quality = args.get("quality", "film")
     preset = PRESETS[quality]
     film = "subframes" in preset or any(k in args for k in ("subframes","shutter","aperture","focus","bloom","detail"))
-    aperture = args.get("aperture",0)
+    aperture = args.get("aperture")         # without one the scene opens its lens, and zero keeps it a pinhole
     if "focus" in args and not aperture:
         raise Problem("focus","Choose a positive aperture in mm to use a focus distance")
     subframes = args.get("subframes", 8 if aperture else preset.get("subframes",4 if args.get("shutter") else 1))
@@ -86,7 +86,7 @@ def resolve(args, action, size, w, h, frames, fps):
         plan.update(fps=fps, codec=codec)
     if film:
         plan.update(shutter=shutter, shutter_seconds=shutter/(360*fps), scene_samples=frames*subframes,
-                    sampling_fps=fps, focus=settings["focus"] or "target")
+                    sampling_fps=fps, aperture=aperture or 0, focus=settings["focus"] or "target")
     if not settings["gi_samples"]:
         del settings["gi_samples"]
     return plan, dict(**settings, hdr=codec == "hdr")

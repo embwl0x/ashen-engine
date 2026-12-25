@@ -321,7 +321,7 @@ class Renderer:
 
     def __init__(self, width=1280, height=720, shadow_size=1536, samples=4, *, source=None,
                  lighting="raster", gi_samples=8, scale="native", hdr=False, exposure=0,
-                 subframes=1, aperture=0, focus=None, bloom=None, detail=0):
+                 subframes=1, aperture=None, focus=None, bloom=None, detail=0):
         if not all(isinstance(n, int) and 0 < n <= 16384 for n in (width, height, shadow_size)):
             raise ValueError("Metal dimensions and shadow size must be integers from 1 to 16384")
         if not isinstance(samples, int) or samples not in (1, 2, 4):
@@ -339,7 +339,7 @@ class Renderer:
         self._hdr = hdr
         self._gi = gi_samples if lighting == "gi" else 0
         self._exposure = 2.0**exposure
-        if type(subframes)!=int or not 1<=subframes<=128 or not 0<=aperture<=150:
+        if type(subframes)!=int or not 1<=subframes<=128 or not 0<=(aperture or 0)<=150:
             raise ValueError("Use 1–128 subframes and a lens opening from 0 to 150 mm")
         if (aperture and subframes<2) or (focus is not None and (not aperture or not .001<=focus<=10000)):
             raise ValueError("Lens focus requires a positive aperture and multiple subframes")
@@ -383,7 +383,7 @@ class Renderer:
                             scaler="MetalFX spatial" if self._internal != self._size else "none",
                             pixel_format="P010" if hdr else "RGB8", geometry_packs=0, geometry_reuses=0)
         if film:
-            self._device.update(subframes=subframes, aperture_mm=aperture,
+            self._device.update(subframes=subframes, aperture_mm=aperture or 0,
                                 focus_m=focus or "target", bloom=self._bloom, detail=detail)
 
     @property
@@ -447,7 +447,9 @@ class Renderer:
                     raise ValueError("A picture needs rows of 8-bit RGBA, up to 16384 across")
             pixels = (ct.c_void_p*4)(*[None if a is None else a.ctypes.data for a in pictures])
             sizes = (ct.c_uint*8)(*[n for a in pictures for n in ((0, 0) if a is None else a.shape[1::-1])])
-            numbers, error = np.ascontiguousarray(paint.numbers, "f4"), ct.create_string_buffer(1024)
+            # An opacity that equals the cutoff is still seen. Without a cutoff the edge of a hole lies at half.
+            edge = paint.cutoff-.002 if paint.cutoff >= 0 else .5
+            numbers, error = np.array([*paint.numbers, paint.unlit, edge, paint.cutoff >= 0, 0], "f4"), ct.create_string_buffer(1024)
             handle = self._lib.ashen_paint_create(self._handle, pixels, sizes, numbers.ctypes.data, error, len(error))
             if not handle:
                 raise RuntimeError(error.value.decode(errors="replace"))
@@ -697,7 +699,7 @@ class Renderer:
             else:
                 offset = self._offsets[i]
             jitter = 2*np.asarray(offset)/self._internal
-            aperture = self._aperture or getattr(scene, "aperture_mm", 0)        # a scene can open its own lens
+            aperture = getattr(scene, "aperture_mm", 0) if self._aperture is None else self._aperture      # a scene can open its own lens
             if aperture:
                 # Off-axis thin lens. Translate the pupil and counter-shift
                 # projection so all rays agree on the chosen focal plane.

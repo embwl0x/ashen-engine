@@ -71,10 +71,10 @@ struct Storage {
 struct Paint {
     Texture pictures[4];
     Buffer record;
-    int veil;                 // 0 solid, 1 with holes, 2 like gauze
+    int veil;                 // 0 solid, 1 with holes, 2 like gauze, 3 as its opacity says
 };
-struct PaintRecord { MTLResourceID pictures[4]; float numbers[16]; };
-static_assert(sizeof(PaintRecord) == 96);
+struct PaintRecord { MTLResourceID pictures[4]; float numbers[20]; };
+static_assert(sizeof(PaintRecord) == 112);
 
 // Pictures taken all round a figure. CoreWorn, CoreSeen and CoreWear in Core.metal.
 constexpr int wornMost = 40, wornSteps = 12;
@@ -187,8 +187,9 @@ struct CoreRenderer {
     NSUInteger sunSize = 0;
     size_t spent = 0;         // triangles of copies that were built again so far
     bool copies = false;      // whether rays meet a list of objects, and not all of them in one tree
-    bool posed = false, pictures = false, built = false, metal = false, coated = false, glass = false; // built: rays can meet this pose
+    bool posed = false, pictures = false, built = false, metal = false, coated = false, glass = false, sharp = false; // built: rays can meet this pose
     bool aged = true, shaded = false; // the world has moved since it was built, and holds only what throws a shadow
+    NSUInteger wet = 0;       // things with a coat that mirrors, for rays
     NSUInteger worldCount = 0, glowing = 0; // glowing: how many things a shader can look for
     // Command buffers complete in order, so one counter covers every resource.
     uint64_t serial = 0, names = 0;
@@ -228,6 +229,7 @@ struct CoreRenderer {
     static constexpr int scenery = 262144; // a layer of a place, which what stands in it can shade
     static constexpr int glazed = 524288, beyond = 1048576; // there is glass, and behind it may be things that rays pass by
     static constexpr int listed = 2097152; // rays meet a list of objects
+    static constexpr int glossed = 4194304; // rays that mirror can meet a coat that does too
     static constexpr int alive(int kind) { return (kind & (painted - 1))/living; }
     int added = 0;            // what this frame adds to every kind
     int grounded = 0;         // and to the layers of a place, once something is there to throw a shadow or a light on them
@@ -258,6 +260,7 @@ struct CoreRenderer {
         macros[@"ASHEN_AMONG"] = @(kind & among ? 1 : 0);
         macros[@"ASHEN_GLASS"] = @(kind & glazed ? 1 : 0);
         macros[@"ASHEN_COPIES"] = @(kind & listed ? 1 : 0);
+        macros[@"ASHEN_COAT"] = @(kind & glossed ? 1 : 0);
         macros[@"ASHEN_BEYOND"] = @(kind & beyond ? 1 : 0);
         macros[@"ASHEN_MANY"] = @(kind & many ? 1 : 0);
         if (depthOnly) macros[@"ASHEN_HIDDEN"] = @1;
@@ -1295,15 +1298,19 @@ struct CoreRenderer {
         // Lamps need rays for their shadows, and metal to see what is around it.
         // A pose that is drawn again comes without its records.
         if (records || !count) {
-            metal = coated = glass = false;
+            metal = coated = glass = sharp = false;
+            wet = 0;
             for (NSUInteger i = 0; i < count; ++i) {
                 const float *o = records + 32*i;
                 glass |= clears(o[27]) && device.supportsRaytracingFromRender;
                 metal |= (o[29] > .3f && o[28] < .85f && o[30] > -.5f) || clears(o[27]); // or glass
+                sharp |= (o[29] > .3f && o[28] < .1f && o[30] > -.5f) || clears(o[27]); // shows in film what mirrors show
+                wet += o[15] > 0 && !(casts[i] & Untraced);
                 coated |= o[15] > 0 && (!reflected || rises(*order[i], o, view[12*4+3]));
                 if (const Paint *paint = order[i]->shared().paint) { // a model or a picture brings its own finish
                     const float *of = static_cast<const PaintRecord *>(paint->record.contents)->numbers;
                     metal |= of[5] > .3f && of[4] < .85f;
+                    sharp |= of[5] > .3f && of[4] < .1f;
                 }
             }
         }
@@ -1336,7 +1343,7 @@ struct CoreRenderer {
             aged = false;
         }
         built = trace;
-        grounded = (trace && !(flags & Trace) ? lamplit : 0) | (trace && pictures ? among : 0) | (trace && glass ? glazed | (passing.empty() ? 0 : beyond) : 0) | (trace && copies ? listed : 0);
+        grounded = (trace && !(flags & Trace) ? lamplit : 0) | (trace && pictures ? among : 0) | (trace && glass ? glazed | (passing.empty() ? 0 : beyond) : 0) | (trace && copies ? listed : 0) | (trace && wet && (flags & Trace || sharp || (coated && wet > 1)) ? glossed : 0);
         added = flags & Trace || rays ? grounded : 0;
         objects.lastUse = world.lastUse = serial;
         if (relit) {
@@ -1523,7 +1530,7 @@ extern "C" void *ashen_mesh_pose(void *handle, void *rest, const float *bones, s
     }
 }
 
-// Pictures for models: colour, finish, normals and glow, each 8-bit RGBA or null, and 16 numbers.
+// Pictures for models: colour, finish, normals and glow, each 8-bit RGBA or null, and 20 numbers.
 extern "C" void *ashen_paint_create(void *handle, const uint8_t *const *pixels, const unsigned *sizes, const float *numbers,
                                     char *error, size_t length) {
     @autoreleasepool {

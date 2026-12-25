@@ -158,10 +158,10 @@ The last three do not say their unit. The answer tells you how tall the model ca
 When an `.obj`, `.stl` or `.ply` file does not say which edges are smooth, faces that meet at less than 40 degrees look round and the rest stay sharp.
 
 - Not every glTF file can be opened. When one needs Draco, meshopt, KTX2 pictures or GPU instancing, Ashen says so and what to turn off when you export it again. glTF 1.0 has to be saved as 2.0.
-- On Linux, `KHR_materials_unlit` keeps the base color, texture and vertex colors independent of scene lights. Cutouts and translucent surfaces keep their alpha settings. Fog, exposure and finishing effects still apply. This is useful for scans with baked lighting. Mac still lights these surfaces.
+- `KHR_materials_unlit` keeps the base color, texture and vertex colors independent of scene lights. Cutouts and translucent surfaces keep their alpha settings. Fog, exposure and finishing effects still apply. This is useful for scans with baked lighting.
 - For glTF `MASK` materials on Linux, the surface and its shadow compare `alphaCutoff` with the product of texture, material and vertex opacity. The default threshold is 0.5. Equal values are visible. Use `BLEND` for partial transparency.
 - All pictures of one glTF material lie on the shape the same way here. A picture that uses other places than the first is left out, and `notes` names it. On Linux, each map can repeat, clamp to its edge or mirror on each axis. Linux also follows the file’s filters when enlarging or shrinking a texture. For sharp pixel art, set both `magFilter` and `minFilter` to `9728` (nearest) in the glTF sampler. Occlusion shares wrapping and filters with the metallic and roughness map when packed together. On Mac, pictures repeat and use Ashen’s filters.
-- Clear coat, sheen, rainbow shine and materials that ignore light are drawn as plain ones, with a note. Glass is see-through but does not bend light.
+- Clear coat, sheen and rainbow shine are drawn as plain ones, with a note. Glass is see-through but does not bend light.
 - A `.ply` file with only points or a Gaussian splat has no surface to draw. Make a mesh from it first.
 
 - Skinning is linear. A file made for dual quaternions says so in `notes` and may look thinner at a twisted joint.
