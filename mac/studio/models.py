@@ -3,6 +3,7 @@
 `./run.sh agent bring robot.glb` reads the file once, finds its pictures, stands it
 on the floor and draws a sheet of it from four sides and in each of its clips.
 What it made lives in takes/models/NAME and opens in a moment after that."""
+from contextlib import suppress
 from hashlib import sha256
 import json
 import os
@@ -11,7 +12,6 @@ import re
 import shlex
 import shutil
 import stat
-import tempfile
 
 import numpy as np
 from PIL import Image, ImageDraw
@@ -22,27 +22,24 @@ from .cloth import LIBRARY
 from .found import Broken, beside
 from .render import ROOT, TAKES
 from .schema import Problem
-from .shared import alone, font, put, said, slug
+from .shared import NEW, alone, font, local, put, said, slug
 
 LOCAL_IMPORT = getattr(Renderer, "supports_models", False)
 HOME = TAKES/"models"
-DESK = HOME/".ashen-import"                          # where imports are put together. Only they write here, so all of it may be cleared
 NAME = r"^[a-z0-9][a-z0-9_-]{0,39}$"
 KINDS = tuple(model_.READERS)                       # how the files end that Ashen reads
 FORMAT = 2                                          # goes up when what is kept changes
 KNOBS = {"turn", "height", "materials", "pictures", "vertex_colors", "keep_origin", "without_pictures"}
 LOOKS = {*paint.ROLES, "color", "roughness", "metallic", "see_through", "glows", "normals"}
 HERE, INSIDE = f"{ROOT}{os.sep}", "ashen:/"            # how a path in this copy of Ashen begins, and how it is kept, so the copy can be moved
+OURS = re.compile(r"paint-\d+-(base|finish|normal|glow)(-[0-9a-f]{12})?\.png|sheet\.png")          # pictures Ashen keeps with a model, which are none of those it was made with
 _open = {}
 
 
 def folder(name):
     if not isinstance(name, str) or not re.fullmatch(NAME, name):
         raise Problem("model", "Name models with small letters, numbers, - and _")
-    if HOME.is_symlink() or (HOME/name).is_symlink():
-        raise Problem("model", "Use a local, unlinked takes/models directory")
-    settled()
-    if not (HOME/name/"model.json").is_file():
+    if not (local(HOME/name)/"model.json").is_file():
         raise Problem("model", f"No model called {name}. Bring one in with ./run.sh agent bring FILE.glb. Here now: "+(", ".join(names()) or "none"))
     return HOME/name
 
@@ -63,30 +60,29 @@ def kept(name):
 
 
 def names():
-    settled()
     return sorted(p.parent.name for p in HOME.glob("*/model.json") if p.parent.name[0] != ".")
 
 
-def mended():
-    """Put right what a run left that was ended while it took a model in. Only for who has HOME alone."""
-    if any(p.is_symlink() for p in (DESK, HOME, HOME.parent)):
-        raise Problem("model", "Use a local, unlinked takes/models directory")
-    HOME.mkdir(parents=True, exist_ok=True)
-    for old in lifted():
-        os.replace(old, HOME/old.name)
-    shutil.rmtree(DESK, ignore_errors=True)
+def cleared():
+    """Throw away what a run left that was ended while it took a model in. Only for who has HOME alone."""
+    for left in HOME.glob(NEW+"[0-9a-f]"*12):
+        shutil.rmtree(left, ignore_errors=True)
 
 
-def lifted():
-    """The models that were taken away to be replaced, and whose new one never came."""
-    return [old for old in (DESK/"old").glob("*") if not (HOME/old.name).exists()]
-
-
-def settled():
-    """Nobody looks for a model while it is being replaced. One left like that by a run that was ended goes back."""
-    if lifted():
-        with alone(HOME):
-            mended()
+def placed(fresh, name):
+    """Put a model that was just read where it is kept. Its files have names nobody had before, and model.json, which says
+    them, changes in one go. So the model is there all the time, and what somebody else laid beside it stays."""
+    here = local(HOME/name)
+    if not here.exists():
+        os.replace(fresh, here)
+        return
+    old, mark = kept(name), (here/"model.json").stat().st_mtime_ns
+    for p in sorted(fresh.iterdir(), key=lambda p: p.name == "model.json"):
+        os.replace(p, here/p.name)
+    for p in {here/n for n in (old.get("arrays", "arrays.npz"), *(n for one in old["paints"] for n in one["pictures"])) if n}:
+        with suppress(FileNotFoundError):
+            if p.lstat().st_mtime_ns <= mark:            # what is newer than its model.json was changed by somebody since
+                p.unlink()
 
 
 def stamp(p):
@@ -108,13 +104,14 @@ def same(source, more=False):
 def reader(path):
     """What reads a file. Goes up when it learns something, so the next use of a model reads its file again.
     The two renderers keep materials in their own ways, so each has its own number."""
-    return (8 if LOCAL_IMPORT else 9) if Path(path).suffix.lower() in (".gltf", ".glb") else 1
+    return (10 if LOCAL_IMPORT else 11) if Path(path).suffix.lower() in (".gltf", ".glb") else 1
 
 
 def near(path, own):
     """The pictures that lie where those of a file are looked for."""
     folder = own.get("pictures")
-    return sha256("\n".join(sorted(map(str, paint.Shelf(Path(path), folder and Path(folder).expanduser().resolve()).names.values()))).encode()).hexdigest()
+    names = paint.Shelf(Path(path), folder and Path(folder).expanduser().resolve()).names.values()
+    return sha256("\n".join(sorted(str(p) for p in names if not OURS.fullmatch(p.name))).encode()).hexdigest()
 
 
 def turned_up(saved):
@@ -142,7 +139,6 @@ def load(name):
     if str(name).lower().endswith(KINDS):
         name = take_in(Path(name).expanduser())[0]
     with alone(HOME):                                    # the helpers of a film all come for a changed model at once
-        mended()
         here = folder(name)
         mark = (here/"model.json").stat().st_mtime_ns
         if name in _open and _open[name][0] == mark and not (_open[name][2] and stale(_open[name][2])):
@@ -156,7 +152,7 @@ def load(name):
             except (Problem, OSError):                   # what is kept still plays, and is not tried again in this run
                 pass
             mark = (here/"model.json").stat().st_mtime_ns
-        with np.load(here/"arrays.npz", allow_pickle=False) as z:
+        with np.load(here/saved.get("arrays", "arrays.npz"), allow_pickle=False) as z:
             arrays = {k: z[k] for k in z.files}
         paints = paint.restore(here, saved["paints"], share=LOCAL_IMPORT)
     made = model_.Model(saved["meta"], arrays, paints, saved["place"])
@@ -218,11 +214,12 @@ def stand(made, own):
 def take_in(path, change=None, height=None, name=None, patience=600):
     """Read a file, or read it again when it or its settings changed. Returns its name and what was kept."""
     with alone(HOME, patience):
-        mended()
+        local(HOME/"any")
+        cleared()
         try:
             return taken_in(path, change, height, name)
         finally:
-            mended()
+            cleared()
 
 
 def taken_in(path, change, height, name):
@@ -237,9 +234,7 @@ def taken_in(path, change, height, name):
         while (HOME/name).exists() and not ((HOME/name/"model.json").is_file() and kept(name)["source"]["path"] == str(path)):
             n += 1
             name = f"{base}-{n}"
-    here = HOME/name
-    if here.is_symlink():
-        raise Problem("model", "Use a local, unlinked takes/models directory")
+    here = local(HOME/name)
     saved = kept(name) if (here/"model.json").is_file() else None
     own = dict(saved["own"]) if saved else {}
     for k, v in (change or {}).items():
@@ -270,8 +265,9 @@ def taken_in(path, change, height, name):
         place, size = stand(plain, own)
         if size.max() == 0:
             raise Broken("There is no surface to see in this file: it has no size")
-        (DESK/"old").mkdir(parents=True, exist_ok=True)
-        fresh = Path(tempfile.mkdtemp(dir=DESK))
+        token = os.urandom(6).hex()
+        fresh = HOME/f"{NEW}{token}"
+        fresh.mkdir(parents=True)
         shared = {} if LOCAL_IMPORT and len(paints) > 1 else None
         packed = []
         for k, (q, tile) in enumerate(paints):
@@ -294,16 +290,19 @@ def taken_in(path, change, height, name):
                 q["notes"].append("made to show its colors in any light. Here it is lit like everything else")
         meta["notes"] += [n for n in dict.fromkeys(f"{q['name']}: {n}" for n in q["notes"]) if n not in meta["notes"]]
     np.savez(fresh/"arrays.npz", **arrays)
+    new = {p.name: f"{p.stem}-{token}{p.suffix}" for p in fresh.iterdir()}
+    for was, now in new.items():
+        os.replace(fresh/was, fresh/now)
+    for one in packed:
+        one["pictures"] = [n and new[n] for n in one["pictures"]]
     asked = beside.asked | {source for q, _ in paints for source, _ in q["pictures"].values() if isinstance(source, Path)}
     pictures = {}
     for q, _ in paints:
         pictures[q["name"]] = {use: name_ if use != "packed" else f"{source.name if isinstance(source, Path) else name_}" for use, (source, name_) in q["pictures"].items()}
     report = dict(size_m=[round(float(v), 4) for v in size], polygons=meta["polygons"], triangles=plain.triangles, parts=len(plain.parts), pictures=pictures)
-    saved = dict(format=FORMAT, source=dict(path=str(path), reader=reader(path), mark=mark, beside={str(p): stamp(p) for p in sorted(asked)}, near=near(path, own), sha256=sha256(data).hexdigest()), own=own, meta=meta, paints=packed, place=place.tolist(), report=report)
+    saved = dict(format=FORMAT, source=dict(path=str(path), reader=reader(path), mark=mark, beside={str(p): stamp(p) for p in sorted(asked)}, near=near(path, own), sha256=sha256(data).hexdigest()), own=own, meta=meta, arrays=new["arrays.npz"], paints=packed, place=place.tolist(), report=report)
     (fresh/"model.json").write_text(json.dumps({**saved, **{k: moved(saved[k], HERE, INSIDE) for k in ("source", "own")}}))
-    if here.exists():
-        os.replace(here, DESK/"old"/name)         # only what this function made. It stays until the new one is there
-    os.replace(fresh, here)
+    placed(fresh, name)
     return name, saved
 
 
@@ -313,9 +312,12 @@ def bounds(made, clip=None, times=(0,)):
 
 
 def rests(clip):
-    """Seconds a clip stands still before its first keys. glTF counts from 0, wherever they begin."""
-    first = clip.t[clip.start[:-1]][np.diff(clip.start) > 1]
-    return max(0., float(first.min(initial=np.inf))-clip.begin) if len(first) else 0.
+    """Seconds a clip stands still before the first of its numbers changes. A jump is seen from half a second before."""
+    i = np.setdiff1d(np.arange(len(clip.t)-1), clip.start[1:]-1)
+    a, b, t, then, how = clip.v[i], clip.v[i+1], clip.t[i], clip.t[i+1], clip.mode[i]
+    swing = (how == 2)*np.abs(clip.slopes[i]).max(1, initial=0)*(then-t)               # a curve can leave and come back between two equal keys
+    first = np.where(how == 0, np.maximum(t, then-.5), t-.5*(how == 3))[np.maximum(np.abs(b-a), swing) > 1e-5*np.maximum(1, np.abs(a))]
+    return max(0., float(first.min())-clip.begin) if len(first) else 0.
 
 
 def stage(name, box, looks, aspect="wide", duration=4.):

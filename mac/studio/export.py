@@ -26,7 +26,7 @@ from .pictures import DARK, MOVIES
 from .render import TAKES
 from .schema import Problem
 from .sculpt import rotate
-from .shared import alone, put, read, slug, whole
+from .shared import NEW, alone, put, read, slug
 
 HOME = TAKES/"exports"
 FORMATS = {"glb": "opens in Blender, Unity, Unreal, Godot, three.js and Windows", "usdz": "opens with a tap on an iPhone and in Quick Look on a Mac"}
@@ -232,15 +232,17 @@ def track(clip, node, times, rest, move=None, turn=None, size=None):
         if v is None: continue
         still = np.asarray(still, float); w = np.asarray(v, float); w = w*np.sign((w[0]*still).sum() or 1) if word == "turn" else w
         if np.abs(w-w[0]).max() > near: clip.tracks.append((node, word, times, w.astype("f4")))
-        elif np.abs(w[0]-still).max() > near: clip.tracks.append((node, word, times[:1], w[:1].astype("f4")))
+        elif np.abs(w[0]-still).max() > near: ends = slice(None, None, max(1, len(times)-1)); clip.tracks.append((node, word, times[ends], w[ends].astype("f4")))      # held from start to end, so the clip stays as long as it is
 
 
 def instants(c):
-    """When to look at a clip of a model: at each of its keys, just before every jump, and between keys that lie far apart."""
-    long = float(c.length); at = c.t-c.begin; i = np.flatnonzero(np.diff(c.v)); jump = np.r_[at[i+1][c.mode[i] == 0], at[i][c.mode[i] == 3]]-1e-4
-    keys = np.unique(np.clip(np.r_[0, at, jump, long], 0, long)); keys = keys[np.r_[True, np.diff(keys) > 1e-5]]; most = 9000
+    """When to look at a clip of a model: at each of its keys, just before every jump, and between keys that lie far apart. A file holds
+    times as short numbers, so these are such numbers already, each one later than the one before."""
+    long = float(c.length); at = c.t-c.begin; keys = np.unique(np.clip(np.r_[0, at, long], 0, long)); keys = keys[np.r_[True, np.diff(keys) > 1e-5]]; most = 9000
     if len(keys) > most: keys = np.linspace(0, long, most+1)
-    many = np.maximum(1, np.ceil(np.diff(keys)*min(RATE, most/long)-.3)); return np.interp(np.arange(many.sum()+1), np.r_[0, np.cumsum(many)], keys)
+    i = np.flatnonzero(np.diff(c.v)); jump = np.r_[at[i+1][c.mode[i] == 0], at[i][c.mode[i] == 3]]+1e-9*(c.begin != 0); after = jump.astype("f4"); after = np.where(after < jump, np.nextafter(after, np.float32(np.inf)), after); before = np.minimum(np.nextafter(after, np.float32(-1)), (jump-1e-4).astype("f4"))
+    keys = np.unique(np.r_[keys, before.clip(0), after])                 # every jump stays one, however many there are
+    many = np.maximum(1, np.ceil(np.diff(keys)*min(RATE, most/long)-.3)); return np.unique(np.interp(np.arange(many.sum()+1), np.r_[0, np.cumsum(many)], keys).astype("f4")).astype(float)
 
 
 # ---- what there is to take out ------------------------------------------------------------------------------
@@ -549,9 +551,13 @@ def export(what, format="glb", triangles=None, full=False, move=None, kind=None,
     mine = sha256(json.dumps([chosen, source, move if format == "usdz" else None, out.asked], sort_keys=True).encode()).hexdigest()
     with alone(HOME):
         HOME.mkdir(parents=True, exist_ok=True); made = read(HOME/".made.json")
-        file = next(p for p in (HOME/f"{base}{f'-{k}' if k > 1 else ''}.{format}" for k in count(1)) if not os.path.lexists(p) or made.get(p.name) == [mine, stamp(p)])
-        with whole(file) as new: size = glb.write(stage, new) if format == "glb" else usd.write(stage, new, next(iter(plays), None), out.say)
-        put(HOME/".made.json", json.dumps({**{k: v for k, v in made.items() if (HOME/k).exists()}, file.name: [mine, stamp(file)]}))
+        new = HOME/f"{NEW}{os.urandom(6).hex()}-{base}.{format}"
+        try:
+            size = glb.write(stage, new) if format == "glb" else usd.write(stage, new, next(iter(plays), None), out.say)
+            file = next(p for p in (HOME/f"{base}{f'-{k}' if k > 1 else ''}.{format}" for k in count(1)) if not os.path.lexists(p) or made.get(p.name) == [mine, stamp(p)])      # looked for once it is written, as somebody may have saved theirs meanwhile
+            left = stamp(new); os.replace(new, file)
+        finally: new.unlink(missing_ok=True)
+        put(HOME/".made.json", json.dumps({**{k: v for k, v in made.items() if (HOME/k).exists()}, file.name: [mine, left]}))
     same = {**({"kind": kind} if kind else {}), **({"move": move} if move else {})}; other = next(f for f in FORMATS if f != format); lighter = stage.triangles < out.whole*.98
     return {"file": str(file), "opens": f"This .{format} {FORMATS[format]}.", "kind": chosen, "size_mb": round(size/1e6, 2), "triangles": stage.triangles,
             **({"lighter": f"It has {stage.triangles:,} triangles instead of the {out.whole:,} Ashen draws, a size other programs like. Its fine shape is in its pictures. `full` takes every one along, or choose a number with triangles.", "full": ask(format=format, **same, full=True)} if lighter else {}),

@@ -334,9 +334,9 @@ def moves(file, nodes, begin, weights, stem):
                 v[1:] *= np.cumprod(np.where((v[1:]*v[:-1]).sum(1) < 0, -1, 1))[:, None]
                 angle = np.append(np.arccos(np.clip((v[1:]*v[:-1]).sum(1), -1, 1)), 0)
                 mode, slopes = np.where(angle > 1e-4, 4, 1), np.stack((angle, 0*angle), 1)[..., None].repeat(4, 2)
-            elif path == "rotation" and mode == 2:           # these go the way they are written, the long way round too. Only one whose middle is no turn at all has a key with the wrong sign
+            elif path == "rotation" and mode == 2:           # these go the way they are written, the long way round too. Only where the middle is no turn at all, one key and its negative, is there nothing to go by
                 wide, sign = np.diff(t)[:, None]/8, np.ones(len(t))
-                sign[1:] = np.cumprod(np.where(np.linalg.norm(v[:-1]/2+wide*slopes[:-1, 0]+v[1:]/2-wide*slopes[:-1, 1], axis=1) < .02, -1, 1))
+                sign[1:] = np.cumprod(np.where(np.linalg.norm(v[:-1]/2+wide*slopes[:-1, 0]+v[1:]/2-wide*slopes[:-1, 1], axis=1) < 1e-6, -1, 1))
                 v, slopes = v*sign[:, None], slopes*np.stack((sign, np.append(sign[1:], 1)), 1)[..., None]
             mode = np.broadcast_to(mode, len(t))
             rows += [(ch, 0, (t, v[:, k], mode, slopes[:, 0, k], slopes[:, 1, k], np.full((len(t), 2), 1/3))) for k, ch in enumerate(where)]
