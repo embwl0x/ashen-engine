@@ -104,7 +104,7 @@ def same(source, more=False):
 def reader(path):
     """What reads a file. Goes up when it learns something, so the next use of a model reads its file again.
     The two renderers keep materials in their own ways, so each has its own number."""
-    return (13 if LOCAL_IMPORT else 15) if Path(path).suffix.lower() in (".gltf", ".glb") else 1
+    return (14 if LOCAL_IMPORT else 16) if Path(path).suffix.lower() in (".gltf", ".glb") else 1
 
 
 def near(path, own):

@@ -497,10 +497,11 @@ def read(data, path, own=None, *, map_transforms=False):
             continue
         skin, looks = form.skin, form.looks
         solid = skin is None and not looks and not stirred[where].any()
-        once = len(where) == 1
+        once = len(where) == 1 and where[0] not in file.instances
         first = next(iter(shape.sheets), "")
         for node in where:
-            polygons += shape.polygons
+            copies = file.instances[node][0] if node in file.instances else 1
+            polygons += shape.polygons*copies
             keys = one.wears(node) or [None]
             table = [material(k) for k in keys]
             slot = np.where((shape.slots >= 0) & (shape.slots < len(table)), shape.slots, 0).astype("i4")
@@ -575,11 +576,15 @@ def read(data, path, own=None, *, map_transforms=False):
                     if tile and len(pieces) > 1:
                         name += f".{tile}"
                     first_, k_ = name, again.get(name, 2)
-                    while name in taken:
-                        name, k_ = f"{first_}.{k_}", k_+1
+                    for copy in range(copies):
+                        while name in taken:
+                            name, k_ = f"{first_}.{k_}", k_+1
+                        taken.add(name)
+                        part = dict(name=name, mesh=k, node=int(node), paint=slots[kind], still=bool(solid and once), bent=bool(skin) or f"{k}.looks" in arrays)
+                        if node in file.instances:
+                            part["instance"] = copy
+                        parts.append(part)
                     again[first_] = k_
-                    taken.add(name)
-                    parts.append(dict(name=name, mesh=k, node=int(node), paint=slots[kind], still=bool(solid and once), bent=bool(skin) or f"{k}.looks" in arrays))
     if not parts:
         raise Broken("There is no surface to see in this file"+(". It only has "+", ".join(file.skipped) if file.skipped else ""))
     parts = gathered(parts, arrays)
@@ -595,6 +600,17 @@ def read(data, path, own=None, *, map_transforms=False):
     for k, v in T.items():
         arrays["tree."+k] = v
     arrays["tree.own"], arrays["tree.base"] = file.own, file.base
+    for node, (count, rows) in file.instances.items():
+        if node in unseen:
+            continue
+        local = np.tile(np.eye(4), (count, 1, 1))
+        if "ROTATION" in rows:
+            local[:, :3, :3] = matrix(rows["ROTATION"].astype(float))
+        if "SCALE" in rows:
+            local[:, :3, :3] *= rows["SCALE"][:, None, :]
+        if "TRANSLATION" in rows:
+            local[:, :3, 3] = rows["TRANSLATION"]
+        arrays[f"instances.{node}"] = local
     for i, c in enumerate(moves):
         for k in ("channel", "layer", "start", "t", "v", "mode", "slopes", "heavy"):
             arrays[f"clip{i}.{k}"] = c[k]
@@ -782,6 +798,8 @@ class Model:
             mesh, M = self.meshes[k, q["paint"]], np.eye(4)
             if not q["still"]:
                 M = W[i] @ self.own[i]
+                if "instance" in q:
+                    M = M @ self.arrays[f"instances.{i}"][q["instance"]]
             elif pose and f"{k}.nodes" in self.arrays:         # many parts in one mesh, each with its own node
                 if k not in self.each:
                     self.each[k] = np.zeros((len(mesh.positions), 8), "u2")
