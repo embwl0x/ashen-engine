@@ -136,6 +136,11 @@ def _runs(chosen, starts, sizes, most=0, eligible=None):
     return list(zip(first.tolist(), (last - first).tolist()))
 
 
+# The positive cube faces always use the same (way, right, up) as _axes.
+_X, _Y, _Z = np.eye(3)
+_BULB_AXES = ((_X, _Y, _Z), (_Y, -_X, _Z), (_Z, _X, _Y))
+
+
 def _lamp_faces(to, aim):
     """Project caster centers onto one spotlight or the six faces of a bulb."""
     if aim is not None:
@@ -146,10 +151,9 @@ def _lamp_faces(to, aim):
         return
     # The cube faces use signed coordinate axes. Opposite faces share
     # the same transverse extent and have opposite depths.
-    for axis, way in enumerate(np.eye(3)):
+    for axis, (way, right, up) in enumerate(_BULB_AXES):
         across = np.maximum(abs(to[:, (axis+1)%3]), abs(to[:, (axis+2)%3]))
         depth = to[:, axis]
-        right, up = _axes(way)
         yield way, right, up, 1.06, depth, across
         yield -way, -right, up, 1.06, -depth, across
 
@@ -883,12 +887,16 @@ class Renderer:
             local = point - origin
             faces = _lamp_faces(spheres[:, :3]-point, aim)
             for j, (way, right, up, wide, deep, across) in enumerate(faces, start):
+                inside = (deep > near-reach) & (across-wide*deep < reach*np.sqrt(1+wide*wide))
+                # The atlas was cleared once above. Empty faces need no
+                # viewport, projection or caster uniforms.
+                if not (inside & geometry.shades).any():
+                    continue
                 light = np.zeros((4, 4))
                 light[:3, :3] = right/wide, up/wide, way*(far+near)/(far-near)
                 light[3, :3] = way
                 light[:, 3] = -light[:, :3] @ local
                 light[2, 3] -= 2*far*near/(far-near)
-                inside = (deep > near-reach) & (across-wide*deep < reach*np.sqrt(1+wide*wide))
                 ctx.viewport = side*(j % columns), side*(j//columns), side, side
                 self._cast(geometry, geometry.shades, inside, light, origin=origin)
         self._lamplit = key, shade, shades

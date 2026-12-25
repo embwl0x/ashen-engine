@@ -245,6 +245,30 @@ class ShadowBatches(unittest.TestCase):
                 np.testing.assert_array_equal(depth, to @ direction)
                 np.testing.assert_array_equal(across, np.maximum(abs(to @ right), abs(to @ up)))
 
+    def test_empty_bulb_faces_clear_without_caster_draws(self):
+        from unittest.mock import patch
+        from ashen_core import Renderer
+        from studio.direct import Stage
+
+        def draw(z):
+            stage = Stage(0, 1)
+            stage.camera((0, -5, 2), (0, 0, 0), 40)
+            stage.light(power=0)
+            stage.lamp((0, 0, z), power=4)
+            stage.add("box", "#ffffff", (0, 0, 0), (.5, .5, .5))
+            stage.add("box", "#ffffff", (3, 0, 3), (.5, .5, .5), shadow=False)
+            r.render(stage.scene, stage.view)
+            depth = np.frombuffer(r.lamp_maps.read(), "f4").reshape(r._lamp_side, 6, r._lamp_side)
+            return (depth < 1).any(axis=(0, 2)).tolist()
+
+        with Renderer(96, 54, 128, 1, subframes=4) as r:
+            # Move the bulb from below to above. The old +Z map must clear,
+            # and the excluded box on +X should never start a caster pass.
+            self.assertEqual(draw(-3), [False]*4+[True, False])
+            with patch.object(r, "_cast", wraps=r._cast) as cast:
+                self.assertEqual(draw(3), [False]*5+[True])
+                self.assertEqual(cast.call_count, 4)
+
     def test_lamp_depth_survives_large_world_translations(self):
         from ashen_core import Renderer
         from studio.direct import Stage
