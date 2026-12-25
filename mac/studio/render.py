@@ -288,8 +288,9 @@ class Drawing:
         near = times(-1.5*step, -.5*step, .5*step)
         self.passed = {round(k, 6): self.passed.get(round(k, 6)) or self.pose_at(k) for k in near}
         near = [self.passed[round(k, 6)] for k in near]
-        if line := straight(near, high/12):                      # over twice the time a curve strays four times as far, so this is off by three pixels at most
-            ends, within = line[1:], min(1, interval/step)
+        there = [[getattr(o, "known_as", None) for o in scene.objects] for scene, _ in near]
+        if there[0] == there[1] == there[2] and straight(near, high/12):      # over twice the time a curve strays four times as far, so this is off by three pixels at most
+            ends, within = cast(near[1:]), min(1, interval/step)              # without the oldest, which may hold what is gone by now
         else:
             near = [self.pose_at(k) for k in times(-interval/2, 0, interval/2)]
             line, within = straight(near, high/3), 1
