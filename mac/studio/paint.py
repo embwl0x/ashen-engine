@@ -214,7 +214,7 @@ def gather(name, look, shelf, alone, own):
     if "glows" in own:
         glow = np.full(3, float(own["glows"])) if "glow" in pictures or not glow.any() else glow/glow.max()*float(own["glows"])
     samplers = {use: settings for use, settings in look.get("samplers", {}).items() if linked(use)}
-    return dict(samplers=samplers, name="plain" if name is None else name, pictures=pictures, lost=lost, color=[float(v) for v in color], opacity=1-opacity, rough=float(np.clip(rough, .03, 1)), metal=float(np.clip(metal, 0, 1)),
+    return dict(unlit=look.get("unlit", False), samplers=samplers, name="plain" if name is None else name, pictures=pictures, lost=lost, color=[float(v) for v in color], opacity=1-opacity, rough=float(np.clip(rough, .03, 1)), metal=float(np.clip(metal, 0, 1)),
                 glow=[float(v) for v in glow], sheet=look["sheet"], scale=look["scale"], notes=list(look["notes"]), set={k: own[k] for k in ("roughness", "metallic") if k in own},
                 flip=own.get("normals", look["green"] if linked("normal") else None), bumps=look["bumps"] if linked("normal") else 1.,
                 times={c: v for c, v in look["times"].items() if not {"packed", *{"r": ("rough", "gloss"), "m": ("metal",), "a": ("ao",)}[c]} & {*own}}, exact=look["exact"],
@@ -348,7 +348,8 @@ class Paint:
     """What covers a solid: up to four pictures, 16 numbers, and how light passes through it
     (0 not at all, 1 through holes, 2 like glass or gauze)."""
 
-    def __init__(self, pictures, numbers, samplers=None):
+    def __init__(self, pictures, numbers, samplers=None, unlit=False):
+        self.unlit = unlit
         # Saved imports before filter support only have the two wrap modes.
         self.samplers = tuple(tuple(s) + DEFAULT_SAMPLER[len(s):] for s in samplers) if samplers else (DEFAULT_SAMPLER,)*4
         self.pictures, self.numbers, self.veil = pictures, np.asarray(numbers, "f4"), int(numbers[11])
@@ -404,4 +405,4 @@ def restore(here, saved, *, share=False):
     for slots, a in zip(jobs.values(), read):
         for i, j in slots:
             table[i][j] = a
-    return [Paint(p, s["numbers"], s.get("samplers", s.get("wraps"))) for p, s in zip(table, saved)]
+    return [Paint(p, s["numbers"], s.get("samplers", s.get("wraps")), s.get("unlit", False)) for p, s in zip(table, saved)]

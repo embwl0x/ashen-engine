@@ -371,6 +371,7 @@ def look(file, key, shelf):
     mat = file.one("materials", key)
     more, pbr = mat.get("extensions", {}), mat.get("pbrMetallicRoughness", {})
     notes, missing, pictures, places, samplers = [], [], {}, {}, {}
+    unlit = "KHR_materials_unlit" in more
     old = more.get("KHR_materials_pbrSpecularGlossiness")
 
     def picture(use, info, word=None):
@@ -411,7 +412,11 @@ def look(file, key, shelf):
     glow = numbers(mat.get("emissiveFactor"), (0, 0, 0), 3)*float(numbers(more.get("KHR_materials_emissive_strength", {}).get("emissiveStrength"), 1, 0))
     times = {"r": rough, "m": metal}
     shade = mat.get("occlusionTexture")
-    if old is not None:
+    if unlit:
+        # Other maps are fallbacks for viewers without unlit support.
+        picture("base", pbr.get("baseColorTexture"))
+        rough, metal, times = 1., 0., {}
+    elif old is not None:
         color, rough, metal = numbers(old.get("diffuseFactor"), (1, 1, 1, 1), 4), 1-float(numbers(old.get("glossinessFactor"), 1, 0)), 0.
         times = {}
         notes.append("made with specular and gloss, the older way. Metals may look too dark. If so, set its `metallic` and `color`")
@@ -420,23 +425,19 @@ def look(file, key, shelf):
     else:
         picture("base", pbr.get("baseColorTexture"))
         packed = picture("packed", pbr.get("metallicRoughnessTexture"), "metallicroughness")
-    bump = mat.get("normalTexture")
+    bump = None if unlit else mat.get("normalTexture")
     picture("normal", bump)
-    if shade:
+    if shade and not unlit:
         times["a"] = float(np.clip(numbers(shade.get("strength"), 1, 0), 0, 1))
         if picture("ao", shade) == packed and "ao" in pictures and "packed" in pictures and old is None:       # one picture for all three
             pictures["packed"] = pictures.pop("ao")[0], "orm"
-    if glow.any():
+    if glow.any() and not unlit:
         picture("glow", mat.get("emissiveTexture"))
     way = {"MASK": "holes", "BLEND": "soft"}.get(mat.get("alphaMode"), "no")
     opacity = float(np.clip(color[3], 0, 1)) if way != "no" else 1.
-    if glass := float(numbers(more.get("KHR_materials_transmission", {}).get("transmissionFactor"), 0, 0)):
+    if not unlit and (glass := float(numbers(more.get("KHR_materials_transmission", {}).get("transmissionFactor"), 0, 0))):
         way, opacity = "soft" if way == "no" else way, opacity*(1-.85*min(max(glass, 0), 1))
     faint = way != "no" and any(a.get("type") == "VEC4" and (file.rows(k, 4)[:, 3] < .99).any() for a, k in zip(inked, worn))
-    if "KHR_materials_unlit" in more:
-        rough, metal, times = 1., 0., {}
-        pictures = {k: v for k, v in pictures.items() if k == "base"}
-        notes.append("made to show its colors in any light. Here it is lit like everything else")
     if plain := [word for name, word in PLAIN.items() if name in more]:
         notes.append("drawn without its "+", ".join(plain))
     sheet, ox, oy, sx, sy, a = places.get("way", ("0", 0, 0, 1, 1, 0))
@@ -446,7 +447,7 @@ def look(file, key, shelf):
     # Roughness, metal and occlusion share a single finish map.
     if "packed" in samplers and "ao" in samplers and samplers["packed"] != samplers["ao"]:
         notes.append("its shading picture uses the same filtering and edge wrapping as the metallic and roughness picture")
-    return dict(samplers=samplers, pictures=pictures, missing=missing, color=color[:3], tint=color[:3], opacity=opacity, rough=rough, metal=metal, times=times, glow=glow, bright=glow if glow.any() else np.ones(3),
+    return dict(unlit=unlit, samplers=samplers, pictures=pictures, missing=missing, color=color[:3], tint=color[:3], opacity=opacity, rough=rough, metal=metal, times=times, glow=glow, bright=glow if glow.any() else np.ones(3),
                 sheet=sheet, scale=(np.array([[c*sx, -s*sy], [s*sx, c*sy]]), np.array([ox+s*sy, 1-oy-c*sy])), clear=way, cutoff=float(numbers(mat.get("alphaCutoff"), .5, 0)),
                 least=0 if not faint else 2 if way == "soft" else 1, bumps=float(numbers((bump or {}).get("scale"), 1, 0)), green="opengl", exact=True, notes=notes)
 

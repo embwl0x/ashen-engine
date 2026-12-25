@@ -202,6 +202,55 @@ class ImportedModels(unittest.TestCase):
             self.assertFalse(r._paints[id(a)][0].repeat_x)
             self.assertTrue(r._paints[id(b)][0].repeat_x)
 
+    def test_gltf_unlit_keeps_color_and_coverage(self):
+        from ashen_core import Renderer
+        from studio import models
+        from studio.scene import Shot
+        path = panel(self.folder)
+        doc = json.loads(path.read_text())
+        doc["extensionsUsed"] = doc["extensionsRequired"] = ["KHR_materials_unlit"]
+        material = doc["materials"][0]
+        material.update(extensions={"KHR_materials_unlit": {}}, alphaMode="MASK")
+        material["pbrMetallicRoughness"]["baseColorFactor"] = [.45,.74,.92,1.]
+        # PBR fallback pictures should neither be opened nor reported missing.
+        (self.folder/"normal.png").unlink()
+        with Image.open(self.folder/"base.png") as image:
+            pixels = image.convert("RGBA")
+        pixels.paste((0,0,0,0), (2,2,7,5))
+        pixels.save(self.folder/"base.png")
+        path.write_text(json.dumps(doc))
+        name, saved = models.take_in(path)
+        self.assertFalse(saved["meta"]["lost"])
+        self.assertNotIn("lit like everything else", str(saved["meta"]["notes"]))
+        paint = next(iter(models.load(name).meshes.values())).paint
+        self.assertTrue(paint.unlit)
+        self.assertEqual(paint.veil, 1)
+        self.assertEqual(paint.pictures[1:], [None]*3)
+        shots = []
+        for direction, power, ambient in (([0,-1,.4],4,.9), ([0,1,.1],.1,.01)):
+            data = models.stage(name, ([-1,-.1,0],[2,.1,2]), {"clip":"slide"})
+            data["light"].update(direction=direction, power=power, ambient=ambient)
+            shots.append(Shot(data))
+        for lighting in ("raster", "gi"):
+            with Renderer(320,180,128,1,subframes=2,lighting=lighting,gi_samples=1) as r:
+                bright, dark = [r.render(*shot.frame(.35)) for shot in shots]
+                # The color stays put, while the floor visible in the hole changes.
+                np.testing.assert_array_equal(bright[80:100,165:188], dark[80:100,165:188])
+                self.assertGreater(int(dark[90,175,2]), int(dark[90,175,0])+60)
+                self.assertGreater(int(bright[83,123,0]), int(dark[83,123,0])+50)
+
+    def test_unlit_and_lit_maps_keep_separate_draws(self):
+        from ashen_core.renderer import _palette
+        from studio import models
+        from studio.paint import Paint
+        name, _ = models.take_in(panel(self.folder))
+        a = next(iter(models.load(name).meshes.values())).paint
+        b = Paint(a.pictures, a.numbers, unlit=True)
+        c = Paint(a.pictures, a.numbers, unlit=True)
+        palette = _palette([a,b,c], 128)
+        self.assertNotIn(id(a), palette)
+        self.assertEqual(palette[id(b)][1], palette[id(c)][1])
+
     def test_gltf_filters_on_shared_pixels(self):
         from ashen_core import Renderer
         from ashen_core.renderer import _palette
@@ -303,7 +352,7 @@ class ImportedModels(unittest.TestCase):
         mesh = next(iter(models.load(name).meshes.values()))
         np.testing.assert_allclose(mesh.wrap[:, :2], [[.5,.125], [.5,.625], [.75,.625], [.75,.125]], atol=1e-6)
         # A source reimport must refresh UVs saved by the old reader once.
-        saved["source"]["reader"] = 3
+        saved["source"]["reader"] = 4
         (models.folder(name)/"model.json").write_text(json.dumps(saved))
         with patch.object(models.model_, "read", wraps=models.model_.read) as read:
             models.take_in(path)

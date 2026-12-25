@@ -680,7 +680,7 @@ in vec4 vInk;
 uniform sampler2D paletteMap;
 uniform bool usePalette;
 uniform sampler2D paintMap, finishMap, normalMap, glowMap;
-uniform bool hasNormalMap;
+uniform bool hasNormalMap, paintUnlit;
 uniform vec4 paintColor, paintMatter, paintLight;
 uniform int coverage_; // samples a pixel
 #endif
@@ -787,7 +787,15 @@ void main() {
     metalness = finish.g * matter.y;
     crease = mix(1.0, finish.b, matter.z);
     aglow = texture(glowMap, vWrap, bias).rgb * mapLight.rgb;
-    base *= look.rgb;
+    if (paintUnlit) {
+        // KHR_materials_unlit uses only base color, texture and vertex color.
+        // Keep the usual coverage, depth, fog and finishing passes.
+        unlit = true;
+        base = look.rgb;
+        aglow = vec3(0.0);
+        emission = 0.0;
+        roughness = 1.0;
+    } else base *= look.rgb;
     // Thin things have one surface for both sides. Turn it to whoever looks.
     if (dot(n, facet) < 0.0) n = -n;
     if (hasNormalMap) {

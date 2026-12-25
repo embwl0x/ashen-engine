@@ -130,9 +130,9 @@ def take_in(path, change=None, height=None, name=None):
     def stamp(p):
         return [p.stat().st_size, p.stat().st_mtime_ns] if p.is_file() else None
 
-    # Refresh glTF UVs and sampling on the next source import. Saved names still work
+    # Refresh glTF materials on the next source import. Saved names still work
     # without the original file and other formats keep their cache entries.
-    reader = 4 if path.suffix.lower() in (".gltf", ".glb") else 1
+    reader = 5 if path.suffix.lower() in (".gltf", ".glb") else 1
     mark = stamp(path)
     if name is None:
         base = re.sub(r"[^a-z0-9_-]+", "-", path.stem.lower()).strip("-_")[:36] or "model"
@@ -183,7 +183,11 @@ def take_in(path, change=None, height=None, name=None):
         raise Problem("model", str(e)) from None
     except ValueError as e:
         raise Problem("set", str(e)) from None
-    for q, _ in paints:                           # pictures that would not open
+    for (q, _), packed in zip(paints, kept):
+        if q.get("unlit"):
+            packed["unlit"] = True
+            if not LOCAL_IMPORT:
+                q["notes"].append("made to show its colors in any light. Here it is lit like everything else")
         meta["notes"] += [n for n in dict.fromkeys(f"{q['name']}: {n}" for n in q["notes"]) if n not in meta["notes"]]
     np.savez(fresh/"arrays.npz", **arrays)
     near = beside.asked | {source for q, _ in paints for source, _ in q["pictures"].values() if isinstance(source, Path)}

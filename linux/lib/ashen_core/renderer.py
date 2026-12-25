@@ -166,7 +166,7 @@ def _palette(paints, limit):
         seen.add(id(paint))
         if any(a is not None and a.flags.writeable for a in paint.pictures):
             continue
-        groups.setdefault((tuple(map(id, paint.pictures)), paint.samplers), []).append(k)
+        groups.setdefault((tuple(map(id, paint.pictures)), paint.samplers, paint.unlit), []).append(k)
     rows = {}
     for group in groups.values():
         if len(group) > 1 and len(rows)+len(group) <= limit:
@@ -696,6 +696,7 @@ class Renderer:
             _set(program, uniform, tuple(paint.numbers[at:at+4]))
         maps = self._paints[id(paint)]
         _set(program, "hasNormalMap", maps[2] is not None)
+        _set(program, "paintUnlit", paint.unlit)
         for uniform, texture in zip(PAINT_MAPS, maps):
             if uniform in program:
                 (texture or self._white).use(UNITS[uniform])
