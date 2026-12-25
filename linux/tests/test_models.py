@@ -262,6 +262,47 @@ class ImportedModels(unittest.TestCase):
                     else:
                         np.testing.assert_array_equal(actual, expected[k])
 
+    def test_stacked_blend_panels_have_independent_coverage(self):
+        from ashen_core import Renderer
+        from studio import models
+        from studio.direct import Stage
+
+        def sheet(tag, rgb, alpha):
+            folder = self.folder/tag
+            folder.mkdir()
+            path = panel(folder)
+            doc = json.loads(path.read_text())
+            doc["materials"] = [dict(name=tag, extensions={"KHR_materials_unlit": {}}, alphaMode="BLEND",
+                                     pbrMetallicRoughness=dict(baseColorFactor=[*rgb, alpha]))]
+            path.write_text(json.dumps(doc))
+            return models.take_in(path)[0]
+
+        red = sheet("red", [1,0,0], .5)
+        green = sheet("green", [0,1,0], .5)
+        opaque = sheet("opaque", [0,1,0], 1)
+        black = sheet("black", [0,0,0], 1)
+
+        def measure(layers):
+            s = Stage(0, 1)
+            s.light(direction=(0,-1,.05), softness=0)
+            s.camera((0,-4,1), (0,0,1), 42)
+            for i, name in enumerate([*layers, black]):
+                s.model(name, (0,i*.06,0), clip="none", shadow=name != black)
+            r.render(s.scene, s.view)
+            # Average linear green on the panel interior and count covered
+            # texels on the first sun map, relative to an opaque panel.
+            rgb = np.frombuffer(r.mean_target.read(components=3, dtype="f4"), "f4").reshape(90,160,3)
+            depth = np.frombuffer(r.shadow.read(), "f4").reshape(r.shadow.size[::-1])
+            return np.array([rgb[28:62,63:97,1].mean(), np.count_nonzero(depth[:128,:128] < 1)])
+
+        for samples in (1, 4):
+            with self.subTest(samples=samples), Renderer(160,90,128,samples,subframes=8) as r:
+                full = measure([opaque])
+                for n in (1, 2, 3):
+                    # Each red layer halves the remaining green light.
+                    actual = measure([red]*(n-1) + [green])/full
+                    np.testing.assert_allclose(actual, [2.**-n, 1-2.**-n], atol=.035)
+
     def test_gltf_unlit_keeps_color_and_coverage(self):
         from ashen_core import Renderer
         from studio import models

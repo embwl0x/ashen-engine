@@ -58,6 +58,20 @@ layout(std140) uniform CoreView {
 } view;
 
 //// fragment
+#if ASHEN_PAINT
+// Each draw restarts gl_PrimitiveID. Seed from the triangle's position
+// in the shared vertex buffer so separate translucent layers can overlap.
+flat in uint vTriangle;
+uint coverageBits(uvec2 pixel, uint group) {
+    uint x = pixel.x * 0x9e3779b9u + pixel.y * 0x85ebca6bu
+           + vTriangle * 0xc2b2ae35u + group * 0x27d4eb2fu;
+    x ^= x >> 16u;
+    x *= 0x7feb352du;
+    x ^= x >> 15u;
+    x *= 0x846ca68bu;
+    return x ^ (x >> 16u);
+}
+#endif
 // Helpers that Python shots written for Metal may call from their hooks.
 #define saturate(x) clamp((x), 0.0, 1.0)
 #define rsqrt inversesqrt
@@ -327,6 +341,7 @@ uniform vec4 fit;   // scale XY and offset XY of one map in it
 #if ASHEN_PAINT
 in vec2 wrap;
 in vec4 ink;
+flat out uint vTriangle;
 out vec2 vWrap;
 out float vInk;
 #endif
@@ -334,6 +349,7 @@ void main() {
     gl_Position = light * vec4(point, 1.0);
     gl_Position.xy = gl_Position.xy * fit.xy + fit.zw * gl_Position.w;
 #if ASHEN_PAINT
+    vTriangle = uint(gl_VertexID) / 3u;
     vWrap = wrap;
     vInk = ink.a;
 #endif
@@ -356,6 +372,11 @@ void main() {
     slope = clamp(vec2(dFdx(gl_FragCoord.z), dFdy(gl_FragCoord.z)), vec2(-1.0), vec2(1.0));
 #if ASHEN_PAINT
     ivec2 cell = ivec2(gl_FragCoord.xy) & 3;
+    // Keep the ordered thresholds but vary their phase per layer and block.
+    if (paintLight.w > 1.5) {
+        uint phase = coverageBits(uvec2(gl_FragCoord.xy) >> 1u, 0u);
+        cell ^= ivec2(phase & 3u, (phase >> 2u) & 3u);
+    }
     float threshold = paintLight.w > 1.5 ? (order[4 * cell.y + cell.x] + .5) / 16.0 : .5;
     if (texture(paintMap, vWrap).a * paintColor.a * vInk < (paintCutoff >= 0.0 ? paintCutoff : threshold)) discard;
 #endif
@@ -607,6 +628,7 @@ in float optics;
 #if ASHEN_PAINT
 in vec2 wrap;
 in vec4 ink;
+flat out uint vTriangle;
 out vec2 vWrap;
 out vec4 vInk;
 #endif
@@ -645,6 +667,7 @@ void main() {
     vOptics = optics;
     vLocal = local;
 #if ASHEN_PAINT
+    vTriangle = uint(gl_VertexID) / 3u;
     vWrap = wrap;
     vInk = vec4(pow(ink.rgb, vec3(2.2)), ink.a);
 #endif
@@ -830,8 +853,24 @@ void main() {
             solid = mix(solid, 1.0, (1.0 - roughness) * (1.0 - roughness) * pow(1.0 - saturate(abs(dot(n, v))), 5.0));
         if (mapLight.w < 1.5) solid = saturate((solid - .5) / max(fwidth(solid), .004) + .5); // a hole has a sharp edge up close
         // Each layer covers samples of its own choice, so what lies behind shows through in proportion.
-        float die = coreShuffle(fragIn.position.xy + vec2(float(gl_PrimitiveID % 61) * 7.0, 0.0), view.shutter.z);
-        int first = int(fract(die * float(coverage_) * 7.0) * float(coverage_)), covered = 0;
+        float die;
+        int first, covered = 0;
+        if (mapLight.w > 1.5) {
+            // Cycle through four strata. Adjacent triangles use different
+            // permutations of the two frame bits so every relative mask
+            // offset occurs once per cycle, even at exactly half opacity.
+            uint frame = uint(view.shutter.z);
+            uint bits = coverageBits(uvec2(fragIn.position.xy), frame >> 2u);
+            uint a = frame & 1u, b = (frame >> 1u) & 1u;
+            uint order = vTriangle % 3u;
+            uint slot = order == 0u ? a + 2u*b :
+                        order == 1u ? b + 2u*(a ^ b) : (a ^ b) + 2u*a;
+            die = (float(slot ^ (bits & 3u)) + float(bits >> 16u) / 65536.0) * .25;
+            first = int(slot ^ ((bits >> 2u) & 7u)) % coverage_;
+        } else {
+            die = coreShuffle(fragIn.position.xy + vec2(float(gl_PrimitiveID % 61) * 7.0, 0.0), view.shutter.z);
+            first = int(fract(die * float(coverage_) * 7.0) * float(coverage_));
+        }
         for (int k = 0; k < coverage_; ++k)
             if ((float((k + first) % coverage_) + die) < solid * float(coverage_)) covered |= 1 << k;
         if (covered == 0) discard;
