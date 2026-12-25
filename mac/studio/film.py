@@ -156,7 +156,8 @@ def tell(file):
 
 def length(file):
     from .direct import Script
-    print(json.dumps(list(Script(file).data.values())))
+    data = Script(file).data
+    print(json.dumps([data["duration"], data["aspect"]]))
 
 
 def watched(data, want, chosen=False):
@@ -430,7 +431,10 @@ class Film:
             look.setdefault("lighting", "raster")
             # As much blur as the full size, from fewer samples. Where the GPU makes them between two poses, many cost little.
             swept = hasattr(Renderer, "sweep")
-            look.update(subframes=min(12 if swept and look["lighting"] == "raster" else 4, look.get("subframes", PRESETS[look["quality"]].get("subframes", 1))), scale="native")
+            many = look.get("subframes", PRESETS[look["quality"]].get("subframes"))
+            if many:                                  # a lens or a shutter without a number takes the few it needs
+                look["subframes"] = min(12 if swept and look["lighting"] == "raster" else 4, many)
+            look["scale"] = "native"
             if not swept:
                 look["shutter"] = 0
             if look["lighting"] == "gi":
@@ -484,7 +488,7 @@ class Film:
         if self.full["high"] > self.full["wide"] and any(lists):
             with suppress(ValueError):                    # check() says what is wrong with a title
                 laid = iter(alike([_title(t) for one in lists for t in one], self.full["wide"], self.full["high"]))
-                return [[{**t, **{k: v for k, v in dict(text=f["text"], size=round(f["size"], 5)).items() if v != t.get(k, .05)}} for t, f in zip(one, laid)] for one in lists]
+                return [[t if (f["text"], f["size"]) == (t["text"], t.get("size", .05)) else {**t, "laid": {"text": f["text"], "size": round(f["size"], 6)}} for t, f in zip(one, laid)] for one in lists]
         return lists
 
     def words(self, start, frames):
@@ -544,7 +548,10 @@ def helper():
             task = json.loads(line)
             if "draws" in task:
                 job, (w, h) = task, task["size"]
-                draws = [next((d for q, d in ready if q == one), None) or _Drawn(one, job, open_) for one in job["draws"]]
+                draws = []
+                for one in job["draws"]:              # each stands for one layer, also where a shot blends into itself
+                    k = next((k for k, (q, _) in enumerate(ready) if q == one), None)
+                    draws.append(_Drawn(one, job, open_) if k is None else ready.pop(k)[1])
                 ready = list(zip(job["draws"], draws))
                 said(ready=True)
                 continue
@@ -629,7 +636,8 @@ class _Drawn:
 
 
 def _title(one):
-    return title(**{k: tuple(v) if isinstance(v, list) else v for k, v in one.items() if k not in ("at", "seconds", "fade", "show")})
+    told = title(**{k: tuple(v) if isinstance(v, list) else v for k, v in one.items() if k not in ("at", "seconds", "fade", "show", "laid")})
+    return dict(told, **one.get("laid", {}))
 
 
 def _fade(images, share, dim):
@@ -882,10 +890,10 @@ def track(film, plan, cues):
     from .watch import heavy, overall
     # As loud as films online, unless that asks for more than a quiet piece can bear. That goes by the mix at its normal
     # strength, so music or effects that are turned down stay down. What is turned up only moves ahead of the rest.
-    usual = whole
+    usual, edges = whole, np.cumsum([len(b) for b in whole])[:-1]      # a mix with clips comes in blocks of its own
     for part, level in ((parts[k], plan.get(k, 1)) for k in parts):
         if part and 0 < level < 1:
-            usual = [b+p*np.float32(1/level-1) for b, p in zip(usual, part)]
+            usual = [b+p*np.float32(1/level-1) for b, p in zip(usual, np.split(np.concatenate(part), edges))]
     loud = max(overall(heavy(mix, sound.RATE)) for mix in ((whole,) if usual is whole else (whole, usual)))
     lift = 10**(min(9, -14.5-loud)/20) if any(b.any() for b in whole) else 1
     return sound.limited(b*np.float32(lift) for b in whole)
