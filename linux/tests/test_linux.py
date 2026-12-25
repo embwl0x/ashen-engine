@@ -336,6 +336,31 @@ class ScreenLighting(unittest.TestCase):
         # Treating the occluded back face as a visible exit gives equal reds.
         self.assertGreater(reds[0] - reds[1], 20)
 
+    def test_camera_inside_glass_sees_tinted_wall(self):
+        from ashen_core import Renderer
+        from studio.direct import Stage
+
+        def draw(r, distance, wall=4, color="#ffffff"):
+            s = Stage(0, 1)
+            s.camera((0,0,0), (0,4,0), 75, near=.025, far=50)
+            s.light(direction=(.2,-1,.5), ambient=0, power=0, fog=0)
+            s.add("box", color, (0,wall,-6), (14,.1,12), emission=1, shadow=False)
+            s.add("box", "#f4f8ff", (0,0,-4), (8,2*distance,8), transmission=1, roughness=.02, shadow=False)
+            return r.render(s.scene, s.view, shadows=False)[27].astype(int)
+
+        for mode in ("raster", "gi", "reflections"):
+            with self.subTest(mode=mode), Renderer(96,54,128,1,lighting=mode,gi_samples=1,subframes=2,bloom=0) as r:
+                near = draw(r, .25)
+                far = draw(r, 2)
+                self.assertGreater(near[48,0]-far[48,0], 40)
+                self.assertGreater(far[48,2]-far[48,0], 50)
+                # Moving a uniform wall beyond the exit cannot change the glass path.
+                np.testing.assert_allclose(far[48], draw(r, 2, wall=6)[48], atol=2)
+                red = draw(r, .25, color="#ff0000")
+                self.assertGreater(near[48,2]-red[48,2], 80)
+                # Beyond the critical angle only internal reflection remains.
+                np.testing.assert_allclose(near[:6], red[:6], atol=2)
+
     def test_glass_path_ends_at_opaque_surface(self):
         from ashen_core import Renderer
         from studio.direct import Stage
