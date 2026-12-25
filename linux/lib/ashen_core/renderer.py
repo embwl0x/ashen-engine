@@ -210,6 +210,11 @@ class Renderer:
             default = sections(SOURCE.read_bytes())
             self._builtin_sky = all(stage_source(self._parts, stage) == stage_source(default, stage)
                                     for stage in PROGRAMS["sky"])
+            # Depth-tested multisample sky draws can be slower on llvmpipe.
+            self._sky_last = self._builtin_sky and not describe(ctx.info)[1]
+            if self._sky_last:
+                self._parts["sky.vert"] = "#define ASHEN_FAR_SKY 1\n" + self._parts["screen.vert"]
+                programs["sky"] = ("sky.vert", "sky.frag")
             self._sky_key = None
             # A shot's hook can turn anything into metal.
             self._anywhere = self._parts["surface.frag"].count("metalness") > default["surface.frag"].count("metalness")
@@ -720,11 +725,18 @@ class Renderer:
                     _set(programs[name], "seen", seen)
             if fresh:
                 target.clear(0, 0, 0, 0, depth=1)
-                ctx.disable(gl.DEPTH_TEST)
-                self.empty.render(vertices=3)
+                if not self._sky_last:
+                    ctx.disable(gl.DEPTH_TEST)
+                    self.empty.render(vertices=3)
             ctx.enable(gl.DEPTH_TEST)
             mirror.use(2)
             self._render("surface", geometry, chosen)
+            if fresh and self._sky_last:
+                # Shade the sky only where no surface wrote depth. Keep custom
+                # skies in their original pass so hooks still see the same z.
+                ctx.depth_func = "=="
+                self.empty.render(vertices=3)
+                ctx.depth_func = "<"
 
         mirrored = self.dummy
         if reflected is not None:

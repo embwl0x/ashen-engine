@@ -490,6 +490,9 @@ void main() {
     vec2 p = vec2(float((gl_VertexID << 1) & 2), float(gl_VertexID & 2)) * 2.0 - 1.0;
     ndc = p;
     gl_Position = vec4(p, 0.0, 1.0);
+#if ASHEN_FAR_SKY
+    gl_Position.z = 1.0;
+#endif
 }
 
 //// sky.frag

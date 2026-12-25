@@ -249,6 +249,35 @@ class ScreenLighting(unittest.TestCase):
                 occlusion = raw / 255
         return pixels, device, occlusion
 
+    def test_gpu_sky_only_passes_uncovered_samples(self):
+        from unittest.mock import patch
+        from ashen_core import Renderer
+        from studio.direct import Stage, shader
+        stage = Stage(0, 1)
+        stage.light(clouds=.8, stars=.9)
+        stage.add("sphere", "#886644", (0, 0, 1), .8)
+        stage.camera((0, -4, 1), (0, 0, 1.5), 45)
+        # A no-op sky hook keeps the original sky-first path and fragment depth.
+        custom = shader({"GLSL_SKY": "if (fragIn.position.z != .5) sky = vec3(1.0);"})
+        for samples in (1, 4):
+            # Exercise both draw orders even on software-only CI.
+            with self.subTest(samples=samples), patch("ashen_core.renderer.describe", return_value=("GPU", False)):
+                with Renderer(96, 54, 128, samples, source=custom, bloom=0) as reference:
+                    expected = reference.render(stage.scene, stage.view)
+                with Renderer(96, 54, 128, samples, bloom=0) as r:
+                    query = r.ctx.query(samples=True)
+                    draw = r.empty.render
+
+                    def count(**kwargs):
+                        with query:
+                            draw(**kwargs)
+
+                    with patch.object(r.empty, "render", count):
+                        actual = r.render(stage.scene, stage.view)
+                    self.assertGreater(query.samples, 0)
+                    self.assertLess(query.samples, 96*54*samples)
+                    np.testing.assert_array_equal(actual, expected)
+
     def test_panorama_reuse_and_sky_changes(self):
         from unittest.mock import patch
         from ashen_core import Renderer
