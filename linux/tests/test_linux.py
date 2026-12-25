@@ -752,6 +752,37 @@ class ScreenLighting(unittest.TestCase):
                     self.assertLess(np.abs(draw(k) - reference).mean(), .005)
                 self.assertEqual(r.ctx.error, "GL_NO_ERROR")
 
+    def test_local_lamps_and_shadow_maps_move_with_camera(self):
+        from ashen_core import Renderer
+        from studio.direct import Stage
+
+        def draw(k, kind, shadows):
+            s = Stage(0, 1)
+            s.camera((k, k-1, k+.5), (k, k, k+.125), 44, near=.015625, far=32)
+            # Off-grid endpoints and a glossy surface expose rounding in both
+            # the shadow projection and the apparent length of a tube.
+            point = (k-.213, k-.35, k+.49)
+            s.light(power=.12 if kind == "area" else 0, area_position=point,
+                    area_radius=.022 if kind == "area" else 0, ambient=.012, fog=0,
+                    horizon=(.01,)*3, zenith=(.01,)*3)
+            if kind != "area":
+                s.lamp(point, "#ff9821", power=.12, radius=.022, spread=47,
+                       to=(k+.36, k+.12, k+.422) if kind == "tube" else None,
+                       aim=(k, k, k) if kind == "spot" else None)
+            s.add("box", "#999999", (k, k, k-.125), (3, 3, .125), roughness=.4)
+            s.add("sphere", "#efefef", (k, k, k+.15625), .15625, roughness=.11, metallic=.85)
+            return r.render(s.scene, s.view, shadows=shadows).astype(int)
+
+        for mode in ("raster", "gi"):
+            with Renderer(160, 90, 128, 1, lighting=mode, gi_samples=2, bloom=0, subframes=4) as r:
+                for kind in ("bulb", "spot", "area", "tube"):
+                    for shadows in (False, True):
+                        with self.subTest(mode=mode, kind=kind, shadows=shadows):
+                            reference = draw(0, kind, shadows)
+                            self.assertGreater(reference.max(), 80)
+                            self.assertLess(np.abs(draw(262144, kind, shadows) - reference).mean(), .01)
+                self.assertEqual(r.ctx.error, "GL_NO_ERROR")
+
     def test_custom_composition_keeps_world_camera(self):
         from ashen_core import Renderer
         from studio.direct import Stage
@@ -762,7 +793,7 @@ class ScreenLighting(unittest.TestCase):
         source = start + """//// compose.frag
 out vec4 fragColor;
 void main() {
-    fragColor = vec4(view.eyeAndPlane.x > 1000.0 ? 1.0 : 0.0, 0.0, 0.0, 1.0);
+    fragColor = vec4(view.eyeAndPlane.x > 1000.0 && view.lamps[0].from.x > 1000.0 && view.lamp.x > 1000.0 ? 1.0 : 0.0, 0.0, 0.0, 1.0);
 }
 //// air.frag""" + end
         with Renderer(96, 54, 128, 1, lighting="gi", gi_samples=1, source=source, bloom=0) as r:
@@ -770,6 +801,8 @@ void main() {
                 s = Stage(0, 1)
                 s.camera((k, -4, 1), (k, 0, 0), 44)
                 s.add("box", "#ffffff", (k, 0, 0))
+                s.light(area_position=(k, -1, 2), area_radius=.1)
+                s.lamp((k, -2, 1), "#ffffff", power=.2)
                 red = r.render(s.scene, s.view, shadows=False)[..., 0]
                 self.assertEqual(red.mean() > 100, k > 0)
             self.assertEqual(r.ctx.error, "GL_NO_ERROR")

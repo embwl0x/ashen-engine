@@ -44,8 +44,8 @@ FILM = {"integrate": ("screen.vert", "integrate.frag"), "highlights": ("screen.v
 SCREEN = {"light": ("screen.vert", "light.frag"), "ao": ("screen.vert", "ao.frag"), "ssr": ("screen.vert", "ssr.frag"),
           "gi": ("screen.vert", "gi.frag"), "compose": ("screen.vert", "compose.frag")}
 SHARED = {"ssr.frag": ("trace",), "gi.frag": ("trace",), "air.frag": ("shadows",), "surface.frag": ("shadows", "thickness", "trace", "looking")}
-VIEW_VECTORS = 359
 LAMPS, ROW, ROWS = 64, 8, 6  # lamps in a scene, and the lamp maps in one picture
+VIEW_VECTORS = 360 + 3 * LAMPS + 1
 VERTEX = "3f 3f 3f 3f 1f 1f 1f 1f"
 ATTRIBUTES = ("point", "normal", "albedo", "finish", "reflection", "emission", "tag", "optics")
 LOCAL = " 3f", ("local",)  # only for a hook that reads in.local
@@ -615,6 +615,11 @@ class Renderer:
         lamps = np.asarray(getattr(scene, "lamps", ()), "f4").reshape(-1, 4, 4)
         if len(lamps) > LAMPS or not np.isfinite(lamps).all():
             raise ValueError(f"Use up to {LAMPS} lamps with finite settings")
+        # Keep the original endpoints through shadow selection and reordering
+        # when the camera grid origin can differ from zero.
+        if len(lamps) and (np.abs(eye) >= 8).any():
+            lamps = lamps.astype(float)
+            lamps[:, :2, :3] = np.asarray(scene.lamps, float).reshape(lamps.shape)[:, :2, :3]
         self._load(geometry)
         area = *getattr(scene, "area_position", (0, 0, 0)), getattr(scene, "area_radius", 0)
         # An area emitter uses the lamp atlas instead. Keep geometry.sun
@@ -645,6 +650,13 @@ class Renderer:
             values[354:358] = inverse.T
             # Subtract before the float32 upload, including for the reflected eye.
             values[358] = (*(position - origin), plane - origin[2])
+            # Keep the world-space lamp slots for custom hooks and air.
+            values[359, :3] = area[:3] - origin
+            if shades[1]:
+                values[360+2*LAMPS:, :3] = shade[:, :3] - origin
+            if len(lamps):
+                ends = lamps[:, :2, :3].reshape(-1, 3)
+                values[360:360+len(ends), :3] = ends - origin
             values[8:12] = light.T
             values[12:22] = [
                 (*position, plane), (*direction, scene.sun.power), (*color, scene.ambient),
@@ -705,8 +717,7 @@ class Renderer:
             inputs = {"caster": [(buffer, "3f 64x" if self._local else "3f 52x", "point")], "surface": [(buffer, layout, *names)]}
             wrap = [(own(ctx.buffer(geometry.extra.tobytes())), "2f 4f1", "wrap", "ink")] if geometry.extra is not None else None
             for name, content in inputs.items():
-                if name == "surface":
-                    content += correction
+                content += correction
                 self._vaos[name] = own(ctx.vertex_array(self._program(name), content, skip_errors=True))
                 if wrap:
                     self._vaos[name+" paint"] = own(ctx.vertex_array(self._program(name+" paint"), content+wrap, skip_errors=True))
@@ -741,9 +752,11 @@ class Renderer:
         for first, count in _runs(chosen & plain, geometry.starts, geometry.sizes, most):
             self._vaos[name].render(vertices=count, first=first)
 
-    def _cast(self, geometry, eligible, visible, light, fit=(1, 1, 0, 0)):
+    def _cast(self, geometry, eligible, visible, light, fit=(1, 1, 0, 0), origin=(0., 0., 0.)):
         for name in ("caster", "caster paint"):
             if name in self.programs:
+                _set(self.programs[name], "casterOrigin", origin)
+                _set(self.programs[name], "correctCaster", geometry.corrected and any(origin))
                 self.programs[name]["light"].write(np.asarray(light, "f4").T.tobytes())
                 self.programs[name]["fit"].value = tuple(map(float, fit))
         chosen = eligible & visible
@@ -872,7 +885,7 @@ class Renderer:
 
         A spotlight takes one map and any other lamp six. When a scene has more than fit, they take
         turns through the exposure, each time brighter by as much. Lamps past that cast no shadow."""
-        shade, total = np.zeros((LAMPS+1, 4), "f4"), self._subframes
+        shade, total = np.zeros((LAMPS+1, 4), float), self._subframes
         shade[:, 3] = -1
         none = ROW, 0, 1, 2
         if not i:
@@ -912,7 +925,8 @@ class Renderer:
                 point, aim, size = np.array(area[:3])+ball*area[3], None, 6
             else:
                 point = lamps[k, 0, :3]+(lamps[k, 1, :3]-lamps[k, 0, :3])*u+ball*lamps[k, 0, 3]
-                aim, size = (lamps[k, 3] if maps[k] == 1 else None), maps[k]
+                # Keep the cone width in shader precision even for double-precision endpoints.
+                aim, size = (lamps[k, 3].astype("f4", copy=False) if maps[k] == 1 else None), maps[k]
             shade[k] = *point, first
             ways = [(aim[:3].astype(float), 1.04*np.sqrt(1-aim[3]**2)/aim[3])] if aim is not None else \
                    [(np.eye(3)[a]*side, 1.06) for a in range(3) for side in (1, -1)]
@@ -933,16 +947,19 @@ class Renderer:
             self.lamp_target.clear(depth=1)
             for j, point, way, wide in views:
                 right, up = _axes(way)
+                # Keep each perspective map near its emitter. Legacy casters use world space.
+                origin = np.rint(point / 16) * 16 if "casterOrigin" in self.programs["caster"] else np.zeros(3)
+                local = point - origin
                 light = np.zeros((4, 4))
                 light[:3, :3] = right/wide, up/wide, way*(far+near)/(far-near)
                 light[3, :3] = way
-                light[:, 3] = -light[:, :3] @ point
+                light[:, 3] = -light[:, :3] @ local
                 light[2, 3] -= 2*far*near/(far-near)
                 to, reach = spheres[:, :3]-point, spheres[:, 3]
                 deep = to @ way
                 inside = (deep > near-reach) & (np.maximum(abs(to @ right), abs(to @ up))-wide*deep < reach*np.sqrt(1+wide*wide))
                 ctx.viewport = side*(j % columns), side*(j//columns), side, side
-                self._cast(geometry, geometry.shades, inside, light)
+                self._cast(geometry, geometry.shades, inside, light, origin=origin)
             self._lamplit = now
         return lamps, shade, shades
 

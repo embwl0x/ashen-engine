@@ -59,6 +59,9 @@ layout(std140) uniform CoreView {
     mat4 localCamera;
     mat4 inverseLocalCamera;
     vec4 localEyeAndPlane;
+    vec4 localArea;
+    vec4 localLampEnds[128]; // two camera-relative endpoints per lamp
+    vec4 localShade[65];
 } view;
 
 //// fragment
@@ -115,7 +118,7 @@ struct CoreEmitter {
 CoreEmitter coreEmitter(vec3 point) {
     vec3 energy = view.directionAndPower.w * view.sunlightAndAmbient.xyz;
     if (view.lamp.w <= 0.0) return CoreEmitter(view.directionAndPower.xyz, energy, 0.0);
-    vec3 d = view.lamp.xyz - point;
+    vec3 d = view.localArea.xyz - point;
     float d2 = dot(d, d), radius = view.lamp.w;
     vec3 axis = d2 > 1e-10 ? d * inversesqrt(d2) : view.directionAndPower.xyz;
     return CoreEmitter(axis, energy / max(.01, d2 + radius * radius), radius * inversesqrt(d2 + radius * radius));
@@ -340,7 +343,7 @@ vec3 coreOpen(vec3 from, vec3 dir) {
     vec3 sky = coreLinear(mix(view.horizonAndFog.xyz, view.zenithAndTime.xyz, pow(saturate(dir.z), .58)));
     if (view.lamp.w <= 0.0)
         return sky + pow(saturate(dot(dir, view.directionAndPower.xyz)), 340.0) * view.directionAndPower.w * view.sunlightAndAmbient.xyz;
-    vec3 to = view.lamp.xyz - from;
+    vec3 to = view.localArea.xyz - from;
     float along = dot(dir, to), radial = length(to - dir * along) / view.lamp.w;
     return along > 0.0 && radial < 1.0 ? view.sunlightAndAmbient.xyz * (view.directionAndPower.w / max(.02, view.lamp.w * view.lamp.w) *
            (1.0 - smoothstep(.86, 1.0, radial))) : sky;
@@ -359,6 +362,9 @@ vec3 coreGloss(vec3 n, vec3 v, vec3 l, float wide, vec3 face) {
 
 //// caster.vert
 in vec3 point;
+uniform vec3 casterOrigin;
+uniform bool correctCaster;
+in vec3 pointError;
 uniform mat4 light; // the sun's or a lamp's view of the scene
 uniform vec4 fit;   // scale XY and offset XY of one map in it
 #if ASHEN_PAINT
@@ -368,7 +374,9 @@ out vec2 vWrap;
 out float vInk;
 #endif
 void main() {
-    gl_Position = light * vec4(point, 1.0);
+    vec3 localPoint = point - casterOrigin;
+    if (correctCaster) localPoint += pointError;
+    gl_Position = light * vec4(localPoint, 1.0);
     gl_Position.xy = gl_Position.xy * fit.xy + fit.zw * gl_Position.w;
 #if ASHEN_PAINT
     vWrap = wrap;
@@ -483,11 +491,11 @@ float corePlainSun(vec3 p) {
 float lampSeen(int i, vec3 p, vec3 n, vec2 dice, int taps) {
     vec4 from = view.shade[i];
     if (from.w < 0.0) return 1.0;
-    vec3 d = p - from.xyz, f = vec3(0.0);
+    vec3 d = p - view.localShade[i].xyz, f = vec3(0.0);
     int map = int(from.w);
     bool area = i == 64;
     vec4 aim = area ? vec4(-1.0) : view.lamps[i].aim;
-    float wide = 1.06, size = area ? view.lamp.w : view.lamps[i].from.w + .3 * length(view.lamps[i].to.xyz - view.lamps[i].from.xyz);
+    float wide = 1.06, size = area ? view.lamp.w : view.lamps[i].from.w + .3 * length(view.localLampEnds[2*i+1].xyz - view.localLampEnds[2*i].xyz);
     if (aim.w >= .5) {
         f = aim.xyz;
         wide = 1.04 * sqrt(1.0 - aim.w * aim.w) / aim.w;
@@ -847,7 +855,7 @@ void main() {
     if (vFinish.z < -7.5 && vFinish.z > -8.5 && vFinish.x < .5) { unlit = true; base = onScreen(vAlbedo); }
     // ASHEN_MATERIAL
     if (clear > 0.0 && coreShuffle(fragIn.position.xy, view.shutter.z) < clear) discard;
-    CoreEmitter emitter = coreEmitter(p);
+    CoreEmitter emitter = coreEmitter(vCameraPoint);
     vec3 light = emitter.direction;
     float nl = max(dot(n, light), 0.0);
     float spread = emitter.spread;
@@ -859,7 +867,7 @@ void main() {
             nl = edge * edge / (4.0 * spread);
         }
         lit = !unlit && facingLight > -max(.4, spread) ?
-              lampSeen(64, p, facet, vec2(coreShuffle(fragIn.position.xy + 11.0, view.shutter.z), coreShuffle(fragIn.position.yx + 23.0, view.shutter.z)), 12) : 1.0;
+              lampSeen(64, vCameraPoint, facet, vec2(coreShuffle(fragIn.position.xy + 11.0, view.shutter.z), coreShuffle(fragIn.position.yx + 23.0, view.shutter.z)), 12) : 1.0;
     }
 #if ASHEN_PAINT
     // A coarse face that turns from the light goes dark by itself, before its rounded normal says so.
@@ -954,8 +962,10 @@ void main() {
         int target = 0;
         for (int i = 0; i < int(view.room.x); ++i) {
             CoreLamp lamp = view.lamps[i];
+            lamp.from.xyz = view.localLampEnds[2*i].xyz;
+            lamp.to.xyz = view.localLampEnds[2*i+1].xyz;
             float far2;
-            vec3 d = lampPoint(lamp, p, two.x, two.y, far2) - p;
+            vec3 d = lampPoint(lamp, vCameraPoint, two.x, two.y, far2) - vCameraPoint;
             float d2 = dot(d, d), facingLamp = dot(n, d) * inversesqrt(d2);
             vec3 e = lampLight(lamp, d * inversesqrt(d2), far2);
             if (facingLamp <= 0.0 || max(e.r, max(e.g, e.b)) * facingLamp < .0004) continue;
@@ -966,7 +976,7 @@ void main() {
 #else
             // A tube leaves one clean streak, however few of its points are tried.
             float gain;
-            vec3 g = lampGlint(lamp, p, seen_, wide, gain), way = normalize(g);
+            vec3 g = lampGlint(lamp, vCameraPoint, seen_, wide, gain), way = normalize(g);
             vec3 glint = share_ > 0.0 ? lampLight(lamp, way, dot(g, g)) * gain * coreGloss(n, v, way, wide, face) : vec3(0.0);
 #if ASHEN_PAINT
             e = (e * facingLamp * base * (1.0 - metalness) + glint) / float(max(draws, looks));
@@ -982,9 +992,9 @@ void main() {
                 else dice = saturate((dice * total - share) / max(1e-9, total - share));
                 continue;
             }
-            direct += e * lampSeen(i, p, facet, turn, 4);
+            direct += e * lampSeen(i, vCameraPoint, facet, turn, 4);
         }
-        if (chance > 0.0) direct += drawn * (total / chance) * lampSeen(target, p, facet, turn, 6);
+        if (chance > 0.0) direct += drawn * (total / chance) * lampSeen(target, vCameraPoint, facet, turn, 6);
     }
     direct += emission * base + aglow;
     bool water = abs(roughness - .55) < 1e-4 || abs(roughness - .7) < 1e-4; // a mirror nobody called rough or smooth
@@ -997,7 +1007,7 @@ void main() {
     float coat = mirrorMode != 0.0 ? 0.0 : vReflection * (.20 + .79 * pow(1.0 - saturate(abs(dot(n, v))), 2.0));
     if (!unlit && max(sharp_, coat) > .001) {
         vec3 ideal = reflect(-v, facing), found = seen == 1 ? coreMirror(vCameraPoint, v, facing, water && coat > 0.0 ? 0.0 : roughness, false) :
-                     mix(around / max(crease, 1e-3), coreOpen(p, ideal), smoothstep(-.04, .04, ideal.z));
+                     mix(around / max(crease, 1e-3), coreOpen(vCameraPoint, ideal), smoothstep(-.04, .04, ideal.z));
         radiance += mirrored * sharp_ * (found * mix(1.0, crease, .5) - around);
         radiance = mix(radiance, found, coat);
     }
@@ -1269,7 +1279,7 @@ vec3 coreTaken(vec2 uv, float lod) {
 vec3 coreMissed(vec3 p, vec3 dir, float rough) {
     vec2 low = vec2(gl_FragCoord.x / view.viewportAndFlags.x, .04);
     vec3 ground = textureLod(depthMap, low, 0.0).r < 1.0 ? coreTaken(low, max(0.0, log2(view.viewportAndFlags.y) - 4.0)) : coreAround(dir, rough);
-    return mix(ground, coreOpen(view.cameraOrigin.xyz + p, dir), smoothstep(-.04, .04, dir.z));
+    return mix(ground, coreOpen(p, dir), smoothstep(-.04, .04, dir.z));
 }
 
 vec3 coreMirror(vec3 p, vec3 v, vec3 facing, float rough, bool inGlass) {
@@ -1622,7 +1632,7 @@ void main() {
             // Dust hangs in slow clouds.
             float t = view.zenithAndTime.w;
             float dust = .45 + 1.1 * coreGrain(place * 1.3 + vec3(t * .10, 0.0, -t * .16)) * (.6 + .8 * coreGrain(place * 4.1 - vec3(0.0, t * .12, 0.0)));
-            sum += drawn * (total / chance) * dust * lampSeen(target, place, vec3(0.0), vec2(coreShuffle(at + 29.0, turn), .5), 1);
+            sum += drawn * (total / chance) * dust * lampSeen(target, place - view.cameraOrigin.xyz, vec3(0.0), vec2(coreShuffle(at + 29.0, turn), .5), 1);
         }
     }
     vec4 c = texelFetch(litMap, g, 0);
