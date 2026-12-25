@@ -3,6 +3,7 @@
 The same five functions as mac/media.py, which a Mac runs on its own encoders.
 linux/main.py puts the pinned FFmpeg on PATH.
 """
+from math import lcm
 from pathlib import Path
 import re
 import subprocess
@@ -64,9 +65,9 @@ def _index(result):
             if exact and abs(fps/exact-1)<.0004:
                 fps = exact
                 # An exact average can hide variable frame durations. Snap
-                # only a missing duration or rounding within one clock tick.
+                # only a missing duration or rounding to the nearest clock tick.
                 nominal = float(times[0]+len(times)/fps)
-                if not order[-1,1] or abs(nominal-end) <= up/down+1e-9:
+                if not order[-1,1] or abs(nominal-end) <= .5*up/down+1e-9:
                     found["seconds"] = nominal
                 break
         fps = round(float(fps),5)
@@ -166,9 +167,19 @@ def join(paths, dest, sound=None):
         del probe
     if not movies or not movies[0][0]["width"]:
         raise RuntimeError("There are no frames to join.")
-    first,_,scale,settings = movies[0]
+    first,_,_,settings = movies[0]
     if any(m[key]!=first[key] for m,*_ in movies for key in ("codec","width","height","fps")):
         raise RuntimeError("The movies differ. Make them all with the same size, frame rate, codec and colour.")
+    # The first track can be too coarse for a later variable-rate clip.
+    # Keep every input tick when possible. Concat offsets use microseconds,
+    # so avoid an unbounded common multiple for unrelated track clocks.
+    clocks = {m[2] for m in movies}
+    scale = max(clocks)
+    for clock in clocks:
+        scale = lcm(scale, clock)
+        if scale > 1_000_000:
+            scale = max(1_000_000, max(clocks))
+            break
     ends = np.cumsum([m["seconds"] for m,*_ in movies])
 
     def write(staging):

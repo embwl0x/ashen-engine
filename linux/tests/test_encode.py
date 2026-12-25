@@ -340,6 +340,35 @@ class RealMovies(Fresh):
         self.assertFalse(movie.exists())
         self.assertFalse(list(self.folder.glob(".media-*")))
 
+    def test_join_keeps_short_frames_and_variable_rate_cuts(self):
+        encode.ffmpeg()
+        # Both tracks average 24 fps from first to last presentation time.
+        # Neither clock can represent all the other track's timestamps.
+        clips = []
+        frames = np.repeat(np.arange(1, 49, dtype=np.uint8)*5, 64*36*3)
+        for clock, expression in ((48, "if(lt(N,47),2*N+mod(N,2),2*N)"),
+                                  (120, "if(lt(N,23),N*9,188+N)")):
+            path = self.folder / f"variable-{clock}.mp4"
+            media.run(["-f", "rawvideo", "-pix_fmt", "rgb24", "-s", "64x36", "-framerate", clock,
+                       "-i", "pipe:0", "-vf", f"setpts='{expression}'", "-fps_mode", "passthrough",
+                       "-c:v", "libx264", "-bf", 0, "-video_track_timescale", clock, path],
+                      input=frames.tobytes())
+            info, times, *_ = media.look(path)
+            self.assertEqual(info["fps"], 24)
+            # The final frame lasts one tick, even when that's only one
+            # tick away from the duration implied by the average rate.
+            end = 47/24 + 1/clock
+            self.assertAlmostEqual(info["seconds"], end)
+            clips.append((path, times, end, list(media.frames(path, 64, 36))))
+        for i, (a, b) in enumerate((clips, clips[::-1])):
+            joined = self.folder / f"cuts-{i}.mp4"
+            media.join([a[0], b[0], a[0]], joined)
+            info, times, *_ = media.look(joined)
+            expected = np.concatenate((a[1], b[1]+a[2], a[1]+a[2]+b[2]))
+            np.testing.assert_allclose(times, expected, rtol=0, atol=1e-6)
+            self.assertAlmostEqual(info["seconds"], 2*a[2]+b[2])
+            np.testing.assert_array_equal(list(media.frames(joined, 64, 36)), a[3]+b[3]+a[3])
+
     def test_join_preserves_frames_with_different_track_clocks(self):
         def decoded(path):
             return media.run(["-i", path, "-map", "0:v:0", "-fps_mode", "passthrough",
