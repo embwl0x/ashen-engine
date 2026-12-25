@@ -234,6 +234,11 @@ class Renderer:
         rank = np.arange(subframes)
         order = lambda step: np.argsort(np.argsort((rank * step) % 1))
         self._offsets = (np.column_stack((order(.754877666), order(.569840291))) + .5) / subframes - .5
+        # Spread consecutive poses along the viewing ray. Gray code before
+        # bit reversal keeps even and odd poses from occupying separate halves.
+        # Rank the keys to cover non-power-of-two exposures too (128 poses max).
+        reverse = [int(f"{i ^ (i >> 1):07b}"[::-1], 2) for i in range(subframes)]
+        self._air_order = np.argsort(np.argsort(reverse))
         self._bloom, self._detail = bloom or 0, detail
         self._film = subframes > 1 or bloom is not None or detail > 0
         self._linear = self._film or exposure != 0 or bool(self._screen)
@@ -616,7 +621,7 @@ class Renderer:
         def view(matrix, position, mirror_mode):
             # Same layout as CoreView in Core.metal and core.glsl, column-major matrices.
             values = np.zeros((VIEW_VECTORS, 4), "f4")
-            values[22, :3] = len(lamps), getattr(scene, "air", 0), sun_visibility
+            values[22] = len(lamps), getattr(scene, "air", 0), sun_visibility, self._air_order[i]
             values[23:27] = levels
             values[27:27+4*len(lamps)] = lamps.reshape(-1, 4)
             values[283:348], values[348] = shade, shades

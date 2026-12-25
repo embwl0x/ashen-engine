@@ -50,7 +50,7 @@ layout(std140) uniform CoreView {
     vec4 shutter;          // NDC jitter XY, zero-based sample index, sample count
     vec4 finish;           // highlight diffusion, detail, nominal frame time, lighting mode
     vec4 lamp;             // area light centre and radius in metres, zero radius = sun
-    vec4 room;             // number of lamps, dust in the air, sun disk visibility
+    vec4 room;             // number of lamps, dust in the air, sun disk visibility, air sample rank
     vec4 level[4];         // each sun map's scale XY and offset XY, from the whole scene down to what stands close
     CoreLamp lamps[64];
     vec4 shade[65];        // where a lamp drew its shadows from, w = its first map or -1. The last is the area light
@@ -1556,9 +1556,11 @@ void main() {
         float away = length(way);
         way /= away;
         if (far >= 1.0) away = 1e4;
-        // Each pixel starts elsewhere. Its own samples share the way evenly.
+        // Spread one pose's looks along the whole ray. The shutter still
+        // advances in time order, while the air samples use bit-reversed ranks.
         float all_ = max(1.0, view.shutter.w) * float(looks);
-        float share = fract((turn + coreShuffle(at, 0.0)) / all_ + coreShuffle(at.yx + 11.0, 0.0));
+        float sample_ = float(k) * view.shutter.w + view.room.w;
+        float share = fract((sample_ + coreShuffle(at, 0.0)) / all_ + coreShuffle(at.yx + 11.0, 0.0));
         // The sun. What it gives is spread over the way as the air thins it out. It ends
         // where the scene does, since the colours of the sky already hold the air behind it.
         float full = 1.0 - exp(-thick * min(away, reach)), s = -log(max(1e-6, 1.0 - share * full)) / thick;

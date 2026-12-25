@@ -257,6 +257,35 @@ class ShadowBatches(unittest.TestCase):
             np.testing.assert_array_equal(first, r.render(*spot))
             self.assertIs(full, r.lamp_maps)
 
+    def test_spotlight_motion_and_flashes_in_dust(self):
+        from ashen_core import Renderer
+        from studio.direct import Stage
+
+        def pose(x, power):
+            s = Stage(0, 1)
+            s.camera((0, -3, 1), (0, 0, 1), 42)
+            s.light(power=0, ambient=0, fog=0, horizon=(0,)*3, zenith=(0,)*3, air=4)
+            if power:
+                s.lamp((-.7, 0, 1.9), "#44b5ff", power=power, radius=.04,
+                       aim=(x, 0, 0), spread=42, air=3)
+            return s.scene, s.view
+
+        off, flash, steady = pose(.6, 0), pose(.6, 10), pose(.6, 5)
+        for count in (8, 24):
+            with self.subTest(count=count), Renderer(96, 54, 256, 1, lighting="gi",
+                                                     gi_samples=2, bloom=0, subframes=count) as r:
+                def draw(poses):
+                    return r.expose(poses, 0, shadows=False).astype(int)
+
+                # Equal energy over the exposure, including alternating flashes.
+                reference = draw([steady]*count)
+                self.assertGreater(reference.mean(), 10)
+                for poses in ([flash]*(count//2) + [off]*(count//2), [flash, off]*(count//2)):
+                    self.assertLess(np.abs(draw(poses)-reference).mean(), .9)
+                # Reversing the same sweep should keep its integrated shape.
+                sweep = [pose(x, 5) for x in np.linspace(-1.3, 1.3, count)]
+                self.assertLess(np.abs(draw(sweep)-draw(sweep[::-1])).mean(), 1.6)
+
     def test_tube_samples_cover_the_exposure(self):
         from ashen_core.renderer import _tube_stride
         for count in range(1, 129):
