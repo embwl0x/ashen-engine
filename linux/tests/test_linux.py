@@ -235,6 +235,22 @@ def lighting_stage():
 
 
 class FilmTargets(unittest.TestCase):
+    def test_top_down_frames_have_independent_storage(self):
+        from ashen_core import Renderer
+        from unittest.mock import patch
+        s = lighting_stage()
+        with Renderer(99, 57, 128, 1, subframes=2, bloom=.1) as r:
+            with patch.object(r.output, "read_into", wraps=r.output.read_into) as read:
+                collect = r.still(s.scene, s.view)
+                first = collect().copy()
+                later = r.submit([(s.scene, s.view)]*2, 0.)()
+                self.assertEqual(read.call_count, 2)
+                self.assertTrue(later.flags.c_contiguous and later.flags.writeable)
+                np.testing.assert_array_equal(later, first)
+                later[:] = 0
+                self.assertGreater(first.std(), 10)
+        np.testing.assert_array_equal(collect(), first)
+
     def test_optional_passes_match_full_pipeline(self):
         from ashen_core import Renderer
         source = (LINUX / "core.glsl").read_bytes()

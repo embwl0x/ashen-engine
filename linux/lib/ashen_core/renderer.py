@@ -331,6 +331,8 @@ class Renderer:
             if vertex is None:
                 vertex, fragment = (PROGRAMS | EXTRA)[name.split()[0]]
             defines = self._defines | dict(ASHEN_PAINT="paint" in name, ASHEN_MANY=name == "air" and self._samples > 1)
+            if name == "post" and not self._custom:
+                defines["ASHEN_TOP_DOWN"] = True
             texts = stage_source(self._parts, vertex, defines), stage_source(self._parts, fragment, defines)
             try:
                 program = self.ctx.program(vertex_shader=texts[0], fragment_shader=texts[1])
@@ -823,6 +825,11 @@ class Renderer:
         self.output.use()
         image.use(3)
         self.post_vao.render(vertices=3)
+        if not self._custom:
+            pixels = np.empty((self.height, self.width, 3), np.uint8)
+            self.output.read_into(pixels, components=3, alignment=1)
+            return pixels
+        # A custom post pass can depend on native gl_FragCoord or ndc.
         raw = self.output.read(components=3, alignment=1)
         return np.frombuffer(raw, np.uint8).reshape(self.height, self.width, 3)[::-1].copy()
 

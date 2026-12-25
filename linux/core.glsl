@@ -1556,6 +1556,11 @@ void main() {
 }
 
 //// post.frag
+#ifdef ASHEN_TOP_DOWN
+// OpenGL reads the bottom row first. Grade the top row there so the
+// framebuffer can be read directly into a top-down RGB array.
+layout(origin_upper_left) in vec4 gl_FragCoord;
+#endif
 // One pass per output pixel, like corePack. xy and image reads are top-down.
 in vec2 ndc;
 out vec4 fragColor;
