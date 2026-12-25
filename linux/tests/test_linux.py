@@ -1402,7 +1402,17 @@ class FilmTargets(unittest.TestCase):
                         np.testing.assert_array_equal(r.render(stage.scene, stage.view), reference)
                         self.assertEqual(read.call_count, 1)
 
+    def test_row_flip_preserves_partial_blocks_and_middle_row(self):
+        from ashen_core.renderer import _flip_rows
+        for height in (1, 2, 97, 98):
+            with self.subTest(height=height):
+                pixels = np.arange(height * 1921 * 3, dtype=np.uint8).reshape(height, 1921, 3)
+                expected = pixels[::-1].copy()
+                _flip_rows(pixels)
+                np.testing.assert_array_equal(pixels, expected)
+
     def test_custom_post_keeps_native_coordinates_and_disabled_bloom_input(self):
+        from unittest.mock import patch
         from ashen_core import Renderer
         from studio.direct import shader
         stage = lighting_stage()
@@ -1411,7 +1421,11 @@ class FilmTargets(unittest.TestCase):
                          textureLod(glowMap, uv, 0.0).r, 0.0);
         """})
         with Renderer(96, 54, 128, 1, source=source, bloom=0) as r:
-            pixels = r.render(stage.scene, stage.view)
+            with patch.object(r.output, "read_into", wraps=r.output.read_into) as read:
+                pixels = r.render(stage.scene, stage.view)
+                read.assert_called_once()
+                self.assertIs(read.call_args.args[0], pixels)
+            self.assertTrue(pixels.flags.c_contiguous and pixels.flags.writeable)
             self.assertGreater(pixels[0, :, 0].min(), 250)
             self.assertLess(pixels[-1, :, 0].max(), 5)
             self.assertGreater(pixels[:, :, 1].max(), 100)
