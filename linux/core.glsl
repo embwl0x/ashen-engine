@@ -897,9 +897,16 @@ void main() {
     // Film draws its shadow lookups from all the lamps, each in proportion to the
     // light it would give, so a room full of lamps costs no more than one. A
     // single picture has no other samples to lean on and tests every lamp.
+    // Clear glass has no colour for a lamp to light, only a shine. Smoke scatters light every way alike.
+    vec3 body = base * (smoke ? .23 : 1.0 - transmission);
+    if (smoke) {
+        ambient = vec3(.82 * view.sunlightAndAmbient.w) * base;
+        direct = .23 * lit * emitter.energy * base;
+        sheen = vec3(0.0);
+    }
     int draws = view.shutter.w > 8.0 ? 1 : view.shutter.w > 2.0 ? 4 : 0, looks = draws > 0 ? 1 : 8;
     vec3 seen_ = reflect(-v, facing);
-    for (int k = 0; k < (unlit || smoke ? 0 : max(draws, looks)); ++k) {
+    for (int k = 0; k < (unlit ? 0 : max(draws, looks)); ++k) {
         // Each look sees another point of the lamp, which adds up to a soft light.
         float at = view.room.z * float(max(draws, looks)) + float(k), total = 0.0, chance = 0.0;
         float dice = coreShuffle(fragIn.position.xy + vec2(31.0, 17.0), at);
@@ -910,19 +917,19 @@ void main() {
             CoreLamp lamp = view.lamps[i];
             float far2;
             vec3 d = lampPoint(lamp, p, two.x, two.y, far2) - p;
-            float d2 = dot(d, d), facingLamp = dot(n, d) * inversesqrt(d2);
+            float d2 = dot(d, d), facingLamp = smoke ? 1.0 : dot(n, d) * inversesqrt(d2);
             vec3 e = lampLight(lamp, d * inversesqrt(d2), far2);
             if (facingLamp <= 0.0 || max(e.r, max(e.g, e.b)) * facingLamp < .0004) continue;
             float width = lamp.from.w * lamp.from.w / d2, sharp = power / (1.0 + power * (variance + .25 * width));
-            float lobe = pow(saturate(dot(n, normalize(normalize(d) + v))), sharp) * (sharp + 2.0) / (power + 2.0);
+            float lobe = smoke ? 0.0 : pow(saturate(dot(n, normalize(normalize(d) + v))), sharp) * (sharp + 2.0) / (power + 2.0);
             // A tube leaves one clean streak, however few of its points are tried.
             float gain;
             vec3 g = lampGlint(lamp, p, seen_, wide, gain), way = normalize(g);
             vec3 glint = share_ > 0.0 ? lampLight(lamp, way, dot(g, g)) * gain * coreGloss(n, v, way, wide, face) : vec3(0.0);
 #if ASHEN_PAINT
-            e = (e * facingLamp * base * (1.0 - metalness) + glint) / float(max(draws, looks));
+            e = (e * facingLamp * body * (1.0 - metalness) + glint) / float(max(draws, looks));
 #else
-            e = mix(e * facingLamp * (base + 2.8 * .055 * lobe * (1.0 - .72 * roughness)), glint, share_) / float(max(draws, looks));
+            e = mix(e * facingLamp * (body + 2.8 * .055 * lobe * (1.0 - .72 * roughness)), glint, share_) / float(max(draws, looks));
 #endif
             if (draws > 0) {
                 float share = dot(e, vec3(.3, .5, .2));
@@ -957,7 +964,6 @@ void main() {
         radiance += mirrored * sharp_ * (found * mix(1.0, crease, .5) - around);
         radiance = mix(radiance, found, coat);
     }
-    if (smoke) radiance = base * (.82 * view.sunlightAndAmbient.w + .23 * emitter.energy + emission);
 #if ASHEN_LINEAR
     vec3 rgb = coreGamma(radiance);
 #else
