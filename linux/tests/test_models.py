@@ -131,15 +131,46 @@ class ImportedModels(unittest.TestCase):
             Image.fromarray(data).save(path, compress_level=0)
         self.assertEqual((self.folder/first["pictures"][1]).stat().st_size,
                          (self.folder/second["pictures"][1]).stat().st_size)
-        with patch.object(paint, "ROOM", 3*a.nbytes), patch.object(Image, "open", wraps=Image.open) as opened:
+        with patch.object(paint, "ROOM", 3*a.nbytes), \
+             patch.object(Image.Image, "convert", autospec=True, side_effect=Image.Image.convert) as converted:
             left, right = paint.restore(self.folder, [first, second], share=True)
-        self.assertEqual(opened.call_count, 3)
+        self.assertEqual(converted.call_count, 3)
         self.assertIs(left.pictures[0], right.pictures[0])
         self.assertIs(left.pictures[0], right.pictures[3])
         self.assertIsNot(left.pictures[0], left.pictures[1])
         np.testing.assert_array_equal(left.pictures[0], a)
         np.testing.assert_array_equal(left.pictures[1], a)
         np.testing.assert_array_equal(right.pictures[1], b)
+
+    def test_texture_budget_reduces_before_retaining_arrays(self):
+        from studio import paint
+        rng = np.random.default_rng(42)
+        # Equal areas with different odd dimensions, a thin strip and alpha.
+        sizes = [(5, 9), (15, 3), (1, 11), (2, 2)]
+        saved = [paint.store(self.folder, i, [rng.integers(256, size=(h, w, 4), dtype='u1'),
+                                             None, None, None], np.zeros(16))
+                 for i, (w, h) in enumerate(sizes)]
+        for pixels in (100, 35, 10, 4):
+            with patch.object(paint, "ROOM", 4*pixels):
+                expected = paint.restore(self.folder, saved)
+                # The old path rebuilt Pillow images from full-size arrays.
+                with patch.object(Image, "fromarray", side_effect=AssertionError("late reduction")):
+                    actual = paint.restore(self.folder, saved, share=True)
+            for a, b in zip(actual, expected):
+                np.testing.assert_array_equal(a.pictures[0], b.pictures[0])
+                self.assertFalse(a.pictures[0].flags.writeable)
+        with patch.object(paint, "ROOM", 12), self.assertRaisesRegex(ValueError, "one pixel"):
+            paint.restore(self.folder, saved, share=True)
+
+    def test_texture_workers_allow_room_for_decode_copies(self):
+        from studio import paint
+        Image.new("RGBA", (8, 4)).save(self.folder/"large.png")
+        Image.new("RGBA", (2, 2)).save(self.folder/"small.png")
+        jobs = [("small.png", True), ("large.png", False)]
+        for room, limit in ((128, 1), (1024, 2), (8192, 8)):
+            with patch.object(paint, "ROOM", room):
+                _, workers = paint._map_plan(self.folder, jobs)
+                self.assertEqual(workers, limit)
 
     def test_packed_map_identity_and_color_spaces(self):
         from studio import paint

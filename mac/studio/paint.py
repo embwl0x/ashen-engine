@@ -408,6 +408,38 @@ def _merge_duplicate_maps(here, jobs):
                 jobs[first, color].extend(jobs.pop((name, color)))
 
 
+def _map_plan(here, jobs):
+    """Budget RGBA pixels from headers before keeping any decoded images."""
+    import heapq
+
+    sizes = []
+    for index, job in enumerate(jobs):
+        with Image.open(here/job[0]) as image:
+            w, h = image.size
+        sizes.append((-w*h, index, w, h))
+    pixels = -sum(item[0] for item in sizes)
+    steps = [0]*len(sizes)
+    if len(sizes)*4 > ROOM:
+        raise ValueError("The model has too many maps to fit even at one pixel each")
+    if not sizes:
+        return steps, 1
+    heapq.heapify(sizes)
+    # Leave space for conversion and reduction copies. Allow one very large
+    # source even if its decoded pixels alone exceed a quarter of the budget.
+    largest_bytes = -4*sizes[0][0]
+    workers = max(1, min(8, ROOM // (4*largest_bytes)))
+    while pixels*4 > ROOM:
+        # Reduce every tie together, even when the first would free enough.
+        largest = -sizes[0][0]
+        while -sizes[0][0] == largest:
+            _, index, w, h = heapq.heappop(sizes)
+            w, h = (w+1)//2, (h+1)//2
+            pixels -= largest - w*h
+            steps[index] += 1
+            heapq.heappush(sizes, (-w*h, index, w, h))
+    return steps, workers
+
+
 def restore(here, saved, *, share=False):
     """Read each texture once when the renderer can share it between paints."""
     jobs = {}
@@ -422,12 +454,20 @@ def restore(here, saved, *, share=False):
     if share and len(jobs) > 1:
         _merge_duplicate_maps(here, jobs)
 
-    def one(job):
-        with Image.open(here/job[0]) as im:
-            return np.asarray(im.convert("RGBA"))
+    steps, workers = _map_plan(here, jobs) if share else ([0]*len(jobs), 8)
 
-    with ThreadPoolExecutor(8) as pool:
-        read = list(pool.map(one, jobs))
+    def one(job, count):
+        with Image.open(here/job[0]) as im:
+            image = im.convert("RGBA")
+        # Repeated halvings preserve Pillow's rounding and alpha handling.
+        for _ in range(count):
+            image = image.reduce(2)
+        return np.asarray(image)
+
+    with ThreadPoolExecutor(workers) as pool:
+        read = list(pool.map(one, jobs, steps))
+    # Other renderers budget per slot after loading. Also cover files
+    # replaced between the header pass and decode.
     while sum(a.nbytes for a in read) > ROOM:
         big = max(a.size for a in read)
         read = [np.asarray(Image.fromarray(a).reduce(2)) if a.size == big else a for a in read]
