@@ -87,13 +87,16 @@ class Seen:
     """Every file this process reads, noticed as Python opens it."""
 
     def __init__(self):
-        self.first, self.wrote = {}, set()                   # each file as it was when it was opened first
+        self.first, self.wrote, self.came, self.began = {}, set(), set(), time.time_ns()      # each file as it was when it was opened first
         sys.addaudithook(self.notice)
 
     def add(self, path):
         path = os.path.abspath(os.fsdecode(path))
         if self.first.get(path) is None:
             self.first[path] = stamp(path)
+            with suppress(OSError, ValueError):
+                if os.stat(path).st_ctime_ns > self.began:
+                    self.came.add(path)
 
     def notice(self, event, args):
         if event == "open" and isinstance(args[0], (str, bytes, os.PathLike)):
@@ -115,7 +118,7 @@ class Seen:
         found = set(self.first)-self.wrote
         away = tuple(str(Path(p).resolve())+os.sep for p in (sys.prefix, sys.base_prefix))+("/dev/", "/proc/", "/sys/", "/System/", "/usr/", "/Library/", "/private/var/db/", *MADE)
         return sorted(p for p in found if not p.endswith(".pyc") and not p.startswith(away) and not os.path.realpath(p).startswith(away)
-                      and not os.path.isdir(p) and (self.first[p] is None or os.path.exists(p)))      # what came and went meanwhile is nobody's source
+                      and not os.path.isdir(p) and (p not in self.came or os.path.exists(p)))      # what came and went meanwhile is nobody's source
 
     def marks(self, files, folder):
         """What the files held when they were opened. One that somebody saved since counts as another, so the next run draws again."""
@@ -948,11 +951,8 @@ def made_here(folder):
     """The names of what Ashen put into the folder of a film, which can be somebody's own folder."""
     if note := read(folder/".made.json"):
         return {*note["files"], "pieces"}
-    # An older Ashen noted only its movies, in a folder that people delete. Its sheets show that they are, and with each came a draft.
-    from .watch import drawn_here
-    older = read(folder/"pieces"/"made.json").get("files", [])
-    sheets = [name for name in ("look.jpg", "look-final.jpg", "near.jpg") if drawn_here(folder/name)]
-    return {*(name for name in older if (folder/name).exists()), *sheets, *(["draft.mp4"] if "look.jpg" in sheets else []), *(["pieces"] if older else [])}
+    older = read(folder/"pieces"/"made.json").get("files", [])      # an older Ashen noted only its movies
+    return {*(name for name in older if (folder/name).exists()), *(["pieces"] if older else [])}
 
 
 def own(folder, *names, **more):
@@ -962,9 +962,16 @@ def own(folder, *names, **more):
 
 
 def free(file):
-    """Stop where something stands that was not made here."""
-    if file.exists() and file.name not in made_here(file.parent):
+    """Stop where something stands that was not made here. In takes/films, or where an older Ashen drew, it can still be one
+    of Ashen's that nobody noted, so there a file gets another name and the film goes on."""
+    folder = file.parent
+    if not file.exists() or file.name in made_here(folder):
+        return
+    if file.is_dir() or not (folder.resolve().parent == FILMS.resolve() or (folder/"pieces"/"made.json").is_file()):
         raise Problem("film", f"{file} is already there and was not made here. Move or rename it")
+    aside = next(q for k in range(1, 9999) if not os.path.lexists(q := file.with_stem(f"{file.stem}-before"+f"-{k}"*(k > 1))))
+    file.rename(aside)
+    print(f"{file} was there and nothing says that Ashen made it. It is kept as {aside.name}.", file=sys.stderr, flush=True)
 
 
 def publish(fresh, to):
@@ -1409,12 +1416,14 @@ def told(note, done):
 
 
 def latest(folder):
-    """The movie of a film as it was last drawn, small or finished. It is found by its name, since to read the list of
-    shots can mean to run them."""
+    """The movie of a film as it was last drawn, small or finished. It is found by its name, since to lay out the shots can
+    mean to run them."""
     noted_ = (read(folder/"pieces"/f"{size}.json").get("movie") for size in ("final", "draft"))
-    names = {"draft.mp4", f"{folder.resolve().name}.mp4", f"{folder.resolve().name}.mov", *(Path(m).name for m in noted_ if m)}
-    drawn = [folder/name for name in names if (folder/name).is_file()] if (folder/"film.json").is_file() else []
-    return max(drawn, key=lambda f: f.stat().st_mtime, default=None)
+    listed = read(folder/"film.json")
+    makes = {"draft.mp4", folder.resolve().name+(".mov" if listed.get("codec") == "prores" else ".mp4")}
+    for names in ({Path(m).name for m in noted_ if m} | makes & made_here(folder), makes) if listed else ():      # what is noted as drawn comes first
+        if drawn := [folder/name for name in names if (folder/name).is_file()]:
+            return max(drawn, key=lambda f: f.stat().st_mtime)
 
 
 def of(movie, seconds):
