@@ -5,17 +5,14 @@ import math
 import sys
 
 import numpy as np
-from PIL import Image, ImageDraw, ImageFont
+from PIL import Image, ImageDraw
 
 from .schema import Problem
+from .shared import font
 
 W, H = 240, 135                   # small enough to go through a film quickly, fine enough to see a pop
 WIDE = 1600
 INK, DIM, LINE, HOT = (236, 238, 242), (138, 146, 158), (46, 51, 60), (255, 92, 76)
-
-
-def font(size):
-    return ImageFont.load_default(size)
 
 
 def clock(t):
@@ -380,14 +377,16 @@ def sheet(path, reel, shots, found, info, cues, title=""):
     tall = head+lines*(cell_h+label+gap)+graph+(len(pairs)*(cell_h+label+gap)+label if pairs else 0)
     out = Image.new("RGB", (WIDE, tall), (16, 18, 22))
     draw = ImageDraw.Draw(out)
-    draw.text((8, 7), title or reel.path.stem, fill=INK, font=font(18))
+    title = title or reel.path.stem
+    draw.text((8, 7), title, fill=INK, font=font(18, title))
     words = f"{clock(reel.seconds)}   {reel.size[0]}x{reel.size[1]}   {reel.fps:g} fps"+(f"   {info['lufs']:g} LUFS" if info else "   no sound")
     draw.text((WIDE-8, 9), words, fill=DIM, font=font(15), anchor="ra")
     marked = {f.get("shot") for f in found if f["wrong"]}
     for i, s in enumerate(shots):
         x0, y0 = (i % rows_of)*(WIDE//rows_of), head+(i//rows_of)*(cell_h+label+gap)
-        draw.text((x0+8, y0+2), f"{s['name']}", fill=HOT if s["name"] in marked else INK, font=font(15))
-        draw.text((x0+8+draw.textlength(s["name"], font=font(15))+10, y0+3), f"{clock(s['start'])} to {clock(s['end'])}", fill=DIM, font=font(13))
+        face = font(15, s["name"])
+        draw.text((x0+8, y0+2), s["name"], fill=HOT if s["name"] in marked else INK, font=face)
+        draw.text((x0+8+draw.textlength(s["name"], font=face)+10, y0+3), f"{clock(s['start'])} to {clock(s['end'])}", fill=DIM, font=font(13))
         for k in range(n):
             out.paste(get(at[i][k]), (x0+k*cell_w, y0+label))
     y = head+lines*(cell_h+label+gap)
@@ -397,7 +396,7 @@ def sheet(path, reel, shots, found, info, cues, title=""):
         draw.text((8, y), "Look here. Four frames in a row around each jump.", fill=HOT, font=font(15))
         y += label
         for p, row in zip(pairs, around):
-            draw.text((8, y+2), f"{p['shot']}  {clock(p['at'])}", fill=INK, font=font(14))
+            draw.text((8, y+2), f"{p['shot']}  {clock(p['at'])}", fill=INK, font=font(14, p["shot"]))
             for k, t in enumerate(row):
                 x = k*(cell_w+4)
                 if x+cell_w <= WIDE:

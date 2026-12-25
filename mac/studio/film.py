@@ -20,6 +20,7 @@ import sys
 import tempfile
 import threading
 import time
+import unicodedata
 
 import numpy as np
 
@@ -51,7 +52,7 @@ TITLE = record({
     "fade": {**number(0, 5), "description": "Seconds to come and go. Default 0.35."}}, "text")
 FOCUS = {"anyOf": [WORD, {"type": "boolean"}, number(.001, 10000)], "description": "Who stays sharp while the rest falls soft. auto, the default where there are people, follows whoever speaks, else whoever acts, else whoever the camera looks at. A name such as hero stays with them. false keeps everything sharp."}
 SHOT = record({
-    "name": {"type": "string", "pattern": r"^[A-Za-z0-9][A-Za-z0-9 _.-]{0,47}$"},
+    "name": {"type": "string", "pattern": r"^[^\s\x00-\x1f_.-][^\x00-\x1f]{0,47}$", "description": "Up to 48 letters, in any language."},
     "scene": {"anyOf": [WORD, {"type": "object"}], "description": "A picture, a scene .json, a trusted .py shot, a movie, a built-in scene, a saved revision, or a scene object. A picture comes alive by itself: the camera flies through it, people breathe and blink, and light runs along its streaks. Files are found beside film.json."},
     "camera": {"anyOf": [choice("push", "pull", "drift", "orbit", "rise", "into", "still"), {"type": "object"}], "description": "How the camera goes through a picture: a move, or {\"move\": \"orbit\", \"look\": \"person_1\", \"strength\": 1, \"close\": 0.4}. close runs from 0, the whole picture, to 1, right up to who it looks at."},
     "patch": {"type": "object", "description": "Changes to a JSON scene for this shot alone."},
@@ -254,7 +255,7 @@ def from_pictures(folder, pictures):
     long = [5.] if len(names) == 1 else [4.5, 5, 4, 5.5, 4, 4.5]
     shots = []
     for i, (p, camera) in enumerate(zip(pictures, places.direct(names))):
-        stem = re.sub(r"[^A-Za-z0-9 _.-]+", " ", p.stem).strip(" ._-")[:40] or f"picture {i+1}"
+        stem = re.sub(r"[^\w .-]+", " ", unicodedata.normalize("NFC", p.stem)).strip(" ._-")[:40] or f"picture {i+1}"
         shots.append({"name": stem, "scene": str(p), "seconds": 6 if 0 < i == len(names)-1 else long[i % len(long)], "camera": camera, **({"fade": .5} if i and i % 4 == 0 else {})})
     shots[0]["fade"] = .6
     return {"title": folder.name.replace("-", " ").replace("_", " ").title(), "shots": shots, "sound": {"soundtrack": "auto"}, "fade_out": 1.2}
@@ -1089,7 +1090,7 @@ def advance(name, change=None, final=False, near=None, wait=None, stop=False, wa
             return {"tool": "ashen_film", "arguments": words}
         if way == "call":
             return {"action": "film", **words}
-        flags = "".join(f" --{k}" if v is True else f" --{k} {shlex.quote(v if isinstance(v, str) else json.dumps(v))}" for k, v in more.items())
+        flags = "".join(f" --{k}" if v is True else f" --{k} {shlex.quote(v if isinstance(v, str) else json.dumps(v, ensure_ascii=False))}" for k, v in more.items())
         return f"./run.sh agent film {shlex.quote(str(name))}{flags}"
 
     listed, work = folder/"film.json", folder/"pieces"
