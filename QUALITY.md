@@ -45,6 +45,8 @@ For an engine improvement pass, choose the first open item in scope or a documen
 
 ## Models on Linux
 
+- [x] **Shared material maps.** On a GeForce MX330, imported 24 tinted glTF panels using the same four 512 × 512 maps. Compared with `87be57d`, new imports used four PNGs and four GL textures instead of 96 each. Decoded pixels fell from 96 to 4 MiB. Median first draw at 640 × 360 with four Film subframes fell from 307 to 46 ms over three fresh runs per build. All six renders matched byte for byte. Older saved models still load with their existing separate files.
+
 - [x] **Animated glTF import.** With a generated 32-joint panel and 32 clips, median Linux import into a fresh model folder fell from 3.56 s on `0b76d5a` to 0.27 s for glTF and from 2.75 s to 0.25 s for GLB over three runs per version. All 277 saved arrays matched. Four 320 × 180 Film frames on a GeForce MX330 were identical. This measures many animation channels on a small mesh. Large textures and skinning can still dominate other models.
 
 - [x] **Mixed shadow casters.** On a GeForce MX330, rendered a frozen swarm of 20,000 textured glTF panels, a cutout and a floor at 640 × 360 with four subframes, four GI samples and 512-pixel shadow maps. Classifying cutouts once per pose reduced the median of three ten-frame run medians from 91.98 ms on `de79da7` to 55.19 ms. All six PNGs matched byte for byte. This measures warm draws with fixed geometry. Mixed poses store an extra integer per part.

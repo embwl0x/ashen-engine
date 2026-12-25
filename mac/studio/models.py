@@ -65,7 +65,7 @@ def load(name):
         return load(name)
     with np.load(here/"arrays.npz", allow_pickle=False) as z:
         arrays = {k: z[k] for k in z.files}
-    made = model_.Model(saved["meta"], arrays, paint.restore(here, saved["paints"]), saved["place"])
+    made = model_.Model(saved["meta"], arrays, paint.restore(here, saved["paints"], share=LOCAL_IMPORT), saved["place"])
     made.report = saved["report"]
     _open[name] = stamp, made
     return made
@@ -173,7 +173,8 @@ def take_in(path, change=None, height=None, name=None):
             raise Broken("There is no surface to see in this file: it has no size")
         HOME.mkdir(parents=True, exist_ok=True)
         fresh = Path(tempfile.mkdtemp(prefix=".new-", dir=HOME))
-        kept = [paint.store(fresh, k, *paint.pack(q, tile)) for k, (q, tile) in enumerate(paints)]
+        shared = {} if LOCAL_IMPORT and len(paints) > 1 else None
+        kept = [paint.store(fresh, k, *paint.pack(q, tile), shared=shared) for k, (q, tile) in enumerate(paints)]
     except Broken as e:
         raise Problem("model", str(e)) from None
     except ValueError as e:

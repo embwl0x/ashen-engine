@@ -6,6 +6,7 @@ where the file says, then by its name beside the model, and last by its set: a
 material that has Robot_BaseColor also gets Robot_Normal and Robot_Roughness.
 """
 from concurrent.futures import ThreadPoolExecutor
+from hashlib import sha256
 from io import BytesIO
 from pathlib import Path, PureWindowsPath
 import re
@@ -343,24 +344,41 @@ class Paint:
         self.pictures, self.numbers, self.veil = pictures, np.asarray(numbers, "f4"), int(numbers[11])
 
 
-def store(here, k, pictures, numbers):
+def store(here, k, pictures, numbers, *, shared=None):
     """Write the packed pictures of one paint. Returns what brings them back."""
     names = []
     for word, a in zip(("base", "finish", "normal", "glow"), pictures):
         if a is None:
             names.append(None)
             continue
-        names.append(f"paint-{k}-{word}.png")
+        name = f"paint-{k}-{word}.png"
+        if shared is not None:
+            # Compare packed pixels, since cutoffs and normal strength can
+            # produce different maps from the same input file.
+            a = np.ascontiguousarray(a)
+            key = a.shape, a.dtype, sha256(a).digest()
+            if key in shared:
+                names.append(shared[key])
+                continue
+            shared[key] = name
+        names.append(name)
         Image.fromarray(a).save(here/names[-1], compress_level=1)
     return dict(pictures=names, numbers=[round(float(v), 6) for v in numbers])
 
 
-def restore(here, saved):
-    """All paints of a model, read at once."""
-    jobs = [(i, j, n) for i, s in enumerate(saved) for j, n in enumerate(s["pictures"]) if n]
+def restore(here, saved, *, share=False):
+    """Read each texture once when the renderer can share it between paints."""
+    jobs = {}
+    for i, s in enumerate(saved):
+        for j, name in enumerate(s["pictures"]):
+            if name:
+                # Color and data use separate GPU formats. Other renderers
+                # may allocate a texture for every slot, even for the same file.
+                key = (name, j in (0, 3)) if share else (name, i, j)
+                jobs.setdefault(key, []).append((i, j))
 
     def one(job):
-        with Image.open(here/job[2]) as im:
+        with Image.open(here/job[0]) as im:
             return np.asarray(im.convert("RGBA"))
 
     with ThreadPoolExecutor(8) as pool:
@@ -369,6 +387,7 @@ def restore(here, saved):
         big = max(a.size for a in read)
         read = [np.asarray(Image.fromarray(a).reduce(2)) if a.size == big else a for a in read]
     table = [[None]*4 for _ in saved]
-    for (i, j, _), a in zip(jobs, read):
-        table[i][j] = a
+    for slots, a in zip(jobs.values(), read):
+        for i, j in slots:
+            table[i][j] = a
     return [Paint(p, s["numbers"]) for p, s in zip(table, saved)]

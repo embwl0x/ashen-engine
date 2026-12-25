@@ -87,6 +87,55 @@ class ImportedModels(unittest.TestCase):
             with self.assertRaises(Broken):
                 other.one(key, 0)
 
+    def test_tinted_materials_share_saved_maps_and_texture_budget(self):
+        from studio import models, paint
+        from ashen_core import Renderer
+        path = panel(self.folder)
+        doc = json.loads(path.read_text())
+        part = doc["meshes"][0]["primitives"][0]
+        material = doc["materials"][0]
+        tint = dict(material["pbrMetallicRoughness"], baseColorFactor=[.25, .5, .75, 1])
+        doc["materials"].append(dict(material, name="tinted", pbrMetallicRoughness=tint))
+        doc["meshes"][0]["primitives"].append(dict(part, material=1))
+        path.write_text(json.dumps(doc))
+        name, saved = models.take_in(path)
+        first, second = saved["paints"]
+        self.assertNotEqual(first["numbers"], second["numbers"])
+        self.assertEqual(first["pictures"], second["pictures"])
+        self.assertEqual(len(list(models.folder(name).glob("paint-*.png"))), 4)
+        # Exactly four RGBA maps fit. Counting both uses would halve resolution.
+        with patch.object(paint, "ROOM", 4*16*8*4):
+            made = models.load(name)
+        a, b = [mesh.paint for mesh in made.meshes.values()]
+        for x, y in zip(a.pictures, b.pictures):
+            self.assertEqual(x.shape, (8, 16, 4))
+            self.assertIs(x, y)
+            self.assertFalse(x.flags.writeable)
+        with Renderer(64, 36, 128, 1) as r:
+            r._load_paints([a, b])
+            self.assertEqual(len(r._pictures), 4)
+
+    def test_packed_map_identity_and_color_spaces(self):
+        from studio import paint
+        shared = {}
+        rgb = np.arange(48, dtype="u1").reshape(2, 6, 4)[:, :, :3]
+        other = rgb.copy()
+        other[0, 0, 0] += 1
+        maps = [rgb, rgb.copy(), other, rgb.reshape(3, 4, 3)]
+        saved = paint.store(self.folder, 0, maps, np.zeros(16), shared=shared)
+        base, finish, normal, glow = saved["pictures"]
+        self.assertEqual(base, finish)
+        self.assertEqual(len({base, normal, glow}), 3)
+        restored = paint.restore(self.folder, [saved], share=True)[0].pictures
+        self.assertIsNot(restored[0], restored[1])
+        for expected, actual in zip(maps, restored):
+            np.testing.assert_array_equal(actual[:, :, :3], expected)
+        # A renderer allocating every slot must still budget each separately.
+        with patch.object(paint, "ROOM", 4*2*6*4):
+            first, second = paint.restore(self.folder, [saved, saved])
+            self.assertIsNot(first.pictures[0], second.pictures[0])
+            self.assertEqual(first.pictures[0].shape, (1, 3, 4))
+
     def test_textured_joint_clip(self):
         from ashen_core import Renderer
         from studio import models
