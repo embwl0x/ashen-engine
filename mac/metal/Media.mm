@@ -195,13 +195,18 @@ extern "C" void ashen_media_close(Frames *f) { @autoreleasepool { delete f; } }
 extern "C" int ashen_media_seek(Frames *f, double seconds, char *error, size_t capacity) {
     @autoreleasepool {
         f->clear();
+        // HDR and wide colour come out as an ordinary screen shows them. The curve of Rec.709 is a camera's: it lifts
+        // the shadows of a PQ film, which already says how bright each pixel looks.
+        auto shade = AVVideoTransferFunction_ITU_R_709_2;
+        auto curve = (__bridge NSString *)CMFormatDescriptionGetExtension(format(f->video), kCVImageBufferTransferFunctionKey);
+        if (@available(macOS 15, *))
+            if ([curve isEqual:AVVideoTransferFunction_SMPTE_ST_2084_PQ]) shade = (__bridge NSString *)kCVImageBufferTransferFunction_sRGB;
         f->output = [AVAssetReaderTrackOutput assetReaderTrackOutputWithTrack:f->video outputSettings:@{
             (__bridge NSString *)kCVPixelBufferPixelFormatTypeKey:
                 @(f->gray ? kCVPixelFormatType_420YpCbCr8BiPlanarFullRange : kCVPixelFormatType_32BGRA),
-            // HDR and wide colour come out as an ordinary screen shows them.
             AVVideoColorPropertiesKey: @{
                 AVVideoColorPrimariesKey: AVVideoColorPrimaries_ITU_R_709_2,
-                AVVideoTransferFunctionKey: AVVideoTransferFunction_ITU_R_709_2,
+                AVVideoTransferFunctionKey: shade,
                 AVVideoYCbCrMatrixKey: AVVideoYCbCrMatrix_ITU_R_709_2}}];
         NSString *why = nil;
         f->reader = reader(f->asset, f->output, CMTimeMakeWithSeconds(seconds + f->gap, 90000), &why);
