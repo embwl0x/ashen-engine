@@ -14,6 +14,7 @@ import tempfile
 
 import numpy as np
 from PIL import Image, ImageDraw
+from ashen_core import Renderer
 
 from . import model as model_, paint
 from .cloth import LIBRARY
@@ -21,6 +22,7 @@ from .found import Broken, beside
 from .render import TAKES
 from .schema import Problem
 
+LOCAL_IMPORT = getattr(Renderer, "supports_models", False)
 HOME = TAKES/"models"
 NAME = r"^[a-z0-9][a-z0-9_-]{0,39}$"
 KINDS = tuple(model_.READERS)                       # how the files end that Ashen reads
@@ -46,7 +48,7 @@ def names():
 
 def load(name):
     """A model by its name, or by the path of its file."""
-    if not LIBRARY.exists():
+    if not LIBRARY.exists() and not LOCAL_IMPORT:
         raise RuntimeError("Models from other programs need the Mac renderer. Run ./run.sh setup on an Apple Silicon Mac")
     if str(name).lower().endswith(KINDS):
         name = take_in(Path(name).expanduser())[0]
@@ -63,7 +65,7 @@ def load(name):
         return load(name)
     with np.load(here/"arrays.npz", allow_pickle=False) as z:
         arrays = {k: z[k] for k in z.files}
-    made = model_.Model(saved["meta"], arrays, paint.restore(here, saved["paints"]), saved["place"])
+    made = model_.Model(saved["meta"], arrays, paint.restore(here, saved["paints"], share=LOCAL_IMPORT), saved["place"])
     made.report = saved["report"]
     _open[name] = stamp, made
     return made
@@ -128,6 +130,9 @@ def take_in(path, change=None, height=None, name=None):
     def stamp(p):
         return [p.stat().st_size, p.stat().st_mtime_ns] if p.is_file() else None
 
+    # Refresh glTF materials on the next source import. Saved names still work
+    # without the original file and other formats keep their cache entries.
+    reader = (8 if LOCAL_IMPORT else 9) if path.suffix.lower() in (".gltf", ".glb") else 1
     mark = stamp(path)
     if name is None:
         base = re.sub(r"[^a-z0-9_-]+", "-", path.stem.lower()).strip("-_")[:36] or "model"
@@ -158,7 +163,8 @@ def take_in(path, change=None, height=None, name=None):
     if height:
         own["height"] = height
     checked(own)
-    if saved and saved["format"] == FORMAT and saved["source"]["mark"] == mark and saved["own"] == own and not change \
+    if saved and saved["format"] == FORMAT and saved["source"].get("reader", 1) == reader \
+            and saved["source"]["mark"] == mark and saved["own"] == own and not change \
             and all(stamp(Path(p)) == m for p, m in saved["source"].get("beside", {}).items()):
         return name, saved
     try:
@@ -171,12 +177,26 @@ def take_in(path, change=None, height=None, name=None):
             raise Broken("There is no surface to see in this file: it has no size")
         HOME.mkdir(parents=True, exist_ok=True)
         fresh = Path(tempfile.mkdtemp(prefix=".new-", dir=HOME))
-        kept = [paint.store(fresh, k, *paint.pack(q, tile)) for k, (q, tile) in enumerate(paints)]
+        shared = {} if LOCAL_IMPORT and len(paints) > 1 else None
+        kept = []
+        for k, (q, tile) in enumerate(paints):
+            mask = LOCAL_IMPORT and q["clear"] == "holes"
+            maps, numbers = paint.pack(q, tile, raw_mask=mask, raw_blend=LOCAL_IMPORT and q["clear"] == "blend")
+            saved_paint = paint.store(fresh, k, maps, numbers, shared=shared, samplers=q.get("samplers"))
+            if mask:
+                # Test after texture filtering and vertex alpha interpolation.
+                saved_paint["cutoff"] = max(0., q["cutoff"])
+                saved_paint["numbers"][3] = numbers[3]
+            kept.append(saved_paint)
     except Broken as e:
         raise Problem("model", str(e)) from None
     except ValueError as e:
         raise Problem("set", str(e)) from None
-    for q, _ in paints:                           # pictures that would not open
+    for (q, _), packed in zip(paints, kept):
+        if q.get("unlit"):
+            packed["unlit"] = True
+            if not LOCAL_IMPORT:
+                q["notes"].append("made to show its colors in any light. Here it is lit like everything else")
         meta["notes"] += [n for n in dict.fromkeys(f"{q['name']}: {n}" for n in q["notes"]) if n not in meta["notes"]]
     np.savez(fresh/"arrays.npz", **arrays)
     near = beside.asked | {source for q, _ in paints for source, _ in q["pictures"].values() if isinstance(source, Path)}
@@ -184,7 +204,7 @@ def take_in(path, change=None, height=None, name=None):
     for q, _ in paints:
         pictures[q["name"]] = {use: name_ if use != "packed" else f"{source.name if isinstance(source, Path) else name_}" for use, (source, name_) in q["pictures"].items()}
     report = dict(size_m=[round(float(v), 4) for v in size], polygons=meta["polygons"], triangles=plain.triangles, parts=len(plain.parts), pictures=pictures)
-    saved = dict(format=FORMAT, source=dict(path=str(path), mark=mark, beside={str(p): stamp(p) for p in sorted(near)}, sha256=sha256(data).hexdigest()), own=own, meta=meta, paints=kept, place=place.tolist(), report=report)
+    saved = dict(format=FORMAT, source=dict(path=str(path), reader=reader, mark=mark, beside={str(p): stamp(p) for p in sorted(near)}, sha256=sha256(data).hexdigest()), own=own, meta=meta, paints=kept, place=place.tolist(), report=report)
     (fresh/"model.json").write_text(json.dumps(saved))
     if here.exists():
         shutil.rmtree(here)                       # only what this function made
@@ -262,9 +282,9 @@ def advance(source, change=None, height=None, way="cli"):
             name, saved = take_in(saved["source"]["path"], change, height, name)
 
     def say(**q):
-        if way == "mcp":
+        if way == "mcp" and not LOCAL_IMPORT:
             return {"tool": "ashen_bring", "arguments": {"model": name, **q}}
-        if way == "call":
+        if way == "call" and not LOCAL_IMPORT:
             return {"action": "bring", "model": name, **q}
         return f"./run.sh agent bring {name}"+"".join(f" --{k} {shlex.quote(json.dumps(v))}" for k, v in q.items())
 

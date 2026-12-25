@@ -4,7 +4,7 @@ The file is data. Every place and size it states is checked against what is real
 there, and the files it names are only read from its own folder.
 """
 import base64
-from functools import lru_cache
+from functools import cached_property, lru_cache
 import json
 import struct
 from urllib.parse import unquote_to_bytes
@@ -82,6 +82,9 @@ class File:
         for name in self.root.get("extensionsRequired", ()):
             if name not in OPEN and not str(name).startswith("KHR_materials_"):
                 raise Broken(CLOSED.get(name) or f"The file cannot be shown without {str(name)[:60]}, which Ashen does not know. "+AGAIN+"without it")
+        # Each lookup checks the index. Validate the entire read-only table
+        # just once per file, even for clips with thousands of accessors.
+        self.all = lru_cache(None)(self.all)
         self.buffer = lru_cache(None)(self.buffer)
         self.rows = lru_cache(8)(self.rows)          # parts of a mesh often share their points
 
@@ -96,6 +99,17 @@ class File:
         if whole(k) >= len(found):
             raise Broken(f"The file is damaged: it uses one of its {name} that is not there")
         return found[k]
+
+    @cached_property
+    def color_sets(self):
+        """Group vertex color accessors by material, including the default material."""
+        groups = {}
+        for mesh in self.all("meshes"):
+            for part in mesh.get("primitives", ()):
+                attributes = part.get("attributes", {})
+                if "COLOR_0" in attributes:
+                    groups.setdefault(part.get("material"), []).append(attributes["COLOR_0"])
+        return groups
 
     def link(self, uri, what):
         """The bytes a file carries as text, or where they lie beside it."""
@@ -350,13 +364,14 @@ def poses(file, meshes, nodes):
 @careful
 def look(file, key, shelf):
     """What the file says about one material."""
-    worn = [p for m in file.all("meshes") for p in m.get("primitives", ()) if p.get("material") == key and "COLOR_0" in p["attributes"]]
-    inked = [file.one("accessors", p["attributes"]["COLOR_0"]) for p in worn]
+    worn = file.color_sets.get(key, ())
+    inked = [file.one("accessors", k) for k in worn]
     if key is None:
         return dict(pictures={}, missing=[], color=np.ones(3) if worn else np.full(3, .5), opacity=1., rough=.65, metal=0., glow=np.zeros(3), bright=np.ones(3), exact=True)
     mat = file.one("materials", key)
     more, pbr = mat.get("extensions", {}), mat.get("pbrMetallicRoughness", {})
-    notes, missing, pictures, places = [], [], {}, {}
+    notes, missing, pictures, places, samplers = [], [], {}, {}, {}
+    unlit = "KHR_materials_unlit" in more
     old = more.get("KHR_materials_pbrSpecularGlossiness")
 
     def picture(use, info, word=None):
@@ -387,6 +402,9 @@ def look(file, key, shelf):
             missing.append((use if use != "packed" else "rough", name))
         else:
             pictures[use] = (source, word or name)
+            sampler = file.one("samplers", tex["sampler"]) if "sampler" in tex else {}
+            samplers[use] = (whole(sampler.get("wrapS"), 10497), whole(sampler.get("wrapT"), 10497),
+                             whole(sampler.get("minFilter"), 0), whole(sampler.get("magFilter"), 0))
         return k
 
     color = numbers(pbr.get("baseColorFactor"), (1, 1, 1, 1), 4)
@@ -394,7 +412,11 @@ def look(file, key, shelf):
     glow = numbers(mat.get("emissiveFactor"), (0, 0, 0), 3)*float(numbers(more.get("KHR_materials_emissive_strength", {}).get("emissiveStrength"), 1, 0))
     times = {"r": rough, "m": metal}
     shade = mat.get("occlusionTexture")
-    if old is not None:
+    if unlit:
+        # Other maps are fallbacks for viewers without unlit support.
+        picture("base", pbr.get("baseColorTexture"))
+        rough, metal, times = 1., 0., {}
+    elif old is not None:
         color, rough, metal = numbers(old.get("diffuseFactor"), (1, 1, 1, 1), 4), 1-float(numbers(old.get("glossinessFactor"), 1, 0)), 0.
         times = {}
         notes.append("made with specular and gloss, the older way. Metals may look too dark. If so, set its `metallic` and `color`")
@@ -403,30 +425,32 @@ def look(file, key, shelf):
     else:
         picture("base", pbr.get("baseColorTexture"))
         packed = picture("packed", pbr.get("metallicRoughnessTexture"), "metallicroughness")
-    bump = mat.get("normalTexture")
+    bump = None if unlit else mat.get("normalTexture")
     picture("normal", bump)
-    if shade:
+    if shade and not unlit:
         times["a"] = float(np.clip(numbers(shade.get("strength"), 1, 0), 0, 1))
         if picture("ao", shade) == packed and "ao" in pictures and "packed" in pictures and old is None:       # one picture for all three
             pictures["packed"] = pictures.pop("ao")[0], "orm"
-    if glow.any():
+    if glow.any() and not unlit:
         picture("glow", mat.get("emissiveTexture"))
-    way = {"MASK": "holes", "BLEND": "soft"}.get(mat.get("alphaMode"), "no")
+    way = {"MASK": "holes", "BLEND": "blend"}.get(mat.get("alphaMode"), "no")
     opacity = float(np.clip(color[3], 0, 1)) if way != "no" else 1.
-    if glass := float(numbers(more.get("KHR_materials_transmission", {}).get("transmissionFactor"), 0, 0)):
-        way, opacity = "soft" if way == "no" else way, opacity*(1-.85*min(max(glass, 0), 1))
-    faint = way != "no" and any(a.get("type") == "VEC4" and (file.rows(p["attributes"]["COLOR_0"], 4)[:, 3] < .99).any() for a, p in zip(inked, worn))
-    if "KHR_materials_unlit" in more:
-        rough, metal, times = 1., 0., {}
-        pictures = {k: v for k, v in pictures.items() if k == "base"}
-        notes.append("made to show its colors in any light. Here it is lit like everything else")
+    if not unlit and (glass := float(numbers(more.get("KHR_materials_transmission", {}).get("transmissionFactor"), 0, 0))):
+        way, opacity = "holes" if way == "holes" else "soft", opacity*(1-.85*min(max(glass, 0), 1))
+    # Shape.cut stores vertex colors as bytes. A BLEND material needs
+    # coverage even if its only transparent vertex packs to 254.
+    threshold = 254.5/255 if way == "blend" else .99
+    faint = way != "no" and any(a.get("type") == "VEC4" and (file.rows(k, 4)[:, 3] < threshold).any() for a, k in zip(inked, worn))
     if plain := [word for name, word in PLAIN.items() if name in more]:
         notes.append("drawn without its "+", ".join(plain))
     sheet, ox, oy, sx, sy, a = places.get("way", ("0", 0, 0, 1, 1, 0))
     c, s = np.cos(a), np.sin(a)                         # the file counts pictures down from their top and we count up
-    return dict(pictures=pictures, missing=missing, color=color[:3], tint=color[:3], opacity=opacity, rough=rough, metal=metal, times=times, glow=glow, bright=glow if glow.any() else np.ones(3),
+    # Roughness, metal and occlusion share a single finish map.
+    if "packed" in samplers and "ao" in samplers and samplers["packed"] != samplers["ao"]:
+        notes.append("its shading picture uses the same filtering and edge wrapping as the metallic and roughness picture")
+    return dict(unlit=unlit, samplers=samplers, pictures=pictures, missing=missing, color=color[:3], tint=color[:3], opacity=opacity, rough=rough, metal=metal, times=times, glow=glow, bright=glow if glow.any() else np.ones(3),
                 sheet=sheet, scale=(np.array([[c*sx, -s*sy], [s*sx, c*sy]]), np.array([ox+s*sy, 1-oy-c*sy])), clear=way, cutoff=float(numbers(mat.get("alphaCutoff"), .5, 0)),
-                least=0 if not faint else 2 if way == "soft" else 1, bumps=float(numbers((bump or {}).get("scale"), 1, 0)), green="opengl", exact=True, notes=notes)
+                least=0 if not faint else 1 if way == "holes" else 2, bumps=float(numbers((bump or {}).get("scale"), 1, 0)), green="opengl", exact=True, notes=notes)
 
 
 @careful
@@ -473,7 +497,7 @@ def read(data, path):
     if leans:
         notes.append(f"{leans} nodes lean to one side, which is left out. Apply their transforms before you export if the shape looks wrong")
 
-    channels, names, amounts = poses(file, [file.one("meshes", k) for k in range(len(meshes))], nodes)
+    channels, names, amounts = poses(file, meshes, nodes)
     clips, more = moves(file, n, (9*n, 9*n+len(names)+n), channels, path.stem)
     skins = {}
     for k in {node["skin"] for node in nodes if "skin" in node and "mesh" in node}:

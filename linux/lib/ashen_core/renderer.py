@@ -16,6 +16,7 @@ passes in place of rays: ambient occlusion, reflections of what is on screen and
 for "gi", one diffuse bounce.
 """
 from contextlib import ExitStack
+from functools import lru_cache
 from hashlib import sha256
 import importlib.util
 from pathlib import Path
@@ -49,7 +50,10 @@ LAMPS, ROW, ROWS = 64, 8, 6  # lamps in a scene, and the lamp maps in one pictur
 VERTEX = "3f 3f 3f 3f 1f 1f 1f 1f"
 ATTRIBUTES = ("point", "normal", "albedo", "finish", "reflection", "emission", "tag", "optics")
 LOCAL = " 3f", ("local",)  # only for a hook that reads in.local
-UNITS = dict(shadowMap=0, slopeMap=1, mirrorMap=2, lampMap=16, paintMap=17, litMap=18, depthMap=19, thickMap=20)
+UNITS = dict(shadowMap=0, slopeMap=1, mirrorMap=2, lampMap=16, paintMap=17, litMap=18, depthMap=19, thickMap=20,
+             finishMap=21, normalMap=22, glowMap=23, paletteMap=24)
+GL_CLAMP_TO_EDGE, GL_MIRRORED_REPEAT = 33071, 33648
+PAINT_MAPS = ("paintMap", "finishMap", "normalMap", "glowMap")
 
 
 GLASS_UNITS = dict(nearTiles=25, wideTiles=26)
@@ -231,6 +235,60 @@ def _axes(way):
     return right, np.array((y*c-z*b, z*a-x*c, x*b-y*a))
 
 
+@lru_cache(maxsize=1)
+def _texture_parameter():
+    # ModernGL exposes repeat and clamp only. Set MIRRORED_REPEAT on the
+    # bound 2D texture so anisotropic filtering spans tile edges correctly.
+    import ctypes
+    try:
+        library = ctypes.CDLL("libOpenGL.so.0")
+    except OSError:
+        library = ctypes.CDLL("libGL.so.1")
+    parameter = library.glTexParameteri
+    parameter.restype = None
+    parameter.argtypes = (ctypes.c_uint, ctypes.c_uint, ctypes.c_int)
+    return parameter
+
+
+def _mirror(texture, wraps):
+    parameter = _texture_parameter()
+    texture.use()
+    for axis, mode in zip((0x2802, 0x2803), wraps):  # GL_TEXTURE_WRAP_S, GL_TEXTURE_WRAP_T
+        if mode == GL_MIRRORED_REPEAT:
+            parameter(0x0DE1, axis, GL_MIRRORED_REPEAT)  # GL_TEXTURE_2D
+
+
+def _palette(paints, limit):
+    """Give opaque paints with the same read-only maps a shared draw key."""
+    groups, seen = {}, set()
+    for k, paint in enumerate(paints):
+        if paint is None or paint.veil or id(paint) in seen:
+            continue
+        seen.add(id(paint))
+        if any(a is not None and a.flags.writeable for a in paint.pictures):
+            continue
+        groups.setdefault((tuple(map(id, paint.pictures)), paint.samplers, paint.unlit), []).append(k)
+    rows = {}
+    for group in groups.values():
+        if len(group) > 1 and len(rows)+len(group) <= limit:
+            for k in group:
+                rows[id(paints[k])] = (len(rows), group[0])
+    return rows
+
+
+def _paint_runs(keys, chosen, starts, sizes):
+    """Selected ranges in scene order. A hidden part always breaks a range."""
+    if not len(keys):
+        return ()
+    draw = np.where(chosen, keys, -1)
+    edges = np.flatnonzero(draw[1:] != draw[:-1]) + 1
+    first, last = np.r_[0, edges], np.r_[edges, len(draw)] - 1
+    keep = draw[first] >= 0
+    first, last = first[keep], last[keep]
+    counts = starts[last] + sizes[last] - starts[first]
+    return zip(draw[first].tolist(), starts[first].tolist(), counts.tolist())
+
+
 def capabilities():
     """Query the same OpenGL context used for rendering without allocating targets."""
     context = create_standalone_context(require=410)
@@ -258,6 +316,8 @@ def _framebuffer_samples(ctx, target):
 
 class Renderer:
     """Offscreen OpenGL renderer. A render returns a top-down RGB8 NumPy array."""
+
+    supports_models = True
 
     def __init__(self, width=1280, height=720, shadow_size=1536, samples=4, *, source=None,
                  lighting="raster", gi_samples=8, scale="native", hdr=False, exposure=0,
@@ -304,6 +364,10 @@ class Renderer:
         self._geometry_key = self._packed = self._loaded = self._sunlit = self._lamplit = self._seen = None
         self._turns = (None,)                            # map requirements and sharing schedule
         self._paints = {}
+        self._pictures = {}
+        self._white = None
+        # Custom GLSL can read gl_PrimitiveID, which restarts on each draw.
+        self._batch_paint = source is None
         if source is None:
             source = SOURCE.read_bytes()
         self.shader_sha256 = sha256(source.encode() if isinstance(source, str) else source).hexdigest()
@@ -317,6 +381,7 @@ class Renderer:
         scene_dtype = "f2" if self._linear else "f1"
         try:
             self.ctx = self._keep(create_standalone_context(require=410))
+            self._resources.callback(self._release_paints)
             ctx = self.ctx
             self._lamp_resources = ExitStack()
             self._resources.callback(self._lamp_resources.close)
@@ -604,6 +669,39 @@ class Renderer:
     def device(self):
         return self._device.copy()
 
+    def _release_paints(self, keep=()):
+        self._paints.clear()
+        for key in self._pictures.keys() - keep:
+            _, _, texture = self._pictures.pop(key)
+            texture.release()
+
+    def _load_paints(self, paints):
+        # Imported images are read-only. Different material settings can use
+        # the same pixels, but color and data maps need different GL formats.
+        # Writable images stay scoped to their paint, as for video frames.
+        needed, slots = {}, {}
+        for paint in paints:
+            if paint is None or id(paint) in slots:
+                continue
+            keys = slots[id(paint)] = []
+            for i, image in enumerate(paint.pictures):
+                key = None
+                if image is not None:
+                    owner = paint if image.flags.writeable else None
+                    key = id(image), i in (0, 3), id(owner), paint.samplers[i]
+                    needed[key] = image, owner
+                keys.append(key)
+        self._release_paints(needed)
+        if slots and self._white is None:
+            self._white = self._keep(self.ctx.texture((1, 1), 4, bytes([255])*4))
+        # Keep references to the identity keys and publish bindings only
+        # after every upload succeeds. A retry can reuse completed uploads.
+        for key, (image, owner) in needed.items():
+            if key not in self._pictures:
+                self._pictures[key] = image, owner, self._picture(image, key[1], key[3])
+        for paint_id, keys in slots.items():
+            self._paints[paint_id] = [None if k is None else self._pictures[k][2] for k in keys]
+
     def close(self):
         with self._lock:
             if self.ctx is None:
@@ -709,27 +807,62 @@ class Renderer:
         key = stamp, shadows
         if stamp is not None and self._geometry_key == key:
             return self._packed
+        if any(hasattr(item.mesh, "rest") for item in scene.objects):
+            from .deform import pose_scene
+            scene = pose_scene(scene)
         vertices = flatten(scene, False, self._local, optics=True)[0]
         items = [(item, getattr(item, "count", 1)) for item in scene.objects]
         each = [len(getattr(item.mesh, "corners", None) if getattr(item.mesh, "corners", None) is not None else item.mesh.positions) for item, _ in items]
         # A part is one object, or one copy in a swarm.
         sizes = np.repeat(each, [n for _, n in items]).astype(int)
-        owner = np.repeat(np.arange(len(items)), [n for _, n in items])[sizes > 0]
         sizes = sizes[sizes > 0]
         starts = np.cumsum(sizes) - sizes
         first = vertices[starts]
         clear = (np.where(first[:, 15] < 0, -1 - first[:, 15], first[:, 15]).astype(np.uint32) % 256) / 255
         paints, extra = [getattr(item.mesh, "paint", None) for item, _ in items], None
+        palette = {}
+        paint_keys = caster_paint = None
+        glass = clear > 0
+        shiny = (first[:, 11] >= 0) & ((first[:, 10] > 0) | (first[:, 12] > 0) | self._anywhere) & ~glass
         if any(paints):
+            owner = np.repeat(np.arange(len(items)), [n if size else 0 for (_, n), size in zip(items, each)])
+            if self._batch_paint and len(paints) > 1:
+                palette = _palette(paints, self.ctx.info["GL_MAX_TEXTURE_SIZE"])
             extra = np.zeros((len(vertices), 3), "f4")
-            for start, size, k in zip(starts, sizes, owner):
-                if paints[k]:
-                    mesh = items[k][0].mesh
-                    extra[start:start+size] = mesh.wrap[mesh.corners] if mesh.corners is not None else mesh.wrap
-        painted = np.array([bool(paints[k]) for k in owner], bool)
-        glass = (clear > 0) & ~painted
-        shiny = (first[:, 11] >= 0) & ((first[:, 10] > 0) | (first[:, 12] > 0) | self._anywhere) & ~glass & ~painted
-        shiny |= np.array([bool(paints[k]) and paints[k].numbers[5] > 0 for k in owner], bool)
+            # A swarm repeats the same UV and vertex color rows. Expand
+            # indexed corners once per item and broadcast to all its copies.
+            start = 0
+            for (item, count), size, paint in zip(items, each, paints):
+                end = start + count*size
+                if paint is not None and end > start:
+                    mesh = item.mesh
+                    rows = mesh.wrap[mesh.corners] if mesh.corners is not None else mesh.wrap
+                    extra[start:end].reshape(count, size, 3)[:] = rows
+                    if id(paint) in palette:
+                        # Only custom hooks use tag. In built-in draws it can
+                        # carry the flat row index without disturbing UVs.
+                        vertices[start:end, 14] = palette[id(paint)][0]
+                start = end
+            # Adjacent opaque parts can share a draw even with different transforms
+            # and tints. Alpha coverage uses gl_PrimitiveID, so keep its boundaries.
+            keys = np.full(len(paints), -1, dtype=int)
+            for k, paint in enumerate(paints):
+                if paint is not None:
+                    merge = self._batch_paint and not paint.veil and k > 0 and paint is paints[k-1]
+                    keys[k] = keys[k-1] if merge else k
+                    if id(paint) in palette:
+                        keys[k] = palette[id(paint)][1]
+            paint_keys = keys[owner]
+            painted = paint_keys >= 0
+            # Only cutouts need texture lookups for shadows. Classify once per
+            # item before expanding swarms, then reuse across all lamp faces.
+            if any(paint and paint.veil for paint in paints):
+                veil = np.array([p is not None and bool(p.veil) for p in paints])
+                caster_paint = np.where(veil, keys, -1)[owner]
+            glass &= ~painted
+            shiny &= ~painted
+            metallic = np.array([p is not None and p.numbers[5] > 0 for p in paints], bool)
+            shiny |= metallic[owner]
         # The later passes of the screen-space modes light what is behind glass, so it casts no shadow there.
         casts = (first[:, 15] >= 0) & shadows & ~(glass & bool(self._screen))
         sun = spheres = None
@@ -741,7 +874,8 @@ class Renderer:
             pick = slice(None) if casts.all() else casts
             sun = _Sun(low[pick].min(axis=0), high[pick].max(axis=0), spheres[pick], sizes[pick] / 3)
         geometry = SimpleNamespace(vertices=vertices, extra=extra, starts=starts, sizes=sizes, casts=casts, glass=glass, shiny=shiny,
-                                   paint=np.where(painted, owner, -1), paints=paints, spheres=spheres, sun=sun,
+                                   paint=paint_keys, paints=paints, palette=palette, palette_keys={k for _, k in palette.values()},
+                                   caster_paint=caster_paint, spheres=spheres, sun=sun,
                                    shades=casts & (clear < .5))
         self._geometry_key, self._packed = key, geometry if stamp is not None else None
         return geometry
@@ -859,54 +993,101 @@ class Renderer:
             self._uploads.callback(obj.release)
             return obj
 
-        old, self._paints = self._paints, {}
-        for paint in filter(None, geometry.paints):
-            if id(paint) not in self._paints:
-                self._paints[id(paint)] = old.pop(id(paint), None) or (paint, self._picture(paint.pictures[0]))
-        for _, texture in old.values():
-            texture.release()
+        self._load_paints(geometry.paints)
+        if geometry.palette:
+            table = np.empty((len(geometry.palette), 12), "f4")
+            for paint in geometry.paints:
+                if id(paint) in geometry.palette:
+                    table[geometry.palette[id(paint)][0]] = paint.numbers[:12]
+            self._palette = own(ctx.texture((3, len(table)), 4, table, dtype="f4"))
         self._vaos = {}
-        if len(geometry.vertices):
-            buffer = own(ctx.buffer(geometry.vertices.tobytes()))
+        # ModernGL takes contiguous arrays through the buffer protocol.
+        # Keep them until all VAOs succeed so a failed upload can be retried.
+        vertices, extra = geometry.vertices, geometry.extra
+        if len(vertices):
+            buffer = own(ctx.buffer(vertices))
             # GLSL can optimise out any input unused by the shot (e.g. tag
             # without a SURFACE hook). Keep its slot in the packed stride.
             layout, names = (VERTEX+LOCAL[0], ATTRIBUTES+LOCAL[1]) if self._local else (VERTEX, ATTRIBUTES)
             if geometry.glass.any():
                 self._vaos["thick"] = own(ctx.vertex_array(self._program("thick"), [(buffer, layout, *names)], skip_errors=True))
             inputs = {"caster": [(buffer, "3f 64x" if self._local else "3f 52x", "point")], "surface": [(buffer, layout, *names)]}
-            wrap = [(own(ctx.buffer(geometry.extra.tobytes())), "2f 4f1", "wrap", "ink")] if geometry.extra is not None else None
+            wrap = [(own(ctx.buffer(extra)), "2f 4f1", "wrap", "ink")] if extra is not None else None
             for name, content in inputs.items():
                 self._vaos[name] = own(ctx.vertex_array(self._program(name), content, skip_errors=True))
-                if wrap:
+                if wrap and (name == "surface" or geometry.caster_paint is not None):
                     self._vaos[name+" paint"] = own(ctx.vertex_array(self._program(name+" paint"), content+wrap, skip_errors=True))
+        # A cached pose reuses these GPU buffers. Only the draw ranges,
+        # materials and lighting bounds are needed on the CPU from here.
+        geometry.vertices = geometry.extra = geometry.palette = None
         self._loaded = geometry
 
-    def _picture(self, rgba):
-        texture = self.ctx.texture(rgba.shape[1::-1], 4, np.ascontiguousarray(rgba).tobytes(), internal_format=0x8C43)  # sRGB
-        texture.build_mipmaps()
-        texture.filter = gl.LINEAR_MIPMAP_LINEAR, gl.LINEAR
-        texture.anisotropy = min(8., self.ctx.max_anisotropy)
-        return texture
+    def _bind_paint(self, name, paint):
+        program = self._program(name+" paint")
+        for uniform, at in (("paintColor", 0), ("paintMatter", 4), ("paintLight", 8)):
+            _set(program, uniform, tuple(paint.numbers[at:at+4]))
+        maps = self._paints[id(paint)]
+        _set(program, "hasNormalMap", maps[2] is not None)
+        _set(program, "paintUnlit", paint.unlit)
+        # Perspective interpolation can round even constant vertex alpha
+        # slightly down. Keep equal values on the opaque side in both passes.
+        cutoff = paint.cutoff
+        if cutoff >= 0.:
+            cutoff = cutoff * (1. - 4 * 2**-23) if cutoff <= 1. else 2.
+        _set(program, "paintCutoff", cutoff)
+        for uniform, texture in zip(PAINT_MAPS, maps):
+            if uniform in program:
+                (texture or self._white).use(UNITS[uniform])
 
-    def _render(self, name, geometry, chosen, most=0):
-        """Draw the chosen parts of a pose with the caster or the surface program."""
+    def _picture(self, rgba, srgb, sampler):
+        wraps, (minimum, maximum) = sampler[:2], sampler[2:]
+        # glTF uses the OpenGL enum values. Never pass unknown values to GL.
+        if minimum not in (gl.NEAREST, gl.LINEAR, gl.NEAREST_MIPMAP_NEAREST, gl.LINEAR_MIPMAP_NEAREST,
+                           gl.NEAREST_MIPMAP_LINEAR, gl.LINEAR_MIPMAP_LINEAR):
+            minimum = 0
+        if maximum not in (gl.NEAREST, gl.LINEAR):
+            maximum = 0
+        # Base and glow store display colors. Finish and normal maps store linear data.
+        texture = self.ctx.texture(rgba.shape[1::-1], 4, np.ascontiguousarray(rgba),
+                                   internal_format=0x8C43 if srgb else 0x8058)
+        try:
+            if minimum not in (gl.NEAREST, gl.LINEAR):
+                texture.build_mipmaps()
+            if GL_CLAMP_TO_EDGE in wraps:
+                texture.repeat_x, texture.repeat_y = (mode != GL_CLAMP_TO_EDGE for mode in wraps)
+            if GL_MIRRORED_REPEAT in wraps:
+                _mirror(texture, wraps)
+            texture.filter = minimum or gl.LINEAR_MIPMAP_LINEAR, maximum or gl.LINEAR
+            # Anisotropy can blend neighboring texels even for nearest sampling.
+            if not minimum and not maximum:
+                texture.anisotropy = min(8., self.ctx.max_anisotropy)
+            return texture
+        except BaseException:
+            texture.release()
+            raise
+
+    def _render(self, name, geometry, chosen, bridgeable=None):
+        """Draw painted ranges exactly, then batch the remaining opaque casters when allowed."""
         if not chosen.any():
             return
-        through = name != "surface"                      # only a cut-out casts anything but its outline
-        for k in np.unique(geometry.paint[chosen]):
-            paint = geometry.paints[k] if k >= 0 else None
-            if paint is None or (through and not paint.veil):
-                continue
-            program = self._program(name+" paint")
-            for uniform, at in (("paintColor", 0), ("paintMatter", 4), ("paintLight", 8)):
-                _set(program, uniform, tuple(paint.numbers[at:at+4]))
-            self._paints[id(paint)][1].use(UNITS["paintMap"])
-            for first, count in _runs(chosen & (geometry.paint == k), geometry.starts, geometry.sizes):
+        keys = geometry.paint if name == "surface" else geometry.caster_paint
+        if keys is not None:
+            bound = None
+            for k, first, count in _paint_runs(keys, chosen, geometry.starts, geometry.sizes):
+                paint = geometry.paints[k]
+                if paint is not bound:
+                    self._bind_paint(name, paint)
+                    if name == "surface" and self._batch_paint:
+                        _set(self.programs["surface paint"], "usePalette", k in geometry.palette_keys)
+                    bound = paint
                 self._vaos[name+" paint"].render(vertices=count, first=first)
-        plain = geometry.paint < 0
-        if through and not plain.all():
-            plain = plain | np.array([k >= 0 and not geometry.paints[k].veil for k in geometry.paint])
-        for first, count in _runs(chosen & plain, geometry.starts, geometry.sizes, most):
+            plain = keys < 0
+            chosen = chosen & plain
+            if bridgeable is not None:
+                # Even a culled cutout must never fill a gap as solid geometry.
+                bridgeable = bridgeable & plain
+        limit = 48 if bridgeable is not None else 0
+        for first, count in _runs(chosen, geometry.starts, geometry.sizes, limit, bridgeable):
             self._vaos[name].render(vertices=count, first=first)
 
     def _cast(self, geometry, eligible, visible, light, fit=(1, 1, 0, 0), origin=(0., 0., 0.)):
@@ -915,13 +1096,12 @@ class Renderer:
                 _set(self.programs[name], "casterOrigin", origin)
                 self.programs[name]["light"].write(np.asarray(light, "f4").T.tobytes())
                 self.programs[name]["fit"].value = tuple(map(float, fit))
-        chosen = eligible & visible
-        if geometry.extra is not None:
-            # Keep textured cutouts on the material path with exact ranges.
-            self._render("caster", geometry, chosen)
-        elif chosen.any():
-            for first, count in _runs(chosen, geometry.starts, geometry.sizes, 48, eligible):
-                self._vaos["caster"].render(vertices=count, first=first)
+        bridgeable = eligible
+        if geometry.paint is not None:
+            # Large meshes are expensive gap fillers. Custom model shaders
+            # may depend on draw boundaries, so keep their ranges exact.
+            bridgeable = eligible & (geometry.sizes <= 3*64) if self._batch_paint else None
+        self._render("caster", geometry, eligible & visible, bridgeable)
 
     def _sun_atlas(self, count):
         """Keep one row for up to three maps, or the original two by two."""
@@ -1178,6 +1358,8 @@ class Renderer:
         self.slopes.use(1)
         if self.lamp_maps is not None:
             self.lamp_maps.use(UNITS["lampMap"])
+        if geometry.palette_keys:
+            self._palette.use(UNITS["paletteMap"])
         behind = ~geometry.glass
 
         def draw_view(target, size, values, mirror, chosen, *, seen=0, fresh=True):
@@ -1272,7 +1454,7 @@ class Renderer:
                 ctx.disable(gl.DEPTH_TEST)
                 self.behind.use(2)
                 self._screen_passes(["ssr", "compose"], glass=1)
-            if len(geometry.vertices) and i + 1 == total:
+            if len(geometry.sizes) and i + 1 == total:
                 # Studio reads this to warn when lighting passes had no geometry.
                 self._device["ray_pass_frames"] += 1
         image = self.color
