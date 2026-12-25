@@ -61,7 +61,7 @@ The Linux launcher renders Core, Studio and Bridge headlessly through OpenGL and
 
 You’ll need Apple Silicon, macOS 13 or later, Apple Command Line Tools or Xcode, and [uv](https://docs.astral.sh/uv/getting-started/installation/). [Start here if anything is missing](ONBOARDING.md).
 
-**Guided installation.** Open the [Mac DMG](https://github.com/embwl0x/ashen-engine/releases/download/studio-figures/Ashen-Mac-Engine.dmg), read `Start Here.html` and open `Install Ashen.command`. It installs into `~/Applications/Ashen Studio Director`, builds the renderer and opens a Metal preview. Open it again to finish an installation that was interrupted or, from a newer disk image, to update one. Your takes stay. This is an unsigned source installer. If macOS blocks it, use the [manual setup](ONBOARDING.md#2-get-the-engine). Keep the installed folder after ejecting the disk. You can move or rename it.
+**Mac app.** Open the [Mac DMG](https://github.com/embwl0x/ashen-engine/releases/download/studio-figures/Ashen-Mac-Engine.dmg), drag Ashen to Applications and choose **Set Up Ashen**. It puts the engine in `~/Ashen`, ready to use, and shows everything your agent makes while it is being drawn. Nothing else to install.
 
 **Terminal installation.** Download the [Mac engine ZIP](https://github.com/embwl0x/ashen-engine/releases/download/studio-figures/Ashen-Mac-Engine.zip) and extract it. The engine includes Metal, Studio, the agent tools, editable examples, sound synthesis and guides. First setup downloads Python and the pinned packages. Movies with sound and dialogue need nothing more. The original Bridge demo needs the [full source with artwork](https://github.com/embwl0x/ashen-engine/archive/refs/heads/main.zip).
 
@@ -176,6 +176,7 @@ The first command renders the arch. The second saves `Bridge-60fps.mp4`, PNGs, s
 | --- | --- |
 | Install Ashen or resume work on a Mac | [Setup](ONBOARDING.md) · [Troubleshooting](MAC.md#troubleshooting) |
 | Direct a film with an agent | [Agent guide](AGENTS.md) · [Plain-text index](llms.txt) · [JSON revisions](STUDIO.md#data-edits-and-agent-tools) · [MCP connection](STUDIO.md#connecting-an-mcp-client) |
+| Watch your agent work in a Mac app | `./run.sh app` |
 | Make a film of several shots, or check a finished one | [Film guide](FILMS.md) · `./run.sh agent film lightkeeper` · `./run.sh agent watch movie.mp4` |
 | Score a film or make a WAV | [Sound guide](SOUND.md) · [Write a theme](SOUND.md#compose-a-theme) · [Mix recordings](SOUND.md#add-recordings-or-revise-a-movie) |
 | Make and animate a person | [Character guide](CHARACTERS.md) · [Body and gesture example](CHARACTERS.md#change-a-build-and-gesture) · [Editable scene](examples/person.json) |

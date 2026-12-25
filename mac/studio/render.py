@@ -17,6 +17,7 @@ from encode import stream
 from .audio import soundtrack
 from . import sound
 from .direct import Script
+from .live import Live
 from .scene import framing
 from .schema import Problem
 from .quality import resolve
@@ -340,9 +341,13 @@ def render(shot, action, args, revision, *, renderer_type=Renderer, writer=strea
     else:
         (directory/"scene.json").write_text(json.dumps(shot.written, indent=2)+"\n")
     report = dict(action=action, revision=revision, width=w, height=h, plan=plan, options=args)
-    with Drawing(shot, plan, settings, (w, h), size, action=action, report=report, reusable=reusable,
-                 renderer_type=renderer_type) as draw:
-        renderer = draw.renderer
+    name = getattr(shot, "name", None)
+    if name:
+        report["name"] = name
+    with (Live(keep=revision == "0"*20, doing=action, folder=str(directory), name=name, width=w, height=h, frames=frames, fps=fps) as live,
+          Drawing(shot, plan, settings, (w, h), size, action=action, report=report, reusable=reusable,
+                  renderer_type=renderer_type) as draw):
+        renderer, draw = draw.renderer, live(draw)
 
         if action == "render":
             codec = plan["codec"]
@@ -356,6 +361,7 @@ def render(shot, action, args, revision, *, renderer_type=Renderer, writer=strea
                 # Keep a usable movie and receipt if an optional soundtrack fails.
                 report.update(file=str(dest), elapsed=round(perf_counter()-start, 3))
                 (directory/"receipt.json").write_text(json.dumps(report, indent=2)+"\n")
+                live.say(doing="sound", left=None)
                 try:
                     with redirect_stdout(sys.stderr):
                         if music:

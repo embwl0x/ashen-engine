@@ -47,21 +47,11 @@ Keep the same shell for these commands or use the actual path printed by the ins
 
 ## 2. Get the engine
 
-Both Studio Director downloads contain the same engine, 12 scenes and agent guides. If you already extracted the ZIP, go to [step 3](#3-build-locally-and-verify-metal).
+Both downloads contain the same engine, 12 scenes and agent guides. If you already extracted the ZIP, go to [step 3](#3-build-locally-and-verify-metal).
 
-**Disk image.** Open `Ashen-Mac-Engine.dmg` in Finder and read `Start Here.html`. Open `Install Ashen.command` to install into `~/Applications/Ashen Studio Director`. The installer needs the tools in step 1 and, the first time, internet access. The disk is read-only. Run your shots from the installed folder.
+**Disk image.** Open `Ashen-Mac-Engine.dmg`, drag Ashen to Applications and open it. Choose **Set Up Ashen**. The app puts the engine in `~/Ashen` with its own Python and the renderer already built, and draws a first film while you watch. Nothing from step 1 is needed and it works offline. Once a day the app looks at the newest release here. When there is one it offers **Update**, which exchanges the app and then the engine. Takes and your own files stay where they are, and the old engine goes to the Trash. It sends nothing about you or your work. Turn it off with **Ashen › Check Every Day**.
 
-If the installation stops, fix the reason it gives and open it again. It goes on from there. If Ashen is already in that folder, the installer updates it. Takes and files you added stay, and engine files that changed are kept in `earlier engine`.
-
-An agent can choose a destination and receive the preview paths in Terminal. Adjust the volume name if Finder added a suffix.
-
-```sh
-"/Volumes/Ashen Studio Director/Install Ashen.command" --destination "$HOME/Applications/Ashen Studio Director"
-```
-
-After success, check the preview and receipt from the installer, eject the disk and use the installed launcher for `./run.sh agent capabilities`. Continue at [When setup is complete](#when-setup-is-complete).
-
-The disk image and installer are unsigned. If macOS blocks the installer, keep your security settings and copy the `ashen-engine` folder from the disk into a fresh, writable folder. Eject the disk and follow step 3 from that copy.
+An agent works in `~/Ashen` like in any other checkout. Check `./run.sh agent capabilities` there and continue at [When setup is complete](#when-setup-is-complete). Changing the native source in `mac/metal` is the only thing that needs Apple's developer tools.
 
 **Reuse an existing installation.** If the folder contains `run.sh`, `mac/studio/quality.py` and `examples/person.json`, continue to step 3. Keep existing takes and edits. A release ZIP has no Git history. For a Git checkout, check `git status -sb` and `git remote -v` before updating it.
 

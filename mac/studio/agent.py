@@ -19,6 +19,7 @@ from .ask import ask, method, methods, missing, names, shot
 from .audio import soundtrack
 from . import film as films, sound
 from .direct import Script
+from .live import Live, heard
 from .notice import look, seen
 from .quality import PRESETS, CODECS, OPTIONS, feature_report
 from .render import ROOT, TAKES, SIZE, dimensions, render
@@ -276,7 +277,23 @@ def inputs(action, script=False, local=False, *, backend=None):
     return record(fields, *required)
 
 
-def run(action, params, script=None, *, local=False, film=None, backend=None, way="cli"):
+def run(action, params, *args, **how):
+    """Do one action, let anyone who watches know when it is a long one, and bring along what they said."""
+    result = watched(action, params, *args, **how)
+    if isinstance(result, dict) and (said := heard()):
+        result["person_watching"] = said
+    return result
+
+
+def watched(action, params, *args, **how):
+    if action not in ("sculpt", "bring", "watch") or not isinstance(params, dict):
+        return act(action, params, *args, **how)
+    what = next((params[k] for k in ("sculpture", "model", "picture", "movie") if isinstance(params.get(k), str)), None)
+    with Live(doing=action, name=what and Path(what).stem):
+        return act(action, params, *args, **how)
+
+
+def act(action, params, script=None, *, local=False, film=None, backend=None, way="cli", called=None):
     if script and action == "score":
         validate(params, record({"film": {"type":"string"}}, "film"), "arguments")
         original = Path(params["film"]).resolve(strict=True)
@@ -375,6 +392,7 @@ def run(action, params, script=None, *, local=False, film=None, backend=None, wa
         if isinstance(data, dict) and isinstance(data.get("objects"), dict):
             data["objects"] = dict(sorted(data["objects"].items()))
         shot = Shot(data)
+        shot.name = called or (source if source in BUILTINS else None)
         if action == "read":
             return {"scene": data}
         at = args.get("at", 0)
@@ -647,7 +665,7 @@ def main(argv, script=False, *, backend=None, launcher="./run.sh"):
     try:
         args = {k:v for k,v in vars(parser.parse_args(argv)).items() if v is not None}
         action = args.pop("action")
-        film = None
+        film = called = None
         if "mix" in args:
             raw = args.pop("mix")
             settings = decode(Path(raw[1:]).read_bytes() if raw.startswith("@") else raw)
@@ -679,7 +697,7 @@ def main(argv, script=False, *, backend=None, launcher="./run.sh"):
             if value == "-":
                 args["scene"] = decode(sys.stdin.buffer.read(LIMIT+1))
             elif value.endswith(".json") and action not in ("export","film","watch"):
-                args["scene"] = decode(Path(value).read_bytes())
+                args["scene"], called = decode(Path(value).read_bytes()), Path(value).stem
         if not script and action=="bring" and "scene" in args:
             args["picture"] = args.pop("scene")
         if not script and action in ("sculpt","export","film","watch"):
@@ -694,7 +712,7 @@ def main(argv, script=False, *, backend=None, launcher="./run.sh"):
         script_file = args.pop("file", None)
         if script and action != "score" and "film" in args:
             raise Problem("film","--film goes with score, where it names the movie to put sound on. Leave it out here: every take gets a folder of its own")
-        result = run(action, args, script_file, local=True, film=film, backend=backend)
+        result = run(action, args, script_file, local=True, film=film, backend=backend, called=called)
         print(json.dumps(result, separators=(",", ":")))
         return 0
     except Exception as exc:

@@ -21,7 +21,7 @@ import time
 
 import numpy as np
 
-from . import sound
+from . import live, sound
 from .quality import CODECS, OPTIONS, resolve
 from .render import SIZE, dimensions
 from .schema import Problem, array, choice, number, record, validate
@@ -513,8 +513,8 @@ def helper():
             file, start = Path(task["file"]), time.time()
             hdr = job["codec"] == "hdr"
             file.with_suffix(".json").unlink(missing_ok=True)
-            with whole(file) as new:
-                stream(new, lambda t: _blend(draws, task, round(t*job["fps"]), job["fps"], hdr), task["frames"], job["fps"], w, h, **_codec(job["codec"]))
+            with whole(file) as new, live.Live(doing="piece", folder=str(file.parent.parent), piece=task["key"], frames=task["frames"], fps=job["fps"], width=w, height=h) as now:
+                stream(new, now(lambda t: _blend(draws, task, round(t*job["fps"]), job["fps"], hdr)), task["frames"], job["fps"], w, h, **_codec(job["codec"]))
             files = [*(f for f in seen.files() if not Path(f).is_relative_to(file.parent)), *(d.file for d in draws if d.file)]
             write(file.with_suffix(".json"), {"frames": task["frames"], "seconds": round(time.time()-start, 2), "from": {p: mark(p) for p in files}})
             said(done=task["key"], seconds=time.time()-start)
@@ -842,11 +842,14 @@ def lead(folder, final, local, run):
         pieces = film.pieces()
         todo = list({p.key: p for p in pieces if not p.good()}.values())      # the same picture twice is drawn once
         frames = sum(p.frames for p in todo)
-        state.update(pieces=len(pieces), new=len(todo), drawn=0, doing="drawing")
+        state.update(pieces=len(pieces), new=len(todo), drawn=0, doing="drawing", fps=film.fps, size=[film.wide, film.high],
+                     parts=[dict(key=p.key, shot=p.shot, start=p.start, frames=p.frames, done=all(p.key != q.key for q in todo)) for p in pieces])
         write(work/"now.json", state)
 
         def progress(piece, tempo):
             state["drawn"] += 1
+            for part in state["parts"]:
+                part["done"] |= part["key"] == piece.key
             done = sum(n for n, _, _ in tempo)
             state["left"] = round((time.time()-state["began"])/done*(frames-done))
             write(work/"now.json", state)
@@ -871,6 +874,7 @@ def lead(folder, final, local, run):
         traceback.print_exc()
         write(note, dict(run=run, film=state.get("film"), failed=failure(exc)))
     finally:
+        live.sweep()
         if read(work/"now.json").get("pid") == os.getpid():
             (work/"now.json").unlink(missing_ok=True)
 
