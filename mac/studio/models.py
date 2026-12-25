@@ -416,10 +416,12 @@ def advance(source, change=None, height=None, way="cli"):
     clips = [dict(clip=c.name, seconds=round(c.length, 3), **({"start": round(q, 3)} if (q := rests(c)) > .05 else {})) for c in made.clips]
     from .agent import save
     # A film to start from: it plays its first clip, or turns once so every side is seen.
-    first = {"clip": made.clips[0].name} if made.clips else {}
-    seconds = round(min(max(made.clips[0].length, 2), 10), 2) if made.clips else 6
-    if made.clips:
-        film = stage(name, bounds(made, made.clips[0].name, np.linspace(0, seconds, 9)), first, duration=seconds)
+    clip = made.clips[0].name if made.clips else None
+    begins = clips[0].get("start", 0) if clips else 0
+    first = {"clip": [{"clip": clip, "start": begins}] if begins else clip} if clips else {}
+    seconds = round(min(max(made.clips[0].length-begins, 2), 10), 2) if clips else 6
+    if clips:
+        film = stage(name, bounds(made, clip, begins+np.linspace(0, seconds, 9)), first, duration=seconds)
     else:                                              # turning, it sweeps a circle round its origin
         low, high = bounds(made)
         r = float(np.hypot(*np.maximum(abs(low), abs(high))[:2]))
@@ -434,7 +436,7 @@ def advance(source, change=None, height=None, way="cli"):
     if meta["notes"]:
         answer["notes"] = meta["notes"][:12]
     lost = [] if saved["own"].get("without_pictures") else meta["lost"]
-    use = {"json": {"shape": "model", "model": name, **first, "material": "floor"}, "python": f's.model("{name}"'+(f', clip={made.clips[0].name!r})' if made.clips else ")")}
+    use = {"json": {"shape": "model", "model": name, **first, "material": "floor"}, "python": f's.model("{name}"'+(f', clip={first["clip"]!r})' if clips else ")")}
     if lost:
         many = len(lost) > 1
         missing = [dict(material=m, use=use, picture=p) for m, use, p in lost]

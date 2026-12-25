@@ -18,7 +18,7 @@ Look at the sheet in `look`: the model from four sides, then in each of its clip
 | `change`, `size` | Ready lines that turn the model round or give it its real height |
 | `next` | The exact line to run when you agree |
 | `use` | One line each for a JSON scene and a Python shot |
-| `clips`, `shapes`, `bones` | What it can play, the names of its face shapes and how many bones it has. `start` on a clip says it stands still until that second. Send the same [`start`](#use-it-in-a-scene) to begin where it moves. |
+| `clips`, `shapes`, `bones` | What it can play, the names of its face shapes and how many bones it has. `start` on a clip says it stands still until that second. Send the same [`start`](#use-it-in-a-scene) to begin where it moves, as the lines in `next` and `use` do. |
 | `materials` | Which picture went where, by material |
 | `notes` | Anything in the file that Ashen left out |
 
