@@ -210,6 +210,37 @@ class RealMovies(Fresh):
                 expected = [f for clip in order for f in media.frames(clip, 64, 36)]
                 np.testing.assert_array_equal(list(media.frames(movie, 64, 36)), expected)
 
+    def test_clean_exit_with_dropped_retimed_or_resized_frames(self):
+        command = encode.command
+        # These filters consume every input frame and leave a playable movie.
+        # Passthrough keeps FFmpeg from filling the gaps with duplicates.
+        for effect, message in ((r"select=not(mod(n\,2))", "15 of 30"), ("setpts=2*PTS", "timing"),
+                                ("scale=160:90", "160x90")):
+            def changed(*args):
+                options = command(*args)
+                pos = options.index("-vf")+1
+                options[pos] = effect + "," + options[pos]
+                return [*options[:-1], "-fps_mode", "passthrough", options[-1]]
+
+            path = self.folder / "film.mp4"
+            with self.subTest(effect=effect), patch.object(encode, "command", changed):
+                with self.assertRaisesRegex(RuntimeError, message):
+                    encode.write(path, moving(), FPS, WIDTH, HEIGHT)
+                self.assertFalse(path.exists())
+                self.assertFalse(list(self.folder.glob(".movie-*")))
+
+    def test_clean_exit_with_unreadable_movie(self):
+        script = "import sys; sys.stdin.buffer.read(); open(sys.argv[1], 'wb').write(b'partial')"
+
+        def broken(temp, *_):
+            return [sys.executable, "-I", "-c", script, str(temp)]
+
+        path = self.folder / "film.mp4"
+        with patch.object(encode, "command", broken), self.assertRaisesRegex(RuntimeError, "verify"):
+            encode.write(path, moving(), FPS, WIDTH, HEIGHT)
+        self.assertFalse(path.exists())
+        self.assertFalse(list(self.folder.glob(".movie-*")))
+
     def test_join_rejects_short_output_even_on_success(self):
         source = self.folder / "plain.mp4"
         encode.write(source, [np.zeros((36, 64, 3), np.uint8)]*4, 24, 64, 36)
