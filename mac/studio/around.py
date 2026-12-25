@@ -23,7 +23,7 @@ from scipy.optimize import nnls
 from scipy.spatial import cKDTree
 from scipy.spatial.transform import Rotation
 
-from . import eyes, knobs, skull, spectacles, visage
+from . import eyes, knobs, skull, spectacles, stance, visage
 from .bones import Bent, Binding, Limb, Skeleton, outer, told
 from .match import View, seat, shared
 from .place import fill, native, notice
@@ -812,7 +812,7 @@ class Solid:
         if limit is not None: F[i] = np.maximum(F[i], limit(grid.at[i]))
         return grid, gaussian_filter(F.reshape(grid.n), soft)
 
-    hands, face, near = (), None, None
+    hands, face, near, feet = (), None, None, None
     sleeves, trunk, bare = (), None, False
     sheet = legs = trail = None
 
@@ -857,17 +857,29 @@ class Solid:
     def __call__(self, p, all_=True):
         p = np.asarray(p); return self.held(p, all_) if not self.sleeves else self.told(p, all_)[0] if self.bare else np.minimum(*self.told(p, all_))
 
+    def handy(self, p):
+        """Whether places beside the legs are of a hand that hangs there."""
+        d, hand = (np.min([l.near(p)[0] for l in some], 0) for some in (self.legs[0], self.beside)); return (hand < np.minimum(d, 7)) | (self.apart(p) < 0)
+
+    def stood(self, p, out):
+        """With the legs it stands on, once they are known."""
+        if self.feet is None: return out
+        grid, F, top = self.feet; i = np.flatnonzero(p[:, 2] < top)
+        if self.sheet is not None: i = i[~self.handy(p[i])]
+        w = 1-smooth(top-(5 if self.sheet is None else 14), top, p[i, 2]); q = p[i]; edge = np.minimum(q-grid.lo, grid.lo+grid.n*grid.h-q).min(1); out = out.copy(); out[i] += w*(np.where(edge < grid.h, np.maximum(out[i], 2.), grid.sample(F, q))-out[i]); return out
+
     def held(self, p, all_=True):
         """What the outlines of all the pictures hold between them."""
         out = self.body[0].sample(self.body[1], p)
         if self.top is not None: w = smooth(self.low+4, self.low+9, p[:, 2]); i = np.flatnonzero(w > 0); out[i] += w[i]*(self.top[0].sample(self.top[1], p[i])-out[i])
+        if self.sheet is None: out = self.stood(p, out)
         if self.near is not None: grid, F = self.near; w = smooth(0, .8, np.minimum(p-grid.lo, grid.lo+grid.n*grid.h-p).min(1)); i = np.flatnonzero(w > 0); out[i] += w[i]*(grid.sample(F, p[i])-out[i])
         for hand in self.hands:
             w = hand.held(p); i = np.flatnonzero(w > 0)
             if len(i): out[i] += w[i]*(hand(p[i])-out[i])
         if all_ and self.sheet is not None:
-            i = np.flatnonzero((p[:, 2] < self.hip+2) & (out < 3)); q = p[i]
-            if len(i): wall = np.maximum(self.body[0].sample(self.between[1], q), q[:, 2]-self.hip-1); out = out.copy(); out[i] = np.minimum(np.maximum(self.parted(q, out[i]), -wall), self.hung(q))
+            i = np.flatnonzero((p[:, 2] < self.hip+2) & ((out < 3) | (p[:, 2] < (self.feet[2] if self.feet else -99)))); q = p[i]
+            if len(i): wall = np.maximum(self.body[0].sample(self.between[1], q), q[:, 2]-self.hip-1); out = out.copy(); out[i] = np.minimum(self.inside(q, self.stood(q, np.maximum(self.parted(q, out[i]), -wall))), self.hung(q))
         if self.trail is not None: tail, cut = self.trails(p); out = np.maximum(out, -cut); out = np.minimum(out, tail) if all_ else out
         return out
 
@@ -997,30 +1009,62 @@ class Solid:
             c = np.stack([np.interp(-low, -l.joints[:, 2], l.joints[:, i]) for i in (0, 1)], 1); q = np.concatenate((c[:, None, None]+d[None, :, None]*np.arange(1, 14, .1)[None, None, :, None], np.broadcast_to(low[:, None, None, None], (len(low), len(d), 130, 1))), 3); full = self(q.reshape(-1, 3)).reshape(q.shape[:3]) < 0; end = np.where(full.all(2), 129, (~full).argmax(2)); slim.append(np.median(l.near(np.take_along_axis(q, end[..., None, None], 2).reshape(-1, 3))[0]))
         self.slim = float(np.clip(np.mean(slim), -2.5, 0)) if len(low) else 0.; a, b = rows[0], rows[-1]; kept = K.copy(); K = np.maximum.accumulate(K, 0); whole = np.nan_to_num(R, nan=2.)
         for i in range(a+1, len(Z)): inside = all_[i] & (far <= np.maximum(whole[i-1], 6)[:, None]+1); whole[i] = np.where(kept[i] > 0, R[i], np.where(inside.any(1), far[len(far)-1-inside[:, ::-1].argmax(1)], whole[i-1]))      # and goes on up under the hip, an arm beside it left out
-        R[a:b+1] = np.where(kept[a:b+1] > 0, R[a:b+1], np.where(K[a:b+1] > 0, whole[a:b+1]-.6, R[a:b+1])); R[:a], R[b+1:] = R[a], R[b]; K[b+1:] = K[b]; R[a:b+1] = [R[rows[np.abs(rows-i).argmin()]] for i in range(a, b+1)]; R = gaussian_filter(R, (3, 2), mode=("nearest", "wrap")); at = np.concatenate((mid[:, None]+to*(R[..., None]-.4), np.broadcast_to(Z[:, None, None], (*R.shape, 1))), 2).reshape(-1, 3); yes, all_ = np.zeros(R.size), np.full(R.size, 1e-6)
+        good = (kept > 0) & (Z > hem+3)[:, None] & (R > 0); R = np.where(kept > 0, R, whole); fall = np.linspace(-1, 1, len(Z)); X = np.stack((np.ones(len(Z)), fall, fall**2-1/3), 1); W = np.where(good, 1., 0)+np.where(~good & (np.arange(len(Z)) > a)[:, None] & np.isfinite(R) & (K > 0), .1, 0); R = np.nan_to_num(R, nan=float(np.nanmedian(R[rows]))); w = W
+        for _ in range(8):                                             # cloth falls smoothly from the hip to its hem, and where the outlines dent it a leg was in the way
+            C = np.linalg.solve(np.einsum("zt,zi,zj->tij", w, X, X)+np.diag([1e-3, .02, 3.])*(1+w.sum(0)[:, None, None]*.05), np.einsum("zt,zi,zt->ti", w, X, R)[..., None])[..., 0]; bad = R-X @ C.T; w = W/(1+(np.where(bad < 0, 2.5, 1)*bad/1.2)**2)
+        ok = W.sum(0) > 5
+        if ok.sum() < 20: return
+        C = np.stack([np.interp(deg, deg[ok], C[ok, i], period=360) for i in range(3)], 1); R = np.maximum(gaussian_filter(X @ C.T, (0, 2), mode=("nearest", "wrap")), 4); out = gaussian_filter(np.where(np.arange(len(Z))[:, None] > a, whole, 0)-R, (2, 1.5), mode=("nearest", "wrap")); R += np.clip(out, -2, 2)*smooth(self.hip-8, self.hip, Z)[:, None]      # and comes out of the figure without a step
+        at = np.concatenate((mid[:, None]+to*(R[..., None]-.3), np.broadcast_to(Z[:, None, None], (*R.shape, 1))), 2).reshape(-1, 3); yes, all_ = np.zeros(R.size), np.full(R.size, 1e-6)
         for k in (k for k in pictures if not pictures[k].close):       # each spot is there if the picture that looks straight at it says so
-            q = pictures[k]; u = q.on(views[k](at)); w = np.tile(np.maximum(-(to @ views[k].turn[1][:2]), 0)**40, len(Z)); all_ += w; yes += w*(map_coordinates(q.veiled(np.exp(views[k].v[3])).astype("f4"), [u[:, 1]-.5, u[:, 0]-.5], order=1) > .5)
-        K = K*((yes/all_).reshape(R.shape) > .55); wide = len(T)//2; K = np.concatenate((K[:, wide:], K, K[:, :wide]), 1) > 0; K = binary_opening(binary_closing(np.pad(K, 4, mode="edge"), iterations=2), iterations=2)[4:-4, 4:-4]; name, n = label(K)
-        if not n: return
-        K = np.isin(name, 1+np.flatnonzero(np.bincount(name.ravel())[1:] > .1*K.sum())); cell = (np.radians(step)*np.median(R[rows]), .5); K = gaussian_filter(distance_transform_edt(K, sampling=cell[::-1])-distance_transform_edt(~K, sampling=cell[::-1]), 1.5)
+            q = pictures[k]; u = q.on(views[k](at)); w = np.tile(np.maximum(-(to @ views[k].turn[1][:2]), 0)**40, len(Z)); all_ += w; yes += w*map_coordinates(gaussian_filter(q.veiled(np.exp(views[k].v[3])).astype("f4"), .3*np.exp(views[k].v[3])), [u[:, 1]-.5, u[:, 0]-.5], order=1)
+        yes = (yes/all_).reshape(R.shape); size_ = np.radians(step)*np.median(R[rows]); lo, hi = -180., 180.
+        if not round_:
+            ends = np.array([[deg[np.flatnonzero(kept[i])[[0, -1]]]] for i in rows[Z[rows] > hem+2]])[:, 0]; lo, hi = np.median(ends, 0); wide_ = .5*(hi-lo); some, tilts = np.arange(wide_-8, wide_+36), np.arange(-15, 16, 2.5); score = sum(self.fringe(w, some, tilts, deg, Z, R, mid, hem, pictures, views) for w in (-1, 1))-.1*np.abs(some-wide_)[:, None]; best = np.unravel_index(score.argmax(), score.shape); on, tilt = (some[best[0]], tilts[best[1]]) if score[best] > 5 else (wide_, 0.); self.edge = (float(on), float(tilt), float(score[best])); hi = on+tilt*np.clip((Z-hem)/20, -.2, 1.2)[:, None]; lo = -hi      # both sides are cut alike
+        ends = np.full(len(T), np.nan)
+        for i in range(len(T)):                                        # where it ends shows against the backdrop, and not before a leg
+            m = np.flatnonzero((yes[:, i] < .5) & (Z < hem+20))
+            if len(m) and m[-1] > 2 and np.min(lo) < deg[i] < np.max(hi): g = m[-1]; ends[i] = Z[g]+.5*(.5-yes[g, i])/max(yes[g+1, i]-yes[g, i], 1e-3)
+        sure = np.isfinite(ends); X = np.stack((np.ones(len(T)), np.sin(T/2), np.cos(T)+1, np.sin(T)), 1); w = sure*1.
+        if sure.sum() < 8: ends, sure = np.where(np.abs(deg) < 400, hem, 0.), np.ones(len(T), bool); w = sure*1.
+        low = np.median(ends[sure]); c = np.zeros(4)
+        for _ in range(12): c = np.linalg.solve((X*w[:, None]).T @ X+np.diag([1e-3, 1, .5, 1]), (X*w[:, None]).T @ np.where(sure, ends-low, 0)); w = sure/(1+((np.where(sure, ends, 0)-low-X @ c)/.7)**2)
+        line = low+X @ c; slit = sure & (ends > line+1.5); line = np.where(slit, ends, line)
+        K = (Z[:, None]-line[None])/np.sqrt(1+np.where(slit, 0, np.gradient(line)/size_)**2)[None]; K = np.minimum(K, 9.)
+        if not round_: K = np.minimum(K, np.minimum(deg-lo, hi-deg)*np.radians(1)*R)
+        wide = len(T)//2; K = np.concatenate((K[:, wide:], K, K[:, :wide]), 1)
         for k in pictures:                                             # and it is painted as cloth where the backdrop shines through it
             if pictures[k].close: continue
             q = pictures[k]; size = np.exp(views[k].v[3]); u = np.floor(q.on(views[k](at[K[:, wide:wide+len(T)].ravel() > 0]))).astype(int); u = u[((u >= 0) & (u < [q.wide, q.tall])).all(1)]; there = np.ones(q.mask.shape, bool); there[u[:, 1], u[:, 0]] = False; q.mask = np.where(distance_transform_edt(there) < size, q.veiled(size), q.mask); own = q.mask > .5; q.away = distance_transform_edt(~own)-distance_transform_edt(own)
-        self.beside = [l for l in limbs if "arm" in l.name]; self.legs, self.sheet = (legs, Z, mid), (Z, wide, step, mid, np.concatenate((R[:, wide:], R, R[:, :wide]), 1), K)
+        self.under = np.concatenate((out[:, wide:], out, out[:, :wide]), 1); self.beside = [l for l in limbs if "arm" in l.name]; self.legs, self.sheet = (legs, Z, mid), (Z, wide, step, mid, np.concatenate((R[:, wide:], R, R[:, :wide]), 1), K)
+
+    def fringe(self, way, some, tilts, deg, Z, R, mid, hem, pictures, views):
+        """How well a line down the picture from one side shows the front edge of a coat, at every angle and every lean."""
+        k = max((k for k in pictures if not pictures[k].close and pictures[k].over is None), key=lambda k: -(views[k].turn[1][:2] @ [way, 0])); q, v = pictures[k], views[k]
+        if -(v.turn[1][:2] @ [way, 0]) < .8: return np.zeros((len(some), len(tilts)))
+        size = np.exp(v.v[3]); grey = q.rgb.mean(2); grey = gaussian_filter(grey, .12*size)-gaussian_filter(grey, .5*size); grey = grey*(q.away < -3.5*size); z = np.arange(hem+1, hem+22, .25); c = np.stack([np.interp(z, Z, mid[:, i]) for i in (0, 1)], 1)
+        def one(d, t): a = way*(d+t*(z-hem)/20); r = map_coordinates(R, [(z-Z[0])/.5, (a-deg[0])/(deg[1]-deg[0])], order=1, mode="nearest"); a = np.radians(a); u = q.on(v(np.c_[c+r[:, None]*np.stack((np.sin(a), np.cos(a)), 1), z])); return np.clip(map_coordinates(grey, [u[:, 1]-.5, u[:, 0]-.5], order=1), -.03, .03).mean()
+        score = np.array([[one(d, t) for t in tilts] for d in some]); return gaussian_filter(maximum_filter((score-np.median(score))/max(score.std(), 1e-3), (7, 3)), (1, .5))
 
     def lies(self, p, edge=False):
         """How far out the cloth lies at the height and the side of some places, and how far in from its edges."""
         Z, wide, step, mid, R, K = self.sheet; v = p[:, :2]-np.stack([np.interp(p[:, 2], Z, mid[:, i]) for i in (0, 1)], 1); at = [(p[:, 2]-Z[0])/.5, wide+(np.degrees(np.arctan2(v[:, 0], v[:, 1]))+180)/step]; r = map_coordinates(R, at, order=1, mode="nearest")
         return (r, map_coordinates(K, at, order=1, mode="nearest"), np.linalg.norm(v, axis=1)) if edge else r
 
-    def hung(self, p, thick=.8):
+    def hung(self, p, thick=.6):
         r, k, far = self.lies(p, True); return np.maximum(np.maximum(np.abs(far-r+thick/2)-thick/2, -k), p[:, 2]-self.hip-2).astype("f4")
+
+    def inside(self, p, out):
+        """The figure where it lies under the cloth. What stands well out from it, a pouch or a holster, stays."""
+        i = np.flatnonzero((p[:, 2] < self.hip+2.5) & (out < 3)); i = i[~self.handy(p[i])]; q = p[i]
+        if not len(i): return out
+        Z, wide, step, mid, _, _ = self.sheet; r, k, far = self.lies(q, True); v = q[:, :2]-np.stack([np.interp(q[:, 2], Z, mid[:, j]) for j in (0, 1)], 1); over = map_coordinates(self.under, [(q[:, 2]-Z[0])/.5, wide+(np.degrees(np.arctan2(v[:, 0], v[:, 1]))+180)/step], order=1, mode="nearest"); out = out.copy(); out[i] = np.maximum(out[i], np.where(k > -1, far-r+1.1-20*smooth(1.4, 3, over)-3.5*smooth(self.hip-1.5, self.hip+1, q[:, 2])-3*(1-smooth(-1, 0, k)), -9)); return out
 
     def parted(self, p, out):
         """The legs with a gap between them from the crotch down."""
         legs, _, _ = self.legs; top = np.mean([l.joints[0][2] for l in legs])-.06*TALL; i = np.flatnonzero((p[:, 2] < top) & (out < 1.5)); q = p[i]
         if not len(i): return out
-        a, b = (np.stack([np.interp(-q[:, 2], -l.joints[:, 2], l.joints[:, k]) for k in (0, 1)], 1) for l in legs); way = b-a; t = ((q[:, :2]-a)*way).sum(1)/(way*way).sum(1); between = smooth(0, .22, np.minimum(t, 1-t)); d = np.min([l.near(q)[0] for l in legs], 0); hand = np.min([l.near(q)[0] for l in self.beside], 0); own = (hand < np.minimum(d, 7)) | (self.apart(q) < 0)      # a hand that hangs lower than the crotch is no coat
+        a, b = (np.stack([np.interp(-q[:, 2], -l.joints[:, 2], l.joints[:, k]) for k in (0, 1)], 1) for l in legs); way = b-a; t = ((q[:, :2]-a)*way).sum(1)/(way*way).sum(1); between = smooth(0, .22, np.minimum(t, 1-t)); d = np.min([l.near(q)[0] for l in legs], 0); own = self.handy(q)      # a hand that hangs lower than the crotch is no coat
         out = out.copy(); hem = self.sheet[0][np.flatnonzero((self.sheet[5] > 0).any(1)).min()]; round_ = 9*smooth(top-18, top, q[:, 2])**3+5*(1-smooth(hem-7, hem, q[:, 2]))+self.slim*(1-smooth(hem, top, q[:, 2])); out[i] = np.where(own, out[i], np.maximum(out[i], d-.3-np.minimum(round_, 9*smooth(top-6, top, q[:, 2])**2+6*(1-between)))); return out      # beside and behind a leg the outlines hold the coat too
 
     def facing(self, p, n):
@@ -1048,24 +1092,29 @@ class Solid:
             if self.sheet is not None and k == 1: return self.hung(p)
             if k == 6: return self.trails(p)[0]
             out = self(p, False) if not self.sleeves or k not in (0, 5) else self.told(p, False)[k == 5]
-            if k < 0: return out
+            if k < 0: return self.stood(p, out) if self.sheet is not None else out
             if self.sheet is not None and k == 0: out = self.parted(p, out)
             for j, wall in self.between.items():
                 d = self.body[0].sample(wall, p)
                 if j == 1: d = np.maximum(d, p[:, 2]-self.hip-1)
                 out = np.maximum(out, d if j == k else -d) if k in (0, j) else out
             if self.gone is not None: out = np.maximum(out, -self.body[0].sample(self.gone, p))
+            if self.sheet is not None and k == 0: out = self.inside(p, self.stood(p, out))
             for hand in self.hands if k in (0, 5) else (): t, near = hand.past(p); out = np.where(near, np.maximum(out, t-hand.START-.6), out)
             return out.astype("f4")
         return f
+
+    def lower(self, lo, hi, rough):
+        if self.feet is None: return [(0, self.piece(0), lo, hi, rough)]
+        g, _, top = self.feet; return [(0, self.piece(0), np.r_[np.maximum(lo[:2], g.lo[:2]), g.lo[2]+g.h], np.r_[np.minimum(hi[:2], g.lo[:2]+g.n[:2]*g.h), top+.4], .25), (0, self.piece(0), np.r_[lo[:2], top], hi, rough)]      # boots have edges
 
     def mesh(self, fine=.15, rough=.45):
         """Its surface, and which piece every point is of: 0 the figure, 1 what hangs, 2 the arms, 6 hair that hangs."""
         from .bones import lumps
         from .bring import mesh
         parts = []; box = self.body[0]; lo, hi = box.lo+box.h, box.lo+box.n*box.h-box.h; cut = None if self.top is None else self.low+6
-        if cut is None: parts += [(0, self.piece(0), lo, hi, .5*(fine+rough))]
-        else: parts += [(0, self.piece(0), np.r_[np.minimum(lo[:2], self.top[0].lo[:2]), cut], np.r_[hi[:2], self.top[0].lo[2]+(self.top[0].n[2]-1)*self.top[0].h], fine), (0, self.piece(0), lo, np.r_[hi[:2], cut+.6], rough)]
+        if cut is None: parts += self.lower(lo, hi, .5*(fine+rough))
+        else: parts += [(0, self.piece(0), np.r_[np.minimum(lo[:2], self.top[0].lo[:2]), cut], np.r_[hi[:2], self.top[0].lo[2]+(self.top[0].n[2]-1)*self.top[0].h], fine), *self.lower(lo, np.r_[hi[:2], cut+.6], rough)]
         if 1 in self.between: parts.append((1, self.piece(1), lo, np.r_[hi[:2], self.hip+2.5], rough if self.sheet is None else .3))
         if self.trail is not None: g = self.trail[0]; parts.append((6, self.piece(6), g.lo+g.h, g.lo+(g.n-1)*g.h, .2))
         if self.sleeves: far = np.concatenate([[a.at-9*np.ones(3), a.at+9, a.at+a.way*a.long*2.4-9, a.at+a.way*a.long*2.4+9] for a in self.sleeves]); parts.append((5, self.piece(5), np.maximum(lo, far.min(0)), np.minimum(np.r_[hi[:2], self.top[0].lo[2]+(self.top[0].n[2]-1)*self.top[0].h if self.top else hi[2]], far.max(0)), .3))
@@ -1431,6 +1480,8 @@ def dressed(pictures, tell=lambda *a: None):
             close = {k: q for k, q in pictures.items() if q.close}; tell("a head under the hair", "from the plain person's, with this face"); head = skull.bare(found["face"], shape); far = skull.listening(head, pictures, views); head = skull.bare(found["face"], shape, far); skull.under(field, head, skull.covered(head, found["face"], close, views, POOL.map), found["face"], shape, close, views)
     marks = found["joints"] or {}; marks = {**{JOINTS[k]: v for k, v in marks.items() if k in JOINTS}, **jointed(pictures, views)}; limbs = limbed(marks, field, found["face"]); field.split(limbs)
     if 1 in field.between: field.curtain(limbs, pictures, views)
+    hem = field.sheet[0][np.flatnonzero((field.sheet[5] > 0).any(1)).min()] if field.sheet is not None else None; legs = stance.found(limbs, pictures, views, np.mean([l.joints[0 if hem is not None else 1][2] for l in limbs if "leg" in l.name])+(-10 if hem is not None else 6), hem, tell) if found["joints"] and 1 not in field.between or field.sheet is not None else None
+    if legs is not None: top = legs[0][0].z[-1]-4; field.feet = *stance.solid(legs[0], top), top
     if any(q.close for q in pictures.values()): field.trailed(limbs, pictures, views, tell)
     if "arm" in " ".join(l.name for l in limbs) and not field.arms: field.hands = [h for h in (Hand(l, np.sign(l.joints[3][0]-limbs[0].joints[-1][0]) or 1, pictures, views) for l in limbs if "arm" in l.name) if h.ok]; tell("hands", [(h.name, h.k, h.back, round(getattr(h, "fit", 0), 2)) for h in field.hands])
     flatly = pictures; pictures, views = {**pictures, **above}, {**views, **(raise_ if above else {})}
@@ -1628,7 +1679,7 @@ class Around(Skeleton):
         self.rest = Figure(p, o["n"], s, o["f"].reshape(-1).astype("u4")); self.rest.alive = 0; [q.setflags(write=False) for q in (self.rest.positions, self.rest.normals, s, self.rest.corners)]
         self.still = np.array([[0, 0, .9*height, 0], [0, 0, .6*height, 0], [0, 0, 0, 1], [0, 0, 0, 1]], "f4"); self.rest.worn = SimpleNamespace(set=c, seen=o["seen"], cut=-1, features=0, still=self.still); self.skins = [dict(f=o["f"])]*2
         self.bind = made["bind"] if "bind" in made else self.tied(p, piece, made["field"], o["f"]); self.some = outer(p, self.bind, self.start[-1]); self.loose = bool(self.bind["loose"].max(initial=0) > 0)
-        self.palms = self.facing(p[:o["skin"]], o["piece"]); self.stance = {"turns": self.at_ease()}; size = np.ptp(p[:o["skin"]], axis=0); self.pictures = []
+        self.palms = self.facing(p[:o["skin"]], o["piece"]); self.stance = {"turns": self.at_ease(), "straight": True}; size = np.ptp(p[:o["skin"]], axis=0); self.pictures = []
         self.rest.join = self.joined(p, o["n"], piece, o["colour"], made["bare"]) if self.whole else None
         if "bind" not in made: self.unstretched(o, s, bool(made["field"].sleeves))
         self.report = dict(notes=[] if "head" in self.named else ["No joints of a person were found in these pictures, so it moves as one piece."], outline=1., width_m=round(float(size[0]), 3), depth_m=round(float(size[1]), 3), joints={l.name: len(l.joints) for l in self.limbs}, triangles=len(o["f"]))
