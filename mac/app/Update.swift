@@ -54,10 +54,16 @@ enum Update {
                 guard let newest else { return done(.nobody) }
                 memory.removeObject(forKey: "tried")
                 if newest.version > mine { return done(.newer(newest)) }          // not noted, so it is there again when the app opens again without an answer
-                memory.set(Date().timeIntervalSince1970, forKey: "looked")
+                looked()
                 done(.same)
             }
         }.resume()
+    }
+
+    /// This is the newest there is, as far as anybody knows today.
+    static func looked() {
+        memory.removeObject(forKey: "tried")
+        memory.set(Date().timeIntervalSince1970, forKey: "looked")
     }
 
     /// In an hour.
@@ -96,18 +102,24 @@ enum Update {
 
     static func forget(_ fresh: URL) { try? FileManager.default.removeItem(at: fresh.deletingLastPathComponent()) }
 
-    /// Put the new app where this one is and start it. It goes on with the engine.
+    /// Put the new app where this one is and start it when this one is gone, or the Dock keeps both. It goes on with the engine.
     static func change(to fresh: URL, _ failed: @escaping (Error) -> Void) {
         let here = Bundle.main.bundleURL
         do { _ = try FileManager.default.replaceItemAt(here, withItemAt: fresh) } catch { forget(fresh); return failed(error) }
         forget(fresh)
-        let how = NSWorkspace.OpenConfiguration()
-        how.createsNewApplicationInstance = true
-        how.activates = NSApp.isActive
-        how.arguments = ["-renew", "YES"]
-        NSWorkspace.shared.openApplication(at: here, configuration: how) { _, error in
-            DispatchQueue.main.async { if error == nil { NSApp.terminate(nil) } else { failed(Trouble("The new Ashen is in place. Quit this one and open it again.")) } }
+        let next = Process(), from = ProcessInfo.processInfo.environment["ASHEN_RELEASE"]
+        next.executableURL = URL(fileURLWithPath: "/bin/sh")
+        next.arguments = ["-c", """
+            n=0
+            while kill -0 "$1" 2>/dev/null; do n=$((n+1)); [ $n -lt 300 ] || exit 1; sleep 0.1; done
+            shift
+            /usr/bin/open "$@" || { sleep 1; exec /usr/bin/open "$@"; }
+            """, "sh", String(getpid())] + (NSApp.isActive ? [] : ["-g"]) + (from.map { ["--env", "ASHEN_RELEASE=\($0)"] } ?? []) + [here.path, "--args", "-renew", "YES"]
+        if (try? next.run()) != nil {
+            NSApp.terminate(nil)
+            next.terminate()                             // still here, so something held this one up
         }
+        failed(Trouble("The new Ashen is in place. Quit this one and open it again."))
     }
 
     /// The new app has to be whole, signed by whoever signed this one, and newer.
