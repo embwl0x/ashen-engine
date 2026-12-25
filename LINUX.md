@@ -122,7 +122,8 @@ Bridge setup (terrain, visibility and shadow maps) takes about 12 seconds per ta
 - Letters that stand in the scene, `s.text` and the shape `text`, need the Mac. Use `s.title`, or a picture of the words with `s.picture`.
 - `./run.sh agent film` and `watch` work as on the Mac. The [NVIDIA backend](gpu/README.md) draws single shots only.
 - [Turning a picture into a figure or place](PICTURES.md) and [sculpting](SCULPTING.md) still need the Mac.
-- Swarms become ordinary triangles, up to 8 million in a scene. Cloth from `studio.cloth` needs the Mac, so [Standard](examples/standard.py) stops with a message here.
+- Swarms become ordinary triangles, up to 8 million in a scene.
+- Check `./run.sh agent capabilities` before importing a [3D model](MODELS.md) or running a cloth shot such as [Standard](examples/standard.py). Look for `"models": true` for imports and `cloth.status` for the solver. If the corresponding field is absent, that feature is unavailable in this Linux build.
 - The MCP server identifies itself as `ashen-opengl`. Check the device and sample counts with `./run.sh agent capabilities`. Studio renders SDR at native resolution with the standard, film and high presets and `--geometry auto` or `--geometry original`. Ray-traced lighting, the cinema and master presets, HDR and MetalFX are Metal only; high is the closest Linux setting.
 - Plan a movie without rendering frames with `./run.sh agent render start --size 4k --fps 60 --dry-run`.
 - For Core scenes and shots on an NVIDIA CUDA worker there is also the separate Warp backend in [gpu/README.md](gpu/README.md). It does not render Bridge.
