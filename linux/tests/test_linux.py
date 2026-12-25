@@ -720,9 +720,10 @@ class ScreenLighting(unittest.TestCase):
 
     def test_glass_and_floor_far_from_the_origin(self):
         from ashen_core import Renderer
+        from ashen_core.scene import Mesh
         from studio.direct import Stage
 
-        def draw(k):
+        def draw(k, snapped=False):
             s = Stage(0, 1)
             s.camera((k, k-4, k+2), (k, k, k+.5), 44, near=.0625, far=128)
             s.light(power=0, ambient=.1, fog=0, horizon=(.01,)*3, zenith=(.01,)*3)
@@ -731,6 +732,12 @@ class ScreenLighting(unittest.TestCase):
                 s.add("box", "#ff450a" if i % 2 else "#125bff", (k+i*.5, k+.5, k),
                       (.125, .25, 1.5), emission=2)
             s.add("sphere", "#ffffff", (k, k-.5, k+.625), .625, roughness=.02, transmission=1)
+            if snapped:
+                # A 1/512 m grid keeps the same vertices after float32 packing at 16 km.
+                item = s.scene.objects[-1]
+                mesh = item.mesh
+                item.mesh = Mesh(np.rint(mesh.positions * .625 * 512) / 512, mesh.normals)
+                item.transform = np.eye(3)
             return r.render(s.scene, s.view, shadows=False).astype(float)
 
         for mode in ("raster", "gi"):
@@ -739,6 +746,8 @@ class ScreenLighting(unittest.TestCase):
                 self.assertGreater(reference[55:75].std(), 15)
                 # Curved glass still incurs rounding when packing the mesh.
                 self.assertLess(np.abs(draw(16384) - reference).mean(), .45)
+                if mode == "raster":
+                    self.assertLess(np.abs(draw(16384, True) - draw(0, True)).mean(), .1)
 
     def test_film_tint_stops_inside_curved_glass(self):
         from ashen_core import Renderer
