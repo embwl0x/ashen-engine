@@ -151,7 +151,7 @@ def text(data):
     while True:
         m = TOKEN.match(data, at)
         if not m:
-            if data[at:].strip():
+            if re.sub(rb";[^\n]*", b"", data[at:]).strip():
                 line = data.count(b"\n", 0, at)+1
                 raise Broken(f"The file is damaged near line {line}")
             break
@@ -626,7 +626,7 @@ def tree(file, models):
         k = i
         while k >= 0 and not seen[k]:
             seen[k], k = 1, above[k]
-    turned = np.array([bool(m.get("RotationActive", [0])[0]) if "RotationActive" in m.own else "PreRotation" in m.own or "PostRotation" in m.own for m in models], bool)
+    turned = np.array([bool(m.real("RotationActive")) or "RotationActive" not in m.own and ("PreRotation" in m.own or "PostRotation" in m.own) for m in models], bool)
     three = lambda name, other=(0, 0, 0): np.array([m.three(name, other) for m in models]).reshape(-1, 3)
     enum = lambda name, most: np.array([int(m.real(name, 0)) if 0 <= m.real(name, 0) <= most else 0 for m in models], int)
     return dict(above=above, order=enum("RotationOrder", 5)*turned, how=enum("InheritType", 2), T=three("Lcl Translation"), R=three("Lcl Rotation"), S=three("Lcl Scaling", (1, 1, 1)),

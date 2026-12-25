@@ -254,7 +254,8 @@ def quaternion(R):
 
 
 def matrix(q):
-    x, y, z, w = (q/np.linalg.norm(q, axis=1, keepdims=True)).T
+    long = np.linalg.norm(q, axis=1, keepdims=True)
+    x, y, z, w = np.where(long > 1e-9, q/np.maximum(long, 1e-9), [0, 0, 0, 1]).T     # four noughts turn nothing
     return np.stack((1-2*(y*y+z*z), 2*(x*y-z*w), 2*(x*z+y*w), 2*(x*y+z*w), 1-2*(x*x+z*z), 2*(y*z-x*w),
                      2*(x*z-y*w), 2*(y*z+x*w), 1-2*(x*x+y*y)), 1).reshape(-1, 3, 3)
 
@@ -545,7 +546,8 @@ def read(data, path, own=None):
                                     row["at"], row["p"], row["n"] = spot, move[whose], tilt[whose]
                                     steps.append((channel, full, sum(map(len, rows)), len(row)))
                                     rows.append(row)
-                            arrays[f"{k}.looks"], arrays[f"{k}.steps"] = np.concatenate(rows), np.array(steps, float)
+                            if any(map(len, rows)):          # a hat has the shapes of the face it sits on, and none may move it
+                                arrays[f"{k}.looks"], arrays[f"{k}.steps"] = np.concatenate(rows), np.array(steps, float)
                     k = colored[known]
                     name = one.names[s] if one.names else nodes[node] or one.name or "part"
                     if one.split or len(found) > 1 and not one.names:
@@ -557,7 +559,7 @@ def read(data, path, own=None):
                         name, k_ = f"{first_}.{k_}", k_+1
                     again[first_] = k_
                     taken.add(name)
-                    parts.append(dict(name=name, mesh=k, node=int(node), paint=slots[kind], still=bool(solid and once), bent=bool(skin or looks)))
+                    parts.append(dict(name=name, mesh=k, node=int(node), paint=slots[kind], still=bool(solid and once), bent=bool(skin) or f"{k}.looks" in arrays))
     if not parts:
         raise Broken("There is no surface to see in this file"+(". It only has "+", ".join(file.skipped) if file.skipped else ""))
     parts = gathered(parts, arrays)
@@ -603,7 +605,7 @@ def gathered(parts, arrays):
             corners = np.concatenate([arrays[f"{m}.c"]+b for m, b in zip(each, begin)]).astype("u4")
             for word in ("p", "n", "w"):
                 arrays[f"{k}.{word}"] = np.concatenate([arrays[f"{m}.{word}"] for m in each])
-            arrays[f"{k}.c"] = corners
+            arrays[f"{k}.c"], arrays[f"{k}.nodes"], arrays[f"{k}.begin"] = corners, np.array([p["node"] for p in group]), begin
         out.append(dict(group[0], names=[p["name"] for p in group]))
     return sorted(out, key=lambda p: p["mesh"])
 
@@ -636,7 +638,7 @@ class Model:
                 bone = skin[:, 0].astype(int) if skin is not None else np.zeros(len(p), int)
                 some = outer(p, bone, int(bone.max(initial=0))+1)
                 self.bends[k] = skin, some, p[some], None if skin is None else skin[some]
-        self.meshes = {}
+        self.meshes, self.each = {}, {}
         for q in self.parts:
             key = q["mesh"], q["paint"]
             if key not in self.meshes:
@@ -745,6 +747,7 @@ class Model:
     def at(self, t=0., clip=None, shapes=None, pose=None):
         """The parts at a time, as (name, mesh, matrix), and where every node is."""
         W, rest = self.stand(t, clip, pose)
+        put = W @ np.linalg.pinv(self.stand(0, "none")[0]) if pose else None        # what a pose does to a part that is kept where it stands
         amounts, shown = rest[:len(self.shapes)].copy(), rest[len(self.shapes):]
         for name, v in (shapes or {}).items():
             near = [i for i, s in enumerate(self.shapes) if s.lower() == name.lower()]
@@ -757,6 +760,14 @@ class Model:
             mesh, M = self.meshes[k, q["paint"]], np.eye(4)
             if not q["still"]:
                 M = W[i] @ self.own[i]
+            elif pose and f"{k}.nodes" in self.arrays:         # many parts in one mesh, each with its own node
+                if k not in self.each:
+                    self.each[k] = np.zeros((len(mesh.positions), 8), "u2")
+                    self.each[k][:, 0], self.each[k][:, 4] = np.repeat(np.arange(len(self.arrays[f"{k}.nodes"])), np.diff(self.arrays[f"{k}.begin"])), 65535
+                bones, some = put[self.arrays[f"{k}.nodes"]][:, :3].astype("f4"), slice(None, None, max(1, len(mesh.positions)//4000))
+                mesh = Moved(mesh, self.each[k], bones, None, [], bent(mesh.positions[some], self.each[k][some], bones))
+            elif pose:
+                M = put[i]
             if q["bent"]:
                 skin, some, p, held = self.bends[k]
                 key = k, q["paint"], i
