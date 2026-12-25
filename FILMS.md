@@ -117,7 +117,7 @@ A movie as a shot brings its picture only. To hear its own sound too, add the fi
 "titles": [{"text": "THE LIGHTKEEPER", "place": [0.5, 0.86], "size": 0.042, "font": "Futura Medium", "spacing": 0.32, "at": 1.4, "seconds": 3.2, "fade": 0.8}]
 ```
 
-They lie on the finished picture, sharp at any size. `place` is `center`, `top`, `bottom left` and so on, or `[x, y]` from 0 to 1 from the top left. Titles in the same place stand on the same line, whatever letters are in them. `size` is the height of a capital as a share of the picture. Any font on the Mac works by its name, and `\n` starts a line. `shade` is the soft dark behind the letters, 0 for none. In a Python shot, `s.title("Words", "bottom left", opacity=...)` does the same for one frame. For letters that stand in the scene, use [`s.text`](STUDIO.md#letters-and-pictures).
+They lie on the finished picture, sharp at any size. `place` is `center`, `top`, `bottom left` and so on, or `[x, y]` from 0 to 1 from the top left. Titles in the same place stand on the same line, whatever letters are in them. `size` is the height of a capital as a share of the picture's height. A title that would leave the picture, as many would in `portrait`, gets smaller and then takes more lines, so one list of titles serves every `aspect`. Any font on the Mac works by its name, and `\n` starts a line. `shade` is the soft dark behind the letters, 0 for none. In a Python shot, `s.title("Words", "bottom left", opacity=...)` does the same for one frame. At an exact `(x, y)` it stays as you place it, so that credits can roll in and out. For letters that stand in the scene, use [`s.text`](STUDIO.md#letters-and-pictures).
 
 ## What it notices
 

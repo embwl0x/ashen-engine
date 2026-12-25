@@ -4,6 +4,8 @@ second look costs only what is new and a stopped film goes on where it was."""
 import ast
 from concurrent.futures import ThreadPoolExecutor
 from contextlib import redirect_stdout, suppress
+from functools import cached_property
+import fcntl
 from hashlib import sha256
 import json
 import os
@@ -26,7 +28,7 @@ from .quality import CODECS, OPTIONS, resolve
 from .render import SIZE, dimensions
 from .schema import Problem, array, choice, number, record, validate
 from .shared import alone, copied, hold, put, read, said, taken, whole
-from .titles import PLACES, over, title
+from .titles import PLACES, alike, over, title
 
 ROOT = Path(__file__).resolve().parents[2]
 FILMS = ROOT/"takes"/"films"
@@ -41,7 +43,7 @@ TITLE = record({
     "at": {**number(0, 36000), "description": "Second it appears, from the start of the shot, or of the film when it stands beside shots. Default 0."},
     "seconds": {**number(.1, 36000), "description": "How long it stays. Defaults to the end."},
     "place": {"anyOf": [choice(*PLACES), array(number(0, 1), 2, 2)], "description": ", ".join(PLACES)+", or [x, y] from 0 to 1 from the top left. Default bottom."},
-    "size": {**number(.002, 1), "description": "Height of a capital as a share of the picture. Default 0.05."},
+    "size": {**number(.002, 1), "description": "Height of a capital as a share of the picture's height. Default 0.05. Words that would leave the picture get smaller or take more lines."},
     "color": {"type": "string", "pattern": "^#[0-9a-fA-F]{6}$"}, "font": {"type": "string", "description": "Any font on this computer by its name."},
     "opacity": number(0, 1), "shade": {**number(0, 1), "description": "The soft dark behind the letters. Default 0.5."},
     "align": choice("left", "center", "right"), "spacing": number(-1, 20), "line": number(.1, 20),
@@ -448,7 +450,7 @@ class Film:
         for path, item in [("film", self.doc), *((f"film.shots[{i}]", s) for i, s in enumerate(self.doc["shots"]))]:
             for k, one in enumerate(item.get("titles", [])):
                 try:
-                    over(np.zeros((full["high"], 2, 3), np.uint8), [_title(one)])
+                    over(np.zeros((full["high"], full["wide"], 3), np.uint8), [_title(one)])
                 except ValueError as exc:
                     raise Problem(f"{path}.titles[{k}]", str(exc)) from None
 
@@ -471,10 +473,20 @@ class Film:
                 out.append(Piece(self, c, d-c, layers, [self.frames-c, dim] if dim and c >= self.frames-dim else None))
         return out
 
+    @cached_property
+    def titles(self):
+        """The titles of the film and of each shot. In an upright film they are as large as each other where one had to give way."""
+        lists = [item.get("titles", []) for item in (self.doc, *self.doc["shots"])]
+        if self.full["high"] > self.full["wide"] and any(lists):
+            with suppress(ValueError):                    # check() says what is wrong with a title
+                laid = iter(alike([_title(t) for one in lists for t in one], self.full["wide"], self.full["high"]))
+                return [[{**t, **{k: v for k, v in dict(text=f["text"], size=round(f["size"], 5)).items() if v != t.get(k, .05)}} for t, f in zip(one, laid)] for one in lists]
+        return lists
+
     def words(self, start, frames):
         """The titles that show in some frames, timed from the first of them."""
         out = []
-        groups = [(self.doc.get("titles", []), 0, self.frames, 1)]+[(titles, s["start"], s["start"]+s["frames"], s["speed"]) for titles, s in zip([item.get("titles", []) for item in self.doc["shots"]], self.shots)]
+        groups = [(self.titles[0], 0, self.frames, 1)]+[(titles, s["start"], s["start"]+s["frames"], s["speed"]) for titles, s in zip(self.titles[1:], self.shots)]
         for titles, a, b, speed in groups:
             for t in titles:
                 first = a+round(t.get("at", 0)/speed*self.fps)
