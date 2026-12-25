@@ -1346,6 +1346,32 @@ void main() {
         self.assertGreater(half[floor].std(), .3*plain[floor].std())
         self.assertLess(half[floor].mean(), .7*plain[floor].mean())
 
+    def test_lamps_leave_clear_glass_transparent_but_keep_highlights(self):
+        from ashen_core import Renderer
+        from studio.direct import Stage
+
+        def red(transmission, lamp, **settings):
+            s = Stage(0, 1)
+            s.camera((0, -4, 0), (0, 0, 0), 40)
+            s.light(power=0, ambient=0, fog=0, horizon=(.01,)*3, zenith=(.01,)*3)
+            s.add("box", "#ffffff", (0, 0, -1.1), (3, .08, 2.2), roughness=.03, transmission=transmission)
+            if lamp:
+                s.lamp(lamp, "#ff0000", power=9, **settings)
+            image = r.render(s.scene, s.view, shadows=False)
+            return image[39:51, 74:86, 0].mean()
+
+        side = (2.5, -1, 0)
+        for mode in ("raster", "gi"):
+            with self.subTest(mode=mode), Renderer(160, 90, 128, 1, lighting=mode, subframes=4, bloom=0) as r:
+                dark = red(1, None)
+                for lamp in ({}, dict(aim=(0, 0, 0), spread=70), dict(to=(2.5, -1, 1))):
+                    # Side lighting misses the narrow highlight at the center.
+                    self.assertLess(abs(red(1, side, **lamp) - dark), 3)
+                    partial = red(.5, side, **lamp)
+                    self.assertGreater(partial, dark + 50)
+                    self.assertGreater(red(0, side, **lamp), partial + 20)
+                self.assertGreater(red(1, (0, -1.7, 0)), dark + 80)
+
     def test_glass_does_not_refract_foreground_posts(self):
         from ashen_core import Renderer
         from studio.direct import Stage
