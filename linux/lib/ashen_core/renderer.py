@@ -292,9 +292,10 @@ class Renderer:
                 self.glow = self._keep(ctx.texture(half, 4, dtype="f2"))
                 self.glow.repeat_x = self.glow.repeat_y = False
                 self.glow_target = self._keep(ctx.framebuffer([self.glow]))
-                self._glow_levels = []
-                if self._parts["highlights.frag"] == default["highlights.frag"]:
-                    self._prepare_glow_levels(half)
+            self._area_filter = self._parts.get("highlights.frag") == default["highlights.frag"]
+            self._mip_target = None
+            self._mip_resources = ExitStack()
+            self._resources.callback(self._mip_resources.close)
             self.output = self._keep(ctx.framebuffer([self._keep(ctx.renderbuffer((width, height), 4))]))
             self.dummy = self._keep(ctx.texture((1, 1), 4, bytes(4)))
             self.dummy.filter = gl.NEAREST, gl.NEAREST
@@ -347,34 +348,50 @@ class Renderer:
             for uniform, unit_ in units.items():
                 _set(self.programs[name], uniform, unit_)
 
-    def _prepare_glow_levels(self, half):
+    def _mipmaps(self, texture):
+        texture.build_mipmaps()
+        if not self._area_filter or texture.dtype != "f2":
+            return
         # Some drivers lose an edge when just one dimension is odd (e.g.
         # 80x45 to 40x22). Replace that level and every level derived from it.
-        w, h = half
-        for level in range(1, max(half).bit_length()):
+        w, h = texture.size
+        levels = []
+        for level in range(1, max(w, h).bit_length()):
             uneven = (w > 1 and w % 2) or (h > 1 and h % 2)
             w, h = max(1, w//2), max(1, h//2)
-            if uneven or self._glow_levels:
-                self._glow_levels.append((level, (0, 0, w, h)))
-        if self._glow_levels:
-            _, _, w, h = self._glow_levels[0][1]
-            scratch = self._keep(self.ctx.renderbuffer((w, h), 4, dtype="f2"))
-            self._glow_target = self._keep(self.ctx.framebuffer([scratch]))
-            self._glow_pixels = self._keep(self.ctx.buffer(reserve=w*h*8))
+            if uneven or levels:
+                levels.append((level, (0, 0, w, h)))
+        if not levels:
+            return
 
-    def _reduce_glow(self):
-        # Never draw into the sampled texture. Reuse one scratch target
-        # and a pixel buffer for GPU-to-GPU transfers without a CPU readback.
-        self._glow_target.use()
-        self.glow.use(3)
+        if "highlights" not in self.programs:
+            program = self._program("highlights", *FILM["highlights"])
+            program["coreImage"].value = 3
+            self.vaos["highlights"] = self._keep(self.ctx.vertex_array(program, []))
+        # A later pose can introduce a full-size glass pass after bloom
+        # has already used a smaller target. Grow once and reuse it.
+        _, _, w, h = levels[0][1]
+        if self._mip_target is None or w > self._mip_target.width or h > self._mip_target.height:
+            self._mip_resources.close()
+            scratch = self.ctx.renderbuffer((w, h), 4, dtype="f2")
+            self._mip_resources.callback(scratch.release)
+            self._mip_target = self.ctx.framebuffer([scratch])
+            self._mip_resources.callback(self._mip_target.release)
+            self._mip_pixels = self.ctx.buffer(reserve=w*h*8)
+            self._mip_resources.callback(self._mip_pixels.release)
+
+        # Never draw into the sampled texture. Transfer through a GPU
+        # pixel buffer without a CPU readback.
+        self._mip_target.use()
+        texture.use(3)
         destination = self.programs["highlights"]["glowLevel"]
         try:
-            for level, rect in self._glow_levels:
+            for level, rect in levels:
                 self.ctx.viewport = rect
                 destination.value = level
                 self.vaos["highlights"].render(vertices=3)
-                self._glow_target.read_into(self._glow_pixels, viewport=rect, components=4, dtype="f2")
-                self.glow.write(self._glow_pixels, level=level)
+                self._mip_target.read_into(self._mip_pixels, viewport=rect, components=4, dtype="f2")
+                texture.write(self._mip_pixels, level=level)
         finally:
             destination.value = 0
 
@@ -961,7 +978,7 @@ class Renderer:
             ctx.enable_only(gl.DEPTH_TEST)
             self.thick.use(UNITS["thickMap"])
         if raster_looking:
-            picture.build_mipmaps()
+            self._mipmaps(picture)
             picture.filter = gl.LINEAR_MIPMAP_LINEAR, gl.LINEAR
             picture.use(UNITS["litMap"])
             ctx.depth_func = "<="
@@ -981,7 +998,7 @@ class Renderer:
             steps = ["light", "ao", "ssr"] + (["gi"] if self._screen >= 2 else []) + ["compose"]
             self._screen_passes(steps, background=glass)
             if glass:
-                self.behind.build_mipmaps()
+                self._mipmaps(self.behind)
                 draw_view(self.camera_target, self._size, main, mirrored, geometry.glass, fresh=False)
                 ctx.disable(gl.DEPTH_TEST)
                 self.behind.use(2)
@@ -1020,14 +1037,12 @@ class Renderer:
             image = self.mean
         if i + 1 < total:
             return None
-        if "highlights" in programs:
+        if hasattr(self, "glow"):
             self.glow_target.use()
             image.use(3)
             self.vaos["highlights"].render(vertices=3)
-            self.glow.build_mipmaps()
+            self._mipmaps(self.glow)
             self.glow.filter = gl.LINEAR_MIPMAP_LINEAR, gl.LINEAR
-            if self._glow_levels:
-                self._reduce_glow()
             self.glow.use(4)
         elif self._film:
             self.dummy.use(4)
@@ -1050,7 +1065,8 @@ class Renderer:
         for name in steps:
             _set(self.programs[name], "glass", glass)
             if name == "ao":
-                self.lit.build_mipmaps()
+                self._mipmaps(self.lit)
+                self.lean.use(3)  # the area filter uses this unit
                 self.lit.use(14)
             if name == "compose":
                 for unit_, t in ((11, self.occlusion), (12, self.reflections), (13, self.bounce or self.dummy),

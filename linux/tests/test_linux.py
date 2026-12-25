@@ -481,6 +481,43 @@ class FilmTargets(unittest.TestCase):
                     x, y = max(1, x//2), max(1, y//2)
                 self.assertEqual(r.ctx.error, "GL_NO_ERROR")
 
+    def test_frosted_glass_preserves_both_edges(self):
+        from ashen_core import Renderer
+        from studio.direct import Stage, shader
+        s = Stage(0, 1)
+        s.camera((0, -4, 0), (0, 0, 0), 45)
+        s.light(power=0, ambient=0, fog=0, horizon=(0, 0, 0), zenith=(0, 0, 0))
+        s.add("box", "#ffffff", (0, 0, -5), (12, .1, 10), roughness=.95, transmission=1, shadow=False)
+        source = shader({"GLSL_SKY": """
+            sky = vec3(min(gl_FragCoord.x, targetSize.x - gl_FragCoord.x) < 1.0 ? 6.0 : 0.0);
+        """})
+        for mode in ("raster", "gi"):
+            with self.subTest(mode=mode), Renderer(320, 180, 128, 1, source=source, lighting=mode,
+                                                   gi_samples=2, subframes=2, bloom=0) as r:
+                image = r.render(s.scene, s.view, shadows=False)
+                left, right = image[:, 0, 0].mean(), image[:, -1, 0].mean()
+                self.assertGreater(left, 5)
+                self.assertAlmostEqual(left, right, delta=1)
+                texture = r.behind if mode == "gi" else r._seen_target()[0]
+                expected = np.frombuffer(texture.read(), "f2")[::4].mean(dtype=float)
+                for level in range(1, 9):
+                    red = np.frombuffer(texture.read(level), "f2")[::4]
+                    self.assertAlmostEqual(red.mean(dtype=float), expected, delta=.006*expected)
+                self.assertEqual(r.ctx.error, "GL_NO_ERROR")
+
+    def test_glass_after_bloom_grows_the_filter_target(self):
+        from ashen_core import Renderer
+        from studio.direct import Stage
+        s = Stage(0, 1)
+        s.camera((0, -4, 0), (0, 0, 0), 45)
+        with Renderer(99, 57, 128, 1, subframes=2, bloom=.1) as r:
+            r.render(s.scene, s.view, shadows=False)
+            s.add("sphere", "#ffffff", (0, 0, 0), 1, transmission=1, roughness=.8)
+            result = r.render(s.scene, s.view, shadows=False)
+            self.assertEqual(r.ctx.error, "GL_NO_ERROR")
+        with Renderer(99, 57, 128, 1, subframes=2, bloom=.1) as r:
+            np.testing.assert_array_equal(result, r.render(s.scene, s.view, shadows=False))
+
     def test_air_reuses_color_after_lighting(self):
         from ashen_core import Renderer
         from unittest.mock import patch
