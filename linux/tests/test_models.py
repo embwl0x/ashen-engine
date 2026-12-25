@@ -202,6 +202,66 @@ class ImportedModels(unittest.TestCase):
             self.assertFalse(r._paints[id(a)][0].repeat_x)
             self.assertTrue(r._paints[id(b)][0].repeat_x)
 
+    def test_gltf_mask_combines_opacity_before_cutoff(self):
+        from ashen_core import Renderer
+        from studio import models
+        from studio.scene import Shot
+
+        def shot(index, cutoff, opacity, vertex, alpha):
+            folder = self.folder/str(index)
+            folder.mkdir()
+            path = panel(folder)
+            doc = json.loads(path.read_text())
+            material = doc["materials"][0]
+            material.update(alphaMode="MASK", alphaCutoff=cutoff)
+            material["pbrMetallicRoughness"]["baseColorFactor"] = [1,1,1,opacity]
+            doc["samplers"] = [dict(minFilter=9728, magFilter=9728)]
+            doc["textures"][0]["sampler"] = 0
+            binary = folder/"panel.bin"
+            raw = binary.read_bytes()
+            # A vertex gradient with a midpoint cutoff should match a
+            # half-panel texture even at multisampled repeating edges.
+            values = [0,1,1,0] if vertex is None else [vertex/255]*4
+            ink = np.array([[1,1,1,v] for v in values], "<f4").tobytes()
+            attributes = doc["meshes"][0]["primitives"][0]["attributes"]
+            attributes["COLOR_0"] = len(doc["accessors"])
+            doc["accessors"].append(dict(bufferView=len(doc["bufferViews"]), componentType=5126, count=4, type="VEC4"))
+            doc["bufferViews"].append(dict(buffer=0, byteOffset=len(raw), byteLength=len(ink)))
+            doc["buffers"][0]["byteLength"] = len(raw)+len(ink)
+            binary.write_bytes(raw+ink)
+            pixels = np.full((8,16,4), [232,88,42,255], "u1")
+            pixels[:,:8,3], pixels[:,8:,3] = alpha
+            Image.fromarray(pixels).save(folder/"base.png")
+            path.write_text(json.dumps(doc))
+            name, _ = models.take_in(path)
+            paint = next(iter(models.load(name).meshes.values())).paint
+            self.assertEqual(paint.veil, 1)
+            self.assertEqual(paint.cutoff, cutoff)
+            data = models.stage(name, ([-1,-.1,0],[2,.1,2]), {"clip":"slide"})
+            data["light"].update(direction=[-.8,-.3,.7], power=3)
+            return Shot(data)
+
+        # A hard right half, a full panel and an empty one. Compare the
+        # floor shadow as well as the surface against binary reference masks.
+        cases = [(.3,1,102,(128,255)), (.5,.5,255,(254,255)), (.999,1,255,(253,255)),
+                 (0,0,0,(0,0)), (1.01,1,255,(255,255)), (.999,1,254,(255,255)),
+                 (.3,.6,None,(255,255))]
+        references = [shot(i,.5,1,255,alpha) for i,alpha in enumerate(((0,255),(255,255),(0,0)))]
+        trials = [shot(i+3,*params) for i,params in enumerate(cases)]
+        with Renderer(192,108,256,4,subframes=2) as r:
+            expected = [r.render(*s.frame(.35)) for s in references]
+            self.assertGreater(np.count_nonzero(expected[0] != expected[1]), 1000)
+            self.assertGreater(np.count_nonzero(expected[0] != expected[2]), 1000)
+            for i, (s, k) in enumerate(zip(trials, (0,0,0,1,2,2,0))):
+                with self.subTest(case=cases[i]):
+                    actual = r.render(*s.frame(.35))
+                    if cases[i][2] is None:
+                        # Nearest texture addressing and an interpolated gradient
+                        # can disagree at a single boundary sample on llvmpipe.
+                        self.assertLessEqual(np.count_nonzero((actual != expected[k]).any(2)), 1)
+                    else:
+                        np.testing.assert_array_equal(actual, expected[k])
+
     def test_gltf_unlit_keeps_color_and_coverage(self):
         from ashen_core import Renderer
         from studio import models
@@ -352,7 +412,7 @@ class ImportedModels(unittest.TestCase):
         mesh = next(iter(models.load(name).meshes.values()))
         np.testing.assert_allclose(mesh.wrap[:, :2], [[.5,.125], [.5,.625], [.75,.625], [.75,.125]], atol=1e-6)
         # A source reimport must refresh UVs saved by the old reader once.
-        saved["source"]["reader"] = 4
+        saved["source"]["reader"] = 5
         (models.folder(name)/"model.json").write_text(json.dumps(saved))
         with patch.object(models.model_, "read", wraps=models.model_.read) as read:
             models.take_in(path)

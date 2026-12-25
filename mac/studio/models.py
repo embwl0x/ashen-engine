@@ -132,7 +132,7 @@ def take_in(path, change=None, height=None, name=None):
 
     # Refresh glTF materials on the next source import. Saved names still work
     # without the original file and other formats keep their cache entries.
-    reader = 5 if path.suffix.lower() in (".gltf", ".glb") else 1
+    reader = (6 if LOCAL_IMPORT else 5) if path.suffix.lower() in (".gltf", ".glb") else 1
     mark = stamp(path)
     if name is None:
         base = re.sub(r"[^a-z0-9_-]+", "-", path.stem.lower()).strip("-_")[:36] or "model"
@@ -178,7 +178,16 @@ def take_in(path, change=None, height=None, name=None):
         HOME.mkdir(parents=True, exist_ok=True)
         fresh = Path(tempfile.mkdtemp(prefix=".new-", dir=HOME))
         shared = {} if LOCAL_IMPORT and len(paints) > 1 else None
-        kept = [paint.store(fresh, k, *paint.pack(q, tile), shared=shared, samplers=q.get("samplers")) for k, (q, tile) in enumerate(paints)]
+        kept = []
+        for k, (q, tile) in enumerate(paints):
+            mask = LOCAL_IMPORT and q["clear"] == "holes"
+            maps, numbers = paint.pack(q, tile, raw_mask=mask)
+            saved_paint = paint.store(fresh, k, maps, numbers, shared=shared, samplers=q.get("samplers"))
+            if mask:
+                # Test after texture filtering and vertex alpha interpolation.
+                saved_paint["cutoff"] = max(0., q["cutoff"])
+                saved_paint["numbers"][3] = numbers[3]
+            kept.append(saved_paint)
     except Broken as e:
         raise Problem("model", str(e)) from None
     except ValueError as e:

@@ -349,13 +349,15 @@ in vec2 vWrap;
 in float vInk;
 uniform sampler2D paintMap;
 uniform vec4 paintColor, paintLight;
+uniform float paintCutoff;
 const float order[16] = float[16](0., 8., 2., 10., 12., 4., 14., 6., 3., 11., 1., 9., 15., 7., 13., 5.);
 #endif
 void main() {
     slope = clamp(vec2(dFdx(gl_FragCoord.z), dFdy(gl_FragCoord.z)), vec2(-1.0), vec2(1.0));
 #if ASHEN_PAINT
     ivec2 cell = ivec2(gl_FragCoord.xy) & 3;
-    if (texture(paintMap, vWrap).a * paintColor.a * vInk < (paintLight.w > 1.5 ? (order[4 * cell.y + cell.x] + .5) / 16.0 : .5)) discard;
+    float threshold = paintLight.w > 1.5 ? (order[4 * cell.y + cell.x] + .5) / 16.0 : .5;
+    if (texture(paintMap, vWrap).a * paintColor.a * vInk < (paintCutoff >= 0.0 ? paintCutoff : threshold)) discard;
 #endif
 }
 
@@ -682,6 +684,7 @@ uniform bool usePalette;
 uniform sampler2D paintMap, finishMap, normalMap, glowMap;
 uniform bool hasNormalMap, paintUnlit;
 uniform vec4 paintColor, paintMatter, paintLight;
+uniform float paintCutoff;
 uniform int coverage_; // samples a pixel
 #endif
 #if !ASHEN_SCREEN
@@ -781,7 +784,15 @@ void main() {
         mapLight = texelFetch(paletteMap, ivec2(2, row), 0);
     }
     float bias = -.5 * log2(clamp(view.shutter.w, 1.0, 8.0));
-    vec4 look = texture(paintMap, vWrap, bias) * pigment * vInk;
+    // At an MSAA silhouette the center may lie outside the triangle and
+    // sample the opposite edge of a repeating cutout. Keep the original
+    // derivatives for mip selection while sampling inside the covered area.
+    vec4 look;
+    if (paintCutoff >= 0.0 && coverage_ > 1) {
+        float scale = exp2(bias);
+        look = textureGrad(paintMap, interpolateAtCentroid(vWrap), dFdx(vWrap)*scale, dFdy(vWrap)*scale)
+               * pigment * interpolateAtCentroid(vInk);
+    } else look = texture(paintMap, vWrap, bias) * pigment * vInk;
     vec3 finish = texture(finishMap, vWrap, bias).rgb;
     roughness = clamp(finish.r * matter.x, .03, 1.0);
     metalness = finish.g * matter.y;
@@ -808,7 +819,11 @@ void main() {
         if (scale > 1e-20)
             n = normalize((t*bump.x + s*bump.y)*inversesqrt(scale)*sign(dot(a,px)) + n*max(.05, bump.z));
     }
-    if (mapLight.w > .5) {
+    if (paintCutoff >= 0.0) {
+        // glTF MASK compares the final alpha, including interpolated vertex color.
+        if (look.a < paintCutoff) discard;
+        gl_SampleMask[0] = -1;
+    } else if (mapLight.w > .5) {
         float solid = saturate(look.a);
         // Glass is clearest looked straight through, and turns to a mirror at a slant.
         if (mapLight.w > 1.5 && solid > .02)

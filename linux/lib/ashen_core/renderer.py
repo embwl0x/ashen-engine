@@ -697,6 +697,12 @@ class Renderer:
         maps = self._paints[id(paint)]
         _set(program, "hasNormalMap", maps[2] is not None)
         _set(program, "paintUnlit", paint.unlit)
+        # Perspective interpolation can round even constant vertex alpha
+        # slightly down. Keep equal values on the opaque side in both passes.
+        cutoff = paint.cutoff
+        if cutoff >= 0.:
+            cutoff = cutoff * (1. - 4 * 2**-23) if cutoff <= 1. else 2.
+        _set(program, "paintCutoff", cutoff)
         for uniform, texture in zip(PAINT_MAPS, maps):
             if uniform in program:
                 (texture or self._white).use(UNITS[uniform])
