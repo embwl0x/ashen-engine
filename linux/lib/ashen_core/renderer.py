@@ -13,7 +13,7 @@ second time and look for what they show in the picture without them.
 Film settings (subframes, shutter, lens, bloom, detail, exposure) work in linear
 light like the Metal renderer. lighting="reflections" and "gi" use screen-space
 passes in place of rays: ambient occlusion, reflections of what is on screen and,
-for "gi", one diffuse bounce.
+for "gi", one diffuse bounce. Glass goes over the result just as in film.
 """
 from contextlib import ExitStack
 from hashlib import sha256
@@ -43,7 +43,8 @@ EXTRA = {"air": ("screen.vert", "air.frag"), "thick": ("surface.vert", "thick.fr
 FILM = {"integrate": ("screen.vert", "integrate.frag"), "highlights": ("screen.vert", "highlights.frag")}
 SCREEN = {"light": ("screen.vert", "light.frag"), "ao": ("screen.vert", "ao.frag"), "ssr": ("screen.vert", "ssr.frag"),
           "gi": ("screen.vert", "gi.frag"), "compose": ("screen.vert", "compose.frag")}
-SHARED = {"ssr.frag": ("trace",), "gi.frag": ("trace",), "air.frag": ("shadows",), "surface.frag": ("shadows", "thickness", "trace", "looking")}
+LOOKING = "thickness", "trace", "ground", "looking"  # what a surface needs to look at the picture without it
+SHARED = {"ssr.frag": ("trace",), "gi.frag": ("trace",), "compose.frag": ("trace", "ground"), "air.frag": ("shadows",), "surface.frag": ("shadows", *LOOKING)}
 VIEW_VECTORS = 351
 LAMPS, ROW, ROWS = 64, 8, 6  # lamps in a scene, and the lamp maps in one picture
 VERTEX = "3f 3f 3f 3f 1f 1f 1f 1f"
@@ -67,7 +68,7 @@ def sections(source, kind=()):
             lines.append(line)
     if name:
         parts[name] = "\n".join(lines) + "\n"
-    missing = {"prelude", "fragment", "shadows", "thickness", "trace", "looking"} | {s for pair in (*PROGRAMS.values(), *EXTRA.values()) for s in pair}
+    missing = {"prelude", "fragment", "shadows", *LOOKING} | {s for pair in (*PROGRAMS.values(), *EXTRA.values()) for s in pair}
     if "screen" in kind:
         missing |= {s for pair in SCREEN.values() for s in pair}
     if "film" in kind:
@@ -87,7 +88,7 @@ def stage_source(parts, stage, defines=None):
     if stage.endswith(".frag"):
         text += parts["fragment"]
     for name in SHARED.get(stage, ()):
-        if not (name in ("trace", "looking") and stage == "surface.frag" and defines and defines["ASHEN_SCREEN"]):
+        if not (name in LOOKING and stage == "surface.frag" and defines and defines["ASHEN_SCREEN"]):
             text += parts[name]
     return text + parts[stage]
 
@@ -323,12 +324,12 @@ class Renderer:
             texture() for _ in range(7))
         self.camera_target = self._keep(ctx.framebuffer(
             [self.direct, self.ambient, self.normals, self.material, self.mirror_term, self.hook, self.lean], self.depth))
+        self.glass_target = self._keep(ctx.framebuffer([self.color], self.depth))
         self.resolved = None
         # Composition reads only the red channel of ambient occlusion.
         self.occlusion, self.reflections = texture(1, "f1"), texture()
         self.bounce = texture() if self._screen >= 2 else None
         self.lit = texture()
-        self.behind = None
         self.sky_panorama = self._keep(ctx.texture((512, 256), 4, dtype="f2"))
         self.sky_panorama.repeat_x, self.sky_panorama.repeat_y = True, False
         self.sky_panorama.build_mipmaps()
@@ -339,7 +340,7 @@ class Renderer:
                                (("light", self.lit), ("ao", self.occlusion), ("ssr", self.reflections),
                                 ("gi", self.bounce), ("compose", self.color)) if t is not None}
         units = dict(depthMap=5, directMap=6, ambientMap=7, normalMap=8, materialMap=9, mirrorMap=10,
-                     occlusionMap=11, reflectionMap=12, bounceMap=13, litMap=14, skyMap=15, hookMap=4, leanMap=3, behindMap=2)
+                     occlusionMap=11, reflectionMap=12, bounceMap=13, litMap=14, skyMap=15, hookMap=4, leanMap=3)
         for name in SCREEN:
             for uniform, unit_ in units.items():
                 _set(self.programs[name], uniform, unit_)
@@ -358,11 +359,14 @@ class Renderer:
         return depth
 
     def _program(self, name, vertex=None, fragment=None):
-        """One pass's program. "surface paint" is the surface with a picture on it, built when a scene has one."""
+        """One pass's program, built when a scene needs it. "surface paint" is the surface with a picture on it
+        and "surface glass" the one film draws glass with, for the screen-space modes."""
         if name not in self.programs:
             if vertex is None:
                 vertex, fragment = (PROGRAMS | EXTRA)[name.split()[0]]
             defines = self._defines | dict(ASHEN_PAINT="paint" in name, ASHEN_MANY=name == "air" and self._samples > 1)
+            if name == "surface glass":
+                defines["ASHEN_SCREEN"] = False
             if name == "post" and not self._custom:
                 defines["ASHEN_TOP_DOWN"] = True
             texts = stage_source(self._parts, vertex, defines), stage_source(self._parts, fragment, defines)
@@ -490,8 +494,7 @@ class Renderer:
         glass = (clear > 0) & ~painted
         shiny = (first[:, 11] >= 0) & ((first[:, 10] > 0) | (first[:, 12] > 0) | self._anywhere) & ~glass & ~painted
         shiny |= np.array([bool(paints[k]) and paints[k].numbers[5] > 0 for k in owner], bool)
-        # The later passes of the screen-space modes light what is behind glass, so it casts no shadow there.
-        casts = (first[:, 15] >= 0) & shadows & ~(glass & bool(self._screen))
+        casts = (first[:, 15] >= 0) & shadows
         sun = spheres = None
         if casts.any():
             low, high = (f.reduceat(vertices[:, :3], starts) for f in (np.minimum, np.maximum))
@@ -551,12 +554,12 @@ class Renderer:
         if self._reuse_sun and (area[3] > 0 or scene.sun.power == 0):
             sun = None
         light, levels = self._draw_sun(scene, camera, eye, geometry, i, sun)
-        lamps, shade, shades = self._draw_lamps(lamps, area, geometry, i)
+        lamps, shade, shades, look = self._draw_lamps(lamps, area, geometry, i)
 
         def view(matrix, position, mirror_mode):
             # Same layout as CoreView in Core.metal and core.glsl, column-major matrices.
             values = np.zeros((VIEW_VECTORS, 4), "f4")
-            values[22, :2] = len(lamps), getattr(scene, "air", 0)
+            values[22, :3] = len(lamps), getattr(scene, "air", 0), look
             values[23:29] = levels
             values[29:29+4*len(lamps)] = lamps.reshape(-1, 4)
             values[285:350], values[350] = shade, shades
@@ -615,7 +618,8 @@ class Renderer:
             # without a SURFACE hook). Keep its slot in the packed stride.
             layout, names = (VERTEX+LOCAL[0], ATTRIBUTES+LOCAL[1]) if self._local else (VERTEX, ATTRIBUTES)
             if geometry.glass.any():
-                self._vaos["thick"] = own(ctx.vertex_array(self._program("thick"), [(buffer, layout, *names)], skip_errors=True))
+                for name in ("thick", "surface glass") if self._screen else ("thick",):
+                    self._vaos[name] = own(ctx.vertex_array(self._program(name), [(buffer, layout, *names)], skip_errors=True))
             inputs = {"caster": [(buffer, "3f 64x" if self._local else "3f 52x", "point")], "surface": [(buffer, layout, *names)]}
             wrap = [(own(ctx.buffer(geometry.extra.tobytes())), "2f 4f1", "wrap", "ink")] if geometry.extra is not None else None
             for name, content in inputs.items():
@@ -774,7 +778,7 @@ class Renderer:
 
     def _draw_lamps(self, lamps, area, geometry, i):
         """What the lamps and the area light see. Returns the lamps to light this sample with, where
-        each looked from and how to read its maps.
+        each looked from, how to read its maps and how many samples had the same lamps before.
 
         A spotlight takes one map and any other lamp six. When a scene has more than fit, they take
         turns through the exposure, each time brighter by as much. Lamps past that cast no shadow."""
@@ -784,7 +788,7 @@ class Renderer:
         if not i:
             self._turns = (None,)
         if geometry.sun is None or not (len(lamps) or area[3] > 0):
-            return lamps, shade, none
+            return lamps, shade, none, i
         maps = np.where(lamps[:, 3, 3] >= .5, 1, 6)
         # A cone can widen past the one-map cutoff between subframes.
         layout = maps.tobytes(), area[3] > 0
@@ -798,12 +802,15 @@ class Renderer:
                     sets.append([])
                 sets[-1].append(k)
             work = 1.5*geometry.sizes[geometry.shades].sum()/3*max(1, len(lamps)/len(sets)+(area[3] > 0))
-            self._turns = layout, sets, left, int(np.clip(self._work/max(1., work), len(sets), total))
+            # Lamps that take turns do so many times, or blur would show the light of one turn beside that of the next.
+            least = min(total, 4*len(sets)) if len(sets) > 1 else 1
+            self._turns = layout, sets, left, int(np.clip(self._work/max(1., work), least, total))
         _, sets, left, parts = self._turns
         part = i*parts//total
         turn = part % len(sets)
         mine = sorted(sets[turn])
-        share = total/sum(j*parts//total % len(sets) == turn for j in range(total))
+        alike = [j for j in range(total) if j*parts//total % len(sets) == turn]
+        share = total/len(alike)
         lamps, maps = lamps[mine+left].copy(), maps[mine]
         lamps[:len(mine), 2, :3] *= share
         # Each look comes from another point of the lamp. What lies between them is softened.
@@ -850,7 +857,7 @@ class Renderer:
                 ctx.viewport = side*(j % columns), side*(j//columns), side, side
                 self._cast(geometry, geometry.shades, inside, light)
             self._lamplit = now
-        return lamps, shade, shades
+        return lamps, shade, shades, alike.index(i)
 
     def _draw(self, geometry, main, reflected, i, total, sky_key):
         ctx, programs = self.ctx, self.programs
@@ -863,13 +870,13 @@ class Renderer:
             self.lamp_maps.use(UNITS["lampMap"])
         behind = ~geometry.glass
 
-        def draw_view(target, size, values, mirror, chosen, *, seen=0, fresh=True):
+        def draw_view(target, size, values, mirror, chosen, *, seen=0, fresh=True, name="surface"):
             target.use()
             self.view_buffer.write(values.tobytes())
-            for name in ("sky", "surface", "surface paint"):
-                if name in programs:
-                    _set(programs[name], "targetSize", size)
-                    _set(programs[name], "seen", seen)
+            for k in ("sky", "surface", "surface paint", "surface glass"):
+                if k in programs:
+                    _set(programs[k], "targetSize", size)
+                    _set(programs[k], "seen", seen)
             if fresh:
                 target.clear(0, 0, 0, 0, depth=1)
                 if not self._sky_last:
@@ -877,7 +884,7 @@ class Renderer:
                     self.empty.render(vertices=3)
             ctx.enable(gl.DEPTH_TEST)
             mirror.use(2)
-            self._render("surface", geometry, chosen)
+            self._render(name, geometry, chosen)
             if fresh and self._sky_last:
                 # Shade the sky only where no surface wrote depth. Keep custom
                 # skies in their original pass so hooks still see the same z.
@@ -901,62 +908,47 @@ class Renderer:
             _set(programs["sky"], "panorama", 0)
             self.sky_panorama.build_mipmaps()
             self._sky_key = sky_key
-        looking = geometry.glass | geometry.shiny
-        raster_looking = not self._screen and looking.any()
+        # The screen-space passes find what opaque metal and mirrors show. Glass always looks at the picture without it.
+        looking = geometry.glass if self._screen else geometry.glass | geometry.shiny
+        name, target = ("surface glass", self.glass_target) if self._screen else ("surface", self.camera_target)
         # Smoke, the bulb of a lamp and whatever else rays pass by comes after the picture that metal and glass look at.
-        apart = behind & geometry.untraced & raster_looking
+        apart = behind & geometry.untraced & (not self._screen and looking.any())
         draw_view(self.camera_target, self._size, main, mirrored, behind & ~apart)
-        if raster_looking:
+        if self._screen:
+            ctx.disable(gl.DEPTH_TEST)
+            self._screen_passes()
+            if len(geometry.vertices) and i + 1 == total:
+                # Studio reads this to warn when lighting passes had no geometry.
+                self._device["ray_pass_frames"] += 1
+        if looking.any():
             # Resolve the opaque color and depth before measuring glass.
             # Both glass thickness and the later refraction use this depth.
-            picture, depth, target, _ = self._seen_target()
-            ctx.copy_framebuffer(target, self.camera_target)
+            picture, depth, seen, _ = self._seen_target()
+            ctx.copy_framebuffer(seen, target)
             depth.use(UNITS["depthMap"])
-        if geometry.glass.any():
-            if not hasattr(self, "thick_target"):
-                self.thick = self._keep(ctx.texture(self._size, 2, dtype="f4"))
-                self.thick_target = self._keep(ctx.framebuffer([self.thick]))
-            self.thick_target.use()
-            self.thick_target.clear()
-            if self._screen:
-                self.depth.use(UNITS["depthMap"])
-            self.view_buffer.write(main.tobytes())
-            ctx.enable_only(gl.BLEND)
-            ctx.blend_func = gl.ONE, gl.ONE
-            self._render("thick", geometry, geometry.glass)
-            ctx.enable_only(gl.DEPTH_TEST)
-            self.thick.use(UNITS["thickMap"])
-        if raster_looking:
+            if geometry.glass.any():
+                if not hasattr(self, "thick_target"):
+                    self.thick = self._keep(ctx.texture(self._size, 2, dtype="f4"))
+                    self.thick_target = self._keep(ctx.framebuffer([self.thick]))
+                self.thick_target.use()
+                self.thick_target.clear()
+                self.view_buffer.write(main.tobytes())
+                ctx.enable_only(gl.BLEND)
+                ctx.blend_func = gl.ONE, gl.ONE
+                self._render("thick", geometry, geometry.glass)
+                ctx.enable_only(gl.DEPTH_TEST)
+                self.thick.use(UNITS["thickMap"])
             picture.build_mipmaps()
             picture.filter = gl.LINEAR_MIPMAP_LINEAR, gl.LINEAR
             if apart.any():
-                draw_view(self.camera_target, self._size, main, mirrored, apart, fresh=False)
+                draw_view(target, self._size, main, mirrored, apart, fresh=False)
             picture.use(UNITS["litMap"])
             ctx.depth_func = "<="
-            draw_view(self.camera_target, self._size, main, mirrored, looking, seen=1, fresh=False)
+            draw_view(target, self._size, main, mirrored, looking, seen=1, fresh=False, name=name)
             ctx.depth_func = "<"
         if self.resolved is not None:
             ctx.copy_framebuffer(self.resolved, self.camera_target)
         ctx.disable(gl.DEPTH_TEST)
-        if self._screen:
-            # Compose directly into the background on glass frames. Allocate
-            # it on first use, since a later pose can introduce glass.
-            glass = geometry.glass.any()
-            if glass and self.behind is None:
-                self.behind = self._keep(ctx.texture(self._size, 4, dtype="f2"))
-                self.behind.repeat_x = self.behind.repeat_y = False
-                self.behind_target = self._keep(ctx.framebuffer([self.behind]))
-            steps = ["light", "ao", "ssr"] + (["gi"] if self._screen >= 2 else []) + ["compose"]
-            self._screen_passes(steps, background=glass)
-            if glass:
-                self.behind.build_mipmaps()
-                draw_view(self.camera_target, self._size, main, mirrored, geometry.glass, fresh=False)
-                ctx.disable(gl.DEPTH_TEST)
-                self.behind.use(2)
-                self._screen_passes(["ssr", "compose"], glass=1)
-            if len(geometry.vertices) and i + 1 == total:
-                # Studio reads this to warn when lighting passes had no geometry.
-                self._device["ray_pass_frames"] += 1
         image = self.color
         if main[22, 1] > 0:
             if self._custom:
@@ -1008,13 +1000,11 @@ class Renderer:
         raw = self.output.read(components=3, alignment=1)
         return np.frombuffer(raw, np.uint8).reshape(self.height, self.width, 3)[::-1].copy()
 
-    def _screen_passes(self, steps, glass=0, background=False):
-        ctx = self.ctx
+    def _screen_passes(self):
         for unit_, t in ((5, self.depth), (6, self.direct), (7, self.ambient), (8, self.normals),
                          (9, self.material), (10, self.mirror_term), (4, self.hook), (3, self.lean)):
             t.use(unit_)
-        for name in steps:
-            _set(self.programs[name], "glass", glass)
+        for name, target in self.screen_targets.items():
             if name == "ao":
                 self.lit.build_mipmaps()
                 self.lit.use(14)
@@ -1022,6 +1012,5 @@ class Renderer:
                 for unit_, t in ((11, self.occlusion), (12, self.reflections), (13, self.bounce or self.dummy),
                                  (15, self.sky_panorama)):
                     t.use(unit_)
-            target = self.behind_target if background and name == "compose" else self.screen_targets[name]
             target.use()
             self.vaos[name].render(vertices=3)

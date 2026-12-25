@@ -50,7 +50,7 @@ layout(std140) uniform CoreView {
     vec4 shutter;          // NDC jitter XY, zero-based sample index, sample count
     vec4 finish;           // highlight diffusion, detail, nominal frame time, lighting mode
     vec4 lamp;             // area light centre and radius in metres, zero radius = sun
-    vec4 room;             // number of lamps, dust in the air
+    vec4 room;             // number of lamps, dust in the air, which look of the exposure at these lamps this is
     vec4 level[6];         // each sun map's scale XY and offset XY, from the whole scene down to what stands close
     CoreLamp lamps[64];
     vec4 shade[65];        // where a lamp drew its shadows from, w = its first map or -1. The last is the area light
@@ -279,31 +279,6 @@ vec3 coreWorldAt(vec2 uv, float depth) {
     return p.xyz / p.w;
 }
 
-// A nearer opaque surface cannot be seen through glass. Check the four
-// bilinear taps and probe the wider footprint of a blurred mip. The second
-// screen pass includes glass in the depth buffer, so exclude those samples.
-bool coreBlocked(sampler2D depths, sampler2D hooks, vec2 uv, float entry) {
-    vec4 z = textureGather(depths, uv);
-#if ASHEN_SCREEN
-    z = mix(z, vec4(1.0), notEqual(textureGather(hooks, uv, 3), vec4(0.0)));
-#endif
-    return any(lessThan(z, vec4(entry)));
-}
-
-float coreTransmissionLod(sampler2D depths, sampler2D hooks, vec2 uv, float entry, float lod) {
-    if (coreBlocked(depths, hooks, uv, entry)) return -1.0;
-    // Trilinear filtering can pull foreground colour from either mip level.
-    const vec2 offsets[8] = vec2[8](vec2(1,0), vec2(-1,0), vec2(0,1), vec2(0,-1),
-                                    vec2(1,1), vec2(-1,1), vec2(1,-1), vec2(-1,-1));
-    int probes = lod <= 0.0 ? 0 : lod <= 1.0 ? 8 : 16;
-    vec2 scale = exp2(ceil(lod)) / vec2(textureSize(depths, 0));
-    for (int i = 0; i < probes; ++i) {
-        vec2 at = uv + offsets[i % 8] * scale * (i < 8 ? 1.0 : .5);
-        if (coreBlocked(depths, hooks, at, entry)) return 0.0;
-    }
-    return lod;
-}
-
 vec3 coreLinear(vec3 c) { return pow(max(c, vec3(0.0)), vec3(2.2)); }
 vec3 coreGamma(vec3 c) { return pow(max(c, vec3(0.0)), vec3(1.0 / 2.2)); }
 
@@ -497,9 +472,11 @@ float lampSeen(int i, vec3 p, vec3 n, vec2 dice, int taps) {
         for (int k = 0; k < taps; ++k) {
             float angle = 6.2831853 * dice.x + float(k) * 2.3999632;
             vec2 q = at + reach * sqrt((float(k) + dice.y) / float(taps)) * vec2(cos(angle), sin(angle));
-            float w = texelFetch(lampMap, corner + clamp(ivec2((q * .5 + .5) * float(dots)), ivec2(0), ivec2(dots - 1)), 0).r;
+            ivec2 dot_ = clamp(ivec2((q * .5 + .5) * float(dots)), ivec2(0), ivec2(dots - 1));
+            float w = texelFetch(lampMap, corner + dot_, 0).r;
             float depth = 2.0 * far * near / (far + near - (2.0 * w - 1.0) * (far - near));
-            // The facet itself reaches this deep along the way of this tap.
+            // The facet itself reaches this deep along the way of this dot, whose depth was taken at its middle.
+            q = (vec2(dot_) + .5) * one - 1.0;
             float slant = dot(n, f + wide * (q.x * r + q.y * u)), own = flat_ * slant > 1e-9 ? clamp(flat_ / slant, .5 * z, 2.0 * z) : z;
             if (w < 1.0 && depth < own - slack) { hidden += 1.0; b += depth; } // 1: nothing there, however far
         }
@@ -651,11 +628,13 @@ out float vEmission;
 flat out float vTag;
 flat out float vOptics;
 out vec3 vLocal; // the mesh's own coordinates
+out float vLies;  // 1 where it lies in the mirror plane, before a MOVE hook raises waves on it
 // Keep the receiver position on the covered triangle at multisample edges.
 centroid out vec4 vLightClip;
 void main() {
     vec3 at = point, facing = normal, tint = albedo;
     float glow = emission;
+    vLies = normal.z > .9 && abs(point.z - view.eyeAndPlane.w) < .06 ? 1.0 : 0.0;
     {
         // Attributes are read-only. Give a hook copies under the same names.
         vec3 normal = facing, albedo = tint;
@@ -693,6 +672,7 @@ in float vEmission;
 flat in float vTag;
 flat in float vOptics;
 in vec3 vLocal;
+in float vLies;
 centroid in vec4 vLightClip;
 layout(location = 0) out vec4 fragColor; // alpha holds the mask for POST upside down
 #if ASHEN_SCREEN
@@ -701,7 +681,7 @@ layout(location = 0) out vec4 fragColor; // alpha holds the mask for POST upside
 layout(location = 1) out vec4 gAmbient;  // sky light reaching the surface, eye distance
 layout(location = 2) out vec4 gNormal;   // world normal, roughness (-1: keep as drawn)
 layout(location = 3) out vec4 gMaterial; // base colour, metalness
-layout(location = 4) out vec4 gMirror;   // planar mirror colour (linear), blend weight
+layout(location = 4) out vec4 gMirror;   // planar mirror colour (linear), its weight, or below 0 that of a mirror that lies elsewhere
 layout(location = 5) out vec4 gHook;     // what a SURFACE hook adds to the finished colour
 layout(location = 6) out vec4 gLean;     // and how much of that colour it keeps, crease
 #endif
@@ -768,11 +748,15 @@ void main() {
         lit = 1.0 - cover * (1.0 / 24.0);
     }
     float mirrorMode = view.viewportAndFlags.w;
+    bool pool = vReflection > 0.0 && mirrorMode != 0.0; // it shows the mirrored view
+#if ASHEN_SCREEN
+    pool = pool && vLies > .5;
+#endif
     vec3 p = vWorldPoint;
     vec3 px = dFdx(p), py = dFdy(p);
     float coverage = max(1.0, view.shutter.w);
     float footprint = sqrt(max(dot(px, px), dot(py, py)) / coverage);
-    if (mirrorMode < 0.0 && (p.z < view.eyeAndPlane.w + .002 || vReflection > 0.0))
+    if (mirrorMode < 0.0 && (p.z < view.eyeAndPlane.w + .002 || pool))
         discard;
     vec3 n = normalize(vNormal);
     vec3 eyeVector = view.eyeAndPlane.xyz - p;
@@ -871,14 +855,9 @@ void main() {
         base *= 1.0 + .11 * brush * lines;
     }
     vec3 spec = mix(vec3(.055), base, metalness) * (1.0 - .72 * roughness) * shine;
-    float rim = pow(1.0 - saturate(dot(n, v)), 3.0);
     // Light from all around, light from the emitter and the sky a metal shows
     // stay apart, so that later passes can shade, bounce and mirror them.
     vec3 ambient = view.sunlightAndAmbient.w * sky * base * crease;
-#if ASHEN_SCREEN
-    vec3 direct = lit * emitter.energy * (base * nl + spec * nl * 2.8);
-    vec3 sheen = metalness * (.08 + .28 * rim) * sky * base * crease;
-#else
     // Metal has no colour of its own but what it mirrors. The rest is lit as paint is.
     vec3 face = mix(vec3(.04), base, metalness);
     float wide = min(1.0, max(roughness * roughness * roughness * roughness, 2e-5) + min(.18, 2.0 * variance));
@@ -896,7 +875,6 @@ void main() {
         direct = mix(direct, lit * emitter.energy * (brush > 0.0 ? base * (1.0 - .72 * roughness) * shine * nl * 2.8 : coreGloss(n, v, light, wide, face)), share_);
 #endif
     vec3 sheen = mirrored * around * share_;
-#endif
     if (figure) {
         direct = figureSurface(base, vFinish, n, v, light, lit, emitter.energy, spread);
         ambient = view.sunlightAndAmbient.w * sky * base * crease;
@@ -920,12 +898,10 @@ void main() {
     // light it would give, so a room full of lamps costs no more than one. A
     // single picture has no other samples to lean on and tests every lamp.
     int draws = view.shutter.w > 8.0 ? 1 : view.shutter.w > 2.0 ? 4 : 0, looks = draws > 0 ? 1 : 8;
-#if !ASHEN_SCREEN
     vec3 seen_ = reflect(-v, facing);
-#endif
     for (int k = 0; k < (unlit || smoke ? 0 : max(draws, looks)); ++k) {
         // Each look sees another point of the lamp, which adds up to a soft light.
-        float at = view.shutter.z * float(max(draws, looks)) + float(k), total = 0.0, chance = 0.0;
+        float at = view.room.z * float(max(draws, looks)) + float(k), total = 0.0, chance = 0.0;
         float dice = coreShuffle(fragIn.position.xy + vec2(31.0, 17.0), at);
         vec2 two = coreScatter(fragIn.position.xy, at), turn = vec2(coreShuffle(fragIn.position.yx + 41.0, at), two.y);
         vec3 drawn = vec3(0.0);
@@ -939,9 +915,6 @@ void main() {
             if (facingLamp <= 0.0 || max(e.r, max(e.g, e.b)) * facingLamp < .0004) continue;
             float width = lamp.from.w * lamp.from.w / d2, sharp = power / (1.0 + power * (variance + .25 * width));
             float lobe = pow(saturate(dot(n, normalize(normalize(d) + v))), sharp) * (sharp + 2.0) / (power + 2.0);
-#if ASHEN_SCREEN
-            e *= facingLamp * (base + 2.8 * lobe * (1.0 - .72 * roughness) * mix(vec3(.055), base, metalness)) / float(max(draws, looks));
-#else
             // A tube leaves one clean streak, however few of its points are tried.
             float gain;
             vec3 g = lampGlint(lamp, p, seen_, wide, gain), way = normalize(g);
@@ -950,7 +923,6 @@ void main() {
             e = (e * facingLamp * base * (1.0 - metalness) + glint) / float(max(draws, looks));
 #else
             e = mix(e * facingLamp * (base + 2.8 * .055 * lobe * (1.0 - .72 * roughness)), glint, share_) / float(max(draws, looks));
-#endif
 #endif
             if (draws > 0) {
                 float share = dot(e, vec3(.3, .5, .2));
@@ -968,18 +940,23 @@ void main() {
     bool water = abs(roughness - .55) < 1e-4 || abs(roughness - .7) < 1e-4; // a mirror nobody called rough or smooth
     vec3 radiance = ambient + direct + sheen + through;
     if (unlit) radiance = base + emission * base + aglow;
-#if !ASHEN_SCREEN
     // What is on the picture takes the place of the guess, as far as the lobe is narrow enough to look for it:
     // in metal, at a slant, and in mirrors that lie in no mirror plane.
     float sharp_ = share_ * (1.0 - smoothstep(.5, .85, roughness)) * smoothstep(.06, .14, max(mirrored.r, max(mirrored.g, mirrored.b)));
-    float coat = mirrorMode != 0.0 ? 0.0 : vReflection * (.20 + .79 * pow(1.0 - saturate(abs(dot(n, v))), 2.0));
+    float slant = 1.0 - saturate(abs(dot(n, v)));
+#if ASHEN_SCREEN
+    float coat = pool ? 0.0 : vReflection * (.46 + .54 * slant * slant * slant); // as with traced rays
+#else
+    float coat = pool ? 0.0 : vReflection * (.20 + .79 * slant * slant);
+#endif
     if (!unlit && max(sharp_, coat) > .001) {
-        vec3 ideal = reflect(-v, facing), found = seen == 1 ? coreMirror(p, v, facing, water && coat > 0.0 ? 0.0 : roughness, false) :
-                     mix(around / max(crease, 1e-3), coreOpen(p, ideal), smoothstep(-.04, .04, ideal.z));
+        vec3 ideal = reflect(-v, facing), found = mix(around / max(crease, 1e-3), coreOpen(p, ideal), smoothstep(-.04, .04, ideal.z));
+#if !ASHEN_SCREEN
+        if (seen == 1) found = coreMirror(p, v, facing, water && coat > 0.0 ? 0.0 : roughness, false);
+#endif
         radiance += mirrored * sharp_ * (found * mix(1.0, crease, .5) - around);
         radiance = mix(radiance, found, coat);
     }
-#endif
     if (smoke) radiance = base * (.82 * view.sunlightAndAmbient.w + .23 * emitter.energy + emission);
 #if ASHEN_LINEAR
     vec3 rgb = coreGamma(radiance);
@@ -989,7 +966,7 @@ void main() {
     rgb = mix(view.horizonAndFog.xyz, rgb, exp(-view.horizonAndFog.w * length(eyeVector)));
     vec3 reflected = vec3(0.0);
     float mirrorWeight = 0.0;
-    if (mirrorMode > 0.0 && vReflection > 0.0) {
+    if (mirrorMode > 0.0 && pool) {
         float t = view.zenithAndTime.w;
         vec2 across = vec2(px.x, py.x), along = vec2(px.y, py.y);
         float w1 = filteredWave(p.y * 4.3 + p.x * .69 + t * 1.4, along * 4.3 + across * .69, coverage);
@@ -1038,34 +1015,18 @@ void main() {
         fragColor = vec4(coreLinear(rgb), mask);
         gAmbient = vec4(0.0, 0.0, 0.0, length(eyeVector));
         gNormal = vec4(n, -1.0);
-        gMaterial = gMirror = gLean = vec4(0.0);
-        gHook = vec4(0.0, 0.0, 0.0, transmission);
+        gMaterial = gMirror = gHook = gLean = vec4(0.0);
     } else {
-        // With reflections drawn, metals take most of their colour from what they
-        // reflect, so their diffuse share drops as it would on a real metal.
-        if (!figure) direct -= .6 * metalness * lit * emitter.energy * base * nl;
-        ambient *= 1.0 - .6 * metalness;
+        // What metal and mirrors show is still a guess here. compose.frag puts the picture in its place.
+        // Shells such as bowls and shades have one normal for both sides. Turn it to whoever looks.
         vec3 lean = (probe - rgb) / .04;
-        fragColor = vec4(direct, mask);
+        fragColor = vec4(direct + sheen + through, mask);
         gAmbient = vec4(ambient, length(eyeVector));
-        gNormal = vec4(n, figure ? 1.0 : clamp(roughness, 0.0, 1.0));
-        gMaterial = vec4(base * (1.0 - transmission), metalness);
-        gMirror = vec4(coreLinear(reflected), mirrorWeight);
+        gNormal = vec4(dot(n, facet) < 0.0 ? -n : n, figure ? 1.0 : water && coat > 0.0 ? 0.0 : clamp(roughness, 0.0, 1.0));
+        gMaterial = vec4(base, metalness);
+        gMirror = pool ? vec4(coreLinear(reflected), mirrorWeight) : vec4(0.0, 0.0, 0.0, -coat);
         gHook = vec4(rgb - lean * drawn, 0.0);
         gLean = vec4(lean, crease);
-        if (transmission > 0.0) {
-            // The tint of what is seen through it: two walls of a vessel, or a solid.
-            vec2 thick = texelFetch(thickMap, ivec2(gl_FragCoord.xy), 0).rg;
-            bool hollow = optics.z > 0.0 || thick.g > 3.5;
-            // A lone exit bounds glass from the eye, not from the opaque backdrop.
-            bool exiting = !hollow && thick.g == 1.0 && dot(vNormal, v) < 0.0;
-            float distanceInGlass = exiting ? length(eyeVector) : max(thick.r, 0.0);
-            if (exiting) gNormal.xyz = facing;
-            float absorption = optics.z > 0.0 ? 2.0 * optics.z / max(.12, abs(dot(n, dir))) : distanceInGlass;
-            // Carry the path in the unused mirror weight. Negative means glass to air.
-            gMirror = vec4(glassFilter(base, absorption), exiting ? -distanceInGlass : distanceInGlass);
-            gHook.a = hollow ? -transmission : transmission;
-        }
     }
 #elif ASHEN_LINEAR
     fragColor = vec4(coreLinear(rgb), mask);
@@ -1228,7 +1189,7 @@ vec3 coreLight(vec2 uv, float lod) {
     return textureLod(litMap, uv, lod).rgb;
 }
 
-//// looking
+//// ground
 // What metal, mirrors and glass see in the picture that was drawn before them.
 vec3 coreTaken(vec2 uv, float lod) {
     vec3 c = textureLod(litMap, uv, lod).rgb;
@@ -1239,12 +1200,18 @@ vec3 coreTaken(vec2 uv, float lod) {
 #endif
 }
 
-// A ray that leaves the picture upwards meets the sky. Downwards it meets ground like the
-// nearest the picture shows.
-vec3 coreMissed(vec3 p, vec3 dir, float rough) {
+// What a ray that leaves the picture downwards meets: ground like the nearest the picture shows.
+// Where the picture looks down on nothing, as in space, there is none and the ray sees what is `open`.
+vec3 coreGround(vec3 dir, float rough, vec3 open) {
     vec2 low = vec2(gl_FragCoord.x / view.viewportAndFlags.x, .04);
-    vec3 ground = textureLod(depthMap, low, 0.0).r < 1.0 ? coreTaken(low, max(0.0, log2(view.viewportAndFlags.y) - 4.0)) : coreAround(dir, rough);
-    return mix(ground, coreOpen(p, dir), smoothstep(-.04, .04, dir.z));
+    if (textureLod(depthMap, low, 0.0).r < 1.0) return coreTaken(low, max(0.0, log2(view.viewportAndFlags.y) - 4.0));
+    return normalize(coreWorldAt(low, 1.0) - view.eyeAndPlane.xyz).z < -.04 ? open : coreAround(dir, rough);
+}
+
+//// looking
+vec3 coreMissed(vec3 p, vec3 dir, float rough) {
+    vec3 open = coreOpen(p, dir);
+    return mix(coreGround(dir, rough, open), open, smoothstep(-.04, .04, dir.z));
 }
 
 vec3 coreMirror(vec3 p, vec3 v, vec3 facing, float rough, bool inGlass) {
@@ -1270,10 +1237,30 @@ vec3 coreMirror(vec3 p, vec3 v, vec3 facing, float rough, bool inGlass) {
     return sum / float(rays);
 }
 
+// A nearer opaque surface cannot be seen through glass. Check the four
+// bilinear taps and probe the wider footprint of a blurred mip.
+bool coreBlocked(vec2 uv, float entry) {
+    return any(lessThan(textureGather(depthMap, uv), vec4(entry)));
+}
+
+float coreTransmissionLod(vec2 uv, float entry, float lod) {
+    if (coreBlocked(uv, entry)) return -1.0;
+    // Trilinear filtering can pull foreground colour from either mip level.
+    const vec2 offsets[8] = vec2[8](vec2(1,0), vec2(-1,0), vec2(0,1), vec2(0,-1),
+                                    vec2(1,1), vec2(-1,1), vec2(1,-1), vec2(-1,-1));
+    int probes = lod <= 0.0 ? 0 : lod <= 1.0 ? 8 : 16;
+    vec2 scale = exp2(ceil(lod)) / vec2(textureSize(depthMap, 0));
+    for (int i = 0; i < probes; ++i) {
+        vec2 at = uv + offsets[i % 8] * scale * (i < 8 ? 1.0 : .5);
+        if (coreBlocked(at, entry)) return 0.0;
+    }
+    return lod;
+}
+
 // The opaque picture can contain an object in front of the glass.
 // If it covers the projected ray, use the unobstructed pixel at the entry.
 vec3 coreTransmitted(vec2 uv, float lod) {
-    lod = coreTransmissionLod(depthMap, depthMap, uv, gl_FragCoord.z, lod);
+    lod = coreTransmissionLod(uv, gl_FragCoord.z, lod);
     if (lod < 0.0)
         return coreTaken(gl_FragCoord.xy / view.viewportAndFlags.xy, 0.0);
     return coreTaken(uv, lod);
@@ -1318,16 +1305,13 @@ vec3 coreThrough(vec3 p, vec3 v, vec3 dir, vec3 facing, vec3 tint, float wall, b
 // so the running mean of the subframes blurs them.
 out vec4 fragColor;
 uniform sampler2D normalMap;
-uniform sampler2D hookMap;
-uniform int glass; // 1: only the glass, drawn over the finished picture
 
 void main() {
     ivec2 g = ivec2(gl_FragCoord.xy);
     vec2 size = vec2(textureSize(depthMap, 0));
     float depth = texelFetch(depthMap, g, 0).r;
     vec4 normal = texelFetch(normalMap, g, 0);
-    if (depth >= 1.0 || normal.w < 0.0 || normal.w > .75 ||
-        (glass == 1 && texelFetch(hookMap, g, 0).a == 0.0)) { fragColor = vec4(0.0); return; }
+    if (depth >= 1.0 || normal.w < 0.0 || normal.w > .75) { fragColor = vec4(0.0); return; }
     vec2 uv = (vec2(g) + .5) / size;
     vec3 p = coreWorldAt(uv, depth);
     vec3 n = normalize(normal.xyz);
@@ -1359,6 +1343,7 @@ void main() {
 // Light from all around: what leaves nearby lit surfaces, and the sky past them.
 out vec4 fragColor;
 uniform sampler2D normalMap;
+uniform sampler2D materialMap;
 
 void main() {
     ivec2 g = ivec2(gl_FragCoord.xy);
@@ -1383,7 +1368,9 @@ void main() {
         vec3 d = t * (r * cos(a)) + b * (r * sin(a)) + n * sqrt(max(0.0, 1.0 - u1));
         vec3 hit = coreTrace(p + n * (.006 * distance), d, reach, 20, coreTraceHash(vec2(g), 83.0 + float(i)));
         vec3 open = mix(view.horizonAndFog.xyz, view.zenithAndTime.xyz, pow(saturate(d.z), .58));
-        sum += mix(coreLinear(open) * view.sunlightAndAmbient.w, hit.z > 0.0 ? coreLight(hit.xy, 2.0) : vec3(0.0), hit.z);
+        // Metal sends light one way, so little of it comes from there.
+        vec3 lit = hit.z > 0.0 ? coreLight(hit.xy, 2.0) * (1.0 - .82 * textureLod(materialMap, hit.xy, 0.0).a) : vec3(0.0);
+        sum += mix(coreLinear(open) * view.sunlightAndAmbient.w, lit, hit.z);
     }
     fragColor = vec4(sum / float(rays), 1.0);
 }
@@ -1391,7 +1378,6 @@ void main() {
 //// compose.frag
 // Puts the screen-space light together, then fog and the planar water mirror.
 out vec4 fragColor;
-uniform sampler2D depthMap;
 uniform sampler2D directMap;
 uniform sampler2D ambientMap;
 uniform sampler2D normalMap;
@@ -1403,8 +1389,6 @@ uniform sampler2D bounceMap;
 uniform sampler2D skyMap;
 uniform sampler2D hookMap;
 uniform sampler2D leanMap;
-uniform sampler2D behindMap; // the finished picture without the glass
-uniform int glass;
 
 vec3 coreSkyReflection(vec3 r, float rough) {
     vec2 uv = vec2(atan(r.y, r.x) / 6.2831853 + .5, asin(clamp(r.z, -1.0, 1.0)) / 3.1415927 + .5);
@@ -1412,16 +1396,26 @@ vec3 coreSkyReflection(vec3 r, float rough) {
     return textureLod(skyMap, uv, rough * levels * .85).rgb;
 }
 
+// The area light in a mirror, wider and dimmer the rougher it is.
+vec3 coreDisc(vec3 p, vec3 r, float rough) {
+    vec3 to = view.lamp.xyz - p;
+    float along = dot(to, r), radius = view.lamp.w;
+    if (radius <= 0.0 || along <= 0.0) return vec3(0.0);
+    float wide = radius + along * rough * rough, share = radius / wide;
+    return view.sunlightAndAmbient.xyz * (view.directionAndPower.w / max(.02, radius * radius) * share * share *
+           (1.0 - smoothstep(.86 * share * share, 1.0, length(to - r * along) / wide)));
+}
+
 // A small depth- and normal-aware blur keeps the noisy terms on their own surfaces.
-// Occlusion, bounce and reflections share the same 5x5 footprint and weights.
-void coreSmooth(ivec2 g, float depth, vec3 n, bool indirect, bool glossy,
+// Occlusion, bounce and reflections share the same 5x5 footprint. A clear mirror hardly blurs.
+void coreSmooth(ivec2 g, float depth, vec3 n, bool indirect, float rough,
                 out float open, out vec3 bounce, out vec4 seen) {
     open = 1.0;
     bounce = vec3(0.0);
     seen = vec4(0.0);
-    if (glass == 1 && !glossy) return;
     ivec2 limit = textureSize(depthMap, 0) - 1;
-    float occlusion = 0.0, weight = 0.0;
+    bool glossy = rough <= .75;
+    float occlusion = 0.0, weight = 0.0, shared = 0.0, sharp = 3.0 * (1.0 - smoothstep(0.0, .12, rough));
     float here = length(view.eyeAndPlane.xyz - coreWorldAt((vec2(g) + .5) / vec2(limit + 1), depth));
     for (int j = -2; j <= 2; ++j) {
         for (int i = -2; i <= 2; ++i) {
@@ -1431,23 +1425,24 @@ void coreSmooth(ivec2 g, float depth, vec3 n, bool indirect, bool glossy,
             vec3 m = texelFetch(normalMap, q, 0).xyz;
             float there = length(view.eyeAndPlane.xyz - coreWorldAt((vec2(q) + .5) / vec2(limit + 1), d));
             float w = pow(max(dot(m, n), 0.0), 8.0) * exp(-abs(there - here) / (.02 * here + .02));
-            if (glass == 0) occlusion += texelFetch(occlusionMap, q, 0).r * w;
+            occlusion += texelFetch(occlusionMap, q, 0).r * w;
             if (indirect) bounce += texelFetch(bounceMap, q, 0).rgb * w;
-            if (glossy) seen += texelFetch(reflectionMap, q, 0) * w;
             weight += w;
+            if (glossy) {
+                w *= exp(-sharp * float(i * i + j * j));
+                seen += texelFetch(reflectionMap, q, 0) * w;
+                shared += w;
+            }
         }
     }
-    if (glass == 0) open = weight > 0.0 ? occlusion / weight : texelFetch(occlusionMap, g, 0).r;
+    open = weight > 0.0 ? occlusion / weight : texelFetch(occlusionMap, g, 0).r;
     if (indirect) bounce = weight > 0.0 ? bounce / weight : texelFetch(bounceMap, g, 0).rgb;
-    if (glossy) seen = weight > 0.0 ? seen / weight : texelFetch(reflectionMap, g, 0);
+    if (glossy) seen = shared > 0.0 ? seen / shared : texelFetch(reflectionMap, g, 0);
 }
 
 void main() {
     ivec2 g = ivec2(gl_FragCoord.xy);
-    vec4 hook = texelFetch(hookMap, g, 0);
-    if (glass == 1 && hook.a == 0.0) { fragColor = texelFetch(behindMap, g, 0); return; }
     vec4 drawn = texelFetch(directMap, g, 0);
-    vec3 direct = drawn.rgb;
     float depth = texelFetch(depthMap, g, 0).r;
     vec4 normal = texelFetch(normalMap, g, 0);
     if (depth >= 1.0 || normal.w < 0.0) { fragColor = drawn; return; }
@@ -1460,60 +1455,33 @@ void main() {
     vec3 p = coreWorldAt((vec2(g) + .5) / size, depth);
     vec3 v = normalize(view.eyeAndPlane.xyz - p);
     vec3 base = material.rgb;
-    float metal = material.a, rough = normal.w;
-    int mode = int(view.finish.w); // 1 reflections, 2 reflections and bounce light
+    float metal = material.a, rough = normal.w, dull = (1.0 - rough) * (1.0 - rough);
     float open;
     vec3 bounce;
     vec4 seen;
-    bool indirect = mode >= 2 && glass == 0;
-    coreSmooth(g, depth, n, indirect, rough <= .75, open, bounce, seen);
-    vec3 sky = mix(vec3(.50, .43, .39), vec3(.81, .94, 1.13), .5 + .5 * n.z);
-    float rim = pow(1.0 - saturate(dot(n, v)), 3.0);
-    vec3 sheen = metal * (.08 + .28 * rim) * sky * base;
-    vec3 color = direct + ambient.rgb * open;
-    if (indirect) {
-        // Replace the constant ambient fill with collected light and a small sky floor.
-        float diffuse = 1.0 - metal;
-        color += (base * bounce - .82 * ambient.rgb) * open * diffuse;
-    }
-    // Reflections: Schlick Fresnel, weaker as surfaces roughen. Where nothing
-    // on screen is hit, metals keep the sky sheen the standard pass draws.
-    float cosine = saturate(dot(n, v));
-    vec3 f0 = mix(vec3(.04), base, metal);
-    vec3 fresnel = f0 + (1.0 - f0) * pow(1.0 - cosine, 5.0) * (1.0 - rough) * (1.0 - rough);
-    float gloss = 1.0 - smoothstep(.25, .75, rough);
-    bool exiting = glass == 1 && mirror.a < 0.0;
-    bool internal = exiting && 2.25 * (1.0 - cosine * cosine) > 1.0;
-    if (exiting) fresnel = mirror.rgb * (internal ? vec3(1.0) : fresnel);
-    vec3 mirrored = seen.a > 0.0 ? seen.rgb / seen.a : vec3(0.0);
-    // Where nothing on screen is hit, the reflection shows the sky around the
-    // scene. Ground below the horizon reads as the dimmer horizon colour.
-    vec3 r = reflect(-v, n);
-    vec3 around = coreSkyReflection(r, rough) * mix(1.0, .35, smoothstep(0.0, -.25, r.z));
-    float env = 1.0 - smoothstep(.55, 1.0, rough);
-    vec3 missed = max(sheen, fresnel * around * env * mix((1.0 - rough) * (1.0 - rough), 1.0, metal)) * open * lean.a;
-    color += mix(missed, fresnel * mirrored, seen.a * gloss);
-    if (glass == 1) {
-        // Bend over the measured glass depth, independent of the tint setting. Limit the
-        // offset at grazing angles so the projection stays in front of the eye.
-        float path = min(abs(mirror.a), .9 * length(view.eyeAndPlane.xyz - p));
-        mirror.a = 0.0;
-        bool hollow = hook.a < 0.0;
-        vec3 face = dot(n, v) < 0.0 ? -n : n;
-        vec4 clip = view.camera * vec4(p + refract(-v, face, exiting ? 1.5 : 1.0 / 1.5) * path, 1.0);
-        vec4 plain = view.camera * vec4(p - v * path, 1.0);
-        vec2 at = (vec2(g) + .5) / size + .5 * (clip.xy / clip.w - plain.xy / plain.w);
-        float lod = rough * log2(size.y) * .7, faces = exiting ? 1.0 : (hollow ? 4.0 : 2.0);
-        at = clamp(at, vec2(0.0), vec2(1.0));
-        lod = coreTransmissionLod(depthMap, hookMap, at, depth, lod);
-        vec3 seen = lod < 0.0 ? texelFetch(behindMap, g, 0).rgb : textureLod(behindMap, at, lod).rgb;
-        if (!internal) color += abs(hook.a) * mirror.rgb * seen * pow(.96 * (1.0 - pow(1.0 - cosine, 5.0)), faces);
-    }
+    bool indirect = view.finish.w >= 2.0; // 1 reflections, 2 reflections and bounce light
+    coreSmooth(g, depth, n, indirect, rough, open, bounce, seen);
+    vec3 color = drawn.rgb + ambient.rgb * open;
+    // Replace the constant ambient fill with collected light and a small sky floor.
+    if (indirect) color += (base * (1.0 - metal) * bounce - .82 * ambient.rgb) * open;
+    // Where a ray hits nothing on screen it meets the sky around the scene, or the ground.
+    vec3 r = reflect(-v, n), sky = coreSkyReflection(r, rough);
+    float level = .04 + .9 * rough * rough, cosine = abs(dot(n, v));
+    vec3 missed = mix(coreGround(r, rough, sky), sky, smoothstep(-level, level, r.z));
+    vec3 hit = seen.a > 0.0 ? seen.rgb / seen.a : vec3(0.0), found = mix(missed + coreDisc(p, r, rough), hit, seen.a);
+    // Metal has no colour of its own but this. It takes the place of the guess the surface was drawn with.
+    if (metal > 0.0) color += metal * coreMirrored(mix(vec3(.04), base, metal), rough, cosine) * (1.0 - smoothstep(.5, .85, rough))
+                            * (found * mix(1.0, lean.a, .5) - coreAround(r, rough) * lean.a);
+    // Paint has a faint coat, weaker as it roughens. A mirror shows only what it mirrors.
+    if (mirror.a == 0.0)
+        color += (1.0 - metal) * (.04 + .96 * pow(1.0 - cosine, 5.0) * dull)
+               * mix(missed * (1.0 - smoothstep(.55, 1.0, rough)) * dull * open * lean.a, hit, seen.a * (1.0 - smoothstep(.25, .75, rough)));
+    color = mix(color, found, max(0.0, -mirror.a));
     // Fog and the planar water mirror, as the standard pass applies them.
     vec3 rgb = coreGamma(color);
     rgb = mix(view.horizonAndFog.xyz, rgb, exp(-view.horizonAndFog.w * ambient.a));
-    rgb = mix(rgb, coreGamma(mirror.rgb), mirror.a);
-    fragColor = vec4(coreLinear(lean.rgb * rgb + hook.rgb), drawn.a);
+    rgb = mix(rgb, coreGamma(mirror.rgb), max(0.0, mirror.a));
+    fragColor = vec4(coreLinear(lean.rgb * rgb + texelFetch(hookMap, g, 0).rgb), drawn.a);
 }
 
 //// air.frag
