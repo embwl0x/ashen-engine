@@ -98,11 +98,14 @@ def on_end(p, trunk, head):
 
 
 def checked(given, bones):
-    """Bones the engine found with the ones somebody gave laid over them. Nothing takes one away."""
+    """Bones the engine found with the ones somebody gave laid over them. null takes one away, and all that grows on it."""
     if given is False: return {}
     out = {n: dict(q) for n, q in bones.items()}
     for n, q in (given or {}).items():
-        if q is None: out = {k: v for k, v in out.items() if k != n and v.get("on") != n}; continue
+        if q is None:
+            gone = [n]
+            for g in gone: gone += [k for k, v in out.items() if v.get("on") == g and k not in gone]
+            out = {k: v for k, v in out.items() if k not in gone}; continue
         q = {"points": q} if isinstance(q, list) else dict(q); q = {**out.get(n, {}), **q}
         if set(q)-{"on", "as", "of", "points", "flat", "mirror"}: raise Problem("set.bones."+n, "A bone has points, on, as, flat and mirror")
         try: p = np.array([[*map(float, v[:3]), float(v[3]) if len(v) > 3 else 0.] for v in q["points"]])
@@ -112,12 +115,17 @@ def checked(given, bones):
         p[:, 3] = np.where(p[:, 3] > 0, p[:, 3], .12*long(p)); q["points"] = p.tolist()
         if q.pop("mirror", False): twin = {**q, "points": (p*[-1, 1, 1, 1]).tolist()}; out.update({("left_" if p[:, 0].mean() > 0 else "right_")+n: q, ("right_" if p[:, 0].mean() > 0 else "left_")+n: twin})
         else: out[n] = q
+    if bones and not out: raise Problem("set.bones", 'All bones grow on the body, so none is left without it. Send "bones": false to take them all away')
     if not out: return {}
     roots = [n for n, q in out.items() if not q.get("on")]
     if "body" in out: [out[n].update(on="body") for n in roots if n != "body"]
     elif len(roots) != 1: raise Problem("set.bones", "One bone has to be called body. The others grow on it")
     for n, q in out.items():
         if q.get("on") and q["on"] not in out: raise Problem(f"set.bones.{n}.on", "Choose "+", ".join(k for k in out if k != n))
+        line = [n]
+        while up := out[line[-1]].get("on"):
+            if up in line: raise Problem(f"set.bones.{n}.on", " grows on ".join((*line, up))+", which goes round in a circle. The body grows on nothing")
+            line.append(up)
     return out
 
 
@@ -125,4 +133,5 @@ def skeleton(bones, scale=1., lift=0., stance=None, palms=None):
     """Limbs tied together, from bones in centimetres."""
     limbs = []
     for n, q in bones.items(): p = np.array(q["points"], float); limbs.append(Limb(n, q, (p[:, :3]+[0, 0, lift])*scale, p[:, 3]*scale))
-    ends = np.concatenate([l.joints for l in limbs]); s = Skeleton().string(limbs, float(np.ptp(ends[:, 2]))*1.05); s.stance, s.palms = stance or {}, palms or {}; return s
+    ends = np.concatenate([l.joints for l in limbs]); s = Skeleton().string(limbs, float(np.ptp(ends[:, 2]))*1.05); left = lambda d: {k: v for k, v in d.items() if k.split(".")[0] in bones}
+    s.stance = {k: left(v) if isinstance(v, dict) else v for k, v in (stance or {}).items()}; s.palms = left(palms or {}); return s

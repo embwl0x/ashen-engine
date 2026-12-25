@@ -238,7 +238,7 @@ If a limb bends in the wrong place, send its points from where it grows to its t
 ./run.sh agent sculpt dragon --set '{"bones": {"tail": [[0,18,24,6.5], [0,32,16,4.5], [14,56,4,1.8], [24,60,4,0.6]]}}'
 ```
 
-`{"points": [...], "on": "body", "as": "leg", "mirror": true}` says what it grows on, what it is and that there is one on each side. `as` is `body`, `neck`, `head`, `leg`, `arm`, `wing` or `tail`. `null` takes a bone away and `"bones": false` all of them. `pose` in the sculpture keeps joints turned for good, as in `{"pose": {"left_arm": [0, 0, 20]}}`.
+`{"points": [...], "on": "body", "as": "leg", "mirror": true}` says what it grows on, what it is and that there is one on each side. `as` is `body`, `neck`, `head`, `leg`, `arm`, `wing` or `tail`. `null` takes a bone away with all that grows on it, so a hand goes with its arm. `"bones": false` takes all of them. `pose` in the sculpture keeps joints turned for good, as in `{"pose": {"left_arm": [0, 0, 20]}}`.
 
 ## Put its hands and feet somewhere
 
@@ -256,7 +256,7 @@ A `pose` says where things go and the body works out the rest. Knees and elbows 
 | `body` | `move` in centimetres and `turn` in degrees. Move it down to kneel or sit. |
 | Any joint | Three turns in degrees, as in `"head": [4, 0, -12]` |
 
-A list goes from pose to pose. Each is reached `at` its second, stays for `hold` and can turn the figure by `heading` degrees. The head leads, the arms unroll after it and the feet step to their new places one at a time.
+A list goes from pose to pose. Each is reached `at` its second, stays for `hold` and can turn the figure by `heading` degrees. A figure that walks or runs meanwhile goes round that way, just as with the move `turn`. The head leads, the arms unroll after it and the feet step to their new places one at a time.
 
 ```json
 "pose": [{"at": 0, "hold": 0.5, "pose": {}},

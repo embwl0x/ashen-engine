@@ -332,7 +332,7 @@ class Moment:
     def hand(self, thing, side):
         """The same for a hand. What it holds does not count, and its own body can hide it too."""
         at = thing.joints.get(side+"_palm")
-        if at is None:
+        if at is None or not {"head", "chest"} <= thing.joints.keys():
             return None
         radius = .4*float(np.linalg.norm(thing.joints["head"]-thing.joints["chest"]))
         seen = self.disc(at, radius)

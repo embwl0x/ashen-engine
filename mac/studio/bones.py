@@ -15,7 +15,7 @@ from scipy.sparse.csgraph import connected_components
 from scipy.spatial.transform import Rotation
 
 from ashen_core import Mesh
-from .moves import Mover
+from .moves import Mover, steered
 from .sculpt import rotate
 
 POOL = ThreadPoolExecutor()
@@ -109,7 +109,7 @@ class Skeleton:
     def standing(self, t, do=(), pose=None, life=0., heading=None):
         """Where every bone is at time t: turns and shifts in its own frame, and where the whole of it has gone."""
         if isinstance(pose, (list, tuple)):
-            a, b, u = between_poses(pose, t); ends = [(q, g, f+k.get("heading", 0)) for k in (a, b) if k for q, g, f in [self.turned(t, do, k.get("pose"), life, heading)]]; made = self.mover.blend(*ends, u) if b else ends[0]
+            a, b, u = between_poses(pose, t); do, way = steered(do, pose); ends = [(q, g, f+(k.get("heading", 0) if way is None else way)) for k in (a, b) if k for q, g, f in [self.turned(t, do, k.get("pose"), life, heading)]]; made = self.mover.blend(*ends, u) if b else ends[0]
         else: made = self.turned(t, do, pose, life, heading)
         total, go, face = made; R, T = self.turns(total); F = rotate(0, 0, face).astype(float); return F @ R, (T+go) @ F.T
 
@@ -127,7 +127,7 @@ class Skeleton:
 
     def trailing(self, t, do=(), pose=None, life=0., heading=None):
         """How far whatever hangs loose lags behind each bone. It swings on it like a weight on a spring, and only a change of pace shows."""
-        key = json.dumps([do, pose, life]), heading; seen = self.__dict__.setdefault("_seen", {}).setdefault(key, {}); n = int(np.floor(t*60)); f = t*60-n; w = np.r_[SWING*(1-f), 0]+np.r_[0, SWING*f]
+        key = json.dumps([do, pose, life]), heading; seen = self.__dict__.setdefault("_seen", {}).setdefault(key, {}); n = int(np.floor(t*60)); f = t*60-n; w = np.r_[SWING*f, 0]+np.r_[0, SWING*(1-f)]      # the newest sample comes first, and gains as t nears it
 
         def matrix(k):
             if k not in seen: R, T = self.standing(k/60, do, pose, life, heading); seen[k] = np.concatenate((R, T[:, :, None]), 2)

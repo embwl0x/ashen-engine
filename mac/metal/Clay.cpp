@@ -132,7 +132,7 @@ inline float shape(const Scene &c, const Tape &t, const Use &use, V p, float &ga
         return -join(-side, -(fabsf(q.z-(lo+hi)*.5f)-(hi-lo)*.5f), a[2]);
     }
     case PLATE: {                                                        // a closed outline, given a thickness
-        if (a[2] != 0) { float R = 1/a[2], r = R-q.z; q = {atan2f(q.x*(R < 0 ? -1 : 1), fabsf(r))*fabsf(R), q.y, R < 0 ? R+sqrtf(q.x*q.x+r*r) : R-sqrtf(q.x*q.x+r*r)}; }
+        if (a[2] != 0) { float R = 1/a[2], r = R-q.z, t = atan2f(q.x, R < 0 ? -r : r); t -= 6.2831853f*rintf((t-a[3])/6.2831853f); q = {t*fabsf(R), q.y, R < 0 ? R+sqrtf(q.x*q.x+r*r) : R-sqrtf(q.x*q.x+r*r)}; }
         float e = 1e18f; bool in = false; const int n = s.count;
         for (int i = 0, j = n-1; i < n; j = i++) {
             float ax = d[2*i], ay = d[2*i+1], ex = d[2*j]-ax, ey = d[2*j+1]-ay, wx = q.x-ax, wy = q.y-ay;
