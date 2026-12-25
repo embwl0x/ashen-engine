@@ -32,6 +32,12 @@ def original_render(path):
     return np.load(path)
 
 
+def full_path():
+    """The stock shader with a SURFACE hook that does nothing. It keeps the path without shortcuts as a reference."""
+    from studio.direct import shader
+    return shader({"GLSL_SURFACE": "// nothing"})
+
+
 class Translation(unittest.TestCase):
     def test_metal_snippets(self):
         from studio.direct import metal_to_glsl
@@ -253,7 +259,7 @@ class ShadowBatches(unittest.TestCase):
 
         lamp, area, sun = pose(0), pose(radius=.2), pose()
         sequence = [(lamp,lamp), (area,area), (lamp,sun), (sun,area), (sun,sun), (area,lamp)]
-        source = (LINUX / "core.glsl").read_bytes()
+        source = full_path()
         for mode in ("raster", "gi"):
             options = dict(lighting=mode, gi_samples=1, subframes=2)
             with self.subTest(mode=mode):
@@ -288,7 +294,7 @@ class ShadowBatches(unittest.TestCase):
         for distance in (8, 4, 3, 2, 8, 1.5, 1, 4):
             s.camera((0,-distance,1.2), (0,.6,.4), 50)
             poses.append(s.view)
-        source = (LINUX / "core.glsl").read_bytes()
+        source = full_path()
         for mode in ("raster", "gi"):
             options = dict(lighting=mode, gi_samples=1, subframes=2)
             with self.subTest(mode=mode):
@@ -1008,11 +1014,11 @@ class Studio(unittest.TestCase):
             self.assertTrue(agent.tool_result("ashen_render", args, backend=backend)["isError"])
 
 
-def lighting_stage():
+def lighting_stage(reflection=0):
     """A glossy floor with a raised wall and a bright box floating above it."""
     from studio.direct import Stage
     stage = Stage(0, 1)
-    stage.add("box", "#5b6068", (0, 0, -.1), (4, 4, .1), roughness=.04, metallic=0)
+    stage.add("box", "#5b6068", (0, 0, -.1), (4, 4, .1), roughness=.04, metallic=0, reflection=reflection)
     stage.add("box", "#9aa3ad", (0, 1.5, 1.5), (4, .1, 1.5), roughness=.9)
     stage.add("box", "#ffb347", (0, .6, .4), (.4, .4, .4), emission=1.5, roughness=.5)
     stage.camera((0, -3, 1.2), (0, .6, .4), 50)
@@ -1198,7 +1204,7 @@ class FilmTargets(unittest.TestCase):
         poses = [pose(x) for x in (0, .065, .95, .065, 0)]
         options = dict(lighting="gi", gi_samples=2, subframes=2, bloom=0)
         # An explicit source can change roughness in a material hook.
-        with Renderer(161, 91, 128, 1, source=(LINUX / "core.glsl").read_bytes(), **options) as r:
+        with Renderer(161, 91, 128, 1, source=full_path(), **options) as r:
             expected = [r.render(*p, shadows=False) for p in poses]
             self.assertIn("nearest", r.programs)
         self.assertFalse(np.array_equal(expected[0], expected[2]))
@@ -1243,7 +1249,7 @@ class FilmTargets(unittest.TestCase):
         s.add("box", "#ffffff", (0, 0, -5), (12, .1, 10), roughness=.95, transmission=1, shadow=False)
         source = shader({"GLSL_SKY": """
             sky = vec3(min(gl_FragCoord.x, targetSize.x - gl_FragCoord.x) < 1.0 ? 6.0 : 0.0);
-        """})
+        """, "GLSL_SURFACE": "// nothing"})  # keeps every level of the blur
         for mode in ("raster", "gi"):
             with self.subTest(mode=mode), Renderer(320, 180, 128, 1, source=source, lighting=mode,
                                                    gi_samples=2, subframes=2, bloom=0) as r:
@@ -1434,9 +1440,9 @@ class FilmTargets(unittest.TestCase):
 class ScreenLighting(unittest.TestCase):
     """The high setting: film finish plus screen-space occlusion, reflections and bounce light."""
 
-    def render(self, **options):
+    def render(self, reflection=0, **options):
         from ashen_core import Renderer
-        stage = lighting_stage()
+        stage = lighting_stage(reflection)
         with Renderer(192, 108, 512, 1, **options) as r:
             pixels = r.render(stage.scene, stage.view).astype(float)
             device = r.device
@@ -1490,7 +1496,7 @@ class ScreenLighting(unittest.TestCase):
         poses = [(s.scene, s.view) for s in (sky, haze, solid, glass, solid, haze, sky)]
         for mode in ("reflections", "gi"):
             options = dict(lighting=mode, gi_samples=2, subframes=2, bloom=.1)
-            with Renderer(97, 55, 128, 1, source=(LINUX / "core.glsl").read_bytes(), **options) as full:
+            with Renderer(97, 55, 128, 1, source=full_path(), **options) as full:
                 expected = [full.render(*p) for p in poses]
                 mixed = full.expose(poses[2:4], 0.)
             with self.subTest(mode=mode), Renderer(97, 55, 128, 1, **options) as r:
@@ -1520,7 +1526,7 @@ class ScreenLighting(unittest.TestCase):
         for mode in ("reflections", "gi"):
             options = dict(lighting=mode, gi_samples=1, subframes=2, bloom=.1)
             # Supplying the complete shader keeps the original full pipeline.
-            with Renderer(97, 55, 128, 1, source=(LINUX / "core.glsl").read_bytes(), **options) as full:
+            with Renderer(97, 55, 128, 1, source=full_path(), **options) as full:
                 expected = [full.expose(pair, 0.) for pair in ((a, a), (a, b), (b, a), (a, a))]
             with self.subTest(mode=mode), Renderer(97, 55, 128, 1, **options) as r:
                 np.testing.assert_array_equal(r.expose((a, a), 0.), expected[0])
@@ -1647,7 +1653,6 @@ class ScreenLighting(unittest.TestCase):
 
     def test_builtin_hook_targets_keep_the_crease(self):
         from ashen_core import Renderer
-        from ashen_core.renderer import SOURCE
         stage = lighting_stage()
         # Solid and hollow glass go over the composed picture.
         for x, wall in ((-.5, 0), (.5, .01)):
@@ -1656,7 +1661,7 @@ class ScreenLighting(unittest.TestCase):
         for mode in ("reflections", "gi"):
             with self.subTest(mode=mode):
                 options = dict(lighting=mode, gi_samples=1, subframes=2, bloom=.085)
-                with Renderer(128, 72, 128, 1, source=SOURCE.read_bytes(), **options) as full:
+                with Renderer(128, 72, 128, 1, source=full_path(), **options) as full:
                     expected = full.render(stage.scene, stage.view, shadows=False)
                     self.assertEqual((full.hook.components, full.lean.components), (4, 4))
                 with Renderer(128, 72, 128, 1, **options) as compact:
@@ -1841,10 +1846,13 @@ void main() {
                         self.assertEqual(hits[:, 2].max(), 0)
 
     def test_glossy_floor_reflects_the_box(self):
+        """Paint alone mirrors nothing, as on the Mac. `reflection` makes it a mirror."""
         film, _, _ = self.render(subframes=2)
-        high, _, _ = self.render(lighting="reflections", subframes=2)
+        paint, _, _ = self.render(lighting="reflections", subframes=2)
+        mirror, _, _ = self.render(.5, lighting="reflections", subframes=2)
         below = (slice(80, 96), slice(80, 112))  # floor in front of the bright box
-        self.assertGreater(high[below].mean(), film[below].mean() + 4)
+        self.assertLess(paint[below].mean(), film[below].mean() + 1)
+        self.assertGreater(mirror[below].mean(), paint[below].mean() + 4)
 
     def test_hooks_work_on_the_finished_colour(self):
         """A replaced colour stays exact, a tint keeps the reflections and a glow adds to them."""
