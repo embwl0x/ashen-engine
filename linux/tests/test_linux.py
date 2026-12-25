@@ -281,7 +281,9 @@ class ScreenLighting(unittest.TestCase):
     def test_screen_targets_follow_lighting_and_glass(self):
         from ashen_core import Renderer
         opaque, clear = lighting_stage(), lighting_stage()
-        clear.add("sphere", "#ffffff", (0, -.5, .55), .45, roughness=.2, transmission=1)
+        # Exercise both sides of the reflection filter cutoff in one pass.
+        for x, roughness in ((-.55, .2), (.55, .85)):
+            clear.add("sphere", "#ffffff", (x, -.5, .55), .45, roughness=roughness, transmission=1)
         for mode in ("reflections", "gi"):
             with self.subTest(mode=mode), Renderer(97, 55, 128, 1, lighting=mode, gi_samples=1, subframes=2) as r:
                 base = r.render(opaque.scene, opaque.view)
@@ -290,7 +292,8 @@ class ScreenLighting(unittest.TestCase):
                 self.assertEqual("gi" in r.screen_targets, mode == "gi")
                 self.assertIsNone(r.behind)
                 first = r.render(clear.scene, clear.view)
-                self.assertGreater(np.abs(first.astype(float) - base).max(), 10)
+                for half in np.array_split(np.abs(first.astype(float) - base), 2, axis=1):
+                    self.assertGreater(half.max(), 10)
                 background = r.behind
                 self.assertEqual(background.size, (97, 55))
                 np.testing.assert_array_equal(r.render(opaque.scene, opaque.view), base)
