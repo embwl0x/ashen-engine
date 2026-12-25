@@ -61,6 +61,14 @@ def main(args):
     elif command in ("agent", "shot"):
         from studio.agent import main as agent
         return agent(rest, script=command == "shot")
+    elif command == "closer":
+        from studio.closer import main as closer
+        return closer()
+    elif command == "show":
+        if not rest:
+            raise SystemExit("Usage: ./run.sh show PICTURE [what it is]")
+        from studio.live import show
+        show(rest[0], " ".join(rest[1:]))
     elif command == "core":
         from ashen_core.cli import main as core
         return core(rest)

@@ -37,13 +37,29 @@ enum Pixels {
         return g
     }
 
-    static func frame(_ path: String, at time: Double, side: Int) -> CGImage? {
-        try? frames(of: path, side: side).copyCGImage(at: CMTime(seconds: time, preferredTimescale: 600), actualTime: nil)
+    static func frame(_ path: String, at time: Double, side: Int, exact: Bool = false) -> CGImage? {
+        try? frames(of: path, side: side, loose: exact ? 0 : 0.2).copyCGImage(at: CMTime(seconds: time, preferredTimescale: 600), actualTime: nil)
     }
 
     /// What a take looks like when it stands still. A film is shown a little way in, past its fade from black.
     static func still(_ take: Take, side: Int) -> CGImage? {
         take.isFilm ? frame(take.media, at: take.seconds*0.4, side: side) : picture(take.media, side: side)
+    }
+
+    static func jpeg(_ image: CGImage) -> Data? {
+        let data = NSMutableData()
+        guard let to = CGImageDestinationCreateWithData(data, "public.jpeg" as CFString, 1, nil) else { return nil }
+        CGImageDestinationAddImage(to, image, [kCGImageDestinationLossyCompressionQuality: 0.88] as CFDictionary)
+        return CGImageDestinationFinalize(to) ? data as Data : nil
+    }
+
+    /// How bright a picture is, in 48 by 27 places.
+    static func grey(_ image: CGImage) -> [Double] {
+        var out = [UInt8](repeating: 0, count: 48*27)
+        guard let to = CGContext(data: &out, width: 48, height: 27, bitsPerComponent: 8, bytesPerRow: 48, space: CGColorSpaceCreateDeviceGray(), bitmapInfo: 0) else { return [] }
+        to.interpolationQuality = .medium
+        to.draw(image, in: CGRect(x: 0, y: 0, width: 48, height: 27))
+        return out.map(Double.init)
     }
 
     /// The light a picture throws: its colours without its shapes. `glow` keeps only what is bright.

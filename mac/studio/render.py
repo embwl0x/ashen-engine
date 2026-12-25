@@ -237,7 +237,7 @@ def render(shot, action, args, revision, *, renderer_type=Renderer, writer=strea
     name = getattr(shot, "name", None)
     if name:
         report["name"] = name
-    with (Live(doing=action, folder=str(directory), name=name, width=w, height=h, frames=frames, fps=fps) as live,
+    with (Live(keep=revision == "0"*20, doing=action, folder=str(directory), name=name, width=w, height=h, frames=frames, fps=fps) as live,
           Drawing(shot, plan, settings, (w, h), size, action=action, report=report, reusable=reusable,
                   renderer_type=renderer_type) as draw):
         renderer, draw = draw.renderer, live(draw)

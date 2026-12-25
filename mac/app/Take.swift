@@ -18,6 +18,8 @@ struct Take: Codable, Equatable {
     var url: URL { URL(fileURLWithPath: media) }
     var aspect: Double { width > 0 && height > 0 ? Double(width)/Double(height) : 1 }
     var isFilm: Bool { kind == .film }
+    var isLook: Bool { path.contains("/takes/.live/past/") }                       // drawn to be looked at once, or shown by an agent
+    var isCheck: Bool { name == "Watched" && kind == .sheet }                    // small pictures of a film, made to find what is wrong with it
 }
 
 /// Takes of the same scene or the same film, newest first.
@@ -26,6 +28,7 @@ struct Work: Equatable {
     var title: String
     var takes: [Take]
     var date: Date { takes[0].date }
+    var front: Take { takes.first { !$0.isCheck } ?? takes[0] }                  // the one to show
 }
 
 /// What a finished film says about itself.
@@ -80,6 +83,15 @@ enum Reader {
         }
     }
 
+    /// The pictures that were only looked at. Each is called WHEN-NAME.jpg.
+    static func past(_ folder: String) -> [Take] {
+        list(folder).filter { $0.hasSuffix(".jpg") }.compactMap { file in
+            guard let dash = file.firstIndex(of: "-"), let ms = Double(file[..<dash]) else { return nil }
+            let name = String(file[file.index(after: dash)...].dropLast(4))
+            return sized(Take(path: folder+"/"+file, media: folder+"/"+file, kind: .still, date: Date(timeIntervalSince1970: ms/1000), name: name == "look" ? "Looks" : name, stamp: ms/1000))
+        }
+    }
+
     private static func shot(_ folder: String, _ stamp: Double) -> Take? {
         let inside = Set(list(folder))
         guard let receipt = json(folder+"/receipt.json"),
@@ -122,12 +134,26 @@ enum Reader {
 
     static func found(_ take: Take) -> [Found] {
         guard take.isFilm else { return [] }
+        let own = notes(take).compactMap { n -> Found? in
+            guard let at = n["at"] as? Double, let says = n["says"] as? String else { return nil }
+            return Found(at: at, what: says, fix: "You said this", wrong: false)
+        }
         let note = ["final", "draft"].compactMap { json(take.path+"/pieces/\($0).json") }.first { ($0["movie"] as? NSString)?.lastPathComponent == (take.media as NSString).lastPathComponent }
         let fine = Set(json(take.path+"/film.json")?["fine"] as? [String] ?? [])
-        return (note?["found"] as? [[String: Any]] ?? []).compactMap { f in
+        return own+(note?["found"] as? [[String: Any]] ?? []).compactMap { f in
             guard let at = f["at"] as? Double, let what = f["what"] as? String, !fine.contains(f["id"] as? String ?? "") else { return nil }
             return Found(at: at, what: what, fix: f["fix"] as? String ?? "", wrong: f["wrong"] as? Bool ?? true)
         }
+    }
+
+    /// What a person said about a take.
+    static func notes(_ take: Take) -> [[String: Any]] {
+        files.contents(atPath: notesFile(take)).flatMap { try? JSONSerialization.jsonObject(with: $0) } as? [[String: Any]] ?? []
+    }
+    static func notesFile(_ take: Take) -> String {
+        var folder: ObjCBool = false
+        files.fileExists(atPath: take.path, isDirectory: &folder)
+        return take.path+(folder.boolValue ? "/notes.json" : ".notes.json")
     }
 
     static func sized(_ take: Take) -> Take {
@@ -195,7 +221,7 @@ extension StringProtocol {
 /// Which takes belong together: those whose sources mostly say the same.
 struct Shelf {
     private struct Kept { var id: Int; var says: Set<Int>; var titles: [String: Int] = [:]; var takes: [Take] = []; var film: String? }
-    private var kept: [Kept] = [], bySource: [String: Int] = [:], byName: [String: Int] = [:]
+    private var kept: [Kept] = [], films: [(date: Date, at: Int, root: Substring)] = [], bySource: [String: Int] = [:], byName: [String: Int] = [:]
 
     static func works(_ takes: [Take]) -> [Work] {
         var shelf = Shelf()
@@ -209,7 +235,16 @@ struct Shelf {
         }.sorted { $0.date > $1.date }
     }
 
+    private static func root(_ take: Take) -> Substring { take.path.range(of: "/takes/").map { take.path[..<$0.lowerBound] } ?? "" }
+
     private mutating func place(_ take: Take) {
+        // The small pictures of a film lie behind that film.
+        if take.isCheck, let film = films.filter({ $0.root == Shelf.root(take) && $0.date <= take.date && $0.date > take.date-1800 }).max(by: { $0.date < $1.date }) {
+            var take = take
+            take.date = film.date-0.001
+            kept[film.at].takes.append(take)
+            return
+        }
         let own = take.source == nil
         let title = (own ? take.name : take.name ?? take.called).map(Reader.plain)
         var at = take.source.flatMap { bySource[$0] }
@@ -221,6 +256,7 @@ struct Shelf {
         }
         let i = at!
         kept[i].takes.append(take)
+        if take.isFilm { films.append((take.date, i, Shelf.root(take))) }
         if !take.says.isEmpty, take.source.map({ bySource[$0] == nil }) ?? true { kept[i].says = own ? kept[i].says.union(take.says) : kept[i].film == nil ? Set(take.says) : kept[i].says.union(take.says) }
         if let s = take.source { bySource[s] = i }
         if let title {

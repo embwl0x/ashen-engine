@@ -4,6 +4,8 @@ import AVFoundation
 /// A take in place on the stage: its picture, and its film while that plays.
 final class Pane {
     let layer = CALayer(), picture = CALayer(), screen = AVPlayerLayer()
+    private let tile = CALayer(), near = CALayer()       // a part of it, drawn again closer
+    private var part = CGRect(x: 0, y: 0, width: 1, height: 1), box = CGRect.zero
     var size = CGSize(width: 16, height: 9)
     var take: Take?
     private(set) var player: AVPlayer?
@@ -16,6 +18,13 @@ final class Pane {
             l.actions = Pane.still
             layer.addSublayer(l)
         }
+        tile.masksToBounds = true
+        near.contentsGravity = .resize
+        near.minificationFilter = .trilinear
+        for l in [tile, near] { l.actions = Pane.still }
+        tile.addSublayer(near)
+        layer.addSublayer(tile)
+        tile.isHidden = true
         screen.videoGravity = .resize
         screen.isHidden = true
         layer.actions = Pane.still
@@ -29,6 +38,35 @@ final class Pane {
         layer.frame = rect
         picture.frame = layer.bounds
         screen.frame = layer.bounds
+        let b = layer.bounds
+        tile.frame = CGRect(x: part.minX*b.width, y: part.minY*b.height, width: part.width*b.width, height: part.height*b.height)
+        near.frame = CGRect(x: box.minX*tile.bounds.width, y: box.minY*tile.bounds.height, width: box.width*tile.bounds.width, height: box.height*tile.bounds.height)
+    }
+
+    var closerFrame: (tile: CGRect, near: CGRect) { (tile.frame, near.frame) }
+    var closer: CGImage? { tile.isHidden ? nil : near.contents.map { $0 as! CGImage } }
+
+    func closer(_ image: CGImage?, _ ask: Closer.Ask? = nil) {
+        guard let image, let ask else { tile.isHidden = true; near.contents = nil; return }
+        let a = CATransition()
+        a.type = .fade; a.duration = 0.18
+        if tile.isHidden { tile.add(CAAnimation.fade(0, 1, 0.25), forKey: "in") } else if box == ask.box { near.add(a, forKey: "new") }
+        CATransaction.begin()
+        CATransaction.setDisableActions(true)
+        part = ask.tile; box = ask.box
+        near.contents = image
+        tile.isHidden = false
+        place(layer.frame)
+        CATransaction.commit()
+    }
+
+    /// The second that is on screen. A film at rest shows its poster.
+    var second: Double { screen.isHidden ? (take?.seconds ?? 0)*0.4 : player?.currentTime().seconds ?? 0 }
+
+    /// The same as the film counts it: when the frame on screen begins.
+    var frame: Double {
+        let rate = Double(player?.currentItem?.asset.tracks(withMediaType: .video).first?.nominalFrameRate ?? 60)
+        return rate > 0 ? ((second+1e-4)*rate).rounded(.down)/rate : second
     }
 
     func load(_ take: Take, muted: Bool, over: @escaping () -> Void) {
@@ -102,6 +140,7 @@ final class Stage: NSView {
     private let loader = DispatchQueue(label: "ashen.stage", qos: .userInteractive)
     private var turn = 0, split = 0.5, lit: CGImage?
     private(set) var zoom = 1.0
+    var reaches = false                                  // the engine can draw this take closer, so there is no end to its dots
     private var pan = CGPoint.zero, dragging = false, down: CGPoint?, tap: DispatchWorkItem?
 
     override init(frame: NSRect) {
@@ -342,7 +381,8 @@ final class Stage: NSView {
     var players: [AVPlayer] { [pane.player, other?.player].compactMap { $0 } }
 
     func play(_ on: Bool) {
-        guard on else { players.forEach { $0.pause() }; return }
+        guard on else { players.forEach { $0.pause() }; framed?(); return }
+        pane.closer(nil)
         if let p = pane.player, let length = p.currentItem?.duration.seconds, length.isFinite, p.currentTime().seconds >= length-0.05 { seek(0) }
         pane.wake(); other?.wake()
         players.forEach { $0.play() }
@@ -350,19 +390,63 @@ final class Stage: NSView {
 
     func seek(_ time: Double) {
         pane.wake(); other?.wake()
-        for p in players { p.seek(to: CMTime(seconds: time, preferredTimescale: 6000), toleranceBefore: .zero, toleranceAfter: .zero) }
+        pane.closer(nil)
+        for p in players {
+            p.seek(to: CMTime(seconds: time, preferredTimescale: 6000), toleranceBefore: .zero, toleranceAfter: .zero) { [weak self] done in
+                if done { DispatchQueue.main.async { self?.framed?() } }
+            }
+        }
+    }
+
+    /// What the window shows round a spot, with a ring on it.
+    func snapshot(_ spot: CGPoint, _ at: Double?, _ take: Take) -> CGImage? {
+        let r = (other?.take?.path == take.path ? other! : pane).layer.frame, v = bounds.intersection(r)
+        guard v.width > 8, v.height > 8 else { return nil }
+        let wide = min(1600, v.width*scale), k = wide/v.width
+        guard let to = CGContext(data: nil, width: Int(wide), height: Int(v.height*k), bitsPerComponent: 8, bytesPerRow: 0, space: Pixels.sRGB, bitmapInfo: CGImageAlphaInfo.noneSkipLast.rawValue) else { return nil }
+        to.interpolationQuality = .high
+        func put(_ image: CGImage, _ f: CGRect) { to.draw(image, in: CGRect(x: (f.minX-v.minX)*k, y: Double(to.height)-(f.maxY-v.minY)*k, width: f.width*k, height: f.height*k)) }
+        guard let whole = at.map({ Pixels.frame(take.media, at: $0, side: 4096, exact: true) }) ?? Pixels.picture(take.media, side: 4096) else { return nil }
+        put(whole, r)
+        if let near = pane.closer, pane.take?.path == take.path {
+            let f = pane.closerFrame
+            to.saveGState()
+            let t = f.tile
+            to.clip(to: CGRect(x: (r.minX+t.minX-v.minX)*k, y: Double(to.height)-(r.minY+t.maxY-v.minY)*k, width: t.width*k, height: t.height*k))
+            put(near, f.near.offsetBy(dx: r.minX+t.minX, dy: r.minY+t.minY))
+            to.restoreGState()
+        }
+        let p = CGPoint(x: (r.minX+spot.x*r.width-v.minX)*k, y: Double(to.height)-(r.minY+spot.y*r.height-v.minY)*k)
+        to.setStrokeColor(CGColor(srgbRed: 1, green: 0.55, blue: 0.15, alpha: 1)); to.setLineWidth(4)
+        to.strokeEllipse(in: CGRect(x: p.x-16, y: p.y-16, width: 32, height: 32))
+        return to.makeImage()
     }
 
     // Hands.
 
     func zoom(to new: Double, around p: CGPoint? = nil) {
         let p = p ?? CGPoint(x: bounds.midX, y: bounds.midY), was = zoom
-        zoom = min(12, max(1, new))
+        zoom = min(most, max(1, new))
         let k = zoom/was, c = CGPoint(x: bounds.midX, y: bounds.midY)
         pan = CGPoint(x: (p.x-c.x)*(1-k)+pan.x*k, y: (p.y-c.y)*(1-k)+pan.y*k)
         hold()
         needsLayout = true
         sharpen()
+    }
+
+    /// How close it goes. Past the last dot there is nothing more to see, unless the engine draws it.
+    private var most: Double {
+        if reaches { return 40 }
+        guard let take = pane.take, take.width > 0 else { return 4 }
+        return max(2, 3*Double(take.width)/Double(max(1, fit(pane.size).width/zoom)*scale))
+    }
+
+    /// The part of the picture in the window and a little round it, when that is closer than the dots of the picture.
+    func close() -> (box: CGRect, size: CGSize)? {
+        let r = pane.layer.frame, v = bounds.insetBy(dx: -bounds.width*0.07, dy: -bounds.height*0.07)
+        guard let take = pane.take, other == nil, zoom > 1.02, r.width*scale > Double(take.width)*1.1 else { return nil }
+        let k = min(1, 3400/(max(v.width, v.height)*scale))*scale
+        return (CGRect(x: (v.minX-r.minX)/r.width, y: (v.minY-r.minY)/r.height, width: v.width/r.width, height: v.height/r.height), CGSize(width: v.width*k, height: v.height*k))
     }
 
     /// The picture does not leave its window.
@@ -443,7 +527,8 @@ final class Stage: NSView {
         super.updateTrackingAreas()
     }
     override func mouseMoved(with event: NSEvent) {
-        (onLine(convert(event.locationInWindow, from: nil)) ? NSCursor.resizeLeftRight : NSCursor.arrow).set()
+        let p = convert(event.locationInWindow, from: nil)
+        (onLine(p) ? NSCursor.resizeLeftRight : p.y > 44 && pane.take != nil && pane.layer.frame.contains(p) && hitTest(superview!.convert(event.locationInWindow, from: nil)) === self ? .crosshair : .arrow).set()
         super.mouseMoved(with: event)
     }
     override func cursorUpdate(with event: NSEvent) {}

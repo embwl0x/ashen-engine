@@ -14,6 +14,7 @@ Ashen for Apple Silicon
   ./run.sh setup                             Install locally and build the Metal library
   ./run.sh agent preview start               Render a data-only scene
   ./run.sh app                               Watch every take while it is being drawn, in a Mac app
+  ./run.sh show PICTURE                      Show the person at that app a picture
 
 Optional Bridge demo (requires the full repository with artwork)
   ./run.sh photo                             Render the arch at full resolution

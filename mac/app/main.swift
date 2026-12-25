@@ -79,7 +79,7 @@ final class App: NSObject, NSApplicationDelegate, NSWindowDelegate {
         _ = add("Edit", [("Cut", #selector(NSText.cut(_:)), "x", .command, nil), ("Copy", #selector(NSText.copy(_:)), "c", .command, nil),
                          ("Paste", #selector(NSText.paste(_:)), "v", .command, nil), ("Select All", #selector(NSText.selectAll(_:)), "a", .command, nil), ("", nil, "", [], nil),
                          ("Copy This Take", #selector(Room.copyPicture), "c", [.command, .shift], room), ("Copy the Line for Your Agent", #selector(Room.copyInvite), "", [], room)])
-        _ = add("View", [("Newest Take", #selector(Room.newest), "\r", .command, room), ("Compare With the Take Before", #selector(Room.compare), "d", .command, room), ("", nil, "", [], nil),
+        _ = add("View", [("Go Live", #selector(Room.newest), "l", .command, room), ("Compare With the Take Before", #selector(Room.compare), "d", .command, room), ("", nil, "", [], nil),
                          ("Play or Pause", #selector(Room.playPause), "p", .command, room), ("Sound On or Off", #selector(Room.mute), "", [], room), ("", nil, "", [], nil),
                          ("Closer", #selector(Room.closer), "+", .command, room), ("Farther", #selector(Room.farther), "-", .command, room), ("Whole Picture", #selector(Room.whole), "0", .command, room),
                          ("", nil, "", [], nil), ("Enter Full Screen", #selector(NSWindow.toggleFullScreen(_:)), "f", [.command, .control], nil)])

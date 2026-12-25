@@ -20,6 +20,7 @@ struct Drawing: Equatable {
 final class Library {
     var changed: (([Work], Set<String>) -> Void)?          // the works, and the takes that are new since the last time
     var live: (([Running], [Drawing]) -> Void)?
+    var edited: ((String) -> Void)?                        // the name of a file somebody just changed
 
     private let queue = DispatchQueue(label: "ashen.library", qos: .userInitiated)
     private var home = "", roots: [String] = [], stream: FSEventStreamRef?
@@ -59,7 +60,8 @@ final class Library {
     private func listen() {
         if let stream { FSEventStreamStop(stream); FSEventStreamInvalidate(stream); FSEventStreamRelease(stream) }
         // The system does not watch what is not there yet, so before the first take it is the folder around it.
-        let paths = roots.map { FileManager.default.fileExists(atPath: $0+"/takes") ? $0+"/takes" : $0 } + [Folder.trees(of: home)] + watchedFilms
+        let there = FileManager.default.fileExists(atPath:)
+        let paths = roots.flatMap { r in there(r+"/takes") ? ["/takes", "/mac", "/films"].map { r+$0 }.filter(there) : [r] } + [Folder.trees(of: home)] + watchedFilms
         var context = FSEventStreamContext(version: 0, info: Unmanaged.passUnretained(self).toOpaque(), retain: nil, release: nil, copyDescription: nil)
         stream = FSEventStreamCreate(nil, { _, info, count, paths, _, _ in
             let library = Unmanaged<Library>.fromOpaque(info!).takeUnretainedValue()
@@ -79,10 +81,14 @@ final class Library {
                 if !path.contains("/pieces/") { dirty.insert(film) }
                 continue
             }
+            touch(path)
             guard let root = roots.filter({ path.hasPrefix($0+"/takes/") }).max(by: { $0.count < $1.count }) else { continue }
             let parts = path.dropFirst(root.count+7).split(separator: "/", maxSplits: 3).map(String.init)
             guard let first = parts.first else { continue }
-            if first == ".live" { running = true; continue }
+            if first == ".live" {
+                if parts.count > 1, parts[1] == "past" { dirty.insert(root+"/takes/.live/past") } else { running = true }
+                continue
+            }
             if first.hasPrefix(".") || first == "scenes" { continue }
             if first == "films" {
                 if parts.count > 3, parts[2] == "pieces" {
@@ -101,6 +107,19 @@ final class Library {
         if !dirty.isEmpty { read(dirty) }
     }
 
+    private var touched = ("", 0.0)
+
+    /// Work between two pictures: a file of a scene or of the engine was written just now.
+    private func touch(_ path: String) {
+        let name = (path as NSString).lastPathComponent
+        guard ["py", "json", "metal", "mm", "md"].contains((name as NSString).pathExtension), !name.hasPrefix("."), !["receipt.json", "notes.json", "now.json"].contains(name),
+              !(path.contains("/takes/") && name.hasSuffix(".json") && name != "film.json"),          // the engine keeps its own books there
+              !path.contains("/takes/shot-"), !path.contains("/takes/.live"), !path.contains("/takes/scenes/"), !path.contains("/pieces/"),
+              let at = Reader.stamp(path), Date().timeIntervalSince1970-at < 5, touched.0 != path || at > touched.1 else { return }
+        touched = (path, at)
+        DispatchQueue.main.async { self.edited?(name) }
+    }
+
     private static let shelves: Set = ["sculptures", "models", "figures", "places"]
 
     private func read(_ folders: Set<String>) {
@@ -117,6 +136,7 @@ final class Library {
 
     private static func read(_ folder: String) -> [Take] {
         let name = (folder as NSString).lastPathComponent, shelf = ((folder as NSString).deletingLastPathComponent as NSString).lastPathComponent
+        if name == "past", shelf == ".live" { return Reader.past(folder) }
         if shelf == "films" || FileManager.default.fileExists(atPath: folder+"/film.json") { return Reader.film(folder).map { [$0] } ?? [] }
         if shelves.contains(shelf) {
             guard let at = Reader.stamp(folder+"/sheet.png") else { return [] }
@@ -130,6 +150,7 @@ final class Library {
         var here: [(String, Double)] = []
         for root in roots {
             let base = root+"/takes"
+            if FileManager.default.fileExists(atPath: base+"/.live/past") { here.append((base+"/.live/past", 0)) }
             for name in Reader.list(base) where name != "scenes" && name != "release" && name != "gallery" {
                 if name == "films" || Library.shelves.contains(name) {
                     for one in Reader.list(base+"/"+name) {

@@ -1,16 +1,21 @@
 """What is being drawn right now, for anyone who wants to watch. While it runs, a render keeps
 takes/.live/PID.json with how far it is and PID.jpg with its newest frame. Both go when it ends.
-One that was killed leaves its number behind, and the next render clears it away."""
+One that was killed leaves its number behind, and the next render clears it away.
+A picture that was only drawn to look at once stays a while in takes/.live/past, so that a person can
+go back to it. What a person who watches says about a picture waits in takes/.live/said, and the next
+answer the engine gives takes it along."""
 import json
 import os
 from pathlib import Path
+import re
 import threading
 import time
 
 import numpy as np
 
 FOLDER = Path(__file__).resolve().parents[2]/"takes"/".live"
-EVERY, SHARE, LONG = .5, .01, 1280           # seconds between two looks, the part of the time they may take, and the longer side of the picture
+EVERY, SHARE, LONG = .4, .02, 1920           # seconds between two looks, the part of the time they may take, and the longer side of the picture
+PAST = 300                                   # pictures that stay
 
 
 def alive(pid):
@@ -32,6 +37,46 @@ def sweep():
                 file.unlink(missing_ok=True)
     except OSError:
         pass
+
+
+def remember(picture, name):
+    """Put a picture with the ones a person can go back to, and let the oldest go."""
+    past = FOLDER/"past"
+    past.mkdir(parents=True, exist_ok=True)
+    word = re.sub(r"[^\w. -]+", "", name or "")[:60]
+    os.replace(picture, past/f"{time.time_ns()//1000000}-{word or 'look'}.jpg")
+    for old in sorted(past.glob("*.jpg"))[:-PAST]:
+        old.unlink(missing_ok=True)
+
+
+def show(file, name=None):
+    """Any picture an agent looks at, for the person who watches."""
+    from PIL import Image
+    file = Path(file).expanduser().resolve(strict=True)
+    with Image.open(file) as image:
+        image = image.convert("RGB")
+    image.thumbnail((3840, 3840))
+    FOLDER.mkdir(parents=True, exist_ok=True)
+    fresh = FOLDER/f"{os.getpid()}.show"
+    image.save(fresh, "JPEG", quality=92)
+    remember(fresh, name or file.stem)
+
+
+def heard():
+    """What the person who watches has said since the last time. Each word is handed over once."""
+    out = []
+    try:
+        for file in sorted((FOLDER/"said").glob("*.json")):
+            mine = file.with_suffix(f".{os.getpid()}")
+            try:
+                os.replace(file, mine)             # two agents at once: only one gets it
+                out.append(json.loads(mine.read_text()))
+                mine.unlink()
+            except (OSError, ValueError):
+                pass
+    except OSError:
+        pass
+    return out
 
 
 def shown(pixels):
@@ -58,7 +103,8 @@ class Live:
     One inside another, such as the preview a sculptor draws, shows its frames under the name of the whole."""
     now = None
 
-    def __init__(self, **about):
+    def __init__(self, keep=False, **about):
+        self.keep = keep                             # nobody else keeps this picture
         self.about = dict(pid=os.getpid(), began=round(time.time(), 3), frame=0, **{k: v for k, v in about.items() if v is not None})
         self.file, self.newest, self.first, self.next = FOLDER/f"{os.getpid()}.json", None, None, 0
         self.wake, self.over, self.thread = threading.Event(), False, None
@@ -83,6 +129,11 @@ class Live:
         if self.thread:
             self.thread.join(2)
         Live.now = self.outer
+        try:
+            if self.keep and not problem[0] and self.file.with_suffix(".jpg").exists():
+                remember(self.file.with_suffix(".jpg"), self.about.get("name"))
+        except OSError:
+            pass
         for file in (self.file.with_suffix(".jpg"), self.file):
             try:
                 if self.outer and file == self.file:
@@ -125,10 +176,10 @@ class Live:
             self.wake.wait()
             self.next = float("inf")                 # no other frame until this one is done
             self.wake.clear()                        # before anything is read, so that what comes meanwhile wakes it again
-            if self.over:
-                return
             start = time.time()
             pixels, self.newest = self.newest, None
+            if self.over and (pixels is None or not self.keep):
+                return
             try:
                 if pixels is not None:
                     fresh = self.file.with_suffix(".jpg.new")
@@ -137,6 +188,8 @@ class Live:
                 self.write()
             except Exception:
                 pass
+            if self.over:
+                return
             pixels = None
             self.next = start+max(EVERY, (time.time()-start)/SHARE)
 

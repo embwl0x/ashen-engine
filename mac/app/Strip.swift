@@ -160,7 +160,7 @@ final class Strip: NSView {
                 }
                 x += 15
             } else {
-                let take = work.takes[0], w = wide(take.aspect)
+                let take = work.front, w = wide(take.aspect)
                 out.append(Cell(id: take.path, x: x, wide: w, kind: work.takes.count > 1 ? .stack(take, work.takes.count, work.title) : .take(take), title: work.title, group: work.id))
                 x += w+(work.takes.count > 2 ? 18 : work.takes.count > 1 ? 15 : 12)
             }

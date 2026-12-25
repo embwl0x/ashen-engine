@@ -6,6 +6,10 @@ final class Looks: ObservableObject {
     @Published var when = ""
     @Published var status: String?
     @Published var waiting = false                    // something new came while looking at something else
+    @Published var live = true                        // the stage goes along with what the agent does
+    @Published var edited: String?                    // the file it is changing between two pictures
+    @Published var bright = false                     // the controls are there
+    @Published var sharpening = false
     @Published var film = false
     @Published var playing = false
     @Published var muted = true
@@ -62,30 +66,48 @@ struct Name: View {
     }
 }
 
+/// Live, or the way back to it. While live it says what the agent does.
 struct Status: View {
     @ObservedObject var face: Looks
+    private var does: String? { face.status ?? face.edited.map { "Changing \($0)" } }
     var body: some View {
-        let words = face.said ?? face.status ?? (face.waiting ? "There is a new take" : face.offer?.rawValue)
-        ZStack {
-            if let words {
-                Button(action: face.status == nil && !face.waiting && face.offer != nil ? face.accept : face.newest) {
+        let aside = face.said ?? (face.sharpening ? "Drawing this closer…" : face.live && does == nil ? face.offer?.rawValue : nil)
+        HStack(spacing: 8) {
+            if let aside {
+                Button(action: { if face.said == nil, !face.sharpening { face.accept() } }) { Text(aside).capsule() }
+                    .buttonStyle(.plain).glass(Capsule()).transition(.opacity.combined(with: .scale(scale: 0.96)))
+            }
+            if face.bright || does != nil || face.waiting {
+                Button(action: face.newest) {
                     HStack(spacing: 9) {
-                        if face.said == nil { Ember(alive: face.status != nil) }
-                        Text(words).font(.system(size: 13, weight: .medium)).monospacedDigit().lineLimit(1)
-                            .contentTransition(.opacity)
+                        Ember(alive: does != nil || face.waiting)
+                        if face.live {
+                            Text("Live").fontWeight(.semibold)
+                            if let does { Text(does).foregroundStyle(.white.opacity(0.78)).contentTransition(.opacity) }
+                        } else {
+                            Text(face.waiting ? "Go live, there is something new" : "Go live").fontWeight(.semibold)
+                        }
                     }
-                    .padding(.horizontal, 16).frame(height: 34)
-                    .contentShape(Capsule())
+                    .capsule()
                 }
-                .buttonStyle(.plain)
-                .glass(Capsule())
+                .buttonStyle(.plain).glass(Capsule())
+                .help(face.live ? "You see what your agent makes as it makes it" : "Go along with your agent again")
                 .transition(.opacity.combined(with: .scale(scale: 0.96)))
             }
         }
-        .animation(.spring(response: 0.45, dampingFraction: 0.82), value: words == nil)
-        .animation(.easeInOut(duration: 0.3), value: words)
+        .foregroundStyle(.white)
+        .animation(.spring(response: 0.45, dampingFraction: 0.82), value: aside == nil)
+        .animation(.easeInOut(duration: 0.3), value: does)
+        .animation(.easeInOut(duration: 0.3), value: face.live)
+        .animation(.easeInOut(duration: 0.3), value: face.bright)
         .frame(minHeight: 34)
         .fixedSize()
+    }
+}
+
+private extension View {
+    func capsule() -> some View {
+        font(.system(size: 13, weight: .medium)).monospacedDigit().lineLimit(1).padding(.horizontal, 16).frame(height: 34).contentShape(Capsule())
     }
 }
 
@@ -150,14 +172,14 @@ struct Pointed: View {
     @FocusState private var typing: Bool
     var body: some View {
         HStack(spacing: 8) {
-            TextField("What should change here?", text: $face.note)
+            TextField("Tell your agent what to change here", text: $face.note)
                 .textFieldStyle(.plain).font(.system(size: 13)).focused($typing).frame(width: 250)
                 .onSubmit(face.send).onExitCommand(perform: face.drop)
             Button(action: face.send) {
                 Image(systemName: "arrow.up").font(.system(size: 11, weight: .bold)).foregroundStyle(.black.opacity(0.85))
                     .frame(width: 24, height: 24).background(.white.opacity(face.note.isEmpty ? 0.3 : 0.95), in: Circle())
             }
-            .buttonStyle(.plain).disabled(face.note.isEmpty).accessibilityLabel("Copy for your agent")
+            .buttonStyle(.plain).disabled(face.note.isEmpty).accessibilityLabel("Send to your agent")
         }
         .padding(.leading, 16).padding(.trailing, 6).frame(height: 36)
         .glass(Capsule())
