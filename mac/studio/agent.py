@@ -186,15 +186,20 @@ def save(data):
 
 def own_pictures(data, old, path="$"):
     """Data from the wire does not choose which files of this Mac are read. A scene saved here, `old`, already has."""
-    def named(item, where):                                   # groups and single copies hold pictures too
+    def named(item, where, what):                             # groups and single copies hold pictures and models too
         if isinstance(item, dict):
-            if isinstance(item.get("picture"), str):
-                yield where+".picture", item["picture"]
+            if isinstance(item.get(what), str):
+                yield f"{where}.{what}", item[what]
             for key, inner in item.items():
-                yield from named(inner, f"{where}.{key}")
-    known = [picture for _, picture in named(old["objects"], "")] if old else []
-    for where, picture in named(data.get("objects") if isinstance(data, dict) else None, path+".objects"):
-        if picture not in known:
+                yield from named(inner, f"{where}.{key}", what)
+    known = {what: [name for _, name in named(old["objects"], "", what)] if old else [] for what in ("picture", "model")}
+    things = data.get("objects") if isinstance(data, dict) else None
+    from .models import LOCAL_IMPORT, NAME
+    for where, model in named(things, path+".objects", "model") if LOCAL_IMPORT else ():
+        if model not in known["model"] and not re.fullmatch(NAME, model):
+            raise Problem(where, "Import files with ./run.sh agent bring, then use the saved model name")
+    for where, picture in named(things, path+".objects", "picture"):
+        if picture not in known["picture"]:
             raise Problem(where, "Add pictures on the command line with ./run.sh agent edit, then use the revision it returns")
 
 
@@ -302,9 +307,16 @@ def run(action, params, script=None, *, local=False, film=None, backend=None, wa
             raise Problem("film","Pass a movie path or the take ID returned by render")
         return sound.create(TAKES,action,params,film=film)
     if action == "bring":
-        if backend: raise Problem("action", "Bring pictures and models in on a Mac. This backend does not draw them yet")
         what = params.get("model") or params.get("picture")
-        if what and Path(what).expanduser().is_dir():
+        if backend:
+            if not getattr(backend, "models", False):
+                raise Problem("action", "This backend does not draw imported models or pictures")
+            from . import models
+            if not what or not (what.lower().endswith(models.KINDS) or what in models.names()):
+                raise Problem("model", "Give a supported 3D model file or a saved model name. Picture reconstruction needs a Mac")
+            if not local and (not re.fullmatch(models.NAME, what) or params.get("set") or params.get("height")):
+                raise Problem("model", "Import or change files with ./run.sh agent bring, then use the saved model name")
+        elif what and Path(what).expanduser().is_dir():
             from . import sides
             if params.get("kind") == "person" or not (Path(what).expanduser()/"film.json").is_file() and sides.given(Path(what).expanduser()):
                 from .figures import advance

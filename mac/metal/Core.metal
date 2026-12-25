@@ -2258,6 +2258,9 @@ kernel void coreAir(
             float along = dot(m,way), miss = max(length(m-way*along),max(.02f,lamp.from.w));
             float near = 0.f, last = away;
             if (lamp.aim.w > 0.f) {
+                // A spotlight held at the camera lights the scene without filling
+                // the picture with its own beam.
+                if (dot(m,m) < lamp.from.w*lamp.from.w) continue;
                 // The part of the way inside the cone.
                 float3 o = -m; float dv = dot(way,lamp.aim.xyz), dm = dot(o,lamp.aim.xyz), c2 = lamp.aim.w*lamp.aim.w;
                 float a = dv*dv-c2, b = dv*dm-c2*dot(o,way), h = dm*dm-c2*dot(o,o), root = b*b-a*h;

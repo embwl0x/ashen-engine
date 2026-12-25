@@ -572,7 +572,8 @@ class _Drawn:
     def reel(self, k):
         import media
         w, h = self.size
-        about = media.info(self.file)
+        index = media.frame_index(self.file) if hasattr(media, "frame_index") else None
+        about = index[0] if index is not None else media.info(self.file)
         scale = max(w/about["width"], h/about["height"])
         full = max(w, round(about["width"]*scale)), max(h, round(about["height"]*scale))
         x, y = (full[0]-w)//2, (full[1]-h)//2
@@ -581,12 +582,32 @@ class _Drawn:
             while True:
                 yield min(self.first+i/self.fps, about["seconds"])
                 i += 1
+        if index is not None:
+            yield from media.frames(self.file, *full, at=times(), index=index, crop=(x, y, w, h))
+            return
         for image in media.frames(self.file, *full, at=times()):
             yield np.ascontiguousarray(image[y:y+h, x:x+w])
 
 
 def _title(one):
     return title(**{k: tuple(v) if isinstance(v, list) else v for k, v in one.items() if k not in ("at", "seconds", "fade", "show")})
+
+
+def _fade(images, share, dim):
+    """Blend SDR frames in strips so the float32 workspace stays small at 4K."""
+    first = images[0]
+    out = np.empty(first.shape, np.uint8)
+    rows = max(1, 65536 // first.shape[1])
+    weight = np.float32(1-share if len(images) == 2 else share)
+    for y in range(0, len(first), rows):
+        strip = slice(y, y+rows)
+        pixels = first[strip]*weight
+        if len(images) == 2:
+            pixels += images[1][strip]*np.float32(share)
+        if dim != 1:
+            pixels *= np.float32(dim)
+        np.rint(pixels, out=out[strip], casting="unsafe")
+    return out
 
 
 def _blend(draws, task, i, fps, hdr):
@@ -608,14 +629,11 @@ def _blend(draws, task, i, fps, hdr):
 
     def mixed():
         images = [f() for f in started]
-        if len(images) == 2:
-            a, b = images
-            out = a*np.float32(1-share[1])+b*np.float32(share[1])
-        else:
-            out = images[0]*np.float32(share[0])
-        if words:
-            out = over(np.rint(out).astype(np.uint8), words)
-        return np.rint(out*np.float32(dim)).astype(np.uint8)
+        if not words:
+            return _fade(images, share[-1], dim)
+        # Titles go on the rounded picture, before the final fade to black.
+        out = over(_fade(images, share[-1], 1), words)
+        return out if dim == 1 else _fade([out], dim, 1)
     return mixed
 
 

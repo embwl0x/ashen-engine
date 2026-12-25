@@ -6,6 +6,7 @@ where the file says, then by its name beside the model, and last by its set: a
 material that has Robot_BaseColor also gets Robot_Normal and Robot_Roughness.
 """
 from concurrent.futures import ThreadPoolExecutor
+from hashlib import sha256
 from io import BytesIO
 from pathlib import Path, PureWindowsPath
 import re
@@ -212,27 +213,31 @@ def gather(name, look, shelf, alone, own):
     rough, metal, opacity = (float(own.get(k, v)) for k, v in (("roughness", look["rough"]), ("metallic", look["metal"]), ("see_through", 1-look["opacity"])))
     if "glows" in own:
         glow = np.full(3, float(own["glows"])) if "glow" in pictures or not glow.any() else glow/glow.max()*float(own["glows"])
-    return dict(name="plain" if name is None else name, pictures=pictures, lost=lost, color=[float(v) for v in color], opacity=1-opacity, rough=float(np.clip(rough, .03, 1)), metal=float(np.clip(metal, 0, 1)),
+    samplers = {use: settings for use, settings in look.get("samplers", {}).items() if linked(use)}
+    return dict(unlit=look.get("unlit", False), samplers=samplers, name="plain" if name is None else name, pictures=pictures, lost=lost, color=[float(v) for v in color], opacity=1-opacity, rough=float(np.clip(rough, .03, 1)), metal=float(np.clip(metal, 0, 1)),
                 glow=[float(v) for v in glow], sheet=look["sheet"], scale=look["scale"], notes=list(look["notes"]), set={k: own[k] for k in ("roughness", "metallic") if k in own},
                 flip=own.get("normals", look["green"] if linked("normal") else None), bumps=look["bumps"] if linked("normal") else 1.,
                 times={c: v for c, v in look["times"].items() if not {"packed", *{"r": ("rough", "gloss"), "m": ("metal",), "a": ("ao",)}[c]} & {*own}}, exact=look["exact"],
                 **({"clear": None, "least": 0} if {"opacity", "see_through"} & {*own} or "base" in pictures and not linked("base") else {k: look[k] for k in ("clear", "least")}), cutoff=look["cutoff"])
 
 
-def pack(q, tile=None):
+def pack(q, tile=None, *, raw_mask=False, raw_blend=False):
     """The four pictures the GPU reads: colour with opacity, finish (roughness, metal, shade), normals and glow."""
     notes = q["notes"]
 
     def load(use):
-        if use not in q["pictures"]:
-            return None
         source, name = q["pictures"][use]
         if tile is not None and isinstance(source, Path):
             source = tiles(source).get(tile, source)
         return pixels(source, notes, name)
 
-    with ThreadPoolExecutor(8) as pool:
-        got = dict(zip(ROLES, pool.map(load, ROLES)))
+    got = dict.fromkeys(ROLES)
+    linked = [use for use in ROLES if use in q["pictures"]]
+    if len(linked) == 1:
+        got[linked[0]] = load(linked[0])
+    elif linked:
+        with ThreadPoolExecutor(8) as pool:
+            got.update(zip(linked, pool.map(load, linked)))
     base, opacity = got["base"], got["opacity"]
     alpha = None
     if opacity is not None:
@@ -243,29 +248,35 @@ def pack(q, tile=None):
     elif base is not None and base.shape[-1] == 4:
         a = base[..., 3]
         # Many files leave out that a picture of leaves or hair has holes. Some hide other data there.
-        if q["clear"] in ("holes", "soft") or q["clear"] is None and ((a < 13) | (a > 242)).mean() > .85 and .01 < (a < 13).mean() < .995:
+        if q["clear"] in ("holes", "soft", "blend") or q["clear"] is None and ((a < 13) | (a > 242)).mean() > .85 and .01 < (a < 13).mean() < .995:
             alpha = a
     solid = q["opacity"]
-    if q["clear"] == "holes":                                  # the GPU cuts them where half of the light passes
+    if q["clear"] == "holes" and not raw_mask:               # legacy half-opacity threshold
         x, c = np.arange(256)/255*solid, min(max(q["cutoff"], 1e-3), 1)
         cut = (np.where(x < c-1e-6, .499*x/c, .5+.5*(x-c)/max(1-c, 1e-3)).clip(0, 1)*255+.5).astype("u1")
         solid = 1. if alpha is not None or cut[255] > 127 else 0.
         alpha = cut[alpha] if alpha is not None else None
-    if alpha is not None and alpha.min() > 250:
+    if alpha is not None and not raw_mask and alpha.min() > (254 if raw_blend else 250):
         alpha = None
     if base is not None:
         base = np.repeat(base, 3, -1) if base.shape[-1] == 1 else base[..., :3]
     if alpha is not None:
         shape = max(alpha.shape, base.shape[:2]) if base is not None else alpha.shape
         flat = np.full((*shape, 3), 255, "u1") if base is None else sized(base, shape)
-        base = bleed(np.dstack((flat, sized(alpha[..., None], shape))))
+        base = np.dstack((flat, sized(alpha[..., None], shape)))
+        if not raw_mask:
+            base = bleed(base)
     veil = 0
-    if alpha is not None:
+    if raw_mask:
+        veil = 1
+    elif alpha is not None:
         soft = ((alpha > 13) & (alpha < 242)).sum()/max(1, (alpha > 13).sum())
-        veil = {"holes": 1, "soft": 2}.get(q["clear"], 2 if soft > .35 else 1)
+        veil = {"holes": 1, "soft": 2, "blend": 2}.get(q["clear"], 2 if soft > .35 else 1)
     veil = max(veil, q["least"])
-    if solid < 1:
+    if solid < 1 and not raw_mask:
         veil = 2
+    if raw_blend and veil:
+        veil = 3  # Straight alpha. Keep reflectance separate from coverage.
     # One picture for the finish, with a channel for each part of it.
     parts = {}
     if got["packed"] is not None:
@@ -335,32 +346,61 @@ def tiles(path):
         return {}
 
 
+# glTF wrapS, wrapT, minFilter, magFilter. Zero selects the renderer's filter.
+DEFAULT_SAMPLER = (10497, 10497, 0, 0)
+
+
 class Paint:
     """What covers a solid: up to four pictures, 16 numbers, and how light passes through it
-    (0 not at all, 1 through holes, 2 like glass or gauze)."""
+    (0 not at all, 1 through holes, 2 like glass or gauze, 3 straight alpha)."""
 
-    def __init__(self, pictures, numbers):
+    def __init__(self, pictures, numbers, samplers=None, unlit=False, cutoff=-1.):
+        self.cutoff = cutoff
+        self.unlit = unlit
+        # Saved imports before filter support only have the two wrap modes.
+        self.samplers = tuple(tuple(s) + DEFAULT_SAMPLER[len(s):] for s in samplers) if samplers else (DEFAULT_SAMPLER,)*4
         self.pictures, self.numbers, self.veil = pictures, np.asarray(numbers, "f4"), int(numbers[11])
 
 
-def store(here, k, pictures, numbers):
+def store(here, k, pictures, numbers, *, shared=None, samplers=None):
     """Write the packed pictures of one paint. Returns what brings them back."""
     names = []
     for word, a in zip(("base", "finish", "normal", "glow"), pictures):
         if a is None:
             names.append(None)
             continue
-        names.append(f"paint-{k}-{word}.png")
+        name = f"paint-{k}-{word}.png"
+        if shared is not None:
+            # Compare packed pixels, since cutoffs and normal strength can
+            # produce different maps from the same input file.
+            a = np.ascontiguousarray(a)
+            key = a.shape, a.dtype, sha256(a).digest()
+            if key in shared:
+                names.append(shared[key])
+                continue
+            shared[key] = name
+        names.append(name)
         Image.fromarray(a).save(here/names[-1], compress_level=1)
-    return dict(pictures=names, numbers=[round(float(v), 6) for v in numbers])
+    saved = dict(pictures=names, numbers=[round(float(v), 6) for v in numbers])
+    if samplers:
+        saved["samplers"] = [samplers.get(use, DEFAULT_SAMPLER) for use in
+                          ("base", "packed" if "packed" in samplers else "ao", "normal", "glow")]
+    return saved
 
 
-def restore(here, saved):
-    """All paints of a model, read at once."""
-    jobs = [(i, j, n) for i, s in enumerate(saved) for j, n in enumerate(s["pictures"]) if n]
+def restore(here, saved, *, share=False):
+    """Read each texture once when the renderer can share it between paints."""
+    jobs = {}
+    for i, s in enumerate(saved):
+        for j, name in enumerate(s["pictures"]):
+            if name:
+                # Color and data use separate GPU formats. Other renderers
+                # may allocate a texture for every slot, even for the same file.
+                key = (name, j in (0, 3)) if share else (name, i, j)
+                jobs.setdefault(key, []).append((i, j))
 
     def one(job):
-        with Image.open(here/job[2]) as im:
+        with Image.open(here/job[0]) as im:
             return np.asarray(im.convert("RGBA"))
 
     with ThreadPoolExecutor(8) as pool:
@@ -369,6 +409,8 @@ def restore(here, saved):
         big = max(a.size for a in read)
         read = [np.asarray(Image.fromarray(a).reduce(2)) if a.size == big else a for a in read]
     table = [[None]*4 for _ in saved]
-    for (i, j, _), a in zip(jobs, read):
-        table[i][j] = a
-    return [Paint(p, s["numbers"]) for p, s in zip(table, saved)]
+    for slots, a in zip(jobs.values(), read):
+        for i, j in slots:
+            table[i][j] = a
+    return [Paint(p, s["numbers"], s.get("samplers", s.get("wraps")), s.get("unlit", False), s.get("cutoff", -1.))
+            for p, s in zip(table, saved)]

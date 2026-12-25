@@ -257,13 +257,18 @@ class _Sun:
         centre, reach = self.spheres[:, :3], self.spheres[:, 3]
         look = max(1e-9, np.linalg.norm(np.asarray(target, float)-eye))
         forward = (np.asarray(target, float)-eye)/look
-        away, ball = np.linalg.norm(centre-eye, axis=1)[self.triangles > 0], reach[self.triangles > 0]
+        seen = self.triangles > 0
+        # Sum the three squared distances directly, without a second N×3 array.
+        delta = centre-eye
+        delta *= delta
+        away, ball = np.sqrt(delta[:, 0]+delta[:, 1]+delta[:, 2])[seen], reach[seen]
+        del delta
         far = max(.1, float((away+ball).max(initial=0)))
         # A room or a floor holds the camera. It is as near as what the camera looks at.
         close = 1.5*float(np.where(away > ball, away-ball, np.minimum(look, away+ball)).min(initial=far))
         near = max(close, far/216)
         rim = np.tan(np.radians(fov)/2)*np.hypot(1, aspect)
-        k, last = 0, np.inf
+        projected, k, last = None, 0, np.inf
         # Three spread evenly, one finer when something stands too close for them, one for what the camera looks at.
         for deep in sorted([near*(far/near)**(n/3) for n in range(3)]+[max(close, far/1296), 1.5*look], reverse=True):
             # A ball round everything seen up to this far. It keeps its size as the
@@ -277,7 +282,13 @@ class _Sun:
             dot = 2*radius/size
             place = (np.floor(axes @ (eye+forward*middle)/dot)+wide)*dot
             levels[k] = [*1/(stretch*radius), *(-start/stretch-place)/radius]
-            within |= (np.abs(centre @ axes.T-place) < radius+reach[:, None]).all(axis=1).astype(np.uint8) << k
+            # Only the window moves between levels. Project each centre once
+            # per sun sample, and test the two axes without a row reduction.
+            if projected is None:
+                projected = centre @ axes.T
+            limit = radius+reach
+            inside = (np.abs(projected[:, 0]-place[0]) < limit) & (np.abs(projected[:, 1]-place[1]) < limit)
+            within |= inside.astype(np.uint8) << k
         return base, levels, within
 
 

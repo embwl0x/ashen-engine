@@ -119,6 +119,52 @@ sys.exit(1)
         self.assertFalse((self.folder / "film.mp4").exists())
 
 
+class FilmFades(unittest.TestCase):
+    def test_fades_keep_rounding_and_title_order(self):
+        from studio import film
+        # A partial last strip, a non-contiguous input and every RGB8 code.
+        a = np.arange(211*331*3, dtype=np.uint8).reshape(211, 331, 3)
+        b = a[::-1, ::-1]
+        a.flags.writeable = b.flags.writeable = False
+        word = dict(text="Light", size=.12, place="center", opacity=.75)
+        for count in (1, 2):
+            draws = [lambda i: lambda: a, lambda i: lambda: b][:count]
+            layers = [dict(at=0, fade=None) for _ in draws]
+            layers[-1]["fade"] = [0, 7]
+            for i in (0, 3, 6):
+                share = (i+1)/8
+                for words in (False, True):
+                    for dim in (None, [7, 9]):
+                        task = dict(layers=layers, dim=dim, words=[dict(word, show=[0, 7, 0])] if words else [])
+                        expected = a*np.float32(share)
+                        if count == 2:
+                            expected = a*np.float32(1-share)+b*np.float32(share)
+                        if words:
+                            expected = film.over(np.rint(expected).astype(np.uint8), [film.title(**word)])
+                        expected = np.rint(expected*np.float32((6-i)/9 if dim else 1)).astype(np.uint8)
+                        with self.subTest(count=count, frame=i, words=words, dim=dim):
+                            actual = film._blend(draws, task, i, 24, False)()
+                            self.assertEqual(actual.dtype, np.uint8)
+                            self.assertTrue(actual.flags.c_contiguous)
+                            np.testing.assert_array_equal(actual, expected)
+
+    def test_crossfade_limits_float_workspace(self):
+        import tracemalloc
+        from studio import film
+        a = np.zeros((1080, 1920, 3), np.uint8)
+        task = dict(layers=[dict(at=0, fade=None), dict(at=0, fade=[0, 23])], dim=None)
+        draw = film._blend([lambda i: lambda: a]*2, task, 7, 24, False)
+        if tracemalloc.is_tracing():
+            self.skipTest("A tracing session is already active")
+        tracemalloc.start()
+        try:
+            result = draw()
+            peak = tracemalloc.get_traced_memory()[1]
+        finally:
+            tracemalloc.stop()
+        self.assertLess(peak, 2*result.nbytes)
+
+
 class RealMovies(Fresh):
     def test_release_frame_before_drawing_the_next(self):
         def frames():
@@ -130,6 +176,43 @@ class RealMovies(Fresh):
                 self.assertIsNone(previous(), "writer retained the previous frame")
 
         encode.write(self.folder / "film.mp4", frames(), FPS, WIDTH, HEIGHT)
+
+    def test_film_reads_only_the_center_crop(self):
+        from studio.film import _Drawn
+        movie = encode.write(self.folder / "clip.mp4", moving(), FPS, WIDTH, HEIGHT)
+        # Both a horizontal and a vertical crop, with odd starting offsets.
+        full = list(media.frames(movie, 128, 72))
+        for size, x, y in (((70, 72), 29, 0), ((128, 38), 0, 17)):
+            w, h = size
+            shot = _Drawn({"kind": "movie", "file": movie, "from": 0},
+                          {"size": size, "fps": FPS*2}, [])
+            with self.subTest(size=size), patch.object(media, "look", wraps=media.look) as look:
+                try:
+                    for i in range(6):
+                        image = shot(i)()
+                        np.testing.assert_array_equal(image, full[i//2][y:y+h, x:x+w])
+                        self.assertTrue(image.flags.c_contiguous)
+                        image[:] = 0  # The next request can repeat this frame.
+                    self.assertEqual(look.call_count, 1)
+                finally:
+                    shot.frames.close()
+
+    def test_decode_keeps_frames_independent_and_rejects_short_reads(self):
+        movie = encode.write(self.folder / "clip.mp4", moving(), FPS, WIDTH, HEIGHT)
+        info, times = media.frame_index(movie)
+        for gray in (False, True):
+            with self.subTest(gray=gray):
+                # A stale index asks for one frame beyond the end of the pipe.
+                index = info, np.append(times, info["seconds"])
+                frames = media.frames(movie, 64, 36, gray=gray, index=index)
+                self.addCleanup(frames.close)
+                first = next(frames)
+                original = first.copy()
+                for _ in range(len(times)-1):
+                    next(frames)[:] = 0
+                np.testing.assert_array_equal(first, original)
+                with self.assertRaisesRegex(RuntimeError, "could not decode"):
+                    next(frames)
 
     def test_variable_rate_seeks_follow_presentation_times(self):
         from studio.pictures import Reel
@@ -210,6 +293,37 @@ class RealMovies(Fresh):
                 expected = [f for clip in order for f in media.frames(clip, 64, 36)]
                 np.testing.assert_array_equal(list(media.frames(movie, 64, 36)), expected)
 
+    def test_clean_exit_with_dropped_retimed_or_resized_frames(self):
+        command = encode.command
+        # These filters consume every input frame and leave a playable movie.
+        # Passthrough keeps FFmpeg from filling the gaps with duplicates.
+        for effect, message in ((r"select=not(mod(n\,2))", "15 of 30"), ("setpts=2*PTS", "timing"),
+                                ("scale=160:90", "160x90")):
+            def changed(*args):
+                options = command(*args)
+                pos = options.index("-vf")+1
+                options[pos] = effect + "," + options[pos]
+                return [*options[:-1], "-fps_mode", "passthrough", options[-1]]
+
+            path = self.folder / "film.mp4"
+            with self.subTest(effect=effect), patch.object(encode, "command", changed):
+                with self.assertRaisesRegex(RuntimeError, message):
+                    encode.write(path, moving(), FPS, WIDTH, HEIGHT)
+                self.assertFalse(path.exists())
+                self.assertFalse(list(self.folder.glob(".movie-*")))
+
+    def test_clean_exit_with_unreadable_movie(self):
+        script = "import sys; sys.stdin.buffer.read(); open(sys.argv[1], 'wb').write(b'partial')"
+
+        def broken(temp, *_):
+            return [sys.executable, "-I", "-c", script, str(temp)]
+
+        path = self.folder / "film.mp4"
+        with patch.object(encode, "command", broken), self.assertRaisesRegex(RuntimeError, "verify"):
+            encode.write(path, moving(), FPS, WIDTH, HEIGHT)
+        self.assertFalse(path.exists())
+        self.assertFalse(list(self.folder.glob(".movie-*")))
+
     def test_join_rejects_short_output_even_on_success(self):
         source = self.folder / "plain.mp4"
         encode.write(source, [np.zeros((36, 64, 3), np.uint8)]*4, 24, 64, 36)
@@ -225,6 +339,35 @@ class RealMovies(Fresh):
             media.join([source, source], movie)
         self.assertFalse(movie.exists())
         self.assertFalse(list(self.folder.glob(".media-*")))
+
+    def test_join_keeps_short_frames_and_variable_rate_cuts(self):
+        encode.ffmpeg()
+        # Both tracks average 24 fps from first to last presentation time.
+        # Neither clock can represent all the other track's timestamps.
+        clips = []
+        frames = np.repeat(np.arange(1, 49, dtype=np.uint8)*5, 64*36*3)
+        for clock, expression in ((48, "if(lt(N,47),2*N+mod(N,2),2*N)"),
+                                  (120, "if(lt(N,23),N*9,188+N)")):
+            path = self.folder / f"variable-{clock}.mp4"
+            media.run(["-f", "rawvideo", "-pix_fmt", "rgb24", "-s", "64x36", "-framerate", clock,
+                       "-i", "pipe:0", "-vf", f"setpts='{expression}'", "-fps_mode", "passthrough",
+                       "-c:v", "libx264", "-bf", 0, "-video_track_timescale", clock, path],
+                      input=frames.tobytes())
+            info, times, *_ = media.look(path)
+            self.assertEqual(info["fps"], 24)
+            # The final frame lasts one tick, even when that's only one
+            # tick away from the duration implied by the average rate.
+            end = 47/24 + 1/clock
+            self.assertAlmostEqual(info["seconds"], end)
+            clips.append((path, times, end, list(media.frames(path, 64, 36))))
+        for i, (a, b) in enumerate((clips, clips[::-1])):
+            joined = self.folder / f"cuts-{i}.mp4"
+            media.join([a[0], b[0], a[0]], joined)
+            info, times, *_ = media.look(joined)
+            expected = np.concatenate((a[1], b[1]+a[2], a[1]+a[2]+b[2]))
+            np.testing.assert_allclose(times, expected, rtol=0, atol=1e-6)
+            self.assertAlmostEqual(info["seconds"], 2*a[2]+b[2])
+            np.testing.assert_array_equal(list(media.frames(joined, 64, 36)), a[3]+b[3]+a[3])
 
     def test_join_preserves_frames_with_different_track_clocks(self):
         def decoded(path):
