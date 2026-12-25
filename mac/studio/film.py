@@ -908,8 +908,11 @@ def lead(folder, final, local, run):
             write(work/"now.json", state)
 
         with (work/"log.txt").open("w") as log:
+            looking = threading.Thread(target=glances, args=(film, log), daemon=True)      # while the pictures are drawn
+            looking.start()
             if todo:
                 crew(film, todo, log, progress)
+            looking.join()
         state.update(doing="joining", left=0)
         write(work/"now.json", state)
         result = finish(film, pieces, state, cues, plan)
@@ -918,6 +921,10 @@ def lead(folder, final, local, run):
         keep = {p.key for p in pieces} | set(read(work/("draft.json" if final else "final.json")).get("made", []))
         for old in work.glob("*.*"):
             if re.fullmatch(r"[0-9a-f]{20}", old.stem) and old.stem not in keep:
+                old.unlink()
+        seen = {note for _, _, note in glimpses(film)}
+        for old in work.glob("seen-*.json"):
+            if old not in seen:
                 old.unlink()
     except Stopped:
         pass
@@ -955,10 +962,10 @@ def finish(film, pieces, state, cues, plan):
     return dict(files, **review(film, film.folder/("look-final.jpg" if film.final else "look.jpg"), cues))
 
 
-def review(film, look, cues):
+def review(film, look, cues, movie=None):
     """Watch a film with all that is known about it."""
     from . import watch
-    return watch.film(film.movie, look, shots=shown(film), cues=cues, silent=film.doc.get("sound") is False,
+    return watch.film(movie or film.movie, look, shots=shown(film), cues=cues, silent=film.doc.get("sound") is False,
                       fade_out=film.doc.get("fade_out", 0), title=film.doc.get("title", film.movie.stem), known=noticed(film))
 
 
@@ -1261,6 +1268,16 @@ def latest(folder, local):
     return max(drawn, key=lambda f: f.movie.stat().st_mtime, default=None)
 
 
+def of(movie):
+    """The film a movie was drawn as, if its list of shots still lies beside it and is as long."""
+    if (movie.parent/"film.json").is_file():
+        with suppress(Problem, OSError):
+            import media
+            seconds = media.info(movie)["seconds"]
+            return next((f for f in (Film(movie.parent, final) for final in (False, True))
+                         if movie in (f.movie.resolve(), *(c.resolve() for c in f.copies.values())) and abs(f.seconds-seconds) < .2), None)
+
+
 def look(name, near=None, way="cli"):
     """Watch any movie and say what stands out."""
     import media
@@ -1274,6 +1291,7 @@ def look(name, near=None, way="cli"):
         cues = [c for k in ("cues", "automatic_cues") for c in music.get(k, [])] if isinstance(music, dict) else []
     elif local and Path(name).suffix.lower() in (*MOVIES, ".mkv", ".webm", ".avi"):
         movie = Path(name).expanduser().resolve()
+        film = of(movie)
     else:
         film = latest(place(name, local), local)
         if not film:
@@ -1288,17 +1306,49 @@ def look(name, near=None, way="cli"):
             raise Problem("near", "Give a second of the movie, such as 6.4")
         watch.close(movie, folder/"near.jpg", at=at)
         return dict(answer, look=str(folder/"near.jpg"))
-    told_ = review(film, folder/"look.jpg", heard(film)) if film else watch.film(movie, folder/"look.jpg", cues=cues)
+    told_ = review(film, folder/"look.jpg", heard(film), movie) if film else watch.film(movie, folder/"look.jpg", cues=cues)
     fine = film.doc.get("fine", []) if film else ()
     found = told_["found"] = [f for f in told_["found"] if f["id"] not in fine][:12]
     return dict(answer, **told_, do="Look at the sheet. "+(found[0]["what"]+" "+found[0]["fix"] if found else "Nothing stands out."))
 
 
-def noticed(film):
-    """What is hidden, cut off or hanging in the air in the JSON scenes, by the name of the shot and in film time. Also
-    the movies whose sound is not in the film."""
+def glimpses(film):
+    """The shots that are looked through before they are watched, what to look at and where it is written down what was
+    seen. A place made from a picture shows what the picture shows."""
+    for s in film.shots:
+        if s["kind"] in ("scene", "shot") and "place" not in s:
+            words = {k: s[k] for k in ("file", "data", "from", "seconds") if k in s} | {"aspect": round(film.full["wide"]/film.full["high"], 4)}
+            told = dict(words, file=short(s["file"], film.folder)) if "file" in s else words
+            yield s, words, film.folder/"pieces"/f"seen-{sha256(json.dumps(told, sort_keys=True).encode()).hexdigest()[:20]}.json"
+
+
+def glances(film, log=None):
+    """Look through the shots that nobody looked through as they are now, each in a process of its own."""
+    new = {note: words for _, words, note in glimpses(film) if not stands(note, film.folder)}
+
+    def one(note):
+        subprocess.run(python("glance; glance()"), input=json.dumps(dict(new[note], note=str(note), folder=str(film.folder))), stdout=log or subprocess.DEVNULL, stderr=log or subprocess.DEVNULL, text=True)
+    with ThreadPoolExecutor(3) as pool:
+        list(pool.map(one, new))
+
+
+def glance():
+    """Look through one shot for what a person would notice, and write it down with all that the shot was made from."""
+    files, words = Seen(), json.loads(sys.stdin.read())
+    from .direct import Script
     from .notice import look
     from .scene import Shot
+    shot = Script(words["file"]) if "file" in words else Shot(words["data"])
+    end = words["from"]+words["seconds"]
+    shot.data["duration"] = max(shot.data["duration"], end)
+    found = look(shot, words["aspect"], words["from"], end).get("found", [])
+    write(words["note"], {"found": found, "from": {short(p, words["folder"]): mark(p) for p in files.files()}})
+
+
+def noticed(film):
+    """What is hidden, cut off or hanging in the air in the shots, by the name of the shot and in film time. Also the
+    movies whose sound is not in the film."""
+    glances(film)
     found, want = [], film.doc.get("sound")
     clips = want.get("clips", []) if isinstance(want, dict) else []
     for s, item in zip(film.shots, film.doc["shots"]):
@@ -1308,11 +1358,9 @@ def noticed(film):
             add = {"sound": {**({"soundtrack": "auto"} if want is True else {}), "clips": [*clips, clip]}}
             found.append(dict(id=f"{s['name']} own sound", at=at, shot=s["name"], wrong=False, what=f"{item['scene']} has sound of its own. A movie shot brings only its picture.",
                               fix=f"To hear it, mix it into {want}." if isinstance(want, str) else f"To hear it, set {json.dumps(add)}."))
-        if s["kind"] == "scene" and "place" not in s:
-            with redirect_stdout(sys.stderr):
-                seen = look(Shot(s["data"]), film.wide/film.high, s["from"], s["from"]+s["seconds"])
-            found += [dict(f, id=f"{s['name']} {f['id']}", at=round(s["start"]/film.fps+f["at"]-s["from"], 3), shot=s["name"],
-                           what=f"In {s['name']}, {f['what']}") for f in seen.get("found", [])]
+    for s, _, note in glimpses(film):
+        found += [dict(f, id=f"{s['name']} {f['id']}", at=round(s["start"]/film.fps+(f["at"]-s["from"])/s["speed"], 3), shot=s["name"],
+                       what=f"In {s['name']}, {f['what']}") for f in read(note).get("found", [])]
     return found
 
 

@@ -15,7 +15,7 @@ That draws the film that ships with Ashen, four shots around a lighthouse. Use a
 | Field | What it holds |
 | --- | --- |
 | `look` | One picture of the whole film: six moments of every shot, the sound and the motion on one time line. What was found is marked on it. |
-| `found` | What a person would notice, each with `at` in seconds, `what` it is and how to `fix` it. Shots from JSON scenes are also checked for [hidden faces, cut-off heads and feet off the floor](STUDIO.md#what-a-viewer-would-notice). |
+| `found` | What a person would notice, each with `at` in seconds, `what` it is and how to `fix` it. JSON scenes and Python shots are also checked for [hidden faces, cut-off heads and feet off the floor](STUDIO.md#what-a-viewer-would-notice). |
 | `do`, `next` | The one thing to do now, and the exact line to run after it |
 | `movie` | The film so far. A small draft first, the finished one after `--final`. |
 | `share`, `phone` | Smaller copies of a finished film that is large: `share` to upload when it is over 480 MiB, `phone` to send when it is over 6 to 28 MiB, by its length. Without them, use `movie`. |
@@ -137,7 +137,7 @@ Look closer before you change anything.
 ./run.sh agent film harbor --near 6.4
 ```
 
-A shot by its name gives nine moments of it. A second gives nine frames in a row. If a finding is meant to be so, add its `id` to `fine` and it is not brought up again. The numbers cannot tell whether a shot is beautiful. Open the sheet, then watch the movie.
+A shot by its name gives nine moments of it. A second gives nine frames in a row. If a finding is meant to be so, add its `id` to `fine` and it is not brought up again. The second of a kind in one shot is called `crane jump 2`. The numbers cannot tell whether a shot is beautiful. Open the sheet, then watch the movie.
 
 ## Watch any movie
 
@@ -146,7 +146,7 @@ A shot by its name gives nine moments of it. A second gives nine frames in a row
 ./run.sh agent watch movie.mp4 --near 35.9
 ```
 
-The same sheet and the same findings for a movie from anywhere, a take, or a film by its name.
+The same sheet and the same findings for a movie from anywhere, a take, or a film by its name or its `draft.mp4`.
 
 ## Over MCP
 
