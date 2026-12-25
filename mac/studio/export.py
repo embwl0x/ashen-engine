@@ -24,7 +24,7 @@ from .pictures import DARK, MOVIES
 from .render import TAKES
 from .schema import Problem
 from .sculpt import rotate
-from .shared import whole
+from .shared import slug, whole
 
 HOME = TAKES/"exports"
 FORMATS = {"glb": "opens in Blender, Unity, Unreal, Godot, three.js and Windows", "usdz": "opens with a tap on an iPhone and in Quick Look on a Mac"}
@@ -477,7 +477,7 @@ def export(what, format="glb", triangles=None, full=False, move=None, kind=None,
         if way == "mcp": return {"tool": "ashen_export", "arguments": {"name": given, **q}}
         if way == "call": return {"action": "export", "name": given, **q}
         return " ".join(["./run.sh agent export", shlex.quote(str(given)), *(f"--{k}" if v is True else f"--{k} {v}" for k, v in q.items())])
-    if isinstance(what, str) and what.endswith(".json") and way == "cli": name, what = re.sub(r"[^a-z0-9_-]+", "-", Path(what).stem.lower()).strip("-_")[:40] or "scene", decode(Path(what).expanduser().read_bytes())
+    if isinstance(what, str) and what.endswith(".json") and way == "cli": name, what = slug(Path(what).stem, "scene"), decode(Path(what).expanduser().read_bytes())
     elif isinstance(what, dict): name = "scene-"+sha256(json.dumps(what, sort_keys=True).encode()).hexdigest()[:8]
     if isinstance(what, dict):
         if way != "cli": own_pictures(what, None)

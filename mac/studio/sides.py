@@ -18,7 +18,7 @@ from .around import MOST, POOL, WORDS, Around, Limb, side_of, tip_of, turned
 from .models import HERE, INSIDE, moved
 from .pictures import opened
 from .schema import Problem
-from .shared import put, said, whole
+from .shared import font, put, said, slug, whole
 
 VERSION = 15                                     # a figure made by an older one is made again
 KINDS = (".png", ".jpg", ".jpeg", ".webp")
@@ -148,7 +148,7 @@ def close_to(im):
 
 def beside(name, figure, here, moves):
     """Every whole picture over the figure from the same side, the head large beside its pictures, the arms raised as seen from all round, then the figure in motion."""
-    from .figures import font, stage, views
+    from .figures import stage, views
     from .render import render
     from .scene import Shot
     some = sorted((q for q in figure.pictures if not q["close"] and not q.get("above")), key=lambda q: q["side"]); some = [some[i] for i in np.unique(np.linspace(0, len(some)-1, min(6, len(some))).round().astype(int))]
@@ -156,7 +156,7 @@ def beside(name, figure, here, moves):
     for i, q in enumerate(some): item = plan["objects"][f"figure_{i}"]; item["rotation"] = [0, 0, q["side"]-float(np.degrees(np.arctan2(item["position"][0], far)))]      # turned so the lens sees exactly that side
     take = render(Shot(plan), "preview", {"at": 0, "size": "hd", "quality": "film"}, "0"*20); drawn = close_to(Image.open(take["file"]).convert("RGB"))
     wide = drawn.width/len(some); shown = [ImageOps.contain(Image.open(here/"around"/q["name"]).convert("RGB"), (int(wide)-6, 600)) for q in some]; top = Image.new("RGB", (drawn.width, max(i.height for i in shown)+26)); d = ImageDraw.Draw(top)
-    for i, (q, im) in enumerate(zip(some, shown)): top.paste(im, (int((i+.5)*wide-im.width/2), 0)); n = Path(q["name"]).stem; d.text(((i+.5)*wide, top.height-6), f"{n if len(n) < 20 else n[:8]+'..'+n[-9:]}, {q['side']:.0f}°", font=font(15), fill="white", anchor="mb")
+    for i, (q, im) in enumerate(zip(some, shown)): top.paste(im, (int((i+.5)*wide-im.width/2), 0)); n = Path(q["name"]).stem; d.text(((i+.5)*wide, top.height-6), f"{n if len(n) < 20 else n[:8]+'..'+n[-9:]}, {q['side']:.0f}°", font=font(15, n), fill="white", anchor="mb")
     def drawn_at(spots, step, high, at=0, part=(0, 1)):
         """The figure once for every one of these, side by side and as large as the page is wide, about one height."""
         plan = stage(name, figure, spots); [o.update(position=[round((i-(len(spots)-1)/2)*step, 4), *o["position"][1:]]) for i, (o, q) in enumerate(zip((plan["objects"][f"figure_{i}"] for i in range(len(spots))), spots))]
@@ -181,7 +181,7 @@ def beside(name, figure, here, moves):
 
 def advance(source, change=None, height=None, way="cli", ask=None, tell=lambda *a: None):
     """Take a folder of pictures, or the figure made of it, one step further."""
-    from .figures import HOME, font, slug
+    from .figures import HOME
     path = Path(source).expanduser(); fresh = path.is_dir(); name = slug(path.resolve().name, "figure") if fresh else source; here = HOME/name; file = here/"reading.json"; say = lambda **q: ask("bring", picture=name, **q)
     known = lambda: moved(said(file), INSIDE, HERE) if file.is_file() else None; reading = known()
     if fresh and (reading is None or "around" not in reading or reading.get("from") != str(path.resolve())):
@@ -209,7 +209,7 @@ def advance(source, change=None, height=None, way="cli", ask=None, tell=lambda *
     put(file, json.dumps(moved(reading, HERE, INSIDE), indent=1)+"\n"); sheet = here/"sheet.png"; unsaid = sorted(n for n, a in reading["around"].items() if a is None); answer = dict(figure=name, look=str(sheet), sides={n: a if a is None else round(a) for n, a in reading["around"].items()})
     if unsaid or len(reading["around"]) < 4 or sum(not n.startswith(touch.START) for n in reading["around"]) > MOST:
         names = sorted(reading["around"]); across = min(6, max(1, len(names))); page = Image.new("RGB", (across*300, -(-len(names)//across)*340)); d = ImageDraw.Draw(page)
-        for i, n in enumerate(names): im = ImageOps.contain(Image.open(here/"around"/n), (292, 300)); x, y = i % across*300, i//across*340; page.paste(im, (x+(300-im.width)//2, y)); a = reading["around"][n]; d.text((x+150, y+320), f"{n}: {'which side?' if a is None else f'{a:.0f}°'}", font=font(15), fill="#ffd166" if a is None else "white", anchor="mm")
+        for i, n in enumerate(names): im = ImageOps.contain(Image.open(here/"around"/n), (292, 300)); x, y = i % across*300, i//across*340; page.paste(im, (x+(300-im.width)//2, y)); a = reading["around"][n]; d.text((x+150, y+320), f"{n}: {'which side?' if a is None else f'{a:.0f}°'}", font=font(15, n), fill="#ffd166" if a is None else "white", anchor="mm")
         put(sheet, page); few = len(names) < 4 and not unsaid; far = lambda a: min((abs(turned(a-b)) for b in reading["around"].values() if b is not None), default=180)
         if few: return dict(step="1 of 2: more sides", do=f"A figure takes at least 4 sides, best 8, and here {'is' if len(names) == 1 else 'are'} {len(names)}. Give each `draw` below to an image tool together with your pictures, save what it makes in the folder under `save_as`, and run `next`. If the arms hang in your own whole pictures, have those sides drawn too and leave yours out with null, so the arms are the same in all.",
                             pictures=to_draw([a for a in ROUND if far(a) > 25]), change=say(set={names[0]: None if len(names) > 1 else answer["sides"][names[0]]}), next=say(), ready=False, **answer)

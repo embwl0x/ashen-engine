@@ -4,14 +4,17 @@ A file is written beside its place and then put there whole, so a run that is en
 What is read, changed and written again belongs to one run at a time. The system lets go of it when that run ends, however
 it ends, so nothing is ever left locked."""
 from contextlib import contextmanager, suppress
+from functools import cache
+from hashlib import sha256
 import json
 import os
 from pathlib import Path
+import re
 import shutil
 import sys
 import threading
 import time
-from functools import cache
+import unicodedata
 
 from .schema import Problem
 
@@ -169,6 +172,15 @@ def font(size, text=""):
     from PIL import ImageFont
     file = _drawing("".join(sorted({c for c in text if c > "~" and not c.isspace()})))
     return ImageFont.truetype(file, size) if file else ImageFont.load_default(size)
+
+
+def slug(text, other, most=40, *, capitals=False):
+    """The name something goes by, from the name of its file. An accent goes and its letter stays. One in letters that
+    have no plain ones is told apart by a number."""
+    plain = "".join(c for c in unicodedata.normalize("NFKD", text) if not unicodedata.combining(c))
+    name = re.sub(r"[^A-Za-z0-9_-]+", "-", plain if capitals else plain.lower()).strip("-_")[:most].rstrip("-_")
+    lost = any(c.isalnum() and not c.isascii() for c in plain)
+    return f"{(name or other)[:most-5]}-{sha256(text.encode()).hexdigest()[:4]}" if lost else name or other
 
 
 def trim(folder, room):

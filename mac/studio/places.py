@@ -15,7 +15,7 @@ from scipy.ndimage import binary_opening, gaussian_filter as blur
 from .pictures import kept, opened
 from .place import rounded, streaks, DOES, FINE, MOVES, Lens, Place, Room, _ready, notice, ready, stamp
 from .schema import Problem
-from .shared import alone, copied, put, read, said
+from .shared import alone, copied, font, put, read, said, slug
 
 ROOT = Path(__file__).resolve().parents[2]
 HOME, SHIPPED = ROOT/"takes/places", ROOT/"examples/places"
@@ -177,8 +177,7 @@ def fitted(im): im = im.convert("RGB"); im.thumbnail((MOST, MOST), Image.LANCZOS
 
 def take(file):
     """The place of a picture that a film uses, read and put right by the engine alone. The one an agent worked on is kept."""
-    from .figures import slug
-    im = whole(file); base = slug(Path(file).stem, "picture").strip("-_")
+    im = whole(file); base = slug(Path(file).stem, "picture")
     if any(p.is_symlink() for p in (HOME, HOME.parent)): raise Problem("place", "Use a local, unlinked takes/places directory")
     with alone(HOME/base):                                            # another picture of the same name waits, and then gets the next
         name = kept((HOME, SHIPPED), base, im); here = HOME/name; here.mkdir(parents=True, exist_ok=True)
@@ -219,10 +218,9 @@ def direct(names, seconds=None):
 
 
 # ---- the sheets --------------------------------------------------------------------------------------
-def font(size): from .figures import font as one; return one(size)
 
 
-def note(d, xy, text, size=19, ink="white", anchor="lm"): d.text(xy, text, font=font(size), fill=ink, stroke_width=3, stroke_fill="black", anchor=anchor)
+def note(d, xy, text, size=19, ink="white", anchor="lm"): d.text(xy, text, font=font(size, str(text)), fill=ink, stroke_width=3, stroke_fill="black", anchor=anchor)
 
 
 def ruled(im, x0, y0, x1, y1):

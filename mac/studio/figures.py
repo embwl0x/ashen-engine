@@ -13,7 +13,6 @@ import json
 from pathlib import Path
 import re
 import shlex
-import unicodedata
 from zipfile import is_zipfile
 
 import numpy as np
@@ -24,12 +23,11 @@ from scipy.spatial import cKDTree
 from .bring import bring, cut_out, part_from
 from .pictures import kept, opened
 from .schema import Problem
-from .shared import alone, put, read, said
+from .shared import alone, font, put, read, said, slug
 
 ROOT = Path(__file__).resolve().parents[2]
 HOME, SHIPPED = ROOT/"takes/figures", ROOT/"examples/figures"
 NAME = r"^[a-z0-9][a-z0-9_-]{0,39}$"
-FONTS = ("/System/Library/Fonts/Supplemental/Arial Unicode.ttf", "DejaVuSans.ttf", "NotoSans-Regular.ttf")      # names come in every script
 MOST = 1400                                       # pixels along the longer side of a working copy
 
 # Where joints usually are: x across and y down in heights of the figure, then how wide. `near` is in widths of the trunk.
@@ -287,20 +285,6 @@ def checks(reading, full, mask):
 
 
 # ---- the sheet --------------------------------------------------------------------------
-@lru_cache(maxsize=None)
-def font(size):
-    """The letters on a sheet, from a font of this computer that has more than English."""
-    for file in FONTS:
-        try: return ImageFont.truetype(file, size)
-        except OSError: pass
-    return ImageFont.load_default(size)
-
-
-def slug(text, other, most=40):
-    """The name something goes by, from the name of its file. An accent goes and its letter stays."""
-    plain = "".join(c for c in unicodedata.normalize("NFKD", text) if not unicodedata.combining(c)).lower(); return re.sub(r"[^a-z0-9_-]+", "-", plain).strip("-_")[:most] or other
-
-
 def chart(rgba, mask, parts, tall):
     """The picture with a ruler along its edges, the figure bright and every joint numbered."""
     h, w = rgba.shape[:2]; k = tall/h; wide = round(w*k); shown = rgba[..., :3]*(rgba[..., 3:]*.999+.001)*(.35+.65*(mask > .5))[..., None]; im = Image.fromarray((np.clip(shown, 0, 1)*255).astype("u1")).resize((wide, tall), Image.LANCZOS).convert("RGB"); d = ImageDraw.Draw(im, "RGBA")
@@ -313,7 +297,7 @@ def chart(rgba, mask, parts, tall):
         for x, y, r in c: d.ellipse([x-r, y-r, x+r, y+r], outline=ink+"b0", width=2)
         d.line([(x, y) for x, y, _ in c], fill=ink, width=4)
         for n, (x, y, _) in enumerate(c, 1): d.ellipse([x-9, y-9, x+9, y+9], fill=ink, outline="black"); d.text((x, y), str(n), font=font(14), fill="black", anchor="mm")
-        x, y, _ = c[len(c)//2] if len(c) > 2 else c[-1]; d.text((x+13, y), name, font=font(19), fill=ink, stroke_width=3, stroke_fill="black", anchor="lm")
+        x, y, _ = c[len(c)//2] if len(c) > 2 else c[-1]; d.text((x+13, y), name, font=font(19, name), fill=ink, stroke_width=3, stroke_fill="black", anchor="lm")
     return im
 
 
@@ -331,7 +315,7 @@ def views(name, figure, moves):
     out = []
     for spots, words, at in (([{"rotation": [0, 0, a], "life": 0} for a in (0, 45, 90, 180)], ("front", "turned", "side", "back"), 0), ([{"do": m, "position": (-figure.mover.at(m, .42)[1]*[1, 1, 0]).round(4).tolist()} for m in moves], moves, .42)):
         im = glimpse(Shot(stage(name, figure, spots)), at=at, size="hd", quality="film"); d = ImageDraw.Draw(im)
-        for i, word in enumerate(words): d.text((im.width*(i+.5)/len(words), im.height-16), word, font=font(26), fill="white", stroke_width=3, stroke_fill="black", anchor="mb")
+        for i, word in enumerate(words): d.text((im.width*(i+.5)/len(words), im.height-16), word, font=font(26, word), fill="white", stroke_width=3, stroke_fill="black", anchor="mb")
         out.append(im)
     return out
 

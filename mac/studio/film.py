@@ -29,7 +29,7 @@ from . import live, sound
 from .quality import CODECS, OPTIONS, PRESETS, resolve
 from .render import SIZE, dimensions
 from .schema import Problem, array, choice, number, record, validate
-from .shared import alone, copied, hold, long, put, read, said, short, taken, whole
+from .shared import alone, copied, hold, long, put, read, said, short, slug, taken, whole
 from .titles import PLACES, alike, over, title
 
 ROOT = Path(__file__).resolve().parents[2]
@@ -1089,7 +1089,7 @@ def place(name, local=True):
     elif path.name == "film.json":
         return path.resolve().parent
     elif given := gallery(name):                              # pictures stay alone, and their film gets a folder of its own
-        return FILMS/(re.sub(r"[^A-Za-z0-9_-]+", "-", given.name).strip("-_")[:47] or "pictures")
+        return FILMS/slug(given.name, "pictures", 47, capitals=True)
     elif path.is_dir() and ("/" in name or (path/"film.json").is_file()):
         return path.resolve()
     if not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9_-]{0,47}", name):

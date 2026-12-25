@@ -21,7 +21,7 @@ from .cloth import LIBRARY
 from .found import Broken, beside
 from .render import ROOT, TAKES
 from .schema import Problem
-from .shared import alone, put, said
+from .shared import alone, font, put, said, slug
 
 LOCAL_IMPORT = getattr(Renderer, "supports_models", False)
 HOME = TAKES/"models"
@@ -210,7 +210,6 @@ def taken_in(path, change, height, name):
     path = path.resolve()
     mark = stamp(path)
     if name is None:
-        from .figures import slug
         base = slug(path.stem, "model", 36)
         name, n = base, 1
         while (HOME/name).exists() and not ((HOME/name/"model.json").is_file() and kept(name)["source"]["path"] == str(path)):
@@ -328,7 +327,6 @@ def sheet(name, made):
     """Four sides and up to eight clips, drawn by the engine itself."""
     from .render import glimpse
     from .scene import Shot
-    from .figures import font
     low, high = bounds(made, "none")
     tiles = []
     for angle, word in ((0, "front"), (45, "turned"), (90, "side"), (180, "back")):
@@ -341,7 +339,7 @@ def sheet(name, made):
     pictures = []
     for word, box, looks in tiles:
         im = glimpse(Shot(stage(name, box, looks, "square")), at=0, size="hd").resize((640, 640), Image.LANCZOS)
-        ImageDraw.Draw(im).text((320, 626), word if len(word) < 44 else word[:42]+"…", font=font(24), fill="white", stroke_width=3, stroke_fill="black", anchor="mb")
+        ImageDraw.Draw(im).text((320, 626), word if len(word) < 44 else word[:42]+"…", font=font(24, word), fill="white", stroke_width=3, stroke_fill="black", anchor="mb")
         pictures.append(im)
     page = Image.new("RGB", (2560, 640*((len(pictures)+3)//4)), "#8f9c98")
     for k, im in enumerate(pictures):
