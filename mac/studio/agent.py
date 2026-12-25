@@ -25,7 +25,7 @@ from .quality import PRESETS, CODECS, OPTIONS, feature_report
 from .render import ROOT, TAKES, SIZE, dimensions, render
 from .scene import Shot, framing, reframe
 from .schema import SCENE, OBJECT, WAY, PERSON, ANIMATED, PERFORMANCE, Problem, array, choice, number, record, validate
-from .update import notice
+from .update import notice, use
 
 STORE = TAKES/"scenes"
 REVISION = r"^[a-f0-9]{20}$"
@@ -280,7 +280,8 @@ def inputs(action, script=False, local=False, *, backend=None):
 
 def run(action, params, *args, **how):
     """Do one action, let anyone who watches know when it is a long one, and bring along what they said."""
-    result = watched(action, params, *args, **how)
+    with use():
+        result = watched(action, params, *args, **how)
     if isinstance(result, dict) and (said := heard()):
         result["person_watching"] = said
     if isinstance(result, dict) and (action == "capabilities" or action in ("render", "film") and ("file" in result or "movie" in result)) and (out := notice()):

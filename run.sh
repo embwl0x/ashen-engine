@@ -2,6 +2,14 @@
 # Build the Apple Silicon renderer locally. The installed app runs offline.
 set -euo pipefail
 cd "$(dirname "$0")"
+# An update that was cut off is finished first, by the Python it brings or the one it has not yet replaced.
+if [[ -d .ashen-next ]]; then
+    for python in {.ashen-next/,}.python/cpython/bin/python3.14 .venv-{metal,linux}/bin/python; do
+        if [[ -x $python ]]; then break; fi
+    done
+    "$python" -I -B mac/studio/update.py --finish >&2 || exit
+    exec "$BASH" run.sh "$@"
+fi
 # Linux uses the headless OpenGL renderer in linux/. See LINUX.md.
 if [[ "$(uname -s)" == "Linux" ]]; then
     exec ./linux/run.sh "$@"
