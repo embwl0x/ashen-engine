@@ -45,3 +45,32 @@ class SwarmPacking(unittest.TestCase):
         rows, casters = flatten(scene)
         np.testing.assert_array_equal(casters, rows[3:9, :3])
         self.assertIsNone(flatten(scene, shadows=False)[1])
+
+    def test_mixed_shadow_runs_and_normal_lengths(self):
+        from studio.flatten import flatten
+        from studio.swarm import Swarm, turns
+        rng = np.random.default_rng(37)
+        mesh = SimpleNamespace(positions=rng.normal(size=(9, 3)), normals=rng.normal(size=(9, 3)))
+        crowd = Swarm(mesh, rng.normal(size=(7, 3)), turns([0,1,0], rng.random(7)),
+                      scale=rng.uniform(.1, 3, (7, 3)))
+        gap = Swarm(mesh, [[0,0,0]], shadow=False)
+        tail = Swarm(mesh, [[1,2,3]])
+        scene = SimpleNamespace(objects=[crowd, tail, gap, Swarm(mesh, []), tail])
+        rows, casters = flatten(scene)
+        self.assertTrue(casters.flags.c_contiguous)
+        np.testing.assert_array_equal(casters, np.concatenate([rows[:72, :3], rows[81:, :3]]))
+        matrices = crowd.records[:, 12:24].reshape(-1, 3, 4)[:, :, :3]
+        expected = (mesh.normals @ matrices.transpose(0, 2, 1)).reshape(-1, 3).astype("f4")
+        expected /= np.linalg.norm(expected, axis=1, keepdims=True)
+        np.testing.assert_array_equal(rows[:len(expected), 3:6], expected)
+
+    def test_single_objects_on_both_sides_of_swarm(self):
+        from studio.direct import Stage
+        from studio.flatten import flatten
+        stage = Stage(0, 1)
+        stage.add("box", scale=(2,3,4))
+        stage.add("box", scale=(.1,.3,.4))
+        stage.swarm("box", [[0,0,0], [2,3,4]], scale=(1,1,2))
+        stage.add("box", scale=(.2,.25,.3))
+        rows, _ = flatten(stage.scene, optics=True)
+        np.testing.assert_allclose(np.linalg.norm(rows[:, 3:6], axis=1), 1, atol=1e-6)

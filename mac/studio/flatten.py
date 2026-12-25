@@ -36,6 +36,15 @@ def material_row(mat):
             getattr(mat, "emission", 0), getattr(mat, "tag", 0))
 
 
+def _normalize(normals):
+    # Three components in float32, in the same order as the row-wise norm.
+    for first in range(0, len(normals), BATCH):
+        rows = normals[first:first+BATCH]
+        x, y, z = rows.T
+        length = x*x + y*y + z*z
+        rows /= np.sqrt(length)[:, None]
+
+
 def _single(chunk, item, pick, optics):
     mesh, mat = item.mesh, item.material
     chunk[:, :3] = (mesh.positions @ item.transform.T + item.position)[pick]
@@ -66,7 +75,9 @@ def _swarm(chunk, item, pick, optics):
         out, rows = copies[first:first+step], r[first:first+step]
         place, normal = rows[:, :12].reshape(-1, 3, 4), rows[:, 12:24].reshape(-1, 3, 4)
         out[..., :3] = points @ place[:, :, :3].transpose(0, 2, 1) + place[:, None, :, 3]
-        out[..., 3:6] = normals @ normal[:, :, :3].transpose(0, 2, 1)
+        directions = np.asarray(normals @ normal[:, :, :3].transpose(0, 2, 1), "f4")
+        _normalize(directions.reshape(-1, 3))
+        out[..., 3:6] = directions
         swarm_materials(out[..., 6:15], rows)
         if optics:
             out[..., 15] = rows[:, None, 27]
@@ -93,15 +104,22 @@ def flatten(scene, shadows=True, local=False, optics=False):
         raise ValueError(f"This scene has {sum(sizes)//3:,} triangles and this renderer draws up to {LIMIT:,}. "
                          "Use fewer or simpler copies, or render it on a Mac")
     vertices = np.empty((sum(sizes), width), "f4")
-    start = 0
+    start = pending = 0
     for item, order, size in zip(items, corners, sizes):
         mesh, count = item.mesh, getattr(item, "count", 1)
         pick = slice(None) if order is None else order
-        chunk = vertices[start:start+size]
-        start += size
         if not size:
             continue
-        (_swarm if hasattr(item, "records") else _single)(chunk, item, pick, optics)
+        end = start + size
+        chunk = vertices[start:end]
+        if hasattr(item, "records"):
+            # Normalize consecutive single objects together. A swarm already
+            # normalizes its directions while they are contiguous in cache.
+            _normalize(vertices[pending:start, 3:6])
+            _swarm(chunk, item, pick, optics)
+            pending = end
+        else:
+            _single(chunk, item, pick, optics)
         if hasattr(mesh, "surface"):
             surface = np.asarray(mesh.surface, "f4") if optics else _figure(mesh.surface)
             chunk.reshape(count, -1, width)[..., 6:12] = surface[pick]
@@ -109,16 +127,18 @@ def flatten(scene, shadows=True, local=False, optics=False):
             chunk[:, 11] = 2+np.asarray(mesh.smoke, "f4")[pick]
         if local:
             chunk.reshape(count, -1, width)[..., -3:] = mesh.positions[pick]
-    for first in range(0, len(vertices), BATCH):
-        normals = vertices[first:first+BATCH, 3:6]
-        normals /= np.linalg.norm(normals, axis=1, keepdims=True)
+        start = end
+    _normalize(vertices[pending:, 3:6])
     casters = None
     if shadows:
         casts = [item.casts_shadow for item in items]
         if len(vertices) and all(casts):
             casters = np.ascontiguousarray(vertices[:, :3])
         elif any(casts):
-            mask = np.repeat(casts, sizes)
-            if mask.any():
-                casters = np.ascontiguousarray(vertices[mask, :3])
+            # Copy adjacent casting objects together. A per-corner mask
+            # would also allocate an integer index for every selected row.
+            edges = np.flatnonzero(np.diff(np.asarray(casts, bool), prepend=False, append=False))
+            spans = np.cumsum([0, *sizes])[edges].reshape(-1, 2)
+            if (spans[:, 1] > spans[:, 0]).any():
+                casters = np.concatenate([vertices[a:b, :3] for a, b in spans])
     return vertices, casters
