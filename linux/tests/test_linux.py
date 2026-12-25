@@ -98,6 +98,17 @@ class ShadowBatches(unittest.TestCase):
                     np.testing.assert_array_equal(low, np.minimum.reduceat(vertices[:, :3], layout))
                     np.testing.assert_array_equal(high, np.maximum.reduceat(vertices[:, :3], layout))
 
+    def test_shadow_bounds_for_short_swarms(self):
+        from ashen_core.renderer import _bounds
+        # Include a mixed batch averaging six corners and a partial final batch.
+        sizes = [3]*1536 + [3, 9]*768 + [6]*1536 + [36] + [3]*1600
+        starts = np.cumsum(sizes) - sizes
+        for width in (16, 19):
+            vertices = np.random.default_rng(width).normal(size=(sum(sizes), width)).astype("f4")
+            for result, op in zip(_bounds(vertices, starts), (np.minimum, np.maximum)):
+                expected = op.reduceat(vertices[:, :3], starts)
+                self.assertEqual(result.tobytes(), expected.tobytes())
+
     def test_only_culled_casters_can_fill_gaps(self):
         from ashen_core.renderer import _runs
         sizes = np.array([3, 3, 3, 9, 3, 6, 3])
