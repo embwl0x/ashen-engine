@@ -25,6 +25,7 @@ from scipy.spatial import cKDTree
 from ashen_core import Material
 from .bones import BIND, SPAN, Bent, Limb, Skeleton, outer, smooth, told
 from .likeness import Lens, Light, Place, Warp, agree, borders, edge, fit, seen
+from .pictures import narrow
 from .sculpt import Figure
 
 PICTURE = -8                                     # the surface in Core.metal that shows its colour as it is
@@ -130,8 +131,7 @@ class Brought(Skeleton):
 
     def __init__(self, reading, base=Path(".")):
         reading = dict(reading)
-        self.file = Path(base)/reading["picture"]; image = Image.open(self.file)
-        self.rgba = np.asarray(image.convert("RGBA"), float)/255; self.tall, self.wide = self.rgba.shape[:2]
+        self.file = Path(base)/reading["picture"]; self.rgba = np.asarray(narrow(Image.open(self.file)).convert("RGBA"), float)/255; self.tall, self.wide = self.rgba.shape[:2]
         self.height, self.parts = float(reading.get("height", 1.7)), self.check(reading.get("parts", {}))
         self.reading = reading; self.mask, self.linear = np.asarray(Image.open(Path(base)/reading["cut"]).convert("L"), float)/255 if "cut" in reading else cut_out(self.rgba, self.parts), self.rgba[..., :3]**2.2
         rows = np.flatnonzero((self.mask > .5).sum(1) > 1); cols = np.flatnonzero((self.mask > .5).sum(0) > 1)

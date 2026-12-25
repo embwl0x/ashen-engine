@@ -10,9 +10,10 @@ import re
 import shutil
 
 import numpy as np
-from PIL import Image, ImageDraw, ImageOps
+from PIL import Image, ImageDraw
 from scipy.ndimage import binary_opening, gaussian_filter as blur
 
+from .pictures import kept, opened
 from .place import rounded, streaks, DOES, FINE, MOVES, Lens, Place, Room, _ready, notice, ready, stamp
 from .schema import Problem
 
@@ -68,7 +69,7 @@ def second(rgb, m, body, face):
 
 def draft(rgb, here):
     """What the picture shows, as far as the engine can tell by itself."""
-    h, w = rgb.shape[:2]; masks, seen = notice(rgb); far = level(rgb); meet = vanish(rgb); horizon = far if far is not None else meet if meet is not None else .45*h; fov = 2*np.degrees(np.arctan(h/2/(.98*max(h, w)))); things = {}; own = []
+    h, w = rgb.shape[:2]; masks, seen = notice(rgb); far = level(rgb); meet = vanish(rgb); horizon = far if far is not None else meet if meet is not None else .45*h; fov = max(7., 2*np.degrees(np.arctan(h/2/(.98*max(h, w))))); things = {}; own = []          # a long panorama would ask for a narrower lens than a scene takes
     for m in masks:
         whole = (m > .5).mean()
         if .002 < whole < .85 and binary_opening(m > .5, iterations=max(1, round(.003*max(h, w)))).any(): own.append(m)
@@ -167,20 +168,20 @@ def checks(place):
 
 def whole(file):
     """The picture in a file, turned the right way up and no larger than a place keeps."""
-    try: im = ImageOps.exif_transpose(Image.open(file)).convert("RGB")
+    try: return fitted(opened(file))
     except Exception: raise Problem("picture", f"{Path(file).name} is not a picture Ashen can read. Use PNG, JPEG or WebP") from None
-    im.thumbnail((MOST, MOST), Image.LANCZOS); return im
+
+
+def fitted(im): im = im.convert("RGB"); im.thumbnail((MOST, MOST), Image.LANCZOS); return im
 
 
 def take(file):
     """The place of a picture that a film uses, read and put right by the engine alone. The one an agent worked on is kept."""
-    im = whole(file); base = re.sub(r"[^a-z0-9_-]+", "-", Path(file).stem.lower()).strip("-_")[:40].strip("-_") or "picture"; name, n = base, 1
+    im = whole(file); base = re.sub(r"[^a-z0-9_-]+", "-", Path(file).stem.lower()).strip("-_")[:40].strip("-_") or "picture"
     if any(p.is_symlink() for p in (HOME, HOME.parent)): raise Problem("place", "Use a local, unlinked takes/places directory")
-    while (HOME/name/"picture.png").is_file() and np.asarray(Image.open(HOME/name/"picture.png").convert("RGB")).tobytes() != np.asarray(im).tobytes(): n += 1; name = f"{base[:36]}-{n}"
-    here = HOME/name; here.mkdir(parents=True, exist_ok=True)
-    if not (here/"picture.png").is_file(): im.save(here/"picture.png")
+    name = kept((HOME, SHIPPED), base, im); here = HOME/name; here.mkdir(parents=True, exist_ok=True)
     if not (here/"reading.json").is_file():
-        rgb = np.asarray(im, float)/255; reading = draft(rgb, here); place = Place(reading, here)
+        im.save(here/"picture.png"); rgb = np.asarray(im, float)/255; reading = draft(rgb, here); place = Place(reading, here)
         for _ in range(3):
             fix = {}; [fix.update(q) for _, q in checks(place)]
             if not fix: break
@@ -320,8 +321,8 @@ def advance(source, change=None, way="cli", ask=None, fresh=None, near=None):
     name = source; here = HOME/name
     if any(p.is_symlink() for p in (HOME, HOME.parent, here)): raise Problem("place", "Use a local, unlinked takes/places directory")
     if fresh is not None:
-        im = fresh.convert("RGB"); im.thumbnail((MOST, MOST), Image.LANCZOS); here.mkdir(parents=True, exist_ok=True); old = here/"picture.png"
-        if not old.is_file() or np.asarray(Image.open(old).convert("RGB")).tobytes() != np.asarray(im).tobytes(): im.save(old); (here/"reading.json").unlink(missing_ok=True)
+        here.mkdir(parents=True, exist_ok=True)
+        if not (here/"reading.json").is_file(): fitted(fresh).save(here/"picture.png")
     elif not (here/"reading.json").is_file(): shipped = folder(name); here.mkdir(parents=True, exist_ok=True); [shutil.copyfile(p, here/p.name) for p in shipped.iterdir() if p.is_file()]
     rgb = np.asarray(Image.open(here/"picture.png").convert("RGB"), float)/255; h, w = rgb.shape[:2]; new = not (here/"reading.json").is_file(); say = lambda **q: ask("bring", picture=name, **q); sheet = here/"sheet.png"
     if min(h, w) < 64 or np.ptp(blur(rgb[::4, ::4], (2, 2, 0)), axis=(0, 1)).max() < .04: raise Problem("picture", "There is nothing to see in this picture. Use one at least 600 pixels wide")

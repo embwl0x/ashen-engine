@@ -15,11 +15,12 @@ import re
 import shlex
 
 import numpy as np
-from PIL import Image, ImageDraw, ImageFont, ImageOps
+from PIL import Image, ImageDraw, ImageFont
 from scipy.ndimage import binary_dilation, binary_erosion, binary_opening, distance_transform_edt, gaussian_filter, label, map_coordinates
 from scipy.spatial import cKDTree
 
 from .bring import bring, cut_out, part_from
+from .pictures import kept, opened
 from .schema import Problem
 
 ROOT = Path(__file__).resolve().parents[2]
@@ -378,19 +379,18 @@ def advance(source, change=None, kind=None, height=None, way="cli", near=None):
     if fresh and not path.is_file(): raise Problem("picture", f"No picture at {source}")
     from . import places                                              # a whole scene becomes a place, one plain figure a figure
     if fresh:
-        try: whole = ImageOps.exif_transpose(Image.open(path)).convert("RGBA")
+        try: whole = opened(path).convert("RGBA")
         except Exception: raise Problem("picture", f"{path.name} is not a picture Ashen can read. Use PNG, JPEG or WebP") from None
-    room, own = places.HOME/name/"reading.json", here/"reading.json"; known = [p.stat().st_mtime if p.is_file() else 0 for p in (room, own)]
-    if kind == "place" or not kind and (known[0] > known[1] if any(known) and not fresh else not any(known) and name in places.names() if not fresh else known[0] > known[1] or not any(known) and not places.plain(np.asarray(whole, float)/255)):
+        im = whole.copy(); im.thumbnail((MOST, MOST), Image.LANCZOS); room = kept((places.HOME, places.SHIPPED), name, places.fitted(whole)); name = kept((HOME, SHIPPED), name, im); here = HOME/name
+    else: room = name
+    own = here/"reading.json"; known = [p.stat().st_mtime if p.is_file() else 0 for p in (places.HOME/room/"reading.json", own)]
+    if kind == "place" or not kind and (known[0] > known[1] if any(known) else not places.plain(np.asarray(whole, float)/255) if fresh else name in places.names()):     # what it was before, and a new picture says so itself
         if not fresh and not (places.HOME/name/"picture.png").is_file() and name not in places.names() and (here/"picture.png").is_file(): fresh, whole = True, Image.open(here/"picture.png")
         if height: raise Problem("height", "A place takes its scale from set eye, the metres from the floor to the camera")
-        return places.advance(name, change, way, ask, whole if fresh else None, near)
+        return places.advance(room, change, way, ask, whole if fresh else None, near)
     if near is not None: raise Problem("near", "Only a place and a sculpture have a closer look")
     if not fresh and not (here/"reading.json").is_file(): shipped = folder(name); here.mkdir(parents=True, exist_ok=True); [(here/k).write_bytes((shipped/k).read_bytes()) for k in ("picture.png", "reading.json")]
-    if fresh:
-        im = whole; im.thumbnail((MOST, MOST), Image.LANCZOS); same = lambda p: np.asarray(Image.open(p).convert("RGBA")).tobytes() == np.asarray(im).tobytes(); base, n = name, 1
-        while (here/"picture.png").is_file() and not same(here/"picture.png"): n += 1; name = f"{base[:36]}-{n}"; here = HOME/name      # another picture keeps its own figure
-        if not (here/"picture.png").is_file(): stands_out(np.asarray(im, float)/255); here.mkdir(parents=True, exist_ok=True); im.save(here/"picture.png")
+    if fresh and not own.is_file(): stands_out(np.asarray(im, float)/255); here.mkdir(parents=True, exist_ok=True); im.save(here/"picture.png")
     rgba, file = picture(here), here/"reading.json"; new = not file.is_file() or kind and json.loads(file.read_text()).get("kind") != kind
     if kind and kind not in KINDS: raise Problem("kind", "Choose "+", ".join(KINDS))
     reading = draft(rgba, kind) if new else json.loads(file.read_text())

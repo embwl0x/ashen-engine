@@ -80,6 +80,30 @@ class Held:
         return Solid(*arrays, self.paint)
 
 
+def opened(file):
+    """The picture in a file, the right way up and with 8 bits to a colour."""
+    with Image.open(file) as im:
+        return narrow(ImageOps.exif_transpose(im))
+
+
+def narrow(im):
+    """Pillow cuts 16 bits of grey off at 255, which is white. Here they keep their shades."""
+    return Image.fromarray((np.asarray(im).astype("f4")/257+.5).clip(0, 255).astype("u1")) if im.mode.startswith("I") else im
+
+
+def kept(homes, name, im):
+    """The name under which some homes hold a picture that was brought in. Another picture that took the name keeps it, and this one gets the next."""
+    base, n = name, 1
+    while here := next((h/name for h in homes if (h/name/"reading.json").is_file()), None):
+        if (here/"picture.png").is_file():
+            with Image.open(here/"picture.png") as old:
+                if old.size == im.size and old.convert(im.mode).tobytes() == im.tobytes():
+                    break
+        n += 1
+        name = f"{base[:36]}-{n}"
+    return name
+
+
 def dots(source):
     """A file, a Pillow image or an array as rows of 8-bit RGBA."""
     if isinstance(source, np.ndarray):
@@ -89,10 +113,7 @@ def dots(source):
         if max(a.shape) <= MOST:
             return a
         source = Image.fromarray(a)
-    im = source
-    if im.mode.startswith("I"):                       # 16 bits of grey
-        im = Image.fromarray((np.asarray(im).astype("f4")/257+.5).clip(0, 255).astype("u1"))
-    im = im.convert("RGBA")
+    im = narrow(source).convert("RGBA")
     if max(im.size) > MOST:
         im.thumbnail((MOST, MOST), Image.LANCZOS)
     return np.asarray(im)
@@ -108,8 +129,7 @@ def held(source, roughness, metallic):
         key = str(path.resolve()), state.st_mtime_ns, state.st_size, roughness, metallic
         if key not in _files:
             try:
-                with Image.open(path) as im:
-                    rgba = dots(ImageOps.exif_transpose(im))
+                rgba = dots(opened(path))
             except Exception:
                 raise ValueError(f"{path.name} is not a picture Ashen can read. Use PNG or JPEG") from None
             _files[key] = Held(rgba, roughness, metallic)
