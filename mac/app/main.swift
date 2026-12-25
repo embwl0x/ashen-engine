@@ -42,7 +42,7 @@ final class App: NSObject, NSApplicationDelegate, NSWindowDelegate {
         if let path = files.first(where: Folder.isEngine) { if room == nil { asked = path } else { room.open(path) } }
         sender.reply(toOpenOrPrint: .success)
     }
-    func applicationShouldTerminateAfterLastWindowClosed(_ sender: NSApplication) -> Bool { true }
+    func applicationShouldTerminateAfterLastWindowClosed(_ sender: NSApplication) -> Bool { room != nil }          // not while it moves
     func applicationSupportsSecureRestorableState(_ app: NSApplication) -> Bool { true }
     func applicationDidBecomeActive(_ note: Notification) { room?.lookForUpdate() }
     func windowDidChangeOcclusionState(_ note: Notification) { room?.seen(window.occlusionState.contains(.visible)) }
