@@ -186,6 +186,12 @@ def join(paths, dest, sound=None):
     ends = np.cumsum([m["seconds"] - (times[0] if len(movies) > 1 else 0)
                       for m, times, *_ in movies])
 
+    alike = all(m[3] == settings for m in movies)
+    # Concat auto-converts H.264, but for HEVC it can leave the decoder
+    # using the first clip's parameter sets across a change of settings.
+    # Carry each clip's headers in-band at its random access points.
+    mixed_hevc = first["codec"] == "hevc" and not alike
+
     def write(staging):
         args = ["-i",Path(paths[0]).absolute()]
         if len(paths)>1:
@@ -196,9 +202,10 @@ def join(paths, dest, sound=None):
             names = []
             for i, (path, (_, times, clock, _)) in enumerate(zip(paths, movies)):
                 path = Path(path).absolute()
-                if clock != scale or not video_first[i] or times[0] != 0:
+                if mixed_hevc or clock != scale or not video_first[i] or times[0] != 0:
                     aligned = staging.with_suffix(f".{i}.mov")
-                    run(["-i", path, "-map", "0:V:0", "-c:v", "copy",
+                    headers = ["-bsf:v", "hevc_mp4toannexb", "-tag:v", "hev1"] if mixed_hevc else []
+                    run(["-i", path, "-map", "0:V:0", "-c:v", "copy", *headers,
                          "-video_track_timescale", scale, aligned])
                     path = aligned.absolute()
                 names.append(str(path).replace("'", r"'\''"))
@@ -206,13 +213,12 @@ def join(paths, dest, sound=None):
             reel.write_text("ffconcat version 1.0\n"+"".join(
                 f"file '{name}'\nduration {step/1e6:.6f}\n" for name,step in zip(names,np.diff(stops,prepend=0))))
             # Frames made with the same settings pass through as they are.
-            alike = all(m[3]==settings for m in movies)
             args = ["-f","concat","-safe","0","-auto_convert",int(not alike),"-i",reel]
         if sound is not None:
             args += ["-f","f32le","-ar","48000","-ac","2","-i","pipe:0","-map","1:a:0",*AAC,"-b:a","320k"]
         args += ["-map","0:V:0","-c:v","copy","-map_metadata","-1"]
         if first["codec"]=="hevc":
-            args += ["-tag:v","hvc1"]
+            args += ["-tag:v", "hev1" if mixed_hevc else "hvc1"]
         if dest.suffix.lower() in (".mp4",".mov"):
             args += ["-video_track_timescale",scale,"-movflags","+faststart"]
         # Stderr must drain even while a soundtrack block fills the input pipe.

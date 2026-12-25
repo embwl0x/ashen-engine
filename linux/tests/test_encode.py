@@ -388,6 +388,26 @@ class RealMovies(Fresh):
                 self.assertAlmostEqual(info["seconds"], 3)
                 np.testing.assert_array_equal(list(media.frames(joined, 64, 36)), expected*3)
 
+    def test_join_keeps_hevc_parameter_sets_across_cuts(self):
+        encode.ffmpeg()
+        # Both tracks have the same dimensions and rate, but the decoder
+        # needs each sequence header to know its coding tree unit size.
+        clips = []
+        data = np.stack(list(moving())[:6]).tobytes()
+        for size in (64, 32):
+            clip = self.folder / f"blocks-{size}.mp4"
+            media.run(["-f", "rawvideo", "-pix_fmt", "rgb24", "-s", f"{WIDTH}x{HEIGHT}",
+                       "-framerate", FPS, "-i", "pipe:0", "-c:v", "libx265", "-pix_fmt", "yuv420p",
+                       "-x265-params", f"pools=1:bframes=0:ctu={size}", "-tag:v", "hvc1", clip], input=data)
+            clips.append(clip)
+        for i, order in enumerate((clips, clips[::-1])):
+            with self.subTest(first=order[0].name):
+                joined = self.folder / f"mixed-{i}.mp4"
+                media.join(order, joined)
+                expected = [frame for clip in order for frame in media.frames(clip, WIDTH, HEIGHT)]
+                np.testing.assert_array_equal(list(media.frames(joined, WIDTH, HEIGHT)), expected)
+                np.testing.assert_allclose(media.look(joined)[1], np.arange(12)/FPS, atol=1e-6, rtol=0)
+
     def test_join_preserves_frames_with_different_track_clocks(self):
         def decoded(path):
             return media.run(["-i", path, "-map", "0:v:0", "-fps_mode", "passthrough",
