@@ -31,10 +31,13 @@ smooth = lambda x, a, b: (lambda q: q*q*(3-2*q))(np.clip((x-a)/(b-a), 0, 1))
 
 
 # ---- the native helpers ------------------------------------------------------------------------
+AWAY = "Pictures become places on a Mac, and this computer cannot build one. Build it on a Mac with the same version of Ashen, then copy its folder from takes/places there to takes/places here"
+
+
 def native():
     from .cloth import LIBRARY
     try: lib = ct.CDLL(str(LIBRARY)); lib.ashen_picture_fill; return lib
-    except (OSError, AttributeError): raise Problem("place", "Pictures become places on a Mac. This computer cannot build one yet") from None
+    except (OSError, AttributeError): raise Problem("place", AWAY) from None
 
 
 def notice(rgb):
@@ -502,7 +505,7 @@ class Place:
             word = lids(t, blinks, q["part"]) if q.get("eye") and (life > 0 or blinks) else "open" if q.get("eye") else ""; solid = self.solids[q["name"], word]; glow = 1.
             if q["part"] and "glow" in self.things[q["part"]].q.get("does", []) and life: glow = 1-.13*life*(.5+.3*np.sin(5.1*t)+.2*np.sin(12.7*t+1))
             moves = [(a, n, float(life*np.sin(pace*t+start))) for a, n, pace, start in q["waves"]] if life else []; mesh = solid
-            if q["looks"] is not None: mesh = Moved(solid, None, None, q["looks"], moves, solid.positions[::max(1, len(solid.positions)//400)])
+            if moves: mesh = Moved(solid, None, None, q["looks"], moves, solid.positions[::max(1, len(solid.positions)//400)])
             mesh.alive, mesh.takes = 8, self.takes(q["part"]); out.append((q["name"], mesh, glow, -shift))
         return out
 
