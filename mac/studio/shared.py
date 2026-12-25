@@ -93,12 +93,12 @@ def hold(file, what, patience=600):
         raise
 
 
-def taken(file):
-    """Whether somebody has a lock file now."""
+def taken(file, shared=False):
+    """Whether somebody has a lock file now, or with `shared` whether anybody even shares it."""
     import fcntl
     try:
         with open(file, "rb") as lock:
-            fcntl.flock(lock, fcntl.LOCK_SH | fcntl.LOCK_NB)
+            fcntl.flock(lock, (fcntl.LOCK_EX if shared else fcntl.LOCK_SH) | fcntl.LOCK_NB)
     except BlockingIOError:
         return True
     except OSError:

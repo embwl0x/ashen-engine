@@ -1132,6 +1132,7 @@ def advance(name, change=None, final=False, near=None, wait=None, stop=False, wa
     until, patience = time.time()+(wait if wait is not None else 40 if way == "mcp" else 90), 30 if way == "mcp" else 600
     run = done = older = None
     fresh = started = False
+    asked = final
     with alone(work/"film", patience):                       # whoever changes, starts or stops a film does it by itself
         now = running(folder)
         if stop and now:
@@ -1153,13 +1154,17 @@ def advance(name, change=None, final=False, near=None, wait=None, stop=False, wa
         else:
             film = Film(folder, final, local)
         if film.shots and near is None and not stop:
+            if asked:                                         # held until this returns, so that a change of somebody else lets the full size finish
+                wanted = (work/"wanted.lock").open("ab")
+                fcntl.flock(wanted, fcntl.LOCK_SH)
             if now:
                 full = Film(folder, True, local) if now.get("final") and not final else None
                 same = now.get("film") == plan_key(full or film)
-                if full and (same or not change):             # only a change or final itself stops a full size
+                if full and (same or not change or taken(work/"wanted.lock", shared=True)):      # only final itself stops a full size, or a change that nobody waits against
                     film, final, older = full, True, not same
                 elif full or not same:
-                    halt(folder, now)
+                    if begins:
+                        halt(folder, now)
                     now = None
             if now:
                 run = now.get("run")
@@ -1202,7 +1207,7 @@ def advance(name, change=None, final=False, near=None, wait=None, stop=False, wa
         return dict(answer, do="What was drawn is from before its last change. Run next to draw it as it is now.", next=go(**more))
 
     def again():
-        out = advance(name, wait=max(0, until-time.time()), way=way, begins=False)
+        out = advance(name, final=asked, wait=max(0, until-time.time()), way=way, begins=False)
         return out if not begins else dict(out, do="While you waited, another run of Ashen changed this film or asked for its other size. This is how it stands now. "+out["do"])
 
     try:
@@ -1237,7 +1242,7 @@ def advance(name, change=None, final=False, near=None, wait=None, stop=False, wa
         drawing = dict(doing=now.get("doing", "starting"), drawn=now.get("drawn", 0), of=now.get("new", 0), **({"seconds_left": left} if left else {}))
         about = f", about {max(1, round(left/60))} min left" if left else ""
         if older:
-            return dict(answer, drawing=drawing, do=f"The full size is being drawn as the film was before its last change{about}. It is left to finish, and after that next draws the change. To draw the change now, run stop first.",
+            return dict(answer, drawing=drawing, do=f"The full size is being drawn as the film was before its last change{about}. It is left to finish{' for whoever waits for it' if change else ''}, and after that next draws the change. To draw the change now, run stop first.",
                         next=go(), stop=go(stop=True))
         return dict(answer, drawing=drawing, do=("The full size is being drawn. " if final else "")+f"It goes on drawing by itself{about}. Run next to see how far it is.", next=go(**more))
     if "stopped" in done:
@@ -1267,7 +1272,8 @@ def advance(name, change=None, final=False, near=None, wait=None, stop=False, wa
         answer["picture"] = {"tool": "ashen_bring", "arguments": {"picture": lively["place"]}} if way == "mcp" else {"action": "bring", "picture": lively["place"]} if way == "call" else f"./run.sh agent bring {lively['place']}"
     if final:
         give = " ".join(f"{answer[k]} is the {w}." for k, w in (("share", "copy to share"), ("phone", "small one for a phone")) if answer.get(k, answer["movie"]) != answer["movie"])
-        return dict(answer, ready=True, do=f"Finished. Look at the sheet once more, then give the person {answer['movie']}. {give}".strip(), next=go(final=True))
+        since = " Another run of Ashen has changed the film since, and next draws it as it is now." if {**read(listed), "fine": 0} != {**film.doc, "fine": 0} else ""
+        return dict(answer, ready=True, do=f"Finished. Look at the sheet once more, then give the person {answer['movie']}. {give}".strip()+since, next=go(final=True))
     return dict(answer, ready=True, do=("Look at the sheet. Change a shot by its name as in `change`: its camera, its length, or null to leave it out. The order is the order of the list. To put right what a picture shows, such as an outline or the eyes, run `picture` with its place. Only what changed is drawn again. " if lively else "Look at the sheet and compare every shot with what you wanted. Change a shot's file and run film again to redraw only that. ")
                 + ("Read `found` too. " if found else "")+"When it is right, run next for the full size.", next=go(final=True))
 
