@@ -3,6 +3,7 @@
 `./run.sh agent bring robot.glb` reads the file once, finds its pictures, stands it
 on the floor and draws a sheet of it from four sides and in each of its clips.
 What it made lives in takes/models/NAME and opens in a moment after that."""
+from contextlib import contextmanager
 from hashlib import sha256
 import json
 import os
@@ -24,7 +25,7 @@ from .schema import Problem
 HOME = TAKES/"models"
 NAME = r"^[a-z0-9][a-z0-9_-]{0,39}$"
 KINDS = tuple(model_.READERS)                       # how the files end that Ashen reads
-FORMAT = 1                                          # goes up when what is kept changes
+FORMAT = 2                                          # goes up when what is kept changes
 KNOBS = {"turn", "height", "materials", "pictures", "vertex_colors", "keep_origin", "without_pictures"}
 LOOKS = {*paint.ROLES, "color", "roughness", "metallic", "see_through", "glows", "normals"}
 _open = {}
@@ -44,28 +45,57 @@ def names():
     return sorted(p.parent.name for p in HOME.glob("*/model.json"))
 
 
+@contextmanager
+def alone():
+    """One at a time may read or replace what is kept. The helpers of a film all come for a changed model at once."""
+    import fcntl
+    if HOME.is_symlink() or HOME.parent.is_symlink():
+        raise Problem("model", "Use a local, unlinked takes/models directory")
+    HOME.mkdir(parents=True, exist_ok=True)
+    with open(HOME/".lock", "w") as file:
+        fcntl.flock(file, fcntl.LOCK_EX)
+        yield
+
+
+def stamp(p):
+    return [p.stat().st_size, p.stat().st_mtime_ns] if p.is_file() else None
+
+
+def same(source):
+    """Whether a file and all that lay beside it are as they were when it was read. Opens each,
+    as a film notes what Python opens, to draw a shot again when it changes."""
+    marks = {source["path"]: source["mark"], **source.get("beside", {})}
+    for p in marks:
+        try:
+            open(p, "rb").close()
+        except OSError:
+            pass
+    return all(stamp(Path(p)) == m for p, m in marks.items())
+
+
 def load(name):
     """A model by its name, or by the path of its file."""
     if not LIBRARY.exists():
         raise RuntimeError("Models from other programs need the Mac renderer. Run ./run.sh setup on an Apple Silicon Mac")
     if str(name).lower().endswith(KINDS):
         name = take_in(Path(name).expanduser())[0]
-    here = folder(name)
-    stamp = (here/"model.json").stat().st_mtime_ns
-    if name in _open and _open[name][0] == stamp:
-        return _open[name][1]
-    saved = json.loads((here/"model.json").read_text())
-    if saved["format"] != FORMAT:
-        source = Path(saved["source"]["path"])
-        if not source.is_file():
-            raise Problem("model", f"{name} was brought in by an earlier Ashen. Run ./run.sh agent bring on its file again")
-        take_in(source, name=name)
+    with alone():
+        here = folder(name)
+        mark = (here/"model.json").stat().st_mtime_ns
+        if name in _open and _open[name][0] == mark:
+            return _open[name][1]
+        saved = json.loads((here/"model.json").read_text())
+        again = saved["format"] != FORMAT and same(saved["source"])         # an earlier Ashen read it. Without its file, what that one kept still plays
+        if not again:
+            with np.load(here/"arrays.npz", allow_pickle=False) as z:
+                arrays = {k: z[k] for k in z.files}
+            paints = paint.restore(here, saved["paints"])
+    if again:
+        take_in(saved["source"]["path"], name=name)
         return load(name)
-    with np.load(here/"arrays.npz", allow_pickle=False) as z:
-        arrays = {k: z[k] for k in z.files}
-    made = model_.Model(saved["meta"], arrays, paint.restore(here, saved["paints"]), saved["place"])
+    made = model_.Model(saved["meta"], arrays, paints, saved["place"])
     made.report = saved["report"]
-    _open[name] = stamp, made
+    _open[name] = mark, made
     return made
 
 
@@ -119,15 +149,13 @@ def stand(made, own):
     return place, size
 
 
+@alone()
 def take_in(path, change=None, height=None, name=None):
     """Read a file, or read it again when it or its settings changed. Returns its name and what was kept."""
     path = Path(path)
     if not path.is_file():
         raise Problem("model", f"No file at {path}")
     path = path.resolve()
-    def stamp(p):
-        return [p.stat().st_size, p.stat().st_mtime_ns] if p.is_file() else None
-
     mark = stamp(path)
     if name is None:
         base = re.sub(r"[^a-z0-9_-]+", "-", path.stem.lower()).strip("-_")[:36] or "model"
@@ -136,7 +164,7 @@ def take_in(path, change=None, height=None, name=None):
             n += 1
             name = f"{base}-{n}"
     here = HOME/name
-    if any(p.is_symlink() for p in (HOME.parent, HOME, here)):
+    if here.is_symlink():
         raise Problem("model", "Use a local, unlinked takes/models directory")
     saved = json.loads((here/"model.json").read_text()) if (here/"model.json").is_file() else None
     own = dict(saved["own"]) if saved else {}
@@ -158,8 +186,7 @@ def take_in(path, change=None, height=None, name=None):
     if height:
         own["height"] = height
     checked(own)
-    if saved and saved["format"] == FORMAT and saved["source"]["mark"] == mark and saved["own"] == own and not change \
-            and all(stamp(Path(p)) == m for p, m in saved["source"].get("beside", {}).items()):
+    if saved and same(saved["source"]) and saved["format"] == FORMAT and saved["own"] == own and not change:
         return name, saved
     try:
         beside.asked.clear()
@@ -169,7 +196,6 @@ def take_in(path, change=None, height=None, name=None):
         place, size = stand(plain, own)
         if size.max() == 0:
             raise Broken("There is no surface to see in this file: it has no size")
-        HOME.mkdir(parents=True, exist_ok=True)
         fresh = Path(tempfile.mkdtemp(prefix=".new-", dir=HOME))
         kept = [paint.store(fresh, k, *paint.pack(q, tile)) for k, (q, tile) in enumerate(paints)]
     except Broken as e:
@@ -211,13 +237,17 @@ def stage(name, box, looks, aspect="wide", duration=4.):
     if not np.abs(eye).max() < 10000:
         raise Problem("height", f"{name} needs {size.max():,.0f} m of room, more than a scene has. Give its height in metres, such as 1.8")
     rnd = lambda v: round(float(v), 5)
-    ground = min(500, max(.001, rnd(max(far, around)*6)))  # a box reaches this far to each side
-    thick = max(.001, rnd(ground*.01))
+    reach = max(far, around)*6
+    ground = min(500, max(.001, rnd(reach)))               # a box reaches this far to each side, and a group of one further
+    thick = min(500, max(.001, rnd(reach*.01)))
+    floor = {"shape": "box", "material": "floor", "casts_shadow": False, "scale": [ground, ground, thick]}
+    if reach > 500:
+        floor = {"objects": {"floor": floor}, "scale": [rnd(reach/500), rnd(reach/500), 1]}
     return {"version": "1", "duration": duration, "aspect": aspect,
             "camera": {"eye": [rnd(v) for v in eye], "target": [rnd(v) for v in centre], "fov": 24},
             "light": {"direction": [-.5, -.7, .8], "power": 1.7, "ambient": .5, "fog": 0},
             "materials": {"floor": {"color": "#8f9c98", "roughness": .9}},
-            "objects": {"ground": {"shape": "box", "material": "floor", "casts_shadow": False, "position": [rnd(centre[0]), rnd(centre[1]), rnd(min(low[2], 0)-thick-.002*size.max())], "scale": [ground, ground, thick]},
+            "objects": {"ground": {**floor, "position": [rnd(centre[0]), rnd(centre[1]), rnd(min(low[2], 0)-thick-.002*size.max())]},
                         "model": {"shape": "model", "model": name, "material": "floor", **looks}}}
 
 

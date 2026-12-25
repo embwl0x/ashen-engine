@@ -17,6 +17,7 @@ import numpy as np
 from PIL import Image
 from scipy.ndimage import map_coordinates
 from scipy.spatial import cKDTree
+from scipy.spatial.transform import Rotation
 
 from . import glb, usd
 from .glb import TURN, Clip, Piece, Stage, apart, eight, linear, quaternions, srgb
@@ -182,11 +183,12 @@ class Rig:
         elif move == "idle": long = 8.; times = np.linspace(0, long, int(long*RATE)+1); do = ()
         else: long = ONCE[move]; do = [{"move": move, "from": .1, "to": long-.3}]; times = at = np.linspace(0, long, int(np.ceil(long*RATE))+1)
         P, R = (np.stack(v) for v in zip(*([self.stands(t, (), float(np.sin(np.pi*t/long)**2)**.5) for t in times] if move == "idle" else [self.stands(t, do) for t in at])))
-        if move in AROUND: P[-1], R[-1] = P[0], R[0]
         out = Clip(move, float(long), loop=move in AROUND or move == "idle", speed=round(float({"walk": m.pace, "run": m.dash}[move]), 3) if move in ("walk", "run") else 0.); self.play(out, times, P, R); return out
 
     def play(self, clip, times, P, R):
         M, L = self.locals(P, R); times = times.astype("f4")
+        if clip.loop:                                                    # what is still off where it ends, such as a tail with a beat of its own, is made up along the way
+            u = (times/times[-1])[:, None]; M = M+u[..., None]*(M[0]-M[-1]); off = Rotation.from_matrix(L[-1].transpose(0, 2, 1) @ L[0]).as_rotvec(); L = L @ Rotation.from_rotvec((u[..., None]*off).reshape(-1, 3)).as_matrix().reshape(L.shape)
         for b in self.order: node = self.nodes[b]; track(clip, node, times, self.stage.nodes[node], M[:, b], quaternions(L[:, b]))
 
     def can(self): return [m for m in (self.s.mover.can() if hasattr(self.s, "mover") else []) if m in AROUND or m in ONCE or m == "idle" and hasattr(self.s, "alive")]
@@ -268,7 +270,7 @@ class Out:
             if key not in meshes:
                 if q["still"]: m = M.meshes[k, paint]; p, n = m.positions @ TURN.T, m.normals @ TURN.T
                 if q["bent"]:
-                    if f"{k}.skin" in M.arrays: s = M.arrays[f"{k}.skin"]; ways = s.shape[1]//2; order = np.argsort(-s[:, ways:].astype(int), 1, kind="stable")[:, :4]; joints, weights = (np.pad(np.take_along_axis(a, order, 1), ((0, 0), (0, max(0, 4-ways)))) for a in (s[:, :ways], s[:, ways:])); weights = shares(weights.astype(float)); joints = np.where(weights > 0, joints, 0); joints = joints.astype("u2")
+                    if f"{k}.skin" in M.arrays: s = M.arrays[f"{k}.skin"]; ways = s.shape[1]//2; weights = shares(s[:, ways:].astype(float)); joints = np.where(weights > 0, s[:, :ways], 0).astype("u2")
                     if f"{k}.steps" in M.arrays:
                         for c, full, first, count in M.arrays[f"{k}.steps"]: row = M.arrays[f"{k}.looks"][int(first):int(first+count)]; shapes.append((row["at"], row["p"], row["n"])); names.append(M.shapes[int(c)]+("" if full == max(r[1] for r in M.arrays[f"{k}.steps"] if r[0] == c) else f" {full:g}"))
                 meshes[key] = stage.put(q["name"], [Piece(np.asarray(p, "f4"), np.asarray(n, "f4"), corners.reshape(-1, 3), looks[paint], uv, ink, joints, weights, shapes)], names)
@@ -362,8 +364,9 @@ class Out:
                 body = shot.models[key]; _, play = self.model(body, key+"_"+item["model"], node, False)
                 if play: play(clip, times, self.turned(body, item, there, times))
             elif shape == "place":
-                for part, mesh, bright, shift in shot.places[key].at(0., item.get("life", 1), item.get("only"), item.get("without", ()), item.get("blinks")): mesh = still(mesh); look = self.painted(mesh.paint, f"{key}_{part}"); q = stage.looks[look]; q.unlit = True; q.color = (*(np.array(q.color[:3])*bright), q.color[3]); stage.add(f"{key}_{part}", node, move=tuple(TURN @ np.asarray(shift, float)), mesh=stage.put(f"{key}_{part}", [plain(mesh, look)]))
+                for part, mesh, bright, shift in shot.places[key].at(0., item.get("life", 1), item.get("only"), item.get("without", ()), item.get("blinks")): mesh = still(mesh); look = self.painted(mesh.paint, f"{key}_{part}"); q = stage.looks[look]; q.unlit, q.finish = True, None; q.color = (*(np.array(q.color[:3])*bright), q.color[3]); stage.add(f"{key}_{part}", node, move=tuple(TURN @ np.asarray(shift, float)), mesh=stage.put(f"{key}_{part}", [plain(mesh, look)]))
                 self.say(f"{key} is a place from a picture. It comes along as it stands at the start.")
+                if shot.places[key].reading.get("flow"): self.say(f"The light that runs along the streaks of {key} is Ashen's own.")
             else:
                 mesh = seen[k].mesh; look = item["material"], repr(item.get("glow", 0)) if shape == "picture" else None, id(mesh) if hasattr(mesh, "surface") or shape == "picture" or seen[k].material.transmission and not seen[k].material.thickness else None
                 if hasattr(mesh, "surface"): piece = small(stage, [(mesh.positions, mesh.normals, mesh.surface, mesh.corners, None, None)], self.asked or (FULL if shape == "person" else WANT), key)
@@ -467,6 +470,8 @@ def export(what, format="glb", triangles=None, full=False, move=None, kind=None,
     """Write one thing as a file for other programs. `what` is a name, or a scene as data."""
     from . import places
     from .agent import decode, own_pictures
+    from .cloth import LIBRARY
+    from .place import AWAY
     begun = perf_counter(); out = Out(FULL if full else triangles, move); name, given = what, what
 
     def ask(**q):
@@ -480,7 +485,9 @@ def export(what, format="glb", triangles=None, full=False, move=None, kind=None,
         chosen, take = "scene", lambda o: o.scene(what, name)
     else:
         found = kinds(name)
-        if not found and name in places.names(): raise Problem("name", f"{name} is a place from a picture. Export a scene with it, such as the revision bring answers with")
+        if not found and name in places.names():
+            if not LIBRARY.exists() and not (places.folder(name)/"built.json").is_file(): raise Problem("name", f"{name} is a place from a picture. {AWAY}")
+            raise Problem("name", f"{name} is a place from a picture. Export a scene with it, such as the revision bring answers with")
         if not found: raise Problem("name", f"Nothing here is called {name}. {here()}")
         if kind and kind not in found: raise Problem("kind", f"{name} is not a {kind} here. It is a {' and a '.join(found)}")
         if len(found) > 1 and not kind: raise Problem("kind", f"{name} is a {' and a '.join(found)} here. Say which one with kind")

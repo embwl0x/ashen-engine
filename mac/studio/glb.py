@@ -36,7 +36,7 @@ class Piece:
     look: int
     uv: np.ndarray = None
     ink: np.ndarray = None                               # linear colours, with what is solid as the fourth
-    bones: np.ndarray = None
+    bones: np.ndarray = None                             # four for every point, or eight, the ones that hold it most first
     weights: np.ndarray = None                           # shares of 65535
     shapes: list = field(default_factory=list)
 
@@ -191,7 +191,7 @@ def write(stage, path, author="Ashen Engine"):
             n = q.n/np.maximum(np.linalg.norm(q.n, axis=1, keepdims=True), 1e-12); n = np.where(np.linalg.norm(n, axis=1, keepdims=True) < .5, [0, 1, 0], n); own = {"POSITION": out.numbers(q.p, 34962, ends=True), "NORMAL": out.numbers(n.astype("f4"), 34962)}
             if q.uv is not None: own["TEXCOORD_0"] = out.numbers(q.uv, 34962)
             if q.ink is not None: own["COLOR_0"] = out.numbers(np.uint16(np.clip(q.ink, 0, 1)*65535+.5), 34962, "u2", True)
-            if q.bones is not None: kind = "u1" if q.bones.max(initial=0) < 256 else "u2"; own["JOINTS_0"] = out.numbers(np.asarray(q.bones), 34962, kind); own["WEIGHTS_0"] = out.numbers(q.weights, 34962, "u2", True)
+            if q.bones is not None: kind = "u1" if q.bones.max(initial=0) < 256 else "u2"; [own.update({f"JOINTS_{k//4}": out.numbers(q.bones[:, k:k+4], 34962, kind), f"WEIGHTS_{k//4}": out.numbers(q.weights[:, k:k+4], 34962, "u2", True)}) for k in range(0, q.bones.shape[1], 4)]
             row = {"attributes": own, "indices": out.numbers(np.asarray(q.f).reshape(-1), 34963, "u4" if len(q.p) > 65535 else "u2"), "material": q.look, "mode": 4}
             if shapes: row["targets"] = [{"POSITION": out.numbers(P, 34962, ends=True), "NORMAL": out.numbers(N, 34962)} for P, N in (spread(s, len(q.p)) for s in q.shapes)]
             rows.append(row)

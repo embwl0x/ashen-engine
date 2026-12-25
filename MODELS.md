@@ -66,7 +66,7 @@ In JSON a model is one object.
 
 - `clip` is one name, or a list with `from` and `to` in seconds of the scene. `start` is where in the clip it begins, `speed` how fast it runs, `loop` whether it repeats and `blend` how long it takes over from the one before. `"none"` holds the pose it was built in. Without `clip` it plays its first one.
 - `shapes` sets face shapes from 0 to 1. Move one over time with a track such as `"objects.robot.shapes.Smile": [[0, 0], [1, 1]]`.
-- `pose` turns bones in degrees, on top of the clip.
+- `pose` turns bones in degrees, on top of the clip. It also turns parts without bones, such as a lid or a wheel, by their name.
 - Position, rotation and scale move with [tracks](STUDIO.md#scene-format) as they do for any object. It keeps its own colors, whatever `material` says.
 
 In Python use [`s.model`](STUDIO.md#python-shots).
@@ -132,7 +132,7 @@ What stays here:
 
 - Light inside skin, pores, the shine of hair, brushed lines on metal and your own Metal shaders. Other programs draw the plain surface.
 - The sun, the sky, lamps, sparks, smoke, dust and spray.
-- A `person` from a JSON scene, water and reeds come along as they stand at the start. A sculpture made with `--start person` has bones and walks.
+- A `person` from a JSON scene, water, reeds and a place from a picture come along as they stand at the start. A sculpture made with `--start person` has bones and walks.
 - A material that changes during a scene keeps how it starts, and a camera that zooms keeps its first zoom.
 - A `.usdz` has no face shapes and no cameras. Glass is only see-through there.
 - The move `turn`, which only changes the way a figure faces.

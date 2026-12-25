@@ -6,6 +6,7 @@ there, and the files it names are only read from its own folder.
 import base64
 from functools import lru_cache
 import json
+import re
 import struct
 from urllib.parse import unquote_to_bytes
 
@@ -282,6 +283,15 @@ def curves(file, sampler, width):
     return t, v, {"STEP": 0, "LINEAR": 1, "CUBICSPLINE": 2}[how], slopes
 
 
+def aim(channel):
+    """The node a channel moves and what of it. A pointer says both in one line."""
+    to = channel["target"]
+    said = to.get("extensions", {}).get("KHR_animation_pointer", {}).get("pointer")
+    if m := re.fullmatch(r"/nodes/(\d+)/(translation|rotation|scale|weights)", str(said)):
+        return int(m[1]), m[2]
+    return to.get("node"), to["path"]
+
+
 def moves(file, nodes, begin, weights, stem):
     """Every clip. `begin` says where the shapes and the fourth numbers of turns start among the channels."""
     out, notes = [], []
@@ -289,7 +299,7 @@ def moves(file, nodes, begin, weights, stem):
     for a, name in zip(file.all("animations"), named):
         rows = []
         for c in a["channels"]:
-            node, path = c["target"].get("node"), c["target"]["path"]
+            node, path = aim(c)
             if node is None:
                 notes.append("Clips that move something other than nodes and face shapes are left out")
                 continue
@@ -310,10 +320,14 @@ def moves(file, nodes, begin, weights, stem):
                 v[1:] *= np.cumprod(np.where((v[1:]*v[:-1]).sum(1) < 0, -1, 1))[:, None]
                 angle = np.append(np.arccos(np.clip((v[1:]*v[:-1]).sum(1), -1, 1)), 0)
                 mode, slopes = np.where(angle > 1e-4, 4, 1), np.stack((angle, 0*angle), 1)[..., None].repeat(4, 2)
+            elif path == "rotation" and mode == 2:           # both signs of a key are one turn. Where the wrong one meets the key before it, the bend between them shrinks to nothing
+                wide, sign = np.diff(t)[:, None]/8, np.ones(len(t))
+                sign[1:] = np.cumprod(np.where(((v[:-1]/2+wide*slopes[:-1, 0])*(v[1:]/2-wide*slopes[:-1, 1])).sum(1) < 0, -1, 1))
+                v, slopes = v*sign[:, None], slopes*np.stack((sign, np.append(sign[1:], 1)), 1)[..., None]
             mode = np.broadcast_to(mode, len(t))
             rows += [(ch, 0, (t, v[:, k], mode, slopes[:, 0, k], slopes[:, 1, k], np.full((len(t), 2), 1/3))) for k, ch in enumerate(where)]
         if rows:
-            out.append(clip(name, named, stem, out, 0, 0, [(1., False)], rows))
+            out.append(clip(name, named, stem, out, 0, max(k[0][-1] for _, _, k in rows), [(1., False)], rows))      # glTF counts from 0, and what starts later waits
     return out, notes
 
 
@@ -323,8 +337,9 @@ def poses(file, meshes, nodes):
     played = {}
     for i, a in enumerate(file.all("animations")):
         for c in a["channels"]:
-            if c["target"]["path"] == "weights" and "node" in c["target"]:
-                played.setdefault(c["target"]["node"], []).append((i, a["samplers"][whole(c["sampler"])]))
+            node, path = aim(c)
+            if path == "weights" and node is not None:
+                played.setdefault(node, []).append((i, a["samplers"][whole(c["sampler"])]))
     channels, names, amounts, known = {}, [], [], {}
     for i, node in enumerate(nodes):
         mesh = meshes[node["mesh"]] if "mesh" in node else {}
