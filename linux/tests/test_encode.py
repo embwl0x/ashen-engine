@@ -191,6 +191,41 @@ class RealMovies(Fresh):
         expected = [f[18, 32] for f in media.frames(movie, 64, 36)]
         np.testing.assert_allclose(centers, expected[36:45], atol=2)
 
+    def test_join_keeps_video_when_subtitles_come_first(self):
+        source = self.folder / "plain.mp4"
+        frames = [np.full((36, 64, 3), i*16, np.uint8) for i in range(12)]
+        encode.write(source, frames, 24, 64, 36)
+        subtitle = self.folder / "words.srt"
+        subtitle.write_text("1\n00:00:00,000 --> 00:00:00,400\nTest\n")
+        other = self.folder / "other.mp4"
+        encode.write(other, frames[::-1], 24, 64, 36)
+        captioned = self.folder / "captioned.mp4"
+        media.run(["-i", other, "-i", subtitle, "-map", "1:s", "-map", "0:v",
+                   "-c:v", "copy", "-c:s", "mov_text", captioned])
+        for i, order in enumerate(([source, captioned], [captioned, source])):
+            with self.subTest(first=order[0].name):
+                movie = self.folder / f"joined-{i}.mp4"
+                media.join(order, movie)
+                self.assertEqual(media.info(movie)["frames"], 24)
+                expected = [f for clip in order for f in media.frames(clip, 64, 36)]
+                np.testing.assert_array_equal(list(media.frames(movie, 64, 36)), expected)
+
+    def test_join_rejects_short_output_even_on_success(self):
+        source = self.folder / "plain.mp4"
+        encode.write(source, [np.zeros((36, 64, 3), np.uint8)]*4, 24, 64, 36)
+        movie = self.folder / "joined.mp4"
+        popen = subprocess.Popen
+
+        def short(args, **kwargs):
+            if str(args[-1]).endswith("joined.mp4"):
+                args = [*args[:-1], "-frames:v", "5", args[-1]]
+            return popen(args, **kwargs)
+
+        with patch.object(subprocess, "Popen", short), self.assertRaisesRegex(RuntimeError, "5 of 8"):
+            media.join([source, source], movie)
+        self.assertFalse(movie.exists())
+        self.assertFalse(list(self.folder.glob(".media-*")))
+
     def test_join_preserves_frames_with_different_track_clocks(self):
         def decoded(path):
             return media.run(["-i", path, "-map", "0:v:0", "-fps_mode", "passthrough",

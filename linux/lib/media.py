@@ -28,17 +28,24 @@ def run(args, level="error", **options):
     return result
 
 
-def look(path):
-    """Read a file's index: `info`, the time of every frame, the clock they use and the codec's settings."""
+def _probe(path):
     path = Path(path)
     if not path.is_file():
         raise Problem("file", f"There is no file at {path}")
     try:
-        result = run(["-i",path.absolute(),"-map","0:V:0?","-map","0:a:0?","-c","copy","-f","framecrc","-"], "info")
+        return run(["-i",path.absolute(),"-map","0:V:0?","-map","0:a:0?","-c","copy","-f","framecrc","-"], "info")
     except RuntimeError as exc:
         if "Install" in str(exc):
             raise
         raise Problem("file", f"{path.name} is not a movie or sound file that FFmpeg can open") from None
+
+
+def look(path):
+    """Read a file's index: `info`, the time of every frame, the clock they use and the codec's settings."""
+    return _index(_probe(path))
+
+
+def _index(result):
     text = result.stdout.decode()
     kinds = re.findall(r"#media_type \d+: (\w+)", text)
     head = lambda key: re.search(rf"#{key} 0: (\S+)", text)[1]
@@ -131,7 +138,16 @@ def sound(path, rate=48000, *, start=0, seconds=np.inf):
 def join(paths, dest, sound=None):
     """Put movies end to end without touching a frame. `sound` is stereo at 48 kHz, whole or in blocks."""
     dest = Path(dest)
-    movies = [look(path) for path in paths]
+    movies = []
+    video_first = []
+    for path in paths:
+        probe = _probe(path)
+        movies.append(_index(probe))
+        # Concat matches streams by position. If FFmpeg cannot confirm that
+        # the selected picture is stream zero, isolate it before joining.
+        mapping = probe.stderr.rpartition(b"Stream mapping:")[2]
+        video_first.append(mapping.lstrip().startswith(b"Stream #0:0 -> #0:0 (copy)"))
+        del probe
     if not movies or not movies[0][0]["width"]:
         raise RuntimeError("There are no frames to join.")
     first,_,scale,settings = movies[0]
@@ -149,7 +165,7 @@ def join(paths, dest, sound=None):
             names = []
             for i, (path, (_, _, clock, _)) in enumerate(zip(paths, movies)):
                 path = Path(path).absolute()
-                if clock != scale:
+                if clock != scale or not video_first[i]:
                     aligned = staging.with_suffix(f".{i}.mov")
                     run(["-i", path, "-map", "0:V:0", "-c:v", "copy",
                          "-video_track_timescale", scale, aligned])
@@ -202,6 +218,15 @@ def join(paths, dest, sound=None):
                 if broken and not reason:
                     reason = "The encoder stopped accepting sound early."
                 raise RuntimeError(("FFmpeg could not join these movies. "+reason[-300:]).strip())
+
+        if len(movies) > 1:
+            # A successful concat can still silently drop packets. Count the
+            # staged video packets without decoding or building another index.
+            expected = sum(m["frames"] for m, *_ in movies)
+            packets = run(["-i", staging.absolute(), "-map", "0:V:0", "-c:v", "copy", "-f", "framecrc", "-"])
+            actual = packets.stdout.count(b"\n0,")
+            if actual != expected:
+                raise RuntimeError(f"FFmpeg joined {actual} of {expected} video frames.")
 
     publish(dest, write, (".mp4",".mov",".mkv"))
 
