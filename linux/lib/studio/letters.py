@@ -5,6 +5,7 @@ the one it carries. Solid letters use the same font choices and extrude their ou
 """
 from difflib import get_close_matches
 from functools import cache
+from io import BytesIO
 import os
 from pathlib import Path
 import re
@@ -73,9 +74,11 @@ def face(name):
 
 
 @cache
-def opened(which, size):
+def opened(which, size, turned=False):
+    """A font at a size. The one Pillow carries takes a direction only when it is `turned` over to the engine that knows one."""
     if which is None:
-        return ImageFont.load_default(size)
+        font = ImageFont.load_default(size)
+        return ImageFont.truetype(BytesIO(font.font_bytes), size, layout_engine=ImageFont.Layout.RAQM) if turned else font
     file, index, style = which
     font = ImageFont.truetype(file, size, index)
     if style:
@@ -172,13 +175,13 @@ def cover(text, font, align, spacing, line, high, fine=FINE):
         parts = _parts(words, own, spacing)
         for which, some, direction in parts:
             runs.append((row, x, which, some, direction))
-            x += opened(which, em).getlength(some, direction=direction)+spacing*high*fine
+            x += opened(which, em, direction is not None).getlength(some, direction=direction)+spacing*high*fine
         wide = max(0, x-spacing*high*fine if parts else 0)
         shift = -wide*{"left": 0, "center": .5, "right": 1}[align]
         runs = [(r, a+shift if r == row else a, *rest) for r, a, *rest in runs]
     if not runs:
         return np.zeros((2, 2), "f4"), high+1, 1
-    boxes = np.array([np.add(opened(which, em).getbbox(some, anchor="ls", direction=direction), np.tile([x, row*line*em], 2)) for row, x, which, some, direction in runs])
+    boxes = np.array([np.add(opened(which, em, direction is not None).getbbox(some, anchor="ls", direction=direction), np.tile([x, row*line*em], 2)) for row, x, which, some, direction in runs])
     low, top = np.floor(boxes[:, :2].min(0)/fine).astype(int)-2, np.ceil(boxes[:, 2:].max(0)/fine).astype(int)+2
     w, h = (top-low).tolist()
     if w*h*fine*fine > 4e8:
@@ -188,7 +191,7 @@ def cover(text, font, align, spacing, line, high, fine=FINE):
     sheet = Image.new("L", (w*fine, h*fine))
     draw = ImageDraw.Draw(sheet)
     for row, x, which, some, direction in runs:
-        draw.text((x-low[0]*fine, row*line*em-low[1]*fine), some, 255, opened(which, em), "ls", direction=direction)
+        draw.text((x-low[0]*fine, row*line*em-low[1]*fine), some, 255, opened(which, em, direction is not None), "ls", direction=direction)
     ink = np.asarray(sheet, "f4").reshape(h, fine, w, fine).mean((1, 3))/255
     rows, columns = np.flatnonzero(ink.max(1)), np.flatnonzero(ink.max(0))
     if not len(rows):

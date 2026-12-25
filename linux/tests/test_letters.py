@@ -63,6 +63,16 @@ class FlatTitles(unittest.TestCase):
                     with self.subTest(text=text, spacing=spacing):
                         np.testing.assert_array_equal(mask(text, spacing), mask(expected, spacing))
 
+    def test_mixed_directions_without_a_font_of_its_own(self):
+        from studio import type_mesh
+        if type_mesh._bidi() is None or not letters.features.check("raqm"):
+            self.skipTest("Needs FriBidi and RAQM")
+        # Pillow's own font draws the Latin part on a computer without any other.
+        with patch.object(type_mesh, "instead", return_value=None), patch.object(letters, "instead", return_value=None), \
+                patch.object(letters, "face", return_value=None):
+            for spacing in (0, .12):
+                self.assertGreater(letters.cover("Shalom אב 12", letters.FONT, "center", spacing, 1.3, 42)[0].max(), .9)
+
     def test_spaced_arabic_word_keeps_its_joins(self):
         font = "DejaVu Sans"
         which = letters.fonts()[0].get(letters.plain(font))
