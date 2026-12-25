@@ -237,7 +237,8 @@ class Grip:
 
     What a body does now follows from what it did before: a hand keeps the way it took a prop, and nobody jumps
     from one good pose to another. So a hold is worked out from its start, a quarter of a second at a time, and
-    every moment lies on a smooth line through that. `ask` tells the arms and how far somebody sits at any time."""
+    every moment lies on a smooth line through that. `ask` tells the arms and how far somebody sits at any time.
+    Where it cannot tell about the start, a moment is worked out by itself, so it never matters which one came first."""
     pace = .25
 
     def __init__(self, ask):
@@ -254,9 +255,12 @@ class Grip:
         """The easiest of the ways to take it. The back of a hand has little room beside the prop."""
         key = label,hold.start
         if key not in self.taken:
-            arms,seated = self.about(hold.start,[label]) or now
+            start = self.about(hold.start,[label])
+            arms,seated = start or now
             arm = arms[label]
             costs = [settle([arm],[way],seated)[1]+(1 if back else 0) for way,(_,back) in enumerate(arm.ways[:2 if arm.free else 4])]
+            if not start:
+                return int(np.argmin(costs))
             self.taken[key] = int(np.argmin(costs))
         return self.taken[key]
 
@@ -266,10 +270,16 @@ class Grip:
         ways = [self.way(k,holds[k],now) for k in labels]
         first = max(h.start for h in some)
         low,high = max(h.start-h.blend for h in some),min(h.end+h.blend for h in some)
+        if first>=high:                                 # one hand lets go before the other is there
+            first = (low+high)/2
         done = self.lines.setdefault((*labels,*(h.start for h in some)),{})
         if not done:
-            arms,seated = self.about(first,labels) or now
-            done[0] = settle([arms[k] for k in labels],ways,seated)[0]
+            start = self.about(first,labels)
+            arms,seated = start or now
+            found = settle([arms[k] for k in labels],ways,seated)[0]
+            if not start:
+                return found
+            done[0] = found
         def knot(k):
             step = 1 if k>0 else -1
             for i in range(0,k,step):

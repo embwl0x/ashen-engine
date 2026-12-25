@@ -1,6 +1,6 @@
 """Small, trusted Python shot interface. Only the local CLI loads scripts."""
 from contextlib import redirect_stdout
-from functools import lru_cache
+from functools import cached_property, lru_cache
 from pathlib import Path
 import re
 import sys
@@ -392,16 +392,28 @@ class Script:
         return shader.encode()
 
     def grip(self, name):
-        """How a character holds things through this shot. Asked about another moment, the shot is built up to that character."""
+        """How a character holds things through this shot. Asked about another moment, the shot is built up to that character.
+        Something may hang from the hand of one who came before, so those are posed as they are. Anybody else is posed
+        for that moment alone, or two who are built in turns would ask about each other without end."""
         from .grasp import Asked, Grip
         def ask(t):
             t = min(max(t, 0), self.data["duration"])
+            others = lambda k: self.grip(k) if k in self.order[:self.order.index(name) if name in self.order else None] else Grip(lambda t: None)
             with redirect_stdout(sys.stderr):
                 try:
-                    self.build(Stage(t, self.data["duration"], lambda k: None if k == name else self.grip(k)), t)
+                    self.build(Stage(t, self.data["duration"], lambda k: None if k == name else others(k)), t)
                 except Asked as found:
                     return found.args
         return self.grips.setdefault(name, Grip(ask))
+
+    @cached_property
+    def order(self):
+        """The names of a shot as they are built at its start."""
+        from .grasp import Grip
+        stage = Stage(0, self.data["duration"], lambda k: Grip(lambda t: None))
+        with redirect_stdout(sys.stderr):
+            self.build(stage, 0)
+        return list(stage.meshes)
 
     def frame(self, time):
         stage = Stage(time, self.data["duration"], self.grip)
