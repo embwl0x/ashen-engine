@@ -162,10 +162,16 @@ inline float shape(const Scene &c, const Tape &t, const Use &use, V p, float &ga
     }
 }
 
+// A mirrored keep whose two sides lie apart is one stroke: what is inside either of them stays.
+inline bool paired(const ClayStroke &s) { return s.mode == KEEP && s.sharp; }
+inline float either(const Scene &c, const Tape &t, const Use &use, V p, float &gain) {
+    float v = shape(c, t, use, p, gain), other; return paired(c.s[use.i]) ? std::min(v, shape(c, t, use, V{-p.x, p.y, p.z}, other)) : v;
+}
+
 float field(const Scene &c, const Tape &t, int group, V p, float *look) {
     float d = 1e3f;
     for (const Use &use : t.of[group]) {
-        const ClayStroke &s = c.s[use.i]; float gain; float v = shape(c, t, use, p, gain);
+        const ClayStroke &s = c.s[use.i]; float gain; float v = either(c, t, use, p, gain);
         switch (s.mode) {
         case ADD:
             if (look && s.shape == WRAP && s.tint == 2) {                // a group sculpted alone brings its own colours
@@ -212,7 +218,7 @@ inline float middle(const Scene &c, const ClayStroke &s, V p, int i) {
 void prune(const Scene &c, const Tape &from, Tape &to, int group, V p, float r, float out, float in, float &cell, bool top) {
     const float near = r*SLACK; const auto &list = from.of[group]; auto &keep = to.of[group]; keep.clear();
     for (size_t k = list.size(); k--;) {
-        Use use = list[k]; const ClayStroke &s = c.s[use.i]; float g; const float v = shape(c, from, use, p, g), b = 1.25f*s.blend;
+        Use use = list[k]; const ClayStroke &s = c.s[use.i]; float g; const float v = either(c, from, use, p, g), b = 1.25f*s.blend;
         if (s.mode == ADD) { if (v-near >= out+b) continue; }
         else if (s.mode == CUT) { if (v-near >= in+b) continue; }
         else if (s.mode == KEEP) { if (-v-near >= in+b) continue; }
@@ -222,13 +228,13 @@ void prune(const Scene &c, const Tape &from, Tape &to, int group, V p, float r, 
         else if (s.mode == CUT) in = std::max(in, std::min(in+b, v+near+s.blend));
         else if (s.mode == KEEP) in = std::max(in, std::min(in+b, -v+near+s.blend));
         else if (s.mode != PAINT) { float e = fabsf(s.amount)*1.2f; out += e; in += e; }
-        if (s.shape == LIMB && use.to-use.from > 2) {                    // only the stretch of a path that can be the nearest one
+        if (s.shape == LIMB && use.to-use.from > 2 && !paired(s)) {                    // only the stretch of a path that can be the nearest one
             float far[512]; int n = std::min(512, use.to-use.from), lo = -1, hi = 0; float best = 1e9f;
             for (int j = 0; j < n; ++j) { far[j] = middle(c, s, p, use.from+j); best = std::min(best, far[j]); }
             for (int j = 0; j < n; ++j) if (far[j] <= best+2*near/simd_reduce_min(V{s.a[0], s.a[1], s.a[2]})) { if (lo < 0) lo = j; hi = j+1; }
             if (use.to-use.from <= 512) use = {use.i, use.from+lo, use.from+hi};
         }
-        if (s.shape == WEB && use.to-use.from > 1) {                     // only the rows of a net that can be the nearest ones
+        if (s.shape == WEB && use.to-use.from > 1 && !paired(s)) {                     // only the rows of a net that can be the nearest ones
             V q = {s.m[0]*p.x+s.m[1]*p.y+s.m[2]*p.z+s.m[3], s.m[4]*p.x+s.m[5]*p.y+s.m[6]*p.z+s.m[7], s.m[8]*p.x+s.m[9]*p.y+s.m[10]*p.z+s.m[11]}; const int w = int(s.a[1]); int lo = -1, hi = 0; float best = 1e9f, low[512]; const int n = std::min(512, use.to-use.from);
             for (int j = 0; j < n; ++j) { low[j] = 1e9f; for (int i = 0; i+1 < w; ++i) { const float *a = c.data+s.start+4*((use.from+j)*w+i); float e = simd_length(q-V{a[0], a[1], a[2]}); best = std::min(best, e); low[j] = std::min(low[j], e-a[3]); } }
             for (int j = 0; j < n; ++j) if (low[j] <= best+2*near) { if (lo < 0) lo = j; hi = j+1; }

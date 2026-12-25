@@ -192,7 +192,7 @@ struct CoreBone {
     float4 swell;      // x breathes the body out from its middle. For an upper arm y is how broadly it goes over into the trunk and z how far its shoulder has gone up
     float4 air;        // the wind it feels, and the time
     float4 round[2];   // the body around it at rest: both ends and how thick it is there
-    float4 shape;      // x how flat that is, y how much the air stirs by itself
+    float4 shape;      // x how flat that is, y how much the air stirs by itself, z how much thicker a garment under another one makes it
 };
 
 inline float3 coreTurn(float4 q, float3 v) { float3 t = 2.f*cross(q.xyz,v); return v+q.w*t+cross(q.xyz,t); }
@@ -238,8 +238,8 @@ inline void coreHang(CoreBind b, const device CoreBone *bones, uint count, float
         const device CoreBone &o = bones[k];
         if (o.shape.x <= 0.f) continue;
         const float4 here = coreBeside(o,place);
-        room = min(room,here.w);
-        out += exp(-max(here.w,0.f)/.03f)*here.xyz;
+        room = min(room,here.w-o.shape.z);
+        out += exp(-max(here.w-o.shape.z,0.f)/.03f)*here.xyz;
     }
     if (dot(out,out) > 1e-20f) {
         out = normalize(out);
@@ -255,7 +255,7 @@ inline void coreHang(CoreBind b, const device CoreBone *bones, uint count, float
         const device CoreBone &o = bones[k];
         if (o.shape.x <= 0.f) continue;
         const float4 here = coreBeside(o,place);
-        if (here.w < 0.f) place += max(min(coreRound(o,p).w,0.f)-here.w,0.f)*here.xyz;
+        if (here.w < o.shape.z) place += max(min(coreRound(o,p).w,o.shape.z)-here.w,0.f)*here.xyz;
     }
 }
 

@@ -4,6 +4,7 @@ A skeleton is a set of named limbs. A limb is a line of joints that grows on ano
 one that grows on nothing is the trunk. Every point of a body follows the bones it lies along, so
 skin, clothes, hair, horns and eyes all move by the same rule."""
 from concurrent.futures import ThreadPoolExecutor
+from copy import copy
 from hashlib import sha256
 import json
 
@@ -158,6 +159,10 @@ class Skeleton:
             self._round, self.flat = out, flat
         return self._round
 
+    def beyond(self, b, p):
+        """How far out of the body around bone b points at rest are."""
+        return around(np.concatenate((np.zeros((1, 15, 4), "f4"), self.round[b][None], np.full((1, 1, 4), self.flat[b])), 1), p[None])[1][0, :, 0]
+
     def told(self, t, R, T, late=None, swell=None, air=None, life=0.):
         """Bones as the GPU reads them, with all that hanging things need."""
         out = told(R, T, late, swell); out[:, 15:17] = self.round; out[:, 17, 0] = self.flat; out[:, 14, 3] = t; out[:, 17, 1] = .35*life
@@ -283,12 +288,13 @@ class Binding:
                 k = np.concatenate(k, 1); w[np.ix_(some_, held)] = have[some_, None]*k/np.maximum(k.sum(1, keepdims=True), 1e-12)
         list(POOL.map(some, cut)); return W
 
-    def bind(self, p, W=None, loose=0., whole=None, middle=None, fall=0., own=.5):
-        """Everything the GPU needs to move these points. `whole` numbers pieces that are too hard to bend.
+    def bind(self, p, W=None, loose=0., whole=None, middle=None, fall=0., own=.5, bends=None):
+        """Everything the GPU needs to move these points. `whole` numbers pieces that are too hard to bend,
+        except those marked in `bends`, or those with a joint inside where nothing is marked.
         What is `loose` swings, `fall` below what holds it, and `own` sets each lock apart from the next, from 0 to 1."""
         s = self.s; W = self.weights(p) if W is None else W
         if whole is not None:
-            n = whole.max()+1; size = np.maximum(np.bincount(whole, minlength=n), 1); mean = np.stack([np.bincount(whole, W[:, b], n) for b in range(W.shape[1])], 1)/size[:, None]; stiff = ~self.jointed(p, whole, n, mean); some = stiff[whole]; W = W.copy(); W[some] = mean[whole[some]]
+            n = whole.max()+1; size = np.maximum(np.bincount(whole, minlength=n), 1); mean = np.stack([np.bincount(whole, W[:, b], n) for b in range(W.shape[1])], 1)/size[:, None]; stiff = ~(self.jointed(p, whole, n, mean) if bends is None else bends); some = stiff[whole]; W = W.copy(); W[some] = mean[whole[some]]
         if W.shape[1] < 4: W = np.pad(W, ((0, 0), (0, 4-W.shape[1])))
         top = np.argpartition(-W, 3, axis=1)[:, :4]; w = np.take_along_axis(W, top, 1); w = w-np.partition(W, -5, axis=1)[:, -5:-4] if W.shape[1] > 4 else w; w[w < .002] = 0;   # what the fifth has is taken off the four, so none ever drops out at once
         w /= np.maximum(w.sum(1, keepdims=True), 1e-6)
@@ -339,6 +345,12 @@ def bent(p, bind, bones):
     return out
 
 
+def around(b, p):
+    """coreRound in Core.metal, for bones by points: the way out of the body around each bone, and how far out they are."""
+    flat = np.ones((len(b), 1, 3), "f4"); flat[:, 0, 1] = b[:, 17, 0]; u = b[:, None, 15, :3]*flat; v = b[:, None, 16, :3]*flat-u; q = p*flat-u; t = np.clip((q*v).sum(2, keepdims=True)/np.maximum((v*v).sum(2, keepdims=True), 1e-12), 0, 1); d = q-t*v; far = np.sqrt((d*d).sum(2, keepdims=True)); n = d*flat
+    return n/np.maximum(np.sqrt((n*n).sum(2, keepdims=True)), 1e-7), (far-(b[:, None, 15, 3:]*(1-t)+b[:, None, 16, 3:]*t))/b[:, None, 17, :1]
+
+
 def hung(p, bind, bones, place, rest):
     """coreHang in Core.metal: where something that hangs is."""
     size = lambda v: np.linalg.norm(v, axis=1, keepdims=True); w = bind["weight"]/np.float32(65535); B = bones[bind["bone"]]; fall, own, much = (x.astype("f4")[:, None] for x in (bind["fall"], bind["own"]/65535, bind["loose"])); down = np.float32([0, 0, -1])
@@ -347,18 +359,14 @@ def hung(p, bind, bones, place, rest):
     waves = np.stack((np.sin(i+3.1*y+2*z)+.6*np.sin(2.1*j+5*x), np.sin(j+2.7*z+3*x)+.6*np.sin(1.7*k+5*y), .5*np.sin(k+2.9*x+3*y)), 1)/1.6; wind = wind*(1+.4*waves[:, 1:2])+(stir+.3*speed)*waves; wind = wind*size(wind)/10*fall/(fall+.07)
     way = rest*(1-much)+down*much+much*(lag/fall+wind)+down*1e-4; lean = fall*(way/size(way)-rest); some = bones[bones[:, 17, 0] > 0]
 
-    def round_(b, p):                                                  # b bones by n points
-        flat = np.ones((len(b), 1, 3), "f4"); flat[:, 0, 1] = b[:, 17, 0]; u = b[:, None, 15, :3]*flat; v = b[:, None, 16, :3]*flat-u; q = p*flat-u; t = np.clip((q*v).sum(2, keepdims=True)/np.maximum((v*v).sum(2, keepdims=True), 1e-12), 0, 1); d = q-t*v; far = np.sqrt((d*d).sum(2, keepdims=True)); n = d*flat
-        return n/np.maximum(np.sqrt((n*n).sum(2, keepdims=True)), 1e-7), (far-(b[:, None, 15, 3:]*(1-t)+b[:, None, 16, 3:]*t))/b[:, None, 17, :1]
-
-    def beside(b, p): n, far = round_(b, (p-b[:, None, :3, 3]) @ b[:, :3, :3]); return n @ b[:, :3, :3].transpose(0, 2, 1), far
+    def beside(b, p): n, far = around(b, (p-b[:, None, :3, 3]) @ b[:, :3, :3]); return n @ b[:, :3, :3].transpose(0, 2, 1), far
     if len(some):
-        n, far = beside(some, place); out = (np.exp(-np.maximum(far, 0)/.03)*n).sum(0); out /= np.maximum(size(out), 1e-10); into = np.maximum(-(lean*out).sum(1, keepdims=True)-.4*np.maximum(far.min(0), 0), 0); long = np.maximum(size(lean), 1e-9)
+        n, far = beside(some, place); far = far-some[:, None, 17, 2:3]; out = (np.exp(-np.maximum(far, 0)/.03)*n).sum(0); out /= np.maximum(size(out), 1e-10); into = np.maximum(-(lean*out).sum(1, keepdims=True)-.4*np.maximum(far.min(0), 0), 0); long = np.maximum(size(lean), 1e-9)
         lean = (lean+into*out)*(1-.7*np.clip(into/long, 0, 1))
     place = place+lean
     if len(some):
-        for k in np.flatnonzero(beside(some, place)[1].min((1, 2)) < .05):  # those far from every point push nothing
-            b = some[k:k+1]; (n,), (now,) = beside(b, place); place = place+np.maximum(np.minimum(round_(b, p)[1][0], 0)-now, 0)*(now < 0)*n
+        for k in np.flatnonzero(beside(some, place)[1].min((1, 2)) < .05+some[:, 17, 2]):  # those far from every point push nothing
+            b = some[k:k+1]; over = b[0, 17, 2]; (n,), (now,) = beside(b, place); place = place+np.maximum(np.minimum(around(b, p[None])[1][0], over)-now, 0)*(now < over)*n
     return place
 
 
@@ -375,5 +383,23 @@ class Bent(Mesh):
     """A mesh at rest and the bones that bend it. Only the bones travel, and the GPU does the rest."""
 
     def __init__(self, rest, bind, bones, some):
-        self.rest, self.bind, self.bones = rest, bind, bones; self.reach = self.positions = bent(rest.positions[some], bind[some], bones).astype("f4"); self.corners = rest.corners
+        """`some` are the points that show how far it reaches. Without `bind`, they come with their places on the bones, and `rest` knows the others."""
+        self.rest, self.bones, self.corners = rest, bones, rest.corners; p, b = (rest.positions[some], bind[some]) if bind is not None else some; self.reach = self.positions = bent(p, b, bones).astype("f4")
+        if bind is not None: self.bind = bind
         if hasattr(rest, "alive"): self.alive = rest.alive
+
+    def __getattr__(self, k):
+        if k != "bind" or "rest" not in self.__dict__: raise AttributeError(k)
+        return self.rest.bind
+
+    @property
+    def ends(self): return self.positions.min(0), self.positions.max(0)
+
+    def seen(self, dot):
+        """The same pose in as many points as a picture shows that has `dot` metres of it in one dot."""
+        rest = self.rest.seen(dot) if hasattr(self.rest, "seen") else self.rest
+        if rest is self.rest: return self
+        if not hasattr(rest, "bind"): rest.bind = self.rest.tie(rest.own)
+        made = self.__dict__.setdefault("made", {})
+        if id(rest) not in made: out = copy(self); del out.made; out.rest, out.corners = rest, rest.corners; made[id(rest)] = out
+        return made[id(rest)]

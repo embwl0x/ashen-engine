@@ -1,4 +1,5 @@
 """Bounded, shot-stable refinement of Studio primitives before Metal upload."""
+from copy import copy
 from functools import lru_cache
 import math
 
@@ -198,6 +199,23 @@ class Refinement:
                 done, spent = self.cut(obj, kind, tube, scale, count, steps, remaining, many(obj))
                 refined, limited, remaining = refined+done*many(obj), limited+(not done)*many(obj), remaining-spent
         return dict(base_triangles=base, refined=refined, budget_limited=limited)
+
+    def seen(self, scene, camera, chosen):
+        """Sculptures in as many points as this camera can show. `chosen` keeps what was picked for one frame, so all its poses match."""
+        m = camera.matrix(1.)
+        across, depth = np.linalg.norm(m[1, :3])*self.height/2, m[3]
+        for k, obj in enumerate(scene.objects):
+            if not hasattr(obj.mesh, "seen"):
+                continue
+            if k not in chosen:
+                box = np.stack(obj.mesh.ends)[[[0,0,0],[0,0,1],[0,1,0],[0,1,1],[1,0,0],[1,0,1],[1,1,0],[1,1,1]],[0,1,2]]
+                M = obj.records[:,:12].reshape(-1,3,4) if hasattr(obj, "records") else np.column_stack((obj.transform, obj.position))[None]
+                near = ((box @ M[:,:,:3].transpose(0,2,1)+M[:,None,:,3]) @ depth[:3]+depth[3]).min(1)
+                chosen[k] = float((np.maximum(near, 0)/np.linalg.norm(M[:,:,:3], axis=1).max(1)).min(initial=np.inf)/across)
+            mesh = obj.mesh.seen(chosen[k])
+            if mesh is not obj.mesh:
+                obj = scene.objects[k] = copy(obj)
+                obj.mesh = mesh
 
     @staticmethod
     def cut(obj, kind, tube, scale, count, steps, remaining, many):

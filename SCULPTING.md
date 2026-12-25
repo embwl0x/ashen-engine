@@ -135,7 +135,7 @@ Ashen reads the pose from the joints, sizes the head, trunk, arms and legs to ma
 
 - `off_cm` and `outline_off_cm` say how far joints and outlines still are from the picture.
 - `pose` is how it stands there. Send it with `--set '{"pose": ...}'` to keep it, or use it in a scene.
-- `proportions` are the sizes it worked out, 1 as they were. Set your own with `{"proportions": {"legs": 1.05, "head": 0.95}}`, or with `flesh` for how full each limb is from its root to its tip. `flesh` takes `neck`, `shoulders`, `body`, `chest`, `back`, `arm`, `leg`, `thigh`, `shin` and `calf`. Above 1 is fuller, and for `shoulders` it slopes them more.
+- `proportions` are the sizes it worked out, 1 as they were. Set your own with `{"proportions": {"legs": 1.05, "head": 0.95}}` for `legs`, `hips`, `trunk`, `shoulders`, `arms`, `neck` and `head`. They change how long and wide the frame is and leave limbs as thick as they were, so make a small or slight person with `flesh` as well: it says how full each limb is from its root to its tip, as in `{"flesh": {"arm": [0.8, 0.75, 0.72, 0.72, 0.75]}}`. `flesh` takes 5 numbers for `arm`, `leg`, `thigh`, `shin` and `calf`, 7 for `body`, `chest` and `back`, and 3 for `neck` and `shoulders`. Above 1 is fuller, and for `shoulders` it slopes them more.
 
 ##### The same stance from other sides
 
@@ -205,7 +205,7 @@ The [traveler](examples/sculptures/traveler/sculpture.json) shows clothes built 
 | Option | Effect |
 | --- | --- |
 | `soft` | How far the stroke blends into what is there. A larger number gives flesh, 0 gives a hard edge. |
-| `mirror` | Repeats it on the other side |
+| `mirror` | Repeats it on the other side. With `keep` both sides stay. |
 | `on` | `front`, `back`, `left`, `right`, `top` or `bottom`. Points become `[across, up]` read off that view and land on the surface. |
 | `width`, `strength` | How far it fades and how strongly it acts |
 | `color`, `look` | Changes them for this stroke only |
@@ -216,11 +216,11 @@ A group sets several strokes in place together: `{"strokes": [...], "at": [...],
 
 | Part | Fields |
 | --- | --- |
-| Sculpted | Strokes, `color` and `look`: `skin`, `lip`, `cloth`, `leather`, `matte`, `metal`, `gloss` |
+| Sculpted | Strokes, `color` and `look`: `skin`, `lip`, `cloth`, `leather`, `matte`, `metal`, `gloss`. For glass, set an [object with `transmission`](OPTICS.md) in the scene beside it. |
 | Eyes | `{"eye": [x, y, z], "size": 1.2, "iris": 0.6, "color": "#5a7078", "mirror": true}`. They bring their own lids. `lids` runs from 0 for none to 1 for shut. |
 | Fur | `{"grow": "fur", "on": "hide", "length": 4}`. It takes the colors painted under it and stays clear of eyes, nose and claws. `lie` is the direction it falls. |
 | Fixed to another part | `"on": "belt"` on a part with strokes. Each piece keeps its shape and rides on the spot it touches: pouches, buttons, badges. |
-| Cloth | Strokes for the cut of a garment and `"worn": ["skin"]`. It is hung on those parts and folds by itself. |
+| Cloth | Strokes for the cut of a garment and `"worn": ["skin", "shirt", "jeans"]`. It is hung on those parts and folds by itself. Name every garment under it, or that one shows through. A loose coat also needs a `hold` over each shoulder, or it slides down. |
 
 ## Make it move
 
@@ -230,7 +230,7 @@ A group sets several strokes in place together: `{"strokes": [...], "at": [...],
 
 The sheet then shows the bones in yellow and four moments of the move. `next` films it. `can` lists what this one does. The [moves](PICTURES.md#use-it-in-a-scene) are the same as for a figure from a picture, and they add up.
 
-Nobody has to place bones. A person has them, down to fingers and eyelids. For anything else Ashen reads them from the strokes: limbs that reach the floor become legs, webs on both sides become wings, and a head, neck, tail and arms are found the same way. Skin bends, cloth and hair swing after, and hard parts such as metal turn whole. A thing without limbs, such as a cup, has none.
+Nobody has to place bones. A person has them, down to fingers and eyelids. For anything else Ashen reads them from the strokes: limbs that reach the floor become legs, webs on both sides become wings, and a head, neck, tail and arms are found the same way. Skin bends, cloth and hair swing after, and hard parts such as metal turn whole. `"whole": true` makes any part do so, such as a wheel or a helmet. A thing without limbs, such as a cup or a chair, has none.
 
 If a limb bends in the wrong place, send its points from where it grows to its tip, in centimetres. A fourth number is how thick it is.
 
@@ -238,7 +238,7 @@ If a limb bends in the wrong place, send its points from where it grows to its t
 ./run.sh agent sculpt dragon --set '{"bones": {"tail": [[0,18,24,6.5], [0,32,16,4.5], [14,56,4,1.8], [24,60,4,0.6]]}}'
 ```
 
-`{"points": [...], "on": "body", "as": "leg", "mirror": true}` says what it grows on, what it is and that there is one on each side. `as` is `body`, `neck`, `head`, `leg`, `arm`, `wing` or `tail`. `null` takes a bone away with all that grows on it, so a hand goes with its arm. `"bones": false` takes all of them. `pose` in the sculpture keeps joints turned for good, as in `{"pose": {"left_arm": [0, 0, 20]}}`.
+`{"points": [...], "on": "body", "as": "leg", "mirror": true}` says what it grows on, what it is and that there is one on each side. A bone you give takes the place of the one found on the same line. `as` is `body`, `neck`, `head`, `leg`, `arm`, `wing` or `tail`. `null` takes a bone away with all that grows on it, so a hand goes with its arm. `"bones": false` takes all of them. `pose` in the sculpture keeps joints turned for good, as in `{"pose": {"left_arm": [0, 0, 20]}}`.
 
 ## Put its hands and feet somewhere
 
@@ -274,6 +274,8 @@ In JSON a sculpture is one object. Its size in metres comes from its centimetres
 ```
 
 In Python use `s.sculpt("dragon", (0, 0, 0), do="walk", heading=40)`. `do`, `pose` and `life` work [as they do for figures](PICTURES.md#use-it-in-a-scene). `tag` can be a dictionary with one for each part, so a shader can treat skin, hair and cloth differently. A floor far larger than the subject should have `"casts_shadow": false`, which keeps the shadows under it sharp.
+
+From far away a sculpture is drawn with fewer triangles than up close, so a crowd stays quick and a close-up keeps every pore. `--geometry original` always draws all of them.
 
 Draw people and fur with `--quality cinema --lighting gi --subframes 16` for the closest look at skin, eyes and hair. Pores show when a face fills most of the picture, in every preset. A light from the side brings them out.
 

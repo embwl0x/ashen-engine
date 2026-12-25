@@ -182,7 +182,7 @@ class Drawing:
         self.reusable = getattr(shot,"static",False) if reusable is None else reusable
         self.duration = shot.data["duration"]
         self.refine = Refinement(shot.data, plan["internal"][1]) if plan["geometry"] == "auto" else None
-        self.frozen = None
+        self.frozen, self.near, self.laid = None, {}, {}
         self.renderer = renderer_type(*size, 1024 if name == "draft" else 3072 if max(size) > 2600 else 2048,
                                       source=shot.source if isinstance(shot, Script) else None, **settings)
         self.report["shader"] = self.renderer.shader_sha256
@@ -197,7 +197,7 @@ class Drawing:
     def pose_at(self, time):
         shot, report = self.shot, self.report
         if self.frozen is not None:
-            return shot.frame(time,self.frozen)
+            return self.seen(*shot.frame(time,self.frozen))
         scene, camera = shot.frame(time)
         self.words = getattr(scene, "titles", ())
         if self.action=="render":
@@ -209,11 +209,24 @@ class Drawing:
         if self.reusable:
             scene._static_token = object()
             self.frozen = scene
+        scene, camera = self.seen(scene, camera)
         if "triangles" not in report:
             report.update(triangles=sum(triangle_count(o.mesh)*getattr(o,"count",1) for o in scene.objects),
                           objects=sum(getattr(o,"count",1) for o in scene.objects))
             if info:
                 report["geometry"] = info
+        return scene, camera
+
+    def seen(self, scene, camera):
+        """Sculptures as finely as the picture can show them."""
+        if not self.refine:
+            return scene, camera
+        objects = scene.objects
+        scene = copy(scene)
+        scene.objects = list(objects)
+        self.refine.seen(scene, camera, self.near)
+        if getattr(scene, "_static_token", None) is not None:                  # what stands still is laid out once for each way it is cut
+            scene._static_token = self.laid.setdefault(tuple(id(o.mesh) for o in scene.objects), object())
         return scene, camera
 
     def __call__(self, t):
@@ -227,6 +240,7 @@ class Drawing:
 
     def start(self, t):
         shot, renderer, pose_at, (w, h) = self.shot, self.renderer, self.pose_at, self.size
+        self.near = {}
         total = self.plan.get("subframes",1)
         interval = self.plan.get("shutter_seconds",0)
         preview = self.action == "preview"
