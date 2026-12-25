@@ -148,7 +148,7 @@ def write(stage, path, clip=None, say=lambda text: None):
     for i, u in enumerate(above): u >= 0 and under[u].append(i)
     skinned = bool(stage.skins); top = Prim(names[0], "SkelRoot" if skinned else "Xform"); looks = Prim("Looks", "Scope", top); files, pictures = [], {}; tracks = {}; times = np.zeros(1)
     for node, what, t, v in played(stage, clip) if clip else ():
-        tracks[node, what] = t, v; times = np.union1d(times, np.round(t, 5))
+        tracks[node, what] = t, v; times = np.union1d(times, np.asarray(t, float))
     beats = np.asarray(times, float)*BEAT
 
     def at(node, what):
