@@ -8,6 +8,7 @@ import json
 import os
 from pathlib import Path
 import re
+import shlex
 import sys
 import tempfile
 from contextlib import redirect_stdout
@@ -433,7 +434,7 @@ def act(action, params, script=None, *, local=False, film=None, backend=None, wa
         w, h = dimensions(shot.data, args.get("size", "draft"))
         out.update(look(shot, w/h))
     if action == "render" and way == "cli" and out.get("file") and not backend:
-        out["next"] = f"./run.sh agent watch {out['file']}"
+        out["next"] = f"./run.sh agent watch {shlex.quote(str(out['file']))}"
         out["several shots"] = "./run.sh agent film NAME joins them, adds sound and titles, and checks the whole"
     return out
 

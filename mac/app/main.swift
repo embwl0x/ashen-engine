@@ -4,6 +4,7 @@ final class App: NSObject, NSApplicationDelegate, NSWindowDelegate {
     private var window: NSWindow!, room: Room!, asked: String?
 
     func applicationDidFinishLaunching(_ note: Notification) {
+        if Place.moves() { return }
         window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 1280, height: 720), styleMask: [.titled, .closable, .miniaturizable, .resizable, .fullSizeContentView],
                           backing: .buffered, defer: false)
         window.title = "Ashen"
@@ -44,7 +45,7 @@ final class App: NSObject, NSApplicationDelegate, NSWindowDelegate {
     func applicationShouldTerminateAfterLastWindowClosed(_ sender: NSApplication) -> Bool { true }
     func applicationSupportsSecureRestorableState(_ app: NSApplication) -> Bool { true }
     func applicationDidBecomeActive(_ note: Notification) { room?.lookForUpdate() }
-    func windowDidChangeOcclusionState(_ note: Notification) { room.seen(window.occlusionState.contains(.visible)) }
+    func windowDidChangeOcclusionState(_ note: Notification) { room?.seen(window.occlusionState.contains(.visible)) }
 
     @objc func about() {
         let name = Engine.newest?.name

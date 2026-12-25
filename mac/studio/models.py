@@ -409,7 +409,7 @@ def advance(source, change=None, height=None, way="cli"):
             return {"tool": "ashen_bring", "arguments": {"model": name, **q}}
         if way == "call" and not LOCAL_IMPORT:
             return {"action": "bring", "model": name, **q}
-        return f"./run.sh agent bring {name}"+"".join(f" --{k} {shlex.quote(json.dumps(v))}" for k, v in q.items())
+        return f"./run.sh agent bring {shlex.quote(str(name))}"+"".join(f" --{k} {shlex.quote(json.dumps(v))}" for k, v in q.items())
 
 
     made, saved, look = sheet(name)
@@ -430,7 +430,7 @@ def advance(source, change=None, height=None, way="cli"):
         film = stage(name, ([-r, -r, low[2]], [r, r, high[2]]), first, duration=seconds)
         film["tracks"] = {"objects.model.rotation": [[0, [0, 0, 0]], [seconds, [0, 0, 360]]]}
     scene = save(film)
-    follow = ({"tool": "ashen_render", "arguments": {"scene": scene}} if way == "mcp" else {"action": "render", "scene": scene} if way == "call" else f"./run.sh agent render {scene}")
+    follow = ({"tool": "ashen_render", "arguments": {"scene": scene}} if way == "mcp" else {"action": "render", "scene": scene} if way == "call" else f"./run.sh agent render {shlex.quote(str(scene))}")
     answer = dict(model=name, look=look, size_m=size, polygons=report["polygons"], clips=clips, materials=report["pictures"], bones=len(meta["bones"]))
     for k in ("shapes", "cameras", "lights"):
         if meta[k]:

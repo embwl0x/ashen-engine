@@ -1399,7 +1399,7 @@ def advance(name, change=None, final=False, near=None, wait=None, stop=False, wa
         answer["change"] = go(set={"shots": {lively["name"]: {"camera": {"move": "orbit", "close": .4}, "seconds": 5}}})
         from .place import MOVES
         answer["moves"] = list(MOVES)
-        answer["picture"] = {"tool": "ashen_bring", "arguments": {"picture": lively["place"]}} if way == "mcp" else {"action": "bring", "picture": lively["place"]} if way == "call" else f"./run.sh agent bring {lively['place']}"
+        answer["picture"] = {"tool": "ashen_bring", "arguments": {"picture": lively["place"]}} if way == "mcp" else {"action": "bring", "picture": lively["place"]} if way == "call" else f"./run.sh agent bring {shlex.quote(str(lively['place']))}"
     if final:
         give = " ".join(f"{answer[k]} is the {w}." for k, w in (("share", "copy to share"), ("phone", "small one for a phone")) if answer.get(k, answer["movie"]) != answer["movie"])
         since = " Another run of Ashen has changed the film since, and next draws it as it is now." if {**read(listed), "fine": 0} != {**film.doc, "fine": 0} else ""

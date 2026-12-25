@@ -376,7 +376,7 @@ def advance(source, change=None, kind=None, height=None, way="cli", near=None):
     def ask(action, **q):
         if way == "mcp": return {"tool": "ashen_"+action, "arguments": q}
         if way == "call": return {"action": action, **q}
-        first, *rest = q.items(); return f"./run.sh agent {action} {first[1]}"+"".join(f" --{k} {shlex.quote(v if isinstance(v, str) else json.dumps(v))}" for k, v in rest)
+        first, *rest = q.items(); return f"./run.sh agent {action} {shlex.quote(str(first[1]))}"+"".join(f" --{k} {shlex.quote(v if isinstance(v, str) else json.dumps(v))}" for k, v in rest)
     patience = 30 if way == "mcp" else 600
     if path.is_dir() or not fresh and (HOME/source/"reading.json").is_file() and "around" in said(HOME/source/"reading.json"):
         from .sides import advance

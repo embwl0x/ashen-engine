@@ -883,7 +883,7 @@ def step(name, change, start, near, move, way):
     def ask(action, **q):
         if way == "mcp": return {"tool": "ashen_"+action, "arguments": q}
         if way == "call": return {"action": action, **q}
-        first, *rest = q.items(); return f"./run.sh agent {action} {first[1]}"+"".join(f" --{k} {shlex.quote(v if isinstance(v, str) else json.dumps(v))}" for k, v in rest)
+        first, *rest = q.items(); return f"./run.sh agent {action} {shlex.quote(str(first[1]))}"+"".join(f" --{k} {shlex.quote(v if isinstance(v, str) else json.dumps(v))}" for k, v in rest)
     say = lambda **q: ask("sculpt", sculpture=name, **q); new = name not in names()
     if start and not new: raise Problem("start", f"{name} is already begun. Change it with set, or choose another name for a new one")
     if start not in (None, "person", "blank", *names()): raise Problem("start", f"Start from person, blank or a finished sculpture: {', '.join(names())}")

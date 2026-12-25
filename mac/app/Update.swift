@@ -107,19 +107,28 @@ enum Update {
         let here = Bundle.main.bundleURL
         do { _ = try FileManager.default.replaceItemAt(here, withItemAt: fresh) } catch { forget(fresh); return failed(error) }
         forget(fresh)
+        start(here, ["-renew", "YES"])
+        failed(Trouble("The new Ashen is in place. Quit this one and open it again."))
+    }
+
+    /// Quit, and open the app there when this one is gone. It comes back when something held this one up.
+    static func start(_ app: URL, _ words: [String] = []) {
         let next = Process(), from = ProcessInfo.processInfo.environment["ASHEN_RELEASE"]
+        var how = NSApp.isActive ? [] : ["-g"]
+        if let from { how += ["--env", "ASHEN_RELEASE=\(from)"] }
+        how.append(app.path)
+        if !words.isEmpty { how += ["--args"]+words }
         next.executableURL = URL(fileURLWithPath: "/bin/sh")
         next.arguments = ["-c", """
             n=0
             while kill -0 "$1" 2>/dev/null; do n=$((n+1)); [ $n -lt 300 ] || exit 1; sleep 0.1; done
             shift
             /usr/bin/open "$@" || { sleep 1; exec /usr/bin/open "$@"; }
-            """, "sh", String(getpid())] + (NSApp.isActive ? [] : ["-g"]) + (from.map { ["--env", "ASHEN_RELEASE=\($0)"] } ?? []) + [here.path, "--args", "-renew", "YES"]
+            """, "sh", String(getpid())]+how
         if (try? next.run()) != nil {
             NSApp.terminate(nil)
             next.terminate()                             // still here, so something held this one up
         }
-        failed(Trouble("The new Ashen is in place. Quit this one and open it again."))
     }
 
     /// The new app has to be whole, signed by whoever signed this one, and newer.
