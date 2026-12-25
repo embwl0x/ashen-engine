@@ -16,6 +16,7 @@ passes in place of rays: ambient occlusion, reflections of what is on screen and
 for "gi", one diffuse bounce.
 """
 from contextlib import ExitStack
+from functools import lru_cache
 from hashlib import sha256
 import importlib.util
 from pathlib import Path
@@ -51,6 +52,7 @@ ATTRIBUTES = ("point", "normal", "albedo", "finish", "reflection", "emission", "
 LOCAL = " 3f", ("local",)  # only for a hook that reads in.local
 UNITS = dict(shadowMap=0, slopeMap=1, mirrorMap=2, lampMap=16, paintMap=17, litMap=18, depthMap=19, thickMap=20,
              finishMap=21, normalMap=22, glowMap=23, paletteMap=24)
+GL_CLAMP_TO_EDGE, GL_MIRRORED_REPEAT = 33071, 33648
 PAINT_MAPS = ("paintMap", "finishMap", "normalMap", "glowMap")
 
 
@@ -132,6 +134,29 @@ def _axes(way):
     return right, np.cross(way, right)
 
 
+@lru_cache(maxsize=1)
+def _texture_parameter():
+    # ModernGL exposes repeat and clamp only. Set MIRRORED_REPEAT on the
+    # bound 2D texture so anisotropic filtering spans tile edges correctly.
+    import ctypes
+    try:
+        library = ctypes.CDLL("libOpenGL.so.0")
+    except OSError:
+        library = ctypes.CDLL("libGL.so.1")
+    parameter = library.glTexParameteri
+    parameter.restype = None
+    parameter.argtypes = (ctypes.c_uint, ctypes.c_uint, ctypes.c_int)
+    return parameter
+
+
+def _mirror(texture, wraps):
+    parameter = _texture_parameter()
+    texture.use()
+    for axis, mode in zip((0x2802, 0x2803), wraps):  # GL_TEXTURE_WRAP_S, GL_TEXTURE_WRAP_T
+        if mode == GL_MIRRORED_REPEAT:
+            parameter(0x0DE1, axis, GL_MIRRORED_REPEAT)  # GL_TEXTURE_2D
+
+
 def _palette(paints, limit):
     """Give opaque paints with the same read-only maps a shared draw key."""
     groups, seen = {}, set()
@@ -141,7 +166,7 @@ def _palette(paints, limit):
         seen.add(id(paint))
         if any(a is not None and a.flags.writeable for a in paint.pictures):
             continue
-        groups.setdefault(tuple(map(id, paint.pictures)), []).append(k)
+        groups.setdefault((tuple(map(id, paint.pictures)), paint.wraps), []).append(k)
     rows = {}
     for group in groups.values():
         if len(group) > 1 and len(rows)+len(group) <= limit:
@@ -409,7 +434,7 @@ class Renderer:
                 key = None
                 if image is not None:
                     owner = paint if image.flags.writeable else None
-                    key = id(image), i in (0, 3), id(owner)
+                    key = id(image), i in (0, 3), id(owner), paint.wraps[i]
                     needed[key] = image, owner
                 keys.append(key)
         self._release_paints(needed)
@@ -419,7 +444,7 @@ class Renderer:
         # after every upload succeeds. A retry can reuse completed uploads.
         for key, (image, owner) in needed.items():
             if key not in self._pictures:
-                self._pictures[key] = image, owner, self._picture(image, key[1])
+                self._pictures[key] = image, owner, self._picture(image, key[1], key[3])
         for paint_id, keys in slots.items():
             self._paints[paint_id] = [None if k is None else self._pictures[k][2] for k in keys]
 
@@ -675,12 +700,16 @@ class Renderer:
             if uniform in program:
                 (texture or self._white).use(UNITS[uniform])
 
-    def _picture(self, rgba, srgb):
+    def _picture(self, rgba, srgb, wraps):
         # Base and glow store display colors. Finish and normal maps store linear data.
         texture = self.ctx.texture(rgba.shape[1::-1], 4, np.ascontiguousarray(rgba),
                                    internal_format=0x8C43 if srgb else 0x8058)
         try:
             texture.build_mipmaps()
+            if GL_CLAMP_TO_EDGE in wraps:
+                texture.repeat_x, texture.repeat_y = (mode != GL_CLAMP_TO_EDGE for mode in wraps)
+            if GL_MIRRORED_REPEAT in wraps:
+                _mirror(texture, wraps)
             texture.filter = gl.LINEAR_MIPMAP_LINEAR, gl.LINEAR
             texture.anisotropy = min(8., self.ctx.max_anisotropy)
             return texture

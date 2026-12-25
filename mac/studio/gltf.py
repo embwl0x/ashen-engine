@@ -370,7 +370,7 @@ def look(file, key, shelf):
         return dict(pictures={}, missing=[], color=np.ones(3) if worn else np.full(3, .5), opacity=1., rough=.65, metal=0., glow=np.zeros(3), bright=np.ones(3), exact=True)
     mat = file.one("materials", key)
     more, pbr = mat.get("extensions", {}), mat.get("pbrMetallicRoughness", {})
-    notes, missing, pictures, places = [], [], {}, {}
+    notes, missing, pictures, places, wraps = [], [], {}, {}, {}
     old = more.get("KHR_materials_pbrSpecularGlossiness")
 
     def picture(use, info, word=None):
@@ -401,6 +401,8 @@ def look(file, key, shelf):
             missing.append((use if use != "packed" else "rough", name))
         else:
             pictures[use] = (source, word or name)
+            sampler = file.one("samplers", tex["sampler"]) if "sampler" in tex else {}
+            wraps[use] = tuple(whole(sampler.get(axis), 10497) for axis in ("wrapS", "wrapT"))
         return k
 
     color = numbers(pbr.get("baseColorFactor"), (1, 1, 1, 1), 4)
@@ -440,7 +442,10 @@ def look(file, key, shelf):
     # form() flips V on the way in and Shape.cut flips it back on the
     # way out. Express the glTF rotation in the intervening Y-up frame.
     c, s = np.cos(a), -np.sin(a)
-    return dict(pictures=pictures, missing=missing, color=color[:3], tint=color[:3], opacity=opacity, rough=rough, metal=metal, times=times, glow=glow, bright=glow if glow.any() else np.ones(3),
+    # Roughness, metal and occlusion share a single finish map.
+    if "packed" in wraps and "ao" in wraps and wraps["packed"] != wraps["ao"]:
+        notes.append("its shading picture uses the same edge wrapping as the metallic and roughness picture")
+    return dict(wraps=wraps, pictures=pictures, missing=missing, color=color[:3], tint=color[:3], opacity=opacity, rough=rough, metal=metal, times=times, glow=glow, bright=glow if glow.any() else np.ones(3),
                 sheet=sheet, scale=(np.array([[c*sx, -s*sy], [s*sx, c*sy]]), np.array([ox+s*sy, 1-oy-c*sy])), clear=way, cutoff=float(numbers(mat.get("alphaCutoff"), .5, 0)),
                 least=0 if not faint else 2 if way == "soft" else 1, bumps=float(numbers((bump or {}).get("scale"), 1, 0)), green="opengl", exact=True, notes=notes)
 

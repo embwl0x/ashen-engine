@@ -174,6 +174,70 @@ class ImportedModels(unittest.TestCase):
             self.assertEqual(pictures[1:], [None]*3)
             self.assertEqual(numbers, tinted)
 
+    def test_gltf_distinct_wrapping_on_shared_images(self):
+        from ashen_core import Renderer
+        from ashen_core.renderer import _palette
+        from studio import models
+        path = panel(self.folder)
+        doc = json.loads(path.read_text())
+        doc["samplers"] = [dict(wrapS=33071), dict(wrapT=33648), dict(wrapS=33648, wrapT=33071)]
+        for i in range(3):
+            doc["textures"][i]["sampler"] = i
+        doc["textures"].append(dict(source=0))
+        material = doc["materials"][0]
+        other = dict(material["pbrMetallicRoughness"], baseColorTexture=dict(index=4))
+        doc["materials"].append(dict(material, name="tile", pbrMetallicRoughness=other))
+        parts = doc["meshes"][0]["primitives"]
+        parts.append(dict(parts[0], material=1))
+        path.write_text(json.dumps(doc))
+        name, _ = models.take_in(path)
+        a, b = [mesh.paint for mesh in models.load(name).meshes.values()]
+        self.assertEqual(a.wraps, ((33071,10497), (10497,33648), (33648,33071), (10497,10497)))
+        self.assertEqual(b.wraps[0], (10497,10497))
+        self.assertIs(a.pictures[0], b.pictures[0])
+        self.assertFalse(_palette([a, b], 128))
+        with Renderer(64,36,128,1) as r:
+            r._load_paints([a, b])
+            self.assertEqual(len(r._pictures), 5)
+            self.assertFalse(r._paints[id(a)][0].repeat_x)
+            self.assertTrue(r._paints[id(b)][0].repeat_x)
+
+    def test_gltf_mirror_and_clamp_match_padded_image(self):
+        from ashen_core import Renderer
+        from studio import models
+        from studio.scene import Shot
+        shots = []
+        for baked in (True, False):
+            folder = self.folder/str(int(baked))
+            folder.mkdir()
+            path = panel(folder)
+            doc = json.loads(path.read_text())
+            material = doc["materials"][0]
+            del material["emissiveTexture"], material["emissiveFactor"]
+            pixels = np.zeros((64,64,3), "u1")
+            pixels[:32,:32], pixels[:32,32:] = [245,12,16], [30,200,20]
+            pixels[32:,:32], pixels[32:,32:] = [24,28,225], [242,214,50]
+            pixels[12:24,12:48] = [90,40,140]
+            raw = bytearray((folder/"panel.bin").read_bytes())
+            uv = np.ndarray((4,2), "<f4", raw, offset=doc["bufferViews"][2]["byteOffset"])
+            uv[:] = uv*2.5-.75
+            if baked:
+                pixels = np.pad(pixels, ((96,96),(0,0),(0,0)), mode="edge")
+                pixels = np.pad(pixels, ((0,0),(96,96),(0,0)), mode="symmetric")
+                uv[:] = (uv+1.5)/4
+            else:
+                doc["textures"][0]["sampler"] = 0
+                doc["samplers"] = [dict(wrapS=33648, wrapT=33071)]
+            (folder/"panel.bin").write_bytes(raw)
+            Image.fromarray(pixels).save(folder/"base.png")
+            path.write_text(json.dumps(doc))
+            name, _ = models.take_in(path)
+            shots.append(Shot(models.stage(name, ([-1,-.1,0],[2,.1,2]), {"clip":"slide"})))
+        with Renderer(320,180,256,1) as r:
+            reference, actual = [r.render(*shot.frame(.35)) for shot in shots]
+            self.assertEqual(r.ctx.error, "GL_NO_ERROR")
+            self.assertLess(np.abs(actual.astype(int)-reference).mean(), .1)
+
     def test_gltf_texture_rotation_and_reimport(self):
         from studio import models
         path = panel(self.folder)
@@ -191,7 +255,7 @@ class ImportedModels(unittest.TestCase):
         mesh = next(iter(models.load(name).meshes.values()))
         np.testing.assert_allclose(mesh.wrap[:, :2], [[.5,.125], [.5,.625], [.75,.625], [.75,.125]], atol=1e-6)
         # A source reimport must refresh UVs saved by the old reader once.
-        saved["source"].pop("reader", None)
+        saved["source"]["reader"] = 2
         (models.folder(name)/"model.json").write_text(json.dumps(saved))
         with patch.object(models.model_, "read", wraps=models.model_.read) as read:
             models.take_in(path)
@@ -464,10 +528,10 @@ class ImportedModels(unittest.TestCase):
         with Renderer(128,80,128,1) as r:
             upload = r._picture
 
-            def interrupt(image, srgb):
+            def interrupt(image, srgb, wraps):
                 if image is original.pictures[1]:
                     raise RuntimeError("interrupted upload")
-                return upload(image, srgb)
+                return upload(image, srgb, wraps)
 
             with patch.object(r, "_picture", side_effect=interrupt):
                 with self.assertRaisesRegex(RuntimeError, "interrupted upload"):

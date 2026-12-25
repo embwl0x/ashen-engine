@@ -130,9 +130,9 @@ def take_in(path, change=None, height=None, name=None):
     def stamp(p):
         return [p.stat().st_size, p.stat().st_mtime_ns] if p.is_file() else None
 
-    # Refresh glTF UVs on the next source import. Saved names still work
+    # Refresh glTF UVs and wrapping on the next source import. Saved names still work
     # without the original file and other formats keep their cache entries.
-    reader = 2 if path.suffix.lower() in (".gltf", ".glb") else 1
+    reader = 3 if path.suffix.lower() in (".gltf", ".glb") else 1
     mark = stamp(path)
     if name is None:
         base = re.sub(r"[^a-z0-9_-]+", "-", path.stem.lower()).strip("-_")[:36] or "model"
@@ -178,7 +178,7 @@ def take_in(path, change=None, height=None, name=None):
         HOME.mkdir(parents=True, exist_ok=True)
         fresh = Path(tempfile.mkdtemp(prefix=".new-", dir=HOME))
         shared = {} if LOCAL_IMPORT and len(paints) > 1 else None
-        kept = [paint.store(fresh, k, *paint.pack(q, tile), shared=shared) for k, (q, tile) in enumerate(paints)]
+        kept = [paint.store(fresh, k, *paint.pack(q, tile), shared=shared, wraps=q.get("wraps")) for k, (q, tile) in enumerate(paints)]
     except Broken as e:
         raise Problem("model", str(e)) from None
     except ValueError as e:
