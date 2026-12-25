@@ -828,8 +828,15 @@ inline float3 glassFilter(float3 tint, float metres) {
 using namespace metal::raytracing;
 
 // One structure holds every placed object, so a query never changes space.
-// The geometry index of a hit is the object's place in the draw order.
+// The geometry index of a hit is the object's place in the draw order. With many copies
+// of a mesh the structure lists objects instead, and that place is the instance index.
+#if ASHEN_COPIES
+typedef instance_acceleration_structure CoreWorld;
+typedef intersection_query<triangle_data,instancing> CoreQuery;
+#else
 typedef primitive_acceleration_structure CoreWorld;
+typedef intersection_query<triangle_data> CoreQuery;
+#endif
 struct CoreMet { intersection_type type; uint geometry_id, primitive_id; float distance; float2 triangle_barycentric_coord; };
 
 // What a ray meets first. It goes through a query: an intersector inside the loops
@@ -838,10 +845,15 @@ inline CoreMet coreMeet(ray r, CoreWorld world) {
     intersection_params how;
     how.assume_geometry_type(geometry_type::triangle);
     how.force_opacity(forced_opacity::opaque);
-    intersection_query<triangle_data> q;
+    CoreQuery q;
     q.reset(r,world,how);
     q.next();
-    return {q.get_committed_intersection_type(),q.get_committed_geometry_id(),q.get_committed_primitive_id(),
+#if ASHEN_COPIES
+    const uint object = q.get_committed_instance_id();
+#else
+    const uint object = q.get_committed_geometry_id();
+#endif
+    return {q.get_committed_intersection_type(),object,q.get_committed_primitive_id(),
             q.get_committed_distance(),q.get_committed_triangle_barycentric_coord()};
 }
 
