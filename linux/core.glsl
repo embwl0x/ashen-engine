@@ -1230,13 +1230,23 @@ vec3 coreTrace(vec3 p, vec3 d, float reach, int steps, float jitter, vec3 normal
         if (!inside) break;
         // A positive gap can persist for many steps behind a foreground
         // object. Only a front-to-back crossing can hit its visible face.
-        // If depth jumps away, check for a narrow opening between samples.
+        // If depth jumps away, look for a narrow opening before a
+        // second wall. Follow the larger gap drop until we find open space.
         if (gap > 0.0 && lastGap > 0.0 && lastGap - gap > along - lastAlong) {
-            float mid = (lastAlong + along) * .5;
-            vec2 unused;
-            bool valid;
-            lastGap = coreGap(p + d * mid, unused, valid);
-            lastAlong = mid;
+            float lo = lastAlong, hi = along, left = lastGap, right = gap;
+            for (int k = 0; k < 3; ++k) {
+                float mid = (lo + hi) * .5;
+                vec2 unused;
+                bool valid;
+                float middle = coreGap(p + d * mid, unused, valid);
+                if (middle <= 0.0) {
+                    lastAlong = mid;
+                    lastGap = middle;
+                    break;
+                }
+                if (left - middle > middle - right) { hi = mid; right = middle; }
+                else { lo = mid; left = middle; }
+            }
         }
         bool crossing = gap > 0.0 && lastGap <= 0.0;
         lastGap = gap;
