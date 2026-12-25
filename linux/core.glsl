@@ -154,6 +154,20 @@ vec3 brushAxis(vec3 n) {
     return normalize(cross(abs(n.z) < .98 ? vec3(0.0, 0.0, 1.0) : vec3(0.0, 1.0, 0.0), n));
 }
 
+// Sample a short angular interval along a tube or a viewing ray. The
+// endpoints are signed distances from the closest point on the line.
+// Below a milliradian subtracting rounded angles can erase the interval.
+bool narrowSegment(float start, float end, float span, float off, float u,
+                   out float travel, out float far2) {
+    float inner = off * off + start * end;
+    if (span * off >= .001 * inner) return false;
+    // Use tan(x) ~ x in the inverse-square sample and its weight.
+    float first2 = off * off + start * start;
+    travel = span * (u * first2 / mix(inner, first2, u));
+    far2 = inner;
+    return true;
+}
+
 // One point on a lamp, facing the receiver. U runs along it and V around it. A tube
 // is tried most where it is nearest, and `far2` is the squared distance to count with.
 vec3 lampPoint(CoreLamp lamp, vec3 p, float u, float v, out float far2) {
@@ -164,19 +178,13 @@ vec3 lampPoint(CoreLamp lamp, vec3 p, float u, float v, out float far2) {
     if (size > 1e-5) {
         along /= size;
         float foot = dot(p - at, along), off = max(length(p - at - along * foot), max(1e-3, lamp.from.w));
-        // The angle between the endpoint rays has tangent cross_ / inner.
-        // Below a milliradian, subtracting two rounded angles can erase it.
-        float cross_ = size * off, inner = off * off + foot * (foot - size);
-        if (cross_ < .001 * inner) {
-            // Use tan(x) ~ x in the inverse-square sample and its weight.
-            // mix keeps the denominator positive even for a long end-on tube.
-            float first2 = off * off + foot * foot;
-            at += along * (size * (u * first2 / mix(inner, first2, u)));
-            far2 = inner;
+        float travel;
+        if (narrowSegment(-foot, size - foot, size, off, u, travel, far2)) {
+            at += along * travel;
         } else {
             float a = atan(-foot / off), b = atan((size - foot) / off);
             at += along * clamp(foot + off * tan(mix(a, b, u)), 0.0, size);
-            far2 = cross_ / (b - a);
+            far2 = size * off / (b - a);
         }
     }
     vec3 axis = normalize(p - at), side = brushAxis(axis);
@@ -1817,7 +1825,7 @@ void main() {
             float along = dot(m, way);
             vec3 o = way * along - m;
             float miss = max(length(o), max(.02, lamp.from.w));
-            float near = -along, last = away - along;
+            float near = -along, last = away - along, span = away;
             if (lamp.aim.w > 0.0) {
                 // A spotlight held at the camera lights the scene without filling
                 // the picture with its own beam.
@@ -1835,12 +1843,26 @@ void main() {
                     if (a > 0.0) { if (dv > 0.0) near = max(near, s1); else last = min(last, s0); }
                     else { if (dm + .5 * (s0 + s1) * dv < 0.0) continue; near = max(near, s0); last = min(last, s1); }
                 }
-                if (last <= near) continue;
+                // Keep the original length unless the cone clips the path.
+                // Subtracting lamp-relative distances can lose millimetres.
+                if (near > -along || last < away - along) span = last - near;
+                if (span <= 0.0) continue;
             }
-            float t0 = atan(near / miss), t1 = atan(last / miss);
-            vec3 d = -o - way * (miss * tan(mix(t0, t1, share))), p = q - d;
+            float travel, far2, weight = thick * .25 * lamp.energy.w;
+            vec3 d, p;
+            if (narrowSegment(near, last, span, miss, share, travel, far2)) {
+                vec3 step_ = way * ((near + along) + travel);
+                p = eye + step_;
+                d = m - step_;
+                weight = weight * span / far2;
+            } else {
+                float t0 = atan(near / miss), t1 = atan(last / miss);
+                d = -o - way * (miss * tan(mix(t0, t1, share)));
+                p = q - d;
+                weight = weight * (t1 - t0) / miss;
+            }
             float d2 = max(1e-6, dot(d, d));
-            vec3 e = lampLight(lamp, d * inversesqrt(d2), 1.0) * (thick * .25 * lamp.energy.w * (t1 - t0) / miss);
+            vec3 e = lampLight(lamp, d * inversesqrt(d2), 1.0) * weight;
             float w = dot(e, vec3(.3, .5, .2));
             total += w;
             if (w <= 0.0) continue;

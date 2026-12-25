@@ -982,6 +982,31 @@ class FilmTargets(unittest.TestCase):
                 for distance in (16, 32, 44):
                     self.assertLess(np.count_nonzero(draw(distance) != reference), .03*reference.sum())
 
+    def test_short_haze_paths_under_distant_lamps(self):
+        from ashen_core import Renderer
+        from studio.direct import Stage
+
+        def draw(distance, spot):
+            s = Stage(0, 1)
+            s.camera((0, 0, 0), (0, 1, 0), 2, near=.0005, far=1000)
+            s.light(power=0, ambient=0, fog=0, horizon=(0,)*3, zenith=(0,)*3, air=35)
+            # A sphere cuts the visible dust path from 10 mm to about 3 mm.
+            s.add("box", "#000000", (0, .0105, -.05), (.1, .001, .1))
+            s.add("sphere", "#000000", (0, .003, 0), .00002)
+            s.lamp((0, distance, 0), "#70ceff", power=3*distance**2, radius=.01,
+                   air=90, aim=(0, 0, 0) if spot else None, spread=20)
+            return r.render(s.scene, s.view, shadows=False).astype(int)
+
+        for mode in ("raster", "gi"):
+            with Renderer(160, 90, 256, 1, lighting=mode, gi_samples=2, bloom=0, subframes=4) as r:
+                for spot in (False, True):
+                    with self.subTest(mode=mode, spot=spot):
+                        # Scale power with distance squared to hold irradiance steady.
+                        reference = draw(5, spot)
+                        distant = draw(500, spot)
+                        self.assertGreater(reference[10, 10, 2], reference[45, 80, 2] + 30)
+                        self.assertLess(np.abs(distant-reference).max(), 4)
+
     def test_spotlight_near_the_eye_only_lights_the_forward_cone(self):
         from ashen_core import Renderer
         from studio.direct import Stage
