@@ -332,6 +332,44 @@ class ImportedModels(unittest.TestCase):
                 for s, expected in zip(poses, reference):
                     np.testing.assert_array_equal(r.render(s.scene, s.view), expected)
 
+    def test_palette_groups_only_matching_read_only_maps(self):
+        from copy import copy
+        from ashen_core import Renderer
+        from ashen_core.renderer import SOURCE, _paint_runs
+        from studio import models
+        from studio.direct import Stage
+        from studio.paint import Paint
+        name, _ = models.take_in(panel(self.folder))
+        mesh = next(iter(models.load(name).meshes.values()))
+        maps = mesh.paint.pictures
+        other = [maps[3], *maps[1:]]
+        video = [maps[0].copy(), *maps[1:]]
+        s = Stage(0, 1)
+        s.camera((0, -7, .5), (0, 0, .5), 40)
+        for i, images in enumerate((maps, maps, other, other, video, video, maps, maps)):
+            part = copy(mesh)
+            numbers = mesh.paint.numbers.copy()
+            numbers[:3] = [.2+.1*i, .5, 1-.1*i]
+            numbers[4:8] = [.1*i, i%2, .3, (-1)**i]
+            numbers[8:11] = [.1*i, .2, .3]
+            if i == 6:
+                numbers[11] = 1
+            part.paint = Paint(images, numbers)
+            s.add(part, "#ffffff", (i-3.5, 0, 0), scale=.45, tag=11+i)
+
+        def draws(r):
+            g = r._geometry(s.scene, True)
+            return [n for _, _, n in _paint_runs(g.paint, ~g.glass, g.starts, g.sizes)]
+
+        with Renderer(192, 108, 128, 1, subframes=2, source=SOURCE.read_bytes()) as r:
+            self.assertEqual(draws(r), [6]*8)
+            vertices = r._geometry(s.scene, True).upload[0]
+            np.testing.assert_array_equal(vertices[::6, 14], np.arange(11, 19))
+            expected = r.render(s.scene, s.view)
+        with Renderer(192, 108, 128, 1, subframes=2) as r:
+            self.assertEqual(draws(r), [12, 12, 6, 6, 6, 6])
+            np.testing.assert_array_equal(r.render(s.scene, s.view), expected)
+
     def test_maps_change_shading(self):
         from ashen_core import Renderer
         from studio import models

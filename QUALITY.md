@@ -45,7 +45,9 @@ For an engine improvement pass, choose the first open item in scope or a documen
 
 ## Models on Linux
 
-- [x] **Drawing a palette.** On a GeForce MX330, froze the same 1,024-panel glTF at 640 × 360 with four subframes. Adjacent opaque untextured panels went from 1,024 surface draws per pass on `c184c5e` to one. All pixels matched in Film and High. Over 12 warm frames per build, High medians were 166 and 43 ms. Baseline timings varied under load. Custom GLSL, textured panels and alpha coverage keep their original boundaries.
+- [x] **Shared maps with different tints.** A 32 × 18 grid of glTF panels shared four maps across 576 materials. Relative to `255154a`, the panels went from 576 surface draws per pass to one on the GeForce MX330. At 640 × 360 with four subframes, median warm frame times over 12 frames fell from 110 to 13 ms in Film and 59 to 44 ms in High. RGB matched in both. This measures a frozen pose. Different texture sets, writable maps and transparency keep separate material draws.
+
+- [x] **Drawing a palette.** On a GeForce MX330, froze the same 1,024-panel glTF at 640 × 360 with four subframes. Adjacent opaque untextured panels went from 1,024 surface draws per pass on `c184c5e` to one. All pixels matched in Film and High. Over 12 warm frames per build, High medians were 166 and 43 ms. Baseline timings varied under load. Custom GLSL and alpha coverage keep their original boundaries.
 
 - [x] **Many plain materials.** A generated glTF palette with 1,024 panels and 1,024 untextured materials imported in a median 512 ms on Linux, down from 832 ms on `6656007` over three runs per build. All 4,110 saved arrays matched, as did the 640 × 360 Film frames on a GeForce MX330. This measures fresh imports with small meshes. Materials with several pictures still load them in parallel.
 

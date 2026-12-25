@@ -50,7 +50,7 @@ VERTEX = "3f 3f 3f 3f 1f 1f 1f 1f"
 ATTRIBUTES = ("point", "normal", "albedo", "finish", "reflection", "emission", "tag", "optics")
 LOCAL = " 3f", ("local",)  # only for a hook that reads in.local
 UNITS = dict(shadowMap=0, slopeMap=1, mirrorMap=2, lampMap=16, paintMap=17, litMap=18, depthMap=19, thickMap=20,
-             finishMap=21, normalMap=22, glowMap=23)
+             finishMap=21, normalMap=22, glowMap=23, paletteMap=24)
 PAINT_MAPS = ("paintMap", "finishMap", "normalMap", "glowMap")
 
 
@@ -130,6 +130,24 @@ def _axes(way):
     right = np.cross((0., 0., 1.) if abs(way[2]) < .98 else (0., 1., 0.), way)
     right /= np.linalg.norm(right)
     return right, np.cross(way, right)
+
+
+def _palette(paints, limit):
+    """Give opaque paints with the same read-only maps a shared draw key."""
+    groups, seen = {}, set()
+    for k, paint in enumerate(paints):
+        if paint is None or paint.veil or id(paint) in seen:
+            continue
+        seen.add(id(paint))
+        if any(a is not None and a.flags.writeable for a in paint.pictures):
+            continue
+        groups.setdefault(tuple(map(id, paint.pictures)), []).append(k)
+    rows = {}
+    for group in groups.values():
+        if len(group) > 1 and len(rows)+len(group) <= limit:
+            for k in group:
+                rows[id(paints[k])] = (len(rows), group[0])
+    return rows
 
 
 def _paint_runs(keys, chosen, starts, sizes):
@@ -478,15 +496,7 @@ class Renderer:
         first = vertices[starts]
         clear = (np.where(first[:, 15] < 0, -1 - first[:, 15], first[:, 15]).astype(np.uint32) % 256) / 255
         paints, extra = [getattr(item.mesh, "paint", None) for item, _ in items], None
-        # Opaque untextured materials have two unused UV coordinates. Store
-        # a row number there so adjacent materials can share a surface draw.
-        palette = {}
-        if self._batch_paint and len(paints) > 1:
-            for paint in paints:
-                if paint is not None and not paint.veil and all(a is None for a in paint.pictures):
-                    palette.setdefault(id(paint), len(palette))
-            if not 2 <= len(palette) <= self.ctx.info["GL_MAX_TEXTURE_SIZE"]:
-                palette.clear()
+        palette = _palette(paints, self.ctx.info["GL_MAX_TEXTURE_SIZE"]) if self._batch_paint and len(paints) > 1 else {}
         if any(paints):
             extra = np.zeros((len(vertices), 3), "f4")
             # A swarm repeats the same UV and vertex color rows. Expand
@@ -499,7 +509,9 @@ class Renderer:
                     rows = mesh.wrap[mesh.corners] if mesh.corners is not None else mesh.wrap
                     extra[start:end].reshape(count, size, 3)[:] = rows
                     if id(paint) in palette:
-                        extra[start:end, 0] = palette[id(paint)]
+                        # Only custom hooks use tag. In built-in draws it can
+                        # carry the flat row index without disturbing UVs.
+                        vertices[start:end, 14] = palette[id(paint)][0]
                 start = end
         # Adjacent opaque parts can share a draw even with different transforms
         # and tints. Alpha coverage uses gl_PrimitiveID, so keep its boundaries.
@@ -509,7 +521,7 @@ class Renderer:
                 merge = self._batch_paint and not paint.veil and k > 0 and paint is paints[k-1]
                 keys[k] = keys[k-1] if merge else k
                 if id(paint) in palette:
-                    keys[k] = len(paints)
+                    keys[k] = palette[id(paint)][1]
         paint_keys = keys[owner]
         painted = paint_keys >= 0
         # Only cutouts need texture lookups for shadows. Classify once per
@@ -532,7 +544,8 @@ class Renderer:
             sun = _Sun(low[casts].min(axis=0), high[casts].max(axis=0), spheres * casts[:, None], sizes / 3 * casts)
         layout = ("2f 4f1", "wrap", "ink") if extra is not None else None
         geometry = SimpleNamespace(upload=(vertices, extra), extra=layout, starts=starts, sizes=sizes, casts=casts, glass=glass, shiny=shiny,
-                                   paint=paint_keys, paints=paints, palette=palette, caster_paint=caster_paint, spheres=spheres, sun=sun,
+                                   paint=paint_keys, paints=paints, palette=palette, palette_keys={k for _, k in palette.values()},
+                                   caster_paint=caster_paint, spheres=spheres, sun=sun,
                                    shades=casts & (clear < .5))
         self._geometry_key, self._packed = key, geometry if stamp is not None else None
         return geometry
@@ -628,7 +641,7 @@ class Renderer:
             table = np.empty((len(geometry.palette), 12), "f4")
             for paint in geometry.paints:
                 if id(paint) in geometry.palette:
-                    table[geometry.palette[id(paint)]] = paint.numbers[:12]
+                    table[geometry.palette[id(paint)][0]] = paint.numbers[:12]
             self._palette = own(ctx.texture((3, len(table)), 4, table, dtype="f4"))
         self._vaos = {}
         # ModernGL takes contiguous arrays through the buffer protocol.
@@ -683,16 +696,11 @@ class Renderer:
         if geometry.extra is not None and keys is not None:
             bound = None
             for k, first, count in _paint_runs(keys, chosen, geometry.starts, geometry.sizes):
-                # The key just past the paint list denotes the shared table.
-                packed = k == len(geometry.paints)
-                paint = self._palette if packed else geometry.paints[k]
+                paint = geometry.paints[k]
                 if paint is not bound:
-                    if packed:
-                        self._palette.use(UNITS["paintMap"])
-                    else:
-                        self._bind_paint(name, paint)
+                    self._bind_paint(name, paint)
                     if name == "surface" and self._batch_paint:
-                        _set(self.programs["surface paint"], "usePalette", packed)
+                        _set(self.programs["surface paint"], "usePalette", k in geometry.palette_keys)
                     bound = paint
                 self._vaos[name+" paint"].render(vertices=count, first=first)
         plain = keys < 0 if keys is not None else chosen
@@ -820,6 +828,8 @@ class Renderer:
         self.slopes.use(1)
         if hasattr(self, "lamp_maps"):
             self.lamp_maps.use(UNITS["lampMap"])
+        if geometry.palette_keys:
+            self._palette.use(UNITS["paletteMap"])
         behind = ~geometry.glass
 
         def draw_view(target, size, values, mirror, chosen, *, seen=0, fresh=True):
