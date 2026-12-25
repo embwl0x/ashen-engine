@@ -21,5 +21,5 @@ class OpenGLStudio(HeadlessStudio):
         guide = super().guide(base)
         guide["quality"] = ("standard, film or high. Film is the default. High is film plus screen-space occlusion, reflections "
                             "and one diffuse bounce, about the Mac's cinema look without ray tracing. SDR H.264, HEVC or ProRes.")
-        guide["titles"] = "Words on the picture: titles in a film or s.title in a Python shot, in any font on this computer. Letters that stand in the scene need a Mac. See LINUX.md."
+        guide["titles"] = "Words on the picture: titles in a film or s.title in a Python shot, in any font on this computer. Use shape text or s.text for solid letters in the scene. See LINUX.md."
         return guide
