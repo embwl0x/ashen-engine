@@ -5,7 +5,9 @@ pictures, its bones, and every move it can do as a clip. A model leaves the way 
 along, moving as it does. What another program cannot show is said in a sentence."""
 from copy import copy
 from hashlib import sha256
+from itertools import count
 import json
+import os
 from pathlib import Path
 import re
 import shlex
@@ -19,12 +21,12 @@ from scipy.spatial.transform import Rotation
 
 from . import glb, usd
 from .glb import TURN, Clip, Piece, Stage, apart, eight, linear, quaternions, srgb
-from .lighter import Sheet, facing, thin, told, unit
+from .lighter import Sheet, edges, facing, thin, told, unit
 from .pictures import DARK, MOVIES
 from .render import TAKES
 from .schema import Problem
 from .sculpt import rotate
-from .shared import slug, whole
+from .shared import alone, put, read, slug, whole
 
 HOME = TAKES/"exports"
 FORMATS = {"glb": "opens in Blender, Unity, Unreal, Godot, three.js and Windows", "usdz": "opens with a tap on an iPhone and in Quick Look on a Mac"}
@@ -233,6 +235,14 @@ def track(clip, node, times, rest, move=None, turn=None, size=None):
         elif np.abs(w[0]-still).max() > near: clip.tracks.append((node, word, times[:1], w[:1].astype("f4")))
 
 
+def instants(c):
+    """When to look at a clip of a model: at each of its keys, just before every jump, and between keys that lie far apart."""
+    long = float(c.length); at = c.t-c.begin; i = np.flatnonzero(np.diff(c.v)); jump = np.r_[at[i+1][c.mode[i] == 0], at[i][c.mode[i] == 3]]-1e-4
+    keys = np.unique(np.clip(np.r_[0, at, jump, long], 0, long)); keys = keys[np.r_[True, np.diff(keys) > 1e-5]]; most = 9000
+    if len(keys) > most: keys = np.linspace(0, long, most+1)
+    many = np.maximum(1, np.ceil(np.diff(keys)*min(RATE, most/long)-.3)); return np.interp(np.arange(many.sum()+1), np.r_[0, np.cumsum(many)], keys)
+
+
 # ---- what there is to take out ------------------------------------------------------------------------------
 class Out:
     """A stage being filled, and what could not come along."""
@@ -314,7 +324,7 @@ class Out:
             else: node = stage.add(q["name"], spot[i], mesh=meshes[key], **matrix(M.own[i]))
             if q["bent"] and f"{k}.steps" in M.arrays: shaped.append((node, k)); w = self.amounts(M, k, rest); stage.nodes[node].shapes = tuple(w) if w.any() else ()
         play = lambda clip, times, settings: self.played(M, spot, own, shaped, clip, times, settings) if needs else None
-        for c in M.clips if clips and needs else (): out = Clip(c.name, float(c.length), loop=False); play(out, np.linspace(0, c.length, int(np.clip(np.ceil(c.length*RATE), 1, 9000))+1), lambda t, c=c: M.settings(t, [dict(clip=c.name, loop=False)])); stage.clips.append(out)
+        for c in M.clips if clips and needs else (): out = Clip(c.name, float(c.length), loop=False); play(out, instants(c), lambda t, c=c: M.settings(t, [dict(clip=c.name, loop=False)])); out.tracks = out.tracks or [(root, "move", np.float32([0, c.length]), np.zeros((2, 3), "f4"))]; stage.clips.append(out)      # one that holds still is a clip too
         return root, play
 
     def played(self, M, spot, own, shaped, out, times, settings):
@@ -324,9 +334,9 @@ class Out:
         rest = np.stack([q[3] for q in now]); shown = rest[:, len(M.shapes):][:, :len(M.nodes)]
         if (np.ptp(shown, axis=0) > 0).any(): self.say("Parts that appear and vanish during a clip stay in sight.")
         for node, k in shaped:
-            steps = M.arrays[f"{k}.steps"]; w = np.zeros((len(times), len(steps)), "f4");
+            w = np.zeros((len(times), len(M.arrays[f"{k}.steps"])), "f4"); still = self.stage.nodes[node].shapes or 0
             for a, row in enumerate(rest): w[a] = self.amounts(M, k, row)
-            if np.abs(w).max(initial=0) > 1e-4: out.tracks.append((node, "shapes", f, w))
+            if np.abs(w-still).max(initial=0) > 1e-4: out.tracks.append((node, "shapes", f, w))
 
     def amounts(self, M, k, rest):
         """How much of each shape of a mesh it wears."""
@@ -345,7 +355,7 @@ class Out:
             q["shade"] = shade
         if normal is not None: normal = fit(normal)[..., :3]; q["normal"] = normal if v[7] > 0 else np.dstack((normal[..., 0], 255-normal[..., 1], normal[..., 2]))
         if shine is not None: q["shine"] = fit(shine)[..., :3]
-        return self.stage.look(name, tuple(v[:4]), v[4], v[5], tuple(v[8:11]), base=fit(base) if base is not None else None, veil=paint.veil, **q)
+        return self.stage.look(name, tuple(v[:4]), v[4], v[5], tuple(v[8:11]), base=fit(base) if base is not None else None, veil=paint.veil, unlit=paint.unlit, cutoff=paint.cutoff if paint.cutoff >= 0 else .5, ways=paint.samplers, **q)
 
 
     def scene(self, data, name):
@@ -396,7 +406,7 @@ class Out:
                 self.say(f"{key} is a place from a picture. It comes along as it stands at the start.")
                 if shot.places[key].reading.get("flow"): self.say(f"The light that runs along the streaks of {key} is Ashen's own.")
             else:
-                mesh = seen[k].mesh; look = item["material"], repr(item.get("glow", 0)) if shape == "picture" else None, id(mesh) if hasattr(mesh, "surface") or shape == "picture" or seen[k].material.transmission and not seen[k].material.thickness else None
+                mesh = seen[k].mesh; look = item["material"], repr(item.get("glow", 0)) if shape == "picture" else None, id(mesh) if hasattr(mesh, "surface") or shape == "picture" or seen[k].material.transmission else None
                 if hasattr(mesh, "surface"): piece = small(stage, [(mesh.positions, mesh.normals, mesh.surface, mesh.corners, None, None)], self.asked or (FULL if shape == "person" else WANT), key)
                 else:
                     if look not in looks: looks[look] = self.shown(mesh, seen[k].material, item, key if shape == "picture" else item["material"])
@@ -449,7 +459,8 @@ class Out:
         if m.brush: self.say("The fine lines of brushed metal are drawn by Ashen. Elsewhere it is smooth metal.")
         thick, tint = 0., color
         if m.transmission:                                               # its colour is what is left of the light after ten centimetres
-            t = np.asarray(mesh.positions, float)[mesh.corners.reshape(-1, 3) if hasattr(mesh, "corners") else np.arange(len(mesh.positions)).reshape(-1, 3)]; full = np.cross(t[:, 1]-t[:, 0], t[:, 2]-t[:, 0]); thick = float(m.thickness or max(1e-3, abs(np.einsum("ij,ij", t[:, 0], full))/3/max(np.linalg.norm(full, axis=1).sum()/2, 1e-9))); color = np.maximum(color, 1e-3)**min(1., thick/.1)
+            p = np.asarray(mesh.positions, float); f = mesh.corners.reshape(-1, 3) if hasattr(mesh, "corners") else np.arange(len(p)).reshape(-1, 3); full = facing(p, f); area = np.linalg.norm(full, axis=1).sum()/2; _, one, at = np.unique(np.round(p/max(np.abs(p).max(), 1e-9)*1e5), axis=0, return_index=True, return_inverse=True); a, b, many, _ = edges(at.reshape(-1)[f], len(one)); p_ = p[one]; rim = np.linalg.norm(p_[a]-p_[b], axis=1)[many == 1].sum()
+            sheet = rim**2 > area; thick = float(m.thickness or (.006 if sheet else max(1e-3, abs(np.einsum("ij,ij", p[f[:, 0]], full))/3/max(area, 1e-9)))); color = np.maximum(color, 1e-3)**min(1., thick/.1); thick *= not sheet      # water and ground have no inside
         return self.stage.look(name, (*color, 1.), float(m.roughness*(1-.9*m.reflection)), float(m.metallic), tuple(glow), clear=float(m.transmission), thick=thick, tint=tuple(tint))
 
 
@@ -485,9 +496,11 @@ def kinds(name):
     from . import clay, figures, models, sculpture
     from .agent import load
     out = {}
-    if name in sculpture.names():
-        if not clay.LIBRARY.exists(): raise Problem("name", "Exporting a sculpture needs an Apple Silicon Mac, after ./run.sh setup. Scenes made of shapes export here")
-        out["sculpture"] = lambda o: o.sculpture(sculpture.load(name), name)
+
+    def sculpted(o):
+        if not clay.LIBRARY.exists(): raise Problem("name", "Exporting a sculpture needs an Apple Silicon Mac, after ./run.sh setup. Models and scenes made of shapes export here")
+        o.sculpture(sculpture.load(name), name)
+    if name in sculpture.names(): out["sculpture"] = sculpted
     if name in figures.names(): out["figure"] = lambda o: o.figure(figures.load(name), name)
     if name in models.names(): out["model"] = lambda o: o.model(models.load(name), name)
     if name in scenes() or re.fullmatch(r"[0-9a-f]{20}", name): out["scene"] = lambda o: o.scene(load(name), name if name in scenes() else f"scene-{name[:8]}")
@@ -499,8 +512,9 @@ def export(what, format="glb", triangles=None, full=False, move=None, kind=None,
     from . import places
     from .agent import decode, own_pictures
     from .cloth import LIBRARY
+    from .models import stamp
     from .place import AWAY
-    begun = perf_counter(); out = Out(FULL if full else triangles, move); name, given = what, what
+    begun = perf_counter(); out = Out(FULL if full else triangles, move); name, given = what, what; source = str(Path(what).expanduser().resolve()) if isinstance(what, str) and what.endswith(".json") else what
 
     def ask(**q):
         if way == "mcp": return {"tool": "ashen_export", "arguments": {"name": given, **q}}
@@ -520,19 +534,26 @@ def export(what, format="glb", triangles=None, full=False, move=None, kind=None,
         if kind and kind not in found: raise Problem("kind", f"{name} is not a {kind} here. It is a {' and a '.join(found)}")
         if len(found) > 1 and not kind: raise Problem("kind", f"{name} is a {' and a '.join(found)} here. Say which one with kind")
         chosen = kind or next(iter(found)); take = found[chosen]
-    file = HOME/f"{name if isinstance(what, dict) or len(found) < 2 else name+'-'+chosen}.{format}"
-    if any(p.is_symlink() for p in (HOME, file)): raise Problem("name", "Use a local, unlinked takes/exports directory")
-    take(out); stage = out.stage; clips = {c.name: c for c in stage.clips}; plays = None
+    if TAKES.is_symlink() or HOME.is_symlink(): raise Problem("name", "Use a local, unlinked takes/exports directory")
+    take(out); stage = out.stage; clips = {c.name: c for c in stage.clips}; plays = stage.clips
     if not stage.triangles: raise Problem("name", f"Nothing in {name} has a surface another program could show")
     out.has(clips)
-    if format == "usdz" and clips:
-        plays = clips.get(move) or clips.get("walk") or stage.clips[0]
-        if len(clips) > 1: out.say(f"A .usdz plays one clip, and this one plays {plays.name}. Choose another with move, or take a .glb, which holds all of them.")
-    if format == "usdz" and any(n.eye for n in stage.nodes): out.say("Cameras come along in a .glb only.")
-    HOME.mkdir(parents=True, exist_ok=True)
-    with whole(file) as new: size = glb.write(stage, new) if format == "glb" else usd.write(stage, new, plays, out.say)
+    if format == "usdz":
+        can = {k: c for k, c in clips.items() if usd.played(stage, c)}; k = move or ("walk" if "walk" in can else next(iter(can), None)); plays = [can[k]] if k in can else []
+        if clips and not plays: out.say(f"A .usdz cannot show what moves in {k or name}, so this one keeps still.")
+        elif len(can) > 1: out.say(f"A .usdz plays one clip, and this one plays {k}. Choose another with move, or take a .glb, which holds all of them.")
+        if any(what == "shapes" for c in stage.clips for _, what, *_ in c.tracks): out.say("A .usdz from here has no shapes to blend, so a face keeps still. A .glb has them.")
+        if any(n.eye for n in stage.nodes): out.say("Cameras come along in a .glb only.")
+    # A file takes the place of an earlier one only when that is the same thing with the same settings, and as Ashen left it.
+    base = "-".join([name, *([chosen] if isinstance(what, str) and len(found) > 1 else ()), *([slug(move, "move")] if move and format == "usdz" else ()), *(["full"] if full else [str(triangles)] if triangles else ())])
+    mine = sha256(json.dumps([chosen, source, move if format == "usdz" else None, out.asked], sort_keys=True).encode()).hexdigest()
+    with alone(HOME):
+        HOME.mkdir(parents=True, exist_ok=True); made = read(HOME/".made.json")
+        file = next(p for p in (HOME/f"{base}{f'-{k}' if k > 1 else ''}.{format}" for k in count(1)) if not os.path.lexists(p) or made.get(p.name) == [mine, stamp(p)])
+        with whole(file) as new: size = glb.write(stage, new) if format == "glb" else usd.write(stage, new, next(iter(plays), None), out.say)
+        put(HOME/".made.json", json.dumps({**{k: v for k, v in made.items() if (HOME/k).exists()}, file.name: [mine, stamp(file)]}))
     same = {**({"kind": kind} if kind else {}), **({"move": move} if move else {})}; other = next(f for f in FORMATS if f != format); lighter = stage.triangles < out.whole*.98
     return {"file": str(file), "opens": f"This .{format} {FORMATS[format]}.", "kind": chosen, "size_mb": round(size/1e6, 2), "triangles": stage.triangles,
             **({"lighter": f"It has {stage.triangles:,} triangles instead of the {out.whole:,} Ashen draws, a size other programs like. Its fine shape is in its pictures. `full` takes every one along, or choose a number with triangles.", "full": ask(format=format, **same, full=True)} if lighter else {}),
-            "bones": stage.bones, "clips": [{"name": c.name, "seconds": round(c.seconds, 3), **({"loop": True} if c.loop else {}), **({"metres_per_second": c.speed} if c.speed else {})} for c in ([plays] if plays else stage.clips)],
+            "bones": stage.bones, "clips": [{"name": c.name, "seconds": round(c.seconds, 3), **({"loop": True} if c.loop else {}), **({"metres_per_second": c.speed} if c.speed else {})} for c in plays],
             "left_behind": out.left, "also": ask(format=other, **same), "seconds": round(perf_counter()-begun, 1)}

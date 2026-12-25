@@ -127,7 +127,7 @@ class Sheet:
                 else: new = size_ < .95*best; best[new], box[new], r[new] = size_[new], (hi-lo)[new], a; turned[new[own]] = (u-lo[own])[new[own]]
             q = turned; at = None
             while at is None:
-                low, high = 0., 2*size/np.sqrt(box.prod(1).sum())
+                low, high = 0., 2*size/max(np.sqrt(box.prod(1).sum()), box.max(), 1e-12)
                 for _ in range(18):                                      # as large as fits
                     mid = (low+high)/2; got = packed(*(np.ceil(box*mid)+2*room).T, size)
                     if got is None: high = mid
@@ -136,6 +136,8 @@ class Sheet:
                     if size >= 16384: raise Problem("name", f"Its surface falls into {count:,} pieces, more than one picture holds. Take fewer triangles")
                     size *= 2; self.size = size
             q = q*low+at[own]+room; dot, tri_, part = cover(q, tri, size)
+            bare = np.flatnonzero(np.bincount(piece[tri_], minlength=count)[piece] == 0)      # a piece too thin to cover the middle of any dot has the dots it lies on
+            if len(bare): x, y = np.floor(q[tri[bare]].mean(1)).astype(int).T; dot, tri_, part = np.r_[dot, y*size+x], np.r_[tri_, bare], np.r_[part, np.full((len(bare), 3), 1/3, "f4")]
             deep = (p[source]*AXES[way]).sum(1); z = (deep[tri[tri_]]*part).sum(1); order = np.lexsort((-z, dot)); d, o = dot[order], tri_[order]; z = z[order]; top = np.r_[True, d[1:] != d[:-1]]; first = np.flatnonzero(top)[np.cumsum(top)-1]
             scale = low*np.exp(np.bincount(own, np.log(detail[source]), count)/np.bincount(own, minlength=count)); under = z[first]-z > 3/scale[piece[o]]; hidden = np.unique(o[under])
             if not len(hidden) or attempt == 5: break
