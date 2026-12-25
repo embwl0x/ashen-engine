@@ -49,8 +49,19 @@ final class Closer {
                                         "box": [ask.box.minX, ask.box.minY, ask.box.width, ask.box.height], "size": [Int(ask.size.width), Int(ask.size.height)]]
             guard let line = try? JSONSerialization.data(withJSONObject: words), (try? questions.write(contentsOf: line+Data([10]))) != nil else { run = nil; continue }
             var said = Data()
-            while said.last != 10 { let more = answers.availableData; if more.isEmpty { break }; said += more }
-            if said.isEmpty { run = nil; continue }
+            let until = Date().addingTimeInterval(60)
+            while said.last != 10 {
+                var there = pollfd(fd: answers.fileDescriptor, events: Int16(POLLIN), revents: 0)
+                if poll(&there, 1, Int32(max(0, until.timeIntervalSinceNow)*1000)) < 1 {          // it hangs. The next question gets another one
+                    if let run { kill(run.processIdentifier, SIGKILL) }
+                    run = nil
+                    return nil
+                }
+                let more = answers.availableData
+                if more.isEmpty { break }
+                said += more
+            }
+            if said.last != 10 { run = nil; continue }
             guard let answer = try? JSONSerialization.jsonObject(with: said) as? [String: Any], answer["file"] != nil else { return nil }
             return Pixels.picture(out, side: 8192)
         }
