@@ -92,7 +92,7 @@ with open(app, "rb") as file:
     print(json.dumps({"version": version, "name": name, "news": lines, "sha256": {os.path.basename(app): hashlib.sha256(file.read()).hexdigest()}}, indent=1))
 END
 
-command uv tool run --quiet --from dmgbuild==1.6.5 dmgbuild -s "$root/tools/dmg/layout.py" -D app="$app" -D art="$root/tools/dmg" Ashen "$output" >&2
+command uv tool run --quiet --from dmgbuild==2.0.0 dmgbuild -s "$root/tools/dmg/layout.py" -D app="$app" -D art="$root/tools/dmg" Ashen "$output" >&2
 if [[ $sign != - ]]; then codesign --force --sign "$sign" --timestamp "$output"; fi
 if [[ -n ${NOTARY-} ]]; then
     check "$output"
