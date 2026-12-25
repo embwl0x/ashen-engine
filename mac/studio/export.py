@@ -240,7 +240,7 @@ def instants(c):
     times as short numbers, so these are such numbers already, each one later than the one before."""
     long = float(c.length); at = c.t-c.begin; keys = np.unique(np.clip(np.r_[0, at, long], 0, long)); keys = keys[np.r_[True, np.diff(keys) > 1e-5]]; most = 9000
     if len(keys) > most: keys = np.linspace(0, long, most+1)
-    i = np.flatnonzero(np.diff(c.v)); jump = np.r_[at[i+1][c.mode[i] == 0], at[i][c.mode[i] == 3]]+1e-9*(c.begin != 0); after = jump.astype("f4"); after = np.where(after < jump, np.nextafter(after, np.float32(np.inf)), after); before = np.minimum(np.nextafter(after, np.float32(-1)), (jump-1e-4).astype("f4"))
+    i = np.setdiff1d(np.flatnonzero(np.diff(c.v)), c.start[1:]-1); jump = np.r_[at[i+1][c.mode[i] == 0], at[i][c.mode[i] == 3]]; jump = jump[(jump > 0) & (jump <= long)]+1e-9*(c.begin != 0); after = jump.astype("f4"); after = np.where(after < jump, np.nextafter(after, np.float32(np.inf)), after); before = np.minimum(np.nextafter(after, np.float32(-1)), (jump-1e-4).astype("f4"))
     keys = np.unique(np.r_[keys, before.clip(0), after])                 # every jump stays one, however many there are
     many = np.maximum(1, np.ceil(np.diff(keys)*min(RATE, most/long)-.3)); return np.unique(np.interp(np.arange(many.sum()+1), np.r_[0, np.cumsum(many)], keys).astype("f4")).astype(float)
 
