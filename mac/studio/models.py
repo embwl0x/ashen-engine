@@ -104,7 +104,7 @@ def same(source, more=False):
 def reader(path):
     """What reads a file. Goes up when it learns something, so the next use of a model reads its file again.
     The two renderers keep materials in their own ways, so each has its own number."""
-    return (10 if LOCAL_IMPORT else 15) if Path(path).suffix.lower() in (".gltf", ".glb") else 1
+    return (13 if LOCAL_IMPORT else 15) if Path(path).suffix.lower() in (".gltf", ".glb") else 1
 
 
 def near(path, own):
@@ -260,7 +260,8 @@ def taken_in(path, change, height, name):
     try:
         beside.asked.clear()
         data = path.read_bytes()
-        meta, arrays, paints = model_.read(data, path, {**own, "pictures": Path(own["pictures"]).expanduser().resolve()} if "pictures" in own else own)
+        options = {**own, "pictures": Path(own["pictures"]).expanduser().resolve()} if "pictures" in own else own
+        meta, arrays, paints = model_.read(data, path, options, map_transforms=LOCAL_IMPORT)
         plain = model_.Model(meta, {k: v.copy() for k, v in arrays.items()}, [None]*len(paints))
         place, size = stand(plain, own)
         if size.max() == 0:
@@ -272,10 +273,18 @@ def taken_in(path, change, height, name):
         packed = []
         for k, (q, tile) in enumerate(paints):
             mask = q["clear"] == "holes"
-            maps, numbers = paint.pack(q, tile, raw_mask=mask, raw_blend=q["clear"] == "blend")
+            maps, numbers = paint.pack(q, tile, raw_mask=mask, raw_blend=q["clear"] == "blend", independent_ao=LOCAL_IMPORT)
             if mask and not LOCAL_IMPORT and maps[0] is not None and maps[0].shape[2] == 4:
                 maps[0] = paint.bleed(maps[0])                   # the Mac mixes colors across the edge of a hole
             saved_paint = paint.store(fresh, k, maps, numbers, shared=shared, samplers=q.get("samplers"))
+            if q.get("transforms"):
+                uses = ("base", "packed" if "packed" in q["pictures"] else "ao", "normal", "glow")
+                # One texture can still need two lookups for its finish and occlusion.
+                if "packed" in q["pictures"] and "ao" in q["pictures"] and (
+                        q["sheets"].get("packed") != q["sheets"].get("ao") or
+                        q["transforms"].get("packed") != q["transforms"].get("ao")):
+                    uses += ("ao",)
+                saved_paint["uv_rows"] = [row for use in uses for row in q["transforms"].get(use, paint.IDENTITY_UV)]
             if mask:
                 # Test after texture filtering and vertex alpha interpolation.
                 saved_paint["cutoff"] = max(0., q["cutoff"])
