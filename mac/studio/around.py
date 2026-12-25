@@ -15,14 +15,14 @@ import warnings
 
 import numpy as np
 from PIL import Image, ImageOps
-from scipy.ndimage import binary_closing, binary_erosion, binary_opening, distance_transform_edt, binary_fill_holes, binary_propagation, gaussian_filter, grey_closing, grey_dilation, grey_erosion, binary_dilation, label, map_coordinates, maximum_filter, minimum_filter
+from scipy.ndimage import binary_closing, binary_erosion, binary_opening, distance_transform_edt, binary_fill_holes, binary_propagation, gaussian_filter, gaussian_filter1d, grey_closing, grey_dilation, grey_erosion, binary_dilation, label, map_coordinates, maximum_filter, minimum_filter
 from scipy.sparse import csr_matrix, diags, identity
 from scipy.sparse.csgraph import connected_components, dijkstra
 from scipy.sparse.linalg import cg
 from scipy.spatial import cKDTree
 from scipy.spatial.transform import Rotation
 
-from . import eyes, knobs, skull, spectacles, stance, visage
+from . import collar, eyes, hairdo, knobs, skull, spectacles, stance, visage
 from .bones import Bent, Binding, Limb, Skeleton, outer, told
 from .match import View, seat, shared
 from .place import fill, native, notice
@@ -815,7 +815,7 @@ class Solid:
 
     hands, face, near, feet, fork = (), None, None, None, None
     sleeves, trunk, bare = (), None, False
-    sheet = legs = trail = None
+    sheet = legs = trail = collar = None
 
     def undressed(self):
         """The same without its arms, as a picture drawn without them has it."""
@@ -878,6 +878,7 @@ class Solid:
         if self.top is not None: w = smooth(self.low+4, self.low+9, p[:, 2]); i = np.flatnonzero(w > 0); out[i] += w[i]*(self.top[0].sample(self.top[1], p[i])-out[i])
         if self.sheet is None: out = self.stood(p, out)
         if self.near is not None: grid, F = self.near; w = smooth(0, .8, np.minimum(p-grid.lo, grid.lo+grid.n*grid.h-p).min(1)); i = np.flatnonzero(w > 0); out[i] += w[i]*(grid.sample(F, p[i])-out[i])
+        if self.collar is not None: out = self.collar(p, out)
         for hand in self.hands:
             w = hand.held(p); i = np.flatnonzero(w > 0)
             if len(i): out[i] += w[i]*(hand(p[i])-out[i])
@@ -1244,6 +1245,7 @@ def strands(field, p, n, view, q, floor, face=None, sides=8, others=()):
     rgb = np.stack([gaussian_filter(q.rgb[..., c], .4*step)[step//2::step, step//2::step] for c in range(3)], -1); away_ = distance_transform_edt(~own); open_ = away_ > 2*unit; towards = np.median(rgb[own], 0)-np.median(rgb[open_], 0) if open_.sum() > 50 else np.ones(3); lit = rgb @ (towards/max(np.linalg.norm(towards), 1e-6))
     ridge = np.max([gaussian_filter(lit, a*unit)-gaussian_filter(lit, 2.6*a*unit) for a in (.03, .06, .1)], 0)                    # an outline misses what is as thin as a hair, and draws a tuft as one thing. The light on each lock does neither
     cover = np.zeros((tall, wide), bool); c = np.clip((q.on(u)/step).astype(int), 0, [wide-1, tall-1]); cover[c[:, 1], c[:, 0]] = True; cover = binary_closing(np.pad(cover, 4), iterations=3)[4:-4, 4:-4]; off = distance_transform_edt(~cover)/unit; room = ~cover & (y*step < view([[0, 0, floor]])[0, 1]) & (off < 6)
+    thick = distance_transform_edt(own)/unit
     m = room & (ridge > np.where(own, .012, .022)) & (away_ < 4*unit); m = binary_closing(np.pad(m, 3))[3:-3, 3:-3] & room; name = label(m, np.ones((3, 3)))[0]; m = np.isin(name, np.flatnonzero(np.bincount(name.ravel()) > .03*unit**2)[1:]); line = thinned(m)
     gy, gx = np.nonzero(line)
     if len(gx) < 5: return None
@@ -1268,7 +1270,8 @@ def strands(field, p, n, view, q, floor, face=None, sides=8, others=()):
             brow, chin, mid = face[:, 2].max(), face[:, 2].min(), face[:, 1].mean(); root_ = line3[1]; hangs = beside(line3, p, brow, chin) if -view.eye[1]*np.sign(p[:, 1].mean()-mid) > .85 and chin+3 < root_[2] < brow-2 and length > 3*unit and root_[2]-line3[-1, 2] > .6*length/unit else None
             if hangs is not None: line3 = hangs; a = q.on(view(line3)); t = np.linspace(0, 1, len(a)); length = np.linalg.norm(np.diff(line3, axis=0), axis=1).sum()*unit
             elif root_[2] < brow+1 and (length < 2.6*unit or root_[2]-line3[-1, 2] < .6*length/unit or root_[2] > chin+5.5 and root_[1] < mid+13) or root_[2] > brow and root_[1] < mid+11 or root_[2] < chin+2 and root_[1] < mid+9 or root_[2] > brow-2 and line3[-1, 2] < brow-1.5 and line3[-1, 1] < mid+14 or np.median(cKDTree(face).query(line3)[0]) < 2: continue
-        r = np.clip(.028*np.sqrt(length/unit)+.035, .04, .11)*(1-t**1.6)**.8*smooth(-.04, .3, t)+.008; way = np.gradient(line3, axis=0); way /= np.maximum(np.linalg.norm(way, axis=1, keepdims=True), 1e-6); one = np.cross(way, view.eye); one /= np.maximum(np.linalg.norm(one, axis=1, keepdims=True), 1e-6); two = np.cross(way, one)
+        wide_ = gaussian_filter1d(thick[gy[path], gx[path]], .1*len(path)); r = np.clip(np.interp(t, np.linspace(0, 1, len(path)), wide_)-.02, np.clip(.028*np.sqrt(length/unit)+.035, .04, .11), .2)*(1-t**1.6)**.8*smooth(-.04, .3, t)+.008      # as thick as it is drawn
+        way = np.gradient(line3, axis=0); way /= np.maximum(np.linalg.norm(way, axis=1, keepdims=True), 1e-6); one = np.cross(way, view.eye); one /= np.maximum(np.linalg.norm(one, axis=1, keepdims=True), 1e-6); two = np.cross(way, one)
         turn = np.arange(sides)*2*np.pi/sides; ring = np.cos(turn)[None, :, None]*one[:, None]+np.sin(turn)[None, :, None]*two[:, None]; k = len(a); i = (np.arange(k-1)[:, None]*sides+np.arange(sides)).ravel()+count; e = (np.arange(k-1)[:, None]*sides+(np.arange(sides)+1) % sides).ravel()+count
         out.append((line3[:, None]+ring*r[:, None, None]).reshape(-1, 3)); N.append(ring.reshape(-1, 3)); F += [np.stack((i, i+sides, e), 1), np.stack((e, i+sides, e+sides), 1)]; tones.append(np.repeat(.65*under+(tone-.65*under)*smooth(.1, .6, t)[:, None], sides, 0)); count += k*sides      # it leaves the head in the head's own shade
     if not out: return None
@@ -1497,7 +1500,11 @@ def dressed(pictures, tell=lambda *a: None):
         grid, F = field.top; stands = knobs.found(pictures, views, found["face"], grid.at[F.ravel() < 0], tell)
         if stands: knobs.freed(field, stands, found["face"], pictures, views)
         if shape is not None:                                            # a head under the hair, with ears and a forehead
-            close = {k: q for k, q in pictures.items() if q.close}; tell("a head under the hair", "from the plain person's, with this face"); head = skull.bare(found["face"], shape); far = skull.listening(head, pictures, views); head = skull.bare(found["face"], shape, far); skull.under(field, head, skull.covered(head, found["face"], close, views, POOL.map), found["face"], shape, close, views)
+            close = {k: q for k, q in pictures.items() if q.close}; tell("a head under the hair", "from the plain person's, with this face"); got = hairdo.bald(pictures, found, POOL, tell, hair=False)
+            if got is not None: head = *got[:3], got[4]["lugs"]
+            else: head = skull.bare(found["face"], shape); far = skull.listening(head, pictures, views); head = skull.bare(found["face"], shape, far)
+            skull.under(field, head, skull.covered(head, found["face"], close, views, POOL.map), found["face"], shape, close, views)
+    if found["face"] is not None and len(found["face"]): field.collar = collar.found(pictures, views, found["face"], tell)
     marks = found["joints"] or {}; marks = {**{JOINTS[k]: v for k, v in marks.items() if k in JOINTS}, **jointed(pictures, views)}; limbs = limbed(marks, field, found["face"]); field.split(limbs)
     if 1 in field.between: field.curtain(limbs, pictures, views)
     hem = field.sheet[0][np.flatnonzero((field.sheet[5] > 0).any(1)).min()] if field.sheet is not None else None; legs = stance.found(limbs, pictures, views, np.mean([l.joints[0 if hem is not None else 1][2] for l in limbs if "leg" in l.name])+(-6 if hem is not None else 6), hem, tell) if found["joints"] and 1 not in field.between or field.sheet is not None else None

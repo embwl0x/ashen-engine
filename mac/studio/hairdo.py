@@ -95,7 +95,7 @@ def listened(straight_, views, face, start, seed=2):
 
 def head(face, marks, pictures, views, straight_, hull, seed=1, tell=lambda *_: None):
     """The plain person's skin from the collar up, with the face, the ears and the neck of the pictures: places, the way they face, and corners."""
-    from . import around, human, sculpture, visage
+    from . import around, human, sculpture, skull, visage
     parts = {k: v for k, v in sculpture.PERSON["parts"].items() if k in ("skin", "eyes", "lashes")}; built = sculpture.build({"parts": parts, "measures": {"smile": .16}}).made; own = lambda q: q.astype(float)-visage.MIDDLE-[0, 0, human.EYES]
     p, _, _, corners = built["skin"][:4]; p = own(p); p[:, 0] *= 1-.27*np.exp(-((np.abs(p[:, 0])-1.5)/.9)**4-((p[:, 2]+.6)/1.3)**4)*(p[:, 1] < 2.5); keep = p[:, 2] > -17; f = corners.reshape(-1, 3); f = (np.cumsum(keep)-1)[f[keep[f].all(1)]]; p = p[keep]
     plain, *_ = visage.plain(); shape = visage.bent(face, marks, pictures, views); bent, on = shape[0][:len(plain)], shape[2][:len(plain)] > .3
@@ -113,7 +113,7 @@ def head(face, marks, pictures, views, straight_, hull, seed=1, tell=lambda *_: 
         d, out = hull(q), hull.out(q); under = np.clip((q[:, 2]-lobe+1+2*np.clip((q[:, 1]-back)/4, 0, 1))/3, 0, 1); deep = -.05-.85*under; move = d-deep; neck = (under < .3) & (q[:, 2] > chin-3) & (np.abs(move) < 2.5); q = q-out*np.where(neck, move, np.maximum(move, 0)*(q[:, 2] > chin-5))[:, None]; warp = fit([*A, base[rest]], [*B, q]); q = base[rest]+warp(base[rest])
     carry = lambda p: put(p)+warp(put(p)); q2 = carry(p); n = np.zeros_like(q2); c = np.cross(q2[f[:, 1]]-q2[f[:, 0]], q2[f[:, 2]]-q2[f[:, 0]])
     for k in range(3): np.add.at(n, f[:, k], c)
-    more = {}
+    more = {"lugs": ears | skull.eared(p)}
     for k in ("eyes", "lashes"):
         a, turned, look_, order = built[k][:4]; more[k] = (carry(own(a)), turned @ R.T, look_, order)
     return q2, unit(n), f, ears, more
@@ -303,16 +303,24 @@ def whole(q):
     return bool(q.close and not q.tip and not q.over and (q.mask[:3] > .5).mean() < .01)
 
 
+def bald(pictures, found, pool, tell=lambda *_: None, hair=True):
+    """The bare head alone, and with `hair` how much of that lies over it and what each picture says of the two. None where no close pictures show the head."""
+    face, views = found.get("face"), found["views"]; keys = [k for k in views if k in pictures and whole(pictures[k])]
+    if face is None or len(keys) < 6: return None
+    first, pictures = pictures, dict(zip(keys, pool.map(lambda k: laid(pictures[k]), keys))); hull = Hull({k: (pictures[k], views[k]) for k in keys}, [-16, -12, face[:, 2].min()-14], [16, 30, face[:, 2].max()+18], pool); tell("outlines")
+    skin, normals, corners, ears, more = head(face, found["marks"], first, views, pictures, hull, tell=tell); tell("head", len(skin))
+    if not hair: return skin, normals, corners, ears, more
+    seen = dict(zip(keys, pool.map(lambda k: look(pictures[k], views[k], skin, normals, face), keys))); return skin, normals, corners, ears, more, covered(list(seen.values()), face, skin, normals, corners, ears), seen, pictures
+
+
 def made(pictures, found, count=45000, tell=lambda *_: None):
     """The head and the hair of a person, in centimetres, from pictures whose cameras are known: `around.around` finds
     them. None where no close pictures show the head. `skin`, `eyes` and `lashes` are places, normals and corners, `cover` how much of it lies
     under hair, `hair` and `loose` are strands and their colours, `stands` the head and its buns."""
-    face, views = found.get("face"), found["views"]; keys = [k for k in views if k in pictures and whole(pictures[k])]
-    if face is None or len(keys) < 6: return None
     with ThreadPoolExecutor(8) as pool:
-        first, pictures = pictures, dict(zip(keys, pool.map(lambda k: laid(pictures[k]), keys))); hull = Hull({k: (pictures[k], views[k]) for k in keys}, [-16, -12, face[:, 2].min()-14], [16, 30, face[:, 2].max()+18], pool); tell("outlines")
-        skin, normals, corners, ears, more = head(face, found["marks"], first, views, pictures, hull, tell=tell); tell("head", len(skin))
-        seen = dict(zip(keys, pool.map(lambda k: look(pictures[k], views[k], skin, normals, face), keys))); some = list(seen.values()); cover = covered(some, face, skin, normals, corners, ears); tell("hair in", len(keys), "pictures")
+        got = bald(pictures, found, pool, tell)
+        if got is None: return None
+        skin, normals, corners, ears, more, cover, seen, pictures = got; face, views, some, keys = found["face"], found["views"], list(seen.values()), list(seen); tell("hair in", len(keys), "pictures")
         S, stands = body(seen, pictures, views, face, skin, normals, cover, pool, tell); coat = Coat(S, some, skin, normals, cover, pool); cover = np.where(cKDTree(coat.p).query(skin, workers=-1)[0] < .4, cover, np.where(S.outside(skin) < -.25, cover, 0)); tell("its shape", len(coat.p)); hair = grown(S, coat, count); tell("strands", len(hair[0]))
         some = locks(coat, face, skin, pool); loose = tufts(some, coat.ref); tell("loose locks", len(some))
     return dict(skin=(skin, normals, corners), **more, cover=cover, hair=hair, loose=loose, stands=stands)

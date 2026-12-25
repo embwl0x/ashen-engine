@@ -1,0 +1,77 @@
+"""The neck of a figure from pictures and the collar that stands up round it.
+
+Between a neck and a collar there is a gap no outline shows, so what the outlines hold between them is a cone. But in every picture the outline of the neck runs down and meets the collar in a corner.
+From all sides those corners are the edge of the collar, and the neck goes on behind it as straight as it came."""
+from __future__ import annotations
+
+import numpy as np
+from scipy.ndimage import distance_transform_edt, gaussian_filter, gaussian_filter1d, map_coordinates
+from scipy.optimize import least_squares
+
+STEP = .1                                        # centimetres from one line to the next
+
+
+def smooth(a, b, x): t = np.clip((x-a)/(b-a), 0, 1); return t*t*(3-2*t)
+
+
+AROUND = np.radians(np.arange(0, 360, 5)); WAYS = np.stack((np.sin(AROUND), np.cos(AROUND)), 1)
+
+
+class Collar:
+    """Takes the gap out of a solid. The neck is what lies behind a straight wall in every direction, `far` says how far out each stands from `mid`, and `edge` how high the collar comes, by degrees from the back. It leans forward as it rises."""
+
+    def __init__(self, mid, far, edge, floor, lean, z0): self.mid, self.far, self.edge, self.floor, self.lean, self.z0 = np.asarray(mid, float), far, edge, floor, lean, z0
+
+    def neck(self, p):
+        """How far places lie outside the neck, and where they lie from its middle."""
+        v = p[:, :2]-self.mid+np.outer(p[:, 2]-self.z0, [0, self.lean]); return (v @ WAYS.T-self.far).max(1), v
+
+    def __call__(self, p, out):
+        i = np.flatnonzero((p[:, 2] > self.floor-6) & (p[:, 2] < self.edge.max()+2) & (np.linalg.norm(p[:, :2]-self.mid, axis=1) < 16) & (out < 3))
+        if not len(i): return out
+        q = p[i]; d, v = self.neck(q); z = q[:, 2]; side = np.degrees(np.arctan2(v[:, 0], v[:, 1])); over = np.interp(side, np.arange(-180, 181), self.edge)-z      # below the edge
+        deep_, wide = self.far[36], (self.far[18]+self.far[54])/2; ahead = -v[:, 1]/deep_; gap = .45+.75*smooth(-.2, .7, ahead); deep = 2.2+1.6*smooth(-.2, .7, ahead); clear = .05-d
+        above = np.maximum(np.maximum(np.maximum(over, clear), -over-1.8), (ahead-.3)*4)      # higher up nothing hides the neck, and the outlines have it
+        hollow = np.maximum(np.maximum(clear, d-gap*(1-smooth(.4, 1., over/deep))), np.maximum(over-deep, -over))
+        front = np.maximum(np.maximum(clear, np.abs(v[:, 0]-(self.far[18]-self.far[54])/2)-wide-.35), np.maximum(self.floor-.55*np.maximum(d, 0)-z, -over)); front = np.where(ahead > -.15, front+(1-smooth(-.15, .1, ahead))*3, 9.)
+        room = np.minimum(np.minimum(above, hollow), front); rim = np.maximum(np.maximum(np.abs(d-gap-.22)-.22, np.maximum(-over, over-1.2)), (ahead+.1)*4)
+        neck = np.maximum(d, np.maximum(-over-.6, self.floor-3-z)); has = np.minimum(np.maximum(out[i], -room), rim); k = .35; h = np.clip(.5+(has-neck)/(2*k), 0, 1)      # the neck flows into what it stands in
+        out = out.copy(); out[i] = has+(neck-has)*h-k*h*(1-h); return out
+
+
+def sides(q, v, mid, top, low):
+    """The outline either side of the neck, from `top` down, as centimetres from its middle. Threads of hair are no outline."""
+    s = np.exp(v.v[3]); own = distance_transform_edt(~(distance_transform_edt(q.mask > .5) > .3*s)) < .3*s; Z = np.arange(top, low, -STEP); u = q.on(v(np.c_[np.tile(mid, (len(Z), 1)), Z])); out = []
+    for side in (-1, 1):
+        x = np.full(len(Z), np.nan)
+        for a, (cx, cy) in enumerate(u):
+            if not (0 <= cy < q.tall and 0 <= cx < q.wide) or not own[int(cy), int(cx)]: continue
+            line = own[int(cy), int(cx):] if side > 0 else own[int(cy), int(cx)::-1]; j = int(line.argmin())
+            if not line[j] and j: x[a] = (j-(cx-int(cx))*side)/s
+        out.append((side, x))
+    return Z, u, s, out
+
+
+def found(pictures, views, face, tell=lambda *a: None):
+    """The collar, or None where the pictures show no neck that goes on behind one."""
+    chin, mid = face[:, 2].min(), np.array([face[:, 0].mean(), face[:, 1].mean()]); some = [k for k in pictures if k in views and pictures[k].close and not pictures[k].tip and pictures[k].over is None]
+    if len(some) < 6: return None
+    mid = mid+[0, 9]; corners, walls = [], []
+    for k in some:
+        q, v = pictures[k], views[k]; Z, u, s, both = sides(q, v, mid, chin+3, chin-9); r = v.turn[0][:2]/np.linalg.norm(v.turn[0][:2])
+        for side, x in both:
+            ok = np.isfinite(x)
+            if ok.sum() < 30: continue
+            x = gaussian_filter1d(np.interp(np.arange(len(x)), np.flatnonzero(ok), x[ok]), 1.5); fall = np.gradient(x, STEP); n = int(np.argmin(np.where(ok, x, 99)[:100])); go = np.flatnonzero((fall > 1.1) & (np.arange(len(x)) >= n) & ok)
+            if not len(go) or go[0]-n > 40: continue
+            g = max(n, go[0]-2); a = np.arctan2(*(side*r)); corners.append((a, Z[g])); h = np.arange(max(0, n-5), max(g-1, n+1)); walls += [(a, Z[i], x[i], 1/len(h)) for i in h]
+    if len(corners) < 8: return None
+    a, high = np.array(corners).T; b, z, x, much = np.array(walls).T; much = much*(1+4*(np.cos(b) < -.9)); z0 = float(np.median(z)); round_ = lambda t, a: t[0]*np.sin(a)+t[1]*np.cos(a)+np.hypot(t[2]*np.sin(a), t[3]*np.cos(a)); at_ = lambda t: round_(t, b)-t[4]*(z-z0)*np.cos(b); t = np.r_[0, 2, 4, 4., .2]
+    for _ in range(12):                                                  # hair at the nape and a collar only ever make a neck look wider
+        off = x-at_(t); w = np.sqrt(much/(1+(off/np.where(off > 0, .3, .7))**2)); t = least_squares(lambda s: np.r_[w*(at_(s)-x), .5*(s[2]-s[3]), .3*s[0], 3*(s[4]-.22)], t).x
+    far = round_(t, AROUND); left = np.abs(at_(t)-x); at = np.degrees(a)
+    # seen from the front a collar that rises to the back shows its back over its side, so the side is never higher than the outline, and may be lower
+    M = np.stack([np.ones_like(a), np.cos(a), np.sin(a)], 1); rise = np.linalg.lstsq(M, high, rcond=None)[0]
+    for _ in range(40): off = high-M @ rise; w = (.15+np.cos(a)**4)*np.where(off > 0, 1/(1+(off/.4)**2), 1.); rise = np.linalg.solve(M.T @ (M*w[:, None])+1e-6*np.eye(3), M.T @ (w*high))
+    b = np.radians(np.arange(-180, 181)); edge = rise[0]+rise[1]*np.cos(b)+rise[2]*np.sin(b)-.3; tell("neck", far[::6].round(1), "leans", round(t[4], 2), "off by", np.quantile(left, [.5, .8]).round(2), "edge", edge[::30].round(1), "corners", len(corners)); c = Collar(mid, far, edge, chin-9., t[4], z0)
+    return c

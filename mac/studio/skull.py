@@ -23,6 +23,11 @@ unit = lambda v: v/np.maximum(np.linalg.norm(v, axis=-1, keepdims=True), 1e-9)
 def smooth(a, b, x): t = np.clip((x-a)/(b-a), 0, 1); return t*t*(3-2*t)
 
 
+def eared(p):
+    """Which places of the plain head are an ear, with the rim that stands off and the back of it."""
+    return np.all([np.abs(p[:, 0]) > 6, *((p[:, 1]-a[0])*(b[1]-a[1])-(p[:, 2]-a[1])*(b[0]-a[0]) < 0 for a, b in zip(EAR, np.roll(EAR, -1, 0)))], 0)
+
+
 def bare(face, shape, ears=None, seed=1):
     """The plain person's skin from the collar up with the face of the pictures: places, the way they face, corners, and which of it is an ear.
     `shape` is the bent face of `visage.bent`, `ears` how far the ears lie from where the plain head has them, back and up."""
@@ -30,7 +35,7 @@ def bare(face, shape, ears=None, seed=1):
     parts = {"skin": sculpture.PERSON["parts"]["skin"]}; p, _, _, corners = sculpture.build({"parts": parts, "measures": {"smile": .16}}).made["skin"][:4]; p = p.astype(float)-visage.MIDDLE-[0, 0, human.EYES]; keep = p[:, 2] > -17; f = corners.reshape(-1, 3); f = (np.cumsum(keep)-1)[f[keep[f].all(1)]]; p = p[keep]
     plain = visage.plain()[0]; Q, _, on = shape; Q, on = Q[:len(plain)], on[:len(plain)] > .3; a, b = around.FACE-around.FACE.mean(0), face-face.mean(0); U, D, V = np.linalg.svd(b.T @ a); R = U @ np.diag([1, 1, np.sign(np.linalg.det(U @ V))]) @ V; size = D.sum()/(a*a).sum(); put = lambda q: size*(q-around.FACE.mean(0)) @ R.T+face.mean(0)
     base = put(plain)[on]; moved = Q[on]-base; one = lambda q: np.c_[q, np.ones(len(q))]; broad = np.linalg.lstsq(one(base), moved, rcond=None)[0]; i = np.random.default_rng(seed).choice(len(base), min(500, len(base)), replace=False); fine = RBFInterpolator(base[i], moved[i]-one(base[i]) @ broad, kernel="linear", smoothing=.05, neighbors=60)
-    ear = np.abs(p[:, 0]) > 6; [np.logical_and(ear, (p[:, 1]-a[0])*(b[1]-a[1])-(p[:, 2]-a[1])*(b[0]-a[0]) < 0, out=ear) for a, b in zip(EAR, np.roll(EAR, -1, 0))]; q = put(p); away = cKDTree(base).query(q, workers=-1)[0][:, None]; near = away[:, 0] < 11; out = q+one(q) @ broad*np.exp(-(away/14)**2); out[near] += fine(q[near])*np.exp(-(away[near]/4)**2)      # past the face its shape fades into the plain one
+    ear = eared(p); q = put(p); away = cKDTree(base).query(q, workers=-1)[0][:, None]; near = away[:, 0] < 11; out = q+one(q) @ broad*np.exp(-(away/14)**2); out[near] += fine(q[near])*np.exp(-(away[near]/4)**2)      # past the face its shape fades into the plain one
     if ears is not None:                                                 # the whole back of the head goes with its ears
         front = np.percentile(out[ear, 1], 3); begin = face[:, 1].mean()+1.5; out[:, 1] += ears[0]*np.clip((out[:, 1]-begin)/(front+1-begin), 0, 1); mid = [out[ear & (out[:, 0]*s > 0)].mean(0) for s in (-1, 1)]; d = np.min([np.linalg.norm(out-m, axis=1) for m in mid], 0); out[:, 2] += ears[1]*(1-smooth(3., 8., d))
     n = np.zeros_like(out); c = np.cross(out[f[:, 1]]-out[f[:, 0]], out[f[:, 2]]-out[f[:, 0]]); [np.add.at(n, f[:, k], c) for k in range(3)]; return out, unit(n), f, ear
