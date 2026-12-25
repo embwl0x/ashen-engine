@@ -450,6 +450,7 @@ uniform vec4 fit;   // scale XY and offset XY of one map in it
 in vec2 wrap;
 in vec4 ink;
 flat out uint vTriangle;
+uniform vec3 paintUV[2];
 out vec2 vWrap;
 out float vInk;
 #endif
@@ -460,7 +461,8 @@ void main() {
     gl_Position.xy = gl_Position.xy * fit.xy + fit.zw * gl_Position.w;
 #if ASHEN_PAINT
     vTriangle = uint(gl_VertexID) / 3u;
-    vWrap = wrap;
+    vec3 uv = vec3(wrap, 1.0);
+    vWrap = vec2(dot(paintUV[0], uv), dot(paintUV[1], uv));
     vInk = ink.a;
 #endif
 }
@@ -753,7 +755,8 @@ in float optics;
 in vec2 wrap;
 in vec4 ink;
 flat out uint vTriangle;
-out vec2 vWrap;
+uniform vec3 paintUV[8];
+out vec2 vWrap, vFinishUV, vNormalUV, vGlowUV;
 out vec4 vInk;
 #endif
 out vec3 vCameraPoint;
@@ -793,7 +796,11 @@ void main() {
     vLocal = local;
 #if ASHEN_PAINT
     vTriangle = uint(gl_VertexID) / 3u;
-    vWrap = wrap;
+    vec3 uv = vec3(wrap, 1.0);
+    vWrap = vec2(dot(paintUV[0], uv), dot(paintUV[1], uv));
+    vFinishUV = vec2(dot(paintUV[2], uv), dot(paintUV[3], uv));
+    vNormalUV = vec2(dot(paintUV[4], uv), dot(paintUV[5], uv));
+    vGlowUV = vec2(dot(paintUV[6], uv), dot(paintUV[7], uv));
     vInk = vec4(pow(ink.rgb, vec3(2.2)), ink.a);
 #endif
     vLightClip = view.sunMatrix * vec4(vCameraPoint, 0.0) + view.localSunOffset;
@@ -825,7 +832,7 @@ layout(location = 6) out vec4 gLean;     // and how much of that colour it keeps
 uniform sampler2D mirrorMap;
 uniform vec2 targetSize;
 #if ASHEN_PAINT
-in vec2 vWrap;
+in vec2 vWrap, vFinishUV, vNormalUV, vGlowUV;
 in vec4 vInk;
 uniform sampler2D paletteMap;
 uniform bool usePalette;
@@ -945,11 +952,11 @@ void main() {
         look = textureGrad(paintMap, interpolateAtCentroid(vWrap), dFdx(vWrap)*scale, dFdy(vWrap)*scale)
                * pigment * interpolateAtCentroid(vInk);
     } else look = texture(paintMap, vWrap, bias) * pigment * vInk;
-    vec3 finish = texture(finishMap, vWrap, bias).rgb;
+    vec3 finish = texture(finishMap, vFinishUV, bias).rgb;
     roughness = clamp(finish.r * matter.x, .03, 1.0);
     metalness = finish.g * matter.y;
     crease = mix(1.0, finish.b, matter.z);
-    aglow = texture(glowMap, vWrap, bias).rgb * mapLight.rgb;
+    aglow = texture(glowMap, vGlowUV, bias).rgb * mapLight.rgb;
     if (paintUnlit) {
         // KHR_materials_unlit uses only base color, texture and vertex color.
         // Keep the usual coverage, depth, fog and finishing passes.
@@ -962,9 +969,9 @@ void main() {
     // Thin things have one surface for both sides. Turn it to whoever looks.
     if (dot(n, facet) < 0.0) n = -n;
     if (hasNormalMap) {
-        vec3 bump = texture(normalMap, vWrap, bias).xyz * 2.0 - 1.0;
+        vec3 bump = texture(normalMap, vNormalUV, bias).xyz * 2.0 - 1.0;
         bump.y *= -matter.w;  // image rows point down
-        vec2 ux = dFdx(vWrap), uy = dFdy(vWrap);
+        vec2 ux = dFdx(vNormalUV), uy = dFdy(vNormalUV);
         vec3 a = cross(py, n), b = cross(n, px);
         vec3 t = a*ux.x + b*uy.x, s = a*ux.y + b*uy.y;
         float scale = max(dot(t,t), dot(s,s));

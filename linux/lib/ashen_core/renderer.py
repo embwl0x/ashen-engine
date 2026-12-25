@@ -378,7 +378,7 @@ def _palette(paints, limit):
         seen.add(id(paint))
         if any(a is not None and a.flags.writeable for a in paint.pictures):
             continue
-        groups.setdefault((tuple(map(id, paint.pictures)), paint.samplers, paint.unlit), []).append(k)
+        groups.setdefault((tuple(map(id, paint.pictures)), paint.samplers, paint.unlit, paint.uv_rows), []).append(k)
     rows = {}
     for group in groups.values():
         if len(group) > 1 and len(rows)+len(group) <= limit:
@@ -1225,6 +1225,9 @@ class Renderer:
         program = self._program(name+" paint")
         for uniform, at in (("paintColor", 0), ("paintMatter", 4), ("paintLight", 8)):
             _set(program, uniform, tuple(paint.numbers[at:at+4]))
+        rows = program.get("paintUV", None)
+        if rows is not None:
+            rows.value = paint.uv_rows[:rows.array_length]
         maps = self._paints[id(paint)]
         _set(program, "hasNormalMap", maps[2] is not None)
         _set(program, "paintUnlit", paint.unlit)

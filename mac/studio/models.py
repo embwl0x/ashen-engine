@@ -132,7 +132,7 @@ def take_in(path, change=None, height=None, name=None):
 
     # Refresh glTF materials on the next source import. Saved names still work
     # without the original file and other formats keep their cache entries.
-    reader = (8 if LOCAL_IMPORT else 9) if path.suffix.lower() in (".gltf", ".glb") else 1
+    reader = (10 if LOCAL_IMPORT else 9) if path.suffix.lower() in (".gltf", ".glb") else 1
     mark = stamp(path)
     if name is None:
         base = re.sub(r"[^a-z0-9_-]+", "-", path.stem.lower()).strip("-_")[:36] or "model"
@@ -170,7 +170,8 @@ def take_in(path, change=None, height=None, name=None):
     try:
         beside.asked.clear()
         data = path.read_bytes()
-        meta, arrays, paints = model_.read(data, path, {**own, "pictures": Path(own["pictures"]).expanduser().resolve()} if "pictures" in own else own)
+        options = {**own, "pictures": Path(own["pictures"]).expanduser().resolve()} if "pictures" in own else own
+        meta, arrays, paints = model_.read(data, path, options, map_transforms=LOCAL_IMPORT)
         plain = model_.Model(meta, {k: v.copy() for k, v in arrays.items()}, [None]*len(paints))
         place, size = stand(plain, own)
         if size.max() == 0:
@@ -183,6 +184,9 @@ def take_in(path, change=None, height=None, name=None):
             mask = LOCAL_IMPORT and q["clear"] == "holes"
             maps, numbers = paint.pack(q, tile, raw_mask=mask, raw_blend=LOCAL_IMPORT and q["clear"] == "blend")
             saved_paint = paint.store(fresh, k, maps, numbers, shared=shared, samplers=q.get("samplers"))
+            if q.get("transforms"):
+                uses = ("base", "packed" if "packed" in q["pictures"] else "ao", "normal", "glow")
+                saved_paint["uv_rows"] = [row for use in uses for row in q["transforms"].get(use, paint.IDENTITY_UV)]
             if mask:
                 # Test after texture filtering and vertex alpha interpolation.
                 saved_paint["cutoff"] = max(0., q["cutoff"])

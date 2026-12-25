@@ -455,7 +455,7 @@ def hidden(names, above, dim, levels):
     return out
 
 
-def read(data, path, own=None):
+def read(data, path, own=None, *, map_transforms=False):
     """Everything a model file shows, as a dictionary to keep as JSON and one of arrays.
     `own` holds what the user set: turn, height, materials."""
     own = own or {}
@@ -474,7 +474,8 @@ def read(data, path, own=None):
     A, W = file.axes, joints.stand(nine[:, :3], joints.turns(nine[:, 3:6], file.base[-n:]), nine[:, 6:])
 
     # What is drawn, and with which material.
-    shelf, used, paints, slots, colored = paint.Shelf(path, own.get("pictures"), file.closed), {}, [], {}, {}
+    shelf = paint.Shelf(path, own.get("pictures"), file.closed, map_transforms=map_transforms)
+    used, paints, slots, colored = {}, [], {}, {}
     materials, called = own.get("materials", {}), set(file.materials.values()) or {"plain"}
     if unknown := [k for k in materials if k not in called | {"*"}]:
         raise ValueError(f"No material called {unknown[0]}. Here: "+", ".join(sorted(called)))

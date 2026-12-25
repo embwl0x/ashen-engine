@@ -375,7 +375,7 @@ def look(file, key, shelf):
     old = more.get("KHR_materials_pbrSpecularGlossiness")
 
     def picture(use, info, word=None):
-        """Find one picture. All pictures of a material lie on the shape the same way here, the way the first one does."""
+        """Find one picture and the coordinates that place it on the surface."""
         if not info:
             return
         tex = file.one("textures", info["index"])
@@ -386,7 +386,11 @@ def look(file, key, shelf):
             return
         lies = info.get("extensions", {}).get("KHR_texture_transform", {})
         way = (str(whole(lies.get("texCoord"), whole(info.get("texCoord"), 0))), *numbers(lies.get("offset"), (0, 0), 2), *numbers(lies.get("scale"), (1, 1), 2), float(numbers(lies.get("rotation"), 0, 0)))
-        if places.setdefault("way", way) != way:
+        first = places.setdefault("way", way)
+        # One vertex stream supplies all maps. Occlusion and metallic/roughness
+        # also share one packed texture and therefore one transformed lookup.
+        if (first != way and (not shelf.map_transforms or first[0] != way[0])) or (
+                use == "ao" and "packed" in places and places["packed"] != way):
             notes.append(f"its {USES[use]} picture lies on the shape in another way than the others and is left out")
             return
         one = file.one("images", k)
@@ -401,6 +405,7 @@ def look(file, key, shelf):
         if source is None:
             missing.append((use if use != "packed" else "rough", name))
         else:
+            places[use] = way
             pictures[use] = (source, word or name)
             sampler = file.one("samplers", tex["sampler"]) if "sampler" in tex else {}
             samplers[use] = (whole(sampler.get("wrapS"), 10497), whole(sampler.get("wrapT"), 10497),
@@ -444,11 +449,20 @@ def look(file, key, shelf):
     if plain := [word for name, word in PLAIN.items() if name in more]:
         notes.append("drawn without its "+", ".join(plain))
     sheet, ox, oy, sx, sy, a = places.get("way", ("0", 0, 0, 1, 1, 0))
+    transforms = {}
+    if len(set(places.values())) > 1:
+        # Keep the mesh UVs untransformed. The Linux vertex shader receives
+        # top-down UVs and applies rotation after scale for each map.
+        for use in pictures:
+            _, u, v, x, y, angle = places[use]
+            c, s = np.cos(angle), np.sin(angle)
+            transforms[use] = ((c*x, s*y, u), (-s*x, c*y, v))
+        ox, oy, sx, sy, a = 0, 0, 1, 1, 0
     c, s = np.cos(a), np.sin(a)                         # the file counts pictures down from their top and we count up
     # Roughness, metal and occlusion share a single finish map.
     if "packed" in samplers and "ao" in samplers and samplers["packed"] != samplers["ao"]:
         notes.append("its shading picture uses the same filtering and edge wrapping as the metallic and roughness picture")
-    return dict(unlit=unlit, samplers=samplers, pictures=pictures, missing=missing, color=color[:3], tint=color[:3], opacity=opacity, rough=rough, metal=metal, times=times, glow=glow, bright=glow if glow.any() else np.ones(3),
+    return dict(unlit=unlit, transforms=transforms, samplers=samplers, pictures=pictures, missing=missing, color=color[:3], tint=color[:3], opacity=opacity, rough=rough, metal=metal, times=times, glow=glow, bright=glow if glow.any() else np.ones(3),
                 sheet=sheet, scale=(np.array([[c*sx, -s*sy], [s*sx, c*sy]]), np.array([ox+s*sy, 1-oy-c*sy])), clear=way, cutoff=float(numbers(mat.get("alphaCutoff"), .5, 0)),
                 least=0 if not faint else 1 if way == "holes" else 2, bumps=float(numbers((bump or {}).get("scale"), 1, 0)), green="opengl", exact=True, notes=notes)
 

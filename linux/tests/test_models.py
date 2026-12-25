@@ -492,6 +492,59 @@ class ImportedModels(unittest.TestCase):
             models.take_in(path)
             self.assertEqual(read.call_count, 1)
 
+    def test_independent_glow_transform_and_palette(self):
+        from ashen_core import Renderer
+        from ashen_core.renderer import _palette
+        from studio import models
+        from studio.scene import Shot
+        shots = []
+        for mode in ("plain", "transform", "baked"):
+            folder = self.folder/mode
+            folder.mkdir()
+            path = panel(folder)
+            doc = json.loads(path.read_text())
+            material = doc["materials"][0]
+            material["pbrMetallicRoughness"]["baseColorFactor"] = [.05, .05, .05, 1]
+            colors = np.zeros((16, 16, 3), "u1")
+            colors[:8] = [230, 25, 10]
+            colors[8:] = [10, 80, 230]
+            if mode == "transform":
+                doc["extensionsUsed"] = ["KHR_texture_transform"]
+                material["emissiveTexture"]["extensions"] = {
+                    "KHR_texture_transform": dict(rotation=np.pi/2, offset=[0, 1])}
+            elif mode == "baked":
+                colors = np.rot90(colors, -1)
+            Image.fromarray(colors).save(folder/"glow.png")
+            path.write_text(json.dumps(doc))
+            name, saved = models.take_in(path)
+            shots.append(Shot(models.stage(name, ([-1,-.1,0],[2,.1,2]), {"clip":"slide"})))
+            if mode == "transform":
+                from copy import copy
+                paint = next(iter(models.load(name).meshes.values())).paint
+                other = copy(paint)
+                other.uv_rows = paint.uv_rows[:2]*4
+                self.assertFalse(_palette([paint, other], 128))
+                self.assertIsNotNone(paint.pictures[3])
+                np.testing.assert_allclose(paint.uv_rows[6:], [[0,1,0],[-1,0,1]], atol=1e-6)
+        with Renderer(192,108,128,1) as r:
+            plain, actual, expected = [r.render(*shot.frame(.35)) for shot in shots]
+            self.assertGreater(np.count_nonzero(actual != plain), 100)
+            self.assertLess(np.abs(actual.astype(int)-expected).mean(), .1)
+
+    def test_uv_set_and_packed_occlusion_limits(self):
+        from studio import models
+        path = panel(self.folder)
+        doc = json.loads(path.read_text())
+        material = doc["materials"][0]
+        material["normalTexture"]["texCoord"] = 1
+        material["occlusionTexture"] = dict(index=1, extensions={"KHR_texture_transform": {"scale": [2, 2]}})
+        path.write_text(json.dumps(doc))
+        _, saved = models.take_in(path)
+        self.assertIsNone(saved["paints"][0]["pictures"][2])
+        notes = " ".join(saved["meta"]["notes"])
+        self.assertIn("bump picture", notes)
+        self.assertIn("shading picture", notes)
+
     def test_textured_joint_clip(self):
         from ashen_core import Renderer
         from studio import models
