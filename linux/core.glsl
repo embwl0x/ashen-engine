@@ -347,6 +347,7 @@ vec3 coreGloss(vec3 n, vec3 v, vec3 l, float wide, vec3 face) {
 
 //// caster.vert
 in vec3 point;
+uniform vec3 casterOrigin;
 uniform mat4 light; // the sun's or a lamp's view of the scene
 uniform vec4 fit;   // scale XY and offset XY of one map in it
 #if ASHEN_PAINT
@@ -356,7 +357,7 @@ out vec2 vWrap;
 out float vInk;
 #endif
 void main() {
-    gl_Position = light * vec4(point, 1.0);
+    gl_Position = light * vec4(point - casterOrigin, 1.0);
     gl_Position.xy = gl_Position.xy * fit.xy + fit.zw * gl_Position.w;
 #if ASHEN_PAINT
     vWrap = wrap;

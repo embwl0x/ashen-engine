@@ -245,6 +245,29 @@ class ShadowBatches(unittest.TestCase):
                 np.testing.assert_array_equal(depth, to @ direction)
                 np.testing.assert_array_equal(across, np.maximum(abs(to @ right), abs(to @ up)))
 
+    def test_lamp_depth_survives_large_world_translations(self):
+        from ashen_core import Renderer
+        from studio.direct import Stage
+
+        def draw(k, spot):
+            # Binary fractions keep the mesh coordinates exact after translation.
+            s = Stage(0, 1)
+            s.camera((k, k-4, k+3), (k, k, k), 45)
+            s.light(power=0, ambient=.015, fog=0)
+            s.lamp((k-2, k, k+2), "#ffffff", power=8, radius=.03125,
+                   aim=(k, k, k) if spot else None, spread=85)
+            s.add("box", "#bbbbbb", (k, k, k-.125), (8, 8, .125), roughness=.95)
+            s.add("box", "#ff9900", (k-1, k, k), (.25, .5, 1))
+            r.render(s.scene, s.view)
+            return np.frombuffer(r.lamp_maps.read(), "f4")
+
+        with Renderer(160, 90, 256, 1, subframes=4) as r:
+            for spot in (False, True):
+                with self.subTest(spot=spot):
+                    reference = draw(0, spot)
+                    self.assertLess(reference.min(), .999)
+                    np.testing.assert_array_equal(draw(16384, spot), reference)
+
     def test_small_lights_keep_nearby_blockers(self):
         from ashen_core import Renderer
         from studio.direct import Stage

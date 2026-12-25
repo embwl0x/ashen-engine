@@ -667,9 +667,10 @@ class Renderer:
         for first, count in _runs(chosen & plain, geometry.starts, geometry.sizes, most):
             self._vaos[name].render(vertices=count, first=first)
 
-    def _cast(self, geometry, eligible, visible, light, fit=(1, 1, 0, 0)):
+    def _cast(self, geometry, eligible, visible, light, fit=(1, 1, 0, 0), origin=(0., 0., 0.)):
         for name in ("caster", "caster paint"):
             if name in self.programs:
+                _set(self.programs[name], "casterOrigin", origin)
                 self.programs[name]["light"].write(np.asarray(light, "f4").T.tobytes())
                 self.programs[name]["fit"].value = tuple(map(float, fit))
         chosen = eligible & visible
@@ -876,16 +877,20 @@ class Renderer:
             # A fixed 2 cm clip loses nearby blockers around tiny emitters.
             # Match lampSeen and keep ordinary lights at their original precision.
             near = min(.02, max(min_near, radius))
+            # Keep the perspective depth offset separate from large world
+            # translations. Older custom caster programs expect world points.
+            origin = np.rint(point / 16) * 16 if "casterOrigin" in self.programs["caster"] else np.zeros(3)
+            local = point - origin
             faces = _lamp_faces(spheres[:, :3]-point, aim)
             for j, (way, right, up, wide, deep, across) in enumerate(faces, start):
                 light = np.zeros((4, 4))
                 light[:3, :3] = right/wide, up/wide, way*(far+near)/(far-near)
                 light[3, :3] = way
-                light[:, 3] = -light[:, :3] @ point
+                light[:, 3] = -light[:, :3] @ local
                 light[2, 3] -= 2*far*near/(far-near)
                 inside = (deep > near-reach) & (across-wide*deep < reach*np.sqrt(1+wide*wide))
                 ctx.viewport = side*(j % columns), side*(j//columns), side, side
-                self._cast(geometry, geometry.shades, inside, light)
+                self._cast(geometry, geometry.shades, inside, light, origin=origin)
         self._lamplit = key, shade, shades
         return lamps, shade, shades
 
