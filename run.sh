@@ -2,13 +2,23 @@
 # Build the Apple Silicon renderer locally. The installed app runs offline.
 set -euo pipefail
 cd "$(dirname "$0")"
-# An update that was cut off is finished first, by the Python it brings or the one it has not yet replaced.
-if [[ -d .ashen-next ]]; then
-    for python in {.ashen-next/,}.python/cpython/bin/python3.14 .venv-{metal,linux}/bin/python; do
-        if [[ -x $python ]]; then break; fi
+# What this says is another word after each update. A command that notices one begins again.
+ASHEN_STARTED=
+{ read -r ASHEN_STARTED < .build/engine.lock; } 2>/dev/null || true
+export ASHEN_STARTED
+# An update that was cut off is finished first, by the Python it brings or the one it has not yet replaced. One that is
+# still at work may take that Python away while it starts.
+if [[ -f .ashen-next/.ashen-update ]]; then
+    for try in 1 2 3 4 5; do
+        for python in {.ashen-next/,}.python/cpython/bin/python3.14 .venv-{metal,linux}/bin/python; do
+            if [[ -x $python ]]; then break; fi
+        done
+        "$python" -I -B mac/studio/update.py --finish 3>&2 2>/dev/null >&3 && exec "$BASH" run.sh "$@"
+        if [[ $? == 3 ]]; then exit 1; fi
+        sleep .3
     done
-    "$python" -I -B mac/studio/update.py --finish >&2 || exit
-    exec "$BASH" run.sh "$@"
+    echo "An update of this folder was cut off and no Python here can finish it. Open the Ashen app, which can." >&2
+    exit 1
 fi
 # Linux uses the headless OpenGL renderer in linux/. See LINUX.md.
 if [[ "$(uname -s)" == "Linux" ]]; then

@@ -4,10 +4,12 @@ same exchange. This file needs only Python itself, because it also runs while ev
 .ashen-app   the version a release put here, which begins with its time
 .ashen-files what that release put here, as `shasum` writes it. A file that differs from it was changed by somebody.
 .ashen-next  a whole new engine on its way in. While it is there, every command first finishes the exchange.
+.ashen-update marks a folder that this file made. Only such a folder is finished or cleared away.
 
-The exchange holds to one law. Only what the list knows as Ashen's is ever replaced or removed. Everything else is
-somebody's, and when it is in the way it goes to kept/ in one step. A step is a rename on the same disk and what is done is
-no longer in .ashen-next, so it can be cut off anywhere and goes on from there. What cannot be done is undone.
+The exchange holds to one law. Only what the list knows as Ashen's is ever removed. Everything else is somebody's, and when
+it is in the way it goes to kept/. Each step is a rename on the same disk: what was there steps aside, the new one comes in,
+and what stepped aside is looked at last, so what somebody saves meanwhile counts too. What is done is no longer in
+.ashen-next, so it can be cut off anywhere and goes on from there. What cannot be done is undone.
 
 Once a day at most, the answer of a render starts a look at the newest release in the background, and a later answer says
 what it found. It sends nothing about the person or their work. `./run.sh update off` turns that off, here and in the app."""
@@ -28,9 +30,11 @@ HOME = "https://github.com/embwl0x/ashen-engine"
 FILES = os.environ.get("ASHEN_RELEASE") or HOME+"/releases/latest/download"          # another place to try a release from
 NOTE = Path(os.environ.get("XDG_CACHE_HOME") or Path.home()/".cache")/"ashen"/"update.json"
 OFF = Path.home()/".config"/"ashen"/"updates-off"
-APP, LIST, NEXT, NEW = ".ashen-app", ".ashen-files", ".ashen-next", ".ashen-new-"
+APP, LIST, NEXT, NEW, MARK = ".ashen-app", ".ashen-files", ".ashen-next", ".ashen-new-", ".ashen-update"
 MADE = (".python", ".venv-metal", ".build/ashen.dylib", ".build/compiler.key")     # what setup makes, and what the Mac app brings ready
 FIRST = ("mac/studio/update.py", "run.sh")                   # they finish an exchange that was cut off
+PLAIN = re.compile(r"bin|include|lib|share|BUILD|installed\.lock|pyvenv\.cfg|CACHEDIR\.TAG|\.gitignore|\.lock|\.temp|cpython[^/]*|bin/(python|pip|pydoc|idle|activate|deactivate)[^/]*"
+                   r"|lib/[^/]*/site-packages/(README\.txt|_virtualenv\.(py|pth))")      # in a Python nobody added to, beside its packages
 OURS = re.compile(r"(https?://([^/@]+@)?|(ssh://)?git@)github\.com[:/](embwl0x|nkieswetter)/ashen-engine(\.git)?/?", re.I)
 DAY = 86400
 
@@ -48,8 +52,12 @@ def read(file):
 
 
 def git(folder, *words, **how):
-    return subprocess.run(["git", "-C", str(folder), *words], capture_output=True, text=True, stdin=subprocess.DEVNULL,
-                          env={**os.environ, "GIT_TERMINAL_PROMPT": "0"}, **how)
+    with tempfile.TemporaryFile("w+") as said:                # and not a pipe, which would end git with whoever started it
+        done = subprocess.run(["git", "-C", str(folder), *words], stdout=subprocess.PIPE, stderr=said, text=True, stdin=subprocess.DEVNULL,
+                              env={**os.environ, "GIT_TERMINAL_PROMPT": "0"}, **how)
+        said.seek(0)
+        done.stderr = said.read()
+        return done
 
 
 def version(folder):
@@ -120,42 +128,97 @@ def notice():
         return None
 
 
-# Who works with the engine. The system lets go of these locks when a process ends, however it ends.
+# Who works with the engine. The system lets go of these locks when the last process that has them ends, however it ends.
+
+STARTED = os.environ.pop("ASHEN_STARTED", None)              # what engine.lock said when run.sh began
+HELD = os.environ.get("ASHEN_HELD")                          # the Ashen that whoever started this works with
+LOCKS = []
+
 
 def lock(folder, name, shared=False, told=None):
     """An open lock file, and whether somebody else had it first."""
     import fcntl
     (folder/".build").mkdir(exist_ok=True)
-    file, how = open(folder/".build"/name, "ab+"), fcntl.LOCK_SH if shared else fcntl.LOCK_EX
+    file, how = open(os.open(folder/".build"/name, os.O_RDWR | os.O_CREAT, 0o644), "rb+", buffering=0), fcntl.LOCK_SH if shared else fcntl.LOCK_EX
+    LOCKS[:] = [file, *(f for f in LOCKS if not f.closed)]
     try:
         fcntl.flock(file, how | fcntl.LOCK_NB)
         return file, False
     except BlockingIOError:
+        if not shared and HELD == str(folder):
+            file.close()
+            raise Stop("This update was started by something that works with the same Ashen, such as a script, and each would wait for the other. Run ./run.sh update when that has ended") from None
         if told:
             print(told, file=sys.stderr, flush=True)
         fcntl.flock(file, how)
         return file, True
 
 
+def locks():
+    """For a process that goes on when this one has ended."""
+    return [f.fileno() for f in LOCKS if not f.closed]
+
+
 def use(words=None):
-    """Hold on to the engine here until this is closed, so that nobody exchanges it meanwhile. A command that had to wait for
-    an exchange starts again with the new engine."""
+    """Hold on to the engine here until this is closed, so that nobody exchanges it meanwhile. A command gives its words, and
+    starts again when the engine is no longer the one it began with."""
+    if words and (words == ["agent", "call"] or words[0] in ("agent", "shot") and "-" in words and not {"-h", "--help"} & {*words}):
+        with tempfile.TemporaryFile() as asked:               # whoever writes it may take long, and update meanwhile
+            while asked.tell() < 1 << 26 and (more := os.read(0, 1 << 16)):
+                asked.write(more)
+            asked.seek(0)
+            os.dup2(asked.fileno(), 0)
     try:
-        file, waited = lock(ROOT, "engine.lock", shared=True)
+        file, _ = lock(ROOT, "engine.lock", shared=True)
     except (ImportError, OSError):                            # Windows, or a folder nobody can write to and so nobody updates
         return nullcontext()
-    if waited and words is not None:
-        os.execv(ROOT/"run.sh", ["run.sh", *words])
+    os.environ["ASHEN_HELD"] = str(ROOT)
+    if words is not None and changed():
+        again(words)
     return file
 
 
+def changed():
+    """Whether this process began with another engine than the one that is here now, or with a half one."""
+    if STARTED is None:
+        return False
+    with suppress(OSError):
+        return (ROOT/NEXT/MARK).is_file() or (ROOT/".build"/"engine.lock").read_text().strip() != STARTED
+    return False
+
+
+def again(words):
+    os.environ.pop("ASHEN_HELD", None)
+    if HELD:
+        os.environ["ASHEN_HELD"] = HELD
+    os.execv(ROOT/"run.sh", ["run.sh", *words])
+
+
 @contextmanager
-def updating(folder, fresh=None):
+def alone(folder):
+    """Nobody works with the engine and nobody sets it up. Whoever began before notices by the word in engine.lock."""
+    with lock(folder, "engine.lock", told="Something is being drawn. The new engine goes in when that is done…")[0] as engine, lock(folder, "setup.lock")[0]:
+        def note():
+            os.pwrite(engine.fileno(), os.urandom(8).hex().encode()+b"\n", 0)
+        note()
+        try:
+            yield
+        finally:
+            note()
+
+
+@contextmanager
+def updating(folder):
     """One update of a folder at a time. It begins with what an earlier one left."""
+    if HELD == str(folder):
+        lock(folder, "engine.lock")[0].close()                # says so at once when it could only wait for itself
     with lock(folder, "update.lock", told="Another update is at work in this folder. Waiting for it…")[0]:
-        for old in folder.glob(".ashen-*"):                   # the app unpacks before it is here, so its folders get an hour
-            if old != fresh and old.is_dir() and (old.name.startswith(NEW) or re.fullmatch(r"\.ashen-[0-9A-F]{8}", old.name) and time.time()-old.stat().st_mtime > 3600):
-                shutil.rmtree(old, ignore_errors=True)
+        for old in folder.glob(NEW+"*"):
+            if (old/MARK).is_file() and not old.is_symlink():
+                clear(old)
+            elif re.fullmatch(r"[0-9a-f]{8}", old.name.removeprefix(NEW)):
+                with suppress(OSError):
+                    old.rmdir()                               # empty, so it was cut off just before or after it had the mark
         yield finish(folder)
 
 
@@ -184,28 +247,38 @@ def put(fresh, folder):
     """Put a new engine where an older one is, with or without a list. Takes, own files and everything Ashen did not bring stay
     where they are. A file of Ashen that somebody changed stays as it is while the new release has the same one. Otherwise the
     new one takes its place and the changed one goes to kept/. For a `whole` engine and whoever has `updating`."""
+    (fresh/MARK).touch()
     os.sync()                                                 # the new engine is on the disk before anything makes room for it
-    with lock(folder, "engine.lock", told="Something is being drawn. The new engine goes in when that is done…")[0]:
+    with alone(folder):
+        if os.path.lexists(folder/NEXT):                      # `finish` left it, so it is somebody's
+            to = spot(folder, NEXT)
+            to.parent.mkdir(parents=True, exist_ok=True)
+            os.rename(folder/NEXT, to)
+            print(f"A folder of yours named {NEXT} was in the way. It is {to} now.", file=sys.stderr)
         os.rename(fresh, folder/NEXT)
         return exchange(folder)
 
 
 def finish(folder):
-    if not (folder/NEXT).exists():
+    if not (folder/NEXT/MARK).is_file():
         return {"kept": [], "in": None, "changed": []}
-    with lock(folder, "engine.lock", told="Something is being drawn. The new engine goes in when that is done…")[0]:
+    with alone(folder):
         return exchange(folder)
 
 
-def same(one, other):
-    """Two names of one file, which is how a step looks that was cut off in the middle."""
-    return os.path.lexists(other) and os.path.samestat(os.lstat(one), os.lstat(other))
+def spot(folder, path):
+    """A free place in kept/."""
+    to = folder/"kept"/(version(folder) or "before")/path
+    while os.path.lexists(to):
+        to = to.with_name(to.name+".older")
+    return to
 
 
 def exchange(folder):
     fresh = folder/NEXT
-    was = fresh/".ashen-was"                                  # only what is Ashen's, so it can go with the rest
+    was = fresh/".ashen-was"                                  # what stepped aside, a folder for each time this began
     resumed = was.exists()
+    aside = was/str(len(list(was.iterdir())) if resumed else 0)
     new = listed(fresh) if (fresh/LIST).exists() else {}      # the list goes in when all that is on it has
     old = {}
     with suppress(OSError, ValueError):
@@ -225,28 +298,30 @@ def exchange(folder):
             return True
 
     def back(to, there):
-        if os.path.lexists(to):
-            os.unlink(to) if same(to, there) else os.replace(to, there)
+        if os.path.lexists(to):                               # it may still have both names
+            same = os.path.lexists(there) and os.path.samestat(os.lstat(to), os.lstat(there))
+            os.unlink(to) if same else os.replace(to, there)
 
-    def away(there, to, last=False):
+    def move(there, to):
         make(to.parent)
         undo.append(lambda: back(to, there))
-        try:
-            if last or there.is_symlink() or there.is_dir():
-                raise OSError
-            os.link(there, to)                                # so that there is no moment without run.sh
-        except OSError:
-            os.rename(there, to)
+        os.rename(there, to)
 
-    def spare(there, last=False):
-        away(there, was/os.urandom(8).hex(), last)
-
-    def save(path, last=False):
-        there, to = folder/path, where/path
-        while os.path.lexists(to) and not same(to, there):
-            to = to.with_name(to.name+".older")
-        away(there, to, last)
-        kept.append(str(path))
+    def leave(path, last=False):
+        """Step aside. There is no moment without run.sh, nor without the list."""
+        there, to = folder/path, aside/path
+        if last or path not in (*FIRST, LIST, APP) or there.is_dir() and not there.is_symlink():
+            return move(there, to)
+        make(to.parent)
+        undo.append(lambda: back(to, there))
+        if there.is_symlink():
+            os.symlink(os.readlink(there), to)
+        else:
+            try:
+                os.link(there, to)
+            except OSError:                                   # this disk has no second names
+                shutil.copy2(there, fresh/".ashen-copy")
+                os.rename(fresh/".ashen-copy", to)
 
     def come(path):
         there, coming = folder/path, fresh/path
@@ -259,39 +334,55 @@ def exchange(folder):
         return next((at for at in reversed(Path(path).parents[:-1]) if (folder/at).is_symlink() or os.path.lexists(folder/at) and not (folder/at).is_dir()), None)
 
     def place(path):
-        there = folder/path
         if not os.path.lexists(fresh/path):
             return                                            # it went in before the exchange was cut off
         if at := linked(path):
-            save(at, last=True)
-        if os.path.lexists(there):
-            has = digest(there)
-            if has == new[path]:
+            leave(at)
+        if os.path.lexists(folder/path):
+            if digest(folder/path) == new[path]:
                 return
-            if has is not None and has == old.get(path):
-                spare(there)
-            elif old.get(path) == new[path]:
+            if old.get(path) == new[path]:
                 stay.append(path)
                 return
-            else:
-                save(path)
+            leave(path)
         come(path)
 
+    def keep(thing, path):
+        move(thing, spot(folder, path))
+        kept.append(str(path))
+
+    def sort():
+        """Look at all that stepped aside. What is not Ashen's goes to kept/."""
+        pins = [folder/"mac-arm64.lock", *was.glob("*/mac-arm64.lock"), *was.glob("*/.venv-metal/installed.lock")]
+        for turn in was.iterdir():
+            for at, folders, files in os.walk(turn):
+                for path in [Path(at, f).relative_to(turn).as_posix() for f in (*folders, *files)]:
+                    thing = turn/path
+                    if path in MADE[:2]:
+                        for more in added(thing, pins):
+                            keep(thing/more, Path(path)/more)
+                    elif path in (*MADE, LIST, APP):
+                        continue
+                    elif thing.is_symlink() or not thing.is_dir() or path in new:
+                        if (has := digest(thing)) is None or has != old.get(path):
+                            keep(thing, path)
+                folders[:] = [f for f in folders if (path := Path(at, f).relative_to(turn).as_posix()) not in MADE and path not in new]
+
     try:
-        was.mkdir(exist_ok=True)
+        make(aside)
         if new:
             for path in FIRST:
                 place(path)
             gone = [path for path in old if path not in new and not linked(path) and digest(folder/path) == old[path]]
             for path in gone:                                 # the release has no such file any more
-                spare(folder/path, last=True)
+                leave(path, last=True)
             if not old:                                       # nobody knows whose a file is, and one among the code can get in its way
                 for code in ("mac", "linux"):
                     if (code+"/main.py") in new and not (folder/code).is_symlink():
                         for at, folders, files in os.walk(folder/code):
                             for path in (Path(at, f).relative_to(folder) for f in [*files, *(d for d in folders if Path(at, d).is_symlink())]):
                                 if path.as_posix() not in new:
-                                    save(path, last=True)
+                                    leave(path)
                                     gone.append(path)
             for at in sorted({at for path in gone for at in Path(path).parents[:-1]}, key=lambda at: -len(at.parts)):
                 if empty(folder/at):
@@ -301,12 +392,13 @@ def exchange(folder):
             for path in MADE:
                 if os.path.lexists(fresh/path):
                     if os.path.lexists(folder/path):
-                        spare(folder/path)
+                        leave(path)
                     come(path)
+            sort()
         for path in (LIST, APP):                              # the version last. With it the exchange is done
             if os.path.lexists(fresh/path):
                 if os.path.lexists(folder/path):
-                    spare(folder/path)
+                    leave(path)
                 come(path)
     except BaseException:
         for step in reversed(undo):
@@ -318,11 +410,54 @@ def exchange(folder):
     return {"kept": kept, "in": str(where) if kept else None, "changed": stay}
 
 
+def added(env, pins):
+    """What somebody put into a Python that setup or the app had made. Its own packages list their files, and `pins` say which
+    packages those are."""
+    if env.is_symlink() or not env.is_dir():
+        return [Path()]
+    def plain(name):
+        return re.sub(r"[-_.]+", "-", name).lower()
+    ours = {plain(f"{name}-{number}") for file in pins if file.is_file() for name, number in re.findall(r"^([\w.-]+)==([^\s;]+)", file.read_text(), re.M)}
+    found = []
+    for home in (env, *(at for at in env.glob("cpython*") if at.is_dir() and not at.is_symlink())):
+        sites, known = list(home.glob("lib/python3*/site-packages")), set()
+        for record in (r for site in sites for r in site.glob("*.dist-info/RECORD")):
+            if (package := plain(record.parent.name.removesuffix(".dist-info"))) in ours or package.startswith("pip-"):
+                site = record.parent.parent.relative_to(home)
+                known |= {os.path.normpath(site/line.rsplit(",", 2)[0].strip('"')) for line in record.read_text().splitlines()}
+        folders = {str(at) for path in known for at in Path(path).parents}
+
+        def look(at):
+            for there in sorted(at.iterdir()):
+                path = there.relative_to(home).as_posix()
+                if path in known or there.name in ("__pycache__", ".DS_Store") or PLAIN.fullmatch(path):
+                    continue
+                if path in folders and there.is_dir() and not there.is_symlink():
+                    look(there)
+                else:
+                    found.append(there.relative_to(env))
+        for at in (home, home/"bin", *sites):
+            if at.is_dir():
+                look(at)
+    return found
+
+
 def drop(folder):
     """Half a new engine must never look like a whole one, so it gets another name first."""
     left = folder.with_name(NEW+os.urandom(4).hex())
     os.rename(folder, left)
-    shutil.rmtree(left, ignore_errors=True)
+    clear(left)
+
+
+def clear(folder):
+    """The mark goes last, so that whatever is left of it can still be told from somebody's own."""
+    with suppress(OSError):
+        for at in list(folder.iterdir()):
+            if at.name != MARK:
+                shutil.rmtree(at, ignore_errors=True) if at.is_dir() and not at.is_symlink() else at.unlink()
+        if [at.name for at in folder.iterdir()] == [MARK]:
+            (folder/MARK).unlink()
+        folder.rmdir()
 
 
 def renew(fresh, folder):
@@ -333,7 +468,7 @@ def renew(fresh, folder):
     if not (folder/"run.sh").is_file() or not (folder/"mac").is_dir():
         raise Stop("There is no Ashen in this folder")
     whole(fresh)
-    with updating(folder, fresh) as done:
+    with updating(folder) as done:
         if version(folder) < version(fresh):
             more = put(fresh, folder)
             done = {"kept": done["kept"]+more["kept"], "in": more["in"] or done["in"], "changed": more["changed"]}
@@ -343,7 +478,7 @@ def renew(fresh, folder):
 def told(done):
     if done["kept"]:
         some = ", ".join(done["kept"][:3])+(f" and {len(done['kept'])-3} more" if len(done["kept"]) > 3 else "")
-        print(f"You had changed {some}. The new release changed the same, so it is in place and yours is in {done['in']}.")
+        print(f"The new release has its own {some}. What you had there is in {done['in']}.")
     if done["changed"]:
         print(f"What you changed in {', '.join(done['changed'][:3])}{' and more' if len(done['changed']) > 3 else ''} is still there.")
 
@@ -381,9 +516,11 @@ def pull(folder, release):
                 raise Stop("The release is not in the main branch on GitHub yet")
             if not has("HEAD", commit):
                 raise Stop("This git checkout has commits of its own, so it cannot simply move forward")
-            with lock(folder, "engine.lock", told="Something is being drawn. The new engine goes in when that is done…")[0]:
-                # Its own hooks could start a render that waits for this one. And it is not cut off with whoever started it.
-                ask("-c", "core.hooksPath=/dev/null", "merge", "--ff-only", "--no-overwrite-ignore", commit, start_new_session=True)
+            with alone(folder):
+                # Its own hooks could start a render that waits for this one. It is not cut off with whoever started it, and
+                # nobody else begins before it is done.
+                ask("-c", "core.hooksPath=/dev/null", "-c", "gc.auto=0", "-c", "maintenance.auto=false", "merge", "-q", "--ff-only", "--no-overwrite-ignore", commit,
+                    start_new_session=True, pass_fds=locks())
     return {"kept": [], "in": None, "changed": []}
 
 
@@ -397,8 +534,10 @@ def get(newest):
         sums = newest.get("sha256")
         if not isinstance(sums, dict) or not sums.get(package):
             raise Stop("The release has no engine for this computer yet")
-        with tempfile.TemporaryDirectory(prefix=NEW, dir=ROOT, ignore_cleanup_errors=True) as work:
-            work = Path(work)
+        work = ROOT/(NEW+os.urandom(4).hex())
+        work.mkdir()
+        try:
+            (work/MARK).touch()
             print(f"Getting {name(newest)}…", flush=True)
             if fetch(package, work/"package", "-#", "--retry", "2").returncode:
                 raise Stop("The download did not come through"+room())
@@ -419,6 +558,8 @@ def get(newest):
                 raise Stop("The download is another version than the release says")
             whole(fresh)
             return put(fresh, ROOT)
+        finally:
+            clear(work)
 
 
 def room():
@@ -443,13 +584,14 @@ def main(words):
             print(json.dumps({"error": why(exc, words[-1])}))
             return 1
     if words == ["--finish"]:                                 # every command, when an exchange was cut off
+        sys.stderr = sys.stdout                               # run.sh hides what a Python says that cannot even start
         try:
             with updating(ROOT) as done:
                 told(done)
             return 0
-        except OSError as exc:
+        except (Stop, OSError) as exc:
             print(f"An update of this folder was cut off and cannot be finished yet. {why(exc, ROOT)}. Put that right, then run the same command again.")
-            return 1
+            return 3
     if words in (["off"], ["on"]):
         OFF.parent.mkdir(parents=True, exist_ok=True)
         OFF.touch() if words == ["off"] else OFF.unlink(missing_ok=True)

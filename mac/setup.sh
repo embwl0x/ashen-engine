@@ -78,6 +78,12 @@ unfinished() {
     fi
 }
 
+updated() {
+    local now=
+    { read -r now < .build/engine.lock; } 2>/dev/null || true
+    [[ $now != "${ASHEN_STARTED-$now}" || -f .ashen-next/.ashen-update ]]
+}
+
 prepare() {
     if environment_ready && built; then return; fi
     exec 9>>.build/setup.lock
@@ -85,6 +91,7 @@ prepare() {
         echo "Another command is setting up this folder. Waiting for it…" >&2
         lock_folder || true
     fi
+    if updated; then exec 9>&-; return; fi  # It was an update, which holds this lock too.
     trap unfinished EXIT
     rm -rf "$fresh"
     mkdir "$fresh"
@@ -98,3 +105,4 @@ prepare() {
 command=${1-}
 mkdir -p .build takes
 prepare </dev/null >&2
+if updated; then exec "$BASH" run.sh "$@"; fi

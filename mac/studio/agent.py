@@ -25,7 +25,7 @@ from .quality import PRESETS, CODECS, OPTIONS, feature_report
 from .render import ROOT, TAKES, SIZE, dimensions, render
 from .scene import Shot, framing, reframe
 from .schema import SCENE, OBJECT, WAY, PERSON, ANIMATED, PERFORMANCE, Problem, array, choice, number, record, validate
-from .update import notice, use
+from .update import again, changed, notice, use
 
 STORE = TAKES/"scenes"
 REVISION = r"^[a-f0-9]{20}$"
@@ -475,10 +475,32 @@ def tool_result(name, args, *, backend=None):
 
 def serve(*, backend=None):
     """Serial MCP stdio server. Only data tools are reachable from the wire."""
-    ready = False
-    for line in sys.stdin.buffer:
-        if not line.strip():
-            continue
+    ready, rest = False, b""
+    if left := os.environ.pop("ASHEN_ASKED", None):                      # what the server before an update had not answered yet
+        ready, rest = Path(left).read_bytes().split(b"\n", 1)
+        ready = ready == b"True"
+        os.unlink(left)
+
+    def asked(rest):
+        """A line at a time. The engine stays as it is until the next one is asked for."""
+        while True:
+            line, end, after = rest.partition(b"\n")
+            if not end and (more := os.read(0, 1 << 16)):
+                rest += more
+                continue
+            if line.strip():
+                with use():
+                    if changed():                                        # the server of the new engine answers from here on
+                        with tempfile.NamedTemporaryFile(prefix="ashen-", delete=False) as left:
+                            left.write(f"{ready}\n".encode()+rest)
+                        os.environ["ASHEN_ASKED"] = left.name
+                        again(["agent", "serve"])
+                    yield line
+            if not end:
+                return
+            rest = after
+
+    for line in asked(rest):
         reply = {"jsonrpc": "2.0", "id": None}
         try:
             request = decode(line)
