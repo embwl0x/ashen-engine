@@ -38,9 +38,8 @@ class Part(Camera):
 class Closer(Drawing):
     box, shape = (0, 0, 1, 1), 1.
 
-    def pose_at(self, time):
-        scene, camera = super().pose_at(time)
-        return scene, Part(**vars(camera), box=self.box, shape=self.shape)
+    def seen(self, scene, camera):
+        return super().seen(scene, Part(**vars(camera), box=self.box, shape=self.shape))
 
 
 def source(take, movie, at):

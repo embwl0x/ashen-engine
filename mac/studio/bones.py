@@ -4,6 +4,7 @@ A skeleton is a set of named limbs. A limb is a line of joints that grows on ano
 one that grows on nothing is the trunk. Every point of a body follows the bones it lies along, so
 skin, clothes, hair, horns and eyes all move by the same rule."""
 from concurrent.futures import ThreadPoolExecutor
+from copy import copy
 from hashlib import sha256
 import json
 
@@ -375,5 +376,23 @@ class Bent(Mesh):
     """A mesh at rest and the bones that bend it. Only the bones travel, and the GPU does the rest."""
 
     def __init__(self, rest, bind, bones, some):
-        self.rest, self.bind, self.bones = rest, bind, bones; self.reach = self.positions = bent(rest.positions[some], bind[some], bones).astype("f4"); self.corners = rest.corners
+        """`some` are the points that show how far it reaches. Without `bind`, they come with their places on the bones, and `rest` knows the others."""
+        self.rest, self.bones, self.corners = rest, bones, rest.corners; p, b = (rest.positions[some], bind[some]) if bind is not None else some; self.reach = self.positions = bent(p, b, bones).astype("f4")
+        if bind is not None: self.bind = bind
         if hasattr(rest, "alive"): self.alive = rest.alive
+
+    def __getattr__(self, k):
+        if k != "bind" or "rest" not in self.__dict__: raise AttributeError(k)
+        return self.rest.bind
+
+    @property
+    def ends(self): return self.positions.min(0), self.positions.max(0)
+
+    def seen(self, dot):
+        """The same pose in as many points as a picture shows that has `dot` metres of it in one dot."""
+        rest = self.rest.seen(dot) if hasattr(self.rest, "seen") else self.rest
+        if rest is self.rest: return self
+        if not hasattr(rest, "bind"): rest.bind = self.rest.tie(rest.own)
+        made = self.__dict__.setdefault("made", {})
+        if id(rest) not in made: out = copy(self); del out.made; out.rest, out.corners = rest, rest.corners; made[id(rest)] = out
+        return made[id(rest)]

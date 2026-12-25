@@ -38,6 +38,8 @@ def sampled(rest):
 
 def points(mesh):
     """Points of a mesh as the GPU will draw them, with the corners of its triangles, or how far apart the points lie."""
+    if hasattr(mesh, "seen"):
+        mesh = mesh.seen(.005)                                        # a sculpture is laid out as finely as this small picture could show it
     rest = getattr(mesh, "rest", None)
     if rest is None:
         corners = getattr(mesh, "corners", None)
