@@ -296,8 +296,6 @@ class Renderer:
         self._bloom, self._detail = bloom or 0, detail
         self._film = subframes > 1 or bloom is not None or detail > 0
         self._linear = self._film or exposure != 0 or bool(self._screen)
-        # A supplied shader can replace the integration or highlight pass,
-        # or sample glowMap even when the standard film bloom is off.
         self._custom = source is not None
         self._lock = RLock()
         self._resources = ExitStack()
@@ -311,13 +309,6 @@ class Renderer:
         self.shader_sha256 = sha256(source.encode() if isinstance(source, str) else source).hexdigest()
         defines = dict(ASHEN_LINEAR=self._linear, ASHEN_FILM=self._film, ASHEN_SCREEN=bool(self._screen))
         programs = dict(PROGRAMS)
-        if self._linear:
-            if subframes > 1 or self._custom:
-                programs["integrate"] = FILM["integrate"]
-            else:
-                defines["ASHEN_SINGLE_LINEAR"] = True
-            if self._bloom or self._custom:
-                programs["highlights"] = FILM["highlights"]
         if self._screen:
             programs.update(SCREEN)
             if not self._custom:
@@ -343,6 +334,20 @@ class Renderer:
             self._builtin_lighting = self._parts == default
             self._builtin_sky = all(stage_source(self._parts, stage) == stage_source(default, stage)
                                     for stage in PROGRAMS["sky"])
+            # A Python shot supplies the complete source even for a sky-only
+            # hook. Compare the actual finish stages, including shared code.
+            finish = (*PROGRAMS["post"], "integrate.frag", "highlights.frag") if self._linear else PROGRAMS["post"]
+            self._builtin_finish = all(stage_source(self._parts, stage) == stage_source(default, stage)
+                                       for stage in finish)
+            # Redirecting the air output also changes the texture seen by
+            # the finish. Keep the original targets if either is custom.
+            self._builtin_air = (self._builtin_finish and
+                                 stage_source(self._parts, "air.frag") == stage_source(default, "air.frag"))
+            if self._linear:
+                if subframes > 1 or not self._builtin_finish:
+                    programs["integrate"] = FILM["integrate"]
+                if self._bloom or not self._builtin_finish:
+                    programs["highlights"] = FILM["highlights"]
             # Depth-tested multisample sky draws can be slower on llvmpipe.
             self._sky_last = self._builtin_sky and not describe(ctx.info)[1]
             if self._sky_last:
@@ -565,8 +570,10 @@ class Renderer:
             if vertex is None:
                 vertex, fragment = (PROGRAMS | EXTRA)[name.split()[0]]
             defines = self._defines | dict(ASHEN_PAINT="paint" in name, ASHEN_MANY=name == "air" and self._samples > 1)
-            if name == "post" and not self._custom:
+            if name == "post" and self._builtin_finish:
                 defines["ASHEN_TOP_DOWN"] = True
+                if self._linear and self._subframes == 1:
+                    defines["ASHEN_SINGLE_LINEAR"] = True
             texts = stage_source(self._parts, vertex, defines), stage_source(self._parts, fragment, defines)
             try:
                 program = self.ctx.program(vertex_shader=texts[0], fragment_shader=texts[1])
@@ -635,6 +642,22 @@ class Renderer:
             self._scratch = self._keep(self.ctx.texture(self._size, 4, dtype=self._scene_dtype))
             self._scratch.repeat_x = self._scratch.repeat_y = False
         return self._scratch
+
+    def _needs_air(self, main):
+        count, air = main[22, :2]
+        if not air > 0:
+            return False
+        # Only the stock linear shader is an exact pass-through without
+        # scattering. Check the actual light selection for this subframe.
+        if not self._builtin_air or not self._linear:
+            return True
+        # The sun scatters only with a shadow map and no area emitter.
+        shadows, radius = main[17, 2], main[21, 3]
+        if shadows and radius <= 0 and main[13, 3] > 0 and (main[14, :3] > 0).any():
+            return True
+        # Each lamp's third vector holds RGB energy and its air multiplier.
+        energy = main[29:29+4*int(count):4]
+        return ((energy[:, 3] > 0) & (energy[:, :3] > 0).any(axis=1)).any()
 
     def _air_target(self):
         if self._screen:
@@ -1253,8 +1276,8 @@ class Renderer:
                 # Studio reads this to warn when lighting passes had no geometry.
                 self._device["ray_pass_frames"] += 1
         image = self.color
-        if main[22, 1] > 0:
-            if self._custom:
+        if self._needs_air(main):
+            if not self._builtin_air:
                 # A supplied air pass may discard fragments. Preserve the
                 # original picture underneath it in that case.
                 picture, _, target, finished = self._seen_target()
@@ -1272,9 +1295,9 @@ class Renderer:
             self.mean_target.use()
             # The first built-in sample covers the whole target. Later
             # samples add to it. A custom shader may discard fragments.
-            if i == 0 and self._custom:
+            if i == 0 and not self._builtin_finish:
                 self.mean_target.clear(0, 0, 0, 0)
-            if i or self._custom:
+            if i or not self._builtin_finish:
                 ctx.enable(gl.BLEND)
                 ctx.blend_func = gl.ONE, gl.ONE
             image.use(3)
@@ -1295,7 +1318,7 @@ class Renderer:
         self.output.use()
         image.use(3)
         self.post_vao.render(vertices=3)
-        if not self._custom:
+        if self._builtin_finish:
             pixels = np.empty((self.height, self.width, 3), np.uint8)
             self.output.read_into(pixels, components=3, alignment=1)
             return pixels
