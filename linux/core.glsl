@@ -499,9 +499,12 @@ float lampSeen(int i, vec3 p, vec3 n, vec2 dice, int taps) {
         for (int k = 0; k < taps; ++k) {
             float angle = 6.2831853 * dice.x + float(k) * 2.3999632;
             vec2 q = at + reach * sqrt((float(k) + dice.y) / float(taps)) * vec2(cos(angle), sin(angle));
-            float w = texelFetch(lampMap, corner + clamp(ivec2((q * .5 + .5) * float(dots)), ivec2(0), ivec2(dots - 1)), 0).r;
+            ivec2 pixel = clamp(ivec2((q * .5 + .5) * float(dots)), ivec2(0), ivec2(dots - 1));
+            float w = texelFetch(lampMap, corner + pixel, 0).r;
             float depth = 2.0 * far * near / (far + near - (2.0 * w - 1.0) * (far - near));
-            // The facet itself reaches this deep along the way of this tap.
+            // Compare the facet at the stored texel center. At grazing angles
+            // even half a texel can put the requested tap behind its own face.
+            q = (vec2(pixel) + .5) * one - 1.0;
             float slant = dot(n, f + wide * (q.x * r + q.y * u)), own = flat_ * slant > 1e-9 ? clamp(flat_ / slant, .5 * z, 2.0 * z) : z;
             if (w < 1.0 && depth < own - slack) { hidden += 1.0; b += depth; } // 1: nothing there, however far
         }

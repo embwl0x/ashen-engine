@@ -281,6 +281,32 @@ class ShadowBatches(unittest.TestCase):
                     interleaved = draw(range(120), lamp)
                     self.assertLess(np.abs(grouped - interleaved).max(), 3)
 
+    def test_low_lamp_does_not_shadow_the_floor_with_itself(self):
+        from ashen_core import Renderer
+        from studio.direct import Stage
+
+        def draw(aim, casts, box=False):
+            s = Stage(0, 1)
+            s.camera((0, -4, 3), (0, 0, 0), 45)
+            s.light(power=0, ambient=.015, fog=0)
+            s.lamp((-3, 0, .35), "#ffffff", power=12, radius=.025, aim=aim, spread=85)
+            s.add("box", "#bbbbbb", (0, 0, -.1), (12, 12, .1), roughness=.95, shadow=casts)
+            # Keep the same lamp maps and far plane even without the floor caster.
+            s.add("box", "#111111", (0, 30, 0), (.1, .1, .1))
+            if box:
+                s.add("box", "#777777", (-1, 0, 0), (.18, .4, .6))
+            return r.render(s.scene, s.view).astype(float)
+
+        with Renderer(160, 90, 256, 1, lighting="gi", gi_samples=4, subframes=4) as r:
+            for aim in (None, (0, 0, 0)):
+                with self.subTest(aim=aim):
+                    reference = draw(aim, False)
+                    floor = draw(aim, True)
+                    self.assertLess(np.abs(floor - reference).mean(), .1)
+                    # The region right of the box must still fall in shadow.
+                    blocked = draw(aim, True, box=True)
+                    self.assertGreater((floor - blocked)[40:50, 80:105].mean(), 15)
+
 
 class Shots(unittest.TestCase):
     def test_observatory_hooks_compile_and_draw(self):
