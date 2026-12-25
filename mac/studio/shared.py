@@ -125,6 +125,14 @@ def alone(thing, patience=600):
             del vars(_mine)[file]
 
 
+def local(here):
+    """The folder of one thing under takes, sure to be a real one. Nothing is written through a link to somewhere else."""
+    here = Path(here)
+    if any(p.is_symlink() for p in (here, here.parent, here.parent.parent)):
+        raise Problem(here.parent.name.rstrip("s"), f"Use a local, unlinked takes/{here.parent.name} directory. {here} is behind a link")
+    return here
+
+
 def copied(source, to, last, *leave):
     """Copy a folder that comes with Ashen. The file that says the thing is here goes last, so half a copy does not count."""
     shutil.copytree(source, to, dirs_exist_ok=True, ignore=shutil.ignore_patterns(last, *leave, "__pycache__", ".*"))
