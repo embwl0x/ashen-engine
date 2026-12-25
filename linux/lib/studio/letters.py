@@ -106,8 +106,9 @@ def instead(which, letter):
     raise ValueError(f"No font on this computer draws {letter}. Show it with a picture instead")
 
 
-def cover(text, font, align, spacing, line, high):
-    """How much of each pixel flat words cover, for capitals `high` pixels tall."""
+def cover(text, font, align, spacing, line, high, fine=FINE):
+    """How much of each pixel flat words cover, for capitals `high` pixels tall, and how many pixels below its top the
+    first and the last line of letters stand."""
     if align not in ("left", "center", "right"):
         raise ValueError("Align text left, center or right")
     if not -1 <= spacing <= 20 or not .1 <= line <= 20:
@@ -116,7 +117,7 @@ def cover(text, font, align, spacing, line, high):
         raise ValueError("This script joins and orders its letters, which needs FriBidi on this computer: sudo apt install libfribidi0")
     own = face(font)
     box = opened(own, 1000).getbbox("H", anchor="ls")
-    em = high*FINE*1000/-box[1]                                          # the size that makes capitals `high` pixels
+    em = high*fine*1000/-box[1]                                          # the size that makes capitals `high` pixels
     runs = []
     for row, words in enumerate(text.split("\n")):
         # A run is what one font draws at once. Letters that keep a distance are drawn one by one, accents along with them.
@@ -130,26 +131,30 @@ def cover(text, font, align, spacing, line, high):
                 parts.append([which, letter])
         for which, some in parts:
             runs.append((row, x, which, some))
-            x += opened(which, em).getlength(some)+spacing*high*FINE
-        wide = max(0, x-spacing*high*FINE if parts else 0)
+            x += opened(which, em).getlength(some)+spacing*high*fine
+        wide = max(0, x-spacing*high*fine if parts else 0)
         shift = -wide*{"left": 0, "center": .5, "right": 1}[align]
         runs = [(r, a+shift if r == row else a, *rest) for r, a, *rest in runs]
     if not runs:
-        return np.zeros((2, 2), "f4")
+        return np.zeros((2, 2), "f4"), high+1, 1
     boxes = np.array([np.add(opened(which, em).getbbox(some, anchor="ls"), np.tile([x, row*line*em], 2)) for row, x, which, some in runs])
-    low, top = np.floor(boxes[:, :2].min(0)/FINE).astype(int)-2, np.ceil(boxes[:, 2:].max(0)/FINE).astype(int)+2
+    low, top = np.floor(boxes[:, :2].min(0)/fine).astype(int)-2, np.ceil(boxes[:, 2:].max(0)/fine).astype(int)+2
     w, h = (top-low).tolist()
-    if w*h*FINE*FINE > 4e8:
+    if w*h*fine*fine > 4e8:
+        if fine > 1:
+            return cover(text, font, align, spacing, line, high, fine//2)      # large words need fewer dots for a smooth edge
         raise ValueError("These words are larger than any screen. Choose a smaller size")
-    sheet = Image.new("L", (w*FINE, h*FINE))
+    sheet = Image.new("L", (w*fine, h*fine))
     draw = ImageDraw.Draw(sheet)
     for row, x, which, some in runs:
-        draw.text((x-low[0]*FINE, row*line*em-low[1]*FINE), some, 255, opened(which, em), "ls")
-    ink = np.asarray(sheet, "f4").reshape(h, FINE, w, FINE).mean((1, 3))/255
+        draw.text((x-low[0]*fine, row*line*em-low[1]*fine), some, 255, opened(which, em), "ls")
+    ink = np.asarray(sheet, "f4").reshape(h, fine, w, fine).mean((1, 3))/255
     rows, columns = np.flatnonzero(ink.max(1)), np.flatnonzero(ink.max(0))
     if not len(rows):
-        return np.zeros((2, 2), "f4")
-    return np.pad(ink[rows[0]:rows[-1]+1, columns[0]:columns[-1]+1], 1)
+        return np.zeros((2, 2), "f4"), high+1, 1
+    lines = [k for k, words in enumerate(text.split("\n")) if words.strip()] or [0]
+    first, last = (k*line*em/fine-low[1]-rows[0]+1 for k in (lines[0], lines[-1]))
+    return np.pad(ink[rows[0]:rows[-1]+1, columns[0]:columns[-1]+1], 1), first, last
 
 
 def solid(*_, **__):

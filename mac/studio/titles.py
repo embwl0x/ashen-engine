@@ -15,8 +15,7 @@ def _cut(text, font, align, spacing, line, high):
     """How much of each pixel the words cover, for capitals `high` pixels tall, and how far below its top the first and
     the last line of letters stand."""
     from .letters import cover
-    got = cover(text, font, align, spacing, line, high)
-    return got if isinstance(got, tuple) else (got, high+1, len(got)-1)     # a cover that gives no lines is one block
+    return cover(text, font, align, spacing, line, high)
 
 
 @lru_cache(maxsize=64)
