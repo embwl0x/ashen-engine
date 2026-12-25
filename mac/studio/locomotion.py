@@ -82,6 +82,7 @@ def footfalls(mover, do, heading, seconds):
 
 def footstep_cues(shot, seconds):
     """A cue for every step of everyone who walks, heard from where the camera is."""
+    from .moves import steered
     from .scene import pose
     from .sound import heard
     from .ways import went
@@ -101,7 +102,8 @@ def footstep_cues(shot, seconds):
         elif item.get("do") and item["shape"] in ("figure","sculpture"):
             bones = shot.meshes[name] if item["shape"]=="figure" else shot.sculptures[name].bones
             if bones and bones.mover.walkers:
-                steps = footfalls(bones.mover,item["do"],shot.headings.get(name),seconds)
+                do,way = steered(item["do"],item.get("pose"))
+                steps = [(t,side,gain,rotate(0,0,way or 0)@foot) for t,side,gain,foot in footfalls(bones.mover,do,shot.headings.get(name),seconds)]
         contacts += [(t,name,point,[dict(kind="footstep",count=1,pitch=.55*side,gain=gain)]) for t,side,gain,point in steps]
     if not contacts:
         raise Problem("footsteps","Include a walk, run, turn or stairs with a landing before the cut")
