@@ -14,6 +14,9 @@
 	<key>LSMinimumSystemVersion</key><string>13.0</string>
 	<key>LSApplicationCategoryType</key><string>public.app-category.graphics-design</string>
 	<key>NSHighResolutionCapable</key><true/>
+	<key>NSDownloadsFolderUsageDescription</key><string>Ashen looks for an engine you already have, so your pictures and films stay with you.</string>
+	<key>NSDesktopFolderUsageDescription</key><string>Ashen looks for an engine you already have, so your pictures and films stay with you.</string>
+	<key>NSDocumentsFolderUsageDescription</key><string>Ashen looks for an engine you already have, so your pictures and films stay with you.</string>
 	<key>CFBundleDocumentTypes</key>
 	<array><dict>
 		<key>CFBundleTypeName</key><string>Ashen folder</string>

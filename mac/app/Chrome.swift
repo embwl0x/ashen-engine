@@ -41,6 +41,7 @@ final class Looks: ObservableObject {
 enum Offer: String {
     case ask = "Now ask your agent. Copy the line"
     case wait = "Ashen updates when this is drawn"
+    case renew = "Update and Use It"
 }
 
 extension View {

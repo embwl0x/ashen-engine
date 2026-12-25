@@ -4,6 +4,7 @@ One that was killed leaves its number behind, and the next render clears it away
 A picture that was only drawn to look at once stays a while in takes/.live/past, so that a person can
 go back to it. What a person who watches says about a picture waits in takes/.live/said, and the next
 answer the engine gives takes it along."""
+from hashlib import sha256
 import json
 import os
 from pathlib import Path
@@ -16,6 +17,7 @@ import numpy as np
 FOLDER = Path(__file__).resolve().parents[2]/"takes"/".live"
 EVERY, SHARE, LONG = .4, .02, 1920           # seconds between two looks, the part of the time they may take, and the longer side of the picture
 PAST = 300                                   # pictures that stay
+RAN = set()                                  # what every Python shot of this process says
 
 
 def alive(pid):
@@ -69,8 +71,11 @@ def script(file):
     return FOLDER/"ran"/f"{s.st_ino}-{s.st_mtime_ns}"
 
 
-def ran(file):
+def ran(file, text):
     """Note that a Python shot ran here because somebody asked for it. Only then does going closer run it again."""
+    RAN.add(sha256(text).digest())
+    if file is None:                             # it came in through a pipe
+        return
     try:
         note = script(file)
         note.parent.mkdir(parents=True, exist_ok=True)
@@ -135,8 +140,8 @@ class Live:
             FOLDER.mkdir(parents=True, exist_ok=True)
             sweep()
             self.write()
-            if (shot := Path(self.about.get("folder", ""))/"shot.py").is_file():
-                ran(shot)                            # the take's own copy of a script that is running
+            if "folder" in self.about and (shot := Path(self.about["folder"])/"shot.py").is_file() and sha256(text := shot.read_bytes()).digest() in RAN:
+                ran(shot, text)                      # the take's own copy of a script that is running
             self.thread = threading.Thread(target=self.run, daemon=True)
             self.thread.start()
         except Exception:

@@ -3,7 +3,7 @@ import SwiftUI
 /// What the update is doing. One card goes through all of it.
 enum Step: Equatable {
     case news, getting(Double), waiting, engine
-    case done(String?, Engine.Kept? = nil)
+    case done(String?, Engine.Kept? = nil, title: String = "You are up to date")
     case failed(String, String)
 }
 
@@ -65,8 +65,7 @@ struct News: View {
         case .getting: return "Getting \(name)"
         case .waiting: return "\(name) is ready"
         case .engine: return "Updating the engine"
-        case .done: return "You are up to date"
-        case .failed(let title, _): return title
+        case .done(_, _, let title), .failed(let title, _): return title
         }
     }
 
@@ -88,7 +87,7 @@ struct News: View {
             say(part < 1 ? "\(Int(part*100)) percent" : "Making sure it is whole").monospacedDigit()
         case .waiting: say("Waiting for a render to finish. Ashen updates as soon as it is done.")
         case .engine: busy.padding(.top, 20); say("Your films and your own files stay as they are.")
-        case .done(let more, let kept):
+        case .done(let more, let kept, _):
             say(more ?? "\(name) is the newest there is.")
             if let kept, kept.place.hasSuffix("/before") { say("The old engine files are in kept/before.") }
             else if let kept { say("You had changed \(kept.names.count == 1 ? (kept.names[0] as NSString).lastPathComponent : "\(kept.names.count) files of the engine"), and so did this release. Your version is in the folder “kept”.") }
@@ -127,7 +126,7 @@ struct News: View {
     private func buttons(_ step: Step) -> some View {
         HStack(spacing: 10) {
             if case .failed = step { Button("Download Page") { NSWorkspace.shared.open(Update.page) }.buttonStyle(.plain).font(.system(size: 13)).foregroundStyle(.white.opacity(0.7)) }
-            if case .done(_, let kept?) = step { Button("Show in Finder") { NSWorkspace.shared.open(URL(fileURLWithPath: kept.place)) }.buttonStyle(.plain).font(.system(size: 13)).foregroundStyle(.white.opacity(0.7)) }
+            if case .done(_, let kept?, _) = step { Button("Show in Finder") { NSWorkspace.shared.open(URL(fileURLWithPath: kept.place)) }.buttonStyle(.plain).font(.system(size: 13)).foregroundStyle(.white.opacity(0.7)) }
             Spacer(minLength: 0)
             switch step {
             case .news: quiet("Later", face.later); loud("Update", face.update)
