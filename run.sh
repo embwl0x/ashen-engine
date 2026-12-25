@@ -33,6 +33,7 @@ Ashen for Apple Silicon
   ./run.sh agent preview start               Render a data-only scene
   ./run.sh app                               Watch every take while it is being drawn, in a Mac app
   ./run.sh show PICTURE                      Show the person at that app a picture
+  ./run.sh agent listen                      Wait until the person at that app says something
   ./run.sh update                            Get the newest Ashen. Takes and your own files stay
 
 Optional Bridge demo (requires the full repository with artwork)

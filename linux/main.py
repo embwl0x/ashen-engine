@@ -86,6 +86,9 @@ def main(args):
         import unittest
         suite = unittest.defaultTestLoader.discover(str(LINUX / "tests"), top_level_dir=str(LINUX / "tests"))
         return 0 if unittest.TextTestRunner(verbosity=2).run(suite).wasSuccessful() else 1
+    if args[:2] == ["agent", "listen"]:
+        from studio.listen import main as listen
+        return listen(rest[1:])
     if command in ("agent", "shot"):
         from studio.agent import main as agent
         from studio.opengl import OpenGLStudio

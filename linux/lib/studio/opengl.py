@@ -20,6 +20,7 @@ class OpenGLStudio(HeadlessStudio):
 
     def guide(self, base):
         guide = super().guide(base)
+        guide.pop("listen", None)                                          # the app a person watches in is for the Mac
         guide["model"] = "Import a 3D file locally with ./run.sh agent bring FILE.glb, then use the saved name in a model object or s.model. See MODELS.md."
         guide["quality"] = ("standard, film or high. Film is the default. High is film plus screen-space occlusion, reflections "
                             "and one diffuse bounce, about the Mac's cinema look without ray tracing. SDR H.264, HEVC or ProRes.")

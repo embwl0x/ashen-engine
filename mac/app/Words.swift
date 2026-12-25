@@ -60,10 +60,10 @@ enum Words {
     }
 
     /// The line an agent gets when someone points at a picture.
-    static func note(_ says: String, _ take: Take, _ spot: CGPoint, at: Double?) -> String {
+    static func note(_ says: String, _ take: Take, _ spot: CGPoint, at: Double?, drawn: Bool = false) -> String {
         let x = Int((spot.x*Double(take.width)).rounded()), y = Int((spot.y*Double(take.height)).rounded())
         let when = at.map { String(format: ", %.2f seconds in", $0) } ?? ""
-        return "About \(take.media)\(when), at the spot \(Int((spot.x*100).rounded()))% from the left and \(Int((spot.y*100).rounded()))% from the top (pixel \(x), \(y) of \(take.width)x\(take.height)): \(says)"
+        return "About \(drawn ? "\(take.path) while it was being drawn" : take.media)\(when), at the spot \(Int((spot.x*100).rounded()))% from the left and \(Int((spot.y*100).rounded()))% from the top (pixel \(x), \(y) of \(take.width)x\(take.height)): \(says)"
     }
 
     static func invite(_ folder: String?) -> String {

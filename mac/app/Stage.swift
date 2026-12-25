@@ -275,6 +275,13 @@ final class Stage: NSView {
         }
     }
 
+    /// The frame of what is being drawn that is there now. No other one comes until somebody asks for it.
+    func pause() -> CGImage? {
+        guard pane.take == nil, let now = pane.picture.contents, CFGetTypeID(now as CFTypeRef) == CGImage.typeID else { return nil }
+        turn?.cancel()
+        return (now as! CGImage)
+    }
+
     /// The newest frame of what is being drawn. The first one arrives like any take.
     func show(frame path: String, size: CGSize, first: Bool) {
         load({ Pixels.picture(path, side: 1600).flatMap { image in Pixels.light(image).map { (image, $0) } } }) { [self] made in
@@ -533,7 +540,7 @@ final class Stage: NSView {
     }
     override func mouseMoved(with event: NSEvent) {
         let p = convert(event.locationInWindow, from: nil)
-        (onLine(p) ? NSCursor.resizeLeftRight : p.y > 44 && pane.take != nil && pane.layer.frame.contains(p) && hitTest(superview!.convert(event.locationInWindow, from: nil)) === self ? .crosshair : .arrow).set()
+        (onLine(p) ? NSCursor.resizeLeftRight : p.y > 44 && pane.picture.contents != nil && pane.layer.frame.contains(p) && hitTest(superview!.convert(event.locationInWindow, from: nil)) === self ? .crosshair : .arrow).set()
         super.mouseMoved(with: event)
     }
     override func cursorUpdate(with event: NSEvent) {}

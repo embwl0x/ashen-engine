@@ -20,7 +20,8 @@ from .ask import ask, method, methods, missing, names, shot
 from .audio import soundtrack
 from . import film as films, sound
 from .direct import Script
-from .live import Live, heard
+from .listen import HOW, heard
+from .live import Live
 from .notice import look, seen
 from .quality import PRESETS, CODECS, OPTIONS, feature_report
 from .render import ROOT, TAKES, SIZE, dimensions, render
@@ -124,6 +125,7 @@ GUIDE = {
     "motion": "Four jittered subframes and 180 degree shutter. For product shots try aperture=4 mm, focus defaults to the camera target. Use shutter=0 for frozen motion. See STUDIO.md.",
     "titles": "Words on the picture: titles in a film or s.title in a Python shot. Letters that stand in the scene: shape text. See FILMS.md.",
     "light": "lamps beside light, up to 64, each a bulb, a tube with to, or a spotlight with aim and spread. show adds the bulb. light.air is dust that shows the beams. See STUDIO.md.",
+    "listen": HOW,
     "custom": "For original Python geometry and Metal use ./run.sh shot FILE.py locally. See AGENTS.md.",
 }
 
@@ -285,6 +287,8 @@ def run(action, params, *args, **how):
         result = watched(action, params, *args, **how)
     if isinstance(result, dict) and (said := heard()):
         result["person_watching"] = said
+    if isinstance(result, dict) and not how.get("backend") and (said or action == "capabilities"):
+        result["listen"] = HOW
     if isinstance(result, dict) and (action == "capabilities" or action in ("render", "film") and ("file" in result or "movie" in result)) and (out := notice()):
         result["update"] = out
     return result
@@ -556,6 +560,8 @@ def answer(text, *, backend=None):
     text = text.strip()
     if text in ("s","s.*","python"):
         return shot()
+    if text == "listen" and not backend:
+        return {"description":HOW, "example":"./run.sh agent listen --wait 600"}
     if re.fullmatch(r"s\.\w+",text):
         if text[2:] not in names():
             raise Problem("name",missing(text[2:]))
@@ -595,7 +601,7 @@ def direct_request(argv, *, backend=None):
             return {"actions": {name: entry[0] for name,entry in offered(backend).items()},
                     "sections":list(SECTIONS),"examples":list(BUILTINS),
                     "python shot":"describe s lists all a shot can use, describe s.text one of them","ask":"describe \"how do I make letters glow\" answers a question in plain words",
-                    "example": {"action":"preview", "scene":"start"}}
+                    "example": {"action":"preview", "scene":"start"}, **({} if backend else {"listen":HOW})}
         return answer(" ".join(argv[1:]), backend=backend)
     if len(argv) != 1:
         raise Problem("arguments","Pipe one JSON object to ./run.sh agent call on stdin")
@@ -630,7 +636,7 @@ def main(argv, script=False, *, backend=None, launcher="./run.sh"):
         parser.add_argument("--film", help="score: the finished movie to put sound on. Every other take gets a folder of its own")
         parser.add_argument("action", choices=["preview","board","inspect","render","score"], nargs="?", default="preview")
     else:
-        parser.add_argument("action", choices=[*ACTIONS, "serve","call","describe"], nargs="?", default="guide")
+        parser.add_argument("action", choices=[*ACTIONS, "listen","serve","call","describe"], nargs="?", default="guide")
         parser.add_argument("scene", nargs="?", help="Scene or revision. For score use a movie path or take ID. For sound use seconds.")
         parser.add_argument("--ask", help="guide: a question in plain words, or a name such as s.text or camera.focus")
         parser.add_argument("--replace-audio",action="store_true",default=None,help="Replace existing audio instead of mixing it")

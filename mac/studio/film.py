@@ -25,7 +25,7 @@ import unicodedata
 import numpy as np
 
 from ashen_core import Renderer
-from . import live, sound
+from . import listen, live, sound
 from .quality import CODECS, OPTIONS, PRESETS, resolve
 from .render import SIZE, dimensions
 from .schema import Problem, array, choice, number, record, validate
@@ -1341,6 +1341,8 @@ def advance(name, change=None, final=False, near=None, wait=None, stop=False, wa
             if (note := read(noted(film))).get("run") == run:
                 done = note
             elif (running(folder) or {}).get("run") == run:
+                if listen.waiting():                          # a person who watches said something. The answer has it, and the film goes on
+                    break
                 time.sleep(.2)
             else:
                 with alone(work/"film", patience):            # so no run is about to start or to stop
