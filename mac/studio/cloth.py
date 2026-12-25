@@ -1,5 +1,6 @@
 """Cloth and strands: particles, lengths, wind and bodies, stepped natively."""
 import ctypes as ct
+import sys
 from functools import cache
 from pathlib import Path
 
@@ -21,11 +22,62 @@ class _Step(ct.Structure):
                [("steps", ct.c_int)]
 
 
+def _linux_build():
+    """Resolve the same inputs and cache key for discovery and compilation."""
+    import hashlib
+    import platform
+    import shutil
+
+    root = LIBRARY.parents[1]
+    source = root / "mac/metal/Cloth.cpp"
+    include = root / "linux/native"
+    header = include / "simd/simd.h"
+    key = hashlib.sha256(source.read_bytes() + header.read_bytes()).hexdigest()[:16]
+    target = LIBRARY.parent / f"cloth-{platform.machine()}-{key}.so"
+    compiler = shutil.which("g++") or shutil.which("clang++")
+    return source, include, target, compiler
+
+
+def linux_status():
+    """Inspect prerequisites without compiling or loading native code."""
+    try:
+        _, _, target, compiler = _linux_build()
+    except OSError:
+        return {"status": "source_unavailable"}
+    if target.is_file():
+        return {"status": "cached"}
+    if compiler:
+        return {"status": "build_on_use", "compiler": Path(compiler).name}
+    return {"status": "compiler_required"}
+
+
+def _linux_library():
+    """Compile only when a shot first steps cloth. Other Studio tools share LIBRARY."""
+    import subprocess
+    import tempfile
+
+    source, include, target, compiler = _linux_build()
+    if not target.is_file():
+        if not compiler:
+            raise RuntimeError("Linux cloth needs a C++17 compiler. Install g++ or clang++ and retry")
+        target.parent.mkdir(parents=True, exist_ok=True)
+        # Concurrent shots must never open a partially linked library.
+        with tempfile.TemporaryDirectory(dir=target.parent) as work:
+            output = Path(work) / "cloth.so"
+            build = subprocess.run([compiler, "-std=c++17", "-O3", "-fPIC", "-shared",
+                                    "-I", include, source, "-o", output], capture_output=True, text=True)
+            if build.returncode:
+                raise RuntimeError(f"Could not build Linux cloth with {compiler}. {build.stderr.strip()}")
+            output.replace(target)
+    return target
+
+
 @cache
 def _native():
-    if not LIBRARY.exists():
+    library = _linux_library() if sys.platform == "linux" else LIBRARY
+    if not library.exists():
         raise RuntimeError("Cloth needs the Mac renderer. Run ./run.sh setup on an Apple Silicon Mac")
-    call = ct.CDLL(str(LIBRARY)).ashen_cloth
+    call = ct.CDLL(str(library)).ashen_cloth
     call.argtypes, call.restype = [ct.POINTER(_Step)], None
     return call
 
@@ -36,7 +88,8 @@ class Cloth:
     freedom is 1 for a free particle and 0 for one that follows its pin.
     links are pairs, give is their compliance: 0 never stretches. faces catch
     the wind. weight is kilograms per particle. bodies passed to step() are
-    tapered capsules: ax ay az radius bx by bz radius.
+    tapered capsules: ax ay az radius bx by bz radius. Capsules correspond
+    by row across steps. Append or remove rows at the end to vary the count.
     """
 
     def __init__(self, points, links, *, faces=None, freedom=None, give=0, weight=2e-4, lift=1.,
@@ -52,9 +105,20 @@ class Cloth:
         self.pins, self.bodies = self.p.copy(), None
 
     def step(self, time, seconds, *, pins=None, bodies=None, wind=(0, 0, 0), steps=24):
-        pins = self.pins if pins is None else np.ascontiguousarray(pins, "f4")
-        bodies = np.zeros((0, 8), "f4") if bodies is None else np.ascontiguousarray(bodies, "f4")
+        # Retain snapshots for the next interpolation even when a shot
+        # updates the same arrays in place on every frame.
+        pins = self.pins if pins is None else np.array(pins, "f4", order="C", copy=True)
+        if pins.shape != self.p.shape:
+            raise ValueError("Expected one xyz pin per cloth particle")
+        bodies = np.array([] if bodies is None else bodies, "f4", order="C", copy=True)
+        if bodies.shape == (0,):
+            bodies = bodies.reshape(0, 8)
+        if bodies.ndim != 2 or bodies.shape[1] != 8:
+            raise ValueError("Expected eight values per cloth capsule")
         before = bodies if self.bodies is None else self.bodies
+        if len(before) < len(bodies):
+            # Match by row. New capsules start at their supplied position.
+            before = np.concatenate((before, bodies[len(before):]))
         at = lambda a: a.ctypes.data
         s = _Step(len(self.p), len(self.links), len(self.faces), len(bodies), at(self.p), at(self.v),
                   at(self.freedom), at(self.pins), at(pins), at(self.links), at(self.rest), at(self.give),
@@ -71,22 +135,37 @@ class Cloth:
         """Run the whole motion once and return a function of time.
 
         wind, pins and bodies are values or functions of time. The cloth first
-        moves for `settle` seconds under the opening conditions.
+        moves for `settle` seconds under the opening conditions. The recording
+        uses evenly spaced intervals at least as frequent as `rate`, including
+        the exact end time. Poses outside the recording hold the nearest end.
         """
         at = lambda value, t: value(t) if callable(value) else value
+        if seconds < 0 or rate <= 0 or settle < 0:
+            raise ValueError("Cloth needs a positive rate and nonnegative duration and settle time")
+        # Fit whole, evenly spaced steps to the requested duration so
+        # short takes have an endpoint and callbacks never run past it.
+        intervals = int(np.ceil(seconds*rate))
+        playback = intervals / seconds if seconds else rate
         first = round(settle*rate)
-        frames = np.empty((round(seconds*rate)+3, len(self.p), 3), "f4")
-        for i in range(-first, len(frames)-1):
-            t = max(i, 0)/rate
-            p = self.step(i/rate, 1/rate, pins=at(pins, t), bodies=at(bodies, t), wind=at(wind, t), steps=steps)
+        frames = np.empty((intervals+3, len(self.p), 3), "f4")
+        if not first:
+            frames[0] = self.p
+        for i in range(-first, intervals+1):
+            hz = playback if i > 0 else rate
+            t = seconds if i == intervals else max(i, 0)/hz
+            p = self.step(i/hz, 1/hz, pins=at(pins, t), bodies=at(bodies, t), wind=at(wind, t), steps=steps)
             if i >= -1:
                 frames[i+1] = p
-        return lambda t: between(frames, t*rate+1)
+        frames[-1] = frames[-2]  # Hold the last pose for the final cubic segment.
+        return lambda t: between(frames, intervals+1 if t >= seconds else t*playback+1)
 
 
 def between(frames, x):
     """A smooth pose at any fractional frame, for any shutter position."""
-    x = np.clip(x, 1, len(frames)-2.001)
+    if x >= len(frames)-2:
+        return frames[-2].copy()
+    if x <= 1:
+        return frames[1].copy()
     i, u = int(x), float(x-int(x))
     a, b, c, d = frames[i-1:i+3]
     return b+.5*u*(c-a+u*(2*a-5*b+4*c-d+u*(3*(b-c)+d-a)))

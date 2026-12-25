@@ -24,6 +24,20 @@ On Linux `./run.sh` hands over to [linux/run.sh](linux/run.sh). The launcher cre
 
 On aarch64 the launcher builds ModernGL and glcontext from their pinned source releases. Install a C/C++ toolchain and the OpenGL and X11 development headers first. On Debian or Ubuntu, run `sudo apt install build-essential libgl-dev libx11-dev`. The managed Python provides its own headers.
 
+### Cloth and strands
+
+In a current source checkout, install a C++17 compiler for shots that use `studio.cloth` (`sudo apt install g++` on Debian or Ubuntu, `sudo dnf install gcc-c++` on Fedora). Try [Standard](examples/standard.py), a windblown banner above a field of stones.
+
+```sh
+./run.sh shot examples/standard.py preview --quality film --size 320x180 --at 2.2
+```
+
+The `cloth.status` field in `./run.sh agent capabilities` reports `cached` for an existing solver or `build_on_use` when a compiler is on PATH. For `compiler_required`, install the compiler above. For `source_unavailable`, check that `mac/metal/Cloth.cpp` and `linux/native/simd/simd.h` are readable. This check does not compile or load the solver.
+
+The first cloth step builds the CPU solver in `.build/` with `g++` or `clang++`. Later runs reuse it until the solver, vector header or CPU architecture changes. Other shots need no extra setup. The Linux test suite exercises the build and needs the compiler.
+
+### Environment variables
+
 | Setting | Effect |
 | --- | --- |
 | `ASHEN_GL_BACKEND=x11` | Use the X display in `DISPLAY` instead of EGL |
@@ -109,8 +123,9 @@ Bridge setup (terrain, visibility and shadow maps) takes about 12 seconds per ta
 - High stands in for cinema with screen-space passes, so mirrors, glass and lit rooms look different from the Mac's traced rays.
 - Letters that stand in the scene, `s.text` and the shape `text`, need the Mac. Use `s.title`, or a picture of the words with `s.picture`.
 - `./run.sh agent film` and `watch` work as on the Mac. The [NVIDIA backend](gpu/README.md) draws single shots only.
-- [Bringing in a picture](PICTURES.md), as a figure or a place, or a [3D model](MODELS.md) and [sculpting](SCULPTING.md) need the Mac.
-- Swarms become ordinary triangles, up to 8 million in a scene. Cloth from `studio.cloth` needs the Mac, so [Standard](examples/standard.py) stops with a message here.
+- [Turning a picture into a figure or place](PICTURES.md) and [sculpting](SCULPTING.md) still need the Mac.
+- Swarms become ordinary triangles, up to 8 million in a scene.
+- Check `./run.sh agent capabilities` before importing a [3D model](MODELS.md) or running a cloth shot such as [Standard](examples/standard.py). Look for `"models": true` for imports and `cloth.status` for the solver. If the corresponding field is absent, that feature is unavailable in this Linux build.
 - The MCP server identifies itself as `ashen-opengl`. Check the device and sample counts with `./run.sh agent capabilities`. Studio renders SDR at native resolution with the standard, film and high presets and `--geometry auto` or `--geometry original`. Ray-traced lighting, the cinema and master presets, HDR and MetalFX are Metal only; high is the closest Linux setting.
 - Plan a movie without rendering frames with `./run.sh agent render start --size 4k --fps 60 --dry-run`.
 - For Core scenes and shots on an NVIDIA CUDA worker there is also the separate Warp backend in [gpu/README.md](gpu/README.md). It does not render Bridge.

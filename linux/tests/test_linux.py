@@ -214,6 +214,7 @@ class Studio(unittest.TestCase):
         backend = OpenGLStudio()
         caps = agent.run("capabilities", {}, backend=backend)
         self.assertEqual(caps["backend"], "OpenGL")
+        self.assertIn(caps["cloth"]["status"], ("build_on_use", "cached"))
         self.assertEqual(caps["presets"], ["standard", "film", "high"])
         options = agent.inputs("render", backend=backend)["properties"]
         self.assertEqual(options["codec"]["enum"], ["h264", "hevc", "prores"])

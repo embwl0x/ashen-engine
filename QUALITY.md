@@ -2,6 +2,12 @@
 
 For an engine improvement pass, choose the first open item in scope or a documented limit the user wants to improve. Use the shot beside it to expose the problem. Inspect the actual render and record what changed, how it was checked and what still needs work. Keep reusable source scenes. Delete temporary media and review revisions created for the check. A checkmark covers only the behavior described beside it.
 
+## Verified on Linux
+
+- [x] **Cloth recording boundaries.** On Linux with a GeForce MX330, a 10 ms pinned sheet at 10 Hz with no settling rendered at 5 ms in Film at 320 × 180. Tests check the first interpolated pose, exact endpoint, callback times, reused inputs and changing capsule counts. The [Standard](examples/standard.py) Film preview at 2.2 s matched `f2882ae` byte for byte. Collision capsules follow row order and cannot be tracked across arbitrary reordering.
+
+- [x] **Cloth and strands.** On a GeForce MX330, [Standard](examples/standard.py) stopped before its first frame on `f5a3634`. With the shared CPU solver it rendered at 320 × 180 in Film at 2.2 s and High at 0.4 s. Both previews kept the banner inside the frame. A separate pinned sheet test checks motion in wind, link lengths and visible fabric. A strand checks capsule and floor contact. The Standard-quality `start` control at 160 × 90 and 0.8 s was byte-identical to the baseline. Cross-platform simulation parity remains unverified.
+
 ## Verified in the Mac engine
 
 - [x] **120 fps delivery.** Decoded a one-second 3840 × 2160 Film export with 120 distinct H.264 frames, evenly spaced timestamps and one second of stereo audio. The M5 Max took 13.7 seconds for the moving lake camera with four subframes. Checked Bridge frames 0, 572 and 959 at 120 fps.
