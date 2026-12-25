@@ -164,9 +164,20 @@ vec3 lampPoint(CoreLamp lamp, vec3 p, float u, float v, out float far2) {
     if (size > 1e-5) {
         along /= size;
         float foot = dot(p - at, along), off = max(length(p - at - along * foot), max(1e-3, lamp.from.w));
-        float a = atan(-foot / off), b = atan((size - foot) / off);
-        at += along * clamp(foot + off * tan(mix(a, b, u)), 0.0, size);
-        far2 = size * off / max(1e-6, b - a);
+        // The angle between the endpoint rays has tangent cross_ / inner.
+        // Below a milliradian, subtracting two rounded angles can erase it.
+        float cross_ = size * off, inner = off * off + foot * (foot - size);
+        if (cross_ < .001 * inner) {
+            // Use tan(x) ~ x in the inverse-square sample and its weight.
+            // mix keeps the denominator positive even for a long end-on tube.
+            float first2 = off * off + foot * foot;
+            at += along * (size * (u * first2 / mix(inner, first2, u)));
+            far2 = inner;
+        } else {
+            float a = atan(-foot / off), b = atan((size - foot) / off);
+            at += along * clamp(foot + off * tan(mix(a, b, u)), 0.0, size);
+            far2 = cross_ / (b - a);
+        }
     }
     vec3 axis = normalize(p - at), side = brushAxis(axis);
     float angle = 6.2831853 * v, radius = lamp.from.w * sqrt(fract(v * 7.0 + u));

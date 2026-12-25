@@ -1859,6 +1859,34 @@ void main() {
                     self.assertLess(np.abs(draw(k) - reference).mean(), .4)
                 self.assertEqual(r.ctx.error, "GL_NO_ERROR")
 
+    def test_end_on_tube_brightness(self):
+        from ashen_core import Renderer
+        from studio.direct import Stage
+
+        def draw(start, end=None, spot=False):
+            s = Stage(0, 1)
+            s.camera((0, -1.5, 2.5), (0, 0, 0), 42)
+            s.light(power=0, ambient=0, fog=0, horizon=(0,)*3, zenith=(0,)*3)
+            s.add("box", "#eeeeee", (0, 0, -.1), (10, 10, .1), roughness=1)
+            s.lamp((0, 0, start), "#ffffff", power=2500, radius=.002,
+                   to=(0, 0, end) if end else None, aim=(0, 0, 0) if spot else None, spread=2)
+            return r.render(s.scene, s.view, shadows=False).astype(int)
+
+        for mode in ("raster", "gi"):
+            with self.subTest(mode=mode), Renderer(160, 90, 256, 1, lighting=mode,
+                                                   gi_samples=2, bloom=0, subframes=4) as r:
+                reference = draw(100, spot=True)
+                self.assertGreater(reference.mean(), 20)
+                for length in (.001, .005, .01):
+                    actual = draw(100-length/2, 100+length/2, spot=True)
+                    self.assertLess(np.abs(actual-reference).mean(), .25)
+                # On axis the average of 1/z² along a tube is 1/(start*end).
+                # Check both orders near the axis against the equivalent bulb.
+                center = np.s_[40:50, 75:85]
+                bulb = draw(100)[center]
+                for start, end in ((50, 200), (200, 50)):
+                    self.assertLess(np.abs(draw(start, end)[center]-bulb).max(), 4)
+
     def test_local_lamps_and_shadow_maps_move_with_camera(self):
         from ashen_core import Renderer
         from studio.direct import Stage
