@@ -10,7 +10,7 @@ A film is a list of shots. Ashen draws each one, joins them, adds music, effects
 ./run.sh agent film lightkeeper
 ```
 
-That draws the film that ships with Ashen, four shots around a lighthouse. Use a name of your own for a new one. Every run answers with the same fields. Look at the picture in `look`, do what `do` says, then run `next`. Stop when `ready` is true and the full size is drawn.
+That draws the film that ships with Ashen, four shots around a lighthouse. Use a name of your own for a new one. Every run answers in the same way. Look at the picture in `look`, do what `do` says, then run `next`. Stop when `ready` is true and the full size is drawn.
 
 | Field | What it holds |
 | --- | --- |
@@ -18,7 +18,7 @@ That draws the film that ships with Ashen, four shots around a lighthouse. Use a
 | `found` | What a person would notice, each with `at` in seconds, `what` it is and how to `fix` it. Shots from JSON scenes are also checked for [hidden faces, cut-off heads and feet off the floor](STUDIO.md#what-a-viewer-would-notice). |
 | `do`, `next` | The one thing to do now, and the exact line to run after it |
 | `movie` | The film so far. A small draft first, the finished one after `--final`. |
-| `share`, `phone` | Smaller copies made with the finished film: one to upload, one to send to a phone |
+| `share`, `phone` | Smaller copies of a finished film that is large: `share` to upload when it is over 480 MiB, `phone` to send when it is over 6 to 28 MiB, by its length. Without them, use `movie`. |
 | `drawing` | How far it is and about how long it still takes. It goes on by itself, so ask again whenever you like. |
 | `ready` | True when nothing is left to put right |
 
@@ -152,7 +152,7 @@ Call `ashen_film` with `{"film": "harbor"}` and follow `next`. The sheet comes b
 
 ## Good to know
 
-- Films work the same on [Linux](LINUX.md), with the fonts of that computer. Pictures become shots on a Mac only.
+- Films work the same on [Linux](https://github.com/embwl0x/ashen-engine/blob/main/LINUX.md), with the fonts of that computer. Pictures become shots on a Mac only.
 - Up to five helpers draw at once, each a process of its own. `--stop` ends them and keeps what is finished. They end by themselves when the film is done.
 - Pieces are kept in the film's `pieces` folder. Delete that folder to win the space back. The film can be drawn again from its shots.
 - The finished sound is set to about −14 LUFS, where most sites play films. Turn `music` or `effects` down in `sound` and that part gets quieter, while the rest stays as loud as it was.

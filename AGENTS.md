@@ -23,7 +23,7 @@ Check `./run.sh agent capabilities` or MCP `ashen_capabilities` for GPU support.
 | --- | --- |
 | Editable scene or small change | `./run.sh agent guide` gives a small scene. Use `./run.sh agent schema` for exact fields. [JSON and tracks](STUDIO.md#data-edits-and-agent-tools) |
 | People and movement | [Character guide](CHARACTERS.md) · [Editable person](examples/person.json). Use `./run.sh agent describe person` for proportions and gestures. Inspect `gait`, `contacts` and sole positions, then check the silhouette and foot contact in motion. |
-| High-quality motion and fine detail | [Film and focus](STUDIO.md#film-and-focus). Use `--quality film` across boards, previews and final export. Automatic at 4K. Check `plan.scene_samples` before a long movie. |
+| High-quality motion and fine detail | [Film and focus](STUDIO.md#film-and-focus). `--quality film` is the default at every size, for boards, previews and the final export alike. Check `plan.scene_samples` before a long movie. |
 | High frame rate | Check `./run.sh agent describe render fps` or `frame_rates` in capabilities. Use [120 fps](STUDIO.md#render-at-120-fps) when requested. Verify the movie's frame count, duration and rate. Report render time separately. |
 | Polished metal, hard surfaces and reflections | Every preset shows real surroundings in metal and glass. Choose `--quality cinema` for bounced light too. [Automatic geometry](STUDIO.md#automatic-geometry) applies to all presets. Check `geometry.budget_limited` in the receipt. Use `--geometry original` for deliberate facets. |
 | A picture the user wants brought to life. A whole scene becomes a place the camera flies through, one figure on a plain backdrop becomes a figure that walks | Run `./run.sh agent bring PICTURE`, look at the sheet in `look`, do what `do` says, then run `next`. Repeat until `ready` is true. [Picture guide](PICTURES.md) |
@@ -44,7 +44,7 @@ Check `./run.sh agent capabilities` or MCP `ashen_capabilities` for GPU support.
 | One Python timeline with several shots | [Astra 6.3](ASTRA.md) shows the five shots, render flags and edit points. Use the local CLI for Python. Preview at 4.95 seconds to check the mechanism. |
 | Original Bridge flight | `./run.sh photo` for the arch and `./run.sh full --fps 60` for the movie. [Bridge guide](MAC.md#bridge) |
 
-Replace `SCENE` with a `.json` path, a saved revision or a name from `./run.sh agent describe`. For Python replace `FILE.py` with the trusted script path. The examples below ship in Studio Director. If a requested example is missing, [upgrade alongside the existing installation](ONBOARDING.md#2-get-the-engine). Keep the original takes and use their scene files for revisions.
+Replace `SCENE` with a `.json` path, a saved revision or a name from `./run.sh agent describe`. For Python replace `FILE.py` with the trusted script path. The examples below ship in Studio Director. If a requested example is missing, [update the installation](ONBOARDING.md#2-get-the-engine). Keep the original takes and use their scene files for revisions.
 
 | Starting point | Discover one control | Review |
 | --- | --- | --- |
