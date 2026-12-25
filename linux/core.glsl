@@ -365,10 +365,14 @@ uniform sampler2D shadowMap;
 uniform sampler2D slopeMap;
 uniform sampler2D lampMap;
 
-int sunSide() { return textureSize(shadowMap, 0).x / 2; }
+uniform int sunTileSize;
+int sunSide() { return sunTileSize; }
+ivec2 sunTile(int level) {
+    return textureSize(shadowMap, 0).y == sunTileSize ? ivec2(level, 0) : ivec2(level & 1, level >> 1);
+}
 float sunAcross() { return 2.0 / length(vec3(view.sunMatrix[0].x, view.sunMatrix[1].x, view.sunMatrix[2].x)); } // metres
 float sunDeep() { return 2.0 / length(vec3(view.sunMatrix[0].z, view.sunMatrix[1].z, view.sunMatrix[2].z)); }
-float sunDepth(ivec2 at, int level) { return texelFetch(shadowMap, at + sunSide() * ivec2(level & 1, level >> 1), 0).r; }
+float sunDepth(ivec2 at, int level) { return texelFetch(shadowMap, at + sunSide() * sunTile(level), 0).r; }
 
 // The sharpest sun map that reaches a place in the light. `coarse` is a dot size in metres to stop at.
 int coreLevel(vec2 clip, float border, float coarse) {
@@ -413,7 +417,7 @@ float coreVisibility(vec4 lightClip, float dice) {
                 continue;
             }
             vec2 delta = vec2(pixel) + .5 - xy;
-            vec2 caster = texelFetch(slopeMap, pixel + dots * ivec2(level & 1, level >> 1), 0).rg;
+            vec2 caster = texelFetch(slopeMap, pixel + dots * sunTile(level), 0).rg;
             // A facet must occlude the receiver at both ends of this tap.
             float offset = min(dot(dz, delta), dot(caster, delta));
             float depth = saturate(uv.z + offset);

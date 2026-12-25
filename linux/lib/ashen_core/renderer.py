@@ -177,6 +177,7 @@ class Renderer:
             raise ValueError("Lens focus requires a positive aperture and multiple subframes")
         if not 0 <= detail <= 1 or (bloom is not None and not 0 <= bloom <= 1):
             raise ValueError("Bloom and detail must be in [0,1]")
+        self._shadow = shadow_size
         self._reuse_sun = source is None  # A custom caster may read other uniforms.
         self._size = (width, height)
         self._screen = {"raster": 0, "reflections": 1, "gi": 2}[lighting]
@@ -239,13 +240,16 @@ class Renderer:
                     _set(self.programs[name], "coreImage", 3)
             _set(self.programs["post"], "glowMap", 4)
             # Shadow depth plus the caster slope of the winning triangle, for four maps of the sun.
-            self._shadow, self._lamp_side = shadow_size, max(256, shadow_size // 3)
+            self._lamp_side = max(256, shadow_size // 3)
+            self._sun_resources = ExitStack()
+            self._resources.callback(self._sun_resources.close)
             self.shadow_target = None
             if self._reuse_sun:
-                # sunSide() halves the texture width even on unshadowed surfaces.
-                self.shadow = self.slopes = self._keep(ctx.texture((2, 2), 1, bytes(4)))
+                # Keep valid sampler bindings until the first sunlit pose.
+                self._sun_dummy = self._keep(ctx.texture((2, 2), 1, bytes(4)))
+                self.shadow = self.slopes = self._sun_dummy
             else:
-                self._sun_atlas()  # Custom shaders can inspect the full maps.
+                self._sun_atlas(4)  # Custom shaders can inspect the full maps.
             # Camera colour, resolved to a texture that the final pass reads.
             self._scene_dtype = scene_dtype
             self.color = self._keep(ctx.texture((width, height), 4, dtype=scene_dtype))
@@ -355,6 +359,7 @@ class Renderer:
                 for uniform, unit_ in UNITS.items():
                     _set(program, uniform, unit_)
                 _set(program, "coverage_", self._samples)
+                _set(program, "sunTileSize", self._shadow)
         return self.programs[name]
 
     @property
@@ -616,8 +621,19 @@ class Renderer:
             for first, count in _runs(chosen, geometry.starts, geometry.sizes, 48, eligible):
                 self._vaos["caster"].render(vertices=count, first=first)
 
-    def _sun_atlas(self):
-        size = 2*self._shadow, 2*self._shadow
+    def _sun_atlas(self, count):
+        """Keep one row for up to three maps, or the original two by two."""
+        side = self._shadow
+        if self.shadow_target is not None:
+            width, height = self.shadow_target.size
+            if count <= (width//side)*(height//side):
+                return
+            self._sunlit = self.shadow_target = None
+            self.shadow = self.slopes = self._sun_dummy
+            self._sun_resources.close()
+            self.ctx.finish()
+        row = count < 4 and count*side <= self.ctx.info["GL_MAX_TEXTURE_SIZE"]
+        size = (count*side, side) if row else (2*side, 2*side)
         with ExitStack() as pending:
             depth = self._depth(size, resources=pending)
             slopes = self.ctx.texture(size, 2, dtype="f2")
@@ -625,10 +641,10 @@ class Renderer:
             slopes.filter = gl.NEAREST, gl.NEAREST
             target = self.ctx.framebuffer([slopes], depth)
             pending.callback(target.release)
-            self._resources.enter_context(pending.pop_all())
+            self._sun_resources.enter_context(pending.pop_all())
         self.shadow, self.slopes, self.shadow_target = depth, slopes, target
         if self._reuse_sun:
-            # Retire temporary driver storage once, after both maps exist.
+            # Retire temporary driver storage after each allocation.
             self.ctx.finish()
 
     def _draw_sun(self, scene, camera, eye, geometry, i, sun):
@@ -640,8 +656,6 @@ class Renderer:
         if sun is None:
             self._sunlit = None
             return np.eye(4), [(1, 1, 0, 0)]+[(0, 0, 2, 2)]*3
-        if self.shadow_target is None:
-            self._sun_atlas()
         fit = lambda *part: sun.fit(scene, eye, camera.target, camera.fov, self.width/self.height, self._shadow, *part)
         initial = None
         if not self._sun_parts:
@@ -653,10 +667,17 @@ class Renderer:
         key = part, tuple(scene.sun.direction), getattr(scene, "softness", .27)
         if not i or self._sunlit != key:
             light, levels, within = initial if initial is not None and self._sun_parts == 1 else fit(part, self._sun_parts)
+            active = tuple(k for k, level in enumerate(levels) if level[0])
+            self._sun_atlas(len(active))
+            row = self.shadow_target.height == self._shadow
+            # Pack only the view's level rows. Caster masks keep the original
+            # bit positions, and custom shaders keep their original layout.
+            slots = active if row else (0, 1, 2, 3)
             # _load invalidates all four maps when the geometry changes.
             # With the same light matrix, camera motion can move just the
             # closer maps. Check caster membership too at rounded tile edges.
-            reuse = self._reuse_sun and self._sunlit is not None and np.array_equal(light, self._light[0])
+            reuse = (self._reuse_sun and self._sunlit is not None and slots == self._sun_slots
+                     and np.array_equal(light, self._light[0]))
             self._sunlit = None
             ctx, size = self.ctx, self._shadow
             ctx.enable_only(gl.DEPTH_TEST)
@@ -664,19 +685,28 @@ class Renderer:
             self.shadow_target.use()
             if not reuse:
                 self.shadow_target.clear(0, 0, 0, 0, depth=1)
-            for k, level in enumerate(levels):
+            for tile, k in enumerate(slots):
+                level = levels[k]
                 if not level[0]:
                     continue
                 if reuse and np.array_equal(level, self._light[1][k]) and (
                         not k or not np.any((within ^ self._light[2]) & (1 << k))):
                     continue
-                ctx.viewport = size*(k & 1), size*(k >> 1), size, size
+                ctx.viewport = (tile*size, 0, size, size) if row else (size*(k & 1), size*(k >> 1), size, size)
                 if reuse:
                     self.shadow_target.clear(depth=1, viewport=ctx.viewport)
                 self._cast(geometry, geometry.casts, (within >> k & 1) > 0, light, level)
             self._light = light, levels, within
+            self._sun_slots = slots
+            if row:
+                packed = levels.copy()
+                packed[:len(slots)] = levels[list(slots)]
+                packed[len(slots):] = (0, 0, 2, 2)
+            else:
+                packed = levels
+            self._sun_view = light, packed
             self._sunlit = key
-        return self._light[:2]
+        return self._sun_view
 
     def _lamp_atlas(self, count):
         """Grow to fit this pose, keeping the largest layout for later frames."""

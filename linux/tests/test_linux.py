@@ -141,9 +141,33 @@ class ShadowBatches(unittest.TestCase):
                             self.assertIsNone(r.shadow_target)
                         elif i == 2:
                             atlas = r.shadow_target
-                            self.assertEqual(atlas.size, (256,256))
+                            self.assertEqual(atlas.size, (384,128))
                         else:
                             self.assertIs(r.shadow_target, atlas)
+                    self.assertEqual(r.ctx.error, "GL_NO_ERROR")
+
+    def test_sun_tiles_follow_camera_and_reuse_larger_layout(self):
+        from ashen_core import Renderer
+        s = lighting_stage()
+        s.scene._static_token = object()
+        s.light(air=.75, softness=0)
+        poses = []
+        for distance in (8, 4, 3, 2, 8, 1.5, 1, 4):
+            s.camera((0,-distance,1.2), (0,.6,.4), 50)
+            poses.append(s.view)
+        source = (LINUX / "core.glsl").read_bytes()
+        for mode in ("raster", "gi"):
+            options = dict(lighting=mode, gi_samples=1, subframes=2)
+            with self.subTest(mode=mode):
+                with Renderer(160,90,128,1,source=source,**options) as full:
+                    expected = [full.render(s.scene, camera) for camera in poses]
+                with Renderer(160,90,128,1,**options) as r:
+                    for i, camera in enumerate(poses):
+                        actual = r.render(s.scene, camera)
+                        shape = ((1,1),(2,1),(3,1),(3,1),(3,1),(3,1),(2,2),(2,2))[i]
+                        self.assertEqual(r.shadow.size, tuple(128*n for n in shape))
+                        self.assertEqual(r.slopes.size, r.shadow.size)
+                        np.testing.assert_array_equal(actual, expected[i])
                     self.assertEqual(r.ctx.error, "GL_NO_ERROR")
 
     def test_frozen_geometry_follows_moving_sun(self):
