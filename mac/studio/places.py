@@ -180,15 +180,18 @@ def take(file):
     im = whole(file); base = slug(Path(file).stem, "picture")
     if any(p.is_symlink() for p in (HOME, HOME.parent)): raise Problem("place", "Use a local, unlinked takes/places directory")
     with alone(HOME/base):                                            # another picture of the same name waits, and then gets the next
-        name = kept((HOME, SHIPPED), base, im); here = HOME/name; here.mkdir(parents=True, exist_ok=True)
-        with alone(here):
-            if not (here/"reading.json").is_file():
-                put(here/"picture.png", im); rgb = np.asarray(im, float)/255; reading = draft(rgb, here); place = Place(reading, here)
-                for _ in range(3):
-                    fix = {}; [fix.update(q) for _, q in checks(place)]
-                    if not fix: break
-                    place = Place(edit(reading, fix, im.size), here)
-                keep(here, reading)
+        while True:
+            name = kept((HOME, SHIPPED), base, im); here = HOME/name
+            with alone(here):
+                if name != kept((HOME, SHIPPED), base, im): continue      # one that is called so itself may have come first
+                if not (here/"reading.json").is_file():
+                    here.mkdir(parents=True, exist_ok=True); put(here/"picture.png", im); rgb = np.asarray(im, float)/255; reading = draft(rgb, here); place = Place(reading, here)
+                    for _ in range(3):
+                        fix = {}; [fix.update(q) for _, q in checks(place)]
+                        if not fix: break
+                        place = Place(edit(reading, fix, im.size), here)
+                    keep(here, reading)
+                break
     ready(here); return name
 
 
