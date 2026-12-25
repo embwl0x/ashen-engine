@@ -312,9 +312,12 @@ def bounds(made, clip=None, times=(0,)):
 
 
 def rests(clip):
-    """Seconds a clip stands still before its first keys. glTF counts from 0, wherever they begin."""
-    first = clip.t[clip.start[:-1]][np.diff(clip.start) > 1]
-    return max(0., float(first.min(initial=np.inf))-clip.begin) if len(first) else 0.
+    """Seconds a clip stands still before the first of its numbers changes. A jump is seen from half a second before."""
+    i = np.setdiff1d(np.arange(len(clip.t)-1), clip.start[1:]-1)
+    a, b, t, then, how = clip.v[i], clip.v[i+1], clip.t[i], clip.t[i+1], clip.mode[i]
+    swing = (how == 2)*np.abs(clip.slopes[i]).max(1, initial=0)*(then-t)               # a curve can leave and come back between two equal keys
+    first = np.where(how == 0, np.maximum(t, then-.5), t-.5*(how == 3))[np.maximum(np.abs(b-a), swing) > 1e-5*np.maximum(1, np.abs(a))]
+    return max(0., float(first.min())-clip.begin) if len(first) else 0.
 
 
 def stage(name, box, looks, aspect="wide", duration=4.):
