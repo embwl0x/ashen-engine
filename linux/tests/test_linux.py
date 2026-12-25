@@ -529,6 +529,77 @@ class ScreenLighting(unittest.TestCase):
                 occlusion = raw / 255
         return pixels, device, occlusion
 
+    def test_gpu_sky_only_passes_uncovered_samples(self):
+        from unittest.mock import patch
+        from ashen_core import Renderer
+        from studio.direct import Stage, shader
+        stage = Stage(0, 1)
+        stage.light(clouds=.8, stars=.9)
+        stage.add("sphere", "#886644", (0, 0, 1), .8)
+        stage.camera((0, -4, 1), (0, 0, 1.5), 45)
+        # A no-op sky hook keeps the original sky-first path and fragment depth.
+        custom = shader({"GLSL_SKY": "if (fragIn.position.z != .5) sky = vec3(1.0);"})
+        for samples in (1, 4):
+            # Exercise both draw orders even on software-only CI.
+            with self.subTest(samples=samples), patch("ashen_core.renderer.describe", return_value=("GPU", False)):
+                with Renderer(96, 54, 128, samples, source=custom, bloom=0) as reference:
+                    expected = reference.render(stage.scene, stage.view)
+                with Renderer(96, 54, 128, samples, bloom=0) as r:
+                    query = r.ctx.query(samples=True)
+                    draw = r.empty.render
+
+                    def count(**kwargs):
+                        with query:
+                            draw(**kwargs)
+
+                    with patch.object(r.empty, "render", count):
+                        actual = r.render(stage.scene, stage.view)
+                    self.assertGreater(query.samples, 0)
+                    self.assertLess(query.samples, 96*54*samples)
+                    np.testing.assert_array_equal(actual, expected)
+
+    def test_panorama_reuse_and_sky_changes(self):
+        from unittest.mock import patch
+        from ashen_core import Renderer
+        s = lighting_stage()
+        with Renderer(96, 54, 128, 1, lighting="gi", gi_samples=1, subframes=2) as r:
+            sky = r.sky_panorama
+            with patch.object(sky, "build_mipmaps", wraps=sky.build_mipmaps) as builds:
+                r.render(s.scene, s.view)
+                s.scene.surface_time = 3
+                s.camera((1, -4, 2))
+                r.render(s.scene, s.view)
+                self.assertEqual(builds.call_count, 1)
+                light = {}
+                for field, value in (("stars", 1), ("direction", (1, 1, 1)),
+                                     ("horizon", (.9, .1, .1)), ("zenith", (.1, .9, .1))):
+                    previous = sky.read()
+                    light[field] = value
+                    s.light(**light)
+                    r.render(s.scene, s.view)
+                    self.assertTrue(sky.read() != previous, field)
+                self.assertEqual(builds.call_count, 5)
+                clear = sky.read()
+                s.light(**light, clouds=.8)
+                r.render(s.scene, s.view)
+                self.assertEqual(builds.call_count, 7)
+                s.light(**light)
+                r.render(s.scene, s.view)
+                self.assertEqual(builds.call_count, 8)
+                self.assertTrue(sky.read() == clear)
+
+    def test_animated_sky_hook_refreshes_panorama(self):
+        from ashen_core import Renderer
+        from studio.direct import shader
+        s = lighting_stage()
+        source = shader({"GLSL_SKY": "sky = vec3(t, 0.0, 0.0);"})
+        with Renderer(96, 54, 128, 1, lighting="reflections", source=source) as r:
+            r.render(s.scene, s.view)
+            first = r.sky_panorama.read()
+            s.scene.surface_time = 1
+            r.render(s.scene, s.view)
+            self.assertTrue(r.sky_panorama.read() != first)
+
     def test_high_lighting_reports_screen_space(self):
         pixels, device, _ = self.render(lighting="gi", gi_samples=2, subframes=2)
         self.assertEqual(device["lighting_method"], "screen space")

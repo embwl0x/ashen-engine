@@ -233,8 +233,17 @@ class Renderer:
                 raise ValueError(f"This OpenGL device allows at most {ctx.max_samples} samples")
             self._work = _SHADOW_WORK / (16 if describe(ctx.info)[1] else 1)  # a processor draws far fewer triangles
             self._parts, self._defines, self.programs = sections(source, kind), defines, {}
+            default = sections(SOURCE.read_bytes())
+            self._builtin_sky = all(stage_source(self._parts, stage) == stage_source(default, stage)
+                                    for stage in PROGRAMS["sky"])
+            # Depth-tested multisample sky draws can be slower on llvmpipe.
+            self._sky_last = self._builtin_sky and not describe(ctx.info)[1]
+            if self._sky_last:
+                self._parts["sky.vert"] = "#define ASHEN_FAR_SKY 1\n" + self._parts["screen.vert"]
+                programs["sky"] = ("sky.vert", "sky.frag")
+            self._sky_key = None
             # A shot's hook can turn anything into metal.
-            self._anywhere = self._parts["surface.frag"].count("metalness") > sections(SOURCE.read_bytes())["surface.frag"].count("metalness")
+            self._anywhere = self._parts["surface.frag"].count("metalness") > default["surface.frag"].count("metalness")
             for name, stages in programs.items():
                 self._program(name, *stages)
             self._local = self.programs["surface"].get("local", None) is not None
@@ -571,7 +580,12 @@ class Renderer:
             mirrored_eye = eye.copy()
             mirrored_eye[2] = 2 * plane - eye[2]
             reflected = view(vp @ flip, mirrored_eye, -1)
-        return self._draw(geometry, main, reflected, i, total)
+        # The built-in panorama is world-aligned. Only clouds and custom
+        # shaders can make it depend on position, time or subframe jitter.
+        sky_key = None
+        if self._screen and self._builtin_sky and not getattr(scene, "clouds", 0):
+            sky_key = (tuple(direction), tuple(horizon), tuple(zenith), getattr(scene, "stars", 0), total)
+        return self._draw(geometry, main, reflected, i, total, sky_key)
 
     def _load(self, geometry):
         """Put a pose on the GPU, once for all subframes that share it."""
@@ -840,7 +854,7 @@ class Renderer:
             self._lamplit = now
         return lamps, shade, shades
 
-    def _draw(self, geometry, main, reflected, i, total):
+    def _draw(self, geometry, main, reflected, i, total, sky_key):
         ctx, programs = self.ctx, self.programs
         self.view_buffer.bind_to_uniform_block(0)
         ctx.enable_only(gl.DEPTH_TEST)
@@ -860,19 +874,26 @@ class Renderer:
                     _set(programs[name], "seen", seen)
             if fresh:
                 target.clear(0, 0, 0, 0, depth=1)
-                ctx.disable(gl.DEPTH_TEST)
-                self.empty.render(vertices=3)
+                if not self._sky_last:
+                    ctx.disable(gl.DEPTH_TEST)
+                    self.empty.render(vertices=3)
             ctx.enable(gl.DEPTH_TEST)
             mirror.use(2)
             self._render("surface", geometry, chosen)
+            if fresh and self._sky_last:
+                # Shade the sky only where no surface wrote depth. Keep custom
+                # skies in their original pass so hooks still see the same z.
+                ctx.depth_func = "=="
+                self.empty.render(vertices=3)
+                ctx.depth_func = "<"
 
         mirrored = self.dummy
         if reflected is not None:
             texture, target = self._mirror_target()
             draw_view(target, texture.size, reflected, self.dummy, np.ones(len(behind), bool))
             mirrored = texture
-        if self._screen:
-            # The sky all around the eye, for reflections that miss the screen.
+        if self._screen and (sky_key is None or self._sky_key != sky_key):
+            self._sky_key = None
             self.sky_target.use()
             _set(programs["sky"], "targetSize", self.sky_panorama.size)
             _set(programs["sky"], "panorama", 1)
@@ -881,6 +902,7 @@ class Renderer:
             self.empty.render(vertices=3)
             _set(programs["sky"], "panorama", 0)
             self.sky_panorama.build_mipmaps()
+            self._sky_key = sky_key
         draw_view(self.camera_target, self._size, main, mirrored, behind)
         looking = geometry.glass | geometry.shiny
         raster_looking = not self._screen and looking.any()
