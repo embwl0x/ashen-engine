@@ -272,7 +272,7 @@ class Renderer:
             self.color = self._keep(ctx.texture((width, height), 4, dtype=scene_dtype))
             self.color.filter = gl.NEAREST, gl.NEAREST
             if self._screen:
-                self._make_screen_targets()
+                self._make_sky_targets()
             else:
                 n = self._samples
                 self.depth = depth = self._depth((width, height), 0 if n == 1 else n)
@@ -309,6 +309,23 @@ class Renderer:
                                 subframes=subframes, aperture_mm=aperture, focus_m=focus or "target",
                                 bloom=self._bloom, detail=detail, ray_pass_frames=0)
 
+    def _make_sky_targets(self):
+        ctx = self.ctx
+        self.depth = self._depth(self._size)
+        self.sky_only_target = self._keep(ctx.framebuffer([self.color], self.depth))
+        self.resolved = self.camera_target = None
+        # Air can use the light target even before the first surface appears.
+        self.lit = self._keep(ctx.texture(self._size, 4, dtype="f2"))
+        self.lit.repeat_x = self.lit.repeat_y = False
+        # A sky-only frame never builds mipmaps. Keep level zero readable.
+        self.lit.filter = gl.NEAREST, gl.NEAREST
+        self.screen_targets = {"light": self._keep(ctx.framebuffer([self.lit]))}
+        self.sky_panorama = self._keep(ctx.texture((512, 256), 4, dtype="f2"))
+        self.sky_panorama.repeat_x, self.sky_panorama.repeat_y = True, False
+        self.sky_panorama.build_mipmaps()
+        self.sky_panorama.filter = gl.LINEAR_MIPMAP_LINEAR, gl.LINEAR
+        self.sky_target = self._keep(ctx.framebuffer([self.sky_panorama]))
+
     def _make_screen_targets(self):
         ctx, size = self.ctx, self._size
 
@@ -318,26 +335,19 @@ class Renderer:
             t.repeat_x = t.repeat_y = False
             return t
 
-        self.depth = self._depth(size)
         self.direct, self.ambient, self.normals, self.material, self.mirror_term, self.hook, self.lean = (
             texture() for _ in range(7))
         self.camera_target = self._keep(ctx.framebuffer(
             [self.direct, self.ambient, self.normals, self.material, self.mirror_term, self.hook, self.lean], self.depth))
-        self.resolved = None
         # Composition reads only the red channel of ambient occlusion.
         self.occlusion, self.reflections = texture(1, "f1"), texture()
         self.bounce = texture() if self._screen >= 2 else None
-        self.lit = texture()
         self.behind = None
-        self.sky_panorama = self._keep(ctx.texture((512, 256), 4, dtype="f2"))
-        self.sky_panorama.repeat_x, self.sky_panorama.repeat_y = True, False
-        self.sky_panorama.build_mipmaps()
-        self.sky_panorama.filter = gl.LINEAR_MIPMAP_LINEAR, gl.LINEAR
-        self.sky_target = self._keep(ctx.framebuffer([self.sky_panorama]))
         self.lit.filter = gl.LINEAR_MIPMAP_LINEAR, gl.LINEAR
-        self.screen_targets = {name: self._keep(ctx.framebuffer([t])) for name, t in
-                               (("light", self.lit), ("ao", self.occlusion), ("ssr", self.reflections),
-                                ("gi", self.bounce), ("compose", self.color)) if t is not None}
+        for name, target in (("ao", self.occlusion), ("ssr", self.reflections),
+                             ("gi", self.bounce), ("compose", self.color)):
+            if target is not None:
+                self.screen_targets[name] = self._keep(ctx.framebuffer([target]))
         units = dict(depthMap=5, directMap=6, ambientMap=7, normalMap=8, materialMap=9, mirrorMap=10,
                      occlusionMap=11, reflectionMap=12, bounceMap=13, litMap=14, skyMap=15, hookMap=4, leanMap=3, behindMap=2)
         for name in SCREEN:
@@ -856,6 +866,11 @@ class Renderer:
 
     def _draw(self, geometry, main, reflected, i, total, sky_key):
         ctx, programs = self.ctx, self.programs
+        # With no surfaces, composition returns the sky unchanged. Draw it
+        # straight into color, clearing depth for any subsequent air pass.
+        sky_only = self._screen and not self._custom and not len(geometry.starts)
+        if self._screen and not sky_only and self.camera_target is None:
+            self._make_screen_targets()
         self.view_buffer.bind_to_uniform_block(0)
         ctx.enable_only(gl.DEPTH_TEST)
         ctx.depth_func = "<"
@@ -888,11 +903,11 @@ class Renderer:
                 ctx.depth_func = "<"
 
         mirrored = self.dummy
-        if reflected is not None:
+        if reflected is not None and not sky_only:
             texture, target = self._mirror_target()
             draw_view(target, texture.size, reflected, self.dummy, np.ones(len(behind), bool))
             mirrored = texture
-        if self._screen and (sky_key is None or self._sky_key != sky_key):
+        if self._screen and not sky_only and (sky_key is None or self._sky_key != sky_key):
             self._sky_key = None
             self.sky_target.use()
             _set(programs["sky"], "targetSize", self.sky_panorama.size)
@@ -903,7 +918,8 @@ class Renderer:
             _set(programs["sky"], "panorama", 0)
             self.sky_panorama.build_mipmaps()
             self._sky_key = sky_key
-        draw_view(self.camera_target, self._size, main, mirrored, behind)
+        target = self.sky_only_target if sky_only else self.camera_target
+        draw_view(target, self._size, main, mirrored, behind)
         looking = geometry.glass | geometry.shiny
         raster_looking = not self._screen and looking.any()
         if raster_looking:
@@ -936,7 +952,7 @@ class Renderer:
         if self.resolved is not None:
             ctx.copy_framebuffer(self.resolved, self.camera_target)
         ctx.disable(gl.DEPTH_TEST)
-        if self._screen:
+        if self._screen and not sky_only:
             # Compose directly into the background on glass frames. Allocate
             # it on first use, since a later pose can introduce glass.
             glass = geometry.glass.any()
