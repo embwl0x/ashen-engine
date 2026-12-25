@@ -2,7 +2,7 @@
 
 [Agent quick reference](AGENTS.md) · [Shot and MCP guide](STUDIO.md) · [Windows setup](https://github.com/embwl0x/ashen-engine/blob/main/WINDOWS.md) · [Windows assistant guide](https://github.com/embwl0x/ashen-engine/blob/main/docs/windows-onboarding.md)
 
-Use the [Mac DMG](https://github.com/embwl0x/ashen-engine/releases/download/studio-figures/Ashen-Mac-Engine.dmg) for guided setup or the [Mac engine ZIP](https://github.com/embwl0x/ashen-engine/releases/download/studio-figures/Ashen-Mac-Engine.zip) for Studio, Core, MCP, Python shots and sound. Choose the full repository for the original Bridge demo, Windows kits or development on the latest branch.
+Use the [Mac DMG](https://github.com/embwl0x/ashen-engine/releases/latest/download/Ashen-Mac-Engine.dmg) for guided setup or the [Mac engine ZIP](https://github.com/embwl0x/ashen-engine/releases/latest/download/Ashen-Mac-Engine.zip) for Studio, Core, MCP, Python shots and sound. Choose the full repository for the original Bridge demo, Windows kits or development on the latest branch.
 
 **Returning to a working Mac?** Open the existing checkout. Run `./run.sh agent capabilities` there and continue with [the brief](AGENTS.md#turn-a-brief-into-a-film). If the user asked to verify setup, [check a preview](#3-build-locally-and-verify-metal) first.
 
@@ -62,10 +62,10 @@ An agent works in `~/Ashen` like in any other checkout. Check `./run.sh agent ca
 
 Once a day at most Ashen looks at the newest release in the background. When there is one, `update` in the answer of `agent capabilities` or a finished render names it. It sends nothing about you or your work. Turn this off with `./run.sh update off` or in the app with **Ashen › Check Every Day**, and on again with `./run.sh update on`. **Update Without Asking** in the same menu lets the app do it by itself.
 
-**New Mac film or sound project.** Download and extract the [Mac engine ZIP](https://github.com/embwl0x/ashen-engine/releases/download/studio-figures/Ashen-Mac-Engine.zip), or run these commands in a writable folder of your own. Stop if a command fails.
+**New Mac film or sound project.** Download and extract the [Mac engine ZIP](https://github.com/embwl0x/ashen-engine/releases/latest/download/Ashen-Mac-Engine.zip), or run these commands in a writable folder of your own. Stop if a command fails.
 
 ```sh
-curl -fL https://github.com/embwl0x/ashen-engine/releases/download/studio-figures/Ashen-Mac-Engine.zip -o Ashen-Mac-Engine.zip
+curl -fL https://github.com/embwl0x/ashen-engine/releases/latest/download/Ashen-Mac-Engine.zip -o Ashen-Mac-Engine.zip
 unzip -oq Ashen-Mac-Engine.zip
 cd ashen-engine
 ```
