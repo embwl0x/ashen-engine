@@ -755,10 +755,11 @@ in float optics;
 in vec2 wrap;
 in vec4 ink;
 flat out uint vTriangle;
-uniform vec3 paintUV[8];
+uniform vec3 paintUV[10];
 uniform bool separateUV;
-in vec2 finishUV, normalUV, glowUV;
-out vec2 vWrap, vFinishUV, vNormalUV, vGlowUV;
+in vec2 finishUV, normalUV;
+in vec4 glowAndAO;
+out vec2 vWrap, vFinishUV, vNormalUV, vGlowUV, vAO;
 out vec4 vInk;
 #endif
 out vec3 vCameraPoint;
@@ -804,8 +805,10 @@ void main() {
     vFinishUV = vec2(dot(paintUV[2], uv), dot(paintUV[3], uv));
     if (separateUV) uv.xy = normalUV;
     vNormalUV = vec2(dot(paintUV[4], uv), dot(paintUV[5], uv));
-    if (separateUV) uv.xy = glowUV;
+    if (separateUV) uv.xy = glowAndAO.xy;
     vGlowUV = vec2(dot(paintUV[6], uv), dot(paintUV[7], uv));
+    if (separateUV) uv.xy = glowAndAO.zw;
+    vAO = vec2(dot(paintUV[8], uv), dot(paintUV[9], uv));
     vInk = vec4(pow(ink.rgb, vec3(2.2)), ink.a);
 #endif
     vLightClip = view.sunMatrix * vec4(vCameraPoint, 0.0) + view.localSunOffset;
@@ -837,12 +840,13 @@ layout(location = 6) out vec4 gLean;     // and how much of that colour it keeps
 uniform sampler2D mirrorMap;
 uniform vec2 targetSize;
 #if ASHEN_PAINT
-in vec2 vWrap, vFinishUV, vNormalUV, vGlowUV;
+in vec2 vWrap, vFinishUV, vNormalUV, vGlowUV, vAO;
 in vec4 vInk;
 uniform sampler2D paletteMap;
 uniform bool usePalette;
 uniform sampler2D paintMap, finishMap, normalMap, glowMap;
 uniform bool hasNormalMap, paintUnlit;
+uniform bool separateAO;
 uniform vec4 paintColor, paintMatter, paintLight;
 uniform float paintCutoff;
 uniform int coverage_; // samples a pixel
@@ -960,6 +964,7 @@ void main() {
     vec3 finish = texture(finishMap, vFinishUV, bias).rgb;
     roughness = clamp(finish.r * matter.x, .03, 1.0);
     metalness = finish.g * matter.y;
+    if (separateAO) finish.b = texture(finishMap, vAO, bias).b;
     crease = mix(1.0, finish.b, matter.z);
     aglow = texture(glowMap, vGlowUV, bias).rgb * mapLight.rgb;
     if (paintUnlit) {

@@ -987,7 +987,7 @@ class Renderer:
             if self._batch_paint and len(paints) > 1:
                 palette = _palette(paints, self.ctx.info["GL_MAX_TEXTURE_SIZE"])
             multiple = any(getattr(item.mesh, "map_uv", None) is not None for item, _ in items)
-            extra = np.zeros((len(vertices), 9 if multiple else 3), "f4")
+            extra = np.zeros((len(vertices), 11 if multiple else 3), "f4")
             # A swarm repeats the same UV and vertex color rows. Expand
             # indexed corners once per item and broadcast to all its copies.
             start = 0
@@ -1000,11 +1000,15 @@ class Renderer:
                     block[:, :, :3] = rows
                     if multiple:
                         uv = getattr(mesh, "map_uv", None)
+                        coords = block[:, :, 3:].reshape(count, size, 4, 2)
                         if uv is None:
-                            uv = rows[:, None, :2]
-                        elif mesh.corners is not None:
-                            uv = uv[mesh.corners]
-                        block[:, :, 3:].reshape(count, size, 3, 2)[:] = uv
+                            coords[:] = rows[:, None, :2]
+                        else:
+                            if mesh.corners is not None:
+                                uv = uv[mesh.corners]
+                            coords[:, :, :uv.shape[1]] = uv
+                            if uv.shape[1] == 3:
+                                coords[:, :, 3] = rows[:, :2]
                     if id(paint) in palette:
                         # Only custom hooks use tag. In built-in draws it can
                         # carry the flat row index without disturbing UVs.
@@ -1220,7 +1224,7 @@ class Renderer:
             inputs = {"caster": [(buffer, "3f 64x" if self._local else "3f 52x", "point")], "surface": [(buffer, layout, *names)]}
             if extra is not None:
                 uv_buffer = own(ctx.buffer(extra))
-                multiple = extra.shape[1] == 9
+                multiple = extra.shape[1] == 11
                 _set(self._program("surface paint"), "separateUV", multiple)
             for name, content in inputs.items():
                 content += correction
@@ -1229,8 +1233,8 @@ class Renderer:
                     fields = ("2f 4f1", "wrap", "ink")
                     if multiple:
                         # Shadow cutouts only sample base color. Skip the remaining coordinates.
-                        fields = (("2f 4f1 24x", "wrap", "ink") if name == "caster" else
-                                  ("2f 4f1 2f 2f 2f", "wrap", "ink", "finishUV", "normalUV", "glowUV"))
+                        fields = (("2f 4f1 32x", "wrap", "ink") if name == "caster" else
+                                  ("2f 4f1 2f 2f 4f", "wrap", "ink", "finishUV", "normalUV", "glowAndAO"))
                     self._vaos[name+" paint"] = own(ctx.vertex_array(self._program(name+" paint"), content+[(uv_buffer, *fields)], skip_errors=True))
         # A cached pose reuses these GPU buffers. Only the draw ranges,
         # materials and lighting bounds are needed on the CPU from here.
@@ -1244,7 +1248,11 @@ class Renderer:
             _set(program, uniform, tuple(paint.numbers[at:at+4]))
         rows = program.get("paintUV", None)
         if rows is not None:
-            rows.value = paint.uv_rows[:rows.array_length]
+            uv = paint.uv_rows
+            _set(program, "separateAO", len(uv) == 10)
+            if rows.array_length > len(uv):
+                uv += uv[2:4]
+            rows.value = uv[:rows.array_length]
         maps = self._paints[id(paint)]
         _set(program, "hasNormalMap", maps[2] is not None)
         _set(program, "paintUnlit", paint.unlit)

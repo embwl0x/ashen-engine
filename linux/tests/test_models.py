@@ -581,7 +581,7 @@ class ImportedModels(unittest.TestCase):
             for actual in (skinned, flat):
                 self.assertLess(np.abs(actual.astype(int)-expected).mean(), .1)
 
-    def test_uv_set_and_packed_occlusion_limits(self):
+    def test_missing_uv_set_does_not_discard_transformed_occlusion(self):
         from studio import models
         path = panel(self.folder)
         doc = json.loads(path.read_text())
@@ -593,7 +593,50 @@ class ImportedModels(unittest.TestCase):
         self.assertIsNone(saved["paints"][0]["pictures"][2])
         notes = " ".join(saved["meta"]["notes"])
         self.assertIn("bump picture", notes)
-        self.assertIn("shading picture", notes)
+        self.assertNotIn("shading picture", notes)
+        self.assertEqual(saved["paints"][0]["uv_rows"][8:], [(2,0,0), (0,2,0)])
+
+    def test_packed_occlusion_uses_its_own_coordinates(self):
+        from ashen_core import Renderer
+        from studio import models
+        from studio.scene import Shot
+        shots = []
+        for mode in ("baked", "mirror", "second", "missing"):
+            folder = self.folder/mode
+            folder.mkdir()
+            path = panel(folder)
+            doc = json.loads(path.read_text())
+            material = doc["materials"][0]
+            info = dict(index=1, strength=.85)
+            if mode != "missing":
+                material["occlusionTexture"] = info
+            if mode == "mirror":
+                doc["extensionsUsed"] = ["KHR_texture_transform"]
+                info["extensions"] = {"KHR_texture_transform": dict(scale=[-1,1], offset=[1,0])}
+            if mode == "second":
+                info["texCoord"] = 2
+                coords = np.array([[1,1],[0,1],[0,0],[1,0]], "<f4")
+                with (folder/"panel.bin").open("ab") as raw:
+                    doc["bufferViews"].append(dict(buffer=0, byteOffset=raw.tell(), byteLength=coords.nbytes))
+                    raw.write(coords.tobytes())
+                    doc["buffers"][0]["byteLength"] = raw.tell()
+                doc["meshes"][0]["primitives"][0]["attributes"]["TEXCOORD_2"] = len(doc["accessors"])
+                doc["accessors"].append(dict(bufferView=len(doc["bufferViews"])-1, count=4, type="VEC2", componentType=5126))
+            data = np.empty((16,16,3), "u1")
+            data[:, :8], data[:, 8:] = [0,50,220], [255,185,25]
+            if mode == "baked":
+                data[:,:,0] = data[:,::-1,0].copy()
+            Image.fromarray(data).save(folder/"finish.png")
+            path.write_text(json.dumps(doc))
+            name, _ = models.take_in(path)
+            shots.append(Shot(models.stage(name, ([-1,-.1,0],[2,.1,2]), {"clip":"slide"})))
+        with Renderer(192,108,128,1) as r:
+            baked, mirror, second, missing, again = [r.render(*shot.frame(.35)).astype(int) for shot in shots + shots[:1]]
+            self.assertEqual(r.ctx.error, "GL_NO_ERROR")
+            self.assertGreater(np.count_nonzero(abs(baked-missing) > 1), 100)
+            np.testing.assert_array_equal(baked, again)
+            for actual in (mirror, second):
+                self.assertLess(np.abs(actual-baked).mean(), .1)
 
     def test_textured_joint_clip(self):
         from ashen_core import Renderer

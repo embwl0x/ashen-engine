@@ -540,7 +540,9 @@ def read(data, path, own=None, *, map_transforms=False):
                                 source = np.empty(len(p), "i4")
                                 source[corners] = shape.tri[tri].reshape(-1)
                             uses = ("packed" if "packed" in q["pictures"] else "ao", "normal", "glow")
-                            uv = np.empty((len(p), 3, 2), "f4")
+                            if "packed" in q["pictures"] and "ao" in q["sheets"]:
+                                uses += ("ao",)
+                            uv = np.empty((len(p), len(uses), 2), "f4")
                             for j, use in enumerate(uses):
                                 if use in q["sheets"]:
                                     uv[:, j] = shape.sheets[q["sheets"][use]][source]

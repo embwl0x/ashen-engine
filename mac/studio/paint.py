@@ -236,11 +236,18 @@ def pack(q, tile=None, *, raw_mask=False, raw_blend=False):
 
     got = dict.fromkeys(ROLES)
     linked = [use for use in ROLES if use in q["pictures"]]
+    # glTF can address the red channel of the same image with its own UVs.
+    shared_ao = ("ao" in linked and "packed" in linked and q["exact"] and
+                 q["pictures"]["ao"][0] == q["pictures"]["packed"][0])
+    if shared_ao:
+        linked.remove("ao")
     if len(linked) == 1:
         got[linked[0]] = load(linked[0])
     elif linked:
         with ThreadPoolExecutor(8) as pool:
             got.update(zip(linked, pool.map(load, linked)))
+    if shared_ao:
+        got["ao"] = got["packed"]
     base, opacity = got["base"], got["opacity"]
     alpha = None
     if opacity is not None:

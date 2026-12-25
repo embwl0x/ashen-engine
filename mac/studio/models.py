@@ -132,7 +132,7 @@ def take_in(path, change=None, height=None, name=None):
 
     # Refresh glTF materials on the next source import. Saved names still work
     # without the original file and other formats keep their cache entries.
-    reader = (11 if LOCAL_IMPORT else 9) if path.suffix.lower() in (".gltf", ".glb") else 1
+    reader = (12 if LOCAL_IMPORT else 9) if path.suffix.lower() in (".gltf", ".glb") else 1
     mark = stamp(path)
     if name is None:
         base = re.sub(r"[^a-z0-9_-]+", "-", path.stem.lower()).strip("-_")[:36] or "model"
@@ -186,6 +186,11 @@ def take_in(path, change=None, height=None, name=None):
             saved_paint = paint.store(fresh, k, maps, numbers, shared=shared, samplers=q.get("samplers"))
             if q.get("transforms"):
                 uses = ("base", "packed" if "packed" in q["pictures"] else "ao", "normal", "glow")
+                # One texture can still need two lookups for its finish and occlusion.
+                if "packed" in q["pictures"] and "ao" in q["pictures"] and (
+                        q["sheets"].get("packed") != q["sheets"].get("ao") or
+                        q["transforms"].get("packed") != q["transforms"].get("ao")):
+                    uses += ("ao",)
                 saved_paint["uv_rows"] = [row for use in uses for row in q["transforms"].get(use, paint.IDENTITY_UV)]
             if mask:
                 # Test after texture filtering and vertex alpha interpolation.

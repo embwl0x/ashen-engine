@@ -402,10 +402,8 @@ def look(file, key, shelf):
         lies = info.get("extensions", {}).get("KHR_texture_transform", {})
         way = (str(whole(lies.get("texCoord"), whole(info.get("texCoord"), 0))), *numbers(lies.get("offset"), (0, 0), 2), *numbers(lies.get("scale"), (1, 1), 2), float(numbers(lies.get("rotation"), 0, 0)))
         first = places.setdefault("way", way)
-        # Occlusion and metallic/roughness still share a packed lookup.
         if (first != way and not shelf.map_transforms or
-                first[0] != way[0] and way[0] not in file.uv_sets.get(key, ()) or
-                use == "ao" and "packed" in places and places["packed"] != way):
+                first[0] != way[0] and way[0] not in file.uv_sets.get(key, ())):
             notes.append(f"its {USES[use]} picture lies on the shape in another way than the others and is left out")
             return
         one = file.one("images", k)
@@ -449,7 +447,8 @@ def look(file, key, shelf):
     picture("normal", bump)
     if shade and not unlit:
         times["a"] = float(np.clip(numbers(shade.get("strength"), 1, 0), 0, 1))
-        if picture("ao", shade) == packed and "ao" in pictures and "packed" in pictures and old is None:       # one picture for all three
+        if (picture("ao", shade) == packed and "ao" in pictures and "packed" in pictures
+                and old is None and places["ao"] == places["packed"]):
             pictures["packed"] = pictures.pop("ao")[0], "orm"
     if glow.any() and not unlit:
         picture("glow", mat.get("emissiveTexture"))
