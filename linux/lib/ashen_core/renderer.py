@@ -218,6 +218,8 @@ class Renderer:
                 programs["highlights"] = FILM["highlights"]
         if self._screen:
             programs.update(SCREEN)
+            if not self._custom:
+                defines["ASHEN_COMPACT_HOOKS"] = True
         kind = (("film",) if self._linear else ()) + (("screen",) if self._screen else ())
         scene_dtype = "f2" if self._linear else "f1"
         try:
@@ -319,8 +321,14 @@ class Renderer:
             return t
 
         self.depth = self._depth(size)
-        self.direct, self.ambient, self.normals, self.material, self.mirror_term, self.hook, self.lean = (
-            texture() for _ in range(7))
+        self.direct, self.ambient, self.normals, self.material, self.mirror_term = (texture() for _ in range(5))
+        if self._custom:
+            self.hook, self.lean = texture(), texture()
+        else:
+            # Without a SURFACE hook the additive and multiplicative colors
+            # are zero and one. Only signed transmission and crease vary.
+            self.hook, self.lean = texture(1), texture(1)
+            self.hook.swizzle, self.lean.swizzle = "000R", "111R"
         self.camera_target = self._keep(ctx.framebuffer(
             [self.direct, self.ambient, self.normals, self.material, self.mirror_term, self.hook, self.lean], self.depth))
         self.resolved = None
