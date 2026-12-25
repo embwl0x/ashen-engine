@@ -730,8 +730,8 @@ def moving(name, sculpture, do, tile=600):
         d.text((tile/2, 8), f"bones, {side}", font=font(18), fill="white", anchor="ma", **mark); page.paste(im, (0, tile*i))
     do = listed(do); word = "+".join(q["move"] for q in do); pace = mover.quick_round if "run" in word else mover.round if "walk" in word else 1.2; first = min([q.get("from", 0) for q in do] or [0])
     for i in range(4):
-        t = round(float(first+1+i*pace/4+(pace if word in ("walk", "run") else 0)), 3); look = (28, 100)[i//2]; s = scene(name, sculpture, look, 5, [*at, wide*1.3], fov=20., bright=2.3, ambient=.2, duration=t+1)
-        _, gone, face = mover.at(do, t, None, 1); s["objects"][name].update(do=do, position=(-rotate(0, 0, face) @ (gone*[1, 1, 0])).round(4).tolist()); im = draw(Shot(s, {name: sculpture}), tile, t)
+        t = round(float(first+1+i*pace/4+(pace if word in ("walk", "run") else 0)), 3); look = (28, 100)[i//2]; _, gone, face = mover.at(do, t, None, 1)
+        s = scene(name, sculpture, look, 5, [*at[:2], at[2]+max(0, gone[2]*100-.1*wide), wide*1.3], fov=20., bright=2.3, ambient=.2, duration=t+1); s["objects"][name].update(do=do, position=(-rotate(0, 0, face) @ (gone*[1, 1, 0])).round(4).tolist()); im = draw(Shot(s, {name: sculpture}), tile, t)
         ImageDraw.Draw(im).text((tile/2, 8), f"{word}, {t:.2f} s", font=font(18), fill="white", anchor="ma", **mark); page.paste(im, (tile*(1+i % 2), tile*(i//2)))
     return page
 
@@ -762,7 +762,9 @@ def ruled(seen, box, tile):
 def matching(name, sculpture, tile=700):
     """Each picture with its marks, the sculpture seen the same way, and the same thing from the other side."""
     from .scene import Shot
-    doc = sculpture.doc; home = places(doc, sculpture.made, human.settled({**human.MEASURES, **doc.get("measures", {})})); still = sculpture.still(); rows = []
+    doc = sculpture.doc
+    if not doc.get("match"): return None
+    home = places(doc, sculpture.made, human.settled({**human.MEASURES, **doc.get("measures", {})})); still = sculpture.still(); rows = []
     if len(home) < 5: raise Problem("set.spots", 'Name five or more places on your sculpture first, such as {"snout": [0, -20, 41], "left ear": [5, 0, 50]}')
     for n, q in (doc.get("match") or {}).items():
         file = Path(q.get("picture") or "").expanduser(); seen = opened(file).convert("RGB") if q.get("picture") and file.is_file() else None; marks = q.get("points") or {}; view = sculpture.views.get(n)

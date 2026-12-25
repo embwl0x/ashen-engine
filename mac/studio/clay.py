@@ -252,7 +252,7 @@ class Clay:
         row["start"], row["count"] = self.size, len(data)
         if mode == 2 and mirror:                                        # two sides that never meet would leave nothing between them, so what is in either one stays
             if shape == "plane": row["sharp"] = np.hypot(*R[1:, 2]) < 1e-6 and at[0]*R[0, 2] <= 0
-            elif around is not None: x = np.array([[around[i][0], around[j][1], around[k][2]] for i in (0, 1) for j in (0, 1) for k in (0, 1)]) @ R[0]+at[0]; row["sharp"] = x.min() >= 0 or x.max() <= 0
+            elif around is not None: half = (around[1]-around[0])/2*R[0]; row["sharp"] = abs((around[0]+around[1])/2 @ R[0]+at[0]) >= (np.linalg.norm(half) if shape == "ball" else np.abs(half).sum())
             mirror = not row["sharp"]
         for left in ((False, True) if mirror else (False,)):
             w = row.copy(); Q, o = (flip(R), at*[-1, 1, 1]) if left else (R, at); b = around; d = np.asarray(data, "f4")
@@ -440,7 +440,9 @@ class Skin(Figure):
 def strands(f, dot):
     """Fewer strands with as few points as their bends need, each as much wider as it takes to cover the same. The renderer never draws one finer than a good
     part of a dot, so the width does not show."""
-    s = f.look; step = int(np.argmax(s[2::2, 3] == 0)+1)*2; n = len(s)//step; wide = np.quantile(np.abs(s[:n*step, 4]).reshape(n, step).max(1), .9); k = max(1, int(.115*dot/wide)); K = step//2; rings = np.arange(K); some = np.arange(0, n, max(1, n//3000)); line = f.raw[(some[:, None]*step+np.arange(0, step, 2)).ravel()].reshape(-1, K, 3)*.01
+    s = f.look; step = int(np.argmax(s[2::2, 3] == 0)+1)*2; n = len(s)//step; wide = np.quantile(np.abs(s[:n*step, 4]).reshape(n, step).max(1), .9)
+    if not wide: return None
+    k = max(1, int(.115*dot/wide)); K = step//2; rings = np.arange(K); some = np.arange(0, n, max(1, n//3000)); line = f.raw[(some[:, None]*step+np.arange(0, step, 2)).ravel()].reshape(-1, K, 3)*.01
     for skip in (8, 4, 2):
         r = np.unique(np.r_[np.arange(0, K, skip), K-1]); a = np.clip(np.searchsorted(r, rings, "right")-1, 0, len(r)-2); u = ((rings-r[a])/(r[a+1]-r[a]))[:, None]
         if np.quantile(np.linalg.norm(line[:, r[a]]*(1-u)+line[:, r[a+1]]*u-line, axis=2).max(1), .9) < .3*dot: rings = r; break

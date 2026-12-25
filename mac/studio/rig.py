@@ -124,6 +124,9 @@ def checked(given, bones):
     for n in [n for n in out if n not in names and n != "body"]:         # a bone somebody gave takes the place of one that was found on the same line
         p = along(out[n]); u = np.linspace(0, len(p)-1, 9); p = np.stack([np.interp(u, np.arange(len(p)), p[:, k]) for k in range(4)], 1)
         for k in mine:
+            up = out[k].get("on")
+            while up in out and up not in (n, k): up = out[up].get("on")
+            if up == n: continue                                         # what it grows on stays
             if out[n].get("as") and out[k].get("as", said(k, *KINDS)) not in (None, out[n]["as"]): continue
             g = along(out[k])
             if np.maximum(Limb("", {}, g[:, :3], g[:, 3]).near(p[:, :3])[0], 0).mean() < .5*p[:, 3].mean(): out.pop(n); [q.update(on=k) for q in out.values() if q.get("on") == n]; break
