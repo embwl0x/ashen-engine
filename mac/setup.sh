@@ -24,6 +24,8 @@ make_environment() {
     local new
     new=$(echo "$fresh/python/cpython-$version"-*)
     pinned pip install --python "$new/bin/python" --break-system-packages "${binary[@]}" --require-hashes -r "$lock" || return
+    # Compiled once here, or each command would do it again: half a second and more every time.
+    "$new/bin/python" -IBS -m compileall -q -j 0 -s "$new" -p "$env_dir" -x '/(test|tests|idlelib|lib2to3)/' "$new/lib" >/dev/null 2>&1 || true
     cp "$lock" "$new/installed.lock" || return
     rm -rf "$env_dir" && mv "$new" "$env_dir" || return
     # Older versions kept Python in .python. Remove it when no environment here starts from it.
