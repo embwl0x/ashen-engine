@@ -805,6 +805,29 @@ class ScreenLighting(unittest.TestCase):
                 self.assertGreater(row[34] - row[28], 12)
                 self.assertGreater(row[80], 200)
 
+    def test_film_glass_exit_keeps_broad_backdrop_without_stretching_stripes(self):
+        from ashen_core import Renderer
+        from studio.direct import Stage
+
+        with Renderer(160, 90, 128, 1, subframes=4, bloom=0) as r:
+            def upper_wall(stripe=False):
+                s = Stage(0, 1)
+                s.camera((0,0,0), (0,4,0), 75, near=.025, far=100)
+                s.light(ambient=0, power=0, fog=0, horizon=(0,)*3, zenith=(0,)*3)
+                s.add("box", "#0044ff" if stripe else "#ffffff", (0,4,-50), (100,.1,100), emission=1)
+                if stripe:
+                    # A red stripe just in front of the blue wall fills the top few rows.
+                    s.add("box", "#ff0000", (0,3.94,2.79), (30,.01,.27), emission=1)
+                s.add("box", "#ffffff", (0,0,-4), (8,2,8), transmission=1, roughness=.02)
+                image = r.render(s.scene, s.view, shadows=False)
+                return image[6:12,65:95].mean(axis=(0, 1))
+
+            # These rays leave the top of the picture before reaching the wall.
+            self.assertGreater(upper_wall()[0], 190)
+            stripe = upper_wall(stripe=True)
+            self.assertLess(stripe[0], 5)
+            self.assertGreater(stripe[2], 190)
+
     def test_glass_path_ends_at_opaque_surface(self):
         from ashen_core import Renderer
         from studio.direct import Stage
