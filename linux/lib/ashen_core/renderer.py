@@ -232,6 +232,10 @@ class Renderer:
             finish = (*PROGRAMS["post"], "integrate.frag", "highlights.frag") if self._linear else PROGRAMS["post"]
             self._builtin_finish = all(stage_source(self._parts, stage) == stage_source(default, stage)
                                        for stage in finish)
+            # Redirecting the air output also changes the texture seen by
+            # the finish. Keep the original targets if either is custom.
+            self._builtin_air = (self._builtin_finish and
+                                 stage_source(self._parts, "air.frag") == stage_source(default, "air.frag"))
             if self._linear:
                 if subframes > 1 or not self._builtin_finish:
                     programs["integrate"] = FILM["integrate"]
@@ -423,6 +427,22 @@ class Renderer:
             self._scratch = self._keep(self.ctx.texture(self._size, 4, dtype=self._scene_dtype))
             self._scratch.repeat_x = self._scratch.repeat_y = False
         return self._scratch
+
+    def _needs_air(self, main):
+        count, air = main[22, :2]
+        if not air > 0:
+            return False
+        # Only the stock linear shader is an exact pass-through without
+        # scattering. Check the actual light selection for this subframe.
+        if not self._builtin_air or not self._linear:
+            return True
+        # The sun scatters only with a shadow map and no area emitter.
+        shadows, radius = main[17, 2], main[21, 3]
+        if shadows and radius <= 0 and main[13, 3] > 0 and (main[14, :3] > 0).any():
+            return True
+        # Each lamp's third vector holds RGB energy and its air multiplier.
+        energy = main[29:29+4*int(count):4]
+        return ((energy[:, 3] > 0) & (energy[:, :3] > 0).any(axis=1)).any()
 
     def _air_target(self):
         if self._screen:
@@ -959,8 +979,8 @@ class Renderer:
                 # Studio reads this to warn when lighting passes had no geometry.
                 self._device["ray_pass_frames"] += 1
         image = self.color
-        if main[22, 1] > 0:
-            if self._custom:
+        if self._needs_air(main):
+            if not self._builtin_air:
                 # A supplied air pass may discard fragments. Preserve the
                 # original picture underneath it in that case.
                 picture, _, target, finished = self._seen_target()

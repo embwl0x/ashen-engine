@@ -458,7 +458,8 @@ class FilmTargets(unittest.TestCase):
     def test_air_reuses_color_after_lighting(self):
         from ashen_core import Renderer
         from unittest.mock import patch
-        source = (LINUX / "core.glsl").read_bytes()
+        # A changed air stage uses the copy path, even for a comment.
+        source = (LINUX / "core.glsl").read_text().replace("//// air.frag", "//// air.frag\n// reference")
         poses = []
         for air, glass in ((0,False), (1,False), (1,True), (0,True)):
             s = lighting_stage()
@@ -492,6 +493,58 @@ class FilmTargets(unittest.TestCase):
                     else:
                         self.assertIs(r._air[0], r._seen[0])
                     self.assertEqual(r.ctx.error, "GL_NO_ERROR")
+
+    def test_air_skips_only_samples_without_scattering(self):
+        from ashen_core import Renderer
+        from studio.direct import shader
+        from unittest.mock import patch
+        source = shader({"GLSL_SURFACE": "rgb *= vec3(.25, .75, .95);"})
+
+        def pose(sun=0, beam=0):
+            s = lighting_stage()
+            s.light(air=1.25, power=sun)
+            s.lamp((0, 0, 2), power=0)
+            s.lamp((.85, -.55, 1.6), "#ffc36a", 3, air=beam)
+            return s.scene, s.view
+
+        off, on, sun = pose(), pose(beam=1), pose(sun=3)
+        for mode in ("raster", "gi"):
+            with self.subTest(mode=mode), Renderer(96, 54, 128, 1, source=source,
+                    lighting=mode, gi_samples=1, subframes=2, bloom=0) as r:
+                with patch.object(r.ctx, "copy_framebuffer", wraps=r.ctx.copy_framebuffer) as copies:
+                    base = r.render(*off, shadows=False)
+                    r.render(*sun, shadows=False)
+                    self.assertNotIn("air", r.programs)
+                    self.assertIsNone(r._air)
+                    lit = r.render(*on, shadows=False)
+                    self.assertFalse(np.array_equal(base, lit))
+                    self.assertEqual(copies.call_count, 0)
+                    self.assertIsNone(r._seen)
+                with patch.object(r.vaos["air"], "render", wraps=r.vaos["air"].render) as draw:
+                    r.expose((off, on), 0, shadows=False)
+                    self.assertEqual(draw.call_count, 1)
+                    r.render(*sun)
+                    self.assertEqual(draw.call_count, 3)
+                np.testing.assert_array_equal(base, r.render(*off, shadows=False))
+
+    def test_custom_air_keeps_discarded_pixels(self):
+        from ashen_core import Renderer
+        source = (LINUX / "core.glsl").read_text()
+        start = source.index("void main() {", source.index("//// air.frag"))
+        end = source.index("\n//// integrate.frag", start)
+        source = source[:start] + """
+            void main() {
+                if (gl_FragCoord.x < 48.0) discard;
+                fragColor = vec4(1.0);
+            }
+        """ + source[end:]
+        s = lighting_stage()
+        with Renderer(96, 54, 128, 1, source=source, subframes=2, bloom=0) as r:
+            base = r.render(s.scene, s.view, shadows=False)
+            s.light(air=1)
+            changed = r.render(s.scene, s.view, shadows=False)
+            np.testing.assert_array_equal(base[:, :48], changed[:, :48])
+            self.assertFalse(np.array_equal(base[:, 48:], changed[:, 48:]))
 
     def test_optional_passes_match_full_pipeline(self):
         from ashen_core import Renderer

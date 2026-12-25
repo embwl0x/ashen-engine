@@ -104,6 +104,8 @@ For an engine improvement pass, choose the first open item in scope or a documen
 
 - [x] **Linux Python shots with scene hooks.** Compared a surface tint on the glossy floor test at 1920 × 1080 with `0129c09`. With bloom off, one spatial sample and 128-pixel shadow maps, GeForce MX330 device memory after first readback fell from 167 to 79 MiB for one Film subframe and from 167 to 147 MiB for two. Three fresh runs agreed. Peak Python allocations for a warm frame fell from 11.88 to 5.94 MiB. All 18 RGB comparisons matched, including [Meadow](examples/meadow.py) at two seconds in Film and High. Changes to shared shader code or the finish passes keep the full path.
 
+- [x] **Air in Python shots.** With the same tint and two subframes, the built-in air shader reuses the finished lighting target in High and a color texture in Film. Compared with `cc7b06c`, device memory with a visible beam fell from 391 to 362 MiB in High and 175 to 165 MiB in Film. With lamp scattering disabled and no sun, skipping the empty pass reduced median frame time from 107.42 to 93.63 ms in High and 51.62 to 37.26 ms in Film. All four frames matched. Custom air or finish stages still use the copy path.
+
 ## Sound, editing and agent workflow
 
 - [x] **Linux movie review timing.** On the six variable-rate Glass clips below, checked five nine-frame `watch --near` sheets per clip against sequential decoding, excluding the timestamp labels. Incorrect tiles fell from 214 of 270 on `0ef5a89` to zero. Maximum sampled timeline error fell from 0.881 seconds to zero. The full review still subsamples high frame rates and can miss events between samples.
