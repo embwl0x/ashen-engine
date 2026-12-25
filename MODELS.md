@@ -114,7 +114,7 @@ Give the name of a sculpture, a figure from pictures, a model or a scene, a save
 | --- | --- |
 | A sculpture | Its shape, colors, roughness and metal in pictures, its hair as strands, its bones, and moves such as walk, wave and flap |
 | A figure from pictures | Its shape and its pictures with the light they were taken in, its bones and moves |
-| A model | The meshes, pictures, bones, clips and face shapes it came with |
+| A model | The meshes, pictures, bones, clips and face shapes it came with. A material made to ignore light still does, and holes and picture edges stay as they were set. |
 | A scene | Everything in it, moving as it does there, in one clip. [Groups](STUDIO.md#copies-and-groups) stay groups, and copies share one shape. A screen keeps the picture and the glow it starts with. A `.glb` also holds its cameras. |
 
 - Walk and run stay on the spot, as game engines expect. `metres_per_second` says how fast to move the figure so that its feet do not slide. In a scene it covers the ground itself.

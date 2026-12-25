@@ -39,6 +39,7 @@ class Piece:
     bones: np.ndarray = None                             # four for every point, or eight, the ones that hold it most first
     weights: np.ndarray = None                           # shares of 65535
     shapes: list = field(default_factory=list)
+    dye: np.ndarray = None                               # where its base picture lies, when the others lie elsewhere
 
 
 @dataclass
@@ -55,11 +56,13 @@ class Look:
     shade: np.ndarray = None
     shine: np.ndarray = None
     unlit: bool = False
-    veil: int = 0                                        # 0 solid, 1 with holes, 2 lets light through
+    veil: int = 0                                        # 0 solid, 1 with holes, 2 or 3 lets light through
     clear: float = 0.                                    # how much of the light passes, as through glass
     thick: float = 0.                                    # metres of it the light goes through, and
     tint: tuple = (1., 1., 1.)                           # what is left of the light after a tenth of a metre
     mirror: float = 1.                                   # how much it shines, where a program knows that
+    cutoff: float = .5                                   # what is less solid than this is a hole
+    ways: tuple = ((10497, 10497, 0, 0),)*4              # how base, finish, normal and shine go on past their edges, across and up, and are made smaller and larger, in the numbers of glTF
 
 
 @dataclass
@@ -131,7 +134,7 @@ def packed(picture, exact=False):
 class File:
     """The two halves of a .glb: what is where, and the bytes."""
 
-    def __init__(self): self.views, self.accessors, self.bytes, self.size, self.known, self.images = [], [], [], 0, {}, []
+    def __init__(self): self.views, self.accessors, self.bytes, self.size, self.known, self.images, self.textures, self.samplers = [], [], [], 0, {}, [], [], []
 
     def hold(self, data, target=None, stride=None):
         self.bytes.append(data); pad = -len(data) % 4; self.bytes.append(b"\0"*pad); view = {"buffer": 0, "byteOffset": self.size, "byteLength": len(data)}; self.size += len(data)+pad
@@ -150,10 +153,11 @@ class File:
         if ends: c = b[:, :count]; out["min"], out["max"] = ([float(v) for v in m] for m in (c.min(0), c.max(0)))
         self.accessors.append(out); self.known[key] = len(self.accessors)-1, a; return len(self.accessors)-1
 
-    def picture(self, a, exact=False):
+    def picture(self, a, way, exact=False):
         key = "picture", id(a)
         if key not in self.known: data, kind = packed(a, exact); self.images.append({"bufferView": self.hold(data), "mimeType": "image/"+kind}); self.known[key] = len(self.images)-1, a
-        return {"index": self.known[key][0]}
+        across, up, small, large = way; sampler = {"magFilter": large or 9729, "minFilter": small or 9987, "wrapS": across, "wrapT": up}; self.samplers += [sampler]*(sampler not in self.samplers)
+        texture = {"source": self.known[key][0], "sampler": self.samplers.index(sampler)}; self.textures += [texture]*(texture not in self.textures); return {"index": self.textures.index(texture)}
 
 
 def spread(q, count):
@@ -167,16 +171,17 @@ def write(stage, path, author="Ashen Engine"):
     materials = []
     for q in stage.looks:
         base = {"baseColorFactor": plain(np.clip(q.color, 0, 1)), "metallicFactor": float(q.metal), "roughnessFactor": float(q.rough)}; m = {"name": q.name, "pbrMetallicRoughness": base, "doubleSided": True}; more = {}
-        if q.base is not None: base["baseColorTexture"] = out.picture(q.base)
-        if q.finish is not None: base["metallicRoughnessTexture"] = out.picture(q.finish)
-        if q.normal is not None: m["normalTexture"] = out.picture(q.normal, True)
-        if q.shade is not None: m["occlusionTexture"] = out.picture(q.shade)
+        if q.base is not None: base["baseColorTexture"] = out.picture(q.base, q.ways[0])
+        if q.finish is not None: base["metallicRoughnessTexture"] = out.picture(q.finish, q.ways[1])
+        if q.normal is not None: m["normalTexture"] = out.picture(q.normal, q.ways[2], True)
+        if q.shade is not None: m["occlusionTexture"] = out.picture(q.shade, q.ways[1])
         top = max(q.glow)
         if top > 0:
             m["emissiveFactor"] = plain(np.array(q.glow)/max(top, 1))
-            if q.shine is not None: m["emissiveTexture"] = out.picture(q.shine)
+            if q.shine is not None: m["emissiveTexture"] = out.picture(q.shine, q.ways[3])
             if top > 1: more["KHR_materials_emissive_strength"] = {"emissiveStrength": float(top)}
-        if q.veil: m["alphaMode"] = ("MASK", "BLEND")[q.veil-1]
+        if q.veil: m["alphaMode"] = "MASK" if q.veil == 1 else "BLEND"
+        if q.veil == 1 and q.cutoff != .5: m["alphaCutoff"] = float(q.cutoff)
         if q.unlit: more["KHR_materials_unlit"] = {}
         if q.mirror < 1: more["KHR_materials_specular"] = {"specularFactor": float(q.mirror)}
         if q.clear > 0:
@@ -219,7 +224,7 @@ def write(stage, path, author="Ashen Engine"):
     doc["scenes"] = [{"nodes": [i for i, n in enumerate(stage.nodes) if n.up < 0]}]
     for word, v in (("nodes", nodes), ("meshes", meshes), ("materials", materials), ("skins", skins), ("animations", clips), ("cameras", cameras), ("images", out.images)):
         if v: doc[word] = v
-    if out.images: doc["textures"] = [{"source": i, "sampler": 0} for i in range(len(out.images))]; doc["samplers"] = [{"magFilter": 9729, "minFilter": 9987, "wrapS": 10497, "wrapT": 10497}]
+    if out.images: doc["textures"], doc["samplers"] = out.textures, out.samplers
     if used: doc["extensionsUsed"] = sorted(used)
     doc["accessors"], doc["bufferViews"], doc["buffers"] = out.accessors, out.views, [{"byteLength": out.size}]
     text = json.dumps(doc, separators=(",", ":")).encode(); text += b" "*(-len(text) % 4); whole = 12+8+len(text)+8+out.size

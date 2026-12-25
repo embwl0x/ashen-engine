@@ -19,7 +19,7 @@ from scipy.spatial.transform import Rotation
 
 from . import glb, usd
 from .glb import TURN, Clip, Piece, Stage, apart, eight, linear, quaternions, srgb
-from .lighter import Sheet, facing, thin, told, unit
+from .lighter import Sheet, edges, facing, thin, told, unit
 from .pictures import DARK, MOVIES
 from .render import TAKES
 from .schema import Problem
@@ -316,7 +316,7 @@ class Out:
             q["shade"] = shade
         if normal is not None: normal = fit(normal)[..., :3]; q["normal"] = normal if v[7] > 0 else np.dstack((normal[..., 0], 255-normal[..., 1], normal[..., 2]))
         if shine is not None: q["shine"] = fit(shine)[..., :3]
-        return self.stage.look(name, tuple(v[:4]), v[4], v[5], tuple(v[8:11]), base=fit(base) if base is not None else None, veil=paint.veil, **q)
+        return self.stage.look(name, tuple(v[:4]), v[4], v[5], tuple(v[8:11]), base=fit(base) if base is not None else None, veil=paint.veil, unlit=paint.unlit, cutoff=paint.cutoff if paint.cutoff >= 0 else .5, ways=paint.samplers, **q)
 
 
     def scene(self, data, name):
@@ -367,7 +367,7 @@ class Out:
                 self.say(f"{key} is a place from a picture. It comes along as it stands at the start.")
                 if shot.places[key].reading.get("flow"): self.say(f"The light that runs along the streaks of {key} is Ashen's own.")
             else:
-                mesh = seen[k].mesh; look = item["material"], repr(item.get("glow", 0)) if shape == "picture" else None, id(mesh) if hasattr(mesh, "surface") or shape == "picture" or seen[k].material.transmission and not seen[k].material.thickness else None
+                mesh = seen[k].mesh; look = item["material"], repr(item.get("glow", 0)) if shape == "picture" else None, id(mesh) if hasattr(mesh, "surface") or shape == "picture" or seen[k].material.transmission else None
                 if hasattr(mesh, "surface"): piece = small(stage, [(mesh.positions, mesh.normals, mesh.surface, mesh.corners, None, None)], self.asked or (FULL if shape == "person" else WANT), key)
                 else:
                     if look not in looks: looks[look] = self.shown(mesh, seen[k].material, item, key if shape == "picture" else item["material"])
@@ -420,7 +420,8 @@ class Out:
         if m.brush: self.say("The fine lines of brushed metal are drawn by Ashen. Elsewhere it is smooth metal.")
         thick, tint = 0., color
         if m.transmission:                                               # its colour is what is left of the light after ten centimetres
-            t = np.asarray(mesh.positions, float)[mesh.corners.reshape(-1, 3) if hasattr(mesh, "corners") else np.arange(len(mesh.positions)).reshape(-1, 3)]; full = np.cross(t[:, 1]-t[:, 0], t[:, 2]-t[:, 0]); thick = float(m.thickness or max(1e-3, abs(np.einsum("ij,ij", t[:, 0], full))/3/max(np.linalg.norm(full, axis=1).sum()/2, 1e-9))); color = np.maximum(color, 1e-3)**min(1., thick/.1)
+            p = np.asarray(mesh.positions, float); f = mesh.corners.reshape(-1, 3) if hasattr(mesh, "corners") else np.arange(len(p)).reshape(-1, 3); full = facing(p, f); area = np.linalg.norm(full, axis=1).sum()/2; _, one, at = np.unique(np.round(p/max(np.abs(p).max(), 1e-9)*1e5), axis=0, return_index=True, return_inverse=True); a, b, many, _ = edges(at.reshape(-1)[f], len(one)); p_ = p[one]; rim = np.linalg.norm(p_[a]-p_[b], axis=1)[many == 1].sum()
+            sheet = rim**2 > area; thick = float(m.thickness or (.006 if sheet else max(1e-3, abs(np.einsum("ij,ij", p[f[:, 0]], full))/3/max(area, 1e-9)))); color = np.maximum(color, 1e-3)**min(1., thick/.1); thick *= not sheet      # water and ground have no inside
         return self.stage.look(name, (*color, 1.), float(m.roughness*(1-.9*m.reflection)), float(m.metallic), tuple(glow), clear=float(m.transmission), thick=thick, tint=tuple(tint))
 
 
