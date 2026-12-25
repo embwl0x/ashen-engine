@@ -212,16 +212,43 @@ def _set(program, name, value):
         member.value = value
 
 
+def _short_bounds(points, starts, low, high):
+    """Reduce matching corners across copies of triangles and quads."""
+    # Keep whole parts together even after an unrelated mesh.
+    batch = 1536  # 9216 corners for quads
+    for first in range(0, len(starts), batch):
+        last = min(first + batch, len(starts))
+        start = starts[first]
+        stop = starts[last] if last < len(starts) else len(points)
+        rows = points[start:stop]
+        offsets = starts[first:last] - start
+        step, tail = divmod(len(rows), len(offsets))
+        uniform = step in (3, 6) and not tail and np.all(np.diff(offsets) == step)
+        for op, out in ((np.minimum, low), (np.maximum, high)):
+            result = out[first:last]
+            if not uniform:
+                op.reduceat(rows, offsets, out=result)
+                continue
+            for axis in range(3):
+                column = result[:, axis]
+                op(rows[::step, axis], rows[1::step, axis], out=column)
+                for corner in range(2, step):
+                    op(column, rows[corner::step, axis], out=column)
+    return low, high
+
+
 def _bounds(vertices, starts):
     """Exact per-part bounds from the packed positions used by the GPU."""
     points = vertices[:, :3]
     # Keep the six strided reductions on the same small block of vertex rows.
-    # Very short parts spend most of their time in reduceat's per-part work.
     block = 9216  # 256 boxes, about 576 KiB at the standard vertex stride
-    if len(points) <= block or len(points) <= 6*len(starts):
+    if len(points) <= block:
         return np.minimum.reduceat(points, starts), np.maximum.reduceat(points, starts)
     low = np.empty((len(starts), 3), points.dtype)
     high = np.empty_like(low)
+    # Allow a few larger meshes alongside a swarm of two-triangle parts.
+    if len(points) <= 9*len(starts):
+        return _short_bounds(points, starts, low, high)
     for start in range(0, len(points), block):
         stop = start + block
         first = starts.searchsorted(start, side="right") - 1
