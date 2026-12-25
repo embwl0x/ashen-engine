@@ -200,7 +200,8 @@ class ImportedModels(unittest.TestCase):
         self.assertFalse(_palette([a, b], 128))
         with Renderer(64,36,128,1) as r:
             r._load_paints([a, b])
-            self.assertEqual(len(r._pictures), 5)
+            self.assertEqual(len(r._pictures), 4)
+            self.assertEqual(len(r._samplers), 1)
             self.assertFalse(r._paints[id(a)][0].repeat_x)
             self.assertTrue(r._paints[id(b)][0].repeat_x)
 
@@ -406,11 +407,48 @@ class ImportedModels(unittest.TestCase):
         self.assertFalse(_palette([a, b], 128))
         with Renderer(64,36,128,1) as r:
             r._load_paints([a, b])
-            self.assertEqual(len(r._pictures), 5)
+            self.assertEqual(len(r._pictures), 4)
+            self.assertEqual(len(r._samplers), 1)
             self.assertEqual([t.filter for t in r._paints[id(a)]],
                              [(9728,9728), (9986,9729), (9987,9728), (9987,9729)])
             self.assertEqual(r._paints[id(b)][0].filter, (9986,9729))
             self.assertEqual(r.ctx.error, "GL_NO_ERROR")
+
+    def test_base_and_glow_can_sample_shared_pixels_differently(self):
+        from ashen_core import Renderer
+        from studio import models
+        from studio.paint import Paint, DEFAULT_SAMPLER
+        from studio.scene import Shot
+        name, _ = models.take_in(panel(self.folder))
+        shot = Shot(models.stage(name, ([-1,-.1,0],[2,.1,2]), {"clip":"none"}))
+        mesh = next(iter(models.load(name).meshes.values()))
+        pixels = mesh.paint.pictures[0]
+        separate = pixels.copy()
+        separate.flags.writeable = False
+        nearest = (33648, 33071, 9728, 9728)
+        smooth = (10497, 10497, 9987, 9729)
+
+        def draw(glow, base_filter):
+            paint = Paint([pixels, None, None, glow], mesh.paint.numbers,
+                          [base_filter, DEFAULT_SAMPLER, DEFAULT_SAMPLER, smooth])
+            with patch.object(mesh, "paint", paint):
+                return r.render(*shot.frame(0))
+
+        with Renderer(192,108,128,1) as r:
+            reference = draw(separate, nearest)
+            self.assertEqual(len(r._pictures), 2)
+            shared = draw(pixels, nearest)
+            self.assertEqual(len(r._pictures), 1)
+            self.assertEqual(len(r._samplers), 1)
+            np.testing.assert_array_equal(shared, reference)
+            # The nearest override must not affect the next smooth draw.
+            smooth_frame = draw(pixels, smooth)
+            self.assertFalse(r._samplers)
+            self.assertGreater(np.count_nonzero(smooth_frame != shared), 50)
+            np.testing.assert_array_equal(draw(pixels, nearest), reference)
+            self.assertEqual(r.ctx.error, "GL_NO_ERROR")
+        self.assertFalse(r._samplers)
+        self.assertFalse(r._pictures)
 
     def test_gltf_nearest_keeps_pixel_edges(self):
         from ashen_core import Renderer

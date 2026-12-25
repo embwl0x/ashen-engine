@@ -346,27 +346,32 @@ def _axes(way):
     return right, np.array((y*c-z*b, z*a-x*c, x*b-y*a))
 
 
-@lru_cache(maxsize=1)
-def _texture_parameter():
+@lru_cache(maxsize=2)
+def _texture_parameter(sampler):
     # ModernGL exposes repeat and clamp only. Set MIRRORED_REPEAT on the
-    # bound 2D texture so anisotropic filtering spans tile edges correctly.
+    # texture or sampler so anisotropic filtering spans tile edges correctly.
     import ctypes
     try:
         library = ctypes.CDLL("libOpenGL.so.0")
     except OSError:
         library = ctypes.CDLL("libGL.so.1")
-    parameter = library.glTexParameteri
+    parameter = library.glSamplerParameteri if sampler else library.glTexParameteri
     parameter.restype = None
     parameter.argtypes = (ctypes.c_uint, ctypes.c_uint, ctypes.c_int)
     return parameter
 
 
 def _mirror(texture, wraps):
-    parameter = _texture_parameter()
-    texture.use()
+    sampler = isinstance(texture, gl.Sampler)
+    parameter = _texture_parameter(sampler)
+    if sampler:
+        target = texture._glo  # ModernGL exposes the sampler name only here.
+    else:
+        texture.use()
+        target = 0x0DE1  # GL_TEXTURE_2D
     for axis, mode in zip((0x2802, 0x2803), wraps):  # GL_TEXTURE_WRAP_S, GL_TEXTURE_WRAP_T
         if mode == GL_MIRRORED_REPEAT:
-            parameter(0x0DE1, axis, GL_MIRRORED_REPEAT)  # GL_TEXTURE_2D
+            parameter(target, axis, GL_MIRRORED_REPEAT)
 
 
 def _palette(paints, limit):
@@ -496,6 +501,8 @@ class Renderer:
         self._turns = (None,)                            # map requirements and sharing schedule
         self._paints = {}
         self._pictures = {}
+        self._samplers = {}
+        self._bound_samplers = []
         self._white = None
         # Custom GLSL can read gl_PrimitiveID, which restarts on each draw.
         self._batch_paint = source is None
@@ -827,7 +834,17 @@ class Renderer:
     def device(self):
         return self._device.copy()
 
+    def _clear_samplers(self):
+        # A sampler overrides the next texture bound at the same unit too.
+        for unit, sampler in self._bound_samplers:
+            sampler.clear(unit)
+        self._bound_samplers.clear()
+
     def _release_paints(self, keep=()):
+        self._clear_samplers()
+        for sampler in self._samplers.values():
+            sampler.release()
+        self._samplers.clear()
         self._paints.clear()
         for key in self._pictures.keys() - keep:
             _, _, texture = self._pictures.pop(key)
@@ -837,7 +854,7 @@ class Renderer:
         # Imported images are read-only. Different material settings can use
         # the same pixels, but color and data maps need different GL formats.
         # Writable images stay scoped to their paint, as for video frames.
-        needed, slots = {}, {}
+        needed, slots, primary = {}, {}, {}
         for paint in paints:
             if paint is None or id(paint) in slots:
                 continue
@@ -846,19 +863,36 @@ class Renderer:
                 key = None
                 if image is not None:
                     owner = paint if image.flags.writeable else None
-                    key = id(image), i in (0, 3), id(owner), paint.samplers[i]
+                    base = id(image), i in (0, 3), id(owner)
+                    settings = paint.samplers[i]
+                    # A single upload needs mipmaps if any slot uses them.
+                    if base not in primary or primary[base][2] in (gl.NEAREST, gl.LINEAR):
+                        primary[base] = settings
+                    key = base, settings
                     needed[key] = image, owner
                 keys.append(key)
-        self._release_paints(needed)
+        self._release_paints(set(primary.items()))
         if slots and self._white is None:
             self._white = self._keep(self.ctx.texture((1, 1), 4, bytes([255])*4))
         # Keep references to the identity keys and publish bindings only
         # after every upload succeeds. A retry can reuse completed uploads.
-        for key, (image, owner) in needed.items():
+        for key in primary.items():
             if key not in self._pictures:
-                self._pictures[key] = image, owner, self._picture(image, key[1], key[3])
+                image, owner = needed[key]
+                (_, srgb, _), settings = key
+                self._pictures[key] = image, owner, self._picture(image, srgb, settings)
+        bindings = {None: None}
+        for base, settings in needed:
+            source = primary[base]
+            texture = self._pictures[base, source][2]
+            if settings != source:
+                sampler = self.ctx.sampler(texture=texture)
+                self._samplers[base, settings] = sampler
+                self._sampling(sampler, settings)
+                texture = sampler
+            bindings[base, settings] = texture
         for paint_id, keys in slots.items():
-            self._paints[paint_id] = [None if k is None else self._pictures[k][2] for k in keys]
+            self._paints[paint_id] = [bindings[k] for k in keys]
 
     def close(self):
         with self._lock:
@@ -1234,11 +1268,27 @@ class Renderer:
         if cutoff >= 0.:
             cutoff = cutoff * (1. - 4 * 2**-23) if cutoff <= 1. else 2.
         _set(program, "paintCutoff", cutoff)
+        if self._bound_samplers:
+            self._clear_samplers()
         for uniform, texture in zip(PAINT_MAPS, maps):
             if uniform in program:
-                (texture or self._white).use(UNITS[uniform])
+                unit = UNITS[uniform]
+                (texture or self._white).use(unit)
+                if isinstance(texture, gl.Sampler):
+                    self._bound_samplers.append((unit, texture))
 
     def _picture(self, rgba, srgb, sampler):
+        # Base and glow store display colors. Finish and normal maps store linear data.
+        texture = self.ctx.texture(rgba.shape[1::-1], 4, np.ascontiguousarray(rgba),
+                                   internal_format=0x8C43 if srgb else 0x8058)
+        try:
+            self._sampling(texture, sampler)
+            return texture
+        except BaseException:
+            texture.release()
+            raise
+
+    def _sampling(self, texture, sampler):
         wraps, (minimum, maximum) = sampler[:2], sampler[2:]
         # glTF uses the OpenGL enum values. Never pass unknown values to GL.
         if minimum not in (gl.NEAREST, gl.LINEAR, gl.NEAREST_MIPMAP_NEAREST, gl.LINEAR_MIPMAP_NEAREST,
@@ -1246,24 +1296,16 @@ class Renderer:
             minimum = 0
         if maximum not in (gl.NEAREST, gl.LINEAR):
             maximum = 0
-        # Base and glow store display colors. Finish and normal maps store linear data.
-        texture = self.ctx.texture(rgba.shape[1::-1], 4, np.ascontiguousarray(rgba),
-                                   internal_format=0x8C43 if srgb else 0x8058)
-        try:
-            if minimum not in (gl.NEAREST, gl.LINEAR):
-                texture.build_mipmaps()
-            if GL_CLAMP_TO_EDGE in wraps:
-                texture.repeat_x, texture.repeat_y = (mode != GL_CLAMP_TO_EDGE for mode in wraps)
-            if GL_MIRRORED_REPEAT in wraps:
-                _mirror(texture, wraps)
-            texture.filter = minimum or gl.LINEAR_MIPMAP_LINEAR, maximum or gl.LINEAR
-            # Anisotropy can blend neighboring texels even for nearest sampling.
-            if not minimum and not maximum:
-                texture.anisotropy = min(8., self.ctx.max_anisotropy)
-            return texture
-        except BaseException:
-            texture.release()
-            raise
+        if isinstance(texture, gl.Texture) and minimum not in (gl.NEAREST, gl.LINEAR):
+            texture.build_mipmaps()
+        if GL_CLAMP_TO_EDGE in wraps:
+            texture.repeat_x, texture.repeat_y = (mode != GL_CLAMP_TO_EDGE for mode in wraps)
+        if GL_MIRRORED_REPEAT in wraps:
+            _mirror(texture, wraps)
+        texture.filter = minimum or gl.LINEAR_MIPMAP_LINEAR, maximum or gl.LINEAR
+        # Anisotropy can blend neighboring texels even for nearest sampling.
+        if not minimum and not maximum:
+            texture.anisotropy = min(8., self.ctx.max_anisotropy)
 
     def _render(self, name, geometry, chosen, bridgeable=None):
         """Draw painted ranges exactly, then batch the remaining opaque casters when allowed."""
