@@ -803,6 +803,28 @@ class ScreenLighting(unittest.TestCase):
                     self.assertLess(query.samples, 96*54*samples)
                     np.testing.assert_array_equal(actual, expected)
 
+    def test_sky_only_until_first_surface(self):
+        from ashen_core import Renderer
+        from studio.direct import Stage
+        sky, solid = Stage(0, 1), lighting_stage()
+        sky.camera((0, -4, 1), (0, 0, 1.5), 45)
+        sky.light(clouds=.8, stars=.9, air=.5)
+        a, b = (sky.scene, sky.view), (solid.scene, solid.view)
+        for mode in ("reflections", "gi"):
+            options = dict(lighting=mode, gi_samples=1, subframes=2, bloom=.1)
+            # Supplying the complete shader keeps the original full pipeline.
+            with Renderer(97, 55, 128, 1, source=(LINUX / "core.glsl").read_bytes(), **options) as full:
+                expected = [full.expose(pair, 0.) for pair in ((a, a), (a, b), (b, a), (a, a))]
+            with self.subTest(mode=mode), Renderer(97, 55, 128, 1, **options) as r:
+                np.testing.assert_array_equal(r.expose((a, a), 0.), expected[0])
+                self.assertIsNone(r.camera_target)
+                self.assertEqual(r.device["ray_pass_frames"], 0)
+                for pair, frame in zip(((a, b), (b, a), (a, a)), expected[1:]):
+                    np.testing.assert_array_equal(r.expose(pair, 0.), frame)
+                self.assertIsNotNone(r.camera_target)
+                self.assertEqual(r.device["ray_pass_frames"], 1)
+                self.assertEqual(r.ctx.error, "GL_NO_ERROR")
+
     def test_panorama_reuse_and_sky_changes(self):
         from unittest.mock import patch
         from ashen_core import Renderer

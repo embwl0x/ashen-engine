@@ -102,6 +102,8 @@ For an engine improvement pass, choose the first open item in scope or a documen
 
 ## Film and screen lighting on Linux
 
+- [x] **Sky-only frames on Linux.** On a GeForce MX330, a 3840 × 2160 High frame with stars, air and two subframes used 330 MiB above idle, down from 1,064 MiB on `0129c09` in three fresh runs per build. RGB matched exactly. At 1280 × 720 with four High subframes, median frame time over seven alternating pairs fell from 14.5 to 10.2 ms for stars and from 60.9 to 50.7 ms for moving clouds. The first surface still allocates the lighting buffers and keeps them for later frames. Off-camera objects and custom shaders still take the full path.
+
 - [x] **Screen lighting filter.** Compared with `b3021dd` on a GeForce MX330 at 1920 × 1080 with four subframes, four GI samples and 256-pixel shadow maps. Reusing the same depth and normal weights reduced warm frame times from 245 to 205 ms on the glossy floor and from 272 to 234 ms with two glass spheres. These are averages of two five-frame medians per version. Across NVIDIA and Mesa, all 12 still and 24 moving-camera comparisons matched pixel for pixel. Timings depend on GPU and surface coverage.
 
 - [x] **Built-in screen lighting buffers.** At 3840 × 2160 with two subframes on a GeForce MX330, GPU memory after reading back a box on a glossy floor fell from 1,003 to 907 MiB in High and 939 to 843 MiB in Reflections. Adding solid and hollow glass gave 1,267 to 1,171 MiB and 1,203 to 1,107 MiB respectively. All four 4K PNGs and 34 four-subframe 320 × 180 PNGs matched `0129c09` exactly. The two buffers save 12 bytes per pixel before driver padding. Device readings include driver allocations. Explicit shader sources retain both full-color buffers for custom surface hooks.
