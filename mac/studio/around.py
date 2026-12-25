@@ -1269,16 +1269,17 @@ def evened(colour, own_away, size):
 
 
 def glowing(shown):
-    """The light along the outline as the pictures have it, in steps inwards: how much brighter a colour gets there, what light comes to it on skin and on black cloth alike, and in w of the first three how bright it can get.
+    """The light along the outline as the pictures have it, in steps inwards: how much brighter a colour gets there, what light comes to it, what comes to black cloth, which is less and has more colour, and in w of the first three how bright it can get.
     `shown` holds for every picture what it shows, the colour without that light, and how many centimetres inside. None where they have none, as most photographs."""
-    q = np.linspace(.3, .9, 9); shown = [(y, x, d*5-.5) for y, x, d in shown]; out = np.zeros((2, STEPS, 4))
+    q = np.linspace(.3, .9, 9); shown = [(y, x, d*5-.5) for y, x, d in shown]; out = np.zeros((3, STEPS, 4))
     edge = np.concatenate([y[(d > .3) & (d < 2)] for y, _, d in shown]); most = np.minimum(1.05*np.quantile(edge, .9, axis=0), 1) if len(edge) else 0
     for k in range(STEPS):
         pairs = [(np.quantile(x[m], q, axis=0), np.quantile(y[m], q, axis=0)) for y, x, d in shown for m in [(np.abs(d-k) < .5) & (d > .4*(k < 1))] if m.sum() > 200]      # as light and as dark as they are there, dot by dot they never lie on each other that well
         if len(pairs) < 3: return None
         for c in range(3):
             x, y = (np.concatenate([p[i][:, c] for p in pairs]) for i in (0, 1)); y = -most[c]*np.log(1-np.minimum(y/most[c], .95)); few = .17*len(x)**.5; more, least = nnls(np.r_[np.c_[x/most[c], np.ones_like(x)], [[few, 0]]], np.r_[np.maximum(y-x, 0)/most[c], 0])[0]; out[0, k, c], out[1, k, c] = 1+more, least*most[c]      # light that comes to all of it, before more of its own
-    out[:, 0] = out[:, 1]; out = gaussian_filter(out, (0, .7, 0), mode="nearest"); fade = np.linspace(0, 1, STEPS)[:, None]; out = np.stack((out[0]-fade*(out[0, -1:]-1), np.maximum(0, out[1]-fade*out[1, -1:]))); out[0, :3, 3] = most      # it ends where it no longer changes
+        dark = np.concatenate([y[m]-x[m] for y, x, d in shown for m in [(np.abs(d-k) < .5) & (d > .4*(k < 1)) & (x.mean(1) < .05)]]); out[2, k, :3] = -most*np.log(1-np.clip(np.median(dark, 0)/most, 0, .95)) if len(dark) > 400 else out[1, k, :3]
+    out[:, 0] = out[:, 1]; out = gaussian_filter(out, (0, .7, 0), mode="nearest"); fade = np.linspace(0, 1, STEPS)[:, None]; out = np.stack((out[0]-fade*(out[0, -1:]-1), *(np.maximum(0, a-fade*a[-1:]) for a in out[1:]))); out[0, :3, 3] = most      # it ends where it no longer changes
     return out.astype("f4") if (out[0, 0]*.3+out[1, 0]).max() > .45 else None
 
 

@@ -79,9 +79,9 @@ static_assert(sizeof(PaintRecord) == 112);
 // Pictures taken all round a figure. CoreWorn, CoreSeen and CoreWear in Core.metal.
 constexpr int wornMost = 40, wornSteps = 12;
 struct Worn { std::vector<Texture> pictures; Buffer record; float reach = 0; }; // reach: how wide the light along its outline is, in metres of its own
-struct WornRecord { MTLResourceID pictures[wornMost]; float from[wornMost][4], even[(wornMost+2)*wornSteps][4]; int rings[4]; };
+struct WornRecord { MTLResourceID pictures[wornMost]; float from[wornMost][4], even[(wornMost+3)*wornSteps][4]; int rings[4]; };
 struct Wear { uint64_t set, seen, bind, bones, tone, spare; float middle[2][4]; int kind[4]; };
-static_assert(sizeof(WornRecord) == 8*wornMost + 16*wornMost*(1+wornSteps) + 32*wornSteps + 16 && sizeof(Wear) == 96);
+static_assert(sizeof(WornRecord) == 8*wornMost + 16*wornMost*(1+wornSteps) + 48*wornSteps + 16 && sizeof(Wear) == 96);
 
 struct Mesh {
     Storage memory;
@@ -570,7 +570,7 @@ struct CoreRenderer {
         auto worn = std::make_unique<Worn>();
         WornRecord record = {};
         std::memcpy(record.from, from, count*sizeof(record.from[0]));
-        std::memcpy(record.even, even, (count+(rings[1] ? 2 : 0))*wornSteps*sizeof(record.even[0]));
+        std::memcpy(record.even, even, (count+(rings[1] ? 3 : 0))*wornSteps*sizeof(record.even[0]));
         std::memcpy(record.rings, rings, sizeof(record.rings));
         if (rings[1]) worn->reach = 2.4f*1e-6f*std::max(1, rings[2]);
         Command cmd = [queue commandBuffer];

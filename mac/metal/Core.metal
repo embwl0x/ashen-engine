@@ -67,7 +67,7 @@ struct CoreSeen {            // where a vertex lies on one picture
 struct CoreWorn {
     CoreWornPicture picture[coreWornMost]; // colour, and the distance to the outline
     float4 from[coreWornMost];             // the side it was taken from in degrees, pixels in a centimetre, width, height
-    float4 even[(coreWornMost+2)*coreWornSteps]; // what takes the light along the outline away, every fifth of a centimetre. After those of the last one, what stays of a colour near the outline and the light that comes to it
+    float4 even[(coreWornMost+3)*coreWornSteps]; // what takes the light along the outline away, every fifth of a centimetre. After those of the last one, what stays of a colour near the outline and the light that comes to it
     int4 count;                            // how many there are, whether they agree on the light along the outline, and millionths of a metre in a centimetre of theirs
 };
 struct CoreBind;
@@ -756,7 +756,7 @@ inline float3 coreWorn(const CoreWornAt in, const device CoreWear &wear, float3 
     const device CoreWorn &set = *wear.set;
     // The light along the outline of a picture moves on to the outline that shows from here.
     const float round = clamp(5.f*(1.f-sqrt(max(0.f,slant*(2.f-slant))))*5.f,0.f,float(coreWornSteps-1)); const int near = min(int(round),coreWornSteps-2);
-    float3 rim = 0.f; float4 sum = 0.f; float fine = 0.f, broad = 0.f;
+    float3 rim = 0.f; float4 sum = 0.f; float fine = 0.f, broad = 0.f, brink = 0.f;
     for (int j=0; j<4; ++j) {
         if (in.which[j] < 0) continue;
         const int k = in.which[j]; const float4 from = set.from[k], dot_ = set.picture[k].sample(smooth,in.at[j]/from.zw,level(log2(max(1.f,each*from.y)))); // two facets side by side may keep different pictures, so the step between them says nothing
@@ -765,6 +765,7 @@ inline float3 coreWorn(const CoreWornAt in, const device CoreWear &wear, float3 
         const float3 even = mix(set.even[k*coreWornSteps+low].xyz,set.even[k*coreWornSteps+low+1].xyz,deep-float(low));
         sum += in.share[j]*float4(dot_.rgb*even*in.seen[j],1.f);
         if (set.count.y) { // whether it is a light strand or the dark between two
+            brink += in.share[j]*(1.f-smoothstep(1.f,2.6f,edge/from.y)); // where its own light along the outline was taken off, a picture tells how light a spot is and no longer its color
             const float3 round_ = set.picture[k].sample(smooth,in.at[j]/from.zw,level(log2(max(1.f,.35f*from.y)))).rgb;
             fine += in.share[j]*dot(dot_.rgb,float3(1.f)); broad += in.share[j]*dot(round_,float3(1.f));
         }
@@ -774,14 +775,14 @@ inline float3 coreWorn(const CoreWornAt in, const device CoreWear &wear, float3 
     float dim = 0.f; for (int j=0; j<4; ++j) dim += in.which[j] < 0 ? 0.f : in.share[j]*in.seen[j]; // where one is shown much brighter or darker than it is, all of them tell the colour
     const float3 worn = sum.rgb/max(sum.w,1e-3f), told = base*dot(worn,float3(1.f))/max(dot(base,float3(1.f)),1e-3f);
     const float known = in.own ? 0.f : saturate(sum.w)*(1.f-smoothstep(0.f,1.f,in.plain));
-    float3 own = mix(base,mix(worn,told,saturate(5.f*abs(log(max(dim/max(sum.w,1e-3f),1e-2f)))-.5f)),known); own *= min(1.f,.97f/max(max(own.x,max(own.y,own.z)),1e-3f)); // all of it together, or a shine turns green
+    float3 own = mix(base,mix(worn,told,max(brink/max(sum.w,1e-3f),saturate(5.f*abs(log(max(dim/max(sum.w,1e-3f),1e-2f)))-.5f))),known); own *= min(1.f,.97f/max(max(own.x,max(own.y,own.z)),1e-3f)); // all of it together, or a shine turns green
     if (set.count.y) {
-        const device float4 *stays = set.even+set.count.x*coreWornSteps, *comes = stays+coreWornSteps; const float3 full = float3(stays[0].w,stays[1].w,stays[2].w); float3 best = own;
+        const device float4 *stays = set.even+set.count.x*coreWornSteps, *comes = stays+coreWornSteps, *dark = comes+coreWornSteps; const float light = smoothstep(.02f,.16f,(own.x+own.y+own.z)/3.f); const float3 full = float3(stays[0].w,stays[1].w,stays[2].w); float3 best = own;
         const float strand = mix(1.f,clamp(pow((fine+.02f)/(broad+.02f),2.f),.25f,1.7f),known);
         for (int k=0; k<2; ++k) { // the outline of all of it, and more softly that of one part before another
-            const float to = clamp(deep_[k]*5.f-.5f,0.f,float(coreWornSteps-1)), on = k ? .4f : 1.f; const int low = min(int(to),coreWornSteps-2);
+            const float to = clamp(deep_[k]*5.f-.5f,0.f,float(coreWornSteps-1)), on = k ? .7f : 1.f; const int low = min(int(to),coreWornSteps-2);
             const float part = to-float(low); if (deep_[k]*5.f > float(coreWornSteps)) continue;
-            const float3 lit = own*mix(stays[low].xyz,stays[low+1].xyz,part)+mix(comes[low].xyz,comes[low+1].xyz,part)*strand*(.4f+.45f*smoothstep(0.f,.14f,deep_[k]));
+            const float3 lit = own*mix(stays[low].xyz,stays[low+1].xyz,part)+mix(mix(dark[low].xyz,dark[low+1].xyz,part),mix(comes[low].xyz,comes[low+1].xyz,part),light)*strand*(.4f+.45f*smoothstep(0.f,.14f,deep_[k]));
             best = max(best,mix(own,full*(1.f-exp(-lit/full)),on*saturate((float(coreWornSteps)-deep_[k]*5.f)*.4f))); // it comes near how bright it can get and never passes it
         }
         return min(best,.97f);
