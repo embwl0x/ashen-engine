@@ -190,6 +190,30 @@ class ShadowBatches(unittest.TestCase):
                 scene._static_token = None
             np.testing.assert_array_equal(actual, r.expose(poses, 0))
 
+    def test_camera_changes_within_one_sun_sample(self):
+        from unittest.mock import patch
+        from ashen_core import Renderer
+        s = lighting_stage()
+        s.add("box", "#555555", (60, 60, 0), 1)
+        s.light(direction=(1.5, -.8, 1), power=3, softness=0, ambient=.14, air=.25)
+
+        def pose(distance=3, fov=50):
+            s.camera((0, -distance, 1.2), (0, .6, .4), fov)
+            return s.scene, s.view
+
+        with Renderer(320, 180, 128, 4, subframes=4) as r:
+            r._work = 1  # One sun sample spans both views.
+            for first, second in [(pose(9), pose()), (pose(fov=95), pose(fov=24))]:
+                poses = [first, first, second, second]
+                s.scene._static_token = object()
+                with patch.object(r, "_cast", wraps=r._cast) as cast:
+                    actual = r.expose(poses, 0)
+                    cached = cast.call_count
+                    cast.reset_mock()
+                    s.scene._static_token = None
+                    np.testing.assert_array_equal(actual, r.expose(poses, 0))
+                    self.assertLess(cached, cast.call_count)
+
     def test_camera_move_reuses_only_unchanged_sun_maps(self):
         from unittest.mock import patch
         from ashen_core import Renderer

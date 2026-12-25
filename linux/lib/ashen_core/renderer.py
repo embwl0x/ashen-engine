@@ -664,7 +664,10 @@ class Renderer:
             work = float((sun.triangles*(1+(near >> 1 & 1)+(near >> 2 & 1)+(near >> 3 & 1))).sum())
             self._sun_parts = int(np.clip(self._work/max(1., work), 1, total))
         part = i*self._sun_parts//total
-        key = part, tuple(scene.sun.direction), getattr(scene, "softness", .27)
+        # An exposure can move the camera within one sun sample. Refit the
+        # close maps for the actual lens position, even on frozen geometry.
+        key = (part, tuple(scene.sun.direction), getattr(scene, "softness", .27),
+               tuple(eye), tuple(camera.target), camera.fov)
         if not i or self._sunlit != key:
             light, levels, within = initial if initial is not None and self._sun_parts == 1 else fit(part, self._sun_parts)
             active = tuple(k for k, level in enumerate(levels) if level[0])
