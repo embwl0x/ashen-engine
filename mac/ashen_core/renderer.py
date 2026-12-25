@@ -362,6 +362,8 @@ class Renderer:
         if source is None:
             source = (_MAC / "metal/Core.metal").read_bytes()
         self.shader_sha256 = sha256(source).hexdigest()
+        # Code of a shot that moves things on the GPU can bring them into the frame from anywhere.
+        self._stays = b"// ASHEN_MOVE" in (source.encode() if isinstance(source, str) else source)
         info = ct.create_string_buffer(16384)
         self._handle = self._lib.ashen_core_create(*self._internal, shadow_size, samples,
                                                    source, info, len(info), width, height, flags)
@@ -565,7 +567,7 @@ class Renderer:
         # With a closed shutter only the camera sample changes. Expand the
         # refined meshes once, without caching across edits or moving poses.
         with self._lock:
-            geometry = self._prepare(scene,shadows)
+            geometry = self._prepare(self._framed(scene,camera),shadows)
             for i in range(self._subframes):
                 result = self._sample(scene, camera, shadows, i, scene.surface_time, geometry)
             return result
@@ -583,7 +585,7 @@ class Renderer:
             it = iter(poses)
             for i in range(self._subframes):
                 scene, camera = next(it)
-                result = self._sample(scene,camera,shadows,i,frame_time,self._prepare(scene,shadows))
+                result = self._sample(scene,camera,shadows,i,frame_time,self._prepare(self._framed(scene,camera),shadows))
             return result
 
     def sweep(self, opening, closing, frame_time, *, shadows=True):
@@ -628,6 +630,25 @@ class Renderer:
                 result = self._sample(scene, camera, shadows, i, frame_time, geometry, k, i*stride % total)
             return result
 
+    def _framed(self, scene, camera):
+        """The scene without the copies nobody sees. A frozen pose keeps them all for the next camera."""
+        if not self._stays or getattr(scene, "_static_token", None) is not None or not any(hasattr(x, "records") and not x.casts_shadow for x in scene.objects):
+            return scene
+        matrix, scene = camera.matrix(self.width/self.height), copy(scene)
+        scene.objects = [self._cut(_seen(x, matrix, scene.reflection_z), x)[0] if hasattr(x, "records") and not x.casts_shadow else x
+                         for x in scene.objects]
+        return scene
+
+    @staticmethod
+    def _cut(keep, *swarms):
+        """Swarms without the copies outside the frame and its reflection."""
+        shown = int(keep.sum())
+        if getattr(swarms[0], "traced", True):         # a mirror can still show them, so they go last and are not drawn
+            keep = np.argsort(~keep, kind="stable")
+        parts = [x.subset(keep) for x in swarms]
+        parts[0].shown = shown
+        return parts
+
     def _pair(self, first, last, a, b, shadows):
         starts, ends = list(first.objects), list(last.objects)
         if len(starts) != len(ends):
@@ -641,14 +662,8 @@ class Renderer:
                 raise ValueError("Meshes may not change layout during a swept exposure")
             if getattr(getattr(x.mesh, "rest", x.mesh), "paint", None) is not getattr(getattr(y.mesh, "rest", y.mesh), "paint", None):
                 raise ValueError("Pictures may not change during a swept exposure")
-            if hasattr(x, "records") and not x.casts_shadow:
-                # Copies outside the frame and its reflection cost a draw each.
-                keep = _seen(x, views[0], plane) | _seen(y, views[1], plane)
-                shown = int(keep.sum())
-                if getattr(x, "traced", True):         # a mirror can still show them, so they go last and are not drawn
-                    keep = np.argsort(~keep, kind="stable")
-                starts[i], ends[i] = x.subset(keep), y.subset(keep)
-                starts[i].shown = shown
+            if self._stays and hasattr(x, "records") and not x.casts_shadow:
+                starts[i], ends[i] = self._cut(_seen(x, views[0], plane) | _seen(y, views[1], plane), x, y)
         first, last = copy(first), copy(last)
         first.objects, last.objects = starts, ends
         head, tail = self._place(first, shadows), self._place(last, False)

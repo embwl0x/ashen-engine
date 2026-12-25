@@ -121,14 +121,27 @@ Glass, smoke, dust, spray and water hide nothing. Pictures with clear parts, pla
 | `--gi-samples` | `gi_samples` | 1 to 64 diffuse rays with `gi` only |
 | `--scale` | `scale` | `native`, `quality` (75%), `performance` (50%) |
 | `--exposure` | `exposure` | −6 to +6 stops |
-| `--samples` | `samples` | 1, 2 or 4 multisamples |
+| `--samples` | `samples` | 1, 2 or 4 multisamples. 4 by default, and 1 above 8 subframes, which smooth the edges themselves |
 | `--dry-run` | `dry_run` | Set to true for a plan on preview, board or render, or to check an edit or a reframe without saving it |
 
 Explicit flags override the preset. Adding any of the six Film controls to another preset enables Film finishing while retaining the chosen lighting, scale and codec. MSAA covers triangle edges within a draw. Subframes also sample shaders and movement. Repeat quality settings on each draw. Scene revisions store the scene independently of render options. A dry run returns a plan without saving a take or revision. Python still executes top-level code. The actual render compiles shaders and checks the requested encoder.
 
 The native renderer requires macOS 13 or later. MetalFX spatial scaling also requires a compatible GPU. Ray modes require Metal ray tracing in render passes. The hardware HEVC probe checks availability at 1080p. The final profile and size must also be supported. The engine reports an error when a requested mode is unavailable. Check `suggested_render` from the capability report for alternatives.
 
-For fast motion ask for more samples with `--subframes 24`. Above 8, in raster light and with the lens open or closed, the scene is posed only at the start and end of the shutter and the GPU blends the samples in between. 32 samples then take a similar time to prepare as three. Each frame is checked against a pose in between. Fast spins, and objects that appear, leave or change geometry within one exposure, use a pose per sample as before. Film renders reflections in water at full size.
+### Fast motion
+
+For fast motion ask for more samples with `--subframes 24`. Above 8, in raster light and with the lens open or closed, the scene is posed only at the start and end of the shutter and the GPU blends the samples in between. 32 samples then take a similar time to prepare as three. Each frame is checked against a pose in between. Fast spins and jumps, and things that change geometry within one exposure, use a pose per sample. That looks the same and takes longer. The receipt then has `posed_per_sample` with the number of such frames and the name of what caused them. Film renders reflections in water at full size.
+
+A crowd that changes from frame to frame stays fast when every copy has a number of its own. Pass the same number for the same copy each time, and a new number when it starts over somewhere else.
+
+```python
+near = np.flatnonzero(np.linalg.norm(places-eye, axis=1) < 300)
+s.swarm("box", places[near], name="houses", ids=near, shadow=False, traced=False)
+lap = np.floor(way/300).astype(int)                        # cars that drive round and round
+s.swarm("box", road(way % 300), name="cars", ids=np.arange(len(way))+len(way)*lap, shadow=False)
+```
+
+Name single things that come and go too. A shot with [custom Metal](#custom-metal) can be slow for another reason. Its code runs at every pixel for every sample, so work out in Python what is the same for the whole picture, such as how hard a drum still rings. A loop over 300 beats in a hook took 90% of the time of one film.
 
 ### Several renders at once
 
@@ -186,7 +199,7 @@ Compute motion from time so a single preview matches the same instant in a film.
 | `s.picture("poster.png",pos,width,glow=0,*,corner=0,...)` | Stand a [picture](#letters-and-pictures) in the scene as a print, a cut-out logo or a screen. A movie plays. |
 | `s.title("ASHEN","bottom left",.05,opacity=1)` | Lay [words on the finished picture](FILMS.md#titles). |
 | `s.mesh(vertices,faces,color,...)` | Indexed triangles with zero-based indices. Use [Core constructors](Ashen%20Core/API.md#constructors-and-limits) for custom smooth normals, revolved profiles, prisms and other reusable meshes. |
-| `s.swarm(shape,positions,rotation,scale,color,*,emission=0,...)` | Draw one mesh thousands of times from NumPy arrays. Positions are N×3. Rotation can be N×3×3 (see `studio.swarm.turns`). Scale is a number, a tuple `(x, y, z)` for all copies, or an array with a number or XYZ for each. Color and emission can vary per copy too, colors are then linear RGB. Takes the material options of `s.add`. Copies with `shadow=False` are skipped when they are outside the frame. Python only. |
+| `s.swarm(shape,positions,rotation,scale,color,*,emission=0,...)` | Draw one mesh thousands of times from NumPy arrays. Positions are N×3. Rotation can be N×3×3 (see `studio.swarm.turns`). Scale is a number, a tuple `(x, y, z)` for all copies, or an array with a number or XYZ for each. Color and emission can vary per copy too, colors are then linear RGB. Takes the material options of `s.add`. Copies with `shadow=False` are skipped when they are outside the frame, unless a `MOVE` hook could bring them in. When copies come and go, give `ids`, a whole number of its own for each, so that [fast motion stays fast](#fast-motion). Python only. |
 | `s.lamp(pos,color,power,radius,to=None,aim=None,spread=60,air=1,show=False)` | [Light the scene](#lamps) from a glowing ball, from a tube that ends at `to`, or from a spotlight pointed at `aim`. Up to 64 per frame, positions and radius in metres. A larger radius gives softer shadows. `show=True` adds the bulb itself. |
 | `s.water(z=0,size=120)` | Add water with small waves. Give it a `roughness` for a still, wet or polished floor instead, from 0 for a mirror to about .5 for damp stone. Use one height per shot. |
 | `SOUNDTRACK` | Optional preset name or [mix dictionary](SOUND.md). For example, `SOUNDTRACK = "astra"`. |
@@ -240,7 +253,7 @@ All six module-level strings are optional. Keep scene-specific code in the shot 
 | --- | --- |
 | `COMMON` | Shared Metal Shading Language helpers. `coreGrain(float3)` and `studioHash(float3)` are available. |
 | `SKY` | Write `sky` using the world-space `ray` and time `t`. |
-| `MOVE` | Bend or shift a mesh on the GPU before it is drawn. Change `at` in world space, and `normal`, `albedo` or `emission` if needed. Read `local` (the mesh's own coordinates), `tag`, `t` and `view`. It runs for each vertex and each motion sample. Shadows, traced rays and off-frame culling of swarms use the unmoved mesh. |
+| `MOVE` | Bend or shift a mesh on the GPU before it is drawn. Change `at` in world space, and `normal`, `albedo` or `emission` if needed. Read `local` (the mesh's own coordinates), `tag`, `t` and `view`. It runs for each vertex and each motion sample. Shadows and traced rays use the unmoved mesh. With this hook every copy of a swarm is drawn, also outside the frame, since it may move in. |
 | `MATERIAL` | Change a surface before light falls on it: `base` (linear color), `n`, `roughness`, `metalness` and `emission`. Set `clear` from 0 to 1 to let that share of the light behind come through. Set `unlit = true` to show `base` as it is and trace nothing, which suits glows, screens and holograms. Read `p`, `v`, `in.local`, `tag` and `t`. Traced secondary hits use the material passed to `s.add`. |
 | `SURFACE` | Write `rgb` after lighting and reflections. Use world position `p`, normal `n`, direction to camera `v`, `light`, `tag` and `t`. `in.local` is the position in the mesh's own coordinates, for detail that moves with an object. Set `clear` here too when it depends on the light. Set `mark` from 0 to 1 to hand `POST` a clean mask of the surface. It runs in the raster mirror pass. Traced secondary hits use Core materials. |
 | `POST` | Write `color` in the final Metal pass with top-left `uv`, pixel `xy`, `t` and read-only `image`. `mark` holds the mask written in `SURFACE`, and `1.f-image.read(at).a` reads it at a neighbor. Clamp neighboring coordinates. Enhanced modes supply linear light in `image` and display-encoded values in `color`. HDR values may exceed one before PQ conversion. |

@@ -1,5 +1,6 @@
 """Preview and stream the same camera samples through the selected renderer."""
 from contextlib import redirect_stdout
+from copy import copy
 import sys
 import json
 import os
@@ -39,27 +40,91 @@ def dimensions(data, size):
     return {"portrait": (h, w), "square": (h, h), "wide": (w, h)}[data.get("aspect", "wide")]
 
 
-def straight(opening, middle, closing, u, height):
-    """Whether motion between two poses is close enough to a line to blend.
+def cast(poses):
+    """The poses of one exposure with the same things in each. A named thing, or a copy with
+    an id, that comes or goes in between holds still where it was seen."""
+    lists = []
+    for scene, _ in poses:
+        plain, named = 0, {}
+        for obj in scene.objects:
+            key = getattr(obj, "known_as", None)
+            if key is None:
+                key, plain = plain, plain+1
+            named[key] = obj
+        lists.append(named)
+    if any(list(one) != list(lists[0]) for one in lists):
+        if len({sum(isinstance(k, int) for k in one) for one in lists}) > 1:
+            return poses                                                    # nobody can tell which one is new
+        order = list(lists[0])
+        for one in lists[1:]:
+            at = 0
+            for key in one:
+                if key in order:
+                    at = order.index(key)+1
+                else:
+                    order.insert(at, key)
+                    at += 1
+        lists = [{k: one[k] if k in one else next(o[k] for o in lists if k in o) for k in order} for one in lists]
+    changed = [list(one.values()) for one in lists]
+    for k, crowd in enumerate(zip(*changed)):
+        ids = [getattr(o, "ids", None) for o in crowd]
+        if any(i is None for i in ids) or all(np.array_equal(ids[0], i) for i in ids[1:]):
+            continue
+        every = np.unique(np.concatenate(ids))
+        for one, part in zip(changed, joined(crowd, ids, every)):
+            one[k] = part
+    out = []
+    for (scene, camera), objects in zip(poses, changed):
+        scene = copy(scene)
+        scene.objects = objects
+        out.append((scene, camera))
+    return out
+
+
+def joined(crowd, ids, every):
+    """The same swarm in several poses, each with every copy that is in any of them."""
+    places, middle = [np.searchsorted(every, i) for i in ids], len(crowd)//2
+    always = np.sum([np.isin(every, i, assume_unique=True) for i in ids], axis=0) == len(crowd)
+    balls = all(getattr(o, "balls", None) is not None for o in crowd)
+    fields = ["records", "reach"]+["balls"]*balls
+    # Where a copy that is not in all of them stands: as the middle pose has it, if it does.
+    still = {k: np.empty((len(every), *getattr(crowd[0], k).shape[1:]), getattr(crowd[0], k).dtype) for k in fields}
+    for one, there in sorted(zip(crowd, places), key=lambda p: p[0] is crowd[middle]):
+        for k in fields:
+            still[k][there] = getattr(one, k)
+    for one, own in zip(crowd, places):
+        whole, stays = copy(one), always[own]
+        for k in fields:
+            field = still[k].copy()
+            field[own[stays]] = getattr(one, k)[stays]
+            setattr(whole, k, field)
+        whole.ids, whole.count = every, len(every)
+        whole.low, whole.high = np.min([o.low for o in crowd if o.count], axis=0), np.max([o.high for o in crowd if o.count], axis=0)
+        yield whole
+
+
+def bend(opening, middle, closing, u, height):
+    """What moves too far off a line between two poses to blend them, or nothing.
 
     The pose at u must land within a pixel of the blend. Fast spins, sharp
     turns, flashing lamps and changing geometry do not, and need a pose for every sample.
     """
     (a, ca), (m, cm), (b, cb) = opening, middle, closing
     off = lambda x, y, z: np.asarray(y, float)-(1-u)*np.asarray(x, float)-u*np.asarray(z, float)
+    called = lambda o, k: getattr(o, "known_as", None) or f"object {k+1}"
     reach = lambda p: np.sqrt((np.asarray(p)**2).sum(axis=-1).max(initial=0))
     if not len(a.objects) == len(m.objects) == len(b.objects):
-        return False
+        return "things come and go without a name"
     eye, target = np.asarray(cm.eye, float), np.asarray(cm.target, float)
     pixels = height/(2*np.tan(np.radians(cm.fov)/2))
     drift = reach(off(ca.eye, cm.eye, cb.eye))+reach(off(ca.target, cm.target, cb.target))
     if drift*pixels > np.linalg.norm(target-eye) or abs(off(ca.fov, cm.fov, cb.fov))*height > cm.fov:
-        return False
+        return "the camera turns sharply"
     if abs(off(ca.roll, cm.roll, cb.roll))*height > 57:                    # a corner that would land a dot away
-        return False
+        return "the camera rolls sharply"
     p, q, r = (np.asarray(getattr(s, "lamps", ()), float).reshape(-1, 4, 4) for s in (a, m, b))
     if not len(p) == len(q) == len(r):
-        return False
+        return "lamps come and go"
     if len(q):
         between = (1-u)*p+u*r
         between[:, 3, :3] /= np.maximum(1e-9, np.linalg.norm(between[:, 3, :3], axis=1, keepdims=True))
@@ -68,29 +133,41 @@ def straight(opening, middle, closing, u, height):
         wrong = np.abs(q-between)
         if ((np.linalg.norm(wrong[:, :2, :3], axis=2)*pixels > away).any() or (wrong[:, 2, :3] > .02*brightest).any()
                 or (np.linalg.norm(wrong[:, 3], axis=1)*pixels > 1).any()):
-            return False
-    for x, y, z in zip(a.objects, m.objects, b.objects):
+            return "a lamp moves or flashes"
+    for k, (x, y, z) in enumerate(zip(a.objects, m.objects, b.objects)):
         if hasattr(y, "records"):
             if not getattr(x, "count", 1) == y.count == getattr(z, "count", 1):
-                return False
+                return f"{called(y, k)} comes and goes. Give its copies ids"
             move = off(x.records[:, :12], y.records[:, :12], z.records[:, :12]).reshape(-1, 3, 4)
             size, place = reach(y.mesh.positions), y.records[:, 3:12:4]
         else:
             if hasattr(x, "records") or hasattr(z, "records"):
-                return False
+                return f"{called(y, k)} changes its kind"
             move = np.column_stack((off(x.transform, y.transform, z.transform),
                                     off(x.position, y.position, z.position)))[None]
             size, place = reach(y.mesh.positions) if np.abs(move[0, :, :3]).max() > 1e-9 else 0, np.asarray(y.position)[None]
-        gap = np.linalg.norm(move[:, :, 3], axis=1)+size*np.linalg.norm(move[:, :, :3], axis=(1, 2))
+        # A thing that sets off or lands in between is early or late along its own way, which only shifts
+        # the light within its streak. What leaves that way is what shows.
+        way = z.records[:, 3:12:4]-x.records[:, 3:12:4] if hasattr(y, "records") else np.subtract(z.position, x.position, dtype=float)[None]
+        long = np.linalg.norm(way, axis=1, keepdims=True)
+        way = way/np.maximum(long, 1e-12)
+        along = np.clip((move[:, :, 3]*way).sum(axis=1, keepdims=True), -.25*long, .25*long)
+        gap = np.linalg.norm(move[:, :, 3]-along*way, axis=1)+size*np.linalg.norm(move[:, :, :3], axis=(1, 2))
         if x.mesh is not y.mesh or y.mesh is not z.mesh:
             p, q, r = (o.mesh.positions for o in (x, y, z))
             if not p.shape == q.shape == r.shape:
-                return False
+                return f"{called(y, k)} changes its mesh"
             gap = gap+reach(off(p, q, r))*np.abs(y.transform).max()
         away = np.maximum(np.linalg.norm(place-eye, axis=1)-size, cm.near)
-        if (gap*pixels > away).any():
-            return False
-    return True
+        # A pixel, and for what draws a long streak across the picture a small part of its length.
+        turned = (z.records[:, :12]-x.records[:, :12]).reshape(-1, 3, 4)[:, :, :3] if hasattr(y, "records") else np.subtract(z.transform, x.transform)[None]
+        sight = place-eye
+        sight = sight/np.maximum(np.linalg.norm(sight, axis=1, keepdims=True), 1e-9)
+        past = way*long-np.subtract(cb.eye, ca.eye)
+        travel = np.linalg.norm(past-(past*sight).sum(axis=1, keepdims=True)*sight, axis=1)+size*np.linalg.norm(turned, axis=(1, 2))
+        if (stray := (gap-.03*travel)*pixels > away).any():
+            return f"{called(y, k)} jumps or spins fast"+(f" ({int(stray.sum())} of {len(stray)} copies)" if len(stray) > 1 else "")
+    return None
 
 
 class Drawing:
@@ -157,13 +234,17 @@ class Drawing:
         # Motion a line cannot follow takes a pose per sample, as does a changing cast.
         if total>8 and interval and hasattr(renderer,"sweep"):
             near, far = max(lo,t-interval/2), min(hi,t+interval/2)
-            ends = [pose_at(near), pose_at(near+.4*(far-near)), pose_at(far)]
+            ends = cast([pose_at(near), pose_at(near+.4*(far-near)), pose_at(far)])
             try:
-                if not straight(*ends, .4, h):
-                    raise ValueError("Motion needs a pose per sample")
+                if why := bend(*ends, .4, h):
+                    raise ValueError(why)
                 frame = renderer.sweep(ends[0], ends[2], t)
-            except ValueError:
-                pass
+            except ValueError as e:
+                # Every sample is posed on its own, which looks the same and takes much longer.
+                slow = self.report.setdefault("posed_per_sample", {"frames": 0, "because": {}})
+                slow["frames"] += 1
+                why = re.sub(r" \(\d+ of .*", "", str(e))
+                slow["because"][why] = slow["because"].get(why, 0)+1
             else:
                 if preview:
                     self.report["framing"] = framing(shot, *pose_at(t), w/h)

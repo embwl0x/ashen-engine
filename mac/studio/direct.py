@@ -157,6 +157,7 @@ class Stage:
         instance = self.scene.add(mesh, mat, pos, rot, scale, shadow)
         instance.__class__ = Placed
         instance.traced = traced
+        instance.known_as = name
         if hasattr(mesh, "smoke"):
             instance.casts_shadow = instance.traced = False
         if isinstance(shape, str):
@@ -165,7 +166,8 @@ class Stage:
 
     def swarm(self, shape, positions, rotation=None, scale=1, color="#ffffff", *, name=None,
               seed=0, count=None, tube=.035, **material):
-        """Draw one shape at N positions. Rotation, scale, color and emission can vary per copy."""
+        """Draw one shape at N positions. Rotation, scale, color and emission can vary per copy.
+        When copies come and go, `ids` with a whole number for each tells which is which, and keeps fast motion fast."""
         key = name or f"item{len(self.meshes)}"
         if key in self.meshes:
             raise ValueError(f"Duplicate object name {key}")
@@ -174,6 +176,7 @@ class Stage:
         if isinstance(shape, str) and shape in ("sphere", "ring", "box", "cylinder"):
             crowd.studio_primitive = (shape, tube)
         self.meshes[key] = mesh
+        crowd.known_as = name
         self.scene.objects.append(crowd)
         return crowd
 

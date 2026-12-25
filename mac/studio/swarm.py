@@ -31,9 +31,12 @@ class Swarm:
 
     def __init__(self, mesh, positions, rotation=None, scale=1, color="#ffffff", emission=0,
                  roughness=.55, metallic=0, grain=0, tag=0, shadow=True, traced=True,
-                 reflection=0, transmission=0, brush=0, thickness=0):
+                 reflection=0, transmission=0, brush=0, thickness=0, ids=None):
         p = np.asarray(positions, "f4").reshape(-1, 3)
         n = self.count = len(p)
+        self.ids = None if ids is None else np.asarray(ids).reshape(-1)
+        if ids is not None and (len(self.ids) != n or not np.issubdtype(self.ids.dtype, np.integer) or len(np.unique(self.ids)) != n):
+            raise Problem("s.swarm.ids", f"Give each of the {n} copies a whole number of its own")
         size = np.asarray(scale, "f4")
         whole = isinstance(scale, tuple) and size.shape == (3,)            # for three copies only the tuple tells the sides of all from a size for each
         try:
@@ -105,5 +108,7 @@ class Swarm:
         part.records, part.reach = self.records[keep], self.reach[keep]
         if hasattr(self, "balls"):
             part.balls = self.balls[keep]
+        if getattr(self, "ids", None) is not None:
+            part.ids = self.ids[keep]
         part.count = len(part.records)
         return part

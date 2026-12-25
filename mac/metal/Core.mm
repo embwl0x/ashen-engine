@@ -31,8 +31,21 @@ using Command = id<MTLCommandBuffer>;
 using Encoder = id<MTLRenderCommandEncoder>;
 using Buffer = id<MTLBuffer>;
 
+// What went wrong, without the warnings a shader compiler puts in front of it.
+std::string plainly(NSString *words) {
+    NSMutableArray *kept = [NSMutableArray array];
+    BOOL found = NO, keep = YES;
+    for (NSString *line in [words componentsSeparatedByString:@"\n"]) {
+        if ([line containsString:@": warning: "]) keep = NO;
+        else if ([line containsString:@" error: "]) keep = found = YES;
+        else if ([line containsString:@": note: "]) keep = found;
+        if (keep) [kept addObject:line];
+    }
+    return (found ? [kept componentsJoinedByString:@"\n"] : words).UTF8String;
+}
+
 void check(id object, const char *what, NSError *error = nil) {
-    if (!object) throw std::runtime_error(error ? error.localizedDescription.UTF8String : what);
+    if (!object) throw std::runtime_error(error ? plainly(error.localizedDescription) : what);
 }
 
 // Layout shared with CoreObject in Core.metal. The host writes the first 32
