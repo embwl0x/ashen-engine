@@ -66,6 +66,31 @@ class CoreRenderer(unittest.TestCase):
         self.assertEqual(ours.shape, (180, 320, 3))
         self.assertLess(np.abs(ours - theirs).mean(), 3)
 
+    def test_interleaved_film_layers(self):
+        """Live dissolves start both frames before collecting either image."""
+        from ashen_core import Renderer
+        s = lighting_stage()
+        pose = s.scene, s.view
+        size = (96, 54, 128, 1)
+        with Renderer(*size, lighting="gi", subframes=2) as reference:
+            high = reference.render(*pose)
+        with Renderer(*size, lighting="raster", subframes=2) as a:
+            film = a.render(*pose)
+            with Renderer(*size, lighting="gi", subframes=2) as b:
+                for _ in range(2):
+                    first = a.still(*pose)
+                    second = b.submit([pose, pose], s.scene.surface_time)
+                    np.testing.assert_array_equal(first(), film)
+                    np.testing.assert_array_equal(second(), high)
+                # Close the second renderer while the first is current.
+                np.testing.assert_array_equal(a.render(*pose), film)
+            b.close()
+            with self.assertRaisesRegex(RuntimeError, "Renderer has been closed"):
+                b.still(*pose)
+            with self.assertRaisesRegex(RuntimeError, "Renderer has been closed"):
+                b.submit([pose, pose], s.scene.surface_time)
+            np.testing.assert_array_equal(a.render(*pose), film)
+
     def test_reflection_and_samples(self):
         from ashen_core import Renderer
         from ashen_core.examples import SCENES
