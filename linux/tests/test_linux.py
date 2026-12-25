@@ -391,6 +391,37 @@ class ShadowBatches(unittest.TestCase):
                 # Slight differences remain in the sampled shadow edges.
                 self.assertLess(np.abs(actual-reference).mean(), .1)
 
+    def test_steady_soft_shadows_keep_all_sample_positions(self):
+        from ashen_core import Renderer
+        from studio.direct import Stage
+
+        def pose(kind, extra):
+            s = Stage(0, 1)
+            s.camera((0, -6, 4), (0, 0, .25), 42)
+            pos = (-1.65, -.7, 2.4)
+            area = kind == "area"
+            s.light(power=6 if area else 0, ambient=.025, fog=0,
+                    area_radius=.48 if area else 0, area_position=pos)
+            s.add("box", "#bdc5d6", (0, 0, -.125), (5, 5, .125), roughness=.92)
+            s.add("box", "#b94e18", (0, 0, .8), (.3, .32, .8), roughness=.8)
+            if not area:
+                s.lamp(pos, "#6ecbff", power=6, radius=.04 if kind == "tube" else .48,
+                       to=(-1.65, 1.9, 2.4) if kind == "tube" else None)
+            # Identical dim bulbs give both turns the same lamp bytes. The
+            # shadow cache must still distinguish the steady emitter's poses.
+            for _ in range(7 + extra):
+                s.lamp((0, 2, 2), power=.00001, radius=.001)
+            s.scene._static_token = object()
+            return s.scene, s.view
+
+        with Renderer(128, 72, 256, 1, lighting="gi", gi_samples=2, subframes=8) as r:
+            for kind in ("tube", "bulb", "area"):
+                with self.subTest(kind=kind):
+                    reference = r.render(*pose(kind, False)).astype(int)
+                    actual = r.render(*pose(kind, True))
+                    self.assertEqual(len(r._turns[1]), 2)
+                    self.assertLess(np.abs(actual-reference).mean(), .01)
+
     def test_steady_lamps_leave_room_for_whole_bulbs(self):
         from ashen_core.renderer import _steady_lamps
         # Two bright spots, fourteen bulbs and ten dim spots fill two

@@ -31,7 +31,7 @@
 // A lamp is a glowing capsule. A point has both ends in one place.
 struct CoreLamp {
     vec4 from;   // one end in metres, w = radius
-    vec4 to;     // the other end
+    vec4 to;     // the other end, w = shadow filter scale for lamps taking turns
     vec4 energy; // linear RGB times power, w = how much it shows in the air
     vec4 aim;    // the way it shines, w = cosine of half its spread, or -1 to shine all around
 };
@@ -499,7 +499,8 @@ float lampSeen(int i, vec3 p, vec3 n, vec2 dice, int taps) {
     float near = view.shades.z, far = view.shades.w, one = 2.0 / float(dots), z = dot(d, f);
     vec2 at = vec2(dot(d, r), dot(d, u)) / (max(z, 1e-6) * wide);
     if (z <= near || any(greaterThan(abs(at), vec2(1.0)))) return 1.0;
-    float slack = .0012 + .75 * one * wide * z, flat_ = dot(n, d), soft = size * view.shades.y / wide;
+    float scale = area ? view.shades.y : max(view.shades.y, view.lamps[i].to.w);
+    float slack = .0012 + .75 * one * wide * z, flat_ = dot(n, d), soft = size * scale / wide;
     float reach = clamp(1.5 * soft / z, 1.5 * one, .2), b = 0.0, sum = 0.0;
     for (int pass = 0; pass < 2; ++pass) {
         float hidden = 0.0;

@@ -105,6 +105,14 @@ def _tube_stride(subframes):
                key=lambda k: abs(k - .381966*samples))
 
 
+def _lamp_sample(at, looks):
+    """Position along a tube and offset inside a spherical emitter."""
+    u, v, w = ((at+1)*np.array([.7548777, .5698403, .6180340])+.5) % 1 if looks > 1 else (.5, 0, 0)
+    z = 2*w-1
+    ball = np.array([np.sqrt(1-z*z)*np.cos(6.2831853*v), np.sqrt(1-z*z)*np.sin(6.2831853*v), z])*(u*looks % 1)**(1/3)*.9*(looks > 1)
+    return u, ball
+
+
 def _steady_lamps(sets, maps, room, power):
     """Use spare maps to keep the brightest lamps lit throughout the exposure."""
     order = [k for group in sets for k in group]
@@ -890,11 +898,18 @@ class Renderer:
         # Each look comes from another point of the lamp. What lies between them is softened.
         looks = len(range(turn, parts, len(sets)))
         at = part//len(sets)
-        u, v, w = ((at+1)*np.array([.7548777, .5698403, .6180340])+.5) % 1 if looks > 1 else (.5, 0, 0)
-        z = 2*w-1
-        ball = np.array([np.sqrt(1-z*z)*np.cos(6.2831853*v), np.sqrt(1-z*z)*np.sin(6.2831853*v), z])*(u*looks % 1)**(1/3)*.9*(looks > 1)
+        rotating = _lamp_sample(at, looks)
+        # A steady lamp and the area emitter have a map on every part,
+        # even when the other lamps take turns. Do not repeat their samples.
+        full = self._builtin_lighting and len(sets) > 1 and (bool(steady) or area[3] > 0)
+        shared = _lamp_sample(part, parts) if full else rotating
+        if full:
+            # to.w is unused by the built-in lamp model. Keep the wider
+            # filter for lamps sampled on only a subset of the parts.
+            lamps[len(steady):len(mine), 1, 3] = 1/np.sqrt(looks)
         views, first = [], 0
         for k in (*range(len(mine)), *([LAMPS] if area[3] > 0 else [])):
+            u, ball = shared if k < len(steady) or k == LAMPS else rotating
             if k == LAMPS:
                 point, aim, size = np.array(area[:3])+ball*area[3], None, 6
             else:
@@ -909,8 +924,9 @@ class Renderer:
         points = [p for j, p, *_ in views]
         far = 1.01*max(1., max(float((np.linalg.norm(spheres[geometry.shades, :3]-p, axis=1)+spheres[geometry.shades, 3]).max(initial=1)) for p in points)) if points else 1.
         columns = self._lamp_atlas(len(views))
-        shades = columns, 1/np.sqrt(looks), near, far
-        now = at, looks, len(mine), id(geometry), lamps.tobytes(), area
+        shades = columns, 1/np.sqrt(parts if full else looks), near, far
+        schedule = (part, parts, len(steady)) if full else None
+        now = at, looks, schedule, len(mine), id(geometry), lamps.tobytes(), area
         if self._lamplit != now:
             self._lamplit = None
             ctx, side = self.ctx, self._lamp_side
