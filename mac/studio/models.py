@@ -210,7 +210,8 @@ def taken_in(path, change, height, name):
     path = path.resolve()
     mark = stamp(path)
     if name is None:
-        base = re.sub(r"[^a-z0-9_-]+", "-", path.stem.lower()).strip("-_")[:36] or "model"
+        from .figures import slug
+        base = slug(path.stem, "model", 36)
         name, n = base, 1
         while (HOME/name).exists() and not ((HOME/name/"model.json").is_file() and kept(name)["source"]["path"] == str(path)):
             n += 1

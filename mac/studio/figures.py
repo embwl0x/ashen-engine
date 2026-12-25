@@ -13,6 +13,7 @@ import json
 from pathlib import Path
 import re
 import shlex
+import unicodedata
 from zipfile import is_zipfile
 
 import numpy as np
@@ -28,6 +29,7 @@ from .shared import alone, put, read, said
 ROOT = Path(__file__).resolve().parents[2]
 HOME, SHIPPED = ROOT/"takes/figures", ROOT/"examples/figures"
 NAME = r"^[a-z0-9][a-z0-9_-]{0,39}$"
+FONTS = ("/System/Library/Fonts/Supplemental/Arial Unicode.ttf", "DejaVuSans.ttf", "NotoSans-Regular.ttf")      # names come in every script
 MOST = 1400                                       # pixels along the longer side of a working copy
 
 # Where joints usually are: x across and y down in heights of the figure, then how wide. `near` is in widths of the trunk.
@@ -285,7 +287,18 @@ def checks(reading, full, mask):
 
 
 # ---- the sheet --------------------------------------------------------------------------
-def font(size): return ImageFont.load_default(size)
+@lru_cache(maxsize=None)
+def font(size):
+    """The letters on a sheet, from a font of this computer that has more than English."""
+    for file in FONTS:
+        try: return ImageFont.truetype(file, size)
+        except OSError: pass
+    return ImageFont.load_default(size)
+
+
+def slug(text, other, most=40):
+    """The name something goes by, from the name of its file. An accent goes and its letter stays."""
+    plain = "".join(c for c in unicodedata.normalize("NFKD", text) if not unicodedata.combining(c)).lower(); return re.sub(r"[^a-z0-9_-]+", "-", plain).strip("-_")[:most] or other
 
 
 def chart(rgba, mask, parts, tall):
@@ -374,7 +387,7 @@ def write(file, reading):
 
 def advance(source, change=None, kind=None, height=None, way="cli", near=None):
     """Take a picture or a figure one step further and say what comes next, as a line to run, a JSON request or an MCP call."""
-    path = Path(source).expanduser(); fresh = path.is_file() or path.suffix.lower() in (".png", ".jpg", ".jpeg", ".webp"); name = re.sub(r"[^a-z0-9_-]+", "-", path.stem.lower()).strip("-_")[:40] or "figure"; here = HOME/name
+    path = Path(source).expanduser(); fresh = path.is_file() or path.suffix.lower() in (".png", ".jpg", ".jpeg", ".webp"); name = slug(path.stem, "figure"); here = HOME/name
     if HOME.is_symlink() or HOME.parent.is_symlink() or here.is_symlink(): raise Problem("figure", "Use a local, unlinked takes/figures directory")
     def ask(action, **q):
         if way == "mcp": return {"tool": "ashen_"+action, "arguments": q}
@@ -383,7 +396,7 @@ def advance(source, change=None, kind=None, height=None, way="cli", near=None):
     patience = 30 if way == "mcp" else 600
     if path.is_dir() or not fresh and (HOME/source/"reading.json").is_file() and "around" in said(HOME/source/"reading.json"):
         from .sides import advance
-        here = HOME/(re.sub(r"[^a-z0-9_-]+", "-", path.resolve().name.lower()).strip("-_")[:40] or "figure") if path.is_dir() else HOME/source
+        here = HOME/slug(path.resolve().name, "figure") if path.is_dir() else HOME/source
         with alone(here, patience): mended(here); return advance(source, change, height, way, ask)
     if fresh and not path.is_file(): raise Problem("picture", f"No picture at {source}")
     from . import places                                              # a whole scene becomes a place, one plain figure a figure

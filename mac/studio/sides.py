@@ -173,8 +173,8 @@ def beside(name, figure, here, moves):
 
 def advance(source, change=None, height=None, way="cli", ask=None, tell=lambda *a: None):
     """Take a folder of pictures, or the figure made of it, one step further."""
-    from .figures import HOME, font
-    path = Path(source).expanduser(); fresh = path.is_dir(); name = (re.sub(r"[^a-z0-9_-]+", "-", path.resolve().name.lower()).strip("-_")[:40] or "figure") if fresh else source; here = HOME/name; file = here/"reading.json"; say = lambda **q: ask("bring", picture=name, **q)
+    from .figures import HOME, font, slug
+    path = Path(source).expanduser(); fresh = path.is_dir(); name = slug(path.resolve().name, "figure") if fresh else source; here = HOME/name; file = here/"reading.json"; say = lambda **q: ask("bring", picture=name, **q)
     reading = json.loads(file.read_text()) if file.is_file() else None
     if fresh and (reading is None or "around" not in reading or reading.get("from") != str(path.resolve())):
         if reading is not None: name = f"{name[:33]}-around"; here = HOME/name; file = here/"reading.json"; reading = json.loads(file.read_text()) if file.is_file() else None

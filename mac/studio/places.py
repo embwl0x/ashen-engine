@@ -177,7 +177,8 @@ def fitted(im): im = im.convert("RGB"); im.thumbnail((MOST, MOST), Image.LANCZOS
 
 def take(file):
     """The place of a picture that a film uses, read and put right by the engine alone. The one an agent worked on is kept."""
-    im = whole(file); base = re.sub(r"[^a-z0-9_-]+", "-", Path(file).stem.lower()).strip("-_")[:40].strip("-_") or "picture"
+    from .figures import slug
+    im = whole(file); base = slug(Path(file).stem, "picture").strip("-_")
     if any(p.is_symlink() for p in (HOME, HOME.parent)): raise Problem("place", "Use a local, unlinked takes/places directory")
     with alone(HOME/base):                                            # another picture of the same name waits, and then gets the next
         name = kept((HOME, SHIPPED), base, im); here = HOME/name; here.mkdir(parents=True, exist_ok=True)
