@@ -158,7 +158,7 @@ class Renderer:
 
     def __init__(self, width=1280, height=720, shadow_size=1536, samples=4, *, source=None,
                  lighting="raster", gi_samples=8, scale="native", hdr=False, exposure=0,
-                 subframes=1, aperture=0, focus=None, bloom=None, detail=0):
+                 subframes=1, aperture=None, focus=None, bloom=None, detail=0):
         if not all(isinstance(n, int) and 0 < n <= 16384 for n in (width, height, shadow_size)):
             raise ValueError("Dimensions and shadow size must be integers from 1 to 16384")
         if not isinstance(samples, int) or samples not in (1, 2, 4):
@@ -171,7 +171,7 @@ class Renderer:
             raise ValueError("The OpenGL backend exports SDR only. Use codec h264, hevc or prores")
         if type(gi_samples) != int or not 1 <= gi_samples <= 64 or not -6 <= exposure <= 6:
             raise ValueError("Use 1 to 64 diffuse samples and exposure from -6 to 6")
-        if type(subframes) != int or not 1 <= subframes <= 128 or not 0 <= aperture <= 150:
+        if type(subframes) != int or not 1 <= subframes <= 128 or (aperture is not None and not 0 <= aperture <= 150):
             raise ValueError("Use 1–128 subframes and a lens opening from 0 to 150 mm")
         if (aperture and subframes < 2) or (focus is not None and (not aperture or not .001 <= focus <= 10000)):
             raise ValueError("Lens focus requires a positive aperture and multiple subframes")
@@ -308,7 +308,7 @@ class Renderer:
         if self._linear:
             self._device.update(lighting=lighting, lighting_method="screen space" if self._screen else "raster",
                                 diffuse_rays=self._rays, exposure=exposure, scene_format="RGBA16Float",
-                                subframes=subframes, aperture_mm=aperture, focus_m=focus or "target",
+                                subframes=subframes, aperture_mm=aperture or 0, focus_m=focus or "target",
                                 bloom=self._bloom, detail=detail, ray_pass_frames=0)
 
     def _make_screen_targets(self):
@@ -529,11 +529,16 @@ class Renderer:
             else:
                 offset = self._offsets[i]
             jitter = 2 * np.asarray(offset) / self._size
-            if self._aperture:
-                radius = .0005 * self._aperture * np.sqrt((i // 2 + .5) / ((total + 1) // 2))
+            # Named subjects and Python focus points can move during the
+            # shutter. An explicit diameter (including zero) overrides them.
+            aperture = self._aperture if self._aperture is not None else getattr(scene, "aperture_mm", 0)
+            focus = self._focus or getattr(scene, "focus_m", None)
+            self._device.update(aperture_mm=aperture, focus_m=focus if aperture and focus else "target")
+            if aperture:
+                radius = .0005 * aperture * np.sqrt((i // 2 + .5) / ((total + 1) // 2))
                 angle = (i // 2) * 2.3999632297 + (i % 2) * np.pi
                 pupil = radius * np.array([np.cos(angle), np.sin(angle)])
-                distance = self._focus or getattr(scene, "focus_m", None) or np.linalg.norm(np.asarray(camera.target) - eye)
+                distance = focus or np.linalg.norm(np.asarray(camera.target) - eye)
                 focal = np.linalg.norm(vp[:2, :3], axis=1)
                 delta = (pupil / focal) @ vp[:2, :3]
                 eye = eye + delta

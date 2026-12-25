@@ -189,7 +189,9 @@ def render(shot, action, args, revision, *, renderer_type=Renderer, writer=strea
     elif getattr(shot,"has_focus",False):
         options.setdefault("aperture",6)
     plan, settings = resolve_settings(options,action,size,w,h,frames,fps)
-    if getattr(shot,"has_focus",False) and (getattr(shot,"soft",False) or options["aperture"]) and "focus" not in args and "subframes" in plan:
+    if getattr(shot, "soft", False) and "aperture" not in args and plan.get("subframes", 1) > 1:
+        plan["aperture"] = "scene"
+    if getattr(shot, "has_focus", False) and plan.get("aperture") and "focus" not in args:
         plan["focus"] = "scene"
     if shot.data.get("cuts"):
         plan["cuts"] = shot.data["cuts"]
