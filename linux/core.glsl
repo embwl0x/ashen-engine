@@ -10,7 +10,8 @@
 // ASHEN_FILM, ASHEN_SCREEN, ASHEN_PAINT and ASHEN_MANY defines after the version
 // line: linear light for film effects, the film finish, the screen-space lighting
 // passes (ambient occlusion, reflections and one diffuse bounce), a surface with
-// a picture on it and a depth with several samples a pixel.
+// a picture on it and a depth with several samples a pixel. ASHEN_TINT is the pass
+// that draws glass from the sun, to find what the light keeps on its way through.
 #version 410 core
 #ifndef ASHEN_LINEAR
 #define ASHEN_LINEAR 0
@@ -26,6 +27,9 @@
 #endif
 #ifndef ASHEN_MANY
 #define ASHEN_MANY 0
+#endif
+#ifndef ASHEN_TINT
+#define ASHEN_TINT 0
 #endif
 
 // A lamp is a glowing capsule. A point has both ends in one place.
@@ -45,7 +49,7 @@ layout(std140) uniform CoreView {
     vec4 sunlightAndAmbient;
     vec4 horizonAndFog;
     vec4 zenithAndTime;
-    vec4 viewportAndFlags; // width, height, shadows, mirror (-1 render, 0 off, 1 sample)
+    vec4 viewportAndFlags; // width, height, shadows (2 with glass in the sun), mirror (-1 render, 0 off, 1 sample)
     vec4 weather;          // clouds, stars, diffuse rays per pixel, exposure multiplier
     vec4 shutter;          // NDC jitter XY, zero-based sample index, sample count
     vec4 finish;           // highlight diffusion, detail, nominal frame time, lighting mode
@@ -395,6 +399,12 @@ flat out uint vTriangle;
 out vec2 vWrap;
 out float vInk;
 #endif
+#if ASHEN_TINT
+in vec3 normal, albedo;
+in float optics;
+out vec3 vNormal, vAlbedo;
+flat out float vOptics;
+#endif
 void main() {
     vec3 localPoint = point - casterOrigin;
     if (correctCaster) localPoint += pointError;
@@ -404,6 +414,11 @@ void main() {
     vTriangle = uint(gl_VertexID) / 3u;
     vWrap = wrap;
     vInk = ink.a;
+#endif
+#if ASHEN_TINT
+    vNormal = normal;
+    vAlbedo = albedo;
+    vOptics = optics;
 #endif
 }
 
@@ -434,11 +449,33 @@ void main() {
 #endif
 }
 
+//// tint.frag
+// What sunlight keeps on its way through glass, down to the first solid thing. The faces add up
+// in any order: logarithms, with distances measured from that solid thing and opposite signs
+// for the way in and out. Alpha keeps the face nearest to the sun.
+in vec3 vNormal, vAlbedo;
+flat in float vOptics;
+out vec4 tint;
+uniform mat4 light;
+uniform sampler2D shadowMap;
+uniform vec2 tintSize;
+void main() {
+    // One dot here covers several of the shadow map. Light that gets past an edge lands on the farthest.
+    vec4 solid = textureGather(shadowMap, gl_FragCoord.xy / tintSize);
+    float ground = max(max(solid.x, solid.y), max(solid.z, solid.w));
+    if (gl_FragCoord.z >= ground) discard;
+    vec3 optics = coreOptics(vOptics), way = vec3(light[0].z, light[1].z, light[2].z);
+    float deep = 2.0 / length(way), slant = -dot(normalize(vNormal), way) * .5 * deep;
+    float path = optics.z > 0.0 ? .5 * optics.z / max(.12, abs(slant)) : (ground - gl_FragCoord.z) * deep * (slant > 0.0 ? 1.0 : -1.0);
+    tint = vec4(log(optics.x) + 10.0 * path * log(glassFilter(vAlbedo, .1)), gl_FragCoord.z);
+}
+
 //// shadows
 // The sun maps lie side by side in one picture, up to three in a row and two rows deep, the lamps' in rows in another.
 uniform sampler2D shadowMap;
 uniform sampler2D slopeMap;
 uniform sampler2D lampMap;
+uniform sampler2D tintMap;
 
 uniform int sunTileSize;
 int sunSide() { return sunTileSize; }
@@ -511,6 +548,26 @@ float corePlainSun(vec3 p) {
     if (z < 0.0 || any(greaterThanEqual(abs(at), vec2(1.0)))) return 1.0;
     float slack = (.0015 + 1.5 * sunAcross() / (side * view.level[level].x)) / sunDeep();
     return step(min(z, 1.0) - slack, sunDepth(ivec2((at * .5 + .5) * side), level));
+}
+
+// Glass is left out of the sun's maps. This is what it lets through, in its own colour.
+vec3 sunThrough(vec3 p) {
+    if (view.viewportAndFlags.z < 2.0) return vec3(1.0);
+    vec4 clip = view.sunMatrix * vec4(p, 0.0) + view.localSunOffset;
+    int side = textureSize(tintMap, 0).x / (textureSize(shadowMap, 0).x / sunSide());
+    int level = coreLevel(clip.xy, 4.0 / float(side), 0.0);
+    vec2 at = clip.xy * view.level[level].xy + view.level[level].zw;
+    if (any(greaterThanEqual(abs(at), vec2(1.0)))) return vec3(1.0);
+    vec2 xy = (at * .5 + .5) * float(side) - .5, f = fract(xy);
+    ivec2 corner = side * sunTile(level);
+    vec3 sum = vec3(0.0);
+    for (int k = 0; k < 4; ++k) {
+        ivec2 d = ivec2(k & 1, k >> 1);
+        vec4 tint = texelFetch(tintMap, corner + clamp(ivec2(floor(xy)) + d, ivec2(0), ivec2(side - 1)), 0);
+        vec2 w = mix(1.0 - f, f, vec2(d));
+        sum += w.x * w.y * (clip.z * .5 + .5 > tint.a ? exp(min(tint.rgb, vec3(0.0))) : vec3(1.0));
+    }
+    return sum;
 }
 
 // How much of a lamp a place sees. The lamp looked at the scene from one of its points, through one
@@ -970,7 +1027,7 @@ void main() {
         }
         lit = !unlit && facingLight > -max(.4, spread) ?
               lampSeen(64, vCameraPoint, facet, vec2(coreShuffle(fragIn.position.xy + 11.0, view.shutter.z), coreShuffle(fragIn.position.yx + 23.0, view.shutter.z)), 12) : 1.0;
-    }
+    } else if (!unlit && lit > 0.0) emitter.energy *= sunThrough(vCameraPoint + n * .003);
 #if ASHEN_PAINT
     // A coarse face that turns from the light goes dark by itself, before its rounded normal says so.
     lit *= smoothstep(0.0, .16, dot(facet, light));
@@ -1823,7 +1880,8 @@ void main() {
         const float gather = .5;
         float c = dot(way, view.directionAndPower.xyz);
         if (view.viewportAndFlags.z > 0.0 && max(sun.r, max(sun.g, sun.b)) > 0.0)
-            sum += sun * (.25 * full * (1.0 - gather * gather) / pow(1.0 + gather * gather - 2.0 * gather * c, 1.5)) * corePlainSun(eye + way * s);
+            sum += sun * (.25 * full * (1.0 - gather * gather) / pow(1.0 + gather * gather - 2.0 * gather * c, 1.5)) * corePlainSun(eye + way * s)
+                 * sunThrough(eye + way * s);
         // Lamps. The places gather where a lamp is near, so its light needs no weighing.
         float total = 0.0, chance = 0.0, dice = coreShuffle(at + 53.0, turn);
         int scattering = 0;

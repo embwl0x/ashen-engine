@@ -41,7 +41,7 @@ _Sun, _SHADOW_WORK = _metal._Sun, _metal._SHADOW_WORK
 SOURCE = Path(__file__).resolve().parents[2] / "core.glsl"
 PROGRAMS = {"caster": ("caster.vert", "caster.frag"), "sky": ("screen.vert", "sky.frag"),
             "surface": ("surface.vert", "surface.frag"), "post": ("screen.vert", "post.frag")}
-EXTRA = {"air": ("screen.vert", "air.frag"), "thick": ("surface.vert", "thick.frag")}  # built when a scene has some
+EXTRA = {"air": ("screen.vert", "air.frag"), "thick": ("surface.vert", "thick.frag"), "tint": ("caster.vert", "tint.frag")}  # built when a scene has some
 FILM = {"integrate": ("screen.vert", "integrate.frag"), "highlights": ("screen.vert", "highlights.frag")}
 SCREEN = {"light": ("screen.vert", "light.frag"), "ao": ("screen.vert", "ao.frag"), "ssr": ("screen.vert", "ssr.frag"),
           "gi": ("screen.vert", "gi.frag"), "compose": ("screen.vert", "compose.frag")}
@@ -60,7 +60,7 @@ VERTEX = "3f 3f 3f 3f 1f 1f 1f 1f"
 ATTRIBUTES = ("point", "normal", "albedo", "finish", "reflection", "emission", "tag", "optics")
 LOCAL = " 3f", ("local",)  # only for a hook that reads in.local
 UNITS = dict(shadowMap=0, slopeMap=1, mirrorMap=2, lampMap=16, paintMap=17, litMap=18, depthMap=19, thickMap=20,
-             finishMap=21, normalMap=22, glowMap=23, paletteMap=24)
+             finishMap=21, normalMap=22, glowMap=23, paletteMap=24, tintMap=27)
 GL_CLAMP_TO_EDGE, GL_MIRRORED_REPEAT = 33071, 33648
 PAINT_MAPS = ("paintMap", "finishMap", "normalMap", "glowMap")
 
@@ -589,7 +589,7 @@ class Renderer:
             self._lamp_side = max(256, shadow_size // 3)
             self._sun_resources = ExitStack()
             self._resources.callback(self._sun_resources.close)
-            self.shadow_target = None
+            self.shadow_target = self.tint_target = None
             if self._reuse_sun:
                 # Keep valid sampler bindings until the first sunlit pose.
                 self._sun_dummy = self._keep(ctx.texture((2, 2), 1, bytes(4)))
@@ -799,7 +799,7 @@ class Renderer:
         if name not in self.programs:
             if vertex is None:
                 vertex, fragment = (PROGRAMS | EXTRA)[name.split()[0]]
-            defines = self._defines | dict(ASHEN_PAINT="paint" in name, ASHEN_MANY=name == "air" and self._samples > 1)
+            defines = self._defines | dict(ASHEN_PAINT="paint" in name, ASHEN_MANY=name == "air" and self._samples > 1, ASHEN_TINT=name == "tint")
             if name == "surface glass":
                 defines["ASHEN_SCREEN"] = False
             if name == "post" and self._builtin_finish:
@@ -1094,10 +1094,12 @@ class Renderer:
             pick = slice(None) if casts.all() else casts
             sun = _Sun(low[pick].min(axis=0), high[pick].max(axis=0), spheres[pick], sizes[pick] / 3)
         untraced = np.repeat([not getattr(item, "traced", True) for item, _ in items], [n if size else 0 for (_, n), size in zip(items, each)]).astype(bool)
+        # Light goes on through glass that rays meet. The sun's maps hold the rest, and lamps still count half-clear things as solid.
+        tints = casts & glass & ~untraced
         geometry = SimpleNamespace(vertices=vertices, extra=extra, starts=starts, sizes=sizes, casts=casts, glass=glass, shiny=shiny, untraced=untraced,
                                    paint=paint_keys, paints=paints, palette=palette, palette_keys={k for _, k in palette.values()},
                                    caster_paint=caster_paint, spheres=spheres, sun=sun,
-                                   shades=casts & (clear < .5))
+                                   solid=casts & ~tints, tints=tints, shades=casts & (clear < .5))
         geometry.errors = _position_errors(items, each, vertices)
         geometry.corrected = geometry.errors is not None
         self._geometry_key, self._packed = key, geometry if stamp is not None else None
@@ -1203,7 +1205,7 @@ class Renderer:
             values[12:22] = [
                 (*position, plane), (*direction, scene.sun.power), (*color, scene.ambient),
                 (*horizon, scene.fog), (*zenith, scene.surface_time),
-                (self.width, self.height, sun is not None, mirror_mode),
+                (self.width, self.height, sun is not None and 1+geometry.tints.any(), mirror_mode),
                 (getattr(scene, "clouds", 0), getattr(scene, "stars", 0), self._rays, self._exposure),
                 (*jitter, i, total),
                 (self._bloom, self._detail, frame_time, self._screen),
@@ -1260,7 +1262,7 @@ class Renderer:
                 correction.append((own(ctx.buffer(geometry.errors)), "3f", "pointError"))
             if geometry.glass.any():
                 content = [(buffer, layout, *names)] + correction
-                for name in ("thick", "surface glass") if self._screen else ("thick",):
+                for name in ("thick", *(("tint",) if geometry.tints.any() else ()), *(("surface glass",) if self._screen else ())):
                     self._vaos[name] = own(ctx.vertex_array(self._program(name), content, skip_errors=True))
             inputs = {"caster": [(buffer, "3f 64x" if self._local else "3f 52x", "point")], "surface": [(buffer, layout, *names)]}
             wrap = [(own(ctx.buffer(extra)), "2f 4f1", "wrap", "ink")] if extra is not None else None
@@ -1351,13 +1353,16 @@ class Renderer:
         for first, count in _runs(chosen, geometry.starts, geometry.sizes, limit, bridgeable):
             self._vaos[name].render(vertices=count, first=first)
 
-    def _cast(self, geometry, eligible, visible, light, fit=(1, 1, 0, 0), origin=(0., 0., 0.)):
-        for name in ("caster", "caster paint"):
-            if name in self.programs:
-                _set(self.programs[name], "casterOrigin", origin)
-                _set(self.programs[name], "correctCaster", geometry.corrected and any(origin))
-                self.programs[name]["light"].write(np.asarray(light, "f4").T.tobytes())
-                self.programs[name]["fit"].value = tuple(map(float, fit))
+    def _cast(self, geometry, eligible, visible, light, fit=(1, 1, 0, 0), origin=(0., 0., 0.), name="caster"):
+        for name_ in (name, name+" paint"):
+            if name_ in self.programs:
+                _set(self.programs[name_], "casterOrigin", origin)
+                _set(self.programs[name_], "correctCaster", geometry.corrected and any(origin))
+                self.programs[name_]["light"].write(np.asarray(light, "f4").T.tobytes())
+                self.programs[name_]["fit"].value = tuple(map(float, fit))
+        if name == "tint":
+            # Every face counts once here, so nothing may stand in for a gap.
+            return self._render(name, geometry, eligible & visible)
         bridgeable = eligible
         if geometry.paint is not None:
             # Large meshes are expensive gap fillers. Custom model shaders
@@ -1372,7 +1377,7 @@ class Renderer:
             width, height = self.shadow_target.size
             if count <= (width//side)*(height//side):
                 return
-            self._sunlit = self.shadow_target = None
+            self._sunlit = self.shadow_target = self.tint_target = None
             self.shadow = self.slopes = self._sun_dummy
             self._sun_resources.close()
             self.ctx.finish()
@@ -1385,7 +1390,7 @@ class Renderer:
             target = self.ctx.framebuffer([slopes], depth)
             pending.callback(target.release)
             self._sun_resources.enter_context(pending.pop_all())
-        self.shadow, self.slopes, self.shadow_target = depth, slopes, target
+        self.shadow, self.slopes, self.shadow_target, self.tint_target = depth, slopes, target, None
         if self._reuse_sun:
             # Retire temporary driver storage after each allocation.
             self.ctx.finish()
@@ -1447,6 +1452,7 @@ class Renderer:
                 origin = np.rint(centre / 16) * 16
             projection = light.copy()
             projection[:, 3] += light[:, :3] @ origin
+            fresh = []
             for tile, k in enumerate(slots):
                 level = levels[k]
                 if not level[0]:
@@ -1457,7 +1463,10 @@ class Renderer:
                 ctx.viewport = size*(tile % 3), size*(tile // 3), size, size
                 if reuse:
                     self.shadow_target.clear(depth=1, viewport=ctx.viewport)
-                self._cast(geometry, geometry.casts, (within >> k & 1) > 0, projection, level, origin=origin)
+                self._cast(geometry, geometry.solid, (within >> k & 1) > 0, projection, level, origin=origin)
+                fresh.append((tile, k))
+            if geometry.tints.any():
+                self._tint_sun(geometry, [(tile, (within >> k & 1) > 0, levels[k]) for tile, k in fresh], projection, origin)
             self._light = light, levels, within
             self._sun_slots = slots
             packed = levels.copy()
@@ -1466,6 +1475,29 @@ class Renderer:
             self._sun_view = light, packed
             self._sunlit = key
         return self._sun_view
+
+    def _tint_sun(self, geometry, tiles, projection, origin):
+        """What the sun's light keeps on its way through glass, in tiles laid out like its shadow maps at half the size."""
+        ctx, side = self.ctx, self._shadow//2
+        if self.tint_target is None:
+            size = tuple(n//self._shadow*side for n in self.shadow_target.size)
+            with ExitStack() as pending:
+                self.tint = ctx.texture(size, 4, dtype="f4")
+                pending.callback(self.tint.release)
+                self.tint.filter = gl.NEAREST, gl.NEAREST
+                self.tint_target = ctx.framebuffer([self.tint])
+                pending.callback(self.tint_target.release)
+                self._sun_resources.enter_context(pending.pop_all())
+        ctx.enable_only(gl.BLEND)
+        ctx.blend_func, ctx.blend_equation = (gl.ONE, gl.ONE), (gl.FUNC_ADD, gl.MIN)
+        self.tint_target.use()
+        self.shadow.use(UNITS["shadowMap"])
+        _set(self.programs["tint"], "tintSize", self.tint_target.size)
+        for tile, visible, level in tiles:
+            ctx.viewport = side*(tile % 3), side*(tile//3), side, side
+            self.tint_target.clear(0, 0, 0, 1, viewport=ctx.viewport)
+            self._cast(geometry, geometry.tints, visible, projection, level, origin=origin, name="tint")
+        ctx.blend_equation = gl.FUNC_ADD
 
     def _lamp_atlas(self, count):
         """Grow to fit this pose, keeping the largest layout for later frames."""
@@ -1637,6 +1669,7 @@ class Renderer:
         ctx.depth_func = "<"
         self.shadow.use(0)
         self.slopes.use(1)
+        (self.dummy if self.tint_target is None else self.tint).use(UNITS["tintMap"])
         if self.lamp_maps is not None:
             self.lamp_maps.use(UNITS["lampMap"])
         if geometry.palette_keys:
@@ -1685,10 +1718,10 @@ class Renderer:
             self.sky_panorama.build_mipmaps()
             self._sky_key = sky_key
         # The screen-space passes find what opaque metal and mirrors show. Glass always looks at the picture without it.
-        looking = geometry.glass if self._screen else geometry.glass | geometry.shiny
+        glass, shiny = geometry.glass, geometry.shiny & (not self._screen)
         name, target = ("surface glass", self.color_target) if self._screen else ("surface", self.camera_target)
-        # Smoke, the bulb of a lamp and whatever else rays pass by comes after the picture that metal and glass look at.
-        apart = behind & geometry.untraced & (not self._screen and looking.any())
+        # Smoke, the bulb of a lamp and whatever else rays pass by comes after the picture that metal looks at, but shows through glass.
+        apart = behind & geometry.untraced & shiny.any()
         draw_view(self.color_target if sky_only else self.camera_target, self._size, main, mirrored, behind & ~apart)
         if self._screen and not sky_only:
             ctx.disable(gl.DEPTH_TEST)
@@ -1709,13 +1742,15 @@ class Renderer:
             if len(geometry.sizes) and i + 1 == total:
                 # Studio reads this to warn when lighting passes had no geometry.
                 self._device["ray_pass_frames"] += 1
-        if looking.any():
-            # Resolve the opaque color and depth before measuring glass.
+        for looking in (shiny, glass):
+            if not looking.any():
+                continue
+            # Resolve the color and depth so far before measuring glass.
             # Both glass thickness and the later refraction use this depth.
             picture, depth, seen, _ = self._seen_target()
             ctx.copy_framebuffer(seen, target)
             depth.use(UNITS["depthMap"])
-            if geometry.glass.any():
+            if looking is glass:
                 if not hasattr(self, "thick_target"):
                     self.thick = self._keep(ctx.texture(self._size, 2, dtype="f4"))
                     self.thick_target = self._keep(ctx.framebuffer([self.thick]))
@@ -1727,17 +1762,17 @@ class Renderer:
                 self.view_buffer.write(main.tobytes())
                 ctx.enable_only(gl.BLEND)
                 ctx.blend_func = gl.ONE, gl.ONE
-                self._render("thick", geometry, geometry.glass)
+                self._render("thick", geometry, glass)
                 ctx.enable_only(gl.DEPTH_TEST)
                 self.thick.use(UNITS["thickMap"])
-            self._mipmaps(picture, None if (looking & ~geometry.glass).any() else geometry.picture_levels)
+            self._mipmaps(picture, geometry.picture_levels if looking is glass else None)
             picture.filter = gl.LINEAR_MIPMAP_LINEAR, gl.LINEAR
-            if apart.any():
-                draw_view(target, self._size, main, mirrored, apart, fresh=False)
             picture.use(UNITS["litMap"])
             ctx.depth_func = "<="
             draw_view(target, self._size, main, mirrored, looking, seen=1, fresh=False, name=name)
             ctx.depth_func = "<"
+            if looking is shiny and apart.any():
+                draw_view(target, self._size, main, mirrored, apart, fresh=False)
         if self.resolved is not None:
             ctx.copy_framebuffer(self.resolved, self.camera_target)
         ctx.disable(gl.DEPTH_TEST)
