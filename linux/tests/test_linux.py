@@ -495,6 +495,105 @@ class ShadowBatches(unittest.TestCase):
             np.testing.assert_array_equal(first, r.render(*spot))
             self.assertIs(full, r.lamp_maps)
 
+    def test_dark_lamps_do_not_take_shadow_turns(self):
+        from ashen_core import Renderer
+        from studio.direct import shader
+
+        def pose(extra, power):
+            s = lighting_stage()
+            s.light(power=0, area_radius=.4 if extra else 0, air=.3)
+            if extra:
+                for i in range(7):
+                    s.lamp((i-3, -1, 2), power=0)
+                s.lamp((0, 0, 1), "#000000", power=3)
+            if power:
+                s.lamp((-.8, -.5, 2), "#ff9123", power, radius=.12, to=(.5, .2, 1.8))
+            return s.scene, s.view
+
+        for source in (None, shader({}).encode()):
+            with self.subTest(script=source is not None), Renderer(96, 54, 128, 1, subframes=8, source=source) as r:
+                r.render(*pose(True, 0))
+                self.assertIsNone(r.lamp_maps)
+                powers = (3, 2, 1, 0, 0, 1, 2, 3)
+                expected = r.expose([pose(False, p) for p in powers], 0)
+                actual = r.expose([pose(True, p) for p in powers], 0)
+                np.testing.assert_array_equal(actual, expected)
+                self.assertEqual(r.lamp_maps.size, (6*r._lamp_side, r._lamp_side))
+
+    def test_shadow_priority_follows_brightness_within_one_turn(self):
+        from ashen_core import Renderer
+
+        def pose(bright, order=(0, 1)):
+            s = lighting_stage()
+            s.light(power=0, ambient=.025)
+            for i in range(7):
+                s.lamp((i-3, 2, 2), power=.08)
+            for j in order:
+                s.lamp((1.65 if j else -1.65, -.7, 2.4), power=9 if j == bright else .001)
+            return s.scene, s.view
+
+        a, b = pose(0), pose(1)
+        with Renderer(96, 54, 128, 1, subframes=2) as r:
+            # Listing the brighter bulb first should give the same shadows.
+            expected = r.expose([a, pose(1, (1, 0))], 0)
+            actual = r.expose([a, b], 0)
+            np.testing.assert_array_equal(actual, expected)
+            self.assertEqual(r._turns[2], [7])
+        with Renderer(96, 54, 128, 1, subframes=8) as r:
+            # Each group is weighted for its share of the whole exposure.
+            r.expose([a, b]*4, 0)
+            self.assertIn(8, r._turns[1][1])
+            self.assertEqual(r._turns[4], [7])
+
+    def test_faint_lamp_switch_does_not_pulse_the_key_light(self):
+        from ashen_core import Renderer
+
+        def pose(extra):
+            s = lighting_stage()
+            s.light(power=0, ambient=.025)
+            s.lamp((-1.65, -.7, 2.4), "#4099ff", power=6, radius=.001)
+            for j in range(8):
+                s.lamp((j-3, 2, 2), power=.00001 if j < 7 or extra else 0)
+            return s.scene, s.view
+
+        a, b = pose(False), pose(True)
+        with Renderer(96, 54, 128, 1, subframes=8) as r:
+            reference = r.render(*a).astype(float)
+            for pair in ([a, b], [b, a]):
+                actual = r.expose(pair*4, 0)
+                # Slight differences remain in the sampled shadow edges.
+                self.assertLess(np.abs(actual-reference).mean(), .1)
+
+    def test_steady_lamps_leave_room_for_whole_bulbs(self):
+        from ashen_core.renderer import _steady_lamps
+        # Two bright spots, fourteen bulbs and ten dim spots fill two
+        # turns exactly. Removing two dim spots lets both bright ones repeat.
+        maps = np.array([1]*2 + [6]*14 + [1]*8)
+        power = np.array([8, 7]+[1]*22)
+        sets = [list(range(9))+[16, 17, 18, 19], list(range(9, 16))+[20, 21, 22, 23]]
+        steady, groups = _steady_lamps(sets, maps, 48, power)
+        self.assertEqual(steady, [0, 1])
+        self.assertEqual(sorted(steady+groups[0]+groups[1]), list(range(24)))
+        for group in groups:
+            self.assertEqual(maps[steady+group].sum(), 48)
+        self.assertEqual(_steady_lamps(sets, maps, 48, np.ones(24)), ([], sets))
+        # One extra six-face bulb leaves no room for even one steady spot.
+        maps = np.array([1]+[6]*15)
+        sets = [list(range(8)), list(range(8, 16))]
+        self.assertEqual(_steady_lamps(sets, maps, 48, power), ([], sets))
+
+    def test_custom_shader_keeps_dark_lamp_slots(self):
+        from ashen_core import Renderer
+        from studio.direct import shader
+        s = lighting_stage()
+        s.light(power=0, ambient=0)
+        source = shader({"GLSL_MATERIAL": "aglow = vec3(view.room.x);"})
+        with Renderer(96, 54, 128, 1, subframes=4, source=source) as r:
+            empty = r.render(s.scene, s.view)
+            s.lamp((0, 0, 2), power=0)
+            lit = r.render(s.scene, s.view)
+            self.assertGreater(lit.mean(), empty.mean()+10)
+
     def test_shadow_flags_survive_draw_order(self):
         from ashen_core import Renderer
         from studio.direct import Stage
@@ -901,6 +1000,70 @@ class ScreenLighting(unittest.TestCase):
                 r.render(s.scene, s.view)
                 self.assertEqual(builds.call_count, 8)
                 self.assertTrue(sky.read() == clear)
+
+    def test_metal_and_glass_reflections_need_light_in_each_channel(self):
+        from ashen_core import Renderer
+        from studio.direct import Stage
+
+        def draw(r, env=(0, 0, 0), lamp=False, ambient=0, glass=False):
+            s = Stage(0, 1)
+            s.camera((0, -5, 1.7), (0, 0, .5), 43)
+            s.light(power=0, ambient=ambient, fog=0, horizon=env, zenith=env)
+            if lamp:
+                s.lamp((-1, -2, 2.5), "#ff0000", power=4)
+            for x, rough in ((-1.6, .02), (0, .55), (1.6, 1)):
+                s.add("sphere", "#ffffff", (x, 0, .95), .71, roughness=rough,
+                      transmission=float(glass), metallic=float(not glass))
+            s.water(color="#000000")
+            return r.render(s.scene, s.view, shadows=False)
+
+        for mode in ("raster", "reflections", "gi"):
+            with self.subTest(mode=mode), Renderer(160, 90, 128, 1, lighting=mode, gi_samples=1,
+                                                   subframes=2, bloom=0) as r:
+                for glass in (False, True):
+                    with self.subTest(glass=glass):
+                        # Allow one level of dither, including in the planar mirror.
+                        self.assertLessEqual(draw(r, glass=glass).max(), 1)
+                        for image in (draw(r, lamp=True, glass=glass), draw(r, env=(.62, 0, 0), glass=glass)):
+                            self.assertLessEqual(image[..., 1:].max(), 1)
+                            if not glass and mode != "raster":
+                                self.assertGreater(image[30, 80, 0], 20)
+                            self.assertGreater(image[:55, :, 0].max(), 20)
+                            self.assertGreater(image[71:, :, 0].max(), 20)
+                if mode != "raster":
+                    self.assertGreater(draw(r, ambient=.12)[30, 80, 1], 20)
+                self.assertEqual(r.ctx.error, "GL_NO_ERROR")
+
+    def test_sun_disk_fades_in_sky_and_reflection_panorama(self):
+        from ashen_core import Renderer
+        from studio.direct import Stage
+
+        s = Stage(0, 1)
+        s.camera((0, -4, 0), (0, 0, 0), 45)
+        # Keep a reflective surface in frame so High needs the panorama.
+        s.add("sphere", "#ffffff", (1, 0, 0), .4, metallic=1, roughness=.05)
+        for mode in ("raster", "gi"):
+            with self.subTest(mode=mode), Renderer(160, 90, 128, 1, lighting=mode, gi_samples=1,
+                                                   subframes=2, bloom=0) as r:
+                def draw(power, color=(1, 1, 1), direction=(0, 1, 0)):
+                    s.light(direction=direction, power=power, color=color, ambient=0, fog=0,
+                            horizon=(0, 0, 0), zenith=(0, 0, 0))
+                    image = r.render(s.scene, s.view, shadows=False)
+                    peaks = [image[45, 80, 0]]
+                    if mode == "gi":
+                        peaks.append(np.frombuffer(r.sky_panorama.read(), "f2")[::4].max())
+                    return image, peaks
+
+                lit, full = draw(2)
+                _, dim = draw(.4)
+                off, dark = draw(0)
+                for a, b, c in zip(full, dim, dark):
+                    self.assertGreater(a, b)
+                    self.assertGreater(b, c)
+                np.testing.assert_array_equal(draw(2, color=(0, 0, 0))[0], off)
+                np.testing.assert_array_equal(draw(0, direction=(0, -1, 0))[0], off)
+                np.testing.assert_array_equal(draw(2)[0], lit)
+                self.assertEqual(r.ctx.error, "GL_NO_ERROR")
 
     def test_animated_sky_hook_refreshes_panorama(self):
         from ashen_core import Renderer

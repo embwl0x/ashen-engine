@@ -92,6 +92,37 @@ def stage_source(parts, stage, defines=None):
     return text + parts[stage]
 
 
+def _steady_lamps(sets, maps, room, power):
+    """Use spare maps to keep the brightest lamps lit throughout the exposure."""
+    order = [k for group in sets for k in group]
+    turns = len(sets)
+    spare = room*turns - sum(maps[order])
+    bulbs = sum(maps[order] == 6)
+    steady = []
+    # Equal lights benefit equally from taking turns. Only spend extra
+    # shadow draws on lights brighter than the mean of the shadowed set.
+    mean = power[order].mean(dtype=float)
+    for k in order:
+        if power[k] <= mean:
+            break
+        # Each extra copy must fit without splitting a bulb's six faces.
+        spare -= maps[k]*(turns-1)
+        room -= maps[k]
+        bulbs -= int(maps[k] == 6)
+        if spare < 0 or bulbs > turns*(room//6):
+            break
+        steady.append(k)
+    if steady:
+        # Deal out whole bulbs first, then fill the gaps with spotlights.
+        sets = [[] for _ in sets]
+        load = [0]*turns
+        for k in sorted(order[len(steady):], key=maps.__getitem__, reverse=True):
+            j = load.index(min(load))
+            sets[j].append(k)
+            load[j] += maps[k]
+    return steady, sets
+
+
 def _explain(error, text, stage):
     """Point at the failing lines of a stage, so a shot author can fix their hook."""
     message = str(error).strip()
@@ -277,6 +308,8 @@ class Renderer:
             self._work = _SHADOW_WORK / (16 if describe(ctx.info)[1] else 1)  # a processor draws far fewer triangles
             self._parts, self._defines, self.programs = sections(source, kind), defines, {}
             default = sections(SOURCE.read_bytes())
+            # Python shots without hooks also supply the stock shader as bytes.
+            self._builtin_lighting = self._parts == default
             self._builtin_sky = all(stage_source(self._parts, stage) == stage_source(default, stage)
                                     for stage in PROGRAMS["sky"])
             # Depth-tested multisample sky draws can be slower on llvmpipe.
@@ -624,18 +657,32 @@ class Renderer:
             raise ValueError(f"Use up to {LAMPS} lamps with finite settings")
         self._load(geometry)
         area = *getattr(scene, "area_position", (0, 0, 0)), getattr(scene, "area_radius", 0)
+        dark = scene.sun.power == 0 or not color.any()
+        if self._builtin_lighting:
+            # Even an unlit bulb can take a shadow turn or shift the sample
+            # positions of a tube in dusty air. Custom hooks can read every slot.
+            if len(lamps):
+                active = lamps[:, 2, :3].any(axis=1)
+                if not active.all():
+                    lamps = lamps[active]
+            if area[3] > 0 and dark:
+                area = (0, 0, 0, 0)
         # An area emitter uses the lamp atlas instead. Keep geometry.sun
         # intact: it also tells the lamps whether there are shadow casters.
         sun = geometry.sun
-        if self._reuse_sun and (area[3] > 0 or scene.sun.power == 0):
+        if self._builtin_lighting and (area[3] > 0 or dark):
             sun = None
         light, levels = self._draw_sun(scene, camera, eye, geometry, i, sun)
         lamps, shade, shades = self._draw_lamps(lamps, area, geometry, i)
 
+        # Keep the established daylight disk above unit peak energy.
+        # Fade its halo and core together as the sun switches off.
+        sun_visibility = min(1., max(0., scene.sun.power * float(color.max())))
+
         def view(matrix, position, mirror_mode):
             # Same layout as CoreView in Core.metal and core.glsl, column-major matrices.
             values = np.zeros((VIEW_VECTORS, 4), "f4")
-            values[22, :2] = len(lamps), getattr(scene, "air", 0)
+            values[22, :3] = len(lamps), getattr(scene, "air", 0), sun_visibility
             values[23:27] = levels
             values[27:27+4*len(lamps)] = lamps.reshape(-1, 4)
             values[283:348], values[348] = shade, shades
@@ -665,7 +712,7 @@ class Renderer:
         # shaders can make it depend on position, time or subframe jitter.
         sky_key = None
         if self._screen and self._builtin_sky and not getattr(scene, "clouds", 0):
-            sky_key = (tuple(direction), tuple(horizon), tuple(zenith), getattr(scene, "stars", 0), total)
+            sky_key = (tuple(direction), tuple(horizon), tuple(zenith), getattr(scene, "stars", 0), total, sun_visibility)
         return self._draw(geometry, main, reflected, i, total, sky_key)
 
     def _load(self, geometry):
@@ -877,24 +924,36 @@ class Renderer:
         maps = np.where(lamps[:, 3, 3] >= .5, 1, 6)
         # A cone can widen past the one-map cutoff between subframes.
         layout = maps.tobytes(), area[3] > 0
+        room = ROW*ROWS-6*(area[3] > 0)
+        turns = max(1, total//4)
+        # When every lamp contributes on every sample, let the brightest
+        # ones keep the limited shadow slots as they fade up and down.
+        # Multi-turn groups must stay stable for their exposure weights.
+        if self._builtin_lighting and turns == 1 and 6*len(maps) > room and maps.sum() > room:
+            layout += (lamps[:, 2, :3].max(axis=1).tobytes(),)
         if self._turns[0] != layout:
-            room, sets, left = ROW*ROWS-6*(area[3] > 0), [[]], []
-            for k in np.argsort(-lamps[:, 2, :3].max(axis=1), kind="stable"):
+            sets, left = [[]], []
+            power = lamps[:, 2, :3].max(axis=1)
+            for k in np.argsort(-power, kind="stable"):
                 if sum(maps[sets[-1]])+maps[k] > room:
-                    if len(sets) == max(1, total//4):
+                    if len(sets) == turns:
                         left.append(k)
                         continue
                     sets.append([])
                 sets[-1].append(k)
-            work = 1.5*geometry.sizes[geometry.shades].sum()/3*max(1, len(lamps)/len(sets)+(area[3] > 0))
-            self._turns = layout, sets, left, int(np.clip(self._work/max(1., work), len(sets), total))
-        _, sets, left, parts = self._turns
+            steady = []
+            if self._builtin_lighting and len(sets) > 1:
+                steady, sets = _steady_lamps(sets, maps, room, power)
+            count = len(steady) + (len(lamps)-len(steady))/len(sets)
+            work = 1.5*geometry.sizes[geometry.shades].sum()/3*max(1, count+(area[3] > 0))
+            self._turns = layout, sets, left, int(np.clip(self._work/max(1., work), len(sets), total)), steady
+        _, sets, left, parts, steady = self._turns
         part = i*parts//total
         turn = part % len(sets)
-        mine = sorted(sets[turn])
+        mine = steady + sorted(sets[turn])
         share = total/sum(j*parts//total % len(sets) == turn for j in range(total))
         lamps, maps = lamps[mine+left].copy(), maps[mine]
-        lamps[:len(mine), 2, :3] *= share
+        lamps[len(steady):len(mine), 2, :3] *= share
         # Each look comes from another point of the lamp. What lies between them is softened.
         looks = len(range(turn, parts, len(sets)))
         at = part//len(sets)
