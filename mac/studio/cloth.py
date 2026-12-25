@@ -4,8 +4,10 @@ from functools import cache
 from pathlib import Path
 
 import numpy as np
+from ashen_core import Material
 from scipy import sparse
 
+from .schema import Problem
 from .sculpt import Figure
 
 LIBRARY = Path(__file__).resolve().parents[2] / ".build/ashen.dylib"
@@ -30,6 +32,14 @@ def _native():
     return call
 
 
+def rows(value, wide, count, name, message):
+    """A fresh array the native side can read `count` whole rows of. It keeps what it had when the caller changes theirs."""
+    a = np.array(value, "f4")
+    if a.size % wide or count is not None and a.size != count*wide:
+        raise Problem(name, message)
+    return a.reshape(-1, wide)
+
+
 class Cloth:
     """A sheet or a bundle of strands.
 
@@ -43,18 +53,22 @@ class Cloth:
                  damping=.6, grip=.3, gust=.35, floor=-1e9):
         self.p = np.array(points, "f4", order="C")
         self.v = np.zeros_like(self.p)
-        self.links = np.ascontiguousarray(links, "u4")
-        self.faces = np.zeros((0, 3), "u4") if faces is None else np.ascontiguousarray(faces, "u4")
-        self.freedom = np.ones(len(self.p), "f4") if freedom is None else np.ascontiguousarray(freedom, "f4")
+        if self.p.ndim != 2 or self.p.shape[1] != 3:
+            raise Problem("cloth.points", "Give particles as N rows of x, y, z")
+        self.links = np.ascontiguousarray(links, "u4").reshape(-1, 2)
+        self.faces = np.zeros((0, 3), "u4") if faces is None else np.ascontiguousarray(faces, "u4").reshape(-1, 3)
+        if max(self.links.max(initial=0), self.faces.max(initial=0)) >= len(self.p):
+            raise Problem("cloth.links", f"Links and faces count particles from 0 to {len(self.p)-1}")
+        self.freedom = np.ones(len(self.p), "f4") if freedom is None else rows(freedom, 1, len(self.p), "cloth.freedom", f"Give one number for each of the {len(self.p)} particles").ravel()
         self.give = np.ascontiguousarray(np.broadcast_to(np.float32(give), len(self.links)))
         self.rest = np.linalg.norm(self.p[self.links[:, 0]]-self.p[self.links[:, 1]], axis=1).astype("f4")
         self.weight, self.lift, self.damping, self.grip, self.gust, self.floor = weight, lift, damping, grip, gust, floor
         self.pins, self.bodies = self.p.copy(), None
 
     def step(self, time, seconds, *, pins=None, bodies=None, wind=(0, 0, 0), steps=24):
-        pins = self.pins if pins is None else np.ascontiguousarray(pins, "f4")
-        bodies = np.zeros((0, 8), "f4") if bodies is None else np.ascontiguousarray(bodies, "f4")
-        before = bodies if self.bodies is None else self.bodies
+        pins = self.pins if pins is None else rows(pins, 3, len(self.p), "cloth.pins", f"Give x, y, z for each of the {len(self.p)} particles")
+        bodies = rows(() if bodies is None else bodies, 8, None, "cloth.bodies", "A body is eight numbers: ax, ay, az, radius, bx, by, bz, radius")
+        before = bodies if self.bodies is None or len(self.bodies) != len(bodies) else self.bodies       # one that comes or goes has not moved
         at = lambda a: a.ctypes.data
         s = _Step(len(self.p), len(self.links), len(self.faces), len(bodies), at(self.p), at(self.v),
                   at(self.freedom), at(self.pins), at(pins), at(self.links), at(self.rest), at(self.give),
@@ -66,7 +80,6 @@ class Cloth:
             raise ValueError("The cloth came apart. Use more steps or a gentler wind")
         return self.p
 
-
     def record(self, seconds, *, wind=(0, 0, 0), pins=None, bodies=None, rate=60, steps=24, settle=1.):
         """Run the whole motion once and return a function of time.
 
@@ -76,6 +89,7 @@ class Cloth:
         at = lambda value, t: value(t) if callable(value) else value
         first = round(settle*rate)
         frames = np.empty((round(seconds*rate)+3, len(self.p), 3), "f4")
+        frames[0] = self.p                                         # what came before the first frame, when it does not settle
         for i in range(-first, len(frames)-1):
             t = max(i, 0)/rate
             p = self.step(i/rate, 1/rate, pins=at(pins, t), bodies=at(bodies, t), wind=at(wind, t), steps=steps)
@@ -99,11 +113,14 @@ def weave(points, quads, *, stretch=1e-8, shear=3e-7, bend=9e-6):
     diagonal = np.concatenate((q[:, [0, 2]], q[:, [1, 3]]))
     both = np.concatenate((edges, edges[:, ::-1]))
     near = sparse.csr_matrix((np.ones(len(both)), both.T), (len(p),)*2)
+    span = sparse.csr_matrix((np.linalg.norm(p[both[:, 0]]-p[both[:, 1]], axis=1), both.T), near.shape)
     two = sparse.triu(near @ near, 1).tocoo()
     far = np.column_stack((two.row, two.col))
-    # Only straight across a particle, never around a corner.
-    span = np.linalg.norm(p[edges[:, 0]]-p[edges[:, 1]], axis=1).mean()
-    far = far[np.linalg.norm(p[far[:, 0]]-p[far[:, 1]], axis=1) > 1.75*span]
+    # Only straight across a particle, never around a corner. There a quad has them both, or it is far shorter than along the edges.
+    way = np.asarray((near @ span+span @ near)[two.row, two.col]).ravel()/two.data
+    across = sparse.csr_matrix((np.ones(2*len(diagonal)), np.concatenate((diagonal, diagonal[:, ::-1])).T), near.shape)
+    corner = np.asarray(across[two.row, two.col]).ravel() > 0
+    far = far[~corner & (np.linalg.norm(p[far[:, 0]]-p[far[:, 1]], axis=1) > .875*way)]
     links = np.concatenate((edges, diagonal, far))
     give = np.repeat((stretch, shear, bend), (len(edges), len(diagonal), len(far)))
     order = np.random.default_rng(0).permutation(len(links))
@@ -143,8 +160,9 @@ class Fabric:
         self.corners = np.concatenate((t.reshape(-1), (t[:, ::-1]+n).reshape(-1),
                                        np.stack((s, s+2*m, s+m, s+m, s+2*m, s+3*m), 1).reshape(-1))).astype("u4")
 
-    def mesh(self, points, color):
-        """color is linear RGB."""
+    def mesh(self, points, color, *, roughness=.85, metallic=0):
+        """color is hex or linear RGB. The mesh carries its own finish, so give it here and not to s.add."""
+        color = Material(color).linear_rgb() if isinstance(color, str) else color
         unit = lambda v: v/np.maximum(np.linalg.norm(v, axis=1, keepdims=True), 1e-12)
         p, t, a, b = self.smooth @ np.asarray(points, "f4"), self.tri, self.a, self.b
         n = unit(self.spread @ np.cross(p[t[:, 1]]-p[t[:, 0]], p[t[:, 2]]-p[t[:, 0]]))
@@ -152,7 +170,7 @@ class Fabric:
         side = unit(np.cross(p[b]-p[a], n[a]+n[b]))
         points = np.concatenate((out, back, out[a], back[a], out[b], back[b]))
         surface = np.zeros((len(points), 6), "f4")
-        surface[:, :3], surface[:, 3] = color, .85
+        surface[:, :3], surface[:, 3], surface[:, 4] = color, roughness, metallic
         return Figure(points, np.concatenate((n, -n, side, side, side, side)), surface, self.corners)
 
 
