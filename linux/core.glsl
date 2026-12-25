@@ -1253,10 +1253,11 @@ vec3 coreThrough(vec3 p, vec3 v, vec3 dir, vec3 facing, vec3 tint, float wall, b
         if (dot(bent, bent) > .1) way = bent;
     }
     bool exiting = backFace && !hollow && thick.g == 1.0;
+    vec3 reflected = coreMirror(p, v, facing, rough, exiting);
     if (exiting) {
         path = far;
         way = refract(-v, facing, 1.5);
-        if (dot(way, way) < .1) return glassFilter(tint, path) * coreMirror(p, v, facing, rough, true);
+        if (dot(way, way) < .1) return glassFilter(tint, path) * reflected;
     } else if (!hollow) at += dir * path;
     vec3 hit = coreTrace(at + way * (.002 * far), way, 8.0 * far, 64, coreShuffle(gl_FragCoord.yx + 9.0, view.shutter.z)), behind = coreMissed(at, way, rough);
     vec4 clip = view.camera * vec4(at + way * 1000.0 * far, 1.0);
@@ -1266,7 +1267,6 @@ vec3 coreThrough(vec3 p, vec3 v, vec3 dir, vec3 facing, vec3 tint, float wall, b
     if (clip.w > 0.0) behind = mix(behind, coreTaken(clamp(uv, 0.0, 1.0), lod), smoothstep(0.0, .06, min(edge.x, edge.y)));
     behind = mix(behind, coreTaken(hit.xy, lod), hit.z);
     vec3 filterColor = glassFilter(tint, path);
-    vec3 reflected = coreMirror(p, v, facing, rough, exiting);
     if (exiting) return filterColor * mix(behind, reflected, fresnel);
     return mix(behind * filterColor * pow(1.0 - fresnel, hollow ? 3.0 : 1.0), reflected, fresnel);
 }
