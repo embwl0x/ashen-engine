@@ -138,7 +138,7 @@ What stays here:
 - The sun, the sky, lamps, sparks, smoke, dust and spray.
 - A `person` from a JSON scene, water, reeds and a place from a picture come along as they stand at the start. A sculpture made with `--start person` has bones and walks.
 - A material that changes during a scene keeps how it starts, and a camera that zooms keeps its first zoom.
-- A `.usdz` has no face shapes and no cameras. Glass is only see-through there.
+- A `.usdz` has no face shapes and no cameras. A scene where only the camera moves keeps still there. Glass is only see-through there.
 - The move `turn`, which only changes the way a figure faces.
 - There is no `.fbx`. Blender opens the `.glb` and saves one.
 

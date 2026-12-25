@@ -208,6 +208,14 @@ def track(clip, node, times, rest, move=None, turn=None, size=None):
         elif np.abs(w[0]-still).max() > near: clip.tracks.append((node, word, times[:1], w[:1].astype("f4")))
 
 
+def instants(c):
+    """When to look at a clip of a model: at each of its keys, just before every jump, and between keys that lie far apart."""
+    long = float(c.length); at = c.t-c.begin; i = np.flatnonzero(np.diff(c.v)); jump = np.r_[at[i+1][c.mode[i] == 0], at[i][c.mode[i] == 3]]-1e-4
+    keys = np.unique(np.clip(np.r_[0, at, jump, long], 0, long)); keys = keys[np.r_[True, np.diff(keys) > 1e-5]]; most = 9000
+    if len(keys) > most: keys = np.linspace(0, long, most+1)
+    many = np.maximum(1, np.ceil(np.diff(keys)*min(RATE, most/long)-.3)); return np.interp(np.arange(many.sum()+1), np.r_[0, np.cumsum(many)], keys)
+
+
 # ---- what there is to take out ------------------------------------------------------------------------------
 class Out:
     """A stage being filled, and what could not come along."""
@@ -285,7 +293,7 @@ class Out:
             else: node = stage.add(q["name"], spot[i], mesh=meshes[key], **matrix(M.own[i]))
             if q["bent"] and f"{k}.steps" in M.arrays: shaped.append((node, k)); w = self.amounts(M, k, rest); stage.nodes[node].shapes = tuple(w) if w.any() else ()
         play = lambda clip, times, settings: self.played(M, spot, own, shaped, clip, times, settings) if needs else None
-        for c in M.clips if clips and needs else (): out = Clip(c.name, float(c.length), loop=False); play(out, np.linspace(0, c.length, int(np.clip(np.ceil(c.length*RATE), 1, 9000))+1), lambda t, c=c: M.settings(t, [dict(clip=c.name, loop=False)])); stage.clips.append(out)
+        for c in M.clips if clips and needs else (): out = Clip(c.name, float(c.length), loop=False); play(out, instants(c), lambda t, c=c: M.settings(t, [dict(clip=c.name, loop=False)])); out.tracks = out.tracks or [(root, "move", np.float32([0, c.length]), np.zeros((2, 3), "f4"))]; stage.clips.append(out)      # one that holds still is a clip too
         return root, play
 
     def played(self, M, spot, own, shaped, out, times, settings):
@@ -295,9 +303,9 @@ class Out:
         rest = np.stack([q[3] for q in now]); shown = rest[:, len(M.shapes):][:, :len(M.nodes)]
         if (np.ptp(shown, axis=0) > 0).any(): self.say("Parts that appear and vanish during a clip stay in sight.")
         for node, k in shaped:
-            steps = M.arrays[f"{k}.steps"]; w = np.zeros((len(times), len(steps)), "f4");
+            w = np.zeros((len(times), len(M.arrays[f"{k}.steps"])), "f4"); still = self.stage.nodes[node].shapes or 0
             for a, row in enumerate(rest): w[a] = self.amounts(M, k, row)
-            if np.abs(w).max(initial=0) > 1e-4: out.tracks.append((node, "shapes", f, w))
+            if np.abs(w-still).max(initial=0) > 1e-4: out.tracks.append((node, "shapes", f, w))
 
     def amounts(self, M, k, rest):
         """How much of each shape of a mesh it wears."""
@@ -494,17 +502,19 @@ def export(what, format="glb", triangles=None, full=False, move=None, kind=None,
         chosen = kind or next(iter(found)); take = found[chosen]
     file = HOME/f"{name if isinstance(what, dict) or len(found) < 2 else name+'-'+chosen}.{format}"
     if any(p.is_symlink() for p in (HOME, file)): raise Problem("name", "Use a local, unlinked takes/exports directory")
-    take(out); stage = out.stage; clips = {c.name: c for c in stage.clips}; plays = None
+    take(out); stage = out.stage; clips = {c.name: c for c in stage.clips}; plays = stage.clips
     if not stage.triangles: raise Problem("name", f"Nothing in {name} has a surface another program could show")
     out.has(clips)
-    if format == "usdz" and clips:
-        plays = clips.get(move) or clips.get("walk") or stage.clips[0]
-        if len(clips) > 1: out.say(f"A .usdz plays one clip, and this one plays {plays.name}. Choose another with move, or take a .glb, which holds all of them.")
-    if format == "usdz" and any(n.eye for n in stage.nodes): out.say("Cameras come along in a .glb only.")
+    if format == "usdz":
+        can = {k: c for k, c in clips.items() if usd.played(stage, c)}; k = move or ("walk" if "walk" in can else next(iter(can), None)); plays = [can[k]] if k in can else []
+        if clips and not plays: out.say(f"A .usdz cannot show what moves in {k or name}, so this one keeps still.")
+        elif len(can) > 1: out.say(f"A .usdz plays one clip, and this one plays {k}. Choose another with move, or take a .glb, which holds all of them.")
+        if any(what == "shapes" for c in stage.clips for _, what, *_ in c.tracks): out.say("A .usdz from here has no shapes to blend, so a face keeps still. A .glb has them.")
+        if any(n.eye for n in stage.nodes): out.say("Cameras come along in a .glb only.")
     HOME.mkdir(parents=True, exist_ok=True)
-    with whole(file) as new: size = glb.write(stage, new) if format == "glb" else usd.write(stage, new, plays, out.say)
+    with whole(file) as new: size = glb.write(stage, new) if format == "glb" else usd.write(stage, new, next(iter(plays), None), out.say)
     same = {**({"kind": kind} if kind else {}), **({"move": move} if move else {})}; other = next(f for f in FORMATS if f != format); lighter = stage.triangles < out.whole*.98
     return {"file": str(file), "opens": f"This .{format} {FORMATS[format]}.", "kind": chosen, "size_mb": round(size/1e6, 2), "triangles": stage.triangles,
             **({"lighter": f"It has {stage.triangles:,} triangles instead of the {out.whole:,} Ashen draws, a size other programs like. Its fine shape is in its pictures. `full` takes every one along, or choose a number with triangles.", "full": ask(format=format, **same, full=True)} if lighter else {}),
-            "bones": stage.bones, "clips": [{"name": c.name, "seconds": round(c.seconds, 3), **({"loop": True} if c.loop else {}), **({"metres_per_second": c.speed} if c.speed else {})} for c in ([plays] if plays else stage.clips)],
+            "bones": stage.bones, "clips": [{"name": c.name, "seconds": round(c.seconds, 3), **({"loop": True} if c.loop else {}), **({"metres_per_second": c.speed} if c.speed else {})} for c in plays],
             "left_behind": out.left, "also": ask(format=other, **same), "seconds": round(perf_counter()-begun, 1)}
