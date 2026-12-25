@@ -141,9 +141,10 @@ Set `objects.hero.person.grasp` to a list like this for a prop called `cup`.
 ```
 
 - Use `left`, `right` or both from the character's perspective. Each point is the grip center in the prop's coordinates before scale, rotation and translation. The default mug handle is at `[0.11,0,0.08]`. Use `[0.215,0,0.08]` and `[-0.215,0,0.08]` for the carrier's left and right grips.
-- `start` and `end` bound the full hold in seconds. Allow `blend` seconds before and after it for reaching and releasing, default 0.55. Keep the prop still until the fingers close and return it to the surface before they open. Leave both blend intervals clear of other holds on that hand.
-- The wrist, palm and fingers follow the target during the hold. Outside the blend they return to the directed pose. Seated characters rest their hands on the thighs unless directed otherwise.
-- Inspect `framing.hero.grasps.left` or `.right` for `phase`, `target_m`, `curl`, `held` and `error_m`. Compare the target with `joints.left_grip_center` or `right_grip_center`. During a full hold a gap of 1 mm or more counts as a miss. Move the prop closer or adjust the body placement when the arm reaches its limit.
+- `start` and `end` bound the full hold in seconds. Allow `blend` seconds before and after it for reaching and releasing, default 0.55. Keep the prop still until the fingers close and return it to the surface before they open. Leave both blend intervals clear of other holds on that hand. Give something low or far a longer `blend`, about 0.9, because the whole body has to get there.
+- The character leans, turns, bends the knees and reaches as far as needed, so the prop can be on the floor, a coffee table or a shelf. A free hand rests on the thigh. Feet stay where they are, so stand the character 0.4 to 0.6 m from the prop. About 0.75 m is the furthest for the floor and 0.4 m for a shelf above the head.
+- The wrist, palm and fingers follow the target during the hold. Outside the blend the body and the hand return to the directed pose. Seated characters rest their hands on the thighs unless directed otherwise.
+- Inspect `framing.hero.grasps.left` or `.right` for `phase`, `target_m`, `curl`, `held` and `error_m`. Compare the target with `joints.left_grip_center` or `right_grip_center`. During a full hold a gap of 1 mm or more counts as a miss. Move the prop closer or the character nearer when it is out of reach.
 - The render result and receipt report `grasp_summary` per character, hand and prop. Check `samples`, `missed`, `max_error_m` and `worst_at`. These count sampled poses during full holds, including shutter samples. A missing entry means no full hold was sampled. The measured gap is between grip centers. Check the actual fingers and clearances in a close-up.
 
 In Python add the named prop before calling `s.person`. Read the result on the returned instance's `grasps` attribute.
@@ -160,7 +161,7 @@ def build(s, t):
     s.camera((0.82,-1.35,1.39), (0.13,-0.38,1.1), 26)
 ```
 
-The curl assumes an upright handle about 18 mm thick at default character height. The palm faces the middle of the prop and the hand turns around the handle toward the arm. A handle works for either hand and from most sides. When it points away from the character, the arm has to reach further. Turn the prop or move it closer if `held` is false. The handle follows the object's rotation. Other rigid props can supply their own points. A grasp does not simulate force, gravity or finger collisions. Unusual scales and orientations need visual review.
+The curl assumes an upright handle about 18 mm thick at default character height. A handle works for either hand and from any side, upright, tilted or lying down. The hand takes it the way that is easiest for the wrist when the hold starts, and keeps that way until it lets go. So start the hold with the prop as it is picked up. A prop that turns a long way in the hand bends the arm with it. The handle follows the object's rotation. Other rigid props can supply their own points. A grasp does not simulate force, gravity or finger collisions. Unusual scales and orientations need visual review.
 
 ### Change a build and gesture
 

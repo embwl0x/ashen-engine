@@ -160,7 +160,7 @@ def check_axes(data):
 
 class Shot:
     def __init__(self, data, ready=None, apart=()):
-        self.written, self.asking, self.spots, self.carriers = data, [], {}, {}
+        self.written, self.asking, self.spots, self.carriers, self.grips = data, [], {}, {}, {}
         self.data = data = check(data, self.where, apart)       # as it is drawn, with every group and copy laid out
         by_way = [v for v in data.get("tracks",{}).values() if isinstance(v,ways.Track)]
         if not by_way:
@@ -356,8 +356,8 @@ class Shot:
             wind = blown(lambda t: sample(keys,t,self.data.get("ease")=="smooth"),time)
         return np.linalg.solve(carry(time)[0],[*wind,0.]) if any(wind) else None, carry if carry.moves else None
 
-    def stand(self, scene, p, time, wind, only=None):
-        """Put everything into a scene as it is posed at a moment, or only one thing."""
+    def stand(self, scene, p, time, wind, only=None, asked=False):
+        """Put everything into a scene as it is posed at a moment, or only one thing. When `asked`, it ends where a character reaches for something."""
         materials = {k: Surface(**m) for k, m in p["materials"].items()}
         def transform(name):
             prop = p["objects"][name]
@@ -387,7 +387,7 @@ class Shot:
                 mesh = mesh.build(time,opts,holds,wind=wind,
                                   ground=(self.meshes[ground],*transform(ground)) if ground else None,
                                   position=item.get("position",[0,0,0]),rotation=rotate(*item.get("rotation",())),
-                                  scale=item.get("scale",1))
+                                  scale=item.get("scale",1),grip=None if asked else self.grip(key))
             if item["shape"] == "model":
                 made = self.models[key]
                 parts, nodes = modeled[key] = made.at(time,item.get("clip"),item.get("shapes"),item.get("pose"))
@@ -488,18 +488,32 @@ class Shot:
             self.asking.append(whole)
             try:
                 if many == [whole] and whole in self.meshes:              # posed with what it stands on and holds, and with nothing that may be following it
-                    person = self.data["objects"][whole].get("person",{})
-                    near = [*(f"objects.{k}." for k in (whole,person.get("ground"),*(g["prop"] for g in person.get("grasp",[]))) if k),
-                            *(f"groups.{k}." for k in self.data.get("layout",{}).get(whole,()) if isinstance(k,str))]
-                    p = pose(dict(self.data,tracks={k:v for k,v in self.data.get("tracks",{}).items() if k.startswith(("light.wind",*near))}),t)
-                    dynamics.apply_drops({k:v for k,v in self.drops.items() if f"objects.{k}." in near},p,t)
-                    one = self.stand(Scene(),p,t,p["light"].get("wind",[0.,0.]),whole)
+                    one = self.alone(whole,t)
                 else:
                     one = None
                 self.spots[name,t] = point(self.joints(whole,one,detail,"$.tracks"),detail)
             finally:
                 self.asking.pop()
         return self.spots[name,t]
+
+    def alone(self, name, t, asked=False):
+        """One thing at a moment, with what it stands on and holds posed around it."""
+        person = self.data["objects"][name].get("person",{})
+        near = [*(f"objects.{k}." for k in (name,person.get("ground"),*(g["prop"] for g in person.get("grasp",[]))) if k),
+                *(f"groups.{k}." for k in self.data.get("layout",{}).get(name,()) if isinstance(k,str))]
+        p = pose(dict(self.data,tracks={k:v for k,v in self.data.get("tracks",{}).items() if k.startswith(("light.wind",*near))}),t)
+        dynamics.apply_drops({k:v for k,v in self.drops.items() if f"objects.{k}." in near},p,t)
+        return self.stand(Scene(),p,t,p["light"].get("wind",[0.,0.]),name,asked)
+
+    def grip(self, name):
+        """How a character holds things through this shot."""
+        from .grasp import Asked, Grip
+        def ask(t):
+            try:
+                self.alone(name,min(max(t,0),self.data["duration"]),True)
+            except Asked as found:
+                return found.args
+        return self.grips.setdefault(name,Grip(ask))
 
     def focused(self, scene, camera, word, time):
         if word:

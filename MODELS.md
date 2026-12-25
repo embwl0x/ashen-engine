@@ -119,6 +119,7 @@ Give the name of a sculpture, a figure from pictures, a model or a scene, a save
 
 - Walk and run stay on the spot, as game engines expect. `metres_per_second` says how fast to move the figure so that its feet do not slide. In a scene it covers the ground itself.
 - A sculpture or figure is made lighter by itself: about 100,000 triangles, and as many again for hair. The fine shape stays in a picture. Choose another size with `--triangles 30000`, or take every triangle and strand with `--full`.
+- Skin closed in under clothes is left out, so it can’t come through them when the person moves. To take the clothes off or change them in another program, use `--full`, which keeps it.
 - If two things share a name, say which with `--kind sculpture`, `figure`, `model` or `scene`.
 - Over MCP call `ashen_export` with `{"name": "sam", "format": "usdz"}`.
 
