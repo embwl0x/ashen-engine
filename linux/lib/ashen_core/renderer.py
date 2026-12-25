@@ -177,6 +177,7 @@ class Renderer:
             raise ValueError("Lens focus requires a positive aperture and multiple subframes")
         if not 0 <= detail <= 1 or (bloom is not None and not 0 <= bloom <= 1):
             raise ValueError("Bloom and detail must be in [0,1]")
+        self._reuse_sun = source is None  # A custom caster may read other uniforms.
         self._size = (width, height)
         self._screen = {"raster": 0, "reflections": 1, "gi": 2}[lighting]
         # Screen-space passes read one depth and normal per pixel. The subframe
@@ -614,27 +615,43 @@ class Renderer:
         point of its disc and another moment, as often as the size of the scene allows."""
         sun, total = geometry.sun, self._subframes
         if not i:
-            self._sunlit, self._sun_parts = None, 0
+            self._sun_parts = 0
         if sun is None:
             return np.eye(4), [(1, 1, 0, 0)]+[(0, 0, 2, 2)]*3
         fit = lambda *part: sun.fit(scene, eye, camera.target, camera.fov, self.width/self.height, self._shadow, *part)
+        initial = None
         if not self._sun_parts:
-            near = fit()[2]
+            initial = fit()
+            near = initial[2]
             work = float((sun.triangles*(1+(near >> 1 & 1)+(near >> 2 & 1)+(near >> 3 & 1))).sum())
             self._sun_parts = int(np.clip(self._work/max(1., work), 1, total))
         part = i*self._sun_parts//total
-        if self._sunlit != (part, id(geometry)):
-            self._light = fit(part, self._sun_parts)
-            self._sunlit, (light, levels, within) = (part, id(geometry)), self._light
+        key = part, tuple(scene.sun.direction), getattr(scene, "softness", .27)
+        if not i or self._sunlit != key:
+            light, levels, within = initial if initial is not None and self._sun_parts == 1 else fit(part, self._sun_parts)
+            # _load invalidates all four maps when the geometry changes.
+            # With the same light matrix, camera motion can move just the
+            # closer maps. Check caster membership too at rounded tile edges.
+            reuse = self._reuse_sun and self._sunlit is not None and np.array_equal(light, self._light[0])
+            self._sunlit = None
             ctx, size = self.ctx, self._shadow
             ctx.enable_only(gl.DEPTH_TEST)
             ctx.depth_func = "<"
             self.shadow_target.use()
-            self.shadow_target.clear(0, 0, 0, 0, depth=1)
+            if not reuse:
+                self.shadow_target.clear(0, 0, 0, 0, depth=1)
             for k, level in enumerate(levels):
-                if not k or level[0]:
-                    ctx.viewport = size*(k & 1), size*(k >> 1), size, size
-                    self._cast(geometry, geometry.casts, (within >> k & 1) > 0, light, level)
+                if not level[0]:
+                    continue
+                if reuse and np.array_equal(level, self._light[1][k]) and (
+                        not k or not np.any((within ^ self._light[2]) & (1 << k))):
+                    continue
+                ctx.viewport = size*(k & 1), size*(k >> 1), size, size
+                if reuse:
+                    self.shadow_target.clear(depth=1, viewport=ctx.viewport)
+                self._cast(geometry, geometry.casts, (within >> k & 1) > 0, light, level)
+            self._light = light, levels, within
+            self._sunlit = key
         return self._light[:2]
 
     def _lamp_atlas(self, count):

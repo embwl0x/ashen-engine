@@ -107,6 +107,43 @@ class ShadowBatches(unittest.TestCase):
         eligible[[4, 12]] = True
         self.assertEqual(_runs(chosen, starts, sizes, 1, eligible), [(3, 39)])
 
+    def test_frozen_geometry_follows_moving_sun(self):
+        from ashen_core import Renderer
+        from studio.direct import Stage
+        token = object()
+        poses = []
+        for sign in (-1, 1):
+            s = Stage(0, 1)
+            s.camera((0, -7, 4), (0, 0, .5), 45)
+            s.add("box", "#cccccc", (0, 0, -.1), (5, 5, .1))
+            s.add("box", "#dd7111", (0, 0, .7), (.22, .22, .7))
+            s.light(direction=(sign*1.5, -.8, 1), power=3, softness=0, ambient=.14)
+            s.scene._static_token = token
+            poses.append((s.scene, s.view))
+        with Renderer(160, 90, 256, 1, subframes=2) as r:
+            r._work = 1  # Force both subframes into one shadow budget interval.
+            actual = r.expose(poses, 0)
+            for scene, _ in poses:
+                scene._static_token = None
+            np.testing.assert_array_equal(actual, r.expose(poses, 0))
+
+    def test_camera_move_reuses_only_unchanged_sun_maps(self):
+        from unittest.mock import patch
+        from ashen_core import Renderer
+        s = lighting_stage()
+        s.add("box", "#555555", (80, 80, 0), 1)
+        s.scene._static_token = object()
+        with Renderer(160, 90, 256, 1) as r, patch.object(r, "_cast", wraps=r._cast) as cast:
+            r.render(s.scene, s.view)
+            count = cast.call_count
+            self.assertGreater(count, 1)
+            s.camera((2, -3, 1.2), (0, .6, .4), 50)
+            moved = r.render(s.scene, s.view)
+            self.assertGreater(cast.call_count, count)
+            self.assertLess(cast.call_count, 2*count)
+            s.scene._static_token = None
+            np.testing.assert_array_equal(moved, r.render(s.scene, s.view))
+
     def test_lamp_maps_follow_the_pose(self):
         from ashen_core import Renderer
         from ashen_core.renderer import ROW, ROWS
