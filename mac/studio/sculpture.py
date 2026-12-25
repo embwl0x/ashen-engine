@@ -383,6 +383,8 @@ def bound(doc, made):
     """Which bones move every point of every part. A part follows the bones that were found in it and what they grow
     on. One without bones goes with the part it sits on, and all that is worn or grown follows what is under it."""
     parts, m = expand(doc); bones, *_ = boned(doc); s = rig.skeleton(bones); c = clay(parts, m); own = [n for n in c.names if "/" not in n and not parts[n].get("worn") and parts[n].get("from") != "shoes"]
+    for l in s.limbs:                                                    # a bone somebody gave belongs to the part it lies deepest in
+        if own and not l.of and l.kind not in ("eye", "lid"): deep = {n: float(np.median(c.distance(n, l.line, 0.))) for n in own}; n = min(deep, key=deep.get); l.of = n if deep[n] < 0 else None
     at = lambda n: s.start[s.named[n]]; lids = [(n, 1 if n.startswith("left") else -1) for n in s.named if s.limbs[s.named[n]].kind == "lid"]; out, tied = {}, {}; homes = [n for n in own if any(l.of == n and l.kind not in ("eye", "lid") for l in s.limbs)]
 
     tree = lru_cache(maxsize=None)(lambda n: cKDTree(made[n][0][::3]))
@@ -456,10 +458,17 @@ def bound(doc, made):
             for k in range(piece.max()+1):
                 at_ = np.flatnonzero(piece == k); b = below[near[at_[np.argsort(far[at_])[:max(3, len(at_)//20)]]]*3]; w = np.zeros(s.start[-1], "f4"); np.add.at(w, b["bone"].ravel(), b["weight"].ravel().astype("f4")); W[at_] = w/w.sum()
             out[n] = to.bind(p, W); continue
-        hard = q.get("look", "matte") in ("metal", "gloss"); out[n] = np.zeros(len(p), BIND); piece, whose = pieced(n)
+        hard = q.get("whole") or q.get("look", "matte") in ("metal", "gloss"); out[n] = np.zeros(len(p), BIND); piece, whose = pieced(n)
         for k, own_ in whose.items():
             to = binding(k)
-            if hard: out[n][own_] = to.bind(p[own_], whole=np.unique(piece[own_], return_inverse=True)[1]); continue
+            if hard:                                                     # a hard piece turns whole, with the bone that lies in it if there is one. One that holds several limbs is a body, and bends
+                names, one = np.unique(piece[own_], return_inverse=True); W = to.weights(p[own_]); held_ = {}
+                for l in limbs_of(n) if k == n else (): j = np.bincount(piece[tree(n).query(l.line)[1]*3]).argmax(); held_.setdefault(int(np.searchsorted(names, j)), []).append(l)
+                bends = np.zeros(len(names), bool) if q.get("whole") else to.jointed(p[own_], one, len(names), np.stack([np.bincount(one, w, len(names)) for w in W.T], 1)/np.bincount(one)[:, None])
+                for j, some in held_.items():
+                    bends[j] |= len(some) > 1 and not q.get("whole")
+                    if not bends[j]: a = s.named[max(some, key=lambda l: l.wide.mean()*len(l.joints)).name]; a = np.arange(s.start[a], s.start[a+1]); W[one == j] = np.eye(W.shape[1], dtype="f4")[a[W[one == j][:, a].sum(0).argmax()]]
+                out[n][own_] = to.bind(p[own_], W, whole=one, bends=bends); continue
             for i in range(0, len(own_), 400000):
                 at_ = own_[i:i+400000]; v = p[at_]; W = to.weights(v); mid = None
                 if q.get("from") == "body": W, mid = with_lids(W, v)

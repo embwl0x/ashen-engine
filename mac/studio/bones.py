@@ -284,12 +284,13 @@ class Binding:
                 k = np.concatenate(k, 1); w[np.ix_(some_, held)] = have[some_, None]*k/np.maximum(k.sum(1, keepdims=True), 1e-12)
         list(POOL.map(some, cut)); return W
 
-    def bind(self, p, W=None, loose=0., whole=None, middle=None, fall=0., own=.5):
-        """Everything the GPU needs to move these points. `whole` numbers pieces that are too hard to bend.
+    def bind(self, p, W=None, loose=0., whole=None, middle=None, fall=0., own=.5, bends=None):
+        """Everything the GPU needs to move these points. `whole` numbers pieces that are too hard to bend,
+        except those marked in `bends`, or those with a joint inside where nothing is marked.
         What is `loose` swings, `fall` below what holds it, and `own` sets each lock apart from the next, from 0 to 1."""
         s = self.s; W = self.weights(p) if W is None else W
         if whole is not None:
-            n = whole.max()+1; size = np.maximum(np.bincount(whole, minlength=n), 1); mean = np.stack([np.bincount(whole, W[:, b], n) for b in range(W.shape[1])], 1)/size[:, None]; stiff = ~self.jointed(p, whole, n, mean); some = stiff[whole]; W = W.copy(); W[some] = mean[whole[some]]
+            n = whole.max()+1; size = np.maximum(np.bincount(whole, minlength=n), 1); mean = np.stack([np.bincount(whole, W[:, b], n) for b in range(W.shape[1])], 1)/size[:, None]; stiff = ~(self.jointed(p, whole, n, mean) if bends is None else bends); some = stiff[whole]; W = W.copy(); W[some] = mean[whole[some]]
         if W.shape[1] < 4: W = np.pad(W, ((0, 0), (0, 4-W.shape[1])))
         top = np.argpartition(-W, 3, axis=1)[:, :4]; w = np.take_along_axis(W, top, 1); w = w-np.partition(W, -5, axis=1)[:, -5:-4] if W.shape[1] > 4 else w; w[w < .002] = 0;   # what the fifth has is taken off the four, so none ever drops out at once
         w /= np.maximum(w.sum(1, keepdims=True), 1e-6)
