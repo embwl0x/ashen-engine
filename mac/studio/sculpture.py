@@ -585,6 +585,15 @@ class Sculpture:
             def tie(own, b=got[n]):
                 b = b[own].copy(); b["middle"] = ((self.push(b["middle"]) if self.push else b["middle"])+[0, 0, self.lift])*np.float32(.01); b["fall"] *= np.float16(.01); b.setflags(write=False); return b
             f.tie = tie; some = outer(f.raw, got[n], self.bones.start[-1]); f.some = f.placed(f.raw[some]), tie(some)
+        self.over, thick = {}, {}                                         # what hangs over another garment stays out of what most of that is thick, as well as of the body
+        for n in self.meshes:
+            for k in under(self.doc["parts"].get(n, {})):
+                if k not in self.meshes or not self.doc["parts"][k].get("worn"): continue
+                if k not in thick:
+                    f = self.meshes[k]; at = np.arange(0, len(f.raw), max(1, len(f.raw)//40000)); b = got[k][at]; most, p = b["bone"][np.arange(len(at)), b["weight"].argmax(1)], f.placed(f.raw[at]); thick[k] = np.zeros(self.bones.start[-1], "f4")
+                    for j in np.unique(most):
+                        if (m := most == j).sum() > 40 and self.bones.round[j].any() and self.bones.flat[j] > 0: thick[k][j] = max(0, np.quantile(self.bones.beyond(j, p[m]), .25))
+                self.over[n] = np.maximum(self.over.get(n, 0), thick[k])
 
     def tied(self):
         """The bones of every point of every part, and the few points that show how far it reaches."""
@@ -600,7 +609,10 @@ class Sculpture:
             self.hung(); late = air = None
             if self.hangs and moves: late, air, R, T = self.bones.trailing(t, do, pose, life, heading, wind, carry)
             else: R, T = self.bones.standing(t, do, pose, life, heading)
-            bones = self.bones.told(t, R, T, late, self.bones.breath(t, life), air, life); parts = {n: Bent(f, None, bones, f.some) for n, f in self.meshes.items()}; places = self.bones.places(R, T)
+            bones = self.bones.told(t, R, T, late, self.bones.breath(t, life), air, life); parts = {}
+            for n, f in self.meshes.items():
+                mine = bones.copy() if n in self.over else bones; mine[:, 17, 2] = self.over.get(n, 0); parts[n] = Bent(f, None, mine, f.some)
+            places = self.bones.places(R, T)
             if eyes := [f.positions for n, f in parts.items() if "eye" in self.doc["parts"].get(n, {})]: places = {**places, "eyes": np.concatenate(eyes).mean(0)}
             self.last = key, (parts, places)
         return self.last[1]
