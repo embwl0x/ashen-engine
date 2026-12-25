@@ -1190,6 +1190,9 @@ float coreGap(vec3 q, out vec2 uv, out bool inside) {
 
 // March from p along d for up to reach metres. Returns the hit uv and a weight.
 vec3 coreTrace(vec3 p, vec3 d, float reach, int steps, float jitter) {
+    // Measure once at the world-space ray origin. Below four metres,
+    // shrink the 5 cm allowance with the scene.
+    float tolerance = .05 * min(1.0, .25 * length(view.eyeAndPlane.xyz - p));
     float stride = reach / float(steps);
     float lastAlong = 0.0;
     float lastGap = 0.0;
@@ -1228,8 +1231,6 @@ vec3 coreTrace(vec3 p, vec3 d, float reach, int steps, float jitter) {
                 } else a = m;
             }
             // Reject a crossing far behind the surface: the ray passed behind it.
-            // Below four metres, shrink the 5 cm allowance with the scene.
-            float tolerance = .05 * min(1.0, .25 * length(view.eyeAndPlane.xyz - p));
             if (gap < tolerance + b * .03 + (b - a) * 2.0) {
                 vec2 edge = min(uv, 1.0 - uv);
                 float fade = smoothstep(0.0, .06, min(edge.x, edge.y)) * (1.0 - smoothstep(.7 * reach, reach, b));
