@@ -14,8 +14,11 @@ import numpy as np
 from PIL import Image, ImageDraw, ImageOps
 
 from . import around, touch
-from .around import MOST, POOL, Around, Limb, side_of, tip_of, turned
+from .around import MOST, POOL, WORDS, Around, Limb, side_of, tip_of, turned
+from .models import HERE, INSIDE, moved
+from .pictures import opened
 from .schema import Problem
+from .shared import put, said, whole
 
 VERSION = 14                                     # a figure made by an older one is made again
 KINDS = (".png", ".jpg", ".jpeg", ".webp")
@@ -30,7 +33,8 @@ def pictures_in(folder):
 def given(folder):
     """The pictures of a folder when they show one thing from all round, by the sides in their names. None when they do not."""
     files = [p for p in pictures_in(folder) if not p.name.startswith(touch.START)]; sides = {p: side_of(p.stem) for p in files}; told = {round(turned(a)/20) % 18 for a in sides.values() if a is not None}
-    return sides if len(told) > 3 and sum(a is not None for a in sides.values()) >= .7*len(files) or len(told) > 1 and None not in sides.values() else None
+    # A few pictures count when every name says a side. One alone has to say it as a word of its own, or background.jpg would be the back of someone.
+    return sides if len(told) > 3 and sum(a is not None for a in sides.values()) >= .7*len(files) or told and None not in sides.values() and (len(told) > 1 or re.search(rf"(?<![a-z])({'|'.join(WORDS)})(?![a-z])", files[0].stem.lower())) else None
 
 
 def words(side):
@@ -113,11 +117,15 @@ def load(here, reading, tell=lambda *a: None):
     empty = [n for n, q in some.items() if q.empty]
     if empty: raise Problem("set", f"Nothing stands out from the backdrop in {', '.join(empty)}. Use a plainer picture, or leave it out with set {json.dumps({empty[0]: None})}")
     if all(q.close or q.tip or q.over for q in some.values()): raise Problem("picture", "All of these are cut off below. Add pictures that show the whole figure, from top to toe")
-    out, coats, order, found, field = around.dressed(some, tell); made = dict(out=out, coats=coats, field=field, bare=any(q.bare for q in some.values())); figure = Around(made, reading.get("height", 1.7)); [old.unlink() for old in here.glob("coat-*.png")]
-    list(POOL.map(lambda i: Image.fromarray(coats[i]).save(here/f"coat-{i:02d}.png", compress_level=1), range(len(coats)))); limbs = [dict(name=l.name, on=l.on, joints=l.joints.tolist(), radii=l.radii.tolist()) for l in out["limbs"]]
+    out, coats, order, found, field = around.dressed(some, tell); made = dict(out=out, coats=coats, field=field, bare=any(q.bare for q in some.values())); figure = Around(made, reading.get("height", 1.7))
+    if not any(q.found.get("people") or q.found.get("faces") for q in some.values()) and np.median([q["shape"] for q in out["differ"].values()]) > .07:      # of what the pictures show, this much is missing from the solid they make together
+        raise Problem("picture", f"There is no person in these pictures, and they do not fit together as one character or thing seen from all round. Use pictures of the same thing, as upright and as large in every one. Put right a side that was read wrong with set, such as {json.dumps({min(names): round(reading['around'][min(names)])})}, with null to leave one out. For a video of these pictures run ./run.sh agent film FOLDER")
+    file.unlink(missing_ok=True); [old.unlink() for old in here.glob("coat-*.png")]      # the file that names them goes first and comes last, so half a coat never counts
+    list(POOL.map(lambda i: put(here/f"coat-{i:02d}.png", Image.fromarray(coats[i]), compress_level=1), range(len(coats)))); limbs = [dict(name=l.name, on=l.on, joints=l.joints.tolist(), radii=l.radii.tolist()) for l in out["limbs"]]
     seen = [dict(name=n, side=out["differ"][n].pop("side"), close=bool(some[n].close), differ=out["differ"][n], **({"above": True} if some[n].tip or some[n].over else {})) for n in order]
     chin = float(out["face"][:, 2].min()) if len(out["face"]) else np.nan
-    np.savez(file, key=code, chin=chin, limbs=json.dumps(limbs), pictures=json.dumps(seen), bind=figure.bind, **{k: out[k] for k in ("p", "n", "f", "colour", "seen", "start", "even", "rings", "skin", "piece")}); figure.pictures = seen; figure.chin = chin if chin == chin else None
+    with whole(file) as new: np.savez(new, key=code, chin=chin, limbs=json.dumps(limbs), pictures=json.dumps(seen), bind=figure.bind, **{k: out[k] for k in ("p", "n", "f", "colour", "seen", "start", "even", "rings", "skin", "piece")})
+    figure.pictures = seen; figure.chin = chin if chin == chin else None
     return figure
 
 
@@ -175,9 +183,9 @@ def advance(source, change=None, height=None, way="cli", ask=None, tell=lambda *
     """Take a folder of pictures, or the figure made of it, one step further."""
     from .figures import HOME, font, slug
     path = Path(source).expanduser(); fresh = path.is_dir(); name = slug(path.resolve().name, "figure") if fresh else source; here = HOME/name; file = here/"reading.json"; say = lambda **q: ask("bring", picture=name, **q)
-    reading = json.loads(file.read_text()) if file.is_file() else None
+    known = lambda: moved(said(file), INSIDE, HERE) if file.is_file() else None; reading = known()
     if fresh and (reading is None or "around" not in reading or reading.get("from") != str(path.resolve())):
-        if reading is not None: name = f"{name[:33]}-around"; here = HOME/name; file = here/"reading.json"; reading = json.loads(file.read_text()) if file.is_file() else None
+        if reading is not None: name = f"{name[:33]}-around"; here = HOME/name; file = here/"reading.json"; reading = known()
     if not fresh and reading and Path(reading.get("from", "")).is_dir(): path = Path(reading["from"]); fresh = bool(pictures_in(path))      # by its name, with what has come into its folder since
     if fresh:
         old = (reading or {}).get("around", {}); out = (reading or {}).get("without", []); files = pictures_in(path)
@@ -186,7 +194,9 @@ def advance(source, change=None, height=None, way="cli", ask=None, tell=lambda *
         def bring_in(n):
             p, to = names[n], here/"around"/n
             if to.is_file() and to.stat().st_mtime >= p.stat().st_mtime: return
-            im = ImageOps.exif_transpose(Image.open(p)); im = Image.alpha_composite(Image.new("RGBA", im.size, "black"), im.convert("RGBA")).convert("RGB"); im.thumbnail((2048, 2048), Image.LANCZOS); im.save(to, quality=96, subsampling=0)
+            try: im = opened(p).convert("RGBA")
+            except Exception: raise Problem("picture", f"{p.name} is damaged, or not a picture Ashen can read. Put a PNG, JPEG or WebP in its place, or take it out of the folder") from None
+            im = Image.alpha_composite(Image.new("RGBA", im.size, "black"), im).convert("RGB"); im.thumbnail((2048, 2048), Image.LANCZOS); put(to, im, quality=96, subsampling=0)
         list(POOL.map(bring_in, names)); reading = {"from": str(path.resolve()), "height": (reading or {}).get("height", 1.7), "around": {n: old.get(n, sided(here, n)) for n in names if n not in out}, "without": out}
     if height: reading["height"] = height
     for n, q in (change or {}).items():
@@ -195,17 +205,18 @@ def advance(source, change=None, height=None, way="cli", ask=None, tell=lambda *
         if q is None: reading["around"].pop(match[0], None); reading["without"] = sorted({*reading["without"], match[0]})
         elif isinstance(q, (int, float)) and abs(q) <= 360: reading["around"][match[0]] = turned(q); reading["without"] = [k for k in reading["without"] if k != match[0]]
         else: raise Problem(f"set.{n}", "Give the side in degrees: 0 from the front, 90 facing the right edge of the picture, -90 the left, 180 from behind. null leaves the picture out")
-    file.write_text(json.dumps(reading, indent=1)+"\n"); sheet = here/"sheet.png"; unsaid = sorted(n for n, a in reading["around"].items() if a is None); answer = dict(figure=name, look=str(sheet), sides={n: a if a is None else round(a) for n, a in reading["around"].items()})
+    if not reading["around"]: raise Problem("set", f"That leaves no picture to work from. Take one back by giving its side in degrees, such as set {json.dumps({min(reading['without']): 0})}, or put more sides in the folder first")
+    put(file, json.dumps(moved(reading, HERE, INSIDE), indent=1)+"\n"); sheet = here/"sheet.png"; unsaid = sorted(n for n, a in reading["around"].items() if a is None); answer = dict(figure=name, look=str(sheet), sides={n: a if a is None else round(a) for n, a in reading["around"].items()})
     if unsaid or len(reading["around"]) < 4 or sum(not n.startswith(touch.START) for n in reading["around"]) > MOST:
         names = sorted(reading["around"]); across = min(6, max(1, len(names))); page = Image.new("RGB", (across*300, -(-len(names)//across)*340)); d = ImageDraw.Draw(page)
         for i, n in enumerate(names): im = ImageOps.contain(Image.open(here/"around"/n), (292, 300)); x, y = i % across*300, i//across*340; page.paste(im, (x+(300-im.width)//2, y)); a = reading["around"][n]; d.text((x+150, y+320), f"{n}: {'which side?' if a is None else f'{a:.0f}°'}", font=font(15), fill="#ffd166" if a is None else "white", anchor="mm")
-        page.save(sheet); few = len(names) < 4 and not unsaid; far = lambda a: min((abs(turned(a-b)) for b in reading["around"].values() if b is not None), default=180)
+        put(sheet, page); few = len(names) < 4 and not unsaid; far = lambda a: min((abs(turned(a-b)) for b in reading["around"].values() if b is not None), default=180)
         if few: return dict(step="1 of 2: more sides", do=f"A figure takes at least 4 sides, best 8, and here {'is' if len(names) == 1 else 'are'} {len(names)}. Give each `draw` below to an image tool together with your pictures, save what it makes in the folder under `save_as`, and run `next`. If the arms hang in your own whole pictures, have those sides drawn too and leave yours out with null, so the arms are the same in all.",
-                            pictures=to_draw([a for a in ROUND if far(a) > 25]), change=say(set={names[0]: None}), next=say(), ready=False, **answer)
+                            pictures=to_draw([a for a in ROUND if far(a) > 25]), change=say(set={names[0]: None if len(names) > 1 else answer["sides"][names[0]]}), next=say(), ready=False, **answer)
         many = f"A figure takes up to {MOST} pictures and here are {len(names)}. "*(len(names) > MOST)
         return dict(step="1 of 2: say the sides", do=many+(f"Look at the sheet and give the side of {', '.join(unsaid)} in degrees with `change`: 0 from the front, 90 facing the right edge of the picture, -90 facing the left edge, 180 from behind. null leaves one out." if unsaid else "Leave some out with null."),
                     change=say(set={n: 90 if unsaid else None for n in unsaid or names[MOST:]}), next=say(), ready=False, **answer)
-    figure = load(here, reading, tell); flat = [q for q in figure.pictures if not q.get("above")]; can = figure.mover.can(); liked = [m for m in ("walk", "wave", "dance", "look", "hop", "sway", "turn") if m in can][:4]; beside(name, figure, here, liked).save(sheet); better = []; odd = at_odds(flat); out = bool(figure.stance.get("turns")); arms = any("arm" in l.name for l in figure.limbs); near = [q for q in flat if q["close"]]
+    figure = load(here, reading, tell); flat = [q for q in figure.pictures if not q.get("above")]; can = figure.mover.can(); liked = [m for m in ("walk", "wave", "dance", "look", "hop", "sway", "turn") if m in can][:4]; put(sheet, beside(name, figure, here, liked)); better = []; odd = at_odds(flat); out = bool(figure.stance.get("turns")); arms = any("arm" in l.name for l in figure.limbs); near = [q for q in flat if q["close"]]
     wide = {c: [a for a, w in gaps(flat, c) if w > WIDEST][:3] for c in (False, True)}
     if odd: better.append(dict(why=f"{', '.join(q['save_as'] for q in odd)} {'does' if len(odd) == 1 else 'do'} not show the same as the pictures beside {'it' if len(odd) == 1 else 'them'}, so a seam can show where they meet. Have {'it' if len(odd) == 1 else 'them'} drawn again to match, or leave {'it' if len(odd) == 1 else 'them'} out with null.", pictures=odd))
     if arms and not out: better.append(dict(why="The arms hang against the body, so what is behind them is guessed when they lift. Have the whole figure drawn anew with the arms held out, and put these in place of the whole pictures you have.", pictures=to_draw(ROUND)))
@@ -219,5 +230,5 @@ def advance(source, change=None, height=None, way="cli", ask=None, tell=lambda *
     from .figures import stage
     lead = liked[0]; scene = save(dict(stage(name, figure, [{"do": [{"move": lead, "from": .5, "to": 3.5}]}], aspect="square"), duration=4)); notes = figure.report["notes"]
     more = " It will do as it is. `better` lists what would make it better, with the words to give an image tool for each picture and the name to save it under in the folder." if better else ""
-    return dict(step="2 of 2: alive", do="Look at the sheet: your pictures, the figure from the same sides under them, the head large under its close pictures, the arms raised as seen from all round, and the figure in motion. Compare the face from the side with your picture, and the armpits and the back with the arms up. It is one solid thing and wears one coat, so nothing changes as a camera goes round it. If a picture was read from the wrong side, send its degrees with `change`. Otherwise it is done, and `next` films it."+(" Worth knowing: "+" ".join(notes) if notes else "")+more,
-                change=say(set={sorted(reading["around"])[0]: 0}), next=ask("render", scene=scene), ready=True, can=can, joints=figure.report["joints"], better=better, scene=scene, use={"json": {"shape": "figure", "figure": name, "do": lead, "material": "floor"}, "python": f's.bring("{name}", do="{lead}")'}, **answer)
+    return dict(step="2 of 2: alive", do="Look at the sheet: your pictures, the figure from the same sides under them, "+"the head large under its close pictures, "*("head" in figure.named)+"the arms raised as seen from all round, "*("cheer" in can)+"and the figure in motion. "+"Compare the face from the side with your picture. "*("head" in figure.named)+"Compare the armpits and the back with the arms up. "*("cheer" in can)+"It is one solid thing and wears one coat, so nothing changes as a camera goes round it. If a picture was read from the wrong side, send its degrees with `change`. Otherwise it is done, and `next` films it."+(" Worth knowing: "+" ".join(notes) if notes else "")+more,
+                change=say(set=dict([min(answer["sides"].items())])), next=ask("render", scene=scene), ready=True, can=can, joints=figure.report["joints"], better=better, scene=scene, use={"json": {"shape": "figure", "figure": name, "do": lead, "material": "floor"}, "python": f's.bring("{name}", do="{lead}")'}, **answer)
