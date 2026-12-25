@@ -487,8 +487,7 @@ class FilmTargets(unittest.TestCase):
                     for actual, expected in zip(frames(r), reference):
                         np.testing.assert_array_equal(actual, expected)
                     if mode == "gi":
-                        self.assertIsNone(r._scratch)
-                        self.assertIsNone(r._seen)
+                        self.assertIsNone(r._air)
                     else:
                         self.assertIs(r._air[0], r._seen[0])
                     self.assertEqual(r.ctx.error, "GL_NO_ERROR")
@@ -619,15 +618,15 @@ class ScreenLighting(unittest.TestCase):
                 self.assertEqual(r.occlusion.components, 1)
                 self.assertEqual(r.bounce is not None, mode == "gi")
                 self.assertEqual("gi" in r.screen_targets, mode == "gi")
-                self.assertIsNone(r.behind)
+                self.assertIsNone(r._seen)
                 first = r.render(clear.scene, clear.view)
                 for half in np.array_split(np.abs(first.astype(float) - base), 2, axis=1):
                     self.assertGreater(half.max(), 10)
-                background = r.behind
+                background = r._seen[0]
                 self.assertEqual(background.size, (97, 55))
                 np.testing.assert_array_equal(r.render(opaque.scene, opaque.view), base)
                 np.testing.assert_array_equal(r.render(clear.scene, clear.view), first)
-                self.assertIs(r.behind, background)
+                self.assertIs(r._seen[0], background)
                 self.assertEqual(r.ctx.error, "GL_NO_ERROR")
 
     def test_occlusion_darkens_where_box_meets_floor(self):
