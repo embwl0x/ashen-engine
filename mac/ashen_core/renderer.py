@@ -254,12 +254,17 @@ class _Sun:
         axes, start = base[:2, :3]/stretch[:, None], base[:2, 3]
         levels, within = np.array([[1, 1, 0, 0]]+[[0, 0, 2, 2]]*3, "f4"), np.ones(len(self.spheres), np.uint8)
         centre, reach = self.spheres[:, :3], self.spheres[:, 3]
-        away = np.linalg.norm(centre-eye, axis=1)
+        # Sum the three squared distances directly, without a second N×3 array.
+        delta = centre-eye
+        delta *= delta
+        away = np.sqrt(delta[:, 0]+delta[:, 1]+delta[:, 2])
+        del delta
         far = max(.1, float((away+reach).max(initial=0)))
         close = away-reach
         near = max(1.5*float(close[close > 0].min(initial=far)), far/216)
         forward = (np.asarray(target, float)-eye)/max(1e-9, np.linalg.norm(np.asarray(target, float)-eye))
         rim = np.tan(np.radians(fov)/2)*np.hypot(1, aspect)
+        projected = None
         for k in (1, 2, 3):
             # A ball round everything seen up to this far. It keeps its size as the
             # camera turns, and moves by whole dots, so that shadows hold still.
@@ -271,7 +276,13 @@ class _Sun:
             dot = 2*radius/size
             place = (np.floor(axes @ (eye+forward*middle)/dot)+wide)*dot
             levels[k] = [*1/(stretch*radius), *(-start/stretch-place)/radius]
-            within |= (np.abs(centre @ axes.T-place) < radius+reach[:, None]).all(axis=1).astype(np.uint8) << k
+            # Only the window moves between levels. Project each centre once
+            # per sun sample, and test the two axes without a row reduction.
+            if projected is None:
+                projected = centre @ axes.T
+            limit = radius+reach
+            inside = (np.abs(projected[:, 0]-place[0]) < limit) & (np.abs(projected[:, 1]-place[1]) < limit)
+            within |= inside.astype(np.uint8) << k
         return base, levels, within
 
 

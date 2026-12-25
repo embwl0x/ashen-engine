@@ -174,6 +174,43 @@ class ShadowBatches(unittest.TestCase):
         eligible[[4, 12]] = True
         self.assertEqual(_runs(chosen, starts, sizes, 1, eligible), [(3, 39)])
 
+    def test_sun_membership_matches_map_windows(self):
+        from ashen_core import Scene
+        from ashen_core.renderer import _Sun
+        rng = np.random.default_rng(42)
+        spheres = rng.uniform((-40, -40, 0, .1), (40, 40, 4, 1), (500, 4))
+        spheres[0] = (0, -2, 1, .2)
+        sun = _Sun(np.array([-42, -42, -1]), np.array([42, 42, 5]), spheres, np.ones(len(spheres)))
+        for eye in ((0, -3, 1), (5, -6, 3), (0, -200, 3)):
+            base, levels, within = sun.fit(Scene(), np.array(eye), (0, 0, 0), 44, 16/9, 512, 1, 4)
+            # Independently test each sphere against the final clip-space windows.
+            xy = spheres[:, :3] @ base[:2, :3].T + base[:2, 3]
+            reach = spheres[:, 3:] * np.linalg.norm(base[:2, :3], axis=1)
+            expected = np.ones(len(spheres), np.uint8)
+            for k, level in enumerate(levels[1:], 1):
+                at = xy * level[:2] + level[2:]
+                hit = (np.abs(at) < 1 + reach * level[:2]).all(axis=1)
+                expected[hit] |= 1 << k
+            np.testing.assert_array_equal(within, expected)
+
+    def test_sun_budget_skips_only_redundant_fit(self):
+        from unittest.mock import patch
+        from ashen_core import Renderer
+        s = lighting_stage()
+        s.scene._static_token = object()
+        with Renderer(96, 54, 128, 1, subframes=4) as r:
+            sun = r._geometry(s.scene, True).sun
+            with patch.object(sun, "fit", wraps=sun.fit) as fit:
+                r._work = 4 * 4 * sun.triangles.sum()
+                r.render(s.scene, s.view)
+                self.assertEqual(r._sun_parts, 4)
+                self.assertEqual(fit.call_count, 4)
+                fit.reset_mock()
+                r._work = 1
+                r.render(s.scene, s.view)
+                self.assertEqual(r._sun_parts, 1)
+                self.assertEqual(fit.call_count, 1)
+
     def test_sun_maps_follow_emitter_and_shadow_settings(self):
         from ashen_core import Renderer
         token = object()

@@ -828,6 +828,10 @@ class Renderer:
             return np.eye(4), [(1, 1, 0, 0)]+[(0, 0, 2, 2)]*3
         fit = lambda *part: sun.fit(scene, eye, camera.target, camera.fov, self.width/self.height, self._shadow, *part)
         initial = None
+        # When even four full maps per subframe fit the budget, there is
+        # no need to fit an extra set just to count the nearby triangles.
+        if not self._sun_parts and 4*total*sun.triangles.sum() <= self._work:
+            self._sun_parts = total
         if not self._sun_parts:
             initial = fit()
             near = initial[2]
