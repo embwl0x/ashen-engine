@@ -94,4 +94,14 @@ For an engine improvement pass, choose the first open item in scope or a documen
 - [x] **GPU geometry.** Compared 47 frames from 24 raster, reflection, GI and HDR cases at 960 × 540 with the previous renderer. In the frame that changed most, a Halo reflection frame, 0.055% of pixels differed by more than four levels. Confirmed that meshes edited in place redraw correctly and that memory stays level over 240 moving ray-traced poses.
 - [x] **Agent experience.** From an extracted Mac package, directed a rotating tinted bottle with a gold cap. Used the existing Python environment and native build. Discovered `transmission`, corrected an out-of-range value using the error path, rendered 48 frames from one JSON request and changed only the tint by revision ID. Confirmed the same material range and view tracks through MCP and inspected the reverse shot at 1.2 s.
 
+## Linux solid lettering
+
+- [x] **Mixed directions.** Rendered [Solid letters](examples/solid-letters.json) with DejaVu Sans and the string `אב12 XYZ` at 640 × 360 High on a GeForce MX330. On `9df7303` the digits read 21. With FriBidi they read 12 and XYZ sits to their left. Tests check the animated pivots, decimal numbers, Arabic digits, punctuation, font changes and direction controls. The original 480 × 270 High preview matched byte for byte. Direction is resolved per line, with no automatic wrapping.
+
+- [x] **Multilingual animation.** With DejaVu Sans at 480 × 270 High, the Lao syllable in `A ກຳ` stayed together with spacing 0.24. Raising the first letter of `אב` raised the rightmost letter. The Film preview of Titles at 1.4 s matched `f115371` byte for byte.
+
+- [x] **Animated digits.** Timed 30 calls to `singles(f"00:00:01:{frame:02}", spacing=.04)` in fresh processes with Nimbus Sans Bold on one x86_64 CPU core. Starting with cold mesh caches, the run took 0.25 s and 11 extrusions, down from 4.25 s and 330 extrusions on `9db78f5`. This measures geometry preparation only. The 480 × 270 Film preview of [Titles](examples/titles.py) at 1.4 s changed by one 8-bit level at one pixel.
+
+- [x] **Raised text.** On a GeForce MX330 at 480 × 270, [Titles](examples/titles.py) went from a Mac-only error on `f5a3634` to a Film preview at 4 s with separately placed letters and a floor reflection. [Solid letters](examples/solid-letters.json) at High showed the holes in B, O and D and shadows on the floor. The bundled-font O test checks a closed mesh with a hole. The Standard `start` control at 160 × 90 and 0.8 s matched the baseline PNG byte for byte. Font substitution and mixed-direction layout can differ across systems.
+
 See [Features](FEATURES.md) for available capabilities and [Characters](CHARACTERS.md) for placement and rig limits.

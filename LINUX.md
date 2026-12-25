@@ -79,6 +79,19 @@ The launcher translates a subset of Metal in `COMMON`, `SKY`, `MOVE`, `MATERIAL`
 
 Titles use the fonts in `/usr/share/fonts`, `/usr/local/share/fonts`, `~/.local/share/fonts` and `~/.fonts`, by name. A name close to one you have is an error that lists the close ones. A font with nothing like it here, such as Futura from a film made on a Mac, is replaced by a plain one such as Liberation Sans or DejaVu Sans, and a line on stderr says so (for a film, in `pieces/log.txt`). A computer with no fonts uses the one Pillow carries, which has English letters only. Arabic, Hebrew and Indic titles need FriBidi: `sudo apt install libfribidi0`.
 
+### Solid letters
+
+Use the JSON shape `text` or Python's `s.text` for letters that stand in the scene, catch light and cast shadows. Use `s.title` for a flat caption. These examples need a checkout with the Linux solid lettering support.
+
+```sh
+./run.sh agent preview examples/solid-letters.json --quality high --size 480x270
+./run.sh shot examples/titles.py preview --quality film --size 480x270 --at 4
+```
+
+Edit `objects.type.text` in [Solid letters](examples/solid-letters.json). Capitals stand on the baseline facing −Y. The depth, bevel and spacing are fractions of capital height. [Titles](examples/titles.py) uses `letters=True` to animate each shaped cluster around its own center.
+
+The launcher installs pinned HarfBuzz Python bindings and Shapely. Solid letters use outline fonts from the same folders as titles. Fonts and line widths can differ from the Mac. For mixed writing directions, install FriBidi (`sudo apt install libfribidi0` on Debian or Ubuntu). Each line takes its direction from the first strong character. Numbers keep their reading order and the objects returned by `s.text(..., letters=True)` stay in source order. Without FriBidi, use separate objects for different directions. Set `bevel` to zero to reduce triangle count or keep thin strokes sharp.
+
 ## Quality
 
 Shots and agent scenes take `--quality standard`, `film` or `high`. Film is the default.
@@ -121,7 +134,6 @@ Bridge setup (terrain, visibility and shadow maps) takes about 12 seconds per ta
 - Metal, mirrors and clear glass show what is in the picture. Where a ray leaves the picture or passes behind something, they show the sky, or below the horizon the colour at the picture's lower edge. The Mac traces rays through the whole scene. Glass seen through glass is left out.
 - Lamp shadows come from shadow maps instead of rays. A spotlight takes one map and any other lamp six, and 48 fit at a time. When a scene needs more, the lamps take turns of four subframes, so use `--subframes 24` or more for many bulbs. The weakest lamps that get no turn cast no shadow. Spread a spotlight up to 120 degrees to keep it at one map.
 - High stands in for cinema with screen-space passes, so mirrors, glass and lit rooms look different from the Mac's traced rays.
-- Letters that stand in the scene, `s.text` and the shape `text`, need the Mac. Use `s.title`, or a picture of the words with `s.picture`.
 - `./run.sh agent film` and `watch` work as on the Mac. The [NVIDIA backend](gpu/README.md) draws single shots only.
 - [Turning a picture into a figure or place](PICTURES.md) and [sculpting](SCULPTING.md) still need the Mac.
 - Swarms become ordinary triangles, up to 8 million in a scene.

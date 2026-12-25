@@ -1,7 +1,7 @@
 """Letters for titles on Linux: any font this computer has, by the names mac/studio/letters.py takes.
 
 CoreText finds and places letters on the Mac. Here Pillow does, with the fonts in the usual folders and
-the one it carries. Solid letters are cut from outlines by the Mac's own code and stay there.
+the one it carries. Solid letters use the same font choices and extrude their outlines.
 """
 from difflib import get_close_matches
 from functools import cache
@@ -150,8 +150,12 @@ def cover(text, font, align, spacing, line, high):
     return np.pad(ink[rows[0]:rows[-1]+1, columns[0]:columns[-1]+1], 1)
 
 
-def solid(*_, **__):
-    raise ValueError("Solid letters need a Mac. On Linux put words on the picture with s.title, or show them with s.picture")
+def solid(text, font=FONT, depth=.12, bevel=.012, align="center", spacing=0, line=1.25):
+    from .type_mesh import build
+    return build(text, font, depth, bevel, align, spacing, line, False)
 
 
-singles = solid
+def singles(text, font=FONT, depth=.12, bevel=.012, align="center", spacing=0, line=1.25):
+    from .type_mesh import build
+    layout = build(text, font, depth, bevel, align, spacing, line, True)
+    return [(mesh, pivot.copy()) for mesh, pivot in layout]

@@ -47,7 +47,8 @@ case "$machine" in
     aarch64|arm64)
         # moderngl and glcontext ship no aarch64 wheels. Build only those two from
         # their hash-pinned source releases. This needs a C compiler and Python headers.
-        binary=(--only-binary pillow --only-binary numpy --only-binary scipy --only-binary imageio-ffmpeg) ;;
+        binary=(--only-binary pillow --only-binary numpy --only-binary scipy --only-binary imageio-ffmpeg
+                --only-binary uharfbuzz --only-binary shapely) ;;
     *)
         echo "Ashen for Linux supports x86_64 and aarch64, not $machine." >&2
         exit 1 ;;
