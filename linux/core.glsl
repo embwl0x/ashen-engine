@@ -1124,7 +1124,9 @@ void main() {
     vec3 p = coreWorldAt(uv, depth);
     vec3 n = normalize(normal.xyz);
     float distance = length(view.eyeAndPlane.xyz - p);
-    float radius = clamp(.035 * distance, .18, 1.6);
+    // Keep the sampling footprint proportional at close range. A fixed
+    // minimum reaches across unrelated surfaces in miniature scenes.
+    float radius = min(.035 * distance, 1.6);
     vec3 helper = abs(n.z) < .9 ? vec3(0.0, 0.0, 1.0) : vec3(1.0, 0.0, 0.0);
     vec3 t = normalize(cross(helper, n));
     vec3 b = cross(n, t);
@@ -1144,9 +1146,13 @@ void main() {
         vec3 ndc = clip.xyz / clip.w;
         vec2 suv = ndc.xy * .5 + .5;
         if (any(lessThan(suv, vec2(0.0))) || any(greaterThan(suv, vec2(1.0)))) continue;
-        float scene = texture(depthMap, suv).r;
+        // Nearest depth belongs to the pixel center. Reconstruct there
+        // so a tilted floor cannot occlude itself between pixel centers.
+        ivec2 pixel = min(ivec2(suv * size), ivec2(size) - 1);
+        float scene = texelFetch(depthMap, pixel, 0).r;
         if (scene >= 1.0) continue;
-        vec3 s = coreWorldAt(suv, scene);
+        vec3 s = coreWorldAt((vec2(pixel) + .5) / size, scene);
+        if (dot(s - p, n) <= .012 * radius) continue;
         float sampleDistance = length(view.eyeAndPlane.xyz - q);
         float sceneDistance = length(view.eyeAndPlane.xyz - s);
         float gap = sampleDistance - sceneDistance;
@@ -1183,6 +1189,25 @@ float coreTraceHash(vec2 pixel, float salt) {
     return studioHash(vec3(pixel * 1.37, salt + 29.0 * view.shutter.z + 5.3 * view.finish.z));
 }
 
+// Outgoing reflection and bounce rays stay above their starting plane.
+// Test the actual depth pixel center so a tilted floor cannot hit itself.
+bool coreAbovePlane(vec2 uv, vec3 origin, vec3 normal) {
+    if (normal == vec3(0.0)) return true;
+    ivec2 size = textureSize(depthMap, 0);
+    ivec2 pixel = min(ivec2(uv * vec2(size)), size - 1);
+    float depth = texelFetch(depthMap, pixel, 0).r;
+    if (depth >= 1.0) return false;
+    vec2 sampleAt = vec2(pixel) + .5;
+    if (gl_NumSamples > 1) {
+        // Film resolves depth from a covered sample within the pixel.
+        // Require even the lowest corner along the normal to clear the plane.
+        vec2 slope = vec2(dot(view.inverseCamera[0].xyz, normal), dot(view.inverseCamera[1].xyz, normal));
+        sampleAt -= .5 * sign(slope);
+    }
+    vec3 point = coreWorldAt(sampleAt / vec2(size), depth);
+    return dot(point - origin, normal) > 0.0;
+}
+
 float coreGap(vec3 q, out vec2 uv, out bool inside) {
     // Positive when q lies behind the visible surface at its pixel.
     vec4 clip = view.camera * vec4(q, 1.0);
@@ -1196,9 +1221,14 @@ float coreGap(vec3 q, out vec2 uv, out bool inside) {
 }
 
 // March from p along d for up to reach metres. Returns the hit uv and a weight.
-vec3 coreTrace(vec3 p, vec3 d, float reach, int steps, float jitter) {
+vec3 coreTrace(vec3 p, vec3 d, float reach, int steps, float jitter, vec3 normal) {
+    vec3 origin = p;
+    // Measure once at the world-space ray origin. Below four metres,
+    // shrink the 5 cm allowance with the scene.
+    float tolerance = .05 * min(1.0, .25 * length(view.eyeAndPlane.xyz - p));
     float stride = reach / float(steps);
     float lastAlong = 0.0;
+    float lastGap = 0.0;
     for (int i = 0; i < 96; ++i) {
         if (i >= steps) break;
         float along = stride * (float(i) + jitter) * (1.0 + float(i) * .045);
@@ -1207,28 +1237,46 @@ vec3 coreTrace(vec3 p, vec3 d, float reach, int steps, float jitter) {
         bool inside;
         float gap = coreGap(p + d * along, uv, inside);
         if (!inside) break;
-        if (gap > 0.0) {
-            // The ray crossed a surface between the last two points. Refine it.
+        // A positive gap can persist for many steps behind a foreground
+        // object. Only a front-to-back crossing can hit its visible face.
+        // If depth jumps away, check for a narrow opening between samples.
+        if (gap > 0.0 && lastGap > 0.0 && lastGap - gap > along - lastAlong) {
+            float mid = (lastAlong + along) * .5;
+            vec2 unused;
+            bool valid;
+            lastGap = coreGap(p + d * mid, unused, valid);
+            lastAlong = mid;
+        }
+        bool crossing = gap > 0.0 && lastGap <= 0.0;
+        lastGap = gap;
+        if (crossing) {
+            // Keep the gap and UV at the positive end as the interval shrinks.
             float a = lastAlong, b = along;
             for (int k = 0; k < 6; ++k) {
                 float m = (a + b) * .5;
                 vec2 muv;
                 bool min_;
-                if (coreGap(p + d * m, muv, min_) > 0.0) b = m; else a = m;
+                float middle = coreGap(p + d * m, muv, min_);
+                if (middle > 0.0) {
+                    b = m;
+                    gap = middle;
+                    uv = muv;
+                } else a = m;
             }
-            vec2 huv;
-            bool hin;
-            float hgap = coreGap(p + d * b, huv, hin);
             // Reject a crossing far behind the surface: the ray passed behind it.
-            if (hin && hgap < .05 + b * .03 + (b - a) * 2.0) {
-                vec2 edge = min(huv, 1.0 - huv);
+            if (gap < tolerance + b * .03 + (b - a) * 2.0 && coreAbovePlane(uv, origin, normal)) {
+                vec2 edge = min(uv, 1.0 - uv);
                 float fade = smoothstep(0.0, .06, min(edge.x, edge.y)) * (1.0 - smoothstep(.7 * reach, reach, b));
-                return vec3(huv, fade);
+                return vec3(uv, fade);
             }
         }
         lastAlong = along;
     }
     return vec3(0.0);
+}
+
+vec3 coreTrace(vec3 p, vec3 d, float reach, int steps, float jitter) {
+    return coreTrace(p, d, reach, steps, jitter, vec3(0.0));
 }
 
 vec3 coreLight(vec2 uv, float lod) {
@@ -1261,6 +1309,8 @@ vec3 coreMirror(vec3 p, vec3 v, vec3 facing, float rough, bool inGlass) {
     vec3 t = brushAxis(facing), b = cross(facing, t);
     float far = length(view.eyeAndPlane.xyz - p), lobe = max(rough * rough * rough * rough, 2e-5);
     vec3 sum = vec3(0.0);
+    // Express the biased mirror point in the same world frame as the depth lookup.
+    vec3 origin = view.eyeAndPlane.xyz - v * far + facing * (.004 * far);
     for (int k = 0; k < rays; ++k) {
         float at = view.shutter.z * float(rays) + float(k);
         vec2 two = coreScatter(pixel + 3.0, at);
@@ -1270,6 +1320,7 @@ vec3 coreMirror(vec3 p, vec3 v, vec3 facing, float rough, bool inGlass) {
         vec3 hit = coreTrace(p + facing * (.004 * far), dir, 8.0 * far, 64, coreShuffle(pixel + 71.0, at));
         // The few rays of one sample lean on a blurred copy of the picture.
         float lod = log2(max(1.0, .35 * sqrt(lobe) * length(hit.xy * size - gl_FragCoord.xy)));
+        if (hit.z > 0.0 && !inGlass && !coreAbovePlane(hit.xy, origin, facing)) hit.z = 0.0;
         // For an internal reflection, the bottom of the opaque picture
         // can be the very wall beyond the exit. Do not sample it as ground.
         vec3 missed = inGlass ? coreAround(dir, rough) : coreMissed(p, dir, rough);
@@ -1355,8 +1406,9 @@ void main() {
     vec3 r = reflect(-v, h);
     if (dot(r, n) <= 0.0) r = reflect(-v, n);
     float distance = length(view.eyeAndPlane.xyz - p);
-    float reach = clamp(distance * 3.0, 8.0, 80.0);
-    vec3 hit = coreTrace(p + n * (.004 * distance), r, reach, 64, coreTraceHash(vec2(g), 3.0));
+    // Reach sets the step size too. A fixed minimum skips close reflections.
+    float reach = min(distance * 3.0, 80.0);
+    vec3 hit = coreTrace(p + n * (.004 * distance), r, reach, 64, coreTraceHash(vec2(g), 3.0), n);
     if (hit.z <= 0.0) { fragColor = vec4(0.0); return; }
     float travel = length((hit.xy - uv) * size);
     float lod = log2(max(1.0, rough * rough * travel * .9));
@@ -1381,7 +1433,8 @@ void main() {
     vec3 t = normalize(cross(helper, n));
     vec3 b = cross(n, t);
     float distance = length(view.eyeAndPlane.xyz - p);
-    float reach = clamp(distance * .25, 1.0, 8.0);
+    // Keep the bounce neighbourhood proportional in close-ups.
+    float reach = min(distance * .25, 8.0);
     int rays = int(max(1.0, view.weather.z));
     vec3 sum = vec3(0.0);
     for (int i = 0; i < 64; ++i) {
@@ -1389,7 +1442,7 @@ void main() {
         float u1 = coreTraceHash(vec2(g), 11.0 + float(i)), u2 = coreTraceHash(vec2(g), 47.0 + float(i));
         float r = sqrt(u1), a = 6.2831853 * u2;
         vec3 d = t * (r * cos(a)) + b * (r * sin(a)) + n * sqrt(max(0.0, 1.0 - u1));
-        vec3 hit = coreTrace(p + n * (.006 * distance), d, reach, 20, coreTraceHash(vec2(g), 83.0 + float(i)));
+        vec3 hit = coreTrace(p + n * (.006 * distance), d, reach, 20, coreTraceHash(vec2(g), 83.0 + float(i)), n);
         vec3 open = mix(view.horizonAndFog.xyz, view.zenithAndTime.xyz, pow(saturate(d.z), .58));
         sum += mix(coreLinear(open) * view.sunlightAndAmbient.w, hit.z > 0.0 ? coreLight(hit.xy, 2.0) : vec3(0.0), hit.z);
     }
@@ -1431,6 +1484,7 @@ void coreSmooth(ivec2 g, float depth, vec3 n, bool indirect, bool glossy,
     ivec2 limit = textureSize(depthMap, 0) - 1;
     float occlusion = 0.0, weight = 0.0;
     float here = length(view.eyeAndPlane.xyz - coreWorldAt((vec2(g) + .5) / vec2(limit + 1), depth));
+    float depthWidth = .02 * here + .02 * min(1.0, .25 * here);
     for (int j = -2; j <= 2; ++j) {
         for (int i = -2; i <= 2; ++i) {
             ivec2 q = clamp(g + ivec2(i, j), ivec2(0), limit);
@@ -1438,7 +1492,7 @@ void coreSmooth(ivec2 g, float depth, vec3 n, bool indirect, bool glossy,
             if (d >= 1.0) continue;
             vec3 m = texelFetch(normalMap, q, 0).xyz;
             float there = length(view.eyeAndPlane.xyz - coreWorldAt((vec2(q) + .5) / vec2(limit + 1), d));
-            float w = pow(max(dot(m, n), 0.0), 8.0) * exp(-abs(there - here) / (.02 * here + .02));
+            float w = pow(max(dot(m, n), 0.0), 8.0) * exp(-abs(there - here) / depthWidth);
             if (glass == 0) occlusion += texelFetch(occlusionMap, q, 0).r * w;
             if (indirect) bounce += texelFetch(bounceMap, q, 0).rgb * w;
             if (glossy) seen += texelFetch(reflectionMap, q, 0) * w;

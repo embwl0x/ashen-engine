@@ -673,7 +673,7 @@ class Studio(unittest.TestCase):
 
 
 def lighting_stage():
-    """A glossy floor meeting a wall, and a bright box resting on the floor. Box scales are half sizes."""
+    """A glossy floor with a raised wall and a bright box floating above it."""
     from studio.direct import Stage
     stage = Stage(0, 1)
     stage.add("box", "#5b6068", (0, 0, -.1), (4, 4, .1), roughness=.04, metallic=0)
@@ -921,9 +921,146 @@ class ScreenLighting(unittest.TestCase):
                 self.assertEqual(r.ctx.error, "GL_NO_ERROR")
 
     def test_occlusion_darkens_where_box_meets_floor(self):
-        _, _, ao = self.render(lighting="reflections")
-        self.assertGreater(np.median(ao), .99)  # open floor and wall stay unshaded
-        self.assertLess(ao.min(), .9)           # the box's footing is occluded
+        from ashen_core import Renderer
+        stage = lighting_stage()
+        # Studio boxes start at their base. Lower the floating box to the floor.
+        with Renderer(192, 108, 512, 1, lighting="reflections") as r:
+            for height in (.4, 0.):
+                stage.scene.objects[-1].position[2] = height
+                r.render(stage.scene, stage.view)
+                ao = np.frombuffer(r.occlusion.read(), np.uint8).reshape(108, 192)[::-1]
+                self.assertGreater(np.median(ao), .99*255)
+                footing = ao[62:72, 84:108]
+                if height:
+                    self.assertEqual(footing.min(), 255)
+                else:
+                    self.assertLess(footing.min(), .9*255)
+
+    def test_flat_floor_does_not_occlude_itself(self):
+        from ashen_core import Renderer
+        from studio.direct import Stage
+        with Renderer(160, 90, 128, 1, lighting="gi", subframes=4, gi_samples=4) as r:
+            for k, roll in ((1, 0), (.125, 23)):
+                stage = Stage(0, 1)
+                stage.camera((0, -4*k, k), (0, 0, 0), 80, near=.05*k, far=100*k, roll=roll)
+                stage.add("box", "#eeeeee", (0, 0, -.125*k), (60*k, 60*k, .125*k))
+                r.render(stage.scene, stage.view, shadows=False)
+                floor = np.frombuffer(r.occlusion.read(), np.uint8)
+                self.assertEqual(floor.min(), 255)
+                stage.add("box", "#504741", (0, 0, 0), (.64*k, .64*k, .7*k))
+                r.render(stage.scene, stage.view, shadows=False)
+                contact = np.frombuffer(r.occlusion.read(), np.uint8)
+                self.assertLess(contact.min(), 230)
+
+    def test_occlusion_follows_scene_scale(self):
+        from ashen_core import Renderer
+        from studio.direct import Stage
+        maps = []
+        with Renderer(192, 108, 128, 1, lighting="reflections", subframes=2) as r:
+            for k in (1, .125):
+                s = Stage(0, 1)
+                s.camera((0, -3*k, 1.2*k), (0, .6*k, .4*k), 50, near=.08*k, far=50*k)
+                s.add("box", "#808080", (0, 0, -.1*k), (4*k, 4*k, .1*k))
+                s.add("box", "#ffb347", (0, .6*k, 0), (.4*k, .4*k, .4*k))
+                r.render(s.scene, s.view, shadows=False)
+                maps.append(np.frombuffer(r.occlusion.read(), np.uint8).astype(int))
+        for occlusion in maps:
+            self.assertLess(occlusion.min(), 230)
+        self.assertLess(np.abs(maps[0] - maps[1]).mean(), .1)
+
+    def test_film_floor_reflects_only_objects_above_it(self):
+        from ashen_core import Renderer
+        from ashen_core.renderer import SOURCE
+        from studio.direct import Stage
+        shader = SOURCE.read_text()
+        # Keep the sky fallback, suppressing only hits on the opaque image.
+        missed = shader.replace("sum += mix(missed, coreTaken(hit.xy, lod), hit.z);", "sum += missed;")
+        self.assertNotEqual(shader, missed)
+        for samples in (1, 4):
+            frames = []
+            for source in (shader, missed):
+                stage = Stage(0, 1)
+                stage.camera((0, -4, .2), (0, 0, 0), 110, near=.05, far=200)
+                stage.light(direction=(0, 0, 1), power=1.7, ambient=0, fog=0,
+                            horizon=(.05,)*3, zenith=(.05,)*3, softness=0)
+                stage.add("box", "#aaaacc", (0, 0, -.1), (120, 120, .1), metallic=.95, roughness=.07)
+                with Renderer(160, 90, 128, samples, subframes=4, source=source) as r:
+                    bare = r.render(stage.scene, stage.view, shadows=False)
+                    stage.add("box", "#ff450a", (0, .6, 0), (1.2, .22, 1.4), emission=2)
+                    lit = r.render(stage.scene, stage.view, shadows=False)
+                    frames.append((bare.astype(float), lit[47:].astype(float)))
+            (bare, lit), (sky, missed_box) = frames
+            self.assertLess(np.abs(bare - sky).mean(), .05)
+            self.assertGreater(np.abs(lit - missed_box).max(), 30)
+
+    def test_flat_floor_cannot_reflect_or_bounce_its_own_light(self):
+        from ashen_core import Renderer
+        from studio.direct import Stage
+        stage = Stage(0, 1)
+        stage.camera((0, -4, .2), (0, 0, 0), 110, near=.05, far=200)
+        stage.light(direction=(0, 0, 1), power=1.7, ambient=0, fog=0, softness=0)
+        stage.add("box", "#aaaacc", (0, 0, -.1), (120, 120, .1), metallic=.65, roughness=.07)
+        with Renderer(160, 90, 128, 1, lighting="gi", gi_samples=4, subframes=4) as r:
+            r.render(stage.scene, stage.view, shadows=False)
+            # A bare plane has no surfaces above it. Zero ambient also
+            # removes the sky contribution from diffuse rays that miss.
+            hits = np.frombuffer(r.reflections.read(), np.float16).reshape(-1, 4)[:, 3]
+            bounce = np.frombuffer(r.bounce.read(), np.float16).reshape(-1, 4)[:, :3]
+            self.assertEqual(hits.max(), 0)
+            self.assertEqual(bounce.max(), 0)
+
+    def test_close_reflections_and_bounce_follow_scene_scale(self):
+        from ashen_core import Renderer
+        from studio.direct import Stage
+        samples = []
+        with Renderer(160, 90, 128, 1, lighting="gi", gi_samples=4, subframes=4, bloom=0, detail=0) as r:
+            for k in (.5, .03125):
+                s = Stage(0, 1)
+                s.camera((0, -4*k, 2*k), (0, 0, .6*k), 44, near=.08*k, far=50*k)
+                s.light(power=0, ambient=.005, fog=0, horizon=(.01,)*3, zenith=(.01,)*3)
+                s.add("box", "#bbbbbb", (0, 0, -.1*k), (6*k, 6*k, .1*k), metallic=.7, roughness=.06)
+                for i in range(-3, 4):
+                    s.add("box", "#ff450a" if i % 2 else "#125bff", (i*.55*k, .6*k, 0),
+                          (.14*k, .22*k, 1.4*k), emission=2)
+                floor = r.render(s.scene, s.view, shadows=False)[51:].astype(float)
+                # Read the floor below the bars. GL stores the bottom row first.
+                maps = [np.frombuffer(t.read(), np.float16).reshape(90, 160, 4)[:39, :, :3].astype(float)
+                        for t in (r.reflections, r.bounce)]
+                samples.append((*maps, floor))
+        for a, b, tolerance in zip(*samples, (.001, .001, .5)):
+            self.assertGreater(a.max(), .1)
+            self.assertLess(np.abs(a - b).mean(), tolerance)
+
+    def test_trace_requires_a_front_to_back_crossing(self):
+        from ashen_core import Renderer
+        from ashen_core.renderer import SOURCE
+        from studio.direct import Stage
+        s = Stage(0, 1)
+        s.camera((0, -4, 0), (0, 0, 0), 60)
+        s.add("box", "#ffffff", (1, -.7, -1), (2, .2, 2))
+        s.add("box", "#ffffff", (3.1, .4, -1), (.2, 2, 2))
+        # Probe the shared march against real depth, varying the first step
+        # across the row. The first ray goes behind the left edge and comes
+        # out toward the eye. The second strikes the front. The third passes
+        # behind the box, clears its right edge and strikes the side wall.
+        source = SOURCE.read_text()
+        start = source.index("void main()", source.index("//// ssr.frag"))
+        end = source.index("//// gi.frag", start)
+        probe = """
+void main() {
+    float jitter = gl_FragCoord.x / view.viewportAndFlags.x;
+    vec3 toEye = coreTrace(vec3(-.9, .4, 0.), normalize(vec3(1., -1., 0.)), 3., 64, jitter);
+    vec3 away = coreTrace(vec3(.3, -1.6, 0.), vec3(0., 1., 0.), 3., 64, jitter);
+    vec3 later = coreTrace(vec3(-.9, .4, 0.), vec3(1., 0., 0.), 6., 64, jitter);
+    fragColor = vec4(toEye.z, away.z, later.z, 1.);
+}
+"""
+        with Renderer(128, 72, 128, 1, lighting="reflections", subframes=2,
+                      source=source[:start] + probe + source[end:]) as r:
+            r.render(s.scene, s.view, shadows=False)
+            hits = np.frombuffer(r.reflections.read(), np.float16).reshape(-1, 4)
+            self.assertEqual(hits[:, 0].max(), 0)
+            self.assertGreater(hits[:, 1:3].min(), .99)
 
     def test_glossy_floor_reflects_the_box(self):
         film, _, _ = self.render(subframes=2)
