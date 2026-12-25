@@ -369,6 +369,25 @@ class RealMovies(Fresh):
             self.assertAlmostEqual(info["seconds"], 2*a[2]+b[2])
             np.testing.assert_array_equal(list(media.frames(joined, 64, 36)), a[3]+b[3]+a[3])
 
+    def test_join_starts_each_clip_at_its_first_picture(self):
+        source = self.folder / "plain.mp4"
+        encode.write(source, list(moving())[:12], FPS, WIDTH, HEIGHT)
+        expected = list(media.frames(source, 64, 36))
+        for i, streams in enumerate((("0:v", "1:a"), ("1:a", "0:v"))):
+            with self.subTest(first=streams[0]):
+                delayed = self.folder / f"delayed-{i}.mp4"
+                media.run(["-itsoffset", "0.5", "-i", source, "-f", "s16le", "-ar", 48000,
+                           "-ac", 1, "-i", "pipe:0", "-map", streams[0], "-map", streams[1],
+                           "-c:v", "copy", "-c:a", "aac", delayed], input=bytes(2*48000*2))
+                # Standalone playback retains the half-second audio lead.
+                self.assertAlmostEqual(media.look(delayed)[1][0], .5)
+                joined = self.folder / f"joined-{i}.mp4"
+                media.join([delayed, source, delayed], joined)
+                info, times, *_ = media.look(joined)
+                np.testing.assert_allclose(times, np.arange(36)/FPS, atol=1e-6, rtol=0)
+                self.assertAlmostEqual(info["seconds"], 3)
+                np.testing.assert_array_equal(list(media.frames(joined, 64, 36)), expected*3)
+
     def test_join_preserves_frames_with_different_track_clocks(self):
         def decoded(path):
             return media.run(["-i", path, "-map", "0:v:0", "-fps_mode", "passthrough",

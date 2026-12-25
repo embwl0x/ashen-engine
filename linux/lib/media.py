@@ -180,7 +180,11 @@ def join(paths, dest, sound=None):
         if scale > 1_000_000:
             scale = max(1_000_000, max(clocks))
             break
-    ends = np.cumsum([m["seconds"] for m,*_ in movies])
+    # A discarded audio track may start before the first picture. Concat
+    # starts each isolated video at its first packet, so use the span of
+    # its pictures for the cut. Leave single-file soundtrack timing alone.
+    ends = np.cumsum([m["seconds"] - (times[0] if len(movies) > 1 else 0)
+                      for m, times, *_ in movies])
 
     def write(staging):
         args = ["-i",Path(paths[0]).absolute()]
@@ -190,9 +194,9 @@ def join(paths, dest, sound=None):
             # The concat demuxer interprets every packet in the first track's
             # time base. A duration directive alone cannot rescale timestamps.
             names = []
-            for i, (path, (_, _, clock, _)) in enumerate(zip(paths, movies)):
+            for i, (path, (_, times, clock, _)) in enumerate(zip(paths, movies)):
                 path = Path(path).absolute()
-                if clock != scale or not video_first[i]:
+                if clock != scale or not video_first[i] or times[0] != 0:
                     aligned = staging.with_suffix(f".{i}.mov")
                     run(["-i", path, "-map", "0:V:0", "-c:v", "copy",
                          "-video_track_timescale", scale, aligned])
