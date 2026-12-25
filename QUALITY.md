@@ -281,7 +281,11 @@ For an engine improvement pass, choose the first open item in scope or a documen
 - [x] **What a viewer would notice.** Compared the sentences of 24 small scenes with known faults, such as a face behind a sign, a cut-off head and feet 12 cm above the floor, with their rendered frames. The built-in scenes and Python examples came out without a word. Whole shots took 0.03 to 1 s on the M5 Max. The same look ran through the Linux files on a Mac, not yet on a Linux machine. Light, color, blur and anything a shader moves or clears are not judged.
 - [x] **Agent experience.** From an extracted Mac package, directed a rotating tinted bottle with a gold cap. Used the existing Python environment and native build. Discovered `transmission`, corrected an out-of-range value using the error path, rendered 48 frames from one JSON request and changed only the tint by revision ID. Confirmed the same material range and view tracks through MCP and inspected the reverse shot at 1.2 s.
 
-## Linux solid lettering
+## Linux titles and solid lettering
+
+- [x] **Flat titles with letter spacing.** At 640 × 360 High on a GeForce MX330, a DejaVu Sans title with spacing 0.12 on `b6d5e632` put XYZ to the right of the Hebrew in `אב12 XYZ` and separated the Arabic letters in `سلام ١٢٣`. XYZ now sits on the left, 12 keeps its order and the Arabic word stays joined. All 59 control masks matched, including unspaced single-font lines in both directions. Joining across a font change is still limited.
+
+- [x] **Explicit direction overrides in Linux titles.** With DejaVu Serif and a Hebrew fallback at zero spacing, `d406d531` displayed ABC under a right-to-left override. It now displays CBA. At 640 × 360 High on the MX330, both that preview and the left-to-right Hebrew example matched reference PNGs byte for byte. Six masks including digits and mirrored brackets matched with spacing 0 and 0.12. A font change inside a cursive word can still break its joins.
 
 - [x] **Mixed directions.** Rendered [Solid letters](examples/solid-letters.json) with DejaVu Sans and the string `אב12 XYZ` at 640 × 360 High on a GeForce MX330. On `9df7303` the digits read 21. With FriBidi they read 12 and XYZ sits to their left. Tests check the animated pivots, decimal numbers, Arabic digits, punctuation, font changes and direction controls. The original 480 × 270 High preview matched byte for byte. Direction is resolved per line, with no automatic wrapping.
 
