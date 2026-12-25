@@ -44,7 +44,7 @@ FILM = {"integrate": ("screen.vert", "integrate.frag"), "highlights": ("screen.v
 SCREEN = {"light": ("screen.vert", "light.frag"), "ao": ("screen.vert", "ao.frag"), "ssr": ("screen.vert", "ssr.frag"),
           "gi": ("screen.vert", "gi.frag"), "compose": ("screen.vert", "compose.frag")}
 SHARED = {"ssr.frag": ("trace",), "gi.frag": ("trace",), "air.frag": ("shadows",), "surface.frag": ("shadows", "thickness", "trace", "looking")}
-VIEW_VECTORS = 349
+VIEW_VECTORS = 358
 LAMPS, ROW, ROWS = 64, 8, 6  # lamps in a scene, and the lamp maps in one picture
 VERTEX = "3f 3f 3f 3f 1f 1f 1f 1f"
 ATTRIBUTES = ("point", "normal", "albedo", "finish", "reflection", "emission", "tag", "optics")
@@ -552,14 +552,23 @@ class Renderer:
         lamps, shade, shades = self._draw_lamps(lamps, area, geometry, i)
 
         def view(matrix, position, mirror_mode):
-            # Same layout as CoreView in Core.metal and core.glsl, column-major matrices.
+            # CoreView uses column-major matrices. Linux appends local camera data.
             values = np.zeros((VIEW_VECTORS, 4), "f4")
             values[22, :2] = len(lamps), getattr(scene, "air", 0)
             values[23:27] = levels
             values[27:27+4*len(lamps)] = lamps.reshape(-1, 4)
             values[283:348], values[348] = shade, shades
             values[:4] = matrix.T
-            values[4:8] = np.linalg.inv(matrix).T
+            inverse = np.linalg.inv(matrix)
+            values[4:8] = inverse.T
+            # Keep world matrices for hooks. Shift the projection origin to
+            # within 8 m of the eye before rounding to single precision.
+            origin = np.rint(position / 16) * 16
+            values[349, :3] = origin
+            values[350:354] = matrix.T
+            values[353] = matrix[:, 3] + matrix[:, :3] @ origin
+            inverse[:3] -= origin[:, None] * inverse[3]
+            values[354:358] = inverse.T
             values[8:12] = light.T
             values[12:22] = [
                 (*position, plane), (*direction, scene.sun.power), (*color, scene.ambient),

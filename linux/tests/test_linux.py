@@ -718,6 +718,28 @@ class ScreenLighting(unittest.TestCase):
                 np.testing.assert_array_equal(draw(r, 1), draw(r, 1, hidden=True))
                 self.assertEqual(r.ctx.error, "GL_NO_ERROR")
 
+    def test_glass_and_floor_far_from_the_origin(self):
+        from ashen_core import Renderer
+        from studio.direct import Stage
+
+        def draw(k):
+            s = Stage(0, 1)
+            s.camera((k, k-4, k+2), (k, k, k+.5), 44, near=.0625, far=128)
+            s.light(power=0, ambient=.1, fog=0, horizon=(.01,)*3, zenith=(.01,)*3)
+            s.add("box", "#bbbbbb", (k, k, k-.125), (6, 6, .125), metallic=.75, roughness=.05)
+            for i in range(-3, 4):
+                s.add("box", "#ff450a" if i % 2 else "#125bff", (k+i*.5, k+.5, k),
+                      (.125, .25, 1.5), emission=2)
+            s.add("sphere", "#ffffff", (k, k-.5, k+.625), .625, roughness=.02, transmission=1)
+            return r.render(s.scene, s.view, shadows=False).astype(float)
+
+        for mode in ("raster", "gi"):
+            with self.subTest(mode=mode), Renderer(160, 90, 256, 1, lighting=mode, gi_samples=4, subframes=4) as r:
+                reference = draw(0)
+                self.assertGreater(reference[55:75].std(), 15)
+                # Curved glass still incurs rounding when packing the mesh.
+                self.assertLess(np.abs(draw(16384) - reference).mean(), .45)
+
     def test_film_tint_stops_inside_curved_glass(self):
         from ashen_core import Renderer
         from studio.direct import Stage
