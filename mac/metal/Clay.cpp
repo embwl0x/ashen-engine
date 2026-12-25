@@ -29,7 +29,7 @@ namespace {
 enum { ADD, CUT, KEEP, SWELL, ROUGH, PAINT };
 enum { BALL, LIMB, BLOCK, LOFT, PLATE, WRAP, PLANE, WEB };
 struct Use { int i, from, to; };                                        // a stroke, and the stretch of its path that matters here
-struct Tape { std::vector<std::vector<Use>> of; };
+struct Tape { std::vector<std::vector<Use>> of; bool sure = false; };         // sure: a distance inside never says deeper than it is, so nothing thin is taken for solid
 struct Scene {
     const ClayStroke *s; int count; const float *data; int groups;
 };
@@ -75,7 +75,8 @@ inline float shape(const Scene &c, const Tape &t, const Use &use, V p, float &ga
     switch (s.shape) {
     case BALL: {
         V r = {a[0], a[1], a[2]}, e = q/r; float k = simd_length(e), g = simd_length(e/r);
-        return k < 1e-4f ? -std::min(a[0], std::min(a[1], a[2])) : k*(k-1)/std::max(g, 1e-6f);
+        if (t.sure && k < 1) return (k-1)*simd_reduce_min(r);
+        return k < 1e-4f ? -simd_reduce_min(r) : k*(k-1)/std::max(g, 1e-6f);
     }
     case LIMB: {                                                         // a path of circles, x y z radius strength
         V z = {a[0], a[1], a[2]}; q /= z;
@@ -106,6 +107,7 @@ inline float shape(const Scene &c, const Tape &t, const Use &use, V p, float &ga
             }
         }
         if (a[3] > 0) return best;                                       // evenly scaled
+        if (t.sure && best < 0) return best*simd_reduce_min(z);
         float n = simd_length(way); return n < 1e-6f ? best*simd_reduce_min(z) : best/simd_length(way/n/z);
     }
     case BLOCK: {
@@ -128,7 +130,7 @@ inline float shape(const Scene &c, const Tape &t, const Use &use, V p, float &ga
         float gx = k*Xe/(X+1e-6f)/W, gy = k*Ye/(Y+1e-6f)/D;
         float gz = -k*(Xe*w[0]/W+Ye*(w[2]-w[1])*.5f/D)-gx*(x < 0 ? -w[3] : w[3])-gy*(y < 0 ? -1 : 1)*(w[1]+w[2])*.5f;
         float side = (r-1)/std::max(sqrtf(gx*gx+gy*gy+gz*gz), .75f/std::max(W, D));
-        side = std::max(side, -std::min(W, D));
+        side = std::max(side, t.sure ? std::min(r-1, 0.f)*std::min(W, D) : -std::min(W, D));
         return -join(-side, -(fabsf(q.z-(lo+hi)*.5f)-(hi-lo)*.5f), a[2]);
     }
     case PLATE: {                                                        // a closed outline, given a thickness
@@ -284,10 +286,10 @@ void ashen_clay(const ClayStroke *strokes, int count, const float *data, int gro
         const float h = cells[0]/(1<<level), size = h*B;
         each(now.size(), [&](size_t i) {
             Leaf &b = now[i]; V p = lo+(V{float(b.x), float(b.y), float(b.z)}+.5f)*size; float r = size*.8661f, cell = cells[0];
-            own[i].of.resize(groups); prune(c, b.tape, own[i], group, p, r+h, 0, 0, cell, true);
+            own[i].of.resize(groups); own[i].sure = b.tape.sure = true; prune(c, b.tape, own[i], group, p, r+h, 0, 0, cell, true);
             float d = field(c, own[i], group, p, nullptr);
             if (fabsf(d) > (r+h*1.8f)*SLACK) return;
-            what[i] = std::max(cell, cells[1]) < h*.75f ? 2 : 1;
+            own[i].sure = false; what[i] = std::max(cell, cells[1]) < h*.75f ? 2 : 1;
             if (what[i] == 2) return;
             const int C = B+1, step[3] = {1, C, C*C}; V o = lo+V{float(b.x), float(b.y), float(b.z)}*size;
             auto at = [&](const Tape &t, float x, float y, float z) { return field(c, t, group, o+V{x, y, z}*h, nullptr); };
@@ -393,7 +395,7 @@ void ashen_clay_take(float *p, float *n, float *look, uint32_t *id) {
 // Distance from points to a group, less than nothing inside. With a reach, points that lie together share
 // the few strokes near them: right up to that far from the surface, and no less than that beyond it.
 void ashen_clay_field(const ClayStroke *strokes, int count, const float *data, int groups, int group, const float *p, int64_t n, float reach, float *d) {
-    Scene c = {strokes, count, data, groups}; const Tape all = whole(c); const int64_t K = 512;
+    Scene c = {strokes, count, data, groups}; const Tape all = whole(c); Tape sure = all; sure.sure = true; const int64_t K = 512;
     auto at = [&](int64_t i) { return V{p[3*i], p[3*i+1], p[3*i+2]}; };
     if (reach <= 0 || n < 64) { each((n+K-1)/K, [&](size_t j) { for (int64_t i = j*K; i < std::min(n, int64_t(j+1)*K); ++i) d[i] = field(c, all, group, at(i), nullptr); }); return; }
     std::vector<std::pair<uint64_t, uint32_t>> order(n); const float cell = std::max(reach, 1e-3f);
@@ -403,7 +405,7 @@ void ashen_clay_field(const ClayStroke *strokes, int count, const float *data, i
     each(start.size()-1, [&](size_t j) {
         V lo = at(order[start[j]].second), hi = lo; for (int64_t i = start[j]; i < start[j+1]; ++i) { V q = at(order[i].second); lo = simd_min(lo, q); hi = simd_max(hi, q); }
         Tape own; own.of.resize(groups); float none = 1; const bool few = start[j+1]-start[j] < 4;
-        if (!few) prune(c, all, own, group, (lo+hi)*.5f, simd_length(hi-lo)*.5f, reach, reach, none, false);
+        if (!few) prune(c, sure, own, group, (lo+hi)*.5f, simd_length(hi-lo)*.5f, reach, reach, none, false);
         for (int64_t i = start[j]; i < start[j+1]; ++i) d[order[i].second] = field(c, few ? all : own, group, at(order[i].second), nullptr); });
 }
 
