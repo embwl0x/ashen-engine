@@ -66,9 +66,11 @@ class Cloth:
         self.pins, self.bodies = self.p.copy(), None
 
     def step(self, time, seconds, *, pins=None, bodies=None, wind=(0, 0, 0), steps=24):
-        pins = self.pins if pins is None else rows(pins, 3, len(self.p), "cloth.pins", f"Give x, y, z for each of the {len(self.p)} particles")
-        bodies = rows(() if bodies is None else bodies, 8, None, "cloth.bodies", "A body is eight numbers: ax, ay, az, radius, bx, by, bz, radius")
-        before = bodies if self.bodies is None or len(self.bodies) != len(bodies) else self.bodies       # one that comes or goes has not moved
+        pins = self.pins if pins is None else rows(pins, 3, len(self.p), "cloth.pins", f"Give a pin of x, y, z for each of the {len(self.p)} particles")
+        bodies = rows(() if bodies is None else bodies, 8, None, "cloth.bodies", "A capsule is eight numbers: ax, ay, az, radius, bx, by, bz, radius")
+        before = bodies if self.bodies is None else self.bodies
+        if len(before) < len(bodies):                              # they match by row, and one that joins has not moved
+            before = np.concatenate((before, bodies[len(before):]))
         at = lambda a: a.ctypes.data
         s = _Step(len(self.p), len(self.links), len(self.faces), len(bodies), at(self.p), at(self.v),
                   at(self.freedom), at(self.pins), at(pins), at(self.links), at(self.rest), at(self.give),
