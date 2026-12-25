@@ -528,7 +528,8 @@ class _Drawn:
     def reel(self, k):
         import media
         w, h = self.size
-        about = media.info(self.file)
+        index = media.frame_index(self.file) if hasattr(media, "frame_index") else None
+        about = index[0] if index is not None else media.info(self.file)
         scale = max(w/about["width"], h/about["height"])
         full = max(w, round(about["width"]*scale)), max(h, round(about["height"]*scale))
         x, y = (full[0]-w)//2, (full[1]-h)//2
@@ -537,6 +538,9 @@ class _Drawn:
             while True:
                 yield min(self.first+i/self.fps, about["seconds"])
                 i += 1
+        if index is not None:
+            yield from media.frames(self.file, *full, at=times(), index=index, crop=(x, y, w, h))
+            return
         for image in media.frames(self.file, *full, at=times()):
             yield np.ascontiguousarray(image[y:y+h, x:x+w])
 

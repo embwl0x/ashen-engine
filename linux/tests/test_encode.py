@@ -177,6 +177,43 @@ class RealMovies(Fresh):
 
         encode.write(self.folder / "film.mp4", frames(), FPS, WIDTH, HEIGHT)
 
+    def test_film_reads_only_the_center_crop(self):
+        from studio.film import _Drawn
+        movie = encode.write(self.folder / "clip.mp4", moving(), FPS, WIDTH, HEIGHT)
+        # Both a horizontal and a vertical crop, with odd starting offsets.
+        full = list(media.frames(movie, 128, 72))
+        for size, x, y in (((70, 72), 29, 0), ((128, 38), 0, 17)):
+            w, h = size
+            shot = _Drawn({"kind": "movie", "file": movie, "from": 0},
+                          {"size": size, "fps": FPS*2}, [])
+            with self.subTest(size=size), patch.object(media, "look", wraps=media.look) as look:
+                try:
+                    for i in range(6):
+                        image = shot(i)()
+                        np.testing.assert_array_equal(image, full[i//2][y:y+h, x:x+w])
+                        self.assertTrue(image.flags.c_contiguous)
+                        image[:] = 0  # The next request can repeat this frame.
+                    self.assertEqual(look.call_count, 1)
+                finally:
+                    shot.frames.close()
+
+    def test_decode_keeps_frames_independent_and_rejects_short_reads(self):
+        movie = encode.write(self.folder / "clip.mp4", moving(), FPS, WIDTH, HEIGHT)
+        info, times = media.frame_index(movie)
+        for gray in (False, True):
+            with self.subTest(gray=gray):
+                # A stale index asks for one frame beyond the end of the pipe.
+                index = info, np.append(times, info["seconds"])
+                frames = media.frames(movie, 64, 36, gray=gray, index=index)
+                self.addCleanup(frames.close)
+                first = next(frames)
+                original = first.copy()
+                for _ in range(len(times)-1):
+                    next(frames)[:] = 0
+                np.testing.assert_array_equal(first, original)
+                with self.assertRaisesRegex(RuntimeError, "could not decode"):
+                    next(frames)
+
     def test_variable_rate_seeks_follow_presentation_times(self):
         from studio.pictures import Reel
         encode.ffmpeg()

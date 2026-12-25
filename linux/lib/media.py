@@ -83,7 +83,7 @@ def frame_index(path):
     return look(path)[:2]
 
 
-def frames(path, width, height, *, at=None, fps=None, gray=False, index=None):
+def frames(path, width, height, *, at=None, fps=None, gray=False, index=None, crop=None):
     """Yield pictures as uint8 arrays: every frame, one per `fps` step, or those on screen at the seconds in `at`."""
     found,times = frame_index(path) if index is None else index
     if not found["width"]:
@@ -92,8 +92,17 @@ def frames(path, width, height, *, at=None, fps=None, gray=False, index=None):
         at = np.arange(int(np.ceil(found["seconds"]*fps-1e-6)))/fps
     # A tenth of a millisecond forgives a time rounded just below its frame.
     wanted = range(len(times)) if at is None else (max(int(np.searchsorted(times, float(t)+1e-4, "right"))-1, 0) for t in at)
-    shape = (height,width) if gray else (height,width,3)
     look_like = "out_range=pc,format=yuv444p,extractplanes=y" if gray else "out_range=pc,format=rgb24"
+    # Crop after RGB conversion so an odd offset keeps the same chroma as
+    # slicing the scaled frame in Python. Only pipe the pixels the film uses.
+    w, h = width, height
+    if crop is not None:
+        x, y, w, h = crop
+        if not (0 <= x < x+w <= width and 0 <= y < y+h <= height):
+            raise ValueError("Crop must lie inside the scaled frame.")
+        if (w, h) != (width, height):
+            look_like += f",crop={w}:{h}:{x}:{y}"
+    shape = (h,w) if gray else (h,w,3)
     movie = image = None
     shown = -1
 
@@ -114,13 +123,20 @@ def frames(path, width, height, *, at=None, fps=None, gray=False, index=None):
                      "-vf",f"scale={width}:{height}:flags=area:{look_like}","-f","rawvideo","-"],
                     stdout=subprocess.PIPE, stderr=subprocess.DEVNULL)
                 shown = k-1
+            if image is None:
+                image = np.empty(shape, np.uint8)
             while shown<k:
-                data = movie.stdout.read(int(np.prod(shape)))
-                if len(data)<np.prod(shape):
+                if movie.stdout.readinto(image) != image.nbytes:
                     raise RuntimeError("FFmpeg could not decode this movie to its end.")
-                image = np.frombuffer(data, np.uint8).reshape(shape)
                 shown += 1
-            yield image.copy()
+            if at is None:
+                # Sequential readers own the buffer. Never overwrite it.
+                yield image
+                image = None
+            else:
+                # A later request may repeat this frame, even after the caller
+                # edits its copy. Reuse the original buffer for skipped frames.
+                yield image.copy()
     finally:
         close()
 
