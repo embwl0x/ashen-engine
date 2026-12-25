@@ -6,6 +6,7 @@ from scipy.ndimage import map_coordinates
 
 from .schema import Problem
 from .sculpt import FABRIC, HAIR, LEATHER, Sculpt, norm, profile, rotate, xyz
+from .world import TILE
 
 
 class Footing:
@@ -15,8 +16,8 @@ class Footing:
         if (np.linalg.norm(matrix[:2,2])>1e-6 or matrix[2,2]<=0 or
                 np.linalg.norm(rotation[:2,2])>1e-6 or rotation[2,2]<=0):
             raise Problem("person.ground","Keep terrain and character upright. Rotate about Z only")
-        side = int(round((len(mesh.positions)/6)**.5))
-        self.cells = mesh.positions.reshape(side,side,6,3)[:,:,:,2]
+        side = TILE
+        self.cells = mesh.positions[:6*side*side].reshape(side,side,6,3)[:,:,:,2]
         model = rotation*np.asarray(scale)*unit
         self.offset = np.asarray(position)+model@origin-offset
         self.xy = np.linalg.solve(matrix[:2,:2],np.column_stack(((model@facing)[:2,:2],self.offset[:2])))
