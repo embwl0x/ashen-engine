@@ -589,7 +589,7 @@ def main(argv, script=False, *, backend=None, launcher="./run.sh"):
         parser.add_argument("--model", help="bring: a model file or a model by name, the same as giving it first")
         parser.add_argument("--subject")
         parser.add_argument("--fill", type=float)
-        parser.add_argument("--footsteps",action="store_true",default=None,help="Render JSON people with foot contact sounds")
+        parser.add_argument("--footsteps",action="store_true",default=None,help="Hear every step of the people, figures and sculptures that walk or run")
         parser.add_argument("--impacts",action="store_true",default=None,help="Score contact times of dropped props")
         parser.add_argument("--no-reuse",dest="reuse",action="store_false",default=None,help="Rebuild static geometry on each pose")
     parser.add_argument("--size", help=SIZE["description"])
