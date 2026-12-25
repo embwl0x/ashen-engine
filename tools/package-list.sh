@@ -10,10 +10,12 @@ set -euo pipefail
 folder=$(cd "${1:?Provide the folder with the packages}" && pwd -P)
 cd "$(dirname "$0")/.."
 work=$(mktemp -d "${TMPDIR:-/tmp}/ashen-list.XXXXXXXX")
-trap 'rm -rf "$work"' EXIT
+trap 'hdiutil detach -quiet "$work/disk" 2>/dev/null || true; rm -rf "$work"' EXIT
 aa extract -i "$folder/Ashen-Mac-App.aar" -d "$work" -include-path Ashen.app/Contents/Info.plist
 version=$(plutil -extract AshenEngine raw "$work/Ashen.app/Contents/Info.plist")
-if [[ $version != "$(unzip -p "$folder/Ashen-Mac-Engine.zip" ashen-engine/.ashen-app)" || $version != "$(tar -xzOf "$folder/Ashen-Linux-Engine.tar.gz" ashen-engine/.ashen-app)" ]]; then
+mkdir "$work/disk"
+hdiutil attach -quiet -readonly -nobrowse -mountpoint "$work/disk" "$folder/Ashen-Mac-Engine.dmg"
+if [[ $version != "$(plutil -extract AshenEngine raw "$work/disk/Ashen.app/Contents/Info.plist")" || $version != "$(unzip -p "$folder/Ashen-Mac-Engine.zip" ashen-engine/.ashen-app)" || $version != "$(tar -xzOf "$folder/Ashen-Linux-Engine.tar.gz" ashen-engine/.ashen-app)" ]]; then
     echo "These packages are not all from one commit." >&2
     exit 1
 fi
