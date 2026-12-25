@@ -314,6 +314,8 @@ class Renderer:
     def _make_screen_targets(self):
         ctx, size = self.ctx, self._size
 
+        hook_channels = 4 if self._custom else 1
+
         def texture(components=4, dtype="f2"):
             t = self._keep(ctx.texture(size, components, dtype=dtype))
             t.filter = gl.NEAREST, gl.NEAREST
@@ -321,13 +323,11 @@ class Renderer:
             return t
 
         self.depth = self._depth(size)
-        self.direct, self.ambient, self.normals, self.material, self.mirror_term = (texture() for _ in range(5))
-        if self._custom:
-            self.hook, self.lean = texture(), texture()
-        else:
+        self.direct, self.ambient, self.normals, self.material, self.mirror_term, self.hook, self.lean = (
+            texture(c) for c in (4, 4, 4, 4, 4, hook_channels, hook_channels))
+        if not self._custom:
             # Without a SURFACE hook the additive and multiplicative colors
             # are zero and one. Only signed transmission and crease vary.
-            self.hook, self.lean = texture(1), texture(1)
             self.hook.swizzle, self.lean.swizzle = "000R", "111R"
         self.camera_target = self._keep(ctx.framebuffer(
             [self.direct, self.ambient, self.normals, self.material, self.mirror_term, self.hook, self.lean], self.depth))

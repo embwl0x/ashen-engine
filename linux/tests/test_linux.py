@@ -619,11 +619,11 @@ class ScreenLighting(unittest.TestCase):
             with self.subTest(mode=mode):
                 options = dict(lighting=mode, gi_samples=1, subframes=2, bloom=.085)
                 with Renderer(128, 72, 128, 1, source=SOURCE.read_bytes(), **options) as full:
-                    self.assertEqual((full.hook.components, full.lean.components), (4, 4))
                     expected = full.render(stage.scene, stage.view, shadows=False)
+                    self.assertEqual((full.hook.components, full.lean.components), (4, 4))
                 with Renderer(128, 72, 128, 1, **options) as compact:
-                    self.assertEqual((compact.hook.components, compact.lean.components), (1, 1))
                     actual = compact.render(stage.scene, stage.view, shadows=False)
+                    self.assertEqual((compact.hook.components, compact.lean.components), (1, 1))
                     signs = np.frombuffer(compact.hook.read(), np.float16)
                     self.assertLess(signs.min(), -.8)
                     self.assertGreater(signs.max(), .8)
