@@ -232,18 +232,40 @@ class ShadowBatches(unittest.TestCase):
             np.testing.assert_array_equal(moved, r.render(s.scene, s.view))
 
     def test_bulb_faces_match_individual_projections(self):
-        from ashen_core.renderer import _axes, _lamp_faces
+        from ashen_core.renderer import _lamp_faces
         to = np.random.default_rng(172).normal(size=(1024, 3))
         directions = [axis*sign for axis in np.eye(3) for sign in (1, -1)]
-        for aim in (None, np.array([.6, 0, -.8, .7])):
+        for aim in (None, np.array([.36, .48, -.8, .7]), np.array([0., .28, .96, .8]),
+                    np.array([.12, -.04, -np.sqrt(.984), .6]), np.array([0., 0., 1., .9])):
             faces = list(_lamp_faces(to, aim))
             expected = directions if aim is None else [aim[:3]]
             self.assertEqual(len(faces), len(expected))
             for (way, right, up, wide, depth, across), direction in zip(faces, expected):
                 np.testing.assert_array_equal(way, direction)
-                np.testing.assert_array_equal((right, up), _axes(direction))
+                pole = (0., 0., 1.) if abs(direction[2]) < .98 else (0., 1., 0.)
+                horizontal = np.cross(pole, direction)
+                horizontal /= np.linalg.norm(horizontal)
+                np.testing.assert_array_equal((right, up), (horizontal, np.cross(direction, horizontal)))
                 np.testing.assert_array_equal(depth, to @ direction)
                 np.testing.assert_array_equal(across, np.maximum(abs(to @ right), abs(to @ up)))
+
+    def test_lamp_far_plane_encloses_only_shadow_casters(self):
+        from ashen_core import Renderer
+        stage = lighting_stage()
+        stage.light(power=0)
+        stage.add("box", "#ffffff", (2000, 0, 0), (1, 1, 1), shadow=False)
+        stage.add("box", "#ffffff", (-20, 3, 5), (.25, .75, 2))
+        stage.lamp((0, 0, 2), aim=(0, 0, 0))
+        stage.lamp((4, -2, 3))
+        stage.scene._static_token = object()
+        with Renderer(96, 54, 128, 1) as r:
+            r.render(stage.scene, stage.view)
+            geometry = r._geometry(stage.scene, True)
+            casters = geometry.spheres[geometry.shades]
+            _, shade, settings = r._lamplit
+            expected = max((np.linalg.norm(casters[:, :3]-p, axis=1) + casters[:, 3]).max()
+                           for p in shade[:2, :3])
+            self.assertAlmostEqual(settings[3], 1.01*expected)
 
     def test_empty_bulb_faces_clear_without_caster_draws(self):
         from unittest.mock import patch

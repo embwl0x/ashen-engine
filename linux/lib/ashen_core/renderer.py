@@ -160,9 +160,13 @@ def _lamp_faces(to, aim):
 
 def _axes(way):
     """The same right and up that lampSeen() finds for a way to look."""
-    right = np.cross((0., 0., 1.) if abs(way[2]) < .98 else (0., 1., 0.), way)
+    # Expand the two cross products for a single vector. The first
+    # uses the Z axis except for near-vertical cones, where it uses Y.
+    x, y, z = way
+    right = np.array((-y, x, 0.)) if abs(z) < .98 else np.array((z, 0., -x))
     right /= np.linalg.norm(right)
-    return right, np.cross(way, right)
+    a, b, c = right
+    return right, np.array((y*c-z*b, z*a-x*c, x*b-y*a))
 
 
 def capabilities():
@@ -859,10 +863,13 @@ class Renderer:
         # eligible spheres once per pose and measure them once per light.
         spheres = geometry.spheres
         casters = spheres if geometry.shades.all() else spheres[geometry.shades]
+        # Reuse contiguous coordinate vectors across lights instead of
+        # building and reducing an N by 3 displacement matrix for each.
+        x, y, z, radii = np.ascontiguousarray(casters.T)
         far, smallest = 1., .02
-        for _, point, _, radius in lights:
+        for _, (px, py, pz), _, radius in lights:
             smallest = min(smallest, radius)
-            distances = np.linalg.norm(casters[:, :3]-point, axis=1) + casters[:, 3]
+            distances = np.sqrt((x-px)**2 + (y-py)**2 + (z-pz)**2) + radii
             far = max(far, float(distances.max(initial=1)))
         far *= 1.01
         columns = self._lamp_atlas(first)
