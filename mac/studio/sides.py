@@ -192,6 +192,7 @@ def advance(source, change=None, height=None, way="cli", ask=None, tell=lambda *
     if fresh and (reading is None or "around" not in reading or reading.get("from") != str(path.resolve())):
         if reading is not None: name = f"{name[:33]}-around"; here = local(HOME/name); file = here/"reading.json"; reading = known()
     if not fresh and reading and Path(reading.get("from", "")).is_dir(): path = Path(reading["from"]); fresh = bool(pictures_in(path))      # by its name, with what has come into its folder since
+    if link := next((p for p in (here/"around", here/"over") if p.is_symlink()), None): raise Problem("figure", f"{link} is a link, and Ashen writes its own pictures there. Put a real folder in its place")
     if fresh:
         old = (reading or {}).get("around", {}); out = (reading or {}).get("without", []); files = pictures_in(path)
         if not files: raise Problem("picture", f"There are no pictures in {path.name}. Put a PNG, JPEG or WebP of each side in it, named by side, such as front-0.jpg, right-90.jpg and back-180.jpg")
