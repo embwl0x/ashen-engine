@@ -157,7 +157,8 @@ final class Room: NSView {
         panel.message = "Choose the folder where Ashen lives. It is the one with run.sh in it."
         panel.beginSheetModal(for: window!) { [weak self] answer in
             guard answer == .OK, let path = panel.url?.path else { return }
-            if Folder.isEngine(path) { if self?.looks.folder == nil { self?.adopt(path) } else { self?.stage.clear(); self?.open(path) } } else { self?.say("That folder has no Ashen in it") }
+            guard let self, Folder.isEngine(path) else { self?.say("That folder has no Ashen in it"); return }
+            if self.looks.folder == nil, Engine.packed != nil, let one = Engine.there(path) { self.found([one]+self.looks.here.filter { $0.folder != one.folder }) } else { self.stage.clear(); self.open(path) }
         }
     }
 
@@ -170,14 +171,18 @@ final class Room: NSView {
             DispatchQueue.main.async { [self] in
                 looks.looking = false
                 guard looks.folder == nil, !looks.settling else { return }
-                if let one = here.first, Engine.isOurs(one.folder), !Engine.isOlder(one.folder) { open(one.folder) } else { looks.here = here }
+                found(here)
             }
         }
     }
 
+    /// The first one is used at once when there is nothing to bring. Otherwise the person decides.
+    private func found(_ here: [Engine.Here]) {
+        if let one = here.first, Engine.isOurs(one.folder), !Engine.isBehind(one.folder) { open(one.folder) } else { looks.here = here }
+    }
+
     /// Use an Ashen that is here already, and first bring it up to date.
     private func adopt(_ folder: String) {
-        guard Engine.packed != nil else { open(folder); return }
         looks.step = .engine
         card()
         adopts = Folder.main(of: folder); renews = true
@@ -193,7 +198,7 @@ final class Room: NSView {
             DispatchQueue.main.async { [self] in
                 switch made {
                 case .success(let folder):
-                    if let why { done("\(why) and a new one is in \((folder as NSString).abbreviatingWithTildeInPath).") }
+                    if let why { done("\(why) a new one is in \((folder as NSString).abbreviatingWithTildeInPath).", title: "A new Ashen is ready") }
                     open(folder)
                     Engine.first(in: folder) { [weak self] well in
                         self?.looks.settling = false
@@ -211,7 +216,7 @@ final class Room: NSView {
     /// The next thing worth doing: the line for the agent while there is only the first film.
     private func suggest() {
         let folder = looks.folder
-        let next: Offer? = held ? .wait : Engine.packed != nil && works.count == 1 && works[0].takes.count == 1 && folder != copiedFor ? .ask : nil
+        let next: Offer? = held ? .wait : folder.map { Engine.isBehind($0) && !Engine.isOurs($0) } == true ? .renew : Engine.packed != nil && works.count == 1 && works[0].takes.count == 1 && folder != copiedFor ? .ask : nil
         if looks.offer != next { looks.offer = next }
         proceed()
     }
@@ -221,6 +226,7 @@ final class Room: NSView {
         switch looks.offer {
         case .ask: copyInvite(); copiedFor = folder; suggest()
         case .wait: looks.step = .waiting; card()
+        case .renew: adopts = folder; spared = nil; proceed()
         case nil: break
         }
     }
@@ -300,9 +306,12 @@ final class Room: NSView {
         card()
     }
 
+    /// Whether the engine in a folder is to be exchanged. One without a version, or in git, only when the person said so.
+    private func isDue(_ folder: String) -> Bool { adopts == folder ? Engine.isBehind(folder) || Engine.isGit(folder) : Engine.isOurs(folder) && Engine.isBehind(folder) }
+
     /// Go on with whatever is next, or wait until nothing is drawn and nobody types.
     private func proceed() {
-        guard !changing, !looks.settling, fresh != nil || renews || looks.folder.map(Engine.isOlder) == true && looks.folder != spared else { return }
+        guard !changing, !looks.settling, fresh != nil || renews || looks.folder.map(isDue) == true && looks.folder != spared else { return }
         if fresh == nil, let step = looks.step, step != .engine, step != .waiting { return }          // one thing at a time
         guard let folder = looks.folder else { if fresh != nil { renews = false; change() } else { done(nil) }; return }
         changing = true
@@ -316,18 +325,19 @@ final class Room: NSView {
                 return
             }
             if self.held { self.held = false; self.suggest(); return }
-            if self.fresh != nil { self.change() } else if Engine.isOlder(folder) || self.adopts == folder && Engine.isGit(folder) { self.renew(folder) } else {
-                self.done(Engine.isOurs(folder) ? nil : "This folder has an engine of its own. Your agent updates it with ./run.sh update.")
+            if self.fresh != nil { self.change() } else if self.isDue(folder) { self.renew(folder) } else if Engine.isOurs(folder) { self.done(nil) } else {
+                self.done(Engine.isBehind(folder) ? "The engine in this folder is an older one. Choose Update and Use It to bring it up to date." : "This folder has an engine of its own. Your agent updates it with ./run.sh update.", title: "The app is up to date")
             }
         }
     }
 
-    private func done(_ words: String?, _ kept: Engine.Kept? = nil) {
+    private func done(_ words: String?, _ kept: Engine.Kept? = nil, title: String = "You are up to date") {
         renews = false; adopts = nil
         Update.looked()
         looks.release = Engine.newest
-        looks.step = .done(words, kept)
+        looks.step = .done(words, kept, title: title)
         card()
+        suggest()
     }
 
     private func change() {
@@ -363,10 +373,11 @@ final class Room: NSView {
                 case .success(let kept): done(nil, kept)
                 case .failure where given: break
                 case .failure(let error) where Engine.isGit(folder):
-                    setUp("\(Room.reason(error)), so your Ashen in \((folder as NSString).abbreviatingWithTildeInPath) stays as it is")
+                    let place = (folder as NSString).abbreviatingWithTildeInPath
+                    setUp(error is Engine.Unset ? "Your Ashen in \(place) has the new version, but its setup did not finish. The next command there tries again, and" : "\(Room.reason(error)), so your Ashen in \(place) stays as it is and")
                 case .failure(let error):
                     spared = folder
-                    failed("The engine could not be updated", "\(Room.reason(error)). The one you have is as it was and keeps working.") { [weak self] in self?.spared = nil; self?.looks.step = .engine; self?.proceed() }
+                    failed("The engine could not be updated", "\(Room.reason(error)). The one you have is as it was and keeps working.") { [weak self] in self?.spared = nil; self?.adopts = folder; self?.looks.step = .engine; self?.proceed() }
                 }
             }
         }
@@ -375,7 +386,7 @@ final class Room: NSView {
     private func later() {
         stop(); stop = {}
         if let app = fresh { Update.forget(app); fresh = nil }
-        if looks.folder.map(Engine.isOlder) == true { spared = looks.folder }
+        if looks.folder.map(Engine.isBehind) == true { spared = looks.folder }
         renews = false; adopts = nil; held = false; unasked = false
         Update.later()
         hush()

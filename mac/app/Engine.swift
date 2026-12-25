@@ -11,6 +11,8 @@ enum Engine {
     private static let note = "/.ashen-app"                    // which engine a release put there
     /// Files of the engine that somebody had changed, and where they are now.
     struct Kept: Equatable { var names: [String], place: String }
+    /// A git checkout that has the new version, but not its Python and its renderer.
+    struct Unset: Error {}
     /// An Ashen that was on this Mac before the app.
     struct Here: Equatable { var folder: String, takes: Int, used: Double }
     static let newest = version.map { Update.Newest(version: $0, name: Bundle.main.object(forInfoDictionaryKey: "AshenName") as? String, news: nil) }
@@ -21,11 +23,16 @@ enum Engine {
     static func isGit(_ folder: String) -> Bool { disk.fileExists(atPath: folder+"/.git") }
     static func isOurs(_ folder: String) -> Bool { !isGit(folder) && disk.fileExists(atPath: folder+note) }
 
-    /// Whether the engine in this folder is older than the one the app carries. Versions begin with their time, and an engine
-    /// without one is from before there were any.
-    static func isOlder(_ folder: String) -> Bool {
+    private static func mark(_ folder: String) -> String { ((try? String(contentsOfFile: folder+note, encoding: .utf8)) ?? "").trimmingCharacters(in: .whitespacesAndNewlines) }
+
+    /// Whether an engine has its Python and its renderer. A ZIP nobody set up has neither.
+    private static func isReady(_ folder: String) -> Bool { disk.isExecutableFile(atPath: folder+"/.venv-metal/bin/python") && disk.fileExists(atPath: folder+"/.build/ashen.dylib") }
+
+    /// Whether the app carries more than this folder has: a newer engine, or the same one ready to run. Versions begin with
+    /// their time, and an engine without one is from before there were any.
+    static func isBehind(_ folder: String) -> Bool {
         guard packed != nil, let version, !isGit(folder), disk.isWritableFile(atPath: folder) else { return false }
-        return ((try? String(contentsOfFile: folder+note, encoding: .utf8)) ?? "").trimmingCharacters(in: .whitespacesAndNewlines) < version
+        return mark(folder) < version || mark(folder) == version && !isReady(folder)
     }
 
     /// Every Ashen on this Mac, the one used last first. Spotlight knows them by a folder each of them has, and the usual places
@@ -39,15 +46,20 @@ enum Engine {
             !path.hasPrefix("/private/") && !path.contains("/Library/") && !path.contains("/.") && path.range(of: "backup", options: .caseInsensitive) == nil
         }
         var seen = Set<UInt64>()
-        return (near.flatMap { [$0, $0+"/ashen-engine"] } + far).compactMap { path in
-            guard Folder.isEngine(path) else { return nil }
-            let folder = Folder.main(of: path)
-            guard Folder.isEngine(folder), disk.isWritableFile(atPath: folder), let id = (try? disk.attributesOfItem(atPath: folder))?[.systemFileNumber] as? UInt64, seen.insert(id).inserted else { return nil }
-            let takes = Reader.list(folder+"/takes").filter { $0.hasPrefix("shot-") || $0.hasPrefix("score-") }.map { "\(folder)/takes/\($0)/receipt.json" }
-                + Reader.list(folder+"/takes/films").map { "\(folder)/takes/films/\($0)/film.json" }
-            let when = takes.compactMap(Reader.stamp)
-            return Here(folder: folder, takes: when.count, used: when.max() ?? 0)
+        return (near.flatMap { [$0, $0+"/ashen-engine"] } + far).compactMap(there).filter { one in
+            ((try? disk.attributesOfItem(atPath: one.folder))?[.systemFileNumber] as? UInt64).map { seen.insert($0).inserted } ?? false
         }.sorted { $0.used > $1.used }
+    }
+
+    /// The Ashen in a folder, when the app may read and change what is in it.
+    static func there(_ path: String) -> Here? {
+        guard Folder.isEngine(path) else { return nil }
+        let folder = Folder.main(of: path)
+        guard Folder.isEngine(folder), disk.isWritableFile(atPath: folder), (try? disk.contentsOfDirectory(atPath: folder)) != nil else { return nil }
+        let takes = Reader.list(folder+"/takes").filter { $0.hasPrefix("shot-") || $0.hasPrefix("score-") }.map { "\(folder)/takes/\($0)/receipt.json" }
+            + Reader.list(folder+"/takes/films").map { "\(folder)/takes/films/\($0)/film.json" }
+        let when = takes.compactMap(Reader.stamp)
+        return Here(folder: folder, takes: when.count, used: when.max() ?? 0)
     }
 
     private static func spotlight(_ what: String) -> [String] {
@@ -83,6 +95,10 @@ enum Engine {
         let git = isGit(folder)
         let fresh = try unpack(beside: git ? NSTemporaryDirectory()+"engine" : folder+"/run.sh")       // inside, so that every step is only a move
         defer { try? disk.removeItem(atPath: fresh) }
+        // The updater leaves an engine of the same version alone. One that was never set up goes without its version meanwhile.
+        let same = !git && mark(folder) == version ? version : nil
+        if same != nil { try disk.removeItem(atPath: folder+note) }
+        defer { if let same, !disk.fileExists(atPath: folder+note) { try? same.write(toFile: folder+note, atomically: true, encoding: .utf8) } }
         let run = Process(), say = Pipe(), wait = Pipe()
         run.executableURL = URL(fileURLWithPath: fresh+"/.python/cpython/bin/python3.14")
         run.arguments = ["-I", "-B", fresh+"/mac/studio/update.py"]+(git ? ["--pull", folder] : ["--put", fresh, folder])
@@ -107,7 +123,7 @@ enum Engine {
             setup.standardError = FileHandle.nullDevice
             try setup.run()
             setup.waitUntilExit()
-            guard setup.terminationStatus == 0 else { throw Trouble("It has the new version, but its setup did not finish") }
+            guard setup.terminationStatus == 0 else { throw Unset() }
         }
         guard let kept = done["kept"] as? [String], !kept.isEmpty, let place = done["in"] as? String else { return nil }
         return Kept(names: kept, place: place)
