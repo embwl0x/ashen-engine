@@ -930,6 +930,25 @@ class ImportedModels(unittest.TestCase):
         np.testing.assert_array_equal(later[0].mesh.positions, [[3,1,0]])
         np.testing.assert_array_equal(parts[0].mesh.positions, [[1,1,0]])
 
+    def test_normal_transforms_for_mirrored_and_singular_blends(self):
+        from ashen_core.deform import _cofactors
+        # Use the same strided linear view as a batch of 3 by 4 transforms.
+        matrices = np.array([[[1,2,0,7], [0,1,3,8], [4,0,1,9]],
+                             [[1,2,0,7], [4,0,1,9], [0,1,3,8]],
+                             [[1,2,0,7], [0,1,3,8], [1,3,3,9]],
+                             [[0,0,0,7], [0,0,0,8], [0,0,0,9]]], "f4")
+        linear = matrices[:, :, :3]
+        cof = _cofactors(linear)
+        self.assertEqual(cof.dtype, linear.dtype)
+        for m, result in zip(linear[:2], cof[:2]):
+            expected = np.linalg.inv(m.T) * abs(np.linalg.det(m))
+            np.testing.assert_allclose(result, expected, atol=1e-6)
+        # At rank two the surviving normal is the cross product of the
+        # independent rows. A fully collapsed transform has none.
+        normal = np.cross(linear[2, 0], linear[2, 1])
+        np.testing.assert_array_equal(cof[2], [-normal, -normal, normal])
+        np.testing.assert_array_equal(cof[3], 0)
+
     def test_rigid_batches_and_blended_tail(self):
         from ashen_core import deform
         from studio.model import Moved, Solid, bent
