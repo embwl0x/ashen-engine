@@ -803,10 +803,15 @@ def matching(name, sculpture, tile=700):
 def names(): return sorted({p.parent.name for home in (HOME, SHIPPED) for p in home.glob("*/sculpture.json")})
 
 
+def pictured(doc, to):
+    """The document with each picture it follows named another way. A saved one names those in this folder from here, so they are found after the folder moves."""
+    return {**doc, "match": {k: {**q, "picture": str(to(Path(q["picture"])))} if (q or {}).get("picture") else q for k, q in doc["match"].items()}} if doc.get("match") else doc
+
+
 def read(name):
     if not re.fullmatch(NAME, name): raise Problem("sculpture", "Name sculptures with small letters, numbers, - and _")
     for home in (HOME, SHIPPED):
-        if (home/name/"sculpture.json").is_file(): return said(home/name/"sculpture.json")
+        if (home/name/"sculpture.json").is_file(): return pictured(said(home/name/"sculpture.json"), lambda file: ROOT/file.expanduser())
     raise Problem("sculpture", f"No sculpture called {name}. Make one with ./run.sh agent sculpt {name}. Here now: "+(", ".join(names()) or "none"))
 
 
@@ -894,7 +899,7 @@ def step(name, change, start, near, move, way):
     else: words = say(near="words")
     here.mkdir(parents=True, exist_ok=True)
     asked = near in (doc.get("match") or {}) if isinstance(near, str) else any(n == "match" for n, _ in touched); beside = matching(name, done) if asked and not move else None
-    page = here/"sheet.png"; put(page, moving(name, done, move) if move else beside or sheet(name, done, near)); put(file, json.dumps(doc, indent=1)); lo, hi = (done.box.astype(float).round(1)+0.).tolist()
+    page = here/"sheet.png"; put(page, moving(name, done, move) if move else beside or sheet(name, done, near)); put(file, json.dumps(pictured(doc, lambda q: q.relative_to(ROOT) if q.is_relative_to(ROOT) else q), indent=1)); lo, hi = (done.box.astype(float).round(1)+0.).tolist()
     answer = dict(sculpture=name, look=str(page), size_cm=dict(low=lo, high=hi), parts={n: list(strokes(p)) for n, p in doc["parts"].items()}, can=can, move=say(move=lead) if lead else None, joints={l.name: len(l.joints) for l in done.bones.limbs} if mover else {}, file=str(file), **({"shift places": spots()} if person and "shift" in (change or {}) else {}))
     if beside: return dict(**compared(doc, done, say, near if isinstance(near, str) else next((k for n, k in touched if n == "match"), None), ask("render", scene=film(name, done), quality="film")), words=words, **answer)
     touched = [q for q in touched if q[0] not in ("match", "spots")]+[w["at"] for w in wrong if "at" in w][:1]
