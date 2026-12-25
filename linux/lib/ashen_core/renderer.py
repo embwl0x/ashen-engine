@@ -111,6 +111,34 @@ def _set(program, name, value):
         member.value = value
 
 
+def _bounds(vertices, starts):
+    """Exact per-part bounds from the packed positions used by the GPU."""
+    points = vertices[:, :3]
+    # Keep the six strided reductions on the same small block of vertex rows.
+    # Very short parts spend most of their time in reduceat's per-part work.
+    block = 9216  # 256 boxes, about 576 KiB at the standard vertex stride
+    if len(points) <= block or len(points) <= 6*len(starts):
+        return np.minimum.reduceat(points, starts), np.maximum.reduceat(points, starts)
+    low = np.empty((len(starts), 3), points.dtype)
+    high = np.empty_like(low)
+    for start in range(0, len(points), block):
+        stop = start + block
+        first = starts.searchsorted(start, side="right") - 1
+        last = starts.searchsorted(stop)
+        # A mesh can span any number of blocks. Merge its leading fragment
+        # into the preceding result, leaving all other parts independent.
+        split = starts[first] < start
+        offsets = starts[first:last] - start
+        offsets[0] = 0
+        for op, out in ((np.minimum, low), (np.maximum, high)):
+            if split:
+                previous = out[first].copy()
+            op.reduceat(points[start:stop], offsets, out=out[first:last])
+            if split:
+                op(previous, out[first], out=out[first])
+    return low, high
+
+
 def _runs(chosen, starts, sizes, most=0, eligible=None):
     """Vertex ranges of chosen parts. Only bridge gaps containing eligible parts."""
     at = np.flatnonzero(np.diff(np.r_[False, chosen, False].astype(np.int8)))
@@ -494,7 +522,7 @@ class Renderer:
         casts = (first[:, 15] >= 0) & shadows & ~(glass & bool(self._screen))
         sun = spheres = None
         if casts.any():
-            low, high = (f.reduceat(vertices[:, :3], starts) for f in (np.minimum, np.maximum))
+            low, high = _bounds(vertices, starts)
             spheres = np.column_stack(((low + high) / 2, np.linalg.norm(high - low, axis=1) / 2)).astype(float)
             sun = _Sun(low[casts].min(axis=0), high[casts].max(axis=0), spheres * casts[:, None], sizes / 3 * casts)
         geometry = SimpleNamespace(vertices=vertices, extra=extra, starts=starts, sizes=sizes, casts=casts, glass=glass, shiny=shiny,
