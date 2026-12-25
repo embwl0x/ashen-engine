@@ -11,41 +11,103 @@ enum Engine {
     private static let note = "/.ashen-app"                    // which engine a release put there
     /// Files of the engine that somebody had changed, and where they are now.
     struct Kept: Equatable { var names: [String], place: String }
+    /// An Ashen that was on this Mac before the app.
+    struct Here: Equatable { var folder: String, takes: Int, used: Double }
     static let newest = version.map { Update.Newest(version: $0, name: Bundle.main.object(forInfoDictionaryKey: "AshenName") as? String, news: nil) }
 
     private static let disk = FileManager.default
 
-    static func isOurs(_ folder: String) -> Bool { disk.fileExists(atPath: folder+note) }
+    /// A git checkout belongs to whoever works in it, also when a release was put in there.
+    static func isGit(_ folder: String) -> Bool { disk.fileExists(atPath: folder+"/.git") }
+    static func isOurs(_ folder: String) -> Bool { !isGit(folder) && disk.fileExists(atPath: folder+note) }
 
-    /// Whether a release put an engine in this folder that is older than the one it carries. Versions begin with their time.
+    /// Whether the engine in this folder is older than the one the app carries. Versions begin with their time, and an engine
+    /// without one is from before there were any.
     static func isOlder(_ folder: String) -> Bool {
-        guard packed != nil, let version, let there = try? String(contentsOfFile: folder+note, encoding: .utf8) else { return false }
-        return there.trimmingCharacters(in: .whitespacesAndNewlines) < version
+        guard packed != nil, let version, !isGit(folder), disk.isWritableFile(atPath: folder) else { return false }
+        return ((try? String(contentsOfFile: folder+note, encoding: .utf8)) ?? "").trimmingCharacters(in: .whitespacesAndNewlines) < version
+    }
+
+    /// Every Ashen on this Mac, the one used last first. Spotlight knows them by a folder each of them has, and the usual places
+    /// are looked at without it.
+    static func here() -> [Here] {
+        let own = NSHomeDirectory()
+        let near = (["", "/Downloads", "/Desktop", "/Documents", "/Projects", "/Applications"].map { own+$0 }+["/Applications"]).flatMap { at in
+            ["Ashen", "ashen-engine", "ashen-engine-main", "Ashen Studio Director"].map { at+"/"+$0 }
+        }
+        let far = spotlight("kMDItemFSName == 'Ashen Core'").map { ($0 as NSString).deletingLastPathComponent }.filter { path in
+            !path.hasPrefix("/private/") && !path.contains("/Library/") && !path.contains("/.") && path.range(of: "backup", options: .caseInsensitive) == nil
+        }
+        var seen = Set<UInt64>()
+        return (near.flatMap { [$0, $0+"/ashen-engine"] } + far).compactMap { path in
+            guard Folder.isEngine(path) else { return nil }
+            let folder = Folder.main(of: path)
+            guard Folder.isEngine(folder), disk.isWritableFile(atPath: folder), let id = (try? disk.attributesOfItem(atPath: folder))?[.systemFileNumber] as? UInt64, seen.insert(id).inserted else { return nil }
+            let takes = Reader.list(folder+"/takes").filter { $0.hasPrefix("shot-") || $0.hasPrefix("score-") }.map { "\(folder)/takes/\($0)/receipt.json" }
+                + Reader.list(folder+"/takes/films").map { "\(folder)/takes/films/\($0)/film.json" }
+            let when = takes.compactMap(Reader.stamp)
+            return Here(folder: folder, takes: when.count, used: when.max() ?? 0)
+        }.sorted { $0.used > $1.used }
+    }
+
+    private static func spotlight(_ what: String) -> [String] {
+        let run = Process(), say = Pipe()
+        run.executableURL = URL(fileURLWithPath: "/usr/bin/mdfind")
+        run.arguments = [what]
+        run.standardOutput = say
+        run.standardError = FileHandle.nullDevice
+        guard (try? run.run()) != nil else { return [] }
+        DispatchQueue.global().asyncAfter(deadline: .now()+5) { if run.isRunning { run.terminate() } }
+        return String(decoding: say.fileHandleForReading.readDataToEndOfFile(), as: UTF8.self).split(separator: "\n").map(String.init)
+    }
+
+    /// Where a new one goes.
+    static var free: String {
+        var place = home, n = 2
+        while disk.fileExists(atPath: place) { place = "\(home) \(n)"; n += 1 }
+        return place
     }
 
     /// Unpack beside the place it goes to, and move it there whole. A folder that is already there is never touched.
     static func install() throws -> String {
-        var place = home, n = 2
-        while disk.fileExists(atPath: place) { place = "\(home) \(n)"; n += 1 }
+        let place = free
         try disk.moveItem(atPath: unpack(beside: place), toPath: place)
         return place
     }
 
     /// A new engine for a folder that has one. The engine does it itself, the same way as `./run.sh update`: takes, own files and
-    /// changed ones stay. Gives back what became of files somebody had changed.
-    static func renew(_ folder: String) throws -> Kept? {
-        let fresh = try unpack(beside: folder+"/run.sh")       // inside, so that every step is only a move
+    /// changed ones stay. A git checkout moves forward to the release, or it is left alone and the error says why.
+    /// It waits by itself while something is drawn there: `waits` then gets a way to give up, and `nil` when it goes on.
+    /// Gives back what became of files somebody had changed.
+    static func renew(_ folder: String, waits: @escaping ((() -> Void)?) -> Void) throws -> Kept? {
+        let git = isGit(folder)
+        let fresh = try unpack(beside: git ? NSTemporaryDirectory()+"engine" : folder+"/run.sh")       // inside, so that every step is only a move
         defer { try? disk.removeItem(atPath: fresh) }
-        let run = Process(), say = Pipe()
+        let run = Process(), say = Pipe(), wait = Pipe()
         run.executableURL = URL(fileURLWithPath: fresh+"/.python/cpython/bin/python3.14")
-        run.arguments = ["-I", "-B", fresh+"/mac/studio/update.py", "--put", fresh, folder]
+        run.arguments = ["-I", "-B", fresh+"/mac/studio/update.py"]+(git ? ["--pull", folder] : ["--put", fresh, folder])
         run.standardOutput = say
-        run.standardError = FileHandle.nullDevice
+        run.standardError = wait
+        wait.fileHandleForReading.readabilityHandler = { from in
+            if from.availableData.isEmpty { from.readabilityHandler = nil } else { waits { if run.isRunning { run.terminate() } } }
+        }
         try run.run()
         let said = say.fileHandleForReading.readDataToEndOfFile()
         run.waitUntilExit()
+        waits(nil)
         guard run.terminationStatus == 0, let done = try? JSONSerialization.jsonObject(with: said) as? [String: Any] else {
-            throw Trouble(((try? JSONSerialization.jsonObject(with: said) as? [String: Any])?["error"] as? String).map { $0+"." } ?? "It stopped half way.")
+            throw Trouble((try? JSONSerialization.jsonObject(with: said) as? [String: Any])?["error"] as? String ?? "It stopped half way")
+        }
+        if git {                                               // its Python and its renderer are made where it is
+            let setup = Process()
+            setup.executableURL = URL(fileURLWithPath: folder+"/run.sh")
+            setup.arguments = ["setup"]
+            setup.standardInput = FileHandle.nullDevice
+            setup.standardOutput = FileHandle.nullDevice
+            setup.standardError = FileHandle.nullDevice
+            try setup.run()
+            setup.waitUntilExit()
+            guard setup.terminationStatus == 0 else { throw Trouble("It has the new version, but its setup did not finish") }
         }
         guard let kept = done["kept"] as? [String], !kept.isEmpty, let place = done["in"] as? String else { return nil }
         return Kept(names: kept, place: place)

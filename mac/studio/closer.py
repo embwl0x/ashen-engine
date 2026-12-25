@@ -7,10 +7,10 @@ import json
 import os
 from pathlib import Path
 import select
-import sys
 
 import numpy as np
 
+from . import live
 from .direct import Script
 from .quality import OPTIONS, resolve
 from .render import Drawing, dimensions
@@ -42,20 +42,30 @@ class Closer(Drawing):
         return super().seen(scene, Part(**vars(camera), box=self.box, shape=self.shape))
 
 
+def ours(*files):
+    """Going closer is only looking, so it runs no Python that did not run here before."""
+    if not all(live.script(f).exists() for f in files):
+        raise ValueError("This Python shot has not run on this Mac since it came here or was changed")
+
+
 def source(take, movie, at):
     """The shot a take shows at a second: what to draw it from, its second in there, its look, its rate and its shape."""
     take = Path(take)
     if (take/"film.json").is_file():
         from .film import Film
+        scenes = [s["scene"] for s in json.loads((take/"film.json").read_text())["shots"]]
+        ours(*(take/Path(s).expanduser() for s in scenes if isinstance(s, str) and s.lower().endswith(".py")))
         film = Film(take, final=Path(movie).name != "draft.mp4")
         k = min(film.frames-1, max(0, round(at*film.fps)))
         shot = [s for s in film.shots if s["start"] <= k < s["start"]+s["frames"]][-1]
         if shot["kind"] == "movie":
             raise ValueError("This shot is a movie, so there is nothing to draw again")
-        draw = film.draw(shot)
-        return shot["name"], draw.get("file") or draw["data"], draw["from"]+(k-shot["start"])/film.fps, draw["look"], film.fps, film.wide/film.high
+        draw, fps = film.draw(shot, film.final), film.fps/shot["speed"]             # frames in a second of the shot
+        return shot["name"], draw.get("file") or draw["data"], draw["from"]+(k-shot["start"])/fps, draw["look"], fps, film.wide/film.high
     receipt = json.loads((take/"receipt.json").read_text())
     file = take/"shot.py"
+    if file.is_file():
+        ours(file)
     return "", str(file) if file.is_file() else json.loads((take/"scene.json").read_text()), at, receipt["options"], receipt.get("fps", 60), receipt["width"]/receipt["height"]
 
 
@@ -94,10 +104,11 @@ class Ready:
 
 def main():
     from PIL import Image
-    ready, out = Ready(), os.fdopen(os.dup(1), "w")
-    os.dup2(2, 1)                                                              # a shot may print
+    ready, out, asks = Ready(), os.fdopen(os.dup(1), "w"), os.fdopen(os.dup(0))
+    os.dup2(2, 1)                                                              # a shot may print, or read what is typed
+    os.dup2(os.open(os.devnull, os.O_RDONLY), 0)
     try:
-        while select.select([sys.stdin], [], [], REST)[0] and (line := sys.stdin.readline()):
+        while select.select([asks], [], [], REST)[0] and (line := asks.readline()):
             ask = json.loads(line)
             try:
                 Image.fromarray(ready(ask)).save(ask["out"], "JPEG", quality=95, subsampling=0)

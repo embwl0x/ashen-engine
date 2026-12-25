@@ -138,7 +138,7 @@ final class Stage: NSView {
     private let ground = CALayer(), shade = CAGradientLayer(), panes = CALayer(), glow = CALayer()
     private let mask = CALayer(), line = CALayer(), knob = CALayer(), arrows = CALayer()
     private let loader = DispatchQueue(label: "ashen.stage", qos: .userInteractive)
-    private var turn = 0, split = 0.5, lit: CGImage?
+    private var turn: DispatchWorkItem?, split = 0.5, lit: CGImage?
     private(set) var zoom = 1.0
     var reaches = false                                  // the engine can draw this take closer, so there is no end to its dots
     private var pan = CGPoint.zero, dragging = false, down: CGPoint?, tap: DispatchWorkItem?
@@ -232,66 +232,71 @@ final class Stage: NSView {
 
     // What is on.
 
-    func show(_ take: Take, _ way: Way, muted: Bool, plays: Bool, then: (() -> Void)? = nil) {
-        turn += 1
-        let mine = turn, side = Int(max(bounds.width, bounds.height, 640)*scale)
-        loader.async { [self] in
-            guard mine == turn else { return }
-            let first = take.isFilm && plays ? Pixels.frame(take.media, at: 0, side: side) : nil
-            guard let image = Pixels.still(take, side: side), let light = Pixels.light(image) else { return }
-            DispatchQueue.main.async { [self] in
-                guard mine == turn else { return }
-                let fresh = Pane()
-                fresh.take = take
-                fresh.size = CGSize(width: max(1, take.width), height: max(1, take.height))
-                fresh.picture.contents = image
-                if take.isFilm {
-                    fresh.load(take, muted: muted) { [weak self, weak fresh] in fresh?.rest(); self?.finished?() }
-                    if let first {                                       // the film begins where it begins, and its poster waits below
-                        let cover = CALayer()
-                        cover.contents = first
-                        cover.contentsGravity = .resize
-                        cover.actions = Pane.still
-                        fresh.picture.addSublayer(cover)
-                        cover.frame = CGRect(origin: .zero, size: fit(fresh.size).size)
-                        cover.autoresizingMask = [.layerWidthSizable, .layerHeightSizable]
-                        DispatchQueue.main.asyncAfter(deadline: .now()+2) { cover.removeFromSuperlayer() }
-                    }
+    /// Read something away from the main thread and put it on. Only what was asked for last comes on.
+    private func load<T>(_ read: @escaping () -> T, _ put: @escaping (T) -> Void) {
+        turn?.cancel()
+        let mine = DispatchWorkItem {}                   // only a mark that both threads may read
+        turn = mine
+        loader.async {
+            if mine.isCancelled { return }
+            let made = read()
+            DispatchQueue.main.async { if !mine.isCancelled { put(made) } }
+        }
+    }
+
+    /// `then` hears whether the take could be opened. When it could not, the stage is empty.
+    func show(_ take: Take, _ way: Way, muted: Bool, plays: Bool, then: ((Bool) -> Void)? = nil) {
+        let side = Int(max(bounds.width, bounds.height, 640)*scale)
+        load({ () -> (CGImage, (room: CGImage, glow: CGImage), CGImage?)? in
+            guard let image = Pixels.still(take, side: side), let light = Pixels.light(image) else { return nil }
+            return (image, light, take.isFilm && plays ? Pixels.frame(take.media, at: 0, side: side) : nil)
+        }) { [self] made in
+            guard let (image, light, first) = made else { clear(); then?(false); return }
+            let fresh = Pane()
+            fresh.take = take
+            fresh.size = CGSize(width: max(1, take.width), height: max(1, take.height))
+            fresh.picture.contents = image
+            if take.isFilm {
+                fresh.load(take, muted: muted) { [weak self, weak fresh] in fresh?.rest(); self?.finished?() }
+                if let first {                                       // the film begins where it begins, and its poster waits below
+                    let cover = CALayer()
+                    cover.contents = first
+                    cover.contentsGravity = .resize
+                    cover.actions = Pane.still
+                    fresh.picture.addSublayer(cover)
+                    cover.frame = CGRect(origin: .zero, size: fit(fresh.size).size)
+                    cover.autoresizingMask = [.layerWidthSizable, .layerHeightSizable]
+                    DispatchQueue.main.asyncAfter(deadline: .now()+2) { cover.removeFromSuperlayer() }
                 }
-                if way != .swap { zoom = 1; pan = CGPoint(x: 0, y: 1e6) }          // the top of a long one
-                bring(fresh, light, way)
-                then?()
             }
+            if way != .swap { zoom = 1; pan = CGPoint(x: 0, y: 1e6) }          // the top of a long one
+            bring(fresh, light, way)
+            then?(true)
         }
     }
 
     /// The newest frame of what is being drawn. The first one arrives like any take.
     func show(frame path: String, size: CGSize, first: Bool) {
-        turn += 1
-        let mine = turn
-        loader.async { [self] in
-            guard mine == turn, let image = Pixels.picture(path, side: 1600), let light = Pixels.light(image) else { return }
-            DispatchQueue.main.async { [self] in
-                guard mine == turn else { return }
-                if first || pane.take != nil {
-                    let fresh = Pane()
-                    fresh.size = size
-                    fresh.picture.contents = image
-                    zoom = 1; pan = CGPoint(x: 0, y: 1e6)
-                    bring(fresh, light, .arrive)
-                } else {
-                    let a = CATransition()
-                    a.type = .fade; a.duration = 0.5; a.timingFunction = CAMediaTimingFunction(name: .linear)
-                    pane.picture.add(a, forKey: "frame")
-                    pane.picture.contents = image
-                    light_(light.room, 1.2)
-                }
+        load({ Pixels.picture(path, side: 1600).flatMap { image in Pixels.light(image).map { (image, $0) } } }) { [self] made in
+            guard let (image, light) = made else { return }
+            if first || pane.take != nil {
+                let fresh = Pane()
+                fresh.size = size
+                fresh.picture.contents = image
+                zoom = 1; pan = CGPoint(x: 0, y: 1e6)
+                bring(fresh, light, .arrive)
+            } else {
+                let a = CATransition()
+                a.type = .fade; a.duration = 0.5; a.timingFunction = CAMediaTimingFunction(name: .linear)
+                pane.picture.add(a, forKey: "frame")
+                pane.picture.contents = image
+                light_(light.room, 1.2)
             }
         }
     }
 
     func clear() {
-        turn += 1
+        turn?.cancel()
         pane.stop()
         pane.layer.removeFromSuperlayer()
         pane = Pane()

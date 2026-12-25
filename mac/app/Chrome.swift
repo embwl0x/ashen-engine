@@ -29,7 +29,10 @@ final class Looks: ObservableObject {
     @Published var step: Step?                        // the update, while it has something to say
     @Published var release: Update.Newest?
 
-    var accept: () -> Void = {}, settle: () -> Void = {}
+    @Published var here: [Engine.Here] = []           // an Ashen this Mac has already, the one to use first
+    @Published var looking = false
+
+    var accept: () -> Void = {}, settle: () -> Void = {}, adopt: () -> Void = {}
     var update: () -> Void = {}, later: () -> Void = {}, hush: () -> Void = {}, again: () -> Void = {}
     var choose: () -> Void = {}, copy: () -> Void = {}, send: () -> Void = {}, drop: () -> Void = {}
 }
@@ -212,23 +215,37 @@ struct Welcome: View {
             }
         }
         .ignoresSafeArea()
+        .disabled(face.step != nil)                      // Return is for the card in front
     }
 
-    /// The app brought the engine along. One button puts it down and draws the first film.
+    private func short(_ folder: String) -> String { (folder as NSString).abbreviatingWithTildeInPath }
+    private func takes(_ n: Int) -> String { n == 1 ? "one take" : "\(n) takes" }
+
+    /// The app brought the engine along. One button puts it down and draws the first film, or brings the Ashen that is here up to date.
     @ViewBuilder private func setup(_ size: Double) -> some View {
-        Text("Watch your agent\nmake pictures and films.").font(.system(size: size, weight: .semibold)).tracking(-0.4).lineSpacing(1)
-        Text(face.trouble ?? "Ashen puts its film engine in a folder called Ashen in your home folder and draws a first film. Nothing else to install.")
+        let old = face.settling ? nil : face.here.first
+        Text(old == nil ? "Watch your agent\nmake pictures and films." : "Your Ashen is\nalready on this Mac.").font(.system(size: size, weight: .semibold)).tracking(-0.4).lineSpacing(1)
+        Text(face.trouble ?? old.map { "It is in \(short($0.folder))\($0.takes > 0 ? " and has \(takes($0.takes))" : ""). One click brings it up to date and shows here what your agent makes with it. Your takes and your own files stay." }
+             ?? "Ashen puts its film engine in a folder called Ashen in your home folder and draws a first film. Nothing else to install.")
             .font(.system(size: max(14, size*0.44))).foregroundStyle(.white.opacity(0.82)).fixedSize(horizontal: false, vertical: true).frame(maxWidth: max(400, size*13), alignment: .leading).padding(.top, 12)
-        Button(action: face.settle) {
+        Button(action: old == nil ? face.settle : face.adopt) {
             HStack(spacing: 9) {
-                if face.settling { ProgressView().controlSize(.small).environment(\.colorScheme, .light) }
-                Text(!face.settling ? "Set Up Ashen" : face.folder == nil ? "Setting up…" : "Drawing your first film…").font(.system(size: 15, weight: .semibold)).foregroundStyle(.black.opacity(0.88))
+                if face.settling || face.looking { ProgressView().controlSize(.small).environment(\.colorScheme, .light) }
+                Text(face.looking ? "Looking for your Ashen…" : old != nil ? "Update and Use It" : !face.settling ? "Set Up Ashen" : face.folder == nil ? "Setting up…" : "Drawing your first film…").font(.system(size: 15, weight: .semibold)).foregroundStyle(.black.opacity(0.88))
             }
             .padding(.horizontal, 24).frame(height: 44).background(.white, in: Capsule())
         }
-        .buttonStyle(.plain).keyboardShortcut(.defaultAction).padding(.top, 26)
-        Button("Or choose an Ashen folder you already have", action: face.choose)
-            .buttonStyle(.plain).font(.system(size: 13)).foregroundStyle(.white.opacity(0.7)).padding(.top, 18).padding(.leading, 2).opacity(face.settling ? 0 : 1).disabled(face.settling)
+        .buttonStyle(.plain).keyboardShortcut(.defaultAction).disabled(face.looking).padding(.top, 26)
+        VStack(alignment: .leading, spacing: 9) {
+            if old != nil {
+                ForEach(face.here.dropFirst().prefix(3), id: \.folder) { one in
+                    Button("Take the one in \(short(one.folder)) instead\(one.takes > 0 ? ", with \(takes(one.takes))" : "")") { face.here = [one]+face.here.filter { $0 != one } }
+                }
+                Button("Start with a new one in \(short(Engine.free))", action: face.settle)
+            }
+            Button(old == nil ? "Or choose an Ashen folder you already have" : "Choose another folder", action: face.choose)
+        }
+        .buttonStyle(.plain).font(.system(size: 13)).foregroundStyle(.white.opacity(0.7)).padding(.top, 18).padding(.leading, 2).opacity(face.settling || face.looking ? 0 : 1).disabled(face.settling || face.looking)
     }
 
     @ViewBuilder private func ask(_ size: Double) -> some View {

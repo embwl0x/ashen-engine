@@ -134,7 +134,7 @@ enum Reader {
 
     static func found(_ take: Take) -> [Found] {
         guard take.isFilm else { return [] }
-        let own = notes(take).compactMap { n -> Found? in
+        let own = (notes(take) ?? []).compactMap { n -> Found? in
             guard let at = n["at"] as? Double, let says = n["says"] as? String else { return nil }
             return Found(at: at, what: says, fix: "You said this", wrong: false)
         }
@@ -146,11 +146,25 @@ enum Reader {
         }
     }
 
-    /// What a person said about a take.
-    static func notes(_ take: Take) -> [[String: Any]] {
-        files.contents(atPath: notesFile(take)).flatMap { try? JSONSerialization.jsonObject(with: $0) } as? [[String: Any]] ?? []
+    /// What a person said about a take. `nil` when a file of that name holds something else.
+    static func notes(_ take: Take) -> [[String: Any]]? {
+        let file = notesFile(take)
+        guard let data = files.contents(atPath: file) else { return stamp(file) == nil ? [] : nil }
+        guard let all = try? JSONSerialization.jsonObject(with: data) as? [[String: Any]], all.allSatisfy({ $0["says"] is String && $0["when"] is String }) else { return nil }
+        return all
     }
-    static func notesFile(_ take: Take) -> String {
+
+    /// Put a note with the others, one app at a time. Somebody's own notes.json stays as it is.
+    static func keep(_ note: [String: Any], _ take: Take) -> Bool {
+        let file = notesFile(take), turn = Darwin.open((file as NSString).deletingLastPathComponent, O_RDONLY)
+        guard turn >= 0 else { return false }
+        defer { close(turn) }
+        guard flock(turn, LOCK_EX) == 0, let all = notes(take),
+              let data = try? JSONSerialization.data(withJSONObject: all+[note], options: [.prettyPrinted, .withoutEscapingSlashes, .sortedKeys]) else { return false }
+        return (try? data.write(to: URL(fileURLWithPath: file), options: .atomic)) != nil
+    }
+
+    private static func notesFile(_ take: Take) -> String {
         var folder: ObjCBool = false
         files.fileExists(atPath: take.path, isDirectory: &folder)
         return take.path+(folder.boolValue ? "/notes.json" : ".notes.json")
@@ -222,6 +236,7 @@ extension StringProtocol {
 struct Shelf {
     private struct Kept { var id: Int; var says: Set<Int>; var titles: [String: Int] = [:]; var takes: [Take] = []; var film: String? }
     private var kept: [Kept] = [], films: [(date: Date, at: Int, root: Substring)] = [], bySource: [String: Int] = [:], byName: [String: Int] = [:]
+    private var who: [Int: Set<Int>] = [:]                   // which of them say a line
 
     static func works(_ takes: [Take]) -> [Work] {
         var shelf = Shelf()
@@ -257,7 +272,12 @@ struct Shelf {
         let i = at!
         kept[i].takes.append(take)
         if take.isFilm { films.append((take.date, i, Shelf.root(take))) }
-        if !take.says.isEmpty, take.source.map({ bySource[$0] == nil }) ?? true { kept[i].says = own ? kept[i].says.union(take.says) : kept[i].film == nil ? Set(take.says) : kept[i].says.union(take.says) }
+        if !take.says.isEmpty, take.source.map({ bySource[$0] == nil }) ?? true {
+            let had = kept[i].says
+            if own || kept[i].film != nil { kept[i].says.formUnion(take.says) } else { kept[i].says = Set(take.says) }
+            for line in had.subtracting(kept[i].says) { who[line]?.remove(i) }
+            for line in kept[i].says.subtracting(had) { who[line, default: []].insert(i) }
+        }
         if let s = take.source { bySource[s] = i }
         if let title {
             kept[i].titles[title, default: 0] += 1
@@ -267,11 +287,11 @@ struct Shelf {
     }
 
     private func nearest(_ says: [Int]) -> Int? {
-        var best = (0.55, -1)
-        for (i, k) in kept.enumerated() where !k.says.isEmpty {
-            let shared = says.reduce(0) { $0 + (k.says.contains($1) ? 1 : 0) }
-            let part = Double(shared)/Double(k.film == nil ? min(says.count, k.says.count) : says.count)
-            if part > best.0 { best = (part, i) }
+        var best = (0.55, -1), shared: [Int: Int] = [:]
+        for line in says { for i in who[line] ?? [] { shared[i, default: 0] += 1 } }
+        for (i, n) in shared {
+            let k = kept[i], part = Double(n)/Double(k.film == nil ? min(says.count, k.says.count) : says.count)
+            if part > best.0 || part == best.0 && i < best.1 { best = (part, i) }
         }
         return best.1 < 0 ? nil : best.1
     }

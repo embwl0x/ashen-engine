@@ -86,11 +86,12 @@ struct News: View {
         case .getting(let part):
             bar(part).padding(.top, 20)
             say(part < 1 ? "\(Int(part*100)) percent" : "Making sure it is whole").monospacedDigit()
-        case .waiting: say("Your agent is still drawing. Ashen updates as soon as that is done.")
+        case .waiting: say("Waiting for a render to finish. Ashen updates as soon as it is done.")
         case .engine: busy.padding(.top, 20); say("Your films and your own files stay as they are.")
         case .done(let more, let kept):
             say(more ?? "\(name) is the newest there is.")
-            if let kept { say("You had changed \(kept.names.count == 1 ? (kept.names[0] as NSString).lastPathComponent : "\(kept.names.count) files of the engine"), and so did this release. Your version is in the folder “kept”.") }
+            if let kept, kept.place.hasSuffix("/before") { say("The old engine files are in kept/before.") }
+            else if let kept { say("You had changed \(kept.names.count == 1 ? (kept.names[0] as NSString).lastPathComponent : "\(kept.names.count) files of the engine"), and so did this release. Your version is in the folder “kept”.") }
         case .failed(_, let why): say(why)
         }
     }

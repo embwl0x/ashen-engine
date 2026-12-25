@@ -39,6 +39,7 @@ final class Room: NSView {
     private var on = On.nothing, take: Take?, beside: Take?
     private var news: Float<News>?, fresh: URL?, stop: () -> Void = {}                                          // the update and what it brought
     private var renews = UserDefaults.standard.bool(forKey: "renew"), changing = false, held = false, unasked = false, spared: String?
+    private var adopts: String?                        // the Ashen that was here before the app and is to be brought up to date
     private var copiedFor: String?                     // the folder whose line was copied
     private var following = true { didSet { if looks.live != following { looks.live = following }; if following { looks.waiting = false } } }
     private let finer = Closer()
@@ -132,6 +133,7 @@ final class Room: NSView {
         looks.choose = { [weak self] in self?.chooseFolder() }
         looks.copy = { [weak self] in Room.copy(Words.invite(self?.looks.folder)) }
         looks.settle = { [weak self] in self?.setUp() }
+        looks.adopt = { [weak self] in if let one = self?.looks.here.first { self?.adopt(one.folder) } }
         looks.accept = { [weak self] in self?.accept() }
         looks.send = { [weak self] in self?.send() }
         looks.drop = { [weak self] in self?.unpoint() }
@@ -140,7 +142,7 @@ final class Room: NSView {
     // The folder.
 
     func open(_ folder: String?) {
-        guard let folder else { empty(true); return }
+        guard let folder else { empty(true); search(); return }
         let home = Folder.main(of: folder)
         Folder.last = home
         looks.folder = home
@@ -155,12 +157,35 @@ final class Room: NSView {
         panel.message = "Choose the folder where Ashen lives. It is the one with run.sh in it."
         panel.beginSheetModal(for: window!) { [weak self] answer in
             guard answer == .OK, let path = panel.url?.path else { return }
-            if Folder.isEngine(path) { self?.stage.clear(); self?.open(path) } else { self?.say("That folder has no Ashen in it") }
+            if Folder.isEngine(path) { if self?.looks.folder == nil { self?.adopt(path) } else { self?.stage.clear(); self?.open(path) } } else { self?.say("That folder has no Ashen in it") }
         }
     }
 
-    /// Put down the engine the app carries and draw the first film with it.
-    private func setUp() {
+    /// Before anything is put down: this Mac may have an Ashen already.
+    private func search() {
+        guard Engine.packed != nil else { return }
+        looks.looking = true
+        DispatchQueue.global(qos: .userInitiated).async {
+            let here = Engine.here()
+            DispatchQueue.main.async { [self] in
+                looks.looking = false
+                guard looks.folder == nil, !looks.settling else { return }
+                if let one = here.first, Engine.isOurs(one.folder), !Engine.isOlder(one.folder) { open(one.folder) } else { looks.here = here }
+            }
+        }
+    }
+
+    /// Use an Ashen that is here already, and first bring it up to date.
+    private func adopt(_ folder: String) {
+        guard Engine.packed != nil else { open(folder); return }
+        looks.step = .engine
+        card()
+        adopts = Folder.main(of: folder); renews = true
+        open(folder)
+    }
+
+    /// Put down the engine the app carries and draw the first film with it. `why` says why an Ashen that is here was left as it is.
+    private func setUp(_ why: String? = nil) {
         guard !looks.settling else { return }
         looks.settling = true; looks.trouble = nil
         DispatchQueue.global(qos: .userInitiated).async {
@@ -168,6 +193,7 @@ final class Room: NSView {
             DispatchQueue.main.async { [self] in
                 switch made {
                 case .success(let folder):
+                    if let why { done("\(why) and a new one is in \((folder as NSString).abbreviatingWithTildeInPath).") }
                     open(folder)
                     Engine.first(in: folder) { [weak self] well in
                         self?.looks.settling = false
@@ -175,6 +201,7 @@ final class Room: NSView {
                     }
                 case .failure(let error):
                     looks.settling = false
+                    if why != nil { failed("A new Ashen could not be set up", error.localizedDescription) { [weak self] in self?.setUp(why) } }
                     looks.trouble = "That did not work. \(error.localizedDescription)"
                 }
             }
@@ -210,7 +237,7 @@ final class Room: NSView {
         NSWorkspace.shared.notificationCenter.addObserver(forName: NSWorkspace.didWakeNotification, object: nil, queue: .main) { [weak self] _ in
             DispatchQueue.main.asyncAfter(deadline: .now()+15) { self?.lookForUpdate() }          // the network needs a moment too
         }
-        if renews { looks.step = .engine; card() }
+        if renews { looks.step = .engine; card(); if looks.folder == nil { proceed() } }
         lookForUpdate()
     }
 
@@ -277,7 +304,7 @@ final class Room: NSView {
     private func proceed() {
         guard !changing, !looks.settling, fresh != nil || renews || looks.folder.map(Engine.isOlder) == true && looks.folder != spared else { return }
         if fresh == nil, let step = looks.step, step != .engine, step != .waiting { return }          // one thing at a time
-        guard let folder = looks.folder else { renews = false; if fresh != nil { change() } else { looks.release = Engine.newest; looks.step = .done(nil); card() }; return }
+        guard let folder = looks.folder else { if fresh != nil { renews = false; change() } else { done(nil) }; return }
         changing = true
         library.drawing { [weak self] busy in
             guard let self else { return }
@@ -289,13 +316,18 @@ final class Room: NSView {
                 return
             }
             if self.held { self.held = false; self.suggest(); return }
-            if self.fresh != nil { self.change() } else if Engine.isOlder(folder) { self.renew(folder) } else {
-                self.renews = false
-                self.looks.release = Engine.newest
-                self.looks.step = .done(Engine.isOurs(folder) ? nil : "This folder has an engine of its own. Your agent updates it with ./run.sh update.")
-                self.card()
+            if self.fresh != nil { self.change() } else if Engine.isOlder(folder) || self.adopts == folder && Engine.isGit(folder) { self.renew(folder) } else {
+                self.done(Engine.isOurs(folder) ? nil : "This folder has an engine of its own. Your agent updates it with ./run.sh update.")
             }
         }
+    }
+
+    private func done(_ words: String?, _ kept: Engine.Kept? = nil) {
+        renews = false; adopts = nil
+        Update.looked()
+        looks.release = Engine.newest
+        looks.step = .done(words, kept)
+        card()
     }
 
     private func change() {
@@ -314,15 +346,27 @@ final class Room: NSView {
         changing = true
         looks.step = .engine
         card()
+        var given = false                                // up, by the person, while it waited
         DispatchQueue.global(qos: .userInitiated).async {
-            let made = Result { try Engine.renew(folder) }
+            let made = Result { try Engine.renew(folder) { end in
+                DispatchQueue.main.async { [self] in
+                    if let end {
+                        stop = { given = true; end() }
+                        looks.release = Engine.newest; looks.step = .waiting
+                        card()
+                    } else { stop = {}; if looks.step == .waiting { looks.step = .engine } }
+                }
+            } }
             DispatchQueue.main.async { [self] in
-                changing = false; renews = false
+                changing = false; renews = false; adopts = nil
                 switch made {
-                case .success(let kept): looks.release = Engine.newest; looks.step = .done(nil, kept); card()
+                case .success(let kept): done(nil, kept)
+                case .failure where given: break
+                case .failure(let error) where Engine.isGit(folder):
+                    setUp("\(Room.reason(error)), so your Ashen in \((folder as NSString).abbreviatingWithTildeInPath) stays as it is")
                 case .failure(let error):
                     spared = folder
-                    failed("The engine could not be updated", "\(error.localizedDescription) The one you have is as it was and keeps working.") { [weak self] in self?.spared = nil; self?.looks.step = .engine; self?.proceed() }
+                    failed("The engine could not be updated", "\(Room.reason(error)). The one you have is as it was and keeps working.") { [weak self] in self?.spared = nil; self?.looks.step = .engine; self?.proceed() }
                 }
             }
         }
@@ -332,7 +376,7 @@ final class Room: NSView {
         stop(); stop = {}
         if let app = fresh { Update.forget(app); fresh = nil }
         if looks.folder.map(Engine.isOlder) == true { spared = looks.folder }
-        renews = false; held = false; unasked = false
+        renews = false; adopts = nil; held = false; unasked = false
         Update.later()
         hush()
         suggest()
@@ -343,6 +387,8 @@ final class Room: NSView {
         news?.touch = false
         window?.makeFirstResponder(stage)
     }
+
+    private static func reason(_ error: Error) -> String { error.localizedDescription.trimmingCharacters(in: CharacterSet(charactersIn: ".")) }
 
     /// The card stands over everything else.
     private func card() {
@@ -433,8 +479,10 @@ final class Room: NSView {
         listen(nil)
         let plays = take.isFilm && window?.occlusionState.contains(.visible) == true
         stage.setAccessibilityLabel("\(looks.title), \(Words.ago(take.date))")
-        stage.show(take, way, muted: quiet, plays: plays) { [weak self] in
-            guard let self, take.isFilm else { return }
+        stage.show(take, way, muted: quiet, plays: plays) { [weak self] there in
+            guard let self else { return }
+            if !there { self.looks.film = false; self.say("This take cannot be opened"); return }
+            guard take.isFilm else { return }
             self.listen(self.stage.pane.player)
             if plays { self.looks.playing = true; self.stage.play(true) }
         }
@@ -479,7 +527,7 @@ final class Room: NSView {
 
     private func growing() -> [Growing] {
         films.map { f in
-            let all = Double(max(1, f.frames)), at = Dictionary(runs.compactMap { r in r.piece.map { ($0, r) } }, uniquingKeysWith: { a, _ in a })
+            let all = Double(max(1, f.frames)), at = Dictionary(runs.compactMap { r in r.folder == f.folder ? r.piece.map { ($0, r) } : nil }, uniquingKeysWith: { a, _ in a })
             let done = f.parts.compactMap { p -> ClosedRange<Double>? in
                 let a = Double(p.start)/all, n = p.done ? Double(p.frames) : Double(at[p.key]?.frame ?? 0)
                 return n > 0 ? a...(a+n/all) : nil
@@ -507,7 +555,7 @@ final class Room: NSView {
         say()
         refresh(calm: true)
         for f in films {                                                 // every piece leaves its frames where they belong in the film
-            for r in runs { if let p = f.parts.first(where: { $0.key == r.piece }), r.pictured > 0 {
+            for r in runs where r.folder == f.folder { if let p = f.parts.first(where: { $0.key == r.piece }), r.pictured > 0 {
                 strip.grow("live:"+f.folder, at: (Double(p.start)+Double(r.frame))/Double(max(1, f.frames)), path: r.picture)
             } }
         }
@@ -668,6 +716,7 @@ final class Room: NSView {
     }
 
     private func edited(_ name: String) {
+        guard !changing else { return }                  // the update does that
         looks.edited = name
         quiet?.cancel()
         let work = DispatchWorkItem { [weak self] in self?.looks.edited = nil }
@@ -698,12 +747,12 @@ final class Room: NSView {
 
     private func point(_ at: CGPoint, _ p: CGPoint) {
         if pointed != nil || at.x < 0 { let busy = pointed != nil; unpoint(); if busy || at.x < 0 { return } }
-        guard looks.step == nil, let take = stage.pane(at: p)?.take else { return }
+        guard looks.step == nil, let pane = stage.pane(at: p), let take = pane.take else { return }
         var second: Double?
         if take.isFilm {
             if looks.playing { looks.playing = false; stage.play(false) }
-            second = stage.pane.frame
-            strip.set(time: second ?? 0)
+            second = pane.frame
+            if pane === stage.pane { strip.set(time: pane.frame) }
         }
         following = false
         mark = (at, second, take)
@@ -739,14 +788,10 @@ final class Room: NSView {
         guard let mark, !says.isEmpty else { return }
         let take = mark.take
         Room.copy(Words.note(says, take, mark.spot, at: mark.at))
-        let file = Reader.notesFile(take)
-        var notes = Reader.notes(take)
         var note: [String: Any] = ["says": says, "spot": [(mark.spot.x*1e4).rounded()/1e4, (mark.spot.y*1e4).rounded()/1e4], "file": (take.media as NSString).lastPathComponent,
                                    "when": ISO8601DateFormatter().string(from: Date())]
         if let at = mark.at { note["at"] = (at*1000).rounded()/1000 }
-        notes.append(note)
-        let kept = (try? JSONSerialization.data(withJSONObject: notes, options: [.prettyPrinted, .withoutEscapingSlashes, .sortedKeys]))
-            .map { (try? $0.write(to: URL(fileURLWithPath: file), options: .atomic)) != nil } ?? false
+        let kept = Reader.keep(note, take)
         let told = tell(agent: note, take)
         unpoint()
         refresh(calm: false)

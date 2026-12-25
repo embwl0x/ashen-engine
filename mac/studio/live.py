@@ -62,6 +62,23 @@ def show(file, name=None):
     remember(fresh, name or file.stem)
 
 
+def script(file):
+    """The name under which a Python shot that ran here is noted. A copy of it, wherever it comes from, has another number
+    on this disk, and one that was changed has another date."""
+    s = os.stat(file)
+    return FOLDER/"ran"/f"{s.st_ino}-{s.st_mtime_ns}"
+
+
+def ran(file):
+    """Note that a Python shot ran here because somebody asked for it. Only then does going closer run it again."""
+    try:
+        note = script(file)
+        note.parent.mkdir(parents=True, exist_ok=True)
+        note.touch()
+    except OSError:
+        pass
+
+
 def heard():
     """What the person who watches has said since the last time. Each word is handed over once."""
     out = []
@@ -102,12 +119,13 @@ class Live:
     """`with Live(frames=240) as live` and draw with `live(draw)`. Nothing that goes wrong in here reaches the render.
     One inside another, such as the preview a sculptor draws, shows its frames under the name of the whole."""
     now = None
+    lock = threading.RLock()                         # one inside another, and the next one, write the same files
 
     def __init__(self, keep=False, **about):
         self.keep = keep                             # nobody else keeps this picture
         self.about = dict(pid=os.getpid(), began=round(time.time(), 3), frame=0, **{k: v for k, v in about.items() if v is not None})
         self.file, self.newest, self.first, self.next = FOLDER/f"{os.getpid()}.json", None, None, 0
-        self.wake, self.over, self.thread = threading.Event(), False, None
+        self.wake, self.over, self.gone, self.thread = threading.Event(), False, False, None
 
     def __enter__(self):
         self.outer, Live.now = Live.now, self
@@ -117,6 +135,8 @@ class Live:
             FOLDER.mkdir(parents=True, exist_ok=True)
             sweep()
             self.write()
+            if (shot := Path(self.about.get("folder", ""))/"shot.py").is_file():
+                ran(shot)                            # the take's own copy of a script that is running
             self.thread = threading.Thread(target=self.run, daemon=True)
             self.thread.start()
         except Exception:
@@ -128,20 +148,22 @@ class Live:
         self.wake.set()
         if self.thread:
             self.thread.join(2)
-        Live.now = self.outer
-        try:
-            if self.keep and not problem[0] and self.file.with_suffix(".jpg").exists():
-                remember(self.file.with_suffix(".jpg"), self.about.get("name"))
-        except OSError:
-            pass
-        for file in (self.file.with_suffix(".jpg"), self.file):
+        with Live.lock:                              # a picture that takes longer than that comes too late
+            self.gone = True
+            Live.now = self.outer
             try:
-                if self.outer and file == self.file:
-                    self.outer.write()
-                else:
-                    file.unlink(missing_ok=True)
+                if self.keep and not problem[0] and self.file.with_suffix(".jpg").exists():
+                    remember(self.file.with_suffix(".jpg"), self.about.get("name"))
             except OSError:
                 pass
+            for file in (self.file.with_suffix(".jpg"), self.file):
+                try:
+                    if self.outer and file == self.file:
+                        self.outer.write()
+                    else:
+                        file.unlink(missing_ok=True)
+                except OSError:
+                    pass
 
     def __call__(self, draw):
         """The same frames, noticed as they pass."""
@@ -182,10 +204,16 @@ class Live:
                 return
             try:
                 if pixels is not None:
-                    fresh = self.file.with_suffix(".jpg.new")
+                    fresh = self.file.with_suffix(f".{id(self)}.new")
                     shown(pixels).save(fresh, "JPEG", quality=82)
-                    os.replace(fresh, self.file.with_suffix(".jpg"))
-                self.write()
+                with Live.lock:
+                    if self.gone:
+                        if pixels is not None:
+                            fresh.unlink()
+                        return
+                    if pixels is not None:
+                        os.replace(fresh, self.file.with_suffix(".jpg"))
+                    self.write()
             except Exception:
                 pass
             if self.over:
@@ -194,6 +222,7 @@ class Live:
             self.next = start+max(EVERY, (time.time()-start)/SHARE)
 
     def write(self):
-        fresh = self.file.with_suffix(".json.new")
-        fresh.write_text(json.dumps(self.about))
-        os.replace(fresh, self.file)
+        with Live.lock:
+            fresh = self.file.with_suffix(".json.new")
+            fresh.write_text(json.dumps(self.about))
+            os.replace(fresh, self.file)
