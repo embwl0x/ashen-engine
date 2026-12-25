@@ -275,6 +275,8 @@ For an engine improvement pass, choose the first open item in scope or a documen
 
 - [x] **Flat titles with letter spacing.** At 640 × 360 High on a GeForce MX330, a DejaVu Sans title with spacing 0.12 on `b6d5e632` put XYZ to the right of the Hebrew in `אב12 XYZ` and separated the Arabic letters in `سلام ١٢٣`. XYZ now sits on the left, 12 keeps its order and the Arabic word stays joined. All 59 control masks matched, including unspaced single-font lines in both directions. Joining across a font change is still limited.
 
+- [x] **Explicit direction overrides in Linux titles.** With DejaVu Serif and a Hebrew fallback at zero spacing, `d406d531` displayed ABC under a right-to-left override. It now displays CBA. At 640 × 360 High on the MX330, both that preview and the left-to-right Hebrew example matched reference PNGs byte for byte. Six masks including digits and mirrored brackets matched with spacing 0 and 0.12. A font change inside a cursive word can still break its joins.
+
 - [x] **Mixed directions.** Rendered [Solid letters](examples/solid-letters.json) with DejaVu Sans and the string `אב12 XYZ` at 640 × 360 High on a GeForce MX330. On `9df7303` the digits read 21. With FriBidi they read 12 and XYZ sits to their left. Tests check the animated pivots, decimal numbers, Arabic digits, punctuation, font changes and direction controls. The original 480 × 270 High preview matched byte for byte. Direction is resolved per line, with no automatic wrapping.
 
 - [x] **Multilingual animation.** With DejaVu Sans at 480 × 270 High, the Lao syllable in `A ກຳ` stayed together with spacing 0.24. Raising the first letter of `אב` raised the rightmost letter. The Film preview of Titles at 1.4 s matched `f115371` byte for byte.

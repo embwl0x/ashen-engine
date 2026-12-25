@@ -36,6 +36,33 @@ class FlatTitles(unittest.TestCase):
             runs = letters._parts("אב12", "main", 0)
             self.assertEqual(runs, [("main", "12", "ltr"), ("fallback", "אב", "rtl")])
 
+    def test_fallback_preserves_explicit_direction_overrides(self):
+        from studio import type_mesh
+        if type_mesh._bidi() is None or not letters.features.check("raqm"):
+            self.skipTest("Needs FriBidi and RAQM")
+        font = "DejaVu Serif"
+        primary = letters.fonts()[0].get(letters.plain(font))
+        fallback = letters.fonts()[0].get(letters.plain("DejaVu Sans"))
+        if not primary or not fallback or not all(letters.draws(fallback, c) for c in "אבג"):
+            self.skipTest("Needs DejaVu Serif and Hebrew outlines in DejaVu Sans")
+
+        def choose(own, c):
+            return fallback if c in "אבג" else own
+
+        def mask(text, spacing):
+            return letters.cover(text, font, "center", spacing, 1.3, 42)
+
+        # The Hebrew letter changes fonts after the Latin override has ended.
+        # The override must also survive when its own contents use a fallback.
+        pairs = (("X \u202eABC\u202c Y א", "X CBA Y א"),
+                 ("X \u202eA(12)B\u202c Y א", "X B(21)A Y א"),
+                 ("X \u202dאבג\u202c Y", "X גבא Y"))
+        with patch.object(type_mesh, "instead", choose), patch.object(letters, "instead", choose):
+            for text, expected in pairs:
+                for spacing in (0, .12):
+                    with self.subTest(text=text, spacing=spacing):
+                        np.testing.assert_array_equal(mask(text, spacing), mask(expected, spacing))
+
     def test_spaced_arabic_word_keeps_its_joins(self):
         font = "DejaVu Sans"
         which = letters.fonts()[0].get(letters.plain(font))

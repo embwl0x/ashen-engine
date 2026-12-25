@@ -124,6 +124,7 @@ def _parts(words, own, spacing):
             return parts
 
     from .type_mesh import _visual_runs
+    override = "\u202d" in words or "\u202e" in words
     parts = []
     for _, which, chars, direction in _visual_runs(words, own):
         # Pillow shapes each piece separately. Keep cursive words intact, and
@@ -144,6 +145,11 @@ def _parts(words, own, spacing):
         # Without FriBidi, _visual_runs accepts only a single RTL run here.
         if direction != "ltr":
             pieces.reverse()
+        if override:
+            # Pillow resolves bidi again. Its direction argument sets the base
+            # direction only, so enforce the resolved level of each split run.
+            control = "\u202e" if direction == "rtl" else "\u202d"
+            pieces = [control + piece + "\u202c" for piece in pieces]
         parts.extend((which, piece, direction) for piece in pieces)
     return parts
 
