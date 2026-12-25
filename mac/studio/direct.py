@@ -9,7 +9,7 @@ import numpy as np
 
 from ashen_core import Mesh, Scene, Sun, triangles
 from ashen_core.scene import Instance
-from .scene import Surface, bulb, glow
+from .scene import Surface, bulb, glow, whole_view
 from .world import geometry, settle, Sparks
 from . import dynamics
 from .sculpt import rotate, triangle_count
@@ -115,7 +115,7 @@ class Stage:
         s.wind, s.area_position, s.area_radius = wind,area_position,area_radius
         s.air, s.softness = air, softness
 
-    def lamp(self, pos, color="#ffd2a0", power=1, radius=.03, to=None, *, aim=None, spread=60, air=1, show=False):
+    def lamp(self, pos, color="#ffd2a0", power=1, radius=.03, to=None, aim=None, spread=60, air=1, show=False):
         """Light the scene from a glowing ball, or from a tube that ends at `to`.
 
         `aim` is a place to point a spotlight at and `spread` how wide it opens, in degrees.
@@ -171,12 +171,21 @@ class Stage:
             raise ValueError(f"Duplicate object name {key}")
         mesh = shape if isinstance(shape, Mesh) else primitive(shape, seed, count, tube)
         crowd = Swarm(mesh, positions, rotation, scale, color, **material)
+        if isinstance(shape, str) and shape in ("sphere", "ring", "box", "cylinder"):
+            crowd.studio_primitive = (shape, tube)
         self.meshes[key] = mesh
         self.scene.objects.append(crowd)
         return crowd
 
     def mesh(self, vertices, faces, *args, **kwargs):
         return self.add(triangles(vertices, faces), *args, **kwargs)
+
+    def fresh(self, name, parts):
+        """A name none of these parts has yet. The second of its kind is robot-2."""
+        plain, k = name, 1
+        while any(f"{name}.{part}" in self.meshes for part in parts):
+            k += 1; name = f"{plain}-{k}"
+        return name
 
     def person(self, pos=(0,0,0), *, color="#286776", heading=0, name=None,
                seed=0, shadow=True, tag=0, **settings):
@@ -210,7 +219,7 @@ class Stage:
                     rotation=rotate(z=heading),wind=getattr(self.scene,"wind",(0,0)))
         return rig(self.add(model, color, pos, rot=(0,0,heading), name=name, shadow=shadow, tag=tag))
 
-    def bring(self, figure, pos=(0,0,0), *, do=(), pose=None, life=1, lit=False, heading=0, scale=1,
+    def bring(self, figure, pos=(0,0,0), do=(), *, pose=None, life=1, lit=False, heading=0, scale=1,
               coarse=False, name=None, shadow=True, tag=0):
         """Add a figure brought in with `./run.sh agent bring PICTURE`, by its name. `do` is a move such as
         "wave", or a list of moves with `from` and `to` in seconds. `pose` turns single joints in degrees
@@ -223,7 +232,7 @@ class Stage:
         instance.joints = {k: instance.transform @ p+instance.position for k,p in mesh.joints.items()}
         return instance
 
-    def place(self, place, pos=(0,0,0), *, only=None, without=(), life=1, blinks=None, heading=0, scale=1, name=None, tag=0):
+    def place(self, place, pos=(0,0,0), only=None, *, without=(), life=1, blinks=None, heading=0, scale=1, name=None, tag=0):
         """Add a picture turned into a place with `./run.sh agent bring PICTURE`, by its name. The camera that took it
         stands at (0, 0, eye) and looks along +y. `only` takes a thing out of it, or a list of them. The first
         then stands on `pos` and the others round it as they were. `without` leaves some out. `blinks` lists the seconds at which eyes close. Returns its parts by name."""
@@ -233,23 +242,25 @@ class Stage:
             told = made.sunlight
             self.scene.sun = Sun(tuple(rotate(z=heading) @ told["direction"]), told["power"])
             self.scene.ambient, self.scene.softness = told["ambient"], told["softness"]
-        for part, mesh, bright, shift in made.at(self.t, life, only, without, blinks):
-            one = out[part] = self.add(mesh, "#%02x%02x%02x" % ((round(255*bright),)*3), pos, scale, (0,0,heading), roughness=mesh.takes, metallic=min(1, life), name=f"{name or place}.{part}", shadow=False, tag=tag.get(part, 0) if isinstance(tag, dict) else tag)
+        shown = made.at(self.t, life, only, without, blinks)
+        name = name or self.fresh(place, [part for part, *_ in shown])
+        for part, mesh, bright, shift in shown:
+            one = out[part] = self.add(mesh, "#%02x%02x%02x" % ((round(255*bright),)*3), pos, scale, (0,0,heading), roughness=mesh.takes, metallic=min(1, life), name=f"{name}.{part}", shadow=False, tag=tag.get(part, 0) if isinstance(tag, dict) else tag)
             one.joints = {k: one.transform @ p+one.position for k,p in made.joints(only).items()}
             one.position = one.transform @ shift+one.position
         return out
 
-    def sculpt(self, sculpture, pos=(0,0,0), *, do=(), pose=None, life=None, heading=0, scale=1, name=None, shadow=True, tag=0):
+    def sculpt(self, sculpture, pos=(0,0,0), do=(), *, pose=None, life=None, heading=0, scale=1, name=None, shadow=True, tag=0):
         """Add a sculpture made with `./run.sh agent sculpt NAME`, by its name or as its dictionary. `do`, `pose` and
         `life` move its bones as in `bring`. `tag` can be a dictionary with one for each part. Returns its parts by name,
         each with the places of its `joints`."""
         from .sculpture import build, load
-        made = load(sculpture) if isinstance(sculpture, str) else build(sculpture); name = name or (sculpture if isinstance(sculpture, str) else "sculpture")
-        parts, places = made.at(self.t, do, pose, life); out = {part: self.add(mesh, "#ffffff", pos, scale, (0,0,heading), name=f"{name}.{part}", shadow=shadow, tag=tag.get(part, 0) if isinstance(tag, dict) else tag) for part, mesh in parts.items()}
+        made = load(sculpture) if isinstance(sculpture, str) else build(sculpture if "parts" in sculpture else {"parts": sculpture})
+        parts, places = made.at(self.t, do, pose, life); name = name or self.fresh(sculpture if isinstance(sculpture, str) else "sculpture", parts); out = {part: self.add(mesh, "#ffffff", pos, scale, (0,0,heading), name=f"{name}.{part}", shadow=shadow, tag=tag.get(part, 0) if isinstance(tag, dict) else tag) for part, mesh in parts.items()}
         for one in out.values(): one.joints = {k: one.transform @ p+one.position for k,p in places.items()}
         return out
 
-    def model(self, model, pos=(0,0,0), *, clip=None, shapes=None, pose=None, heading=0, scale=1, color="#ffffff",
+    def model(self, model, pos=(0,0,0), clip=None, *, shapes=None, pose=None, heading=0, scale=1, color="#ffffff",
               emission=0, name=None, shadow=True, tag=0):
         """Add a model from a .glb, .gltf, .fbx, .obj, .stl or .ply file, by its path or by the name `./run.sh agent bring FILE` gave it. It
         plays its first clip unless `clip` names another, or lists some with `from` and `to` in seconds, or is
@@ -259,10 +270,7 @@ class Stage:
         from .models import load
         made, out = load(model), {}
         parts, nodes = made.at(self.t, clip, shapes, pose)
-        if name is None:                              # the second of its kind is robot-2
-            plain, k = re.sub(r"[^\w-]+", "-", Path(str(model)).stem), 1
-            name = plain
-            while f"{name}.{parts[0][0]}" in self.meshes: k += 1; name = f"{plain}-{k}"
+        name = name or self.fresh(re.sub(r"[^\w-]+", "-", Path(str(model)).stem), [parts[0][0]])
         many = np.ndim(pos) == 2
         turn = np.array([rotate(z=float(a)) for a in np.broadcast_to(heading, len(pos))]) if many else rotate(z=heading)
         turn = turn*(np.broadcast_to(np.asarray(scale, float), len(pos))[:, None, None] if many else np.asarray(scale, float))
@@ -280,9 +288,9 @@ class Stage:
             for one in out.values(): one.joints = joints
         return out
 
-    def text(self, text, pos=(0,0,0), size=1, *, font="Helvetica Neue Bold", depth=.12, bevel=.012, align="center",
+    def text(self, text, pos=(0,0,0), size=1, font="Helvetica Neue Bold", *, depth=.12, bevel=.012, align="center",
              spacing=0, line=1.25, letters=False, heading=0, rot=(0,0,0), name=None, **look):
-        """Stand solid letters in the scene, in any font on this Mac by its name. `size` is the height of a capital
+        """Stand solid letters in the scene, in any font on this computer by its name. `size` is the height of a capital
         in metres. `depth`, `bevel` and `spacing` are shares of it. Every "\\n" starts a line, `line` font sizes further
         down. `look` is what s.add takes: color, roughness, metallic, emission, shadow, tag. `letters=True` returns a
         list with one object for each letter, turning around its own middle, already where it belongs."""
@@ -294,14 +302,14 @@ class Stage:
         return [self.add(mesh, pos=pos+rotate(*turn) @ middle*size, scale=size, rot=turn, name=f"{name}.{k}", **look)
                 for k, (mesh, middle) in enumerate(singles(text, **settings))]
 
-    def title(self, text, place="bottom", size=.05, color="#ffffff", *, opacity=1, **look):
+    def title(self, text, place="bottom", size=.05, color="#ffffff", opacity=1, **look):
         """Lay words on the finished picture: a title, a name or a caption. `place` is center, top, bottom left and so on,
         or (x, y) from 0 to 1 from the top left. `size` is the height of a capital as a share of the picture. Fade them
         with `opacity`. Also takes font, align, spacing, line and shade, the soft dark behind them."""
         from .titles import title
         self.scene.titles = [*getattr(self.scene, "titles", ()), title(text, place, size, color, opacity=opacity, **look)]
 
-    def picture(self, source, pos=(0,0,0), width=1, *, glow=0, start=0, speed=1, height=None, corner=0, depth=.004, heading=0, rot=(0,0,0),
+    def picture(self, source, pos=(0,0,0), width=1, glow=0, *, start=0, speed=1, height=None, corner=0, depth=.004, heading=0, rot=(0,0,0),
                 roughness=.55, metallic=0, name=None, shadow=True, tag=0, traced=True):
         """Stand a picture in the scene, the middle of its lower edge at `pos`: a PNG or JPEG by its path, a Pillow
         image or a uint8 array of RGB or RGBA. A movie plays, from its second `start`, again and again. Lengths are
@@ -372,4 +380,5 @@ class Script:
             stage.focused()
         self.meshes = stage.meshes
         self.triangles = sum(triangle_count(o.mesh)*getattr(o,"count",1) for o in stage.scene.objects)
-        return stage.scene, stage.view
+        # A far that somebody chose stays. The usual one makes room for a large scene.
+        return stage.scene, whole_view(stage.scene, stage.view, b"MOVE" in self.text) if stage.view.far == Camera.far else stage.view

@@ -65,7 +65,7 @@ class Flight:
 
 class Drop:
     """Rigid translation against the top of a stationary box, with fixed orientation."""
-    def __init__(self, item, mesh, support, path="drop"):
+    def __init__(self, item, mesh, support, path="drop", until=float("inf")):
         from .schema import Problem
         from .sculpt import rotate
         spec = item["drop"]
@@ -98,9 +98,9 @@ class Drop:
             dt = (v[2]+speed)/G
             p += v*dt
             p[2] = floor
-            if landing is None:
-                landing = p[:2].copy()
             t += dt
+            if landing is None:
+                landing = t
             rebound = speed*restitution
             if rebound<.055:
                 rebound = 0.
@@ -115,9 +115,10 @@ class Drop:
         self.slide = Flight(float(t),p.copy(),v.copy())
         self.settle = float(t+np.linalg.norm(v[:2])/self.decel)
         self.starts = [arc.start for arc in self.flights]
-        # Tangential travel is monotonic on a horizontal support.
-        for xy in (landing,self.state(self.settle)[0][:2]):
-            if np.any(xy<low-1e-6) or np.any(xy>high+1e-6):
+        # Tangential travel is monotonic on a horizontal support. What it does after the shot is nobody's concern.
+        for at in (landing,min(self.settle,until)):
+            xy = self.state(at)[0][:2]
+            if landing<=until and (np.any(xy<low-1e-6) or np.any(xy>high+1e-6)):
                 raise Problem(path+".support","Move the landing and slide fully over the box or widen it")
 
     def state(self,t):
@@ -153,7 +154,7 @@ def prepare(data,meshes):
     result = Drops(data)
     for name,item in objects.items():
         if "drop" in item:
-            result[name] = Drop(item,meshes[name],objects[item["drop"]["support"]],"$.objects."+name+".drop")
+            result[name] = Drop(item,meshes[name],objects[item["drop"]["support"]],"$.objects."+name+".drop",data["duration"])
         if isinstance(item.get("splashes"),str):
             # Emitter coordinates differ even when two objects share a source.
             from .environment import Weather, landings
@@ -216,17 +217,24 @@ def animate(mesh,item,time,wind):
     return mesh.at(time,wind,item.get("scale",1.))
 
 
-def wet_shoes(instance,p):
-    """Darken leather and fabric touched by shallow water in this pose."""
+def wet_shoes(instance,p,frames,own):
+    """Darken leather and fabric touched by shallow water in this pose. `frames` says where the copies of a thing are."""
     from .sculpt import LEATHER,FABRIC
     mesh = instance.mesh
-    for pool in p["objects"].values():
-        if pool["shape"]!="pool":
-            continue
-        center = np.asarray(pool.get("position",[0,0,0]))
-        scale = np.asarray(pool.get("scale",[1,1,1]))
-        point = mesh.positions @ instance.transform.T + instance.position-center
-        footprint = np.all(np.abs(point[:,:2])<1.5*scale[:2],axis=1)
-        fabric = (mesh.surface[:,5]==LEATHER)|(mesh.surface[:,5]==FABRIC)
-        damp = np.clip((.046-point[:,2])/.043,0.,1.)*footprint*fabric
-        mesh.surface[:,:3] *= (1-.48*damp[:,None])
+    pools = [(R@np.asarray(pool.get("position",[0,0,0]))+T,np.linalg.norm(R[:2,:2],axis=0)*np.asarray(pool.get("scale",[1,1,1]))[:2])
+             for k,pool in p["objects"].items() if pool["shape"]=="pool" for R,T in zip(*frames(k))]
+    if not pools:
+        return
+    local = mesh.positions @ instance.transform.T + instance.position
+    fabric = (mesh.surface[:,5]==LEATHER)|(mesh.surface[:,5]==FABRIC)
+    shades = []
+    for R,T in zip(*frames(own)):
+        shade = np.ones(len(local))
+        for center,size in pools:
+            point = local@R.T+T-center
+            footprint = np.all(np.abs(point[:,:2])<1.5*size,axis=1)
+            damp = np.clip((.046-point[:,2])/.043,0.,1.)*footprint*fabric
+            shade = shade*(1-.48*damp)
+        shades.append(shade)
+    # Copies share one pair of shoes, only as wet as those of the driest.
+    mesh.surface[:,:3] *= np.max(shades,axis=0)[:,None]

@@ -5,6 +5,7 @@ import numpy as np
 
 from ashen_core import Material
 from .scene import Surface
+from .schema import Problem
 
 
 def turns(axis, angle):
@@ -23,31 +24,39 @@ def turns(axis, angle):
 class Swarm:
     """One entry in a scene's draw order holding N objects that share a mesh.
 
-    positions is N×3. rotation is None, 3×3 or N×3×3. scale is a number, N
-    or N×3. color is hex or N×3 linear RGB. emission is a number or N.
+    positions is N×3. rotation is None, 3×3 or N×3×3. scale is a number, a
+    tuple (x, y, z) for all, an array of N or N×3. color is hex or N×3 linear
+    RGB. emission is a number or N.
     """
 
     def __init__(self, mesh, positions, rotation=None, scale=1, color="#ffffff", emission=0,
-                 roughness=.55, metallic=0, grain=0, tag=0, shadow=True, traced=True):
+                 roughness=.55, metallic=0, grain=0, tag=0, shadow=True, traced=True,
+                 reflection=0, transmission=0, brush=0, thickness=0):
         p = np.asarray(positions, "f4").reshape(-1, 3)
         n = self.count = len(p)
         size = np.asarray(scale, "f4")
-        size = np.broadcast_to(size[:, None] if size.shape == (n,) else size, (n, 3))
+        whole = isinstance(scale, tuple) and size.shape == (3,)            # for three copies only the tuple tells the sides of all from a size for each
+        try:
+            size = np.broadcast_to(size[:, None] if size.shape == (n,) and not whole else size, (n, 3))
+        except ValueError:
+            raise Problem("s.swarm.scale", f"Give one number, a tuple (x, y, z) for all, or an array with an entry for each of the {n} copies") from None
         if not (np.isfinite(p).all() and np.isfinite(size).all() and (size > 0).all()):
             raise ValueError("Swarm positions must be finite and scales positive")
         turn = np.broadcast_to(np.eye(3, dtype="f4") if rotation is None else np.asarray(rotation, "f4"), (n, 3, 3))
         self.mesh, self.casts_shadow, self.traced = mesh, bool(shadow), traced
-        self.material = Surface("#ffffff" if not isinstance(color, str) else color, roughness, metallic, grain, 0, 0, tag)
+        look = self.material = Surface("#ffffff" if not isinstance(color, str) else color, roughness, metallic, grain, reflection, 0, tag, transmission, brush, thickness)
         rgb = Material(color).linear_rgb() if isinstance(color, str) else np.asarray(color, "f4")
         r = self.records = np.zeros((n, 32), "f4")
         place, normal = r[:, :12].reshape(n, 3, 4), r[:, 12:24].reshape(n, 3, 4)
         place[:, :, :3] = turn*size[:, None, :]
         place[:, :, 3] = p
         normal[:, :, :3] = turn/size[:, None, :]
+        normal[:, 0, 3] = reflection
         normal[:, 1, 3] = emission
         normal[:, 2, 3] = tag
         r[:, 24:27] = rgb
-        r[:, 27] = 0 if shadow else -1
+        optics = round(look.transmission*255)+256*round(look.brush*255)+65536*round(look.thickness*1000)
+        r[:, 27] = optics if shadow else -optics-1
         r[:, 28:31] = roughness, metallic, grain
         # A sphere around each copy is close enough to aim the shadow map.
         reach = np.linalg.norm(mesh.positions, axis=1).max()*size.max(axis=1, keepdims=True) if n else np.zeros((0, 1))
@@ -60,11 +69,10 @@ class Swarm:
         """A thing that is already in a scene, many times over, with all of its material."""
         look, own = one.material, np.eye(4)
         own[:3, :3], spots = one.transform, places+turns @ one.position
-        extra = {k: getattr(look, k, 0) for k in ("emission", "tag")}
+        extra = {k: getattr(look, k, 0) for k in ("emission", "tag", "reflection", "transmission", "brush", "thickness")}
         many = cls(one.mesh, spots, color=look.color, roughness=look.roughness, metallic=look.metallic, grain=look.grain, shadow=one.casts_shadow,
                    traced=getattr(one, "traced", True), **extra).placed(turns, own)
-        optics = sum(round(getattr(look, k, 0)*n)*m for k, n, m in (("transmission", 255, 1), ("brush", 255, 256), ("thickness", 1000, 65536)))
-        many.material, many.records[:, 15], many.records[:, 27] = look, look.reflection, optics if one.casts_shadow else -optics-1
+        many.material = look
         if getattr(one.mesh, "alive", 0):
             many.records[:, 30] = -one.mesh.alive
         # The corners of each copy say how far it reaches, which keeps the shadow maps as sharp as for single things.
