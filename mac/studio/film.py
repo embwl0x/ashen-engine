@@ -538,13 +538,16 @@ def helper():
     said = lambda **words: print(json.dumps(words), file=out, flush=True)
     open_ = []
     try:
-        job = json.loads(sys.stdin.readline())
         from encode import stream
-        w, h = job["size"]
-        draws = [_Drawn(d, job, open_) for d in job["draws"]]
-        said(ready=True, cues=[d.cues for d in draws])
+        ready = []                                    # shots that stand open, for a blend that needs one of them next
         for line in sys.stdin:
             task = json.loads(line)
+            if "draws" in task:
+                job, (w, h) = task, task["size"]
+                draws = [next((d for q, d in ready if q == one), None) or _Drawn(one, job, open_) for one in job["draws"]]
+                ready = list(zip(job["draws"], draws))
+                said(ready=True)
+                continue
             file, start = Path(task["file"]), time.time()
             hdr = job["codec"] == "hdr"
             file.with_suffix(".json").unlink(missing_ok=True)
@@ -697,12 +700,13 @@ def crew(film, pieces, log, progress):
     waiting = {}
     for p in pieces:
         waiting.setdefault(p.group, []).append(p)
-    busy, lock, failed, cues, live = {g: 0 for g in waiting}, threading.Lock(), [], {}, set()
+    shows = {p.group: p.job["draws"] for p in pieces}
+    busy, lock, failed, live = {g: 0 for g in waiting}, threading.Lock(), [], set()
     tempo = []
 
     def pick():
         with lock:
-            free = [g for g, left in waiting.items() if left and not busy[g]]
+            free = sorted((g for g, left in waiting.items() if left and not busy[g]), key=lambda g: len(shows[g]))      # shots first, then the blends between them
             shared = [g for g, left in waiting.items() if len(left) > 1]
             if failed or not (free or shared):
                 return None
@@ -713,6 +717,15 @@ def crew(film, pieces, log, progress):
     def take(g):
         with lock:
             return waiting[g].pop(0) if waiting[g] and not failed else None
+
+    def onward(g):
+        """The blend into or out of a shot, for the helper that already has the shot open."""
+        with lock:
+            k = next((k for k, left in waiting.items() if left and not busy[k] and len(shows[k]) > len(shows[g]) and all(d in shows[k] for d in shows[g])), None)
+            if k and not failed:
+                busy[g] -= 1
+                busy[k] += 1
+                return k
 
     def slot():
         while (g := pick()) is not None:
@@ -746,6 +759,10 @@ def crew(film, pieces, log, progress):
                             tempo.append((piece.frames, answer["seconds"], time.time()))
                             progress(piece, tempo)
                         piece = take(g)
+                        if piece is None and (blend := onward(g)):
+                            g = blend
+                            piece = take(g)
+                            hello = ask(worker, piece.job) if piece else None
                 except Exception as exc:
                     with lock:
                         failed.append(exc)
