@@ -32,7 +32,7 @@ FORMAT = 2                                          # goes up when what is kept 
 KNOBS = {"turn", "height", "materials", "pictures", "vertex_colors", "keep_origin", "without_pictures"}
 LOOKS = {*paint.ROLES, "color", "roughness", "metallic", "see_through", "glows", "normals"}
 HERE, INSIDE = f"{ROOT}{os.sep}", "ashen:/"            # how a path in this copy of Ashen begins, and how it is kept, so the copy can be moved
-OURS = re.compile(r"paint-\d+-(base|finish|normal|glow)(-[0-9a-f]{12})?\.png|sheet\.png")          # pictures Ashen keeps with a model, which are none of those it was made with
+OURS = re.compile(r"(arrays|paint-\d+-(base|finish|normal|glow))(-[0-9a-f]{12})?\.(npz|png)|sheet\.png")          # what Ashen keeps with a model, which is nothing it was made with
 _open = {}
 
 
@@ -79,7 +79,7 @@ def placed(fresh, name):
     old, mark = kept(name), (here/"model.json").stat().st_mtime_ns
     for p in sorted(fresh.iterdir(), key=lambda p: p.name == "model.json"):
         os.replace(p, here/p.name)
-    for p in {here/n for n in (old.get("arrays", "arrays.npz"), *(n for one in old["paints"] for n in one["pictures"])) if n}:
+    for p in {here/n for n in (old.get("arrays", "arrays.npz"), *(n for one in old["paints"] for n in one["pictures"])) if n and OURS.fullmatch(n)}:
         with suppress(FileNotFoundError):
             if p.lstat().st_mtime_ns <= mark:            # what is newer than its model.json was changed by somebody since
                 p.unlink()
