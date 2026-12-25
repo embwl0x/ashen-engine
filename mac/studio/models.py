@@ -273,6 +273,12 @@ def bounds(made, clip=None, times=(0,)):
     return p.min(0), p.max(0)
 
 
+def rests(clip):
+    """Seconds a clip stands still before its first keys. glTF counts from 0, wherever they begin."""
+    first = clip.t[clip.start[:-1]][np.diff(clip.start) > 1]
+    return max(0., float(first.min(initial=np.inf))-clip.begin) if len(first) else 0.
+
+
 def stage(name, box, looks, aspect="wide", duration=4.):
     """A plain set as an ordinary scene, with the camera where everything in `box` fits."""
     low, high = (np.asarray(v, float) for v in box)
@@ -313,7 +319,7 @@ def sheet(name, made):
         q = made.points(0, "none", 20000) @ np.array([[np.cos(a), np.sin(a), 0], [-np.sin(a), np.cos(a), 0], [0, 0, 1]])
         tiles.append((word, (q.min(0), q.max(0)), {"rotation": [0, 0, angle], "clip": "none"}))
     for c in made.clips[:8]:
-        at = round(.4*c.length, 4)
+        at = round(.6*rests(c)+.4*c.length, 4)
         tiles.append((f"{c.name}  {c.length:.1f} s", bounds(made, c.name, (at,)), {"clip": [{"clip": c.name, "start": at}]}))
     pictures = []
     for word, box, looks in tiles:
@@ -354,7 +360,7 @@ def advance(source, change=None, height=None, way="cli"):
     meta, report = saved["meta"], saved["report"]
     size = report["size_m"]
     look = sheet(name, made)
-    clips = [dict(clip=c.name, seconds=round(c.length, 3)) for c in made.clips]
+    clips = [dict(clip=c.name, seconds=round(c.length, 3), **({"start": round(q, 3)} if (q := rests(c)) > .05 else {})) for c in made.clips]
     from .agent import save
     # A film to start from: it plays its first clip, or turns once so every side is seen.
     first = {"clip": made.clips[0].name} if made.clips else {}
