@@ -961,6 +961,23 @@ inline float3 brushAxis(float3 n) {
     return normalize(cross(abs(n.z)<.98f ? float3(0,0,1) : float3(0,1,0),n));
 }
 
+// Water, and any other mirror that nobody called rough or smooth.
+inline bool coreWater(float rough) { return abs(rough-.55f) < 1e-4f || abs(rough-.7f) < 1e-4f; }
+
+// Light laid over light as display colours.
+inline float3 coreLaid(float3 under, float3 over, float much) {
+    return pow(mix(pow(max(under,float3(0)),float3(1.f/2.2f)),pow(max(over,float3(0)),float3(1.f/2.2f)),much),float3(2.2f));
+}
+
+// How much a coat that mirrors hides of what it lies on, more at a slant.
+inline float coreCoat(float much, float nv) {
+#if ASHEN_TRACE
+    return much*(.46f+.54f*pow(1.f-nv,3.f));
+#else
+    return much*(.20f+.79f*pow(1.f-nv,2.f));
+#endif
+}
+
 // One point on a lamp, facing the receiver. U runs along it and V around it. A tube
 // is tried most where it is nearest, and `far2` is the squared distance to count with.
 inline float3 lampPoint(CoreLamp lamp, float3 p, float u, float v, thread float &far2) {
@@ -1219,9 +1236,79 @@ inline float3 glowLight(float3 p, float3 n, float4 dice, float seeks, float rays
     return share*s.albedo*(o.turn[1].w*exp(-view.horizonAndFog.w*far)*cosine/(seeks*glowChance(o,s.corner,dir,far)+rays*cosine));
 }
 
+#if ASHEN_COAT
+// Which way water sends a ray on, with the same waves it has when it is looked at directly.
+inline float3 waterWay(float3 p, float3 dir, float3 n, constant CoreView &view) {
+    const float t = view.zenithAndTime.w, samples = max(1.f,view.shutter.w);
+    const float3 way = p-view.eyeAndPlane.xyz, x = float3(view.camera[0][0],view.camera[1][0],view.camera[2][0]), y = float3(view.camera[0][1],view.camera[1][1],view.camera[2][1]);
+    const float far = length(way), dot_ = 2.f*far/(length(y)*view.viewportAndFlags.y);
+    // What one dot of the picture covers of it, along the look and across.
+    const float2 ahead = normalize(way.xy+float2(1e-6f,0.f)), along = ahead*dot_/max(.02f,abs(way.z)/far), across = float2(-ahead.y,ahead.x)*dot_;
+#if ASHEN_TRACE
+    const float2 a = float2(along.y,across.y);
+    n = normalize(n+float3(.005f*filteredWave(p.y*5.f+t,a*5.f,samples),.012f*filteredWave(p.y*12.f-t,a*12.f,samples),0.f));
+    return reflect(dir,n);
+#else
+    const float2 one = float2(.69f,4.3f), two = float2(-1.4f,11.7f);
+    const float w1 = filteredWave(dot(p.xy,one)+t*1.4f,float2(dot(along,one),dot(across,one)),samples);
+    const float w2 = filteredWave(dot(p.xy,two)-t*1.85f,float2(dot(along,two),dot(across,two)),samples);
+    const float2 ripple = float2(.0036f*(w1+w2*.44f)/length(x),-.0104f*(w1+w2*.62f)/length(y))/(1.f+.025f*far);
+    dir = reflect(dir,n);
+    return normalize(dir+normalize(x)*ripple.x+float3(0.f,0.f,ripple.y));
+#endif
+}
+#endif
+
 // Where a ray last left glass on its way from the eye: from where and which way, how far it got, what
 // it had seen by then and the share of light it still brings.
 struct CoreLeft { float3 from, dir; float far; float3 seen, share; };
+
+// The sky where a ray leaves the scene.
+inline float3 skyLight(float3 dir, constant CoreView &view, bool glossy) {
+    float3 env = mix(view.horizonAndFog.xyz, view.zenithAndTime.xyz, pow(saturate(dir.z),.58f));
+    float sun = view.lamp.w>0.f ? 0.f : pow(saturate(dot(dir,view.directionAndPower.xyz)),340.f);
+    if (glossy) env = studioSky(env,dir,float2(2.f/(length(float3(view.camera[0][1],view.camera[1][1],view.camera[2][1]))*view.viewportAndFlags.y)),view,true); // a mirror shows its clouds and stars too
+    return pow(max(float3(0),env),float3(2.2f)) * (glossy ? 1.f : view.sunlightAndAmbient.w)
+         + (glossy ? sun * view.directionAndPower.w * view.sunlightAndAmbient.xyz : float3(0));
+}
+
+// The light of the place where a ray ends. `lamps` is what they send there.
+inline float3 hitLight(CoreMet hit, CoreHit surface, float3 wp, float3 normal, float3 dir, CoreWorld sceneAS, const device CoreObject *mesh,
+                       constant CoreView &view, CoreShadow shadow, bool glossy, float3 lamps, float2 sought) {
+    const device CoreObject &o = mesh[hit.geometry_id];
+    if (glossy && coreOptics(o.albedo.w).x > 0.f) return coreAround(dir,0.f,view); // lost among many walls of glass
+    CoreEmitter source = coreEmitter(wp,view);
+    float diffuse = saturate(dot(normal,source.direction));
+    float3 irradiance = diffuse*source.energy;
+    if (diffuse > 0.f && source.spread > 0.f) {
+        irradiance *= emitterRay(wp+normal*.00065f,view.lamp.xyz,sceneAS,mesh);
+    } else if (diffuse > 0.f) irradiance *= corePlainSun(wp+normal*.003f,view,shadow)*sunThrough(wp+normal*.003f,view,sceneAS,mesh);
+    float3 finish = coreFinish(o,surface.corner.x);
+    float metallic = finish.z < 0 ? 0.f : finish.y;
+    float glow = o.turn[1].w;
+    if (sought.x > 0.f && o.finish.w > 0.f) glow *= sought.y/(sought.y+sought.x*glowChance(o,surface.corner,dir,hit.distance));
+    float3 shine = float3(0);
+#if ASHEN_AMONG
+    if (o.paint) {
+        CoreLook look = coreStruck(o,hit.primitive_id,hit.triangle_barycentric_coord,(glossy ? .002f : .05f)*hit.distance);
+        surface.albedo *= look.color;
+        shine = look.glow;
+        // Metal seen in metal shows the sky again.
+        shine += coreMirrored(mix(float3(.04f),surface.albedo,look.metal),look.rough,saturate(-dot(normal,dir)))
+                 *coreAround(reflect(dir,normal),look.rough,view)*look.crease;
+        surface.albedo *= 1.f-look.metal;
+        metallic = 0.f;
+    }
+#endif
+    if (view.room.x > 0.f) {
+        // Lamps stand in for the things that glow. A diffuse ray that struck a
+        // small bulb by chance would leave a bright speck.
+        irradiance += lamps;
+        if (!glossy) { glow = 0.f; shine = float3(0); }
+    }
+    return surface.albedo*(glow + (1.f-.82f*metallic)*
+                  (irradiance + view.sunlightAndAmbient.w * (.21f+.22f*normal.z)))+shine;
+}
 
 // Query the same placed meshes used for rasterization. A hit receives direct sun, diffuse sky and
 // its own emission. A `glossy` ray is what a mirror shows, so it goes on from metal and through
@@ -1243,6 +1330,15 @@ inline float3 traceLight(float3 from, float3 dir, CoreWorld sceneAS,
     float3 sum = float3(0.f), share = float3(1.f), wp = from, normal = float3(0.f);
     CoreMet hit;
     CoreHit surface;
+    bool ends = false; // nothing is left to light
+#if ASHEN_COAT
+    float laid = 0.f;
+    float3 held = float3(0.f), much = float3(0.f), below = float3(0.f);
+    // One surface under a coat, of those on the way, which the lamps light as well.
+    float3 bed = float3(0.f), up = float3(0.f), takes = float3(0.f);
+    float weigh = 0.f;
+    bool deep = false;
+#endif
     // Follow it first, and light only the place where it ends. On the way only the shadow map is asked.
     for (int turn=0; turn<6; ++turn) {
         hit = firstHit(from,dir,sceneAS,mesh,glossy,turn == 0 && outside ? .0006f : .00016f,share);
@@ -1257,10 +1353,11 @@ inline float3 traceLight(float3 from, float3 dir, CoreWorld sceneAS,
             float radial = length(toLamp-dir*along)/view.lamp.w;
             if (along>0.f && radial<1.f && (!found || along<hit.distance)) {
                 float intensity = view.directionAndPower.w/max(.02f,view.lamp.w*view.lamp.w);
-                return sum+share*view.sunlightAndAmbient.xyz*intensity*(1.f-smoothstep(.86f,1.f,radial));
+                sum += share*view.sunlightAndAmbient.xyz*intensity*(1.f-smoothstep(.86f,1.f,radial));
+                ends = true;
             }
         }
-        if (!found) break;
+        if (ends || !found) break;
         const device CoreObject &o = mesh[hit.geometry_id];
         surface = coreHit(o,hit.primitive_id,hit.triangle_barycentric_coord);
         normal = dot(surface.normal,dir) > 0.f ? -surface.normal : surface.normal;
@@ -1277,12 +1374,67 @@ inline float3 traceLight(float3 from, float3 dir, CoreWorld sceneAS,
 #if ASHEN_AMONG
         bare = bare && !o.paint;
 #endif
-        if (!clear && !bare) break;
+#if ASHEN_COAT
+        // Water, a wet floor or a painted mirror. A rough one sends some rays into its own face. They end there.
+        const bool coated = o.turn[0].w > 0.f && mirrors < 3 && (ASHEN_TRACE || keen > 0.f) && !clear && finish.z >= 0.f && (turn > 0 || dot(from-wp,normal) > max(.002f,length(wp)*.00002f))
+#if ASHEN_AMONG
+            && !o.paint
+#endif
+            ;
+#else
+        constexpr bool coated = false;
+#endif
+        if (!clear && !bare && !coated) break;
         const CoreEmitter source = coreEmitter(wp,view);
         const float nl = saturate(dot(normal,source.direction)), nv = saturate(-dot(normal,dir)), wide = max(.0004f,finish.x*finish.x*finish.x*finish.x);
         const float3 sunny = nl > 0.f && !inside ? source.energy*(source.spread > 0.f ? 1.f : corePlainSun(wp+normal*.003f,view,shadow)) : float3(0.f);
         const float3 plain = surface.albedo*(nl*sunny+view.sunlightAndAmbient.w*(.21f+.22f*normal.z));
         n = normal;
+#if ASHEN_COAT
+        if (coated) {
+            const bool pool = view.viewportAndFlags.w > 0.f && normal.z > .9f && abs(wp.z-view.eyeAndPlane.w) < .06f;
+            const float rough = coreWater(finish.x) ? 0.f : finish.x, sharp = (1.f-smoothstep(.2f,.45f,rough))*(ASHEN_TRACE ? keen : 1.f);
+            const float3 around = coreAround(reflect(dir,normal),rough,view);
+            const float3 under = plain*(1.f-.82f*finish.y)+surface.albedo*o.turn[1].w;
+            const float3 metal = finish.y*coreMirrored(mix(float3(.04f),surface.albedo,finish.y),finish.x,nv);
+#if ASHEN_TRACE
+            const float over = coreCoat(max(o.turn[0].w,finish.y*(.18f+.78f*(1.f-finish.x)*(1.f-finish.x))),nv);
+            const float3 gain = over*mix(float3(1.f),surface.albedo,finish.y)+(1.f-over)*metal;
+            constexpr bool first = false;
+#else
+            const float over = coreCoat(o.turn[0].w,nv)*keen; // rough metal keeps to the plain colour
+            float3 gain = over+(1.f-over)*metal;
+            const bool first = pool && laid <= 0.f;
+#endif
+            const float3 body = surface.albedo*(1.f-.82f*finish.y);
+            const float w = dot(share*body,float3(.3f,.5f,.2f))*(1.f-over);
+            weigh += w;
+            if (w > 0.f && fract(dice*53.f+.618f*float(mirrors))*weigh <= w) {
+                bed = wp; up = normal; deep = first;
+                takes = (first ? body : share*(1.f-over)*body)/w;
+            }
+#if !ASHEN_TRACE
+            if (first) {
+                // A raster picture lays the mirrored view over water as display colours, so the two wait for each other.
+                laid = over; held = sum; much = share; below = under;
+                sum = float3(0.f); share = gain = float3(1.f);
+            } else
+#endif
+                sum += share*(1.f-over)*under;
+            sum += share*gain*(1.f-sharp)*around;
+            share *= gain*sharp;
+            if (pool && rough == 0.f) dir = waterWay(wp,dir,normal,view);
+            else {
+                const float u = .96f*dice, high = sqrt((1.f-u)/(1.f+(rough*rough*rough*rough-1.f)*u)), low = sqrt(max(0.f,1.f-high*high)), a = 6.2831853f*fract(dice*37.f);
+                const float3 side = brushAxis(normal);
+                dir = reflect(dir,rough > 0.f ? normal*high+low*(cos(a)*side+sin(a)*cross(normal,side)) : normal);
+            }
+            if (dot(dir,normal) < .002f) dir = normalize(dir+normal*(.002f-dot(dir,normal)));
+            from = wp+normal*max(.0009f,length(wp)*.00001f);
+            keen *= 1.f-smoothstep(.05f,.10f,rough);
+            ++mirrors;
+        } else
+#endif
         if (clear) {
             const float rim = .04f+.96f*pow(1.f-nv,5.f);
             const bool first = outside && !turn;
@@ -1314,48 +1466,34 @@ inline float3 traceLight(float3 from, float3 dir, CoreWorld sceneAS,
             keen *= 1.f-smoothstep(.05f,.10f,finish.x);
             ++mirrors;
         }
-        if (max(share.r,max(share.g,share.b)) < .004f) return sum;
+        if (max(share.r,max(share.g,share.b)) < .004f) { ends = true; break; }
     }
-    if (!found) {
-        float3 env = mix(view.horizonAndFog.xyz, view.zenithAndTime.xyz, pow(saturate(dir.z),.58f));
-        float sun = view.lamp.w>0.f ? 0.f : pow(saturate(dot(dir,view.directionAndPower.xyz)),340.f);
-        if (glossy) env = studioSky(env,dir,float2(2.f/(length(float3(view.camera[0][1],view.camera[1][1],view.camera[2][1]))*view.viewportAndFlags.y)),view,true); // a mirror shows its clouds and stars too
-        return sum+share*(pow(max(float3(0),env),float3(2.2f)) * (glossy ? 1.f : view.sunlightAndAmbient.w)
-             + (glossy ? sun * view.directionAndPower.w * view.sunlightAndAmbient.xyz : float3(0)));
-    }
-    const device CoreObject &o = mesh[hit.geometry_id];
-    if (glossy && coreOptics(o.albedo.w).x > 0.f) return sum+share*coreAround(dir,0.f,view); // lost among many walls of glass
-    CoreEmitter source = coreEmitter(wp,view);
-    float diffuse = saturate(dot(normal,source.direction));
-    float3 irradiance = diffuse*source.energy;
-    if (diffuse > 0.f && source.spread > 0.f) {
-        irradiance *= emitterRay(wp+normal*.00065f,view.lamp.xyz,sceneAS,mesh);
-    } else if (diffuse > 0.f) irradiance *= corePlainSun(wp+normal*.003f,view,shadow)*sunThrough(wp+normal*.003f,view,sceneAS,mesh);
-    float3 finish = coreFinish(o,surface.corner.x);
-    float metallic = finish.z < 0 ? 0.f : finish.y;
-    float glow = o.turn[1].w;
-    if (sought.x > 0.f && o.finish.w > 0.f) glow *= sought.y/(sought.y+sought.x*glowChance(o,surface.corner,dir,hit.distance));
-    float3 shine = float3(0);
-#if ASHEN_AMONG
-    if (o.paint) {
-        CoreLook look = coreStruck(o,hit.primitive_id,hit.triangle_barycentric_coord,(glossy ? .002f : .05f)*hit.distance);
-        surface.albedo *= look.color;
-        shine = look.glow;
-        // Metal seen in metal shows the sky again.
-        shine += coreMirrored(mix(float3(.04f),surface.albedo,look.metal),look.rough,saturate(-dot(normal,dir)))
-                 *coreAround(reflect(dir,normal),look.rough,view)*look.crease;
-        surface.albedo *= 1.f-look.metal;
-        metallic = 0.f;
-    }
-#endif
+    float3 lamps = float3(0.f);
     if (view.room.x > 0.f) {
-        // Lamps stand in for the things that glow. A diffuse ray that struck a
-        // small bulb by chance would leave a bright speck.
-        for (int k=0; k<looks; ++k) irradiance += lampBounce(wp,normal,sceneAS,mesh,view,fract(dice+float(k)/float(looks)))/float(looks);
-        if (!glossy) { glow = 0.f; shine = float3(0); }
+        int k = ends || !found || (glossy && coreOptics(mesh[hit.geometry_id].albedo.w).x > 0.f) ? looks : 0, asks = looks;
+#if ASHEN_COAT
+        if (weigh > 0.f) asks += looks;
+#endif
+        // A second copy of this call would slow down every ray, also one that never needs it.
+        for (; k<asks; ++k) {
+            const bool end = k < looks;
+            float3 at = wp, face = normal;
+#if ASHEN_COAT
+            if (!end) { at = bed; face = up; }
+#endif
+            const float3 got = lampBounce(at,face,sceneAS,mesh,view,fract(dice+float(k)/float(looks)))/float(looks);
+            if (end) lamps += got;
+#if ASHEN_COAT
+            else if (deep) below += got*takes*weigh;
+            else sum += got*takes*weigh;
+#endif
+        }
     }
-    return sum+share*(surface.albedo*(glow + (1.f-.82f*metallic)*
-                      (irradiance + view.sunlightAndAmbient.w * (.21f+.22f*normal.z)))+shine);
+    if (!ends) sum += share*(found ? hitLight(hit,surface,wp,normal,dir,sceneAS,mesh,view,shadow,glossy,lamps,sought) : skyLight(dir,view,glossy));
+#if ASHEN_COAT
+    if (laid > 0.f) sum = held+much*coreLaid(below,sum,laid);
+#endif
+    return sum;
 }
 
 #if ASHEN_BEYOND
@@ -2190,7 +2328,7 @@ fragment CoreSurfaceResult coreSurface(CoreVaryings in [[stage_in]],
     }
     const float3 lightOfItsOwn = emission * base + aglow;
     radiance += lightOfItsOwn;
-    const bool water = abs(roughness-.55f) < 1e-4f || abs(roughness-.7f) < 1e-4f; // a mirror nobody called rough or smooth
+    const bool water = coreWater(roughness);
 #if ASHEN_RT
     float3 facing = dot(n,v) < 0 ? -n : n;
     float3 origin = ground + facing * max(.0009f, length(p)*.00001f);
@@ -2206,7 +2344,7 @@ fragment CoreSurfaceResult coreSurface(CoreVaryings in [[stage_in]],
 #else
     // Film looks for it in metal, at a slant, in the face of glass and in mirrors that lie in no mirror plane.
     const float sharp_ = share_*(1.f-smoothstep(.5f,.85f,roughness))*smoothstep(.06f,.14f,most);
-    const float coat = max(pool ? 0.f : in.reflection*(.20f+.79f*pow(1.f-saturate(abs(dot(n,v))),2.f)),transmission*fresnel);
+    const float coat = max(pool ? 0.f : coreCoat(in.reflection,saturate(abs(dot(n,v)))),transmission*fresnel);
 #endif
     if (!unlit && max(sharp_,coat) > .001f) {
         const int rays = transmission > 0.f ? min(2,mirrorRays(view)) : mirrorRays(view); // the face of glass is smooth

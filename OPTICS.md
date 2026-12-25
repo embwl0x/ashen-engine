@@ -28,7 +28,7 @@ The refraction model uses an index of 1.5. The material color approximates how m
 
 Glass lets light through in its own color, in every preset. A clear window leaves sunlight on the floor and a green bottle throws a green shadow. Light passes straight on, so a lens does not gather it. Lower `transmission` for a darker shadow.
 
-Mirrors, water and polished metal show other metal and glass as they are. Metal rougher than about 0.1 shows other metal by a softer guess.
+Glass, mirrors, water and polished metal show each other as they are. Metal rougher than about 0.1 shows other metal by a softer guess.
 
 ## Move a soft light
 
