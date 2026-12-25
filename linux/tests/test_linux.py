@@ -786,6 +786,25 @@ class ScreenLighting(unittest.TestCase):
                 # Beyond the critical angle only internal reflection remains.
                 np.testing.assert_allclose(near[:6], red[:6], atol=2)
 
+    def test_glass_exit_fades_before_total_internal_reflection(self):
+        from ashen_core import Renderer
+        from studio.direct import Stage
+
+        s = Stage(0, 1)
+        s.camera((0,0,0), (0,4,0), 75, near=.025, far=50)
+        s.light(direction=(.2,-1,.5), ambient=0, power=0, fog=0, horizon=(0,0,0), zenith=(0,0,0))
+        s.add("box", "#ffffff", (0,4,-10), (24,.1,20), emission=1, shadow=False)
+        s.add("box", "#ffffff", (0,0,-4), (8,2,8), transmission=1, roughness=.02, shadow=False)
+        for mode in ("raster", "gi", "reflections"):
+            with self.subTest(mode=mode), Renderer(160,90,128,1,lighting=mode,gi_samples=1,subframes=4,bloom=0) as r:
+                row = r.render(s.scene, s.view, shadows=False)[45,:,0].astype(int)
+                # The critical angle (asin(1/1.5)) lands near column 27.
+                # Both 28 and 34 transmit, but less wall light reaches 28.
+                self.assertLess(row[25], 5)
+                self.assertGreater(row[28], 100)
+                self.assertGreater(row[34] - row[28], 12)
+                self.assertGreater(row[80], 200)
+
     def test_glass_path_ends_at_opaque_surface(self):
         from ashen_core import Renderer
         from studio.direct import Stage
