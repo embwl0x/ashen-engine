@@ -103,7 +103,7 @@ The limit of 750,000 triangles for JSON scenes does not count models.
 ./run.sh agent export sam --format usdz --move wave
 ```
 
-Give the name of a sculpture, a figure from pictures, a model or a scene, a saved revision or a `.json` file. The answer holds the path of the file in `takes/exports/`, its size, triangles, bones and clips, and one sentence in `left_behind` for each thing that had to stay.
+Give the name of a sculpture, a figure from pictures, a model or a scene, a saved revision or a `.json` file. The answer holds the path of the file in `takes/exports/`, its size, triangles, bones and clips, and one sentence in `left_behind` for each thing that had to stay. The same export again takes the place of its file. Anything else, or a file you changed, is kept, and the new one gets the move, the triangles or a number in its name.
 
 | File | Opens in | Moves |
 | --- | --- | --- |

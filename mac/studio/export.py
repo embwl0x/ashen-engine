@@ -5,7 +5,9 @@ pictures, its bones, and every move it can do as a clip. A model leaves the way 
 along, moving as it does. What another program cannot show is said in a sentence."""
 from copy import copy
 from hashlib import sha256
+from itertools import count
 import json
+import os
 from pathlib import Path
 import re
 import shlex
@@ -24,7 +26,7 @@ from .pictures import DARK, MOVIES
 from .render import TAKES
 from .schema import Problem
 from .sculpt import rotate
-from .shared import slug, whole
+from .shared import alone, put, read, slug, whole
 
 HOME = TAKES/"exports"
 FORMATS = {"glb": "opens in Blender, Unity, Unreal, Godot, three.js and Windows", "usdz": "opens with a tap on an iPhone and in Quick Look on a Mac"}
@@ -465,9 +467,11 @@ def kinds(name):
     from . import clay, figures, models, sculpture
     from .agent import load
     out = {}
-    if name in sculpture.names():
-        if not clay.LIBRARY.exists(): raise Problem("name", "Exporting a sculpture needs an Apple Silicon Mac, after ./run.sh setup. Scenes made of shapes export here")
-        out["sculpture"] = lambda o: o.sculpture(sculpture.load(name), name)
+
+    def sculpted(o):
+        if not clay.LIBRARY.exists(): raise Problem("name", "Exporting a sculpture needs an Apple Silicon Mac, after ./run.sh setup. Models and scenes made of shapes export here")
+        o.sculpture(sculpture.load(name), name)
+    if name in sculpture.names(): out["sculpture"] = sculpted
     if name in figures.names(): out["figure"] = lambda o: o.figure(figures.load(name), name)
     if name in models.names(): out["model"] = lambda o: o.model(models.load(name), name)
     if name in scenes() or re.fullmatch(r"[0-9a-f]{20}", name): out["scene"] = lambda o: o.scene(load(name), name if name in scenes() else f"scene-{name[:8]}")
@@ -479,8 +483,9 @@ def export(what, format="glb", triangles=None, full=False, move=None, kind=None,
     from . import places
     from .agent import decode, own_pictures
     from .cloth import LIBRARY
+    from .models import stamp
     from .place import AWAY
-    begun = perf_counter(); out = Out(FULL if full else triangles, move); name, given = what, what
+    begun = perf_counter(); out = Out(FULL if full else triangles, move); name, given = what, what; source = str(Path(what).expanduser().resolve()) if isinstance(what, str) and what.endswith(".json") else what
 
     def ask(**q):
         if way == "mcp": return {"tool": "ashen_export", "arguments": {"name": given, **q}}
@@ -500,8 +505,7 @@ def export(what, format="glb", triangles=None, full=False, move=None, kind=None,
         if kind and kind not in found: raise Problem("kind", f"{name} is not a {kind} here. It is a {' and a '.join(found)}")
         if len(found) > 1 and not kind: raise Problem("kind", f"{name} is a {' and a '.join(found)} here. Say which one with kind")
         chosen = kind or next(iter(found)); take = found[chosen]
-    file = HOME/f"{name if isinstance(what, dict) or len(found) < 2 else name+'-'+chosen}.{format}"
-    if any(p.is_symlink() for p in (HOME, file)): raise Problem("name", "Use a local, unlinked takes/exports directory")
+    if TAKES.is_symlink() or HOME.is_symlink(): raise Problem("name", "Use a local, unlinked takes/exports directory")
     take(out); stage = out.stage; clips = {c.name: c for c in stage.clips}; plays = stage.clips
     if not stage.triangles: raise Problem("name", f"Nothing in {name} has a surface another program could show")
     out.has(clips)
@@ -511,8 +515,14 @@ def export(what, format="glb", triangles=None, full=False, move=None, kind=None,
         elif len(can) > 1: out.say(f"A .usdz plays one clip, and this one plays {k}. Choose another with move, or take a .glb, which holds all of them.")
         if any(what == "shapes" for c in stage.clips for _, what, *_ in c.tracks): out.say("A .usdz from here has no shapes to blend, so a face keeps still. A .glb has them.")
         if any(n.eye for n in stage.nodes): out.say("Cameras come along in a .glb only.")
-    HOME.mkdir(parents=True, exist_ok=True)
-    with whole(file) as new: size = glb.write(stage, new) if format == "glb" else usd.write(stage, new, next(iter(plays), None), out.say)
+    # A file takes the place of an earlier one only when that is the same thing with the same settings, and as Ashen left it.
+    base = "-".join([name, *([chosen] if isinstance(what, str) and len(found) > 1 else ()), *([slug(move, "move")] if move and format == "usdz" else ()), *(["full"] if full else [str(triangles)] if triangles else ())])
+    mine = sha256(json.dumps([chosen, source, move if format == "usdz" else None, out.asked], sort_keys=True).encode()).hexdigest()
+    with alone(HOME):
+        HOME.mkdir(parents=True, exist_ok=True); made = read(HOME/".made.json")
+        file = next(p for p in (HOME/f"{base}{f'-{k}' if k > 1 else ''}.{format}" for k in count(1)) if not os.path.lexists(p) or made.get(p.name) == [mine, stamp(p)])
+        with whole(file) as new: size = glb.write(stage, new) if format == "glb" else usd.write(stage, new, next(iter(plays), None), out.say)
+        put(HOME/".made.json", json.dumps({**{k: v for k, v in made.items() if (HOME/k).exists()}, file.name: [mine, stamp(file)]}))
     same = {**({"kind": kind} if kind else {}), **({"move": move} if move else {})}; other = next(f for f in FORMATS if f != format); lighter = stage.triangles < out.whole*.98
     return {"file": str(file), "opens": f"This .{format} {FORMATS[format]}.", "kind": chosen, "size_mb": round(size/1e6, 2), "triangles": stage.triangles,
             **({"lighter": f"It has {stage.triangles:,} triangles instead of the {out.whole:,} Ashen draws, a size other programs like. Its fine shape is in its pictures. `full` takes every one along, or choose a number with triangles.", "full": ask(format=format, **same, full=True)} if lighter else {}),
