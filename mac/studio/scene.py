@@ -8,6 +8,7 @@ from weakref import WeakKeyDictionary
 import numpy as np
 
 from ashen_core import Scene, Sun, Material
+from ashen_core.scene import Instance
 from .focus import PARTS, Attention, lacks, part, point, sharp, split
 from .schema import check, Problem
 from .world import geometry, settle, Sparks
@@ -390,7 +391,7 @@ class Shot:
                                   scale=item.get("scale",1),grip=None if asked else self.grip(key))
             if item["shape"] == "model":
                 made = self.models[key]
-                parts, nodes = modeled[key] = made.at(time,item.get("clip"),item.get("shapes"),item.get("pose"))
+                parts, nodes = made.at(time,item.get("clip"),item.get("shapes"),item.get("pose"))
                 mesh = parts[made.main][1]
             look = materials[item["material"]]
             if item["shape"] == "place":
@@ -414,6 +415,7 @@ class Shot:
                 instance.casts_shadow = instance.traced = False
             if item["shape"] == "model":
                 turn, at = instance.transform, instance.position
+                modeled[key] = parts, turn, at, look, instance.casts_shadow
                 instance.joints = {made.nodes[k]:turn @ nodes[k][:3,3]+at for k in made.bones}
                 instance.whole = np.concatenate([(m.positions if hasattr(m,"rest") else m.positions[::max(1,len(m.positions)//2000)]) @ M[:3,:3].T+M[:3,3] for _,m,M in parts]) @ turn.T+at
                 instance.transform, instance.position = turn @ parts[made.main][2][:3,:3], turn @ parts[made.main][2][:3,3]+at
@@ -444,11 +446,13 @@ class Shot:
                 if part != made.main:
                     scene.add(mesh, materials[item["material"]], **{k: item[k] for k in ("position","rotation","scale","casts_shadow") if k in item}).owner = key
         for key, made in self.models.items():
-            item = p["objects"][key]
-            for k, (_, mesh, M) in enumerate(modeled[key][0]):
+            # The main part already validated the placement and material. Keep
+            # secondary parts in draw order without rebuilding the same rotation.
+            parts, turn, at, look, shadow = modeled[key]
+            for k, (_, mesh, M) in enumerate(parts):
                 if k != made.main:
-                    one = scene.add(mesh, Surface("#ffffff", emission=materials[item["material"]].emission), **{k: item[k] for k in ("position","rotation","scale","casts_shadow") if k in item})
-                    one.transform, one.position, one.owner = one.transform @ M[:3,:3], one.transform @ M[:3,3]+one.position, key
+                    scene.objects.append(Instance(mesh, look, turn @ M[:3,3]+at, turn @ M[:3,:3], shadow))
+                    scene.objects[-1].owner = key
         for key in self.places:
             item = p["objects"][key]
             for _, mesh, bright, shift in shown[key][1:]:

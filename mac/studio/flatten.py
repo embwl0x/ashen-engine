@@ -46,9 +46,14 @@ def _normalize(normals):
 
 
 def _single(chunk, item, pick, optics):
-    mesh, mat = item.mesh, item.material
+    mesh = item.mesh
     chunk[:, :3] = (mesh.positions @ item.transform.T + item.position)[pick]
     chunk[:, 3:6] = (mesh.normals @ np.linalg.inv(item.transform))[pick]
+    _finish(chunk, item, optics)
+
+
+def _finish(chunk, item, optics):
+    mat = item.material
     chunk[:, 6:15] = material_row(mat)
     if optics:
         # How much light passes, brushing and wall thickness, packed as in a Metal record.
@@ -57,6 +62,17 @@ def _single(chunk, item, pick, optics):
         chunk[:, 15] = packed if item.casts_shadow else -packed-1
         if getattr(mesh, "alive", 0):                 # a layer of a place keeps the light of its picture
             chunk[:, 11] = -mesh.alive
+
+
+def _copies(chunk, items, pick, optics):
+    """Transform adjacent copies together, keeping the original matrix precision."""
+    mesh = items[0].mesh
+    transforms = np.stack([item.transform for item in items])
+    positions = np.stack([item.position for item in items])
+    out = chunk.reshape(len(items), -1, chunk.shape[1])
+    out[..., :3] = (mesh.positions @ transforms.transpose(0, 2, 1) + positions[:, None, :])[:, pick]
+    out[..., 3:6] = (mesh.normals @ np.linalg.inv(transforms))[:, pick]
+    _finish(chunk, items[0], optics)
 
 
 def swarm_materials(out, rows):
@@ -117,26 +133,44 @@ def flatten(scene, shadows=True, local=False, optics=False):
                          "Use fewer or simpler copies, or render it on a Mac")
     vertices = np.empty((sum(sizes), width), "f4")
     start = pending = 0
-    for item, order, size in zip(items, corners, sizes):
+    stop = 0
+    while stop < len(items):
+        i = stop
+        stop += 1
+        item, order, size = items[i], corners[i], sizes[i]
         mesh, count = item.mesh, getattr(item, "count", 1)
         pick = slice(None) if order is None else order
         if not size:
             continue
-        end = start + size
+        swarm = hasattr(item, "records")
+        if not swarm and getattr(mesh, "paint", None) is not None:
+            # Bound both the transformed vertices and the expanded corners.
+            limit = min(len(items), i+BATCH//max(size, len(mesh.positions)))
+            while stop < limit:
+                other = items[stop]
+                if (other.mesh is not mesh or hasattr(other, "records") or other.material is not item.material or
+                        other.casts_shadow != item.casts_shadow or other.transform.dtype != item.transform.dtype or
+                        np.asarray(other.position).dtype != np.asarray(item.position).dtype):
+                    break
+                stop += 1
+            count = stop-i
+        end = start + size*(stop-i)
         chunk = vertices[start:end]
-        if hasattr(item, "records"):
+        if swarm:
             # Normalize consecutive single objects together. A swarm already
             # normalizes its directions while they are contiguous in cache.
             _normalize(vertices[pending:start, 3:6])
             _swarm(chunk, item, pick, optics)
             pending = end
+        elif stop > i+1:
+            _copies(chunk, items[i:stop], pick, optics)
         else:
             _single(chunk, item, pick, optics)
         if hasattr(mesh, "surface"):
             surface = np.asarray(mesh.surface, "f4") if optics else _figure(mesh.surface)
             chunk.reshape(count, -1, width)[..., 6:12] = surface[pick]
         if hasattr(mesh, "smoke"):
-            chunk[:, 11] = np.tile(2+np.asarray(mesh.smoke, "f4")[pick], count)
+            chunk.reshape(count, -1, width)[..., 11] = 2+np.asarray(mesh.smoke, "f4")[pick]
         if local:
             chunk.reshape(count, -1, width)[..., -3:] = mesh.positions[pick]
         start = end
