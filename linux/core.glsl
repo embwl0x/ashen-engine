@@ -1188,7 +1188,14 @@ bool coreAbovePlane(vec2 uv, vec3 origin, vec3 normal) {
     ivec2 pixel = min(ivec2(uv * vec2(size)), size - 1);
     float depth = texelFetch(depthMap, pixel, 0).r;
     if (depth >= 1.0) return false;
-    vec3 point = coreWorldAt((vec2(pixel) + .5) / vec2(size), depth);
+    vec2 sampleAt = vec2(pixel) + .5;
+    if (gl_NumSamples > 1) {
+        // Film resolves depth from a covered sample within the pixel.
+        // Require even the lowest corner along the normal to clear the plane.
+        vec2 slope = vec2(dot(view.inverseCamera[0].xyz, normal), dot(view.inverseCamera[1].xyz, normal));
+        sampleAt -= .5 * sign(slope);
+    }
+    vec3 point = coreWorldAt(sampleAt / vec2(size), depth);
     return dot(point - origin, normal) > 0.0;
 }
 
@@ -1293,6 +1300,8 @@ vec3 coreMirror(vec3 p, vec3 v, vec3 facing, float rough, bool inGlass) {
     vec3 t = brushAxis(facing), b = cross(facing, t);
     float far = length(view.eyeAndPlane.xyz - p), lobe = max(rough * rough * rough * rough, 2e-5);
     vec3 sum = vec3(0.0);
+    // Express the biased mirror point in the same world frame as the depth lookup.
+    vec3 origin = view.eyeAndPlane.xyz - v * far + facing * (.004 * far);
     for (int k = 0; k < rays; ++k) {
         float at = view.shutter.z * float(rays) + float(k);
         vec2 two = coreScatter(pixel + 3.0, at);
@@ -1302,6 +1311,7 @@ vec3 coreMirror(vec3 p, vec3 v, vec3 facing, float rough, bool inGlass) {
         vec3 hit = coreTrace(p + facing * (.004 * far), dir, 8.0 * far, 64, coreShuffle(pixel + 71.0, at));
         // The few rays of one sample lean on a blurred copy of the picture.
         float lod = log2(max(1.0, .35 * sqrt(lobe) * length(hit.xy * size - gl_FragCoord.xy)));
+        if (hit.z > 0.0 && !inGlass && !coreAbovePlane(hit.xy, origin, facing)) hit.z = 0.0;
         // For an internal reflection, the bottom of the opaque picture
         // can be the very wall beyond the exit. Do not sample it as ground.
         vec3 missed = inGlass ? coreAround(dir, rough) : coreMissed(p, dir, rough);

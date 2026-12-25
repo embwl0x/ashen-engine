@@ -678,6 +678,31 @@ class ScreenLighting(unittest.TestCase):
             self.assertLess(occlusion.min(), 230)
         self.assertLess(np.abs(maps[0] - maps[1]).mean(), .1)
 
+    def test_film_floor_reflects_only_objects_above_it(self):
+        from ashen_core import Renderer
+        from ashen_core.renderer import SOURCE
+        from studio.direct import Stage
+        shader = SOURCE.read_text()
+        # Keep the sky fallback, suppressing only hits on the opaque image.
+        missed = shader.replace("sum += mix(missed, coreTaken(hit.xy, lod), hit.z);", "sum += missed;")
+        self.assertNotEqual(shader, missed)
+        for samples in (1, 4):
+            frames = []
+            for source in (shader, missed):
+                stage = Stage(0, 1)
+                stage.camera((0, -4, .2), (0, 0, 0), 110, near=.05, far=200)
+                stage.light(direction=(0, 0, 1), power=1.7, ambient=0, fog=0,
+                            horizon=(.05,)*3, zenith=(.05,)*3, softness=0)
+                stage.add("box", "#aaaacc", (0, 0, -.1), (120, 120, .1), metallic=.95, roughness=.07)
+                with Renderer(160, 90, 128, samples, subframes=4, source=source) as r:
+                    bare = r.render(stage.scene, stage.view, shadows=False)
+                    stage.add("box", "#ff450a", (0, .6, 0), (1.2, .22, 1.4), emission=2)
+                    lit = r.render(stage.scene, stage.view, shadows=False)
+                    frames.append((bare.astype(float), lit[47:].astype(float)))
+            (bare, lit), (sky, missed_box) = frames
+            self.assertLess(np.abs(bare - sky).mean(), .05)
+            self.assertGreater(np.abs(lit - missed_box).max(), 30)
+
     def test_flat_floor_cannot_reflect_or_bounce_its_own_light(self):
         from ashen_core import Renderer
         from studio.direct import Stage
