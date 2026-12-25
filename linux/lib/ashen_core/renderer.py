@@ -92,6 +92,37 @@ def stage_source(parts, stage, defines=None):
     return text + parts[stage]
 
 
+def _steady_lamps(sets, maps, room, power):
+    """Use spare maps to keep the brightest lamps lit throughout the exposure."""
+    order = [k for group in sets for k in group]
+    turns = len(sets)
+    spare = room*turns - sum(maps[order])
+    bulbs = sum(maps[order] == 6)
+    steady = []
+    # Equal lights benefit equally from taking turns. Only spend extra
+    # shadow draws on lights brighter than the mean of the shadowed set.
+    mean = power[order].mean(dtype=float)
+    for k in order:
+        if power[k] <= mean:
+            break
+        # Each extra copy must fit without splitting a bulb's six faces.
+        spare -= maps[k]*(turns-1)
+        room -= maps[k]
+        bulbs -= int(maps[k] == 6)
+        if spare < 0 or bulbs > turns*(room//6):
+            break
+        steady.append(k)
+    if steady:
+        # Deal out whole bulbs first, then fill the gaps with spotlights.
+        sets = [[] for _ in sets]
+        load = [0]*turns
+        for k in sorted(order[len(steady):], key=maps.__getitem__, reverse=True):
+            j = load.index(min(load))
+            sets[j].append(k)
+            load[j] += maps[k]
+    return steady, sets
+
+
 def _explain(error, text, stage):
     """Point at the failing lines of a stage, so a shot author can fix their hook."""
     message = str(error).strip()
@@ -811,22 +842,27 @@ class Renderer:
             layout += (lamps[:, 2, :3].max(axis=1).tobytes(),)
         if self._turns[0] != layout:
             sets, left = [[]], []
-            for k in np.argsort(-lamps[:, 2, :3].max(axis=1), kind="stable"):
+            power = lamps[:, 2, :3].max(axis=1)
+            for k in np.argsort(-power, kind="stable"):
                 if sum(maps[sets[-1]])+maps[k] > room:
                     if len(sets) == turns:
                         left.append(k)
                         continue
                     sets.append([])
                 sets[-1].append(k)
-            work = 1.5*geometry.sizes[geometry.shades].sum()/3*max(1, len(lamps)/len(sets)+(area[3] > 0))
-            self._turns = layout, sets, left, int(np.clip(self._work/max(1., work), len(sets), total))
-        _, sets, left, parts = self._turns
+            steady = []
+            if self._builtin_lighting and len(sets) > 1:
+                steady, sets = _steady_lamps(sets, maps, room, power)
+            count = len(steady) + (len(lamps)-len(steady))/len(sets)
+            work = 1.5*geometry.sizes[geometry.shades].sum()/3*max(1, count+(area[3] > 0))
+            self._turns = layout, sets, left, int(np.clip(self._work/max(1., work), len(sets), total)), steady
+        _, sets, left, parts, steady = self._turns
         part = i*parts//total
         turn = part % len(sets)
-        mine = sorted(sets[turn])
+        mine = steady + sorted(sets[turn])
         share = total/sum(j*parts//total % len(sets) == turn for j in range(total))
         lamps, maps = lamps[mine+left].copy(), maps[mine]
-        lamps[:len(mine), 2, :3] *= share
+        lamps[len(steady):len(mine), 2, :3] *= share
         # Each look comes from another point of the lamp. What lies between them is softened.
         looks = len(range(turn, parts, len(sets)))
         at = part//len(sets)

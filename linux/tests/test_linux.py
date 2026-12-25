@@ -304,7 +304,45 @@ class ShadowBatches(unittest.TestCase):
         with Renderer(96, 54, 128, 1, subframes=8) as r:
             # Each group is weighted for its share of the whole exposure.
             r.expose([a, b]*4, 0)
-            self.assertEqual(r._turns[1][1], [8])
+            self.assertIn(8, r._turns[1][1])
+            self.assertEqual(r._turns[4], [7])
+
+    def test_faint_lamp_switch_does_not_pulse_the_key_light(self):
+        from ashen_core import Renderer
+
+        def pose(extra):
+            s = lighting_stage()
+            s.light(power=0, ambient=.025)
+            s.lamp((-1.65, -.7, 2.4), "#4099ff", power=6, radius=.001)
+            for j in range(8):
+                s.lamp((j-3, 2, 2), power=.00001 if j < 7 or extra else 0)
+            return s.scene, s.view
+
+        a, b = pose(False), pose(True)
+        with Renderer(96, 54, 128, 1, subframes=8) as r:
+            reference = r.render(*a).astype(float)
+            for pair in ([a, b], [b, a]):
+                actual = r.expose(pair*4, 0)
+                # Slight differences remain in the sampled shadow edges.
+                self.assertLess(np.abs(actual-reference).mean(), .1)
+
+    def test_steady_lamps_leave_room_for_whole_bulbs(self):
+        from ashen_core.renderer import _steady_lamps
+        # Two bright spots, fourteen bulbs and ten dim spots fill two
+        # turns exactly. Removing two dim spots lets both bright ones repeat.
+        maps = np.array([1]*2 + [6]*14 + [1]*8)
+        power = np.array([8, 7]+[1]*22)
+        sets = [list(range(9))+[16, 17, 18, 19], list(range(9, 16))+[20, 21, 22, 23]]
+        steady, groups = _steady_lamps(sets, maps, 48, power)
+        self.assertEqual(steady, [0, 1])
+        self.assertEqual(sorted(steady+groups[0]+groups[1]), list(range(24)))
+        for group in groups:
+            self.assertEqual(maps[steady+group].sum(), 48)
+        self.assertEqual(_steady_lamps(sets, maps, 48, np.ones(24)), ([], sets))
+        # One extra six-face bulb leaves no room for even one steady spot.
+        maps = np.array([1]+[6]*15)
+        sets = [list(range(8)), list(range(8, 16))]
+        self.assertEqual(_steady_lamps(sets, maps, 48, power), ([], sets))
 
     def test_custom_shader_keeps_dark_lamp_slots(self):
         from ashen_core import Renderer
