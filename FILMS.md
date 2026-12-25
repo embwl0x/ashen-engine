@@ -26,9 +26,9 @@ That draws the film that ships with Ashen, four shots around a lighthouse. Use a
 ./run.sh agent film lightkeeper --final
 ```
 
-The draft is 720 pixels high at 30 frames a second. It shows the timing and the framing in under a minute. `--final` draws the full size with 24 motion samples per frame.
+The draft is 720 pixels high at 30 frames a second. It shows the timing and the framing in under a minute. `--final` draws the full size with 24 motion samples per frame. The draft also checks the titles, the sound and the settings of the full size, so what would stop it is said before the long render.
 
-Only what changed is drawn again. Edit one shot and the others are kept, down to pieces of two seconds. A film that was stopped goes on where it was. Changing only sound or titles is quick.
+Only what changed is drawn again. Edit one shot and the others are kept, down to pieces of two seconds. Make a shot shorter, blend into it or fade out the end and only the pieces that look different are new. A film that was stopped goes on where it was. Changing only sound or titles is quick.
 
 ## Make a video from a folder of pictures
 
@@ -36,7 +36,7 @@ Only what changed is drawn again. Edit one shot and the others are kept, down to
 ./run.sh agent film ~/Pictures/harbor
 ```
 
-Hand over a folder of photos, drawings or images and get a film back. Every picture becomes a shot the camera moves through, with the people in it breathing and blinking, light running along what glows, music and fades. The shots follow the names of the files, so `01.jpg` comes first. Contact sheets and storyboards in the folder are left out. No 3D work and no script is needed.
+Hand over a folder of photos, drawings or images and get a film back. Every picture becomes a shot the camera moves through, with the people in it breathing and blinking, light running along what glows, music and fades. The shots follow the names of the files, so `01.jpg` comes first. Contact sheets and storyboards in the folder are left out. No 3D work and no script is needed. This needs a Mac.
 
 Then direct it by naming a shot:
 
@@ -52,7 +52,7 @@ In a film with people the lens follows whoever speaks, else whoever acts, else w
 
 ## Write the list
 
-The film lives in `takes/films/NAME`. Put the shots there as JSON scenes or [Python shots](STUDIO.md#python-shots), then list them in `film.json` by hand or with `--set`.
+The film lives in `takes/films/NAME`. Put the shots there as JSON scenes or [Python shots](STUDIO.md#python-shots), then list them in `film.json` by hand or with `--set`. To keep a film somewhere else, pass that folder and its shots with `--set`.
 
 ```json
 {
@@ -103,13 +103,19 @@ The film lives in `takes/films/NAME`. Put the shots there as JSON scenes or [Pyt
 
 Shots that share a set can share its code. A shot can `import` any Python file that lies beside it, as the [four shots of The Lightkeeper](examples/lightkeeper) do with `island.py`. Change that file and every shot that uses it is drawn again.
 
+A movie as a shot brings its picture only. To hear its own sound too, add the file to `clips`, from the second its shot starts in the film. `trim` is the shot's `from`. When a movie's sound is left out, `found` says so and gives the line to add it.
+
+```json
+"sound": {"soundtrack": "ambient", "clips": [{"file": "harbor.mp4", "at": 9.5, "trim": 2, "duration": 4}]}
+```
+
 ## Titles
 
 ```json
 "titles": [{"text": "THE LIGHTKEEPER", "place": [0.5, 0.86], "size": 0.042, "font": "Futura Medium", "spacing": 0.32, "at": 1.4, "seconds": 3.2, "fade": 0.8}]
 ```
 
-They lie on the finished picture, sharp at any size. `place` is `center`, `top`, `bottom left` and so on, or `[x, y]` from 0 to 1 from the top left. `size` is the height of a capital as a share of the picture. Any font on the Mac works by its name, and `\n` starts a line. `shade` is the soft dark behind the letters, 0 for none. In a Python shot, `s.title("Words", "bottom left", opacity=...)` does the same for one frame. For letters that stand in the scene, use [`s.text`](STUDIO.md#letters-and-pictures).
+They lie on the finished picture, sharp at any size. `place` is `center`, `top`, `bottom left` and so on, or `[x, y]` from 0 to 1 from the top left. Titles in the same place stand on the same line, whatever letters are in them. `size` is the height of a capital as a share of the picture. Any font on the Mac works by its name, and `\n` starts a line. `shade` is the soft dark behind the letters, 0 for none. In a Python shot, `s.title("Words", "bottom left", opacity=...)` does the same for one frame. For letters that stand in the scene, use [`s.text`](STUDIO.md#letters-and-pictures).
 
 ## What it notices
 
@@ -119,6 +125,7 @@ They lie on the finished picture, sharp at any size. `place` is `center`, `top`,
 | `stutter`, `still` | Frames repeat, or nothing moves for two seconds |
 | `black`, `dark`, `bright`, `empty` | The camera sees nothing, or too little, or a burnt or bare picture |
 | `timing` | A hit in the sound misses the hit in the picture by a few frames. `moved` says by how much. |
+| `own sound` | A movie shot has sound that the film does not play |
 | `clipping`, `quiet`, `silence`, `no sound`, `length` | The sound crackles, is too soft, drops out, is missing or ends at the wrong time |
 
 Look closer before you change anything.
@@ -145,8 +152,8 @@ Call `ashen_film` with `{"film": "harbor"}` and follow `next`. The sheet comes b
 
 ## Good to know
 
-- Films work the same on [Linux](LINUX.md), with the fonts of that computer.
+- Films work the same on [Linux](LINUX.md), with the fonts of that computer. Pictures become shots on a Mac only.
 - Up to five helpers draw at once, each a process of its own. `--stop` ends them and keeps what is finished. They end by themselves when the film is done.
 - Pieces are kept in the film's `pieces` folder. Delete that folder to win the space back. The film can be drawn again from its shots.
-- The finished sound is set to about −14 LUFS, where most sites play films.
+- The finished sound is set to about −14 LUFS, where most sites play films. Turn `music` or `effects` down in `sound` and that part gets quieter, while the rest stays as loud as it was.
 - The engine never replaces a movie that it did not make.
