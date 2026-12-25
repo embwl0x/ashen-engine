@@ -763,6 +763,7 @@ def matching(name, sculpture, tile=700):
     """Each picture with its marks, the sculpture seen the same way, and the same thing from the other side."""
     from .scene import Shot
     doc = sculpture.doc; home = places(doc, sculpture.made, human.settled({**human.MEASURES, **doc.get("measures", {})})); still = sculpture.still(); rows = []
+    if len(home) < 5: raise Problem("set.spots", 'Name five or more places on your sculpture first, such as {"snout": [0, -20, 41], "left ear": [5, 0, 50]}')
     for n, q in (doc.get("match") or {}).items():
         file = Path(q.get("picture") or "").expanduser(); seen = opened(file).convert("RGB") if q.get("picture") and file.is_file() else None; marks = q.get("points") or {}; view = sculpture.views.get(n)
         if view is None:                                                 # nothing to go by yet: a ruler over the picture, and where the places are
@@ -928,7 +929,6 @@ def compared(doc, done, say, name, last):
     """What to do next with a sculpture that is laid beside a picture."""
     todo = doc["match"]; name = name if name in todo else next(iter(todo)); q = todo[name]; home = places(doc, done.made, human.settled({**human.MEASURES, **doc.get("measures", {})})); marks = q.get("points") or {}; file = q.get("picture") and Path(q["picture"]).expanduser()
     if not file or not file.is_file(): raise Problem(f"set.match.{name}.picture", f"No picture at {q.get('picture')}. "+MATCH)
-    if not home: raise Problem("set.spots", 'Name five or more places on your sculpture first, such as {"snout": [0, -20, 41], "left ear": [5, 0, 50]}')
     order = [k for k in ("chin", "nose tip", "left eye outer", "left eye inner", "right eye inner", "right eye outer", "left mouth corner", "right mouth corner", "left brow peak", "right brow peak", "left ear bottom", "right ear bottom") if k in home]; left = [k for k in (*order, *(k for k in home if k not in order)) if k not in marks]; w, h = opened(file).size; spot = lambda ks: {k: [round(w*(.4+.05*i)), round(h*.5)] for i, k in enumerate(ks)}
     base = dict(picture=name, places=list(home), closer=say(near=name))
     if whole_.shows(name, q) == "body": return whole_.compared(doc, done, say, name, last, base)
