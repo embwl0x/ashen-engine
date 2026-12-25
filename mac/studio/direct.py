@@ -46,9 +46,10 @@ class Placed(Instance):
 
 
 class Stage:
-    def __init__(self, t, duration):
+    def __init__(self, t, duration, grip):
         self.t = t
         self.duration = duration
+        self.grip = grip                                # how everybody holds things through the shot, by name
         self.u = t / duration
         self.scene = Scene(surface_time=t)
         self.first_sun = self.scene.sun = Sun()
@@ -218,8 +219,9 @@ class Stage:
             if getattr(obj,"studio_primitive",(None,))[0]!="terrain":
                 raise Problem("person.ground","Add a named terrain before this character")
             ground = (obj.mesh,obj.position,obj.transform)
+        key = name or f"item{len(self.meshes)}"
         model = Person({"seed":seed}, color).build(self.t,settings,holds,ground=ground,position=pos,
-                    rotation=rotate(z=heading),wind=getattr(self.scene,"wind",(0,0)))
+                    rotation=rotate(z=heading),wind=getattr(self.scene,"wind",(0,0)),grip=self.grip(key))
         return rig(self.add(model, color, pos, rot=(0,0,heading), name=name, shadow=shadow, tag=tag))
 
     def breeze(self, heading, scale):
@@ -366,7 +368,7 @@ class Script:
         if isinstance(cuts, (list, tuple)) and cuts and all(isinstance(at, (int, float)) for at in cuts):
             self.data["cuts"] = [{"at": float(at), "view": "camera"} for at in sorted(cuts) if 0 < at < self.data["duration"]]
         hooks = ("COMMON", "SKY", "MOVE", "MATERIAL", "SURFACE", "POST")
-        self.source = None
+        self.source, self.grips = None, {}
         if not any(module.get(name) for name in hooks):
             return
         shader = CORE.read_text()
@@ -385,8 +387,20 @@ class Script:
             shader += "\n// ASHEN_VEILED\n"                      # the host draws the depth of what light can pass through with care
         self.source = shader.encode()
 
+    def grip(self, name):
+        """How a character holds things through this shot. Asked about another moment, the shot is built up to that character."""
+        from .grasp import Asked, Grip
+        def ask(t):
+            t = min(max(t, 0), self.data["duration"])
+            with redirect_stdout(sys.stderr):
+                try:
+                    self.build(Stage(t, self.data["duration"], lambda k: None if k == name else self.grip(k)), t)
+                except Asked as found:
+                    return found.args
+        return self.grips.setdefault(name, Grip(ask))
+
     def frame(self, time):
-        stage = Stage(time, self.data["duration"])
+        stage = Stage(time, self.data["duration"], self.grip)
         with redirect_stdout(sys.stderr):
             self.build(stage, time)
             stage.focused()
