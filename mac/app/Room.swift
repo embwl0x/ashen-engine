@@ -433,8 +433,10 @@ final class Room: NSView {
         listen(nil)
         let plays = take.isFilm && window?.occlusionState.contains(.visible) == true
         stage.setAccessibilityLabel("\(looks.title), \(Words.ago(take.date))")
-        stage.show(take, way, muted: quiet, plays: plays) { [weak self] in
-            guard let self, take.isFilm else { return }
+        stage.show(take, way, muted: quiet, plays: plays) { [weak self] there in
+            guard let self else { return }
+            if !there { self.looks.film = false; self.say("This take cannot be opened"); return }
+            guard take.isFilm else { return }
             self.listen(self.stage.pane.player)
             if plays { self.looks.playing = true; self.stage.play(true) }
         }
@@ -479,7 +481,7 @@ final class Room: NSView {
 
     private func growing() -> [Growing] {
         films.map { f in
-            let all = Double(max(1, f.frames)), at = Dictionary(runs.compactMap { r in r.piece.map { ($0, r) } }, uniquingKeysWith: { a, _ in a })
+            let all = Double(max(1, f.frames)), at = Dictionary(runs.compactMap { r in r.folder == f.folder ? r.piece.map { ($0, r) } : nil }, uniquingKeysWith: { a, _ in a })
             let done = f.parts.compactMap { p -> ClosedRange<Double>? in
                 let a = Double(p.start)/all, n = p.done ? Double(p.frames) : Double(at[p.key]?.frame ?? 0)
                 return n > 0 ? a...(a+n/all) : nil
@@ -507,7 +509,7 @@ final class Room: NSView {
         say()
         refresh(calm: true)
         for f in films {                                                 // every piece leaves its frames where they belong in the film
-            for r in runs { if let p = f.parts.first(where: { $0.key == r.piece }), r.pictured > 0 {
+            for r in runs where r.folder == f.folder { if let p = f.parts.first(where: { $0.key == r.piece }), r.pictured > 0 {
                 strip.grow("live:"+f.folder, at: (Double(p.start)+Double(r.frame))/Double(max(1, f.frames)), path: r.picture)
             } }
         }

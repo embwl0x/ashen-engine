@@ -36,7 +36,7 @@ enum Words {
             case "making copies": lines.append("Making copies of \(film.title) to share")
             default:
                 var line = "Drawing \(film.title)"
-                let keys = Set(runs.compactMap(\.piece))
+                let keys = Set(runs.filter { $0.folder == film.folder }.compactMap(\.piece))
                 let at = film.parts.first { $0.key == seen && keys.contains($0.key) } ?? film.parts.first { keys.contains($0.key) } ?? film.parts.first { !$0.done }
                 if let at, film.shots.count > 1, let n = film.shots.firstIndex(of: at.shot) { line += ", shot \(n+1) of \(film.shots.count)" }
                 if let left = film.left { line += ", "+Words.left(left-(now-film.noted)) }
