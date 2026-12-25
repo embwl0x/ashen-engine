@@ -57,6 +57,8 @@ def main(args):
         raise SystemExit("Launch the project using ./run.sh on Apple Silicon.")
     bridge_installed = PACK.is_dir()
     sys.path.insert(0, str(MAC))
+    from studio.update import use
+    engine = None if args[:1] == ["closer"] or args[:2] == ["agent", "serve"] else use(args)  # Those two wait for questions most of the time.
     if bridge_installed:
         sys.path.insert(1, str(PACK))
     if not args:

@@ -50,7 +50,7 @@ Colab and many GPU containers mount NVIDIA's EGL library without registering it 
 
 ## Bridge
 
-Bridge needs the full repository. Every mode from the [Mac guide](MAC.md#bridge) works at 30 and 60 fps: `photo`, `gate`, `crossing`, `full`, `full --fps 60`, `still` and `preview`, with `--edit Lower.json`, `--format mp4|webm|both|png`, `./run.sh compare OLD NEW` and `./run.sh encode takes/NAME`.
+Bridge needs the full repository. Every mode from the [Mac guide](MAC.md#bridge) works: `photo`, `gate`, `crossing` and `full` at 30 fps or with `--fps 60`, and the small drafts `still` and `preview`, which are always 6 fps. Add `--edit Lower.json` or `--format mp4|webm|both|png`. `./run.sh compare OLD NEW` and `./run.sh encode takes/NAME` work too.
 
 Linux runs the original Reach passes and GLSL shaders from `Ashen Bridge/` through the original Core renderer, unchanged, so a Linux take shows the original OpenGL look rather than the Mac's Metal re-implementation. [linux/bridge.py](linux/bridge.py) adds the Mac fork's 60 fps frame plan, the four scene settings, the release checks, the resource audit and the receipt. Full-size modes draw 1920 × 1080 with eight jittered passes per frame. The original release refuses software rasterisers because its takes were matched to one GPU. The Linux launcher allows llvmpipe and records it in the receipt (`software_rasteriser`). Pass `--require-gpu` to stop instead.
 
