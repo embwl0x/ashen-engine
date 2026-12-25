@@ -133,6 +133,10 @@ class ImportedModels(unittest.TestCase):
         ext = "EXT_mesh_gpu_instancing"
         attrs = {"TRANSLATION": doc["animations"][0]["samplers"][0]["output"]}
         node["extensions"] = {ext: dict(attributes=attrs)}
+        found = gltf.read(json.dumps(doc).encode(), path)           # it can do without its copies, so it opens with one
+        self.assertEqual(found.instances, {})
+        self.assertTrue([n for n in found.notes if "skinned" in n and n.endswith("Only one of each is here")])
+        doc["extensionsRequired"] = [ext]
         with self.assertRaisesRegex(gltf.Broken, "skinned"):
             gltf.read(json.dumps(doc).encode(), path)
         del node["skin"], doc["animations"]

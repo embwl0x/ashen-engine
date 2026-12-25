@@ -303,7 +303,7 @@ class Out:
                 for i in level: spot[i] = stage.add(M.nodes[i], spot[above[i]] if above[i] >= 0 else top, **matrix(local[i]))
         looks, meshes, skins, shaped = {}, {}, {}, []; hidden = rest[len(M.shapes):]
         for q in M.parts:
-            k, i, paint = q["mesh"], q["node"], q["paint"]
+            k, i, paint = q["mesh"], q["node"], q["paint"]; put = M.own[i] @ M.arrays[f"instances.{i}"][q["instance"]] if "instance" in q else M.own[i]
             if hidden[i] <= 0: continue
             if paint not in looks: looks[paint] = self.painted(M.meshes[k, paint].paint, f"{name}_{paint}")
             p, n, wrap, corners = M.solids[k]; ink = np.ascontiguousarray(wrap[:, 2]).view("u1").reshape(-1, 4); ink = None if ink.min() == 255 else np.c_[(ink[:, :3]/255)**2.2, ink[:, 3]/255].astype("f4"); uv = np.ascontiguousarray(wrap[:, :2]); joints = weights = None; skin = None; shapes, names = [], []; key = k, paint, q["still"], q["bent"]
@@ -322,8 +322,8 @@ class Out:
                     stage.skins.append((names_, binds)); skins[skin] = len(stage.skins)-1
                 node = stage.add(q["name"], root, mesh=meshes[key], skin=skins[skin])
             elif q["still"]: node = stage.add(q["name"], root, mesh=meshes[key])
-            elif np.allclose(M.own[i], np.eye(4), atol=1e-6) and stage.nodes[spot[i]].mesh is None: node = spot[i]; stage.nodes[node].mesh = meshes[key]
-            else: node = stage.add(q["name"], spot[i], mesh=meshes[key], **matrix(M.own[i]))
+            elif np.allclose(put, np.eye(4), atol=1e-6) and stage.nodes[spot[i]].mesh is None: node = spot[i]; stage.nodes[node].mesh = meshes[key]
+            else: node = stage.add(q["name"], spot[i], mesh=meshes[key], **matrix(put))
             if q["bent"] and f"{k}.steps" in M.arrays: shaped.append((node, k)); w = self.amounts(M, k, rest); stage.nodes[node].shapes = tuple(w) if w.any() else ()
         play = lambda clip, times, settings: self.played(M, spot, own, shaped, clip, times, settings) if needs else None
         for c in M.clips if clips and needs else (): out = Clip(c.name, float(c.length), loop=False); play(out, instants(c), lambda t, c=c: M.settings(t, [dict(clip=c.name, loop=False)])); out.tracks = out.tracks or [(root, "move", np.float32([0, c.length]), np.zeros((2, 3), "f4"))]; stage.clips.append(out)      # one that holds still is a clip too

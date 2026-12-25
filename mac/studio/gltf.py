@@ -498,6 +498,7 @@ def look(file, key, shelf):
                 least=0 if not faint else 1 if way == "holes" else 2, bumps=float(numbers((bump or {}).get("scale"), 1, 0)), green="opengl", exact=True, notes=notes)
 
 
+@careful
 def instances(file, node, notes):
     """Read mesh-local transforms. Children of the node are not instanced."""
     if "skin" in node:
@@ -591,9 +592,15 @@ def read(data, path):
     for i, node in enumerate(nodes):
         if "mesh" in node and i in seen:
             if INSTANCES in node.get("extensions", {}):
-                copies[i] = instances(file, node, notes)
-                # Reusing one accessor across nodes must not bypass the row budget.
-                total += copies[i][0]*len(file.one("meshes", node["mesh"])["primitives"])
+                try:
+                    copies[i] = instances(file, node, notes)
+                    # Reusing one accessor across nodes must not bypass the row budget.
+                    total += copies[i][0]*len(file.one("meshes", node["mesh"])["primitives"])
+                except Broken as e:
+                    if INSTANCES in file.root.get("extensionsRequired", ()):
+                        raise
+                    if (note := f"{e}. Only one of each is here") not in notes:      # a file that can do without its copies opens without them
+                        notes.append(note)
                 if total > MOST[0]:
                     raise Broken("Too many mesh instances to draw. Split this model into smaller files")
             holders.setdefault((whole(node["mesh"]), node.get("skin"), tuple(channels.get(i, ()))), []).append(i)
