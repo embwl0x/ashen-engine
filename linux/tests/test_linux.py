@@ -107,6 +107,32 @@ class ShadowBatches(unittest.TestCase):
         eligible[[4, 12]] = True
         self.assertEqual(_runs(chosen, starts, sizes, 1, eligible), [(3, 39)])
 
+    def test_lamp_maps_follow_the_pose(self):
+        from ashen_core import Renderer
+        from ashen_core.renderer import ROW, ROWS
+
+        def pose(count, spot, area=False):
+            s = lighting_stage()
+            s.light(power=1, area_position=(0, -1, 3), area_radius=.2 if area else 0)
+            for j in range(count):
+                s.lamp((j*.2-1, -1, 2), aim=(0, 0, 0) if spot else None)
+            return s.scene, s.view
+
+        with Renderer(96, 54, 128, 1, subframes=2) as r:
+            spot = pose(1, True)
+            first = r.render(*spot)
+            self.assertEqual(r.lamp_maps.size, (r._lamp_side, r._lamp_side))
+            r.render(*pose(1, False))
+            self.assertEqual(r.lamp_maps.size, (6*r._lamp_side, r._lamp_side))
+            for a, b in ((pose(9, True), pose(9, False)), (pose(8, False), pose(8, False, True))):
+                r.expose([a, b], 0)
+                # The last pose needs 54 maps. One bulb must remain unshadowed.
+                self.assertEqual(len(r._turns[2]), 1)
+                self.assertEqual(r.lamp_maps.size, (ROW*r._lamp_side, ROWS*r._lamp_side))
+            full = r.lamp_maps
+            np.testing.assert_array_equal(first, r.render(*spot))
+            self.assertIs(full, r.lamp_maps)
+
     def test_shadow_flags_survive_draw_order(self):
         from ashen_core import Renderer
         from studio.direct import Stage

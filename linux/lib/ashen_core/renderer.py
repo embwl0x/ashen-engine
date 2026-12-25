@@ -197,7 +197,7 @@ class Renderer:
         self._uploads = ExitStack()
         self._resources.callback(self._uploads.close)
         self._geometry_key = self._packed = self._loaded = self._sunlit = self._lamplit = self._seen = None
-        self._turns = (None,)                            # how many lamps, and which of them share the maps
+        self._turns = (None,)                            # map requirements and sharing schedule
         self._paints = {}
         if source is None:
             source = SOURCE.read_bytes()
@@ -213,6 +213,9 @@ class Renderer:
         try:
             self.ctx = self._keep(create_standalone_context(require=410))
             ctx = self.ctx
+            self._lamp_resources = ExitStack()
+            self._resources.callback(self._lamp_resources.close)
+            self.lamp_maps = None
             limit = ctx.info["GL_MAX_TEXTURE_SIZE"]
             if max(width, height, 2 * shadow_size) > limit:
                 raise ValueError(f"This OpenGL device allows targets up to {limit} pixels")
@@ -322,8 +325,9 @@ class Renderer:
         self._resources.callback(resource.release)
         return resource
 
-    def _depth(self, size, samples=0):
-        depth = self._keep(self.ctx.depth_texture(size, samples=samples))
+    def _depth(self, size, samples=0, *, resources=None):
+        depth = self.ctx.depth_texture(size, samples=samples)
+        (self._resources if resources is None else resources).callback(depth.release)
         if not samples:
             depth.compare_func = ""
             depth.filter = gl.NEAREST, gl.NEAREST
@@ -633,6 +637,28 @@ class Renderer:
                     self._cast(geometry, geometry.casts, (within >> k & 1) > 0, light, level)
         return self._light[:2]
 
+    def _lamp_atlas(self, count):
+        """Grow to fit this pose, keeping the largest layout for later frames."""
+        side = self._lamp_side
+        if self.lamp_maps is not None:
+            width, height = self.lamp_maps.size
+            if count <= (width//side)*(height//side):
+                return width//side
+            self._lamplit = self.lamp_maps = None
+            self._lamp_resources.close()
+            # On growth only, let the driver retire the old depth storage
+            # before allocating the larger atlas.
+            self.ctx.finish()
+        columns = min(count, ROW)
+        size = columns*side, ((count+columns-1)//columns)*side
+        with ExitStack() as pending:
+            depth = self._depth(size, resources=pending)
+            self.lamp_target = self.ctx.framebuffer([], depth)
+            pending.callback(self.lamp_target.release)
+            self._lamp_resources.enter_context(pending.pop_all())
+        self.lamp_maps = depth
+        return columns
+
     def _draw_lamps(self, lamps, area, geometry, i):
         """What the lamps and the area light see. Returns the lamps to light this sample with, where
         each looked from and how to read its maps.
@@ -642,10 +668,14 @@ class Renderer:
         shade, total = np.zeros((LAMPS+1, 4), "f4"), self._subframes
         shade[:, 3] = -1
         none = ROW, 0, 1, 2
+        if not i:
+            self._turns = (None,)
         if geometry.sun is None or not (len(lamps) or area[3] > 0):
             return lamps, shade, none
         maps = np.where(lamps[:, 3, 3] >= .5, 1, 6)
-        if not i or self._turns[0] != len(lamps):
+        # A cone can widen past the one-map cutoff between subframes.
+        layout = maps.tobytes(), area[3] > 0
+        if self._turns[0] != layout:
             room, sets, left = ROW*ROWS-6*(area[3] > 0), [[]], []
             for k in np.argsort(-lamps[:, 2, :3].max(axis=1), kind="stable"):
                 if sum(maps[sets[-1]])+maps[k] > room:
@@ -655,7 +685,7 @@ class Renderer:
                     sets.append([])
                 sets[-1].append(k)
             work = 1.5*geometry.sizes[geometry.shades].sum()/3*max(1, len(lamps)/len(sets)+(area[3] > 0))
-            self._turns = len(lamps), sets, left, int(np.clip(self._work/max(1., work), len(sets), total))
+            self._turns = layout, sets, left, int(np.clip(self._work/max(1., work), len(sets), total))
         _, sets, left, parts = self._turns
         part = i*parts//total
         turn = part % len(sets)
@@ -684,13 +714,11 @@ class Renderer:
         spheres, near = geometry.spheres, .02
         points = [p for j, p, *_ in views]
         far = 1.01*max(1., max(float((np.linalg.norm(spheres[geometry.shades, :3]-p, axis=1)+spheres[geometry.shades, 3]).max(initial=1)) for p in points)) if points else 1.
-        shades = ROW, 1/np.sqrt(looks), near, far
-        now = part, id(geometry), lamps.tobytes(), area
+        columns = self._lamp_atlas(len(views))
+        shades = columns, 1/np.sqrt(looks), near, far
+        now = at, looks, len(mine), id(geometry), lamps.tobytes(), area
         if self._lamplit != now:
-            self._lamplit = now
-            if not hasattr(self, "lamp_target"):
-                self.lamp_maps = self._depth((ROW*self._lamp_side, ROWS*self._lamp_side))
-                self.lamp_target = self._keep(self.ctx.framebuffer([], self.lamp_maps))
+            self._lamplit = None
             ctx, side = self.ctx, self._lamp_side
             ctx.enable_only(gl.DEPTH_TEST)
             ctx.depth_func = "<"
@@ -706,8 +734,9 @@ class Renderer:
                 to, reach = spheres[:, :3]-point, spheres[:, 3]
                 deep = to @ way
                 inside = (deep > near-reach) & (np.maximum(abs(to @ right), abs(to @ up))-wide*deep < reach*np.sqrt(1+wide*wide))
-                ctx.viewport = side*(j % ROW), side*(j//ROW), side, side
+                ctx.viewport = side*(j % columns), side*(j//columns), side, side
                 self._cast(geometry, geometry.shades, inside, light)
+            self._lamplit = now
         return lamps, shade, shades
 
     def _draw(self, geometry, main, reflected, i, total):
@@ -717,7 +746,7 @@ class Renderer:
         ctx.depth_func = "<"
         self.shadow.use(0)
         self.slopes.use(1)
-        if hasattr(self, "lamp_maps"):
+        if self.lamp_maps is not None:
             self.lamp_maps.use(UNITS["lampMap"])
         behind = ~geometry.glass
 
