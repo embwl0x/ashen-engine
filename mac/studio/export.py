@@ -6,11 +6,9 @@ along, moving as it does. What another program cannot show is said in a sentence
 from copy import copy
 from hashlib import sha256
 import json
-import os
 from pathlib import Path
 import re
 import shlex
-import tempfile
 from time import perf_counter
 
 import numpy as np
@@ -26,6 +24,7 @@ from .pictures import DARK, MOVIES
 from .render import TAKES
 from .schema import Problem
 from .sculpt import rotate
+from .shared import whole
 
 HOME = TAKES/"exports"
 FORMATS = {"glb": "opens in Blender, Unity, Unreal, Godot, three.js and Windows", "usdz": "opens with a tap on an iPhone and in Quick Look on a Mac"}
@@ -502,9 +501,7 @@ def export(what, format="glb", triangles=None, full=False, move=None, kind=None,
         if len(clips) > 1: out.say(f"A .usdz plays one clip, and this one plays {plays.name}. Choose another with move, or take a .glb, which holds all of them.")
     if format == "usdz" and any(n.eye for n in stage.nodes): out.say("Cameras come along in a .glb only.")
     HOME.mkdir(parents=True, exist_ok=True)
-    with tempfile.NamedTemporaryFile(dir=HOME, prefix=".", suffix="."+format, delete=False) as f: new = Path(f.name)
-    try: size = glb.write(stage, new) if format == "glb" else usd.write(stage, new, plays, out.say); os.chmod(new, 0o644); os.replace(new, file)
-    finally: new.unlink(missing_ok=True)
+    with whole(file) as new: size = glb.write(stage, new) if format == "glb" else usd.write(stage, new, plays, out.say)
     same = {**({"kind": kind} if kind else {}), **({"move": move} if move else {})}; other = next(f for f in FORMATS if f != format); lighter = stage.triangles < out.whole*.98
     return {"file": str(file), "opens": f"This .{format} {FORMATS[format]}.", "kind": chosen, "size_mb": round(size/1e6, 2), "triangles": stage.triangles,
             **({"lighter": f"It has {stage.triangles:,} triangles instead of the {out.whole:,} Ashen draws, a size other programs like. Its fine shape is in its pictures. `full` takes every one along, or choose a number with triangles.", "full": ask(format=format, **same, full=True)} if lighter else {}),

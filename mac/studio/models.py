@@ -3,7 +3,6 @@
 `./run.sh agent bring robot.glb` reads the file once, finds its pictures, stands it
 on the floor and draws a sheet of it from four sides and in each of its clips.
 What it made lives in takes/models/NAME and opens in a moment after that."""
-from contextlib import contextmanager
 from hashlib import sha256
 import json
 import os
@@ -21,6 +20,7 @@ from .cloth import LIBRARY
 from .found import Broken, beside
 from .render import TAKES
 from .schema import Problem
+from .shared import alone, put, said
 
 HOME = TAKES/"models"
 NAME = r"^[a-z0-9][a-z0-9_-]{0,39}$"
@@ -42,19 +42,19 @@ def folder(name):
 
 
 def names():
-    return sorted(p.parent.name for p in HOME.glob("*/model.json"))
+    return sorted(p.parent.name for p in HOME.glob("*/model.json") if p.parent.name[0] != ".")
 
 
-@contextmanager
-def alone():
-    """One at a time may read or replace what is kept. The helpers of a film all come for a changed model at once."""
-    import fcntl
+def mended():
+    """Put right what a run left that was ended while it took a model in. Only for who has HOME alone."""
     if HOME.is_symlink() or HOME.parent.is_symlink():
         raise Problem("model", "Use a local, unlinked takes/models directory")
     HOME.mkdir(parents=True, exist_ok=True)
-    with open(HOME/".lock", "w") as file:
-        fcntl.flock(file, fcntl.LOCK_EX)
-        yield
+    for old in HOME.glob(".old-*"):                     # the one that was there goes back, unless the new one came
+        if not (HOME/old.name[5:]).exists():
+            os.replace(old, HOME/old.name[5:])
+    for left in (*HOME.glob(".old-*"), *HOME.glob(".new-*")):
+        shutil.rmtree(left, ignore_errors=True)
 
 
 def stamp(p):
@@ -79,12 +79,13 @@ def load(name):
         raise RuntimeError("Models from other programs need the Mac renderer. Run ./run.sh setup on an Apple Silicon Mac")
     if str(name).lower().endswith(KINDS):
         name = take_in(Path(name).expanduser())[0]
-    with alone():
+    with alone(HOME):                                    # the helpers of a film all come for a changed model at once
+        mended()
         here = folder(name)
         mark = (here/"model.json").stat().st_mtime_ns
         if name in _open and _open[name][0] == mark:
             return _open[name][1]
-        saved = json.loads((here/"model.json").read_text())
+        saved = said(here/"model.json")
         again = saved["format"] != FORMAT and same(saved["source"])         # an earlier Ashen read it. Without its file, what that one kept still plays
         if not again:
             with np.load(here/"arrays.npz", allow_pickle=False) as z:
@@ -149,9 +150,17 @@ def stand(made, own):
     return place, size
 
 
-@alone()
-def take_in(path, change=None, height=None, name=None):
+def take_in(path, change=None, height=None, name=None, patience=600):
     """Read a file, or read it again when it or its settings changed. Returns its name and what was kept."""
+    with alone(HOME, patience):
+        mended()
+        try:
+            return taken_in(path, change, height, name)
+        finally:
+            mended()
+
+
+def taken_in(path, change, height, name):
     path = Path(path)
     if not path.is_file():
         raise Problem("model", f"No file at {path}")
@@ -160,13 +169,13 @@ def take_in(path, change=None, height=None, name=None):
     if name is None:
         base = re.sub(r"[^a-z0-9_-]+", "-", path.stem.lower()).strip("-_")[:36] or "model"
         name, n = base, 1
-        while (HOME/name).exists() and not ((old := HOME/name/"model.json").is_file() and json.loads(old.read_text())["source"]["path"] == str(path)):
+        while (HOME/name).exists() and not ((old := HOME/name/"model.json").is_file() and said(old)["source"]["path"] == str(path)):
             n += 1
             name = f"{base}-{n}"
     here = HOME/name
     if here.is_symlink():
         raise Problem("model", "Use a local, unlinked takes/models directory")
-    saved = json.loads((here/"model.json").read_text()) if (here/"model.json").is_file() else None
+    saved = said(here/"model.json") if (here/"model.json").is_file() else None
     own = dict(saved["own"]) if saved else {}
     for k, v in (change or {}).items():
         if k == "materials" and isinstance(v, dict):
@@ -213,7 +222,7 @@ def take_in(path, change=None, height=None, name=None):
     saved = dict(format=FORMAT, source=dict(path=str(path), mark=mark, beside={str(p): stamp(p) for p in sorted(near)}, sha256=sha256(data).hexdigest()), own=own, meta=meta, paints=kept, place=place.tolist(), report=report)
     (fresh/"model.json").write_text(json.dumps(saved))
     if here.exists():
-        shutil.rmtree(here)                       # only what this function made
+        os.replace(here, HOME/f".old-{name}")     # only what this function made. It stays until the new one is there
     os.replace(fresh, here)
     return name, saved
 
@@ -273,22 +282,23 @@ def sheet(name, made):
     page = Image.new("RGB", (2560, 640*((len(pictures)+3)//4)), "#8f9c98")
     for k, im in enumerate(pictures):
         page.paste(im, (k%4*640, k//4*640))
-    page.save(HOME/name/"sheet.png")
+    with alone(HOME):
+        put(HOME/name/"sheet.png", page)
     return str(HOME/name/"sheet.png")
 
 
 def advance(source, change=None, height=None, way="cli"):
     """Bring in a model file or change one that is here, and say what comes next. The same fields as for a picture."""
-    fresh = str(source).lower().endswith(KINDS)
+    fresh, patience = str(source).lower().endswith(KINDS), 30 if way == "mcp" else 600
     if fresh:
-        name, saved = take_in(Path(source).expanduser(), change, height)
+        name, saved = take_in(Path(source).expanduser(), change, height, patience=patience)
     else:
         here = folder(source)
-        name, saved = source, json.loads((here/"model.json").read_text())
+        name, saved = source, said(here/"model.json")
         if change or height:
             if not Path(saved["source"]["path"]).is_file():
                 raise Problem("model", "Its file is no longer where it was. Run bring with the path of the file")
-            name, saved = take_in(saved["source"]["path"], change, height, name)
+            name, saved = take_in(saved["source"]["path"], change, height, name, patience)
 
     def say(**q):
         if way == "mcp":
