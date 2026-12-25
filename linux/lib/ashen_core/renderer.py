@@ -28,7 +28,7 @@ import moderngl as gl
 import numpy as np
 
 from gl import create_standalone_context, describe
-from studio.flatten import flatten
+from studio.flatten import BATCH, flatten
 from .scene import Camera, Scene, unit, vector, view_matrix
 
 # How the sun's maps follow the camera is worked out in one place, for the Mac and here.
@@ -45,8 +45,8 @@ FILM = {"integrate": ("screen.vert", "integrate.frag"), "highlights": ("screen.v
 SCREEN = {"light": ("screen.vert", "light.frag"), "ao": ("screen.vert", "ao.frag"), "ssr": ("screen.vert", "ssr.frag"),
           "gi": ("screen.vert", "gi.frag"), "compose": ("screen.vert", "compose.frag")}
 SHARED = {"ssr.frag": ("trace",), "gi.frag": ("trace",), "air.frag": ("shadows",), "surface.frag": ("shadows", "thickness", "trace", "looking")}
-VIEW_VECTORS = 349
 LAMPS, ROW, ROWS = 64, 8, 6  # lamps in a scene, and the lamp maps in one picture
+VIEW_VECTORS = 360 + 3 * LAMPS + 2
 VERTEX = "3f 3f 3f 3f 1f 1f 1f 1f"
 ATTRIBUTES = ("point", "normal", "albedo", "finish", "reflection", "emission", "tag", "optics")
 LOCAL = " 3f", ("local",)  # only for a hook that reads in.local
@@ -140,6 +140,69 @@ def _explain(error, text, stage):
         for k in range(max(1, n - 1), min(len(lines), n + 1) + 1):
             context.append(f"{stage}:{k}: {lines[k-1]}")
     return message + ("\n" + "\n".join(context) if context else "")
+
+
+def _exact_translations(offset, shifts):
+    # If both operands are on the coarsest float32 grid in range, all
+    # translated corners are exact. Check each copy and corner just once.
+    bound = float(np.abs(offset).max()) + float(np.abs(shifts).max())
+    if not 1 <= bound < 2.0**127:
+        return False
+    step = np.spacing(np.float32(bound))
+    return ((offset == np.rint(offset / step) * step).all() and
+            (shifts == np.rint(shifts / step) * step).all())
+
+
+def _position_errors(items, each, vertices):
+    """Recover the bits lost when distant placements were packed to float32.
+
+    Keep the ordinary world positions for shadows. The extra attribute is
+    independent of the eye, so a frozen scene still needs only one upload.
+    """
+    errors = None
+    start = 0
+    for (item, count), size in zip(items, each):
+        end = start + count*size
+        if not count or not size:
+            continue
+        # At 128 m the spacing of float32 coordinates exceeds 15 microns.
+        if hasattr(item, "records"):
+            rows = item.records[:, :12].reshape(count, 3, 4)
+            shifts = rows[:, :, 3]
+            distant = shifts.max() >= 128 or shifts.min() <= -128
+            matrices = rows[:, :, :3]
+        else:
+            distant = any(abs(x) >= 128 for x in item.position)
+            if distant:
+                shifts = np.asarray(item.position)[None, :]
+                matrices = np.asarray(item.transform)[None, :, :]
+        if distant:
+            mesh = item.mesh
+            order = getattr(mesh, "corners", None)
+            packed = vertices[start:end, :3].reshape(count, size, 3)
+            # Work in batches for swarms and large indexed meshes alike.
+            step = max(1, BATCH // size)
+            for first in range(0, count, step):
+                copies = slice(first, first+step)
+                transforms, places = matrices[copies], shifts[copies]
+                if len(transforms) > 1 and (transforms == transforms[:1]).all():
+                    transforms = transforms[:1]
+                for corner in range(0, size, BATCH):
+                    span = slice(corner, corner+BATCH)
+                    points = mesh.positions[span if order is None else order[span]]
+                    offset = points @ transforms.transpose(0, 2, 1)
+                    if len(transforms) == 1 and len(places) >= 16 and _exact_translations(offset, places):
+                        continue
+                    delta = np.add(offset, places[:, None, :], dtype=float)
+                    delta -= packed[copies, span]
+                    if errors is None:
+                        if not delta.any():
+                            continue
+                        errors = np.zeros((len(vertices), 3), "f4")
+                    target = errors[start:end].reshape(count, size, 3)
+                    target[copies, span] = delta
+        start = end
+    return errors
 
 
 def _set(program, name, value):
@@ -425,6 +488,15 @@ class Renderer:
                 self._program(name, *stages)
             self._local = self.programs["surface"].get("local", None) is not None
             self.view_buffer = self._keep(ctx.buffer(reserve=VIEW_VECTORS * 16))
+            # Only the stock screen-space passes are independent of world
+            # coordinates. Replacement passes and hooks retain the main view.
+            self._screen_view = None
+            if self._screen:
+                for name, stages in SCREEN.items():
+                    block = self.programs[name].get("CoreView", None)
+                    if block is not None and all(stage_source(self._parts, stage) == stage_source(default, stage)
+                                                 for stage in stages):
+                        block.binding = 1
             self.empty = self._keep(ctx.vertex_array(self.programs["sky"], []))
             self.vaos = {name: self._keep(ctx.vertex_array(self.programs[name], []))
                          for name in self.programs if name not in ("caster", "surface", "sky")}
@@ -889,6 +961,8 @@ class Renderer:
                                    paint=paint_keys, paints=paints, palette=palette, palette_keys={k for _, k in palette.values()},
                                    caster_paint=caster_paint, spheres=spheres, sun=sun,
                                    shades=casts & (clear < .5))
+        geometry.errors = None if self._custom else _position_errors(items, each, vertices)
+        geometry.corrected = geometry.errors is not None
         self._geometry_key, self._packed = key, geometry if stamp is not None else None
         geometry.glass_levels = glass_levels
         return geometry
@@ -934,6 +1008,11 @@ class Renderer:
         lamps = np.asarray(getattr(scene, "lamps", ()), "f4").reshape(-1, 4, 4)
         if len(lamps) > LAMPS or not np.isfinite(lamps).all():
             raise ValueError(f"Use up to {LAMPS} lamps with finite settings")
+        # Keep the original endpoints through shadow selection and reordering
+        # when the camera grid origin can differ from zero.
+        if len(lamps) and (np.abs(eye) >= 8).any():
+            lamps = lamps.astype(float)
+            lamps[:, :2, :3] = np.asarray(scene.lamps, float).reshape(lamps.shape)[:, :2, :3]
         self._load(geometry)
         area = *getattr(scene, "area_position", (0, 0, 0)), getattr(scene, "area_radius", 0)
         dark = scene.sun.power == 0 or not color.any()
@@ -959,15 +1038,35 @@ class Renderer:
         sun_visibility = min(1., max(0., scene.sun.power * float(color.max())))
 
         def view(matrix, position, mirror_mode):
-            # Same layout as CoreView in Core.metal and core.glsl, column-major matrices.
+            # CoreView uses column-major matrices. Linux appends local camera data.
             values = np.zeros((VIEW_VECTORS, 4), "f4")
             values[22, :3] = len(lamps), getattr(scene, "air", 0), sun_visibility
             values[23:27] = levels
             values[27:27+4*len(lamps)] = lamps.reshape(-1, 4)
             values[283:348], values[348] = shade, shades
             values[:4] = matrix.T
-            values[4:8] = np.linalg.inv(matrix).T
+            inverse = np.linalg.inv(matrix)
+            values[4:8] = inverse.T
+            # Keep world matrices for hooks. Shift the projection origin to
+            # within 8 m of the eye before rounding to single precision.
+            origin = np.rint(position / 16) * 16
+            values[349] = (*origin, geometry.corrected)
+            values[350:354] = matrix.T
+            values[353] = matrix[:, 3] + matrix[:, :3] @ origin
+            inverse[:3] -= origin[:, None] * inverse[3]
+            values[354:358] = inverse.T
+            # Subtract before the float32 upload, including for the reflected eye.
+            values[358] = (*(position - origin), plane - origin[2])
+            # Keep the world-space lamp slots for custom hooks.
+            values[359, :3] = area[:3] - origin
+            if shades[1]:
+                values[360+2*LAMPS:-1, :3] = shade[:, :3] - origin
+            if len(lamps):
+                ends = lamps[:, :2, :3].reshape(-1, 3)
+                values[360:360+len(ends), :3] = ends - origin
             values[8:12] = light.T
+            # Keep the world matrix for custom shaders.
+            values[-1] = light[:, 3] + light[:, :3] @ origin
             values[12:22] = [
                 (*position, plane), (*direction, scene.sun.power), (*color, scene.ambient),
                 (*horizon, scene.fog), (*zenith, scene.surface_time),
@@ -1022,11 +1121,16 @@ class Renderer:
             # GLSL can optimise out any input unused by the shot (e.g. tag
             # without a SURFACE hook). Keep its slot in the packed stride.
             layout, names = (VERTEX+LOCAL[0], ATTRIBUTES+LOCAL[1]) if self._local else (VERTEX, ATTRIBUTES)
+            correction = []
+            if geometry.errors is not None:
+                correction.append((own(ctx.buffer(geometry.errors)), "3f", "pointError"))
             if geometry.glass.any():
-                self._vaos["thick"] = own(ctx.vertex_array(self._program("thick"), [(buffer, layout, *names)], skip_errors=True))
+                content = [(buffer, layout, *names)] + correction
+                self._vaos["thick"] = own(ctx.vertex_array(self._program("thick"), content, skip_errors=True))
             inputs = {"caster": [(buffer, "3f 64x" if self._local else "3f 52x", "point")], "surface": [(buffer, layout, *names)]}
             wrap = [(own(ctx.buffer(extra)), "2f 4f1", "wrap", "ink")] if extra is not None else None
             for name, content in inputs.items():
+                content += correction
                 self._vaos[name] = own(ctx.vertex_array(self._program(name), content, skip_errors=True))
                 if wrap and (name == "surface" or geometry.caster_paint is not None):
                     self._vaos[name+" paint"] = own(ctx.vertex_array(self._program(name+" paint"), content+wrap, skip_errors=True))
@@ -1034,6 +1138,7 @@ class Renderer:
         # materials and lighting bounds are needed on the CPU from here.
         geometry.vertices = geometry.extra = geometry.palette = None
         self._loaded = geometry
+        geometry.errors = None
 
     def _bind_paint(self, name, paint):
         program = self._program(name+" paint")
@@ -1107,6 +1212,7 @@ class Renderer:
         for name in ("caster", "caster paint"):
             if name in self.programs:
                 _set(self.programs[name], "casterOrigin", origin)
+                _set(self.programs[name], "correctCaster", geometry.corrected and any(origin))
                 self.programs[name]["light"].write(np.asarray(light, "f4").T.tobytes())
                 self.programs[name]["fit"].value = tuple(map(float, fit))
         bridgeable = eligible
@@ -1192,6 +1298,14 @@ class Renderer:
             self.shadow_target.use()
             if not reuse:
                 self.shadow_target.clear(0, 0, 0, 0, depth=1)
+            # Anchor the caster map to the scene so the same map can serve
+            # moving cameras, reflected views and consecutive lens samples.
+            origin = np.zeros(3)
+            if "casterOrigin" in self.programs["caster"]:
+                centre = (sun.low.astype(float) + sun.high) * .5
+                origin = np.rint(centre / 16) * 16
+            projection = light.copy()
+            projection[:, 3] += light[:, :3] @ origin
             for tile, k in enumerate(slots):
                 level = levels[k]
                 if not level[0]:
@@ -1202,7 +1316,7 @@ class Renderer:
                 ctx.viewport = (tile*size, 0, size, size) if row else (size*(k & 1), size*(k >> 1), size, size)
                 if reuse:
                     self.shadow_target.clear(depth=1, viewport=ctx.viewport)
-                self._cast(geometry, geometry.casts, (within >> k & 1) > 0, light, level)
+                self._cast(geometry, geometry.casts, (within >> k & 1) > 0, projection, level, origin=origin)
             self._light = light, levels, within
             self._sun_slots = slots
             if row:
@@ -1243,7 +1357,7 @@ class Renderer:
 
         A spotlight takes one map and any other lamp six. When a scene has more than fit, they take
         turns through the exposure, each time brighter by as much. Lamps past that cast no shadow."""
-        shade, total = np.zeros((LAMPS+1, 4), "f4"), self._subframes
+        shade, total = np.zeros((LAMPS+1, 4), float), self._subframes
         shade[:, 3] = -1
         none = ROW, 0, 1, 2
         if not i:
@@ -1303,7 +1417,8 @@ class Renderer:
             else:
                 radius = float(lamps[k, 0, 3])
                 point = lamps[k, 0, :3]+(lamps[k, 1, :3]-lamps[k, 0, :3])*u+ball*radius
-                aim, size = (lamps[k, 3] if maps[k] == 1 else None), maps[k]
+                # Keep the cone width in shader precision even for double-precision endpoints.
+                aim, size = (lamps[k, 3].astype("f4", copy=False) if maps[k] == 1 else None), maps[k]
             shade[k] = *point, first
             lights.append((first, point.astype(float), aim, radius))
             first += size
@@ -1461,6 +1576,19 @@ class Renderer:
                 self.behind.repeat_x = self.behind.repeat_y = False
                 self.behind_target = self._keep(ctx.framebuffer([self.behind]))
             steps = ["light", "ao", "ssr"] + (["gi"] if self._screen >= 2 else []) + ["compose"]
+            # Reconstruct and trace in the same local frame. Adding the
+            # world origin and then subtracting it loses short ray offsets.
+            screen_view = self.view_buffer
+            if main[349, :3].any():
+                if self._screen_view is None:
+                    self._screen_view = self._keep(ctx.buffer(reserve=VIEW_VECTORS * 16))
+                local = main.copy()
+                local[:8] = main[350:358]
+                local[12] = main[358]
+                local[349, :3] = 0
+                screen_view = self._screen_view
+                screen_view.write(local.tobytes())
+            screen_view.bind_to_uniform_block(1)
             self._screen_passes(steps, background=glass)
             if glass:
                 self._mipmaps(self.behind, geometry.glass_levels)
