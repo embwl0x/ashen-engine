@@ -32,6 +32,36 @@ class SwarmPacking(unittest.TestCase):
                         np.testing.assert_array_equal(copy[:, -3:], points[order])
                         np.testing.assert_array_equal(copy[:, 6:12], mesh.surface[order])
 
+    def test_shared_matrices_keep_individual_translations_and_materials(self):
+        from studio import flatten
+        from studio.swarm import Swarm, turns
+        rng = np.random.default_rng(71)
+        mesh = SimpleNamespace(positions=rng.normal(size=(4, 3)), normals=rng.normal(size=(4, 3)),
+                               corners=np.array([0, 1, 2, 0, 2, 3]))
+        crowd = Swarm(mesh, rng.normal(size=(9, 3)), turns([1, 2, 3], .4), scale=[.4, 2, 3],
+                      color=rng.random((9, 3)), emission=np.arange(9), tag=np.arange(9)+1)
+        rows = crowd.records
+        rows[:, 27] = np.arange(9)
+        rows[:, 28:31] = rng.random((9, 3))
+        # Three copies per batch. The next two batches differ only in one
+        # normal matrix or one position matrix, respectively.
+        rows[5, 12] *= -1
+        rows[8, 0] *= -1
+        scene = SimpleNamespace(objects=[crowd])
+        for optics in (False, True):
+            with patch.object(flatten, "BATCH", 6):
+                single, shadow = flatten.flatten(scene, local=True, optics=optics)
+            with patch.object(flatten, "BATCH", 18):
+                packed, casters = flatten.flatten(scene, local=True, optics=optics)
+            np.testing.assert_array_equal(packed, single)
+            np.testing.assert_array_equal(casters, shadow)
+            copies = packed.reshape(9, 6, -1)
+            np.testing.assert_array_equal(copies[:, 0, 6:9], rows[:, 24:27])
+            np.testing.assert_array_equal(copies[:, 0, 9:12], rows[:, 28:31])
+            np.testing.assert_array_equal(copies[:, 0, 12:15], rows[:, 15:24:4])
+            if optics:
+                np.testing.assert_array_equal(copies[:, 0, 15], rows[:, 27])
+
     def test_shadow_selection_and_empty_swarms(self):
         from studio.flatten import flatten
         from studio.swarm import Swarm
