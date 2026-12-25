@@ -347,15 +347,18 @@ def hung(p, bind, bones, place, rest):
     waves = np.stack((np.sin(i+3.1*y+2*z)+.6*np.sin(2.1*j+5*x), np.sin(j+2.7*z+3*x)+.6*np.sin(1.7*k+5*y), .5*np.sin(k+2.9*x+3*y)), 1)/1.6; wind = wind*(1+.4*waves[:, 1:2])+(stir+.3*speed)*waves; wind = wind*size(wind)/10*fall/(fall+.07)
     way = rest*(1-much)+down*much+much*(lag/fall+wind)+down*1e-4; lean = fall*(way/size(way)-rest); some = bones[bones[:, 17, 0] > 0]
 
-    def round_(b, p):
-        flat = np.array([1, b[17, 0], 1]); u = b[15, :3]*flat; v = b[16, :3]*flat-u; q = p*flat-u; t = np.clip(q @ v/max(v @ v, 1e-12), 0, 1)[:, None]; d = q-t*v; far = size(d); n = d*flat; return n/np.maximum(size(n), 1e-7), (far-(b[15, 3]*(1-t)+b[16, 3]*t))/b[17, 0]
+    def round_(b, p):                                                  # b bones by n points
+        flat = np.ones((len(b), 1, 3), "f4"); flat[:, 0, 1] = b[:, 17, 0]; u = b[:, None, 15, :3]*flat; v = b[:, None, 16, :3]*flat-u; q = p*flat-u; t = np.clip((q*v).sum(2, keepdims=True)/np.maximum((v*v).sum(2, keepdims=True), 1e-12), 0, 1); d = q-t*v; far = np.sqrt((d*d).sum(2, keepdims=True)); n = d*flat
+        return n/np.maximum(np.sqrt((n*n).sum(2, keepdims=True)), 1e-7), (far-(b[:, None, 15, 3:]*(1-t)+b[:, None, 16, 3:]*t))/b[:, None, 17, :1]
 
-    def beside(b, p): n, far = round_(b, (p-b[:3, 3]) @ b[:3, :3]); return n @ b[:3, :3].T, far
+    def beside(b, p): n, far = round_(b, (p-b[:, None, :3, 3]) @ b[:, :3, :3]); return n @ b[:, :3, :3].transpose(0, 2, 1), far
     if len(some):
-        n, far = (np.stack(v) for v in zip(*(beside(b, place) for b in some))); out = (np.exp(-np.maximum(far, 0)/.03)*n).sum(0); out /= np.maximum(size(out), 1e-10); into = np.maximum(-(lean*out).sum(1, keepdims=True)-.4*np.maximum(far.min(0), 0), 0); long = np.maximum(size(lean), 1e-9)
+        n, far = beside(some, place); out = (np.exp(-np.maximum(far, 0)/.03)*n).sum(0); out /= np.maximum(size(out), 1e-10); into = np.maximum(-(lean*out).sum(1, keepdims=True)-.4*np.maximum(far.min(0), 0), 0); long = np.maximum(size(lean), 1e-9)
         lean = (lean+into*out)*(1-.7*np.clip(into/long, 0, 1))
     place = place+lean
-    for b in some: n, now = beside(b, place); place = place+np.maximum(np.minimum(round_(b, p)[1], 0)-now, 0)*(now < 0)*n
+    if len(some):
+        for k in np.flatnonzero(beside(some, place)[1].min((1, 2)) < .05):  # those far from every point push nothing
+            b = some[k:k+1]; (n,), (now,) = beside(b, place); place = place+np.maximum(np.minimum(round_(b, p)[1][0], 0)-now, 0)*(now < 0)*n
     return place
 
 
