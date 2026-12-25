@@ -760,6 +760,48 @@ class ImportedModels(unittest.TestCase):
             for actual in (mirror, second):
                 self.assertLess(np.abs(actual-baked).mean(), .1)
 
+    def test_occlusion_sampler_and_resolution(self):
+        from ashen_core import Renderer
+        from studio import models, paint
+        from studio.scene import Shot
+        shots, paints = [], []
+        for mode in ("reference", "shared", "small"):
+            folder = self.folder/mode
+            folder.mkdir()
+            path = panel(folder)
+            doc = json.loads(path.read_text())
+            doc["samplers"] = [dict(wrapS=33071, minFilter=9728, magFilter=9728), dict(magFilter=9729)]
+            doc["textures"][1]["sampler"] = 0 if mode == "reference" else 1
+            doc["textures"].append(dict(source=4 if mode == "small" else 1, sampler=0))
+            doc["materials"][0]["occlusionTexture"] = dict(index=4, extensions={
+                "KHR_texture_transform": {"scale": [3,1], "offset": [-1,0]}})
+            doc["extensionsUsed"] = ["KHR_texture_transform"]
+            data = np.full((8,16,3), [255,140,175], "u1")
+            data[:, :8, 0] = 0
+            if mode == "small":
+                doc["images"].append(dict(uri="ao.png"))
+                Image.fromarray(data[::2, ::2, 0]).save(folder/"ao.png")
+                data[:,:,0] = 255
+            Image.fromarray(data).save(folder/"finish.png")
+            path.write_text(json.dumps(doc))
+            name, saved = models.take_in(path)
+            self.assertFalse(any("filtering" in note for note in saved["meta"]["notes"]))
+            paints.append(next(iter(models.load(name).meshes.values())).paint)
+            shots.append(Shot(models.stage(name, ([-1,-.1,0],[2,.1,2]), {"clip":"slide"})))
+            legacy = paint.restore(models.HOME/name, saved["paints"])[0]
+            self.assertEqual(len(legacy.pictures), 4)
+        self.assertEqual(len(paints[0].pictures), 4)
+        self.assertIs(paints[1].pictures[1], paints[1].pictures[4])
+        self.assertEqual(paints[2].pictures[4].shape[:2], (4,8))
+        with Renderer(192,108,128,1) as r:
+            r._load_paints([paints[1]])
+            self.assertEqual(len(r._pictures), 4)
+            self.assertEqual(len(r._samplers), 1)
+            frames = [r.render(*s.frame(.35)).astype(int) for s in shots + shots[:1]]
+            self.assertEqual(r.ctx.error, "GL_NO_ERROR")
+            for frame in frames[1:]:
+                self.assertLess(abs(frame-frames[0]).mean(), .1)
+
     def test_textured_joint_clip(self):
         from ashen_core import Renderer
         from studio import models

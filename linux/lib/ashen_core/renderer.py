@@ -52,9 +52,9 @@ VERTEX = "3f 3f 3f 3f 1f 1f 1f 1f"
 ATTRIBUTES = ("point", "normal", "albedo", "finish", "reflection", "emission", "tag", "optics")
 LOCAL = " 3f", ("local",)  # only for a hook that reads in.local
 UNITS = dict(shadowMap=0, slopeMap=1, mirrorMap=2, lampMap=16, paintMap=17, litMap=18, depthMap=19, thickMap=20,
-             finishMap=21, normalMap=22, glowMap=23, paletteMap=24)
+             finishMap=21, normalMap=22, glowMap=23, paletteMap=24, paintAO=27)
 GL_CLAMP_TO_EDGE, GL_MIRRORED_REPEAT = 33071, 33648
-PAINT_MAPS = ("paintMap", "finishMap", "normalMap", "glowMap")
+PAINT_MAPS = ("paintMap", "finishMap", "normalMap", "glowMap", "paintAO")
 
 
 GLASS_UNITS = dict(nearTiles=25, wideTiles=26)
@@ -1303,6 +1303,7 @@ class Renderer:
             rows.value = uv[:rows.array_length]
         maps = self._paints[id(paint)]
         _set(program, "hasNormalMap", maps[2] is not None)
+        _set(program, "hasAOMap", len(maps) == 5)
         _set(program, "paintUnlit", paint.unlit)
         # Perspective interpolation can round even constant vertex alpha
         # slightly down. Keep equal values on the opaque side in both passes.

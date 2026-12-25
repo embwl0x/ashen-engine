@@ -844,9 +844,9 @@ in vec2 vWrap, vFinishUV, vNormalUV, vGlowUV, vAO;
 in vec4 vInk;
 uniform sampler2D paletteMap;
 uniform bool usePalette;
-uniform sampler2D paintMap, finishMap, normalMap, glowMap;
+uniform sampler2D paintMap, finishMap, normalMap, glowMap, paintAO;
 uniform bool hasNormalMap, paintUnlit;
-uniform bool separateAO;
+uniform bool separateAO, hasAOMap;
 uniform vec4 paintColor, paintMatter, paintLight;
 uniform float paintCutoff;
 uniform int coverage_; // samples a pixel
@@ -964,7 +964,8 @@ void main() {
     vec3 finish = texture(finishMap, vFinishUV, bias).rgb;
     roughness = clamp(finish.r * matter.x, .03, 1.0);
     metalness = finish.g * matter.y;
-    if (separateAO) finish.b = texture(finishMap, vAO, bias).b;
+    if (hasAOMap) finish.b = texture(paintAO, separateAO ? vAO : vFinishUV, bias).b;
+    else if (separateAO) finish.b = texture(finishMap, vAO, bias).b;
     crease = mix(1.0, finish.b, matter.z);
     aglow = texture(glowMap, vGlowUV, bias).rgb * mapLight.rgb;
     if (paintUnlit) {

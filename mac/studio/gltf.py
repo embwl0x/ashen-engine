@@ -448,7 +448,8 @@ def look(file, key, shelf):
     if shade and not unlit:
         times["a"] = float(np.clip(numbers(shade.get("strength"), 1, 0), 0, 1))
         if (picture("ao", shade) == packed and "ao" in pictures and "packed" in pictures
-                and old is None and places["ao"] == places["packed"]):
+                and old is None and places["ao"] == places["packed"]
+                and (not shelf.map_transforms or samplers["ao"] == samplers["packed"])):
             pictures["packed"] = pictures.pop("ao")[0], "orm"
     if glow.any() and not unlit:
         picture("glow", mat.get("emissiveTexture"))
@@ -473,8 +474,8 @@ def look(file, key, shelf):
             transforms[use] = ((c*x, s*y, u), (-s*x, c*y, v))
         ox, oy, sx, sy, a = 0, 0, 1, 1, 0
     c, s = np.cos(a), np.sin(a)                         # the file counts pictures down from their top and we count up
-    # Roughness, metal and occlusion share a single finish map.
-    if "packed" in samplers and "ao" in samplers and samplers["packed"] != samplers["ao"]:
+    # The non-Linux renderer still uses one sampler for all finish channels.
+    if "packed" in samplers and "ao" in samplers and not shelf.map_transforms and samplers["packed"] != samplers["ao"]:
         notes.append("its shading picture uses the same filtering and edge wrapping as the metallic and roughness picture")
     sheets = {use: places[use][0] for use in pictures if places[use][0] != sheet}
     return dict(unlit=unlit, sheets=sheets, transforms=transforms, samplers=samplers, pictures=pictures, missing=missing, color=color[:3], tint=color[:3], opacity=opacity, rough=rough, metal=metal, times=times, glow=glow, bright=glow if glow.any() else np.ones(3),
