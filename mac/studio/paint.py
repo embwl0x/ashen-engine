@@ -219,9 +219,13 @@ def gather(name, look, shelf, alone, own):
     rough, metal, opacity = (float(own.get(k, v)) for k, v in (("roughness", look["rough"]), ("metallic", look["metal"]), ("see_through", 1-look["opacity"])))
     if "glows" in own:
         glow = np.full(3, float(own["glows"])) if "glow" in pictures or not glow.any() else glow/glow.max()*float(own["glows"])
-    samplers = {use: settings for use, settings in look.get("samplers", {}).items() if linked(use)}
-    transforms = {use: rows for use, rows in look.get("transforms", {}).items() if linked(use)}
-    sheets = {use: sheet for use, sheet in look.get("sheets", {}).items() if linked(use)}
+    # A chosen picture repeats and never takes the wrapping of the map it is packed beside.
+    samplers = {use: settings if linked(use) else DEFAULT_SAMPLER for use, settings in look.get("samplers", {}).items() if use in pictures}
+    # A picture the user chose lies where the file's own did. A new one follows the first map.
+    # A finish made of single pictures is placed as "ao".
+    ways = look.get("transforms")
+    transforms = {use: ways.get(use, ways["way"]) for use in (*pictures, "ao")} if ways else {}
+    sheets = {use: sheet for use, sheet in look.get("sheets", {}).items() if use in pictures}
     return dict(unlit=look.get("unlit", False), sheets=sheets, transforms=transforms, samplers=samplers, name="plain" if name is None else name, pictures=pictures, lost=lost, color=[float(v) for v in color], opacity=1-opacity, rough=float(np.clip(rough, .03, 1)), metal=float(np.clip(metal, 0, 1)),
                 glow=[float(v) for v in glow], sheet=look["sheet"], scale=look["scale"], notes=list(look["notes"]), set={k: own[k] for k in ("roughness", "metallic") if k in own},
                 flip=own.get("normals", look["green"] if linked("normal") else None), bumps=look["bumps"] if linked("normal") else 1.,

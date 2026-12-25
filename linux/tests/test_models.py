@@ -793,6 +793,38 @@ class ImportedModels(unittest.TestCase):
             for actual in (skinned, flat):
                 self.assertLess(np.abs(actual.astype(int)-expected).mean(), .1)
 
+    def test_chosen_picture_keeps_the_place_of_the_one_it_replaces(self):
+        from studio import models
+        path = panel(self.folder)
+        doc = json.loads(path.read_text())
+        doc["extensionsUsed"] = ["KHR_texture_transform"]
+        material = doc["materials"][0]
+        way = {"KHR_texture_transform": dict(rotation=np.pi/2, offset=[0, 1])}
+        material["pbrMetallicRoughness"]["baseColorTexture"]["extensions"] = way
+        path.write_text(json.dumps(doc))
+        _, saved = models.take_in(path)
+        rows = saved["paints"][0]["uv_rows"]
+        self.assertFalse(np.allclose(rows[:2], [[1, 0, 0], [0, 1, 0]]))
+        Image.new("RGB", (4, 4), "red").save(self.folder/"mine.png")
+        mine = str(self.folder/"mine.png")
+        _, saved = models.take_in(path, {"materials": {material["name"]: {"base": mine}}})
+        np.testing.assert_allclose(saved["paints"][0]["uv_rows"], rows)
+        # Finish and occlusion do not take each other's wrapping.
+        both = json.loads(path.read_text())
+        both["samplers"] = [dict(wrapS=33071), dict(wrapS=33648)]
+        both["textures"][1]["sampler"] = 0
+        both["textures"].append(dict(source=1, sampler=1))
+        both["materials"][0]["occlusionTexture"] = dict(index=len(both["textures"])-1)
+        path.write_text(json.dumps(both))
+        for use, wraps in (("packed", [10497, 33648]), ("ao", [33071, 10497])):
+            _, saved = models.take_in(path, {"materials": {material["name"]: {use: mine}}}, name=f"own-{use}")
+            self.assertEqual([saved["paints"][0]["samplers"][k][0] for k in (1, 4)], wraps)
+        # A finish the file never had lies with the first map.
+        del material["pbrMetallicRoughness"]["metallicRoughnessTexture"]
+        path.write_text(json.dumps(doc))
+        _, saved = models.take_in(path, {"materials": {material["name"]: {"base": None, "rough": mine}}})
+        np.testing.assert_allclose(saved["paints"][0]["uv_rows"][2:4], rows[:2])
+
     def test_missing_uv_set_does_not_discard_transformed_occlusion(self):
         from studio import models
         path = panel(self.folder)

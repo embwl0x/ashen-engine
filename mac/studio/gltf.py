@@ -421,6 +421,7 @@ def look(file, key, shelf):
                 first[0] != way[0] and way[0] not in file.uv_sets.get(key, ())):
             notes.append(f"its {USES[use]} picture lies on the shape in another way than the others and is left out")
             return
+        places[use] = way
         one = file.one("images", k)
         name = str(one.get("name") or f"picture {k+1}")
         if "bufferView" in one:
@@ -433,7 +434,6 @@ def look(file, key, shelf):
         if source is None:
             missing.append((use if use != "packed" else "rough", name))
         else:
-            places[use] = way
             pictures[use] = (source, word or name)
             sampler = file.one("samplers", tex["sampler"]) if "sampler" in tex else {}
             samplers[use] = (whole(sampler.get("wrapS"), 10497), whole(sampler.get("wrapT"), 10497),
@@ -483,8 +483,7 @@ def look(file, key, shelf):
     if len(set(places.values())) > 1:
         # Keep the mesh UVs untransformed. The Linux vertex shader receives
         # top-down UVs and applies rotation after scale for each map.
-        for use in pictures:
-            _, u, v, x, y, angle = places[use]
+        for use, (_, u, v, x, y, angle) in places.items():
             c, s = np.cos(angle), np.sin(angle)
             transforms[use] = ((c*x, s*y, u), (-s*x, c*y, v))
         ox, oy, sx, sy, a = 0, 0, 1, 1, 0
@@ -492,7 +491,7 @@ def look(file, key, shelf):
     # The non-Linux renderer still uses one sampler for all finish channels.
     if "packed" in samplers and "ao" in samplers and not shelf.map_transforms and samplers["packed"] != samplers["ao"]:
         notes.append("its shading picture uses the same filtering and edge wrapping as the metallic and roughness picture")
-    sheets = {use: places[use][0] for use in pictures if places[use][0] != sheet}
+    sheets = {use: places[use][0] for use in places if places[use][0] != sheet}
     return dict(unlit=unlit, sheets=sheets, transforms=transforms, samplers=samplers, pictures=pictures, missing=missing, color=color[:3], tint=color[:3], opacity=opacity, rough=rough, metal=metal, times=times, glow=glow, bright=glow if glow.any() else np.ones(3),
                 sheet=sheet, scale=(np.array([[c*sx, -s*sy], [s*sx, c*sy]]), np.array([ox+s*sy, 1-oy-c*sy])), clear=way, cutoff=float(numbers(mat.get("alphaCutoff"), .5, 0)),
                 least=0 if not faint else 1 if way == "holes" else 2, bumps=float(numbers((bump or {}).get("scale"), 1, 0)), green="opengl", exact=True, notes=notes)
