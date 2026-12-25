@@ -19,7 +19,7 @@ from ashen_core import Renderer
 from . import model as model_, paint
 from .cloth import LIBRARY
 from .found import Broken, beside
-from .render import TAKES
+from .render import ROOT, TAKES
 from .schema import Problem
 from .shared import alone, put, said
 
@@ -30,6 +30,7 @@ KINDS = tuple(model_.READERS)                       # how the files end that Ash
 FORMAT = 2                                          # goes up when what is kept changes
 KNOBS = {"turn", "height", "materials", "pictures", "vertex_colors", "keep_origin", "without_pictures"}
 LOOKS = {*paint.ROLES, "color", "roughness", "metallic", "see_through", "glows", "normals"}
+HERE, INSIDE = f"{ROOT}{os.sep}", "ashen:/"            # how a path in this copy of Ashen begins, and how it is kept, so the copy can be moved
 _open = {}
 
 
@@ -41,6 +42,21 @@ def folder(name):
     if not (HOME/name/"model.json").is_file():
         raise Problem("model", f"No model called {name}. Bring one in with ./run.sh agent bring FILE.glb. Here now: "+(", ".join(names()) or "none"))
     return HOME/name
+
+
+def moved(what, old, new):
+    """The same data with every path that begins with `old` beginning with `new`."""
+    if isinstance(what, str):
+        return new+what[len(old):] if what.startswith(old) else what
+    if isinstance(what, dict):
+        return {moved(k, old, new): moved(v, old, new) for k, v in what.items()}
+    return [moved(v, old, new) for v in what] if isinstance(what, list) else what
+
+
+def kept(name):
+    """What is kept of a model, with its paths as they are now."""
+    saved = said(HOME/name/"model.json")
+    return {**saved, **{k: moved(saved[k], INSIDE, HERE) for k in ("source", "own")}}
 
 
 def names():
@@ -112,7 +128,7 @@ def load(name):
         mark = (here/"model.json").stat().st_mtime_ns
         if name in _open and _open[name][0] == mark and not turned_up(_open[name][2]):
             return _open[name][1]
-        saved = said(here/"model.json")
+        saved = kept(name)
         again = turned_up(saved) or not current(saved) and same(saved["source"])         # another Ashen read it. Without its file, what that one kept still plays
         if not again:
             with np.load(here/"arrays.npz", allow_pickle=False) as z:
@@ -196,13 +212,13 @@ def taken_in(path, change, height, name):
     if name is None:
         base = re.sub(r"[^a-z0-9_-]+", "-", path.stem.lower()).strip("-_")[:36] or "model"
         name, n = base, 1
-        while (HOME/name).exists() and not ((old := HOME/name/"model.json").is_file() and said(old)["source"]["path"] == str(path)):
+        while (HOME/name).exists() and not ((HOME/name/"model.json").is_file() and kept(name)["source"]["path"] == str(path)):
             n += 1
             name = f"{base}-{n}"
     here = HOME/name
     if here.is_symlink():
         raise Problem("model", "Use a local, unlinked takes/models directory")
-    saved = said(here/"model.json") if (here/"model.json").is_file() else None
+    saved = kept(name) if (here/"model.json").is_file() else None
     own = dict(saved["own"]) if saved else {}
     for k, v in (change or {}).items():
         if k == "materials" and isinstance(v, dict):
@@ -234,7 +250,7 @@ def taken_in(path, change, height, name):
             raise Broken("There is no surface to see in this file: it has no size")
         fresh = Path(tempfile.mkdtemp(prefix=".new-", dir=HOME))
         shared = {} if LOCAL_IMPORT and len(paints) > 1 else None
-        kept = []
+        packed = []
         for k, (q, tile) in enumerate(paints):
             mask = LOCAL_IMPORT and q["clear"] == "holes"
             maps, numbers = paint.pack(q, tile, raw_mask=mask, raw_blend=LOCAL_IMPORT and q["clear"] == "blend")
@@ -243,14 +259,14 @@ def taken_in(path, change, height, name):
                 # Test after texture filtering and vertex alpha interpolation.
                 saved_paint["cutoff"] = max(0., q["cutoff"])
                 saved_paint["numbers"][3] = numbers[3]
-            kept.append(saved_paint)
+            packed.append(saved_paint)
     except Broken as e:
         raise Problem("model", str(e)) from None
     except ValueError as e:
         raise Problem("set", str(e)) from None
-    for (q, _), packed in zip(paints, kept):
+    for (q, _), one in zip(paints, packed):
         if q.get("unlit"):
-            packed["unlit"] = True
+            one["unlit"] = True
             if not LOCAL_IMPORT:
                 q["notes"].append("made to show its colors in any light. Here it is lit like everything else")
         meta["notes"] += [n for n in dict.fromkeys(f"{q['name']}: {n}" for n in q["notes"]) if n not in meta["notes"]]
@@ -260,8 +276,8 @@ def taken_in(path, change, height, name):
     for q, _ in paints:
         pictures[q["name"]] = {use: name_ if use != "packed" else f"{source.name if isinstance(source, Path) else name_}" for use, (source, name_) in q["pictures"].items()}
     report = dict(size_m=[round(float(v), 4) for v in size], polygons=meta["polygons"], triangles=plain.triangles, parts=len(plain.parts), pictures=pictures)
-    saved = dict(format=FORMAT, source=dict(path=str(path), reader=reader(path), mark=mark, beside={str(p): stamp(p) for p in sorted(asked)}, near=near(path, own), sha256=sha256(data).hexdigest()), own=own, meta=meta, paints=kept, place=place.tolist(), report=report)
-    (fresh/"model.json").write_text(json.dumps(saved))
+    saved = dict(format=FORMAT, source=dict(path=str(path), reader=reader(path), mark=mark, beside={str(p): stamp(p) for p in sorted(asked)}, near=near(path, own), sha256=sha256(data).hexdigest()), own=own, meta=meta, paints=packed, place=place.tolist(), report=report)
+    (fresh/"model.json").write_text(json.dumps({**saved, **{k: moved(saved[k], HERE, INSIDE) for k in ("source", "own")}}))
     if here.exists():
         os.replace(here, HOME/f".old-{name}")     # only what this function made. It stays until the new one is there
     os.replace(fresh, here)
@@ -340,8 +356,8 @@ def advance(source, change=None, height=None, way="cli"):
     if fresh:
         name, saved = take_in(Path(source).expanduser(), change, height, patience=patience)
     else:
-        here = folder(source)
-        name, saved = source, said(here/"model.json")
+        folder(source)
+        name, saved = source, kept(source)
         if change or height:
             if not Path(saved["source"]["path"]).is_file():
                 raise Problem("model", "Its file is no longer where it was. Run bring with the path of the file")
@@ -356,7 +372,7 @@ def advance(source, change=None, height=None, way="cli"):
 
 
     made = load(name)
-    saved = said(folder(name)/"model.json")                # as it is now that its pictures have been looked for again
+    saved = kept(name)                                    # as it is now that its pictures have been looked for again
     meta, report = saved["meta"], saved["report"]
     size = report["size_m"]
     look = sheet(name, made)
