@@ -34,7 +34,7 @@ from .titles import PLACES, alike, over, title
 
 ROOT = Path(__file__).resolve().parents[2]
 FILMS = ROOT/"takes"/"films"
-BROUGHT = str(ROOT/".build"/"brought")+os.sep      # what Ashen made of a figure's files and can make again
+MADE = tuple(os.path.realpath(p)+os.sep for p in (ROOT/".build"/"brought", Path(tempfile.gettempdir())/"ashen-clay"))      # what Ashen made of a figure or a sculpture and can make again
 MOVIES = (".mp4", ".mov", ".m4v")
 PICTURES = (".jpg", ".jpeg", ".png", ".webp")
 SOUNDS = (".wav", ".mp3", ".m4a", ".aiff", ".aif", ".aac", ".flac", ".caf")
@@ -113,9 +113,9 @@ class Seen:
             if getattr(m, "__file__", None):
                 self.add(m.__file__)
         found = set(self.first)-self.wrote
-        away = tuple(str(Path(p).resolve())+os.sep for p in (sys.prefix, sys.base_prefix))+("/dev/", "/proc/", "/sys/", "/System/", "/usr/", "/Library/", "/private/var/", BROUGHT)
+        away = tuple(str(Path(p).resolve())+os.sep for p in (sys.prefix, sys.base_prefix))+("/dev/", "/proc/", "/sys/", "/System/", "/usr/", "/Library/", "/private/var/db/", *MADE)
         return sorted(p for p in found if not p.endswith(".pyc") and not p.startswith(away) and not os.path.realpath(p).startswith(away)
-                      and not os.path.isdir(p))
+                      and not os.path.isdir(p) and (self.first[p] is None or os.path.exists(p)))      # what came and went meanwhile is nobody's source
 
     def marks(self, files, folder):
         """What the files held when they were opened. One that somebody saved since counts as another, so the next run draws again."""
@@ -533,7 +533,7 @@ class Film:
 def stands(note, folder):
     """Whether what a note was written about still stands: all that it was made from is as it was."""
     files = read(note).get("from")
-    return bool(files) and all(mark(long(p, folder)) == m for p, m in files.items() if not long(p, folder).startswith(BROUGHT))
+    return bool(files) and all(mark(long(p, folder)) == m for p, m in files.items() if not long(p, folder).startswith(MADE))
 
 
 class Piece:
