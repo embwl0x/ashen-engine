@@ -147,6 +147,24 @@ class CoreRenderer(unittest.TestCase):
 
 
 class ShadowBatches(unittest.TestCase):
+    def test_shadow_bounds_across_packed_meshes(self):
+        from ashen_core.renderer import _bounds
+        rng = np.random.default_rng(51)
+        for width in (16, 19):
+            # A grid of boxes, a mesh spanning several blocks, then short parts.
+            # Put extrema on both ends of the long mesh and in its middle.
+            sizes = [36]*256 + [3, 40002, 6, 36, 3]
+            starts = np.cumsum(sizes) - sizes
+            vertices = rng.random((sum(sizes), width), dtype=np.float32)
+            vertices[starts[257], 0] = -10
+            vertices[starts[257]+20000, 1] = 20
+            vertices[starts[258]-1, 2] = -30
+            for layout in (starts, np.array([0]), np.arange(0, len(vertices), 3)):
+                with self.subTest(width=width, parts=len(layout)):
+                    low, high = _bounds(vertices, layout)
+                    np.testing.assert_array_equal(low, np.minimum.reduceat(vertices[:, :3], layout))
+                    np.testing.assert_array_equal(high, np.maximum.reduceat(vertices[:, :3], layout))
+
     def test_only_culled_casters_can_fill_gaps(self):
         from ashen_core.renderer import _runs
         sizes = np.array([3, 3, 3, 9, 3, 6, 3])
