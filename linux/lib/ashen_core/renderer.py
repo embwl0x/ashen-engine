@@ -52,6 +52,9 @@ LOCAL = " 3f", ("local",)  # only for a hook that reads in.local
 UNITS = dict(shadowMap=0, slopeMap=1, mirrorMap=2, lampMap=16, paintMap=17, litMap=18, depthMap=19, thickMap=20)
 
 
+GLASS_UNITS = dict(nearTiles=25, wideTiles=26)
+
+
 def sections(source, kind=()):
     """Split core.glsl into named sections. Returns {name: text}."""
     if isinstance(source, bytes):
@@ -348,6 +351,31 @@ class Renderer:
             for uniform, unit_ in units.items():
                 _set(self.programs[name], uniform, unit_)
 
+    def _glass_depth(self, depth):
+        """Capture the nearest opaque surface before glass replaces screen depth."""
+        if "nearest.frag" not in self._parts:
+            return
+        if "nearest" not in self.programs:
+            program = self._program("nearest", "screen.vert", "nearest.frag")
+            program["opaqueDepth"].value = UNITS["depthMap"]
+            self.vaos["nearest"] = self._keep(self.ctx.vertex_array(program, []))
+            self._glass_tiles = []
+            size = self._size
+            for unit in GLASS_UNITS.values():
+                size = tuple((n + 7) // 8 for n in size)
+                tile = self._keep(self.ctx.texture(size, 1, dtype="f4"))
+                tile.repeat_x = tile.repeat_y = False
+                tile.filter = gl.NEAREST, gl.NEAREST
+                self._glass_tiles.append((tile, self._keep(self.ctx.framebuffer([tile])), unit))
+        self.ctx.enable_only(0)
+        source = depth
+        for tile, target, unit in self._glass_tiles:
+            source.use(UNITS["depthMap"])
+            target.use()
+            self.vaos["nearest"].render(vertices=3)
+            tile.use(unit)
+            source = tile
+
     def _mipmaps(self, texture):
         texture.build_mipmaps()
         if not self._area_filter or texture.dtype != "f2":
@@ -425,6 +453,8 @@ class Renderer:
             self.programs[name] = self._keep(program)
             if program.get("CoreView", None) is not None:
                 program["CoreView"].binding = 0
+            for uniform, unit_ in GLASS_UNITS.items():
+                _set(program, uniform, unit_)
             if vertex != "screen.vert" or name == "air":
                 for uniform, unit_ in UNITS.items():
                     _set(program, uniform, unit_)
@@ -967,10 +997,11 @@ class Renderer:
             if not hasattr(self, "thick_target"):
                 self.thick = self._keep(ctx.texture(self._size, 2, dtype="f4"))
                 self.thick_target = self._keep(ctx.framebuffer([self.thick]))
+            opaque = self.depth if self._screen else depth
+            self._glass_depth(opaque)
             self.thick_target.use()
             self.thick_target.clear()
-            if self._screen:
-                self.depth.use(UNITS["depthMap"])
+            opaque.use(UNITS["depthMap"])
             self.view_buffer.write(main.tobytes())
             ctx.enable_only(gl.BLEND)
             ctx.blend_func = gl.ONE, gl.ONE

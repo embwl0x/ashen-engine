@@ -481,6 +481,47 @@ class FilmTargets(unittest.TestCase):
                     x, y = max(1, x//2), max(1, y//2)
                 self.assertEqual(r.ctx.error, "GL_NO_ERROR")
 
+    def test_frosted_glass_excludes_thin_foreground_posts(self):
+        from ashen_core import Renderer
+        from studio.direct import Stage
+
+        def draw(y):
+            s = Stage(0, 1)
+            s.camera((0, -4, 0), (0, 0, 0), 40)
+            s.light(power=0, ambient=0, fog=0, horizon=(0,)*3, zenith=(0,)*3)
+            s.add("box", "#001563", (0, 2, -4), (12, .1, 8), emission=1)
+            s.add("box", "#ff0000", (0, y, -2), (.023, .05, 4), emission=12)
+            s.add("box", "#ffffff", (0, 0, -3), (12, .1, 6), roughness=.95, transmission=1)
+            red = r.render(s.scene, s.view, shadows=False)[..., 0]
+            self.assertGreater(red[:, 120].max(), 80)
+            # Exclude the post itself and allow a few reflected highlights.
+            return np.count_nonzero(red[:, np.abs(np.arange(241) - 120) > 4] > 100)
+
+        for mode in ("raster", "gi"):
+            with self.subTest(mode=mode), Renderer(241, 135, 128, 1, lighting=mode,
+                                                   gi_samples=2, subframes=2, bloom=0) as r:
+                self.assertLess(draw(-2), 500)
+                self.assertGreater(draw(1.6), 1000)
+                self.assertLess(draw(-2), 500)
+                self.assertEqual(r.ctx.error, "GL_NO_ERROR")
+
+    def test_glass_depth_tiles_include_partial_rows_and_columns(self):
+        from ashen_core import Renderer
+        with Renderer(129, 67, 128, 1) as r:
+            z = np.random.default_rng(11).random((67, 129), dtype=np.float32)
+            depth = r.ctx.texture(r._size, 1, z.tobytes(), dtype="f4")
+            try:
+                depth.repeat_x = depth.repeat_y = False
+                r._glass_depth(depth)
+            finally:
+                depth.release()
+            for tile, _, _ in r._glass_tiles:
+                h, w = z.shape
+                z = np.minimum.reduceat(z, np.arange(0, h, 8), axis=0)
+                z = np.minimum.reduceat(z, np.arange(0, w, 8), axis=1)
+                np.testing.assert_array_equal(np.frombuffer(tile.read(), "f4").reshape(z.shape), z)
+            self.assertEqual(r.ctx.error, "GL_NO_ERROR")
+
     def test_frosted_glass_preserves_both_edges(self):
         from ashen_core import Renderer
         from studio.direct import Stage, shader
