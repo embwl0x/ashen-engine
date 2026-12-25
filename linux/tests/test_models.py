@@ -255,7 +255,8 @@ class ImportedModels(unittest.TestCase):
         self.assertFalse(_palette([a, b], 128))
         with Renderer(64,36,128,1) as r:
             r._load_paints([a, b])
-            self.assertEqual(len(r._pictures), 5)
+            self.assertEqual(len(r._pictures), 4)
+            self.assertEqual(len(r._samplers), 1)
             self.assertFalse(r._paints[id(a)][0].repeat_x)
             self.assertTrue(r._paints[id(b)][0].repeat_x)
 
@@ -461,10 +462,76 @@ class ImportedModels(unittest.TestCase):
         self.assertFalse(_palette([a, b], 128))
         with Renderer(64,36,128,1) as r:
             r._load_paints([a, b])
-            self.assertEqual(len(r._pictures), 5)
+            self.assertEqual(len(r._pictures), 4)
+            self.assertEqual(len(r._samplers), 1)
             self.assertEqual([t.filter for t in r._paints[id(a)]],
                              [(9728,9728), (9986,9729), (9987,9728), (9987,9729)])
             self.assertEqual(r._paints[id(b)][0].filter, (9986,9729))
+            self.assertEqual(r.ctx.error, "GL_NO_ERROR")
+
+    def test_base_and_glow_can_sample_shared_pixels_differently(self):
+        from ashen_core import Renderer
+        from studio import models
+        from studio.paint import Paint, DEFAULT_SAMPLER
+        from studio.scene import Shot
+        name, _ = models.take_in(panel(self.folder))
+        shot = Shot(models.stage(name, ([-1,-.1,0],[2,.1,2]), {"clip":"none"}))
+        mesh = next(iter(models.load(name).meshes.values()))
+        pixels = mesh.paint.pictures[0]
+        separate = pixels.copy()
+        separate.flags.writeable = False
+        nearest = (33648, 33071, 9728, 9728)
+        smooth = (10497, 10497, 9987, 9729)
+
+        def draw(glow, base_filter):
+            paint = Paint([pixels, None, None, glow], mesh.paint.numbers,
+                          [base_filter, DEFAULT_SAMPLER, DEFAULT_SAMPLER, smooth])
+            with patch.object(mesh, "paint", paint):
+                return r.render(*shot.frame(0))
+
+        with Renderer(192,108,128,1) as r:
+            reference = draw(separate, nearest)
+            self.assertEqual(len(r._pictures), 2)
+            shared = draw(pixels, nearest)
+            self.assertEqual(len(r._pictures), 1)
+            self.assertEqual(len(r._samplers), 1)
+            np.testing.assert_array_equal(shared, reference)
+            # Both slots can switch to the same smooth sampler.
+            smooth_frame = draw(pixels, smooth)
+            self.assertEqual(len(r._samplers), 1)
+            self.assertGreater(np.count_nonzero(smooth_frame != shared), 50)
+            np.testing.assert_array_equal(draw(pixels, nearest), reference)
+            self.assertEqual(r.ctx.error, "GL_NO_ERROR")
+        self.assertFalse(r._samplers)
+        self.assertFalse(r._pictures)
+
+    def test_reordered_samplers_extend_one_upload(self):
+        from ashen_core import Renderer
+        from studio.paint import Paint
+        pixels = np.arange(16*16*4, dtype="u1").reshape(16, 16, 4)
+        pixels.flags.writeable = False
+
+        def paint(minimum):
+            return Paint([pixels, None, None, None], np.ones(16), [(10497, 10497, minimum, 9728)])
+
+        nearest, mip = paint(9728), paint(9987)
+        with Renderer(64,36,128,1) as r, patch.object(r, "_picture", wraps=r._picture) as upload:
+            r._load_paints([nearest])
+            texture = r._paints[id(nearest)][0]
+            with patch.object(texture, "build_mipmaps", wraps=texture.build_mipmaps) as build:
+                r._load_paints([mip, nearest])
+                sampler = r._paints[id(mip)][0]
+                self.assertIs(sampler.texture, texture)
+                self.assertEqual(sampler.filter, (9987, 9728))
+                self.assertEqual(texture.filter, (9728, 9728))
+                r._load_paints([nearest, mip])
+                self.assertIs(r._paints[id(mip)][0], sampler)
+                r._load_paints([nearest])
+                self.assertFalse(r._samplers)
+                r._load_paints([mip])
+                self.assertIs(r._paints[id(mip)][0].texture, texture)
+                self.assertEqual(build.call_count, 1)
+            self.assertEqual(upload.call_count, 1)
             self.assertEqual(r.ctx.error, "GL_NO_ERROR")
 
     def test_gltf_nearest_keeps_pixel_edges(self):
