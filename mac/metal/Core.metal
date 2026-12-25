@@ -2203,6 +2203,16 @@ inline float3 filmFinish(float3 c, constant CoreView &view, texture2d<float,acce
 }
 #endif
 
+#if ASHEN_LINEAR
+// The mask for the post hook, at the size of the finished picture.
+kernel void coreMarks(texture2d<float> small [[texture(0)]], texture2d<float,access::read_write> large [[texture(1)]],
+                      uint2 p [[thread_position_in_grid]]) {
+    constexpr sampler smooth(coord::normalized, address::clamp_to_edge, filter::linear);
+    const float2 uv = (float2(p)+.5f)/float2(large.get_width(),large.get_height());
+    large.write(float4(large.read(p).rgb,small.sample(smooth,uv).a),p);
+}
+#endif
+
 // Pack on the GPU. Both layouts use three bytes per output pixel on average.
 // The post hook runs once per output pixel, after optional MetalFX scaling.
 inline float3 coreGrade(constant CoreView &view, texture2d<float,access::read> image,

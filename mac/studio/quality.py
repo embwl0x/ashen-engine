@@ -7,7 +7,7 @@ PRESETS = {
     "standard": dict(lighting="raster", scale="native", codec="h264"),
     "film": dict(lighting="raster", scale="native", codec="h264", subframes=4,
                  shutter=180, bloom=.085, detail=.16),
-    "quick": dict(lighting="gi", gi_samples=2, scale="performance", samples=1, codec="h264"),
+    "quick": dict(lighting="gi", gi_samples=2, scale="performance", samples=2, codec="h264"),
     "cinema": dict(lighting="gi", gi_samples=8, scale="native", codec="hdr",
                    subframes=4, shutter=0, bloom=.075, detail=.12),
     "master": dict(lighting="gi", gi_samples=24, scale="native", codec="hdr",

@@ -92,7 +92,7 @@ def _finish(mat, casts, alive=0):
 
 
 def _rays(item):
-    """Bit 0 casts a sun shadow, bit 1 hides the object from traced rays."""
+    """Bit 0 casts a sun shadow, bit 1 hides the object from traced rays. Bit 2 is for copies only rays can meet."""
     return bool(item.casts_shadow) + 2*(not getattr(item, "traced", True))
 
 
@@ -288,10 +288,16 @@ def _seen(swarm, view, plane):
     sides = (sides/np.linalg.norm(sides[:, :3], axis=1, keepdims=True)).astype("f4")
     inside = lambda q: ((q @ sides[:, :3].T + sides[:, 3]) > -1.05*reach[:, None]).all(axis=1)
     keep = inside(p)
-    if plane is not None:
-        keep |= inside(p*np.float32([1, 1, -1])+np.float32([0, 0, 2*plane]))
-        keep &= p[:, 2]+reach > plane
+    if plane is not None:                              # only what stands above the water shows in it
+        keep |= inside(p*np.float32([1, 1, -1])+np.float32([0, 0, 2*plane])) & (p[:, 2]+reach > plane)
     return keep
+
+
+def blend(x, y, k):
+    """Lamps part of the way from one pose to another. A spotlight that turns keeps its strength."""
+    lamps = (1-k)*np.asarray(x, float)+k*np.asarray(y, float)
+    lamps[:, 3, :3] /= np.maximum(1e-9, np.linalg.norm(lamps[:, 3, :3], axis=1, keepdims=True))
+    return lamps
 
 
 class Renderer:
@@ -507,6 +513,7 @@ class Renderer:
                 blocks.append(item.records)
                 handles.append(np.full(item.count, upload.handle, np.uint64))
                 casts.append(np.full(item.count, _rays(item), np.uint8))
+                casts[-1][getattr(item, "shown", item.count):] |= 4
                 sun = None
                 if shadows and item.casts_shadow and item.count:
                     balls = getattr(item, "balls", None)
@@ -599,7 +606,7 @@ class Renderer:
                     if hasattr(first, word):
                         setattr(scene, word, float(between(getattr(first, word), getattr(last, word))))
                 if lamps[0].size:
-                    scene.lamps = between(*lamps)
+                    scene.lamps = blend(*lamps, k)
                 if hasattr(first, "area_position"):
                     scene.area_position = tuple(between(first.area_position, last.area_position))
                 if None not in focus:
@@ -626,7 +633,11 @@ class Renderer:
             if hasattr(x, "records") and not x.casts_shadow:
                 # Copies outside the frame and its reflection cost a draw each.
                 keep = _seen(x, views[0], plane) | _seen(y, views[1], plane)
+                shown = int(keep.sum())
+                if getattr(x, "traced", True):         # a mirror can still show them, so they go last and are not drawn
+                    keep = np.argsort(~keep, kind="stable")
                 starts[i], ends[i] = x.subset(keep), y.subset(keep)
+                starts[i].shown = shown
         first, last = copy(first), copy(last)
         first.objects, last.objects = starts, ends
         head, tail = self._place(first, shadows), self._place(last, False)

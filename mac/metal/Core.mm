@@ -147,7 +147,7 @@ struct CoreRenderer {
     MTLPixelFormat colorFormat;
     id<MTLFXSpatialScaler> scaler;
     Texture scaled, indirect, indirectMS, combined;
-    id<MTLComputePipelineState> filter, integrate, highlights;
+    id<MTLComputePipelineState> filter, integrate, highlights, marks;
     Texture average, glow;
     unsigned builds = 0, tracedFrames = 0;
     std::unordered_map<Mesh *, std::unique_ptr<Mesh>> meshes;
@@ -351,7 +351,8 @@ struct CoreRenderer {
             desc.outputWidth = ow; desc.outputHeight = oh;
             scaler = [desc newSpatialScalerWithDevice:device];
             check(scaler, "MetalFX could not create an HDR spatial scaler. Choose scale=native.");
-            scaled = texture(colorFormat, ow, oh, 1, false, scaler.outputTextureUsage);
+            scaled = texture(colorFormat, ow, oh, 1, false, scaler.outputTextureUsage | MTLTextureUsageShaderWrite);
+            marks = kernel(@"coreMarks");
             scaler.inputContentWidth = w; scaler.inputContentHeight = h;
             scaler.outputTexture = scaled;
         }
@@ -721,7 +722,7 @@ struct CoreRenderer {
         meshes.erase(it);
     }
 
-    enum Flags : uint8_t { Casts = 1, Untraced = 2 };
+    enum Flags : uint8_t { Casts = 1, Untraced = 2, Unseen = 4 };
 
     // The build places each mesh itself. Rays then cross one structure in
     // world space, which is faster than entering every object they pass.
@@ -845,7 +846,7 @@ struct CoreRenderer {
             const Mesh &m = end ? *closingOrder[i-count] : *order[i];
             if (end && (m.count != order[i-count]->count || m.detail != order[i-count]->detail))
                 throw std::runtime_error("A mesh changed its layout during the exposure");
-            if (!end) members[i] = 4*m.name + casts[i];
+            if (!end) members[i] = 8*m.name + casts[i];
             const uint64_t base = m.memory.data.gpuAddress, block = m.count*rowBytes;
             o.points = base;
             o.normals = base + block;
@@ -885,7 +886,7 @@ struct CoreRenderer {
         for (NSUInteger i = 0; i < count && !pictures; ++i) pictures = order[i]->shared().paint;
         for (NSUInteger i = 0; i < count; ++i) {
             const Paint *paint = order[i]->shared().paint;
-            extend(drawn, i, special(pose[i], paint, order[i]->wear ? order[i]->shared().worn : nullptr));
+            if (!(casts[i] & Unseen)) extend(drawn, i, special(pose[i], paint, order[i]->wear ? order[i]->shared().worn : nullptr));
             if (casts[i] & Casts) extend(casting, i, paint && paint->veil ? anyTag | painted | veil : anyTag);
         }
         for (NSUInteger i = 0; i < total; ++i) {
@@ -1198,6 +1199,13 @@ struct CoreRenderer {
         if (scaler) {
             scaler.colorTexture = result;
             [scaler encodeToCommandBuffer:cmd];
+            auto mask = [cmd computeCommandEncoder]; // MetalFX leaves the alpha behind, where the mask of a shot is
+            check(mask, "Could not encode the mask of the finishing hook");
+            [mask setComputePipelineState:marks];
+            [mask setTexture:result atIndex:0];
+            [mask setTexture:scaled atIndex:1];
+            [mask dispatchThreads:MTLSizeMake(outWidth, outHeight, 1) threadsPerThreadgroup:MTLSizeMake(16, 16, 1)];
+            [mask endEncoding];
             result = scaled;
         }
         if (highlights && view[20*4]>0.f) {

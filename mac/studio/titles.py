@@ -56,18 +56,57 @@ def _lay(image, mask, x, y, rgb, share):
         return
     m = (mask[a-y:b-y, c-x:d-x]*np.float32(share))[..., None]
     part = image[a:b, c:d]
-    part[:] = np.rint(part*(1-m)+np.float32(rgb)*m)
+    mixed = part*(1-m)+np.float32(rgb)*m
+    part[:] = np.rint(mixed) if image.dtype == np.uint8 else mixed
+
+
+# HDR frames are P010: ten bits of PQ in BT.2020, with color for every two by two pixels. Titles are laid on them as
+# on SDR, in steps the eye finds even, where 1 is the white of paper, 203 nits. So they weigh and shade the same.
+_WIDE = np.float32([[.627404, .329283, .043313], [.069097, .919540, .011363], [.016391, .088013, .895596]])
+
+
+def _even(signal):
+    """PQ to a gamma of 2.2, with 1 at 203 nits."""
+    p = np.clip(signal, 0, 1)**(32/2523)
+    return (np.maximum(p-3424/4096, 0)/(2413/128-2392/128*p))**(16384/2610/2.2)*(1e4/203)**(1/2.2)
+
+
+def _pq(even):
+    p = (np.maximum(even, 0)**2.2*.0203)**(2610/16384)
+    return ((3424/4096+2413/128*p)/(1+2392/128*p))**(2523/32)
+
+
+def _hdr(frame, lays):
+    """Lay the masks on the part of a P010 frame that they cover. The rest of it stays as it is, bit for bit."""
+    h, w = len(frame)*2//3, frame.shape[1]
+    top, left = (max(0, min(l[i] for l in lays))//2*2 for i in (2, 1))
+    foot, right = (min(n, -(-max(l[i]+l[0].shape[k] for l in lays)//2)*2) for n, i, k in ((h, 2, 0), (w, 1, 1)))
+    if top >= foot or left >= right:
+        return
+    luma, chroma = frame[top:foot, left:right], frame[h+top//2:h+foot//2, left:right]
+    y = ((luma >> 6)-np.float32(64))/876
+    b, r = (((chroma[:, k::2] >> 6)-np.float32(512)).repeat(2, 0).repeat(2, 1)/896*n for k, n in ((0, 1.8814), (1, 1.4746)))
+    old = _even(np.dstack((y+r, y-(.0593*b+.2627*r)/.678, y+b))).astype("f4")
+    new = old.copy()
+    for mask, across, down, rgb, share in lays:
+        _lay(new, mask, across-left, down-top, (_WIDE @ (np.float32(rgb)/255)**2.2)**(1/2.2), share)
+    hit = (new != old).any(2)
+    e = _pq(new)
+    y = e @ np.float32([.2627, .678, .0593])
+    luma[hit] = np.rint(64+876*y[hit]).astype(np.uint16) << 6
+    hit = hit.reshape(len(hit)//2, 2, -1, 2).any((1, 3))
+    for k, c, n in ((0, 2, 1.8814), (1, 0, 1.4746)):
+        mean = (e[..., c]-y).reshape(len(hit), 2, -1, 2).mean((1, 3))/n
+        chroma[:, k::2][hit] = np.rint(512+896*mean[hit]).astype(np.uint16) << 6
 
 
 def over(image, titles):
-    """The picture with its titles on it."""
+    """The picture with its titles on it, RGB8 or P010."""
     titles = [t for t in titles if t["opacity"] > 0 and t["text"].strip()]
     if not titles:
         return image
-    if image.dtype != np.uint8:
-        raise ValueError("Titles go on SDR films. Choose h264, hevc or prores")
-    image = np.array(image)
-    h, w = image.shape[:2]
+    image, hdr = np.array(image), image.dtype == np.uint16
+    h, w = len(image)*2//3 if hdr else len(image), image.shape[1]
     for t in titles:
         high = max(2, round(t["size"]*h))
         mask, first, last = _cut(t["text"], *t["how"], high)
@@ -79,8 +118,13 @@ def over(image, titles):
         tall = last-first+high+2
         hold = min(1, max(0, .5+(t["y"]-.5)*min(5/3, .4*h/tall))) if t["hold"] is None else t["hold"]
         y = round(t["y"]*h-tall*hold-(first-high-1))
+        lays = [(mask, x, y, t["rgb"], t["opacity"])]
         if t["shade"]:
             soft, room = _shade(t["text"], *t["how"], high)
-            _lay(image, soft, x-room, y-room+max(1, round(high*.05)), (0, 0, 0), t["shade"]*t["opacity"])
-        _lay(image, mask, x, y, t["rgb"], t["opacity"])
+            lays.insert(0, (soft, x-room, y-room+max(1, round(high*.05)), (0, 0, 0), t["shade"]*t["opacity"]))
+        if hdr:
+            _hdr(image, lays)
+            continue
+        for lay in lays:
+            _lay(image, *lay)
     return image
