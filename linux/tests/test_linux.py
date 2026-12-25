@@ -257,6 +257,42 @@ class ShadowBatches(unittest.TestCase):
             np.testing.assert_array_equal(first, r.render(*spot))
             self.assertIs(full, r.lamp_maps)
 
+    def test_tube_samples_cover_the_exposure(self):
+        from ashen_core.renderer import _tube_stride
+        for count in range(1, 129):
+            samples = count * (16 if count <= 2 else 4 if count <= 8 else 1)
+            stride = _tube_stride(count)
+            self.assertEqual(len({i*stride % samples for i in range(samples)}), samples)
+            if samples % 7:
+                self.assertEqual(stride, 7)
+
+    def test_tube_in_dust_avoids_repeated_positions(self):
+        from ashen_core import Renderer
+        from studio.direct import Stage
+
+        def pose(extra=False):
+            s = Stage(0, 1)
+            s.camera((0, -3, 1), (0, 0, 1), 42)
+            s.light(power=0, ambient=0, fog=0, horizon=(0,)*3, zenith=(0,)*3, air=7)
+            if extra:
+                s.lamp((3, -1, 2), power=4, air=0)
+            s.lamp((-1.7, 0, 1.4), "#44b5ff", power=.65, radius=.03, to=(1.7, 0, 1.4), air=2)
+            return s.scene, s.view
+
+        def renderer(count):
+            return Renderer(96, 54, 256, 1, lighting="gi", gi_samples=2, bloom=0, subframes=count)
+
+        with renderer(32) as r:
+            reference = r.render(*pose(), shadows=False).astype(int)
+            self.assertGreater(reference.mean(), 30)
+        # A fixed step of seven sampled only two positions with 14 subframes
+        # and four positions with seven subframes and four looks per subframe.
+        for count in (7, 14):
+            with self.subTest(count=count), renderer(count) as r:
+                actual = r.render(*pose(), shadows=False)
+                self.assertLess(np.abs(actual-reference).mean(), 3)
+                np.testing.assert_array_equal(actual, r.render(*pose(True), shadows=False))
+
     def test_dark_lamps_do_not_take_shadow_turns(self):
         from ashen_core import Renderer
         from studio.direct import shader

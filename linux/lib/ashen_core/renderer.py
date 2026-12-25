@@ -18,6 +18,7 @@ for "gi", one diffuse bounce.
 from contextlib import ExitStack
 from hashlib import sha256
 import importlib.util
+from math import gcd
 from pathlib import Path
 import re
 from threading import RLock
@@ -90,6 +91,18 @@ def stage_source(parts, stage, defines=None):
         if not (name in ("trace", "looking") and stage == "surface.frag" and defines and defines["ASHEN_SCREEN"]):
             text += parts[name]
     return text + parts[stage]
+
+
+def _tube_stride(subframes):
+    """Visit every tube stratum once, in a different order from the ray samples."""
+    looks = 1 if subframes > 8 else 4 if subframes > 2 else 16
+    samples = subframes * looks
+    # Preserve the established sequence unless it repeats tube positions.
+    if samples % 7:
+        return 7
+    # Pick a step near the golden angle that is coprime to the sample count.
+    return min((k for k in range(1, samples) if gcd(k, samples) == 1),
+               key=lambda k: abs(k - .381966*samples))
 
 
 def _steady_lamps(sets, maps, room, power):
@@ -410,6 +423,8 @@ class Renderer:
             if vertex != "screen.vert" or name == "air":
                 for uniform, unit_ in UNITS.items():
                     _set(program, uniform, unit_)
+                if name == "air":
+                    _set(program, "tubeStride", float(_tube_stride(self._subframes)))
                 _set(program, "coverage_", self._samples)
                 _set(program, "sunTileSize", self._shadow)
         return self.programs[name]
