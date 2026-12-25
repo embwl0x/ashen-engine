@@ -86,6 +86,45 @@ class SolidType(unittest.TestCase):
         self.assertIs(aleph.mesh, letters.singles("א", font=font)[0][0])
         self.assertIs(bet.mesh, letters.singles("ב", font=font)[0][0])
 
+    def test_direction_without_fribidi(self):
+        from studio import type_mesh
+        with patch.object(type_mesh, "_bidi", return_value=None), patch.object(type_mesh, "instead", return_value=None):
+            for text in ("ABC 12", "אב"):
+                self.assertEqual(list(type_mesh._visual_runs(text, None)), [(0, None, text, None)])
+            with self.assertRaisesRegex(ValueError, "FriBidi"):
+                list(type_mesh._visual_runs("אב12", None))
+
+    def test_mixed_direction_pivots(self):
+        from studio import type_mesh
+        if type_mesh._bidi() is None:
+            self.skipTest("Needs libfribidi0")
+        # Check placement without depending on installed Hebrew fonts.
+        with patch.object(type_mesh, "instead", return_value=None):
+            def order(words):
+                runs = type_mesh._visual_runs(words, None)
+                return [i for start, _, chars, direction in runs
+                        for i in (range(start+len(chars)-1, start-1, -1) if direction == "rtl"
+                                  else range(start, start+len(chars)))]
+            self.assertEqual(order("אב12 XYZ"), [5,6,7,4,2,3,1,0])
+            self.assertEqual(order("A אב12 B"), [0,1,4,5,3,2,6,7])
+            self.assertEqual(order("אב 12.5"), [3,4,5,6,2,1,0])
+            self.assertEqual(order("سلام ١٢٣"), [5,6,7,4,3,2,1,0])
+            self.assertEqual(order("A (אב) 12"), [0,1,2,4,3,5,6,7,8])
+        with patch.object(type_mesh, "instead", side_effect=lambda _, c: c):
+            self.assertEqual(order("אב12 XYZ"), [5,6,7,4,2,3,1,0])
+
+        font = "DejaVu Sans"
+        which = letters.fonts()[0].get(letters.plain(font))
+        if which and all(letters.draws(which, c) for c in "אב"):
+            items = letters.singles("אב12 XYZ", font=font, spacing=.05)
+            self.assertEqual(np.argsort([p[0] for _, p in items]).tolist(), [4,5,6,2,3,1,0])
+            for (mesh, _), char in zip(items, "אב12XYZ"):
+                self.assertIs(mesh, letters.singles(char, font=font, spacing=.05)[0][0])
+
+            def pivots(text):
+                return [p for _, p in letters.singles(text, font=font, spacing=.15)]
+            np.testing.assert_allclose(pivots("A \u2067אב12\u2069 B"), pivots("A אב12 B"))
+
     def test_json_text_draws(self):
         from ashen_core import Renderer
         from studio.scene import Shot

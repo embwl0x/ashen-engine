@@ -62,7 +62,9 @@ For an engine improvement pass, choose the first open item in scope or a documen
 
 ## Linux solid lettering
 
-- [x] **Multilingual animation.** With DejaVu Sans at 480 × 270 High, the Lao syllable in `A ກຳ` stayed together with spacing 0.24. Raising the first letter of `אב` raised the rightmost letter. The Film preview of Titles at 1.4 s matched `f115371` byte for byte. Mixed-direction paragraph layout remains limited.
+- [x] **Mixed directions.** Rendered [Solid letters](examples/solid-letters.json) with DejaVu Sans and the string `אב12 XYZ` at 640 × 360 High on a GeForce MX330. On `9df7303` the digits read 21. With FriBidi they read 12 and XYZ sits to their left. Tests check the animated pivots, decimal numbers, Arabic digits, punctuation, font changes and direction controls. The original 480 × 270 High preview matched byte for byte. Direction is resolved per line, with no automatic wrapping.
+
+- [x] **Multilingual animation.** With DejaVu Sans at 480 × 270 High, the Lao syllable in `A ກຳ` stayed together with spacing 0.24. Raising the first letter of `אב` raised the rightmost letter. The Film preview of Titles at 1.4 s matched `f115371` byte for byte.
 
 - [x] **Animated digits.** Timed 30 calls to `singles(f"00:00:01:{frame:02}", spacing=.04)` in fresh processes with Nimbus Sans Bold on one x86_64 CPU core. Starting with cold mesh caches, the run took 0.25 s and 11 extrusions, down from 4.25 s and 330 extrusions on `9db78f5`. This measures geometry preparation only. The 480 × 270 Film preview of [Titles](examples/titles.py) at 1.4 s changed by one 8-bit level at one pixel.
 
