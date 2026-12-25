@@ -388,6 +388,26 @@ def store(here, k, pictures, numbers, *, shared=None, samplers=None):
     return saved
 
 
+def _merge_duplicate_maps(here, jobs):
+    """Older imports saved the same PNG under a different name for every paint."""
+    from hashlib import file_digest
+
+    # Only read encoded bytes when another file of the same size could match.
+    groups = {}
+    for name, color in jobs:
+        groups.setdefault((color, (here/name).stat().st_size), []).append(name)
+    for (color, _), names in groups.items():
+        if len(names) < 2:
+            continue
+        seen = {}
+        for name in names:
+            with (here/name).open("rb") as file:
+                digest = file_digest(file, "sha256").digest()
+            first = seen.setdefault(digest, name)
+            if first != name:
+                jobs[first, color].extend(jobs.pop((name, color)))
+
+
 def restore(here, saved, *, share=False):
     """Read each texture once when the renderer can share it between paints."""
     jobs = {}
@@ -398,6 +418,9 @@ def restore(here, saved, *, share=False):
                 # may allocate a texture for every slot, even for the same file.
                 key = (name, j in (0, 3)) if share else (name, i, j)
                 jobs.setdefault(key, []).append((i, j))
+
+    if share and len(jobs) > 1:
+        _merge_duplicate_maps(here, jobs)
 
     def one(job):
         with Image.open(here/job[0]) as im:

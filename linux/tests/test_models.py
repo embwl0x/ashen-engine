@@ -117,6 +117,30 @@ class ImportedModels(unittest.TestCase):
             r._load_paints([a, b])
             self.assertEqual(len(r._pictures), 4)
 
+    def test_legacy_map_copies_share_before_budgeting(self):
+        from studio import paint
+        # Older imports wrote a separate PNG per slot, even for equal pixels.
+        a = np.arange(256, dtype='u1').reshape(8, 8, 4)
+        b = a.copy()
+        b[0, 0, 0] += 1
+        first = paint.store(self.folder, 0, [a, a, None, None], np.zeros(16))
+        second = paint.store(self.folder, 1, [a, b, None, a], np.zeros(16))
+        # Equal file sizes alone cannot identify a texture.
+        for path in self.folder.glob("paint-*.png"):
+            data = b if path.name == second["pictures"][1] else a
+            Image.fromarray(data).save(path, compress_level=0)
+        self.assertEqual((self.folder/first["pictures"][1]).stat().st_size,
+                         (self.folder/second["pictures"][1]).stat().st_size)
+        with patch.object(paint, "ROOM", 3*a.nbytes), patch.object(Image, "open", wraps=Image.open) as opened:
+            left, right = paint.restore(self.folder, [first, second], share=True)
+        self.assertEqual(opened.call_count, 3)
+        self.assertIs(left.pictures[0], right.pictures[0])
+        self.assertIs(left.pictures[0], right.pictures[3])
+        self.assertIsNot(left.pictures[0], left.pictures[1])
+        np.testing.assert_array_equal(left.pictures[0], a)
+        np.testing.assert_array_equal(left.pictures[1], a)
+        np.testing.assert_array_equal(right.pictures[1], b)
+
     def test_packed_map_identity_and_color_spaces(self):
         from studio import paint
         shared = {}
