@@ -935,6 +935,8 @@ class Solid:
         def cells(m): out = np.zeros(full.shape, bool); out[full] = m & low; return out
         m = binary_opening(cells(leg > 1.2), iterations=max(1, round(.9/h))) | cells(leg > 2.8); name, n = label(m); size = np.bincount(name.ravel())[1:] if n else np.zeros(0); m = np.isin(name, [k+1 for k in range(n) if size[k] > .01*low.sum()])
         if m.sum() < .06*low.sum(): return
+        v = q[m[full]]; A, B = (np.stack([np.interp(-v[:, 2], -l.joints[:, 2], l.joints[:, i]) for i in (0, 1)], 1) for l in legs); t = ((v[:, :2]-A)*(B-A)).sum(1)/((B-A)**2).sum(1)
+        if (((t < 0) | (t > 1)) & (np.min([l.near(v)[0] for l in legs], 0) > 4)).mean() < .05: return      # cloth that hangs stands away from the legs on their outer sides too. What is only between them is what no picture sees
         z = np.array([m[..., k].sum() for k in range(m.shape[2])]); m[..., :np.flatnonzero(z > .3*np.median(z[z > 0]))[0]] = False      # a hem, and no tail where no picture could see between the legs
         hem = grid.at[where[m[full]], 2].min(); self.between[1] = side((nearest(leg < .8, m[full]) == 1) & low & (q[:, 2] > hem-1), 2.2 if apart else .8)
 
