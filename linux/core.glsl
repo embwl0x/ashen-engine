@@ -1180,6 +1180,18 @@ float coreTraceHash(vec2 pixel, float salt) {
     return studioHash(vec3(pixel * 1.37, salt + 29.0 * view.shutter.z + 5.3 * view.finish.z));
 }
 
+// Outgoing reflection and bounce rays stay above their starting plane.
+// Test the actual depth pixel center so a tilted floor cannot hit itself.
+bool coreAbovePlane(vec2 uv, vec3 origin, vec3 normal) {
+    if (normal == vec3(0.0)) return true;
+    ivec2 size = textureSize(depthMap, 0);
+    ivec2 pixel = min(ivec2(uv * vec2(size)), size - 1);
+    float depth = texelFetch(depthMap, pixel, 0).r;
+    if (depth >= 1.0) return false;
+    vec3 point = coreWorldAt((vec2(pixel) + .5) / vec2(size), depth);
+    return dot(point - origin, normal) > 0.0;
+}
+
 float coreGap(vec3 q, out vec2 uv, out bool inside) {
     // Positive when q lies behind the visible surface at its pixel.
     vec4 clip = view.camera * vec4(q, 1.0);
@@ -1193,7 +1205,8 @@ float coreGap(vec3 q, out vec2 uv, out bool inside) {
 }
 
 // March from p along d for up to reach metres. Returns the hit uv and a weight.
-vec3 coreTrace(vec3 p, vec3 d, float reach, int steps, float jitter) {
+vec3 coreTrace(vec3 p, vec3 d, float reach, int steps, float jitter, vec3 normal) {
+    vec3 origin = p;
     // Measure once at the world-space ray origin. Below four metres,
     // shrink the 5 cm allowance with the scene.
     float tolerance = .05 * min(1.0, .25 * length(view.eyeAndPlane.xyz - p));
@@ -1235,7 +1248,7 @@ vec3 coreTrace(vec3 p, vec3 d, float reach, int steps, float jitter) {
                 } else a = m;
             }
             // Reject a crossing far behind the surface: the ray passed behind it.
-            if (gap < tolerance + b * .03 + (b - a) * 2.0) {
+            if (gap < tolerance + b * .03 + (b - a) * 2.0 && coreAbovePlane(uv, origin, normal)) {
                 vec2 edge = min(uv, 1.0 - uv);
                 float fade = smoothstep(0.0, .06, min(edge.x, edge.y)) * (1.0 - smoothstep(.7 * reach, reach, b));
                 return vec3(uv, fade);
@@ -1244,6 +1257,10 @@ vec3 coreTrace(vec3 p, vec3 d, float reach, int steps, float jitter) {
         lastAlong = along;
     }
     return vec3(0.0);
+}
+
+vec3 coreTrace(vec3 p, vec3 d, float reach, int steps, float jitter) {
+    return coreTrace(p, d, reach, steps, jitter, vec3(0.0));
 }
 
 vec3 coreLight(vec2 uv, float lod) {
@@ -1372,7 +1389,7 @@ void main() {
     float distance = length(view.eyeAndPlane.xyz - p);
     // Reach sets the step size too. A fixed minimum skips close reflections.
     float reach = min(distance * 3.0, 80.0);
-    vec3 hit = coreTrace(p + n * (.004 * distance), r, reach, 64, coreTraceHash(vec2(g), 3.0));
+    vec3 hit = coreTrace(p + n * (.004 * distance), r, reach, 64, coreTraceHash(vec2(g), 3.0), n);
     if (hit.z <= 0.0) { fragColor = vec4(0.0); return; }
     float travel = length((hit.xy - uv) * size);
     float lod = log2(max(1.0, rough * rough * travel * .9));
@@ -1406,7 +1423,7 @@ void main() {
         float u1 = coreTraceHash(vec2(g), 11.0 + float(i)), u2 = coreTraceHash(vec2(g), 47.0 + float(i));
         float r = sqrt(u1), a = 6.2831853 * u2;
         vec3 d = t * (r * cos(a)) + b * (r * sin(a)) + n * sqrt(max(0.0, 1.0 - u1));
-        vec3 hit = coreTrace(p + n * (.006 * distance), d, reach, 20, coreTraceHash(vec2(g), 83.0 + float(i)));
+        vec3 hit = coreTrace(p + n * (.006 * distance), d, reach, 20, coreTraceHash(vec2(g), 83.0 + float(i)), n);
         vec3 open = mix(view.horizonAndFog.xyz, view.zenithAndTime.xyz, pow(saturate(d.z), .58));
         sum += mix(coreLinear(open) * view.sunlightAndAmbient.w, hit.z > 0.0 ? coreLight(hit.xy, 2.0) : vec3(0.0), hit.z);
     }

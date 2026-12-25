@@ -678,6 +678,22 @@ class ScreenLighting(unittest.TestCase):
             self.assertLess(occlusion.min(), 230)
         self.assertLess(np.abs(maps[0] - maps[1]).mean(), .1)
 
+    def test_flat_floor_cannot_reflect_or_bounce_its_own_light(self):
+        from ashen_core import Renderer
+        from studio.direct import Stage
+        stage = Stage(0, 1)
+        stage.camera((0, -4, .2), (0, 0, 0), 110, near=.05, far=200)
+        stage.light(direction=(0, 0, 1), power=1.7, ambient=0, fog=0, softness=0)
+        stage.add("box", "#aaaacc", (0, 0, -.1), (120, 120, .1), metallic=.65, roughness=.07)
+        with Renderer(160, 90, 128, 1, lighting="gi", gi_samples=4, subframes=4) as r:
+            r.render(stage.scene, stage.view, shadows=False)
+            # A bare plane has no surfaces above it. Zero ambient also
+            # removes the sky contribution from diffuse rays that miss.
+            hits = np.frombuffer(r.reflections.read(), np.float16).reshape(-1, 4)[:, 3]
+            bounce = np.frombuffer(r.bounce.read(), np.float16).reshape(-1, 4)[:, :3]
+            self.assertEqual(hits.max(), 0)
+            self.assertEqual(bounce.max(), 0)
+
     def test_close_reflections_and_bounce_follow_scene_scale(self):
         from ashen_core import Renderer
         from studio.direct import Stage
