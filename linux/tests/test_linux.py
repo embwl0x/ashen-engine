@@ -383,6 +383,60 @@ class Shots(unittest.TestCase):
 
 
 class Studio(unittest.TestCase):
+    def test_subject_focus_opens_the_lens_unless_overridden(self):
+        import json
+        from studio import render
+        from studio.opengl import OpenGLStudio
+        from studio.scene import Shot
+        from unittest.mock import patch
+        from PIL import Image
+
+        data = json.loads((ROOT/"examples/start.json").read_text())
+        data["camera"]["focus"] = "orb"
+        data["objects"]["orb"]["position"] = [.7,-4,1.8]
+        shot = Shot(data)
+        scene, _ = shot.frame(0)
+        backend = OpenGLStudio()
+
+        def preview(**options):
+            args = dict(size="160x90", at=0, quality="film", subframes=4, shutter=0,
+                        samples=1, geometry="original", **options)
+            result = backend.render(shot, "preview", args, "focus")
+            receipt = json.loads(Path(result["receipt"]).read_text())
+            with Image.open(result["file"]) as image:
+                return np.array(image), receipt
+
+        with tempfile.TemporaryDirectory() as folder, patch.object(render, "TAKES", Path(folder)):
+            automatic, report = preview()
+            explicit, _ = preview(aperture=scene.aperture_mm, focus=scene.focus_m)
+            sharp, closed = preview(aperture=0)
+        self.assertEqual(report["plan"]["aperture"], "scene")
+        self.assertEqual(report["device"]["aperture_mm"], scene.aperture_mm)
+        self.assertEqual(report["device"]["focus_m"], scene.focus_m)
+        self.assertEqual(closed["device"]["aperture_mm"], 0)
+        np.testing.assert_array_equal(automatic, explicit)
+        self.assertGreater(np.count_nonzero(automatic != sharp), 50)
+
+    def test_python_camera_can_open_and_close_the_lens(self):
+        from ashen_core import Renderer
+        from studio.direct import Stage
+        s = Stage(0, 1)
+        for k in range(9):
+            s.add("box", "#ffffff" if k % 2 else "#202020", (.25*k-1, 0, 0), (.125, .1, 2))
+        def draw(r, point):
+            s.camera((0,-4,1), (0,0,1), 40, focus=point)
+            return r.render(s.scene, s.view, shadows=False)
+
+        near = (0,-3,1)
+        with Renderer(160,90,128,1,subframes=8) as r:
+            focused = draw(r, near)
+            sharp = draw(r, None)
+            self.assertEqual(r.device["aperture_mm"], 0)
+            self.assertGreater(np.count_nonzero(focused != sharp), 100)
+            np.testing.assert_array_equal(draw(r, near), focused)
+        with Renderer(160,90,128,1,subframes=8,aperture=80,focus=2) as r:
+            np.testing.assert_array_equal(draw(r, near), draw(r, None))
+
     def test_render_plan_does_not_write_a_take_or_revision(self):
         from unittest.mock import patch
         from studio import agent, render
