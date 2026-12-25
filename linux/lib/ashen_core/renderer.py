@@ -376,15 +376,20 @@ class Renderer:
             tile.use(unit)
             source = tile
 
-    def _mipmaps(self, texture):
-        texture.build_mipmaps()
+    def _mipmaps(self, texture, limit=None):
+        last = max(texture.size).bit_length() - 1
+        if limit is not None:
+            last = min(last, limit)
+            if not last:
+                return
+        texture.build_mipmaps(max_level=last)
         if not self._area_filter or texture.dtype != "f2":
             return
         # Some drivers lose an edge when just one dimension is odd (e.g.
         # 80x45 to 40x22). Replace that level and every level derived from it.
         w, h = texture.size
         levels = []
-        for level in range(1, max(w, h).bit_length()):
+        for level in range(1, last + 1):
             uneven = (w > 1 and w % 2) or (h > 1 and h % 2)
             w, h = max(1, w//2), max(1, h//2)
             if uneven or levels:
@@ -573,6 +578,13 @@ class Renderer:
         shiny |= np.array([bool(paints[k]) and paints[k].numbers[5] > 0 for k in owner], bool)
         # The later passes of the screen-space modes light what is behind glass, so it casts no shadow there.
         casts = (first[:, 15] >= 0) & shadows & ~(glass & bool(self._screen))
+        # Plain objects and swarm copies have one finish per part. Hooks
+        # and per-corner finishes can vary across a draw, so keep all levels.
+        glass_levels = None
+        if glass.any() and not self._custom and not any(hasattr(item.mesh, "surface") for item, _ in items):
+            rough = float(first[glass, 9].max())
+            # Match compose.frag, allowing for interpolation and RGBA16F rounding.
+            glass_levels = int(np.ceil(.7 * np.log2(self.height) * rough * (1 + np.finfo(np.float16).eps)))
         sun = spheres = None
         if casts.any():
             low, high = (f.reduceat(vertices[:, :3], starts) for f in (np.minimum, np.maximum))
@@ -582,6 +594,7 @@ class Renderer:
                                    paint=np.where(painted, owner, -1), paints=paints, spheres=spheres, sun=sun,
                                    shades=casts & (clear < .5))
         self._geometry_key, self._packed = key, geometry if stamp is not None else None
+        geometry.glass_levels = glass_levels
         return geometry
 
     def _sample(self, scene, camera, shadows, i, frame_time, geometry):
@@ -998,7 +1011,8 @@ class Renderer:
                 self.thick = self._keep(ctx.texture(self._size, 2, dtype="f4"))
                 self.thick_target = self._keep(ctx.framebuffer([self.thick]))
             opaque = self.depth if self._screen else depth
-            self._glass_depth(opaque)
+            if geometry.glass_levels != 0:
+                self._glass_depth(opaque)
             self.thick_target.use()
             self.thick_target.clear()
             opaque.use(UNITS["depthMap"])
@@ -1029,7 +1043,7 @@ class Renderer:
             steps = ["light", "ao", "ssr"] + (["gi"] if self._screen >= 2 else []) + ["compose"]
             self._screen_passes(steps, background=glass)
             if glass:
-                self._mipmaps(self.behind)
+                self._mipmaps(self.behind, geometry.glass_levels)
                 draw_view(self.camera_target, self._size, main, mirrored, geometry.glass, fresh=False)
                 ctx.disable(gl.DEPTH_TEST)
                 self.behind.use(2)

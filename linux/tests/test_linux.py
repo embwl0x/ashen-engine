@@ -505,6 +505,38 @@ class FilmTargets(unittest.TestCase):
                 self.assertLess(draw(-2), 500)
                 self.assertEqual(r.ctx.error, "GL_NO_ERROR")
 
+    def test_glass_builds_only_the_background_levels_it_samples(self):
+        from ashen_core import Renderer
+        from studio.direct import Stage
+        from unittest.mock import patch
+
+        def pose(roughness):
+            s = Stage(0, 1)
+            s.camera((0, -4, 0), (0, 0, 0), 40)
+            s.light(power=0, ambient=0, fog=0, horizon=(0,)*3, zenith=(0,)*3)
+            s.add("box", "#001563", (0, 2, -4), (12, .1, 8), emission=1)
+            s.add("box", "#ff0000", (0, 1.6, -2), (.08, .05, 4), emission=2)
+            s.add("box", "#ffffff", (0, 0, -3), (12, .1, 6), roughness=roughness, transmission=1)
+            return s.scene, s.view
+
+        poses = [pose(x) for x in (0, .065, .95, .065, 0)]
+        options = dict(lighting="gi", gi_samples=2, subframes=2, bloom=0)
+        # An explicit source can change roughness in a material hook.
+        with Renderer(161, 91, 128, 1, source=(LINUX / "core.glsl").read_bytes(), **options) as r:
+            expected = [r.render(*p, shadows=False) for p in poses]
+            self.assertIn("nearest", r.programs)
+        self.assertFalse(np.array_equal(expected[0], expected[2]))
+        with Renderer(161, 91, 128, 1, **options) as r:
+            np.testing.assert_array_equal(r.render(*poses[0], shadows=False), expected[0])
+            self.assertNotIn("nearest", r.programs)
+            with patch.object(r.behind, "build_mipmaps", wraps=r.behind.build_mipmaps) as build, \
+                    patch.object(r, "_glass_depth", wraps=r._glass_depth) as tiles:
+                for p, frame in zip(poses[1:], expected[1:]):
+                    np.testing.assert_array_equal(r.render(*p, shadows=False), frame)
+                self.assertEqual(tiles.call_count, 6)
+                self.assertEqual([call.kwargs["max_level"] for call in build.call_args_list], [1, 1, 5, 5, 1, 1])
+            self.assertEqual(r.ctx.error, "GL_NO_ERROR")
+
     def test_glass_depth_tiles_include_partial_rows_and_columns(self):
         from ashen_core import Renderer
         with Renderer(129, 67, 128, 1) as r:
