@@ -802,11 +802,18 @@ class Renderer:
         maps = np.where(lamps[:, 3, 3] >= .5, 1, 6)
         # A cone can widen past the one-map cutoff between subframes.
         layout = maps.tobytes(), area[3] > 0
+        room = ROW*ROWS-6*(area[3] > 0)
+        turns = max(1, total//4)
+        # When every lamp contributes on every sample, let the brightest
+        # ones keep the limited shadow slots as they fade up and down.
+        # Multi-turn groups must stay stable for their exposure weights.
+        if self._builtin_lighting and turns == 1 and 6*len(maps) > room and maps.sum() > room:
+            layout += (lamps[:, 2, :3].max(axis=1).tobytes(),)
         if self._turns[0] != layout:
-            room, sets, left = ROW*ROWS-6*(area[3] > 0), [[]], []
+            sets, left = [[]], []
             for k in np.argsort(-lamps[:, 2, :3].max(axis=1), kind="stable"):
                 if sum(maps[sets[-1]])+maps[k] > room:
-                    if len(sets) == max(1, total//4):
+                    if len(sets) == turns:
                         left.append(k)
                         continue
                     sets.append([])

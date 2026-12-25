@@ -282,6 +282,30 @@ class ShadowBatches(unittest.TestCase):
                 np.testing.assert_array_equal(actual, expected)
                 self.assertEqual(r.lamp_maps.size, (6*r._lamp_side, r._lamp_side))
 
+    def test_shadow_priority_follows_brightness_within_one_turn(self):
+        from ashen_core import Renderer
+
+        def pose(bright, order=(0, 1)):
+            s = lighting_stage()
+            s.light(power=0, ambient=.025)
+            for i in range(7):
+                s.lamp((i-3, 2, 2), power=.08)
+            for j in order:
+                s.lamp((1.65 if j else -1.65, -.7, 2.4), power=9 if j == bright else .001)
+            return s.scene, s.view
+
+        a, b = pose(0), pose(1)
+        with Renderer(96, 54, 128, 1, subframes=2) as r:
+            # Listing the brighter bulb first should give the same shadows.
+            expected = r.expose([a, pose(1, (1, 0))], 0)
+            actual = r.expose([a, b], 0)
+            np.testing.assert_array_equal(actual, expected)
+            self.assertEqual(r._turns[2], [7])
+        with Renderer(96, 54, 128, 1, subframes=8) as r:
+            # Each group is weighted for its share of the whole exposure.
+            r.expose([a, b]*4, 0)
+            self.assertEqual(r._turns[1][1], [8])
+
     def test_custom_shader_keeps_dark_lamp_slots(self):
         from ashen_core import Renderer
         from studio.direct import shader
