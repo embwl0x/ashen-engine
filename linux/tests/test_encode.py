@@ -131,6 +131,39 @@ class RealMovies(Fresh):
 
         encode.write(self.folder / "film.mp4", frames(), FPS, WIDTH, HEIGHT)
 
+    def test_variable_rate_seeks_follow_presentation_times(self):
+        from studio.pictures import Reel
+        encode.ffmpeg()
+        frames = np.repeat(np.arange(1, 49, dtype=np.uint8)*5, 64*36*3)
+        movie = self.folder / "variable.mp4"
+        # First and last timestamps imply 24 fps, but the last 24 frames
+        # are 1/120 s apart, including the final frame's duration.
+        media.run(["-f", "rawvideo", "-pix_fmt", "rgb24", "-s", "64x36", "-framerate", 120,
+                   "-i", "pipe:0", "-vf", "setpts='if(lt(N,23),N*9,188+N)'",
+                   "-fps_mode", "passthrough", "-c:v", "libx264", "-bf", 0, "-video_track_timescale", 120, movie],
+                  input=frames.tobytes())
+        info, times, *_ = media.look(movie)
+        self.assertEqual(info["frames"], 48)
+        with self.subTest(check="duration"):
+            self.assertAlmostEqual(info["seconds"], 236/120)
+        indices = [0, 44, 45, 45, 39, 40, 9, 47, 24, 25, 46, 43, 42]
+        full_rgb = np.array(list(media.frames(movie, 64, 36)))
+        for gray in (False, True):
+            with self.subTest(gray=gray):
+                full = np.array(list(media.frames(movie, 64, 36, gray=True))) if gray else full_rgb
+                # Include times inside frames, backwards seeks and repeated reads.
+                selected = list(media.frames(movie, 64, 36, at=times[indices]+.002, gray=gray))
+                np.testing.assert_array_equal(selected, full[indices])
+
+        with patch.object(media, "look", wraps=media.look) as look:
+            reel = Reel(movie)
+            self.addCleanup(reel.frames.close)
+            for k in indices:
+                np.testing.assert_array_equal(reel.at(times[k]+.002), full_rgb[k])
+            self.assertIs(reel.at(times[42]+.002), reel.at(times[42]+.003))
+            np.testing.assert_array_equal(reel.at(info["seconds"]+.002), full_rgb[0])
+            self.assertEqual(look.call_count, 1)
+
     def test_join_preserves_frames_with_different_track_clocks(self):
         def decoded(path):
             return media.run(["-i", path, "-map", "0:v:0", "-fps_mode", "passthrough",

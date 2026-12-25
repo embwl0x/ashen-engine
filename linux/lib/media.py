@@ -56,7 +56,11 @@ def look(path):
         for exact in (round(fps), round(fps*1.001)/1.001):
             if exact and abs(fps/exact-1)<.0004:
                 fps = exact
-                found["seconds"] = float(times[0]+len(times)/fps)
+                # An exact average can hide variable frame durations. Snap
+                # only a missing duration or rounding within one clock tick.
+                nominal = float(times[0]+len(times)/fps)
+                if not order[-1,1] or abs(nominal-end) <= up/down+1e-9:
+                    found["seconds"] = nominal
                 break
         fps = round(float(fps),5)
         found.update(width=w, height=h, fps=int(fps) if fps==int(fps) else fps, frames=len(times))
@@ -67,9 +71,14 @@ def info(path):
     return look(path)[0]
 
 
-def frames(path, width, height, *, at=None, fps=None, gray=False):
+def frame_index(path):
+    """Metadata and presentation timestamps for a reusable movie panel."""
+    return look(path)[:2]
+
+
+def frames(path, width, height, *, at=None, fps=None, gray=False, index=None):
     """Yield pictures as uint8 arrays: every frame, one per `fps` step, or those on screen at the seconds in `at`."""
-    found,times,*_ = look(path)
+    found,times = frame_index(path) if index is None else index
     if not found["width"]:
         raise RuntimeError("This file has no picture.")
     if at is None and fps is not None:
@@ -90,7 +99,9 @@ def frames(path, width, height, *, at=None, fps=None, gray=False):
         for k in wanted:
             if movie is None or not shown<=k<=shown+found["fps"]+1:
                 close()
-                seek = ["-ss", f"{times[k]-.5/found['fps']:.6f}"] if k else []
+                # FFmpeg returns the first frame at or after the seek point.
+                # Stay closer to the requested frame so coarse clocks round forward.
+                seek = ["-ss", f"{times[k]-.25*(times[k]-times[k-1]):.6f}"] if k else []
                 movie = subprocess.Popen(
                     [*START,"-v","error",*seek,"-i",str(Path(path).absolute()),"-map","0:V:0","-fps_mode","passthrough",
                      "-vf",f"scale={width}:{height}:flags=area:{look_like}","-f","rawvideo","-"],
