@@ -13,6 +13,7 @@ import numpy as np
 
 from . import ways
 from .focus import spot
+from .scene import crate
 from .watch import clock, finding, runs
 
 DOTS = 32000                                      # in one picture of distances
@@ -145,11 +146,17 @@ def dab(flat, lens, p, gap):
                 np.minimum.at(flat, ((v+j)*lens.w+u+i)[in_it], d[in_it])
 
 
+def spread(place, p):
+    """The points of a mesh in each of its copies."""
+    return (np.einsum("nij,kj->nki", place[:, :, :3], p)+place[:, None, :, 3]).reshape(-1, 3)
+
+
 class Thing:
     """All that goes by one name at one moment."""
 
     def __init__(self, name):
         self.name, self.parts, self.shape, self.clear, self.water = name, [], None, True, False
+        self.crowds = []                                  # all copies of a part, also those that are not laid
         self.panes = set()                                # which of its parts one looks through, as the windows of a car
         self.called = name
         self.joints, self.frames, self.one = {}, None, None
@@ -168,10 +175,14 @@ class Thing:
             return
         # Of thousands of copies the largest in the picture stand for all.
         place = one.records[:, :12].reshape(-1, 3, 4)
+        self.crowds.append((len(self.parts), place, one.reach, p, corners, gap))
         x, y, far = lens.see(place[:, :, 3])
         with np.errstate(invalid="ignore"):
             size = one.reach*lens.dots/far
             shown = (x > -size) & (y > -size) & (x < lens.w+size) & (y < lens.h+size)
+        # The middle of one that reaches round the lens may have no place in the picture. Those come first.
+        away = np.maximum(np.linalg.norm(place[:, :, 3]-lens.eye, axis=1), 1e-6)
+        size, shown = np.where(away < one.reach, 1e9*one.reach/away, size), shown | (away < one.reach)
         near = np.flatnonzero(shown)
         near = near[np.argsort(-size[near], kind="stable")]
         if corners is None:
@@ -182,7 +193,20 @@ class Thing:
             near = near[:max(1, 3*MANY//(2*len(corners)))]
             corners = (np.asarray(corners)[None]+len(p)*np.arange(len(near))[:, None]).ravel()
         if len(near):
-            self.parts.append(((np.einsum("nij,kj->nki", place[near, :, :3], p)+place[near, None, :, 3]).reshape(-1, 3), corners, gap))
+            self.parts.append((spread(place[near], p), corners, gap))
+
+    def under(self, p):
+        """Its parts that may lie over or under a point, with every copy that does."""
+        if (self.low[:2] <= p[:2]).all() and (p[:2] <= self.high[:2]).all():
+            crowds = {k for k, *_ in self.crowds}
+            yield from (part for k, part in enumerate(self.parts) if k not in crowds)
+        for _, place, reach, q, corners, gap in self.crowds:
+            own = place[(np.abs(place[:, :2, 3]-p[:2]) < reach[:, None]).all(1)]
+            box = spread(own, crate(q.min(0), q.max(0))).reshape(-1, 8, 3)[:, :, :2]
+            own = own[((box.min(1) <= p[:2]) & (p[:2] <= box.max(1))).all(1)]
+            if len(own):
+                yield (spread(own, q), None if corners is None else (np.asarray(corners)[None]+len(q)*np.arange(len(own))[:, None]).ravel(),
+                       gap*float(np.cbrt(np.abs(np.linalg.det(own[:, :, :3])).max())))
 
     def lay(self, lens):
         self.flat = np.full(lens.w*lens.h, np.inf)
@@ -243,9 +267,9 @@ def levels(p, things):
     """The heights of the tops of each thing over and under a point, or None if nobody can say."""
     out = {}
     for t in things:
-        if t.clear or not (t.low[:2] <= p[:2]).all() or not (p[:2] <= t.high[:2]).all():
+        if t.clear:
             continue
-        for q, corners, gap in t.parts:
+        for q, corners, gap in t.under(p):
             if corners is None:
                 if (np.abs(q[:, :2]-p[:2]).max(1) < 2*gap).any():
                     return None
@@ -500,14 +524,35 @@ def seen(shot, scene, camera, aspect, time):
 
 
 # ---- the whole shot -----------------------------------------------------------------------------
+def halt(shot, start, end):
+    """The first moment that cannot be drawn, as when somebody walks off the ground, and why. None when the last frame can be."""
+    good, bad, why = start, max(start, end-1/60), None
+    for _ in range(10):
+        t = (good+bad)/2 if why else bad
+        try:
+            shot.frame(t)
+            good = t
+        except Exception as problem:
+            bad, why = t, problem
+        if not why:
+            return None
+    return good, bad, why
+
+
 def look(shot, aspect, start=0., end=None):
     """Look through a shot, or through the part of it that a film shows. Gives `found`, a list as `watch` gives it, when there is something to say,
     and `looked` when it could not look as often as it wanted to."""
     end = shot.data["duration"] if end is None else end
+    stop, out = halt(shot, start, end), {}
+    if stop:                                          # a render would end there, so look at what comes before
+        end, at, why = stop
+        out["found"] = [finding("stops", at, f"The shot cannot be drawn from {at:.2f} s on, so a render stops there.", str(why)[:200].rstrip(".")+".")]
+        if end-start < .1:
+            return out
     length = end-start
     edges = [start, *[c["at"] for c in shot.data.get("cuts", []) if start < c["at"] < end], end]
     want = float(np.clip(round(length/EVERY), LEAST, MOST))
-    t, looks, called, out = start, [], {}, {}
+    t, looks, called = start, [], {}
 
     def see(time):
         now = Moment(shot, *shot.frame(time), aspect, time)
@@ -523,7 +568,7 @@ def look(shot, aspect, start=0., end=None):
         fit = BUDGET/(perf_counter()-began)
         can = min(want, fit)
         if can < 2:
-            return {"looked": f"Did not look for faults, because one moment of this scene takes {perf_counter()-began:.1f} s."}
+            return {**out, "looked": f"Did not look for faults, because one moment of this scene takes {perf_counter()-began:.1f} s."}
         shots = [*zip(edges, edges[1:])]
         plan = np.repeat(range(len(shots)), [max(2, round(can*(b-a)/length)) for a, b in shots])
         if len(plan) > (most := int(min(MOST, fit))):                 # many cuts share the looks there are, and some shots go without
@@ -538,9 +583,9 @@ def look(shot, aspect, start=0., end=None):
                 looks.append(dict(see(t), part=i, at=t))
         every = len(parts) == len(shots) and parts[-1][1] == end
         if found := said(shot, parts, looks, see, called, every):
-            out["found"] = found
+            out["found"] = found+out.get("found", [])
     except Exception as problem:
-        return {"looked": f"Stopped looking at {clock(t)}: {str(problem)[:200]}"}
+        return {**out, "looked": f"Stopped looking at {clock(t)}: {str(problem)[:200]}"}
     if not every:
         out["looked"] = f"Looked at {len(looks)} moments{f' in {len(parts)} of {len(shots)} shots between cuts' if len(parts) < len(shots) else ''}, up to {clock(parts[-1][1])}. Faults in the rest can slip through."
     elif can < .5*want:

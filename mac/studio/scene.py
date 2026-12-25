@@ -1,8 +1,10 @@
 """Data-only shots. No evaluation of user code or paths."""
 from copy import deepcopy
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from functools import lru_cache
+from itertools import product
 import math
+from weakref import WeakKeyDictionary
 import numpy as np
 
 from ashen_core import Scene, Sun, Material
@@ -339,9 +341,9 @@ class Shot:
         if frozen is not None:
             scene.objects = frozen.objects
             scene._static_token = frozen._static_token
-            return self.focused(scene, self.lens(camera), word, time)
-        self.stand(scene, p, time, wind)
-        return self.focused(scene, self.lens(camera), word, time)
+        else:
+            self.stand(scene, p, time, wind)
+        return self.focused(scene, whole_view(scene, self.lens(camera)), word, time)
 
     def stand(self, scene, p, time, wind, only=None):
         """Put everything into a scene as it is posed at a moment, or only one thing."""
@@ -416,7 +418,7 @@ class Shot:
             if item["shape"] == "person":
                 from .person import rig
                 rig(instance)
-                dynamics.wet_shoes(instance,p)
+                dynamics.wet_shoes(instance,p,lambda k: ways.frames(self.data,k,p),key)
         if only is not None:                                              # one part of it knows where all the joints are
             return ways.put(scene.objects[0],*ways.frames(self.data,only,p))
         for key, lamp in p.get("lamps",{}).items():
@@ -503,6 +505,51 @@ class Shot:
         return Camera(**camera)
 
 
+_corners = WeakKeyDictionary()
+
+
+def crate(low, high):
+    """The eight corners of a box."""
+    return np.array(list(product(*zip(low, high))), float)
+
+
+def corners(mesh):
+    """The eight corners of the box a mesh fills."""
+    if mesh in _corners:
+        return _corners[mesh]
+    p = mesh.positions
+    box = crate(p.min(0), p.max(0))
+    if not p.flags.writeable:                                              # it stays as it is
+        _corners[mesh] = box
+    return box
+
+
+def whole_view(scene, camera, bends=False):
+    """The camera with room for all of a large scene. Up to its own far, 250 metres for most, it stays as it is.
+    Where a shader `bends` things, they can come nearer than they stand, so its near stays too."""
+    eye = np.asarray(camera.eye, float)
+    boxes = [crate(o.low, o.high) if hasattr(o, "records") else corners(o.mesh) @ o.transform.T+o.position
+             for o in scene.objects if getattr(o, "count", 1)]
+    if not boxes:
+        return camera
+    boxes = np.array(boxes)
+    low, high = boxes.min(1), boxes.max(1)
+    water = 0 if scene.reflection_z is None else abs(eye[2]-scene.reflection_z)       # a mirror image is seen from as far under the water
+    reach = np.linalg.norm(boxes-eye, axis=2).max(1)+2*water
+    # The far plane draws a level horizon on a ground or a sea the camera stands over, where its edge would slant.
+    # Two degrees under the true one is near enough, so only a high camera sees more of it.
+    size, height = high-low, np.maximum(np.abs(low-eye), np.abs(high-eye))[:, 2]
+    sheet = (size[:, 2] <= .02*size[:, :2].min(1)) & (low[:, :2] <= eye[:2]).all(1) & (eye[:2] <= high[:, :2]).all(1)
+    far = float(np.where(sheet, np.minimum(reach, 25*height), reach).max())
+    if far <= camera.far:
+        return camera
+    if bends:
+        return replace(camera, far=1.01*far)
+    # Depth far away is only as fine as the near plane allows. High above everything it can start further off.
+    close = float(np.linalg.norm(np.maximum(0, np.maximum(low-eye, eye-high)), axis=1).min())
+    return replace(camera, near=max(camera.near, .5*(min(close, water) if water else close)), far=1.01*far)
+
+
 class Several:
     """The parts of a group as one, for looking at them together."""
     def __init__(self, objects):
@@ -567,9 +614,9 @@ def reframe(shot, subject, time, occupancy, aspect):
         radius = np.linalg.norm(points-centre, axis=1).max()
     slope = math.tan(math.radians(camera.fov/2)) * occupancy * min(aspect, 1)
     distance = max(radius + camera.near * 2, radius / math.sin(math.atan(slope)))
-    if distance + radius >= camera.far:
-        raise Problem("subject", "Reduce subject scale or increase camera FOV to fit inside the far plane")
     eye = centre + distance * direction(np.subtract(camera.eye, camera.target), "camera.eye")
+    if np.abs(eye).max() > 10000:
+        raise Problem("subject", "Reduce subject scale or increase camera FOV. The camera would stand more than 10 km out")
     data = deepcopy(shot.written)
     data.pop("cuts",None)
     data.pop("views",None)

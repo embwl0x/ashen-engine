@@ -375,7 +375,7 @@ def tracks(data, where):
             start = data
             for word in parts:
                 start = start.get(word, {})
-            keys = Track(keys, start.get(field, [0, 0, 0]), data.get("ease") == "smooth", where, data.get("said", {}).get(name, name))
+            keys = Track(keys, start.get(field, start.get("position", [0, 0, 0]) if field == "to" else [0, 0, 0]), data.get("ease") == "smooth", where, data.get("said", {}).get(name, name))
         out[name] = keys
     return out
 
