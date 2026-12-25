@@ -570,8 +570,10 @@ class Renderer:
         self.depth = self._depth(self._size)
         self.sky_only_target = self._keep(ctx.framebuffer([self.color], self.depth))
         self.resolved = self.camera_target = None
-        # Air can use the light target even before the first surface appears.
-        self.lit = self._keep(ctx.texture(self._size, 4, dtype="f2"))
+        # The built-in composition pass does not read litMap, even on
+        # glass frames. It can overwrite level zero after the last ray pass.
+        self.lit = self._keep(ctx.texture(self._size, 4, dtype="f2")) if self._custom else self.color
+        self.reflections = None
         self.lit.repeat_x = self.lit.repeat_y = False
         # A sky-only frame never builds mipmaps. Keep level zero readable.
         self.lit.filter = gl.NEAREST, gl.NEAREST
@@ -581,6 +583,15 @@ class Renderer:
         self.sky_panorama.build_mipmaps()
         self.sky_panorama.filter = gl.LINEAR_MIPMAP_LINEAR, gl.LINEAR
         self.sky_target = self._keep(ctx.framebuffer([self.sky_panorama]))
+
+    def _reflection_target(self):
+        # Air can be the first pass that needs this texture on an empty sky.
+        if self.reflections is None:
+            self.reflections = self._keep(self.ctx.texture(self._size, 4, dtype="f2"))
+            self.reflections.filter = gl.NEAREST, gl.NEAREST
+            self.reflections.repeat_x = self.reflections.repeat_y = False
+            self.screen_targets["ssr"] = self._keep(self.ctx.framebuffer([self.reflections]))
+        return self.reflections, self.screen_targets["ssr"]
 
     def _make_screen_targets(self):
         ctx, size = self.ctx, self._size
@@ -602,12 +613,12 @@ class Renderer:
         self.camera_target = self._keep(ctx.framebuffer(
             [self.direct, self.ambient, self.normals, self.material, self.mirror_term, self.hook, self.lean], self.depth))
         # Composition reads only the red channel of ambient occlusion.
-        self.occlusion, self.reflections = texture(1, "f1"), texture()
+        self.occlusion = texture(1, "f1")
+        self._reflection_target()
         self.bounce = texture() if self._screen >= 2 else None
         self.behind = None
         self.lit.filter = gl.LINEAR_MIPMAP_LINEAR, gl.LINEAR
-        for name, target in (("ao", self.occlusion), ("ssr", self.reflections),
-                             ("gi", self.bounce), ("compose", self.color)):
+        for name, target in (("ao", self.occlusion), ("gi", self.bounce), ("compose", self.color)):
             if target is not None:
                 self.screen_targets[name] = self._keep(ctx.framebuffer([target]))
         units = dict(depthMap=5, directMap=6, ambientMap=7, normalMap=8, materialMap=9, mirrorMap=10,
@@ -836,9 +847,9 @@ class Renderer:
 
     def _air_target(self):
         if self._screen:
-            # Composition has finished reading the light pyramid. The next
-            # subframe redraws level zero and rebuilds all its mip levels.
-            return self.lit, self.screen_targets["light"]
+            # The camera color is still needed, but reflections have already
+            # been composed. The next reflection pass covers every pixel.
+            return self._reflection_target()
         if self._air is None:
             texture = self._scratch_color()
             self._air = texture, self._keep(self.ctx.framebuffer([texture]))
