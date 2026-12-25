@@ -1119,12 +1119,12 @@ class Around(Skeleton):
         if m.any(): d, j = cKDTree(p[~m]).query(p[m], 6, workers=-1); w = 1/(d+.004*self.height)**2; w /= w.sum(1, keepdims=True); own = np.flatnonzero(~m)[j]; W[m] = (W[own]*w[..., None]).sum(1); loose[m] = (loose[own]*w).sum(1)+.35*smooth(.004, .03, d[:, 0]/self.height)
         return b.bind(p, W, loose=loose)
 
-    def mesh(self, pose=None, t=0., life=0., lit=False, do=(), coarse=False, heading=None):
+    def mesh(self, pose=None, t=0., life=0., lit=False, do=(), coarse=False, heading=None, wind=None, carry=None):
         """The figure at time t: awake, doing its moves, its joints turned by `pose`. It carries the light of its pictures."""
-        if self.loose and (do or pose): late, R, T = self.trailing(t, do, pose, life, heading)
-        else: (R, T), late = self.standing(t, do, pose, life, heading), None
+        if self.loose and (do or life or carry or wind is not None or isinstance(pose, (list, tuple))): late, air, R, T = self.trailing(t, do, pose, life, heading, wind, carry)
+        else: (R, T), late, air = self.standing(t, do, pose, life, heading), None, None
         trunk = self.order[0]; swell = np.zeros(len(R)); swell[self.start[trunk]:self.start[trunk+1]] = .003*self.height*life*(.5+.5*np.sin(1.9*t))/max(np.median(self.limbs[trunk].wide), 1e-6)
-        out = Bent(self.rest, self.bind, told(R, T, late, swell), self.some); out.joints = self.places(R, T); bones = (self.start[self.named["head"]] if "head" in self.named else 0, self.start[trunk+1]-1); turns = np.array(self.still)
+        out = Bent(self.rest, self.bind, self.told(t, R, T, late, swell, air, life), self.some); out.joints = self.places(R, T); bones = (self.start[self.named["head"]] if "head" in self.named else 0, self.start[trunk+1]-1); turns = np.array(self.still)
         for i, b in enumerate(bones): turns[i, :3] = R[b] @ self.still[i, :3]+T[b]; turns[2+i] = Rotation.from_matrix(R[b]).as_quat()
         up = [0., 0.]
         for l in self.limbs:                                           # how far each arm is raised off the body

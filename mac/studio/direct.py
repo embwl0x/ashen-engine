@@ -219,6 +219,10 @@ class Stage:
                     rotation=rotate(z=heading),wind=getattr(self.scene,"wind",(0,0)))
         return rig(self.add(model, color, pos, rot=(0,0,heading), name=name, shadow=shadow, tag=tag))
 
+    def breeze(self, heading, scale):
+        """The wind in the frame of something that is turned."""
+        wind = getattr(self.scene,"wind",(0,0)); return (rotate(z=heading).T @ [*wind,0.])/np.mean(scale) if any(wind) else None
+
     def bring(self, figure, pos=(0,0,0), do=(), *, pose=None, life=1, lit=False, heading=0, scale=1,
               coarse=False, name=None, shadow=True, tag=0):
         """Add a figure brought in with `./run.sh agent bring PICTURE`, by its name. `do` is a move such as
@@ -227,7 +231,7 @@ class Stage:
         from .bring import bring
         from .figures import load
         figure = load(figure) if isinstance(figure, str) and not figure.endswith(".json") else bring(figure)
-        mesh = figure.mesh(pose, self.t, life, lit, do, coarse)
+        mesh = figure.mesh(pose, self.t, life, lit, do, coarse, wind=self.breeze(heading, scale))
         instance = self.add(mesh, "#ffffff", pos, scale, (0,0,heading), name=name, shadow=shadow, tag=tag)
         instance.joints = {k: instance.transform @ p+instance.position for k,p in mesh.joints.items()}
         return instance
@@ -256,7 +260,7 @@ class Stage:
         each with the places of its `joints`."""
         from .sculpture import build, load
         made = load(sculpture) if isinstance(sculpture, str) else build(sculpture if "parts" in sculpture else {"parts": sculpture})
-        parts, places = made.at(self.t, do, pose, life); name = name or self.fresh(sculpture if isinstance(sculpture, str) else "sculpture", parts); out = {part: self.add(mesh, "#ffffff", pos, scale, (0,0,heading), name=f"{name}.{part}", shadow=shadow, tag=tag.get(part, 0) if isinstance(tag, dict) else tag) for part, mesh in parts.items()}
+        parts, places = made.at(self.t, do, pose, life, wind=self.breeze(heading, scale)); name = name or self.fresh(sculpture if isinstance(sculpture, str) else "sculpture", parts); out = {part: self.add(mesh, "#ffffff", pos, scale, (0,0,heading), name=f"{name}.{part}", shadow=shadow, tag=tag.get(part, 0) if isinstance(tag, dict) else tag) for part, mesh in parts.items()}
         for one in out.values(): one.joints = {k: one.transform @ p+one.position for k,p in places.items()}
         return out
 

@@ -350,7 +350,7 @@ class Brought(Skeleton):
             rest = Figure(p, skin["n"], s, skin["f"].reshape(-1).astype("u4")); [q.setflags(write=False) for q in (rest.positions, rest.normals, s, rest.corners)]; self.ready[coarse, lit] = rest, bind, outer(p, bind, self.start[-1])
         return self.ready[coarse, lit]
 
-    def mesh(self, pose=None, t=0., life=0., lit=False, do=(), coarse=False, heading=None):
+    def mesh(self, pose=None, t=0., life=0., lit=False, do=(), coarse=False, heading=None, wind=None, carry=None):
         """The figure at time t: awake, doing its moves, its joints turned by `pose`."""
         rest, bind, some = self.rested(bool(coarse), bool(lit)); R, T = self.standing(t, do, pose, life, heading); trunk = self.order[0]; swell = np.zeros(len(R)); swell[self.start[trunk]:self.start[trunk+1]] = .003*self.height*life*(.5+.5*np.sin(1.9*t))/max(np.median(self.limbs[trunk].wide), 1e-6)
         out = Bent(rest, bind, told(R, T, swell=swell), some); out.joints = self.places(R, T); return out

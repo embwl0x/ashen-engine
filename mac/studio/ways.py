@@ -403,25 +403,39 @@ def went(shot, name, item, t, turn, posed):
     return rotate(0, 0, face+(way or 0)) @ (gone*[1, 1, 0])
 
 
+def standing(data, kind, key, t):
+    """An object or a group as it is placed at a moment."""
+    from .scene import sample
+    thing, turn = dict(data[kind][key]), 0.
+    for field in PLACED:
+        keys = data.get("tracks", {}).get(f"{kind}.{key}.{field}")
+        if keys is not None:
+            if isinstance(keys, Track):
+                thing[field], turn = keys.both(t)
+            else:
+                thing[field] = sample(keys, t, data.get("ease") == "smooth")
+    if turn:
+        thing["rotation"] = np.add(thing.get("rotation", (0, 0, 0)), (0, 0, turn))
+    return thing
+
+
+def carrier(shot, name):
+    """What tells where the scene has a thing, or the first of its copies, at any time: its turn and size as a matrix, and its place."""
+    data = shot.data; groups = [k for k in data.get("layout", {}).get(name, ()) if isinstance(k, str)]
+
+    def at(t):
+        t = min(max(t, 0.), data["duration"]); item = standing(data, "objects", name, t); R, T = frames(data, name, {"groups": {k: standing(data, "groups", k, t) for k in groups}})
+        if name in shot.drops: item["position"] = shot.drops[name].state(t)[0]
+        return R[0] @ (rotate(*item.get("rotation", ())).astype(float)*np.asarray(item.get("scale", 1.))), R[0] @ np.asarray(item.get("position", (0, 0, 0)), float)+T[0]
+    at.moves = name in shot.drops or any(f"{kind}.{key}.{field}" in data.get("tracks", {}) for kind, key in (("objects", name), *(("groups", k) for k in groups)) for field in PLACED); return at
+
+
 def whereabouts(shot, name, t):
     """Where a thing of the scene is at a moment, for a camera or another thing that goes with it."""
-    from .scene import sample
     data, asking = shot.data, shot.asking
     if name in asking:
         raise problem("$.tracks", " follows ".join([*asking[asking.index(name):], name])+". Give one of them keys of its own")
-
-    def posed(kind, key):
-        thing, turn = dict(data[kind][key]), 0.
-        for field in PLACED:
-            keys = data.get("tracks", {}).get(f"{kind}.{key}.{field}")
-            if keys is not None:
-                if isinstance(keys, Track):
-                    thing[field], turn = keys.both(t)
-                else:
-                    thing[field] = sample(keys, t, data.get("ease") == "smooth")
-        if turn:
-            thing["rotation"] = np.add(thing.get("rotation", (0, 0, 0)), (0, 0, turn))
-        return thing
+    posed = lambda kind, key: standing(data, kind, key, t)
 
     def spots(name):
         """Where every copy of it is."""

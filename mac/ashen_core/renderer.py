@@ -161,7 +161,7 @@ class _Posed:
         rest, self.bones = renderer._mesh(mesh.rest), np.ascontiguousarray(mesh.bones, "f4")
         error, lib, self.rest = ct.create_string_buffer(1024), renderer._lib, rest
         if getattr(rest, "bound", None) is not mesh.bind:
-            if len(mesh.bind) != rest.count or mesh.bind.dtype.itemsize != 28 or mesh.bind["bone"].max(initial=0) >= len(self.bones):
+            if len(mesh.bind) != rest.count or mesh.bind.dtype.itemsize != 32 or mesh.bind["bone"].max(initial=0) >= len(self.bones):
                 raise ValueError("Every vertex needs a place on the bones")
             if lib.ashen_mesh_bind(renderer._handle, rest.handle, np.ascontiguousarray(mesh.bind).ctypes.data, getattr(mesh, "alive", 0) != 11, error, len(error)):
                 raise RuntimeError(error.value.decode(errors="replace"))

@@ -159,7 +159,7 @@ class Rig:
     def stands(self, t, do=(), life=0., pose=None, heading=None, stay=True):
         """Every bone at a time as a turn and a place. A clip that will be played over and over stays on the spot."""
         s = self.s; late = None; pose = pose or self.pose
-        if len(self.loose) and (do or isinstance(pose, list)): late, R, T = s.trailing(t, do, pose, life, heading)
+        if len(self.loose) and (do or isinstance(pose, list)): late, _, R, T = s.trailing(t, do, pose, life, heading); late = late[1]
         else: R, T = s.standing(t, do, pose, life, heading)
         went = np.array([*getattr(s.mover, "went", np.zeros(3))[:2], 0.])*stay; own = np.arange(len(R)); R, T = R.copy(), T-went
         if len(self.loose):
