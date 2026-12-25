@@ -14,6 +14,8 @@ import re
 import numpy as np
 from PIL import Image
 
+from .found import beside
+
 KINDS = (".png", ".jpg", ".jpeg", ".tga", ".tif", ".tiff", ".bmp", ".webp", ".psd", ".dds", ".gif")
 ROLES = ("base", "normal", "rough", "gloss", "metal", "ao", "glow", "opacity", "packed")
 WORDS = {                                            # how pictures of a set end
@@ -89,6 +91,7 @@ class Shelf:
                     pass
             if found := self.names.get(name.lower()) or self.stems.get(PureWindowsPath(name).stem.lower()):
                 return found
+        beside.asked |= {self.here/p.replace("\\", "/") for p in paths if p}         # so the next run sees when it is there
         return None
 
 

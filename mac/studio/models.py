@@ -60,19 +60,44 @@ def mended():
 
 
 def stamp(p):
-    return [p.stat().st_size, p.stat().st_mtime_ns] if p.is_file() else None
+    """How a file is now, None when there is none. Opens it, as a film notes what Python opens,
+    to draw a shot again when it changes."""
+    try:
+        with open(p, "rb") as file:
+            s = os.fstat(file.fileno())
+    except OSError:
+        return None
+    return [s.st_size, s.st_mtime_ns]
 
 
 def same(source):
-    """Whether a file and all that lay beside it are as they were when it was read. Opens each,
-    as a film notes what Python opens, to draw a shot again when it changes."""
-    marks = {source["path"]: source["mark"], **source.get("beside", {})}
-    for p in marks:
-        try:
-            open(p, "rb").close()
-        except OSError:
-            pass
-    return all(stamp(Path(p)) == m for p, m in marks.items())
+    """Whether a file and all that lay beside it are as they were when it was read."""
+    return all([stamp(p) == m for p, m in {source["path"]: source["mark"], **source.get("beside", {})}.items()])
+
+
+def reader(path):
+    """What reads a file. Goes up when it learns something, so the next use of a model reads its file again.
+    The two renderers keep materials in their own ways, so each has its own number."""
+    return (8 if LOCAL_IMPORT else 9) if Path(path).suffix.lower() in (".gltf", ".glb") else 1
+
+
+def near(path, own):
+    """The pictures that lie where those of a file are looked for."""
+    folder = own.get("pictures")
+    return sha256("\n".join(sorted(map(str, paint.Shelf(Path(path), folder and Path(folder).expanduser().resolve()).names.values()))).encode()).hexdigest()
+
+
+def turned_up(saved):
+    """Whether pictures have come since a file was read that missed some."""
+    source = saved["source"]
+    return bool(saved["meta"]["lost"]) and Path(source["path"]).is_file() and (
+        any([m is None and stamp(p) for p, m in source.get("beside", {}).items()]) or source.get("near") != near(source["path"], saved["own"]))
+
+
+def current(saved):
+    """Whether what is kept is what reading the file would give now."""
+    source = saved["source"]
+    return saved["format"] == FORMAT and source.get("reader", 1) == reader(source["path"]) and not turned_up(saved)
 
 
 def load(name):
@@ -85,10 +110,10 @@ def load(name):
         mended()
         here = folder(name)
         mark = (here/"model.json").stat().st_mtime_ns
-        if name in _open and _open[name][0] == mark:
+        if name in _open and _open[name][0] == mark and not turned_up(_open[name][2]):
             return _open[name][1]
         saved = said(here/"model.json")
-        again = saved["format"] != FORMAT and same(saved["source"])         # an earlier Ashen read it. Without its file, what that one kept still plays
+        again = turned_up(saved) or not current(saved) and same(saved["source"])         # another Ashen read it. Without its file, what that one kept still plays
         if not again:
             with np.load(here/"arrays.npz", allow_pickle=False) as z:
                 arrays = {k: z[k] for k in z.files}
@@ -98,7 +123,7 @@ def load(name):
         return load(name)
     made = model_.Model(saved["meta"], arrays, paints, saved["place"])
     made.report = saved["report"]
-    _open[name] = mark, made
+    _open[name] = mark, made, saved
     return made
 
 
@@ -167,9 +192,6 @@ def taken_in(path, change, height, name):
     if not path.is_file():
         raise Problem("model", f"No file at {path}")
     path = path.resolve()
-    # Refresh glTF materials on the next source import. Saved names still work
-    # without the original file and other formats keep their cache entries.
-    reader = (8 if LOCAL_IMPORT else 9) if path.suffix.lower() in (".gltf", ".glb") else 1
     mark = stamp(path)
     if name is None:
         base = re.sub(r"[^a-z0-9_-]+", "-", path.stem.lower()).strip("-_")[:36] or "model"
@@ -200,8 +222,7 @@ def taken_in(path, change, height, name):
     if height:
         own["height"] = height
     checked(own)
-    if saved and same(saved["source"]) and saved["format"] == FORMAT and saved["source"].get("reader", 1) == reader \
-            and saved["own"] == own and not change:
+    if saved and same(saved["source"]) and current(saved) and saved["own"] == own and not change:
         return name, saved
     try:
         beside.asked.clear()
@@ -234,12 +255,12 @@ def taken_in(path, change, height, name):
                 q["notes"].append("made to show its colors in any light. Here it is lit like everything else")
         meta["notes"] += [n for n in dict.fromkeys(f"{q['name']}: {n}" for n in q["notes"]) if n not in meta["notes"]]
     np.savez(fresh/"arrays.npz", **arrays)
-    near = beside.asked | {source for q, _ in paints for source, _ in q["pictures"].values() if isinstance(source, Path)}
+    asked = beside.asked | {source for q, _ in paints for source, _ in q["pictures"].values() if isinstance(source, Path)}
     pictures = {}
     for q, _ in paints:
         pictures[q["name"]] = {use: name_ if use != "packed" else f"{source.name if isinstance(source, Path) else name_}" for use, (source, name_) in q["pictures"].items()}
     report = dict(size_m=[round(float(v), 4) for v in size], polygons=meta["polygons"], triangles=plain.triangles, parts=len(plain.parts), pictures=pictures)
-    saved = dict(format=FORMAT, source=dict(path=str(path), reader=reader, mark=mark, beside={str(p): stamp(p) for p in sorted(near)}, sha256=sha256(data).hexdigest()), own=own, meta=meta, paints=kept, place=place.tolist(), report=report)
+    saved = dict(format=FORMAT, source=dict(path=str(path), reader=reader(path), mark=mark, beside={str(p): stamp(p) for p in sorted(asked)}, near=near(path, own), sha256=sha256(data).hexdigest()), own=own, meta=meta, paints=kept, place=place.tolist(), report=report)
     (fresh/"model.json").write_text(json.dumps(saved))
     if here.exists():
         os.replace(here, HOME/f".old-{name}")     # only what this function made. It stays until the new one is there
@@ -329,6 +350,7 @@ def advance(source, change=None, height=None, way="cli"):
 
 
     made = load(name)
+    saved = said(folder(name)/"model.json")                # as it is now that its pictures have been looked for again
     meta, report = saved["meta"], saved["report"]
     size = report["size_m"]
     look = sheet(name, made)
