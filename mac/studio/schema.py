@@ -101,7 +101,7 @@ COLOR = array(number(0, 8))
 SEED = number(0, 2147483647, "integer")
 CAMERA = {"eye": XYZ, "target": XYZ, "fov": number(3, 140),
           "roll": {**number(-3600,3600),"description":"Lean in degrees, to the right above zero. Animate it to bank into a turn. Default 0."},
-          "focus": {"anyOf":[number(.001,10000),{"type":"string"}],"description":"What the lens keeps sharp while the rest falls soft. auto follows whoever speaks, else whoever acts, else whoever the camera looks at. A name such as hero or hero.left_hand stays there. Or metres, which can be animated for a focus pull."},
+          "focus": {"anyOf":[number(.001,10000),{"type":"string"},{"type":"boolean","enum":[False]}],"description":"What the lens keeps sharp while the rest falls soft. auto follows whoever speaks, else whoever acts, else whoever the camera looks at. A name such as hero or hero.left_hand stays there. Or metres, which can be animated for a focus pull. false keeps everything sharp."},
           "breathing": {**number(-.15,.15),"description":"Fractional focal length change at one metre, default zero."}}
 LIGHT = {"direction": array(number(-1, 1)), "power": number(0, 32),
          "area_position":{**XYZ,"description":"Centre of the area light in world metres. Set area_radius above zero."},
@@ -206,8 +206,8 @@ COPIES = record({"count": {**number(1,4000,"integer"),"description":"How many in
 WAY = record({**WAY, "step": {**XYZ,"description":"Metres [x, y, z] it moves on the way. With around it climbs."},
               "turn": {**WAY["turn"],"description":"Degrees, counterclockwise from above. With around the default is once round, 360."},
               "along": {**WAY["along"],"description":"Points it passes at an even pace, from where it is to the last one. An object turns its front, -y, to the way ahead."},
-              "around": {"anyOf":[XYZ,{"type":"string"}],"description":"Go round the upright line through a point, or round an object by name while it moves."},
-              "follow": {"type":"string","description":"Go wherever this object goes, at the distance there was at the key before."}})
+              "around": {"anyOf":[XYZ,{"type":"string"}],"description":"Go round the upright line through a point, or round an object by name while it moves, such as hero or hero.head."},
+              "follow": {"type":"string","description":"Go wherever this object goes, at the distance there was at the key before. Also a part of somebody, such as hero.head."}})
 OBJECT = {**TRANSFORM, "material": {"type": "string", "pattern": ID},
           "copies": {"anyOf":[COPIES, array(COPIES,1,3)], "description":"Say a thing once and how it repeats: {\"count\": 7, \"step\": [0, 3.4, 0]} is a row, {\"count\": 12, \"around\": [0, 0, 0]} a ring, {\"count\": 40, \"along\": [[6, 0, 0], [6, 9, 0]]} a path. The first copy, 0, stands as written. A list repeats again what the one before made: a row of rows is a grid. Hundreds cost little."},
           "except": {**mapping({"anyOf":[{"type":"object"},{"type":"boolean","enum":[False]}],"description":"Fields for this copy, or false to leave it out"},128,r"^\d+(\.\d+)*$"), "description":"What is different about single copies, by number from 0: {\"3\": {\"material\": \"red\"}, \"5\": false}. false leaves a copy out. In a list of copies the number is 2.0, the last way last. Write a copy as if it were the first one. Tracks move one copy as objects.NAME.3.position."},
@@ -284,7 +284,8 @@ def check_way(name, way, data, path):
     own = parts[1] if parts[0] in ("objects","groups") else ""
     for word in ("around","follow"):
         if isinstance(way.get(word),str):
-            if not {*ways.members(data, way[word])}-{own}:
+            whose,_ = ways.under(way[word], ways.names(data))              # hero, or a part of somebody such as hero.head
+            if not whose or not {*ways.members(data, whose)}-{own}:
                 raise Problem(f"{path}.{word}", "Choose " + ", ".join(k for k in ways.names(data) if k != own))
             if parts[0] in ("objects","groups") and data.get("layout",{}).get(parts[1]):
                 raise Problem(f"{path}.{word}", "Inside a group or among copies give a point [x, y, z]. Move the whole group to follow a name")

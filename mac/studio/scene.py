@@ -1,12 +1,12 @@
 """Data-only shots. No evaluation of user code or paths."""
 from copy import deepcopy
 from dataclasses import dataclass
-from functools import lru_cache, partial
+from functools import lru_cache
 import math
 import numpy as np
 
 from ashen_core import Scene, Sun, Material
-from .focus import Attention, sharp
+from .focus import PARTS, Attention, lacks, part, point, sharp, split
 from .schema import check, Problem
 from .world import geometry, settle, Sparks
 from . import dynamics, ways
@@ -158,8 +158,8 @@ def check_axes(data):
 
 class Shot:
     def __init__(self, data, ready=None, apart=()):
-        self.written, self.asking = data, []
-        self.data = data = check(data, partial(ways.whereabouts, self), apart)       # as it is drawn, with every group and copy laid out
+        self.written, self.asking, self.spots = data, [], {}
+        self.data = data = check(data, self.where, apart)       # as it is drawn, with every group and copy laid out
         by_way = [v for v in data.get("tracks",{}).values() if isinstance(v,ways.Track)]
         if not by_way:
             self.check_views()
@@ -209,6 +209,12 @@ class Shot:
                     made.at(0, item.get("clip"), item.get("shapes"), item.get("pose"))
                 except (ValueError, TypeError) as e:
                     raise Problem(f"$.objects.{key}", str(e)) from None
+                for name in data.get("tracks",{}):                    # a face shape that moves has to be there as well
+                    if name.startswith(f"objects.{key}.shapes."):
+                        try:
+                            made.at(0, "none", {name[len(f"objects.{key}.shapes."):]:0})
+                        except ValueError as e:
+                            raise Problem("$.tracks."+data.get("said",{}).get(name,name), str(e)) from None
             elif item["shape"] == "place":
                 from .places import load
                 made = self.places[key] = load(item["place"])
@@ -272,15 +278,15 @@ class Shot:
         self.static = (not self.drops and not moving and all(item["shape"] not in ("person","figure","sparks",*dynamics.SHAPES) and not str(item.get("picture","")).lower().endswith(MOVIES)
                        for item in data["objects"].values()) and not any(
                        key.startswith(("objects.","groups.","materials.","light.direction","lamps.")) for key in data.get("tracks",{})))
-        self.has_focus = (any("focus" in view for view in [data["camera"],*data.get("views",{}).values()])
+        self.has_focus = (any(view.get("focus") for view in [data["camera"],*data.get("views",{}).values()])
                           or any(k.endswith(".focus") for k in data.get("tracks",{})))
-        words = [view["focus"] for view in [data["camera"],*data.get("views",{}).values()] if isinstance(view.get("focus"),str)]
+        words = {path:view["focus"] for path,view in [("camera",data["camera"]),*((f"views.{k}",v) for k,v in data.get("views",{}).items())] if isinstance(view.get("focus"),str)}
         self.soft = bool(words) and not any(k.endswith(".focus") for k in data.get("tracks",{}))      # the lens opens as far as looks right
         if words:
             self.attention = Attention(data)
             scene, camera = self.frame(0)
-            for word in words:
-                sharp(self,scene,camera,word,0)                   # a wrong name is told at once
+            for path,word in words.items():
+                sharp(self,scene,camera,word,0,f"$.{path}.focus")  # a wrong name is told at once
 
     def check_views(self):
         data = self.data
@@ -304,7 +310,7 @@ class Shot:
         p = pose(self.data, time)
         dynamics.apply_drops(self.drops,p,time)
         light = p["light"]
-        inside = next((k for k in self.places if not p["objects"][k].get("only")), None)
+        inside = next((k for k in self.places if (only := p["objects"][k].get("only")) is None or "room" in np.atleast_1d(only)), None)
         if inside and not light.get("area_radius"):                       # what the scene leaves out about its light, the picture tells
             told = self.places[inside].sunlight
             for word, v in dict(told, direction=rotate(*p["objects"][inside].get("rotation",())) @ told["direction"]).items():
@@ -323,7 +329,7 @@ class Shot:
         camera = dict(p["camera"] if view=="camera" else p["views"][view])
         focus = camera.pop("focus",None)
         word = focus if isinstance(focus,str) else None
-        scene.focus_m = None if word else focus
+        scene.focus_m = None if word else focus or None      # false keeps everything sharp
         breathing = 0 if word else camera.pop("breathing",0)
         camera.pop("breathing",None)
         if breathing:
@@ -334,13 +340,18 @@ class Shot:
             scene.objects = frozen.objects
             scene._static_token = frozen._static_token
             return self.focused(scene, self.lens(camera), word, time)
+        self.stand(scene, p, time, wind)
+        return self.focused(scene, self.lens(camera), word, time)
+
+    def stand(self, scene, p, time, wind, only=None):
+        """Put everything into a scene as it is posed at a moment, or only one thing."""
         materials = {k: Surface(**m) for k, m in p["materials"].items()}
         def transform(name):
             prop = p["objects"][name]
             matrix = rotate(*prop.get("rotation",()))*np.asarray(prop.get("scale",1))
             return np.asarray(prop.get("position",[0,0,0])),matrix
         shaped, modeled, shown = {}, {}, {}
-        for key, item in p["objects"].items():
+        for key, item in p["objects"].items() if only is None else [(only,p["objects"][only])]:
             mesh = self.meshes[key]
             if isinstance(mesh, Sparks):
                 mesh = mesh.at(time)
@@ -400,10 +411,14 @@ class Shot:
                 instance.joints = {k:instance.transform @ v+instance.position for k,v in mesh.joints.items()}
             if item["shape"] == "sculpture" and places:
                 instance.joints = {k:instance.transform @ v+instance.position for k,v in places.items()}
+            if item["shape"] == "sculpture" and len(parts) > 1:
+                instance.whole = np.concatenate([m.positions if hasattr(m,"rest") else m.positions[::max(1,len(m.positions)//2000)] for m in parts.values()]) @ instance.transform.T+instance.position
             if item["shape"] == "person":
                 from .person import rig
                 rig(instance)
                 dynamics.wet_shoes(instance,p)
+        if only is not None:                                              # one part of it knows where all the joints are
+            return ways.put(scene.objects[0],*ways.frames(self.data,only,p))
         for key, lamp in p.get("lamps",{}).items():
             if lamp.get("show"):
                 mesh, look, at, turn = bulb(**lamp)
@@ -431,13 +446,47 @@ class Shot:
                 if key in self.data["layout"]:
                     scene.objects[i] = ways.put(one, *ways.frames(self.data, key, p))
                     scene.objects[i].owner = key
-        return self.focused(scene, self.lens(camera), word, time)
 
     def found(self, scene, name):
         """What a name stands for: one thing, or everything in a group."""
         own = ways.members(self.data, name)
         mine = [o for k, o in zip(self.meshes, scene.objects) if any(k == n or k.startswith(n+".") for n in own)]
         return mine[0] if name in self.meshes and len(mine) == 1 else Several(mine)
+
+    def joints(self, name, one, detail, path):
+        """The joints of a thing, sure to have this part of it."""
+        own = getattr(one, "joints", None) or {}
+        if not part(own, detail):
+            parts = [k for k in ways.names(self.data) if k.startswith(name+".")]
+            raise Problem(path, f"{name} is several things. Say whose {detail}, such as {parts[0]}.{detail}" if name in self.data.get("groups",{}) and parts
+                          else f"{name} has copies. Say whose {detail} by its number, such as {name}.0.{detail}" if name in self.data.get("layout",{}) and not own
+                          else lacks(name, own, detail))
+        return own
+
+    def where(self, name, t):
+        """Where something is at a moment, for whatever goes with it: a thing, or a part of somebody such as hero.head."""
+        whole, detail = ways.under(name, ways.names(self.data))
+        if not detail:
+            return ways.whereabouts(self, name, t)
+        if (name,t) not in self.spots:
+            if whole in self.asking:
+                raise Problem("$.tracks", " follows ".join([*self.asking[self.asking.index(whole):],whole])+". Give one of them keys of its own")
+            many = ways.members(self.data, whole)
+            self.asking.append(whole)
+            try:
+                if many == [whole] and whole in self.meshes:              # posed with what it stands on and holds, and with nothing that may be following it
+                    person = self.data["objects"][whole].get("person",{})
+                    near = [*(f"objects.{k}." for k in (whole,person.get("ground"),*(g["prop"] for g in person.get("grasp",[]))) if k),
+                            *(f"groups.{k}." for k in self.data.get("layout",{}).get(whole,()) if isinstance(k,str))]
+                    p = pose(dict(self.data,tracks={k:v for k,v in self.data.get("tracks",{}).items() if k.startswith(("light.wind",*near))}),t)
+                    dynamics.apply_drops({k:v for k,v in self.drops.items() if f"objects.{k}." in near},p,t)
+                    one = self.stand(Scene(),p,t,p["light"].get("wind",[0.,0.]),whole)
+                else:
+                    one = None
+                self.spots[name,t] = point(self.joints(whole,one,detail,"$.tracks"),detail)
+            finally:
+                self.asking.pop()
+        return self.spots[name,t]
 
     def focused(self, scene, camera, word, time):
         if word:
@@ -472,6 +521,32 @@ def bounds(instance):
     return p.min(axis=0), p.max(axis=0)
 
 
+def around(shot, name, item, detail):
+    """The middle of a part of somebody and how far it reaches, for a camera to fit."""
+    joints, thing = shot.joints(name, item, detail, "subject"), shot.data["objects"].get(name,{})
+    if thing.get("shape") == "model" and detail in joints:                # the name of a bone says nothing about its size
+        return joints[detail], float(np.ptp(reached(item), axis=0).max())*.17
+    mine, word = part(joints, detail), split(detail)[1]
+    if f"{detail}.foot" in joints:                                       # all of somebody in a place
+        mine = [f"{detail}.middle",f"{detail}.foot"]
+        return joints[mine[0]], float(np.linalg.norm(joints[mine[0]]-joints[mine[1]]))*1.05
+    if word == "chest":
+        mine = [*mine,*part(joints,"head")]
+    scale = np.linalg.norm(item.transform,axis=0).max()
+    params, wide = thing.get("person",{}), {}
+    if thing.get("shape") == "person":
+        tall = params.get("height",1.75)*scale
+    elif bones := shot.meshes[name] if thing.get("shape") == "figure" else getattr(shot.sculptures.get(name),"bones",None):
+        tall = bones.height*scale                                        # its limbs know how thick they are
+        wide = {l.name+(f".{k}" if k else ""):r*scale for l in bones.limbs for k,r in enumerate(l.radii)}
+    else:
+        tall = float(np.ptp(reached(item)[:,2]))
+    points, wide = np.array([joints[k] for k in mine]), np.array([[wide.get(k,0)] for k in mine])
+    centre = ((points-wide).min(0)+(points+wide).max(0))*.5
+    size = PARTS.get(word,(None,.2))[1]*tall/1.75*(1+.2*params.get("style",0)*(word in ("head","chest")))
+    return centre, max(size, 1.2*float((np.linalg.norm(points-centre,axis=1)+wide[:,0]).max()))      # and a little for hair and clothes
+
+
 def reframe(shot, subject, time, occupancy, aspect):
     """Fit a sphere around a subject, preserving the view direction."""
     named, detail = ways.under(subject, ways.names(shot.data))
@@ -483,24 +558,8 @@ def reframe(shot, subject, time, occupancy, aspect):
         raise Problem("subject", "Choose " + ", ".join(shot.meshes))
     scene, camera = shot.frame(time)
     item = shot.found(scene, subject)
-    if detail and subject in shot.models:
-        if detail not in item.joints:
-            raise Problem("subject", f"{subject} has no bone called {detail}. Here: "+", ".join(list(item.joints)[:40] or ["none"]))
-        centre, radius = item.joints[detail], float(np.ptp(reached(item), axis=0).max())*.17
-    elif detail:
-        if not hasattr(item, "joints") or detail not in ("head","chest","left_hand","right_hand"):
-            raise Problem("subject", "Use a whole object, PERSON.head, PERSON.chest, PERSON.left_hand or PERSON.right_hand")
-        joints = item.joints
-        centre = joints["head"].copy()
-        if detail == "chest":
-            centre = (centre + joints["chest"])*.5
-        params = shot.data["objects"][subject].get("person",{})
-        scale = np.linalg.norm(item.transform,axis=0).max()*params.get("height",1.75)/1.75
-        radius = (.155 if detail=="head" else .31)*scale*(1+.2*params.get("style",0))
-        if detail.endswith("_hand"):
-            side = detail.split("_")[0]
-            centre = joints[side+"_palm"]
-            radius = .138*scale
+    if detail:
+        centre, radius = around(shot, subject, item, detail)
     else:
         lo, hi = bounds(item)
         centre = (lo+hi)*.5

@@ -29,6 +29,12 @@ EXAMPLES = {
     "picture": 's.picture("/path/to/poster.jpg", (0, 1, .5), 1.6, glow=1)',
     "water": "s.water(0)",
 }
+OWN = {"u": ("How far the shot has come, from 0 at its start to 1 at its end.", "s.camera((2-4*s.u, -8, 1.8), (0, 0, 1))"),
+       "t": ("The time in seconds, the same t that build gets.", 's.add("sphere", pos=(0, 0, 1+.2*s.t))'),
+       "duration": ("How long the shot lasts in seconds, from DURATION.", "left = s.duration-s.t"),
+       "scene": ("The Core scene behind the shot, for what has no call of its own. scene.objects lists all that was added.", "s.scene.objects[-1].casts_shadow = False"),
+       "view": ("The camera as it stands now, with eye, target, fov, near, far and roll.", "x, y, z = s.view.eye"),
+       "meshes": ("Every mesh so far by the name of its object.", 'points = s.meshes["planet"].positions')}
 SHOT = {
     "DURATION": "How long the shot lasts, in seconds. DURATION = 6",
     "ASPECT": 'wide, square or portrait. ASPECT = "wide"',
@@ -45,7 +51,7 @@ ALIKE = {"word": "text title", "words": "text title", "letter": "text", "logo": 
          "photo": "picture", "image": "picture", "jpg": "picture", "png": "picture", "screen": "picture glow", "video": "movie film", "blur": "focus aperture lens",
          "bokeh": "focus aperture lens", "dof": "focus aperture lens", "depth": "focus aperture", "glow": "emission bloom", "shine": "emission metallic roughness", "neon": "emission lamp",
          "fog": "fog air", "haze": "air fog", "beam": "air lamp", "hologram": "clear material", "transparent": "transmission clear glass", "see-through": "transmission clear glass",
-         "crowd": "swarm copies", "grass": "swarm move wind", "many": "swarm copies", "copies": "swarm", "instance": "swarm copies", "duplicate": "copies", "clone": "copies", "fence": "copies along", "follow": "tracks", "chase": "follow tracks", "human": "person sculpt", "character": "person sculpt bring",
+         "crowd": "swarm copies", "grass": "swarm move wind", "many": "swarm copies", "instance": "swarm copies", "duplicate": "copies", "clone": "copies", "fence": "copies along", "follow": "tracks", "chase": "follow tracks", "human": "person sculpt", "character": "person sculpt bring",
          "woman": "person sculpt", "man": "person sculpt", "talk": "speech mouth", "lipsync": "speech mouth", "walk": "motion route move", "fbx": "model", "glb": "model export", "gltf": "model export", "usdz": "export", "usd": "export", "blender": "export model", "unity": "export", "unreal": "export", "godot": "export", "threejs": "export", "iphone": "export usdz",
          "orbit": "around way", "circle": "around", "keyframe": "tracks", "row": "copies", "grid": "copies", "blocked": "seen hides", "occluded": "seen hides", "hidden": "seen hides", "cutoff": "found framing",
          "spectacles": "glasses", "eyeglasses": "glasses", "wrinkle": "skin age", "blemish": "skin", "freckle": "skin", "smoke": "smoke plume", "chimney": "smoke",
@@ -63,6 +69,7 @@ def words(text):
         for end in () if w == "glasses" else ("ings", "ing", "ies", "es", "s", "ed"):
             if len(w) > len(end)+3 and w.endswith(end) and not w.endswith("ss"):
                 w = w[:-len(end)]+("y" if end == "ies" else ""); break
+        if w.endswith("y") and len(w) > 3: w = w[:-1]+"i"               # copy and copies, body and bodies
         out.append(w.rstrip("e") if len(w) > 4 else w)
     return out
 
@@ -72,7 +79,9 @@ def shown(value):
 
 
 def method(name):
-    """How to call something on s, with a line that works."""
+    """How to use something on s, with a line that works."""
+    if name in OWN:
+        return {"name": "s."+name, "about": OWN[name][0], "example": OWN[name][1]}
     from .direct import Stage
     f = getattr(Stage, name)
     given, star = [], False
@@ -96,7 +105,9 @@ def method(name):
 
 def rang(schema):
     if "enum" in schema:
-        return "one of "+", ".join(map(str, schema["enum"]))
+        return "one of "+", ".join(map(str, schema["enum"])) if schema.get("type") != "boolean" else " or ".join(str(q).lower() for q in schema["enum"])
+    if "anyOf" in schema:
+        return " or ".join(dict.fromkeys(filter(None, map(rang, schema["anyOf"]))))
     if "minimum" in schema:
         return f"{schema['minimum']} to {schema.get('maximum', 'any')}"
     return schema.get("type", "")
@@ -107,12 +118,16 @@ def methods():
     return [k for k in vars(Stage) if k in EXAMPLES]
 
 
+def names():
+    """All that a shot can say after s."""
+    return [*methods(), *OWN]
+
+
 def shot():
     """Everything a Python shot can use, on one page."""
     about = {}
-    for name in methods():
-        q = method(name)
-        about["s."+name] = q["example"]
+    for name in names():
+        about["s."+name] = method(name)["example"]
     return {"file": 'DURATION = 6\n\ndef build(s, t):\n    s.camera((0, -5, 1.6), (0, 0, 1))\n    s.light()\n    s.add("sphere", "#d8a24a", (0, 0, 1+.2*t), .5, metallic=1)',
             "s": about, "beside build": SHOT, "more": "./run.sh agent describe s.text gives every argument. A question in plain words works too.",
             "draw": "./run.sh shot FILE.py preview --at 0"}
@@ -137,6 +152,8 @@ def library():
         out.append(("shot", "s."+name, f"{name} {name} {name} {q['call']} {q.get('about', '')} {' '.join(q.get('settings', ()))}", q))
     for name, text in SHOT.items():
         out.append(("shot", name, f"{name} {name} {text}", {"about": text}))
+    for name, (text, _) in OWN.items():
+        out.append(("shot", "s."+name, f"{name} {text}", method(name)))
     for name, entry in ACTIONS.items():
         out.append(("action", name, f"{name} {name} {name} {entry[0]}", {"about": entry[0], "more": f"./run.sh agent describe {name}"}))
         for field, q in inputs(name)["properties"].items():
@@ -203,7 +220,7 @@ def ask(question, most=4):
             break
         if per.get(kind, 0) < 2:
             per[kind] = per.get(kind, 0)+1
-            best.append({"where": kind, "name": name, **{k: v for k, v in answer.items() if k != "settings"}})
+            best.append({"where": "python shot" if kind == "shot" else kind, "name": name, **{k: v for k, v in answer.items() if k != "settings"}})
     if not best:
         return {"asked": question, "answers": [], "do": "Nothing here is called that. ./run.sh agent describe s lists what a shot can use, ./run.sh agent describe the actions."}
     return {"asked": question, "answers": best}
@@ -211,5 +228,5 @@ def ask(question, most=4):
 
 def missing(name):
     """What to say when a shot calls something s does not have."""
-    near = get_close_matches(name, methods(), 1, .6) or [q["name"][2:] for q in ask(name.replace("_", " "), 6)["answers"] if q["name"].startswith("s.")][:1]
-    return f"s has no {name}. "+(f"Closest is {method(near[0])['call']}, as in {EXAMPLES[near[0]]}" if near else "It has "+", ".join(methods()))
+    near = get_close_matches(name, methods(), 1, .6) or [k for q in ask(name.replace("_", " "), 6)["answers"] if (k := q["name"][2:]) in methods() and q["name"].startswith("s.")][:1]
+    return f"s has no {name}. "+(f"Closest is {method(near[0])['call']}, as in {EXAMPLES[near[0]]}" if near else "It has "+", ".join(names()))
