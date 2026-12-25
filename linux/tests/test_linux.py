@@ -231,6 +231,45 @@ class ShadowBatches(unittest.TestCase):
             s.scene._static_token = None
             np.testing.assert_array_equal(moved, r.render(s.scene, s.view))
 
+    def test_bulb_faces_match_individual_projections(self):
+        from ashen_core.renderer import _axes, _lamp_faces
+        to = np.random.default_rng(172).normal(size=(1024, 3))
+        directions = [axis*sign for axis in np.eye(3) for sign in (1, -1)]
+        for aim in (None, np.array([.6, 0, -.8, .7])):
+            faces = list(_lamp_faces(to, aim))
+            expected = directions if aim is None else [aim[:3]]
+            self.assertEqual(len(faces), len(expected))
+            for (way, right, up, wide, depth, across), direction in zip(faces, expected):
+                np.testing.assert_array_equal(way, direction)
+                np.testing.assert_array_equal((right, up), _axes(direction))
+                np.testing.assert_array_equal(depth, to @ direction)
+                np.testing.assert_array_equal(across, np.maximum(abs(to @ right), abs(to @ up)))
+
+    def test_lamp_color_reuses_depth_but_motion_redraws(self):
+        from unittest.mock import patch
+        from ashen_core import Renderer
+        stage = lighting_stage()
+        stage.light(power=0, ambient=.02)
+        stage.scene._static_token = object()
+
+        def draw(x, color, power):
+            stage.scene.lamps = []
+            stage.lamp((x,-.5,1.5), color, power=power)
+            return r.render(stage.scene, stage.view)
+
+        with Renderer(160,90,128,1,subframes=2) as r, patch.object(r, "_cast", wraps=r._cast) as cast:
+            r._work = 1  # Both subframes share one shadow sample.
+            first = draw(1, "#ff8822", 1)
+            self.assertEqual(cast.call_count, 6)
+            changed = draw(1, "#22ccff", 5)
+            self.assertEqual(cast.call_count, 6)
+            self.assertGreater(np.abs(first.astype(int)-changed).mean(), 1)
+            moved = draw(-1, "#22ccff", 5)
+            self.assertEqual(cast.call_count, 12)
+            stage.scene._static_token = None
+            np.testing.assert_array_equal(changed, draw(1, "#22ccff", 5))
+            np.testing.assert_array_equal(moved, draw(-1, "#22ccff", 5))
+
     def test_lamp_maps_follow_the_pose(self):
         from ashen_core import Renderer
         from ashen_core.renderer import ROW, ROWS
