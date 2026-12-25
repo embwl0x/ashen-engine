@@ -4,8 +4,8 @@ import SwiftUI
 
 /// A piece of SwiftUI that floats over the picture and is only as large as it looks.
 final class Float<Content: View>: NSHostingView<Content> {
-    var touch = true
-    override func hitTest(_ point: NSPoint) -> NSView? { touch && alphaValue > 0.1 ? super.hitTest(point) : nil }
+    var touch = true, solid = false                                  // solid: nothing behind it can be reached
+    override func hitTest(_ point: NSPoint) -> NSView? { touch && alphaValue > 0.1 ? super.hitTest(point) ?? (solid ? self : nil) : nil }
     override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }
     override var safeAreaInsets: NSEdgeInsets { .init() }            // it says itself where it stands
     override var mouseDownCanMoveWindow: Bool { false }
@@ -37,7 +37,8 @@ final class Room: NSView {
     private var works: [Work] = [], runs: [Running] = [], films: [Drawing] = []
     private enum On: Equatable { case nothing, take(String), live(String) }
     private var on = On.nothing, take: Take?, beside: Take?
-    private var newer = false, renews = UserDefaults.standard.bool(forKey: "renew")
+    private var news: Float<News>?, fresh: URL?, stop: () -> Void = {}                                          // the update and what it brought
+    private var renews = UserDefaults.standard.bool(forKey: "renew"), changing = false, held = false, unasked = false, spared: String?
     private var copiedFor: String?                     // the folder whose line was copied
     private var following = true { didSet { if looks.live != following { looks.live = following }; if following { looks.waiting = false } } }
     private let finer = Closer()
@@ -180,57 +181,182 @@ final class Room: NSView {
         }
     }
 
-    /// The next thing worth doing: the line for the agent while there is only the first film, or a newer engine.
+    /// The next thing worth doing: the line for the agent while there is only the first film.
     private func suggest() {
         let folder = looks.folder
-        let next: Offer? = newer ? .update : folder.map(Engine.isOlder) == true ? .renew : Engine.packed != nil && works.count == 1 && works[0].takes.count == 1 && folder != copiedFor ? .ask : nil
+        let next: Offer? = held ? .wait : Engine.packed != nil && works.count == 1 && works[0].takes.count == 1 && folder != copiedFor ? .ask : nil
         if looks.offer != next { looks.offer = next }
-        // After an update of the app the engine follows by itself, as soon as nothing is being drawn.
-        if next == .renew, renews, runs.isEmpty, films.isEmpty { renews = false; accept() }
-    }
-
-    /// Once a day, or when somebody asks in the menu.
-    func lookForUpdate() {
-        Update.look { [weak self] in if $0 == true { self?.newer = true; self?.suggest() } }
-    }
-    @objc func lookNow() {
-        Update.look(now: true) { [weak self] found in
-            self?.newer = found == true
-            self?.suggest()
-            if found != true { self?.say(found == nil ? "Could not reach the download page" : "This is the newest Ashen") }
-        }
-    }
-    @objc func lookDaily(_ item: NSMenuItem) {
-        Update.isDaily.toggle()
-        item.state = Update.isDaily ? .on : .off
+        proceed()
     }
 
     private func accept() {
         guard let folder = looks.folder else { return }
         switch looks.offer {
         case .ask: copyInvite(); copiedFor = folder; suggest()
-        case .renew:
-            guard runs.isEmpty, films.isEmpty else { say("When this is drawn"); return }
-            looks.offer = nil
-            looks.said = "Updating the engine…"
-            DispatchQueue.global(qos: .userInitiated).async {
-                let made = Result { try Engine.renew(folder) }
-                DispatchQueue.main.async { [self] in
-                    looks.said = nil
-                    if case .failure(let error) = made { say(error.localizedDescription) } else { say("The engine is up to date") }
-                    stage.clear(); open(folder)
-                }
-            }
-        case .update:
-            newer = false
-            looks.offer = nil
-            looks.said = "Getting the new Ashen…"
-            Update.install { [weak self] _ in
-                self?.say("That did not work. Here is the download page")
-                NSWorkspace.shared.open(Update.page)
-            }
+        case .wait: looks.step = .waiting; card()
         case nil: break
         }
+    }
+
+    // A newer Ashen: first the app, then the engine. Nothing that is being drawn is disturbed.
+
+    /// Every hour, when the Mac wakes and when somebody comes back to the app. `Update` knows when a day is over.
+    func keepLooking() {
+        looks.update = { [weak self] in self?.update() }
+        looks.later = { [weak self] in self?.later() }
+        looks.hush = { [weak self] in self?.hush() }
+        let hourly = Timer.scheduledTimer(withTimeInterval: 3600, repeats: true) { [weak self] _ in self?.lookForUpdate() }
+        hourly.tolerance = 300
+        NSWorkspace.shared.notificationCenter.addObserver(forName: NSWorkspace.didWakeNotification, object: nil, queue: .main) { [weak self] _ in
+            DispatchQueue.main.asyncAfter(deadline: .now()+15) { self?.lookForUpdate() }          // the network needs a moment too
+        }
+        if renews { looks.step = .engine; card() }
+        lookForUpdate()
+    }
+
+    func lookForUpdate() {
+        guard looks.step == nil, fresh == nil, !unasked, !looks.settling, pointed == nil else { return }
+        Update.look { [weak self] found in
+            guard let self, self.looks.step == nil, self.pointed == nil, case .newer(let newest) = found else { return }
+            self.looks.release = newest
+            if Update.isSilent { self.updateQuietly() } else { self.looks.step = .news; self.card() }
+        }
+    }
+    @objc func lookNow() {
+        if held { looks.step = .waiting; card(); return }
+        if unasked { stop(); stop = {}; unasked = false }
+        guard looks.step == nil else { return }
+        Update.look(now: true) { [weak self] found in
+            guard let self else { return }
+            switch found {
+            case .newer(let newest): self.looks.release = newest; self.looks.step = .news
+            case .same: self.looks.release = Engine.newest; self.looks.step = .done(nil)
+            case .nobody:
+                self.looks.again = { [weak self] in self?.looks.step = nil; self?.lookNow() }
+                self.looks.step = .failed("The download page is out of reach", "Check your internet connection. The Ashen you have keeps working.")
+            }
+            self.card()
+        }
+    }
+    @objc func lookDaily(_ item: NSMenuItem) { Update.isDaily.toggle(); item.state = Update.isDaily ? .on : .off }
+    @objc func updateSilently(_ item: NSMenuItem) { Update.isSilent.toggle(); item.state = Update.isSilent ? .on : .off }
+
+    /// Without a card until the new app is there. What fails is tried again later.
+    private func updateQuietly() {
+        unasked = true
+        stop = Update.fetch({ _ in }, { [weak self] made in
+            guard let self else { return }
+            guard self.unasked else { if case .success(let app) = made { Update.forget(app) }; return }
+            if case .success(let app) = made { self.fresh = app; self.proceed() } else { self.unasked = false; Update.again() }
+        })
+    }
+
+    private func update() {
+        looks.step = .getting(0)
+        card()
+        stop = Update.fetch({ [weak self] part in
+            guard let self, case .getting(let now) = self.looks.step, part-now >= 0.01 || part == 1 else { return }
+            self.looks.step = .getting(part)
+        }, { [weak self] made in
+            guard let self else { return }
+            guard case .getting = self.looks.step else { if case .success(let app) = made { Update.forget(app) }; return }          // Later was quicker
+            switch made {
+            case .success(let app): self.fresh = app; self.proceed()
+            case .failure(let error): self.failed("The update did not come through", "\(error.localizedDescription) The Ashen you have is as it was and keeps working.") { [weak self] in self?.update() }
+            }
+        })
+    }
+
+    private func failed(_ title: String, _ why: String, _ again: @escaping () -> Void) {
+        looks.again = again
+        looks.step = .failed(title, why)
+        card()
+    }
+
+    /// Go on with whatever is next, or wait until nothing is drawn and nobody types.
+    private func proceed() {
+        guard !changing, !looks.settling, fresh != nil || renews || looks.folder.map(Engine.isOlder) == true && looks.folder != spared else { return }
+        if fresh == nil, let step = looks.step, step != .engine, step != .waiting { return }          // one thing at a time
+        guard let folder = looks.folder else { renews = false; if fresh != nil { change() } else { looks.release = Engine.newest; looks.step = .done(nil); card() }; return }
+        changing = true
+        library.drawing { [weak self] busy in
+            guard let self else { return }
+            self.changing = false
+            guard folder == self.looks.folder else { return self.proceed() }
+            if busy || self.pointed != nil {
+                if self.fresh == nil { self.looks.release = Engine.newest }
+                if !self.held { self.held = true; self.looks.offer = .wait; if !self.unasked { self.looks.step = .waiting; self.card() } }
+                return
+            }
+            if self.held { self.held = false; self.suggest(); return }
+            if self.fresh != nil { self.change() } else if Engine.isOlder(folder) { self.renew(folder) } else {
+                self.renews = false
+                self.looks.release = Engine.newest
+                self.looks.step = .done(Engine.isOurs(folder) ? nil : "This folder has an engine of its own. Your agent updates it with ./run.sh update.")
+                self.card()
+            }
+        }
+    }
+
+    private func change() {
+        guard let app = fresh else { return }
+        fresh = nil
+        changing = true
+        looks.step = .getting(1)
+        card()
+        Update.change(to: app) { [weak self] error in
+            self?.changing = false
+            self?.failed("The update did not come through", error.localizedDescription) { [weak self] in self?.update() }
+        }
+    }
+
+    private func renew(_ folder: String) {
+        changing = true
+        looks.step = .engine
+        card()
+        DispatchQueue.global(qos: .userInitiated).async {
+            let made = Result { try Engine.renew(folder) }
+            DispatchQueue.main.async { [self] in
+                changing = false; renews = false
+                switch made {
+                case .success(let kept): looks.release = Engine.newest; looks.step = .done(nil, kept); card()
+                case .failure(let error):
+                    spared = folder
+                    failed("The engine could not be updated", "\(error.localizedDescription) The one you have is as it was and keeps working.") { [weak self] in self?.spared = nil; self?.looks.step = .engine; self?.proceed() }
+                }
+            }
+        }
+    }
+
+    private func later() {
+        stop(); stop = {}
+        if let app = fresh { Update.forget(app); fresh = nil }
+        if looks.folder.map(Engine.isOlder) == true { spared = looks.folder }
+        renews = false; held = false; unasked = false
+        Update.later()
+        hush()
+        suggest()
+    }
+
+    private func hush() {
+        looks.step = nil
+        news?.touch = false
+        window?.makeFirstResponder(stage)
+    }
+
+    /// The card stands over everything else.
+    private func card() {
+        if news == nil {
+            let n = Float(rootView: News(face: looks))
+            n.sizingOptions = []
+            n.solid = true
+            n.frame = bounds; n.autoresizingMask = [.width, .height]
+            news = n
+        }
+        unpoint()
+        news!.touch = true
+        addSubview(news!, positioned: .above, relativeTo: nil)
+        window?.makeFirstResponder(news)
     }
 
     private func empty(_ yes: Bool) {
@@ -259,6 +385,7 @@ final class Room: NSView {
         else if let now = take, find(now.path) == nil, let newest {                                // someone took it away
             if following { self.newest() } else { show(newest, .arrive) }
         }
+        else if new.isEmpty, following, case .take = on, let now = take, let newest, newest.path != now.path, newest.date > now.date { show(newest, .arrive) }   // made while the app was closed
         else if !new.isEmpty, let fresh = works.flatMap({ $0.takes.prefix(new.count) }).filter({ new.contains($0.path) && !$0.isCheck }).max(by: { $0.date < $1.date }) {
             if following || on == .live(fresh.path) { arrive(fresh) } else { looks.waiting = true }
         }
@@ -385,6 +512,7 @@ final class Room: NSView {
             } }
         }
         for r in runs where r.piece == nil && r.pictured > 0 { strip.grow("live:"+r.folder, at: r.progress*0.999, path: r.picture) }
+        if runs.isEmpty, films.isEmpty { proceed() }
     }
 
     private func watch(_ id: String) {
@@ -570,7 +698,7 @@ final class Room: NSView {
 
     private func point(_ at: CGPoint, _ p: CGPoint) {
         if pointed != nil || at.x < 0 { let busy = pointed != nil; unpoint(); if busy || at.x < 0 { return } }
-        guard let take = stage.pane(at: p)?.take else { return }
+        guard looks.step == nil, let take = stage.pane(at: p)?.take else { return }
         var second: Double?
         if take.isFilm {
             if looks.playing { looks.playing = false; stage.play(false) }
@@ -603,7 +731,7 @@ final class Room: NSView {
     private func unpoint() {
         mark = nil
         spot.isHidden = true
-        if let pointed { pointed.removeFromSuperview(); self.pointed = nil; window?.makeFirstResponder(stage) }
+        if let pointed { pointed.removeFromSuperview(); self.pointed = nil; window?.makeFirstResponder(stage); if held { proceed() } else { lookForUpdate() } }
     }
 
     private func send() {
@@ -662,7 +790,7 @@ final class Room: NSView {
 
     func chrome(_ yes: Bool, for seconds: Double = 2.4) {
         hide?.invalidate()
-        if yes, welcome == nil, !works.isEmpty || !growing().isEmpty {
+        if yes, welcome == nil, looks.step == nil, !works.isEmpty || !growing().isEmpty {
             hide = .scheduledTimer(withTimeInterval: seconds, repeats: false) { [weak self] _ in self?.rest() }
             if bright { return }
             bright = true; looks.bright = true

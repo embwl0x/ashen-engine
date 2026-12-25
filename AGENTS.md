@@ -45,7 +45,7 @@ Check `./run.sh agent capabilities` or MCP `ashen_capabilities` for GPU support.
 | One Python timeline with several shots | [Astra 6.3](ASTRA.md) shows the five shots, render flags and edit points. Use the local CLI for Python. Preview at 4.95 seconds to check the mechanism. |
 | Original Bridge flight | `./run.sh photo` for the arch and `./run.sh full --fps 60` for the movie. [Bridge guide](MAC.md#bridge) |
 
-Replace `SCENE` with a `.json` path, a saved revision or a name from `./run.sh agent describe`. For Python replace `FILE.py` with the trusted script path. The examples below ship in Studio Director. If a requested example is missing, [update the installation](ONBOARDING.md#2-get-the-engine). Keep the original takes and use their scene files for revisions.
+Replace `SCENE` with a `.json` path, a saved revision or a name from `./run.sh agent describe`. For Python replace `FILE.py` with the trusted script path. The examples below ship in Studio Director. If a requested example is missing, run `./run.sh update`. It keeps takes and the user's own files. Offer it too when an answer has `update` in it. Keep the original takes and use their scene files for revisions.
 
 | Starting point | Discover one control | Review |
 | --- | --- | --- |

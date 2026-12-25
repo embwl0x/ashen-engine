@@ -21,6 +21,7 @@ if [[ -n $(git status --porcelain -- docs/engine/README.md "${paths[@]}") ]]; th
     git status --short -- docs/engine/README.md "${paths[@]}" >&2
     exit 1
 fi
-git archive --format=zip --prefix=ashen-engine/ --add-file=docs/engine/README.md \
+source tools/package-version.sh docs/engine/README.md
+git archive --format=zip --prefix=ashen-engine/ --add-file=docs/engine/README.md --add-file="$own/.ashen-app" --add-file="$own/.ashen-files" \
     --output="$output" HEAD -- "${paths[@]}"
 shasum -a 256 "$output"

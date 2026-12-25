@@ -96,8 +96,10 @@ final class Strip: NSView {
 
     override func layout() {
         super.layout()
+        let other = scroller.frame.width != bounds.width
         scroller.frame = bounds
         lay(false)
+        if other { reveal(false) }
     }
 
     // What is in it.

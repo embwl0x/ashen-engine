@@ -253,6 +253,11 @@ final class Library {
         }
     }
 
+    /// Whether anything is being drawn at this moment.
+    func drawing(_ done: @escaping (Bool) -> Void) {
+        queue.async { [self] in look(); let busy = !runs.isEmpty || !films.isEmpty; DispatchQueue.main.async { done(busy) } }
+    }
+
     /// Whether the process that wrote this is still the one that runs.
     private static func lives(_ pid: Int32, since: Double) -> Bool {
         var info = kinfo_proc(), size = MemoryLayout<kinfo_proc>.stride

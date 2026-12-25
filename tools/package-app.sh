@@ -1,7 +1,8 @@
 #!/bin/bash
 # Make the Mac DMG: Ashen.app with the committed engine, its own Python and its built renderer inside.
 #   bash tools/package-app.sh OUTPUT.dmg
-# Beside it go Ashen-Mac-App.aar and .json, with which an installed app updates itself.
+# Beside it go Ashen-Mac-App.aar and .json, with which an installed app and ./run.sh update get a newer Ashen. Put both into
+# the release under these names. tools/news.txt holds what they say about it: the name in the first line, then a line for each thing.
 # Sign it with SIGN="Developer ID Application: …" and have Apple check it with NOTARY=KEYCHAIN_PROFILE.
 set -euo pipefail
 cd "$(dirname "$0")/.."
@@ -11,14 +12,14 @@ output="$(cd "$(dirname "$output")" && pwd -P)/$(basename "$output")"
 sign=${SIGN:--}
 stamp=(--timestamp=none); [[ $sign == - ]] || stamp=(--timestamp --options runtime)
 root=$PWD
-version="$(git log -1 --format=%cd --date=format:%Y.%m.%d.%H%M)-$(git rev-parse --short HEAD)"
 work=$(cd "$(mktemp -d "${TMPDIR:-/tmp}/ashen-app.XXXXXXXX")" && pwd -P)
 trap 'rm -rf "$work"' EXIT
 
-echo "Engine $version" >&2
 bash tools/package-mac.sh "$work/engine.zip" >/dev/null
 unzip -q "$work/engine.zip" -d "$work"
 engine="$work/ashen-engine"
+version=$(cat "$engine/.ashen-app")
+echo "Engine $version" >&2
 cd "$engine"
 
 # A Python that runs from wherever the folder is: no virtual environment, only a link beside it.
@@ -54,7 +55,6 @@ mkdir "$work/disk"
 mv .build/Ashen.app "$app"
 rm -f .build/app.key
 rm -rf takes
-printf '%s\n' "$version" > .ashen-app
 
 # Nothing of the Mac this was made on goes along.
 if grep -rlaF -e "$HOME" -e "$work" -e "$USER" . "$app"; then echo 'These files name this Mac.' >&2; exit 1; fi
@@ -70,6 +70,7 @@ codesign --force --sign "$sign" "${stamp[@]}" --entitlements "$root/tools/dmg/py
 aa archive -a lzma -d "$engine" -o "$app/Contents/Resources/Engine.aar"
 plist="$app/Contents/Info.plist"
 plutil -insert AshenEngine -string "$version" "$plist"
+plutil -insert AshenName -string "$(sed -n 1p "$root/tools/news.txt")" "$plist"
 plutil -replace CFBundleVersion -string "$(git -C "$root" rev-list --count HEAD)" "$plist"
 codesign --force --sign "$sign" "${stamp[@]}" "$app"
 codesign --verify --strict "$app"
@@ -83,7 +84,13 @@ fi
 # What the app fetches when it updates itself. These two go into the release beside the DMG.
 parts="$(dirname "$output")/Ashen-Mac-App"
 aa archive -a lz4 -d "$work/disk" -o "$parts.aar"
-printf '{"version": "%s"}\n' "$version" > "$parts.json"
+/usr/bin/python3 - "$version" "$parts.aar" "$root/tools/news.txt" > "$parts.json" <<'END'
+import hashlib, json, os, sys
+version, app, news = sys.argv[1:]
+name, *lines = [line.strip() for line in open(news, encoding="utf-8") if line.strip()]
+with open(app, "rb") as file:
+    print(json.dumps({"version": version, "name": name, "news": lines, "sha256": {os.path.basename(app): hashlib.sha256(file.read()).hexdigest()}}, indent=1))
+END
 
 command uv tool run --quiet --from dmgbuild==1.6.5 dmgbuild -s "$root/tools/dmg/layout.py" -D app="$app" -D art="$root/tools/dmg" Ashen "$output" >&2
 if [[ $sign != - ]]; then codesign --force --sign "$sign" --timestamp "$output"; fi

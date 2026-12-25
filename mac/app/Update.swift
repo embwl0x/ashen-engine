@@ -4,51 +4,110 @@ import Security
 /// A newer Ashen. This is the only place that goes online, and only in the app people download: once a day it reads a
 /// small file from the newest release. It sends nothing about the person or their work. The menu turns it off.
 enum Update {
-    struct Newest: Decodable { let version: String }
-    static let page = URL(string: "https://github.com/embwl0x/ashen-engine/releases/latest")!
-    private static let files = page.absoluteString+"/download/Ashen-Mac-App"
+    /// What a release says about itself.
+    struct Newest: Codable, Equatable { var version: String, name: String?, news: [String]? }
+    enum Found { case newer(Newest), same, nobody }
 
+    static let page = URL(string: "https://github.com/embwl0x/ashen-engine/releases/latest")!
+    /// Where a release lies. Another place can be named to try one before it is out. The new app has to be signed by the same maker either way.
+    private static let files = (ProcessInfo.processInfo.environment["ASHEN_RELEASE"] ?? page.absoluteString+"/download")+"/Ashen-Mac-App"
+    private static let memory = UserDefaults.standard, day = 86_400.0
+
+    /// The same switch as `./run.sh update off`.
+    private static let off = NSHomeDirectory()+"/.config/ashen/updates-off"
     static var isDaily: Bool {
-        get { UserDefaults.standard.object(forKey: "updates") as? Bool ?? true }
-        set { UserDefaults.standard.set(newValue, forKey: "updates") }
+        get { !FileManager.default.fileExists(atPath: off) }
+        set {
+            if newValue { try? FileManager.default.removeItem(atPath: off); return }
+            try? FileManager.default.createDirectory(atPath: (off as NSString).deletingLastPathComponent, withIntermediateDirectories: true)
+            FileManager.default.createFile(atPath: off, contents: nil)
+        }
     }
+    /// Without asking first.
+    static var isSilent: Bool {
+        get { memory.bool(forKey: "silent") }
+        set { memory.set(newValue, forKey: "silent") }
+    }
+
     private static let line: URLSession = {
         let how = URLSessionConfiguration.ephemeral
-        how.httpAdditionalHeaders = ["User-Agent": "Ashen"]
-        how.allowsConstrainedNetworkAccess = false
+        how.httpAdditionalHeaders = ["User-Agent": "Ashen", "Accept-Language": "en"]
+        how.timeoutIntervalForRequest = 30
         return URLSession(configuration: how)
     }()
 
-    /// Whether there is a newer Ashen, or nil when nobody could say. Once a day unless `now`.
-    static func look(now: Bool = false, _ done: @escaping (Bool?) -> Void) {
-        let last = UserDefaults.standard.double(forKey: "looked"), time = Date().timeIntervalSince1970
-        guard let mine = Engine.version, now || isDaily && abs(time-last) > 86_400 else { return }
-        UserDefaults.standard.set(time, forKey: "looked")
-        line.dataTask(with: URLRequest(url: URL(string: files+".json")!, cachePolicy: .reloadIgnoringLocalCacheData)) { data, _, _ in
+    /// Whether it is time to look by itself: a day after the last answer, the next day after Later, and an hour after a try that reached nobody.
+    private static var isTime: Bool {
+        let now = Date().timeIntervalSince1970
+        func past(_ key: String, _ wait: Double) -> Bool { let then = memory.double(forKey: key); return then > now+2*day || now >= then+wait }
+        return isDaily && past("looked", day) && past("later", 0) && past("tried", 3600)
+    }
+
+    static func look(now: Bool = false, _ done: @escaping (Found) -> Void) {
+        guard let mine = Engine.version, now || isTime else { return }
+        memory.set(Date().timeIntervalSince1970, forKey: "tried")
+        var ask = URLRequest(url: URL(string: files+".json")!, cachePolicy: .reloadIgnoringLocalCacheData)
+        ask.allowsConstrainedNetworkAccess = now
+        line.dataTask(with: ask) { data, _, _ in
             let newest = data.flatMap { try? JSONDecoder().decode(Newest.self, from: $0) }
-            DispatchQueue.main.async { done(newest.map { $0.version > mine }) }
+            DispatchQueue.main.async {
+                guard let newest else { return done(.nobody) }
+                memory.removeObject(forKey: "tried")
+                if newest.version > mine { return done(.newer(newest)) }          // not noted, so it is there again when the app opens again without an answer
+                memory.set(Date().timeIntervalSince1970, forKey: "looked")
+                done(.same)
+            }
         }.resume()
     }
 
-    /// Fetch the newer app, make sure it comes from the same maker, put it where this one is and start it.
-    static func install(_ failed: @escaping (Error) -> Void) {
-        line.downloadTask(with: URL(string: files+".aar")!) { file, answer, error in
-            do {
-                guard let file, (answer as? HTTPURLResponse)?.statusCode ?? 200 == 200 else { throw error ?? URLError(.badServerResponse) }
-                let here = Bundle.main.bundleURL
-                let folder = try Engine.unpack(file.path, beside: here.path)
-                defer { try? FileManager.default.removeItem(atPath: folder) }
-                let fresh = URL(fileURLWithPath: folder+"/Ashen.app")
-                try check(fresh)
-                _ = try FileManager.default.replaceItemAt(here, withItemAt: fresh)
-                DispatchQueue.main.async {
-                    let how = NSWorkspace.OpenConfiguration()
-                    how.createsNewApplicationInstance = true
-                    how.arguments = ["-renew", "YES"]          // and the engine right after
-                    NSWorkspace.shared.openApplication(at: here, configuration: how) { _, _ in DispatchQueue.main.async { NSApp.terminate(nil) } }
+    /// In an hour.
+    static func again() { memory.set(Date().timeIntervalSince1970, forKey: "tried") }
+
+    /// Not today. The next look is tomorrow morning at the earliest.
+    static func later() {
+        let morning = Calendar.current.startOfDay(for: Date()).addingTimeInterval(day+6*3600)
+        memory.set(morning.timeIntervalSince1970, forKey: "later")
+    }
+
+    /// Fetch the newer app and make sure it is whole and from the same maker. `done` gets it, beside the one that runs.
+    static func fetch(_ progress: @escaping (Double) -> Void, _ done: @escaping (Result<URL, Error>) -> Void) -> () -> Void {
+        let here = Bundle.main.bundleURL
+        guard FileManager.default.isWritableFile(atPath: here.deletingLastPathComponent().path), !here.path.contains("/AppTranslocation/") else {
+            done(.failure(Trouble("Ashen cannot replace itself where it is now. Move it to your Applications folder and open it there.")))
+            return {}
+        }
+        let task = line.downloadTask(with: URL(string: files+".aar")!) { file, answer, error in
+            let made = Result { () throws -> URL in
+                guard let file, (answer as? HTTPURLResponse)?.statusCode ?? 200 == 200 else {
+                    throw Trouble(error == nil ? "The new Ashen is not on the download page yet." : "The download stopped. Check your internet connection.")
                 }
-            } catch { DispatchQueue.main.async { failed(error) } }
-        }.resume()
+                guard let folder = try? Engine.unpack(file.path, beside: here.path) else { throw Trouble("The download did not arrive whole.") }
+                let fresh = URL(fileURLWithPath: folder+"/Ashen.app")
+                do { try check(fresh) } catch { try? FileManager.default.removeItem(atPath: folder); throw error }
+                return fresh
+            }
+            DispatchQueue.main.async { watch = nil; done(made) }
+        }
+        watch = task.progress.observe(\.fractionCompleted) { p, _ in let now = p.fractionCompleted; DispatchQueue.main.async { progress(now) } }
+        task.resume()
+        return { task.cancel() }
+    }
+    private static var watch: NSKeyValueObservation?
+
+    static func forget(_ fresh: URL) { try? FileManager.default.removeItem(at: fresh.deletingLastPathComponent()) }
+
+    /// Put the new app where this one is and start it. It goes on with the engine.
+    static func change(to fresh: URL, _ failed: @escaping (Error) -> Void) {
+        let here = Bundle.main.bundleURL
+        do { _ = try FileManager.default.replaceItemAt(here, withItemAt: fresh) } catch { forget(fresh); return failed(error) }
+        forget(fresh)
+        let how = NSWorkspace.OpenConfiguration()
+        how.createsNewApplicationInstance = true
+        how.activates = NSApp.isActive
+        how.arguments = ["-renew", "YES"]
+        NSWorkspace.shared.openApplication(at: here, configuration: how) { _, error in
+            DispatchQueue.main.async { if error == nil { NSApp.terminate(nil) } else { failed(Trouble("The new Ashen is in place. Quit this one and open it again.")) } }
+        }
     }
 
     /// The new app has to be whole, signed by whoever signed this one, and newer.
@@ -59,6 +118,13 @@ enum Update {
               SecCodeCopyDesignatedRequirement(mine, [], &rule) == errSecSuccess, let rule,
               SecStaticCodeCreateWithPath(app as CFURL, [], &fresh) == errSecSuccess, let fresh,
               SecStaticCodeCheckValidity(fresh, strict, rule) == errSecSuccess,
-              let version = Bundle(url: app)?.object(forInfoDictionaryKey: "AshenEngine") as? String, version > Engine.version ?? "" else { throw CocoaError(.fileReadCorruptFile) }
+              let version = Bundle(url: app)?.object(forInfoDictionaryKey: "AshenEngine") as? String, version > Engine.version ?? ""
+        else { throw Trouble("The download is not the Ashen it should be, so it was thrown away.") }
     }
+}
+
+/// Something that went wrong, in words for the person.
+struct Trouble: LocalizedError {
+    let errorDescription: String?
+    init(_ words: String) { errorDescription = words }
 }
