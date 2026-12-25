@@ -571,7 +571,10 @@ class Renderer:
         if casts.any():
             low, high = (f.reduceat(vertices[:, :3], starts) for f in (np.minimum, np.maximum))
             spheres = np.column_stack(((low + high) / 2, np.linalg.norm(high - low, axis=1) / 2)).astype(float)
-            sun = _Sun(low[casts].min(axis=0), high[casts].max(axis=0), spheres * casts[:, None], sizes / 3 * casts)
+            # A zero sphere still counts toward the camera's near and far
+            # distances. Fit the sun maps to real casters only.
+            pick = slice(None) if casts.all() else casts
+            sun = _Sun(low[pick].min(axis=0), high[pick].max(axis=0), spheres[pick], sizes[pick] / 3)
         geometry = SimpleNamespace(vertices=vertices, extra=extra, starts=starts, sizes=sizes, casts=casts, glass=glass, shiny=shiny,
                                    paint=np.where(painted, owner, -1), paints=paints, spheres=spheres, sun=sun,
                                    shades=casts & (clear < .5))
@@ -790,6 +793,11 @@ class Renderer:
                tuple(eye), tuple(camera.target), camera.fov)
         if not i or self._sunlit != key:
             light, levels, within = initial if initial is not None and self._sun_parts == 1 else fit(part, self._sun_parts)
+            if len(within) != len(geometry.casts):
+                # Restore draw order for tile reuse and the shared caster pass.
+                membership = np.zeros(len(geometry.casts), within.dtype)
+                membership[geometry.casts] = within
+                within = membership
             active = tuple(k for k, level in enumerate(levels) if level[0])
             self._sun_atlas(len(active))
             row = self.shadow_target.height == self._shadow
