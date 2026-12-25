@@ -742,6 +742,35 @@ class ScreenLighting(unittest.TestCase):
                 # The next upload has no correction attribute.
                 np.testing.assert_array_equal(draw(0), reference)
 
+    def test_planar_mirror_keeps_small_and_distant_objects(self):
+        from ashen_core import Renderer
+        from studio.direct import Stage
+
+        def draw(height, scale):
+            s = Stage(0, 1)
+            s.camera((0, -4*scale, height + 1.37*scale), (0, 0, height), 44,
+                     near=.08*scale, far=128*scale)
+            s.light(direction=(0, -1, 1), power=0, ambient=0, fog=0, horizon=(0,)*3, zenith=(0,)*3)
+            s.scene.reflection_z = height
+            s.add("box", "#000000", (0, 0, height - .125*scale), (20*scale, 20*scale, .125*scale),
+                  roughness=.01, reflection=1, shadow=False)
+            for i in range(-2, 3):
+                s.add("box", "#ff4000", (i*.74*scale, 0, height), (.32*scale, .25*scale, 1.2*scale),
+                      emission=2)
+            return r.render(s.scene, s.view, shadows=False).astype(int)
+
+        for mode in ("raster", "gi"):
+            with self.subTest(mode=mode), Renderer(161, 91, 128, 1, lighting=mode, gi_samples=1,
+                                                   subframes=4, bloom=0) as r:
+                reference = draw(0, 1)
+                for height, scale in ((0, .001), (65536, 1/32), (65536.003, 1/32)):
+                    with self.subTest(height=height, scale=scale):
+                        image = draw(height, scale)
+                        self.assertGreater(np.count_nonzero(image[50:, :, 0] > 50), 900)
+                        if mode == "raster":
+                            self.assertLess(np.abs(image - reference).mean(), .05)
+                self.assertEqual(r.ctx.error, "GL_NO_ERROR")
+
     def test_distant_swarm_only_uploads_lost_precision(self):
         from unittest.mock import patch
         from ashen_core import renderer

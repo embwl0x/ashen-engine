@@ -58,6 +58,7 @@ layout(std140) uniform CoreView {
     vec4 cameraOrigin;
     mat4 localCamera;
     mat4 inverseLocalCamera;
+    vec4 localEyeAndPlane;
 } view;
 
 //// fragment
@@ -278,7 +279,7 @@ vec3 figureSurface(inout vec3 albedo, vec3 finish, vec3 n, vec3 v, vec3 light,
 
 // Keep depth differences and projection offsets close to the camera.
 vec3 coreLocalEye() {
-    return view.eyeAndPlane.xyz - view.cameraOrigin.xyz;
+    return view.localEyeAndPlane.xyz;
 }
 
 vec3 coreLocalAt(vec2 uv, float depth) {
@@ -786,7 +787,10 @@ void main() {
     vec3 px = dFdx(vCameraPoint), py = dFdy(vCameraPoint);
     float coverage = max(1.0, view.shutter.w);
     float footprint = sqrt(max(dot(px, px), dot(py, py)) / coverage);
-    if (mirrorMode < 0.0 && (p.z < view.eyeAndPlane.w + .002 || vReflection > 0.0))
+    // Exclude coplanar geometry without clipping a fixed strip above the
+    // mirror. Allow for interpolation error at the local plane height.
+    float plane = view.localEyeAndPlane.w;
+    if (mirrorMode < 0.0 && (vCameraPoint.z <= plane + 1e-6 * abs(plane) || vReflection > 0.0))
         discard;
     vec3 n = normalize(vNormal);
     vec3 eyeVector = coreLocalEye() - vCameraPoint;

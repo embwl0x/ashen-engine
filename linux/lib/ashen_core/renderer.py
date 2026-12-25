@@ -44,7 +44,7 @@ FILM = {"integrate": ("screen.vert", "integrate.frag"), "highlights": ("screen.v
 SCREEN = {"light": ("screen.vert", "light.frag"), "ao": ("screen.vert", "ao.frag"), "ssr": ("screen.vert", "ssr.frag"),
           "gi": ("screen.vert", "gi.frag"), "compose": ("screen.vert", "compose.frag")}
 SHARED = {"ssr.frag": ("trace",), "gi.frag": ("trace",), "air.frag": ("shadows",), "surface.frag": ("shadows", "thickness", "trace", "looking")}
-VIEW_VECTORS = 358
+VIEW_VECTORS = 359
 LAMPS, ROW, ROWS = 64, 8, 6  # lamps in a scene, and the lamp maps in one picture
 VERTEX = "3f 3f 3f 3f 1f 1f 1f 1f"
 ATTRIBUTES = ("point", "normal", "albedo", "finish", "reflection", "emission", "tag", "optics")
@@ -634,6 +634,8 @@ class Renderer:
             values[353] = matrix[:, 3] + matrix[:, :3] @ origin
             inverse[:3] -= origin[:, None] * inverse[3]
             values[354:358] = inverse.T
+            # Subtract before the float32 upload, including for the reflected eye.
+            values[358] = (*(position - origin), plane - origin[2])
             values[8:12] = light.T
             values[12:22] = [
                 (*position, plane), (*direction, scene.sun.power), (*color, scene.ambient),
