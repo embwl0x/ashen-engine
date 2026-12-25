@@ -6,6 +6,7 @@ two seconds and about 26 Mbps at 1080p30. FFmpeg comes from ASHEN_FFMPEG, the
 pinned imageio-ffmpeg build installed by ./run.sh, or the system PATH.
 """
 import argparse
+from fractions import Fraction
 from functools import cache
 import json
 import os
@@ -73,6 +74,49 @@ def command(destination, fps, width, height, codec="h264"):
                    "-movflags", "+faststart", "-f", "mp4", str(destination)]
 
 
+def _diagnostic(errors):
+    """Read the final diagnostic without loading a long log into memory."""
+    errors.seek(max(0, errors.tell() - 8192))
+    return errors.read(8192).decode(errors="replace").strip()
+
+
+def _verify(path, count, fps, width, height, codec):
+    """Check the staged video packets without decoding or retaining a frame index."""
+    args = [ffmpeg(), "-nostdin", "-v", "error", "-xerror", "-protocol_whitelist", "file,pipe",
+            "-copyts", "-i", str(path.absolute()), "-map", "0:V:0", "-c:v", "copy", "-f", "framecrc", "-"]
+    actual = 0
+    step = dimensions = encoded = None
+    mistimed = None
+    # These encoders write one packet per frame in presentation order (no B-frames).
+    with tempfile.TemporaryFile(dir=path.parent) as errors, subprocess.Popen(
+            args, stdout=subprocess.PIPE, stderr=errors) as probe:
+        for line in probe.stdout:
+            if line.startswith(b"#tb 0:"):
+                up, down = map(int, line.split()[-1].split(b"/"))
+                step = down / (up * float(Fraction(str(fps))))
+            elif line.startswith(b"#dimensions 0:"):
+                dimensions = line.split()[-1].decode()
+            elif line.startswith(b"#codec_id 0:"):
+                encoded = line.split()[-1].decode()
+            elif line.startswith(b"0,"):
+                pts, duration = map(int, line.split(b",", 4)[2:4])
+                # Allow one tick of rounding, never an entire frame.
+                if mistimed is None:
+                    tolerance = min(1, step/2) if step else 0
+                    if (not step or duration <= 0 or abs(pts - actual*step) > tolerance
+                            or abs(pts+duration - (actual+1)*step) > tolerance):
+                        mistimed = actual
+                actual += 1
+        if probe.wait():
+            raise RuntimeError(f"FFmpeg could not verify the movie. {_diagnostic(errors)}".strip())
+    if actual != count:
+        raise RuntimeError(f"FFmpeg wrote {actual} of {count} video frames.")
+    if mistimed is not None:
+        raise RuntimeError(f"Unexpected timing at video frame {mistimed}. Expected {fps} fps.")
+    if dimensions != f"{width}x{height}" or encoded != codec:
+        raise RuntimeError(f"Expected {width}x{height} {codec} video, got {dimensions} {encoded}.")
+
+
 def write(destination, frames, fps, width, height, codec="h264"):
     """Encode an iterable of top-down RGB8 frames and atomically publish the file."""
     destination = Path(destination)
@@ -111,12 +155,11 @@ def write(destination, frames, fps, width, height, codec="h264"):
                 except BrokenPipeError:
                     broken = True
             if process.wait() or broken or not count or not temp.is_file() or not temp.stat().st_size:
-                # Keep the final diagnostic without loading a long log into memory.
-                errors.seek(max(0, errors.tell() - 8192))
-                detail = errors.read(8192).decode(errors="replace").strip()
+                detail = _diagnostic(errors)
                 if broken and not detail:
                     detail = "The encoder stopped accepting frames early."
                 raise RuntimeError(f"FFmpeg could not write the movie. {detail}".strip())
+        _verify(temp, count, fps, width, height, codec)
         # Same filesystem. Never replace a movie that appeared during encoding.
         os.link(temp, destination)
     return destination
