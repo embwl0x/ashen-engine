@@ -710,7 +710,9 @@ SIDES = {"front": (0, 0), "right": (90, 0), "back": (180, 0), "left": (-90, 0), 
 
 
 def draw(shot, tile, at=0., lit=True):
+    from ashen_core.renderer import capabilities
     from .render import glimpse
+    lit = lit and capabilities()["ray_tracing"]          # a virtual Mac has no rays to bounce light with
     return glimpse(shot, at=at, size="hd", **(dict(quality="cinema", lighting="gi", subframes=8) if lit else dict(quality="film"))).resize((tile, tile), Image.LANCZOS)
 
 
