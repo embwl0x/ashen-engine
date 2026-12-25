@@ -29,12 +29,12 @@ from . import live, sound
 from .quality import CODECS, OPTIONS, PRESETS, resolve
 from .render import SIZE, dimensions
 from .schema import Problem, array, choice, number, record, validate
-from .shared import alone, copied, hold, long, put, read, said, short, slug, taken, whole
+from .shared import NEW, alone, copied, hold, long, put, read, said, short, slug, taken
 from .titles import PLACES, alike, over, title
 
 ROOT = Path(__file__).resolve().parents[2]
 FILMS = ROOT/"takes"/"films"
-BROUGHT = str(ROOT/".build"/"brought")+os.sep      # what Ashen made of a figure's files and can make again
+MADE = tuple(os.path.realpath(p)+os.sep for p in (ROOT/".build"/"brought", Path(tempfile.gettempdir())/"ashen-clay"))      # what Ashen made of a figure or a sculpture and can make again
 MOVIES = (".mp4", ".mov", ".m4v")
 PICTURES = (".jpg", ".jpeg", ".png", ".webp")
 SOUNDS = (".wav", ".mp3", ".m4a", ".aiff", ".aif", ".aac", ".flac", ".caf")
@@ -113,9 +113,9 @@ class Seen:
             if getattr(m, "__file__", None):
                 self.add(m.__file__)
         found = set(self.first)-self.wrote
-        away = tuple(str(Path(p).resolve())+os.sep for p in (sys.prefix, sys.base_prefix))+("/dev/", "/proc/", "/sys/", "/System/", "/usr/", "/Library/", "/private/var/", BROUGHT)
+        away = tuple(str(Path(p).resolve())+os.sep for p in (sys.prefix, sys.base_prefix))+("/dev/", "/proc/", "/sys/", "/System/", "/usr/", "/Library/", "/private/var/db/", *MADE)
         return sorted(p for p in found if not p.endswith(".pyc") and not p.startswith(away) and not os.path.realpath(p).startswith(away)
-                      and not os.path.isdir(p))
+                      and not os.path.isdir(p) and (self.first[p] is None or os.path.exists(p)))      # what came and went meanwhile is nobody's source
 
     def marks(self, files, folder):
         """What the files held when they were opened. One that somebody saved since counts as another, so the next run draws again."""
@@ -307,7 +307,7 @@ class Film:
     """film.json, checked and laid out in frames."""
 
     def __init__(self, folder, final=False, local=True, doc=None):
-        self.folder, self.final, self.local = Path(folder), final, local
+        self.folder, self.final, self.local, self.uses = Path(folder), final, local, []
         doc = self.doc = said(self.folder/"film.json") if doc is None else doc
         validate(doc, FILM, "film")
         self.fps = doc.get("fps", 60) if final else min(30, doc.get("fps", 60)) if doc.get("fps", 60) not in (50, 25) else 25
@@ -367,9 +367,16 @@ class Film:
         small_ones = {word: self.folder/f"{stem}-{word}.mp4" for word in ("share", "phone")}
         self.movie, self.copies = (whole, small_ones) if final else (self.folder/"draft.mp4", {})
         self.sheet = self.folder/("look-final.jpg" if final else "look.jpg")
-        for out in (self.movie, whole, *small_ones.values()):
-            if any(out.resolve() == Path(f).resolve() for f in (*self.heard, *(s["file"] for s in self.shots if "file" in s))):
-                raise Problem("film", f"The film itself will be {out.name}, and it uses a file of that name. Rename that file")
+        self.apart(self.movie, whole, *small_ones.values(), self.sheet)
+        for f in self.uses:
+            if f.resolve().is_relative_to(work := (self.folder/"pieces").resolve()) and re.fullmatch(NOTES, f.resolve().relative_to(work).parts[0], re.I):
+                raise Problem("film", f"Ashen keeps notes of its own in {f}, and the film uses that file. Give yours another place")
+
+    def apart(self, *made):
+        """Stop where something that Ashen makes would take the place of a file the film is made from."""
+        for out in made:
+            if out.exists() and any(out.samefile(f) for f in self.uses):
+                raise Problem("film", f"Ashen makes {out.name} itself, and the film uses a file of that name. Rename that file")
 
     def find(self, name, path):
         file = Path(name).expanduser()
@@ -378,6 +385,7 @@ class Film:
             raise Problem(path, f"Python shots and files outside of {self.folder} are for the command line. Use ./run.sh agent film")
         if not file.is_file():
             raise Problem(path, f"There is no {name} beside film.json. Put it in {self.folder}")
+        self.uses.append(file)
         return file
 
     def source(self, item, path):
@@ -533,7 +541,7 @@ class Film:
 def stands(note, folder):
     """Whether what a note was written about still stands: all that it was made from is as it was."""
     files = read(note).get("from")
-    return bool(files) and all(mark(long(p, folder)) == m for p, m in files.items() if not long(p, folder).startswith(BROUGHT))
+    return bool(files) and all(mark(long(p, folder)) == m for p, m in files.items() if not long(p, folder).startswith(MADE))
 
 
 class Piece:
@@ -933,16 +941,24 @@ def track(film, plan, cues):
 
 
 WORK = ".unfinished"                          # in `pieces`: what a run is making. Only the run that has lead.lock touches it
-SHEETS = ("look.jpg", "look-final.jpg", "near.jpg")
+NOTES = r"(last|now|draft|final)\.json|(lead|log)\.txt|(lead|wanted)\.lock|(seen-)?[0-9a-f]{20}\..+|"+re.escape(WORK)      # all else it writes in there
 
 
 def made_here(folder):
     """The names of what Ashen put into the folder of a film, which can be somebody's own folder."""
     if note := read(folder/".made.json"):
-        return set(note["files"])
-    # An older Ashen noted only its movies, in a folder that people delete. In takes/films the rest is Ashen's in any case.
+        return {*note["files"], "pieces"}
+    # An older Ashen noted only its movies, in a folder that people delete. Its sheets show that they are, and with each came a draft.
+    from .watch import drawn_here
     older = read(folder/"pieces"/"made.json").get("files", [])
-    return {*older, "draft.mp4", *SHEETS} if older or folder.resolve().parent == FILMS.resolve() else set()
+    sheets = [name for name in ("look.jpg", "look-final.jpg", "near.jpg") if drawn_here(folder/name)]
+    return {*(name for name in older if (folder/name).exists()), *sheets, *(["draft.mp4"] if "look.jpg" in sheets else []), *(["pieces"] if older else [])}
+
+
+def own(folder, *names, **more):
+    """Note what else in the folder of a film is Ashen's."""
+    with alone(folder/"pieces"/"made"):
+        write(folder/".made.json", {**read(folder/".made.json"), "files": sorted({*made_here(folder), *names}), **more})
 
 
 def free(file):
@@ -955,7 +971,7 @@ def publish(fresh, to):
     """Put something finished into the folder of a film."""
     with alone(to.parent/"pieces"/"made"):
         free(to)
-        write(to.parent/".made.json", {"files": sorted({*made_here(to.parent), to.name})})
+        own(to.parent, to.name)
         os.replace(fresh, to)
     return str(to)
 
@@ -1146,7 +1162,7 @@ def gallery(name, listing=False):
     """The folder of pictures a name stands for, or None. A film that already goes by a plain name comes first, and so
     does a list of shots for a folder that has no film of its pictures yet."""
     path = Path(name).expanduser()
-    if listing and not (_shown_as(path)/"film.json").is_file():
+    if listing and not read(_shown_as(path)/"film.json").get("shots"):
         return None
     if path.is_dir() and not (path/"film.json").is_file() and pictures_in(path)[0] and (
             "/" in name or not any((home/name/"film.json").is_file() for home in (FILMS, ROOT/"examples"))):
@@ -1154,8 +1170,19 @@ def gallery(name, listing=False):
 
 
 def _shown_as(pictures):
-    """Where the film of a folder of pictures lies. The pictures stay alone."""
-    return FILMS/slug(pictures.resolve().name, "pictures", 47, capitals=True)
+    """Where the film of a folder of pictures lies. The pictures stay alone. Where another film has the name, it gets a longer one."""
+    pictures = pictures.resolve()
+    name = slug(pictures.name, "pictures", 47, capitals=True)
+    longer = FILMS/f"{name[:38]}-{sha256(str(pictures).encode()).hexdigest()[:8]}"
+    return longer if (longer/"film.json").is_file() or not _shows(FILMS/name, pictures) else FILMS/name
+
+
+def _shows(film, pictures):
+    """Whether a film is the one of a folder of pictures, or still nobody's. An older one only tells by its shots."""
+    if source := read(film/".made.json").get("pictures"):
+        return source == str(pictures)
+    shots = read(film/"film.json").get("shots")
+    return not shots or any(Path(s["scene"]).parent == pictures for s in shots if isinstance(s, dict) and isinstance(s.get("scene"), str))
 
 
 def place(name, local=True, listing=False):
@@ -1199,6 +1226,8 @@ def advance(name, change=None, final=False, near=None, wait=None, stop=False, wa
     if local and folder.is_dir() and folder.parent != FILMS.resolve() and folder.parent != FILMS and not listed.exists() and not (change or {}).get("shots"):
         raise Problem("film", f"{folder} holds no film.json and no pictures. Pass a folder of pictures, or a name such as harbor for a new film. "
                               "To keep a film in this folder, list its shots with set, such as {\"shots\": [{\"scene\": \"open.json\"}]}")
+    if not work.is_dir() or {p.name for p in work.iterdir()}-{".film.lock", ".made.lock", ".DS_Store"}:
+        free(work)
     work.mkdir(parents=True, exist_ok=True)
     empty = lambda: not (listed.exists() and said(listed).get("shots"))
     pictures, left_out = pictures_in(given) if given and empty() else (None, None)
@@ -1212,13 +1241,17 @@ def advance(name, change=None, final=False, near=None, wait=None, stop=False, wa
     fresh = started = False
     asked, wanted = final, None
     with alone(work/"film", patience):                       # whoever changes, starts or stops a film does it by itself
+        if given and _shown_as(given) != folder:             # another folder took the name a moment ago
+            return advance(str(given), change, final, near, wait, stop, way, begins)
+        if not (folder/".made.json").is_file() or given and not read(folder/".made.json").get("pictures"):
+            own(folder, **({"pictures": str(given)} if given else {}))
         now = running(folder)
         if stop and now:
             end(folder, now)
         if local and folder == FILMS/name and not listed.exists() and (ROOT/"examples"/name/"film.json").is_file():
             copied(ROOT/"examples"/name, folder, "film.json", "pieces", "*.mp4", "*.jpg")
         if pictures and empty():
-            write(listed, validated(from_pictures(folder, pictures[:200])))
+            write(listed, validated({**from_pictures(folder, pictures[:200]), **{k: v for k, v in (said(listed) if listed.exists() else {}).items() if k != "shots"}}))
         if not listed.exists():
             write(listed, {"title": folder.name.replace("-", " ").replace("_", " ").title(), "shots": []})
         if change:
@@ -1273,16 +1306,19 @@ def advance(name, change=None, final=False, near=None, wait=None, stop=False, wa
                     "A scene can also be a built-in such as halo, or a movie.", example=EXAMPLE, next=go(set={"shots": [{"name": "open", "scene": "halo", "seconds": 3}]}))
     if near is not None:
         from . import watch
-        if not (seen := film.movie.is_file() and film or latest(folder, local)):
+        if not (movie := film.movie if film.movie.is_file() else latest(folder)):
             raise Problem("near", "Draw the film first, then look closer")
-        movie = seen.movie
         shot = next((s for s in answer["shots"] if s["name"] == near), None)
         if shot is None and second(str(near)) is None:
             raise Problem("near", "Give a second of the film or a shot: "+", ".join(s["name"] for s in answer["shots"]))
         look = folder/"near.jpg"
-        with whole(work/"near.jpg") as new:
-            watch.close(movie, new, shot=shot, at=None if shot else second(str(near)))
-        publish(work/"near.jpg", look)
+        film.apart(look)
+        fresh = work/f"{NEW}{os.urandom(6).hex()}-near.jpg"
+        try:
+            watch.close(movie, fresh, shot=shot, at=None if shot else second(str(near)))
+            publish(fresh, look)
+        finally:
+            fresh.unlink(missing_ok=True)
         return dict(answer, look=str(look), do="Look at the picture, change what is wrong and run next.", next=go(**more))
 
     if not (done or run):
@@ -1371,10 +1407,13 @@ def told(note, done):
     raise Problem(done["failed"]["path"], done["failed"]["message"])
 
 
-def latest(folder, local):
-    """The film as it was last drawn, small or finished."""
-    drawn = [f for f in (Film(folder, final, local) for final in (True, False)) if f.movie.is_file()] if (folder/"film.json").is_file() else []
-    return max(drawn, key=lambda f: f.movie.stat().st_mtime, default=None)
+def latest(folder):
+    """The movie of a film as it was last drawn, small or finished. It is found by its name, since to read the list of
+    shots can mean to run them."""
+    noted_ = (read(folder/"pieces"/f"{size}.json").get("movie") for size in ("final", "draft"))
+    names = {"draft.mp4", f"{folder.resolve().name}.mp4", f"{folder.resolve().name}.mov", *(Path(m).name for m in noted_ if m)}
+    drawn = [folder/name for name in names if (folder/name).is_file()] if (folder/"film.json").is_file() else []
+    return max(drawn, key=lambda f: f.stat().st_mtime, default=None)
 
 
 def of(movie, seconds):
@@ -1391,7 +1430,7 @@ def look(name, near=None, way="cli"):
     import media
     from . import watch
     from .agent import second
-    local, film, cues = way == "cli", None, ()
+    local, cues = way == "cli", ()
     if re.fullmatch(sound.TAKE["pattern"], name):
         movie = sound.from_take(ROOT/"takes", name)
         receipt = read(movie.parent/"receipt.json")
@@ -1400,10 +1439,9 @@ def look(name, near=None, way="cli"):
     elif local and Path(name).suffix.lower() in (*MOVIES, ".mkv", ".webm", ".avi"):
         movie = Path(name).expanduser().resolve()
     else:
-        film = latest(place(name, local), local)
-        if not film:
+        movie = latest(place(name, local))
+        if not movie:
             raise Problem("movie", f"There is no film called {name} yet. Pass the path of a movie, a take or a film")
-        movie = film.movie
     (ROOT/"takes").mkdir(exist_ok=True)
     folder = Path(tempfile.mkdtemp(prefix="watch-", dir=ROOT/"takes"))
     about = media.info(movie)
@@ -1413,7 +1451,7 @@ def look(name, near=None, way="cli"):
             raise Problem("near", "Give a second of the movie, such as 6.4")
         watch.close(movie, folder/"near.jpg", at=at)
         return dict(answer, look=str(folder/"near.jpg"))
-    known = of(movie, about["seconds"]) or film and facts(film, heard(film))
+    known = of(movie, about["seconds"])
     told_ = watch.film(movie, folder/"look.jpg", **(known or {"cues": cues}))
     fine = read(movie.parent/"film.json").get("fine", []) if known else ()
     found = told_["found"] = [f for f in told_["found"] if f["id"] not in fine][:12]

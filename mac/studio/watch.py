@@ -12,7 +12,7 @@ from .shared import font
 
 W, H = 240, 135                   # small enough to go through a film quickly, fine enough to see a pop
 WIDE = 1600
-INK, DIM, LINE, HOT = (236, 238, 242), (138, 146, 158), (46, 51, 60), (255, 92, 76)
+INK, DIM, LINE, HOT, DARK = (236, 238, 242), (138, 146, 158), (46, 51, 60), (255, 92, 76), (16, 18, 22)
 
 
 def clock(t):
@@ -375,7 +375,7 @@ def sheet(path, reel, shots, found, info, cues, title=""):
     label, gap, head, graph = 22, 6, 34, 150
     lines = -(-len(shots)//rows_of)
     tall = head+lines*(cell_h+label+gap)+graph+(len(pairs)*(cell_h+label+gap)+label if pairs else 0)
-    out = Image.new("RGB", (WIDE, tall), (16, 18, 22))
+    out = Image.new("RGB", (WIDE, tall), DARK)
     draw = ImageDraw.Draw(out)
     title = title or reel.path.stem
     draw.text((8, 7), title, fill=INK, font=font(18, title))
@@ -493,7 +493,7 @@ def close(path, look, *, shot=None, at=None):
     times = [min(max(t, 0), last) for t in times]
     w = 640 if about["width"] >= about["height"] else 360
     h = round(w*about["height"]/about["width"])
-    out = Image.new("RGB", (3*w, 3*h), (16, 18, 22))
+    out = Image.new("RGB", (3*w, 3*h), DARK)
     draw = ImageDraw.Draw(out)
     order = sorted(range(9), key=lambda k: times[k])
     options = dict(index=index) if index else {}
@@ -501,6 +501,18 @@ def close(path, look, *, shot=None, at=None):
         x, y = k % 3*w, k//3*h
         out.paste(Image.fromarray(image), (x, y))
         words = f"{times[k]:.3f} s"
-        draw.rectangle([x, y, x+draw.textlength(words, font=font(16))+12, y+24], fill=(16, 18, 22))
+        draw.rectangle([x, y, x+draw.textlength(words, font=font(16))+12, y+24], fill=DARK)
         draw.text((x+6, y+3), words, fill=INK, font=font(16))
     out.save(look, quality=90)
+
+
+def drawn_here(file):
+    """Whether a picture is a sheet from here: dark along its whole upper edge, or behind the time of each of nine frames."""
+    try:
+        with Image.open(file) as image:
+            a = np.asarray(image.convert("RGB"), int)
+    except (OSError, ValueError):
+        return False
+    h, w = a.shape[0]//3, a.shape[1]//3
+    dark = lambda part: abs(part-DARK).max() < 12
+    return dark(a[:4]) if a.shape[1] == WIDE else w in (640, 360) and h > 24 and all(dark(a[y*h+1:y*h+4, x*w+1:x*w+40]) for y in range(3) for x in range(3))
