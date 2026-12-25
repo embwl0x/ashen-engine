@@ -221,6 +221,17 @@ vec3 glassFilter(vec3 tint, float metres) {
     return pow(clamp(tint, vec3(.001), vec3(1.0)), vec3(10.0 * metres));
 }
 
+// Unpolarized Fresnel reflectance from solid glass (1.5) into air.
+// The transmitted cosine falls to zero at the critical angle.
+float coreExitFresnel(float incident) {
+    float transmitted2 = 1.0 - 2.25 * (1.0 - incident * incident);
+    if (transmitted2 <= 0.0) return 1.0;
+    float transmitted = sqrt(transmitted2);
+    float s = (1.5 * incident - transmitted) / (1.5 * incident + transmitted);
+    float p = (incident - 1.5 * transmitted) / (incident + 1.5 * transmitted);
+    return .5 * (s * s + p * p);
+}
+
 // The `base` to give an unlit surface so that `y`, linear and up to 1, is the colour
 // on screen. It undoes the finishing curve, so the surface can match a picture exactly.
 vec3 onScreen(vec3 y) {
@@ -1355,13 +1366,23 @@ vec3 coreTrace(vec3 p, vec3 d, float reach, int steps, float jitter, vec3 normal
         if (!inside) break;
         // A positive gap can persist for many steps behind a foreground
         // object. Only a front-to-back crossing can hit its visible face.
-        // If depth jumps away, check for a narrow opening between samples.
+        // If depth jumps away, look for a narrow opening before a
+        // second wall. Follow the larger gap drop until we find open space.
         if (gap > 0.0 && lastGap > 0.0 && lastGap - gap > along - lastAlong) {
-            float mid = (lastAlong + along) * .5;
-            vec2 unused;
-            bool valid;
-            lastGap = coreGap(p + d * mid, unused, valid);
-            lastAlong = mid;
+            float lo = lastAlong, hi = along, left = lastGap, right = gap;
+            for (int k = 0; k < 3; ++k) {
+                float mid = (lo + hi) * .5;
+                vec2 unused;
+                bool valid;
+                float middle = coreGap(p + d * mid, unused, valid);
+                if (middle <= 0.0) {
+                    lastAlong = mid;
+                    lastGap = middle;
+                    break;
+                }
+                if (left - middle > middle - right) { hi = mid; right = middle; }
+                else { lo = mid; left = middle; }
+            }
         }
         bool crossing = gap > 0.0 && lastGap <= 0.0;
         lastGap = gap;
@@ -1538,7 +1559,7 @@ vec3 coreThrough(vec3 p, vec3 v, vec3 dir, vec3 facing, vec3 tint, float wall, b
     if (clip.w > 0.0) behind = mix(behind, coreTransmitted(clamp(uv, 0.0, 1.0), lod), smoothstep(0.0, .06, min(edge.x, edge.y)));
     if (hit.z > 0.0) behind = mix(behind, coreTransmitted(hit.xy, lod), hit.z);
     vec3 filterColor = glassFilter(tint, path);
-    if (exiting) return filterColor * mix(behind, reflected, fresnel);
+    if (exiting) return filterColor * mix(behind, reflected, coreExitFresnel(slant));
     return mix(behind * filterColor * pow(1.0 - fresnel, hollow ? 3.0 : 1.0), reflected, fresnel);
 }
 
