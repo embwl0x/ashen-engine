@@ -17,7 +17,7 @@ A JSON scene goes in the request's `scene` field. When using MCP, pass the scene
 | Field | Meaning |
 | --- | --- |
 | `objects.hero.person.ground` | ID of a `terrain` object. Use a stationary tile. Its sampled triangle heights set the standing surface. Position the figure in XY, keep both objects upright and rotate only around Z. |
-| `objects.hero.person.load_kg` | 0–35. Positive values add a backpack, knee flexion and a compensating lean. The load also affects recovery. |
+| `objects.hero.person.load_kg` | 0–35. Positive values add a backpack that rests on the jacket of any build, knee flexion and a compensating lean. The load also affects recovery. |
 | `objects.hero.person.pushes` | Up to 16 entries such as `{"at":1.12,"impulse":[48,-12]}`. Time is in seconds. The horizontal impulse is in world X and Y, each −60 to 60 N·s. The upper body deflects, counterbalances and settles. |
 | `objects.hero.person.coat` | 0–1. Zero keeps the short jacket. Greater values lengthen the hem. |
 | `objects.hero.person.locks` | 0–1. A positive value adds tapered bundles to a swept cut or bun. Increase to lengthen. |
@@ -46,4 +46,4 @@ def build(s, t):
 - Read `framing.hero.balance.center_m` for the estimated center of mass including the pack. `stance` lists supporting feet. `support_margin_m` measures horizontal distance inside a 5 cm band around the line between sole contacts, or around a single supporting point. It is null in flight. A negative value can be normal during motion. `response_m` is the size of the damped impulse response.
 - Inspect `lag_degrees`, `joints.hair_tip` and `joints.coat_hem` mid-turn and after settling. `clearance_corrections` counts local adjustments to the hair and coat around the body. Review the image for remaining intersections.
 
-The rig samples the rendered terrain mesh under each shoe and adjusts leg reach. It cannot find a safe route across cliffs or recover from an arbitrary fall. Pushes drive a bounded, damped response on the authored path. The center of mass uses approximate segment weights. The coat uses thigh clearances and the locks avoid simplified head, shoulder and pack volumes. These controls do not solve general cloth, strand-to-strand or scene collisions.
+The rig samples the rendered terrain mesh under each shoe and adjusts leg reach. It cannot find a safe route across cliffs or recover from an arbitrary fall. Pushes drive a bounded, damped response on the authored path. The center of mass uses approximate segment weights. The jacket and coat ride over the thighs and the locks avoid simplified head, shoulder and pack volumes. These controls do not solve general cloth, strand-to-strand or scene collisions.

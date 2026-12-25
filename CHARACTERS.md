@@ -68,7 +68,7 @@ The figure starts at ground height and faces −Y. A 90° heading turns it towar
 | `coat`, `locks` | Lengths from 0 to 1. Both respond to turns and `light.wind`. |
 | `speech`, `mouth`, `smirk` | [Timed speech poses, manual mouth control and asymmetric expression](PERFORMANCE.md). |
 | `incline` | Uniform slope from −18° to 18° for continuous motion or idle. Positive means uphill along local −Y. |
-| `in_place` | Default false. The figure advances automatically. Use true for a treadmill or to animate the root yourself. |
+| `in_place` | Default false. The figure advances automatically. Use true for a treadmill or to animate the root yourself. The steps go straight ahead, so the feet slide when you move the root along a curve. Use `route` for a walk with turns. |
 | `height`, `build`, `shoulders`, `hips` | Nominal height 1.35–2.25 m, default 1.75. Build 0.72–1.48, shoulder and hip widths 0.75–1.32. Each multiplier defaults to 1. |
 | `waist`, `muscle` | Waist 0.8–1.25, default 1. Muscle volume 0–1, default 0.35, shapes the chest, sleeves, thighs and calves. |
 | `leg_length`, `stride` | Leg length 0.94–1.06 trades torso length for leg length. Stride 0.65–1.15 changes travel per cycle. Both default to 1. Keep proportions fixed across a shot. |
@@ -77,7 +77,7 @@ The figure starts at ground height and faces −Y. A 90° heading turns it towar
 | `look`, `nod` | Head turn −85° to 85° and pitch −40° to 40°. Positive values turn toward the character's left and tilt up. |
 | `gaze`, `blink` | Pair of horizontal and vertical iris offsets from −0.65 to 0.65. Positive moves toward local +X and up. Blink 0 opens, 1 closes. Omit either control to keep its automatic motion. |
 | `smile`, `brow` | −1 to 1. Raise mouth corners or brows with positive values. `brow_left` and `brow_right` move one brow alone and add to `brow`. |
-| `twist` | Turn the shoulders −60° to 60° over planted feet. The hips follow by a third. Turning the whole object instead slides the feet. |
+| `twist` | Turn the shoulders −60° to 60° over planted feet. The hips follow by a third and the arms swing with the shoulders. `left_wrist` and `right_wrist` offsets do not turn. Turning the whole object instead slides the feet. |
 | `tailored` | Sloped shoulders, a low collar and a shaped neck. |
 | `left_wrist`, `right_wrist` | XYZ offsets from the respective shoulder in local metres at nominal height. Each axis accepts −1 to 1. Reach clamps to 0.075–0.569 m before overall height scaling. Omit for the normal arm swing. |
 | `left_grip`, `right_grip` | Keyframe each hand from 0 (open) to 1 (curled). Fingers bend at three joints and the thumb folds in. Defaults are 0.21 for idle or walk and 0.64 for run. |
@@ -160,7 +160,7 @@ def build(s, t):
     s.camera((0.82,-1.35,1.39), (0.13,-0.38,1.1), 26)
 ```
 
-The curl assumes an upright handle about 18 mm thick at default character height, with the wrist approaching from the prop's local +Y side. The handle follows the object's rotation. Other rigid props can supply their own points. A grasp does not simulate force, gravity or finger collisions. Unusual scales and orientations need visual review.
+The curl assumes an upright handle about 18 mm thick at default character height. The palm faces the middle of the prop and the hand turns around the handle toward the arm. A handle works for either hand and from most sides. When it points away from the character, the arm has to reach further. Turn the prop or move it closer if `held` is false. The handle follows the object's rotation. Other rigid props can supply their own points. A grasp does not simulate force, gravity or finger collisions. Unusual scales and orientations need visual review.
 
 ### Change a build and gesture
 

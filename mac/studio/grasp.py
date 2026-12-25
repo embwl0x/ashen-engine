@@ -6,7 +6,7 @@ import numpy as np
 from scipy.spatial.transform import Rotation
 
 from .locomotion import ease
-from .sculpt import rotate
+from .sculpt import norm
 
 
 @dataclass
@@ -16,6 +16,7 @@ class Hold:
     world: np.ndarray
     center: np.ndarray
     basis: np.ndarray
+    point: np.ndarray
     reach: float
     curl: float
 
@@ -29,13 +30,13 @@ def targets(entries, time, transform, position, rotation, scale):
             continue
         offset,matrix = transform(spec["prop"])
         axes = matrix/np.linalg.norm(matrix,axis=0)
-        basis = rotation.T @ axes @ rotate(x=-90)
+        basis = rotation.T @ axes
         for label in ("left","right"):
             if label in spec:
                 world = offset+matrix@spec[label]
                 center = (rotation.T @ (world-position))/scale
                 phase = "reach" if time<spec["start"] else "release" if time>spec["end"] else "hold"
-                result[label] = Hold(spec["prop"],phase,world,center,basis,
+                result[label] = Hold(spec["prop"],phase,world,center,basis,np.asarray(spec[label],float),
                                      ease(progress/.74),ease((progress-.74)/.26))
     return result
 
@@ -58,11 +59,34 @@ def summarize(report, name, grasps, time):
             summary.update(max_error_m=grasp["error_m"],worst_at=round(time,6))
 
 
+def approach(hold, side, frame, toward):
+    """Turn the hand about an upright handle, so that the arm comes from where the shoulder is.
+
+    The palm faces the middle of the prop. The hand may swing round to the outside of the handle and
+    a little to the inside, before the knuckles meet the prop. An arm from the far side reaches
+    through with the back of the hand to the prop, and the hand passes smoothly from one to the other."""
+    out = np.array([hold.point[0],hold.point[1],0.])
+    free = np.linalg.norm(out)<.001
+    out = np.array([1.,0.,0.]) if free else norm(out)
+    straight = np.array([0.,1.,0.]) if free else side*np.array([-out[1],out[0],0.])
+    toward = frame.T@toward
+    turn = np.degrees(np.arctan2(toward@out,toward@straight))
+    # The wrist bends sideways by 35 degrees before the whole hand turns.
+    if free:
+        turn = np.sign(turn)*max(0.,abs(turn)-35)
+    else:
+        turn = np.interp(turn,(-145,-100,-60,-35,35,110,145),(-180,-25,-25,0,0,75,180))
+    turn = np.radians(turn)
+    elbow = np.cos(turn)*straight+np.sin(turn)*out
+    down = np.array([0.,0.,-1.])
+    return frame@np.column_stack((np.cross(down,elbow),down,elbow))
+
+
 def reach(hold, side, origin, facing, height, arm, wrist, hand_rot, digits):
     """Bring the wrist in from outside the handle, then close the fingers."""
     w = hold.reach
-    basis = facing.T @ hold.basis
     center = facing.T @ (hold.center/height-origin)
+    basis = approach(hold,side,facing.T @ hold.basis,arm-center)
     goal = center-basis@grip_center(side)
     arc = sin(pi*w)
     wanted = (1-w)*wrist+w*goal+arc*np.array([side*83.,0.,166.])
