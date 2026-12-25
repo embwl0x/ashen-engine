@@ -200,7 +200,6 @@ class Renderer:
         self._resources = ExitStack()
         self._mirror = self._scratch = self._air = None
         self._uploads = ExitStack()
-        self._resources.callback(self._uploads.close)
         self._geometry_key = self._packed = self._loaded = self._sunlit = self._lamplit = self._seen = None
         self._turns = (None,)                            # map requirements and sharing schedule
         self._paints = {}
@@ -226,6 +225,7 @@ class Renderer:
             self._lamp_resources = ExitStack()
             self._resources.callback(self._lamp_resources.close)
             self.lamp_maps = None
+            self._resources.callback(self._uploads.close)
             limit = ctx.info["GL_MAX_TEXTURE_SIZE"]
             if max(width, height, 2 * shadow_size) > limit:
                 raise ValueError(f"This OpenGL device allows targets up to {limit} pixels")
@@ -395,6 +395,9 @@ class Renderer:
 
     def close(self):
         with self._lock:
+            if self.ctx is None:
+                return
+            self._make_current()
             self._resources.close()
             self.ctx = None
 
@@ -403,6 +406,12 @@ class Renderer:
 
     def __exit__(self, *exc):
         self.close()
+
+    def _make_current(self):
+        # A film dissolve keeps two standalone contexts on one thread. ModernGL
+        # enters by binding this context and exits by clearing the binding.
+        # Leave it current for callers using ctx between frames, as at creation.
+        self.ctx.__enter__()
 
     def _mirror_target(self):
         if self._mirror is None:
@@ -445,6 +454,7 @@ class Renderer:
     def still(self, scene, camera, *, shadows=True):
         """Start a frame of one frozen pose. With subframes only the camera sample changes."""
         with self._lock:
+            self._make_current()
             geometry = self._geometry(scene, shadows)
             for i in range(self._subframes):
                 result = self._sample(scene, camera, shadows, i, scene.surface_time, geometry)
@@ -459,6 +469,7 @@ class Renderer:
             it = iter(poses)
             for i in range(self._subframes):
                 scene, camera = next(it)
+                self._make_current()
                 result = self._sample(scene, camera, shadows, i, frame_time, self._geometry(scene, shadows))
             return lambda: result
 
