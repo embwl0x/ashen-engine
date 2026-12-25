@@ -567,6 +567,42 @@ class ImportedModels(unittest.TestCase):
             self.assertFalse(drawn[99])
             self.assertFalse(drawn[51])
 
+    def test_shadow_batches_never_fill_a_cutout_as_solid(self):
+        from ashen_core import Renderer
+        from studio import models
+        from studio.direct import Stage
+        name, _ = models.take_in(panel(self.folder))
+        stage = Stage(0, 1)
+        stage.model(name, np.zeros((101, 3)), scale=.4, name="before")
+        pixels = np.full((32, 32, 4), 255, "u1")
+        pixels[8:24, 8:24, 3] = 0
+        stage.picture(pixels, (0, -1, 0), 2)
+        stage.model(name, np.zeros((101, 3)), scale=.4, name="after")
+        with Renderer(96, 54, 128, 1) as r:
+            g = r._geometry(stage.scene, True)
+            r._load(g)
+            visible = np.arange(len(g.starts)) % 2 == 0
+            # Make the cutout the shortest gap, the first one the batcher
+            # would fill if it considered only visible cutouts.
+            g.sizes[101] = 3
+            g.starts = g.sizes.cumsum() - g.sizes
+            for show in (False, True):
+                visible[101] = show
+                with patch.object(r._vaos["caster"], "render") as solid, \
+                     patch.object(r._vaos["caster paint"], "render") as cutout:
+                    r._cast(g, g.casts, visible, np.eye(4))
+                self.assertLessEqual(solid.call_count, 48)
+                drawn = np.zeros_like(visible)
+                for call in solid.call_args_list:
+                    first = call.kwargs["first"]
+                    drawn |= (g.starts >= first) & (g.starts < first + call.kwargs["vertices"])
+                self.assertFalse(drawn[101])
+                self.assertTrue(drawn[visible & (g.caster_paint < 0)].all())
+                if show:
+                    cutout.assert_called_once_with(vertices=g.sizes[101], first=g.starts[101])
+                else:
+                    cutout.assert_not_called()
+
     def test_mixed_swarm_shadows_sample_only_cutouts(self):
         from ashen_core import Renderer
         from ashen_core.renderer import _paint_runs

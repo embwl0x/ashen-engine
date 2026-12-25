@@ -806,8 +806,8 @@ class Renderer:
             texture.release()
             raise
 
-    def _render(self, name, geometry, chosen):
-        """Draw the chosen parts of a pose with the caster or the surface program."""
+    def _render(self, name, geometry, chosen, bridgeable=None):
+        """Draw painted ranges exactly, then batch the remaining opaque casters when allowed."""
         if not chosen.any():
             return
         keys = geometry.paint if name == "surface" else geometry.caster_paint
@@ -821,8 +821,13 @@ class Renderer:
                         _set(self.programs["surface paint"], "usePalette", k in geometry.palette_keys)
                     bound = paint
                 self._vaos[name+" paint"].render(vertices=count, first=first)
-            chosen = chosen & (keys < 0)
-        for first, count in _runs(chosen, geometry.starts, geometry.sizes):
+            plain = keys < 0
+            chosen = chosen & plain
+            if bridgeable is not None:
+                # Even a culled cutout must never fill a gap as solid geometry.
+                bridgeable = bridgeable & plain
+        limit = 48 if bridgeable is not None else 0
+        for first, count in _runs(chosen, geometry.starts, geometry.sizes, limit, bridgeable):
             self._vaos[name].render(vertices=count, first=first)
 
     def _cast(self, geometry, eligible, visible, light, fit=(1, 1, 0, 0)):
@@ -830,16 +835,12 @@ class Renderer:
             if name in self.programs:
                 self.programs[name]["light"].write(np.asarray(light, "f4").T.tobytes())
                 self.programs[name]["fit"].value = tuple(map(float, fit))
-        chosen = eligible & visible
-        if geometry.caster_paint is not None or (geometry.paint is not None and not self._batch_paint):
-            # Keep cutouts and custom model shaders on exact draw ranges.
-            self._render("caster", geometry, chosen)
-        elif chosen.any():
-            # A skipped imported mesh can contain thousands of triangles.
-            # Only fill gaps made of small parts (up to 64 triangles each).
-            bridgeable = eligible if geometry.paint is None else eligible & (geometry.sizes <= 3*64)
-            for first, count in _runs(chosen, geometry.starts, geometry.sizes, 48, bridgeable):
-                self._vaos["caster"].render(vertices=count, first=first)
+        bridgeable = eligible
+        if geometry.paint is not None:
+            # Large meshes are expensive gap fillers. Custom model shaders
+            # may depend on draw boundaries, so keep their ranges exact.
+            bridgeable = eligible & (geometry.sizes <= 3*64) if self._batch_paint else None
+        self._render("caster", geometry, eligible & visible, bridgeable)
 
     def _sun_atlas(self, count):
         """Keep one row for up to three maps, or the original two by two."""
