@@ -756,6 +756,8 @@ in vec2 wrap;
 in vec4 ink;
 flat out uint vTriangle;
 uniform vec3 paintUV[8];
+uniform bool separateUV;
+in vec2 finishUV, normalUV, glowUV;
 out vec2 vWrap, vFinishUV, vNormalUV, vGlowUV;
 out vec4 vInk;
 #endif
@@ -798,8 +800,11 @@ void main() {
     vTriangle = uint(gl_VertexID) / 3u;
     vec3 uv = vec3(wrap, 1.0);
     vWrap = vec2(dot(paintUV[0], uv), dot(paintUV[1], uv));
+    if (separateUV) uv.xy = finishUV;
     vFinishUV = vec2(dot(paintUV[2], uv), dot(paintUV[3], uv));
+    if (separateUV) uv.xy = normalUV;
     vNormalUV = vec2(dot(paintUV[4], uv), dot(paintUV[5], uv));
+    if (separateUV) uv.xy = glowUV;
     vGlowUV = vec2(dot(paintUV[6], uv), dot(paintUV[7], uv));
     vInk = vec4(pow(ink.rgb, vec3(2.2)), ink.a);
 #endif

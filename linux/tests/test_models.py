@@ -531,6 +531,56 @@ class ImportedModels(unittest.TestCase):
             self.assertGreater(np.count_nonzero(actual != plain), 100)
             self.assertLess(np.abs(actual.astype(int)-expected).mean(), .1)
 
+    def test_independent_uv_sets_survive_pose_and_static_join(self):
+        from studio import models, model
+        from studio.scene import Shot
+        from ashen_core import Renderer
+        shots = []
+        for mode in ("baked", "skinned", "flat", "joined"):
+            folder = self.folder/mode
+            folder.mkdir()
+            path = panel(folder)
+            doc = json.loads(path.read_text())
+            part = doc["meshes"][0]["primitives"][0]
+            attrs = part["attributes"]
+            if mode == "baked":
+                with Image.open(folder/"glow.png") as im:
+                    im.transpose(Image.Transpose.FLIP_LEFT_RIGHT).save(folder/"glow.png")
+            else:
+                # A separate set overrides the texture info's default set.
+                coords = np.array([[1,1],[0,1],[0,0],[1,0]], "<f4")
+                with (folder/"panel.bin").open("ab") as raw:
+                    doc["bufferViews"].append(dict(buffer=0, byteOffset=raw.tell(), byteLength=coords.nbytes))
+                    raw.write(coords.tobytes())
+                    doc["buffers"][0]["byteLength"] = raw.tell()
+                attrs["TEXCOORD_7"] = len(doc["accessors"])
+                doc["accessors"].append(dict(bufferView=len(doc["bufferViews"])-1, count=4, type="VEC2", componentType=5126))
+                doc["extensionsUsed"] = ["KHR_texture_transform"]
+                doc["materials"][0]["emissiveTexture"]["extensions"] = {"KHR_texture_transform": {"texCoord": 7}}
+            if mode == "flat":
+                del attrs["NORMAL"]
+            if mode == "joined":
+                del doc["nodes"][0]["skin"], doc["skins"], doc["animations"]
+                doc["meshes"][0]["primitives"].append(part)
+            path.write_text(json.dumps(doc))
+            with patch.object(model, "MANY", 1):
+                name, _ = models.take_in(path)
+            made = models.load(name)
+            mesh = next(iter(made.meshes.values()))
+            if mode == "baked":
+                self.assertIsNone(mesh.map_uv)
+            else:
+                self.assertEqual(mesh.map_uv.shape, (8 if mode == "joined" else 4, 3, 2))
+                np.testing.assert_array_equal(mesh.map_uv[:, 2, 0], 1-mesh.wrap[:, 0])
+            if mode != "joined":
+                shots.append(Shot(models.stage(name, ([-1,-.1,0],[2,.1,2]), {"clip":"slide"})))
+        with Renderer(192,108,128,1) as r:
+            expected, skinned, flat, again = [r.render(*shot.frame(.35)) for shot in shots + shots[:1]]
+            self.assertEqual(r.ctx.error, "GL_NO_ERROR")
+            np.testing.assert_array_equal(expected, again)
+            for actual in (skinned, flat):
+                self.assertLess(np.abs(actual.astype(int)-expected).mean(), .1)
+
     def test_uv_set_and_packed_occlusion_limits(self):
         from studio import models
         path = panel(self.folder)

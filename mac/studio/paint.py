@@ -216,7 +216,8 @@ def gather(name, look, shelf, alone, own):
         glow = np.full(3, float(own["glows"])) if "glow" in pictures or not glow.any() else glow/glow.max()*float(own["glows"])
     samplers = {use: settings for use, settings in look.get("samplers", {}).items() if linked(use)}
     transforms = {use: rows for use, rows in look.get("transforms", {}).items() if linked(use)}
-    return dict(unlit=look.get("unlit", False), transforms=transforms, samplers=samplers, name="plain" if name is None else name, pictures=pictures, lost=lost, color=[float(v) for v in color], opacity=1-opacity, rough=float(np.clip(rough, .03, 1)), metal=float(np.clip(metal, 0, 1)),
+    sheets = {use: sheet for use, sheet in look.get("sheets", {}).items() if linked(use)}
+    return dict(unlit=look.get("unlit", False), sheets=sheets, transforms=transforms, samplers=samplers, name="plain" if name is None else name, pictures=pictures, lost=lost, color=[float(v) for v in color], opacity=1-opacity, rough=float(np.clip(rough, .03, 1)), metal=float(np.clip(metal, 0, 1)),
                 glow=[float(v) for v in glow], sheet=look["sheet"], scale=look["scale"], notes=list(look["notes"]), set={k: own[k] for k in ("roughness", "metallic") if k in own},
                 flip=own.get("normals", look["green"] if linked("normal") else None), bumps=look["bumps"] if linked("normal") else 1.,
                 times={c: v for c, v in look["times"].items() if not {"packed", *{"r": ("rough", "gloss"), "m": ("metal",), "a": ("ao",)}[c]} & {*own}}, exact=look["exact"],
