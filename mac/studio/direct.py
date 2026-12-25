@@ -365,10 +365,14 @@ class Script:
         cuts = module.get("CUTS")
         if isinstance(cuts, (list, tuple)) and cuts and all(isinstance(at, (int, float)) for at in cuts):
             self.data["cuts"] = [{"at": float(at), "view": "camera"} for at in sorted(cuts) if 0 < at < self.data["duration"]]
+        self.source = self.shader(module)
+
+    @staticmethod
+    def shader(module):
+        """The shader with the shot's own hooks in it, or None for the plain one."""
         hooks = ("COMMON", "SKY", "MOVE", "MATERIAL", "SURFACE", "POST")
-        self.source = None
         if not any(module.get(name) for name in hooks):
-            return
+            return None
         shader = CORE.read_text()
         for name in hooks:
             body = module.get(name, "")
@@ -383,7 +387,7 @@ class Script:
             shader = shader.replace("// ASHEN_" + name, f'\n#line 1 "{name}"\n{body}\n#line 1 "Core.metal"')
         if any(re.search(r"\bclear\b", module.get(name) or "") for name in ("MATERIAL", "SURFACE")):
             shader += "\n// ASHEN_VEILED\n"                      # the host draws the depth of what light can pass through with care
-        self.source = shader.encode()
+        return shader.encode()
 
     def frame(self, time):
         stage = Stage(time, self.data["duration"])
