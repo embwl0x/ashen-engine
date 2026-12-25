@@ -141,9 +141,16 @@ class Drop:
                     mass_kg=self.mass,rest_s=round(self.settle,7),impacts=self.hits)
 
 
+class Drops(dict):
+    """The falling things of a scene by name, and the scene they fall in."""
+    def __init__(self,data):
+        super().__init__()
+        self.data = data
+
+
 def prepare(data,meshes):
     objects = data["objects"]
-    result = {}
+    result = Drops(data)
     for name,item in objects.items():
         if "drop" in item:
             result[name] = Drop(item,meshes[name],objects[item["drop"]["support"]],"$.objects."+name+".drop")
@@ -162,17 +169,18 @@ def apply_drops(drops,p,time):
 
 def impact_cues(drops,seconds):
     from .schema import Problem
-    cues = []
-    for drop in drops.values():
+    from .sound import heard
+    contacts = []
+    for name,drop in drops.items():
         for hit in drop.hits:
             if hit["at"]>=seconds:
                 break
             gain = min(1.8,sqrt(hit["impulse_ns"]))
-            cues.append(dict(kind="tick",at=hit["at"],gain=gain,pitch=-5,duration=.14))
-            cues.append(dict(kind="impact",at=hit["at"],gain=gain*.4,pitch=10,duration=.22))
-    if not cues:
+            contacts.append((hit["at"],name,np.zeros(3),[dict(kind="tick",gain=gain,pitch=-5,duration=.14),
+                                                         dict(kind="impact",gain=gain*.4,pitch=10,duration=.22)]))
+    if not contacts:
         raise Problem("impacts","Include a dropped prop that lands before the cut")
-    return cues
+    return heard(drops.data,drops,seconds,contacts)
 
 
 def key_mesh():
