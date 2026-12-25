@@ -842,23 +842,29 @@ class Renderer:
         for k in (*range(len(mine)), *([LAMPS] if area[3] > 0 else [])):
             if k == LAMPS:
                 point, aim, size = np.array(area[:3])+ball*area[3], None, 6
+                radius = area[3]
             else:
-                point = lamps[k, 0, :3]+(lamps[k, 1, :3]-lamps[k, 0, :3])*u+ball*lamps[k, 0, 3]
+                radius = float(lamps[k, 0, 3])
+                point = lamps[k, 0, :3]+(lamps[k, 1, :3]-lamps[k, 0, :3])*u+ball*radius
                 aim, size = (lamps[k, 3] if maps[k] == 1 else None), maps[k]
             shade[k] = *point, first
-            lights.append((first, point.astype(float), aim))
+            lights.append((first, point.astype(float), aim, radius))
             first += size
         # Every face of a bulb has the same origin and far plane. Gather
         # eligible spheres once per pose and measure them once per light.
-        spheres, near = geometry.spheres, .02
+        spheres = geometry.spheres
         casters = spheres if geometry.shades.all() else spheres[geometry.shades]
-        far = 1.
-        for _, point, _ in lights:
+        far, smallest = 1., .02
+        for _, point, _, radius in lights:
+            smallest = min(smallest, radius)
             distances = np.linalg.norm(casters[:, :3]-point, axis=1) + casters[:, 3]
             far = max(far, float(distances.max(initial=1)))
         far *= 1.01
         columns = self._lamp_atlas(first)
-        shades = columns, 1/np.sqrt(looks), near, far
+        # At the far plane a depth step costs roughly far² / (near * 2^24)
+        # metres. Keep several steps within one texel, up to the old 2 cm clip.
+        min_near = min(.02, max(.001, smallest, far * self._lamp_side * 2**-21))
+        shades = columns, 1/np.sqrt(looks), min_near, far
         self._lamplit = None
         ctx, side = self.ctx, self._lamp_side
         ctx.enable_only(gl.DEPTH_TEST)
@@ -866,7 +872,10 @@ class Renderer:
         self.lamp_target.use()
         self.lamp_target.clear(depth=1)
         reach = spheres[:, 3]
-        for start, point, aim in lights:
+        for start, point, aim, radius in lights:
+            # A fixed 2 cm clip loses nearby blockers around tiny emitters.
+            # Match lampSeen and keep ordinary lights at their original precision.
+            near = min(.02, max(min_near, radius))
             faces = _lamp_faces(spheres[:, :3]-point, aim)
             for j, (way, right, up, wide, deep, across) in enumerate(faces, start):
                 light = np.zeros((4, 4))

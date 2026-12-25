@@ -245,6 +245,47 @@ class ShadowBatches(unittest.TestCase):
                 np.testing.assert_array_equal(depth, to @ direction)
                 np.testing.assert_array_equal(across, np.maximum(abs(to @ right), abs(to @ up)))
 
+    def test_small_lights_keep_nearby_blockers(self):
+        from ashen_core import Renderer
+        from studio.direct import Stage
+
+        def draw(kind, casts):
+            s = Stage(0, 1)
+            s.camera((0, -3, 2.7), (0, 0, 0), 40)
+            if kind == "area":
+                s.light(power=3, ambient=.015, fog=0, area_position=(0, 0, 1), area_radius=.001)
+            else:
+                s.light(power=0, ambient=.015, fog=0)
+                s.lamp((0, 0, 1), "#ffffff", power=1.2, radius=.001,
+                       aim=(0, 0, 0) if kind == "spot" else None, spread=95)
+            # A larger bulb shares the atlas but uses its own clipping distance.
+            s.lamp((2, 1, 1.5), "#6699ff", power=.6, radius=.04)
+            s.add("box", "#bbbbbb", (0, 0, -.1), (6, 6, .1), roughness=.95)
+            s.add("box", "#555555", (0, 0, .987), (.005, .005, .001), shadow=casts)
+            return r.render(s.scene, s.view).astype(float)
+
+        with Renderer(160, 90, 256, 1, lighting="gi", gi_samples=4, subframes=4) as r:
+            for kind in ("bulb", "spot", "area"):
+                with self.subTest(kind=kind):
+                    difference = draw(kind, False) - draw(kind, True)
+                    self.assertGreater(difference[42:48, 75:85].mean(), 80)
+                    self.assertLess(np.abs(difference[42:48, 30:40]).mean(), 1)
+
+    def test_small_lamp_preserves_depth_precision_at_distance(self):
+        from ashen_core import Renderer
+        from studio.direct import Stage
+        s = Stage(0, 1)
+        s.camera((0, -100, 100), (0, 0, 0), 38, near=10, far=2000)
+        s.light(power=0, ambient=.02, fog=0)
+        s.lamp((0, 0, 100), "#ffffff", power=10000, radius=.001)
+        floor = s.add("box", "#bbbbbb", (0, 0, -10), (300, 300, 10), roughness=.95)
+        s.add("box", "#111111", (0, 1000, 0), (.1, .1, .1))
+        with Renderer(160, 90, 256, 1, lighting="gi", gi_samples=4, subframes=4) as r:
+            lit = r.render(s.scene, s.view).astype(float)
+            floor.casts_shadow = False
+            reference = r.render(s.scene, s.view)
+            self.assertLess(np.abs(lit - reference).mean(), .1)
+
     def test_lamp_color_reuses_depth_but_motion_redraws(self):
         from unittest.mock import patch
         from ashen_core import Renderer

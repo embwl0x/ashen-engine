@@ -54,7 +54,7 @@ layout(std140) uniform CoreView {
     vec4 level[4];         // each sun map's scale XY and offset XY, from the whole scene down to what stands close
     CoreLamp lamps[64];
     vec4 shade[65];        // where a lamp drew its shadows from, w = its first map or -1. The last is the area light
-    vec4 shades;           // lamp maps in a row, how much of a lamp's width is left to soften, nearest and farthest metre
+    vec4 shades;           // lamp maps in a row, how much of a lamp's width is left to soften, near limit and far plane
 } view;
 
 //// fragment
@@ -489,7 +489,9 @@ float lampSeen(int i, vec3 p, vec3 n, vec2 dice, int taps) {
     vec3 r = brushAxis(f), u = cross(f, r);
     int row = int(view.shades.x), dots = textureSize(lampMap, 0).x / row;
     ivec2 corner = dots * ivec2(map % row, map / row);
-    float near = view.shades.z, far = view.shades.w, one = 2.0 / float(dots), z = dot(d, f);
+    // Match the per-light projection in _draw_lamps, including tubes.
+    float near = clamp(area ? view.lamp.w : view.lamps[i].from.w, view.shades.z, .02);
+    float far = view.shades.w, one = 2.0 / float(dots), z = dot(d, f);
     vec2 at = vec2(dot(d, r), dot(d, u)) / (max(z, 1e-6) * wide);
     if (z <= near || any(greaterThan(abs(at), vec2(1.0)))) return 1.0;
     float slack = .0012 + .75 * one * wide * z, flat_ = dot(n, d), soft = size * view.shades.y / wide;
