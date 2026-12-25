@@ -476,7 +476,7 @@ float coreVisibility(vec4 lightClip, float dice) {
 // The same for a place in the air, where there are no neighbours to lean on.
 float corePlainSun(vec3 p) {
     if (view.viewportAndFlags.z <= 0.0) return 1.0;
-    vec4 clip = view.sunMatrix * vec4(p, 1.0);
+    vec4 clip = view.sunMatrix * vec4(p, 0.0) + view.localSunOffset;
     float side = float(sunSide());
     int level = coreLevel(clip.xy, 2.0 / side, .004);
     vec2 at = clip.xy * view.level[level].xy + view.level[level].zw;
@@ -1578,7 +1578,7 @@ void main() {
 #else
         float far = texelFetch(depthMap, g, 0).r;
 #endif
-        vec3 eye = view.eyeAndPlane.xyz, way = coreLocalAt(gl_FragCoord.xy / size, far) - coreLocalEye();
+        vec3 eye = coreLocalEye(), way = coreLocalAt(gl_FragCoord.xy / size, far) - eye;
         float away = length(way);
         way /= away;
         if (far >= 1.0) away = 1e4;
@@ -1600,7 +1600,8 @@ void main() {
         for (int i = 0; i < int(view.room.x); ++i) {
             CoreLamp lamp = view.lamps[i];
             if (lamp.energy.w <= 0.0) continue;
-            vec3 q = mix(lamp.from.xyz, lamp.to.xyz, fract(share * 7.0 + float(i) * .37)), m = q - eye;
+            vec3 q = mix(view.localLampEnds[2*i].xyz, view.localLampEnds[2*i+1].xyz, fract(share * 7.0 + float(i) * .37));
+            vec3 m = q - eye;
             float along = dot(m, way), miss = max(length(m - way * along), max(.02, lamp.from.w));
             float near = 0.0, last = away;
             if (lamp.aim.w > 0.0) {
@@ -1629,10 +1630,11 @@ void main() {
             else dice = saturate((dice * total - w) / max(1e-9, total - w));
         }
         if (chance > 0.0) {
-            // Dust hangs in slow clouds.
+            // Keep dust anchored to the world as the camera crosses a grid boundary.
+            vec3 world = place + view.cameraOrigin.xyz;
             float t = view.zenithAndTime.w;
-            float dust = .45 + 1.1 * coreGrain(place * 1.3 + vec3(t * .10, 0.0, -t * .16)) * (.6 + .8 * coreGrain(place * 4.1 - vec3(0.0, t * .12, 0.0)));
-            sum += drawn * (total / chance) * dust * lampSeen(target, place - view.cameraOrigin.xyz, vec3(0.0), vec2(coreShuffle(at + 29.0, turn), .5), 1);
+            float dust = .45 + 1.1 * coreGrain(world * 1.3 + vec3(t * .10, 0.0, -t * .16)) * (.6 + .8 * coreGrain(world * 4.1 - vec3(0.0, t * .12, 0.0)));
+            sum += drawn * (total / chance) * dust * lampSeen(target, place, vec3(0.0), vec2(coreShuffle(at + 29.0, turn), .5), 1);
         }
     }
     vec4 c = texelFetch(litMap, g, 0);

@@ -439,6 +439,35 @@ def lighting_stage():
 
 
 class FilmTargets(unittest.TestCase):
+    def test_distant_spotlight_beams_keep_their_shape(self):
+        from ashen_core import Renderer
+        from studio.direct import Stage
+
+        def draw(k, blocked):
+            s = Stage(0, 1)
+            s.camera((k, k-1, k+.25), (k, k, k+.25), 44, near=.015625, far=32)
+            s.light(power=0, ambient=0, fog=0, horizon=(0,)*3, zenith=(0,)*3, air=9)
+            s.add("box", "#000000", (k, k+.5, k-1), (4, .125, 3))
+            s.lamp((k-.45, k, k+.39), "#ff9620", power=18, radius=.006,
+                   aim=(k+.46, k, k+.095), spread=10, air=2)
+            if blocked:
+                s.add("box", "#000000", (k-.125, k, k), (.03125, .125, .27))
+            else:
+                s.lamp((k+.45, k, k+.39), "#208bff", power=18, radius=.006,
+                       aim=(k-.46, k, k+.095), spread=10, air=2)
+            # Dust brightness varies with world position. Compare the beam
+            # footprints against a black background instead of matching RGB.
+            return r.render(s.scene, s.view, shadows=blocked).max(axis=2) > 5
+
+        for mode in ("raster", "gi"):
+            with Renderer(160, 90, 256, 1, lighting=mode, gi_samples=2, bloom=0, subframes=4) as r:
+                for blocked in (False, True):
+                    with self.subTest(mode=mode, blocked=blocked):
+                        reference = draw(0, blocked)
+                        self.assertGreater(reference.sum(), 500)
+                        self.assertLess((draw(262144, blocked) != reference).mean(), .005)
+                self.assertEqual(r.ctx.error, "GL_NO_ERROR")
+
     def test_top_down_frames_have_independent_storage(self):
         from ashen_core import Renderer
         from unittest.mock import patch

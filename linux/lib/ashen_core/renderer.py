@@ -650,7 +650,7 @@ class Renderer:
             values[354:358] = inverse.T
             # Subtract before the float32 upload, including for the reflected eye.
             values[358] = (*(position - origin), plane - origin[2])
-            # Keep the world-space lamp slots for custom hooks and air.
+            # Keep the world-space lamp slots for custom hooks.
             values[359, :3] = area[:3] - origin
             if shades[1]:
                 values[360+2*LAMPS:-1, :3] = shade[:, :3] - origin
@@ -658,7 +658,7 @@ class Renderer:
                 ends = lamps[:, :2, :3].reshape(-1, 3)
                 values[360:360+len(ends), :3] = ends - origin
             values[8:12] = light.T
-            # Keep the world matrix for air and custom shaders.
+            # Keep the world matrix for custom shaders.
             values[-1] = light[:, 3] + light[:, :3] @ origin
             values[12:22] = [
                 (*position, plane), (*direction, scene.sun.power), (*color, scene.ambient),
