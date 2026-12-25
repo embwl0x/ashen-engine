@@ -1478,7 +1478,7 @@ class Renderer:
 
     def _tint_sun(self, geometry, tiles, projection, origin):
         """What the sun's light keeps on its way through glass, in tiles laid out like its shadow maps at half the size."""
-        ctx, side = self.ctx, self._shadow//2
+        ctx, side = self.ctx, max(1, self._shadow//2)
         if self.tint_target is None:
             size = tuple(n//self._shadow*side for n in self.shadow_target.size)
             with ExitStack() as pending:
