@@ -27,6 +27,7 @@ from scipy.ndimage import gaussian_filter1d
 from ashen_core import Material
 from .cloth import LIBRARY
 from .sculpt import INK, LEATHER, Figure, rotate
+from .shared import trim
 
 SHAPES = ("ball", "limb", "block", "loft", "plate", "wrap", "plane", "web")
 VERBS = {"add": 0, "cut": 1, "keep": 2, "swell": 3, "crease": 3, "rough": 4, "paint": 5}
@@ -112,16 +113,13 @@ def held(name):
 
 def keep(folder, arrays):
     """Write arrays whole or not at all, and drop what was used longest ago once they fill an eighth of the free disk, 4 to 40 gigabytes."""
+    new = None
     try:
         KEPT.mkdir(exist_ok=True); new = Path(tempfile.mkdtemp(dir=KEPT, prefix="new-"))
         for k, a in arrays.items(): np.save(new/f"{k}.npy", a)
-        try: new.rename(folder)
-        except OSError: shutil.rmtree(new, ignore_errors=True)
-        size, room = 0, min(max(shutil.disk_usage(KEPT).free/8, 4e9), 4e10)
-        for old in sorted(KEPT.iterdir(), key=lambda q: -q.stat().st_mtime):
-            size += sum(q.stat().st_size for q in old.iterdir())
-            if size > room: shutil.rmtree(old, ignore_errors=True)
-    except OSError: pass
+        if folder.exists(): shutil.rmtree(folder)                       # it was asked for before, so what is there is broken
+        new.rename(folder); trim(KEPT, min(max(shutil.disk_usage(KEPT).free/8, 4e9), 4e10))
+    except OSError: new and shutil.rmtree(new, ignore_errors=True)      # the disk is full, or another run was quicker
 
 
 class Clay:

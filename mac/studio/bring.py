@@ -15,7 +15,10 @@ from concurrent.futures import ThreadPoolExecutor
 from functools import lru_cache
 from hashlib import sha256
 import json
+import os
 from pathlib import Path
+import shutil
+from zipfile import BadZipFile
 
 import numpy as np
 from PIL import Image
@@ -27,6 +30,7 @@ from .bones import BIND, SPAN, Bent, Limb, Skeleton, outer, smooth, told
 from .likeness import Lens, Light, Place, Warp, agree, borders, edge, fit, seen
 from .pictures import narrow
 from .sculpt import Figure
+from .shared import said, trim, whole
 
 PICTURE = -8                                     # the surface in Core.metal that shows its colour as it is
 STORE = Path(__file__).resolve().parents[2]/".build/brought"
@@ -198,14 +202,20 @@ class Brought(Skeleton):
     def build(self):
         text = json.dumps(self.parts, sort_keys=True)+str((self.height, self.reading.get("mirror")))+sha256(self.mask.tobytes()).hexdigest()
         key = sha256(text.encode()+self.file.read_bytes()+Path(__file__).read_bytes()).hexdigest()[:16]; file = STORE/f"{key}.npz"; keep = ("p", "n", "f", "who", "colour", "plain", "bones", "weights"); self.skins = []
-        if file.exists():
-            with np.load(file) as d: self.skins = [{k: d[f"{k}{i}"] for k in keep} for i in (0, 1)]; self.report = json.loads(str(d["report"]))
-            return
+        try:                                                             # looking it up counts as using it. A broken one is made again
+            os.utime(file)
+            with np.load(file) as d: skins, self.report = [{k: d[f"{k}{i}"] for k in keep} for i in (0, 1)], json.loads(str(d["report"]))
+            self.skins = skins; return
+        except (OSError, ValueError, EOFError, KeyError, BadZipFile): pass
         warps = self.pull()
         for step in (1.6*max(1, self.k_tall/900), 3.4*max(1, self.k_tall/900)):                 # one skin for close shots, one for crowds and drafts
             self.skin(step*self.k, warps); self.paint(); self.tie(); self.skins.append({k: getattr(self, k) for k in keep})
             if len(self.skins) == 1: self.report = self.judge()
-        STORE.mkdir(parents=True, exist_ok=True); np.savez(file, report=json.dumps(self.report), **{f"{k}{i}": v for i, q in enumerate(self.skins) for k, v in q.items()})
+        try:                                                             # a full disk only means it is made again next time
+            STORE.mkdir(parents=True, exist_ok=True)
+            with whole(file) as new: np.savez(new, report=json.dumps(self.report), **{f"{k}{i}": v for i, q in enumerate(self.skins) for k, v in q.items()})
+            trim(STORE, min(shutil.disk_usage(STORE).free/8, 4e9))
+        except OSError: pass
 
     def pull(self):
         """Move the body until its outline is the picture's."""
@@ -355,5 +365,5 @@ def bring(reading):
     """A figure from a reading: a dictionary, or the path of a .json file beside its picture."""
     base = Path(".")
     if isinstance(reading, (str, Path)):
-        file = Path(reading); base, reading = file.resolve().parent, json.loads(file.read_text())
+        file = Path(reading); base, reading = file.resolve().parent, said(file)
     return _brought(json.dumps(reading), str(base))

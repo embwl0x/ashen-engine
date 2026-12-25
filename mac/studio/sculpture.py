@@ -30,6 +30,7 @@ from .moves import listed
 from .pictures import opened
 from .schema import Problem
 from .sculpt import Figure, indices, rotate
+from .shared import alone, put, said
 
 ROOT = Path(__file__).resolve().parents[2]
 HOME, SHIPPED = ROOT/"takes/sculptures", ROOT/"examples/sculptures"
@@ -772,7 +773,7 @@ def names(): return sorted({p.parent.name for home in (HOME, SHIPPED) for p in h
 def read(name):
     if not re.fullmatch(NAME, name): raise Problem("sculpture", "Name sculptures with small letters, numbers, - and _")
     for home in (HOME, SHIPPED):
-        if (home/name/"sculpture.json").is_file(): return json.loads((home/name/"sculpture.json").read_text())
+        if (home/name/"sculpture.json").is_file(): return said(home/name/"sculpture.json")
     raise Problem("sculpture", f"No sculpture called {name}. Make one with ./run.sh agent sculpt {name}. Here now: "+(", ".join(names()) or "none"))
 
 
@@ -828,8 +829,12 @@ def merge(doc, change):
 def advance(name, change=None, start=None, near=None, move=None, way="cli"):
     """Take a sculpture one step further and say what comes next, with the same fields every time."""
     if not re.fullmatch(NAME, name): raise Problem("sculpture", "Name sculptures with small letters, numbers, - and _")
+    if HOME.is_symlink() or HOME.parent.is_symlink() or (HOME/name).is_symlink(): raise Problem("sculpture", "Use a local, unlinked takes/sculptures directory")
+    with alone(HOME/name, 30 if way == "mcp" else 600): return step(name, change, start, near, move, way)      # so two who change it at once both keep their change
+
+
+def step(name, change, start, near, move, way):
     here = HOME/name; file = here/"sculpture.json"
-    if HOME.is_symlink() or HOME.parent.is_symlink() or here.is_symlink(): raise Problem("sculpture", "Use a local, unlinked takes/sculptures directory")
     def ask(action, **q):
         if way == "mcp": return {"tool": "ashen_"+action, "arguments": q}
         if way == "call": return {"action": action, **q}
@@ -844,16 +849,16 @@ def advance(name, change=None, start=None, near=None, move=None, way="cli"):
         if not mover: raise Problem("move", 'This has no bones to move. Give it some with set, such as {"bones": {"body": [[0, 0, 0], [0, 0, 20]]}}')
         try: mover.at(move, 0)
         except (ValueError, KeyError, TypeError) as e: raise Problem("move", str(e)) from None
-    person = any(p.get("from") == "body" for p in doc["parts"].values())
+    person = any(p.get("from") == "body" for p in doc["parts"].values()); spots = lambda: ", ".join(places(doc, done.made, human.settled({**human.MEASURES, **doc.get("measures", {})})))
     if new or near == "words" or not (change or near or move):               # every word at the start and whenever asked, not with each answer
-        words = {**WORDS, **({"shift places": ", ".join(places(doc, done.made, human.settled({**human.MEASURES, **doc.get("measures", {})}))), "measures": ", ".join(human.MEASURES)+". 1 is usual, male and muscle start at 0"} if person else {})}
+        words = {**WORDS, **({"shift places": spots(), "measures": ", ".join(human.MEASURES)+". 1 is usual, male and muscle start at 0"} if person else {})}
         if near == "words" and not (new or change): return dict(sculpture=name, words=words)
         near = None if near == "words" else near
     else: words = say(near="words")
     here.mkdir(parents=True, exist_ok=True)
     asked = near in (doc.get("match") or {}) if isinstance(near, str) else any(n == "match" for n, _ in touched); beside = matching(name, done) if asked and not move else None
-    page = here/"sheet.png"; (moving(name, done, move) if move else beside or sheet(name, done, near)).save(page); file.write_text(json.dumps(doc, indent=1)); lo, hi = (done.box.astype(float).round(1)+0.).tolist()
-    answer = dict(sculpture=name, look=str(page), size_cm=dict(low=lo, high=hi), parts={n: list(strokes(p)) for n, p in doc["parts"].items()}, can=can, move=say(move=lead) if lead else None, joints={l.name: len(l.joints) for l in done.bones.limbs} if mover else {}, file=str(file))
+    page = here/"sheet.png"; put(page, moving(name, done, move) if move else beside or sheet(name, done, near)); put(file, json.dumps(doc, indent=1)); lo, hi = (done.box.astype(float).round(1)+0.).tolist()
+    answer = dict(sculpture=name, look=str(page), size_cm=dict(low=lo, high=hi), parts={n: list(strokes(p)) for n, p in doc["parts"].items()}, can=can, move=say(move=lead) if lead else None, joints={l.name: len(l.joints) for l in done.bones.limbs} if mover else {}, file=str(file), **({"shift places": spots()} if person and "shift" in (change or {}) else {}))
     if beside: return dict(**compared(doc, done, say, near if isinstance(near, str) else next((k for n, k in touched if n == "match"), None), ask("render", scene=film(name, done), quality="film")), words=words, **answer)
     touched = [q for q in touched if q[0] not in ("match", "spots")]+[w["at"] for w in wrong if "at" in w][:1]
     n, k = touched[-1] if touched and touched[-1][1] in strokes(doc["parts"].get(touched[-1][0], {})) else next(((n, k) for n, p in doc["parts"].items() for k in strokes(p)), (None, None)); example = {"measures": {"jaw": .95}, "hair": {"length": 22}} if person else {"body": {"head": {"add": "ball", "at": [0, -9, 32], "size": 7, "soft": 2}}} if (new and not change) or not n else {n: {k: doc["parts"][n][k]}}

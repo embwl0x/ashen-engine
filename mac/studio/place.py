@@ -12,6 +12,7 @@ from functools import cached_property, lru_cache
 from hashlib import sha1
 import json
 from pathlib import Path
+from zipfile import BadZipFile
 
 import numpy as np
 from PIL import Image, ImageDraw
@@ -21,6 +22,7 @@ from .bring import part_from
 from .model import Moved, Solid
 from .paint import Paint, bleed
 from .schema import Problem
+from .shared import alone, put, read, said
 
 DOES = ("breathe", "look", "blink", "float", "sway", "flutter", "glow")
 LOOK = np.dtype([("at", "<u4"), ("p", "<f4", 3), ("n", "<f4", 3)])
@@ -420,6 +422,7 @@ class Place:
             need = ((I-B)*(C-B)).sum(2)/np.maximum(((C-B)**2).sum(2), 1e-3); need = np.clip(blur(need, .7), 0, 1)*(1-smooth(distance_transform_edt(a < .5), .35*reach, 1.2*reach)); return np.maximum(A, need), C
         # Beyond the frame the picture goes on, and behind each thing too.
         wide = np.zeros((h+2*m, w+2*m, 3)); wide[m:-m, m:-m] = self.rgb; hole = np.ones(wide.shape[:2], bool); hole[m:-m, m:-m] = covered > 0; back = fill(wide, hole, ~hole); behind = back; frame = np.zeros(hole.shape, bool); frame[m:-m, m:-m] = True; edge = blur(hole.astype(float), 1.5)[..., None]; back = np.where(hole[..., None], back, wide*(1-edge)+back*edge)
+        (self.here/"built.json").unlink(missing_ok=True)                      # it is written last, so without it no layer here counts
         kb = min(k, 7000/max(wide.shape[:2])); self.save("room", finer(back, kb), None); run = self.flow(); wider = None if run is None else np.pad(run, ((m, m), (m, m), (0, 0)), "edge"); run is not None and self.along("room", np.dstack((wider[..., 0]*blur((~hole).astype(float), 3)*~hole, wider[..., 1:]))); step = max(w, h)/220; x, y, f = grid(-m, w+m, -m, h+m, step); d = self.lens.rays(x, y); s = self.room.reach(d); p = self.lens.at+d*s[..., None]
         arrays.update({"room.p": p.reshape(-1, 3), "room.uv": np.stack(((x+m)/(w+2*m), (y+m)/(h+2*m)), 2).reshape(-1, 2), "room.f": f.reshape(-1)}); waves = []
         if (water := self.reading.get("water")):
@@ -452,7 +455,7 @@ class Place:
                     for word, shut in (("half", .5), ("shut", 1.)): out, area = lid(cell, (rim-[ex0, ey0])*ke, shut, outer); see = blur(binary_dilation(area, iterations=max(1, round(.17*wide_*ke))).astype(float), .04*wide_*ke); rim_ = np.minimum.reduce(np.broadcast_arrays(*(np.minimum(i, n_-1-i)/(.05*n_) for i, n_ in ((np.arange(see.shape[0])[:, None], see.shape[0]), (np.arange(see.shape[1])[None], see.shape[1]))))); self.save(f"{name}.{word}", out, see*np.clip(rim_, 0, 1))
                     x, y, f = grid(ex0, ex1, ey0, ey1, max(1., wide_/16)); arrays.update({f"{name}.p": lift(x, y, .002*t.away).reshape(-1, 3), f"{name}.uv": np.stack(((x-ex0)/(ex1-ex0), (y-ey0)/(ey1-ey0)), 2).reshape(-1, 2), f"{name}.f": f.reshape(-1)}); meta["layers"].append(layer := dict(name=name, part=t.name, eye=True, veil=True)); self.wave(name, t.waves(x.ravel(), y.ravel()), arrays, layer)
             near = np.maximum(near, a)
-        np.savez(self.here/"built.npz", **{n: a.astype("u4" if n.endswith(".f") else a.dtype if n.endswith(".w") else "f4") for n, a in arrays.items()}); meta["margin"] = m; meta["flow"] = sorted(getattr(self, "runs", ())); meta["from"] = stamp(self.reading); (self.here/"built.json").write_text(json.dumps(meta)); return self
+        np.savez(self.here/"built.npz", **{n: a.astype("u4" if n.endswith(".f") else a.dtype if n.endswith(".w") else "f4") for n, a in arrays.items()}); meta["margin"] = m; meta["flow"] = sorted(getattr(self, "runs", ())); meta["from"] = stamp(self.reading); put(self.here/"built.json", json.dumps(meta)); return self
 
     def save(self, name, rgb, alpha): a = eight(rgb); Image.fromarray(a if alpha is None else np.dstack((a, eight(alpha)))).save(self.here/f"layer-{name}.png", compress_level=1)
 
@@ -581,9 +584,12 @@ def stamp(reading): return sha1(json.dumps(reading, sort_keys=True).encode()+Pat
 
 @lru_cache(maxsize=6)
 def _ready(here, key):
-    here = Path(here); place = Place(json.loads((here/"reading.json").read_text()), here); built = here/"built.json"
-    if not (built.is_file() and (here/"built.npz").is_file() and json.loads(built.read_text()).get("from") == key): place.build()
-    return place.ready()
+    here = Path(here); place = Place(said(here/"reading.json"), here)
+    if read(here/"built.json").get("from") == key:
+        try: return place.ready()
+        except (OSError, ValueError, EOFError, KeyError, SyntaxError, BadZipFile): pass         # a layer is gone or broken, so all are made again
+    place.build(); return place.ready()
 
 
-def ready(here): return _ready(str(here), stamp(json.loads((Path(here)/"reading.json").read_text())))
+def ready(here):
+    with alone(here): return _ready(str(here), stamp(said(Path(here)/"reading.json")))
