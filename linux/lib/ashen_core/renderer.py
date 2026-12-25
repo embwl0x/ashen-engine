@@ -411,6 +411,8 @@ class Renderer:
         # A film dissolve keeps two standalone contexts on one thread. ModernGL
         # enters by binding this context and exits by clearing the binding.
         # Leave it current for callers using ctx between frames, as at creation.
+        if self.ctx is None:
+            raise RuntimeError("Renderer has been closed")
         self.ctx.__enter__()
 
     def _mirror_target(self):
@@ -547,8 +549,6 @@ class Renderer:
         plane = float(scene.reflection_z) if reflection else 0.0
         if not np.isfinite([plane, scene.surface_time]).all():
             raise ValueError("reflection_z and surface_time must be finite")
-        if self.ctx is None:
-            raise RuntimeError("Renderer has been closed")
         lamps = np.asarray(getattr(scene, "lamps", ()), "f4").reshape(-1, 4, 4)
         if len(lamps) > LAMPS or not np.isfinite(lamps).all():
             raise ValueError(f"Use up to {LAMPS} lamps with finite settings")

@@ -85,6 +85,10 @@ class CoreRenderer(unittest.TestCase):
                 # Close the second renderer while the first is current.
                 np.testing.assert_array_equal(a.render(*pose), film)
             b.close()
+            with self.assertRaisesRegex(RuntimeError, "Renderer has been closed"):
+                b.still(*pose)
+            with self.assertRaisesRegex(RuntimeError, "Renderer has been closed"):
+                b.submit([pose, pose], s.scene.surface_time)
             np.testing.assert_array_equal(a.render(*pose), film)
 
     def test_reflection_and_samples(self):
