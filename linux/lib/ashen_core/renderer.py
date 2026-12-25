@@ -136,11 +136,37 @@ def _runs(chosen, starts, sizes, most=0, eligible=None):
     return list(zip(first.tolist(), (last - first).tolist()))
 
 
+# The positive cube faces always use the same (way, right, up) as _axes.
+_X, _Y, _Z = np.eye(3)
+_BULB_AXES = ((_X, _Y, _Z), (_Y, -_X, _Z), (_Z, _X, _Y))
+
+
+def _lamp_faces(to, aim):
+    """Project caster centers onto one spotlight or the six faces of a bulb."""
+    if aim is not None:
+        way = aim[:3].astype(float)
+        right, up = _axes(way)
+        wide = 1.04*np.sqrt(1-aim[3]**2)/aim[3]
+        yield way, right, up, wide, to @ way, np.maximum(abs(to @ right), abs(to @ up))
+        return
+    # The cube faces use signed coordinate axes. Opposite faces share
+    # the same transverse extent and have opposite depths.
+    for axis, (way, right, up) in enumerate(_BULB_AXES):
+        across = np.maximum(abs(to[:, (axis+1)%3]), abs(to[:, (axis+2)%3]))
+        depth = to[:, axis]
+        yield way, right, up, 1.06, depth, across
+        yield -way, -right, up, 1.06, -depth, across
+
+
 def _axes(way):
     """The same right and up that lampSeen() finds for a way to look."""
-    right = np.cross((0., 0., 1.) if abs(way[2]) < .98 else (0., 1., 0.), way)
+    # Expand the two cross products for a single vector. The first
+    # uses the Z axis except for near-vertical cones, where it uses Y.
+    x, y, z = way
+    right = np.array((-y, x, 0.)) if abs(z) < .98 else np.array((z, 0., -x))
     right /= np.linalg.norm(right)
-    return right, np.cross(way, right)
+    a, b, c = right
+    return right, np.array((y*c-z*b, z*a-x*c, x*b-y*a))
 
 
 def capabilities():
@@ -680,9 +706,10 @@ class Renderer:
         for first, count in _runs(chosen & plain, geometry.starts, geometry.sizes, most):
             self._vaos[name].render(vertices=count, first=first)
 
-    def _cast(self, geometry, eligible, visible, light, fit=(1, 1, 0, 0)):
+    def _cast(self, geometry, eligible, visible, light, fit=(1, 1, 0, 0), origin=(0., 0., 0.)):
         for name in ("caster", "caster paint"):
             if name in self.programs:
+                _set(self.programs[name], "casterOrigin", origin)
                 self.programs[name]["light"].write(np.asarray(light, "f4").T.tobytes())
                 self.programs[name]["fit"].value = tuple(map(float, fit))
         chosen = eligible & visible
@@ -842,47 +869,75 @@ class Renderer:
         # Each look comes from another point of the lamp. What lies between them is softened.
         looks = len(range(turn, parts, len(sets)))
         at = part//len(sets)
+        # Brightness and color affect lighting, not the depth maps. Keep
+        # the full key for custom casters and return the current lamp colors.
+        sources = lamps if self._custom else lamps[:len(mine), (0, 1, 3)]
+        key = at, looks, len(mine), id(geometry), sources.tobytes(), area
+        if self._lamplit is not None and self._lamplit[0] == key:
+            return lamps, self._lamplit[1], self._lamplit[2]
         u, v, w = ((at+1)*np.array([.7548777, .5698403, .6180340])+.5) % 1 if looks > 1 else (.5, 0, 0)
         z = 2*w-1
         ball = np.array([np.sqrt(1-z*z)*np.cos(6.2831853*v), np.sqrt(1-z*z)*np.sin(6.2831853*v), z])*(u*looks % 1)**(1/3)*.9*(looks > 1)
-        views, first = [], 0
+        lights, first = [], 0
         for k in (*range(len(mine)), *([LAMPS] if area[3] > 0 else [])):
             if k == LAMPS:
                 point, aim, size = np.array(area[:3])+ball*area[3], None, 6
+                radius = area[3]
             else:
-                point = lamps[k, 0, :3]+(lamps[k, 1, :3]-lamps[k, 0, :3])*u+ball*lamps[k, 0, 3]
+                radius = float(lamps[k, 0, 3])
+                point = lamps[k, 0, :3]+(lamps[k, 1, :3]-lamps[k, 0, :3])*u+ball*radius
                 aim, size = (lamps[k, 3] if maps[k] == 1 else None), maps[k]
             shade[k] = *point, first
-            ways = [(aim[:3].astype(float), 1.04*np.sqrt(1-aim[3]**2)/aim[3])] if aim is not None else \
-                   [(np.eye(3)[a]*side, 1.06) for a in range(3) for side in (1, -1)]
-            views += [(first+j, point.astype(float), *way) for j, way in enumerate(ways)]
+            lights.append((first, point.astype(float), aim, radius))
             first += size
-        spheres, near = geometry.spheres, .02
-        points = [p for j, p, *_ in views]
-        far = 1.01*max(1., max(float((np.linalg.norm(spheres[geometry.shades, :3]-p, axis=1)+spheres[geometry.shades, 3]).max(initial=1)) for p in points)) if points else 1.
-        columns = self._lamp_atlas(len(views))
-        shades = columns, 1/np.sqrt(looks), near, far
-        now = at, looks, len(mine), id(geometry), lamps.tobytes(), area
-        if self._lamplit != now:
-            self._lamplit = None
-            ctx, side = self.ctx, self._lamp_side
-            ctx.enable_only(gl.DEPTH_TEST)
-            ctx.depth_func = "<"
-            self.lamp_target.use()
-            self.lamp_target.clear(depth=1)
-            for j, point, way, wide in views:
-                right, up = _axes(way)
+        # Every face of a bulb has the same origin and far plane. Gather
+        # eligible spheres once per pose and measure them once per light.
+        spheres = geometry.spheres
+        casters = spheres if geometry.shades.all() else spheres[geometry.shades]
+        # Reuse contiguous coordinate vectors across lights instead of
+        # building and reducing an N by 3 displacement matrix for each.
+        x, y, z, radii = np.ascontiguousarray(casters.T)
+        far, smallest = 1., .02
+        for _, (px, py, pz), _, radius in lights:
+            smallest = min(smallest, radius)
+            distances = np.sqrt((x-px)**2 + (y-py)**2 + (z-pz)**2) + radii
+            far = max(far, float(distances.max(initial=1)))
+        far *= 1.01
+        columns = self._lamp_atlas(first)
+        # At the far plane a depth step costs roughly far² / (near * 2^24)
+        # metres. Keep several steps within one texel, up to the old 2 cm clip.
+        min_near = min(.02, max(.001, smallest, far * self._lamp_side * 2**-21))
+        shades = columns, 1/np.sqrt(looks), min_near, far
+        self._lamplit = None
+        ctx, side = self.ctx, self._lamp_side
+        ctx.enable_only(gl.DEPTH_TEST)
+        ctx.depth_func = "<"
+        self.lamp_target.use()
+        self.lamp_target.clear(depth=1)
+        reach = spheres[:, 3]
+        for start, point, aim, radius in lights:
+            # A fixed 2 cm clip loses nearby blockers around tiny emitters.
+            # Match lampSeen and keep ordinary lights at their original precision.
+            near = min(.02, max(min_near, radius))
+            # Keep the perspective depth offset separate from large world
+            # translations. Older custom caster programs expect world points.
+            origin = np.rint(point / 16) * 16 if "casterOrigin" in self.programs["caster"] else np.zeros(3)
+            local = point - origin
+            faces = _lamp_faces(spheres[:, :3]-point, aim)
+            for j, (way, right, up, wide, deep, across) in enumerate(faces, start):
+                inside = (deep > near-reach) & (across-wide*deep < reach*np.sqrt(1+wide*wide))
+                # The atlas was cleared once above. Empty faces need no
+                # viewport, projection or caster uniforms.
+                if not (inside & geometry.shades).any():
+                    continue
                 light = np.zeros((4, 4))
                 light[:3, :3] = right/wide, up/wide, way*(far+near)/(far-near)
                 light[3, :3] = way
-                light[:, 3] = -light[:, :3] @ point
+                light[:, 3] = -light[:, :3] @ local
                 light[2, 3] -= 2*far*near/(far-near)
-                to, reach = spheres[:, :3]-point, spheres[:, 3]
-                deep = to @ way
-                inside = (deep > near-reach) & (np.maximum(abs(to @ right), abs(to @ up))-wide*deep < reach*np.sqrt(1+wide*wide))
                 ctx.viewport = side*(j % columns), side*(j//columns), side, side
-                self._cast(geometry, geometry.shades, inside, light)
-            self._lamplit = now
+                self._cast(geometry, geometry.shades, inside, light, origin=origin)
+        self._lamplit = key, shade, shades
         return lamps, shade, shades
 
     def _draw(self, geometry, main, reflected, i, total, sky_key):

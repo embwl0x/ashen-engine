@@ -273,6 +273,155 @@ class ShadowBatches(unittest.TestCase):
             s.scene._static_token = None
             np.testing.assert_array_equal(moved, r.render(s.scene, s.view))
 
+    def test_bulb_faces_match_individual_projections(self):
+        from ashen_core.renderer import _lamp_faces
+        to = np.random.default_rng(172).normal(size=(1024, 3))
+        directions = [axis*sign for axis in np.eye(3) for sign in (1, -1)]
+        for aim in (None, np.array([.36, .48, -.8, .7]), np.array([0., .28, .96, .8]),
+                    np.array([.12, -.04, -np.sqrt(.984), .6]), np.array([0., 0., 1., .9])):
+            faces = list(_lamp_faces(to, aim))
+            expected = directions if aim is None else [aim[:3]]
+            self.assertEqual(len(faces), len(expected))
+            for (way, right, up, wide, depth, across), direction in zip(faces, expected):
+                np.testing.assert_array_equal(way, direction)
+                pole = (0., 0., 1.) if abs(direction[2]) < .98 else (0., 1., 0.)
+                horizontal = np.cross(pole, direction)
+                horizontal /= np.linalg.norm(horizontal)
+                np.testing.assert_array_equal((right, up), (horizontal, np.cross(direction, horizontal)))
+                np.testing.assert_array_equal(depth, to @ direction)
+                np.testing.assert_array_equal(across, np.maximum(abs(to @ right), abs(to @ up)))
+
+    def test_lamp_far_plane_encloses_only_shadow_casters(self):
+        from ashen_core import Renderer
+        stage = lighting_stage()
+        stage.light(power=0)
+        stage.add("box", "#ffffff", (2000, 0, 0), (1, 1, 1), shadow=False)
+        stage.add("box", "#ffffff", (-20, 3, 5), (.25, .75, 2))
+        stage.lamp((0, 0, 2), aim=(0, 0, 0))
+        stage.lamp((4, -2, 3))
+        stage.scene._static_token = object()
+        with Renderer(96, 54, 128, 1) as r:
+            r.render(stage.scene, stage.view)
+            geometry = r._geometry(stage.scene, True)
+            casters = geometry.spheres[geometry.shades]
+            _, shade, settings = r._lamplit
+            expected = max((np.linalg.norm(casters[:, :3]-p, axis=1) + casters[:, 3]).max()
+                           for p in shade[:2, :3])
+            self.assertAlmostEqual(settings[3], 1.01*expected)
+
+    def test_empty_bulb_faces_clear_without_caster_draws(self):
+        from unittest.mock import patch
+        from ashen_core import Renderer
+        from studio.direct import Stage
+
+        def draw(z):
+            stage = Stage(0, 1)
+            stage.camera((0, -5, 2), (0, 0, 0), 40)
+            stage.light(power=0)
+            stage.lamp((0, 0, z), power=4)
+            stage.add("box", "#ffffff", (0, 0, 0), (.5, .5, .5))
+            stage.add("box", "#ffffff", (3, 0, 3), (.5, .5, .5), shadow=False)
+            r.render(stage.scene, stage.view)
+            depth = np.frombuffer(r.lamp_maps.read(), "f4").reshape(r._lamp_side, 6, r._lamp_side)
+            return (depth < 1).any(axis=(0, 2)).tolist()
+
+        with Renderer(96, 54, 128, 1, subframes=4) as r:
+            # Move the bulb from below to above. The old +Z map must clear,
+            # and the excluded box on +X should never start a caster pass.
+            self.assertEqual(draw(-3), [False]*4+[True, False])
+            with patch.object(r, "_cast", wraps=r._cast) as cast:
+                self.assertEqual(draw(3), [False]*5+[True])
+                self.assertEqual(cast.call_count, 4)
+
+    def test_lamp_depth_survives_large_world_translations(self):
+        from ashen_core import Renderer
+        from studio.direct import Stage
+
+        def draw(k, spot):
+            # Binary fractions keep the mesh coordinates exact after translation.
+            s = Stage(0, 1)
+            s.camera((k, k-4, k+3), (k, k, k), 45)
+            s.light(power=0, ambient=.015, fog=0)
+            s.lamp((k-2, k, k+2), "#ffffff", power=8, radius=.03125,
+                   aim=(k, k, k) if spot else None, spread=85)
+            s.add("box", "#bbbbbb", (k, k, k-.125), (8, 8, .125), roughness=.95)
+            s.add("box", "#ff9900", (k-1, k, k), (.25, .5, 1))
+            r.render(s.scene, s.view)
+            return np.frombuffer(r.lamp_maps.read(), "f4")
+
+        with Renderer(160, 90, 256, 1, subframes=4) as r:
+            for spot in (False, True):
+                with self.subTest(spot=spot):
+                    reference = draw(0, spot)
+                    self.assertLess(reference.min(), .999)
+                    np.testing.assert_array_equal(draw(16384, spot), reference)
+
+    def test_small_lights_keep_nearby_blockers(self):
+        from ashen_core import Renderer
+        from studio.direct import Stage
+
+        def draw(kind, casts):
+            s = Stage(0, 1)
+            s.camera((0, -3, 2.7), (0, 0, 0), 40)
+            if kind == "area":
+                s.light(power=3, ambient=.015, fog=0, area_position=(0, 0, 1), area_radius=.001)
+            else:
+                s.light(power=0, ambient=.015, fog=0)
+                s.lamp((0, 0, 1), "#ffffff", power=1.2, radius=.001,
+                       aim=(0, 0, 0) if kind == "spot" else None, spread=95)
+            # A larger bulb shares the atlas but uses its own clipping distance.
+            s.lamp((2, 1, 1.5), "#6699ff", power=.6, radius=.04)
+            s.add("box", "#bbbbbb", (0, 0, -.1), (6, 6, .1), roughness=.95)
+            s.add("box", "#555555", (0, 0, .987), (.005, .005, .001), shadow=casts)
+            return r.render(s.scene, s.view).astype(float)
+
+        with Renderer(160, 90, 256, 1, lighting="gi", gi_samples=4, subframes=4) as r:
+            for kind in ("bulb", "spot", "area"):
+                with self.subTest(kind=kind):
+                    difference = draw(kind, False) - draw(kind, True)
+                    self.assertGreater(difference[42:48, 75:85].mean(), 80)
+                    self.assertLess(np.abs(difference[42:48, 30:40]).mean(), 1)
+
+    def test_small_lamp_preserves_depth_precision_at_distance(self):
+        from ashen_core import Renderer
+        from studio.direct import Stage
+        s = Stage(0, 1)
+        s.camera((0, -100, 100), (0, 0, 0), 38, near=10, far=2000)
+        s.light(power=0, ambient=.02, fog=0)
+        s.lamp((0, 0, 100), "#ffffff", power=10000, radius=.001)
+        floor = s.add("box", "#bbbbbb", (0, 0, -10), (300, 300, 10), roughness=.95)
+        s.add("box", "#111111", (0, 1000, 0), (.1, .1, .1))
+        with Renderer(160, 90, 256, 1, lighting="gi", gi_samples=4, subframes=4) as r:
+            lit = r.render(s.scene, s.view).astype(float)
+            floor.casts_shadow = False
+            reference = r.render(s.scene, s.view)
+            self.assertLess(np.abs(lit - reference).mean(), .1)
+
+    def test_lamp_color_reuses_depth_but_motion_redraws(self):
+        from unittest.mock import patch
+        from ashen_core import Renderer
+        stage = lighting_stage()
+        stage.light(power=0, ambient=.02)
+        stage.scene._static_token = object()
+
+        def draw(x, color, power):
+            stage.scene.lamps = []
+            stage.lamp((x,-.5,1.5), color, power=power)
+            return r.render(stage.scene, stage.view)
+
+        with Renderer(160,90,128,1,subframes=2) as r, patch.object(r, "_cast", wraps=r._cast) as cast:
+            r._work = 1  # Both subframes share one shadow sample.
+            first = draw(1, "#ff8822", 1)
+            self.assertEqual(cast.call_count, 6)
+            changed = draw(1, "#22ccff", 5)
+            self.assertEqual(cast.call_count, 6)
+            self.assertGreater(np.abs(first.astype(int)-changed).mean(), 1)
+            moved = draw(-1, "#22ccff", 5)
+            self.assertEqual(cast.call_count, 12)
+            stage.scene._static_token = None
+            np.testing.assert_array_equal(changed, draw(1, "#22ccff", 5))
+            np.testing.assert_array_equal(moved, draw(-1, "#22ccff", 5))
+
     def test_lamp_maps_follow_the_pose(self):
         from ashen_core import Renderer
         from ashen_core.renderer import ROW, ROWS
