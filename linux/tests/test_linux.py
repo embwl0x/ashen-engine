@@ -495,13 +495,14 @@ class FilmTargets(unittest.TestCase):
 
     def test_optional_passes_match_full_pipeline(self):
         from ashen_core import Renderer
-        source = (LINUX / "core.glsl").read_bytes()
+        from studio.direct import shader
+        source = shader({"GLSL_POST": "color = color;"})
         stage = lighting_stage()
         for options in (dict(exposure=.5), dict(bloom=0, detail=.4), dict(bloom=.6),
                         dict(subframes=4, bloom=0), dict(subframes=2, bloom=.2),
                         dict(lighting="reflections")):
             with self.subTest(options=options):
-                # Explicit shader sources retain both passes for custom POST hooks.
+                # A no-op POST hook keeps the full path as a reference.
                 with Renderer(97, 55, 128, 1, source=source, **options) as full:
                     self.assertTrue(hasattr(full, "mean"))
                     self.assertTrue(hasattr(full, "glow"))
@@ -512,6 +513,40 @@ class FilmTargets(unittest.TestCase):
                     for _ in range(2):
                         np.testing.assert_array_equal(r.render(stage.scene, stage.view), reference)
                     self.assertEqual(r.ctx.error, "GL_NO_ERROR")
+
+
+    def test_scene_hooks_reuse_standard_finish(self):
+        from unittest.mock import patch
+        from ashen_core import Renderer
+        from studio.direct import shader
+        stage = lighting_stage()
+        hooks = {"GLSL_SURFACE": "rgb *= vec3(.25, .75, .95);"}
+        for options in (dict(bloom=0), dict(subframes=2, bloom=0),
+                        dict(lighting="gi", gi_samples=1, subframes=2, bloom=.2)):
+            with self.subTest(options=options):
+                full = shader(dict(hooks, GLSL_POST="color = color;"))
+                with Renderer(97, 55, 128, 1, source=full, **options) as r:
+                    reference = r.render(stage.scene, stage.view)
+                with Renderer(97, 55, 128, 1, source=shader(hooks), **options) as r:
+                    self.assertEqual(hasattr(r, "mean"), options.get("subframes", 1) > 1)
+                    self.assertEqual(hasattr(r, "glow"), bool(options["bloom"]))
+                    with patch.object(r.output, "read_into", wraps=r.output.read_into) as read:
+                        np.testing.assert_array_equal(r.render(stage.scene, stage.view), reference)
+                        self.assertEqual(read.call_count, 1)
+
+    def test_custom_post_keeps_native_coordinates_and_disabled_bloom_input(self):
+        from ashen_core import Renderer
+        from studio.direct import shader
+        stage = lighting_stage()
+        source = shader({"GLSL_POST": """
+            color = vec3(gl_FragCoord.y / view.viewportAndFlags.y,
+                         textureLod(glowMap, uv, 0.0).r, 0.0);
+        """})
+        with Renderer(96, 54, 128, 1, source=source, bloom=0) as r:
+            pixels = r.render(stage.scene, stage.view)
+            self.assertGreater(pixels[0, :, 0].min(), 250)
+            self.assertLess(pixels[-1, :, 0].max(), 5)
+            self.assertGreater(pixels[:, :, 1].max(), 100)
 
 
 class ScreenLighting(unittest.TestCase):

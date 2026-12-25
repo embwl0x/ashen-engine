@@ -193,8 +193,6 @@ class Renderer:
         self._bloom, self._detail = bloom or 0, detail
         self._film = subframes > 1 or bloom is not None or detail > 0
         self._linear = self._film or exposure != 0 or bool(self._screen)
-        # A supplied shader can replace the integration or highlight pass,
-        # or sample glowMap even when the standard film bloom is off.
         self._custom = source is not None
         self._lock = RLock()
         self._resources = ExitStack()
@@ -209,13 +207,6 @@ class Renderer:
         self.shader_sha256 = sha256(source.encode() if isinstance(source, str) else source).hexdigest()
         defines = dict(ASHEN_LINEAR=self._linear, ASHEN_FILM=self._film, ASHEN_SCREEN=bool(self._screen))
         programs = dict(PROGRAMS)
-        if self._linear:
-            if subframes > 1 or self._custom:
-                programs["integrate"] = FILM["integrate"]
-            else:
-                defines["ASHEN_SINGLE_LINEAR"] = True
-            if self._bloom or self._custom:
-                programs["highlights"] = FILM["highlights"]
         if self._screen:
             programs.update(SCREEN)
         kind = (("film",) if self._linear else ()) + (("screen",) if self._screen else ())
@@ -236,6 +227,16 @@ class Renderer:
             default = sections(SOURCE.read_bytes())
             self._builtin_sky = all(stage_source(self._parts, stage) == stage_source(default, stage)
                                     for stage in PROGRAMS["sky"])
+            # A Python shot supplies the complete source even for a sky-only
+            # hook. Compare the actual finish stages, including shared code.
+            finish = (*PROGRAMS["post"], "integrate.frag", "highlights.frag") if self._linear else PROGRAMS["post"]
+            self._builtin_finish = all(stage_source(self._parts, stage) == stage_source(default, stage)
+                                       for stage in finish)
+            if self._linear:
+                if subframes > 1 or not self._builtin_finish:
+                    programs["integrate"] = FILM["integrate"]
+                if self._bloom or not self._builtin_finish:
+                    programs["highlights"] = FILM["highlights"]
             # Depth-tested multisample sky draws can be slower on llvmpipe.
             self._sky_last = self._builtin_sky and not describe(ctx.info)[1]
             if self._sky_last:
@@ -363,8 +364,10 @@ class Renderer:
             if vertex is None:
                 vertex, fragment = (PROGRAMS | EXTRA)[name.split()[0]]
             defines = self._defines | dict(ASHEN_PAINT="paint" in name, ASHEN_MANY=name == "air" and self._samples > 1)
-            if name == "post" and not self._custom:
+            if name == "post" and self._builtin_finish:
                 defines["ASHEN_TOP_DOWN"] = True
+                if self._linear and self._subframes == 1:
+                    defines["ASHEN_SINGLE_LINEAR"] = True
             texts = stage_source(self._parts, vertex, defines), stage_source(self._parts, fragment, defines)
             try:
                 program = self.ctx.program(vertex_shader=texts[0], fragment_shader=texts[1])
@@ -975,9 +978,9 @@ class Renderer:
             self.mean_target.use()
             # The first built-in sample covers the whole target. Later
             # samples add to it. A custom shader may discard fragments.
-            if i == 0 and self._custom:
+            if i == 0 and not self._builtin_finish:
                 self.mean_target.clear(0, 0, 0, 0)
-            if i or self._custom:
+            if i or not self._builtin_finish:
                 ctx.enable(gl.BLEND)
                 ctx.blend_func = gl.ONE, gl.ONE
             image.use(3)
@@ -998,7 +1001,7 @@ class Renderer:
         self.output.use()
         image.use(3)
         self.post_vao.render(vertices=3)
-        if not self._custom:
+        if self._builtin_finish:
             pixels = np.empty((self.height, self.width, 3), np.uint8)
             self.output.read_into(pixels, components=3, alignment=1)
             return pixels
