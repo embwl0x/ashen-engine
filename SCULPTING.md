@@ -135,7 +135,7 @@ Ashen reads the pose from the joints, sizes the head, trunk, arms and legs to ma
 
 - `off_cm` and `outline_off_cm` say how far joints and outlines still are from the picture.
 - `pose` is how it stands there. Send it with `--set '{"pose": ...}'` to keep it, or use it in a scene.
-- `proportions` are the sizes it worked out, 1 as they were. Set your own with `{"proportions": {"legs": 1.05, "head": 0.95}}`, or with `flesh` for how full each limb is from its root to its tip. `flesh` takes `neck`, `shoulders`, `body`, `chest`, `back`, `arm`, `leg`, `thigh`, `shin` and `calf`. Above 1 is fuller, and for `shoulders` it slopes them more.
+- `proportions` are the sizes it worked out, 1 as they were. Set your own with `{"proportions": {"legs": 1.05, "head": 0.95}}` for `legs`, `hips`, `trunk`, `shoulders`, `arms`, `neck` and `head`. They change how long and wide the frame is and leave limbs as thick as they were, so make a small or slight person with `flesh` as well: it says how full each limb is from its root to its tip, as in `{"flesh": {"arm": [0.8, 0.75, 0.72, 0.72, 0.75]}}`. `flesh` takes 5 numbers for `arm`, `leg`, `thigh`, `shin` and `calf`, 7 for `body`, `chest` and `back`, and 3 for `neck` and `shoulders`. Above 1 is fuller, and for `shoulders` it slopes them more.
 
 ##### The same stance from other sides
 
