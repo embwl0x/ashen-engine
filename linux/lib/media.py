@@ -32,7 +32,13 @@ def run(args, level="error", **options):
 
 def _framecrc(path, maps, consume, level="error"):
     """Drain packet lines as FFmpeg writes them. Keep diagnostics off the pipe."""
-    args = [*START, "-v", level, "-nostats", "-i", str(path.absolute()), *maps, "-c", "copy", "-f", "framecrc", "-"]
+    # Matroska can supply presentation times without decode times. When
+    # B-frames start after a cut, framecrc may clamp out-of-order PTS to
+    # its inferred DTS. For the report only, give decode times one second
+    # of headroom for reordering and keep them nondecreasing. The index
+    # uses the original presentation times and never reads the DTS column.
+    args = [*START, "-v", level, "-nostats", "-i", str(path.absolute()), *maps, "-c", "copy",
+            "-bsf:v", r"setts=pts=PTS:dts=max(PREV_OUTDTS\,DTS-1/TB)", "-f", "framecrc", "-"]
     with tempfile.TemporaryFile() as errors:
         try:
             process = subprocess.Popen(args, stdout=subprocess.PIPE, stderr=errors)

@@ -266,6 +266,30 @@ class RealMovies(Fresh):
             np.testing.assert_array_equal(reel.at(info["seconds"]+.002), full_rgb[0])
             self.assertEqual(look.call_count, 1)
 
+    def test_matroska_index_keeps_b_frames_after_a_cut(self):
+        encode.ffmpeg()
+        data = np.repeat(np.arange(1, 25, dtype=np.uint8)*9, 64*64*3)
+        for b in (0, 3):
+            media.run(["-f", "rawvideo", "-pix_fmt", "rgb24", "-s", "64x64", "-framerate", 24,
+                       "-i", "pipe:0", "-c:v", "libx265", "-pix_fmt", "yuv420p", "-x265-params",
+                       f"pools=1:bframes={b}:b-adapt=0:scenecut=0:repeat-headers=1",
+                       "-tag:v", "hev1", self.folder / f"{b}.mov"], input=data.tobytes())
+        # The first clip plays in decode order, the second does not.
+        reel = self.folder / "clips.txt"
+        reel.write_text("file 0.mov\nfile 3.mov\n")
+        movie = self.folder / "cut.mkv"
+        media.run(["-f", "concat", "-i", reel, "-c", "copy", movie])
+        times = np.arange(48)/24
+        np.testing.assert_allclose(media.look(movie)[1], times, atol=.0005, rtol=0)
+        full = list(media.frames(movie, 64, 64))
+        selected = list(media.frames(movie, 64, 64, at=times[25:29]+.001))
+        np.testing.assert_array_equal(selected, full[25:29])
+
+        # One tick per frame leaves no room to use packet numbers as DTS.
+        coarse = self.folder / "coarse.mp4"
+        media.run(["-i", self.folder / "3.mov", "-c", "copy", "-video_track_timescale", 24, coarse])
+        np.testing.assert_array_equal(media.look(coarse)[1], times[:24])
+
     def test_watch_uses_source_neighbours_and_elapsed_black_time(self):
         from PIL import Image
         from studio import watch
