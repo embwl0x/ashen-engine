@@ -194,12 +194,14 @@ def render(shot, action, args, revision, *, renderer_type=Renderer, writer=strea
     options = dict(args)
     if getattr(shot,"places",None) and args.get("quality","film")=="film":
         options.setdefault("subframes",48)            # soft edges of a cut-out add up from many samples
-    if getattr(shot,"soft",False):
+    if args.get("subframes")==1 or args.get("quality")=="standard" and not any(args.get(k) for k in ("subframes","shutter","aperture","focus")):
+        pass                                          # one sharp pass is what was asked for
+    elif getattr(shot,"soft",False):
         options.setdefault("subframes",32 if options.get("quality","film") == "film" else 12)      # a soft edge is many sharp ones
     elif getattr(shot,"has_focus",False):
         options.setdefault("aperture",6)
     plan, settings = resolve_settings(options,action,size,w,h,frames,fps)
-    if getattr(shot,"has_focus",False) and (getattr(shot,"soft",False) or options["aperture"]) and "focus" not in args and "subframes" in plan:
+    if getattr(shot,"has_focus",False) and (getattr(shot,"soft",False) or options.get("aperture")) and "focus" not in args and plan.get("subframes",1)>1:
         plan["focus"] = "scene"
     if shot.data.get("cuts"):
         plan["cuts"] = shot.data["cuts"]
@@ -222,6 +224,9 @@ def render(shot, action, args, revision, *, renderer_type=Renderer, writer=strea
         default = getattr(shot,"soundtrack",None)
         if default is not None and "soundtrack" not in audio_args:
             audio_args = {**sound.defaults(default),**audio_args}
+        if audio_args.get("dialogue"):                # a phrase that fits the scene ends with its last frame
+            audio_args["dialogue"] = [dict(line,duration=count/fps-line["at"]) if count/fps<line["at"]+line["duration"]<=duration+1e-9 else line
+                                      for line in audio_args["dialogue"]]
         if audio_args:
             music = sound.plan(audio_args,count/fps)
             if music:
