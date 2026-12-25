@@ -471,7 +471,8 @@ def renew(fresh, folder):
         raise Stop("There is no Ashen in this folder")
     whole(fresh)
     with updating(folder) as done:
-        if version(folder) < version(fresh):
+        ready = os.access(folder/".venv-metal"/"bin"/"python", os.X_OK) and (folder/".build"/"ashen.dylib").is_file()       # a ZIP nobody set up is not
+        if version(folder) < version(fresh) or version(folder) == version(fresh) and not ready:
             more = put(fresh, folder)
             done = {"kept": done["kept"]+more["kept"], "in": more["in"] or done["in"], "changed": more["changed"]}
         return done

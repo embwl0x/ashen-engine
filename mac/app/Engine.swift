@@ -95,10 +95,6 @@ enum Engine {
         let git = isGit(folder)
         let fresh = try unpack(beside: git ? NSTemporaryDirectory()+"engine" : folder+"/run.sh")       // inside, so that every step is only a move
         defer { try? disk.removeItem(atPath: fresh) }
-        // The updater leaves an engine of the same version alone. One that was never set up goes without its version meanwhile.
-        let same = !git && mark(folder) == version ? version : nil
-        if same != nil { try disk.removeItem(atPath: folder+note) }
-        defer { if let same, !disk.fileExists(atPath: folder+note) { try? same.write(toFile: folder+note, atomically: true, encoding: .utf8) } }
         let run = Process(), say = Pipe(), wait = Pipe()
         run.executableURL = URL(fileURLWithPath: fresh+"/.python/cpython/bin/python3.14")
         run.arguments = ["-I", "-B", fresh+"/mac/studio/update.py"]+(git ? ["--pull", folder] : ["--put", fresh, folder])
