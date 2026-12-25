@@ -18,13 +18,13 @@ Look at the sheet in `look`: the model from four sides, then in each of its clip
 | `change`, `size` | Ready lines that turn the model round or give it its real height |
 | `next` | The exact line to run when you agree |
 | `use` | One line each for a JSON scene and a Python shot |
-| `clips`, `shapes`, `bones` | What it can play, the names of its face shapes and how many bones it has |
+| `clips`, `shapes`, `bones` | What it can play, the names of its face shapes and how many bones it has. `start` on a clip says it stands still until that second. Send the same [`start`](#use-it-in-a-scene) to begin where it moves. |
 | `materials` | Which picture went where, by material |
 | `notes` | Anything in the file that Ashen left out |
 
 The model is kept under its file name in `takes/models/` and opens at once from then on. Run `bring` with its name for the same answer again, or with the file after you exported a new version.
 
-If an older glTF or GLB import shows incorrect texture, cutout or lighting effects, run `./run.sh agent bring` with the original file path again. This refreshes the stored texture coordinates, wrapping, filters, alpha cutoffs and unlit materials. Opening the saved name alone keeps the existing coordinates and works without the source file.
+When a newer Ashen, or one on another kind of computer, reads glTF and GLB files in a better way, a model is read again by itself the next time it is used. That takes its original file, unchanged and in the same place. Without the file the model still opens as it was kept.
 
 On Linux, import files and change settings with the [local launcher](LINUX.md#import-a-model). For MCP and `agent call`, use the saved name in place of the path.
 
@@ -36,7 +36,7 @@ Pictures inside the file are used as they are. Others are looked for beside the 
 
 For `.fbx` and `.obj` files Ashen also finds the rest of a set by its names: `Robot_BaseColor.png` brings `Robot_Normal.png`, `Robot_Roughness.png`, `Robot_Metallic.png`, `Robot_AO.png`, `Robot_Emission.png` and `Robot_Opacity.png` with it.
 
-If some are missing, the answer lists them and asks for their folder.
+If some are missing, the answer lists them and asks for their folder. You can also put them where the file looks for them. The next use of the model finds them there.
 
 ```bash
 ./run.sh agent bring robot --set '{"pictures": "/path/to/textures"}'

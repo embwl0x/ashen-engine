@@ -10,6 +10,8 @@ from pathlib import Path
 import numpy as np
 from PIL import Image
 
+from .shared import put
+
 START = "over-"
 #        name, side, above level, middle of the picture above the chin and its width in centimetres, from and to above the chin, how much it is worn before the others, what is asked for
 VIEWS = (((("right", 72, 16), (-10, 60), (-37, 6), 1.2, "clothes"), (("left", -72, 16), (-10, 60), (-37, 6), 1.2, "clothes"), (("crown", 0, 42), (20, 39), (9, 60), .4, "hair")),
@@ -41,7 +43,7 @@ def wanted(name, figure, reading, here):
             plan = stage(name, figure, [{"life": 0}], aspect="square"); plan["camera"] = dict(eye=(eye*k).round(5).tolist(), target=(np.array(mid)*k).round(5).tolist(), fov=float(np.degrees(2*np.arctan(wide/2/FAR)))); plan["objects"].pop("ground")
             plan["light"] = {"direction": [0, -.6, .7], "power": .05, "ambient": .03, "fog": 0, "clouds": 0, "horizon": back, "zenith": back}
             take = render(Shot(plan), "preview", {"at": 0, "size": "1024x1024", "quality": "film"}, "0"*20)
-            guide = here/"over"/f"{stem}.jpg"; Image.open(take["file"]).convert("RGB").save(guide, quality=95); (here/"over"/f"{stem}.json").write_text(json.dumps(dict(side=side, tip=tip, far=FAR, at=mid, size=1/wide, band=[figure.chin+b for b in band], pull=pull)))
+            guide = here/"over"/f"{stem}.jpg"; put(guide, Image.open(take["file"]).convert("RGB"), quality=95); put(here/"over"/f"{stem}.json", json.dumps(dict(side=side, tip=tip, far=FAR, at=mid, size=1/wide, band=[figure.chin+b for b in band], pull=pull)))
             near = sorted(level, key=lambda q: abs((q[1]-side+180) % 360-180))[:2]
             out.append(dict(side=side, save_as=f"{stem}.jpg", over=str(guide.resolve()), draw=f"Draw {guide.name} again from exactly the same camera, with everything at the same place and the same size. {ASK[ask]} Take the look from {' and '.join(n for n, _ in near)}, which I give you as well. The same light and brightness, no bright rim round the figure, the same plain backdrop."))
     finally: made.stance, mover.stance = rest, was
