@@ -92,7 +92,7 @@ The film lives in `takes/films/NAME`. Put the shots there as JSON scenes or [Pyt
 | `size` | `hd`, `full` (default), `4k`, or exact pixels such as `1080x1350` |
 | `aspect` | `wide`, `portrait` or `square` |
 | `fps` | 24, 25, 30, 50, 60 (default) or 120 |
-| `codec` | `h264`, `hevc`, `prores` or `hdr`. HDR takes no fades or titles yet. |
+| `codec` | `h264`, `hevc`, `prores` or `hdr`. HDR takes no fades yet. |
 | `sound` | [Music options](SOUND.md), a sound file, a `.py` file with `score(t)`, or `false` for a silent film. Cues here count from the start of the film. |
 | `titles` | Words that stay across cuts, timed from the start of the film |
 | `fade_out` | Seconds to go to black at the end |
