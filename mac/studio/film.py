@@ -1273,9 +1273,8 @@ def advance(name, change=None, final=False, near=None, wait=None, stop=False, wa
                     "A scene can also be a built-in such as halo, or a movie.", example=EXAMPLE, next=go(set={"shots": [{"name": "open", "scene": "halo", "seconds": 3}]}))
     if near is not None:
         from . import watch
-        if not (seen := film.movie.is_file() and film or latest(folder, local)):
+        if not (movie := film.movie if film.movie.is_file() else latest(folder)):
             raise Problem("near", "Draw the film first, then look closer")
-        movie = seen.movie
         shot = next((s for s in answer["shots"] if s["name"] == near), None)
         if shot is None and second(str(near)) is None:
             raise Problem("near", "Give a second of the film or a shot: "+", ".join(s["name"] for s in answer["shots"]))
@@ -1371,10 +1370,13 @@ def told(note, done):
     raise Problem(done["failed"]["path"], done["failed"]["message"])
 
 
-def latest(folder, local):
-    """The film as it was last drawn, small or finished."""
-    drawn = [f for f in (Film(folder, final, local) for final in (True, False)) if f.movie.is_file()] if (folder/"film.json").is_file() else []
-    return max(drawn, key=lambda f: f.movie.stat().st_mtime, default=None)
+def latest(folder):
+    """The movie of a film as it was last drawn, small or finished. It is found by its name, since to read the list of
+    shots can mean to run them."""
+    noted_ = (read(folder/"pieces"/f"{size}.json").get("movie") for size in ("final", "draft"))
+    names = {"draft.mp4", f"{folder.resolve().name}.mp4", f"{folder.resolve().name}.mov", *(Path(m).name for m in noted_ if m)}
+    drawn = [folder/name for name in names if (folder/name).is_file()] if (folder/"film.json").is_file() else []
+    return max(drawn, key=lambda f: f.stat().st_mtime, default=None)
 
 
 def of(movie, seconds):
@@ -1391,7 +1393,7 @@ def look(name, near=None, way="cli"):
     import media
     from . import watch
     from .agent import second
-    local, film, cues = way == "cli", None, ()
+    local, cues = way == "cli", ()
     if re.fullmatch(sound.TAKE["pattern"], name):
         movie = sound.from_take(ROOT/"takes", name)
         receipt = read(movie.parent/"receipt.json")
@@ -1400,10 +1402,9 @@ def look(name, near=None, way="cli"):
     elif local and Path(name).suffix.lower() in (*MOVIES, ".mkv", ".webm", ".avi"):
         movie = Path(name).expanduser().resolve()
     else:
-        film = latest(place(name, local), local)
-        if not film:
+        movie = latest(place(name, local))
+        if not movie:
             raise Problem("movie", f"There is no film called {name} yet. Pass the path of a movie, a take or a film")
-        movie = film.movie
     (ROOT/"takes").mkdir(exist_ok=True)
     folder = Path(tempfile.mkdtemp(prefix="watch-", dir=ROOT/"takes"))
     about = media.info(movie)
@@ -1413,7 +1414,7 @@ def look(name, near=None, way="cli"):
             raise Problem("near", "Give a second of the movie, such as 6.4")
         watch.close(movie, folder/"near.jpg", at=at)
         return dict(answer, look=str(folder/"near.jpg"))
-    known = of(movie, about["seconds"]) or film and facts(film, heard(film))
+    known = of(movie, about["seconds"])
     told_ = watch.film(movie, folder/"look.jpg", **(known or {"cues": cues}))
     fine = read(movie.parent/"film.json").get("fine", []) if known else ()
     found = told_["found"] = [f for f in told_["found"] if f["id"] not in fine][:12]
