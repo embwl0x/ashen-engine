@@ -195,7 +195,7 @@ def write(stage, path, clip=None, say=lambda text: None):
         if key not in shaped:
             m = Prim("", "Mesh"); m.set("points", "point3f[]", q.p).set("extent", "float3[]", [q.p.min(0), q.p.max(0)]).set("faceVertexCounts", "int[]", np.full(len(q.f), 3)).set("faceVertexIndices", "int[]", np.asarray(q.f).reshape(-1)).set("normals", "normal3f[]", q.n, spread="vertex").set("subdivisionScheme", "token", "none", uniform=True).set("doubleSided", "bool", True, uniform=True)
             if q.uv is not None: m.set("primvars:st", "texCoord2f[]", np.c_[q.uv[:, 0], 1-q.uv[:, 1]], spread="vertex")
-            if spot is not None: m.set("primvars:skel:jointIndices", "int[]", spot[q.bones].reshape(-1), spread="vertex", size=4).set("primvars:skel:jointWeights", "float[]", (q.weights/65535.).reshape(-1), spread="vertex", size=4).set("primvars:skel:geomBindTransform", "matrix4d", np.eye(4))
+            if spot is not None: m.set("primvars:skel:jointIndices", "int[]", spot[q.bones].reshape(-1), spread="vertex", size=q.bones.shape[1]).set("primvars:skel:jointWeights", "float[]", (q.weights/65535.).reshape(-1), spread="vertex", size=q.bones.shape[1]).set("primvars:skel:geomBindTransform", "matrix4d", np.eye(4))
             shaped[key] = m.has
         return shaped[key]
 
