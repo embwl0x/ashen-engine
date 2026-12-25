@@ -1269,12 +1269,15 @@ vec3 coreTrace(vec3 p, vec3 d, float reach, int steps, float jitter, vec3 normal
     // Measure once at the world-space ray origin. Below four metres,
     // shrink the 5 cm allowance with the scene.
     float tolerance = .05 * min(1.0, .25 * length(view.eyeAndPlane.xyz - p));
-    float stride = reach / float(steps);
+    // A long ray starts with the steps of a short one, three times as long as
+    // the view is far, and lengthens them on its way.
+    float grow = max(1.0, reach / (3.0 * length(view.eyeAndPlane.xyz - p)));
     float lastAlong = 0.0;
     float lastGap = 0.0;
     for (int i = 0; i < 96; ++i) {
         if (i >= steps) break;
-        float along = stride * (float(i) + jitter) * (1.0 + float(i) * .045);
+        float part = (float(i) + jitter) * (1.0 + float(i) * .045) / float(steps);
+        float along = reach * part * mix(1.0 / grow, 1.0, min(part, 1.0));
         if (along > reach) break;
         vec2 uv;
         bool inside;
@@ -1449,8 +1452,8 @@ void main() {
     vec3 r = reflect(-v, h);
     if (dot(r, n) <= 0.0) r = reflect(-v, n);
     float distance = length(view.eyeAndPlane.xyz - p);
-    // Reach sets the step size too. A fixed minimum skips close reflections.
-    float reach = min(distance * 3.0, 80.0);
+    // Far enough for the floor before a low camera to meet what stands at the back.
+    float reach = min(distance * 24.0, 80.0);
     vec3 hit = coreTrace(p + n * (.004 * distance), r, reach, 64, coreTraceHash(vec2(g), 3.0), n);
     if (hit.z <= 0.0) { fragColor = vec4(0.0); return; }
     float travel = length((hit.xy - uv) * size);
