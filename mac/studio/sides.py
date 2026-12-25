@@ -20,7 +20,7 @@ from .pictures import opened
 from .schema import Problem
 from .shared import font, local, put, said, slug, whole
 
-VERSION = 19                                     # a figure made by an older one is made again
+VERSION = 20                                     # a figure made by an older one is made again
 KINDS = (".png", ".jpg", ".jpeg", ".webp")
 ROUND = (0, 45, 90, 135, 180, -135, -90, -45)      # the sides that make a good set
 WIDEST, HEADS = 60, 32                            # degrees between two whole pictures, and between two of the head, before one more is worth having

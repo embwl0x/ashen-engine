@@ -43,6 +43,18 @@ def found(limbs, pictures, views, top, hem=None, tell=lambda *a: None):
 
     across = np.array([views[k].turn[0][:2]/max(np.linalg.norm(views[k].turn[0][:2]), 1e-6) for k in some])
 
+    drawn, forks = {}, []
+    for j, k in enumerate(some) if hem is not None else ():
+        if views[k].turn[1][1]*legs[0].toe > -.65: continue      # only who looks at the front sees them come out from under it
+        Z, lines_ = follow(pictures[k], views[k], [(z, m @ across[j]) for m in run], across[j], hem, top); inner = {i: (side, x) for (i, side), (x, _, inn) in lines_.items() if inn}
+        if len(inner) < 2: continue
+        gap = (inner[0][1]-inner[1][1])*-inner[0][0]; shut = np.flatnonzero((gap < .5) & (Z > hem)); shut = Z[shut[0]] if len(shut) else top
+        if shut < hem+8: continue      # it lost them
+        facing = -views[k].turn[1][1]*legs[0].toe; forks.append((facing, shut)); straight = facing > .93; meet = float(np.interp(shut, Z, (inner[0][1]+inner[1][1])/2))
+        for (i, side), (x, much, inn) in lines_.items(): drawn[j, i, side] = np.where(inn & (z > shut), meet, np.interp(z, Z, x)), high*np.where(z > shut, 1.*straight, np.interp(z, Z, much).clip(0, 1)) if inn else np.interp(z, Z, much).clip(0, 1)*high*(1-smooth(hem+14, hem+22, z))      # over where they meet they stay together
+    fork = max(forks)[1] if forks else None; tell("thighs seen", len(drawn)//4, "they meet at", fork)
+    if drawn: under = under*(1-.85*(1-smooth(hem+14, hem+22, z)))
+
     def off(x):
         out = []
         for i, l in enumerate(legs): l.told(x[i*(N+M):])
@@ -55,20 +67,43 @@ def found(limbs, pictures, views, top, hem=None, tell=lambda *a: None):
                 for side in (1, -1):
                     e = l.rim(r*side); d = far(e, t[j]); g = np.r_[r*side, 0]; far_, near_ = (other.rim(r*a) @ g for a in (side, -side)); w = np.maximum(smooth(-1., 1., e @ g-far_), smooth(-.5, 1., near_-e @ g));      # an edge that lies before the other leg does not show
                     out.append(np.where(d > 0, np.clip(d, 0, 4), np.clip(d, -6, 0)*w*np.where(high, smooth(.8, .97, side*r[1]*l.toe), 1)))
+                for side in (1, -1):
+                    if (j, i, side) in drawn: at, w = drawn[j, i, side]; out.append(w*np.clip(l.rim(r*side)[:, :2] @ r+t[j][0]*free-at, -4, 4))
                 out.append(.4*np.clip(far(ring[:9].reshape(-1, 3), t[j]), 0, 4)/2)
                 out.append([.6*np.clip(far(l.rim(np.array([0, l.toe]))[:1], t[j])[0], -3, 3)])
             for v, w in ((l.c[:, 0], .5), (l.c[:, 1], .35), (l.a, .6), (l.b, .35)): z = l.z; s = np.diff(v)/np.diff(z); out.append(w*np.diff(s)*np.where(z[1:-1] < 14, .7, 3+4*smooth(25, 40, z[1:-1])))
             out += [.25*t.ravel(), 3*(t[:, :1]*across).mean(0), 2*(t.mean(0)[1:]-np.mean([x[j*(N+M)+N:(j+1)*(N+M)].reshape(-1, 2)[:, 1].mean() for j in (0, 1)])), .03*(l.b-l.a)[l.z > 14], .8*(l.a[:2]-l.a[1:3]), .8*(l.b[:2]-l.b[1:3]), .8*(l.c[:2]-l.c[1:3]).ravel(),      # a sole is flat
                     [2*(l.turn-l.out)], *(w*under*v for w, v in ((1.2, l.c[:, 0]-run[i][:, 0]), (.15, l.c[:, 1]-run[i][:, 1]), (.3, l.a-own[i]), (.1, l.b-own[i])))]
         return np.concatenate(out)
-    x = start.copy()
-    res = least_squares(off, x, method="trf", loss="soft_l1", f_scale=.6, max_nfev=25, x_scale="jac")
-    for i, l in enumerate(legs): l.up = -float(np.mean([res.x[j*(N+M)+N:(j+1)*(N+M)].reshape(-1, 2)[:, 1].mean() for j in (0, 1)]))
+    x = start.copy(); least = np.full(len(x), -np.inf)
+    for i in range(2): least[i*(N+M)+2*n:i*(N+M)+4*n] = .5*np.tile(own[i], 2)
+    x = np.maximum(x, least+.01); res = least_squares(off, x, bounds=(least, np.inf), method="trf", loss="soft_l1", f_scale=.6, max_nfev=35, x_scale="jac")
+    for i, l in enumerate(legs): l.fork = fork; l.up = -float(np.mean([res.x[j*(N+M)+N:(j+1)*(N+M)].reshape(-1, 2)[:, 1].mean() for j in (0, 1)]))
     e0, e1 = np.abs(off(x)).mean(), np.abs(off(res.x)).mean(); 
     for i, l in enumerate(legs):
         l.told(res.x[i*(N+M):]); t = res.x[i*(N+M)+N:(i+1)*(N+M)].reshape(-1, 2); by = np.linalg.lstsq(across, t[:, 0], rcond=None)[0]; l.c = l.c+by; t[:, 0] -= across @ by; t[:, 1] += l.up; low = l.z < 4; j = np.argmax(np.where(low, l.a*l.b, 0))
         for v, k in ((l.a, .99), (l.b, .99), (l.c, 1)): v[:j] = v[j]*k
+    if fork is not None:                         # and there they do meet
+        inner = [l.c[:, 0]-np.sign(l.c[-1, 0]-legs[1-i].c[-1, 0])*l.a for i, l in enumerate(legs)]; meet = np.interp(fork, z, (inner[0]+inner[1])/2)
+        for l, e in zip(legs, inner): s = np.sign(l.c[-1, 0]-meet); more = smooth(fork-4.5, fork+.5, z)*np.maximum(s*(e-meet)+.4, 0); l.a += more/2; l.c[:, 0] -= s*more/2
     shift = {k: [res.x[i*(N+M)+N:(i+1)*(N+M)].reshape(-1, 2)[j] for i in (0, 1)] for j, k in enumerate(some)}; tell("legs", round(float(e0), 3), round(float(e1), 3), [round(float(np.degrees(l.turn)), 1) for l in legs]); return legs, shift
+
+
+def follow(q, v, mid, across, hem, top):
+    """Where a front picture draws both sides of both legs above the hem, as centimetres across it. A line is followed up from the outline under the hem, where the inner two meet no leg stands alone any more."""
+    size = np.exp(v.v[3]); grey = q.rgb.mean(2); fine = gaussian_filter(grey, .1*size); line = fine-gaussian_filter(grey, .5*size); step = np.hypot(*np.gradient(fine))*size*.25; line = np.maximum(line, .5*step); Z = np.arange(hem-3, top, .5); out = {}
+    for i, m in enumerate(mid):
+        inner = -np.sign((np.array([np.interp(hem, *w)-np.interp(hem, *mid[1-j]) for j, w in enumerate(mid)]))[i])
+        for side in (1, -1):
+            far = np.arange(.6, 10, .1); c = np.interp(Z, *m); x = c[:, None]+side*far; base = np.array([*across, 0]); p = x[..., None]*base; p[..., 2] = Z[:, None]; u = q.on(v(p.reshape(-1, 3))); at = [u[:, 1]-.5, u[:, 0]-.5]
+            s = map_coordinates(line, at, order=1).reshape(x.shape); s = np.clip(s/max(np.percentile(np.abs(s), 97), 1e-3), 0, 1); away = map_coordinates(q.away, at, order=1, mode="nearest").reshape(x.shape)/size; under = Z < hem-.5; s = np.where(under[:, None], 1.5*np.exp(-(away/.35)**2), s)-1.5*(away > .4)      # under the hem it is the outline itself
+            total = s.copy(); back = np.zeros(s.shape, int); reach = 4; cost = .06*np.abs(np.arange(-reach, reach+1)); lean = side*np.gradient(c)/.1
+            for a in range(1, len(Z)):
+                b = np.arange(len(far))[:, None]+np.arange(-reach, reach+1); good = (b >= 0) & (b < len(far)); w = np.where(good, total[a-1][np.clip(b, 0, len(far)-1)]-cost, -1e9); j = w.argmax(1); back[a] = np.clip(b[np.arange(len(far)), j], 0, len(far)-1); total[a] += w.max(1)
+            j = int(total[-1].argmax()); path = [j]
+            for a in range(len(Z)-1, 0, -1): j = back[a, j]; path.append(j)
+            path = np.array(path[::-1]); out[i, side] = gaussian_filter(x[np.arange(len(Z)), path], 1.5), gaussian_filter(s[np.arange(len(Z)), path], 3.), side == inner
+    return Z, out
 
 
 def solid(legs, top, h=.2):

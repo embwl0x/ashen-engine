@@ -812,7 +812,7 @@ class Solid:
         if limit is not None: F[i] = np.maximum(F[i], limit(grid.at[i]))
         return grid, gaussian_filter(F.reshape(grid.n), soft)
 
-    hands, face, near, feet = (), None, None, None
+    hands, face, near, feet, fork = (), None, None, None, None
     sleeves, trunk, bare = (), None, False
     sheet = legs = trail = None
 
@@ -866,7 +866,10 @@ class Solid:
         if self.feet is None: return out
         grid, F, top = self.feet; i = np.flatnonzero(p[:, 2] < top)
         if self.sheet is not None: i = i[~self.handy(p[i])]
-        w = 1-smooth(top-(5 if self.sheet is None else 14), top, p[i, 2]); q = p[i]; edge = np.minimum(q-grid.lo, grid.lo+grid.n*grid.h-q).min(1); out = out.copy(); out[i] += w*(np.where(edge < grid.h, np.maximum(out[i], 2.), grid.sample(F, q))-out[i]); return out
+        w = 1-smooth(top-(5 if self.sheet is None else 14), top, p[i, 2]); q = p[i]
+        if self.fork and self.fork[0].fork:      # between them the pictures show how far up they stand apart
+            a, b = self.fork; e = [np.interp(q[:, 2], l.z+l.up, l.c[:, 0]-np.sign(l.c[-1, 0]-o.c[-1, 0])*l.a) for l, o in ((a, b), (b, a))]; wide = np.abs(e[0]-e[1])*np.sign((e[0]-e[1])*(a.c[-1, 0]-b.c[-1, 0])); w = np.maximum(w, 1-smooth(-.2, .9, np.abs(q[:, 0]-(e[0]+e[1])/2)-wide/2))
+        edge = np.minimum(q-grid.lo, grid.lo+grid.n*grid.h-q).min(1); out = out.copy(); out[i] += w*(np.where(edge < grid.h, np.maximum(out[i], 2.), grid.sample(F, q))-out[i]); return out
 
     def held(self, p, all_=True):
         """What the outlines of all the pictures hold between them."""
@@ -1481,8 +1484,8 @@ def dressed(pictures, tell=lambda *a: None):
             close = {k: q for k, q in pictures.items() if q.close}; tell("a head under the hair", "from the plain person's, with this face"); head = skull.bare(found["face"], shape); far = skull.listening(head, pictures, views); head = skull.bare(found["face"], shape, far); skull.under(field, head, skull.covered(head, found["face"], close, views, POOL.map), found["face"], shape, close, views)
     marks = found["joints"] or {}; marks = {**{JOINTS[k]: v for k, v in marks.items() if k in JOINTS}, **jointed(pictures, views)}; limbs = limbed(marks, field, found["face"]); field.split(limbs)
     if 1 in field.between: field.curtain(limbs, pictures, views)
-    hem = field.sheet[0][np.flatnonzero((field.sheet[5] > 0).any(1)).min()] if field.sheet is not None else None; legs = stance.found(limbs, pictures, views, np.mean([l.joints[0 if hem is not None else 1][2] for l in limbs if "leg" in l.name])+(-10 if hem is not None else 6), hem, tell) if found["joints"] and 1 not in field.between or field.sheet is not None else None
-    if legs is not None: top = legs[0][0].z[-1]-4; field.feet = *stance.solid(legs[0], top), top
+    hem = field.sheet[0][np.flatnonzero((field.sheet[5] > 0).any(1)).min()] if field.sheet is not None else None; legs = stance.found(limbs, pictures, views, np.mean([l.joints[0 if hem is not None else 1][2] for l in limbs if "leg" in l.name])+(-6 if hem is not None else 6), hem, tell) if found["joints"] and 1 not in field.between or field.sheet is not None else None
+    if legs is not None: top = legs[0][0].z[-1]-4; field.feet = *stance.solid(legs[0], top), top; field.fork = legs[0]
     if any(q.close for q in pictures.values()): field.trailed(limbs, pictures, views, tell)
     if "arm" in " ".join(l.name for l in limbs) and not field.arms: field.hands = [h for h in (Hand(l, np.sign(l.joints[3][0]-limbs[0].joints[-1][0]) or 1, pictures, views) for l in limbs if "arm" in l.name) if h.ok]; tell("hands", [(h.name, h.k, h.back, round(getattr(h, "fit", 0), 2)) for h in field.hands])
     flatly = pictures; pictures, views = {**pictures, **above}, {**views, **(raise_ if above else {})}
