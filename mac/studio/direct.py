@@ -9,6 +9,7 @@ import numpy as np
 
 from ashen_core import Mesh, Scene, Sun, triangles
 from ashen_core.scene import Instance
+from .live import ran
 from .scene import Shot, Surface, bulb, glow, whole_view
 from .world import geometry, settle, Sparks
 from . import dynamics
@@ -348,6 +349,7 @@ class Script:
             self.text = file.read_bytes()
             if str(file.parent) not in sys.path:
                 sys.path.append(str(file.parent))       # a shot can import what lies beside it
+            ran(file)
         module = {"__file__": filename, "__name__": "__shot__"}
         with redirect_stdout(sys.stderr):
             exec(compile(self.text, filename, "exec"), module)

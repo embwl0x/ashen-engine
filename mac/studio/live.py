@@ -62,6 +62,23 @@ def show(file, name=None):
     remember(fresh, name or file.stem)
 
 
+def script(file):
+    """The name under which a Python shot that ran here is noted. A copy of it, wherever it comes from, has another number
+    on this disk, and one that was changed has another date."""
+    s = os.stat(file)
+    return FOLDER/"ran"/f"{s.st_ino}-{s.st_mtime_ns}"
+
+
+def ran(file):
+    """Note that a Python shot ran here because somebody asked for it. Only then does going closer run it again."""
+    try:
+        note = script(file)
+        note.parent.mkdir(parents=True, exist_ok=True)
+        note.touch()
+    except OSError:
+        pass
+
+
 def heard():
     """What the person who watches has said since the last time. Each word is handed over once."""
     out = []
@@ -117,6 +134,8 @@ class Live:
             FOLDER.mkdir(parents=True, exist_ok=True)
             sweep()
             self.write()
+            if (shot := Path(self.about.get("folder", ""))/"shot.py").is_file():
+                ran(shot)                            # the take's own copy of a script that is running
             self.thread = threading.Thread(target=self.run, daemon=True)
             self.thread.start()
         except Exception:
