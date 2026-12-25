@@ -250,6 +250,10 @@ class Clay:
             row["tint"] = 1; row["look"] = [*(self.tint(s["color"] if "color" in s else s["paint"] if mode == 5 and isinstance(s["paint"], str) else self.bases[part][:3])), *(self.finish(s) if "look" in s else self.bases[part][3:])]
         if s.get("own"): row["tint"] = 2; row["look"] = self.bases[part]
         row["start"], row["count"] = self.size, len(data)
+        if mode == 2 and mirror:                                        # two sides that never meet would leave nothing between them, so what is in either one stays
+            if shape == "plane": row["sharp"] = np.hypot(*R[1:, 2]) < 1e-6 and at[0]*R[0, 2] <= 0
+            elif around is not None: x = np.array([[around[i][0], around[j][1], around[k][2]] for i in (0, 1) for j in (0, 1) for k in (0, 1)]) @ R[0]+at[0]; row["sharp"] = x.min() >= 0 or x.max() <= 0
+            mirror = not row["sharp"]
         for left in ((False, True) if mirror else (False,)):
             w = row.copy(); Q, o = (flip(R), at*[-1, 1, 1]) if left else (R, at); b = around; d = np.asarray(data, "f4")
             if left: d = d.copy(); w["start"] = self.size;

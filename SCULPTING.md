@@ -205,7 +205,7 @@ The [traveler](examples/sculptures/traveler/sculpture.json) shows clothes built 
 | Option | Effect |
 | --- | --- |
 | `soft` | How far the stroke blends into what is there. A larger number gives flesh, 0 gives a hard edge. |
-| `mirror` | Repeats it on the other side |
+| `mirror` | Repeats it on the other side. With `keep` both sides stay. |
 | `on` | `front`, `back`, `left`, `right`, `top` or `bottom`. Points become `[across, up]` read off that view and land on the surface. |
 | `width`, `strength` | How far it fades and how strongly it acts |
 | `color`, `look` | Changes them for this stroke only |
