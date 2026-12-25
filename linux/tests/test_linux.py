@@ -439,6 +439,46 @@ def lighting_stage():
 
 
 class FilmTargets(unittest.TestCase):
+    def test_telephoto_spotlights_keep_their_beams(self):
+        from ashen_core import Renderer
+        from studio.direct import Stage
+
+        def draw(distance):
+            s = Stage(0, 1)
+            # Dolly back with matching framing on the plane of the two beams.
+            fov = np.degrees(2*np.arctan(np.tan(np.radians(22))/distance))
+            s.camera((0, -distance, .25), (0, 0, .25), fov, near=.25*distance, far=4*distance)
+            s.light(power=0, ambient=0, fog=0, horizon=(0,)*3, zenith=(0,)*3, air=5)
+            for k, color in ((-1, "#ff9620"), (1, "#208bff")):
+                s.lamp((k*.45, 0, .39), color, power=320, radius=.006,
+                       aim=(-k*.46, 0, .095), spread=2, air=2)
+            return r.render(s.scene, s.view, shadows=False).max(axis=2) > 5
+
+        for mode in ("raster", "gi"):
+            with self.subTest(mode=mode), Renderer(240, 135, 256, 1, lighting=mode,
+                                                   gi_samples=2, bloom=0, subframes=4) as r:
+                reference = draw(4)
+                self.assertGreater(reference.sum(), 1000)
+                for distance in (16, 32, 44):
+                    self.assertLess(np.count_nonzero(draw(distance) != reference), .03*reference.sum())
+
+    def test_spotlight_at_the_eye_only_lights_the_forward_cone(self):
+        from ashen_core import Renderer
+        from studio.direct import Stage
+
+        def draw(x, direction):
+            s = Stage(0, 1)
+            s.camera((0, 0, 0), (0, 1, 0), 50)
+            s.light(power=0, ambient=0, fog=0, horizon=(0,)*3, zenith=(0,)*3, air=.5)
+            s.lamp((x, 0, 0), "#66bcff", radius=.02, aim=(x, direction, 0), spread=35)
+            return r.render(s.scene, s.view, shadows=False).max(axis=2) > 5
+
+        with Renderer(160, 90, 256, 1, lighting="gi", gi_samples=2, bloom=0, subframes=4) as r:
+            lit = draw(0, 1)
+            self.assertGreater(lit.sum(), 2000)
+            self.assertLess((lit != draw(.00001, 1)).mean(), .01)
+            self.assertFalse(draw(0, -1).any())
+
     def test_distant_spotlight_beams_keep_their_shape(self):
         from ashen_core import Renderer
         from studio.direct import Stage

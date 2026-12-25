@@ -1602,16 +1602,22 @@ void main() {
             if (lamp.energy.w <= 0.0) continue;
             vec3 q = mix(view.localLampEnds[2*i].xyz, view.localLampEnds[2*i+1].xyz, fract(share * 7.0 + float(i) * .37));
             vec3 m = q - eye;
-            float along = dot(m, way), miss = max(length(m - way * along), max(.02, lamp.from.w));
-            float near = 0.0, last = away;
+            // Measure distance from the closest point on the ray to the lamp.
+            // With a distant eye the two terms of the cone discriminant can
+            // otherwise round to the same value and erase a narrow beam.
+            float along = dot(m, way);
+            vec3 o = way * along - m;
+            float miss = max(length(o), max(.02, lamp.from.w));
+            float near = -along, last = away - along;
             if (lamp.aim.w > 0.0) {
                 // The part of the way inside the cone.
-                vec3 o = -m;
                 float dv = dot(way, lamp.aim.xyz), dm = dot(o, lamp.aim.xyz), c2 = lamp.aim.w * lamp.aim.w;
                 float a = dv * dv - c2, b = dv * dm - c2 * dot(o, way), h = dm * dm - c2 * dot(o, o), root = b * b - a * h;
-                if (root <= 0.0) { if (a > 0.0 || h < 0.0 || dm < 0.0) continue; }
-                else if (abs(a) > 1e-6) {
-                    root = sqrt(root);
+                // A ray through the apex has a double root. For a direction
+                // inside the cone it still illuminates one side of the apex.
+                if (root <= 0.0 && a <= 0.0) continue;
+                if (abs(a) > 1e-6) {
+                    root = sqrt(max(root, 0.0));
                     float s0 = (-b - root) / a, s1 = (-b + root) / a;
                     if (s0 > s1) { float z = s0; s0 = s1; s1 = z; }
                     if (a > 0.0) { if (dv > 0.0) near = max(near, s1); else last = min(last, s0); }
@@ -1619,8 +1625,8 @@ void main() {
                 }
                 if (last <= near) continue;
             }
-            float t0 = atan((near - along) / miss), t1 = atan((last - along) / miss);
-            vec3 p = eye + way * (along + miss * tan(mix(t0, t1, share))), d = q - p;
+            float t0 = atan(near / miss), t1 = atan(last / miss);
+            vec3 d = -o - way * (miss * tan(mix(t0, t1, share))), p = q - d;
             float d2 = max(1e-6, dot(d, d));
             vec3 e = lampLight(lamp, d * inversesqrt(d2), 1.0) * (thick * .25 * lamp.energy.w * (t1 - t0) / miss);
             float w = dot(e, vec3(.3, .5, .2));
