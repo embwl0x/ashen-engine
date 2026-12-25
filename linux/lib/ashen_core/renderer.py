@@ -153,6 +153,21 @@ def capabilities():
         context.release()
 
 
+def _framebuffer_samples(ctx, target):
+    """Read the driver's sample count. ModernGL reports the allocation request."""
+    import ctypes
+    # Use the active glcontext loader for both EGL and X11, including
+    # headless installations without a separate libGL.
+    address = ctx.mglo._context.load_opengl_function("glGetIntegerv")
+    if not address:
+        raise RuntimeError("OpenGL cannot query the framebuffer sample count")
+    get = ctypes.CFUNCTYPE(None, ctypes.c_uint, ctypes.POINTER(ctypes.c_int))(address)
+    count = ctypes.c_int()
+    target.use()
+    get(0x80A9, ctypes.byref(count))  # GL_SAMPLES
+    return max(1, count.value)
+
+
 class Renderer:
     """Offscreen OpenGL renderer. A render returns a top-down RGB8 NumPy array."""
 
@@ -284,6 +299,9 @@ class Renderer:
                 else:
                     msaa = self._keep(ctx.renderbuffer((width, height), 4, samples=n, dtype=scene_dtype))
                     self.camera_target = self._keep(ctx.framebuffer([msaa], depth))
+                    # Mesa can round 2x up to 4x. Paint coverage and air
+                    # depth lookups must include all allocated samples.
+                    self._samples = _framebuffer_samples(ctx, self.camera_target)
                     self.resolved = self._keep(ctx.framebuffer([self.color]))
             if "integrate" in programs:
                 self.mean = self._keep(ctx.texture((width, height), 4, dtype="f4"))
@@ -892,6 +910,9 @@ class Renderer:
                     self.empty.render(vertices=3)
             ctx.enable(gl.DEPTH_TEST)
             mirror.use(2)
+            if "surface paint" in programs:
+                # The planar mirror always has one sample per pixel.
+                _set(programs["surface paint"], "coverage_", self._samples if target is self.camera_target else 1)
             self._render("surface", geometry, chosen)
             if fresh and self._sky_last:
                 # Shade the sky only where no surface wrote depth. Keep custom
