@@ -24,7 +24,6 @@ TYPES = [(r"\b(?:float|half)([234])x([234])\b", lambda m: "mat" + (m[1] if m[1] 
          (r"\buint([234])\b", r"uvec\1"), (r"\bbool([234])\b", r"bvec\1"), (r"\bhalf\b", "float"),
          (r"\bconstexpr\s+(?:constant\s+)?", "const "),
          (r"\b(?:inline|constant|thread|device)\s+", ""), (r"\bmetal::", ""), (r"\batan2\(", "atan("),
-         (r",\s*view\s*\)", ")"),  # helpers here read the view themselves
          (r"(?<![\w.])in\.", "fragIn."), (r"\bimage\.read\(", "imageRead("),
          (r"\bimage\.get_width\(\)", "uint(textureSize(coreImage, 0).x)"),
          (r"\bimage\.get_height\(\)", "uint(textureSize(coreImage, 0).y)"),
@@ -37,8 +36,22 @@ TYPES = [(r"\b(?:float|half)([234])x([234])\b", lambda m: "mat" + (m[1] if m[1] 
          (r"(\d(?:\.\d*)?|\.\d+)h\b", r"\1")]
 
 
+def _without_view(text):
+    """The helpers of core.glsl read the view themselves. A shot can call something of its own `view`, so only their calls lose it."""
+    for call in reversed(list(re.finditer(r"\b(?:onScreen|coreAround|coreEmitter)\s*\(", text))):
+        depth = 1
+        for part in re.finditer(r"[()]", text[call.end():]):
+            depth += 1 if part[0] == "(" else -1
+            if not depth:
+                end = call.end() + part.start()
+                text = re.sub(r",\s*view\s*$", "", text[:end]) + text[end:]
+                break
+    return text
+
+
 def metal_to_glsl(text):
     """Translate the Metal snippets that Ashen shots use into GLSL 4.10."""
+    text = _without_view(text)
     for pattern, replacement in TYPES:
         text = re.sub(pattern, replacement, text)
     return text

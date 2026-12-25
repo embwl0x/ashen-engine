@@ -13,7 +13,7 @@ def stream(path, draw, frames, fps, width, height, *, hdr=False):
         raise ValueError("The Warp backend exports SDR only")
     ffmpeg = shutil.which("ffmpeg")
     if not ffmpeg:
-        raise RuntimeError("Install FFmpeg with libx264 or prores_ks for movie export")
+        raise RuntimeError("Install FFmpeg with libx264 or prores_ks for movie export, or name its file in ASHEN_FFMPEG")
     layout, codec = (("yuv422p10le", ["-c:v", "prores_ks", "-profile:v", "2"])
                      if path.suffix == ".mov" else
                      ("yuv420p", ["-c:v", "libx264", "-crf", "16", "-movflags", "+faststart"]))

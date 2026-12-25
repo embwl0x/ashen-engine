@@ -7,10 +7,20 @@ import sys
 
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "mac"))
-# Movies and sound go through FFmpeg here, as they do on any Linux machine.
-spec = importlib.util.spec_from_file_location("media", ROOT / "linux" / "lib" / "media.py")
-sys.modules["media"] = importlib.util.module_from_spec(spec)
-spec.loader.exec_module(sys.modules["media"])
+
+
+def borrow(name, path):
+    """Load a module of the Linux engine in place of the Mac's of that name."""
+    spec = importlib.util.spec_from_file_location(name, ROOT / "linux" / path)
+    sys.modules[name] = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(sys.modules[name])
+    return sys.modules[name]
+
+
+# Movies and sound go through FFmpeg here, as they do on any Linux machine, and titles use its fonts.
+borrow("media", "lib/media.py")
+if sys.platform != "darwin":
+    borrow("studio.letters", "lib/studio/letters.py")
 
 
 def main():
@@ -25,6 +35,10 @@ def main():
         from ashen_core.cli import main as core
         return core(args.args, renderer_type=renderer)
 
+    try:
+        borrow("linux_encode", "encode.py").ffmpeg()  # puts the one in ASHEN_FFMPEG or imageio-ffmpeg on PATH
+    except (RuntimeError, OSError):
+        pass
     from studio.agent import main as agent
     from studio.render import TAKES
     from studio_backend import WarpStudio

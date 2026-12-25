@@ -40,6 +40,8 @@ def _single(chunk, item, pick, optics):
         packed = (round(getattr(mat, "transmission", 0)*255) + 256*round(getattr(mat, "brush", 0)*255)
                   + 65536*round(getattr(mat, "thickness", 0)*1000))
         chunk[:, 15] = packed if item.casts_shadow else -packed-1
+        if getattr(mesh, "alive", 0):                 # a layer of a place keeps the light of its picture
+            chunk[:, 11] = -mesh.alive
 
 
 def _swarm(chunk, item, pick, optics):
@@ -68,7 +70,7 @@ def flatten(scene, shadows=True, local=False, optics=False):
     if not optics and any(getattr(item.mesh, "paint", None) for item in items):
         raise RuntimeError("Pictures need the Metal or the OpenGL renderer")
     if any(hasattr(item.mesh, "rest") for item in items):
-        raise ValueError("Sculptures, figures and models that move are drawn on a Mac. Everything else in this scene can be drawn here")
+        raise ValueError("Sculptures, figures, models and places that move are drawn on a Mac. Everything else in this scene can be drawn here, and so can a place with life 0")
     if not items:
         return np.empty((0, width), "f4"), None
     corners = [getattr(item.mesh, "corners", None) for item in items]

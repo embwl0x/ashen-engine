@@ -360,12 +360,12 @@ void main() {
 }
 
 //// shadows
-// The sun maps lie three in a row, two rows deep, in one picture, the lamps' in rows in another.
+// The sun maps lie side by side in one picture, up to three in a row and two rows deep, the lamps' in rows in another.
 uniform sampler2D shadowMap;
 uniform sampler2D slopeMap;
 uniform sampler2D lampMap;
 
-int sunSide() { return textureSize(shadowMap, 0).y / 2; }
+int sunSide() { ivec2 all_ = textureSize(shadowMap, 0); return 2 * all_.x == 3 * all_.y ? all_.y / 2 : all_.y; }
 float sunAcross() { return 2.0 / length(vec3(view.sunMatrix[0].x, view.sunMatrix[1].x, view.sunMatrix[2].x)); } // metres
 float sunDeep() { return 2.0 / length(vec3(view.sunMatrix[0].z, view.sunMatrix[1].z, view.sunMatrix[2].z)); }
 float sunDepth(ivec2 at, int level) { return texelFetch(shadowMap, at + sunSide() * ivec2(level % 3, level / 3), 0).r; }
@@ -794,7 +794,7 @@ void main() {
     } else gl_SampleMask[0] = -1;
 #endif
     // A figure brought from a picture keeps the picture's own light.
-    if (vFinish.z < -7.5 && vFinish.z > -8.5 && vFinish.x < .5) { unlit = true; base = onScreen(vAlbedo); }
+    if (vFinish.z < -7.5 && vFinish.z > -8.5 && vFinish.x < .5) { unlit = true; base = onScreen(base); }
     // ASHEN_MATERIAL
     if (clear > 0.0 && coreShuffle(fragIn.position.xy, view.shutter.z) < clear) discard;
     CoreEmitter emitter = coreEmitter(p);
