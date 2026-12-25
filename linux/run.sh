@@ -43,36 +43,18 @@ if [[ "$(uname -s)" != "Linux" ]]; then
 fi
 machine=$(uname -m)
 case "$machine" in
-    x86_64|amd64) binary=(--only-binary :all:) ;;
+    x86_64|amd64) wheels=(--only-binary :all:) ;;
     aarch64|arm64)
         # moderngl and glcontext ship no aarch64 wheels. Build only those two from
         # their hash-pinned source releases. This needs a C compiler and Python headers.
-        binary=(--only-binary pillow --only-binary numpy --only-binary scipy --only-binary imageio-ffmpeg) ;;
+        wheels=(--only-binary pillow --only-binary numpy --only-binary scipy --only-binary imageio-ffmpeg) ;;
     *)
         echo "Ashen for Linux supports x86_64 and aarch64, not $machine." >&2
         exit 1 ;;
 esac
 
+built() { true; }
 env_dir=.venv-linux
-python="$env_dir/bin/python"
-if [[ ! -x "$python" ]] || ! cmp -s linux.lock "$env_dir/installed.lock"; then
-    export PATH="$PATH:$HOME/.local/bin:$HOME/.cargo/bin"
-    if ! command -v uv >/dev/null; then
-        echo "Install uv from https://docs.astral.sh/uv/ and run this command again." >&2
-        exit 1
-    fi
-    export UV_PYTHON_INSTALL_DIR="$PWD/.python"
-    if [[ ! -x "$python" ]]; then
-        if [[ -e "$env_dir" ]]; then
-            echo "$env_dir is incomplete. Move it aside before retrying setup." >&2
-            exit 1
-        fi
-        # A fixed uv release knows this exact Python even with an older host uv.
-        uv tool run --from uv==0.14.0 uv venv --managed-python --python 3.14.11 "$env_dir"
-    fi
-    uv pip install --python "$python" "${binary[@]}" --require-hashes -r linux.lock
-    cp linux.lock "$env_dir/installed.lock"
-fi
-
-mkdir -p .build takes
+lock=linux.lock
+source mac/setup.sh
 exec "$python" -I -B linux/main.py "$@"

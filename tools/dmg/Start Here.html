@@ -26,14 +26,14 @@ footer{border-top:1px solid #25313c;margin-top:32px;padding-top:18px;font-size:1
 <h2>Install on this Mac</h2>
 <ol>
 <li>Check for Apple Command Line Tools or Xcode, <strong>uv</strong> and an internet connection. The <a href="ashen-engine/ONBOARDING.md">setup guide</a> covers missing tools.</li>
-<li>Open <strong>Install Ashen.command</strong> on this disk. It copies the engine to <code>~/Applications/Ashen Studio Director</code>, downloads the pinned Python environment and builds the renderer locally. Existing folders are left untouched.</li>
-<li>Wait for the gold sphere preview, then eject the disk. Keep the installed folder in place for future projects. Your renders go into <code>takes/</code> inside it.</li>
+<li>Open <strong>Install Ashen.command</strong> on this disk. It copies the engine to <code>~/Applications/Ashen Studio Director</code>, downloads the pinned Python environment and builds the renderer locally. If it stops, fix the reason it gives and open it again. If Ashen is there already, it is updated and your takes stay.</li>
+<li>Wait for the gold sphere preview, then eject the disk. Keep the installed folder for future projects. Your renders go into <code>takes/</code> inside it.</li>
 </ol>
 <p>This source distribution is unsigned. If macOS blocks the installer, leave your security settings in place and use the manual steps below.</p>
 <h2>Working with an agent?</h2>
 <p>Give an agent with local terminal access this request while the disk is mounted.</p>
 <blockquote>Set up Ashen from the mounted Ashen Studio Director disk. Read ashen-engine/AGENTS.md and ONBOARDING.md, check the prerequisites and use a fresh writable folder. Show me the Metal preview, tell me where you installed it and ask for my film idea.</blockquote>
-<p>For a custom destination, the installer accepts <code>--destination</code> followed by a new absolute folder path. This mode prints the preview path without opening a window.</p>
+<p>For a custom destination, the installer accepts <code>--destination</code> followed by an absolute folder path. This mode prints the preview path without opening a window.</p>
 <h2>Manual setup</h2>
 <p>Drag the <strong>ashen-engine</strong> folder into a fresh folder on your Mac. In Terminal, type <code>cd </code> followed by a space, drag in the copied folder and press Return. Run each command in order.</p>
 <pre>./run.sh setup

@@ -20,7 +20,7 @@ cd ashen-engine
 ./run.sh agent preview start --quality film
 ```
 
-On Linux `./run.sh` hands over to [linux/run.sh](linux/run.sh). The launcher creates `.python/`, `.venv-linux/`, `.build/` and `takes/` locally. It installs CPython 3.14.11 and the hash-locked packages in [linux.lock](linux.lock): the versions pinned by the original Bridge kit (Pillow, NumPy, SciPy, ModernGL and glcontext) plus imageio-ffmpeg, which bundles the FFmpeg used for MP4 export. `./run.sh setup` and `./run.sh doctor` print the OpenGL device and render a small shadowed test scene. `./run.sh test` runs the Linux checks.
+On Linux `./run.sh` hands over to [linux/run.sh](linux/run.sh). The launcher creates `.venv-linux/`, `.build/` and `takes/` locally. You can move or rename the folder. A second one uses what the first has downloaded and needs no internet. After an interrupted setup, run the same command again. It installs CPython 3.14.11 and the hash-locked packages in [linux.lock](linux.lock): the versions pinned by the original Bridge kit (Pillow, NumPy, SciPy, ModernGL and glcontext) plus imageio-ffmpeg, which bundles the FFmpeg used for MP4 export. `./run.sh setup` and `./run.sh doctor` print the OpenGL device and render a small shadowed test scene. `./run.sh test` runs the Linux checks.
 
 On aarch64 the launcher builds ModernGL and glcontext from their pinned source releases. Install a C/C++ toolchain and the OpenGL and X11 development headers first. On Debian or Ubuntu, run `sudo apt install build-essential libgl-dev libx11-dev`. The managed Python provides its own headers.
 
@@ -36,7 +36,7 @@ Colab and many GPU containers mount NVIDIA's EGL library without registering it 
 
 ## Bridge
 
-Bridge needs the full repository. Every mode from the [Mac guide](MAC.md#bridge) works: `photo`, `gate`, `crossing`, `full`, `full --fps 60`, `still` and `preview`, with `--edit Lower.json`, `--format mp4|webm|both|png`, `./run.sh compare OLD NEW` and `./run.sh encode takes/NAME`.
+Bridge needs the full repository. Every mode from the [Mac guide](MAC.md#bridge) works at 30 and 60 fps: `photo`, `gate`, `crossing`, `full`, `full --fps 60`, `still` and `preview`, with `--edit Lower.json`, `--format mp4|webm|both|png`, `./run.sh compare OLD NEW` and `./run.sh encode takes/NAME`.
 
 Linux runs the original Reach passes and GLSL shaders from `Ashen Bridge/` through the original Core renderer, unchanged, so a Linux take shows the original OpenGL look rather than the Mac's Metal re-implementation. [linux/bridge.py](linux/bridge.py) adds the Mac fork's 60 fps frame plan, the four scene settings, the release checks, the resource audit and the receipt. Full-size modes draw 1920 × 1080 with eight jittered passes per frame. The original release refuses software rasterisers because its takes were matched to one GPU. The Linux launcher allows llvmpipe and records it in the receipt (`software_rasteriser`). Pass `--require-gpu` to stop instead.
 
@@ -91,7 +91,7 @@ Measured on 22 December 2026 in a 4-core x86_64 cloud VM without a GPU (Mesa 25.
 
 | Render | Frames | Time |
 | --- | ---: | ---: |
-| `./run.sh core render meridian --width 1920 --height 1080` | 1 | 1.3 s |
+| `./run.sh core render meridian --width 1920 --height 1080 --output takes/meridian-1080.png` | 1 | 1.3 s |
 | `./run.sh shot examples/observatory.py --size full --samples 4` | 1 | 2.8 s |
 | `./run.sh shot examples/observatory.py render --size draft --fps 24` with score | 144 | 48.3 s |
 | `./run.sh still` | 1 | 13.2 s (1.2 s drawing) |
