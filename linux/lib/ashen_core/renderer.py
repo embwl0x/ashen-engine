@@ -479,7 +479,6 @@ class Renderer:
             raise ValueError("Lens focus requires a positive aperture and multiple subframes")
         if not 0 <= detail <= 1 or (bloom is not None and not 0 <= bloom <= 1):
             raise ValueError("Bloom and detail must be in [0,1]")
-        self._reuse_sun = source is None  # A custom caster may read other uniforms.
         self._size = (width, height)
         self._screen = {"raster": 0, "reflections": 1, "gi": 2}[lighting]
         # Screen-space passes read one depth and normal per pixel. The subframe
@@ -499,7 +498,6 @@ class Renderer:
         self._bloom, self._detail = bloom or 0, detail
         self._film = subframes > 1 or bloom is not None or detail > 0
         self._linear = self._film or exposure != 0 or bool(self._screen)
-        self._custom = source is not None
         self._lock = RLock()
         self._resources = ExitStack()
         self._mirror = self._scratch = self._air = None
@@ -511,18 +509,23 @@ class Renderer:
         self._samplers = {}
         self._bound_samplers = []
         self._white = None
-        # Custom GLSL can read gl_PrimitiveID, which restarts on each draw.
-        self._batch_paint = source is None
+        stock = SOURCE.read_bytes()
         if source is None:
-            source = SOURCE.read_bytes()
+            source = stock
         self.shader_sha256 = sha256(source.encode() if isinstance(source, str) else source).hexdigest()
         defines = dict(ASHEN_LINEAR=self._linear, ASHEN_FILM=self._film, ASHEN_SCREEN=bool(self._screen))
         programs = dict(PROGRAMS)
         if self._screen:
             programs.update(SCREEN)
-            if not self._custom:
-                defines["ASHEN_COMPACT_HOOKS"] = True
         kind = (("film",) if self._linear else ()) + (("screen",) if self._screen else ())
+        self._parts, default = sections(source, kind), sections(stock)
+        builtin = lambda *stages: all(stage_source(self._parts, stage) == stage_source(default, stage) for stage in stages)
+        # A Python shot always brings the whole source. Only what changes how things are drawn
+        # makes it custom: that code can read gl_PrimitiveID, tags, every map and other uniforms.
+        self._custom = not builtin(*(stage for name in ("caster", "surface", *(SCREEN if self._screen else ())) for stage in programs[name]))
+        self._reuse_sun = self._batch_paint = not self._custom
+        if self._screen and not self._custom:
+            defines["ASHEN_COMPACT_HOOKS"] = True
         scene_dtype = "f2" if self._linear else "f1"
         try:
             self.ctx = self._keep(create_standalone_context(require=410))
@@ -539,21 +542,16 @@ class Renderer:
             if self._samples > 1 and self._samples > ctx.max_samples:
                 raise ValueError(f"This OpenGL device allows at most {ctx.max_samples} samples")
             self._work = _SHADOW_WORK / (16 if describe(ctx.info)[1] else 1)  # a processor draws far fewer triangles
-            self._parts, self._defines, self.programs = sections(source, kind), defines, {}
-            default = sections(SOURCE.read_bytes())
-            # Python shots without hooks also supply the stock shader as bytes.
+            self._defines, self.programs = defines, {}
             self._builtin_lighting = self._parts == default
-            self._builtin_sky = all(stage_source(self._parts, stage) == stage_source(default, stage)
-                                    for stage in PROGRAMS["sky"])
+            self._builtin_sky = builtin(*PROGRAMS["sky"])
             # A Python shot supplies the complete source even for a sky-only
             # hook. Compare the actual finish stages, including shared code.
             finish = (*PROGRAMS["post"], "integrate.frag", "highlights.frag") if self._linear else PROGRAMS["post"]
-            self._builtin_finish = all(stage_source(self._parts, stage) == stage_source(default, stage)
-                                       for stage in finish)
+            self._builtin_finish = builtin(*finish)
             # Redirecting the air output also changes the texture seen by
             # the finish. Keep the original targets if either is custom.
-            self._builtin_air = (self._builtin_finish and
-                                 stage_source(self._parts, "air.frag") == stage_source(default, "air.frag"))
+            self._builtin_air = self._builtin_finish and builtin("air.frag")
             if self._linear:
                 if subframes > 1 or not self._builtin_finish:
                     programs["integrate"] = FILM["integrate"]
@@ -577,8 +575,7 @@ class Renderer:
             if self._screen:
                 for name, stages in SCREEN.items():
                     block = self.programs[name].get("CoreView", None)
-                    if block is not None and all(stage_source(self._parts, stage) == stage_source(default, stage)
-                                                 for stage in stages):
+                    if block is not None and builtin(*stages):
                         block.binding = 1
             self.empty = self._keep(ctx.vertex_array(self.programs["sky"], []))
             self.vaos = {name: self._keep(ctx.vertex_array(self.programs[name], []))
@@ -1101,7 +1098,7 @@ class Renderer:
                                    paint=paint_keys, paints=paints, palette=palette, palette_keys={k for _, k in palette.values()},
                                    caster_paint=caster_paint, spheres=spheres, sun=sun,
                                    shades=casts & (clear < .5))
-        geometry.errors = None if self._custom else _position_errors(items, each, vertices)
+        geometry.errors = _position_errors(items, each, vertices)
         geometry.corrected = geometry.errors is not None
         self._geometry_key, self._packed = key, geometry if stamp is not None else None
         geometry.glass_levels, geometry.picture_levels = glass_levels, picture_levels

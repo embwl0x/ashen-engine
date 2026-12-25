@@ -9,6 +9,12 @@ import numpy as np
 from PIL import Image
 
 
+def full_path():
+    """The stock shader with a SURFACE hook that does nothing. It keeps the path without shortcuts as a reference."""
+    from studio.direct import shader
+    return shader({"GLSL_SURFACE": "// nothing"})
+
+
 def panel(folder, vertex_alpha=None):
     """A textured square with a single joint that moves to the right."""
     data, views, accessors = bytearray(), [], []
@@ -763,7 +769,7 @@ class ImportedModels(unittest.TestCase):
 
     def test_shared_material_preserves_animated_poses_and_draw_boundaries(self):
         from ashen_core import Renderer
-        from ashen_core.renderer import SOURCE, _paint_runs
+        from ashen_core.renderer import _paint_runs
         from studio import models
         from studio.direct import Stage
         name, _ = models.take_in(panel(self.folder))
@@ -782,7 +788,7 @@ class ImportedModels(unittest.TestCase):
 
         stages = [pose(t) for t in (0, .7, 0)]
         # Custom GLSL can use per-draw primitive indices, so it keeps separate draws.
-        with Renderer(160,90,128,1,source=SOURCE.read_bytes()) as renderer:
+        with Renderer(160,90,128,1,source=full_path()) as renderer:
             self.assertEqual(len(ranges(renderer, stages[0])), 4)
             expected = [renderer.render(s.scene, s.view) for s in stages]
         self.assertFalse(np.array_equal(expected[0], expected[1]))
@@ -799,7 +805,7 @@ class ImportedModels(unittest.TestCase):
     def test_plain_palette_keeps_texture_and_coverage_boundaries(self):
         from copy import copy
         from ashen_core import Renderer
-        from ashen_core.renderer import SOURCE, _paint_runs
+        from ashen_core.renderer import _paint_runs
         from studio import models
         from studio.direct import Stage
         from studio.paint import Paint
@@ -826,7 +832,7 @@ class ImportedModels(unittest.TestCase):
         poses = (mixed, textured, mixed)
         for lighting in ("raster", "gi"):
             options = dict(lighting=lighting, subframes=2, gi_samples=1)
-            with Renderer(160, 90, 128, 1, source=SOURCE.read_bytes(), **options) as r:
+            with Renderer(160, 90, 128, 1, source=full_path(), **options) as r:
                 reference = [r.render(s.scene, s.view) for s in poses]
             with Renderer(160, 90, 128, 1, **options) as r:
                 g = r._geometry(mixed.scene, True)
@@ -839,7 +845,7 @@ class ImportedModels(unittest.TestCase):
     def test_palette_groups_only_matching_read_only_maps(self):
         from copy import copy
         from ashen_core import Renderer
-        from ashen_core.renderer import SOURCE, _paint_runs
+        from ashen_core.renderer import _paint_runs
         from studio import models
         from studio.direct import Stage
         from studio.paint import Paint
@@ -865,7 +871,7 @@ class ImportedModels(unittest.TestCase):
             g = r._geometry(s.scene, True)
             return [n for _, _, n in _paint_runs(g.paint, ~g.glass, g.starts, g.sizes)]
 
-        with Renderer(192, 108, 128, 1, subframes=2, source=SOURCE.read_bytes()) as r:
+        with Renderer(192, 108, 128, 1, subframes=2, source=full_path()) as r:
             self.assertEqual(draws(r), [6]*8)
             vertices = r._geometry(s.scene, True).vertices
             np.testing.assert_array_equal(vertices[::6, 14], np.arange(11, 19))
