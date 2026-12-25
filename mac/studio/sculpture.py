@@ -679,9 +679,12 @@ def frame(sculpture, near):
     """Where to look and how much to show, in centimetres."""
     if near is None: lo, hi = sculpture.box; return (lo+hi)/2, float(max(hi-lo)*1.12)
     if isinstance(near, str):
-        if near == "face" and any(p.get("from") == "body" for p in sculpture.doc["parts"].values()): return np.array([0, -3., human.EYES-2]), 27.
+        own = sculpture.bones is not None and sculpture.at()                # as it stands now, which may be on its knees
+        if near == "face" and person(sculpture.doc):
+            at = np.array([0, -3., human.EYES-2])+[[0, 0, 0], [0, 0, -5], [0, 0, 5]]; at = sculpture.push(at) if sculpture.push else at
+            return at[0]+((own[1]["head.1"]-sculpture.bones.limbs[sculpture.bones.named["head"]].joints[1])*100 if own and "head.1" in own[1] else 0), 2.7*float(np.linalg.norm(at[2]-at[1]))
         if near not in sculpture.meshes: raise Problem("near", "Choose [x, y, z, width] or one of "+", ".join((*sculpture.meshes, "face")))
-        p = sculpture.meshes[near].positions*100; p = p+[0, 0, 0 if sculpture.doc.get("floats") else sculpture.low]; return (p.min(0)+p.max(0))/2, float(np.ptp(p, axis=0).max()*1.25)
+        lo, hi = np.array((own[0] if own else sculpture.meshes)[near].ends)*100+[0, 0, 0 if sculpture.doc.get("floats") else sculpture.low]; return (lo+hi)/2, float((hi-lo).max()*1.25)
     if len(near) != 4: raise Problem("near", "Give [x, y, z, width] in centimetres")
     return np.array(near[:3], float), float(near[3])
 
