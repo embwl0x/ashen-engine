@@ -225,15 +225,18 @@ def pack(q, tile=None):
     notes = q["notes"]
 
     def load(use):
-        if use not in q["pictures"]:
-            return None
         source, name = q["pictures"][use]
         if tile is not None and isinstance(source, Path):
             source = tiles(source).get(tile, source)
         return pixels(source, notes, name)
 
-    with ThreadPoolExecutor(8) as pool:
-        got = dict(zip(ROLES, pool.map(load, ROLES)))
+    got = dict.fromkeys(ROLES)
+    linked = [use for use in ROLES if use in q["pictures"]]
+    if len(linked) == 1:
+        got[linked[0]] = load(linked[0])
+    elif linked:
+        with ThreadPoolExecutor(8) as pool:
+            got.update(zip(linked, pool.map(load, linked)))
     base, opacity = got["base"], got["opacity"]
     alpha = None
     if opacity is not None:

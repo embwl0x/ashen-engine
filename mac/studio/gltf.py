@@ -4,7 +4,7 @@ The file is data. Every place and size it states is checked against what is real
 there, and the files it names are only read from its own folder.
 """
 import base64
-from functools import lru_cache
+from functools import cached_property, lru_cache
 import json
 import struct
 from urllib.parse import unquote_to_bytes
@@ -99,6 +99,17 @@ class File:
         if whole(k) >= len(found):
             raise Broken(f"The file is damaged: it uses one of its {name} that is not there")
         return found[k]
+
+    @cached_property
+    def color_sets(self):
+        """Group vertex color accessors by material, including the default material."""
+        groups = {}
+        for mesh in self.all("meshes"):
+            for part in mesh.get("primitives", ()):
+                attributes = part.get("attributes", {})
+                if "COLOR_0" in attributes:
+                    groups.setdefault(part.get("material"), []).append(attributes["COLOR_0"])
+        return groups
 
     def link(self, uri, what):
         """The bytes a file carries as text, or where they lie beside it."""
@@ -353,8 +364,8 @@ def poses(file, meshes, nodes):
 @careful
 def look(file, key, shelf):
     """What the file says about one material."""
-    worn = [p for m in file.all("meshes") for p in m.get("primitives", ()) if p.get("material") == key and "COLOR_0" in p["attributes"]]
-    inked = [file.one("accessors", p["attributes"]["COLOR_0"]) for p in worn]
+    worn = file.color_sets.get(key, ())
+    inked = [file.one("accessors", k) for k in worn]
     if key is None:
         return dict(pictures={}, missing=[], color=np.ones(3) if worn else np.full(3, .5), opacity=1., rough=.65, metal=0., glow=np.zeros(3), bright=np.ones(3), exact=True)
     mat = file.one("materials", key)
@@ -418,7 +429,7 @@ def look(file, key, shelf):
     opacity = float(np.clip(color[3], 0, 1)) if way != "no" else 1.
     if glass := float(numbers(more.get("KHR_materials_transmission", {}).get("transmissionFactor"), 0, 0)):
         way, opacity = "soft" if way == "no" else way, opacity*(1-.85*min(max(glass, 0), 1))
-    faint = way != "no" and any(a.get("type") == "VEC4" and (file.rows(p["attributes"]["COLOR_0"], 4)[:, 3] < .99).any() for a, p in zip(inked, worn))
+    faint = way != "no" and any(a.get("type") == "VEC4" and (file.rows(k, 4)[:, 3] < .99).any() for a, k in zip(inked, worn))
     if "KHR_materials_unlit" in more:
         rough, metal, times = 1., 0., {}
         pictures = {k: v for k, v in pictures.items() if k == "base"}

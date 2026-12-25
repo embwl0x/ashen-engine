@@ -136,6 +136,44 @@ class ImportedModels(unittest.TestCase):
             self.assertIsNot(first.pictures[0], second.pictures[0])
             self.assertEqual(first.pictures[0].shape, (1, 3, 4))
 
+    def test_vertex_color_lookup_visits_meshes_once(self):
+        from studio import gltf
+
+        class Meshes(list):
+            scans = 0
+
+            def __iter__(self):
+                self.scans += 1
+                return super().__iter__()
+
+        path = panel(self.folder)
+        doc = json.loads(path.read_text())
+        # The fixture's VEC4 weights have zero alpha when read as colors.
+        colors = doc["meshes"][0]["primitives"][0]["attributes"]["WEIGHTS_0"]
+        colored = dict(attributes={"COLOR_0": colors})
+        doc["meshes"] = [dict(primitives=[dict(material=0, attributes={}), dict(colored, material=1)]),
+                         dict(primitives=[colored, dict(colored, material=0)])]
+        doc["materials"] = [dict(alphaMode="MASK"), dict(alphaMode="BLEND"), dict(alphaMode="MASK")]
+        file = gltf.File(json.dumps(doc).encode(), path)
+        meshes = file.root["meshes"] = Meshes(file.root["meshes"])
+        self.assertEqual([gltf.look(file, k, None)["least"] for k in range(3)], [1, 2, 0])
+        np.testing.assert_array_equal(gltf.look(file, None, None)["color"], np.ones(3))
+        self.assertEqual(meshes.scans, 2)  # one validation and one color index
+
+    def test_plain_and_single_map_materials_need_no_loader_threads(self):
+        from studio import gltf, paint
+        path = panel(self.folder)
+        file = gltf.File(path.read_bytes(), path)
+        plain = paint.gather(None, gltf.look(file, None, None), None, True, {})
+        with patch.object(paint, "ThreadPoolExecutor", side_effect=AssertionError("unexpected pool")):
+            pictures, numbers = paint.pack(plain)
+            self.assertEqual(pictures, [None]*4)
+            plain["pictures"]["base"] = (self.folder/"base.png", "base.png")
+            pictures, tinted = paint.pack(plain)
+            self.assertEqual(pictures[0].shape, (8, 16, 3))
+            self.assertEqual(pictures[1:], [None]*3)
+            self.assertEqual(numbers, tinted)
+
     def test_textured_joint_clip(self):
         from ashen_core import Renderer
         from studio import models
