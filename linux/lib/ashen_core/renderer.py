@@ -575,14 +575,19 @@ class Renderer:
         each = [len(getattr(item.mesh, "corners", None) if getattr(item.mesh, "corners", None) is not None else item.mesh.positions) for item, _ in items]
         # A part is one object, or one copy in a swarm.
         sizes = np.repeat(each, [n for _, n in items]).astype(int)
-        owner = np.repeat(np.arange(len(items)), [n for _, n in items])[sizes > 0]
         sizes = sizes[sizes > 0]
         starts = np.cumsum(sizes) - sizes
         first = vertices[starts]
         clear = (np.where(first[:, 15] < 0, -1 - first[:, 15], first[:, 15]).astype(np.uint32) % 256) / 255
         paints, extra = [getattr(item.mesh, "paint", None) for item, _ in items], None
-        palette = _palette(paints, self.ctx.info["GL_MAX_TEXTURE_SIZE"]) if self._batch_paint and len(paints) > 1 else {}
+        palette = {}
+        paint_keys = caster_paint = None
+        glass = clear > 0
+        shiny = (first[:, 11] >= 0) & ((first[:, 10] > 0) | (first[:, 12] > 0) | self._anywhere) & ~glass
         if any(paints):
+            owner = np.repeat(np.arange(len(items)), [n if size else 0 for (_, n), size in zip(items, each)])
+            if self._batch_paint and len(paints) > 1:
+                palette = _palette(paints, self.ctx.info["GL_MAX_TEXTURE_SIZE"])
             extra = np.zeros((len(vertices), 3), "f4")
             # A swarm repeats the same UV and vertex color rows. Expand
             # indexed corners once per item and broadcast to all its copies.
@@ -598,26 +603,24 @@ class Renderer:
                         # carry the flat row index without disturbing UVs.
                         vertices[start:end, 14] = palette[id(paint)][0]
                 start = end
-        # Adjacent opaque parts can share a draw even with different transforms
-        # and tints. Alpha coverage uses gl_PrimitiveID, so keep its boundaries.
-        keys = np.full(len(paints), -1, dtype=int)
-        for k, paint in enumerate(paints):
-            if paint is not None:
-                merge = self._batch_paint and not paint.veil and k > 0 and paint is paints[k-1]
-                keys[k] = keys[k-1] if merge else k
-                if id(paint) in palette:
-                    keys[k] = palette[id(paint)][1]
-        paint_keys = keys[owner]
-        painted = paint_keys >= 0
-        # Only cutouts need texture lookups for shadows. Classify once per
-        # item before expanding swarms, then reuse across all lamp faces.
-        caster_paint = None
-        if any(paint and paint.veil for paint in paints):
-            veil = np.array([p is not None and bool(p.veil) for p in paints])
-            caster_paint = np.where(veil, keys, -1)[owner]
-        glass = (clear > 0) & ~painted
-        shiny = (first[:, 11] >= 0) & ((first[:, 10] > 0) | (first[:, 12] > 0) | self._anywhere) & ~glass & ~painted
-        if extra is not None:
+            # Adjacent opaque parts can share a draw even with different transforms
+            # and tints. Alpha coverage uses gl_PrimitiveID, so keep its boundaries.
+            keys = np.full(len(paints), -1, dtype=int)
+            for k, paint in enumerate(paints):
+                if paint is not None:
+                    merge = self._batch_paint and not paint.veil and k > 0 and paint is paints[k-1]
+                    keys[k] = keys[k-1] if merge else k
+                    if id(paint) in palette:
+                        keys[k] = palette[id(paint)][1]
+            paint_keys = keys[owner]
+            painted = paint_keys >= 0
+            # Only cutouts need texture lookups for shadows. Classify once per
+            # item before expanding swarms, then reuse across all lamp faces.
+            if any(paint and paint.veil for paint in paints):
+                veil = np.array([p is not None and bool(p.veil) for p in paints])
+                caster_paint = np.where(veil, keys, -1)[owner]
+            glass &= ~painted
+            shiny &= ~painted
             metallic = np.array([p is not None and p.numbers[5] > 0 for p in paints], bool)
             shiny |= metallic[owner]
         # The later passes of the screen-space modes light what is behind glass, so it casts no shadow there.
@@ -627,8 +630,7 @@ class Renderer:
             low, high = (f.reduceat(vertices[:, :3], starts) for f in (np.minimum, np.maximum))
             spheres = np.column_stack(((low + high) / 2, np.linalg.norm(high - low, axis=1) / 2)).astype(float)
             sun = _Sun(low[casts].min(axis=0), high[casts].max(axis=0), spheres * casts[:, None], sizes / 3 * casts)
-        layout = ("2f 4f1", "wrap", "ink") if extra is not None else None
-        geometry = SimpleNamespace(upload=(vertices, extra), extra=layout, starts=starts, sizes=sizes, casts=casts, glass=glass, shiny=shiny,
+        geometry = SimpleNamespace(vertices=vertices, extra=extra, starts=starts, sizes=sizes, casts=casts, glass=glass, shiny=shiny,
                                    paint=paint_keys, paints=paints, palette=palette, palette_keys={k for _, k in palette.values()},
                                    caster_paint=caster_paint, spheres=spheres, sun=sun,
                                    shades=casts & (clear < .5))
@@ -741,7 +743,7 @@ class Renderer:
         self._vaos = {}
         # ModernGL takes contiguous arrays through the buffer protocol.
         # Keep them until all VAOs succeed so a failed upload can be retried.
-        vertices, extra = geometry.upload
+        vertices, extra = geometry.vertices, geometry.extra
         if len(vertices):
             buffer = own(ctx.buffer(vertices))
             # GLSL can optimise out any input unused by the shot (e.g. tag
@@ -750,14 +752,14 @@ class Renderer:
             if geometry.glass.any():
                 self._vaos["thick"] = own(ctx.vertex_array(self._program("thick"), [(buffer, layout, *names)], skip_errors=True))
             inputs = {"caster": [(buffer, "3f 64x" if self._local else "3f 52x", "point")], "surface": [(buffer, layout, *names)]}
-            wrap = [(own(ctx.buffer(extra)), *geometry.extra)] if extra is not None else None
+            wrap = [(own(ctx.buffer(extra)), "2f 4f1", "wrap", "ink")] if extra is not None else None
             for name, content in inputs.items():
                 self._vaos[name] = own(ctx.vertex_array(self._program(name), content, skip_errors=True))
-                if wrap:
+                if wrap and (name == "surface" or geometry.caster_paint is not None):
                     self._vaos[name+" paint"] = own(ctx.vertex_array(self._program(name+" paint"), content+wrap, skip_errors=True))
         # A cached pose reuses these GPU buffers. Only the draw ranges,
         # materials and lighting bounds are needed on the CPU from here.
-        geometry.upload = geometry.palette = None
+        geometry.vertices = geometry.extra = geometry.palette = None
         self._loaded = geometry
 
     def _bind_paint(self, name, paint):
@@ -804,12 +806,12 @@ class Renderer:
             texture.release()
             raise
 
-    def _render(self, name, geometry, chosen, most=0):
+    def _render(self, name, geometry, chosen):
         """Draw the chosen parts of a pose with the caster or the surface program."""
         if not chosen.any():
             return
         keys = geometry.paint if name == "surface" else geometry.caster_paint
-        if geometry.extra is not None and keys is not None:
+        if keys is not None:
             bound = None
             for k, first, count in _paint_runs(keys, chosen, geometry.starts, geometry.sizes):
                 paint = geometry.paints[k]
@@ -819,8 +821,8 @@ class Renderer:
                         _set(self.programs["surface paint"], "usePalette", k in geometry.palette_keys)
                     bound = paint
                 self._vaos[name+" paint"].render(vertices=count, first=first)
-        plain = keys < 0 if keys is not None else chosen
-        for first, count in _runs(chosen & plain, geometry.starts, geometry.sizes, most):
+            chosen = chosen & (keys < 0)
+        for first, count in _runs(chosen, geometry.starts, geometry.sizes):
             self._vaos[name].render(vertices=count, first=first)
 
     def _cast(self, geometry, eligible, visible, light, fit=(1, 1, 0, 0)):
@@ -829,11 +831,14 @@ class Renderer:
                 self.programs[name]["light"].write(np.asarray(light, "f4").T.tobytes())
                 self.programs[name]["fit"].value = tuple(map(float, fit))
         chosen = eligible & visible
-        if geometry.extra is not None:
-            # Keep textured cutouts on the material path with exact ranges.
+        if geometry.caster_paint is not None or (geometry.paint is not None and not self._batch_paint):
+            # Keep cutouts and custom model shaders on exact draw ranges.
             self._render("caster", geometry, chosen)
         elif chosen.any():
-            for first, count in _runs(chosen, geometry.starts, geometry.sizes, 48, eligible):
+            # A skipped imported mesh can contain thousands of triangles.
+            # Only fill gaps made of small parts (up to 64 triangles each).
+            bridgeable = eligible if geometry.paint is None else eligible & (geometry.sizes <= 3*64)
+            for first, count in _runs(chosen, geometry.starts, geometry.sizes, 48, bridgeable):
                 self._vaos["caster"].render(vertices=count, first=first)
 
     def _sun_atlas(self, count):

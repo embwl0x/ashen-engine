@@ -532,12 +532,40 @@ class ImportedModels(unittest.TestCase):
         with Renderer(160,90,128,1,lighting="gi",gi_samples=1,subframes=2) as r:
             packed, reference = (r._geometry(s.scene, True) for s in (crowd, separate))
             # The third float stores four packed color bytes and can encode a NaN.
-            np.testing.assert_array_equal(packed.upload[1].view("u4"), reference.upload[1].view("u4"))
+            np.testing.assert_array_equal(packed.extra.view("u4"), reference.extra.view("u4"))
             np.testing.assert_array_equal(packed.shiny, reference.shiny)
             np.testing.assert_array_equal(packed.casts, [False, True, True, True, True, False])
             a, b = (r.render(s.scene, s.view).astype(int) for s in (crowd, separate))
             self.assertGreater(a.std(), 10)
             self.assertLess(np.abs(a-b).mean(), .1)
+
+    def test_opaque_model_shadows_batch_only_eligible_parts(self):
+        from ashen_core import Renderer
+        from studio import models
+        from studio.direct import Stage
+        name, _ = models.take_in(panel(self.folder))
+        stage = Stage(0, 1)
+        stage.model(name, np.zeros((201, 3)), scale=.4)
+        with Renderer(96, 54, 128, 1) as r:
+            g = r._geometry(stage.scene, True)
+            r._load(g)
+            # Simulate a large culled mesh between two visible panels.
+            g.sizes[51] = 30000
+            g.starts = g.sizes.cumsum() - g.sizes
+            visible = np.arange(len(g.starts)) % 2 == 0
+            eligible = g.casts.copy()
+            eligible[99] = False
+            with patch.object(r._vaos["caster"], "render") as draw:
+                r._cast(g, eligible, visible, np.eye(4))
+            self.assertLessEqual(draw.call_count, 48)
+            self.assertNotIn("caster paint", r._vaos)
+            drawn = np.zeros_like(visible)
+            for call in draw.call_args_list:
+                first = call.kwargs["first"]
+                drawn |= (g.starts >= first) & (g.starts < first + call.kwargs["vertices"])
+            self.assertTrue(drawn[visible].all())
+            self.assertFalse(drawn[99])
+            self.assertFalse(drawn[51])
 
     def test_mixed_swarm_shadows_sample_only_cutouts(self):
         from ashen_core import Renderer
@@ -680,7 +708,7 @@ class ImportedModels(unittest.TestCase):
 
         with Renderer(192, 108, 128, 1, subframes=2, source=SOURCE.read_bytes()) as r:
             self.assertEqual(draws(r), [6]*8)
-            vertices = r._geometry(s.scene, True).upload[0]
+            vertices = r._geometry(s.scene, True).vertices
             np.testing.assert_array_equal(vertices[::6, 14], np.arange(11, 19))
             expected = r.render(s.scene, s.view)
         with Renderer(192, 108, 128, 1, subframes=2) as r:
@@ -720,7 +748,7 @@ class ImportedModels(unittest.TestCase):
         stage.scene._static_token = object()
         with Renderer(96,54,128,1,lighting="gi",gi_samples=1,subframes=2) as r:
             geometry = r._geometry(stage.scene, True)
-            vertices, wrap = map(ref, geometry.upload)
+            vertices, wrap = ref(geometry.vertices), ref(geometry.extra)
             upload = r.ctx.buffer
 
             def interrupt(data):
