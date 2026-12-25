@@ -656,6 +656,12 @@ def checks(doc, touched=()):
     for n in own:
         try: rough[n] = c.raw(n, *[float(max(np.ptp(c.boxes[n], axis=0).max()/110, .12))]*2)
         except ValueError as e: raise Problem(f"set.{n}", str(e)) from None
+    def stroke(n, q):
+        """The stroke that made a piece: the one whose own shape its points lie closest to."""
+        def off(k):
+            try: return float(np.abs(clay(*expand({**doc, "parts": {**doc["parts"], n: {a: b for a, b in doc["parts"][n].items() if a == k or a not in strokes(doc["parts"][n])}}})).distance(n, q)).mean())
+            except (ValueError, Problem): return 1e9
+        return min((k for k, s in strokes(doc["parts"][n]).items() if "add" in s or "strokes" in s), key=off, default="")
     for n in own:                                                        # pieces that hang in the air
         if parts[n].get("worn") or parts[n].get("from"): continue
         lumps = pieces(rough[n]); lumps = lumps if len(lumps) < 2 else pieces(c.raw(n)); floor = min(float(q[0][:, 2].min()) for q in rough.values())
@@ -663,7 +669,7 @@ def checks(doc, touched=()):
             q = p[::max(1, len(p)//1500)]; near = [(float(c.distance(o, q, 2.).min()), o) for o in own if o != n]+[(float(cKDTree(r).query(q)[0].min()), n) for j, r in enumerate(lumps) if j != k]
             if not near or q[:, 2].min() < floor+.5: continue
             gap, to = min(near); size = float(np.ptp(q, axis=0).max())
-            if gap > max(.15, .01*size) and not any(w.get("gap") == round(gap, 2) for w in wrong): wrong.append(dict(say=f"a piece of {n} near {[round(float(v), 1) for v in q.mean(0)]} hangs in the air, {gap:.1f} cm from {to}. Move it, make it bigger or join it with a limb", gap=round(gap, 2)))
+            if gap > max(.15, .01*size) and not any(w.get("gap") == round(gap, 2) for w in wrong): wrong.append(dict(say=f"a piece of {n} near {[round(float(v), 1) for v in q.mean(0)]} hangs in the air, {gap:.1f} cm from {to}. Move it, make it bigger or join it with a limb", gap=round(gap, 2), at=[n, stroke(n, q)]))
     for n, k in touched:                                                 # strokes just sent that changed nothing
         s = strokes(parts.get(n, {})).get(k)
         if s is None or n not in rough or any(v in s for v in ("open", "hold")): continue
@@ -899,14 +905,14 @@ def step(name, change, start, near, move, way):
         elif start == "person": do = "Look at the sheet: a dressed person from every side. Say who this one is with `change`: measures shape the body and face, shift moves places of the face, hair, eyes and clothes are parts, and any stroke you name on skin sculpts it further. For a man begin another one from man, for other faces from amara, mei, sofia, marcus or rafael, and for a jacket, belt and boots from traveler. If it is already right, run `next`."
         else: do = "Look at the sheet: one ball on rulers in centimetres. Say what you are making as parts with named strokes and send them with `change`, big shapes first. Send `body: {\"middle\": null}` once yours stands."
         return dict(step="1 of 3: block it in", do=do, change=say(set=example), closer=closer, next=say(near="face") if person else say(set=example), ready=False, words=words, **answer)
-    if wrong:
+    if wrong and not move:
         return dict(step="2 of 3: put these right", do="; ".join(w["say"] for w in wrong[:4])+". Look at the sheet, then send better numbers with `change`. If it is meant that way, run `next`.", change=say(set=example), closer=closer, next=ask("render", scene=film(name, done), quality="film"), ready=False, words=words, **answer)
     use = {"json": {"shape": "sculpture", "sculpture": name, **({"do": move or lead} if lead else {}), "material": "any"}, "python": f's.sculpt("{name}", (0, 0, 0)'+(f", do={move or lead!r}" if lead else "")+")",
            "kept": "Built once and kept, so every shot opens it at once. A shot draws only as many of its triangles as the picture can show, hair included, so there is nothing to cut."}
     if move:
         points = {n: q["points"] for n, q in boned(doc)[0].items() if q.get("as") in ("leg", "arm", "wing", "tail", "head", "neck")}; n, p = next(iter(points.items()), ("body", [[0, 0, 0, 5], [0, 0, 20, 5]]))
-        return dict(step="3 of 3: it moves", do="Look at the sheet: its bones in yellow, then four moments of the move. If a limb bends in the wrong place, send its points with `change`, null to take a bone away. Try any move in `can`. When it looks right, `next` films it.",
-                    change=say(set={"bones": {n: [[round(float(v), 1) for v in q] for q in p]}}), closer=closer, next=ask("render", scene=film(name, done, move), quality="film"), ready=True, words=words, use=use, **answer)
+        return dict(step="3 of 3: it moves", do="Look at the sheet: its bones in yellow, then four moments of the move. If a limb bends in the wrong place, send its points with `change`, null to take a bone away. Try any move in `can`. When it looks right, `next` films it."+("" if not wrong else " Still to put right: "+"; ".join(w["say"] for w in wrong[:4])+"."),
+                    change=say(set={"bones": {n: [[round(float(v), 1) for v in q] for q in p]}}), closer=closer, next=ask("render", scene=film(name, done, move), quality="film"), ready=not wrong, words=words, use=use, **answer)
     todo = next((k for k, q in (doc.get("match") or {}).items() if not (k in done.views and "paint" in q)), None)
     if todo: return dict(step="2 of 3: like the picture", do=f"Look at the sheet. When this change is right, `next` goes back to laying it beside the picture called {todo}.", change=say(set=example), closer=closer, next=say(near=todo), ready=False, words=words, **answer)
     return dict(step="3 of 3: it stands", do="Look at the sheet from every side. Work on with `change`: big shapes, then smaller ones, then colour. Use `closer` with any part or [x, y, z, width] to see detail. "+("It has bones: run `move` to see it "+lead+", or name any move in `can`. " if lead else "")+"When it looks right, `next` films it.",
