@@ -1786,10 +1786,6 @@ class ScreenLighting(unittest.TestCase):
         from ashen_core import Renderer
         from ashen_core.renderer import SOURCE
         from studio.direct import Stage
-        s = Stage(0, 1)
-        s.camera((0, -4, 0), (0, 0, 0), 60)
-        s.add("box", "#ffffff", (1, -.7, -1), (2, .2, 2))
-        s.add("box", "#ffffff", (3.1, .4, -1), (.2, 2, 2))
         # Probe the shared march against real depth, varying the first step
         # across the row. The first ray goes behind the left edge and comes
         # out toward the eye. The second strikes the front. The third passes
@@ -1808,10 +1804,22 @@ void main() {
 """
         with Renderer(128, 72, 128, 1, lighting="reflections", subframes=2,
                       source=source[:start] + probe + source[end:]) as r:
-            r.render(s.scene, s.view, shadows=False)
-            hits = np.frombuffer(r.reflections.read(), np.float16).reshape(-1, 4)
-            self.assertEqual(hits[:, 0].max(), 0)
-            self.assertGreater(hits[:, 1:3].min(), .99)
+            # Move the wall from a clear opening to a slit smaller than
+            # half a march step, then fully behind the foreground box.
+            for x, visible in ((3.1, True), (2.94, True), (2.6, False)):
+                with self.subTest(wall=x):
+                    s = Stage(0, 1)
+                    s.camera((0, -4, 0), (0, 0, 0), 60)
+                    s.add("box", "#ffffff", (1, -.7, -1), (2, .2, 2))
+                    s.add("box", "#ffffff", (x, .4, -1), (.2, 2, 2))
+                    r.render(s.scene, s.view, shadows=False)
+                    hits = np.frombuffer(r.reflections.read(), np.float16).reshape(-1, 4)
+                    self.assertEqual(hits[:, 0].max(), 0)
+                    self.assertGreater(hits[:, 1].min(), .99)
+                    if visible:
+                        self.assertGreater(hits[:, 2].min(), .99)
+                    else:
+                        self.assertEqual(hits[:, 2].max(), 0)
 
     def test_glossy_floor_reflects_the_box(self):
         film, _, _ = self.render(subframes=2)
