@@ -1003,7 +1003,7 @@ class ImportedModels(unittest.TestCase):
         path.write_text("mtllib flag.mtl\nv -1 0 0\nv 1 0 0\nv 0 2 0\nusemtl red\nf 1 2 3\n")
         (self.folder/"flag.mtl").write_text("newmtl red\nKd 1 0.01 0.01\n")
         backend = OpenGLStudio()
-        with patch.object(models, "sheet", return_value="sheet.png"), patch.object(agent, "save", return_value="revision"):
+        with patch.object(models, "drawn", return_value=Image.new("RGB", (8, 8))), patch.object(agent, "save", return_value="revision"):
             result = agent.run("bring", {"picture":str(path)}, local=True, backend=backend)
             self.assertTrue(result["ready"])
             path.unlink()
