@@ -32,7 +32,7 @@ final class App: NSObject, NSApplicationDelegate, NSWindowDelegate {
     private func folder() -> String? {
         var tries = [asked, Folder.last].compactMap { $0 }
         var up = Bundle.main.bundleURL.deletingLastPathComponent()
-        tries.append(Engine.home)
+        if Engine.packed == nil { tries.append(Engine.home) }          // the app people download asks which one they want
         while up.path != "/" { tries.append(up.path); up.deleteLastPathComponent() }
         return tries.first(where: Folder.isEngine)
     }
