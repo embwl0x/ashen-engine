@@ -127,7 +127,7 @@ struct CoreRenderer {
     id<MTLLibrary> library;
     NSString *shaders;
     id<MTLDepthStencilState> depthWrite, depthMatch;
-    id<MTLComputePipelineState> air[3]; // light that shows in the air: without rays, with them, and among pictures
+    id<MTLComputePipelineState> air[5]; // light that shows in the air: without rays, with them, among pictures, and the last two with glass
     id<MTLComputePipelineState> pack, bend, faces, facing, skinned, shaped;
     Buffer around;            // room for the same of a bent mesh
     Pipeline caster, veilCaster, sky, mirrorSky;
@@ -136,7 +136,7 @@ struct CoreRenderer {
     std::unordered_map<int, Pipeline> hidden[2]; // only the depth of living surfaces, for the same two
     bool tagged; // the shot's hooks can read the tag
     bool veiled; // the shot's hooks can let light through
-    Texture shadow, slopes, color, depth, msaa, mirror, mirrorDepth, dummy;
+    Texture shadow, slopes, color, depth, msaa, mirror, mirrorDepth, dummy, passed, passedDepth;
     Buffer scratch;
     // Finished frames wait here while the host prepares the next ones.
     static constexpr unsigned outputs = 3;
@@ -161,12 +161,12 @@ struct CoreRenderer {
     std::vector<Mesh *> live;   // every mesh this pose reads, both ends of the shutter
     std::vector<uint64_t> cast; // mesh names in draw order, with the shadow and ray flags
     std::vector<float> traced;  // where everything stood that rays can meet
-    std::vector<Run> drawn, casting;
+    std::vector<Run> drawn, casting, passing; // passing: what rays pass by, for the glass it is seen through
     std::vector<id<MTLResource>> vertexMemory, paintMemory;
     Storage objects, world;
     float sunMatrix[16], sunFit[4 * sunLevels];
     NSUInteger sunSize = 0;
-    bool posed = false, pictures = false, built = false, metal = false, coated = false; // built: rays can meet this pose
+    bool posed = false, pictures = false, built = false, metal = false, coated = false, glass = false; // built: rays can meet this pose
     bool aged = true, shaded = false; // the world has moved since it was built, and holds only what throws a shadow
     NSUInteger worldCount = 0, glowing = 0; // glowing: how many things a shader can look for
     // Command buffers complete in order, so one counter covers every resource.
@@ -205,10 +205,11 @@ struct CoreRenderer {
     // Lamps throw shadows, for which rays are needed. A shot without lamps keeps its lighter code.
     static constexpr int lamplit = 32768, many = 65536, dressed = 131072; // many: the picture has several samples a pixel, dressed: it wears pictures
     static constexpr int scenery = 262144; // a layer of a place, which what stands in it can shade
+    static constexpr int glazed = 524288, beyond = 1048576; // there is glass, and behind it may be things that rays pass by
     static constexpr int alive(int kind) { return (kind & (painted - 1))/living; }
     int added = 0;            // what this frame adds to every kind
     int grounded = 0;         // and to the layers of a place, once something is there to throw a shadow or a light on them
-    int adds(int kind) const { return added | (kind & scenery ? grounded : 0); }
+    int adds(int kind, bool reflected) const { return (added | (kind & scenery ? grounded : 0)) & (reflected ? ~beyond : ~0); }
     int special(const Object &o, const Paint *paint, const Worn *worn = nullptr) const {
         const float tag = o.turn[11];
         return (tagged && tag >= 0 && tag < 64 && tag == std::floor(tag) ? int(tag) : anyTag)
@@ -233,6 +234,8 @@ struct CoreRenderer {
         macros[@"ASHEN_PLACE"] = @(kind & scenery ? 1 : 0);
         macros[@"ASHEN_VEIL"] = @(kind & veil ? 1 : 0);
         macros[@"ASHEN_AMONG"] = @(kind & among ? 1 : 0);
+        macros[@"ASHEN_GLASS"] = @(kind & glazed ? 1 : 0);
+        macros[@"ASHEN_BEYOND"] = @(kind & beyond ? 1 : 0);
         macros[@"ASHEN_MANY"] = @(kind & many ? 1 : 0);
         if (depthOnly) macros[@"ASHEN_HIDDEN"] = @1;
         options.preprocessorMacros = macros;
@@ -270,11 +273,11 @@ struct CoreRenderer {
     int depthKind(const Run &run, int add) const { return veiled ? run.kind | (add & porous) : anyTag + alive(run.kind)*living; }
 
     // Build what this pose needs and has not been drawn before, all at once.
-    void buildSurfaces(bool reflected) {
+    void buildSurfaces(bool reflected, const std::vector<Run> &drawn) {
         auto &built = surfaces[reflected];
         std::vector<int> missing, unseen;
         for (const auto &run : drawn) {
-            const int kind = run.kind | adds(run.kind) | (reflected ? porous : 0);
+            const int kind = run.kind | adds(run.kind, reflected) | (reflected ? porous : 0);
             if (built.try_emplace(kind).second) missing.push_back(kind);
         }
         for (const auto &run : drawn)
@@ -865,7 +868,7 @@ struct CoreRenderer {
         pose = std::move(next);
         glowing = sought;
         cast = std::move(members);
-        drawn.clear(); casting.clear(); vertexMemory.clear(); paintMemory.clear(); live.clear();
+        drawn.clear(); casting.clear(); passing.clear(); vertexMemory.clear(); paintMemory.clear(); live.clear();
         if (!count) return true;
         recycle(objects);
         objects = reserve(total*sizeof(Object));
@@ -886,7 +889,9 @@ struct CoreRenderer {
         for (NSUInteger i = 0; i < count; ++i) {
             const Paint *paint = order[i]->shared().paint;
             extend(drawn, i, special(pose[i], paint, order[i]->wear ? order[i]->shared().worn : nullptr));
-            if (casts[i] & Casts) extend(casting, i, paint && paint->veil ? anyTag | painted | veil : anyTag);
+            const bool clear = glass && !(casts[i] & Untraced) && clears(pose[i].albedo[3]); // rays find its shadow, and what colour it is
+            if (glass && casts[i] & Untraced) extend(passing, i, drawn.back().kind);
+            if (casts[i] & Casts && !clear) extend(casting, i, paint && paint->veil ? anyTag | painted | veil : anyTag);
         }
         for (NSUInteger i = 0; i < total; ++i) {
             for (Mesh *m = i < count ? order[i] : closingOrder[i-count]; m; m = m->rest) {
@@ -940,7 +945,7 @@ struct CoreRenderer {
                 if (alive(run.kind)) send(run, hidden[(add & porous) != 0].at(depthKind(run, add))), people = true;
         for (const auto &run : runs) {
             if (people) [e setDepthStencilState:CoreRenderer::alive(run.kind) ? depthMatch : depthWrite];
-            Pipeline with = byKind ? byKind->at(run.kind | adds(run.kind) | add) : run.kind & veil ? veilCaster : caster;
+            Pipeline with = byKind ? byKind->at(run.kind | adds(run.kind, add & porous) | add) : run.kind & veil ? veilCaster : caster;
             if (!within) { send(run, with); continue; }
             // Leave out what this map of the sun cannot see.
             for (NSUInteger i = run.first, end = i + run.count; i < end; ++i) {
@@ -990,10 +995,10 @@ struct CoreRenderer {
     }
 
     void drawAir(Command cmd, const float *view, Texture image) {
-        auto &with = air[!built ? 0 : grounded & among ? 2 : 1];
+        auto &with = air[!built ? 0 : (grounded & among ? 2 : 1) + (grounded & glazed ? 2 : 0)];
         if (!with) {
             NSError *error = nil;
-            auto code = compile(anyTag | (samples > 1 ? many : 0) | (built ? lamplit | (grounded & among) : 0));
+            auto code = compile(anyTag | (samples > 1 ? many : 0) | (built ? lamplit | (grounded & (among | glazed)) : 0));
             with = [device newComputePipelineStateWithFunction:[code newFunctionWithName:@"coreAir"] error:&error];
             check(with, "Could not create the pipeline for light in the air", error);
         }
@@ -1015,11 +1020,56 @@ struct CoreRenderer {
         [e endEncoding];
     }
 
+    // Smoke and the bulbs of lamps by themselves, to be seen through glass. One sample a pixel will do.
+    void drawPassing(Command cmd, const float *view) {
+        if (!passed) {
+            passed = texture(colorFormat, width, height);
+            passedDepth = texture(depthFormat, width, height);
+        }
+        buildSurfaces(true, passing);
+        auto pass = [MTLRenderPassDescriptor renderPassDescriptor];
+        pass.colorAttachments[0].texture = passed;
+        pass.colorAttachments[0].loadAction = MTLLoadActionDontCare;
+        pass.colorAttachments[0].storeAction = MTLStoreActionStore;
+        if (flags & Bounce) {
+            pass.colorAttachments[1].texture = indirect;
+            pass.colorAttachments[1].loadAction = MTLLoadActionDontCare;
+            pass.colorAttachments[1].storeAction = MTLStoreActionDontCare;
+        }
+        pass.depthAttachment.texture = passedDepth;
+        pass.depthAttachment.loadAction = MTLLoadActionClear;
+        pass.depthAttachment.clearDepth = 1;
+        pass.depthAttachment.storeAction = MTLStoreActionStore;
+        Encoder e = [cmd renderCommandEncoderWithDescriptor:pass];
+        check(e, "Could not encode what is seen through glass");
+        e.label = @"Core seen through glass";
+        surround(e, viewed(view), dummy);
+        drawRuns(e, passing, MTLRenderStageVertex | MTLRenderStageFragment, &surfaces[1], porous);
+        [e endEncoding];
+    }
+
+    // What the code of every surface reads.
+    void surround(Encoder e, Buffer from, Texture plane) {
+        [e setDepthStencilState:depthWrite];
+        if (built) {
+            [e useResource:world.tree usage:MTLResourceUsageRead stages:MTLRenderStageFragment];
+            [e setFragmentAccelerationStructure:world.tree atBufferIndex:2];
+            [e setFragmentBuffer:objects.data offset:0 atIndex:3];
+        }
+        [e setVertexBuffer:from offset:0 atIndex:1];
+        [e setFragmentBuffer:from offset:0 atIndex:1];
+        [e setFragmentTexture:shadow atIndex:0];
+        [e setFragmentTexture:slopes atIndex:1];
+        [e setFragmentTexture:plane atIndex:2];
+    }
+
     void drawView(Command cmd, const float *view, bool reflected) {
         Buffer from = viewed(view);
         const bool dusty = !reflected && view[22*4+1] > 0;
         if (dusty && !(depth.usage & MTLTextureUsageShaderRead)) depth = texture(depthFormat, width, height, samples);
-        buildSurfaces(reflected);
+        buildSurfaces(reflected, drawn);
+        const bool through = !reflected && added & beyond;
+        if (through) drawPassing(cmd, view);
         Encoder e = reflected ? begin(cmd, mirror, mirrorDepth, nil, false) :
                     begin(cmd, samples > 1 ? msaa : color, depth, msaa ? color : nil, dusty);
         e.label = reflected ? @"Core reflected view" : @"Core camera";
@@ -1027,17 +1077,9 @@ struct CoreRenderer {
         [e setFragmentBuffer:from offset:0 atIndex:1];
         [e drawPrimitives:MTLPrimitiveTypeTriangle vertexStart:0 vertexCount:3];
         if (!drawn.empty()) {
-            [e setDepthStencilState:depthWrite];
-            if (built) {
-                [e useResource:world.tree usage:MTLResourceUsageRead stages:MTLRenderStageFragment];
-                [e setFragmentAccelerationStructure:world.tree atBufferIndex:2];
-                [e setFragmentBuffer:objects.data offset:0 atIndex:3];
-                ++tracedFrames;
-            }
-            [e setVertexBuffer:from offset:0 atIndex:1];
-            [e setFragmentTexture:shadow atIndex:0];
-            [e setFragmentTexture:slopes atIndex:1];
-            [e setFragmentTexture:(!reflected && mirror) ? mirror : dummy atIndex:2];
+            surround(e, from, (!reflected && mirror) ? mirror : dummy);
+            if (built) ++tracedFrames;
+            if (through) [e setFragmentTexture:passed atIndex:3], [e setFragmentTexture:passedDepth atIndex:4];
             drawRuns(e, drawn, built ? MTLRenderStageVertex | MTLRenderStageFragment : MTLRenderStageVertex,
                      &surfaces[reflected], reflected ? porous : 0);
         }
@@ -1084,25 +1126,36 @@ struct CoreRenderer {
         for (long i = 0; i < inFlight; ++i) dispatch_semaphore_signal(slots);
     }
 
+    // Whether light goes through a thing, from its packed optics.
+    static bool clears(float optics) { return unsigned(optics < 0 ? -1 - optics : optics) & 255; }
+
+    // Whether some of a shiny thing stands above the mirror plane, where only rays know what it shows.
+    static bool rises(const Mesh &mesh, const float *place, float plane) {
+        const float *p = static_cast<const float *>(mesh.shared().memory.data.contents), *row = place + 8;
+        for (NSUInteger i = 0; i < mesh.count; ++i, p += 3)
+            if (row[0]*p[0] + row[1]*p[1] + row[2]*p[2] + row[3] > plane + .06f) return true;
+        return false;
+    }
+
     void draw(const float *records, Mesh *const *order, const uint8_t *casts, NSUInteger count,
               const float *view, const float *reflected, int output,
               const float *closing, Mesh *const *closingOrder, const uint8_t *within) {
         // Lamps need rays for their shadows, and metal to see what is around it.
         // A pose that is drawn again comes without its records.
         if (records || !count) {
-            metal = coated = false;
+            metal = coated = glass = false;
             for (NSUInteger i = 0; i < count; ++i) {
                 const float *o = records + 32*i;
-                const unsigned optics = unsigned(o[27] < 0 ? -1 - o[27] : o[27]);
-                metal |= (o[29] > .3f && o[28] < .85f && o[30] > -.5f) || optics & 255; // or glass
-                coated |= o[15] > 0;
+                glass |= clears(o[27]) && device.supportsRaytracingFromRender;
+                metal |= (o[29] > .3f && o[28] < .85f && o[30] > -.5f) || clears(o[27]); // or glass
+                coated |= o[15] > 0 && (!reflected || rises(*order[i], o, view[12*4+3]));
                 if (const Paint *paint = order[i]->shared().paint) { // a model or a picture brings its own finish
                     const float *of = static_cast<const PaintRecord *>(paint->record.contents)->numbers;
                     metal |= of[5] > .3f && of[4] < .85f;
                 }
             }
         }
-        const bool rays = view[22*4] > 0 || view[21*4+3] > 0 || metal || (coated && !reflected);
+        const bool rays = view[22*4] > 0 || view[21*4+3] > 0 || metal || coated;
         Slot slot(slots);
         ++serial;
         const bool known = std::exchange(posed, false); // until this pose is safely encoded
@@ -1127,7 +1180,7 @@ struct CoreRenderer {
             aged = false;
         }
         built = trace;
-        grounded = (trace && !(flags & Trace) ? lamplit : 0) | (trace && pictures ? among : 0);
+        grounded = (trace && !(flags & Trace) ? lamplit : 0) | (trace && pictures ? among : 0) | (trace && glass ? glazed | (passing.empty() ? 0 : beyond) : 0);
         added = flags & Trace || rays ? grounded : 0;
         objects.lastUse = world.lastUse = serial;
         if (relit) {
