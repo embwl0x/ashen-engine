@@ -1014,11 +1014,11 @@ class Studio(unittest.TestCase):
             self.assertTrue(agent.tool_result("ashen_render", args, backend=backend)["isError"])
 
 
-def lighting_stage():
+def lighting_stage(reflection=0):
     """A glossy floor with a raised wall and a bright box floating above it."""
     from studio.direct import Stage
     stage = Stage(0, 1)
-    stage.add("box", "#5b6068", (0, 0, -.1), (4, 4, .1), roughness=.04, metallic=0)
+    stage.add("box", "#5b6068", (0, 0, -.1), (4, 4, .1), roughness=.04, metallic=0, reflection=reflection)
     stage.add("box", "#9aa3ad", (0, 1.5, 1.5), (4, .1, 1.5), roughness=.9)
     stage.add("box", "#ffb347", (0, .6, .4), (.4, .4, .4), emission=1.5, roughness=.5)
     stage.camera((0, -3, 1.2), (0, .6, .4), 50)
@@ -1440,9 +1440,9 @@ class FilmTargets(unittest.TestCase):
 class ScreenLighting(unittest.TestCase):
     """The high setting: film finish plus screen-space occlusion, reflections and bounce light."""
 
-    def render(self, **options):
+    def render(self, reflection=0, **options):
         from ashen_core import Renderer
-        stage = lighting_stage()
+        stage = lighting_stage(reflection)
         with Renderer(192, 108, 512, 1, **options) as r:
             pixels = r.render(stage.scene, stage.view).astype(float)
             device = r.device
@@ -1846,10 +1846,13 @@ void main() {
                         self.assertEqual(hits[:, 2].max(), 0)
 
     def test_glossy_floor_reflects_the_box(self):
+        """Paint alone mirrors nothing, as on the Mac. `reflection` makes it a mirror."""
         film, _, _ = self.render(subframes=2)
-        high, _, _ = self.render(lighting="reflections", subframes=2)
+        paint, _, _ = self.render(lighting="reflections", subframes=2)
+        mirror, _, _ = self.render(.5, lighting="reflections", subframes=2)
         below = (slice(80, 96), slice(80, 112))  # floor in front of the bright box
-        self.assertGreater(high[below].mean(), film[below].mean() + 4)
+        self.assertLess(paint[below].mean(), film[below].mean() + 1)
+        self.assertGreater(mirror[below].mean(), paint[below].mean() + 4)
 
     def test_hooks_work_on_the_finished_colour(self):
         """A replaced colour stays exact, a tint keeps the reflections and a glow adds to them."""

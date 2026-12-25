@@ -821,7 +821,7 @@ layout(location = 0) out vec4 fragColor; // alpha holds the mask for POST upside
 layout(location = 1) out vec4 gAmbient;  // sky light reaching the surface, eye distance
 layout(location = 2) out vec4 gNormal;   // world normal, roughness (-1: keep as drawn)
 layout(location = 3) out vec4 gMaterial; // base colour, metalness
-layout(location = 4) out vec4 gMirror;   // planar mirror colour (linear), its weight, or below 0 that of a mirror that lies elsewhere
+layout(location = 4) out vec4 gMirror;   // planar mirror colour (linear), its weight. Elsewhere the share of the light from all around the surface mirrors, and 0 or below the weight of a mirror
 layout(location = 5) out vec4 gHook;     // what a SURFACE hook adds to the finished colour
 layout(location = 6) out vec4 gLean;     // and how much of that colour it keeps, crease
 #endif
@@ -1248,7 +1248,7 @@ void main() {
         gAmbient = vec4(ambient, length(eyeVector));
         gNormal = vec4(dot(n, facet) < 0.0 ? -n : n, figure ? 1.0 : water && coat > 0.0 ? 0.0 : clamp(roughness, 0.0, 1.0));
         gMaterial = vec4(base, metalness);
-        gMirror = pool ? vec4(coreLinear(reflected), mirrorWeight) : vec4(0.0, 0.0, 0.0, -coat);
+        gMirror = pool ? vec4(coreLinear(reflected), mirrorWeight) : vec4(share_, 0.0, 0.0, -coat);
         gHook = vec4(rgb - lean * drawn, 0.0);
         gLean = vec4(lean, crease);
     }
@@ -1667,12 +1667,11 @@ void main() {
     vec3 n = normalize(normal.xyz);
     vec3 v = normalize(view.eyeAndPlane.xyz - p);
     float rough = normal.w;
-    // GGX-shaped spread around the mirror direction.
-    // A narrow random spread breaks up banding. The blur of a rough reflection
-    // comes from reading a wider level of the light mip chain.
-    float a = .15 * rough * rough;
+    // GGX-shaped spread around the mirror direction, long along the view on a floor.
+    // The few rays of one frame lean on a wider level of the light mip chain.
+    float a = rough * rough;
     float u1 = coreTraceHash(vec2(g), 1.0), u2 = coreTraceHash(vec2(g), 2.0);
-    float cosT = sqrt((1.0 - u1) / (1.0 + (a * a - 1.0) * u1));
+    float cosT = sqrt((1.0 - .96 * u1) / (1.0 + (a * a - 1.0) * .96 * u1));
     float sinT = sqrt(max(0.0, 1.0 - cosT * cosT));
     vec3 helper = abs(n.z) < .9 ? vec3(0.0, 0.0, 1.0) : vec3(1.0, 0.0, 0.0);
     vec3 t = normalize(cross(helper, n));
@@ -1744,8 +1743,9 @@ uniform sampler2D leanMap;
 
 vec3 coreSkyReflection(vec3 r, float rough) {
     vec2 uv = vec2(atan(r.y, r.x) / 6.2831853 + .5, asin(clamp(r.z, -1.0, 1.0)) / 3.1415927 + .5);
-    float levels = log2(float(textureSize(skyMap, 0).x));
-    return textureLod(skyMap, uv, rough * levels * .85).rgb;
+    // The lobe of the mirror takes in this many of the sky's texels.
+    float across = 4.0 * rough * rough * float(textureSize(skyMap, 0).x) / 6.2831853;
+    return textureLod(skyMap, uv, log2(max(1.0, across))).rgb;
 }
 
 // The area light in a mirror, wider and dimmer the rougher it is.
@@ -1808,7 +1808,7 @@ void main() {
     vec3 p = coreLocalAt((vec2(g) + .5) / size, depth);
     vec3 v = normalize(coreLocalEye() - p);
     vec3 base = material.rgb;
-    float metal = material.a, rough = normal.w, dull = (1.0 - rough) * (1.0 - rough);
+    float metal = material.a, rough = normal.w;
     float open;
     vec3 bounce;
     vec4 seen;
@@ -1822,13 +1822,11 @@ void main() {
     float level = .04 + .9 * rough * rough, cosine = abs(dot(n, v));
     vec3 missed = mix(coreGround(r, rough, sky), sky, smoothstep(-level, level, r.z));
     vec3 hit = seen.a > 0.0 ? seen.rgb / seen.a : vec3(0.0), found = mix(missed + coreDisc(p, r, rough), hit, seen.a);
-    // Metal has no colour of its own but this. It takes the place of the guess the surface was drawn with.
-    if (metal > 0.0) color += metal * coreMirrored(mix(vec3(.04), base, metal), rough, cosine) * (1.0 - smoothstep(.5, .85, rough))
+    // Metal has no colour of its own but this, and models have a faint coat. It takes the place of the guess the surface was drawn with.
+    float share = mirror.a > 0.0 ? metal : mirror.r;
+    if (share > 0.0) color += share * coreMirrored(mix(vec3(.04), base, metal), rough, cosine) * (1.0 - smoothstep(.5, .85, rough))
                             * (found * mix(1.0, lean.a, .5) - coreAround(r, rough) * lean.a);
-    // Paint has a faint coat, weaker as it roughens. A mirror shows only what it mirrors.
-    if (mirror.a == 0.0)
-        color += (1.0 - metal) * (.04 + .96 * pow(1.0 - cosine, 5.0) * dull)
-               * mix(missed * (1.0 - smoothstep(.55, 1.0, rough)) * dull * open * lean.a, hit, seen.a * (1.0 - smoothstep(.25, .75, rough)));
+    // A mirror shows only what it mirrors.
     color = mix(color, found, max(0.0, -mirror.a));
     // Fog and the planar water mirror, as the standard pass applies them.
     vec3 rgb = coreGamma(color);
