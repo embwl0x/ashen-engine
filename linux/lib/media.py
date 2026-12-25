@@ -28,17 +28,24 @@ def run(args, level="error", **options):
     return result
 
 
-def look(path):
-    """Read a file's index: `info`, the time of every frame, the clock they use and the codec's settings."""
+def _probe(path):
     path = Path(path)
     if not path.is_file():
         raise Problem("file", f"There is no file at {path}")
     try:
-        result = run(["-i",path.absolute(),"-map","0:V:0?","-map","0:a:0?","-c","copy","-f","framecrc","-"], "info")
+        return run(["-i",path.absolute(),"-map","0:V:0?","-map","0:a:0?","-c","copy","-f","framecrc","-"], "info")
     except RuntimeError as exc:
         if "Install" in str(exc):
             raise
         raise Problem("file", f"{path.name} is not a movie or sound file that FFmpeg can open") from None
+
+
+def look(path):
+    """Read a file's index: `info`, the time of every frame, the clock they use and the codec's settings."""
+    return _index(_probe(path))
+
+
+def _index(result):
     text = result.stdout.decode()
     kinds = re.findall(r"#media_type \d+: (\w+)", text)
     head = lambda key: re.search(rf"#{key} 0: (\S+)", text)[1]
@@ -56,7 +63,11 @@ def look(path):
         for exact in (round(fps), round(fps*1.001)/1.001):
             if exact and abs(fps/exact-1)<.0004:
                 fps = exact
-                found["seconds"] = float(times[0]+len(times)/fps)
+                # An exact average can hide variable frame durations. Snap
+                # only a missing duration or rounding within one clock tick.
+                nominal = float(times[0]+len(times)/fps)
+                if not order[-1,1] or abs(nominal-end) <= up/down+1e-9:
+                    found["seconds"] = nominal
                 break
         fps = round(float(fps),5)
         found.update(width=w, height=h, fps=int(fps) if fps==int(fps) else fps, frames=len(times))
@@ -67,9 +78,14 @@ def info(path):
     return look(path)[0]
 
 
-def frames(path, width, height, *, at=None, fps=None, gray=False):
+def frame_index(path):
+    """Metadata and presentation timestamps for a reusable movie panel."""
+    return look(path)[:2]
+
+
+def frames(path, width, height, *, at=None, fps=None, gray=False, index=None):
     """Yield pictures as uint8 arrays: every frame, one per `fps` step, or those on screen at the seconds in `at`."""
-    found,times,*_ = look(path)
+    found,times = frame_index(path) if index is None else index
     if not found["width"]:
         raise RuntimeError("This file has no picture.")
     if at is None and fps is not None:
@@ -90,7 +106,9 @@ def frames(path, width, height, *, at=None, fps=None, gray=False):
         for k in wanted:
             if movie is None or not shown<=k<=shown+found["fps"]+1:
                 close()
-                seek = ["-ss", f"{times[k]-.5/found['fps']:.6f}"] if k else []
+                # FFmpeg returns the first frame at or after the seek point.
+                # Stay closer to the requested frame so coarse clocks round forward.
+                seek = ["-ss", f"{times[k]-.25*(times[k]-times[k-1]):.6f}"] if k else []
                 movie = subprocess.Popen(
                     [*START,"-v","error",*seek,"-i",str(Path(path).absolute()),"-map","0:V:0","-fps_mode","passthrough",
                      "-vf",f"scale={width}:{height}:flags=area:{look_like}","-f","rawvideo","-"],
@@ -120,7 +138,16 @@ def sound(path, rate=48000, *, start=0, seconds=np.inf):
 def join(paths, dest, sound=None):
     """Put movies end to end without touching a frame. `sound` is stereo at 48 kHz, whole or in blocks."""
     dest = Path(dest)
-    movies = [look(path) for path in paths]
+    movies = []
+    video_first = []
+    for path in paths:
+        probe = _probe(path)
+        movies.append(_index(probe))
+        # Concat matches streams by position. If FFmpeg cannot confirm that
+        # the selected picture is stream zero, isolate it before joining.
+        mapping = probe.stderr.rpartition(b"Stream mapping:")[2]
+        video_first.append(mapping.lstrip().startswith(b"Stream #0:0 -> #0:0 (copy)"))
+        del probe
     if not movies or not movies[0][0]["width"]:
         raise RuntimeError("There are no frames to join.")
     first,_,scale,settings = movies[0]
@@ -133,7 +160,17 @@ def join(paths, dest, sound=None):
         if len(paths)>1:
             # Whole microseconds that add up, so no joint drifts however many there are.
             stops = np.rint(ends*1e6).astype(int)
-            names = [str(Path(path).absolute()).replace("'", r"'\''") for path in paths]
+            # The concat demuxer interprets every packet in the first track's
+            # time base. A duration directive alone cannot rescale timestamps.
+            names = []
+            for i, (path, (_, _, clock, _)) in enumerate(zip(paths, movies)):
+                path = Path(path).absolute()
+                if clock != scale or not video_first[i]:
+                    aligned = staging.with_suffix(f".{i}.mov")
+                    run(["-i", path, "-map", "0:V:0", "-c:v", "copy",
+                         "-video_track_timescale", scale, aligned])
+                    path = aligned.absolute()
+                names.append(str(path).replace("'", r"'\''"))
             reel = staging.with_suffix(".txt")
             reel.write_text("ffconcat version 1.0\n"+"".join(
                 f"file '{name}'\nduration {step/1e6:.6f}\n" for name,step in zip(names,np.diff(stops,prepend=0))))
@@ -147,28 +184,49 @@ def join(paths, dest, sound=None):
             args += ["-tag:v","hvc1"]
         if dest.suffix.lower() in (".mp4",".mov"):
             args += ["-video_track_timescale",scale,"-movflags","+faststart"]
-        with subprocess.Popen([*START[:1],*START[2:],"-v","error",*map(str,args),str(staging)],
-                              stdin=subprocess.PIPE, stderr=subprocess.PIPE) as movie:
+        # Stderr must drain even while a soundtrack block fills the input pipe.
+        with tempfile.TemporaryFile(dir=staging.parent) as errors, subprocess.Popen(
+                [*START[:1],*START[2:],"-v","error",*map(str,args),str(staging)],
+                stdin=subprocess.PIPE, stderr=errors) as movie:
             left = round(ends[-1]*48000)
+            broken = False
             try:
                 for block in [sound] if isinstance(sound,np.ndarray) else sound if sound is not None else ():
                     block = np.asarray(block, "<f4")
                     if block.ndim!=2 or block.shape[1]!=2:
                         raise ValueError("Sound needs two channels")
-                    # Sound stops with the picture.
-                    movie.stdin.write(block[:left].tobytes())
+                    # Only pipe errors from FFmpeg itself are encoder failures.
+                    try:
+                        movie.stdin.write(block[:left].tobytes())
+                    except BrokenPipeError:
+                        broken = True
+                        break
                     left -= min(left,len(block))
                     if not left:
                         break
-                movie.stdin.close()
-            except BrokenPipeError:
-                pass
             except BaseException:
                 movie.kill()
                 raise
-            reason = movie.stderr.read().decode(errors="replace").strip()
-        if movie.returncode:
-            raise RuntimeError("FFmpeg could not join these movies. "+reason[-300:])
+            finally:
+                try:
+                    movie.stdin.close()
+                except BrokenPipeError:
+                    broken = True
+            if movie.wait() or broken or not staging.is_file() or not staging.stat().st_size:
+                errors.seek(max(0, errors.tell()-8192))
+                reason = errors.read(8192).decode(errors="replace").strip()
+                if broken and not reason:
+                    reason = "The encoder stopped accepting sound early."
+                raise RuntimeError(("FFmpeg could not join these movies. "+reason[-300:]).strip())
+
+        if len(movies) > 1:
+            # A successful concat can still silently drop packets. Count the
+            # staged video packets without decoding or building another index.
+            expected = sum(m["frames"] for m, *_ in movies)
+            packets = run(["-i", staging.absolute(), "-map", "0:V:0", "-c:v", "copy", "-f", "framecrc", "-"])
+            actual = packets.stdout.count(b"\n0,")
+            if actual != expected:
+                raise RuntimeError(f"FFmpeg joined {actual} of {expected} video frames.")
 
     publish(dest, write, (".mp4",".mov",".mkv"))
 

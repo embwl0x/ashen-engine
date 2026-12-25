@@ -79,6 +79,209 @@ class CoreRenderer(unittest.TestCase):
         self.assertLess(np.abs(single.astype(float) - multi).mean(), 12)
 
 
+class ShadowBatches(unittest.TestCase):
+    def test_only_culled_casters_can_fill_gaps(self):
+        from ashen_core.renderer import _runs
+        sizes = np.array([3, 3, 3, 9, 3, 6, 3])
+        starts = sizes.cumsum() - sizes
+        visible = np.array([True, False, True, False, True, False, True])
+        eligible = np.ones(7, bool)
+        eligible[1] = False
+        # The smallest gap is forbidden. Merge across the next smallest.
+        self.assertEqual(_runs(visible, starts, sizes, 3, eligible), [(0, 3), (6, 3), (18, 12)])
+        self.assertEqual(_runs(visible, starts, sizes, 1, eligible), [(0, 3), (6, 24)])
+        self.assertEqual(_runs(visible, starts, sizes, 1, visible), _runs(visible, starts, sizes))
+
+    def test_gap_boundaries_with_hidden_first_and_last_parts(self):
+        from ashen_core.renderer import _runs
+        sizes = np.full(15, 3)
+        starts = sizes.cumsum() - sizes
+        chosen = np.zeros(len(sizes), bool)
+        chosen[[1, 2, 6, 9, 13]] = True
+        eligible = np.ones_like(chosen)
+        # The first and third gaps contain excluded parts. The middle
+        # gap can be bridged, even with exclusions outside the draw.
+        eligible[[0, 4, 12, 14]] = False
+        self.assertEqual(_runs(chosen, starts, sizes, 1, eligible),
+                         [(3, 6), (18, 12), (39, 3)])
+        eligible[[4, 12]] = True
+        self.assertEqual(_runs(chosen, starts, sizes, 1, eligible), [(3, 39)])
+
+    def test_sun_maps_follow_emitter_and_shadow_settings(self):
+        from ashen_core import Renderer
+        token = object()
+
+        def pose(power=2, radius=0):
+            s = lighting_stage()
+            s.light(power=power, area_radius=radius, area_position=(-2,-1,3), air=.75)
+            s.lamp((.9,-.6,1.4), "#fb8533", 4)
+            s.scene._static_token = token
+            return s.scene, s.view
+
+        lamp, area, sun = pose(0), pose(radius=.2), pose()
+        sequence = [(lamp,lamp), (area,area), (lamp,sun), (sun,area), (sun,sun), (area,lamp)]
+        source = (LINUX / "core.glsl").read_bytes()
+        for mode in ("raster", "gi"):
+            options = dict(lighting=mode, gi_samples=1, subframes=2)
+            with self.subTest(mode=mode):
+                with Renderer(97,55,128,1,source=source,**options) as full:
+                    self.assertEqual(full.shadow.size, (256,256))
+                    full._work = 1
+                    reference = [full.expose(poses, 0.) for poses in sequence]
+                with Renderer(97,55,128,1,**options) as r:
+                    r._work = 1
+                    r.render(*sun, shadows=False)
+                    self.assertIsNone(r.shadow_target)
+                    self.assertIsNone(r.lamp_maps)
+                    atlas = None
+                    for i, (poses, expected) in enumerate(zip(sequence, reference)):
+                        np.testing.assert_array_equal(r.expose(poses, 0.), expected)
+                        self.assertIsNotNone(r.lamp_maps)
+                        if i < 2:
+                            self.assertIsNone(r.shadow_target)
+                        elif i == 2:
+                            atlas = r.shadow_target
+                            self.assertEqual(atlas.size, (384,128))
+                        else:
+                            self.assertIs(r.shadow_target, atlas)
+                    self.assertEqual(r.ctx.error, "GL_NO_ERROR")
+
+    def test_sun_tiles_follow_camera_and_reuse_larger_layout(self):
+        from ashen_core import Renderer
+        s = lighting_stage()
+        s.scene._static_token = object()
+        s.light(air=.75, softness=0)
+        poses = []
+        for distance in (8, 4, 3, 2, 8, 1.5, 1, 4):
+            s.camera((0,-distance,1.2), (0,.6,.4), 50)
+            poses.append(s.view)
+        source = (LINUX / "core.glsl").read_bytes()
+        for mode in ("raster", "gi"):
+            options = dict(lighting=mode, gi_samples=1, subframes=2)
+            with self.subTest(mode=mode):
+                with Renderer(160,90,128,1,source=source,**options) as full:
+                    expected = [full.render(s.scene, camera) for camera in poses]
+                with Renderer(160,90,128,1,**options) as r:
+                    for i, camera in enumerate(poses):
+                        actual = r.render(s.scene, camera)
+                        shape = ((1,1),(2,1),(3,1),(3,1),(3,1),(3,1),(2,2),(2,2))[i]
+                        self.assertEqual(r.shadow.size, tuple(128*n for n in shape))
+                        self.assertEqual(r.slopes.size, r.shadow.size)
+                        np.testing.assert_array_equal(actual, expected[i])
+                    self.assertEqual(r.ctx.error, "GL_NO_ERROR")
+
+    def test_frozen_geometry_follows_moving_sun(self):
+        from ashen_core import Renderer
+        from studio.direct import Stage
+        token = object()
+        poses = []
+        for sign in (-1, 1):
+            s = Stage(0, 1)
+            s.camera((0, -7, 4), (0, 0, .5), 45)
+            s.add("box", "#cccccc", (0, 0, -.1), (5, 5, .1))
+            s.add("box", "#dd7111", (0, 0, .7), (.22, .22, .7))
+            s.light(direction=(sign*1.5, -.8, 1), power=3, softness=0, ambient=.14)
+            s.scene._static_token = token
+            poses.append((s.scene, s.view))
+        with Renderer(160, 90, 256, 1, subframes=2) as r:
+            r._work = 1  # Force both subframes into one shadow budget interval.
+            actual = r.expose(poses, 0)
+            for scene, _ in poses:
+                scene._static_token = None
+            np.testing.assert_array_equal(actual, r.expose(poses, 0))
+
+    def test_camera_changes_within_one_sun_sample(self):
+        from unittest.mock import patch
+        from ashen_core import Renderer
+        s = lighting_stage()
+        s.add("box", "#555555", (60, 60, 0), 1)
+        s.light(direction=(1.5, -.8, 1), power=3, softness=0, ambient=.14, air=.25)
+
+        def pose(distance=3, fov=50):
+            s.camera((0, -distance, 1.2), (0, .6, .4), fov)
+            return s.scene, s.view
+
+        with Renderer(320, 180, 128, 4, subframes=4) as r:
+            r._work = 1  # One sun sample spans both views.
+            for first, second in [(pose(9), pose()), (pose(fov=95), pose(fov=24))]:
+                poses = [first, first, second, second]
+                s.scene._static_token = object()
+                with patch.object(r, "_cast", wraps=r._cast) as cast:
+                    actual = r.expose(poses, 0)
+                    cached = cast.call_count
+                    cast.reset_mock()
+                    s.scene._static_token = None
+                    np.testing.assert_array_equal(actual, r.expose(poses, 0))
+                    self.assertLess(cached, cast.call_count)
+
+    def test_camera_move_reuses_only_unchanged_sun_maps(self):
+        from unittest.mock import patch
+        from ashen_core import Renderer
+        s = lighting_stage()
+        s.add("box", "#555555", (80, 80, 0), 1)
+        s.scene._static_token = object()
+        with Renderer(160, 90, 256, 1) as r, patch.object(r, "_cast", wraps=r._cast) as cast:
+            r.render(s.scene, s.view)
+            count = cast.call_count
+            self.assertGreater(count, 1)
+            s.camera((2, -3, 1.2), (0, .6, .4), 50)
+            moved = r.render(s.scene, s.view)
+            self.assertGreater(cast.call_count, count)
+            self.assertLess(cast.call_count, 2*count)
+            s.scene._static_token = None
+            np.testing.assert_array_equal(moved, r.render(s.scene, s.view))
+
+    def test_lamp_maps_follow_the_pose(self):
+        from ashen_core import Renderer
+        from ashen_core.renderer import ROW, ROWS
+
+        def pose(count, spot, area=False):
+            s = lighting_stage()
+            s.light(power=1, area_position=(0, -1, 3), area_radius=.2 if area else 0)
+            for j in range(count):
+                s.lamp((j*.2-1, -1, 2), aim=(0, 0, 0) if spot else None)
+            return s.scene, s.view
+
+        with Renderer(96, 54, 128, 1, subframes=2) as r:
+            spot = pose(1, True)
+            first = r.render(*spot)
+            self.assertEqual(r.lamp_maps.size, (r._lamp_side, r._lamp_side))
+            r.render(*pose(1, False))
+            self.assertEqual(r.lamp_maps.size, (6*r._lamp_side, r._lamp_side))
+            for a, b in ((pose(9, True), pose(9, False)), (pose(8, False), pose(8, False, True))):
+                r.expose([a, b], 0)
+                # The last pose needs 54 maps. One bulb must remain unshadowed.
+                self.assertEqual(len(r._turns[2]), 1)
+                self.assertEqual(r.lamp_maps.size, (ROW*r._lamp_side, ROWS*r._lamp_side))
+            full = r.lamp_maps
+            np.testing.assert_array_equal(first, r.render(*spot))
+            self.assertIs(full, r.lamp_maps)
+
+    def test_shadow_flags_survive_draw_order(self):
+        from ashen_core import Renderer
+        from studio.direct import Stage
+
+        def draw(order, lamp):
+            s = Stage(0, 1)
+            s.camera((0, -8, 5), (0, 0, .25), 38)
+            s.light(direction=(.55, .35, 1), power=0 if lamp else 3, ambient=.12, fog=0, softness=0)
+            if lamp:
+                s.lamp((2, 1, 5), "#ffffff", power=30, radius=.02)
+            s.add("box", "#ececec", (0, 0, -.1), (12, 10, .1))
+            for j in order:
+                pos = ((j % 15 - 7)*.5, (j // 15 - 3.5)*.65, 0)
+                s.add("box", "#245387" if j % 2 else "#ec8032", pos, (.105, .105, .46), shadow=j % 2 == 0)
+            return renderer.render(s.scene, s.view).astype(float)
+
+        # Alternating casters and non-casters gives 60 ranges, above the batching target of 48.
+        with Renderer(160, 90, 512, 1, subframes=2) as renderer:
+            for lamp in (False, True):
+                with self.subTest(lamp=lamp):
+                    grouped = draw(sorted(range(120), key=lambda j: j % 2), lamp)
+                    interleaved = draw(range(120), lamp)
+                    self.assertLess(np.abs(grouped - interleaved).max(), 3)
+
+
 class Shots(unittest.TestCase):
     def test_observatory_hooks_compile_and_draw(self):
         from ashen_core import Renderer
@@ -214,6 +417,7 @@ class Studio(unittest.TestCase):
         backend = OpenGLStudio()
         caps = agent.run("capabilities", {}, backend=backend)
         self.assertEqual(caps["backend"], "OpenGL")
+        self.assertIn(caps["cloth"]["status"], ("build_on_use", "cached"))
         self.assertEqual(caps["presets"], ["standard", "film", "high"])
         self.assertTrue(caps["models"])
         options = agent.inputs("render", backend=backend)["properties"]
@@ -235,6 +439,82 @@ def lighting_stage():
     return stage
 
 
+class FilmTargets(unittest.TestCase):
+    def test_top_down_frames_have_independent_storage(self):
+        from ashen_core import Renderer
+        from unittest.mock import patch
+        s = lighting_stage()
+        with Renderer(99, 57, 128, 1, subframes=2, bloom=.1) as r:
+            with patch.object(r.output, "read_into", wraps=r.output.read_into) as read:
+                collect = r.still(s.scene, s.view)
+                first = collect().copy()
+                later = r.submit([(s.scene, s.view)]*2, 0.)()
+                self.assertEqual(read.call_count, 2)
+                self.assertTrue(later.flags.c_contiguous and later.flags.writeable)
+                np.testing.assert_array_equal(later, first)
+                later[:] = 0
+                self.assertGreater(first.std(), 10)
+        np.testing.assert_array_equal(collect(), first)
+
+    def test_air_reuses_color_after_lighting(self):
+        from ashen_core import Renderer
+        from unittest.mock import patch
+        source = (LINUX / "core.glsl").read_bytes()
+        poses = []
+        for air, glass in ((0,False), (1,False), (1,True), (0,True)):
+            s = lighting_stage()
+            s.light(air=air)
+            s.lamp((.85,-.55,1.6), "#ffc36a", 3)
+            if glass:
+                s.add("sphere", "#ffffff", (-.5,-.5,.6), .43, transmission=1, roughness=.12)
+            poses.append((s.scene, s.view))
+
+        def frames(r):
+            # Air can change between exposures and within one exposure.
+            return [r.render(*pose) for pose in poses] + [
+                r.expose([poses[2], poses[0]], 0.), r.expose([poses[0], poses[1]], 0.)]
+
+        for mode in ("raster", "gi"):
+            options = dict(lighting=mode, gi_samples=1, subframes=2, bloom=.1)
+            with self.subTest(mode=mode):
+                with Renderer(97, 55, 128, 1, source=source, **options) as full:
+                    reference = frames(full)
+                    self.assertFalse(np.array_equal(reference[0], reference[1]))
+                with Renderer(97, 55, 128, 1, **options) as r:
+                    with patch.object(r.ctx, "copy_framebuffer", wraps=r.ctx.copy_framebuffer) as copies:
+                        r.render(*poses[1])
+                        self.assertEqual(copies.call_count, 0)
+                        self.assertIsNone(r._seen)
+                    for actual, expected in zip(frames(r), reference):
+                        np.testing.assert_array_equal(actual, expected)
+                    if mode == "gi":
+                        self.assertIsNone(r._scratch)
+                        self.assertIsNone(r._seen)
+                    else:
+                        self.assertIs(r._air[0], r._seen[0])
+                    self.assertEqual(r.ctx.error, "GL_NO_ERROR")
+
+    def test_optional_passes_match_full_pipeline(self):
+        from ashen_core import Renderer
+        source = (LINUX / "core.glsl").read_bytes()
+        stage = lighting_stage()
+        for options in (dict(exposure=.5), dict(bloom=0, detail=.4), dict(bloom=.6),
+                        dict(subframes=4, bloom=0), dict(subframes=2, bloom=.2),
+                        dict(lighting="reflections")):
+            with self.subTest(options=options):
+                # Explicit shader sources retain both passes for custom POST hooks.
+                with Renderer(97, 55, 128, 1, source=source, **options) as full:
+                    self.assertTrue(hasattr(full, "mean"))
+                    self.assertTrue(hasattr(full, "glow"))
+                    reference = full.render(stage.scene, stage.view)
+                with Renderer(97, 55, 128, 1, **options) as r:
+                    self.assertEqual(hasattr(r, "mean"), options.get("subframes", 1) > 1)
+                    self.assertEqual(hasattr(r, "glow"), bool(options.get("bloom")))
+                    for _ in range(2):
+                        np.testing.assert_array_equal(r.render(stage.scene, stage.view), reference)
+                    self.assertEqual(r.ctx.error, "GL_NO_ERROR")
+
+
 class ScreenLighting(unittest.TestCase):
     """The high setting: film finish plus screen-space occlusion, reflections and bounce light."""
 
@@ -246,9 +526,80 @@ class ScreenLighting(unittest.TestCase):
             device = r.device
             occlusion = None
             if hasattr(r, "occlusion"):
-                raw = np.frombuffer(r.occlusion.read(), np.uint8).reshape(108, 192, 4)[::-1, :, 0]
+                raw = np.frombuffer(r.occlusion.read(), np.uint8).reshape(108, 192)[::-1]
                 occlusion = raw / 255
         return pixels, device, occlusion
+
+    def test_gpu_sky_only_passes_uncovered_samples(self):
+        from unittest.mock import patch
+        from ashen_core import Renderer
+        from studio.direct import Stage, shader
+        stage = Stage(0, 1)
+        stage.light(clouds=.8, stars=.9)
+        stage.add("sphere", "#886644", (0, 0, 1), .8)
+        stage.camera((0, -4, 1), (0, 0, 1.5), 45)
+        # A no-op sky hook keeps the original sky-first path and fragment depth.
+        custom = shader({"GLSL_SKY": "if (fragIn.position.z != .5) sky = vec3(1.0);"})
+        for samples in (1, 4):
+            # Exercise both draw orders even on software-only CI.
+            with self.subTest(samples=samples), patch("ashen_core.renderer.describe", return_value=("GPU", False)):
+                with Renderer(96, 54, 128, samples, source=custom, bloom=0) as reference:
+                    expected = reference.render(stage.scene, stage.view)
+                with Renderer(96, 54, 128, samples, bloom=0) as r:
+                    query = r.ctx.query(samples=True)
+                    draw = r.empty.render
+
+                    def count(**kwargs):
+                        with query:
+                            draw(**kwargs)
+
+                    with patch.object(r.empty, "render", count):
+                        actual = r.render(stage.scene, stage.view)
+                    self.assertGreater(query.samples, 0)
+                    self.assertLess(query.samples, 96*54*samples)
+                    np.testing.assert_array_equal(actual, expected)
+
+    def test_panorama_reuse_and_sky_changes(self):
+        from unittest.mock import patch
+        from ashen_core import Renderer
+        s = lighting_stage()
+        with Renderer(96, 54, 128, 1, lighting="gi", gi_samples=1, subframes=2) as r:
+            sky = r.sky_panorama
+            with patch.object(sky, "build_mipmaps", wraps=sky.build_mipmaps) as builds:
+                r.render(s.scene, s.view)
+                s.scene.surface_time = 3
+                s.camera((1, -4, 2))
+                r.render(s.scene, s.view)
+                self.assertEqual(builds.call_count, 1)
+                light = {}
+                for field, value in (("stars", 1), ("direction", (1, 1, 1)),
+                                     ("horizon", (.9, .1, .1)), ("zenith", (.1, .9, .1))):
+                    previous = sky.read()
+                    light[field] = value
+                    s.light(**light)
+                    r.render(s.scene, s.view)
+                    self.assertTrue(sky.read() != previous, field)
+                self.assertEqual(builds.call_count, 5)
+                clear = sky.read()
+                s.light(**light, clouds=.8)
+                r.render(s.scene, s.view)
+                self.assertEqual(builds.call_count, 7)
+                s.light(**light)
+                r.render(s.scene, s.view)
+                self.assertEqual(builds.call_count, 8)
+                self.assertTrue(sky.read() == clear)
+
+    def test_animated_sky_hook_refreshes_panorama(self):
+        from ashen_core import Renderer
+        from studio.direct import shader
+        s = lighting_stage()
+        source = shader({"GLSL_SKY": "sky = vec3(t, 0.0, 0.0);"})
+        with Renderer(96, 54, 128, 1, lighting="reflections", source=source) as r:
+            r.render(s.scene, s.view)
+            first = r.sky_panorama.read()
+            s.scene.surface_time = 1
+            r.render(s.scene, s.view)
+            self.assertTrue(r.sky_panorama.read() != first)
 
     def test_high_lighting_reports_screen_space(self):
         pixels, device, _ = self.render(lighting="gi", gi_samples=2, subframes=2)
@@ -256,6 +607,29 @@ class ScreenLighting(unittest.TestCase):
         self.assertEqual(device["diffuse_rays"], 2)
         self.assertGreater(device["ray_pass_frames"], 0)
         self.assertGreater(pixels.std(), 10)
+
+    def test_screen_targets_follow_lighting_and_glass(self):
+        from ashen_core import Renderer
+        opaque, clear = lighting_stage(), lighting_stage()
+        # Exercise both sides of the reflection filter cutoff in one pass.
+        for x, roughness in ((-.55, .2), (.55, .85)):
+            clear.add("sphere", "#ffffff", (x, -.5, .55), .45, roughness=roughness, transmission=1)
+        for mode in ("reflections", "gi"):
+            with self.subTest(mode=mode), Renderer(97, 55, 128, 1, lighting=mode, gi_samples=1, subframes=2) as r:
+                base = r.render(opaque.scene, opaque.view)
+                self.assertEqual(r.occlusion.components, 1)
+                self.assertEqual(r.bounce is not None, mode == "gi")
+                self.assertEqual("gi" in r.screen_targets, mode == "gi")
+                self.assertIsNone(r.behind)
+                first = r.render(clear.scene, clear.view)
+                for half in np.array_split(np.abs(first.astype(float) - base), 2, axis=1):
+                    self.assertGreater(half.max(), 10)
+                background = r.behind
+                self.assertEqual(background.size, (97, 55))
+                np.testing.assert_array_equal(r.render(opaque.scene, opaque.view), base)
+                np.testing.assert_array_equal(r.render(clear.scene, clear.view), first)
+                self.assertIs(r.behind, background)
+                self.assertEqual(r.ctx.error, "GL_NO_ERROR")
 
     def test_occlusion_darkens_where_box_meets_floor(self):
         _, _, ao = self.render(lighting="reflections")
@@ -280,6 +654,126 @@ class ScreenLighting(unittest.TestCase):
         floor = (slice(80, 96), slice(80, 112))
         self.assertGreater(half[floor].std(), .3*plain[floor].std())
         self.assertLess(half[floor].mean(), .7*plain[floor].mean())
+
+    def test_glass_does_not_refract_foreground_posts(self):
+        from ashen_core import Renderer
+        from studio.direct import Stage
+
+        def draw(y, roughness):
+            s = Stage(0, 1)
+            s.camera((0, -4, 0), (0, 0, 0), 40)
+            s.light(power=0, ambient=.05, fog=0, horizon=(.05,)*3, zenith=(.05,)*3)
+            s.add("box", "#1252b8", (0, 2, -4), (12, .1, 8), emission=1)
+            s.add("box", "#ff0000", (0, y, -2), (.09, .05, 4), emission=2)
+            if roughness is not None:
+                s.add("sphere", "#ffffff", (0, 0, 0), .95, roughness=roughness, transmission=1)
+            image = r.render(s.scene, s.view, shadows=False).astype(int)
+            return image[..., 0] - image[..., 2] > 50
+
+        for mode in ("raster", "reflections", "gi"):
+            with self.subTest(mode=mode), Renderer(160, 90, 128, 1, lighting=mode, subframes=2, bloom=0) as r:
+                front = draw(-2, None)
+                self.assertGreater(front.sum(), 300)
+                for roughness in (0, .5):
+                    # Allow a few samples on the silhouette and in specular reflections.
+                    self.assertLess(np.count_nonzero(draw(-2, roughness) & ~front), 40)
+                # A post behind the sphere must still be magnified.
+                self.assertGreater(draw(1.6, 0).sum(), draw(1.6, None).sum() + 50)
+
+    def test_glass_refraction_tracks_scene_scale_and_wall_thickness(self):
+        from ashen_core import Renderer
+        from studio.direct import Stage
+
+        def draw(renderer, scale, wall=0, hidden=False):
+            s = Stage(0, 1)
+            s.camera((0, -4*scale, 0), (0, 0, 0), 40, near=.08*scale, far=50*scale)
+            s.scene.fog = 0
+            for i in range(-9, 10):
+                s.add("box", "#ec5020" if i % 2 else "#175cfa", (i*.24*scale, 2*scale, -scale),
+                      (.12*scale, .1*scale, 2*scale), emission=1, shadow=False)
+            # A solid backing closes even the tiny gaps between the stripes.
+            s.add("box", "#888888", (0, 2.2*scale, -4*scale), (12*scale, .1*scale, 8*scale), shadow=False)
+            if hidden:
+                s.add("sphere", "#ffffff", (0, 4*scale, 0), 1.4*scale, transmission=1, shadow=False)
+            if wall is not None:
+                s.add("sphere", "#ffffff", (0, 0, 0), .85*scale, roughness=.02, transmission=1, thickness=wall*scale)
+            return renderer.render(s.scene, s.view, shadows=False)[30:60, 63:97].astype(float)
+
+        with Renderer(160, 90, 256, 1, lighting="gi", gi_samples=1, subframes=2) as r:
+            background = draw(r, 1, None)
+            solid = draw(r, 1)
+            small = draw(r, .125)
+            hidden = draw(r, 1, hidden=True)
+            thin = draw(r, 1, .008)
+            thick = draw(r, 1, .12)
+        # White glass isolates distortion from absorption. A fixed offset fails
+        # the scale check. Changing only absorption depth must leave stripes in place.
+        self.assertLess(np.abs(solid - small).mean(), 3)
+        np.testing.assert_array_equal(solid, hidden)
+        self.assertLess(np.abs(thin - thick).mean(), 1)
+        self.assertGreater(np.abs(solid - background).mean(), 15)
+
+        # Raster modes read the resolved opaque depth, including with MSAA.
+        for samples, options in ((1, {}), (4, dict(subframes=2, bloom=.1))):
+            with self.subTest(samples=samples), Renderer(160, 90, 128, samples, **options) as r:
+                np.testing.assert_array_equal(draw(r, 1), draw(r, 1, hidden=True))
+                self.assertEqual(r.ctx.error, "GL_NO_ERROR")
+
+    def test_film_tint_stops_inside_curved_glass(self):
+        from ashen_core import Renderer
+        from studio.direct import Stage
+        with Renderer(160, 90, 128, 1, subframes=2, bloom=0) as r:
+            reds = []
+            for wall in (-.2, .6):
+                s = Stage(0, 1)
+                s.camera((0,-4,0), (0,0,0), 40)
+                s.scene.fog = 0
+                s.add("box", "#ffffff", (0,wall+.05,-4), (12,.1,8), emission=1, shadow=False)
+                s.add("sphere", "#f4f8ff", (0,0,0), 1, roughness=.02, transmission=1, shadow=False)
+                rgb = r.render(s.scene, s.view, shadows=False)
+                reds.append(int(rgb[45,80,0]))
+        # Moving the wall deeper into the sphere must increase absorption.
+        # Treating the occluded back face as a visible exit gives equal reds.
+        self.assertGreater(reds[0] - reds[1], 20)
+
+    def test_camera_inside_glass_sees_tinted_wall(self):
+        from ashen_core import Renderer
+        from studio.direct import Stage
+
+        def draw(r, distance, wall=4, color="#ffffff"):
+            s = Stage(0, 1)
+            s.camera((0,0,0), (0,4,0), 75, near=.025, far=50)
+            s.light(direction=(.2,-1,.5), ambient=0, power=0, fog=0)
+            s.add("box", color, (0,wall,-6), (14,.1,12), emission=1, shadow=False)
+            s.add("box", "#f4f8ff", (0,0,-4), (8,2*distance,8), transmission=1, roughness=.02, shadow=False)
+            return r.render(s.scene, s.view, shadows=False)[27].astype(int)
+
+        for mode in ("raster", "gi", "reflections"):
+            with self.subTest(mode=mode), Renderer(96,54,128,1,lighting=mode,gi_samples=1,subframes=2,bloom=0) as r:
+                near = draw(r, .25)
+                far = draw(r, 2)
+                self.assertGreater(near[48,0]-far[48,0], 40)
+                self.assertGreater(far[48,2]-far[48,0], 50)
+                # Moving a uniform wall beyond the exit cannot change the glass path.
+                np.testing.assert_allclose(far[48], draw(r, 2, wall=6)[48], atol=2)
+                red = draw(r, .25, color="#ff0000")
+                self.assertGreater(near[48,2]-red[48,2], 80)
+                # Beyond the critical angle only internal reflection remains.
+                np.testing.assert_allclose(near[:6], red[:6], atol=2)
+
+    def test_glass_path_ends_at_opaque_surface(self):
+        from ashen_core import Renderer
+        from studio.direct import Stage
+        with Renderer(96, 54, 128, 1, lighting="reflections") as r:
+            for wall, expected in ((-3, 0), (-1, 1), (1, 3), (3, 4)):
+                s = Stage(0, 1)
+                s.camera((0, -4, 0), (0, 0, 0), 40)
+                s.add("box", "#888888", (0, wall + .05, -4), (12, .1, 8), shadow=False)
+                # The slab spans y = -2 to +2. Only the part in front of the wall counts.
+                s.add("box", "#ffffff", (0, 0, -1), (2, 4, 2), transmission=1, shadow=False)
+                r.render(s.scene, s.view, shadows=False)
+                thick = np.frombuffer(r.thick.read(), np.float32).reshape(54, 96, 2)
+                self.assertAlmostEqual(thick[27, 48, 0], expected, delta=.002)
 
     def test_glass_shows_what_is_behind_it(self):
         from ashen_core import Renderer
