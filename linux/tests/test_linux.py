@@ -280,6 +280,31 @@ class ScreenLighting(unittest.TestCase):
         self.assertGreater(half[floor].std(), .3*plain[floor].std())
         self.assertLess(half[floor].mean(), .7*plain[floor].mean())
 
+    def test_glass_does_not_refract_foreground_posts(self):
+        from ashen_core import Renderer
+        from studio.direct import Stage
+
+        def draw(y, roughness):
+            s = Stage(0, 1)
+            s.camera((0, -4, 0), (0, 0, 0), 40)
+            s.light(power=0, ambient=.05, fog=0, horizon=(.05,)*3, zenith=(.05,)*3)
+            s.add("box", "#1252b8", (0, 2, -4), (12, .1, 8), emission=1)
+            s.add("box", "#ff0000", (0, y, -2), (.09, .05, 4), emission=2)
+            if roughness is not None:
+                s.add("sphere", "#ffffff", (0, 0, 0), .95, roughness=roughness, transmission=1)
+            image = r.render(s.scene, s.view, shadows=False).astype(int)
+            return image[..., 0] - image[..., 2] > 50
+
+        for mode in ("raster", "reflections", "gi"):
+            with self.subTest(mode=mode), Renderer(160, 90, 128, 1, lighting=mode, subframes=2, bloom=0) as r:
+                front = draw(-2, None)
+                self.assertGreater(front.sum(), 300)
+                for roughness in (0, .5):
+                    # Allow a few samples on the silhouette and in specular reflections.
+                    self.assertLess(np.count_nonzero(draw(-2, roughness) & ~front), 40)
+                # A post behind the sphere must still be magnified.
+                self.assertGreater(draw(1.6, 0).sum(), draw(1.6, None).sum() + 50)
+
     def test_glass_refraction_tracks_scene_scale_and_wall_thickness(self):
         from ashen_core import Renderer
         from studio.direct import Stage
