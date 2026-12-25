@@ -1,10 +1,51 @@
-"""Linux solid type through the same JSON and Python entry points as a shot."""
+"""Linux titles and solid type through the same JSON and Python entry points as a shot."""
 import unittest
 from unittest.mock import patch
 
 import numpy as np
 
 from studio import letters
+
+
+class FlatTitles(unittest.TestCase):
+    def test_spaced_visual_order(self):
+        from studio import type_mesh
+        if type_mesh._bidi() is None:
+            self.skipTest("Needs libfribidi0")
+
+        def parts(text):
+            return [piece for _, piece, _ in letters._parts(text, None, .12)]
+
+        with patch.object(type_mesh, "instead", return_value=None):
+            self.assertEqual(parts("אב12 XYZ"), list("XYZ 12בא"))
+            self.assertEqual(parts("שָׁלוֹם"), ["ם", "וֹ", "ל", "שָׁ"])
+            self.assertEqual(parts("سلام ١٢٣"), ["١", "٢", "٣", " ", "سلام"])
+            self.assertEqual(parts("A\u2067אב\u2069"), list("Aבא"))
+            self.assertEqual(parts("\u2067\u2069"), [])
+            self.assertEqual(letters._parts("(אב)", None, .12)[0][1:], (")", "rtl"))
+
+    def test_fallback_fonts_follow_line_direction(self):
+        from studio import type_mesh
+        if type_mesh._bidi() is None:
+            self.skipTest("Needs libfribidi0")
+
+        def choose(own, c):
+            return "fallback" if c in "אב" else own
+
+        with patch.object(type_mesh, "instead", choose), patch.object(letters, "instead", choose):
+            runs = letters._parts("אב12", "main", 0)
+            self.assertEqual(runs, [("main", "12", "ltr"), ("fallback", "אב", "rtl")])
+
+    def test_spaced_arabic_word_keeps_its_joins(self):
+        font = "DejaVu Sans"
+        which = letters.fonts()[0].get(letters.plain(font))
+        if not letters.features.check("raqm") or not which or not all(letters.draws(which, c) for c in "سلام"):
+            self.skipTest("Needs Arabic outlines and RAQM")
+
+        def mask(spacing):
+            return letters.cover("سلام", font, "center", spacing, 1.3, 42)
+
+        np.testing.assert_array_equal(mask(.12), mask(0))
 
 
 class SolidType(unittest.TestCase):

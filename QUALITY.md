@@ -249,7 +249,9 @@ For an engine improvement pass, choose the first open item in scope or a documen
 - [x] **GPU geometry.** Compared 47 frames from 24 raster, reflection, GI and HDR cases at 960 × 540 with the previous renderer. In the frame that changed most, a Halo reflection frame, 0.055% of pixels differed by more than four levels. Confirmed that meshes edited in place redraw correctly and that memory stays level over 240 moving ray-traced poses.
 - [x] **Agent experience.** From an extracted Mac package, directed a rotating tinted bottle with a gold cap. Used the existing Python environment and native build. Discovered `transmission`, corrected an out-of-range value using the error path, rendered 48 frames from one JSON request and changed only the tint by revision ID. Confirmed the same material range and view tracks through MCP and inspected the reverse shot at 1.2 s.
 
-## Linux solid lettering
+## Linux titles and solid lettering
+
+- [x] **Flat titles with letter spacing.** At 640 × 360 High on a GeForce MX330, a DejaVu Sans title with spacing 0.12 on `b6d5e632` put XYZ to the right of the Hebrew in `אב12 XYZ` and separated the Arabic letters in `سلام ١٢٣`. XYZ now sits on the left, 12 keeps its order and the Arabic word stays joined. All 59 control masks matched, including unspaced single-font lines in both directions. Joining across a font change is still limited.
 
 - [x] **Mixed directions.** Rendered [Solid letters](examples/solid-letters.json) with DejaVu Sans and the string `אב12 XYZ` at 640 × 360 High on a GeForce MX330. On `9df7303` the digits read 21. With FriBidi they read 12 and XYZ sits to their left. Tests check the animated pivots, decimal numbers, Arabic digits, punctuation, font changes and direction controls. The original 480 × 270 High preview matched byte for byte. Direction is resolved per line, with no automatic wrapping.
 
