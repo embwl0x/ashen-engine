@@ -78,6 +78,48 @@ class CoreRenderer(unittest.TestCase):
         self.assertGreater(np.ptp(single), 32)
         self.assertLess(np.abs(single.astype(float) - multi).mean(), 12)
 
+    def test_paint_uses_allocated_samples(self):
+        from ashen_core import Renderer
+        from studio.direct import Stage
+
+        def draw(alpha):
+            s = Stage(0,1)
+            s.camera((0,-4,1), (0,0,1), 42)
+            s.add("box", "#111177", (0,1,-1), (4,.1,3), emission=1)
+            picture = np.full((16,16,4), [250,60,20,255], "u1")
+            picture[:,:3,3] = alpha
+            s.picture(picture, width=2, depth=0, glow=1)
+            return r.render(s.scene, s.view, shadows=False)
+
+        with Renderer(160,90,128,2,subframes=4) as r:
+            opaque, cut = draw(255), draw(0)
+            # Even if the driver promotes 2x to 4x, the solid portion of
+            # the cutout must cover every sample of the blue background.
+            center = np.s_[35:55,73:87]
+            np.testing.assert_allclose(cut[center], opaque[center], atol=1)
+            self.assertGreater(np.count_nonzero(cut != opaque), 100)
+            # Independently count the samples passed by a fullscreen triangle.
+            r.camera_target.use()
+            query = r.ctx.query(samples=True)
+            with query:
+                r.empty.render(vertices=3)
+            self.assertEqual(query.samples, r.width*r.height*r.device["samples"])
+            self.assertEqual(r.ctx.error, "GL_NO_ERROR")
+
+    def test_planar_mirror_keeps_single_sample_paint(self):
+        from ashen_core import Renderer
+        from studio.direct import Stage
+        s = Stage(0,1)
+        s.camera((0,-4,1.5), (0,0,.3), 52)
+        s.water()
+        s.picture(np.full((32,32,4), [250,60,20,128], "u1"), width=2, depth=0, glow=1)
+        mirrors = []
+        for samples in (1,4):
+            with Renderer(160,90,128,samples,subframes=4) as r:
+                r.render(s.scene, s.view, shadows=False)
+                mirrors.append(r._mirror[0].read())
+        self.assertTrue(mirrors[0] == mirrors[1])
+
 
 class ShadowBatches(unittest.TestCase):
     def test_only_culled_casters_can_fill_gaps(self):
@@ -802,6 +844,9 @@ class ScreenLighting(unittest.TestCase):
         plan, settings = backend.resolve({"quality": "high"}, "render", "hd", 1280, 720, 60, 60)
         self.assertEqual((settings["lighting"], settings["gi_samples"], settings["subframes"]), ("gi", 4, 4))
         self.assertEqual(plan["lighting_method"], "screen space")
+        self.assertEqual((plan["samples"], settings["samples"]), (1, 1))
+        plan, settings = backend.resolve({"lighting": "reflections", "samples": 2}, "preview", "hd", 1280, 720, 1, 60)
+        self.assertEqual((plan["samples"], settings["samples"]), (1, 1))
         plan, settings = backend.resolve({"quality": "film"}, "preview", "draft", 640, 360, 1, 60)
         self.assertEqual((settings["lighting"], settings["subframes"]), ("raster", 4))
         self.assertEqual(plan["quality"], backend.resolve({}, "preview", "draft", 640, 360, 1, 60)[0]["quality"])

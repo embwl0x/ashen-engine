@@ -28,6 +28,9 @@ OPTIONS["subframes"] = {**number(1, 128, "integer"), "description":
 OPTIONS["lighting"] = {**choice("raster", "reflections", "gi"), "description":
                        "On Linux, reflections and gi are screen-space passes: occlusion and on-screen reflections, and for gi one "
                        "diffuse bounce. Overrides quality."}
+OPTIONS["samples"] = {**OPTIONS["samples"], "description":
+                      "Raster samples per pixel. The GPU can round up. Screen-space lighting uses one sample "
+                      "per pixel and smooths edges across subframes."}
 OPTIONS["gi_samples"] = {**number(1, 64, "integer"), "description": "Bounce rays per pixel and subframe"}
 
 
@@ -54,6 +57,8 @@ def resolve(args, action, size, w, h, frames, fps):
         raise Problem("gi_samples", "Choose lighting=gi or omit gi_samples")
     settings = dict(lighting=lighting, exposure=args.get("exposure", 0),
                     samples=args.get("samples", 1 if size == "draft" or subframes >= 12 else 4))   # a long exposure smooths its own edges
+    if lighting != "raster":
+        settings["samples"] = 1  # The screen passes read one depth and normal per pixel.
     if lighting == "gi":
         settings["gi_samples"] = args.get("gi_samples", preset.get("gi_samples", 4))
     if film:
