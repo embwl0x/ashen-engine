@@ -190,6 +190,28 @@ class ShadowBatches(unittest.TestCase):
                 scene._static_token = None
             np.testing.assert_array_equal(actual, r.expose(poses, 0))
 
+    def test_noncasters_do_not_move_sun_maps(self):
+        from ashen_core import Renderer
+        from studio.direct import Stage
+
+        def pose(x, extra):
+            s = Stage(0, 1)
+            s.camera((x, -.1, 0), (x, 3.9, -1.35), 44)
+            s.light(direction=(.7, -.3, .8), power=3, ambient=.14, fog=0, softness=0)
+            s.add("box", "#e9e5db", (x, 3.9, -2.1), (80, 80, .2))
+            if extra:
+                # Behind the camera, between the floor and posts in draw order.
+                s.add("box", "#ffffff", (x, -12, 1), 1, shadow=False)
+            for i in range(-4, 5):
+                s.add("box", "#843812", (x+i*.53, 3.9, -1.9), (.14, .14, 2.0))
+            return s.scene, s.view
+
+        with Renderer(160, 90, 128, 1, subframes=4) as r:
+            for x in (0, 5000):
+                with self.subTest(x=x):
+                    expected = r.render(*pose(x, False))
+                    np.testing.assert_array_equal(r.render(*pose(x, True)), expected)
+
     def test_camera_changes_within_one_sun_sample(self):
         from unittest.mock import patch
         from ashen_core import Renderer
