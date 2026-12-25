@@ -57,7 +57,7 @@ struct Object {
 };
 static_assert(sizeof(Object) == 208);
 constexpr NSUInteger rowBytes = 3 * sizeof(float);
-constexpr NSUInteger bindBytes = 32, boneBytes = 72 * sizeof(float); // CoreBind and CoreBone in Core.metal
+constexpr NSUInteger bindBytes = 32, boneBytes = 72 * sizeof(float), joinBytes = 160; // CoreBind, CoreBone and CoreJoin in Core.metal
 
 // Buffers outlive the mesh that filled them. A mesh rebuilt for each pose
 // takes back the memory of an earlier pose once the GPU has finished with it.
@@ -77,11 +77,11 @@ struct PaintRecord { MTLResourceID pictures[4]; float numbers[16]; };
 static_assert(sizeof(PaintRecord) == 96);
 
 // Pictures taken all round a figure. CoreWorn, CoreSeen and CoreWear in Core.metal.
-constexpr int wornMost = 32, wornSteps = 12;
+constexpr int wornMost = 40, wornSteps = 12;
 struct Worn { std::vector<Texture> pictures; Buffer record; };
 struct WornRecord { MTLResourceID pictures[wornMost]; float from[wornMost][4], even[wornMost*wornSteps][4]; int rings[4]; };
-struct Wear { uint64_t set, seen, bind, bones; float middle[2][4]; int kind[4]; };
-static_assert(sizeof(WornRecord) == 8*wornMost + 16*wornMost*(1+wornSteps) + 16 && sizeof(Wear) == 80);
+struct Wear { uint64_t set, seen, bind, bones, tone, spare; float middle[2][4]; int kind[4]; };
+static_assert(sizeof(WornRecord) == 8*wornMost + 16*wornMost*(1+wornSteps) + 16 && sizeof(Wear) == 96);
 
 struct Mesh {
     Storage memory;
@@ -98,7 +98,9 @@ struct Mesh {
     Buffer bind;              // at rest: which bones move each vertex
     Buffer facing;            // at rest: which way the triangles around it face, unless it is made of strands
     bool faced = false;
-    NSUInteger boneOffset = 0;
+    Buffer join;              // at rest: how its arms go over into its trunk. CoreJoin in Core.metal, the grids and what every vertex is of
+    NSUInteger tagOffset = 0;
+    NSUInteger boneOffset = 0, toneOffset = 0;
     bool fresh = false;       // still to be bent
     // A model from a file has bones of another kind, and shapes that move some of its points.
     Buffer skin, looks;       // at rest: bones and shares of each vertex, and every shape in one table
@@ -485,6 +487,14 @@ struct CoreRenderer {
         }
     }
 
+    void joinMesh(Mesh *rest, const void *join, size_t bytes, const uint8_t *tags) {
+        rest->join = [device newBufferWithLength:bytes+rest->count options:MTLResourceStorageModeShared];
+        check(rest->join, "Geometry upload failed");
+        std::memcpy(rest->join.contents, join, bytes);
+        std::memcpy(static_cast<char *>(rest->join.contents)+bytes, tags, rest->count);
+        rest->tagOffset = bytes;
+    }
+
     // The same mesh in another pose. Only its bones cross to the GPU.
     Mesh *poseMesh(Mesh *rest, const float *bones, NSUInteger count) {
         if (!rest->bind) throw std::runtime_error("This mesh has no bones");
@@ -498,7 +508,8 @@ struct CoreRenderer {
         mesh->fresh = true;
         mesh->bones = count;
         mesh->boneOffset = (2*rest->count*rowBytes + 255) / 256 * 256;
-        mesh->memory = reserve(mesh->boneOffset + count*boneBytes);
+        mesh->toneOffset = mesh->boneOffset + (count*boneBytes + 255) / 256 * 256;
+        mesh->memory = reserve(rest->join ? mesh->toneOffset + rest->count*4*sizeof(float) : mesh->boneOffset + count*boneBytes);
         std::memcpy(static_cast<char *>(mesh->memory.data.contents) + mesh->boneOffset, bones, count*boneBytes);
         Mesh *key = mesh.get();
         meshes.emplace(key, std::move(mesh));
@@ -548,7 +559,7 @@ struct CoreRenderer {
 
     // Pictures taken all round a figure, 8-bit RGBA with the distance to the outline in the last.
     Worn *addWorn(const uint8_t *const *pixels, const unsigned *sizes, int count, const float *from, const float *even, const int *rings) {
-        if (count < 1 || count > wornMost) throw std::runtime_error("A figure can wear 1 to 32 pictures");
+        if (count < 1 || count > wornMost) throw std::runtime_error("A figure can wear 1 to 40 pictures");
         auto worn = std::make_unique<Worn>();
         WornRecord record = {};
         std::memcpy(record.from, from, count*sizeof(record.from[0]));
@@ -593,7 +604,8 @@ struct CoreRenderer {
         if (!rest.worn) throw std::runtime_error("This mesh wears no pictures");
         const bool bends = mesh->rest && rest.bind;
         Wear wear = {rest.worn->record.gpuAddress, rest.spots.gpuAddress, bends ? rest.bind.gpuAddress : 0,
-                     bends ? mesh->memory.data.gpuAddress + mesh->boneOffset : 0, {}, {}};
+                     bends ? mesh->memory.data.gpuAddress + mesh->boneOffset : 0,
+                     bends && rest.join ? mesh->memory.data.gpuAddress + mesh->toneOffset : 0, 0, {}, {}};
         std::memcpy(wear.middle, turned, sizeof(wear.middle));
         std::memcpy(wear.kind, kind, sizeof(wear.kind));
         mesh->wear = [device newBufferWithBytes:&wear length:sizeof(wear) options:MTLResourceStorageModeShared];
@@ -715,8 +727,15 @@ struct CoreRenderer {
             [e setBuffer:m->memory.data offset:block atIndex:5];
             [e setBuffer:around offset:0 atIndex:6];
             [e setBytes:&surface length:sizeof(surface) atIndex:7];
+            const bool joins = m->rest->join != nil;
+            Buffer join = joins ? m->rest->join : m->rest->bind;
+            [e setBuffer:join offset:0 atIndex:8];
+            [e setBuffer:join offset:joins ? joinBytes : 0 atIndex:9];
+            [e setBuffer:join offset:m->rest->tagOffset atIndex:10];
+            [e setBytes:&joins length:sizeof(joins) atIndex:11];
+            [e setBuffer:m->memory.data offset:joins ? m->toneOffset : 0 atIndex:12];
             const uint32_t bones = uint32_t(m->bones);
-            [e setBytes:&bones length:sizeof(bones) atIndex:8];
+            [e setBytes:&bones length:sizeof(bones) atIndex:13];
             run(bend, m->count);
             if (surface) {
                 addFaces(e, m->rest, m->memory.data, around);
@@ -1473,6 +1492,18 @@ extern "C" int ashen_mesh_bind(void *handle, void *rest, const void *bind, int s
     @autoreleasepool {
         try {
             static_cast<CoreRenderer *>(handle)->bindMesh(static_cast<Mesh *>(rest), bind, surface);
+            return 0;
+        } catch (const std::exception &e) {
+            std::snprintf(error, length, "%s", e.what());
+            return -1;
+        }
+    }
+}
+
+extern "C" int ashen_mesh_join(void *handle, void *rest, const void *join, size_t bytes, const uint8_t *tags, char *error, size_t length) {
+    @autoreleasepool {
+        try {
+            static_cast<CoreRenderer *>(handle)->joinMesh(static_cast<Mesh *>(rest), join, bytes, tags);
             return 0;
         } catch (const std::exception &e) {
             std::snprintf(error, length, "%s", e.what());

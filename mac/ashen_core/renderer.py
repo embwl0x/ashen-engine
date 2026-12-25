@@ -39,6 +39,8 @@ def _library():
     lib.ashen_mesh_create.restype = ptr
     lib.ashen_mesh_bind.argtypes = [ptr, ptr, ptr, ct.c_int, char, size]
     lib.ashen_mesh_bind.restype = ct.c_int
+    lib.ashen_mesh_join.argtypes = [ptr, ptr, ptr, size, ptr, char, size]
+    lib.ashen_mesh_join.restype = ct.c_int
     lib.ashen_mesh_pose.argtypes = [ptr, ptr, ptr, size, char, size]
     lib.ashen_mesh_pose.restype = ptr
     lib.ashen_paint_create.argtypes = [ptr, ptr, ptr, ptr, char, size]
@@ -164,6 +166,9 @@ class _Posed:
             if len(mesh.bind) != rest.count or mesh.bind.dtype.itemsize != 32 or mesh.bind["bone"].max(initial=0) >= len(self.bones):
                 raise ValueError("Every vertex needs a place on the bones")
             if lib.ashen_mesh_bind(renderer._handle, rest.handle, np.ascontiguousarray(mesh.bind).ctypes.data, getattr(mesh, "alive", 0) != 11, error, len(error)):
+                raise RuntimeError(error.value.decode(errors="replace"))
+            join = getattr(mesh.rest, "join", None)
+            if join is not None and lib.ashen_mesh_join(renderer._handle, rest.handle, join[0], len(join[0]), np.ascontiguousarray(join[1], "u1").ctypes.data, error, len(error)):
                 raise RuntimeError(error.value.decode(errors="replace"))
             rest.bound = mesh.bind
         self.handle = lib.ashen_mesh_pose(renderer._handle, rest.handle, self.bones.ctypes.data, len(self.bones), error, len(error))

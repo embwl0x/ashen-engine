@@ -9,7 +9,7 @@ import numpy as np
 
 from ashen_core import Mesh, Scene, Sun, triangles
 from ashen_core.scene import Instance
-from .scene import Surface, bulb, glow, whole_view
+from .scene import Shot, Surface, bulb, glow, whole_view
 from .world import geometry, settle, Sparks
 from . import dynamics
 from .sculpt import rotate, triangle_count
@@ -334,6 +334,8 @@ class Stage:
 
 
 class Script:
+    interval = Shot.interval                     # a frame beside a cut is drawn from its own side only
+
     def __init__(self, path, *, sound=False):
         if path == "-":
             filename = "<shot.py>"
@@ -360,6 +362,9 @@ class Script:
         self.data = dict(duration=module.get("DURATION", 4), aspect=module.get("ASPECT", "wide"))
         if not 0 < self.data["duration"] <= 3600 or self.data["aspect"] not in ("wide", "square", "portrait"):
             raise ValueError("Use 0 < DURATION <= 3600 and wide, square or portrait ASPECT")
+        cuts = module.get("CUTS")
+        if isinstance(cuts, (list, tuple)) and cuts and all(isinstance(at, (int, float)) for at in cuts):
+            self.data["cuts"] = [{"at": float(at), "view": "camera"} for at in sorted(cuts) if 0 < at < self.data["duration"]]
         hooks = ("COMMON", "SKY", "MOVE", "MATERIAL", "SURFACE", "POST")
         self.source = None
         if not any(module.get(name) for name in hooks):

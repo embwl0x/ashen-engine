@@ -38,6 +38,7 @@ OWN = {"u": ("How far the shot has come, from 0 at its start to 1 at its end.", 
 SHOT = {
     "DURATION": "How long the shot lasts, in seconds. DURATION = 6",
     "ASPECT": 'wide, square or portrait. ASPECT = "wide"',
+    "CUTS": "The seconds at which the camera cuts to another view. Motion blur then stays on its own side. CUTS = [2, 4.5]",
     "build": "def build(s, t): draws one moment. It runs for every sample, so make everything from t and nothing from the last frame.",
     "COMMON": "Metal functions the other hooks can call.",
     "SKY": "Metal that paints the sky.",
