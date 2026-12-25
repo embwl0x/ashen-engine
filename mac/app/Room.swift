@@ -671,6 +671,7 @@ final class Room: NSView {
 
     private func scrub(_ t: Double, _ kind: NSEvent.EventType) {
         if kind == .leftMouseDown { following = false; resume = looks.playing; stage.play(false); looks.playing = false; unpoint() }
+        forget()
         stage.seek(t)
         strip.set(time: t)
         let found = strip.found.first { abs($0.at-t) < 0.001 }
@@ -707,7 +708,7 @@ final class Room: NSView {
                 self.looks.sharpening = false
                 switch answer {
                 case .picture(let image): self.stage.pane.closer(image, ask)
-                case .notHere: break                     // a fade or a title. The film's own picture stays
+                case .notHere: self.stage.pane.closer(nil)                // a fade or a title. The film's own picture stays
                 case .no:
                     self.stage.reaches = false
                     self.say("This is as close as this take goes")

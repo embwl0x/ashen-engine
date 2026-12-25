@@ -195,11 +195,11 @@ class Shape:
         used = (self.tri if len(keep) == len(self.tri) else self.tri[keep]).reshape(-1)
         colored = colored and self.colors is not None
 
-        def covered(own):
+        def covered(own):                                  # opacity is rounded up, so one that equals the cutoff of a hole stays seen
             uv = (self.sheets[sheet][own] @ scale[0].T+scale[1]).astype("f4") if sheet in self.sheets else np.zeros((len(own), 2), "f4")
             uv[:, 1] = 1-uv[:, 1]
             n = self.normals[own]
-            ink = (np.clip(self.colors[own], 0, 1)*255+.5).astype("u1") if colored else np.full((len(own), 4), 255, "u1")
+            ink = (np.clip(self.colors[own], 0, 1)*255+(.5, .5, .5, .998)).astype("u1") if colored else np.full((len(own), 4), 255, "u1")
             return n/np.linalg.norm(n, axis=1, keepdims=True), uv, np.ascontiguousarray(ink).view("<u4").reshape(-1)
 
         def wrapped(uv, ink):

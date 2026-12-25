@@ -36,7 +36,8 @@ FIRST = ("mac/studio/update.py", "run.sh")                   # they finish an ex
 # In a Python nobody added to, beside its packages: what is there, and the folders that others put things into as well.
 PLAIN = re.compile(r"BUILD|installed\.lock|pyvenv\.cfg|CACHEDIR\.TAG|\.gitignore|\.lock|\.temp|cpython-[^/]*|share/man/man1/python[\d.]*"
                    r"|bin/((python|pip|pydoc|idle)[\d.]*(-config)?|activate(\.[a-z]+\d?|_this\.py)?|(deactivate|pydoc)\.bat)|include/python3[^/]*/([^/]+\.h|cpython|internal)"
-                   r"|lib/((libpython3|(lib)?(tcl|tk)\d|itcl\d|thread\d)[^/]*|pkgconfig/python[^/]*|python3[^/]*/(?!site-packages$)[^/]+|python3[^/]*/site-packages/(README\.txt|_virtualenv\.(py|pth)))")
+                   r"|lib/((libpython3|(lib)?(tcl|tk)\d|itcl\d|thread\d)[^/]*|pkgconfig/python[^/]*|python3[^/]*/(LICENSE\.txt|EXTERNALLY-MANAGED|build-details\.json|lib-dynload|config-3[^/]*|_sysconfig[^/]*|__(phello|hello)__(\.py)?|test"
+                   r"|(%s)(\.py)?|site-packages/(README\.txt|_virtualenv\.(py|pth))))" % "|".join(sys.stdlib_module_names))
 OPEN = re.compile(r"bin|include(/python3[^/]*)?|share(/man(/man1)?)?|lib(/pkgconfig|/python3[^/]*(/site-packages)?)?")
 OURS = re.compile(r"(https?://([^/@]+@)?|(ssh://)?git@)github\.com[:/](embwl0x|nkieswetter)/ashen-engine(\.git)?/?", re.I)
 DAY = 86400

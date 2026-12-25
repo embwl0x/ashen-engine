@@ -1420,8 +1420,8 @@ def latest(folder):
     mean to run them."""
     noted_ = (read(folder/"pieces"/f"{size}.json").get("movie") for size in ("final", "draft"))
     listed = read(folder/"film.json")
-    makes = {"draft.mp4", folder.resolve().name+(".mov" if listed.get("codec") == "prores" else ".mp4")}
-    for names in ({Path(m).name for m in noted_ if m} | makes & made_here(folder), makes) if listed else ():      # what is noted as drawn comes first
+    name, kind = folder.resolve().name, ".mov" if listed.get("codec") == "prores" else ".mp4"
+    for names in ({Path(m).name for m in noted_ if m} | {"draft.mp4", name+".mp4", name+".mov"} & made_here(folder), {"draft.mp4", name+kind}) if listed else ():      # what is noted as drawn comes first
         if drawn := [folder/name for name in names if (folder/name).is_file()]:
             return max(drawn, key=lambda f: f.stat().st_mtime)
 
