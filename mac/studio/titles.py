@@ -1,6 +1,7 @@
 """Words that lie on the finished picture: a title, a name, a caption. They stay sharp and even,
 whatever the camera, the light or the lens does behind them."""
 from functools import lru_cache
+import unicodedata
 
 import numpy as np
 from scipy.ndimage import gaussian_filter
@@ -8,6 +9,7 @@ from scipy.ndimage import gaussian_filter
 FONT = "Helvetica Neue Bold"
 PLACES = {f"{y} {x}".strip(): (h, v) for y, v in (("top", .07), ("", .5), ("bottom", .93)) for x, h in (("left", .055), ("", .5), ("right", .945))}
 PLACES["center"] = PLACES.pop("")
+ROOM = .89                                           # of the picture that a title may fill, from margin to margin
 
 
 @lru_cache(maxsize=64)
@@ -26,8 +28,97 @@ def _shade(text, font, align, spacing, line, high):
     return np.minimum(1, soft*1.25), room
 
 
-def title(text, place="bottom", size=.05, color="#ffffff", *, opacity=1, font=FONT, align=None, spacing=0, line=1.3, shade=.5):
-    """Settings of one title, checked. `size` is the height of a capital as a share of the picture's height."""
+@lru_cache(maxsize=4096)
+def _extent(text, font, align, spacing, line):
+    """How wide and how tall words are, in capitals."""
+    ink, first, last = _cut(text, font, align, spacing, line, 64)
+    return (ink.shape[1]-2)/64, (last-first)/64+1
+
+
+def _words(row):
+    """A line in the parts that may stand on lines of their own: words, and in scripts without spaces every letter that no closing mark follows."""
+    parts = [""]
+    for a, b in zip(row, row[1:]+" "):
+        parts[-1] += a
+        if a.isspace() and not b.isspace() or b.isprintable() and unicodedata.category(b)[0] != "P" and "W" in map(unicodedata.east_asian_width, (a, b)):
+            parts.append("")
+    return [p for p in parts if p.strip()]
+
+
+def _broken(text, how, room):
+    """The words on as few lines as fit in `room` capitals, each about as long as the others."""
+    font, align, spacing, line = how
+    wide = lambda s: _extent(s, *how)[0]
+    out = []
+    for row in text.split("\n"):
+        parts = _words(row)
+        long = [wide(p.strip()) for p in parts]
+        after = [wide("H H" if p[-1].isspace() else "HH")-2*wide("H") for p in parts]
+
+        def lay(most):
+            lines, at = [], most+1
+            for p, w, gap in zip(parts, long, [0, *after]):
+                if at+gap+w > most:
+                    lines.append("")
+                    at, gap = 0, 0
+                lines[-1] += p
+                at += gap+w
+            return lines
+        low, high = max(long, default=0), max(room, max(long, default=0))
+        fewest = len(lay(high))
+        for _ in range(12):
+            middle = (low+high)/2
+            low, high = (low, middle) if len(lay(middle)) == fewest else (middle, high)
+        out += [s.strip() for s in lay(high)] or [""]
+    return "\n".join(out)
+
+
+def _held(t, h, tall):
+    """Where along its height a title is held. At (x, y) by its top near the top and by its foot near the bottom. In
+    between the hold glides, slowly enough that a title on its way up never stops or turns back, however tall it is."""
+    return min(1, max(0, .5+(t["y"]-.5)*min(5/3, .4*h/tall))) if t["hold"] is None else t["hold"]
+
+
+def fitted(t, w, h):
+    """The title as it stands in a picture of this size. One that would leave it gets smaller, down to the size it has in
+    a wide picture, where its height is a share of the shorter side. From there on it takes more lines, and only a word
+    that is too long by itself, or more lines than the picture has room for, gets smaller still."""
+    if not t["text"].strip():
+        return t
+    share = {"left": 0, "center": .5, "right": 1}[t["how"][1]]
+    text, high = t["text"], t["size"]*h
+    wide, tall = _extent(text, *t["how"])
+    left, top = t["x"]*w-share*wide*high, t["y"]*h-_held(t, h, tall*high)*tall*high
+    beside, beyond = left < -1 or left+wide*high > w+1, top < -1 or top+tall*high > h+1
+    if not (beside or beyond):
+        return t
+    if beside:
+        if wide*t["size"]*min(w, h) > ROOM*w:
+            high = t["size"]*min(w, h)
+            text = _broken(text, t["how"], ROOM*w/high)
+            wide, tall = _extent(text, *t["how"])
+        high = min(high, ROOM*w/wide)
+    high = min(high, ROOM*h/tall)
+    edge, wide, tall = (1-ROOM)/2, wide*high/w, tall*high/h
+    out = dict(t, text=text, size=high/h)
+    if beside:
+        out["x"] = min(max(t["x"], edge+share*wide), 1-edge-(1-share)*wide)
+    top = t["y"]-_held(t, h, tall*h)*tall
+    return out if 0 <= top <= 1-tall else dict(out, y=min(max(top, edge), 1-edge-tall), hold=0)
+
+
+def alike(titles, w, h):
+    """Titles as they stand in a film of this size. Those of one size and font stay as large as each other."""
+    out, sizes = [fitted(t, w, h) for t in titles], {}
+    for t, f in zip(titles, out):
+        kind = t["size"], t["how"]
+        sizes[kind] = max(t["size"]*min(w, h)/h, min(f["size"], sizes.get(kind, 1)))
+    return [dict(f, size=min(f["size"], sizes[t["size"], t["how"]])) for t, f in zip(titles, out)]
+
+
+def title(text, place="bottom", size=.05, color="#ffffff", *, opacity=1, font=FONT, align=None, spacing=0, line=1.3, shade=.5, fit=None):
+    """Settings of one title, checked. `size` is the height of a capital as a share of the picture's height. `fit` keeps
+    it in the picture. Without it only what stands at a named place is kept, so that credits can roll through (x, y)."""
     if not isinstance(text, str) or len(text) > 2000:
         raise ValueError("A title is up to 2,000 letters between quotes")
     if isinstance(place, str):
@@ -44,7 +135,7 @@ def title(text, place="bottom", size=.05, color="#ffffff", *, opacity=1, font=FO
     if len(color) != 7 or color[0] != "#":
         raise ValueError("Use a color such as #ffd9a0")
     rgb = tuple(int(color[i:i+2], 16) for i in (1, 3, 5))
-    return dict(text=text, x=x, y=y, hold=hold, size=float(size), rgb=rgb, opacity=float(opacity), shade=float(shade),
+    return dict(text=text, fit=hold is not None if fit is None else fit, x=x, y=y, hold=hold, size=float(size), rgb=rgb, opacity=float(opacity), shade=float(shade),
                 how=(font, align or "center", float(spacing), float(line)))
 
 
@@ -108,16 +199,15 @@ def over(image, titles):
     image, hdr = np.array(image), image.dtype == np.uint16
     h, w = len(image)*2//3 if hdr else len(image), image.shape[1]
     for t in titles:
+        if t["fit"]:
+            t = fitted(t, w, h)
         high = max(2, round(t["size"]*h))
         mask, first, last = _cut(t["text"], *t["how"], high)
         align = t["how"][1]
         x = round(t["x"]*w-mask.shape[1]*{"left": 0, "center": .5, "right": 1}[align])
         # Placed by its lines, from the top of a capital to the foot of the last line, whatever letters stand in them.
-        # At (x, y) it is held by its top near the top and by its foot near the bottom. In between the hold glides, slowly
-        # enough that a title on its way up never stops or turns back, however tall it is.
         tall = last-first+high+2
-        hold = min(1, max(0, .5+(t["y"]-.5)*min(5/3, .4*h/tall))) if t["hold"] is None else t["hold"]
-        y = round(t["y"]*h-tall*hold-(first-high-1))
+        y = round(t["y"]*h-tall*_held(t, h, tall)-(first-high-1))
         lays = [(mask, x, y, t["rgb"], t["opacity"])]
         if t["shade"]:
             soft, room = _shade(t["text"], *t["how"], high)

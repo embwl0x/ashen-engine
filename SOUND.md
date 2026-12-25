@@ -49,7 +49,7 @@ Set `room` to `studio` for close reflections or `hall` for a longer stereo decay
 }
 ```
 
-Speech uses the default installed macOS voice through `say`. Check `sound.dialogue` in capabilities. A dry run checks the inputs without speaking. The actual sound depends on the installed system voice. The text is saved in the receipt. For a performed voice, bring a local recording with `--clip`.
+Speech uses the default installed macOS voice through `say`. Give a line `"voice":"Daniel"` for another one, so that two people can talk. `say -v '?'` lists what is installed. Check `sound.dialogue` in capabilities. A dry run checks the inputs without speaking. The actual sound depends on the installed system voice. The text is saved in the receipt. For a performed voice, bring a local recording with `--clip`.
 
 - Give up to 32 phrases, each with `at`, `duration` (0.12–30 seconds) and `text` (1–320 printable characters without square brackets). The phrase must fit inside the output. Leave gaps for pauses. Stay near a normal speaking rate. If timing is too far from the synthesized length, the error suggests a duration.
 - Set each phrase's `gain` from 0 to 2. During speech, `duck` lowers the generated music in advance of the line and restores it gradually. The default 0.72 leaves 28% of the music level. Zero leaves it unchanged. This control does not change footstep levels or apply to imported clips.
@@ -68,7 +68,7 @@ Speech uses the default installed macOS voice through `say`. Check `sound.dialog
 | `effects` | Only the cues, musical parts, dialogue and clips you specify. |
 | `off` | Render silently, including Python shots with a score. Omit all other audio options. |
 
-A plain JSON render is silent. With no audio direction, `score` uses `auto` and `sound` uses `cinematic`. Providing cues, parts, dialogue or clips alone selects `effects`. Set an explicit soundtrack to layer them over a preset. Use `--music` and `--effects` from 0 to 1 for generated levels. Both default to 1. Set `--sound-seed` to vary the performance, default 633.
+A plain JSON render is silent. With no audio direction, `score` uses `auto` and `sound` uses `cinematic`. Providing cues, parts, dialogue or clips alone selects `effects`. Set an explicit soundtrack to layer them over a preset. Use `--music` and `--effects` from 0 to 2 for generated levels. Both default to 1. Set `--sound-seed` to vary the performance, default 633.
 
 Automatic accents use changes in small grayscale frames sampled eight times per second. A flash can count as a cut. The engine skips automatic cues within 0.55 seconds of explicit ones. For exact timing, choose `cinematic` and mark the beats yourself. Timelines run from 0.01 to 3600 seconds. Long scores crossfade between movements, so preset themes can recur.
 

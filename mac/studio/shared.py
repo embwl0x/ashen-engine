@@ -11,9 +11,11 @@ import shutil
 import sys
 import threading
 import time
+from functools import cache
 
 from .schema import Problem
 
+ROOT = Path(__file__).resolve().parents[2]
 NEW = ".new-"
 _mine = threading.local()
 
@@ -91,12 +93,12 @@ def hold(file, what, patience=600):
         raise
 
 
-def taken(file):
-    """Whether somebody has a lock file now."""
+def taken(file, shared=False):
+    """Whether somebody has a lock file now, or with `shared` whether anybody even shares it."""
     import fcntl
     try:
         with open(file, "rb") as lock:
-            fcntl.flock(lock, fcntl.LOCK_SH | fcntl.LOCK_NB)
+            fcntl.flock(lock, (fcntl.LOCK_EX if shared else fcntl.LOCK_SH) | fcntl.LOCK_NB)
     except BlockingIOError:
         return True
     except OSError:
@@ -124,6 +126,49 @@ def copied(source, to, last, *leave):
     """Copy a folder that comes with Ashen. The file that says the thing is here goes last, so half a copy does not count."""
     shutil.copytree(source, to, dirs_exist_ok=True, ignore=shutil.ignore_patterns(last, *leave, "__pycache__", ".*"))
     put(Path(to)/last, (Path(source)/last).read_bytes())
+
+
+def short(path, home):
+    """A path as it is written down: from the folder `home`, or else from Ashen's own, so that it still holds once either
+    is moved or has another name. `long` reads it."""
+    return next((mark+Path(path).relative_to(base).as_posix() for mark, base in (("@/", home), ("./", ROOT)) if Path(path).is_relative_to(base)), str(path))
+
+
+def long(path, home):
+    base = {"@/": home, "./": ROOT}.get(path[:2])
+    return str(Path(base)/path[2:]) if base else path
+
+
+@cache
+def _faces():
+    """The fonts of this computer, the ones that know the most scripts first."""
+    folders = ("/System/Library/Fonts", "/Library/Fonts", "~/Library/Fonts", "/usr/share/fonts", "/usr/local/share/fonts", "~/.local/share/fonts", "~/.fonts")
+    files = [Path(root, f) for folder in folders for root, _, some in os.walk(Path(folder).expanduser()) for f in some if f.lower().endswith((".ttf", ".ttc", ".otf"))]
+    known = ("arial unicode", "dejavusans.", "notosanscjk-regular", "notosans-regular")
+    return sorted(files, key=lambda f: (next((k for k, word in enumerate(known) if f.name.lower().startswith(word)), len(known)), f.name))
+
+
+@cache
+def _drawing(letters):
+    """The first font that has all of some letters. None is the one Pillow carries."""
+    from PIL import ImageFont
+    for file in (None, *_faces()) if letters else (None,):
+        try:
+            face = ImageFont.truetype(file, 24) if file else ImageFont.load_default(24)
+            none = bytes(face.getmask("\U0010ffff"))
+            if all(bytes(face.getmask(c)) != none for c in letters):
+                return file
+        except (OSError, ValueError):
+            pass
+    return None
+
+
+@cache
+def font(size, text=""):
+    """A plain typeface for the words on a sheet, one that has the letters of `text` in whatever language they are."""
+    from PIL import ImageFont
+    file = _drawing("".join(sorted({c for c in text if c > "~" and not c.isspace()})))
+    return ImageFont.truetype(file, size) if file else ImageFont.load_default(size)
 
 
 def trim(folder, room):

@@ -662,8 +662,8 @@ def main(argv, script=False, *, backend=None, launcher="./run.sh"):
     parser.add_argument("--cue", action="append", help="Repeat SECONDS:EFFECT[:GAIN]. List effects with agent capabilities")
     parser.add_argument("--clip", action="append", help="Repeat SECONDS:LOCAL_AUDIO_FILE to mix recordings")
     parser.add_argument("--mix", help="Audio options as JSON or @FILE. Direct flags take precedence")
-    parser.add_argument("--music", type=float, help="Music level 0 to 1")
-    parser.add_argument("--effects", type=float, help="Generated effects level 0 to 1")
+    parser.add_argument("--music", type=float, help="Music level 0 to 2")
+    parser.add_argument("--effects", type=float, help="Generated effects level 0 to 2")
     parser.add_argument("--sound-seed", type=int)
     try:
         args = {k:v for k,v in vars(parser.parse_args(argv)).items() if v is not None}

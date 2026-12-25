@@ -5,17 +5,14 @@ import math
 import sys
 
 import numpy as np
-from PIL import Image, ImageDraw, ImageFont
+from PIL import Image, ImageDraw
 
 from .schema import Problem
+from .shared import font
 
 W, H = 240, 135                   # small enough to go through a film quickly, fine enough to see a pop
 WIDE = 1600
 INK, DIM, LINE, HOT = (236, 238, 242), (138, 146, 158), (46, 51, 60), (255, 92, 76)
-
-
-def font(size):
-    return ImageFont.load_default(size)
 
 
 def clock(t):
@@ -134,7 +131,7 @@ class Reel:
 
     def alike(self, moments, spots=None):
         """For frames by number: how much of the one before can still be found in each, moved a little or lit
-        otherwise. At a spot, or as the middle of nine places. Beside it the same for the steps before and after."""
+        otherwise. At a spot, or in nine places, the least first. Beside it the same for the steps before and after."""
         h, w = self.shape
         moments = [int(i) for i in moments]
         steps = {i: [min(max(k, 0), self.count-1) for k in range(i-2, i+2)] for i in moments}
@@ -145,7 +142,7 @@ class Reel:
             y, x = (h/9, w/16)
             places = [((spots[i][0]+.5)*y, (spots[i][1]+.5)*x)] if spots else [(h*a, w*b) for a in (.2, .5, .8) for b in (.2, .5, .8)]
             four = [frames[k].astype(np.float32) for k in steps[i]]
-            out[i] = [float(np.median([found_again(a, b, *p) for p in places])) for a, b in zip(four, four[1:])]
+            out[i] = np.sort([[found_again(a, b, *p) for p in places] for a, b in zip(four, four[1:])], 1)
         return out
 
     def empty(self, x):
@@ -207,7 +204,7 @@ def pictures(reel, shots, meant, fade_out):
             same = reel.alike(inside[kept], {int(inside[k]): spots[k] for k in kept}) if kept else {}
             # Fast things are found a little further on and a lamp that flickers leaves every edge in place.
             # What cannot be found again came from nowhere.
-            kept = [k for k in kept if (m := same[int(inside[k])])[1] < .72 and m[1] < min(m[0], m[2])-.12]
+            kept = [k for k in kept if (m := same[int(inside[k])][:, 0])[1] < .72 and m[1] < min(m[0], m[2])-.12]
             if len(kept) > 6:
                 t = times[inside[kept[0]]]
                 found.append(finding("jump", t, f"The picture jumps {len(kept)} times in {name}, first at {clock(times[min(inside[kept])])}.",
@@ -380,14 +377,16 @@ def sheet(path, reel, shots, found, info, cues, title=""):
     tall = head+lines*(cell_h+label+gap)+graph+(len(pairs)*(cell_h+label+gap)+label if pairs else 0)
     out = Image.new("RGB", (WIDE, tall), (16, 18, 22))
     draw = ImageDraw.Draw(out)
-    draw.text((8, 7), title or reel.path.stem, fill=INK, font=font(18))
+    title = title or reel.path.stem
+    draw.text((8, 7), title, fill=INK, font=font(18, title))
     words = f"{clock(reel.seconds)}   {reel.size[0]}x{reel.size[1]}   {reel.fps:g} fps"+(f"   {info['lufs']:g} LUFS" if info else "   no sound")
     draw.text((WIDE-8, 9), words, fill=DIM, font=font(15), anchor="ra")
     marked = {f.get("shot") for f in found if f["wrong"]}
     for i, s in enumerate(shots):
         x0, y0 = (i % rows_of)*(WIDE//rows_of), head+(i//rows_of)*(cell_h+label+gap)
-        draw.text((x0+8, y0+2), f"{s['name']}", fill=HOT if s["name"] in marked else INK, font=font(15))
-        draw.text((x0+8+draw.textlength(s["name"], font=font(15))+10, y0+3), f"{clock(s['start'])} to {clock(s['end'])}", fill=DIM, font=font(13))
+        face = font(15, s["name"])
+        draw.text((x0+8, y0+2), s["name"], fill=HOT if s["name"] in marked else INK, font=face)
+        draw.text((x0+8+draw.textlength(s["name"], font=face)+10, y0+3), f"{clock(s['start'])} to {clock(s['end'])}", fill=DIM, font=font(13))
         for k in range(n):
             out.paste(get(at[i][k]), (x0+k*cell_w, y0+label))
     y = head+lines*(cell_h+label+gap)
@@ -397,7 +396,7 @@ def sheet(path, reel, shots, found, info, cues, title=""):
         draw.text((8, y), "Look here. Four frames in a row around each jump.", fill=HOT, font=font(15))
         y += label
         for p, row in zip(pairs, around):
-            draw.text((8, y+2), f"{p['shot']}  {clock(p['at'])}", fill=INK, font=font(14))
+            draw.text((8, y+2), f"{p['shot']}  {clock(p['at'])}", fill=INK, font=font(14, p["shot"]))
             for k, t in enumerate(row):
                 x = k*(cell_w+4)
                 if x+cell_w <= WIDE:
@@ -442,7 +441,8 @@ def timeline(draw, box, reel, shots, found, info, cues):
 
 
 def cuts(reel):
-    """Where a movie that came without a list of shots cuts from one to the next."""
+    """Where a movie that came without a list of shots cuts from one to the next. Two views of one room share walls and
+    floor, so a quarter of the places lost is enough, if most of the others changed too. Around a thing that jumps they stay."""
     usual = reel.usual(reel.change, 9)
     hits = [i for i in np.flatnonzero((reel.change > 4*usual+3))]
     kept = []
@@ -450,7 +450,7 @@ def cuts(reel):
         if not kept or reel.times[i]-reel.times[kept[-1]] > .3:
             kept.append(int(i))
     same = reel.alike(kept[:199]) if kept else {}
-    return [i for i in kept[:199] if same[i][1] < .62 and same[i][1] < min(same[i][0], same[i][2])-.12]
+    return [i for i in kept[:199] if same[i][1][2] < .62 and same[i][1][4] < min(same[i][0][4], same[i][2][4])-.12]
 
 
 def film(path, look, *, shots=None, cues=(), silent=False, fade_out=0, title="", known=()):
@@ -464,6 +464,10 @@ def film(path, look, *, shots=None, cues=(), silent=False, fade_out=0, title="",
     meant = [c["at"] for c in cues if c["kind"] not in ("footstep", "rise")]+(info["hits"] if info else [])
     found = pictures(reel, shots, meant, fade_out)
     found = sorted([*known, *found, *heard], key=lambda f: (not f["wrong"], f["at"]))
+    kinds = {}
+    for f in sorted(found, key=lambda f: f["at"]):               # the second of a kind gets a number, so that `fine` can name each
+        kinds[f["id"]] = nth = kinds.get(f["id"], 0)+1
+        f["id"] += f" {nth}"*(nth > 1)
     sheet(look, reel, shots, found, info, cues, title)
     out = dict(look=str(look), found=[{k: v for k, v in f.items() if k != "pair"} for f in found])
     if info:

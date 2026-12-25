@@ -15,7 +15,7 @@ That draws the film that ships with Ashen, four shots around a lighthouse. Use a
 | Field | What it holds |
 | --- | --- |
 | `look` | One picture of the whole film: six moments of every shot, the sound and the motion on one time line. What was found is marked on it. |
-| `found` | What a person would notice, each with `at` in seconds, `what` it is and how to `fix` it. Shots from JSON scenes are also checked for [hidden faces, cut-off heads and feet off the floor](STUDIO.md#what-a-viewer-would-notice). |
+| `found` | What a person would notice, each with `at` in seconds, `what` it is and how to `fix` it. JSON scenes and Python shots are also checked for [hidden faces, cut-off heads and feet off the floor](STUDIO.md#what-a-viewer-would-notice). |
 | `do`, `next` | The one thing to do now, and the exact line to run after it |
 | `movie` | The film so far. A small draft first, the finished one after `--final`. |
 | `share`, `phone` | Smaller copies of a finished film that is large: `share` to upload when it is over 480 MiB, `phone` to send when it is over 6 to 28 MiB, by its length. Without them, use `movie`. |
@@ -26,9 +26,9 @@ That draws the film that ships with Ashen, four shots around a lighthouse. Use a
 ./run.sh agent film lightkeeper --final
 ```
 
-The draft is 720 pixels high at 30 frames a second. It shows the timing and the framing in under a minute. `--final` draws the full size with 24 motion samples per frame. The draft also checks the titles, the sound and the settings of the full size, so what would stop it is said before the long render.
+The draft is 720 pixels high at 30 frames a second. It shows the timing, the framing and the motion blur, most often in under a minute. `--final` draws the full size with 24 motion samples per frame. The draft also checks the titles, the sound and the settings of the full size, so what would stop it is said before the long render.
 
-Only what changed is drawn again. Edit one shot and the others are kept, down to pieces of two seconds. Make a shot shorter, blend into it or fade out the end and only the pieces that look different are new. A film that was stopped goes on where it was. Changing only sound or titles is quick.
+Only what changed is drawn again. Edit one shot and the others are kept, down to pieces of two seconds. Make a shot shorter, blend into it or fade out the end and only the pieces that look different are new. A film that was stopped goes on where it was. Changing only sound or titles is quick. The folder of a film can be moved or renamed and keeps what is drawn.
 
 ## Make a video from a folder of pictures
 
@@ -79,9 +79,11 @@ The film lives in `takes/films/NAME`. Put the shots there as JSON scenes or [Pyt
 | --- | --- |
 | `scene` | A `.json` scene, a `.py` shot, a movie, a built-in scene such as `halo`, a saved revision, or the scene itself |
 | `name` | What the sheet and the findings call it |
-| `seconds`, `from` | How long it runs in the film, and the second of the scene it starts at. Without them it runs whole. |
+| `seconds`, `from` | How much of the scene it shows, and the second of the scene it starts at. Without them it runs whole. |
+| `speed` | `0.5` for slow motion, which takes twice as long in the film, or `2` for double speed. The cues, titles and dialogue of the shot go along, so nothing has to be timed again. |
 | `fade` | Seconds to blend in over the end of the shot before. The first shot fades in from black. |
 | `cues` | [Sound effects](SOUND.md) timed from the start of this shot, so they move along with it |
+| `dialogue` | [Spoken lines](SOUND.md#dialogue-and-room-sound) timed from the start of this shot, such as `[{"at": 0.5, "duration": 1.6, "text": "Meet me at the lake.", "voice": "Daniel"}]` |
 | `titles` | [Words on the picture](#titles) |
 | `footsteps`, `impacts` | Sound at every step and landing, worked out from the motion |
 | `patch` | Changes to a JSON scene for this shot alone, to show one scene from several sides |
@@ -115,7 +117,7 @@ A movie as a shot brings its picture only. To hear its own sound too, add the fi
 "titles": [{"text": "THE LIGHTKEEPER", "place": [0.5, 0.86], "size": 0.042, "font": "Futura Medium", "spacing": 0.32, "at": 1.4, "seconds": 3.2, "fade": 0.8}]
 ```
 
-They lie on the finished picture, sharp at any size. `place` is `center`, `top`, `bottom left` and so on, or `[x, y]` from 0 to 1 from the top left. Titles in the same place stand on the same line, whatever letters are in them. `size` is the height of a capital as a share of the picture. Any font on the Mac works by its name, and `\n` starts a line. `shade` is the soft dark behind the letters, 0 for none. In a Python shot, `s.title("Words", "bottom left", opacity=...)` does the same for one frame. For letters that stand in the scene, use [`s.text`](STUDIO.md#letters-and-pictures).
+They lie on the finished picture, sharp at any size. `place` is `center`, `top`, `bottom left` and so on, or `[x, y]` from 0 to 1 from the top left. Titles in the same place stand on the same line, whatever letters are in them. `size` is the height of a capital as a share of the picture's height. A title that would leave the picture, as many would in `portrait`, gets smaller and then takes more lines, so one list of titles serves every `aspect`. Any font on the Mac works by its name, and `\n` starts a line. `shade` is the soft dark behind the letters, 0 for none. In a Python shot, `s.title("Words", "bottom left", opacity=...)` does the same for one frame. At an exact `(x, y)` it stays as you place it, so that credits can roll in and out. For letters that stand in the scene, use [`s.text`](STUDIO.md#letters-and-pictures).
 
 ## What it notices
 
@@ -135,7 +137,7 @@ Look closer before you change anything.
 ./run.sh agent film harbor --near 6.4
 ```
 
-A shot by its name gives nine moments of it. A second gives nine frames in a row. If a finding is meant to be so, add its `id` to `fine` and it is not brought up again. The numbers cannot tell whether a shot is beautiful. Open the sheet, then watch the movie.
+A shot by its name gives nine moments of it. A second gives nine frames in a row. If a finding is meant to be so, add its `id` to `fine` and it is not brought up again. The second of a kind in one shot is called `crane jump 2`. The numbers cannot tell whether a shot is beautiful. Open the sheet, then watch the movie.
 
 ## Watch any movie
 
@@ -144,7 +146,7 @@ A shot by its name gives nine moments of it. A second gives nine frames in a row
 ./run.sh agent watch movie.mp4 --near 35.9
 ```
 
-The same sheet and the same findings for a movie from anywhere, a take, or a film by its name.
+The same sheet and the same findings for a movie from anywhere, a take, or a film by its name or its `draft.mp4`.
 
 ## Over MCP
 
@@ -154,6 +156,7 @@ Call `ashen_film` with `{"film": "harbor"}` and follow `next`. The sheet comes b
 
 - Films work the same on [Linux](https://github.com/embwl0x/ashen-engine/blob/main/LINUX.md), with the fonts of that computer. Pictures become shots on a Mac only.
 - Up to five helpers draw at once, each a process of its own. `--stop` ends them and keeps what is finished. They end by themselves when the film is done.
+- Several agents can work on one film. Whoever waits for `--final` gets the full size, even if another changes the film meanwhile. The change is drawn after it, and both are told.
 - Pieces are kept in the film's `pieces` folder. Delete that folder to win the space back. The film can be drawn again from its shots.
-- The finished sound is set to about −14 LUFS, where most sites play films. Turn `music` or `effects` down in `sound` and that part gets quieter, while the rest stays as loud as it was.
+- The finished sound is set to about −14 LUFS, where most sites play films. Turn `music` or `effects` down in `sound` and that part gets quieter, while the rest stays as loud as it was. Up to `2` brings it forward.
 - The engine never replaces a movie that it did not make.

@@ -1,5 +1,8 @@
 """Optional local speech, dialogue automation and bounded stereo room tails."""
+from difflib import get_close_matches
+from functools import cache
 from pathlib import Path
+import re
 import subprocess
 import tempfile
 
@@ -12,6 +15,22 @@ from .schema import Problem
 
 SAY = "/usr/bin/say"
 ROOMS = ("dry","studio","hall")
+
+
+@cache
+def voices():
+    """The installed voices, by the names a person would type. Daniel is also Daniel (English (UK))."""
+    told = subprocess.run([SAY,"-v","?"],capture_output=True,text=True,timeout=35).stdout
+    full = re.findall(r"(?m)^(.+?)\s+[a-z]{2,3}[_-]\w+\s+#",told)
+    return {name.casefold():v for v in reversed(full) for name in (v.partition(" (")[0],v)}
+
+
+def voiced(name, field):
+    """The installed voice of that name. The system would read the line in another one without a word."""
+    if name is None or name.casefold() in voices():
+        return name and voices()[name.casefold()]
+    near = [voices()[n] for n in get_close_matches(name.casefold(),voices(),5,.5)]
+    raise Problem(field,f"No voice called {name} on this Mac. "+("Close to it: "+", ".join(dict.fromkeys(near))+". " if near else "")+"say -v '?' lists them, and System Settings adds more under Spoken Content")
 
 
 def stretch(speech, n):
@@ -39,11 +58,12 @@ def stretch(speech, n):
 
 def spoken(line, field):
     """Feed plain text to the installed system voice, never shell syntax or paths."""
+    voice = voiced(line.get("voice"),field)
     # Trim the synthesizer's preroll and trailing pause before matching phrase duration.
     with tempfile.TemporaryDirectory() as tmp:
         path = Path(tmp)/"line.aiff"
         try:
-            subprocess.run([SAY,"-o",path,"-f","-"],input=line["text"].encode("utf-8"),
+            subprocess.run([SAY,*(["-v",voice] if voice else []),"-o",path,"-f","-"],input=line["text"].encode("utf-8"),
                            capture_output=True,timeout=35,check=True)
             samples = media.sound(path,RATE,seconds=60).sum(axis=1)*np.sqrt(.5)
         except (OSError,subprocess.SubprocessError,RuntimeError,Problem) as exc:

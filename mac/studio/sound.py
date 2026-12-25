@@ -12,7 +12,7 @@ import media
 from publish import publish
 from . import ways
 from .effects import LENGTHS, SURFACES, layer
-from .dialogue import SAY, ROOMS, duck, finish
+from .dialogue import SAY, ROOMS, duck, finish, voiced
 from .orchestra import RATE, movements, notes
 from .schema import Problem, SEED, array, choice, number, record, validate
 from .sculpt import rotate
@@ -32,6 +32,7 @@ PART = record(dict(voice=choice("strings","brass","choir"),at=number(0,3600),
               "voice","notes")
 SURFACE = record(dict(at=number(0,3600),material=choice(*SURFACES)),"at","material")
 LINE = record(dict(at=number(0,3600),duration=number(.12,30),gain=number(0,2),
+                   voice={"type":"string","description":"An installed voice by its name, such as Daniel. Default is the one set on this Mac."},
                    text={"type":"string","description":"Up to 320 printable characters without square brackets."}),
               "at","duration","text")
 OPTIONS = {
@@ -42,7 +43,8 @@ OPTIONS = {
     "room": {**choice(*ROOMS),"description":"Reflections on generated music, speech and effects. Default dry."},
     "dialogue": {**array(LINE,1,32),"description":"Plain text phrases. Each needs at, duration and text. Uses the installed macOS voice."},
     "duck": {**number(0,1),"description":"How much to lower generated music during dialogue. Default 0.72."},
-    "music": number(0,1), "effects": number(0,1), "sound_seed": SEED,
+    "music": {**number(0,2),"description":"Level of the generated music. Default 1."},
+    "effects": {**number(0,2),"description":"Level of the generated effects. Default 1."}, "sound_seed": SEED,
 }
 CLIP = record(dict(file={"type":"string"}, at=number(0,3600), gain=number(0,3),
                    trim=number(0,3600),duration=number(.01,3600)),"file","at")
@@ -64,7 +66,7 @@ def capabilities():
 
 
 class Made(dict):
-    """A cue the engine worked out from a scene. A scene may make as many as it needs."""
+    """A cue the engine worked out from a scene, or one that was checked before with the shot it is from. There can be as many as it takes."""
 
 
 def heard(data, drops, seconds, contacts):
@@ -124,8 +126,8 @@ def plan(args, seconds, default="auto", original=False):
     data = {k:v for k,v in args.items() if k in OPTIONS or k in LOCAL}
     data.setdefault("soundtrack","effects" if any(data.get(k) for k in ("parts","cues","clips","dialogue")) else default)
     made = [c for c in data.get("cues",[]) if isinstance(c,Made)]
-    validate(dict(data,cues=[c for c in data["cues"] if not isinstance(c,Made)]) if made else data,
-             record({**OPTIONS,**LOCAL}),"sound")
+    asked = {k:[c for c in v if not isinstance(c,Made)] if isinstance(v,list) else v for k,v in data.items()}
+    validate({k:v for k,v in asked.items() if v!=[] or data[k]==[]},record({**OPTIONS,**LOCAL}),"sound")
     if not .01 <= seconds <= 3600:
         raise Problem("seconds","Choose a duration from 0.01 to 3600 seconds")
     if data["soundtrack"]=="off":
@@ -146,6 +148,8 @@ def plan(args, seconds, default="auto", original=False):
     if data.get("dialogue"):
         if not os.access(SAY,os.X_OK):
             raise Problem("dialogue","Use macOS with an installed speech voice")
+        for i,line in enumerate(data["dialogue"]):
+            voiced(line.get("voice"),f"dialogue.{i}.voice")
     previous = -1
     for i,change in enumerate(data.get("surfaces",[])):
         if not previous<change["at"]<seconds or (i==0 and change["at"]!=0):
@@ -212,7 +216,14 @@ def cuts(source, duration):
     return sorted(at for at,_ in sorted(peaks,key=lambda p:-p[1])[:96])
 
 
-def arrange(spec, cuts=None):
+def noting(blocks, kept, before=()):
+    """Pass blocks on and keep a copy of each, or of what it has more than those in `before`."""
+    for i,block in enumerate(blocks):
+        kept.append((block-before[i] if before else block).astype(np.float32))
+        yield block
+
+
+def arrange(spec, cuts=None, parts=None):
     length = spec["seconds"]
     accents = []
     explicit = list(placements(spec))
@@ -232,7 +243,11 @@ def arrange(spec, cuts=None):
     dialogue = spec.get("dialogue",[])
     if dialogue:
         music = duck(music,dialogue,spec.get("duck",.72))
+    if parts is not None:
+        music = noting(music,parts["music"])
     blocks = layer(music,cues,fx,seed,total) if cues else music
+    if parts is not None and cues:
+        blocks = noting(blocks,parts["effects"],parts["music"])
     if dialogue or spec.get("room","dry")!="dry":
         return finish(blocks,spec)
     return blocks
@@ -292,9 +307,9 @@ def limited(blocks, ceiling=.92, ahead=240):
             over,wait = over[n:],wait[n:]
 
 
-def mixed(spec, cuts=None, original=None):
-    """The whole mix of a plan in float32 stereo blocks. `cuts` are the seconds to accent."""
-    blocks = arrange(spec,cuts)
+def mixed(spec, cuts=None, original=None, parts=None):
+    """The whole mix of a plan in float32 stereo blocks. `cuts` are the seconds to accent. `parts` takes the blocks of its music and effects."""
+    blocks = arrange(spec,cuts,parts)
     if spec.get("clips") or original is not None:
         blocks = limited(overlay(blocks,spec,original))
     for block in blocks:
