@@ -43,7 +43,7 @@ def straight(opening, middle, closing, u, height):
     """Whether motion between two poses is close enough to a line to blend.
 
     The pose at u must land within a pixel of the blend. Fast spins, sharp
-    turns and changing geometry do not, and need a pose for every sample.
+    turns, flashing lamps and changing geometry do not, and need a pose for every sample.
     """
     (a, ca), (m, cm), (b, cb) = opening, middle, closing
     off = lambda x, y, z: np.asarray(y, float)-(1-u)*np.asarray(x, float)-u*np.asarray(z, float)
@@ -57,6 +57,18 @@ def straight(opening, middle, closing, u, height):
         return False
     if abs(off(ca.roll, cm.roll, cb.roll))*height > 57:                    # a corner that would land a dot away
         return False
+    p, q, r = (np.asarray(getattr(s, "lamps", ()), float).reshape(-1, 4, 4) for s in (a, m, b))
+    if not len(p) == len(q) == len(r):
+        return False
+    if len(q):
+        between = (1-u)*p+u*r
+        between[:, 3, :3] /= np.maximum(1e-9, np.linalg.norm(between[:, 3, :3], axis=1, keepdims=True))
+        away = np.maximum(np.linalg.norm(q[:, :2, :3]-eye, axis=2), cm.near)
+        brightest = np.maximum(np.maximum(p, r), q)[:, 2, :3].max(axis=1, keepdims=True)
+        wrong = np.abs(q-between)
+        if ((np.linalg.norm(wrong[:, :2, :3], axis=2)*pixels > away).any() or (wrong[:, 2, :3] > .02*brightest).any()
+                or (np.linalg.norm(wrong[:, 3], axis=1)*pixels > 1).any()):
+            return False
     for x, y, z in zip(a.objects, m.objects, b.objects):
         if hasattr(y, "records"):
             if not getattr(x, "count", 1) == y.count == getattr(z, "count", 1):
