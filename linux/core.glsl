@@ -50,7 +50,7 @@ layout(std140) uniform CoreView {
     vec4 shutter;          // NDC jitter XY, zero-based sample index, sample count
     vec4 finish;           // highlight diffusion, detail, nominal frame time, lighting mode
     vec4 lamp;             // area light centre and radius in metres, zero radius = sun
-    vec4 room;             // number of lamps, dust in the air
+    vec4 room;             // number of lamps, dust in the air, sun disk visibility
     vec4 level[4];         // each sun map's scale XY and offset XY, from the whole scene down to what stands close
     CoreLamp lamps[64];
     vec4 shade[65];        // where a lamp drew its shadows from, w = its first map or -1. The last is the area light
@@ -609,8 +609,8 @@ void main() {
     }
     vec3 sky = mix(view.horizonAndFog.xyz, view.zenithAndTime.xyz, pow(max(0.0, ray.z), .58));
     float sun = max(dot(ray, view.directionAndPower.xyz), 0.0);
-    sky += vec3(.25, .17, .08) * pow(sun, 24.0)
-         + vec3(.6, .51, .32) * smoothstep(.9994, .99983, sun);
+    sky += view.room.z * (vec3(.25, .17, .08) * pow(sun, 24.0)
+                        + vec3(.6, .51, .32) * smoothstep(.9994, .99983, sun));
     sky = studioSky(sky, ray);
     // inverseCamera already includes the subframe jitter; hooks get the same sample.
     SkyIn fragIn = SkyIn(vec4(gl_FragCoord.x, targetSize.y - gl_FragCoord.y, gl_FragCoord.zw), ndc + view.shutter.xy);

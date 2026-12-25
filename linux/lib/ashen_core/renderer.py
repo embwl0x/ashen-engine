@@ -594,10 +594,14 @@ class Renderer:
         light, levels = self._draw_sun(scene, camera, eye, geometry, i, sun)
         lamps, shade, shades = self._draw_lamps(lamps, area, geometry, i)
 
+        # Keep the established daylight disk above unit peak energy.
+        # Fade its halo and core together as the sun switches off.
+        sun_visibility = min(1., max(0., scene.sun.power * float(color.max())))
+
         def view(matrix, position, mirror_mode):
             # Same layout as CoreView in Core.metal and core.glsl, column-major matrices.
             values = np.zeros((VIEW_VECTORS, 4), "f4")
-            values[22, :2] = len(lamps), getattr(scene, "air", 0)
+            values[22, :3] = len(lamps), getattr(scene, "air", 0), sun_visibility
             values[23:27] = levels
             values[27:27+4*len(lamps)] = lamps.reshape(-1, 4)
             values[283:348], values[348] = shade, shades
@@ -627,7 +631,7 @@ class Renderer:
         # shaders can make it depend on position, time or subframe jitter.
         sky_key = None
         if self._screen and self._builtin_sky and not getattr(scene, "clouds", 0):
-            sky_key = (tuple(direction), tuple(horizon), tuple(zenith), getattr(scene, "stars", 0), total)
+            sky_key = (tuple(direction), tuple(horizon), tuple(zenith), getattr(scene, "stars", 0), total, sun_visibility)
         return self._draw(geometry, main, reflected, i, total, sky_key)
 
     def _load(self, geometry):

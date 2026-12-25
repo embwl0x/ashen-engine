@@ -687,6 +687,37 @@ class ScreenLighting(unittest.TestCase):
                 self.assertEqual(builds.call_count, 8)
                 self.assertTrue(sky.read() == clear)
 
+    def test_sun_disk_fades_in_sky_and_reflection_panorama(self):
+        from ashen_core import Renderer
+        from studio.direct import Stage
+
+        s = Stage(0, 1)
+        s.camera((0, -4, 0), (0, 0, 0), 45)
+        # Keep a reflective surface in frame so High needs the panorama.
+        s.add("sphere", "#ffffff", (1, 0, 0), .4, metallic=1, roughness=.05)
+        for mode in ("raster", "gi"):
+            with self.subTest(mode=mode), Renderer(160, 90, 128, 1, lighting=mode, gi_samples=1,
+                                                   subframes=2, bloom=0) as r:
+                def draw(power, color=(1, 1, 1), direction=(0, 1, 0)):
+                    s.light(direction=direction, power=power, color=color, ambient=0, fog=0,
+                            horizon=(0, 0, 0), zenith=(0, 0, 0))
+                    image = r.render(s.scene, s.view, shadows=False)
+                    peaks = [image[45, 80, 0]]
+                    if mode == "gi":
+                        peaks.append(np.frombuffer(r.sky_panorama.read(), "f2")[::4].max())
+                    return image, peaks
+
+                lit, full = draw(2)
+                _, dim = draw(.4)
+                off, dark = draw(0)
+                for a, b, c in zip(full, dim, dark):
+                    self.assertGreater(a, b)
+                    self.assertGreater(b, c)
+                np.testing.assert_array_equal(draw(2, color=(0, 0, 0))[0], off)
+                np.testing.assert_array_equal(draw(0, direction=(0, -1, 0))[0], off)
+                np.testing.assert_array_equal(draw(2)[0], lit)
+                self.assertEqual(r.ctx.error, "GL_NO_ERROR")
+
     def test_animated_sky_hook_refreshes_panorama(self):
         from ashen_core import Renderer
         from studio.direct import shader
