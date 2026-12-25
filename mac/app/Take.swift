@@ -236,6 +236,7 @@ extension StringProtocol {
 struct Shelf {
     private struct Kept { var id: Int; var says: Set<Int>; var titles: [String: Int] = [:]; var takes: [Take] = []; var film: String? }
     private var kept: [Kept] = [], films: [(date: Date, at: Int, root: Substring)] = [], bySource: [String: Int] = [:], byName: [String: Int] = [:]
+    private var who: [Int: Set<Int>] = [:]                   // which of them say a line
 
     static func works(_ takes: [Take]) -> [Work] {
         var shelf = Shelf()
@@ -271,7 +272,12 @@ struct Shelf {
         let i = at!
         kept[i].takes.append(take)
         if take.isFilm { films.append((take.date, i, Shelf.root(take))) }
-        if !take.says.isEmpty, take.source.map({ bySource[$0] == nil }) ?? true { kept[i].says = own ? kept[i].says.union(take.says) : kept[i].film == nil ? Set(take.says) : kept[i].says.union(take.says) }
+        if !take.says.isEmpty, take.source.map({ bySource[$0] == nil }) ?? true {
+            let had = kept[i].says
+            if own || kept[i].film != nil { kept[i].says.formUnion(take.says) } else { kept[i].says = Set(take.says) }
+            for line in had.subtracting(kept[i].says) { who[line]?.remove(i) }
+            for line in kept[i].says.subtracting(had) { who[line, default: []].insert(i) }
+        }
         if let s = take.source { bySource[s] = i }
         if let title {
             kept[i].titles[title, default: 0] += 1
@@ -281,11 +287,11 @@ struct Shelf {
     }
 
     private func nearest(_ says: [Int]) -> Int? {
-        var best = (0.55, -1)
-        for (i, k) in kept.enumerated() where !k.says.isEmpty {
-            let shared = says.reduce(0) { $0 + (k.says.contains($1) ? 1 : 0) }
-            let part = Double(shared)/Double(k.film == nil ? min(says.count, k.says.count) : says.count)
-            if part > best.0 { best = (part, i) }
+        var best = (0.55, -1), shared: [Int: Int] = [:]
+        for line in says { for i in who[line] ?? [] { shared[i, default: 0] += 1 } }
+        for (i, n) in shared {
+            let k = kept[i], part = Double(n)/Double(k.film == nil ? min(says.count, k.says.count) : says.count)
+            if part > best.0 || part == best.0 && i < best.1 { best = (part, i) }
         }
         return best.1 < 0 ? nil : best.1
     }
