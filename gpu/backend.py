@@ -8,7 +8,7 @@ import numpy as np
 import warp as wp
 
 from ashen_core.scene import unit, vector
-from studio.flatten import flatten, material_row
+from studio.flatten import flatten, material_row, swarm_materials
 import kernels
 
 
@@ -57,16 +57,24 @@ def mesh(points):
 
 
 def _placements(objects):
-    """Snapshot plain Studio meshes. Keep the arrays alive for identity checks."""
+    """Collect placement views. Snapshot only when storing a new device mesh."""
     parts = []
     for item in objects:
         m = item.mesh
-        if (hasattr(item, "records") or any(hasattr(m, k) for k in ("surface", "smoke", "paint", "rest"))
+        if (any(hasattr(m, k) for k in ("surface", "smoke", "paint", "rest"))
                 or getattr(m, "corners", None) is not None
                 or m.positions.flags.writeable or m.normals.flags.writeable):
             return None
+        if hasattr(item, "records"):
+            if item.records.shape != (item.count, 32):
+                return None
+            # The last column of each normal row holds material values.
+            position = item.records[:, :12]
+            transform = item.records[:, 12:24].reshape(-1, 3, 4)[:, :, :3]
+        else:
+            position, transform = np.asarray(item.position), np.asarray(item.transform)
         parts.append(SimpleNamespace(points=m.positions, normals=m.normals, casts=item.casts_shadow,
-                                     position=np.copy(item.position), transform=np.copy(item.transform)))
+                                     position=position, transform=transform))
     return parts or None
 
 
@@ -80,6 +88,26 @@ def _same_placements(parts, old):
             if x.dtype != y.dtype or not np.array_equal(x, y):
                 return False
     return True
+
+
+def _materials(objects):
+    """Repack only the nine shading values per triangle in scene order."""
+    sizes = [len(item.mesh.positions)//3 * getattr(item, "count", 1) for item in objects]
+    rows = np.empty((sum(sizes), 9), "f4")
+    start = 0
+    for item, size in zip(objects, sizes):
+        if not size:
+            continue
+        out = rows[start:start+size]
+        if hasattr(item, "records"):
+            swarm_materials(out.reshape(item.count, -1, 9), item.records)
+        else:
+            out[:] = material_row(item.material)
+        # Only the first triangle of each copy needs validation.
+        if not np.isfinite(out[::len(item.mesh.positions)//3]).all():
+            raise ValueError("Expected finite geometry and materials")
+        start += size
+    return rows.reshape(-1, 3, 3)
 
 
 class Renderer:
@@ -128,12 +156,8 @@ class Renderer:
                 return self._frozen
             if _same_placements(parts, self._frozen.parts):
                 # Material tracks leave the mesh and its acceleration structure intact.
-                rows = np.asarray([material_row(item.material) for item in scene.objects], "f4")
-                if not np.isfinite(rows).all():
-                    raise ValueError("Expected finite geometry and materials")
-                counts = [len(part.points)//3 for part in parts]
-                mats = np.repeat(rows, counts, axis=0).reshape(-1, 3, 3)
-                self._frozen.world.materials = wp.array(mats, dtype=wp.vec3)
+                if self._frozen.geometry is not None:
+                    self._frozen.world.materials = wp.array(_materials(scene.objects), dtype=wp.vec3)
                 return self._frozen
         self._frozen = None
         vertices, casters = flatten(scene, shadows)
@@ -142,16 +166,22 @@ class Renderer:
         world = kernels.World()
         geometry = shadow = None
         if len(vertices):
-            geometry = mesh(vertices[:, :3])
+            # The full caster array already contains contiguous positions.
+            all_cast = casters is not None and len(casters) == len(vertices)
+            geometry = mesh(casters if all_cast else vertices[:, :3])
             world.mesh = geometry.id
             if casters is not None:
-                shadow = geometry if len(casters) == len(vertices) else mesh(casters)
+                shadow = geometry if all_cast else mesh(casters)
                 world.casters = shadow.id
             world.normals = wp.array(np.ascontiguousarray(vertices[:, 3:6]), dtype=wp.vec3)
             mats = np.ascontiguousarray(vertices[::3, 6:]).reshape(-1, 3, 3)
             world.materials = wp.array(mats, dtype=wp.vec3)
         # World holds only mesh IDs. Keep both owners through readback.
         packed = SimpleNamespace(token=token, parts=parts, shadows=shadows, world=world, geometry=geometry, shadow=shadow)
+        if parts is not None:
+            for part in parts:
+                part.position = part.position.copy()
+                part.transform = part.transform.copy()
         if token is not None or parts is not None:
             self._frozen = packed
         return packed

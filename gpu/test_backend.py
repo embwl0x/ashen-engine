@@ -116,6 +116,44 @@ class HeadlessTests(unittest.TestCase):
             r.render(scene, cam)
             self.assertEqual(pack.call_count, 7)
 
+    def test_swarm_material_changes_and_in_place_motion(self):
+        from studio.swarm import Swarm
+        from studio.world import settle
+        cam = Camera.look_at((0,-5,2), (0,0,.3))
+        scene = Scene()
+        shape = settle(box(.4,.4,.4))
+        scene.add(shape, Material("#1266aa"), (1.5,0,.4), casts_shadow=False)
+        crowd = Swarm(shape, [[-1,0,.4],[0,0,.4]], color="#ee5500")
+        scene.objects.extend([Swarm(shape, []), crowd])
+        with self.renderer(96,54,samples=1) as fresh, self.renderer(96,54,samples=1,reuse_meshes=True) as r:
+            def check():
+                expected = fresh.render(scene, cam)
+                with patch.object(backend, "mesh", wraps=backend.mesh) as build:
+                    np.testing.assert_array_equal(r.render(scene, cam), expected)
+                    return build.call_count, expected
+
+            count, first = check()
+            self.assertEqual(count, 2)
+            crowd.records[0,24:27] = (0,1,0)
+            crowd.records[1,19] = .8
+            crowd.records[1,28:31] = (.2,.8,.1)
+            count, lit = check()
+            self.assertFalse(np.array_equal(first, lit))
+            self.assertEqual(count, 0)
+            crowd.records[1,19] = np.nan
+            with self.assertRaisesRegex(ValueError, "finite"):
+                r.render(scene, cam)
+            crowd.records[1,19] = .8
+            self.assertEqual(check()[0], 0)
+            crowd.records[1,3] += .4
+            self.assertEqual(check()[0], 2)
+            crowd.records[0,12] *= -1
+            self.assertEqual(check()[0], 2)
+            crowd.casts_shadow = False
+            self.assertEqual(check()[0], 1)
+            scene.objects[-1] = crowd.subset([1])
+            self.assertEqual(check()[0], 1)
+
     def test_device_and_shader_boundaries(self):
         with self.assertRaisesRegex(RuntimeError, "unavailable"):
             backend.device_for("cuda:999999")

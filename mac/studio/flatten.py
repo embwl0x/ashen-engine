@@ -48,6 +48,13 @@ def _single(chunk, item, pick, optics):
         chunk[:, 15] = packed if item.casts_shadow else -packed-1
 
 
+def swarm_materials(out, rows):
+    """Broadcast each record's material over corners or triangles."""
+    out[..., :3] = rows[:, None, 24:27]
+    out[..., 3:6] = rows[:, None, 28:31]
+    out[..., 6:9] = rows[:, None, 15:24:4]
+
+
 def _swarm(chunk, item, pick, optics):
     """Place every copy from its record. See studio.swarm for the layout."""
     r, mesh = item.records, item.mesh
@@ -60,7 +67,7 @@ def _swarm(chunk, item, pick, optics):
         place, normal = rows[:, :12].reshape(-1, 3, 4), rows[:, 12:24].reshape(-1, 3, 4)
         out[..., :3] = points @ place[:, :, :3].transpose(0, 2, 1) + place[:, None, :, 3]
         out[..., 3:6] = normals @ normal[:, :, :3].transpose(0, 2, 1)
-        out[..., 6:9], out[..., 9:12], out[..., 12:15] = rows[:, None, 24:27], rows[:, None, 28:31], normal[:, None, :, 3]
+        swarm_materials(out[..., 6:15], rows)
         if optics:
             out[..., 15] = rows[:, None, 27]
 
