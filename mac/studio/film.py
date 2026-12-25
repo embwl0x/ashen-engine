@@ -1201,7 +1201,7 @@ def advance(name, change=None, final=False, near=None, wait=None, stop=False, wa
     until, patience = time.time()+(wait if wait is not None else 40 if way == "mcp" else 90), 30 if way == "mcp" else 600
     run = done = older = None
     fresh = started = False
-    asked = final
+    asked, wanted = final, None
     with alone(work/"film", patience):                       # whoever changes, starts or stops a film does it by itself
         now = running(folder)
         if stop and now:
@@ -1223,13 +1223,16 @@ def advance(name, change=None, final=False, near=None, wait=None, stop=False, wa
         else:
             film = Film(folder, final, local)
         if film.shots and near is None and not stop:
+            soon = time.time()+2
+            while (waited := taken(work/"wanted.lock", shared=True)) and not now and begins and time.time() < soon:
+                time.sleep(.05)                               # a full size was just finished, and whoever waited for it reads what came of it
             if asked:                                         # held until this returns, so that a change of somebody else lets the full size finish
                 wanted = (work/"wanted.lock").open("ab")
                 fcntl.flock(wanted, fcntl.LOCK_SH)
             if now:
-                full = Film(folder, True, local) if now.get("final") and not final else None
+                full = Film(folder, True, local, film.doc) if now.get("final") else None
                 same = now.get("film") == plan_key(full or film)
-                if full and (same or not change or taken(work/"wanted.lock", shared=True)):      # only final itself stops a full size, or a change that nobody waits against
+                if full and (same or waited or not (change or asked)):      # nothing stops a full size that somebody waits for
                     film, final, older = full, True, not same
                 elif full or not same:
                     if begins:
@@ -1312,11 +1315,15 @@ def advance(name, change=None, final=False, near=None, wait=None, stop=False, wa
         drawing = dict(doing=now.get("doing", "starting"), drawn=now.get("drawn", 0), of=now.get("new", 0), **({"seconds_left": left} if left else {}))
         about = f", about {max(1, round(left/60))} min left" if left else ""
         if older:
-            return dict(answer, drawing=drawing, do=f"The full size is being drawn as the film was before its last change{about}. It is left to finish{' for whoever waits for it' if change else ''}, and after that next draws the change. To draw the change now, run stop first.",
-                        next=go(), stop=go(stop=True))
+            return dict(answer, drawing=drawing, do=f"The full size is being drawn as the film was before its last change{about}. It is left to finish{' for whoever waits for it' if waited else ''}, and after that next draws the change. To draw the change now, run stop first.",
+                        next=go(**({"final": True} if asked else {})), stop=go(stop=True))
         return dict(answer, drawing=drawing, do=("The full size is being drawn. " if final else "")+f"It goes on drawing by itself{about}. Run next to see how far it is.", next=go(**more))
     if "stopped" in done:
         return dict(answer, do="This film was stopped by another run of Ashen while you waited. Finished pieces are kept, so next goes on from here.", next=go(**more))
+    if older and begins:                                      # now it is the turn of the film as it is
+        if wanted:
+            wanted.close()
+        return advance(name, final=asked, wait=max(0, until-time.time()), way=way)
     if "failed" in done:
         told(noted(film), done)
     if done["film"] != plan_key(film):
