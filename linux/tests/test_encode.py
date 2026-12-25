@@ -6,6 +6,7 @@ import subprocess
 import sys
 import tempfile
 import unittest
+import weakref
 from unittest.mock import patch
 
 import numpy as np
@@ -16,6 +17,7 @@ for folder in ("mac", "linux/lib", "linux"):
         sys.path.insert(0, str(ROOT / folder))
 
 import encode
+import media
 
 WIDTH, HEIGHT, FPS, FRAMES = 320, 180, 12, 30
 
@@ -53,7 +55,201 @@ class Fresh(unittest.TestCase):
         encode.ffmpeg.cache_clear()
 
 
+class InterruptedMovies(Fresh):
+    def test_join_propagates_interrupted_input(self):
+        source = self.folder / "shot.mp4"
+        encode.write(source, [np.zeros((36, 64, 3), np.uint8)], 24, 64, 36)
+        movie = self.folder / "whole.mp4"
+
+        def broken():
+            raise BrokenPipeError("input interrupted")
+            yield
+
+        # Bound the old deadlock where FFmpeg waited for stdin while
+        # the parent waited for the end of its diagnostics.
+        import signal
+        def timeout(*_):
+            raise TimeoutError("join stalled")
+        previous = signal.signal(signal.SIGALRM, timeout)
+        signal.alarm(5)
+        try:
+            with self.assertRaisesRegex(BrokenPipeError, "input interrupted"):
+                media.join([source], movie, sound=broken())
+        finally:
+            signal.alarm(0)
+            signal.signal(signal.SIGALRM, previous)
+        self.assertFalse(movie.exists())
+        self.assertFalse(list(self.folder.glob(".media-*")))
+
+    def test_draw_error_cannot_publish_a_partial_movie(self):
+        def frames():
+            yield next(moving())
+            raise BrokenPipeError("draw interrupted")
+
+        with self.assertRaisesRegex(BrokenPipeError, "draw interrupted"):
+            encode.write(self.folder / "film.mp4", frames(), FPS, WIDTH, HEIGHT)
+        self.assertFalse((self.folder / "film.mp4").exists())
+        self.assertFalse(list(self.folder.glob(".movie-*")))
+
+    def test_encoder_closing_early_cannot_publish_even_on_clean_exit(self):
+        # Leave a nonempty output but close the input before accepting the frames.
+        script = "import sys; open(sys.argv[1], 'wb').write(b'partial')"
+        def command(temp, *_):
+            return [sys.executable, "-I", "-c", script, str(temp)]
+
+        with patch.object(encode, "command", command), self.assertRaisesRegex(RuntimeError, "stopped accepting frames"):
+            encode.write(self.folder / "film.mp4", moving(), FPS, WIDTH, HEIGHT)
+        self.assertFalse((self.folder / "film.mp4").exists())
+
+    def test_large_diagnostic_before_input(self):
+        # The alarm bounds this regression test if the two pipes ever deadlock again.
+        script = """
+import signal, sys
+signal.alarm(5)
+sys.stderr.write("x" * (2**21) + "encoder detail")
+sys.stderr.flush()
+signal.alarm(0)
+sys.stdin.buffer.read()
+sys.exit(1)
+"""
+        with patch.object(encode, "command", return_value=[sys.executable, "-I", "-c", script]):
+            with self.assertRaisesRegex(RuntimeError, "encoder detail") as caught:
+                encode.write(self.folder / "film.mp4", moving(), FPS, WIDTH, HEIGHT)
+        self.assertLess(len(str(caught.exception)), 9000)
+        self.assertFalse((self.folder / "film.mp4").exists())
+
+
 class RealMovies(Fresh):
+    def test_release_frame_before_drawing_the_next(self):
+        def frames():
+            for i in range(3):
+                pixels = np.full((HEIGHT, WIDTH, 3), i * 80, np.uint8)
+                previous = weakref.ref(pixels)
+                yield pixels
+                del pixels
+                self.assertIsNone(previous(), "writer retained the previous frame")
+
+        encode.write(self.folder / "film.mp4", frames(), FPS, WIDTH, HEIGHT)
+
+    def test_variable_rate_seeks_follow_presentation_times(self):
+        from studio.pictures import Reel
+        encode.ffmpeg()
+        frames = np.repeat(np.arange(1, 49, dtype=np.uint8)*5, 64*36*3)
+        movie = self.folder / "variable.mp4"
+        # First and last timestamps imply 24 fps, but the last 24 frames
+        # are 1/120 s apart, including the final frame's duration.
+        media.run(["-f", "rawvideo", "-pix_fmt", "rgb24", "-s", "64x36", "-framerate", 120,
+                   "-i", "pipe:0", "-vf", "setpts='if(lt(N,23),N*9,188+N)'",
+                   "-fps_mode", "passthrough", "-c:v", "libx264", "-bf", 0, "-video_track_timescale", 120, movie],
+                  input=frames.tobytes())
+        info, times, *_ = media.look(movie)
+        self.assertEqual(info["frames"], 48)
+        with self.subTest(check="duration"):
+            self.assertAlmostEqual(info["seconds"], 236/120)
+        indices = [0, 44, 45, 45, 39, 40, 9, 47, 24, 25, 46, 43, 42]
+        full_rgb = np.array(list(media.frames(movie, 64, 36)))
+        for gray in (False, True):
+            with self.subTest(gray=gray):
+                full = np.array(list(media.frames(movie, 64, 36, gray=True))) if gray else full_rgb
+                # Include times inside frames, backwards seeks and repeated reads.
+                selected = list(media.frames(movie, 64, 36, at=times[indices]+.002, gray=gray))
+                np.testing.assert_array_equal(selected, full[indices])
+
+        with patch.object(media, "look", wraps=media.look) as look:
+            reel = Reel(movie)
+            self.addCleanup(reel.frames.close)
+            for k in indices:
+                np.testing.assert_array_equal(reel.at(times[k]+.002), full_rgb[k])
+            self.assertIs(reel.at(times[42]+.002), reel.at(times[42]+.003))
+            np.testing.assert_array_equal(reel.at(info["seconds"]+.002), full_rgb[0])
+            self.assertEqual(look.call_count, 1)
+
+    def test_watch_uses_source_neighbours_and_elapsed_black_time(self):
+        from PIL import Image
+        from studio import watch
+        encode.ffmpeg()
+        movie = self.folder / "watch.mp4"
+        frames = np.full((48, 36, 64, 3), 120, np.uint8)
+        frames[5:10] = 0       # 5 slow frames, 375 ms
+        frames[25:35] = 0      # 10 fast frames, 83 ms
+        frames[35:] = np.arange(1, 14)[:, None, None, None]*16
+        media.run(["-f", "rawvideo", "-pix_fmt", "rgb24", "-s", "64x36", "-framerate", 120,
+                   "-i", "pipe:0", "-vf", "setpts='if(lt(N,23),N*9,188+N)'",
+                   "-fps_mode", "passthrough", "-c:v", "libx264", "-bf", 0, movie],
+                  input=frames.tobytes())
+        reel = watch.Reel(movie)
+        shots = [dict(name="slow", start=0, end=211/120, fade=0),
+                 dict(name="fast", start=211/120, end=reel.seconds, fade=0)]
+        found = watch.pictures(reel, shots, [], 0)
+        black = [(f["shot"], f["at"]) for f in found if f["id"].endswith(" black")]
+        self.assertEqual(black, [("slow", .375)])
+
+        look = self.folder / "near.png"
+        watch.close(movie, look, at=228/120+.001)
+        with Image.open(look) as image:
+            centers = [image.getpixel((320+640*(i%3), 180+360*(i//3))) for i in range(9)]
+        expected = [f[18, 32] for f in media.frames(movie, 64, 36)]
+        np.testing.assert_allclose(centers, expected[36:45], atol=2)
+
+    def test_join_keeps_video_when_subtitles_come_first(self):
+        source = self.folder / "plain.mp4"
+        frames = [np.full((36, 64, 3), i*16, np.uint8) for i in range(12)]
+        encode.write(source, frames, 24, 64, 36)
+        subtitle = self.folder / "words.srt"
+        subtitle.write_text("1\n00:00:00,000 --> 00:00:00,400\nTest\n")
+        other = self.folder / "other.mp4"
+        encode.write(other, frames[::-1], 24, 64, 36)
+        captioned = self.folder / "captioned.mp4"
+        media.run(["-i", other, "-i", subtitle, "-map", "1:s", "-map", "0:v",
+                   "-c:v", "copy", "-c:s", "mov_text", captioned])
+        for i, order in enumerate(([source, captioned], [captioned, source])):
+            with self.subTest(first=order[0].name):
+                movie = self.folder / f"joined-{i}.mp4"
+                media.join(order, movie)
+                self.assertEqual(media.info(movie)["frames"], 24)
+                expected = [f for clip in order for f in media.frames(clip, 64, 36)]
+                np.testing.assert_array_equal(list(media.frames(movie, 64, 36)), expected)
+
+    def test_join_rejects_short_output_even_on_success(self):
+        source = self.folder / "plain.mp4"
+        encode.write(source, [np.zeros((36, 64, 3), np.uint8)]*4, 24, 64, 36)
+        movie = self.folder / "joined.mp4"
+        popen = subprocess.Popen
+
+        def short(args, **kwargs):
+            if str(args[-1]).endswith("joined.mp4"):
+                args = [*args[:-1], "-frames:v", "5", args[-1]]
+            return popen(args, **kwargs)
+
+        with patch.object(subprocess, "Popen", short), self.assertRaisesRegex(RuntimeError, "5 of 8"):
+            media.join([source, source], movie)
+        self.assertFalse(movie.exists())
+        self.assertFalse(list(self.folder.glob(".media-*")))
+
+    def test_join_preserves_frames_with_different_track_clocks(self):
+        def decoded(path):
+            return media.run(["-i", path, "-map", "0:v:0", "-fps_mode", "passthrough",
+                              "-pix_fmt", "rgb24", "-f", "rawvideo", "-"]).stdout
+
+        for codec, ext in (("h264", "mp4"), ("hevc", "mp4"), ("prores", "mov")):
+            with self.subTest(codec=codec), tempfile.TemporaryDirectory(dir=self.folder) as out:
+                shots = []
+                for i, scale in enumerate((1200, 24000)):
+                    source = Path(out) / f"source-{i}.{ext}"
+                    frames = (np.full((36, 64, 3), i*120+j*10, np.uint8) for j in range(12))
+                    encode.write(source, frames, 24, 64, 36, codec)
+                    clip = Path(out) / f"clip-{i}.{ext}"
+                    media.run(["-i", source, "-c", "copy", "-video_track_timescale", scale, clip])
+                    shots.append(clip)
+                self.assertEqual([media.look(p)[2] for p in shots], [1200, 24000])
+                for j, order in enumerate((shots, shots[::-1])):
+                    movie = Path(out) / f"joined-{j}.{ext}"
+                    media.join(order, movie)
+                    info, times, *_ = media.look(movie)
+                    self.assertEqual((info["frames"], info["fps"], info["seconds"]), (24, 24, 1))
+                    np.testing.assert_allclose(times, np.arange(24)/24, atol=1e-6)
+                    self.assertEqual(decoded(movie), b"".join(decoded(path) for path in order))
+
     def test_every_ffmpeg_keeps_the_colour_tags(self):
         """FFmpeg 8 drops primaries and transfer that are only given as output options."""
         for exe in builds():
