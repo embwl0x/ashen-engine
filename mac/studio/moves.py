@@ -69,7 +69,7 @@ class Mover:
     def limb(self, name): return self.f.limbs[self.f.named[name]]
 
     def can(self):
-        have = {"idle", "turn", "hop", "sway"} | ({"look", "nod", "bow"} if self.head else set()) | ({"wave", "cheer", "point"} if self.arms else set()) | ({"flap"} if self.wings else set()) | ({"walk", "run", "dance"} if len(self.legs) > 1 else set())
+        have = {"idle", "turn", "hop", "sway"} | ({"look", "nod", "bow"} if self.head else set()) | ({"wave", "cheer", "point"} if self.arms else set()) | ({"flap", "fly"} if self.wings else set()) | ({"walk", "run", "dance"} if len(self.legs) > 1 else set())
         return [m for m in MOVES if m in have]
 
     # ---- the pieces a move is made of -----------------------------------------------------------
@@ -118,9 +118,9 @@ class Mover:
                 s = self.sided(arm); b = np.sin(7.5*t+i*np.pi*(name == "cheer"))
                 turn.update(self.reach(arm, [(.74*s, .30, .0), ((.26+.27*b)*s, .28, 1), ((.24+.52*b)*s, .22, 1)], w, (0, 1, 0), -.22) if name == "wave" else self.reach(arm, [(.55*s, .2, .9+.1*b), ((.25+.45*b)*s, .2, 1), ((.25+.75*b)*s, .15, 1)], w, (0, 1, 0), .55))
             self.nods(turn, spin(self.ahead*4*np.sin(3.7*t)*w)); hips = spin(self.ahead*1.2*np.sin(3.7*t)*w); shift = np.array([0, 0, -.015*(1-np.cos(7.5*t))*w*(name == "cheer")])
-        elif name == "flap":
+        elif name in ("flap", "fly"):
             for n in self.wings: up = self.ahead*self.sided(n)*w; turn.update({n+(f".{k}" if k else ""): spin(up*(26*np.sin(5.2*t)+6 if k == 0 else (20, 9)[min(k-1, 1)]*np.sin(5.2*t-.75))) for k in range(max(1, len(self.limb(n).joints)-1))})
-            shift = np.array([0, 0, -.03*np.cos(5.2*t)*w])
+            shift, high = np.array([0, 0, -.03*np.cos(5.2*t)*w]), (1.5+.12*np.sin(1.7*t))*w*(name == "fly")
         elif name == "hop":
             u = t/.95 % 1; sink = (ease(0, .16, u)*(1-ease(.16, .28, u))+.75*ease(.70, .78, u)*(1-ease(.78, 1, u)))*w; shift = np.array([0, -.04*sink, -.17*sink]); high = 1.15*max(0., (u-.28)/.44*(1-(u-.28)/.44))*w; self.spine(turn, spin(-self.side*16*sink))
             for arm in self.arms: add(turn, arm, spin(self.side*(-34*sink+70*w*max(0., np.sin(np.pi*np.clip((u-.2)/.6, 0, 1))))))
