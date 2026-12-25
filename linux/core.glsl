@@ -880,18 +880,18 @@ void main() {
     float rim = pow(1.0 - saturate(dot(n, v)), 3.0);
     // Light from all around, light from the emitter and the sky a metal shows
     // stay apart, so that later passes can shade, bounce and mirror them.
+    vec3 surroundings = coreAround(reflect(-v, n), roughness);
     vec3 ambient = view.sunlightAndAmbient.w * sky * base * crease;
 #if ASHEN_SCREEN
     vec3 direct = lit * emitter.energy * (base * nl + spec * nl * 2.8);
     // The planar mirror and surface hooks see this pass before composition.
-    vec3 surroundings = coreAround(reflect(-v, n), roughness);
     vec3 sheen = coreMetalSheen(base, metalness, rim, sky, surroundings) * crease;
 #else
     // Metal has no colour of its own but what it mirrors. The rest is lit as paint is.
     vec3 face = mix(vec3(.04), base, metalness);
     float wide = min(1.0, max(roughness * roughness * roughness * roughness, 2e-5) + min(.18, 2.0 * variance));
     vec3 mirrored = coreMirrored(face, roughness, saturate(abs(dot(n, v))));
-    vec3 around = coreAround(reflect(-v, n), roughness) * crease;
+    vec3 around = surroundings * crease;
 #if ASHEN_PAINT
     float share_ = 1.0;
     ambient *= 1.0 - metalness;
@@ -916,7 +916,9 @@ void main() {
         dir = refract(-v, facing, 1.0 / 1.5);
         vec3 env = mix(view.horizonAndFog.xyz, view.zenithAndTime.xyz, saturate(dir.z));
         through = pow(max(env, vec3(0.0)), vec3(2.2)) * glassFilter(base, optics.z > 0.0 ? optics.z : .006);
-        through = transmission * mix(through, sky, .04 + .96 * pow(1.0 - saturate(abs(dot(n, v))), 5.0));
+        // The planar mirror has no second glass pass. Its Fresnel rim
+        // reflects the local environment, which can be completely dark.
+        through = transmission * mix(through, surroundings, .04 + .96 * pow(1.0 - saturate(abs(dot(n, v))), 5.0));
 #if !ASHEN_SCREEN
         if (seen == 1) through = transmission * coreThrough(p, v, dir, facing, base, optics.z, dot(vNormal, v) < 0.0, roughness, length(fwidth(n)) / max(1e-9, length(fwidth(p))));
 #endif

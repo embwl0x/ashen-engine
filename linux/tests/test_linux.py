@@ -687,31 +687,37 @@ class ScreenLighting(unittest.TestCase):
                 self.assertEqual(builds.call_count, 8)
                 self.assertTrue(sky.read() == clear)
 
-    def test_metal_sheen_needs_light_in_each_channel(self):
+    def test_metal_and_glass_reflections_need_light_in_each_channel(self):
         from ashen_core import Renderer
         from studio.direct import Stage
 
-        def draw(r, env=(0, 0, 0), lamp=False, ambient=0):
+        def draw(r, env=(0, 0, 0), lamp=False, ambient=0, glass=False):
             s = Stage(0, 1)
             s.camera((0, -5, 1.7), (0, 0, .5), 43)
             s.light(power=0, ambient=ambient, fog=0, horizon=env, zenith=env)
             if lamp:
                 s.lamp((-1, -2, 2.5), "#ff0000", power=4)
             for x, rough in ((-1.6, .02), (0, .55), (1.6, 1)):
-                s.add("sphere", "#ffffff", (x, 0, .95), .71, metallic=1, roughness=rough)
+                s.add("sphere", "#ffffff", (x, 0, .95), .71, roughness=rough,
+                      transmission=float(glass), metallic=float(not glass))
             s.water(color="#000000")
             return r.render(s.scene, s.view, shadows=False)
 
-        for mode in ("reflections", "gi"):
+        for mode in ("raster", "reflections", "gi"):
             with self.subTest(mode=mode), Renderer(160, 90, 128, 1, lighting=mode, gi_samples=1,
                                                    subframes=2, bloom=0) as r:
-                # Allow one level of output dither, including in the planar mirror.
-                self.assertLessEqual(draw(r).max(), 1)
-                for image in (draw(r, lamp=True), draw(r, env=(.62, 0, 0))):
-                    self.assertLessEqual(image[..., 1:].max(), 1)
-                    self.assertGreater(image[30, 80, 0], 20)
-                    self.assertGreater(image[71:, :, 0].max(), 20)
-                self.assertGreater(draw(r, ambient=.12)[30, 80, 1], 20)
+                for glass in (False, True):
+                    with self.subTest(glass=glass):
+                        # Allow one level of dither, including in the planar mirror.
+                        self.assertLessEqual(draw(r, glass=glass).max(), 1)
+                        for image in (draw(r, lamp=True, glass=glass), draw(r, env=(.62, 0, 0), glass=glass)):
+                            self.assertLessEqual(image[..., 1:].max(), 1)
+                            if not glass and mode != "raster":
+                                self.assertGreater(image[30, 80, 0], 20)
+                            self.assertGreater(image[:55, :, 0].max(), 20)
+                            self.assertGreater(image[71:, :, 0].max(), 20)
+                if mode != "raster":
+                    self.assertGreater(draw(r, ambient=.12)[30, 80, 1], 20)
                 self.assertEqual(r.ctx.error, "GL_NO_ERROR")
 
     def test_sun_disk_fades_in_sky_and_reflection_panorama(self):
