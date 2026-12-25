@@ -104,7 +104,7 @@ def same(source, more=False):
 def reader(path):
     """What reads a file. Goes up when it learns something, so the next use of a model reads its file again.
     The two renderers keep materials in their own ways, so each has its own number."""
-    return (10 if LOCAL_IMPORT else 11) if Path(path).suffix.lower() in (".gltf", ".glb") else 1
+    return (10 if LOCAL_IMPORT else 13) if Path(path).suffix.lower() in (".gltf", ".glb") else 1
 
 
 def near(path, own):
@@ -271,8 +271,10 @@ def taken_in(path, change, height, name):
         shared = {} if LOCAL_IMPORT and len(paints) > 1 else None
         packed = []
         for k, (q, tile) in enumerate(paints):
-            mask = LOCAL_IMPORT and q["clear"] == "holes"
+            mask = q["clear"] == "holes"
             maps, numbers = paint.pack(q, tile, raw_mask=mask, raw_blend=LOCAL_IMPORT and q["clear"] == "blend")
+            if mask and not LOCAL_IMPORT and maps[0] is not None and maps[0].shape[2] == 4:
+                maps[0] = paint.bleed(maps[0])                   # the Mac mixes colors across the edge of a hole
             saved_paint = paint.store(fresh, k, maps, numbers, shared=shared, samplers=q.get("samplers"))
             if mask:
                 # Test after texture filtering and vertex alpha interpolation.
@@ -286,8 +288,6 @@ def taken_in(path, change, height, name):
     for (q, _), one in zip(paints, packed):
         if q.get("unlit"):
             one["unlit"] = True
-            if not LOCAL_IMPORT:
-                q["notes"].append("made to show its colors in any light. Here it is lit like everything else")
         meta["notes"] += [n for n in dict.fromkeys(f"{q['name']}: {n}" for n in q["notes"]) if n not in meta["notes"]]
     np.savez(fresh/"arrays.npz", **arrays)
     new = {p.name: f"{p.stem}-{token}{p.suffix}" for p in fresh.iterdir()}
