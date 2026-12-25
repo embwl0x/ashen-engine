@@ -80,6 +80,31 @@ def small(stage, parts, want, name, unlit=False, roots=None, coat=None):
     return Piece((p[src] @ TURN.T).astype("f4"), (n[src] @ TURN.T).astype("f4"), sheet.f, mat, sheet.uv, None, None if B is None else B[src], None if W is None else W[src])
 
 
+def outside(parts, cell=350, rim=8):
+    """Which points of each surface can ever be seen past the others. With few triangles a body comes through its clothes, so what lies
+    closed in under them stays away. What shows, and a wide rim of what lies beside it, comes along. `parts` are (positions, normals, triangles)."""
+    lo, hi = np.min([p.min(0) for p, *_ in parts], 0), np.max([p.max(0) for p, *_ in parts], 0); size = float((hi-lo).max())/cell; dims = np.ceil((hi-lo)/size).astype(int)+3
+    at = lambda p: ((p-lo)/size).astype(int)+1; flat = lambda c: (c[..., 0]*dims[1]+c[..., 1])*dims[2]+c[..., 2]; spots, solid = [], []
+    for p, n, f in parts:                                                # one spot for each place and way it faces, and the cells it fills
+        c = at(p); _, back = np.unique(flat(c//2)*343+(np.round(n*3)+3).astype(int) @ [49, 7, 1], return_inverse=True); many = np.bincount(back); mean = lambda v: np.stack([np.bincount(back, v[:, k]) for k in range(3)], 1)/many[:, None]; spots.append((mean(p), unit(mean(n)), back))
+        full = np.zeros(dims.prod(), bool); c = flat(c); full[c] = True; f = np.asarray(f).reshape(-1, 3); f = p[f[np.abs(p[f[:, 0]]-p[f[:, 1]]).max(1) > .5*size]]; solid.append(full)
+        for w in ((0, .5, .5), (.5, .5, 0), (.5, 0, .5), (1/3, 1/3, 1/3)): full[flat(at(np.einsum("ijk,j->ik", f, w)))] = True
+    k = np.arange(64)+.5; z = 1-k/32; r = np.sqrt(1-z*z); ways = np.stack((r*np.cos(k*2.39996), r*np.sin(k*2.39996), z), 1); trees = [cKDTree(q[0]) for q in spots]; keep = []
+    for i, (p, n, back) in enumerate(spots):
+        full = np.any([q for j, q in enumerate(solid) if j != i], 0); clear, under = np.zeros(len(p), int), np.zeros(len(p), bool)
+        for j, (q, *_) in enumerate(spots):                              # close under any of them
+            if j != i: d, near = trees[j].query(p, distance_upper_bound=2*size, workers=-1); have = np.isfinite(d); under[have] |= ((q[near[have]]-p[have])*n[have]).sum(1) > .1*size
+        left = np.flatnonzero(~under)
+        for way in ways:                                                 # one stray line of sight between two cells is not enough
+            left = left[clear[left] < 3]; go = left[n[left] @ way > .15]
+            for far in np.arange(1.5, 40, .4):
+                c = at(p[go]+way*far*size); out = ((c < 0) | (c >= dims)).any(1); clear[go[out]] += 1; go = go[~out]; go = go[~full[flat(c[~out])]]
+                if not len(go): break
+            clear[go] += 1
+        shows = clear > 2; keep.append(((cKDTree(p[shows]).query(p, distance_upper_bound=rim*size, workers=-1)[0] <= rim*size) if shows.any() else shows)[back])
+    return keep
+
+
 def worn(F):
     """The coat of a figure from pictures all round it: places closer together than its points, the way they face and their colour. As `coreWorn` in
     Core.metal does it, without what changes with the side one looks from."""
@@ -230,6 +255,10 @@ class Out:
             B, W = rig.held(tied[n]) if rig else (None, None)
             if S.doc["parts"].get(n, {}).get("grow"): hair.append((m.positions, m.normals, m.surface, B, W, (S.meshes[host].positions, S.meshes[host].normals) if host else None))
             else: solid.append((m.positions, m.normals, m.surface, m.corners, B, W))
+        if self.asked != FULL and len(solid) > 1:
+            for k, seen in enumerate(outside([(*q[:2], q[3]) for q in solid])):
+                if not seen.all(): p, n, s, f, B, W = solid[k]; f = np.asarray(f).reshape(-1, 3); f = f[seen[f].any(1)]; use, f = np.unique(f, return_inverse=True); solid[k] = (p[use], n[use], s[use], f.ravel(), B if B is None else B[use], W if W is None else W[use])
+            solid = [q for q in solid if len(q[3])]
         many = sum(len(q[3])//3 for q in solid); locks = sum(len(S.meshes[n].corners)//3 for n in S.meshes if S.doc["parts"].get(n, {}).get("grow")); grown = [q for q in hair if len(q[0]) > 200000]; roots = tuple(np.concatenate([v[k] for v in [(q[0][::points(q[2])], q[2][::points(q[2]), :3]) for q in grown]]) for k in (0, 1)) if grown else None; full = self.asked == FULL; want = self.asked or WANT+(STRANDS if hair else 0); mine = FULL if full else min(locks, max(want//2, want-many)); pieces = []
         if solid: pieces.append(("", small(stage, solid, FULL if full else max(500, want-mine), name, roots=roots)))
         if hair: pieces.append(("_hair", tresses(stage, hair, mine, name+"_hair")))
