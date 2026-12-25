@@ -54,7 +54,8 @@ layout(std140) uniform CoreView {
     vec4 level[4];         // each sun map's scale XY and offset XY, from the whole scene down to what stands close
     CoreLamp lamps[64];
     vec4 shade[65];        // where a lamp drew its shadows from, w = its first map or -1. The last is the area light
-    vec4 shades;           // lamp maps in a row, how much of a lamp's width is left to soften, near limit and far plane
+    // For mixed radii, the nearest distance is the lower bound across lights.
+    vec4 shades;           // lamp maps in a row, how much of a lamp's width is left to soften, nearest and farthest metre
 } view;
 
 //// fragment
