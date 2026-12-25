@@ -292,6 +292,46 @@ class ImportedModels(unittest.TestCase):
                 with patch.object(paint, "veil", veil):
                     self.assertEqual(len(ranges(renderer, pose(.3))), 4)
 
+    def test_plain_palette_keeps_texture_and_coverage_boundaries(self):
+        from copy import copy
+        from ashen_core import Renderer
+        from ashen_core.renderer import SOURCE, _paint_runs
+        from studio import models
+        from studio.direct import Stage
+        from studio.paint import Paint
+        name, _ = models.take_in(panel(self.folder))
+        mesh = next(iter(models.load(name).meshes.values()))
+
+        def stage(mixed):
+            s = Stage(0, 1)
+            s.camera((0, -6, .6), (0, 0, .6), 40)
+            for i in range(6):
+                part = copy(mesh)
+                if i != 2 and mixed:
+                    numbers = mesh.paint.numbers.copy()
+                    numbers[:3] = [.1+i*.12, .3, .9-i*.15]
+                    numbers[4:6] = [.1+i*.15, i%2]
+                    numbers[8:11] = [.02*i, 0, 0]
+                    if i == 4:
+                        numbers[3], numbers[11] = .4, 2
+                    part.paint = Paint([None]*4, numbers)
+                s.add(part, "#ffffff", (i-2.5, 0, 0), scale=.45)
+            return s
+
+        mixed, textured = stage(True), stage(False)
+        poses = (mixed, textured, mixed)
+        for lighting in ("raster", "gi"):
+            options = dict(lighting=lighting, subframes=2, gi_samples=1)
+            with Renderer(160, 90, 128, 1, source=SOURCE.read_bytes(), **options) as r:
+                reference = [r.render(s.scene, s.view) for s in poses]
+            with Renderer(160, 90, 128, 1, **options) as r:
+                g = r._geometry(mixed.scene, True)
+                draws = list(_paint_runs(g.paint, ~g.glass, g.starts, g.sizes))
+                self.assertEqual([count for _, _, count in draws], [12, 6, 6, 6, 6])
+                np.testing.assert_array_equal(g.caster_paint, [-1, -1, -1, -1, 4, -1])
+                for s, expected in zip(poses, reference):
+                    np.testing.assert_array_equal(r.render(s.scene, s.view), expected)
+
     def test_maps_change_shading(self):
         from ashen_core import Renderer
         from studio import models

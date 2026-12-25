@@ -478,6 +478,15 @@ class Renderer:
         first = vertices[starts]
         clear = (np.where(first[:, 15] < 0, -1 - first[:, 15], first[:, 15]).astype(np.uint32) % 256) / 255
         paints, extra = [getattr(item.mesh, "paint", None) for item, _ in items], None
+        # Opaque untextured materials have two unused UV coordinates. Store
+        # a row number there so adjacent materials can share a surface draw.
+        palette = {}
+        if self._batch_paint and len(paints) > 1:
+            for paint in paints:
+                if paint is not None and not paint.veil and all(a is None for a in paint.pictures):
+                    palette.setdefault(id(paint), len(palette))
+            if not 2 <= len(palette) <= self.ctx.info["GL_MAX_TEXTURE_SIZE"]:
+                palette.clear()
         if any(paints):
             extra = np.zeros((len(vertices), 3), "f4")
             # A swarm repeats the same UV and vertex color rows. Expand
@@ -489,6 +498,8 @@ class Renderer:
                     mesh = item.mesh
                     rows = mesh.wrap[mesh.corners] if mesh.corners is not None else mesh.wrap
                     extra[start:end].reshape(count, size, 3)[:] = rows
+                    if id(paint) in palette:
+                        extra[start:end, 0] = palette[id(paint)]
                 start = end
         # Adjacent opaque parts can share a draw even with different transforms
         # and tints. Alpha coverage uses gl_PrimitiveID, so keep its boundaries.
@@ -497,6 +508,8 @@ class Renderer:
             if paint is not None:
                 merge = self._batch_paint and not paint.veil and k > 0 and paint is paints[k-1]
                 keys[k] = keys[k-1] if merge else k
+                if id(paint) in palette:
+                    keys[k] = len(paints)
         paint_keys = keys[owner]
         painted = paint_keys >= 0
         # Only cutouts need texture lookups for shadows. Classify once per
@@ -519,7 +532,7 @@ class Renderer:
             sun = _Sun(low[casts].min(axis=0), high[casts].max(axis=0), spheres * casts[:, None], sizes / 3 * casts)
         layout = ("2f 4f1", "wrap", "ink") if extra is not None else None
         geometry = SimpleNamespace(upload=(vertices, extra), extra=layout, starts=starts, sizes=sizes, casts=casts, glass=glass, shiny=shiny,
-                                   paint=paint_keys, paints=paints, caster_paint=caster_paint, spheres=spheres, sun=sun,
+                                   paint=paint_keys, paints=paints, palette=palette, caster_paint=caster_paint, spheres=spheres, sun=sun,
                                    shades=casts & (clear < .5))
         self._geometry_key, self._packed = key, geometry if stamp is not None else None
         return geometry
@@ -611,6 +624,12 @@ class Renderer:
             return obj
 
         self._load_paints(geometry.paints)
+        if geometry.palette:
+            table = np.empty((len(geometry.palette), 12), "f4")
+            for paint in geometry.paints:
+                if id(paint) in geometry.palette:
+                    table[geometry.palette[id(paint)]] = paint.numbers[:12]
+            self._palette = own(ctx.texture((3, len(table)), 4, table, dtype="f4"))
         self._vaos = {}
         # ModernGL takes contiguous arrays through the buffer protocol.
         # Keep them until all VAOs succeed so a failed upload can be retried.
@@ -630,7 +649,7 @@ class Renderer:
                     self._vaos[name+" paint"] = own(ctx.vertex_array(self._program(name+" paint"), content+wrap, skip_errors=True))
         # A cached pose reuses these GPU buffers. Only the draw ranges,
         # materials and lighting bounds are needed on the CPU from here.
-        geometry.upload = None
+        geometry.upload = geometry.palette = None
         self._loaded = geometry
 
     def _bind_paint(self, name, paint):
@@ -664,9 +683,16 @@ class Renderer:
         if geometry.extra is not None and keys is not None:
             bound = None
             for k, first, count in _paint_runs(keys, chosen, geometry.starts, geometry.sizes):
-                paint = geometry.paints[k]
+                # The key just past the paint list denotes the shared table.
+                packed = k == len(geometry.paints)
+                paint = self._palette if packed else geometry.paints[k]
                 if paint is not bound:
-                    self._bind_paint(name, paint)
+                    if packed:
+                        self._palette.use(UNITS["paintMap"])
+                    else:
+                        self._bind_paint(name, paint)
+                    if name == "surface" and self._batch_paint:
+                        _set(self.programs["surface paint"], "usePalette", packed)
                     bound = paint
                 self._vaos[name+" paint"].render(vertices=count, first=first)
         plain = keys < 0 if keys is not None else chosen

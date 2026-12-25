@@ -607,6 +607,7 @@ in vec2 wrap;
 in vec4 ink;
 out vec2 vWrap;
 out vec4 vInk;
+flat out float vPaletteRow;
 #endif
 out vec3 vWorldPoint;
 out vec3 vNormal;
@@ -644,6 +645,7 @@ void main() {
     vLocal = local;
 #if ASHEN_PAINT
     vWrap = wrap;
+    vPaletteRow = wrap.x;
     vInk = vec4(pow(ink.rgb, vec3(2.2)), ink.a);
 #endif
     vLightClip = view.sunMatrix * p;
@@ -677,6 +679,8 @@ uniform vec2 targetSize;
 #if ASHEN_PAINT
 in vec2 vWrap;
 in vec4 vInk;
+flat in float vPaletteRow;
+uniform bool usePalette;
 uniform sampler2D paintMap, finishMap, normalMap, glowMap;
 uniform bool hasNormalMap;
 uniform vec4 paintColor, paintMatter, paintLight;
@@ -770,18 +774,30 @@ void main() {
     vec3 facet = normalize(cross(px, py) + vec3(1e-20));
     if (dot(facet, v) < 0.0) facet = -facet;
 #if ASHEN_PAINT
-    // Many samples add up to a finer picture than one of them could hold.
+    // A flat row index keeps the same material even at multisample edges.
     float bias = -.5 * log2(clamp(view.shutter.w, 1.0, 8.0));
-    vec4 look = texture(paintMap, vWrap, bias) * paintColor * vInk;
-    vec3 finish = texture(finishMap, vWrap, bias).rgb;
+    vec4 look;
+    vec3 finish = vec3(1.0);
+    if (usePalette) {
+        int row = int(vPaletteRow);
+        look = texelFetch(paintMap, ivec2(0, row), 0) * vInk;
+        vec4 matter = texelFetch(paintMap, ivec2(1, row), 0);
+        roughness = clamp(matter.x, .03, 1.0);
+        metalness = matter.y;
+        aglow = texelFetch(paintMap, ivec2(2, row), 0).rgb;
+    } else {
+        // Many samples add up to a finer picture than one of them could hold.
+        look = texture(paintMap, vWrap, bias) * paintColor * vInk;
+        finish = texture(finishMap, vWrap, bias).rgb;
+        roughness = clamp(finish.r * paintMatter.x, .03, 1.0);
+        metalness = finish.g * paintMatter.y;
+        crease = mix(1.0, finish.b, paintMatter.z);
+        aglow = texture(glowMap, vWrap, bias).rgb * paintLight.rgb;
+    }
     base *= look.rgb;
-    roughness = clamp(finish.r * paintMatter.x, .03, 1.0);
-    metalness = finish.g * paintMatter.y;
-    crease = mix(1.0, finish.b, paintMatter.z);
-    aglow = texture(glowMap, vWrap, bias).rgb * paintLight.rgb;
     // Thin things have one surface for both sides. Turn it to whoever looks.
     if (dot(n, facet) < 0.0) n = -n;
-    if (hasNormalMap) {
+    if (!usePalette && hasNormalMap) {
         vec3 bump = texture(normalMap, vWrap, bias).xyz * 2.0 - 1.0;
         bump.y *= -paintMatter.w;  // image rows point down
         vec2 ux = dFdx(vWrap), uy = dFdy(vWrap);
@@ -791,7 +807,7 @@ void main() {
         if (scale > 1e-20)
             n = normalize((t*bump.x + s*bump.y)*inversesqrt(scale)*sign(dot(a,px)) + n*max(.05, bump.z));
     }
-    if (paintLight.w > .5) {
+    if (!usePalette && paintLight.w > .5) {
         float solid = saturate(look.a);
         // Glass is clearest looked straight through, and turns to a mirror at a slant.
         if (paintLight.w > 1.5 && solid > .02)
