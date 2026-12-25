@@ -157,5 +157,5 @@ Call `ashen_film` with `{"film": "harbor"}` and follow `next`. The sheet comes b
 - Films work the same on [Linux](https://github.com/embwl0x/ashen-engine/blob/main/LINUX.md), with the fonts of that computer. Pictures become shots on a Mac only.
 - Up to five helpers draw at once, each a process of its own. `--stop` ends them and keeps what is finished. They end by themselves when the film is done.
 - Pieces are kept in the film's `pieces` folder. Delete that folder to win the space back. The film can be drawn again from its shots.
-- The finished sound is set to about −14 LUFS, where most sites play films. Turn `music` or `effects` down in `sound` and that part gets quieter, while the rest stays as loud as it was.
+- The finished sound is set to about −14 LUFS, where most sites play films. Turn `music` or `effects` down in `sound` and that part gets quieter, while the rest stays as loud as it was. Up to `2` brings it forward.
 - The engine never replaces a movie that it did not make.

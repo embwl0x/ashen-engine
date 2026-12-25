@@ -68,7 +68,7 @@ Speech uses the default installed macOS voice through `say`. Give a line `"voice
 | `effects` | Only the cues, musical parts, dialogue and clips you specify. |
 | `off` | Render silently, including Python shots with a score. Omit all other audio options. |
 
-A plain JSON render is silent. With no audio direction, `score` uses `auto` and `sound` uses `cinematic`. Providing cues, parts, dialogue or clips alone selects `effects`. Set an explicit soundtrack to layer them over a preset. Use `--music` and `--effects` from 0 to 1 for generated levels. Both default to 1. Set `--sound-seed` to vary the performance, default 633.
+A plain JSON render is silent. With no audio direction, `score` uses `auto` and `sound` uses `cinematic`. Providing cues, parts, dialogue or clips alone selects `effects`. Set an explicit soundtrack to layer them over a preset. Use `--music` and `--effects` from 0 to 2 for generated levels. Both default to 1. Set `--sound-seed` to vary the performance, default 633.
 
 Automatic accents use changes in small grayscale frames sampled eight times per second. A flash can count as a cut. The engine skips automatic cues within 0.55 seconds of explicit ones. For exact timing, choose `cinematic` and mark the beats yourself. Timelines run from 0.01 to 3600 seconds. Long scores crossfade between movements, so preset themes can recur.
 

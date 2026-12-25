@@ -837,14 +837,19 @@ def track(film, plan, cues):
             blocks = sound.layer(blocks, bare(cues), 1, 633, round(film.seconds*sound.RATE))
         return sound.limited(sound.finish(blocks, dict(seconds=film.seconds, dialogue=spoken)) if spoken else blocks)
     cuts = [s["start"]/film.fps for s in film.shots[1:]]
-    whole = list(sound.mixed(dict(plan), cuts))
+    parts = {"music": [], "effects": []}
+    whole = list(sound.mixed(dict(plan), cuts, parts=parts))
     if isinstance(film.doc.get("sound"), str):
         return sound.limited(whole)
     from .watch import heavy, overall
     # As loud as films online, unless that asks for more than a quiet piece can bear. That goes by the mix at its normal
-    # strength, so music or effects that are turned down stay down.
-    usual = whole if min(plan.get("music", 1), plan.get("effects", 1)) == 1 else list(sound.mixed(dict(plan, music=1, effects=1), cuts))
-    lift = 10**(min(9, -14.5-overall(heavy(usual, sound.RATE)))/20) if any(b.any() for b in usual) else 1
+    # strength, so music or effects that are turned down stay down. What is turned up only moves ahead of the rest.
+    usual = whole
+    for part, level in ((parts[k], plan.get(k, 1)) for k in parts):
+        if part and 0 < level < 1:
+            usual = [b+p*np.float32(1/level-1) for b, p in zip(usual, part)]
+    loud = max(overall(heavy(mix, sound.RATE)) for mix in ((whole,) if usual is whole else (whole, usual)))
+    lift = 10**(min(9, -14.5-loud)/20) if any(b.any() for b in whole) else 1
     return sound.limited(b*np.float32(lift) for b in whole)
 
 
