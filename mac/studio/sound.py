@@ -138,8 +138,11 @@ def plan(args, seconds, default="auto", original=False):
         text = line["text"]
         if not text.strip() or not text.isprintable() or len(text)>320 or "[" in text or "]" in text:
             raise Problem(f"dialogue.{i}.text","Use 1 to 320 printable characters without square brackets")
-        if line["at"]+line["duration"]>seconds+1e-9:
+        over = line["at"]+line["duration"]-seconds
+        if over>1/24:
             raise Problem(f"dialogue.{i}.duration",f"End this phrase by {seconds:g} seconds")
+        if over>0:                                    # a film ends on a whole frame, a little before the scene may
+            data["dialogue"] = [dict(line,duration=line["duration"]-over) if k==i else other for k,other in enumerate(data["dialogue"])]
     if data.get("dialogue"):
         if not os.access(SAY,os.X_OK):
             raise Problem("dialogue","Use macOS with an installed speech voice")

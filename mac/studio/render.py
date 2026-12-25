@@ -224,9 +224,6 @@ def render(shot, action, args, revision, *, renderer_type=Renderer, writer=strea
         default = getattr(shot,"soundtrack",None)
         if default is not None and "soundtrack" not in audio_args:
             audio_args = {**sound.defaults(default),**audio_args}
-        if audio_args.get("dialogue"):                # a phrase that fits the scene ends with its last frame
-            audio_args["dialogue"] = [dict(line,duration=count/fps-line["at"]) if count/fps<line["at"]+line["duration"]<=duration+1e-9 else line
-                                      for line in audio_args["dialogue"]]
         if audio_args:
             music = sound.plan(audio_args,count/fps)
             if music:
