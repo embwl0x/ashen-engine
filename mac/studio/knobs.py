@@ -51,7 +51,7 @@ def found(pictures, views, face, inside, tell=lambda *a: None, most=3):
     lo, hi = np.r_[mid[0]-3, mid[1]+3, mid[2]-7, np.log(np.array([.48, .55, .55])*wide), -.6], np.r_[mid[0]+3, mid[1]+18, mid[2]+13, np.log(np.array([1.02, 1.1, 1.1])*wide), .6]; x = np.r_[mid+[0, 9, 4], np.log(np.array([.68, .78, .75])*wide), 0]
     span = lambda x: np.min([passed(s, O, W) for s in shapes(x)], 0)
     def fit(x, alone=False):
-        n = (len(x)-HEAD)//KNOB; a = np.r_[lo, [*(mid+[-25, -8, 0]), np.log(.18*wide), -.2]*n]; b = np.r_[hi, [*(mid+[25, 35, 32]), np.log(.49*wide), .2]*n]
+        n = (len(x)-HEAD)//KNOB; a = np.r_[lo, [*(mid+[-25, -8, 0]), np.log(.18*wide), -.2]*n]; b = np.r_[hi, [*(mid+[25, 35, 32]), np.log(.53*wide), .2]*n]
         r = least_squares(lambda x: weigh(np.tanh(span(x)/SOFT)-want, alone), np.clip(x, a+1e-3, b-1e-3), bounds=(a, b), loss="soft_l1", f_scale=.3, x_scale=np.r_[1, 1, 1, .1, .1, .1, .1, [1, 1, 1, .1, .2]*n], diff_step=1e-4, max_nfev=40); return r.x, r.cost
     weigh = lambda e, alone: np.where(e < 0, 4*e, .5*e) if alone else e      # a head by itself stays inside every outline, and what stands on it may stick out
     x = fit(x, True)[0]; cost = first = .5*(2*.3**2*(np.sqrt(1+((np.tanh(span(x)/SOFT)-want)/.3)**2)-1)).sum(); tell("the head", x[:3].round(1), np.exp(x[3:6]).round(1)); p = inside[inside[:, 2] > low]
@@ -60,7 +60,7 @@ def found(pictures, views, face, inside, tell=lambda *a: None, most=3):
         if len(left) < 100: break
         thick = cKDTree(left).query_ball_point(left[::7], .2*wide, return_length=True); y, c = fit(np.r_[x, left[::7][np.argmax(thick)], np.log(.33*wide), 0]); tell("a knob", y[-KNOB:-2].round(1), "wide", round(float(2*np.exp(y[-2])), 1), "off", round(float(c/cost), 2))
         r = np.exp(y[-2]); ball = y[-KNOB:-2]; hangs = ball[2]-r < low+1 or float(outside(shapes(y)[0], ball[None])[0]) > r+.5      # a ponytail or a braid goes on below, and is held by what a cut would take
-        if c > .7*cost or hangs: break
+        if c > .85*cost or hangs: break
         x, cost = y, c
     if len(x) == HEAD: return None
     off = np.abs(span(x)[np.abs(A) < .3]).mean(); tell("knobs", (len(x)-HEAD)//KNOB, "off", round(float(off), 2), "cost", round(float(cost/first), 2)); return shapes(x)

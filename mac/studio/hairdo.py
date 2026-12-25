@@ -1,0 +1,248 @@
+"""A real head and real hair from pictures of a person from several sides.
+
+The head is Ashen's own person, stretched until its face is the one in the pictures, so there is skin under the
+fringe and behind the ears. The hair is a thing of its own on top: found in every picture by its fine lines, held by
+all outlines at once, grown strand by strand along the way it runs, with every loose lock where the pictures agree."""
+from __future__ import annotations
+from concurrent.futures import ThreadPoolExecutor
+from dataclasses import dataclass
+import numpy as np
+from scipy.interpolate import RBFInterpolator
+from scipy.ndimage import binary_closing, distance_transform_edt as beyond, gaussian_filter as blur, label, map_coordinates
+from scipy.sparse import csr_matrix
+from scipy.sparse.csgraph import connected_components, dijkstra
+from scipy.spatial import cKDTree
+
+GREY = np.array([.3, .5, .2])
+FINE, BUSY = .014, .55                           # hair has about ten times the fine light and dark of skin
+STEP = .2                                        # how fine the solid of the hair is, in centimetres
+LOOSE = .8                                       # what is thinner than twice this is a loose lock and no part of the solid
+BROWS, EYES, NOSE, MOUTH = slice(0, 12), slice(12, 24), slice(24, 48), slice(48, 68)      # the marks in around.FACE
+RUNS = (0, 1, 3, 4, 6, 7, 9, 10)                 # marks along a brow that go on to the next one
+straight = lambda c: np.where(c < .04045, c/12.92, ((c+.055)/1.055)**2.4)
+unit = lambda v: v/np.maximum(np.linalg.norm(v, axis=-1, keepdims=True), 1e-9)
+
+
+@dataclass
+class Seen:
+    """What one close picture says."""
+    view: object
+    rgb: np.ndarray
+    own: np.ndarray                              # the person
+    hair: np.ndarray
+    size: float                                  # dots in a centimetre
+    skin: np.ndarray                             # how far away the bare head is, for every other dot
+
+
+def sample(a, px, order=1):
+    return map_coordinates(a, [px[:, 1]-.5, px[:, 0]-.5], order=order, mode="nearest")
+
+
+def nearest(view, p, shape, step):
+    """How far away the nearest of some places is in every cell of a picture, and each place's own cell and distance."""
+    tall, wide = shape[0]//step+1, shape[1]//step+1; i = np.floor(view(p)/step).astype(int); far = (p-view.mid) @ view.turn[1]; ok = ((i >= 0) & (i < [wide, tall])).all(1)
+    D = np.full((tall, wide), 1e3, "f4"); np.minimum.at(D, (i[ok, 1], i[ok, 0]), far[ok]); return D, np.clip(i, 0, [wide-1, tall-1]), far, ok
+
+
+def head(face, marks, pictures, views, seed=1):
+    """The plain person's skin from the collar up, with the face of the pictures: places, the way they face, and corners."""
+    from . import around, human, sculpture, visage
+    parts = {k: v for k, v in sculpture.PERSON["parts"].items() if k in ("skin", "eyes", "lashes")}; built = sculpture.build({"parts": parts, "measures": {"smile": .16}}).made; own = lambda q: q.astype(float)-visage.MIDDLE-[0, 0, human.EYES]
+    p, _, _, corners = built["skin"][:4]; p = own(p); keep = p[:, 2] > -17; f = corners.reshape(-1, 3); f = (np.cumsum(keep)-1)[f[keep[f].all(1)]]; p = p[keep]
+    plain, *_ = visage.plain(); bent, _, on = visage.bent(face, marks, pictures, views); bent, on = bent[:len(plain)], on[:len(plain)] > .3
+    a, b = around.FACE-around.FACE.mean(0), face-face.mean(0); U, D, V = np.linalg.svd(b.T @ a); R = U @ np.diag([1, 1, np.sign(np.linalg.det(U @ V))]) @ V; size = D.sum()/(a*a).sum()
+    put = lambda q: size*(q-around.FACE.mean(0)) @ R.T+face.mean(0)
+    base = put(plain)[on]; moved = bent[on]-base; one = lambda q: np.c_[q, np.ones(len(q))]; broad = np.linalg.lstsq(one(base), moved, rcond=None)[0]
+    i = np.random.default_rng(seed).choice(len(base), min(500, len(base)), replace=False); fine = RBFInterpolator(base[i], moved[i]-one(base[i]) @ broad, kernel="linear", smoothing=.05, neighbors=60)
+    by = cKDTree(base)
+
+    def carry(p):
+        """Take something along that belongs to the plain head. Past the face its shape fades into the plain one."""
+        q = put(p); away = by.query(q, workers=-1)[0][:, None]; near = away[:, 0] < 11; q2 = q+one(q) @ broad*np.exp(-(away/14)**2); q2[near] += fine(q[near])*np.exp(-(away[near]/4)**2); return q2
+    q2 = carry(p); ears = (np.abs(p[:, 0]) > 7.3) & (p[:, 2] > -4) & (p[:, 2] < 5) & (p[:, 1] > 8)
+    n = np.zeros_like(q2); c = np.cross(q2[f[:, 1]]-q2[f[:, 0]], q2[f[:, 2]]-q2[f[:, 0]])
+    for k in range(3): np.add.at(n, f[:, k], c)
+    more = {}
+    for k in ("eyes", "lashes"):
+        a, turned, look_, order = built[k][:4]; more[k] = (carry(own(a)), turned @ R.T, look_, order)
+    return q2, unit(n), f, ears, more
+
+
+def look(q, view, skin, normals, brow):
+    """Find the hair in a picture. Its colour says little, the fine lines in it everything."""
+    s = float(np.exp(view.v[3])); own = q.mask > .5; y = q.rgb.astype(float) @ GREY; w = blur(own.astype(float), .12*s)+1e-3; lines = np.abs(y-blur(y*own, .12*s)/w)/np.maximum(y, .03) > FINE
+    hair = own & (blur((lines & own).astype(float), .22*s)/(blur(own.astype(float), .22*s)+1e-3) > BUSY)
+    r = int(.35*s); gy, gx = np.mgrid[-r:r+1, -r:r+1]; full = binary_closing(np.pad(hair, r), structure=gy*gy+gx*gx <= r*r)[r:-r, r:-r]; hair |= own & full & (np.arange(q.tall)[:, None] < view(brow[None])[0, 1]-s)      # a wide shine has no lines
+    c = normals @ view.eye > 0; return Seen(view, q.rgb, own, hair, s, nearest(view, skin[c], own.shape, 2)[0])
+
+
+def covered(seen, face, skin, normals, corners, ears):
+    """How much of the bare head has hair over it, by what the pictures that look straight at each place show there."""
+    yes, all_ = np.zeros(len(skin)), np.zeros(len(skin))
+    for q in seen:
+        px = q.view(skin); w = np.clip((normals @ q.view.eye-.3)/.7, 0, 1)**3*((skin-q.view.mid) @ q.view.turn[1] < sample(q.skin, px/2, 0)+.4)*((px > 1) & (px < np.array(q.own.shape)[::-1]-2)).all(1); yes += w*sample(blur(q.hair.astype("f4"), .12*q.size), px); all_ += w
+    out = np.where(all_ > .05, yes/np.maximum(all_, 1e-6), .5); near = lambda p, r: cKDTree(p).query(skin, workers=-1)[0] < r; brows = np.concatenate([np.linspace(face[i], face[i+1], 6) for i in RUNS])
+    known = near(face[EYES], 1.5) | near(brows, .7); out[known | near(face[24:32], 2.2) | near(face[MOUTH], 1.8)] = 0; by = cKDTree(skin).query(skin, 16, workers=-1)[1]
+    for _ in range(6): out = out[by].mean(1)
+    out[ears] = np.clip((out[ears]-.6)*2.5, 0, 1)                       # an ear has lines of its own
+    out[known | (all_ < .05) & (skin[:, 1] < face[:, 1].mean()+6)] = 0; e = corners[:, [0, 1, 1, 2]].reshape(-1, 2); e = e[(out[e] > .4).all(1)]; name = connected_components(csr_matrix((np.ones(len(e)), e.T), (len(skin),)*2), directed=False)[1]
+    return np.where(name == name[skin[:, 2].argmax()], out, 0)          # hair goes on from the crown. Glasses and shade do not
+
+
+class Solid:
+    """The room the hair takes up, as how far each place of a grid lies outside it."""
+
+    def __init__(self, low, high):
+        self.low, self.n = np.asarray(low, float), np.ceil((np.asarray(high)-low)/STEP).astype(int); self.at = np.stack(np.meshgrid(*[a+(np.arange(k)+.5)*STEP for a, k in zip(self.low, self.n)], indexing="ij"), -1).reshape(-1, 3); self.far = None
+
+    def settle(self, far): self.far = blur(far.reshape(self.n), .7).astype("f4"); self.slope = np.stack(np.gradient(self.far, STEP), -1).astype("f4")
+    def _at(self, a, p): return map_coordinates(a, ((p-self.low)/STEP-.5).T, order=1, mode="nearest")
+    def outside(self, p): return self._at(self.far, p)
+    def out(self, p): return unit(np.stack([self._at(self.slope[..., k], p) for k in range(3)], -1))
+
+    def surface(self):
+        p = self.at[(np.abs(self.far) < .8*STEP).ravel()]
+        for _ in range(3): p = p-self.out(p)*self.outside(p)[:, None]
+        return p
+
+
+def body(seen, pictures, views, face, skin, normals, cover, pool, tell):
+    """The solid all pictures allow, with the buns freed from what lies between them."""
+    from . import knobs
+    top, low = face[:, 2].max(), face[:, 2].min(); S = Solid([-15, -12, low-4], [15, 30, top+17])
+
+    def bound(k):
+        q, v = seen[k], views[k]; px = v(S.at); edge = sample(knobs.outline(pictures[k], v, LOOSE).astype("f4"), px); hair = sample(((beyond(~q.hair)-beyond(q.hair))/q.size).astype("f4"), px)
+        skin_ = sample(q.skin, px/2, 0); before = (skin_ < 900) & ((S.at-v.mid) @ v.turn[1] < skin_-.25); return np.where(before, np.maximum(hair, edge), edge).astype("f4")      # before the skin a picture shows whether it is there
+    keys = list(seen); C = np.stack(list(pool.map(bound, keys))); C = np.partition(C, (len(keys)-3, len(keys)-2), 0); far = .5*(C[-2]+C[-3]); del C      # one picture alone may be off
+    near = np.flatnonzero(far < .6); q = S.at[near]; j = cKDTree(skin).query(q, workers=-1)[1]; over = ((q-skin[j])*normals[j]).sum(1); f = far[near]; f = np.where(over < 2.6, np.maximum(f, (.5-cover[j])*2.2*np.clip((2.6-over)/1.2, 0, 1)), f)
+    eyes = (cKDTree(np.concatenate((face[EYES], face[32:35]))).query(q)[0] < 2.6) & (q[:, 1] < face[EYES][:, 1].max()+.6) & (q[:, 2] < face[BROWS][:, 2].max()+.5); far[near] = np.where(eyes, np.maximum(f, .6), f)      # glasses stand here
+    some = S.at[::3]; hull = np.partition(np.stack(list(pool.map(lambda k: sample(knobs.outline(pictures[k], views[k], knobs.CURLS).astype("f4"), views[k](some)), keys))), len(keys)-2, 0)[-2]
+    stands = knobs.found({k: pictures[k] for k in keys}, views, face, some[hull < 0], tell)
+    if stands:
+        i = np.flatnonzero(far < .6); p = S.at[i]; a, b = knobs.outside(stands[0], p)-.9, np.min([knobs.outside(s, p) for s in stands[1:]], 0); t = np.clip(.5+.5*(a-b), 0, 1); both = a+(b-a)*t-.5*t*(1-t)
+        w = np.clip((p[:, 2]-face[:, 2].mean()+2)/3, 0, 1)*np.clip((p[:, 1]-face[:, 1].mean()-3)/9, 0, 1); f = np.maximum(far[i], both-3*(1-w)); far[i] = np.where(b < 1, np.minimum(f, np.maximum(b, f-.6)), f)
+    name, _ = label(far.reshape(S.n) < 0); most = np.bincount(name[name > 0]).argmax() if name.any() else 0; S.settle(np.where((name == most) | (name == 0), far.reshape(S.n), .6)); return S, stands
+
+
+def runs(q, p, n):
+    """Which way the hair runs in a picture at places on its solid, as the plane that way lies in, and how well it is seen."""
+    v, s = q.view, q.size; y = q.rgb.astype(float) @ GREY; m = blur(q.hair.astype(float), .05*s); T = 0
+    for a, b in ((.03, .10), (.06, .18)):
+        gx, gy = blur(y, a*s, order=(0, 1)), blur(y, a*s, order=(1, 0)); t = np.stack([blur(c*q.hair, b*s) for c in (gy*gy, -gx*gy, gx*gx)], -1); T = T+t/(t[..., 0]+t[..., 2]+1e-7)[..., None]
+    sure = np.hypot(T[..., 0]-T[..., 2], 2*T[..., 1])/(T[..., 0]+T[..., 2]+1e-6); twice = np.arctan2(2*T[..., 1], T[..., 0]-T[..., 2]); px = v(p); D, i, far, ok = nearest(v, p, y.shape, 3); facing = n @ v.eye
+    way = .5*np.arctan2(sample(np.sin(twice), px), sample(np.cos(twice), px)); w = ok*(far < D[i[:, 1], i[:, 0]]+.45)*sample(m, px)**2*np.clip((facing-.15)/.85, 0, 1)**3
+    return unit(np.cross(np.cos(way)[:, None]*v.turn[0]-np.sin(way)[:, None]*v.turn[2], v.eye)), w*(.15+sample(sure, px)), w*np.clip((facing-.35)/.65, 0, 1)**2
+
+
+class Coat:
+    """The surface of the hair: which way it runs and what colour it has everywhere."""
+
+    def __init__(self, S, seen, skin, normals, cover, pool):
+        p = S.surface(); j = cKDTree(skin).query(p, workers=-1)[1]; over = ((p-skin[j])*normals[j]).sum(1); p = p[(over > -.15) & ~((cover[j] < .35) & (over < .7))]      # not inside the head, nor on bare skin
+        e = cKDTree(p).query_pairs(.45, output_type="ndarray"); name = connected_components(csr_matrix((np.ones(len(e)), e.T), (len(p),)*2), directed=False)[1]; p = p[name == np.bincount(name).argmax()]; n = S.out(p); self.p, self.n, self.tree, self.seen = p, n, cKDTree(p), seen
+        X = list(pool.map(lambda q: runs(q, p, n), seen)); G, W = np.stack([x[0] for x in X]), np.stack([x[1] for x in X]); self.shown = np.stack([x[2] for x in X]); W = W*(W > .35*W.max(0)); trust = W.max(0)
+        A = np.einsum("vp,vpi,vpj->pij", W, G, G)/np.maximum(W.sum(0), 1e-6)[:, None, None]+1.5*np.einsum("pi,pj->pij", n, n); way = np.linalg.eigh(A)[1][..., 0]; d, by = self.tree.query(p, 24, workers=-1); w = np.exp(-(d/.35)**2)*(trust[by]+.01)
+        for _ in range(6): way = np.linalg.eigh(np.einsum("pk,pki,pkj->pij", w, way[by], way[by])-3*np.einsum("pi,pj->pij", n, n)*w.sum(1)[:, None, None])[1][..., 2]      # neighbours agree on the way, whichever end is the root
+        self.way = way; self.tone = self.colours()
+
+    def colours(self):
+        """Every place in the colour of the pictures that see it straightest. An outline that glows is left out."""
+        usual = [np.median(straight(q.rgb[q.hair & (beyond(q.own) > 1.2*q.size)][::7]), 0) for q in self.seen]; ref = np.median(usual, 0); best = np.argsort(-self.shown, 0)[:4]; C, T = np.zeros_like(self.p), np.zeros(len(self.p))
+        for r in range(len(best)):
+            for k, q in enumerate(self.seen):
+                i = np.flatnonzero(best[r] == k)
+                if not len(i) or not np.isfinite(usual[k]).all(): continue
+                px = q.view(self.p[i]); w = self.shown[k, i]**1.5+1e-6*(r == 0); C[i] += straight(np.stack([sample(q.rgb[..., c], px) for c in range(3)], -1))*(ref/np.maximum(usual[k], 1e-4))*w[:, None]; T[i] += w
+        self.sure = np.clip(self.shown.max(0)/.15, .02, 1); return C/np.maximum(T, 1e-9)[:, None]
+
+
+def grown(S, coat, count, seed=3, step=.3, points=18):
+    """Strands that follow the way the hair runs, on its surface and a little under it."""
+    rng = np.random.default_rng(seed); i = rng.integers(0, len(coat.p), count); deep = rng.uniform(-.03, .55, count); start = coat.p[i]-coat.n[i]*deep[:, None]+rng.normal(0, .05, (count, 3)); reach = rng.uniform(3, 9, count); half = []
+    for sign in (-1, 1):
+        p, way, live, gone, path = start.copy(), coat.way[i]*sign, np.ones(count, bool), np.zeros(count), [start]
+        for _ in range(int(9/step)):
+            k = np.flatnonzero(live)
+            if not len(k): path.append(p.copy()); continue
+            d, j = coat.tree.query(p[k], 6, workers=-1); q = coat.way[j]; q = q*np.sign((q*way[k, None]).sum(2, keepdims=True)+1e-9); a = unit(.75*unit((q/(d[..., None]+.05)**2).sum(1))+.25*way[k]); to = p[k]+a*step; f = S.outside(to); to = to-S.out(to)*np.clip(f+deep[k], -.12, .12)[:, None]
+            ok = (f < .28) & (d[:, 0] < 1.3) & ((a*way[k]).sum(1) > .5) & (gone[k] < reach[k]/2); live[k] = ok; k, a, to = k[ok], a[ok], to[ok]; p[k], way[k] = to, a; gone[k] += step; path.append(p.copy())
+        half.append(np.stack(path, 1))
+    line = np.concatenate((half[0][:, ::-1], half[1][:, 1:]), 1); path, long = even(line, points); path, deep = path[long > 1], deep[long > 1]
+    j = coat.tree.query(path.reshape(-1, 3), workers=-1)[1]; w = coat.sure[j].reshape(*path.shape[:2], 1); c = coat.tone[j].reshape(path.shape); base = np.median(coat.tone[coat.sure > .9], 0) if (coat.sure > .9).any() else c.mean((0, 1))
+    c = (blur(c*w, (0, 2, 0))+1e-4*base)/(blur(w, (0, 2, 0))+1e-4); return path.astype("f4"), (c*(1-.55*np.clip(deep/.55, 0, 1))[:, None, None]*np.exp(rng.normal(0, .05, (len(c), 1, 1)))).astype("f4")      # what lies deeper is darker
+
+
+def even(line, points):
+    """Lines with places the same way apart all along them, and how long each is."""
+    s = np.concatenate((np.zeros((len(line), 1)), np.cumsum(np.linalg.norm(np.diff(line, axis=1), axis=2), 1)), 1); u = np.linspace(0, 1, points); return np.stack([np.stack([np.interp(u*a[-1], a, l[:, k]) for k in range(l.shape[1])], -1) for a, l in zip(s, line)]), s[:, -1]
+
+
+def locks(coat, face, skin, pool, every=4, points=14):
+    """Every loose lock: a thin line in one picture, as deep as makes it fall on the person in the others too."""
+    from .around import thinned
+    floor = face[:, 2].min()-3; seen = coat.seen
+
+    def thin(q):
+        own = q.own[::every, ::every]; w = q.size/every; r = .62*w; n = int(r)+2; a = np.pad(own, n, mode="edge"); solid = (beyond(~(beyond(a) > r)) <= r)[n:-n, n:-n]; m = own & ~solid; m[max(0, int(q.view(np.array([[0, 0, floor]]))[0, 1]/every)):] = False
+        name = label(m, np.ones((3, 3)))[0]; big = np.bincount(name.ravel()) > .12*w*w; big[0] = False; m = big[name]; return m, solid, (beyond(~m)/w if m.any() else np.full(m.shape, 9.)), beyond(~own)/w, w
+
+    def lines(t):
+        m, solid, _, _, w = t; y, x = np.nonzero(thinned(m)); out = []
+        if len(x) < 5: return out
+        at = np.stack((x, y), 1); near = np.array(sorted(cKDTree(at).query_pairs(2.3))).reshape(-1, 2); off = beyond(~solid)/w; start = np.flatnonzero(off[y, x] < .45)
+        if not len(start) or not len(near): return out
+        far, back, _ = dijkstra(csr_matrix((np.linalg.norm(at[near[:, 0]]-at[near[:, 1]], axis=1), near.T), (len(at),)*2), False, start, return_predecessors=True, min_only=True); far = np.where(np.isfinite(far), far, -1); used = np.zeros(len(at), bool)
+        for tip in np.argsort(-far, kind="stable"):
+            if used[tip] or far[tip] < w: continue
+            p = [tip]
+            while back[p[-1]] >= 0: p.append(back[p[-1]])
+            p = np.array(p); used[cKDTree(at[p]).query(at)[0] < .3*w] = True
+            if off[y[p], x[p]].max() < .6: continue
+            q = np.pad((at[p[::-1]]+.5)*every, ((6, 6), (0, 0)), mode="reflect", reflect_type="odd"); out.append(even(blur(q, (1.6, 0))[None, 6:-6], points)[0][0])
+        return out
+    T = list(pool.map(thin, seen)); L = list(pool.map(lines, T)); near = coat.p[::3]; tree = cKDTree(near); bare = cKDTree(skin); t = np.linspace(0, 1, points); out = []; middle = np.array([face[:, 0].mean(), face[:, 1].mean()+10.5, face[:, 2].max()-1])
+    for k in sorted(range(len(seen)), key=lambda k: -len(L[k])):
+        q = seen[k]; v = q.view; u = v(near); dep = (near-v.mid) @ v.turn[1]
+        for l in L[k]:
+            if out and np.median(cKDTree(v(np.concatenate([o[0] for o in out]))).query(l)[0][6:])/q.size < .2: continue      # one we have, seen from here
+            o, d = v.line(l); o = np.broadcast_to(o, d.shape); per = d @ v.turn[1]; from_ = (o-v.mid) @ v.turn[1]; long = np.linalg.norm(np.diff(l, axis=0), axis=1).sum()/q.size; base = np.unique(np.round(dep[np.argsort(np.linalg.norm(u-l[0], axis=1))[:60]]))
+            z = np.array([b+lean*t*long*.6+bow*np.sin(np.pi*t)*long*.25 for b in base for lean in np.linspace(-1.2, 1.2, 7) for bow in (-1, 0, 1)]); lean = np.tile(np.repeat(np.abs(np.linspace(-1.2, 1.2, 7)), 3), len(base)); P = o+d*((z-from_)/per)[..., None]; root = tree.query(P[:, 0])[0]; ok = root < 2
+            if not ok.any(): continue
+            P, score = P[ok], -.02*lean[ok]-.03*root[ok]; rest = P[:, 3:].reshape(-1, 3)
+            for m, s in enumerate(seen):
+                if m == k: continue
+                a = s.view(rest)/every; score += (.35*np.exp(-(sample(T[m][2], a)/.2)**2)-1.6*np.minimum(sample(T[m][3], a), 1)).reshape(len(P), -1).mean(1)/len(seen)
+            i = score.argmax(); p = P[i]
+            if score[i] < -.45 or bare.query(p[5:])[0].min() < .25: continue
+            home = near[tree.query(p[0])[1]]; inner = home+(middle-home)*.03; lead = inner+(p[0]-inner)*np.linspace(0, 1, 5)[:-1, None]; line = np.pad(np.concatenate((lead, p)), ((3, 3), (0, 0)), mode="reflect", reflect_type="odd")      # it comes out of the hair
+            c = straight(np.stack([sample(q.rgb[..., e], l) for e in range(3)], -1)); thick = beyond(q.own)[np.clip(l[:, 1].astype(int), 0, q.own.shape[0]-1), np.clip(l[:, 0].astype(int), 0, q.own.shape[1]-1)]/q.size; out.append((blur(line, (1., 0))[3:-3], np.concatenate((np.repeat(c[:1], 4, 0), c)), float(np.clip(.7*np.median(thick), .04, .2))))
+    return out
+
+
+def tufts(some, usual, points=18, seed=5):
+    """Each lock as hairs that run together to a point."""
+    rng = np.random.default_rng(seed); t = np.linspace(0, 1, points); P, C = [], []
+    for line, tone, r in some:
+        p = even(line[None], points)[0][0]; c = np.stack([np.interp(t, np.linspace(0, 1, len(tone)), tone[:, k]) for k in range(3)], 1); way = unit(np.gradient(p, axis=0)); one = unit(np.cross(way, [.3, .5, .8])); two = np.cross(way, one); n = int(26+90*r)
+        a = rng.uniform(0, 2*np.pi, n)[:, None]+1.5*t; q = (r*np.sqrt(rng.uniform(0, 1, n)))[:, None]*(.35+.65*np.sin(np.pi*np.clip(.8*t+.15, 0, 1)))*(1-t**2)**.9; P.append(p+q[..., None]*(np.cos(a)[..., None]*one+np.sin(a)[..., None]*two)); C.append(c*min(1, 1.6*usual.mean()/max(c.mean(), 1e-4))*np.exp(rng.normal(0, .08, (n, 1, 1))))
+    return (np.concatenate(P).astype("f4"), np.concatenate(C).astype("f4")) if P else None
+
+
+def whole(q):
+    """Whether a picture says what the whole hair is like: a level one, close, with nothing cut off above. What was drawn over later only lends its colours."""
+    return bool(q.close and not q.tip and not q.over and (q.mask[:3] > .5).mean() < .01)
+
+
+def made(pictures, found, count=45000, tell=lambda *_: None):
+    """The head and the hair of a person, in centimetres, from pictures whose cameras are known: `around.around` finds
+    them. None where no close pictures show the head. `skin`, `eyes` and `lashes` are places, normals and corners, `cover` how much of it lies
+    under hair, `hair` and `loose` are strands and their colours, `stands` the head and its buns."""
+    face, views = found.get("face"), found["views"]; keys = [k for k in views if k in pictures and whole(pictures[k])]
+    if face is None or len(keys) < 6: return None
+    with ThreadPoolExecutor(8) as pool:
+        skin, normals, corners, ears, more = head(face, found["marks"], pictures, views); tell("head", len(skin)); brow = face[face[:, 2].argmax()]
+        seen = dict(zip(keys, pool.map(lambda k: look(pictures[k], views[k], skin, normals, brow), keys))); some = list(seen.values()); cover = covered(some, face, skin, normals, corners, ears); tell("hair in", len(keys), "pictures")
+        S, stands = body(seen, pictures, views, face, skin, normals, cover, pool, tell); coat = Coat(S, some, skin, normals, cover, pool); tell("its shape", len(coat.p)); hair = grown(S, coat, count); tell("strands", len(hair[0]))
+        some = locks(coat, face, skin, pool); loose = tufts(some, np.median(coat.tone, 0)); tell("loose locks", len(some))
+    return dict(skin=(skin, normals, corners), **more, cover=cover, hair=hair, loose=loose, stands=stands)
