@@ -1066,6 +1066,11 @@ void main() {
             gHook.a = hollow ? -transmission : transmission;
         }
     }
+#ifdef ASHEN_COMPACT_HOOKS
+    // The R16F targets restore these as alpha through texture swizzles.
+    gHook.r = gHook.a;
+    gLean.r = gLean.a;
+#endif
 #elif ASHEN_LINEAR
     fragColor = vec4(coreLinear(rgb), mask);
 #else

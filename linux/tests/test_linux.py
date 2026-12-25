@@ -607,6 +607,29 @@ class ScreenLighting(unittest.TestCase):
         self.assertGreater(device["ray_pass_frames"], 0)
         self.assertGreater(pixels.std(), 10)
 
+    def test_builtin_hook_targets_keep_glass_and_crease(self):
+        from ashen_core import Renderer
+        from ashen_core.renderer import SOURCE
+        stage = lighting_stage()
+        # Solid and hollow glass use opposite transmission signs.
+        for x, wall in ((-.5, 0), (.5, .01)):
+            stage.add("sphere", "#ddeeff", (x, -.5, .5), .45, roughness=.15,
+                      transmission=.85, thickness=wall)
+        for mode in ("reflections", "gi"):
+            with self.subTest(mode=mode):
+                options = dict(lighting=mode, gi_samples=1, subframes=2, bloom=.085)
+                with Renderer(128, 72, 128, 1, source=SOURCE.read_bytes(), **options) as full:
+                    expected = full.render(stage.scene, stage.view, shadows=False)
+                    self.assertEqual((full.hook.components, full.lean.components), (4, 4))
+                with Renderer(128, 72, 128, 1, **options) as compact:
+                    actual = compact.render(stage.scene, stage.view, shadows=False)
+                    self.assertEqual((compact.hook.components, compact.lean.components), (1, 1))
+                    signs = np.frombuffer(compact.hook.read(), np.float16)
+                    self.assertLess(signs.min(), -.8)
+                    self.assertGreater(signs.max(), .8)
+                    np.testing.assert_allclose(actual, expected, atol=1)
+                    self.assertEqual(compact.ctx.error, "GL_NO_ERROR")
+
     def test_screen_targets_follow_lighting_and_glass(self):
         from ashen_core import Renderer
         opaque, clear = lighting_stage(), lighting_stage()
