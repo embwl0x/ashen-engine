@@ -15,6 +15,11 @@ class WarpStudio(HeadlessStudio):
         self.device = device
         super().__init__(partial(Renderer, device=device), stream)
 
+    def resolve(self, args, action, size, w, h, frames, fps):
+        plan, settings = super().resolve(args, action, size, w, h, frames, fps)
+        settings["reuse_meshes"] = args.get("reuse", True)
+        return plan, settings
+
     def capabilities(self):
         device = device_for(self.device)
         return dict(super().capabilities(), device=device.name, backend="CUDA" if device.is_cuda else "CPU",
