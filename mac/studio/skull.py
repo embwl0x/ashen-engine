@@ -1,0 +1,120 @@
+"""The bare head under the hair of a figure from pictures.
+
+The outlines of a head hold its hair and all there is in front of it and behind it, so on their own they are a hood: no forehead
+under a fringe, no ears, one lump round the face. Ashen's own person has a head. It is stretched until its face is the one in the pictures
+and its ears are where they show them, and hair lies on top of it only where the pictures show hair."""
+from __future__ import annotations
+
+import numpy as np
+from scipy.interpolate import RBFInterpolator
+from scipy.ndimage import binary_closing, distance_transform_edt, gaussian_filter, grey_closing, map_coordinates
+from scipy.sparse import csr_matrix
+from scipy.sparse.csgraph import connected_components
+from scipy.spatial import cKDTree
+
+GREY = np.array([.3, .5, .2])
+FINE, BUSY = .014, .55                           # hair has about ten times the fine light and dark of skin
+BROWS, EYES, NOSE, MOUTH = slice(0, 12), slice(12, 24), slice(24, 48), slice(48, 68)      # the marks in around.FACE
+EAR = np.array([(9.1, .6), (9.4, -1.), (10.2, -1.4), (11.3, -.9), (12.4, 1.2), (12.8, 3.), (12.4, 4.3), (11.4, 4.7), (10.6, 4.4)])      # round an ear of the plain head, back and up from its eyes
+RUNS = (0, 1, 3, 4, 6, 7, 9, 10)                 # marks along a brow that go on to the next one
+unit = lambda v: v/np.maximum(np.linalg.norm(v, axis=-1, keepdims=True), 1e-9)
+
+
+def smooth(a, b, x): t = np.clip((x-a)/(b-a), 0, 1); return t*t*(3-2*t)
+
+
+def bare(face, shape, ears=None, seed=1):
+    """The plain person's skin from the collar up with the face of the pictures: places, the way they face, corners, and which of it is an ear.
+    `shape` is the bent face of `visage.bent`, `ears` how far the ears lie from where the plain head has them, back and up."""
+    from . import around, human, sculpture, visage
+    parts = {"skin": sculpture.PERSON["parts"]["skin"]}; p, _, _, corners = sculpture.build({"parts": parts, "measures": {"smile": .16}}).made["skin"][:4]; p = p.astype(float)-visage.MIDDLE-[0, 0, human.EYES]; keep = p[:, 2] > -17; f = corners.reshape(-1, 3); f = (np.cumsum(keep)-1)[f[keep[f].all(1)]]; p = p[keep]
+    plain = visage.plain()[0]; Q, _, on = shape; Q, on = Q[:len(plain)], on[:len(plain)] > .3; a, b = around.FACE-around.FACE.mean(0), face-face.mean(0); U, D, V = np.linalg.svd(b.T @ a); R = U @ np.diag([1, 1, np.sign(np.linalg.det(U @ V))]) @ V; size = D.sum()/(a*a).sum(); put = lambda q: size*(q-around.FACE.mean(0)) @ R.T+face.mean(0)
+    base = put(plain)[on]; moved = Q[on]-base; one = lambda q: np.c_[q, np.ones(len(q))]; broad = np.linalg.lstsq(one(base), moved, rcond=None)[0]; i = np.random.default_rng(seed).choice(len(base), min(500, len(base)), replace=False); fine = RBFInterpolator(base[i], moved[i]-one(base[i]) @ broad, kernel="linear", smoothing=.05, neighbors=60)
+    ear = np.abs(p[:, 0]) > 6; [np.logical_and(ear, (p[:, 1]-a[0])*(b[1]-a[1])-(p[:, 2]-a[1])*(b[0]-a[0]) < 0, out=ear) for a, b in zip(EAR, np.roll(EAR, -1, 0))]; q = put(p); away = cKDTree(base).query(q, workers=-1)[0][:, None]; near = away[:, 0] < 11; out = q+one(q) @ broad*np.exp(-(away/14)**2); out[near] += fine(q[near])*np.exp(-(away[near]/4)**2)      # past the face its shape fades into the plain one
+    if ears is not None:                                                 # the whole back of the head goes with its ears
+        front = np.percentile(out[ear, 1], 3); begin = face[:, 1].mean()+1.5; out[:, 1] += ears[0]*np.clip((out[:, 1]-begin)/(front+1-begin), 0, 1); mid = [out[ear & (out[:, 0]*s > 0)].mean(0) for s in (-1, 1)]; d = np.min([np.linalg.norm(out-m, axis=1) for m in mid], 0); out[:, 2] += ears[1]*(1-smooth(3., 8., d))
+    n = np.zeros_like(out); c = np.cross(out[f[:, 1]]-out[f[:, 0]], out[f[:, 2]]-out[f[:, 0]]); [np.add.at(n, f[:, k], c) for k in range(3)]; return out, unit(n), f, ear
+
+
+def listening(head, pictures, views):
+    """How far back and up the ears in the pictures lie from those of this head. Where a body is in the picture this Mac says roughly where, and the drawing of the ear itself says it to the millimetre."""
+    from . import around as A
+    p, n, f, ear = head; mid = {s: p[ear & ((p[:, 0]-p[:, 0].mean())*s > 0)].mean(0) for s in (-1, 1)}; rough = []
+    for k, q in pictures.items():
+        side = A.side_now(views[k]); s = -1 if side > 0 else 1; at = q.body.get(("right" if s < 0 else "left")+"_ear_joint")
+        if at is None or not 40 < abs(side) < 100: continue
+        o, d = views[k].line(q.off(np.asarray(at, float)[None])); rough.append((o[0]+d[0]*(mid[s][0]-o[0, 0])/d[0, 0]-mid[s])[1:])
+    if not rough: return None
+    rough = np.median(rough, 0); lugs = np.flatnonzero(ear[f].all(1)); a, b = np.meshgrid(np.arange(7)/6, np.arange(7)/6); o = a+b <= 1.001; B = np.stack((a[o], b[o], 1-a[o]-b[o]), 1); K, some = 16, []      # dots in a centimetre
+    def line(y): y = y-gaussian_filter(y, .35*K); return gaussian_filter(np.hypot(*np.gradient(gaussian_filter(y, .06*K))), .08*K)
+    for k, q in pictures.items():
+        v = views[k]; side = A.side_now(v); s = -1 if side > 0 else 1
+        if not q.close or not 35 < abs(side) < 110: continue
+        g = f[lugs]; g = g[(p[g[:, 0], 0]-p[:, 0].mean())*s > 0]; P, M = (np.einsum("bk,fkj->fbj", B, x[g]).reshape(-1, 3) for x in (p, n)); size = np.exp(v.v[3]); u = (v(P)-v(mid[s][None]))/size*K; w = 4*K; T, on = np.zeros((2*w, 2*w)), np.zeros((2*w, 2*w)); far = (P-v.mid) @ v.turn[1]; m = M @ v.eye > 0; i = np.flatnonzero(m)[np.argsort(-far[m])]; c = np.clip(u[i].astype(int)+w, 0, 2*w-1); T[c[:, 1], c[:, 0]] = (M @ v.eye)[i]; on[c[:, 1], c[:, 0]] = 1
+        L = line(T); m = gaussian_filter(on, .12*K) > .3; y, x = np.nonzero(m); t = L[m]; t = (t-t.mean())/t.std(); wide = 9*K; Y, X = np.mgrid[-wide:wide, -wide:wide]; at = q.on(v(mid[s][None]))[0]; pic = line(map_coordinates(q.rgb @ GREY, [at[1]+Y*size/K-.5, at[0]+X*size/K-.5], order=1, mode="nearest")); best = (-1,)
+        for dy in np.arange(-1.6, 1.61, .1):
+            for dz in np.arange(-1.6, 1.61, .1):
+                move = np.r_[0, rough+[dy, dz]]; d = np.round((v((mid[s]+move)[None])-v(mid[s][None]))[0]/size*K).astype(int); a = pic[np.clip(y-w+wide+d[1], 0, 2*wide-1), np.clip(x-w+wide+d[0], 0, 2*wide-1)]; best = max(best, (float(((a-a.mean())*t).mean()/max(a.std(), 1e-6)), *move[1:]))
+        some.append(best)
+    good = [b[1:] for b in some if b[0] > .2]; return np.median(good, 0) if len(good) > 2 else rough
+
+
+def hair(q, view, brow):
+    """Where a picture shows hair. Its colour says little, the fine lines in it everything."""
+    s = float(np.exp(view.v[3])); own = q.mask > .5; y = q.rgb.astype(float) @ GREY; w = gaussian_filter(own.astype(float), .12*s)+1e-3; lines = np.abs(y-gaussian_filter(y*own, .12*s)/w)/np.maximum(y, .03) > FINE; out = own & (gaussian_filter((lines & own).astype(float), .22*s)/(gaussian_filter(own.astype(float), .22*s)+1e-3) > BUSY)
+    r = int(.35*s); gy, gx = np.mgrid[-r:r+1, -r:r+1]; full = binary_closing(np.pad(out, r), structure=gy*gy+gx*gx <= r*r)[r:-r, r:-r]; return out | own & full & (np.arange(q.tall)[:, None] < view(brow[None])[0, 1]-s)      # a wide shine has no lines
+
+
+def covered(head, face, pictures, views, pool=map):
+    """How much of every place of a bare head has hair over it, by what the pictures that look straight at it show there."""
+    p, n, f, ear = head; brow = face[BROWS].mean(0); yes, all_ = np.zeros(len(p)), np.zeros(len(p)); near = lambda q, r: cKDTree(q).query(p, workers=-1)[0] < r
+    def one(k):
+        q, v = pictures[k], views[k]; s = np.exp(v.v[3]); u = v(p); at = [u[:, 1]-.5, u[:, 0]-.5]; step = max(2, int(.25*s)); c = np.floor(u/step).astype(int); far = (p-v.mid) @ v.turn[1]; shape = q.tall//step+2, q.wide//step+2; ok = ((c >= 0) & (c < shape[::-1])).all(1) & (u > 1).all(1) & (u < [q.wide-2, q.tall-2]).all(1); D = np.full(shape, 1e3); facing = n @ v.eye; m = ok & (facing > 0); np.minimum.at(D, (c[m, 1], c[m, 0]), far[m])
+        w = np.where(ok, np.clip((facing-.3)/.7, 0, 1)**3, 0); w[ok] *= far[ok] < D[c[ok, 1], c[ok, 0]]+.6; return w, map_coordinates(gaussian_filter(hair(q, v, brow).astype("f4"), .12*s), at, order=1, mode="nearest")
+    for w, h in pool(one, list(pictures)): yes += w*h; all_ += w
+    out = np.where(all_ > .05, yes/np.maximum(all_, 1e-6), p[:, 2] > brow[2]+4.); by = cKDTree(p).query(p, 16, workers=-1)[1]
+    skin = near(face[EYES], 1.7) | near(np.concatenate([np.linspace(face[i], face[i+1], 6) for i in RUNS]), 1.) | near(face[24:32], 2.2) | near(face[MOUTH], 1.8) | (p[:, 2] < face[MOUTH][:, 2].max()+1.5) & (p[:, 1] < p[ear, 1].max() if ear.any() else True) | (p[:, 1] < face[:, 1].mean()+6) & (p[:, 2] < face[EYES][:, 2].mean()-1.); out[skin] = 0
+    for _ in range(6): out = out[by].mean(1)
+    out[skin | ear] = 0; e = f[:, [0, 1, 1, 2]].reshape(-1, 2); e = e[(out[e] > .4).all(1)]; name = connected_components(csr_matrix((np.ones(len(e)), e.T), (len(p),)*2), directed=False)[1]; return np.where(name == name[np.where(np.abs(p[:, 0]-face[:, 0].mean()) < 6, p[:, 2], 0).argmax()], out, 0)      # hair goes on from the crown. Glasses and shade do not
+
+
+class Lug:
+    """An ear as a soft leaf. Its folds are in its picture, and as shape they would only hide it from there."""
+    STEP = .06
+
+    def __init__(self, p, f, side, mid):
+        a, b = np.meshgrid(np.arange(9)/8, np.arange(9)/8); o = a+b <= 1.001; q = np.einsum("bk,fkj->fbj", np.stack((a[o], b[o], 1-a[o]-b[o]), 1), p[f]).reshape(-1, 3); self.side, self.mid = side, mid; self.lo = q[:, 1:].min(0)-1; n = np.ceil((q[:, 1:].max(0)+1-self.lo)/self.STEP).astype(int); c = ((q[:, 1:]-self.lo)/self.STEP).astype(int); H = np.zeros(n); np.maximum.at(H, (c[:, 0], c[:, 1]), (q[:, 0]-mid)*side); r = int(.6/self.STEP); y, x = np.mgrid[-r:r+1, -r:r+1]; disc = y*y+x*x <= r*r; on = binary_closing(np.pad(H > 0, r+2), structure=disc)[r+2:-r-2, r+2:-r-2]; i = distance_transform_edt(H <= 0, return_distances=False, return_indices=True); full = grey_closing(H[tuple(i)], footprint=disc); w = gaussian_filter(on.astype(float), .12/self.STEP)+1e-6
+        self.out = gaussian_filter(np.where(on, full, 0), .12/self.STEP)/w; j = distance_transform_edt(w < .3, return_distances=False, return_indices=True); self.out = self.out[tuple(j)]; self.edge = gaussian_filter((distance_transform_edt(~on)-distance_transform_edt(on))*self.STEP, 1.5)
+
+    def __call__(self, p, thick=.8):
+        c = ((p[:, 1:]-self.lo)/self.STEP-.5).T; e = map_coordinates(self.edge, c, order=1, mode="nearest"); x = (p[:, 0]-self.mid)*self.side-map_coordinates(self.out, c, order=1, mode="nearest"); past = np.maximum(np.maximum(-c, c-np.array(self.out.shape)[:, None]+1), 0).max(0)*self.STEP; a, b = e+past+.1, np.abs(x+thick/2)-thick/2+.35; return np.minimum(np.maximum(a, b), 0)+np.hypot(np.maximum(a, 0), np.maximum(b, 0))-.35      # with a round edge
+
+
+def standing(p, pictures, views):
+    """How far places lie outside the hair. No two pictures have it quite alike, so what those from about the same side say is put together first: where the tightest of them all decided, hair in front of a forehead would be gone."""
+    from . import around as A
+    some = {}
+    for k, q in pictures.items(): some.setdefault(int(min(abs(A.side_now(views[k])), 180)//36), []).append(k)
+    far = lambda k: np.concatenate([np.maximum(A.beyond(pictures[k], views[k], p[i:i+200000]), -3) for i in range(0, len(p), 200000)]) if len(p) else np.zeros(0)
+    return np.max([(lambda d: d.mean(0) if a == 2 else (d.max(0)+d.mean(0))/2)(np.stack([far(k) for k in ks])) for a, ks in some.items()], 0)
+
+
+def under(field, head, cover, face, shape, pictures=None, views=None):
+    """Put this head into a solid: skin where no hair is, and hair on top of it no thicker near its edge than hair is there."""
+    from . import around as A
+    p, n, f, ear = head; tree = cKDTree(p); on = cover > .5; off = ~on & ~ear; edge = np.where(on | ear, cKDTree(p[off]).query(p, workers=-1)[0], -cKDTree(p[on]).query(p, workers=-1)[0]) if on.any() and off.any() else np.where(on, 9., -9.); chin, brow = face[:, 2].min(), face[BROWS][:, 2].max(); ears = p[ear, 1].mean() if ear.any() else face[:, 1].mean()+8; Q, _, w = shape; lugs = cKDTree(p[ear]) if ear.any() else None; known = cKDTree(Q[w > .5]) if (w > .5).any() else None; by = cKDTree(p).query(p, 12, workers=-1)[1]
+    scalp = (~ear)[by]; scalp = scalp/np.maximum(scalp.sum(1, keepdims=True), 1)
+    for _ in range(3): edge = np.where(ear, edge, (edge[by]*scalp).sum(1))
+    edge[ear] = -1.      # none on an ear, whatever lies beside it
+    leaves = [Lug(p, f[ear[f].all(1) & ((p[f[:, 0], 0]-face[:, 0].mean())*s > 0)], s, face[:, 0].mean()) for s in (-1, 1)] if ear.any() else []
+    bone, boned = p[~ear], n[~ear]; scalp_ = cKDTree(bone)      # hair lies on the head, not on an ear
+    lo, hi = np.array([p[:, 0].min(), p[:, 1].min(), chin-1.]), np.array([0, ears+3, brow+11.]); wide = np.abs(p[ear, 0]).max()+1.5 if ear.any() else 10.; mid = face[:, 0].mean(); lo[0], hi[0] = mid-wide, mid+wide; lo[1] = min(face[:, 1].min(), p[p[:, 2] > chin, 1].min())-2.5; box = A.Grid(lo, hi, .12); F0 = field(box.at).reshape(box.n).astype("f4"); new = [(box, F0)]
+    for grid, F in [field.body, *([field.top] if field.top else []), *new]:
+        i = np.flatnonzero((np.abs(F.ravel()) < 3) & (grid.at[:, 2] > chin-1) & (grid.at[:, 2] < p[:, 2].max()+4)); q = grid.at[i]; d, j = tree.query(q, 8, distance_upper_bound=4.5, workers=-1); m = np.isfinite(d).all(1); i, q, d, j = i[m], q[m], d[m], j[m]; g = 1/(d+.08)**2; g /= g.sum(1, keepdims=True); d2, j2 = scalp_.query(q, 12, workers=-1); g2 = 1/(d2+.25)**2; g2 /= g2.sum(1, keepdims=True); up = (((q[:, None]-bone[j2])*boned[j2]).sum(2)*g2).sum(1); e = (edge[~ear][j2]*g2).sum(1); beside = lugs.query(q, distance_upper_bound=9, workers=-1)[0] if lugs else np.full(len(q), 99.); beside = np.minimum(beside, 99.); S = F.ravel()[i]
+        if pictures: k = np.flatnonzero((q[:, 1] < ears+4) & (q[:, 2] > brow-7) & (e > -.3)); S0 = S; S = S.copy(); front = np.zeros(len(q)); w = smooth(-7, 1, q[k, 2]-brow)*(1-smooth(face[:, 1].mean()+1, face[:, 1].mean()+7, q[k, 1])); wide_ = np.maximum(w, smooth(-7, 1, q[k, 2]-brow)*(1-smooth(0, 4, q[k, 2]-brow))*(1-smooth(ears, ears+4, q[k, 1]))); S[k] = np.minimum(S[k], S[k]+wide_*(np.maximum(standing(q[k], pictures, views), S[k]-1.1-1.4*(1-smooth(-1, 2, q[k, 2]-brow)))-S[k])); front[k] = w
+        else: S0, front = S, 0
+        thick = np.where(e > 0, .1+1.5*np.sqrt(np.clip(e/1.2, 0, 1))+2.*np.maximum(e-1.2, 0), .1+2.*e)*(1+.8*front)*(.3+.7*smooth(face[EYES][:, 2].mean()-1, brow+3, q[:, 2])); thick = np.minimum(thick, .15+.9*np.maximum(beside, 0)+.2*np.maximum(beside-1.5, 0)**2); leaf = np.min([l(q) for l in leaves], 0) if leaves else np.full(len(q), 9.); t = np.clip(.5+.5*(up-leaf)/.35, 0, 1); skin = up+(leaf-up)*t-.35*t*(1-t); new_ = np.minimum(skin, np.maximum(S, up-thick))
+        r = smooth(chin-1, chin+2, q[:, 2])*(1-smooth(ears+2.5, ears+5, q[:, 1])*(1-smooth(brow, brow+3, q[:, 2])))*(1-smooth(3., 4.5, d[:, 0]))      # the neck and the nape stay as the outlines have them
+        if known is not None: r *= 1-(1-smooth(.4, 2.2, known.query(q, workers=-1)[0]))*(1-smooth(brow-.5, brow+1.5, q[:, 2]))*(1-smooth(-.5, .3, e))      # and the face as it is
+        add = np.zeros(F.size, "f4"); add[i] = r*(np.clip(new_, -3, 3)-np.clip(S0, -3, 3)); soft = np.zeros(F.size, "f4"); soft[i] = smooth(.3, 1., e)*(beside > .5); soft = gaussian_filter(soft.reshape(F.shape), .2/grid.h); new_ = F+gaussian_filter(add.reshape(F.shape), .1/grid.h); F += (new_-F)*(1-soft)+(gaussian_filter(np.clip(new_, -3, 3), .35/grid.h)-np.clip(F, -3, 3))*soft*(np.abs(new_) < 2.5)      # hair lies in soft waves, its edge is crisp
+    field.near = new[0]

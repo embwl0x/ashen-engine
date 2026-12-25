@@ -23,7 +23,7 @@ from scipy.optimize import nnls
 from scipy.spatial import cKDTree
 from scipy.spatial.transform import Rotation
 
-from . import eyes, knobs, spectacles, visage
+from . import eyes, knobs, skull, spectacles, visage
 from .bones import Bent, Binding, Limb, Skeleton, outer, told
 from .match import View, seat, shared
 from .place import fill, native, notice
@@ -1290,7 +1290,10 @@ def owned(p, n, put, colours, deep, order, pictures, views, piece, heads, inner,
     for _ in range(40): wide = m*.15+.85*(wide[i]*share[..., None]).sum(1)                       # the way a whole region faces, not a wrinkle of it
     wide /= np.maximum(np.linalg.norm(wide, axis=1, keepdims=True), 1e-6); sides = np.array([side_now(views[k]) for k in order]); near = np.array([pictures[k].close for k in order]) & bool(heads); high = np.array([pictures[k].tip > 0 or pictures[k].over is not None for k in order]); cost = np.zeros((len(q), len(order)), "f4")
     marks_ = face
-    if face is not None and len(face): mine = 1-smooth(1., 2.2, cKDTree(face*(1, .45, 1)).query(q*(1, .45, 1))[0]); mine *= smooth(.25, .6, wide @ [0, -1, 0])*smooth(.3, .65, m @ [0, -1, 0]); eye = np.isin(eyes.PART[MARKS], [i for i, a in enumerate(eyes.NAMES) if "_eye" in a]) if len(face) == MARKS.sum() else np.zeros(len(face), bool); core = 1-smooth(.4, .9, cKDTree(face).query(q)[0]); core = np.maximum(core, 1-smooth(1.5, 2., cKDTree(face[eye]).query(q)[0])) if eye.any() else core; mine = np.maximum(mine, core*smooth(.25, .6, wide @ [0, -1, 0])); front = np.argmin(np.where((near == bool(heads)) & ~high, np.abs(sides), 999))      # one picture has all of the face
+    if face is not None and len(face):
+        mine = 1-smooth(1., 2.2, cKDTree(face*(1, .45, 1)).query(q*(1, .45, 1))[0]); mine *= smooth(.25, .6, wide @ [0, -1, 0])*smooth(.3, .65, m @ [0, -1, 0]); eye = np.isin(eyes.PART[MARKS], [i for i, a in enumerate(eyes.NAMES) if "_eye" in a]) if len(face) == MARKS.sum() else np.zeros(len(face), bool); core = 1-smooth(.4, .9, cKDTree(face).query(q)[0]); core = np.maximum(core, 1-smooth(1.5, 2., cKDTree(face[eye]).query(q)[0])) if eye.any() else core; mine = np.maximum(mine, core*smooth(.25, .6, wide @ [0, -1, 0]))
+        mine = np.maximum(mine, .6*smooth(.4, .55, wide @ [0, -1, 0])*smooth(.35, .5, m @ [0, -1, 0])*(q[:, 2] > face[eye][:, 2].mean() if eye.any() else 0)*(1-smooth(6, 9, cKDTree(face).query(q)[0])))      # and the hair that frames it
+        front = np.argmin(np.where((near == bool(heads)) & ~high, np.abs(sides), 999))      # one picture has all of the face
     else: mine = None
     zone = 0 if mine is None else 1-smooth(4.5, 7.5, cKDTree(face).query(q)[0])
     for j, k in enumerate(order):
@@ -1410,7 +1413,7 @@ def dressed(pictures, tell=lambda *a: None):
     found = around(pictures, tell); views, tracks = found["views"], found["tracks"]; field = Solid(found, pictures); tell("solid")
     X = [(t[2], ((t[7]-t[2])*t[5]).sum(1), t[6]) for t in tracks]
     if X: field.sink(np.concatenate([q[0] for q in X]), np.clip(np.concatenate([q[1] for q in X]), -1.6, .6), np.concatenate([q[2] for q in X])); tell("sunk")
-    glasses = None
+    glasses = shape = None
     if found["face"] is not None and len(found["marks"]) > 1:
         shape = visage.bent(found["face"], found["marks"], pictures, views, tell=tell); rim = visage.lids(shape, found["marks"], pictures, views, tell); shape = shape if rim is None else visage.seated(shape, rim); visage.into(field, shape, visage.before_ears(shape, found["marks"], pictures, views)); field.trim(pictures, views, found["face"][:, 2].min()); field.face = cKDTree(found["face"]); tell("face in")
         if rim is not None: glasses = glazed(field, np.concatenate(rim).mean(0), found["marks"], views, pictures, tell)
@@ -1422,6 +1425,8 @@ def dressed(pictures, tell=lambda *a: None):
     if field.top is not None and found["face"] is not None and len(found["face"]):
         grid, F = field.top; stands = knobs.found(pictures, views, found["face"], grid.at[F.ravel() < 0], tell)
         if stands: knobs.freed(field, stands, found["face"], pictures, views)
+        if shape is not None:                                            # a head under the hair, with ears and a forehead
+            close = {k: q for k, q in pictures.items() if q.close}; tell("a head under the hair", "from the plain person's, with this face"); head = skull.bare(found["face"], shape); far = skull.listening(head, pictures, views); head = skull.bare(found["face"], shape, far); skull.under(field, head, skull.covered(head, found["face"], close, views, POOL.map), found["face"], shape, close, views)
     marks = found["joints"] or {}; marks = {**{JOINTS[k]: v for k, v in marks.items() if k in JOINTS}, **jointed(pictures, views)}; limbs = limbed(marks, field, found["face"]); field.split(limbs)
     if 1 in field.between: field.curtain(limbs, pictures, views)
     if any(q.close for q in pictures.values()): field.trailed(limbs, pictures, views, tell)
