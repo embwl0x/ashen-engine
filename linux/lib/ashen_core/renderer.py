@@ -111,14 +111,27 @@ def _set(program, name, value):
         member.value = value
 
 
-def _runs(chosen, starts, sizes, most=0):
-    """Vertex ranges (first, count) of the chosen parts. Past `most` ranges the smallest gaps are drawn too."""
+def _runs(chosen, starts, sizes, most=0, eligible=None):
+    """Vertex ranges of chosen parts. Only bridge gaps containing eligible parts."""
     at = np.flatnonzero(np.diff(np.r_[False, chosen, False].astype(np.int8)))
     if not len(at):
         return []
-    first, last = starts[at[::2]], (starts + sizes)[at[1::2] - 1]
+    begin, end = at[::2], at[1::2] - 1
+    first, last = starts[begin], starts[end] + sizes[end]
     if most and len(first) > most:
-        keep = np.sort(np.argpartition(first[1:] - last[:-1], -most)[-most:])
+        # Off-camera casters may be cheaper to draw than to skip. An object
+        # excluded from this light must stay out even if that costs more draws.
+        gaps = first[1:] - last[:-1]
+        required = np.zeros(len(gaps), bool)
+        if eligible is not None and not eligible.all():
+            # Interior transitions alternate gap starts and run starts.
+            # Reduce each gap without a full integer prefix sum per light.
+            required = ~np.logical_and.reduceat(eligible, at[1:-1])[::2]
+        room = most - 1 - required.sum()
+        if room > 0:
+            gaps[required] = -1
+            required[np.argpartition(gaps, -room)[-room:]] = True
+        keep = np.flatnonzero(required)
         first, last = np.r_[first[0], first[1:][keep]], np.r_[last[:-1][keep], last[-1]]
     return list(zip(first.tolist(), (last - first).tolist()))
 
@@ -164,6 +177,8 @@ class Renderer:
             raise ValueError("Lens focus requires a positive aperture and multiple subframes")
         if not 0 <= detail <= 1 or (bloom is not None and not 0 <= bloom <= 1):
             raise ValueError("Bloom and detail must be in [0,1]")
+        self._shadow = shadow_size
+        self._reuse_sun = source is None  # A custom caster may read other uniforms.
         self._size = (width, height)
         self._screen = {"raster": 0, "reflections": 1, "gi": 2}[lighting]
         # Screen-space passes read one depth and normal per pixel. The subframe
@@ -187,7 +202,7 @@ class Renderer:
         self._uploads = ExitStack()
         self._resources.callback(self._uploads.close)
         self._geometry_key = self._packed = self._loaded = self._sunlit = self._lamplit = self._seen = None
-        self._turns = (None,)                            # how many lamps, and which of them share the maps
+        self._turns = (None,)                            # map requirements and sharing schedule
         self._paints = {}
         if source is None:
             source = SOURCE.read_bytes()
@@ -208,6 +223,9 @@ class Renderer:
         try:
             self.ctx = self._keep(create_standalone_context(require=410))
             ctx = self.ctx
+            self._lamp_resources = ExitStack()
+            self._resources.callback(self._lamp_resources.close)
+            self.lamp_maps = None
             limit = ctx.info["GL_MAX_TEXTURE_SIZE"]
             if max(width, height, 2 * shadow_size) > limit:
                 raise ValueError(f"This OpenGL device allows targets up to {limit} pixels")
@@ -230,12 +248,16 @@ class Renderer:
                     _set(self.programs[name], "coreImage", 3)
             _set(self.programs["post"], "glowMap", 4)
             # Shadow depth plus the caster slope of the winning triangle, for four maps of the sun.
-            self._shadow, self._lamp_side = shadow_size, max(256, shadow_size // 3)
-            size = 2 * shadow_size, 2 * shadow_size
-            self.shadow = self._depth(size)
-            self.slopes = self._keep(ctx.texture(size, 2, dtype="f2"))
-            self.slopes.filter = gl.NEAREST, gl.NEAREST
-            self.shadow_target = self._keep(ctx.framebuffer([self.slopes], self.shadow))
+            self._lamp_side = max(256, shadow_size // 3)
+            self._sun_resources = ExitStack()
+            self._resources.callback(self._sun_resources.close)
+            self.shadow_target = None
+            if self._reuse_sun:
+                # Keep valid sampler bindings until the first sunlit pose.
+                self._sun_dummy = self._keep(ctx.texture((2, 2), 1, bytes(4)))
+                self.shadow = self.slopes = self._sun_dummy
+            else:
+                self._sun_atlas(4)  # Custom shaders can inspect the full maps.
             # Camera colour, resolved to a texture that the final pass reads.
             self._scene_dtype = scene_dtype
             self.color = self._keep(ctx.texture((width, height), 4, dtype=scene_dtype))
@@ -317,8 +339,9 @@ class Renderer:
         self._resources.callback(resource.release)
         return resource
 
-    def _depth(self, size, samples=0):
-        depth = self._keep(self.ctx.depth_texture(size, samples=samples))
+    def _depth(self, size, samples=0, *, resources=None):
+        depth = self.ctx.depth_texture(size, samples=samples)
+        (self._resources if resources is None else resources).callback(depth.release)
         if not samples:
             depth.compare_func = ""
             depth.filter = gl.NEAREST, gl.NEAREST
@@ -346,6 +369,7 @@ class Renderer:
                 for uniform, unit_ in UNITS.items():
                     _set(program, uniform, unit_)
                 _set(program, "coverage_", self._samples)
+                _set(program, "sunTileSize", self._shadow)
         return self.programs[name]
 
     @property
@@ -509,8 +533,13 @@ class Renderer:
         if len(lamps) > LAMPS or not np.isfinite(lamps).all():
             raise ValueError(f"Use up to {LAMPS} lamps with finite settings")
         self._load(geometry)
-        light, levels = self._draw_sun(scene, camera, eye, geometry, i)
         area = *getattr(scene, "area_position", (0, 0, 0)), getattr(scene, "area_radius", 0)
+        # An area emitter uses the lamp atlas instead. Keep geometry.sun
+        # intact: it also tells the lamps whether there are shadow casters.
+        sun = geometry.sun
+        if self._reuse_sun and (area[3] > 0 or scene.sun.power == 0):
+            sun = None
+        light, levels = self._draw_sun(scene, camera, eye, geometry, i, sun)
         lamps, shade, shades = self._draw_lamps(lamps, area, geometry, i)
 
         def view(matrix, position, mirror_mode):
@@ -526,7 +555,7 @@ class Renderer:
             values[12:22] = [
                 (*position, plane), (*direction, scene.sun.power), (*color, scene.ambient),
                 (*horizon, scene.fog), (*zenith, scene.surface_time),
-                (self.width, self.height, geometry.sun is not None, mirror_mode),
+                (self.width, self.height, sun is not None, mirror_mode),
                 (getattr(scene, "clouds", 0), getattr(scene, "stars", 0), self._rays, self._exposure),
                 (*jitter, i, total),
                 (self._bloom, self._detail, frame_time, self._screen),
@@ -606,40 +635,130 @@ class Renderer:
         for first, count in _runs(chosen & plain, geometry.starts, geometry.sizes, most):
             self._vaos[name].render(vertices=count, first=first)
 
-    def _cast(self, geometry, chosen, light, fit=(1, 1, 0, 0)):
+    def _cast(self, geometry, eligible, visible, light, fit=(1, 1, 0, 0)):
         for name in ("caster", "caster paint"):
             if name in self.programs:
                 self.programs[name]["light"].write(np.asarray(light, "f4").T.tobytes())
                 self.programs[name]["fit"].value = tuple(map(float, fit))
-        self._render("caster", geometry, chosen, 0 if geometry.extra is not None else 48)
+        chosen = eligible & visible
+        if geometry.extra is not None:
+            # Keep textured cutouts on the material path with exact ranges.
+            self._render("caster", geometry, chosen)
+        elif chosen.any():
+            for first, count in _runs(chosen, geometry.starts, geometry.sizes, 48, eligible):
+                self._vaos["caster"].render(vertices=count, first=first)
 
-    def _draw_sun(self, scene, camera, eye, geometry, i):
+    def _sun_atlas(self, count):
+        """Keep one row for up to three maps, or the original two by two."""
+        side = self._shadow
+        if self.shadow_target is not None:
+            width, height = self.shadow_target.size
+            if count <= (width//side)*(height//side):
+                return
+            self._sunlit = self.shadow_target = None
+            self.shadow = self.slopes = self._sun_dummy
+            self._sun_resources.close()
+            self.ctx.finish()
+        row = count < 4 and count*side <= self.ctx.info["GL_MAX_TEXTURE_SIZE"]
+        size = (count*side, side) if row else (2*side, 2*side)
+        with ExitStack() as pending:
+            depth = self._depth(size, resources=pending)
+            slopes = self.ctx.texture(size, 2, dtype="f2")
+            pending.callback(slopes.release)
+            slopes.filter = gl.NEAREST, gl.NEAREST
+            target = self.ctx.framebuffer([slopes], depth)
+            pending.callback(target.release)
+            self._sun_resources.enter_context(pending.pop_all())
+        self.shadow, self.slopes, self.shadow_target = depth, slopes, target
+        if self._reuse_sun:
+            # Retire temporary driver storage after each allocation.
+            self.ctx.finish()
+
+    def _draw_sun(self, scene, camera, eye, geometry, i, sun):
         """The four maps of the sun, again and again through the exposure, each time from another
         point of its disc and another moment, as often as the size of the scene allows."""
-        sun, total = geometry.sun, self._subframes
+        total = self._subframes
         if not i:
-            self._sunlit, self._sun_parts = None, 0
+            self._sun_parts = 0
         if sun is None:
+            self._sunlit = None
             return np.eye(4), [(1, 1, 0, 0)]+[(0, 0, 2, 2)]*3
         fit = lambda *part: sun.fit(scene, eye, camera.target, camera.fov, self.width/self.height, self._shadow, *part)
+        initial = None
         if not self._sun_parts:
-            near = fit()[2]
+            initial = fit()
+            near = initial[2]
             work = float((sun.triangles*(1+(near >> 1 & 1)+(near >> 2 & 1)+(near >> 3 & 1))).sum())
             self._sun_parts = int(np.clip(self._work/max(1., work), 1, total))
         part = i*self._sun_parts//total
-        if self._sunlit != (part, id(geometry)):
-            self._light = fit(part, self._sun_parts)
-            self._sunlit, (light, levels, within) = (part, id(geometry)), self._light
+        # An exposure can move the camera within one sun sample. Refit the
+        # close maps for the actual lens position, even on frozen geometry.
+        key = (part, tuple(scene.sun.direction), getattr(scene, "softness", .27),
+               tuple(eye), tuple(camera.target), camera.fov)
+        if not i or self._sunlit != key:
+            light, levels, within = initial if initial is not None and self._sun_parts == 1 else fit(part, self._sun_parts)
+            active = tuple(k for k, level in enumerate(levels) if level[0])
+            self._sun_atlas(len(active))
+            row = self.shadow_target.height == self._shadow
+            # Pack only the view's level rows. Caster masks keep the original
+            # bit positions, and custom shaders keep their original layout.
+            slots = active if row else (0, 1, 2, 3)
+            # _load invalidates all four maps when the geometry changes.
+            # With the same light matrix, camera motion can move just the
+            # closer maps. Check caster membership too at rounded tile edges.
+            reuse = (self._reuse_sun and self._sunlit is not None and slots == self._sun_slots
+                     and np.array_equal(light, self._light[0]))
+            self._sunlit = None
             ctx, size = self.ctx, self._shadow
             ctx.enable_only(gl.DEPTH_TEST)
             ctx.depth_func = "<"
             self.shadow_target.use()
-            self.shadow_target.clear(0, 0, 0, 0, depth=1)
-            for k, level in enumerate(levels):
-                if not k or level[0]:
-                    ctx.viewport = size*(k & 1), size*(k >> 1), size, size
-                    self._cast(geometry, geometry.casts & (within >> k & 1 > 0), light, level)
-        return self._light[:2]
+            if not reuse:
+                self.shadow_target.clear(0, 0, 0, 0, depth=1)
+            for tile, k in enumerate(slots):
+                level = levels[k]
+                if not level[0]:
+                    continue
+                if reuse and np.array_equal(level, self._light[1][k]) and (
+                        not k or not np.any((within ^ self._light[2]) & (1 << k))):
+                    continue
+                ctx.viewport = (tile*size, 0, size, size) if row else (size*(k & 1), size*(k >> 1), size, size)
+                if reuse:
+                    self.shadow_target.clear(depth=1, viewport=ctx.viewport)
+                self._cast(geometry, geometry.casts, (within >> k & 1) > 0, light, level)
+            self._light = light, levels, within
+            self._sun_slots = slots
+            if row:
+                packed = levels.copy()
+                packed[:len(slots)] = levels[list(slots)]
+                packed[len(slots):] = (0, 0, 2, 2)
+            else:
+                packed = levels
+            self._sun_view = light, packed
+            self._sunlit = key
+        return self._sun_view
+
+    def _lamp_atlas(self, count):
+        """Grow to fit this pose, keeping the largest layout for later frames."""
+        side = self._lamp_side
+        if self.lamp_maps is not None:
+            width, height = self.lamp_maps.size
+            if count <= (width//side)*(height//side):
+                return width//side
+            self._lamplit = self.lamp_maps = None
+            self._lamp_resources.close()
+            # On growth only, let the driver retire the old depth storage
+            # before allocating the larger atlas.
+            self.ctx.finish()
+        columns = min(count, ROW)
+        size = columns*side, ((count+columns-1)//columns)*side
+        with ExitStack() as pending:
+            depth = self._depth(size, resources=pending)
+            self.lamp_target = self.ctx.framebuffer([], depth)
+            pending.callback(self.lamp_target.release)
+            self._lamp_resources.enter_context(pending.pop_all())
+        self.lamp_maps = depth
+        return columns
 
     def _draw_lamps(self, lamps, area, geometry, i):
         """What the lamps and the area light see. Returns the lamps to light this sample with, where
@@ -650,10 +769,14 @@ class Renderer:
         shade, total = np.zeros((LAMPS+1, 4), "f4"), self._subframes
         shade[:, 3] = -1
         none = ROW, 0, 1, 2
+        if not i:
+            self._turns = (None,)
         if geometry.sun is None or not (len(lamps) or area[3] > 0):
             return lamps, shade, none
         maps = np.where(lamps[:, 3, 3] >= .5, 1, 6)
-        if not i or self._turns[0] != len(lamps):
+        # A cone can widen past the one-map cutoff between subframes.
+        layout = maps.tobytes(), area[3] > 0
+        if self._turns[0] != layout:
             room, sets, left = ROW*ROWS-6*(area[3] > 0), [[]], []
             for k in np.argsort(-lamps[:, 2, :3].max(axis=1), kind="stable"):
                 if sum(maps[sets[-1]])+maps[k] > room:
@@ -663,7 +786,7 @@ class Renderer:
                     sets.append([])
                 sets[-1].append(k)
             work = 1.5*geometry.sizes[geometry.shades].sum()/3*max(1, len(lamps)/len(sets)+(area[3] > 0))
-            self._turns = len(lamps), sets, left, int(np.clip(self._work/max(1., work), len(sets), total))
+            self._turns = layout, sets, left, int(np.clip(self._work/max(1., work), len(sets), total))
         _, sets, left, parts = self._turns
         part = i*parts//total
         turn = part % len(sets)
@@ -692,13 +815,11 @@ class Renderer:
         spheres, near = geometry.spheres, .02
         points = [p for j, p, *_ in views]
         far = 1.01*max(1., max(float((np.linalg.norm(spheres[geometry.shades, :3]-p, axis=1)+spheres[geometry.shades, 3]).max(initial=1)) for p in points)) if points else 1.
-        shades = ROW, 1/np.sqrt(looks), near, far
-        now = part, id(geometry), lamps.tobytes(), area
+        columns = self._lamp_atlas(len(views))
+        shades = columns, 1/np.sqrt(looks), near, far
+        now = at, looks, len(mine), id(geometry), lamps.tobytes(), area
         if self._lamplit != now:
-            self._lamplit = now
-            if not hasattr(self, "lamp_target"):
-                self.lamp_maps = self._depth((ROW*self._lamp_side, ROWS*self._lamp_side))
-                self.lamp_target = self._keep(self.ctx.framebuffer([], self.lamp_maps))
+            self._lamplit = None
             ctx, side = self.ctx, self._lamp_side
             ctx.enable_only(gl.DEPTH_TEST)
             ctx.depth_func = "<"
@@ -714,8 +835,9 @@ class Renderer:
                 to, reach = spheres[:, :3]-point, spheres[:, 3]
                 deep = to @ way
                 inside = (deep > near-reach) & (np.maximum(abs(to @ right), abs(to @ up))-wide*deep < reach*np.sqrt(1+wide*wide))
-                ctx.viewport = side*(j % ROW), side*(j//ROW), side, side
-                self._cast(geometry, geometry.shades & inside, light)
+                ctx.viewport = side*(j % columns), side*(j//columns), side, side
+                self._cast(geometry, geometry.shades, inside, light)
+            self._lamplit = now
         return lamps, shade, shades
 
     def _draw(self, geometry, main, reflected, i, total):
@@ -725,7 +847,7 @@ class Renderer:
         ctx.depth_func = "<"
         self.shadow.use(0)
         self.slopes.use(1)
-        if hasattr(self, "lamp_maps"):
+        if self.lamp_maps is not None:
             self.lamp_maps.use(UNITS["lampMap"])
         behind = ~geometry.glass
 
