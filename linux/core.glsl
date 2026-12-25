@@ -1137,9 +1137,13 @@ void main() {
         vec3 ndc = clip.xyz / clip.w;
         vec2 suv = ndc.xy * .5 + .5;
         if (any(lessThan(suv, vec2(0.0))) || any(greaterThan(suv, vec2(1.0)))) continue;
-        float scene = texture(depthMap, suv).r;
+        // Nearest depth belongs to the pixel center. Reconstruct there
+        // so a tilted floor cannot occlude itself between pixel centers.
+        ivec2 pixel = min(ivec2(suv * size), ivec2(size) - 1);
+        float scene = texelFetch(depthMap, pixel, 0).r;
         if (scene >= 1.0) continue;
-        vec3 s = coreWorldAt(suv, scene);
+        vec3 s = coreWorldAt((vec2(pixel) + .5) / size, scene);
+        if (dot(s - p, n) <= .012 * radius) continue;
         float sampleDistance = length(view.eyeAndPlane.xyz - q);
         float sceneDistance = length(view.eyeAndPlane.xyz - s);
         float gap = sampleDistance - sceneDistance;

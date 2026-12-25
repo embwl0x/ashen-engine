@@ -428,7 +428,7 @@ class Studio(unittest.TestCase):
 
 
 def lighting_stage():
-    """A glossy floor meeting a wall, and a bright box resting on the floor. Box scales are half sizes."""
+    """A glossy floor with a raised wall and a bright box floating above it."""
     from studio.direct import Stage
     stage = Stage(0, 1)
     stage.add("box", "#5b6068", (0, 0, -.1), (4, 4, .1), roughness=.04, metallic=0)
@@ -631,9 +631,36 @@ class ScreenLighting(unittest.TestCase):
                 self.assertEqual(r.ctx.error, "GL_NO_ERROR")
 
     def test_occlusion_darkens_where_box_meets_floor(self):
-        _, _, ao = self.render(lighting="reflections")
-        self.assertGreater(np.median(ao), .99)  # open floor and wall stay unshaded
-        self.assertLess(ao.min(), .9)           # the box's footing is occluded
+        from ashen_core import Renderer
+        stage = lighting_stage()
+        # Studio boxes start at their base. Lower the floating box to the floor.
+        with Renderer(192, 108, 512, 1, lighting="reflections") as r:
+            for height in (.4, 0.):
+                stage.scene.objects[-1].position[2] = height
+                r.render(stage.scene, stage.view)
+                ao = np.frombuffer(r.occlusion.read(), np.uint8).reshape(108, 192)[::-1]
+                self.assertGreater(np.median(ao), .99*255)
+                footing = ao[62:72, 84:108]
+                if height:
+                    self.assertEqual(footing.min(), 255)
+                else:
+                    self.assertLess(footing.min(), .9*255)
+
+    def test_flat_floor_does_not_occlude_itself(self):
+        from ashen_core import Renderer
+        from studio.direct import Stage
+        with Renderer(160, 90, 128, 1, lighting="gi", subframes=4, gi_samples=4) as r:
+            for k, roll in ((1, 0), (.125, 23)):
+                stage = Stage(0, 1)
+                stage.camera((0, -4*k, k), (0, 0, 0), 80, near=.05*k, far=100*k, roll=roll)
+                stage.add("box", "#eeeeee", (0, 0, -.125*k), (60*k, 60*k, .125*k))
+                r.render(stage.scene, stage.view, shadows=False)
+                floor = np.frombuffer(r.occlusion.read(), np.uint8)
+                self.assertEqual(floor.min(), 255)
+                stage.add("box", "#504741", (0, 0, 0), (.64*k, .64*k, .7*k))
+                r.render(stage.scene, stage.view, shadows=False)
+                contact = np.frombuffer(r.occlusion.read(), np.uint8)
+                self.assertLess(contact.min(), 230)
 
     def test_occlusion_follows_scene_scale(self):
         from ashen_core import Renderer
