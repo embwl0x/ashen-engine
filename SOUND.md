@@ -22,9 +22,11 @@ Use the returned `file`. Each run creates a fresh take. The `receipt` keeps the 
 
 ## Follow a character
 
-Use `--footsteps` on a JSON render or `"footsteps":true` in a render request. Ashen places a synthesized step at each landing in a continuous walk, run or [route](CHARACTERS.md#direct-a-route). It alternates pitch and stereo position, softens turns and skips pauses. Use `--soundtrack ambient` to include music. With only footsteps, the rest of the track is silent.
+Use `--footsteps` on a JSON render or `"footsteps":true` in a render request. Ashen places a synthesized step at each landing in a continuous walk, run or [route](CHARACTERS.md#direct-a-route). Sculptures and figures that `walk`, `run` or `turn` with `do` are heard too. Left and right feet differ a little in pitch, turns are softer and pauses are silent. Use `--soundtrack ambient` to include music. With only footsteps, the rest of the track is silent.
 
-Use `--dry-run` to check `plan.footsteps` and the grouped cues in `plan.sound.cues`. The usual 128 cue groups and 512 total sounds include generated steps. The timing follows the rig. For Python or an existing movie, supply timed `footstep` cues explicitly.
+Every step and every [impact](DYNAMICS.md#drop-a-prop) is heard from where the camera is at that moment, after cuts, groups and copies. A foot that lands on the left of the picture sounds from the left. In a shot of a whole person or closer, steps have their full level. In a wider shot they get quieter, down to a tenth, and never go silent. Copies that move in step land up to 50 ms apart, the same way each time.
+
+Use `--dry-run` to check `plan.footsteps` and `plan.sound.cues`, which has one entry with `at`, `pan` and `gain` for each step. Generated sounds do not count toward the limit of 128 cues and 512 sounds. The timing follows the rig. For Python or an existing movie, supply timed `footstep` cues explicitly.
 
 ### Change floors during a walk
 
@@ -97,9 +99,9 @@ Repeat `--cue seconds:kind[:gain]` for simple placements. Choose from 21 cues.
 | Pitched sounds and synthesis | `bell`, `chime`, `engine`, `laser`, `tone`, `noise` |
 
 - `at` marks the start, except for `rise` (end), `flyby` and `whoosh` (center). A `reveal` builds up, dips the generated mix, then hits at `at`. A `hush` briefly dips that mix. These dips leave recordings and the input film's audio alone.
-- Shape sounds with `duration` (0.02–12), `gain` (0–3), `attack`, `release`, `pan` and `end_pan` (−1 left to 1 right). Use `pitch` in semitones (−24 to 24) for pitched components. Sounds are cropped at the film boundaries.
+- Shape sounds with `duration` (0.02–12), `gain` (0–3), `attack`, `release`, `pan` and `end_pan` (−1 left to 1 right). Use `pitch` in semitones (−24 to 24) for pitched components. Sounds that reach past the start or the end of the film fade there.
 - For `tone` and `laser`, use `wave` (`sine`, `triangle`, `square`, `saw`), `hz` and `end_hz` (20–12000) to sweep the pitch. On `noise`, the frequencies set the filter band.
-- Set `count` and `every` to repeat a cue up to 128 times. Allow up to 128 cue entries and 512 placements including repeats. Every placement must precede the end.
+- Set `count` and `every` to repeat a cue up to 128 times. Allow up to 128 cue entries and 512 placements including repeats, besides the footsteps and impacts the engine adds. Every placement must precede the end.
 
 ## Compose a theme
 
@@ -120,7 +122,7 @@ Separate notes with spaces. Use uppercase A–G and octave 1–7, with optional 
 
 The local CLI accepts MP4, MOV and M4V movies, and MKV, WebM and AVI when FFmpeg is installed. It copies the first video stream into MP4, MOV or MKV. Other video streams, subtitles and extra tracks are omitted. By default it keeps the first audio track in the mix and lowers generated audio to 23%. Use `--replace-audio` to omit the previous soundtrack in the new take. The original file stays intact.
 
-Repeat `--clip` for up to 16 local recordings, such as M4A, MP3, WAV, AIFF or FLAC, or a movie with sound. For precise edits use `"clips":[{"at":1,"file":"voice.wav","trim":0.3,"duration":2,"gain":0.8}]` inside a mix. Paths are relative to the checkout or absolute. Trim skips seconds at the beginning of the recording. Keep your recordings for revisions.
+Repeat `--clip` for up to 16 local recordings, such as M4A, MP3, WAV, AIFF or FLAC, or a movie with sound. For precise edits use `"clips":[{"at":1,"file":"voice.wav","trim":0.3,"duration":2,"gain":0.8}]` inside a mix. Paths are relative to the checkout or absolute. Trim skips seconds at the beginning of the recording. A broken sample in a recording plays as silence. Keep your recordings for revisions.
 
 ## MCP and Python
 

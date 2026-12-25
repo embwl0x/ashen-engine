@@ -10,10 +10,12 @@ import wave
 import numpy as np
 import media
 from publish import publish
+from . import ways
 from .effects import LENGTHS, SURFACES, layer
 from .dialogue import SAY, ROOMS, duck, finish
 from .orchestra import RATE, movements, notes
 from .schema import Problem, SEED, array, choice, number, record, validate
+from .sculpt import rotate
 
 STYLES = ("auto","cinematic","astra","ambient","tension","effects","off")
 CUE = record(dict(at=number(0,3600), kind=choice(*LENGTHS), duration=number(.02,12),
@@ -61,6 +63,49 @@ def capabilities():
                 dialogue=os.access(SAY,os.X_OK))
 
 
+class Made(dict):
+    """A cue the engine worked out from a scene. A scene may make as many as it needs."""
+
+
+def heard(data, drops, seconds, contacts):
+    """The cues of steps and landings as the camera of that moment hears them.
+
+    Each contact is (second, object, point on it in metres before the scene places it, cues). In a shot of a whole
+    person, or closer, it is as loud as its cue says. Where things are smaller it is quieter, down to a tenth."""
+    from .dynamics import apply_drops
+    from .scene import pose
+    from .view import Camera
+    aspect = {"portrait":9/16,"square":1}.get(data.get("aspect"),16/9)
+    rng = np.random.default_rng(633)
+    out,taken = [],set()
+    for t,name,point,cues in sorted(contacts,key=lambda c:c[0]):
+        now = min(t,data["duration"])
+        p = pose(data,now)
+        apply_drops(drops,p,now)
+        item = p["objects"][name]
+        turn,shift = ways.frames(data,name,p)
+        at = item.get("position",(0,0,0))+rotate(*item.get("rotation",()))@(point*np.asarray(item.get("scale",1)))
+        spots = turn@at+shift
+        view = next((c["view"] for c in reversed(data.get("cuts",[])) if c["at"]<=now),"camera")
+        view = p["camera"] if view=="camera" else p["views"][view]
+        camera = Camera(**{k:view[k] for k in ("eye","target","fov","roll") if k in view})
+        x,_,_,depth = camera.matrix(aspect)@np.column_stack((spots,np.ones(len(spots)))).T
+        # x equals the depth at the edge of the picture. Beside or behind the camera only the side counts.
+        pan = .9*x/np.maximum(1e-9,np.hypot(x,depth))
+        # Half the height of the picture in metres where the contact is. A shot of a whole person has 1.6 or less.
+        half = np.linalg.norm(spots-camera.eye,axis=1)*np.tan(np.radians(camera.fov)/2)
+        near = np.clip(1.6/np.maximum(1e-9,half),.1,1)
+        for side,level in zip(pan,near):
+            # Things that land together, such as copies, sound a little apart. The first stays on the mark.
+            when = round(t,3)
+            late = rng.uniform(.004,.05) if when in taken else 0
+            taken.add(when)
+            if round(t+late,5)<seconds:
+                out += [Made(c,at=round(float(t+late),5),pan=round(float(side),3),
+                             gain=round(float(c["gain"]*level),4)) for c in cues]
+    return out
+
+
 def placements(spec):
     """Resolve a surface at each actual contact, even in a repeated cue."""
     for c in spec.get("cues",[]):
@@ -78,7 +123,9 @@ def placements(spec):
 def plan(args, seconds, default="auto", original=False):
     data = {k:v for k,v in args.items() if k in OPTIONS or k in LOCAL}
     data.setdefault("soundtrack","effects" if any(data.get(k) for k in ("parts","cues","clips","dialogue")) else default)
-    validate(data, record({**OPTIONS,**LOCAL}),"sound")
+    made = [c for c in data.get("cues",[]) if isinstance(c,Made)]
+    validate(dict(data,cues=[c for c in data["cues"] if not isinstance(c,Made)]) if made else data,
+             record({**OPTIONS,**LOCAL}),"sound")
     if not .01 <= seconds <= 3600:
         raise Problem("seconds","Choose a duration from 0.01 to 3600 seconds")
     if data["soundtrack"]=="off":
@@ -126,7 +173,7 @@ def plan(args, seconds, default="auto", original=False):
                     raise Problem(f"cues.{i}.every","Set seconds between repeats")
                 if item["at"]+(item.get("count",1)-1)*item.get("every",0)>=seconds:
                     raise Problem(f"cues.{i}.count","Last repeat must start before the end")
-    if sum(c.get("count",1) for c in data.get("cues",[]))>512:
+    if sum(c.get("count",1) for c in data.get("cues",[]))-len(made)>512:
         raise Problem("cues","Use at most 512 sounds including repeats")
     if "surfaces" in data or any("material" in c for c in data.get("cues",[])):
         counts = {}
@@ -188,6 +235,13 @@ def arrange(spec, cuts=None):
     return blocks
 
 
+def recorded(file, **part):
+    """The sound of a file. A broken sample in it is silent, so it cannot spoil or turn down what comes after."""
+    samples = media.sound(file,RATE,**part)
+    samples[~(np.abs(samples)<1000)] = 0
+    return samples
+
+
 def overlay(blocks, spec, original):
     """Lay the movie's own sound and the clips over the score."""
     clips = [(round(c["at"]*RATE),c) for c in spec.get("clips",[])]
@@ -203,7 +257,7 @@ def overlay(blocks, spec, original):
             if pos<=start<end:
                 length = min(c.get("duration",spec["seconds"]),spec["seconds"]-c["at"])
                 file = Path(c["file"]).expanduser().resolve()
-                playing[i] = start,c.get("gain",1)*media.sound(file,RATE,start=c.get("trim",0),seconds=length)
+                playing[i] = start,c.get("gain",1)*recorded(file,start=c.get("trim",0),seconds=length)
         for i,(start,clip) in list(playing.items()):
             a,b = max(pos,start),min(end,start+len(clip))
             if b>a:
@@ -257,7 +311,7 @@ def produce(spec, dest, source=None):
         return publish(dest,lambda path: write_wave(mixed(spec),path),(".wav",))
     seconds = spec["seconds"]
     points = cuts(source,seconds) if spec["soundtrack"]=="auto" and spec.get("effects",1) else None
-    original = media.sound(source,RATE,seconds=seconds) if spec["original"]=="mix" else None
+    original = recorded(source,seconds=seconds) if spec["original"]=="mix" else None
     media.join([source],dest,sound=mixed(spec,points,original))
 
 

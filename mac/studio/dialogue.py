@@ -19,7 +19,8 @@ def stretch(speech, n):
     size,hop,search = 1920,960,300
     window = .5-.5*np.cos(2*np.pi*np.arange(size)/size)
     ratio = len(speech)/n
-    padded = np.r_[np.zeros(size+search),speech,np.zeros(2*size+search)]
+    # The last window begins up to a hop past the end, which is `ratio` hops of the speech.
+    padded = np.r_[np.zeros(size+search),speech,np.zeros(int(np.ceil(hop*ratio))+2*size+search)]
     out = np.zeros(n+2*size)
     follow = None
     for at in range(0,n+hop,hop):
