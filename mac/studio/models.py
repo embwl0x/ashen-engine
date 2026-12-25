@@ -132,7 +132,7 @@ def take_in(path, change=None, height=None, name=None):
 
     # Refresh glTF materials on the next source import. Saved names still work
     # without the original file and other formats keep their cache entries.
-    reader = (7 if LOCAL_IMPORT else 5) if path.suffix.lower() in (".gltf", ".glb") else 1
+    reader = (8 if LOCAL_IMPORT else 9) if path.suffix.lower() in (".gltf", ".glb") else 1
     mark = stamp(path)
     if name is None:
         base = re.sub(r"[^a-z0-9_-]+", "-", path.stem.lower()).strip("-_")[:36] or "model"

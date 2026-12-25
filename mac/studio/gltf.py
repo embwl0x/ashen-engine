@@ -444,9 +444,7 @@ def look(file, key, shelf):
     if plain := [word for name, word in PLAIN.items() if name in more]:
         notes.append("drawn without its "+", ".join(plain))
     sheet, ox, oy, sx, sy, a = places.get("way", ("0", 0, 0, 1, 1, 0))
-    # form() flips V on the way in and Shape.cut flips it back on the
-    # way out. Express the glTF rotation in the intervening Y-up frame.
-    c, s = np.cos(a), -np.sin(a)
+    c, s = np.cos(a), np.sin(a)                         # the file counts pictures down from their top and we count up
     # Roughness, metal and occlusion share a single finish map.
     if "packed" in samplers and "ao" in samplers and samplers["packed"] != samplers["ao"]:
         notes.append("its shading picture uses the same filtering and edge wrapping as the metallic and roughness picture")

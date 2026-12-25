@@ -474,17 +474,18 @@ class ImportedModels(unittest.TestCase):
         mat = doc["materials"][0]
         pbr = mat["pbrMetallicRoughness"]
         doc["extensionsUsed"] = ["KHR_texture_transform"]
-        # Rotate by a quarter turn after scaling, then translate in glTF UVs.
-        transform = dict(rotation=np.pi/2, scale=[.5, .25], offset=[.75, .125])
+        # In glTF's top-down UVs a positive quarter turn maps (u, v)
+        # to (v, -u) after scaling. See KhronosGroup/glTF issue 1563.
+        transform = dict(rotation=np.pi/2, scale=[.5, .25], offset=[.125, .75])
         for info in (pbr["baseColorTexture"], pbr["metallicRoughnessTexture"],
                      mat["normalTexture"], mat["emissiveTexture"]):
             info["extensions"] = {"KHR_texture_transform": transform}
         path.write_text(json.dumps(doc))
         name, saved = models.take_in(path)
         mesh = next(iter(models.load(name).meshes.values()))
-        np.testing.assert_allclose(mesh.wrap[:, :2], [[.5,.125], [.5,.625], [.75,.625], [.75,.125]], atol=1e-6)
+        np.testing.assert_allclose(mesh.wrap[:, :2], [[.375,.75], [.375,.25], [.125,.25], [.125,.75]], atol=1e-6)
         # A source reimport must refresh UVs saved by the old reader once.
-        saved["source"]["reader"] = 5
+        saved["source"]["reader"] = 7
         (models.folder(name)/"model.json").write_text(json.dumps(saved))
         with patch.object(models.model_, "read", wraps=models.model_.read) as read:
             models.take_in(path)
