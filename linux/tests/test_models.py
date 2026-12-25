@@ -9,7 +9,7 @@ import numpy as np
 from PIL import Image
 
 
-def panel(folder):
+def panel(folder, vertex_alpha=None):
     """A textured square with a single joint that moves to the right."""
     data, views, accessors = bytearray(), [], []
 
@@ -25,6 +25,8 @@ def panel(folder):
     attributes = dict(POSITION=store([[-1,0,0],[1,0,0],[1,2,0],[-1,2,0]]),
                       NORMAL=store([[0,0,1]]*4), TEXCOORD_0=store([[0,1],[1,1],[1,0],[0,0]]),
                       JOINTS_0=store([[0,0,0,0]]*4,'u2'), WEIGHTS_0=store([[1,0,0,0]]*4))
+    if vertex_alpha is not None:
+        attributes["COLOR_0"] = store([[1,1,1,v] for v in vertex_alpha])
     part = dict(attributes=attributes, indices=store([[i] for i in [0,1,2,0,2,3]],'u2'), material=0)
     animation = dict(name="slide", samplers=[dict(input=store([[0],[1]]), output=store([[0,0,0],[1,0,0]]))],
                      channels=[dict(sampler=0,target=dict(node=1,path="translation"))])
@@ -210,25 +212,15 @@ class ImportedModels(unittest.TestCase):
         def shot(index, cutoff, opacity, vertex, alpha):
             folder = self.folder/str(index)
             folder.mkdir()
-            path = panel(folder)
+            # A vertex gradient with a midpoint cutoff should match a
+            # half-panel texture even at multisampled repeating edges.
+            path = panel(folder, [0,1,1,0] if vertex is None else [vertex/255]*4)
             doc = json.loads(path.read_text())
             material = doc["materials"][0]
             material.update(alphaMode="MASK", alphaCutoff=cutoff)
             material["pbrMetallicRoughness"]["baseColorFactor"] = [1,1,1,opacity]
             doc["samplers"] = [dict(minFilter=9728, magFilter=9728)]
             doc["textures"][0]["sampler"] = 0
-            binary = folder/"panel.bin"
-            raw = binary.read_bytes()
-            # A vertex gradient with a midpoint cutoff should match a
-            # half-panel texture even at multisampled repeating edges.
-            values = [0,1,1,0] if vertex is None else [vertex/255]*4
-            ink = np.array([[1,1,1,v] for v in values], "<f4").tobytes()
-            attributes = doc["meshes"][0]["primitives"][0]["attributes"]
-            attributes["COLOR_0"] = len(doc["accessors"])
-            doc["accessors"].append(dict(bufferView=len(doc["bufferViews"]), componentType=5126, count=4, type="VEC4"))
-            doc["bufferViews"].append(dict(buffer=0, byteOffset=len(raw), byteLength=len(ink)))
-            doc["buffers"][0]["byteLength"] = len(raw)+len(ink)
-            binary.write_bytes(raw+ink)
             pixels = np.full((8,16,4), [232,88,42,255], "u1")
             pixels[:,:8,3], pixels[:,8:,3] = alpha
             Image.fromarray(pixels).save(folder/"base.png")
@@ -261,6 +253,45 @@ class ImportedModels(unittest.TestCase):
                         self.assertLessEqual(np.count_nonzero((actual != expected[k]).any(2)), 1)
                     else:
                         np.testing.assert_array_equal(actual, expected[k])
+
+    def test_gltf_blend_coverage_uses_alpha_only(self):
+        from ashen_core import Renderer
+        from studio import models
+        from studio.direct import Stage
+
+        def coverage(tag, factor=1, vertex=255, texture=255, rough=1, heading=0, glass=False):
+            folder = self.folder/tag
+            folder.mkdir()
+            path = panel(folder, [vertex/255]*4)
+            doc = json.loads(path.read_text())
+            material = dict(alphaMode="BLEND", pbrMetallicRoughness=dict(
+                baseColorFactor=[1,0,0,factor], roughnessFactor=rough, baseColorTexture=dict(index=0)))
+            if glass:
+                material["extensions"] = {"KHR_materials_transmission": {"transmissionFactor": .6}}
+            doc["materials"] = [material]
+            Image.fromarray(np.full((8,16,4), [255,255,255,texture], "u1")).save(folder/"base.png")
+            path.write_text(json.dumps(doc))
+            name, _ = models.take_in(path)
+            s = Stage(0,1)
+            s.camera((0,-4,1), (0,0,1), 42)
+            s.model(name, heading=heading, clip="none")
+            r.render(s.scene, s.view)
+            # Depth isolates coverage from the lighting change due to roughness.
+            return np.frombuffer(r.depth.read(), "f4") < 1
+
+        with Renderer(320,180,128,1,subframes=4) as r:
+            opaque = coverage("opaque")
+            for label, vertex, texture, factor in (("vertex",254,255,1), ("texture",255,251,1), ("both",253,251,.75)):
+                with self.subTest(source=label):
+                    actual = coverage(label, factor, vertex, texture)
+                    expected = coverage(label+"-ref", factor*vertex*texture/255**2)
+                    self.assertLess(expected.sum(), opaque.sum())
+                    np.testing.assert_array_equal(actual, expected)
+            matte = coverage("matte", .5, heading=82)
+            smooth = coverage("smooth", .5, rough=.03, heading=82)
+            np.testing.assert_array_equal(smooth, matte)
+            glass = coverage("glass", rough=.03, heading=82, glass=True)
+            self.assertGreater(glass.sum(), 1.2*matte.sum())
 
     def test_stacked_blend_panels_have_independent_coverage(self):
         from ashen_core import Renderer

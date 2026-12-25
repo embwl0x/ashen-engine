@@ -433,11 +433,14 @@ def look(file, key, shelf):
             pictures["packed"] = pictures.pop("ao")[0], "orm"
     if glow.any() and not unlit:
         picture("glow", mat.get("emissiveTexture"))
-    way = {"MASK": "holes", "BLEND": "soft"}.get(mat.get("alphaMode"), "no")
+    way = {"MASK": "holes", "BLEND": "blend"}.get(mat.get("alphaMode"), "no")
     opacity = float(np.clip(color[3], 0, 1)) if way != "no" else 1.
     if not unlit and (glass := float(numbers(more.get("KHR_materials_transmission", {}).get("transmissionFactor"), 0, 0))):
-        way, opacity = "soft" if way == "no" else way, opacity*(1-.85*min(max(glass, 0), 1))
-    faint = way != "no" and any(a.get("type") == "VEC4" and (file.rows(k, 4)[:, 3] < .99).any() for a, k in zip(inked, worn))
+        way, opacity = "holes" if way == "holes" else "soft", opacity*(1-.85*min(max(glass, 0), 1))
+    # Shape.cut stores vertex colors as bytes. A BLEND material needs
+    # coverage even if its only transparent vertex packs to 254.
+    threshold = 254.5/255 if way == "blend" else .99
+    faint = way != "no" and any(a.get("type") == "VEC4" and (file.rows(k, 4)[:, 3] < threshold).any() for a, k in zip(inked, worn))
     if plain := [word for name, word in PLAIN.items() if name in more]:
         notes.append("drawn without its "+", ".join(plain))
     sheet, ox, oy, sx, sy, a = places.get("way", ("0", 0, 0, 1, 1, 0))
@@ -449,7 +452,7 @@ def look(file, key, shelf):
         notes.append("its shading picture uses the same filtering and edge wrapping as the metallic and roughness picture")
     return dict(unlit=unlit, samplers=samplers, pictures=pictures, missing=missing, color=color[:3], tint=color[:3], opacity=opacity, rough=rough, metal=metal, times=times, glow=glow, bright=glow if glow.any() else np.ones(3),
                 sheet=sheet, scale=(np.array([[c*sx, -s*sy], [s*sx, c*sy]]), np.array([ox+s*sy, 1-oy-c*sy])), clear=way, cutoff=float(numbers(mat.get("alphaCutoff"), .5, 0)),
-                least=0 if not faint else 2 if way == "soft" else 1, bumps=float(numbers((bump or {}).get("scale"), 1, 0)), green="opengl", exact=True, notes=notes)
+                least=0 if not faint else 1 if way == "holes" else 2, bumps=float(numbers((bump or {}).get("scale"), 1, 0)), green="opengl", exact=True, notes=notes)
 
 
 @careful

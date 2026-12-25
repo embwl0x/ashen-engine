@@ -849,7 +849,7 @@ void main() {
     } else if (mapLight.w > .5) {
         float solid = saturate(look.a);
         // Glass is clearest looked straight through, and turns to a mirror at a slant.
-        if (mapLight.w > 1.5 && solid > .02)
+        if (mapLight.w > 1.5 && mapLight.w < 2.5 && solid > .02)
             solid = mix(solid, 1.0, (1.0 - roughness) * (1.0 - roughness) * pow(1.0 - saturate(abs(dot(n, v))), 5.0));
         if (mapLight.w < 1.5) solid = saturate((solid - .5) / max(fwidth(solid), .004) + .5); // a hole has a sharp edge up close
         // Each layer covers samples of its own choice, so what lies behind shows through in proportion.

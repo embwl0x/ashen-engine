@@ -221,7 +221,7 @@ def gather(name, look, shelf, alone, own):
                 **({"clear": None, "least": 0} if {"opacity", "see_through"} & {*own} or "base" in pictures and not linked("base") else {k: look[k] for k in ("clear", "least")}), cutoff=look["cutoff"])
 
 
-def pack(q, tile=None, *, raw_mask=False):
+def pack(q, tile=None, *, raw_mask=False, raw_blend=False):
     """The four pictures the GPU reads: colour with opacity, finish (roughness, metal, shade), normals and glow."""
     notes = q["notes"]
 
@@ -248,7 +248,7 @@ def pack(q, tile=None, *, raw_mask=False):
     elif base is not None and base.shape[-1] == 4:
         a = base[..., 3]
         # Many files leave out that a picture of leaves or hair has holes. Some hide other data there.
-        if q["clear"] in ("holes", "soft") or q["clear"] is None and ((a < 13) | (a > 242)).mean() > .85 and .01 < (a < 13).mean() < .995:
+        if q["clear"] in ("holes", "soft", "blend") or q["clear"] is None and ((a < 13) | (a > 242)).mean() > .85 and .01 < (a < 13).mean() < .995:
             alpha = a
     solid = q["opacity"]
     if q["clear"] == "holes" and not raw_mask:               # legacy half-opacity threshold
@@ -256,7 +256,7 @@ def pack(q, tile=None, *, raw_mask=False):
         cut = (np.where(x < c-1e-6, .499*x/c, .5+.5*(x-c)/max(1-c, 1e-3)).clip(0, 1)*255+.5).astype("u1")
         solid = 1. if alpha is not None or cut[255] > 127 else 0.
         alpha = cut[alpha] if alpha is not None else None
-    if alpha is not None and not raw_mask and alpha.min() > 250:
+    if alpha is not None and not raw_mask and alpha.min() > (254 if raw_blend else 250):
         alpha = None
     if base is not None:
         base = np.repeat(base, 3, -1) if base.shape[-1] == 1 else base[..., :3]
@@ -271,10 +271,12 @@ def pack(q, tile=None, *, raw_mask=False):
         veil = 1
     elif alpha is not None:
         soft = ((alpha > 13) & (alpha < 242)).sum()/max(1, (alpha > 13).sum())
-        veil = {"holes": 1, "soft": 2}.get(q["clear"], 2 if soft > .35 else 1)
+        veil = {"holes": 1, "soft": 2, "blend": 2}.get(q["clear"], 2 if soft > .35 else 1)
     veil = max(veil, q["least"])
     if solid < 1 and not raw_mask:
         veil = 2
+    if raw_blend and veil:
+        veil = 3  # Straight alpha. Keep reflectance separate from coverage.
     # One picture for the finish, with a channel for each part of it.
     parts = {}
     if got["packed"] is not None:
@@ -350,7 +352,7 @@ DEFAULT_SAMPLER = (10497, 10497, 0, 0)
 
 class Paint:
     """What covers a solid: up to four pictures, 16 numbers, and how light passes through it
-    (0 not at all, 1 through holes, 2 like glass or gauze)."""
+    (0 not at all, 1 through holes, 2 like glass or gauze, 3 straight alpha)."""
 
     def __init__(self, pictures, numbers, samplers=None, unlit=False, cutoff=-1.):
         self.cutoff = cutoff
