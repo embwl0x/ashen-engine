@@ -240,11 +240,12 @@ class Renderer:
             _set(self.programs["post"], "glowMap", 4)
             # Shadow depth plus the caster slope of the winning triangle, for four maps of the sun.
             self._shadow, self._lamp_side = shadow_size, max(256, shadow_size // 3)
-            size = 2 * shadow_size, 2 * shadow_size
-            self.shadow = self._depth(size)
-            self.slopes = self._keep(ctx.texture(size, 2, dtype="f2"))
-            self.slopes.filter = gl.NEAREST, gl.NEAREST
-            self.shadow_target = self._keep(ctx.framebuffer([self.slopes], self.shadow))
+            self.shadow_target = None
+            if self._reuse_sun:
+                # sunSide() halves the texture width even on unshadowed surfaces.
+                self.shadow = self.slopes = self._keep(ctx.texture((2, 2), 1, bytes(4)))
+            else:
+                self._sun_atlas()  # Custom shaders can inspect the full maps.
             # Camera colour, resolved to a texture that the final pass reads.
             self._scene_dtype = scene_dtype
             self.color = self._keep(ctx.texture((width, height), 4, dtype=scene_dtype))
@@ -500,8 +501,13 @@ class Renderer:
         if len(lamps) > LAMPS or not np.isfinite(lamps).all():
             raise ValueError(f"Use up to {LAMPS} lamps with finite settings")
         self._load(geometry)
-        light, levels = self._draw_sun(scene, camera, eye, geometry, i)
         area = *getattr(scene, "area_position", (0, 0, 0)), getattr(scene, "area_radius", 0)
+        # An area emitter uses the lamp atlas instead. Keep geometry.sun
+        # intact: it also tells the lamps whether there are shadow casters.
+        sun = geometry.sun
+        if self._reuse_sun and (area[3] > 0 or scene.sun.power == 0):
+            sun = None
+        light, levels = self._draw_sun(scene, camera, eye, geometry, i, sun)
         lamps, shade, shades = self._draw_lamps(lamps, area, geometry, i)
 
         def view(matrix, position, mirror_mode):
@@ -517,7 +523,7 @@ class Renderer:
             values[12:22] = [
                 (*position, plane), (*direction, scene.sun.power), (*color, scene.ambient),
                 (*horizon, scene.fog), (*zenith, scene.surface_time),
-                (self.width, self.height, geometry.sun is not None, mirror_mode),
+                (self.width, self.height, sun is not None, mirror_mode),
                 (getattr(scene, "clouds", 0), getattr(scene, "stars", 0), self._rays, self._exposure),
                 (*jitter, i, total),
                 (self._bloom, self._detail, frame_time, self._screen),
@@ -610,14 +616,32 @@ class Renderer:
             for first, count in _runs(chosen, geometry.starts, geometry.sizes, 48, eligible):
                 self._vaos["caster"].render(vertices=count, first=first)
 
-    def _draw_sun(self, scene, camera, eye, geometry, i):
+    def _sun_atlas(self):
+        size = 2*self._shadow, 2*self._shadow
+        with ExitStack() as pending:
+            depth = self._depth(size, resources=pending)
+            slopes = self.ctx.texture(size, 2, dtype="f2")
+            pending.callback(slopes.release)
+            slopes.filter = gl.NEAREST, gl.NEAREST
+            target = self.ctx.framebuffer([slopes], depth)
+            pending.callback(target.release)
+            self._resources.enter_context(pending.pop_all())
+        self.shadow, self.slopes, self.shadow_target = depth, slopes, target
+        if self._reuse_sun:
+            # Retire temporary driver storage once, after both maps exist.
+            self.ctx.finish()
+
+    def _draw_sun(self, scene, camera, eye, geometry, i, sun):
         """The four maps of the sun, again and again through the exposure, each time from another
         point of its disc and another moment, as often as the size of the scene allows."""
-        sun, total = geometry.sun, self._subframes
+        total = self._subframes
         if not i:
             self._sun_parts = 0
         if sun is None:
+            self._sunlit = None
             return np.eye(4), [(1, 1, 0, 0)]+[(0, 0, 2, 2)]*3
+        if self.shadow_target is None:
+            self._sun_atlas()
         fit = lambda *part: sun.fit(scene, eye, camera.target, camera.fov, self.width/self.height, self._shadow, *part)
         initial = None
         if not self._sun_parts:

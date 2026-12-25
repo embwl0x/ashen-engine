@@ -107,6 +107,45 @@ class ShadowBatches(unittest.TestCase):
         eligible[[4, 12]] = True
         self.assertEqual(_runs(chosen, starts, sizes, 1, eligible), [(3, 39)])
 
+    def test_sun_maps_follow_emitter_and_shadow_settings(self):
+        from ashen_core import Renderer
+        token = object()
+
+        def pose(power=2, radius=0):
+            s = lighting_stage()
+            s.light(power=power, area_radius=radius, area_position=(-2,-1,3), air=.75)
+            s.lamp((.9,-.6,1.4), "#fb8533", 4)
+            s.scene._static_token = token
+            return s.scene, s.view
+
+        lamp, area, sun = pose(0), pose(radius=.2), pose()
+        sequence = [(lamp,lamp), (area,area), (lamp,sun), (sun,area), (sun,sun), (area,lamp)]
+        source = (LINUX / "core.glsl").read_bytes()
+        for mode in ("raster", "gi"):
+            options = dict(lighting=mode, gi_samples=1, subframes=2)
+            with self.subTest(mode=mode):
+                with Renderer(97,55,128,1,source=source,**options) as full:
+                    self.assertEqual(full.shadow.size, (256,256))
+                    full._work = 1
+                    reference = [full.expose(poses, 0.) for poses in sequence]
+                with Renderer(97,55,128,1,**options) as r:
+                    r._work = 1
+                    r.render(*sun, shadows=False)
+                    self.assertIsNone(r.shadow_target)
+                    self.assertIsNone(r.lamp_maps)
+                    atlas = None
+                    for i, (poses, expected) in enumerate(zip(sequence, reference)):
+                        np.testing.assert_array_equal(r.expose(poses, 0.), expected)
+                        self.assertIsNotNone(r.lamp_maps)
+                        if i < 2:
+                            self.assertIsNone(r.shadow_target)
+                        elif i == 2:
+                            atlas = r.shadow_target
+                            self.assertEqual(atlas.size, (256,256))
+                        else:
+                            self.assertIs(r.shadow_target, atlas)
+                    self.assertEqual(r.ctx.error, "GL_NO_ERROR")
+
     def test_frozen_geometry_follows_moving_sun(self):
         from ashen_core import Renderer
         from studio.direct import Stage
