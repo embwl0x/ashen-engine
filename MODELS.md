@@ -18,7 +18,7 @@ Look at the sheet in `look`: the model from four sides, then in each of its clip
 | `change`, `size` | Ready lines that turn the model round or give it its real height |
 | `next` | The exact line to run when you agree |
 | `use` | One line each for a JSON scene and a Python shot |
-| `clips`, `shapes`, `bones` | What it can play, the names of its face shapes and how many bones it has. `start` on a clip says it stands still until that second. Send the same [`start`](#use-it-in-a-scene) to begin where it moves. |
+| `clips`, `shapes`, `bones` | What it can play, the names of its face shapes and how many bones it has. `start` on a clip says it stands still until that second. Send the same [`start`](#use-it-in-a-scene) to begin where it moves, as the lines in `next` and `use` do. |
 | `materials` | Which picture went where, by material |
 | `notes` | Anything in the file that Ashen left out |
 
@@ -36,7 +36,7 @@ Pictures inside the file are used as they are. Others are looked for beside the 
 
 For `.fbx` and `.obj` files Ashen also finds the rest of a set by its names: `Robot_BaseColor.png` brings `Robot_Normal.png`, `Robot_Roughness.png`, `Robot_Metallic.png`, `Robot_AO.png`, `Robot_Emission.png` and `Robot_Opacity.png` with it.
 
-If some are missing, the answer lists them and asks for their folder. You can also put them where the file looks for them. The next use of the model finds them there.
+If some are missing, the answer lists them and asks for their folder. You can also put them where the file looks for them. If the model file has not changed since, the next use of the model finds them there.
 
 ```bash
 ./run.sh agent bring robot --set '{"pictures": "/path/to/textures"}'

@@ -29,10 +29,10 @@ def camera(here, name):
 def wanted(name, figure, reading, here):
     """The next views to be drawn over, each drawn now, or none when all are there."""
     from .figures import load, stage
-    from .render import render
+    from .render import glimpse
     from .scene import Shot
     have = {Path(n).stem for n in (*reading["around"], *reading["without"])}; todo = next(([v for v in some if START+v[0][0] not in have] for some in VIEWS if any(START+v[0][0] not in have for v in some)), [])
-    if not todo or getattr(figure, "chin", None) is None: return []
+    if not todo or getattr(figure, "chin", None) is None or "head" not in figure.named: return []
     made = load(name); k = made.height/170; at = made.limbs[made.named["head"]].joints.mean(0)[:2]/k; rest, mover = made.stance, made.mover; was = mover.stance; (here/"over").mkdir(exist_ok=True); out = []
     level = [(n, a) for n, a in reading["around"].items() if not n.startswith(START)]
     edge = np.asarray(Image.open(here/"around"/min(level, key=lambda q: abs(q[1]))[0]).convert("RGB").resize((64, 64)), float)[:12, [*range(8), *range(56, 64)]]/255; back = (np.median(edge, (0, 1))**2.2).round(4).tolist()      # before the backdrop of its own pictures
@@ -42,8 +42,7 @@ def wanted(name, figure, reading, here):
             mid = [float(at[0]), float(at[1]), figure.chin+z]; stem = START+what; turn = np.radians([-side, tip]); d = np.array([np.sin(turn[0])*np.cos(turn[1]), -np.cos(turn[0])*np.cos(turn[1]), np.sin(turn[1])]); eye = np.array(mid)+d*FAR
             plan = stage(name, figure, [{"life": 0}], aspect="square"); plan["camera"] = dict(eye=(eye*k).round(5).tolist(), target=(np.array(mid)*k).round(5).tolist(), fov=float(np.degrees(2*np.arctan(wide/2/FAR)))); plan["objects"].pop("ground")
             plan["light"] = {"direction": [0, -.6, .7], "power": .05, "ambient": .03, "fog": 0, "clouds": 0, "horizon": back, "zenith": back}
-            take = render(Shot(plan), "preview", {"at": 0, "size": "1024x1024", "quality": "film"}, "0"*20)
-            guide = here/"over"/f"{stem}.jpg"; put(guide, Image.open(take["file"]).convert("RGB"), quality=95); put(here/"over"/f"{stem}.json", json.dumps(dict(side=side, tip=tip, far=FAR, at=mid, size=1/wide, band=[figure.chin+b for b in band], pull=pull)))
+            guide = here/"over"/f"{stem}.jpg"; put(guide, glimpse(Shot(plan), at=0, size="1024x1024", quality="film"), quality=95); put(here/"over"/f"{stem}.json", json.dumps(dict(side=side, tip=tip, far=FAR, at=mid, size=1/wide, band=[figure.chin+b for b in band], pull=pull)))
             near = sorted(level, key=lambda q: abs((q[1]-side+180) % 360-180))[:2]
             out.append(dict(side=side, save_as=f"{stem}.jpg", over=str(guide.resolve()), draw=f"Draw {guide.name} again from exactly the same camera, with everything at the same place and the same size. {ASK[ask]} Take the look from {' and '.join(n for n, _ in near)}, which I give you as well. The same light and brightness, no bright rim round the figure, the same plain backdrop."))
     finally: made.stance, mover.stance = rest, was

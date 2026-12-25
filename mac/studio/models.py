@@ -10,6 +10,7 @@ from pathlib import Path
 import re
 import shlex
 import shutil
+import stat
 import tempfile
 
 import numpy as np
@@ -25,6 +26,7 @@ from .shared import alone, font, put, said, slug
 
 LOCAL_IMPORT = getattr(Renderer, "supports_models", False)
 HOME = TAKES/"models"
+DESK = HOME/".ashen-import"                          # where imports are put together. Only they write here, so all of it may be cleared
 NAME = r"^[a-z0-9][a-z0-9_-]{0,39}$"
 KINDS = tuple(model_.READERS)                       # how the files end that Ashen reads
 FORMAT = 2                                          # goes up when what is kept changes
@@ -39,6 +41,7 @@ def folder(name):
         raise Problem("model", "Name models with small letters, numbers, - and _")
     if HOME.is_symlink() or (HOME/name).is_symlink():
         raise Problem("model", "Use a local, unlinked takes/models directory")
+    settled()
     if not (HOME/name/"model.json").is_file():
         raise Problem("model", f"No model called {name}. Bring one in with ./run.sh agent bring FILE.glb. Here now: "+(", ".join(names()) or "none"))
     return HOME/name
@@ -60,35 +63,46 @@ def kept(name):
 
 
 def names():
+    settled()
     return sorted(p.parent.name for p in HOME.glob("*/model.json") if p.parent.name[0] != ".")
 
 
 def mended():
     """Put right what a run left that was ended while it took a model in. Only for who has HOME alone."""
-    if HOME.is_symlink() or HOME.parent.is_symlink():
+    if any(p.is_symlink() for p in (DESK, HOME, HOME.parent)):
         raise Problem("model", "Use a local, unlinked takes/models directory")
     HOME.mkdir(parents=True, exist_ok=True)
-    for old in HOME.glob(".old-*"):                     # the one that was there goes back, unless the new one came
-        if not (HOME/old.name[5:]).exists():
-            os.replace(old, HOME/old.name[5:])
-    for left in (*HOME.glob(".old-*"), *HOME.glob(".new-*")):
-        shutil.rmtree(left, ignore_errors=True)
+    for old in lifted():
+        os.replace(old, HOME/old.name)
+    shutil.rmtree(DESK, ignore_errors=True)
+
+
+def lifted():
+    """The models that were taken away to be replaced, and whose new one never came."""
+    return [old for old in (DESK/"old").glob("*") if not (HOME/old.name).exists()]
+
+
+def settled():
+    """Nobody looks for a model while it is being replaced. One left like that by a run that was ended goes back."""
+    if lifted():
+        with alone(HOME):
+            mended()
 
 
 def stamp(p):
     """How a file is now, None when there is none. Opens it, as a film notes what Python opens,
-    to draw a shot again when it changes."""
+    to draw a shot again when it changes. What is no file, such as a pipe, is not waited for."""
     try:
-        with open(p, "rb") as file:
+        with open(p, "rb", opener=lambda q, how: os.open(q, how | os.O_NONBLOCK)) as file:
             s = os.fstat(file.fileno())
-    except OSError:
+    except (OSError, ValueError):
         return None
-    return [s.st_size, s.st_mtime_ns]
+    return [s.st_size, s.st_mtime_ns] if stat.S_ISREG(s.st_mode) else None
 
 
-def same(source):
-    """Whether a file and all that lay beside it are as they were when it was read."""
-    return all([stamp(p) == m for p, m in {source["path"]: source["mark"], **source.get("beside", {})}.items()])
+def same(source, more=False):
+    """Whether a file and all that lay beside it are as they were when it was read. There may be `more` beside it now."""
+    return all([stamp(p) == m for p, m in {source["path"]: source["mark"], **source.get("beside", {})}.items() if m or not more])
 
 
 def reader(path):
@@ -116,6 +130,11 @@ def current(saved):
     return saved["format"] == FORMAT and source.get("reader", 1) == reader(source["path"]) and not turned_up(saved)
 
 
+def stale(saved):
+    """Whether to read a file again by itself: this Ashen would make more of it, and it is still the file that was brought in."""
+    return not current(saved) and same(saved["source"], more=True)
+
+
 def load(name):
     """A model by its name, or by the path of its file."""
     if not LIBRARY.exists() and not LOCAL_IMPORT:
@@ -126,20 +145,23 @@ def load(name):
         mended()
         here = folder(name)
         mark = (here/"model.json").stat().st_mtime_ns
-        if name in _open and _open[name][0] == mark and not turned_up(_open[name][2]):
+        if name in _open and _open[name][0] == mark and not (_open[name][2] and stale(_open[name][2])):
             return _open[name][1]
         saved = kept(name)
-        again = turned_up(saved) or not current(saved) and same(saved["source"])         # another Ashen read it. Without its file, what that one kept still plays
-        if not again:
-            with np.load(here/"arrays.npz", allow_pickle=False) as z:
-                arrays = {k: z[k] for k in z.files}
-            paints = paint.restore(here, saved["paints"], share=LOCAL_IMPORT)
-    if again:
-        take_in(saved["source"]["path"], name=name)
-        return load(name)
+        again = stale(saved)
+        if again:
+            try:
+                take_in(saved["source"]["path"], name=name)
+                saved, again = kept(name), False
+            except (Problem, OSError):                   # what is kept still plays, and is not tried again in this run
+                pass
+            mark = (here/"model.json").stat().st_mtime_ns
+        with np.load(here/"arrays.npz", allow_pickle=False) as z:
+            arrays = {k: z[k] for k in z.files}
+        paints = paint.restore(here, saved["paints"], share=LOCAL_IMPORT)
     made = model_.Model(saved["meta"], arrays, paints, saved["place"])
     made.report = saved["report"]
-    _open[name] = mark, made, saved
+    _open[name] = mark, made, None if again else saved
     return made
 
 
@@ -248,7 +270,8 @@ def taken_in(path, change, height, name):
         place, size = stand(plain, own)
         if size.max() == 0:
             raise Broken("There is no surface to see in this file: it has no size")
-        fresh = Path(tempfile.mkdtemp(prefix=".new-", dir=HOME))
+        (DESK/"old").mkdir(parents=True, exist_ok=True)
+        fresh = Path(tempfile.mkdtemp(dir=DESK))
         shared = {} if LOCAL_IMPORT and len(paints) > 1 else None
         packed = []
         for k, (q, tile) in enumerate(paints):
@@ -279,7 +302,7 @@ def taken_in(path, change, height, name):
     saved = dict(format=FORMAT, source=dict(path=str(path), reader=reader(path), mark=mark, beside={str(p): stamp(p) for p in sorted(asked)}, near=near(path, own), sha256=sha256(data).hexdigest()), own=own, meta=meta, paints=packed, place=place.tolist(), report=report)
     (fresh/"model.json").write_text(json.dumps({**saved, **{k: moved(saved[k], HERE, INSIDE) for k in ("source", "own")}}))
     if here.exists():
-        os.replace(here, HOME/f".old-{name}")     # only what this function made. It stays until the new one is there
+        os.replace(here, DESK/"old"/name)         # only what this function made. It stays until the new one is there
     os.replace(fresh, here)
     return name, saved
 
@@ -323,7 +346,7 @@ def stage(name, box, looks, aspect="wide", duration=4.):
                         "model": {"shape": "model", "model": name, "material": "floor", **looks}}}
 
 
-def sheet(name, made):
+def drawn(name, made):
     """Four sides and up to eight clips, drawn by the engine itself."""
     from .render import glimpse
     from .scene import Shot
@@ -344,9 +367,26 @@ def sheet(name, made):
     page = Image.new("RGB", (2560, 640*((len(pictures)+3)//4)), "#8f9c98")
     for k, im in enumerate(pictures):
         page.paste(im, (k%4*640, k//4*640))
-    with alone(HOME):
-        put(HOME/name/"sheet.png", page)
-    return str(HOME/name/"sheet.png")
+    return page
+
+
+def sheet(name):
+    """A model, what is kept of it and the sheet of the two. Another run may change it meanwhile. Then all three are of the new one."""
+    while True:
+        with alone(HOME):
+            made, saved = load(name), kept(name)
+            mark = (HOME/name/"model.json").stat().st_mtime_ns
+        still = lambda: (folder(name)/"model.json").stat().st_mtime_ns == mark
+        try:
+            page = drawn(name, made)
+        except Problem:
+            if still():
+                raise
+            continue
+        with alone(HOME):
+            if still():
+                put(HOME/name/"sheet.png", page)
+                return made, saved, str(HOME/name/"sheet.png")
 
 
 def advance(source, change=None, height=None, way="cli"):
@@ -370,18 +410,18 @@ def advance(source, change=None, height=None, way="cli"):
         return f"./run.sh agent bring {name}"+"".join(f" --{k} {shlex.quote(json.dumps(v))}" for k, v in q.items())
 
 
-    made = load(name)
-    saved = kept(name)                                    # as it is now that its pictures have been looked for again
+    made, saved, look = sheet(name)
     meta, report = saved["meta"], saved["report"]
     size = report["size_m"]
-    look = sheet(name, made)
     clips = [dict(clip=c.name, seconds=round(c.length, 3), **({"start": round(q, 3)} if (q := rests(c)) > .05 else {})) for c in made.clips]
     from .agent import save
     # A film to start from: it plays its first clip, or turns once so every side is seen.
-    first = {"clip": made.clips[0].name} if made.clips else {}
-    seconds = round(min(max(made.clips[0].length, 2), 10), 2) if made.clips else 6
-    if made.clips:
-        film = stage(name, bounds(made, made.clips[0].name, np.linspace(0, seconds, 9)), first, duration=seconds)
+    clip = made.clips[0].name if made.clips else None
+    begins = clips[0].get("start", 0) if clips else 0
+    first = {"clip": [{"clip": clip, "start": begins}] if begins else clip} if clips else {}
+    seconds = round(min(max(made.clips[0].length-begins, 2), 10), 2) if clips else 6
+    if clips:
+        film = stage(name, bounds(made, clip, begins+np.linspace(0, seconds, 9)), first, duration=seconds)
     else:                                              # turning, it sweeps a circle round its origin
         low, high = bounds(made)
         r = float(np.hypot(*np.maximum(abs(low), abs(high))[:2]))
@@ -396,7 +436,7 @@ def advance(source, change=None, height=None, way="cli"):
     if meta["notes"]:
         answer["notes"] = meta["notes"][:12]
     lost = [] if saved["own"].get("without_pictures") else meta["lost"]
-    use = {"json": {"shape": "model", "model": name, **first, "material": "floor"}, "python": f's.model("{name}"'+(f', clip={made.clips[0].name!r})' if made.clips else ")")}
+    use = {"json": {"shape": "model", "model": name, **first, "material": "floor"}, "python": f's.model("{name}"'+(f', clip={first["clip"]!r})' if clips else ")")}
     if lost:
         many = len(lost) > 1
         missing = [dict(material=m, use=use, picture=p) for m, use, p in lost]

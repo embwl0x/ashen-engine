@@ -384,15 +384,18 @@ def advance(source, change=None, kind=None, height=None, way="cli", near=None):
         with alone(here, patience): mended(here); return advance(source, change, height, way, ask)
     if fresh and not path.is_file(): raise Problem("picture", f"No picture at {source}")
     from . import places                                              # a whole scene becomes a place, one plain figure a figure
-    whole = im = None; room = name
+    whole = im = None
     if fresh:
         try: whole = opened(path).convert("RGBA")
         except Exception: raise Problem("picture", f"{path.name} is not a picture Ashen can read. Use PNG, JPEG or WebP") from None
         im = whole.copy(); im.thumbnail((MOST, MOST), Image.LANCZOS)
     elif name not in places.names() and not (here/"picture.png").is_file(): folder(name)
     with alone(here, patience), alone(places.HOME/name, patience):    # another picture of the same name waits, and then gets the next
-        if fresh: room = kept((places.HOME, places.SHIPPED), name, places.fitted(whole)); name = kept((HOME, SHIPPED), name, im)
-        with alone(HOME/name, patience), alone(places.HOME/room, patience): return step(name, room, whole, im, change, kind, height, way, near, ask)
+        free = lambda: (kept((HOME, SHIPPED), name, im), kept((places.HOME, places.SHIPPED), name, places.fitted(whole))) if fresh else (name, name)
+        while True:
+            one, room = free()
+            with alone(HOME/one, patience), alone(places.HOME/room, patience):
+                if (one, room) == free(): return step(one, room, whole, im, change, kind, height, way, near, ask)      # a picture called fox-2.png may have come first
 
 
 def step(name, room, whole, im, change, kind, height, way, near, ask):
