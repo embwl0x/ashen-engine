@@ -32,7 +32,7 @@ HOME = TAKES/"exports"
 FORMATS = {"glb": "opens in Blender, Unity, Unreal, Godot, three.js and Windows", "usdz": "opens with a tap on an iPhone and in Quick Look on a Mac"}
 WANT, STRANDS, FULL = 100000, 100000, 1 << 62             # triangles of a surface and of its hair, unless somebody asks for others
 RATE = 30
-AROUND = {"walk": "round", "run": "quick_round", "dance": 1., "hop": .95, "flap": 2*np.pi/5.2, "sway": 2*np.pi/2.2}      # moves that go round, and how long one round is
+AROUND = {"walk": "round", "run": "quick_round", "dance": 1., "hop": .95, "flap": 2*np.pi/5.2, "fly": 2*np.pi/5.2, "sway": 2*np.pi/2.2}      # moves that go round, and how long one round is
 ONCE = {"wave": 2.6, "cheer": 2.6, "point": 2.2, "bow": 2.4, "look": 4., "nod": 2.}
 # How a surface that lives is lit elsewhere: how rough it is. Ashen has light inside skin, threads in cloth and pores, and files do not.
 ROUGH = ((-3.9, .55), (-4.6, .07), (-6.5, .55), (-7.5, .35), (-8.5, .9), (-9.15, .62), (-9.6, .4), (-10.5, .07), (-11.95, .72), (-99, .9))
@@ -205,7 +205,7 @@ class Rig:
         """One move from start to end. What goes round ends where it began."""
         m = self.s.mover; life = 0.
         if move in AROUND:
-            long = getattr(m, AROUND[move]) if isinstance(AROUND[move], str) else AROUND[move]; rounds = max(1, round(1.6/long)) if move in ("flap", "hop") else 1; long *= rounds; first = np.ceil(4/long)*long; times = np.linspace(0, long, max(3, int(np.ceil(long*RATE))+1)); do = [{"move": move}]; at = first+times
+            long = getattr(m, AROUND[move]) if isinstance(AROUND[move], str) else AROUND[move]; rounds = max(1, round(1.6/long)) if move in ("flap", "fly", "hop") else 1; long *= rounds; first = np.ceil(4/long)*long; times = np.linspace(0, long, max(3, int(np.ceil(long*RATE))+1)); do = [{"move": move}]; at = first+times
         elif move == "idle": long = 8.; times = np.linspace(0, long, int(long*RATE)+1); do = ()
         else: long = ONCE[move]; do = [{"move": move, "from": .1, "to": long-.3}]; times = at = np.linspace(0, long, int(np.ceil(long*RATE))+1)
         P, R = (np.stack(v) for v in zip(*([self.stands(t, (), float(np.sin(np.pi*t/long)**2)**.5) for t in times] if move == "idle" else [self.stands(t, do) for t in at])))
