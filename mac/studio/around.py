@@ -1376,9 +1376,10 @@ def one_light(p, n, piece, W, every, put, used, face, glass=None, cell=.45, far=
     for c_ in range(3): D = (1-t)*middle(step[..., c_], w)+t*(step[..., c_]*worn).sum(1)/np.maximum(worn.sum(1), 1e-6); X[:, c_] = cg(H, E.T @ (D*np.sqrt(known+1e-3))+8*(cell/far)**2*sure*(1+15*drawn)*((1-drawn)*say[:, c_]+drawn*F[:, c_]), F[:, c_], maxiter=600)[0]
     tell("one light", len(on), "drawn", round(float((drawn > .5).mean()), 2), np.quantile(rough, [.1, .3, .5, .7, .9]).round(3)); out = {}
     for x, j in enumerate(used):
-        good = np.isfinite(L[:, x, 0]);
+        good = np.isfinite(L[:, x, 0])
         if good.sum() < 20: continue
-        R = np.zeros((count, 3)); R[good] = ((X-L[:, x])*(1-drawn*smooth(3, 5, cKDTree(face).query(some.q[:, :3])[0]))[:, None])[good];      # hair keeps its own some_ = some.back(good.astype(float)); out[j] = np.clip(np.stack([some.back(R[:, a]) for a in range(3)], 1)/np.maximum(some_, 1e-3)[:, None], -.9, .9)*smooth(.2, .6, some_)[:, None]
+        R = np.zeros((count, 3)); R[good] = ((X-L[:, x])*(1-drawn*smooth(3, 5, cKDTree(face).query(some.q[:, :3])[0]))[:, None])[good]      # hair keeps its own
+        some_ = some.back(good.astype(float)); out[j] = np.clip(np.stack([some.back(R[:, a]) for a in range(3)], 1)/np.maximum(some_, 1e-3)[:, None], -.9, .9)*smooth(.2, .6, some_)[:, None]
     return on, much[on], out
 
 
