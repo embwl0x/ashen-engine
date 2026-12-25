@@ -120,6 +120,14 @@ def _tube_stride(subframes):
                key=lambda k: abs(k - .381966*samples))
 
 
+def _lamp_sample(at, looks):
+    """Position along a tube and offset inside a spherical emitter."""
+    u, v, w = ((at+1)*np.array([.7548777, .5698403, .6180340])+.5) % 1 if looks > 1 else (.5, 0, 0)
+    z = 2*w-1
+    ball = np.array([np.sqrt(1-z*z)*np.cos(6.2831853*v), np.sqrt(1-z*z)*np.sin(6.2831853*v), z])*(u*looks % 1)**(1/3)*.9*(looks > 1)
+    return u, ball
+
+
 def _steady_lamps(sets, maps, room, power):
     """Use spare maps to keep the brightest lamps lit throughout the exposure."""
     order = [k for group in sets for k in group]
@@ -463,6 +471,11 @@ class Renderer:
         rank = np.arange(subframes)
         order = lambda step: np.argsort(np.argsort((rank * step) % 1))
         self._offsets = (np.column_stack((order(.754877666), order(.569840291))) + .5) / subframes - .5
+        # Spread consecutive poses along the viewing ray. Gray code before
+        # bit reversal keeps even and odd poses from occupying separate halves.
+        # Rank the keys to cover non-power-of-two exposures too (128 poses max).
+        reverse = [int(f"{i ^ (i >> 1):07b}"[::-1], 2) for i in range(subframes)]
+        self._air_order = np.argsort(np.argsort(reverse))
         self._bloom, self._detail = bloom or 0, detail
         self._film = subframes > 1 or bloom is not None or detail > 0
         self._linear = self._film or exposure != 0 or bool(self._screen)
@@ -1100,7 +1113,7 @@ class Renderer:
         def view(matrix, position, mirror_mode):
             # CoreView uses column-major matrices. Linux appends local camera data.
             values = np.zeros((VIEW_VECTORS, 4), "f4")
-            values[AT.room, :3] = len(lamps), getattr(scene, "air", 0), look
+            values[AT.room] = len(lamps), getattr(scene, "air", 0), look, self._air_order[i]
             values[AT.level:AT.lamps] = levels
             values[AT.lamps:AT.lamps+4*len(lamps)] = lamps.reshape(-1, 4)
             values[AT.shade:AT.shades], values[AT.shades] = shade, shades
@@ -1464,17 +1477,25 @@ class Renderer:
         # Each look comes from another point of the lamp. What lies between them is softened.
         looks = len(range(turn, parts, len(sets)))
         at = part//len(sets)
+        rotating = _lamp_sample(at, looks)
+        # A steady lamp and the area emitter have a map on every part,
+        # even when the other lamps take turns. Do not repeat their samples.
+        full = self._builtin_lighting and len(sets) > 1 and (bool(steady) or area[3] > 0)
+        shared = _lamp_sample(part, parts) if full else rotating
+        if full:
+            # to.w is unused by the built-in lamp model. Keep the wider
+            # filter for lamps sampled on only a subset of the parts.
+            lamps[len(steady):len(mine), 1, 3] = 1/np.sqrt(looks)
         # Brightness and color affect lighting, not the depth maps. Keep
         # the full key for custom casters and return the current lamp colors.
         sources = lamps if self._custom else lamps[:len(mine), (0, 1, 3)]
-        key = at, looks, len(mine), id(geometry), sources.tobytes(), area
+        schedule = (part, parts, len(steady)) if full else None
+        key = at, looks, schedule, len(mine), id(geometry), sources.tobytes(), area
         if self._lamplit is not None and self._lamplit[0] == key:
             return lamps, self._lamplit[1], self._lamplit[2], look
-        u, v, w = ((at+1)*np.array([.7548777, .5698403, .6180340])+.5) % 1 if looks > 1 else (.5, 0, 0)
-        z = 2*w-1
-        ball = np.array([np.sqrt(1-z*z)*np.cos(6.2831853*v), np.sqrt(1-z*z)*np.sin(6.2831853*v), z])*(u*looks % 1)**(1/3)*.9*(looks > 1)
         lights, first = [], 0
         for k in (*range(len(mine)), *([LAMPS] if area[3] > 0 else [])):
+            u, ball = shared if k < len(steady) or k == LAMPS else rotating
             if k == LAMPS:
                 point, aim, size = np.array(area[:3])+ball*area[3], None, 6
                 radius = area[3]
@@ -1503,7 +1524,7 @@ class Renderer:
         # At the far plane a depth step costs roughly far² / (near * 2^24)
         # metres. Keep several steps within one texel, up to the old 2 cm clip.
         min_near = min(.02, max(.001, smallest, far * self._lamp_side * 2**-21))
-        shades = columns, 1/np.sqrt(looks), min_near, far
+        shades = columns, 1/np.sqrt(parts if full else looks), min_near, far
         self._lamplit = None
         ctx, side = self.ctx, self._lamp_side
         ctx.enable_only(gl.DEPTH_TEST)

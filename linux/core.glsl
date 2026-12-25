@@ -31,7 +31,7 @@
 // A lamp is a glowing capsule. A point has both ends in one place.
 struct CoreLamp {
     vec4 from;   // one end in metres, w = radius
-    vec4 to;     // the other end
+    vec4 to;     // the other end, w = shadow filter scale for lamps taking turns
     vec4 energy; // linear RGB times power, w = how much it shows in the air
     vec4 aim;    // the way it shines, w = cosine of half its spread, or -1 to shine all around
 };
@@ -50,7 +50,7 @@ layout(std140) uniform CoreView {
     vec4 shutter;          // NDC jitter XY, zero-based sample index, sample count
     vec4 finish;           // highlight diffusion, detail, nominal frame time, lighting mode
     vec4 lamp;             // area light centre and radius in metres, zero radius = sun
-    vec4 room;             // number of lamps, dust in the air, which look of the exposure at these lamps this is
+    vec4 room;             // number of lamps, dust in the air, which look of the exposure at these lamps this is, air sample rank
     vec4 level[6];         // each sun map's scale XY and offset XY, from the whole scene down to what stands close
     CoreLamp lamps[64];
     vec4 shade[65];        // where a lamp drew its shadows from, w = its first map or -1. The last is the area light
@@ -531,7 +531,8 @@ float lampSeen(int i, vec3 p, vec3 n, vec2 dice, int taps) {
     float far = view.shades.w, one = 2.0 / float(dots), z = dot(d, f);
     vec2 at = vec2(dot(d, r), dot(d, u)) / (max(z, 1e-6) * wide);
     if (z <= near || any(greaterThan(abs(at), vec2(1.0)))) return 1.0;
-    float slack = .0012 + .75 * one * wide * z, flat_ = dot(n, d), soft = size * view.shades.y / wide;
+    float scale = area ? view.shades.y : max(view.shades.y, view.lamps[i].to.w);
+    float slack = .0012 + .75 * one * wide * z, flat_ = dot(n, d), soft = size * scale / wide;
     float reach = clamp(1.5 * soft / z, 1.5 * one, .2), b = 0.0, sum = 0.0;
     for (int pass = 0; pass < 2; ++pass) {
         float hidden = 0.0;
@@ -1759,9 +1760,11 @@ void main() {
         float away = length(way);
         way /= away;
         if (far >= 1.0) away = 1e4;
-        // Each pixel starts elsewhere. Its own samples share the way evenly.
+        // Spread one pose's looks along the whole ray. The shutter still
+        // advances in time order, while the air samples use bit-reversed ranks.
         float all_ = max(1.0, view.shutter.w) * float(looks);
-        float share = fract((turn + coreShuffle(at, 0.0)) / all_ + coreShuffle(at.yx + 11.0, 0.0));
+        float sample_ = float(k) * view.shutter.w + view.room.w;
+        float share = fract((sample_ + coreShuffle(at, 0.0)) / all_ + coreShuffle(at.yx + 11.0, 0.0));
         // The sun. What it gives is spread over the way as the air thins it out. It ends
         // where the scene does, since the colours of the sky already hold the air behind it.
         float full = 1.0 - exp(-thick * min(away, reach)), s = -log(max(1e-6, 1.0 - share * full)) / thick;

@@ -561,6 +561,35 @@ class ShadowBatches(unittest.TestCase):
             np.testing.assert_array_equal(first, r.render(*spot))
             self.assertIs(full, r.lamp_maps)
 
+    def test_spotlight_motion_and_flashes_in_dust(self):
+        from ashen_core import Renderer
+        from studio.direct import Stage
+
+        def pose(x, power):
+            s = Stage(0, 1)
+            s.camera((0, -3, 1), (0, 0, 1), 42)
+            s.light(power=0, ambient=0, fog=0, horizon=(0,)*3, zenith=(0,)*3, air=4)
+            if power:
+                s.lamp((-.7, 0, 1.9), "#44b5ff", power=power, radius=.04,
+                       aim=(x, 0, 0), spread=42, air=3)
+            return s.scene, s.view
+
+        off, flash, steady = pose(.6, 0), pose(.6, 10), pose(.6, 5)
+        for count in (8, 24):
+            with self.subTest(count=count), Renderer(96, 54, 256, 1, lighting="gi",
+                                                     gi_samples=2, bloom=0, subframes=count) as r:
+                def draw(poses):
+                    return r.expose(poses, 0, shadows=False).astype(int)
+
+                # Equal energy over the exposure, including alternating flashes.
+                reference = draw([steady]*count)
+                self.assertGreater(reference.mean(), 10)
+                for poses in ([flash]*(count//2) + [off]*(count//2), [flash, off]*(count//2)):
+                    self.assertLess(np.abs(draw(poses)-reference).mean(), .9)
+                # Reversing the same sweep should keep its integrated shape.
+                sweep = [pose(x, 5) for x in np.linspace(-1.3, 1.3, count)]
+                self.assertLess(np.abs(draw(sweep)-draw(sweep[::-1])).mean(), 1.6)
+
     def test_tube_samples_cover_the_exposure(self):
         from ashen_core.renderer import _tube_stride
         for count in range(1, 129):
@@ -665,6 +694,38 @@ class ShadowBatches(unittest.TestCase):
                 actual = r.expose(pair*4, 0)
                 # Slight differences remain in the sampled shadow edges.
                 self.assertLess(np.abs(actual-reference).mean(), .1)
+
+    def test_steady_soft_shadows_keep_all_sample_positions(self):
+        from ashen_core import Renderer
+        from studio.direct import Stage
+
+        def pose(kind, extra):
+            s = Stage(0, 1)
+            s.camera((0, -6, 4), (0, 0, .25), 42)
+            pos = (-1.65, -.7, 2.4)
+            area = kind == "area"
+            s.light(power=6 if area else 0, ambient=.025, fog=0,
+                    area_radius=.48 if area else 0, area_position=pos)
+            s.add("box", "#bdc5d6", (0, 0, -.125), (5, 5, .125), roughness=.92)
+            s.add("box", "#b94e18", (0, 0, .8), (.3, .32, .8), roughness=.8)
+            if not area:
+                s.lamp(pos, "#6ecbff", power=6, radius=.04 if kind == "tube" else .48,
+                       to=(-1.65, 1.9, 2.4) if kind == "tube" else None)
+            # Identical dim bulbs give both turns the same lamp bytes. The
+            # shadow cache must still distinguish the steady emitter's poses.
+            for _ in range(7 + extra):
+                s.lamp((0, 2, 2), power=.00001, radius=.001)
+            s.scene._static_token = object()
+            return s.scene, s.view
+
+        with Renderer(128, 72, 256, 1, lighting="gi", gi_samples=2, subframes=8) as r:
+            for kind in ("tube", "bulb", "area"):
+                with self.subTest(kind=kind):
+                    reference = r.render(*pose(kind, False)).astype(int)
+                    actual = r.render(*pose(kind, True))
+                    self.assertEqual(len(r._turns[1]), 2)
+                    # The turns visit the points of a lamp in another order. Repeating them gives .04 or more.
+                    self.assertLess(np.abs(actual-reference).mean(), .035)
 
     def test_steady_lamps_leave_room_for_whole_bulbs(self):
         from ashen_core.renderer import _steady_lamps
