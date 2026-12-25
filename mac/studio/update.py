@@ -33,8 +33,11 @@ OFF = Path.home()/".config"/"ashen"/"updates-off"
 APP, LIST, NEXT, NEW, MARK = ".ashen-app", ".ashen-files", ".ashen-next", ".ashen-new-", ".ashen-update"
 MADE = (".python", ".venv-metal", ".build/ashen.dylib", ".build/compiler.key")     # what setup makes, and what the Mac app brings ready
 FIRST = ("mac/studio/update.py", "run.sh")                   # they finish an exchange that was cut off
-PLAIN = re.compile(r"bin|include|lib|share|BUILD|installed\.lock|pyvenv\.cfg|CACHEDIR\.TAG|\.gitignore|\.lock|\.temp|cpython[^/]*|bin/(python|pip|pydoc|idle|activate|deactivate)[^/]*"
-                   r"|lib/[^/]*/site-packages/(README\.txt|_virtualenv\.(py|pth))")      # in a Python nobody added to, beside its packages
+# In a Python nobody added to, beside its packages: what is there, and the folders that others put things into as well.
+PLAIN = re.compile(r"BUILD|installed\.lock|pyvenv\.cfg|CACHEDIR\.TAG|\.gitignore|\.lock|\.temp|cpython-[^/]*|share/man/man1/python[\d.]*"
+                   r"|bin/((python|pip|pydoc|idle)[\d.]*(-config)?|activate(\.[a-z]+\d?|_this\.py)?|(deactivate|pydoc)\.bat)|include/python3[^/]*/([^/]+\.h|cpython|internal)"
+                   r"|lib/((libpython3|(lib)?(tcl|tk)\d|itcl\d|thread\d)[^/]*|pkgconfig/python[^/]*|python3[^/]*/(?!site-packages$)[^/]+|python3[^/]*/site-packages/(README\.txt|_virtualenv\.(py|pth)))")
+OPEN = re.compile(r"bin|include(/python3[^/]*)?|share(/man(/man1)?)?|lib(/pkgconfig|/python3[^/]*(/site-packages)?)?")
 OURS = re.compile(r"(https?://([^/@]+@)?|(ssh://)?git@)github\.com[:/](embwl0x|nkieswetter)/ashen-engine(\.git)?/?", re.I)
 DAY = 86400
 
@@ -164,7 +167,7 @@ def use(words=None):
     starts again when the engine is no longer the one it began with."""
     if words and (words == ["agent", "call"] or words[0] in ("agent", "shot") and "-" in words and not {"-h", "--help"} & {*words}):
         with tempfile.TemporaryFile() as asked:               # whoever writes it may take long, and update meanwhile
-            while asked.tell() < 1 << 26 and (more := os.read(0, 1 << 16)):
+            while more := os.read(0, 1 << 16):
                 asked.write(more)
             asked.seek(0)
             os.dup2(asked.fileno(), 0)
@@ -412,33 +415,32 @@ def exchange(folder):
 
 def added(env, pins):
     """What somebody put into a Python that setup or the app had made. Its own packages list their files, and `pins` say which
-    packages those are."""
+    packages those are. A link is kept as a link, and what it leads to is not looked at."""
     if env.is_symlink() or not env.is_dir():
         return [Path()]
     def plain(name):
         return re.sub(r"[-_.]+", "-", name).lower()
     ours = {plain(f"{name}-{number}") for file in pins if file.is_file() for name, number in re.findall(r"^([\w.-]+)==([^\s;]+)", file.read_text(), re.M)}
-    found = []
-    for home in (env, *(at for at in env.glob("cpython*") if at.is_dir() and not at.is_symlink())):
-        sites, known = list(home.glob("lib/python3*/site-packages")), set()
-        for record in (r for site in sites for r in site.glob("*.dist-info/RECORD")):
-            if (package := plain(record.parent.name.removesuffix(".dist-info"))) in ours or package.startswith("pip-"):
+    found, homes = [], [env, *(at for at in env.glob("cpython*") if at.is_dir() and not at.is_symlink())]
+    for home in homes:
+        known = set()
+        for record in home.glob("lib/python3*/site-packages/*.dist-info/RECORD"):
+            package = record.parent.name.removesuffix(".dist-info")
+            if plain(package) in ours or package.rpartition("-")[0] == "pip":
                 site = record.parent.parent.relative_to(home)
                 known |= {os.path.normpath(site/line.rsplit(",", 2)[0].strip('"')) for line in record.read_text().splitlines()}
         folders = {str(at) for path in known for at in Path(path).parents}
 
         def look(at):
             for there in sorted(at.iterdir()):
-                path = there.relative_to(home).as_posix()
-                if path in known or there.name in ("__pycache__", ".DS_Store") or PLAIN.fullmatch(path):
+                path, link = there.relative_to(home).as_posix(), there.is_symlink()
+                if there in homes or PLAIN.fullmatch(path) or not link and (path in known or there.name in ("__pycache__", ".DS_Store")):
                     continue
-                if path in folders and there.is_dir() and not there.is_symlink():
+                if (path in folders or OPEN.fullmatch(path)) and there.is_dir() and not link:
                     look(there)
                 else:
                     found.append(there.relative_to(env))
-        for at in (home, home/"bin", *sites):
-            if at.is_dir():
-                look(at)
+        look(home)
     return found
 
 
