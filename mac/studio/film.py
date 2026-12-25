@@ -1142,23 +1142,31 @@ def current(film):
         return done
 
 
-def gallery(name):
-    """The folder of pictures a name stands for, or None. A film that already goes by a plain name comes first."""
+def gallery(name, listing=False):
+    """The folder of pictures a name stands for, or None. A film that already goes by a plain name comes first, and so
+    does a list of shots for a folder that has no film of its pictures yet."""
     path = Path(name).expanduser()
+    if listing and not (_shown_as(path)/"film.json").is_file():
+        return None
     if path.is_dir() and not (path/"film.json").is_file() and pictures_in(path)[0] and (
             "/" in name or not any((home/name/"film.json").is_file() for home in (FILMS, ROOT/"examples"))):
         return path.resolve()
 
 
-def place(name, local=True):
+def _shown_as(pictures):
+    """Where the film of a folder of pictures lies. The pictures stay alone."""
+    return FILMS/slug(pictures.resolve().name, "pictures", 47, capitals=True)
+
+
+def place(name, local=True, listing=False):
     """The folder of a film, from its name, its folder or its film.json."""
     path = Path(name).expanduser()
     if not local:
         pass
     elif path.name == "film.json":
         return path.resolve().parent
-    elif given := gallery(name):                              # pictures stay alone, and their film gets a folder of its own
-        return FILMS/slug(given.name, "pictures", 47, capitals=True)
+    elif given := gallery(name, listing):
+        return _shown_as(given)
     elif path.is_dir() and ("/" in name or (path/"film.json").is_file()):
         return path.resolve()
     if not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9_-]{0,47}", name):
@@ -1172,8 +1180,9 @@ def advance(name, change=None, final=False, near=None, wait=None, stop=False, wa
     """Take a film one step further. Every answer has the same fields. Without `begins` it only says how the film stands."""
     from .agent import merge, second
     local = way == "cli"
-    folder = place(name, local)
-    given = gallery(name) if local else None
+    listing = isinstance((change or {}).get("shots"), list)
+    folder = place(name, local, listing)
+    given = gallery(name, listing) if local else None
     name = folder.name if given else name
     call = {"film": name}
 
