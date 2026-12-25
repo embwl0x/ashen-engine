@@ -734,25 +734,31 @@ class Renderer:
             self.sky_panorama.build_mipmaps()
         draw_view(self.camera_target, self._size, main, mirrored, behind)
         looking = geometry.glass | geometry.shiny
+        raster_looking = not self._screen and looking.any()
+        if raster_looking:
+            # Resolve the opaque color and depth before measuring glass.
+            # Both glass thickness and the later refraction use this depth.
+            picture, depth, target, _ = self._seen_target()
+            ctx.copy_framebuffer(target, self.camera_target)
+            depth.use(UNITS["depthMap"])
         if geometry.glass.any():
             if not hasattr(self, "thick_target"):
                 self.thick = self._keep(ctx.texture(self._size, 2, dtype="f4"))
                 self.thick_target = self._keep(ctx.framebuffer([self.thick]))
             self.thick_target.use()
             self.thick_target.clear()
+            if self._screen:
+                self.depth.use(UNITS["depthMap"])
             self.view_buffer.write(main.tobytes())
             ctx.enable_only(gl.BLEND)
             ctx.blend_func = gl.ONE, gl.ONE
             self._render("thick", geometry, geometry.glass)
             ctx.enable_only(gl.DEPTH_TEST)
             self.thick.use(UNITS["thickMap"])
-        if not self._screen and looking.any():
-            picture, depth, target, _ = self._seen_target()
-            ctx.copy_framebuffer(target, self.camera_target)
+        if raster_looking:
             picture.build_mipmaps()
             picture.filter = gl.LINEAR_MIPMAP_LINEAR, gl.LINEAR
             picture.use(UNITS["litMap"])
-            depth.use(UNITS["depthMap"])
             ctx.depth_func = "<="
             draw_view(self.camera_target, self._size, main, mirrored, looking, seen=1, fresh=False)
             ctx.depth_func = "<"

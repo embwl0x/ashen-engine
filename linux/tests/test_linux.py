@@ -280,6 +280,126 @@ class ScreenLighting(unittest.TestCase):
         self.assertGreater(half[floor].std(), .3*plain[floor].std())
         self.assertLess(half[floor].mean(), .7*plain[floor].mean())
 
+    def test_glass_does_not_refract_foreground_posts(self):
+        from ashen_core import Renderer
+        from studio.direct import Stage
+
+        def draw(y, roughness):
+            s = Stage(0, 1)
+            s.camera((0, -4, 0), (0, 0, 0), 40)
+            s.light(power=0, ambient=.05, fog=0, horizon=(.05,)*3, zenith=(.05,)*3)
+            s.add("box", "#1252b8", (0, 2, -4), (12, .1, 8), emission=1)
+            s.add("box", "#ff0000", (0, y, -2), (.09, .05, 4), emission=2)
+            if roughness is not None:
+                s.add("sphere", "#ffffff", (0, 0, 0), .95, roughness=roughness, transmission=1)
+            image = r.render(s.scene, s.view, shadows=False).astype(int)
+            return image[..., 0] - image[..., 2] > 50
+
+        for mode in ("raster", "reflections", "gi"):
+            with self.subTest(mode=mode), Renderer(160, 90, 128, 1, lighting=mode, subframes=2, bloom=0) as r:
+                front = draw(-2, None)
+                self.assertGreater(front.sum(), 300)
+                for roughness in (0, .5):
+                    # Allow a few samples on the silhouette and in specular reflections.
+                    self.assertLess(np.count_nonzero(draw(-2, roughness) & ~front), 40)
+                # A post behind the sphere must still be magnified.
+                self.assertGreater(draw(1.6, 0).sum(), draw(1.6, None).sum() + 50)
+
+    def test_glass_refraction_tracks_scene_scale_and_wall_thickness(self):
+        from ashen_core import Renderer
+        from studio.direct import Stage
+
+        def draw(renderer, scale, wall=0, hidden=False):
+            s = Stage(0, 1)
+            s.camera((0, -4*scale, 0), (0, 0, 0), 40, near=.08*scale, far=50*scale)
+            s.scene.fog = 0
+            for i in range(-9, 10):
+                s.add("box", "#ec5020" if i % 2 else "#175cfa", (i*.24*scale, 2*scale, -scale),
+                      (.12*scale, .1*scale, 2*scale), emission=1, shadow=False)
+            # A solid backing closes even the tiny gaps between the stripes.
+            s.add("box", "#888888", (0, 2.2*scale, -4*scale), (12*scale, .1*scale, 8*scale), shadow=False)
+            if hidden:
+                s.add("sphere", "#ffffff", (0, 4*scale, 0), 1.4*scale, transmission=1, shadow=False)
+            if wall is not None:
+                s.add("sphere", "#ffffff", (0, 0, 0), .85*scale, roughness=.02, transmission=1, thickness=wall*scale)
+            return renderer.render(s.scene, s.view, shadows=False)[30:60, 63:97].astype(float)
+
+        with Renderer(160, 90, 256, 1, lighting="gi", gi_samples=1, subframes=2) as r:
+            background = draw(r, 1, None)
+            solid = draw(r, 1)
+            small = draw(r, .125)
+            hidden = draw(r, 1, hidden=True)
+            thin = draw(r, 1, .008)
+            thick = draw(r, 1, .12)
+        # White glass isolates distortion from absorption. A fixed offset fails
+        # the scale check. Changing only absorption depth must leave stripes in place.
+        self.assertLess(np.abs(solid - small).mean(), 3)
+        np.testing.assert_array_equal(solid, hidden)
+        self.assertLess(np.abs(thin - thick).mean(), 1)
+        self.assertGreater(np.abs(solid - background).mean(), 15)
+
+        # Raster modes read the resolved opaque depth, including with MSAA.
+        for samples, options in ((1, {}), (4, dict(subframes=2, bloom=.1))):
+            with self.subTest(samples=samples), Renderer(160, 90, 128, samples, **options) as r:
+                np.testing.assert_array_equal(draw(r, 1), draw(r, 1, hidden=True))
+                self.assertEqual(r.ctx.error, "GL_NO_ERROR")
+
+    def test_film_tint_stops_inside_curved_glass(self):
+        from ashen_core import Renderer
+        from studio.direct import Stage
+        with Renderer(160, 90, 128, 1, subframes=2, bloom=0) as r:
+            reds = []
+            for wall in (-.2, .6):
+                s = Stage(0, 1)
+                s.camera((0,-4,0), (0,0,0), 40)
+                s.scene.fog = 0
+                s.add("box", "#ffffff", (0,wall+.05,-4), (12,.1,8), emission=1, shadow=False)
+                s.add("sphere", "#f4f8ff", (0,0,0), 1, roughness=.02, transmission=1, shadow=False)
+                rgb = r.render(s.scene, s.view, shadows=False)
+                reds.append(int(rgb[45,80,0]))
+        # Moving the wall deeper into the sphere must increase absorption.
+        # Treating the occluded back face as a visible exit gives equal reds.
+        self.assertGreater(reds[0] - reds[1], 20)
+
+    def test_camera_inside_glass_sees_tinted_wall(self):
+        from ashen_core import Renderer
+        from studio.direct import Stage
+
+        def draw(r, distance, wall=4, color="#ffffff"):
+            s = Stage(0, 1)
+            s.camera((0,0,0), (0,4,0), 75, near=.025, far=50)
+            s.light(direction=(.2,-1,.5), ambient=0, power=0, fog=0)
+            s.add("box", color, (0,wall,-6), (14,.1,12), emission=1, shadow=False)
+            s.add("box", "#f4f8ff", (0,0,-4), (8,2*distance,8), transmission=1, roughness=.02, shadow=False)
+            return r.render(s.scene, s.view, shadows=False)[27].astype(int)
+
+        for mode in ("raster", "gi", "reflections"):
+            with self.subTest(mode=mode), Renderer(96,54,128,1,lighting=mode,gi_samples=1,subframes=2,bloom=0) as r:
+                near = draw(r, .25)
+                far = draw(r, 2)
+                self.assertGreater(near[48,0]-far[48,0], 40)
+                self.assertGreater(far[48,2]-far[48,0], 50)
+                # Moving a uniform wall beyond the exit cannot change the glass path.
+                np.testing.assert_allclose(far[48], draw(r, 2, wall=6)[48], atol=2)
+                red = draw(r, .25, color="#ff0000")
+                self.assertGreater(near[48,2]-red[48,2], 80)
+                # Beyond the critical angle only internal reflection remains.
+                np.testing.assert_allclose(near[:6], red[:6], atol=2)
+
+    def test_glass_path_ends_at_opaque_surface(self):
+        from ashen_core import Renderer
+        from studio.direct import Stage
+        with Renderer(96, 54, 128, 1, lighting="reflections") as r:
+            for wall, expected in ((-3, 0), (-1, 1), (1, 3), (3, 4)):
+                s = Stage(0, 1)
+                s.camera((0, -4, 0), (0, 0, 0), 40)
+                s.add("box", "#888888", (0, wall + .05, -4), (12, .1, 8), shadow=False)
+                # The slab spans y = -2 to +2. Only the part in front of the wall counts.
+                s.add("box", "#ffffff", (0, 0, -1), (2, 4, 2), transmission=1, shadow=False)
+                r.render(s.scene, s.view, shadows=False)
+                thick = np.frombuffer(r.thick.read(), np.float32).reshape(54, 96, 2)
+                self.assertAlmostEqual(thick[27, 48, 0], expected, delta=.002)
+
     def test_glass_shows_what_is_behind_it(self):
         from ashen_core import Renderer
         from studio.direct import Stage
