@@ -251,6 +251,44 @@ class FilmTargets(unittest.TestCase):
                 self.assertGreater(first.std(), 10)
         np.testing.assert_array_equal(collect(), first)
 
+    def test_air_reuses_color_after_lighting(self):
+        from ashen_core import Renderer
+        from unittest.mock import patch
+        source = (LINUX / "core.glsl").read_bytes()
+        poses = []
+        for air, glass in ((0,False), (1,False), (1,True), (0,True)):
+            s = lighting_stage()
+            s.light(air=air)
+            s.lamp((.85,-.55,1.6), "#ffc36a", 3)
+            if glass:
+                s.add("sphere", "#ffffff", (-.5,-.5,.6), .43, transmission=1, roughness=.12)
+            poses.append((s.scene, s.view))
+
+        def frames(r):
+            # Air can change between exposures and within one exposure.
+            return [r.render(*pose) for pose in poses] + [
+                r.expose([poses[2], poses[0]], 0.), r.expose([poses[0], poses[1]], 0.)]
+
+        for mode in ("raster", "gi"):
+            options = dict(lighting=mode, gi_samples=1, subframes=2, bloom=.1)
+            with self.subTest(mode=mode):
+                with Renderer(97, 55, 128, 1, source=source, **options) as full:
+                    reference = frames(full)
+                    self.assertFalse(np.array_equal(reference[0], reference[1]))
+                with Renderer(97, 55, 128, 1, **options) as r:
+                    with patch.object(r.ctx, "copy_framebuffer", wraps=r.ctx.copy_framebuffer) as copies:
+                        r.render(*poses[1])
+                        self.assertEqual(copies.call_count, 0)
+                        self.assertIsNone(r._seen)
+                    for actual, expected in zip(frames(r), reference):
+                        np.testing.assert_array_equal(actual, expected)
+                    if mode == "gi":
+                        self.assertIsNone(r._scratch)
+                        self.assertIsNone(r._seen)
+                    else:
+                        self.assertIs(r._air[0], r._seen[0])
+                    self.assertEqual(r.ctx.error, "GL_NO_ERROR")
+
     def test_optional_passes_match_full_pipeline(self):
         from ashen_core import Renderer
         source = (LINUX / "core.glsl").read_bytes()

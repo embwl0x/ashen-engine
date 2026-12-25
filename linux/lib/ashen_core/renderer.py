@@ -183,7 +183,7 @@ class Renderer:
         self._custom = source is not None
         self._lock = RLock()
         self._resources = ExitStack()
-        self._mirror = None
+        self._mirror = self._scratch = self._air = None
         self._uploads = ExitStack()
         self._resources.callback(self._uploads.close)
         self._geometry_key = self._packed = self._loaded = self._sunlit = self._lamplit = self._seen = None
@@ -380,11 +380,28 @@ class Renderer:
             self._mirror = texture, self._keep(self.ctx.framebuffer([texture], depth))
         return self._mirror
 
+    def _scratch_color(self):
+        # Raster reflections need the opaque picture only until the second
+        # surface draw. Air can overwrite it once that draw has finished.
+        if self._scratch is None:
+            self._scratch = self._keep(self.ctx.texture(self._size, 4, dtype=self._scene_dtype))
+            self._scratch.repeat_x = self._scratch.repeat_y = False
+        return self._scratch
+
+    def _air_target(self):
+        if self._screen:
+            # Composition has finished reading the light pyramid. The next
+            # subframe redraws level zero and rebuilds all its mip levels.
+            return self.lit, self.screen_targets["light"]
+        if self._air is None:
+            texture = self._scratch_color()
+            self._air = texture, self._keep(self.ctx.framebuffer([texture]))
+        return self._air
+
     def _seen_target(self):
         """The picture and its depth, for what looks at it while more is drawn."""
         if self._seen is None:
-            texture = self._keep(self.ctx.texture(self._size, 4, dtype=self._scene_dtype))
-            texture.repeat_x = texture.repeat_y = False
+            texture = self._scratch_color()
             depth = self._depth(self._size)
             self._seen = texture, depth, self._keep(self.ctx.framebuffer([texture], depth)), self._keep(self.ctx.framebuffer([self.color]))
         return self._seen
@@ -788,16 +805,22 @@ class Renderer:
             if len(geometry.vertices) and i + 1 == total:
                 # Studio reads this to warn when lighting passes had no geometry.
                 self._device["ray_pass_frames"] += 1
+        image = self.color
         if main[22, 1] > 0:
-            picture, _, target, finished = self._seen_target()
-            ctx.copy_framebuffer(target, finished)
+            if self._custom:
+                # A supplied air pass may discard fragments. Preserve the
+                # original picture underneath it in that case.
+                picture, _, target, finished = self._seen_target()
+                ctx.copy_framebuffer(target, finished)
+            else:
+                picture = self.color
+                image, finished = self._air_target()
             if "air" not in programs:
                 self.vaos["air"] = self._keep(ctx.vertex_array(self._program("air"), []))
             picture.use(UNITS["litMap"])
             self.depth.use(UNITS["depthMap"])
             finished.use()
             self.vaos["air"].render(vertices=3)
-        image = self.color
         if "integrate" in programs:
             self.mean_target.use()
             # The first built-in sample covers the whole target. Later
@@ -807,7 +830,7 @@ class Renderer:
             if i or self._custom:
                 ctx.enable(gl.BLEND)
                 ctx.blend_func = gl.ONE, gl.ONE
-            self.color.use(3)
+            image.use(3)
             self.vaos["integrate"].render(vertices=3)
             ctx.disable(gl.BLEND)
             image = self.mean
