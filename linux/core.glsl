@@ -1803,6 +1803,9 @@ void main() {
             float miss = max(length(o), max(.02, lamp.from.w));
             float near = -along, last = away - along;
             if (lamp.aim.w > 0.0) {
+                // A spotlight held at the camera lights the scene without filling
+                // the picture with its own beam.
+                if (dot(m, m) < lamp.from.w * lamp.from.w) continue;
                 // The part of the way inside the cone.
                 float dv = dot(way, lamp.aim.xyz), dm = dot(o, lamp.aim.xyz), c2 = lamp.aim.w * lamp.aim.w;
                 float a = dv * dv - c2, b = dv * dm - c2 * dot(o, way), h = dm * dm - c2 * dot(o, o), root = b * b - a * h;

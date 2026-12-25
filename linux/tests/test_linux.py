@@ -946,7 +946,7 @@ class FilmTargets(unittest.TestCase):
                 for distance in (16, 32, 44):
                     self.assertLess(np.count_nonzero(draw(distance) != reference), .03*reference.sum())
 
-    def test_spotlight_at_the_eye_only_lights_the_forward_cone(self):
+    def test_spotlight_near_the_eye_only_lights_the_forward_cone(self):
         from ashen_core import Renderer
         from studio.direct import Stage
 
@@ -958,10 +958,11 @@ class FilmTargets(unittest.TestCase):
             return r.render(s.scene, s.view, shadows=False).max(axis=2) > 5
 
         with Renderer(160, 90, 256, 1, lighting="gi", gi_samples=2, bloom=0, subframes=4) as r:
-            lit = draw(0, 1)
-            self.assertGreater(lit.sum(), 2000)
-            self.assertLess((lit != draw(.00001, 1)).mean(), .01)
-            self.assertFalse(draw(0, -1).any())
+            self.assertGreater(draw(.03, 1).sum(), 2000)
+            self.assertFalse(draw(.03, -1).any())
+            # Inside the bulb the camera carries the light and sees no beam.
+            for x in (0, .00001, .015):
+                self.assertFalse(draw(x, 1).any())
 
     def test_distant_spotlight_beams_keep_their_shape(self):
         from ashen_core import Renderer
