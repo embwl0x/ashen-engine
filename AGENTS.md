@@ -55,7 +55,7 @@ Replace `SCENE` with a `.json` path, a saved revision or a name from `./run.sh a
 | [glass](OPTICS.md) | `agent describe material transmission` | Clear in every preset. Use `--lighting reflections` for thick or nested glass. |
 | [Footsteps and speech](SOUND.md#dialogue-and-room-sound) | `agent describe render surfaces` | Run `./run.sh agent call < examples/foley.request.json` and check `plan.sound.footfall_counts`. |
 
-Prefix each discovery command with `./run.sh`. For MCP use `ashen_guide`, `ashen_schema` and the render tool's input schema.
+Prefix each discovery command with `./run.sh`. `describe` also takes a question in plain words, a path such as `camera.focus` or a name such as `s.camera`. For MCP use `ashen_guide`, with the same words in `ask`, `ashen_schema` and the render tool's input schema.
 
 For [prop handling](CHARACTERS.md#pick-up-a-prop), check `./run.sh agent describe person grasp` on the installed copy. Use `./run.sh agent inspect pickup --at 1.45` to see a hold. Check `grasp_summary` for missed contacts after rendering.
 

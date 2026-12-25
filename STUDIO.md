@@ -169,8 +169,8 @@ Compute motion from time so a single preview matches the same instant in a film.
 | Call or field | Meaning |
 | --- | --- |
 | `DURATION`, `ASPECT` | Defaults are 4 seconds and wide. Portrait and square are available as `"portrait"` and `"square"`. |
-| `build(s,t)` | Build one frame at time t in seconds. Use `s.u` for progress, `s.scene` for Core access and `s.view` for the current camera. |
-| `s.camera(eye,target,fov,roll=0)`, `s.orbit(radius,azimuth,elevation,target,fov)` | Metres, Z up, angles in degrees, vertical FOV. The default camera looks at the origin. `roll` leans it to the right, as an aircraft does in a right turn. |
+| `build(s,t)` | Build one frame at time t in seconds. `s.u` goes from 0 at the start of the shot to 1 at its end, and `s.duration` is its length in seconds. Use `s.scene` for Core access and `s.view` for the current camera. |
+| `s.camera(eye,target,fov,focus=None,roll=0)`, `s.orbit(radius,azimuth,elevation,target,fov)` | Metres, Z up, angles in degrees, vertical FOV. The default camera looks at the origin. `roll` leans it to the right, as an aircraft does in a right turn. `focus` keeps something sharp while the rest falls soft: metres, a point, what `s.add` or `s.person` returned, or a name such as `"hero"` or `"hero.left_hand"`. `False` keeps everything sharp. |
 | `s.light(direction,power,color,ambient,fog,horizon,zenith,clouds,stars,air,softness)` | Direction points toward the sun. Linear sun color, sky RGB, clouds and stars from 0 to 1. The disk in the sky takes the color of the light, so a pale blue light with a power under 1 is a moon. `air` is dust that shows [beams of light](#lamps). `softness` is how wide the sun is in degrees, .27 like the real one. Use keyword arguments to change individual settings. |
 | `s.add(shape,color,pos,scale,rot)` | Supply a Core Mesh or a shape name. Color is hex. Scale is scalar or XYZ. Rotate about X then Y then Z. Returns the Core instance. |
 | `s.person(motion="walk", name="hero")` | Add a procedural adult character. [Character controls and movement](CHARACTERS.md) |
@@ -293,7 +293,7 @@ Every lamp casts soft shadows in all presets on a Mac with ray tracing. With mor
 
 ## Data edits and agent tools
 
-Run `./run.sh agent describe` to list built-ins and schema sections. For example, `./run.sh agent describe light area_radius` returns one field. MCP clients can use `ashen_guide` for the short list and `ashen_schema` for the scene and track targets.
+Run `./run.sh agent describe` to list built-ins and schema sections. For example, `./run.sh agent describe light area_radius` returns one field, and a path such as `camera.focus` or `views.detail.focus` does the same. A question in plain words works too: `./run.sh agent describe "how do I make letters glow"`. `./run.sh agent guide --ask` and `ashen_guide` with `ask` give the same answers to the same words. MCP clients can use `ashen_guide` for the short list and `ashen_schema` for the scene and track targets.
 
 For additional examples see [cuts, focus and geometry reuse](DIRECTING.md), [terrain, hair and coat](MOVEMENT.md), [speaking faces](PERFORMANCE.md), [impacts, splashes and wind](DYNAMICS.md), [transmission, brushed metal and lighting](OPTICS.md) and [room sound](SOUND.md#dialogue-and-room-sound).
 
@@ -316,9 +316,9 @@ This example changes the sphere to blue and adds a camera move. Save the revisio
 ./run.sh agent render SCENE --size full --fps 60 --codec h264
 ```
 
-The 20-character ID names a local revision under `takes/scenes/`. Pass it as the scene with a new `--patch` or `--patch @changes.json` to create another revision. Patches merge objects, replace whole arrays and remove keys with JSON null. Keys of a track can also change one at a time, named by their second. `{"tracks":{"camera.eye":{"2":[1,-7,3],"4":null}}}` sets the key at 2 seconds, adds it if there is none, and removes the one at 4. The rest stay. The same works for cuts, as in `{"cuts":{"1.2":{"view":"camera"}}}`. Earlier revisions remain available. Use `edit` to save without drawing. To resume in another checkout, pass the take’s `scene.json` as the scene.
+The 20-character ID names a local revision under `takes/scenes/`. Pass it as the scene with a new `--patch` or `--patch @changes.json` to create another revision. Patches merge objects, replace whole arrays and remove keys with JSON null. Keys of a track can also change one at a time, named by their second. `{"tracks":{"camera.eye":{"2":[1,-7,3],"4":null}}}` sets the key at 2 seconds, adds it if there is none, and removes the one at 4. The rest stay. The same works for cuts, as in `{"cuts":{"1.2":{"view":"camera"}}}`, also in a scene that has none yet. When the last key goes, the track or the list of cuts goes with it. Earlier revisions remain available. Use `edit` to save without drawing. To resume in another checkout, pass the take’s `scene.json` as the scene.
 
-Use `./run.sh agent frame start --subject orb --fill .75` for a static camera fitted to the subject. This replaces camera animation in the new revision only. For animated framing, edit the camera track instead.
+Use `./run.sh agent frame start --subject orb --fill .75` for a static camera fitted to the subject. A subject can be a part of somebody, such as [`hero.head`](CHARACTERS.md#frame-a-portrait). This replaces camera animation in the new revision only. For animated framing, edit the camera track instead.
 
 ### Scene format
 
@@ -364,7 +364,7 @@ A key can say how it gets there instead of where it ends. It begins at the key b
 | --- | --- |
 | `"camera.eye": [[8, {"around": [0, 0, 1]}]]` | One orbit in 8 seconds. Add `turn` for fewer degrees, below 0 for the other way round, and `step` to climb |
 | `"camera.eye": [[8, {"around": "hero", "turn": 90}]]` | An orbit round something that moves |
-| `"camera.eye": [[8, {"follow": "hero"}]]` | Goes along with `hero` at the distance it had. Give `camera.target` the same key to keep `hero` in the middle |
+| `"camera.eye": [[8, {"follow": "hero"}]]` | Goes along with `hero` at the distance it had. Give `camera.target` the same key to keep `hero` in the middle. `hero.head` or `hero.left_hand` follows that part |
 | `"objects.car.position": [[6, {"along": [[4, 0, 0], [4, 9, 0]], "curve": true}]]` | Drives through the points at an even pace, its front to the way ahead. `"face": false` keeps its own direction |
 
 Plain keys and ways mix in one track. `[[0, [0, -6, 2]], [4, {"around": [0, 0, 1], "turn": 180}], [6, [0, 6, 4]]]` orbits halfway, then moves to a point. Ways also work for the `views` that cuts go to, for lamps and for groups. `./run.sh agent describe way` lists the fields.
@@ -409,7 +409,7 @@ The CLI column follows `./run.sh agent`. Replace `SCENE` with a built-in name, r
 | MCP tool | CLI | Result |
 | --- | --- | --- |
 | `ashen_capabilities` | `capabilities` | GPU, modes and suggested settings |
-| `ashen_guide` | `guide` | Compact example and editing hints |
+| `ashen_guide` | `guide` | Compact example and editing hints. Add `ask` for one answer |
 | `ashen_schema` | `schema` | Scene schema and animatable fields |
 | `ashen_read` | `read SCENE` | Scene document |
 | `ashen_validate` | `validate SCENE` | Semantic checks, triangle count and duration |
@@ -418,7 +418,7 @@ The CLI column follows `./run.sh agent`. Replace `SCENE` with a built-in name, r
 | `ashen_sculpt` | `sculpt NAME` | A person, creature or thing [sculpted from plain strokes](SCULPTING.md). Send `set` until it looks right and `move` to see it walk, wave or fly. |
 | `ashen_export` | `export NAME` | A sculpture, a figure from pictures, a model or a scene as a [`.glb` or `.usdz` file](MODELS.md#open-it-somewhere-else) for Blender, a game engine, a web page or an iPhone, with its bones and moves. |
 | `ashen_inspect` | `inspect SCENE --at 1` | Projected bounds, how much of each object shows and [what a viewer would notice](#what-a-viewer-would-notice), without drawing |
-| `ashen_frame` | `frame SCENE --subject orb` | Static camera on an object. For a [character](CHARACTERS.md#frame-a-portrait), use `hero.head`, `hero.chest`, `hero.left_hand` or `hero.right_hand`. |
+| `ashen_frame` | `frame SCENE --subject orb` | Static camera on an object. For a [character](CHARACTERS.md#frame-a-portrait), use `hero.head`, `hero.left_hand` or another [part](CHARACTERS.md#frame-a-portrait). |
 | `ashen_preview` | `preview SCENE --at 1` | One PNG and framing summary |
 | `ashen_board` | `board SCENE` | Six moments in reading order |
 | `ashen_render` | `render SCENE` | Movie from scene data. Add `soundtrack` for [music and effects](SOUND.md). |

@@ -33,7 +33,7 @@ Use `ashen_read` to recover the editable scene, `ashen_schema` for the fields an
 ./run.sh agent frame person --subject hero.head --at 1.15 --fill .82
 ```
 
-Pass the returned ID to `./run.sh agent preview ID --at 1.15 --size hd`. Use `hero.chest` for a medium shot or `hero` for the entire body. Substitute the actual object name for `hero`. MCP `ashen_frame` takes the same subject. Framing aims a static camera at the selected moment and replaces camera tracks in the new revision. For a moving shot, follow the joints or animate the camera separately.
+Pass the returned ID to `./run.sh agent preview ID --at 1.15 --size hd`. Use `hero.chest` for a medium shot or `hero` for the entire body. The parts are `head`, `eyes`, `chest`, `pelvis`, `left_hand`, `right_hand`, `left_foot` and `right_foot`, the same for a person, a sculpture, a figure from a picture and a model with bones. If somebody has no such part, the answer lists what there is, such as `dragon.tail`. The same names work for `focus` and for a camera that goes [`around` or follows](STUDIO.md#ways-to-move) somebody. Substitute the actual object name for `hero`. MCP `ashen_frame` takes the same subject. Framing aims a static camera at the selected moment and replaces camera tracks in the new revision. For a moving shot, follow the joints or animate the camera separately.
 
 ## Direct a performance
 

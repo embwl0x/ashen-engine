@@ -16,11 +16,17 @@ from .sculpt import rotate, triangle_count
 from .swarm import Swarm
 from .view import Camera
 
+OWN = {"person": "person", "figure": "bring", "sculpture": "sculpt", "model": "model", "place": "place", "text": "text", "picture": "picture"}      # shapes with a call of their own
 CORE = Path(__file__).resolve().parents[1] / "metal/Core.metal"
 
 
 @lru_cache(maxsize=24)
 def primitive(shape, seed, count, tube):
+    from .schema import SHAPES, Problem
+    own = [k for k in SHAPES if k not in OWN]
+    if shape not in own:
+        raise Problem("shape", f"{shape} comes from s.{OWN[shape]}" if isinstance(shape, str) and shape in OWN else
+                      f"No shape called {shape}. Use a mesh or one of "+", ".join(own))
     item = dict(shape=shape, seed=seed, tube=tube)
     if count is not None:
         item["count"] = count
@@ -47,6 +53,7 @@ class Stage:
         self.scene = Scene(surface_time=t)
         self.first_sun = self.scene.sun = Sun()
         self.meshes = {}
+        self.sharp = None                               # who the camera keeps sharp, by name
         self.camera((0, -6, 2))
 
     def __getattr__(self, name):
@@ -56,20 +63,41 @@ class Stage:
         raise AttributeError(missing(name))
 
     def camera(self, eye, target=(0, 0, 0), fov=45, near=.08, far=250, *, focus=None, roll=0):
-        """`focus` keeps something sharp while the rest falls soft: what s.add, s.bring or s.person returned, a point, or metres.
+        """`focus` keeps something sharp while the rest falls soft: what s.add, s.bring or s.person returned, a name
+        such as "hero" or "hero.left_hand", a point, or metres. False keeps everything sharp.
         `roll` leans the camera in degrees, to the right above zero, as in a right turn."""
-        self.scene.focus_m, self.scene.aperture_mm = focus, 0
-        if focus is not None and not isinstance(focus, (int, float)):
+        if focus is False: focus = None
+        self.sharp = focus if isinstance(focus, str) else None
+        self.scene.focus_m, self.scene.aperture_mm = None if self.sharp else focus, 0
+        if focus is not None and not self.sharp and not isinstance(focus, (int, float)):
             from .focus import keen, opened
-            if isinstance(focus, dict): focus = next(iter(focus.values()))
-            point = keen(getattr(focus, "joints", None) or {}, np.asarray(eye, float)) if hasattr(focus, "position") else np.asarray(focus, float)
-            point = np.asarray(focus.position, float) if point is None else point
+            if isinstance(focus, dict): focus = next(iter(focus.values()), None)
+            point = keen(getattr(focus, "joints", None) or {}, np.asarray(eye, float)) if hasattr(focus, "position") else focus
+            point = np.asarray(focus.position, float) if point is None and focus is not None else point
+            if np.shape(point) != (3,):
+                raise ValueError('Focus on what s.add, s.bring or s.person returned, on a name such as "hero.left_hand", on a point (x, y, z) or give metres')
             ahead = np.subtract(target, eye)/np.linalg.norm(np.subtract(target, eye))
             self.scene.focus_m = max(.02, float((point-np.asarray(eye, float)) @ ahead))
             self.scene.aperture_mm = opened(Camera(tuple(eye), tuple(target), fov), self.scene.focus_m)
-        elif focus is not None and not .001<=focus<=10000:
+        elif focus is not None and not self.sharp and not .001<=focus<=10000:
             raise ValueError("Choose a positive focus distance in metres")
         self.view = Camera(tuple(eye), tuple(target), fov, near, far, roll)
+
+    def focused(self):
+        """Set the lens on a name, once everything stands."""
+        if not self.sharp: return
+        from .focus import lacks, part, point
+        from .schema import Problem
+        words, near = self.sharp.split("."), None
+        for n in range(1, len(words)+1):
+            name, detail = ".".join(words[:n]), ".".join(words[n:])
+            one = next((o for k, o in zip(self.meshes, self.scene.objects) if k == name or k.startswith(name+".")), None)
+            joints = getattr(one, "joints", None) or {}
+            if one is not None and (not detail or part(joints, detail)):
+                view = self.view
+                return self.camera(view.eye, view.target, view.fov, view.near, view.far, roll=getattr(view, "roll", 0), focus=point(joints, detail) if detail else one)
+            near = (name, joints, detail) if one is not None else near
+        raise Problem("s.camera.focus", lacks(*near) if near else f"Nothing here is called {self.sharp}. Give what it looks at a name, as in s.person(name=\"hero\"). There is "+", ".join(dict.fromkeys(k.split(".")[0] for k in self.meshes)))
 
     def orbit(self, radius, azimuth, elevation=15, target=(0, 0, 0), fov=45):
         self.view = Camera.orbit(target, radius, azimuth, elevation, fov)
@@ -201,7 +229,7 @@ class Stage:
         then stands on `pos` and the others round it as they were. `without` leaves some out. `blinks` lists the seconds at which eyes close. Returns its parts by name."""
         from .places import load
         made, out = load(place), {}
-        if only is None and self.scene.sun is self.first_sun and self.scene.ambient == Scene.ambient:      # a shot that says nothing about its light gets the picture's
+        if (only is None or "room" in np.atleast_1d(only)) and self.scene.sun is self.first_sun and self.scene.ambient == Scene.ambient:      # a shot that says nothing about its light gets the picture's
             told = made.sunlight
             self.scene.sun = Sun(tuple(rotate(z=heading) @ told["direction"]), told["power"])
             self.scene.ambient, self.scene.softness = told["ambient"], told["softness"]
@@ -341,6 +369,7 @@ class Script:
         stage = Stage(time, self.data["duration"])
         with redirect_stdout(sys.stderr):
             self.build(stage, time)
+            stage.focused()
         self.meshes = stage.meshes
         self.triangles = sum(triangle_count(o.mesh)*getattr(o,"count",1) for o in stage.scene.objects)
         return stage.scene, stage.view
