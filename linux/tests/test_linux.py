@@ -720,10 +720,9 @@ class ScreenLighting(unittest.TestCase):
 
     def test_glass_and_floor_far_from_the_origin(self):
         from ashen_core import Renderer
-        from ashen_core.scene import Mesh
         from studio.direct import Stage
 
-        def draw(k, snapped=False):
+        def draw(k):
             s = Stage(0, 1)
             s.camera((k, k-4, k+2), (k, k, k+.5), 44, near=.0625, far=128)
             s.light(power=0, ambient=.1, fog=0, horizon=(.01,)*3, zenith=(.01,)*3)
@@ -732,22 +731,39 @@ class ScreenLighting(unittest.TestCase):
                 s.add("box", "#ff450a" if i % 2 else "#125bff", (k+i*.5, k+.5, k),
                       (.125, .25, 1.5), emission=2)
             s.add("sphere", "#ffffff", (k, k-.5, k+.625), .625, roughness=.02, transmission=1)
-            if snapped:
-                # A 1/512 m grid keeps the same vertices after float32 packing at 16 km.
-                item = s.scene.objects[-1]
-                mesh = item.mesh
-                item.mesh = Mesh(np.rint(mesh.positions * .625 * 512) / 512, mesh.normals)
-                item.transform = np.eye(3)
             return r.render(s.scene, s.view, shadows=False).astype(float)
 
         for mode in ("raster", "gi"):
             with self.subTest(mode=mode), Renderer(160, 90, 256, 1, lighting=mode, gi_samples=4, subframes=4) as r:
                 reference = draw(0)
                 self.assertGreater(reference[55:75].std(), 15)
-                # Curved glass still incurs rounding when packing the mesh.
-                self.assertLess(np.abs(draw(16384) - reference).mean(), .45)
-                if mode == "raster":
-                    self.assertLess(np.abs(draw(16384, True) - draw(0, True)).mean(), .1)
+                limit = .05 if mode == "raster" else .15
+                self.assertLess(np.abs(draw(16384) - reference).mean(), limit)
+                # The next upload has no correction attribute.
+                np.testing.assert_array_equal(draw(0), reference)
+
+    def test_distant_indexed_swarm_positions(self):
+        from types import SimpleNamespace
+        from unittest.mock import patch
+        from ashen_core import renderer
+        from studio.swarm import Swarm
+        from studio.flatten import flatten
+
+        points = np.array([[0,0,0], [.321,0,0], [.321,0,.987], [0,0,.987]], "f4")
+        order = np.array([0,1,2,0,2,3])
+        mesh = SimpleNamespace(positions=points, normals=np.ones_like(points), corners=order)
+        places = np.array([[16384., -16384., i] for i in range(5)])
+        objects = [Swarm(mesh, [[0,0,0]]), Swarm(mesh, []), Swarm(mesh, places)]
+        vertices = flatten(SimpleNamespace(objects=objects), False, optics=True)[0]
+        items = [(obj, obj.count) for obj in objects]
+        each = [len(order)] * len(items)
+        for batch in (4, 13):
+            with patch.object(renderer, "BATCH", batch):
+                errors = renderer._position_errors(items, each, vertices)
+                self.assertFalse(errors[:each[0]].any())
+                restored = vertices[:, :3].astype(float) + errors
+                copies = restored[each[0]:].reshape(len(places), -1, 3)
+                np.testing.assert_allclose(copies, places[:, None, :] + points[order], rtol=0, atol=1e-8)
 
     def test_film_tint_stops_inside_curved_glass(self):
         from ashen_core import Renderer

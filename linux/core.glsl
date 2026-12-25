@@ -637,6 +637,7 @@ void main() {
 
 //// surface.vert
 in vec3 point;
+in vec3 pointError;
 in vec3 normal;
 in vec3 albedo;
 in vec3 finish;
@@ -677,6 +678,8 @@ void main() {
     }
     vec4 p = vec4(at, 1.0);
     vCameraPoint = at - view.cameraOrigin.xyz;
+    // Only distant poses bind the low bits. Add them after subtracting the origin.
+    if (view.cameraOrigin.w > 0.0) vCameraPoint += pointError;
     vNormal = facing;
     vAlbedo = tint;
     vFinish = finish;

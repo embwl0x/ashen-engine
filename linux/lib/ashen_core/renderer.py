@@ -27,7 +27,7 @@ import moderngl as gl
 import numpy as np
 
 from gl import create_standalone_context, describe
-from studio.flatten import flatten
+from studio.flatten import BATCH, flatten
 from .scene import Camera, Scene, unit, vector, view_matrix
 
 # How the sun's maps follow the camera is worked out in one place, for the Mac and here.
@@ -102,6 +102,50 @@ def _explain(error, text, stage):
         for k in range(max(1, n - 1), min(len(lines), n + 1) + 1):
             context.append(f"{stage}:{k}: {lines[k-1]}")
     return message + ("\n" + "\n".join(context) if context else "")
+
+
+def _position_errors(items, each, vertices):
+    """Recover the bits lost when distant placements were packed to float32.
+
+    Keep the ordinary world positions for shadows. The extra attribute is
+    independent of the eye, so a frozen scene still needs only one upload.
+    """
+    errors = None
+    start = 0
+    for (item, count), size in zip(items, each):
+        end = start + count*size
+        if not count or not size:
+            continue
+        # At 128 m the spacing of float32 coordinates exceeds 15 microns.
+        if hasattr(item, "records"):
+            rows = item.records[:, :12].reshape(count, 3, 4)
+            shifts = rows[:, :, 3]
+            distant = shifts.max() >= 128 or shifts.min() <= -128
+            matrices = rows[:, :, :3]
+        else:
+            distant = any(abs(x) >= 128 for x in item.position)
+            if distant:
+                shifts = np.asarray(item.position)[None, :]
+                matrices = np.asarray(item.transform)[None, :, :]
+        if distant:
+            if errors is None:
+                errors = np.zeros((len(vertices), 3), "f4")
+            mesh = item.mesh
+            order = getattr(mesh, "corners", None)
+            target = errors[start:end].reshape(count, size, 3)
+            packed = vertices[start:end, :3].reshape(count, size, 3)
+            # Work in batches for swarms and large indexed meshes alike.
+            step = max(1, BATCH // size)
+            for first in range(0, count, step):
+                copies = slice(first, first+step)
+                for corner in range(0, size, BATCH):
+                    span = slice(corner, corner+BATCH)
+                    points = mesh.positions[span if order is None else order[span]]
+                    offset = points @ matrices[copies].transpose(0, 2, 1)
+                    world = np.add(offset, shifts[copies, None, :], dtype=float)
+                    target[copies, span] = world - packed[copies, span]
+        start = end
+    return errors
 
 
 def _set(program, name, value):
@@ -500,6 +544,8 @@ class Renderer:
         geometry = SimpleNamespace(vertices=vertices, extra=extra, starts=starts, sizes=sizes, casts=casts, glass=glass, shiny=shiny,
                                    paint=np.where(painted, owner, -1), paints=paints, spheres=spheres, sun=sun,
                                    shades=casts & (clear < .5))
+        geometry.errors = None if self._custom else _position_errors(items, each, vertices)
+        geometry.corrected = geometry.errors is not None
         self._geometry_key, self._packed = key, geometry if stamp is not None else None
         return geometry
 
@@ -564,7 +610,7 @@ class Renderer:
             # Keep world matrices for hooks. Shift the projection origin to
             # within 8 m of the eye before rounding to single precision.
             origin = np.rint(position / 16) * 16
-            values[349, :3] = origin
+            values[349] = (*origin, geometry.corrected)
             values[350:354] = matrix.T
             values[353] = matrix[:, 3] + matrix[:, :3] @ origin
             inverse[:3] -= origin[:, None] * inverse[3]
@@ -620,15 +666,22 @@ class Renderer:
             # GLSL can optimise out any input unused by the shot (e.g. tag
             # without a SURFACE hook). Keep its slot in the packed stride.
             layout, names = (VERTEX+LOCAL[0], ATTRIBUTES+LOCAL[1]) if self._local else (VERTEX, ATTRIBUTES)
+            correction = []
+            if geometry.errors is not None:
+                correction.append((own(ctx.buffer(geometry.errors)), "3f", "pointError"))
             if geometry.glass.any():
-                self._vaos["thick"] = own(ctx.vertex_array(self._program("thick"), [(buffer, layout, *names)], skip_errors=True))
+                content = [(buffer, layout, *names)] + correction
+                self._vaos["thick"] = own(ctx.vertex_array(self._program("thick"), content, skip_errors=True))
             inputs = {"caster": [(buffer, "3f 64x" if self._local else "3f 52x", "point")], "surface": [(buffer, layout, *names)]}
             wrap = [(own(ctx.buffer(geometry.extra.tobytes())), "2f 4f1", "wrap", "ink")] if geometry.extra is not None else None
             for name, content in inputs.items():
+                if name == "surface":
+                    content += correction
                 self._vaos[name] = own(ctx.vertex_array(self._program(name), content, skip_errors=True))
                 if wrap:
                     self._vaos[name+" paint"] = own(ctx.vertex_array(self._program(name+" paint"), content+wrap, skip_errors=True))
         self._loaded = geometry
+        geometry.errors = None
 
     def _picture(self, rgba):
         texture = self.ctx.texture(rgba.shape[1::-1], 4, np.ascontiguousarray(rgba).tobytes(), internal_format=0x8C43)  # sRGB
