@@ -85,9 +85,11 @@ def spread(strokes):
             for q in spread(s["strokes"]):
                 if "on" in q: raise ValueError("Inside a group give points in full instead of on")
                 q = dict(q, soft=q.get("soft", 0)*k) if "soft" in q else dict(q); own = frame(q.get("turn"))
-                if "paths" in q: q["paths"] = [[(M @ (R @ (np.array(p[:3], float)*k)+o)).tolist() for p in line] for line in q["paths"]]
-                elif "path" in q: q["path"] = [[*(M @ (R @ (np.array(p[:3], float)*k)+o)), *([p[3]*k, *p[4:]] if len(p) > 3 else [])] for p in q["path"]]
-                else: q["at"] = M @ (R @ (np.asarray(q.get("at", (0, 0, 0)), float)*k)+o); q["turn"] = M @ R @ own @ (M if left else np.eye(3))
+                line = "path" in q or "paths" in q; placed = not line or "at" in q or "turn" in q      # a line without a place of its own is moved point by point
+                point = lambda p: (M @ (np.array(p[:3], float)*k if placed else R @ (np.array(p[:3], float)*k)+o)).tolist()
+                if "paths" in q: q["paths"] = [[point(p) for p in l] for l in q["paths"]]
+                elif "path" in q: q["path"] = [[*point(p), *([p[3]*k, *p[4:]] if len(p) > 3 else [])] for p in q["path"]]
+                if placed: q["at"] = M @ (R @ (np.asarray(q.get("at", (0, 0, 0)), float)*k)+o); q["turn"] = M @ R @ own @ (M if left else np.eye(3))
                 for n in ("size", "radius", "width", "thick", "round", "out", "swell", "crease", "rough", "grain", "bend"):
                     if n in q and not isinstance(q[n], bool): q[n] = (np.asarray(q[n], float)*k).tolist()
                 if "outline" in q: v = np.asarray(q["outline"], float)*k; q["outline"] = v*[-1, 1] if left else v
@@ -153,7 +155,9 @@ class Clay:
         for n in self.names: visit(n)
         for n in order:
             q = parts[n]; self.bases[n] = np.r_[self.tint(q.get("color", "#b8b0a8")), self.finish(q)].astype("f4")
-            for k, s in enumerate(spread(q["strokes"])):
+            try: opened = spread(q["strokes"])
+            except (KeyError, TypeError, IndexError) as e: raise ValueError(f"{n}: a group of strokes is missing or misreads {e}") from e
+            for k, s in enumerate(opened):
                 called = s.get("name", f"stroke {k+1}")
                 try: self.stroke(n, s)
                 except (KeyError, TypeError, IndexError) as e: raise ValueError(f"{n}, {called}: {json.dumps(s, default=str)[:160]} is missing or misreads {e}") from e
@@ -209,7 +213,8 @@ class Clay:
                 R = np.column_stack((across, up, np.cross(across, up))); q = q-mid
             thick = .2 if thick is None else thick; a[:3] = thick/2, min(s.get("round", thick/2*.9 if mode < 3 and not view else 0), thick/2), 1/s["bend"] if s.get("bend") else 0; data = q; least = max(a[1], .3*thick) if mode < 3 else 1e9
             lo, hi = np.r_[q.min(0), -thick/2], np.r_[q.max(0), thick/2]
-            if a[2]: lo[2] -= np.abs(q).max(); hi[2] += np.abs(q).max()
+            if a[2]:                                                    # round an axis `bend` away. It opens on the far side from its middle
+                far = abs(s["bend"]); w = np.linspace(lo[0], hi[0], 65)/far; a[3] = (w[0]+w[-1])/2; r = np.array([[max(far-thick/2, 0)], [far+thick/2]]); x, z = r*np.sin(w), (far-r*np.cos(w))*np.sign(a[2]); lo[[0, 2]], hi[[0, 2]] = (x.min(), z.min()), (x.max(), z.max())
             around = np.array([lo, hi])
         elif shape == "web":                                            # a skin over two or more lines, hollowed between them by sag
             lines = []; n, between = 16, 6
@@ -225,7 +230,9 @@ class Clay:
         else:                                                           # a flat cut: everything below it stays with keep and goes with cut
             least = 1e9
             if "away" in s:                                             # the way its open side faces
-                w = np.asarray(s["away"], float); w = w/np.linalg.norm(w); u = np.cross(w, [0, 0, 1] if abs(w[2]) < .9 else [1, 0, 0]); u /= np.linalg.norm(u); R = np.column_stack((u, np.cross(w, u), w))
+                w = np.asarray(s["away"], float)
+                if w.shape != (3,) or not w.any(): raise ValueError("away is the way the open side faces, such as [0, 0, 1]")
+                w = w/np.linalg.norm(w); u = np.cross(w, [0, 0, 1] if abs(w[2]) < .9 else [1, 0, 0]); u /= np.linalg.norm(u); R = np.column_stack((u, np.cross(w, u), w))
         width = float(s.get("width", soft or 1.)); amount = float(s[verb]) if verb in ("swell", "crease", "rough") else float(s.get("strength", 1))
         if verb == "crease": amount = -amount
         if mode == 4:
@@ -244,7 +251,9 @@ class Clay:
             if left: d = d.copy(); w["start"] = self.size;
             if left and shape in ("limb", "plate", "web"): d[:, 0] *= -1; b = np.array([[-around[1, 0], *around[0, 1:]], [-around[0, 0], *around[1, 1:]]])
             if left and shape == "loft": d[:, 3] *= -1; b = np.array([[-around[1, 0], *around[0, 1:]], [-around[0, 0], *around[1, 1:]]])
-            w["m"] = np.column_stack((Q.T, -Q.T @ o)).ravel(); w["a"] = a; self.rows.append(w); self.data.append(d.ravel()); self.size += d.size
+            w["m"] = np.column_stack((Q.T, -Q.T @ o)).ravel(); w["a"] = a
+            if left and shape == "plate": w["a"][3] *= -1
+            self.rows.append(w); self.data.append(d.ravel()); self.size += d.size
             if mode == 0:
                 box = self.boxes[part]
                 if shape == "wrap": c = self.boxes[s["of"]]; lo, hi = c[0]-a[0], c[1]+a[0]

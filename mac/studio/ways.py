@@ -397,8 +397,10 @@ def went(shot, name, item, t, turn, posed):
     mover = getattr(shot.meshes[name], "mover", None) if item["shape"] == "figure" else getattr(getattr(shot.sculptures.get(name), "bones", None), "mover", None)
     if not mover or not item.get("do"):
         return np.zeros(3)
-    _, gone, face = mover.at(item["do"], t, shot.headings.get(name))
-    return rotate(0, 0, face) @ (gone*[1, 1, 0])
+    from .moves import steered
+    do, way = steered(item["do"], item.get("pose"))
+    _, gone, face = mover.at(do, t, shot.headings.get(name))
+    return rotate(0, 0, face+(way or 0)) @ (gone*[1, 1, 0])
 
 
 def whereabouts(shot, name, t):
