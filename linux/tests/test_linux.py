@@ -558,6 +558,39 @@ class ScreenLighting(unittest.TestCase):
                     self.assertLess(query.samples, 96*54*samples)
                     np.testing.assert_array_equal(actual, expected)
 
+    def test_light_storage_survives_air_glass_and_sky_transitions(self):
+        from ashen_core import Renderer
+        from studio.direct import Stage
+
+        sky, haze, solid, glass = Stage(0, 1), Stage(0, 1), lighting_stage(), lighting_stage()
+        for s in (sky, haze):
+            s.camera((0, -3, 1.2), (0, .6, .4), 50)
+            s.light(stars=1, air=.7 if s is haze else 0)
+        glass.add("sphere", "#a3deff", (-.55, 0, .45), .45, transmission=1, roughness=.18)
+        glass.light(air=.7)
+        for s in (haze, glass):
+            s.lamp((.5, -.5, 1.6), "#ffbf70", power=3, aim=(0, 0, 0))
+        poses = [(s.scene, s.view) for s in (sky, haze, solid, glass, solid, haze, sky)]
+        for mode in ("reflections", "gi"):
+            options = dict(lighting=mode, gi_samples=2, subframes=2, bloom=.1)
+            with Renderer(97, 55, 128, 1, source=(LINUX / "core.glsl").read_bytes(), **options) as full:
+                self.assertIsNot(full.lit, full.color)
+                expected = [full.render(*p) for p in poses]
+                mixed = full.expose(poses[2:4], 0.)
+            with self.subTest(mode=mode), Renderer(97, 55, 128, 1, **options) as r:
+                self.assertIs(r.lit, r.color)
+                np.testing.assert_array_equal(r.render(*poses[0]), expected[0])
+                self.assertIsNone(r.reflections)
+                np.testing.assert_array_equal(r.render(*poses[1]), expected[1])
+                air, target = r._air_target()
+                self.assertIsNot(air, r.color)
+                for pose, frame in zip(poses[2:], expected[2:]):
+                    np.testing.assert_array_equal(r.render(*pose), frame)
+                self.assertIs(air, r.reflections)
+                self.assertIs(target, r.screen_targets["ssr"])
+                np.testing.assert_array_equal(r.expose(poses[2:4], 0.), mixed)
+                self.assertEqual(r.ctx.error, "GL_NO_ERROR")
+
     def test_sky_only_until_first_surface(self):
         from ashen_core import Renderer
         from studio.direct import Stage
