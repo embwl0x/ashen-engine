@@ -742,6 +742,32 @@ class ScreenLighting(unittest.TestCase):
                 # The next upload has no correction attribute.
                 np.testing.assert_array_equal(draw(0), reference)
 
+    def test_distant_swarm_only_uploads_lost_precision(self):
+        from unittest.mock import patch
+        from ashen_core import renderer
+        from studio.direct import Stage
+        from studio.flatten import flatten
+
+        s = Stage(0, 1)
+        places = np.zeros((32, 3))
+        places[:, 0] = 16384 + np.arange(32)
+        s.swarm("box", places, scale=.5, color="#555555")
+        swarm = s.scene.objects[0]
+
+        def pack():
+            rows = flatten(s.scene, False, optics=True)[0]
+            size = len(rows) // swarm.count
+            with patch.object(renderer, "BATCH", 16 * size):
+                return renderer._position_errors([(swarm, swarm.count)], [size], rows)
+
+        self.assertIsNone(pack())
+        # The final batch straddles a power of two. A step just below
+        # 16384 can disappear when a positive corner crosses that boundary.
+        swarm.records[-1, 3] = 16384 - 1/1024
+        errors = pack().reshape(swarm.count, -1, 3)
+        self.assertFalse(errors[:-1].any())
+        self.assertEqual(np.abs(errors[-1]).max(), 1/1024)
+
     def test_distant_indexed_swarm_positions(self):
         from types import SimpleNamespace
         from unittest.mock import patch

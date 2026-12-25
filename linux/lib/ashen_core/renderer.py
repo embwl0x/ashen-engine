@@ -104,6 +104,17 @@ def _explain(error, text, stage):
     return message + ("\n" + "\n".join(context) if context else "")
 
 
+def _exact_translations(offset, shifts):
+    # If both operands are on the coarsest float32 grid in range, all
+    # translated corners are exact. Check each copy and corner just once.
+    bound = float(np.abs(offset).max()) + float(np.abs(shifts).max())
+    if not 1 <= bound < 2.0**127:
+        return False
+    step = np.spacing(np.float32(bound))
+    return ((offset == np.rint(offset / step) * step).all() and
+            (shifts == np.rint(shifts / step) * step).all())
+
+
 def _position_errors(items, each, vertices):
     """Recover the bits lost when distant placements were packed to float32.
 
@@ -128,22 +139,30 @@ def _position_errors(items, each, vertices):
                 shifts = np.asarray(item.position)[None, :]
                 matrices = np.asarray(item.transform)[None, :, :]
         if distant:
-            if errors is None:
-                errors = np.zeros((len(vertices), 3), "f4")
             mesh = item.mesh
             order = getattr(mesh, "corners", None)
-            target = errors[start:end].reshape(count, size, 3)
             packed = vertices[start:end, :3].reshape(count, size, 3)
             # Work in batches for swarms and large indexed meshes alike.
             step = max(1, BATCH // size)
             for first in range(0, count, step):
                 copies = slice(first, first+step)
+                transforms, places = matrices[copies], shifts[copies]
+                if len(transforms) > 1 and (transforms == transforms[:1]).all():
+                    transforms = transforms[:1]
                 for corner in range(0, size, BATCH):
                     span = slice(corner, corner+BATCH)
                     points = mesh.positions[span if order is None else order[span]]
-                    offset = points @ matrices[copies].transpose(0, 2, 1)
-                    world = np.add(offset, shifts[copies, None, :], dtype=float)
-                    target[copies, span] = world - packed[copies, span]
+                    offset = points @ transforms.transpose(0, 2, 1)
+                    if len(transforms) == 1 and len(places) >= 16 and _exact_translations(offset, places):
+                        continue
+                    delta = np.add(offset, places[:, None, :], dtype=float)
+                    delta -= packed[copies, span]
+                    if errors is None:
+                        if not delta.any():
+                            continue
+                        errors = np.zeros((len(vertices), 3), "f4")
+                    target = errors[start:end].reshape(count, size, 3)
+                    target[copies, span] = delta
         start = end
     return errors
 
