@@ -1228,7 +1228,9 @@ vec3 coreTrace(vec3 p, vec3 d, float reach, int steps, float jitter) {
                 } else a = m;
             }
             // Reject a crossing far behind the surface: the ray passed behind it.
-            if (gap < .05 + b * .03 + (b - a) * 2.0) {
+            // Below four metres, shrink the 5 cm allowance with the scene.
+            float tolerance = .05 * min(1.0, .25 * length(view.eyeAndPlane.xyz - p));
+            if (gap < tolerance + b * .03 + (b - a) * 2.0) {
                 vec2 edge = min(uv, 1.0 - uv);
                 float fade = smoothstep(0.0, .06, min(edge.x, edge.y)) * (1.0 - smoothstep(.7 * reach, reach, b));
                 return vec3(uv, fade);
@@ -1363,7 +1365,8 @@ void main() {
     vec3 r = reflect(-v, h);
     if (dot(r, n) <= 0.0) r = reflect(-v, n);
     float distance = length(view.eyeAndPlane.xyz - p);
-    float reach = clamp(distance * 3.0, 8.0, 80.0);
+    // Reach sets the step size too. A fixed minimum skips close reflections.
+    float reach = min(distance * 3.0, 80.0);
     vec3 hit = coreTrace(p + n * (.004 * distance), r, reach, 64, coreTraceHash(vec2(g), 3.0));
     if (hit.z <= 0.0) { fragColor = vec4(0.0); return; }
     float travel = length((hit.xy - uv) * size);
@@ -1389,7 +1392,8 @@ void main() {
     vec3 t = normalize(cross(helper, n));
     vec3 b = cross(n, t);
     float distance = length(view.eyeAndPlane.xyz - p);
-    float reach = clamp(distance * .25, 1.0, 8.0);
+    // Keep the bounce neighbourhood proportional in close-ups.
+    float reach = min(distance * .25, 8.0);
     int rays = int(max(1.0, view.weather.z));
     vec3 sum = vec3(0.0);
     for (int i = 0; i < 64; ++i) {
@@ -1439,6 +1443,7 @@ void coreSmooth(ivec2 g, float depth, vec3 n, bool indirect, bool glossy,
     ivec2 limit = textureSize(depthMap, 0) - 1;
     float occlusion = 0.0, weight = 0.0;
     float here = length(view.eyeAndPlane.xyz - coreWorldAt((vec2(g) + .5) / vec2(limit + 1), depth));
+    float depthWidth = .02 * here + .02 * min(1.0, .25 * here);
     for (int j = -2; j <= 2; ++j) {
         for (int i = -2; i <= 2; ++i) {
             ivec2 q = clamp(g + ivec2(i, j), ivec2(0), limit);
@@ -1446,7 +1451,7 @@ void coreSmooth(ivec2 g, float depth, vec3 n, bool indirect, bool glossy,
             if (d >= 1.0) continue;
             vec3 m = texelFetch(normalMap, q, 0).xyz;
             float there = length(view.eyeAndPlane.xyz - coreWorldAt((vec2(q) + .5) / vec2(limit + 1), d));
-            float w = pow(max(dot(m, n), 0.0), 8.0) * exp(-abs(there - here) / (.02 * here + .02));
+            float w = pow(max(dot(m, n), 0.0), 8.0) * exp(-abs(there - here) / depthWidth);
             if (glass == 0) occlusion += texelFetch(occlusionMap, q, 0).r * w;
             if (indirect) bounce += texelFetch(bounceMap, q, 0).rgb * w;
             if (glossy) seen += texelFetch(reflectionMap, q, 0) * w;

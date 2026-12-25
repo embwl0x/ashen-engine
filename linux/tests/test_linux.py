@@ -651,6 +651,28 @@ class ScreenLighting(unittest.TestCase):
             self.assertLess(occlusion.min(), 230)
         self.assertLess(np.abs(maps[0] - maps[1]).mean(), .1)
 
+    def test_close_reflections_and_bounce_follow_scene_scale(self):
+        from ashen_core import Renderer
+        from studio.direct import Stage
+        samples = []
+        with Renderer(160, 90, 128, 1, lighting="gi", gi_samples=4, subframes=4, bloom=0, detail=0) as r:
+            for k in (.5, .03125):
+                s = Stage(0, 1)
+                s.camera((0, -4*k, 2*k), (0, 0, .6*k), 44, near=.08*k, far=50*k)
+                s.light(power=0, ambient=.005, fog=0, horizon=(.01,)*3, zenith=(.01,)*3)
+                s.add("box", "#bbbbbb", (0, 0, -.1*k), (6*k, 6*k, .1*k), metallic=.7, roughness=.06)
+                for i in range(-3, 4):
+                    s.add("box", "#ff450a" if i % 2 else "#125bff", (i*.55*k, .6*k, 0),
+                          (.14*k, .22*k, 1.4*k), emission=2)
+                floor = r.render(s.scene, s.view, shadows=False)[51:].astype(float)
+                # Read the floor below the bars. GL stores the bottom row first.
+                maps = [np.frombuffer(t.read(), np.float16).reshape(90, 160, 4)[:39, :, :3].astype(float)
+                        for t in (r.reflections, r.bounce)]
+                samples.append((*maps, floor))
+        for a, b, tolerance in zip(*samples, (.001, .001, .5)):
+            self.assertGreater(a.max(), .1)
+            self.assertLess(np.abs(a - b).mean(), tolerance)
+
     def test_trace_requires_a_front_to_back_crossing(self):
         from ashen_core import Renderer
         from ashen_core.renderer import SOURCE
