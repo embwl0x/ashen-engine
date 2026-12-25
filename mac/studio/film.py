@@ -87,23 +87,47 @@ class Seen:
     """Every file this process reads, noticed as Python opens it."""
 
     def __init__(self):
-        self.read, self.wrote = set(), set()
+        self.first, self.wrote = {}, set()                   # each file as it was when it was opened first
         sys.addaudithook(self.notice)
+
+    def add(self, path):
+        path = os.path.abspath(os.fsdecode(path))
+        if self.first.get(path) is None:
+            self.first[path] = stamp(path)
 
     def notice(self, event, args):
         if event == "open" and isinstance(args[0], (str, bytes, os.PathLike)):
             mode, flags = args[1], args[2] or 0
             writes = any(c in mode for c in "wax+") if isinstance(mode, str) else flags & (os.O_WRONLY | os.O_RDWR)
-            (self.wrote if writes else self.read).add(os.fsdecode(args[0]))
+            if writes:
+                self.wrote.add(os.path.abspath(os.fsdecode(args[0])))
+            else:
+                self.add(args[0])
         elif event == "ctypes.dlopen" and isinstance(args[0], str):
-            self.read.add(args[0])
+            self.add(args[0])
+        elif event == "os.rename" and isinstance(args[1], (str, bytes, os.PathLike)):      # written by this process itself
+            self.first.pop(os.path.abspath(os.fsdecode(args[1])), None)
 
     def files(self):
-        found = {os.path.abspath(p) for p in list(self.read)}-{os.path.abspath(p) for p in list(self.wrote)}
-        found |= {os.path.abspath(m.__file__) for m in list(sys.modules.values()) if getattr(m, "__file__", None)}
+        for m in list(sys.modules.values()):
+            if getattr(m, "__file__", None):
+                self.add(m.__file__)
+        found = set(self.first)-self.wrote
         away = tuple(str(Path(p).resolve())+os.sep for p in (sys.prefix, sys.base_prefix))+("/dev/", "/proc/", "/sys/", "/System/", "/usr/", "/Library/", "/private/var/", BROUGHT)
         return sorted(p for p in found if not p.endswith(".pyc") and not p.startswith(away) and not os.path.realpath(p).startswith(away)
                       and not os.path.isdir(p))
+
+    def marks(self, files, folder):
+        """What the files held when they were opened. One that somebody saved since counts as another, so the next run draws again."""
+        return {short(p, folder): mark(p) if self.first.get(p) in (None, stamp(p)) else "changed" for p in files}
+
+
+def stamp(path):
+    try:
+        s = os.stat(path)
+        return s.st_size, s.st_mtime_ns
+    except (OSError, ValueError):
+        return None
 
 
 def mark(path, known={}):
@@ -553,6 +577,10 @@ def helper():
                     k = next((k for k, (q, _) in enumerate(ready) if q == one), None)
                     draws.append(_Drawn(one, job, open_) if k is None else ready.pop(k)[1])
                 ready = list(zip(job["draws"], draws))
+                for d in draws:
+                    if d.file:
+                        seen.add(d.file)
+                seen.files()
                 said(ready=True)
                 continue
             file, start = Path(task["file"]), time.time()
@@ -560,8 +588,9 @@ def helper():
             file.with_suffix(".json").unlink(missing_ok=True)
             with whole(file) as new, live.Live(doing="piece", folder=str(file.parent.parent), piece=task["key"], frames=task["frames"], fps=job["fps"], width=w, height=h) as now:
                 stream(new, now(lambda t: _blend(draws, task, round(t*job["fps"]), job["fps"], hdr)), task["frames"], job["fps"], w, h, **_codec(job["codec"]))
-            files = [*(f for f in seen.files() if not Path(f).is_relative_to(file.parent)), *(d.file for d in draws if d.file)]
-            write(file.with_suffix(".json"), {"frames": task["frames"], "seconds": round(time.time()-start, 2), "from": {short(p, file.parent.parent): mark(p) for p in files}})
+            own = {os.path.abspath(d.file) for d in draws if d.file}
+            files = [f for f in seen.files() if f in own or not Path(f).is_relative_to(file.parent)]
+            write(file.with_suffix(".json"), {"frames": task["frames"], "seconds": round(time.time()-start, 2), "from": seen.marks(files, file.parent.parent)})
             said(done=task["key"], seconds=time.time()-start)
     except Exception as exc:
         from .agent import failure
@@ -1373,7 +1402,7 @@ def glance():
     end = words["from"]+words["seconds"]
     shot.data["duration"] = max(shot.data["duration"], end)
     found = look(shot, words["aspect"], words["from"], end).get("found", [])
-    write(words["note"], {"found": found, "from": {short(p, words["folder"]): mark(p) for p in files.files()}})
+    write(words["note"], {"found": found, "from": files.marks(files.files(), words["folder"])})
 
 
 def noticed(film):
