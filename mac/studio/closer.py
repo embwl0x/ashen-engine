@@ -16,6 +16,7 @@ from .quality import OPTIONS, resolve
 from .render import Drawing, dimensions
 from .scene import Shot
 from .surfaces import Refinement
+from .update import changed, use
 from .view import Camera
 
 REST = 40                                    # seconds without a question until this ends
@@ -100,7 +101,10 @@ def main():
         while select.select([sys.stdin], [], [], REST)[0] and (line := sys.stdin.readline()):
             ask = json.loads(line)
             try:
-                Image.fromarray(ready(ask)).save(ask["out"], "JPEG", quality=95, subsampling=0)
+                with use():
+                    if changed():                                              # the app asks the new engine
+                        break
+                    Image.fromarray(ready(ask)).save(ask["out"], "JPEG", quality=95, subsampling=0)
                 said = {"file": ask["out"]}
             except Exception as exc:
                 ready.close()

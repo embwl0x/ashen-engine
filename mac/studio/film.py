@@ -1099,8 +1099,9 @@ def begin(film, key):
         with (work/"lead.txt").open("w") as log, tempfile.TemporaryFile("w+") as listed:
             json.dump(film.doc, listed)
             listed.seek(0)
+            from .update import locks                                          # nobody exchanges the engine while it starts
             lead_ = subprocess.Popen(python(f"lead; lead({str(film.folder)!r}, {'final' if final else 'draft'!r}, {film.local}, {run!r})"), stdin=listed,
-                                     stdout=log, stderr=log, start_new_session=True, pass_fds=[lock.fileno()])
+                                     stdout=log, stderr=log, start_new_session=True, pass_fds=[lock.fileno(), *locks()])
         write(work/"now.json", dict(run=run, pid=lead_.pid, final=final, film=key, began=time.time(), doing="starting"))
     finally:
         lock.close()
