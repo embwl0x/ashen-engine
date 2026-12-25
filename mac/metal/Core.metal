@@ -2281,21 +2281,33 @@ fragment CoreSurfaceResult coreSurface(CoreVaryings in [[stage_in]],
     if (smoke) radiance = base*(.82f*view.sunlightAndAmbient.w+.23f*lit*emitter.energy);
     // Clear glass has no colour for a lamp to light, only a shine.
     const float3 body = base*(smoke ? .23f : 1.f-transmission);
-    // Film draws its shadow rays from all the lamps, each in proportion to the
-    // light it would give, so a room full of lamps costs no more than one. A
-    // single picture has no other samples to lean on and tests every lamp.
+    // Film first adds up what all the lamps would give, and then sends its shadow rays to some of them, each as
+    // often as its share of that light. So a room full of lamps costs little more than one. In a picture of few
+    // rays the share of them that arrives counts for the lamps that got too few, which keeps a wall as even as
+    // under one lamp. It greys coloured shadows a little, and many rays are even without it.
+    // A single picture has no other samples to lean on and tests every lamp.
     const float3 seen_ = reflect(-v,dot(n,v) < 0.f ? -n : n);
-    const int draws = view.shutter.w > 8.f ? 1 : view.shutter.w > 2.f ? 4 : 0;
-    const int looks = draws ? 1 : 8;
-    for (int k=0; k<(unlit || ASHEN_LIFE ? 0 : max(draws,looks)); ++k) {
+    const int tries = view.shutter.w > 8.f ? 2 : view.shutter.w > 2.f ? 4 : 0, lamps = int(view.room.x);
+    const int draws = ASHEN_RT ? tries : 0, looks = draws ? 1 : tries ? tries : 8;
+#if ASHEN_RT
+    float part[64], given = 0.f;
+    float3 all = float3(0), sent = float3(0), came = float3(0), open_ = float3(0);
+#endif
+    for (int k=0; k<(unlit || ASHEN_LIFE ? 0 : looks); ++k) {
         // Each look sees another point of the lamp, which adds up to a soft shadow.
-        float at = view.shutter.z*float(max(draws,looks))+float(k), total = 0.f, chance = 0.f;
-        float dice = coreShuffle(in.position.xy+float2(31.f,17.f),at);
-        const float2 two = coreScatter(in.position.xy,at); const float u = two.x, w = two.y;
-        float3 drawn = float3(0), target = p;
-        for (int i=0; i<int(view.room.x); ++i) {
+        const float2 two = coreScatter(in.position.xy,view.shutter.z*float(looks)+float(k));
+        for (int j=0; j<lamps+draws; ++j) {
+            int i = j;
+#if ASHEN_RT
+            if (j < lamps) part[j] = 0.f;
+            else {
+                float at = given*(float(j-lamps)+(view.shutter.z+coreShuffle(in.position.xy+float2(31.f,17.f),0.f))/view.shutter.w)/float(draws);
+                for (i=0; i<lamps-1 && at >= part[i]; ++i) at -= part[i];
+                if (part[i] <= 0.f) continue;
+            }
+#endif
             CoreLamp lamp = view.lamps[i];
-            float far2; float3 q = lampPoint(lamp,p,u,w,far2), d = q-p;
+            float far2; float3 q = lampPoint(lamp,p,two.x,two.y,far2), d = q-p;
             float d2 = dot(d,d), facing = smoke ? 1.f : dot(n,d)*rsqrt(d2);
             float3 e = lampLight(lamp,d*rsqrt(d2),far2);
             if (facing <= 0.f || max(e.r,max(e.g,e.b))*facing < .0004f) continue;
@@ -2305,27 +2317,35 @@ fragment CoreSurfaceResult coreSurface(CoreVaryings in [[stage_in]],
             float gain; const float3 g = lampGlint(lamp,p,seen_,wide,gain), way = normalize(g);
             const float3 glint = share_ > 0.f ? lampLight(lamp,way,dot(g,g))*gain*coreGloss(n,v,way,wide,face) : float3(0);
 #if ASHEN_PAINT
-            e = (e*facing*body*(1.f-metalness)+glint)/float(max(draws,looks));
+            e = (e*facing*body*(1.f-metalness)+glint)/float(looks);
 #else
-            e = mix(e*facing*(body+2.8f*.055f*lobe*(1.f-.72f*roughness)),glint,share_)/float(max(draws,looks));
+            e = mix(e*facing*(body+2.8f*.055f*lobe*(1.f-.72f*roughness)),glint,share_)/float(looks);
 #endif
 #if ASHEN_RT
-            if (draws) {
-                float share = dot(e,float3(.3f,.5f,.2f));
-                total += share;
-                if (share <= 0.f) continue;
-                if (dice*total <= share) { dice = saturate(dice*total/share); drawn = e; chance = share; target = q; }
-                else dice = saturate((dice*total-share)/max(1e-9f,total-share));
+            if (draws && j < lamps) {
+                all += e;
+                given += part[i] = dot(e,float3(.3f,.5f,.2f));
                 continue;
             }
-            e *= emitterRay(ground+n*.00065f,q,sceneAS,mesh);
+            if (draws) {
+                const float2 own = coreScatter(in.position.xy,view.shutter.z*float(draws)+float(j-lamps));
+                q = lampPoint(lamp,p,own.x,own.y,far2);
+                e *= given/(part[i]*float(draws));
+            }
+            const float3 arrives = emitterRay(ground+n*.00065f,q,sceneAS,mesh);
+            if (draws) {
+                sent += e;
+                open_ += arrives/float(draws);
+            }
+            e *= arrives;
+            if (draws) { came += e; continue; }
 #endif
             radiance += e;
         }
-#if ASHEN_RT
-        if (chance > 0.f) radiance += drawn*(total/chance)*emitterRay(ground+n*.00065f,target,sceneAS,mesh);
-#endif
     }
+#if ASHEN_RT
+    radiance = max(float3(0),radiance+came+(float(draws)*view.shutter.w > 24.f ? float3(0) : open_*(all-sent)));
+#endif
     const float3 lightOfItsOwn = emission * base + aglow;
     radiance += lightOfItsOwn;
     const bool water = coreWater(roughness);

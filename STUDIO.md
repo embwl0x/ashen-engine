@@ -301,7 +301,7 @@ A bulb shines all round, `to` makes it a tube and `aim` a spotlight that opens `
 
 Set `light.air` to about 1 for a hazy room and the beams show. A lamp's own `air` sets how much that one shows. The sun draws shafts through windows the same way.
 
-Every lamp casts soft shadows in all presets on a Mac with ray tracing. With more than eight samples per frame each sample tests one lamp, picked by how much light it gives, so nine lamps cost about as much as one. Shadows and beams get smoother with more samples, so use `--quality film --subframes 24` for a finished shot. [Films](FILMS.md) do that by themselves. Add `--lighting gi` for light that bounces.
+Every lamp casts soft shadows in all presets on a Mac with ray tracing. In film each sample tests a few lamps, picked by how much light they give, so thirty lamps cost about as much as three. Walls that see every lamp stay free of grain. Shadows and beams get smoother with more samples, so use `--quality film --subframes 24` for a finished shot. [Films](FILMS.md) do that by themselves. Add `--lighting gi` for light that bounces.
 
 [Meadow](examples/meadow.py) plants 60,000 still blades once and lets `MOVE` blow them about. Its six seconds render in 15 seconds at 1080p60 on the M5 Max, with 24 motion samples per frame and an open lens.
 
