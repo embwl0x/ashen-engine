@@ -292,6 +292,9 @@ class Renderer:
                 self.glow = self._keep(ctx.texture(half, 4, dtype="f2"))
                 self.glow.repeat_x = self.glow.repeat_y = False
                 self.glow_target = self._keep(ctx.framebuffer([self.glow]))
+                self._glow_levels = []
+                if self._parts["highlights.frag"] == default["highlights.frag"]:
+                    self._prepare_glow_levels(half)
             self.output = self._keep(ctx.framebuffer([self._keep(ctx.renderbuffer((width, height), 4))]))
             self.dummy = self._keep(ctx.texture((1, 1), 4, bytes(4)))
             self.dummy.filter = gl.NEAREST, gl.NEAREST
@@ -343,6 +346,37 @@ class Renderer:
         for name in SCREEN:
             for uniform, unit_ in units.items():
                 _set(self.programs[name], uniform, unit_)
+
+    def _prepare_glow_levels(self, half):
+        # Some drivers lose an edge when just one dimension is odd (e.g.
+        # 80x45 to 40x22). Replace that level and every level derived from it.
+        w, h = half
+        for level in range(1, max(half).bit_length()):
+            uneven = (w > 1 and w % 2) or (h > 1 and h % 2)
+            w, h = max(1, w//2), max(1, h//2)
+            if uneven or self._glow_levels:
+                self._glow_levels.append((level, (0, 0, w, h)))
+        if self._glow_levels:
+            _, _, w, h = self._glow_levels[0][1]
+            scratch = self._keep(self.ctx.renderbuffer((w, h), 4, dtype="f2"))
+            self._glow_target = self._keep(self.ctx.framebuffer([scratch]))
+            self._glow_pixels = self._keep(self.ctx.buffer(reserve=w*h*8))
+
+    def _reduce_glow(self):
+        # Never draw into the sampled texture. Reuse one scratch target
+        # and a pixel buffer for GPU-to-GPU transfers without a CPU readback.
+        self._glow_target.use()
+        self.glow.use(3)
+        destination = self.programs["highlights"]["glowLevel"]
+        try:
+            for level, rect in self._glow_levels:
+                self.ctx.viewport = rect
+                destination.value = level
+                self.vaos["highlights"].render(vertices=3)
+                self._glow_target.read_into(self._glow_pixels, viewport=rect, components=4, dtype="f2")
+                self.glow.write(self._glow_pixels, level=level)
+        finally:
+            destination.value = 0
 
     def _keep(self, resource):
         self._resources.callback(resource.release)
@@ -992,6 +1026,8 @@ class Renderer:
             self.vaos["highlights"].render(vertices=3)
             self.glow.build_mipmaps()
             self.glow.filter = gl.LINEAR_MIPMAP_LINEAR, gl.LINEAR
+            if self._glow_levels:
+                self._reduce_glow()
             self.glow.use(4)
         elif self._film:
             self.dummy.use(4)

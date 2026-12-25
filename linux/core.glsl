@@ -1620,16 +1620,34 @@ void main() {
 // Half-resolution highlights for the film bloom, before the mip chain is built.
 out vec4 fragColor;
 uniform sampler2D coreImage;
+uniform int glowLevel; // zero extracts highlights, later levels reduce them
+
+vec3 glowTap(ivec2 at) {
+    vec3 c = texelFetch(coreImage, at, max(glowLevel - 1, 0)).rgb;
+    if (glowLevel > 0) return c;
+    c = clamp(c, 0.0, 32.0);
+    return c * smoothstep(.40, 1.65, max(c.r, max(c.g, c.b)));
+}
+
 void main() {
-    ivec2 limit = textureSize(coreImage, 0) - 1;
+    ivec2 size = textureSize(coreImage, max(glowLevel - 1, 0));
     ivec2 p = ivec2(gl_FragCoord.xy);
+    ivec2 odd = size & 1;
     vec3 sum = vec3(0.0);
-    for (int i = 0; i < 4; i++) {
-        vec3 c = clamp(texelFetch(coreImage, min(2 * p + ivec2(i & 1, i >> 1), limit), 0).rgb, 0.0, 32.0);
-        float peak = max(c.r, max(c.g, c.b));
-        sum += c * smoothstep(.40, 1.65, peak);
+    if (odd == ivec2(0)) {
+        for (int i = 0; i < 4; ++i)
+            sum += glowTap(2 * p + ivec2(i & 1, i >> 1));
+        fragColor = vec4(sum * .25, 1.0);
+        return;
     }
-    fragColor = vec4(sum * .25, 1.0);
+    // Downsampling 2n+1 pixels to n spans parts of three pixels.
+    // Cell p covers [2p+p/n, 2p+2+(p+1)/n]. Weight by overlap.
+    ivec2 n = size / 2;
+    vec2 weight[3] = vec2[3](vec2(n - p * odd), vec2(n), vec2((p + 1) * odd));
+    for (int y = 0; y < 2 + odd.y; ++y)
+        for (int x = 0; x < 2 + odd.x; ++x)
+            sum += glowTap(min(2 * p + ivec2(x, y), size - 1)) * (weight[x].x * weight[y].y);
+    fragColor = vec4(sum / float(size.x * size.y), 1.0);
 }
 
 //// post.frag

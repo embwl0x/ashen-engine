@@ -455,6 +455,32 @@ class FilmTargets(unittest.TestCase):
                 self.assertGreater(first.std(), 10)
         np.testing.assert_array_equal(collect(), first)
 
+    def test_bloom_keeps_opposite_edges_at_every_level(self):
+        from ashen_core import Renderer
+        from studio.direct import Stage, shader
+        s = Stage(0, 1)
+        s.camera((0, -4, 2), (0, 0, .5), 44)
+        source = shader({"GLSL_SKY": """
+            vec2 edge = min(gl_FragCoord.xy, targetSize - gl_FragCoord.xy);
+            sky = vec3(min(edge.x, edge.y) < 1.0 ? 2.0 : 0.0);
+        """})
+        # 320x180 also reaches an 80x45 to 40x22 reduction in the mip chain.
+        for w, h in ((97, 55), (320, 180), (65, 64), (1, 33), (32, 1)):
+            with self.subTest(size=(w, h)), Renderer(w, h, 128, 1, source=source, subframes=2, bloom=.4) as r:
+                image = r.render(s.scene, s.view, shadows=False)
+                np.testing.assert_array_equal(image, r.render(s.scene, s.view, shadows=False))
+                expected = np.frombuffer(r.mean.read(), "f4")[::4].mean()
+                self.assertGreater(expected, 0)
+                x, y = r.glow.size
+                for level in range(max(x, y).bit_length()):
+                    data = np.frombuffer(r.glow.read(level), "f2").reshape(y, x, 4)
+                    red = data[:, :, 0].astype(float)
+                    self.assertAlmostEqual(red.mean(), expected, delta=.006*expected)
+                    np.testing.assert_allclose(red, red[::-1], atol=.005)
+                    np.testing.assert_allclose(red, red[:, ::-1], atol=.005)
+                    x, y = max(1, x//2), max(1, y//2)
+                self.assertEqual(r.ctx.error, "GL_NO_ERROR")
+
     def test_air_reuses_color_after_lighting(self):
         from ashen_core import Renderer
         from unittest.mock import patch
