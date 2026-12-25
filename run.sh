@@ -96,6 +96,6 @@ build() {
 
 env_dir=.venv-metal
 lock=mac-arm64.lock
-wheels=(--only-binary :all:)
+binary=(--only-binary :all:)
 source mac/setup.sh
 exec "$python" -I -B mac/main.py "$@"

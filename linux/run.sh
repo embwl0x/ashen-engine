@@ -43,11 +43,11 @@ if [[ "$(uname -s)" != "Linux" ]]; then
 fi
 machine=$(uname -m)
 case "$machine" in
-    x86_64|amd64) wheels=(--only-binary :all:) ;;
+    x86_64|amd64) binary=(--only-binary :all:) ;;
     aarch64|arm64)
         # moderngl and glcontext ship no aarch64 wheels. Build only those two from
         # their hash-pinned source releases. This needs a C compiler and Python headers.
-        wheels=(--only-binary pillow --only-binary numpy --only-binary scipy --only-binary imageio-ffmpeg) ;;
+        binary=(--only-binary pillow --only-binary numpy --only-binary scipy --only-binary imageio-ffmpeg) ;;
     *)
         echo "Ashen for Linux supports x86_64 and aarch64, not $machine." >&2
         exit 1 ;;

@@ -1,4 +1,4 @@
-# Sourced by run.sh and linux/run.sh. They name the environment, its lock file and the wheels to use,
+# Sourced by run.sh and linux/run.sh. They name the environment, its lock file and `binary`, how to take the packages,
 # and say in `built` and `build` what else has to be there.
 # The environment is a whole Python with the packages in it. It does not depend on where it is, so the folder can be
 # moved, renamed or copied. It is made in .build/setup and put in place when it is complete.
@@ -23,7 +23,7 @@ make_environment() {
         pinned python install --no-bin "$version" || return
     local new
     new=$(echo "$fresh/python/cpython-$version"-*)
-    pinned pip install --python "$new/bin/python" --break-system-packages "${wheels[@]}" --require-hashes -r "$lock" || return
+    pinned pip install --python "$new/bin/python" --break-system-packages "${binary[@]}" --require-hashes -r "$lock" || return
     cp "$lock" "$new/installed.lock" || return
     rm -rf "$env_dir" && mv "$new" "$env_dir" || return
     # Older versions kept Python in .python. Remove it when no environment here starts from it.
