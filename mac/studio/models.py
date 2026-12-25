@@ -104,7 +104,7 @@ def same(source, more=False):
 def reader(path):
     """What reads a file. Goes up when it learns something, so the next use of a model reads its file again.
     The two renderers keep materials in their own ways, so each has its own number."""
-    return (10 if LOCAL_IMPORT else 13) if Path(path).suffix.lower() in (".gltf", ".glb") else 1
+    return (10 if LOCAL_IMPORT else 15) if Path(path).suffix.lower() in (".gltf", ".glb") else 1
 
 
 def near(path, own):
@@ -272,7 +272,7 @@ def taken_in(path, change, height, name):
         packed = []
         for k, (q, tile) in enumerate(paints):
             mask = q["clear"] == "holes"
-            maps, numbers = paint.pack(q, tile, raw_mask=mask, raw_blend=LOCAL_IMPORT and q["clear"] == "blend")
+            maps, numbers = paint.pack(q, tile, raw_mask=mask, raw_blend=q["clear"] == "blend")
             if mask and not LOCAL_IMPORT and maps[0] is not None and maps[0].shape[2] == 4:
                 maps[0] = paint.bleed(maps[0])                   # the Mac mixes colors across the edge of a hole
             saved_paint = paint.store(fresh, k, maps, numbers, shared=shared, samplers=q.get("samplers"))
