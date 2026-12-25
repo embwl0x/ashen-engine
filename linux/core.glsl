@@ -577,9 +577,11 @@ void main() {
     }
     vec3 sky = mix(view.horizonAndFog.xyz, view.zenithAndTime.xyz, pow(max(0.0, ray.z), .58));
     float sun = max(dot(ray, view.directionAndPower.xyz), 0.0);
-    // It has the colour of its light, and one that gives little is a moon.
+    // It has the colour of its light and stays as bright, and one that gives little is a moon.
+    vec3 shines = view.sunlightAndAmbient.xyz, own = min(shines/vec3(1.0, .86, .67), vec3(1.6));
+    own *= max(1.0, max(shines.x, max(shines.y, shines.z))/max(dot(own, vec3(.2126, .7152, .0722)), 1e-4));
     sky += (vec3(.25, .17, .08) * pow(sun, 24.0) + vec3(.6, .51, .32) * smoothstep(.9994, .99983, sun))
-         * min(view.sunlightAndAmbient.xyz/vec3(1.0, .86, .67), vec3(1.6)) * pow(min(1.0, view.directionAndPower.w), .45);
+         * own * pow(min(1.0, view.directionAndPower.w), .45);
     sky = studioSky(sky, ray);
     // inverseCamera already includes the subframe jitter; hooks get the same sample.
     SkyIn fragIn = SkyIn(vec4(gl_FragCoord.x, targetSize.y - gl_FragCoord.y, gl_FragCoord.zw), ndc + view.shutter.xy);

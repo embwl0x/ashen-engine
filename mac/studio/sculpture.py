@@ -17,7 +17,7 @@ from functools import lru_cache
 from pathlib import Path
 
 import numpy as np
-from PIL import Image, ImageDraw, ImageOps
+from PIL import Image, ImageDraw
 from scipy.sparse import coo_matrix, csr_matrix, diags
 from scipy.sparse.linalg import splu
 from scipy.spatial import cKDTree
@@ -27,6 +27,7 @@ from .bones import BIND, Bent, Binding, lumps, outer, smooth, told
 from .clay import LOOKS, VERBS, VIEWS, Clay, coat, held, keep, normals, pieces
 from .figures import font
 from .moves import listed
+from .pictures import opened
 from .schema import Problem
 from .sculpt import Figure, indices, rotate
 
@@ -130,7 +131,7 @@ def tinted(doc, made, shape, views, known=()):
     told = json.dumps([doc["match"], doc["parts"], doc.get("measures"), doc.get("spots"), sorted(pick), list(known), [Path(q["picture"]).expanduser().stat().st_mtime_ns for q in todo.values()], {n: len(q[0]) for n, q in made.items()}, CODE, Path(match_.__file__).stat().st_mtime_ns]); kept = held(hashlib.sha1(("tint"+told).encode()).hexdigest()[:20]); lead = main(doc, made)
     try: got = {n: np.load(kept/f"{n}.npy") for n in json.loads(np.load(kept/"text.npy").tobytes().decode())}
     except (OSError, ValueError, EOFError):
-        images = {k: (np.asarray(ImageOps.exif_transpose(Image.open(Path(q["picture"]).expanduser())).convert("RGB"), "f4")/255)**2.2 for k, q in todo.items()}; home = places(doc, made, human.settled({**human.MEASURES, **doc.get("measures", {})})); at = np.array([z for q in todo.values() for z in [*(home[k] for k in q.get("points") or () if k in home), *(q.get("read") or {}).get("at", ())]], float); at = shape(at)
+        images = {k: (np.asarray(opened(Path(q["picture"]).expanduser()).convert("RGB"), "f4")/255)**2.2 for k, q in todo.items()}; home = places(doc, made, human.settled({**human.MEASURES, **doc.get("measures", {})})); at = np.array([z for q in todo.values() for z in [*(home[k] for k in q.get("points") or () if k in home), *(q.get("read") or {}).get("at", ())]], float); at = shape(at)
         got = match_.colours(images, views, {n: (made[n][0], made[n][1], made[n][2][:, :3], float(made[n][2][0, 5])) for n in made if n in pick or n == lead}, shape, {k: np.array([*(q.get("points") or {}).values(), *(q.get("read") or {}).get("to", ())], float) for k, q in todo.items()}, (at.min(0)+at.max(0))/2, match_.spread(at), lead, [n for n in made if doc["parts"].get(n, {}).get("grow") == "brows"], known, before={n: pushed(q, match_.Mover(shape), whole=doc["parts"].get(n, {}).get("whole"))[0] for n, q in made.items() if n == "glasses" and n not in pick}); got = {n: c for n, c in got.items() if n in pick}
         if person(doc) and lead in got: size = human.settled({**human.MEASURES, **doc.get("measures", {})})["nose"]; far = np.linalg.norm((np.abs(made[lead][0]*[1, 0, 0])+made[lead][0]*[0, 1, 1]-[.54*size, -10.3, human.EYES-3.95])/[.27, .48, .31], axis=1); got[lead] = got[lead]*(1-.9*(1-smooth(.8, 1.3, far)))[:, None].astype("f4")      # no picture lights the inside of a nose
         keep(kept, {**got, "text": np.frombuffer(json.dumps(list(got)).encode(), "u1")})
@@ -729,7 +730,7 @@ def matching(name, sculpture, tile=700):
     from .scene import Shot
     doc = sculpture.doc; home = places(doc, sculpture.made, human.settled({**human.MEASURES, **doc.get("measures", {})})); still = sculpture.still(); rows = []
     for n, q in (doc.get("match") or {}).items():
-        file = Path(q.get("picture") or "").expanduser(); seen = ImageOps.exif_transpose(Image.open(file)).convert("RGB") if q.get("picture") and file.is_file() else None; marks = q.get("points") or {}; view = sculpture.views.get(n)
+        file = Path(q.get("picture") or "").expanduser(); seen = opened(file).convert("RGB") if q.get("picture") and file.is_file() else None; marks = q.get("points") or {}; view = sculpture.views.get(n)
         if view is None:                                                 # nothing to go by yet: a ruler over the picture, and where the places are
             if seen is None: continue
             a = ruled(seen, q.get("box"), tile)
@@ -881,7 +882,7 @@ def compared(doc, done, say, name, last):
     todo = doc["match"]; name = name if name in todo else next(iter(todo)); q = todo[name]; home = places(doc, done.made, human.settled({**human.MEASURES, **doc.get("measures", {})})); marks = q.get("points") or {}; file = q.get("picture") and Path(q["picture"]).expanduser()
     if not file or not file.is_file(): raise Problem(f"set.match.{name}.picture", f"No picture at {q.get('picture')}. "+MATCH)
     if not home: raise Problem("set.spots", 'Name five or more places on your sculpture first, such as {"snout": [0, -20, 41], "left ear": [5, 0, 50]}')
-    order = [k for k in ("chin", "nose tip", "left eye outer", "left eye inner", "right eye inner", "right eye outer", "left mouth corner", "right mouth corner", "left brow peak", "right brow peak", "left ear bottom", "right ear bottom") if k in home]; left = [k for k in (*order, *(k for k in home if k not in order)) if k not in marks]; w, h = ImageOps.exif_transpose(Image.open(file)).size; spot = lambda ks: {k: [round(w*(.4+.05*i)), round(h*.5)] for i, k in enumerate(ks)}
+    order = [k for k in ("chin", "nose tip", "left eye outer", "left eye inner", "right eye inner", "right eye outer", "left mouth corner", "right mouth corner", "left brow peak", "right brow peak", "left ear bottom", "right ear bottom") if k in home]; left = [k for k in (*order, *(k for k in home if k not in order)) if k not in marks]; w, h = opened(file).size; spot = lambda ks: {k: [round(w*(.4+.05*i)), round(h*.5)] for i, k in enumerate(ks)}
     base = dict(picture=name, places=list(home), closer=say(near=name))
     if whole_.shows(name, q) == "body": return whole_.compared(doc, done, say, name, last, base)
     if len(marks) < 5 or name not in done.views:

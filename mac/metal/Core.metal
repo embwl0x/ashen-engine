@@ -508,9 +508,11 @@ fragment float4 coreSky(CoreSky in [[stage_in]], constant CoreView &view [[buffe
     float3 ray = normalize(farPoint.xyz / farPoint.w - view.eyeAndPlane.xyz);
     float3 sky = mix(view.horizonAndFog.xyz, view.zenithAndTime.xyz, pow(max(0.f, ray.z), .58f));
     float sun = max(dot(ray, view.directionAndPower.xyz), 0.f);
-    // It has the colour of its light, and one that gives little is a moon.
+    // It has the colour of its light and stays as bright, and one that gives little is a moon.
+    const float3 shines = view.sunlightAndAmbient.xyz; float3 own = min(shines/float3(1.f,.86f,.67f), 1.6f);
+    own *= max(1.f, max3(shines.x,shines.y,shines.z)/max(dot(own,float3(.2126f,.7152f,.0722f)),1e-4f));
     sky += (float3(.25, .17, .08) * pow(sun, 24.f) + float3(.6, .51, .32) * smoothstep(.9994f, .99983f, sun))
-         * min(view.sunlightAndAmbient.xyz/float3(1.f,.86f,.67f),1.6f) * pow(min(1.f,view.directionAndPower.w),.45f);
+         * own * pow(min(1.f,view.directionAndPower.w),.45f);
     sky = studioSky(sky, ray, float2(length(dfdx(ray)),length(dfdy(ray))), view);
     // inverseCamera already includes the jitter for world-space rays. Screen
     // shaders using in.ndc need the same subpixel sample position.
