@@ -1111,20 +1111,22 @@ class Around(Skeleton):
             mine = np.zeros(W.shape[1], bool); mine[[n for l in limbs for n in range(self.start[self.named[l.name]], self.start[self.named[l.name]+1])]] = True; have = W[:, mine].sum(1); want = have+((field.body[0].sample(field.slit, at) < 0)-have)*t; some = np.flatnonzero(own & (t > 0)); chest = self.start[self.named["body"]+1]-1
             W[np.ix_(some, mine)] *= (want/np.maximum(have, 1e-3))[some, None]; W[np.ix_(some, ~mine)] *= ((1-want)/np.maximum(1-have, 1e-3))[some, None]; W[some, near[some]] += np.maximum(want[some]-W[np.ix_(some, mine)].sum(1), 0); W[some, chest] += np.maximum(1-W[some].sum(1), 0)
         for hand in field.hands: i = np.flatnonzero((piece == 2) & hand.past(p/k)[1]); w = smooth(hand.START, hand.START+2, hand.past(p[i]/k)[0])[:, None]; W[i] *= 1-w; W[i, self.start[self.named[hand.name]]+2] += w[:, 0]
-        W[own] = np.where((t := W[own].sum(1, keepdims=True)) > 1e-3, W[own]/np.maximum(t, 1e-3), np.eye(W.shape[1])[self.start[self.named["body"]]]); W = self.eased(p, W, f, own) if len(field.arms) else W; loose = np.zeros(len(p), "f4"); m = piece == 1
+        W[own] = np.where((t := W[own].sum(1, keepdims=True)) > 1e-3, W[own]/np.maximum(t, 1e-3), np.eye(W.shape[1])[self.start[self.named["body"]]]); W = self.eased(p, W, f, own) if len(field.arms) else W; loose, fall, apart_ = (np.zeros(len(p), "f4") for _ in range(3)); m = piece == 1
         if m.any():
             low = p[m][:, 2]; hip = field.hip*k; down = np.clip((hip-low)/max(hip-low.min(), 1e-6), 0, 1); give = .5*smooth(0, .35, down); top = b.weights(p[m]); W[m, self.start[self.named["body"]]] = 1-give; mid = np.mean([self.limbs[self.named[n]].joints[0][0] for n in ("left_leg", "right_leg")]); left = smooth(-.05, .05, (p[m][:, 0]-mid)/self.height)
-            i = np.flatnonzero(m); W[i, self.start[self.named["left_leg"]]] = give*left; W[i, self.start[self.named["right_leg"]]] = give*(1-left); hold = (1-smooth(.02, .3, down))[:, None]; top[:, [q for n in ("left_arm", "right_arm") if n in self.named for q in range(self.start[self.named[n]], self.start[self.named[n]+1])]] = 0; W[m] = hold*top/np.maximum(top.sum(1, keepdims=True), 1e-3)+(1-hold)*W[m]; loose[m] = .7*down**1.5
+            i = np.flatnonzero(m); W[i, self.start[self.named["left_leg"]]] = give*left; W[i, self.start[self.named["right_leg"]]] = give*(1-left); hold = (1-smooth(.02, .3, down))[:, None]; top[:, [q for n in ("left_arm", "right_arm") if n in self.named for q in range(self.start[self.named[n]], self.start[self.named[n]+1])]] = 0; W[m] = hold*top/np.maximum(top.sum(1, keepdims=True), 1e-3)+(1-hold)*W[m]; loose[m] = .7*down**1.5; fall[m] = np.maximum(hip-low, 0)
         m = piece == 3
-        if m.any(): d, j = cKDTree(p[~m]).query(p[m], 6, workers=-1); w = 1/(d+.004*self.height)**2; w /= w.sum(1, keepdims=True); own = np.flatnonzero(~m)[j]; W[m] = (W[own]*w[..., None]).sum(1); loose[m] = (loose[own]*w).sum(1)+.35*smooth(.004, .03, d[:, 0]/self.height)
-        return b.bind(p, W, loose=loose)
+        if m.any():                                                    # a whole lock goes with its root, whatever its end hangs over
+            d, j = cKDTree(p[~m]).query(p[m], 6, workers=-1); w = 1/(d+.004*self.height)**2; w /= w.sum(1, keepdims=True); own = np.flatnonzero(~m)[j]; at = np.cumsum(m)-1; e = at[f[m[f].all(1)]]; lock = connected_components(csr_matrix((np.ones(2*len(e), "f4"), (e[:, :2].ravel("F"), e[:, 1:].ravel("F"))), (len(d), len(d))), False)[1]
+            near = np.argsort(d[:, 0], kind="stable"); first = np.unique(lock[near], return_index=True)[1]; root = near[first][lock]; W[m] = (W[own[root]]*w[root][..., None]).sum(1); q = p[m]; far = np.linalg.norm(q-q[root], axis=1); fall[m] = np.maximum(q[root, 2]-q[:, 2], .3*far); apart_[m] = (lock*.618) % 1; loose[m] = np.minimum((loose[own[root]]*w[root]).sum(1)+.75*smooth(0, .05, far/self.height)*smooth(.001, .01, d[:, 0]/self.height), .9)
+        return b.bind(p, W, loose=loose, fall=fall, own=apart_)
 
-    def mesh(self, pose=None, t=0., life=0., lit=False, do=(), coarse=False, heading=None):
+    def mesh(self, pose=None, t=0., life=0., lit=False, do=(), coarse=False, heading=None, wind=None, carry=None):
         """The figure at time t: awake, doing its moves, its joints turned by `pose`. It carries the light of its pictures."""
-        if self.loose and (do or pose): late, R, T = self.trailing(t, do, pose, life, heading)
-        else: (R, T), late = self.standing(t, do, pose, life, heading), None
+        if self.loose and (do or life or carry or wind is not None or isinstance(pose, (list, tuple))): late, air, R, T = self.trailing(t, do, pose, life, heading, wind, carry)
+        else: (R, T), late, air = self.standing(t, do, pose, life, heading), None, None
         trunk = self.order[0]; swell = np.zeros(len(R)); swell[self.start[trunk]:self.start[trunk+1]] = .003*self.height*life*(.5+.5*np.sin(1.9*t))/max(np.median(self.limbs[trunk].wide), 1e-6)
-        out = Bent(self.rest, self.bind, told(R, T, late, swell), self.some); out.joints = self.places(R, T); bones = (self.start[self.named["head"]] if "head" in self.named else 0, self.start[trunk+1]-1); turns = np.array(self.still)
+        out = Bent(self.rest, self.bind, self.told(t, R, T, late, swell, air, life), self.some); out.joints = self.places(R, T); bones = (self.start[self.named["head"]] if "head" in self.named else 0, self.start[trunk+1]-1); turns = np.array(self.still)
         for i, b in enumerate(bones): turns[i, :3] = R[b] @ self.still[i, :3]+T[b]; turns[2+i] = Rotation.from_matrix(R[b]).as_quat()
         up = [0., 0.]
         for l in self.limbs:                                           # how far each arm is raised off the body

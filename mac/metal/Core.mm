@@ -43,7 +43,7 @@ struct Object {
 };
 static_assert(sizeof(Object) == 208);
 constexpr NSUInteger rowBytes = 3 * sizeof(float);
-constexpr NSUInteger bindBytes = 28, boneBytes = 32 * sizeof(float); // CoreBind and CoreBone in Core.metal
+constexpr NSUInteger bindBytes = 32, boneBytes = 72 * sizeof(float); // CoreBind and CoreBone in Core.metal
 
 // Buffers outlive the mesh that filled them. A mesh rebuilt for each pose
 // takes back the memory of an earlier pose once the GPU has finished with it.
@@ -458,7 +458,7 @@ struct CoreRenderer {
         return key;
     }
 
-    // What the bones of a mesh at rest hold, 28 bytes for every vertex.
+    // What the bones of a mesh at rest hold, 32 bytes for every vertex.
     void bindMesh(Mesh *rest, const void *bind, bool surface) {
         const NSUInteger bytes = rest->count * bindBytes;
         rest->bind = [device newBufferWithLength:bytes options:MTLResourceStorageModeShared];
@@ -482,6 +482,7 @@ struct CoreRenderer {
         mesh->name = ++names;
         mesh->rest = rest;
         mesh->fresh = true;
+        mesh->bones = count;
         mesh->boneOffset = (2*rest->count*rowBytes + 255) / 256 * 256;
         mesh->memory = reserve(mesh->boneOffset + count*boneBytes);
         std::memcpy(static_cast<char *>(mesh->memory.data.contents) + mesh->boneOffset, bones, count*boneBytes);
@@ -700,6 +701,8 @@ struct CoreRenderer {
             [e setBuffer:m->memory.data offset:block atIndex:5];
             [e setBuffer:around offset:0 atIndex:6];
             [e setBytes:&surface length:sizeof(surface) atIndex:7];
+            const uint32_t bones = uint32_t(m->bones);
+            [e setBytes:&bones length:sizeof(bones) atIndex:8];
             run(bend, m->count);
             if (surface) {
                 addFaces(e, m->rest, m->memory.data, around);

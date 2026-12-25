@@ -160,7 +160,7 @@ def check_axes(data):
 
 class Shot:
     def __init__(self, data, ready=None, apart=()):
-        self.written, self.asking, self.spots = data, [], {}
+        self.written, self.asking, self.spots, self.carriers = data, [], {}, {}
         self.data = data = check(data, self.where, apart)       # as it is drawn, with every group and copy laid out
         by_way = [v for v in data.get("tracks",{}).values() if isinstance(v,ways.Track)]
         if not by_way:
@@ -277,6 +277,7 @@ class Shot:
                      for k,made in self.sculptures.items()) or any(
                          made.moving and data["objects"][k].get("clip") != "none" for k,made in self.models.items())
         moving = moving or any(made.moving and data["objects"][k].get("life",1) for k,made in self.places.items())
+        moving = moving or any(made.bones for made in self.sculptures.values()) and (any(data.get("light",{}).get("wind",())) or "light.wind" in data.get("tracks",{}))
         self.static = (not self.drops and not moving and all(item["shape"] not in ("person","figure","sparks",*dynamics.SHAPES) and not str(item.get("picture","")).lower().endswith(MOVIES)
                        for item in data["objects"].values()) and not any(
                        key.startswith(("objects.","groups.","materials.","light.direction","lamps.")) for key in data.get("tracks",{})))
@@ -345,6 +346,16 @@ class Shot:
             self.stand(scene, p, time, wind)
         return self.focused(scene, whole_view(scene, self.lens(camera)), word, time)
 
+    def air(self, key, time, wind):
+        """The wind as a figure feels it, in its own frame, and what tells where the scene carries it."""
+        if key not in self.carriers:
+            self.carriers[key] = ways.carrier(self,key)
+        carry = self.carriers[key]
+        if keys := self.data.get("tracks",{}).get("light.wind"):
+            from .bones import blown
+            wind = blown(lambda t: sample(keys,t,self.data.get("ease")=="smooth"),time)
+        return np.linalg.solve(carry(time)[0],[*wind,0.]) if any(wind) else None, carry if carry.moves else None
+
     def stand(self, scene, p, time, wind, only=None):
         """Put everything into a scene as it is posed at a moment, or only one thing."""
         materials = {k: Surface(**m) for k, m in p["materials"].items()}
@@ -358,10 +369,10 @@ class Shot:
             if isinstance(mesh, Sparks):
                 mesh = mesh.at(time)
             if item["shape"] == "figure":
-                mesh = mesh.mesh(item.get("pose"),time,item.get("life",1),item.get("lit",False),item.get("do"),self.coarse,self.headings.get(key))
+                mesh = mesh.mesh(item.get("pose"),time,item.get("life",1),item.get("lit",False),item.get("do"),self.coarse,self.headings.get(key),*self.air(key,time,wind))
             if item["shape"] == "sculpture":
                 made = self.sculptures[key]
-                parts, places = shaped[key] = made.at(time,item.get("do"),item.get("pose"),item.get("life"),self.headings.get(key))
+                parts, places = shaped[key] = made.at(time,item.get("do"),item.get("pose"),item.get("life"),self.headings.get(key),*self.air(key,time,wind))
                 mesh = parts[made.main]
             if item["shape"] in dynamics.SHAPES:
                 mesh = dynamics.animate(mesh,item,time,wind)

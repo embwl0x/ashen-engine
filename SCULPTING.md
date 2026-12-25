@@ -277,6 +277,19 @@ In Python use `s.sculpt("dragon", (0, 0, 0), do="walk", heading=40)`. `do`, `pos
 
 Draw people and fur with `--quality cinema --lighting gi --subframes 16` for the closest look at skin, eyes and hair. Pores show when a face fills most of the picture, in every preset. A light from the side brings them out.
 
+### Hair and clothes that move
+
+Hair, ponytails, loose curls and hanging cloth move by themselves. They hang straight down when the head tilts, trail when the sculpture runs, turns or is moved by a track, swing back when it stops and stay outside the body. Long hair swings slowly and short hair fast. There is nothing to turn on.
+
+Wind comes from the light and reaches everything in the scene. Give it in metres per second as `[x, y]`. 2 is a breeze, 5 lifts long hair and 10 is a storm. A track makes a gust:
+
+```json
+"light": {"wind": [0, 0]},
+"tracks": {"light.wind": [[1, [0, 0]], [1.8, [5, 1]], [3, [4, 0.5]], [3.8, [0, 0]]]}
+```
+
+In Python call `s.light(wind=(4, 1))` before `s.sculpt`. A bun stays put and only its loose curls move. Strands don't push each other apart, and cloth swings from where it is held without folding.
+
 ## Open it somewhere else
 
 `./run.sh agent export dragon` saves it as a `.glb` file with its bones and every move as a clip. Add `--format usdz` for an iPhone. [What comes along](MODELS.md#open-it-somewhere-else)

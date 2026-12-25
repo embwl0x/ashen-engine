@@ -426,16 +426,16 @@ def bound(doc, made):
             foot += b["middle"][at_[:, k]]*near[:, k:k+1]
             for v in range(4): W[rows, b["bone"][at_[:, k], v]] += b["weight"][at_[:, k], v]/np.float32(65535)*near[:, k]
         g = m[at_[:, 0]]+(p-q[at_[:, 0]])/np.maximum(far[:, :1], .5); g /= np.maximum(np.linalg.norm(g, axis=1, keepdims=True), 1e-9); c = (smooth(.2, .6, (g*n).sum(1))*(1-smooth(.7, 2.6, far[:, 0]))**2).astype("f4"); c[small] = 0; c *= .85
-        t = corners.reshape(-1, 3); t = t[~small[t[:, 0]]]; used = np.flatnonzero(W.max(0) > .004); V = np.column_stack((W[:, used], foot)).astype("f4")
+        t = corners.reshape(-1, 3); t = t[~small[t[:, 0]]]; used = np.flatnonzero(W.max(0) > .004); V = np.column_stack((W[:, used], foot, p[:, 2])).astype("f4")      # and how high the place is that holds it
         _, cell = np.unique(np.column_stack((np.round(p/.55).astype("i4"), np.round(n*1.2).astype("i4"))), axis=0, return_inverse=True); cell = cell.ravel(); N = cell.max()+1      # solved on patches half a centimetre wide, then carried back
         e = np.concatenate((cell[t[:, [0, 1]]], cell[t[:, [1, 2]]], cell[t[:, [2, 0]]])); e = e[e[:, 0] != e[:, 1]]; A = coo_matrix((np.ones(2*len(e)), (np.r_[e[:, 0], e[:, 1]], np.r_[e[:, 1], e[:, 0]])), (N, N)).tocsr(); A.data[:] = 1; many = np.asarray(A.sum(1)).ravel()
         gather = csr_matrix((np.ones(len(p), "f4"), (cell, rows)), (N, len(p))); held = gather @ c; count = np.asarray(gather.sum(1)).ravel(); hold = np.maximum(held/count, .0005); want = np.where(held[:, None] > 1e-6, (gather @ (V*c[:, None]))/np.maximum(held, 1e-6)[:, None], (gather @ V)/count[:, None]); hold = many*hold/np.maximum(1-hold, .002)+1e-6
         wide = splu((diags(many+hold)-A).tocsc(), permc_spec="MMD_AT_PLUS_A", options={"SymmetricMode": True}).solve(want*hold[:, None])[cell].astype("f4"); e = np.concatenate((t[:, [0, 1]], t[:, [1, 2]], t[:, [2, 0]])); A = csr_matrix((np.ones(2*len(e), "f4"), (np.r_[e[:, 0], e[:, 1]], np.r_[e[:, 1], e[:, 0]])), (len(p), len(p))); A = diags(1/np.maximum(np.asarray(A.sum(1)).ravel(), 1).astype("f4")) @ A
         out_ = c[:, None]*V+(1-c[:, None])*wide
         for _ in range(30): out_ = c[:, None]*V+(1-c[:, None])*(A @ out_)
-        W[:, used], foot = out_[:, :-3], out_[:, -3:]; root = np.arange(len(p))
+        W[:, used], foot, high = out_[:, :-4], out_[:, -4:-1], out_[:, -1]; root = np.arange(len(p))
         if len(hem): root[hem] = cloth[cKDTree(p[cloth]).query(p[hem], workers=-1)[1]]      # a hem goes with the edge it is sewn to
-        return binding(below[0][3]).bind(p, W[root], loose=loose[root], middle=foot[root])
+        return binding(below[0][3]).bind(p, W[root], loose=loose[root], middle=foot[root], fall=np.maximum(high-p[:, 2], 0)[root])
     over = {n: [k for k in under(parts[n]) if k in made and parts[k].get("from") != "shoes"] for n in made}
     for n in layers(parts, made):
         p, out_, look, corners, _ = made[n]
@@ -444,10 +444,10 @@ def bound(doc, made):
             step = int(np.argmax(look[2::2, 3] == 0)+1)*2; count = len(p)//step; root = p[::step]; W0 = to.weights(root); mid = None
             if grown in ("brows", "lashes", "beard"): W0, mid = with_lids(W0, root)
             if grown != "hair": b = to.bind(root, W0, middle=mid); b = np.repeat(b, step); b["middle"] = b["middle"]; out[n] = b; continue
-            rows = []
+            rows = []; tie = np.array(q["ponytail"][:3], float) if q.get("ponytail") else None; buns = np.reshape(q["bun"], (-1, 4)).astype(float) if q.get("bun") else np.zeros((0, 4)); wave = (root @ np.array([[.9, .35, -.5], [-.4, 1.1, .3], [.3, -.6, .8]])) @ [1, 1.7, 2.3]; own = .5+.3*np.sin(wave)+.2*np.sin(2.3*wave+1)      # locks two centimetres wide
             for i in range(0, count, 8000):
                 v = p[i*step:(i+8000)*step].reshape(-1, step, 3); line = v.reshape(-1, step//2, 2, 3).mean(2); run = np.r_['1', np.zeros((len(line), 1)), np.cumsum(np.linalg.norm(np.diff(line, axis=1), axis=2), 1)]; f = smooth(5, 20, run)[..., None]
-                W = to.weights(line.reshape(-1, 3).astype("f4")).reshape(*run.shape, -1)*f*.8+W0[i:i+8000, None]*(1-f*.8); rows.append(np.repeat(to.bind(line.reshape(-1, 3).astype("f4"), W.reshape(-1, W.shape[-1]).astype("f4"), loose=((.2 if q.get("bun") else .45 if q.get("ponytail") else .75)*smooth(3, 32, run)).ravel()), 2))
+                W = to.weights(line.reshape(-1, 3).astype("f4")).reshape(*run.shape, -1)*f*.8+W0[i:i+8000, None]*(1-f*.8); rows.append(np.repeat(to.bind(line.reshape(-1, 3).astype("f4"), W.reshape(-1, W.shape[-1]).astype("f4"), **swings(line, run, tie, buns), own=np.repeat(own[i:i+8000], step//2)), 2))
             out[n] = np.concatenate(rows); continue
         if "eye" in q: sides = [k for k in s.named if s.limbs[s.named[k]].kind == "eye" and k in (n, "left_"+n, "right_"+n)]; W = np.zeros((len(p), s.start[-1]), "f4"); near = np.argmin([np.linalg.norm(p-s.limbs[s.named[k]].joints[0], axis=1) for k in sides], 0); W[np.arange(len(p)), np.array([at(k) for k in sides])[near]] = 1; out[n] = to.bind(p, W); continue
         if over[n]: out[n] = cover(n, [(*made[k][:2], out[k], k) for k in over[n]]); continue
@@ -465,6 +465,15 @@ def bound(doc, made):
                 if q.get("from") == "body": W, mid = with_lids(W, v)
                 out[n][at_] = to.bind(v, W, middle=mid)
     return out
+
+
+def swings(line, run, tie, buns):
+    """How freely strands swing, and how far below the place that holds them. Hair that goes into a bun is tied, a ponytail
+    begins at its tie, and all other hair lies on the head for its first stretch."""
+    n = np.arange(len(line)); long = run[:, -1:]; begin = (run < np.minimum(7, .3*long)).sum(1).clip(0, run.shape[1]-1) if tie is None else np.linalg.norm(line-tie, axis=2).argmin(1); past = np.maximum(run-run[n, begin][:, None], 0); fall = np.where(past > 0, np.maximum(line[n, begin, 2][:, None]-line[..., 2], .25*past), 0)
+    held = np.zeros(len(line), bool)
+    for *at, r in buns: held |= (np.linalg.norm(line[:, -1]-at, axis=1) < 1.15*r) & (np.linalg.norm(line[:, line.shape[1]//2]-at, axis=1) < 1.4*r)
+    return dict(loose=(np.where(held, 0, .85)[:, None]*smooth(0, 1, past/np.minimum(20, .7*long+.01))).ravel(), fall=fall.ravel())
 
 
 def flat(f): return f.positions*100, f.normals, f.surface, np.asarray(f.corners, "u4").ravel()
@@ -569,21 +578,21 @@ class Sculpture:
         """The bones of every point, worked out once and kept."""
         if not hasattr(self, "binds"):
             got = self.bonded(self.key)
-            for b in got.values(): b["middle"] = ((self.push(b["middle"]) if self.push else b["middle"])+[0, 0, self.lift])*np.float32(.01); b.setflags(write=False)
+            for b in got.values(): b["middle"] = ((self.push(b["middle"]) if self.push else b["middle"])+[0, 0, self.lift])*np.float32(.01); b["fall"] *= np.float16(.01); b.setflags(write=False)
             self.binds = {n: (b, outer(self.meshes[n].positions, b, self.bones.start[-1])) for n, b in got.items()}; self.hangs = any(b["loose"].max(initial=0) > 0 for b in got.values())
         return self.binds
 
-    def at(self, t=0., do=(), pose=None, life=None, heading=None):
-        """Every part at time t, and where its joints are. Without bones it is what it is."""
+    def at(self, t=0., do=(), pose=None, life=None, heading=None, wind=None, carry=None):
+        """Every part at time t, and where its joints are. Without bones it is what it is. `wind` and `carry` move what hangs, as in `Skeleton.trailing`."""
         if self.bones is None:
             if do or pose: raise ValueError("This sculpture has no bones. Give it some with set: {\"bones\": {\"body\": [[x, y, z], [x, y, z]]}}")
             return self.meshes, {}
-        life = self.living if life is None else life; do = do or (); own = self.doc.get("pose", {}); pose = [{**q, "pose": {**own, **(q.get("pose") or {})}} for q in pose] if isinstance(pose, (list, tuple)) else {**own, **(pose or {})}; key = json.dumps([t if do or life or heading or isinstance(pose, list) else 0, do, pose, life]), heading
+        life = self.living if life is None else life; do = do or (); own = self.doc.get("pose", {}); pose = [{**q, "pose": {**own, **(q.get("pose") or {})}} for q in pose] if isinstance(pose, (list, tuple)) else {**own, **(pose or {})}; wind = None if wind is None else [float(v) for v in wind]; moves = bool(do or life or wind or carry or isinstance(pose, list)); key = json.dumps([t if moves or heading else 0, do, pose, life, wind]), heading, carry
         if self.last[0] != key:
-            binds = self.tied(); late = None; steady = not (do or life)
-            if self.hangs and not steady: late, R, T = self.bones.trailing(t, do, pose, life, heading)
+            binds = self.tied(); late = air = None
+            if self.hangs and moves: late, air, R, T = self.bones.trailing(t, do, pose, life, heading, wind, carry)
             else: R, T = self.bones.standing(t, do, pose, life, heading)
-            bones = told(R, T, late, self.bones.breath(t, life)); parts = {n: Bent(self.meshes[n], *b[:1], bones, b[1]) for n, b in binds.items()}; places = self.bones.places(R, T)
+            bones = self.bones.told(t, R, T, late, self.bones.breath(t, life), air, life); parts = {n: Bent(self.meshes[n], *b[:1], bones, b[1]) for n, b in binds.items()}; places = self.bones.places(R, T)
             if eyes := [f.positions for n, f in parts.items() if "eye" in self.doc["parts"].get(n, {})]: places = {**places, "eyes": np.concatenate(eyes).mean(0)}
             self.last = key, (parts, places)
         return self.last[1]

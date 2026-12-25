@@ -179,41 +179,119 @@ struct CoreBind {
     packed_uchar4 bone;
     packed_float3 middle;
     float loose;       // how freely it hangs, 0 to 1
+    half fall;         // how far below what holds it, in metres
+    ushort own;        // a number of its own for every lock, so no two swing alike
 };
 
 struct CoreBone {
     float4 now[3];     // rows of where it takes a point at rest
     float4 turn;       // the same turn as a quaternion
-    float4 late[3];    // how far something hanging from it is behind
+    float4 late[3][3]; // how far something hanging from it is behind: short, middling and long
     float4 swell;      // x breathes the body out from its middle
+    float4 air;        // the wind it feels, and the time
+    float4 round[2];   // the body around it at rest: both ends and how thick it is there
+    float4 shape;      // x how flat that is, y how much the air stirs by itself
 };
 
 inline float3 coreTurn(float4 q, float3 v) { float3 t = 2.f*cross(q.xyz,v); return v+q.w*t+cross(q.xyz,t); }
+
+// The way out of the body around a bone, and how far out a point is. Inside is less than nothing.
+inline float4 coreRound(const device CoreBone &o, float3 p) {
+    const float3 flat = float3(1,o.shape.x,1), a = o.round[0].xyz*flat, v = o.round[1].xyz*flat-a, q = p*flat-a;
+    const float t = saturate(dot(q,v)/max(dot(v,v),1e-12f)), far = length(q-t*v);
+    return float4(normalize((q-t*v)*flat+float3(0,1e-7f,0)),(far-mix(o.round[0].w,o.round[1].w,t))/o.shape.x);
+}
+
+// The same for a point in the pose the body is in.
+inline float4 coreBeside(const device CoreBone &o, float3 p) {
+    const float3 d = p-float3(o.now[0].w,o.now[1].w,o.now[2].w);
+    const float4 here = coreRound(o,o.now[0].xyz*d.x+o.now[1].xyz*d.y+o.now[2].xyz*d.z);
+    return float4(dot(o.now[0].xyz,here.xyz),dot(o.now[1].xyz,here.xyz),dot(o.now[2].xyz,here.xyz),here.w);
+}
+
+// The air is never quite still. It moves in soft waves that travel with the wind.
+inline float3 coreStir(float3 p, float t, float own) {
+    const float3 a = float3(1.7f,2.3f,1.9f)*t+own*float3(6.28f,3.1f,4.7f);
+    return float3(sin(a.x+3.1f*p.y+2.f*p.z)+.6f*sin(2.1f*a.y+5.f*p.x),
+                  sin(a.y+2.7f*p.z+3.f*p.x)+.6f*sin(1.7f*a.z+5.f*p.y),
+                  .5f*sin(a.z+2.9f*p.x+3.f*p.y))/1.6f;
+}
+
+// Where something that hangs is. It is a weight on a string. The string leans as far as gravity, what carries it
+// and the air have it, and stays as long as it is.
+inline void coreHang(CoreBind b, const device CoreBone *bones, uint count, float3 p, float4 q, float4 air, float stir, float3 lag, bool faces,
+                     thread float3 &place, thread float3 &n) {
+    const float own = float(b.own)/65535.f, fall = float(b.fall);
+    // The end of a long one answers the air a little later.
+    const float3 rest = coreTurn(q,float3(0,0,-1));
+    const float t = air.w-.35f*sqrt(fall), speed = length(air.xyz);
+    const float3 waves = coreStir(place-.6f*air.xyz*t,t*(1.f+.15f*speed),own);
+    float3 wind = air.xyz*(1.f+.4f*waves.y)+(stir+.3f*speed)*waves;
+    wind *= length(wind)/10.f*fall/(fall+.07f);  // near what holds it, it is stiff
+    const float3 way = normalize(mix(rest,float3(0,0,-1),b.loose)+b.loose*(lag/fall+wind)+float3(0,0,-1e-4f));
+    float3 lean = fall*(way-rest), out = 0;
+    // Blown against the body it lies down on it, and hardly slides.
+    float room = 1e9f;
+    for (uint k = 0; k < count; ++k) {
+        const device CoreBone &o = bones[k];
+        if (o.shape.x <= 0.f) continue;
+        const float4 here = coreBeside(o,place);
+        room = min(room,here.w);
+        out += exp(-max(here.w,0.f)/.03f)*here.xyz;
+    }
+    if (dot(out,out) > 1e-20f) {
+        out = normalize(out);
+        const float into = -dot(lean,out)-.4f*max(room,0.f);
+        if (into > 0.f) lean = (lean+into*out)*(1.f-.7f*saturate(into/length(lean)));
+    }
+    place += lean;
+    const float3 axis = cross(rest,way);       // it faces the way it leans
+    const float cosine = dot(rest,way);
+    if (!faces && cosine > -.99f) n = n*cosine+cross(axis,n)+axis*dot(axis,n)/(1.f+cosine);
+    // What was outside the body stays outside it.
+    for (uint k = 0; k < count; ++k) {
+        const device CoreBone &o = bones[k];
+        if (o.shape.x <= 0.f) continue;
+        const float4 here = coreBeside(o,place);
+        if (here.w < 0.f) place += max(min(coreRound(o,p).w,0.f)-here.w,0.f)*here.xyz;
+    }
+}
 
 kernel void coreBend(const device packed_float3 *points [[buffer(0)]], const device packed_float3 *normals [[buffer(1)]],
                      const device CoreBind *bind [[buffer(2)]], const device CoreBone *bones [[buffer(3)]],
                      device packed_float3 *bent [[buffer(4)]], device packed_float3 *turned [[buffer(5)]],
                      device packed_float3 *facing [[buffer(6)]], constant bool &faces [[buffer(7)]],
-                     uint i [[thread_position_in_grid]]) {
+                     constant uint &count [[buffer(8)]], uint i [[thread_position_in_grid]]) {
     const CoreBind b = bind[i];
-    float3 p = points[i], middle = b.middle;
-    float4 c = float4(middle,1), rest = float4(p,1), q = 0;
+    const float3 p = points[i], middle = b.middle;
+    const float own = float(b.own)/65535.f, fall = float(b.fall);
+    const bool hangs = b.loose > 0.f && fall > 0.f;
+    // A long lock swings slowly and a short one fast. What holds it is that far above it.
+    const float beat = clamp(log2(max(fall*(.75f+.6f*own),1e-4f)/.07f)/1.6f,0.f,2.f);
+    const uint slow = min(uint(beat),1u);
+    const float4 c = float4(middle,1), held = float4(p+float3(0,0,fall),1);
+    float4 q = 0, air = 0;
     float3 at = 0, lag = 0;
-    float swell = 0;
+    float swell = 0, stir = 0;
     for (int k = 0; k < 4; ++k) {
-        float w = float(b.weight[k])/65535.f;
+        const float w = float(b.weight[k])/65535.f;
         if (w == 0.f) continue;
         const device CoreBone &o = bones[b.bone[k]];
         q += dot(q,o.turn) < 0.f ? -w*o.turn : w*o.turn;
         at += w*float3(dot(o.now[0],c),dot(o.now[1],c),dot(o.now[2],c));
-        lag += w*float3(dot(o.late[0],rest),dot(o.late[1],rest),dot(o.late[2],rest));
         swell += w*o.swell.x;
+        if (!hangs) continue;
+        const device float4 *x = o.late[slow], *y = o.late[slow+1];
+        lag += w*mix(float3(dot(x[0],held),dot(x[1],held),dot(x[2],held)),
+                     float3(dot(y[0],held),dot(y[1],held),dot(y[2],held)),beat-float(slow));
+        air += w*o.air;
+        stir += w*o.shape.y;
     }
     q = normalize(q);
-    float3 out = coreTurn(q,p-middle);
-    if (b.loose > 0.f) lag -= out*min(0.f,dot(lag,out)/max(dot(out,out),1e-12f)); // it swings away and never into the body
-    bent[i] = at+out*(1.f+swell)+b.loose*lag;
-    turned[i] = coreTurn(q,normals[i]);
+    float3 place = at+coreTurn(q,p-middle)*(1.f+swell), n = coreTurn(q,normals[i]);
+    if (hangs) coreHang(b,bones,count,p,q,air,stir,lag,faces,place,n);
+    bent[i] = place;
+    turned[i] = n;
     if (faces) facing[i] = float3(0);
 }
 

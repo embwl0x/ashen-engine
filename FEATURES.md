@@ -25,6 +25,7 @@
 | Match action across angles | [Cuts, lens breathing and focus](DIRECTING.md) | `./run.sh agent board reverse --quality film` |
 | Dark interior to sky at 4K60 | [SDR, HDR and geometry reuse](DIRECTING.md#preserve-detail-on-delivery) | `./run.sh agent board daybreak` |
 | Walk with a load and turn into wind | [Terrain, balance, hair and coat](MOVEMENT.md) | `./run.sh agent inspect windwalk --at 2.63` |
+| Hair and clothes that swing and blow | [They move by themselves, and `light.wind` blows them](SCULPTING.md#hair-and-clothes-that-move) | `./run.sh agent sculpt mei --move run` |
 | Speak, pause and smile | [Mouth keys and voice](PERFORMANCE.md) | `./run.sh agent render dialogue --size draft --mix @examples/dialogue.mix.json` |
 | Drop a prop on a table | [Gravity, bounce and impact sound](DYNAMICS.md) | `./run.sh agent render keyfall --impacts` |
 | Splash through water | [Wind, vegetation and spray](DYNAMICS.md#walk-into-shallow-water) | `./run.sh agent board shallows` |
