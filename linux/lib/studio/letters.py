@@ -134,6 +134,8 @@ def cover(text, font, align, spacing, line, high):
         wide = max(0, x-spacing*high*FINE if parts else 0)
         shift = -wide*{"left": 0, "center": .5, "right": 1}[align]
         runs = [(r, a+shift if r == row else a, *rest) for r, a, *rest in runs]
+    if not runs:
+        return np.zeros((2, 2), "f4")
     boxes = np.array([np.add(opened(which, em).getbbox(some, anchor="ls"), np.tile([x, row*line*em], 2)) for row, x, which, some in runs])
     low, top = np.floor(boxes[:, :2].min(0)/FINE).astype(int)-2, np.ceil(boxes[:, 2:].max(0)/FINE).astype(int)+2
     w, h = (top-low).tolist()

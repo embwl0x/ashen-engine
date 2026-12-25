@@ -184,7 +184,7 @@ class Renderer:
         self._uploads = ExitStack()
         self._resources.callback(self._uploads.close)
         self._geometry_key = self._packed = self._loaded = self._sunlit = self._lamplit = self._seen = None
-        self._turns = (None,)                            # how many lamps, and which of them share the maps
+        self._turns = (None,)                            # the maps each lamp needs, and which lamps share them
         self._paints = {}
         if source is None:
             source = SOURCE.read_bytes()
@@ -222,13 +222,10 @@ class Renderer:
                 if name in self.programs:
                     _set(self.programs[name], "coreImage", 3)
             _set(self.programs["post"], "glowMap", 4)
-            # Shadow depth plus the caster slope of the winning triangle, for six maps of the sun.
             self._shadow, self._lamp_side = shadow_size, max(256, shadow_size // 3)
-            size = 3 * shadow_size, 2 * shadow_size
-            self.shadow = self._depth(size)
-            self.slopes = self._keep(ctx.texture(size, 2, dtype="f2"))
-            self.slopes.filter = gl.NEAREST, gl.NEAREST
-            self.shadow_target = self._keep(ctx.framebuffer([self.slopes], self.shadow))
+            self._suns = ExitStack()
+            self._resources.callback(self._suns.close)
+            self._sun_maps(1)
             # Camera colour, resolved to a texture that the final pass reads.
             self._scene_dtype = scene_dtype
             self.color = self._keep(ctx.texture((width, height), 4, dtype=scene_dtype))
@@ -306,12 +303,21 @@ class Renderer:
             for uniform, unit_ in units.items():
                 _set(self.programs[name], uniform, unit_)
 
-    def _keep(self, resource):
-        self._resources.callback(resource.release)
+    def _sun_maps(self, count):
+        """Shadow depth plus the caster slope of the winning triangle, for as many maps of the sun as a scene has asked for so far."""
+        self._suns.close()
+        size = self._shadow*min(count, 3), self._shadow*(1 + (count > 3))
+        self.shadow = self._depth(size, among=self._suns)
+        self.slopes = self._keep(self.ctx.texture(size, 2, dtype="f2"), self._suns)
+        self.slopes.filter = gl.NEAREST, gl.NEAREST
+        self.shadow_target = self._keep(self.ctx.framebuffer([self.slopes], self.shadow), self._suns)
+
+    def _keep(self, resource, among=None):
+        (among or self._resources).callback(resource.release)
         return resource
 
-    def _depth(self, size, samples=0):
-        depth = self._keep(self.ctx.depth_texture(size, samples=samples))
+    def _depth(self, size, samples=0, among=None):
+        depth = self._keep(self.ctx.depth_texture(size, samples=samples), among)
         if not samples:
             depth.compare_func = ""
             depth.filter = gl.NEAREST, gl.NEAREST
@@ -438,7 +444,8 @@ class Renderer:
             low, high = (f.reduceat(vertices[:, :3], starts) for f in (np.minimum, np.maximum))
             spheres = np.column_stack(((low + high) / 2, np.linalg.norm(high - low, axis=1) / 2)).astype(float)
             sun = _Sun(low[casts].min(axis=0), high[casts].max(axis=0), spheres * casts[:, None], sizes / 3 * casts)
-        geometry = SimpleNamespace(vertices=vertices, extra=extra, starts=starts, sizes=sizes, casts=casts, glass=glass, shiny=shiny,
+        untraced = np.array([not getattr(items[k][0], "traced", True) for k in owner], bool)
+        geometry = SimpleNamespace(vertices=vertices, extra=extra, starts=starts, sizes=sizes, casts=casts, glass=glass, shiny=shiny, untraced=untraced,
                                    paint=np.where(painted, owner, -1), paints=paints, spheres=spheres, sun=sun,
                                    shades=casts & (clear < .5))
         self._geometry_key, self._packed = key, geometry if stamp is not None else None
@@ -462,8 +469,9 @@ class Renderer:
             else:
                 offset = self._offsets[i]
             jitter = 2 * np.asarray(offset) / self._size
-            if self._aperture:
-                radius = .0005 * self._aperture * np.sqrt((i // 2 + .5) / ((total + 1) // 2))
+            aperture = self._aperture or getattr(scene, "aperture_mm", 0)  # a scene can open its own lens
+            if aperture:
+                radius = .0005 * aperture * np.sqrt((i // 2 + .5) / ((total + 1) // 2))
                 angle = (i // 2) * 2.3999632297 + (i % 2) * np.pi
                 pupil = radius * np.array([np.cos(angle), np.sin(angle)])
                 distance = self._focus or getattr(scene, "focus_m", None) or np.linalg.norm(np.asarray(camera.target) - eye)
@@ -605,6 +613,9 @@ class Renderer:
             self._light = fit(part, self._sun_parts)
             self._sunlit, (light, levels, within) = (part, id(geometry)), self._light
             ctx, size = self.ctx, self._shadow
+            needed = int(np.count_nonzero(levels[:, 0]))
+            if self.shadow.size[0]*self.shadow.size[1] < needed*size*size:
+                self._sun_maps(needed)
             ctx.enable_only(gl.DEPTH_TEST)
             ctx.depth_func = "<"
             self.shadow_target.use()
@@ -627,7 +638,8 @@ class Renderer:
         if geometry.sun is None or not (len(lamps) or area[3] > 0):
             return lamps, shade, none
         maps = np.where(lamps[:, 3, 3] >= .5, 1, 6)
-        if not i or self._turns[0] != len(lamps):
+        needs = *maps.tolist(), area[3] > 0              # a spotlight that opens wide needs six maps from then on
+        if not i or self._turns[0] != needs:
             room, sets, left = ROW*ROWS-6*(area[3] > 0), [[]], []
             for k in np.argsort(-lamps[:, 2, :3].max(axis=1), kind="stable"):
                 if sum(maps[sets[-1]])+maps[k] > room:
@@ -637,7 +649,7 @@ class Renderer:
                     sets.append([])
                 sets[-1].append(k)
             work = 1.5*geometry.sizes[geometry.shades].sum()/3*max(1, len(lamps)/len(sets)+(area[3] > 0))
-            self._turns = len(lamps), sets, left, int(np.clip(self._work/max(1., work), len(sets), total))
+            self._turns = needs, sets, left, int(np.clip(self._work/max(1., work), len(sets), total))
         _, sets, left, parts = self._turns
         part = i*parts//total
         turn = part % len(sets)
@@ -733,8 +745,10 @@ class Renderer:
             self.empty.render(vertices=3)
             _set(programs["sky"], "panorama", 0)
             self.sky_panorama.build_mipmaps()
-        draw_view(self.camera_target, self._size, main, mirrored, behind)
         looking = geometry.glass | geometry.shiny
+        # Smoke, the bulb of a lamp and whatever else rays pass by comes after the picture that metal and glass look at.
+        apart = behind & geometry.untraced & (not self._screen and looking.any())
+        draw_view(self.camera_target, self._size, main, mirrored, behind & ~apart)
         if geometry.glass.any():
             if not hasattr(self, "thick_target"):
                 self.thick = self._keep(ctx.texture(self._size, 2, dtype="f4"))
@@ -752,6 +766,8 @@ class Renderer:
             ctx.copy_framebuffer(target, self.camera_target)
             picture.build_mipmaps()
             picture.filter = gl.LINEAR_MIPMAP_LINEAR, gl.LINEAR
+            if apart.any():
+                draw_view(self.camera_target, self._size, main, mirrored, apart, fresh=False)
             picture.use(UNITS["litMap"])
             depth.use(UNITS["depthMap"])
             ctx.depth_func = "<="
