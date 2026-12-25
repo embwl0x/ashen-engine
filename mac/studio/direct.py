@@ -69,8 +69,10 @@ class Stage:
         if focus is False: focus = None
         self.sharp = focus if isinstance(focus, str) else None
         self.scene.focus_m, self.scene.aperture_mm = None if self.sharp else focus, 0
-        if focus is not None and not self.sharp and not isinstance(focus, (int, float)):
-            from .focus import keen, opened
+        if focus is None or self.sharp:
+            pass
+        elif not isinstance(focus, (int, float)):
+            from .focus import keen
             if isinstance(focus, dict): focus = next(iter(focus.values()), None)
             point = keen(getattr(focus, "joints", None) or {}, np.asarray(eye, float)) if hasattr(focus, "position") else focus
             point = np.asarray(focus.position, float) if point is None and focus is not None else point
@@ -78,10 +80,12 @@ class Stage:
                 raise ValueError('Focus on what s.add, s.bring or s.person returned, on a name such as "hero.left_hand", on a point (x, y, z) or give metres')
             ahead = np.subtract(target, eye)/np.linalg.norm(np.subtract(target, eye))
             self.scene.focus_m = max(.02, float((point-np.asarray(eye, float)) @ ahead))
-            self.scene.aperture_mm = opened(Camera(tuple(eye), tuple(target), fov), self.scene.focus_m)
-        elif focus is not None and not self.sharp and not .001<=focus<=10000:
+        elif not .001<=focus<=10000:
             raise ValueError("Choose a positive focus distance in metres")
         self.view = Camera(tuple(eye), tuple(target), fov, near, far, roll)
+        if self.scene.focus_m:
+            from .focus import opened
+            self.scene.aperture_mm = opened(self.view, self.scene.focus_m)
 
     def focused(self):
         """Set the lens on a name, once everything stands."""
@@ -353,6 +357,7 @@ class Script:
             exec(compile(self.text, filename, "exec"), module)
         self.build = module.get("build")
         self.places = b".place(" in self.text           # a place wants more samples for its soft edges
+        self.soft = self.has_focus = bool(re.search(rb"\bfocus\s*=(?!=|\s*(False|None)\b)", self.text))      # and so does an open lens
         self.score = module.get("score")
         self.soundtrack = module.get("SOUNDTRACK")
         if sound:
