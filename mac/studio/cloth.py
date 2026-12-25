@@ -22,13 +22,11 @@ class _Step(ct.Structure):
                [("steps", ct.c_int)]
 
 
-def _linux_library():
-    """Compile only when a shot first steps cloth. Other Studio tools share LIBRARY."""
+def _linux_build():
+    """Resolve the same inputs and cache key for discovery and compilation."""
     import hashlib
     import platform
     import shutil
-    import subprocess
-    import tempfile
 
     root = LIBRARY.parents[1]
     source = root / "mac/metal/Cloth.cpp"
@@ -36,8 +34,30 @@ def _linux_library():
     header = include / "simd/simd.h"
     key = hashlib.sha256(source.read_bytes() + header.read_bytes()).hexdigest()[:16]
     target = LIBRARY.parent / f"cloth-{platform.machine()}-{key}.so"
-    if not target.exists():
-        compiler = shutil.which("g++") or shutil.which("clang++")
+    compiler = shutil.which("g++") or shutil.which("clang++")
+    return source, include, target, compiler
+
+
+def linux_status():
+    """Inspect prerequisites without compiling or loading native code."""
+    try:
+        _, _, target, compiler = _linux_build()
+    except OSError:
+        return {"status": "source_unavailable"}
+    if target.is_file():
+        return {"status": "cached"}
+    if compiler:
+        return {"status": "build_on_use", "compiler": Path(compiler).name}
+    return {"status": "compiler_required"}
+
+
+def _linux_library():
+    """Compile only when a shot first steps cloth. Other Studio tools share LIBRARY."""
+    import subprocess
+    import tempfile
+
+    source, include, target, compiler = _linux_build()
+    if not target.is_file():
         if not compiler:
             raise RuntimeError("Linux cloth needs a C++17 compiler. Install g++ or clang++ and retry")
         target.parent.mkdir(parents=True, exist_ok=True)

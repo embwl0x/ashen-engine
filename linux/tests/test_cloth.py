@@ -14,15 +14,22 @@ class LinuxCloth(unittest.TestCase):
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)
             source = cloth.LIBRARY.parents[1]
+            with mock.patch.object(cloth, "LIBRARY", root / ".build/ashen.dylib"):
+                self.assertEqual(cloth.linux_status()["status"], "source_unavailable")
             (root / "linux").symlink_to(source / "linux")
             (root / "mac").symlink_to(source / "mac")
             with mock.patch.object(cloth, "LIBRARY", root / ".build/ashen.dylib"):
                 with mock.patch("shutil.which", return_value=None):
+                    self.assertEqual(cloth.linux_status()["status"], "compiler_required")
                     with self.assertRaisesRegex(RuntimeError, "C[+][+]17"):
                         cloth._linux_library()
+                with mock.patch("shutil.which", return_value="/usr/bin/clang++"):
+                    self.assertEqual(cloth.linux_status(), {"status": "build_on_use", "compiler": "clang++"})
+                self.assertFalse((root / ".build").exists())
                 library = cloth._linux_library()
                 self.assertTrue(library.is_file())
                 with mock.patch("shutil.which", return_value=None):
+                    self.assertEqual(cloth.linux_status()["status"], "cached")
                     self.assertEqual(cloth._linux_library(), library)
 
     def test_pins_wind_and_fabric(self):
