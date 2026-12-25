@@ -216,7 +216,7 @@ A group sets several strokes in place together: `{"strokes": [...], "at": [...],
 
 | Part | Fields |
 | --- | --- |
-| Sculpted | Strokes, `color` and `look`: `skin`, `lip`, `cloth`, `leather`, `matte`, `metal`, `gloss` |
+| Sculpted | Strokes, `color` and `look`: `skin`, `lip`, `cloth`, `leather`, `matte`, `metal`, `gloss`. For glass, set an [object with `transmission`](OPTICS.md) in the scene beside it. |
 | Eyes | `{"eye": [x, y, z], "size": 1.2, "iris": 0.6, "color": "#5a7078", "mirror": true}`. They bring their own lids. `lids` runs from 0 for none to 1 for shut. |
 | Fur | `{"grow": "fur", "on": "hide", "length": 4}`. It takes the colors painted under it and stays clear of eyes, nose and claws. `lie` is the direction it falls. |
 | Fixed to another part | `"on": "belt"` on a part with strokes. Each piece keeps its shape and rides on the spot it touches: pouches, buttons, badges. |
