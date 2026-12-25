@@ -165,6 +165,24 @@ class FilmFades(unittest.TestCase):
         self.assertLess(peak, 2*result.nbytes)
 
 
+class PacketIndex(unittest.TestCase):
+    def test_metadata_keeps_final_presentation_duration_with_reordered_packets(self):
+        # Two packets share the last presentation time. Neither is last in decode order.
+        lines = [b"#media_type 0: video\n", b"#media_type 1: audio\n",
+                 b"#tb 0: 1/1000\n", b"#dimensions 0: 64x36\n", b"#codec_id 0: h264\n",
+                 b"0, 0, 120, 40, 1\n", b"0, 1, 0, 40, 1\n", b"1, 0, 500, 10, 1\n",
+                 b"0, 2, 120, 10, 1\n", b"0, 3, 40, 80, 1\n"]
+        for indexed in (False, True):
+            with self.subTest(indexed=indexed):
+                data = media._timestamps(iter(lines), indexed)
+                found, times, clock, _ = media._index(*data, b"")
+                self.assertEqual((found["frames"], found["fps"], clock), (4, 25, 1000))
+                self.assertAlmostEqual(found["seconds"], .13)
+                self.assertTrue(found["sound"])
+                expected = [0, .04, .12, .12] if indexed else [0, .12]
+                np.testing.assert_array_equal(times, expected)
+
+
 class RealMovies(Fresh):
     def test_release_frame_before_drawing_the_next(self):
         def frames():
@@ -226,6 +244,7 @@ class RealMovies(Fresh):
                    "-fps_mode", "passthrough", "-c:v", "libx264", "-bf", 0, "-video_track_timescale", 120, movie],
                   input=frames.tobytes())
         info, times, *_ = media.look(movie)
+        self.assertEqual(media.info(movie), info)
         self.assertEqual(info["frames"], 48)
         with self.subTest(check="duration"):
             self.assertAlmostEqual(info["seconds"], 236/120)
