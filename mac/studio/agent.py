@@ -374,7 +374,11 @@ def run(action, params, script=None, *, local=False, film=None, backend=None, wa
             info["routes"] = {name:dict(r.summary,cut_short=r.summary["duration_s"]>data["duration"])
                               for name,r in shot.routes.items()}
         if action == "validate":
-            return {**info, **look(shot, w/h)}
+            told = look(shot, w/h)
+            for f in told.get("found", ()):
+                if f["id"] == "stops":                                    # it cannot be drawn to its end
+                    raise Problem("$.duration", f["what"]+" "+f["fix"])
+            return {**info, **told}
         if action == "inspect":
             scene,camera = shot.frame(at)
             return {**info,"view":shot.interval(at)[0],"focus_m":scene.focus_m,

@@ -63,7 +63,7 @@ MATCH = 'Name a picture and mark places in it, in its pixels: {"face": {"picture
 SHIFT = 'Send named places somewhere, in centimetres from where they are, such as {"chin": [0, -0.4, 0.2], "left eye outer": [0.3, 0, 0.1]}. y goes away, so forward is minus. The other side follows'
 
 
-def opened(doc, made, m, shape, views):
+def eyes_open(doc, made, m, shape, views):
     """What is still off at the eyes once a face has its shape. A smooth change cannot open an eye by two millimetres, and that is what a likeness hangs on."""
     home = places(doc, made, m); sum_ = {}
     for k, v in views.items():
@@ -75,7 +75,7 @@ def opened(doc, made, m, shape, views):
 
 def sent(doc, made, m, shape, views=None):
     """The smooth change that takes named places where `shift` sends them, after what the pictures did."""
-    go = {**(opened(doc, made, m, shape, views) if shape and views and person(doc) else {}), **(doc.get("shift") or {})}
+    go = {**(eyes_open(doc, made, m, shape, views) if shape and views and person(doc) else {}), **(doc.get("shift") or {})}
     if not go: return None
     home = places(doc, made, m); odd = [k for k in go if k not in home]
     if odd: raise Problem("set.shift", f"No place called {', '.join(odd)}. There are: {', '.join(home) or 'none, name some with spots'}")
