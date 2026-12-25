@@ -59,8 +59,8 @@ Send only the parts that change. `null` removes a part, and a new name adds one,
 | Need | Send |
 | --- | --- |
 | Something worn or held | `{"hat": [[360, 180], [360, 120]]}`. It moves with the part under its first point. Add `"on": "right_arm"` to choose. |
-| A tail or cloak behind the body | `{"tail": {"behind": true, "points": [...]}}` |
-| A flat thing such as an ear, a sign or a coat | `{"sign": {"flat": 0.2, "points": [...]}}` |
+| A tail or cloak behind the body | `{"tail": {"behind": true, "points": [[300, 420], [380, 500]]}}` |
+| A flat thing such as an ear, a sign or a coat | `{"sign": {"flat": 0.2, "points": [[420, 180], [420, 260]]}}` |
 | A limb that comes out too thin or wide | A third number on its points, `[x, y, half_width]` |
 | Backdrop that was taken for the figure | `{"background": [[545, 530]]}` |
 
