@@ -92,6 +92,21 @@ class ShadowBatches(unittest.TestCase):
         self.assertEqual(_runs(visible, starts, sizes, 1, eligible), [(0, 3), (6, 24)])
         self.assertEqual(_runs(visible, starts, sizes, 1, visible), _runs(visible, starts, sizes))
 
+    def test_gap_boundaries_with_hidden_first_and_last_parts(self):
+        from ashen_core.renderer import _runs
+        sizes = np.full(15, 3)
+        starts = sizes.cumsum() - sizes
+        chosen = np.zeros(len(sizes), bool)
+        chosen[[1, 2, 6, 9, 13]] = True
+        eligible = np.ones_like(chosen)
+        # The first and third gaps contain excluded parts. The middle
+        # gap can be bridged, even with exclusions outside the draw.
+        eligible[[0, 4, 12, 14]] = False
+        self.assertEqual(_runs(chosen, starts, sizes, 1, eligible),
+                         [(3, 6), (18, 12), (39, 3)])
+        eligible[[4, 12]] = True
+        self.assertEqual(_runs(chosen, starts, sizes, 1, eligible), [(3, 39)])
+
     def test_shadow_flags_survive_draw_order(self):
         from ashen_core import Renderer
         from studio.direct import Stage

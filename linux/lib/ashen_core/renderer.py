@@ -124,8 +124,9 @@ def _runs(chosen, starts, sizes, most=0, eligible=None):
         gaps = first[1:] - last[:-1]
         required = np.zeros(len(gaps), bool)
         if eligible is not None and not eligible.all():
-            excluded = np.cumsum(~eligible)
-            required = excluded[begin[1:]] != excluded[end[:-1]]
+            # Interior transitions alternate gap starts and run starts.
+            # Reduce each gap without a full integer prefix sum per light.
+            required = ~np.logical_and.reduceat(eligible, at[1:-1])[::2]
         room = most - 1 - required.sum()
         if room > 0:
             gaps[required] = -1
@@ -570,7 +571,7 @@ class Renderer:
         texture.anisotropy = min(8., self.ctx.max_anisotropy)
         return texture
 
-    def _render(self, name, geometry, chosen, most=0, eligible=None):
+    def _render(self, name, geometry, chosen, most=0):
         """Draw the chosen parts of a pose with the caster or the surface program."""
         if not chosen.any():
             return
@@ -588,7 +589,7 @@ class Renderer:
         plain = geometry.paint < 0
         if through and not plain.all():
             plain = plain | np.array([k >= 0 and not geometry.paints[k].veil for k in geometry.paint])
-        for first, count in _runs(chosen & plain, geometry.starts, geometry.sizes, most, eligible):
+        for first, count in _runs(chosen & plain, geometry.starts, geometry.sizes, most):
             self._vaos[name].render(vertices=count, first=first)
 
     def _cast(self, geometry, eligible, visible, light, fit=(1, 1, 0, 0)):
@@ -596,7 +597,13 @@ class Renderer:
             if name in self.programs:
                 self.programs[name]["light"].write(np.asarray(light, "f4").T.tobytes())
                 self.programs[name]["fit"].value = tuple(map(float, fit))
-        self._render("caster", geometry, eligible & visible, 0 if geometry.extra is not None else 48, eligible)
+        chosen = eligible & visible
+        if geometry.extra is not None:
+            # Keep textured cutouts on the material path with exact ranges.
+            self._render("caster", geometry, chosen)
+        elif chosen.any():
+            for first, count in _runs(chosen, geometry.starts, geometry.sizes, 48, eligible):
+                self._vaos["caster"].render(vertices=count, first=first)
 
     def _draw_sun(self, scene, camera, eye, geometry, i):
         """The four maps of the sun, again and again through the exposure, each time from another
