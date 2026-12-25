@@ -742,6 +742,38 @@ class ScreenLighting(unittest.TestCase):
                 # The next upload has no correction attribute.
                 np.testing.assert_array_equal(draw(0), reference)
 
+        # Lens shifts and short outgoing rays are smaller than a world-space
+        # float step here. Exercise both the opaque and glass lighting passes.
+        for mode in ("reflections", "gi"):
+            with self.subTest(mode=mode), Renderer(160, 90, 256, 1, lighting=mode, gi_samples=4,
+                                                   subframes=4, aperture=8) as r:
+                reference = draw(0)
+                for k in (65536, -65536, 0):
+                    self.assertLess(np.abs(draw(k) - reference).mean(), .005)
+                self.assertEqual(r.ctx.error, "GL_NO_ERROR")
+
+    def test_custom_composition_keeps_world_camera(self):
+        from ashen_core import Renderer
+        from studio.direct import Stage
+
+        source = (LINUX / "core.glsl").read_text()
+        start, rest = source.split("//// compose.frag")
+        _, end = rest.split("//// air.frag")
+        source = start + """//// compose.frag
+out vec4 fragColor;
+void main() {
+    fragColor = vec4(view.eyeAndPlane.x > 1000.0 ? 1.0 : 0.0, 0.0, 0.0, 1.0);
+}
+//// air.frag""" + end
+        with Renderer(96, 54, 128, 1, lighting="gi", gi_samples=1, source=source, bloom=0) as r:
+            for k in (0, 16384, 0):
+                s = Stage(0, 1)
+                s.camera((k, -4, 1), (k, 0, 0), 44)
+                s.add("box", "#ffffff", (k, 0, 0))
+                red = r.render(s.scene, s.view, shadows=False)[..., 0]
+                self.assertEqual(red.mean() > 100, k > 0)
+            self.assertEqual(r.ctx.error, "GL_NO_ERROR")
+
     def test_planar_mirror_keeps_small_and_distant_objects(self):
         from ashen_core import Renderer
         from studio.direct import Stage

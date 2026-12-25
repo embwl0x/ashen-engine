@@ -311,6 +311,15 @@ class Renderer:
                 self._program(name, *stages)
             self._local = self.programs["surface"].get("local", None) is not None
             self.view_buffer = self._keep(ctx.buffer(reserve=VIEW_VECTORS * 16))
+            # Only the stock screen-space passes are independent of world
+            # coordinates. Replacement passes and hooks retain the main view.
+            self._screen_view = None
+            if self._screen:
+                for name, stages in SCREEN.items():
+                    block = self.programs[name].get("CoreView", None)
+                    if block is not None and all(stage_source(self._parts, stage) == stage_source(default, stage)
+                                                 for stage in stages):
+                        block.binding = 1
             self.empty = self._keep(ctx.vertex_array(self.programs["sky"], []))
             self.vaos = {name: self._keep(ctx.vertex_array(self.programs[name], []))
                          for name in self.programs if name not in ("caster", "surface", "sky")}
@@ -1028,6 +1037,19 @@ class Renderer:
                 self.behind.repeat_x = self.behind.repeat_y = False
                 self.behind_target = self._keep(ctx.framebuffer([self.behind]))
             steps = ["light", "ao", "ssr"] + (["gi"] if self._screen >= 2 else []) + ["compose"]
+            # Reconstruct and trace in the same local frame. Adding the
+            # world origin and then subtracting it loses short ray offsets.
+            screen_view = self.view_buffer
+            if main[349, :3].any():
+                if self._screen_view is None:
+                    self._screen_view = self._keep(ctx.buffer(reserve=VIEW_VECTORS * 16))
+                local = main.copy()
+                local[:8] = main[350:358]
+                local[12] = main[358]
+                local[349, :3] = 0
+                screen_view = self._screen_view
+                screen_view.write(local.tobytes())
+            screen_view.bind_to_uniform_block(1)
             self._screen_passes(steps, background=glass)
             if glass:
                 self.behind.build_mipmaps()
