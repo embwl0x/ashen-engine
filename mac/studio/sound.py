@@ -12,7 +12,7 @@ import media
 from publish import publish
 from . import ways
 from .effects import LENGTHS, SURFACES, layer
-from .dialogue import SAY, ROOMS, duck, finish
+from .dialogue import SAY, ROOMS, duck, finish, voiced
 from .orchestra import RATE, movements, notes
 from .schema import Problem, SEED, array, choice, number, record, validate
 from .sculpt import rotate
@@ -32,6 +32,7 @@ PART = record(dict(voice=choice("strings","brass","choir"),at=number(0,3600),
               "voice","notes")
 SURFACE = record(dict(at=number(0,3600),material=choice(*SURFACES)),"at","material")
 LINE = record(dict(at=number(0,3600),duration=number(.12,30),gain=number(0,2),
+                   voice={"type":"string","description":"An installed voice by its name, such as Daniel. Default is the one set on this Mac."},
                    text={"type":"string","description":"Up to 320 printable characters without square brackets."}),
               "at","duration","text")
 OPTIONS = {
@@ -64,7 +65,7 @@ def capabilities():
 
 
 class Made(dict):
-    """A cue the engine worked out from a scene. A scene may make as many as it needs."""
+    """A cue the engine worked out from a scene, or one that was checked before with the shot it is from. There can be as many as it takes."""
 
 
 def heard(data, drops, seconds, contacts):
@@ -124,8 +125,8 @@ def plan(args, seconds, default="auto", original=False):
     data = {k:v for k,v in args.items() if k in OPTIONS or k in LOCAL}
     data.setdefault("soundtrack","effects" if any(data.get(k) for k in ("parts","cues","clips","dialogue")) else default)
     made = [c for c in data.get("cues",[]) if isinstance(c,Made)]
-    validate(dict(data,cues=[c for c in data["cues"] if not isinstance(c,Made)]) if made else data,
-             record({**OPTIONS,**LOCAL}),"sound")
+    asked = {k:[c for c in v if not isinstance(c,Made)] if isinstance(v,list) else v for k,v in data.items()}
+    validate({k:v for k,v in asked.items() if v!=[] or data[k]==[]},record({**OPTIONS,**LOCAL}),"sound")
     if not .01 <= seconds <= 3600:
         raise Problem("seconds","Choose a duration from 0.01 to 3600 seconds")
     if data["soundtrack"]=="off":
@@ -146,6 +147,8 @@ def plan(args, seconds, default="auto", original=False):
     if data.get("dialogue"):
         if not os.access(SAY,os.X_OK):
             raise Problem("dialogue","Use macOS with an installed speech voice")
+        for i,line in enumerate(data["dialogue"]):
+            voiced(line.get("voice"),f"dialogue.{i}.voice")
     previous = -1
     for i,change in enumerate(data.get("surfaces",[])):
         if not previous<change["at"]<seconds or (i==0 and change["at"]!=0):

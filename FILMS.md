@@ -79,9 +79,11 @@ The film lives in `takes/films/NAME`. Put the shots there as JSON scenes or [Pyt
 | --- | --- |
 | `scene` | A `.json` scene, a `.py` shot, a movie, a built-in scene such as `halo`, a saved revision, or the scene itself |
 | `name` | What the sheet and the findings call it |
-| `seconds`, `from` | How long it runs in the film, and the second of the scene it starts at. Without them it runs whole. |
+| `seconds`, `from` | How much of the scene it shows, and the second of the scene it starts at. Without them it runs whole. |
+| `speed` | `0.5` for slow motion, which takes twice as long in the film, or `2` for double speed. The cues, titles and dialogue of the shot go along, so nothing has to be timed again. |
 | `fade` | Seconds to blend in over the end of the shot before. The first shot fades in from black. |
 | `cues` | [Sound effects](SOUND.md) timed from the start of this shot, so they move along with it |
+| `dialogue` | [Spoken lines](SOUND.md#dialogue-and-room-sound) timed from the start of this shot, such as `[{"at": 0.5, "duration": 1.6, "text": "Meet me at the lake.", "voice": "Daniel"}]` |
 | `titles` | [Words on the picture](#titles) |
 | `footsteps`, `impacts` | Sound at every step and landing, worked out from the motion |
 | `patch` | Changes to a JSON scene for this shot alone, to show one scene from several sides |

@@ -52,10 +52,12 @@ SHOT = record({
     "scene": {"anyOf": [WORD, {"type": "object"}], "description": "A picture, a scene .json, a trusted .py shot, a movie, a built-in scene, a saved revision, or a scene object. A picture comes alive by itself: the camera flies through it, people breathe and blink, and light runs along its streaks. Files are found beside film.json."},
     "camera": {"anyOf": [choice("push", "pull", "drift", "orbit", "rise", "into", "still"), {"type": "object"}], "description": "How the camera goes through a picture: a move, or {\"move\": \"orbit\", \"look\": \"person_1\", \"strength\": 1, \"close\": 0.4}. close runs from 0, the whole picture, to 1, right up to who it looks at."},
     "patch": {"type": "object", "description": "Changes to a JSON scene for this shot alone."},
-    "seconds": {**number(.1, 600), "description": "Length in the film. Defaults to what is left of the scene."},
+    "seconds": {**number(.1, 600), "description": "How much of the scene it shows. Defaults to what is left of it."},
+    "speed": {**number(.05, 20), "description": "0.5 plays the shot at half speed, so it takes twice as long, and 2 at double speed. Its cues, titles and dialogue go along. Default 1."},
     "from": {**number(0, 3600), "description": "Second of the scene to start at."},
     "fade": {**number(0, 5), "description": "Seconds to blend in over the end of the shot before. The first shot fades in from black."},
     "cues": {**array(sound.CUE, 0, 64), "description": "Sound effects, timed from the start of this shot, so they move along with it."},
+    "dialogue": {**array(sound.LINE, 1, 32), "description": "Spoken lines, timed from the start of this shot. A line may run on into the next one."},
     "titles": {**array(TITLE, 0, 32), "description": "Words on the picture: a title, a name, a caption."},
     "focus": FOCUS, "footsteps": {"type": "boolean"}, "impacts": {"type": "boolean"},
     "look": record(LOOK)}, "scene")
@@ -287,7 +289,7 @@ class Film:
         self.shots, at, free = [], 0., 0.
         for i, (item, name) in enumerate(zip(doc["shots"], names(doc["shots"]))):
             one = self.source(item, f"film.shots[{i}]")
-            lasts = max(one["seconds"], 1/self.fps)
+            lasts = max(one["seconds"]/one["speed"], 1/self.fps)
             fade = min(item.get("fade", 0), lasts, free if i else lasts)      # a fade waits for the one before it to end
             start = at-fade if i else 0.
             one.update(name=name, start=frame(start), fade=frame(at)-frame(start) if i else frame(fade), frames=frame(start+lasts)-frame(start))
@@ -300,7 +302,19 @@ class Film:
                     sound.plan({"soundtrack": "effects", "cues": [dict(cue, at=cue["at"] or float(one["start"] > 0))]}, 3600)
                 except Problem as exc:
                     raise Problem(f"film.shots[{i}].cues[{k}]"+exc.path.removeprefix("cues.0"), str(exc)) from None
+            one["dialogue"] = [dict(c) for c in item.get("dialogue", [])]
+            for k, line in enumerate(one["dialogue"]):
+                if line["at"] >= one["seconds"]:
+                    raise Problem(f"film.shots[{i}].dialogue[{k}].at", f"Choose a time before {one['seconds']:g}, the end of this shot")
+                try:
+                    sound.plan({"soundtrack": "effects", "dialogue": [line]}, 3600)
+                except Problem as exc:
+                    raise Problem(f"film.shots[{i}].dialogue[{k}]"+exc.path.removeprefix("dialogue.0"), str(exc)) from None
             self.shots.append(one)
+        for i, s in enumerate(self.shots):
+            for k, line in enumerate(s["dialogue"]):
+                if s["start"]/self.fps+(line["at"]+line["duration"])/s["speed"] > at+1/24:
+                    raise Problem(f"film.shots[{i}].dialogue[{k}].duration", "This line runs past the end of the film. Start it sooner, or give the last shot more seconds")
         self.frames, self.lasts = frame(at), at
         self.aspect = doc.get("aspect") or next((s["aspect"] for s in self.shots if s["aspect"]), "wide")
         self.size = doc.get("size", "full")
@@ -337,13 +351,13 @@ class Film:
         return file
 
     def source(self, item, path):
-        """How to draw one shot, and how long it is by itself."""
+        """How to draw one shot, and how long it is by itself. All that is said of a shot is in its own time, and `speed` is how fast that passes in the film."""
         from .agent import decode, load, merge, own_pictures
         from .schema import SCENE
         scene, start = item["scene"], item.get("from", 0)
         kind = Path(scene).suffix.lower() if isinstance(scene, str) else ""
         one = dict(kind="scene", aspect=None, look={**self.doc.get("look", {}), **item.get("look", {})}, **{"from": start},
-                   footsteps=item.get("footsteps", False), impacts=item.get("impacts", False))
+                   speed=item.get("speed", 1), footsteps=item.get("footsteps", False), impacts=item.get("impacts", False))
         if kind in MOVIES:
             import media
             file = self.find(scene, path+".scene")
@@ -418,7 +432,7 @@ class Film:
                 look.pop("gi_samples", None)
             if look.get("samples") == 1:
                 look.pop("samples")
-        told = ("kind", "file", "data", "from", *(["seconds"] if one.get("longer") else []))      # its length only matters where it runs on past its own end
+        told = ("kind", "file", "data", "from", *(["speed"] if one["speed"] != 1 else []), *(["seconds"] if one.get("longer") else []))      # its length only matters where it runs on past its own end
         return {k: one[k] for k in told if k in one} | {"look": look}
 
     def check(self):
@@ -460,11 +474,11 @@ class Film:
     def words(self, start, frames):
         """The titles that show in some frames, timed from the first of them."""
         out = []
-        groups = [(self.doc.get("titles", []), 0, self.frames)]+[(item.get("titles", []), s["start"], s["start"]+s["frames"]) for item, s in zip(self.doc["shots"], self.shots)]
-        for titles, a, b in groups:
+        groups = [(self.doc.get("titles", []), 0, self.frames, 1)]+[(titles, s["start"], s["start"]+s["frames"], s["speed"]) for titles, s in zip([item.get("titles", []) for item in self.doc["shots"]], self.shots)]
+        for titles, a, b, speed in groups:
             for t in titles:
-                first = a+round(t.get("at", 0)*self.fps)
-                last = min(b, first+round(t["seconds"]*self.fps)) if "seconds" in t else b
+                first = a+round(t.get("at", 0)/speed*self.fps)
+                last = min(b, first+round(t["seconds"]/speed*self.fps)) if "seconds" in t else b
                 fade = round(t.get("fade", .35)*self.fps)
                 if first < start+frames and last > start:             # where it is fully there, it does not matter since when or until when
                     out.append(dict({k: v for k, v in t.items() if k not in ("at", "seconds", "fade")}, show=[max(first-start, -fade), min(last-start, frames+fade), fade]))
@@ -536,7 +550,8 @@ class _Drawn:
     """Frames of a scene, a Python shot or a movie, by number."""
 
     def __init__(self, draw, job, open_):
-        self.first, self.size, self.fps, self.file, self.cues = draw["from"], job["size"], job["fps"], draw.get("file"), []
+        self.first, self.size, self.file = draw["from"], job["size"], draw.get("file")
+        self.fps = job["fps"]/draw.get("speed", 1)                             # frames in a second of the shot
         self.movie = draw["kind"] == "movie"
         if self.movie:
             self.next, self.frames = None, None
@@ -554,7 +569,7 @@ class _Drawn:
             look["subframes"] = 32 if look["subframes"] == 24 else 16 if getattr(shot, "places", None) else 8                   # a soft edge is many sharp ones
         if getattr(shot, "has_focus", False) and not getattr(shot, "soft", False) and look.get("subframes", 4) > 1:
             look.setdefault("aperture", 6)
-        plan, settings = resolve(dict(look, codec=job["codec"]), "render", job["name"], w, h, 1, job["fps"])
+        plan, settings = resolve(dict(look, codec=job["codec"]), "render", job["name"], w, h, 1, self.fps)
         shot.data["duration"] = max(shot.data["duration"], self.first+draw.get("seconds", 0))
         self.draw = Drawing(shot, plan, settings, (w, h), job["name"])
         self.draw.__enter__()
@@ -766,8 +781,14 @@ def heard(film):
                 at = c["at"]+j*c.get("every", 0)-(0 if c in made else s["from"])
                 if 0 <= at < s["seconds"]:
                     # A shot's cues were checked with the shot. As `Made` they do not count towards what one list may hold.
-                    cues.append(sound.Made({k: v for k, v in c.items() if k not in ("count", "every")}, at=min(round(at+s["start"]/film.fps, 5), film.lasts-.001), exact=c not in made))
+                    long_ = {"duration": min(12, c["duration"]/s["speed"])} if "duration" in c else {}
+                    cues.append(sound.Made({k: v for k, v in c.items() if k not in ("count", "every")}, **long_, at=min(round(at/s["speed"]+s["start"]/film.fps, 5), film.lasts-.001), exact=c not in made))
     return sorted(cues, key=lambda c: c["at"])
+
+
+def lines(film):
+    """What is spoken in every shot, in film time."""
+    return [sound.Made(c, at=round(c["at"]/s["speed"]+s["start"]/film.fps, 5), duration=c["duration"]/s["speed"]) for s in film.shots for c in s["dialogue"]]
 
 
 def bare(cues):
@@ -777,8 +798,8 @@ def bare(cues):
 
 def planned(film, cues):
     """The film's sound, checked: the plan of a mix, a score(t), or None for a silent film."""
-    want = film.doc.get("sound")
-    if want is False or (want is None and not cues):
+    want, spoken = film.doc.get("sound"), lines(film)
+    if want is False or (want is None and not (cues or spoken)):
         return None
     if isinstance(want, str) and Path(want).suffix.lower() == ".py":
         from .direct import Script
@@ -795,6 +816,8 @@ def planned(film, cues):
         options["soundtrack"] = "effects"                     # no music, and what happens is still heard
     options.setdefault("soundtrack", "effects" if any(options.get(k) for k in ("cues", "clips", "parts", "dialogue")) else "auto")
     options["cues"] = [*options.get("cues", []), *bare(cues)]
+    if spoken:
+        options["dialogue"] = [*options.get("dialogue", []), *spoken]
     if options["soundtrack"] == "effects" and not any(options.get(k) for k in ("cues", "clips", "parts", "dialogue")):
         return None
     spec = sound.plan(options, film.lasts)
@@ -807,8 +830,12 @@ def track(film, plan, cues):
         return None
     if callable(plan):
         from .audio import scored
-        blocks = scored(plan, film.seconds)
-        return sound.limited(sound.layer(blocks, bare(cues), 1, 633, round(film.seconds*sound.RATE)) if cues else blocks)
+        blocks, spoken = scored(plan, film.seconds), lines(film)
+        if spoken:
+            blocks = sound.duck(blocks, spoken, .72)
+        if cues:
+            blocks = sound.layer(blocks, bare(cues), 1, 633, round(film.seconds*sound.RATE))
+        return sound.limited(sound.finish(blocks, dict(seconds=film.seconds, dialogue=spoken)) if spoken else blocks)
     cuts = [s["start"]/film.fps for s in film.shots[1:]]
     whole = list(sound.mixed(dict(plan), cuts))
     if isinstance(film.doc.get("sound"), str):
@@ -1248,7 +1275,7 @@ def noticed(film):
     found, want = [], film.doc.get("sound")
     clips = want.get("clips", []) if isinstance(want, dict) else []
     for s, item in zip(film.shots, film.doc["shots"]):
-        if s["kind"] == "movie" and s["sound"] and want is not False and not any(f.resolve() == Path(s["file"]).resolve() for f in film.heard):
+        if s["kind"] == "movie" and s["sound"] and s["speed"] == 1 and want is not False and not any(f.resolve() == Path(s["file"]).resolve() for f in film.heard):
             at = round(s["start"]/film.fps, 3)
             clip = {"file": item["scene"], "at": at, "trim": s["from"], "duration": round(s["seconds"], 3)}
             add = {"sound": {**({"soundtrack": "auto"} if want is True else {}), "clips": [*clips, clip]}}
