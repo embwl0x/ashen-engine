@@ -9,6 +9,7 @@ Ashen for Linux (headless OpenGL through EGL)
 
   ./run.sh setup                             Install locally and check the OpenGL device
   ./run.sh doctor                            Show the OpenGL device and test shadows
+  ./run.sh update                            Get the newest Ashen. Takes and your own files stay
   ./run.sh photo                             Render the arch at full resolution
   ./run.sh full --fps 60 --format mp4        Render an eight-second flight
   ./run.sh preview                           Render a small draft
@@ -58,4 +59,5 @@ built() { true; }
 env_dir=.venv-linux
 lock=linux.lock
 source mac/setup.sh
+[[ $command != update ]] || exec "$python" -I -B mac/studio/update.py "${@:2}"
 exec "$python" -I -B linux/main.py "$@"

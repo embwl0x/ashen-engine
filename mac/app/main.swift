@@ -25,7 +25,7 @@ final class App: NSObject, NSApplicationDelegate, NSWindowDelegate {
         window.makeKeyAndOrderFront(nil)
         window.makeFirstResponder(room.subviews.first)
         room.open(folder())
-        room.lookForUpdate()
+        room.keepLooking()
     }
 
     /// The Ashen folder: the one it was opened with, the last one, or the one this app lives in.
@@ -46,6 +46,11 @@ final class App: NSObject, NSApplicationDelegate, NSWindowDelegate {
     func applicationDidBecomeActive(_ note: Notification) { room?.lookForUpdate() }
     func windowDidChangeOcclusionState(_ note: Notification) { room.seen(window.occlusionState.contains(.visible)) }
 
+    @objc func about() {
+        let name = Engine.newest?.name
+        NSApp.orderFrontStandardAboutPanel(options: name.map { [.applicationVersion: $0] } ?? [:])
+    }
+
     private func menu() {
         let bar = NSMenu()
         func add(_ title: String, _ items: [(String, Selector?, String, NSEvent.ModifierFlags, AnyObject?)]) -> NSMenu {
@@ -62,15 +67,15 @@ final class App: NSObject, NSApplicationDelegate, NSWindowDelegate {
             bar.addItem(item)
             return menu
         }
-        let first = add("Ashen", [("About Ashen", #selector(NSApplication.orderFrontStandardAboutPanel(_:)), "", .command, nil), ("", nil, "", [], nil),
+        let first = add("Ashen", [("About Ashen", #selector(App.about), "", .command, self), ("", nil, "", [], nil),
                           ("Hide Ashen", #selector(NSApplication.hide(_:)), "h", .command, nil),
                           ("Hide Others", #selector(NSApplication.hideOtherApplications(_:)), "h", [.command, .option], nil), ("", nil, "", [], nil),
                           ("Quit Ashen", #selector(NSApplication.terminate(_:)), "q", .command, nil)])
         if Engine.packed != nil {
-            for (n, (name, act)) in [("Check for Updates…", #selector(Room.lookNow)), ("Check Every Day", #selector(Room.lookDaily(_:)))].enumerated() {
+            for (n, (name, act)) in [("Check for Updates…", #selector(Room.lookNow)), ("Check Every Day", #selector(Room.lookDaily(_:))), ("Update Without Asking", #selector(Room.updateSilently(_:)))].enumerated() {
                 let item = NSMenuItem(title: name, action: act, keyEquivalent: "")
                 item.target = room
-                if n == 1 { item.state = Update.isDaily ? .on : .off }
+                if n > 0 { item.state = (n == 1 ? Update.isDaily : Update.isSilent) ? .on : .off }
                 first.insertItem(item, at: 1+n)
             }
         }

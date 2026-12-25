@@ -26,15 +26,18 @@ final class Looks: ObservableObject {
     @Published var note = ""
 
     var play: () -> Void = {}, mute: () -> Void = {}, compare: () -> Void = {}, newest: () -> Void = {}
+    @Published var step: Step?                        // the update, while it has something to say
+    @Published var release: Update.Newest?
+
     var accept: () -> Void = {}, settle: () -> Void = {}
+    var update: () -> Void = {}, later: () -> Void = {}, hush: () -> Void = {}, again: () -> Void = {}
     var choose: () -> Void = {}, copy: () -> Void = {}, send: () -> Void = {}, drop: () -> Void = {}
 }
 
 /// What the status line suggests when nothing is being drawn.
 enum Offer: String {
     case ask = "Now ask your agent. Copy the line"
-    case renew = "A new engine is ready. Update"
-    case update = "A new Ashen is out. Update"
+    case wait = "Ashen updates when this is drawn"
 }
 
 extension View {
@@ -71,7 +74,7 @@ struct Status: View {
     @ObservedObject var face: Looks
     private var does: String? { face.status ?? face.edited.map { "Changing \($0)" } }
     var body: some View {
-        let aside = face.said ?? (face.sharpening ? "Drawing this closer…" : face.live && does == nil ? face.offer?.rawValue : nil)
+        let aside = face.said ?? (face.sharpening ? "Drawing this closer…" : face.offer == .wait || face.live && does == nil ? face.offer?.rawValue : nil)
         HStack(spacing: 8) {
             if let aside {
                 Button(action: { if face.said == nil, !face.sharpening { face.accept() } }) { Text(aside).capsule() }
@@ -113,9 +116,10 @@ private extension View {
 
 /// The one spot of colour: it glows while something is being drawn.
 struct Ember: View {
+    static let colour = Color(red: 1, green: 0.7, blue: 0.38)
     var alive: Bool
     var body: some View {
-        Circle().fill(Color(red: 1, green: 0.7, blue: 0.38)).frame(width: 7, height: 7)
+        Circle().fill(Ember.colour).frame(width: 7, height: 7)
             .shadow(color: Color(red: 1, green: 0.55, blue: 0.2).opacity(alive ? 0.9 : 0), radius: 5)
     }
 }
@@ -192,14 +196,16 @@ struct Welcome: View {
     @ObservedObject var face: Looks
     var body: some View {
         GeometryReader { room in
+            let size = min(46, max(26, room.size.height*0.045)), short = room.size.height < 460
             ZStack(alignment: .bottomLeading) {
                 if let image = Bundle.main.image(forResource: "Welcome") {
                     Image(nsImage: image).resizable().aspectRatio(contentMode: .fill)
                         .frame(width: room.size.width, height: room.size.height).clipped()
                 }
                 LinearGradient(stops: [.init(color: .black.opacity(0.66), location: 0), .init(color: .black.opacity(0.4), location: 0.42), .init(color: .clear, location: 0.72)], startPoint: .bottom, endPoint: .top)
+                if short { Color.black.opacity(0.3) }            // the words reach up to the sun
                 VStack(alignment: .leading, spacing: 0) {
-                    if Engine.packed != nil, face.folder == nil || face.settling { setup } else { ask }
+                    if Engine.packed != nil, face.folder == nil || face.settling { setup(size) } else { ask(size) }
                 }
                 .foregroundStyle(.white)
                 .padding(.leading, max(36, room.size.width*0.055)).padding(.bottom, max(36, room.size.height*0.09)).padding(.trailing, 30)
@@ -209,10 +215,10 @@ struct Welcome: View {
     }
 
     /// The app brought the engine along. One button puts it down and draws the first film.
-    @ViewBuilder private var setup: some View {
-        Text("Watch your agent\nmake pictures and films.").font(.system(size: 34, weight: .semibold)).tracking(-0.4).lineSpacing(1)
+    @ViewBuilder private func setup(_ size: Double) -> some View {
+        Text("Watch your agent\nmake pictures and films.").font(.system(size: size, weight: .semibold)).tracking(-0.4).lineSpacing(1)
         Text(face.trouble ?? "Ashen puts its film engine in a folder called Ashen in your home folder and draws a first film. Nothing else to install.")
-            .font(.system(size: 15)).foregroundStyle(.white.opacity(0.78)).fixedSize(horizontal: false, vertical: true).frame(maxWidth: 440, alignment: .leading).padding(.top, 12)
+            .font(.system(size: max(14, size*0.44))).foregroundStyle(.white.opacity(0.82)).fixedSize(horizontal: false, vertical: true).frame(maxWidth: max(400, size*13), alignment: .leading).padding(.top, 12)
         Button(action: face.settle) {
             HStack(spacing: 9) {
                 if face.settling { ProgressView().controlSize(.small).environment(\.colorScheme, .light) }
@@ -225,10 +231,10 @@ struct Welcome: View {
             .buttonStyle(.plain).font(.system(size: 13)).foregroundStyle(.white.opacity(0.7)).padding(.top, 18).padding(.leading, 2).opacity(face.settling ? 0 : 1).disabled(face.settling)
     }
 
-    @ViewBuilder private var ask: some View {
-        Text("Nothing here yet.\nAsk your agent for a picture.").font(.system(size: 34, weight: .semibold)).tracking(-0.4).lineSpacing(1)
+    @ViewBuilder private func ask(_ size: Double) -> some View {
+        Text("Nothing here yet.\nAsk your agent for a picture.").font(.system(size: size, weight: .semibold)).tracking(-0.4).lineSpacing(1)
         Text("Give it this line. What it makes appears here while it is being drawn.")
-            .font(.system(size: 15)).foregroundStyle(.white.opacity(0.78)).padding(.top, 12)
+            .font(.system(size: max(14, size*0.44))).foregroundStyle(.white.opacity(0.82)).padding(.top, 12)
         HStack(spacing: 12) {
             Text(Words.invite(face.folder)).font(.system(size: 13)).lineLimit(3).fixedSize(horizontal: false, vertical: true)
                 .textSelection(.enabled).frame(maxWidth: 400, alignment: .leading)

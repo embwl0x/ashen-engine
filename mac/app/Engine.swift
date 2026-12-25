@@ -8,11 +8,16 @@ enum Engine {
     static let packed = Bundle.main.path(forResource: "Engine", ofType: "aar")
     static let version = Bundle.main.object(forInfoDictionaryKey: "AshenEngine") as? String
     static let home = NSHomeDirectory()+"/Ashen"
-    private static let note = "/.ashen-app"                    // which engine the app put there
+    private static let note = "/.ashen-app"                    // which engine a release put there
+    /// Files of the engine that somebody had changed, and where they are now.
+    struct Kept: Equatable { var names: [String], place: String }
+    static let newest = version.map { Update.Newest(version: $0, name: Bundle.main.object(forInfoDictionaryKey: "AshenName") as? String, news: nil) }
 
     private static let disk = FileManager.default
 
-    /// Whether the app put an engine in this folder that is older than the one it carries. Versions begin with their time.
+    static func isOurs(_ folder: String) -> Bool { disk.fileExists(atPath: folder+note) }
+
+    /// Whether a release put an engine in this folder that is older than the one it carries. Versions begin with their time.
     static func isOlder(_ folder: String) -> Bool {
         guard packed != nil, let version, let there = try? String(contentsOfFile: folder+note, encoding: .utf8) else { return false }
         return there.trimmingCharacters(in: .whitespacesAndNewlines) < version
@@ -26,30 +31,24 @@ enum Engine {
         return place
     }
 
-    /// A new engine for a folder that has one. Only what belongs to the engine is exchanged: the folder, the takes and
-    /// everything people and agents put there stay where they are. The old engine goes to the Trash.
-    static func renew(_ folder: String) throws {
-        let fresh = try unpack(beside: folder)
-        var old = folder+" old engine", moves: [(from: String, to: String)] = []
-        if disk.fileExists(atPath: old) { old += " "+UUID().uuidString.prefix(4) }
-        func move(_ from: String, _ to: String) throws { try disk.moveItem(atPath: from, toPath: to); moves.append((from, to)) }
-        func exchange(_ part: String) throws {
-            try disk.createDirectory(atPath: old+part, withIntermediateDirectories: true)
-            // The note goes last, so an update that was cut off is offered again.
-            for name in try disk.contentsOfDirectory(atPath: fresh+part).map({ part+"/"+$0 }).sorted(by: { $1 == note && $0 != note }) {
-                if ["/.build", "/examples"].contains(name), disk.fileExists(atPath: folder+name) { try exchange(name); continue }
-                if disk.fileExists(atPath: folder+name) { try move(folder+name, old+name) }
-                try move(fresh+name, folder+name)
-            }
+    /// A new engine for a folder that has one. The engine does it itself, the same way as `./run.sh update`: takes, own files and
+    /// changed ones stay. Gives back what became of files somebody had changed.
+    static func renew(_ folder: String) throws -> Kept? {
+        let fresh = try unpack(beside: folder+"/run.sh")       // inside, so that every step is only a move
+        defer { try? disk.removeItem(atPath: fresh) }
+        let run = Process(), say = Pipe()
+        run.executableURL = URL(fileURLWithPath: fresh+"/.python/cpython/bin/python3.14")
+        run.arguments = ["-I", "-B", fresh+"/mac/studio/update.py", "--put", fresh, folder]
+        run.standardOutput = say
+        run.standardError = FileHandle.nullDevice
+        try run.run()
+        let said = say.fileHandleForReading.readDataToEndOfFile()
+        run.waitUntilExit()
+        guard run.terminationStatus == 0, let done = try? JSONSerialization.jsonObject(with: said) as? [String: Any] else {
+            throw Trouble(((try? JSONSerialization.jsonObject(with: said) as? [String: Any])?["error"] as? String).map { $0+"." } ?? "It stopped half way.")
         }
-        do { try exchange("") } catch {
-            for (from, to) in moves.reversed() { try disk.moveItem(atPath: to, toPath: from) }
-            try? disk.removeItem(atPath: fresh)
-            try? disk.removeItem(atPath: old)                  // everything is back, so these hold only the new engine and empty folders
-            throw error
-        }
-        try? disk.removeItem(atPath: fresh)
-        try? disk.trashItem(at: URL(fileURLWithPath: old), resultingItemURL: nil)
+        guard let kept = done["kept"] as? [String], !kept.isEmpty, let place = done["in"] as? String else { return nil }
+        return Kept(names: kept, place: place)
     }
 
     static func unpack(_ archive: String? = packed, beside place: String) throws -> String {

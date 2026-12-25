@@ -18,6 +18,7 @@ if [[ -n $(git status --porcelain -- docs/engine/linux/README.md "${paths[@]}") 
     git status --short -- docs/engine/linux/README.md "${paths[@]}" >&2
     exit 1
 fi
-git archive --format=tar.gz --prefix=ashen-engine/ --add-file=docs/engine/linux/README.md \
+source tools/package-version.sh docs/engine/linux/README.md
+git archive --format=tar.gz --prefix=ashen-engine/ --add-file=docs/engine/linux/README.md --add-file="$own/.ashen-app" --add-file="$own/.ashen-files" \
     --output="$output" HEAD -- "${paths[@]}"
 if command -v sha256sum >/dev/null; then sha256sum "$output"; else shasum -a 256 "$output"; fi

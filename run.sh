@@ -15,6 +15,7 @@ Ashen for Apple Silicon
   ./run.sh agent preview start               Render a data-only scene
   ./run.sh app                               Watch every take while it is being drawn, in a Mac app
   ./run.sh show PICTURE                      Show the person at that app a picture
+  ./run.sh update                            Get the newest Ashen. Takes and your own files stay
 
 Optional Bridge demo (requires the full repository with artwork)
   ./run.sh photo                             Render the arch at full resolution
@@ -107,4 +108,5 @@ env_dir=.venv-metal
 lock=mac-arm64.lock
 binary=(--only-binary :all:)
 source mac/setup.sh
+[[ $command != update ]] || exec "$python" -I -B mac/studio/update.py "${@:2}"
 exec "$python" -I -B mac/main.py "$@"
