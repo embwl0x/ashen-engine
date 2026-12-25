@@ -1115,7 +1115,9 @@ void main() {
     vec3 p = coreWorldAt(uv, depth);
     vec3 n = normalize(normal.xyz);
     float distance = length(view.eyeAndPlane.xyz - p);
-    float radius = clamp(.035 * distance, .18, 1.6);
+    // Keep the sampling footprint proportional at close range. A fixed
+    // minimum reaches across unrelated surfaces in miniature scenes.
+    float radius = min(.035 * distance, 1.6);
     vec3 helper = abs(n.z) < .9 ? vec3(0.0, 0.0, 1.0) : vec3(1.0, 0.0, 0.0);
     vec3 t = normalize(cross(helper, n));
     vec3 b = cross(n, t);
@@ -1190,6 +1192,7 @@ float coreGap(vec3 q, out vec2 uv, out bool inside) {
 vec3 coreTrace(vec3 p, vec3 d, float reach, int steps, float jitter) {
     float stride = reach / float(steps);
     float lastAlong = 0.0;
+    float lastGap = 0.0;
     for (int i = 0; i < 96; ++i) {
         if (i >= steps) break;
         float along = stride * (float(i) + jitter) * (1.0 + float(i) * .045);
@@ -1198,23 +1201,37 @@ vec3 coreTrace(vec3 p, vec3 d, float reach, int steps, float jitter) {
         bool inside;
         float gap = coreGap(p + d * along, uv, inside);
         if (!inside) break;
-        if (gap > 0.0) {
-            // The ray crossed a surface between the last two points. Refine it.
+        // A positive gap can persist for many steps behind a foreground
+        // object. Only a front-to-back crossing can hit its visible face.
+        // If depth jumps away, check for a narrow opening between samples.
+        if (gap > 0.0 && lastGap > 0.0 && lastGap - gap > along - lastAlong) {
+            float mid = (lastAlong + along) * .5;
+            vec2 unused;
+            bool valid;
+            lastGap = coreGap(p + d * mid, unused, valid);
+            lastAlong = mid;
+        }
+        bool crossing = gap > 0.0 && lastGap <= 0.0;
+        lastGap = gap;
+        if (crossing) {
+            // Keep the gap and UV at the positive end as the interval shrinks.
             float a = lastAlong, b = along;
             for (int k = 0; k < 6; ++k) {
                 float m = (a + b) * .5;
                 vec2 muv;
                 bool min_;
-                if (coreGap(p + d * m, muv, min_) > 0.0) b = m; else a = m;
+                float middle = coreGap(p + d * m, muv, min_);
+                if (middle > 0.0) {
+                    b = m;
+                    gap = middle;
+                    uv = muv;
+                } else a = m;
             }
-            vec2 huv;
-            bool hin;
-            float hgap = coreGap(p + d * b, huv, hin);
             // Reject a crossing far behind the surface: the ray passed behind it.
-            if (hin && hgap < .05 + b * .03 + (b - a) * 2.0) {
-                vec2 edge = min(huv, 1.0 - huv);
+            if (gap < .05 + b * .03 + (b - a) * 2.0) {
+                vec2 edge = min(uv, 1.0 - uv);
                 float fade = smoothstep(0.0, .06, min(edge.x, edge.y)) * (1.0 - smoothstep(.7 * reach, reach, b));
-                return vec3(huv, fade);
+                return vec3(uv, fade);
             }
         }
         lastAlong = along;

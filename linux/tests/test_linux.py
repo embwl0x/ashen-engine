@@ -635,6 +635,53 @@ class ScreenLighting(unittest.TestCase):
         self.assertGreater(np.median(ao), .99)  # open floor and wall stay unshaded
         self.assertLess(ao.min(), .9)           # the box's footing is occluded
 
+    def test_occlusion_follows_scene_scale(self):
+        from ashen_core import Renderer
+        from studio.direct import Stage
+        maps = []
+        with Renderer(192, 108, 128, 1, lighting="reflections", subframes=2) as r:
+            for k in (1, .125):
+                s = Stage(0, 1)
+                s.camera((0, -3*k, 1.2*k), (0, .6*k, .4*k), 50, near=.08*k, far=50*k)
+                s.add("box", "#808080", (0, 0, -.1*k), (4*k, 4*k, .1*k))
+                s.add("box", "#ffb347", (0, .6*k, 0), (.4*k, .4*k, .4*k))
+                r.render(s.scene, s.view, shadows=False)
+                maps.append(np.frombuffer(r.occlusion.read(), np.uint8).astype(int))
+        for occlusion in maps:
+            self.assertLess(occlusion.min(), 230)
+        self.assertLess(np.abs(maps[0] - maps[1]).mean(), .1)
+
+    def test_trace_requires_a_front_to_back_crossing(self):
+        from ashen_core import Renderer
+        from ashen_core.renderer import SOURCE
+        from studio.direct import Stage
+        s = Stage(0, 1)
+        s.camera((0, -4, 0), (0, 0, 0), 60)
+        s.add("box", "#ffffff", (1, -.7, -1), (2, .2, 2))
+        s.add("box", "#ffffff", (3.1, .4, -1), (.2, 2, 2))
+        # Probe the shared march against real depth, varying the first step
+        # across the row. The first ray goes behind the left edge and comes
+        # out toward the eye. The second strikes the front. The third passes
+        # behind the box, clears its right edge and strikes the side wall.
+        source = SOURCE.read_text()
+        start = source.index("void main()", source.index("//// ssr.frag"))
+        end = source.index("//// gi.frag", start)
+        probe = """
+void main() {
+    float jitter = gl_FragCoord.x / view.viewportAndFlags.x;
+    vec3 toEye = coreTrace(vec3(-.9, .4, 0.), normalize(vec3(1., -1., 0.)), 3., 64, jitter);
+    vec3 away = coreTrace(vec3(.3, -1.6, 0.), vec3(0., 1., 0.), 3., 64, jitter);
+    vec3 later = coreTrace(vec3(-.9, .4, 0.), vec3(1., 0., 0.), 6., 64, jitter);
+    fragColor = vec4(toEye.z, away.z, later.z, 1.);
+}
+"""
+        with Renderer(128, 72, 128, 1, lighting="reflections", subframes=2,
+                      source=source[:start] + probe + source[end:]) as r:
+            r.render(s.scene, s.view, shadows=False)
+            hits = np.frombuffer(r.reflections.read(), np.float16).reshape(-1, 4)
+            self.assertEqual(hits[:, 0].max(), 0)
+            self.assertGreater(hits[:, 1:3].min(), .99)
+
     def test_glossy_floor_reflects_the_box(self):
         film, _, _ = self.render(subframes=2)
         high, _, _ = self.render(lighting="reflections", subframes=2)
