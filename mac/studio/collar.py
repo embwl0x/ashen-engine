@@ -41,7 +41,8 @@ class Collar:
 
 def sides(q, v, mid, top, low):
     """The outline either side of the neck, from `top` down, as centimetres from its middle. Threads of hair are no outline."""
-    s = np.exp(v.v[3]); own = distance_transform_edt(~(distance_transform_edt(q.mask > .5) > .3*s)) < .3*s; Z = np.arange(top, low, -STEP); u = q.on(v(np.c_[np.tile(mid, (len(Z), 1)), Z])); out = []
+    s = np.exp(v.v[3]); Z = np.arange(top, low, -STEP); u = q.on(v(np.c_[np.tile(mid, (len(Z), 1)), Z])); out = []; y0, y1 = (int(np.clip(u[:, 1].min()-s, 0, q.tall-1)), int(np.clip(u[:, 1].max()+s, 1, q.tall))); own = np.zeros(q.mask.shape, bool)
+    if y1 > y0: own[y0:y1] = distance_transform_edt(~(distance_transform_edt(q.mask[y0:y1] > .5) > .3*s)) < .3*s
     for side in (-1, 1):
         x = np.full(len(Z), np.nan)
         for a, (cx, cy) in enumerate(u):
@@ -52,13 +53,13 @@ def sides(q, v, mid, top, low):
     return Z, u, s, out
 
 
-def found(pictures, views, face, tell=lambda *a: None):
+def found(pictures, views, face, tell=lambda *a: None, each=map):
     """The collar, or None where the pictures show no neck that goes on behind one."""
     chin, mid = face[:, 2].min(), np.array([face[:, 0].mean(), face[:, 1].mean()]); some = [k for k in pictures if k in views and pictures[k].close and not pictures[k].tip and pictures[k].over is None]
     if len(some) < 6: return None
     mid = mid+[0, 9]; corners, walls = [], []
-    for k in some:
-        q, v = pictures[k], views[k]; Z, u, s, both = sides(q, v, mid, chin+3, chin-9); r = v.turn[0][:2]/np.linalg.norm(v.turn[0][:2])
+    for k, (Z, u, s, both) in zip(some, each(lambda k: sides(pictures[k], views[k], mid, chin+3, chin-9), some)):
+        v = views[k]; r = v.turn[0][:2]/np.linalg.norm(v.turn[0][:2])
         for side, x in both:
             ok = np.isfinite(x)
             if ok.sum() < 30: continue

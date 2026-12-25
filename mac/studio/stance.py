@@ -75,9 +75,34 @@ def found(limbs, pictures, views, top, hem=None, tell=lambda *a: None):
             out += [.25*t.ravel(), 3*(t[:, :1]*across).mean(0), 2*(t.mean(0)[1:]-np.mean([x[j*(N+M)+N:(j+1)*(N+M)].reshape(-1, 2)[:, 1].mean() for j in (0, 1)])), .03*(l.b-l.a)[l.z > 14], .8*(l.a[:2]-l.a[1:3]), .8*(l.b[:2]-l.b[1:3]), .8*(l.c[:2]-l.c[1:3]).ravel(),      # a sole is flat
                     [2*(l.turn-l.out)], *(w*under*v for w, v in ((1.2, l.c[:, 0]-run[i][:, 0]), (.15, l.c[:, 1]-run[i][:, 1]), (.3, l.a-own[i]), (.1, l.b-own[i])))]
         return np.concatenate(out)
+    K = len(some); level, whose = [], []                                 # which slice and which picture every number of `off` tells of
+    def tells(at, k, n_): level.append(np.broadcast_to(at, n_)); whose.append(np.full(n_, k))
+    for i in range(2):
+        for j in range(K):
+            [tells(np.arange(n), j, n) for _ in range(2)]; [tells(np.arange(n), j, n) for side in (1, -1) if (j, i, side) in drawn]; tells(np.repeat(np.arange(9), len(around)), j, 9*len(around)); tells(0, j, 1)
+        [tells(np.arange(n-2)+1, -1, n-2) for _ in range(4)]; tells(-9, -1, M+3); tells(np.flatnonzero(z > 14), -1, int((z > 14).sum())); [tells(at, -1, len(at)) for at in (np.arange(2), np.arange(2), np.repeat(np.arange(2), 2))]; tells(-9, -1, 1); [tells(np.arange(n), -1, n) for _ in range(4)]
+    level, whose = np.concatenate(level), np.concatenate(whose); ties = [np.flatnonzero(level == -9)[i*(M+4):i*(M+4)+M+3] for i in range(2)]
+
+    def slope(x):
+        """How `off` moves with every number. Slices three apart share nothing, and neither do two pictures, so many are tried in one go."""
+        base = off(x); J = np.zeros((len(base), len(x))); sign = np.where(x >= 0, 1, -1); step = 1.4901161193847656e-08*sign*np.maximum(1, np.abs(x)); step = (x+step)-x
+        def tried(cols): y = x.copy(); y[cols] += step[cols]; return off(y)-base
+        for i in range(2):
+            at = i*(N+M); J[:, at+4*n] = tried([at+4*n])/step[at+4*n]
+            for where in (at+2*np.arange(n), at+2*np.arange(n)+1, at+2*n+np.arange(n), at+3*n+np.arange(n)):
+                for k in range(3):
+                    d = tried(where[k::3])
+                    for j in range(k, n, 3): m = np.flatnonzero(np.abs(level-j) <= 1); J[m, where[j]] = d[m]/step[where[j]]
+            for c in (0, 1):
+                where = at+N+2*np.arange(K)+c; d = tried(where)
+                for j in range(K): m = np.flatnonzero(whose == j); J[m, where[j]] = d[m]/step[where[j]]
+                J[ties[i][2*np.arange(K)+c], where] = .25
+                if c: J[ties[i][M+2], where] += 1/K; J[ties[1-i][M+2], where] -= 1/K
+                else: J[ties[i][M:M+2][:, None], where] = 3*across.T/K
+        return J
     x = start.copy(); least = np.full(len(x), -np.inf)
     for i in range(2): least[i*(N+M)+2*n:i*(N+M)+4*n] = .5*np.tile(own[i], 2)
-    x = np.maximum(x, least+.01); res = least_squares(off, x, bounds=(least, np.inf), method="trf", loss="soft_l1", f_scale=.6, max_nfev=35, x_scale="jac")
+    x = np.maximum(x, least+.01); res = least_squares(off, x, jac=slope, bounds=(least, np.inf), method="trf", loss="soft_l1", f_scale=.6, max_nfev=35, x_scale="jac")
     for i, l in enumerate(legs): l.fork = fork; l.up = -float(np.mean([res.x[j*(N+M)+N:(j+1)*(N+M)].reshape(-1, 2)[:, 1].mean() for j in (0, 1)]))
     e0, e1 = np.abs(off(x)).mean(), np.abs(off(res.x)).mean(); 
     for i, l in enumerate(legs):

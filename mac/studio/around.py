@@ -464,12 +464,28 @@ def settled(pictures, views, sure, grid, known, tell, limit=None, rounds=3, wide
     return err, known, out
 
 
+class Baked:
+    """A finished solid worked out once, for the hundreds of times it is looked at. Fine near its surface, coarse where there is none."""
+
+    def __init__(self, field, h=.25, wide=1.2):
+        cloud = np.concatenate([Grid.skin(g, F) for g, F in (field.body, *([field.top] if field.top else []))]); lo, hi = cloud.min(0)-3, cloud.max(0)+3; lo[2] -= 3; far = Grid(lo, hi, wide); ask = lambda at: np.concatenate(list(POOL.map(lambda i: field(at[i:i+60000]), range(0, len(at), 60000)))).astype("f4")
+        self.grid = Grid(lo, hi, h); F = ask(far.at).reshape(far.n); at = [np.clip((self.grid.lo[j]+(np.arange(self.grid.n[j])+.5)*h-lo[j])/wide-.5, 0, far.n[j]-1) for j in range(3)]
+        for j in range(3): a = np.floor(at[j]).astype(int); a = np.minimum(a, far.n[j]-2); w = (at[j]-a).astype("f4").reshape([-1 if i == j else 1 for i in range(3)]); F = np.take(F, a, j)*(1-w)+np.take(F, a+1, j)*w
+        F = F.ravel(); i = np.flatnonzero(np.abs(F) < 1.3*wide); F[i] = ask(self.grid.at[i]); self.F = F.reshape(self.grid.n); del self.grid.at; self.end = lo+self.grid.n*h
+
+    def __call__(self, p):
+        """Past its box it is as far as the box is, and no less."""
+        p = np.asarray(p); return self.grid.sample(self.F, p)+np.linalg.norm(np.maximum(np.maximum(self.grid.lo-p, p-self.end), 0), axis=1)
+
+
 def traced(field, view, q, step=2, reach=None, thin=.04):
     """What of the solid lies under the dots of a picture: which dots, and the points in centimetres."""
     y, x = np.mgrid[step//2:q.tall:step, step//2:q.wide:step]; px = np.stack((x, y), 2)+.5; ok = q.away[y, x] < 2 if q.shift is None else map_coordinates(q.away, [(at := q.on(px))[..., 1]-.5, at[..., 0]-.5], order=1, mode="nearest") < 2; px = px[ok]; a, d = view.line(px); long = np.linalg.norm(d, axis=1); reach = reach or .45*TALL; t = np.full(len(px), -reach); live = np.arange(len(px)); hit = np.zeros(len(px), bool)
+    look = getattr(field, "baked", None) or field
     for _ in range(70):
-        f = field((a[live]+d[live]*t[live, None])); done = f < thin; hit[live[done]] = True; t[live] += np.where(done, 0, np.maximum(f*.92, .5*thin)/long[live]); live = live[~done & (t[live] < reach)]
+        f = look((a[live]+d[live]*t[live, None])); done = f < thin; hit[live[done]] = True; t[live] += np.where(done, 0, np.maximum(f*.92, .5*thin)/long[live]); live = live[~done & (t[live] < reach)]
         if not len(live): break
+    if look is not field: a, d, long, t = a[hit], d[hit], long[hit], t[hit]; hit = np.flatnonzero(hit); [np.copyto(t, t+np.clip(field(a+d*t[:, None])-.5*thin, -.3, .3)/long) for _ in range(2)]; return px[hit], (a+d*t[:, None]).astype("f4"), np.stack((x[ok][hit]//step, y[ok][hit]//step), 1)
     return px[hit], (a[hit]+d[hit]*t[hit, None]).astype("f4"), np.stack((x[ok][hit]//step, y[ok][hit]//step), 1)
 
 
@@ -815,11 +831,12 @@ class Solid:
 
     hands, face, near, feet, fork = (), None, None, None, None
     sleeves, trunk, bare = (), None, False
-    sheet = legs = trail = collar = None
+    sheet = legs = trail = collar = baked = shirt = None
 
     def undressed(self):
         """The same without its arms, as a picture drawn without them has it."""
-        out = copy(self); out.bare = True; return out
+        if self.shirt is None: self.shirt = copy(self); self.shirt.bare = True; self.shirt.baked = None
+        return self.shirt
 
     def like(self, p, n, f, piece):
         """Where on the solid the cloth is that a place no picture sees is made of: the inside of a sleeve goes on from its front and its back, and is never a second outside."""
@@ -1315,7 +1332,7 @@ def spread(D, w, sizes=(48, 16, 5)):
 def slid(field, pictures, views, a, b, wide=400, rounds=4):
     """How two pictures have to give so both show the same thing at the same place half way between them. A view from there, and a shift for each of its dots in both."""
     va, vb, qa, qb = views[a], views[b], pictures[a], pictures[b]; mid = halfway(va, vb, va.mid[None]) if qa.tip or qb.tip or qa.over or qb.over else spun(va, side_now(va)+turned(side_now(vb)-side_now(va))/2, np.array([[0, 0, va.mid[2]]])); step = max(1, round(max(qa.rgb.shape[:2])/wide)); _, p, cell = traced(field, mid, Blank(qa, mid, field), step)
-    side = max(qa.tall, qa.wide)//step+2; at = cell[:, 1], cell[:, 0]; e = .3; g = np.stack([field(p+np.eye(3)[j]*e)-field(p-np.eye(3)[j]*e) for j in range(3)], 1); g /= np.maximum(np.linalg.norm(g, axis=1, keepdims=True), 1e-6); y, x = np.mgrid[:side, :side].astype(float); sides = []
+    side = max(qa.tall, qa.wide)//step+2; at = cell[:, 1], cell[:, 0]; e = .3; look = field.baked or field; g = np.stack([look(p+np.eye(3)[j]*e)-look(p-np.eye(3)[j]*e) for j in range(3)], 1); g /= np.maximum(np.linalg.norm(g, axis=1, keepdims=True), 1e-6); y, x = np.mgrid[:side, :side].astype(float); sides = []
     for q, v in ((qa, va), (qb, vb)):
         u = v(p); w = q.on(u); inside = map_coordinates(q.away, [w[:, 1]-.5, w[:, 0]-.5], order=1, mode="nearest") < -1; good = inside*(w > 3).all(1)*(w < [q.wide-3, q.tall-3]).all(1)*smooth(.08, .35, g @ v.eye); U, W = np.zeros((side, side, 2)), np.zeros((side, side)); U[at] = u; W[at] = good; sides.append([q, U, W, np.zeros((side, side, 2))])
     both = sides[0][2]*sides[1][2]; solid_ = np.zeros((side, side), bool); solid_[at] = True; per = [spread(U, solid_*1.) for _, U, _, _ in sides]
@@ -1504,7 +1521,7 @@ def dressed(pictures, tell=lambda *a: None):
             if got is not None: head = *got[:3], got[4]["lugs"]
             else: head = skull.bare(found["face"], shape); far = skull.listening(head, pictures, views); head = skull.bare(found["face"], shape, far)
             skull.under(field, head, skull.covered(head, found["face"], close, views, POOL.map), found["face"], shape, close, views)
-    if found["face"] is not None and len(found["face"]): field.collar = collar.found(pictures, views, found["face"], tell)
+    if found["face"] is not None and len(found["face"]): field.collar = collar.found(pictures, views, found["face"], tell, POOL.map)
     marks = found["joints"] or {}; marks = {**{JOINTS[k]: v for k, v in marks.items() if k in JOINTS}, **jointed(pictures, views)}; limbs = limbed(marks, field, found["face"]); field.split(limbs)
     if 1 in field.between: field.curtain(limbs, pictures, views)
     hem = field.sheet[0][np.flatnonzero((field.sheet[5] > 0).any(1)).min()] if field.sheet is not None else None; legs = stance.found(limbs, pictures, views, np.mean([l.joints[0 if hem is not None else 1][2] for l in limbs if "leg" in l.name])+(-6 if hem is not None else 6), hem, tell) if found["joints"] and 1 not in field.between or field.sheet is not None else None
@@ -1527,7 +1544,9 @@ def dressed(pictures, tell=lambda *a: None):
         if not field.sleeves: return laid(field, p, n, views[k], pictures[k], limb, tree, arms)
         if not pictures[k].bare: u, see, square = laid(field, p, n, views[k], pictures[k], limb, tree, arms); return u, np.where(behind, 0, see), square
         u, see, square = laid(field.undressed(), p, n, views[k], pictures[k], limb, tree, None); return u, np.where((piece == 5) | (piece == 2), 0, see), square
-    put = list(POOL.map(lie, order)); sheet = dict(pictures); inner &= ~behind
+    field.shirt = None; field.baked = Baked(field)
+    if field.sleeves and bared: field.undressed().baked = Baked(field.undressed())
+    tell("baked"); put = list(POOL.map(lie, order)); sheet = dict(pictures); inner &= ~behind
     if field.sleeves: m = np.flatnonzero(piece == 5); side = np.zeros(len(m)); [np.copyto(side, (p[m]-a.at) @ a.out, where=(p[m, 0]-field.trunk[0])*a.side > 0) for a in field.sleeves]; d = field.told(p[m])[0]; inner[m] |= (d < -.2) | ((d < .3) & (side < -.5))     # the round end of an arm inside its shoulder
     for k, o in pair.items():
         q = sheet[k] = Sheet(pictures[k], pictures[o]); them = laid(field, p, n, views[o], pictures[o], limb, tree, arms); mine = put[order.index(k)]; size = np.exp(views[k].v[3])
