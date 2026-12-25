@@ -82,6 +82,9 @@ class File:
         for name in self.root.get("extensionsRequired", ()):
             if name not in OPEN and not str(name).startswith("KHR_materials_"):
                 raise Broken(CLOSED.get(name) or f"The file cannot be shown without {str(name)[:60]}, which Ashen does not know. "+AGAIN+"without it")
+        # Each lookup checks the index. Validate the entire read-only table
+        # just once per file, even for clips with thousands of accessors.
+        self.all = lru_cache(None)(self.all)
         self.buffer = lru_cache(None)(self.buffer)
         self.rows = lru_cache(8)(self.rows)          # parts of a mesh often share their points
 
@@ -473,7 +476,7 @@ def read(data, path):
     if leans:
         notes.append(f"{leans} nodes lean to one side, which is left out. Apply their transforms before you export if the shape looks wrong")
 
-    channels, names, amounts = poses(file, [file.one("meshes", k) for k in range(len(meshes))], nodes)
+    channels, names, amounts = poses(file, meshes, nodes)
     clips, more = moves(file, n, (9*n, 9*n+len(names)+n), channels, path.stem)
     skins = {}
     for k in {node["skin"] for node in nodes if "skin" in node and "mesh" in node}:

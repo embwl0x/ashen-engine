@@ -60,6 +60,33 @@ class ImportedModels(unittest.TestCase):
             stub.start()
             self.addCleanup(stub.stop)
 
+    def test_gltf_validates_each_table_once_per_file(self):
+        from studio.gltf import File, Broken
+
+        class Table(list):
+            scans = 0
+
+            def __iter__(self):
+                self.scans += 1
+                return super().__iter__()
+
+        path = panel(self.folder)
+        source = path.read_bytes()
+        file = File(source, path)
+        for key in ("accessors", "bufferViews"):
+            table = file.root[key] = Table(file.root[key])
+            for i in range(len(table)):
+                self.assertIs(file.one(key, i), table[i])
+            self.assertEqual(table.scans, 1)
+            with self.assertRaises(Broken):
+                file.one(key, len(table))
+            # Even an unreferenced invalid entry in a second file must fail.
+            damaged = json.loads(source)
+            damaged[key].append(None)
+            other = File(json.dumps(damaged).encode(), path)
+            with self.assertRaises(Broken):
+                other.one(key, 0)
+
     def test_textured_joint_clip(self):
         from ashen_core import Renderer
         from studio import models
