@@ -19,7 +19,6 @@ from scipy.ndimage import binary_closing, binary_erosion, binary_opening, distan
 from scipy.sparse import csr_matrix, diags, identity
 from scipy.sparse.csgraph import connected_components, dijkstra
 from scipy.sparse.linalg import cg
-from scipy.optimize import nnls
 from scipy.spatial import cKDTree
 from scipy.spatial.transform import Rotation
 
@@ -605,6 +604,8 @@ JOINTS = {"left_shoulder_1_joint": ("left_arm", 0), "left_forearm_joint": ("left
           "left_upLeg_joint": ("left_leg", 0), "left_leg_joint": ("left_leg", 1), "left_foot_joint": ("left_leg", 2), "right_upLeg_joint": ("right_leg", 0), "right_leg_joint": ("right_leg", 1), "right_foot_joint": ("right_leg", 2), "neck_1_joint": ("neck", 0)}
 LIT = 1.6       # the brightest a picture is shown, against what it is itself, coreWornLit in Core.metal
 SEEN = np.dtype([("at", "<u2", 2), ("see", "u1"), ("face", "u1"), ("own", "i1", 4)])        # CoreSeen in Core.metal
+GLOWS = .03, .13, .38                          # how light the three are that coreWorn mixes
+REACH = 2.4                                    # coreGlow
 STEPS = 12                                     # coreWornSteps
 
 
@@ -1224,6 +1225,19 @@ def swept(a, size, cover, step):
     return None
 
 
+def beside(line, p, brow, chin):
+    """A lock seen from the front that hangs past a cheek: it comes out of the hair in front of the ear, lies on the skin to where it leaves it and hangs free from there. None where there is no such skin."""
+    out = np.sign(line[1, 0]-p[:, 0].mean()); side = p[(out*(p[:, 0]-line[1, 0]) > -3) & (p[:, 2] > chin+3) & (p[:, 2] < brow+4)]
+    if len(side) < 50: return None
+    ear = side[(side[:, 2] < brow) & (side[:, 1] < np.percentile(side[:, 1], 99))]; ear = np.median(ear[np.argsort(-out*ear[:, 0])[:max(20, len(ear)//60)], 1])-3.4      # an ear stands out most at its back
+    up = np.arange(brow+1.5, line[1, 2]+.2, -.25); near = [side[(np.abs(side[:, 2]-z) < .3) & (np.abs(side[:, 1]-ear) < .5)] for z in up]
+    if not len(up) or min(map(len, near)) < 1: return None
+    skin = np.stack([[out*(out*a[:, 0]).max()+out*.06, ear, z] for a, z in zip(near, up)]); skin[:, 0] = gaussian_filter(skin[:, 0], 2., mode="nearest"); free = line[1:].copy(); s = np.linspace(0, 1, len(free)); free[:, 1] = ear+1.2*s**2+.5*np.sin(np.pi*s); free[:, 0] = out*np.maximum(out*free[:, 0], out*skin[-1, 0]*(1-smooth(0, .35, s))+(out*free[:, 0])*smooth(0, .35, s))
+    a = np.concatenate((skin, free)); t = np.r_[0, np.cumsum(np.linalg.norm(np.diff(a, axis=0), axis=1))]; to = np.linspace(0, t[-1], len(line)*2); a = np.stack([np.interp(to, t, a[:, i]) for i in range(3)], 1)
+    for _ in range(12): a[1:-1] = .5*a[1:-1]+.25*(a[:-2]+a[2:])
+    return a
+
+
 def strands(field, p, n, view, q, floor, face=None, sides=8, others=()):
     """Hair that stands off the solid in a picture, every lock of it round and grown from where it leaves the head, so it is the same hair from anywhere."""
     size = np.exp(view.v[3]); step = max(1, round(.035*size)); unit = size/step; u, P, cell = traced(field, view, q, step); tall, wide = len(range(step//2, q.tall, step)), len(range(step//2, q.wide, step)); y, x = np.mgrid[:tall, :wide]; own = q.mask[step//2::step, step//2::step] > .4
@@ -1251,8 +1265,9 @@ def strands(field, p, n, view, q, floor, face=None, sides=8, others=()):
         o, d = view.line(q.off(a)); line3 = o+d*np.median(depth[root]); line3 = line3+view.eye*settle(line3, view, tone, others, field)
         back_ = view.eye[1] if abs(view.eye[1]) > .7 else view.eye[0]*(line3[0, 0]-p[:, 0].mean()); line3 = line3+np.outer((np.sign(back_) or 1)*(.5 if a[-1, 1]-a[0, 1] < .7*length*step else .2)*length/unit*(t**1.6+.35*np.sin(np.pi*t)), view.eye)      # what stands off to the side falls to the back as well, away from the face
         if face is not None and len(face):                               # below the brow there is an ear, a cheek or a neck behind it, so only a long one that hangs down is hair
-            brow, chin, mid = face[:, 2].max(), face[:, 2].min(), face[:, 1].mean(); root_ = line3[1]
-            if root_[2] < brow+1 and (length < 2.6*unit or root_[2]-line3[-1, 2] < .6*length/unit or root_[2] > chin+5.5 and root_[1] < mid+13) or root_[2] > brow and root_[1] < mid+11 or root_[2] < chin+2 and root_[1] < mid+9 or root_[2] > brow-2 and line3[-1, 2] < brow-1.5 and line3[-1, 1] < mid+14 or np.median(cKDTree(face).query(line3)[0]) < 2: continue
+            brow, chin, mid = face[:, 2].max(), face[:, 2].min(), face[:, 1].mean(); root_ = line3[1]; hangs = beside(line3, p, brow, chin) if -view.eye[1]*np.sign(p[:, 1].mean()-mid) > .85 and chin+3 < root_[2] < brow-2 and length > 3*unit and root_[2]-line3[-1, 2] > .6*length/unit else None
+            if hangs is not None: line3 = hangs; a = q.on(view(line3)); t = np.linspace(0, 1, len(a)); length = np.linalg.norm(np.diff(line3, axis=0), axis=1).sum()*unit
+            elif root_[2] < brow+1 and (length < 2.6*unit or root_[2]-line3[-1, 2] < .6*length/unit or root_[2] > chin+5.5 and root_[1] < mid+13) or root_[2] > brow and root_[1] < mid+11 or root_[2] < chin+2 and root_[1] < mid+9 or root_[2] > brow-2 and line3[-1, 2] < brow-1.5 and line3[-1, 1] < mid+14 or np.median(cKDTree(face).query(line3)[0]) < 2: continue
         r = np.clip(.028*np.sqrt(length/unit)+.035, .04, .11)*(1-t**1.6)**.8*smooth(-.04, .3, t)+.008; way = np.gradient(line3, axis=0); way /= np.maximum(np.linalg.norm(way, axis=1, keepdims=True), 1e-6); one = np.cross(way, view.eye); one /= np.maximum(np.linalg.norm(one, axis=1, keepdims=True), 1e-6); two = np.cross(way, one)
         turn = np.arange(sides)*2*np.pi/sides; ring = np.cos(turn)[None, :, None]*one[:, None]+np.sin(turn)[None, :, None]*two[:, None]; k = len(a); i = (np.arange(k-1)[:, None]*sides+np.arange(sides)).ravel()+count; e = (np.arange(k-1)[:, None]*sides+(np.arange(sides)+1) % sides).ravel()+count
         out.append((line3[:, None]+ring*r[:, None, None]).reshape(-1, 3)); N.append(ring.reshape(-1, 3)); F += [np.stack((i, i+sides, e), 1), np.stack((e, i+sides, e+sides), 1)]; tones.append(np.repeat(.65*under+(tone-.65*under)*smooth(.1, .6, t)[:, None], sides, 0)); count += k*sides      # it leaves the head in the head's own shade
@@ -1272,18 +1287,19 @@ def evened(colour, own_away, size):
 
 
 def glowing(shown):
-    """The light along the outline as the pictures have it, in steps inwards: how much brighter a colour gets there, what light comes to it, what comes to black cloth, which is less and has more colour, and in w of the first three how bright it can get.
-    `shown` holds for every picture what it shows, the colour without that light, and how many centimetres inside. None where they have none, as most photographs."""
-    q = np.linspace(.3, .9, 9); shown = [(y, x, d*5-.5) for y, x, d in shown]; out = np.zeros((3, STEPS, 4))
-    edge = np.concatenate([y[(d > .3) & (d < 2)] for y, _, d in shown]); most = np.minimum(1.05*np.quantile(edge, .9, axis=0), 1) if len(edge) else 0
-    for k in range(STEPS):
-        pairs = [(np.quantile(x[m], q, axis=0), np.quantile(y[m], q, axis=0)) for y, x, d in shown for m in [(np.abs(d-k) < .5) & (d > .4*(k < 1))] if m.sum() > 200]      # as light and as dark as they are there, dot by dot they never lie on each other that well
-        if len(pairs) < 3: return None
-        for c in range(3):
-            x, y = (np.concatenate([p[i][:, c] for p in pairs]) for i in (0, 1)); y = -most[c]*np.log(1-np.minimum(y/most[c], .95)); few = .17*len(x)**.5; more, least = nnls(np.r_[np.c_[x/most[c], np.ones_like(x)], [[few, 0]]], np.r_[np.maximum(y-x, 0)/most[c], 0])[0]; out[0, k, c], out[1, k, c] = 1+more, least*most[c]      # light that comes to all of it, before more of its own
-        dark = np.concatenate([y[m]-x[m] for y, x, d in shown for m in [(np.abs(d-k) < .5) & (d > .4*(k < 1)) & (x.mean(1) < .05)]]); out[2, k, :3] = -most*np.log(1-np.clip(np.median(dark, 0)/most, 0, .95)) if len(dark) > 400 else out[1, k, :3]
-    out[:, 0] = out[:, 1]; out = gaussian_filter(out, (0, .7, 0), mode="nearest"); fade = np.linspace(0, 1, STEPS)[:, None]; out = np.stack((out[0]-fade*(out[0, -1:]-1), *(np.maximum(0, a-fade*a[-1:]) for a in out[1:]))); out[0, :3, 3] = most      # it ends where it no longer changes
-    return out.astype("f4") if (out[0, 0]*.3+out[1, 0]).max() > .45 else None
+    """The light a figure gives off along its outline, in steps in from it that are finest at the edge: what comes to dark cloth, to what is half light and to skin, and in w how bright each colour can get. `shown` is what each picture shows along its outline, what the others know it to be, and how far in. None where nothing glows."""
+    if len(shown) < 4: return None
+    y, x, d = (np.concatenate([s[i] for s in shown]) for i in range(3)); most = np.quantile(y[d < 1.], .985, axis=0).clip(.5, 1); bare = lambda c: -most*np.log(1-np.minimum(c/most, .97)); own = x.mean(1); deep = (STEPS-1)*np.sqrt(d/REACH); out = np.zeros((3, STEPS, 4))
+    for i, at in enumerate(GLOWS):
+        near = np.abs(np.log(np.maximum(own, 1e-4)/at)) < .55
+        for k in range(STEPS):
+            m = near & (np.abs(deep-k) < .5) & (d > .04); out[i, k, :3] = np.maximum(0, bare(np.median(y[m], 0))-bare(np.median(x[m], 0))) if m.sum() > 300 else np.nan
+        out[i, 0, :3] = out[i, 1, :3]
+    for a in range(1, 3): out[a, :, :3] = np.where(np.isnan(out[a, :, :3]), out[a-1, :, :3], out[a, :, :3])      # what no picture has takes the light of the next
+    for a in (1, 0): out[a, :, :3] = np.where(np.isnan(out[a, :, :3]), out[a+1, :, :3], out[a, :, :3])
+    if np.isnan(out).any(): return None
+    out = gaussian_filter(out, (0, .4, 0), mode="nearest"); fade = np.linspace(0, 1, STEPS)[:, None]; out = np.maximum(0, out-fade*out[:, -1:]); out[0, :3, 3] = most      # it ends where it no longer changes
+    return out.astype("f4") if out[1, 0, :3].max() > .3 else None
 
 
 def spread(D, w, sizes=(48, 16, 5)):

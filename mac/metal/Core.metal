@@ -54,6 +54,7 @@ struct CorePaint {
 // A figure that wears pictures taken all round it. Seen from where a picture was taken it is that picture,
 // and in between the nearest two share it.
 constant int coreWornMost = 40, coreWornSteps = 12;
+constant float coreGlow = 2.4f; // how many centimetres in from an outline its light reaches, in steps that are finest at its edge
 struct CoreSeen {            // where a vertex lies on one picture
     packed_ushort2 at;       // -.5 to 1.5 of its width and height
     uchar seen, share;       // how much of the light there is its own, and how much of its coat is this picture
@@ -777,13 +778,15 @@ inline float3 coreWorn(const CoreWornAt in, const device CoreWear &wear, float3 
     const float known = in.own ? 0.f : saturate(sum.w)*(1.f-smoothstep(0.f,1.f,in.plain));
     float3 own = mix(base,mix(worn,told,max(brink/max(sum.w,1e-3f),saturate(5.f*abs(log(max(dim/max(sum.w,1e-3f),1e-2f)))-.5f))),known); own *= min(1.f,.97f/max(max(own.x,max(own.y,own.z)),1e-3f)); // all of it together, or a shine turns green
     if (set.count.y) {
-        const device float4 *stays = set.even+set.count.x*coreWornSteps, *comes = stays+coreWornSteps, *dark = comes+coreWornSteps; const float light = smoothstep(.02f,.16f,(own.x+own.y+own.z)/3.f); const float3 full = float3(stays[0].w,stays[1].w,stays[2].w); float3 best = own;
-        const float strand = mix(1.f,clamp(pow((fine+.02f)/(broad+.02f),2.f),.25f,1.7f),known);
-        for (int k=0; k<2; ++k) { // the outline of all of it, and more softly that of one part before another
-            const float to = clamp(deep_[k]*5.f-.5f,0.f,float(coreWornSteps-1)), on = k ? .7f : 1.f; const int low = min(int(to),coreWornSteps-2);
-            const float part = to-float(low); if (deep_[k]*5.f > float(coreWornSteps)) continue;
-            const float3 lit = own*mix(stays[low].xyz,stays[low+1].xyz,part)+mix(mix(dark[low].xyz,dark[low+1].xyz,part),mix(comes[low].xyz,comes[low+1].xyz,part),light)*strand*(.4f+.45f*smoothstep(0.f,.14f,deep_[k]));
-            best = max(best,mix(own,full*(1.f-exp(-lit/full)),on*saturate((float(coreWornSteps)-deep_[k]*5.f)*.4f))); // it comes near how bright it can get and never passes it
+        const device float4 *dark = set.even+set.count.x*coreWornSteps, *half_ = dark+coreWornSteps, *light = half_+coreWornSteps; const float3 full = float3(dark[0].w,dark[1].w,dark[2].w); float3 best = own;
+        const float how = log(max((own.x+own.y+own.z)/3.f,1e-3f)), to_half = saturate((how-log(.03f))/log(.13f/.03f)), to_light = saturate((how-log(.13f))/log(.38f/.13f));
+        const float3 bare = -full*log(1.f-min(own/full,.97f)); const float strand = mix(1.f,clamp(pow((fine+.02f)/(broad+.02f),2.f),.25f,1.7f),known);
+        for (int k=0; k<2; ++k) { // the outline of all of it, and closer that of one part before another
+            const float in_ = deep_[k]*(k ? 1.8f : 1.f), to = float(coreWornSteps-1)*sqrt(in_/coreGlow), on = k ? .8f : 1.f; const int low = min(int(to),coreWornSteps-2);
+            const float part = to-float(low); if (in_ >= coreGlow) continue;
+            const auto at = [&](const device float4 *a) { return mix(a[low].xyz,a[low+1].xyz,part); };
+            const float3 lit = bare+mix(mix(at(dark),at(half_),to_half),at(light),to_light)*strand;
+            best = max(best,mix(own,full*(1.f-exp(-lit/full)),on)); // it comes near how bright it can get and never passes it
         }
         return min(best,.97f);
     }
