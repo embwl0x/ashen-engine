@@ -45,6 +45,8 @@ For an engine improvement pass, choose the first open item in scope or a documen
 
 ## Models on Linux
 
+- [x] **Linux glTF texture filters.** Compared all 12 [filter pairs](https://github.com/KhronosGroup/glTF/blob/main/specification/2.0/Specification.adoc#samplers) against direct OpenGL settings on a moving panel with 8 × 8 and 384 × 384 textures. On the GeForce MX330, 72 of 96 glTF and GLB renders differed on `d68d2f7`. All matched exactly after the change at 320 × 180 with four subframes in Film and High. All 72 renders from 36 older saved models stayed identical without reimport. Occlusion shares the packed finish sampler.
+
 - [x] **Linux glTF texture wrapping.** Compared all nine [sampler](https://github.com/KhronosGroup/glTF/blob/main/specification/2.0/schema/sampler.schema.json) combinations on a moving panel spanning −0.75 to 1.75 in both axes with independently padded images. At 320 × 180 with four subframes in Film and High, 32 of 36 glTF and GLB comparisons exceeded one RGB level on `2e4f3c1` (GeForce MX330). None exceeded it after the change on the MX330 or Mesa llvmpipe. The MX330 also passed all 36 with masked cutouts. [Packed finish maps share one wrapping mode per axis](MODELS.md).
 
 - [x] **glTF texture rotation.** Compared [KHR_texture_transform](https://github.com/KhronosGroup/glTF/tree/main/extensions/2.0/Khronos/KHR_texture_transform) with coordinates baked into a moving four-color panel. Tested +90°, −90°, +35°, −60° and an unrotated mirror, including unequal scales and offsets. On a GeForce MX330 at 320 × 180, 16 of 20 glTF and GLB Film and High comparisons differed on `c64e1ad`. All 20 now match pixel for pixel. All maps on a material still need the same transform.

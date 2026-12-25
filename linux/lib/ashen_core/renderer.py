@@ -166,7 +166,7 @@ def _palette(paints, limit):
         seen.add(id(paint))
         if any(a is not None and a.flags.writeable for a in paint.pictures):
             continue
-        groups.setdefault((tuple(map(id, paint.pictures)), paint.wraps), []).append(k)
+        groups.setdefault((tuple(map(id, paint.pictures)), paint.samplers), []).append(k)
     rows = {}
     for group in groups.values():
         if len(group) > 1 and len(rows)+len(group) <= limit:
@@ -434,7 +434,7 @@ class Renderer:
                 key = None
                 if image is not None:
                     owner = paint if image.flags.writeable else None
-                    key = id(image), i in (0, 3), id(owner), paint.wraps[i]
+                    key = id(image), i in (0, 3), id(owner), paint.samplers[i]
                     needed[key] = image, owner
                 keys.append(key)
         self._release_paints(needed)
@@ -700,18 +700,28 @@ class Renderer:
             if uniform in program:
                 (texture or self._white).use(UNITS[uniform])
 
-    def _picture(self, rgba, srgb, wraps):
+    def _picture(self, rgba, srgb, sampler):
+        wraps, (minimum, maximum) = sampler[:2], sampler[2:]
+        # glTF uses the OpenGL enum values. Never pass unknown values to GL.
+        if minimum not in (gl.NEAREST, gl.LINEAR, gl.NEAREST_MIPMAP_NEAREST, gl.LINEAR_MIPMAP_NEAREST,
+                           gl.NEAREST_MIPMAP_LINEAR, gl.LINEAR_MIPMAP_LINEAR):
+            minimum = 0
+        if maximum not in (gl.NEAREST, gl.LINEAR):
+            maximum = 0
         # Base and glow store display colors. Finish and normal maps store linear data.
         texture = self.ctx.texture(rgba.shape[1::-1], 4, np.ascontiguousarray(rgba),
                                    internal_format=0x8C43 if srgb else 0x8058)
         try:
-            texture.build_mipmaps()
+            if minimum not in (gl.NEAREST, gl.LINEAR):
+                texture.build_mipmaps()
             if GL_CLAMP_TO_EDGE in wraps:
                 texture.repeat_x, texture.repeat_y = (mode != GL_CLAMP_TO_EDGE for mode in wraps)
             if GL_MIRRORED_REPEAT in wraps:
                 _mirror(texture, wraps)
-            texture.filter = gl.LINEAR_MIPMAP_LINEAR, gl.LINEAR
-            texture.anisotropy = min(8., self.ctx.max_anisotropy)
+            texture.filter = minimum or gl.LINEAR_MIPMAP_LINEAR, maximum or gl.LINEAR
+            # Anisotropy can blend neighboring texels even for nearest sampling.
+            if not minimum and not maximum:
+                texture.anisotropy = min(8., self.ctx.max_anisotropy)
             return texture
         except BaseException:
             texture.release()
