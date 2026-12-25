@@ -587,18 +587,22 @@ class Renderer:
         Up to three frames can be under way. Collect them in any order.
         """
         with self._lock:
-            it = iter(poses)
+            it, last = iter(poses), None
             for i in range(self._subframes):
-                scene, camera = next(it)
-                result = self._sample(scene,camera,shadows,i,frame_time,self._prepare(self._framed(scene,camera),shadows))
+                pose = next(it)
+                if pose is not last:                  # one that stays for several samples goes up once
+                    (scene, camera), last = pose, pose
+                    geometry = self._prepare(self._framed(scene,camera),shadows)
+                result = self._sample(scene,camera,shadows,i,frame_time,geometry)
             return result
 
-    def sweep(self, opening, closing, frame_time, *, shadows=True):
+    def sweep(self, opening, closing, frame_time, *, within=1, shadows=True):
         """Start a frame from the two poses at either end of its exposure.
 
         Both poses go up once and the GPU makes every sample between them, so
         32 samples cost the host the same as two. The objects must match one
         to one: the same order, and the same layout in meshes that deform.
+        `within` is the share of the way between them, around its middle, that is exposed.
         """
         (first, a), (last, b) = opening, closing
         with self._lock:
@@ -612,7 +616,7 @@ class Renderer:
             if lamps[0].shape != lamps[1].shape:
                 raise ValueError("Lamps may not appear or leave during a swept exposure")
             for i in range(total):
-                k = (i+.5)/self._subframes
+                k = .5+within*((i+.5)/self._subframes-.5)
                 between = lambda x, y: (1-k)*np.asarray(x, float)+k*np.asarray(y, float)
                 scene = copy(first)
                 scene.surface_time = float(between(first.surface_time, last.surface_time))

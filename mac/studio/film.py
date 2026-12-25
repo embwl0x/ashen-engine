@@ -23,8 +23,9 @@ import time
 
 import numpy as np
 
+from ashen_core import Renderer
 from . import live, sound
-from .quality import CODECS, OPTIONS, resolve
+from .quality import CODECS, OPTIONS, PRESETS, resolve
 from .render import SIZE, dimensions
 from .schema import Problem, array, choice, number, record, validate
 from .shared import alone, copied, hold, put, read, said, taken, whole
@@ -422,20 +423,22 @@ class Film:
         """What a helper needs to know to draw a shot. The same words mean the same picture."""
         look = dict(one["look"])
         look.setdefault("quality", "film")
-        if final:
-            if look["quality"] == "film":
-                look.setdefault("subframes", 24)
-        else:
-            look.update(shutter=0, subframes=min(4, look.get("subframes", 4)), scale="native")
+        if look["quality"] == "film":
+            look.setdefault("subframes", 24)
+        if not final:
             look.setdefault("lighting", "raster")
+            # As much blur as the full size, from fewer samples. Where the GPU makes them between two poses, many cost little.
+            swept = hasattr(Renderer, "sweep")
+            look.update(subframes=min(12 if swept and look["lighting"] == "raster" else 4, look.get("subframes", PRESETS[look["quality"]].get("subframes", 1))), scale="native")
+            if not swept:
+                look["shutter"] = 0
             if look["lighting"] == "gi":
                 look["gi_samples"] = min(4, look.get("gi_samples", 4))
             else:
                 look.pop("gi_samples", None)
-            if look.get("samples") == 1:
-                look.pop("samples")
+            look.pop("samples", None)
         told = ("kind", "file", "data", "from", *(["speed"] if one["speed"] != 1 else []), *(["seconds"] if one.get("longer") else []))      # its length only matters where it runs on past its own end
-        return {k: one[k] for k in told if k in one} | {"look": look}
+        return {k: one[k] for k in told if k in one} | {"look": look} | ({} if final else {"draft": True})
 
     def check(self):
         """Try what only the full size asks for before anything is drawn, so a draft already says what would stop it."""
@@ -577,13 +580,13 @@ class _Drawn:
         look = dict(draw["look"])
         if getattr(shot, "places", None) and look.get("subframes") == 24:
             look["subframes"] = 48                                             # as many as the glow round a thing cut from a picture wants
-        elif getattr(shot, "soft", False) and look.get("subframes") in (4, 24):
-            look["subframes"] = 32 if look["subframes"] == 24 else 16 if getattr(shot, "places", None) else 8                   # a soft edge is many sharp ones
+        elif getattr(shot, "soft", False) and look.get("subframes") in (4, 12, 24):
+            look["subframes"] = 32 if look["subframes"] == 24 else 16 if getattr(shot, "places", None) else max(8, look["subframes"])                   # a soft edge is many sharp ones
         if getattr(shot, "has_focus", False) and not getattr(shot, "soft", False) and look.get("subframes", 4) > 1:
             look.setdefault("aperture", 6)
         plan, settings = resolve(dict(look, codec=job["codec"]), "render", job["name"], w, h, 1, self.fps)
         shot.data["duration"] = max(shot.data["duration"], self.first+draw.get("seconds", 0))
-        self.draw = Drawing(shot, plan, settings, (w, h), job["name"])
+        self.draw = Drawing(shot, plan, settings, (w, h), job["name"], running=draw.get("draft", False))
         self.draw.__enter__()
         open_.append(self.draw)
 

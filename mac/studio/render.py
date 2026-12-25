@@ -1,5 +1,5 @@
 """Preview and stream the same camera samples through the selected renderer."""
-from contextlib import redirect_stdout
+from contextlib import redirect_stdout, suppress
 from copy import copy
 import sys
 import json
@@ -174,7 +174,9 @@ def bend(opening, middle, closing, u, height):
 class Drawing:
     """One shot at one size. Call it with a time to start a frame, and call what it gives back for the pixels."""
 
-    def __init__(self, shot, plan, settings, size, name="full", *, action="render", report=None, reusable=None, renderer_type=Renderer):
+    def __init__(self, shot, plan, settings, size, name="full", *, action="render", report=None, reusable=None, running=False, renderer_type=Renderer):
+        """`running` says that frames are asked for one after another, so each can share its poses with the next."""
+        self.running, self.passed = running and hasattr(renderer_type, "sweep"), {}
         self.shot, self.plan, self.size, self.action = shot, plan, size, action
         self.report = {} if report is None else report
         self.reusable = getattr(shot,"static",False) if reusable is None else reusable
@@ -231,9 +233,12 @@ class Drawing:
         lo,hi = 0.,self.duration
         if shot.data.get("cuts"):
             _,lo,hi = shot.interval(t)
+        if self.running and total>1 and interval:
+            with suppress(ValueError):                           # something comes, goes, hops or changes its shape
+                return self.follow(t, lo, hi, interval)
         # Many samples of smooth motion: two poses go up, the GPU makes the rest.
         # Motion a line cannot follow takes a pose per sample, as does a changing cast.
-        if total>8 and interval and hasattr(renderer,"sweep"):
+        if total>8 and interval and not self.running and hasattr(renderer,"sweep"):
             near, far = max(lo,t-interval/2), min(hi,t+interval/2)
             ends = cast([pose_at(near), pose_at(near+.4*(far-near)), pose_at(far)])
             try:
@@ -267,6 +272,32 @@ class Drawing:
                 else:
                     yield scene,camera
         return renderer.submit(exposure(), t)
+
+
+    def follow(self, t, lo, hi, interval):
+        """A frame of a film that runs, with its motion blur, for one new pose. The poses stand halfway between the frames
+        and each serves the frame before it and the one after. Where three in a row are not on a line, it takes three of
+        its own, and blends between them or, where something hops or spins fast, shows each for a third of the time."""
+        step, total, high = 1/self.plan["fps"], self.plan["subframes"], self.size[1]
+        times = lambda *q: [min(hi, max(lo, t+k)) for k in q]
+
+        def straight(poses, height):
+            with suppress(ValueError):                           # something came, went or changed its shape
+                poses = cast(poses)
+                return None if bend(*poses, .5, height) else poses
+        near = times(-1.5*step, -.5*step, .5*step)
+        self.passed = {round(k, 6): self.passed.get(round(k, 6)) or self.pose_at(k) for k in near}
+        near = [self.passed[round(k, 6)] for k in near]
+        if line := straight(near, high/12):                      # over twice the time a curve strays four times as far, so this is off by three pixels at most
+            ends, within = line[1:], min(1, interval/step)
+        else:
+            near = [self.pose_at(k) for k in times(-interval/2, 0, interval/2)]
+            line, within = straight(near, high/3), 1
+            ends = line and line[::2]
+        self.words = getattr(near[1][0], "titles", ())
+        if ends:
+            return self.renderer.sweep(*ends, t, within=within)
+        return self.renderer.submit((near[3*i//total] for i in range(total)), t)
 
 
 def glimpse(shot, **args):

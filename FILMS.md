@@ -26,7 +26,7 @@ That draws the film that ships with Ashen, four shots around a lighthouse. Use a
 ./run.sh agent film lightkeeper --final
 ```
 
-The draft is 720 pixels high at 30 frames a second. It shows the timing and the framing in under a minute. `--final` draws the full size with 24 motion samples per frame. The draft also checks the titles, the sound and the settings of the full size, so what would stop it is said before the long render.
+The draft is 720 pixels high at 30 frames a second. It shows the timing, the framing and the motion blur, most often in under a minute. `--final` draws the full size with 24 motion samples per frame. The draft also checks the titles, the sound and the settings of the full size, so what would stop it is said before the long render.
 
 Only what changed is drawn again. Edit one shot and the others are kept, down to pieces of two seconds. Make a shot shorter, blend into it or fade out the end and only the pieces that look different are new. A film that was stopped goes on where it was. Changing only sound or titles is quick.
 
