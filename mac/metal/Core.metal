@@ -799,14 +799,18 @@ vertex CoreVaryings coreGeometry(uint i [[vertex_id]], uint id [[instance_id]],
         emission = mix(emission,end.turn[1].w,s);
     }
     const float lies = normal.z > .9f && abs(at.z-view.eyeAndPlane.w) < .06f ? 1.f : 0.f;
+    const float3 stood = at;
     // ASHEN_MOVE
     float4 p = float4(at, 1);
+    // Shadow maps and rays know a mesh without the hook. What throws a shadow gets its light there too,
+    // or a dent would lie inside of it and be black.
+    const bool casts = o.albedo.w >= 0.f;
     return {coreProject(view.camera * p), p.xyz,
 #if ASHEN_RT
-            s > 0.f ? still : p.xyz,
+            s > 0.f || casts ? still : p.xyz,
 #endif
             normal, albedo, coreFinish(o,i),
-            o.turn[0].w, emission, o.turn[2].w, o.albedo.w, view.sunMatrix * p, float3(o.points[i]), lies
+            o.turn[0].w, emission, o.turn[2].w, o.albedo.w, view.sunMatrix * float4(casts ? stood : at, 1), float3(o.points[i]), lies
 #if ASHEN_PAINT
             , float3(o.wrap[i]).xy, coreInk(o,i), id
 #endif
