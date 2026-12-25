@@ -698,12 +698,12 @@ final class Room: NSView {
 
     private func point(_ at: CGPoint, _ p: CGPoint) {
         if pointed != nil || at.x < 0 { let busy = pointed != nil; unpoint(); if busy || at.x < 0 { return } }
-        guard looks.step == nil, let take = stage.pane(at: p)?.take else { return }
+        guard looks.step == nil, let pane = stage.pane(at: p), let take = pane.take else { return }
         var second: Double?
         if take.isFilm {
             if looks.playing { looks.playing = false; stage.play(false) }
-            second = stage.pane.frame
-            strip.set(time: second ?? 0)
+            second = pane.frame
+            if pane === stage.pane { strip.set(time: pane.frame) }
         }
         following = false
         mark = (at, second, take)
@@ -739,14 +739,10 @@ final class Room: NSView {
         guard let mark, !says.isEmpty else { return }
         let take = mark.take
         Room.copy(Words.note(says, take, mark.spot, at: mark.at))
-        let file = Reader.notesFile(take)
-        var notes = Reader.notes(take)
         var note: [String: Any] = ["says": says, "spot": [(mark.spot.x*1e4).rounded()/1e4, (mark.spot.y*1e4).rounded()/1e4], "file": (take.media as NSString).lastPathComponent,
                                    "when": ISO8601DateFormatter().string(from: Date())]
         if let at = mark.at { note["at"] = (at*1000).rounded()/1000 }
-        notes.append(note)
-        let kept = (try? JSONSerialization.data(withJSONObject: notes, options: [.prettyPrinted, .withoutEscapingSlashes, .sortedKeys]))
-            .map { (try? $0.write(to: URL(fileURLWithPath: file), options: .atomic)) != nil } ?? false
+        let kept = Reader.keep(note, take)
         let told = tell(agent: note, take)
         unpoint()
         refresh(calm: false)

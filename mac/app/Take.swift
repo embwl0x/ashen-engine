@@ -134,7 +134,7 @@ enum Reader {
 
     static func found(_ take: Take) -> [Found] {
         guard take.isFilm else { return [] }
-        let own = notes(take).compactMap { n -> Found? in
+        let own = (notes(take) ?? []).compactMap { n -> Found? in
             guard let at = n["at"] as? Double, let says = n["says"] as? String else { return nil }
             return Found(at: at, what: says, fix: "You said this", wrong: false)
         }
@@ -146,11 +146,25 @@ enum Reader {
         }
     }
 
-    /// What a person said about a take.
-    static func notes(_ take: Take) -> [[String: Any]] {
-        files.contents(atPath: notesFile(take)).flatMap { try? JSONSerialization.jsonObject(with: $0) } as? [[String: Any]] ?? []
+    /// What a person said about a take. `nil` when a file of that name holds something else.
+    static func notes(_ take: Take) -> [[String: Any]]? {
+        let file = notesFile(take)
+        guard let data = files.contents(atPath: file) else { return stamp(file) == nil ? [] : nil }
+        guard let all = try? JSONSerialization.jsonObject(with: data) as? [[String: Any]], all.allSatisfy({ $0["says"] is String && $0["when"] is String }) else { return nil }
+        return all
     }
-    static func notesFile(_ take: Take) -> String {
+
+    /// Put a note with the others, one app at a time. Somebody's own notes.json stays as it is.
+    static func keep(_ note: [String: Any], _ take: Take) -> Bool {
+        let file = notesFile(take), turn = Darwin.open((file as NSString).deletingLastPathComponent, O_RDONLY)
+        guard turn >= 0 else { return false }
+        defer { close(turn) }
+        guard flock(turn, LOCK_EX) == 0, let all = notes(take),
+              let data = try? JSONSerialization.data(withJSONObject: all+[note], options: [.prettyPrinted, .withoutEscapingSlashes, .sortedKeys]) else { return false }
+        return (try? data.write(to: URL(fileURLWithPath: file), options: .atomic)) != nil
+    }
+
+    private static func notesFile(_ take: Take) -> String {
         var folder: ObjCBool = false
         files.fileExists(atPath: take.path, isDirectory: &folder)
         return take.path+(folder.boolValue ? "/notes.json" : ".notes.json")
