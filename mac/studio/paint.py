@@ -79,19 +79,21 @@ class Shelf:
 
     def find(self, paths, chosen=False):
         """The first of some paths that leads to a picture. The user may have `chosen` it from anywhere."""
-        for path in paths:
-            if not path:
-                continue
+        missed = set()
+        for path in filter(None, paths):
             name = PureWindowsPath(path).name
             for p in (self.here/path.replace("\\", "/"), Path(path)):
                 try:
-                    if p.suffix.lower() in KINDS and p.is_file() and (chosen or self.ours(p)):
-                        return p
+                    if p.suffix.lower() in KINDS and (chosen or self.ours(p)):
+                        if p.is_file():
+                            return p
+                        if p.is_absolute():
+                            missed.add(p)
                 except (OSError, ValueError):
                     pass
             if found := self.names.get(name.lower()) or self.stems.get(PureWindowsPath(name).stem.lower()):
                 return found
-        beside.asked |= {self.here/p.replace("\\", "/") for p in paths if p}         # so the next run sees when it is there
+        beside.asked |= missed                              # so the next run sees when it is there
         return None
 
 

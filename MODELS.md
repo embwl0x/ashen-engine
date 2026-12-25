@@ -36,7 +36,7 @@ Pictures inside the file are used as they are. Others are looked for beside the 
 
 For `.fbx` and `.obj` files Ashen also finds the rest of a set by its names: `Robot_BaseColor.png` brings `Robot_Normal.png`, `Robot_Roughness.png`, `Robot_Metallic.png`, `Robot_AO.png`, `Robot_Emission.png` and `Robot_Opacity.png` with it.
 
-If some are missing, the answer lists them and asks for their folder. You can also put them where the file looks for them. The next use of the model finds them there.
+If some are missing, the answer lists them and asks for their folder. You can also put them where the file looks for them. If the model file has not changed since, the next use of the model finds them there.
 
 ```bash
 ./run.sh agent bring robot --set '{"pictures": "/path/to/textures"}'
