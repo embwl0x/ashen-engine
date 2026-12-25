@@ -96,6 +96,7 @@ Moves add up, so a figure can walk and wave. `from` and `to` are seconds. Withou
 
 - `pose` turns single joints in degrees, as in `{"head": [0, 0, 20], "left_arm.1": [0, -30, 0]}`. `joints` in the last answer says how many each limb has. It can also [put a hand or a foot somewhere](SCULPTING.md#put-its-hands-and-feet-somewhere) and go through a list of poses.
 - `life` from 0 to 1 sets the breathing. 0 holds the figure still.
+- Loose hair and a long coat on [a person from several pictures](#a-person-from-several-pictures) trail, swing and [feel the wind](SCULPTING.md#hair-and-clothes-that-move) by themselves.
 - `lit: true` lights the figure with the scene. By default it keeps the light in the picture.
 - `inspect SCENE --at 1` returns joint positions, which a camera can follow.
 

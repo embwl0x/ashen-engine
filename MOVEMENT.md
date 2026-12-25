@@ -21,7 +21,7 @@ A JSON scene goes in the request's `scene` field. When using MCP, pass the scene
 | `objects.hero.person.pushes` | Up to 16 entries such as `{"at":1.12,"impulse":[48,-12]}`. Time is in seconds. The horizontal impulse is in world X and Y, each −60 to 60 N·s. The upper body deflects, counterbalances and settles. |
 | `objects.hero.person.coat` | 0–1. Zero keeps the short jacket. Greater values lengthen the hem. |
 | `objects.hero.person.locks` | 0–1. A positive value adds tapered bundles to a swept cut or bun. Increase to lengthen. |
-| `light.wind` | World XY velocity in m/s. Positive X blows toward +X. Animate this with a light track. |
+| `light.wind` | World XY velocity in m/s. Positive X blows toward +X. Animate this with a light track. It moves the hair and clothes of [sculptures and figures](SCULPTING.md#hair-and-clothes-that-move) too. |
 
 Use the existing [route controls](CHARACTERS.md#direct-a-route) for distances, tempo and turns. The ground must extend under both shoes throughout the shot. A terrain tile spans −1 to 1 on each horizontal axis before scaling. Try a small Z scale and move the walker off the flat center line to see changes in foot pitch. Avoid combining terrain with stairs, a fixed incline or treadmill movement. The route endpoint in validation excludes the sampled terrain elevation. Inspect the actual soles for placement.
 

@@ -51,7 +51,7 @@ Use a `pool` with its center at the waterline. The default patch spans 3 × 3 m.
 
 ## Share a breeze
 
-Set `light.wind` to an XY vector in metres per second. Positive X carries airborne particles toward +X. Use an `objects` entry for each effect and set `position`, material, `seed` and `count` as needed. Choose 1–4,000 elements per emitter, default 256. Keep the emitters aligned to the world. A low count is usually enough for a first board.
+Set `light.wind` to an XY vector in metres per second. Positive X carries airborne particles toward +X. The same wind moves [hair and clothes](SCULPTING.md#hair-and-clothes-that-move). Use an `objects` entry for each effect and set `position`, material, `seed` and `count` as needed. Choose 1–4,000 elements per emitter, default 256. Keep the emitters aligned to the world. A low count is usually enough for a first board.
 
 | Shape | Behaviour |
 | --- | --- |
