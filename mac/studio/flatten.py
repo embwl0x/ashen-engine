@@ -60,8 +60,8 @@ def _finish(chunk, item, optics):
         packed = (round(getattr(mat, "transmission", 0)*255) + 256*round(getattr(mat, "brush", 0)*255)
                   + 65536*round(getattr(mat, "thickness", 0)*1000))
         chunk[:, 15] = packed if item.casts_shadow else -packed-1
-        if getattr(mesh, "alive", 0):                 # a layer of a place keeps the light of its picture
-            chunk[:, 11] = -mesh.alive
+        if getattr(item.mesh, "alive", 0):            # a layer of a place keeps the light of its picture
+            chunk[:, 11] = -item.mesh.alive
 
 
 def _copies(chunk, items, pick, optics):

@@ -107,7 +107,7 @@ class ImportedModels(unittest.TestCase):
             path.write_text(json.dumps(doc))
             name, saved = models.take_in(path, change={"keep_origin": True})
             if mode == "copies":
-                saved["meta"]["notes"].append("It repeats shapes with GPU instancing. Only one of each is here")
+                saved["source"]["reader"] = 10                  # the last one that showed a single copy
                 (models.folder(name)/"model.json").write_text(json.dumps(saved))
                 with patch.object(models.model_, "read", wraps=models.model_.read) as read:
                     models.take_in(path)
@@ -1134,7 +1134,7 @@ class ImportedModels(unittest.TestCase):
 
     def test_repeated_alpha_materials_keep_coverage_and_shadow_gaps(self):
         from ashen_core import Renderer
-        from ashen_core.renderer import SOURCE, _paint_runs
+        from ashen_core.renderer import _paint_runs
         from studio import models
         from studio.direct import Stage
 
@@ -1165,7 +1165,7 @@ class ImportedModels(unittest.TestCase):
             return (list(_paint_runs(g.paint, ~g.glass, g.starts, g.sizes)),
                     list(_paint_runs(g.caster_paint, g.casts, g.starts, g.sizes)))
 
-        with Renderer(192,108,128,1,subframes=4,source=SOURCE.read_bytes()) as r:
+        with Renderer(192,108,128,1,subframes=4,source=full_path()) as r:
             for stage in stages:
                 self.assertEqual([len(group) for group in ranges(r, stage)], [5,4])
             expected = [r.render(s.scene, s.view) for s in stages]
