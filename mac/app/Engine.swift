@@ -114,7 +114,12 @@ enum Engine {
     }
 
     static func unpack(_ archive: String? = packed, beside place: String) throws -> String {
-        let folder = "\((place as NSString).deletingLastPathComponent)/.ashen-\(UUID().uuidString.prefix(8))"
+        let home = (place as NSString).deletingLastPathComponent
+        for old in (try? disk.contentsOfDirectory(atPath: home)) ?? [] where old.wholeMatch(of: #/\.ashen-unpacking-[0-9A-F]{8}/#) != nil {
+            // The app was ended in the middle of one. That takes seconds, so after an hour it is nobody's.
+            if let began = try? disk.attributesOfItem(atPath: "\(home)/\(old)")[.creationDate] as? Date, began.timeIntervalSinceNow < -3600 { try? disk.removeItem(atPath: "\(home)/\(old)") }
+        }
+        let folder = "\(home)/.ashen-unpacking-\(UUID().uuidString.prefix(8))"
         try disk.createDirectory(atPath: folder, withIntermediateDirectories: true)
         do {
             guard let archive, let file = ArchiveByteStream.fileStream(path: FilePath(archive), mode: .readOnly, options: [], permissions: []),
