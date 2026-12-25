@@ -28,7 +28,7 @@ from . import live, sound
 from .quality import CODECS, OPTIONS, PRESETS, resolve
 from .render import SIZE, dimensions
 from .schema import Problem, array, choice, number, record, validate
-from .shared import alone, copied, hold, put, read, said, taken, whole
+from .shared import alone, copied, hold, long, put, read, said, short, taken, whole
 from .titles import PLACES, alike, over, title
 
 ROOT = Path(__file__).resolve().parents[2]
@@ -500,6 +500,12 @@ class Film:
         return out
 
 
+def stands(note, folder):
+    """Whether what a note was written about still stands: all that it was made from is as it was."""
+    files = read(note).get("from")
+    return bool(files) and all(mark(long(p, folder)) == m for p, m in files.items() if not long(p, folder).startswith(BROUGHT))
+
+
 class Piece:
     def __init__(self, film, start, frames, layers, dim):
         self.film, self.start, self.frames, self.layers, self.dim = film, start, frames, layers, dim
@@ -508,18 +514,17 @@ class Piece:
         self.task = dict(frames=frames, layers=[{k: l[k] for k in ("at", "fade")} for l in layers], dim=dim)
         if words := film.words(start, frames):
             self.task["words"] = words
-        said = json.dumps([self.job, self.task], sort_keys=True)
-        self.group = sha256(json.dumps(self.job, sort_keys=True).encode()).hexdigest()[:20]
+        # A film keeps its pieces where the folder it lies in is moved.
+        told = dict(self.job, draws=[dict(d, file=short(d["file"], film.folder)) if "file" in d else d for d in self.job["draws"]])
+        said = json.dumps([told, self.task], sort_keys=True)
+        self.group = sha256(json.dumps(told, sort_keys=True).encode()).hexdigest()[:20]
         self.key = sha256(said.encode()).hexdigest()[:20]
         self.file = film.folder/"pieces"/f"{self.key}{'.mov' if film.codec == 'prores' else '.mp4'}"
         self.shot = layers[-1]["shot"] if layers else ""
 
     def good(self):
         """Whether it is drawn and everything it was made from is still the same."""
-        if not self.file.is_file():
-            return False
-        note = read(self.file.with_suffix(".json"))
-        return bool(note) and all(mark(p) == m for p, m in note["from"].items() if not p.startswith(BROUGHT))
+        return self.file.is_file() and stands(self.file.with_suffix(".json"), self.film.folder)
 
 
 # A helper draws the pieces of one shot and is gone.
@@ -545,7 +550,7 @@ def helper():
             with whole(file) as new, live.Live(doing="piece", folder=str(file.parent.parent), piece=task["key"], frames=task["frames"], fps=job["fps"], width=w, height=h) as now:
                 stream(new, now(lambda t: _blend(draws, task, round(t*job["fps"]), job["fps"], hdr)), task["frames"], job["fps"], w, h, **_codec(job["codec"]))
             files = [*(f for f in seen.files() if not Path(f).is_relative_to(file.parent)), *(d.file for d in draws if d.file)]
-            write(file.with_suffix(".json"), {"frames": task["frames"], "seconds": round(time.time()-start, 2), "from": {p: mark(p) for p in files}})
+            write(file.with_suffix(".json"), {"frames": task["frames"], "seconds": round(time.time()-start, 2), "from": {short(p, file.parent.parent): mark(p) for p in files}})
             said(done=task["key"], seconds=time.time()-start)
     except Exception as exc:
         from .agent import failure
@@ -1218,7 +1223,8 @@ def advance(name, change=None, final=False, near=None, wait=None, stop=False, wa
         return again()
     fine = set(film.doc.get("fine", []))
     found = [f for f in done["found"] if f["id"] not in fine]
-    answer.update({k: done[k] for k in ("movie", "share", "phone", "look", "sound") if k in done}, 
+    here = {k: str(folder/Path(done[k]).name) for k in ("movie", "share", "phone", "look") if k in done}      # also when the folder was moved since
+    answer.update(here, **({"sound": done["sound"]} if "sound" in done else {}),
                   drew="nothing, since nothing changed" if fresh else f"{done['drew']} of {done['pieces']} pieces in {done['took']} s")
     if found:
         answer["found"] = found[:12]
