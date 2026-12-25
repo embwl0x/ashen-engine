@@ -46,8 +46,9 @@ struct CorePaint {
     CorePicture glow;
     float4 color;        // rgb, opacity
     float4 matter;       // roughness, metal, strength of the creases, -1 where green points down
-    float4 light;        // glow rgb, how light passes: 0 not, 1 through holes, 2 as through gauze
+    float4 light;        // glow rgb, how light passes: 0 not, 1 through holes, 2 as through gauze, 3 as its opacity says
     float4 flow;         // how much light runs along the streaks of a picture, how far their dots move with it, how fast
+    float4 way;          // 1 where it keeps its colours in any light, how solid the edge of a hole is, 1 where only the edge counts
 };
 
 // A figure that wears pictures taken all round it. Seen from where a picture was taken it is that picture,
@@ -546,8 +547,10 @@ inline CoreLook coreStruck(const device CoreObject &o, uint triangle, float2 at,
     float fine = sqrt(abs(s.x*t.y-s.y*t.x)/max(length(cross(q,r)),1e-12f));
     float wide = is_null_texture(o.paint->base) ? 1024.f : float(o.paint->base.get_width());
     float third = 1.f-at.x-at.y;
-    return coreLook(*o.paint,a*third+b*at.x+c*at.y,coreInk(o,i.x)*third+coreInk(o,i.y)*at.x+coreInk(o,i.z)*at.y,
-                    level(max(0.f,log2(max(1e-6f,cone*fine*wide)))));
+    CoreLook look = coreLook(*o.paint,a*third+b*at.x+c*at.y,coreInk(o,i.x)*third+coreInk(o,i.y)*at.x+coreInk(o,i.z)*at.y,
+                             level(max(0.f,log2(max(1e-6f,cone*fine*wide)))));
+    if (o.paint->way.z > 0.f) look.opacity = step(o.paint->way.y,look.opacity);
+    return look;
 }
 #endif
 
@@ -576,7 +579,7 @@ fragment float2 coreVeilSlope(CoreCast in [[stage_in]], const device CoreObject 
     uint2 cell = uint2(in.position.xy) & 3u;
     const float order[16] = {0,8,2,10,12,4,14,6,3,11,1,9,15,7,13,5};
     float2 slope = clamp(float2(dfdx(in.position.z),dfdy(in.position.z)),float2(-1),float2(1));
-    if (solid < (q.light.w > 1.5f ? (order[4*cell.y+cell.x]+.5f)/16.f : .5f)) discard_fragment();
+    if (solid < (q.light.w > 1.5f ? (order[4*cell.y+cell.x]+.5f)/16.f : q.way.y)) discard_fragment();
     return slope;
 }
 #endif
@@ -1291,6 +1294,7 @@ inline float3 hitLight(CoreMet hit, CoreHit surface, float3 wp, float3 normal, f
 #if ASHEN_AMONG
     if (o.paint) {
         CoreLook look = coreStruck(o,hit.primitive_id,hit.triangle_barycentric_coord,(glossy ? .002f : .05f)*hit.distance);
+        if (glossy && o.paint->way.x > 0.f) return look.color;
         surface.albedo *= look.color;
         shine = look.glow;
         // Metal seen in metal shows the sky again.
@@ -2100,6 +2104,7 @@ fragment CoreSurfaceResult coreSurface(CoreVaryings in [[stage_in]],
     metalness = look.metal;
     crease = look.crease;
     aglow = look.glow;
+    if (paint.way.x > 0.f) { unlit = true; base = look.color; roughness = 1.f; aglow = float3(0); emission = 0.f; }
     // Thin things have one surface for both sides. Turn it to whoever looks.
     float3 level_ = normalize(cross(px,py)+float3(1e-20f));
     if (dot(level_,v) < 0.f) level_ = -level_;
@@ -2117,9 +2122,9 @@ fragment CoreSurfaceResult coreSurface(CoreVaryings in [[stage_in]],
 #if ASHEN_VEIL
     float solid = saturate(look.opacity);
     // Glass is clearest looked straight through, and turns to a mirror at a slant.
-    if (paint.light.w > 1.5f && solid > .02f)
+    if (paint.light.w > 1.5f && paint.light.w < 2.5f && solid > .02f)
         solid = mix(solid,1.f,(1.f-roughness)*(1.f-roughness)*pow(1.f-saturate(abs(dot(n,v))),5.f));
-    if (paint.light.w < 1.5f) solid = saturate((solid-.5f)/max(fwidth(solid),.004f)+.5f); // a hole has a sharp edge up close
+    if (paint.light.w < 1.5f) solid = saturate((solid-paint.way.y)/max(fwidth(solid),.004f)+.5f); // a hole has a sharp edge up close
     const uint total = get_num_samples();
     // Each layer covers samples of its own choice, so what lies behind shows through in proportion.
     const float die = coreShuffle(in.position.xy+float2(float(facet%61u)*7.f,float(in.own%53u)*11.f),view.shutter.z);

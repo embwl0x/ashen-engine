@@ -71,10 +71,10 @@ struct Storage {
 struct Paint {
     Texture pictures[4];
     Buffer record;
-    int veil;                 // 0 solid, 1 with holes, 2 like gauze
+    int veil;                 // 0 solid, 1 with holes, 2 like gauze, 3 as its opacity says
 };
-struct PaintRecord { MTLResourceID pictures[4]; float numbers[16]; };
-static_assert(sizeof(PaintRecord) == 96);
+struct PaintRecord { MTLResourceID pictures[4]; float numbers[20]; };
+static_assert(sizeof(PaintRecord) == 112);
 
 // Pictures taken all round a figure. CoreWorn, CoreSeen and CoreWear in Core.metal.
 constexpr int wornMost = 40, wornSteps = 12;
@@ -1530,7 +1530,7 @@ extern "C" void *ashen_mesh_pose(void *handle, void *rest, const float *bones, s
     }
 }
 
-// Pictures for models: colour, finish, normals and glow, each 8-bit RGBA or null, and 16 numbers.
+// Pictures for models: colour, finish, normals and glow, each 8-bit RGBA or null, and 20 numbers.
 extern "C" void *ashen_paint_create(void *handle, const uint8_t *const *pixels, const unsigned *sizes, const float *numbers,
                                     char *error, size_t length) {
     @autoreleasepool {
