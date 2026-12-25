@@ -1757,6 +1757,7 @@ void main() {
 }
 
 //// air.frag
+uniform float tubeStride;
 // Dust in the air shows the light on its way: beams under a lamp, shafts of sun past
 // a window frame. Each sample looks at one place on the way for every light. The
 // places move along through the exposure and add up to the whole beam.
@@ -1799,12 +1800,16 @@ void main() {
             sum += sun * (.25 * full * (1.0 - gather * gather) / pow(1.0 + gather * gather - 2.0 * gather * c, 1.5)) * corePlainSun(eye + way * s);
         // Lamps. The places gather where a lamp is near, so its light needs no weighing.
         float total = 0.0, chance = 0.0, dice = coreShuffle(at + 53.0, turn);
+        int scattering = 0;
         vec3 drawn = vec3(0.0), place = eye;
         int target = 0;
         for (int i = 0; i < int(view.room.x); ++i) {
             CoreLamp lamp = view.lamps[i];
             if (lamp.energy.w <= 0.0) continue;
-            vec3 q = mix(view.localLampEnds[2*i].xyz, view.localLampEnds[2*i+1].xyz, fract(share * 7.0 + float(i) * .37));
+            // Lamps with air disabled must not shift a tube's sample pattern.
+            float tube = fract(share * tubeStride + float(scattering) * .37);
+            ++scattering;
+            vec3 q = mix(view.localLampEnds[2*i].xyz, view.localLampEnds[2*i+1].xyz, tube);
             vec3 m = q - eye;
             // Measure distance from the closest point on the ray to the lamp.
             // With a distant eye the two terms of the cone discriminant can
