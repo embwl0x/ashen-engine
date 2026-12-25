@@ -752,6 +752,30 @@ class ScreenLighting(unittest.TestCase):
                     self.assertLess(np.abs(draw(k) - reference).mean(), .005)
                 self.assertEqual(r.ctx.error, "GL_NO_ERROR")
 
+    def test_sun_shadows_keep_detail_far_from_origin(self):
+        from ashen_core import Renderer
+        from studio.direct import Stage
+
+        def draw(k):
+            s = Stage(0, 1)
+            s.camera((k, k-1, k+.5), (k, k, k+.125), 44, near=.015625, far=32)
+            s.light(direction=(-.65, -.4, .6), power=2.8, ambient=.2, fog=0)
+            s.add("box", "#d3c4af", (k, k, k-.125), (2, 2, .125), roughness=.75)
+            for j in range(-4, 5):
+                s.add("box", "#417a94", (k+j*.125, k+.25, k), (.03125, .0625, .3125), roughness=.45)
+            s.add("sphere", "#cf592a", (k-.1875, k-.125, k+.15625), .15625, roughness=.29, metallic=.12)
+            s.add("box", "#ad8152", (k+.125, k-.125, k), (.15625, .15625, .1875), roughness=.5)
+            return r.render(s.scene, s.view, shadows=True).astype(int)
+
+        for mode in ("raster", "gi"):
+            with self.subTest(mode=mode), Renderer(160, 90, 256, 1, lighting=mode, gi_samples=2,
+                                                   bloom=0, subframes=4) as r:
+                reference = draw(0)
+                # The close maps still snap to whole texels in world space.
+                for k in (262144, -262144):
+                    self.assertLess(np.abs(draw(k) - reference).mean(), .4)
+                self.assertEqual(r.ctx.error, "GL_NO_ERROR")
+
     def test_local_lamps_and_shadow_maps_move_with_camera(self):
         from ashen_core import Renderer
         from studio.direct import Stage

@@ -45,7 +45,7 @@ SCREEN = {"light": ("screen.vert", "light.frag"), "ao": ("screen.vert", "ao.frag
           "gi": ("screen.vert", "gi.frag"), "compose": ("screen.vert", "compose.frag")}
 SHARED = {"ssr.frag": ("trace",), "gi.frag": ("trace",), "air.frag": ("shadows",), "surface.frag": ("shadows", "thickness", "trace", "looking")}
 LAMPS, ROW, ROWS = 64, 8, 6  # lamps in a scene, and the lamp maps in one picture
-VIEW_VECTORS = 360 + 3 * LAMPS + 1
+VIEW_VECTORS = 360 + 3 * LAMPS + 2
 VERTEX = "3f 3f 3f 3f 1f 1f 1f 1f"
 ATTRIBUTES = ("point", "normal", "albedo", "finish", "reflection", "emission", "tag", "optics")
 LOCAL = " 3f", ("local",)  # only for a hook that reads in.local
@@ -653,11 +653,13 @@ class Renderer:
             # Keep the world-space lamp slots for custom hooks and air.
             values[359, :3] = area[:3] - origin
             if shades[1]:
-                values[360+2*LAMPS:, :3] = shade[:, :3] - origin
+                values[360+2*LAMPS:-1, :3] = shade[:, :3] - origin
             if len(lamps):
                 ends = lamps[:, :2, :3].reshape(-1, 3)
                 values[360:360+len(ends), :3] = ends - origin
             values[8:12] = light.T
+            # Keep the world matrix for air and custom shaders.
+            values[-1] = light[:, 3] + light[:, :3] @ origin
             values[12:22] = [
                 (*position, plane), (*direction, scene.sun.power), (*color, scene.ambient),
                 (*horizon, scene.fog), (*zenith, scene.surface_time),
@@ -834,6 +836,14 @@ class Renderer:
             self.shadow_target.use()
             if not reuse:
                 self.shadow_target.clear(0, 0, 0, 0, depth=1)
+            # Anchor the caster map to the scene so the same map can serve
+            # moving cameras, reflected views and consecutive lens samples.
+            origin = np.zeros(3)
+            if "casterOrigin" in self.programs["caster"]:
+                centre = (sun.low.astype(float) + sun.high) * .5
+                origin = np.rint(centre / 16) * 16
+            projection = light.copy()
+            projection[:, 3] += light[:, :3] @ origin
             for tile, k in enumerate(slots):
                 level = levels[k]
                 if not level[0]:
@@ -844,7 +854,7 @@ class Renderer:
                 ctx.viewport = (tile*size, 0, size, size) if row else (size*(k & 1), size*(k >> 1), size, size)
                 if reuse:
                     self.shadow_target.clear(depth=1, viewport=ctx.viewport)
-                self._cast(geometry, geometry.casts, (within >> k & 1) > 0, light, level)
+                self._cast(geometry, geometry.casts, (within >> k & 1) > 0, projection, level, origin=origin)
             self._light = light, levels, within
             self._sun_slots = slots
             if row:

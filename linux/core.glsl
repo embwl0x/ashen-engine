@@ -62,6 +62,7 @@ layout(std140) uniform CoreView {
     vec4 localArea;
     vec4 localLampEnds[128]; // two camera-relative endpoints per lamp
     vec4 localShade[65];
+    vec4 localSunOffset;
 } view;
 
 //// fragment
@@ -685,7 +686,6 @@ void main() {
         tint = albedo;
         glow = emission;
     }
-    vec4 p = vec4(at, 1.0);
     vCameraPoint = at - view.cameraOrigin.xyz;
     // Only distant poses bind the low bits. Add them after subtracting the origin.
     if (view.cameraOrigin.w > 0.0) vCameraPoint += pointError;
@@ -701,7 +701,7 @@ void main() {
     vWrap = wrap;
     vInk = vec4(pow(ink.rgb, vec3(2.2)), ink.a);
 #endif
-    vLightClip = view.sunMatrix * p;
+    vLightClip = view.sunMatrix * vec4(vCameraPoint, 0.0) + view.localSunOffset;
     gl_Position = view.localCamera * vec4(vCameraPoint, 1.0);
 }
 
