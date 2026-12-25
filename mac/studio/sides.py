@@ -30,9 +30,14 @@ def pictures_in(folder):
     return sorted(p for p in folder.iterdir() if p.is_file() and p.suffix.lower() in KINDS and not p.name.startswith(".") and not re.search(r"contact.?sheet|thumbnail|preview|\d.?views?", p.name, re.I))
 
 
+def shown(stem):
+    """The side a name says. One from straight above needs to say none."""
+    return 0. if (a := side_of(stem)) is None and tip_of(stem) > 80 else a
+
+
 def given(folder):
     """The pictures of a folder when they show one thing from all round, by the sides in their names. None when they do not."""
-    files = [p for p in pictures_in(folder) if not p.name.startswith(touch.START)]; sides = {p: side_of(p.stem) for p in files}; told = {round(turned(a)/20) % 18 for a in sides.values() if a is not None}
+    files = [p for p in pictures_in(folder) if not p.name.startswith(touch.START)]; sides = {p: shown(p.stem) for p in files}; told = {round(turned(a)/20) % 18 for a in sides.values() if a is not None}
     # A few pictures count when every name says a side. One alone has to say it as a word of its own, or background.jpg would be the back of someone.
     return sides if len(told) > 3 and sum(a is not None for a in sides.values()) >= .7*len(files) or told and None not in sides.values() and (len(told) > 1 or re.search(rf"(?<![a-z])({'|'.join(WORDS)})(?![a-z])", files[0].stem.lower())) else None
 
@@ -94,11 +99,11 @@ def armless(pictures, names):
 
 
 def sided(here, name):
-    """The side a new picture shows. One drawn over a view of Ashen's own has the side of that view, and one from straight above needs no saying."""
+    """The side a new picture shows. One drawn over a view of Ashen's own has the side of that view."""
     if name.startswith(touch.START):
         if (c := touch.camera(here, name)) is None: raise Problem("picture", f"{name} is not the name of a view to draw over. Give what you had drawn the name in `save_as`, or another one that says its side")
         return float(c["side"])
-    return 0. if (a := side_of(Path(name).stem)) is None and tip_of(Path(name).stem) > 80 else a
+    return shown(Path(name).stem)
 
 
 def key(here, reading):
@@ -149,12 +154,12 @@ def close_to(im):
 def beside(name, figure, here, moves):
     """Every whole picture over the figure from the same side, the head large beside its pictures, the arms raised as seen from all round, then the figure in motion."""
     from .figures import stage, views
-    from .render import render
+    from .render import glimpse
     from .scene import Shot
     some = sorted((q for q in figure.pictures if not q["close"] and not q.get("above")), key=lambda q: q["side"]); some = [some[i] for i in np.unique(np.linspace(0, len(some)-1, min(6, len(some))).round().astype(int))]
     plan = stage(name, figure, [{"life": 0} for _ in some]); far = -plan["camera"]["eye"][1]
     for i, q in enumerate(some): item = plan["objects"][f"figure_{i}"]; item["rotation"] = [0, 0, q["side"]-float(np.degrees(np.arctan2(item["position"][0], far)))]      # turned so the lens sees exactly that side
-    take = render(Shot(plan), "preview", {"at": 0, "size": "hd", "quality": "film"}, "0"*20); drawn = close_to(Image.open(take["file"]).convert("RGB"))
+    drawn = close_to(glimpse(Shot(plan), at=0, size="hd", quality="film"))
     wide = drawn.width/len(some); shown = [ImageOps.contain(Image.open(here/"around"/q["name"]).convert("RGB"), (int(wide)-6, 600)) for q in some]; top = Image.new("RGB", (drawn.width, max(i.height for i in shown)+26)); d = ImageDraw.Draw(top)
     for i, (q, im) in enumerate(zip(some, shown)): top.paste(im, (int((i+.5)*wide-im.width/2), 0)); n = Path(q["name"]).stem; d.text(((i+.5)*wide, top.height-6), f"{n if len(n) < 20 else n[:8]+'..'+n[-9:]}, {q['side']:.0f}°", font=font(15, n), fill="white", anchor="mb")
     def drawn_at(spots, step, high, at=0, part=(0, 1)):
@@ -162,7 +167,7 @@ def beside(name, figure, here, moves):
         plan = stage(name, figure, spots); [o.update(position=[round((i-(len(spots)-1)/2)*step, 4), *o["position"][1:]]) for i, (o, q) in enumerate(zip((plan["objects"][f"figure_{i}"] for i in range(len(spots))), spots))]
         far = float(len(spots)*step/(16/9)/2/np.tan(np.radians(6))); z = round(high*figure.height, 4); plan["camera"].update(eye=[0, round(-far, 4), z], target=[0, 0, z], fov=12)
         for i, q in enumerate(spots): plan["objects"][f"figure_{i}"]["rotation"] = [0, 0, q["rotation"][2]-float(np.degrees(np.arctan2((i-(len(spots)-1)/2)*step, far)))]
-        im = Image.open(render(Shot(plan), "preview", {"at": at, "size": "hd", "quality": "film"}, "0"*20)["file"]).convert("RGB"); return im.crop((0, int(im.height*part[0]), im.width, int(im.height*part[1])))
+        im = glimpse(Shot(plan), at=at, size="hd", quality="film"); return im.crop((0, int(im.height*part[0]), im.width, int(im.height*part[1])))
     def named(im, said):
         d = ImageDraw.Draw(im); [d.text((im.width*(i+.5)/len(said), im.height-8), s, font=font(17), fill="white", stroke_width=3, stroke_fill="black", anchor="mb") for i, s in enumerate(said)]; return im
     rows = [top, drawn]
