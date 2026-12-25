@@ -164,6 +164,33 @@ class RealMovies(Fresh):
             np.testing.assert_array_equal(reel.at(info["seconds"]+.002), full_rgb[0])
             self.assertEqual(look.call_count, 1)
 
+    def test_watch_uses_source_neighbours_and_elapsed_black_time(self):
+        from PIL import Image
+        from studio import watch
+        encode.ffmpeg()
+        movie = self.folder / "watch.mp4"
+        frames = np.full((48, 36, 64, 3), 120, np.uint8)
+        frames[5:10] = 0       # 5 slow frames, 375 ms
+        frames[25:35] = 0      # 10 fast frames, 83 ms
+        frames[35:] = np.arange(1, 14)[:, None, None, None]*16
+        media.run(["-f", "rawvideo", "-pix_fmt", "rgb24", "-s", "64x36", "-framerate", 120,
+                   "-i", "pipe:0", "-vf", "setpts='if(lt(N,23),N*9,188+N)'",
+                   "-fps_mode", "passthrough", "-c:v", "libx264", "-bf", 0, movie],
+                  input=frames.tobytes())
+        reel = watch.Reel(movie)
+        shots = [dict(name="slow", start=0, end=211/120, fade=0),
+                 dict(name="fast", start=211/120, end=reel.seconds, fade=0)]
+        found = watch.pictures(reel, shots, [], 0)
+        black = [(f["shot"], f["at"]) for f in found if f["id"].endswith(" black")]
+        self.assertEqual(black, [("slow", .375)])
+
+        look = self.folder / "near.png"
+        watch.close(movie, look, at=228/120+.001)
+        with Image.open(look) as image:
+            centers = [image.getpixel((320+640*(i%3), 180+360*(i//3))) for i in range(9)]
+        expected = [f[18, 32] for f in media.frames(movie, 64, 36)]
+        np.testing.assert_allclose(centers, expected[36:45], atol=2)
+
     def test_join_preserves_frames_with_different_track_clocks(self):
         def decoded(path):
             return media.run(["-i", path, "-map", "0:v:0", "-fps_mode", "passthrough",
