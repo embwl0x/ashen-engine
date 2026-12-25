@@ -5,11 +5,9 @@ MATERIAL, SURFACE and POST. They are translated to GLSL here: Metal vector and m
 literal suffixes, in.field and image.read. A shot can instead supply GLSL_COMMON,
 GLSL_SKY, GLSL_MOVE, GLSL_MATERIAL, GLSL_SURFACE or GLSL_POST, which are used as written on Linux.
 """
-from contextlib import redirect_stdout
 import importlib.util
 from pathlib import Path
 import re
-import sys
 
 _MAC = Path(__file__).resolve().parents[3] / "mac" / "studio" / "direct.py"
 _spec = importlib.util.spec_from_file_location("studio.metal_direct", _MAC)
@@ -79,29 +77,6 @@ def shader(module, core_text=None):
 
 
 class Script(_metal.Script):
-    def __init__(self, path, *, sound=False):
-        if path == "-":
-            filename = "<shot.py>"
-            self.text = sys.stdin.buffer.read()
-        else:
-            file = Path(path).resolve(strict=True)
-            if file.suffix != ".py":
-                raise ValueError("Pass a trusted .py shot")
-            filename = str(file)
-            self.text = file.read_bytes()
-            if str(file.parent) not in sys.path:
-                sys.path.append(str(file.parent))       # a shot can import what lies beside it
-        module = {"__file__": filename, "__name__": "__shot__"}
-        with redirect_stdout(sys.stderr):
-            exec(compile(self.text, filename, "exec"), module)
-        self.build = module.get("build")
-        self.score = module.get("score")
-        self.soundtrack = module.get("SOUNDTRACK")
-        if sound:
-            return
-        if not callable(self.build):
-            raise ValueError("Define build(s, t) in your shot")
-        self.data = dict(duration=module.get("DURATION", 4), aspect=module.get("ASPECT", "wide"))
-        if not 0 < self.data["duration"] <= 3600 or self.data["aspect"] not in ("wide", "square", "portrait"):
-            raise ValueError("Use 0 < DURATION <= 3600 and wide, square or portrait ASPECT")
-        self.source = shader(module).encode()
+    @staticmethod
+    def shader(module):
+        return shader(module).encode()

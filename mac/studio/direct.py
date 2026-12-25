@@ -46,7 +46,7 @@ class Placed(Instance):
 
 
 class Stage:
-    def __init__(self, t, duration, grip):
+    def __init__(self, t, duration, grip=lambda name: None):
         self.t = t
         self.duration = duration
         self.grip = grip                                # how everybody holds things through the shot, by name
@@ -367,10 +367,14 @@ class Script:
         cuts = module.get("CUTS")
         if isinstance(cuts, (list, tuple)) and cuts and all(isinstance(at, (int, float)) for at in cuts):
             self.data["cuts"] = [{"at": float(at), "view": "camera"} for at in sorted(cuts) if 0 < at < self.data["duration"]]
+        self.source, self.grips = self.shader(module), {}
+
+    @staticmethod
+    def shader(module):
+        """The shader with the shot's own hooks in it, or None for the plain one."""
         hooks = ("COMMON", "SKY", "MOVE", "MATERIAL", "SURFACE", "POST")
-        self.source, self.grips = None, {}
         if not any(module.get(name) for name in hooks):
-            return
+            return None
         shader = CORE.read_text()
         for name in hooks:
             body = module.get(name, "")
@@ -385,7 +389,7 @@ class Script:
             shader = shader.replace("// ASHEN_" + name, f'\n#line 1 "{name}"\n{body}\n#line 1 "Core.metal"')
         if any(re.search(r"\bclear\b", module.get(name) or "") for name in ("MATERIAL", "SURFACE")):
             shader += "\n// ASHEN_VEILED\n"                      # the host draws the depth of what light can pass through with care
-        self.source = shader.encode()
+        return shader.encode()
 
     def grip(self, name):
         """How a character holds things through this shot. Asked about another moment, the shot is built up to that character."""

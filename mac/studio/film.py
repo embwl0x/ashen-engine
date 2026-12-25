@@ -87,23 +87,47 @@ class Seen:
     """Every file this process reads, noticed as Python opens it."""
 
     def __init__(self):
-        self.read, self.wrote = set(), set()
+        self.first, self.wrote = {}, set()                   # each file as it was when it was opened first
         sys.addaudithook(self.notice)
+
+    def add(self, path):
+        path = os.path.abspath(os.fsdecode(path))
+        if self.first.get(path) is None:
+            self.first[path] = stamp(path)
 
     def notice(self, event, args):
         if event == "open" and isinstance(args[0], (str, bytes, os.PathLike)):
             mode, flags = args[1], args[2] or 0
             writes = any(c in mode for c in "wax+") if isinstance(mode, str) else flags & (os.O_WRONLY | os.O_RDWR)
-            (self.wrote if writes else self.read).add(os.fsdecode(args[0]))
+            if writes:
+                self.wrote.add(os.path.abspath(os.fsdecode(args[0])))
+            else:
+                self.add(args[0])
         elif event == "ctypes.dlopen" and isinstance(args[0], str):
-            self.read.add(args[0])
+            self.add(args[0])
+        elif event == "os.rename" and isinstance(args[1], (str, bytes, os.PathLike)):      # written by this process itself
+            self.first.pop(os.path.abspath(os.fsdecode(args[1])), None)
 
     def files(self):
-        found = {os.path.abspath(p) for p in list(self.read)}-{os.path.abspath(p) for p in list(self.wrote)}
-        found |= {os.path.abspath(m.__file__) for m in list(sys.modules.values()) if getattr(m, "__file__", None)}
+        for m in list(sys.modules.values()):
+            if getattr(m, "__file__", None):
+                self.add(m.__file__)
+        found = set(self.first)-self.wrote
         away = tuple(str(Path(p).resolve())+os.sep for p in (sys.prefix, sys.base_prefix))+("/dev/", "/proc/", "/sys/", "/System/", "/usr/", "/Library/", "/private/var/", BROUGHT)
         return sorted(p for p in found if not p.endswith(".pyc") and not p.startswith(away) and not os.path.realpath(p).startswith(away)
                       and not os.path.isdir(p))
+
+    def marks(self, files, folder):
+        """What the files held when they were opened. One that somebody saved since counts as another, so the next run draws again."""
+        return {short(p, folder): mark(p) if self.first.get(p) in (None, stamp(p)) else "changed" for p in files}
+
+
+def stamp(path):
+    try:
+        s = os.stat(path)
+        return s.st_size, s.st_mtime_ns
+    except (OSError, ValueError):
+        return None
 
 
 def mark(path, known={}):
@@ -156,7 +180,8 @@ def tell(file):
 
 def length(file):
     from .direct import Script
-    print(json.dumps(list(Script(file).data.values())))
+    data = Script(file).data
+    print(json.dumps([data["duration"], data["aspect"]]))
 
 
 def watched(data, want, chosen=False):
@@ -341,6 +366,7 @@ class Film:
         whole = self.folder/(stem+(".mov" if codec == "prores" else ".mp4"))
         small_ones = {word: self.folder/f"{stem}-{word}.mp4" for word in ("share", "phone")}
         self.movie, self.copies = (whole, small_ones) if final else (self.folder/"draft.mp4", {})
+        self.sheet = self.folder/("look-final.jpg" if final else "look.jpg")
         for out in (self.movie, whole, *small_ones.values()):
             if any(out.resolve() == Path(f).resolve() for f in (*self.heard, *(s["file"] for s in self.shots if "file" in s))):
                 raise Problem("film", f"The film itself will be {out.name}, and it uses a file of that name. Rename that file")
@@ -430,7 +456,10 @@ class Film:
             look.setdefault("lighting", "raster")
             # As much blur as the full size, from fewer samples. Where the GPU makes them between two poses, many cost little.
             swept = hasattr(Renderer, "sweep")
-            look.update(subframes=min(12 if swept and look["lighting"] == "raster" else 4, look.get("subframes", PRESETS[look["quality"]].get("subframes", 1))), scale="native")
+            many = look.get("subframes", PRESETS[look["quality"]].get("subframes"))
+            if many:                                  # a lens or a shutter without a number takes the few it needs
+                look["subframes"] = min(12 if swept and look["lighting"] == "raster" else 4, many)
+            look["scale"] = "native"
             if not swept:
                 look["shutter"] = 0
             if look["lighting"] == "gi":
@@ -484,7 +513,7 @@ class Film:
         if self.full["high"] > self.full["wide"] and any(lists):
             with suppress(ValueError):                    # check() says what is wrong with a title
                 laid = iter(alike([_title(t) for one in lists for t in one], self.full["wide"], self.full["high"]))
-                return [[{**t, **{k: v for k, v in dict(text=f["text"], size=round(f["size"], 5)).items() if v != t.get(k, .05)}} for t, f in zip(one, laid)] for one in lists]
+                return [[t if (f["text"], f["size"]) == (t["text"], t.get("size", .05)) else {**t, "laid": {"text": f["text"], "size": round(f["size"], 6)}} for t, f in zip(one, laid)] for one in lists]
         return lists
 
     def words(self, start, frames):
@@ -544,17 +573,28 @@ def helper():
             task = json.loads(line)
             if "draws" in task:
                 job, (w, h) = task, task["size"]
-                draws = [next((d for q, d in ready if q == one), None) or _Drawn(one, job, open_) for one in job["draws"]]
+                draws = []
+                for one in job["draws"]:              # each stands for one layer, also where a shot blends into itself
+                    k = next((k for k, (q, _) in enumerate(ready) if q == one), None)
+                    draws.append(_Drawn(one, job, open_) if k is None else ready.pop(k)[1])
                 ready = list(zip(job["draws"], draws))
+                for d in draws:
+                    if d.file:
+                        seen.add(d.file)
+                seen.files()
                 said(ready=True)
                 continue
             file, start = Path(task["file"]), time.time()
             hdr = job["codec"] == "hdr"
             file.with_suffix(".json").unlink(missing_ok=True)
-            with whole(file) as new, live.Live(doing="piece", folder=str(file.parent.parent), piece=task["key"], frames=task["frames"], fps=job["fps"], width=w, height=h) as now:
+            new = file.parent/WORK/file.name
+            new.unlink(missing_ok=True)
+            with live.Live(doing="piece", folder=str(file.parent.parent), piece=task["key"], frames=task["frames"], fps=job["fps"], width=w, height=h) as now:
                 stream(new, now(lambda t: _blend(draws, task, round(t*job["fps"]), job["fps"], hdr)), task["frames"], job["fps"], w, h, **_codec(job["codec"]))
-            files = [*(f for f in seen.files() if not Path(f).is_relative_to(file.parent)), *(d.file for d in draws if d.file)]
-            write(file.with_suffix(".json"), {"frames": task["frames"], "seconds": round(time.time()-start, 2), "from": {short(p, file.parent.parent): mark(p) for p in files}})
+            os.replace(new, file)
+            own = {os.path.abspath(d.file) for d in draws if d.file}
+            files = [f for f in seen.files() if f in own or not Path(f).is_relative_to(file.parent)]
+            write(file.with_suffix(".json"), {"frames": task["frames"], "seconds": round(time.time()-start, 2), "from": seen.marks(files, file.parent.parent)})
             said(done=task["key"], seconds=time.time()-start)
     except Exception as exc:
         from .agent import failure
@@ -629,7 +669,8 @@ class _Drawn:
 
 
 def _title(one):
-    return title(**{k: tuple(v) if isinstance(v, list) else v for k, v in one.items() if k not in ("at", "seconds", "fade", "show")})
+    told = title(**{k: tuple(v) if isinstance(v, list) else v for k, v in one.items() if k not in ("at", "seconds", "fade", "show", "laid")})
+    return dict(told, **one.get("laid", {}))
 
 
 def _fade(images, share, dim):
@@ -882,28 +923,55 @@ def track(film, plan, cues):
     from .watch import heavy, overall
     # As loud as films online, unless that asks for more than a quiet piece can bear. That goes by the mix at its normal
     # strength, so music or effects that are turned down stay down. What is turned up only moves ahead of the rest.
-    usual = whole
+    usual, edges = whole, np.cumsum([len(b) for b in whole])[:-1]      # a mix with clips comes in blocks of its own
     for part, level in ((parts[k], plan.get(k, 1)) for k in parts):
         if part and 0 < level < 1:
-            usual = [b+p*np.float32(1/level-1) for b, p in zip(usual, part)]
+            usual = [b+p*np.float32(1/level-1) for b, p in zip(usual, np.split(np.concatenate(part), edges))]
     loud = max(overall(heavy(mix, sound.RATE)) for mix in ((whole,) if usual is whole else (whole, usual)))
     lift = 10**(min(9, -14.5-loud)/20) if any(b.any() for b in whole) else 1
     return sound.limited(b*np.float32(lift) for b in whole)
 
 
+WORK = ".unfinished"                          # in `pieces`: what a run is making. Only the run that has lead.lock touches it
+SHEETS = ("look.jpg", "look-final.jpg", "near.jpg")
+
+
+def made_here(folder):
+    """The names of what Ashen put into the folder of a film, which can be somebody's own folder."""
+    if note := read(folder/".made.json"):
+        return set(note["files"])
+    # An older Ashen noted only its movies, in a folder that people delete. In takes/films the rest is Ashen's in any case.
+    older = read(folder/"pieces"/"made.json").get("files", [])
+    return {*older, "draft.mp4", *SHEETS} if older or folder.resolve().parent == FILMS.resolve() else set()
+
+
+def free(file):
+    """Stop where something stands that was not made here."""
+    if file.exists() and file.name not in made_here(file.parent):
+        raise Problem("film", f"{file} is already there and was not made here. Move or rename it")
+
+
+def publish(fresh, to):
+    """Put something finished into the folder of a film."""
+    with alone(to.parent/"pieces"/"made"):
+        free(to)
+        write(to.parent/".made.json", {"files": sorted({*made_here(to.parent), to.name})})
+        os.replace(fresh, to)
+    return str(to)
+
+
 def lead(folder, final, local, run):
-    """Draw, join and watch one film. Runs on by itself, so nobody has to wait for it. It was started with lead.lock
-    open, which says that it runs for as long as it does."""
+    """Draw, join and watch one film, as it is told on stdin. Runs on by itself, so nobody has to wait for it. It was
+    started with lead.lock open, which says that it runs for as long as it does."""
     folder, final = Path(folder), final == "final"
     work = folder/"pieces"
     signal.signal(signal.SIGTERM, lambda *_: (_ for _ in ()).throw(Stopped()))
     state = dict(run=run, pid=os.getpid(), final=final, began=time.time())
     note = work/("final.json" if final else "draft.json")
     try:
-        for old in (*work.glob("tmp*"), *work.glob(".m*-*")):             # half a piece, from a film that was stopped
-            if old.is_dir():
-                shutil.rmtree(old, ignore_errors=True)
-        film = Film(folder, final, local)
+        shutil.rmtree(work/WORK, ignore_errors=True)              # from a film that was stopped
+        (work/WORK).mkdir()
+        film = Film(folder, final, local, json.load(sys.stdin))
         state["film"] = plan_key(film)
         write(work/"now.json", state)
         film.check()
@@ -941,7 +1009,7 @@ def lead(folder, final, local, run):
                 old.unlink()
         seen = {note for _, _, note in glimpses(film)}
         for old in work.glob("seen-*.json"):
-            if old not in seen:
+            if re.fullmatch(r"seen-[0-9a-f]{20}", old.stem) and old not in seen:
                 old.unlink()
     except Stopped:
         pass
@@ -952,6 +1020,7 @@ def lead(folder, final, local, run):
         write(note, dict(run=run, film=state.get("film"), failed=failure(exc)))
     finally:
         live.sweep()
+        shutil.rmtree(work/WORK, ignore_errors=True)
         if read(work/"now.json").get("pid") == os.getpid():
             (work/"now.json").unlink(missing_ok=True)
 
@@ -962,28 +1031,28 @@ def plan_key(film):
 
 def finish(film, pieces, state, cues, plan):
     import media
+    from . import watch
     movie, work = film.movie, film.folder/"pieces"
     with redirect_stdout(sys.stderr):
         blocks = track(film, plan, cues)
-        fresh = work/("whole"+movie.suffix)
-        fresh.unlink(missing_ok=True)
+        fresh = work/WORK/movie.name
         media.join([p.file for p in pieces], fresh, blocks)
-    os.replace(fresh, movie)
-    files = dict(movie=str(movie))
+    files = dict(movie=publish(fresh, movie))
     if film.final:
         state["doing"] = "making copies"
         write(work/"now.json", state)
         files.update(copies(movie, film, media))
     state["doing"] = "watching"
     write(work/"now.json", state)
-    return dict(files, **review(film, film.folder/("look-final.jpg" if film.final else "look.jpg"), cues))
+    known = facts(film, cues)
+    told_ = watch.film(movie, work/WORK/film.sheet.name, **known)
+    return {**files, **told_, "look": publish(work/WORK/film.sheet.name, film.sheet), "known": known}
 
 
-def review(film, look, cues, movie=None):
-    """Watch a film with all that is known about it."""
-    from . import watch
-    return watch.film(movie or film.movie, look, shots=shown(film), cues=cues, silent=film.doc.get("sound") is False,
-                      fade_out=film.doc.get("fade_out", 0), title=film.doc.get("title", film.movie.stem), known=noticed(film))
+def facts(film, cues):
+    """What is known about a film before it is watched."""
+    return dict(shots=shown(film), cues=cues, silent=film.doc.get("sound") is False, fade_out=film.doc.get("fade_out", 0),
+                title=film.doc.get("title", film.movie.stem), known=noticed(film))
 
 
 def copies(movie, film, media):
@@ -995,7 +1064,7 @@ def copies(movie, film, media):
             made[word] = str(movie)                   # small enough as it is
             continue
         to = film.copies[word]
-        fresh = film.folder/"pieces"/to.name
+        fresh = film.folder/"pieces"/WORK/to.name
         for less in (1, 2/3, 1/2, 1/3):               # a long film fits when it is smaller, or not at all
             fresh.unlink(missing_ok=True)
             try:
@@ -1004,8 +1073,7 @@ def copies(movie, film, media):
                 if exc.path != "megabytes":
                     raise
                 continue
-            os.replace(fresh, to)
-            made[word] = str(to)
+            made[word] = publish(fresh, to)
             break
     return made
 
@@ -1022,15 +1090,16 @@ def begin(film, key):
     work, run, final = film.folder/"pieces", os.urandom(6).hex(), film.final
     lock = hold(work/"lead.lock", film.folder.name, 20)
     try:
-        mine = read(work/"made.json").get("files", [])
-        for out in (film.movie, *film.copies.values()):
-            if out.exists() and out.name not in mine and out.name != "draft.mp4":
-                raise Problem("film", f"{out} is already there and was not made here. Move or rename it")
-        write(work/"made.json", {"run": run, "files": sorted({*mine, film.movie.name, *(c.name for c in film.copies.values())})})
+        for out in (film.movie, film.sheet, *film.copies.values()):
+            free(out)
+        write(work/"last.json", {"run": run})
         for old in (noted(film), work/"now.json"):
             old.unlink(missing_ok=True)
-        with (work/"lead.txt").open("w") as log:
-            lead_ = subprocess.Popen(python(f"lead; lead({str(film.folder)!r}, {'final' if final else 'draft'!r}, {film.local}, {run!r})"), stdin=subprocess.DEVNULL,
+        # It draws the list as it was checked, whatever somebody writes there from now on.
+        with (work/"lead.txt").open("w") as log, tempfile.TemporaryFile("w+") as listed:
+            json.dump(film.doc, listed)
+            listed.seek(0)
+            lead_ = subprocess.Popen(python(f"lead; lead({str(film.folder)!r}, {'final' if final else 'draft'!r}, {film.local}, {run!r})"), stdin=listed,
                                      stdout=log, stderr=log, start_new_session=True, pass_fds=[lock.fileno()])
         write(work/"now.json", dict(run=run, pid=lead_.pid, final=final, film=key, began=time.time(), doing="starting"))
     finally:
@@ -1073,23 +1142,31 @@ def current(film):
         return done
 
 
-def gallery(name):
-    """The folder of pictures a name stands for, or None. A film that already goes by a plain name comes first."""
+def gallery(name, listing=False):
+    """The folder of pictures a name stands for, or None. A film that already goes by a plain name comes first, and so
+    does a list of shots for a folder that has no film of its pictures yet."""
     path = Path(name).expanduser()
+    if listing and not (_shown_as(path)/"film.json").is_file():
+        return None
     if path.is_dir() and not (path/"film.json").is_file() and pictures_in(path)[0] and (
             "/" in name or not any((home/name/"film.json").is_file() for home in (FILMS, ROOT/"examples"))):
         return path.resolve()
 
 
-def place(name, local=True):
+def _shown_as(pictures):
+    """Where the film of a folder of pictures lies. The pictures stay alone."""
+    return FILMS/slug(pictures.resolve().name, "pictures", 47, capitals=True)
+
+
+def place(name, local=True, listing=False):
     """The folder of a film, from its name, its folder or its film.json."""
     path = Path(name).expanduser()
     if not local:
         pass
     elif path.name == "film.json":
         return path.resolve().parent
-    elif given := gallery(name):                              # pictures stay alone, and their film gets a folder of its own
-        return FILMS/slug(given.name, "pictures", 47, capitals=True)
+    elif given := gallery(name, listing):
+        return _shown_as(given)
     elif path.is_dir() and ("/" in name or (path/"film.json").is_file()):
         return path.resolve()
     if not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9_-]{0,47}", name):
@@ -1103,8 +1180,9 @@ def advance(name, change=None, final=False, near=None, wait=None, stop=False, wa
     """Take a film one step further. Every answer has the same fields. Without `begins` it only says how the film stands."""
     from .agent import merge, second
     local = way == "cli"
-    folder = place(name, local)
-    given = gallery(name) if local else None
+    listing = isinstance((change or {}).get("shots"), list)
+    folder = place(name, local, listing)
+    given = gallery(name, listing) if local else None
     name = folder.name if given else name
     call = {"film": name}
 
@@ -1132,7 +1210,7 @@ def advance(name, change=None, final=False, near=None, wait=None, stop=False, wa
     until, patience = time.time()+(wait if wait is not None else 40 if way == "mcp" else 90), 30 if way == "mcp" else 600
     run = done = older = None
     fresh = started = False
-    asked = final
+    asked, wanted = final, None
     with alone(work/"film", patience):                       # whoever changes, starts or stops a film does it by itself
         now = running(folder)
         if stop and now:
@@ -1154,13 +1232,16 @@ def advance(name, change=None, final=False, near=None, wait=None, stop=False, wa
         else:
             film = Film(folder, final, local)
         if film.shots and near is None and not stop:
+            soon = time.time()+2
+            while (waited := taken(work/"wanted.lock", shared=True)) and not now and begins and time.time() < soon:
+                time.sleep(.05)                               # a full size was just finished, and whoever waited for it reads what came of it
             if asked:                                         # held until this returns, so that a change of somebody else lets the full size finish
                 wanted = (work/"wanted.lock").open("ab")
                 fcntl.flock(wanted, fcntl.LOCK_SH)
             if now:
-                full = Film(folder, True, local) if now.get("final") and not final else None
+                full = Film(folder, True, local, film.doc) if now.get("final") else None
                 same = now.get("film") == plan_key(full or film)
-                if full and (same or not change or taken(work/"wanted.lock", shared=True)):      # only final itself stops a full size, or a change that nobody waits against
+                if full and (same or waited or not (change or asked)):      # nothing stops a full size that somebody waits for
                     film, final, older = full, True, not same
                 elif full or not same:
                     if begins:
@@ -1199,8 +1280,9 @@ def advance(name, change=None, final=False, near=None, wait=None, stop=False, wa
         if shot is None and second(str(near)) is None:
             raise Problem("near", "Give a second of the film or a shot: "+", ".join(s["name"] for s in answer["shots"]))
         look = folder/"near.jpg"
-        with whole(look) as new:
+        with whole(work/"near.jpg") as new:
             watch.close(movie, new, shot=shot, at=None if shot else second(str(near)))
+        publish(work/"near.jpg", look)
         return dict(answer, look=str(look), do="Look at the picture, change what is wrong and run next.", next=go(**more))
 
     if not (done or run):
@@ -1218,7 +1300,7 @@ def advance(name, change=None, final=False, near=None, wait=None, stop=False, wa
                 time.sleep(.2)
             else:
                 with alone(work/"film", patience):            # so no run is about to start or to stop
-                    note, last = read(noted(film)), read(work/"made.json").get("run")
+                    note, last = read(noted(film)), read(work/"last.json").get("run")
                 if note.get("run") == run:
                     done = note
                 elif last != run:
@@ -1242,11 +1324,15 @@ def advance(name, change=None, final=False, near=None, wait=None, stop=False, wa
         drawing = dict(doing=now.get("doing", "starting"), drawn=now.get("drawn", 0), of=now.get("new", 0), **({"seconds_left": left} if left else {}))
         about = f", about {max(1, round(left/60))} min left" if left else ""
         if older:
-            return dict(answer, drawing=drawing, do=f"The full size is being drawn as the film was before its last change{about}. It is left to finish{' for whoever waits for it' if change else ''}, and after that next draws the change. To draw the change now, run stop first.",
-                        next=go(), stop=go(stop=True))
+            return dict(answer, drawing=drawing, do=f"The full size is being drawn as the film was before its last change{about}. It is left to finish{' for whoever waits for it' if waited else ''}, and after that next draws the change. To draw the change now, run stop first.",
+                        next=go(**({"final": True} if asked else {})), stop=go(stop=True))
         return dict(answer, drawing=drawing, do=("The full size is being drawn. " if final else "")+f"It goes on drawing by itself{about}. Run next to see how far it is.", next=go(**more))
     if "stopped" in done:
         return dict(answer, do="This film was stopped by another run of Ashen while you waited. Finished pieces are kept, so next goes on from here.", next=go(**more))
+    if older and begins:                                      # now it is the turn of the film as it is
+        if wanted:
+            wanted.close()
+        return advance(name, final=asked, wait=max(0, until-time.time()), way=way)
     if "failed" in done:
         told(noted(film), done)
     if done["film"] != plan_key(film):
@@ -1291,14 +1377,13 @@ def latest(folder, local):
     return max(drawn, key=lambda f: f.movie.stat().st_mtime, default=None)
 
 
-def of(movie):
-    """The film a movie was drawn as, if its list of shots still lies beside it and is as long."""
-    if (movie.parent/"film.json").is_file():
-        with suppress(Problem, OSError):
-            import media
-            seconds = media.info(movie)["seconds"]
-            return next((f for f in (Film(movie.parent, final) for final in (False, True))
-                         if movie in (f.movie.resolve(), *(c.resolve() for c in f.copies.values())) and abs(f.seconds-seconds) < .2), None)
+def of(movie, seconds):
+    """What was known about a movie when it was drawn as a film. It was written down then, so nothing that lies beside
+    the movie is run."""
+    for note in (read(movie.parent/"pieces"/f"{size}.json") for size in ("final", "draft")):
+        known = note.get("known")
+        if known and movie.name in {Path(note[k]).name for k in ("movie", "share", "phone") if k in note} and abs(known["shots"][-1]["end"]-seconds) < .2:
+            return known
 
 
 def look(name, near=None, way="cli"):
@@ -1314,7 +1399,6 @@ def look(name, near=None, way="cli"):
         cues = [c for k in ("cues", "automatic_cues") for c in music.get(k, [])] if isinstance(music, dict) else []
     elif local and Path(name).suffix.lower() in (*MOVIES, ".mkv", ".webm", ".avi"):
         movie = Path(name).expanduser().resolve()
-        film = of(movie)
     else:
         film = latest(place(name, local), local)
         if not film:
@@ -1329,8 +1413,9 @@ def look(name, near=None, way="cli"):
             raise Problem("near", "Give a second of the movie, such as 6.4")
         watch.close(movie, folder/"near.jpg", at=at)
         return dict(answer, look=str(folder/"near.jpg"))
-    told_ = review(film, folder/"look.jpg", heard(film), movie) if film else watch.film(movie, folder/"look.jpg", cues=cues)
-    fine = film.doc.get("fine", []) if film else ()
+    known = of(movie, about["seconds"]) or film and facts(film, heard(film))
+    told_ = watch.film(movie, folder/"look.jpg", **(known or {"cues": cues}))
+    fine = read(movie.parent/"film.json").get("fine", []) if known else ()
     found = told_["found"] = [f for f in told_["found"] if f["id"] not in fine][:12]
     return dict(answer, **told_, do="Look at the sheet. "+(found[0]["what"]+" "+found[0]["fix"] if found else "Nothing stands out."))
 
@@ -1365,7 +1450,7 @@ def glance():
     end = words["from"]+words["seconds"]
     shot.data["duration"] = max(shot.data["duration"], end)
     found = look(shot, words["aspect"], words["from"], end).get("found", [])
-    write(words["note"], {"found": found, "from": {short(p, words["folder"]): mark(p) for p in files.files()}})
+    write(words["note"], {"found": found, "from": files.marks(files.files(), words["folder"])})
 
 
 def noticed(film):
