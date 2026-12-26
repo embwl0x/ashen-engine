@@ -394,7 +394,7 @@ def casting(settings,seed,color):
         style["who"] = who
     # Close trousers that hang clean under a jacket, or under a long coat.
     top = dict(like="work",length=58+40*coat,ease=2.4,flare=7*coat,folds=.6) if coat else \
-          "jacket" if get("tailored") else dict(like="work",ease=.75,length=53,pockets=0,opening=.2,collar=1.5,folds=.5)
+          "jacket" if get("tailored") else dict(like="work",ease=.75,length=53,sleeve=60,pockets=0,opening=.2,collar=1.5,folds=.5)
     style.setdefault("wear",[dict(like="jeans",ease=.55,folds=.3),top,*(["boots"] if coat else [])])
     if load:
         wear = style["wear"]
