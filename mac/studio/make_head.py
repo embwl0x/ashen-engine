@@ -1,4 +1,4 @@
-"""Pack the MIT ICT-FaceKit. Run python mac/studio/make_head.py PATH_TO_ICT_FACEKIT."""
+"""Run python mac/studio/make_head.py ICT-FaceKit mpfb2 to pack the MIT and CC0 shapes."""
 from pathlib import Path
 import sys
 import numpy as np
@@ -22,6 +22,63 @@ def shade(p,t):
     view = np.maximum(0,np.einsum("ijk,ik->ij",d,n))*np.maximum(0,-np.einsum("ijk,ijk->ij",d,n[i]))
     dark = (view*area[i]/(6*np.pi*r*r+area[i]+.001)).sum(1)
     return np.clip(1-1.12*dark,.045,1).astype("f2")
+
+
+def growth(b,root):
+    from scipy.interpolate import RBFInterpolator
+    from scipy.sparse import csr_matrix
+    import gzip
+    base = points(root/"3dobjs/base.obj")
+    def target(name):
+        with gzip.open(root/"targets"/(name+".target.gz")) as f:
+            rows = np.fromstring(f.read().decode(),sep=" ").reshape(-1,4)
+        d = np.zeros_like(base)
+        d[rows[:,0].astype(int)] = rows[:,[1,3,2]]*[1,-1,1]
+        return d
+    # The body weight targets stop at the neck. Carry the matching cheek and chin too.
+    fat = [target("head/head-fat-"+k)+.55*sum(target(f"cheek/{s}-cheek-volume-{k}") for s in "lr")
+           for k in ("decr","incr")]
+    fat[1] += .45*target("neck/neck-double-incr")
+    age = target("head/head-age-incr")
+    rows = []
+    for a in ("baby","child","young","old"):
+        for s in ("female","male"):
+            p = base+sum(target(f"macrodetails/{r}-{s}-{a}") for r in ("african","asian","caucasian"))/3
+            # The rig sets stature. Remove the common change of scale about the eyes.
+            eye = p[14598:14742].mean(0)
+            scale = (2.17/(p[881,2]-p[5171,2]))**.82
+            for muscle in ("min","average","max"):
+                for i,w in enumerate(("min","average","max")):
+                    d = target(f"macrodetails/universal-{s}-{a}-{muscle}muscle-{w}weight")
+                    q = (p+d-eye)*scale+(fat[0],0,fat[1])[i]+age*(a=="old")
+                    rows.append(q[:13380]*10-[0,6.98,0])
+    rows = np.array(rows)
+    rest = .28*rows[40]+.72*rows[49]
+    # Warp the neutral scans together at the midline, eye corners, lip, ear and cheek.
+    p = b-b[[21451,23021]].mean(0)-[0,8.55,0]
+    def marks(q,i,j):
+        return np.vstack((q[i],q[j],q[j]*[-1,1,1]))
+    x = marks(p,[10527,10294,8315,978,4857,1147,0,5518,966],[3742,3721,6213,8441,7036,6865,3360,3924])
+    y = marks(rest,[881,955,5243,136,5054,317,362,496,5171],[7821,7754,7167,7570,12359,12103,11710,7613])
+    q = p+RBFInterpolator(x,y-x,smoothing=.3)(p)
+    # Smooth nearest-surface residuals in the original volume so folded lips,
+    # teeth and tongue move together and the cornea stays inside the lids.
+    def field(a,b,k,r):
+        d,i = cKDTree(a).query(b,k)
+        w = np.exp((d[:,:1]**2-d*d)/(r*r))
+        return csr_matrix(((w/w.sum(1,keepdims=True)).ravel(),i.ravel(),np.arange(len(b)+1)*k),shape=(len(b),len(a)))
+    smooth = field(p[:11248],p,48,1.3)
+    for _ in range(3):
+        q += .58*(smooth@(field(rest,q[:11248],6,.42)@rest-q[:11248]))
+    fit = field(rest,q,84,1.23)
+    d = ((rows-rest)*np.clip((rest[:,2:3]+16)/6,0,1)).reshape(len(rows),-1)
+    u = np.linalg.eigh(d@d.T)[1][:,-10:]
+    v = (fit@(u.T@d).reshape(len(u.T),-1,3).transpose(1,0,2).reshape(len(rest),-1)).reshape(len(p),-1,3)
+    v = (smooth@v[:11248].reshape(11248,-1)).reshape(v.shape)
+    v *= np.clip((p[:,2:3]+16)/6,0,1)[:,:,None]
+    step = abs(v).max((0,2))/127
+    return dict(growth=np.rint(v/step[None,:,None]).transpose(1,0,2).astype("i1"),
+                ages=(u*step).reshape(4,2,3,3,-1).astype("f4"))
 
 
 if __name__=="__main__":
@@ -51,4 +108,5 @@ if __name__=="__main__":
         d = points(p)-b
         use = np.flatnonzero(abs(d).max(1)>.004)
         data[p.stem] = np.column_stack((use,np.rint(d[use]*4000))).astype("i2")
+    data.update(growth(b,Path(sys.argv[2])))
     np.savez_compressed(Path(__file__).with_name("head.npz"),**data)

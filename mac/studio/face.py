@@ -63,57 +63,34 @@ def skull(p,m,eyes=156.8):
     return q.T
 
 
-def head(p,m,eyes=156.8):
-    x,y,h = p.T
-    z,a,side = h-eyes,abs(x),np.tanh(x)
-    old,man = min(1,m["age"]),m["male"]
-    front = np.clip((-y-1)/4,0,1)
-    def near(at,up,r,s): return np.exp(-((a-at)/r)**2-((z-up)/s)**2)*front
-    dx,dy,dz = q = skull(p,m,eyes).T
-    ear = np.clip((a-5.95)/1.46,0,1)*np.exp(-((z+1)/4)**4-((y-.8)/2.25)**4)
-    dx += side*ear*(1.65*(m["flare"]-1)+.33*m["point"])
-    dz += ear*((z+1.5)*(m["ear"]-1)+m["point"]*np.clip((z+1)/2,0,1))
-    eye = near(3.12,0,2.32,1.66)
-    brow = near(3,1.82,2.54,.88)
-    dx += side*3.12*(m["spacing"]-m["width"])*eye
-    dz += ((a-3.12)*m["tilt"]+z*(m["open"]-1)+.55*side*m["asymmetry"])*eye
-    dz += ((m["arch"]-1)*(.56+.34*(a-3))-.28*man-.24*old)*brow
-    dy += .54*(m["orbit"]-1)*eye-.43*(m["ridge"]-1)*brow
-    dy += (.15*m["fold"]-.09)*near(3,.76-.08*(a-3)**2,1.52,.17)-.18*old*near(3,.94,1.8,.41)
-    bone = near(4.6,-2.16,2.64,2.35)
-    cheek = near(4,-4.65,2.16,2.22)
-    dx += side*(5.8*(m["cheeks"]-1)*bone+.72*m["full"]*cheek-.34*old*near(6,1,2,2.3))
-    dy -= 1.64*(m["cheekFront"]-1)*bone+.82*m["full"]*cheek
-    dz += 1.75*(m["cheekHeight"]-1)*bone-.66*old*cheek
-    nose = near(0,-3.48,2.2,1.55)
-    bridge = near(0,-1.3,1.12,2.2)
-    tip = near(0,-3.38,.94,1.02)
-    dx += x*((m["nose"]-1)*nose+(m["root"]-1)*bridge+.63*(m["wings"]-1)*near(1.22,-3.81,.82,.86))+m["asymmetry"]*nose
-    dy -= 1.6*(m["bridge"]-1)*bridge+1.34*(m["tip"]-1)*tip+.31*man*nose
-    dz -= (.35*old+.35*(m["tip"]-1))*nose
-    jaw = np.exp(-((z+7.5)/4.24)**2)*np.clip((2-y)/3,0,1)
-    chin = near(0,-10,3.56,1.94)
-    corner = near(4,-7.76,2.4,2)
-    dx += x*((m["jaw"]-1)*jaw+.39*(m["chinWidth"]-1)*chin)+side*(.24*old+.23*m["muscle"]+.26*m["full"])*corner
-    dy -= (m["bite"]-1)*near(0,-5.56,3.64,2.54)+1.7*(m["chinFront"]-1)*chin
-    dz += np.minimum(z,0)*.79*(m["length"]-1)*np.clip((2-y)/6,0,1)*np.clip((z+15)/4,0,1)
-    dz -= 1.27*(m["chin"]-1)*chin+(1.17*(m["angle"]-1)+.49*old)*corner
-    mouth = near(0,-6.6,3.86,1.52)
-    dx += x*(m["mouth"]-1)*mouth
-    dy -= .58*(m["lips"]-1)*mouth
-    dz += ((z+6.6)*(m["lips"]-1)+a*.61*m["smile"]+.39*x*m["asymmetry"])*mouth
-    return q.T
+WISH = {"woman":dict(male=0), "man":dict(male=1), "boy":dict(male=1,age=7), "girl":dict(male=0,age=7),
+        "heavy":dict(weight=1), "thin":dict(weight=-1), "tired eyes":dict(open=-1.25,arch=.45)}
+
+
+def condition(name):
+    from .schema import Problem
+    key,_,age = name.partition(" of ")
+    if key not in WISH or age and not age.isdecimal():
+        raise Problem("who.wish","Try boy of 7 or give measures such as {jaw:1.5}. See describe wish.")
+    return WISH[key]|(dict(age=int(age)) if age else {})
 
 
 def identity(w):
     """Colour is specified in sRGB. The blood also tints the thin places in complexion."""
+    wish = w.get("wish",{})
+    if isinstance(wish,str): wish = dict(like=wish)
+    if "like" in wish:
+        wish = condition(wish["like"])|{k:v for k,v in wish.items() if k!="like"}
+    for k in ("age","male","weight"):
+        if k in wish: w[k] = wish[k]
+    if wish: w["wish"] = {k:v for k,v in wish.items() if k not in ("age","male","weight")}
     seed,age,male = w["seed"],w["age"],w["male"]
     rng = np.random.default_rng([seed,71])
     skin,hair = w["skin"],w["hair"]
     young,old = np.clip([(18-age)/14,(age-34)/51],0,1)
     weight = w.get("weight",(w["build"]-1)*4+(w["waist"]-1)*2)
     if isinstance(weight,str): weight = -1 if weight in ("thin","low","small") else 1
-    if "weight" in w: w.update(build=1+.13*weight,waist=1+.18*weight)
+    if "weight" in w: w.update(weight=weight,build=1+.13*weight,waist=1+.18*weight)
     blood = skin.setdefault("blood",round(rng.uniform(.25,.82),3))
     mel = skin.setdefault("melanin",round(rng.uniform(.06,.93),3))
     def dye(rgb): return "#%02x%02x%02x"%tuple(np.clip(rgb,0,255).astype(int))

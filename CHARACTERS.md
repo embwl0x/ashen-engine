@@ -49,13 +49,15 @@ For [one face](examples/faces.json) try `s.crowd(places=[[0,0]], who=45)`. Keep 
 s.crowd(places=[[0,0]], who=dict(like=45, wish=dict(jaw=1.5), feel="tired"))
 ```
 
-In `wish`, zero is average for the size of the head, 1 is one spread above and −1 one below. Wishes pull together. Give `tolerance` less than 0.38 to pull harder, or 0 to insist. Try `"blend":[52,0.4]` to go partway to another draw, or raise `spread` from 1.24 for stranger faces. Age and colouring stay with the first person.
+Keep a seed as [the face grows](examples/growing.json). Try `"wish":"boy of 7"`, `"wish":{"like":"woman","age":54,"jaw":1}` or `"wish":{"male":0.4,"age":28,"weight":0.7}`. Run `./run.sh agent describe wish "tired eyes"` for an editable row. Age, male and weight in the wish apply to the whole person.
+
+For a measurement in `wish`, zero is average for the size of the head, 1 is one spread above and −1 one below. Wishes pull together. Give `tolerance` less than 0.38 to pull harder, or 0 to insist. Try `"blend":[52,0.4]` to go partway to another draw, or raise `spread` from 1.24 for stranger faces. Age and colouring stay with the first person.
 
 Run `./run.sh agent describe wish` for the measures. Make one up with `"wish":{"lower":[27,8,2,1.5]}`. From the top of the nose (27) subtract the chin (8) along Z (2) and ask for 1.5 spreads more than average. Use 0 for X and 1 for Y. Repeat a point for its position alone.
 
 Try [a glance](examples/listening.py) or [a spoken answer](examples/answer.json). In `who` give `"feel":[[0,"rest"],[1,{"like":"joy","smile":0.6,"brows":-0.2}]]`. Times are seconds. Give `right` and `up` in degrees. Run `./run.sh agent describe feel tired` for a row or `describe feel` for the shapes. Leave off `_L` or `_R` to move both sides. Add [speech](PERFORMANCE.md#mark-the-sounds) for the jaw, lips and tongue.
 
-Heads are draws from [ICT-FaceKit](https://github.com/ICT-VGL/ICT-FaceKit) by the USC Institute for Creative Technologies ([MIT](mac/studio/head.LICENSE)). Growth and ageing extend the adult shapes by hand.
+Heads are draws from [ICT-FaceKit](https://github.com/ICT-VGL/ICT-FaceKit) by the USC Institute for Creative Technologies ([MIT](mac/studio/head.LICENSE)). Age, sex and weight move the same surface using [MakeHuman](https://www.makehumancommunity.org/) shapes (CC0).
 
 ### Dressing a walker
 

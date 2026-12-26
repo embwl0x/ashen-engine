@@ -565,7 +565,7 @@ class Stage:
         Repeat the first point to close a path. Mix walk (default on paths), run, idle (elsewhere), talk, cheer, clap,
         dance, wave and sit in do. Face a point or name with toward. Give who="winter", {"like":"street","age":[60,85]} or a list.
         Try who=45 or who={"like":45,"age":62,"face":{"jaw":"wide"}}. Get the whole row with describe who 45.
-        In who try wish={"jaw":1.5}, feel="tired" or feel=[[0,"rest"],[1,{"smile":.6}]] and speech keys. See describe wish and describe feel.
+        In who try wish="boy of 7", wish={"like":"woman","jaw":1.5}, feel="tired" or feel=[[0,"rest"],[1,{"smile":.6}]] and speech keys. See describe wish and describe feel.
         A person sculpture supplies measures, shift, eyes, hair and clothes. Give look=[x,y,z] in who to turn the head.
         Try who={"wear":["jeans",{"like":"coat","length":77},"trainers"],"hair":"bob"}. See describe wear coat, describe hair bob.
         Cut a dress with wear={"length":98,"flare":17,"pleats":9}. For shoes give shoe, sole and heel in cm.

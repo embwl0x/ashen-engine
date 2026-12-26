@@ -341,7 +341,9 @@ MEASURE = {"anyOf":[{"type":"number"},choice("low","small","short","narrow","thi
            "description":"A number or low/high, narrow/wide, short/long, small/large or thin/full."}
 FEEL = either("Try tired, {smile:0.6} or describe feel",WORD,
               {"type":"object","properties":{"like":WORD},"additionalProperties":{"type":"number"}})
-FOLK = dict(wish={"type":"object","additionalProperties":either("Spreads or [landmark, landmark, axis, spreads]",MEASURE,array(CM,4,4))},
+FOLK = dict(wish=either("Try boy of 7 or {like:woman,jaw:1}. See describe wish.",WORD,
+    {"type":"object","properties":dict(like=WORD,age=number(0,10000),male=UNIT,weight=MEASURE),
+     "additionalProperties":either("Spreads or [landmark, landmark, axis, spreads]",MEASURE,array(CM,4,4))}),
     spread={"type":"number"},tolerance={"type":"number","minimum":0},
     blend={"type":"array","prefixItems":[SEED,UNIT],"minItems":2,"maxItems":2},
     feel=either("A feeling or [seconds, feeling] keys",*FEEL["anyOf"],several({"type":"array","minItems":2,"maxItems":2,"prefixItems":[CM,FEEL]})),
