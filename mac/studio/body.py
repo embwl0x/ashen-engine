@@ -951,11 +951,13 @@ RIGS = dict(
         head=dict(level=1,path=[[0,-.165,.345,.02],[0,-.205,.352,.06,.053],[0,-.248,.34,.054,.047],[0,-.27,.327,.031,.028]]),
         muzzle=dict(join=True,square=.3,coat=dict(length=.5),path=[[0,-.255,.317,.033,.024],[0,-.28,.312,.025,.019]]),
         mouth=dict(color="#4a2c24",mouth=True,path=[[0,-.262,.3,.022,.001],[0,-.284,.299,.015,.001],[0,-.296,.302,.001,.001]]),
-        nose=dict(color="#8c4f4a",coat=False,wet=.6,nostril=.8,path=[[0,-.288,.322,.009,.0055],[0,-.297,.323,.0105,.0058],[0,-.3,.321,.005,.003]]),
+        nose=dict(color="#8c4f4a",coat=False,wet=.6,nostril=.8,path=[[0,-.286,.32,.0075,.0042],[0,-.295,.32,.0084,.0045],[0,-.3,.317,.0036,.002]]),
         tail=dict(swing=[10,0,24],lag=.3,coat=dict(length=2.6,tuft=.3),path=[[0,.17,.27,.022],[0,.27,.265,.022],[0,.35,.3,.02],[0,.385,.37,.018],[0,.36,.44,.012]]),
         **pair("eye",[[.02,-.235,.352,.011],[.03,-.268,.351,.0112]],eye="#b6a23c"),
         **pair("ear",[[.031,-.21,.386,.026,.014],[.042,-.212,.42,.02,.008],[.05,-.214,.448,.002]],cup=.6,open=[.25,-1,0],coat=dict(length=.6)),
-        **pair("whisker",[[.016,-.288,.309,.0004],[.052,-.291,.305,.00035],[.092,-.273,.29,.0001]],color="#f1ead9",coat=False,join=False,wet=.2),
+        **pair("whisker",[[.016,-.288,.309,.00025],[.052,-.291,.305,.0002],[.092,-.273,.29,.00006]],color="#f1ead9",coat=False,join=False,wet=.2),
+        **pair("whiskers",[[.015,-.289,.304,.00025],[.048,-.29,.292,.0002],[.08,-.27,.266,.00006]],color="#f1ead9",coat=False,join=False,wet=.2),
+        **pair("bristle",[[.014,-.29,.313,.00025],[.047,-.3,.318,.0002],[.085,-.289,.313,.00006]],color="#f1ead9",coat=False,join=False,wet=.2),
         **pair("fore",[[.043,-.105,.24,.033,.045],[.047,-.075,.15,.022,.029],[.043,-.112,.045,.015],[.043,-.122,.016,.015]],foot="toes",swell=[.12,.05,0]),
         **pair("hind",[[.042,.13,.25,.04,.058],[.055,.075,.15,.03,.038],[.052,.165,.072,.015],[.05,.14,.016,.014]],foot="toes",swell=[.1,-.05,-.1]))),
     heron=dict(color="#87929c",kg=2.4,coat=dict(like="feathers",length=2.6,vane=.8,width=.24),
@@ -1115,9 +1117,11 @@ def carved(v,no,attrs,w,tri,forms,spared):
     or one spot, how far it reaches, how much it rises and a colour, and holds on both sides of the body."""
     from scipy.sparse import vstack
     s,field,own,worn = attrs
-    for _ in range(2):
+    for step in range(3):
         close = np.zeros(len(v),bool)
-        for path,radius,rise,_ in forms: close |= apart(v,path)<radius*1.7
+        # A third cut under colour alone, so the edge of a lip or a lid does not show the triangles.
+        for path,radius,_,dye in forms:
+            if step<2 or dye is not None: close |= apart(v,path)<radius*(1.7 if step<2 else 1.1)
         cut_ = (worn&~np.isin(own,spared))[tri].all(1)&close[tri].any(1)
         if not cut_.any(): break
         chosen = tri[cut_]
@@ -1154,9 +1158,10 @@ def carved(v,no,attrs,w,tri,forms,spared):
     slope = u*((height(q+u*e)-height(q-u*e))/(2*e))[:,None]+other*((height(q+other*e)-height(q-other*e))/(2*e))[:,None]
     for path,radius,_,dye in forms:
         if dye is None: continue
-        here = np.clip(1.6-1.6*apart(q,path)/radius,0,1)
+        far = apart(q,path)/radius
+        here = np.clip(1.6-1.6*far,0,1)
         s[ids,:3] += (dye-s[ids,:3])*here[:,None]
-        field[ids,0] *= 1-here
+        field[ids,0] *= np.clip((far-.6)*2,0,1)              # nothing hangs across a line that was drawn
         field[ids,12] += (.5-field[ids,12])*here
     v,no = v.copy(),no.copy()
     v[ids] = q+n*lift[:,None]
@@ -1233,7 +1238,7 @@ def hide(text,color,detail,px):
         if "mouth" in row:
             # A wide flat row is a lip seen from above, so the line runs down both its sides.
             line = p+np.c_[r[:,0]*(r[:,0]>3*r[:,1]),0*r[:,0],0*r[:,0]]
-            gape = skull*.11
+            gape = skull*.085
             shape(line,gape,-gape*.55,shade(row.get("color","#2a1712")))
             shape(line-[0,0,gape],gape*1.1,gape*.3)
     owners,skins = [],[]
@@ -1471,7 +1476,8 @@ def hide(text,color,detail,px):
                 no[own==k] = no[own==k]@turn.T
                 at = seat
             # The skull is hollowed under the ball and dark round the opening, with a brow over it.
-            forms.append((np.array([at+aim*size]),size*1.45,-size*.34,pigment("#140d0a")))
+            forms.append((np.array([at+aim*size]),size*1.45,-size*.34,None))
+            forms.append((np.array([at+aim*size]),size*1.15,0,pigment("#140d0a")))
             shape([at+[0,.45*size,1.5*size],at+[0,-.85*size,1.25*size]],size*1.5,size*.3)
     if forms: v,no,(s,field,own,worn),w,tri = carved(v,no,(s,field,own,worn),w,tri,forms,[k for k,_,_ in seen])
     L,d,broad,curl,spread,tuft = field[:,0],field[:,1:4],field[:,4],field[:,5],field[:,6],field[:,7]
