@@ -37,6 +37,7 @@
 | Splash through water | [Wind, vegetation and spray](DYNAMICS.md#walk-into-shallow-water) | `./run.sh agent board shallows` |
 | A tree growing, a forest or a hillside covered in stones | [Plants and cover](STUDIO.md#plants-and-cover) · [Oak at sunset](examples/growth.json) · [A walk through birches](examples/birches.json) | `./run.sh agent describe s.plant,s.cover` |
 | Draw a leaf, grow your own tree or layer the ground under it | [Plants and cover](STUDIO.md#plants-and-cover) · [Copper leaves over ferns](examples/copse.json) | `./run.sh agent describe fir,meadow,s.ground` |
+| Turn a wood to autumn, wet the soil or wear a path through moss | [Plants and cover](STUDIO.md#plants-and-cover) · [Leaf fall](examples/leaf-fall.json) | `./run.sh agent describe autumn,ground.moss,s.season` |
 | Sun, sky and bounced light from one hour | [Daylight](STUDIO.md#daylight) with `s.light(time=17.5)` | [One window](examples/window.py) |
 | Passing clouds, clear hills or a wet street at dusk | [Daylight](STUDIO.md#daylight) with `s.light(time=18.2, clouds=.3)` | [After rain](examples/after_rain.py) |
 | Glass and brushed metal | [Area light and refraction](OPTICS.md) | `./run.sh agent board glass --quality film` |
