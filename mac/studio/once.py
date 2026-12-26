@@ -7,7 +7,8 @@
 Use it instead of lru_cache where making takes a millisecond or more. The function belongs to a module and all it needs comes
 in as arguments, by which its result is found again. That result is everybody's, so its arrays cannot be written to. Whoever
 tries finds out at once, and takes a copy. What cannot be pickled is made once in each process.
-A number that each process hands out for itself, such as that of a material, is asked for with hangs().
+A number handed out along the way, such as that of a material, is a place in an Agreed list, which is the same in all processes.
+What may still differ from one to the other is asked for with hangs().
 
 While helpers draw a film, a result that took longer to make than to fetch lies in a file, which all of them read as one piece
 of memory. When memory gets scarce the system drops it by itself. The files go with the process that asked for help, also when
@@ -101,6 +102,52 @@ def name(function, args):
         with suppress(TypeError):
             hash((function, args))
             return function, args
+
+
+class Agreed:
+    """A list of lines that grows alike in every process of a command, so a place in it means the same to all of them."""
+    all = []
+
+    def __init__(self, name):
+        self.name, self.lines, self.places, self.read, self.apart = name, [], {}, 0, False
+        self.all.append(self)
+
+    def add(self, lines):
+        for line in lines:
+            self.places[line] = len(self.lines)
+            self.lines.append(line)
+
+    def place(self, line):
+        """Where it stands. What is new comes last, after all that others have added meanwhile."""
+        with shelf:
+            if line not in self.places and folder and not self.apart: self.meet([line])
+            if line not in self.places: self.add([line])
+            return self.places[line]
+
+    def meet(self, new):
+        try:
+            with open(f"{folder}/{self.name}", "a+b") as f:
+                fcntl.flock(f, fcntl.LOCK_EX)
+                f.seek(self.read)
+                theirs = f.read()
+                self.add(theirs.decode().split("\n")[:-1])
+                self.read += len(theirs)
+                new = [line for line in new if line not in self.places]
+                try:
+                    f.write(told := "".join(line+"\n" for line in new).encode())
+                    f.flush()
+                except OSError:
+                    os.ftruncate(f.fileno(), self.read)
+                    raise
+                self.read += len(told)
+                self.add(new)
+        except OSError: self.apart = True                        # no room. From here on it counts alone, and hangs() tells the others
+
+    def begin(self):
+        """Its first lines are those of the process that asked for help."""
+        lines, self.lines, self.places = self.lines, [], {}
+        self.meet(lines)
+        if self.apart: self.lines, self.places = lines, {line: k for k, line in enumerate(lines)}
 
 
 def hangs(function, *args):
@@ -301,7 +348,9 @@ def open_folder():
             os.close(owner)
         open(f"{new}/guard", "wb").close()
         os.mkdir(f"{new}/lists")
-        join(new, 0.)
+        with shelf:
+            join(new, 0.)
+            for one in Agreed.all: one.begin()
         atexit.register(clear)
         times, small = [perf_counter()], Kept(None, 1., {})
         for _ in range(3):                                       # the first file is always slow
