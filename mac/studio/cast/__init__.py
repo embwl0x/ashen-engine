@@ -129,18 +129,17 @@ def awake(v,frames,w):
     chest = np.flatnonzero((z>1.05)&(z<1.34)&(y<0)&(abs(x)<.16))
     rise = np.exp(-((z[chest]-1.19)/.08)**2)[:,None]
     lips = np.flatnonzero((abs(x)<.028)&(abs(z-1.5)<.007)&(y<-.088))
-    def act(p,n,t,j,look):
+    def act(p,n,t,j,turn):
         R = frames[j]
         breath = .003*np.sin(1.93*t+seed)
         p[chest] += rise*R[1,:,1]*breath
         blink = np.clip(1-abs((t+.81*seed)%(2.6+.15*(seed%6))-.93)/.093,0,1)
         if blink: p[lids] += blink*shut@R[2,:,:3].T
-        dart = .0011*np.tanh(6*np.sin(3*t+seed))+.0001*look
+        dart = .0008*np.tanh(6*np.sin(3*t+seed))
         p[iris] += R[2,:,:3]@[dart,0,.0005*np.sin(4*t+seed)]
         if w.get("together") and np.sin(t*2+seed)>.1:
             p[lips] -= R[2,:,2]*(.002+.002*np.sin(t*23+seed))
-        if look:
-            turn = rotate(z=look)
+        if turn is not None:
             axis = R[2]@[0,.008,1.51,1]
             p[head] += pull*((p[head]-axis)@(turn-np.eye(3)).T)
             n[head] += pull*(n[head]@(turn-np.eye(3)).T)

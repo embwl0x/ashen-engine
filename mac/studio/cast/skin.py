@@ -55,7 +55,7 @@ def comb(w,m,j,add):
         return add(features.skull(p.reshape(-1,3),m),indices(*p.shape[:2]),hair["tone"],2,-3)
     opts = {k:hair[k] for k in ("volume","sweep","ponytail","bun","loose","locks","streaks","hairline","recession") if k in hair}
     opts.update(length=length,part=hair.get("part",-1.9),wave=hair.get("wave",curl*1.38),pitch=14/(1+3*curl**3))
-    count,step = ((3150,2),(740,4))[j]
+    count,step = ((8100,2),(740,4))[j]
     p,n,s = grown(count=count,guides=(390,150)[j],seed=w["seed"],**opts)
     rings = np.unique(np.r_[np.arange(0,26,step),25])
     take = np.arange(len(p)).reshape(-1,26,2)[:,rings].ravel()
@@ -64,7 +64,7 @@ def comb(w,m,j,add):
     p[:,2] = np.minimum(p[:,2],(human.EYES+trim)*.01)
     if hair.get("shaved"): p[:,2] += np.maximum(0,1.54-p[:,2])*hair["shaved"]
     # Preserve coverage as adjacent strands become one broad ribbon.
-    wider = (1.72,6)[j]*hair.get("thickness",1)*hair.get("density",1)
+    wider = (.96,6)[j]*hair.get("thickness",1)*hair.get("density",1)
     side = norm(np.cross(n,np.where(abs(n[:,2:])<.95,[0,0,1],[0,1,0])))
     p += side*s[:,4:5]*(wider-1)
     s[:,4] *= wider
@@ -74,7 +74,8 @@ def comb(w,m,j,add):
     if w["age"]<17: p += (p-[0,0,1.48])*(.36*min(1,(17-w["age"])/14))
     grey = np.random.default_rng(w["seed"]).random(len(take)//(2*len(rings)))<hair["grey"]
     strands = np.where(grey.repeat(len(rings)*2)[:,None],[.32,.31,.29],hair["ink"])
-    s[:,:3] *= (strands if not j else .28*strands+.72*np.array(hair["tone"]))/.3
+    # A ribbon covers a bundle. Mix silver through it before the bundle becomes a pixel.
+    s[:,:3] *= (.32*strands+.68*np.array(hair["tone"]))/.3
     s[:,5] = -11.4
     t = indices(len(rings),2,strips=len(p)//(len(rings)*2)).astype("u4")
     for q in (p,n,s,t): q.flags.writeable = False
@@ -114,8 +115,8 @@ def face(w,m,j,add):
         shade = human.smooth_(0,1.4,edge)*min(.97,hair.get("density",1))*(z>-7)
         rgb += (hair["tone"]-rgb)*shade[:,None]
     if beard:=max(hair["stubble"],.8 if hair.get("beard") else 0):
-        color = pigment(hair["beardColor"]) if "beardColor" in hair else hair["tone"]
-        rgb += (color-rgb)*(.74*beard*human.shaved(home))[:,None]
+        color = pigment(hair["beardColor"]) if "beardColor" in hair else np.array(hair["tone"])*(.57 if hair.get("beard") else .09)
+        rgb += (np.minimum(color,rgb)-rgb)*(.62*beard*human.shaved(home))[:,None]
     if j<2:
         a = abs(x)
         lines = np.exp(-((a-2.6+.49*(z+5))/.22)**2-((z+5.3)/1.7)**2)
@@ -156,6 +157,6 @@ def face(w,m,j,add):
             at = a[:,:3].copy()
             if name=="brows": at[:,2] += .28*(wide-1)*(at[:,2]-human.EYES-1.65)
             add(shape(at),corners,a[:,6:9]*np.minimum([.070,.046,.036],hair["tone"]),2,-11.4,a[:,9:11]*[1,wide*(1+2*j)],a[:,3:6])
-        if length:=hair.get("beard") or (.13 if hair["stubble"]>.25 and j==0 else 0):
+        if length:=hair.get("beard") or (.065 if hair["stubble"]>.25 and j==0 else 0):
             f = human.beard(None,(p,n,None,t),color,length=length,count=int(3700*beard),seed=w["seed"])
-            add(f.positions*100,f.corners,f.surface[:,:3],2,-11.4,f.surface[:,3:5]*[1,3],f.normals)
+            add(f.positions*100,f.corners,f.surface[:,:3],2,-11.4,f.surface[:,3:5]*[1,3 if length>.2 else 1.1],f.normals)

@@ -9,12 +9,12 @@ import numpy as np
 R = np.array([[1,.253,.361,.446,.374],[.253,1,.339,.395,.668],[.361,.339,1,.487,.572],
               [.446,.395,.487,1,.570],[.374,.668,.572,.570,1]])
 # Mean, change with maturity and sex, spread. Relief and soft tissue are artistic.
-FACE = dict(depth=(1,.04,.05),width=(1,.04,.054),jaw=(1,.09,.095),length=(1,.085,.066),cheeks=(1,.06,.064),
+FACE = dict(depth=(1,.04,.05),width=(1,.04,.054),jaw=(.988,.072,.087),length=(1,.085,.066),cheeks=(1,.06,.064),
     forehead=(1,.08,.10),slope=(1,.36,.35),ridge=(1,.73,.41),orbit=(1,.25,.38),spacing=(1,.035,.057),
     tilt=(0,-.028,.089),fold=(.54,-.1,.38),open=(1,-.12,.155),bridge=(1,.19,.23),root=(1,.09,.19),
     nose=(1,.105,.132),tip=(1,.18,.24),wings=(1,.08,.14),cheekHeight=(1,0,.21),cheekFront=(1,0,.20),
-    bite=(1,.05,.23),angle=(1,.33,.25),chin=(1,.16,.17),chinWidth=(1,.32,.23),chinFront=(1,.2,.22),
-    asymmetry=(0,0,.14),full=(.28,-.08,.24),mouth=(1,.07,.096),lips=(1,-.13,.26),smile=(0,0,.17),
+    bite=(1,.05,.23),angle=(1,.23,.25),chin=(1,.16,.17),chinWidth=(1,.24,.22),chinFront=(1,.2,.22),
+    asymmetry=(0,0,.14),full=(.28,-.08,.24),mouth=(1,.07,.115),lips=(1,-.13,.26),smile=(0,0,.17),
     ear=(1,.066,.08),flare=(1,0,.23),point=(0,0,.15),brow=(1,.47,.23),arch=(1,-.34,.29))
 BODY = dict(shoulders=(.94,.11,.044),hips=(1,-.035,.05),arms=(1,.02,.036),legs=(1,0,.041),
             muscle=(.18,.46,.15),belly=(.16,.14,.18),bust=(1,-1,.15))
@@ -91,17 +91,17 @@ def head(p,m,eyes=156.8):
     dx += x*((m["nose"]-1)*nose+(m["root"]-1)*bridge+.63*(m["wings"]-1)*near(1.22,-3.81,.82,.86))+m["asymmetry"]*nose
     dy -= 1.6*(m["bridge"]-1)*bridge+1.34*(m["tip"]-1)*tip+.31*man*nose
     dz -= (.35*old+.35*(m["tip"]-1))*nose
-    jaw = np.exp(-((z+7.5)/3.46)**2)*np.clip((2-y)/3,0,1)
+    jaw = np.exp(-((z+7.5)/4.24)**2)*np.clip((2-y)/3,0,1)
     chin = near(0,-10,3.56,1.94)
     corner = near(4,-7.76,2.4,2)
-    dx += x*((m["jaw"]-1)*jaw+.49*(m["chinWidth"]-1)*chin)+side*(.35*old+.43*m["muscle"]+.34*m["full"])*corner
+    dx += x*((m["jaw"]-1)*jaw+.39*(m["chinWidth"]-1)*chin)+side*(.24*old+.23*m["muscle"]+.26*m["full"])*corner
     dy -= (m["bite"]-1)*near(0,-5.56,3.64,2.54)+1.7*(m["chinFront"]-1)*chin
     dz += np.minimum(z,0)*.79*(m["length"]-1)*np.clip((2-y)/6,0,1)*np.clip((z+15)/4,0,1)
     dz -= 1.27*(m["chin"]-1)*chin+(1.17*(m["angle"]-1)+.49*old)*corner
-    mouth = near(0,-6.6,3.62,1.43)
+    mouth = near(0,-6.6,3.86,1.52)
     dx += x*(m["mouth"]-1)*mouth
     dy -= .58*(m["lips"]-1)*mouth
-    dz += ((z+6.6)*(m["lips"]-1)+a*.42*m["smile"]+.39*x*m["asymmetry"])*mouth
+    dz += ((z+6.6)*(m["lips"]-1)+a*.61*m["smile"]+.39*x*m["asymmetry"])*mouth
     return q.T
 
 
@@ -129,6 +129,7 @@ def identity(w):
     m = draw(seed,age,male,weight,given)
     w["face"] = {**{k:round(m[k],4) for k in FACE},**{k:v for k,v in given.items() if k in ("eyes","iris")}}
     w["face"].setdefault("eyes",dye(np.array([88,108,112]) if dark<.51 else np.array([96,60,37])*(1.51-.67*dark)))
+    w["face"].setdefault("iris",round(rng.uniform(.61,.72),3))
     w["body"] = {k:round(m[k],4) for k in BODY}
     w.setdefault("posture",round(rng.normal(1+6*old,2),2))
     return w

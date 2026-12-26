@@ -68,7 +68,7 @@ OUTFIT.update(tank=["shorts","tank","shoes"], shorts=["shorts","tee","shoes"], s
 PEOPLE = [dict(height=h/100,age=a,build=b,waist=w,male=i%2,skin="#"+skin,hair=dict(length=l,beard=4*("beard" in extra),
                braid="tail" in extra,curl=.17+.18*(i%4)),wear=OUTFIT[cut]+[e for e in extra.split() if e in PATTERN])
           for i,(h,a,b,w,skin,l,cut,extra) in enumerate(STREET)]
-WHO = dict(street=dict(mix=list(range(len(PEOPLE)))), summer=dict(mix=["tee","shorts","tank","dress","skirt"]),
+WHO = dict(street=dict(mix=PEOPLE), summer=dict(mix=["tee","shorts","tank","dress","skirt"]),
            winter=dict(mix=[dict(wear=["jeans","coat","scarf","boots"]),dict(wear=["jeans","coat","beanie","boots"]),
                             dict(wear=["jeans","hoodie","hood","scarf","beanie","boots"])]),
            business=dict(mix=["suit",dict(wear=["skirt","suit","shoes"])]),
@@ -115,7 +115,7 @@ def portrait(name):
 
 
 def person(value,i):
-    if isinstance(value,int): return {**(PEOPLE[value] if value<len(PEOPLE) else {}),"seed":value}
+    if isinstance(value,int): return {**(PEOPLE[value] if value<len(PEOPLE) else dict(wear=PEOPLE[value%len(PEOPLE)]["wear"])),"seed":value}
     if isinstance(value,list): value = dict(mix=value)
     name = value if isinstance(value,str) else value.get("like")
     q = {} if isinstance(value,str) else {k:v for k,v in value.items() if k!="like"}
