@@ -308,7 +308,7 @@ struct CoreRenderer {
     }
 
     // What goes into the code of a kind.
-    MTLCompileOptions *recipe(int kind, bool depthOnly) const {
+    MTLCompileOptions *recipe(int kind, bool depthOnly, bool compute = false) const {
         auto options = [MTLCompileOptions new];
         NSMutableDictionary *macros = [@{
             @"ASHEN_RT": @(flags & Trace || kind & lamplit ? 1 : 0), @"ASHEN_TRACE": @((flags & Trace) != 0 ? 1 : 0), @"ASHEN_GI": @(flags & Bounce || kind & day ? 1 : 0),
@@ -339,6 +339,7 @@ struct CoreRenderer {
         macros[@"ASHEN_MANY"] = @(kind & many ? 1 : 0);
         macros[@"ASHEN_NATURE"] = @(kind & nature ? 1 : 0);
         if (depthOnly) macros[@"ASHEN_HIDDEN"] = @1;
+        if (compute) macros[@"ASHEN_KERNEL"] = @1;
         options.preprocessorMacros = macros;
         // What macOS 13 speaks. Unasked, the newest one is used, whose built-in picture types take a second to read for every variant.
         options.languageVersion = MTLLanguageVersion3_0;
@@ -372,8 +373,8 @@ struct CoreRenderer {
     NSString *cache;
     struct Kept { id<MTLLibrary> library; id<MTLBinaryArchive> code; NSURL *file; };
     // `way` is how much of the code its parts share, see SHARED_TRACE. Whichever could be built is kept under the same name.
-    Kept kept(NSString *functions, int kind, bool depthOnly, int way = 0) {
-        auto options = recipe(kind, depthOnly);
+    Kept kept(NSString *functions, int kind, bool depthOnly, int way = 0, bool compute = false) {
+        auto options = recipe(kind, depthOnly, compute);
         NSMutableString *words = [NSMutableString stringWithFormat:@"%lu %d", (unsigned long)options.languageVersion, options.preserveInvariance];
         for (NSString *name in [options.preprocessorMacros.allKeys sortedArrayUsingSelector:@selector(compare:)])
             [words appendFormat:@" %@=%@", name, options.preprocessorMacros[name]];
@@ -755,7 +756,7 @@ struct CoreRenderer {
     id<MTLComputePipelineState> kernel(NSString *name, int kind=anyTag) {
         NSError *error = nil;
         auto d = [MTLComputePipelineDescriptor new];
-        const Kept from = kept(name, kind, false);
+        const Kept from = kept(name, kind, false, 0, true);
         d.computeFunction = [from.library newFunctionWithName:name];
         keep(from, nil, d);
         auto made = [device newComputePipelineStateWithDescriptor:d options:MTLPipelineOptionNone reflection:nullptr error:&error];
@@ -1709,7 +1710,13 @@ struct CoreRenderer {
         aged = true;
         std::memset(sunMatrix, 0, sizeof(sunMatrix));  // the sun's shadows are drawn again
         changes.stable = ++changes.epoch;              // and no light is remembered
+        if (places) emptyPlaces();                     // nor a claim to a slot that nothing will now answer
         split = shorter;
+    }
+
+    // A slot of remembered light goes to the highest claim on it, so none may stand from before.
+    void emptyPlaces() {
+        upload(^(id<MTLBlitCommandEncoder> e) { [e fillBuffer:places range:NSMakeRange(0, places.length) value:0]; });
     }
 
     // Wait for a free slot, and return it if encoding throws before a commit.
@@ -1782,6 +1789,7 @@ struct CoreRenderer {
             } while (!places && capacity);
             arrivals = [device newBufferWithLength:64*dots options:MTLResourceStorageModePrivate];
             check(places && arrivals ? places : nil,"Cannot store surface light. Reduce the picture size.");
+            emptyPlaces();
             across = texture(colorFormat,width,incoming.height,1,false,MTLTextureUsageShaderWrite);
         }
         const bool rays = (daylight && view[viewBytes/4]>1.f) || view[22*4] > 0 || view[21*4+3] > 0 || metal || coated;
