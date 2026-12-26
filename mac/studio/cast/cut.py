@@ -497,8 +497,9 @@ def tailor(w,b,j,head,names):
         """A second layer sewn on to rows r and columns c of a piece, with a line of thread inside its edge."""
         r,c = np.asarray(r),np.asarray(c)
         if len(r)<2 or len(c)<2: return
-        piece = p[r][:,c]+out_of(p)[r][:,c]*lift
-        patch(piece,dye,None,**kw)
+        out = out_of(p)[r][:,c]
+        piece = p[r][:,c]+out*lift
+        patch(piece,dye,None,out=out.reshape(-1,3),**kw)
         if edge and j<2: cord(np.concatenate((piece[:-1,0],piece[-1,:-1],piece[::-1,-1])),edge,dye,None)
         return piece
 
