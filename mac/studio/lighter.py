@@ -9,6 +9,7 @@ from scipy.sparse import coo_matrix
 from scipy.sparse.csgraph import connected_components
 from scipy.spatial import cKDTree
 
+from .crew import each
 from .schema import Problem
 
 AXES = np.concatenate((np.eye(3), -np.eye(3)))
@@ -31,12 +32,41 @@ def edges(f, count):
     key, many = np.unique(np.minimum(a, b)*count+np.maximum(a, b), return_counts=True); return key//count, key % count, many, key
 
 
+PIECE = 200000                                                                                   # triangles that go through together
+
+
+def pieces(p, f, many):
+    """Which of `many` pieces each triangle belongs to, halved again and again where they are longest."""
+    c = p[f].mean(1).astype("f4"); out = np.zeros(len(f), np.int32); todo = [(np.arange(len(f)), many)]; done = 0
+    while todo:
+        i, n = todo.pop()
+        if n == 1: out[i] = done; done += 1; continue
+        x = c[i, np.argmax(np.ptp(c[i], axis=0))]; low = n//2; cut = np.argpartition(x, len(i)*low//n); todo += [(i[cut[:len(i)*low//n]], low), (i[cut[len(i)*low//n:]], n-low)]
+    return out
+
+
 def thin(p, f, want, weight=None, even=2e-3):
     """Triangles of the points that matter most, at most about `want` of them. No point moves, so whatever a point
     holds stays true. `weight` is how much each point matters."""
-    p = np.asarray(p, float); f = np.asarray(f, np.int64).reshape(-1, 3); f = f[(f[:, 0] != f[:, 1]) & (f[:, 1] != f[:, 2]) & (f[:, 0] != f[:, 2])]; N = len(p)
+    p = np.asarray(p, float); f = np.asarray(f, np.int64).reshape(-1, 3); f = f[(f[:, 0] != f[:, 1]) & (f[:, 1] != f[:, 2]) & (f[:, 0] != f[:, 2])]; N = len(p); Q = share = None
     if len(f) <= want: return f
-    p = p-p.mean(0); p = p/np.abs(p).max(); full = facing(p, f); area = np.linalg.norm(full, axis=1); n = full/np.maximum(area, 1e-20)[:, None]; area = area if weight is None else area*np.asarray(weight)[f].mean(1)
+    p = p-p.mean(0); p = p/np.abs(p).max(); weight = np.ones(N) if weight is None else np.asarray(weight); many = len(f)//PIECE
+    if many > 1 and len(f) > 6*want:                                     # first piece by piece on all cores, down to three times that, while the seams stay
+        own = pieces(p, f, many); jobs, whose = [], []; seen = np.zeros(N, np.int32)
+        for k in range(many): on = np.zeros(N, bool); on[f[own == k]] = True; whose.append(np.flatnonzero(on)); seen += on
+        for k, who in enumerate(whose): new = np.empty(N, np.int64); new[who] = np.arange(len(who)); mine = new[f[own == k]]; jobs.append((p[who], mine, 3*want*len(mine)//len(f), weight[who], even, seen[who] > 1))
+        Q = np.zeros((N, 10)); full = np.linalg.norm(facing(p, f), axis=1); share = (full*weight[f].mean(1)).sum()/N; f = []
+        for who, (g, q) in zip(whose, each(piece, jobs)): f.append(who[g]); Q[who] += q
+        f = np.concatenate(f)
+    return thinned(p, f, want, weight, even, np.zeros(N, bool), Q, share)[0]
+
+
+def piece(job): return thinned(*job)
+
+
+def thinned(p, f, want, weight, even, held, Q=None, share=None):
+    """thin() for one piece, whose `held` points stay, and what each point it kept has taken on. `Q` and `share` when that is known from before."""
+    N = len(p); full = facing(p, f); area = np.linalg.norm(full, axis=1); n = full/np.maximum(area, 1e-20)[:, None]; tiny = .06*area.sum()/want; area = area*weight[f].mean(1)      # tiny: squared, and too short to be missed: whatever folds there may go
 
     def planes(n, at, w):                                                # squared distance to a plane, as ten numbers
         d = -np.einsum("ij,ij->i", n, at); q = np.c_[n, d]; return np.stack([w*q[:, i]*q[:, j] for i in range(4) for j in range(i, 4)], 1)
@@ -45,26 +75,27 @@ def thin(p, f, want, weight=None, even=2e-3):
         for k in range(10): Q[:, k] += np.bincount(who, q[:, k], N)
 
     def off(Q, x): X, Y, Z = x.T; return Q[:, 0]*X*X+2*Q[:, 1]*X*Y+2*Q[:, 2]*X*Z+2*Q[:, 3]*X+Q[:, 4]*Y*Y+2*Q[:, 5]*Y*Z+2*Q[:, 6]*Y+Q[:, 7]*Z*Z+2*Q[:, 8]*Z+Q[:, 9]
-    Q = np.zeros((N, 10)); own = planes(n, p[f[:, 0]], area)
-    for k in range(3): add(Q, f[:, k], own)
-    del own
-    a, b, many, _ = edges(f, N); rim = many == 1
-    if rim.any():                                                        # an open edge keeps its line
-        a, b = a[rim], b[rim]; side = np.sort(f[:, [0, 1, 1, 2, 2, 0]].reshape(-1, 2), 1); whose = np.repeat(np.arange(len(f)), 3); key = side[:, 0]*N+side[:, 1]; order = np.argsort(key); face = whose[order[np.searchsorted(key[order], a*N+b)]]
-        e = p[b]-p[a]; q = planes(unit(np.cross(e, n[face])), p[a], 4*(e*e).sum(1)); add(Q, a, q); add(Q, b, q)
-    share = area.sum()/N; refused = []; tiny = .06*np.linalg.norm(full, axis=1).sum()/want      # squared, and too short to be missed: whatever folds there may go
+    if Q is None:
+        Q = np.zeros((N, 10)); own = planes(n, p[f[:, 0]], area)
+        for k in range(3): add(Q, f[:, k], own)
+        a, b, many, _ = edges(f, N); rim = (many == 1) & ~(held[a] & held[b])
+        if rim.any():                                                    # an open edge keeps its line
+            a, b = a[rim], b[rim]; side = np.sort(f[:, [0, 1, 1, 2, 2, 0]].reshape(-1, 2), 1); whose = np.repeat(np.arange(len(f)), 3); key = side[:, 0]*N+side[:, 1]; order = np.argsort(key); face = whose[order[np.searchsorted(key[order], a*N+b)]]
+            e = p[b]-p[a]; q = planes(unit(np.cross(e, n[face])), p[a], 4*(e*e).sum(1)); add(Q, a, q); add(Q, b, q)
+        del own; share = area.sum()/N
+    refused = []
     del full, n, area
     for turn in range(120):
         if len(f) <= want: break
         a, b, many, key = edges(f, N); E = len(a); both = Q[a]+Q[b]; long = ((p[a]-p[b])**2).sum(1); to_b, to_a = off(both, p[b]), off(both, p[a]); edgy = np.bincount(np.r_[a[many == 1], b[many == 1]], minlength=N) > 0
-        swap = np.where((many != 1) & (edgy[a] != edgy[b]), edgy[a], to_a < to_b); cost = np.where(swap, to_a, to_b)+even*long*share; a, b = np.where(swap, b, a), np.where(swap, a, b); cost[edgy[a] & (many != 1)] = np.inf; cost[many > 2] = np.inf          # a goes to b
+        swap = np.where((many != 1) & (edgy[a] != edgy[b]), edgy[a], to_a < to_b); cost = np.where(swap, to_a, to_b)+even*long*share; a, b = np.where(swap, b, a), np.where(swap, a, b); cost[edgy[a] & (many != 1)] = np.inf; cost[many > 2] = np.inf; cost[held[a]] = np.inf          # a goes to b
         if refused: cost[np.isin(key, np.concatenate(refused[-12:]))] = np.inf
         open_ = np.isfinite(cost)
         if not open_.any(): break
-        able = open_ & (cost <= np.quantile(cost[open_], .55 if len(f) > 3*want else .35)); rank = np.full(E, E); order = np.argsort(cost); rank[order] = np.arange(E); rank[~able] = E
-        least = np.full(N, E); np.minimum.at(least, a, rank); np.minimum.at(least, b, rank); pick = np.flatnonzero((rank == least[a]) & (rank == least[b]) & (rank < E)); pick = pick[np.argsort(rank[pick])][:max(8, (len(f)-want+1)//2)]
+        able = open_ & (cost <= np.quantile(cost[open_], .55 if len(f) > 3*want else .35)); able = np.flatnonzero(able); order = np.argsort(cost[able]); able = able[order]; u, v = a[able], b[able]; rank = np.arange(len(able))       # the cheapest first
+        least = np.full(N, E); np.minimum.at(least, u, rank); np.minimum.at(least, v, rank); pick = able[(rank == least[u]) & (rank == least[v])][:max(8, (len(f)-want+1)//2)]
         # Two points that share more than the two corners beside their edge would fold the surface on itself.
-        A, B = a[pick], b[pick]; x, y = np.r_[a, b], np.r_[b, a]; order = np.argsort(x, kind="stable"); x, y = x[order], y[order]; first = np.searchsorted(x, A); size = np.searchsorted(x, A, "right")-first
+        A, B = a[pick], b[pick]; goes = np.zeros(N, bool); goes[A] = True; u, v = goes[a], goes[b]; x, y = np.r_[a[u], b[v]], np.r_[b[u], a[v]]; order = np.argsort(x, kind="stable"); x, y = x[order], y[order]; first = np.searchsorted(x, A); size = np.searchsorted(x, A, "right")-first
         whose = np.repeat(np.arange(len(A)), size); at = np.arange(size.sum())-np.repeat(np.cumsum(size)-size, size)+first[whose]; o = y[at]; t = B[whose]; k = np.minimum(o, t)*N+np.maximum(o, t); j = np.minimum(np.searchsorted(key, k), E-1)
         shared = np.bincount(whose, (key[j] == k) & (o != t), len(A)); fine = (shared == many[pick]) | (long[pick] < tiny); A, B = A[fine], B[fine]; go = np.arange(N); go[A] = B
         for _ in range(6):                                               # nothing may turn over or become a needle
@@ -76,7 +107,7 @@ def thin(p, f, want, weight=None, even=2e-3):
         if not len(pick): break
         np.add.at(Q, go[moved], Q[moved]); f = go[f]; f = f[(f[:, 0] != f[:, 1]) & (f[:, 1] != f[:, 2]) & (f[:, 0] != f[:, 2])]
         if turn % 3 == 2: _, one, back, twice = np.unique(np.sort(f, 1) @ MIX, return_index=True, return_inverse=True, return_counts=True); f = f[twice[back] == 1] if twice.max() > 1 else f      # two that lie back to back hold nothing between them
-    return f
+    return f, Q
 
 
 def charts(p, f, over):
@@ -120,12 +151,10 @@ class Sheet:
         for attempt in range(6):
             piece, axis = charts(p, f, over); count = piece.max()+1; corner = f.ravel(); key = piece.repeat(3)*len(p)+corner; _, one, back = np.unique(key, return_index=True, return_inverse=True); source = corner[one]; tri = back.reshape(-1, 3); own = piece.repeat(3)[one]; way = axis.repeat(3)[one]
             q = np.stack(((p[source]*ACROSS[way]).sum(1), -(p[source]*UP[way]).sum(1)), 1); q *= np.exp(np.bincount(own, np.log(detail[source]), count)/np.bincount(own, minlength=count))[own, None]
-            best = None                                                  # turned to where its box is smallest
+            best, r = np.full(count, np.inf), np.zeros(count); order = np.argsort(own, kind="stable"); x, y = q[order].T; first = np.flatnonzero(np.diff(own[order], prepend=-1))      # turned to where its box is smallest
             for a in np.radians(np.arange(0, 180, 7.5)):
-                u = q @ np.array([[np.cos(a), np.sin(a)], [-np.sin(a), np.cos(a)]]); lo, hi = np.full((count, 2), np.inf), np.full((count, 2), -np.inf); np.minimum.at(lo, own, u); np.maximum.at(hi, own, u); size_ = (hi-lo).prod(1)
-                if best is None: best, turned, box, r = size_.copy(), u-lo[own], hi-lo, np.zeros(count)
-                else: new = size_ < .95*best; best[new], box[new], r[new] = size_[new], (hi-lo)[new], a; turned[new[own]] = (u-lo[own])[new[own]]
-            q = turned; at = None
+                u, v = x*np.cos(a)+y*np.sin(a), y*np.cos(a)-x*np.sin(a); size_ = np.prod([np.maximum.reduceat(k, first)-np.minimum.reduceat(k, first) for k in (u, v)], 0); new = size_ < .95*best; best[new], r[new] = size_[new], a
+            c, s = np.cos(r[own]), np.sin(r[own]); q = np.stack((q[:, 0]*c+q[:, 1]*s, q[:, 1]*c-q[:, 0]*s), 1); lo, hi = (k.reduceat(q[order], first, axis=0) for k in (np.minimum, np.maximum)); q -= lo[own]; box = hi-lo; at = None
             while at is None:
                 low, high = 0., 2*size/max(np.sqrt(box.prod(1).sum()), box.max(), 1e-12)
                 for _ in range(18):                                      # as large as fits
@@ -138,11 +167,12 @@ class Sheet:
             q = q*low+at[own]+room; dot, tri_, part = cover(q, tri, size)
             bare = np.flatnonzero(np.bincount(piece[tri_], minlength=count)[piece] == 0)      # a piece too thin to cover the middle of any dot has the dots it lies on
             if len(bare): x, y = np.floor(q[tri[bare]].mean(1)).astype(int).T; dot, tri_, part = np.r_[dot, y*size+x], np.r_[tri_, bare], np.r_[part, np.full((len(bare), 3), 1/3, "f4")]
-            deep = (p[source]*AXES[way]).sum(1); z = (deep[tri[tri_]]*part).sum(1); order = np.lexsort((-z, dot)); d, o = dot[order], tri_[order]; z = z[order]; top = np.r_[True, d[1:] != d[:-1]]; first = np.flatnonzero(top)[np.cumsum(top)-1]
-            scale = low*np.exp(np.bincount(own, np.log(detail[source]), count)/np.bincount(own, minlength=count)); under = z[first]-z > 3/scale[piece[o]]; hidden = np.unique(o[under])
-            if not len(hidden) or attempt == 5: break
+            deep = (p[source]*AXES[way]).sum(1); z = (deep[tri[tri_]]*part).sum(1); twice = np.bincount(dot, minlength=size*size)[dot] > 1; i = np.flatnonzero(twice); order = i[np.lexsort((-z[i], dot[i]))]      # only where two lie on one dot does it matter which is on top
+            d, o, z = dot[order], tri_[order], z[order]; top = np.diff(d, prepend=-1) > 0; first = np.flatnonzero(top)[np.cumsum(top)-1]
+            scale = low*np.exp(np.bincount(own, np.log(detail[source]), count)/np.bincount(own, minlength=count)); hidden = np.unique(o[z[first]-z > 3/scale[piece[o]]])
+            if len(hidden)*20000 < max(len(f), 20000) or attempt == 5: break          # one or two in a hundred thousand is a few dots, not worth another round
             over[hidden] += 1
-        keep = np.flatnonzero(top); self.dot, self.face, self.part = dot[order][keep], o[keep], part[order][keep]; self.source, self.f, self.uv, self.count = source, tri, (q/size).astype("f4"), count
+        mine = np.full(size*size, -1); mine[dot[~twice]] = np.flatnonzero(~twice); mine[d[top]] = order[top]; keep = mine[mine >= 0]; self.dot, self.face, self.part = dot[keep], tri_[keep], part[keep]; self.source, self.f, self.uv, self.count = source, tri, (q/size).astype("f4"), count
         c, s = np.cos(r[own])[:, None], np.sin(r[own])[:, None]; x, y = ACROSS[way], -UP[way]; self.right, self.up = c*x-s*y, -(s*x+c*y)      # where the picture goes on the solid
 
     def spread(self, some, *values):
