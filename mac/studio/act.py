@@ -121,7 +121,7 @@ def faces(mesh,scale):
     for power in np.unique(bins[ok]):
         ids = np.flatnonzero(ok & (bins==power))
         groups.append((cKDTree(centers[ids]),ids,2.**power))
-    return groups,tri,edges,norm(normal),tri.min(1),tri.max(1)
+    return groups,tri,edges,norm(normal),tri.min(1),tri.max(1),{}
 
 
 def contact(obj,points):
@@ -129,8 +129,16 @@ def contact(obj,points):
     scale = np.linalg.norm(obj.transform,axis=0)
     axes = obj.transform/scale
     p = (points-obj.position)@axes
-    groups,tri,edges,n,lo,hi = faces(obj.mesh,tuple(scale))
-    bound = np.minimum.reduce([tree.query(p)[0] for tree,_,_ in groups])
+    groups,tri,edges,n,lo,hi,recent = faces(obj.mesh,tuple(scale))
+    # A closed grip stays rigid in prop space. The nearest distance can only change by
+    # the distance moved, so a face more than twice that far behind cannot overtake.
+    key = tuple(np.round(p.mean(0),2))
+    if key in recent:
+        old,i,ids = recent[key]
+        if old.shape==p.shape and np.max(np.abs(old-p))<.00028:
+            d,N = project(p,i,ids,tri,edges,n)
+            return d,N@axes.T
+    bound = np.minimum.reduce([tree.query(p)[0] for tree,_,_ in groups])+.001
     pairs = []
     for tree,index,radius in groups:
         near = tree.query_ball_point(p,bound+radius)
@@ -142,6 +150,11 @@ def contact(obj,points):
     for axis in range(3):
         keep &= (lo[ids,axis]<=p[i,axis]+bound[i]) & (hi[ids,axis]>=p[i,axis]-bound[i])
     i,ids = i[keep],ids[keep]
+    distance,N = project(p,i,ids,tri,edges,n,recent,key)
+    return distance,N@axes.T
+
+
+def project(p,i,ids,tri,edges,n,recent=None,key=None):
     e,N = edges[ids],n[ids]
     d = p[i,None]-tri[ids]
     above = (d[:,0]*N).sum(-1)
@@ -150,19 +163,18 @@ def contact(obj,points):
     distance = np.where(inside,abs(above),np.linalg.norm(d-e*along[...,None],axis=-1).min(-1))
     best = np.full(len(p),np.inf)
     np.minimum.at(best,i,distance)
+    if recent is not None:
+        keep = distance<=best[i]+.001
+        if len(recent)>=16: recent.pop(next(iter(recent)))
+        recent[key] = p,i[keep],ids[keep]
     hit = np.flatnonzero(distance==best[i])
     hit = hit[np.unique(i[hit],return_index=True)[1]]
-    return np.copysign(distance[hit],above[hit]),N[hit]@axes.T
+    return np.copysign(distance[hit],above[hit]),N[hit]
 
 
 @lru_cache(maxsize=16)
 def player(row):
     b = body(json.loads(row))
-    for i,(mask,bone,*rest) in enumerate(b.bands):
-        if bone.startswith("hand"):
-            fingers = b.weights[:,21:].sum(1)>.65
-            b.bands[i] = mask[~fingers[mask]],bone,*rest
-            b.hems[fingers,0] = -.02
     # Round the outer edge of the bent elbow with the same fold weights as the armpit.
     elbow = b.weights[b.fold,19:21].sum(1)
     b.relax[:,0] += .21*np.minimum(elbow,1-elbow)*2
