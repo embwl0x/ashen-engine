@@ -119,10 +119,13 @@ def cut(tri, normal, at, glass, rough, rng, wrapped=False):
         finish[:,:,2:5] *= .68
     elif glass:
         finish[:,:,:3] = .35*finish[:,:,:3]+.65*np.array([.92,.97,1.])
-        finish[:,:,3:] = .63,.02,.26
+        finish[:,:,3:6] = .63,.02,.26
+        finish[:,:,6:] *= .35
     elif rough:
-        finish[:,:,:3] *= rng.uniform(.57,.78,(len(face),1,1))
-        finish[:,:,3:] = .89,.02,.65
+        shade = rng.uniform(.57,.78,(len(face),1,1))
+        finish[:,:,:3] *= shade
+        finish[:,:,3:6] = .89,.02,.65
+        finish[:,:,6:] *= shade
     other = face[:,::-1].copy()
     other[:,:,3:6] *= -1
     return (np.concatenate((tri[count==0],single[~small[i]],double[small[i]],last[small],face)),
@@ -151,7 +154,8 @@ def skin(one, matrix, rgb):
     elif hasattr(mesh,"surface"):
         finish = mesh.surface
     else:
-        finish = np.broadcast_to([*rgb,look.roughness,look.metallic,look.grain],(len(p),6))
+        # The last number says how much of the source colour survives on a cut.
+        finish = np.broadcast_to([*rgb,look.roughness,look.metallic,look.grain,1.],(len(p),7))
     v = np.column_stack((p,n,finish))
     return v[getattr(mesh,"corners",slice(None))].reshape(-1,3,v.shape[1])
 
@@ -172,8 +176,10 @@ def fragment(one, matrix, tri):
         if v.shape[1]>12:
             mesh.map_uv = v[:,12:].astype("f4").reshape(len(v),-1,2)
     else:
-        mesh.surface = np.ascontiguousarray(v[:,6:],"f4")
+        mesh.surface = np.ascontiguousarray(v[:,6:12],"f4")
         mesh.surface.flags.writeable = False
+        if v.shape[1]==13:
+            mesh.tint = v[:,12].astype("f4")
     return mesh
 
 
@@ -534,13 +540,28 @@ class Pieces:
             m[:,:,3] += self.center[i]+shift[i]-(R[i] @ self.center[i,:,None])[:,:,0]
             # Intact copies stay in one draw. Cut copies keep their own finish and shader data.
             crowd = hasattr(o,"records")
+            live = scene.objects[idx]
             if crowd:
                 normals = R[i] @ o.records[k,12:24].reshape(-1,3,4)[:,:,:3]
+                if live.count!=o.count:
+                    live = o
+            old,new = o.material,live.material
+            finish = lambda m: (m.roughness,m.metallic,m.grain)
+            changed = finish(old)!=finish(new)
+            tint = np.subtract(live.records[:,24:27],o.records[:,24:27]) if crowd else np.subtract(new.linear_rgb(),old.linear_rgb())
+            painted = changed or tint.any()
             batches = [slice(None)] if crowd and parts[0][2] is None else [slice(q,q+1) for q in range(len(k))]
             placed,whole = [],[]
             for rows in batches:
                 mesh = parts[rows.start or 0][2] or o.mesh
-                one = o.subset(k[rows]) if crowd else copy(o)
+                one = live.subset(k[rows]) if crowd else copy(live)
+                if painted and hasattr(mesh,"tint"):
+                    mesh = copy(mesh)
+                    mesh.surface = mesh.surface.copy()
+                    mesh.surface[:,:3] += mesh.tint[:,None]*(tint[k[rows]] if crowd else tint)
+                    if changed:
+                        mesh.surface[mesh.tint==1,3:] = finish(new)
+                    mesh.surface.flags.writeable = False
                 M = m[rows]
                 one.mesh = mesh
                 one.transform,one.position = M[0,:,:3],M[0,:,3]
