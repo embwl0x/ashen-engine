@@ -56,10 +56,15 @@ static void fall(float4 *state, const float4 *cut, const float4 *links, const fl
                         float4 link=links[j], d=state[int(link[0])]-p;
                         float len=sqrt(d[0]*d[0]+d[1]*d[1]+d[2]*d[2]+1.e-12f);
                         if (link[2]<0) tether=d*max(0.f,1-link[1]/len);
-                        else delta+=d*((1-link[1]/len)*link[2]);
+                        else delta+=d*((1-link[1]/len)*link[2]+link[3]);
                     }
                     p+=(delta+.78f*tether)*(1-cut[i][0]);
-                    if (pass==3) {
+                    if (pass==3 && cut[i][0]<1) {
+                        // Signed distance to the moving lining, measured along its normal.
+                        float4 plane=fit[(frames+a)*count+i]*(1-u)+fit[(frames+b)*count+i]*u;
+                        float depth=plane[3]-p[0]*plane[0]-p[1]*plane[1]-p[2]*plane[2];
+                        plane[3]=0;
+                        p+=plane*max(0.f,depth);
                         for (int j=first;j<last;j+=2) {
                             int stride=int(sizes[1][2]); // first two entries are reserved for the dimensions
                             float4 x=body[a*stride+j]*(1-u)+body[b*stride+j]*u;

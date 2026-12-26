@@ -32,12 +32,13 @@ def panel(on,rows,**q): return dict(on=on,rows=rows,**q)
 HAIR = dict(bob=dict(length=22,curl=.14,volume=.65), tied=dict(length=25,ponytail=[0,10,159]),
             braided=dict(length=32,braid=True), coiled=dict(length=14,curl=1.32,volume=1.15),
             cropped=dict(length=3,shaved=.88), shaved=dict(length=.45), knot=dict(length=13,bun=[0,10,161,4]))
-CLOTH = dict(denim=dict(weave=1.4,stiff=.6), wool=dict(weave=2.7,thickness=.48,stiff=.48), linen=dict(weave=1.6,stiff=.23),
-             silk=dict(weave=.7,shine=.65,stiff=.12), leather=dict(shine=.45,stiff=.7),
+CLOTH = dict(denim=dict(weave=1.4,stiff=.6), wool=dict(weave=2.7,weight=1.65,thickness=.48,stiff=.48), linen=dict(weave=1.6,stiff=.23),
+             silk=dict(weave=.7,weight=.58,shine=.65,stiff=.12), leather=dict(shine=.45,stiff=.7),
              knit=dict(weave=4,rib=.8), plate=dict(stiff=1,shine=1,thickness=1.2), straw=dict(weave=3,rib=.45,stiff=.9))
 PATTERN = dict(
     cape=dict(span=42,length=98,flare=19,made="wool",color="#932632"),
-    jeans=dict(legs=83,color="trousers",made="denim"),
+    mantle=dict(panels=[dict(path=[[-16,8,136],[0,16,137],[16,8,136]],fall=[0,.11,-1],outline=[[0,0,36],[87,-21,57]])],made="wool",color="accent"),
+    jeans=dict(legs=85,pockets=2,color="trousers",made="denim"),
     shorts=dict(legs=22,color="trousers",made="linen"),
     tee=dict(length=52,sleeve=18), tank=dict(length=51,neck=10,sleeve=0),
     shirt=dict(length=56,opening=.45,collar=3,buttons=7,made="linen"),
@@ -64,10 +65,15 @@ PATTERN = dict(
     veil=panel("head",[[-21,14,-15,14],[-17,11,-12,12],[-12,9,-11,10],[-5,9,-10,11],[3,9,-10,11],[7,8,-10,11],[10,6,-7,9],[11,4,-4,6],[11.5,.2,0,.4]],gap=[0,0,19,49,46,0,0,0,0],trim=0,color="accent",made="linen"),
     helmet=panel("head",[[-14,10,-10,12],[-9,15,-14,16],[1,16,-16,17],[10,14,-14,15],[16,8,-7,9],[18,.1,0,.1]],made="plate",color="#eae5db",trim=0),
     visor=panel("head",[[-9,7,-15,-9],[-6,12,-18,-6],[2,14,-19,-4],[9,11,-16,-6],[11,7,-14,-7]],made="plate",color="#593c24"),
-    pack=panel("chest",[[-20,11,10,20],[-18,15,9,25],[13,15,8,25],[19,12,9,23],[20,.1,16,17]],color="#423e3a"),
+    pack=panel("chest",[[-20,11,10,20],[-18,15,9,25],[13,15,8,25],[19,12,9,23],[20,.1,16,17]],color="#423e3a",press=.65,
+               panels=[dict(path=[[s*x,y,z] for x,y,z in [(14,14,129),(10,5,138),(9,-4,137),(8,-12,128),(8,-14,118),(13,-9,107),(16,6,104),(13,13,105)]],
+                            length=3.3,fall=[s,0,0],pins=[0,.18,.82,1]) for s in (-1,1)]),
     bag=panel("left_hand",[[-39,4,-14,14],[-38,5,-16,16],[-19,4,-16,16],[-18,3,-15,15],[-17,.1,-14,14]],grip=.93,turn=[0,0,90],
               cord=[[-2.25,-8,-21],[-2.25,-6,-11],[-2.25,-4,-10],[-2.25,4,-10],[-2.25,6,-11],[-2.25,8,-21]],radius=.72,made="leather",color="#753c2b"),
-    phone=dict(on="left_hand",shape="box",scale=[.065,.008,.13],color="#211e1d",reading=True,grip=-.09,offset=[.15,-2.25,-19]),
+    phone=dict(on="left_hand",shape="box",scale=[.065,.008,.13],color="#211e1d",reading=True,grip=-.2,turn=[-7,0,0],offset=[.55,-2.3,-15.2]),
+    cup=panel("left_hand",[[-5,.1,-.1,.1],[-5,2.8,-2.8,2.8],[-4.6,3,-3,3],[5,3.65,-3.65,3.65],
+                           [5.24,3.53,-3.53,3.53],[5,3.34,-3.34,3.34],[-4.5,2.7,-2.7,2.7],[-4.5,.1,-.1,.1]],
+              color="#e8e2d9",grip=.41,turn=[0,90,0],offset=[0,-5.15,-9.2],hold=[[.22,.15,-1],[-.22,1,.08],[-.21,1,.03]]),
     shades=dict(on="head",lens=[2.7,1.88],radius=.18,color="#352528"),
     hoop=panel("head",[[-6,.4,0,.8,7],[-2,.6,-.5,1,7]],color="#ffbe64",mirror=True,made="plate"))
 OUTFIT = {k:["jeans",k,feet] for k,feet in dict(shirt="shoes",tee="trainers",work="boots",suit="shoes",jacket="shoes",coat="boots",raincoat="boots").items()}

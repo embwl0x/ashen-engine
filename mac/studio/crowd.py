@@ -424,7 +424,7 @@ class Crowd:
                 pick = pick[(pick*.618034+.37)%1<density]
                 if not len(pick): continue
             x = np.clip(t/period,0,1)*(len(poses)-1) if phase is None else (t/period+phase)*len(poses)
-            j,u = divmod(x,1)
+            j,u = divmod(float(x),1)
             mesh = poses[int(j)%len(poses)]
             act = getattr(poses[0],"awake",None)
             k = pick[0]
@@ -435,7 +435,9 @@ class Crowd:
                 p,n = mesh.positions+u*(b.positions-mesh.positions),mesh.normals+u*(b.normals-mesh.normals)
                 if act: act(p,n,t,int(j)%len(poses),spin,u)
             group = pool.subset(pick)
-            reach = np.sqrt(np.einsum("ij,ij->i",p,p).max())*scale[pick,None]
+            # Both keys enclose their linear blend. A gaze or breath can change the extent.
+            radius = mesh.radius if not act and hasattr(mesh,"radius") else np.sqrt(np.einsum("ij,ij->i",p,p).max())
+            reach = radius*scale[pick,None]
             group.reach = reach[:,0].astype("f4")
             group.low,group.high = (start[pick]-reach).min(0),(start[pick]+reach).max(0)
             if dye: group.records[:,30] = -21
