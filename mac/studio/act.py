@@ -519,7 +519,7 @@ def perform(t,settings,seed,color,pos,heading,props):
         u = .5-np.sin(np.arcsin(np.clip(1-2*amount,-1,1))/3)
     samples = goals(beats,u*span)
     def val(k): return sum(w*q.get(k,0) for w,q in samples)
-    def seated(p): return {} if p is None else dict(seat=p,lap=.72,lean=7)
+    def seated(p): return {} if p is None else dict(seat=p,lap=.56,lean=7)
     look = place+facing@[0,-2,.91*h-.41*size*(seat is not None)]
     if "meet" in row: look = np.asarray(row["meet"])+facing@[0,-.35,.29]
     if name and not route and "sitting" not in row and not held and not row.get("rungs"):

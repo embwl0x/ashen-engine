@@ -458,7 +458,7 @@ def skeleton(b,u,walk,turn,grip,aim,rows,ground,track,adjust=None):
         upper = hinge(np.zeros(3),d,pole,a,c)
         lap[suffix] = j["pelvis"]+shift+R["pelvis"]@(hip-j["pelvis"])+get("lap")*upper+[0,0,.078*scale]
         if deed and seat:
-            lap[suffix] += [s*.044*scale,-.018*scale,.018*scale]
+            lap[suffix] += [s*.018*scale,0,.006*scale]
         thigh = frame(upper,[1,0,0])@frame(knee-hip,[1,0,0]).T
         calf = frame(d-upper,[1,0,0])@frame(heel-knee,[1,0,0]).T
         R["thigh"+suffix],R["calf"+suffix],R["foot"+suffix] = R["pelvis"].T@thigh,thigh.T@calf,calf.T@foot
