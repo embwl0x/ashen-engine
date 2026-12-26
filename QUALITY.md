@@ -2,6 +2,10 @@
 
 For an engine improvement pass, choose the first open item in scope or a documented limit the user wants to improve. Use the shot beside it to expose the problem. Inspect the actual render and record what changed, how it was checked and what still needs work. Keep reusable source scenes. Delete temporary media and review revisions created for the check. A checkmark covers only the behavior described beside it.
 
+## Linux renderer on the Mac
+
+- [x] **City and motion in OpenGL.** Ran the Linux renderer on macOS OpenGL 4.1 on M5 Max. At 640 × 360 Film, the first [Metropolis](examples/metropolis.json) frame differed from Metal by 1.05 levels of 255 on average. Wet reflections were softer. The 48 frames at 24 fps took 27.535 s. The jump flagged at 1.875 s was passing traffic. [Beacon](examples/beacon.json) took 5.317 s with 12 impacts. Compared snow, [Flight](examples/flight.json) and the [Sunburst](examples/sunburst.py) swap with Metal. Draft previews of start, glass, shallows, keyfall, halo and meadow matched their earlier OpenGL PNGs byte for byte. Native EGL and CUDA remain unchecked.
+
 ## Verified on Linux
 
 - [x] **Cloth recording boundaries.** On Linux with a GeForce MX330, a 10 ms pinned sheet at 10 Hz with no settling rendered at 5 ms in Film at 320 × 180. Tests check the first interpolated pose, exact endpoint, callback times, reused inputs and changing capsule counts. The [Standard](examples/standard.py) Film preview at 2.2 s matched `f2882ae` byte for byte. Collision capsules follow row order and cannot be tracked across arbitrary reordering.
