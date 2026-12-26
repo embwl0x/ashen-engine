@@ -118,26 +118,9 @@ class Person:
 
     def build(self,time,opts,holds,*,wind,ground,position,rotation,scale=1):
         get = opts.get
-        h = get("height",1.75)
-        hips,build = get("hips",1),get("build",1)
+        hips = get("hips",1)
         load,coat,locks = get("load_kg",0),get("coat",0),get("locks",0)
-        style = opts.copy()
-        if "who" not in opts and "physique" not in opts:
-            sex = float(get("cut")!="bun" and get("jaw",0)>-.4 and not locks)
-            who = dict(age=27,sex=sex,height=100*h,bmi=(21+sex)*build**1.6,muscle=get("muscle",.35),
-                       proportions=.69,shoulder=h*(19.5+sex)*get("shoulders",1),inseam=h*46*get("leg_length",1))
-            if hips!=1: who["shift"] = {"thigh"+k:[s*10*(hips-1),0,0] for k,s in SIDE}
-            if "waist" in opts: who["waist"] = h*(41+3*sex)*build*opts["waist"]
-            style.update(who=who)
-        if not get("tailored") and not coat: style.setdefault("wear",dict(like="work",ease=1.05,length=55))
-        if coat: style.setdefault("wear",["jeans",dict(like="work",length=58+40*coat,ease=4,flare=7*coat),"boots"])
-        if get("tailored"): style.setdefault("wear","jacket")
-        if load:
-            wear = style.get("wear","work")
-            style["wear"] = [*(wear if isinstance(wear,list) else [wear]),"pack"]
-        style.setdefault("skin","#b97452")
-        style.setdefault("eyes","#57827a")
-        _,b,dress,home = casting(style,self.seed,self.color)
+        _,b,dress,_ = casting(opts,self.seed,self.color)
         h = b.who["height"]*.01
         opts = dict(opts,height=h)
         route = plan_route(opts)
@@ -180,14 +163,14 @@ class Person:
             if target is not None or label+"_palm" in opts: row["_palm"+k] = get(label+"_palm",[0,0,0])
             if hold:=holds.get(label):
                 axes = hold.basis
-                wrist = hold.center+axes@[s*(.028+.13*(1-hold.reach))*h/1.75,.077*h/1.75,.07*(1-hold.reach)]
+                wrist = hold.center+axes@[s*(.028+.13*(1-hold.reach))*h/1.75,.087*h/1.75,.012*h/1.75+.07*(1-hold.reach)]
                 rest = origin*unit+facing@[s*.15*h,0,.49*h]
                 row["hand"+k] = rest+hold.reach*(wrist-rest)
                 row["_hold"+k] = hold
                 row["grip"+k] = [.12+hold.curl*.54]+[.12+.88*hold.curl]*4
                 row["hold"+k] = lambda pts,c=hold.center,A=axes:np.linalg.norm((pts-c)@A[:,:2],axis=1)-.009
                 row.update(touch=hold.reach,grasp=hold.curl)
-        p = b.pose(time,do=row,turn=turn,ground=ground)
+        p = b.pose(time,do=row,turn=turn|get("pose",{}),ground=ground)
         feel = dict(smile=get("smile",.16),brows=get("brow",0))
         if "blink" in opts: feel["eyeBlink"] = opts["blink"]
         for suffix,label,s in (("L","left",1),("R","right",-1)):
@@ -197,13 +180,11 @@ class Person:
         feel.update(right=24*gaze[0],up=24*gaze[1])
         speech = {k:opts[k] for k in ("speech","mouth") if k in opts}
         air,lag = movement.flow(time,wind,rotation@facing,route,path if route else None,stride*unit/period*path.activity,hips)
-        mesh,eyes = dress(p,time,dict(seed=self.seed,feel=feel,**speech),air=facing[:2,:2]@air*.015*locks)
+        mesh,eyes = dress(p,time,dict(seed=self.seed,feel=feel,**speech),air=facing[:2,:2]@(air+[lag*6,0]))
         def basis(bone): return p.frames[list(p.joints).index(bone)]
         frames = dict(head=basis("head"),chest=basis("spine_03"),pelvis=basis("pelvis"))
-        j = p.joints|dict(eyes=eyes,chest=p.joints["spine_03"])
+        j = p.joints|mesh.marks|dict(eyes=eyes,chest=p.joints["spine_03"])
         if load: j["pack"] = j["chest"]+frames["chest"]@[0,.17,-.05]
-        if coat: j["coat_hem"] = j["chest"]+frames["chest"]@[0,.13,-.37-.4*coat]
-        if locks: j["hair_tip"] = eyes+frames["head"]@[0,.12,-.38*locks]
         mesh.contacts = {}
         for k,s in SIDE:
             side = "left" if s>0 else "right"
@@ -223,7 +204,7 @@ class Person:
             x = norm(np.cross(z,j["index_01"+k]-j["pinky_01"+k]))
             frames[name+"hand"] = np.column_stack((x,np.cross(z,x),z))
             if hold:=holds.get(side):
-                j[name+"grip_center"] = j[name+"wrist"]+hold.basis@[-s*.028,-.077,0]*(h/1.75)
+                j[name+"grip_center"] = j[name+"wrist"]+hold.basis@[-s*.028,-.087,-.012]*(h/1.75)
         mesh.balance = {}
         if load or coat or locks or ground or get("pushes"):
             mm = {k:v/unit for k,v in j.items()}

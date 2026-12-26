@@ -297,7 +297,8 @@ DEED = record(dict(GOAL["properties"],**CONTACT,impaired=UNIT,gravity={"type":"n
                    release={"type":"number","exclusiveMinimum":0},velocity=XYZ,flight={"type":"number","exclusiveMinimum":0},land=XYZ,rungs={"type":"boolean"},transport={"type":"boolean"},handles=array(WORD,2,2),meet=XYZ,thing=WORD,site=WORD,hand=choice("left","right","both"),sitting={"type":"boolean"},
                    approach={"type":"number"},by={"type":"number"},seconds={"type":"number","exclusiveMinimum":0},
                    speed={"type":"number","exclusiveMinimum":0},beats=series(record(GOAL["properties"]|CONTACT,"at"),1)))
-PERSON["properties"].update(verbs={"type":"object","additionalProperties":DEED},do=series(either("Try drink from the cup or describe verb",WORD,DEED),1),
+PERSON["properties"].update(pose={"type":"object","additionalProperties":XYZ,"description":"Local XYZ turns in degrees by bone, as in head or upperarm_l."},
+                            verbs={"type":"object","additionalProperties":DEED},do=series(either("Try drink from the cup or describe verb",WORD,DEED),1),
                             physique=either("Try athlete or a row from describe body",WORD,PHYSIQUE))
 LENGTH_M = {"type":"number","exclusiveMinimum":0}
 CHAIN = series(array({"type":"number"},4,5),2)

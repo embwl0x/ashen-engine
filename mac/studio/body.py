@@ -282,7 +282,7 @@ def close(j,suffix,s,H,at,curls,hold,steps_per_curl):
     for i in range(3):
         v = np.radians(angles[:,i]*curls)[:,None]*axis
         if i==0:
-            v[1:] += np.array([.035,-.015,-.045,-.06] if hold else [.09,-.045,-.19,-.25])[:,None]*norm(np.cross(across,palm))
+            v[1:] += np.array([.14,-.035,-.15,-.24] if hold else [.09,-.045,-.19,-.25])[:,None]*norm(np.cross(across,palm))
         rot = Rotation.from_rotvec((steps[:,None,None]*v).reshape(-1,3)).as_matrix().reshape(-1,5,3,3)
         if hold is not None:
             d = ((parent@rot)@segments[:,i,:,None])[...,0]

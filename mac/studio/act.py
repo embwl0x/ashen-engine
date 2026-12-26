@@ -322,6 +322,13 @@ def costume(key,style,color):
     rigid = np.minimum(bone[hard],len(rest))
     offset[hard] -= np.vstack((rest,[0,0,0]))[rigid]
     home = place[:3]+[0,0,.01*EYES*place[3]]-b.joints["head"]
+    hem = []
+    if opts.get("coat"):
+        for a,end,panel,pin,closed,last in panels:
+            if "length" in panel and panel.get("flare"):
+                hem = np.arange(a,last)
+                drop = np.clip((b.joints["pelvis"][2]-v[hem,2]+.04)/(.38*opts["coat"]+.07),0,1)**2
+                break
     if hair:
         free = strands[:,3:4]**2
         ink = np.vstack((ink,strands))
@@ -329,6 +336,7 @@ def costume(key,style,color):
     ink.flags.writeable = t.flags.writeable = False
     n0 = np.ascontiguousarray(v[:,3:6],"f4")
     offset = np.ascontiguousarray(offset,"f4")
+    woven = np.min(ink[:,5])<-32
     def draw(p,tick,actor,target=None,air=None):
         R = p.frames[list(b.joints).index("head")]
         eyes = p.joints["head"]+R@home
@@ -351,22 +359,46 @@ def costume(key,style,color):
         start = int(place[4])
         pos[start:start+len(delta)] += delta@R.T*(.01*place[3])
         n[start:start+len(dn)] += dn@R.T
+        if len(hem) and air is not None:
+            pos[hem,:2] += drop[:,None]*air*.013
         if hair:
             shift = eyes-R[:,2]*(.01*EYES*place[3])
             R = R.astype("f4")
             tips = hair.positions@(R.T*float(place[3]))+shift.astype("f4")
-            if air is not None: tips[:,:2] += free*air
+            if air is not None: tips[:,:2] += free*air*(.015*locks)
             pos,n = np.vstack((pos,tips)),np.vstack((n,hair.normals@R.T))
         mesh = Figure(pos,n,ink,t)
-        if np.min(ink[:,5])<-32: mesh.alive = 21
+        mesh.marks = {}
+        if len(hem): mesh.marks["coat_hem"] = pos[hem[pos[hem,2].argmin()]]
+        if hair and locks: mesh.marks["hair_tip"] = tips[tips[:,2].argmin()]
+        if woven: mesh.alive = 21
         return mesh,eyes
     return draw,home
 
 
 def casting(settings,seed,color):
-    who = settings.get("who",settings.get("physique",dict(like="athlete",height=100*settings.get("height",1.75))))
-    key = json.dumps(dict(seed=seed)| (dict(like=who) if isinstance(who,str) else who))
-    style = {k:settings[k] for k in ("head","hair","cut","skin","wear","eyes","trousers","shoes","locks","jaw","style","_close") if k in settings}
+    get = settings.get
+    h,hips,build = get("height",1.75),get("hips",1),get("build",1)
+    load,coat,locks = get("load_kg",0),get("coat",0),get("locks",0)
+    style = settings.copy()
+    if "who" not in settings and "physique" not in settings:
+        sex = float(get("cut")!="bun" and get("jaw",0)>-.4 and not locks)
+        who = dict(age=27,sex=sex,height=100*h,bmi=(21+sex)*build**1.6,muscle=get("muscle",.35),
+                   proportions=.69,shoulder=h*(19.5+sex)*get("shoulders",1),inseam=h*46*get("leg_length",1))
+        if hips!=1: who["shift"] = {"thigh"+k:[s*10*(hips-1),0,0] for k,s in SIDE}
+        if "waist" in settings: who["waist"] = h*(41+3*sex)*build*settings["waist"]
+        style["who"] = who
+    if not get("tailored") and not coat: style.setdefault("wear",dict(like="work",ease=1.05,length=55))
+    if coat: style.setdefault("wear",["jeans",dict(like="work",length=58+40*coat,ease=4,flare=7*coat),"boots"])
+    if get("tailored"): style.setdefault("wear","jacket")
+    if load:
+        wear = style.get("wear","work")
+        style["wear"] = [*(wear if isinstance(wear,list) else [wear]),"pack"]
+    style.setdefault("skin","#b97452")
+    style.setdefault("eyes","#57827a")
+    who = style.get("who",style.get("physique"))
+    key = json.dumps(dict(seed=seed)|(dict(like=who) if isinstance(who,str) else who))
+    style = {k:style[k] for k in ("head","hair","cut","skin","wear","eyes","trousers","shoes","locks","jaw","style","coat","_close") if k in style}
     if "speech" in settings: style["_close"] = True
     return key,player(key),*costume(key,json.dumps(style),color)
 
@@ -673,7 +705,7 @@ def perform(t,settings,seed,color,pos,heading,props,lens=None,wind=(0,0)):
         for q in track: q["_bind"] = bind
     # The body reads its own clock for breathing and small gestures.
     for q in track: q["at"] = t+(q["at"]-u*span)
-    p = b.pose(t,do=track)
+    p = b.pose(t,do=track,turn=settings.get("pose"))
     report = {}
     for k,wrist in grips.items():
         # The curl stops at the straight grip. Fit the soft pads to the bends of the real handle.
@@ -702,7 +734,7 @@ def perform(t,settings,seed,color,pos,heading,props,lens=None,wind=(0,0)):
     actor = dict(seed=seed,feel=mood)
     actor.update({k:settings[k] for k in ("speech","mouth") if k in settings})
     if "speech" in row: actor["speech"] = [dict(q,at=start+q["at"]) for q in row["speech"]]
-    mesh,eyes = dress(p,t,actor,eyes_at)
+    mesh,eyes = dress(p,t,actor,eyes_at,np.asarray(wind))
     # Intersect a horizontal plane with the inside of the moving rim. Overflow lowers the plane.
     for cup in {r.get("thing") for r in rows if any(q.get("sip") for q in r.get("beats",[]))}:
         if cup not in props: continue
