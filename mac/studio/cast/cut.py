@@ -85,9 +85,9 @@ def tailor(w,m,j,head):
         p = xyz(x+r*np.sin(a),(h+f)/2-(h-f)*.5*np.cos(a),z)
         if q.get("on") in ("head","neck"):
             if q["on"]=="head":
-                p *= [m["width"],m["depth"],1+.58*(m["forehead"]-1)]
+                p *= [m["width"],max(1,m["depth"]),1+.58*(m["forehead"]-1)]
             else: p *= [1+.35*(b-1),1+.24*(b-1),1]
-            if "trim" in q or q["on"]=="neck":
+            if "trim" in q or "brim" in q or q["on"]=="neck":
                 if j<2:
                     from scipy.interpolate import PchipInterpolator
                     p = PchipInterpolator(np.arange(len(p)),p)(np.linspace(0,len(p)-1,4*len(p)-3))
@@ -99,7 +99,7 @@ def tailor(w,m,j,head):
                 z += (.09+.65*loose)*fold+.5*np.cos(a)
                 if brim:=q.get("brim"):
                     u = np.linspace(-1,1,steps+1)
-                    line = xyz(8*u,-9.5+4*u*u,3.8-1.85*u*u)
+                    line = xyz(8.6*u,1-11*np.sqrt(1-.89*u*u),4.3-.54*u*u)
                     lip = line+xyz(0,-brim*(1-u**4),-1+.45*u*u)
                     patch(attach(np.stack((line,lip,lip+[0,0,.36],line+[0,0,.36]))),q.get("color","color"),bone)
         if q.get("on"):
@@ -116,7 +116,7 @@ def tailor(w,m,j,head):
         # The warp runs the length of the panel, even after the knee bends.
         r = np.ptp(p[:,:,0],axis=1).mean()*.5
         uv = np.stack(np.broadcast_arrays(a*r,z-z[0]),2)*10
-        shade = 1+.16*np.clip(stress,-2,1.2)-.3*(z-z[0]<q.get("hem",1.3))-.31*(np.abs(np.cos(a))*r<q.get("seams",.65))
+        shade = 1+.26*np.clip(stress,-2,1.2)-.3*(z-z[0]<q.get("hem",1.3))-.31*(np.abs(np.cos(a))*r<q.get("seams",.65))
         if q.get("opening"): shade[:,[0,-1]] *= .62
         if stripes:=q.get("stripes"):
             shade += .33*np.cos(z*np.pi/stripes)
@@ -132,7 +132,7 @@ def tailor(w,m,j,head):
             u,v = uv.reshape(-1,2).T*.034/mat.get("scale",1)
             phase = .5+.48*np.sin(u+np.sin(v)*3+mat.get("veins",.4)*np.sin(4*v))
             c = np.stack([np.interp(phase,np.linspace(0,1,len(t)),t) for t in colours.T],1)
-        patch(p,c,bone,k,uv,shade=shade.ravel())
+        patch(p,c,bone,k,uv,shade=np.maximum(.13,shade.ravel()))
 
     skincloth = dict(color=skin["color"],made=skin.get("made","linen"),hem=0,seams=0)
     trunk = (False,[88,119],[0,1])
@@ -148,7 +148,7 @@ def tailor(w,m,j,head):
     for layer,q in enumerate(body):
         top = q.get("top",140)
         low = top-q["length"]
-        z = np.linspace(low,top,max(4,int((top-low)/(1.14,2,4.15,14)[j])))[:,None]
+        z = np.linspace(low,top,max(4,int((top-low)/(1.14,2.15,4.15,14)[j])))[:,None]
         if j>=2 and top>=135:
             # Keep a ring at the shoulder even on a long coat.
             z = np.unique(np.r_[z[:,0],np.arange(top-3,max(low,top-14),-3)])[:,None]
@@ -168,7 +168,7 @@ def tailor(w,m,j,head):
         f -= high*(1.25+.4*m["male"])
         h += high*1.25
         loose = np.clip((93-z)/20,0,1)
-        r += loose*(17.4*b-np.interp(79,u,width))
+        r += loose*(17.4*b-np.interp(79,u,width))+.95*around(93-z,0,10)
         f -= loose*3.4
         h += loose*1.7
         gap = q.get("opening",0)
@@ -178,7 +178,7 @@ def tailor(w,m,j,head):
         stiff = mat.get("stiff",.35)
         # Bias creases run out from the waist and the scye. The free skirt keeps its flutes.
         pleat = q.get("pleats",9)
-        stress = (.24+.11*flare)*np.sin(pleat*a+.72*np.sin(3*a)+.034*z)
+        stress = (.27+.18*flare)*np.sin(pleat*a+.72*np.sin(3*a)+.034*z)
         stress += np.sin(.68*z+5*abs(np.sin(a))+.6*np.cos(5*a))*np.exp(-((z-104)/8)**2)
         stress += np.sin(.72*z+6*np.cos(a))*np.exp(-((z-123)/8)**2)*np.sin(a)**4
         stress *= q.get("folds",1)*(1-.86*stiff)
@@ -215,14 +215,11 @@ def tailor(w,m,j,head):
                     line = p[:,side]
                     dx = np.interp(z[:,0],[110,127,130,138],[1.1,5,2,4])*(1+2*side)
                     patch(np.stack((line,line+xyz(.32*np.sign(dx),-.45,0),line+xyz(dx,-1.1,.45)),1)[:,::1+2*side],q.get("color","color"),trunk,shade=1.28)
-        if belt:=q.get("belt"):
-            # The belt keeps its width even when it fits between two rows.
-            if low<99+belt and top>99:
-                inside = z[(z>99)&(z<99+belt)]
-                at = np.interp(np.r_[99,inside,99+belt],z[:,0],np.arange(len(z)))
-                i = np.minimum(at.astype(int),len(p)-2)
-                band = p[i]+(p[i+1]-p[i])*(at-i)[:,None,None]
-                patch(band*[1.064,1.083,1],"#533428",trunk,-6)
+        belt = q.get("belt",0)
+        if belt and low<99+belt and top>99:
+            u = np.interp(np.r_[99,z[(z>99)&(z<99+belt)],99+belt],z[:,0],np.arange(len(z)))
+            i = np.minimum(u.astype(int),len(p)-2)
+            patch((p[i]+(p[i+1]-p[i])*(u-i)[:,None,None])*[1.064,1.083,1],"#533428",trunk,-6)
         if collar:=q.get("collar"):
             theta = np.linspace(.52,2*np.pi-.52,count+1)[None,:]
             high = np.array([0,.88,1,.93,.04,.04,.93])[:,None]
@@ -238,8 +235,10 @@ def tailor(w,m,j,head):
                     x,y,h = [np.interp(at,z[:,0],v) for v in p[:,0].T]
                     patch(xyz(x+1.65+r*np.cos(theta),y-.64-np.array([[0],[.34],[.48],[.48]]),h+r*np.sin(theta)),q.get("buttonsColor","#473533"),trunk,-6)
             for i in range(q.get("pockets",0)):
+                high = max(98,low+13)+17*(i//2)
+                if high>top: break
                 idx = (1-2*(i%2))*np.arange(max(1,count//16),1+count//6)
-                pocket = p[abs(z[:,0]-min(121,max(98,low+13)+17*(i//2)))<=6][:,idx].copy()
+                pocket = p[abs(z[:,0]-high)<=6][:,idx].copy()
                 if len(pocket)>1:
                     pocket[:,:,:2] *= 1.056
                     pocket[-1,:,2] += np.linspace(-1,1,len(idx))
@@ -263,7 +262,7 @@ def tailor(w,m,j,head):
             if arm:
                 bind = (False,[82,86,100,113,128,139],[5+off,4+off,4+off,3+off,3+off,1])
                 layers = [(140-q.get("sleeve",56),q) for q in body if q.get("top",140)>=135 and q.get("sleeve",56)]
-                high,low = 138,81
+                high,low = (138 if layers else 136),81
                 profile = [81,85,94,101,107,116,124,132,136,139,140]
                 width = [2.55,2.85,3.5,4,3.65,4.25,4.7,4.9,3.5,.2,.1]
             else:
@@ -273,10 +272,10 @@ def tailor(w,m,j,head):
                 profile = [6,12,21,32,39,47,56,67,77,87,94]
                 width = [3.2,3.1,4.1,5.5,4.8,4.9,6,7.5,8.1,8.6,7.8]
             for cut,q in [(low,bare),*layers]:
-                top = min(high,min((v+1.2 for v,_ in layers),default=high)) if q is bare else high
+                top = min([high]+[v+1.2 for v,_ in layers]) if q is bare else high
                 if not arm: cut = max(cut,shoes["shoe"]-(2 if q is bare else .55))
                 if cut>=top: continue
-                z = np.linspace(cut,top,max(4,int((top-cut)/(1.14,1.95,4,18)[j])))[:,None]
+                z = np.linspace(cut,top,max(4,int((top-cut)/(1.14,2.1,5.6,18)[j])))[:,None]
                 a = np.linspace(0,2*np.pi,(20,12,8,5)[j]+1)[None,:]
                 if arm:
                     x,y = (np.interp(z,[W[2],E[2],S[2]],[l,k,i]) for i,k,l in zip(S[:2],E[:2],W[:2]))
@@ -301,8 +300,9 @@ def tailor(w,m,j,head):
                 if arm:
                     x -= np.maximum(0,z-130)*.62
                     radius *= 1-.88*around(z,135.6,5)
+                    if layers and q is bare: radius *= 1-.4*around(z,top-1,3)
                 p = xyz(x*sign+radius*np.sin(a),y-radius*np.cos(a)*(1+.29*around(z,69,25)*(not arm)),z)
-                if arm and q is not bare and j<3:
+                if arm and q is not bare and j<3 and cut<130:
                     # Sew the cap to the bodice along an oval from the armpit to the shoulder.
                     cloth_,offset = seams[id(q)]
                     mid = np.argmax(sign*cloth_[:,:,0],axis=1)
@@ -324,7 +324,7 @@ def tailor(w,m,j,head):
                     pin[-1] = 1
                     panels.append((start,end,q,limb,np.broadcast_to(pin,p.shape[:2]),True,size))
             if arm:
-                v,t = carving("hand",j)
+                v,t = carving("hand",(0,1,1,3)[j])
                 M = [sign,1,1]*human.WRIST(m).T
                 hand = v[:,:3].copy()
                 x,y,z = hand.T
@@ -350,43 +350,43 @@ def tailor(w,m,j,head):
                     continue
                 a = np.linspace(0,2*np.pi,max(8,count//2)+1)[None]
                 y = np.array([7.1,6.4,5,2,0,-4,-8,-11,-14,-16,-17.5,-18])[:,None]
-                r = np.array([.1,2.4,3.4,3.95,3.8,3.86,4.5,4.8,4.6,3.8,2.3,.1])[:,None]
+                r = np.array([.01,2.4,3.4,3.95,3.8,3.86,4.5,4.8,4.6,3.8,2.3,.01])[:,None]
                 if sole:
-                    x = ankle+(r+.35)*np.sin(a)
-                    patch(xyz(x,y,lift(y)+sole*(.5-.5*np.tanh(4*np.cos(a)))),rubber,shoe,-6)
+                    # Both sides share a welt, even on the upturned toe.
+                    patch(xyz(ankle+r*1.055*np.tanh(3*np.sin(a)),y,lift(y)+sole*(.5-.5*np.tanh(4*np.cos(a)))),rubber,shoe,-6)
                     if heel: tube([[0,3.3,0,6,ankle],[heel,3.65,-1,6.6,ankle],[heel+.4,3.5,-1,6.6,ankle]],shoe,dict(color=rubber),len(a[0])-1)
                 top = np.interp(y,[-18,-16,-12,-9,-4,0,5,7.1],[.4,3.6,4.35,5,7.2,7,6,.5])
                 if not height: top = top*around(y,-13,5)
-                patch(xyz(ankle+r*np.sin(a),y,lift(y)+sole*.63+top*(.5-.5*np.cos(a))),dye if height else bare["color"],shoe,-6 if height else -9)
+                patch(xyz(ankle+r*np.sin(a),y,lift(y)+sole*.86+top*np.maximum(0,-np.cos(a))),dye if height else bare["color"],shoe,-6 if height else -9)
                 if height:
-                    tube([[z+heel,r,f,h,ankle] for z,r,f,h in [(4,3.95,-6,6.8),(7,4,-4.9,6.6),(height,4.55,-3.7,6.4),(height+.32,4.15,-3.2,6),(height-1,3.6,-2.8,5)]],shoe,shoes,len(a[0])-1)
-                elif j<3:
+                    shaft = 4.55+.065*max(0,height-12)
+                    tube([[z+heel,r,f,h,ankle] for z,r,f,h in [(4,3.95,-6,6.8),(7,4,-4.9,6.6),(height,shaft,1-shaft,2+shaft),(height+.32,shaft-.32,1.4-shaft,1.7+shaft),(height-1,3.6,-2.8,5)]],shoe,shoes,len(a[0])-1)
+                else:
                     for i in range(5):
                         x = ankle+sign*(i*1.62-3)
                         tube([[sole+z,r*(1-.085*i),f+i*.45,-10,x] for z,r,f in [(0,.4,-16),(1.18,1.06,-18),(2.2,.73,-17.4),(2.65,.1,-15)]],shoe,skincloth,8)
-                if j<3:
-                    for at in shoes.get("straps",[]):
-                        patch(xyz(ankle+4.6*np.sin(a),at+np.array([[-1],[1]]),sole+lift(at)+3-3.35*np.cos(a)),dye,shoe,-6)
-                    if j<2 and shoes.get("laces"):
-                        for i in range(4):
-                            for d in (-1,1):
-                                x = np.linspace(-2.25,2.25,5)
-                                h = -11.6+i*1.75+d*.34*x
-                                cord(xyz(ankle+x,h,sole*.63+lift(h)+np.interp(h,y[::-1,0],top[::-1,0])+.13-.075*x*x+.07*d),.125,shoes.get("rubber","#937d66"),shoe)
+                for at in shoes.get("straps",[]):
+                    patch(xyz(ankle+4.6*np.sin(a),at+np.array([[-1],[1]]),sole+lift(at)+3-3.35*np.cos(a)),dye,shoe,-6)
+                if j<2 and shoes.get("laces"):
+                    for i in range(4):
+                        for d in (-1,1):
+                            x = np.linspace(-2.5,2.5,5)
+                            h = -11.6+i*1.75+d*.34*x
+                            cord(xyz(ankle+x,h,sole*.86+lift(h)+np.interp(h,y[::-1,0],top[::-1,0])*.99+.17-.174*x*x+.07*d),.125,shoes.get("rubber","#937d66"),shoe)
     from .skin import face,comb
     face(w,m,head,add)
     hair = comb(w,m,head,add)
-    if w["hair"].get("braid"):
+    if w["hair"].get("braid") and all(g.get("trim",1) for g in wear):
         length = w["hair"].get("length",24)
         ring = np.linspace(0,2*np.pi,(10,8,6,4)[j]+1)
         t = np.linspace(0,1,(46,22,10,6)[j])[:,None]
         for strand in range(3):
             twist = strand*2*np.pi/3+length*.47*t
-            r = 1.43*(1-.72*t**3)
+            r = 1.14*(1-.71*t**3)
             start = size
-            patch(xyz((1.35*np.cos(twist)+np.sin(ring))*r,10+6*t+r*(.56*np.sin(2*twist)-np.cos(ring)),157-length*t)[::-1],"hair",2,-3)
+            patch(xyz((1.66*np.cos(twist)+np.sin(ring))*r,10+6*t+r*(.94*np.sin(2*twist)-np.cos(ring)),157-length*t)[::-1],np.array(w["hair"]["tone"])*(1+.25*strand),2,-3)
             if j<2:
-                pin = np.broadcast_to(.015+.985*around(t[::-1],.14,-.21),(len(t),len(ring)))
+                pin = np.broadcast_to(.12+.88*around(t[::-1],.14,-.21),(len(t),len(ring)))
                 panels.append((start,size,dict(made=dict(stiff=.55)),f"braid{strand}",pin,True,size))
 
     swing = 19
@@ -441,10 +441,13 @@ def tailor(w,m,j,head):
     v = np.vstack(rows).astype("f4")
     bare = (v[:,12]<-8.5)&(v[:,12]>-9.6)
     if skin.get("made") in MATTER: v[bare,12] = -33-MATTER.index(skin["made"])
-    elif head<3:
+    elif head<2 or j<2:
         s = human.complexion(v[bare][:,[6,7,8,13,14,12]],v[bare,:3]*100,v[bare,3:6],m)
         v[bare,6:9],v[bare,13:15],v[bare,12] = s[:,:3],s[:,3:5],s[:,5]
-    else: v[bare,12] = -1
+    if head and j:
+        # A street eye spans a handful of pixels. Shade it with the suit in the same draw.
+        if skin.get("made") not in MATTER: v[bare,12] = -1
+        v[v[:,12]==np.float32(-10.2),12] = -4.22
     return v,np.concatenate(tri).astype("u4"),panels,ties,hair
 
 

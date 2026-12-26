@@ -40,25 +40,26 @@ def comb(w,m,j,add):
     length = hair.get("length",8)
     if not trim or not (length or hair.get("bun") or hair.get("locks")): return
     if not hair.get("density",1): return
-    if hair.get("braid"): length = 8
-    if trim<20: length = min(length,7)
+    if hair.get("braid") or trim<20: length = min(length,8)
     curl = max(0,hair["curl"])
-    if j>=2:
+    if j==3 or j==2 and not any(hair.get(k) for k in ("ponytail","bun","locks")):
         # Once a lock is less than a pixel wide, draw its fall from the same hairline.
         a = np.linspace(-np.pi,np.pi,25 if j==2 else 9)
         u = np.linspace(0,1,9 if j==2 else 5)[:,None]
         bottom = np.interp(abs(np.degrees(a)),human.LINE[:,0],human.LINE[:,1])
         bottom += human.retreat(np.column_stack((7*np.sin(a),-9*np.cos(a),bottom)),hair.get("hairline",0),hair["recession"])
         bottom -= max(0,length-10)*human.smooth_(.74,1.84,abs(a))*(.87+.12*np.cos(9*a))
-        bottom += np.sin(11*a)
+        bottom += .67*np.sin(11*a)
         z = (1-u)*bottom+u*(12+curl)
         r = np.sqrt(np.maximum(.0001,1-(np.maximum(z-3,0)/(9.1+curl))**2))
-        r *= 1+.06*np.sin(9*a+.23*z)*(1-u)-.22*np.clip(-z/13,0,1)
+        r *= 1+.043*np.sin(8*a+.23*z)*(1-u)-.18*np.clip(-z/13,0,1)
         p = np.stack((r*(7.7+curl)*np.sin(a),.7-r*(10+curl)*np.cos(a),np.minimum(z,trim)+human.EYES),2)
-        return add(features.skull(p.reshape(-1,3),m),indices(*p.shape[:2]),hair["tone"],2,-3)
+        q = features.skull(p.reshape(-1,3),m)
+        return add(q,indices(*p.shape[:2]),hair["tone"],2,-3,n=norm((q-[0,1,159])*[1,.75,.56]))
+    j = min(j,1)
     opts = {k:hair[k] for k in ("volume","sweep","ponytail","bun","loose","locks","streaks","hairline","recession") if k in hair}
     opts.update(length=length,part=hair.get("part",-1.9),wave=hair.get("wave",curl*1.38),pitch=14/(1+3*curl**3))
-    count,step = ((4800,2),(490,5))[j]
+    count,step = ((5200,2),(555,4))[j]
     p,n,s = grown(count=count,guides=(270,86)[j],seed=w["seed"],**opts)
     rings = np.unique(np.r_[np.arange(0,26,step),25])
     take = np.arange(len(p)).reshape(-1,26,2)[:,rings].ravel()
@@ -69,15 +70,17 @@ def comb(w,m,j,add):
     fall = np.clip((1.57-z)/.125,0,1)
     if not any(k in opts for k in ("bun","ponytail","locks")):
         a = np.arctan2(x,y)
-        x *= 1-fall*(.33+.062*np.sin(14*a+28*z))
+        x *= 1-fall*(.31+.085*np.sin(14*a+28*z))
         y -= fall*np.maximum(0,y-.096)*.55
-        z += fall*.013*np.sin(13*a)
+        z += fall*.016*np.sin(13*a)
+        x += fall*.006*np.sin(21*a+z*39)
+        y += fall*.007*np.cos(19*a+z*35)
     if trim<20:
         p[:,:2] *= 1-.24*np.clip((z-1.56)/.05,0,1)[:,None]
         z[:] = np.minimum(z,(human.EYES+trim)*.01)
     if hair.get("shaved"): p[:,2] += np.maximum(0,1.54-p[:,2])*hair["shaved"]
     # Preserve coverage as adjacent strands become one broad ribbon.
-    wider = (.95,3.85)[j]*hair.get("thickness",1)*hair.get("density",1)
+    wider = (.95,2.86)[j]*hair.get("thickness",1)*hair.get("density",1)
     side = norm(np.cross(n,np.where(abs(n[:,2:])<.95,[0,0,1],[0,1,0])))
     p += side*s[:,4:5]*(wider-1)
     s[:,4] *= wider

@@ -108,8 +108,8 @@ def dressed(value,index,base,dyes,rng,seed):
     w["wear"] = [row(g,PATTERN) for g in (wear if isinstance(wear,list) else [wear])]
     if not any("length" in g and "span" not in g and g.get("top",140)>120 for g in w["wear"]): w["wear"].append(PATTERN["tee"])
     if not any("legs" in g or "span" not in g and g.get("top",140)-g.get("length",0)<75 for g in w["wear"]): w["wear"].append(PATTERN["jeans"])
-    if not any("shoe" in g for g in w["wear"]): w["wear"].append(PATTERN["shoes"])
     w["wear"].extend(row(g,PATTERN) for g in w.pop("carry",[]))
+    if not any("shoe" in g for g in w["wear"]): w["wear"].append(PATTERN["shoes"])
     h = w.pop("height")/1.69
     return w,h if "height" in q else h*(1-.44*np.clip((17-w["age"])/14,0,1))
 
@@ -124,11 +124,12 @@ def awake(v,frames,w):
     f = w["face"]
     mid = np.array([3.12*f["spacing"],-7+.54*(f["orbit"]-1),human.EYES])
     left -= (mid-[3.12,-7,human.EYES])*np.column_stack((np.sign(left[:,0]),np.ones((len(head),2))))
-    lid = (human.blinks(left,1)+human.blinks(left,-1))*(v[head,12]!=np.float32(-10.2))
+    eye = np.isin(v[:,12],np.array([-4.22,-10.2],"f4"))
+    lid = (human.blinks(left,1)+human.blinks(left,-1))*~eye[head]
     lids = head[lid>0]
     hinge = np.column_stack((np.sign(x[lids]),np.ones((len(lids),2))))*mid*.01
     shut = (v[lids,:3]-hinge)@(rotate(45)-np.eye(3)).T*lid[lid>0,None]
-    iris = np.flatnonzero(v[:,12]==np.float32(-10.2))
+    iris = np.flatnonzero(eye)
     chest = np.flatnonzero((z>1.05)&(z<1.34)&(y<0)&(abs(x)<.16))
     rise = np.exp(-((z[chest]-1.19)/.08)**2)[:,None]
     lips = np.flatnonzero((abs(x)<.028)&(abs(z-1.5)<.007)&(y<-.088))
@@ -193,7 +194,7 @@ def loop(style,move):
         if track[-1]["at"]<=0: raise ValueError("End the pose track after zero, for instance at 2 seconds")
         period = track[-1]["at"]
     step = period*(mover.pace if move=="walk" else mover.dash if move=="run" else 0)
-    keys = max(14 if walk else 10,len(track)*2 if isinstance(track,list) else 0)
+    keys = max(16 if walk else 10,len(track)*2 if isinstance(track,list) else 0)
     if actions:
         period = max((q.get("to",0) for q in actions if isinstance(q,dict)),default=0)
         if period<=0: raise ValueError("End moves with a to time in seconds")
@@ -204,6 +205,7 @@ def loop(style,move):
         a = 2*np.pi*u
         s,c = np.sin(a),np.cos(a)
         shift = {"body":{"move":[2.3*s,0,0]}} if move in ("talk","idle") else None
+        if act=="walk": shift = {"body":{"move":[-(1.05+.32*stride)*np.sin(a+1.03),0,0]}}
         pose,go,face = body.turned(period*u,actions or act,shift,0,None)
         go[1] += step*u
         if walk:
@@ -212,7 +214,7 @@ def loop(style,move):
             pose["body.1"] = pose.get("body.1",np.eye(3)) @ rotate(1+3*old+burden*.19+lean*2+7*hurry,(1.45*lean-1.6)*s,2.85*c*swing)
             pose["head"] = pose.get("head",np.eye(3)) @ rotate(-1-4*old-4*feel+22*bool(phone)+.65*np.sin(2*a),lean*(1-2*s),2*s-2.85*c*swing)
         elif act=="idle":
-            pose["head"] = rotate(6*np.sin(2*a),2*c,5*s if move=="talk" else 19*s)
+            pose["head"] = rotate(6*np.sin(2*a)+21*bool(phone),2*c,5*s if move=="talk" or phone else 19*s)
             pose["body.1"] = rotate(1.8*c,3*s,4*c)
             if move=="sit":
                 go += [0,-.02,-.42]
@@ -224,7 +226,7 @@ def loop(style,move):
             elif move=="talk" and sign>0: aim = [(.25,.23,-.9),(-.2+.24*c,1,.12+.55*s),(-.35,1,.34+.52*s)]
             elif act=="idle" or walk:
                 if hand in phone: aim = [(sign*.13,.45,-1),(-sign*.52,.93,.94),(-sign*.28,.28,.8)]
-                elif hand in held: aim = [(sign*.29,.09*s,-1),(sign*.09,.13,-1),(0,0,-1)]
+                elif hand in held: aim = [(sign*.21,.09*s,-1),(sign*.09,.13,-1),(0,0,-1)]
                 elif move=="sit": aim = [(sign*.3,.34,-1),(-sign*.36,1,-.2),(0,1,-.3)]
                 elif walk or move=="idle":
                     bend = .185+.084*lean+.23*hurry+.08*old

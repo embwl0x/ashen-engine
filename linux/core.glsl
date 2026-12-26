@@ -1431,6 +1431,7 @@ void main() {
         gl_SampleMask[0] = covered;
     } else gl_SampleMask[0] = -1;
 #endif
+    if (abs(vFinish.z+7.35)<.01 && coreShuffle(fragIn.position.xy,view.shutter.z)<.84) discard;
     // A figure brought from a picture keeps the picture's own light.
     if (vFinish.z < -7.5 && vFinish.z > -8.5 && vFinish.x < .5) { unlit = true; base = onScreen(base); }
     // ASHEN_DATA vec4 data = vData;

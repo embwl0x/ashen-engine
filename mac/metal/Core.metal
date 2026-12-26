@@ -2586,7 +2586,7 @@ inline float3 living(CoreVaryings in, float3 n, float3 v, float3 p, thread float
 #else
     { CoreEmitter e = coreEmitter(p,view); all += emitter*e.energy*.03f*lobe(saturate(dot(n,normalize(v+e.direction))),max(dot(n,v),.02f),max(dot(n,e.direction),.02f),.05f)*saturate(dot(n,e.direction)); }
 #endif
-    return all;
+    return in.finish.z < -10.1f ? all/(1.f+all*smoothstep(.025f,.26f,foot)*3.f) : all;
 }
 #endif
 

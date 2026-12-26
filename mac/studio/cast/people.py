@@ -70,9 +70,9 @@ PATTERN = dict(
     phone=dict(on="left_hand",shape="box",scale=[.065,.008,.13],color="#211e1d",reading=True,grip=-.09,offset=[.15,-2.25,-19]),
     shades=dict(on="head",lens=[2.7,1.88],radius=.18,color="#352528"),
     hoop=panel("head",[[-6,.4,0,.8,7],[-2,.6,-.5,1,7]],color="#ffbe64",mirror=True,made="plate"))
-OUTFIT = {k:["jeans",k,"shoes"] for k in ("shirt","tee","work","suit","jacket","coat","raincoat")}
-OUTFIT.update(tank=["shorts","tank","shoes"], shorts=["shorts","tee","shoes"], skirt=["skirt","tee","shoes"],
-              dress=["dress","shoes"], hoodie=["jeans","hoodie","hood","shoes"], robe=["robe","boots"])
+OUTFIT = {k:["jeans",k,feet] for k,feet in dict(shirt="shoes",tee="trainers",work="boots",suit="shoes",jacket="shoes",coat="boots",raincoat="boots").items()}
+OUTFIT.update(tank=["shorts","tank","sandals"], shorts=["shorts","tee","trainers"], skirt=["skirt","tee","shoes"],
+              dress=["dress","heels"], hoodie=["jeans","hoodie","hood","trainers"], robe=["robe","boots"])
 PEOPLE = [dict(height=h/100,age=a,build=b,waist=w,male=i%2,skin="#"+skin,hair=dict(length=l,beard=4*("beard" in extra),
                braid="tail" in extra,curl=.17+.18*(i%4)),wear=OUTFIT[cut]+[e for e in extra.split() if e in PATTERN])
           for i,(h,a,b,w,skin,l,cut,extra) in enumerate(STREET)]
@@ -82,7 +82,7 @@ WHO = dict(street=dict(mix=PEOPLE), summer=dict(mix=["tee","shorts","tank","dres
            business=dict(mix=["suit",dict(wear=["skirt","suit","shoes"])]),
            medieval=dict(mix=[dict(wear=["robe","hood","boots"]),dict(wear=[dict(like="robe",length=72,flare=4),"jeans","boots","hat"])]),
            desert=dict(wear=["robe","veil","scarf","shoes"],color=["#dac29f","#934934","#7f886d","#ddd4b8"]),
-           beach=dict(age=[6,84],mix=[dict(wear=["shorts","tank","hat","shoes"]), "shorts","dress"]),
+           beach=dict(age=[6,84],mix=[dict(wear=["shorts","tank","hat","sandals"]), "shorts","dress"]),
            fans=dict(wear=["jeans",dict(like="tee",length=57,stripes=6),"cap","shoes"],color=["#9b2828","#29438b"]),
            astronauts=dict(wear=[dict(like="jeans",ease=3,color="#d9d5cb"),dict(like="work",ease=4,opening=0,buttons=0,belt=5),
                                  "helmet","visor","pack",dict(like="boots",color="#797878",shoe=19),
@@ -143,7 +143,7 @@ def changed(base,q):
     if isinstance(q.get("skin"),dict) and "melanin" in q["skin"]: base = {k:v for k,v in base.items() if k!="skin"}
     if isinstance(base.get("skin"),str) and isinstance(q.get("skin"),dict): q["skin"] = {"color":base["skin"],**q["skin"]}
     for k in ("hair","skin","face","body","shift","measures"):
-        if isinstance(base.get(k),dict) and isinstance(q.get(k),dict): q[k] = {**base[k],**q[k]}
+        if isinstance(base.get(k),dict) and isinstance(q.get(k),dict) and "like" not in q[k]: q[k] = {**base[k],**q[k]}
     return {**base,**q}
 
 
