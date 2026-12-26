@@ -8,6 +8,7 @@ A folder of pictures is all it takes. Whole pictures show the figure from top to
 Ashen works out where each was taken from, lays them on each other and says which side it has not seen."""
 from copy import copy
 import ctypes as ct
+from functools import partial
 import re
 from types import SimpleNamespace
 import warnings
@@ -23,7 +24,7 @@ from scipy.spatial.transform import Rotation
 
 from . import eyes, knobs, spectacles, visage
 from .bones import Bent, Binding, Limb, Skeleton, outer, told
-from .crew import hands
+from .crew import each, hands
 from .match import View, seat
 from .place import fill, native, notice
 from .schema import Problem
@@ -201,9 +202,9 @@ def covered(pictures, views, grid, known, limit, floor, rounds=3, reach=5., tell
     lie for them to mind the least, and have those give way there."""
     shell = (lambda F: F) if limit is None else (lambda F: np.maximum(F, limit))
     for r in range(rounds):
-        F = shell(grid.both(list(known.values()))).reshape(grid.n); field = lambda p: grid.sample(F, p); asks, short = [], {}
+        F = shell(grid.both(list(known.values()))).reshape(grid.n); short = {}; shots = [(views[k], q, max(2, round(.35*np.exp(views[k].v[3])))) for k, q in pictures.items()]; met = dict(zip(pictures, traced(partial(grid.sample, F), shots, share=together)))
         def one(k):
-            q, v = pictures[k], views[k]; size = np.exp(v.v[3]); step = max(2, round(.35*size)); u, P, cell = traced(field, v, q, step); y, x = np.mgrid[step//2:q.tall:step, step//2:q.wide:step]; there = np.zeros(x.shape, bool); there[cell[:, 1], cell[:, 0]] = True; px = np.stack((x, y), 2)+.5; w = q.on(px); inside = map_coordinates(q.solid, [w[..., 1]-.5, w[..., 0]-.5], order=1, mode="nearest") < -.15*size
+            q, v = pictures[k], views[k]; size = np.exp(v.v[3]); step = max(2, round(.35*size)); u, P, cell, _ = met[k]; y, x = np.mgrid[step//2:q.tall:step, step//2:q.wide:step]; there = np.zeros(x.shape, bool); there[cell[:, 1], cell[:, 0]] = True; px = np.stack((x, y), 2)+.5; w = q.on(px); inside = map_coordinates(q.solid, [w[..., 1]-.5, w[..., 0]-.5], order=1, mode="nearest") < -.15*size
             m = inside & ~there; near = cKDTree(u).query(px[m]); ok = near[0] < reach*size; dot, P = px[m][ok], P[near[1][ok]]; short[k] = float(m.sum()/max(1, inside.sum()))
             if not len(dot): return np.zeros((0, 3))
             a, d = v.line(dot); t0 = ((P-a)*d).sum(1)/(d*d).sum(1); T = np.arange(-reach, reach+.1, .7); Q = a[:, None]+d[:, None]*(t0[:, None]+T/np.linalg.norm(d, axis=1)[:, None])[..., None]; cost = np.repeat(.03*np.abs(T)[None], len(Q), 0)
@@ -454,11 +455,10 @@ def settled(pictures, views, sure, grid, known, tell, limit=None, rounds=3, wide
     """Neighbours show much of the same. Follow it from one to the next, all the way round, and move the cameras until it fits."""
     shell = (lambda F: F) if limit is None else (lambda F: np.maximum(F, limit)); err, out, start = {}, [], dict(views)
     for r in range(rounds):
-        F = gaussian_filter(shell(grid.both(list(known.values()))).reshape(grid.n), .8); field = lambda p: grid.sample(F, p); order = sorted(pictures, key=lambda k: side_now(views[k])); pairs = [(a, b) for a, b in zip(order, order[1:]+order[:1]) if abs(turned(side_now(views[b])-side_now(views[a]))) < 62]
-        def shown(k): step = max(1, round(max(pictures[k].rgb.shape[:2])/wide)); u, P, cell = traced(field, views[k], pictures[k], step); e = .3; g = np.stack([field(P+np.eye(3)[j]*e)-field(P-np.eye(3)[j]*e) for j in range(3)], 1); return u, P, cell, g/np.maximum(np.linalg.norm(g, axis=1, keepdims=True), 1e-6), step
-        first = sorted({k for q in pairs for k in q}); solid_ = dict(zip(first, together(shown, first)))      # what a picture shows of the solid serves both its neighbours
+        F = gaussian_filter(shell(grid.both(list(known.values()))).reshape(grid.n), .8); order = sorted(pictures, key=lambda k: side_now(views[k])); pairs = [(a, b) for a, b in zip(order, order[1:]+order[:1]) if abs(turned(side_now(views[b])-side_now(views[a]))) < 62]
+        first = sorted({k for q in pairs for k in q}); shots = [(views[k], pictures[k], max(1, round(max(pictures[k].rgb.shape[:2])/wide))) for k in first]; met = {k: (*hit, step) for k, hit, (*_, step) in zip(first, traced(partial(grid.sample, F), shots, True, together), shots)}      # what a picture shows of the solid serves both its neighbours
         def one(q):
-            a, b = q; P, u, w, sure_, g = matched(pictures, views, a, b, *solid_[a]); i = np.flatnonzero(sure_ > .25); i = i[np.random.default_rng(0).permutation(len(i))[:1500]]; return a, b, P[i], u[i], w[i], g[i], sure_[i]
+            a, b = q; P, u, w, sure_, g = matched(pictures, views, a, b, *met[a]); i = np.flatnonzero(sure_ > .25); i = i[np.random.default_rng(0).permutation(len(i))[:1500]]; return a, b, P[i], u[i], w[i], g[i], sure_[i]
         both = [*pairs, *[(b, a) for a, b in pairs]]; tracks = [t for t in together(one, both) if len(t[2]) > 40]
         if len(tracks) < 2: return err, known, out
         some = {k: views[k] for k in pictures if any(k in t[:2] for t in tracks)}; new, err, X = agreed(pictures, some, start, tracks, sure); ends = np.cumsum([0]+[len(t[2]) for t in tracks]); out = [(*t, X[a:b]) for t, a, b in zip(tracks, ends, ends[1:])]; views.update(new); known = dict(zip(pictures, together(lambda k: grid.known(k, pictures[k], views[k]), pictures)))
@@ -466,13 +466,27 @@ def settled(pictures, views, sure, grid, known, tell, limit=None, rounds=3, wide
     return err, known, out
 
 
-def traced(field, view, q, step=2, reach=None, thin=.04):
-    """What of the solid lies under the dots of a picture: which dots, and the points in centimetres."""
-    y, x = np.mgrid[step//2:q.tall:step, step//2:q.wide:step]; px = np.stack((x, y), 2)+.5; ok = q.away[y, x] < 2 if q.shift is None else map_coordinates(q.away, [(at := q.on(px))[..., 1]-.5, at[..., 0]-.5], order=1, mode="nearest") < 2; px = px[ok]; a, d = view.line(px); long = np.linalg.norm(d, axis=1); reach = reach or .45*TALL; t = np.full(len(px), -reach); live = np.arange(len(px)); hit = np.zeros(len(px), bool)
+def traced(field, shots, facing=False, share=each):
+    """What of the solid lies under the dots of some pictures, each of them a view, its sheet and how many dots to pass over: which dots, the points in centimetres, their cells, and if asked which way the solid faces there. Asking the finished solid is much work in Python, which other processes share. Where `field` is one plain grid, threads are sooner."""
+    dots = [dotted(q, step) for _, q, step in shots]; parts = [batches(len(px), 30000) or [slice(0)] for px, _ in dots]; got = iter(share(partial(struck, field, facing), [(view, px[b]) for (view, *_), (px, _), some in zip(shots, dots, parts) for b in some])); out = []
+    for (px, cell), some in zip(dots, parts): hit, P, g = zip(*[next(got) for _ in some]); hit = np.concatenate(hit); out.append((px[hit], np.concatenate(P), cell[hit], np.concatenate(g) if facing else None))
+    return out
+
+
+def dotted(q, step):
+    """The dots of a picture under which the solid may lie, and their cells."""
+    y, x = np.mgrid[step//2:q.tall:step, step//2:q.wide:step]; px = np.stack((x, y), 2)+.5; ok = q.away[y, x] < 2 if q.shift is None else map_coordinates(q.away, [(at := q.on(px))[..., 1]-.5, at[..., 0]-.5], order=1, mode="nearest") < 2; return px[ok], np.stack((x[ok]//step, y[ok]//step), 1)
+
+
+def struck(field, facing, shot, thin=.04):
+    """Where the lines through some dots of a view meet the solid."""
+    view, px = shot; a, d = view.line(px); long = np.linalg.norm(d, axis=1); reach = .45*TALL; t = np.full(len(px), -reach); live = np.arange(len(px)); hit = np.zeros(len(px), bool)
     for _ in range(70):
         f = field((a[live]+d[live]*t[live, None])); done = f < thin; hit[live[done]] = True; t[live] += np.where(done, 0, np.maximum(f*.92, .5*thin)/long[live]); live = live[~done & (t[live] < reach)]
         if not len(live): break
-    return px[hit], (a[hit]+d[hit]*t[hit, None]).astype("f4"), np.stack((x[ok][hit]//step, y[ok][hit]//step), 1)
+    P = (a[hit]+d[hit]*t[hit, None]).astype("f4")
+    if not facing: return hit, P, None
+    e = .3; g = np.stack([field(P+np.eye(3)[j]*e)-field(P-np.eye(3)[j]*e) for j in range(3)], 1); return hit, P, g/np.maximum(np.linalg.norm(g, axis=1, keepdims=True), 1e-6)
 
 
 def flown(a, b):
@@ -1108,10 +1122,12 @@ def held_so(field, q, view, p, arms):
     return same
 
 
-def laid(field, p, n, view, q, piece, tree, arms=None, found=None):
-    """Where points lie on a picture, how surely it shows them, and how squarely. What was traced for it goes into `found`, for its hair."""
-    step = max(1, round(np.exp(view.v[3])*.1)); u, P, cell = hit = traced(field, view, q, step)
-    if found is not None: found[id(q), step] = hit
+def finely(view): return max(1, round(np.exp(view.v[3])*.1))
+
+
+def laid(field, p, n, view, q, piece, tree, arms=None, found={}):
+    """Where points lie on a picture, how surely it shows them, and how squarely. `found` has what was traced for it before."""
+    step = finely(view); _, P, cell, _ = found.get((id(q), step)) or traced(field, [(view, q, step)])[0]
     deep = np.full((len(range(step//2, q.tall, step)), len(range(step//2, q.wide, step))), 1e3, "f4"); deep[cell[:, 1], cell[:, 0]] = (P-view.mid) @ view.turn[1]
     near = tree.query(P)[1]
     if q.bare and arms is not None: c = cell[arms[near] > 0]; deep[c[:, 1], c[:, 0]] = 1e3
@@ -1173,7 +1189,7 @@ def swept(a, size, cover, step):
 
 def strands(field, p, n, view, q, floor, face=None, sides=8, others=(), found={}):
     """Hair that stands off the solid in a picture, every lock of it round and grown from where it leaves the head, so it is the same hair from anywhere."""
-    size = np.exp(view.v[3]); step = max(1, round(.035*size)); unit = size/step; u, P, cell = found.get((id(q), step)) or traced(field, view, q, step); tall, wide = len(range(step//2, q.tall, step)), len(range(step//2, q.wide, step)); y, x = np.mgrid[:tall, :wide]; own = q.mask[step//2::step, step//2::step] > .4
+    size = np.exp(view.v[3]); step = max(1, round(.035*size)); unit = size/step; u, P, cell, _ = found.get((id(q), step)) or traced(field, [(view, q, step)])[0]; tall, wide = len(range(step//2, q.tall, step)), len(range(step//2, q.wide, step)); y, x = np.mgrid[:tall, :wide]; own = q.mask[step//2::step, step//2::step] > .4
     rgb = np.stack([gaussian_filter(q.rgb[..., c], .4*step)[step//2::step, step//2::step] for c in range(3)], -1); away_ = distance_transform_edt(~own); open_ = away_ > 2*unit; towards = np.median(rgb[own], 0)-np.median(rgb[open_], 0) if open_.sum() > 50 else np.ones(3); lit = rgb @ (towards/max(np.linalg.norm(towards), 1e-6))
     ridge = np.max([gaussian_filter(lit, a*unit)-gaussian_filter(lit, 2.6*a*unit) for a in (.03, .06, .1)], 0)                    # an outline misses what is as thin as a hair, and draws a tuft as one thing. The light on each lock does neither
     cover = np.zeros((tall, wide), bool); c = np.clip((q.on(u)/step).astype(int), 0, [wide-1, tall-1]); cover[c[:, 1], c[:, 0]] = True; cover = binary_closing(np.pad(cover, 4), iterations=3)[4:-4, 4:-4]; off = distance_transform_edt(~cover)/unit; room = ~cover & (y*step < view([[0, 0, floor]])[0, 1]) & (off < 6)
@@ -1225,10 +1241,14 @@ def spread(D, w, sizes=(48, 16, 5)):
     return out
 
 
-def slid(field, pictures, views, a, b, wide=400, rounds=4):
-    """How two pictures have to give so both show the same thing at the same place half way between them. A view from there, and a shift for each of its dots in both."""
-    va, vb, qa, qb = views[a], views[b], pictures[a], pictures[b]; mid = halfway(va, vb, va.mid[None]) if qa.tip or qb.tip or qa.over or qb.over else spun(va, side_now(va)+turned(side_now(vb)-side_now(va))/2, np.array([[0, 0, va.mid[2]]])); step = max(1, round(max(qa.rgb.shape[:2])/wide)); _, p, cell = traced(field, mid, Blank(qa, mid, field), step)
-    side = max(qa.tall, qa.wide)//step+2; at = cell[:, 1], cell[:, 0]; e = .3; g = np.stack([field(p+np.eye(3)[j]*e)-field(p-np.eye(3)[j]*e) for j in range(3)], 1); g /= np.maximum(np.linalg.norm(g, axis=1, keepdims=True), 1e-6); y, x = np.mgrid[:side, :side].astype(float); sides = []
+def between(pictures, views, a, b, wide=400):
+    """A view from half way between two pictures, and how many of its dots to pass over."""
+    va, vb, qa, qb = views[a], views[b], pictures[a], pictures[b]; mid = halfway(va, vb, va.mid[None]) if qa.tip or qb.tip or qa.over or qb.over else spun(va, side_now(va)+turned(side_now(vb)-side_now(va))/2, np.array([[0, 0, va.mid[2]]])); return mid, max(1, round(max(qa.rgb.shape[:2])/wide))
+
+
+def slid(pictures, views, a, b, mid, step, met, rounds=4):
+    """How two pictures have to give so both show the same thing at the same place half way between them, seen from there: a shift for each dot of that view in both. `met` is what was traced for it."""
+    va, vb, qa, qb = views[a], views[b], pictures[a], pictures[b]; _, p, cell, g = met; side = max(qa.tall, qa.wide)//step+2; at = cell[:, 1], cell[:, 0]; y, x = np.mgrid[:side, :side].astype(float); sides = []
     for q, v in ((qa, va), (qb, vb)):
         u = v(p); w = q.on(u); inside = map_coordinates(q.away, [w[:, 1]-.5, w[:, 0]-.5], order=1, mode="nearest") < -1; good = inside*(w > 3).all(1)*(w < [q.wide-3, q.tall-3]).all(1)*smooth(.08, .35, g @ v.eye); U, W = np.zeros((side, side, 2)), np.zeros((side, side)); U[at] = u; W[at] = good; sides.append([q, U, W, np.zeros((side, side, 2))])
     both = sides[0][2]*sides[1][2]; solid_ = np.zeros((side, side), bool); solid_[at] = True; per = [spread(U, solid_*1.) for _, U, _, _ in sides]
@@ -1256,7 +1276,7 @@ class Sheet:
 
 class Blank:
     """The sheet of a picture, with nothing on it but where the solid may be."""
-    def __init__(self, q, view, field):
+    def __init__(self, q):
         self.wide, self.tall, self.shift = q.wide, q.tall, None; self.away = np.full((q.tall, q.wide), -9., "f4"); self.on = self.off = lambda u: np.asarray(u, float)
 
 
@@ -1424,7 +1444,7 @@ def dressed(pictures, tell=lambda *a: None):
     if field.sleeves and field.hands: arms = np.where((piece == 2) | (piece == 5), arms, 0); sleeve &= (piece == 2) | (piece == 5)
 
     for k in bared if behind.any() else (): closed(pictures[k], views[k], [a.at for a in field.sleeves if a.side*views[k].turn[1][0] < 0])
-    hits = {}
+    shots = [(views[k], pictures[k], finely(views[k])) for k in order if not (field.sleeves and pictures[k].bare)]; hits = {(id(q), step): hit for (_, q, step), hit in zip(shots, traced(field, shots))}
     def lie(k):
         if not field.sleeves: return laid(field, p, n, views[k], pictures[k], limb, tree, arms, hits)
         if not pictures[k].bare: u, see, square = laid(field, p, n, views[k], pictures[k], limb, tree, arms, hits); return u, np.where(behind, 0, see), square
@@ -1432,7 +1452,7 @@ def dressed(pictures, tell=lambda *a: None):
     put = together(lie, order); sheet = dict(pictures); inner &= ~behind
     if field.sleeves: m = np.flatnonzero(piece == 5); side = np.zeros(len(m)); [np.copyto(side, (p[m]-a.at) @ a.out, where=(p[m, 0]-field.trunk[0])*a.side > 0) for a in field.sleeves]; d = field.told(p[m])[0]; inner[m] |= (d < -.2) | ((d < .3) & (side < -.5))     # the round end of an arm inside its shoulder
     for k, o in pair.items():
-        q = sheet[k] = Sheet(pictures[k], pictures[o]); them = laid(field, p, n, views[o], pictures[o], limb, tree, arms); mine = put[order.index(k)]; size = np.exp(views[k].v[3])
+        q = sheet[k] = Sheet(pictures[k], pictures[o]); them = laid(field, p, n, views[o], pictures[o], limb, tree, arms, hits); mine = put[order.index(k)]; size = np.exp(views[k].v[3])
         tell("arm", [h.path.round(1).tolist() for h in field.hands]); drawn = gaussian_filter(binary_opening(gaussian_filter(np.abs(pictures[k].rgb-pictures[o].rgb).max(2), 1.) > .05, iterations=2).astype("f4"), .3*size); m = sleeve & (map_coordinates(drawn, [them[0][:, 1]-.5, them[0][:, 0]-.5], order=1, mode="nearest") > .15); # beside the arm the two are one, and the bare one knows what is there
         cut = f[(some := m[f]).any(1) & ~some.all(1)]; twice = np.unique(cut[~m[cut]]); name = np.arange(len(p)); name[twice] = len(p)+np.arange(len(twice)); f = np.where((some.any(1) & ~some.all(1))[:, None], name[f], f)      # no facet has corners in both, so the ones along the seam are there twice
         put = [tuple(np.concatenate((a, a[twice])) for a in one) for one in put]; mine = put[order.index(k)]; them = them[0], np.r_[them[1], mine[1][len(p):]], np.r_[them[2], mine[2][len(p):]]; over_ = np.concatenate((them[0], them[0][twice])); them = over_, *them[1:]; m = np.r_[m, np.ones(len(twice), bool)]
@@ -1460,7 +1480,7 @@ def dressed(pictures, tell=lambda *a: None):
         on, much, steps = mended; dark = lambda c: np.where(c < .0031308, c*12.92, 1.055*np.maximum(c, 1e-6)**(1/2.4)-.055).astype("f4")
         for j in (j for j in used if j in steps): m = put[j][1][on] > .1; lit[j] = repainted(lit[j], put[j][0][on][m], steps[j][m], much[m], np.exp(views[order[j]].v[3])); full[j] = np.clip(dark(lit[j]), 0, 1); lit[j] = light(full[j]); every[j] = shade(j, put[j][0])
     meet = [(a, b) for x, a in enumerate(used) for b in used[x+1:] if ((W[:, a] > .1) & (W[:, b] > .1)).sum() > 200 and (abs(turned(side_now(views[order[a]])-side_now(views[order[b]]))) < 65 if order[a] in flatly and order[b] in flatly else views[order[a]].eye @ views[order[b]].eye > .4)]; tell("meet", len(meet)); even_out = Level(p, n); moves = [np.zeros_like(put[j][0]) for j in range(len(order))]
-    rounds = [armed_ for armed_ in (False, True) if (np.any(sleeve == armed_) if len(field.hands) else not armed_)]; pairs = {(armed_, q): tuple(pair.get(order[j], order[j]) if armed_ else order[j] for j in q) for armed_ in rounds for q in meet}; ways = list(dict.fromkeys(pairs.values())); ways = dict(zip(ways, together(lambda q: slid(field, pictures, views, *q), ways)))      # the arms go by the same two pictures as the rest, unless one of them has its arms from another
+    rounds = [armed_ for armed_ in (False, True) if (np.any(sleeve == armed_) if len(field.hands) else not armed_)]; pairs = {(armed_, q): tuple(pair.get(order[j], order[j]) if armed_ else order[j] for j in q) for armed_ in rounds for q in meet}; ways = list(dict.fromkeys(pairs.values())); mids = [between(pictures, views, *q) for q in ways]; ways = dict(zip(ways, together(lambda q: slid(pictures, views, *q), [(*q, *m, hit) for q, m, hit in zip(ways, mids, traced(field, [(mid, Blank(pictures[q[0]]), step) for q, (mid, step) in zip(ways, mids)], True))])))      # the arms go by the same two pictures as the rest, unless one of them has its arms from another
     for armed_ in rounds:
         for a, b in meet:
             mid, step, *D = ways[pairs[armed_, (a, b)]]
