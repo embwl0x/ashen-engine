@@ -64,6 +64,7 @@
 | Follow the waterline with reeds, stones and driftwood | [Plants and cover](STUDIO.md#plants-and-cover) · [Shore](examples/shore.py) | `./run.sh agent describe shore` |
 | Turn a wood to autumn, wet the soil or wear a path through moss | [Plants and cover](STUDIO.md#plants-and-cover) · [Leaf fall](examples/leaf-fall.json) | `./run.sh agent describe autumn,ground.moss,s.season` |
 | Change the hour, weather or years since people left | [World](STUDIO.md#world) with `s.world("after rain")` | [Two centuries](examples/reclaimed.py) |
+| Fire, smoke, waterfalls, breaking surf, rain, lightning or settled snow | [Fire, water and weather](STUDIO.md#fire-water-and-weather) with `s.volume`, `s.water`, `s.weather` | [Storm cove](examples/storm_cove.py) · `./run.sh agent describe volume campfire` |
 | Sun, sky and bounced light from one hour | [Daylight](STUDIO.md#daylight) with `s.light(time=17.5)` | [One window](examples/window.py) |
 | From streetlights to a sea of clouds | [Daylight](STUDIO.md#daylight) adapts in Film. Try `s.light(time=7, clouds="cumulus")` or `./run.sh agent describe cloud` | [Cloud sea](examples/cloud_sea.py) |
 | Passing clouds, clear hills or a wet street at dusk | [Daylight](STUDIO.md#daylight) with `s.light(time=18.2, clouds=.3)` | [After rain](examples/after_rain.py) |
