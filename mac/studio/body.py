@@ -235,12 +235,28 @@ def clear(b,p,rows):
             p[a] += other.normals[i]*np.clip(push,0,.018)[:,None]
         for w,row in rows:
             if "hold"+suffix not in row: continue
+            if "touch" in row:
+                # Settle the soft tips on the surface after skinning. Keep the knuckle fixed.
+                w = sum(a*q.get("touch",0) for a,q in rows)
+                curl = sum(a*q.get("grasp",0) for a,q in rows)
+                obj = row["hold"+suffix]
+                for f in ("thumb","index","middle","ring","pinky"):
+                    weight = b.weights[hand,list(b.joints).index(f+"_03"+suffix)]
+                    tip = hand[weight>.5]
+                    if not len(tip): continue
+                    d = gap(obj,p[tip])
+                    x = p[tip[d.argmin()]]
+                    grad = norm(gap(obj,x+np.eye(3)*.0001)-gap(obj,x-np.eye(3)*.0001))
+                    p[hand] -= np.minimum(1,2*weight[:,None])*grad*curl*np.clip(d.min()-.0003,-.01,.01)
             obj = row["hold"+suffix]
             d = gap(obj,p[hand])-.0007
             inside = hand[d<0]
-            if not len(inside): continue
+            if not len(inside):
+                if "touch" in row: break
+                continue
             v = np.stack([gap(obj,p[inside]+e)-gap(obj,p[inside]-e) for e in np.eye(3)*.0001],1)
             p[inside] -= norm(v)*np.maximum(d[d<0,None],-.012)*w
+            if "touch" in row: break
 
 
 def close(j,suffix,s,H,at,curls,hold,steps_per_curl):
@@ -314,7 +330,11 @@ def skeleton(b,u,walk,turn,grip,aim,rows,ground,track,adjust=None):
         origin += path.origin*scale/1750
         heading += path.heading
         tilt,swing,pace = path.weight,path.swing,path.activity
-    timed = isinstance(track,list) and any("to" in r or "heading" in r for r in track)
+    deed = rows[0][1].get("_path")
+    if deed:
+        path = deed
+        tilt,swing,pace = path.weight,path.swing,path.activity
+    timed = not deed and isinstance(track,list) and any("to" in r or "heading" in r for r in track)
     rate = get("turn")
     def place(v,start=origin):
         if timed:
@@ -354,6 +374,11 @@ def skeleton(b,u,walk,turn,grip,aim,rows,ground,track,adjust=None):
     yaw = 6*swing*pace+11*dance
     R = dict(pelvis=rotate(y=3*rock,z=-yaw),spine_01=rotate(.38*lean,-2*rock),
              spine_03=rotate(.62*lean,-3*rock,2*yaw),neck_01=rotate(-.84*lean,rock,-.7*yaw))
+    if deed:
+        breath = get("breath")
+        R["spine_01"] = rotate(.25*lean,-rock,.54*yaw)
+        R["spine_02"] = rotate(.32*lean,-2*rock,.78*yaw)
+        R["spine_03"] = rotate(.43*lean-breath,-2*rock,.68*yaw)
     if any("gaze" in r for _,r in rows):
         for bone,share,lag in (("neck_01",.74,0),("spine_03",.26,.14)):
             keys = goals(track,u-lag) if isinstance(track,list) else rows
@@ -422,7 +447,9 @@ def skeleton(b,u,walk,turn,grip,aim,rows,ground,track,adjust=None):
     lap = {}
     for suffix,s,hip,knee,heel,foot,bend,d,a,c,_ in legs:
         d[2] -= dz
-        upper = hinge(np.zeros(3),d,[s*(.13+get("drop")),-1,0],a,c)
+        pole = [s*(.13+get("drop")),-1,0]
+        if any("knee"+suffix in r for _,r in rows): pole = get("knee"+suffix,pole)
+        upper = hinge(np.zeros(3),d,pole,a,c)
         lap[suffix] = j["pelvis"]+shift+R["pelvis"]@(hip-j["pelvis"])+get("lap")*upper+[0,0,.078*scale]
         thigh = frame(upper,[1,0,0])@frame(knee-hip,[1,0,0]).T
         calf = frame(d-upper,[1,0,0])@frame(heel-knee,[1,0,0]).T
@@ -436,6 +463,11 @@ def skeleton(b,u,walk,turn,grip,aim,rows,ground,track,adjust=None):
         R.setdefault(name,np.eye(3))
         base += chest@(j[name]-last)
         last,chest = j[name],chest@local(name)
+    if bind:=rows[0][1].get("_bind"):
+        head = base+chest@(j["neck_01"]-last)
+        face = chest@R["neck_01"]
+        head += face@(j["head"]-j["neck_01"]+np.array([0,.016,.04])*scale/1.75)
+        bind(origin+world@head,world@face,world@chest,rows)
     for suffix,s in SIDE:
         collar,arm,elbow,wrist = (j[a+suffix] for a in ("clavicle","upperarm","lowerarm","hand"))
         a,c = np.linalg.norm(elbow-arm),np.linalg.norm(wrist-elbow)
@@ -451,16 +483,20 @@ def skeleton(b,u,walk,turn,grip,aim,rows,ground,track,adjust=None):
             upper,lower,hand,edge = aim[suffix[1:]]
             upper,lower = norm(np.array(upper))*a,norm(np.array(lower))*c
         shoulder = base+chest@(collar-last)
+        for _,row in rows:
+            if (axes:=row.get("_align"+suffix)) is not None:
+                way = chest.T@world.T@axes
+                row["fingers"+suffix],row["edge"+suffix] = -way[:,1],way[:,2]
         weight = sum(w for w,r in rows if "hand"+suffix in r or "reach"+suffix in r or "lap" in r)
         C = np.eye(3)
         rest = upper+lower
-        for _ in range(3 if weight else 1):
+        for iteration in range(3 if weight else 1):
             if weight:
                 root = shoulder+chest@C@(arm-collar)
-                goal = sum(w*(lap[suffix]-root if "lap" in r and "hand"+suffix not in r else world.T@(np.asarray(r["hand"+suffix])-origin)-root if "hand"+suffix in r else
+                goal = sum(w*(lap[suffix]-root if "lap" in r and "hand"+suffix not in r and not (deed and "reach"+suffix in r) else world.T@(np.asarray(r["hand"+suffix])-origin)-root if "hand"+suffix in r else
                               chest@((a+c)*np.asarray(r["reach"+suffix])) if "reach"+suffix in r else chest@rest) for w,r in rows)
                 if np.linalg.norm(goal)<1e-6: goal = np.array([0.,0.,-.001])
-                goal = norm(goal)*np.clip(np.linalg.norm(goal),max(abs(a-c),.25*(a+c)),.998*(a+c))
+                goal = norm(goal)*np.clip(np.linalg.norm(goal),max(abs(a-c),(.15 if deed else .25)*(a+c)),.998*(a+c))
                 pole = get("elbow"+suffix,[s*.55,.32,-1])
                 upper = chest.T@hinge(np.zeros(3),goal,pole,a,c)
                 lower = chest.T@goal-upper
@@ -470,6 +506,7 @@ def skeleton(b,u,walk,turn,grip,aim,rows,ground,track,adjust=None):
                     hand = (1-seat)*hand+seat*np.array([0,-1,-.07])
                     edge = (1-seat)*np.asarray(edge)+seat*np.array([-s,0,0])
                 if s>0: hand = rotate(y=24*np.sin(11*u)*get("wave"))@hand
+            if deed and iteration==2: break
             rise = high or np.degrees(np.arccos(np.clip(-upper[2]/a,-1,1)))
             C = rotate(y=-s*max(0,rise-45)*.24,z=-s*max(0,-upper[1]/a)*17)
         R["clavicle"+suffix] = C

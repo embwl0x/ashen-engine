@@ -14,9 +14,8 @@ def settle(mesh):
 
 
 def grid(points, normals):
-    h, w = points.shape[:2]
-    first = (np.arange(h - 1)[:, None] * w + np.arange(w - 1)).ravel()
-    ids = (first[:, None] + [0, 1, w, w, 1, w + 1]).ravel()
+    from .sculpt import indices
+    ids = indices(*points.shape[:2])
     return Mesh(points.reshape(-1, 3)[ids], normals.reshape(-1, 3)[ids])
 
 
@@ -24,9 +23,6 @@ def sphere():
     lon, lat = np.meshgrid(np.linspace(0, np.pi * 2, 81), np.linspace(-np.pi/2, np.pi/2, 41))
     p = np.stack([np.cos(lat)*np.cos(lon), np.cos(lat)*np.sin(lon), np.sin(lat)], axis=-1)
     return grid(p, p)
-
-
-TILE = 128          # the cells along a side of the terrain, whose top comes first in its mesh
 
 
 def sampler(axes,x,y):
@@ -43,31 +39,6 @@ def sampler(axes,x,y):
         a,b,c,d = (q[start+k] for k in (0,1,w,w+1))
         return a+u*(b-a)+v*(c-a)+np.maximum(0,u+v-1)*(a+d-b-c)
     return sample,(x>=axes[1][0]-1e-6)&(x<=axes[1][-1]+1e-6)&(y>=axes[0][0]-1e-6)&(y<=axes[0][-1]+1e-6)
-
-
-def terrain(rng):
-    from .land import lift, BASE
-    n = TILE + 1
-    x, y = np.meshgrid(*[np.linspace(-1, 1, n)] * 2)
-    hills,bend = lift(x,y,dict(BASE,scale=1.2,relief=.7),rng)
-    z = np.maximum(0,abs(x+.08*bend)-.14)**.75*(.23+hills)
-    dy, dx = np.gradient(z, 2/(n-1))
-    normals = np.stack([-dx, -dy, np.ones_like(x)], axis=-1)
-    normals /= np.linalg.norm(normals, axis=2, keepdims=True)
-    points = np.stack([x, y, z], axis=-1)
-    top = grid(points, normals)
-    # Straight sides and a flat bottom close it, a little below the lowest point so that nothing coincides with the valley.
-    rim = np.concatenate([points[0, :-1], points[:-1, -1], points[-1, :0:-1], points[:0:-1, 0]])
-    after, deep = np.roll(rim, -1, 0), np.array([1, 1, 0.])
-    floor = [0, 0, min(0, z.min()) - .01]
-    sides = np.stack([rim*deep+floor, after*deep+floor, after, rim*deep+floor, after, rim], 1)
-    below = np.stack([after*deep, rim*deep, 0*rim], 1) + floor
-    mesh = Mesh(np.concatenate([top.positions, sides.reshape(-1, 3), below.reshape(-1, 3)]),
-                np.concatenate([top.normals, np.repeat(np.cross(after*deep-rim*deep, [0, 0, 1.])*(n-1)/2, 6, 0), np.tile([0, 0, -1.], (3*len(rim), 1))]))
-    mesh.axes = [y[:,0],x[0]]
-    cells = np.arange(TILE*TILE).reshape(TILE,TILE)*6
-    mesh.top = np.r_[np.column_stack((cells,cells[:,-1]+1)).ravel(),cells[-1]+2,cells[-1,-1]+5]
-    return mesh
 
 
 def city(rng, count):
@@ -149,7 +120,11 @@ def geometry(item):
         return Mesh(p,n)
     rng = np.random.default_rng(item.get("seed", 0))
     if shape == "terrain":
-        return terrain(rng)
+        from .land import land
+        valley = land("valley",seed=item.get("seed",0))
+        mesh = Mesh(valley.positions,valley.normals)
+        mesh.corners,mesh.axes = valley.corners,valley.axes
+        return mesh
     if shape in ("mug","carrier"):
         return vessel(shape=="carrier")
     if shape == "city":

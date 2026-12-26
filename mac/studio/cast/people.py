@@ -29,9 +29,6 @@ STREET = [
 def panel(on,rows,**q): return dict(on=on,rows=rows,**q)
 
 
-HAIR = dict(bob=dict(length=22,curl=.14,volume=.65), tied=dict(length=25,ponytail=[0,10,159]),
-            braided=dict(length=32,braid=True), coiled=dict(length=14,curl=1.32,volume=1.15),
-            cropped=dict(length=3,shaved=.88), shaved=dict(length=.45), knot=dict(length=13,bun=[0,10,161,4]))
 CLOTH = dict(denim=dict(weave=1.4,stiff=.6), wool=dict(weave=2.7,weight=1.65,thickness=.48,stiff=.48), linen=dict(weave=1.6,stiff=.23),
              silk=dict(weave=.7,weight=.58,shine=.65,stiff=.12), leather=dict(shine=.45,stiff=.7),
              knit=dict(weave=4,rib=.8), plate=dict(stiff=1,shine=1,thickness=1.2), straw=dict(weave=3,rib=.45,stiff=.9))
@@ -70,7 +67,7 @@ PATTERN = dict(
                             length=3.3,fall=[s,0,0],pins=[0,.18,.82,1]) for s in (-1,1)]),
     bag=panel("left_hand",[[-39,4,-14,14],[-38,5,-16,16],[-19,4,-16,16],[-18,3,-15,15],[-17,.1,-14,14]],grip=.93,turn=[0,0,90],
               cord=[[-2.25,-8,-21],[-2.25,-6,-11],[-2.25,-4,-10],[-2.25,4,-10],[-2.25,6,-11],[-2.25,8,-21]],radius=.72,made="leather",color="#753c2b"),
-    phone=dict(on="left_hand",shape="box",scale=[.065,.008,.13],color="#211e1d",reading=True,grip=-.2,turn=[-7,0,0],offset=[.55,-2.3,-15.2]),
+    phone=dict(on="left_hand",shape="box",scale=[.065,.008,.13],color="#211e1d",reading=True,grip=-.2,turn=[9,0,0],offset=[.55,-1.6,-18.4]),
     cup=panel("left_hand",[[-5,.1,-.1,.1],[-5,2.8,-2.8,2.8],[-4.6,3,-3,3],[5,3.65,-3.65,3.65],
                            [5.24,3.53,-3.53,3.53],[5,3.34,-3.34,3.34],[-4.5,2.7,-2.7,2.7],[-4.5,.1,-.1,.1]],
               color="#e8e2d9",grip=.41,turn=[0,90,0],offset=[0,-5.15,-9.2],hold=[[.22,.15,-1],[-.22,1,.08],[-.21,1,.03]]),
@@ -146,6 +143,7 @@ def person(value,i):
 
 
 def changed(base,q):
+    if "age" in q and "height" not in q: base = {k:v for k,v in base.items() if k!="height"}
     if isinstance(q.get("skin"),dict) and "melanin" in q["skin"]: base = {k:v for k,v in base.items() if k!="skin"}
     if isinstance(base.get("skin"),str) and isinstance(q.get("skin"),dict): q["skin"] = {"color":base["skin"],**q["skin"]}
     for k in ("hair","skin","face","body","shift","measures"):

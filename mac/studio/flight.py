@@ -74,7 +74,6 @@ def parts(mesh):
 def boxes(one, shape, cache):
     """Keep the holes in arches, gaps between buildings and valleys in the ground."""
     from .notice import points
-    from .world import TILE
     city = getattr(one.mesh,"alive",0)==20 and hasattr(one.mesh,"size")       # its cars are alive too
     swarm = hasattr(one,"records")
     if not city and not swarm:
@@ -86,7 +85,9 @@ def boxes(one, shape, cache):
         if key in cache: return cache[key]
         low,high = blocks(one.mesh)
     elif shape == "terrain":
-        p = p[:TILE*TILE*6].reshape(TILE//4,4,TILE//4,4,6,3).swapaxes(1,2).reshape(-1,96,3)
+        n = len(one.mesh.axes[0])
+        grid = one.mesh.positions[:n*n].reshape(n,n,3)
+        p = np.lib.stride_tricks.sliding_window_view(grid,(5,5),axis=(0,1))[::4,::4].reshape(-1,3,25).transpose(0,2,1)
         low, high = p.min(1), p.max(1)
         low[:,2] = min(-.01, low[:,2].min()-.01)
     elif shape == "ring" or shape == "city":

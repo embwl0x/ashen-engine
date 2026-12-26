@@ -176,7 +176,7 @@ MATERIAL = {"color": HEX,
             "emission": {**number(0,16),"description":"With daylight in Metal Film a glowing solid lights nearby surfaces in its color. Try 4."}}
 LAMP = {"position": XYZ, "to": {**XYZ,"description":"Other end of a tube light. Leave out for a round bulb."},
         "color": MATERIAL["color"], "power": number(0,1000),
-        "radius": {**number(.001,10),"description":"Bulb or tube radius in metres. Try .05 for a sharp shadow or .2 for soft light. Film on a ray tracing Mac shares light across shutter samples."},
+        "radius": {**number(.001,10),"description":"Bulb or tube radius in metres. Try .05 for a sharp shadow or .2 for a soft one. In Metal Film use samples=4 for fine edges."},
         "aim": {**XYZ,"description":"A point to shine at, which makes the lamp a spotlight. Leave out to shine all round."},
         "spread": {**number(1,175),"description":"How wide a spotlight opens, in degrees. Default 60."},
         "air": {**number(0,100),"description":"How much this lamp shows in the air when light.air is above zero. Default 1."},
@@ -283,11 +283,24 @@ HOLD = record(dict(center=XYZ,half=XYZ,radius={"type":"number","minimum":0}),"ce
 GOAL = record(dict(like=WORD,route=series(PERSON["properties"]["route"]["items"],1),period={"type":"number","exclusiveMinimum":0},
                    lap=UNIT,run=UNIT,tired=UNIT,limp=UNIT,seat=XYZ,to=XYZ,gaze=XYZ,
                    **dict.fromkeys("at travel turn heading lean drop sway beat wave".split(),{"type":"number"}),
-                   **{f+"_"+s:XYZ for f in "hand reach foot elbow fingers edge".split() for s in "lr"},
+                   **{f+"_"+s:XYZ for f in "hand reach foot elbow knee fingers edge".split() for s in "lr"},
                    **{"hold_"+s:HOLD for s in "lr"},
                    **{"grip_"+s:either("Name or five curls from thumb to little finger",WORD,array(UNIT,5,5)) for s in "lr"}))
 BEATS = series({**GOAL,"required":["at"]},1)
 INTENT = either("Try describe goal wave. Give a name, a goal or rows at increasing seconds. Hand, foot, seat, gaze and to in metres. Reach from shoulder in arm lengths.",WORD,record({**GOAL["properties"],"beats":BEATS}),BEATS)
+
+CONTACT = dict(join_l=XYZ,join_r=XYZ,**dict.fromkeys("touch grasp sip tilt swing carry lift turns bob offer".split(),{"type":"number"}))
+ROUTE_STEP = either("Give a walk in metres, turn in degrees, wait in seconds or stairs with tread and rise",
+                    *(record({key:{"type":"number"}},key) for key in ("walk","turn","wait")),
+                    record(dict(stairs={"type":"integer"},rise={"type":"number"},tread={"type":"number"}),"stairs"))
+DEED = record(dict(GOAL["properties"],**CONTACT,route=series(ROUTE_STEP,1),
+                   release={"type":"number","exclusiveMinimum":0},velocity=XYZ,flight={"type":"number","exclusiveMinimum":0},land=XYZ,rungs={"type":"boolean"},transport={"type":"boolean"},handles=array(WORD,2,2),meet=XYZ,thing=WORD,site=WORD,hand=choice("left","right","both"),sitting={"type":"boolean"},
+                   approach={"type":"number"},by={"type":"number"},seconds={"type":"number","exclusiveMinimum":0},
+                   speed={"type":"number","exclusiveMinimum":0},beats=series(record(GOAL["properties"]|CONTACT,"at"),1)))
+PERSON["properties"].update(verbs={"type":"object","additionalProperties":DEED},do=series(either("Try drink from the cup or describe verb",WORD,DEED),1),
+                            physique=either("Try athlete or a row from describe body",WORD,PHYSIQUE))
+SITES = record(dict(rungs=series(XYZ,1),seat=XYZ,opening=XYZ,hinge=XYZ,hold=XYZ,hold_l=XYZ,hold_r=XYZ,kg={"type":"number"},radius=METRES,rim=METRES))
+SITES["additionalProperties"] = XYZ
 
 XY = array(number(-10000,10000),2,2)
 OUTLINE = series(XY,3)
@@ -341,6 +354,7 @@ CLOTH_PANEL = record(dict(path={**several(XYZ),"minItems":2},length=CM,fall=XYZ,
     pins={"type":"array","items":UNIT,"description":"Fractions along the top to pin. Omit for both ends."},
     sew=record(dict.fromkeys(("top","bottom","left","right"),WORD))),"path")
 GARMENT = {"anyOf":[WORD,record({
+    "size":{**POSITIVE,"description":"Finished circumference in cm. Omit to measure the wearer."},
     "press":{**CM,"description":"Depth in cm a strap presses into the cloth below it. Try 0.5."},
     "panels":{**several(CLOTH_PANEL),"description":"Hang each panel from an XYZ path in cm. Pair edges with the same name in sew."},
     "like":WORD,"color":WORD,"made":{"anyOf":[WORD,INVENT,record(dict(like=WORD,weight={"type":"number","minimum":0},stiff=UNIT,stretch=UNIT,lining=UNIT,shine=UNIT,rib=UNIT,weave=number(.01,100),thickness=CM,colors=INVENT["properties"]["colors"],scale=INVENT["properties"]["scale"],veins=UNIT))],"description":"A fabric or its fields."},
@@ -362,16 +376,17 @@ FOLK = dict(wish=either("Try boy of 7 or {like:woman,jaw:1}. See describe wish."
     blend={"type":"array","prefixItems":[SEED,UNIT],"minItems":2,"maxItems":2},
     feel=either("A feeling or [seconds, feeling] keys",*FEEL["anyOf"],several({"type":"array","minItems":2,"maxItems":2,"prefixItems":[CM,FEEL]})),
     speech=PERSON["properties"]["speech"],mouth=PERFORMANCE["mouth"],
-    like=either("Name or seed",WORD,SEED),weight=MEASURE,hurry=CM,look=XYZ,seed=SEED,age={"anyOf":[number(0,10000),array(number(0,10000),2,2)],"description":"Years or [youngest,oldest]."},
+    like=either("Name or seed",WORD,SEED),weight={**MEASURE,"description":"Kilograms above 2, or thin to full from -1 to 1."},sex=UNIT,ancestry=array({"type":"number","minimum":0},3,3),
+    grip=record(dict.fromkeys(("l","r"),either("A hand pose or five curls",WORD,array(UNIT,5,5)))),hurry=CM,look=XYZ,seed=SEED,age={"anyOf":[number(0,10000),array(number(0,10000),2,2)],"description":"Years or [youngest,oldest]."},
     step=number(.01,10),rhythm=number(.01,10),mood=number(-1,1),
     moves={**several(MOVE),"description":"Play once through the last to time. Try [{\"move\":\"walk\",\"to\":3}]."},
-    height=number(.01,10000),build=number(.01,10000),waist=number(.01,10000),male=UNIT,posture=CM,load=number(0,10000),body=record({**dict.fromkeys(face.BODY,MEASURE),"waist":CM,"build":CM,"male":UNIT,"full":MEASURE}),
+    height=number(.01,10000),build=number(.01,10000),waist=number(.01,10000),male=UNIT,posture=CM,load=number(0,10000),body=record({**PHYSIQUE["properties"],**dict.fromkeys(face.BODY,MEASURE),"waist":CM,"build":CM,"male":UNIT,"full":MEASURE}),
     measures=record({k:CM for k in "male jaw cheeks lips nose build waist hips shoulders bust muscle smile open full age freckles pores oil".split()}),
     shift={"type":"object","additionalProperties":XYZ,"description":"Move named places on the face in cm, as in a sculpture."},
     face=record(dict(eyes=HEX,iris=number(.01,10),**dict.fromkeys(face.FACE,MEASURE))),missing=array(WORD,0,4),prosthesis=mapping(HEX,4),
     skin={"anyOf":[HEX,record(dict(color=HEX,made=MADE,melanin=UNIT,blood=UNIT,freckles=UNIT,spots=UNIT,ears=CM,pores=CM,makeup=HEX,scar=XYZ,paint=several(record(dict(at=XYZ,size=XYZ,color=HEX),"at","size","color"))))],"description":"Melanin and blood from 0 to 1, or a colour. Scar is [x,z,half length] in cm from eye level."},
-    hair={"anyOf":[WORD,CM,record(dict(like=WORD,color=DYE,density=CM,thickness=CM,hairline=CM,recession=CM,grey=UNIT,stubble=UNIT,beardColor=HEX,length=CM,part=CM,curl=CM,wave=CM,volume=CM,sweep=CM,loose=CM,streaks=CM,ponytail=XYZ,
-        bun=either("A bun or several at [x,y,z,radius]",array(CM,4,4),several(array(CM,4,4))),locks=several(several(array(CM,4,4))),beard=CM,shaved=UNIT,braid={"type":"boolean"}))],"description":"Haircut, colour, length in cm, or fields. Try bob or describe hair tied."},
+    hair={"anyOf":[WORD,CM,record(dict(like=WORD,color=DYE,density=CM,thickness=CM,wet=UNIT,blunt=UNIT,clump=UNIT,rows={"type":"integer","minimum":0},moustache=CM,hairline=CM,recession=CM,grey=UNIT,stubble=UNIT,beardColor=HEX,length=CM,part=CM,curl=CM,wave=CM,volume=CM,sweep=CM,loose=CM,streaks=CM,ponytail=XYZ,
+        bun=either("A bun or several at [x,y,z,radius]",array(CM,4,4),several(array(CM,4,4))),locks=several(several(array(CM,4,4))),beard=CM,shaved=UNIT,braid={"type":"boolean"}))],"description":"Give a cut, colour, length in cm or fields. Try {like:bob,part:-3,wet:0.6} or describe hair."},
     color=DYE,trousers=DYE,accent=DYE,gloves=HEX,wind=array(CM,2,2),ranks={"type":"boolean"},do=ACT,
     pose={"anyOf":[POSE,several(record(dict(at=number(0,3600),pose=POSE,hold=CM,heading=CM),"at","pose"))],"description":"Joint turns or repeating keys with at and pose."},
     carry=several(GARMENT),wear={"anyOf":[*GARMENT["anyOf"],several(GARMENT)],"description":"One pattern or a list, inside first."})
@@ -393,7 +408,7 @@ FLOW = either("A vehicle or its parts. See describe flow cart.",WORD,record(dict
     seats=series(array(CM,3,4)),pedals=array(CM,4,4),who=WHO,hull=OUTLINE,tubes=series(series(XYZ,2)))))
 DRAW = either("Place a draw at XY or along a line of XY pairs.",XY,series(XY,2))
 TOWN = either("A settlement name or fields. Try describe town harbour.",WORD,
-              record(dict(**ATTACH,grid={"type":"boolean"},like=WORD,style=either("One style or a mix",STYLE,series(STYLE,1)),size=METRES,height=METRES,
+              record(dict(**ATTACH,hall={**STYLE,"description":"A building beside the strongest draw."},trades={**series(WORD),"description":"Shop names in the local script."},grid={"type":"boolean"},like=WORD,style=either("One style or a mix",STYLE,series(STYLE,1)),size=METRES,height=METRES,
                           reasons={"type":"object","additionalProperties":either("Named destination",DRAW,record(dict(at=DRAW,weight=METRES),"at"))},
                           gates={"type":"object","additionalProperties":XY},population=SEED,homes=SEED,wealth=number(0,10000),
                           periods={"type":"object","additionalProperties":STYLE},corner=STYLE,back=STYLE,yard=number(0,10000),parking={"type":"boolean"},
@@ -401,7 +416,7 @@ TOWN = either("A settlement name or fields. Try describe town harbour.",WORD,
                           ruler=UNIT,pitch=METRES,spokes=SEED,caps=series(HEX,1),roofs=series(STYLE["anyOf"][1]["properties"]["roof"],1),
                           through=series(record(dict(line=series(XY,2),set=BLOCK),"line","set")),fields=series(HEX,1),soil=HEX,streets={"type":"object","additionalProperties":STREET},rows=SEED,radial=SEED,winding=number(0,10000),
                           years=CM,age=UNIT,broken=UNIT,grown=UNIT,abandoned=UNIT,
-                          width=METRES,spacing=METRES,kerb=number(0,1000),paving=HEX,ground=WORD,extend=number(0,10000),water=CM,shore=series(STYLE),edge=series(STYLE),trees={},lamps={"type":"boolean"},
+                          width=METRES,spacing=METRES,kerb=number(0,1000),paving=HEX,ground={**WORD,"description":"Earlier mesh. Defaults to the last land."},extend=number(0,10000),water=CM,shore=series(STYLE),edge=series(STYLE),trees={},lamps={"type":"boolean"},
                           walkers=record(dict(who=WHO,cast=CROWD["cast"],do=ACTS)),flow=either("Traffic on streets",FLOW,series(FLOW)),
                           trams={"type":"boolean"},canal={"type":"boolean"},sides=series(number(-1,1,"integer")),
                           colors=series(HEX,1),variation=UNIT,plots=SEED,terrace=number(-10000,10000))))
@@ -418,16 +433,18 @@ CITY = {
     "square": {"type":"boolean","description":"Leave the middle block free among its neighbours. Use size 196 or more for nine blocks. Its pavement stands at z = 0.16."}}
 LEAF = {"anyOf":[{"type":"string"},{"type":"object","properties":{"outline":array(array(UNIT,2,2),2,2147483647),"through":UNIT}}],
         "description":"A name or a row with outline pairs [along,half width], fold, curl, veins, thickness and through."}
-LEVEL = {"type":"object","properties":{"parent":number(-1,2147483647,"integer"),"count":number(1,2147483647,"integer"),
+BUD = dict(whorl={"type":"integer","minimum":1,"description":"Leaves at one bud. Try 1 for alternate or 2 for opposite."},
+           divergence={"type":"number","description":"Degrees to turn between buds. Try 180 for two ranks or 137.51 for a spiral."})
+LEVEL = {"type":"object","properties":{**BUD,"heads":{**UNIT,"description":"Share of ribbons with seed heads."},"parent":number(-1,2147483647,"integer"),"count":number(1,2147483647,"integer"),
          "flare":{**POSITIVE,"description":"Widen the foot into the soil. Try 1."},"loss":{**UNIT,"description":"Chance of shortened growth, strongest low down."},
          "hang":{**POSITIVE,"description":"Hanging length in heights."},"sprays":number(0,2147483647,"integer"),
          "at":{"anyOf":[UNIT,array(UNIT,2,2)],"description":"A fraction or two ends along the parent."},"color":HEX},
-         "description":"Parent from zero or -1 for ground, turn and angle in degrees, length and taper as numbers or samples, radius, light, gravity, bend, twist, wander, steps, sides. Give organ a name or an object and size. Sprays make boughs, pairs make fronds and ring repeats petals. Lengths in heights."}
-GROW = {"type":"object","properties":{"like":choice(*KINDS),"levels":array(LEVEL,1,2147483647),
+         "description":"Parent from zero or -1 for ground, turn and angle in degrees, length and taper as numbers or samples, radius, light, gravity, bend, twist, wander, steps, sides. Give organ a name or an object and size. Sprays count buds along a shoot, pairs make fronds and ring repeats petals at the tip. Lengths in heights."}
+GROW = {"type":"object","properties":{**BUD,**dict.fromkeys(("height","spread","leaf_size"),{"type":"number","minimum":0}),"branching":{"type":"integer","minimum":1},"fill":{"type":"boolean"},"like":choice(*KINDS),"levels":array(LEVEL,1,2147483647),
         "evergreen":UNIT,"autumn":HEX,"footprint":METRES,"shelter":either("Favour hollows and thin the stand near the upper height.",{"type":"boolean"},number(0,1,"integer")),"leaf":LEAF,"made":MATERIAL["made"],"bark":HEX,"color":HEX,"colors":array(HEX,1,2147483647),"season":UNIT,
         "body":{"type":"object","description":"Profile pairs [height,radius], cut around each ring, fractures for split faces, lean, oval, lay in degrees, ribs, layers, wear, flat, chips, metal."}},
         "description":"Start with like or write levels from the root out. Height in metres, trunk, spread and leaf_size in heights, branching counts limbs. Bark and color are hex. Give a body for stone."}
-PLANT = {"kind":{"anyOf":[choice(*KINDS),GROW],"description":"Describe a plant name for the whole row, or give a row of your own."},
+PLANT = {**BUD,"kind":{"anyOf":[choice(*KINDS),GROW],"description":"Describe a plant name for the whole row, or give a row of your own."},
          "trunk":number(.0001,2), "branching":number(1,2147483647,"integer"), "spread":number(.001,10),
          "droop":number(-2,2), "leaf":LEAF, "leaf_size":number(.0001,3), "color":MATERIAL["color"],
          "season":{**UNIT,"description":"Sample leaf colors in order."},"age":{**UNIT,"description":"Grow a plant from 0 to 1."}}
@@ -451,8 +468,8 @@ COVER = {**record({"on":{"type":"string"},"count":number(1,2147483647,"integer")
          "description":"Scatter copies on a named surface. Try count sites, slope in degrees, height in world metres. Lean 1 follows the slope. Plants mix eight forms. High on a mountain trees thin out."}
 MOTORS = ("car","taxi","van","bus")
 PAIR = array({"type":"number"},2,2)
-FORM = record(dict(at=PAIR,path=series(PAIR,2),profile=series(PAIR,2),mix={"type":"boolean"},below={"type":"boolean","description":"Shape the underside above base."},radius=POSITIVE,height={"type":"number"},bend={"type":"number"}))
-LAND = either("Try alps or a row. Describe land alps for the fields in metres.",WORD,record(dict(like=WORD,
+FORM = record(dict(water={"type":"number","description":"Water level in metres from the slope before the cut. Try height=-.6 and water=-.15."},at=PAIR,path=series(PAIR,2),profile=series(PAIR,2),mix={"type":"boolean"},below={"type":"boolean","description":"Shape the underside above base."},radius=POSITIVE,height={"type":"number"},bend={"type":"number"}))
+LAND = either("Try alps, brook or a row. Describe land brook for a stream bed in metres.",WORD,record(dict(like=WORD,
     **dict.fromkeys("base reach scale relief angle rough rain ice frost wind trees snow sea step spacing detail rise rivers".split(),{"type":"number"}),
     rock=HEX,grass=HEX,wood=HEX,forest=either("A plant or false",WORD,GROW,{"type":"boolean","enum":[False]}),
     forms=series(FORM),trail=TRAIL,route=series(array({"type":"number"},3,3),1),
@@ -485,7 +502,7 @@ OBJECT = {"land":LAND,**TRANSFORM, **PLANT, "ground":GROUND, "cover":COVER, "mat
                              record({"cues":array(number(.001,60),1,128)},"cues")],
                     "description":"Land the pieces from the ground up. Give the last second, {from, to, beat} in seconds and beats per minute, or {cues: [0.5, 1, 1.5]} for exact landing times."},
           "physique":either("Try athlete or a row from describe body",WORD,PHYSIQUE),"goal":INTENT,
-          "person": PERSON, **dynamics.FIELDS(array,number,record,ID)}
+          "person": PERSON, "sites": SITES, **dynamics.FIELDS(array,number,record,ID)}
 SCATTERED = ("crowd","sparks","city","reeds","dust","smoke","spray")
 USED_BY = {"land":("land",),**dict.fromkeys(ATTACH, ("building",)),**dict.fromkeys(PLANT, ("plant",)), "tube": ("ring",), "count": SCATTERED, "seed": ("land","plant","terrain","person","building",*SCATTERED),
            "physique":("measured",),"goal":("measured",),"person": ("person",), "sculpture": ("sculpture",), "figure": ("figure",), "lit": ("figure",),

@@ -168,7 +168,7 @@ MCP uses `ashen_inspect` with `{"take":"TAKE","spot":[0.68,0.45],"at":0.5}` and 
 | `--gi-samples` | `gi_samples` | 1 to 64 diffuse rays with `gi` only |
 | `--scale` | `scale` | `native`, `quality` (75%), `performance` (50%) |
 | `--exposure` | `exposure` | −6 to +6 stops |
-| `--samples` | `samples` | 1, 2 or 4 multisamples. 4 by default, and 1 above 8 subframes, which smooth the edges themselves |
+| `--samples` | `samples` | 1, 2 or 4 samples along edges. Defaults to 4, or 1 at draft size or above 8 subframes. |
 | `--dry-run` | `dry_run` | Set to true for a plan on preview, board or render, to [check a shot without a picture](#check-a-shot-without-a-picture), or to check an edit or a reframe without saving it |
 
 Explicit flags override the preset. Adding any of the six Film controls to another preset enables Film finishing while retaining the chosen lighting, scale and codec. MSAA covers triangle edges within a draw. Subframes sample movement. Repeat quality settings on each draw. Scene revisions store the scene independently of render options. A dry run returns a plan without saving a take or revision. Python still executes top-level code, and `build` too for `preview` and `board`. The actual render checks the requested encoder.
@@ -177,7 +177,7 @@ The native renderer requires macOS 13 or later. MetalFX spatial scaling also req
 
 ### Fast motion
 
-Try `--subframes 16` for fast motion. With daylight or lamps, Film on a ray tracing Mac lights one picture per frame. The shutter follows each visible surface using its depth and travel towards the next pose. A fast turn, an object that changes mesh or a background hidden behind it can lose some blur. Use `--samples 4` for fine edges.
+Try `--subframes 16 --samples 4` for fast motion with fine edges. With daylight or lamps, Film on a ray tracing Mac lights one picture per frame. Where surfaces share a pixel, each gets its own light before the colours mix. The shutter follows depth and travel towards the next pose. A fast turn, a change of mesh or a hidden background can lose some blur.
 
 With a custom `MOVE` hook or a shader that drops samples using `clear`, the visible shape changes during the shutter. Each sample gets a full draw. This also applies without surface lighting or with ray modes. Metal can blend poses across those draws. A JSON key, jump, spin or change of geometry can cost a pose per sample. Above eight samples see `posed_per_sample` in the receipt. Very short movements in Python can slip between poses.
 
@@ -333,10 +333,12 @@ Hang a sign on a `side` and `storey` or set `roof=true`. Measure `across` from t
 
 `bay` is the desired width in metres. The bays share the face evenly. Try `{"like":"balcony","side":0,"storey":1,"rhythm":2,"chance":0.7}`. Side, storey and `at` (bay) count from zero. Or use `"at":"middle"`. Give an earlier mesh by name with `{"object":"crest","size":1,"up":0.8,"out":0.15}`. It takes the shape centred and scaled to that longest side in metres. Give it a `color`. To draw a part, give `boards`. Each row is centre across from the bay middle, out from the wall, up from the sill of the floor, then width, depth and height. Across and up use shares of the bay and floor. Out and depth are metres. A seventh entry can be a colour, an eighth the lean in degrees. For round goods try `describe part shelf`. Each `turned` row gives across, out, base height share, colour and a section of height and radius pairs in metres. Add a colour to a point to tint the band below it. Give a profile `sag` in metres to hang cloth.
 
-Grow a [harbour](examples/harbour.py) with `s.city(town="harbour")`. Try `hill`, `capital`, `camp`, `abbey`, `outpost`, `farm` or `yard`. Paste the row from `agent describe town harbour` or change a field with `town={"like":"hill","years":40}`.
+Write `s.land("fjord"); s.city(town="harbour")`. The last land sets the heights and sea level. A pin in the sea moves to a dry bank. Give `s.city` another `ground` by name, land object or function of x and y. In JSON put the name in `town.ground`.
+
+Try [the climb from a bath house](examples/spring_road.py) or [a harbour without land](examples/harbour.py). Ask `agent describe town` for names or `agent describe town iron` for a row. Write `town={"like":"mine","trades":["IRON","SALT"]}` to name shops in your own script. A `hall` takes a building style by the strongest draw.
 
 ```python
-s.city(town=dict(reasons={"forge":[0,0],"quay":{"at":[[-40,-20],[40,-16]],"weight":2}},
+s.city(town=dict(hall="barn",trades=["IRON","NETS"],reasons={"forge":[0,0],"quay":{"at":[[-40,-20],[40,-16]],"weight":2}},
                  gates={"pass":[0,100]},style="timber",population=220))
 ```
 
@@ -344,7 +346,7 @@ Give each reason a point or a line in XY metres. Trips share paths and wear wide
 
 Stand on [a hillside](examples/hillside.py) with `s.city(town={"like":"hill","bank":"meadow"})`. Lanes narrow where they pass at different heights. The upper walk holds the bank with stone. Give `bank` a ground name or write `{"made":"earth","pieces":[{"plant":"fern","density":2}]}`. Density is per square metre. Named terrain keeps its material. Try `bank={"like":"shore","detail":1.4}` near water. Use `pieces=[]` for bare soil. For a whole layer with furrows use [farmland](#plants-and-cover).
 
-Try `s.city(town="block")` for one block at `0,0`. Its roads stand at zero. To put a valley round it write `s.city(town=dict(like="block",ground=lambda x,y: .28*max(0,abs(x)-60)))`. Use `describe town block` for the row.
+Try `s.city(town="block")` for one block at `0,0`. On flat ground its roads stand at zero. To put a valley round it write `s.city(town=dict(like="block",ground=lambda x,y: .28*max(0,abs(x)-60)))`. Use `describe town block` for the row.
 
 Track `objects.place.town.years` from 5 to 400 on a city named place with `"town":{"like":"hill"}`. Streets come first. `population` allows a home per four people. Give `homes` directly for a farm or block. More `wealth` builds higher and renews sooner. Set `periods={"80":"brick","206":"glass"}` for new work, `corner` and `back` for special styles, `roofs` and `caps` for shapes and colours. Give `yard` in metres and `parking=true` for spaces and bins. Replace a street by name in `streets`. Paint nearby plots with `through=[{"line":[[-38,0],[38,0]],"set":{"style":"adobe"}}]`. Edits in `blocks` take precedence.
 
@@ -527,7 +529,7 @@ A JSON scene lists its lamps by name beside `light`. `position` is required. Ani
 
 A bulb shines all round, `to` makes it a tube and `aim` a spotlight that opens `spread` degrees wide. `show` adds the glowing bulb or tube. Use up to 64 for individual glints and beams.
 
-In Film on a ray tracing Mac, daylight or a lamp gives you bounced light too. The renderer remembers light on small patches of surface. Film samples the camera route through each cut to size them. The sun's shadow and reflections stay sharp. A lone lamp can [flicker](examples/embers.py) without changing the pattern of its light. Moving geometry or a changing sky can make the renderer light the scene again.
+Try `radius=.05` for a small bulb or `.2` for a [soft shadow](examples/lamplight.py). Film on a ray tracing Mac samples the lamp across its face and shares light between nearby patches of the same surface. The camera route sets their size. A lone lamp can [flicker](examples/embers.py) without changing the pattern. Light paths wholly above or below a moving solid can stay. A change of mesh or sky can still cost a full relight.
 
 Give a solid `emission=4` to light what is near it. See [Lanterns](examples/lanterns.py). The renderer estimates its size from the mesh. For a long sign, light its letters separately. With daylight, more than 64 lamps share this diffuse pass. Small patches of colour can look grainy.
 
@@ -594,9 +596,11 @@ s.plant("oak",(0,300,land.at(0,300)["height"]))
 
 Try `step` for ledges, `spacing` for dunes, `rain`, `ice`, `wind` and `frost` for wear. `sea`, `trees` and `snow` are levels in metres. Try `rivers=1250` for pools and streams fed by that many survey cells. Give `forest` one plant and `underfoot` a list. Use `False` and `[]` to clear them. Ask `land.at(x,y)` for height, normal, slope in degrees, soil, dampness, flow (log of upstream cell count) and whether there is solid ground. The survey extends `reach` metres each way around the first eye or `center=[x,y]`. For a close view put the camera first. Raise `detail` to fit more points. The mesh stays put through a move.
 
+Cut a [brook](examples/brook.py) with `s.land("brook")`. On any form set `height=-.6, water=-.15` to dig 60 cm and run water 15 cm below the old slope. A sudden drop makes a waterfall. Give a piece `shore=[-.12,.22]` for the band from 12 cm under water to 22 cm above it. Metal Film sees the bed through shallow water.
+
 Try [a rock gate](examples/rock-gate.py) with `s.land("arch")`. Set `base` in metres for the underside. Give a form `below=True` to lift or hollow it. Where the two sides meet, the rock ends. For a floating shelf try `s.land(dict(scale=40, relief=2, base=8, forms=[dict(radius=20, height=18)]))`. Walk the top with `s.person(ground="land")`.
 
-Plant along the camera move, or choose the line yourself with `route=[[0,-5,2],[0,8,2]]` in XYZ metres. The survey still needs to reach the whole move. Wear a path with `trail=dict(points=[[0,-5],[1,4]],width=1)`. Try `underfoot=[dict(plant="grass",density=12,patch=2)]`. Density counts sites per square metre. Use `size` for a scale range, `slope` in degrees, `damp` from 0 to 1 or `shore` in metres above sea level.
+Plant along the camera move, or choose the line yourself with `route=[[0,-5,2],[0,8,2]]` in XYZ metres. The survey still needs to reach the whole move. Wear a path with `trail=dict(points=[[0,-5],[1,4]],width=1)`. Try `underfoot=[dict(plant="grass",density=12,patch=2)]`. Density counts sites per square metre. Use `size` for a scale range, `slope` in degrees, `damp` from 0 to 1 or `shore` in metres above the local water.
 
 ### Plants and cover
 
@@ -624,7 +628,9 @@ s.ground(dict(layers=[dict(made="moss",relief=.024,
 
 Each level grows `count` stems on each previous stem. Set `parent=0` to go back to the trunk or `-1` to start at the ground. Give `at` as a fraction or interval along the parent. `turn` goes around it and `angle` leaves it, both in degrees. Give `length` and `angle` as numbers or evenly spaced samples across the children. `taper` samples the radius along each stem. Shape the path with `light`, `gravity`, `bend`, `twist` and `wander`. Try `flare=1` on a trunk to spread its foot into the soil, `loss=.1` for broken limbs or `hang=.3` on the shoots of a weeping tree. Raise `steps` for smoother turns or `sides` for a rounder stem.
 
-Put an `organ` on the tip. Try `leaf` with `sprays` for boughs or `pairs` for fronds, `petal` with `ring` for flowers, `needle`, `thorn`, `ribbon`, `cap`, `fruit` or `{"object":"lamp","size":0.024}` to repeat a named object about its local origin. The original stays in the scene.
+Try `s.plant(dict(height=4,whorl=2,color="#b44c29"))`. A bud opens `whorl` leaves. Turn to the next bud by `divergence` degrees. Give a row or a level `whorl=1, divergence=180` for two ranks or `whorl=2, divergence=90` for opposite pairs that cross. For a spiral leave out the angle.
+
+Put an `organ` on the tip. Try `leaf` with `sprays` buds along the shoot or `pairs` for fronds, `petal` with `ring` for flowers, `needle`, `thorn`, `ribbon`, `cap`, `fruit` or `{"object":"lamp","size":0.024}` to repeat a named object about its local origin. The original stays in the scene.
 
 For `leaf` try `round`, `lobed`, `heart`, `blade`, `needle`, `none` or `{"outline":[[0,0],[0.32,1],[0.6,0.76],[1,0]],"through":0.68}`. Ashen samples five half widths along the midrib. Adjust `fold`, `curl`, `veins` and `thickness`. Give the plant a list of hex `colors` and move `season` from 0 to 1. A track on `objects.tree.season` does the same. Use [made](#what-things-are-made-of) for bark or stone. For a solid give `body` a `profile` of height and radius pairs, `cut` sides, `layers` and `wear`.
 
@@ -654,7 +660,7 @@ s.cover(s.plant("fir"), on="land", count=60000, slope=(0,35), height=(2,190), cl
 
 `count` is how many sites to try. `slope` is degrees from level, `height` here is world Z, `size` a range of scales. Raise `clumps` toward 1 for more clearings. Copies stand upright. Set `lean` to 1 to follow the slope. Ashen varies turn, size and brightness, mixes eight forms of each plant and draws fewer leaves in the distance.
 
-[Walk through birches](examples/birches.json) with `./run.sh agent render birches`. Trees bring fallen leaves, twigs and undergrowth. On a mountain trees favour hollows and grow smaller near the upper height limit. Use `{"like":"fir","shelter":false}` to keep their size. For a meadow try `s.cover(s.plant("grass"), on="land", count=3200)` on a patch about 10 m across.
+[Walk through birches](examples/birches.json) with `./run.sh agent render birches`. Lay twigs, litter and saplings with `s.ground("forest floor")`. On a mountain trees favour hollows and grow smaller near the upper height limit. Use `{"like":"fir","shelter":false}` to keep their size. Try `s.cover("meadow")` on its own or add `on="land"`. On a ribbon level set `heads=.2` for one stalk in five to go to seed. A ground path presses the grass down and clears trees in later covers.
 
 Put `cover` on a rock, model, sculpture or whole [group](#copies-and-groups) too. Start with one, without `copies`. Place its feet at local Z zero. Copies in one cover leave room at the foot. Crowns can overlap. Separate covers can meet.
 

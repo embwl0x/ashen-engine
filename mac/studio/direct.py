@@ -169,8 +169,8 @@ class Stage:
 
     def lamp(self, pos, color="#ffd2a0", power=1, radius=.03, to=None, aim=None, spread=60, air=1, show=False):
         """Light the scene from a glowing ball, or from a tube that ends at `to`.
-        Try radius=.05 for a sharp shadow or .2 for a soft pool. Film on a ray tracing Mac shares surface light
-        across shutter samples. For more than 64 lamps add daylight.
+        Try radius=.05 for a sharp shadow or .2 for a soft pool. In Metal Film use samples=4 for fine edges.
+        For more than 64 lamps add daylight.
 
         `aim` is a place to point a spotlight at and `spread` how wide it opens, in degrees.
         `show` adds the bulb or tube itself. `air` is how much this lamp shows in dusty air."""
@@ -211,12 +211,12 @@ class Stage:
     def add(self, shape, color="#ffffff", pos=(0, 0, 0), scale=1, rot=(0, 0, 0),
             *, name=None, made=None, top=None, wear=0, tag=0, emission=0, roughness=.55, metallic=0, grain=0,
             reflection=0, shadow=True, seed=0, count=None, tube=.035,
-            transmission=0, thickness=0, brush=0, splashes=None, traced=True, light=False, drop=None, build=None, breaks=None):
+            transmission=0, thickness=0, brush=0, splashes=None, traced=True, light=False, drop=None, build=None, breaks=None, sites=None):
         """Place a shape or a Core mesh. Scale by one number or XYZ, rotate in XYZ degrees. Returns the instance.
         With daylight in Metal Film, emission=4 lights nearby surfaces in the solid’s color.
         Try made="granite", made={"like":"granite","wish":"mossy and old"} or made={"piece":"photo.jpg","across":1.2}.
         Color tints it. Try top="snow", wear=.3. See describe made granite for its whole row.
-        A name keeps it in focus. When something replaces it, give that a different name.
+        Give sites=dict(hold=[0,0,.08],kg=3) to guide a deed in local units. A name keeps it in focus. When something replaces it, give that a different name.
         To drop a prop, first add s.floor(), then give drop={"support":"floor"} and a fixed starting pos above it.
         On solids, build=2 lands the last piece at 2 seconds. Or give {"from":0, "to":2, "beat":120} in beats per minute,
         or {"cues":[.5, 1, 2]}. breaks=3 breaks it at 3 seconds, or give {"at":3, "hit":(0, 0, 1)} with the hit in world
@@ -258,6 +258,10 @@ class Stage:
         instance.traced, instance.light = traced and not light, light
         if light:
             instance.casts_shadow = False
+        if sites is not None:
+            from .schema import SITES, validate
+            validate(sites,SITES,"sites")
+            instance.sites = sites
         instance.known_as = name
         if hasattr(mesh, "smoke"):
             instance.casts_shadow = instance.traced = False
@@ -276,11 +280,12 @@ class Stage:
     ring = partialmethod(add, "ring")
 
     def land(self, kind="alps", *, name="land", **fields):
-        """Raise a range. Describe alps, fjord, badlands, coast or volcano for a row.
+        """Raise a range. Describe alps, coast or brook for a row.
         Try {"like":"alps","snow":950} or scale=3600, relief=1800, angle=30 in metres and degrees.
         Give forms=[dict(at=[0,3500],height=1700,radius=2500)] or path of XY points.
         Profile pairs give distance in radii and height in shares. With mix=True blend from height to the old surface.
         Try made="sandstone", step=50 for ledges, spacing=140 for dunes, sea=14 for water or rivers=1250 for streams.
+        In a form cut a brook with height=-.6, water=-.15 in metres from the old slope. A sudden drop makes a waterfall.
         Set base in metres for a solid. A form with below=True raises its underside. Describe arch.
         For a path use trail=dict(points=[[0,-5],[1,4]],width=1). Give underfoot plants or dict(plant="grass",density=12).
         Give route as XYZ points to choose where detail goes along a move.
@@ -290,24 +295,27 @@ class Stage:
         eye,pixels,fov = getattr(self,"lenses",{}).setdefault(("land",name),(self.view.eye,getattr(self,"pixels",1080),self.view.fov))
         made = fields.pop("made","rock")
         mesh = land(kind,eye=eye,pixels=pixels,fov=fov,**fields)
-        if self.view is self.opening and not self.scene.objects: self.camera(*mesh.outlook)
+        if self.view is self.opening and not self.scene.objects:
+            self.camera(*mesh.outlook)
+            self.outlook = self.view
         self.add(mesh,name=name,made=made,roughness=.7)
-        if mesh.sea is not None: self.water(mesh.sea,mesh.reach*2,name=name+".water")
+        if mesh.sea is not None: self.scene.reflection_z = mesh.sea
         return mesh
 
     def plant(self, kind="oak", pos=(0,0,0), *, height=None, trunk=None, branching=None, spread=None, droop=None,
-              leaf=None, leaf_size=None, color=None, glow=0, age=1, seed=0, season=None, made=None, name=None, **look):
+              leaf=None, leaf_size=None, whorl=None, divergence=None, color=None, glow=0, age=1, seed=0, season=None, made=None, name=None, **look):
         """Grow a named plant or solid. Describe fir to copy its row. Try {"like":"fir","height":5}
         or {"levels":[{},{"angle":55,"organ":"leaf","sprays":9}]}. Height in metres. Trunk, spread,
         droop and leaf_size in heights. Branching counts limbs. Draw a leaf with outline pairs of
         [along,half width] or use lobed, round, heart, blade, needle or none. Made paints bark or stone.
         Change seed for another individual, age from 0 to 1 to grow it, season from 0 to 1 through hex colors.
-        A level can flare at the base (flare=1), lose limbs (loss=.1) or hang down (hang=.3).
+        Set whorl and divergence on a row or level. Try whorl=2 for opposite leaves or whorl=1, divergence=180 for two rows.
+        Sprays count buds, heads is the share of grass with seed heads. Try flare=1, loss=.1 or hang=.3.
         Use s.light(wind=(2,1)) to stir the branches, leaves and shadows.
         Takes scale, rot, tag and shadow like s.add."""
         from .grow import plant
         mesh = plant(kind,height=height,trunk=trunk,branching=branching,spread=spread,droop=droop,leaf=leaf,
-                     leaf_size=leaf_size,color=color,seed=seed,age=age,season=season,made=made)
+                     leaf_size=leaf_size,whorl=whorl,divergence=divergence,color=color,seed=seed,age=age,season=season,made=made)
         return self.add(mesh,pos=pos,name=name,emission=glow,**look)
 
     def world(self, value=None, **fields):
@@ -352,16 +360,18 @@ class Stage:
             self.floor(size=size,name=name)
         self.covers.append(([],dict(on=on or name,ground=spec,floor=on is None)))
 
-    def cover(self, thing, *, on, count=500, slope=(0,60), height=(-1e9,1e9), clumps=.25, near=(), away=(),
+    def cover(self, thing, *, on=None, count=500, slope=(0,60), height=(-1e9,1e9), clumps=.25, near=(), away=(),
               size=(.8,1.25), seed=0, lean=0):
-        """Scatter a placed thing, group of parts or named object on a named surface. Count tries that many sites.
+        """Try s.cover("meadow") for a new floor or add on="land" to lay it on a solid.
+        Scatter a placed thing, group of parts or named object on a named surface. Count tries that many sites.
         Plants mix eight forms. Trees favour gullies and thin out high on a mountain. Set shelter=False in the row to stop this.
         Slope is degrees from level, height world Z metres, size a scale range. Lean 0 stands upright, 1 follows
         the slope. Clumps 0 to 1 leaves larger clearings. Near and away take names or a dict of names to metres."""
         from .schema import COVER,validate
         things = list(thing.values()) if isinstance(thing,dict) else list(thing) if isinstance(thing,(list,tuple)) else [thing]
         keys = [k for k,o in zip(self.meshes,self.scene.objects) if any(o is x or isinstance(x,str) and (k==x or k.startswith(x+".")) for x in things)]
-        if not keys: raise ValueError("Cover with a thing in the shot, such as s.plant('fir')")
+        if not keys: return self.ground(thing,on=on,seed=seed)
+        if on is None: raise ValueError("Name the ground for the copies, such as on='land'")
         opts = dict(on=on,count=count,slope=list(slope),height=list(height),clumps=clumps,size=list(size),seed=seed,lean=lean)
         for k,q in (("near",near),("away",away)):
             if q: opts[k] = list(q) if isinstance(q,tuple) else q
@@ -401,7 +411,8 @@ class Stage:
 
     def measured(self,goal=None,physique="athlete",*,color="#355064",skin="#b67953",pos=(0,0,0),heading=0,name=None,ground=None):
         """A measured body in a smooth suit. Try wave, folded or a row like dict(hand_l=[.35,-.4,1.3]).
-        Give a list of rows with at in seconds. See describe goal and describe body. Ground takes x,y in local metres."""
+        Give a list of rows with at in seconds. Point a bent knee with knee_l=[1,-1,0].
+        See describe goal and describe body. Ground takes x,y in local metres."""
         import json
         from .body import fitted
         p = fitted(json.dumps(physique)).pose(self.t,do=goal,ground=ground)
@@ -412,6 +423,8 @@ class Stage:
     def person(self, pos=(0,0,0), *, color="#286776", heading=0, name=None,
                seed=0, shadow=True, tag=0, **settings):
         """Generate one articulated adult. 1.75 m tall, feet at pos, facing -Y. Heading 90 faces +X. Walk and run travel unless in_place=True.
+        Try do=["walk to the stool","sit","drink from the cup","stand up","wave"] after adding the named props.
+        With do, give physique as in describe body. See describe verb for the rows and describe verb drink for one.
         Give head=45 or head=dict(like=45,wish=dict(jaw=1.5)) to use a measured head with the same speech keys."""
         from .person import Person, rig
         from .schema import PERSON, SEED, validate, check_performance, Problem
@@ -424,6 +437,12 @@ class Stage:
         validate(settings, PERSON, "person")
         check_performance(settings,self.duration,"person")
         validate(seed, SEED, "seed")
+        if "do" in settings:
+            from .act import perform
+            mesh = perform(self.t,settings,seed,color,pos,heading,dict(zip(self.meshes,self.scene.objects)))
+            one = self.add(mesh,name=name,shadow=shadow,tag=tag)
+            one.joints,one.grasps = mesh.joints,mesh.grasps
+            return one
         holds = {}
         if settings.get("grasp"):
             from .schema import check_grasps
@@ -584,6 +603,9 @@ class Stage:
         In who try wish="boy of 7", wish={"like":"woman","jaw":1.5}, feel="tired" or feel=[[0,"rest"],[1,{"smile":.6}]] and speech keys. See describe wish and describe feel.
         A person sculpture supplies measures, shift, eyes, hair and clothes. Give look=[x,y,z] in who to turn the head.
         Try who={"wear":["jeans",{"like":"coat","length":77},"trainers"],"hair":"bob"}. See describe wear coat, describe hair bob.
+        Try who={"age":42,"sex":1,"weight":92,"body":{"muscle":.8},"wear":{"like":"shirt","size":106}}.
+        Height in metres, weight in kg, size in cm around. Use body for measured fields in cm. See describe body.
+        Give grip={"l":"cup","r":"open"} or turn a joint with pose={"head":[0,0,24]}. Attach with on="hand_l" and offset in cm.
         Cut a dress with wear={"length":98,"flare":17,"pleats":9}. For shoes give shoe, sole and heel in cm.
         Hang a flat panel with wear={"panels":[{"path":[[-16,9,136],[16,9,136]],"length":80}]}. See describe wear mantle.
         Give outline rows [drop,left,right] in cm. Use sew={"right":"join"} and sew={"left":"join"} on two panels.
@@ -647,33 +669,29 @@ class Stage:
         self.add(motor(kind),color,pos,rot=(0,0,heading),name=name,tag=tag)
         return wheel(self.scene,-1,kind,metres,road)
 
-    def city(self, pos=(0,0,0), size=None, height=None, *, town=None, seed=0, traffic=1, people=None, wet=None, snow=None, square=False, blocks=None, name=None, tag=0):
-        """A city in metres from pos. Streets run along x=0 and y=0. Look from (0,-46,2.1) to (0,0,6).
-        Grow town="harbour" or town={"like":"hill","years":40,"ruler":.5}. Try describe town harbour.
-        Give reasons={"well":[0,0]}, gates={"pass":[0,100]}, population=240, wealth=1 or periods={"80":"brick"}.
-        Weight a line with reasons={"quay":{"at":[[-20,0],[20,0]],"weight":2}}. Set ruler from 0 for paths to 1 for a grid, or add spokes=7.
-        Use town="block" for a single traffic block at 0,0. Try town={"like":"hill","bank":"meadow"}.
-        Bank takes a ground name or pieces=[{"plant":"fern","density":2}]. Use describe town hill to copy the row.
-        Ground can also be a function of x and y. Paint plots with through=[{"line":[[-30,0],[30,0]],"set":{"style":"brick"}}].
-        Try town="village" or town={"style":"adobe","streets":{"bay":[[-40,0],[0,5],[40,0]]}}.
-        Describe town village for a row. Width, kerb, lamps, trees, trams, canal, radial, winding and rows shape its streets.
-        Give flow="cart" or {"like":"boat","street":"bay","speed":2}, walkers={"who":"winter"} or years=-40 for abandonment.
-        Ground names an earlier terrain or mesh. Use extend for the run past the plots, water for sea level, shore=["pier",""] or edge=["barn",""].
-        Try describe flow bicycle. Give pedals as crank Y, height, radius and travel per turn in metres.
-        A street's left bank is bay+, its first plot bay+0. Give a town or lot sign=["lantern"] or stack=["shed"].
-        A low or dim sun lights the rooms and shops. Wet streets reflect them. Snow settles on branches. Set s.world before s.city for the whole street.
-        With square=True (size at least 196) build on the middle block at z=.16. Streets run half a block
-        either side. Use blocks={"1,1":"park","-1,1":"empty"} counting east,north from the middle. Skip 0 unless square.
-        Choose park, square, empty, houses, offices, towers or fields kind, height, style, color, seed.
-        town.block("1,1") gives (position, free width). town.corner("1,1","sw") stands on the pavement.
-        town.lane("north",-30,street=0,outer=False) gives a point 30 m south on the inner northbound lane.
-        town.plan() gives the streets, pitch, lane and pavement offsets and named blocks as in inspect."""
-        from .urban import city, drive, view
+    def city(self, pos=(0,0,0), size=None, height=None, *, town=None, ground=None, seed=0, traffic=1, people=None, wet=None, snow=None, square=False, blocks=None, name=None, tag=0):
+        """s.land("fjord"); s.city(town="harbour")
+        Try town={"like":"mine","trades":["IRON","SALT"]} or town={"reasons":{"kiln":[0,0]},"hall":"barn"}.
+        Ground defaults to the last land. Give its name, the mesh or a function of x and y.
+        Describe town harbour to copy the row, object city for fields and flow cart for traffic.
+        Use blocks={"1,1":"park"} on the grid or {"mill+0":"empty"} on streets={"mill":[[-30,0],[30,0]]}.
+        Ask the result for plan(), block("1,1"), corner("1,1","sw") or lane("north",-30)."""
+        from .urban import city, drive, view, terrain, landing, row, TOWNS
+        key = terrain(town,self.meshes,ground)
         ground = None
-        if isinstance(town,dict) and (key:=town.get("ground")) and not callable(key):
-            one = dict(zip(self.meshes,self.scene.objects)).get(key)
-            if one is None: raise ValueError("Add a named ground mesh before the town")
-            ground = one.mesh,tuple(one.position-pos),tuple(one.transform.ravel()),getattr(one,"studio_primitive",(None,))[0]=="terrain"
+        if key is not None:
+            if callable(key): ground = key
+            else:
+                one = dict(zip(self.meshes,self.scene.objects))[key]
+                ground = one.mesh,tuple(one.position-pos),tuple(one.transform.ravel()),getattr(one,"studio_primitive",(None,))[0]=="terrain"
+                if hasattr(one.mesh,"axes") and self.view is getattr(self,"outlook",None):
+                    centre = landing(*ground)+pos
+                    extent = size or row(TOWNS,town).get("size",720 if town is None else 120)
+                    a = np.arange(12)*np.pi/6
+                    x,y = centre[:2,None]+extent*.69*np.array([np.sin(a),-np.cos(a)])
+                    i = np.argmin(one.mesh.at(x,y)["height"])
+                    self.camera((x[i],y[i],centre[2]+.36*extent),centre+[0,0,.05*extent],43,far=one.mesh.reach)
+        if isinstance(town,dict) and "ground" in town: town = {k:v for k,v in town.items() if k!="ground"}
         pixels = getattr(self,"pixels",1080)
         lens = view(getattr(self,"lenses",{}),name or len(self.meshes),np.subtract(self.view.eye,pos),self.view.fov,pixels)
         change = {k:v for k,v in dict(people=people,wet=wet,snow=snow).items() if v is not None}
@@ -682,7 +700,7 @@ class Stage:
         state = self._resolve() if change else self.world()
         mesh = city(size,height,seed,traffic,wet,snow,square,blocks,town,ground,
                     tuple(self.meshes.items()) if town or blocks else (),lens,state)
-        if ground: one.mesh = self.meshes[key] = mesh.land
+        if mesh.land: one.mesh = self.meshes[key] = mesh.land
         host = self.add(mesh,pos=pos,name=name,tag=tag)
         first = len(self.scene.objects)
         drive(self.scene,host,self.t,next(reversed(self.meshes)),seed,self.view.eye,self.view.fov)
@@ -817,7 +835,7 @@ class Script:
         try:
             with redirect_stdout(sys.stderr):
                 self.build(stage, time)
-                if "route" not in self.sites and (any(hasattr(m,"grove") and not m.route for m in stage.meshes.values())
+                if "route" not in self.sites and (any(hasattr(m,"grove") and not m.route or not self.data.get("cuts") and hasattr(m,"rule") for m in stage.meshes.values())
                         or stage.covers or any(getattr(o,"floor",False) and getattr(o.material,"made",None) for o in stage.scene.objects)):
                     # Keep all feet fixed for the shot, including bends between the two ends.
                     eyes = []
@@ -830,6 +848,7 @@ class Script:
                             eyes.extend(map(tuple,[*sample.flight[0]["via"],sample.flight[0]["to"]]))
                             break
                     self.sites["route"] = tuple(p for i,p in enumerate(eyes) if not i or p!=eyes[i-1])
+                if not self.data.get("cuts"): stage.scene.plant_eyes = self.sites.get("route")
                 if hasattr(stage.scene,"drivers"):
                     from .traffic import reserve
                     reserve(stage.scene)

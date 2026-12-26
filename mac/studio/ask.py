@@ -38,7 +38,7 @@ EXAMPLES = {
     "picture": 's.picture("examples/places/citadel/picture.png", (0, 1, .5), 1.6, glow=1)',
     "floor": 's.floor("#8a8f96")',
     "water": "s.water(0)",
-    "city": 'town = s.city(seed=8, wet=True, blocks={"1,1":"park"})',
+    "city": 's.land("fjord"); s.city(town="harbour")',
     "building": 's.building(height=120, style="glass", seed=3)',
     "car": 's.car(color="#be1b15")',
     "land": 's.land("alps")',
@@ -107,6 +107,7 @@ ALIKE = {"word": "text title", "words": "text title", "letter": "text", "logo": 
          "longer": "whole shots", "chrome": "metallic roughness", "bokeh": "focus aperture lens", "dof": "focus aperture lens", "depth": "focus aperture", "glow": "emission bloom", "shine": "emission metallic roughness", "neon": "emission lamp",
          "sky":"light bodies layers", "planet":"bodies ring", "mist":"layers fog", "underwater":"light water", "fog": "fog air", "haze": "light fog", "visibility": "light haze", "daylight": "light time", "cloud": "light clouds", "beam": "air lamp", "hologram": "clear material", "transparent": "transmission clear glass", "see-through": "transmission clear glass",
          "people": "crowd person", "crowd": "crowd", "meadow": "plant grass cover", "grove": "plant cover", "grass": "plant cover wind", "forest":"plant cover", "tree":"plant", "rocks":"plant boulder", "many": "swarm copies", "instance": "swarm copies", "duplicate": "copies", "clone": "copies", "fence": "copies along", "follow": "tracks", "chase": "follow tracks", "human": "person sculpt", "character": "person sculpt bring",
+         "waterfall":"land brook", "stream":"land brook", "reed":"ground shore", "leaf":"plant whorl", "mountain":"land alps",
          "flag": "cloth", "banner": "cloth", "curtain": "cloth", "woman": "person sculpt", "man": "person sculpt", "talk": "speech mouth", "lipsync": "speech mouth", "walk": "motion route move", "fbx": "model", "glb": "model export", "gltf": "model export", "usdz": "export", "usd": "export", "blender": "export model", "unity": "export", "unreal": "export", "godot": "export", "threejs": "export", "iphone": "export usdz",
          "flight": "fly camera", "drone": "fly camera bank", "avoid": "fly clearance",
          "orbit": "around way", "circle": "around", "keyframe": "tracks", "row": "copies", "grid": "copies", "blocked": "seen hides", "occluded": "seen hides", "hidden": "seen hides", "cutoff": "found framing",
@@ -478,6 +479,11 @@ def ask(question, most=4):
     from .urban import STYLES, TOWNS, ROOFS, PARTS, DISTRICTS, SIGNS, STACK
     from .traffic import FLOW
     from .body import PEOPLE, GRIP, GOALS, kit
+    if question=="verb" or question.startswith("verb "):
+        from .act import VERBS, PACE, read
+        from .schema import DEED, SITES
+        if question!="verb": return dict(row=read(question[5:]))
+        return dict(schema=DEED,sites=SITES,rows=VERBS,pace=PACE,python='s.person(do=["sit on the stool","drink from the cup"])')
     if question=="goal":
         from .schema import INTENT
         return dict(schema=INTENT,rows=GOALS,python='s.measured("wave")',json=dict(shape="measured",goal="wave"))
@@ -486,11 +492,25 @@ def ask(question, most=4):
         return dict(helper("studio.body"),schema=PHYSIQUE,rows=PEOPLE,grips=GRIP,goals=list(GOALS),bones=kit().bones)
     books = dict(body=PEOPLE,grip=GRIP,goal=GOALS,building=STYLES,town=TOWNS,roof=ROOFS,part=PARTS,block=DISTRICTS,sign=SIGNS,stack=STACK,flow=FLOW)
     where,_,key = question.lower().replace("."," ").partition(" ")
+    if where=="town" and not key:
+        return dict(python='s.land("fjord"); s.city(town="harbour")',more="describe town harbour",names=list(TOWNS))
+    if where=="town" and key not in TOWNS:
+        wish = set(re.findall(r"\w+",key))-{"a","the","of","by","on","in","for","with","town"}
+        def score(name):
+            town = TOWNS[name]
+            return len(wish & {name,*town.get("reasons",{}),*(word.lower() for word in town.get("trades",[]))})
+        name = max(TOWNS,key=score)
+        if score(name): key = name
+        else: return dict(use="town",row=dict(reasons={key:[0,0]},trades=[key.upper()]))
     for title,book in books.items():
         label = key if where==title else question
         if label in book:
             return {"name":label,"use":{"building":"style","part":"parts","block":"blocks"}.get(title,title),"row":book[label]}
-    from .cast.people import WHO, PATTERN, CLOTH, HAIR, portrait, person
+    from .cast.people import WHO, PATTERN, CLOTH, portrait, person
+    from . import hair
+    HAIR = hair.HAIR
+    if question in hair.COATS: return dict(use=hair.fur.__doc__,row=hair.COATS[question])
+    if where=="hair" and not key: return dict(use=hair.__doc__,rows=HAIR)
     patterns = dict(who=WHO,wear=PATTERN,made=CLOTH,hair=HAIR)
     field = "made" if where=="fabric" else where
     name = key.strip() if key and field in patterns else question.lower().strip()
@@ -515,6 +535,11 @@ def ask(question, most=4):
         return {"who":resolved(person(int(name),0),int(name))}
     if (where=="who" and name=="person") or name in sculpture.names():
         if q:=portrait(name): return {"who":q}
+    if (where=="hair" or set(name.split()) & {"wet","curly","hair","haircut"}) and (cut:=next((k for k in HAIR if re.search(r"\b"+re.escape(k)+r"\b",name)),None)):
+        row = HAIR[cut].copy()
+        if "wet" in name: row["wet"] = .65
+        if "curly" in name: row["curl"] = .7
+        return {"hair":row}
     known = library()
     wanted = {}
     for w in re.findall(r"[a-z0-9][a-z0-9-]*", question.lower()):

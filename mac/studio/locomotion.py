@@ -179,7 +179,7 @@ def _plan(commands, height, tempo, leg_length, stride, path):
         else:
             if "walk" in spec:
                 distance = spec["walk"]/unit
-                n = max(1,ceil(distance/step_length-1e-9))
+                n = max(1,ceil(abs(distance)/step_length-1e-9))
                 kind,tread,rise = "walk",distance/n,0.
                 seconds = .52/tempo
             else:

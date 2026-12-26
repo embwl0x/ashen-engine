@@ -503,28 +503,12 @@ inline int leafCode(float z) { return int(round(z*16777216.f)); }
 inline float leafLight(float z) { return z>=.19f ? .38f : float((leafCode(z)>>15)&3)*.24f; }
 inline float3 blade(float3 f) {
     int code = leafCode(f.z), depth = (code>>17)&3;
-    float x = f.x, y = f.y, twig = 0.f;
+    float x = f.x, y = f.y;
     if (depth==3) y -= 2.f*floor(y*.5f+.1f);
     if (depth==2) {
-        // Six shoots each side, three or four pairs on each shoot.
-        x += .052f*sin(13.f*y);
-        float u = abs(x), row = (y-u*(.23f+.084f*sin(11.f*y)))*6.f+.41f*sign(x);
-        float j = floor(row), r = sin(14.3f*j+3.f*sign(x));
-        float reach = .76f+.14f*sin(1.3f*j)+.1f*r;
-        float along = u/reach;
-        float across = fract(row)-.5f+.11f*sin(8.f*along+r);
-        twig = max(.022f*(1.f-y)-u,.043f*(1.f-along)-abs(across));
-        float pair = (3.8f+.78f*r)*along+.23f*sign(across)+.39f*r-(.56f+.31f*r)*abs(across);
-        x = 1.64f*(fract(pair)-.5f);
-        y = abs(across)*(1.76f+.64f*sin(7.f*j+floor(pair)*11.f));
-        if (j<0.f || j>5.f || along>1.f) return float3(0.f,0.f,.022f*(1.f-f.y)-u);
-    } else if (depth==1) {
-        twig = .032f*(1.f-y)-abs(x);
-        float u = y-abs(x)*(.31f+.057f*sin(13.f*y));
-        float row = u*3.14f-(x<0.f ? .32f : 0.f);
-        float k = floor(row);
-        x = fract(row)*2.f-1.f;
-        y = k<0.f || k>=2.f ? 2.f : abs(f.x)/(.94f-.58f*u*u+.039f*sin(5.f*k+sign(f.x)));
+        float edge = .88f-.48f*y*y+.13f*sin(21.f*y+3.f*x)+.09f*sin(39.f*y-4.f*x);
+        float holes = sin(35.f*x+21.f*y+3.f*sin(13.f*y))*sin(54.f*y-13.f*x+3.f*sin(9.f*x));
+        return float3(x,y,edge-abs(x)+.37f*holes);
     }
     float t = saturate((y-.07f)*1.07527f);
     x += .065f*sin(6.283f*t);
@@ -532,21 +516,10 @@ inline float3 blade(float3 f) {
     float span = mix(float((widths>>(3*i))&7),float((widths>>(3*i+3))&7),6.f*t-float(i))/7.f;
     if ((code&524288)!=0) span *= .92f+.19f*cos(32.f*t+.6f*x);
     span -= .027f*abs(2.f*fract(24.f*t+.29f*x)-1.f);
-    return float3(x,t,max(twig,max(.044f*(1.f-y),span)-abs(x)));
+    return float3(x,t,max(.044f*(1.f-y),span)-abs(x));
 }
 
-// Once several leaves fit in a pixel, keep the ragged edge of the spray.
-inline float cutLeaf(float3 f, float2 width) {
-    int depth = (leafCode(f.z)>>17)&3;
-    if (depth==2 || depth==1) {
-        float across = abs(f.x+.054f*sin(13.f*f.y));
-        float span = .67f-.44f*f.y*f.y+.14f*sin(31.f*f.y+2.f*sign(f.x));
-        float pitch = max(width.x*.5f,width.y)*(depth==2 ? 8.f : 2.6f);
-        if (pitch>=.62f) return span-across;
-        return mix(blade(f).z,span-across,smoothstep(.11f,.62f,pitch));
-    }
-    return blade(f).z;
-}
+inline float cutLeaf(float3 f, float2 width) { return blade(f).z; }
 
 inline float3 breeze(float3 p, float rise, float2 wind, float time, float3 f) {
     if (f.z<.19f && ((leafCode(f.z)>>17)&3)==3) {
@@ -1469,11 +1442,6 @@ inline float3 lampLight(CoreLamp lamp, float3 way, float far2) {
     return lamp.energy.rgb*(in/max(.01f,far2));
 }
 
-// The core of a small source casts a sharp shadow. A broad lamp shares its penumbra between neighbours.
-inline float edgeLight(CoreLamp lamp) {
-    return 1.f-smoothstep(.02f,.21f,lamp.from.w+.09f*distance(lamp.from.xyz,lamp.to.xyz));
-}
-
 // The place on a lamp that a shiny surface shows best, from `p` along the mirrored
 // ray. `gain` keeps a wide lamp from shining brighter than it is.
 inline float3 lampGlint(CoreLamp lamp, float3 p, float3 r, float wide, thread float &gain) {
@@ -1699,8 +1667,9 @@ inline CoreMet firstHit(float3 from, float3 dir, CoreWorld sceneAS, const device
 
 #if ASHEN_DAY
 // Pick a light by power softened by distance, even in a street of windows.
-inline float3 neighbourhood(float3 p, float3 n, float2 dice, const device CoreLamp *tree,
-                             CoreWorld world, const device CoreObject *mesh, bool diffuse=false) {
+inline float2 spanOf(float z) { return float2(z,-z); }
+inline float3 neighbourhood(float3 p, float3 n, float2 dice, const device CoreLamp *tree, thread float2 &span,
+                             CoreWorld world, const device CoreObject *mesh) {
     float chance = 1.f, u = dice.x;
     CoreLamp lamp = tree[0];
     while (lamp.to.w<0.f) {
@@ -1713,19 +1682,18 @@ inline float3 neighbourhood(float3 p, float3 n, float2 dice, const device CoreLa
         chance *= keep;
         lamp = tree[uint(-lamp.to.w)+uint(right)];
     }
-    float weight = diffuse && lamp.to.w==0.f ? 1.f-edgeLight(lamp) : 1.f;
-    if (weight==0.f) return 0;
     float d2;
     float3 q = lampPoint(lamp,p,u,dice.y,d2), d = (q-p)*rsqrt(max(1.e-10f,dot(q-p,q-p)));
     float cosine = saturate(dot(n,d));
     if (cosine<=0.f) return 0;
     float3 share = 1;
+    span = min(span,spanOf(q.z));
     if (lamp.to.w>0.f) {
         auto hit = firstHit(p,d,world,mesh,false,.0006f,share);
         if (hit.type!=intersection_type::none && hit.distance<length(q-p) && hit.geometry_id+1!=uint(lamp.to.w)) return 0;
         d2 += lamp.from.w*lamp.from.w;
     } else share = emitterRay(p,q,world,mesh);
-    return share*lampLight(lamp,d,d2)*(weight*cosine/max(1.e-8f,chance));
+    return share*lampLight(lamp,d,d2)*(cosine/max(1.e-8f,chance));
 }
 
 // Round the plane much more finely than its two long axes. In particular, a thin
@@ -1743,9 +1711,13 @@ inline uint3 site(thread float3 &p, thread float3 &n, float step, uint mask, uin
     return uint3((h.x^h.y^h.z^h.w)&mask,h.y^h.w,h.x^h.z^h.y);
 }
 
-inline bool remembered(device Place *table, uint3 key, uint epoch) {
+// The spare half channels enclose all the rays that contributed to this patch.
+struct Changes { uint epoch, stable; float low, high; };
+inline bool remembered(device Place *table, uint3 key, constant Changes &c) {
     device Place &v = table[key.x];
-    return v.epoch==epoch && v.a==key.y && v.b==key.z;
+    if (v.a!=key.y || v.b!=key.z || v.epoch<c.stable) return false;
+    float2 limits = float2(v.flux.sky.w,v.flux.lamps.w);
+    return v.epoch==c.epoch || any(limits-.002f*(1.f+abs(limits))>float2(c.high,-c.low));
 }
 
 // Publish only between dispatches. Two threads asking for the same slot both
@@ -1755,23 +1727,32 @@ inline void remember(device Place *table, device Note *notes, uint i, uint3 key,
     atomic_store_explicit(&table[key.x].owner,i,memory_order_relaxed);
 }
 
-kernel void coreIndirect(texture2d<float,access::read> surface [[texture(0)]],
+// Never trace from a depth halfway between the foreground and the wall.
+#if ASHEN_MANY
+using Layers = texture2d_ms<float,access::read>;
+inline float4 layer(Layers a, uint2 p, uint k=0) { return a.read(p,k); }
+#else
+using Layers = texture2d<float,access::read>;
+inline float4 layer(Layers a, uint2 p, uint k=0) { return a.read(p); }
+#endif
+
+kernel void coreIndirect(Layers surface [[texture(0)]],
                          texture2d<float,access::write> incoming [[texture(1)]], CoreShadow shadow [[texture(2)]],
-                         texture2d<float,access::read> face [[texture(3)]], constant uint4 &grid [[buffer(0)]],
+                         Layers face [[texture(3)]], constant uint4 &grid [[buffer(0)]],
                          constant CoreView &view [[buffer(1)]], CoreWorld world [[buffer(2)]],
                          const device CoreObject *mesh [[buffer(3)]], device Place *table [[buffer(4)]],
                          const device CoreLamp *tree [[buffer(5)]], device Note *notes [[buffer(6)]],
-                         constant uint &epoch [[buffer(7)]], uint2 cell [[thread_position_in_grid]]) {
+                         constant Changes &changes [[buffer(7)]], uint2 cell [[thread_position_in_grid]]) {
     uint i = 2*(cell.y*incoming.get_width()+cell.x);
     notes[i].key.w = notes[i+1].key.w = 0;
     uint2 p = min(cell*grid.z+grid.xy,uint2(view.viewportAndFlags.xy)-1);
-    float4 hit = surface.read(p);
+    float4 hit = layer(surface,p);
     float3 sum = 0;
     if (hit.w!=0 && dot(hit.xyz,hit.xyz)>.8f) {
         float2 ndc = (float2(p)+.5f)/view.viewportAndFlags.xy*float2(2,-2)+float2(-1,1);
         float4 at = view.inverseCamera*float4(ndc,0,1);
         float3 eye = view.eyeAndPlane.xyz, n = normalize(hit.xyz);
-        float3 from = eye+normalize(at.xyz-eye*at.w)*(abs(hit.w)+face.read(p).w);
+        float3 from = eye+normalize(at.xyz-eye*at.w)*(abs(hit.w)+layer(face,p).w);
         if (hit.w<0.f) {
             from += n*max(.001f,length(from)*.00001f);
             float3 dir = reflect(normalize(from-eye),n), share = 1;
@@ -1802,26 +1783,29 @@ kernel void coreIndirect(texture2d<float,access::read> surface [[texture(0)]],
             float step = exp2(floor(log2(max(max(.00025f,length(from)*1.e-7f),pixel*3.f))));
             uint3 key = site(from,n,step,grid.w,0);
             Flux f;
-            if (remembered(table,key,epoch)) f = table[key.x].flux;
+            if (remembered(table,key,changes)) f = table[key.x].flux;
             else {
                 float2 seed = float2(key.yz&4095u);
                 float3 sky = 0, lamps = 0;
-                int looks = view.weather.z>0 ? int(view.weather.z) : ASHEN_FOLIAGE || view.room.z<0.f || step>.03125f ? 1 : max3(abs(n.x),abs(n.y),abs(n.z))>.999f ? 20 : 3;
+                float2 span = spanOf(from.z);
+                int looks = view.weather.z>0 ? int(view.weather.z) : ASHEN_FOLIAGE || step>.03125f ? 1 : view.room.z<0.f ? 3 : max3(abs(n.x),abs(n.y),abs(n.z))>.999f ? 20 : 9;
                 if (view.room.z<0) for (int j=0;j<12;++j) {
                     float2 u = coreScatter(seed+9.f,float(j));
-                    lamps += neighbourhood(from,n,float2((j+u.x)/12.f,u.y),tree,world,mesh,view.room.x>0.f)/12.f;
+                    lamps += neighbourhood(from,n,float2((j+u.x)/12.f,u.y),tree,span,world,mesh)/12.f;
                 }
                 for (int k=0;k<looks;++k) {
                     float3 q = from, m = n, share = 1, light = 0, glow = 0;
                     uint3 other = key;
                     float3 carried = 1;
                     bool save = false;
+                    float2 travel = INFINITY;
                     for (int j=0;j<2;++j) {
                         float2 u = coreScatter(float2(other.yz&4095u),j ? 0.f : float(k));
                         if (!j) u.x = (float(k)+u.x)/float(looks);
                         float phi = 6.2831853f*u.y;
                         float3 x = brushAxis(m), d = m*sqrt(1.f-u.x)+sqrt(u.x)*(cos(phi)*x+sin(phi)*cross(m,x));
                         CoreMet met = firstHit(q,d,world,mesh,false,.0005f,share);
+                        travel = min(travel,spanOf(q.z+d.z*(met.type==intersection_type::none ? 3000.f : met.distance)));
                         if (met.type==intersection_type::none) {
                             if (view.room.w>0) light += share*coreDaySky(d,view)*(view.sunlightAndAmbient.w/.39f)*smoothstep(-.12f,.04f,d.z);
                             break;
@@ -1843,8 +1827,9 @@ kernel void coreIndirect(texture2d<float,access::read> surface [[texture(0)]],
                         share *= saturate(s.albedo)*((.64f+.32f*smoothstep(0.f,.38f,met.distance))*(1.f-metal));
                         if (!j) {
                             other = site(q,m,step*2.f,grid.w,1);
-                            if (remembered(table,other,epoch)) {
+                            if (remembered(table,other,changes)) {
                                 Flux old = table[other.x].flux;
+                                travel = min(travel,float2(old.sky.w,old.lamps.w));
                                 carried = share; light = float3(old.sky.xyz); glow = float3(old.lamps.xyz);
                                 break;
                             }
@@ -1853,17 +1838,22 @@ kernel void coreIndirect(texture2d<float,access::read> surface [[texture(0)]],
                         float3 beam = view.room.w>0 ? coreBeam(q,view) : view.directionAndPower.w*view.sunlightAndAmbient.xyz;
                         float3 sun = view.directionAndPower.xyz;
                         float cosine = dot(m,sun);
-                        if (cosine>0 && any(beam>0.f)) light += share*beam*cosine*emitterRay(q,q+sun*20000.f,world,mesh);
-                        if (view.room.z<0) glow += share*neighbourhood(q,m,coreScatter(float2(other.yz&4095u),float(j)+5.f),tree,world,mesh);
+                        travel = min(travel,spanOf(q.z));
+                        if (cosine>0 && any(beam>0.f)) {
+                            travel = min(travel,spanOf(q.z+sun.z*20000.f));
+                            light += share*beam*cosine*emitterRay(q,q+sun*20000.f,world,mesh);
+                        }
+                        if (view.room.z<0) glow += share*neighbourhood(q,m,coreScatter(float2(other.yz&4095u),float(j)+5.f),tree,travel,world,mesh);
                     }
-                    Flux second = {half4(half3(light),0),half4(half3(glow),0)};
-                    if (save) remember(table,notes,i+1,other,epoch,second);
+                    span = min(span,travel);
+                    Flux second = {half4(half3(light),half(travel.x)),half4(half3(glow),half(travel.y))};
+                    if (save) remember(table,notes,i+1,other,changes.epoch,second);
                     sky += carried*float3(second.sky.xyz)/float(looks);
                     float3 bleed = carried*float3(second.lamps.xyz);
                     lamps += bleed/(float(looks)*(1.f+dot(bleed,float3(.3f,.5f,.2f))));
                 }
-                f = {half4(half3(sky),0),half4(half3(lamps),0)};
-                remember(table,notes,i,key,epoch,f);
+                f = {half4(half3(sky),half(span.x)),half4(half3(lamps),half(span.y))};
+                remember(table,notes,i,key,changes.epoch,f);
             }
             sum = float3(f.sky.xyz)+float3(f.lamps.xyz)*(view.room.z==-2.f ? view.lamps[0].energy.rgb : float3(1));
         }
@@ -2242,13 +2232,11 @@ inline bool passedBy(CoreLeft left, constant CoreView &view, texture2d<float,acc
 #if ASHEN_DAY && ASHEN_RT
 kernel void coreGather(constant uint4 &grid [[buffer(0)]],
                        device Place *table [[buffer(4)]], const device Note *notes [[buffer(6)]],
-                       constant CoreView &view [[buffer(1)]], CoreWorld world [[buffer(2)]],
-                       const device CoreObject *mesh [[buffer(3)]],
                        texture2d<float,access::read> direct [[texture(0)]],
                        texture2d<float,access::read> incoming [[texture(1)]],
                        texture2d<float,access::write> output [[texture(2)]],
-                       texture2d<float,access::read> face [[texture(3)]],
-                       texture2d<float,access::read> surface [[texture(4)]],
+                       Layers face [[texture(3)]],
+                       Layers surface [[texture(4)]],
                        uint2 p [[thread_position_in_grid]]) {
     bool last = grid.w>0;
     if (!last && p.x<incoming.get_width()) for (uint k=0;k<2;++k) {
@@ -2262,46 +2250,38 @@ kernel void coreGather(constant uint4 &grid [[buffer(0)]],
     uint2 end = uint2(direct.get_width(),direct.get_height())-1;
     uint2 stride = last ? uint2(1,grid.z) : grid.zz, offset = last ? uint2(0,grid.y) : grid.xy;
     uint2 centre = last ? p : min(p*uint2(1,grid.z)+uint2(0,grid.y),end);
-    float4 here = surface.read(centre);
+    float4 out = last ? direct.read(p) : float4(0), previous = 0;
+    uint samples = 1;
+#if ASHEN_MANY
+    if (last) samples = surface.get_num_samples();
+#endif
+    int2 step = last ? int2(0,1) : int2(1,0);
+    float2 at = (float2(centre)-float2(offset))/float2(stride);
     float3 sum = 0;
-    float mass = 0;
-    if (here.w!=0) {
-        int count = here.w<0 ? 2 : 10;
-        bool plane = max3(abs(here.x),abs(here.y),abs(here.z))>.999f;
-        int2 step = last ? int2(0,1) : int2(1,0);
-        float2 at = (float2(centre)-float2(offset))/float2(stride);
-        float width = here.w<0 ? 1.45f : (plane ? .023f : .053f);
-        for (int i=-count;i<=count;++i) {
-            int2 q = int2(round(at))+step*i;
-            if (any(q<0) || any(uint2(q)>=uint2(incoming.get_width(),incoming.get_height()))) continue;
-            float4 b = incoming.read(uint2(q)), other = surface.read(min(uint2(q)*stride+offset,end));
-            float angle = saturate(dot(here.xyz,other.xyz));
-            float2 d = float2(q)-at;
-            float separation = abs((other.w-here.w)/here.w);
-            float w = angle>.3f && separation<.18f ? exp2(-dot(d,d)*width-22.f*separation-8.f*(1.f-angle)) : 0.f;
-            sum += b.rgb*w;
-            mass += w;
-        }
-        sum /= max(1.e-9f,mass);
-    }
-    float4 out = float4(sum,here.w);
-    if (last) {
-        out = direct.read(p);
-        if (here.w>0 && view.room.x>0 && dot(here.xyz,here.xyz)>.8f) {
-            float2 uv = (float2(p)+.5f)/view.viewportAndFlags.xy*float2(2,-2)+float2(-1,1);
-            float4 at = view.inverseCamera*float4(uv,0,1);
-            float3 eye = view.eyeAndPlane.xyz, n = normalize(here.xyz);
-            float3 from = eye+normalize(at.xyz-eye*at.w)*(here.w+face.read(p).w);
-            for (int j=0;j<int(view.room.x);++j) {
-                CoreLamp lamp = view.lamps[j];
-                float edge = edgeLight(lamp), d2;
-                if (edge<=0.f) continue;
-                float3 q = lampPoint(lamp,from,.5f,.5f,d2), d = normalize(q-from);
-                float3 add = lampLight(lamp,d,d2)*(edge*saturate(dot(n,d)));
-                if (max3(add.r,add.g,add.b)>.00025f) sum += add*emitterRay(from+n*.001f,q,world,mesh);
+    for (uint k=0;k<samples;++k) {
+        float4 here = layer(surface,centre,k);
+        if (here.w==0.f) continue;
+        if (any(here!=previous)) {
+            previous = here;
+            int count = here.w<0 ? 2 : 10;
+            float width = here.w<0 ? 1.45f : mix(.053f,.023f,smoothstep(.96f,1.f,max3(abs(here.x),abs(here.y),abs(here.z))));
+            float mass = 0;
+            sum = 0;
+            for (int i=-count;i<=count;++i) {
+                int2 q = int2(round(at))+step*i;
+                if (any(q<0) || any(uint2(q)>=uint2(incoming.get_width(),incoming.get_height()))) continue;
+                float4 b = incoming.read(uint2(q)), other = layer(surface,min(uint2(q)*stride+offset,end));
+                float angle = saturate(dot(here.xyz,other.xyz)), separation = abs((other.w-here.w)/here.w);
+                if (b.w==0.f || angle<.3f || separation>.18f) continue;
+                float2 d = float2(q)-at;
+                float w = exp2(-dot(d,d)*width-22.f*separation-8.f*(1.f-angle));
+                sum += b.rgb*w;
+                mass += w;
             }
+            sum /= max(1.e-9f,mass);
+            if (!last) out = float4(sum,mass);
         }
-        out.rgb += face.read(p).rgb*sum;
+        if (last) out.rgb += layer(face,p,k).rgb*sum/float(samples);
     }
     output.write(out,p);
 }
@@ -2728,7 +2708,8 @@ inline float3 living(CoreVaryings in, float3 n, float3 v, float3 p, thread float
                      , CoreWorld sceneAS, const device CoreObject *mesh, CoreShadow shadow
 #endif
                      ) {
-    float3 T = normalize(in.normal); const float rough = .34f, shift = .045f; const float3 B = float3(rough*rough,rough*rough*.5f,rough*rough*2.f)+.02f;
+    float wet = saturate((-in.finish.z-11.45f)/.35f);
+    float3 T = normalize(in.normal); float rough = .34f-.106f*wet, shift = .045f; const float3 B = float3(rough*rough,rough*rough*.5f,rough*rough*2.f)+.02f;
     float3 c = clamp(base,float3(.002f),float3(.96f)), all = c*fill*.55f; float sv = dot(T,v); float3 facing = normalize(v-T*sv);
     const int looks = (ASHEN_SOLAR && view.room.x==0.f && view.lamp.w==0.f) || view.shutter.w > 8.f ? 1 : view.shutter.w > 2.f ? 3 : 8;
     for (int k=0; k<looks; ++k) {
@@ -2740,12 +2721,16 @@ inline float3 living(CoreVaryings in, float3 n, float3 v, float3 p, thread float
 #endif
         float3 l = a.direction; float sl = dot(T,l), vl = dot(v,l), cd = cos(.5f*abs(asin(clamp(sv,-1.f,1.f))-asin(clamp(sl,-1.f,1.f))));
         float3 lp = l-sl*T, vp = v-sv*T; float cp = dot(lp,vp)*rsqrt(dot(lp,lp)*dot(vp,vp)+1e-4f), ch = sqrt(saturate(.5f+.5f*cp)), m = sl+sv;
-        float3 s = float3(bellCurve(B.x*1.414f*ch+.01f,m+2.f*shift)*.25f*ch*glance(sqrt(saturate(.5f+.5f*vl)))*(in.finish.z < -11.2f ? .25f : .80f))*mix(float3(1.f),sqrt(c)/max(.05f,max(sqrt(c.r),max(sqrt(c.g),sqrt(c.b)))),.65f);
+        // Reflection at the cuticle is white. Only the paths through the fibre take its dye.
+        float3 s = float3(bellCurve(B.x*1.414f*ch+.01f,m+2.f*shift)*.18f*ch*glance(sqrt(saturate(.5f+.5f*vl))));
         float n1 = 1.19f/cd+.36f*cd, ia = 1.f/n1, h = ch*(1.f+ia*(.6f-.8f*cp)), f = glance(cd*sqrt(saturate(1.f-h*h)));
         s += bellCurve(B.y,m-shift)*exp(-3.65f*cp-3.98f)*(1.f-f)*(1.f-f)*pow(c,float3(.5f*sqrt(saturate(1.f-h*h*ia*ia))/cd));
         f = glance(cd*.5f); s += bellCurve(B.z,m-4.f*shift)*exp(17.f*cp-16.78f)*(1.f-f)*(1.f-f)*f*pow(c,float3(.8f/cd));
         s += .32f*sqrt(c)*c/max(.05f,sqrt(dot(c,float3(.3f,.59f,.11f))))*saturate((dot(facing,l)+1.f)*.25f);   // what bounces on between strands
-        if (in.finish.z < -11.2f) s /= 1.f+s/(.045f+.32f*sqrt(c));
+        if (in.finish.z < -11.2f) {
+            float shine = in.finish.z < -11.42f ? .088f+.1f*wet : .012f;
+            s /= 1.f+s/(shine+.26f*sqrt(c));
+        }
         all += s*a.light*3.1416f/float(looks);
     }
     return all;
@@ -2895,21 +2880,20 @@ inline void citySurface(CoreVaryings in, constant CoreView &view, float3 n, floa
             aglow = warm*(.3f+night);
             return;
         }
-        if (z>belt && z<(bus ? 2.58f : wagon ? 1.61f : 1.36f)) {
+        {
             float t = (z-belt)/(wagon ? .59f : .42f);
             float end = q.y>0.f ? 1.01f-.72f*t : wagon ? 2.13f-.27f*t : 1.54f-.62f*t;
             float side = min(end-ay,abs(q.y+.16f)-.068f);
             float seal = min(max(.71f-.083f*t-ax,side),min(t,1.f-t)*.42f);
-            bool window = bus ? ay>5.7f || abs(fract(q.y/1.52f)-.5f)>.047f : ax<.91f && seal>0.f;
-            if (window) {
-                base = float3(.006f,.012f,.019f);
-                aglow = strip*(.23f+.41f*rim)+(bus ? warm*.44f*night : float3(0));
-                rough = .145f;
-                if (ASHEN_DAY) coat.x = .13f;
-                if (!bus && seal<.028f) aglow *= .12f;
-            }
+            if (bus) seal = min(min(z-belt,2.58f-z), max(ay-5.7f,1.52f*(abs(fract(q.y/1.52f)-.5f)-.047f)));
+            else seal = min(seal,.91f-ax);
+            float pane = saturate(.5f+seal/max(fwidth(seal),.0001f));
+            base = mix(base,float3(.006f,.012f,.019f),pane);
+            float3 glass = strip*(.23f+.41f*rim)+(bus ? warm*.44f*night : float3(0));
+            aglow = mix(aglow,!bus && seal<.028f ? glass*.12f : glass,pane);
+            rough = mix(rough,.145f,pane);
+            if (ASHEN_DAY && z>.29f) coat.x = mix(.043f,.13f,pane);
         }
-        if (ASHEN_DAY && z>.29f && coat.x==0.f) coat.x = .043f;
         if (bus && z<1.16f && z>.8f) base = float3(.73f,.68f,.58f);
         if (!bus && ax>.81f && abs(z-.85f)<.014f) base *= .18f;
         if (!bus && ax>.88f && z<.94f) {
@@ -3476,9 +3460,9 @@ inline float3 coreLamps(float3 radiance, float3 p, float3 ground, float3 n, floa
         float3 g = lampGlint(lamp,p,r,wide,gain), way = g*rsqrt(max(dot(g,g),1.e-10f));
         float3 shine = smoke ? float3(0) : lampLight(lamp,way,dot(g,g))*gain*sharp*coreGloss(n,v,way,wide,face);
         if (ASHEN_DAY && !smoke && max3(shine.x,shine.y,shine.z)<.0005f) continue;
-        int count = ASHEN_DAY ? 1 : max(1,int(ceil(12.f/view.shutter.w)));
+        int count = ASHEN_DAY ? 1+int(7.f*saturate(30.f*max3(shine.r,shine.g,shine.b))) : max(1,int(ceil(12.f/view.shutter.w)));
         for (int k=0;k<count;++k) {
-            float2 u = ASHEN_DAY ? float2(.5f) : coreScatter(pixel,view.shutter.z*count+k);
+            float2 u = coreScatter(pixel,view.shutter.z*count+k);
             float far2;
             float3 q = lampPoint(lamp,p,u.x,u.y,far2), d = normalize(q-p);
             float3 light = shine;
@@ -3840,7 +3824,18 @@ fragment CoreSurfaceResult coreSurface(CoreVaryings in [[stage_in]],
     float span = max(length(px),length(py))*.76f;
     float edge = saturate(length(fwidth(n))*.019f/max(span,1e-6f))+.84f*(1.f-smoothstep(.01f,.49f,p.z));
     Matter rock = strata(pieces,curves,in.metres,span,in.recipe,base,n.z,edge,climate);
-    if (in.deposit.w>1.f) {
+    if (in.deposit.w>=5.f) {
+        float depth = in.deposit.w-6.f, rush = in.grainRadius;
+        float3 q = p*float3(6.f,5.f,1.3f)+float3(0,.69f,3.2f)*view.zenithAndTime.w;
+        float wave = bed(q,span*6.f)+.51f*bed(q*3.1f,span*18.f)+.34f*bed(q*8.f,span*48.f);
+        float foam = smoothstep(.23f,1.15f,rush*(.85f+.84f*wave)+.38f*wave);
+        float through = exp(-4.f*max(0.f,depth)/max(.36f,abs(dot(n,v))));
+        rock.color = mix(mix(float3(.009f,.034f,.038f),in.deposit.rgb*(1.f+.42f*wave),through),float3(.62f,.71f,.72f)*(1.f+.39f*wave),foam);
+        rock.rough = pool ? .55f : .18f+.54f*foam;
+        rock.slope = slope(wave)*(.011f+.024f*rush);
+        transmission *= (1.f-foam)*exp(-1.63f*depth);
+        in.reflection *= (1.f-.81f*through)*(1.f-foam);
+    } else if (in.deposit.w>1.f) {
         float3 face = normalize(cross(px,py));
         n = normalize(mix(n,face*sign(dot(face,n)),.37f*(1.f-smoothstep(.54f,.88f,n.z))));
         rock = outcrop(rock,in.metres,span,in.deposit.rgb*base,in.deposit.w+2.f*view.climate.w,in.grainRadius,n.z);
@@ -3862,12 +3857,11 @@ fragment CoreSurfaceResult coreSurface(CoreVaryings in [[stage_in]],
         if (dot(n,v)<0.f) n = -n;
         roughness = (n.z>0.f ? .44f : .71f)*(1.f-.58f*data.w);
         if (in.finish.z < .19f) {
-            float canopy = ((leafCode(in.finish.z)>>17)&3)==2 ? smoothstep(.11f,.62f,max(fwidth(in.finish.x)*.5f,fwidth(in.finish.y))*8.f) : 0.f;
-            if (canopy>=1.f) {
-                base *= .71f+.31f*in.finish.y+.13f*abs(in.finish.x);
+            if (((leafCode(in.finish.z)>>17)&3)==2) {
+                base *= .64f+.29f*in.finish.y+.11f*abs(in.finish.x)+.67f*bed(in.local*18.f,footprint*18.f);
                 roughness = .86f;
             } else {
-                float3 leaf = mix(blade(in.finish),float3(in.finish.xy,0.f),canopy);
+                float3 leaf = blade(in.finish);
                 float x = saturate(abs(leaf.x)), t = saturate(leaf.y);
                 float width = max(.004f,fwidth(t));
                 float fine = leafCode(in.finish.z)>=1048576 ? 1.f-smoothstep(.018f,.084f,width) : 0.f;
@@ -4335,7 +4329,7 @@ fragment CoreSurfaceResult coreSurface(CoreVaryings in [[stage_in]],
             // Pre-filter across the streak. Integrate along it without rolling dice per pixel.
             constexpr sampler streak(filter::linear, mip_filter::linear, address::clamp_to_edge);
             float width = roughness*roughness*.028f;
-            float lod = max(0.f,log2(width*float(mirror.get_height())*1.24f+1.f));
+            float lod = max(.65f,log2(width*float(mirror.get_height())*1.24f+1.f));
             float weight = 0;
             for (int k=-6;k<=6;++k) {
                 float w = 7.f-abs(float(k));

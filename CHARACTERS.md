@@ -4,6 +4,22 @@ Ashen generates a clothed adult figure, a joint pose and Metal surface detail on
 
 [Walking scene](examples/person.json) · [Walk to a bench](examples/arrival.json) · [Point and open a hand](examples/gesture.request.json) · [Close-up](examples/afterglow.py) · [Tracking shot](examples/crossing.py) · [Export settings](STUDIO.md#output)
 
+## Deeds
+
+Name the props first, as in [Interval](examples/interval.py). Give a person the list. In JSON put the same list in `objects.hero.person.do`.
+
+```python
+s.person(do=["walk to the stool","sit","drink from the cup","stand up","wave"])
+s.person(do=[{"like":"drink","thing":"cup","hand":"right","by":3.5}])
+s.person(verbs={"vow":{"reach_r":[.24,-.41,-.08],"fingers_r":[.9,0,.43],"lean":7}}, do=["slowly vow"])
+```
+
+Run `./run.sh agent describe verb` for the rows or `describe verb drink` for one to paste. Try “in a hurry”, “tired” or “angry”. `by` is a finish time in the shot. `seconds` sets the length. For a sequence inside a deed give `beats` with `at` in seconds from its start and [body goals](#measured-bodies). Use `touch=1` to reach the grip, `grasp=1` to curl, `carry=1` to lift, `sip=1` to bring the rim to the mouth, `tilt` or `swing` in degrees. End with the original position to set it back. A release uses `velocity` in local metres per second and stops at floor height.
+
+The mesh gives a flat seat, rim and grip. Override with `sites` on the object or in `s.add`. Give local XYZ points for `seat`, `opening`, `hold`, `hold_l`, `hold_r`, `hinge` or a point of your own named by `site`. Give `radius` for the grip, `rim` for the opening, `kg` to suggest two hands and `rungs` for a ladder from low to high. For “dance in hold” give both people the same `meet` point in world metres. For a shared lift use “move” then “help” with a pair of named `handles` each.
+
+With `do` the person wears the smooth suit. Give `physique` and `head` for the build and face. Keep props within reach and leave the route clear. Inspect `framing.hero.deed`, `joints` and `grasps`. A held wrist can still miss the surface with a finger. `pads_mm` gives the nearest signed distance from each fingertip to the prop triangles, thumb first. Negative means inside.
+
 ## Measured bodies
 
 Try `s.measured("wave")` or put `{"shape":"measured","goal":"wave"}` in objects. [A salute](examples/salute.json) goes from hands on hips to a wave. Run `./run.sh agent describe goal` for the rows or `describe goal.folded` to copy one. Change a field or write your own.
@@ -15,7 +31,7 @@ s.measured([{"at":0},{"at":1,"hand_l":[.34,-.35,1.34],"gaze":[.4,-.8,1.4]}], pos
 
 Use local metres before placing the person. Give `hand_l` the left wrist, `foot_r` the floor under the right ankle, `seat` the top of the chair and `to` the whole person's place on the ground. Write each pose in full at its second. For a path give `to` at each key, or use `route=[{"walk":1},{"stairs":4}]`. Draw the steps and chair separately. In Python `ground(x,y)` can give the height under each foot.
 
-`reach_l` goes from the shoulder in arm lengths. `elbow_l`, `fingers_l` and `edge_l` point the elbow, the hand and the index side of the hand. Give `hold_l` a ball as `{"center":[0.23,-0.49,1.23],"radius":0.044}`, add box half sizes with `half`, or pass a Python function taking rows of XYZ and returning signed distances, negative inside. Place the wrist beside the prop. The fingers stop as the pads meet it. `grip_l=[.8,0,1,1,1]` leaves the index straight. Check both sides for gaps and clipping.
+`reach_l` goes from the shoulder in arm lengths. `knee_l`, `elbow_l`, `fingers_l` and `edge_l` point the knee, the elbow, the hand and the index side of the hand. Give `hold_l` a ball as `{"center":[0.23,-0.49,1.23],"radius":0.044}`, add box half sizes with `half`, or pass a Python function taking rows of XYZ and returning signed distances, negative inside. Place the wrist beside the prop. The fingers stop as the pads meet it. `grip_l=[.8,0,1,1,1]` leaves the index straight. Check both sides for gaps and clipping.
 
 For the mesh itself use `from studio.body import body`, then `b = body("athlete", head=True)` and `b.pose(t, do="dance").draw(s)`. See [four walkers](examples/body.py) and `describe body` for fields and bones. Try `legs=[[0,.24]]` in the physique for another leg with its foot 24 cm behind.
 
@@ -23,7 +39,7 @@ The smooth suit covers the trunk and limbs. `head=True` adds a fitting head. Lea
 
 Set height, waist at the second spine joint, shoulder between joints, inseam and shoe from heel to toe in cm. Weight in kg fits the whole rest volume at one kg per litre before removing limbs. A bent pose changes standing height. Try `hump=8`, `shift={"hand_l":[0,0,-3]}` in cm or `missing=["calf_r"]`. Give `pose` turns like `turn={"upperarm_l":[0,-136,0]}` in degrees. A grip is five curls from thumb to little finger. It leaves the prop to you.
 
-Give `pixels` the tallest projection in the shot, about 120 for a distant walker. For matching distant meshes use `walk = walkers(people)` from `studio.body`. `walk(phases)` poses the line in place on level ground and returns points and normals. It keeps fingers with the hand. `stride(people)` bakes a loop instead. These calls are separate from `s.crowd`.
+Give `pixels` the tallest projection in the shot, about 120 for a distant walker. For matching distant meshes use `walk = walkers(people)` from `studio.body`. `walk(phases)` poses the line in place on level ground and returns points and normals. It keeps fingers with the hand. `stride(people)` bakes a loop instead. A crowd fits its clothes to this same body.
 
 The seed draws missing values. Height and body mass index follow rounded age and sex curves based on [CDC NHANES 2015–18](https://www.cdc.gov/nchs/data/series/sr_03/sr03-046-508.pdf), with an approximate spread. Muscle and proportions are artistic draws. Sex goes from 0 to 1 across the female and male targets. Ancestry weights the African, Asian and Caucasian targets in that order. The body mesh, shape targets and rig are from MakeHuman (CC0), gathered in Anny by NAVER LABS Europe.
 
@@ -59,9 +75,15 @@ Try [a glance](examples/listening.py) or [a spoken answer](examples/answer.json)
 
 Heads are draws from [ICT-FaceKit](https://github.com/ICT-VGL/ICT-FaceKit) by the USC Institute for Creative Technologies ([MIT](mac/studio/head.LICENSE)). Age, sex and weight move the same surface using [MakeHuman](https://www.makehumancommunity.org/) shapes (CC0).
 
+### Hair
+
+Try `who=dict(hair="bob")`, [move the part](examples/parting.json) with `hair={"like":"bob","length":18,"part":-3,"curl":.2,"wet":.6}` or start with `hair=dict(length=18,curl=.6,volume=1.3)`. Run `./run.sh agent describe hair` for cuts, `describe hair braid` for one row or `describe "wet curly bob"` for a starting point.
+
+Lengths are cm. Give `part` across the brow, `sweep` to comb it back, `volume` for lift, `shaved` for shorter sides and `blunt` to level the ends. Raise `curl` from 0 for straight to 1.2 for coils. Raise `clump` toward 1 for ropes. Give `rows` for ridges, `loose` for strays and `wet` from 0 to 1. Tie at `ponytail=[0,10,161]` or `bun=[0,8,165,4]` with a radius. Give `beard` and `moustache` in cm.
+
 ### Dressing a walker
 
-Start anywhere, even `"who":{"age":12,"weight":"thin","face":{"point":4}}`. Most widths and lengths are near 1. Try `narrow` or `wide`, `low` or `high`. Eye tilt is a slope and ear point is in cm. Try `male` from 0 to 1 and `weight` from −1 to 1. Omit height to let a child grow. In `skin` give `melanin`, `blood` and `spots` from 0 to 1, a lip colour in `makeup` or a `scar` at [x,z,half length] in cm from eye level. An explicit colour sets the base. In `hair` try `{"hairline":0.3,"recession":0.6,"density":0.8,"thickness":1.1,"grey":0.4,"stubble":0.6}`. Give `look` a point in the scene and try `hurry` at 0.5 for a quicker step.
+Start anywhere, even `"who":{"age":12,"weight":"thin","face":{"point":4}}`. Most widths and lengths are near 1. Try `narrow` or `wide`, `low` or `high`. Eye tilt is a slope and ear point is in cm. Try `sex` or `male` from 0 to 1. For `weight` give kg above 2, or a build from −1 to 1. Omit height to let a child grow. In `skin` give `melanin`, `blood` and `spots` from 0 to 1, a lip colour in `makeup` or a `scar` at [x,z,half length] in cm from eye level. An explicit colour sets the base. In `hair` try `{"hairline":0.3,"recession":0.6,"density":0.8,"thickness":1.1,"grey":0.4,"stubble":0.6}`. Give `look` a point in the scene and try `hurry` at 0.5 for a quicker step.
 
 Try `s.crowd(places=[[0,0]], who="person")` or give the name of a sculpture with a body. Run `./run.sh agent describe who person` to get the row. For [a closer look](examples/portrait.py) try `"who":{"like":"person","shift":{"chin":[0,-0.25,-0.4]},"wear":"tee"}`. The walker uses the sculpture's measures, face shifts, eyes, hair and matching clothes on a shared cut of the body. Keep `s.sculpt` for hand-cut strokes, picture matches and exact likeness.
 
@@ -74,7 +96,9 @@ s.crowd(12, who=[one, "winter"], path=[[-6,0],[6,0]])
 
 Height is in metres. Age is in years, `load` in kg, `posture` a forward bend in degrees. Try `body={"hips":1.1,"shoulders":1.2}`, `face={"jaw":1.1,"eyes":"#638485"}`, `skin={"color":"#288ab7","ears":4,"freckles":.7}`. Skin paint takes a list of `at`, `size` and `color` patches in cm from the centre between the ears at eye height. For horns or jewellery give a pattern on the head. Hair takes length and part in cm, wave or curl, volume, sweep, shaved, braid, beard and color. A ponytail starts at a point in cm from the feet. `missing=["left_arm"]` leaves the arm off. `prosthesis={"right_leg":"#697c88"}` replaces bare skin on that leg.
 
-Give `wear` inside first. The pattern uses cm on a 169 cm figure and grows with it. Length hangs from `top` (140 at the shoulders), `legs` from 94, `shoe` rises from the ground. Add ease, flare, neck depth, opening width, side in degrees, sleeve length, hem, seams, collar, folds, pockets, buttons and belt as needed. For stripes give the width of one band. Try `made={"like":"knit","weave":3,"rib":.6,"stiff":.2,"shine":.1,"thickness":.4}` or print bands with `made={"colors":["#143344","#cc8645"],"scale":2}`. Use a hex colour or pick up `color`, `trousers`, `accent` or `hair` from the wearer.
+For [one shirt on two builds](examples/fitted.json), try `s.crowd(places=[[0,0]], who=dict(age=42, sex=1, height=1.78, weight=92, wear={"like":"shirt","size":106}))`. Omit `size` to fit the wearer. Give the circumference in cm to limit how much cloth goes round. A broad chest uses up the slack. Put measurements such as `{"waist":91,"muscle":0.8,"shoe":27}` in `body`. Use `ancestry` for three shares as in [Measured bodies](#measured-bodies).
+
+Give `wear` inside first. The pattern uses cm on a 169 cm figure and grows with it. Length hangs from `top` (140 at the shoulders), `legs` runs down from the waist (85 to the ankle), `shoe` rises from the ground. Add ease, flare, neck depth, opening width, side in degrees, sleeve length, hem, seams, collar, folds, pockets, buttons and belt as needed. For stripes give the width of one band. Try `made={"like":"knit","weave":3,"rib":.6,"stiff":.2,"shine":.1,"thickness":.4}` or print bands with `made={"colors":["#143344","#cc8645"],"scale":2}`. Use a hex colour or pick up `color`, `trousers`, `accent` or `hair` from the wearer.
 
 Try `s.crowd(places=[[0,0]], who={"wear":["shirt","mantle"]})`. Run `./run.sh agent describe wear mantle` for the cut. Change it with `{"like":"mantle","made":"silk"}` or start with `{"panels":[{"path":[[-16,9,136],[16,9,136]],"length":80}]}`.
 
@@ -84,9 +108,9 @@ The first panel carries the next. Put layers in order, inside first. Start clear
 
 For a prop try `"wear":["shirt","cup"]`. Run `describe wear cup` for `hold`, three directions for upper arm, forearm and fingers, each [out, forward, up].
 
-See [the pair](examples/tailor.json). Try `"hair":"bob"`, `"hair":{"like":"tied","length":32}` or `"hair":{"length":18,"curl":0.6}`. Run `./run.sh agent describe hair tied` or `./run.sh agent describe wear trainers` for the row. Give a skirt `pleats` and a coat `buttonsColor`. For shoes try `trainers`, `boots`, `heels`, `sandals`, `bare` or `{"shoe":11,"sole":2,"laces":true}`. Give the sole a colour with `rubber`. Set `heel` in cm and `opening` for the cut back from the ankle towards the toe. For sandals set `shoe` to zero and give `straps` at Y positions along the foot.
+See [the pair](examples/tailor.json). Run `./run.sh agent describe wear trainers` for the row. Give a skirt `pleats` and a coat `buttonsColor`. For shoes try `trainers`, `boots`, `heels`, `sandals`, `bare` or `{"shoe":11,"sole":2,"laces":true}`. Give the sole a colour with `rubber`. Set `heel` in cm and `opening` for the cut back from the ankle towards the toe. For sandals set `shoe` to zero and give `straps` at Y positions along the foot.
 
-For a piece of your own, try `carry=[{"on":"head","rows":[[4,10,-12,12],[10,9,-10,11],[14,.1,0,.1]]}]`. Each ring gives height, half width, front, back and optional centre X. Add `mirror`, `offset` in cm or `turn` in degrees. See `describe wear veil` for a `gap` in degrees either side of the front at each row. Give a hat `trim` for hair height above the eyes and `brim` in cm. For glasses use `{"on":"head","lens":[2.6,1.8]}` with half width and half height in cm. Run `describe wear bag` for a `cord` through XYZ points. Give the cord or rim a `radius` in cm. With `grip` the prop starts at the wrist, X towards the thumb, −Y out of the palm and −Z along the fingers. Try 0 for a loose hand or 0.9 to close it. Instead of rows give a `shape` such as bottle or a `sculpture` name with optional scale. Attach at head, neck, chest, waist, ground or either shoulder, elbow, hand, knee or foot, as in `left_hand`. Ground follows the person without the bob of a step. Give a ground piece `swing` in XYZ degrees and a phase in degrees. See `describe dog`, `describe cart` and `describe wheelchair`.
+For a piece of your own, try `carry=[{"on":"head","rows":[[4,10,-12,12],[10,9,-10,11],[14,.1,0,.1]]}]`. Each ring gives height, half width, front, back and optional centre X. Add `mirror`, `offset` in cm or `turn` in degrees. See `describe wear veil` for a `gap` in degrees either side of the front at each row. Give a hat `trim` for hair height above the eyes and `brim` in cm. For glasses use `{"on":"head","lens":[2.6,1.8]}` with half width and half height in cm. Run `describe wear bag` for a `cord` through XYZ points. Give the cord or rim a `radius` in cm. With `grip` the prop starts at the wrist, X towards the thumb, −Y out of the palm and −Z along the fingers. Try 0 for a loose hand or 0.9 to close it. Instead of rows give a `shape` such as bottle or a `sculpture` name with optional scale. Attach at head, neck, chest, waist, ground or either shoulder, elbow, hand, knee or foot, as in `left_hand`. Or use a joint from `describe body`, such as `"on":"hand_l"`. Set `"grip":{"l":"cup","r":"open"}` on the person for named grips, or give five curls from thumb to little finger on either side. Ground follows the person without the bob of a step. Give a ground piece `swing` in XYZ degrees and a phase in degrees. See `describe dog`, `describe cart` and `describe wheelchair`.
 
 A person can have a `do` and a `pose` like a sculpture. Try `"pose":{"head":[0,0,30]}` or a list of `{"at":0,"pose":{...}}` keys ending at a positive second. The last key sets the loop length. Keep the first and last pose alike. `wind` on a person is an XY pair in the person's frame. Check hands against props and long hems against moving legs. In Python `s.light(wind=(3,0))` sets the breeze before the crowd enters. In JSON give `wind` in `who`.
 
@@ -97,7 +121,7 @@ s.crowd(places=[[0,3]], who=dict(wear=["jeans","shirt",dict(like="coat",opening=
         moves=[{"move":"walk","to":3},{"move":"turn","from":1.8,"to":2.8,"by":160}]))
 ```
 
-Cloth settles over moving limbs once. The step repeats from disk. Timed moves carry the cloth through stops and turns. In `made`, try `stretch` and `lining` from 0 to 1. The solver keeps loose hems off tapered limbs, checks points on the triangles between poses and gives outer layers room. Thin edges can still cross, especially at the fingers, trim and between layers. Distant people use simpler cuts. Accessories such as hats and scarves stay on their joint.
+Cloth follows the joint weights of the skin underneath. Distant poses and settled folds repeat from disk. Timed moves carry the cloth through stops and turns. In `made`, try `stretch` and `lining` from 0 to 1. The solver measures clearance from the posed skin at each key and gives outer layers room. Thin edges can still cross, especially at the fingers, trim and between layers. Distant people use simpler cuts. Accessories such as hats and scarves stay on their joint.
 
 On a sculpture hang a back panel with `s.sculpt("dragon",do="fly",wear="cape")`. Try `wear={"span":28,"length":56}`. Span is the top width in cm. The last joint of the trunk carries the top. Give `on` to choose another bone. See [a flying cape](examples/mantle.py).
 
