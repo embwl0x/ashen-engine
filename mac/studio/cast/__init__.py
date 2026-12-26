@@ -229,6 +229,15 @@ def figure(w,pixels,**more):
     return body.body(dict(q,age=w["age"],seed=w["seed"],height=w["height"]*100,sex=w["male"],**more),pixels=pixels)
 
 
+def kept(what,names,make):
+    """Arrays that hang on nothing but what. They are made once and kept."""
+    folder = clay.held(hashlib.sha1((CODE+repr(what)).encode()).hexdigest()[:20])
+    try: return [clay.read(folder/(k+".npy")) for k in names]
+    except (OSError,ValueError,EOFError): made = make()
+    clay.keep(folder,dict(zip(names,made)))
+    return made
+
+
 def gait(key):
     """For a style and a move: seconds from one step to the next, seconds of the whole move, metres from print to print."""
     w,move = json.loads(key[0]),key[1]
@@ -240,12 +249,16 @@ def gait(key):
     if period<=0: raise ValueError("End the pose or move after zero, for instance at 2 seconds")
     stride = 2*w.get("step",0)
     if not stride and (actions or move in ("walk","run")):
-        # During flat contact the sole moves back exactly as fast as the person travels.
-        foot = figure(w,125,missing=[])
-        heel = foot.weights[:,list(foot.joints).index("foot_l")].argmax()
-        a,b = (np.float32(foot.pose(u,walk=True).points[heel,1]) for u in (.2,.4))
-        stride = float(b-a)*5
+        stride = kept(("stride",key[0]),"m",lambda:[tread(w)])[0][0]
     return float(beat),float(period),stride
+
+
+def tread(w):
+    # During flat contact the sole moves back exactly as fast as the person travels.
+    foot = figure(w,125,missing=[])
+    heel = foot.weights[:,list(foot.joints).index("foot_l")].argmax()
+    a,b = (np.float32(foot.pose(u,walk=True).points[heel,1]) for u in (.2,.4))
+    return np.array([b-a],float)*5
 
 
 @lru_cache(maxsize=96)
@@ -276,11 +289,8 @@ def afar(*key):
 
 
 def bake(key):
-    """The arrays of a shared loop. They are made once and kept."""
-    folder = clay.held(hashlib.sha1((CODE+repr(key)).encode()).hexdigest()[:20])
-    try: return [clay.read(folder/(k+".npy")) for k in "pnst"]
-    except (OSError,ValueError,EOFError): made = posed(*key,shared=True)
-    clay.keep(folder,dict(zip("pnst",made)))
+    """The arrays of a shared loop."""
+    made = kept(key,"pnst",lambda:posed(*key,shared=True))
     for a in made[2:]: a.flags.writeable = False
     return made
 
