@@ -35,7 +35,7 @@ KINDS = {
     "birch":tree(12,.014,.22,24,"#97ab43",.009,.26,.11,angle=31,droop=.18,sprays=5,
                  bark="#dddbca",grain=.95,spacing=.2,stem=dict(wander=.006),limb=dict(wander=.014,bend=.14),twig=dict(wander=.039)),
     "fir":tree(13,.015,.234,85,"#234735",.009,.032,.083,length=[1,.74,.46,.23,.035],angle=91,
-               sprays=7,forks=11,spacing=.34,shelter=1,young=.23,bare=.05,**SPIRE),
+               sprays=7,forks=11,spacing=.27,young=.15,bare=.05,**SPIRE),
     "pine":tree(16,.016,.22,47,"#456133",.012,.48,.088,angle=78,sprays=4,forks=8,spacing=.42,**SPIRE),
     "willow":tree(10,.043,.51,18,"#889e3a",.022,.33,.19,angle=61,droop=.52,leaf="blade",spacing=.64,twig=dict(hang=.47)),
     "dead":tree(8,.04,.43,12,"#796555",.01,.26,.17,leaf="none",litter=0),
@@ -45,12 +45,12 @@ KINDS = {
         leaf="blade",bark="#8c704c",spacing=.31,litter=96,levels=[dict(length=.86,bend=.17,taper=[1.3,.82,.85],steps=32),
         dict(at=1,reach=True,angle=43,gravity=1.25,taper=.06,organ="leaf",pairs=51,width=.14)]),
     "fern":dict(footprint=.26,height=.65,trunk=.009,spread=1.1,branching=15,droop=.46,color="#679b35",leaf_size=.25,
-        leaf="blade",spacing=.34,bark="#778337",levels=[dict(angle=28,gravity=.62,organ="leaf",pairs=32,width=.25)]),
+        leaf="blade",spacing=.56,bark="#778337",levels=[dict(angle=28,gravity=.62,organ="leaf",pairs=32,width=.25)]),
     "flowers":dict(height=.51,trunk=.007,spread=.44,branching=13,droop=.12,color="#ffb753",leaf_size=.095,
         bark="#487127",levels=[dict(count=13,angle=18,organ="petal",ring=9),dict(count=2,at=.35,length=.26,
         angle=76,organ="blade",color="#578532",radius=0)]),
-    "grass":dict(height=.74,trunk=.004,spread=.23,branching=60,droop=.29,color="#98a247",leaf_size=.014,
-        spacing=.22,fill=True,litter=24,levels=[dict(angle=12,scatter=.4,organ="ribbon",vary=.53,steps=6,wander=.008,bend=.28)]),
+    "grass":dict(height=.74,trunk=.004,spread=.23,branching=60,droop=.29,color="#98a247",leaf_size=.009,
+        spacing=.22,fill=True,litter=24,levels=[dict(angle=12,scatter=.25,organ="ribbon",vary=.53,steps=6,wander=.008,bend=.28)]),
     "vine":dict(height=3,trunk=.008,branching=36,color="#648134",leaf_size=.083,bark="#565e32",
         levels=[dict(twist=1080,bend=.05,steps=64),dict(angle=68,length=.07,organ="heart")]),
     "mushroom":dict(height=.25,trunk=.12,spread=.56,bark="#e9d6ac",color="#a44429",
@@ -266,7 +266,7 @@ def grown(key,seed):
         p += out*l("scatter",0)*np.sqrt(rng.random((m,1)))
         d = t*direction[:,None]+up*t*t*(l("light",0)-gravity)
         d += bend*(t*side[:,None]*rand(-1,1,(m,1,1))+(np.cos(twist)-1)*out[:,None]+np.sin(twist)*side[:,None])
-        d += drift*(np.sin(8*t)+.32*np.sin(17*t))
+        d += drift*(np.sin(5*t)+.12*np.sin(11*t))
         path = p[:,None]+length[:,None]*d
         paths.append(path)
         organ = l("organ")
@@ -281,19 +281,18 @@ def grown(key,seed):
             tint = tint*(1+change*(1-bud)*np.array([.73,.35,.14]))
             tint = tint*(1-turn*change)+pigment(get("autumn","#c56116"))*turn*change
         if organ=="ribbon":
-            path += (.14*t*t+.08*t*t*t)*out[:,None]
+            path += (.11*t*t+.07*t*t*t)*out[:,None]
             path[:,:,2] -= .083
-            twirl = t*(2.4*np.sin(a[:,None,None]))+.28
+            twirl = t*(1.2*np.sin(a[:,None,None]))+.28
             width = (side[:,None]*np.cos(twirl)+out[:,None]*np.sin(twirl))*size*.38*(1-t**1.25)
             q = np.stack((path-width,path+width),2).reshape(m,-1,3)
             i = 2*np.arange(steps)
-            dye = tint*rand(.37,1.29,(m,1))*[.73,1,.89]
-            dye[::7] *= [2.24,.96,.58]
+            dye = tint*rand(.34,1.17,(m,1))
             facing = norm(np.cross(width+side[:,None]*1e-6,np.gradient(path,axis=1)))
             add(q,facing[:,:,None]+.39*side[:,None,None]*np.array([-1,1])[:,None],dye,
                 np.stack((i,i+1,i+2,i+1,i+3,i+2),1),[0,0,.2])
             wood[-1][2][:,:3] *= (.17+.91*np.tile(np.repeat(t.ravel(),2),m))[:,None]
-            cards(path[::27,-1],.18*up+.044*out[::27],side[::27]*.017,tint*[1.62,1.13,.73],"needle",level,1)
+            cards(path[::27,-1],.18*up+.044*out[::27],side[::27]*.017,tint*1.45,"needle",level,1)
             continue
         if np.any(radius):
             a = np.arange(sides)*2*np.pi/sides
@@ -325,16 +324,15 @@ def grown(key,seed):
                 cards(where,arm,np.cross(up,arm)*.5,tint,organ,level,3)
             # Across a valley adjacent limbs overlap. Carry their depth on a wider fan.
             limb = paths[parent] if parent>=0 else path
-            k = rng.permutation(len(limb))
-            dye = tint*rand(.6,1.08,(len(k),1))
-            stride = max(1,round(np.sqrt(len(k))*.30))
-            k = k[::stride]
+            # Keep limbs all the way up the stem. Each fan spans the shoots around it.
+            k = np.arange(0,len(limb),max(1,round(np.sqrt(len(limb))*.34)))
+            rng.shuffle(k)
             base = limb[k,0]
             reach = limb[k,-1]-base
-            wing = norm(np.cross(reach,up)+.12*np.linalg.norm(reach,axis=1,keepdims=True))
-            wing += .29*(stride-1)*up*np.sin(k[:,None]*1.83)
-            wing *= length[k*count if parent>=0 else k]*1.34*np.sqrt(stride)
-            cards(base,reach*1.2,wing,dye[::stride],organ,level,2,distant)
+            span = length[k*count if parent>=0 else k]
+            wing = norm(np.cross(reach,up)+.08*span)+.35*up*np.sin(k[:,None]*1.83)
+            wing *= .71*np.linalg.norm(reach,axis=1,keepdims=True)+span
+            cards(base,reach*1.26+norm(reach)*span,wing,tint*(.42+.68*base[:,2:]),organ,level,2,distant)
             k = rng.permutation(m)
             delta = (tip-p)[k]
             span = length[k]
@@ -343,8 +341,7 @@ def grown(key,seed):
             b = norm(np.cross(a,up)+.12*span)*span*.55
             if hang: a = -up*rand(.2,1,(m,1))*hang
             start = tip[k] if hang else tip[k]-.58*a
-            dye = tint*rand(.53,1.14,(m,1))*(.62+.65*tip[k,2:])
-            if turn: dye *= 1+turn*change*np.sin(k[:,None]*7.41)*[.42,-.57,.22]
+            dye = tint*rand(.53,1.14,(m,1))*(.43+.74*tip[k,2:])
             cards(start,a,b,dye,organ,level,2,far)
             i = np.repeat(np.arange(m),sprays)
             center = start[i]+a[i]*rand(.05,.93,(len(i),1))
@@ -353,7 +350,6 @@ def grown(key,seed):
             w = norm(np.cross(d,normal(size=d.shape)))
             scale = size*rand(1.76,3.2,(len(i),1))
             dye = dye[i]*rand(.57,1.49,(len(i),1))
-            dye[:,0] *= rand(.65,1.36,len(i))
             cards(center,d*scale,w*scale*.46,dye,organ,level,1,fine)
             cards(center+.71*d*scale,norm(d+.48*w)*scale*.49,w*scale*.18,dye,organ,level,0,fine)
             # Each bough gives way to its own shoots, including the single leaves at their ends.
@@ -361,7 +357,7 @@ def grown(key,seed):
             order = np.column_stack((left[3].reshape(m,-1),right[3].reshape(m,-1)+len(left[0])))
             fine[-2:] = [(*(np.concatenate(pair) for pair in zip(left[:3],right[:3])),order.ravel())]
         elif pairs:=l("pairs"):
-            cards(p,tip-p,side*size*1.26,tint,organ,level,2,far)
+            cards(p,tip-p,side*size*.73,tint*.72,organ,level,2,far)
             if np.any(radius): fine.append(wood.pop())
             i = np.repeat(np.arange(m),pairs)
             u = np.tile(np.linspace(.12,.99,pairs),m)[:,None]
@@ -372,7 +368,7 @@ def grown(key,seed):
             a = side[i]*np.where(np.arange(len(i))%2,1,-1)[:,None]+(.38+.34*u)*norm(d)+up*(.09-.55*u)
             scale = size*(1-u*u)*rand(.79,1.18,u.shape)
             cards(root,a*scale,norm(np.cross(side[i],np.cross(a,d)))*scale*l("width",.25),
-                  tint*rand(.42,1.18,u.shape),organ,level,1,fine)
+                  tint*rand(.43,1.1,u.shape),organ,level,0,fine)
         elif ring:=l("ring"):
             a = radial(6.28*np.arange(m*ring)/ring)
             cards(tip.repeat(ring,0),size*(a+up*.34),size*.39*np.cross(up,a),tint,organ,level)
@@ -581,7 +577,7 @@ def scatter(ground, barriers, radius, *, count=500, slope=(0,60), height=(-1e9,1
         if count>SITES: raise ValueError(f"Keep visible sites within {SITES} for this machine. Lower detail or density")
         i = np.repeat(np.arange(len(a)),copies)
         order = np.arange(count)-np.repeat(copies.cumsum()-copies,copies)
-        dice = np.sin(face[i,None]+order[:,None]*19.7+np.arange(10)*8.31)*43758.5453%1
+        dice = np.sin(face[i,None]+order[:,None]*19.7+np.arange(7)*8.31)*43758.5453%1
         u,v = dice[:,:1],dice[:,1:2]
     else:
         total = area.cumsum()
@@ -595,7 +591,7 @@ def scatter(ground, barriers, radius, *, count=500, slope=(0,60), height=(-1e9,1
         p[:,2] += lift*dice[:,3]
     stand = stand or {}
     if stand.get("young"): scale *= np.where(rng.random(len(i))<stand["young"],.44,1.)
-    mountain = stand.get("shelter") and len(i)>1 and np.ptp(q[:,2])>25
+    mountain = stand.get("shelter",bool(stand) and "body" not in stand) and len(i)>1 and np.ptp(q[:,2])>25
     if mountain:
         # Compare each foot with the neighbouring slope. Hollows hold water and shelter seedlings.
         tree_line = min(height[1],q[:,2].max())
@@ -622,13 +618,14 @@ def scatter(ground, barriers, radius, *, count=500, slope=(0,60), height=(-1e9,1
     if clumps or patch:
         if patch: clumps = 1
         x,y = p[:,:2].T/max(1e-4,patch or np.sqrt(1/density if density else total[-1]/count)*1.6)
-        patch = np.sin(x+.71*y+seed)+np.sin(y-.36*x)+np.cos(2.7*x-1.9*y)+.53*np.cos(.32*y+seed)
+        u = x+1.8*np.sin(.43*y+seed)+.54*np.cos(1.2*x+y)
+        patch = np.sin(u+.71*y+seed)+np.sin(y-.36*u)+np.cos(2.7*x-1.9*y)+1.47*np.cos(.32*y+.18*u+np.sin(.27*x)+seed)
         keep &= (rng.random(len(i)) if density is None else dice[:,4]) < 1-clumps+clumps*np.clip(.44+.44*patch,0,1)
     # At most one candidate per cell bounds the neighbour search even on a tiny surface.
     j = np.flatnonzero(keep)
     if len(j)>1 and radius>0:
         cell = np.floor(p[j,:2]/(radius*size[1])).astype(np.int64)
-        j = j[np.unique(cell,axis=0,return_index=True)[1]]
+        j = j[np.unique(cell[:,0]*1000000007+cell[:,1],return_index=True)[1]]
         x,y = cKDTree(p[j,:2]).query_pairs(2*radius*size[1],output_type="ndarray").T
         a,b = j[x],j[y]
         overlap = np.linalg.norm(p[a,:2]-p[b,:2],axis=1)<r[a]+r[b]
@@ -645,10 +642,9 @@ def scatter(ground, barriers, radius, *, count=500, slope=(0,60), height=(-1e9,1
     if lean:
         axis = n[i[j]]
         turn = turns(np.cross([0,0,1],axis),lean*np.arccos(np.clip(axis[:,2],-1,1))) @ turn
-    tint = (rng.uniform(.72,1.17,(len(j),1))*rng.uniform(.88,1.12,(len(j),3)) if density is None
-            else (.72+.45*dice[j,6:7])*(.88+.24*dice[j,7:]))
+    tint = rng.uniform(.68,1.14,(len(j),1)) if density is None else .68+.46*dice[j,6:7]
     if stand.get("fill") and len(j) and radius:
-        turn[:,:,:2] *= np.clip(np.sqrt(total[-1]*.5/len(j))/max(.001,radius),1,1.92)
+        turn[:,:,:2] *= np.clip(np.sqrt(total[-1]*.5/len(j))/max(.001,radius),1,1.28)
     return p[j],turn*scale[j,None,None],tint,j if density is None else (dice[j,0]*2**34).astype(np.int64)
 
 
@@ -902,7 +898,7 @@ def seen(scene, camera, aspect, height):
             if spec.get("fill"):
                 r[:,35] = 2*np.ceil(wood*.5*np.clip(dots/86,.08,1))
             if far and not distant:
-                close = np.clip((dots-24)/60,0,1)
+                close = np.clip((dots-9)/48,0,1)
                 r[:,29] = 2*np.floor(close*far*.5)
                 r[:,35] = far+wood+2*np.ceil(close*fine*.5)
             if distant:
