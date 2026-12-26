@@ -2936,15 +2936,19 @@ fragment CoreSurfaceResult coreSurface(CoreVaryings in [[stage_in]],
         if (in.finish.z < .19f) {
             float3 leaf = blade(in.finish);
             float x = abs(leaf.x), t = leaf.y;
-            float width = max(.012f,fwidth(t));
-            float vein = abs(fract((t-.14f*x)*5.f+.5f)-.5f);
-            float net = (1.f-smoothstep(.0f,.09f,vein))*(1.f-x);
-            float rib = 1.f-smoothstep(0.f,.055f,x);
-            base *= (.68f+.32f*t+.16f*x+.12f*sign(leaf.x)*t);
-            base += float3(.094f,.082f,.019f)*(rib+.24f*net)*(1.f-smoothstep(.02f,.18f,width));
-            float curve = .24f*x+.37f*t*(1.f-t)+.028f*rib;
+            float width = max(.004f,fwidth(t));
+            float fine = 1.f-smoothstep(.018f,.084f,width);
+            float vein = abs(fract((t-.15f*x-.042f*x*x)*5.2f+.51f+.058f*leaf.x)-.5f);
+            float net = (1.f-smoothstep(0.f,.058f+width,vein))*(1.f-.78f*x);
+            float rib = 1.f-smoothstep(0.f,.061f-.033f*t,x);
+            float grain = bed(in.local*89.f,footprint*89.f)+.62f*bed(in.local*401.f,footprint*401.f);
+            float fleck = bed(in.local*16.f,footprint*16.f);
+            base *= (.65f+.32f*t+.15f*x+.11f*leaf.x+.37f*grain+.45f*fleck);
+            base += float3(.117f,.103f,.026f)*(rib+.53f*net)*fine;
+            float curve = .17f*x+.52f*t*(1.f-t)+.018f*rib+.006f*net+.009f*grain;
             float span = min(.12f,footprint/width);
-            n = reliefNormal(n,px,py,slope(curve)*span*.49f);
+            n = reliefNormal(n,px,py,slope(curve)*span*.85f);
+            roughness += .21f*fleck;
         }
     } else if (in.finish.z > .6f && in.finish.z < .99f) {
         bool stone = in.finish.z < .8f;
