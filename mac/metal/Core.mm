@@ -149,7 +149,8 @@ struct CoreRenderer {
     std::unordered_map<int, id<MTLComputePipelineState>> air; // light that shows in the air, for each kind of pose
     id<MTLComputePipelineState> pack, bend, faces, facing, skinned, shaped;
     Buffer around;            // room for the same of a bent mesh
-    Pipeline caster, veilCaster, sky, mirrorSky;
+    float lastWind = -1;
+    Pipeline caster, branchCaster, veilCaster, sky, mirrorSky;
     // Surface pipelines by kind, for the camera and for its reflection.
     std::unordered_map<int, Pipeline> surfaces[2];
     std::unordered_map<int, Pipeline> hidden[2]; // only the depth of living surfaces, for the same two
@@ -1059,7 +1060,7 @@ struct CoreRenderer {
             if (seen) extend(drawn, i, special(pose[i], paint, order[i]->wear ? order[i]->shared().worn : nullptr) + (shines ? shining : 0));
             if (seen && !shines && glass && casts[i] & Untraced) extend(passing, i, drawn.back().kind);
             const bool clear = glass && !(casts[i] & Untraced) && clears(pose[i].albedo[3]); // rays find its shadow, and what colour it is
-            if (casts[i] & Casts && !clear) extend(casting, i, paint && paint->veil ? anyTag | painted | veil : anyTag);
+            if (casts[i] & Casts && !clear) extend(casting, i, pose[i].finish[2] == -22.f ? anyTag | growth : paint && paint->veil ? anyTag | painted | veil : anyTag);
         }
         for (NSUInteger i = 0; i < total; ++i) {
             for (Mesh *m = i < count ? order[i] : closingOrder[i-count]; m; m = m->rest) {
@@ -1147,7 +1148,7 @@ struct CoreRenderer {
             if ((run.kind & shining) != (late ? shining : 0)) continue;
             if (late && !light) [e setDepthStencilState:depthRead], light = true;
             if (people && !late) [e setDepthStencilState:CoreRenderer::alive(run.kind) ? depthMatch : depthWrite];
-            Pipeline with = byKind ? byKind->at(run.kind | adds(run.kind, add & porous) | add) : run.kind & veil ? veilCaster : caster;
+            Pipeline with = byKind ? byKind->at(run.kind | adds(run.kind, add & porous) | add) : run.kind & growth ? branchCaster : run.kind & veil ? veilCaster : caster;
             if (!within) { send(run, with); continue; }
             // Leave out what this map of the sun cannot see.
             for (NSUInteger i = run.first, end = i + run.count; i < end; ++i) {
@@ -1381,7 +1382,14 @@ struct CoreRenderer {
         const bool stands = !casting.empty() && std::any_of(drawn.begin(), drawn.end(), [](const Run &r) { return r.kind & scenery; });
         const bool trace = (flags & Trace || ((rays || stands) && device.supportsRaytracingFromRender)) && count;
         const float *fit = view + 23*4;
-        const bool relit = moved || std::memcmp(sunMatrix, view + 32, sizeof(sunMatrix)) || std::memcmp(sunFit, fit, sizeof(sunFit));
+        // One shadow per exposure, including a locked camera in moving air.
+        bool wind = false;
+        for (const Run &run : casting) if (run.kind & growth) {
+            if (!branchCaster) branchCaster = pipeline(@"branchCaster", @"branchSlope", slopeFormat, 1, anyTag | growth);
+            const auto &data = pose[run.first].data;
+            wind |= data[0] != 0 || data[1] != 0;
+        }
+        const bool relit = (wind && std::exchange(lastWind,view[82]) != view[82]) || moved || std::memcmp(sunMatrix, view + 32, sizeof(sunMatrix)) || std::memcmp(sunFit, fit, sizeof(sunFit));
         if (count) for (Mesh *m : live) m->memory.lastUse = serial;
         for (const Run &run : casting)
             if (run.kind & veil && !veilCaster) veilCaster = pipeline(@"coreVeilCaster", @"coreVeilSlope", slopeFormat, 1, run.kind);

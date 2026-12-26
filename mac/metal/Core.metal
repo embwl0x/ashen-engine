@@ -481,10 +481,72 @@ kernel void coreFacing(const device CoreBind *bind [[buffer(0)]], const device C
     normals[i] = normalize(n+cross(v,n)+cross(v,cross(v,n))/(1.f+c));
 }
 
+#if ASHEN_GROW
+// BEGIN LEAVES
+// A spray has alternating leaves. Unroll each side into the coordinates of a single blade.
+inline float3 blade(float3 f) {
+    int kind = int(round(f.z*100.f));
+    float x = f.x, y = f.y;
+    float twig = 0.f;
+    if (kind==18) {
+        float rim = 3.9f*y*(1.f-y)-x*x;
+        float2 cell = float2(6.f*x+1.7f*y,9.f*y-1.9f*x);
+        float spin = sin(dot(floor(cell),float2(11.2f,27.1f)));
+        x = 2.f*fract(cell.x)-1.f;
+        y = fract(cell.y);
+        return float3(x,y,min(rim,4.f*y*(1.f-y)-x*x-.29f*spin));
+    }
+    if (kind>10) {
+        kind -= 10;
+        twig = .032f*(1.f-y)-abs(x);
+        float u = y-.31f*abs(x);
+        float rows = kind==5 ? 13.f : kind==6 ? 8.f : 3.f;
+        float row = u*rows*1.4f-(x<0.f ? .32f : 0.f);
+        float k = floor(row);
+        x = fract(row)*2.f-1.f;
+        y = k<0.f || k>=rows ? 2.f : abs(f.x)/(.98f-.51f*u*u);
+    }
+    float t = saturate((y-.07f)*1.07527f);
+    x += .065f*sin(6.283f*t);
+    float w = sqrt(max(0.f,t*(1.f-t)));
+    float lobe = cos(32.f*t+.6f*x);
+    float tooth = fract(24.f*t+.29f*x);
+    float edge = abs(x);
+    float span = w*(1.88f-.66f*t);
+    if (kind==1) span = w*(.84f+.89f*t)*(.92f+.19f*lobe);
+    if (kind==3) span = w*(2.85f-2.6f*t);
+    if (kind==4 || kind==5) span = w*1.56f;
+    if (kind==6) span = w*(1.73f-.46f*t)*(.9f+.2f*lobe);
+    if (kind==7) span = w*(.62f+2.f*t);
+    span = min(span,.92f)-.055f*abs(2.f*tooth-1.f)*w;
+    float stem = .034f*(1.f-y)-edge;
+    return float3(x,t,max(twig,max(stem,span-edge)));
+}
+
+inline float2 breeze(float3 p, float rise, float2 wind, float time, float3 f) {
+    float crown = sin(dot(p.xy,float2(.28f,.17f))-1.7f*time);
+    float limb = sin(dot(p,float3(.92f,.41f,1.4f))-3.4f*time);
+    float sail = rise*rise*(.027f+.018f*crown+.006f*limb);
+    if (f.z<.25f) sail += .0028f*rise*f.y*sin(dot(p,float3(7,9,6))+10.f*time);
+    return sail*wind/(3.f+length(wind));
+}
+// END LEAVES
+
+inline float3 blown(const device CoreObject &o, uint i, float3 p, constant CoreView &view) {
+    float h = max(.001f,o.data.z);
+    float scale = length(float3(o.place[0].z,o.place[1].z,o.place[2].z));
+    p.xy += h*scale*breeze(p,saturate(o.points[i].z/h),o.data.xy,view.zenithAndTime.w,coreFinish(o,i));
+    return p;
+}
+#endif
+
 inline float4 coreCast(const device CoreObject &o, uint i, constant CoreView &view, uint level) {
     float s = coreMoment(o,view);
     float3 at = corePoint(o,i);
     if (s > 0.f) at = mix(at,corePoint(*o.later,i),s);
+#if ASHEN_GROW
+    at = blown(o,i,at,view);
+#endif
     float4 p = coreProject(view.sunMatrix * float4(at, 1));
     // Shadow UVs grow upward in light space. Keep the corresponding rows in
     // increasing memory order so caster and receiver slopes share one basis.
@@ -498,6 +560,19 @@ vertex float4 coreCaster(uint i [[vertex_id]], uint id [[instance_id]],
                          constant CoreView &view [[buffer(1)]], constant uint &level [[buffer(5)]]) {
     return coreCast(objects[id],i,view,level);
 }
+
+#if ASHEN_GROW
+struct Branch { float4 position [[position]]; float3 finish; };
+vertex Branch branchCaster(uint i [[vertex_id]], uint id [[instance_id]],
+                           const device CoreObject *objects [[buffer(0)]],
+                           constant CoreView &view [[buffer(1)]], constant uint &level [[buffer(5)]]) {
+    return {coreCast(objects[id],i,view,level),coreFinish(objects[id],i)};
+}
+fragment float2 branchSlope(Branch b [[stage_in]]) {
+    if (b.finish.z < .19f && blade(b.finish).z <= 0.f) discard_fragment();
+    return clamp(float2(dfdx(b.position.z),dfdy(b.position.z)),float2(-1),float2(1));
+}
+#endif
 
 fragment float2 coreSlope(float4 p [[position]]) {
     return clamp(float2(dfdx(p.z), dfdy(p.z)), float2(-1), float2(1));
@@ -836,18 +911,12 @@ vertex CoreVaryings coreGeometry(uint i [[vertex_id]], uint id [[instance_id]],
         emission = mix(emission,end.turn[1].w,s);
     }
     const float lies = normal.z > .9f && abs(at.z-view.eyeAndPlane.w) < .06f ? 1.f : 0.f;
-    const float3 stood = at;
-    const float4 data = s > 0.f ? mix(o.data,o.later->data,s) : o.data;
 #if ASHEN_GROW
-    float height = max(.001f,data.z);
-    float rise = saturate(o.points[i].z/height);
-    float tWind = view.zenithAndTime.w;
-    float wave = sin(dot(at.xy,float2(.7f,.31f))-2.4f*tWind)+.42f*sin(3.1f*at.z-4.8f*tWind);
-    float sail = rise*rise*(.032f+.017f*wave);
-    if (coreFinish(o,i).z < .1f) sail += rise*.003f*sin(dot(at,float3(7,9,6))+8.f*tWind);
-    at.xy += height*length(float3(o.place[0].z,o.place[1].z,o.place[2].z))*sail*data.xy/(3.f+length(data.xy));
+    at = blown(o,i,at,view);
     albedo *= o.albedo.xyz;
 #endif
+    const float3 stood = at;
+    const float4 data = s > 0.f ? mix(o.data,o.later->data,s) : o.data;
     // ASHEN_MOVE
     float4 p = float4(at, 1);
     // Shadow maps and rays know a mesh without the hook. What throws a shadow gets its light there too,
@@ -2373,7 +2442,7 @@ inline void citySurface(CoreVaryings in, constant CoreView &view, float3 n, floa
 }
 #endif
 
-#if ASHEN_MATTER
+#if ASHEN_MATTER || ASHEN_GROW
 // BEGIN MATTER
 // Shared with the OpenGL surface pass. Fade each octave before a pixel spans a cell.
 inline float fades(float cells) { return 1.f-smoothstep(.16f,.75f,cells); }
@@ -2680,6 +2749,9 @@ fragment CoreSurfaceResult coreSurface(CoreVaryings in [[stage_in]],
 #endif
 #endif
                             ) {
+#if ASHEN_GROW
+    if (in.finish.z < .19f && blade(in.finish).z <= 0.f) discard_fragment();
+#endif
     float4 lightClip = in.lightClip;
     const float side = float(shadow.get_width()), whole = 2.f/length(float3(view.sunMatrix[0].x,view.sunMatrix[1].x,view.sunMatrix[2].x));
     const float deep = 2.f/length(float3(view.sunMatrix[0].z,view.sunMatrix[1].z,view.sunMatrix[2].z)); // metres from front to back
@@ -2854,15 +2926,38 @@ fragment CoreSurfaceResult coreSurface(CoreVaryings in [[stage_in]],
     n = reliefNormal(n,px,py,rock.slope);
 #endif
 #if ASHEN_GROW
-    if (in.finish.z > .8f) {
-        float3 q = in.local*float3(23,23,3);
-        float ridges = coreGrain(q+.8f*coreGrain(q*.36f));
-        float crease_ = coreGrain(q*float3(3.6f,3.6f,1.8f)+ridges);
-        base *= mix((.36f+1.23f*ridges)*(.58f+.8f*crease_),1.f,smoothstep(.01f,.1f,footprint));
-    } else if (in.finish.z > .6f) {
-        float3 stone = in.local*float3(5,5,14);
-        base *= mix(.45f+coreGrain(stone+coreGrain(stone*.25f)),1.f,smoothstep(.02f,.16f,footprint));
-    } else if (in.finish.z > .25f) {
+    if (in.finish.z < .25f) {
+        metalness = 0.f;
+        if (dot(n,v)<0.f) n = -n;
+        roughness = n.z>0.f ? .44f : .71f;
+        if (in.finish.z < .19f) {
+            float3 leaf = blade(in.finish);
+            float x = abs(leaf.x), t = leaf.y;
+            float width = max(.012f,fwidth(t));
+            float vein = abs(fract((t-.14f*x)*5.f+.5f)-.5f);
+            float net = (1.f-smoothstep(.0f,.09f,vein))*(1.f-x);
+            float rib = 1.f-smoothstep(0.f,.055f,x);
+            base *= (.73f+.36f*t+.16f*x+.19f*sign(leaf.x)*t);
+            base += float3(.15f,.115f,.023f)*(rib+.24f*net)*(1.f-smoothstep(.02f,.18f,width));
+            float curve = .24f*x+.37f*t*(1.f-t)+.028f*rib;
+            float span = min(.12f,footprint/width);
+            n = reliefNormal(n,px,py,slope(curve)*span*.49f);
+        }
+    } else if (in.finish.z > .6f && in.finish.z < .99f) {
+        bool stone = in.finish.z < .8f;
+        float3 q = in.local;
+        float moss = smoothstep(-.22f,.38f,bed(q*2.f,footprint*2.f)+.6f*bed(q*17.f,footprint*17.f)
+                      +.54f*bed(q*78.f,footprint*78.f)-.43f*dot(n,view.directionAndPower.xyz));
+        Matter skin = strata(q,footprint,stone ? 33 : 41,float4(0.f),float3(1.f),n.z,0.f);
+        base *= skin.color/(stone ? float3(.24f,.21f,.18f) : float3(.142f,.074f,.036f));
+        if (!stone && in.finish.z>.92f) {
+            float scar = bed(q*float3(4,4,47),footprint*47.f)+.42f*bed(q*32.f,footprint*32.f);
+            base *= 1.f-.94f*smoothstep(.16f,.39f,scar);
+        }
+        moss *= stone ? .6f : .86f*(1.f-smoothstep(.15f,1.9f,q.z))*saturate(view.horizonAndFog.w*48.f);
+        base = mix(base,float3(.075f,.093f,.024f)*(1.f+.87f*bed(q*92.f,footprint*92.f)),moss);
+        n = reliefNormal(n,px,py,skin.slope+slope(moss)*.004f);
+    } else if (in.finish.z < .4f) {
         float fleck = coreGrain(in.local*340.f);
         base = mix(base,float3(.8f,.62f,.39f),smoothstep(.75f,.84f,fleck)*(1.f-smoothstep(.001f,.004f,footprint)));
     }
@@ -2957,7 +3052,7 @@ fragment CoreSurfaceResult coreSurface(CoreVaryings in [[stage_in]],
 #endif
 #if ASHEN_GROW
     // Thin leaves pass warm light through the face turned away from the sun.
-    if (in.finish.z < .1f)
+    if (in.finish.z < .25f)
         radiance += base*float3(1.2f,.98f,.71f)*emitter.energy*lit*(.09f+.68f*saturate(-dot(n,light)));
 #endif
     if (figure) {
