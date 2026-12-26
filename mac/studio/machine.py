@@ -68,16 +68,25 @@ def weight():
     return out[9] or resource.getrusage(resource.RUSAGE_SELF).ru_maxrss
 
 
-def seat():
-    """A core that no helper of this user has now, or None. The system frees it when the file closes, however this process ends."""
+def taken(k):
+    """A core for a helper, if no other helper of this user has it. The system frees it when the file closes, however this process ends."""
     import fcntl
-    for k in range(cores()-1):
-        file = os.open(f"{tempfile.gettempdir()}/ashen-core-{os.getuid()}-{k}", os.O_RDWR | os.O_CREAT | os.O_NOFOLLOW, 0o600)
-        try:
-            fcntl.flock(file, fcntl.LOCK_EX | fcntl.LOCK_NB)
-            return file
-        except OSError:
-            os.close(file)
+    file = os.open(f"{tempfile.gettempdir()}/ashen-core-{os.getuid()}-{k}", os.O_RDWR | os.O_CREAT | os.O_NOFOLLOW, 0o600)
+    try:
+        fcntl.flock(file, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        return file
+    except OSError:
+        os.close(file)
+
+
+def seat():
+    """A core that no helper has now, or None."""
+    return next((file for k in range(cores()-1) if (file := taken(k)) is not None), None)
+
+
+def seats():
+    """How many cores no helper has now."""
+    return sum((file := taken(k)) is not None and not os.close(file) for k in range(cores()-1))
 
 
 def union(spans, low=0., high=float("inf")):

@@ -349,12 +349,15 @@ class Drawing(Work):
                         roofs += np.sum(q[:,3]/(1+(d*d).sum(1)))
             self.weather[scene.surface_time] = (rain if state["temperature"]>0 else 0,
                 min(1,float(np.linalg.norm(state["wind"]))/9),state["snow"],state["wet"],roofs/(1+roofs))
-        if not self.refine and not growing and not rain:
+        has_nature = hasattr(scene,"_nature") or bool(rain or state.get("snow") or state.get("wet"))
+        if not self.refine and not growing and not has_nature:
             return scene, camera
         objects = scene.objects
         scene = copy(scene)
         scene.objects = list(objects)
-        if rain: falling(scene,camera)
+        if has_nature:
+            from .nature import seen as nature_seen
+            nature_seen(scene, camera)
         if growing:
             from .grow import seen
             seen(scene,camera,self.size[0]/self.size[1],self.plan["internal"][1])

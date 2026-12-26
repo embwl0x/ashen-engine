@@ -425,7 +425,7 @@ class Renderer:
         self._flight = []          # frames under way: how to draw each, the output it goes to and its pixels once they are here
         self._lib = _library()
         if source is None:
-            source = (_MAC / "metal/Core.metal").read_bytes()
+            source = (_MAC / "metal/Core.metal").read_bytes().replace(b"// CORE_NATURE", (_MAC / "metal/Nature.metal").read_bytes())
         self.shader_sha256 = sha256(source).hexdigest()
         # Code of a shot that moves things on the GPU can bring them into the frame from anywhere.
         self._stays = b"// ASHEN_MOVE" in (source.encode() if isinstance(source, str) else source)
@@ -860,19 +860,21 @@ class Renderer:
         sky = getattr(scene,"atmosphere",())
         if len(sky):
             bodies,layers = sky[0,:2]
-            if min(bodies,layers)<0 or len(sky)!=11+3*int(bodies)+2*int(layers)+int(sky[10,0]):
+            if min(bodies,layers)<0 or len(sky)!=11+3*int(bodies)+2*int(layers)+int(sky[10,0])+int(sky[10,2]):
                 raise ValueError("Sky counts disagree with the rows. Use s.light(bodies=..., layers=...)")
 
         def view(matrix, position, mirror_mode):
             # Layout matches CoreView in Core.metal, with column-major matrices.
-            values = np.zeros((288+max(11,len(sky)),4),"f4")
+            values = np.zeros((289+max(11,len(sky)),4),"f4")
             values[287,3] = 1
             if hasattr(scene,"world"):
                 s = scene.world
                 values[285:288] = [(*s["wind"],s["wet"],s["snow"]),
                                    (s["hour"],s["day"],s["temperature"],s["rain"]),
                                    (s["years"],s["people"],s["latitude"],s["lights"])]
-            if len(sky): values[288:] = sky
+            if len(sky):
+                values[289:] = sky
+                values[288,0],values[299,2] = sky[10,2],0
             values[22, :2] = len(lamps), getattr(scene, "air", 0)
             values[22,3] = getattr(scene,"daylight",0)
             if values[22,3]:
@@ -899,7 +901,7 @@ class Renderer:
             ]
             if len(sky): values[18,3] *= abs(sky[6,3])
             if travel is not None:
-                values[298,2] = len(travel)
+                values[299,2] = len(travel)
                 values = np.vstack((values,travel.astype("f4")))
             return np.vstack((values,lamps.reshape(-1,4))) if extra else values
 

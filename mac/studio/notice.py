@@ -180,6 +180,7 @@ class Thing:
         self.name, self.parts, self.shape, self.clear, self.water = name, [], None, True, False
         self.crowds = []                                  # all copies of a part, also those that are not laid
         self.panes = set()                                # which of its parts one looks through, as the windows of a car
+        self.plans = {}                                   # where the triangles of a part lie on the ground, once somebody stands near
         self.called = name
         self.joints, self.frames, self.one = {}, None, None
 
@@ -221,14 +222,18 @@ class Thing:
         """Its parts that may lie over or under a point, with every copy that does."""
         if (self.low[:2] <= p[:2]).all() and (p[:2] <= self.high[:2]).all():
             crowds = {k for k, *_ in self.crowds}
-            yield from (part for k, part in enumerate(self.parts) if k not in crowds)
+            for k, (q, corners, gap) in enumerate(self.parts):
+                if k in crowds: continue
+                if corners is not None and k not in self.plans: self.plans[k] = plan(q, corners)
+                yield q, corners, gap, self.plans.get(k)
         for _, place, reach, q, corners, gap in self.crowds:
             own = place[(np.abs(place[:, :2, 3]-p[:2]) < reach[:, None]).all(1)]
             box = spread(own, crate(q.min(0), q.max(0))).reshape(-1, 8, 3)[:, :, :2]
             own = own[((box.min(1) <= p[:2]) & (p[:2] <= box.max(1))).all(1)]
             if len(own):
-                yield (spread(own, q), None if corners is None else (np.asarray(corners)[None]+len(q)*np.arange(len(own))[:, None]).ravel(),
-                       gap*float(np.cbrt(np.abs(np.linalg.det(own[:, :, :3])).max())))
+                corners = None if corners is None else (np.asarray(corners)[None]+len(q)*np.arange(len(own))[:, None]).ravel()
+                q = spread(own, q)
+                yield q, corners, gap*float(np.cbrt(np.abs(np.linalg.det(own[:, :, :3])).max())), None if corners is None else plan(q, corners)
 
     def lay(self, lens):
         self.flat = np.full(lens.w*lens.h, np.inf)
@@ -280,21 +285,27 @@ def inside(p, thing):
     return abs(total) > 2*np.pi
 
 
+def plan(q, corners):
+    """From where to where each triangle lies on the ground: its least x and y, and its greatest."""
+    a, b, c = (q[np.asarray(corners)[k::3], :2] for k in range(3))
+    return *np.minimum(np.minimum(a, b), c).T, *np.maximum(np.maximum(a, b), c).T
+
+
 def levels(p, things):
     """The heights of the tops of each thing over and under a point, or None if nobody can say."""
     out = {}
     for t in things:
         if t.clear:
             continue
-        for q, corners, gap in t.under(p):
+        for q, corners, gap, ground in t.under(p):
             if corners is None:
                 if (np.abs(q[:, :2]-p[:2]).max(1) < 2*gap).any():
                     return None
                 continue
-            tri = q[corners].reshape(-1, 3, 3)
+            x, y, right, back = ground
+            near = np.flatnonzero((x <= p[0]) & (right >= p[0]) & (y <= p[1]) & (back >= p[1]))
+            tri = q[np.asarray(corners).reshape(-1, 3)[near]]
             xy = tri[:, :, :2]-p[:2]
-            near = ((xy.min(1) <= 0) & (xy.max(1) >= 0)).all(1)
-            tri, xy = tri[near], xy[near]
             cross = lambda i, j: xy[:, i, 0]*xy[:, j, 1]-xy[:, i, 1]*xy[:, j, 0]
             share = np.stack((cross(1, 2), cross(2, 0), cross(0, 1)), 1)
             whole = share.sum(1)

@@ -735,12 +735,7 @@ class Stage:
             self.meshes[part.known_as] = part.mesh
         return host
 
-    def water(self, z=0, size=120, color="#072439", **kwargs):
-        """A square of rippling water centred on X=Y=0, size metres across at z. One height per shot.
-        Set roughness=.12 for a wet mirror floor."""
-        self.scene.reflection_z = z
-        return self.add("box", color, (0, 0, z-.05), (size, size, .05),
-                        reflection=1, shadow=False, **kwargs)
+    from .nature import stage_volume as volume, stage_water as water, stage_weather as weather, stage_float as float
 
 
 def opened(file, text, data, sites):
@@ -802,7 +797,7 @@ class Script:
         hooks = ("COMMON", "SKY", "MOVE", "MATERIAL", "SURFACE", "POST")
         if not any(module.get(name) for name in hooks):
             return None
-        shader = CORE.read_text()
+        shader = CORE.read_text().replace("// CORE_NATURE", (CORE.parent / "Nature.metal").read_text())
         for name in hooks:
             body = module.get(name, "")
             if not body:

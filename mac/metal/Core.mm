@@ -39,7 +39,8 @@ struct Worked {
     }
 };
 
-constexpr NSUInteger sunLevels = 6, viewBytes = (3 * 16 + 14 * 4 + sunLevels * 4 + 64 * 16) * sizeof(float);
+constexpr NSUInteger sunLevels = 6, viewBytes = (3 * 16 + 15 * 4 + sunLevels * 4 + 64 * 16) * sizeof(float);
+constexpr NSUInteger natureCount = viewBytes / sizeof(float) - 4; // rows for fire, smoke, water and weather, after those of the towns
 enum Features : unsigned { Trace = 1, Bounce = 2, Linear = 4, PQ = 8, Film = 16, Accumulate = 32 };
 constexpr MTLPixelFormat depthFormat = MTLPixelFormatDepth32Float;
 constexpr MTLPixelFormat slopeFormat = MTLPixelFormatRG16Float;
@@ -220,7 +221,7 @@ struct CoreRenderer {
     unsigned mask = 0;
     std::vector<float> weather;
     unsigned spacing = 1;
-    Pipeline daySky;
+    Pipeline daySky, natSky[4];
     id<MTLComputePipelineState> meter;
     Texture travel, travelMS;
     id<MTLComputePipelineState> shutter;
@@ -280,6 +281,7 @@ struct CoreRenderer {
     // code has no such line, so it lights only what the camera sees.
     static constexpr int anyTag = 64, porous = 128, living = 256; // living kinds count from 1 to 4 above the rest
     static constexpr int smoky = 2048; // smoke mixes itself over what is behind it, late, and hides nothing from depth
+    static constexpr int nature = std::numeric_limits<int>::min(); // the air holds fire, smoke or weather, or there is open water
     // Pictures are read by code of their own as well. A shot without any keeps the code it always had.
     static constexpr int painted = 4096, among = 8192, veil = 16384; // it has pictures, another thing has, light passes it
     // Lamps throw shadows, for which rays are needed. A shot without lamps keeps its lighter code.
@@ -335,6 +337,7 @@ struct CoreRenderer {
         macros[@"ASHEN_SHINING"] = @(kind & shining ? 1 : 0);
         macros[@"ASHEN_SMOKE"] = @(kind & smoky ? 1 : 0);
         macros[@"ASHEN_MANY"] = @(kind & many ? 1 : 0);
+        macros[@"ASHEN_NATURE"] = @(kind & nature ? 1 : 0);
         if (depthOnly) macros[@"ASHEN_HIDDEN"] = @1;
         options.preprocessorMacros = macros;
         // What macOS 13 speaks. Unasked, the newest one is used, whose built-in picture types take a second to read for every variant.
@@ -495,7 +498,8 @@ struct CoreRenderer {
         }
     }
 
-    int lightKind(bool lit) const { return anyTag | (lit ? day | solar : 0) | (samples > 1 ? many : 0) | (built ? lamplit | (grounded & (among | glazed | listed | foliage)) : 0); }
+    int natural(bool mirrored) const { return mirrored ? 1 : daylight ? 2 : 0; }
+    int lightKind(bool lit) const { return anyTag | (lit ? day | solar : added & nature ? added & (nature | solar) : 0) | (samples > 1 ? many : 0) | (built ? lamplit | (grounded & (among | glazed | listed | foliage)) : 0); }
 
     // Everything one frame draws with, once it is known what is in it and how it is lit.
     void prepare(const float *view, bool reflected) {
@@ -508,7 +512,9 @@ struct CoreRenderer {
             want(jobs, air[kind], [=] { return kernel(@"coreIndirect", kind); });
             want(jobs, air[~kind], [=] { return kernel(@"coreGather", kind); });
         }
-        if (view[22*4+1] > 0) {
+        if (added & nature) for (bool mirrored : {false, true}) if (!mirrored || reflected)
+            want(jobs, natSky[natural(mirrored)], [=] { return pipeline(@"coreBackground", @"coreSky", colorFormat, mirrored ? 1 : samples, anyTag | nature | (daylight && !mirrored ? day : 0)); });
+        if (view[22*4+1] > 0 || added & nature) {
             const int kind = lightKind(false);
             want(jobs, air[kind], [=] { return kernel(@"coreAir", kind); });
         }
@@ -1459,13 +1465,15 @@ struct CoreRenderer {
     // centres and total powers, so a point can favour its nearest lights.
     struct Lamp { simd_float4 from, to, energy, aim; };
     static NSUInteger skyRows(const float *sky) { return 11+3*NSUInteger(sky[0])+2*NSUInteger(sky[1])+NSUInteger(sky[40]); }
+    // What stands in the air and the way of the camera follow them. Neither changes the light that is remembered.
+    static NSUInteger allRows(const float *sky) { return skyRows(sky)+NSUInteger(sky[-4])+NSUInteger(sky[42]); }
     Buffer lights;
     bool single = false;
     void sources(const float *view, Mesh *const *order, NSUInteger count) {
         const float *sky = view+viewBytes/4;
         size_t extra = view[90]+view[88];
         std::vector<Lamp> bulbs(extra);
-        if (extra) std::memcpy(bulbs.data(),view[90] ? sky+4*(skyRows(sky)+NSUInteger(sky[42])) : view+116,extra*sizeof(Lamp));
+        if (extra) std::memcpy(bulbs.data(),view[90] ? sky+4*allRows(sky) : view+116,extra*sizeof(Lamp));
         for (NSUInteger i=0;i<count;++i) {
             auto &o = pose[i];
             if (o.turn[7]<=0 || (cast[i]&Untraced) || o.smoke) continue;
@@ -1532,7 +1540,7 @@ struct CoreRenderer {
     // Lamps make a view too long to pass along as loose bytes.
     Buffer viewed(const float *view) {
         const float *sky = view + viewBytes/sizeof(float);
-        NSUInteger bytes = viewBytes + (skyRows(sky)+NSUInteger(sky[42]))*16;
+        NSUInteger bytes = viewBytes + allRows(sky)*16;
         Buffer made = [device newBufferWithBytes:view length:bytes options:MTLResourceStorageModeShared];
         check(made, "Could not upload the camera");
         static_cast<float *>(made.contents)[90] = daylight ? single ? -2.f : -float(lights!=nil) : view[88] ? 0 : glowing; // lamps stand in for what glows
@@ -1624,14 +1632,14 @@ struct CoreRenderer {
 
     void drawView(Command cmd, const float *view, bool reflected) {
         Buffer from = viewed(view);
-        const bool dusty = !reflected && view[22*4+1] > 0;
+        const bool dusty = !reflected && (view[22*4+1] > 0 || (added & nature));
         if (dusty && !(depth.usage & MTLTextureUsageShaderRead)) depth = texture(depthFormat, width, height, samples);
         const bool through = !reflected && added & beyond;
         if (through) drawPassing(cmd, view);
         Encoder e = reflected ? begin(cmd, mirror, mirrorDepth, nil, false) :
                     begin(cmd, samples > 1 ? msaa : color, depth, msaa ? color : nil, dusty);
         e.label = reflected ? @"Core reflected view" : @"Core camera";
-        Pipeline behind = reflected ? mirrorSky : daylight ? daySky : sky;
+        Pipeline behind = added & nature ? natSky[natural(reflected)] : reflected ? mirrorSky : daylight ? daySky : sky;
         [e setVertexBuffer:from offset:0 atIndex:1];
         [e setFragmentBuffer:from offset:0 atIndex:1];
         if (drawn.empty()) backdrop(e, behind);
@@ -1825,6 +1833,7 @@ struct CoreRenderer {
         added = flags & Trace || rays ? grounded : 0;
         if (view[91]>0) added |= solar;
         if (daylight) added |= day;
+        if (view[natureCount]>0) added |= nature;
         objects.lastUse = world.lastUse = serial;
         prepare(view, reflected);
         if (relit) {
@@ -1892,7 +1901,7 @@ struct CoreRenderer {
             [denoise endEncoding];
             result = combined;
         }
-        if (view[22*4+1] > 0) drawLight(cmd, view, result);
+        if (view[22*4+1] > 0 || added & nature) drawLight(cmd, view, result);
         if (daylight && view[viewBytes/4+42]>0) {
             auto e = [cmd computeCommandEncoder];
             [e setComputePipelineState:shutter];
