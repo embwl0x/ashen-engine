@@ -192,6 +192,7 @@ def goals(do,t):
         if name and name not in GOALS: raise ValueError("Try describe goal or write a goal such as {lean:12}")
         return GOALS.get(name,{}) | q
     if not isinstance(do,list): return [(1,read(do))]
+    if not all(isinstance(q,dict) and "at" in q for q in do): raise ValueError("Give each goal an at in seconds")
     keys = [q["at"] for q in do]
     if not keys or any(a>=b for a,b in zip(keys,keys[1:])): raise ValueError("Give increasing seconds in at, starting at 0")
     i = np.searchsorted(keys,t)
@@ -292,8 +293,12 @@ def skeleton(b,u,walk,turn,grip,aim,rows,ground):
         origin += path.origin*scale/1750
         heading += path.heading
         tilt,swing,pace = path.weight,path.swing,path.activity
-    world = rotate(z=heading)
-    if not walk: origin -= world[:,1]*stride*phase
+    rate = get("turn")
+    def place(v,start=origin):
+        h = v*period*rate
+        mid = rotate(z=heading+.5*h)
+        return start-mid[:,1]*(stride*v*np.sinc(h/360)),rotate(z=heading+h)
+    origin,world = place(phase if not walk else 0)
     dance = np.sin(2*np.pi*u*get("beat",1))*get("sway")
     lean = 1+8*old+1.6*child+8*tired+get("lean")+1.6*(q["muscle"]-.55)
     rock = tilt*pace+.36*np.cos(q["seed"]+.25*np.sin(step))*(1-pace)+dance
@@ -312,9 +317,9 @@ def skeleton(b,u,walk,turn,grip,aim,rows,ground):
         R["neck_01"] = rotate(.74*pitch,0,.74*yaw)@R["neck_01"]
         R["spine_03"] = rotate(.26*pitch,0,.26*yaw)@R["spine_03"]
     legs = []
-    for suffix,s in SIDE:
+    for suffix,(s,lag,home) in b.legs.items():
         hip,knee,heel,ball = (j[a+suffix] for a in ("thigh","calf","foot","ball"))
-        v = (phase+.5*(s<0))%1
+        v = (phase+lag)%1
         mix = lambda a,b: a+(b-a)*fast
         duty = mix(WALK.duty,RUN.duty)
         f = max(0,(v-duty)/(1-duty))
@@ -322,12 +327,20 @@ def skeleton(b,u,walk,turn,grip,aim,rows,ground):
         lift = np.sin(np.pi*f)**2*scale*mix(.024,.116)*(1+.36*np.sin(2*np.pi*f))
         forward = stride*(v-mix(WALK.over,RUN.over)-f**3*(10+f*(-15+6*f)))
         width = (.068-.028*pace+.023*wide+.021*child)*scale
-        at,angle = np.array([s*width,forward,0]),s*(8-4*pace)
+        at,angle = home+np.array([s*width,forward,0]),s*(8-4*pace)
         if path:
-            at,angle,pitch,contact = path.feet[s]
-            at = at*scale/1750
+            at,angle,pitch,contact = path.feet[s or 1]
+            at = home+at*scale/1750
             lift = 0
-        spot = origin+world@at
+        if rate:
+            f = f**3*(10+f*(-15+6*f))
+            angle += period*rate*(f+mix(WALK.over,RUN.over)-v)
+            step_at = phase-v+mix(WALK.over,RUN.over)
+            def anchor(v):
+                here,facing = place(v)
+                return here+facing@(home+[s*width,0,0])
+            spot = (1-f)*anchor(step_at)+f*anchor(step_at+1)
+        else: spot = origin+world@at
         spot = get("foot"+suffix,spot)
         at = world.T@(spot-origin)
         yaw = rotate(z=angle)
@@ -342,7 +355,7 @@ def skeleton(b,u,walk,turn,grip,aim,rows,ground):
         sole = b.soles[suffix]
         pivot = np.array([0,.021*scale if pitch>0 else ball[1]-heel[1],-heel[2]])
         tip = np.array([0,sole[:,1].min()-heel[1],-heel[2]])
-        target = at+yaw@(tip+rotate(-toe)@(pivot-tip))-F@pivot
+        target = at+yaw@(tip+rotate(-min(0,toe))@(pivot-tip))-F@pivot
         if not ground:
             base = (sole-heel)@F[2]
             toes = (sole-ball)@(yaw@rotate(-toe))[2]+F[2]@(ball-heel)
@@ -352,7 +365,8 @@ def skeleton(b,u,walk,turn,grip,aim,rows,ground):
         delta = target-j["pelvis"]-R["pelvis"]@(hip-j["pelvis"])-shift
         room = delta[2]+np.sqrt(max(0,(a+c)**2-delta[:2]@delta[:2]))-.002
         legs.append((suffix,s,hip,knee,heel,F,pitch-toe,delta,a,c,room))
-    dz = soft_min(legs[0][-1],legs[1][-1],.025)
+    dz = legs[0][-1]
+    for leg in legs[1:]: dz = soft_min(dz,leg[-1],.025)
     if seat or get("drop") or dance: dz = min(0,dz)
     shift[2] += dz
     R["Root"] = world
@@ -394,7 +408,7 @@ def skeleton(b,u,walk,turn,grip,aim,rows,ground):
         for _ in range(3 if weight else 1):
             if weight:
                 root = shoulder+chest@C@(arm-collar)
-                goal = sum(w*(lap[suffix]-root if "lap" in r else world.T@(np.asarray(r["hand"+suffix])-origin)-root if "hand"+suffix in r else
+                goal = sum(w*(lap[suffix]-root if "lap" in r and "hand"+suffix not in r else world.T@(np.asarray(r["hand"+suffix])-origin)-root if "hand"+suffix in r else
                               chest@((a+c)*np.asarray(r["reach"+suffix])) if "reach"+suffix in r else chest@rest) for w,r in rows)
                 if np.linalg.norm(goal)<1e-6: goal = np.array([0.,0.,-.001])
                 goal = norm(goal)*np.clip(np.linalg.norm(goal),max(abs(a-c),.25*(a+c)),.998*(a+c))
@@ -403,9 +417,9 @@ def skeleton(b,u,walk,turn,grip,aim,rows,ground):
                 lower = chest.T@goal-upper
                 hand = get("fingers"+suffix,norm(lower))
                 edge = get("edge"+suffix,[0,0,1])
-                if get("lap"):
-                    hand = np.array([0,-1,-.12])
-                    edge = [-s,0,0]
+                if get("lap") and not any("hand"+suffix in r for _,r in rows):
+                    hand = (1-seat)*hand+seat*np.array([0,-1,-.12])
+                    edge = (1-seat)*np.asarray(edge)+seat*np.array([-s,0,0])
                 if s>0: hand = rotate(y=24*np.sin(11*u)*get("wave"))@hand
             rise = high or np.degrees(np.arccos(np.clip(-upper[2]/a,-1,1)))
             C = rotate(y=-s*max(0,rise-45)*.24,z=-s*max(0,-upper[1]/a)*17)
@@ -426,12 +440,12 @@ def skeleton(b,u,walk,turn,grip,aim,rows,ground):
         at = origin+world@(shoulder+chest@(C@(arm-collar)+upper+lower))
         R.update(close(j,suffix,s,H,at,fingers,hold))
     for bone,r in turn.items(): R[bone] = rotate(*r)@R.get(bone,np.eye(3))
-    bones = kit().bones
+    bones = j.keys()
     M = np.array([R.get(b,np.eye(3)) for b in bones])
     rest = np.array([j[b] for b in bones])
     T = rest-(M@rest[:,:,None])[:,:,0]
     T[0] = origin+world@shift
-    for i,h in enumerate(kit().parent):
+    for i,h in enumerate(b.parent):
         if h>=0: T[i],M[i] = M[h]@T[i]+T[h],M[h]@M[i]
     return M,T
 
@@ -439,7 +453,7 @@ def skeleton(b,u,walk,turn,grip,aim,rows,ground):
 def skin(b,M,T):
     # Dual quaternions keep the diameter of a turning wrist.
     r = Rotation.from_matrix(M).as_quat(canonical=True)
-    for i,h in enumerate(kit().parent):
+    for i,h in enumerate(b.parent):
         if h>=0 and r[i]@r[h]<0: r[i]*=-1
     d = np.column_stack((T*r[:,3:]+np.cross(T,r[:,:3]),-(T*r[:,:3]).sum(1)))
     q = b.skin@np.column_stack((r,d))
@@ -499,7 +513,7 @@ class Body(SimpleNamespace):
                 contact = self.sitting
                 p[contact,2] += np.maximum(0,h-p[contact,2])*weight
         if walk: p[:,2] += self.soft*np.sin(4*np.pi*u-.9)
-        j = dict(zip(kit().bones,(M@np.array(list(self.joints.values()))[:,:,None])[:,:,0]+T))
+        j = dict(zip(self.joints,(M@np.array(list(self.joints.values()))[:,:,None])[:,:,0]+T))
         floor = p[self.feet,2].min() if not do and not ground and self.feet.any() else 0
         p[:,2] -= floor
         for pos in j.values(): pos[2] -= floor
@@ -575,8 +589,35 @@ def body(who=None,*,pixels=1080,head=False):
     t = t.reshape(-1,3)
     v = p[ids]
     w = weights[ids]
-    soft = np.exp(-((k.v[ids,2]-.09)/.14)**2)*np.clip((q["bmi"]-19)/20,0,1)*.009
+    parent = kit().parent.tolist()
+    legs = {suffix:(s,i*.5,np.zeros(3)) for i,(suffix,s) in enumerate(SIDE)}
     soles = {b:p[(k.v[:,2]<-.69)&(k.v[:,0]*s>0)] for b,s in SIDE}
+    ring = np.searchsorted(ids,k.ring)
+    # An extra hip carries the same measured chain. Bury its top ring inside the pelvis.
+    for i,offset in enumerate(q.get("legs",[])):
+        suffix = "_"+str(i+2)
+        home = np.array([*offset,0.])
+        leg = [k.bones.index(a+"_l") for a in ("thigh","calf","foot","ball")]
+        take = np.flatnonzero(w[:,leg].sum(1)>.48)
+        if not len(take): raise ValueError("Keep thigh_l as the pattern for extra legs")
+        use = np.full(len(v),-1)
+        use[take] = np.arange(len(take))+len(v)
+        faces = use[t]
+        t = np.vstack((t,faces[faces.min(1)>=0]))
+        move = home-[j["thigh_l"][0],0,0]
+        root = np.clip((k.v[ids[take],2]+.11)/.14,0,1)[:,None]
+        v = np.vstack((v,v[take]+move-root*home))
+        ids = np.r_[ids,ids[take]]
+        row = w[take].copy()
+        row[:,leg] = 0
+        w = np.vstack((np.pad(w,((0,0),(0,4))),np.c_[row,w[take][:,leg]]))
+        for h,index in enumerate(leg):
+            parent.append(len(parent)-1 if h else 1)
+            bone = k.bones[index]
+            j[bone[:-2]+suffix] = j[bone]+move
+        legs[suffix] = 0,(i+1)/(len(q["legs"])+1)*.5,home
+        soles[suffix] = soles["_l"]+move
+    soft = np.exp(-((k.v[ids,2]-.09)/.14)**2)*np.clip((q["bmi"]-19)/20,0,1)*.009
     near = (~k.cloth[ids]&~k.head[ids])[:,None]*np.clip((pixels-650)/1800,0,.45)
     edge = t.ravel()
     neighbours = csr_matrix((1/np.bincount(edge)[edge],(edge,np.roll(t,-1,1).ravel()))) if near.any() else None
@@ -584,17 +625,17 @@ def body(who=None,*,pixels=1080,head=False):
     wrist = (.43-abs(x))*.5+(y+.176)*.7+(z-.245)*.5
     cuff = np.where(abs(x)>.32,wrist+.014,z+.678)
     cuff[k.head[ids]] = -.02
-    hems = np.c_[cuff,np.minimum(.16-z,.24-abs(x))]
+    hems = np.c_[cuff,np.minimum(.16-z,.24-abs(x)+np.maximum(0,-z))]
     fold = np.flatnonzero((w[:,[3,4,5,6,13,14,17,18,19,20]].sum(1)>.02)&(w.max(1)<.999))
     around = csr_matrix((1/np.bincount(edge)[edge],(edge,np.roll(t,-1,1).ravel())),shape=(len(v),len(v)))[fold]
     relax = np.minimum(.48,2*(1-w[fold].max(1)))[:,None]*min(1,pixels/650)
     arms = {}
     for suffix,s in SIDE:
-        arm = w[:,[name.endswith(suffix) and i>=17 for i,name in enumerate(k.bones)]].sum(1)
+        arm = w[:,17+(s<0):len(k.bones):2].sum(1)
         fore = arm-w[:,k.bones.index("upperarm"+suffix)]
         hand = fore-w[:,k.bones.index("lowerarm"+suffix)]
         arms[s] = arm>.15,np.flatnonzero(fore>.65),np.flatnonzero(hand>.3)
-    return Body(arms=arms,sitting=(w[:,1]+w[:,3]+w[:,4]>.65)&(z>-.1),fold=fold,around=around,relax=relax,hems=hems,points=v,pixels=pixels,fine=near,neighbours=neighbours,triangles=t,normals=normals(v,t),joints=j,uv=k.uv[ids],weights=w,ring=np.searchsorted(ids,k.ring),
+    return Body(parent=parent,legs=legs,arms=arms,sitting=(w[:,1]+w[:,3]+w[:,4]>.65)&(z>-.1),fold=fold,around=around,relax=relax,hems=hems,points=v,pixels=pixels,fine=near,neighbours=neighbours,triangles=t,normals=normals(v,t),joints=j,uv=k.uv[ids],weights=w,ring=ring,
                 cloth=k.cloth[ids],who=q,skin=csr_matrix(w),feet=k.v[ids,2]<-.69,soles=soles,soft=soft)
 
 
@@ -618,3 +659,78 @@ def stride(people,keys=24):
         p,n = (a+(b-a)*np.asarray(t%1,"f4").reshape(-1,1,1,1)).transpose(1,0,2,3)
         return p,norm(n)
     return at
+def walkers(people):
+    """Fresh flat-ground walks at crowd distance. Pass one phase per person. Matching two-legged meshes, in place."""
+    from scipy.sparse import block_diag
+    from .steps import WALK
+    count = len(people)
+    if len({len(b.points) for b in people})!=1 or any(len(b.legs)!=2 for b in people):
+        raise ValueError("Give walkers matching pairs of legs and the same detail, or use pose for each")
+    points,normal = (np.stack([getattr(b,k) for b in people]).astype("f4") for k in ("points","normals"))
+    # Below a pixel the fingers ride with the hand. Blend transforms once for both points and normals.
+    weights = []
+    for b in people:
+        w = b.weights[:,:23].copy()
+        for i in (0,1): w[:,21+i] += b.weights[:,23+i::2].sum(1)
+        weights.append(csr_matrix(w))
+    bind = block_diag(weights,format="csr")
+    j = np.array([list(b.joints.values())[:23] for b in people])
+    scale,age,bmi = np.array([[b.who[k] for k in ("height","age","bmi")] for b in people],float).T
+    scale *= .01
+    old,child,wide = np.clip([(age-48)/40,(13-age)/11,(bmi-22)/18],0,1)
+    stride = .72*scale*(1-.27*old-.13*child-.12*wide)
+    def rot(x=0,y=0,z=0):
+        return Rotation.from_euler("xyz",np.stack(np.broadcast_arrays(x,y,z),-1),degrees=True).as_matrix()
+    def apply(M,v): return (M@v[...,None])[...,0]
+    def down(d):
+        z = norm(d)
+        y = norm(np.cross(z,[1,0,0]))
+        return np.stack([np.cross(y,z),y,z],-2)
+    rest = {a:down(j[:,a+2]-j[:,a]) for a in (3,4,17,18,19,20)}
+    for i in (0,1): rest[5+i] = down(j[:,8+i]-j[:,5+i])
+    parent = kit().parent[:23]
+    def at(phases):
+        u = np.asarray(phases)
+        t = 2*np.pi*u
+        sway,swing = np.sin(t),np.cos(t-.28)
+        M = np.broadcast_to(np.eye(3),(count,23,3,3)).copy()
+        M[:,1] = rot(0,3*sway,-6*swing)
+        M[:,2] = rot(1+8*old,-2*sway,12*swing)
+        M[:,15] = rot(-7*old,0,-5*swing)
+        shift = np.zeros_like(j[:,0])
+        shift[:,0] = (.024+.015*child)*scale*sway
+        legs = []
+        for i,(_,s) in enumerate(SIDE):
+            v = (u+.5*i)%1
+            f = np.maximum(0,(v-WALK.duty)/(1-WALK.duty))
+            pitch = np.array([WALK.roll(x) for x in v])*(1-.28*old)
+            foot = rot(-pitch,0,4*s)
+            ankle = j[:,8+i]
+            pivot = np.stack((np.zeros(count),np.where(pitch>0,.021*scale,-.082*scale),-ankle[:,2]),1)
+            goal = pivot-apply(foot,pivot)
+            goal[:,0] += s*(.04+.023*wide+.021*child)*scale
+            goal[:,1] += stride*(v-WALK.over-f**3*(10+f*(-15+6*f)))
+            goal[:,2] += ankle[:,2]+.024*scale*np.sin(np.pi*f)**2
+            delta = goal-j[:,1]-shift-apply(M[:,1],j[:,3+i]-j[:,1])
+            a,c = (np.linalg.norm(j[:,x+i]-j[:,y+i],axis=1) for x,y in ((3,5),(5,8)))
+            room = delta[:,2]+np.sqrt(np.maximum(0,(a+c)**2-(delta[:,:2]**2).sum(1)))-.002
+            shift[:,2] += np.minimum(room,0)
+            legs.append((a,c,foot,goal))
+            move = s*swing*(22-6*old)
+            arm = rot(move,-s*(7+7*wide+8*child))@np.diag([1,-1,-1])@rest[17+i]
+            fore = rot(move-19+7*s*sway,-s*(4+5*wide))@np.diag([1,-1,-1])@rest[19+i]
+            M[:,17+i],M[:,19+i] = arm,arm.swapaxes(1,2)@fore
+        for i,(a,c,foot,goal) in enumerate(legs):
+            d = goal-j[:,1]-shift-apply(M[:,1],j[:,3+i]-j[:,1])
+            m = (1+(a*a-c*c)/(d*d).sum(1))*.5
+            front = norm(np.cross(d,np.cross([0,-1,0],d)))
+            upper = d*m[:,None]+front*np.sqrt(np.maximum(0,a*a-m*m*(d*d).sum(1)))[:,None]
+            thigh,calf = down(upper).swapaxes(1,2)@rest[3+i],down(d-upper).swapaxes(1,2)@rest[5+i]
+            M[:,3+i],M[:,5+i],M[:,8+i] = M[:,1].swapaxes(1,2)@thigh,thigh.swapaxes(1,2)@calf,calf.swapaxes(1,2)@foot
+        T = j-apply(M,j)
+        T[:,0] = shift
+        for i,h in enumerate(parent[1:],1): T[:,i],M[:,i] = apply(M[:,h],T[:,i])+T[:,h],M[:,h]@M[:,i]
+        mat = (bind@np.concatenate((M,T[...,None]),3).reshape(-1,12).astype("f4")).reshape(count,-1,3,4)
+        return apply(mat[...,:3],points)+mat[...,3],norm(apply(mat[...,:3],normal))
+    return at
+

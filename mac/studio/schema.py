@@ -274,11 +274,11 @@ def either(about,*specs):
     return {"anyOf":list(specs),"description":about}
 
 
-PHYSIQUE = record(dict(like=WORD,seed={"type":"integer","minimum":0},shift={"type":"object","additionalProperties":XYZ},sex=UNIT,muscle=UNIT,proportions=UNIT,ancestry=array({"type":"number","minimum":0}),missing=series(WORD),**dict.fromkeys("age height weight bmi waist shoulder inseam shoe arms hump".split(),{"type":"number"})))
+PHYSIQUE = record(dict(legs=series(array({"type":"number"},2,2)),like=WORD,seed={"type":"integer","minimum":0},shift={"type":"object","additionalProperties":XYZ},sex=UNIT,muscle=UNIT,proportions=UNIT,ancestry=array({"type":"number","minimum":0}),missing=series(WORD),**dict.fromkeys("age height weight bmi waist shoulder inseam shoe arms hump".split(),{"type":"number"})))
 HOLD = record(dict(center=XYZ,half=XYZ,radius={"type":"number","minimum":0}),"center")
 GOAL = record(dict(like=WORD,route=series(PERSON["properties"]["route"]["items"],1),period={"type":"number","exclusiveMinimum":0},
                    lap=UNIT,run=UNIT,tired=UNIT,limp=UNIT,seat=XYZ,to=XYZ,gaze=XYZ,
-                   **dict.fromkeys("at travel heading lean drop sway beat wave".split(),{"type":"number"}),
+                   **dict.fromkeys("at travel turn heading lean drop sway beat wave".split(),{"type":"number"}),
                    **{f+"_"+s:XYZ for f in "hand reach foot elbow fingers edge".split() for s in "lr"},
                    **{"hold_"+s:HOLD for s in "lr"},
                    **{"grip_"+s:either("Name or five curls from thumb to little finger",WORD,array(UNIT,5,5)) for s in "lr"}))
