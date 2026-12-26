@@ -55,7 +55,7 @@ def comb(w,m,j,add):
         return add(features.skull(p.reshape(-1,3),m),indices(*p.shape[:2]),hair["tone"],2,-3)
     opts = {k:hair[k] for k in ("volume","sweep","ponytail","bun","loose","locks","streaks","hairline","recession") if k in hair}
     opts.update(length=length,part=hair.get("part",-1.9),wave=hair.get("wave",curl*1.38),pitch=14/(1+3*curl**3))
-    count,step = ((8100,2),(740,4))[j]
+    count,step = ((8100,2),(1320,5))[j]
     p,n,s = grown(count=count,guides=(390,150)[j],seed=w["seed"],**opts)
     rings = np.unique(np.r_[np.arange(0,26,step),25])
     take = np.arange(len(p)).reshape(-1,26,2)[:,rings].ravel()
@@ -64,7 +64,7 @@ def comb(w,m,j,add):
     p[:,2] = np.minimum(p[:,2],(human.EYES+trim)*.01)
     if hair.get("shaved"): p[:,2] += np.maximum(0,1.54-p[:,2])*hair["shaved"]
     # Preserve coverage as adjacent strands become one broad ribbon.
-    wider = (.96,6)[j]*hair.get("thickness",1)*hair.get("density",1)
+    wider = (.96,2.1)[j]*hair.get("thickness",1)*hair.get("density",1)
     side = norm(np.cross(n,np.where(abs(n[:,2:])<.95,[0,0,1],[0,1,0])))
     p += side*s[:,4:5]*(wider-1)
     s[:,4] *= wider

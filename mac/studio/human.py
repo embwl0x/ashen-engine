@@ -510,9 +510,9 @@ def aside(p):
     return ~((np.abs(p[:, 0]) > 6.5) & (p[:, 1] > -.7) & (p[:, 1] < 2.6+.25*np.clip(p[:, 2], -4, 2)) & (p[:, 2] < 1.9))
 
 
-def scalp(looks, p, color, o=(0, 0, EYES), strength=.75):
+def scalp(looks, p, color, o=(0, 0, EYES), strength=.75, hairline=0, recession=0):
     """The skin under the hair takes some of its colour, fading out at the hairline."""
-    q = p-np.asarray(o, float); a = strength*np.clip(above_line(q)/1.6, 0, 1)*(q[:, 2] > -7)*(np.abs(q[:, 0]) < 7.8); a = (a*a*(3-2*a))[:, None]*1.; out = looks.copy(); out[:, :3] = looks[:, :3]*(1-a)+np.asarray(color)*1.4*a; return out
+    q = p-np.asarray(o, float); a = strength*np.clip((above_line(q)-retreat(q,hairline,recession))/1.6, 0, 1)*(q[:, 2] > -7)*(np.abs(q[:, 0]) < 7.8); a = (a*a*(3-2*a))[:, None]*1.; out = looks.copy(); out[:, :3] = looks[:, :3]*(1-a)+np.asarray(color)*1.4*a; return out
 
 
 def stubbled(looks, p, color, o=(0, 0, EYES), strength=.26):

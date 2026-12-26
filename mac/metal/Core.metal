@@ -2333,7 +2333,9 @@ inline float3 figureSurface(thread float3 &base, float3 finish, float3 n, float3
     } else if (part==7) {
         spec = float3(0);
     }
+#if ASHEN_FOLK
     if (part==3 || part==5) extra *= fill+.24f*sun*lit*saturate(.4f-nl);
+#endif
     return base*fill + lit*sun*(base*diffuse+spec*saturate(3.f*nl)) + extra;
 }
 
