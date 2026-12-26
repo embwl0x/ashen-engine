@@ -1048,7 +1048,6 @@ void citySurface(vec3 n, vec3 v, inout vec3 base, inout vec3 aglow, inout float 
     if (part==14) {
         base *= .45+.72*mottle+.23*grain+.18*coreGrain(q*17.0);
         if (snow) base = vec3(.74,.78,.86)*wear;
-        aglow = base*night*.13;
         return;
     }
     if (part==DOOR || part==LAID || part==COURSE) {
@@ -1084,9 +1083,6 @@ void citySurface(vec3 n, vec3 v, inout vec3 base, inout vec3 aglow, inout float 
             rough = .108 + .12*mottle + .086*grain;
         }
         if (snow) base = mix(base, vec3(.59, .62, .66), smoothstep(.51, .89, .50*mottle+.18*grain+.38*smoothstep(.12, .76, abs(track-.81))+.48*step(7.45, a)));
-        vec2 pool = vec2(a-6.7, b-pitch/3.0);
-        float lamp = exp(-dot(pool, pool)*.027);
-        aglow = night*wear*(warm*(.009+.46*lamp+.061*exp(-.012*b*b))+base*.23);
         return;
     }
     base *= wear;
@@ -1096,11 +1092,6 @@ void citySurface(vec3 n, vec3 v, inout vec3 base, inout vec3 aglow, inout float 
         base *= .76+.25*mottle+.11*cityDie(floor(tile+.5));
         base *= 1.0-.52*(1.0-smoothstep(.004, .019+px*.24, min(joint.x, joint.y)))*(1.0-smoothstep(.03, .35, px));
         if (snow) base = mix(base, vec3(.72, .76, .81)*(.6+.56*mottle+.12*grain), smoothstep(.33, .68, n.z+.21*(mottle-.5)));
-        aglow = base*night*cool*.042;
-        if (part == WALK) {
-            vec2 pool = vec2(min(grid.x, grid.y)-6.7, max(grid.x, grid.y)-pitch/3.0);
-            aglow += warm*night*base*(.12+1.53*exp(-dot(pool, pool)*.033)+.14*mottle);
-        }
         return;
     }
     if (part == LAMP || part == SIGN) { aglow = base*(part == LAMP ? 7.0 : 1.6)*(.09+night); return; }
@@ -1117,10 +1108,7 @@ void citySurface(vec3 n, vec3 v, inout vec3 base, inout vec3 aglow, inout float 
     }
     vec3 side = normalize(vec3(-n.y, n.x, 0)+1e-6);
     float u = dot(q, side);
-    vec3 street = warm*night*(.62*exp(-z/12.0)+.08*exp(-z/45.0));
-    street += warm*night*(.035+.2*seed)*exp(-fract(z*.028)*6.0)*smoothstep(6.0, 22.0, z);
     crease = .46+.54*smoothstep(0.0, 83.0, z);
-    aglow = street*base;
     if (part == AWNING) { base *= .55+.45*step(.5, fract(u*2.7)); return; }
     if (part == TRIM || n.z < -.6) return;
 
@@ -1160,16 +1148,7 @@ void citySurface(vec3 n, vec3 v, inout vec3 base, inout vec3 aglow, inout float 
     base *= 1.0-.54*(hole.x*hole.y-pane)*fine;
     rough = mix(.8, .28, windows);
     float mirror = (.08+.46*rim)*(office ? 2.15 : .78)*(.24+.76*smoothstep(-.19, .35, reflected.z));
-    // Facing buildings cut into the reflection of the sky. A slight bend from pane to pane breaks the edges.
-    vec3 across = q+reflected*(34.0/max(.14, dot(reflected, n)));
-    vec2 other = vec2(dot(across, side), across.z)+vec2(dice, shade)*.86;
-    float block = cityDie(vec2(floor(other.x/27.0), salt));
-    float cover = 1.0-smoothstep(-2.0, 2.0, other.y-25.0-128.0*block*block);
-    vec2 rows = other/vec2(2.6, 3.85);
-    float show = 1.0-smoothstep(.21, .72, max(fwidth(rows).x, fwidth(rows).y));
-    float lit = step(.74, cityDie(floor(rows)))*step(abs(fract(rows.x)-.5), .32)*step(abs(fract(rows.y)-.5), .30);
-    vec3 opposite = vec3(.066, .095, .14)*(.32+block)+warm*mix(.1, lit, show)*(.41+night);
-    aglow = base*street+mix(sky, opposite, cover)*mirror*windows*(1.0-.35*night);
+    aglow = sky*mirror*windows*(1.0-.35*night);
     // Below a pixel keep the light of a group of rooms. No random points to sparkle in motion.
     vec3 inside = lamp*room*on*(.085+1.82*shade*shade*shade)*pane;
     vec3 distant = mix(warm, cool, office ? .52 : .17)*area*busy*(.11+.61*mottle);
@@ -1185,7 +1164,7 @@ void main() {
     vec3 vWorldPoint = vCameraPoint + view.cameraOrigin.xyz;
     CoreIn fragIn = CoreIn(vec4(gl_FragCoord.x, targetSize.y - gl_FragCoord.y, gl_FragCoord.z, gl_FragCoord.w),
                            vWorldPoint, vNormal, vAlbedo, vFinish, vReflection, vEmission, vTag, vLightClip, vLocal);
-    bool figure = ASHEN_GROW == 0 && vFinish.z < 0.0;
+    bool figure = ASHEN_CITY == 0 && ASHEN_GROW == 0 && vFinish.z < 0.0;
     vec4 lightClip = vLightClip;
     if (figure) {
         // An offset along the sculpted normal reduces self-shadow speckle on
@@ -1245,7 +1224,8 @@ void main() {
         float profile = saturate(dot(n, v));
         if (phase > .065 * profile * profile) discard;
     }
-    vec3 optics = figure ? vec3(0.0) : coreOptics(vOptics);
+    // City panes already look into the room. Leave the glass ray marcher out of this program.
+    vec3 optics = ASHEN_CITY != 0 || figure ? vec3(0.0) : coreOptics(vOptics);
     float transmission = optics.x, brush = optics.y;
     float roughness = figure ? .57 : vFinish.x;
     float metalness = figure ? 0.0 : vFinish.y;
