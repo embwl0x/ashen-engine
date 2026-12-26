@@ -623,7 +623,7 @@ class Stage:
         Set reveal in metres and chimney as a chance. Lay tiles with lay=[.24,.19] or walls with courses=[.5,.22]. Try parts=["window","door","cornice"].
         A part takes cut=[width,sill,head] in bay and floor shares, profile=[[height share,out in metres],...] or boards.
         Add sign=[{"like":"blade","text":"茶"}] or stack=["shed"]. Try parts=["shop","shade","shelf","window"].
-        Give rooms from the street up, such as rooms=["shop",{"like":"flat","hours":[18,2]}]. Describe room flat for parts and light.
+        Give rooms from the street up, such as rooms=["shop",{"like":"flat","hours":[18,2]}]. Try stock=[["shelf"],["rack"]] in a room. Describe room flat for parts and light.
         Describe building timber, part shop, sign bulbs or stack bridge for rows. Omit dimensions to use the style's own."""
         from .urban import tower, hang, view
         pixels = getattr(self,"pixels",1080)

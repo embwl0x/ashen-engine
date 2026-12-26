@@ -181,15 +181,15 @@ def tenancy(s,levels,seed):
         local = dict(heat=heat,technology=tech,density=dense,freedom=freedom,need=1/(1+2*wealth),
                      age=years/(years+15),wealth=wealth,trade=trade)
         local.update(law=1-freedom,climate=heat,neon=s.get("neon",0))
+        local["gallery"] = max(dense*freedom**.5, min(1,2*dense*local["neon"])*(j%2))
         parts = list(fittings(room.get("parts",[])))
+        if stock:=room.get("stock"): parts.extend(fittings(stock[r.integers(len(stock))]))
         for bay,use in room.get("bays",{}).items():
             other = row(ROOMS,use)
             parts[:0] = [dict(part,at=int(bay),room=other) for part in fittings(other.get("parts",[]))]
         if not j and not s.get("lift") and "rooms" not in s:
             parts.extend([dict(PARTS["planter"],at=0,chance=trade*.44),dict(PARTS["bin"],chance=dense*tech*.52),
                           dict(PARTS["notice"],chance=trade*freedom*.29)])
-        if j and local["neon"]*dense>.44 and j%2 and "rooms" not in s:
-            parts = [p for p in parts if p.get("boards")!=PARTS["balcony"]["boards"]]+[PARTS["balcony"]]
         yield room,parts,opened,local
 
 

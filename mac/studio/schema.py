@@ -300,7 +300,7 @@ ATTACH = dict(sign=series(either("A sign or its fields. Try describe sign blade.
     side=SEED,storey=SEED,at=either("Bay or middle",WORD,SEED),rhythm=number(1,2147483647,"integer"),chance=UNIT)))),
     stack=series(either("A building style with offset XYZ, turn, repeat, step XYZ and chance. Try describe stack bridge.",WORD,{"type":"object"})))
 BAY["anyOf"][1]["properties"]["sign"] = ATTACH["sign"]
-ROOM = either("Room use or fields. Try describe room flat.",WORD,record(dict(like=WORD,bay=METRES,parts=series(BAY),
+ROOM = either("Room use or fields. Try describe room flat.",WORD,record(dict(like=WORD,bay=METRES,parts=series(BAY),stock=series(series(BAY),1),
               hours=array(number(0,24),2,2),light=HEX,sign=ATTACH["sign"])))
 ROOM["anyOf"][1]["properties"]["bays"] = {"type":"object","propertyNames":{"pattern":"^[0-9]+$"},
     "additionalProperties":either("Another use in this bay",WORD,record(dict(like=WORD,hours=array(number(0,24),2,2),light=HEX,parts=series(BAY))))}
@@ -424,6 +424,8 @@ PARTS = dict(
     cooler=dict(at=0,chance=.66,boards=[[.34,.07,.24,.018,.07,.48,"#836653"],[.28,.01,.07,.107,.019,.14,"#766652"],
         [.06,.22,.092,.41,.48,.16,"#b7afa0"],
         *[[.024,.47,.045+i*.021,.27,.034,.01,"#393938"] for i in range(6)]]),
+    rack=dict(storey=0,boards=[[.14,.12,.255,.57,.32,.026],
+        *[[.14+.145*i,.13,.296+k*.056,.121,.31,.053,c] for i,c in enumerate(["cloth","#b88243","#cbd5d8"]) for k in range(4-i)]]),
     display=dict(ground=True,storey=0,chance=.57,boards=[
         *[[x,.55,.068,.017,.42,.136,"#533d2e"] for x in (.153,.387)],[.27,.56,.182,.28,.48,.108,"#8d582d"],
         *[[.27,.81,z,.29,.04,.023,"#c99159"] for z in (.15,.19,.23)]],turned=vessels(.16,.65,.236)),
@@ -483,9 +485,10 @@ TOWNS["city"]["style"] = "skyline"
 
 
 ROOMS = dict(
-    flat=dict(hours=[17,24],light="#ffbb75",bays={"0":"stair"},parts=[dict(like="curtain",chance=.54),dict(like="balcony",chance={"density":1,"freedom":.5}),
+    flat=dict(hours=[17,24],light="#ffbb75",bays={"0":"stair"},parts=[dict(like="curtain",chance=.54),dict(like="balcony",chance={"gallery":1}),
         dict(like="line",chance={"heat":1,"need":1,"freedom":1}),dict(like="cooler",chance={"heat":1,"technology":1,"age":.5})]),
-    shop=dict(hours=[8,22],bay=4.75,light="#ffd594",parts=["shop","shade","shelf","display","cable",dict(like="grate",chance={"heat":1,"technology":1,"need":1})],sign=["trade"]),
+    shop=dict(hours=[8,22],bay=4.75,light="#ffd594",parts=["shop","shade","cable",dict(like="grate",chance={"heat":1,"technology":1,"need":1})],
+              stock=[["shelf","display"],["rack"],["notice","crate"],["bench"]],sign=["trade"]),
     workshop=dict(hours=[6,18],bay=3.6,light="#e5f3ff",parts=["door","transom","vent","crate","cable","grate"]),
     stair=dict(hours=[0,24],bay=1.9,light="#ffddad",parts=["slot","pipe"]),
     hotel=dict(hours=[18,2],bay=3.4,light="#ff9452",parts=["door","curtain",dict(like="balcony",rhythm=2)]),
