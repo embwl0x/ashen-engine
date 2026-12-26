@@ -61,6 +61,10 @@ def validate(value, spec, path="$"):
             raise Problem(path, f"Expected {kind} in [{spec['minimum']}, {spec['maximum']}]")
     elif kind == "string":
         if not isinstance(value, str) or ("enum" in spec and value not in spec["enum"]):
+            if isinstance(value, str) and path.endswith(".shape"):
+                from .ask import nearest
+                if near := nearest(value):
+                    raise Problem(path, f"No shape called {value}. Try ./run.sh agent describe object {near}")
             raise Problem(path, "Choose " + (", ".join(f'"{word}"' for word in spec["enum"]) if "enum" in spec else "a string"))
         if "pattern" in spec and not re.fullmatch(spec["pattern"], value):
             raise Problem(path, "Expected a string matching " + spec["pattern"])
@@ -169,6 +173,12 @@ PERSON = record({
     "tailored": {"type":"boolean","description":"Sloped shoulders, a low collar and a shaped neck."},
     **{k:MATERIAL["color"] for k in ("skin","hair","eyes","trousers","shoes")},
     **PERFORMANCE})
+PERSON_DEFAULTS = dict(motion="idle", tempo=1, phase=0, in_place=False, height=1.75, build=1, shoulders=1, hips=1,
+                       muscle=.35, waist=1, leg_length=1, stride=1, cut="swept", tailored=False, smile=.16,
+                       skin="#b97452", hair="#34201b", eyes="#57827a", trousers="#263046", shoes="#382827")
+for field, spec in PERSON["properties"].items():
+    if field in PERSON_DEFAULTS or spec["type"] == "number" and field not in ("blink","left_grip","right_grip"):
+        PERSON["properties"][field] = dict(spec, default=PERSON_DEFAULTS.get(field, 0))
 SHAPES = ("sphere", "ring", "box", "cylinder", "terrain", "city", "sparks", "person", "mug", "carrier", "bottle", "figure", "sculpture", "model", "place", "text", "picture", *dynamics.SHAPES)
 MOVES = ("idle", "walk", "run", "turn", "wave", "cheer", "point", "bow", "look", "nod", "hop", "dance", "sway", "flap", "fly")
 MOVE = {"anyOf":[choice(*MOVES), record({"move":choice(*MOVES), "from":number(0,60), "to":number(0,60), "by":{**number(-1080,1080),"description":"For turn: degrees, counterclockwise from above."}}, "move")]}
@@ -212,7 +222,7 @@ OBJECT = {**TRANSFORM, "material": {"type": "string", "pattern": ID},
           "copies": {"anyOf":[COPIES, array(COPIES,1,3)], "description":"Say a thing once and how it repeats: {\"count\": 7, \"step\": [0, 3.4, 0]} is a row, {\"count\": 12, \"around\": [0, 0, 0]} a ring, {\"count\": 40, \"along\": [[6, 0, 0], [6, 9, 0]]} a path. The first copy, 0, stands as written. A list repeats again what the one before made: a row of rows is a grid. Hundreds cost little."},
           "except": {**mapping({"anyOf":[{"type":"object"},{"type":"boolean","enum":[False]}],"description":"Fields for this copy, or false to leave it out"},128,r"^\d+(\.\d+)*$"), "description":"What is different about single copies, by number from 0: {\"3\": {\"material\": \"red\"}, \"5\": false}. false leaves a copy out. In a list of copies the number is 2.0, the last way last. Write a copy as if it were the first one. Tracks move one copy as objects.NAME.3.position."},
           "objects": {**mapping({},128,minimum=1), "description":"A group: named objects that belong together, instead of shape and material. The position, rotation, scale and copies of the group hold for all of them. A part is called GROUP.PART, and GROUP.3.PART in one copy."},
-          "shape": choice(*SHAPES), "casts_shadow": {"type": "boolean"},
+          "shape": {**choice(*SHAPES), "description":"Use describe object NAME for size, axes, defaults and a shot in JSON and Python. A floor is a box with its top at zero."}, "casts_shadow": {"type": "boolean"},
           "seed": SEED, "tube": number(.002, .99), "count": number(1, 4000, "integer"),
           "figure": {"type":"string", "pattern":r"^[a-z0-9][a-z0-9_-]{0,39}$", "description":"A figure brought in from a picture with ./run.sh agent bring PICTURE."},
           "sculpture": {"type":"string", "pattern":r"^[a-z0-9][a-z0-9_-]{0,39}$", "description":"A sculpture made with ./run.sh agent sculpt NAME. It keeps its own colours."},
@@ -230,6 +240,14 @@ OBJECT = {**TRANSFORM, "material": {"type": "string", "pattern": ID},
           **LETTERING, **PANEL,
           "depth": {**number(0,100), "description":"Thickness. For text a share of size, default 0.12. For a picture metres, default 0.004."},
           "person": PERSON, **dynamics.FIELDS(array,number,record,ID)}
+SCATTERED = ("sparks","city","reeds","dust","smoke","spray")
+USED_BY = {"tube": ("ring",), "count": SCATTERED, "seed": ("terrain","person",*SCATTERED),
+           "person": ("person",), "sculpture": ("sculpture",), "figure": ("figure",), "lit": ("figure",),
+           "model": ("model",), "clip": ("model",), "shapes": ("model",), "pose": ("figure","sculpture","model"),
+           "do": ("figure","sculpture"), "life": ("figure","sculpture","place"), "depth": ("text","picture"),
+           **dict.fromkeys(("place","only","without","blinks"), ("place",)),
+           **dict.fromkeys(LETTERING, ("text",)), **dict.fromkeys(PANEL, ("picture",)),
+           "drop": dynamics.RIGID, "splashes": ("pool","spray")}
 thing = {**record(OBJECT), "oneOf": [{"required":["objects"]}, {"required":["shape","material"]}]}
 SCENE = record({
     "version": choice("1"), "duration": number(.1, 60), "aspect": choice("wide", "portrait", "square"),
@@ -356,9 +374,7 @@ def check(data, where=None, apart=()):
                 raise Problem(f"{path}.{shape}", missing)
         if item["material"] not in data["materials"]:
             raise Problem(path + ".material", "Choose " + ", ".join(data["materials"]))
-        scattered = ("sparks","city","reeds","dust","smoke","spray")
-        for key, shapes in (("tube", ("ring",)), ("count", scattered),
-                            ("person", ("person",)), ("sculpture", ("sculpture",)), ("figure", ("figure",)), ("lit", ("figure",)), ("model", ("model",)), ("clip", ("model",)), ("shapes", ("model",)), ("pose", ("figure","sculpture","model")), ("do", ("figure","sculpture")), ("life", ("figure","sculpture","place")), *((k, ("place",)) for k in ("place","only","without","blinks")), *((k, ("text",)) for k in LETTERING), *((k, ("picture",)) for k in PANEL), ("depth", ("text","picture")), ("seed", ("terrain", "person", *scattered))):
+        for key, shapes in USED_BY.items():
             if key in item and item["shape"] not in shapes:
                 raise Problem(path + "." + key, "Only used by " + ", ".join(shapes))
     for name, keys in data.get("tracks", {}).items():

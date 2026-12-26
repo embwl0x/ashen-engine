@@ -17,7 +17,7 @@ import traceback
 
 from PIL import Image
 from frame_rates import STUDIO_FPS
-from .ask import ask, method, methods, missing, names, shot
+from .ask import ask, method, methods, missing, names, nearest, recipe, shot
 from .audio import soundtrack
 from . import film as films, sound
 from .direct import Script
@@ -26,7 +26,7 @@ from .notice import look, seen
 from .quality import PRESETS, CODECS, OPTIONS, feature_report
 from .render import ROOT, TAKES, SIZE, dimensions, render
 from .scene import Shot, framing, reframe
-from .schema import SCENE, OBJECT, WAY, PERSON, ANIMATED, PERFORMANCE, Problem, array, choice, number, record, validate
+from .schema import SCENE, SHAPES, OBJECT, WAY, PERSON, ANIMATED, PERFORMANCE, Problem, array, choice, number, record, validate
 from .update import again, changed, notice, use
 
 STORE = TAKES/"scenes"
@@ -103,7 +103,7 @@ ACTIONS = {
 }
 GUIDE = {
     "examples":list(BUILTINS),
-    "discover":"Use agent describe camera focus, material transmission, light area_radius, object drop or person speech. MCP ashen_schema includes all sections.",
+    "discover":"Try describe object bottle for a scene in both languages, s.floor for a call, or camera.focus for one field. Separate names with commas.",
     "direct":"Try reverse for cuts and a focus pull, windwalk for terrain, dialogue for speech, keyfall with impacts=true, shallows for wind and water, glass for clear glass and metal.",
     "connect": "No plugin required. Run ./run.sh agent describe for actions, describe preview for its schema. Pipe one JSON object to ./run.sh agent call, e.g. {\"action\":\"preview\",\"scene\":\"start\"}.",
     "loop": "capabilities, preview, patch by revision, board, render. Pass quality on each call. File paths are local. read returns editable JSON.",
@@ -602,12 +602,27 @@ def answer(text, *, backend=None):
     text = text.strip()
     if text in ("s","s.*","python"):
         return shot()
+    if re.fullmatch(r"[\w.]+(?:, *[\w.]+)+", text):
+        return {q.strip():answer(q, backend=backend) for q in text.split(",")}
     if re.fullmatch(r"s\.\w+",text):
-        if text[2:] not in names():
-            raise Problem("name",missing(text[2:]))
-        return method(text[2:])
+        word = text[2:]
+        if word in methods(): return recipe(word)
+        if word in names(): return method(word)
+        raise Problem("name",missing(word))
     words = text.split()
     name, *rest = text.replace(" ",".").split(".") if len(words) in (1,2) else [""]
+    if not rest and name not in SECTIONS and name not in ACTIONS and name in (*SHAPES,*methods()):
+        return recipe(name)
+    if name in ("object","shape") and len(rest)==1:
+        word = rest[0]
+        if word in SHAPES or word in methods():
+            return recipe(word)
+        if word not in OBJECT:
+            near = get_close_matches(word, OBJECT, 1, .75)
+            if near: raise Problem("field", "Try describe object "+near[0])
+            if close := nearest(word):
+                return {"note":f"No shape called {word}. Try {close}.", **recipe(close)}
+            raise Problem("shape", "Choose "+", ".join(SHAPES))
     if name in SECTIONS or name in ACTIONS:
         fields = SECTIONS[name] if name in SECTIONS else inputs(name, backend=backend)
     elif rest and name in SCENE["properties"]:                            # a field by its path in a scene, such as views.detail.focus
@@ -626,8 +641,10 @@ def answer(text, *, backend=None):
     holder, at = None, fields
     for word in rest:
         if not (found := within(at, word)):
+            if close := get_close_matches(word, at.get("properties",{}), 1):
+                raise Problem("field", f"No field {word}. Try {close[0]}")
             known, others = ", ".join(at.get("properties",{})), ask(text)
-            if known and (get_close_matches(word, at["properties"], 1) or not others["answers"]):
+            if known and not others["answers"]:
                 raise Problem("field","Choose " + known)
             return {**others, **({"note":f"{name} has no field {word}. It has {known}"} if known else {})}
         holder, at = found
@@ -639,7 +656,7 @@ def direct_request(argv, *, backend=None):
     if argv[0] == "describe":
         if len(argv) == 1:
             return {"actions": {name: entry[0] for name,entry in offered(backend).items()},
-                    "sections":list(SECTIONS),"examples":list(BUILTINS),
+                    "sections":list(SECTIONS),"examples":list(BUILTINS),"shapes":SHAPES,"shape":"describe object bottle gives size, defaults and both shots",
                     "python shot":"describe s lists all a shot can use, describe s.text one of them","ask":"describe \"how do I make letters glow\" answers a question in plain words",
                     "example": {"action":"preview", "scene":"start"}}
         return answer(" ".join(argv[1:]), backend=backend)

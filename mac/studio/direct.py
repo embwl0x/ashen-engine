@@ -1,6 +1,6 @@
 """Small, trusted Python shot interface. Only the local CLI loads scripts."""
 from contextlib import redirect_stdout
-from functools import cached_property, lru_cache
+from functools import cached_property, lru_cache, partialmethod
 from pathlib import Path
 import re
 import sys
@@ -26,8 +26,10 @@ def primitive(shape, seed, count, tube):
     from .schema import SHAPES, Problem
     own = [k for k in SHAPES if k not in OWN]
     if shape not in own:
-        raise Problem("shape", f"{shape} comes from s.{OWN[shape]}" if isinstance(shape, str) and shape in OWN else
-                      f"No shape called {shape}. Use a mesh or one of "+", ".join(own))
+        from .ask import nearest, recipe
+        near = nearest(str(shape))
+        hint = "Try "+recipe(near)["example"] if near else "Choose "+", ".join(own)
+        raise Problem("shape", f"s.add takes no shape called {shape}. "+hint)
     item = dict(shape=shape, seed=seed, tube=tube)
     if count is not None:
         item["count"] = count
@@ -66,7 +68,7 @@ class Stage:
         raise AttributeError(missing(name))
 
     def camera(self, eye, target=(0, 0, 0), fov=45, near=.08, far=250, *, focus=None, roll=0):
-        """`focus` keeps something sharp while the rest falls soft: what s.add, s.bring or s.person returned, a name
+        """Look from eye to target in metres, Z up. Vertical fov in degrees. `focus` keeps something sharp while the rest falls soft: what s.add, s.bring or s.person returned, a name
         such as "hero" or "hero.left_hand", a point, or metres. False keeps everything sharp.
         `roll` leans the camera in degrees, to the right above zero, as in a right turn."""
         if focus is False: focus = None
@@ -107,12 +109,13 @@ class Stage:
         raise Problem("s.camera.focus", lacks(*near) if near else f"Nothing here is called {self.sharp}. Give what it looks at a name, as in s.person(name=\"hero\"). There is "+", ".join(dict.fromkeys(k.split(".")[0] for k in self.meshes)))
 
     def orbit(self, radius, azimuth, elevation=15, target=(0, 0, 0), fov=45):
+        """Look at target from radius metres away. Azimuth starts at +X and turns toward +Y. Elevation rises from horizontal. All angles in degrees."""
         self.view = Camera.orbit(target, radius, azimuth, elevation, fov)
 
     def light(self, direction=Sun.direction, power=2, color=Sun.color,
               ambient=.39, fog=.009, horizon=Scene.horizon, zenith=Scene.zenith,
               clouds=0, stars=0, wind=(0,0), area_position=(0,0,0), area_radius=0, air=0, softness=.27):
-        """`air` is dust that shows beams of light, about 1 in a hazy room. `softness` is how wide the sun is, in degrees."""
+        """Sky and sun. Direction points toward the sun. Linear RGB, XY wind in m/s, clouds and stars from 0 to 1. `air` is dust that shows beams of light, about 1 in a hazy room. `softness` is how wide the sun is, in degrees."""
         if not 0 <= air <= 50 or not 0 <= softness <= 20:
             raise ValueError("Use air from 0 to 50 and softness from 0 to 20 degrees")
         s = self.scene
@@ -195,9 +198,15 @@ class Stage:
                 self.data["objects"][key] = dict(shape=shape, position=pos, scale=scale, rotation=rot)
         return instance
 
+    sphere = partialmethod(add, "sphere")
+    box = partialmethod(add, "box")
+    cylinder = partialmethod(add, "cylinder")
+    ring = partialmethod(add, "ring")
+
     def swarm(self, shape, positions, rotation=None, scale=1, color="#ffffff", *, name=None,
               seed=0, count=None, tube=.035, **material):
-        """Draw one shape at N positions. Rotation, scale, color and emission can vary per copy.
+        """Draw one static mesh at N XYZ positions in metres. Use N×3×3 rotations (studio.swarm.turns takes radians),
+        scalar or XYZ scales, hex or N×3 linear RGB. Color and emission can vary per copy.
         `data` hands up to four numbers of your own for each copy to the hooks, as data.x to data.w, and lights nothing.
         When copies come and go, `ids` with a whole number for each tells which is which, and keeps fast motion fast."""
         key = name or f"item{len(self.meshes)}"
@@ -213,6 +222,7 @@ class Stage:
         return crowd
 
     def mesh(self, vertices, faces, *args, **kwargs):
+        """Triangles from XYZ vertices in metres and zero-based index triples, front counterclockwise. Then the arguments of s.add after shape."""
         return self.add(triangles(vertices, faces), *args, **kwargs)
 
     def fresh(self, name, parts):
@@ -224,7 +234,7 @@ class Stage:
 
     def person(self, pos=(0,0,0), *, color="#286776", heading=0, name=None,
                seed=0, shadow=True, tag=0, **settings):
-        """Generate one articulated adult. Local forward is -Y, heading is degrees."""
+        """Generate one articulated adult. 1.75 m tall, feet at pos, facing -Y. Heading 90 faces +X. Walk and run travel unless in_place=True."""
         from .person import Person, rig
         from .schema import PERSON, SEED, validate, check_performance, Problem
         settings = {k: v.item() if isinstance(v, np.generic) else v for k,v in settings.items()}
@@ -340,7 +350,7 @@ class Stage:
     def text(self, text, pos=(0,0,0), size=1, font="Helvetica Neue Bold", *, depth=.12, bevel=.012, align="center",
              spacing=0, line=1.25, letters=False, heading=0, rot=(0,0,0), name=None, **look):
         """Stand solid letters in the scene, in any font on this computer by its name. `size` is the height of a capital
-        in metres. `depth`, `bevel` and `spacing` are shares of it. Every "\\n" starts a line, `line` font sizes further
+        in metres. Letters stand at pos facing -Y. `depth`, `bevel` and `spacing` are shares of it. Every "\\n" starts a line, `line` font sizes further
         down. `look` is what s.add takes: color, roughness, metallic, emission, shadow, tag. `letters=True` returns a
         list with one object for each letter, turning around its own middle, already where it belongs."""
         from .letters import singles, solid
@@ -360,7 +370,7 @@ class Stage:
 
     def picture(self, source, pos=(0,0,0), width=1, glow=0, *, start=0, speed=1, height=None, corner=0, depth=.004, heading=0, rot=(0,0,0),
                 roughness=.55, metallic=0, name=None, shadow=True, tag=0, traced=True):
-        """Stand a picture in the scene, the middle of its lower edge at `pos`: a PNG or JPEG by its path, a Pillow
+        """Stand a picture in the scene, facing -Y, the middle of its lower edge at `pos`: a PNG or JPEG by its path, a Pillow
         image or a uint8 array of RGB or RGBA. A movie plays, from its second `start`, again and again. Lengths are
         metres and the height follows from the picture. The scene lights it like a print. `glow` makes it a screen, and
         1 shows it about as bright as it is."""
@@ -374,6 +384,8 @@ class Stage:
         return self.add("box", color, (0,0,z-.05), (size,size,.05), name=name, **look)
 
     def water(self, z=0, size=120, color="#072439", **kwargs):
+        """A square of rippling water centred on X=Y=0, size metres across at z. One height per shot.
+        Set roughness=.12 for a wet mirror floor."""
         self.scene.reflection_z = z
         return self.add("box", color, (0, 0, z-.05), (size, size, .05),
                         reflection=1, shadow=False, **kwargs)
