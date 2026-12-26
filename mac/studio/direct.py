@@ -577,10 +577,15 @@ class Stage:
 
     def city(self, pos=(0,0,0), size=None, height=None, *, town=None, seed=0, traffic=1, people=1, wet=False, snow=False, square=False, blocks=None, name=None, tag=0):
         """A city in metres from pos. Streets run along x=0 and y=0. Look from (0,-46,2.1) to (0,0,6).
+        Grow town="harbour" or town={"like":"hill","years":40,"ruler":.5}. Try describe town harbour.
+        Give reasons={"well":[0,0]}, gates={"pass":[0,100]}, population=240, wealth=1 or periods={"80":"brick"}.
+        Weight a line with reasons={"quay":{"at":[[-20,0],[20,0]],"weight":2}}. Set ruler from 0 for paths to 1 for a grid, or add spokes=7.
+        Ground can also be a function of x and y. Paint plots with through=[{"line":[[-30,0],[30,0]],"set":{"style":"brick"}}].
         Try town="village" or town={"style":"adobe","streets":{"bay":[[-40,0],[0,5],[40,0]]}}.
         Describe town village for a row. Width, kerb, lamps, trees, trams, canal, radial, winding and rows shape its streets.
         Give flow="cart" or {"like":"boat","street":"bay","speed":2}, walkers={"who":"winter"} or years=-40 for abandonment.
         Ground names an earlier terrain or mesh. Use extend for the run past the plots, water for sea level, shore=["pier",""] or edge=["barn",""].
+        Try describe flow bicycle. Give pedals as crank Y, height, radius and travel per turn in metres.
         A street's left bank is bay+, its first plot bay+0. Give a town or lot sign=["lantern"] or stack=["shed"].
         A low or dim sun lights the rooms and shops. Wet streets reflect them. Snow leaves the trees bare and settles on their branches.
         With square=True (size at least 196) build on the middle block at z=.16. Streets run half a block
