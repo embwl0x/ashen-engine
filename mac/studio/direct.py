@@ -393,8 +393,13 @@ class Script:
                          "MOVE": "float tag = CORE_TAG(o.turn[2].w); float3 local = float3(o.points[i]);"}.get(name, "")
                 if name == "POST":
                     extra = "float2 uv = (float2(xy)+.5f)/view.viewportAndFlags.xy;"
-                body = "{ float t=view.zenithAndTime.w; " + extra + "\n" + body + "\n}"
-            shader = shader.replace("// ASHEN_" + name, f'\n#line 1 "{name}"\n{body}\n#line 1 "Core.metal"')
+            opens, closes = (re.sub(r"//.*|/\*[\s\S]*?\*/", "", body).count(c) for c in "{}")
+            # The compiler only notices a missing brace far below, so what follows then says where to look.
+            after = "Core.metal" if opens == closes else f"Core.metal after {name}, which opens {opens} {{ and closes {closes}"
+            body = f'\n#line 1 "{name}"\n{body}\n'
+            if name != "COMMON":
+                body = "\n{ float t=view.zenithAndTime.w; " + extra + body + "}"
+            shader = shader.replace("// ASHEN_" + name, f'{body}\n#line 1 "{after}"')
         if any(re.search(r"\bclear\b", module.get(name) or "") for name in ("MATERIAL", "SURFACE")):
             shader += "\n// ASHEN_VEILED\n"                      # the host draws the depth of what light can pass through with care
         return shader.encode()
@@ -425,9 +430,13 @@ class Script:
 
     def frame(self, time):
         stage = Stage(time, self.data["duration"], self.grip)
-        with redirect_stdout(sys.stderr):
-            self.build(stage, time)
-            stage.focused()
+        try:
+            with redirect_stdout(sys.stderr):
+                self.build(stage, time)
+                stage.focused()
+        except Exception as problem:
+            problem.second = round(float(time), 4)           # a shot can be fine at one moment and not at another
+            raise
         self.meshes = stage.meshes
         self.triangles = sum(triangle_count(o.mesh)*getattr(o,"count",1) for o in stage.scene.objects)
         # A far that somebody chose stays. The usual one makes room for a large scene.

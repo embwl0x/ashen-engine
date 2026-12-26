@@ -85,5 +85,5 @@ Deliver the returned `file` and keep the mix for edits. For a Studio render, `fi
 
 1. For a film, follow `do` until `ready` is true and look at the sheet yourself. For a single shot, inspect the six-frame board before export. Preview important moments with `--at` in seconds, several at once with commas between them. Edit a moving property’s track when it overrides a static value.
 2. Repeat quality flags and `--fps` on each draw. Use `--size` on preview and render, and `--codec` only on render. [4K60 example](STUDIO.md#a-4k60-shot) · [Presets](STUDIO.md#choosing-render-quality)
-3. Check exit status or MCP `isError`. Use `path` and `message` to repair errors. Pass the returned JSON revision to subsequent calls.
+3. Check exit status or MCP `isError`. Use `path` and `message` to repair errors. For Python, `file` and `line` say where it really failed. [All fields](STUDIO.md#when-something-fails) Pass the returned JSON revision to subsequent calls.
 4. [Verify the take](STUDIO.md#verify-a-take). Return the movie, editable source location, duration, dimensions, playback rate and audio status. Distinguish internal and output resolution. Keep takes local unless the user asks to share them.

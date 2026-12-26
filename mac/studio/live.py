@@ -17,7 +17,7 @@ import numpy as np
 FOLDER = Path(__file__).resolve().parents[2]/"takes"/".live"
 EVERY, SHARE, LONG = .4, .02, 1920           # seconds between two looks, the part of the time they may take, and the longer side of the picture
 PAST = 300                                   # pictures that stay
-RAN = set()                                  # what every Python shot of this process says
+RAN = {}                                     # what every Python shot of this process says, and the file it is in
 
 
 def alive(pid):
@@ -73,7 +73,7 @@ def script(file):
 
 def ran(file, text):
     """Note that a Python shot ran here because somebody asked for it. Only then does going closer run it again."""
-    RAN.add(sha256(text).digest())
+    RAN.setdefault(sha256(text).digest(), file)
     if file is None:                             # it came in through a pipe
         return
     try:

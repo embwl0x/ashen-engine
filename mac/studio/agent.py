@@ -4,6 +4,7 @@ import base64
 from difflib import get_close_matches
 from hashlib import sha256
 from io import BytesIO
+from itertools import groupby
 import json
 import os
 from pathlib import Path
@@ -20,7 +21,7 @@ from .ask import ask, method, methods, missing, names, shot
 from .audio import soundtrack
 from . import film as films, sound
 from .direct import Script
-from .live import Live, heard
+from .live import RAN, Live, heard
 from .notice import look, seen
 from .quality import PRESETS, CODECS, OPTIONS, feature_report
 from .render import ROOT, TAKES, SIZE, dimensions, render
@@ -29,6 +30,7 @@ from .schema import SCENE, OBJECT, WAY, PERSON, ANIMATED, PERFORMANCE, Problem, 
 from .update import again, changed, notice, use
 
 STORE = TAKES/"scenes"
+ENGINE = [Path(k).resolve() for k in (*(ROOT/k for k in ("mac", "linux", "gpu", "Ashen Core", "Ashen Bridge")), sys.prefix, sys.base_prefix)]
 REVISION = r"^[a-f0-9]{20}$"
 SECOND = r"^(\d+(\.\d*)?|\.\d+)$"
 TIMED = ("cuts", "speech", "pushes")                # lists of {"at": second}
@@ -441,16 +443,62 @@ def act(action, params, script=None, *, local=False, film=None, backend=None, wa
     return out
 
 
+def own(file):
+    """Whether a file belongs to a shot, not to the engine or to Python."""
+    return file == "<shot.py>" or os.path.isabs(file) and not any(Path(file).resolve().is_relative_to(place) for place in ENGINE)
+
+
+def way_in(exc):
+    """The lines of a shot and of what it imports that led to an error, as (file, line, function, code), the shot first."""
+    while exc:
+        lines = [(f.filename, f.lineno, f.name, f.line or "") for f in traceback.extract_tb(exc.__traceback__) if own(f.filename)]
+        if isinstance(exc, SyntaxError) and exc.filename and own(exc.filename):
+            lines.append((exc.filename, exc.lineno, "", (exc.text or "").strip()))
+        if lines:
+            return lines
+        exc = exc.__cause__
+    return []
+
+
+def in_hook(message):
+    """Which line of a shot's own Metal the compiler stumbled over, and where that line is written."""
+    if lost := re.search(r"Core\.metal after (\w+), which (opens \d+ \{ and closes \d+)", message):
+        return {"hook": lost[1], "message": f"{lost[1]} {lost[2]}, so the rest of the shader does not compile"}
+    if not (found := re.search(r"^([A-Z]+):(\d+):\d+: error: .*\n(.*)", message, re.M)):
+        return {}
+    hook, line, code = found[1], int(found[2]), found[3].strip()
+    out, places = {"hook": hook, "hook_line": line, "code": code}, []
+    files = {str(f) for f in (*RAN.values(), *(getattr(m, "__file__", None) for m in list(sys.modules.values()))) if f}
+    for file in sorted(f for f in files if f.endswith(".py") and own(f)):
+        try:
+            text = Path(file).read_text().split("\n")
+        except (OSError, ValueError):
+            continue
+        # Code that is there twice is the one whose text begins as many lines above, beside the name of the hook.
+        places += [(k >= line and hook in text[k-line], file, k) for k, one in enumerate(text, 1) if one.strip() == code]
+    places = [p for p in places if p[0]] or places
+    return {"file": places[0][1], "line": places[0][2], **out} if len(places) == 1 else out
+
+
 def failure(exc):
-    result = {"error": type(exc).__name__, "path": getattr(exc, "path", "$"), "message": str(exc)[:3000]}
-    for frame in reversed(traceback.extract_tb(exc.__traceback__)):
-        if frame.filename.endswith(".py") and Path(frame.filename).parent != Path(__file__).parent:
-            if frame.name == "build" or frame.name == "<module>":
-                result["line"] = frame.lineno
-                used = re.search(r"\bs\.(\w+)\(",frame.line or "")
-                if used and used[1] in methods() and isinstance(exc,(TypeError,ValueError)):
-                    result["use"] = {k:v for k,v in method(used[1]).items() if k in ("call","example")}
-                break
+    result = {"error": type(exc).__name__, "path": getattr(exc, "path", None) or "$", "message": str(exc)[:3000]}
+    if isinstance(exc, (NameError, AttributeError, ImportError)):         # with what Python thinks was meant
+        result["message"] = "".join(traceback.format_exception_only(exc)).partition(": ")[2].strip()[:3000] or result["message"]
+    if hasattr(exc, "second"):
+        result["at"] = exc.second
+    if lines := way_in(exc):
+        file, line, _, code = lines[-1]
+        result.update(file=file, line=line, **({"code": code} if code else {}))
+        home = os.path.dirname(lines[0][0])
+        told = [f"{os.path.relpath(f, home) if home and Path(f).is_relative_to(home) else f}:{n}{' in '+name if name else ''}: {text}" for f, n, name, text in lines]
+        told = [one+(f" ({n} times)" if n > 1 else "") for one, same in groupby(told) if (n := len(list(same)))]
+        if len(told) > 1:
+            result["chain"] = told if len(told) < 9 else [*told[:3], f"{len(told)-7} more", *told[-4:]]
+        used = re.search(r"\bs\.(\w+)\(", code)
+        if used and used[1] in methods() and isinstance(exc,(TypeError,ValueError)):
+            result["use"] = {k:v for k,v in method(used[1]).items() if k in ("call","example")}
+    elif isinstance(exc, RuntimeError):
+        result.update(in_hook(result["message"]))
     return result
 
 

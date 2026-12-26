@@ -110,6 +110,18 @@ Give `preview` up to 12 seconds with commas between them. The scene is made read
 
 A dry run of `preview` or `board` builds every moment it would draw, compiles the shader hooks and stops there. It answers with the error, or with `moments`: how many `objects`, `copies` and `triangles` stand in the scene at each second, and the five `heaviest` by name. Names come from `name=` in Python, so give one to whatever is large. A dry run of `render` returns the plan alone.
 
+### When something fails
+
+The answer is one JSON object with `error`, `path` and `message`. An error in a Python shot also has:
+
+| Field | Meaning |
+| --- | --- |
+| `file`, `line`, `code` | Where it went wrong, also when that is in a module the shot imports |
+| `chain` | The way there from the shot, a line for each call. Left out when there is just one |
+| `at` | The second that was being built |
+| `use` | How to call the method of `s` on that line |
+| `hook`, `hook_line` | For [custom Metal](#custom-metal), which string and which line of it. `file` and `line` say where that text is written, when it is found in one place |
+
 ### What a viewer would notice
 
 Ashen looks through the whole shot for you. `validate`, `inspect`, `preview` and `board` answer with `found` when something stands out. Each entry has `what` it is, how to `fix` it and `at`, a second to look at:

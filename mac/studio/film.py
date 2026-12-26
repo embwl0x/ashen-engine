@@ -806,7 +806,7 @@ def crew(film, pieces, log, progress):
                             break
                         if "failed" in answer:
                             wrong = answer["failed"]
-                            raise Problem(f"shot {piece.shot}", wrong["message"]+(f" (line {wrong['line']})" if "line" in wrong else ""))
+                            raise Problem(f"shot {piece.shot}", wrong["message"]+(f" ({Path(wrong['file']).name} line {wrong['line']})" if "file" in wrong else ""))
                         with lock:
                             tempo.append((piece.frames, answer["seconds"], time.time()))
                             progress(piece, tempo)
