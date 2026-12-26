@@ -1235,7 +1235,7 @@ void main() {
     vec3 n = normalize(vNormal);
     vec3 eyeVector = coreLocalEye() - vCameraPoint;
     vec3 v = normalize(eyeVector);
-    bool smoke = ASHEN_CITY == 0 && ASHEN_GROW == 0 && vFinish.z > 1.5;
+    bool smoke = ASHEN_CITY == 0 && ASHEN_GROW == 0 && ASHEN_MATTER == 0 && vFinish.z > 1.5;
     if (smoke) {
         // Resolve overlapping puffs by stochastic coverage. Stable screen
         // noise avoids reseeding between frames. Film integrates the layers.
@@ -1249,7 +1249,7 @@ void main() {
     float roughness = figure ? .57 : vFinish.x;
     float metalness = figure ? 0.0 : vFinish.y;
     float emission = vEmission;
-    float variation = (smoke ? 0.0 : max(0.0, vFinish.z)) * (
+    float variation = (smoke || vFinish.z>1.5 ? 0.0 : max(0.0, vFinish.z)) * (
         .55 * (coreGrain(p * 2.5) - .5) * (1.0 - smoothstep(.4, 1.4, footprint * 2.5)) +
         .38 * (coreGrain(p * 18.0) - .5) * (1.0 - smoothstep(.4, 1.4, footprint * 18.0)));
     vec3 base = vAlbedo * (1.0 + variation);
@@ -1357,8 +1357,13 @@ void main() {
 #if ASHEN_MATTER
     float span = max(length(px),length(py))*.76;
     float edge = saturate(length(fwidth(n))*.019/max(span,1e-6))+.84*(1.0-smoothstep(.01,.49,p.z));
+#if ASHEN_LAND
+    Matter rock = Matter(vec3(.22),vec3(0),0.,.72,0.,vec2(0),vec3(0));
+    rock = outcrop(rock,metres,span,vLocal*base,vFinish.z,grainRadius,n.z);
+#else
     Matter rock = strata(metres,span,recipe,data,base,n.z,edge);
-    rock = deposits(rock,metres,span,vLocal*base,vFinish.z,grainRadius,mirrorMode>0.0 ? p.z-view.eyeAndPlane.w : 1.0,view.zenithAndTime.w,saturate((.7-vFinish.x)/.34),n.z);
+    rock = deposits(rock,metres,span,vLocal*base,vFinish.z,grainRadius,mirrorMode>0.0 ? p.z-view.eyeAndPlane.w : 1.0,view.zenithAndTime.w,saturate((.7-vFinish.x)/.34));
+#endif
     base = rock.color; aglow += rock.glow;
     roughness = clamp(roughness+rock.rough-.55,.05,1.0);
     metalness = max(metalness,rock.metal);

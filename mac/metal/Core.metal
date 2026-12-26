@@ -3336,39 +3336,42 @@ inline float3 reliefNormal(float3 n, float3 x, float3 y, float2 h) {
     float3 g = (u*h.x+v*h.y)*sign(det)/max(abs(det),1e-16f);
     return normalize(n-g*rsqrt(1.f+dot(g,g)*.72f));
 }
+inline Matter outcrop(Matter m, float3 p, float span, float3 dye, float area, float radius, float up) {
+    float3 x = dfdx(p), y = dfdy(p);
+    // Bedding cuts across the joints. A gully shelters snow down past the snow line.
+    float soil = saturate(radius-1.f);
+    float3 strata = float3(p.xy,p.z+.17f*p.x-.07f*p.y);
+    float fold = bed(strata*float3(.001f,.001f,.004f),span*.004f);
+    float band = bed(strata*float3(.003f,.003f,.041f)+fold,span*.041f);
+    float3 wall = p*float3(1.f,1.f,.34f)+float3(.16f,-.24f,0.f)*p.z;
+    float4 crack = bedSlope(wall*.009f,span*.009f);
+    float4 chip = bedSlope(wall*.043f+.6f*crack.x,span*.043f);
+    float4 grit = bedSlope(wall*.19f+.6f*chip.x,span*.19f);
+    float seam = crack.x+.48f*chip.x+.26f*grit.x;
+    float ledge = smoothstep(.022f,.18f,abs(seam));
+    float3 g = sign(seam)*(.62f*crack.yzw+.46f*chip.yzw+.36f*grit.yzw);
+    float flakes = bed(wall*.62f,span*.62f)+bed(wall*2.7f,span*2.7f);
+    float4 split = bedSlope(wall*.081f+chip.x,span*.081f);
+    float rift = split.x+.37f*grit.x+.16f*flakes;
+    float hold = up+.27f*band-.26f*seam+.17f*rift+.08f*fold;
+    g += sign(rift)*split.yzw+.28f*grit.yzw;
+    g.z *= .41f;
+    float snow = smoothstep(.64f,.81f,hold+.105f*(area-3.f))*smoothstep(2.48f,3.44f,area+.28f*band-.31f*seam);
+    float stain = .83f+.42f*fold+.35f*band+.21f*seam+.47f*grit.x;
+    float face = mix(.87f,1.08f,ledge)*(.71f+.42f*smoothstep(.007f,.057f,abs(rift))+.49f*flakes);
+    m.color = mix(dye*max(.19f,stain)*mix(face,1.f+.57f*flakes,soil)*(.67f+1.58f*m.color),
+                  float3(.8f,.875f,.99f)*(.87f+.26f*seam+.14f*band),snow);
+    // Long shadows on the valley floor must follow the slope, not the grain of a cliff.
+    m.slope = (m.slope+float2(dot(x,g),dot(y,g))*.46f)*(1.f-.94f*soil)*(1.f-.86f*snow);
+    return m;
+}
+
 // Slide a window over fixed world octaves. A drift becomes a fleck long before it disappears.
-inline Matter deposits(Matter m, float3 p, float span, float3 dye, float area, float radius, float tide, float time, float damp, float up) {
+inline Matter deposits(Matter m, float3 p, float span, float3 dye, float area, float radius, float tide, float time, float damp) {
     float3 x = dfdx(p), y = dfdy(p);
     if (area<=0.f && radius<=0.f) return m;
     float3 axis = float3(.424264f,.565685f,.707107f);
     float3 q = p-2.f*axis*dot(p,axis);
-    if (area>1.f) {
-        // Bedding cuts across the joints. A gully shelters snow down past the snow line.
-        float soil = radius-1.f;
-        float3 strata = float3(p.xy,p.z+.17f*p.x-.07f*p.y);
-        float fold = bed(strata*float3(.001f,.001f,.004f),span*.004f);
-        float band = bed(strata*float3(.003f,.003f,.041f)+fold,span*.041f);
-        float3 wall = p*float3(1.f,1.f,.34f)+float3(.16f,-.24f,0.f)*p.z;
-        float4 crack = bedSlope(wall*.009f,span*.009f);
-        float4 chip = bedSlope(wall*.043f+.6f*crack.x,span*.043f);
-        float4 grit = bedSlope(wall*.19f+.6f*chip.x,span*.19f);
-        float seam = crack.x+.48f*chip.x+.26f*grit.x;
-        float ledge = smoothstep(.022f,.18f,abs(seam));
-        float3 g = sign(seam)*(.62f*crack.yzw+.46f*chip.yzw+.36f*grit.yzw);
-        float flakes = bed(wall*.62f,span*.62f)+bed(wall*2.7f,span*2.7f);
-        float4 split = bedSlope(wall*.081f+chip.x,span*.081f);
-        float rift = split.x+.37f*grit.x+.16f*flakes;
-        float hold = up+.27f*band-.26f*seam+.17f*rift+.08f*fold;
-        g += sign(rift)*split.yzw+.28f*grit.yzw;
-        g.z *= .41f;
-        float snow = smoothstep(.64f,.81f,hold+.105f*(area-3.f))*smoothstep(2.48f,3.44f,area+.28f*band-.31f*seam);
-        float stain = .83f+.42f*fold+.35f*band+.21f*seam+.47f*grit.x;
-        float face = mix(.73f,1.14f,ledge)*(.46f+.64f*smoothstep(.007f,.057f,abs(rift))+.65f*flakes);
-        m.color = mix(dye*max(.19f,stain)*mix(face,1.f+.57f*flakes,soil)*(.67f+1.58f*m.color),
-                      float3(.8f,.875f,.99f)*(.87f+.26f*seam+.14f*band),snow);
-        m.slope = m.slope*(1.f-.88f*snow)+float2(dot(x,g),dot(y,g))*(1.f-.61f*soil)*(1.f-.82f*snow);
-        return m;
-    }
     if (area<0.f) {
         // Same farmsteads as parcels(). Filter the drill separately from the field.
         float2 a = p.xy/-area;
@@ -3892,7 +3895,11 @@ fragment CoreSurfaceResult coreSurface(CoreVaryings in [[stage_in]],
     float span = max(length(px),length(py))*.76f;
     float edge = saturate(length(fwidth(n))*.019f/max(span,1e-6f))+.84f*(1.f-smoothstep(.01f,.49f,p.z));
     Matter rock = strata(in.metres,span,in.recipe,data,base,n.z,edge);
-    rock = deposits(rock,in.metres,span,in.deposit.rgb*base,in.deposit.w,in.grainRadius,mirrorMode>0.f ? p.z-view.eyeAndPlane.w : 1.f,view.zenithAndTime.w,saturate((.7f-in.finish.x)/.34f),n.z);
+    if (in.deposit.w>1.f) {
+        float3 face = normalize(cross(px,py));
+        n = normalize(mix(n,face*sign(dot(face,n)),.37f*(1.f-smoothstep(.54f,.88f,n.z))));
+        rock = outcrop(rock,in.metres,span,in.deposit.rgb*base,in.deposit.w+2.f*view.climate.w,in.grainRadius,n.z);
+    } else rock = deposits(rock,in.metres,span,in.deposit.rgb*base,in.deposit.w,in.grainRadius,mirrorMode>0.f ? p.z-view.eyeAndPlane.w : 1.f,view.zenithAndTime.w,saturate((.7f-in.finish.x)/.34f));
     if (ASHEN_SOLAR && (in.recipe&31)==14) {
         rock.color = mix(base*float3(.793f,.706f,.55f),rock.color,.3f);
         rock.slope *= .4f;

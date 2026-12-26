@@ -646,7 +646,7 @@ class Shot:
             scene._static_token = frozen._static_token
         else:
             self.stand(scene, p, time, wind, camera=camera)
-            if self.covers or any(hasattr(o.mesh,"forest") for o in scene.objects) or any("made" in m for m in p["materials"].values()):
+            if self.covers or any(getattr(o.material,"made",None) for o in scene.objects):
                 from .grow import cover
                 cover(scene,self.meshes,self.covers,self.sites,camera["eye"],camera.get("fov",45),getattr(self,"piece_detail",None))
         if self.actions:
@@ -745,7 +745,8 @@ class Shot:
                 look = materials.get(item.get("material"),Surface("#ffffff"))
                 if "glow" in item: look = replace(look,emission=item["glow"])
             elif item["shape"]=="land":
-                look = materials.get(item.get("material")) or Surface(made="rock",roughness=.7)
+                look = materials.get(item.get("material"))
+                if not look or not look.matter: look = Surface(made="rock",roughness=.7)
             else:
                 look = materials[item["material"]]
             if item["shape"] == "place":

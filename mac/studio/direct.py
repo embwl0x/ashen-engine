@@ -279,6 +279,7 @@ class Stage:
         Profile pairs give distance in radii and height in shares. With mix=True blend from height to the old surface.
         Give fn(x,y) on arrays or picture for height. Ask land.at(x,y) for height, slope, normal, soil, dampness and flow."""
         from .land import land
+        if not self.sky and not self.climate: self.light(time=10)
         eye,pixels,fov = getattr(self,"lenses",{}).setdefault(("land",name),(self.view.eye,getattr(self,"pixels",1080),self.view.fov))
         mesh = land(kind,eye=eye,pixels=pixels,fov=fov,**fields)
         self.add(mesh,name=name,made="rock",roughness=.7)

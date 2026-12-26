@@ -771,6 +771,7 @@ def cover(scene, names, requests, cache, eye=None, fov=45, pixels=None):
     from .swarm import Swarm
     labeled = [*names, *(getattr(o,"owner",None) for o in scene.objects[len(names):])]
     objects = list(scene.objects)
+    extras = []
     def find(name):
         indices = [i for i,k in enumerate(labeled) if k and (k==name or k.startswith(name+"."))]
         if not indices: raise Problem("cover", f"Nothing called {name}. Give the name of an object")
@@ -781,11 +782,22 @@ def cover(scene, names, requests, cache, eye=None, fov=45, pixels=None):
     explicit = {opts["on"] for _,opts in work}
     for name,o in zip(labeled,objects):
         made = getattr(o.material,"made",None)
-        if hasattr(o.mesh,"forest"):
-            if o.mesh.forest and name not in explicit:
-                trees = copy(o.mesh.grove())
-                trees.owner,trees.part = name,"forest"
-                scene.objects.append(trees)
+        if hasattr(o.mesh,"grove") and name not in explicit:
+            if o.mesh.stream:
+                from .scene import Surface
+                water = copy(o)
+                water.mesh,water.material = o.mesh.stream,Surface("#245561",roughness=.18)
+                water.owner,water.part,water.casts_shadow = name,"river",False
+                extras.append(water)
+            for i,kind in enumerate(o.mesh.plants):
+                if not kind: continue
+                group = copy(o.mesh.grove(i))
+                group.owner,group.part = name,"forest" if not i else f"underfoot.{i-1}"
+                if o.position.any() or not np.array_equal(o.transform,np.eye(3)):
+                    group.records = group.records.copy()
+                    group.records[:,3:12:4] = group.records[:,3:12:4]@o.transform.T+o.position
+                    group.placed(np.broadcast_to(o.transform,(group.count,3,3)),np.eye(4))
+                extras.append(group)
             continue
         if made is None or not name or name in explicit or hasattr(o,"records"): continue
         if getattr(o,"floor",False) or name in ("land","floor") or getattr(o,"studio_primitive",(None,))[0]=="terrain":
@@ -945,6 +957,7 @@ def cover(scene, names, requests, cache, eye=None, fov=45, pixels=None):
                 many.owner,_,part = labeled[i].rpartition(".layer")
                 many.part = "layer"+part
             scene.objects[i] = many
+    scene.objects.extend(extras)
 
 
 @lru_cache(maxsize=16)

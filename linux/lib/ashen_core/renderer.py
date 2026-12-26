@@ -828,7 +828,8 @@ class Renderer:
             if vertex is None:
                 vertex, fragment = (PROGRAMS | EXTRA)[name.split()[0]]
             defines = self._defines | dict(ASHEN_PAINT="paint" in name, ASHEN_MANY=name == "air" and self._samples > 1, ASHEN_TINT=name == "tint")
-            defines["ASHEN_MATTER"] = name == "surface matter"
+            defines["ASHEN_MATTER"] = name in ("surface matter","surface land")
+            defines["ASHEN_LAND"] = name == "surface land"
             defines["ASHEN_GROW"] = name.endswith(" grow")
             defines["ASHEN_CITY"] = name == "surface city"
             if name == "surface glass":
@@ -1255,6 +1256,11 @@ class Renderer:
                                    paint=paint_keys, paints=paints, palette=palette, palette_keys={k for _, k in palette.values()},
                                    caster_paint=caster_paint, spheres=spheres, sun=sun,
                                    solid=casts & ~tints, tints=tints, shades=casts & (clear < .5))
+        # Land supplies the rock colour. Leave the full material library out of this pass.
+        geometry.land = None
+        if matter and any(hasattr(item.mesh,"grove") for item,_ in items):
+            geometry.land = geometry.matter & np.repeat([hasattr(item.mesh,"grove") for item,_ in items],counts)
+            geometry.matter &= ~geometry.land
         geometry.errors = _position_errors(items[:len(moving)], each, vertices)
         geometry.batches = batches
         geometry.corrected = geometry.errors is not None or any(b.corrected for b in batches)
@@ -1442,7 +1448,7 @@ class Renderer:
             if geometry.errors is not None:
                 correction.append((own(ctx.buffer(geometry.errors)), "3f", "pointError"))
             content = [(buffer, layout, *names)] + correction
-            for name, mask in (("surface city",geometry.city), ("surface matter",geometry.matter),
+            for name, mask in (("surface city",geometry.city), ("surface land",geometry.land), ("surface matter",geometry.matter),
                                ("surface grow",geometry.grow), ("caster grow",geometry.grow)):
                 if mask is not None:
                     self._vaos[name] = own(ctx.vertex_array(self._program(name), content, skip_errors=True))
@@ -1553,7 +1559,7 @@ class Renderer:
             chosen = chosen & ~geometry.grow
             if bridgeable is not None: bridgeable = bridgeable & ~geometry.grow
         if name.startswith("surface"):
-            for program, mask in (("surface city",geometry.city), ("surface matter",geometry.matter)):
+            for program, mask in (("surface city",geometry.city), ("surface land",geometry.land), ("surface matter",geometry.matter)):
                 if mask is None: continue
                 for first, count in _runs(chosen & mask, geometry.starts, geometry.sizes):
                     self._vaos[program].render(vertices=count, first=first)
@@ -1905,7 +1911,7 @@ class Renderer:
         def draw_view(target, size, values, mirror, chosen, *, seen=0, fresh=True, name="surface"):
             target.use()
             self.view_buffer.write(values.tobytes())
-            for k in ("sky", "surface", "surface paint", "surface glass", "surface city", "surface matter", "surface grow"):
+            for k in ("sky", "surface", "surface paint", "surface glass", "surface city", "surface land", "surface matter", "surface grow"):
                 if k in programs:
                     _set(programs[k], "targetSize", size)
                     _set(programs[k], "seen", seen)
@@ -1936,7 +1942,7 @@ class Renderer:
             target.use()
             self.view_buffer.write(values.tobytes())
             self.view_buffer.bind_to_uniform_block(0)
-            for k in (name, "surface city", "surface matter", "surface grow"):
+            for k in (name, "surface city", "surface land", "surface matter", "surface grow"):
                 if k in programs:
                     _set(programs[k], "targetSize", size)
                     _set(programs[k], "seen", 0)
@@ -1949,7 +1955,7 @@ class Renderer:
             target.depth_mask = True
             ctx.enable_only(gl.DEPTH_TEST)
             _set(programs[name], "shining", 0)
-            for k in ("surface city", "surface matter", "surface grow"):
+            for k in ("surface city", "surface land", "surface matter", "surface grow"):
                 if k in programs: _set(programs[k], "shining", 0)
 
         # Trace a missed reflection into one panorama. Drawing every orbit inside every

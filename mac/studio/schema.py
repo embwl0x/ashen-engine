@@ -418,9 +418,9 @@ MOTORS = ("car","taxi","van","bus")
 PAIR = array({"type":"number"},2,2)
 FORM = record(dict(at=PAIR,path=series(PAIR,2),profile=series(PAIR,2),mix={"type":"boolean"},radius=POSITIVE,height={"type":"number"},bend={"type":"number"}))
 LAND = either("Try alps or a row. Describe land alps for the fields in metres.",WORD,record(dict(like=WORD,
-    **dict.fromkeys("reach scale relief angle rough rain ice frost wind trees snow sea step spacing detail rise".split(),{"type":"number"}),
+    **dict.fromkeys("reach scale relief angle rough rain ice frost wind trees snow sea step spacing detail rise rivers".split(),{"type":"number"}),
     rock=HEX,grass=HEX,wood=HEX,forest=either("A plant or false",WORD,GROW,{"type":"boolean","enum":[False]}),
-    forms=series(FORM),center=PAIR,picture=series(series(UNIT,2),2))))
+    forms=series(FORM),underfoot=series(PLANT["kind"]),center=PAIR,picture=series(series(UNIT,2),2))))
 OBJECT = {"land":LAND,**TRANSFORM, **PLANT, "ground":GROUND, "cover":COVER, "material": {"type": "string", "pattern": ID},
           "copies": {"anyOf":[COPIES, array(COPIES,1,3)], "description":"Say a thing once and how it repeats: {\"count\": 7, \"step\": [0, 3.4, 0]} is a row, {\"count\": 12, \"around\": [0, 0, 0]} a ring, {\"count\": 40, \"along\": [[6, 0, 0], [6, 9, 0]]} a path. The first copy, 0, stands as written. A list repeats again what the one before made: a row of rows is a grid. Hundreds cost little."},
           "except": {**mapping({"anyOf":[{"type":"object"},{"type":"boolean","enum":[False]}],"description":"Fields for this copy, or false to leave it out"},128,r"^\d+(\.\d+)*$"), "description":"Override position, heading, do, cast or toward for one crowd member. For copies give object fields, by number from 0: {\"3\": {\"material\": \"red\"}, \"5\": false}. false leaves a copy out. In a list of copies the number is 2.0, the last way last. Write a copy as if it were the first one. Tracks move one copy as objects.NAME.3.position."},
