@@ -54,6 +54,8 @@ OWN = {"u": ("How far the shot has come, from 0 at its start to 1 at its end.", 
        "meshes": ("Every mesh so far by the name of its object.", 'points = s.meshes["planet"].positions')}
 # What a shot imports for itself: where it lives, what it is for, its calls and a shot that works.
 HELPERS = {
+    "studio.body": ("Measured people in smooth suits. Try describe body athlete.", ("body","stride","Body.pose","Body.draw","Body.join","Body.distance"),
+                    'from studio.body import body\nDURATION = 3\nb = body("athlete",head=True)\ndef build(s,t):\n    s.camera((1,-4,1),(0,0,.95),31)\n    b.pose(t/1.04,walk=True).draw(s)'),
     "studio.cloth": ("Cloth and strands that hang, blow in the wind and slide over bodies. Simulated once, then posed at any time.",
                      ("sheet", "weave", "triangles", "Cloth", "Cloth.record", "Fabric", "Fabric.mesh"), """from functools import cache
 import numpy as np
@@ -461,7 +463,11 @@ def ask(question, most=4):
     """The best answers to a question in plain words."""
     from .urban import STYLES, TOWNS, ROOFS, PARTS, DISTRICTS, SIGNS, STACK
     from .traffic import FLOW
-    books = dict(building=STYLES,town=TOWNS,roof=ROOFS,part=PARTS,block=DISTRICTS,sign=SIGNS,stack=STACK,flow=FLOW)
+    from .body import PEOPLE, GRIP, kit
+    if question in ("body","studio.body"):
+        from .schema import PHYSIQUE
+        return dict(helper("studio.body"),schema=PHYSIQUE,rows=PEOPLE,grips=GRIP,bones=kit().bones)
+    books = dict(body=PEOPLE,grip=GRIP,building=STYLES,town=TOWNS,roof=ROOFS,part=PARTS,block=DISTRICTS,sign=SIGNS,stack=STACK,flow=FLOW)
     where,_,key = question.lower().replace("."," ").partition(" ")
     for title,book in books.items():
         label = key if where==title else question
