@@ -1014,10 +1014,14 @@ void citySurface(vec3 n, vec3 v, inout vec3 base, inout vec3 aglow, inout float 
     }
     if (part == LAMP || part == SIGN) { aglow = base*(part == LAMP ? 7.0 : 1.6)*(.09+night); return; }
     if (part == SIGNAL) {
-        bool along = abs(road.x)<abs(road.y);
+        bool along = vData.x>.5;
         bool go = (fract(view.zenithAndTime.w*10.5/pitch+.25)<.5)==along;
-        vec2 light = vec2(abs(along ? road.x : road.y)-3.4, z-(go ? 4.56 : 5.55));
-        if ((along ? -n.y*road.x : n.x*road.y)>1.0 && length(light)<.18) aglow = go ? vec3(.02, 2.0, .74) : vec3(3, .02, .005);
+        vec2 light = vec2(q.y-pitch*.5-3.4, z-(go ? 4.56 : 5.55));
+        if (abs(q.x-pitch*.5+8.88)<.005) {
+            base *= .36;
+            float lens = 1.0-smoothstep(.14, .18+min(.13,.36*px), length(light));
+            aglow = lens*(go ? vec3(.02, 2.0, .74) : vec3(3, .02, .005));
+        }
         return;
     }
     vec3 side = normalize(vec3(-n.y, n.x, 0)+1e-6);

@@ -161,7 +161,11 @@ The native renderer requires macOS 13 or later. MetalFX spatial scaling also req
 
 ### Fast motion
 
-For fast motion ask for more samples with `--subframes 24`. Above 8, in raster light and with the lens open or closed, the scene is posed only at the start and end of the shutter and the GPU blends the samples in between. 32 samples then take a similar time to prepare as three. Each frame is checked against a pose in between. Fast spins and jumps, and things that change geometry within one exposure, use a pose per sample. That looks the same and takes longer. The receipt then has `posed_per_sample` with the number of such frames and the name of what caused them. Film renders reflections in water at full size.
+Try `--subframes 24` for fast motion. On Metal, neighbouring frames can share poses. A JSON track key inside the open shutter gives that frame a pose per sample.
+
+In Python, even `--subframes 9` and above can blend the two ends of the shutter, so a very short movement can slip between the poses. With `--subframes 2` the renderer poses both samples separately on a regular shot render.
+
+Metal checks a pose in between before blending. A jump, fast spin or change of geometry it detects can cost a pose per sample. Above eight samples the receipt lists these frames and their causes under `posed_per_sample`. Film renders reflections in water at full size.
 
 A crowd that changes from frame to frame stays fast when every copy has a number of its own. Pass the same number for the same copy each time, and a new number when it starts over somewhere else.
 

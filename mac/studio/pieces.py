@@ -311,11 +311,23 @@ def matrices(one):
     return np.column_stack((one.transform,one.position))[None]
 
 
+def aligned(o, other):
+    """Take motion and colour by copy number. A missing copy keeps its pose at the event."""
+    if getattr(o,"ids",None) is None or np.array_equal(o.ids,getattr(other,"ids",None)):
+        return other
+    if getattr(other,"ids",None) is None: return o
+    _,i,j = np.intersect1d(o.ids,other.ids,assume_unique=True,return_indices=True)
+    live = copy(o)
+    live.material,live.records = other.material,o.records.copy()
+    live.records[i] = other.records[j]
+    return live
+
+
 class Pieces:
     def __init__(self, objects, breaking, hit, rng, origins):
         from .scene import corners
         self.objects,self.matrices = objects,[matrices(o) for o in objects]
-        self.pieces,self.glass = [],None
+        self.pieces,self.glass,self.bounds = [],None,[]
         self.draw = [[] for _ in objects]
         boxes, units = [],[]
         for j,(o,ms) in enumerate(zip(objects,self.matrices)):
@@ -340,6 +352,8 @@ class Pieces:
                 mesh = None if tri is None else fragment(objects[j],self.matrices[j][k],tri)
                 self.draw[j].append((len(self.pieces),k,mesh))
                 points.append(box[i] if tri is None else tri[:,:,:3].reshape(-1,3))
+                if a is None: a,b = box[i].min(0),box[i].max(0)
+                self.bounds.append((len(self.pieces),objects[j].owner,a,b))
             self.pieces.append(np.vstack(points))
         # Assemble authored parts whole. A long row can stand for thousands of very fine meshes.
         from .sculpt import triangle_count
@@ -560,7 +574,7 @@ class Pieces:
             m[:,:,3] += self.center[i]+shift[i]-(R[i] @ self.center[i,:,None])[:,:,0]
             # Intact copies stay in one draw. Cut copies keep their own finish and shader data.
             crowd = hasattr(o,"records")
-            live = scene.objects[idx]
+            live = aligned(o,scene.objects[idx])
             if crowd:
                 normals = R[i] @ o.records[k,12:24].reshape(-1,3,4)[:,:,:3]
                 if live.count!=o.count:
@@ -642,7 +656,7 @@ def prepare(shot,key,schedule,building):
         if not building and dt>0:
             before,_ = shot.frame(time-dt,raw=True)
             if key in before.actions:
-                previous = [matrices(before.objects[i]) for i in before.actions[key][0]]
+                previous = [matrices(aligned(o,before.objects[i])) for o,i in zip(objects,before.actions[key][0])]
         plan.prepare((start,seats if building else [],at,hit),floor,rng,previous,dt)
         shot.pieces[token] = plan
     return shot.pieces[token]

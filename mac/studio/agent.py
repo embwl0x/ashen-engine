@@ -390,7 +390,7 @@ def act(action, params, script=None, *, local=False, film=None, backend=None, wa
             scene, camera = shot.frame(at)
             w, h = dimensions(shot.data, "draft")
             flight = shot.flights.get(shot.interval(at)[1])
-            return {**({"flight":flight.inspect(at,camera)} if flight else {}), "triangles": shot.triangles, "framing": framing(shot, scene, camera, w/h),
+            return {**({"flight":flight.inspect(at,camera)} if flight else {}), "focus_m":scene.focus_m, "triangles": shot.triangles, "framing": framing(shot, scene, camera, w/h),
                     "seen": seen(shot, scene, camera, w/h, at), **look(shot, w/h)}
     else:
         source = args.pop("scene")
@@ -401,7 +401,7 @@ def act(action, params, script=None, *, local=False, film=None, backend=None, wa
         # Canonical draw order must survive saving and loading a revision.
         if isinstance(data, dict) and isinstance(data.get("objects"), dict):
             data["objects"] = dict(sorted(data["objects"].items()))
-        shot = Shot(data)
+        shot = Shot(data, defer=action in ("preview","board","render"))
         shot.name = called or (source if source in BUILTINS else None)
         if action == "read":
             return {"scene": data}

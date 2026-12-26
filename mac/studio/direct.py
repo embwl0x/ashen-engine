@@ -71,7 +71,7 @@ class Stage:
 
     def camera(self, eye, target=(0, 0, 0), fov=45, near=.08, far=250, *, focus=None, roll=0):
         """Look from eye to target in metres, Z up. Vertical fov in degrees. `focus` keeps something sharp while the rest falls soft: what s.add, s.bring or s.person returned, a name
-        such as "hero" or "hero.left_hand", a point, or metres. A name also tells inspect who matters. False keeps everything sharp.
+        such as "hero" or "hero.left_hand", "auto" for the target, a point, or metres. A name also tells inspect who matters. False keeps everything sharp.
         `roll` leans the camera in degrees, to the right above zero, as in a right turn."""
         self.flight = None
         if focus is False: focus = None
@@ -99,6 +99,7 @@ class Stage:
         """Fly from `eye` to the point `to`, keeping a name like "hero.head" or a point in view. Pass through the points in
         via at steady speed or give their seconds in at. Clearance in metres grows with speed unless set.
         Bank into turns, or use bank=0 to stay level. The camera finds a way along streets or over roofs once per cut.
+        The camera dodges arriving parts and fragments. Use focus="auto" for the target or a name for a single part.
         If a place is blocked, copy the suggested coordinates. Inspect gives min_clearance_m for the flight."""
         self.camera(eye, fov=fov)
         self.flight = dict(eye=eye, to=to, subject=subject, via=via, at=at, clearance=clearance, bank=bank), focus
@@ -107,14 +108,21 @@ class Stage:
         """Set the lens on a name, once everything stands."""
         if not self.sharp: return
         from .focus import lacks, part, point
+        from .scene import Several, bounds
         from .schema import Problem
         words, near = self.sharp.split("."), None
+        view = self.view
+        if self.sharp=="auto" and "auto" not in self.meshes:
+            return self.camera(view.eye,view.target,view.fov,view.near,view.far,roll=view.roll,focus=view.target)
         for n in range(1, len(words)+1):
             name, detail = ".".join(words[:n]), ".".join(words[n:])
-            one = next((o for k, o in zip(self.meshes, self.scene.objects) if k == name or k.startswith(name+".")), None)
+            mine = [o for k,o in zip(self.meshes,self.scene.objects) if k==name or k.startswith(name+".")]
+            one = mine[0] if mine else None
             joints = getattr(one, "joints", None) or {}
             if one is not None and (not detail or part(joints, detail)):
-                view = self.view
+                if not detail and not joints and (len(mine)>1 or hasattr(one,"records") or hasattr(one,"whole")):
+                    if not any(getattr(o,"count",1) for o in mine): return
+                    one = np.mean(bounds(Several(mine)),0)
                 self.scene.focused_on = self.sharp
                 return self.camera(view.eye, view.target, view.fov, view.near, view.far, roll=getattr(view, "roll", 0), focus=point(joints, detail) if detail else one)
             near = (name, joints, detail) if one is not None else near
@@ -550,14 +558,8 @@ class Script:
             self.build(stage, 0)
         stage.data["camera"] = vars(stage.view)
         stage.meshes.update(stage.figures)
-        stage.flights = {}
-        if stage.flight:
-            def seen(t):
-                lo = self.interval(t)[1]
-                if lo not in self.flights:
-                    self.frame(lo)
-                return self.flights[lo](t) if lo in self.flights else {}
-            stage.flights["camera"] = seen
+        # Each cut may start a flight or go back to an ordinary camera.
+        stage.flights = {"camera":lambda t: vars(self.frame(t)[1])}
         return stage
 
     def frame(self, time, raw=False):
@@ -581,7 +583,9 @@ class Script:
                             if not other.flight:
                                 raise ValueError("Call s.fly throughout this cut")
                             return other.scene, other.meshes, other.flight[0]["subject"]
-                        self.flights[lo] = plan(sample, lo, hi, "s.fly", self, stage.scene.actions, stage.view.fov, **request)
+                        names = list(stage.meshes)
+                        actions = {k:([names[i] for i in group],spec) for k,(group,spec) in stage.scene.actions.items()}
+                        self.flights[lo] = plan(sample, lo, hi, "s.fly", self, actions, stage.view.fov, **request)
                     stage.camera(**self.flights[lo](time), fov=stage.view.fov, focus=focus)
                 if stage.scene.actions:
                     from .pieces import apply
