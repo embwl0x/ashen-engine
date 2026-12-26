@@ -1905,7 +1905,7 @@ class Renderer:
         self.slopes.use(1)
         if any(a is not None for a in (geometry.matter,geometry.city,geometry.grow)):
             from studio import matter
-            if getattr(self,"_rows",0)!=len(matter.recipes):
+            if getattr(self,"_rows",0)!=len(matter.active):
                 pixels,table = matter.maps()
                 # A border on every tile gives the same repeat through the last visible mip.
                 w = int(np.ceil(np.sqrt(len(pixels))))
@@ -1914,7 +1914,7 @@ class Renderer:
                 self._pieces = self._keep(ctx.texture((320*w,320*w),4,sheet))
                 self._pieces.build_mipmaps(max_level=6)
                 self._curves = self._keep(ctx.texture((64,len(table)),4,table,dtype="f4"))
-                self._rows = len(matter.recipes)
+                self._rows = len(matter.active)
             self._pieces.use(UNITS["pieces"])
             self._curves.use(UNITS["curves"])
         (self.dummy if self.tint_target is None else self.tint).use(UNITS["tintMap"])

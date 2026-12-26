@@ -130,7 +130,11 @@ def rgb(c):
 
 
 def recipe(value,cover=0,wear=0):
-    return _recipe(json.dumps(value,sort_keys=True),cover,wear)
+    i = _recipe(json.dumps(value,sort_keys=True),cover,wear)
+    active.add(i)
+    d = recipes[i][0]
+    if d["lay"]=="laid": active.add(list(ROWS).index(d["grout"])+1)
+    return i
 
 
 @cache
@@ -168,6 +172,8 @@ def _recipe(key,cover,wear):
     return len(recipes)-1
 
 
+# The unpainted plant and paving meshes carry these addresses directly.
+active = {1,2,9,13}
 recipes = [(DEFAULT,0,0)]+[(DEFAULT|d,0,0) for d in ROWS.values()]
 
 
@@ -203,7 +209,7 @@ def dice(x,y,step):
 
 
 def displacement(d,q):
-    """The same corners and mirrors as printPiece, on the plane facing the lens."""
+    """The same corners and mirrors as printPiece, on the dominant plane."""
     from scipy.ndimage import map_coordinates
     size = d["across"]*d.get("scale",1)
     a = np.radians(d["angle"])
@@ -220,7 +226,8 @@ def displacement(d,q):
         joint = d["joint"]
         depth = joint*.49*np.clip(1.34-edge/max(joint,1e-8),0,1)
         m,n = dice(np.floor(x),np.floor(y),317)[:2]
-        u,v = u*np.sign(m)+m,v*np.sign(n)+n
+        if max(d["unit"])<=size: u,v = u*np.sign(m),v*np.sign(n)
+        u,v = u+m,v+n
     if d["lay"]=="laid" and max(d["unit"])<=size:
         h = sample(u,v)
     elif isinstance(d["piece"],str) and "." in d["piece"]:
@@ -244,7 +251,8 @@ def maps():
     """Two layers per piece. Curves count from the foot of the table, recipes from the head."""
     pieces,atlas,curves = {},[],[]
     table = np.zeros((len(recipes),64,4),"f4")
-    for i,(d,cover,wear) in enumerate(recipes[:len(table)]):
+    for i in sorted(active):
+        d,cover,wear = recipes[i]
         key = d["piece"]
         if key not in pieces:
             g,t = source(key)
@@ -269,7 +277,7 @@ def maps():
             [*unit,d["joint"],d["lay"]=="laid"],[*rgb(d["mortar"]),rough],
             [d["metal"],d["cracks"],d["moss"],d["years"]/55+wear],
             [d["wet"],d["rust"],d["dust"],cover],[np.cos(a),np.sin(a),d["through"],len(ink)],
-            *[[*(rgb(ink[min(k,len(ink)-1)]) if ink else [0,0,0]),v] for k,v in enumerate((d["veins"],d["glow"],0,0))],
+            *[[*(rgb(ink[min(k,len(ink)-1)])*d.get("dye",1) if ink else [0,0,0]),v] for k,v in enumerate((d["veins"],d["glow"],0,0))],
             [*axes[0],0],[*axes[1],0]]
         table[i,14,:3] = axes[2]
         table[i,15:18] = [[list(ROWS).index(d["grout"])+1,curves[j][17,32,0],d["crystal"],d["stain"]],

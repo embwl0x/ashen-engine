@@ -31,7 +31,9 @@ def rounded_box(scale, steps):
             # Invert the instance scale here so the fillet is circular in
             # world space. The renderer applies inverse transpose to normals.
             patches.append(grid((c*core+radius*n)/size + (0,0,.5), n*size))
-    return Mesh(np.vstack([g.positions for g in patches]), np.vstack([g.normals for g in patches]))
+    mesh = Mesh(np.vstack([g.positions for g in patches]), np.vstack([g.normals for g in patches]))
+    mesh.bevel = True
+    return mesh
 
 
 def smooth_drum(scale, sides, steps):
@@ -246,7 +248,9 @@ class Refinement:
                 turn = obj.transform/size
                 eye = (camera.eye-obj.position)@turn
                 reach = 2**round(math.log2(across*.003))
-                if np.linalg.norm(eye)>reach+np.linalg.norm(size) and hasattr(obj,"studio_primitive"): continue
+                # A broad flat face cannot cut the sky until a second side comes within reach.
+                if hasattr(obj.mesh,"bevel"):
+                    if np.count_nonzero(abs(abs(eye-size*[0,0,.5])-size*.5)<reach)<2: continue
                 focus = tuple(np.round(eye/(.25*reach))*(.25*reach))
                 mesh = raised(obj.mesh,code-32,tuple(size),tuple(turn[2]),focus,reach)
                 if mesh is not obj.mesh:

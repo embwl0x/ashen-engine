@@ -3238,7 +3238,7 @@ inline Matter coreMatter(PIECES, int id, float3 q, float px, float up, float edg
     g.ink = g.grain = float4(0.f);
     float2 tilt = float2(0.f);
 #ifdef __METAL_VERSION__
-    while (max(weight.x,max(weight.y,weight.z))>0.f)
+    for (int side=0;side<3 && max(weight.x,max(weight.y,weight.z))>0.f;++side)
 #endif
     {
         int plane = weight.z>max(weight.x,weight.y) ? 2 : weight.y>weight.x ? 1 : 0;
@@ -3267,8 +3267,8 @@ inline Matter coreMatter(PIECES, int id, float3 q, float px, float up, float edg
             rim = (1.f-smoothstep(.34f*unit.z,1.25f*unit.z+aa,min(d.x,d.y)))*fade.y*min(1.f,unit.z/aa);
             float4 seed = stoneHash(uint(int(floor(block.x)))+317u*uint(int(floor(block.y)))+uint4(0,9,47,31));
             // Keep the unresolved bevel shade and the variance of the bricks sharing the pixel.
-            rim += .53f*(1.f-fade.y);
-            die = seed.z*sqrt(fade.x*(.39f+.61f*fade.y));
+            rim += .74f*(1.f-fade.y)+.21f*smoothstep(.08f,.67f,px/max(.0001f,unit.z));
+            die = seed.z*sqrt(fade.x*(.76f+.24f*fade.y));
             offset = seed.xy*spec.y;
             weight = float3(0.f);
         }
