@@ -284,7 +284,9 @@ class Stage:
         if not self.sky and not self.climate: self.light(time=10)
         eye,pixels,fov = getattr(self,"lenses",{}).setdefault(("land",name),(self.view.eye,getattr(self,"pixels",1080),self.view.fov))
         mesh = land(kind,eye=eye,pixels=pixels,fov=fov,**fields)
-        if self.view is self.opening and not self.scene.objects: self.camera(*mesh.outlook)
+        if self.view is self.opening and not self.scene.objects:
+            self.camera(*mesh.outlook)
+            self.outlook = self.view
         self.add(mesh,name=name,made="rock",roughness=.7)
         if mesh.sea is not None: self.water(mesh.sea,mesh.reach*2,name=name+".water")
         return mesh
@@ -638,7 +640,7 @@ class Stage:
         Describe town harbour to copy the row, object city for fields and flow cart for traffic.
         Use blocks={"1,1":"park"} on the grid or {"mill+0":"empty"} on streets={"mill":[[-30,0],[30,0]]}.
         Ask the result for plan(), block("1,1"), corner("1,1","sw") or lane("north",-30)."""
-        from .urban import city, drive, view, terrain
+        from .urban import city, drive, view, terrain, landing, row, TOWNS
         key = terrain(town,self.meshes,ground)
         ground = None
         if key is not None:
@@ -646,6 +648,13 @@ class Stage:
             else:
                 one = dict(zip(self.meshes,self.scene.objects))[key]
                 ground = one.mesh,tuple(one.position-pos),tuple(one.transform.ravel()),getattr(one,"studio_primitive",(None,))[0]=="terrain"
+                if hasattr(one.mesh,"axes") and self.view is getattr(self,"outlook",None):
+                    centre = landing(*ground)+pos
+                    extent = size or row(TOWNS,town).get("size",720 if town is None else 120)
+                    a = np.arange(12)*np.pi/6
+                    x,y = centre[:2,None]+extent*.69*np.array([np.sin(a),-np.cos(a)])
+                    i = np.argmin(one.mesh.at(x,y)["height"])
+                    self.camera((x[i],y[i],centre[2]+.36*extent),centre+[0,0,.05*extent],43,far=one.mesh.reach)
         if isinstance(town,dict) and "ground" in town: town = {k:v for k,v in town.items() if k!="ground"}
         pixels = getattr(self,"pixels",1080)
         lens = view(getattr(self,"lenses",{}),name or len(self.meshes),np.subtract(self.view.eye,pos),self.view.fov,pixels)

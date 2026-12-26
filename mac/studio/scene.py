@@ -487,7 +487,7 @@ class Shot:
                 self.cars[key] = len(self.meshes)
                 mesh = self.meshes[key] = motor(item.get("kind","car"))
                 self.triangles += triangle_count(mesh)
-            elif item["shape"]=="building" or item["shape"]=="city" and CITY.keys() & item.keys():
+            elif item["shape"]=="building" or item["shape"]=="city" and (CITY.keys() & item.keys() or any(hasattr(m,"axes") for m in self.meshes.values())):
                 from .urban import city, tower, terrain
                 make,fields = (tower,("height","width","depth","style","color","sign","stack")) if item["shape"]=="building" else (city,CITY)
                 try:
@@ -680,7 +680,7 @@ class Shot:
             return np.asarray(prop.get("position",[0,0,0])),matrix
         if camera is None: camera = p["camera"]
         if self.cities and not only:
-            from .urban import city, view
+            from .urban import city, view, terrain
             for key,(_,opts) in self.cities.items():
                 item = p["objects"][key]
                 at,turn = transform(key)
@@ -689,7 +689,7 @@ class Shot:
                 if lens!=opts["lens"] or town!=opts.get("town") or p.get("state")!=opts["state"]:
                     opts.update(lens=lens,town=town,state=p.get("state"))
                     mesh = self.meshes[key] = city(**opts)
-                    if mesh.land: self.meshes[terrain(town,self.meshes)] = mesh.land
+                    if mesh.land: self.meshes[terrain(town,dict(opts["models"]))] = mesh.land
         shaped, modeled, shown, groups = {}, {}, {}, []
         def target(name):
             if name not in p["objects"]: raise Problem("toward",f"No object called {name}")
