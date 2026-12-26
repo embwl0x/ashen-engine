@@ -157,8 +157,8 @@ inline float3 corePoint(const device CoreObject &o, uint i) {
 inline float3 coreNormal(const device CoreObject &o, uint i) {
     float3 n = coreKey(o,o.normals,i);
     // Two keys can face opposite ways halfway through a step.
-    float3 q = float3(dot(o.turn[0].xyz,n),dot(o.turn[1].xyz,n),dot(o.turn[2].xyz,n));
-    return dot(q,q) > 1e-20f ? normalize(q) : float3(0,0,1);
+    if (o.finish.z == -21.f && dot(n,n) < 1e-9f) n = float3(0,0,1);
+    return normalize(float3(dot(o.turn[0].xyz,n),dot(o.turn[1].xyz,n),dot(o.turn[2].xyz,n)));
 }
 
 inline float3 coreAlbedo(const device CoreObject &o, uint i) {
@@ -2545,8 +2545,9 @@ inline float3 living(CoreVaryings in, float3 n, float3 v, float3 p, thread float
                      ) {
     // What this place is like, and the whole numbers that hold for the whole body. told() in clay.py packs them.
     const uint2 whole = uint2(max(in.finish.xy,0.f)*.25f); const float2 place = in.finish.xy-4.f*float2(whole);
-    const float open = place.x, lined = place.y, oily = float(whole.x&15u)*(2.f/15.f), size = float(whole.x>>4u&15u)*(2.f/15.f), freckled = float(whole.x>>8u&15u)/15.f, old = float(whole.y&15u)/15.f;
-    const float wet = smoothstep(.22f,.62f,(-in.finish.z-9.f)*2.5f), sun = saturate((in.finish.z+9.f)*2.4f);
+    const float tone = -in.finish.z-9.f, wet = smoothstep(.14f,.31f,tone), sun = saturate(-tone*2.4f);
+    const float beard = smoothstep(0.f,.11f,tone)*(1.f-smoothstep(.11f,.17f,tone));
+    const float open = place.x*(.49f+2.35f*sun), lined = place.y+.29f*sun+.48f*wet, oily = float(whole.x&15u)*(2.f/15.f), size = float(whole.x>>4u&15u)*(2.f/15.f), freckled = float(whole.x>>8u&15u)/15.f, old = float(whole.y&15u)/15.f;
     const float3 home = in.rest*1000.f, own = float3(dot(home,float3(.36f,.48f,-.8f)),dot(home,float3(-.8f,.6f,0.f)),dot(home,float3(.48f,.64f,.6f)))+float(whole.y>>4u)*float3(37.7f,91.3f,53.9f);   // millimetres on the body at rest, and nobody has the marks of another
     const float foot = max(length(dfdx(home)),length(dfdy(home)))/min(2.f,sqrt(max(1.f,view.shutter.w)));
     // Pores, the net of furrows between them and the creases that movement leaves. Each goes before it is too small to see.
@@ -2568,7 +2569,16 @@ inline float3 living(CoreVaryings in, float3 n, float3 v, float3 p, thread float
             crease = max(crease,wet*lined*c); height -= wet*lined*(mid*.085f*c*(1.f+.5f*old)+fine*.030f*d);
         }
     }
-    if (broad > 0.f) height += broad*dry*(.055f+.05f*old)*(coreGrain(home*.42f)-.5f);
+    // The vertex colour already includes the average beard. Resolve the shafts only in close-up.
+    if (beard*mid > 0.f) {
+        float3 q = home*float3(1.f,1.f,.22f);
+        float stalk = smoothstep(.62f,.93f,coreGrain(q*5.1f+coreGrain(home*.91f)));
+        float tuft = coreGrain(q*.86f)-.5f;
+        float contrast = beard*(fine*fine*(stalk-.06f)+mid*.27f*tuft);
+        height += .085f*contrast;
+        base *= exp(-contrast*float3(.92f,.78f,.67f));
+    }
+    if (broad > 0.f) height += broad*dry*(.04f+.055f*old)*(coreGrain(home*.42f)-.5f);
     height *= .001f;
     const float hue = max(base.r,1e-3f), pale = smoothstep(.06f,.45f,hue), show = 1.f+.5f*pale;   // light that wanders under pale skin softens its relief
     float3 nd = bumped(n,p,height*.8f*show), ns = bumped(n,p,height*1.35f*show);
@@ -2592,7 +2602,7 @@ inline float3 living(CoreVaryings in, float3 n, float3 v, float3 p, thread float
     const float far = 1.f-fine;                                          // pores too small to see still spread the shine
     float3 scattered = float3(0), shine = float3(0); const float nv = max(dot(n,v),.02f);
     // Oil gathers where pores are open and lies in patches. The down of a face catches light that grazes it.
-    const float film = saturate((.10f+.55f*saturate(open*1.1f)+.16f*coreGrain(own*.06f+61.f))*oily*(.35f+1.15f*coreGrain(own*.8f+71.f))*(1.f-.7f*pit*fine)), gloss = .145f+.09f*far+.06f*coreGrain(own*.3f+83.f);
+    const float film = saturate((.055f+.71f*saturate(open*1.1f)+.16f*coreGrain(own*.06f+61.f))*oily*(.35f+1.15f*coreGrain(own*.8f+71.f))*(1.f-.7f*pit*fine)), gloss = .145f+.09f*far+.06f*coreGrain(own*.3f+83.f);
     const float hairs = coreGrain(home*float3(6.5f,6.5f,.45f)), down = .075f*dry*pow(1.f-nv,2.8f)*mix(.7f,.35f+.8f*smoothstep(.35f,.85f,hairs),fine);
     for (int k=0; k<looks; ++k) {
         float4 dice = lampDice(in.position.xy,k,looks,view), other = fract(lifeDice(in.position.yx+97.f,0.f)+(at+float(k))*float4(.6649f,.6127f,.5647f,.5204f));
@@ -2626,7 +2636,7 @@ inline float3 living(CoreVaryings in, float3 n, float3 v, float3 p, thread float
             ray in_; in_.origin = p-n*.0003f; in_.direction = l.direction; in_.min_distance = 0.f; in_.max_distance = .02f; auto out = coreMeet(in_,sceneAS);
             if (out.type != intersection_type::none) {
                 float dd = -out.distance*out.distance*1e6f; float3 through = float3(.233f,.455f,.649f)*exp(dd/.0064f)+float3(.1f,.336f,.344f)*exp(dd/.0484f)+float3(.118f,.198f,0)*exp(dd/.187f)+float3(.113f,.007f,.007f)*exp(dd/.567f)+float3(.358f,.004f,0)*exp(dd/1.99f)+float3(.078f,0,0)*exp(dd/7.41f);
-                if (ASHEN_SOLAR) through += float3(.13f,.021f,.005f)*exp(dd/37.f);
+                through += float3(.17f,.023f,.006f)*exp(dd/34.f);
                 scattered += through*l.light*saturate(.3f+behind)*emitterRay(in_.origin+l.direction*(out.distance+.0006f),l.target,sceneAS,mesh);
             }
         }
@@ -2637,7 +2647,7 @@ inline float3 living(CoreVaryings in, float3 n, float3 v, float3 p, thread float
 #endif
         float nl = saturate(dot(ns,s.direction)); if (nl <= 0.f) continue;
         float3 h = normalize(v+s.direction); float nh = saturate(dot(ns,h)), f = .028f+.972f*pow(1.f-saturate(dot(v,h)),5.f);
-        shine += s.light*nl*f*mix(.72f*lobe(nh,nv,nl,.33f+.08f*far)+film*lobe(nh,nv,nl,gloss),lobe(nh,nv,nl,.10f+.08f*far)*.34f+.5f*lobe(nh,nv,nl,.26f),wet);
+        shine += s.light*nl*f*mix((.58f+.12f*sun)*lobe(nh,nv,nl,.38f+.08f*far)+film*lobe(nh,nv,nl,gloss+.04f*(1.f-sun)),lobe(nh,nv,nl,.10f+.08f*far)*.34f+.5f*lobe(nh,nv,nl,.26f),wet);
         shine += s.light*nl*down*(.4f+.6f*pow(saturate(1.f-dot(v,-s.direction)*-.5f-.5f),2.f));
     }
     float3 all = base*(fill+scattered/float(looks))+shine/float(looks);
@@ -2662,14 +2672,12 @@ inline float3 living(CoreVaryings in, float3 n, float3 v, float3 p, thread float
     float2 uv = in.finish.xy, ux = dfdx(uv), uy = dfdy(uv); float foot = max(length(ux),length(uy))/sqrt(max(1.f,view.shutter.w)), out = length(uv);
     // The eye's own axes, read back from how its coordinates run over the surface.
     float3 px = dfdx(p), py = dfdy(p), r1 = cross(py,n), r2 = cross(n,px); float det = dot(px,r1); det = abs(det) < 1e-18f ? 1e-18f : det;
-    float3 gx = (r1*ux.x+r2*uy.x)/det, gz = (r1*ux.y+r2*uy.y)/det; float P = dot(gx,gz), D = dot(gz,gz)-dot(gx,gx), a2 = .5f*(D+sqrt(D*D+4.f*P*P));
-    float a = sqrt(max(a2,0.f))*(uv.x < 0.f ? -1.f : 1.f), b = sqrt(max(a2-D,0.f))*(uv.y < 0.f ? -1.f : 1.f), k = max(sqrt(dot(gx,gx)+a2),1e-6f);
-    float3 X = normalize(gx+n*a), Z = normalize(gz+n*b-X*dot(gz+n*b,X)), F = cross(X,Z);
-    // Look through the clear front at the iris lying behind it.
-    float2 at = uv; float3 down = refract(-v,n,1.f/1.336f);
-    if (out < 1.02f && foot < .25f) { float t = .46f*max(0.f,1.f-out*out)/max(.25f,-dot(down,F)); at = uv+t*float2(dot(down,X),dot(down,Z)); }
+    float3 X = normalize((r1*ux.x+r2*uy.x)/det), Z = normalize((r1*ux.y+r2*uy.y)/det);
+    float3 F = normalize(n-.46f*(uv.x*X+uv.y*Z));
+    // Refract toward the pole. The depth goes to zero at the limbus.
+    float2 at = uv+.31f*max(0.f,1.f-out*out)*float2(dot(n-v,X),dot(n-v,Z));
     float r = length(at), w = clamp(foot,.012f,.3f), sharp = 1.f-smoothstep(.03f,.2f,foot); float2 dir = at/max(r,1e-4f);
-    float pupil = .34f, ring = .50f+.05f*(coreGrain(float3(dir*3.f,2.f))-.5f);
+    float pupil = .48f-.19f*smoothstep(.2f,3.5f,dot(fill+coreEmitter(p,view).energy,float3(.3f,.59f,.11f))), ring = .50f+.05f*(coreGrain(float3(dir*3.f,2.f))-.5f);
     float strands = .5f*coreGrain(float3(dir*13.f,r*1.7f))+.3f*coreGrain(float3(dir*29.f,r*2.3f+5.f))+.2f*coreGrain(float3(dir*61.f,r*3.1f+9.f));
     float3 iris = base*(1.f+sharp*1.45f*(strands-.5f)); iris *= mix(1.18f,.92f,smoothstep(ring-.05f,ring+.06f,r));
     iris = mix(iris,iris*float3(1.4f,.95f,.55f)+float3(.006f,.0025f,0),.5f*(1.f-smoothstep(ring-.10f,ring+.10f,r)));
@@ -2679,8 +2687,8 @@ inline float3 living(CoreVaryings in, float3 n, float3 v, float3 p, thread float
     float3 white = mix(float3(.59f,.54f,.50f),float3(.60f,.37f,.31f),smoothstep(1.45f,2.15f,abs(uv.x))*.75f); white = mix(white,float3(.60f,.24f,.20f),.33f*veins); white *= mix(float3(.80f,.86f,.95f),float3(1),smoothstep(.98f,1.25f,out));
     float edge = smoothstep(.93f-w*.5f,1.05f+w*.5f,out); base = mix(iris,white,edge);
     // The lids and lashes keep most of the light off the top of an eye and out of its corners.
-    float lidded = 1.f-.70f*smoothstep(-.25f,.70f,uv.y), corner = 1.f-.5f*smoothstep(1.05f,2.2f,abs(uv.x)); base *= mix(mix(1.f,lidded,.6f),.80f*lidded*corner,edge);
-    if (in.finish.z < -10.1f) base *= .72f-.32f*smoothstep(-.6f,.4f,uv.y);
+    float lidded = 1.f-.70f*smoothstep(-.25f,.70f,uv.y), corner = 1.f-.5f*smoothstep(1.05f,2.2f,abs(uv.x)); base *= mix(mix(1.f,lidded,.6f),.66f*lidded*corner,edge);
+    if (in.finish.z < -10.1f) base *= .89f-.40f*smoothstep(-.6f,.4f,uv.y);
     const int looks = (ASHEN_SOLAR && view.room.x==0.f && view.lamp.w==0.f) || view.shutter.w > 8.f ? 1 : view.shutter.w > 2.f ? 4 : 12;
     float3 all = base*fill*mix(.85f,1.f,edge); float3 bowl = normalize(F-.42f*(X*at.x+Z*at.y));
     for (int j=0; j<looks; ++j) {
@@ -2706,6 +2714,9 @@ inline float3 living(CoreVaryings in, float3 n, float3 v, float3 p, thread float
 #else
     { CoreEmitter e = coreEmitter(p,view); all += emitter*e.energy*.03f*lobe(saturate(dot(n,normalize(v+e.direction))),max(dot(n,v),.02f),max(dot(n,e.direction),.02f),.05f)*saturate(dot(n,e.direction)); }
 #endif
+    CoreEmitter key = coreEmitter(p,view);
+    float spot = .048f+.4f*key.spread, blur = spot*spot+.45f*w*w;
+    all += .58f*key.energy*(spot*spot/blur)*exp((saturate(dot(n,normalize(.59f*key.direction+v)))-1.f)*3.f/blur)*lidded;
     return in.finish.z < -10.1f ? all/(1.f+all*smoothstep(.025f,.26f,foot)*3.f) : all;
 }
 #endif

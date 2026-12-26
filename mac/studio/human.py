@@ -412,10 +412,10 @@ def complexion(looks, p, n, m):
     lines = np.maximum.reduce([np.full(size, .18), .75*brow, .95*crow, .8*lid, .85*bag, .55*throat, .45*above, .22*hand, 1.35*knuckle, 1.2*elbow, 1.1*knee, .5*palm]); lines = np.where(looks[:, 5] < -9.15, np.clip(mouth*.8-.1, 0, 1), lines)
     sun = np.clip(np.maximum.reduce([.85*nose, .9*cheek, apple, .8*brow, .6*bridge, .5*ear, .18*throat, np.where(up, .22, .08), .75*hand*back, np.where(arm, .38, 0), .55*np.exp(-((flat-S)**2/60).sum(1))]), 0, 1)*(1-.6*lid)
     base = looks[:, :3].astype(float); dark = 1-np.clip(np.median(base[::97], 0) @ [.3, .5, .2]/.42, 0, 1); patch = grain(own/1.1, 5)-.5; wide = grain(own/3.1, 9)-.5
-    blood = .30*nose+.55*wings+.16*apple+.12*cheek+.41*ear+.25*chin+.69*knuckle+.55*tip+.35*palm+.35*elbow+.35*knee-.20*above-.12*brow+.30*old*(nose+.6*apple); blood = blood*(1+.9*patch)+.20*patch+.12*wide
+    blood = .30*nose+.55*wings+.16*apple+.12*cheek+.56*ear+.34*lid+.25*chin+.87*knuckle+.55*tip+.35*palm+.35*elbow+.35*knee-.20*above-.12*brow+.30*old*(nose+.6*apple); blood = blood*(1+.9*patch)+.20*patch+.12*wide
     pores *= np.clip(.95+.62*patch+.39*wide,.48,1.45)
-    ink = .22*lid+.30*bag+.10*mouth+.05*brow+.35*knuckle+.40*elbow+.40*knee+.10*throat+.18*wide*(1+old)+.10*patch-1.5*(palm+sole)*dark-.10*(palm+sole)
-    skin_ = (looks[:, 5] > -9.15)[:, None]*1.; k = .42*(1-.5*dark); c = np.exp(-np.outer(blood*k*(.35+1.3*m.get("blood",.5)), (.10, .74, .60))-np.outer(ink*(.42+.75*dark), (.46, .72, .92)))
+    ink = .22*lid+.30*bag+.10*mouth+.21*old*sun-.13*apple+.35*knuckle+.40*elbow+.40*knee+.10*throat+.18*wide*(1+old)+.10*patch-1.5*(palm+sole)*dark-.10*(palm+sole)
+    skin_ = (looks[:, 5] > -9.15)[:, None]*1.; k = .42*(1-.25*dark); c = np.exp(-np.outer(blood*k*(.35+1.3*m.get("blood",.5)), (.10, .74, .60))-np.outer(ink*(.42+.75*dark), (.46, .72, .92)))
     nail_ = on & (looks[:, 5] < -9.15); tone = np.zeros(size); rim_ = np.zeros(size)      # a pale half moon at the root of a nail and a white edge at its end
     for f, r in zip(("thumb", "index", "middle", "ring", "little"), (.60, *(q[5]*.60 for q in FINGERS))):
         a, b = np.array(B["left_"+f]["points"])[-2:, :3]; d = (b-a)/np.linalg.norm(b-a); v = flat[nail_]-(b-d*r*1.25); u = v @ d/r; w = np.linalg.norm(v-np.outer(v @ d, d), axis=1); own_ = w < 2.2*r

@@ -73,13 +73,15 @@ Run `./run.sh agent describe wish` for the measures. Make one up with `"wish":{"
 
 Try [a glance](examples/listening.py) or [a spoken answer](examples/answer.json). In `who` give `"feel":[[0,"rest"],[1,{"like":"joy","smile":0.6,"brows":-0.2}]]`. Times are seconds. Give `right` and `up` in degrees. Run `./run.sh agent describe feel tired` for a row or `describe feel` for the shapes. Leave off `_L` or `_R` to move both sides. Add [speech](PERFORMANCE.md#mark-the-sounds) for the jaw, lips and tongue.
 
+Try [a reply](examples/reply.json). Run `./run.sh agent describe feel "tired but amused"` and paste the row into `who`. Each word contributes the muscles it names. Shared pulls average. Try `"feel":"about to cry"` or `"feel":{"like":"tired but amused","blink":0.2}`. Between keys the eyes lead, then brows, then mouth.
+
 Heads are draws from [ICT-FaceKit](https://github.com/ICT-VGL/ICT-FaceKit) by the USC Institute for Creative Technologies ([MIT](mac/studio/head.LICENSE)). Age, sex and weight move the same surface using [MakeHuman](https://www.makehumancommunity.org/) shapes (CC0).
 
 ### Hair
 
 Try `who=dict(hair="bob")`, [move the part](examples/parting.json) with `hair={"like":"bob","length":18,"part":-3,"curl":.2,"wet":.6}` or start with `hair=dict(length=18,curl=.6,volume=1.3)`. Run `./run.sh agent describe hair` for cuts, `describe hair braid` for one row or `describe "wet curly bob"` for a starting point.
 
-Lengths are cm. Give `part` across the brow, `sweep` to comb it back, `volume` for lift, `shaved` for shorter sides and `blunt` to level the ends. Raise `curl` from 0 for straight to 1.2 for coils. Raise `clump` toward 1 for ropes. Give `rows` for ridges, `loose` for strays and `wet` from 0 to 1. Tie at `ponytail=[0,10,161]` or `bun=[0,8,165,4]` with a radius. Give `beard` and `moustache` in cm.
+Lengths are cm. Give `part` across the brow, `sweep` to comb it back, `volume` for lift, `shaved` for shorter sides and `blunt` to level the ends. Raise `curl` from 0 for straight to 1.2 for coils. Raise `clump` toward 1 for ropes. Give `rows` for ridges, `loose` for strays and `wet` from 0 to 1. Tie at `ponytail=[0,10,161]` or `bun=[0,8,165,4]` with a radius. Give `beard` and `moustache` in cm. For a close shave use `"hair":{"like":"cropped","stubble":0.7}`. Up close the shadow breaks into short hairs.
 
 ### Dressing a walker
 
