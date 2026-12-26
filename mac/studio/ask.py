@@ -467,9 +467,10 @@ def ask(question, most=4):
         label = key if where==title else question
         if label in book:
             return {"name":label,"use":{"building":"style","part":"parts","block":"blocks"}.get(title,title),"row":book[label]}
-    from .cast.people import WHO, PATTERN, CLOTH, portrait, person
-    name = question.lower().strip()
-    if name.startswith(("who ","wear ","fabric ")): name = name.split(" ",1)[1]
+    from .cast.people import WHO, PATTERN, CLOTH, HAIR, portrait, person
+    patterns = dict(who=WHO,wear=PATTERN,made=CLOTH,hair=HAIR)
+    field = "made" if where=="fabric" else where
+    name = key.strip() if key and field in patterns else question.lower().strip()
     from . import sculpture
     if name in ("who","clothes","garments"):
         people = ["person"]
@@ -477,9 +478,9 @@ def ask(question, most=4):
             try:
                 if portrait(n): people.append(n)
             except (ValueError,KeyError,OSError): continue
-        return dict(who=list(WHO),sculptures=people,wear=list(PATTERN),made=list(CLOTH),example="describe who 45",walk='s.crowd(2, path=[[-4,0],[4,0]], together=2, who="coat")',panel='s.sculpt("dragon",do="fly",wear="cape")')
-    if name in WHO or name in PATTERN or name in CLOTH:
-        return {k:book[name] for k,book in (("who",WHO),("wear",PATTERN),("made",CLOTH)) if name in book}
+        return dict({k:list(v) for k,v in patterns.items()},sculptures=people,example="describe who 45",walk='s.crowd(2, path=[[-4,0],[4,0]], together=2, who="coat")',panel='s.sculpt("dragon",do="fly",wear="cape")')
+    if name in patterns.get(field,{}): return {field:patterns[field][name]}
+    if rows:={k:v[name] for k,v in patterns.items() if name in v}: return rows
     if where=="who" and name.isdigit():
         from .cast import resolved
         return {"who":resolved(person(int(name),0),int(name))}

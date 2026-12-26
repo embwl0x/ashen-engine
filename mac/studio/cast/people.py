@@ -29,7 +29,10 @@ STREET = [
 def panel(on,rows,**q): return dict(on=on,rows=rows,**q)
 
 
-CLOTH = dict(denim=dict(weave=1.4,stiff=.6), wool=dict(weave=2.7), linen=dict(weave=1.6),
+HAIR = dict(bob=dict(length=22,curl=.14,volume=.65), tied=dict(length=25,ponytail=[0,10,159]),
+            braided=dict(length=32,braid=True), coiled=dict(length=14,curl=1.32,volume=1.15),
+            cropped=dict(length=3,shaved=.88), shaved=dict(length=.45), knot=dict(length=13,bun=[0,10,161,4]))
+CLOTH = dict(denim=dict(weave=1.4,stiff=.6), wool=dict(weave=2.7,thickness=.48,stiff=.48), linen=dict(weave=1.6,stiff=.23),
              silk=dict(weave=.7,shine=.65,stiff=.12), leather=dict(shine=.45,stiff=.7),
              knit=dict(weave=4,rib=.8), plate=dict(stiff=1,shine=1,thickness=1.2), straw=dict(weave=3,rib=.45,stiff=.9))
 PATTERN = dict(
@@ -41,30 +44,35 @@ PATTERN = dict(
     skirt=dict(top=101,length=47,flare=11,color="trousers"),
     dress=dict(length=96,flare=12,ease=1,neck=8,sleeve=0,belt=3,made="silk"),
     coat=dict(length=85,ease=3,flare=8,collar=5,opening=1,buttons=5,pockets=2,made="wool"),
-    jacket=dict(length=55,ease=2,opening=5,collar=3,made="leather"),
+    jacket=dict(length=55,ease=2,opening=5,collar=3,pockets=2,made="leather"),
     suit=dict(length=61,ease=1.7,opening=.6,collar=4,buttons=3,pockets=2,made="wool",color="trousers"),
     hoodie=dict(length=56,ease=2.6,pockets=1,made="knit"),
     work=dict(length=58,ease=2.4,collar=3,opening=.4,buttons=6,pockets=2,made="denim"),
     robe=dict(length=123,ease=3.2,flare=14,neck=6,belt=4,sleeve=47,made="linen"),
     raincoat=dict(length=80,made=dict(shine=.5),color="#d9972d",opening=.5,buttons=6,ease=3,collar=6,flare=7),
     shoes=dict(shoe=10,made="leather",color="#423435",laces=True),
+    trainers=dict(shoe=10,sole=2.6,rubber="#ded9c8",color="#3a5069",laces=True),
+    heels=dict(shoe=7,heel=5,sole=.7,opening=9,made="leather",color="#722539"),
+    sandals=dict(shoe=0,sole=1.3,straps=[-10,-3],color="#855437"),
+    bare=dict(shoe=0,sole=0),
     boots=dict(shoe=24,made="leather",color="#332729",laces=True),
     hood=panel("neck",[[-11,9,6,15],[-4,14,-7,19],[2,12,-9,17],[5,7,3,13],[6,.1,9,10]]),
-    beanie=panel("head",[[4,9,-10,11],[4.5,9.8,-11,12],[7,9.8,-11,12],[7.4,9,-10,11],[12,7,-6,10],[15,3,0,6],[16,.1,3,3.1]],made="knit",color="accent",trim=4),
-    hat=panel("head",[[4,15,-16,17],[4.6,15,-16,17],[5,9,-11,11],[6,9,-11,11],[12,8,-9,10],[13,7,-8,9],[13.2,.1,0,.1]],made="straw",color="#ba9054",trim=4),
-    cap=panel("head",[[4,9,-16,10],[4.7,9,-16,10],[5,9,-10,11],[10,7,-8,9],[13,.1,1,1.1]],color="accent",trim=4),
+    beanie=panel("head",[[2.5,8.7,-9,11],[2.6,9.6,-10,12],[6,9.5,-10,12],[6.3,9,-9,11],[9,8,-8,10],[11,6,-6,9],[12,3,-3,6],[12.2,.1,1,1.2]],made="knit",color="accent",trim=3),
+    hat=panel("head",[[3,15,-16,17],[3.4,15,-16,17],[4,9,-11,11],[6,9,-11,11],[11,8,-9,10],[12,7,-8,9],[11,.1,0,.1]],made="straw",color="#ba9054",trim=3),
+    cap=panel("head",[[3,9,-10,11],[5,9,-10,11],[8,8,-9,10],[10,6,-6,9],[11,4,-4,6],[11.5,.2,1,1.4]],brim=7,color="accent",trim=3),
     scarf=panel("neck",[[-5,8,-13,10],[-2,12,-15,11],[2,11,-12,12],[4,12,-11,11],[6,9,-8,9],[6,6,-6,6]],made="knit",color="accent"),
-    veil=panel("head",[[-19,14,-3,16],[1,10,-5,13],[9,9,-10,12],[14,.1,0,.1]],trim=1,color="accent"),
+    veil=panel("head",[[-21,14,-15,14],[-17,11,-12,12],[-12,9,-11,10],[-5,9,-10,11],[3,9,-10,11],[7,8,-10,11],[10,6,-7,9],[11,4,-4,6],[11.5,.2,0,.4]],gap=[0,0,19,49,46,0,0,0,0],trim=0,color="accent",made="linen"),
     helmet=panel("head",[[-14,10,-10,12],[-9,15,-14,16],[1,16,-16,17],[10,14,-14,15],[16,8,-7,9],[18,.1,0,.1]],made="plate",color="#eae5db",trim=0),
     visor=panel("head",[[-9,7,-15,-9],[-6,12,-18,-6],[2,14,-19,-4],[9,11,-16,-6],[11,7,-14,-7]],made="plate",color="#593c24"),
     pack=panel("chest",[[-20,11,10,20],[-18,15,9,25],[13,15,8,25],[19,12,9,23],[20,.1,16,17]],color="#423e3a"),
-    bag=panel("left_hand",[[-25,4,-14,14],[-4,6,-16,16],[0,3,-4,4],[1,.2,0,.2]],made="leather",color="#753c2b"),
-    phone=dict(on="left_hand",shape="box",scale=[.042,.005,.095],color="#211e1d",reading=True,turn=[9,-4,-116],offset=[-.2,-5,-7]),
-    shades=panel("head",[[-2,5,-10,-8],[0,7,-10,-5],[2,7,-10,-5]],color="#221e23",made="plate"),
+    bag=panel("left_hand",[[-39,4,-14,14],[-38,5,-16,16],[-19,4,-16,16],[-18,3,-15,15],[-17,.1,-14,14]],grip=.93,turn=[0,0,90],
+              cord=[[-2.25,-8,-21],[-2.25,-6,-11],[-2.25,-4,-10],[-2.25,4,-10],[-2.25,6,-11],[-2.25,8,-21]],radius=.72,made="leather",color="#753c2b"),
+    phone=dict(on="left_hand",shape="box",scale=[.065,.008,.13],color="#211e1d",reading=True,grip=-.09,offset=[.15,-2.25,-19]),
+    shades=dict(on="head",lens=[2.7,1.88],radius=.18,color="#352528"),
     hoop=panel("head",[[-6,.4,0,.8,7],[-2,.6,-.5,1,7]],color="#ffbe64",mirror=True,made="plate"))
-OUTFIT = {k:["jeans",k,"shoes"] for k in ("shirt","tee","work","suit","jacket","coat","raincoat")}
-OUTFIT.update(tank=["shorts","tank","shoes"], shorts=["shorts","tee","shoes"], skirt=["skirt","tee","shoes"],
-              dress=["dress","shoes"], hoodie=["jeans","hoodie","hood","shoes"], robe=["robe","boots"])
+OUTFIT = {k:["jeans",k,feet] for k,feet in dict(shirt="shoes",tee="trainers",work="boots",suit="shoes",jacket="shoes",coat="boots",raincoat="boots").items()}
+OUTFIT.update(tank=["shorts","tank","sandals"], shorts=["shorts","tee","trainers"], skirt=["skirt","tee","shoes"],
+              dress=["dress","heels"], hoodie=["jeans","hoodie","hood","trainers"], robe=["robe","boots"])
 PEOPLE = [dict(height=h/100,age=a,build=b,waist=w,male=i%2,skin="#"+skin,hair=dict(length=l,beard=4*("beard" in extra),
                braid="tail" in extra,curl=.17+.18*(i%4)),wear=OUTFIT[cut]+[e for e in extra.split() if e in PATTERN])
           for i,(h,a,b,w,skin,l,cut,extra) in enumerate(STREET)]
@@ -74,7 +82,7 @@ WHO = dict(street=dict(mix=PEOPLE), summer=dict(mix=["tee","shorts","tank","dres
            business=dict(mix=["suit",dict(wear=["skirt","suit","shoes"])]),
            medieval=dict(mix=[dict(wear=["robe","hood","boots"]),dict(wear=[dict(like="robe",length=72,flare=4),"jeans","boots","hat"])]),
            desert=dict(wear=["robe","veil","scarf","shoes"],color=["#dac29f","#934934","#7f886d","#ddd4b8"]),
-           beach=dict(age=[6,84],mix=[dict(wear=["shorts","tank","hat","shoes"]), "shorts","dress"]),
+           beach=dict(age=[6,84],mix=[dict(wear=["shorts","tank","hat","sandals"]), "shorts","dress"]),
            fans=dict(wear=["jeans",dict(like="tee",length=57,stripes=6),"cap","shoes"],color=["#9b2828","#29438b"]),
            astronauts=dict(wear=[dict(like="jeans",ease=3,color="#d9d5cb"),dict(like="work",ease=4,opening=0,buttons=0,belt=5),
                                  "helmet","visor","pack",dict(like="boots",color="#797878",shoe=19),
@@ -135,7 +143,7 @@ def changed(base,q):
     if isinstance(q.get("skin"),dict) and "melanin" in q["skin"]: base = {k:v for k,v in base.items() if k!="skin"}
     if isinstance(base.get("skin"),str) and isinstance(q.get("skin"),dict): q["skin"] = {"color":base["skin"],**q["skin"]}
     for k in ("hair","skin","face","body","shift","measures"):
-        if isinstance(base.get(k),dict) and isinstance(q.get(k),dict): q[k] = {**base[k],**q[k]}
+        if isinstance(base.get(k),dict) and isinstance(q.get(k),dict) and "like" not in q[k]: q[k] = {**base[k],**q[k]}
     return {**base,**q}
 
 

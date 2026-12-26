@@ -363,8 +363,8 @@ class Crowd:
                 off = np.sqrt(np.maximum(0,dist**2-ahead**2))*np.cos(half)-ahead*np.sin(half)>r*scale
                 return np.where(off,0,focal/dist)
             return focal/dist
-        body = np.searchsorted([-780,-375,-130],-dots(.96,1.19))
-        return np.stack((body,np.searchsorted([-865,-313,-108],-dots(1.55,.42))))
+        body = np.searchsorted([-1000,-384,-142],-dots(.96,1.19))
+        return np.stack((body,np.searchsorted([-1280,-370,-118],-dots(1.55,.42))))
 
     def draw(self,t,name,eye,R,T,target,shadow=True,tag=0,city=False,fov=45,pixels=1080,density=1,aim=None,lens=None):
         start,turn,lap = self.places(t,R,T,target)
@@ -429,14 +429,13 @@ class Crowd:
             act = getattr(poses[0],"awake",None)
             k = pick[0]
             spin = rotate(tilt[k],0,look[k]) if act and phase is not None and (look[k] or tilt[k]) else None
+            p,n = mesh.positions,mesh.normals
             if u>1e-6 or act:
                 b = poses[(int(j)+1)%len(poses)]
                 p,n = mesh.positions+u*(b.positions-mesh.positions),mesh.normals+u*(b.normals-mesh.normals)
                 if act: act(p,n,t,int(j)%len(poses),spin)
-                mesh = Figure(p,n,mesh.surface,mesh.corners)
             group = pool.subset(pick)
-            group.mesh = mesh
-            reach = np.sqrt(np.einsum("ij,ij->i",mesh.positions,mesh.positions).max())*scale[pick,None]
+            reach = np.sqrt(np.einsum("ij,ij->i",p,p).max())*scale[pick,None]
             group.reach = reach[:,0].astype("f4")
             group.low,group.high = (start[pick]-reach).min(0),(start[pick]+reach).max(0)
             if dye: group.records[:,30] = -21
@@ -445,7 +444,7 @@ class Crowd:
                 parts,hair,heads = poses[0].parts
                 for kind,take,ink,corners in parts:
                     piece = group if kind==21 else group.subset(slice(None))
-                    piece.mesh = Figure(mesh.positions[take],mesh.normals[take],ink,corners)
+                    piece.mesh = Figure(p[take],n[take],ink,corners)
                     if kind!=21:
                         piece.records = group.records.copy()
                         piece.records[:,30] = -kind
@@ -457,6 +456,7 @@ class Crowd:
                     piece.records[:,30] = -11
                     piece.known_as += ".hair"
                     piece.mesh = hair
+                    piece.records[:,32:] = [*hair.wind,.011*np.sin(2*np.pi*x/len(poses)),.006*np.sin(4*np.pi*x/len(poses))]
                     a = heads[int(j)%len(heads)]*(1-u)+heads[(int(j)+1)%len(heads)]*u
                     if spin is not None:
                         a[:,3] += (np.eye(3)-spin)@a[:,:3]@[0,.008,1.51]
@@ -467,7 +467,9 @@ class Crowd:
                     place[:,:,:3] = place[:,:,:3]@a[:,:3]
                     normal[:,:,:3] = normal[:,:,:3]@a[:,:3]
                     out.append(piece)
-            else: out.append(group)
+            else:
+                group.mesh = Figure(p,n,mesh.surface,mesh.corners)
+                out.append(group)
             if phase is None:
                 path = poses[0].travel
                 at = (1-u)*path[int(j)]+u*path[(int(j)+1)%len(path)]
