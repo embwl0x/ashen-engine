@@ -122,7 +122,9 @@ def geometry(item):
     if shape == "terrain":
         from .land import land
         valley = land("valley",seed=item.get("seed",0))
-        mesh = Mesh(valley.positions,valley.normals)
+        # The grid shares vertices. Only the corner count is divisible by three.
+        mesh = Mesh.__new__(Mesh)
+        mesh.positions,mesh.normals = valley.positions,valley.normals
         mesh.corners,mesh.axes = valley.corners,valley.axes
         return mesh
     if shape in ("mug","carrier"):
