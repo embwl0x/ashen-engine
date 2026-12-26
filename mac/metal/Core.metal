@@ -1902,6 +1902,30 @@ inline float3 figureSurface(thread float3 &base, float3 finish, float3 n, float3
     float3 spec = float3(.02f*pow(nh,22.f));
     float3 extra = float3(0);
     float footprint = max(length(dfdx(uv)), length(dfdy(uv)));
+#if ASHEN_FOLK
+    // The two coordinates belong to the flat pattern, before any joint bends.
+    if (part==5) {
+        float dye = -finish.z-5.f;
+        float gloss = floor(dye*10.f+.001f)*.25f, rib = fract(dye*10.f+.001f);
+        float fuzz = coreGrain(float3(uv*.46f,18.f))-.5f;
+        float warp = sin(uv.x*3.14f+rib*sin(uv.y*2.f));
+        float weft = sin(uv.y*3.14f+.6f*warp);
+        float fine = 1.f-smoothstep(.48f,1.9f,footprint);
+        float yarn = mix(warp*weft,warp,rib);
+        float seam = (1.f-smoothstep(.3f,1.1f,abs(uv.y-4.f)))*(.65f+.35f*sin(uv.x*2.f));
+        base *= 1.f+fine*(.22f*yarn+.39f*fuzz-.4f*seam)+.15f*(coreGrain(float3(uv*.08f,7.f))-.5f);
+        spec = float3((.009f+.26f*gloss)*pow(nh,11.f+62.f*gloss));
+        extra = rim*(base*.27f+.011f)*(1.f-gloss*.65f);
+    } else if (part==3) {
+        float w = 1.f-smoothstep(.62f,3.2f,footprint);
+        float strand = sin(uv.x*2.6f+1.5f*sin(uv.y*.05f)+coreGrain(float3(uv*.12f,19.f)));
+        float3 along = dfdx(n)*dfdy(uv.x)-dfdy(n)*dfdx(uv.x);
+        float tilt = dot(h,along)*rsqrt(max(dot(along,along),1.e-12f));
+        base *= .83f+.22f*w*strand;
+        spec = (.04f+base*.14f)*exp(-18.f*tilt*tilt)*nh;
+        extra = (.024f+base*.42f)*rim;
+    } else
+#endif
     if (part==1 || part==2) {
         // Wavelength-dependent wrap and a broader secondary specular lobe.
         float3 wrap = float3(.38f,.22f,.16f);
@@ -1911,6 +1935,9 @@ inline float3 figureSurface(thread float3 &base, float3 finish, float3 n, float3
         float mottling = (coreGrain(float3(uv*.34f,11.f))-.5f)*(1.f-smoothstep(1.f,4.f,footprint));
         float freckles = smoothstep(.82f,.94f,coreGrain(float3(uv*.49f,87.f)))*
                          (1.f-smoothstep(.4f,1.2f,footprint));
+#if ASHEN_FOLK
+        freckles += saturate((-finish.z-1.f)*2.5f)*smoothstep(.73f,.85f,coreGrain(float3(uv*.33f,32.f)))*3.f*(1.f-smoothstep(1.f,3.f,footprint));
+#endif
         base *= 1.f-freckles*float3(.11f,.18f,.2f);
         base *= 1.f+pore*.115f+mottling*float3(.055f,.096f,.1f);
         float oil = coreGrain(float3(uv*.074f,21.f));
@@ -1948,6 +1975,9 @@ inline float3 figureSurface(thread float3 &base, float3 finish, float3 n, float3
         float visible = lit*occlusion*smoothstep(-.12f,.3f,nl)*smoothstep(-.65f,-.08f,dot(v,light));
         extra = visible*energy*min(sun*.6f,float3(2.f))*
                 (1.f-smoothstep(max(0.f,radius-.025f-w),radius+.025f+w,glint));
+#if ASHEN_FOLK
+        extra += .65f*energy*(1.f-smoothstep(.04f,.15f+w,length(uv-float2(.28f,.26f))));
+#endif
         float gloss = 1.f/(1.f+45.f*spread*spread);
         spec = occlusion*float3(.017f*pow(nh,32.f)+.19f*gloss*pow(nh,720.f*gloss));
     } else if (part==5) {

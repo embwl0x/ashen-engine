@@ -433,6 +433,12 @@ def library():
 
 def ask(question, most=4):
     """The best answers to a question in plain words."""
+    from .cast.people import WHO, PATTERN, CLOTH, PEOPLE
+    name = question.lower().split()[-1] if question else ""
+    if name=="who": return dict(who=list(WHO),wear=list(PATTERN),made=list(CLOTH),example="describe winter")
+    if name in WHO or name in PATTERN or name in CLOTH:
+        return {k:book[name] for k,book in (("who",WHO),("wear",PATTERN),("made",CLOTH)) if name in book}
+    if question.startswith("who ") and name.isdigit() and int(name)<len(PEOPLE): return {"who":PEOPLE[int(name)]}
     known = library()
     wanted = {}
     for w in re.findall(r"[a-z0-9][a-z0-9-]*", question.lower()):
