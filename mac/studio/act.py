@@ -293,7 +293,7 @@ def costume(key,style,color):
     q.setdefault("age",b.who["age"])
     q.update(height=b.who["height"]*.01,wear=opts.get("wear","work"),feel={})
     if "head" not in opts:
-        q.update(spread=.54,wish=dict(jaw=1.8*opts.get("jaw",0)-.65,open=1.12+opts.get("style",0),arch=.4,width=-.73,length=.6))
+        q.update(spread=.54,wish=dict(jaw=1.8*opts.get("jaw",0)-.65,open=.45+opts.get("style",0),arch=.4,width=-.8,length=1.15))
     elif "jaw" in opts:
         if isinstance(q.get("wish"),str): q["wish"] = dict(like=q["wish"])
         q.setdefault("wish",{}).setdefault("jaw",1.8*opts["jaw"])
@@ -387,13 +387,13 @@ def casting(settings,seed,color):
     style = settings.copy()
     if "who" not in settings and "physique" not in settings:
         sex = float(get("cut")!="bun" and get("jaw",0)>-.4 and not locks)
-        who = dict(age=27,sex=sex,height=100*h,bmi=(21+sex)*build**1.6,muscle=get("muscle",.35),
-                   proportions=.69,shoulder=h*(19.5+sex)*get("shoulders",1),inseam=h*46*get("leg_length",1))
+        who = dict(age=27,sex=sex,height=100*h,bmi=(19.6+2*sex)*build**1.6,muscle=get("muscle",.35),
+                   proportions=.8,shoulder=h*(21+2*sex)*get("shoulders",1),inseam=h*46*get("leg_length",1))
         if hips!=1: who["shift"] = {"thigh"+k:[s*10*(hips-1),0,0] for k,s in SIDE}
         if "waist" in settings: who["waist"] = h*(41+3*sex)*build*settings["waist"]
         style["who"] = who
     if coat: style.setdefault("wear",["jeans",dict(like="work",length=58+40*coat,ease=4,flare=7*coat),"boots"])
-    else: style.setdefault("wear","jacket" if get("tailored") else dict(like="work",ease=1.05,length=55))
+    else: style.setdefault("wear",[dict(like="jeans",ease=.55,folds=.3),"jacket" if get("tailored") else dict(like="work",ease=.75,length=53,pockets=0,opening=.2,collar=1.5,folds=.5)])
     if load:
         wear = style.get("wear","work")
         style["wear"] = [*(wear if isinstance(wear,list) else [wear]),"pack"]
