@@ -212,12 +212,14 @@ NSString *encode(AVAssetWriter *writer, const char *const *paths, int count, int
                 } else if (!batch.decoded[j]) {
                     return [NSString stringWithFormat:@"Cannot decode %s at %d×%d.", paths[first+j], width, height];
                 }
-                const auto deadline = NSProcessInfo.processInfo.systemUptime + 30;
+                // Every program on the Mac shares one encoder. Another export can hold it for minutes, and that
+                // must not cost anyone a long render. A real failure shows in the writer's status at once.
+                const auto deadline = NSProcessInfo.processInfo.systemUptime + 900;
                 while (!input.readyForMoreMediaData) {
                     if (writer.status != AVAssetWriterStatusWriting)
                         return writer.error.description ?: @"video writer stopped receiving frames.";
                     if (NSProcessInfo.processInfo.systemUptime > deadline)
-                        return @"Timed out waiting for the hardware encoder.";
+                        return @"The hardware encoder took no frame for 15 minutes. Another export may be holding it. Let that finish, then render again.";
                     [NSThread sleepForTimeInterval:0.001];
                 }
                 // Exact rational times, including the final frame's end time.
@@ -230,7 +232,7 @@ NSString *encode(AVAssetWriter *writer, const char *const *paths, int count, int
     [input markAsFinished];
     auto finished = dispatch_semaphore_create(0);
     [writer finishWritingWithCompletionHandler:^{ dispatch_semaphore_signal(finished); }];
-    if (dispatch_semaphore_wait(finished, dispatch_time(DISPATCH_TIME_NOW, 60LL * NSEC_PER_SEC)))
+    if (dispatch_semaphore_wait(finished, dispatch_time(DISPATCH_TIME_NOW, 900LL * NSEC_PER_SEC)))
         return @"Timed out finishing the MP4.";
     if (writer.status != AVAssetWriterStatusCompleted)
         return writer.error.description ?: @"The encoder did not complete the MP4.";
