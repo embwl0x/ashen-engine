@@ -684,10 +684,8 @@ class Hand:
 
     def run(self, p, path):
         """How far along a line of joints points are, how far from it, and how far along it the wrist is."""
-        best = np.full(len(p), 1e9); arc = np.zeros(len(p)); at = 0.; ends = []
-        for i, (a, b) in enumerate(zip(path[:-1], path[1:])):
-            m = np.linalg.norm(b-a); t = np.clip((p-a) @ (b-a)/m, 0, m if i < 2 else 1e9); d = np.linalg.norm(p-a-t[:, None]*(b-a)/m, axis=1); near = d < best; best = np.where(near, d, best); arc = np.where(near, at+t, arc); at += m; ends.append(at)
-        return arc, best, ends[1]
+        p = np.ascontiguousarray(p, "f8"); v = np.diff(path, axis=0); long = np.array([np.linalg.norm(q) for q in v]); at = np.r_[0, np.cumsum(long)]; line = np.column_stack((path[:-1], v, long, at[:-1], np.r_[long[:2], np.full(len(v)-2, 1e9)])); arc, best = np.empty(len(p)), np.empty(len(p))
+        native().ashen_path_near(line.ctypes.data_as(ct.c_void_p), len(line), p.ctypes.data_as(ct.c_void_p), ct.c_int64(len(p)), p.shape[1], arc.ctypes.data_as(ct.c_void_p), best.ctypes.data_as(ct.c_void_p)); return arc, best, at[2]
 
     def flatly(self, p):
         """Along the hand and across it, in centimetres on the picture, and those dots."""
