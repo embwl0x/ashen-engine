@@ -505,6 +505,8 @@ class Renderer:
         self._resources = ExitStack()
         self._mirror = self._scratch = self._air = None
         self._uploads = ExitStack()
+        self._blocks = {}
+        self._resources.callback(self._keep_blocks, {})
         self._geometry_key = self._packed = self._loaded = self._sunlit = self._lamplit = self._seen = None
         self._turns = (None,)                            # the maps each lamp needs, and which lamps share them
         self._paints = {}
@@ -1012,10 +1014,34 @@ class Renderer:
             for i in range(self._subframes):
                 scene, camera = next(it)
                 self._make_current()
-                result = self._sample(scene, camera, shadows, i, frame_time, self._geometry(scene, shadows, camera))
+                result = self._sample(scene, camera, shadows, i, frame_time, None)
             return lambda: result
 
-    def _geometry(self, scene, shadows, camera=None):
+    def _keep_blocks(self, blocks):
+        for token in self._blocks.keys()-blocks.keys():
+            self._blocks[token].resources.close()
+        self._blocks = blocks
+
+    def _block(self, item, size):
+        """Keep the city on the GPU. Only the bounds and finishes join traffic for each lighting pass."""
+        count = getattr(item, "count", 1)
+        vertices = flatten(SimpleNamespace(objects=[item]), False, True, optics=True, data=True)[0]
+        errors = _position_errors([(item, count)], [size], vertices)
+        starts = np.arange(count)*size
+        with ExitStack() as resources:
+            def own(obj):
+                resources.callback(obj.release)
+                return obj
+            buffer = own(self.ctx.buffer(vertices))
+            correction = [(own(self.ctx.buffer(errors)), "3f", "pointError")] if errors is not None else []
+            inputs = {"surface city": (buffer, VERTEX+DATA[0]+LOCAL[0], *ATTRIBUTES, *DATA[1], *LOCAL[1]),
+                      "caster": (buffer, f"3f {vertices.strides[0]-12}x", "point")}
+            vaos = {name: own(self.ctx.vertex_array(self._program(name), [fields]+correction, skip_errors=True))
+                    for name, fields in inputs.items()}
+            return SimpleNamespace(first=vertices[starts], bounds=_bounds(vertices, starts), corrected=errors is not None,
+                                   vaos=vaos, resources=resources.pop_all())
+
+    def _geometry(self, scene, shadows, camera=None, view=None):
         # Only immutable Studio geometry gets a token, as on the Mac. Every other
         # pose is packed again, and a frozen one stays on the GPU between subframes.
         stamp = getattr(scene, "_static_token", None)
@@ -1024,32 +1050,66 @@ class Renderer:
             return self._packed
         # Each shutter sample has its own pose here. Keep shadows, reflections and
         # anything a MOVE hook or a later camera could bring back into view.
-        if stamp is None and self._stays and camera is not None:
-            view = None
+        if stamp is None and self._stays and camera is not None and (view is not None or self._subframes == 1):
+            scene = copy(scene)
+            scene.objects = list(scene.objects)
             for i, item in enumerate(scene.objects):
-                if not hasattr(item, "records") or item.casts_shadow:
+                if not hasattr(item, "records") or item.casts_shadow or getattr(item.mesh, "alive", 0) == 20:
                     continue
                 if view is None:
                     view = camera.matrix(self.width / self.height)
-                    scene = copy(scene)
-                    scene.objects = list(scene.objects)
                 keep = _metal._seen(item, view, scene.reflection_z)
                 if not keep.all():
                     scene.objects[i] = item.subset(keep)
         if any(hasattr(item.mesh, "rest") for item in scene.objects):
             from .deform import pose_scene
             scene = pose_scene(scene)
-        items = [(item, getattr(item, "count", 1)) for item in scene.objects]
-        town = [getattr(item.mesh, "alive", 0) == 20 for item, _ in items]
-        streets = any(town)
+        moving, fixed, blocks = [], [], {}
+        for item in scene.objects:
+            mesh = item.mesh
+            if getattr(mesh, "alive", 0) != 20 or getattr(item, "in_pieces", False):
+                moving.append(item)
+                continue
+            if hasattr(mesh, "minimum") and camera is not None:
+                # Keep the broad branches everywhere. Only the extra leaves change at the boundary.
+                near = np.linalg.norm(item.records[:, 3:12:4]-camera.eye, axis=1) <= 90
+                thin = copy(item)
+                thin.mesh = copy(mesh)
+                thin.mesh.corners = mesh.corners[:3*mesh.minimum]
+                fixed.append((thin, mesh, 0))
+                if near.any():
+                    leaves = item.subset(near)
+                    leaves.mesh = copy(mesh)
+                    leaves.mesh.corners = mesh.corners[3*mesh.minimum:]
+                    fixed.append((leaves, mesh, mesh.minimum))
+            else:
+                fixed.append((item, mesh, 0))
+        if fixed:
+            scene = copy(scene)
+            scene.objects = moving
+        items = [(item, getattr(item, "count", 1)) for item in moving]
+        streets = bool(fixed) or any(getattr(item.mesh, "alive", 0) == 20 for item in moving)
         local, data = self._local or streets, self._data or streets
         vertices = flatten(scene, False, local, optics=True, data=data)[0]
+        batches = []
+        for item, mesh, offset in fixed:
+            size = len(item.mesh.corners)
+            placement = item.records.tobytes() if hasattr(item, "records") else (tuple(item.position), item.transform.tobytes(), item.material)
+            token = mesh, offset, size, placement, item.casts_shadow
+            batch = blocks[token] = self._blocks.get(token) or blocks.get(token) or self._block(item, size)
+            batches.append(batch)
+            items.append((item, len(batch.first)))
+        self._keep_blocks(blocks)
+        town = [getattr(item.mesh, "alive", 0) == 20 for item, _ in items]
         each = [len(getattr(item.mesh, "corners", None) if getattr(item.mesh, "corners", None) is not None else item.mesh.positions) for item, _ in items]
         # A part is one object, or one copy in a swarm.
         counts = [n if size else 0 for (_, n), size in zip(items, each)]
         sizes = np.repeat(each, counts).astype(int)
         starts = np.cumsum(sizes) - sizes
-        first = vertices[starts]
+        n = sum(counts[:len(moving)])
+        first = vertices[starts[:n]]
+        if batches:
+            first = np.vstack([first, *(b.first for b in batches)])
         # The city mesh carries a finish per corner. Its traffic carries the same
         # surface number in the record instead, including the pools of light.
         city = np.repeat(town, counts) | (first[:, 11] == -20) if streets else None
@@ -1127,7 +1187,9 @@ class Renderer:
             picture_levels = max(glass_levels, mirrored, levels(np.log2(self.height) - 4))
         sun = spheres = None
         if casts.any():
-            low, high = _bounds(vertices, starts)
+            low, high = _bounds(vertices, starts[:n]) if n else (np.empty((0,3)),)*2
+            if batches:
+                low, high = (np.vstack([a, *(b.bounds[k] for b in batches)]) for k,a in enumerate((low, high)))
             spheres = np.column_stack(((low + high) / 2, np.linalg.norm(high - low, axis=1) / 2)).astype(float)
             # A zero sphere still counts toward the camera's near and far
             # distances. Fit the sun maps to real casters only.
@@ -1146,8 +1208,9 @@ class Renderer:
                                    paint=paint_keys, paints=paints, palette=palette, palette_keys={k for _, k in palette.values()},
                                    caster_paint=caster_paint, spheres=spheres, sun=sun,
                                    solid=casts & ~tints, tints=tints, shades=casts & (clear < .5))
-        geometry.errors = _position_errors(items, each, vertices)
-        geometry.corrected = geometry.errors is not None
+        geometry.errors = _position_errors(items[:len(moving)], each, vertices)
+        geometry.batches = batches
+        geometry.corrected = geometry.errors is not None or any(b.corrected for b in batches)
         self._geometry_key, self._packed = key, geometry if stamp is not None else None
         geometry.glass_levels, geometry.picture_levels = glass_levels, picture_levels
         return geometry
@@ -1186,6 +1249,8 @@ class Renderer:
                 vp[:, 3] -= vp[:, :3] @ delta
                 vp[:2] += np.outer(pupil * focal / distance, vp[3])
             vp[:2] -= np.outer(jitter, vp[3])
+        if geometry is None:
+            geometry = self._geometry(scene, shadows, camera, vp)
         reflection = scene.reflection_z is not None
         plane = float(scene.reflection_z) if reflection else 0.0
         if not np.isfinite([plane, scene.surface_time]).all():
@@ -1400,6 +1465,16 @@ class Renderer:
         """Draw painted ranges exactly, then batch the remaining opaque casters when allowed."""
         if not chosen.any():
             return
+        if geometry.batches:
+            chosen = chosen.copy()
+            end = len(chosen)
+            for batch in reversed(geometry.batches):
+                start = end-len(batch.first)
+                for first, count in _runs(chosen[start:end], geometry.starts[start:end]-geometry.starts[start], geometry.sizes[start:end]):
+                    batch.vaos["surface city" if name.startswith("surface") else name].render(vertices=count, first=first)
+                chosen[start:end] = False
+                end = start
+            if not chosen.any(): return
         if geometry.city is not None and name.startswith("surface"):
             for first, count in _runs(chosen & geometry.city, geometry.starts, geometry.sizes):
                 self._vaos["surface city"].render(vertices=count, first=first)
