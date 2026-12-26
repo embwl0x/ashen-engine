@@ -187,10 +187,8 @@ def surface():
 @cache
 def creases():
     x,y,z = (kit()[0]-[0,0,human.EYES]).T
-    lines = .14*np.cos(6*z+.15*x*x+.47*np.sin(x*1.3+z))*np.exp(-((z-4.3)/1.32)**2-(x/5)**4)
-    lines += .095*np.cos(10*z+.65*x*x)*np.exp(-((abs(x)-5.1)/.95)**2-(z/.85)**2)
-    lines += .09*np.exp(-((z+1.47-.18*(abs(x)-3)**2)/.23)**2-((abs(x)-3)/1.53)**4)
-    lines += .30*np.exp(-((abs(x)-2.17+.43*(z+5.4))/.31)**2-((z+5.7)/1.94)**2)
+    # The skin shader draws the lines. Only the fold beside the nose is deep enough to be a shape.
+    lines = .30*np.exp(-((abs(x)-2.17+.43*(z+5.4))/.31)**2-((z+5.7)/1.94)**2)
     return (lines*np.clip((-y-2)/3,0,1)).astype("f4")
 
 

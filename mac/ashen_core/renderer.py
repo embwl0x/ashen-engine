@@ -164,7 +164,7 @@ class _Upload:
         # Read-only arrays cannot change under us. Check the others each pose.
         self.fixed = all(a is None or not a.flags.writeable for a in arrays)
         self.count = len(points)
-        detail = 0 if extra is None else 1 if extra.ndim == 1 else 3 if hasattr(mesh, "wrap") else 6
+        detail = 0 if extra is None else 1 if extra.ndim == 1 else extra.shape[1]
         if extra is not None and self.data[2].size != self.count*detail:
             raise ValueError("Surface detail needs one plume seed, three floats of a wrap or six floats per vertex")
         error = ct.create_string_buffer(1024)
@@ -425,7 +425,7 @@ class Renderer:
         self._flight = []          # frames under way: how to draw each, the output it goes to and its pixels once they are here
         self._lib = _library()
         if source is None:
-            source = (_MAC / "metal/Core.metal").read_bytes().replace(b"// CORE_NATURE", (_MAC / "metal/Nature.metal").read_bytes())
+            source = (_MAC / "metal/Core.metal").read_bytes().replace(b"// CORE_NATURE", (_MAC / "metal/Nature.metal").read_bytes()).replace(b"// CORE_FOLDS", (_MAC / "metal/Folds.metal").read_bytes())
         self.shader_sha256 = sha256(source).hexdigest()
         # Code of a shot that moves things on the GPU can bring them into the frame from anywhere.
         self._stays = b"// ASHEN_MOVE" in (source.encode() if isinstance(source, str) else source)
@@ -490,7 +490,7 @@ class Renderer:
         key = id(mesh)
         bent = hasattr(mesh, "bones")
         arrays = None if bent else (mesh.positions, mesh.normals,
-                  next((getattr(mesh, name) for name in ("wrap", "surface", "smoke") if hasattr(mesh, name)), None),
+                  next((getattr(mesh, name) for name in ("wrap", "lying", "surface", "smoke") if hasattr(mesh, name)), None),
                   getattr(mesh, "corners", None))
         entry = self._meshes.get(key)
         if entry is not None:

@@ -1278,11 +1278,11 @@ struct CoreRenderer {
             o.points = base;
             o.normals = base + block;
             const uint64_t shared = m.shared().memory.data.gpuAddress;
-            o.surface = m.detail == 6 ? shared + 2*block : 0;
+            o.surface = m.detail >= 6 ? shared + 2*block : 0;
             o.smoke = m.detail == 1 ? shared + 2*block : 0;
             o.corners = m.corners ? shared + m.cornerOffset : 0;
             o.later = 0;
-            o.wrap = m.detail == 3 ? shared + 2*block : m.detail == 6 ? shared : 0; // or a figure's points at rest
+            o.wrap = m.detail == 3 ? shared + 2*block : m.detail == 6 ? shared : m.detail == 9 ? shared + 4*block : 0; // or a figure's points at rest
             o.paint = m.shared().paint ? m.shared().paint->record.gpuAddress : 0;
             o.wear = m.wear ? m.wear.gpuAddress : 0;
             o.glows = 0; o.upto = 0;
@@ -2040,7 +2040,7 @@ extern "C" void *ashen_core_create(unsigned w, unsigned h, unsigned shadow, unsi
 }
 
 // Keep a mesh on the GPU. Points and normals are packed float3 in its own
-// coordinates, detail holds 0, 1, 3 or 6 extra floats per vertex. With indices,
+// coordinates, detail holds 0, 1, 3 or 6 extra floats per vertex, or 9 with all points at rest last. With indices,
 // three corners name the vertices of each triangle.
 extern "C" void *ashen_mesh_create(void *handle, const float *points, const float *normals,
                                    const float *extra, const uint32_t *corners, unsigned detail,

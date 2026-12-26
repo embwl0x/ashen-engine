@@ -102,7 +102,7 @@ A path fills in lanes. Allow about a metre across per lane and a metre along per
 
 Try [a winter street](examples/folk.json) or write `s.crowd(20, who="winter")`. Run `./run.sh agent describe who` for names, `describe winter`, `describe coat` or `describe who 4` for the rows and `describe crowd.who` for fields. A list deals its rows in turn. Give the same fields to everyone outside `mix`. Try `"who":{"like":"street","age":[60,85]}` or `"who":["street","raincoat"]`.
 
-For [one face](examples/faces.json) try `s.crowd(places=[[0,0]], who=45)`. Keep the number and change a few things with `"who":{"like":45,"age":62,"face":{"jaw":"wide"}}`. The chin follows the jaw unless you give both. Get the editable row with `./run.sh agent describe who 45`. Give the same row to `./run.sh agent sculpt study --start person --set '{"who":45}'` to work on the head by hand or match a picture.
+For [one face](examples/faces.json) try `s.crowd(places=[[0,0]], who=45)`. Keep the number and change a few things with `"who":{"like":45,"age":62,"face":{"jaw":"wide"}}`. Age draws the lines a face gets from what it does, and they deepen while it does it. Try `"feel":"surprise"` at 60. The chin follows the jaw unless you give both. Get the editable row with `./run.sh agent describe who 45`. Give the same row to `./run.sh agent sculpt study --start person --set '{"who":45}'` to work on the head by hand or match a picture.
 
 ### Faces and feelings
 

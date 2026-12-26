@@ -799,7 +799,7 @@ class Script:
         hooks = ("COMMON", "SKY", "MOVE", "MATERIAL", "SURFACE", "POST")
         if not any(module.get(name) for name in hooks):
             return None
-        shader = CORE.read_text().replace("// CORE_NATURE", (CORE.parent / "Nature.metal").read_text())
+        shader = CORE.read_text().replace("// CORE_NATURE", (CORE.parent / "Nature.metal").read_text()).replace("// CORE_FOLDS", (CORE.parent / "Folds.metal").read_text())
         for name in hooks:
             body = module.get(name, "")
             if not body:

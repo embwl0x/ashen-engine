@@ -443,7 +443,8 @@ class Crowd:
                 parts,hair,heads = poses[0].parts
                 for kind,take,ink,corners in parts:
                     piece = group if kind==21 else group.subset(slice(None))
-                    piece.mesh = Figure(p[take],n[take],ink,corners)
+                    piece.mesh = Figure(p[take],n[take],ink.ravel()[:6*len(ink)].reshape(-1,6),corners)
+                    if ink.shape[1]==9: piece.mesh.lying = ink
                     if kind!=21:
                         piece.records = group.records.copy()
                         piece.records[:,30] = -kind

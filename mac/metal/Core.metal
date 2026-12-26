@@ -2601,6 +2601,26 @@ inline SkinCell skinCell(float3 p) {
     c.near = sqrt(c.near); c.next = sqrt(c.next); return c;
 }
 
+// CORE_FOLDS
+// Lines across the way a face is squeezed: waves laid at random places, each turned as the skin there is.
+inline float2 foldAt(float2 at) {
+    float2 c = clamp(float2(abs(at.x)*(28.f/9.5f),(7.5f-at.y)*(56.f/19.f))-.5f,0.f,float2(26.99f,54.99f)); int2 k = int2(c); c -= float2(k);
+    float2 q[4]; for (int i=0; i<4; ++i) { ushort v = FOLDS[(k.y+(i>>1))*28+k.x+(i&1)]; q[i] = float2(as_type<char2>(v))/127.f; }
+    return mix(mix(q[0],q[1],c.x),mix(q[2],q[3],c.x),c.y)*float2(1.f,at.x<0.f ? -1.f : 1.f);
+}
+inline float foldLines(float2 at, float2 way, float gap, uint salt) {
+    float2 sum = 0.f, low = floor(at/gap-.5f);
+    for (int i=0; i<16; ++i) {
+        const float2 k = low+float2(i&3,i>>2)-1.f; uint h = uint(int(k.x))*73856093u^uint(int(k.y))*19349663u^salt*83492791u;
+        h ^= h>>15u; h *= 2246822519u; h ^= h>>13u; h *= 3266489917u; h ^= h>>16u;
+        const float2 c = (k+float2(h&1023u,h>>10u&1023u)/1023.f)*gap, t = foldAt(c), d = at-c;
+        const float turn = .5f*atan2(t.y,t.x)+.5f*(float(h>>20u&1023u)/1023.f-.5f);
+        float2 q = float2(cos(turn),sin(turn)); q *= dot(q,way)<0.f ? -1.f : 1.f;
+        const float a = 6.2831853f/gap*(dot(d,q)+dot(c,way)); sum += exp(-dot(d,d)/(.62f*gap*gap))*float2(cos(a),sin(a));
+    }
+    return smoothstep(.55f,1.f,sum.x*rsqrt(max(1e-9f,dot(sum,sum))));
+}
+
 // Skin. Light enters at one place and leaves at another, red the furthest.
 inline float3 living(CoreVaryings in, float3 n, float3 v, float3 p, thread float3 &base, float3 fill, float emitter, constant CoreView &view
 #if ASHEN_RT
@@ -2633,6 +2653,24 @@ inline float3 living(CoreVaryings in, float3 n, float3 v, float3 p, thread float
             crease = max(crease,wet*lined*c); height -= wet*lined*(mid*.085f*c*(1.f+.5f*old)+fine*.030f*d);
         }
     }
+    float folded = 0.f;
+    if (in.rest.x > 5.f && broad > 0.f) {
+        // A face keeps the lines of what it did most, and shows more of them while it does it.
+        const float3 skull = home*.1f-float3(1000.f,0.f,0.f); const float2 at = float2(atan2(skull.x,-skull.y)*7.5f,skull.z), t = foldAt(at);
+        const float hard = length(t);
+        if (hard > .02f && skull.y < 2.f) {
+            const float turn = .5f*atan2(t.y,t.x); const float2 way = float2(cos(turn),sin(turn)), flat = normalize(float2(-skull.y,skull.x));
+            const float3 to = float3(flat*way.x,way.y), over = float3(-flat*way.y,way.x), rx = dfdx(in.rest), ry = dfdy(in.rest), px = dfdx(p), py = dfdy(p);
+            const float xx = dot(rx,rx), xy = dot(rx,ry), yy = dot(ry,ry), whole_ = 1.f/max(1e-20f,xx*yy-xy*xy);
+            float2 a = float2(dot(rx,to),dot(ry,to)), b = float2(dot(rx,over),dot(ry,over)); a = float2(yy*a.x-xy*a.y,xx*a.y-xy*a.x)*whole_; b = float2(yy*b.x-xy*b.y,xx*b.y-xy*b.x)*whole_;
+            const float now = saturate(1.f-length(px*a.x+py*a.y)/max(1e-6f,length(px*b.x+py*b.y))-.06f);
+            const float much = dry*saturate(hard*(1.7f*old*old+.03f)+1.3f*now*hard*(.5f+old));
+            const uint own_ = whole.y>>4u;
+            const float torn = coreGrain(own*.07f+71.f), thinned = coreGrain(own*.16f+83.f); // no line runs even from end to end
+            folded = much*(1.1f*smoothstep(.22f,.62f,torn)*foldLines(at,way,1.05f,own_)+.42f*mid*smoothstep(.34f,.74f,thinned)*foldLines(at,way,.42f,own_+99u));
+            height -= broad*.62f*folded;
+        }
+    }
     // The vertex colour already includes the average beard. Resolve the shafts only in close-up.
     if (beard*mid > 0.f) {
         float3 q = home*float3(1.f,1.f,.22f);
@@ -2649,6 +2687,7 @@ inline float3 living(CoreVaryings in, float3 n, float3 v, float3 p, thread float
     // Colour comes from blood below and from melanin above it, each in its own patches.
     float slow = coreGrain(own*.13f)-.5f, blotch = coreGrain(own*.42f+11.f)-.5f, dust = coreGrain(own*1.25f+23.f)-.5f;
     float blood = (.16f*slow+.22f*blotch*(1.f-smoothstep(1.f,4.f,foot))+.16f*dust*mid)*(.35f+.65f*pale)*(1.f+.2f*old), ink = .10f*(coreGrain(own*.21f+41.f)-.5f)*(1.f+.4f*old)+.07f*dust*mid;
+    ink += .30f*folded; blood += .10f*folded;
     ink += dry*(.19f*pit*fine+.05f*fine*net_+.10f*mid*crease*(.4f+old)); blood += .22f*wet*mid*crease+.10f*pit*fine;
     const float marks = 1.f-smoothstep(.9f,3.2f,foot);
     if (marks*dry > 0.f) {
