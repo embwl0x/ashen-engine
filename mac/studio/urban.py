@@ -316,11 +316,13 @@ def house(b,r,s,xy=(0,0),turn=0,z=0):
     # Gather unbroken runs of small floors into one wall. Keep the outline through the whole move.
     # A tall, deeply cut opening still casts a long shadow across the square.
     resolution = min(.084,.031+max(0,s["reveal"]-.24)*.22+max(0,pitch-3.8)*.01)
+    # Below the depth of the reveal draw the same boards flat, in their own colours.
+    drawn = rules and not front and pixel<min(s["bay"],pitch)*.17
     detail = max(0,(resolution+.008)/scale-np.linalg.norm(np.subtract(eye[:2],xy))+.6*max(w,d))
     cuts = set(int(i) for i in s.get("setbacks",{}))
     moving = s.get("twist") or s.get("shift") or s.get("taper")
     if moving: cuts.update(range(0,len(levels),max(1,int(pixel*11))))
-    stops = [i for i,h in enumerate(heights) if i in cuts or i in (0,len(levels)) or
+    stops = [i for i,h in enumerate(heights) if drawn or i in cuts or i in (0,len(levels)) or
             abs(h-eye[2])<detail or i==1 and pixel<.068]
     heights_ = heights[stops]
 
@@ -339,7 +341,7 @@ def house(b,r,s,xy=(0,0),turn=0,z=0):
         f = g
         for path in ([p*f,inside[::-1]] if court else [p*f]):
             bottom = rim(path,lo)
-            if not rules or stops[index+1]>j+1 or pixel>max(.068,resolution):
+            if not rules or stops[index+1]>j+1 or not drawn and pixel>max(.068,resolution):
                 strip(bottom,rim(path,hi),distant)
                 if s.get("curve"): b.smooth.append((len(b.faces)-1,len(b.faces),len(path)))
                 continue
@@ -347,10 +349,12 @@ def house(b,r,s,xy=(0,0),turn=0,z=0):
             widths = np.linalg.norm(sides,axis=1)
             spacing = next((q["bay"] for q in rules if "bay" in q and q.get("storey",j)==j),s["bay"])
             counts = np.maximum(1,np.rint(widths/spacing).astype(int))
+            flat = drawn and pixel>resolution
             if b.lens:
                 normal = norm(sides)[:,::-1]*[1,-1]
                 gap = ((eye[:2]-bottom[:,:2])*normal).sum(1)
-                simple = (gap<0)&(np.abs(gap)*scale>.006) | ((np.hypot(gap,lo-eye[2])*scale)>(max(.062,resolution) if not j else resolution))
+                simple = (gap<0)&(np.abs(gap)*scale>.006)
+                if not drawn: simple |= np.hypot(gap,lo-eye[2])*scale>(max(.062,resolution) if not j else resolution)
                 if simple.any():
                     a = bottom[simple]
                     c = np.roll(bottom,-1,0)[simple]
@@ -367,6 +371,7 @@ def house(b,r,s,xy=(0,0),turn=0,z=0):
             # A recess is a succession of rings, from the whole bay to the glass.
             # The same cut works on an inner court or on an oblique wall.
             h = hi-lo
+            if flat: b.boards(wall,at,lo+h/2,along,out,span,0,h)
             occupied = np.zeros(len(ix),bool)
             doors = occupied.copy()
             for part in sorted(rules,key=lambda k:not k.get("entry")):
@@ -392,8 +397,8 @@ def house(b,r,s,xy=(0,0),turn=0,z=0):
                         q[:,:,2] = lo+h*np.array([a,a,c,c])
                         return q
                     deep = min(part.get("reveal",s["reveal"]),.24*min(w,d))
-                    outer = last = opening(1,0,1,0)
-                    for edge in (opening(wide,sill,head,0),opening(wide,sill,head,-deep)):
+                    outer = last = None if flat else opening(1,0,1,0)
+                    for edge in () if flat else (opening(wide,sill,head,0),opening(wide,sill,head,-deep)):
                         q = np.stack((last,np.roll(last,-1,1),np.roll(edge,-1,1),edge),2)
                         if s.get("curve") and not court and last is outer:
                             b.rounded.append((len(b.faces),xy,axes.T@np.diag([w**-2,d**-2])@axes))
@@ -432,14 +437,15 @@ def house(b,r,s,xy=(0,0),turn=0,z=0):
                 for x,y,t,l,m,n,*look in part.get("boards",[]):
                     dye = part.get("color",look[0] if look else None)
                     ink = dyes[dye] if dye in dyes else paint(dye,part.get("made"))
-                    if min(width.max()*l,n*h)<pixel*1.25 and dye not in ("pane","panel"): continue
+                    if min(width.max()*l,n*h)<pixel*(.42 if flat else 1.25) and dye not in ("pane","panel"): continue
                     # Hardware travels with the leaf, lintels stay at the outer face.
                     inset = cut and (y<=0 or part.get("entry") and t+n/2<=head and t-n/2>=sill-.008 and abs(x)+l/2<=wide/2+.001)
                     depth = y-(deep if inset else 0)
+                    if flat: depth,m = .016+.18*max(0,y+m/2),0
                     mid = place+u*(width*x)[:,None]+v*depth
                     b.boards(ink,mid,lo+t*h,u,v,width*l,m,n*h,look[1] if len(look)>1 else 0)
             keep = ~occupied
-            if keep.any():
+            if not flat and keep.any():
                 u,v = along[keep],out[keep]
                 if s.get("curve") and not court:
                     b.rounded.append((len(b.faces),xy,axes.T@np.diag([w**-2,d**-2])@axes))
