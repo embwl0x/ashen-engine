@@ -130,7 +130,7 @@ CALL touch(SHEET) {
         slide[3]=0;
         slide-=normal*dot3(slide,normal);
         float len=sqrt(dot3(slide,slide)+1.e-16f);
-        q-=slide*min(1.f,load[2][1]*depth/len);
+        q-=slide*min(1.f,load[2][1]*(tick[2][0]<0 && tick[2][1] ? .1f : 1.f)*depth/len);
     }
     q[2]=max(q[2],load[2][2]);
     state[N+i]=q;

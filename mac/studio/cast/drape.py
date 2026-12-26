@@ -96,15 +96,17 @@ def settle(panels,seams,home,mat,skin,times,wind,repeat,lead=0,floor=0,rest=.4):
     drag = 1-np.exp(-4/mat.get("weight",1)/RATE)
     load = np.array([[*(np.r_[wind,0]*drag/RATE+[0,0,-9.81*spare]),0],[min(.1,bend*spare/(weight*pitch**4)),.05,12/RATE,drag],
                      [.0025+.01*mat.get("thickness",.14),mat.get("friction",.3),floor,.04*mat.get("stretch",.08)],
-                     [n,points.shape[1],.8*pitch,0]],"f4")
+                     [n,points.shape[1],1.1*pitch,0]],"f4")
     # As long as the body takes, but no longer than cloth needs to follow when it hardly moves.
     far = np.linalg.norm(np.diff(points[lead:],axis=0,append=points[lead:lead+1]),axis=2).max(1)
     steps = np.ceil(np.clip(np.minimum(np.diff(times),far/.5),.012,None)*RATE).astype(int)
     # The fourth number is where the end is kept, from one. A loop goes round twice. No two rounds fold alike, so the last
     # part of the second one comes over to how the first came in, which is where the second began.
     loop = repeat and keys>1
-    plan = [[k,k+1,RATE//8,0] for k in range(lead)]+[[lead,lead,120,0]]*int(rest*RATE/120)+[[lead,lead,2,1]]
+    plan = [[k,k+1,RATE//5,0] for k in range(lead)]+[[lead,lead,120,0]]*int(rest*RATE/120)+[[lead,lead,2,1]]
+    # Whoever puts something on tugs it into place, so it slips until then.
     plan = [[*q,-1,0,0,0] for q in plan]
+    for q in plan[:-1]: q[5] = 1
     over = max(2,round(.4*keys)) if loop else 0
     for lap in range(1+loop):
         for k in range(keys if loop else keys-1):
@@ -230,8 +232,8 @@ def lie(film,parts,seams,p,n,v,lead):
     # Each stitch keeps its place in the frame of the cloth around it.
     rest = v[ids,:3]
     F0 = frames(rest[None],v[None,ids,3:6])[0]
-    d,i = cKDTree(rest).query(v[trim,:3],4)
-    weights = 1/(d*d+1.e-7)
+    d,i = cKDTree(rest).query(v[trim,:3],24)
+    weights = 1/(d*d+d[:,:1]**2+1.e-7)
     weights = (weights/weights.sum(1,keepdims=True))[None,:,:,None]
     local = np.einsum("nkij,nkj->nki",F0[i],v[trim,None,:3]-rest[i])
     p[:,trim] = ((film[:,i]+np.einsum("fnkij,nki->fnkj",F[:,i],local))*weights).sum(2)

@@ -61,7 +61,7 @@ extern "C" int drape(const char *source, void **p, const long *bytes, const floa
             run(3,seams,0);
             // Threads have the last word, for in the crook of a knee skin pushes from both sides. The two slants take turns.
             for (int k=kinds-1;k>=0;--k) if (k<4 || (k/2+step)%2) run(1,colours[k+1]-colours[k],colours[k]);
-            if (j==go[2] && go[3]) run(4,n,go[3]-1);
+            if (j==go[2] && go[3]) run(3,seams,0), run(4,n,go[3]-1);
         }
 #ifdef __OBJC__
         if (chip) {
