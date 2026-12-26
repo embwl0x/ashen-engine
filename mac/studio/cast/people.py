@@ -29,15 +29,19 @@ STREET = [
 def panel(on,rows,**q): return dict(on=on,rows=rows,**q)
 
 
-CLOTH = dict(denim=dict(weave=1.4,stiff=.6), wool=dict(weave=2.7,weight=1.65,thickness=.48,stiff=.48), linen=dict(weave=1.1,stiff=.23,thickness=.1),
-             silk=dict(weave=.7,weight=.58,shine=.65,stiff=.12), leather=dict(shine=.45,stiff=.7),
-             knit=dict(weave=4,rib=.8), plate=dict(stiff=1,shine=1,thickness=1.2), straw=dict(weave=3,rib=.45,stiff=.9))
+# Thread pitch in mm, thickness in cm, mass per area relative to linen.
+CLOTH = {name:dict(weave=u,thickness=t,weight=w,stiff=b,stretch=e,shine=g,rib=r,wear=a) for name,u,t,w,b,e,g,r,a in (
+    ("linen",1.1,.10,1,.23,.06,.09,.08,.16), ("cotton",1.3,.14,1.1,.19,.17,.06,.12,.25),
+    ("denim",1.5,.23,1.9,.53,.06,.13,.32,.82), ("knit",3.8,.39,1.4,.12,.61,.05,.85,.31),
+    ("wool",2.5,.48,1.7,.48,.19,.04,.23,.19), ("silk",.64,.05,.48,.09,.08,.67,.05,.06),
+    ("leather",.84,.29,2,.72,.12,.53,.02,.49), ("nylon",.76,.08,.63,.32,.09,.49,.16,.1),
+    ("plate",1,1.2,3,1,0,1,0,.1), ("straw",3,.22,.7,.9,.02,.08,.45,.15))}
 PATTERN = dict(
     cape=dict(span=42,length=98,flare=19,made="wool",color="#932632"),
     mantle=dict(panels=[dict(path=[[-16,8,136],[0,16,137],[16,8,136]],fall=[0,.11,-1],outline=[[0,0,36],[87,-21,57]])],made="wool",color="accent"),
     jeans=dict(legs=85,pockets=2,color="trousers",made="denim"),
     shorts=dict(legs=22,color="trousers",made="linen"),
-    tee=dict(length=52,sleeve=18,neck=4), tank=dict(length=51,neck=10,sleeve=0),
+    tee=dict(length=52,sleeve=18,neck=4,made="cotton"), tank=dict(length=51,neck=10,sleeve=0),
     shirt=dict(length=56,opening=.45,collar=3,buttons=7,made="linen"),
     skirt=dict(top=101,length=47,flare=11,color="trousers"),
     dress=dict(length=96,flare=10,ease=1,neck=8,sleeve=0,belt=3,made="silk"),
@@ -47,7 +51,7 @@ PATTERN = dict(
     hoodie=dict(length=56,ease=2.6,pockets=1,made="knit"),
     work=dict(length=58,ease=2.4,collar=3,opening=.4,buttons=6,pockets=2,made="denim"),
     robe=dict(length=123,ease=3.2,flare=14,neck=6,belt=4,sleeve=47,made="linen"),
-    raincoat=dict(length=80,made=dict(shine=.5),color="#d9972d",opening=.5,buttons=6,ease=3,collar=6,flare=0),
+    raincoat=dict(length=80,made="nylon",color="#d9972d",opening=.5,buttons=6,ease=3,collar=6,flare=0),
     shoes=dict(shoe=10,made="leather",color="#423435",laces=True),
     trainers=dict(shoe=10,sole=2.6,rubber="#ded9c8",color="#3a5069",laces=True),
     heels=dict(shoe=7,heel=5,sole=.7,opening=9,made="leather",color="#722539"),

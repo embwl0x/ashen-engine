@@ -108,96 +108,93 @@ def normals(q,closed):
     return norm(np.cross(d,np.gradient(q,axis=1)))
 
 
-def dress(p,n,v,panels,bones,period,wind,repeat):
-    # Half precision offsets retain fine folds far from the origin.
-    take = np.concatenate([np.arange(a,b) for a,_,_,_,_,b in panels])
-    before = p[:,take]
-    key = sha256(KEY.encode()+Path(__file__).read_bytes())
-    key.update(repr((period,wind,repeat)).encode())
-    for a,end,q,pin,closed,b in panels:
-        key.update(str((a,end,cloth(q),q["_layer"],"path" in q,closed,b,q.get("press"))).encode())
-        key.update(pin.tobytes())
-        key.update(n[:,a:end].tobytes())
-        key.update(q["_flat"].tobytes())
-        for stitch in q.get("_stitch",[]):
-            for data in stitch: key.update(data.tobytes())
-    for data in (v[take,:3],before,*(b.points for b in bones)): key.update(data.tobytes())
-    file = BUILD/("cut-"+key.hexdigest()[:24]+".npy")
-    if repeat and file.exists():
-        d,m = np.load(file,mmap_mode="r")
-        p[:,take],n[:,take] = before+d,m
-        if os.getenv("ASHEN_FIT"): print("Kept",file.name,file=sys.stderr)
-        return
-    fit_clothes(p,n,v,panels,bones,period,wind,repeat)
-    if repeat:
-        packed = np.array([p[:,take]-before,n[:,take]],"f2")
-        with tempfile.NamedTemporaryFile(dir=BUILD,delete=False) as new: np.save(new,packed)
-        os.replace(new.name,file)
-        p[:,take],n[:,take] = before+packed[0],packed[1]
+def buckle(p,q,mat,pin,axis,wind):
+    # Compare the posed threads with the flat cut. Shortened warp rises across the
+    # grain, spare width hangs along it. A sinusoid takes up pi² (height / pitch)².
+    a = q["_angle"]
+    x,y = q["_flat"].transpose(2,0,1)
+    stiff,weight = mat.get("stiff",.35),mat.get("weight",1)
+    pitch = .046+.063*stiff+.056*mat.get("thickness",.14)/weight**.25
+    give = (1-mat.get("stretch",.08)*.78)*(1-stiff**4)*q.get("folds",1)
+    step = np.gradient(y,axis=0)
+    length = np.linalg.norm(np.gradient(p,axis=1),axis=3)
+    across = np.linalg.norm(np.gradient(p,axis=2),axis=3)
+    slack = 1-length/np.maximum(.0001,step)
+    width = 1-across.mean(2,keepdims=True)/np.maximum(.0001,np.gradient(x,axis=1))
+    down = np.linspace(1,0,len(y))[:,None]
+    def strain(u):
+        return np.sqrt(np.clip(gaussian_filter(u,(0,1,1),mode="nearest"),0,.33)*max(0,give))
+    # Follow the bias from the supports. Keep phase in the cloth as it moves.
+    v = y.mean(1)[:,None]*(2*np.pi/pitch)
+    wave = v+3.4*np.sin(2*a+.18*v)+1.9*np.cos(3*a-.12*v)+.73*np.sin(a*5+.32*v)
+    pleats = q.get("pleats",max(3,round(x[:,-1].mean()/(1.26*pitch))))
+    across = pleats*a+.9*np.sin(3*a+.09*v)
+    free = min(1,q.get("flare",0)/10)*down**2
+    h = pitch/np.pi*(strain(slack)*(1-free*.89)*(.73*np.sin(wave)+.33*np.sin(1.6*v+4*np.cos(a+.24*v)))+
+                     strain(width)*(.43+2.5*free)*np.cos(across))
+    h *= (1-pin*(1-.86*free))*(.85+.33*np.cos(a*3+.21*v))
+    if q.get("_cuff"):
+        # Tension on the outside of the bend takes thread up from the wrist.
+        pull = np.maximum(0,length-step).sum(1).mean(1)
+        p += norm(np.gradient(p,axis=1))*(np.minimum(.025,pull)[:,None,None]*down**3)[...,None]
+    # The moving air pulls most on the free edge.
+    p[...,:2] += (down**4*(.003+.002*q.get("flare",0)))[...,None]*np.tanh(np.asarray(wind)/weight)
+    return p+axis*h[...,None]
 
 
-def fit_clothes(p,n,v,panels,bones,period,wind,repeat):
+def dress(p,n,v,panels,bones=None,period=1,wind=(0,0),repeat=True):
     from scipy.spatial import cKDTree
     previous = []
     for start,end,q,pin,closed,over in sorted(panels,key=lambda part:part[2]["_layer"]):
         mat = cloth(q)
         shape = (len(p),*pin.shape,3)
-        fit = p[:,start:end].reshape(shape)
-        rest = v[start:end,:3].reshape(shape[1:])
-        flat = q.get("_flat",rest)
-        # Ease the bend over several threads before fastening the edges.
-        fit = rest+gaussian_filter(fit-rest,(0,1.4,1.4,0),mode="nearest")
-        for edge,src,weights in q.get("_stitch",[]):
+        rest = v[start:end,:3]
+        skin = p[:,start:end]
+        fit = rest.reshape(shape[1:])+gaussian_filter((skin-rest).reshape(shape),(0,1.3,1.3,0),mode="nearest")
+        axis = norm(n[:,start:end]).reshape(shape)
+        if q.get("_cuff"): fit = gaussian_filter(fit,(0,.67,.46,0),mode="nearest")
+        if "_skirt" in q:
+            # A skirt bridges the legs. Let the leading thigh carry the front
+            # while the back hangs from the seat instead of wrapping underneath.
+            below = q["_skirt"][None,:,None,None]
+            sway = fit-rest.reshape(shape[1:])
+            broad = gaussian_filter(sway,(0,1,shape[2]*.11,0),mode=("nearest","nearest","wrap","nearest"))
+            fit += below*(broad-sway)*.76
+        for edge,src,weights in q["_stitch"]:
             fit.reshape(len(p),-1,3)[:,edge] = (p[:,src]*weights[None,:,:,None]).sum(2)
             pin.ravel()[edge] = 1
-        axis = norm(n[:,start:end])
-        # The contact plane follows the skin in every key. Distant tangent planes must
-        # not catch a skirt in the hollow between the knees.
-        rest_fit = fit.reshape(len(p),-1,3)
-        gap = .003+.01*mat.get("thickness",.22)
-        space = np.array([f.distance(x) for f,x in zip(bones,rest_fit)])
-        space = gaussian_filter(np.clip(space-gap,-.008,.08).reshape(shape[:-1]),(0,.85,1),mode="nearest").reshape(space.shape)
-        mat["plane"] = np.concatenate((axis,((axis*rest_fit).sum(2)-space)[...,None]),2).reshape((*shape[:-1],4))
-        if "path" in q or "span" in q: mat.update(bias=True,anchor=0)
-        body = np.empty((len(p),0,4))
+        if "_angle" in q:
+            points = buckle(fit,q,mat,pin,axis,wind)
+        elif bones:
+            mat.update(bias=True,anchor=0)
+            gap = .003+.01*mat.get("thickness",.22)
+            space = np.array([f.distance(x) for f,x in zip(bones,fit.reshape(len(p),-1,3))]).reshape(shape[:-1])
+            mat["plane"] = np.concatenate((axis,((axis*fit).sum(3)-np.clip(space-gap,-.008,.08))[...,None]),3)
+            points = solve(fit,q["_flat"],closed,pin,mat,np.empty((len(p),0,4)),period,wind,repeat)
+        else: points = fit
+        if closed: points[:,:,0] = points[:,:,-1] = .5*(points[:,:,0]+points[:,:,-1])
+        out = points.reshape(skin.shape)
         if layers:=[ids for layer,ids in previous if layer<q["_layer"]]:
             ids = np.concatenate(layers)
-            tree = cKDTree(v[ids,:3])
-            d,i = tree.query(v[start:end,:3])
-            inside,axis = p[:,ids[i]],n[:,ids[i]]
+            d,i = cKDTree(v[ids,:3]).query(rest,k=6)
             if press:=q.get("press"):
-                contact = cKDTree(rest.reshape(-1,3)).query(v[ids,:3])[0]
+                contact = cKDTree(rest).query(v[ids,:3])[0]
                 p[:,ids] -= n[:,ids]*(.01*press*np.maximum(0,1-contact/.055))[:,None]
-                inside = p[:,ids[i]]
-                delta = rest_fit-inside
-                fit = (rest_fit-axis*((delta*axis).sum(2,keepdims=True)-.013)).reshape(shape)
-                pin = np.maximum(pin,.46)
-            else:
-                axis = norm(n[:,start:end])
-                for k in ids[tree.query(v[start:end,:3],k=5)[1]].T:
-                    inside += axis*np.maximum(0,((p[:,k]-inside)*axis).sum(2,keepdims=True))
-            gap = .008+.01*mat.get("thickness",.14)
-            plane = np.concatenate((axis,((inside*axis).sum(2)+gap)[...,None]),2).reshape((*shape[:-1],4))
-            blend = np.clip((.084-d)/.04,0,1).reshape(*pin.shape,1)
-            mat["plane"] += blend*(plane-mat["plane"])
-            deep = np.maximum(0,((inside-rest_fit)*axis).sum(2)+gap)
-            fit = fit+(axis*deep[...,None]).reshape(shape)*blend
-        points = solve(fit,flat,closed,pin,mat,body,period,wind,repeat)
-
+            direction = axis.reshape(skin.shape)
+            gap = .01+.01*mat.get("thickness",.14)+.003*mat.get("lining",0)
+            lift = ((p[:,ids[i]]-out[:,:,None])*direction[:,:,None]).sum(3).max(2)+gap
+            out += direction*(np.clip(lift,0,.07)*np.clip((.115-d[:,0])/.04,0,1))[...,None]
         previous.append((q["_layer"],np.arange(start,end)))
-        for edge,src,weights in q.get("_stitch",[]):
-            points.reshape(len(p),-1,3)[:,edge] = (p[:,src]*weights[None,:,:,None]).sum(2)
+        for edge,src,weights in q["_stitch"]: out[:,edge] = (p[:,src]*weights[None,:,:,None]).sum(2)
         if over>end:
-            d,i = cKDTree(v[start:end,:3]).query(v[end:over,:3],k=4)
+            d,i = cKDTree(rest).query(v[end:over,:3],k=4)
             weights = 1/(d*d+1.e-8)
             weights /= weights.sum(1,keepdims=True)
-            delta = points.reshape(len(p),-1,3)-p[:,start:end]
-            p[:,end:over] += (delta[:,i]*weights[None,:,:,None]).sum(2)
-        p[:,start:end] = points.reshape(len(p),-1,3)
-        # Preserve the short changes of slope where the cloth buckled between stitches.
+            p[:,end:over] = v[end:over,:3]+((out-rest)[:,i]*weights[None,:,:,None]).sum(2)
+        skin[:] = out
         normal = normals(points,closed)
-        if (normal*n[:,start:end].reshape(shape)).sum()<0: normal *= -1
-        n[:,start:end] = normal.reshape(len(p),-1,3)
+        if (normal*axis).sum()<0: normal *= -1
+        n[:,start:end] = norm(normal+.48*(normal-gaussian_filter(normal,(0,1,1,0)))+.19*axis).reshape(skin.shape)
 
 
 def finish(points,body,zone,repeat,closed):

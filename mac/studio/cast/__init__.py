@@ -290,9 +290,7 @@ def loop(style,move):
         for a,f in enumerate(frames):
             p[a,:len(bodyids)],n[a,:len(bodyids)] = f.points[bodyids],f.normals[bodyids]
         close = neckline(b,bodyids,t,throat,height)
-        close(p,n)
-        if panels and j<3:
-            drape.dress(p,n,v,panels,frames,period,np.array(w.get("wind",[0,0]))+[0,step/period],not actions)
+        close(p,n,frames,period,np.array(w.get("wind",[0,0]))+[0,step/period],not actions)
         if keep and hair is None:
             surface = v[:,[6,7,8,10,11,12]].copy()
             if j==3:
@@ -327,7 +325,7 @@ def loop(style,move):
             target = back[int(place[4]):int(place[5])]
             cuts = np.r_[0,np.flatnonzero(np.diff(target)!=1)+1,len(target)]
             runs = [(slice(a,b),int(target[a])) for a,b in zip(cuts,cuts[1:])]
-            if throat:
+            if len(close.band):
                 band = close.band[close.band<place[4]]
                 collar = back[band]
                 follow = np.clip((v[band,2]-b.joints["neck_01"][2]+.01)/.05,0,1)[:,None]
@@ -352,7 +350,7 @@ def loop(style,move):
                         if len(r): n[start:start+len(r)] += r@(A[:,:3].T/place[3])
                 if turn is not None:
                     pivot = A@[0,0,1.51,1]
-                    if throat:
+                    if len(close.band):
                         p[collar] += follow*((p[collar]-pivot)@(turn.T-np.eye(3)))
                         n[collar] += follow*(n[collar]@(turn.T-np.eye(3)))
                     for src,start in runs:
