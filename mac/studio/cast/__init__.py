@@ -6,7 +6,7 @@ import json
 import numpy as np
 from scipy.sparse import csr_matrix
 
-from .. import clay, human, rig, face
+from .. import clay, human, rig, face as features
 from ..sculpt import Figure, rotate, norm
 from .people import PEOPLE, PATTERN, row, person
 from .cut import tailor
@@ -74,7 +74,7 @@ def cells(p,dot):
 def resolved(q,seed):
     seed = q.get("seed",seed)
     rng = np.random.default_rng([seed,41])
-    male = q.get("male",float(rng.beta(.32,.32)))
+    male = q.get("body",{}).get("male",q.get("male",float(rng.beta(.32,.32))))
     age = q.get("age",rng.uniform(18,80))
     if isinstance(age,list):
         if age[1]<age[0]: raise ValueError("Give age from young to old, such as [60,85]")
@@ -83,12 +83,13 @@ def resolved(q,seed):
     w = dict(seed=seed,height=round(rng.normal(1.63+.135*male,.069),3),build=1+fat,waist=1+.7*fat,
              male=male)
     w.update(q,age=age)
+    w.update({k:v for k,v in w.get("body",{}).items() if k in ("male","waist","build")})
     skin,hair = w.get("skin",{}),w.get("hair",{})
     w["skin"] = dict(color=skin) if isinstance(skin,str) else skin.copy()
     w["hair"] = dict(color=hair) if isinstance(hair,str) else dict(length=hair) if isinstance(hair,(int,float)) else hair.copy()
     w["hair"].setdefault("length",round(rng.uniform(2,12+27*(1-male)),1))
     w["hair"].setdefault("curl",round(rng.uniform(0,1),2))
-    return face.identity(w)
+    return features.identity(w)
 
 
 def dressed(value,index,base,dyes,rng,seed):
@@ -117,9 +118,12 @@ def awake(v,frames,w):
     head = np.flatnonzero((v[:,9]==2)|(v[:,10]==2))
     pull = np.where(v[head,9:10]==2,1,v[head,11:12])
     left = v[head,:3]*100
+    f = w["face"]
+    mid = np.array([3.12*f["spacing"],-7+.54*(f["orbit"]-1),human.EYES])
+    left -= (mid-[3.12,-7,human.EYES])*np.column_stack((np.sign(left[:,0]),np.ones((len(head),2))))
     lid = (human.blinks(left,1)+human.blinks(left,-1))*(v[head,12]!=-10)
     lids = head[lid>0]
-    hinge = np.column_stack((np.sign(x[lids])*.0312,np.full(len(lids),-.07),np.full(len(lids),1.568)))
+    hinge = np.column_stack((np.sign(x[lids]),np.ones((len(lids),2))))*mid*.01
     shut = (v[lids,:3]-hinge)@(rotate(45)-np.eye(3)).T*lid[lid>0,None]
     iris = np.flatnonzero(v[:,12]==-10)
     chest = np.flatnonzero((z>1.05)&(z<1.34)&(y<0)&(abs(x)<.16))
@@ -252,8 +256,14 @@ def loop(style,move):
         frames.append(np.concatenate((np.concatenate((R,T[:,:,None]),2),free)))
     transforms = np.asarray(frames,"f4").transpose(1,3,0,2).reshape(-1,keys*3)
     @lru_cache(None)
-    def level(j,head):
-        v,t,panels,ties,hair = tailor(w,m,j,head)
+    def level(j,head,seed=None):
+        # Share a stride beyond portrait range. A resolved face belongs to the walker, not the coat.
+        person,measure = w,m
+        if seed is not None:
+            face = features.draw(seed,age,w["male"],(b-1)*5,{})
+            person = dict(w,seed=seed,face={k:face[k] for k in features.FACE})
+            measure = m | person["face"]
+        v,t,panels,ties,hair = tailor(person,measure,j,head)
         v[:,2] = grow(v[:,2]*100,np.isin(v[:,9],[3,4,5,10,11,12]))*.01
         if child:
             mask = (v[:,9]==2)|(v[:,10]==2)
@@ -267,7 +277,7 @@ def loop(style,move):
         skin = csr_matrix((values.ravel(),np.tile(col.ravel(),2),np.arange(2*len(v)+1)*8),shape=(2*len(v),len(transforms)))
         p,n = (skin @ transforms).reshape(2,len(v),keys,3).transpose(0,2,1,3).copy()
         if move=="walk": p[:,:,2] = np.maximum(0,p[:,:,2])
-        if panels and (j<2 or any(q.get("span") for q in w["wear"])):
+        if panels and (j<2 or any(q.get("span") or q.get("length",0)>68 or q.get("top",140)<120 for q in w["wear"])):
             # Tapered collisions follow the skeleton. Hanging cloth receives no leg weights.
             over = {}
             for sign,side,off in ((1,"left_",0),(-1,"right_",7)):
@@ -321,6 +331,6 @@ def loop(style,move):
         if actions:
             # The root moves within the mesh on a timed walk. Keep its mark for focus.
             poses[0].travel = (np.asarray(frames)[:,0]@[0,.008,.88,1])*[1,1,0]
-        if head<3: poses[0].awake = awake(v,frames,w)
+        if head<2 or "look" in w: poses[0].awake = awake(v,frames,person)
         return poses
     return level,period,step

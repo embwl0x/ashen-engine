@@ -41,7 +41,7 @@ def comb(w,m,j,add):
     if not trim or not (length or hair.get("bun") or hair.get("locks")): return
     if not hair.get("density",1): return
     if hair.get("braid"): length = 8
-    curl = hair["curl"]
+    curl = max(0,hair["curl"])
     if j>=2:
         # Once a lock is less than a pixel wide, draw its fall from the same hairline.
         a = np.linspace(-np.pi,np.pi,19 if j==2 else 9)
@@ -52,7 +52,7 @@ def comb(w,m,j,add):
         z = (1-u)*bottom+u*(12+curl)
         r = np.sqrt(np.maximum(.0001,1-(np.maximum(z-3,0)/(9.1+curl))**2))
         p = np.stack((r*(7.7+curl)*np.sin(a),.7-r*(10+curl)*np.cos(a),np.minimum(z,trim)+human.EYES),2)
-        return add(features.head(p.reshape(-1,3),m),indices(*p.shape[:2]),hair["tone"],2,-3)
+        return add(features.skull(p.reshape(-1,3),m),indices(*p.shape[:2]),hair["tone"],2,-3)
     opts = {k:hair[k] for k in ("volume","sweep","ponytail","bun","loose","locks","streaks","hairline","recession") if k in hair}
     opts.update(length=length,part=hair.get("part",-1.9),wave=hair.get("wave",curl*1.38),pitch=14/(1+3*curl**3))
     count,step = ((3150,2),(740,4))[j]
@@ -60,7 +60,7 @@ def comb(w,m,j,add):
     rings = np.unique(np.r_[np.arange(0,26,step),25])
     take = np.arange(len(p)).reshape(-1,26,2)[:,rings].ravel()
     p,n,s = p[take],n[take],s[take]
-    p = features.head(p*100,dict(m,point=0,flare=1,ear=1))*.01
+    p = features.skull(p*100,m)*.01
     p[:,2] = np.minimum(p[:,2],(human.EYES+trim)*.01)
     if hair.get("shaved"): p[:,2] += np.maximum(0,1.54-p[:,2])*hair["shaved"]
     # Preserve coverage as adjacent strands become one broad ribbon.
@@ -73,7 +73,8 @@ def comb(w,m,j,add):
     p[:,:2] += .026*wind*np.clip((1.54-p[:,2:])/ .18,0,1)**2
     if w["age"]<17: p += (p-[0,0,1.48])*(.36*min(1,(17-w["age"])/14))
     grey = np.random.default_rng(w["seed"]).random(len(take)//(2*len(rings)))<hair["grey"]
-    s[:,:3] *= np.where(grey.repeat(len(rings)*2)[:,None],[.31,.30,.28],hair["ink"])/.3
+    strands = np.where(grey.repeat(len(rings)*2)[:,None],[.32,.31,.29],hair["ink"])
+    s[:,:3] *= (strands if not j else .28*strands+.72*np.array(hair["tone"]))/.3
     s[:,5] = -11.4
     t = indices(len(rings),2,strips=len(p)//(len(rings)*2)).astype("u4")
     for q in (p,n,s,t): q.flags.writeable = False
@@ -97,7 +98,7 @@ def face(w,m,j,add):
     throat = np.clip(1-abs(x)/8,0,1)
     radius = np.hypot(x,y-1.6)
     draw = np.minimum(1,(4.32+.53*male+.22*np.maximum(0,143-z))/np.maximum(radius,.01))
-    draw += (1-draw)*np.clip((v[:,2]-143)/2,0,1)
+    draw += (1-draw)*human.smooth_(143.5,147.2,v[:,2]-.62*np.minimum(0,y+3))
     p[:,0] *= draw
     p[:,1] = 1.6+(y-1.6)*draw
     use = z>138-drop*np.where(y<0,throat,0)

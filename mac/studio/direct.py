@@ -539,7 +539,7 @@ class Stage:
             for k,one in zip(self.meshes,self.scene.objects):
                 if k==key: return one.position
             raise Problem("toward",f"Add {key} before the crowd")
-        parts = crowd.draw(self.t,name,self.view.eye,np.eye(3)[None],np.zeros((1,3)),target,shadow,tag,fov=self.view.fov,pixels=getattr(self,"pixels",1080))
+        parts = crowd.draw(self.t,name,self.view.eye,np.eye(3)[None],np.zeros((1,3)),target,shadow,tag,fov=self.view.fov,pixels=getattr(self,"pixels",1080),aim=self.view.target)
         for i,part in enumerate(parts):
             key = part.known_as if i else name
             if key in self.meshes: raise ValueError(f"Duplicate object name {key}")

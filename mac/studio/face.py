@@ -51,18 +51,25 @@ def draw(seed,age,male,weight,given):
     return dict(zip(BOOK,mean+sd*z))
 
 
+def skull(p,m,eyes=156.8):
+    x,y,h = p.T
+    z = h-eyes
+    dx,dy,dz = q = p.astype(np.result_type(p,np.float32),copy=True).T
+    cap = np.clip((z+6)/6,0,1)
+    dx *= 1+(m["width"]-1)*cap
+    dy *= 1+(m["depth"]-1)*cap*np.clip((y+7)/6,0,1)
+    dz += np.maximum(z,0)*(m["forehead"]-1)*.73
+    dy += .24*(m["slope"]-1)*np.maximum(z-2,0)*np.clip((-y-1)/4,0,1)
+    return q.T
+
+
 def head(p,m,eyes=156.8):
     x,y,h = p.T
     z,a,side = h-eyes,abs(x),np.tanh(x)
     old,man = min(1,m["age"]),m["male"]
     front = np.clip((-y-1)/4,0,1)
     def near(at,up,r,s): return np.exp(-((a-at)/r)**2-((z-up)/s)**2)*front
-    dx,dy,dz = q = p.copy().T
-    cap = np.clip((z+6)/6,0,1)
-    dx *= 1+(m["width"]-1)*cap
-    dy *= 1+(m["depth"]-1)*cap*np.clip((y+7)/6,0,1)
-    dz += np.maximum(z,0)*(m["forehead"]-1)*.73
-    dy += .24*(m["slope"]-1)*np.maximum(z-2,0)*front
+    dx,dy,dz = q = skull(p,m,eyes).T
     ear = np.clip((a-5.95)/1.46,0,1)*np.exp(-((z+1)/4)**4-((y-.8)/2.25)**4)
     dx += side*ear*(1.65*(m["flare"]-1)+.33*m["point"])
     dz += ear*((z+1.5)*(m["ear"]-1)+m["point"]*np.clip((z+1)/2,0,1))
@@ -121,7 +128,7 @@ def identity(w):
     if "mood" in w: given.setdefault("smile",.43*w["mood"])
     m = draw(seed,age,male,weight,given)
     w["face"] = {**{k:round(m[k],4) for k in FACE},**{k:v for k,v in given.items() if k in ("eyes","iris")}}
-    w["face"].setdefault("eyes",dye([88,108,112]*np.ones(3) if dark<.51 else np.array([96,60,37])*(1.51-.67*dark)))
+    w["face"].setdefault("eyes",dye(np.array([88,108,112]) if dark<.51 else np.array([96,60,37])*(1.51-.67*dark)))
     w["body"] = {k:round(m[k],4) for k in BODY}
     w.setdefault("posture",round(rng.normal(1+6*old,2),2))
     return w

@@ -327,7 +327,7 @@ MEASURE = {"anyOf":[{"type":"number"},choice("low","small","short","narrow","thi
 FOLK = dict(like=either("Name or seed",WORD,SEED),weight=MEASURE,hurry=CM,look=XYZ,seed=SEED,age={"anyOf":[number(0,10000),array(number(0,10000),2,2)],"description":"Years or [youngest,oldest]."},
     step=number(.01,10),rhythm=number(.01,10),mood=number(-1,1),
     moves={**several(MOVE),"description":"Play once through the last to time. Try [{\"move\":\"walk\",\"to\":3}]."},
-    height=number(.01,10000),build=number(.01,10000),waist=number(.01,10000),male=UNIT,posture=CM,load=number(0,10000),body=record({k:MEASURE for k in face.BODY.keys() | {"waist","build","male","full"}}),
+    height=number(.01,10000),build=number(.01,10000),waist=number(.01,10000),male=UNIT,posture=CM,load=number(0,10000),body=record({**dict.fromkeys(face.BODY,MEASURE),"waist":CM,"build":CM,"male":UNIT,"full":MEASURE}),
     measures=record({k:CM for k in "male jaw cheeks lips nose build waist hips shoulders bust muscle smile open full age freckles pores oil".split()}),
     shift={"type":"object","additionalProperties":XYZ,"description":"Move named places on the face in cm, as in a sculpture."},
     face=record(dict(eyes=HEX,iris=number(.01,10),**dict.fromkeys(face.FACE,MEASURE))),missing=array(WORD,0,4),prosthesis=mapping(HEX,4),

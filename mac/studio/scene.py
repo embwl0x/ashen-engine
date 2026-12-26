@@ -457,6 +457,10 @@ class Shot:
         marks = [p for v in views.values() if "fly" in v for p in [*v["fly"].get("via",()),v["fly"]["to"]]]
         if marks:
             self.data = dict(data,flight_eyes=marks)
+        self.crowd_views = None
+        if self.crowds and len(views)==1 and not marks and all(k.startswith("camera.") for k in data.get("tracks",{})):
+            times = np.linspace(0,data["duration"],2+int(4*data["duration"]))
+            self.crowd_views = [(t,pose(data,t)["camera"]) for t in times]
         self.flights = {}
         for name, view in views.items():
             if "fly" in view:
@@ -574,7 +578,7 @@ class Shot:
             if key in self.crowds:
                 R,T = ways.frames(self.data,key,p)
                 at,turn = transform(key)
-                first,*rest = mesh.draw(time,key,camera["eye"],R @ turn,R @ at+T,target,item.get("casts_shadow",True),fov=camera.get("fov",45),pixels=getattr(self,"piece_detail",None) or 1080)
+                first,*rest = mesh.draw(time,key,camera["eye"],R @ turn,R @ at+T,target,item.get("casts_shadow",True),fov=camera.get("fov",45),pixels=getattr(self,"piece_detail",None) or 1080,aim=camera["target"],lens=getattr(self,"crowd_views",None))
                 if only is not None: return first
                 scene.objects.append(first)
                 groups.extend(rest)

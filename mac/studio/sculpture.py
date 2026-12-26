@@ -29,6 +29,7 @@ from .figures import font
 from .moves import listed
 from .pictures import opened
 from .schema import Problem
+from . import face as features
 from .sculpt import Figure, indices, rotate
 from .shared import alone, put, said
 
@@ -37,7 +38,7 @@ HOME, SHIPPED = ROOT/"takes/sculptures", ROOT/"examples/sculptures"
 NAME = r"[a-z0-9][a-z0-9_-]{0,39}"
 READY = {"body": human.body, "suit": human.suit, "shirt": human.shirt, "tank": human.tank, "jeans": human.jeans, "shorts": human.shorts, "shoes": human.shoes, "teeth": human.teeth}
 GROWN = ("hair", "brows", "lashes", "beard", "fur")
-CODE, FIT = (hashlib.sha1(b"".join(Path(q).read_bytes() for q in made)).hexdigest() for made in ((__file__, *(m.__file__ for m in (bones_, clay_, human, rig, strands)), ROOT/"mac/metal/Clay.cpp"), (match_.__file__,)))      # what is kept is made again when any of these says something else
+CODE, FIT = (hashlib.sha1(b"".join(Path(q).read_bytes() for q in made)).hexdigest() for made in ((__file__, features.__file__, *(m.__file__ for m in (bones_, clay_, human, rig, strands)), ROOT/"mac/metal/Clay.cpp"), (match_.__file__,)))      # what is kept is made again when any of these says something else
 PROBE = np.stack(np.meshgrid(np.linspace(-40, 40, 9), np.linspace(-20, 20, 7), np.linspace(0, 190, 24), indexing="ij"), -1).reshape(-1, 3)      # where a change of shape is looked at to know it again
 PLAIN = {"look", "color", "from", "worn", "slack", "stiff", "gap", "grow", "on", "length", "part", "wave", "sweep", "volume", "count", "lie", "width", "spread", "curl", "bun", "ponytail", "locks", "loose", "drawn", "streaks",
          "eye", "lids", "size", "iris", "gaze", "pupil", "mirror", "roughness", "metalness", "grain", "finest", "coarse", "whole"}
@@ -540,6 +541,10 @@ class Sculpture:
 
     def __init__(self, doc, made, key="", known=()):
         self.doc, self.made, self.known, m = doc, made, known, human.settled({**human.MEASURES, **doc.get("measures", {})}); shape, self.views, self.misses = matched(doc, made, m); self.shape = shape; made = tinted(doc, made, shape, self.views, known) if shape else made; self.push = match_.Mover(shape, sent(doc, made, m, shape, self.views), pushes(doc))      # bones are tied to the shape as it was before the pushes
+        if "who" in doc:
+            w = doc["who"]
+            profile = dict(w["face"],male=w["male"],age=np.clip((w["age"]-34)/51,0,1),muscle=w["body"]["muscle"])
+            self.push.steps.insert(0,lambda p: features.head(np.atleast_2d(p),profile))
         bones, stance, palms = boned(doc)
         if self.push:
             for q in bones.values(): along(q, self.push)
@@ -832,6 +837,27 @@ def merge(doc, change):
     """Lay a change over a sculpture and say which strokes it touched. null removes."""
     doc = json.loads(json.dumps(doc)); touched = []
     for n, q in change.items():
+        if n == "who" and person(doc):
+            from .schema import validate, ROW
+            from .cast import resolved
+            from .cast.people import person as row
+            validate(q,ROW,"set.who")
+            w = doc["who"] = resolved(row(q,0),0)
+            body,hair = w["body"],w["hair"]
+            doc["proportions"] = dict(arms=body["arms"],legs=body["legs"],head=1+.36*np.clip((17-w["age"])/14,0,1))
+            doc["measures"] = dict(build=w["build"],waist=w["waist"],age=max(0,(w["age"]-34)/51),
+                                   shoulders=body["shoulders"],hips=body["hips"],bust=max(0,body["bust"]),muscle=body["muscle"])
+            doc["parts"][person(doc)]["color"] = w["skin"]["color"]
+            for key,part in list(doc["parts"].items()):
+                if "eye" in part: part.update(color=w["face"]["eyes"],iris=w["face"].get("iris",.65))
+                if part.get("grow")=="hair":
+                    if not hair.get("length") and not hair.get("bun") and not hair.get("locks"): del doc["parts"][key]
+                    else:
+                        dye = hair["color"]
+                        doc["parts"][key] = dict(grow="hair",on=person(doc),wave=1.38*hair["curl"],
+                            **{k:v for k,v in hair.items() if k in PLAIN and k not in ("wave","color")})
+                        doc["parts"][key].update(color=dye[0] if isinstance(dye,list) else dye,wave=hair.get("wave",1.38*hair["curl"]))
+            continue
         if n == "shift":
             if q is not None and (not isinstance(q, dict) or not all(v is None or np.shape(v) == (3,) and np.isfinite(np.asarray(v, float)).all() for v in q.values())): raise Problem("set.shift", SHIFT)
             new = {k: v for k, v in {**(doc.get(n) or {}), **q}.items() if v is not None} if q else {}; doc.pop(n, None); doc.update({n: new} if new else {}); continue
@@ -903,7 +929,7 @@ def step(name, change, start, near, move, way):
         except (ValueError, KeyError, TypeError) as e: raise Problem("move", str(e)) from None
     person = any(p.get("from") == "body" for p in doc["parts"].values()); spots = lambda: ", ".join(places(doc, done.made, human.settled({**human.MEASURES, **doc.get("measures", {})})))
     if new or near == "words" or not (change or near or move):               # every word at the start and whenever asked, not with each answer
-        words = {**WORDS, **({"shift places": spots(), "measures": ", ".join(human.MEASURES)+". 1 is usual, male and muscle start at 0"} if person else {})}
+        words = {**WORDS, **({"who":"Use a crowd row for the face and proportions. Try {\"seed\":45,\"face\":{\"jaw\":\"wide\"}}","shift places": spots(), "measures": ", ".join(human.MEASURES)+". 1 is usual, male and muscle start at 0"} if person else {})}
         if near == "words" and not (new or change): return dict(sculpture=name, words=words)
         near = None if near == "words" else near
     else: words = say(near="words")
