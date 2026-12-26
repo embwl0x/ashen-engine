@@ -28,12 +28,13 @@ def colour(c):
     return [-1-("color","trousers","accent","hair").index(c),1,0]
 
 
-def neckline(b,ids,t,throat,height):
+def neckline(b,ids,t,seams,height):
     """Finish one acted pose or a whole walk together. Keep the neck closed when the head turns."""
-    throat,v,panels = throat
+    throat,v,panels,under = seams
     x,_,z = b.points[ids].T/(height/1.69)
     top = b.points[b.ring].mean(0)[2]/(height/1.69)
     tuck = .014*height*(np.clip((top-z)/.032,0,1)*np.clip((z-top+.30)/.075,0,1)*np.clip((.21-abs(x))/.08,0,1))[:,None]
+    tuck += under[:,None]
     if throat:
         # Fair the joined rings in the posed skin.
         local,band = t.reshape(-1,3),np.asarray(throat)
@@ -71,7 +72,7 @@ def tailor(w,b,j,head,names):
              blood=skin["blood"]) | w.get("measures",{}) | w["body"] | w["face"]
     m["age"] = np.clip((w["age"]-34)/51,0,1)
     m["point"] += skin.get("ears",0)
-    count,pitch = (108,48,20,8)[j],(.83,1.55,4.15,12)[j]
+    count,pitch = (108,48,18,8)[j],(.83,1.55,4.8,14)[j]
     scale = b.who["height"]/169
     joints = list(b.joints)
     at = {k:v*100 for k,v in b.joints.items()}
@@ -154,12 +155,15 @@ def tailor(w,b,j,head,names):
     show = fingers|((z>top-(depth+2)*scale)&(abs(points[:,0])<.57*np.ptp(points[b.ring,0])))
     if not sleeve: show |= core&(z>shoulder-5*scale)
     show[b.ring] = True
+    under = np.zeros(len(points))
     for d,suffix in sides:
         arm,elbow,wrist = (at[k+suffix] for k in ("upperarm","lowerarm","hand"))
         reach = np.linalg.norm(elbow-arm)+np.linalg.norm(wrist-elbow)
         along = np.where(main=="upperarm"+suffix,(points-arm)@norm(elbow-arm),reach-np.linalg.norm(points-wrist,axis=1))
         side = points[:,0]*d>0
-        show |= side&arms&(along>reach*sleeve/56-(2.8 if sleeve>45 else .7)*scale)
+        inside = reach*sleeve/56-along
+        show |= side&arms&(inside<(2.8 if sleeve>45 else .7)*scale)
+        if sleeve: under += side*arms*np.clip(.43*inside+.19*scale,0,1.2*scale)*around(sleeve,24,-22)
         ankle = at["foot"+suffix][2]
         hem = min([waist]+[waist-(waist-ankle)*q["legs"]/85 for q in pants]+[top+(q.get("top",140)-140-q["length"])*scale for q in tops])
         show |= side&leg&(z<hem+6*scale)&(z>scale*(shoes["shoe"]-2))
@@ -286,6 +290,7 @@ def tailor(w,b,j,head,names):
             width = np.minimum(width,q["size"])
         step = np.linalg.norm(np.diff(p,axis=0),axis=2)
         extra = .012+.035*drop**8+sum(.18*np.exp(-((drop-h)/.09)**2) for h in q.get("gathers",()))
+        extra += q.get("_break",0)*drop**9*(1-drop)
         flat = xyz(width*np.linspace(0,1,len(a)),np.pad((step*(1+slack*extra[:-1])).cumsum(0),((1,0),(0,0))),0)[:,:,:2]
         pin = .69*(1-drop)**7+.86*drop**22
         if q.get("belt"): pin += .28*around(abs(p[:,:1,2]-waist),q["belt"]*.5,-3)
@@ -335,7 +340,7 @@ def tailor(w,b,j,head,names):
                 patch(p[round(i*(len(p)-1)),0]+xyz(.36+r*np.cos(angle),-.84+.19*r,r*np.sin(angle)),q.get("buttonsColor","#473533"),None,-6)
             for i in range(q.get("pockets",0)):
                 cols = (1-2*(i%2))*np.arange(1+count//20,2+count//6)
-                pocket = p[abs(p[:,0,2]-waist-4-16*(i//2))<7][:,cols]*[1.052,1.065,1]
+                pocket = p[abs(p[:,0,2]-waist-(9+belt*.5 if belt else 4)-16*(i//2))<7][:,cols]*[1.052,1.065,1]
                 if len(pocket)>1:
                     patch(pocket[:,::1-2*(i%2)],c,None,shade=np.repeat(.86+cloth(q).get("wear",.22)*np.linspace(0,1,len(pocket))**8,len(cols)))
                     cord(pocket[-1],.32,c,None)
@@ -378,7 +383,8 @@ def tailor(w,b,j,head,names):
             front = np.maximum(0,np.cos(a))
             p[:,:,2] += scale*(-1.8+4.6*front)*drop**28
             p[:,:,:2] += scale*(front*drop**22)[:,:,None]*xyz(np.sin(a),-np.cos(a),0)[:,:2]
-            make(dict(q,size=q.get("size",np.inf)*.54,gathers=q.get("gathers",[.89])),p,a,drop)
+            stop = around(p[0,:,2].mean(),(shoes["shoe"]+1)*scale,-6*scale)
+            make(dict(q,size=q.get("size",np.inf)*.54,_break=4.1*stop),p,a,drop)
         shoe = anchors["foot"+suffix][0]
         foot = points[(points[:,0]*d>0)&(z<ankle[2]+1.4*scale)]
         low,high = foot.min(0),foot.max(0)
@@ -580,7 +586,7 @@ def tailor(w,b,j,head,names):
     else:
         v[bare,12] = -1
         v[v[:,12]==-10,12] = -4.22
-    return v,np.concatenate(tri).astype("u4"),panels,hair,play,np.r_[(home-[0,0,human.EYES*reach])*.01,reach,start,portrait_end],ids,(throat,v,panels),screen
+    return v,np.concatenate(tri).astype("u4"),panels,hair,play,np.r_[(home-[0,0,human.EYES*reach])*.01,reach,start,portrait_end],ids,(throat,v,panels,under[ids]*.01),screen
 
 
 def sample(p,offset,y,x):

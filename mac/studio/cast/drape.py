@@ -66,7 +66,7 @@ def solve(p,pattern,pin,mat,body,seconds,wind,repeat=True,floor=0):
     dt = seconds/(frames if repeat else frames-1)
     if repeat: dt = min(dt,.105)
     air = np.zeros((frames,4),"f4")
-    air[:,:2] = np.asarray(wind)*1.75
+    air[:,:2] = np.asarray(wind)*1.75/mat.get("weight",1)
     air[:,2:] = -9.81,dt
     if not repeat:
         t = np.arange(frames)*dt
@@ -82,7 +82,6 @@ def solve(p,pattern,pin,mat,body,seconds,wind,repeat=True,floor=0):
     target = np.zeros((2*frames,n,4),"f4")
     target[:frames,:,:3] = p.reshape(frames,n,3)
     if "plane" in mat: target[frames:] = mat["plane"].reshape(frames,n,4)
-    air[:,:2] /= mat.get("weight",1)
     params = [[n,frames,max(1,int(np.ceil(dt*80))),repeat],[floor,0,body.shape[1],0],[0,n,0,body.shape[1]]]
     film = np.empty_like(target[:frames])
     data = [np.ascontiguousarray(q,"f4") for q in (np.empty((3,n,4),"f4"),cut,links[:,1:],body,target,film,params,air)]
@@ -109,7 +108,7 @@ def buckle(p,q,mat,pin,axis,wind):
     length = np.linalg.norm(np.gradient(p,axis=1),axis=3)
     across = np.linalg.norm(np.gradient(p,axis=2),axis=3)
     slack = 1-length/np.maximum(.0001,step)
-    width = 1-across.mean(2,keepdims=True)/np.maximum(.0001,np.gradient(x,axis=1))
+    width = 1-across.mean(2,keepdims=True)/np.maximum(.0001,x[:,-1:]/(x.shape[1]-1))
     down = np.linspace(1,0,len(y))[:,None]
     def strain(u):
         return np.sqrt(np.clip(gaussian_filter(u,(0,1,1),mode="nearest"),0,.33)*max(0,give))
@@ -190,13 +189,12 @@ def dress(p,n,v,panels,bones=None,period=1,wind=(0,0),repeat=True):
         n[:,start:end] = norm(normal+.48*(normal-gaussian_filter(normal,(0,1,1,0)))+.19*axis).reshape(skin.shape)
 
 
-def finish(points,body,zone,repeat,closed):
+def finish(points,body):
     points = np.ascontiguousarray(points,"f4")
     body = np.ascontiguousarray(body,"f4")
     depth = native().finish_fit(ct.c_void_p(points.ctypes.data),*points.shape[:3],
-                                ct.c_void_p(body.ctypes.data),body.shape[1],int(repeat),int(closed))
-    if closed: points[:,:,-1] = points[:,:,0]
-    if os.getenv("ASHEN_FIT"): print(zone,"worst against capsules",round(depth*1000,3),"mm",file=sys.stderr)
+                                ct.c_void_p(body.ctypes.data),body.shape[1],0,0)
+    if os.getenv("ASHEN_FIT"): print("back worst against capsules",round(depth*1000,3),"mm",file=sys.stderr)
     return points
 
 
@@ -257,7 +255,7 @@ def worn(made,wear,do,pose,life,duration,wind,t):
         mat = cloth(q)
         points = solve(fit,flat*.01,pins,mat,body,duration,wind,False,-1.e8)
         # The sheet cuts its quads on the opposite diagonal to the tailor.
-        if body.size: points = finish(points[:,:,::-1],body,"back",False,False)[:,:,::-1]
+        if body.size: points = finish(points[:,:,::-1],body)[:,:,::-1]
         made.panels = np.pad(points.reshape(n+1,-1,3),((1,1),(0,0),(0,0)),mode="edge")
         made.fabric = Fabric(sheet(1,1,w,h)[1],h*w,rounds=1,thickness=mat.get("thickness",.28)*.01)
         made.dressed = key

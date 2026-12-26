@@ -236,9 +236,9 @@ def loop(style,move):
     if not stride and (actions or move in ("walk","run")):
         # During flat contact the sole moves back exactly as fast as the person travels.
         foot = body.body(dict(who,missing=[]),pixels=125)
-        walk = body.stride([foot],keys=5)
         heel = foot.weights[:,list(foot.joints).index("foot_l")].argmax()
-        stride = float(walk([.4])[0][0,heel,1]-walk([.2])[0][0,heel,1])*5
+        a,b = (np.float32(foot.pose(u,walk=True).points[heel,1]) for u in (.2,.4))
+        stride = float(b-a)*5
     step = stride if not actions and move in ("walk","run") else 0
     @lru_cache(None)
     def level(j,head,seed=None):
@@ -247,7 +247,7 @@ def loop(style,move):
             # The distant ribbon takes its dye from the instance. Share the same bake.
             hair = dict(w["hair"],tone=[.055,.037,.029])
             hair.pop("ink")
-            return loop(json.dumps(dict(w,hair=hair)),move)[0](j,head)
+            return loop(json.dumps(dict(w,hair=hair,step=stride*.5)),move)[0](j,head)
         if keep:
             folder = clay.held(hashlib.sha1((CODE+style+move+str((j,head))).encode()).hexdigest()[:20])
             try:
