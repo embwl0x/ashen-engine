@@ -280,7 +280,7 @@ def costume(key,style,color):
     hair = dict(swept=dict(length=8,sweep=.85,curl=.22),none=dict(length=0))|HAIR
     if cut not in hair: raise ValueError("Try describe hair or give head.hair with length in cm")
     style = dict(hair[cut],density=1.65)
-    if "bun" in style: style.update(bun=[0,9,168,4.8],volume=1.28,hairline=-.8,sweep=.55,part=.32)
+    if "bun" in style: style.update(bun=[0,8,168,5.2],volume=1.28,hairline=-.8,sweep=.55,part=.32)
     q.setdefault("hair",style)
     if "hair" in opts or locks:
         h = q["hair"]
