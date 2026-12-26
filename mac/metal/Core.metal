@@ -3854,13 +3854,15 @@ fragment CoreSurfaceResult coreSurface(CoreVaryings in [[stage_in]],
 #else
     bool smoke = !ASHEN_GROW && in.finish.z > 1.5f;
 #endif
-    if (smoke) {
-        // Resolve overlapping puffs by stochastic coverage. Stable screen
-        // noise avoids reseeding between frames. Film integrates the layers.
+    // A puff is thin air, mixed over what is behind it, never dotted. Its normal is also how far this point
+    // stands from its middle, so it fades out as far from the middle as a ball would, and shows no edge.
+    const float off = length_squared(in.normal)-pow(dot(in.normal,v),2.f);
+    const float puff = smoke ? .065f*pow(saturate(1.f-2.f*off),2.f) : 0.f;
+    if (smoke && !ASHEN_SMOKE) {
+        // Behind glass puffs are resolved by stochastic coverage, with stable screen noise.
         float phase = fract(52.982f*fract(dot(floor(in.position.xy),float2(.06711056f,.00583715f)))
                             + in.finish.z + view.shutter.z*.381966f);
-        float profile = saturate(dot(n,v));
-        if (phase > .065f*profile*profile) discard_fragment();
+        if (phase > puff) discard_fragment();
     }
     bool figure = in.finish.z < 0.f;
     float3 optics = figure ? float3(0) : coreOptics(in.optics);
@@ -4671,7 +4673,7 @@ fragment CoreSurfaceResult coreSurface(CoreVaryings in [[stage_in]],
 #endif
 #if ASHEN_GI
     // Alpha carries the mask upside down, so the sky and older shots stay unmarked.
-    return {float4(rgb,1.f-saturate(mark)),
+    return {float4(rgb,ASHEN_SMOKE ? puff : 1.f-saturate(mark)),
 #if ASHEN_DAY
             hit,receiver,float4(((in.later.xy/max(.0001f,in.later.z)*float2(.5f,-.5f)+.5f)*view.viewportAndFlags.xy-in.position.xy)*view.finish.w,
                                 in.position.w,in.later.w*in.position.w)
@@ -4685,7 +4687,7 @@ fragment CoreSurfaceResult coreSurface(CoreVaryings in [[stage_in]],
 #elif ASHEN_PARTLY
     return {float4(rgb,1.f-saturate(mark)),covered};
 #else
-    return float4(rgb,1.f-saturate(mark));
+    return float4(rgb,ASHEN_SMOKE ? puff : 1.f-saturate(mark));
 #endif
 #endif
 }

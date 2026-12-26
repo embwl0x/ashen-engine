@@ -257,6 +257,7 @@ struct CoreRenderer {
     // drop pixels, and the GPU lights every hidden layer of code that might. Solid
     // code has no such line, so it lights only what the camera sees.
     static constexpr int anyTag = 64, porous = 128, living = 256; // living kinds count from 1 to 4 above the rest
+    static constexpr int smoky = 2048; // smoke mixes itself over what is behind it, late, and hides nothing from depth
     // Pictures are read by code of their own as well. A shot without any keeps the code it always had.
     static constexpr int painted = 4096, among = 8192, veil = 16384; // it has pictures, another thing has, light passes it
     // Lamps throw shadows, for which rays are needed. A shot without lamps keeps its lighter code.
@@ -269,14 +270,14 @@ struct CoreRenderer {
     static constexpr int city = 16777216, matter = 33554432, growth = 67108864, folk = 536870912;
     static constexpr int foliage = 1073741824; // rays can meet leaves
     static constexpr int day = 134217728, solar = 268435456; // day stores faces for the bounce pass, solar also lights mirrors
-    static constexpr int alive(int kind) { return (kind & (painted - 1))/living; }
+    static constexpr int alive(int kind) { return (kind & (smoky - 1))/living; }
     int added = 0;            // what this frame adds to every kind
     int grounded = 0;         // and to the layers of a place, once something is there to throw a shadow or a light on them
     int adds(int kind, bool reflected) const { return (added | (kind & scenery ? grounded : 0)) & (reflected ? ~(beyond | day) : ~0); }
     int special(const Object &o, const Paint *paint, const Worn *worn = nullptr) const {
         const float tag = o.turn[11];
         return (tagged && tag >= 0 && tag < 64 && tag == std::floor(tag) ? int(tag) : anyTag)
-             + (o.finish[2] >= 32.f ? matter : 0) + (o.smoke ? porous : 0) + (o.finish[2] == -20.f ? city : o.finish[2] == -22.f ? growth : o.finish[2] == -21.f ? folk : 0)
+             + (o.finish[2] >= 32.f ? matter : 0) + (o.smoke ? porous | smoky : 0) + (o.finish[2] == -20.f ? city : o.finish[2] == -22.f ? growth : o.finish[2] == -21.f ? folk : 0)
              + (o.finish[2] < -8.5f && o.finish[2] > -13.5f ? living*int(-o.finish[2]-7.5f) : 0)
              + (paint ? painted + (paint->veil ? veil : 0) : 0) + (worn ? dressed : 0)
              + (paint && o.finish[2] < -7.5f && o.finish[2] > -8.5f ? scenery : 0);
@@ -309,6 +310,7 @@ struct CoreRenderer {
         macros[@"ASHEN_COAT"] = @(kind & glossed ? 1 : 0);
         macros[@"ASHEN_BEYOND"] = @(kind & beyond ? 1 : 0);
         macros[@"ASHEN_SHINING"] = @(kind & shining ? 1 : 0);
+        macros[@"ASHEN_SMOKE"] = @(kind & smoky ? 1 : 0);
         macros[@"ASHEN_MANY"] = @(kind & many ? 1 : 0);
         if (depthOnly) macros[@"ASHEN_HIDDEN"] = @1;
         options.preprocessorMacros = macros;
@@ -351,10 +353,16 @@ struct CoreRenderer {
             light.blendingEnabled = YES;
             light.sourceRGBBlendFactor = light.destinationRGBBlendFactor = MTLBlendFactorOne;
             light.writeMask = MTLColorWriteMaskAll & ~MTLColorWriteMaskAlpha; // the mask of what lies behind it stays
+        } else if (kind & smoky) {
+            auto air = desc.colorAttachments[0];
+            air.blendingEnabled = YES;
+            air.sourceRGBBlendFactor = MTLBlendFactorSourceAlpha;
+            air.destinationRGBBlendFactor = MTLBlendFactorOneMinusSourceAlpha;
+            air.writeMask = MTLColorWriteMaskAll & ~MTLColorWriteMaskAlpha;
         }
         if ((flags & Bounce || kind & day) && format == colorFormat) {
             desc.colorAttachments[1].pixelFormat = MTLPixelFormatRGBA16Float;
-            if (depthOnly || kind & shining || [fragment isEqualToString:@"coreSky"])
+            if (depthOnly || kind & (shining | smoky) || [fragment isEqualToString:@"coreSky"])
                 desc.colorAttachments[1].writeMask = MTLColorWriteMaskNone;
         }
         if (kind & day) {
@@ -1155,7 +1163,7 @@ struct CoreRenderer {
             const bool seen = !(casts[i] & Unseen);
             const bool shines = casts[i] & Shines;
             if (seen) extend(drawn, i, special(pose[i], paint, order[i]->wear ? order[i]->shared().worn : nullptr) + (shines ? shining : 0));
-            if (seen && !shines && (glass || (daylight && pose[i].smoke)) && casts[i] & Untraced) extend(passing, i, drawn.back().kind);
+            if (seen && !shines && (glass || (daylight && pose[i].smoke)) && casts[i] & Untraced) extend(passing, i, drawn.back().kind & ~smoky);
             const bool clear = glass && !(casts[i] & Untraced) && clears(pose[i].albedo[3]); // rays find its shadow, and what colour it is
             if (casts[i] & Casts && !clear) extend(casting, i, pose[i].finish[2] == -22.f ? anyTag | growth : paint && paint->veil ? anyTag | painted | veil : anyTag);
         }
@@ -1242,7 +1250,7 @@ struct CoreRenderer {
         bool light = false;
         for (int late = 0; late < 2; ++late)
         for (const auto &run : runs) {
-            if ((run.kind & shining) != (late ? shining : 0)) continue;
+            if (!!(run.kind & (shining | smoky)) != late) continue;
             if (late && !light) [e setDepthStencilState:depthRead[bool(added & solar)]], light = true;
             if (people && !late) [e setDepthStencilState:CoreRenderer::alive(run.kind) ? depthMatch[bool(added & solar)] : depthFirst(run.kind) ? leafMatch : depthWrite[bool(added & solar)]];
             Pipeline with = byKind ? byKind->at(run.kind | adds(run.kind, add & porous) | add) : run.kind & growth ? branchCaster : run.kind & veil ? veilCaster : caster;
