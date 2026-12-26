@@ -18,7 +18,23 @@ A path fills in lanes. Allow about a metre across per lane and a metre along per
 
 Try [a winter street](examples/folk.json) or write `s.crowd(20, who="winter")`. Run `./run.sh agent describe who` for names, `describe winter`, `describe coat` or `describe who 4` for the rows and `describe crowd.who` for fields. A list deals its rows in turn. Give the same fields to everyone outside `mix`. Try `"who":{"like":"street","age":[60,85]}` or `"who":["street","raincoat"]`.
 
-For [one face](examples/faces.json) try `s.crowd(places=[[0,0]], who=45)`. Keep the number and change a few things with `"who":{"like":45,"age":62,"face":{"jaw":"wide"}}`. The chin follows the jaw unless you give both. Get all the measurements with `./run.sh agent describe who 45`. A pasted measurement stays put. Give the same row to `./run.sh agent sculpt study --start person --set '{"who":45}'` to work on the head by hand.
+For [one face](examples/faces.json) try `s.crowd(places=[[0,0]], who=45)`. Keep the number and change a few things with `"who":{"like":45,"age":62,"face":{"jaw":"wide"}}`. The chin follows the jaw unless you give both. Get the editable row with `./run.sh agent describe who 45`. Give the same row to `./run.sh agent sculpt study --start person --set '{"who":45}'` to work on the head by hand or match a picture.
+
+### Faces and feelings
+
+```python
+s.crowd(places=[[0,0]], who=dict(like=45, wish=dict(jaw=1.5), feel="tired"))
+```
+
+In `wish`, zero is average for the size of the head, 1 is one spread above and −1 one below. Wishes pull together. Give `tolerance` less than 0.38 to pull harder, or 0 to insist. Try `"blend":[52,0.4]` to go partway to another draw, or raise `spread` from 1.24 for stranger faces. Age and colouring stay with the first person.
+
+Run `./run.sh agent describe wish` for the measures. Make one up with `"wish":{"lower":[27,8,2,1.5]}`. From the top of the nose (27) subtract the chin (8) along Z (2) and ask for 1.5 spreads more than average. Use 0 for X and 1 for Y. Repeat a point for its position alone.
+
+Try [a glance](examples/listening.py) or [a spoken answer](examples/answer.json). In `who` give `"feel":[[0,"rest"],[1,{"like":"joy","smile":0.6,"brows":-0.2}]]`. Times are seconds. Give `right` and `up` in degrees. Run `./run.sh agent describe feel tired` for a row or `describe feel` for the shapes. Leave off `_L` or `_R` to move both sides. Add [speech](PERFORMANCE.md#mark-the-sounds) for the jaw, lips and tongue.
+
+Heads are draws from [ICT-FaceKit](https://github.com/ICT-VGL/ICT-FaceKit) by the USC Institute for Creative Technologies ([MIT](mac/studio/head.LICENSE)). Growth and ageing extend the adult shapes by hand.
+
+### Dressing a walker
 
 Start anywhere, even `"who":{"age":12,"weight":"thin","face":{"point":4}}`. Most widths and lengths are near 1. Try `narrow` or `wide`, `low` or `high`. Eye tilt is a slope and ear point is in cm. Try `male` from 0 to 1 and `weight` from −1 to 1. Omit height to let a child grow. In `skin` give `melanin`, `blood` and `spots` from 0 to 1, a lip colour in `makeup` or a `scar` at [x,z,half length] in cm from eye level. An explicit colour sets the base. In `hair` try `{"hairline":0.3,"recession":0.6,"density":0.8,"thickness":1.1,"grey":0.4,"stubble":0.6}`. Give `look` a point in the scene and try `hurry` at 0.5 for a quicker step.
 

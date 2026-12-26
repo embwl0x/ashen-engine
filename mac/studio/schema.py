@@ -332,7 +332,14 @@ GARMENT = {"anyOf":[WORD,record({
 })],"description":"A pattern name or measurements in cm. Give length down from the shoulders, legs from waist, shoe height or on and rows."}
 MEASURE = {"anyOf":[{"type":"number"},choice("low","small","short","narrow","thin","high","large","long","wide","full")],
            "description":"A number or low/high, narrow/wide, short/long, small/large or thin/full."}
-FOLK = dict(like=either("Name or seed",WORD,SEED),weight=MEASURE,hurry=CM,look=XYZ,seed=SEED,age={"anyOf":[number(0,10000),array(number(0,10000),2,2)],"description":"Years or [youngest,oldest]."},
+FEEL = either("Try tired, {smile:0.6} or describe feel",WORD,
+              {"type":"object","properties":{"like":WORD},"additionalProperties":{"type":"number"}})
+FOLK = dict(wish={"type":"object","additionalProperties":either("Spreads or [landmark, landmark, axis, spreads]",MEASURE,array(CM,4,4))},
+    spread={"type":"number"},tolerance={"type":"number","minimum":0},
+    blend={"type":"array","prefixItems":[SEED,UNIT],"minItems":2,"maxItems":2},
+    feel=either("A feeling or [seconds, feeling] keys",*FEEL["anyOf"],several({"type":"array","minItems":2,"maxItems":2,"prefixItems":[CM,FEEL]})),
+    speech=PERSON["properties"]["speech"],mouth=PERFORMANCE["mouth"],
+    like=either("Name or seed",WORD,SEED),weight=MEASURE,hurry=CM,look=XYZ,seed=SEED,age={"anyOf":[number(0,10000),array(number(0,10000),2,2)],"description":"Years or [youngest,oldest]."},
     step=number(.01,10),rhythm=number(.01,10),mood=number(-1,1),
     moves={**several(MOVE),"description":"Play once through the last to time. Try [{\"move\":\"walk\",\"to\":3}]."},
     height=number(.01,10000),build=number(.01,10000),waist=number(.01,10000),male=UNIT,posture=CM,load=number(0,10000),body=record({**dict.fromkeys(face.BODY,MEASURE),"waist":CM,"build":CM,"male":UNIT,"full":MEASURE}),
@@ -346,6 +353,8 @@ FOLK = dict(like=either("Name or seed",WORD,SEED),weight=MEASURE,hurry=CM,look=X
     pose={"anyOf":[POSE,several(record(dict(at=number(0,3600),pose=POSE,hold=CM,heading=CM),"at","pose"))],"description":"Joint turns or repeating keys with at and pose."},
     carry=several(GARMENT),wear={"anyOf":[*GARMENT["anyOf"],several(GARMENT)],"description":"One pattern or a list, inside first."})
 ROW = {"anyOf":[WORD,SEED,record(FOLK)],"description":"Name, street number or person fields."}
+PERSON["properties"]["head"] = either("A measured head. Try 45 or {like:45,wish:{jaw:2}}.",SEED,
+    record({k:FOLK[k] for k in ("like","seed","age","weight","male","skin","hair","face","wish","blend","spread","tolerance","shift")}))
 WHO = {"anyOf":[*ROW["anyOf"][:2],record(dict(**FOLK,mix=several(ROW))),several(ROW)],
        "description":"Try 45, a person sculpture, winter, a list, or {\"like\":45,\"face\":{\"jaw\":\"wide\"}}. See describe who 45 and describe winter."}
 CROWD = {

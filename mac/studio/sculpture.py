@@ -29,7 +29,7 @@ from .figures import font
 from .moves import listed
 from .pictures import opened
 from .schema import Problem
-from . import face as features
+from . import face as features, head
 from .sculpt import Figure, indices, rotate
 from .shared import alone, put, said
 
@@ -38,7 +38,7 @@ HOME, SHIPPED = ROOT/"takes/sculptures", ROOT/"examples/sculptures"
 NAME = r"[a-z0-9][a-z0-9_-]{0,39}"
 READY = {"body": human.body, "suit": human.suit, "shirt": human.shirt, "tank": human.tank, "jeans": human.jeans, "shorts": human.shorts, "shoes": human.shoes, "teeth": human.teeth}
 GROWN = ("hair", "brows", "lashes", "beard", "fur")
-CODE, FIT = (hashlib.sha1(b"".join(Path(q).read_bytes() for q in made)).hexdigest() for made in ((__file__, features.__file__, *(m.__file__ for m in (bones_, clay_, human, rig, strands)), ROOT/"mac/metal/Clay.cpp"), (match_.__file__,)))      # what is kept is made again when any of these says something else
+CODE, FIT = (hashlib.sha1(b"".join(Path(q).read_bytes() for q in made)).hexdigest() for made in ((__file__, features.__file__, head.__file__, *(m.__file__ for m in (bones_, clay_, human, rig, strands)), ROOT/"mac/metal/Clay.cpp"), (match_.__file__,)))      # what is kept is made again when any of these says something else
 PROBE = np.stack(np.meshgrid(np.linspace(-40, 40, 9), np.linspace(-20, 20, 7), np.linspace(0, 190, 24), indexing="ij"), -1).reshape(-1, 3)      # where a change of shape is looked at to know it again
 PLAIN = {"look", "color", "from", "worn", "slack", "stiff", "gap", "grow", "on", "length", "part", "wave", "sweep", "volume", "count", "lie", "width", "spread", "curl", "bun", "ponytail", "locks", "loose", "drawn", "streaks",
          "eye", "lids", "size", "iris", "gaze", "pupil", "mirror", "roughness", "metalness", "grain", "finest", "coarse", "whole"}
@@ -165,7 +165,7 @@ def main(doc, made): return person(doc) or max((n for n in made if not doc["part
 
 def places(doc, made, m):
     """Named places a picture can be marked with: those of a face, and any the sculpture names itself."""
-    out = human.spots(made[person(doc)][0], m) if person(doc) else {}
+    out = (head.marks(made[person(doc)][0]) if "wish" in doc.get("who",{}) else human.spots(made[person(doc)][0], m)) if person(doc) else {}
     return {**out, **{k: np.array(v, float) for k, v in (doc.get("spots") or {}).items()}}
 
 
@@ -525,6 +525,7 @@ def _build(text, seen=()):
         if not len(q[3]): raise ValueError(f"Nothing came of {n}. Give it more, or take it away with null")
         return q if len(q) == 5 else (*q, np.zeros((0, 3), "f4"))
     for n in layers(parts, parts):
+        if "wish" in who and ("eye" in parts[n] or parts[n].get("grow") in ("lashes","brows","hair")): continue
         kept = held(called[n])
         try: out[n] = tuple(fetch(kept/f"{k}.npy") for k in "pqsic"); continue
         except (OSError, ValueError, EOFError): pass
@@ -532,7 +533,8 @@ def _build(text, seen=()):
         except Problem: raise
         except ValueError as e: raise Problem(f"set.{n}", str(e)) from None
         keep(kept, dict(zip("pqsic", out[n])))
-    key = hashlib.sha1(json.dumps([list(called.values()), doc.get("measures"), doc.get("bones"), CODE]).encode()).hexdigest()[:20]; done = whole_.embodied(doc, out, key) or Sculpture(doc, out, key); done.key = key; return done
+    if "wish" in who: head.sculpt(doc,out,person(doc))
+    key = hashlib.sha1(json.dumps([list(called.values()), doc.get("measures"), doc.get("bones"), doc.get("match") if "wish" in who else None, CODE]).encode()).hexdigest()[:20]; done = whole_.embodied(doc, out, key) or Sculpture(doc, out, key); done.key = key; return done
 
 
 def along(bone, move):
@@ -545,7 +547,7 @@ class Sculpture:
 
     def __init__(self, doc, made, key="", known=()):
         self.doc, self.made, self.known, m = doc, made, known, human.settled({**human.MEASURES, **doc.get("measures", {})}); shape, self.views, self.misses = matched(doc, made, m); self.shape = shape; made = tinted(doc, made, shape, self.views, known) if shape else made; self.push = match_.Mover(shape, sent(doc, made, m, shape, self.views), pushes(doc))      # bones are tied to the shape as it was before the pushes
-        if "who" in doc:
+        if "who" in doc and "wish" not in doc["who"]:
             w = doc["who"]
             profile = dict(w["face"],male=w["male"]*np.clip((w["age"]-3)/14,0,1),age=np.clip((w["age"]-34)/51,0,1),muscle=w["body"]["muscle"])
             self.push.steps.insert(0,lambda p: features.head(np.atleast_2d(p),profile))
@@ -847,6 +849,7 @@ def merge(doc, change):
             from .cast.people import person as row
             validate(q,ROW,"set.who")
             w = doc["who"] = resolved(row(q,0),0)
+            w.setdefault("wish",{})
             body,hair = w["body"],w["hair"]
             doc["proportions"] = dict(arms=body["arms"],legs=body["legs"],head=1+.36*np.clip((17-w["age"])/14,0,1))
             doc["measures"] = dict(build=w["build"],waist=w["waist"],age=max(0,(w["age"]-34)/51),

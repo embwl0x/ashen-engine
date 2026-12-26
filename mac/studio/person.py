@@ -269,6 +269,9 @@ class Person:
         get = opts.get
         style = get("style", 0)
         skin = get("skin", "#b97452")
+        if isinstance(get("head"),dict) and "skin" in opts["head"]:
+            dye = opts["head"]["skin"]
+            skin = dye.get("color",skin) if isinstance(dye,dict) else dye
         hair = get("hair", "#34201b")
         eyes = get("eyes", "#57827a")
         cloth = pigment(self.color)
@@ -603,7 +606,6 @@ class Person:
             faces = bow @ rotate(z=twist)
             path = profile([neck, neck+chest_rot@[0,0,70], head+faces@[0,8,-69], head+faces@[0,4,-20]],4).T
             s.tube(path, profile([(57,56),(51,52),(47,49),(48,50)],4).T, pigment(skin), SKIN, 32)
-        face, skull = portrait(self.seed, get("jaw",0), style, skin, hair, eyes, get("cut","swept"))
         look = get("look", 0) + .9*sin(time*1.72)+turn*.15
         nod = get("nod",0) + .85*breath + bob*.52
         if pose:
@@ -613,7 +615,9 @@ class Person:
         if tailored:
             shaped_neck(s,chest,chest_rot,head,rot,look-turn,skin)
         regions[len(s.parts)] = "head"
-        s.place(skull, head, rot)
+        if "head" not in opts:
+            face, skull = portrait(self.seed, get("jaw",0), style, skin, hair, eyes, get("cut","swept"))
+            s.place(skull, head, rot)
         if locks:
             joints["hair_tip"],hits = movement.locks(s,head,rot,chest,pigment(hair),locks,time,
                                                     air,lag,build,joints.get("pack"))
@@ -631,9 +635,13 @@ class Person:
         def fixation(i):
             return np.array([.064*sin(2.32*i),.028*sin(3.97*i+.4)])
         gaze = get("gaze",fixation(hold)*(1-slide)+fixation(hold+1)*slide)
-        mouth = face.expression(features,blink,gaze,get("smile",.16),get("brow",0),
-                                get("smirk",0),get("mouth"),get("speech"),time,
-                                (get("brow_right",0),get("brow_left",0)))
+        if "head" in opts:
+            from .head import speak
+            mouth = speak(features,time,opts,self.seed,skin,hair,eyes,blink,gaze)
+        else:
+            mouth = face.expression(features,blink,gaze,get("smile",.16),get("brow",0),
+                                    get("smirk",0),get("mouth"),get("speech"),time,
+                                    (get("brow_right",0),get("brow_left",0)))
         s.place(features, head, rot)
         p, n, surface, corners = s.shared()
         joints.update(head=head, eyes=head+rot @ [0,-78,0])

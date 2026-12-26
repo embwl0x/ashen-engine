@@ -379,7 +379,9 @@ def tailor(w,m,j,head):
                             h = -11.6+i*1.75+d*.34*x
                             cord(xyz(ankle+x,h,sole*.86+lift(h)+np.interp(h,y[::-1,0],top[::-1,0])*.99+.17-.174*x*x+.07*d),.125,shoes.get("rubber","#937d66"),shoe)
     from .skin import face,comb
-    face(w,m,head,add)
+    start = size
+    play = face(w,m,head,add)
+    m["_face"] = start,play
     hair = comb(w,m,head,add)
     if w["hair"].get("braid") and all(g.get("trim",1) for g in wear):
         length = w["hair"].get("length",24)

@@ -127,7 +127,7 @@ def identity(w):
     given = {**w.get("measures",{}),**w.get("body",{}),**w.get("face",{})}
     if "mood" in w: given.setdefault("smile",.43*w["mood"])
     m = draw(seed,age,male,weight,given)
-    w["face"] = {**{k:round(m[k],4) for k in FACE},**{k:v for k,v in given.items() if k in ("eyes","iris")}}
+    w["face"] = {**{k:round(m[k],4) for k in FACE if k in given or k in ("arch","brow","point","ear","flare")},**{k:v for k,v in given.items() if k in ("eyes","iris")}}
     w["face"].setdefault("eyes",dye(np.array([88,108,112]) if dark<.51 else np.array([96,60,37])*(1.51-.67*dark)))
     w["face"].setdefault("iris",round(rng.uniform(.61,.72),3))
     w["body"] = {k:round(m[k],4) for k in BODY}

@@ -364,7 +364,7 @@ class Crowd:
                 return np.where(off,0,focal/dist)
             return focal/dist
         body = np.searchsorted([-1000,-384,-142],-dots(.96,1.19))
-        return np.stack((body,np.searchsorted([-1280,-370,-118],-dots(1.55,.42))))
+        return np.stack((body,np.searchsorted([-865,-465,-108],-dots(1.55,.42))))
 
     def draw(self,t,name,eye,R,T,target,shadow=True,tag=0,city=False,fov=45,pixels=1080,density=1,aim=None,lens=None):
         start,turn,lap = self.places(t,R,T,target)
@@ -433,7 +433,7 @@ class Crowd:
             if u>1e-6 or act:
                 b = poses[(int(j)+1)%len(poses)]
                 p,n = mesh.positions+u*(b.positions-mesh.positions),mesh.normals+u*(b.normals-mesh.normals)
-                if act: act(p,n,t,int(j)%len(poses),spin)
+                if act: act(p,n,t,int(j)%len(poses),spin,u)
             group = pool.subset(pick)
             reach = np.sqrt(np.einsum("ij,ij->i",p,p).max())*scale[pick,None]
             group.reach = reach[:,0].astype("f4")
