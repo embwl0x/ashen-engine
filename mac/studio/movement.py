@@ -9,14 +9,14 @@ from .sculpt import FABRIC, HAIR, LEATHER, Sculpt, norm, profile, rotate, xyz
 
 
 class Footing:
-    """Sample the same two triangles per cell as world.grid, in rig millimetres."""
+    """Sample the same two triangles per cell as the survey, in rig millimetres."""
     def __init__(self, ground, position, rotation, scale, facing, origin, unit):
         mesh,offset,matrix = ground
         if (np.linalg.norm(matrix[:2,2])>1e-6 or matrix[2,2]<=0 or
                 np.linalg.norm(rotation[:2,2])>1e-6 or rotation[2,2]<=0):
             raise Problem("person.ground","Keep terrain and character upright. Rotate about Z only")
         self.axes = mesh.axes
-        self.floor = mesh.positions[getattr(mesh,"top",slice(None)),2]
+        self.floor = mesh.positions[:,2]
         self.bottom = getattr(mesh,"bottom",None)
         model = rotation*np.asarray(scale)*unit
         self.offset = np.asarray(position)+model@origin-offset

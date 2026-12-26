@@ -252,6 +252,11 @@ class _Sun:
 
     def fit(self, scene, eye, target, fov, aspect, size, part=0, parts=1):
         """The light of one part of an exposure, each from its own point of the sun's disc."""
+        # Hold the wood's shadow maps still through a short move in steady light.
+        if parts==1 and hasattr(scene,"wood"):
+            start,aim,angle = scene.wood
+            if np.linalg.norm(eye-start)+np.linalg.norm(np.subtract(target,aim))<.25*np.linalg.norm(np.subtract(aim,start)):
+                eye,target,fov = np.asarray(start),aim,angle
         direction, wide = unit(scene.sun.direction, "sun direction"), .5
         if parts > 1:
             at, side = part*next(n for n in range(max(1, round(parts*.618)), parts+1) if np.gcd(n, parts) == 1) % parts, np.cross(direction, [0, 0, 1] if abs(direction[2]) < .99 else [0, 1, 0])
@@ -732,8 +737,7 @@ class Renderer:
         head = self._place(first, shadows)
         if motion and all(x is y for x,y in zip(starts,ends)): return head
         tail = self._place(last, False)
-        if motion and np.array_equal(head[1],tail[1]) and np.array_equal(head[0],tail[0]):
-            return head
+        if all(np.array_equal(a,b) for a,b in zip(head[:3],tail[:3])) and (motion or hasattr(first,"wood")): return head
         return (*head, tail[0], tail[1], tail[5])
 
     def _sample(self, scene, camera, shadows, i, frame_time, geometry=None, moment=0, lens=None, travel=None):
@@ -865,7 +869,7 @@ class Renderer:
                     raise RuntimeError("Collect an earlier frame before starting another")
                 output = self._outputs.pop()
             status = self._lib.ashen_core_draw(
-                self._handle, None if closing and known else records.ctypes.data,
+                self._handle, None if known and (closing or i and hasattr(scene,"wood")) else records.ctypes.data,
                 None if handles is None else handles.ctypes.data,
                 None if casts is None else casts.ctypes.data, len(records),
                 main.ctypes.data, None if reflected is None else reflected.ctypes.data,

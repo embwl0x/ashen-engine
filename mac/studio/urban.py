@@ -1310,8 +1310,7 @@ def plots(b,s,lines,edits,ground,seed,size):
         mesh,offset,matrix,tile = ground
         if surveyed: mesh,top,faces = refine(mesh,offset,matrix,size)
         from .movement import Footing
-        from .world import TILE
-        # Work on a private copy. All six references to a grid corner get the same cut.
+        # Cut streets into a private copy of the survey.
         b.land = copy(mesh)
         b.land.positions = mesh.positions.copy()
         matrix = np.array(matrix).reshape(3,3)
@@ -1330,7 +1329,7 @@ def plots(b,s,lines,edits,ground,seed,size):
             floor.at = lambda q: mesh.at(*((q-offset[:2])@inverse.T).T)
         elif tile:
             floor = Footing((mesh,np.array(offset),matrix),[0]*3,np.eye(3),1,np.eye(3),np.zeros(3),1).heights
-            top = np.arange(6*TILE*TILE)
+            top = np.arange(len(mesh.axes[0])*len(mesh.axes[1]))
         else:
             from scipy.interpolate import LinearNDInterpolator
             top = np.flatnonzero(mesh.normals[:,2]>0)

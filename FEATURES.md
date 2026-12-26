@@ -55,6 +55,7 @@
 | Hundreds of glowing things | [Lamplight](STUDIO.md#lamps) from `emission=4` in daylight | [Lanterns](examples/lanterns.py) |
 | Two suns, a ringed planet, low mist or light under water | [Write a sky](STUDIO.md#daylight) with `s.light(bodies=...)` or start at `./run.sh agent describe sky` | [Orbit](examples/orbit.py) |
 | Sow fields, line them with hedges and leave the slopes to woods | [Plants and cover](STUDIO.md#plants-and-cover) · [Hill farms](examples/farmland.py) | `./run.sh agent describe farmland` |
+| Cut a stream through a meadow and grow opposite leaves | [Brooks and banks](STUDIO.md#land) · [Leaf order](STUDIO.md#plants-and-cover) · [Stream](examples/brook.py) | `./run.sh agent describe brook,meadow,willow` |
 | Follow the waterline with reeds, stones and driftwood | [Plants and cover](STUDIO.md#plants-and-cover) · [Shore](examples/shore.py) | `./run.sh agent describe shore` |
 | Turn a wood to autumn, wet the soil or wear a path through moss | [Plants and cover](STUDIO.md#plants-and-cover) · [Leaf fall](examples/leaf-fall.json) | `./run.sh agent describe autumn,ground.moss,s.season` |
 | Change the hour, weather or years since people left | [World](STUDIO.md#world) with `s.world("after rain")` | [Two centuries](examples/reclaimed.py) |

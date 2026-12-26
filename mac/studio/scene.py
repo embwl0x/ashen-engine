@@ -394,7 +394,7 @@ class Shot:
         self.places = {}
         self.cities,self.cars,self.crowds = {},{},{}
         self.routes,self.deeds = {},[]
-        self.triangles = 0
+        self.triangles = surveyed = 0
         cache, cost = {}, {}
         for key, item in data["objects"].items():
             before = self.triangles
@@ -530,8 +530,9 @@ class Shot:
                 if signature not in cache:
                     cache[signature] = settle(geometry(item))
                 mesh = self.meshes[key] = cache[signature]
-                self.triangles += len(mesh.normals)//3
-            if self.triangles > 750000:
+                self.triangles += len(getattr(mesh,"corners",mesh.normals))//3
+            if item["shape"] in ("land","plant"): surveyed += self.triangles-before  # budgeted by the survey or grower
+            if self.triangles-surveyed > 750000:
                 raise Problem("$.objects." + key, "Reduce the scene to 750,000 triangles or fewer")
             cost[key] = self.triangles-before
         # A figure that walks and then turns stays where it walked to.
@@ -596,7 +597,7 @@ class Shot:
                 self.flights[name] = through(self, name, view)
         if self.flights:
             self.data = dict(data, flight_eyes=np.vstack([f.eyes for f in self.flights.values()]))
-        if self.covers or any(hasattr(m,"grove") for m in self.meshes.values()):
+        if self.covers or any(hasattr(m,"grove") or hasattr(m,"rule") for m in self.meshes.values()):
             times = sorted({*np.linspace(0,data["duration"],2+int(2*data["duration"])),*(t for t,_ in data.get("tracks",{}).get("camera.eye",()))})
             self.sites["route"] = tuple(map(tuple,self.data["flight_eyes"])) if self.flights else tuple(tuple(pose(data,t)["camera"]["eye"]) for t in times)
         if self.words:
@@ -651,6 +652,7 @@ class Shot:
             distance = scene.focus_m or np.linalg.norm(np.subtract(camera["eye"],camera["target"]))
             zoom = 1+breathing/max(.5,distance)
             camera["fov"] = math.degrees(2*math.atan(math.tan(math.radians(camera.get("fov",45))*.5)/zoom))
+        if not self.data.get("cuts"): scene.plant_eyes = self.sites.get("route")
         if frozen is not None:
             scene.objects = frozen.objects
             scene._static_token = frozen._static_token
@@ -834,8 +836,7 @@ class Shot:
             return ways.put(scene.objects[0],*ways.frames(self.data,only,p))
         for o in list(scene.objects):
             if getattr(o.mesh,"sea",None) is not None:
-                z = scene.reflection_z = o.position[2]+o.transform[2,2]*o.mesh.sea
-                scene.add(geometry(dict(shape="box")),Surface("#072439",reflection=1),(*o.position[:2],z-.05),scale=(*np.linalg.norm(o.transform[:2,:2],axis=0)*o.mesh.reach*2,.05),casts_shadow=False).owner = o.owner
+                scene.reflection_z = o.position[2]+o.transform[2,2]*o.mesh.sea
         for key, lamp in p.get("lamps",{}).items():
             if lamp.get("show"):
                 mesh, look, at, turn = bulb(**lamp)

@@ -279,11 +279,12 @@ class Stage:
     ring = partialmethod(add, "ring")
 
     def land(self, kind="alps", *, name="land", **fields):
-        """Raise a range. Describe alps, fjord, badlands, coast or volcano for a row.
+        """Raise a range. Describe alps, coast or brook for a row.
         Try {"like":"alps","snow":950} or scale=3600, relief=1800, angle=30 in metres and degrees.
         Give forms=[dict(at=[0,3500],height=1700,radius=2500)] or path of XY points.
         Profile pairs give distance in radii and height in shares. With mix=True blend from height to the old surface.
         Try step=50 for ledges, spacing=140 for dunes, sea=14 for water or rivers=1250 for streams.
+        In a form cut a brook with height=-.6, water=-.15 in metres from the old slope. A sudden drop makes a waterfall.
         Set base in metres for a solid. A form with below=True raises its underside. Describe arch.
         For a path use trail=dict(points=[[0,-5],[1,4]],width=1). Give underfoot plants or dict(plant="grass",density=12).
         Give route as XYZ points to choose where detail goes along a move.
@@ -296,22 +297,23 @@ class Stage:
             self.camera(*mesh.outlook)
             self.outlook = self.view
         self.add(mesh,name=name,made="rock",roughness=.7)
-        if mesh.sea is not None: self.water(mesh.sea,mesh.reach*2,name=name+".water")
+        if mesh.sea is not None: self.scene.reflection_z = mesh.sea
         return mesh
 
     def plant(self, kind="oak", pos=(0,0,0), *, height=None, trunk=None, branching=None, spread=None, droop=None,
-              leaf=None, leaf_size=None, color=None, glow=0, age=1, seed=0, season=None, made=None, name=None, **look):
+              leaf=None, leaf_size=None, whorl=None, divergence=None, color=None, glow=0, age=1, seed=0, season=None, made=None, name=None, **look):
         """Grow a named plant or solid. Describe fir to copy its row. Try {"like":"fir","height":5}
         or {"levels":[{},{"angle":55,"organ":"leaf","sprays":9}]}. Height in metres. Trunk, spread,
         droop and leaf_size in heights. Branching counts limbs. Draw a leaf with outline pairs of
         [along,half width] or use lobed, round, heart, blade, needle or none. Made paints bark or stone.
         Change seed for another individual, age from 0 to 1 to grow it, season from 0 to 1 through hex colors.
-        A level can flare at the base (flare=1), lose limbs (loss=.1) or hang down (hang=.3).
+        Set whorl and divergence on a row or level. Try whorl=2 for opposite leaves or whorl=1, divergence=180 for two rows.
+        Sprays count buds, heads is the share of grass with seed heads. Try flare=1, loss=.1 or hang=.3.
         Use s.light(wind=(2,1)) to stir the branches, leaves and shadows.
         Takes scale, rot, tag and shadow like s.add."""
         from .grow import plant
         mesh = plant(kind,height=height,trunk=trunk,branching=branching,spread=spread,droop=droop,leaf=leaf,
-                     leaf_size=leaf_size,color=color,seed=seed,age=age,season=season,made=made)
+                     leaf_size=leaf_size,whorl=whorl,divergence=divergence,color=color,seed=seed,age=age,season=season,made=made)
         return self.add(mesh,pos=pos,name=name,emission=glow,**look)
 
     def world(self, value=None, **fields):
@@ -356,16 +358,18 @@ class Stage:
             self.floor(size=size,name=name)
         self.covers.append(([],dict(on=on or name,ground=spec,floor=on is None)))
 
-    def cover(self, thing, *, on, count=500, slope=(0,60), height=(-1e9,1e9), clumps=.25, near=(), away=(),
+    def cover(self, thing, *, on=None, count=500, slope=(0,60), height=(-1e9,1e9), clumps=.25, near=(), away=(),
               size=(.8,1.25), seed=0, lean=0):
-        """Scatter a placed thing, group of parts or named object on a named surface. Count tries that many sites.
+        """Try s.cover("meadow") for a new floor or add on="land" to lay it on a solid.
+        Scatter a placed thing, group of parts or named object on a named surface. Count tries that many sites.
         Plants mix eight forms. Trees favour gullies and thin out high on a mountain. Set shelter=False in the row to stop this.
         Slope is degrees from level, height world Z metres, size a scale range. Lean 0 stands upright, 1 follows
         the slope. Clumps 0 to 1 leaves larger clearings. Near and away take names or a dict of names to metres."""
         from .schema import COVER,validate
         things = list(thing.values()) if isinstance(thing,dict) else list(thing) if isinstance(thing,(list,tuple)) else [thing]
         keys = [k for k,o in zip(self.meshes,self.scene.objects) if any(o is x or isinstance(x,str) and (k==x or k.startswith(x+".")) for x in things)]
-        if not keys: raise ValueError("Cover with a thing in the shot, such as s.plant('fir')")
+        if not keys: return self.ground(thing,on=on,seed=seed)
+        if on is None: raise ValueError("Name the ground for the copies, such as on='land'")
         opts = dict(on=on,count=count,slope=list(slope),height=list(height),clumps=clumps,size=list(size),seed=seed,lean=lean)
         for k,q in (("near",near),("away",away)):
             if q: opts[k] = list(q) if isinstance(q,tuple) else q
@@ -829,7 +833,7 @@ class Script:
         try:
             with redirect_stdout(sys.stderr):
                 self.build(stage, time)
-                if "route" not in self.sites and (any(hasattr(m,"grove") and not m.route for m in stage.meshes.values())
+                if "route" not in self.sites and (any(hasattr(m,"grove") and not m.route or not self.data.get("cuts") and hasattr(m,"rule") for m in stage.meshes.values())
                         or stage.covers or any(getattr(o,"floor",False) and getattr(o.material,"made",None) for o in stage.scene.objects)):
                     # Keep all feet fixed for the shot, including bends between the two ends.
                     eyes = []
@@ -842,6 +846,7 @@ class Script:
                             eyes.extend(map(tuple,[*sample.flight[0]["via"],sample.flight[0]["to"]]))
                             break
                     self.sites["route"] = tuple(p for i,p in enumerate(eyes) if not i or p!=eyes[i-1])
+                if not self.data.get("cuts"): stage.scene.plant_eyes = self.sites.get("route")
                 if hasattr(stage.scene,"drivers"):
                     from .traffic import reserve
                     reserve(stage.scene)
