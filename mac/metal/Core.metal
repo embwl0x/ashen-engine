@@ -614,6 +614,7 @@ inline float4 skyRow(constant CoreView &view, int i) {
 
 // Every lamp, mirror and bounce asks the same two things of the world. Daylight shaders are the
 // largest, and with a copy at each call the compiler runs out of room, so there they share one.
+// Share only these two. Sharing the small helpers too made a wood ten times slower.
 // A shared function hands back a value. Never pass it the address of a local: Apple's compiler then stops with
 // "Unable to materialize frameindex", which Metal reports only as an interrupted connection.
 #if ASHEN_SOLAR
@@ -622,7 +623,7 @@ inline float4 skyRow(constant CoreView &view, int i) {
 #define SHARED inline
 #endif
 
-SHARED float coreGrain(float3 p);
+inline float coreGrain(float3 p);
 
 // BEGIN DAYLIGHT
 // The orbit is seen at a slant. Its near half passes in front of the limb.
@@ -659,7 +660,7 @@ inline float3 coreOrbits(float3 sky, float3 d, constant CoreView &view) {
 
 // Sky radiance in units of diffuse white. The wide lobe is molecular scattering,
 // the narrow one is forward scatter from haze. Keep the disc out of diffuse rays.
-SHARED float3 coreDaySky(float3 d, constant CoreView &view, bool disc) {
+inline float3 coreDaySky(float3 d, constant CoreView &view, bool disc) {
     float z = saturate(d.z), mu = dot(d,view.directionAndPower.xyz), haze = view.room.w-1.f;
     float3 top = pow(view.zenithAndTime.rgb,float3(2.2f)), rim = pow(view.horizonAndFog.rgb,float3(2.2f));
     float dusk = smoothstep(.03f,.48f,rim.r-rim.b);
@@ -704,7 +705,7 @@ inline float3 coreWaterBeam(float3 p, constant CoreView &view) {
 }
 
 // Higher ground sees less of the column, especially when the sun is low.
-SHARED float3 coreBeam(float3 p, constant CoreView &view) {
+inline float3 coreBeam(float3 p, constant CoreView &view) {
     float z = view.directionAndPower.z;
     float3 depth = float3(.062f,.129f,.265f)+.12f*(view.room.w-1.f);
     float above = (1.f-exp(-max(0.f,p.z)/8000.f))*rsqrt(z*z+.002f);
@@ -736,7 +737,7 @@ inline float3 coreDaylight(float3 p, float3 n, float sun, constant CoreView &vie
 // Integral of an exponential density between two heights. Return the light
 // scattered into the path and pass back the fraction that made it through.
 struct CoreAir { float3 light, through; };
-SHARED CoreAir coreAerial(float3 a, float3 b, constant CoreView &view) {
+inline CoreAir coreAerial(float3 a, float3 b, constant CoreView &view) {
     float3 ray = b-a;
     float distance = max(.0001f,length(ray));
     float haze = view.room.w-1.f, scale = mix(1.f/6500.f,1.f/580.f,haze);
@@ -771,7 +772,7 @@ SHARED CoreAir coreAerial(float3 a, float3 b, constant CoreView &view) {
 // END DAYLIGHT
 
 // The sky as a rough mirror sees it, over ground of a middling grey in the same light.
-SHARED float3 coreAround(float3 dir, float rough, constant CoreView &view) {
+inline float3 coreAround(float3 dir, float rough, constant CoreView &view) {
     float3 sky = mix(view.horizonAndFog.xyz,view.zenithAndTime.xyz,pow(saturate(dir.z),.58f));
     sky = pow(max(sky,float3(0)),float3(2.2f));
     float3 fill = view.sunlightAndAmbient.w*mix(float3(.50,.43,.39),float3(.81,.94,1.13),.5f+.5f*dir.z);
@@ -841,7 +842,7 @@ inline CoreLook coreStruck(const device CoreObject &o, uint triangle, float2 at,
 #endif
 
 // How a real surface shines: the light one lobe sends to the eye, for light of strength one.
-SHARED float3 coreGloss(float3 n, float3 v, float3 l, float wide, float3 face) {
+inline float3 coreGloss(float3 n, float3 v, float3 l, float wide, float3 face) {
     float3 h = normalize(l+v);
     float nl = saturate(dot(n,l)), nv = max(abs(dot(n,v)),.002f), nh = saturate(dot(n,h));
     float d = nh*nh*(wide-1.f)+1.f;
@@ -1209,7 +1210,7 @@ vertex CoreVaryings coreGeometry(uint i [[vertex_id]], uint id [[instance_id]],
             };
 }
 
-SHARED float coreGrain(float3 p) {
+inline float coreGrain(float3 p) {
     float3 cell = floor(p);
     float3 f = fract(p);
     f = f*f*(3.f - 2.f*f);
@@ -1232,7 +1233,7 @@ inline uint coreLevel(float2 clip, constant CoreView &view, float side, float bo
     return 0u;
 }
 
-SHARED float coreVisibility(float4 lightClip, float dice, constant CoreView &view, CoreShadow shadow, CoreSlopes slopes) {
+inline float coreVisibility(float4 lightClip, float dice, constant CoreView &view, CoreShadow shadow, CoreSlopes slopes) {
     float3 uv = lightClip.xyz / lightClip.w * .5f + .5f;
     float3 plane = cross(dfdx(uv), dfdy(uv));
     const float side = float(shadow.get_width());
@@ -1450,7 +1451,7 @@ struct CoreHit {
     float3 normal, albedo;
 };
 
-SHARED CoreHit coreHit(const device CoreObject &o, uint triangle, float2 uv) {
+inline CoreHit coreHit(const device CoreObject &o, uint triangle, float2 uv) {
     uint3 i = triangle*3u+uint3(0u,1u,2u);
     if (o.corners) i = uint3(o.corners[i.x],o.corners[i.y],o.corners[i.z]);
     float a = 1.f-uv.x-uv.y;
@@ -3013,7 +3014,7 @@ inline float4 stoneHash(uint4 h) {
 }
 
 // Keep the slope with the value. Differencing the last visible octave in screen space would show pairs of pixels.
-SHARED float4 bedSlope(float3 p, float span) {
+inline float4 bedSlope(float3 p, float span) {
     if (span >= .75f) return float4(0.f);
     uint3 i = uint3(int3(floor(p)));
     uint4 k = i.x+317u*i.y+12582917u*i.z+uint4(0u,1u,317u,318u);
@@ -3284,7 +3285,7 @@ inline Matter deposits(Matter m, float3 p, float span, float3 dye, float area) {
 // END MATTER
 #endif
 
-SHARED float3 coreLamps(float3 radiance, float3 p, float3 ground, float3 n, float3 v, float2 pixel,
+inline float3 coreLamps(float3 radiance, float3 p, float3 ground, float3 n, float3 v, float2 pixel,
                        float3 base, float3 diffuse, float3 face, float wide, float variance, float power,
                        float roughness, float metalness, float transmission, float share_, bool figure,
                        bool smoke, bool unlit, constant CoreView &view
