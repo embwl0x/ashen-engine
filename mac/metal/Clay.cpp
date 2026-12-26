@@ -392,12 +392,12 @@ void ashen_clay_take(float *p, float *n, float *look, uint32_t *id) {
     made.clear(); made.shrink_to_fit();
 }
 
-// Distance from points to a group, less than nothing inside. With a reach, points that lie together share
+// Distance from points to a group, less than nothing inside. One point of a figure takes as long as starting on it, so a dozen are spread too. With a reach, points that lie together share
 // the few strokes near them: right up to that far from the surface, and no less than that beyond it.
 void ashen_clay_field(const ClayStroke *strokes, int count, const float *data, int groups, int group, const float *p, int64_t n, float reach, float *d) {
     Scene c = {strokes, count, data, groups}; const Tape all = whole(c); Tape sure = all; sure.sure = true; const int64_t K = 512;
     auto at = [&](int64_t i) { return V{p[3*i], p[3*i+1], p[3*i+2]}; };
-    if (reach <= 0 || n < 64) { each((n+K-1)/K, [&](size_t j) { for (int64_t i = j*K; i < std::min(n, int64_t(j+1)*K); ++i) d[i] = field(c, all, group, at(i), nullptr); }); return; }
+    if (reach <= 0 || n < 64) { const int64_t few = std::clamp(n/256, int64_t(1), K); each((n+few-1)/few, [&](size_t j) { for (int64_t i = j*few; i < std::min(n, int64_t(j+1)*few); ++i) d[i] = field(c, all, group, at(i), nullptr); }); return; }
     std::vector<std::pair<uint64_t, uint32_t>> order(n); const float cell = std::max(reach, 1e-3f);
     each((n+K-1)/K, [&](size_t j) { for (int64_t i = j*K; i < std::min(n, int64_t(j+1)*K); ++i) { V q = at(i)/cell; order[i] = {key(0, int(floorf(q.x))+(1<<19), int(floorf(q.y))+(1<<19), int(floorf(q.z))+(1<<19)), uint32_t(i)}; } });
     std::sort(order.begin(), order.end());
@@ -416,7 +416,7 @@ void ashen_clay_wear(float *xyz, int64_t n, const uint32_t *link, const float *r
     std::vector<uint64_t> used(n, 0); std::vector<std::vector<uint32_t>> color(64);
     for (int64_t i = 0; i < m; ++i) { uint64_t &a = used[link[2*i]], &b = used[link[2*i+1]]; int c = std::min(63, __builtin_ctzll(~(a|b)|(1ull<<63))); a |= 1ull<<c; b |= 1ull<<c; color[c].push_back(uint32_t(i)); }
     std::vector<V> p(n), v(n, V{}), old(n); for (int64_t i = 0; i < n; ++i) p[i] = {xyz[3*i], xyz[3*i+1], xyz[3*i+2]};
-    const V lo = {corner[0], corner[1], corner[2]}; const float h = seconds/steps, soft = 1/(h*h); const int64_t K = 1024;
+    const V lo = {corner[0], corner[1], corner[2]}; const float h = seconds/steps, soft = 1/(h*h); const int64_t K = 4096;      // a handful of nanoseconds each, and all wait for all after every colour
     auto far = [&](V q, V &g) {
         V u = (q-lo)/cell; int i[3]; float t[3]; for (int k = 0; k < 3; ++k) { float w = std::clamp(u[k], 0.f, dims[k]-1.001f); i[k] = int(w); t[k] = w-i[k]; }
         const float *a = grid+(int64_t(i[2])*dims[1]+i[1])*dims[0]+i[0]; const int64_t X = 1, Y = dims[0], Z = int64_t(dims[0])*dims[1];
