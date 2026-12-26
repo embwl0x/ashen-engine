@@ -132,6 +132,8 @@ The two 30 fps runs used identical time and subpixel samples and the same genera
 | The score fails | Locate the silent film and receipt. Fix the score, then [rescore the take](STUDIO.md#output). |
 | Bridge MP4 encoding fails | Run `./run.sh encode takes/NAME` on a completed Bridge take. This command expects the original PNG sequence and receipt. |
 
+Ashen keeps the shaders it has built in `~/Library/Caches/Ashen/shaders` so that later starts need not build them again. You can delete that folder at any time.
+
 ## Code map
 
 - [Core](mac/ashen_core/renderer.py) sends meshes and object records to [Metal scene rendering](mac/metal/Core.mm), including slope-corrected shadows, sky, water reflections and multisample resolve.

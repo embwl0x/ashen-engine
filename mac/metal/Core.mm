@@ -20,6 +20,7 @@
 #include <unordered_set>
 #include <utility>
 #include <vector>
+#include <sys/sysctl.h>
 #include <sys/time.h>
 #include "Turns.h"
 
@@ -336,6 +337,8 @@ struct CoreRenderer {
         macros[@"ASHEN_MANY"] = @(kind & many ? 1 : 0);
         if (depthOnly) macros[@"ASHEN_HIDDEN"] = @1;
         options.preprocessorMacros = macros;
+        // What macOS 13 speaks. Unasked, the newest one is used, whose built-in picture types take a second to read for every variant.
+        options.languageVersion = MTLLanguageVersion3_0;
         options.preserveInvariance = alive(kind) || (kind & growth);
         return options;
     }
@@ -367,7 +370,7 @@ struct CoreRenderer {
     struct Kept { id<MTLLibrary> library; id<MTLBinaryArchive> code; NSURL *file; };
     Kept kept(NSString *functions, int kind, bool depthOnly) {
         auto options = recipe(kind, depthOnly);
-        NSMutableString *words = [NSMutableString stringWithFormat:@"%d", options.preserveInvariance];
+        NSMutableString *words = [NSMutableString stringWithFormat:@"%lu %d", (unsigned long)options.languageVersion, options.preserveInvariance];
         for (NSString *name in [options.preprocessorMacros.allKeys sortedArrayUsingSelector:@selector(compare:)])
             [words appendFormat:@" %@=%@", name, options.preprocessorMacros[name]];
         uint64_t hash = 1469598103934665603ull;
@@ -551,7 +554,10 @@ struct CoreRenderer {
             throw std::runtime_error("Output exceeds this GPU's buffer limit");
         queue = [device newCommandQueue];
         check(queue, "Could not create Metal queue");
-        cache = [NSString stringWithFormat:@"%s-%@-%u", folder, [device.name stringByReplacingOccurrencesOfString:@" " withString:@"-"], flags];
+        char system[32] = "";                          // code made before an update of macOS no longer fits after it
+        size_t length = sizeof(system);
+        sysctlbyname("kern.osversion", system, &length, nullptr, 0);
+        cache = [NSString stringWithFormat:@"%s-%@-%s-%u", folder, [device.name stringByReplacingOccurrencesOfString:@" " withString:@"-"], system, flags];
         shaders = [NSString stringWithUTF8String:source];
         tagged = std::strstr(source, "tag = CORE_TAG(");
         veiled = std::strstr(source, "// ASHEN_VEILED");
@@ -1625,7 +1631,8 @@ struct CoreRenderer {
         [e endEncoding];
     }
 
-    void submit(Command cmd) {
+    // `whole`: nothing more of this draw is to come, so what it used may be taken for the next once this has ended.
+    void submit(Command cmd, bool whole = true) {
         auto done = finished;
         auto gate = slots;
         const uint64_t mine = serial;
@@ -1635,21 +1642,16 @@ struct CoreRenderer {
             ashen::Turns::shared().give(turn);
             (void)held;
             Worked::shared().add(result.GPUStartTime, result.GPUEndTime);
-            done->store(mine);
+            if (whole) done->store(mine);
             dispatch_semaphore_signal(gate);
         }];
         [cmd commit];
         sent.push_back({mine, cmd, nil});
     }
 
-    // macOS stops work that keeps the screen waiting, and whatever else is under way with it. Nothing is wrong with such work.
-    static bool cut(NSError *error) {
-        NSString *why = error.localizedDescription;
-        return [why containsString:@"ImpactingInteractivity"] || [why containsString:@"InnocentVictim"];
-    }
-
-    // Wait for one finished frame and copy it out. False: it, or something it was drawn on top of, was cut off.
-    bool read(unsigned output, unsigned char *rgb) {
+    // Wait for one finished frame and copy it out. 0: here it is. It, or something it was drawn on top of, was stopped by
+    // macOS and nothing is wrong with it: 1 to keep the screen moving, with whatever else was under way, 2 for taking too long.
+    int read(unsigned output, unsigned char *rgb, std::string &said) {
         Command cmd = output < outputs ? pending[output] : nil;
         check(cmd, "No frame was drawn for this output");
         if (broken) throw std::runtime_error("An earlier sample of this film failed on the GPU");
@@ -1657,17 +1659,21 @@ struct CoreRenderer {
             Command one = sent.front().cmd;
             [one waitUntilCompleted];
             if (one.status == MTLCommandBufferStatusCompleted) continue;
-            if (cut(one.error)) return false;
+            NSString *why = one.error.localizedDescription;
+            said = why.UTF8String;
+            if ([why containsString:@"ImpactingInteractivity"] || [why containsString:@"InnocentVictim"]) return 1;
+            if (one.error.code == MTLCommandBufferErrorTimeout) return 2;
             broken = true;
-            check(nil, "Core Metal command failed", one.error);
+            check(nil, [why containsString:@"SubmissionsIgnored"] ? "macOS takes no more graphics work from this run after the errors before it. Run the same command again"
+                                                                 : "Core Metal command failed", one.error);
         }
         pending[output] = nil;
         copy(reinterpret_cast<char *>(rgb), readback[output].contents, outWidth * outHeight * 3);
-        return true;
+        return 0;
     }
 
-    // Drop whatever lost work may have left half made, so that the frames under way can be drawn again. Twice cut off, a
-    // frame goes to the chip in shorter stretches.
+    // Drop whatever lost work may have left half made, so that the frames under way can be drawn again. A frame that was
+    // stopped twice, or took too long, goes to the chip in shorter stretches.
     void forget(bool shorter) {
         std::deque<Sent> lost;
         lost.swap(sent);
@@ -1784,7 +1790,7 @@ struct CoreRenderer {
         auto stretch = [&] {
             if (!split) return;
             dispatch_semaphore_wait(slots, DISPATCH_TIME_FOREVER);
-            submit(cmd);
+            submit(cmd, false);
             cmd = [queue commandBuffer];
             check(cmd, "No Metal command buffer");
         };
@@ -2192,11 +2198,14 @@ extern "C" void ashen_core_forget(void *handle, int shorter) {
     @autoreleasepool { static_cast<CoreRenderer *>(handle)->forget(shorter); }
 }
 
-// 1: macOS cut the frame off. Forget, and draw it again.
+// 1 or 2: macOS stopped the frame and `error` says what it said. Forget, and draw it again.
 extern "C" int ashen_core_read(void *handle, unsigned output, unsigned char *rgb, char *error, size_t length) {
     @autoreleasepool {
         try {
-            return static_cast<CoreRenderer *>(handle)->read(output, rgb) ? 0 : 1;
+            std::string said;
+            const int status = static_cast<CoreRenderer *>(handle)->read(output, rgb, said);
+            if (status) std::snprintf(error, length, "%s", said.c_str());
+            return status;
         } catch (const std::exception &e) {
             std::snprintf(error, length, "%s", e.what());
             return -1;

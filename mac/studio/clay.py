@@ -113,13 +113,13 @@ def held(name):
 
 
 def keep(folder, arrays):
-    """Write arrays whole or not at all, and drop what was used longest ago once they fill an eighth of the free disk, 4 to 40 gigabytes."""
+    """Write arrays whole or not at all, and drop what was used longest ago once they fill a twentieth of the free disk, 2 to 10 gigabytes."""
     new = None
     try:
         KEPT.mkdir(exist_ok=True); new = Path(tempfile.mkdtemp(dir=KEPT, prefix="new-"))
         for k, a in arrays.items(): np.save(new/f"{k}.npy", a)
         if folder.exists(): shutil.rmtree(folder)                       # it was asked for before, so what is there is broken
-        new.rename(folder); trim(KEPT, min(max(shutil.disk_usage(KEPT).free/8, 4e9), 4e10))
+        new.rename(folder); trim(KEPT, min(max(shutil.disk_usage(KEPT).free/20, 2e9), 1e10))
     except OSError: new and shutil.rmtree(new, ignore_errors=True)      # the disk is full, or another run was quicker
 
 
