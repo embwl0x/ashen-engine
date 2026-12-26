@@ -1049,6 +1049,12 @@ void citySurface(vec3 n, vec3 v, inout vec3 base, inout vec3 aglow, inout float 
     int code = int(round(abs(vData.w)*128.0)), part = code % 16;
     bool wet = (code & 16) != 0, snow = (code & 32) != 0;
     base = vAlbedo;
+    if (part == 2) {
+        // A room behind glass brings its own light, worked out where it was built.
+        aglow = base*vFinish.x*vec3((ivec3(round(vFinish.y))>>ivec3(0,5,10))&31)*view.world.w/31.0;
+        crease = 0.0; rough = .7;
+        return;
+    }
     if (part == VEHICLE) {
         if (shining == 1) {
             float beyond = abs(q.y)-(vData.x > 1.5 ? 6.0 : 2.35);
