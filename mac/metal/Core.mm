@@ -1480,9 +1480,10 @@ struct CoreRenderer {
     bool single = false;
     void sources(const float *view, Mesh *const *order, NSUInteger count) {
         const float *sky = view+viewBytes/4;
-        size_t extra = view[90]+view[88];
-        std::vector<Lamp> bulbs(extra);
-        if (extra) std::memcpy(bulbs.data(),view[90] ? sky+4*allRows(sky) : view+116,extra*sizeof(Lamp));
+        const size_t lamps = view[88], glows = view[90];
+        std::vector<Lamp> bulbs(lamps+glows);
+        if (lamps) std::memcpy(bulbs.data(),view+116,lamps*sizeof(Lamp));
+        if (glows) std::memcpy(bulbs.data()+lamps,sky+4*allRows(sky),glows*sizeof(Lamp));
         for (NSUInteger i=0;i<count;++i) {
             auto &o = pose[i];
             if (o.turn[7]<=0 || (cast[i]&Untraced) || o.smoke) continue;

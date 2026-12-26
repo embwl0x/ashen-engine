@@ -164,6 +164,39 @@ def _lamp_sample(at, looks):
     return u, ball
 
 
+def _town_lamps(scene):
+    """The lamps a town throws light with and the dozen that matter to each cell of its plan, as rows of the sky's texture."""
+    lamps = np.reshape(getattr(scene,"glows",()),(-1,4,4))
+    if not len(lamps): return ()
+    more = []
+    for o in scene.objects:
+        glow = getattr(getattr(o,"material",None),"emission",0)
+        if not glow or not getattr(o,"traced",True) or hasattr(o,"records"): continue
+        # As much light as the sides of its box would send. Metal reads the same box.
+        p = np.asarray(o.mesh.positions)
+        lo,hi = p.min(0),p.max(0)
+        x,y,z = (hi-lo)*np.linalg.norm(o.transform,axis=0)
+        area,mid = .14*(x*y+y*z+z*x),o.position+o.transform@((lo+hi)/2)
+        more.append(((*mid,area**.5),(*mid,0),(*(np.array(o.material.linear_rgb())*glow*area),0),(0,0,0,-1)))
+    lamps = np.concatenate((lamps,np.reshape(more,(-1,4,4))))
+    lamps = lamps[lamps[:,2,:3].any(1)]
+    if not len(lamps): return ()
+    a,c = lamps[:,0,:2],lamps[:,1,:2]
+    low = np.minimum(a,c).min(0)-18
+    size = max(6,(np.maximum(a,c).max(0)+18-low).max()/96)
+    side = int(np.ceil((np.maximum(a,c).max(0)+18-low).max()/size))
+    at = low+size*(np.stack(np.meshgrid(np.arange(side),np.arange(side)),2).reshape(-1,1,2)+.5)
+    # From the middle of the cell to the nearest place on each lamp. A small sign counts most where it hangs.
+    way = c-a
+    along = np.clip(((at-a)*way).sum(2)/np.maximum(1e-9,(way*way).sum(1)),0,1)
+    far = np.maximum(0,np.sqrt(np.square(at-a-along[...,None]*way).sum(2))-size*.71)
+    worth = lamps[:,2,:3].sum(1)/(1+far*far)*(far<18)
+    pick = np.argsort(-worth,1,kind="stable")[:,:12]
+    book = np.where(np.take_along_axis(worth,pick,1)>0,pick,-1)
+    book = np.pad(book,((0,0),(0,12-book.shape[1])),constant_values=-1)
+    return np.vstack(((*low,1/size,side),book.reshape(-1,4),lamps.reshape(-1,4))).astype("f4")
+
+
 def _steady_lamps(sets, maps, room, power):
     """Use spare maps to keep the brightest lamps lit throughout the exposure."""
     order = [k for group in sets for k in group]
@@ -1360,6 +1393,9 @@ class Renderer:
         lamps, shade, shades, look = self._draw_lamps(lamps, area, geometry, i)
 
         sky = getattr(scene,"atmosphere",())
+        if len(sky) and getattr(scene,"daylight",0) and len(rows:=_town_lamps(scene)):
+            sky = np.vstack((sky,rows))
+            sky[10,2] = len(sky)-11-len(rows)+1
         if len(sky)>11:
             n = len(sky)-11
             height = (n+1023)//1024

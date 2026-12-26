@@ -85,7 +85,7 @@
 | A custom rendering loop, PNG sequence or reusable mesh | [Core](MAC.md#core-and-custom-scenes) | [Constructors](Ashen%20Core/API.md#constructors-and-limits) |
 | Towns on land, roads out through the hills, a hall and local trades | [Spring Road](examples/spring_road.py) · [Towns](STUDIO.md#draw-a-house-or-a-town) | `./run.sh agent describe town mine` |
 | Shop hours, rented rooms, upper walks and neon in the wet street | [Night arcade](examples/arcade.py) · [Rooms](STUDIO.md#draw-a-house-or-a-town) | `./run.sh agent describe room flat` |
-| A shop with lit shelves, its own goods and a hand-drawn hanging sign | [Copper](examples/copper.json) · [Shops](STUDIO.md#draw-a-house-or-a-town) | `./run.sh agent describe room tea` |
+| A shop for anything you can name, with its goods, people and neon that lights the street | [Mask Street](examples/masks.py) · [Copper](examples/copper.json) · [Shops](STUDIO.md#draw-a-house-or-a-town) | `./run.sh agent describe room masks` |
 | Planted banks, retaining walls and a single city block in open country | [Hillside](examples/hillside.py) · [Towns](STUDIO.md#draw-a-house-or-a-town) | `./run.sh agent describe town hill` |
 | Streets worn between destinations, plots filling over years and yards | [Harbour](examples/harbour.py) · [Houses and towns](STUDIO.md#draw-a-house-or-a-town) | `./run.sh agent describe town harbour` |
 | Shop windows, signs, roof additions and streets cut into hills | [Shopfront](examples/shopfront.json) · [Houses and towns](STUDIO.md#draw-a-house-or-a-town) | `./run.sh agent describe sign blade` |

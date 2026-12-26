@@ -2030,6 +2030,7 @@ inline float3 hitLight(CoreMet hit, CoreHit surface, float3 wp, float3 normal, f
         int part = int(round(abs(o.surface[2*surface.corner.x+1].z)*128.f))%16;
         float night = cityNight(view);
         if (part==8 || part==9) shine = surface.albedo*(part==8 ? 2.5f : 1.2f)*(.09f+night);
+        if (part==2) shine = surface.albedo*finish.x*float3(int3(round(finish.y))>>int3(0,5,10)&31)*(view.world.w*(.27f+.73f*night)/31.f);
         if ((part==3 || part==15) && abs(normal.z)<.6f) {
             uint3 i = surface.corner;
             float2 uv = hit.triangle_barycentric_coord;
@@ -3031,6 +3032,12 @@ inline void citySurface(CoreVaryings in, constant CoreView &view, float3 n, floa
     int code = int(round(in.finish.z*128.f)), part = code%16;
     bool wet = code&16, snow = code&32;
     base = in.albedo;
+    if (part==2) {
+        // A room behind glass brings its own light, worked out where it was built.
+        aglow = base*in.finish.x*float3(int3(round(in.finish.y))>>int3(0,5,10)&31)*(view.world.w*(.27f+.73f*night)/31.f);   // the eye is used to the street by day
+        crease = 0.f; rough = .7f;
+        return;
+    }
     if (part==13) {
 #if ASHEN_SHINING
         float beyond = abs(q.y)-(in.data.x>1.5f ? 6.f : 2.35f);
@@ -3187,7 +3194,8 @@ inline void citySurface(CoreVaryings in, constant CoreView &view, float3 n, floa
         if (snow) base = mix(base,float3(.59f,.62f,.66f),smoothstep(.51f,.89f,.50f*patch+.18f*grain+.38f*smoothstep(.12f,.76f,abs(track-.81f))+.48f*step(7.45f,a)));
         float2 pool = float2(a-6.7f,b-pitch/3.f);
         float lamp = exp(-dot(pool,pool)*.027f);
-        aglow = night*wear*(warm*step(0.f,seed)*(.009f+.46f*lamp+.061f*exp(-.012f*b*b))+base*.23f)*(wet && ASHEN_TRACE ? .41f : 1.f);
+        // Film lights the street from its lamps and windows. Only the unlit pass paints pools under them.
+        aglow = ASHEN_SOLAR ? float3(0) : night*wear*(warm*step(0.f,seed)*(.009f+.46f*lamp+.061f*exp(-.012f*b*b))+base*.23f)*(wet && ASHEN_TRACE ? .41f : 1.f);
         return;
     }
     base *= wear;
@@ -3206,7 +3214,7 @@ inline void citySurface(CoreVaryings in, constant CoreView &view, float3 n, floa
         base *= 1.f-.52f*(1.f-smoothstep(.004f,.019f+px*.24f,min(joint.x,joint.y)))*(1.f-smoothstep(.03f,.35f,px));
         if (snow) base = mix(base,float3(.72f,.76f,.81f)*(.6f+.56f*patch+.12f*grain),smoothstep(.33f,.68f,n.z+.21f*(patch-.5f)));
         aglow = base*night*cool*.042f;
-        if (part==1) {
+        if (part==1 && !ASHEN_SOLAR) {
             float2 pool = float2(min(grid.x,grid.y)-6.7f,max(grid.x,grid.y)-pitch/3.f);
             aglow += warm*night*base*(.12f+1.53f*exp(-dot(pool,pool)*.033f)+.14f*patch);
         }
@@ -3251,47 +3259,6 @@ inline void citySurface(CoreVaryings in, constant CoreView &view, float3 n, floa
     float on = step(mix(suite,dice,mirrorGlass ? .41f : .78f),busy*(.55f+.65f*night));
     float3 lamp = mix(float3(1,.32f,.066f),cool,mirrorGlass ? .2f+.44f*fract(salt*.78f)+.35f*tone : tone*tone*.77f);
     float3 ray = float3(dot(-v,side),-v.z,max(dot(v,n),.035f));
-    if (paneOnly && in.finish.x<0.f) {
-        // Intersect the view through the glass with the first shelf wall, ceiling or floor.
-        float2 slope = ray.xy/ray.z;
-        float2 reach = (.5f-sign(slope)*g)*float2(1.55f,1.f)/max(abs(slope),.0001f);
-        float depth = min(1.34f,min(reach.x,reach.y));
-        float2 at = g+depth*slope/float2(1.55f,1.f);
-        float levels = ceil(-in.finish.x/2048.f);
-        float2 shelf = float2(depth==reach.x ? depth : at.x*1.55f,at.y+.5f)*float2(2.4f*levels+5.f,levels);
-        float2 cell = fract(shelf);
-        float stock = cityDie(floor(shelf)+salt);
-        float cap = .46f+.42f*fract(stock*21.f);
-        float neck = smoothstep(.44f,.78f,cell.y/cap)*(1.f-smoothstep(4.f,6.f,levels));
-        float jar = 1.f-smoothstep(-.035f,.035f,max(cell.y-cap,abs(cell.x-.5f)-.43f+.23f*neck));
-        float lamp = 1.f-smoothstep(.02f,.35f,abs(fract(shelf.x*.15f)-.5f));
-        float3 goods = mix(float3(.36f,.055f,.035f),float3(.04f,.25f,.26f),stock);
-        goods += float3(.45f,.39f,.25f)*step(.65f,stock+.19f*step(abs(cell.y-.31f),.096f));
-        float3 shop = mix(float3(.37f,.32f,.25f),goods,jar)*(.24f+.63f*cell.y+.6f*lamp);
-        shop *= (.21f+.79f*smoothstep(.0f,.09f,cell.y))*(.64f+.36f*abs(at.x)*2.f);
-        if (depth==reach.y) {
-            float strip = 1.f-smoothstep(.01f,.04f,abs(fract(depth*2.1f)-.5f));
-            shop = float3(at.y>0.f ? .15f+2.f*strip : .06f+.07f*lamp);
-        }
-        // The counter hides the lower shelves, its top catches the strip lights.
-        float2 clerk = g+slope*.57f/float2(1.55f,1.f)-float2(.49f*dice-.26f,.11f);
-        float head = length(clerk*float2(1.9f,1.f))-.061f;
-        clerk.x += .042f*clerk.y;
-        float body = length((clerk+float2(.0f,.225f))*float2(1.43f,.71f))-.138f;
-        if (depth>.57f && dice>.54f) shop *= .09f+.91f*smoothstep(-.007f,.008f,min(head,body));
-        float counter = g.y+slope.y*.29f+.18f;
-        if (depth>.29f && counter<0.f) {
-            float x = g.x+slope.x*.29f/1.55f;
-            shop = float3(.13f,.072f,.04f)*(.56f+.24f*grain+.2f*sin(x*210.f))*(1.f+counter);
-            shop += float3(.34f,.25f,.14f)*smoothstep(-.035f,-.025f,counter);
-        } else if (depth>.29f && counter+.17f*slope.y<0.f) shop = float3(.33f,.26f,.18f)+.18f*lamp;
-        float frame = smoothstep(.002f,.023f,.5f-max(abs(g.x),abs(g.y)));
-        base = float3(.016f,.022f,.026f);
-        coat.x = .12f+.33f*rim;
-        rough = .16f;
-        aglow = mix(shop,float3(.18f),1.f-fine)*in.albedo*frame*(.52f+.79f*night)*(.92f-.61f*rim)*view.world.w;
-        return;
-    }
     float2 deep = g+ray.xy*(paneOnly ? .015f : mirrorGlass ? .075f : .31f)*fine/(size*ray.z);
     float2 edge = min(w,.45f)*.57f;
     float2 hole = 1.f-smoothstep(opening-edge,opening+edge,abs(g));
@@ -4256,6 +4223,10 @@ fragment CoreSurfaceResult coreSurface(CoreVaryings in [[stage_in]],
     }
 #endif
     NAT_SURFACE
+#if ASHEN_CITY
+    // Pavements, steps and sills drain to the gutter. They shine, but water stands only on roads and roofs.
+    if (int part = in.masonry&15; part!=0 && part!=7) in.reflection = min(in.reflection,.24f);
+#endif
     // ASHEN_MATERIAL
 #if ASHEN_SHINING
     // Light adds to the picture, so a share of it is simply less of it. No pixel is dropped.
@@ -4448,7 +4419,7 @@ fragment CoreSurfaceResult coreSurface(CoreVaryings in [[stage_in]],
 #endif
                              );
 #if ASHEN_CITY
-    if (ASHEN_SOLAR) {
+    if (ASHEN_SOLAR && crease>0.f) {
         aglow *= mix(.24f,1.f,smoothstep(.17f,.85f,max3(aglow.r,aglow.g,aglow.b)));
     }
 #endif
