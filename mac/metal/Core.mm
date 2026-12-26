@@ -253,6 +253,7 @@ struct CoreRenderer {
     uint64_t serial = 0, names = 0;
     std::shared_ptr<std::atomic<uint64_t>> finished = std::make_shared<std::atomic<uint64_t>>(0);
     bool broken = false;
+    bool begun = false;       // the chip has been through the first maps of the sun
     // Trees of rays built while the frame before is still under way make films differ from run to run. Metal tracks
     // everything here and no memory of ours is written by the one and read by the other. So a build waits for that frame.
     id<MTLSharedEvent> ended;
@@ -1873,6 +1874,15 @@ struct CoreRenderer {
                 }
                 [e endEncoding];
                 stretch();
+            }
+            // What a new renderer saw first differed from every later picture of the same moment, unless its first maps of
+            // the sun had left the chip before the camera's passes were written down. No order among passes did that.
+            if (!std::exchange(begun, true)) {
+                dispatch_semaphore_wait(slots, DISPATCH_TIME_FOREVER);
+                submit(cmd, false);
+                [cmd waitUntilCompleted];
+                cmd = [queue commandBuffer];
+                check(cmd, "No Metal command buffer");
             }
         }
         if (reflected) {
