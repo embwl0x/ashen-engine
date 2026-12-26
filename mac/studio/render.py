@@ -345,7 +345,8 @@ class Drawing:
                 self.paths[lo] = []
                 if getattr(scene,"daylight",0) or len(getattr(scene,"lamps",())):
                     times = sorted(set(np.linspace(lo,hi,2+int((hi-lo)*2))) | {k for k in self.keys if lo<k<hi})
-                    views = {}
+                    from .urban import Way
+                    views,shot.sites["lenses"] = {},Way(shot.sites.get("lenses",{}))
                     for k in times:
                         v = camera if k==lo else shot.frame(k)[1]
                         if shot.sites.get("lenses"): views[k] = shot.sites["lenses"].copy()
