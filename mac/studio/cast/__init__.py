@@ -77,6 +77,8 @@ def resolved(q,seed):
     rng = np.random.default_rng([seed,41])
     given = q.get("body",{})
     if "like" in given: given = row(given,body.PEOPLE)
+    for curl in q.get("grip",{}).values():
+        if isinstance(curl,str) and curl not in body.GRIP: raise ValueError("Give five finger curls or try "+", ".join(body.GRIP))
     male = given.get("sex",q.get("sex",given.get("male",q.get("male",float(rng.beta(.32,.32))))))
     age = given.get("age",q.get("age",rng.uniform(18,80)))
     if isinstance(age,list):
@@ -152,7 +154,7 @@ def performance(b,w,move,u):
     """Direct the measured joints. The body sets contact, balance and finger bends."""
     a = 2*np.pi*u
     s,c = np.sin(a),np.cos(a)
-    walk = move in ("walk","run","stairs")
+    walk = move in ("walk","run")
     turn = dict(spine_03=[w.get("posture",0)+w.get("load",0)*.18+6*w.get("hurry",0),0,0],
                 head=[3*c-3*w.get("mood",0),0,(4 if walk else 12)*s])
     aim,grip = {},w.get("grip",{}).copy()
@@ -178,13 +180,17 @@ def performance(b,w,move,u):
             else: aim[side] = [(d*.32,0,-1),(d*.07,-.08,-1),(0,0,-1),(0,-1,0)]
     track = w.get("pose",{})
     if isinstance(track,list):
-        times = [q["at"] for q in track]
-        keys = set().union(*(q["pose"] for q in track))
-        track = {k:[np.interp(u*times[-1],times,x) for x in zip(*(q["pose"].get(k,[0]*3) for q in track))] for k in keys}
+        from ..bones import between_poses
+        first,last,h = between_poses(track,u*track[-1]["at"])
+        def blend(x,y):
+            if isinstance(x,dict) and isinstance(y,dict): return {k:blend(x.get(k,0),y.get(k,0)) for k in x.keys()|y.keys()}
+            if isinstance(x,dict) or isinstance(y,dict): return x if h<.5 else y
+            return (1-h)*np.asarray(x)+h*np.asarray(y)
+        track = blend(first["pose"],last["pose"]) if last else first["pose"]
     for name,v in track.items():
         k = BONES.get(name,name)
-        if isinstance(v,dict) and "at" in v:
-            target = np.array(v["at"])*.01-b.joints[k]
+        if isinstance(v,dict) and ("at" in v or "offset" in v):
+            target = np.array(v["at"])*.01-b.joints[k] if "at" in v else np.array(v["offset"])
             d = 1 if k.endswith("_l") else -1
             aim[k[-1]] = [target+[.12*d,.18,-.2],target-[.12*d,.18,-.2],v.get("fingers",[0,-1,0]),[0,0,1]]
         else: turn[k] = v.get("turn",[0]*3) if isinstance(v,dict) else v
@@ -208,12 +214,19 @@ def loop(style,move):
     age,height = w["age"],w["height"]
     actions,track = w.get("moves"),w.get("pose")
     beat = (1+.06*np.sin(w["seed"])+.002*(age-35))*np.exp(-.2*w.get("hurry",0))/w.get("rhythm",1)
-    period = dict(walk=beat,run=.66*beat,stairs=beat,wave=1.6,cheer=1.6,clap=.64,dance=1).get(move,3.2)
+    period = dict(walk=beat,run=.66*beat,wave=1.6,cheer=1.6,clap=.64,dance=1).get(move,3.2)
     if isinstance(track,list): period = track[-1]["at"]
     if actions: period = max((q.get("to",0) for q in actions if isinstance(q,dict)),default=0)
     if period<=0: raise ValueError("End the pose or move after zero, for instance at 2 seconds")
-    stride = 2*w.get("step",height/3.5*(1.11-.21*np.clip((age-48)/40,0,1)-.26*np.clip((13-age)/11,0,1)))
-    step = stride if not actions and move in ("walk","run","stairs") else 0
+    stride = 2*w.get("step",0)
+    foot = None
+    if not stride and (actions or move in ("walk","run")):
+        # During flat contact the sole moves back exactly as fast as the person travels.
+        foot = body.body(dict(who,missing=[]),pixels=125)
+        walk = body.stride([foot],keys=5)
+        heel = foot.weights[:,list(foot.joints).index("foot_l")].argmax()
+        stride = float(walk([.4])[0][0,heel,1]-walk([.2])[0][0,heel,1])*5
+    step = stride if not actions and move in ("walk","run") else 0
     @lru_cache(None)
     def level(j,head,seed=None):
         keep = j>=2 and head>=2 and not actions and not any(k in w for k in ("mouth","feel","speech","look")) and not any("sculpture" in q for q in w["wear"])
@@ -223,7 +236,8 @@ def loop(style,move):
                 p,n,s,t = (clay.read(folder/(k+".npy")) for k in "pnst")
                 return [Figure(a,b,s,t) for a,b in zip(p,n)]
             except (OSError,ValueError,EOFError): pass
-        b = body.body(who,pixels=(1080,400,310,125)[j])
+        person = w if seed is None else dict(w,seed=seed)
+        b = foot if j==3 and foot and not who.get("missing") and seed is None else body.body(dict(who,seed=person["seed"]),pixels=(1080,400,310,125)[j])
         keys = int(np.ceil(period*30))+1 if actions else max((16,14,10,8)[j] if step else 8,2*len(track) if isinstance(track,list) else 0)
         frames,travel = [],[]
         for u in np.arange(keys)/(keys-bool(actions)):
@@ -255,7 +269,7 @@ def loop(style,move):
                 A = np.array([rotate(*(np.array(g["swing"])*np.sin(a+np.radians(g.get("phase",0))))) for a in np.arange(keys)*2*np.pi/keys])
                 extra.append(np.dstack((A,at-A@at)))
         transforms = np.concatenate((np.concatenate((M,T[...,None]),3),np.stack(extra,1)),1).astype("f4")
-        v,t,panels,hair,play,place,bodyids = tailor(dict(w,seed=seed if seed is not None else w["seed"]),b,j,head,BONES)
+        v,t,panels,hair,play,place,bodyids = tailor(person,b,j,head,BONES)
         # Transfer each stitch to the nearest skin. Blend the local frames using its joint weights.
         pick = v[:,9].astype(int)
         soft = pick<0

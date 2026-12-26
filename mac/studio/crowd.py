@@ -23,19 +23,28 @@ CODE = hashlib.sha1(Path(__file__).read_bytes()).hexdigest()
 
 
 def actor(q):
-    """Older cast rows use offsets from the chest and turns in degrees."""
+    """Cast rows give the wrist from the shoulder in metres."""
     row = {k:q[k] for k in ("seed","height","build","waist","skin","color","trousers","mouth") if k in q}
     row["body"] = {k:q[k] for k in ("hips","shoulders","muscle") if k in q}
     row["body"]["legs"] = q.get("leg_length",1)
     row["hair"] = dict(length=0 if q.get("cut")=="none" else 6+28*q.get("locks",0))
     if q.get("cut")=="bun": row["hair"]["like"] = "knot"
     if "hair" in q: row["hair"]["color"] = q["hair"]
-    row["face"] = dict(jaw=1+.15*q.get("jaw",0),eyes=q.get("eyes","#473526"),smile=q.get("smile",0))
-    row["pose"] = dict(head=[q.get("nod",0),0,q.get("look",0)],chest=[0,0,q.get("twist",0)])
+    row["face"] = dict(jaw=1+.15*q.get("jaw",0),eyes=q.get("eyes","#473526"))
+    row["feel"] = {k:q[k] for k in ("smile","blink") if k in q}
+    if "brow" in q: row["feel"]["brows"] = q["brow"]
+    if "gaze" in q: row["feel"].update(zip(("right","up"),np.asarray(q["gaze"])*24))
+    row["pose"] = dict(head=[-q.get("nod",0),0,q.get("look",0)],chest=[0,0,q.get("twist",0)])
+    for side,sign in (("left",1),("right",-1)):
+        if side+"_palm" in q: row["pose"][side+"_hand"] = q[side+"_palm"]
+        if side+"_wrist" in q: row["pose"][side+"_arm"] = dict(offset=q[side+"_wrist"])
+        if "brow_"+side in q: row["feel"]["browOuterUp_"+side[0].upper()] = q["brow_"+side]
+        if "smirk" in q: row["feel"]["mouthSmile_"+side[0].upper()] = max(0,.49*sign*q["smirk"])
+    if not row["feel"]: del row["feel"]
     row["grip"] = {k[0]:q.get(k+"_fingers",[q.get(k+"_grip",.16)]*5) for k in ("left","right")}
     row.update(rhythm=q.get("tempo",1),load=q.get("load_kg",0))
     if "stride" in q: row["step"] = .55*q["stride"]
-    row["wear"] = ["jeans",dict(like="jacket",length=53+33*q.get("coat",0)),dict(like="shoes",color=q.get("shoes","#483c35"))]
+    row["wear"] = ["jeans",dict(like="suit" if q.get("tailored") else "jacket",color="color",length=53+33*q.get("coat",0)),dict(like="shoes",color=q.get("shoes","#483c35"))]
     return row
 
 

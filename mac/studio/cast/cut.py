@@ -28,7 +28,7 @@ def tailor(w,b,j,head,names):
     from ..head import face
     from .skin import comb
     wear,skin = w["wear"],w["skin"]
-    m = dict(human.MEASURES,age=np.clip((w["age"]-34)/51,0,1),male=w["male"],build=w["build"],waist=w["waist"],
+    m = dict(human.MEASURES,male=w["male"],build=w["build"],waist=w["waist"],
              blood=skin["blood"]) | w.get("measures",{}) | w["body"] | w["face"]
     m["age"] = np.clip((w["age"]-34)/51,0,1)
     m["point"] += skin.get("ears",0)
@@ -114,11 +114,11 @@ def tailor(w,b,j,head,names):
         side = points[:,0]*d>0
         show |= side&arms&(along>reach*sleeve/56-5*scale)
         ankle = at["foot"+suffix][2]
-        hem = min([waist]+[waist-(waist-ankle)*q["legs"]/85 for q in pants]+[top-q["length"]*scale for q in tops])
+        hem = min([waist]+[waist-(waist-ankle)*q["legs"]/85 for q in pants]+[top+(q.get("top",140)-140-q["length"])*scale for q in tops])
         show |= side&leg&(z<hem+6*scale)&(z>scale*(shoes["shoe"]-2))
         if not shoes["shoe"] or shoes.get("opening"): show |= side&(z<ankle+2*scale)
-        if shoes.get("opening"): show &= ~(side&(points[:,1]<at["foot"+suffix][1]-9*scale)&(z<ankle))
-        if shoes["shoe"] and not shoes.get("opening"): show &= ~(side&(z<ankle+scale))
+        if shoes.get("opening"): show &= ~(side&(points[:,1]<at["foot"+suffix][1]-shoes["opening"]*.6*scale)&(z<ankle))
+        if shoes["shoe"] and not shoes.get("opening"): show &= ~(side&(z<ankle-scale))
     # Trim the underlayer before baking, leaving a turn-under inside each cuff.
     t = b.triangles[show[b.triangles].any(1)]
     if any(q.get("sleeve",56)>0 for q in tops):
@@ -180,6 +180,7 @@ def tailor(w,b,j,head,names):
         def tape(z,a): return xyz(z,r*np.sin(a),r*np.cos(a))
         rows = max(4,round(length/(pitch*scale))+1)
         if length<=0: raise Problem("wear","Give a positive length or legs in cm")
+        if q.get("size",1)<=0: raise Problem("wear.size","Give a positive circumference in cm or omit size to fit the wearer")
         if rows*(span+1)*14>=2**24: raise Problem("wear","Split the cloth at a seam or shorten length")
         u = np.linspace(0,1,span+1)
         l = np.linspace(knots[-1]-length,knots[-1],rows)[:,None]
@@ -199,7 +200,7 @@ def tailor(w,b,j,head,names):
                 center[:,:,1] += u_neck*(neck[1]-center[:,:,1])
         else: rad = np.maximum(rad,rad.max()*.53)
         ease = (q.get("ease",1.05)+cloth(q).get("thickness",.24)+layer*1.15)*scale
-        drop = (l[-1]-l)/length
+        drop = np.linspace(1,0,rows)[:,None]
         flare = (0 if zone.endswith("arm") else q.get("flare",0))*scale*drop**3
         if zone=="body":
             flare *= around(waist-center[:,:,2],0,18)
@@ -241,7 +242,6 @@ def tailor(w,b,j,head,names):
     for layer,q in enumerate(tops):
         start = top+(q.get("top",140)-140)*scale
         length = q["length"]*scale
-        if length<=0: raise Problem("wear.length","Give a positive length in cm")
         gap = q.get("opening",0)
         path = [[0,0,h] for h in np.linspace(min(hip-5*scale,start-1),start,6)]
         p,a,drop = wrap(q,"body",path,core|(leg&(z>hip-8*scale)),length,layer,count,gap)
@@ -260,8 +260,11 @@ def tailor(w,b,j,head,names):
                 fold = lip+xyz(1.1*np.sin(a),-1.2*np.cos(a),-.27)
                 patch(np.stack((rim,lip,fold,fold+(rim-lip)*1.21+xyz(1.4*np.sin(a),-2*np.cos(a),0))),c,None,shade=1.08)
             if belt:=q.get("belt"):
-                edge = p[abs(p[:,0,2]-waist).argmin()]*[1.025,1.03,1]
-                patch(np.stack((edge,edge+[0,0,belt])),q.get("buttonsColor","#533428"),None,-6)
+                h = at["spine_02"][2]+np.linspace(-belt*.5,belt*.5,4)
+                y = np.interp(h,p[:,0,2],np.arange(len(p)))
+                i = np.minimum(y.astype(int),len(p)-2)
+                band = p[i]+(p[i+1]-p[i])*(y-i)[:,None,None]
+                patch(band*[1.024,1.04,1],q.get("buttonsColor","#533428"),None,-6)
             for i in np.linspace(.23,.79,q.get("buttons",0)):
                 r = np.array([.72,.65,.02])[:,None]
                 angle = np.linspace(0,np.pi*2,9)
