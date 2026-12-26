@@ -68,6 +68,7 @@
 | A room lit by lamps, or a hologram, ghost or other see-through figure | [`lamps`](STUDIO.md#lamps) in JSON, [`MATERIAL` in Metal](STUDIO.md#custom-metal) in Python | [Short shot](STUDIO.md#custom-metal) |
 | A multi-shot title sequence with a score | One Python timeline for geometry, lens, shaders and music | [Astra 6.3 guide](ASTRA.md) · [Source](examples/astra_tidal_engine.py) |
 | A custom rendering loop, PNG sequence or reusable mesh | [Core](MAC.md#core-and-custom-scenes) | [Constructors](Ashen%20Core/API.md#constructors-and-limits) |
+| Planted banks, retaining walls and a single city block in open country | [Hillside](examples/hillside.py) · [Towns](STUDIO.md#draw-a-house-or-a-town) | `./run.sh agent describe town hill` |
 | Streets worn between destinations, plots filling over years and yards | [Harbour](examples/harbour.py) · [Houses and towns](STUDIO.md#draw-a-house-or-a-town) | `./run.sh agent describe town harbour` |
 | Shop windows, signs, roof additions and streets cut into hills | [Shopfront](examples/shopfront.json) · [Houses and towns](STUDIO.md#draw-a-house-or-a-town) | `./run.sh agent describe sign blade` |
 | Recessed doors, tiled roofs, weathered streets and traffic on curves | [Guild Lane](examples/guild.py) · [Houses and towns](STUDIO.md#draw-a-house-or-a-town) | `./run.sh agent describe flow cart` |

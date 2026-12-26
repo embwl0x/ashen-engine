@@ -393,13 +393,13 @@ CHANGE = record({"who":WHO,"position":SPOT,"heading":number(-3600,3600),"do":ACT
 CITY = {
     "town":TOWN,
     "people": {**number(0,2),"description":"People on the pavement, from 0 to 2. Default 1."},
-    "blocks": {"type":"object","additionalProperties":BLOCK,"description":'Changes by column,row from the centre. East and north are positive. Skip zero unless square is true. Try {"1,1":"park","-1,1":{"kind":"houses","style":"brick"}}.'},
+    "blocks": {"type":"object","additionalProperties":BLOCK,"description":'Changes by column,row from the centre. East and north are positive. Use 0,0 for one block. Skip zero on larger grids unless square is true. Try {"1,1":"park","-1,1":{"kind":"houses","style":"brick"}}.'},
     "size": {**METRES,"description":"Width of the city in metres. Default 720."},
     "height": {**METRES,"description":"Height of the skyline in metres. Default 190."},
     "traffic": {"anyOf":[number(0,2),{"type":"boolean"}],"description":"Moving cars and buses, from 0 for empty streets to 2 for rush hour. Default 1."},
     "wet": {"type":"boolean","description":"Reflect the city in wet asphalt."},
     "snow": {"type":"boolean","description":"Snow on roofs and pavements, tracks on wet streets."},
-    "square": {"type":"boolean","description":"Leave the middle block free. Use size 196 or more. Its pavement stands at z = 0.16."}}
+    "square": {"type":"boolean","description":"Leave the middle block free among its neighbours. Use size 196 or more for nine blocks. Its pavement stands at z = 0.16."}}
 LEAF = {"anyOf":[{"type":"string"},{"type":"object","properties":{"outline":array(array(UNIT,2,2),2,2147483647),"through":UNIT}}],
         "description":"A name or a row with outline pairs [along,half width], fold, curl, veins, thickness and through."}
 LEVEL = {"type":"object","properties":{"parent":number(-1,2147483647,"integer"),"count":number(1,2147483647,"integer"),
@@ -419,6 +419,8 @@ PIECE = {"type":"object","properties":{"plant":PLANT["kind"],"object":WORD,"shor
          "plot":array(UNIT,2,2),"wild":array(UNIT,2,2),"edge":array(POSITIVE,2,2),
          "rows":either("Spacing in metres or true for the layer's furrow.",POSITIVE,{"type":"boolean","enum":[True]})},
          "description":"Use plant or object, density per square metre, size range, patch and lift in metres. Path takes points in XY and width. With fields use plot and wild ranges in 0 to 1 or edge distances in metres."}
+TOWN["anyOf"][1]["properties"]["bank"] = either("Ground name or a row of plants on the banks. Try meadow or describe town hill.",WORD,
+    record(dict(like=WORD,made=WORD,detail=METRES,pieces=series(PIECE))))
 TRAIL = record({"points":array(array(number(-3.4e38,3.4e38),2,2),2,2147483647),"width":METRES},"points")
 LAYER = {"type":"object","properties":{"made":MATERIAL["made"],"path":TRAIL,"fields":{**POSITIVE,"description":"Field width in metres, as in farmland."},
          "furrow":{**POSITIVE,"description":"Spacing in metres, by default .68."},"crops":series(HEX,1),"relief":number(0,3.4e38),"pieces":array(PIECE,0,2147483647)},
