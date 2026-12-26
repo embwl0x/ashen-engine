@@ -14,6 +14,7 @@ For an engine improvement pass, choose the first open item in scope or a documen
 
 ## Verified in the Mac engine
 
+- [x] **City blocks.** Watched [Aurora Drive](examples/aurora-drive.json) by day and night at 1600 × 900, 24 fps on M5 Max with four shutter samples on Metal and one on OpenGL. The crosswalk and cut account for the jumps. On both renderers draft previews of start, glass, shallows and keyfall matched byte for byte. At draft Film the seed 8 drive took 1.151 s for 48 frames against 1.029 s on Metal and 85.753 s for 24 against 82.540 s on OpenGL. A car reserves its lane for the shot. Cross traffic can still meet it at a junction.
 - [x] **Build and break.** Watched [Beacon](examples/beacon.json) rise and fall at 640 × 360, 30 fps. On the M5 Max the two seconds at Film took 1.659 s with 12 impact cues and 0.356 s with the tower standing still. At 0.96 s the completed tower matched the untouched scene byte for byte. So did draft previews of start, glass, shallows and keyfall at 0.7 s before and after. Pieces can intersect in flight and on the floor.
 - [x] **120 fps delivery.** Decoded a one-second 3840 × 2160 Film export with 120 distinct H.264 frames, evenly spaced timestamps and one second of stereo audio. The M5 Max took 13.7 seconds for the moving lake camera with four subframes. Checked Bridge frames 0, 572 and 959 at 120 fps.
 - [x] **Footing and weight transfer.** Compared a planted sole at 0.16 and 0.33 seconds of a walk and reviewed an 86-frame run at 60 fps. Check heel roll, toe-off and the airborne interval when changing gait.
