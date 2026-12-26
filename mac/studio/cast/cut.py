@@ -4,7 +4,7 @@ from scipy.spatial import cKDTree
 from scipy.ndimage import gaussian_filter
 from scipy.sparse import csr_matrix
 
-from .. import clay, human
+from .. import clay, human, body
 from ..sculpt import pigment, indices, xyz, rotate, norm
 from .people import CLOTH, row
 from ..schema import MATTER, Problem
@@ -29,7 +29,7 @@ def colour(c):
 
 
 def neckline(b,ids,t,throat,height):
-    """Close the neck in every pose. The skull can turn on its own and no skin shows above the shoulder seam."""
+    """Finish one acted pose or a whole walk together. Keep the neck closed when the head turns."""
     throat,v,panels = throat
     x,_,z = b.points[ids].T/(height/1.69)
     top = b.points[b.ring].mean(0)[2]/(height/1.69)
@@ -71,7 +71,7 @@ def tailor(w,b,j,head,names):
              blood=skin["blood"]) | w.get("measures",{}) | w["body"] | w["face"]
     m["age"] = np.clip((w["age"]-34)/51,0,1)
     m["point"] += skin.get("ears",0)
-    count,pitch = (108,48,20,8)[j],(.78,1.48,4,12)[j]
+    count,pitch = (108,48,20,8)[j],(.83,1.55,4.15,12)[j]
     scale = b.who["height"]/169
     joints = list(b.joints)
     at = {k:v*100 for k,v in b.joints.items()}
@@ -235,7 +235,7 @@ def tailor(w,b,j,head,names):
         rows = max(4,round(length/(pitch*scale))+1)
         if length<=0: raise Problem("wear","Give a positive length or legs in cm")
         if q.get("size",1)<=0: raise Problem("wear.size","Give a positive circumference in cm or omit size to fit the wearer")
-        if rows*(span+1)*14>=2**24: raise Problem("wear","Split the cloth at a seam or shorten length")
+        if rows*(span+1)>=2**32: raise Problem("wear","More than 32 bits of vertex indices. Split at a seam or shorten length")
         u = np.linspace(0,1,span+1)
         l = np.linspace(knots[-1]-length,knots[-1],rows)[:,None]
         edge = np.arcsin(np.clip(opening*.5/max(.1,r),0,.91)) if opening else 0
@@ -337,7 +337,7 @@ def tailor(w,b,j,head,names):
                 cols = (1-2*(i%2))*np.arange(1+count//20,2+count//6)
                 pocket = p[abs(p[:,0,2]-waist-4-16*(i//2))<7][:,cols]*[1.052,1.065,1]
                 if len(pocket)>1:
-                    patch(pocket[:,::1-2*(i%2)],c,None,shade=.88)
+                    patch(pocket[:,::1-2*(i%2)],c,None,shade=np.repeat(.86+cloth(q).get("wear",.22)*np.linspace(0,1,len(pocket))**8,len(cols)))
                     cord(pocket[-1],.32,c,None)
         panels[-1] = (*panels[-1][:-1],size)
 
@@ -507,7 +507,7 @@ def tailor(w,b,j,head,names):
             if not width or depth[0]!=0 or np.any(np.diff(depth)<=0) or np.any(right<=left):
                 raise Problem("wear.panels","Give a path between distinct points and outline rows [drop,left,right] from 0 down, left before right")
             h,l = [max(4,int(np.ceil(d/(pitch)))+1) for d in (depth[-1],max(width,max(right-left)))]
-            if h*l*14>=2**24: raise Problem("wear.panels","Split the cloth at a seam or shorten the path")
+            if h*l*13>=2**24: raise Problem("wear.panels","More than 24 bits of thread indices. Split at a seam or shorten the path")
             u,y = np.linspace(0,1,l),np.linspace(0,depth[-1],h)[:,None]
             x = np.interp(y,depth,left)*(1-u)+np.interp(y,depth,right)*u
             flat = xyz(x*(1+piece.get("ease",0)/width),y,0)[:,:,:2]
@@ -542,9 +542,7 @@ def tailor(w,b,j,head,names):
             if "grip" in q:
                 if bone>=len(joints) or not joints[bone].startswith("hand_"): raise Problem("wear.grip","Attach a grip to hand_l or hand_r")
                 suffix = joints[bone][-2:]
-                z = norm(anchor-at["middle_01"+suffix])
-                y = norm(np.cross(z,at["index_01"+suffix]-at["pinky_01"+suffix]))
-                p = p@np.stack((np.cross(y,z),y,z))
+                p = p@body.frame(anchor-at["middle_01"+suffix],at["index_01"+suffix]-at["pinky_01"+suffix]).T
             return p*(reach if bone==skull else 1)+anchor
         c = q.get("color","accent")
         if "cord" in q: cord(attach(np.asarray(q["cord"])),q.get("radius",.45),c,bone)

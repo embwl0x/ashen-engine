@@ -159,7 +159,7 @@ def performance(b,w,move,u):
     walk = move in ("walk","run")
     turn = dict(spine_03=[w.get("posture",0)+w.get("load",0)*.18+6*w.get("hurry",0),0,0],
                 head=[3*c-3*w.get("mood",0),0,(4 if walk else 12)*s])
-    aim,grip = {},w.get("grip",{}).copy()
+    aim,grip,held = {},w.get("grip",{}).copy(),{}
     for side,d in SIDES:
         arm = "upperarm_"+side
         turn[arm] = [0,-d*(2+min(8,max([0]+[g.get("flare",0)*.55 for g in w["wear"]]))),0]
@@ -176,6 +176,7 @@ def performance(b,w,move,u):
             if BONES.get(g.get("on"),g.get("on"))!="hand_"+side: continue
             curl = g.get("grip",0)
             if "grip" in g: grip.setdefault(side,"phone" if curl<0 else [curl]*5)
+            if "grip" in g and "shape" in g: held["_"+side] = g
             if g.get("reading"): turn["head"] = [24,0,d*8]
             if "hold" in g: aim[side] = [(d*x,-y,z) for x,y,z in g["hold"]]+[(0,0,1)]
             elif g.get("reading"): aim[side] = [(d*.18,-.55,-1),(-d*.54,-1,1.15),(-d*.27,-.46,.85),(-d,0,0)]
@@ -197,6 +198,16 @@ def performance(b,w,move,u):
             aim[k[-1]] = [target+[.12*d,.18,-.2],target-[.12*d,.18,-.2],v.get("fingers",[0,-1,0]),[0,0,1]]
         else: turn[k] = v.get("turn",[0]*3) if isinstance(v,dict) else v
     f = b.pose(u,walk=walk,turn=turn,aim=aim,grip=grip,do=dict(run=1,lean=9) if move=="run" else None)
+    for k,g in held.items():
+        # Bring the finger pads onto the prop in its own moving frame.
+        from ..direct import primitive
+        points = primitive(g["shape"],0,None,g.get("tube",.06)).positions*g.get("scale",1)
+        box = dict(center=(points.max(0)+points.min(0))*.5,half=np.ptp(points,axis=0)*.5)
+        j = b.joints
+        palm = f.frames[list(j).index("hand"+k)]@body.frame(j["hand"+k]-j["middle_01"+k],j["index_01"+k]-j["pinky_01"+k])
+        center = f.joints["hand"+k]+palm@(np.asarray(g.get("offset",[0]*3))*.01)
+        axes = palm@rotate(*g.get("turn",[0]*3))
+        body.clear(b,f.points,[(1,{"hold"+k:lambda p:body.gap(box,(p-center)@axes),"touch":1,"grasp":1})])
     for v in track.values():
         if isinstance(v,dict) and "move" in v:
             delta = np.asarray(v["move"])*.01
