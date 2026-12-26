@@ -346,9 +346,15 @@ CROWD = {
 FLOW = either("A vehicle or its parts. See describe flow cart.",WORD,record(dict(
     like=WORD,street=WORD,across=CM,speed=CM,gap=METRES,boxes=series(array({},7,7)),wheels=series(XYZ),
     seats=series(array(CM,3,4)),who=WHO,hull=OUTLINE,tubes=series(series(XYZ,2)))))
-TOWN = either("A settlement name or fields. Try describe town village.",WORD,
+DRAW = either("Place a draw at XY or along a line of XY pairs.",XY,series(XY,2))
+TOWN = either("A settlement name or fields. Try describe town harbour.",WORD,
               record(dict(**ATTACH,grid={"type":"boolean"},like=WORD,style=either("One style or a mix",STYLE,series(STYLE,1)),size=METRES,height=METRES,
-                          streets={"type":"object","additionalProperties":STREET},rows=SEED,radial=SEED,winding=number(0,10000),
+                          reasons={"type":"object","additionalProperties":either("Named destination",DRAW,record(dict(at=DRAW,weight=METRES),"at"))},
+                          gates={"type":"object","additionalProperties":XY},population=SEED,homes=SEED,wealth=number(0,10000),
+                          periods={"type":"object","additionalProperties":STYLE},corner=STYLE,back=STYLE,yard=number(0,10000),parking={"type":"boolean"},
+                          slope=number(0,10000),damp=number(0,10000),altitude=number(0,10000),avoid=series(XYZ),incline=XY,relief=CM,
+                          ruler=UNIT,pitch=METRES,spokes=SEED,caps=series(HEX,1),roofs=series(STYLE["anyOf"][1]["properties"]["roof"],1),
+                          fields=series(HEX,1),soil=HEX,streets={"type":"object","additionalProperties":STREET},rows=SEED,radial=SEED,winding=number(0,10000),
                           years=CM,age=UNIT,broken=UNIT,grown=UNIT,abandoned=UNIT,
                           width=METRES,spacing=METRES,kerb=number(0,1000),paving=HEX,ground=WORD,extend=number(0,10000),water=CM,shore=series(STYLE),edge=series(STYLE),trees={},lamps={"type":"boolean"},
                           walkers=record(dict(who=WHO,cast=CROWD["cast"],do=ACTS)),flow=either("Traffic on streets",FLOW,series(FLOW)),
@@ -462,6 +468,8 @@ def track_spec(name, data):
         return number(.001,10000)                          # a word in focus moves by itself
     if group=="views" and len(parts)==3 and parts[1] in data.get("views",{}) and parts[2] in ANIMATED["camera"]:
         return CAMERA[parts[2]]
+    if group=="objects" and parts[2:]==["town","years"] and isinstance(data["objects"].get(parts[1],{}).get("town"),dict):
+        return CM
     if (len(parts)==4 and group=="objects" and parts[2]=="person" and parts[3] in PERFORMANCE
             and data["objects"].get(parts[1],{}).get("shape")=="person"):
         return PERFORMANCE[parts[3]]

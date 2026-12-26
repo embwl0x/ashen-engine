@@ -549,10 +549,9 @@ class Stage:
         A part takes cut=[width,sill,head] in bay and floor shares, profile=[[height share,out in metres],...] or boards.
         Add sign=[{"like":"blade","text":"茶"}] or stack=["shed"]. Try parts=["shop","shade","shelf","window"].
         Describe building timber, part shop, sign bulbs or stack bridge for rows. Omit dimensions to use the style's own."""
-        from .urban import tower, hang
+        from .urban import tower, hang, view
         pixels = getattr(self,"pixels",1080)
-        lens = getattr(self,"lenses",{}).setdefault((look.get("name") or len(self.meshes),pixels),
-            (tuple(rotate(*look.get("rot",())).T@np.subtract(self.view.eye,pos)),2*np.tan(np.radians(self.view.fov*.5))/pixels))
+        lens = view(getattr(self,"lenses",{}),look.get("name") or len(self.meshes),rotate(*look.get("rot",())).T@np.subtract(self.view.eye,pos),self.view.fov,pixels)
         mesh = tower(height,width,depth,style,color,seed,tuple(self.meshes.items()),sign,stack,lens)
         host = self.add(mesh,pos=pos,**look)
         first = len(self.scene.objects)
@@ -590,16 +589,14 @@ class Stage:
         town.block("1,1") gives (position, free width). town.corner("1,1","sw") stands on the pavement.
         town.lane("north",-30,street=0,outer=False) gives a point 30 m south on the inner northbound lane.
         town.plan() gives the streets, pitch, lane and pavement offsets and named blocks as in inspect."""
-        from .urban import city, drive
+        from .urban import city, drive, view
         ground = None
-        if isinstance(town,dict) and (key:=town.get("ground")):
+        if isinstance(town,dict) and (key:=town.get("ground")) and not callable(key):
             one = dict(zip(self.meshes,self.scene.objects)).get(key)
             if one is None: raise ValueError("Add a named ground mesh before the town")
             ground = one.mesh,tuple(one.position-pos),tuple(one.transform.ravel()),getattr(one,"studio_primitive",(None,))[0]=="terrain"
-        # Keep the same cuts through a camera move, including the two ends of the shutter.
         pixels = getattr(self,"pixels",1080)
-        lens = getattr(self,"lenses",{}).setdefault((name or len(self.meshes),pixels),
-            (tuple(np.subtract(self.view.eye,pos)),2*np.tan(np.radians(self.view.fov*.5))/pixels))
+        lens = view(getattr(self,"lenses",{}),name or len(self.meshes),np.subtract(self.view.eye,pos),self.view.fov,pixels)
         mesh = city(size,height,seed,traffic,wet,snow,square,blocks,town,ground,
                     tuple(self.meshes.items()) if town or blocks else (),lens)
         if ground: one.mesh = self.meshes[key] = mesh.land
