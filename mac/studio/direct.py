@@ -428,7 +428,7 @@ class Stage:
             from .act import perform
             mesh = perform(self.t,settings,seed,color,pos,heading,dict(zip(self.meshes,self.scene.objects)))
             one = self.add(mesh,name=name,shadow=shadow,tag=tag)
-            one.joints = mesh.joints
+            one.joints,one.grasps = mesh.joints,mesh.grasps
             return one
         holds = {}
         if settings.get("grasp"):

@@ -285,12 +285,12 @@ GOAL = record(dict(like=WORD,route=series(PERSON["properties"]["route"]["items"]
 BEATS = series({**GOAL,"required":["at"]},1)
 INTENT = either("Try describe goal wave. Give a name, a goal or rows at increasing seconds. Hand, foot, seat, gaze and to in metres. Reach from shoulder in arm lengths.",WORD,record({**GOAL["properties"],"beats":BEATS}),BEATS)
 
-CONTACT = dict(join_l=XYZ,join_r=XYZ,**dict.fromkeys("touch grasp sip tilt swing carry lift turns bob".split(),{"type":"number"}))
+CONTACT = dict(join_l=XYZ,join_r=XYZ,**dict.fromkeys("touch grasp sip tilt swing carry lift turns bob offer".split(),{"type":"number"}))
 ROUTE_STEP = either("Give a walk in metres, turn in degrees, wait in seconds or stairs with tread and rise",
                     *(record({key:{"type":"number"}},key) for key in ("walk","turn","wait")),
                     record(dict(stairs={"type":"integer"},rise={"type":"number"},tread={"type":"number"}),"stairs"))
 DEED = record(dict(GOAL["properties"],**CONTACT,route=series(ROUTE_STEP,1),
-                   flight={"type":"number","exclusiveMinimum":0},land=XYZ,rungs={"type":"boolean"},transport={"type":"boolean"},handles=array(WORD,2,2),meet=XYZ,thing=WORD,site=WORD,hand=choice("left","right","both"),sitting={"type":"boolean"},
+                   release={"type":"number","exclusiveMinimum":0},velocity=XYZ,flight={"type":"number","exclusiveMinimum":0},land=XYZ,rungs={"type":"boolean"},transport={"type":"boolean"},handles=array(WORD,2,2),meet=XYZ,thing=WORD,site=WORD,hand=choice("left","right","both"),sitting={"type":"boolean"},
                    approach={"type":"number"},by={"type":"number"},seconds={"type":"number","exclusiveMinimum":0},
                    speed={"type":"number","exclusiveMinimum":0},beats=series(record(GOAL["properties"]|CONTACT,"at"),1)))
 PERSON["properties"].update(verbs={"type":"object","additionalProperties":DEED},do=series(either("Try drink from the cup or describe verb",WORD,DEED),1),

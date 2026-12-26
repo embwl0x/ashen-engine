@@ -21,6 +21,10 @@ VERBS = {
     "fight stance":dict(reach_l=[-.12,-.64,.25],reach_r=[.2,-.37,.26],grip_l="fist",grip_r="fist",drop=.06,lean=15),
     "scratch":dict(reach_r=[.25,-.18,.48],fingers_r=[.7,0,.8],grip_r="cup",lean=8),
     "talk":dict(reach_l=[.06,-.62,-.37],fingers_l=[-.35,-.7,.3],beat=1.2,sway=.21,seconds=2.4),
+    "throw":dict(release=.4,velocity=[0,-3,2.5]),
+    "drop":dict(release=.1,velocity=[0,0,0]),
+    "hand over":dict(beats=[dict(at=0,touch=1,grasp=1,carry=1),dict(at=.62,touch=1,grasp=1,offer=1),
+                            dict(at=.85,touch=1,offer=1),dict(at=1.35,offer=1)]),
     "put back":dict(beats=[dict(at=0,touch=1,grasp=1,carry=1),dict(at=.65,touch=1,grasp=1,lean=12),
                             dict(at=.8,touch=1,lean=12),dict(at=1.24)]),
     "pour":dict(beats=[dict(at=0,carry=1),dict(at=.6,carry=1,tilt=72),dict(at=1.3,carry=1,tilt=96),dict(at=1.96,carry=1)]),
@@ -40,6 +44,7 @@ VERBS = {
     "move":dict(transport=True,hand="both",route=[dict(walk=1.5)]),
     "help":dict(transport=False,hand="both",route=[dict(walk=-1.5)]),
 }
+VERBS["catch"] = VERBS["take"]
 VERBS["taste"] = dict(VERBS["drink"],speed=1.5)
 VERBS.update({k.replace("_"," "):v for k,v in GOALS.items() if k.replace("_"," ") not in VERBS})
 PACE = {"slowly":dict(speed=.66),"in a hurry":dict(speed=1.45),"tired":dict(speed=.76,tired=1),
@@ -49,7 +54,7 @@ PACE = {"slowly":dict(speed=.66),"in a hurry":dict(speed=1.45),"tired":dict(spee
 def read(word,verbs=VERBS):
     q = dict(like=word) if isinstance(word,str) else word.copy()
     name = q.pop("like","").strip().replace("_"," ")
-    if by:=re.search(r" by ([.\d]+)$",name):
+    if by:=re.search(r" by (\d*\.?\d+)$",name):
         q.setdefault("by",float(by[1]))
         name = name[:by.start()]
     for mood,row in PACE.items():
@@ -74,6 +79,16 @@ def sites(mesh):
     mid[2] = (hi[2]+lo[2])*.5
     r = np.ptp(p[:,1])*.5
     out = dict(seat=top,opening=top,hold=mid,hinge=[lo[0],mid[1],lo[2]],radius=r,rim=np.ptp(ring[:,1])*.5)
+    # A back or an armrest may be higher than the broadest flat top.
+    tri = (p[mesh.corners] if hasattr(mesh,"corners") else p).reshape(-1,3,3)
+    a,b,c = tri.transpose(1,0,2)
+    area = np.cross(b-a,c-a)
+    level = area[:,2]>.99*np.linalg.norm(area,axis=1)
+    if level.any():
+        _,group = np.unique(a[level,2].round(4),return_inverse=True)
+        surface = np.bincount(group,area[level,2]).argmax()
+        seat = tri[level][group==surface].reshape(-1,3)
+        out["seat"] = .5*(seat.min(0)+seat.max(0))
     for suffix,s in SIDE:
         end = (hi if s>0 else lo)[0]
         tip = p[s*(p[:,0]-end)>-.016]
@@ -209,8 +224,8 @@ def perform(t,settings,seed,color,pos,heading,props):
         if row.get("rungs"):
             if not name or "rungs" not in spec: raise ValueError("Give the ladder sites with rungs, a list of local XYZ centres from the bottom up")
             beats = climb([P+M@v for v in spec["rungs"]],place,facing,h)
-        if row.get("speed",1)<=0 or row.get("seconds",1)<=0 or row.get("flight",1)<=0:
-            raise ValueError("Give positive speed, seconds and flight, for example speed=1.2")
+        if min(row.get(k,1) for k in ("speed","seconds","flight","release"))<=0:
+            raise ValueError("Give positive speed, seconds, flight and release, for example speed=1.2")
         if "flight" in row:
             land = np.array(row.get("land",place),float)
             top = max(place[2],land[2])+row["flight"]
@@ -219,6 +234,16 @@ def perform(t,settings,seed,color,pos,heading,props):
             beats = [dict(at=0),dict(at=.31,drop=.1,lean=22),dict(at=.45),
                      dict(at=.45+up,reach_l=[.6,-.23,.48],reach_r=[-.67,-.23,.41]),
                      dict(at=.45+air),dict(at=.61+air,drop=.16,lean=32),dict(at=1.1+air)]
+        carry = place+facing@[0,-.38*size,.64*h]
+        if "release" in row:
+            if not name: raise ValueError("Name a prop or take it first")
+            velocity = facing@row.get("velocity",[0,0,0])
+            at = carry-M@spec["hold"]
+            bottom = at[2]+(obj.mesh.positions@M[2]).min()
+            fall = (velocity[2]+np.sqrt(velocity[2]**2+19.62*max(0,bottom-place[2])))/9.81
+            release = row["release"]
+            beats = [dict(at=0,touch=1,grasp=1,carry=1),dict(at=release,touch=1,grasp=1,carry=1),
+                     dict(at=release+max(.45,fall),lean=8)]
         step = path.starts[-1] if path else 0
         span = beats[-1]["at"] if beats else step or 1.35
         approach = step if "sitting" in row else 0
@@ -228,6 +253,11 @@ def perform(t,settings,seed,color,pos,heading,props):
         end = row.get("by",start+(approach+row.get("seconds",span))*np.sqrt(size)/speed)
         if end<=start or span<=0: raise ValueError("Give a positive duration or a later by in seconds")
         u = np.clip((t-start)/(end-start),0,1)
+        if "release" in row:
+            dt = np.clip(span*u-release,0,fall)
+            if dt>0:
+                obj.position,obj.moved = at+velocity*dt-[0,0,4.905*dt*dt],True
+                held = None
         walked = step*u
         support = seat
         if "sitting" in row:
@@ -243,6 +273,8 @@ def perform(t,settings,seed,color,pos,heading,props):
             tail = beats[-1]
             if "carry" in tail or any("grasp" in beat for beat in beats):
                 held = name if tail.get("carry") else None
+            if tail.get("offer"):
+                obj.position,obj.moved = np.asarray(row["meet"])-M@spec["hold"],True
             if tail.get("swing"):
                 pivot = M@spec["hinge"]
                 D = rotate(z=tail["swing"])
@@ -309,7 +341,8 @@ def perform(t,settings,seed,color,pos,heading,props):
         track.append(q)
     reach,grasp = val("touch"),val("grasp")
     grips = {}
-    if reach or val("swing"):
+    if val("offer") and "meet" not in row: raise ValueError("Give the handover point as meet=[x,y,z] in metres")
+    if reach or val("swing") or val("offer"):
         if not name: raise ValueError("Give a thing to reach for, as in drink from the cup")
         def bind(eyes,R,chest,active):
             scale = np.linalg.norm(M,axis=0)
@@ -319,10 +352,12 @@ def perform(t,settings,seed,color,pos,heading,props):
             lip = eyes+R@[0,-.092*size,-.068*size]
             rim = M@spec["opening"]+facing[:,1]*spec["rim"]*scale[1]
             at += val("sip")*(lip-D@rim-at)
+            at -= facing[:,1]*(.18*size*val("sip")*(1-val("sip")))
             at += val("carry")*(place+facing@[0,-.38*size,.64*h]-D@M@spec["hold"]-at)
             angle = val("turns")*2*np.pi
             at += facing@[.047*np.sin(angle),.047*(1-np.cos(angle)),0]
-            obj.position,obj.transform,obj.moved = at,D@M,True
+            if val("offer"): at += val("offer")*(np.asarray(row["meet"])-D@M@spec["hold"]-at)
+            if "release" not in row or not dt: obj.position,obj.transform,obj.moved = at,D@M,True
             handles = [spec["hold"+k] for k,_ in SIDE if "hold"+k in spec] or [spec["hold"]]
             side = row.get("hand","both" if spec.get("kg",0)>2*size or spec["rim"]*scale[1]>.11*size else
                            "left" if facing[:,0]@(P+M@spec.get("hold_l",spec["hold"])-place)>0 else "right")
@@ -331,15 +366,16 @@ def perform(t,settings,seed,color,pos,heading,props):
                 handle = max(handles if s>0 else handles[::-1],key=lambda v:s*facing[:,0]@M@v)
                 center = at+D@M@handle
                 radius = spec["radius"]*scale[1]
-                orient = D@facing
+                orient = D@facing@rotate(z=-s*57*val("sip"))
                 # Come round the side of the handle. A straight line from the lap cuts through the cup.
                 wrist = center+orient@[s*(radius+(.021+.15*(1-reach))*size),.105*size,.09*size*(1-reach)]
-                def surface(points,c=center,r=radius):
-                    return np.linalg.norm((points-c)@orient[:,:2],axis=1)-r
+                def surface(points,c=center,r=radius,axes=orient):
+                    return np.linalg.norm((points-c)@axes[:,:2],axis=1)-r
                 if grasp>.99: grips[suffix] = wrist
                 for _,q in active:
                     if q.get("touch"):
                         q["hand"+suffix] = wrist
+                        q.setdefault("elbow"+suffix,[s*.32,.18,-1])
                         q["fingers"+suffix] = -chest.T@orient[:,1]
                         q["edge"+suffix] = chest.T@orient[:,2]
                         q["hold"+suffix] = surface
@@ -358,7 +394,9 @@ def perform(t,settings,seed,color,pos,heading,props):
         p.points[ids] += n*np.clip(.0003-d,0,.008)[:,None]
         d,_ = contact(obj,p.points[ids])
         near = [round(float(v.min()*1000),2) for v in np.split(d,np.cumsum(list(map(len,pads)))[:-1]) if len(v)]
-        report[k] = dict(prop=name,wrist_mm=round(float(np.linalg.norm(p.joints["hand"+k]-wrist)*1000),2),pads_mm=near)
+        error = float(np.linalg.norm(p.joints["hand"+k]-wrist))
+        report["left" if k=="_l" else "right"] = dict(prop=name,phase="hold",held=error<.001,
+            target_m=wrist.round(6).tolist(),error_m=round(error,6),pads_mm=near)
     if report:
         from .clay import normals
         p.normals = normals(p.points,p.triangles)
@@ -386,5 +424,5 @@ def perform(t,settings,seed,color,pos,heading,props):
             edge = np.flatnonzero(sole & ((b.points[:,1]-b.joints[("foot" if sign>0 else "ball")+k][1])*sign>0))
             if len(edge): mesh.joints[label+k] = p.points[edge[b.points[edge,2].argmin()]]
     mesh.deed = dict(start=round(start,4),end=round(end,4),planted=[k for k,s in SIDE if path.feet[s][-1] and not val("lift") and not row.get("rungs") and not ("flight" in row and 0<elapsed<air)])
-    mesh.deed.update(report)
+    mesh.grasps = report
     return mesh

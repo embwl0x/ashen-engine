@@ -822,7 +822,7 @@ class Shot:
                 instance.position,instance.transform = props[key].position,props[key].transform
             if key in actors:
                 instance.material,instance.position,instance.transform = Surface(),np.zeros(3),np.eye(3)
-                instance.joints = mesh.joints
+                instance.joints,instance.grasps = mesh.joints,mesh.grasps
             elif item["shape"] == "person":
                 from .person import rig
                 rig(instance)
@@ -1119,8 +1119,7 @@ def framing(shot, scene, camera, aspect):
                 record["balance"] = obj.balance
             if hasattr(obj.mesh,"mouth"):
                 record["mouth"] = obj.mesh.mouth
-            if obj.grasps:
-                record["grasps"] = obj.grasps
+        if getattr(obj,"grasps",None): record["grasps"] = obj.grasps
         if w.min() > 1e-6:
             xy = clip[:, :2] / w * [.5, -.5] + .5
             record["box"] = np.concatenate((xy.min(0), xy.max(0))).round(3).tolist()
