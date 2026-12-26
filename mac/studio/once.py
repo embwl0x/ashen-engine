@@ -71,6 +71,7 @@ class Namer(wire.Pickler):
 
 def name(function, args):
     """The same for the same call in every process, or for this process only, or None for what nobody could find again."""
+    args = tuple(args)
     try:
         out = io.BytesIO()
         pickler = Namer(out, 5)
