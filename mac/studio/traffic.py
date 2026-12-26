@@ -262,13 +262,15 @@ def routes(b,s,density):
 
 
 @lru_cache(maxsize=6)
-def walkers(mesh,density,seed):
+def walkers(mesh,density,seed,cold,wind):
     from .crowd import Crowd,road
     rng = np.random.default_rng(seed)
     paths = [(p,round(density*np.linalg.norm(np.diff(p,axis=0),axis=1).sum()/17)) for p in mesh.walks]
     n = sum(c for p,c in paths)
     if not n: return
-    people = Crowd(dict(**mesh.walkers,count=n,seed=seed,path=[[0,0],[n*2,0]]))
+    item = dict(**mesh.walkers,count=n,seed=seed,path=[[0,0],[n*2,0]])
+    if cold and "cast" not in item: item.setdefault("who","winter")
+    people = Crowd(item,wind=wind)
     people.lanes = []
     first = 0
     for p,count in paths:
@@ -279,12 +281,13 @@ def walkers(mesh,density,seed):
 
 
 def pavement(density,seed,eye,fov):
-    from .crowd import pavement
-    grid = pavement(density,seed,eye,fov)
+    from .crowd import streets
     def draw(scene,host,t,name):
-        if not host.mesh.lines:
-            if any(k=="posts" for k,_ in host.mesh.street): grid(scene,host,t,name)
-        elif density and (people:=walkers(host.mesh,density,seed)):
+        if not density: return
+        if not host.mesh.lines and not any(k=="posts" for k,_ in host.mesh.street): return
+        state = getattr(scene,"world",{})
+        make = walkers if host.mesh.lines else streets
+        if people:=make(host.mesh,density,seed,state.get("temperature",20)<9,tuple(state.get("wind",(0,0)))):
             scene.objects.extend(people.draw(t,name,eye,host.transform[None],np.asarray(host.position)[None],None,
                                             host.casts_shadow,host.material.tag,True,fov))
     return draw
@@ -332,19 +335,24 @@ def ride(scene,host,t,name,town,daylight):
             cars.records[:,30] = -20
             scene.objects.append(cars)
     loop = mesh.size-16
+    lost = max(0,-getattr(scene,"world",{}).get("years",0))
     for car,east,way,fixed,start,paint,turn in mesh.lanes:
-        travel = start+way*t*10.5
+        travel = start if lost else start+way*t*10.5
         along = (travel+loop/2)%loop-loop/2
         at = np.column_stack((np.where(east,along,fixed),np.where(east,fixed,along),np.full(len(east),.015)))
         ids = np.arange(len(at))+len(at)*np.floor((travel+loop/2)/loop).astype(int)
+        if lost:
+            at[:,2] -= .14*min(1,lost/9)
+            turn = turn@turns([0,0,1],.17*np.sin(start))
         at, turn = at @ host.transform.T+host.position, host.transform @ turn
         cars = Swarm(CARS[car],at,turn,color=paint,
                      shadow=host.casts_shadow,traced=daylight,ids=ids,tag=host.material.tag,data=car)
         cars.records[:,30] = -20
         cars.records[:,35] = CARS[car].body
         cars.owner, cars.known_as = name, f"{name}.cars{car}"
-        town.traffic.append((len(scene.objects),fixed,east))
         scene.objects.append(cars)
+        if lost: continue
+        town.traffic.append((len(scene.objects)-1,fixed,east))
         # Pools are light only. The reflected view already sees the headlamps.
         beam = Swarm(POOL,at,turn,light=True,ids=ids,
                      data=car,tag=host.material.tag)

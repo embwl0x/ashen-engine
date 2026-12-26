@@ -770,8 +770,14 @@ class Renderer:
 
         def view(matrix, position, mirror_mode):
             # Layout matches CoreView in Core.metal, with column-major matrices.
-            values = np.zeros((285+max(3,len(sky)),4),"f4")
-            if len(sky): values[285:] = sky
+            values = np.zeros((288+max(3,len(sky)),4),"f4")
+            values[287,3] = 1
+            if hasattr(scene,"world"):
+                s = scene.world
+                values[285:288] = [(*s["wind"],s["wet"],s["snow"]),
+                                   (s["hour"],s["day"],s["temperature"],s["rain"]),
+                                   (s["years"],s["people"],s["latitude"],s["lights"])]
+            if len(sky): values[288:] = sky
             values[22, :2] = len(lamps), getattr(scene, "air", 0)
             values[22,3] = getattr(scene,"daylight",0)
             if values[22,3]:

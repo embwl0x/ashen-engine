@@ -440,7 +440,22 @@ USED_BY = {**dict.fromkeys(ATTACH, ("building",)),**dict.fromkeys(PLANT, ("plant
            **{k:("crowd",) for k in CROWD}, "color": ("building","car","plant"), "kind": ("car","plant"), "style": ("building",),
            "drop": dynamics.RIGID, "splashes": ("pool","spray")}
 thing = {**record(OBJECT), "oneOf": [{"required":["objects"]}, {"required":["shape"],"anyOf":[{"required":["material"]},{"properties":{"shape":choice("building","car","crowd","plant")}}]}]}
+WORLDS = {
+    "clear evening":dict(hour=17.8,wind=[1,.3]),
+    "after rain":dict(hour=18.2,since=.35,clouds=.46,wind=[1.4,.3]),
+    "snowfall":dict(hour=16.5,day=12,temperature=-4,rain=.78,wind=[1,.4]),
+    "storm":dict(hour=12,sky="storm",rain=1,wind=[8,3]),
+    "3 a.m.":dict(hour=3,sky="moonlit"),
+    "festival":dict(hour=18.45,people=2,traffic=.16,lights=1.8,garland=["#ff4026","#ffd63a","#00deb4","#ec5bff"]),
+    "abandoned":dict(hour=16,years=-40,wind=[2,.7]),
+    "a rainy night in november":dict(hour=20,day=319,rain=.72,wind=[3,1])}
+WORLD = dict(like=WORD,hour=LIGHT["time"],day=ANGLE,latitude=number(-90,90),longitude=ANGLE,tilt=ANGLE,
+             sky={"anyOf":[record(LIGHT),WORD],"description":"A sky name or the fields of light."},
+             wind=LIGHT["wind"],clouds=UNIT,haze=UNIT,temperature=ANGLE,rain=UNIT,since=POSITIVE,
+             years=ANGLE,garland=series(HEX,1),people=POSITIVE,traffic=POSITIVE,lights=POSITIVE,**dict.fromkeys(SEASONS["summer"],UNIT))
 SCENE = record({
+    "world":{"anyOf":[WORD,dict(record(WORLD),additionalProperties={})],
+             "description":"One place and time. Try storm, or give hour, day, wind, temperature, rain, years and your own fields. Describe world storm for a row."},
     "season":{"anyOf":[choice(*SEASONS),record({"like":choice(*SEASONS),**dict.fromkeys(SEASONS["summer"],UNIT)})],
               "description":"Bud size, turning colour, fallen share, snow and wetness for plants and ground. Describe autumn for a row."},
     "version": choice("1"), "duration": number(.1, 60), "aspect": choice("wide", "portrait", "square"),
@@ -465,6 +480,7 @@ ANIMATED = {"camera": {k:v for k,v in CAMERA.items() if k != "fly"}, "light": {k
 def track_spec(name, data):
     parts = data.get("split",{}).get(name) or name.split(".")
     group = parts[0]
+    if group=="world" and len(parts)==2: return WORLD.get(parts[1],ANGLE)
     if group=="groups" and len(parts)==3 and parts[1] in data.get("groups",{}) and parts[2] in TRANSFORM:
         return TRANSFORM[parts[2]]
     if parts[-1]=="focus" and group in ("camera","views") and len(parts)==(2 if group=="camera" else 3):
@@ -560,6 +576,7 @@ def check(data, where=None, apart=()):
         if isinstance(one, dict):
             raise Problem("$.tracks." + name, "This track has no keys to change yet. Send them all as a list, such as [[0, VALUE], [4, VALUE]]")
     validate(data, SCENE)
+    if isinstance(data.get("world"),str): data = dict(data,world={"like":data["world"]})
     if isinstance(data.get("light"),str): data = dict(data,light={"like":data["light"]})
     if data.get("light",{}).get("like","earth") not in SKIES:
         raise Problem("$.light.like","Start from "+", ".join(SKIES)+" or leave out like to write your own")

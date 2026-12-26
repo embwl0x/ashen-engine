@@ -3,6 +3,7 @@ from bisect import bisect_right
 from contextlib import redirect_stdout, suppress
 from copy import copy
 from itertools import combinations
+from functools import lru_cache
 import sys
 import json
 import os
@@ -176,6 +177,35 @@ def bend(opening, middle, closing, u, height):
     return None
 
 
+def falling(scene,camera):
+    """Wrap a wind-borne volume round the lens, keeping each drop on its own path."""
+    from .swarm import Swarm,turns
+    w,t = scene.world,scene.surface_time
+    cold = w["temperature"]<=0
+    v = np.array([*w["wind"],-1.3 if cold else -11])
+    rng = np.random.default_rng(316)
+    points = rng.uniform(-16,16,(round(w["rain"]*32000),3))
+    eye = np.asarray(camera.eye)
+    p = eye+(points+t*v-eye+16)%32-16
+    d = p-eye
+    ray = np.subtract(camera.target,eye)
+    keep = (d@ray>np.linalg.norm(ray)*.54*np.linalg.norm(d,axis=1))&(np.linalg.norm(d,axis=1)>.7)
+    p = p[keep]
+    if cold: p[:,0] += .16*np.sin(p[:,2]*2+points[keep,1])
+    turn = turns([v[1],-v[0],0],np.arctan2(np.linalg.norm(v[:2]),-v[2]))
+    part = Swarm(drop(),p,turn,(.014,.014,.017) if cold else (.003,.003,.105),color="#d8e1ef",
+                 shadow=False,traced=False,emission=.18 if cold else .054,ids=np.flatnonzero(keep))
+    part.owner = part.known_as = "snow" if cold else "rain"
+    scene.objects.append(part)
+
+
+@lru_cache
+def drop():
+    from .world import settle
+    from ashen_core import triangles
+    return settle(triangles(np.vstack((np.eye(3),-np.eye(3))),[[i,j,k] for i in (0,3) for j in (1,4) for k in (2,5)]))
+
+
 def drawn(o):
     return o.drawn if hasattr(o,"drawn") else triangle_count(o.mesh)*getattr(o,"count",1)
 
@@ -244,11 +274,13 @@ class Drawing:
     def seen(self, scene, camera):
         """Sculptures as finely as the picture can show them."""
         growing = any(hasattr(o.mesh,"rule") or getattr(o,"covered",False) for o in scene.objects)
-        if not self.refine and not growing:
+        rain = getattr(scene,"world",{}).get("rain")
+        if not self.refine and not growing and not rain:
             return scene, camera
         objects = scene.objects
         scene = copy(scene)
         scene.objects = list(objects)
+        if rain: falling(scene,camera)
         if growing:
             from .grow import seen
             seen(scene,camera,self.size[0]/self.size[1],self.plan["internal"][1])

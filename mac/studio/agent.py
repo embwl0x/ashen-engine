@@ -648,7 +648,13 @@ def answer(text, *, backend=None):
         word = text.removeprefix(field+" ").removeprefix(field+".").replace("_"," ")
         if word in rows:
             return {"row":rows[word],"python":f"s.{field}({rows[word]!r})"}
-    from .schema import SKIES
+    from .schema import SKIES, WORLDS
+    if text=="world": return {**recipe("world"),"schema":SCENE["properties"]["world"]}
+    label = text.lower().removeprefix("world ").removeprefix("world.")
+    if label in WORLDS and (text.startswith(("world ","world.")) or label not in SKIES):
+        from .scene import world
+        settings = world(label)
+        return {"row":settings,"python":f"s.world({settings!r})"}
     row = text.replace("."," ").removeprefix("sky ").removeprefix("light ")
     if row in SKIES: return {"light":SKIES[row]}
     if text=="sky": return {"skies":SKIES,"schema":SCENE["properties"]["light"]}

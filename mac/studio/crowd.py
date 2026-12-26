@@ -454,7 +454,7 @@ def company(options,name,wind):
 
 
 @lru_cache(maxsize=6)
-def streets(mesh,density,seed):
+def streets(mesh,density,seed,cold,wind):
     """Each set of four lamp posts gives one block. Stay between the trees and the shop fronts."""
     posts = next(group for k,group in mesh.street if k=="posts")
     centres = posts.records[::4,3:12:4]
@@ -476,17 +476,9 @@ def streets(mesh,density,seed):
     angle = np.repeat(90*(corners%4),2)
     spot = np.tile([[half+1.35,half,0],[half+.38,half+1.42,0]],(len(corners),1))
     talk = np.column_stack((np.einsum("nij,nj->ni",ways.spin(angle),spot),angle+np.tile([215,35],len(corners))))
-    return Crowd(dict(count=n,path=path+[path[0]],width=1.85,seed=seed),(offset,talk))
-
-
-def pavement(density,seed,eye,fov):
-    if not 0<=density<=2: raise Problem("people","Choose people from 0 to 2")
-    def draw(scene,host,t,name):
-        if density:
-            people = streets(host.mesh,density,seed)
-            scene.objects.extend(people.draw(t,name,eye,host.transform[None],np.asarray(host.position)[None],None,
-                                            host.casts_shadow,host.material.tag,True,fov))
-    return draw
+    item = dict(count=n,path=path+[path[0]],width=1.85,seed=seed)
+    if cold: item["who"] = "winter"
+    return Crowd(item,(offset,talk),wind)
 
 
 def source(name):
