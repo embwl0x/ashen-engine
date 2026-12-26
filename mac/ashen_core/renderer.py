@@ -366,7 +366,7 @@ class Renderer:
         order = lambda step: np.argsort(np.argsort((rank*step) % 1))
         self._offsets = (np.column_stack((order(.754877666),order(.569840291)))+.5)/subframes-.5
         self._bloom, self._detail = bloom or 0, detail
-        film = subframes>1 or bloom is not None or detail>0
+        film = self._film = subframes>1 or bloom is not None or detail>0
         linear = film or self._trace or hdr or scale != "native" or exposure != 0
         flags = int(self._trace) | (2 if self._gi else 0) | (4 if linear else 0) | (8 if hdr else 0)
         flags |= (16 if film else 0) | (32 if subframes>1 else 0)
@@ -745,7 +745,7 @@ class Renderer:
             # point of the sun and another moment, as often as the size of the scene allows.
             near = sun.fit(scene, eye, camera.target, camera.fov, self.width/self.height, self._shadow)[2]
             work = float((sun.triangles*sum(near >> k & 1 for k in range(6))).sum())
-            self._parts = int(np.clip(_SHADOW_WORK/max(1., work), 1, total))
+            self._parts = 1 if getattr(scene,"daylight",0) and scene.sun.power==0 else int(np.clip(_SHADOW_WORK/max(1., work), 1, total))
         if sun and (part := i*self._parts//total, id(sun)) != self._sunlit:
             self._light = sun.fit(scene, eye, camera.target, camera.fov, self.width/self.height, self._shadow, part, self._parts)
             self._sunlit = part, id(sun)
@@ -756,8 +756,11 @@ class Renderer:
         swept = bool(closing) and not known
 
         lamps = np.asarray(getattr(scene, "lamps", ()), "f4").reshape(-1, 4, 4)
-        if len(lamps) > 64 or not np.isfinite(lamps).all():
-            raise ValueError("Use up to 64 lamps with finite settings")
+        if not np.isfinite(lamps).all():
+            raise ValueError("Use finite lamp settings")
+        extra = len(lamps) if len(lamps)>64 else 0
+        if extra and not (getattr(scene,"daylight",0) and self._film and capabilities()["ray_tracing"]):
+            raise ValueError("For more than 64 lamps use s.light(time=21) and Film on a ray tracing Mac, or use emission")
 
         sky = getattr(scene,"atmosphere",())
         if len(sky):
@@ -773,8 +776,14 @@ class Renderer:
             values[22,3] = getattr(scene,"daylight",0)
             if values[22,3]:
                 self._device["daylight"] = True
+                # Put infinity at zero. Form this row before rounding to float.
+                matrix = matrix.copy()
+                matrix[2] = .5*(matrix[3]-matrix[2])
             values[23:29] = levels
-            values[29:29+4*len(lamps)] = lamps.reshape(-1, 4)
+            if extra:
+                values[22,0], values[22,2] = 0, extra
+            else:
+                values[29:29+4*len(lamps)] = lamps.reshape(-1, 4)
             values[:4] = matrix.T
             values[4:8] = np.linalg.inv(matrix).T
             values[8:12] = light.T
@@ -787,7 +796,7 @@ class Renderer:
                 (self._bloom, self._detail, frame_time, moment),
                 (*getattr(scene,"area_position",(0,0,0)),getattr(scene,"area_radius",0)),
             ]
-            return values
+            return np.vstack((values,lamps.reshape(-1,4))) if extra else values
 
         main = view(vp, eye, int(reflection))
         reflected = None

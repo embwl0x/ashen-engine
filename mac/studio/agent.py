@@ -133,7 +133,7 @@ GUIDE = {
     "movie": "For more than one shot use film with a name. Try film lightkeeper for a finished example. List the shots with set, look at the sheet, follow next until ready is true, then run it with final. It draws, scores, joins, watches and shrinks by itself. See FILMS.md.",
     "motion": "Four jittered subframes and 180 degree shutter. For product shots try aperture=4 mm, focus defaults to the camera target. Use shutter=0 for frozen motion. See STUDIO.md.",
     "titles": "Words on the picture: titles in a film or s.title in a Python shot. Letters that stand in the scene: shape text. See FILMS.md.",
-    "light": "lamps beside light, up to 64, each a bulb, a tube with to, or a spotlight with aim and spread. show adds the bulb. light.air is dust that shows the beams. See STUDIO.md.",
+    "light": "Give lamps beside light. Add to for a tube or aim and spread for a spot. For more than 64 use daylight in Film on a ray tracing Mac. show adds the bulb. light.air is dust that shows the beams. See STUDIO.md.",
     "listen": HOW,
     "custom": "For original Python geometry and Metal use ./run.sh shot FILE.py locally. See AGENTS.md.",
 }

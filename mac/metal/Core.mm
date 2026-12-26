@@ -87,6 +87,7 @@ static_assert(sizeof(WornRecord) == 8*wornMost + 16*wornMost*(1+wornSteps) + 16 
 struct Mesh {
     Storage memory;
     id<MTLAccelerationStructure> tree; // its triangles for rays. Nothing writes to a mesh once it is bent, so it stays right
+    mutable simd_float3 low = INFINITY, high = -INFINITY;
     float area = -1;          // of all its triangles, once something asks
     NSUInteger count, detail; // vertices, floats of surface detail per vertex
     NSUInteger corners;       // three indices per triangle, or 0 for plain triangles
@@ -113,6 +114,22 @@ struct Mesh {
     const Worn *worn = nullptr;
     Buffer spots, wear;        // where every vertex is on the pictures it wears, and how the figure has turned since
     const Mesh &shared() const { return rest ? *rest : *this; }
+    // Distant plants draw the first few faces. Give their rays the same indices,
+    // rounding up so all the trees on a hillside share a handful of builds.
+    std::unordered_map<NSUInteger,std::unique_ptr<Mesh>> prefixes;
+    Mesh *prefix(NSUInteger faces) {
+        NSUInteger n = 3;
+        while (n<corners && n<3*faces) n *= 2;
+        if (n>=corners) return this;
+        auto &part = prefixes[n];
+        if (!part) {
+            part = std::make_unique<Mesh>();
+            part->memory.data = memory.data;
+            part->cornerOffset = cornerOffset;
+            part->corners = n;
+        }
+        return part.get();
+    }
     float surface() {
         if (rest) return rest->surface();
         if (area >= 0) return area;
@@ -145,7 +162,7 @@ struct CoreRenderer {
     id<MTLCommandQueue> queue;
     id<MTLLibrary> library;
     NSString *shaders;
-    id<MTLDepthStencilState> depthWrite, depthMatch, leafMatch, depthRead;
+    id<MTLDepthStencilState> depthWrite[2], depthMatch[2], depthRead[2], leafMatch;
     std::unordered_map<int, id<MTLComputePipelineState>> air; // light that shows in the air, for each kind of pose
     id<MTLComputePipelineState> pack, bend, faces, facing, skinned, shaped;
     Buffer around;            // room for the same of a bent mesh
@@ -196,7 +213,7 @@ struct CoreRenderer {
     NSUInteger sunSize = 0;
     bool copies = false;      // whether rays meet a list of objects, and not all of them in one tree
     bool posed = false, pictures = false, built = false, plants = false, metal = false, coated = false, glass = false, sharp = false; // built: rays can meet this pose
-    bool aged = true, shaded = false; // the world has moved since it was built, and holds only what throws a shadow
+    bool layout = false, aged = true, shaded = false; // the world has moved since it was built, and holds only what throws a shadow
     NSUInteger wet = 0;       // things with a coat that mirrors, for rays
     NSUInteger worldCount = 0, glowing = 0; // glowing: how many things a shader can look for
     // Command buffers complete in order, so one counter covers every resource.
@@ -245,7 +262,7 @@ struct CoreRenderer {
     static constexpr int alive(int kind) { return (kind & (painted - 1))/living; }
     int added = 0;            // what this frame adds to every kind
     int grounded = 0;         // and to the layers of a place, once something is there to throw a shadow or a light on them
-    int adds(int kind, bool reflected) const { return (added | (kind & scenery || (daylight && alive(kind)) ? grounded : 0)) & (reflected ? ~(beyond | day) : ~0); }
+    int adds(int kind, bool reflected) const { return (added | (kind & scenery ? grounded : 0)) & (reflected ? ~(beyond | day) : ~0); }
     int special(const Object &o, const Paint *paint, const Worn *worn = nullptr) const {
         const float tag = o.turn[11];
         return (tagged && tag >= 0 && tag < 64 && tag == std::floor(tag) ? int(tag) : anyTag)
@@ -392,17 +409,16 @@ struct CoreRenderer {
                                                      error:&error];
         check(pack, "Could not create RGB packing pipeline", error);
         auto ds = [MTLDepthStencilDescriptor new];
-        ds.depthCompareFunction = MTLCompareFunctionLess;
-        ds.depthWriteEnabled = YES;
-        depthWrite = [device newDepthStencilStateWithDescriptor:ds];
-        check(depthWrite, "Could not create depth state");
-        ds.depthWriteEnabled = NO;
-        depthRead = [device newDepthStencilStateWithDescriptor:ds];
-        check(depthRead, "Could not create depth state");
-        ds.depthWriteEnabled = YES;
-        ds.depthCompareFunction = MTLCompareFunctionLessEqual;
-        depthMatch = [device newDepthStencilStateWithDescriptor:ds];
-        check(depthMatch, "Could not create depth state");
+        for (int i=0;i<2;++i) {
+            ds.depthCompareFunction = i ? MTLCompareFunctionGreater : MTLCompareFunctionLess;
+            ds.depthWriteEnabled = NO;
+            depthRead[i] = [device newDepthStencilStateWithDescriptor:ds];
+            ds.depthWriteEnabled = YES;
+            depthWrite[i] = [device newDepthStencilStateWithDescriptor:ds];
+            ds.depthCompareFunction = i ? MTLCompareFunctionGreaterEqual : MTLCompareFunctionLessEqual;
+            depthMatch[i] = [device newDepthStencilStateWithDescriptor:ds];
+            check(depthRead[i] && depthWrite[i] ? depthMatch[i] : nil, "Could not create depth state");
+        }
         ds.depthCompareFunction = MTLCompareFunctionEqual;
         leafMatch = [device newDepthStencilStateWithDescriptor:ds];
         check(leafMatch, "Could not create leaf depth state");
@@ -893,11 +909,13 @@ struct CoreRenderer {
             e.options = MTLAccelerationStructureInstanceOptionOpaque;
             if (absent(i)) continue;                   // it keeps its place in the order, and with a mask of 0 no ray meets it
             e.mask = 0xFF;
-            const auto [at, added] = known.try_emplace(order[i], uint32_t(met.size()));
+            Mesh *mesh = order[i];
+            if (daylight && pose[i].finish[2]==-22.f) mesh = mesh->prefix(pose[i].data[3]);
+            const auto [at, added] = known.try_emplace(mesh, uint32_t(met.size()));
             e.accelerationStructureIndex = at->second;
             if (!added) continue;
-            met.push_back(order[i]);
-            if (!order[i]->tree) fresh.push_back(order[i]);
+            met.push_back(mesh);
+            if (!mesh->tree) fresh.push_back(mesh);
         }
         growTrees(cmd, fresh);
         for (Mesh *mesh : met) [trees addObject:mesh->tree];
@@ -971,6 +989,7 @@ struct CoreRenderer {
             std::memcpy(key, name, sizeof(key));
             now.insert(now.end(), key, key + 2);
             now.insert(now.end(), pose[i].place, pose[i].place + 12);
+            if (daylight && pose[i].finish[2]==-22.f) now.push_back(std::ceil(std::log2(std::max(1.f,pose[i].data[3]))));
         }
         const bool same = world.tree && worldCount == count && now.size() == traced.size() &&
                           !std::memcmp(now.data(), traced.data(), now.size()*sizeof(float));
@@ -1030,6 +1049,7 @@ struct CoreRenderer {
             if (!known || cast.size() != count) throw std::runtime_error("This pose is no longer on the GPU");
             return false;
         }
+        layout = known && cast.size()==count;
         const NSUInteger total = closing ? 2*count : count;
         std::vector<Object> next(total);
         std::vector<uint64_t> members(count);
@@ -1040,7 +1060,10 @@ struct CoreRenderer {
             const Mesh &m = end ? *closingOrder[i-count] : *order[i];
             if (end && (m.count != order[i-count]->count || m.detail != order[i-count]->detail))
                 throw std::runtime_error("A mesh changed its layout during the exposure");
-            if (!end) members[i] = 16*m.name + casts[i];
+            if (!end) {
+                members[i] = 16*m.name + casts[i];
+                layout = layout && (cast[i]==members[i] || (m.rest && pose[i].corners && pose[i].corners==m.shared().memory.data.gpuAddress+m.cornerOffset && casts[i]==(cast[i]&15)));
+            }
             const uint64_t base = m.memory.data.gpuAddress, block = m.count*rowBytes;
             o.points = base;
             o.normals = base + block;
@@ -1172,8 +1195,8 @@ struct CoreRenderer {
         for (int late = 0; late < 2; ++late)
         for (const auto &run : runs) {
             if ((run.kind & shining) != (late ? shining : 0)) continue;
-            if (late && !light) [e setDepthStencilState:depthRead], light = true;
-            if (people && !late) [e setDepthStencilState:alive(run.kind) ? depthMatch : depthFirst(run.kind) ? leafMatch : depthWrite];
+            if (late && !light) [e setDepthStencilState:depthRead[bool(added & solar)]], light = true;
+            if (people && !late) [e setDepthStencilState:CoreRenderer::alive(run.kind) ? depthMatch[bool(added & solar)] : depthFirst(run.kind) ? leafMatch : depthWrite[bool(added & solar)]];
             Pipeline with = byKind ? byKind->at(run.kind | adds(run.kind, add & porous) | add) : run.kind & growth ? branchCaster : run.kind & veil ? veilCaster : caster;
             if (!within) { send(run, with); continue; }
             // Leave out what this map of the sun cannot see.
@@ -1215,11 +1238,72 @@ struct CoreRenderer {
         }
         pass.depthAttachment.texture = z;
         pass.depthAttachment.loadAction = MTLLoadActionClear;
-        pass.depthAttachment.clearDepth = 1;
+        pass.depthAttachment.clearDepth = target != slopes && (added & solar) ? 0 : 1;
         pass.depthAttachment.storeAction = storeDepth ? MTLStoreActionStore : MTLStoreActionDontCare;
         Encoder e = [cmd renderCommandEncoderWithDescriptor:pass];
         check(e, "Could not encode Core render pass");
         return e;
+    }
+
+    // Split the lights along their longest axis. Each fork gives the two
+    // centres and total powers, so a point can favour its nearest lights.
+    struct Lamp { simd_float4 from, to, energy, aim; };
+    Buffer lights;
+    void sources(const float *view, Mesh *const *order, NSUInteger count) {
+        const float *sky = view+viewBytes/4;
+        size_t extra = view[90];
+        std::vector<Lamp> bulbs(extra);
+        if (extra) std::memcpy(bulbs.data(),sky+12+12*size_t(sky[0])+8*size_t(sky[1]),extra*sizeof(Lamp));
+        for (NSUInteger i=0;i<count;++i) {
+            auto &o = pose[i];
+            if (o.turn[7]<=0 || (cast[i]&Untraced) || o.smoke) continue;
+            auto &m = order[i]->shared();
+            const float *p = static_cast<const float *>(m.memory.data.contents);
+            if (m.low.x>m.high.x) for (NSUInteger j=0;j<m.count;++j,p+=3) {
+                simd_float3 at = {p[0],p[1],p[2]};
+                m.low = simd_min(m.low,at); m.high = simd_max(m.high,at);
+            }
+            auto lo = m.low, hi = m.high;
+            simd_float3 span, centre;
+            for (int k=0;k<3;++k) {
+                const float *a = o.place+4*k;
+                simd_float3 row = {a[0],a[1],a[2]};
+                centre[k] = a[3]+simd_dot(row,(lo+hi)*.5f);
+                span[k] = (hi[k]-lo[k])*std::hypot(o.place[k],o.place[k+4],o.place[k+8]);
+            }
+            float area = .14f*(span.x*span.y+span.y*span.z+span.z*span.x);
+            simd_float4 ink = {o.albedo[0],o.albedo[1],o.albedo[2],0};
+            if (area>0) bulbs.push_back({simd_make_float4(centre,std::sqrt(area)),simd_make_float4(centre,float(i+1)),
+                                         ink*(o.turn[7]*area),{0,0,0,-1}});
+        }
+        lights = nil;
+        if (bulbs.empty()) return;
+        std::vector<Lamp> tree(1);
+        auto divide = [&](auto &self, size_t at, auto a, auto b) -> simd_float4 {
+            simd_float3 lo = INFINITY, hi = -INFINITY;
+            float power = 0;
+            for (auto i=a;i!=b;++i) {
+                simd_float3 p = .5f*(i->from.xyz+i->to.xyz);
+                lo = simd_min(lo,p); hi = simd_max(hi,p);
+                power += simd_reduce_add(i->energy.xyz);
+            }
+            if (b-a==1) tree[at] = *a;
+            else {
+                auto mid = a+(b-a)/2;
+                simd_float3 d = hi-lo;
+                int k = d.x>d.y ? 0 : 1;
+                if (d.z>d[k]) k = 2;
+                std::nth_element(a,mid,b,[k](const Lamp &l,const Lamp &r){return l.from[k]+l.to[k]<r.from[k]+r.to[k];});
+                size_t child = tree.size();
+                tree.resize(child+2);
+                auto left = self(self,child,a,mid), right = self(self,child+1,mid,b);
+                tree[at] = {left,{0,0,0,-float(child)},right,{}};
+            }
+            return simd_make_float4(.5f*(lo+hi),power);
+        };
+        divide(divide,0,bulbs.begin(),bulbs.end());
+        lights = [device newBufferWithBytes:tree.data() length:tree.size()*sizeof(Lamp) options:MTLResourceStorageModeShared];
+        check(lights,"Could not upload the lights. Use fewer glowing objects.");
     }
 
     // Lamps make a view too long to pass along as loose bytes.
@@ -1228,7 +1312,7 @@ struct CoreRenderer {
         NSUInteger bytes = viewBytes + (3+3*NSUInteger(sky[0])+2*NSUInteger(sky[1]))*16;
         Buffer made = [device newBufferWithBytes:view length:bytes options:MTLResourceStorageModeShared];
         check(made, "Could not upload the camera");
-        if (view[22*4] == 0) static_cast<float *>(made.contents)[22*4+2] = glowing; // lamps stand in for what glows
+        static_cast<float *>(made.contents)[90] = daylight ? -float(lights!=nil) : view[88] ? 0 : glowing; // lamps stand in for what glows
         return made;
     }
 
@@ -1251,6 +1335,7 @@ struct CoreRenderer {
             [e setTexture:priorFace atIndex:5];
             [e setTexture:nextFace atIndex:6];
             [e setBuffer:priorView ?: viewed(view) offset:0 atIndex:4];
+            [e setBuffer:lights ?: objects.data offset:0 atIndex:5];
         }
         [e setTexture:grid ? indirect : depth atIndex:0];
         [e setTexture:image atIndex:1];
@@ -1286,7 +1371,7 @@ struct CoreRenderer {
         }
         pass.depthAttachment.texture = passedDepth;
         pass.depthAttachment.loadAction = MTLLoadActionClear;
-        pass.depthAttachment.clearDepth = 1;
+        pass.depthAttachment.clearDepth = added & solar ? 0 : 1;
         pass.depthAttachment.storeAction = MTLStoreActionStore;
         Encoder e = [cmd renderCommandEncoderWithDescriptor:pass];
         check(e, "Could not encode what is seen through glass");
@@ -1298,7 +1383,7 @@ struct CoreRenderer {
 
     // What the code of every surface reads.
     void surround(Encoder e, Buffer from, Texture plane) {
-        [e setDepthStencilState:depthWrite];
+        [e setDepthStencilState:depthWrite[bool(added & solar)]];
         if (built) {
             [e useResource:world.tree usage:MTLResourceUsageRead stages:MTLRenderStageFragment];
             for (id<MTLAccelerationStructure> tree in trees) [e useResource:tree usage:MTLResourceUsageRead stages:MTLRenderStageFragment];
@@ -1428,7 +1513,7 @@ struct CoreRenderer {
             gather = kernel(@"coreGather");
             daySky = pipeline(@"coreBackground", @"coreSky", colorFormat, samples, anyTag | day);
         }
-        const bool rays = view[22*4] > 0 || view[21*4+3] > 0 || metal || coated;
+        const bool rays = (daylight && view[viewBytes/4]>1.f) || view[22*4] > 0 || view[21*4+3] > 0 || metal || coated;
         Slot slot(slots);
         ++serial;
         const bool known = std::exchange(posed, false); // until this pose is safely encoded
@@ -1437,6 +1522,7 @@ struct CoreRenderer {
             for (const auto &one : meshes) one.second->tree = nil;
         }
         const bool moved = place(records, order, casts, count, known, closing, closingOrder);
+        if (daylight && (moved || view[90] || view[78]==0)) sources(view, order, count);
         // What stands in a place darkens the picture round its feet, which only rays can tell. Nothing else asks for them then.
         const bool stands = !casting.empty() && std::any_of(drawn.begin(), drawn.end(), [](const Run &r) { return r.kind & scenery; });
         const bool trace = (flags & Trace || ((daylight || rays || stands) && device.supportsRaytracingFromRender)) && count;
@@ -1459,7 +1545,8 @@ struct CoreRenderer {
         const bool other = trace && std::exchange(shaded, shades) != shades;
         aged |= moved || other;
         // The dark under a foot is soft, so where things stood as the shutter opened will do for the whole frame.
-        if (trace && aged && (!shades || other || !world.tree || worldCount != count || view[19*4+2] < .5f)) {
+        const bool diffuse = daylight && layout && !rays && !(flags & Trace);
+        if (trace && aged && (!(shades || diffuse) || other || !world.tree || worldCount != count || view[19*4+2] < .5f)) {
             buildWorld(cmd, order, casts, count, shades);
             aged = false;
         }
@@ -1479,7 +1566,7 @@ struct CoreRenderer {
                 Encoder e = begin(cmd, slopes, shadow, nil, true, level);
                 e.label = @"Core shadow and caster slope";
                 if (!casting.empty()) {
-                    [e setDepthStencilState:depthWrite];
+                    [e setDepthStencilState:depthWrite[0]];
                     [e setVertexBuffer:from offset:0 atIndex:1];
                     [e setVertexBytes:&level length:sizeof(level) atIndex:5];
                     drawRuns(e, casting, MTLRenderStageVertex, nullptr, 0, within, uint8_t(1u << level));

@@ -1313,6 +1313,9 @@ void main() {
     // Exclude coplanar geometry without clipping a fixed strip above the
     // mirror. Allow for interpolation error at the local plane height.
     float plane = view.localEyeAndPlane.w;
+    // At a few kilometres both faces of a sheet of water can land at the same depth.
+    if (view.daylight.x>0. && mirrorMode>0. && vReflection>0. && vNormal.z<-.9 && coreLocalEye().z>plane && vCameraPoint.z<plane)
+        discard;
     if (mirrorMode < 0.0 && (vCameraPoint.z <= plane + 1e-6 * abs(plane) || pool))
         discard;
     vec3 n = normalize(vNormal);
@@ -1527,7 +1530,7 @@ void main() {
 #if ASHEN_GROW
         if (vFinish.z < .25) {
             float thin = leafLight(vFinish.z), forward = saturate(-dot(v,light));
-            ambient += thin*diffuse*(.6*coreDaylight(vec3(0,0,1))+emitter.energy*vec3(.84,1,.49)*(.044+.22*forward*forward)*(1.0-.63*lit));
+            ambient += thin*diffuse*(.6*coreDaylight(vCameraPoint+view.cameraOrigin.xyz,vec3(0,0,1),0.)+emitter.energy*vec3(.84,1,.49)*(.044+.22*forward*forward)*(1.0-.63*lit));
             direct += thin*lit*emitter.energy*diffuse*(saturate(-dot(n,light))-nl);
         }
 #endif
@@ -1646,10 +1649,10 @@ void main() {
     if (view.daylight.x>0.0) {
         float seen = 1.0;
         float path = length(eyeVector)*view.horizonAndFog.w;
-        if (path>.0005 && view.directionAndPower.w>0.0 && shining!=1) {
+        if (path>.0005 && view.directionAndPower.w>0.0 && shining!=1 && dot(-v,light)>.5) {
             float sun = 0.0;
             for (int i=0;i<6;++i) sun += corePlainSun(coreLocalEye()-eyeVector*((float(i)+.5)/6.0));
-            seen = mix(1.0,.24+.76*sun/6.0,smoothstep(.0005,.003,path));
+            seen = 1.-.67*(1.-sun/6.)*smoothstep(.5,1.,dot(-v,light))*smoothstep(.001,.003,path);
         }
         rgb = coreGamma(coreAerial(coreLinear(rgb),-eyeVector,view.eyeAndPlane.z,shining == 1,seen));
     }
@@ -2559,6 +2562,8 @@ vec3 coreGrade(ivec2 g) {
     }
     c = clamp(c * view.weather.w, 0.0, 4096.0);
     if (view.daylight.x>0.0) {
+        float high = max(c.r,max(c.g,c.b));
+        c = mix(c,vec3(high),(.018+.09*smoothstep(.65,6.,high))*saturate(1.-3.*min(c.r,min(c.g,c.b))/max(.0001,high)));
         c += c*(.45*exp(-c*17.));
         float peak = max(c.r,max(c.g,c.b));
         vec3 x = c*(1.75*c+.11);
