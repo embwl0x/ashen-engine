@@ -27,6 +27,7 @@
 | Give an animal a spine, feet, coat and gait | [Other joints](CHARACTERS.md#other-joints) · [Hound](examples/hound.py) · [Paces](examples/paces.py) | `./run.sh agent describe rig dog` |
 | Give a measured body a seat, a step or a hand target | [Measured bodies](CHARACTERS.md#measured-bodies) · [A salute](examples/salute.json) | `./run.sh agent describe goal.wave` |
 | Fit a body in centimetres and kilograms, pose it or share a walk cycle | [Measured bodies](CHARACTERS.md#measured-bodies) · [Four walkers](examples/body.py) | `./run.sh agent describe body athlete` |
+| Cut a cloth from its weight, weave and bend | [Two walkers](examples/twill.py) · [Fabrics](CHARACTERS.md#dressing-a-walker) | `./run.sh agent describe fabric denim` |
 | One shirt on different bodies, sized in cm | [Two builds](examples/fitted.json) · [Crowds](CHARACTERS.md#crowds) | `./run.sh agent describe wear shirt` |
 | Sew panels, hang a mantle or hold a cup | [Mantle and apron](examples/selvedge.json) · [Crowds](CHARACTERS.md#crowds) | `./run.sh agent describe wear mantle` |
 | Part, curl, wet or tie hair and trim a beard | [Cuts](CHARACTERS.md#hair) · [Parting](examples/parting.json) | `./run.sh agent describe hair bob` |
@@ -82,6 +83,7 @@
 | A custom rendering loop, PNG sequence or reusable mesh | [Core](MAC.md#core-and-custom-scenes) | [Constructors](Ashen%20Core/API.md#constructors-and-limits) |
 | Towns on land, roads out through the hills, a hall and local trades | [Spring Road](examples/spring_road.py) · [Towns](STUDIO.md#draw-a-house-or-a-town) | `./run.sh agent describe town mine` |
 | Shop hours, rented rooms, upper walks and neon in the wet street | [Night arcade](examples/arcade.py) · [Rooms](STUDIO.md#draw-a-house-or-a-town) | `./run.sh agent describe room flat` |
+| A shop with lit shelves, its own goods and a hand-drawn hanging sign | [Copper](examples/copper.json) · [Shops](STUDIO.md#draw-a-house-or-a-town) | `./run.sh agent describe room tea` |
 | Planted banks, retaining walls and a single city block in open country | [Hillside](examples/hillside.py) · [Towns](STUDIO.md#draw-a-house-or-a-town) | `./run.sh agent describe town hill` |
 | Streets worn between destinations, plots filling over years and yards | [Harbour](examples/harbour.py) · [Houses and towns](STUDIO.md#draw-a-house-or-a-town) | `./run.sh agent describe town harbour` |
 | Shop windows, signs, roof additions and streets cut into hills | [Shopfront](examples/shopfront.json) · [Houses and towns](STUDIO.md#draw-a-house-or-a-town) | `./run.sh agent describe sign blade` |

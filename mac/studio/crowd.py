@@ -326,7 +326,7 @@ class Crowd:
                 off = np.sqrt(np.maximum(0,dist**2-ahead**2))*np.cos(half)-ahead*np.sin(half)>r*scale
                 return np.where(off,0,focal/dist)
             return focal/dist
-        body = np.searchsorted([-1000,-408,-96],-dots(.96,1.19))
+        body = np.searchsorted([-1340,-405,-96],-dots(.96,1.19))
         return np.stack((body,np.searchsorted([-1050,-370,-96],-dots(1.55,.42)/(scale**.5))))
 
     def draw(self,t,name,eye,R,T,target,shadow=True,tag=0,city=False,fov=45,pixels=1080,density=1,aim=None,lens=None):
@@ -404,7 +404,7 @@ class Crowd:
                 mesh = group.mesh = poses[0].loop
                 if density<1: period = period[(self.batches[i][0]*.618034+.37)%1<density]
                 j,u = np.divmod((period[:,0]*t+period[:,1])*len(poses),1)
-                group.records[:,24:27] = np.column_stack((j%len(poses)*mesh.stride,(j+1)%len(poses)*mesh.stride,u))
+                group.records[:,24],group.records[:,25],group.records[:,26] = j%len(poses)*mesh.stride,(j+1)%len(poses)*mesh.stride,u
                 group.records[:,28] = -1
                 radius = mesh.radius
             else:

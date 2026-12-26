@@ -11,7 +11,7 @@ from .swarm import Swarm, turns
 from .world import settle
 from .schema import LIFE, ROOMS, HOME, FRONT, PARTS, SIGNS, STACK, STYLES, DISTRICTS, TOWNS
 
-ROAD, WALK, _, FACE, LAID, COURSE, TRIM, ROOF, LAMP, SIGN, AWNING, SIGNAL, DOOR, CAR, GRASS, PANE = range(16)
+ROAD, WALK, DISPLAY, FACE, LAID, COURSE, TRIM, ROOF, LAMP, SIGN, AWNING, SIGNAL, DOOR, CAR, GRASS, PANE = range(16)
 QUADS = [[0,1,5,4],[1,2,6,5],[2,3,7,6],[3,0,4,7],[4,5,6,7],[3,2,1,0]]
 CORNERS = np.array([[x,y,z] for z in (-1,1) for x,y in ((-1,1),(1,1),(1,-1),(-1,-1))]).T*.5
 WATER = 7+128*31
@@ -44,26 +44,21 @@ def row(book, value):
 
 
 def lettering(b,spec,path,lo,h,spacing,r,pixel):
-    from .letters import solid
     from ashen_core import Mesh
     from .sculpt import Sculpt, rotate
     from .scene import _bulb, Surface
     side = spec.get("side",0)
     if not 0<=side<len(path): raise ValueError(f"Give sign side from 0 to {len(path)-1} on this wall")
     a,c = path[side],path[(side+1)%len(path)]
-    u = norm(c-a)
+    u,length = norm(c-a),np.linalg.norm(c-a)
     v = u[::-1]*[1,-1]
-    length = np.linalg.norm(c-a)
     count = max(1,round(length/spacing))
     bay = length/count
     at = spec.get("at","middle")
     positions = range(0,count,spec["rhythm"]) if "rhythm" in spec else [count//2 if at=="middle" else at]
-    w = spec.get("width",min(4,bay*.82))
-    height = spec.get("height",min(.79,h*.164))
-    if height<pixel*14: return
-    depth = spec.get("depth",.074)
-    out = spec.get("out",.23)
-    glow = spec.get("glow",0)
+    w,height = spec.get("width",min(4,bay*.82)),spec.get("height",min(.79,h*.164))
+    if height<pixel*5: return
+    depth,out,glow = spec.get("depth",.074),spec.get("out",.23),spec.get("glow",0)
     turn = rotate(0,0,np.degrees(np.arctan2(*u[::-1]))+spec.get("turn",0))
     for k in positions:
         if r.random()>=spec.get("chance",1): continue
@@ -76,39 +71,40 @@ def lettering(b,spec,path,lo,h,spacing,r,pixel):
             text = max(text[start:]+text[:start],key=lambda word:min((dist(point,q) for q in b.shops.get(word,())),default=np.inf))
             b.shops.setdefault(text,[]).append(point)
         label = spec.get("name",text or "sign")
-        def add(mesh,material,shift,size=1):
-            b.signs.append((b.marks[-1][2],label,mesh,material,pos+turn@shift,turn*size))
+        def add(mesh,material,shift,size=1,both=False):
+            for e in ((1,-1) if both and abs(spec.get("turn",0))==90 else (1,)):
+                face = turn*[e,e,1]
+                b.signs.append((b.marks[-1][2],label,mesh,material,pos+face@shift,face*size))
         if spec.get("roof"):
             for x in (-.36,.36):
                 b.tube(TRIM,IRON,[(*(pos[:2]+u*w*x),z,.053) for z in (lo-.22,pos[2])])
-        if out>.32:
-            b.tube(TRIM,IRON,[(*(pos[:2]-v*d),pos[2]+height*.5,.039) for d in (out,0)])
-        if "back" in spec:
-            back = spec["back"]
-            add(_bulb("box"),Surface(back[k%len(back)] if isinstance(back,list) else back,roughness=.32,emission=0 if text or "picture" in spec or "tubes" in spec else glow),
-                [0,0,-height/2],[w,depth,height])
+        if out>.32: b.tube(TRIM,IRON,[(*(pos[:2]-v*d),pos[2]+height*.5,.039) for d in (out,0)])
+        if back:=spec.get("back"):
+            color = back[k%len(back)] if isinstance(back,list) else back
+            if text or "picture" in spec or "tubes" in spec:
+                b.boards((TRIM,color),pos[None,:2],pos[2],turn[None,:2,0],-turn[None,:2,1],np.array([w]),depth,height)
+            else: add(_bulb("box"),Surface(color,roughness=.32,emission=glow),[0,0,-height/2],[w,depth,height])
         ink = Surface(spec.get("color","#ffe6bc"),emission=glow)
-        if glow: b.lights.append((*(pos[:2]+v*.23),pos[2],glow*1.6,ink.color))
-        if text:
+        if text and height>pixel*8:
+            from .letters import solid
             letters = solid(text,**{k:spec[k] for k in ("font","spacing") if k in spec},bevel=0,depth=.04)
             p = letters.positions
             size = min(w*.83/max(.01,np.ptp(p[:,0])),height*.68/max(.01,np.ptp(p[:,2])))
-            add(letters,ink,-(p.min(0)+p.max(0))*.5*size-[0,depth/2+.025,0],size)
+            add(letters,ink,-(p.min(0)+p.max(0))*.5*size-[0,depth/2+.025,0],size,True)
         if "picture" in spec:
             from .pictures import shine
             add((spec["picture"],w,height,spec.get("speed",1),spec.get("start",0)),Surface(**shine(glow)),[0,-depth/2-.008,-height/2])
         wire = Sculpt()
         for line in spec.get("tubes",[]):
-            wire.tube([[x,0,z] for x,z in line],[spec.get("radius",.032)]*len(line),1,0,guide=(0,1,0))
+            if spec.get("fault") and r.random()<spec["fault"]: continue
+            wire.tube([[x,0,z] for x,z in line],[spec.get("radius",.032)]*len(line),1,0,steps=max(4,round(8/(1+pixel*60))),guide=(0,1,0))
         if gap:=spec.get("bulbs"):
             for e in (-1,1):
                 for x in np.linspace(-.46*w,.46*w,1+int(w/gap)):
                     wire.oval([x,0,e*height*.425],spec.get("radius",.036),1,0,steps=8)
         if wire.parts:
             p,n,_ = wire.arrays()
-            wire = settle(Mesh(p,n))
-            add(wire,ink,[0,-depth/2-.04,0])
-            if abs(spec.get("turn",0))==90: add(wire,ink,[0,depth/2+.04,0])
+            add(settle(Mesh(p,n)),ink,[0,-depth/2-.04,0],both=True)
 
 
 def hang(scene,host,t,name):
@@ -163,25 +159,27 @@ def tenancy(s,levels,seed):
     n = len(levels)
     dense = s.get("density",min(.86,.15+n*.086))
     trade = s.get("trade",.86 if s.get("shops") else .11*dense)
-    if "rooms" in s: uses = s["rooms"]
-    else:
+    uses = s.get("rooms")
+    if uses is None:
         home = "office" if s.get("front",{}).get("mirror") else "flat"
         uses = ["shop" if r.random()<trade else home,home]
         if n>3 and r.random()<trade: uses.insert(1,r.choice(["office","workshop","hotel"]))
-    money = s.get("wealth",.54)
-    freedom = 1-s.get("law",.35)
-    tech = s.get("technology",.23+.63*dense)
-    heat = s.get("climate",.61)
+    money,freedom = s.get("wealth",.54),1-s.get("law",.35)
+    tech,heat = s.get("technology",.23+.63*dense),s.get("climate",.61)
     years = abs(s.get("years",s["age"]*80))
     for j in range(n):
         wealth = money+(s.get("above",money)-money)*j/max(1,n-1)
-        room = row(ROOMS,uses[min(j,len(uses)-1)])
+        use = uses[min(j,len(uses)-1)]
+        if isinstance(use,list):
+            if not use: raise ValueError("Give at least one use per floor, or rooms=[] for a bare wall")
+            use = use[s["lot"]%len(use) if not j and "lot" in s else r.integers(len(use))]
+        room = row(ROOMS,use)
         a,c = room.get("hours",[17,24])
-        opened = (s.get("hour",19)-a)%24<((c-a)%24 or 24)
+        opened = (s["hour"]-a)%24<((c-a)%24 or 24)
         local = dict(heat=heat,technology=tech,density=dense,freedom=freedom,need=1/(1+2*wealth),
                      age=years/(years+15),wealth=wealth,trade=trade)
         local.update(law=1-freedom,climate=heat,neon=s.get("neon",0))
-        local["gallery"] = max(dense*freedom**.5, min(1,2*dense*local["neon"])*(j%2))
+        local["gallery"] = min(1,dense*(freedom**.5+.27*local["neon"]))
         parts = list(fittings(room.get("parts",[])))
         if stock:=room.get("stock"): parts.extend(fittings(stock[r.integers(len(stock))]))
         for bay,use in room.get("bays",{}).items():
@@ -263,8 +261,7 @@ def house(b,r,s,xy=(0,0),turn=0,z=0):
     r = np.random.default_rng(detail_seed)
     s.setdefault("hour",getattr(b,"hour",19))
     lived = s.get("rooms",any(q.get("cut") and not q.get("entry") for q in rules)) and not s.get("soffit")
-    # Keep large projections on an authored facade until a bay spans fewer than four pixels.
-    custom = s.get("rooms") and pixel<min(s["bay"],min(levels))*.25
+    custom = s.get("rooms") and pixel<min(.077,min(s["bay"],min(levels))*.25)
     rooms = list(tenancy(s,levels,detail_seed)) if lived and (custom or pixel<.075) else []
     roofline = s["roof"]
     if isinstance(roofline,str):
@@ -337,32 +334,25 @@ def house(b,r,s,xy=(0,0),turn=0,z=0):
                 course = parts+rules
                 r = np.random.default_rng([detail_seed,j])
                 if "sign" not in s and (not court or np.array_equal(path,p*f)) and pixel<.04 and not abandoned:
-                    for choice in room.get("sign",[]):
+                    signs = list(room.get("sign",[]))
+                    blades = room.get("blade")
+                    if blades and r.random()<local["neon"]:
+                        signs.append(dict(across=r.uniform(-.34,.34)*widths[0],up=r.uniform(.89,1.24),fault=age**3*.22)
+                                     | row(SIGNS,blades[r.integers(len(blades))]))
+                    for choice in signs:
                         sign = row(SIGNS,choice)
-                        if s.get("trades"): sign["text"] = s["trades"]
+                        if s.get("trades") and isinstance(sign.get("text"),list): sign["text"] = s["trades"]
                         if not opened: sign["glow"] = 0
-                        lettering(b,sign,path+xy,lo,hi-lo,spacing,r,pixel)
-                    if r.random()<s.get("neon",0)/(1+.23*j):
-                        # Bend the tube round its frame and light both sides of a hanging blade.
-                        w_,h_ = r.uniform(.67,2.5),r.uniform(.64,2.15)
-                        a = r.integers(3,9)
-                        line = ring(a,1)*[w_*.4,h_*.4]
-                        sign = dict(out=r.uniform(.65,1.7),up=.69,turn=r.choice([0,90]),across=r.uniform(-.26,.26)*widths[0],
-                                    tubes=[[*line,line[0]],*[[[-w_*.21,t*h_],[w_*.21,t*h_]] for t in (0,.1,-.1)]],
-                                    color=r.choice(["#23e6fa","#ff2657","#ff862b","#8174ff"]),glow=4,back="#181921",height=h_,width=w_)
-                        if local["technology"]>r.random() and r.random()<.36:
-                            sign.update(text=s.get("trades") or SIGNS["trade"]["text"],turn=0,
-                                        tubes=[[[-.47*w_,t*h_],[.47*w_,t*h_]] for t in (-.41,.41)])
                         lettering(b,sign,path+xy,lo,hi-lo,spacing,r,pixel)
             counts = np.maximum(1,np.rint(widths/spacing).astype(int))
             if b.lens:
-                normal = norm(sides)[:,::-1]*[1,-1]
-                gap = ((eye[:2]-bottom[:,:2])*normal).sum(1)
-                simple = (gap<0)&(np.abs(gap)*scale>.006)
-                if not drawn: simple |= np.hypot(gap,lo-eye[2])*scale>(max(.062,resolution) if not j else resolution)
+                gap = ((eye[:2]-bottom[:,:2])*norm(sides)[:,::-1]*[1,-1]).sum(1)
+                simple = gap*scale<-.006
+                # A grazing wall can be a long way down the street even with a small normal gap.
+                end = np.maximum(0,abs(((eye[:2]-bottom[:,:2])*norm(sides)).sum(1)-widths*.5)-widths*.5)
+                if not custom: simple |= np.hypot(np.hypot(gap,end),lo-eye[2])*scale>(max(.068,resolution) if not j else resolution)
                 if simple.any():
-                    a = bottom[simple]
-                    c = np.roll(bottom,-1,0)[simple]
+                    a,c = bottom[simple],np.roll(bottom,-1,0)[simple]
                     b.faces.append((np.stack((a,c,c+[0,0,hi-lo],a+[0,0,hi-lo]),1),*distant,b.dice))
                     counts[simple] = 0
                     if not counts.any(): continue
@@ -393,8 +383,7 @@ def house(b,r,s,xy=(0,0),turn=0,z=0):
                         chance = np.prod([local[k]**v for k,v in chance.items()])
                     keep &= r.random(len(ix))<chance
                 if not keep.any(): continue
-                u,v = along[keep],out[keep]
-                place,width = at[keep],span[keep]
+                u,v,place,width = along[keep],out[keep],at[keep],span[keep]
                 if cut:
                     occupied |= keep
                     if part.get("entry"): doors |= keep
@@ -414,9 +403,10 @@ def house(b,r,s,xy=(0,0),turn=0,z=0):
                         b.faces.append((q.reshape(-1,4,3),*wall,b.dice))
                         last = edge
                 if rooms:
-                    use = part.get("room",room)
-                    a,c = use.get("hours",[17,24])
-                    lit = (s["hour"]-a)%24<((c-a)%24 or 24)
+                    use,lit = part.get("room",room),opened
+                    if use is not room:
+                        a,c = use.get("hours",[17,24])
+                        lit = (s["hour"]-a)%24<((c-a)%24 or 24)
                 if cut and rooms and lit and not abandoned and pixel<.037 and any(len(q)>6 and q[6]=="pane" for q in part.get("boards",())):
                     on = r.random(len(place))<.35+.23*min(1,local["wealth"])
                     if on.any():
@@ -461,7 +451,8 @@ def house(b,r,s,xy=(0,0),turn=0,z=0):
                 for x,y,t,l,m,n,*look in part.get("boards",[]):
                     dye = part.get("color",look[0] if look else None)
                     ink = dyes[dye] if dye in dyes else paint(dye,part.get("made"))
-                    if rooms and not lit and dye=="pane": ink = TRIM,"#203040"
+                    if rooms and dye=="shop": ink = DISPLAY,use.get("light",LIGHT),min(use.get("shelves",4),max(1,int(n*h/(6*pixel))))
+                    if rooms and not lit and dye in ("pane","shop"): ink = DISPLAY,"#203040",-1
                     if min(width.max()*l,n*h)<pixel*1.25 and dye not in ("pane","panel"): continue
                     # Hardware travels with the leaf, lintels stay at the outer face.
                     inset = cut and (y<=0 or part.get("entry") and t+n/2<=head and t-n/2>=sill-.008 and abs(x)+l/2<=wide/2+.001)
@@ -470,7 +461,7 @@ def house(b,r,s,xy=(0,0),turn=0,z=0):
                     if abandoned and n*h<.04 and l>.9 and m<.05:
                         for a,c in zip(mid,u*width[:,None]*l):
                             b.tube(*ink,[(*(a+c*k),lo+t*h-.57*(1-4*k*k),.014) for k in np.linspace(-.5,.5,9)],4)
-                    else: b.boards(ink,mid,lo+t*h,u,v,width*l,m,n*h,look[1] if len(look)>1 else 0)
+                    else: b.boards(ink,mid,lo+t*h,u,v,width*l,m if m>pixel else 0,n*h,look[1] if len(look)>1 else 0)
             keep = ~occupied
             if keep.any():
                 u,v = along[keep],out[keep]
@@ -644,8 +635,8 @@ class Blocks:
         points[:,:,:2] = mid[:,None]+dx[:,:,None]*u[:,None]+(y*d)[:,None]*v[:,None]
         points[:,:,2] = z+dz
         # Glazing sits inside its surround. The back of a board is buried in the wall.
-        sides = QUADS[:1] if not d or ink[0]%16==PANE else QUADS
-        self.faces.append((points[:,sides].reshape(-1,4,3),*ink,self.dice))
+        sides = QUADS[:1] if not d or ink[0]%16 in (PANE,DISPLAY) else QUADS
+        self.faces.append((points[:,sides].reshape(-1,4,3),*ink[:2],ink[2] if len(ink)>2 else self.dice))
 
     def objects(self,part,at,u,v,lo,width,h):
         name = part["object"]
@@ -669,13 +660,8 @@ class Blocks:
         x,y,w,d,lo,hi,*look = np.array(self.boxes,"f4").reshape(-1,11).T
         xy = rect(2,2)[None]*np.stack((w,d),1)[:,None]*.5+np.stack((x,y),1)[:,None]
         v = np.concatenate([np.concatenate((xy,np.broadcast_to(z[:,None,None],(*xy.shape[:2],1))),2) for z in (lo,hi)],1)
-        q = QUADS
-        walls = v[:,q]
-        faces = [walls.reshape(-1,4,3)]
-        looks = [np.stack(look,1)]
-        repeats = [np.full(len(x),6)]
-        colors,counts = [],[]
-        units = []
+        faces = [v[:,QUADS].reshape(-1,4,3)]
+        colors,counts,units = [],[],[]
         for p,kind,paint,dice in self.faces:
             key,kind = divmod(kind,2**24) if kind>0 else (0,kind)
             if key: units.append((len(faces),self.units[key]))
@@ -683,10 +669,9 @@ class Blocks:
             if not isinstance(paint,str): dice = paint[3]
             colors.append((*dye(paint),dice,kind))
             counts.append(len(p))
-        looks.append(np.asarray(colors).reshape(-1,5))
-        repeats.append(np.asarray(counts,int))
+        looks = np.vstack((np.stack(look,1),np.asarray(colors).reshape(-1,5))).astype("f4")
         p = np.concatenate(faces,dtype="f4")
-        look = np.repeat(np.concatenate(looks,dtype="f4"),np.concatenate(repeats),0)
+        look = np.repeat(looks,np.r_[np.full(len(x),6),np.asarray(counts,int)],0)
         normal = np.cross(p[:,2]-p[:,0],p[:,3]-p[:,1])
         normal[~normal.any(1),2] = 1  # Coincident edges at a step still pass through normalisation on OpenGL.
         normal /= np.maximum(np.linalg.norm(normal,axis=1,keepdims=True),1e-8)
@@ -704,6 +689,7 @@ class Blocks:
         span = np.linalg.norm(p[wall,1]-p[wall,0],axis=1)
         finish[wall,:,4] = np.maximum(1,np.round(span/width))[:,None]*np.array([0,1,1,0])/1024
         kind = look[:,4].astype(int)%16
+        finish[(kind==ROAD)&(look[:,3]<0),:,4] = [-1,-1,1,1]  # Across a road that bends, from gutter to gutter.
         offsets = np.cumsum([len(q) for q in faces])
         for a,c in self.kept: finish[offsets[a]:offsets[c],:,5] *= -1
         finish[kind==GRASS,:,5] = -abs(finish[kind==GRASS,:,5])
@@ -716,11 +702,14 @@ class Blocks:
                 grid = np.pad(source.reshape(l,l,3),((1,1),(1,1),(0,0)),mode="edge")
                 v = sum(grid[i:i+l+1,j:j+l+1] for i in (0,1) for j in (0,1))*.25
                 dest[:] = np.stack((v[:-1,:-1],v[:-1,1:],v[1:,1:],v[1:,:-1]),2).reshape(dest.shape)
-        panes = (kind==PANE)|(kind==DOOR)
+        display = kind==DISPLAY
+        finish[display,:,5] += np.sign(finish[display,:,5])*(PANE-DISPLAY)/128
+        panes = (kind==PANE)|(kind==DOOR)|display
         finish[panes,:,3:5] = [[0,0],[0,1],[1,1],[1,0]]
         # A room keeps its light when a more distant wall drops a course of trim.
         finish[panes,:,3] += (2*np.floor((p[panes,:,0].mean(1)*13+p[panes,:,1].mean(1)*17+p[panes,:,2].mean(1)*7)%1024))[:,None]
-        timber = kind==TRIM
+        finish[display,:,3] -= 2048*look[display,3:4]  # Each negative bank of room numbers gives another shelf.
+        timber = ((kind==TRIM)|(((look[:,4].astype(int)>>7)&31)==10))&~(panes|wall)
         finish[timber,:,4] = (np.ptp(p[timber,:,2],axis=1)>np.linalg.norm(p[timber,1,:2]-p[timber,0,:2],axis=1))[:,None]
         for i,(a,c) in units:
             finish[offsets[i-1]:offsets[i],:,4] = a+4096*c
@@ -820,7 +809,6 @@ def posts(pitch,weather):
                           (x,y,5.7,.058),(x,y+.15,6.24,.055),(x,y+.58,6.55,.05),(x,y+2,6.63,.046)],5)
         a = ring(7,1)*[.31,.62]
         b.loft(TRIM,IRON,x,y+2,a,a*.58,6.54,6.71)
-        b.loft(LAMP,LIGHT,x,y+2,a*.08,a*.89,6.375,6.54)
     x,y = pitch/2-9,pitch/2-9.6
     b.tube(TRIM,IRON,[(x,y,.16,.19),(x,y,.48,.16),(x,y,4.96,.1),(x,y+.28,5.54,.09),
                       (x,y+1,5.91,.08),(x,y+13,5.81,.045)])
@@ -857,7 +845,8 @@ def park(b,r,x,y,width,color):
                 at = np.array([u,v])+a*([dx,dy]+r.uniform(-.085,.085,2))
                 b.grove.append((*at,.16+(b.street_z(at)[0] if b.street_z else 0),r.uniform(0,6.28),r.uniform(1.35,2.35),r.integers(3)))
             box(TRIM,IRON,x+i*1.84,y+j*1.84,.17,.17,.28,1.04)
-            box(LAMP,LIGHT,x+i*1.84,y+j*1.84,.16,.16,1.04,1.28)
+            pt = x+i*1.84,y+j*1.84
+            b.lights.append((*pt,1.04+(b.street_z(pt)[0] if b.street_z else 0),.16,.16,.24,0,5))
             box(TRIM,IRON,x+i*1.84,y+j*1.84,.2,.2,1.28,1.34)
             for e in (-.7,.7):
                 box(TRIM,IRON,u+e,y+j*1.23,.08,.54,.18,.62)
@@ -942,7 +931,7 @@ def view(lenses,key,eye,fov,pixels):
     # Recut after a move big enough to bring a different block into the foreground.
     lens = tuple(eye),2*np.tan(np.radians(fov*.5))/pixels
     old = lenses.get(key)
-    if old and np.linalg.norm(eye-old[0])<max(16,.42*abs(eye[2])) and .78<lens[1]/old[1]<1.28: return old
+    if old and (lenses.get("still") or np.linalg.norm(eye-old[0])<max(16,.42*abs(eye[2])) and .78<lens[1]/old[1]<1.28): return old
     lenses[key] = lens
     return lens
 
@@ -975,6 +964,9 @@ def landing(mesh,offset,turn,tile):
 
 def city(size=None,height=None,seed=0,traffic=1,wet=False,snow=False,square=False,blocks=None,town=None,ground=None,models=(),lens=None,state=None):
     rule = row(TOWNS,town)
+    # Local names replace the inherited shopfront as a whole, including its pictogram.
+    if isinstance(town,dict) and town.get("trades") and "rooms" not in town and rule.get("rooms"):
+        rule["rooms"] = ["shop",*rule["rooms"][1:]]
     if state:
         if state.get("garland") and state["years"]>=0:
             if town is None: rule.update(TOWNS["city"])
@@ -1313,7 +1305,7 @@ def plots(b,s,lines,edits,ground,seed,size):
     if not grid and not gates:
         gates = {k:np.asarray(p[-1][:2] if np.any(p[-1][:2]) else p[0][:2]) for k,p in lines.items()}
     if gates: exits = cKDTree(list(gates.values()))
-    approaches = set()
+    approaches,banks = {},[]
     climb = s.get("grade",.14)
     if climb<=0: raise ValueError("Give a positive grade, such as .08 for an eight percent climb")
     if (surveyed or not ground) and gates:
@@ -1325,7 +1317,7 @@ def plots(b,s,lines,edits,ground,seed,size):
             run = max(1250,4*size)
             lines[label] = (way_out(p,floor,s.get("water",-np.inf),run,climb,grid) if ground or field_fn or s.get("relief") or s.get("incline")
                             else [p,p+norm(p)*run])
-            approaches.add(label)
+            approaches[label] = None
 
     tree = cKDTree(plan)
     raw = world[top[first],2] if ground else floor(plan)
@@ -1343,14 +1335,16 @@ def plots(b,s,lines,edits,ground,seed,size):
                     excess = slope-np.clip(slope,-.11*np.diff(axis)[:,None],.11*np.diff(axis)[:,None])
                     v += np.diff(excess,axis=0,prepend=0,append=0)*.5
             b.street_z = RegularGridInterpolator((axis,axis),np.maximum(knots.T,s.get("water",-np.inf)+.7),bounds_error=False,fill_value=None)
-        if surveyed:
+        if surveyed or len(b.centers)>4:
             # Leave the expensive corners of the survey unbuilt. A through street
             # still needs a bank on the way to each gate.
             pitch = b.roads[1]-b.roads[0]
             axis = b.roads[:-1]+pitch/2
             centres = np.array(np.meshgrid(axis,axis)).reshape(2,-1).T
-            site = floor.at(centres)
-            cost = np.linalg.norm(centres,axis=1)/size+site["slope"]/130+.08*site["dampness"]
+            cost = np.linalg.norm(centres,axis=1)/size
+            if surveyed:
+                site = floor.at(centres)
+                cost += site["slope"]/130+.08*site["dampness"]
             cost += np.random.default_rng(seed).uniform(-.064,.064,len(cost))
             keep = (cost<.5)|(abs(centres).min(1)<pitch*.6)
             if edits:
@@ -1402,8 +1396,7 @@ def plots(b,s,lines,edits,ground,seed,size):
     if not isinstance(styles,list): styles = [styles]
     for i,(name,points) in enumerate(lines.items()):
         outside = name in approaches
-        width = widths.get(name,s.get("width",6))
-        walk = s.get("kerb",1.35)
+        width,walk = widths.get(name,s.get("width",6)),s.get("kerb",1.35)
         if outside: width = min(width,4.8)
         elif grid: width,walk = 1,0
         if growing: walk = s.get("kerb",min(.94,width*.16))
@@ -1471,7 +1464,7 @@ def plots(b,s,lines,edits,ground,seed,size):
             q[:,2] += up
             return q
         def band(a,c,color,kind=ROOF):
-            b.faces.append((np.stack((a[:-1],a[1:],c[1:],c[:-1]),1),kind,color,b.dice))
+            b.faces.append((np.stack((a[:-1],a[1:],c[1:],c[:-1]),1),kind,color,-half if kind%16==ROAD else b.dice))
         level = .018 if canal else .098
         wear = (round(max(s.get("age",0),s.get("abandoned",0))*15)<<12)+(round(max(s.get("grown",0),s.get("abandoned",0))*15)<<20)
         pave = TRIM+128*2+wear
@@ -1500,21 +1493,19 @@ def plots(b,s,lines,edits,ground,seed,size):
         if outside:
             # Where the rock clears a lorry, keep the hill and line the bore.
             deep = z>path[:,2]+5.6
+            approaches[name] = np.vstack((a[~deep],c[~deep]))
             if deep.any():
                 for q,t in ((edge(-half,0),edge(-half,4.7)),(edge(-half,4.7),edge(half,4.7)),(edge(half,4.7),edge(half,0))):
                     shell = np.stack((q[:-1],q[1:],t[1:],t[:-1]),1)
                     b.faces.append((shell[deep[:-1]|deep[1:]],pave,"#70685d",b.dice))
-            r = np.random.default_rng([seed,i])
-            last = None
+            r,last = np.random.default_rng([seed,i]),None
             for k in np.searchsorted(samples,np.arange(8,min(210,length),32)):
                 if deep[k]:
                     last = None
                     continue
-                pt = path[k,:2]+left[k]*(half+.56)
-                h = path[k,2]
+                pt,h = path[k,:2]+left[k]*(half+.56),path[k,2]
                 b.box(TRIM,"#755640",*pt,.16,.16,h-1,h+5)
-                if s.get("lamps",grid):
-                    b.box(LAMP,LIGHT,*pt,.31,.31,h+4.84,h+5.2)
+                if s.get("lamps",grid): b.lights.append((*pt,h+4.84,.31,.31,.36,0,5))
                 if last is not None:
                     line = [(*((1-t)*last+t*pt),4.88+(1-t)*base+t*h-2.4*t*(1-t),.024) for t in np.linspace(0,1,8)]
                     b.tube(TRIM,IRON,line,3)
@@ -1526,6 +1517,7 @@ def plots(b,s,lines,edits,ground,seed,size):
                 bank[:,2] = np.clip(floor(bank)-.18,rim[:,2]-2.2,rim[:,2]+2)
                 bank[path[:,2]-z>2] = rim[path[:,2]-z>2]-[0,0,.48]
                 band(rim[::sign],bank[::sign],"#77703e",GRASS)
+                if not ground: banks.append(b.faces[-1][0])
                 for k in np.searchsorted(samples,np.cumsum(r.uniform(16,43,round(size**.5)))):
                     if k>=len(path) or r.random()>np.exp(-samples[k]/66): continue
                     if abs(z[k]-path[k,2])>1.8: continue
@@ -1555,6 +1547,7 @@ def plots(b,s,lines,edits,ground,seed,size):
         b.tracks.append((name,samples,edge(0,level+.012),left))
         count = int(length/15) if grid else s.get("plots",int(length/step))
         for sign in ((-1,) if grid else (-1,1)):
+            previous = None
             near,far = sign*half,sign*(half+walk)
             if walk:
                 # End the kerb at the mouth of a crossing.
@@ -1639,6 +1632,7 @@ def plots(b,s,lines,edits,ground,seed,size):
                 civic = growing and hall and not change and np.linalg.norm(mid[:2]-s["centre"])<step*2 and style!=""
                 if civic: style,height = hall,None
                 rule = design({**row(STYLES,style),**fields_},r,height)
+                rule["lot"] = seed+i+j+sign
                 if growing and not civic: rule.setdefault("density",min(1,dense))
                 if s.get("trades") and not (grid or civic or change): rule.setdefault("trade",.18+.52*rule.get("density",.9))
                 variation = s.get("variation",.17)
@@ -1772,11 +1766,13 @@ def plots(b,s,lines,edits,ground,seed,size):
                 if s.get("trees",grid) and j%2==0:
                     b.trees.append((*post,z,r.random()*6,r.uniform(.74,1.28),0))
                 elif s.get("lamps"):
-                    if rule.get("technology",0) and abs(hi-lo)>2:
-                        end = center-away*d/2+u*w*.38
-                        b.tube(TRIM,IRON,[(*(post+(end-post)*f),z+3.3-f*1.5*(1-f),.019) for f in np.linspace(0,1,7)],4)
+                    if rule.get("technology",0) and previous is not None and np.linalg.norm(post-previous[:2])<2*step:
+                        line = np.linspace(previous,[*post,z+4.04],10)
+                        line[:,2] -= np.sin(np.linspace(0,np.pi,len(line)))*.47
+                        b.tube(TRIM,IRON,[(*pt,.021) for pt in line],4)
+                    previous = [*post,z+4.04]
                     b.box(TRIM,IRON,*post,.115,.115,z,z+3.48)
-                    b.box(LAMP,LIGHT,*post,.33,.33,z+3.47,z+3.98)
+                    b.lights.append((*post,z+3.47,.33,.33,.51,0,5))
                     b.box(TRIM,IRON,*post,.47,.47,z+3.98,z+4.08)
     if surveyed and "water" in s and s.get("shore"):
         # Follow the actual waterline, including stretches with no street at the edge.
@@ -1870,6 +1866,22 @@ def plots(b,s,lines,edits,ground,seed,size):
         outside = (abs(plan).max(1)>side-6).reshape(l,l)
         bed = np.where(outside,np.where(taken,grade,raw).reshape(l,l),bed)
         if grid: bed = np.where(taken,grade,bed.ravel())
+        if approaches:
+            # Far out, a bank may span the entire road. Cut the triangle the lens
+            # sees, including its diagonal, instead of sampling the hill again.
+            tracks = np.vstack(list(approaches.values()))
+            def surface_at(xy):
+                cell = np.clip(np.searchsorted(span,xy),1,l-1)-1
+                x,y = np.clip((xy-span[cell])/(span[cell+1]-span[cell]),0,1).T
+                corners = (cell@[1,l])[:,None]+[0,1,l+1,l]
+                weights = np.stack((1-np.maximum(x,y),np.maximum(x-y,0),np.minimum(x,y),np.maximum(y-x,0)),1)
+                return corners,(bed.ravel()[corners]*weights).sum(1)
+            corners,h = surface_at(tracks[:,:2])
+            np.minimum.at(bed.ravel(),corners,bed.ravel()[corners]-np.maximum(0,h-tracks[:,2]+.16)[:,None])
+            for bank_ in banks:
+                edge = bank_[:,2:]
+                z = surface_at(edge[:,:,:2].reshape(-1,2))[1].reshape(-1,2)
+                edge[:,:,2] = np.clip(z-.17,edge[:,:,2]-3,edge[:,:,2]+1.5)
         land = np.column_stack((plan,bed.ravel())).reshape(l,l,3)
         surface = np.stack((land[:-1,:-1],land[:-1,1:],land[1:,1:],land[1:,:-1]),2)
         # Fields follow the folds of the land. The worn tracks continue between them.
@@ -1902,13 +1914,13 @@ def plots(b,s,lines,edits,ground,seed,size):
             for point in surface[fringe,0]: b.trees.append((*point,r.random()*6,r.uniform(.76,1.7),0))
 
         if approaches:
-            tracks = np.vstack([lines[name] for name in sorted(approaches)])
+            tracks = tracks[:,:2]
             b.reserve = np.vstack((b.reserve[0],tracks)),b.reserve[1]
             trail = cKDTree(tracks).query(q)[0]
             b.field += (dye("#a7906d")-b.field)*np.clip(3.2-trail*.95,0,1)[:,None]
-            free &= trail>2
         if bank.get("pieces"):
             free |= np.ptp(surface[:,:,2],axis=1)>.57
+            if approaches: free &= trail>2
             tri = surface[free][:,[0,1,2,0,2,3]]
         if "water" in s: b.box(WATER,"#205565",0,0,side*26,side*26,s["water"]-.1,s["water"])
     if bank.get("pieces") and tri.size:
@@ -1989,15 +2001,20 @@ def streets(size,height,seed,traffic,wet,snow,square,changes,settlement,ground,m
     mesh = b.mesh(weather)
     mesh.land = settle(b.land) if ground and not callable(ground) else None
     mesh.origin,mesh.street_z = origin,b.street_z
-    fires = [(x,y,lo-.12,5,LIGHT) for x,y,w,d,lo,hi,*_,kind in b.boxes if kind==LAMP]
-    if s.get("lamps",True):
-        for x,y,_,a in b.posts:
-            for u in (-pitch/6,pitch/6):
-                q = [x,y]+np.array([u,pitch/2-6.69])@np.array([[np.cos(a),np.sin(a)],[-np.sin(a),np.cos(a)]])
-                fires.append((*q,6.18+(b.street_z(q)[0] if b.street_z else 0),15,LIGHT))
-    fires.extend(b.lights)
-    mesh.fires = np.array([f[:4] for f in fires])
-    mesh.inks = np.array([tint(f[4]) for f in fires])
+    for x,y,_,a in b.posts if s.get("lamps",True) else ():
+        for u in (-pitch/6,pitch/6):
+            q = [x,y]+np.array([u,pitch/2-6.69])@np.array([[np.cos(a),np.sin(a)],[-np.sin(a),np.cos(a)]])
+            b.lights.append((*q,6.375+(b.street_z(q)[0] if b.street_z else 0),.41,.81,.165,a,15))
+    # Film samples glowing glass in its light tree. A second point source at each
+    # sign or lantern would also trace every one of them in the wet mirror.
+    if b.lights:
+        from .scene import _bulb
+        lamps = np.array(b.lights)
+        w,d,h,a,power = lamps[:,3:].T
+        flux = power/(.14*(w*d+d*h+h*w))
+        bulbs = Swarm(_bulb("box"),lamps[:,:3],turns([0,0,1],a),lamps[:,3:6],LIGHT,flux)
+        bulbs.dimmer = dusk
+        b.street.append(("lanterns",bulbs))
     mesh.roads,mesh.pitch,mesh.centers = roads,pitch,centers
     if s.get("years",0)<0:
         routes_ = [q for _,_,q,_ in b.tracks] if lines else [
@@ -2162,26 +2179,9 @@ def wild(scene,host,t,name,years,daylight):
         scene.objects.append(part)
 
 
-def streetlights(scene,host,eye,fov,pixels=1080):
-    sun,fires = scene.sun,host.mesh.fires
-    dusk = 1-np.clip((sun.direction[2]-.02)/.18,0,1)*np.clip((sun.power-.18)/.94,0,1)
-    strength = dusk*getattr(scene,"world",{}).get("lights",1)
-    if strength<=0: return
-    # Beyond the range of individual pools the street already carries their light.
-    lamps = scene.lamps = getattr(scene,"lamps",[])
-    points = fires[:,:3]@host.transform.T+host.position
-    distance = np.linalg.norm(points-eye,axis=1)
-    footprint = distance*(2*np.tan(np.radians(fov/2))/pixels)
-    power = fires[:,3]*strength*np.clip(2-footprint/.027,0,1)
-    # Cull subpixel pools before the portable buffer's 64 source limit.
-    order = np.argsort(-power/(1+distance**2))[:max(0,64-len(lamps))]
-    keep = order[power[order]>0]
-    lights = np.zeros((len(keep),4,4))
-    lights[:,0,:3] = lights[:,1,:3] = points[keep]
-    lights[:,0,3] = .34
-    lights[:,2,:3] = host.mesh.inks[keep]*power[keep,None]
-    lights[:,3,:3],lights[:,3,3] = -norm(host.transform[:,2]),np.cos(np.radians(76))
-    lamps.extend(lights)
+def dusk(scene):
+    sun = scene.sun
+    return (1-np.clip((sun.direction[2]-.02)/.18,0,1)*np.clip((sun.power-.18)/.94,0,1))*getattr(scene,"world",{}).get("lights",1)
 
 
 def drive(scene,host,t,name,seed,eye,fov):
@@ -2191,20 +2191,18 @@ def drive(scene,host,t,name,seed,eye,fov):
     host.block,host.corner,host.lane,host.pitch,host.plan = town.block,town.corner,town.lane,town.pitch,town.plan
     scene.towns = {**getattr(scene,"towns",{}),name:town}
     daylight = bool(getattr(scene,"daylight",0))
-    if not daylight and scene.fog==.009:
-        scene.fog = .00068
+    if not daylight and scene.fog==.009: scene.fog = .00068
     lost = max(0,-getattr(scene,"world",{}).get("years",0))
     if mesh.wet and scene.reflection_z is None:
         scene.reflection_z = float(host.position[2]+(.098 if mesh.lines else 0))
-    if daylight and mesh.fires.size and not lost:
-        if hasattr(scene,"streetlights"): scene.streetlights.append(host)
-        else: streetlights(scene,host,eye,fov)
+    moved = np.any(host.position) or not np.array_equal(host.transform,np.eye(3))
     for label,group in mesh.street:
         part = copy(group)
         if daylight: part.traced = True
-        moved = np.any(host.position) or not np.array_equal(host.transform,np.eye(3))
-        if moved or host.material.tag or not host.casts_shadow:
+        dimmer = getattr(group,"dimmer",None)
+        if moved or host.material.tag or not host.casts_shadow or dimmer:
             part.records = group.records.copy()
+            if dimmer: part.records[:,19] *= dimmer(scene)
             part.records[:,23] = host.material.tag
             part.records[:,27] = 0 if host.casts_shadow else -1
         if moved:
@@ -2217,9 +2215,7 @@ def drive(scene,host,t,name,seed,eye,fov):
         scene.objects.append(part)
     if lost and hasattr(mesh,"wild"): wild(scene,host,t,name,lost,daylight)
     hang(scene,host,t,name)
-    town.traffic = []
-    first = len(scene.objects)
-    foot = host
+    town.traffic,first,foot = [],len(scene.objects),host
     if hasattr(mesh,"pavement"):
         foot = copy(host)
         foot.mesh = mesh.pavement

@@ -611,7 +611,8 @@ class Stage:
         Height in metres, weight in kg, size in cm around. Use body for measured fields in cm. See describe body.
         Give grip={"l":"cup","r":"open"} or turn a joint with pose={"head":[0,0,24]}. Attach with on="hand_l" and offset in cm.
         Cut a dress with wear={"length":98,"flare":17,"pleats":9}. For shoes give shoe, sole and heel in cm.
-        Try wear="a long raincoat, too big, soaked" or {"like":"coat","wet":1,"made":"linen"}. See describe wear raincoat.
+        Try wear="a long raincoat, too big, soaked" or {"like":"coat","wet":1,"made":"nylon"}. See describe wear raincoat.
+        Give made={"weave":1.3,"stiff":.28,"weight":1.1} or {"like":"denim","wear":.6}. See describe fabric denim.
         Wrap a sleeve with wear={"panels":[{"around":["lowerarm_l","hand_l"],"gathers":[0.8]}]}. Use hang=1 for a straight fall.
         Hang a flat panel with wear={"panels":[{"path":[[-16,9,136],[16,9,136]],"length":80}]}. See describe wear mantle.
         Give outline rows [drop,left,right] in cm. Use sew={"right":"join"} and sew={"left":"join"} on two panels.
@@ -682,6 +683,7 @@ class Stage:
         """s.land("fjord"); s.city(town="harbour")
         Try town={"like":"mine","trades":["IRON","SALT"]} or town={"reasons":{"kiln":[0,0]},"hall":"barn"}.
         Try town="neon" after s.world(hour=19,wet=1). Change density, trade, climate, wealth, above, technology, law and years.
+        Try rooms=[["tea","books"],"flat"] in town. A room takes shelves, stock, sign and blade. A blade takes tubes and fault.
         Grade is the rise per metre of road out of town. Try .08. Give rooms from the street up or describe room workshop.
         Ground defaults to the last land. Give its name, the mesh or a function of x and y.
         Describe town harbour to copy the row, object city for fields and flow cart for traffic.
@@ -819,7 +821,6 @@ class Script:
     def frame(self, time, raw=False, *, calls=None):
         stage = Stage(time, self.data["duration"])
         stage.lenses = self.sites.setdefault("lenses",{})
-        stage.scene.streetlights = []
         stage.pixels = getattr(self,"piece_detail",None) or 1080
         if calls is not None:
             stage.meshes = calls
@@ -832,7 +833,8 @@ class Script:
                     eyes = []
                     for t in np.linspace(0,stage.duration,2+int(stage.duration*2)):
                         sample = Stage(t,stage.duration)
-                        sample.lenses,sample.pixels = stage.lenses,stage.pixels
+                        # Only the eye is wanted here. Keep every town and hill as this frame cut it.
+                        sample.lenses,sample.pixels = {**stage.lenses,"still":True},stage.pixels
                         self.build(sample,t)
                         eyes.append(tuple(sample.view.eye))
                         if sample.flight:
@@ -840,9 +842,6 @@ class Script:
                             break
                     self.sites["route"] = tuple(p for i,p in enumerate(eyes) if not i or p!=eyes[i-1])
                 if not self.data.get("cuts"): stage.scene.plant_eyes = self.sites.get("route")
-                if hosts:=getattr(stage.scene,"streetlights",()):
-                    from .urban import streetlights
-                    for host in hosts: streetlights(stage.scene,host,stage.view.eye,stage.view.fov,stage.pixels)
                 if hasattr(stage.scene,"drivers"):
                     from .traffic import reserve
                     reserve(stage.scene)

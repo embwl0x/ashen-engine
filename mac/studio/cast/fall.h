@@ -70,19 +70,11 @@ static void fall(float4 *state, const float4 *cut, const float4 *links, const fl
                             float4 x=body[a*stride+j]*(1-u)+body[b*stride+j]*u;
                             float4 y=body[a*stride+j+1]*(1-u)+body[b*stride+j+1]*u;
                             float4 h=y-x, d=p-x;
-                            // Support on the side the pattern was put on. A fast knee must
-                            // never send two ends of the same thread to opposite sides.
-                            if (cut[i][3]<0) d=fit[a*count+i]*(1-u)+fit[b*count+i]*u-x;
                             float t=(d[0]*h[0]+d[1]*h[1]+d[2]*h[2])/(h[0]*h[0]+h[1]*h[1]+h[2]*h[2]+1.e-10f);
                             d-=h*min(1.f,max(0.f,t));
-                            float r=abs(cut[i][3])-d[3];
+                            float r=cut[i][3]-d[3];
                             float len=sqrt(d[0]*d[0]+d[1]*d[1]+d[2]*d[2]+1.e-12f);
-                            if (cut[i][3]<0) {
-                                float4 shift=p-(fit[a*count+i]*(1-u)+fit[b*count+i]*u);
-                                float reach=len+(shift[0]*d[0]+shift[1]*d[1]+shift[2]*d[2])/len;
-                                d[3]=0;
-                                p+=d*(max(0.f,r-reach)/len);
-                            } else if (len<r) { d[3]=0; p+=d*(r/len-1); }
+                            if (len<r) { d[3]=0; p+=d*(r/len-1); }
                         }
                         p[2]=max(p[2],sizes[1][0]);
                     }
