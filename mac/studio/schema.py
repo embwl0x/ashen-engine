@@ -432,13 +432,16 @@ LEAF = {"anyOf":[{"type":"string"},{"type":"object","properties":{"outline":arra
 BUD = dict(whorl={"type":"integer","minimum":1,"description":"Leaves at one bud. Try 1 for alternate or 2 for opposite."},
            divergence={"type":"number","description":"Degrees to turn between buds. Try 180 for two ranks or 137.51 for a spiral."})
 LEVEL = {"type":"object","properties":{**BUD,"heads":{**UNIT,"description":"Share of ribbons with seed heads."},"parent":number(-1,2147483647,"integer"),"count":number(1,2147483647,"integer"),
+         "blade":{**POSITIVE,"description":"Scale each leaf in a spray up close. Try .28 for fine needles."},
+         "crown":{"type":"boolean","description":"Sample limb length from the lowest branch to the highest."},
          "flare":{**POSITIVE,"description":"Widen the foot into the soil. Try 1."},"loss":{**UNIT,"description":"Chance of shortened growth, strongest low down."},
          "hang":{**POSITIVE,"description":"Hanging length in heights."},"sprays":number(0,2147483647,"integer"),
          "at":{"anyOf":[UNIT,array(UNIT,2,2)],"description":"A fraction or two ends along the parent."},"color":HEX},
          "description":"Parent from zero or -1 for ground, turn and angle in degrees, length and taper as numbers or samples, radius, light, gravity, bend, twist, wander, steps, sides. Give organ a name or an object and size. Sprays count buds along a shoot, pairs make fronds and ring repeats petals at the tip. Lengths in heights."}
 GROW = {"type":"object","properties":{**BUD,**dict.fromkeys(("height","spread","leaf_size"),{"type":"number","minimum":0}),"branching":{"type":"integer","minimum":1},"fill":{"type":"boolean"},"like":choice(*KINDS),"levels":array(LEVEL,1,2147483647),
         "evergreen":UNIT,"autumn":HEX,"footprint":METRES,"shelter":either("Favour hollows and thin the stand near the upper height.",{"type":"boolean"},number(0,1,"integer")),"leaf":LEAF,"made":MATERIAL["made"],"bark":HEX,"color":HEX,"colors":array(HEX,1,2147483647),"season":UNIT,
-        "body":{"type":"object","description":"Profile pairs [height,radius], cut around each ring, fractures for split faces, lean, oval, lay in degrees, ribs, layers, wear, flat, chips, metal."}},
+        "body":{"type":"object","properties":{"fractures":{"type":"integer","minimum":0},"wear":POSITIVE,"oval":POSITIVE},
+                "description":"Stone splits on fractures and wears round from 0 to 1. Or give profile pairs [height,radius]. Try cut, lean, oval, lay in degrees, ribs, layers, flat, chips or metal."}},
         "description":"Start with like or write levels from the root out. Height in metres, trunk, spread and leaf_size in heights, branching counts limbs. Bark and color are hex. Give a body for stone."}
 PLANT = {**BUD,"kind":{"anyOf":[choice(*KINDS),GROW],"description":"Describe a plant name for the whole row, or give a row of your own."},
          "trunk":number(.0001,2), "branching":number(1,2147483647,"integer"), "spread":number(.001,10),
@@ -465,7 +468,7 @@ COVER = {**record({"on":{"type":"string"},"count":number(1,2147483647,"integer")
 MOTORS = ("car","taxi","van","bus")
 PAIR = array({"type":"number"},2,2)
 FORM = record(dict(water={"type":"number","description":"Water level in metres from the slope before the cut. Try height=-.6 and water=-.15."},at=PAIR,path=series(PAIR,2),profile=series(PAIR,2),mix={"type":"boolean"},below={"type":"boolean","description":"Shape the underside above base."},radius=POSITIVE,height={"type":"number"},bend={"type":"number"}))
-LAND = either("Try alps, brook or a row. Describe land brook for a stream bed in metres.",WORD,record(dict(like=WORD,
+LAND = either("Try alps, brook, falls or a row. Describe land brook for a stream bed in metres.",WORD,record(dict(like=WORD,
     **dict.fromkeys("base reach scale relief angle rough rain ice frost wind trees snow sea step spacing detail rise rivers".split(),{"type":"number"}),
     rock=HEX,grass=HEX,wood=HEX,forest=either("A plant or false",WORD,GROW,{"type":"boolean","enum":[False]}),
     forms=series(FORM),trail=TRAIL,route=series(array({"type":"number"},3,3),1),

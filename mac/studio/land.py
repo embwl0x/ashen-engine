@@ -21,6 +21,9 @@ LANDS = {k:BASE|v for k,v in {
     "brook":dict(scale=14,reach=100,relief=.32,forest=False,frost=.05,rock="#75604d",grass="#81914e",
                  forms=[dict(path=[[0,-140],[.25,-3],[0,1],[-1,4],[1,9],[0,140]],radius=1.64,
                         profile=[[0,1],[.54,.9],[.86,.24],[1,0]],height=-.57,water=-.16)]),
+    "falls":dict(scale=53,reach=250,relief=4,center=[0,0],forest=False,frost=.03,sea=2.7,
+                 forms=[dict(path=[[-270,1],[-22,4],[-9,3],[-5,1],[0,0],[6,1],[15,-3],[270,1]],radius=12,height=30,profile=[[-.071,1],[.067,0]]),
+                        dict(path=[[0,-260],[0,1],[2,14],[0,270]],radius=6,height=-1.86,water=-.32,profile=[[0,1],[.54,.9],[1,0]])]),
     "alps":dict(ice=.94,relief=2460,snow=1230,rough=.68,rock="#756e68",forms=[TROUGH]),
     "arch":dict(scale=32,reach=310,center=[0,0],relief=3.2,sea=5,forest=False,base=4.5,step=3.8,rough=1.1,trees=-1,
                 forms=[dict(at=[0,0],radius=21,height=21,bend=.78,profile=[[0,.9],[.35,1],[.65,.84],[1,0]]),
@@ -370,6 +373,10 @@ def survey(key,seed,n,center,fn,picture):
                 u,v = np.cos(angle),np.sin(angle)
                 lip = maximum(water,falls,np.arange(count+1))[falls]
                 drop = np.where(falls,lip-water+.025,0)
+                if drop.max()>.16*scale:
+                    i,j = np.unravel_index(drop.argmax(),drop.shape)
+                    d = 1.52*drop[i,j]
+                    mesh.outlook = ((x[i,j]+d*u[i,j],y[i,j]+d*v[i,j],water[i,j]+.12*d),(x[i,j],y[i,j],water[i,j]+.31*d))
                 flight = np.sqrt(drop/4.905)
                 push = xyz(u,v,0)*(flight*np.clip(slope-.9,0,1))[...,None]
                 points += push
