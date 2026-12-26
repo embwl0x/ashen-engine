@@ -655,11 +655,11 @@ def render(shot, action, args, revision, *, renderer_type=Renderer, writer=strea
     name = getattr(shot, "name", None)
     if name:
         report["name"] = name
-    with (Live(keep=revision == "0"*20, doing=action, folder=str(directory), name=name, width=w, height=h, frames=frames, fps=fps,
+    with (Machine() as machine,
+          Live(keep=revision == "0"*20, doing=action, folder=str(directory), name=name, width=w, height=h, frames=frames, fps=fps,
                revision=revision, at=at, geometry=plan["geometry"]) as live,
           Drawing(shot, plan, settings, (w, h), size, action=action, report=report, reusable=reusable, running=action == "render",
-                  renderer_type=renderer_type) as draw,
-          Machine() as machine):
+                  renderer_type=renderer_type) as draw):
         def drawn_at(times):
             for pixels in draw.pictures(times):
                 live.notice(pixels)
@@ -671,7 +671,7 @@ def render(shot, action, args, revision, *, renderer_type=Renderer, writer=strea
             with closing(drawn_at([i/fps for i in range(count)])) as ready:
                 writer(dest, lambda t: lambda: next(ready), count, fps, w, h, hdr=settings.get("hdr", False),
                        **({"hevc": True} if codec == "hevc" else {}))
-            report["machine"], weather = machine.told(), draw.weather
+            weather = draw.weather
             report.update(frames=count, fps=fps, seconds=count/fps, codec=codec)
             if weather and not custom and audio_args.get("soundtrack")!="off":
                 music = sound.outdoors(music,weather,count/fps)
@@ -679,7 +679,7 @@ def render(shot, action, args, revision, *, renderer_type=Renderer, writer=strea
             if music or custom:
                 scored = directory/("scored"+dest.suffix)
                 # Keep a usable movie and receipt if an optional soundtrack fails.
-                report.update(file=str(dest), elapsed=round(perf_counter()-start, 3))
+                report.update(file=str(dest), machine=machine.told(), elapsed=round(perf_counter()-start, 3))
                 (directory/"receipt.json").write_text(json.dumps(report, indent=2)+"\n")
                 live.say(doing="sound", left=None)
                 try:
@@ -720,9 +720,7 @@ def render(shot, action, args, revision, *, renderer_type=Renderer, writer=strea
             report["framing"] = draw.framed[at]
             report["at"] = at
             report["luma_5_50_95"] = levels(pixels)
-        if action != "render":
-            report["machine"] = machine.told()
-    report.update(file=str(dest), take=directory.name, elapsed=round(perf_counter()-start, 3))
+    report.update(file=str(dest), take=directory.name, machine=machine.told(), elapsed=round(perf_counter()-start, 3))
     receipt = directory/"receipt.json"
     receipt.write_text(json.dumps(report, indent=2)+"\n")
     result = {k: report[k] for k in ("revision","take","file","elapsed","frames","fps","audio","luma_5_50_95","times")

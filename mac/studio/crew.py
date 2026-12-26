@@ -54,8 +54,9 @@ class Work:
         return ()
 
 
-def answers(work, items, numbers):
-    """The number of each item, how it ended and what it gave, in order."""
+def answers(work, items, more):
+    """The number of each item, how it ended and what it gave, in order. more(wait) gives the next number, or None: for now if
+    it was not to wait, and otherwise for good. So whatever comes next is begun while the last is still under way."""
     begun = deque()
 
     def oldest():
@@ -64,11 +65,11 @@ def answers(work, items, numbers):
             try: return k, DONE, finish()
             except Exception as problem: wrong = problem
         return k, FAILED, wrong
-    for k in numbers:
-        if len(begun) == work.ahead: yield oldest()
+    while (k := more(not begun)) is not None or begun:
+        if k is None or len(begun) == work.ahead: yield oldest()
+        if k is None: continue
         try: begun.append((k, work.start(items[k]), None))
         except Exception as problem: begun.append((k, None, problem))
-    while begun: yield oldest()
 
 
 def bulk(result):
@@ -83,30 +84,38 @@ def serve(link, life):
     signal.signal(signal.SIGINT, signal.SIG_IGN)
     os.nice(10)                                                  # windows and whoever asked come first
     threading.Thread(target=lambda: (os.read(life, 1), os._exit(1)), daemon=True).start()     # who asked is gone
-    work, items, cpu = None, (), 0.
-    while True:
-        try:
-            word, *more = hear(link, mmap.ACCESS_READ)
-            if word == "begin":
-                for one in more[0]: one()
-            elif word == "work":
-                work, items = more
-                work.open()
-            elif word == "rest":
-                work.close()
-                work, items = None, ()
-            else:
-                batch, since = [], monotonic()
-                for k, state, answer in answers(work, items, range(*more)):
-                    batch.append((k, state, answer if state is DONE else None))
-                    if k == more[1]-1 or monotonic()-since > .05 or bulk(answer) > 1 << 20:
-                        before, cpu = cpu, process_time()
-                        say(link, "made", batch, monotonic()-since, cpu-before, work.chip(), weight())
-                        batch, since = [], monotonic()
-        except (EOFError, ConnectionError):
-            return
-        except Exception as wrong:
-            return say(link, "cannot", f"{type(wrong).__name__}: {wrong}")
+    orders, cpu = deque(), 0.
+
+    def more(wait):
+        """The next item that was ordered, after a look for new orders."""
+        while (wait and not orders) or select.select([link], [], [], 0)[0]:
+            word, *what = hear(link)
+            if word == "rest": return None
+            orders.append(range(*what))
+        if not orders: return None
+        k, orders[0] = orders[0][0], orders[0][1:]
+        if not orders[0]:
+            orders.popleft()
+            lasts.add(k)
+        return k
+    try:
+        for one in hear(link)[1]: one()
+        while True:
+            _, work, items = hear(link, mmap.ACCESS_READ)
+            work.open()
+            batch, lasts, since = [], set(), monotonic()
+            for k, state, answer in answers(work, items, more):
+                batch.append((k, state, answer if state is DONE else None))
+                if k in lasts or monotonic()-since > .05 or bulk(answer) > 1 << 20:
+                    before, cpu = cpu, process_time()
+                    say(link, "made", batch, monotonic()-since, cpu-before, work.chip(), weight())
+                    batch, since = [], monotonic()
+            work.close()
+            del work, items
+    except (EOFError, ConnectionError):
+        return
+    except Exception as wrong:
+        say(link, "cannot", f"{type(wrong).__name__}: {wrong}")
 
 
 @cache
@@ -133,7 +142,7 @@ class Helper:
         self.seat, self.spoke = seat, monotonic()
         self.owes = self.last = self.count = self.holds = 0      # items without an answer, those of the last order, those it was timed for, bytes
         self.busy = 0.
-        socket.send_fds(self.link, [packed[0]], [packed[1]])
+        socket.send_fds(self.link, [b"."], [packed])
 
     def leave(self):
         """Give the core back."""
@@ -218,9 +227,10 @@ class Foreman(threading.Thread):
             h = helper()
             h.take(core, self.packed)
             self.crew.append(h)
-        except OSError:                                          # one less, and no second try
+        except Exception as wrong:                               # one less, and no second try
             h.end() if h else os.close(core)
             self.most = n
+            if not isinstance(wrong, OSError): raise
         self.table.workers = 1+len(self.crew)
 
     def order(self):
@@ -241,7 +251,7 @@ class Foreman(threading.Thread):
         for h in [h for h in self.crew if h.link in ready]:
             try:
                 word, *more = hear(h.link)
-            except Exception:
+            except (EOFError, ConnectionError):                  # it is gone
                 self.most = len(self.crew)-1
                 self.part(h)
                 continue
@@ -286,6 +296,7 @@ class Job:
         self.work, self.items = work if isinstance(work, Work) else Work(work), items
         self.table, self.flowing = Table(len(items)), flowing
         self.made = self.foreman = self.packed = None
+        self.run = ()                                            # items this side has claimed and not begun
         self.asked = inside or len(items) < 2                    # for help, which happens once
         self.count, self.wall = known                            # items timed here, and the seconds they took
         self.cpu, self.chip, self.built = self.wall, 0., 0.      # on this core, on the chip, and for what all of them need
@@ -298,12 +309,15 @@ class Job:
         """Seconds of an item that others could take over. While the chip works, or something else is waited for, nobody can."""
         return min(self.cpu, max(0., self.wall-self.chip))/self.count
 
-    def mine(self):
-        while run := self.table.claim(self, self.pace()): yield from run
+    def mine(self, wait):
+        self.run = self.run or self.table.claim(self, self.pace())
+        if self.run:
+            k, self.run = self.run[0], self.run[1:]
+            return k
 
     def make(self):
         """One more item. False when none is left to be made here."""
-        self.made = self.made or answers(self.work, self.items, self.mine())
+        self.made = self.made or answers(self.work, self.items, self.mine)
         wall, cpu = monotonic(), thread_time()
         if (answer := next(self.made, None)) is None:
             self.made = None
@@ -355,7 +369,7 @@ class Job:
             later.daemon = True
             later.start()
             busy.release()
-        if self.packed: os.close(self.packed[1])
+        if self.packed is not None: os.close(self.packed)
 
 
 def each(work, items):
