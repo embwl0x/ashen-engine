@@ -43,6 +43,7 @@
 | Drop a prop on a table | [Gravity, bounce and impact sound](DYNAMICS.md) | `./run.sh agent render keyfall --impacts` |
 | Shatter a pane or build a tower on the beat | [Build and break](DYNAMICS.md#build-and-break) | [Beacon](examples/beacon.json) · `./run.sh agent render beacon --impacts` |
 | Splash through water | [Wind, vegetation and spray](DYNAMICS.md#walk-into-shallow-water) | `./run.sh agent board shallows` |
+| Shape both sides of a rock arch and plant along a camera move | [Land](STUDIO.md#land) · [Rock gate](examples/rock-gate.py) | `./run.sh agent describe arch` |
 | Raise peaks, cut a pass or flood a valley | [Land](STUDIO.md#land) · [A climb](examples/high-pass.py) · [Inlet](examples/inlet.json) | `./run.sh agent describe land,alps` |
 | A tree growing, a forest or a hillside covered in stones | [Plants and cover](STUDIO.md#plants-and-cover) · [Oak at sunset](examples/growth.json) · [A walk through birches](examples/birches.json) | `./run.sh agent describe s.plant,s.cover` |
 | Draw a leaf, grow your own tree or layer the ground under it | [Plants and cover](STUDIO.md#plants-and-cover) · [Copper leaves over ferns](examples/copse.json) | `./run.sh agent describe fir,meadow,s.ground` |

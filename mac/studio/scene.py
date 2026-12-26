@@ -593,6 +593,9 @@ class Shot:
                 self.flights[name] = through(self, name, view)
         if self.flights:
             self.data = dict(data, flight_eyes=np.vstack([f.eyes for f in self.flights.values()]))
+        if self.covers or any(hasattr(m,"grove") for m in self.meshes.values()):
+            times = sorted({*np.linspace(0,data["duration"],2+int(2*data["duration"])),*(t for t,_ in data.get("tracks",{}).get("camera.eye",()))})
+            self.sites["route"] = tuple(map(tuple,self.data["flight_eyes"])) if self.flights else tuple(tuple(pose(data,t)["camera"]["eye"]) for t in times)
         if self.words:
             self.attention = Attention(data)
             scene, camera = self.frame(0)

@@ -29,6 +29,22 @@ def sphere():
 TILE = 128          # the cells along a side of the terrain, whose top comes first in its mesh
 
 
+def sampler(axes,x,y):
+    """Barycentric weights on the same diagonal as grid() and land.at()."""
+    y,x = np.broadcast_arrays(y,x)
+    def cell(p,a):
+        t = np.interp(p,a,np.arange(len(a)))
+        k = np.minimum(t.astype(int),len(a)-2)
+        return k,t-k
+    (j,v),(i,u) = map(cell,(y,x),axes)
+    w = len(axes[1])
+    start = j*w+i
+    def sample(q):
+        a,b,c,d = (q[start+k] for k in (0,1,w,w+1))
+        return a+u*(b-a)+v*(c-a)+np.maximum(0,u+v-1)*(a+d-b-c)
+    return sample,(x>=axes[1][0]-1e-6)&(x<=axes[1][-1]+1e-6)&(y>=axes[0][0]-1e-6)&(y<=axes[0][-1]+1e-6)
+
+
 def terrain(rng):
     from .land import lift, BASE
     n = TILE + 1
@@ -46,8 +62,12 @@ def terrain(rng):
     floor = [0, 0, min(0, z.min()) - .01]
     sides = np.stack([rim*deep+floor, after*deep+floor, after, rim*deep+floor, after, rim], 1)
     below = np.stack([after*deep, rim*deep, 0*rim], 1) + floor
-    return Mesh(np.concatenate([top.positions, sides.reshape(-1, 3), below.reshape(-1, 3)]),
+    mesh = Mesh(np.concatenate([top.positions, sides.reshape(-1, 3), below.reshape(-1, 3)]),
                 np.concatenate([top.normals, np.repeat(np.cross(after*deep-rim*deep, [0, 0, 1.])*(n-1)/2, 6, 0), np.tile([0, 0, -1.], (3*len(rim), 1))]))
+    mesh.axes = [y[:,0],x[0]]
+    cells = np.arange(TILE*TILE).reshape(TILE,TILE)*6
+    mesh.top = np.r_[np.column_stack((cells,cells[:,-1]+1)).ravel(),cells[-1]+2,cells[-1,-1]+5]
+    return mesh
 
 
 def city(rng, count):

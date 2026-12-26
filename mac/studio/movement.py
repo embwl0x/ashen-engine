@@ -6,7 +6,6 @@ from scipy.ndimage import map_coordinates
 
 from .schema import Problem
 from .sculpt import FABRIC, HAIR, LEATHER, Sculpt, norm, profile, rotate, xyz
-from .world import TILE
 
 
 class Footing:
@@ -16,24 +15,22 @@ class Footing:
         if (np.linalg.norm(matrix[:2,2])>1e-6 or matrix[2,2]<=0 or
                 np.linalg.norm(rotation[:2,2])>1e-6 or rotation[2,2]<=0):
             raise Problem("person.ground","Keep terrain and character upright. Rotate about Z only")
-        side = TILE
-        self.cells = mesh.positions[:6*side*side].reshape(side,side,6,3)[:,:,:,2]
+        self.axes = mesh.axes
+        self.floor = mesh.positions[getattr(mesh,"top",slice(None)),2]
+        self.bottom = getattr(mesh,"bottom",None)
         model = rotation*np.asarray(scale)*unit
         self.offset = np.asarray(position)+model@origin-offset
         self.xy = np.linalg.solve(matrix[:2,:2],np.column_stack(((model@facing)[:2,:2],self.offset[:2])))
-        self.size = side
         self.z = matrix[2,2],model[2,2]
 
     def heights(self, points):
-        uv = (points[...,:2]@self.xy[:,:2].T+self.xy[:,2]+1)*(.5*self.size)
-        if uv.min() < -1e-6 or uv.max() > self.size+1e-6:
-            raise Problem("person.ground","Enlarge the terrain to support the whole path including toes")
-        i,j = np.moveaxis(np.clip(uv.astype(int),0,self.size-1),-1,0)
-        x,y = np.moveaxis(uv,-1,0)-[i,j]
-        cell = self.cells[j,i]
-        first = (1-x-y)*cell[...,0]+x*cell[...,1]+y*cell[...,2]
-        second = (x+y-1)*cell[...,5]+(1-y)*cell[...,1]+(1-x)*cell[...,2]
-        return (np.where(x+y<=1,first,second)*self.z[0]-self.offset[2])/self.z[1]
+        xy = points[...,:2]@self.xy[:,:2].T+self.xy[:,2]
+        from .world import sampler
+        sample,solid = sampler(self.axes,*np.moveaxis(xy,-1,0))
+        z = sample(self.floor)
+        if self.bottom is not None: solid = solid & (z>sample(self.bottom))
+        if not np.all(solid): raise Problem("person.ground","Keep the whole path including toes on solid land")
+        return (z*self.z[0]-self.offset[2])/self.z[1]
 
     def root_height(self):
         # Average the immediate support area rather than bobbing with each pebble.
