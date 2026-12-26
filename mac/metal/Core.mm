@@ -10,6 +10,7 @@
 #include <cmath>
 #include <cstdio>
 #include <cstring>
+#include <deque>
 #include <functional>
 #include <map>
 #include <memory>
@@ -201,6 +202,11 @@ struct CoreRenderer {
     static constexpr unsigned outputs = 3;
     Buffer readback[outputs];
     Command pending[outputs];
+    uint64_t until[outputs];   // the last draw that went into each
+    // Every buffer not yet seen to have ended well, in order. An upload remembers what to send again.
+    struct Sent { uint64_t serial; Command cmd; void (^upload)(id<MTLBlitCommandEncoder>); };
+    std::deque<Sent> sent;
+    bool split = false;        // send each stretch of a sample by itself, for a frame that was cut off twice
     NSUInteger width, height, samples, outWidth, outHeight;
     const unsigned flags;
     MTLPixelFormat colorFormat;
@@ -244,7 +250,7 @@ struct CoreRenderer {
     // Command buffers complete in order, so one counter covers every resource.
     uint64_t serial = 0, names = 0;
     std::shared_ptr<std::atomic<uint64_t>> finished = std::make_shared<std::atomic<uint64_t>>(0);
-    std::shared_ptr<std::atomic<bool>> broken = std::make_shared<std::atomic<bool>>(false);
+    bool broken = false;
     dispatch_semaphore_t slots = dispatch_semaphore_create(inFlight);
     static constexpr long inFlight = 8;
 
@@ -723,15 +729,34 @@ struct CoreRenderer {
         return made;
     }
 
+    // Copies and smaller sizes of pictures. Later work on this queue waits for them by itself.
+    using Filled = std::vector<std::pair<Buffer, Texture>>;
+    void fill(const Filled &pictures) {
+        upload(^(id<MTLBlitCommandEncoder> e) {
+            for (const auto &[from, t] : pictures) {
+                [e copyFromBuffer:from sourceOffset:0 sourceBytesPerRow:4*t.width sourceBytesPerImage:from.length sourceSize:MTLSizeMake(t.width,t.height,1)
+                        toTexture:t destinationSlice:0 destinationLevel:0 destinationOrigin:MTLOriginMake(0,0,0)];
+                if (t.mipmapLevelCount > 1) [e generateMipmapsForTexture:t];
+            }
+        });
+    }
+    void upload(void (^encode)(id<MTLBlitCommandEncoder>)) {
+        Command cmd = [queue commandBuffer];
+        id<MTLBlitCommandEncoder> e = [cmd blitCommandEncoder];
+        check(e, "Could not encode pictures");
+        encode(e);
+        [e endEncoding];
+        [cmd commit];
+        sent.push_back({serial+1, cmd, encode});
+    }
+
     // Up to four pictures of 8-bit RGBA, with every smaller size of each made here.
     Paint *addPaint(const uint8_t *const *pixels, const unsigned *sizes, const float *numbers) {
         auto paint = std::make_unique<Paint>();
         PaintRecord record = {};
         std::memcpy(record.numbers, numbers, sizeof(record.numbers));
         paint->veil = int(numbers[11]);
-        Command cmd = [queue commandBuffer];
-        id<MTLBlitCommandEncoder> e = [cmd blitCommandEncoder];
-        check(e, "Could not encode pictures");
+        Filled filled;
         for (int k = 0; k < 4; ++k) {
             if (!pixels[k]) continue;
             const NSUInteger w = sizes[2*k], h = sizes[2*k+1];
@@ -743,13 +768,10 @@ struct CoreRenderer {
             check(t, "Not enough memory for the pictures of this model");
             Buffer from = [device newBufferWithBytes:pixels[k] length:4*w*h options:MTLResourceStorageModeShared];
             check(from, "Not enough memory for the pictures of this model");
-            [e copyFromBuffer:from sourceOffset:0 sourceBytesPerRow:4*w sourceBytesPerImage:4*w*h sourceSize:MTLSizeMake(w,h,1)
-                    toTexture:t destinationSlice:0 destinationLevel:0 destinationOrigin:MTLOriginMake(0,0,0)];
-            if (t.mipmapLevelCount > 1) [e generateMipmapsForTexture:t];
+            filled.emplace_back(from, t);
             record.pictures[k] = t.gpuResourceID;
         }
-        [e endEncoding];
-        [cmd commit];                                  // later work on this queue waits for it by itself
+        fill(filled);
         paint->record = [device newBufferWithBytes:&record length:sizeof(record) options:MTLResourceStorageModeShared];
         check(paint->record, "Not enough memory for the pictures of this model");
         Paint *key = paint.get();
@@ -765,9 +787,7 @@ struct CoreRenderer {
         std::memcpy(record.from, from, count*sizeof(record.from[0]));
         std::memcpy(record.even, even, count*wornSteps*sizeof(record.even[0]));
         std::memcpy(record.rings, rings, sizeof(record.rings));
-        Command cmd = [queue commandBuffer];
-        id<MTLBlitCommandEncoder> e = [cmd blitCommandEncoder];
-        check(e, "Could not encode pictures");
+        Filled filled;
         for (int k = 0; k < count; ++k) {
             const NSUInteger w = sizes[2*k], h = sizes[2*k+1];
             auto desc = [MTLTextureDescriptor texture2DDescriptorWithPixelFormat:MTLPixelFormatRGBA8Unorm_sRGB width:w height:h mipmapped:YES];
@@ -776,14 +796,11 @@ struct CoreRenderer {
             Texture t = [device newTextureWithDescriptor:desc];
             Buffer bytes = [device newBufferWithBytes:pixels[k] length:4*w*h options:MTLResourceStorageModeShared];
             check(t && bytes ? t : nil, "Not enough memory for the pictures of this figure");
-            [e copyFromBuffer:bytes sourceOffset:0 sourceBytesPerRow:4*w sourceBytesPerImage:4*w*h sourceSize:MTLSizeMake(w,h,1)
-                    toTexture:t destinationSlice:0 destinationLevel:0 destinationOrigin:MTLOriginMake(0,0,0)];
-            if (t.mipmapLevelCount > 1) [e generateMipmapsForTexture:t];
+            filled.emplace_back(bytes, t);
             worn->pictures.push_back(t);
             record.pictures[k] = t.gpuResourceID;
         }
-        [e endEncoding];
-        [cmd commit];
+        fill(filled);
         worn->record = [device newBufferWithBytes:&record length:sizeof(record) options:MTLResourceStorageModeShared];
         check(worn->record, "Not enough memory for the pictures of this figure");
         Worn *key = worn.get();
@@ -1591,7 +1608,6 @@ struct CoreRenderer {
 
     void submit(Command cmd) {
         auto done = finished;
-        auto bad = broken;
         auto gate = slots;
         const uint64_t mine = serial;
         auto held = trees;                             // a mesh may leave while the GPU still reads its tree
@@ -1599,25 +1615,54 @@ struct CoreRenderer {
         [cmd addCompletedHandler:^(Command result) {
             ashen::Turns::shared().give(turn);
             (void)held;
-            if (result.status != MTLCommandBufferStatusCompleted) bad->store(true);
             Worked::shared().add(result.GPUStartTime, result.GPUEndTime);
             done->store(mine);
             dispatch_semaphore_signal(gate);
         }];
         [cmd commit];
+        sent.push_back({mine, cmd, nil});
     }
 
-    // Wait for one finished frame and copy it out.
-    void read(unsigned output, unsigned char *rgb) {
+    // macOS stops work that keeps the screen waiting, and whatever else is under way with it. Nothing is wrong with such work.
+    static bool cut(NSError *error) {
+        NSString *why = error.localizedDescription;
+        return [why containsString:@"ImpactingInteractivity"] || [why containsString:@"InnocentVictim"];
+    }
+
+    // Wait for one finished frame and copy it out. False: it, or something it was drawn on top of, was cut off.
+    bool read(unsigned output, unsigned char *rgb) {
         Command cmd = output < outputs ? pending[output] : nil;
         check(cmd, "No frame was drawn for this output");
+        if (broken) throw std::runtime_error("An earlier sample of this film failed on the GPU");
+        for (; !sent.empty() && sent.front().serial <= until[output]; sent.pop_front()) {
+            Command one = sent.front().cmd;
+            [one waitUntilCompleted];
+            if (one.status == MTLCommandBufferStatusCompleted) continue;
+            if (cut(one.error)) return false;
+            broken = true;
+            check(nil, "Core Metal command failed", one.error);
+        }
         pending[output] = nil;
-        [cmd waitUntilCompleted];
-        if (cmd.status != MTLCommandBufferStatusCompleted)
-            check(nil, "Core Metal command failed", cmd.error);
-        if (broken->load())
-            throw std::runtime_error("An earlier sample of this film failed on the GPU");
         copy(reinterpret_cast<char *>(rgb), readback[output].contents, outWidth * outHeight * 3);
+        return true;
+    }
+
+    // Drop whatever lost work may have left half made, so that the frames under way can be drawn again. Twice cut off, a
+    // frame goes to the chip in shorter stretches.
+    void forget(bool shorter) {
+        std::deque<Sent> lost;
+        lost.swap(sent);
+        for (const Sent &one : lost) {
+            [one.cmd waitUntilCompleted];
+            if (one.upload && one.cmd.status != MTLCommandBufferStatusCompleted) upload(one.upload);
+        }
+        for (auto &frame : pending) frame = nil;
+        for (const auto &one : meshes) if (one.second->rest) one.second->fresh = true; // bent again
+        posed = false;                                 // every tree of rays is built again
+        aged = true;
+        std::memset(sunMatrix, 0, sizeof(sunMatrix));  // the sun's shadows are drawn again
+        changes.stable = ++changes.epoch;              // and no light is remembered
+        split = shorter;
     }
 
     // Wait for a free slot, and return it if encoding throws before a commit.
@@ -1716,7 +1761,16 @@ struct CoreRenderer {
         if (count) for (Mesh *m : live) m->memory.lastUse = serial;
         Command cmd = [queue commandBuffer];
         check(cmd, "No Metal command buffer");
+        // A stretch ends here and the next begins, when the frame has to go to the chip in short ones.
+        auto stretch = [&] {
+            if (!split) return;
+            dispatch_semaphore_wait(slots, DISPATCH_TIME_FOREVER);
+            submit(cmd);
+            cmd = [queue commandBuffer];
+            check(cmd, "No Metal command buffer");
+        };
         if (moved && count) bendMeshes(cmd);
+        stretch();
         const bool shades = !(flags & Trace) && !daylight && !rays;
         const bool other = trace && std::exchange(shaded, shades) != shades;
         aged |= moved || other;
@@ -1725,6 +1779,7 @@ struct CoreRenderer {
         if (trace && aged && (!(shades || diffuse) || other || !world.tree || worldCount != count || view[19*4+2] < .5f)) {
             buildWorld(cmd, order, casts, count, shades);
             aged = false;
+            stretch();
         }
         built = trace;
         grounded = (trace && !(flags & Trace) ? lamplit : 0) | (trace && pictures ? among : 0) | (trace && plants ? foliage : 0) | (trace && glass ? glazed : 0) | (trace && !passing.empty() && (glass || (daylight && (metal || coated))) ? beyond : 0) | (trace && copies ? listed : 0) | (trace && wet && (flags & Trace || sharp || (coated && wet > 1)) ? glossed : 0);
@@ -1750,6 +1805,7 @@ struct CoreRenderer {
                     drawRuns(e, casting, MTLRenderStageVertex, nullptr, 0, within, uint8_t(1u << level));
                 }
                 [e endEncoding];
+                stretch();
             }
         }
         if (reflected) {
@@ -1768,7 +1824,9 @@ struct CoreRenderer {
                 [blur endEncoding];
             }
         }
+        stretch();
         drawView(cmd, view, false);
+        stretch();
 
         Texture result = color;
         if (daylight) {
@@ -1776,8 +1834,10 @@ struct CoreRenderer {
             unsigned row = (spacing/2+rank*(spacing>2 && spacing%2 ? 2 : spacing-1))%spacing;
             unsigned grid[] = {rank%spacing, row, spacing, mask};
             drawLight(cmd,view,incoming,grid);
+            stretch();
             grid[3] = 0;
             drawLight(cmd,view,across,grid,true);
+            stretch();
             grid[3] = 1;
             drawLight(cmd,view,combined,grid,true);
             result = combined;
@@ -1879,6 +1939,7 @@ struct CoreRenderer {
         slot.held = false;
         submit(cmd);
         pending[output] = cmd;
+        until[output] = serial;
         posed = true;
     }
 };
@@ -2085,11 +2146,8 @@ extern "C" int ashen_matter(void *handle, const uint8_t *pixels, unsigned count,
         for (unsigned i=0; i<count; ++i)
             [r->pieces replaceRegion:MTLRegionMake2D(0,0,256,256) mipmapLevel:0 slice:i withBytes:pixels+i*262144 bytesPerRow:1024 bytesPerImage:262144];
         [r->curves replaceRegion:MTLRegionMake2D(0,0,64,rows) mipmapLevel:0 withBytes:table bytesPerRow:1024];
-        Command cmd = [r->queue commandBuffer];
-        auto blit = [cmd blitCommandEncoder];
-        [blit generateMipmapsForTexture:r->pieces];
-        [blit endEncoding];
-        [cmd commit];
+        Texture pieces = r->pieces;
+        r->upload(^(id<MTLBlitCommandEncoder> e) { [e generateMipmapsForTexture:pieces]; });
         return 0;
     }
 }
@@ -2111,11 +2169,15 @@ extern "C" int ashen_core_draw(void *handle, const float *records, void *const *
     }
 }
 
+extern "C" void ashen_core_forget(void *handle, int shorter) {
+    @autoreleasepool { static_cast<CoreRenderer *>(handle)->forget(shorter); }
+}
+
+// 1: macOS cut the frame off. Forget, and draw it again.
 extern "C" int ashen_core_read(void *handle, unsigned output, unsigned char *rgb, char *error, size_t length) {
     @autoreleasepool {
         try {
-            static_cast<CoreRenderer *>(handle)->read(output, rgb);
-            return 0;
+            return static_cast<CoreRenderer *>(handle)->read(output, rgb) ? 0 : 1;
         } catch (const std::exception &e) {
             std::snprintf(error, length, "%s", e.what());
             return -1;

@@ -15,6 +15,7 @@ import os
 from pathlib import Path
 import shutil
 from threading import RLock
+import time
 from weakref import finalize, ref
 
 import numpy as np
@@ -40,6 +41,8 @@ def _library():
     lib.ashen_core_draw.restype = ct.c_int
     lib.ashen_core_read.argtypes = [ptr, uint, ptr, char, size]
     lib.ashen_core_read.restype = ct.c_int
+    lib.ashen_core_forget.argtypes = [ptr, ct.c_int]
+    lib.ashen_core_forget.restype = None
     lib.ashen_mesh_create.argtypes = [ptr, ptr, ptr, ptr, ptr, uint, size, size, char, size]
     lib.ashen_mesh_create.restype = ptr
     lib.ashen_mesh_bind.argtypes = [ptr, ptr, ptr, ct.c_int, char, size]
@@ -410,6 +413,7 @@ class Renderer:
         self._paints = {}
         self._gone = []
         self._outputs = [0, 1, 2]
+        self._flight = []          # frames under way: how to draw each, the output it goes to and its pixels once they are here
         self._lib = _library()
         if source is None:
             source = (_MAC / "metal/Core.metal").read_bytes()
@@ -632,11 +636,12 @@ class Renderer:
         """Start a frame of one frozen pose. Collect it like submit()."""
         # With a closed shutter only the camera sample changes. Expand the
         # refined meshes once, without caching across edits or moving poses.
-        with self._lock:
+        def draw():
             geometry = self._prepare(self._framed(scene,camera),shadows)
             for i in range(self._subframes):
-                result = self._sample(scene, camera, shadows, i, scene.surface_time, geometry)
-            return result
+                output = self._sample(scene, camera, shadows, i, scene.surface_time, geometry)
+            return output
+        return self._begin(draw)
 
     def expose(self, poses, frame_time, *, shadows=True):
         """Serialize a complete exposure so two callers cannot mix samples."""
@@ -647,21 +652,25 @@ class Renderer:
 
         Up to three frames can be under way. Collect them in any order.
         """
-        with self._lock:
-            it, last = iter(poses), None
+        it, taken = iter(poses), []
+        def draw():
+            last = None
             for i in range(self._subframes):
-                pose = next(it)
+                if i == len(taken):
+                    taken.append(next(it))
+                pose = taken[i]
                 if pose is not last:                  # one that stays for several samples goes up once
                     (scene, camera), last = pose, pose
                     geometry = self._prepare(self._framed(scene,camera),shadows)
-                result = self._sample(scene,camera,shadows,i,frame_time,geometry)
-            return result
+                output = self._sample(scene,camera,shadows,i,frame_time,geometry)
+            return output
+        return self._begin(draw)
 
     def shutter(self, now, later, span, path):
         """Light the middle of the exposure. The next pose only gives the speed of each vertex."""
         scene, camera = now
         end, view = later
-        with self._lock:
+        def draw():
             if now is later or scene.objects is end.objects:
                 geometry = self._prepare(self._framed(scene,camera),True)
             else:
@@ -670,6 +679,7 @@ class Renderer:
             focus = self._focus or getattr(scene,"focus_m",None) or np.linalg.norm(np.subtract(camera.target,camera.eye))
             travel = np.vstack((view.matrix(self.width/self.height).T, (span,.0005*lens,focus,self._subframes), path))
             return self._sample(scene,camera,True,0,scene.surface_time,geometry,span,travel=travel)
+        return self._begin(draw)
 
     def sweep(self, opening, closing, frame_time, *, within=1, shadows=True):
         """Start a frame from the two poses at either end of its exposure.
@@ -680,7 +690,7 @@ class Renderer:
         `within` is the share of the way between them, around its middle, that is exposed.
         """
         (first, a), (last, b) = opening, closing
-        with self._lock:
+        def draw():
             geometry = self._pair(first, last, a, b, shadows)
             # Visit the lens in a scattered order. In step with the shutter it
             # would open as time passed and drag the blur to one end.
@@ -714,8 +724,9 @@ class Renderer:
                 lean = {"roll": float(between(a.roll, b.roll))} if hasattr(a, "roll") else {}
                 camera = replace(a, eye=tuple(between(a.eye, b.eye)), target=tuple(between(a.target, b.target)),
                                  fov=float(between(a.fov, b.fov)), **lean)
-                result = self._sample(scene, camera, shadows, i, frame_time, geometry, k, i*stride % total)
-            return result
+                output = self._sample(scene, camera, shadows, i, frame_time, geometry, k, i*stride % total)
+            return output
+        return self._begin(draw)
 
     def _framed(self, scene, camera):
         """The scene without the copies nobody sees. A frozen pose keeps them all for the next camera."""
@@ -926,17 +937,56 @@ class Renderer:
         # Retain a reference only when a later sample can reuse this pose.
         if self._packed is geometry or i+1<total:
             self._uploaded = geometry
-        return partial(self._collect, output) if output >= 0 else None
+        return output if output >= 0 else None
 
-    def _collect(self, output):
-        rgb = (np.empty((self.height * 3 // 2, self.width), np.uint16) if self._hdr
-               else np.empty((self.height, self.width, 3), np.uint8))
-        error = ct.create_string_buffer(4096)
+    def _begin(self, draw):
+        """Draw a frame and keep how, until its pixels are here. Returns the function that waits for them."""
+        with self._lock:
+            frame = [draw, draw(), None]
+            self._flight.append(frame)
+            return partial(self._collect, frame)
+
+    def _collect(self, frame):
         with self._lock:
             if not self._release.alive:
                 raise RuntimeError("Renderer has been closed")
-            status = self._lib.ashen_core_read(self._handle, output, rgb.ctypes.data, error, len(error))
-            self._outputs.append(output)
-        if status:
+            if frame[2] is None:
+                frame[2] = self._read(frame[1])
+                if frame[2] is None:
+                    self._again()
+                else:
+                    self._flight.remove(frame)
+                    self._outputs.append(frame[1])
+            return frame[2]
+
+    def _read(self, output):
+        """The pixels of a frame, or None where macOS cut it off."""
+        rgb = (np.empty((self.height * 3 // 2, self.width), np.uint16) if self._hdr
+               else np.empty((self.height, self.width, 3), np.uint8))
+        error = ct.create_string_buffer(4096)
+        status = self._lib.ashen_core_read(self._handle, output, rgb.ctypes.data, error, len(error))
+        if status < 0:
             raise RuntimeError(error.value.decode(errors="replace"))
-        return rgb
+        return None if status else rgb
+
+    def _again(self):
+        """Everything still under way was drawn on top of what was cut off, so it is all drawn once more, one frame at a time."""
+        waiting, self._flight, shorter = self._flight, [], False
+        self._outputs += [frame[1] for frame in waiting]
+        for frame in waiting:
+            for tried in range(1, 6):
+                if tried == 5:
+                    raise RuntimeError("macOS stopped the graphics chip five times over one frame. Close other heavy work and draw it again.")
+                shorter = shorter or tried > 1                    # cut off twice: send it in shorter stretches
+                self._lib.ashen_core_forget(self._handle, shorter)
+                time.sleep(.25*2**tried)
+                self._uploaded = self._geometry_key = self._packed = None
+                output = frame[0]()
+                frame[2] = self._read(output)
+                self._outputs.append(output)
+                if frame[2] is not None:
+                    break
+            self._device["redrawn"] = self._device.get("redrawn", 0)+1
+        if shorter:
+            self._lib.ashen_core_forget(self._handle, False)
+            self._uploaded = self._geometry_key = self._packed = None
