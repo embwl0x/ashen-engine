@@ -486,6 +486,11 @@ def ask(question, most=4):
             row = read(question[5:],notice=notice)
             return dict(row=row,read_as=notice) if notice else dict(row=row)
         return dict(schema=DEED,sites=SITES,rows=VERBS,pace=PACE,python='s.person(do=["sit on the stool","drink from the cup"])')
+    if question=="rig" or question.startswith("rig "):
+        from .body import RIGS, jointed
+        from .schema import RIG
+        if question[4:] in RIGS: return dict(row=RIGS[question[4:]])
+        return dict(schema=RIG,rows=RIGS,about=jointed.__doc__,python='s.person(rig="dog",do=["walk"])')
     if question=="goal":
         from .schema import INTENT
         return dict(schema=INTENT,rows=GOALS,python='s.measured("wave")',json=dict(shape="measured",goal="wave"))

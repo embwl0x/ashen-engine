@@ -322,6 +322,13 @@ def costume(key,style,color):
 
 def perform(t,settings,seed,color,pos,heading,props):
     """Resolve named places on the original mesh, in its own units, before moving anything."""
+    verbs = VERBS|{k:read(v) for k,v in settings.get("verbs",{}).items()}
+    notice = {}
+    rows = [read(w,verbs,notice) for w in settings["do"]]
+    if "rig" in settings:
+        from .body import creature
+        spec = settings["rig"]
+        return creature(json.dumps(dict(like=spec) if isinstance(spec,str) else spec),rows,t,pos,heading,color,settings.get("gravity",9.81))
     who = settings.get("who",settings.get("physique",dict(like="athlete",height=100*settings.get("height",1.75))))
     key = json.dumps(dict(seed=seed)| (dict(like=who) if isinstance(who,str) else who))
     b = player(key)
@@ -329,14 +336,12 @@ def perform(t,settings,seed,color,pos,heading,props):
     dress,home = costume(key,json.dumps(style),color)
     h = b.who["height"]*.01
     size = h/1.75
-    verbs = VERBS|{k:read(v) for k,v in settings.get("verbs",{}).items()}
-    notice = {}
-    rows = [read(w,verbs,notice) for w in settings["do"]]
     held = None
     place,seat,last,start = np.asarray(pos,float),None,None,0.
     for i,row in enumerate(rows):
         name = row.get("thing")
         gravity = row.get("gravity",settings.get("gravity",9.81))
+        if gravity<=0: raise ValueError("Give positive gravity, for example 1.62")
         kg = 0
         if row.get("sitting"): name = name or last
         name = name or held

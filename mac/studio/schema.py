@@ -285,7 +285,7 @@ GOAL = record(dict(like=WORD,route=series(PERSON["properties"]["route"]["items"]
 BEATS = series({**GOAL,"required":["at"]},1)
 INTENT = either("Try describe goal wave. Give a name, a goal or rows at increasing seconds. Hand, foot, seat, gaze and to in metres. Reach from shoulder in arm lengths.",WORD,record({**GOAL["properties"],"beats":BEATS}),BEATS)
 
-CONTACT = dict(aside={"type":"number"},join_l=XYZ,join_r=XYZ,**dict.fromkeys("touch grasp sip tilt swing carry lift turns bob offer".split(),{"type":"number"}))
+CONTACT = dict(contacts={"type":"object","additionalProperties":XYZ},aside={"type":"number"},join_l=XYZ,join_r=XYZ,**dict.fromkeys("touch grasp sip tilt swing carry lift turns bob offer".split(),{"type":"number"}))
 ROUTE_STEP = either("Give a walk in metres, turn in degrees, wait in seconds or stairs with tread and rise",
                     *(record({key:{"type":"number"}},key) for key in ("walk","turn","wait")),
                     record(dict(stairs={"type":"integer"},rise={"type":"number"},tread={"type":"number"}),"stairs"))
@@ -295,7 +295,10 @@ DEED = record(dict(GOAL["properties"],**CONTACT,gravity={"type":"number","exclus
                    speed={"type":"number","exclusiveMinimum":0},beats=series(record(GOAL["properties"]|CONTACT,"at"),1)))
 PERSON["properties"].update(verbs={"type":"object","additionalProperties":DEED},do=series(either("Try drink from the cup or describe verb",WORD,DEED),1),
                             physique=either("Try athlete or a row from describe body",WORD,PHYSIQUE))
-PERSON["properties"].update(who=PERSON["properties"]["physique"],gravity=DEED["properties"]["gravity"])
+CHAIN = series(array({"type":"number"},4,4),2)
+SEGMENT = either("Joint centres and radius in metres",CHAIN,record(dict(path=CHAIN,foot={"type":"boolean"},phase=UNIT,kg=METRES,color=HEX,swing=XYZ),"path"))
+RIG = record(dict(like=WORD,color=HEX,segments={"type":"object","additionalProperties":SEGMENT}))
+PERSON["properties"].update(rig=either("Try describe rig dog or give segments",WORD,RIG),who=PERSON["properties"]["physique"],gravity=DEED["properties"]["gravity"])
 SITES = record(dict(rungs=series(XYZ,1),seat=XYZ,opening=XYZ,hinge=XYZ,hold=XYZ,hold_l=XYZ,hold_r=XYZ,kg={"type":"number","minimum":0},radius=METRES,rim=METRES))
 SITES["additionalProperties"] = XYZ
 

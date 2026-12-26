@@ -419,6 +419,7 @@ class Stage:
         """Generate one articulated adult. 1.75 m tall, feet at pos, facing -Y. Heading 90 faces +X. Walk and run travel unless in_place=True.
         Try do=["walk to the stool","sit","drink from the cup","stand up","wave"] after adding the named props.
         With do, try who=dict(age=60), wear="raincoat", gravity=1.62. See describe body, describe wear and describe verb drink.
+        For other jointed bodies give rig="dog" or your own segments from describe rig.
         Write a deed with beats at seconds, hand_l and foot_r in world metres, feel for the face and thing for a named prop.
         Give head=45 or head=dict(like=45,wish=dict(jaw=1.5)) to use a measured head with the same speech keys."""
         from .person import Person, rig
