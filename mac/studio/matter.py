@@ -206,7 +206,9 @@ def maps():
             curves.append(t.astype("f4"))
             h = t[0,g[3],3].astype("f4")
             y,x = np.gradient(h*256)
-            atlas.extend((g[:4].transpose(1,2,0)/63,np.dstack((g[4]/63,.5+x*.5,.5+y*.5,h*38+.5))))
+            ranks = np.rint(np.arange(64)*255/63).astype("u1")[g]
+            relief = np.clip(128+np.stack((x,y,h*76),2)*127.5,0,255).astype("u1")
+            atlas.extend((ranks[:4].transpose(1,2,0),np.dstack((ranks[4],relief))))
         j = pieces[key]
         axes = curves[j][18,:4,:3]
         mean = axes[3]
@@ -227,4 +229,4 @@ def maps():
             [*axes[0],0],[*axes[1],0]]
         table[i,14,:3] = axes[2]
         table[i,15,0] = list(ROWS).index(d["grout"])+1
-    return np.uint8(np.clip(np.stack(atlas)*255+.5,0,255)),np.concatenate([table,*curves[::-1]])
+    return np.stack(atlas),np.concatenate([table,*curves[::-1]])

@@ -3199,7 +3199,7 @@ inline float2 slope(float h) { return float2(dfdx(h),dfdy(h)); }
 // Three corners of the containing triangle. Squared weights must sum to one,
 // otherwise the stains vanish halfway between two pieces.
 struct Grain { float4 ink, grain; };
-inline Grain printPiece(PIECES, float4 spec, float2 uv, float px) {
+inline Grain printPiece(PIECES, float4 spec, float2 uv, float px, bool whole) {
     float2 a = float2(uv.x-.57735027f*uv.y,1.15470054f*uv.y)*1.6f;
     float2 cell = floor(a), f = fract(a);
     float side = step(1.f,f.x+f.y);
@@ -3207,7 +3207,11 @@ inline Grain printPiece(PIECES, float4 spec, float2 uv, float px) {
     float lod = clamp(log2(max(.001f,px*256.f)),0.f,8.f);
     int j = int(spec.x);
     float4 ink = float4(0.f), grain = float4(0.f);
-    for (int i=0;i<3;i++) {
+    // Mortar hides the join if the face fits in one cut.
+    if (whole) {
+        ink = PIECE(uv,j*2,lod)-.5f;
+        grain = PIECE(uv,j*2+1,lod)-.5f;
+    } else for (int i=0;i<3;i++) {
         float2 p = cell+(i==0 ? float2(side) : i==1 ? float2(1,0) : float2(0,1));
         uint key = uint(int(p.x))+12582917u*uint(int(p.y));
         float4 dice = stoneHash(key+uint4(0,317,113,79));
@@ -3241,7 +3245,8 @@ inline Matter coreMatter(PIECES, int id, float3 q, float px, float up, float edg
     // The most detailed visible decade stays anchored while another comes into focus.
     float band = spec.w*log2(max(.000001f,px*275.f/spec.y))*.30103f;
     float size = spec.y*pow(10.f,floor(band));
-    float blend = smoothstep(.08f,.92f,fract(band));
+    float blend = smoothstep(.28f,.72f,fract(band));
+    if (blend==1.f) { size *= 10.f; blend = 0.f; }
     Grain g;
     g.ink = g.grain = float4(0.f);
     float2 tilt = float2(0.f);
@@ -3284,13 +3289,16 @@ inline Matter coreMatter(PIECES, int id, float3 q, float px, float up, float edg
             mortar.xyz *= max(.1f,1.f+3.f*sand.w-sand.x);
             tilt += gap*ROW(fill,2).w*float2(dot(sand.yz,dx),dot(sand.yz,dy));
         }
-        uv += offset;
-        Grain a = printPiece(pieces,curves,spec,uv/size,px/size);
+        bool whole = unit.w>0.f && spec.w==0.f && max(unit.x,unit.y)<=size;
+        float2 flip = whole ? sign(offset) : float2(1.f);
+        uv = uv*flip+offset;
+        Grain a = printPiece(pieces,curves,spec,uv/size,px/size,whole);
         if (blend>0.f) {
-            Grain b = printPiece(pieces,curves,spec,uv/(size*10.f),px/(size*10.f));
+            Grain b = printPiece(pieces,curves,spec,uv/(size*10.f),px/(size*10.f),false);
             a.ink = mix(a.ink,b.ink,blend);
             a.grain = mix(a.grain,b.grain,blend);
         }
+        a.grain.yz *= flip;
         g.ink += part*a.ink;
         g.grain += part*a.grain;
         float2 grad = a.grain.yz*axis.x+float2(a.grain.z,-a.grain.y)*axis.y;
@@ -3313,7 +3321,8 @@ inline Matter coreMatter(PIECES, int id, float3 q, float px, float up, float edg
     float years = saturate(age.w+abs(weather.x)/55.f);
     float pit = .39f*depth+.77f*gap+field+.18f*edge;
     float wet = saturate(coat.x+weather.y)*saturate(.69f+.31f*up+pit);
-    float moss = smoothstep(.84f,1.14f,pit+age.z+.28f*up+.22f*wet+.06f*years+.31f*bed(q*49.f,px*49.f))*saturate(age.z*2.f+years*.67f);
+    float moss = saturate(age.z*2.f+years*.67f);
+    if (moss>0.f) moss *= smoothstep(.84f,1.14f,pit+age.z+.28f*up+.22f*wet+.06f*years+.31f*bed(q*49.f,px*49.f));
     float rust = smoothstep(.57f,1.08f,pit+coat.y+years*.44f)*saturate(2.f*coat.y+age.x*years);
     float dust = saturate(coat.z+years*.24f)*saturate(pit+.67f*up);
     float snow = weather.z*smoothstep(.27f,.75f,up+.42f*pit);
