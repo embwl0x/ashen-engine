@@ -271,13 +271,13 @@ XY = array(number(-10000,10000),2,2)
 OUTLINE = series(XY,3)
 BAY = either("A part or scene object by name, or change a part with like.",WORD,
              record(dict(opening={"type":"boolean"},entry={"type":"boolean"},like=WORD,object=WORD,size=METRES,out=number(-10000,10000),up=number(-10000,10000),
-                         bay=METRES,reveal=number(0,10000),sag=number(0,10000),cut=array(UNIT,3,3),profile=series(XY,2),side=SEED,storey=SEED,at=either("Bay number or middle",WORD,SEED),chance=UNIT,
+                         turned=series(array({},5,5)),bay=METRES,reveal=number(0,10000),sag=number(0,10000),cut=array(UNIT,3,3),profile=series(XY,2),side=SEED,storey=SEED,at=either("Bay number or middle",WORD,SEED),chance=UNIT,
                          color=HEX,made=MATERIAL["made"],rhythm=number(1,2147483647,"integer"),boards=series(array({},6,8)))))
 DISTANCE = number(-10000,10000)
 ATTACH = dict(sign=series(either("A sign or its fields. Try describe sign blade.",WORD,record(dict(
     like=WORD,name=WORD,text=either("Words or a choice of words",WORD,series(WORD,1)),font=WORD,spacing=DISTANCE,
     picture=WORD,start=number(0,3600),speed=DISTANCE,tubes=series(series(XY,2)),bulbs=METRES,radius=METRES,
-    color=HEX,back=HEX,glow=number(0,100),width=METRES,height=METRES,depth=METRES,
+    color=HEX,back=either("Colour or colours in bay order",HEX,series(HEX,1)),glow=number(0,100),width=METRES,height=METRES,depth=METRES,
     roof={"type":"boolean"},across=DISTANCE,up=DISTANCE,out=DISTANCE,turn=DISTANCE,
     side=SEED,storey=SEED,at=either("Bay or middle",WORD,SEED),rhythm=number(1,2147483647,"integer"),chance=UNIT)))),
     stack=series(either("A building style with offset XYZ, turn, repeat, step XYZ and chance. Try describe stack bridge.",WORD,{"type":"object"})))
@@ -341,7 +341,7 @@ CROWD = {
     "cast": {**array(ACTOR,1,32),"description":"Omit for 24 sculpted adults. Mix numbers 0 to 23, person settings and names of sculptures or models. Try [0,6,17] for a bag, phone and backpack."}}
 FLOW = either("A vehicle or its parts. See describe flow cart.",WORD,record(dict(
     like=WORD,street=WORD,across=CM,speed=CM,gap=METRES,boxes=series(array({},7,7)),wheels=series(XYZ),
-    hull=OUTLINE,tubes=series(series(XYZ,2)))))
+    seats=series(array(CM,3,4)),who=WHO,hull=OUTLINE,tubes=series(series(XYZ,2)))))
 TOWN = either("A settlement name or fields. Try describe town village.",WORD,
               record(dict(**ATTACH,grid={"type":"boolean"},like=WORD,style=either("One style or a mix",STYLE,series(STYLE,1)),size=METRES,height=METRES,
                           streets={"type":"object","additionalProperties":STREET},rows=SEED,radial=SEED,winding=number(0,10000),

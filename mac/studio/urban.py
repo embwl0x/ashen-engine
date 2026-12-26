@@ -52,6 +52,7 @@ def row(book, value):
     base = fields.pop("like",None)
     if base is None: return fields
     if base not in book: raise ValueError(f"Unknown {base}. Start with {next(iter(book))} or give fields")
+    if "storeys" in fields and "height" not in fields and "height" in book[base]: fields["height"] = None
     for k in ("front","fill"):
         if k in fields: fields[k] = {**book[base].get(k,{}),**fields[k]}
     return {**book[base],**fields}
@@ -59,6 +60,13 @@ def row(book, value):
 
 # A part is a list of boards in bay coordinates. Centre across, out from the face, up,
 # then width, projection and height. Across and up are fractions, out is in metres.
+def vessels(x,y,base):
+    return [[x+.044*i,y,base,c,[[z*(1+.23*(i%2)),radius,*ink] for z,radius,*ink in [
+        [0,.061],[.02,.077],[.068,.079],[.169,.079,"#e1c99b"],[.196,.079],[.238,.067],[.294,.03],
+        [.36,.03],[.37,.035,"#bc8c48"],[.391,.035,"#bc8c48"],[.394,0,"#9a623b"]]]]
+        for i,c in enumerate(["#674125","#985726","#364534","#943e27","#613f26","#495730"])]
+
+
 PARTS = dict(
     window=dict(opening=True,cut=[.52,.25,.81],boards=[[0,-.03,.53,.52,.06,.56,"pane"],
                 [0,.063,.236,.63,.27,.043],[0,.03,.837,.63,.17,.055],
@@ -91,16 +99,12 @@ PARTS = dict(
     shade=dict(storey=0,chance=.68,sag=.16,profile=[[.735,.19],[.603,1.74],[.552,1.74]]),
     cable=dict(storey=0,boards=[[0,.26,.97,1,.021,.006,"#211915"]]),
     repair=dict(storey=1,chance=.16,boards=[[-.385,.015,.49,.143,.032,.24,"#aa9784"]]),
-    shelf=dict(storey=0,chance=.78,boards=[[.15,.145,.259,.6,.24,.017],
-        *[[.048+i*.043,.127,.309,.031,.14,.091+.029*(i%2),c] for i,c in enumerate(
-            ["#945938","#c3994e","#7b843a","#c16b33","#ab6632","#ae9349"])]]),
+    shelf=dict(storey=0,chance=.78,boards=[[.15,.145,.259,.6,.24,.017]],turned=vessels(.048,.127,.267)),
     cooler=dict(storey=1,at=0,chance=.66,boards=[[.06,.22,.092,.41,.48,.16,"#b7afa0"],
         *[[.024,.47,.045+i*.021,.27,.034,.01,"#393938"] for i in range(6)]]),
     display=dict(storey=0,chance=.57,boards=[
         *[[x,.55,.068,.017,.42,.136,"#533d2e"] for x in (.153,.387)],[.27,.56,.182,.28,.48,.108,"#8d582d"],
-        *[[.27,.81,z,.29,.04,.023,"#c99159"] for z in (.15,.19,.23)],
-        *[[.16+.044*i,.65,.27,.031,.13,.068+.035*(i%2),c] for i,c in enumerate(
-            ["#994b25","#ba8e38","#6e802d","#b85426","#9e5627","#b18f36"])]]),
+        *[[.27,.81,z,.29,.04,.023,"#c99159"] for z in (.15,.19,.23)]],turned=vessels(.16,.65,.236)),
     arch=dict(boards=[[s*(.27-.24*t*t),.09,.798+.168*t,.064,.2,.069,None,s*t*60]
                       for s in (-1,1) for t in np.linspace(0,1,7)]))
 
@@ -123,7 +127,7 @@ SIGNS = dict(enamel=dict(text="OPEN",back="#185351",color="#ffedc5",glow=.34),
     bulbs=dict(text="FILM",bulbs=.18,back="#78292d",glow=2.7),
     neon=dict(tubes=[[[-.72,0],[-.31,.24],[0,-.18],[.42,.22],[.72,0]]],color="#ff442b",glow=6))
 SIGNS["trade"] = dict(text=["BAKE","TEA","BOOKS","CAFE","VIN","BAR","MARKET","POST","DELI","BLOOM"],
-             rhythm=1,up=.835,back="#233231",glow=.94)
+             rhythm=1,up=.835,back=["#233231","#75261e","#29475b","#68452a","#123f31"],glow=.94)
 STACK = dict(bridge=dict(width=4,depth=12,storeys=[2.8],roof="flat",rise=.19,chimney=0,lay=[],parts=["window"]),
              stair=dict(width=1.4,depth=.33,storeys=[.16],repeat=18,step=[0,.32,.17],parts=[],rise=.01,
                         wall="stone",roof="flat",eaves=0,lay=[],tiles="stone",cap="#908577",color="#908577"),
@@ -167,7 +171,8 @@ def lettering(b,spec,path,lo,h,spacing,r,pixel):
         if out>.32:
             b.tube(TRIM,IRON,[(*(pos[:2]-v*d),pos[2]+height*.5,.039) for d in (out,0)])
         if "back" in spec:
-            add(_bulb("box"),Surface(spec["back"],roughness=.32,emission=0 if text or "picture" in spec else glow),
+            back = spec["back"]
+            add(_bulb("box"),Surface(back[k%len(back)] if isinstance(back,list) else back,roughness=.32,emission=0 if text or "picture" in spec else glow),
                 [0,0,-height/2],[w,depth,height])
         ink = Surface(spec.get("color","#ffe6bc"),emission=glow)
         if text:
@@ -384,11 +389,21 @@ def house(b,r,s,xy=(0,0),turn=0,z=0):
                         b.faces.append((q.reshape(-1,4,3),*wall,b.dice))
                         last = edge
                 if "object" in part: b.objects(part,place,u,v,lo,width,h)
+                if pixel<.013:
+                    for x,y,t,ink,section in part.get("turned",[]):
+                        circle = ring(12 if pixel<.005 else 6,1)
+                        for mid in place+u*(width*x)[:,None]+v*y:
+                            start = len(b.faces)
+                            for k,(a,m,*band) in enumerate(section):
+                                q = rim(circle*m+mid-xy,lo+t*h+a)
+                                if k: strip(prev,q,(TRIM,band[0] if band else ink))
+                                prev = q
+                            b.smooth.append((start,len(b.faces),len(circle)))
                 profile = part.get("profile",[])
                 if "sag" in part:
                     for pos,axis,face,l in zip(place,u,v,width):
                         reach = r.uniform(.64,1.06)
-                        if not profile: raise ValueError("Give sag a profile with at least two points")
+                        if len(profile)<2: raise ValueError("Give sag a profile with at least two points")
                         (a,y),(c,t) = profile[:2]
                         section = [(a+(c-a)*k-4*k*(1-k)*part["sag"]/h,(y+(t-y)*k)*reach) for k in np.linspace(0,1,7)]
                         section.extend((z,m*reach) for z,m in profile[2:])
@@ -499,7 +514,8 @@ def house(b,r,s,xy=(0,0),turn=0,z=0):
 
 
     for value in s.get("stack",[]):
-        addon = row(STACK,value) if isinstance(value,str) or value.get("like") in STACK else value
+        addon = dict(like=value) if isinstance(value,str) else value
+        if addon.get("like") in STACK: addon = row(STACK,addon)
         if r.random()>=addon.get("chance",1): continue
         section = design(addon,r)
         section["soffit"] = True
@@ -663,19 +679,18 @@ TOWNS["city"]["style"] = "skyline"
 def design(style,r,height=None,span=None):
     s = row(STYLES,style)
     for tier in s.get("tiers",[]):
-        h = height or s.get("height",14)
+        h = height or s.get("height") or 14
         if "below" not in tier or h<tier["below"] or h/(span or s.get("width",8))<tier.get("slim",0):
             s = {**row(STYLES,r.choice(tier["styles"])),**s}
             break
-    if "storeys" not in s and s.get("crowns") and (height or s.get("height",0))>42: s = {**r.choice(s["crowns"]),**s}
+    if "storeys" not in s and s.get("crowns") and (height or s.get("height") or 0)>42: s = {**r.choice(s["crowns"]),**s}
     if "front" in s or s.get("shops"):
         front = {**FRONT,**s.get("front",{})}
         bay,floor = front["bay"],front["floor"]
         wide,up = front["opening"]
         if min(bay,floor)<=0 or min(wide,up)<0 or max(wide,up)>1:
             raise ValueError("Give front positive bay and floor in metres and opening shares from 0 to 1")
-        if "storeys" in s and isinstance(style,dict) and "height" not in style: s.pop("height",None)
-        h = height or s.get("height",14)
+        h = height or s.get("height") or 14
         shop = s.get("shops",True)
         n = max(1,round((h-4.7*shop)/floor))
         sill = (1-up)/2
@@ -804,7 +819,7 @@ def block(b,r,x,y,pitch,h,empty,address,lots=None,style=None,color=None,height=N
         high = edit.get("height",height)
         look = row(STYLES,look or "skyline")
         if "front" in look or look.get("tiers"):
-            high = high or max(11,h*(1 if i==j==0 else r.uniform(.42,1.04)))
+            if "storeys" not in look: high = high or max(11,h*(1 if i==j==0 else r.uniform(.42,1.04)))
         rule = design(look,r,high,a-.38)
         rule.update(fields)
         rule.update({k:edit[k] for k in ("sign","stack","years") if k in edit})
@@ -857,15 +872,15 @@ def paths(size,s):
 
 
 def plots(b,s,lines,edits,ground,seed):
-    from .movement import Footing
     from scipy.spatial import cKDTree
     width,step,walk = s.get("width",6),s.get("spacing",11),s.get("kerb",1.35)
     if "years" in s:
         s["abandoned" if s["years"]<0 else "age"] = min(1,abs(s["years"])/50)
     if ground:
         mesh,offset,matrix,tile = ground
+        from .movement import Footing
         from .world import TILE
-        from scipy.ndimage import gaussian_filter1d
+        from scipy.ndimage import gaussian_filter1d, minimum_filter1d
         # Work on a private copy. All six references to a grid corner get the same cut.
         b.land = copy(mesh)
         b.land.positions = mesh.positions.copy()
@@ -911,8 +926,10 @@ def plots(b,s,lines,edits,ground,seed):
             delta = np.diff(p,axis=0)
             p = np.vstack((p[0]-run*delta[0]/distance[1],p,p[-1]+run*delta[-1]/(length-distance[-2])))
             distance = np.r_[0,distance+run,length+2*run]
-        samples = np.unique(np.r_[distance,np.linspace(0,distance[-1],1+int(np.ceil(distance[-1]/(.8 if ground else 3))))])
-        if b.lens and not ground and "streets" not in s:
+        crossing = len(lines)>1 and ("streets" in s or s.get("radial"))
+        stride = .5 if crossing else .8 if ground else 3
+        samples = np.unique(np.round(np.r_[distance,np.linspace(0,distance[-1],1+int(np.ceil(distance[-1]/stride)))],9))
+        if b.lens and not ground and not crossing and "streets" not in s:
             pixel = max(0,(abs(b.lens[0][2])-abs(p[0,2]))*b.lens[1])
             samples = np.linspace(0,distance[-1],2+int(distance[-1]/max(3,42*pixel)))
         path = np.column_stack([np.interp(samples,distance,u) for u in p.T])
@@ -923,7 +940,8 @@ def plots(b,s,lines,edits,ground,seed):
             path[:,2] += gaussian_filter1d(floor(path),width,mode="nearest")
             if "water" in s: path[:,2] = np.maximum(path[:,2],s["water"]+.42)
             dist,idx = cKDTree(path[:,:2]).query(plan)
-            level = path[idx,2]-(1.25 if canal else .22)
+            # A coarse triangle on a steep slope can cut through a tread between samples.
+            level = minimum_filter1d(path[:,2],5)[idx]-(1.25 if canal else .22)
             touch = dist<half+walk+1.4
             target = (level[touch]-offset[-1])/matrix[2,2]
             grade[touch] = np.minimum(grade[touch],target)

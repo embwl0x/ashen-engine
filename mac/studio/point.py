@@ -143,7 +143,7 @@ def describe(shot, calls, key, one, i, vertex, q, faces, near, start, towns=()):
     crowd = hasattr(one,"who") and key not in towns
     if crowd:                                          # crowd.12 is one person, for the lens and for except
         name = whole = f"{key}.{one.who[i]}"
-    if part := getattr(one, "part", None):
+    if (part := getattr(one, "part", None)) and key!=getattr(one,"known_as",None):
         name += "."+part
     if regions := getattr(mesh, "regions", None):
         q = q[start:min((j for j in regions if j > start), default=len(q))]
