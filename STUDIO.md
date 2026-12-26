@@ -65,7 +65,7 @@ For JSON and MCP, use the same controls. To plan a 4K60 shot, call `ashen_render
 
 Check `plan.frames` (180 output frames) and `plan.scene_samples` (720 scene draws here). Four subframes at 60 fps and 180° cover a 1/120-second exposure. Samples stay inside the shot. Animation must be a function of time. In a Python shot, list the seconds of its cuts as `CUTS = [2, 4.5]` so that motion blur never mixes two views. `--shutter 0` keeps spatial sampling and freezes motion.
 
-For sharp focus throughout, use `--aperture 0`. A camera with `focus` in the scene or shot opens the lens by itself. Start with 4 mm for tabletop scenes. Reduce the aperture or increase subframes if blurred points split into visible copies. Lens blur changes projected geometry and world-space rays. Screen-space graphics drawn directly from `in.ndc` have no depth. Film already traces lamps, metal and glass. For bounced light as well, use `--quality film --lighting gi --gi-samples 4`. Each extra subframe repeats the ray work. For a native GI shot with the Film finish and a faster shutter, try `--quality master --subframes 4 --shutter 90`.
+For sharp focus throughout, use `--aperture 0`. A camera with `focus` in the scene or shot opens the lens by itself. Start with 4 mm for tabletop scenes. Reduce the aperture or increase subframes if blurred points split into visible copies. Lens blur changes projected geometry and world-space rays. Screen-space graphics drawn directly from `in.ndc` have no depth. Film already traces lamps, metal and glass. For bounced light in scenes without daylight or lamps, use `--quality film --lighting gi --gi-samples 4`. Each extra subframe repeats the ray work. For a native GI shot with the Film finish and a faster shutter, try `--quality master --subframes 4 --shutter 90`.
 
 ### A 4K60 shot
 
@@ -523,11 +523,13 @@ A JSON scene lists its lamps by name beside `light`. `position` is required. Ani
 
 A bulb shines all round, `to` makes it a tube and `aim` a spotlight that opens `spread` degrees wide. `show` adds the glowing bulb or tube. Use up to 64 for individual glints and beams.
 
-With daylight in Film on a ray tracing Mac, set `emission=4` on a solid to light what is near it. See [Lanterns](examples/lanterns.py). The renderer estimates the size of the light from the mesh. For a long sign, light its letters separately. More than 64 lamps share this same diffuse light pass. Neighbouring pixels sample different lights, so a tiny patch of colour can look grainy.
+In Film on a ray tracing Mac, daylight or a lamp gives you bounced light too. The renderer remembers light on small patches of surface as the camera moves. The sun's shadow and reflections stay sharp. A lone lamp can [flicker](examples/embers.py) without changing the pattern of its light. Moving geometry or a changing sky can make the renderer light the scene again.
+
+Give a solid `emission=4` to light what is near it. See [Lanterns](examples/lanterns.py). The renderer estimates its size from the mesh. For a long sign, light its letters separately. With daylight, more than 64 lamps share this diffuse pass. Small patches of colour can look grainy.
 
 Set `light.air` to about 1 for a hazy room and the beams show. A lamp's own `air` sets how much that one shows. The sun draws shafts through windows the same way.
 
-Every lamp casts soft shadows in all presets on a Mac with ray tracing. In film each sample tests a few lamps, picked by how much light they give, so thirty lamps cost about as much as three. Walls that see every lamp stay free of grain. Shadows and beams get smoother with more samples, so use `--quality film --subframes 24` for a finished shot. [Films](FILMS.md) do that by themselves. Add `--lighting gi` for light that bounces.
+Increase `radius` for softer shadows. For smoother beams and reflections try `--quality film --subframes 24`.
 
 [Meadow](examples/meadow.py) plants 60,000 still blades once and lets `MOVE` blow them about. Its six seconds render in 15 seconds at 1080p60 on the M5 Max, with 24 motion samples per frame and an open lens.
 
