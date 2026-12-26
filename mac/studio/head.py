@@ -40,7 +40,8 @@ def kit():
         b,t,I = f["base"],f["tri"].astype("i4"),f["modes"]*f["scale"]
         # The file is sparse. Dense rows avoid a scatter for each active muscle.
         moves = {}
-        for k in f.files[6:-2]:
+        for k in f.files[6:]:
+            if k in ("growth","ages"): continue
             row = f[k]
             moves[k] = np.zeros_like(b)
             moves[k][row[:,0]] = row[:,1:]/4000
@@ -129,10 +130,10 @@ def shape(w,m):
         i = min(len(v)-2,int(u))
         return v[i]+(u-i)*(v[i+1]-v[i])
     v = blend(detail("ages"),np.interp(age,[1,10,22,80],range(4)))
-    v = blend(blend(v,sex),np.clip(w["body"]["muscle"]*2,0,2))
-    gain = blend(v,np.clip(weight*(1-.54*young)+1+.32*young,0,2)).astype("f4")
-    p = b+(weights(w)@I.reshape(len(I),-1)).reshape(b.shape)*(1-.33*young)
-    p += (gain@detail("growth").reshape(len(gain),-1)).reshape(b.shape)
+    v = blend(blend(v,sex+(.5-sex)*young),np.clip(w["body"]["muscle"]*2,0,2))
+    gain = blend(v,np.clip(weight*(1-.54*young)+1+.18*young,0,2)).astype("f4")
+    p = b+(weights(w)@I.reshape(len(I),-1)).reshape(b.shape)*np.float32(1-.44*young)
+    p += (gain@detail("growth").reshape(len(gain),-1)).reshape(b.shape)*np.array([1,1,1+.55*young],"f4")
     x,y,z = (b-[0,0,human.EYES]).T
     front = np.clip((-y-1)/4,0,1)
     ear = np.clip((abs(x)-6.8)/1.42,0,1)*np.exp(-((z+1)/4)**4-((y-.8)/3)**4)
@@ -148,7 +149,7 @@ def shape(w,m):
     narrow = throat*(1-width/np.maximum(.1,r))
     p[:,0] *= 1-narrow
     p[:,1] += (1.6-p[:,1])*narrow
-    p[:,2] -= throat**2*(4+np.maximum(0,p[:,2]-b[:,2]))
+    p[:,2] -= throat**2*(3+np.maximum(0,p[:,2]-b[:,2]))
     # The back of the bust ends much higher than the front. Tuck the entire rim under cloth.
     p[rim(),2] = np.minimum(p[rim(),2],132)
     p[rim(),:2] *= .84
@@ -156,8 +157,10 @@ def shape(w,m):
     distance = np.maximum(0,p[L[62],2]-p[L[66],2])
     p[:,2] -= (.035+.5*distance)*np.tanh((z+6.96)*16)*np.exp(-((z+6.96)/.63)**2-(x/2.34)**4)*front
     p[:,1] += old*creases()
-    p[:,2] -= .56*old*np.exp(-((abs(x)-4.7)/2)**2-((z+4)/2.4)**2)*front
-    p[:11248] = smooth()@p[:11248]
+    cheek = np.exp(-((abs(x)-4.7)/2)**2-((z+4)/2.4)**2)*front
+    p[:,2] -= .81*old*cheek
+    p[:,1] += (.43*old-.13*young)*cheek
+    p[:11248] = surface()[0]@p[:11248]
     if w.get("shift"):
         from .match import shifted
         from .schema import Problem
@@ -168,18 +171,13 @@ def shape(w,m):
 
 
 @cache
-def gather():
-    from scipy.sparse import csr_matrix
-    t = kit()[2][:22288]
-    return csr_matrix((np.ones(t.size,"f4"),(t.ravel(),np.arange(len(t)).repeat(3))),shape=(11248,len(t)))
-
-
-@cache
-def smooth():
+def surface():
     from scipy.sparse import csr_matrix,eye
     t = kit()[2][:22288]
-    adj = csr_matrix((np.ones(t.size,"f4"),(t.ravel(),t[:,[1,2,0]].ravel())),shape=(11248,11248))
-    return (.63*eye(11248)+adj.multiply(.37/np.maximum(1,adj.sum(1)))).astype("f4").tocsr()
+    a = np.ones(t.size,"f4")
+    adj = csr_matrix((a,(t.ravel(),t[:,[1,2,0]].ravel())),shape=(11248,11248))
+    smooth = .63*eye(11248)+adj.multiply(.37/np.maximum(1,adj.sum(1)))
+    return smooth.astype("f4").tocsr(),csr_matrix((a,(t.ravel(),np.arange(len(t)).repeat(3))),shape=(11248,len(t)))
 
 
 @cache
@@ -187,7 +185,8 @@ def creases():
     x,y,z = (kit()[0]-[0,0,human.EYES]).T
     lines = .14*np.cos(6*z+.15*x*x)*np.exp(-((z-4.3)/1.32)**2-(x/5)**4)
     lines += .095*np.cos(10*z+.65*x*x)*np.exp(-((abs(x)-5.1)/.95)**2-(z/.85)**2)
-    lines += .16*np.exp(-((abs(x)-2.17+.43*(z+5.4))/.31)**2-((z+5.7)/1.94)**2)
+    lines += .09*np.exp(-((z+1.47-.18*(abs(x)-3)**2)/.23)**2-((abs(x)-3)/1.53)**4)
+    lines += .23*np.exp(-((abs(x)-2.17+.43*(z+5.4))/.31)**2-((z+5.7)/1.94)**2)
     return (lines*np.clip((-y-2)/3,0,1)).astype("f4")
 
 
@@ -267,12 +266,12 @@ def motion(w,p,t,lead=0):
 
 
 @cache
-def cut(j):
+def cut(j,inside):
     from .cast import cluster
     b,_,t,_ = kit()
     # Keep the outside and the clear front of each eye. Never weld eyelids to
     # corneas or upper to lower teeth, even when a cell spans the whole mouth.
-    take = np.r_[0:21451,21451:22221,23021:23791,24591:24999] if j<2 else np.r_[0:14062,21451:22221,23021:23791]
+    take = np.r_[0:(21451 if inside else 14062),21451:22221,23021:23791,24591:(24999 if j<2 else 24591)]
     slot = np.full(len(b),-1,"i4")
     slot[take] = np.arange(len(take))
     t = slot[t]
@@ -283,15 +282,15 @@ def cut(j):
     a = abs(x)
     seam = (take<11248)&(y<-5)&(((a<3.3)&(abs(z+7)<1.15))|((abs(a-3)<2)&(abs(z)<1))|((a<2)&(abs(z+4)<1)))
     groups = np.searchsorted([11248,14062,17039,19247,21451,23021,24591],take,side="right")
-    p[:,0] += 64*groups
-    cell = (0,.69,1.48,3.65)[j]
+    cell = (0,.71,1.66,3.72)[j]
     if j==1:
-        p[seam,0] = 600+take[seam]
+        p[seam,0] = 900+take[seam]
         p[(take>=17039)&(take<21451)] *= 2
     elif j==2:
-        p[seam] *= [2,1.4,3]
+        p[seam] *= [2,1.2,2.4]
         p[seam&(z<-5)&(z>-6.96),1] += 40
         p[take>=21451] *= 2
+    p[:,0] += 64*groups
     ids,_,t = cluster(p,clay.normals(b[take],t),t,cell)
     return take[ids],t.reshape(-1,3)
 
@@ -350,7 +349,7 @@ def fit_roots(p,m,rings):
     root = q[:,0]-origin
     ray = root/np.maximum(.1,np.linalg.norm(root,axis=1,keepdims=True))
     def radius(v):
-        shell = v[(v[:,2]>149)&(abs(v[:,0])<7.95)]-origin
+        shell = v[(v[:,2]>149)&((abs(v[:,0])<7.95)|(v[:,2]>159))]-origin
         r = np.linalg.norm(shell,axis=1)
         d,i = cKDTree(shell/r[:,None]).query(ray,6)
         return np.mean(r[i],axis=1)
@@ -360,7 +359,7 @@ def fit_roots(p,m,rings):
     return p
 
 
-def face(w,m,j,add):
+def face(w,m,j,add,portrait=False):
     from .schema import Problem
     for k in ("speech","feel"):
         keys = w.get(k)
@@ -377,7 +376,8 @@ def face(w,m,j,add):
     ridge = (vault[:,2]>.3)&(vault[:,2]<2.6)&(abs(vault[:,0])<5)
     m.update(_vault=p[:11248],spacing=(p[21451,0]-p[23021,0])/6.7,_brow=vault[ridge,1].min())     # glasses sit in front of these eyes
     hair,skin = w["hair"],w["skin"]
-    take,t = cut(j)
+    acting = any(k in w for k in ("feel","speech","mouth","together"))
+    take,t = cut(j,j<2 and (acting or portrait))
     home = b[take]-[0,0,human.EYES]
     x,y,z = home.T
     a = abs(x)
@@ -403,7 +403,7 @@ def face(w,m,j,add):
     # Light dies away along the nasal passage, behind the rim of the nostril.
     well = np.exp(-((a-.88)/.62)**4-((z+4.03)/.52)**4)*human.smooth_(-10.52,-9.91,y)*(y<-8)
     rgb *= (1-.81*well)[:,None]
-    rgb *= np.exp(-np.outer(shadow*(.47+.55*old)+fold*(.2+.39*old),[.21,.32,.26]))
+    rgb *= np.exp(-np.outer(shadow*(.39+.71*old)+fold*(.2+.97*old),[.21,.32,.26]))
     flush = np.exp(-((a-4.1)/2.1)**2-((z+2.9)/1.6)**2)*(y<-4)+.6*np.exp(-((a-7.85)/.9)**2-((z+1)/3)**2)
     rgb *= np.exp(np.outer(flush*blood,[.09,-.28,-.19]))
     # Blend across the vermilion border. The lower lip reflects more sky.
@@ -424,7 +424,7 @@ def face(w,m,j,add):
         rgb[~outer&~eye] = .24*base
         rgb *= (1-.59*np.exp(-((z+7)/.23)**2-(a/2.33)**4)*(y<-8))[:,None]
         add(p[take],t,rgb,(False,[136,147,151],[1,2,2]),kind)
-        if any(k in w for k in ("feel","speech","mouth")):
+        if acting:
             return lambda time,lead: (motion(w,p,time,lead)[take],np.empty((0,3)))
         return
     if spots:=skin.get("spots",old*.28): rgb *= 1-spots*human.smooth_(.76,.96,human.grain(home/.27,w["seed"]))[:,None]
@@ -441,7 +441,7 @@ def face(w,m,j,add):
     kind[take>=11248] = -9.3
     rgb[(take>=19247)&(take<21451)] *= .47
     eye = (take>=21451)&(take<24591)
-    kind[eye],rgb[eye] = -10.2,pigment(w["face"]["eyes"])
+    kind[eye],rgb[eye] = (-10 if portrait else -10.2),pigment(w["face"]["eyes"])
     uv = np.zeros((len(take),2),"f4")
     pole = np.where(take[eye]<23021,21451,23021)
     uv[eye] = (p[take[eye]]-p[pole])[:,[0,2]]/w["face"]["iris"]
@@ -460,14 +460,14 @@ def face(w,m,j,add):
         roots = np.repeat(cKDTree(p[:11248]).query(f.positions[::step]*100)[1],step)
     def play(time,lead,actor=w):
         d = motion(actor,p,time,lead)
-        change = d[take]
+        change = np.take(d,take,axis=0)
         dn = np.empty((0,3),"f4")
-        if (not j or "feel" in actor or "speech" in actor or "mouth" in actor) and np.max(abs(d[:9409]))>.16:
+        if acting or portrait or (not j and np.max(abs(d[:9409]))>.23):
             a,b,c = np.take(p[:11248]+d[:11248],tris[:22288].T,axis=0)
-            n = gather()@np.cross(b-a,c-a)
+            n = surface()[1]@np.cross(b-a,c-a)
             diff = n/np.maximum(1e-10,np.sqrt(np.einsum("ij,ij->i",n,n)))[:,None]-neutral
             dn = np.zeros((len(take),3),"f4")
-            dn[outer] = diff[take[outer]]
+            dn[outer] = np.take(diff,take[outer],axis=0)
         return np.vstack((change,(hairs@d).repeat(2,0),d[roots])),dn
     return play
 
@@ -489,7 +489,7 @@ def parts(text):
     def add(p,t,c,bone,k,uv,n):
         s = np.column_stack((c,uv,np.broadcast_to(k,len(p)))).astype("f4")
         out.append((p,n,s,t.ravel().astype("u4")))
-    play = face(w,m,0,add)
+    play = face(w,m,0,add,True)
     if (hair:=comb(w,m,0,add)) is not None:
         out.append((hair.positions*100,hair.normals,hair.surface,hair.corners))
     return out,play,m
@@ -501,6 +501,7 @@ def speak(s,time,opts,seed,skin,hair,eyes,blink,gaze):
     q = person(opts["head"],0)
     q.setdefault("seed",seed)
     q["skin"] = q["skin"]|dict(color=skin) if isinstance(q.get("skin"),dict) else skin
+    if isinstance(q.get("wish"),str): q["wish"] = dict(like=q["wish"])
     if "jaw" in opts: q.setdefault("wish",{}).setdefault("jaw",opts["jaw"]*1.8)
     q.setdefault("hair",dict(color=hair,length=0 if opts.get("cut")=="none" else 8))
     q["face"] = dict(eyes=eyes)|q.get("face",{})
@@ -514,8 +515,8 @@ def speak(s,time,opts,seed,skin,hair,eyes,blink,gaze):
     for index,(p,n,attr,t) in enumerate(pieces):
         a = attr.copy()
         k = a[:,5].copy()
-        a[:,5] = np.select([k<-11,k==np.float32(-10.2),k<-9.15],[-3,-4,-2],-1)
-        a[k!=np.float32(-10.2),3:5] = (p[:,[0,2]]-.37*p[:,1:2])[k!=np.float32(-10.2)]*10
+        a[:,5] = np.select([k<-11,k==-10,k<-9.15],[-3,-4,-2],-1)
+        a[k!=-10,3:5] = (p[:,[0,2]]-.37*p[:,1:2])[k!=-10]*10
         if len(d):
             p,d = p+d[:len(p)],d[len(p):]
             if len(dn): n,dn = n+dn,()
@@ -598,7 +599,7 @@ def sculpt(doc,out,body):
     if len(dn): n = n+dn
     def put(name,a):
         out[name] = (*(np.asarray(x,dt) for x,dt in zip(a,("f4","f4","f4","u4"))),np.empty((0,3),"f4"))
-    eye = s[:,5]==np.float32(-10.2)
+    eye = s[:,5]==-10
     def subset(mask):
         take = np.flatnonzero(mask)
         return p[take],n[take],s[take],np.searchsorted(take,t[mask[t]]).astype("u4")
