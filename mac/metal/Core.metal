@@ -1156,9 +1156,14 @@ vertex CoreVaryings coreGeometry(uint i [[vertex_id]], uint id [[instance_id]],
     float emission = o.turn[1].w;
 #if ASHEN_MATTER
     float3 soil = o.surface ? float3(o.surface[2*i+1]) : float3(0);
-    float damp = soil.z <= -32.f ? soil.x : 0.f;
+    float damp = soil.z <= -32.f && soil.y<5.f ? soil.x : 0.f;
     float4 deposit = soil.z <= -32.f ? float4(albedo,soil.y) : float4(0);
     albedo = o.albedo.xyz*(1.f-.59f*damp);
+    if (deposit.w>=5.f) {
+        albedo.x = soil.x;
+        float surge = saturate(-33.f-soil.z);
+        at.z += .084f*surge*sin(dot(at.xy,float2(3,5))+view.zenithAndTime.w*5.f);
+    }
     float3 scale = sqrt(o.place[0].xyz*o.place[0].xyz+o.place[1].xyz*o.place[1].xyz+o.place[2].xyz*o.place[2].xyz);
     float3 metres = scale*(o.surface ? float3(o.wrap[i]) : float3(o.points[i]));
 #endif
@@ -3409,21 +3414,33 @@ inline Matter outcrop(Matter m, float3 p, float span, float3 dye, float area, fl
     float seam = crack.x+.48f*chip.x+.26f*grit.x;
     float3 g = sign(seam)*(.62f*crack.yzw+.46f*chip.yzw+.36f*grit.yzw);
     float flakes = bed(wall*.62f,span*.62f)+bed(wall*2.7f,span*2.7f);
-    float3 block = wall*float3(.41f,.31f,.78f)+.46f*grit.x+.13f*flakes;
-    float split = joint(block,span*.78f,.031f)*smoothstep(-.28f,.21f,grit.x+.4f*flakes)
-                +joint(block*.087f,span*.067f,.026f)*smoothstep(-.19f,.23f,chip.x-.57f*band);
-    float shelf = bed(float3(wall.xy*.19f,wall.z*3.f)+.47f*flakes,span*3.f);
-    float hold = up+.28f*band-.31f*seam+.19f*grit.x+.11f*fold-.18f*split;
-    float snow = smoothstep(.64f,.85f,hold+.064f*(area-3.f))*smoothstep(2.53f,3.55f,area+.35f*band-.35f*seam);
-    float stain = .85f+.42f*fold+.35f*band+.27f*seam+.47f*grit.x;
-    float face = (.75f+.37f*smoothstep(.012f,.099f,abs(seam))+.49f*flakes+.49f*shelf)*max(.17f,1.f-.68f*split);
+    // Split each bed at a different offset. The same planes continue around corners and under a roof.
+    float split = 0.f, shelf = 0.f, relief = 0.f;
+    for (float f=.087f; f*span<.75f && f<140.f; f*=3.81f) {
+        float3 cell = wall*float3(.47f,.61f,1.f)*f;
+        float warp = bed(cell*.81f,f*span)*.31f+.095f*flakes;
+        cell.z += warp;
+        cell.xy += .67f*bed(float3(floor(cell.z),f,1),0.f)+warp;
+        float3 d = abs(fract(cell+.5f)-.5f);
+        float cut = min(min(d.x,d.y),d.z);
+        float strength = fades(span*f)*smoothstep(-.21f,.34f,bed(cell*.72f+8.f,span*f)+.34f*flakes);
+        float edge = strength*(1.f-smoothstep(0.f,.094f+span*f,cut));
+        split += edge;
+        float ledge = strength*bed(floor(cell)+smoothstep(.05f,.95f,fract(cell)),span*f);
+        shelf += ledge;
+        relief += (.14f*ledge-.032f*edge)/f;
+    }
+    float hold = up+.22f*band-.26f*seam+.17f*grit.x+.13f*fold+.16f*shelf;
+    float snow = smoothstep(.43f,.72f,hold+.086f*(area-3.f))*smoothstep(2.52f,3.42f,area+.35f*band-.35f*seam);
+    float stain = .86f+.42f*fold+.35f*band+.27f*seam+.47f*grit.x;
+    float face = max(.14f,1.f+.51f*flakes+.76f*shelf-.65f*split);
     float turf = bed(p*7.f,span*7.f)+bed(p*39.f,span*39.f);
     float hay = bed(p*.067f,span*.067f)+bed(p*.016f,span*.016f);
     float field = max(.18f,.98f+.81f*flakes+.71f*turf+.53f*hay);
     m.rough = mix(m.rough,.86f+.12f*turf,soil);
     m.color = mix(dye*max(.19f,stain)*mix(face,field,soil)*(.54f+1.84f*m.color),
-                  float3(.76f,.845f,.97f)*(.85f+.38f*seam+.22f*band+.19f*grit.x),snow);
-    m.slope = mix(m.slope+float2(dot(x,g),dot(y,g))*.58f+slope(.048f*shelf-.034f*split),
+                  float3(.72f,.82f,.99f)*(.85f+.38f*seam+.22f*band+.19f*grit.x),snow);
+    m.slope = mix(m.slope+float2(dot(x,g),dot(y,g))*.58f+clamp(slope(relief),-span,span),
                   slope(turf)*.009f+slope(flakes)*.065f,soil)*(1.f-.78f*snow);
     return m;
 }
@@ -3913,13 +3930,30 @@ fragment CoreSurfaceResult coreSurface(CoreVaryings in [[stage_in]],
     Matter rock = strata(in.metres,span,in.recipe,data,base,n.z,edge);
     if (in.deposit.w>=5.f) {
         float depth = in.deposit.w-6.f, rush = in.grainRadius;
-        float3 q = p*float3(6.f,5.f,1.3f)+float3(0,.69f,3.2f)*view.zenithAndTime.w;
+        float time = view.zenithAndTime.w, drop = abs(in.albedo.x);
+        float3 q = p*float3(6.f,5.f,1.3f)+float3(0,.69f,3.2f)*time;
         float wave = bed(q,span*6.f)+.51f*bed(q*3.1f,span*18.f)+.34f*bed(q*8.f,span*48.f);
         float foam = smoothstep(.23f,1.15f,rush*(.85f+.84f*wave)+.38f*wave);
         float through = exp(-4.f*max(0.f,depth)/max(.36f,abs(dot(n,v))));
         rock.color = mix(mix(float3(.009f,.034f,.038f),in.deposit.rgb*(1.f+.42f*wave),through),float3(.62f,.71f,.72f)*(1.f+.39f*wave),foam);
+        if (drop>.001f) {
+            // Follow the instant of release. The gaps grow as the stream stretches.
+            float age = sqrt(drop/4.905f), birth = time-age, torn = smoothstep(.09f,.93f,age);
+            float skin = step(0.f,-in.albedo.x);
+            float across = dot(in.local.xy,float2(n.y,-n.x))+8.f*skin;
+            float3 stream = float3(across*3.f,birth*5.f,age*.6f);
+            float cord = bed(stream*float3(1,.16f,1),0.f);
+            stream.x += age*.63f*bed(stream*.36f,0.f);
+            float lace = bed(stream,0.f)+.67f*bed(stream*3.3f,0.f)+.44f*bed(stream*9.f,0.f);
+            float milk = cord+lace*(.37f+.74f*torn)-.12f*skin;
+            if (milk < -.61f+.62f*torn) discard_fragment();
+            foam = saturate(.84f+.48f*milk+.21f*lace);
+            rock.color = float3(.32f,.41f,.45f)*foam*(.86f+.49f*lace);
+            wave = lace*.43f;
+            rush = 1.f;
+        }
         rock.rough = pool ? .55f : .18f+.54f*foam;
-        rock.slope = slope(wave)*(.011f+.024f*rush);
+        rock.slope = slope(wave)*(.011f+.024f*min(rush,1.f));
         transmission *= (1.f-foam)*exp(-1.63f*depth);
         in.reflection *= (1.f-.81f*through)*(1.f-foam);
     } else if (in.deposit.w>1.f) {

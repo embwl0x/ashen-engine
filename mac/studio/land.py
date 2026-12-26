@@ -230,12 +230,12 @@ def survey(key,seed,n,center,fn,picture):
         skin = bottom if form.get("below") else z
         if "water" in form:
             # The water follows the old slope across the cut, even where it falls.
-            level = gaussian_filter(z,1.6)+form["water"]-np.maximum(0,abs(d)-1)*radius
+            level = gaussian_filter(z,.65)+form["water"]-np.maximum(0,abs(d)-1)*radius
             water = level if water is None else np.maximum(water,level)
         skin[:] = amount+(skin-amount)*h if form.get("mix") else skin+amount*h
     if step:=r.get("step"):
-        layer = z/step+.24*bend
-        z += step*.79*(np.clip((layer%1-.38)*4.2,0,1)-layer%1)
+        layer = z/step+.38*bend+.15*np.sin(z/step*1.74+bend)
+        z += step*(.62+.22*np.tanh(bend*3))*(np.clip((layer%1-.38)*4.2,0,1)-layer%1)
     if spacing:=r.get("spacing"):
         a = np.radians(r["angle"])
         wave = ((x*np.cos(a)+y*np.sin(a))/spacing+.7*bend)%1
@@ -250,19 +250,27 @@ def survey(key,seed,n,center,fn,picture):
             excess = np.maximum(0,abs(gap)-np.diff(span).reshape((-1,1) if axis==0 else (1,-1))*1.46)
             flux = np.sign(gap)*excess*min(.46,r["frost"])
             z += np.diff(flux,axis=axis,prepend=0,append=0)
+    # On a sheer drop a little ripple at the lip must not run all the way down the wall.
+    wall = np.clip((np.hypot(*np.gradient(z,*axes))-3)*.18,0,1)
+    z += wall*(gaussian_filter(z,1.42)-z)*.79
     flow,_ = drain(z)
     pitch = np.minimum(np.minimum.outer(np.gradient(span),np.gradient(span)),scale*.015)
     dy,dx = np.gradient(z,*axes)
     steep = np.hypot(dx,dy)
     hollow = np.clip(gaussian_filter(z,2)-z,-pitch,pitch)
     cut = r["rain"]*gaussian_filter(flow,.79)+r["ice"]*gaussian_filter(flow,2.1)
-    z -= pitch*steep**2/(.32+steep**2)*(.39*cut+r["wind"]*np.maximum(0,dx)/(1+steep))
+    z -= pitch*steep**2/(.32+steep**2)*(.6*cut/(1+.13*steep**2)+r["wind"]*np.maximum(0,dx)/(1+steep))
     z += r["frost"]*.41*hollow*np.clip(steep-.46,0,1)
     # Fractures continue through a carved face. A little snow projects past the lip in lee.
     chips = rng.standard_normal(z.shape)
     fault = .44*gaussian_filter(chips,.67)+1.7*gaussian_filter(chips,2.1)
     edge = np.clip(steep-.16,0,1)
     z += pitch*r["rough"]*edge*(fault+np.clip((z-r["snow"])/scale*9,0,1)*np.clip(-dy,0,1))
+    # Break the exposed rock along dipping beds. A ledge can close the gap under a roof.
+    bed = min(scale*.043,3.7)
+    joint = (z+.17*x-.07*y)/bed+.17*fault
+    z += edge*r["rough"]*np.minimum(.27*bed,.48*pitch*(1+steep))*np.tanh(3*np.sin(joint*6.28))
+    z += wall*bed*(np.tanh(4*fault)+.62*np.sin(joint*2.6+fault))*.63
     if bottom is not None: bottom += pitch*fault*r["rough"]
     if r["rivers"]>0:
         from scipy.ndimage import minimum_filter
@@ -289,7 +297,7 @@ def survey(key,seed,n,center,fn,picture):
     if trail:=r.get("trail"):
         worn = np.clip(1.4-distance_to(trail,xyz(x,y,z).reshape(-1,3)).reshape(z.shape),0,1)
         soil,wood = soil*(1-worn),wood*(1-worn)
-    cold = np.clip((z-r["snow"])/line+.39*bank+.45*normal[:,:,1]+.2*bend,-1,1)
+    cold = np.clip((z-r["snow"])/line+.57*bank+.56*normal[:,:,1]+r["wind"]*normal[:,:,0]+.26*bend,-1,1)
     tint = pigment(r["rock"])+(pigment(r["grass"])-pigment(r["rock"]))*soil[...,None]
     tint += (pigment(r["wood"])-tint)*wood[...,None]
     tint *= np.maximum(.17,.85-.46*bank+.28*bend+.27*fault*soil)[...,None]
@@ -325,6 +333,8 @@ def survey(key,seed,n,center,fn,picture):
         mesh.positions = np.vstack((mesh.positions,*rim,xyz(x,y,bottom).reshape(-1,3))).astype("f4")
         mesh.normals = np.vstack((mesh.normals,*normals,lower)).astype("f4")
         mesh.surface = np.vstack((paint,np.broadcast_to([*pigment(r["rock"]),.18,2,-33],(start,6)))).astype("f4")
+        # A narrow lip weathers as one piece through the last few cells.
+        mesh.surface[:z.size] += (mesh.surface[start:]-paint)*np.clip(1-gap[:,None]/(pitch.ravel()[:,None]*4),0,1)
         top = np.vstack(faces)
         mesh.corners = np.vstack((top,np.where(top<z.size,top+start,top)[:,::-1])).ravel()
     mesh.axes,mesh.wet,mesh.soil,mesh.flow,mesh.sea,mesh.reach = axes,wet.ravel(),soil.ravel(),flow.ravel(),sea,reach
@@ -349,8 +359,38 @@ def survey(key,seed,n,center,fn,picture):
             rush = gaussian_filter(np.clip(2.6*slope-.11,0,1),1.8)
             froth = np.maximum.reduce((rush,gaussian_filter(np.minimum(slope,3),5)*.83,.42*np.exp(-12*abs(deep))))
             dye = pigment(r["rock"])*(.7+.28*fault[...,None])
-            paint = np.column_stack((dye.reshape(-1,3),np.zeros(z.size),6+deep.clip(0,4).ravel(),-32-froth.ravel())).astype("f4")
-            mesh.stream = settle(Figure(xyz(x,y,water).reshape(-1,3),norm(xyz(-dx,-dy,1)).reshape(-1,3),paint,ids))
+            # Give each lip its own cross-stream coordinate and drop. Carry both down to the pool.
+            from scipy.ndimage import label, maximum
+            falls,count = label((slope>1.25)&(deep>0))
+            drop = np.zeros_like(z)
+            points,normal = xyz(x,y,water),norm(xyz(-dx,-dy,1))
+            if count:
+                flow_x,flow_y = (np.bincount(falls.ravel(),v.ravel()) for v in (-dx,-dy))
+                angle = np.arctan2(flow_y,flow_x)[falls]
+                u,v = np.cos(angle),np.sin(angle)
+                lip = maximum(water,falls,np.arange(count+1))[falls]
+                drop = np.where(falls,lip-water+.025,0)
+                flight = np.sqrt(drop/4.905)
+                push = xyz(u,v,0)*(flight*np.clip(slope-.9,0,1))[...,None]
+                points += push
+                normal[falls>0] = norm(xyz(u,v,.32))[falls>0]
+                # Breakers spread over the pool, further than the small ripples at the lip.
+                impact = gaussian_filter(np.clip(drop,0,3),8)
+                froth += 3*impact
+                mesh.surface[:z.size,3] = np.maximum(mesh.surface[:z.size,3],.64*np.minimum(1,impact.ravel()*3))
+            paint = np.column_stack((dye.reshape(-1,3),drop.ravel(),6+deep.clip(0,4).ravel(),-32-froth.ravel())).astype("f4")
+            points,normal = points.reshape(-1,3),normal.reshape(-1,3)
+            if count:
+                # A faster skin separates from the first one. Keep only the falling triangles.
+                wet = ids.reshape(-1,3)
+                k,extra = np.unique(wet[(drop.ravel()[wet]>0).all(1)],return_inverse=True)
+                ids = np.r_[ids,extra.ravel()+len(points)]
+                points = np.vstack((points,points[k]+push.reshape(-1,3)[k]*.63))
+                normal = np.vstack((normal,normal[k]))
+                spray = paint[k].copy()
+                spray[:,3] *= -1
+                paint = np.vstack((paint,spray))
+            mesh.stream = settle(Figure(points,normal,paint,ids))
     mesh.damp = mesh.wet[mesh.corners[::3]%z.size] if bottom is None else np.tile(mesh.wet[top[:,0]%z.size],2)
     mesh.plants,mesh.line,mesh.seed = [r["forest"],*r["underfoot"]],r["trees"],seed
     return settle(mesh)
