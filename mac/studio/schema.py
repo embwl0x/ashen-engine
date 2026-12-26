@@ -232,16 +232,16 @@ BLOCK = {"anyOf":[DISTRICT,record(dict(kind=DISTRICT,height=number(12,500),style
          "description":"Use park, square, empty, houses, offices, towers or fields kind, height, style, color, seed."}
 ACT = choice("walk","run","idle","talk","cheer","clap","dance","wave","sit")
 ACTS = {"anyOf":[ACT,array(ACT,1,32)],"description":"One crowd action or a list to mix."}
-ACTOR = {"anyOf":[{"type":"string","pattern":r"^[a-z0-9][a-z0-9_-]{0,39}$"},
+ACTOR = {"anyOf":[number(0,23,"integer"),{"type":"string","pattern":r"^[a-z0-9][a-z0-9_-]{0,39}$"},
                    record({**{k:v for k,v in PERSON["properties"].items() if k not in ("ground","grasp","pushes","speech","motion","route","in_place","incline","phase")},
-                           "color":MATERIAL["color"],"seed":SEED})],"description":"Person settings or a sculpture or model name."}
+                           "color":MATERIAL["color"],"seed":SEED})],"description":"Street figure 0 to 23, person settings or a sculpture or model name."}
 SPOT = array(number(-10000,10000),2,3)
 CROWD = {
     "area": {**array(array(number(-10000,10000),2,2),2,2),"description":"Two opposite XY corners. People stand apart in this rectangle."},
     "places": {**array(array(number(-10000,10000),2,4),1,10000),"description":"One [x,y,z,heading] per person. Z and heading in degrees default to zero."},
     "path": {**array(SPOT,2,128),"description":"Walk both ways through XY or XYZ points. End on the first to go round."},
     "toward": {"anyOf":[SPOT,{"type":"string"}],"description":"Face a point or named object."},
-    "cast": {**array(ACTOR,1,32),"description":"Person settings or names of sculptures and models. Omit for a mix of adults."}}
+    "cast": {**array(ACTOR,1,32),"description":"Omit for 24 sculpted adults. Mix numbers 0 to 23, person settings and names of sculptures or models. Try [0,6,17] for a bag, phone and backpack."}}
 CHANGE = record({"position":SPOT,"heading":number(-3600,3600),"do":ACT,"cast":ACTOR,"toward":CROWD["toward"]})
 CITY = {
     "people": {**number(0,2),"description":"People on the pavement, from 0 to 2. Default 1."},

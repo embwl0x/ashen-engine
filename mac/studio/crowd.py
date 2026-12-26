@@ -6,23 +6,20 @@ import hashlib
 import json
 
 import numpy as np
+from scipy.spatial import cKDTree
 
 from . import clay, person, ways, portrait, movement, locomotion, anatomy
 from .schema import Problem
+from . import cast as players
 from .sculpt import Figure, pigment, norm, FABRIC, HAIR, SKIN, LIP, LEATHER, EYE
 from .swarm import Swarm
 
-WARDROBE = [dict(seed=8, jaw=.72, shoulders=1.09, build=1.08, waist=1.08, muscle=.58),
-            dict(seed=1, jaw=-.7, cut="bun", tailored=True, build=.9, hips=1.08, shoulders=.91, waist=.87),
-            dict(seed=22, jaw=.45, cut="swept", tailored=True, load_kg=4, build=1.02),
-            dict(seed=4, jaw=-.48, shoulders=.94, hips=1.04, waist=.94, coat=.85, locks=.8, tailored=True),
-            dict(seed=16, jaw=.84, cut="none", build=1.14, waist=1.19, shoulders=1.03, tailored=True),
-            dict(seed=15, jaw=-.82, cut="swept", tailored=True, waist=.88, shoulders=.89, locks=.53)]
+WARDROBE = range(len(players.PEOPLE))
 COLOURS = ("263447 253835 333237 92765d 8e3e31 663245 c38332 a9a495 496277 2e5261 20232c 535540 d7cebc 273e55",
            "37343a 252a36 403831 3c5269 252527 817266 262d33 434748",
            "784332 af6945 e3a67b d28d63 f1ba94 613929 be8057",
            "201a1a 342321 502f20 191517 46322a b78452 843f2a 706760")
-CODE = hashlib.sha1(b"".join(Path(f).read_bytes() for f in (__file__, *(m.__file__ for m in (person,clay,portrait,movement,locomotion,anatomy))))).hexdigest()
+CODE = hashlib.sha1(b"".join(Path(f).read_bytes() for f in (__file__, players.__file__, *(m.__file__ for m in (person,clay,portrait,movement,locomotion,anatomy))))).hexdigest()
 
 
 def gesture(move, u, who):
@@ -115,8 +112,8 @@ def loop(style, move, key):
             step = first.gait.get("travel_m",0)
             first.surface = wardrobe(first)
         levels, take = [], []
-        for dot in (.041,.096,.19):
-            c,own = reduction(first,dot)
+        for j,dot in enumerate((.041,.096,.19)):
+            c,own = pose.cuts[j] if hasattr(pose,"cuts") else reduction(first,dot)
             levels.append([[],[],first.surface[own],c])
             take.append(own)
         # Interpolate the expensive poses once, including the two either side of the seam.
@@ -143,21 +140,32 @@ def loop(style, move, key):
     return frames,float(period),float(step)
 
 
-def road(points, width, n, rng):
+def road(points, width, n, rng, blocks=None):
     """Separate the two streams. Measure each lane along its own bends."""
     line = ways.line(tuple(tuple(p)+((0,) if len(p)==2 else ()) for p in points),True)
     if line is None: raise Problem("path","Give two different points")
     p, distance, heading, closed = line
     angle = np.radians(np.interp(distance,(distance[1:]+distance[:-1])/2,heading))
     across = np.stack((np.cos(angle),np.sin(angle),angle*0),1)
-    lanes = max(2,min(n,round(width/.88)))
-    for k, ids in enumerate(np.array_split(rng.permutation(n),lanes)):
+    lanes = max(1,min(n,int(width/.81)))
+    first = len(blocks[1]) if blocks else 0
+    for k, ids in enumerate(np.array_split(rng.permutation(n-first)+first,lanes)):
         if not len(ids): continue
         shift = width*((k+.5)/lanes-.5)
         lane = p+across*shift
         if closed: lane[-1] = lane[0]
         d = np.r_[0,np.cumsum(np.linalg.norm(np.diff(lane,axis=0),axis=1))]
-        start = (np.arange(len(ids))+rng.uniform(.19,.81,len(ids)))*d[-1]/len(ids)
+        if blocks:
+            _,block = np.unique(blocks[0][ids],axis=0,return_inverse=True)
+            ids = ids[block.argsort()]
+            count = np.bincount(block)
+            order = np.arange(len(ids))-np.repeat(np.cumsum(count)-count,count)
+            gap = d[-1]/np.repeat(count,count)
+        else:
+            gap = d[-1]/len(ids)
+            order = np.arange(len(ids))
+        if np.min(gap)<.85: raise Problem("path","Give the walkers more width or a longer path")
+        start = (order+.5)*gap+rng.uniform(-.48,.48,len(ids))*(gap-.85)
         yield ids,lane,d,angle,start,1 if shift>0 else -1,closed
 
 
@@ -184,24 +192,56 @@ class Crowd:
         self.lanes, self.toward = [], {}
         self.base = np.zeros((n,4))
         if "path" in item:
-            self.lanes = list(road(item["path"],item.get("width",3.6),n,rng))
+            self.lanes = list(road(item["path"],item.get("width",3.6),n,rng,blocks))
         elif "places" in item:
             for i,p in enumerate(item["places"]): self.base[i,:len(p)] = p
         else:
             self.base = field(item.get("area",[[-np.sqrt(n)/2]*2,[np.sqrt(n)/2]*2]),n,rng)
             self.base[:,3] = rng.normal(0,13,n)
         self.offset = 0
-        moves = rng.choice(np.atleast_1d(item.get("do","walk" if self.lanes else "idle")),n).astype(object)
+        actions = np.atleast_1d(item.get("do","walk" if self.lanes else "idle"))
+        moves = rng.choice(actions,n).astype(object)
+        # A runner would catch the next walker. Keep moving and standing groups in separate lanes.
+        if self.lanes and len(actions)>1:
+            still = actions[~np.isin(actions,["walk","run"])]
+            paces = [a for a in ("walk","run") if a in actions]+([None] if len(still) else [])
+            for j,(ids,*_) in enumerate(self.lanes):
+                move = paces[j%len(paces)]
+                moves[ids] = move or rng.choice(still,len(ids))
         if blocks is not None:
             self.offset,talk = blocks
             pairs = np.arange(len(talk))
             self.base[pairs] = talk
-            self.lanes = [(i[i>=len(pairs)],p,d,a,start[i>=len(pairs)],sign,closed) for i,p,d,a,start,sign,closed in self.lanes]
             moves[pairs] = "talk"
         self.size = np.ones((n,3))
         self.dyes = np.stack([rng.choice([int(v,16) for v in palette.split()],n) for palette in COLOURS],1)
         cast = item.get("cast",WARDROBE)
         looks, beats = rng.integers(len(cast),size=n), rng.integers(6,size=n)
+        pace = np.zeros(n)
+        if cast is WARDROBE:
+            # Keep a pace to a lane. Neighbouring lanes draw from different parts of the company.
+            deck = rng.permutation(len(cast))
+            looks[:] = np.resize(deck,n)
+            if self.lanes:
+                bands = min(3,len(self.lanes))
+                age = [players.PEOPLE[k][1]+rng.uniform(-18,18) for k in deck]
+                casts = np.array_split(deck[np.argsort(age)[::-1]],bands)
+                offset = rng.integers(bands)
+                for j,(ids,*_) in enumerate(self.lanes):
+                    band = (j+offset)%bands
+                    looks[ids] = np.resize(rng.permutation(casts[band]),len(ids))
+                    if len(ids)>1 and looks[ids[0]]==looks[ids[-1]]:
+                        looks[ids[-2:]] = looks[ids[:-3:-1]]
+                    pace[ids] = 1.16+.17*(band-(bands-1)/2)
+            elif n>len(deck):
+                tree = cKDTree(self.base[:,:2])
+                nearby = tree.query(self.base[:,:2],k=len(deck),distance_upper_bound=1.65)[1]
+                for i,close in enumerate(nearby):
+                    worn = {looks[j] for j in close if j<i}
+                    if looks[i] in worn: looks[i] = next((k for k in rng.permutation(deck) if k not in worn),looks[i])
+            beats %= 2
+        elif self.lanes:
+            pace[:] = 1.16
         self.speed, self.groups = np.zeros(n), []
         groups, change = {}, item.get("except",{})
         self.present = np.ones(n,bool)
@@ -216,22 +256,44 @@ class Crowd:
             if (to:=q.get("toward",item.get("toward"))) is not None:
                 self.toward.setdefault(to if isinstance(to,str) else tuple(to),[]).append(i)
             who, move = q.get("cast",cast[looks[i]]), q.get("do",moves[i])
-            if cast is WARDROBE and "cast" not in q:
-                height = (.94+.12*sizes[i,0])*(.965 if looks[i]%2 else 1.035)
-                self.size[i] = height*(.87+.27*sizes[i,1]),1 if move in ("walk","run") else height,height
+            if isinstance(who,int):
+                h,age,_,_,_,_,cut,_ = players.PEOPLE[who]
+                height = h/169*(.96+.08*sizes[i,0])
+                self.size[i] = height*(.91+.18*sizes[i,1]),height,height
+                if cut=="suit": self.dyes[i,0] = self.dyes[i,1]
+                self.dyes[i,2] = rng.choice([0x263441,0x612934,0x39433f,0xaa7350,0x927d6b])
+                if cut in ("coat","jacket","work"): self.dyes[i,0] = rng.choice([0x343744,0x344a5a,0x393331,0xab8056,0x556050,0x5e3232])
+                if age>60: self.dyes[i,3] = rng.choice([0x99958c,0xbeb9af,0x686661])
+                elif who in (0,3,6,7,12,18): self.dyes[i,3] = rng.choice([0x21191a,0x2a1f1a,0x41261f])
             if isinstance(who,dict):
                 who = who.copy()
                 for j,k in enumerate(("color","trousers","skin","hair")):
                     if k in who: self.dyes[i,j] = int(who.pop(k)[1:],16)
-            key = json.dumps(who,sort_keys=True),move,beats[i]
+            moves[i] = move
+            rate = pace[i]*(2.6 if move=="run" else 1) if move in ("walk","run") else 0
+            key = json.dumps(who,sort_keys=True),move,beats[i],rate
             groups.setdefault(key,[]).append(i)
         keys = {}
-        for (style,move,beat),ids in sorted(groups.items()):
+        for (style,move,beat,rate),ids in sorted(groups.items()):
             who = json.loads(style)
             if isinstance(who,str) and style not in keys: keys[style] = source(who)
-            frames,period,step = loop(style,move,keys.get(style,""))
+            if isinstance(who,int):
+                frames,period,step = players.loop(who,move)
+                if step:
+                    self.size[ids,1] = players.PEOPLE[who][0]/169
+                    step *= self.size[ids[0],1]
+            else: frames,period,step = loop(style,move,keys.get(style,""))
+            if rate and step: period = step/rate
             self.speed[ids] = step/period
-            self.groups.append((np.array(ids),frames,period,beat/6,isinstance(who,dict)))
+            self.groups.append((np.array(ids),frames,period,beat/2+who*.382 if isinstance(who,int) else beat/6,not isinstance(who,str)))
+        if not self.lanes and "places" not in item:
+            chat = np.flatnonzero((moves=="talk")&self.present)
+            if len(chat)>1:
+                xy = self.base[chat,:2]
+                dx,dy = (xy[cKDTree(xy).query(xy,2)[1][:,1]]-xy).T
+                face = np.degrees(np.arctan2(dx,-dy))
+                for k,angle in zip(chat,face):
+                    if "heading" not in change.get(str(k),{}): self.base[k,3] = angle
         self.fixed = [int(k) for k,v in change.items() if v and "position" in v]
         self.headings = [int(k) for k,v in change.items() if v and "heading" in v]
         self.straight = self.fixed if self.lanes else slice(None)
@@ -258,13 +320,14 @@ class Crowd:
         start[:,self.straight] -= turn[:,:,:,1][:,self.straight]*(t*self.speed[self.straight,None])
         return start,turn,lap
 
-    def draw(self,t,name,eye,R,T,target,shadow=True,tag=0,city=False):
+    def draw(self,t,name,eye,R,T,target,shadow=True,tag=0,city=False,fov=45):
         start,turn,lap = self.places(t,R,T,target)
         start,turn = start.reshape(-1,3),turn.reshape(-1,3,3)
         if self.batches is None:
             # Pick once for the shot. A change of corners partway through an exposure breaks motion blur.
             distance = np.linalg.norm(start-eye,axis=1)
-            level = np.searchsorted([8,27],distance)
+            height = 2*distance*np.tan(np.radians(fov/2))
+            level = np.searchsorted([6.6,17],height)
             self.batches = []
             for ids,frames,period,phase,dye in self.groups:
                 own = (ids+self.count*np.arange(len(R))[:,None]).ravel()
@@ -320,7 +383,7 @@ def streets(mesh,density,seed):
     half = pitch*.5-11
     # Round each corner without cutting through the shops.
     side = [(x,half) for x in np.linspace(2-half,half-2,9)]
-    path = [tuple((ways.spin(a)[:2,:2] @ p).tolist()) for a in range(0,360,90) for p in side]
+    path = [tuple((ways.spin(a)[:2,:2] @ p).tolist()) for a in range(0,-360,-90) for p in side]
     pairs = np.arange(2*min(n//6,round(len(centres)*density*.64)))
     corners = rng.choice(len(centres)*4,len(pairs)//2,replace=False)
     offset[pairs] = np.repeat(centres[corners//4],2,axis=0)
@@ -331,13 +394,13 @@ def streets(mesh,density,seed):
     return Crowd(dict(count=n,path=path+[path[0]],width=1.85,seed=seed),(offset,talk))
 
 
-def pavement(density,seed,eye):
+def pavement(density,seed,eye,fov):
     if not 0<=density<=2: raise Problem("people","Choose people from 0 to 2")
     def draw(scene,host,t,name):
         if density:
             people = streets(host.mesh,density,seed)
             scene.objects.extend(people.draw(t,name,eye,host.transform[None],np.asarray(host.position)[None],None,
-                                            host.casts_shadow,host.material.tag,True))
+                                            host.casts_shadow,host.material.tag,True,fov))
     return draw
 
 
@@ -352,6 +415,7 @@ def source(name):
 def imported(name,move):
     """Bring the bends and the colours of a named character into the same loop as a person."""
     from . import sculpture, models, bones, model
+    cuts = None
     period, step, travel = 1.,0.,np.zeros(3)
     if name in sculpture.names():
         made = sculpture.load(name)
@@ -363,16 +427,48 @@ def imported(name,move):
             step = period*speed
             travel[1] = -step
         elif move in ("wave","cheer"): period = 4*np.pi/7.5
+        # Cut the resting parts once, before bending. Only these vertices need follow the bones.
+        if mover: made.hung()
+        rows = []
+        for name_,f in made.meshes.items():
+            kind = made.doc["parts"].get(name_,{})
+            if kind.get("grow")=="hair" and len(f.raw)>2000:
+                stride = max(2,len(f.raw)//160000)
+                points = f.positions[::stride]
+                unit = max(.01,np.ptp(points,axis=0).max()/65)
+                p,n,_,c = players.locks(points/unit)
+                p *= unit
+                own = cKDTree(points).query(p)[1]*stride
+            else:
+                part = f.seen(.008)
+                p,n,c = part.positions,part.normals,part.corners
+                own = part.own if part is not f else np.arange(len(p))
+            ink = f.look[own].copy()
+            if "eye" in kind: ink[:,:3] = np.where((np.linalg.norm(ink[:,3:5],axis=1)<1)[:,None],.018,.29)
+            ink[:,3:] = [.74,0,0]
+            for j,dot in enumerate(players.DOTS):
+                cell = players.cells(p*100,dot) if kind.get("from")=="body" else dot*(.2 if "eye" in kind else .7 if f.hair else 1)
+                pick,N,t = players.cluster(p*100,n,c,cell*made.height/1.7)
+                if len(t): rows.append((j,name_,p[pick],N,ink[pick],t,f.tie(own[pick]) if mover else None))
+        if not any(r[0]==0 for r in rows): raise Problem("cast",f"{name} has no parts large enough for a crowd")
+        cuts = []
+        for j in range(3):
+            start,size,tri,take = 0,0,[],[]
+            for level,_,p,_,_,c,_ in rows:
+                if level==j:
+                    tri.append(c+size)
+                    take.append(np.arange(start,start+len(p)))
+                    size += len(p)
+                start += len(p)
+            cuts.append((np.concatenate(tri),np.concatenate(take)) if tri else cuts[-1])
         def parts(t):
-            for f in made.at(t,move if mover else (),life=int(move=="idle"))[0].values():
-                f = f.seen(.011)
-                rest = getattr(f,"rest",f)
-                p,n,s = rest.positions,rest.normals,rest.surface.copy()
-                if hasattr(f,"bones"):
-                    p = bones.bent(p,f.bind,f.bones)
-                    n = np.einsum("nk,nkij,nj->ni",f.bind["weight"].astype("f4"),f.bones[f.bind["bone"],:3,:3],n)
-                s[:,3:] = [.65,0,0]
-                yield p,n,s,rest.corners
+            posed = made.at(t,move if mover else (),life=int(move=="idle"))[0]
+            for _,part,p,n,s,c,bind in rows:
+                if mover:
+                    matrices = posed[part].bones
+                    p = bones.bent(p,bind,matrices)
+                    n = np.einsum("nk,nkij,nj->ni",bind["weight"].astype("f4"),matrices[bind["bone"],:3,:3],n)
+                yield p,n,s,c
     else:
         made = models.load(name)
         clip = next((c for c in made.clips if move in c.name.lower()),None)
@@ -409,4 +505,5 @@ def imported(name,move):
         mesh = Figure(p,norm(n),s,c)
         mesh.panels = np.repeat(np.arange(len(rows)),sizes)
         return mesh
+    if cuts: pose.cuts = cuts
     return pose,period,step

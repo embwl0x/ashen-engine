@@ -434,7 +434,8 @@ class Stage:
               toward=None, cast=None, seed=0, except_=None, name="crowd", shadow=True, tag=0):
         """Space adults in an XY rectangle, stream both ways along path points within width, or give places [x,y,z,heading].
         Repeat the first point to close a path. Mix walk (default on paths), run, idle (elsewhere), talk, cheer, clap,
-        dance, wave and sit in do. Face a point or name with toward. Cast takes person settings or sculpture and model names.
+        dance, wave and sit in do. Face a point or name with toward. Omit cast for 24 sculpted adults.
+        Try cast=[0,6,17] for a bag, phone and backpack. Mix 0 to 23, person settings and sculpture or model names.
         Change one with except_={2: {"do":"wave"}, 5:False} (except in JSON). Focus on crowd.2."""
         import json
         from .crowd import company
@@ -447,7 +448,7 @@ class Stage:
             for k,one in zip(self.meshes,self.scene.objects):
                 if k==key: return one.position
             raise Problem("toward",f"Add {key} before the crowd")
-        parts = crowd.draw(self.t,name,self.view.eye,np.eye(3)[None],np.zeros((1,3)),target,shadow,tag)
+        parts = crowd.draw(self.t,name,self.view.eye,np.eye(3)[None],np.zeros((1,3)),target,shadow,tag,fov=self.view.fov)
         for i,part in enumerate(parts):
             key = part.known_as if i else name
             if key in self.meshes: raise ValueError(f"Duplicate object name {key}")
@@ -492,7 +493,7 @@ class Stage:
         host = self.add(mesh,pos=pos,name=name,tag=tag)
         first = len(self.scene.objects)
         from .crowd import pavement
-        host.people = pavement(people,seed,self.view.eye)
+        host.people = pavement(people,seed,self.view.eye,self.view.fov)
         drive(self.scene,host,self.t,next(reversed(self.meshes)))
         # Keep names in draw order so a camera can focus on what comes after the city.
         for part in self.scene.objects[first:]:
