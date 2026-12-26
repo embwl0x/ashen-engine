@@ -390,9 +390,16 @@ class Pieces:
                     self.glass = None
                 if hasattr(one.mesh,"course"):
                     course = one.mesh.course
-                    groups = [tri[course==j] for j in np.unique(course)]
-                else:
-                    groups = separate(tri)
+                    for j in np.unique(course):
+                        level = tri[course==j]
+                        if breaking:
+                            # Split each solid separately so a fault misses the gaps behind the trim.
+                            for piece in divide([block(i,q) for q in separate(level)],3,True,rng,wrapped):
+                                store(piece)
+                        else:
+                            store([block(i,level)])
+                    return
+                groups = separate(tri)
                 if len(groups)>1:
                     for part in groups:
                         count = (5 if len(groups)<40 else 2) if breaking and len(groups)<500 else 1

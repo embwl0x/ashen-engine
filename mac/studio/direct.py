@@ -452,7 +452,8 @@ class Stage:
         either side. Use blocks={"1,1":"park","-1,1":"empty"} counting east,north from the middle. Skip 0 unless square.
         Choose park, square, empty, houses, offices, towers or fields kind, height, style, color, seed.
         town.block("1,1") gives (position, free width). town.corner("1,1","sw") stands on the pavement.
-        town.lane("north",-30,street=0,outer=False) gives a point 30 m south on the inner northbound lane."""
+        town.lane("north",-30,street=0,outer=False) gives a point 30 m south on the inner northbound lane.
+        town.plan() gives the streets, pitch, lane and pavement offsets and named blocks as in inspect."""
         from .urban import city, drive
         mesh = city(size,height,seed,traffic,wet,snow,square,blocks)
         host = self.add(mesh,pos=pos,name=name,tag=tag)

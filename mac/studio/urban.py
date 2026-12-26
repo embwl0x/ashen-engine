@@ -26,7 +26,7 @@ class Blocks:
     def __init__(self,course=()):
         self.course = course
         self.boxes, self.faces, self.dice = [], [], .5
-        self.trees, self.posts = [], []
+        self.trees, self.posts, self.grove = [], [], []
 
     def box(self, kind, paint, x,y,w,d,lo,hi):
         for z in self.course:
@@ -125,7 +125,6 @@ class Blocks:
         bays[shop] = 2*np.maximum(1,np.round(width[shop]/6))
         finish[walls,:,4] = bays[:,None]*np.array([0,1,1,0])/1024
         mesh = settle(Figure(p.reshape(-1,3),np.repeat(normal,4,0),finish.reshape(-1,6),ids.astype("u4").ravel()))
-        mesh.surface.flags.writeable = mesh.corners.flags.writeable = False
         mesh.alive = 20
         return mesh
 
@@ -384,7 +383,7 @@ def park(b,r,x,y,width,color):
             b.box(GRASS,color or "#70873c",u,v,a,a,.18,.28)
             for dx,dy in ((-.28,-.27),(.25,-.26),(.17,.24),(-.29,.21)):
                 at = np.array([u,v])+a*([dx,dy]+r.uniform(-.085,.085,2))
-                b.trees.append((*at,.16,r.uniform(0,6.28),r.uniform(1.35,2.35),r.integers(3)))
+                b.grove.append((*at,.16,r.uniform(0,6.28),r.uniform(1.35,2.35),r.integers(3)))
             b.box(TRIM,IRON,x+i*1.84,y+j*1.84,.17,.17,.28,1.04)
             b.box(LAMP,LIGHT,x+i*1.84,y+j*1.84,.16,.16,1.04,1.28)
             b.box(TRIM,IRON,x+i*1.84,y+j*1.84,.2,.2,1.28,1.34)
@@ -417,7 +416,7 @@ def block(b,r,x,y,pitch,h,empty,kind=None,style=None,color=None,height=None):
     width = side-9
     if kind=="park":
         return park(b,r,x,y,width,color)
-    if kind in ("square","empty") or empty and not kind:
+    if kind in ("square","empty") or empty and not (kind or height or style):
         return
     h = height or dict(houses=18,offices=39,towers=124).get(kind,h)
     n = 1 if h>78 and width<55 else 2
@@ -650,14 +649,15 @@ def streets(size,height,seed,traffic,wet,snow,square,changes):
     mesh.roads,mesh.pitch,mesh.centers = roads,pitch,centers
     mesh.addresses = [key for key,_ in changes]
     mesh.street = []
-    for name,places,model in (("trees",b.trees,tree(snow)),("posts",b.posts,posts(pitch,weather))):
+    for name,places,model in (("trees",b.trees,tree(snow)),("grove",b.grove,tree(snow)),("posts",b.posts,posts(pitch,weather))):
         if not places:
             continue
         a = np.asarray(places)
-        size_ = a[:,4] if name=="trees" else 1
+        size_ = a[:,4] if name!="posts" else 1
         data = np.zeros((len(a),4))
-        if name=="trees":
-            data[:,0],data[:,3] = a[:,5],model.minimum
+        if name!="posts":
+            # A park tree is twice the size of the saplings at the kerb.
+            data[:,0],data[:,3] = a[:,5],model.minimum if name=="trees" else max(model.minimum,3700)
         else:
             data[:,0] = abs(np.sin(a[:,3]))
         group = Swarm(model,a[:,:3],turns([0,0,1],a[:,3]),size_,data=data,traced=False)
@@ -705,18 +705,20 @@ class Town:
 
     def plan(self):
         m = self.mesh
-        streets = {k:np.round(m.roads+self.origin[i],5).tolist() for i,k in enumerate("xy")}
+        # Rotated streets have no single world x or y. Read offsets on the two city axes.
+        aligned = np.array_equal(self.turn,np.eye(3))
+        streets = {k:np.round(m.roads+(self.origin[i] if aligned else 0),5).tolist() for i,k in enumerate("xy")}
         blocks = {key:dict(middle=np.round(self.block(key)[0],5).tolist(),size=round(self.free,5)) for key in m.addresses}
         return dict(pitch=round(self.pitch,5),streets=streets,
                     lanes=dict(north=[1.9,5.7],south=[-1.9,-5.7],east=[-1.9,-5.7],west=[1.9,5.7]),
                     pavement=[-10.25,10.25],blocks=blocks,origin=self.origin.tolist(),
-                    axes=self.turn[:,:2].T.round(6).tolist())
+                    **({} if aligned else dict(axes=self.turn[:,:2].T.round(6).tolist())))
 
 
 def drive(scene,host,t,name):
     mesh = host.mesh
     town = Town(host)
-    host.block,host.corner,host.lane,host.pitch = town.block,town.corner,town.lane,town.pitch
+    host.block,host.corner,host.lane,host.pitch,host.plan = town.block,town.corner,town.lane,town.pitch,town.plan
     scene.towns = {**getattr(scene,"towns",{}),name:town}
     if scene.fog==.009:
         scene.fog = .00068
