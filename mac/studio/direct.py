@@ -742,19 +742,20 @@ class Stage:
 class Script:
     interval = Shot.interval                     # a frame beside a cut is drawn from its own side only
 
-    def __init__(self, path, *, sound=False):
-        if path == "-":
+    def __init__(self, path, *, sound=False, text=None):
+        """The shot in a file, or in what comes through a pipe for "-". A copy in another process is given the `text` that ran here."""
+        if path in ("-", "<shot.py>"):
             file, filename = None, "<shot.py>"
-            self.text = sys.stdin.buffer.read()
+            self.text = text or sys.stdin.buffer.read()
         else:
-            file = Path(path).resolve(strict=True)
+            file = Path(path).resolve(strict=text is None)
             if file.suffix != ".py":
                 raise ValueError("Pass a trusted .py shot")
             filename, self.name = str(file), file.stem
-            self.text = file.read_bytes()
+            self.text = text or file.read_bytes()
             if str(file.parent) not in sys.path:
                 sys.path.append(str(file.parent))       # a shot can import what lies beside it
-        ran(file, self.text)
+        if text is None: ran(file, self.text)
         module = {"__file__": filename, "__name__": "__shot__"}
         tree = ast.parse(self.text, filename)
         with redirect_stdout(sys.stderr):

@@ -1,28 +1,27 @@
 """Preview and stream the same camera samples through the selected renderer."""
 from bisect import bisect_right
-from contextlib import closing, redirect_stderr, redirect_stdout, suppress
+from contextlib import closing, redirect_stdout, suppress
 from copy import copy
 from itertools import combinations
 from functools import lru_cache
-import io
 import sys
 import json
-import os
 import re
 import shutil
 from pathlib import Path
 import tempfile
-from time import perf_counter, thread_time
+from time import perf_counter
 
 import numpy as np
 from PIL import Image
 from ashen_core import Renderer, save_png
 from encode import stream
 from .audio import soundtrack
-from .crew import Machine, Unfit, flow
+from .crew import Work, flow
 from . import sound
 from .direct import Script
 from .live import Live
+from .machine import Machine
 from .scene import Shot, framing
 from .schema import Problem
 from .quality import resolve
@@ -225,24 +224,21 @@ def prepare(shot, plan):
         shot.direct(height)
 
 
-class Drawing:
+class Drawing(Work):
     """One shot at one size. Call it with a time to start a frame, and call what it gives back for the pixels.
-    It is work for the crew, see there. A copy in another process gives the same pixels, and proves it with a frame drawn here."""
-    ahead = 3                                    # frames under way at once
-    opening = 0.                                 # seconds the first look at the world took
-    first = proof = None
-    helping = False
+    A picture hangs on its time alone, so it is the same in any process and whatever was drawn before. What is remembered
+    from one frame to the next only saves work. For the crew it gives each picture with what the film tells about that moment."""
+    ahead, builds = 3, True
 
     def __init__(self, shot, plan, settings, size, name="full", *, action="render", report=None, reusable=None, running=False, draft=False, renderer_type=Renderer):
         """`running` says that frames are asked for one after another, so each can share its poses with the next. A `draft`
         may be a few pixels off where something curves."""
         self.running, self.draft = (running or draft) and hasattr(renderer_type, "sweep"), draft
-        self.passed, self.alone, self.bent = {}, 0, 0
+        self.passed, self.straights = {}, {}
         self.paths, self.lenses, self.next_pose = {}, {}, None
-        # What a film tells about itself, by the second, so that it is the same whoever drew which frame.
-        self.weather, self.framed, self.held, self.slow, self.counts = self.facts = {}, {}, {}, {}, {}
+        self.weather, self.framed, self.held, self.slow = self.facts = {}, {}, {}, {}             # by the second
+        self.counted = {}
         self.shot, self.plan, self.size, self.action = shot, plan, size, action
-        self.run, self.bytes = 8 if running else 1, size[0]*size[1]*3
         self.report = {} if report is None else report
         self.reusable = getattr(shot,"static",False) if reusable is None else reusable
         self.duration = shot.data["duration"]
@@ -254,7 +250,6 @@ class Drawing:
         self.renderer = renderer_type(*size, 1024 if name == "draft" else 3072 if max(size) > 2600 else 2048,
                                       source=shot.source if isinstance(shot, Script) else None, **settings)
         if hasattr(renderer_type, "worked"): self.chip = renderer_type.worked
-        self.chained = self.running              # whether a frame hangs on those before it, back to the start of its run. See follow
         self.report["shader"] = self.renderer.shader_sha256
 
     def __enter__(self):
@@ -264,60 +259,50 @@ class Drawing:
     def __exit__(self, *problem):
         return self.renderer.__exit__(*problem)
 
-    # What the crew asks of a work.
-
     def __reduce__(self):
         shot = self.shot
-        if shot.sites.get("lenses") and not self.lenses:
-            raise Unfit("How a town is cut hangs on the frame before")
+        if not getattr(self.renderer, "surface_light", False) and shot.sites.get("lenses"):
+            raise ValueError("Without a survey the cut of a town hangs on the frame before")
         source = (shot.build.__globals__["__file__"], shot.text, shot.data) if isinstance(shot, Script) else shot.written
-        sites = {k: shot.sites[k] for k in ("lenses", "route") if k in shot.sites}
-        return reopened, (source, self.plan, self.size, self.made, dict(paths=self.paths, lenses=self.lenses, first=self.first), sites)
+        return reopened, (source, self.plan, self.size, self.made, {k: shot.sites[k] for k in ("lenses", "route") if k in shot.sites})
 
     def open(self):
         self.__enter__()
-        self(self.first)()                       # builds the world and the shaders before anybody waits for them
-        for some in self.facts: some.clear()
 
     def close(self):
         self.__exit__(None, None, None)
 
-    def expect(self, times):
-        """Survey the first cut. Gives the seconds of a core one more look at the world takes."""
-        self.first = times[0]
-        return self.survey(*self.within(times[0]))
-
-    def tell(self):
-        if not self.helping:
-            return self.proof
-        self.counts[os.getpid()] = self.counted()
-        out = [dict(some) for some in self.facts]
+    def start(self, t):
+        pixels = self(t)
+        facts = [some.copy() for some in self.facts]
         for some in self.facts: some.clear()
-        return out
 
-    def hear(self, news):
-        if not self.helping:
-            for mine, some in zip(self.facts, news): mine.update(some)
-        else:
-            time, pixels = news
-            off = np.abs(self(time)().astype("i4")-pixels)          # rays may round the last bit another way each time
-            if (off > np.iinfo(pixels.dtype).max/100).mean() > 1e-5:
-                raise Unfit("The same moment looks different in another process")
-            for some in self.facts: some.clear()
+        def picture():
+            out, count, before = pixels(), self.counts(), self.counted
+            self.counted = count
+            return out, facts, {k: v-before.get(k, 0) for k, v in count.items()}
+        return picture
 
-    def counted(self):
+    def counts(self):
         return {k: v for k, v in self.renderer.device.items() if k in ("geometry_packs", "geometry_reuses", "acceleration_builds", "ray_pass_frames")}
 
-    def finish(self):
-        """Put what all frames told into the report."""
-        report, self.counts[os.getpid()] = self.report, self.counted()
+    def pictures(self, times):
+        """The pixels at each time, whoever draws them. Afterwards the report tells about all of them."""
+        total, facts = dict.fromkeys(self.counts(), 0), self.facts
+        gathered = [{} for _ in facts]
+        with closing(flow(self, times)) as made:
+            for pixels, more, counts in made:
+                for mine, some in zip(gathered, more): mine.update(some)
+                for k, v in counts.items(): total[k] = total.get(k, 0)+v
+                yield pixels
+        self.weather, self.framed, self.held, self.slow = self.facts = gathered
         for (time, name), grasps in sorted(self.held.items(), key=lambda h: h[0]):
             from .grasp import summarize
-            summarize(report, name, grasps, time)
+            summarize(self.report, name, grasps, time)
         if self.slow:
             why = [w for _, w in sorted(self.slow.items())]
-            report["posed_per_sample"] = {"frames": len(why), "because": {w: why.count(w) for w in dict.fromkeys(why)}}
-        report["device"] = {**self.renderer.device, **{k: sum(c.get(k, 0) for c in self.counts.values()) for k in self.counted()}}
+            self.report["posed_per_sample"] = {"frames": len(why), "because": {w: why.count(w) for w in dict.fromkeys(why)}}
+        self.report["device"] = {**self.renderer.device, **total}
 
     def pose_at(self, time):
         shot, report = self.shot, self.report
@@ -386,35 +371,25 @@ class Drawing:
 
     def __call__(self, t):
         self.words = ()
-        if self.running and round(t*self.plan["fps"]) % self.run == 0:
-            self.alone = self.bent = 0           # what follows must not hang on frames another process may have drawn
-        pixels = self.start(t)
+        pixels = self.exposure(t)
         words = self.words
-
-        def whole():
-            out = pixels()
-            if words:
-                from .titles import over
-                out = over(out, words)
-            if not self.running or round(t*self.plan["fps"]) % self.run == 0:
-                self.proof = t, out
-            return out
-        return whole
+        if not words:
+            return pixels
+        from .titles import over
+        return lambda: over(pixels(), words)
 
     def within(self, t):
         return self.shot.interval(t)[1:] if self.shot.data.get("cuts") else (0., self.duration)
 
     def survey(self, lo, hi):
-        """Learn how the camera and its cuts of a town run between two cuts. Gives the seconds one moment of it took after the first."""
-        shot, self.cut = self.shot, lo
-        if self.plan.get("subframes",1)<2 or not getattr(self.renderer,"surface_light",False) or lo in self.paths:
-            return 0.
+        """Learn how the camera and its cuts of a town run between two cuts."""
+        shot = self.shot
+        if lo in self.paths:
+            return
         shot.sites.pop("lenses",None)
-        began = perf_counter()
         here = self.pose_at(lo)
-        self.opening, cpu = perf_counter()-began, thread_time()
         scene,camera = here
-        self.paths[lo], times = [], [lo]
+        self.paths[lo] = []
         if getattr(scene,"daylight",0) or len(getattr(scene,"lamps",())):
             times = sorted(set(np.linspace(lo,hi,2+int((hi-lo)*2))) | {k for k in self.keys if lo<k<hi})
             from .urban import Way
@@ -425,10 +400,8 @@ class Drawing:
                 self.paths[lo].append((*v.eye,2*np.tan(np.radians(v.fov/2))/self.plan["internal"][1]))
             if views: self.lenses[lo] = views
             self.next_pose = lo,here
-            self.chained &= bool(shot.data.get("cuts"))
-        return (thread_time()-cpu)/len(times)
 
-    def start(self, t):
+    def exposure(self, t):
         shot, renderer, pose_at, (w, h) = self.shot, self.renderer, self.pose_at, self.size
         self.near = {}
         total = self.plan.get("subframes",1)
@@ -455,16 +428,12 @@ class Drawing:
         i = bisect_right(self.keys,t-interval/2)
         keyed = i<len(self.keys) and self.keys[i]<t+interval/2
         if self.running and interval and not keyed and (total>1 if self.draft else 2<total<9):
-            if self.alone:
-                self.alone -= 1
-            else:
+            # What moves on a curve does so for a while, and each look costs poses. So one frame in eight answers for those after it.
+            after = round(t*self.plan["fps"])%8
+            if self.draft or not after or self.runs(max(lo, t-after/self.plan["fps"]), lo, hi):
                 with suppress(ValueError):                       # something comes, goes, hops or changes its shape
                     if (frame := self.follow(t, lo, hi, interval)) is not None:
-                        self.bent = 0
                         return frame
-                # What moves on a curve will most likely do so for a while. Each look costs a pose.
-                self.bent = min(6, self.bent+1)
-                self.alone, self.passed = 0 if self.draft else 2**self.bent-1, {}
         # Many samples of smooth motion: two poses go up, the GPU makes the rest.
         # Motion a line cannot follow takes a pose per sample, as does a changing cast.
         if total>8 and interval and not keyed and not self.draft and hasattr(renderer,"sweep"):
@@ -501,6 +470,35 @@ class Drawing:
         return renderer.submit(exposure(), t)
 
 
+    def halves(self, times, lo, hi):
+        """Poses halfway between two frames, which serve the frame before and the one after."""
+        times = [min(hi, max(lo, round(t, 9))) for t in times]                # the same moment from either side
+        self.passed = {k: self.passed.get(k) or self.pose_at(k) for k in times}
+        out = [self.passed[k] for k in times]
+        if self.near: self.passed = {}                                        # finer cuts were picked for this frame only
+        return out
+
+    def straight(self, poses, height):
+        """The poses with the same things in each, if they lie on a line as far as a picture this high can show."""
+        with suppress(ValueError):                                            # something came, went or changed its shape
+            poses = cast(poses)
+            return None if bend(*poses, .5, height) else poses
+
+    def between(self, t, lo, hi):
+        """The poses half a frame before and after this moment, or None where something strays from the line between them by a pixel."""
+        step = 1/self.plan["fps"]
+        near = self.pose_at(t), *self.halves((t-.5*step, t+.5*step), lo, hi)
+        there = [[getattr(o, "known_as", None) for o in scene.objects] for scene, _ in near]
+        self.words = getattr(near[0][0], "titles", ())
+        line = there[0] == there[1] == there[2] and self.straight([near[1], near[0], near[2]], self.size[1]) is not None
+        self.straights[round(t, 6)] = line
+        return cast(near[1:]) if line else None
+
+    def runs(self, t, lo, hi):
+        """Whether things move on straight lines round a moment. Every process finds the same."""
+        if round(t, 6) not in self.straights: self.between(t, lo, hi)
+        return self.straights[round(t, 6)]
+
     def follow(self, t, lo, hi, interval):
         """A frame of a film that runs, with its motion blur, for one new pose. The poses stand halfway between the frames
         and each serves the frame before it and the one after. A film that is to keep also looks at the middle of the frame,
@@ -508,46 +506,35 @@ class Drawing:
         row are not on a line, a draft takes three of its own, and blends between them or, where something hops or spins
         fast, shows each for a third of the time."""
         step, total, high = 1/self.plan["fps"], self.plan["subframes"], self.size[1]
-        times = lambda *q: [min(hi, max(lo, t+k)) for k in q]
-
-        def straight(poses, height):
-            with suppress(ValueError):                           # something came, went or changed its shape
-                poses = cast(poses)
-                return None if bend(*poses, .5, height) else poses
-        near = times(-1.5*step if self.draft else 0, -.5*step, .5*step)
-        self.passed = {round(k, 6): self.passed.get(round(k, 6)) or self.pose_at(k) for k in near}
-        near = [self.passed[round(k, 6)] for k in near]
+        within = min(1, interval/step)
+        if not self.draft:
+            ends = self.between(t, lo, hi)
+            return ends and self.renderer.sweep(*ends, t, within=within)
+        near = self.halves((t-1.5*step, t-.5*step, t+.5*step), lo, hi)
         there = [[getattr(o, "known_as", None) for o in scene.objects] for scene, _ in near]
         # The oldest pose tells how the motion bends. Over twice the time a curve strays four times as far, so a draft is off by three pixels at most.
-        if there[0] == there[1] == there[2] and (straight(near, high/12) if self.draft else straight([near[1], near[0], near[2]], high)):
-            ends, within = cast(near[1:]), min(1, interval/step)              # without the oldest, which may hold what is gone by now
-        elif not self.draft:
-            return None
+        if there[0] == there[1] == there[2] and self.straight(near, high/12):
+            ends = cast(near[1:])                                             # without the oldest, which may hold what is gone by now
         else:
-            near = [self.pose_at(k) for k in times(-interval/2, 0, interval/2)]
-            line, within = straight(near, high/3), 1
+            near, within = [self.pose_at(min(hi, max(lo, t+k))) for k in (-interval/2, 0, interval/2)], 1
+            line = self.straight(near, high/3)
             ends = line and line[::2]
-        self.words = getattr(near[1 if self.draft else 0][0], "titles", ())
+        self.words = getattr(near[1][0], "titles", ())
         if ends:
             return self.renderer.sweep(*ends, t, within=within)
         return self.renderer.submit((near[3*i//total] for i in range(total)), t)
 
 
-def reopened(source, plan, size, made, knows, sites):
+def reopened(source, plan, size, made, sites):
     """A Drawing as it is, in another process."""
-    with redirect_stdout(io.StringIO()), redirect_stderr(io.StringIO()):     # a script has said its words where it ran first
-        if isinstance(source, tuple):
-            file, text, data = source
-            if file == "<shot.py>": sys.stdin = io.TextIOWrapper(io.BytesIO(text))
-            shot = Script("-" if file == "<shot.py>" else file)
-            if shot.text != text: raise Unfit("The script has changed since")
-            shot.data = data
-        else:
-            shot = Shot(source, defer=True)
-        out = Drawing(shot, plan, size=size, **made)
-    vars(out).update(knows, helping=True)
+    if isinstance(source, tuple):
+        file, text, data = source
+        shot = Script(file, text=text)
+        shot.data = data
+    else:
+        shot = Shot(source, defer=True)
     shot.sites.update(sites)
-    return out
+    return Drawing(shot, plan, size=size, **made)
 
 
 def levels(pixels):
@@ -674,7 +661,7 @@ def render(shot, action, args, revision, *, renderer_type=Renderer, writer=strea
                   renderer_type=renderer_type) as draw,
           Machine() as machine):
         def drawn_at(times):
-            for pixels in flow(draw, times):
+            for pixels in draw.pictures(times):
                 live.notice(pixels)
                 yield pixels
 
@@ -684,7 +671,6 @@ def render(shot, action, args, revision, *, renderer_type=Renderer, writer=strea
             with closing(drawn_at([i/fps for i in range(count)])) as ready:
                 writer(dest, lambda t: lambda: next(ready), count, fps, w, h, hdr=settings.get("hdr", False),
                        **({"hevc": True} if codec == "hevc" else {}))
-            draw.finish()
             report["machine"], weather = machine.told(), draw.weather
             report.update(frames=count, fps=fps, seconds=count/fps, codec=codec)
             if weather and not custom and audio_args.get("soundtrack")!="off":
@@ -735,7 +721,6 @@ def render(shot, action, args, revision, *, renderer_type=Renderer, writer=strea
             report["at"] = at
             report["luma_5_50_95"] = levels(pixels)
         if action != "render":
-            draw.finish()
             report["machine"] = machine.told()
     report.update(file=str(dest), take=directory.name, elapsed=round(perf_counter()-start, 3))
     receipt = directory/"receipt.json"

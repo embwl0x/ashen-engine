@@ -198,7 +198,7 @@ For [custom Metal](#custom-metal), work out in Python what is the same for the w
 
 On a Mac, start as many renders as you like, from one agent or from several. All Ashen processes of one user take turns on the graphics chip, so the screen and other apps stay usable and nothing needs to be limited by hand. Four or five at once finish soonest. More than that share the same speed, and each one needs its own memory.
 
-A render that waits for Python also draws in helper processes, as many as the free cores and memory allow and as make it faster. They run at low priority and end with the render. The frames come out the same. In the receipt `machine` says how many cores were at work on average (`cores`), the most helpers at once (`helpers`) and the share of the time the graphics chip had work (`chip`). A Python shot must give the same frame for the same `t`, whatever came before. Each helper first redraws a frame that is already there, and a film whose helpers draw it differently stays in one process.
+A render that waits for Python also draws in helper processes, as many as the free cores and memory allow and as make it faster. They run at low priority and end with the render. The frames come out the same. In the receipt `machine` says how many cores were at work on average (`cores`), the most helpers at once (`helpers`) and the share of the time the graphics chip had work (`chip`). A Python shot must give the same frame for the same `t`, whatever came before. Helpers draw frames out of order, so one that counts or remembers in a global comes out wrong.
 
 ### What the renderer computes
 

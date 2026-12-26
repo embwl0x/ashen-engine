@@ -67,6 +67,8 @@ def main(args):
         sys.path[1:1] = [str(LINUX / "lib"), str(PACK)]
     # Shared Mac modules such as frame_rates come last, so linux/ wins on names both have.
     sys.path.append(str(MAC))
+    from studio import crew
+    crew.begin.append(gl.install)
     from studio.update import use
     engine = None if args[:2] == ["agent", "serve"] else use(args)  # That one waits for questions most of the time and takes it for each.
     if command in ("agent", "shot", "doctor", "setup", "test"):
