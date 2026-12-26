@@ -103,7 +103,14 @@ UNIT = number(0, 1)
 XYZ = array(number(-10000, 10000))
 COLOR = array(number(0, 8))
 SEED = number(0, 2147483647, "integer")
-CAMERA = {"eye": XYZ, "target": XYZ, "fov": number(3, 140),
+FLY = {**record({
+    "to": XYZ, "subject": {"type":"string","description":"Keep a moving name such as hero or hero.head in the middle instead of target."},
+    "via": {**array(XYZ,1,32),"description":"Places to pass through on the way, in order."},
+    "at": {**array(number(0,60),1,32),"description":"A second for each place in via. Leave out for steady speed."},
+    "clearance": {**number(.05,100),"description":"Room around the camera in metres. By default it grows with speed."},
+    "bank": {**number(0,2),"description":"How far to lean into turns. 1 is usual, 0 keeps the horizon level."}
+}, "to"), "description":'Fly from eye to this end, keeping target in sight and bending round obstacles. Try "fly":{"to":[6,3,2],"subject":"hero"}.'}
+CAMERA = {"fly": FLY, "eye": XYZ, "target": XYZ, "fov": number(3, 140),
           "roll": {**number(-3600,3600),"description":"Lean in degrees, to the right above zero. Animate it to bank into a turn. Default 0."},
           "focus": {"anyOf":[number(.001,10000),{"type":"string"},{"type":"boolean","enum":[False]}],"description":"What the lens keeps sharp. auto follows whoever speaks, else whoever acts, else whoever the camera looks at. A name such as hero or hero.left_hand also tells inspect who matters and stays in focus after frame. Or metres, which can be animated for a focus pull. false keeps everything sharp."},
           "breathing": {**number(-.15,.15),"description":"Fractional focal length change at one metre, default zero."}}
@@ -264,7 +271,7 @@ SCENE = record({
                "description":"Keys [second, value] by dotted name, such as camera.eye or objects.orb.position. A point can also go by a way: [8, {\"around\": [0, 0, 1]}] orbits until second 8, [8, {\"follow\": \"hero\"}] goes with hero, [6, {\"along\": [[4, 0, 1], [4, 9, 2]]}] flies a path. It begins at the key before, or at second 0 from the field itself. See describe way. A patch changes single keys by their second: {\"tracks\": {\"camera.eye\": {\"2\": [1, -8, 3], \"4\": null}}}."}
 }, "version", "duration", "camera", "materials", "objects")
 
-ANIMATED = {"camera": CAMERA, "light": LIGHT, "objects": TRANSFORM,
+ANIMATED = {"camera": {k:v for k,v in CAMERA.items() if k != "fly"}, "light": LIGHT, "objects": TRANSFORM,
             "materials": {k: v for k, v in MATERIAL.items() if k != "color"},
             "lamps": {k: v for k, v in LAMP.items() if k not in ("color","show")}}
 
@@ -276,7 +283,7 @@ def track_spec(name, data):
         return TRANSFORM[parts[2]]
     if parts[-1]=="focus" and group in ("camera","views") and len(parts)==(2 if group=="camera" else 3):
         return number(.001,10000)                          # a word in focus moves by itself
-    if group=="views" and len(parts)==3 and parts[1] in data.get("views",{}) and parts[2] in CAMERA:
+    if group=="views" and len(parts)==3 and parts[1] in data.get("views",{}) and parts[2] in ANIMATED["camera"]:
         return CAMERA[parts[2]]
     if (len(parts)==4 and group=="objects" and parts[2]=="person" and parts[3] in PERFORMANCE
             and data["objects"].get(parts[1],{}).get("shape")=="person"):

@@ -35,7 +35,7 @@ REVISION = r"^[a-f0-9]{20}$"
 SECOND = r"^(\d+(\.\d*)?|\.\d+)$"
 TIMED = ("cuts", "speech", "pushes")                # lists of {"at": second}
 LIMIT = 1 << 20
-BUILTINS = ("start","halo","person","arrival","pickup","windwalk","dialogue","keyfall","shallows","glass","reverse","daybreak")
+BUILTINS = ("start","halo","person","arrival","pickup","windwalk","dialogue","keyfall","shallows","glass","reverse","daybreak","flight")
 SECTIONS = {"person":PERSON, "scene":SCENE,
             "camera":SCENE["properties"]["camera"], "light":SCENE["properties"]["light"],
             "lamp":SCENE["properties"]["lamps"]["additionalProperties"],
@@ -384,12 +384,14 @@ def act(action, params, script=None, *, local=False, film=None, backend=None, wa
         shot = Script(script)
         rev = sha256(shot.text).hexdigest()[:20]
         if action == "inspect":
-            if args.get("at", 0) > shot.data["duration"]:
+            at = args.get("at", 0)
+            if at > shot.data["duration"]:
                 raise Problem("at", "Choose a time within the shot")
-            scene, camera = shot.frame(args.get("at", 0))
+            scene, camera = shot.frame(at)
             w, h = dimensions(shot.data, "draft")
-            return {"triangles": shot.triangles, "framing": framing(shot, scene, camera, w/h),
-                    "seen": seen(shot, scene, camera, w/h, args.get("at", 0)), **look(shot, w/h)}
+            flight = shot.flights.get(shot.interval(at)[1])
+            return {**({"flight":flight.inspect(at,camera)} if flight else {}), "triangles": shot.triangles, "framing": framing(shot, scene, camera, w/h),
+                    "seen": seen(shot, scene, camera, w/h, at), **look(shot, w/h)}
     else:
         source = args.pop("scene")
         old = load(source)
@@ -419,6 +421,8 @@ def act(action, params, script=None, *, local=False, film=None, backend=None, wa
             return {**info, **told}
         if action == "inspect":
             scene,camera = shot.frame(at)
+            if flight := shot.flights.get(shot.interval(at)[0]):
+                info["flight"] = flight.inspect(at,camera)
             return {**info,"view":shot.interval(at)[0],"focus_m":scene.focus_m,
                     "framing":framing(shot,scene,camera,w/h),
                     "seen":seen(shot,scene,camera,w/h,at), **look(shot,w/h)}

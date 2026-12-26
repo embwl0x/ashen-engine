@@ -8,6 +8,7 @@
 | --- | --- | --- |
 | A first picture from one shape | [Size, defaults and a framed scene in both languages](STUDIO.md#python-shots) · [Floor and falling key](examples/last_step.py) | `./run.sh agent describe object bottle` |
 | A scene built from shapes, camera moves or precise edits | JSON through the CLI or [18 MCP tools](STUDIO.md#all-18-tools) | [Minimal scene](examples/start.json) · [Animated scene](examples/halo.json) |
+| A camera that banks round obstacles and reaches places on time | [Camera flight](DIRECTING.md#camera-flight) with `camera.fly` or `s.fly` | [Flight](examples/flight.json) |
 | A whole film of several shots, with music, titles and copies to share | [One command, repeated](FILMS.md). It draws, joins, scores and watches the film, and says what a person would notice. | `./run.sh agent film lightkeeper` |
 | To know how a movie looks and sounds without playing it | [One picture of the whole movie, and what stands out](FILMS.md#watch-any-movie) | `./run.sh agent watch movie.mp4` |
 | A whole picture turned into a place the camera flies through, with the people in it breathing and blinking | [A picture as a place](PICTURES.md#a-whole-picture-as-a-place) | `./run.sh agent bring citadel` |

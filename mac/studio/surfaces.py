@@ -97,6 +97,8 @@ def extent(data, key, height):
     prefix = "objects."+key+"."
     camera = data["camera"]
     eye = values("camera.eye", camera["eye"])
+    if "flight_eyes" in data:
+        eye = np.vstack((eye, data["flight_eyes"]))
     pos = values(prefix+"position", item.get("position", (0,0,0)))
     low, high = pos.min(0), pos.max(0)
     size = values(prefix+"scale", item.get("scale", (1,1,1))).max(0)
