@@ -198,6 +198,8 @@ For [custom Metal](#custom-metal), work out in Python what is the same for the w
 
 On a Mac, start as many renders as you like, from one agent or from several. All Ashen processes of one user take turns on the graphics chip, so the screen and other apps stay usable and nothing needs to be limited by hand. Four or five at once finish soonest. More than that share the same speed, and each one needs its own memory.
 
+A render that waits for Python also draws in helper processes, as many as the free cores and memory allow and as make it faster. They run at low priority and end with the render. The frames come out the same. In the receipt `machine` says how many cores were at work on average (`cores`), the most helpers at once (`helpers`) and the share of the time the graphics chip had work (`chip`). A Python shot must give the same frame for the same `t`, whatever came before. Each helper first redraws a frame that is already there, and a film whose helpers draw it differently stays in one process.
+
 ### What the renderer computes
 
 The camera pass rasterizes triangles. Reflections trace secondary rays on metal and reflective surfaces. GI adds one diffuse bounce with a depth and color filter. Sun shadows use up to six shadow maps, fine near the camera and wide far away, as soft as `softness` makes the sun. Lamp shadows are traced. Thin reflected details can shimmer, and low sample counts can show noise.
