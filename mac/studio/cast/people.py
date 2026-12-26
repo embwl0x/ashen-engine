@@ -59,7 +59,7 @@ PATTERN = dict(
     visor=panel("head",[[-9,7,-15,-9],[-6,12,-18,-6],[2,14,-19,-4],[9,11,-16,-6],[11,7,-14,-7]],made="plate",color="#593c24"),
     pack=panel("chest",[[-20,11,10,20],[-18,15,9,25],[13,15,8,25],[19,12,9,23],[20,.1,16,17]],color="#423e3a"),
     bag=panel("left_hand",[[-25,4,-14,14],[-4,6,-16,16],[0,3,-4,4],[1,.2,0,.2]],made="leather",color="#753c2b"),
-    phone=panel("left_hand",[[-6,.6,-4,3],[8,.6,-4,3]],color="#211e1d",made="plate",reading=True,turn=[0,55,0]),
+    phone=dict(on="left_hand",shape="box",scale=[.042,.005,.095],color="#211e1d",reading=True,turn=[9,-4,-116],offset=[-.2,-5,-7]),
     shades=panel("head",[[-2,5,-10,-8],[0,7,-10,-5],[2,7,-10,-5]],color="#221e23",made="plate"),
     hoop=panel("head",[[-6,.4,0,.8,7],[-2,.6,-.5,1,7]],color="#ffbe64",mirror=True,made="plate"))
 OUTFIT = {k:["jeans",k,"shoes"] for k in ("shirt","tee","work","suit","jacket","coat","raincoat")}

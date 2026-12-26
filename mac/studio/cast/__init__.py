@@ -216,11 +216,10 @@ def loop(style,move):
                 for side in ("left_leg","right_leg"):
                     pose[side],pose[side+".1"],pose[side+".2"] = rotate(-89),rotate(91),rotate(-2)
         for sign,arm in ((1,"left_arm"),(-1,"right_arm")):
-            aim = None
+            aim,hand = None,arm.replace("arm","hand")
             if move=="clap": aim = [(sign*.38,.52,-.8),(-sign*.75,1,.4),(-sign*(.67+.48*c),.7,.8)]
             elif move=="talk" and sign>0: aim = [(.25,.23,-.9),(-.2+.24*c,1,.12+.55*s),(-.35,1,.34+.52*s)]
             elif act=="idle" or walk:
-                hand = arm.replace("arm","hand")
                 if hand in phone: aim = [(sign*.13,.45,-1),(-sign*.52,.93,.94),(-sign*.28,.28,.8)]
                 elif hand in held: aim = [(sign*.24,.08*s,-1),(.02,.13,-1),(0,0,-1)]
                 elif move=="sit": aim = [(sign*.3,.34,-1),(-sign*.36,1,-.2),(0,1,-.3)]
@@ -229,7 +228,7 @@ def loop(style,move):
                     swing_ = sign*(.32+.14*swing+.086*feel+.1*hurry)*c if walk else .05*s
                     aim = [(sign*(.155+.021*clearance+.44*(b-1)),swing_-.1,-1),
                            (-sign*.05,swing_+bend,-1),(-sign*.14,.6*swing_+.19,-1)]
-            if aim: pose.update(mover.reach(arm,aim,1))
+            if aim: pose.update(mover.reach(arm,aim,1,(-sign*.3,-1,.5) if hand in phone else None))
         pose["body.1"] = pose.get("body.1",np.eye(3)) @ rotate(w.get("posture",0))
         if track:
             if isinstance(track,list):
