@@ -530,7 +530,8 @@ class Stage:
         A style takes footprint (XY points), court, bay, parts, wall, frame and tiles (made), age, broken, grown.
         Set reveal in metres and chimney as a chance. Lay tiles with lay=[.24,.19] or walls with courses=[.5,.22]. Try parts=["window","door","cornice"].
         A part takes cut=[width,sill,head] in bay and floor shares, profile=[[height share,out in metres],...] or boards.
-        Describe building timber or part balcony for editable rows. Omit dimensions to use the style's own."""
+        Add sign=[{"like":"blade","text":"茶"}] or stack=["shed"]. Try parts=["shop","shade","shelf","window"].
+        Describe building timber, part shop, sign bulbs or stack bridge for rows. Omit dimensions to use the style's own."""
         from .urban import tower, hang
         pixels = getattr(self,"pixels",1080)
         lens = getattr(self,"lenses",{}).setdefault((look.get("name") or len(self.meshes),pixels),
@@ -563,7 +564,8 @@ class Stage:
         Try town="village" or town={"style":"adobe","streets":{"bay":[[-40,0],[0,5],[40,0]]}}.
         Describe town village for a row. Width, kerb, lamps, trees, trams, canal, radial, winding and rows shape its streets.
         Give flow="cart" or {"like":"boat","street":"bay","speed":2}, walkers={"who":"winter"} or years=-40 for abandonment.
-        Ground names a terrain added earlier. A street's left bank is bay+, its first plot bay+0.
+        Ground names an earlier terrain or mesh. Use extend for the run past the plots, water for sea level, shore=["pier",""] or edge=["barn",""].
+        A street's left bank is bay+, its first plot bay+0. Give a town or lot sign=["lantern"] or stack=["shed"].
         A low or dim sun lights the rooms and shops. Wet streets reflect them. Snow leaves the trees bare and settles on their branches.
         With square=True (size at least 196) build on the middle block at z=.16. Streets run half a block
         either side. Use blocks={"1,1":"park","-1,1":"empty"} counting east,north from the middle. Skip 0 unless square.
