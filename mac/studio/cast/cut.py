@@ -176,8 +176,8 @@ def tailor(w,b,j,head,names):
         along = np.where(main=="upperarm"+suffix,(points-arm)@norm(elbow-arm),reach-np.linalg.norm(points-wrist,axis=1))
         side = points[:,0]*d>0
         inside = reach*sleeve/56-along
-        show |= side&arms&(inside<(2.8 if sleeve>45 else .7)*scale)
-        if sleeve: under += side*arms*np.clip(.43*inside+.19*scale,0,1.2*scale)*around(sleeve,24,-22)
+        show |= side&arms&(inside<12*scale)
+        if sleeve: under += side*arms*np.clip(.2*inside+.15*scale,0,.6*scale)*around(sleeve,24,-22)
         ankle = at["foot"+suffix][2]
         hem = min([waist]+[waist-(waist-ankle)*q["legs"]/85 for q in pants]+[top+(q.get("top",140)-140-q["length"])*scale for q in tops])
         show |= side&leg&(z<hem+6*scale)&(z>scale*(shoes["shoe"]-2))
@@ -484,7 +484,10 @@ def tailor(w,b,j,head,names):
         for line,facing,_ in ways:
             join.append((grid[-1,done:done+len(line)],UP,line,facing))
             done += len(line)
-        cut_panel(g,weft,warp,None,dict(q,_hems=(0,),opening=0),np.pi*(2*u-.5)[None]*np.ones((m,1)),np.zeros((m,n)),False,join,(thin(0,m-1),stay))
+        # A cuff is buttoned at the wrist. It gives when the arm pulls, and does not run up to the elbow.
+        pin = np.zeros((m,n))
+        if long: pin[:4] = .0006
+        cut_panel(g,weft,warp,None,dict(q,_hems=(0,),opening=0),np.pi*(2*u-.5)[None]*np.ones((m,1)),pin,False,join,(thin(0,m-1),stay))
         laid.append((d,g.reshape(-1,3)))
         bind = trunk
 
