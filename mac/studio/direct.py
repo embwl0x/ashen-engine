@@ -394,13 +394,19 @@ class Stage:
             one.position = one.transform @ shift+one.position
         return out
 
-    def sculpt(self, sculpture, pos=(0,0,0), do=(), *, pose=None, life=None, heading=0, scale=1, name=None, shadow=True, tag=0, color="#ffffff", **look):
+    def sculpt(self, sculpture, pos=(0,0,0), do=(), *, wear=None, pose=None, life=None, heading=0, scale=1, name=None, shadow=True, tag=0, color="#ffffff", **look):
         """Add a sculpture made with `./run.sh agent sculpt NAME`, by its name or as its dictionary. `do`, `pose` and
         `life` move its bones as in `bring`. `tag` can be a dictionary with one for each part. Returns its parts by name,
-        each with the places of its `joints`. Use made="stone" to carve all parts from stone."""
+        each with the places of its `joints`. Give wear="cape" or {"span":42,"length":95,"on":"body"} to hang
+        a panel from a bone for the whole shot. Measurements and offset are in cm. Use made="stone" to carve all parts from stone."""
         from .sculpture import build, load
         made = load(sculpture) if isinstance(sculpture, str) else build(sculpture if "parts" in sculpture else {"parts": sculpture})
         parts, places = made.at(self.t, do, pose, life, wind=self.breeze(heading, scale)); name = name or self.fresh(sculpture if isinstance(sculpture, str) else "sculpture", parts); out = {part: self.add(mesh, color, pos, scale, (0,0,heading), name=f"{name}.{part}", shadow=shadow, tag=tag.get(part, 0) if isinstance(tag, dict) else tag, **look) for part, mesh in parts.items()}
+        if wear is not None:
+            from .cast.drape import worn
+            air = self.breeze(heading,scale)
+            panel = worn(made,wear,do,pose,life,self.duration,(0,0) if air is None else air[:2],self.t)
+            out["cape"] = self.add(panel,pos=pos,scale=scale,rot=(0,0,heading),name=name+".cape",shadow=shadow)
         if self.recording and do:
             self.data["objects"][name] = dict(shape="sculpture", position=pos, rotation=(0,0,heading), scale=scale, do=do, pose=pose)
             self.sculptures[name] = made
@@ -490,7 +496,7 @@ class Stage:
         options = dict(count=count,area=area,path=path,width=width,places=places,do=do,toward=toward,cast=cast,who=who,seed=seed)
         options["except"] = except_
         item = json.dumps({k:v for k,v in options.items() if v is not None},default=lambda x:x.tolist())
-        crowd = company(item,name)
+        crowd = company(item,name,tuple(getattr(self.scene,"wind",(0,0))))
         def target(key):
             from .schema import Problem
             for k,one in zip(self.meshes,self.scene.objects):

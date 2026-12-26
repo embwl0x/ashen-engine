@@ -263,6 +263,7 @@ DYE = {"anyOf":[HEX,several(HEX)],"description":"A colour or colours to pick fro
 GARMENT = {"anyOf":[WORD,record({
     "like":WORD,"color":WORD,"made":{"anyOf":[WORD,record(dict(like=WORD,stiff=UNIT,stretch=UNIT,lining=UNIT,shine=UNIT,rib=UNIT,weave=number(.01,100),thickness=CM,colors=INVENT["properties"]["colors"],scale=INVENT["properties"]["scale"],veins=UNIT))],"description":"A fabric or its fields."},
     **{k:CM for k in "top length legs shoe sleeve neck ease flare opening side hem seams collar folds belt stripes trim".split()},
+    "span":{**number(.01,10000),"description":"Width of a loose back panel in cm. Try cape."},
     "buttons":number(0,1000,"integer"),"pockets":number(0,2,"integer"),"laces":{"type":"boolean"},
     "on":WORD,"swing":XYZ,"phase":CM,"tube":number(.002,.99),"offset":XYZ,"turn":XYZ,"mirror":{"type":"boolean"},"shape":WORD,"sculpture":WORD,
     "scale":{"anyOf":[XYZ,CM],"description":"One scale or XYZ."},"rows":array(array(CM,4,5),2,10000)
@@ -273,7 +274,7 @@ FOLK = dict(like=WORD,seed=SEED,age={"anyOf":[number(0,10000),array(number(0,100
     height=number(.01,10000),build=number(.01,10000),waist=number(.01,10000),male=UNIT,posture=CM,load=number(0,10000),body=mapping(CM,100),
     face=record(dict(eyes=HEX,nose=CM,cheeks=CM,jaw=CM)),missing=array(WORD,0,4),prosthesis=mapping(HEX,4),
     skin={"anyOf":[HEX,record(dict(color=HEX,made=choice(*MATTER),freckles=UNIT,ears=CM,paint=several(record(dict(at=XYZ,size=XYZ,color=HEX),"at","size","color"))))],"description":"Skin colour, freckles, ear tips and paint around the face."},
-    hair={"anyOf":[HEX,CM,record(dict(color=DYE,length=CM,curl=CM,beard=CM,shaved=UNIT,braid={"type":"boolean"}))],"description":"Colour, length in cm, or hair fields."},
+    hair={"anyOf":[HEX,CM,record(dict(color=DYE,length=CM,part=CM,curl=CM,beard=CM,shaved=UNIT,braid={"type":"boolean"}))],"description":"Colour, length in cm, or hair fields."},
     color=DYE,trousers=DYE,accent=DYE,gloves=HEX,wind=array(CM,2,2),ranks={"type":"boolean"},do=ACT,
     pose={"anyOf":[POSE,several(record(dict(at=number(0,3600),pose=POSE,hold=CM,heading=CM),"at","pose"))],"description":"Joint turns or repeating keys with at and pose."},
     carry=several(GARMENT),wear={"anyOf":[*GARMENT["anyOf"],several(GARMENT)],"description":"One pattern or a list, inside first."})

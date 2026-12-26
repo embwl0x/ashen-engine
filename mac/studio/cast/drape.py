@@ -29,7 +29,9 @@ def native():
             target = Path(tmp)/lib.name
             subprocess.run(["c++","-std=c++17","-O3","-shared","-fPIC",*metal,HERE/"fall.cpp","-o",target],check=True)
             target.replace(lib)
-    return ct.CDLL(str(lib)).drape
+    lib = ct.CDLL(str(lib))
+    lib.finish_fit.restype = ct.c_float
+    return lib
 
 
 def seams(pattern,closed,start,mat):
@@ -45,10 +47,17 @@ def seams(pattern,closed,start,mat):
         a,b = (y*w+x)[take],(j*w+i%w)[take]
         d = pattern[j[take],i[take]%w]-pattern[take]
         # A dart changes the width from row to row, not the length of the outermost thread.
-        d[:,0] = dx*(pattern[y[take],-1,0]+pattern[j[take],-1,0])/(2*(w-1))
+        if pattern.shape[2]==2: d[:,0] = dx*(pattern[y[take],-1,0]+pattern[j[take],-1,0])/(2*(w-1))
         length = np.linalg.norm(d,axis=1)
         links.append(np.column_stack((a,b+start,length,np.full(len(a),k))))
         links.append(np.column_stack((b,a+start,length,np.full(len(a),k))))
+    # A thread cannot stretch farther than its full length from the pin.
+    if "anchor" in mat:
+        row = mat["anchor"]
+        take = y!=row
+        a = (y*w+x)[take]
+        length = np.abs(pattern[:,:,1]-pattern[row,:,1])[take]*1.06
+        links.append(np.column_stack((a,start+row*w+a%w,length,np.full(len(a),-.8))))
     links = np.vstack(links)
     return links[links[:,0].argsort()]
 
@@ -58,6 +67,7 @@ def solve(parts,seconds,wind,repeat=True,floor=0):
     dt = seconds/(frames if repeat else frames-1)
     air = np.zeros((frames,4),"f4")
     air[:,:2] = np.asarray(wind)*1.75
+    if not repeat: air[:,:2] *= (1+.19*np.sin(np.arange(frames)*dt*7))[:,None]
     air[:,2:] = -9.81,dt
     sizes,cut,links,fit,bodies = [],[],[],[],[]
     n = bones = edges = 0
@@ -68,6 +78,7 @@ def solve(parts,seconds,wind,repeat=True,floor=0):
         end = n+fit[-1].shape[1]
         offsets = np.searchsorted(link[:,0],np.arange(end-n+1))+edges
         gap = .007+.01*mat.get("thickness",.2)+.003*mat.get("lining",0)
+        if mat.get("outside"): gap = -gap
         cut.append(np.column_stack((pin.ravel(),offsets[:-1],offsets[1:],np.full(end-n,gap))))
         links.append(np.column_stack((link[:,1:],np.zeros(len(link)))))
         bodies.append(over)
@@ -81,7 +92,7 @@ def solve(parts,seconds,wind,repeat=True,floor=0):
                                                    np.concatenate(bodies,1),target,film,params,air)]
     if max(q.nbytes for q in data)>=2**31 or edges>=2**24:
         raise ValueError("Cloth buffer too large. Use a shorter shot or a wider space between stitches")
-    gpu = native()(SOURCE,len(parts),(ct.c_void_p*8)(*(q.ctypes.data for q in data)),(ct.c_int*8)(*(q.nbytes for q in data)))
+    gpu = native().drape(SOURCE,len(parts),(ct.c_void_p*8)(*(q.ctypes.data for q in data)),(ct.c_int*8)(*(q.nbytes for q in data)))
     if os.getenv("ASHEN_FIT"): print("Metal" if gpu else "CPU",len(parts),"pieces",n,"points",file=sys.stderr)
     for (p,_,closed,*_), (a,b,_,_) in zip(parts,sizes):
         q = film[:,a:b,:3].reshape(frames,p.shape[1],-1,3)
@@ -131,7 +142,27 @@ def fit_clothes(p,n,v,panels,bones,period,wind,repeat):
         width = np.linalg.norm(np.diff(rest,axis=1),axis=2).sum(1)
         length = np.linalg.norm(np.diff(rest,axis=0),axis=2).mean(1)
         flat = np.stack(np.broadcast_arrays(width[:,None]*np.linspace(0,1,len(rest[0])),np.r_[0,length.cumsum()][:,None]),2)
-        pieces.append((fit,flat,closed,pin,mat,bones.get(zone,np.empty((len(p),0,4)))))
+        if zone=="hair": flat = rest
+        if "span" in q: mat["anchor"] = 0
+        if zone=="body" and rest[0,0,2]<.88: mat["anchor"] = np.argmin(abs(rest[:,0,2]-.96))
+        body = bones.get(zone,np.empty((len(p),0,4)))
+        if zone=="body" and rest[0,0,2]<.88 and body.size:
+            # Start on the outside even if a stride already crosses the flat hem at frame zero.
+            # Slide over each leg along the outward direction of the fitting.
+            fit = fit.copy()
+            normal = norm(fit-fit.mean(2,keepdims=True))
+            normal[...,2] = 0
+            for a,b in zip(body[:,::2].transpose(1,0,2),body[:,1::2].transpose(1,0,2)):
+                h = (b-a)[:,None,None]
+                d = fit-a[:,None,None,:3]
+                u = np.clip(d[...,2]/np.minimum(-.01,h[...,2]),0,1)
+                d -= h[...,:3]*u[...,None]
+                r = a[:,3,None,None]+u*h[...,3]+.016
+                along = (d*normal).sum(3)
+                reach = np.sqrt(np.maximum(0,r*r-(d*d).sum(3)+along**2))
+                fit += normal*(np.maximum(0,reach-along)*np.clip(reach/.044,0,1))[...,None]
+        if zone!="hair": mat["outside"] = True
+        pieces.append((fit,flat,closed,pin,mat,body))
     for panel,part,points in zip(panels,pieces,solve(pieces,period,wind,repeat)):
         start,end,q,zone,pin,closed,over = panel
         fit,_,_,_,mat,body = part
@@ -154,22 +185,20 @@ def fit_clothes(p,n,v,panels,bones,period,wind,repeat):
             gap = .003+.01*mat.get("thickness",.24)
             lift = np.maximum(0,gap-(delta*outward).sum(2))*(d<.06)
             points += (outward*lift[:,:,None]).reshape(points.shape)
+        if body.size:
+            points = np.ascontiguousarray(points)
+            body = np.ascontiguousarray(body,"f4")
+            depth = native().finish_fit(ct.c_void_p(points.ctypes.data),len(p),*pin.shape,
+                                        ct.c_void_p(body.ctypes.data),body.shape[1],int(repeat),int(closed))
+            if closed: points[:,:,-1] = points[:,:,0]
+            if os.getenv("ASHEN_FIT"): print(zone,"worst against capsules",round(depth*1000,3),"mm",file=sys.stderr)
         previous[zone] = start,end
         if over>end:
             from scipy.spatial import cKDTree
             own = cKDTree(v[start:end,:3]).query(v[end:over,:3])[1]
-            p[:,end:over] += (points-fit).reshape(len(p),-1,3)[:,own]
+            p[:,end:over] += (points.reshape(len(p),-1,3)-p[:,start:end])[:,own]
         p[:,start:end] = points.reshape(len(p),-1,3)
         n[:,start:end] = normals(points,closed).reshape(len(p),-1,3)
-        if os.getenv("ASHEN_FIT") and body.size:
-            # Inspect both triangle centres and vertices, also halfway between poses.
-            q = points
-            worst = 0.
-            for x,y in ((q,body),((q[1:]+q[:-1])*.5,(body[1:]+body[:-1])*.5)):
-                mid = x[:,1:,:-1]+x[:,:-1,1:]
-                for sample in (x,(mid+x[:,1:,1:])/3,(mid+x[:,:-1,:-1])/3):
-                    worst = max(worst,*(-d.min() for d,_ in clearance(sample,y)))
-            print(zone,"worst against capsules",round(worst*1000,3),"mm",file=sys.stderr)
 
 
 def clearance(points,body):
@@ -180,3 +209,66 @@ def clearance(points,body):
         axis = d-u[...,None]*h[...,:3]
         r = np.maximum(1.e-9,np.linalg.norm(axis,axis=3))
         yield r-a[:,3,None,None]-u*h[...,3],axis/r[...,None]
+
+
+def mantle(q):
+    """A flared back cut in cm, gathered at the top."""
+    from ..sculpt import xyz
+    x = np.linspace(-1,1,25)[None,:]
+    u = np.linspace(0,1,37)[:,None]
+    width = q.get("span",42)+2*q.get("flare",19)*u
+    y = q.get("length",98)*u
+    r = q.get("folds",1)*np.cos(x*15+u*1.7)*(1+u)
+    return xyz(x*width*.5,.48*y+r,-.88*y+u*x*x*4),xyz((x+1)*width*.5,y,0)[:,:,:2]
+
+
+def worn(made,wear,do,pose,life,duration,wind,t):
+    from ..cloth import Fabric, sheet, between
+    from ..schema import validate, GARMENT, Problem
+    from .people import row, PATTERN
+    validate(wear,GARMENT,"wear")
+    q = row(wear,PATTERN)
+    key = repr((q,do,pose,life,duration,wind))
+    if getattr(made,"dressed",None)!=key:
+        bones = made.bones
+        p,flat = mantle(q)
+        h,w = p.shape[:2]
+        n = max(1,int(np.ceil(duration*30)))
+        pins = np.full((h,w),.001)
+        pins[0] = 1
+        body = np.empty((n+1,0,4))
+        if bones:
+            name = q.get("on",bones.mover.trunk)
+            if name not in bones.named: raise Problem("wear.on","Attach the panel to "+", ".join(bones.named))
+            i = bones.named[name]
+            limb = bones.limbs[i]
+            at = bones.start[i]+max(0,len(limb.joints)-2)
+            along = limb.joints[-1]-limb.joints[0]
+            flat_back = abs(along[1])>abs(along[2])
+            home = limb.joints[-1]+np.array([0,not flat_back,flat_back])*limb.radii[-1]
+            if flat_back:
+                from ..sculpt import rotate
+                p = p@rotate(59).T
+            pose = pose or made.doc.get("pose",{})
+            turns = [bones.standing(s,do,pose,made.living if life is None else life) for s in np.linspace(0,duration,n+1)]
+            R,T = map(np.array,zip(*turns))
+            ends = []
+            for i,l in enumerate(bones.limbs):
+                if l.kind in ("finger","lid","eye"): continue
+                for j in range(len(l.joints)-1):
+                    k = bones.start[i]+j
+                    for a in (j,j+1):
+                        ends.append(np.column_stack((R[:,k]@l.joints[a]+T[:,k],np.full(n+1,l.radii[a]*l.flat))))
+            if ends: body = np.stack(ends,1)
+            R,T = R[:,at],T[:,at]
+        else:
+            R,T = np.tile(np.eye(3),(n+1,1,1)),np.zeros((n+1,3))
+            home = [0,0,made.height]
+        fit = ((p+np.asarray(q.get("offset",0)))*.01+home)@R[:,None].transpose(0,1,3,2)+T[:,None,None]
+        mat = dict(cloth(q),anchor=0)
+        points = next(solve([(fit,flat*.01,False,pins,mat,body)],duration,wind,False,-1.e8))
+        made.panels = np.pad(points.reshape(n+1,-1,3),((1,1),(0,0),(0,0)),mode="edge")
+        made.fabric = Fabric(sheet(1,1,w,h)[1],h*w,rounds=1,thickness=mat.get("thickness",.28)*.01)
+        made.dressed = key
+    at = np.clip(t/duration,0,1)*(len(made.panels)-3)
+    return made.fabric.mesh(between(made.panels,1+at),q.get("color","#8e242b"))

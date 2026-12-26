@@ -48,24 +48,34 @@ static void fall(float4 *state, const float4 *cut, const float4 *links, const fl
             for (int pass=0;pass<4;++pass) {
                 for (int i=start+lane;i<end;i+=lanes) {
                     float4 p=state[i], delta=p*0.f;
+                    float4 tether=p*0.f;
                     int lo=cut[i][1], hi=cut[i][2];
                     for (int j=lo;j<hi;++j) {
                         float4 link=links[j], d=state[int(link[0])]-p;
                         float len=sqrt(d[0]*d[0]+d[1]*d[1]+d[2]*d[2]+1.e-12f);
-                        delta+=d*((1-link[1]/len)*link[2]);
+                        if (link[2]<0) tether=d*max(0.f,1-link[1]/len);
+                        else delta+=d*((1-link[1]/len)*link[2]);
                     }
-                    p+=delta*(1-cut[i][0]);
+                    p+=(delta+.78f*tether)*(1-cut[i][0]);
                     if (pass==3) {
                         for (int j=first;j<last;j+=2) {
                             int stride=int(sizes[1][2]); // first two entries are reserved for the dimensions
                             float4 x=body[a*stride+j]*(1-u)+body[b*stride+j]*u;
                             float4 y=body[a*stride+j+1]*(1-u)+body[b*stride+j+1]*u;
                             float4 h=y-x, d=p-x;
+                            // Support on the side the pattern was put on. A fast knee must
+                            // never send two ends of the same thread to opposite sides.
+                            if (cut[i][3]<0) d=fit[a*count+i]*(1-u)+fit[b*count+i]*u-x;
                             float t=(d[0]*h[0]+d[1]*h[1]+d[2]*h[2])/(h[0]*h[0]+h[1]*h[1]+h[2]*h[2]+1.e-10f);
                             d-=h*min(1.f,max(0.f,t));
-                            float r=cut[i][3]-d[3];
+                            float r=abs(cut[i][3])-d[3];
                             float len=sqrt(d[0]*d[0]+d[1]*d[1]+d[2]*d[2]+1.e-12f);
-                            if (len<r) { d[3]=0; p+=d*(r/len-1); }
+                            if (cut[i][3]<0) {
+                                float4 shift=p-(fit[a*count+i]*(1-u)+fit[b*count+i]*u);
+                                float reach=len+(shift[0]*d[0]+shift[1]*d[1]+shift[2]*d[2])/len;
+                                d[3]=0;
+                                p+=d*(max(0.f,r-reach)/len);
+                            } else if (len<r) { d[3]=0; p+=d*(r/len-1); }
                         }
                         p[2]=max(p[2],sizes[1][0]);
                     }
