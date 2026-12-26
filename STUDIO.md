@@ -235,6 +235,7 @@ Compute motion from time so a single preview matches the same instant in a film.
 | `s.picture("poster.png",pos,width,glow=0,*,corner=0,...)` | Stand a [picture](#letters-and-pictures) in the scene as a print, a cut-out logo or a screen. A movie plays. |
 | `s.title("ASHEN","bottom left",.05,opacity=1)` | Lay [words on the finished picture](FILMS.md#titles). |
 | `s.mesh(vertices,faces,color,...)` | Indexed triangles with zero-based indices. Use [Core constructors](Ashen%20Core/API.md#constructors-and-limits) for custom smooth normals, revolved profiles, prisms and other reusable meshes. |
+| `s.plant("oak",pos,age=s.u)` · `s.cover(thing,on="land")` | [Grow a tree or cover a hillside](#plants-and-cover). Give cover one placed thing, its name or its parts. |
 | `s.swarm(shape,positions,rotation,scale,color,*,emission=0,...)` | Draw one mesh thousands of times from NumPy arrays. Positions are N×3. Rotation can be N×3×3 (`turns(axis, angle)` from `studio.swarm` makes them, with angles in radians). Scale is a number, a tuple `(x, y, z)` for all copies, or an array with a number or XYZ for each. Color and emission can vary per copy too, colors are then linear RGB. The other material options are those of `s.add`, one value for all copies. `data` hands [numbers of your own](#numbers-for-each-copy) to the hooks. Copies with `shadow=False` are skipped when they are outside the frame, unless a `MOVE` hook could bring them in. When copies come and go, give `ids`, a whole number of its own for each, so that [fast motion stays fast](#fast-motion). Python only. |
 | `s.lamp(pos,color,power,radius,to=None,aim=None,spread=60,air=1,show=False)` | [Light the scene](#lamps) from a glowing ball, from a tube that ends at `to`, or from a spotlight pointed at `aim`. Up to 64 per frame, positions and radius in metres. A larger radius gives softer shadows. `show=True` adds the bulb itself. |
 | `s.floor("#8a8f96")` | A level square 120 metres across, top at zero. Change `z`, `size` or the finish. For a landing use `s.add("key", pos=(0,0,1), drop={"support":"floor"})`. [The last step](examples/last_step.py) uses both `--impacts` and `--footsteps`. |
@@ -430,11 +431,41 @@ Use `./run.sh agent frame start --subject orb --fill .75` for a static camera fi
 
 ### Scene format
 
-- Use the string `"1"` for `version`. Include `duration` in seconds, a camera with `eye` and `target`, named materials and named objects. Coordinates use metres with Z up. Angles are degrees. A material needs a hex color. Each object names a shape and a material.
+- Use the string `"1"` for `version`. Include `duration` in seconds, a camera with `eye` and `target`, named materials and named objects. Coordinates use metres with Z up. Angles are degrees. A material needs a hex color. Each object names a shape and a material. A plant can supply its own material.
 - Use `wide`, `portrait` or `square` for `aspect`. Use XYZ arrays for position, rotation and scale. Set a seed on procedural shapes to repeat a result.
 - Tracks use dotted property names such as `objects.orb.position` and ordered pairs of seconds and values. Set `"ease":"smooth"` for easing. Linear interpolation is the default. Values hold outside the key range. A track overrides the static field.
 - For exact field names and ranges, request `schema`. Run `validate` for timeline and material checks. The data interface allows 1 MiB, 128 named objects, 750,000 triangles and up to 60 seconds per film. A row of copies counts once toward both limits. A copy with its own `except` or track counts as one more object.
 - Framing boxes are normalized left, top, right and bottom edges. Coordinates outside 0 to 1 indicate cropping. An object crossing the camera plane may lack a box. Read `found` for hidden faces and other [faults a viewer would notice](#what-a-viewer-would-notice), and inspect the preview for composition.
+
+### Plants and cover
+
+Stand one tree with `s.plant("oak")` or `{"shape":"plant","kind":"oak"}`. Its root is at the origin. Watch [an oak grow in three seconds](examples/growth.json) with `./run.sh agent board growth`. To grow your own, animate `objects.tree.age` from 0 to 1 or write `s.plant("oak", age=s.u)`.
+
+Start with `oak`, `birch`, `fir`, `pine`, `palm`, `willow`, `dead`, `bush`, `fern`, `grass`, `flowers`, `mushroom`, `vine` or `coral`. The same call makes a `boulder`, `slab`, `cliff` or `crystal`. Give another `seed` for a different individual.
+
+```python
+s.plant("willow", height=6, spread=.35, droop=.38, leaf="heart", color="#fa4666", glow=2)
+```
+
+`height` is metres. For a tree, `trunk` and `spread` are radii in heights, `droop` and `leaf_size` lengths in heights. So a 10 m tree with `trunk=.05` is a metre across at the base. `branching` counts main limbs. Choose `round`, `heart`, `blade`, `needle` or `none` for `leaf`. On Metal, `s.light(wind=(2,1))` stirs the tips. Shadows stay still.
+
+For a forest, name the ground `land`. It can be any single solid, including your own mesh.
+
+```python
+s.cover(s.plant("fir"), on="land", count=60000, slope=(0,35), height=(2,190), clumps=.6, size=(.7,1.4), seed=3)
+```
+
+```json
+"forest": {"shape":"plant", "kind":"fir",
+           "cover":{"on":"land", "count":60000, "slope":[0,35], "height":[2,190],
+                    "clumps":0.6, "size":[0.7,1.4], "seed":3}}
+```
+
+`count` is how many sites to try. `slope` is degrees from level, `height` here is world Z, `size` a range of scales. Raise `clumps` toward 1 for more clearings. Copies stand upright. Set `lean` to 1 to follow the slope. Ashen varies turn, size and tint, mixes up to three plants and draws fewer leaves in the distance.
+
+Put `cover` on a rock, model, sculpture or whole [group](#copies-and-groups) too. Start with one, without `copies`. Place its feet at local Z zero. Copies in one cover leave room for each other. Separate covers can meet.
+
+Keep close to a path with `near={"path":3}` or clear of a house with `away={"house":2}`. Distances are metres from the box seen from above. A name alone means 5 m for `near` and no extra margin for `away`. Ashen skips ground below the water plane and keeps clear of things called `road`, `roads` or `water`. Run `./run.sh agent describe s.plant,s.cover` for framed shots.
 
 ### Copies and groups
 
