@@ -106,8 +106,8 @@ def dressed(value,index,base,dyes,rng,seed):
     w["hair"].update(ink=ink.tolist(),tone=(ink+(np.array([.38,.36,.33])-ink)*w["hair"]["grey"]).tolist())
     wear = w["wear"]
     w["wear"] = [row(g,PATTERN) for g in (wear if isinstance(wear,list) else [wear])]
-    if not any("length" in g and "span" not in g and g.get("top",140)>120 for g in w["wear"]): w["wear"].append(PATTERN["tee"])
-    if not any("legs" in g or "span" not in g and g.get("top",140)-g.get("length",0)<75 for g in w["wear"]): w["wear"].append(PATTERN["jeans"])
+    if not any("length" in g and "span" not in g and "panels" not in g and g.get("top",140)>120 for g in w["wear"]): w["wear"].append(PATTERN["tee"])
+    if not any("legs" in g or "span" not in g and "panels" not in g and g.get("top",140)-g.get("length",0)<75 for g in w["wear"]): w["wear"].append(PATTERN["jeans"])
     w["wear"].extend(row(g,PATTERN) for g in w.pop("carry",[]))
     if not any("shoe" in g for g in w["wear"]): w["wear"].append(PATTERN["shoes"])
     h = w.pop("height")/1.69
@@ -319,5 +319,8 @@ def loop(style,move):
             # The root moves within the mesh on a timed walk. Keep its mark for focus.
             poses[0].travel = (np.asarray(frames)[:,0]@[0,.008,.88,1])*[1,1,0]
         if head<2 or "look" in w: poses[0].awake = awake(v,frames,person)
+        else:
+            radii = np.sqrt(np.einsum("kij,kij->ki",p,p).max(1))
+            for pose,r in zip(poses,np.maximum(radii,np.roll(radii,-1))): pose.radius = r
         return poses
     return level,period,step

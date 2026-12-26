@@ -31,20 +31,22 @@ def colour(c):
     return [-1-("color","trousers","accent","hair").index(c),1,0]
 
 
-def body_form(m,z,a):
+def body_form(m):
     """Surface, outward normal and arm joints in the fitting pose."""
     S,E,W = human.ARM(m)
     u,width,front,back = np.array(human.trunk(m)).T
-    r,f,h = (np.interp(z,u,v) for v in (width,front,back))
-    r = np.where(z>124,np.interp(z,[124,131,135,137,140],[np.interp(124,u,width),S[0],S[0],S[0]-2,5]),r)
-    x,y = r*np.sin(a),(h+f)*.5-(h-f)*.5*np.cos(a)
-    y -= np.maximum(0,np.cos(a))*((1+2*m["bust"])*np.exp(-((z-120)/8)**2)+
-        (5*m["belly"]+5*max(0,m["waist"]-1))*np.exp(-((z-103)/11)**2))
-    return xyz(x,y,z),norm(xyz(np.sin(a),-np.cos(a)*r*2/(h-f),0)),(S,E,W)
+    def surface(z,a):
+        r,f,h = (np.interp(z,u,v) for v in (width,front,back))
+        r = np.where(z>124,np.interp(z,[124,131,135,137,140],[np.interp(124,u,width),S[0],S[0],S[0]-2,5]),r)
+        x,y = r*np.sin(a),(h+f)*.5-(h-f)*.5*np.cos(a)
+        y -= np.maximum(0,np.cos(a))*((1+2*m["bust"])*np.exp(-((z-120)/8)**2)+
+            (5*m["belly"]+5*max(0,m["waist"]-1))*np.exp(-((z-103)/11)**2))
+        return xyz(x,y,z),norm(xyz(np.sin(a),-np.cos(a)*r*2/(h-f),0))
+    return surface,S,E,W
 
 
 def tailor(w,m,j,head):
-    S,E,W = human.ARM(m)
+    surface,S,E,W = body_form(m)
     b,skin = m["build"],w["skin"]
     wear = w["wear"]
     seams = {}
@@ -184,7 +186,7 @@ def tailor(w,m,j,head):
         edge = np.arcsin(np.clip((gap*.5+np.maximum(0,z-114)*.22)/16,0,.88)) if gap else 0
         a = edge+np.linspace(0,1,count+1)[None,:]*(2*np.pi-2*edge)+np.radians(q.get("side",0))
         if not gap: a += np.pi
-        home,out,_ = body_form(m,z,a)
+        home,out = surface(z,a)
         drop = q.get("neck",2)
         # Cut across the shoulder from neck to acromion, then straight past the waist.
         room = ease+loose*2.85+flare*.53+around(107-z,0,12)*.65
