@@ -1,6 +1,10 @@
 """Rest meshes shared by all moves of a sculpture."""
 from functools import lru_cache
 from copy import copy
+from hashlib import sha256
+from pathlib import Path
+from zipfile import BadZipFile
+from ..shared import whole
 import json
 
 import numpy as np
@@ -148,6 +152,14 @@ def awake(v,frames,w,back,child,start,play):
     return act
 
 
+@lru_cache(None)
+def stride_code():
+    here = Path(__file__).parent.parent
+    files = [here/(name+".py") for name in ("bones","moves","steps","human","clay","rig","sculpt","schema","head","face")]
+    files += [here/"head.npz",here.parent/"metal"/"Clay.cpp",*sorted((here/"cast").glob("*.py")),*sorted((here/"cast").glob("*.npz"))]
+    return sha256(drape.KEY.encode()+b"".join(p.read_bytes() for p in files)).digest()
+
+
 @lru_cache(maxsize=96)
 def loop(style,move):
     """Pose the skeleton now. Only cut the mesh at the distances the lens needs."""
@@ -198,8 +210,9 @@ def loop(style,move):
         if period<=0: raise ValueError("End moves with a to time in seconds")
         keys,step = int(np.ceil(period*30))+1,0
     swinging = [g for g in w["wear"] if "swing" in g]
-    frames = []
-    for u in np.arange(keys)/(keys-bool(actions)):
+    # The same stride serves every distance. Keep the joint matrices at full precision.
+    file = drape.BUILD/("stride-"+sha256(stride_code()+json.dumps([style,move,np.__version__]).encode()).hexdigest()+".npy")
+    def stance(u):
         a = 2*np.pi*u
         s,c = np.sin(a),np.cos(a)
         shift = {"body":{"move":[2.3*s,0,0]}} if move in ("talk","idle") else None
@@ -257,16 +270,15 @@ def loop(style,move):
             hinge = np.array(g.get("offset",[0,0,0]))*.01
             M = rotate(*(np.array(g["swing"])*np.sin(a+np.radians(g.get("phase",0)))))
             free.append(np.column_stack((M,hinge-M@hinge)))
-        frames.append(np.concatenate((np.concatenate((R,T[:,:,None]),2),free)))
+        return np.concatenate((np.concatenate((R,T[:,:,None]),2),free))
+    try: frames = np.load(file)
+    except (OSError,ValueError,EOFError):
+        frames = np.array([stance(u) for u in np.arange(keys)/(keys-bool(actions))])
+        try:
+            with whole(file) as new: np.save(new,frames)
+        except OSError: pass
     transforms = np.asarray(frames,"f4").transpose(1,3,0,2).reshape(-1,keys*3)
-    @lru_cache(None)
-    def level(j,head,seed=None):
-        # Share a stride beyond portrait range. A resolved face belongs to the walker, not the coat.
-        person,measure = w,m.copy()
-        if seed is not None:
-            face = features.draw(seed,age,w["male"],(b-1)*5,{})
-            person = dict(w,seed=seed,face=w["face"]|{k:face[k] for k in ("arch","brow","ear","flare","point")})
-            measure = m | person["face"]
+    def cut(person,measure,j,head):
         v,t,panels,hair = tailor(person,measure,j,head)
         v[:,2] = grow(v[:,2]*100,np.isin(v[:,9],[3,4,5,10,11,12]))*.01
         if child:
@@ -295,6 +307,31 @@ def loop(style,move):
             over = {"body":np.stack(legs,1)} if legs else {}
             wind = np.array(w.get("wind",[0,0]))+[0,step/period]
             drape.dress(p,n,v,panels,over,period,wind,not actions)
+        return p,n,v,t,hair
+
+    @lru_cache(None)
+    def level(j,head,seed=None):
+        # Share a stride beyond portrait range. A resolved face belongs to the walker, not the coat.
+        person,measure = w,m.copy()
+        if seed is not None:
+            face = features.draw(seed,age,w["male"],(b-1)*5,{})
+            person = dict(w,seed=seed,face=w["face"]|{k:face[k] for k in ("arch","brow","ear","flare","point")})
+            measure = m | person["face"]
+        # Keep a whole walk when no moving eyes, loose hair or outside assets have to be attached.
+        saved = file.with_suffix(f".{j}-{head}.npz")
+        local = seed is None and not any("sculpture" in q or "shape" in q for q in w["wear"])
+        reuse = local and saved.is_file()
+        if reuse:
+            try:
+                with np.load(saved) as data: p,n,v,t,start = (data[k] for k in ("p","n","v","t","start"))
+                hair,measure["_face"] = None,(int(start),None)
+            except (OSError,ValueError,EOFError,KeyError,BadZipFile): reuse = False
+        if not reuse:
+            p,n,v,t,hair = cut(person,measure,j,head)
+            if local and hair is None and not measure["_face"][1]:
+                try:
+                    with whole(saved) as new: np.savez(new,p=p,n=n,v=v,t=t,start=measure["_face"][0])
+                except OSError: pass
         # A draw has one shader. Keep each surface contiguous so poses can share it.
         kinds = np.where((v[:,12]<-8.5)&(v[:,12]>-12),np.rint(-v[:,12]),21).astype(int)
         order = np.argsort(-kinds,kind="stable")

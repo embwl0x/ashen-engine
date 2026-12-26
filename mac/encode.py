@@ -1,6 +1,7 @@
 """Write movies with the encoders of the Mac: a Studio render, or one completed Ashen Bridge take."""
 import argparse
 from collections import deque
+from concurrent.futures import ThreadPoolExecutor
 import ctypes as ct
 import json
 import os
@@ -19,17 +20,17 @@ def stream(path, draw, frames, fps, width, height, *, hdr, hevc=False):
     callback = ct.CFUNCTYPE(ct.c_void_p, ct.c_int)
     pixels = error = None
     ahead = deque()
-    started = 0
+    # One producer keeps the three Metal slots full while the writer takes the last picture.
+    def picture(index):
+        while len(ahead)<min(3,frames-index):
+            ahead.append(draw((index+len(ahead))/fps))
+        return np.ascontiguousarray(ahead.popleft()())
 
     @callback
     def get(index):
-        nonlocal pixels, error, started
+        nonlocal pixels, error
         try:
-            # Let the GPU work on the next frames while this one is encoded.
-            while started < min(frames, index+3):
-                ahead.append(draw(started/fps))
-                started += 1
-            pixels = np.ascontiguousarray(ahead.popleft()())
+            pixels = next(ready)
             if hdr:
                 if pixels.shape != (height*3//2,width) or pixels.dtype != np.uint16:
                     raise ValueError("Expected P010 at the requested dimensions")
@@ -46,7 +47,8 @@ def stream(path, draw, frames, fps, width, height, *, hdr, hevc=False):
                        ct.c_char_p, ct.c_size_t, callback]
     writer.restype = ct.c_int
     reason = ct.create_string_buffer(2048)
-    with tempfile.TemporaryDirectory(dir=path.parent) as tmp:
+    with tempfile.TemporaryDirectory(dir=path.parent) as tmp, ThreadPoolExecutor(1) as worker:
+        ready = worker.map(picture,range(frames),buffersize=1)
         staging = Path(tmp)/path.name
         status = writer(os.fsencode(staging), None, frames, fps, width, height, reason, len(reason), get)
         if error:
