@@ -534,7 +534,7 @@ inline float cutLeaf(float3 f, float2 width) {
     if (depth==2 || depth==1) {
         float across = abs(f.x+.054f*sin(13.f*f.y));
         float span = .72f-.49f*f.y*f.y+.081f*sin(27.f*f.y+2.f*sign(f.x));
-        float pitch = max(width.x*.5f,width.y)*(depth==2 ? 6.f : 2.f);
+        float pitch = max(width.x*.5f,width.y)*(depth==2 ? 8.f : 2.6f);
         edge = mix(edge,span-across,smoothstep(.16f,.87f,pitch));
     }
     return edge;
@@ -549,7 +549,7 @@ inline float3 breeze(float3 p, float rise, float2 wind, float time, float3 f) {
     float crown = sin(dot(p.xy,float2(.28f,.17f))-1.7f*time);
     float limb = sin(dot(p,float3(.92f,.41f,1.4f))-3.4f*time);
     float sail = rise*rise*(.027f+.018f*crown+.006f*limb);
-    if (f.z<.25f) sail += .0028f*rise*f.y*sin(dot(p,float3(7,9,6))+10.f*time);
+    if (f.z<.25f) sail += .0014f*rise*f.y*sin(dot(p,float3(7,9,6))+10.f*time);
     return float3(sail*wind/(3.f+length(wind)),0.f);
 }
 // END LEAVES
@@ -3271,7 +3271,7 @@ inline float3 reliefNormal(float3 n, float3 x, float3 y, float2 h) {
     return normalize(n-g*rsqrt(1.f+dot(g,g)*.72f));
 }
 // Slide a window over fixed world octaves. A drift becomes a fleck long before it disappears.
-inline Matter deposits(Matter m, float3 p, float span, float3 dye, float area, float radius, float tide) {
+inline Matter deposits(Matter m, float3 p, float span, float3 dye, float area, float radius, float tide, float time) {
     float3 x = dfdx(p), y = dfdy(p);
     if (area<=0.f && radius<=0.f) return m;
     float3 axis = float3(.424264f,.565685f,.707107f);
@@ -3303,9 +3303,19 @@ inline Matter deposits(Matter m, float3 p, float span, float3 dye, float area, f
     m.color = mix(m.color,dye*(.68f+.88f*grit),pile)*clamp(1.f+.4f*field.x+.32f*grit,.3f,1.65f);
     m.slope += (.08f+.31f*pile)*float2(dot(g,x),dot(g,y));
     m.rough = mix(m.rough,.72f+.19f*grit,pile);
-    if (tide<.05f) {
-        float froth = .016f+.026f*bed(p*4.f,span*4.f)+.017f*bed(p*35.f,span*35.f)+.014f*grit;
-        m.color = mix(m.color,float3(.72f,.78f,.76f)*(.78f+grit),smoothstep(-.004f,.008f,froth-tide));
+    if (tide<.17f) {
+        // Run up the bank quickly. The dark sand behind the retreating lip dries more slowly.
+        float phase = time*2.7f+bed(p*1.7f,span*1.7f)*1.8f+.31f*sin(time*4.7f+p.y);
+        float wash = .034f+.029f*sin(phase)+.011f*bed(p*6.f,span*6.f);
+        float wet = 1.f-smoothstep(wash,.12f+.033f*sin(phase-1.7f),tide);
+        float lip = wash-tide+.009f*bed(p*29.f+float3(0,0,time),span*29.f);
+        float film = smoothstep(-.003f,.006f,lip);
+        m.color = mix(m.color*(1.f-.42f*wet),float3(.046f,.098f,.113f),.72f*film);
+        m.rough *= 1.f-.4f*wet-.34f*film;
+        float lace = bed(p*68.f+float3(0,0,time*2.f),span*68.f)+.65f*grit;
+        float foam = (1.f-smoothstep(.001f,.011f,abs(lip-.002f)))*smoothstep(-.24f,.21f,lace);
+        m.color = mix(m.color,float3(.72f,.78f,.76f)*(.78f+grit),foam);
+        m.slope += float2(dfdx(film),dfdy(film))*.0017f;
     }
     return m;
 }
@@ -3710,7 +3720,7 @@ fragment CoreSurfaceResult coreSurface(CoreVaryings in [[stage_in]],
     float span = max(length(px),length(py))*.76f;
     float edge = saturate(length(fwidth(n))*.019f/max(span,1e-6f))+.84f*(1.f-smoothstep(.01f,.49f,p.z));
     Matter rock = strata(in.metres,span,in.recipe,data,base,n.z,edge);
-    rock = deposits(rock,in.metres,span,in.deposit.rgb*base,in.deposit.w,in.grainRadius,mirrorMode>0.f ? p.z-view.eyeAndPlane.w : 1.f);
+    rock = deposits(rock,in.metres,span,in.deposit.rgb*base,in.deposit.w,in.grainRadius,mirrorMode>0.f ? p.z-view.eyeAndPlane.w : 1.f,view.zenithAndTime.w);
     if (ASHEN_SOLAR && (in.recipe&31)==14) {
         rock.color = mix(base*float3(.793f,.706f,.55f),rock.color,.3f);
         rock.slope *= .4f;
@@ -3738,6 +3748,8 @@ fragment CoreSurfaceResult coreSurface(CoreVaryings in [[stage_in]],
             float fleck = bed(in.local*16.f,footprint*16.f);
             base *= (.65f+.32f*t+.15f*x+.11f*clamp(leaf.x,-1.f,1.f)+.37f*grain+.45f*fleck);
             base += float3(.082f,.075f,.017f)*(rib+.53f*net)*fine;
+            float turn = sin(5.f*leaf.y+2.f*leaf.x);
+            n = normalize(n+.18f*fine*float3(turn,-turn,.2f));
             float curve = .17f*x+.52f*t*(1.f-t)+.018f*rib+.006f*net+.009f*grain;
             float span = min(.12f,footprint/width)*(1.f-smoothstep(.035f,.35f,width));
             n = reliefNormal(n,px,py,slope(curve)*span*.85f);
@@ -3768,7 +3780,7 @@ fragment CoreSurfaceResult coreSurface(CoreVaryings in [[stage_in]],
             }
             float moss = smoothstep(-.22f,.38f,bed(q*2.f,footprint*2.f)+.6f*bed(q*17.f,footprint*17.f)
                           +.54f*bed(q*78.f,footprint*78.f)-.43f*dot(n,view.directionAndPower.xyz));
-            moss *= stone ? .6f : .86f*(1.f-smoothstep(.15f,1.9f,q.z))*saturate(view.horizonAndFog.w*48.f);
+            moss *= stone ? .6f : .86f*(1.f-smoothstep(.15f,1.9f,q.z))*(.64f+.36f*saturate(view.horizonAndFog.w*48.f));
             base = mix(base,float3(.075f,.093f,.024f)*(1.f+.87f*bed(q*92.f,footprint*92.f)),moss);
             skin.relief += .004f*moss;
         }

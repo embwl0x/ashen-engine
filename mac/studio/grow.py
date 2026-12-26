@@ -14,12 +14,11 @@ def tree(height, trunk, spread, branching, color, leaf_size, low, shoot, *, leng
          angle=58, droop=.05, sprays=8, forks=14, litter=128, stem=None, limb=None, twig=None, **fields):
     return dict(height=height,trunk=trunk,spread=spread,branching=branching,color=color,leaf_size=leaf_size,
                 droop=droop,litter=litter,levels=[
-        dict(length=1,taper=[1.48,.83,.66,.5,.32,.17,.01],wander=.019,steps=32,sides=14) | (stem or {}),
+        dict(length=1,taper=[1.16,.83,.66,.5,.32,.17,.01],wander=.019,steps=32,sides=20,flare=1) | (stem or {}),
         dict(reach=True,at=[low,.99],angle=angle,length=list(length),radius=trunk*.61,
-             taper=[1,.47,.22,.07,.01],bend=.22,wander=.043,steps=16,sides=6) | (limb or {}),
-        dict(count=forks,shorten=True,at=[.17,1],angle=63,length=shoot,radius=shoot*.034,turn=180,wander=.11,
-             light=.32,steps=5,sides=3,organ="leaf",sprays=sprays) | (twig or {}),
-        dict(parent=0,count=9,angle=119,at=.053,length=trunk*4,radius=trunk*.6,gravity=.44,wander=.09)
+             taper=[1,.47,.22,.07,.01],bend=.22,wander=.055,loss=.08,steps=16,sides=6) | (limb or {}),
+        dict(count=forks,shorten=True,at=[.17,1],angle=63,length=shoot,radius=shoot*.034,turn=148,wander=.085,
+             light=.32,steps=5,sides=3,organ="leaf",sprays=sprays) | (twig or {})
     ],**fields)
 
 
@@ -30,14 +29,14 @@ def solid(height,spread,color,cut=10,**body):
 SPIRE = dict(stem=dict(wander=.005,sides=8),limb=dict(steps=4,sides=4,bend=.04,wander=.034),
              twig=dict(light=-.09,angle=47,steps=2),leaf="needle",evergreen=1)
 KINDS = {
-    "oak":tree(10,.024,.72,21,"#688630",.016,.22,.19,length=[.66,.81,.71,.48,.08],angle=59,sprays=15,forks=19,
+    "oak":tree(10,.024,.72,21,"#506631",.016,.22,.19,length=[.66,.81,.71,.48,.08],angle=[68,65,59,51],sprays=15,forks=23,
                bark="#49372b",grain=.84,spacing=.41,leaf="lobed"),
-    "birch":tree(12,.014,.22,24,"#97ab43",.009,.26,.11,angle=31,droop=.18,sprays=5,
+    "birch":tree(12,.014,.22,24,"#708839",.009,.26,.11,angle=39,droop=.18,sprays=5,
                  bark="#dddbca",grain=.95,spacing=.2,stem=dict(wander=.006),limb=dict(wander=.014,bend=.14),twig=dict(wander=.039)),
     "fir":tree(13,.015,.234,85,"#234735",.009,.032,.083,length=[1,.74,.46,.23,.035],angle=91,
                sprays=7,forks=11,spacing=.27,young=.15,bare=.05,**SPIRE),
     "pine":tree(16,.016,.22,47,"#456133",.012,.48,.088,angle=78,sprays=4,forks=8,spacing=.42,**SPIRE),
-    "willow":tree(10,.043,.51,18,"#889e3a",.022,.33,.19,angle=61,droop=.52,leaf="blade",spacing=.64,twig=dict(hang=.47)),
+    "willow":tree(10,.043,.51,18,"#667638",.022,.33,.19,angle=61,droop=.52,leaf="blade",spacing=.64,twig=dict(hang=.47)),
     "dead":tree(8,.04,.43,12,"#796555",.01,.26,.17,leaf="none",litter=0),
     "bush":tree(1.3,.028,.69,18,"#658030",.046,.024,.18,sprays=3,spacing=.44,litter=0),
     "coral":tree(1,.088,.63,14,"#f56c50",.04,.11,.24,leaf="none",bark="#f56c50",litter=0,twig=dict(radius=.028)),
@@ -114,7 +113,7 @@ def foliage(spec,weather):
     if colors:=get("colors"):
         return np.array([np.interp(get("season",turn),np.linspace(0,1,len(c)),c) for c in np.array(list(map(pigment,colors))).T])
     change = 1-get("evergreen",0)
-    tint = pigment(get("color","#779437"))*(1+change*(1-weather["bud"])*np.array([.73,.35,.14]))
+    tint = pigment(get("color","#617636"))*(1+change*(1-weather["bud"])*np.array([.73,.35,.14]))
     return tint*(1-turn*change)+pigment(get("autumn","#c56116"))*turn*change
 
 
@@ -140,7 +139,7 @@ def grown(key,seed):
     if h<=0 or branches<1: raise ValueError("Give positive height and branching")
     rng = np.random.default_rng(seed)
     rand,normal = rng.uniform,rng.normal
-    bark,green = pigment(get("bark","#604635")),pigment(get("color","#779437"))
+    bark,green = pigment(get("bark","#604635")),pigment(get("color","#617636"))
     weather = get("weather",SEASONS["summer"])
     bud,fall,snow,wet = (weather[k] for k in ("bud","fall","snow","wet"))
     change = 1-get("evergreen",0)
@@ -242,7 +241,7 @@ def grown(key,seed):
         path = paths[parent] if parent>=0 else np.zeros((1,2,3))
         steps,sides = l("steps",7),l("sides",6)
         if steps<1 or sides<3: raise ValueError("Use at least one step and three sides for a stem")
-        copies = max(2*l("sprays",0),l("pairs",0),l("ring",0))
+        copies = max(2*l("sprays",0)+3,l("pairs",0),l("ring",0))
         room -= 2*len(path)*count*(steps*(sides if l("radius",1) else 1)+copies)
         if room<0: raise ValueError(f"Keep a plant within {ROOM} working triangles. Reduce count, steps or sprays at level {index}, or use cover for copies")
         j = np.repeat(np.arange(len(path)),count)
@@ -261,12 +260,14 @@ def grown(key,seed):
         side = np.cross(axis,out)
         along = np.tile(np.linspace(0,1,count),len(path))[:,None]
         angle = np.radians(curve(l("angle",55 if parent>=0 else 0),along))
+        if l("reach"): angle = angle+normal(0,.16,(m,1))
         direction = np.sin(angle)*out+np.cos(angle)*axis
         length = curve(l("length",1 if parent<0 else .33),u if l("reach") else along)
         if l("reach"): length = length*spread/np.maximum(.35,np.sin(angle))
         if l("shorten"): length = length*(.34+.66*(1-p[:,2:].clip(0,1))**.52)
         vary = l("vary",.27 if m>1 else 0)
         length = length*rand(1-vary,1+.67*vary,(m,1))
+        if l("loss"): length *= np.where(rng.random((m,1))<l("loss")*(1-u),.24,1.)
         t = np.linspace(0,1,steps+1)[None,:,None]
         gravity = l("gravity",get("droop",0) if main else 0)
         twist = np.radians(l("twist",0))*t
@@ -276,7 +277,11 @@ def grown(key,seed):
         d = t*direction[:,None]+up*t*t*(l("light",0)-gravity)
         d += bend*(t*side[:,None]*rand(-1,1,(m,1,1))+(np.cos(twist)-1)*out[:,None]+np.sin(twist)*side[:,None])
         d += drift*(np.sin(5*t)+.12*np.sin(11*t))
+        if l("reach"):
+            d += t*t*(.06*up+normal(0,.096,(m,1,3)))
         path = p[:,None]+length[:,None]*d
+        if hang:=l("hang",0):
+            path -= up*t*t*np.minimum(hang*rand(.23,1,(m,1)),np.maximum(0,path[:,-1,2:]-.068))[:,None]
         paths.append(path)
         organ = l("organ")
         r = l("radius",trunk if not index else .008)
@@ -305,7 +310,14 @@ def grown(key,seed):
             y = norm(np.cross(axis,x[:,None]))
             n = np.cross(y,axis)[:,:,None]*np.cos(a)[:,None]+y[:,:,None]*np.sin(a)[:,None]
             q = path[:,:,None]+n*radius[:,:,None,None]*rand(.92,1.08,(m,1,sides,1))
+            if flare:=l("flare"):
+                # The buttresses are folds of the trunk. Sink the last ring below the soil.
+                foot = np.exp(-t[:,:,None]/max(.001,1.34*trunk))
+                ridge = (.5+.5*np.sin((6*a+1.4*np.sin(3*a))[:,None]+foot))**2
+                q += flare*foot*trunk*(n*(.35+1.48*ridge)-up*.83)
+                n = None
             shell(q,bark,n=n)
+            if flare: wood[-1][2][:,:3] *= (1-.72*np.exp(-np.maximum(0,q[...,2])/max(.001,1.5*trunk))).reshape(-1,1)
         if organ=="leaf": organ = leaf
         if organ is None or organ=="none": continue
         if isinstance(organ,str) and organ not in (*OUTLINES,"cap","fruit"): organ = dict(object=organ)
@@ -335,24 +347,26 @@ def grown(key,seed):
             wing *= .71*np.linalg.norm(reach,axis=1,keepdims=True)+span
             cards(base,reach*1.26+norm(reach)*span,wing,tint*(.42+.68*base[:,2:]),organ,level,2,distant)
             k = rng.permutation(m)
-            delta = (tip-p)[k]
             span = length[k]
-            hang = l("hang",0)
-            a = norm(delta)*span*1.32
-            b = norm(np.cross(a,up)+.12*span)*span*.55
-            if hang: a = -up*rand(.2,1,(m,1))*hang
-            start = tip[k] if hang else tip[k]-.58*a
-            dye = tint*rand(.53,1.14,(m,1))*(.43+.74*tip[k,2:])
-            cards(start,a,b,dye,organ,level,2,far)
-            i = np.repeat(np.arange(m),sprays)
-            center = start[i]+a[i]*rand(.05,.93,(len(i),1))
-            center += b[i]*rand(-.55,.55,(len(i),1))+span[i]*normal(size=center.shape)*.09
-            d = norm(normal(size=center.shape)+norm(a[i])*.92-up*get("droop",0))
-            w = norm(np.cross(d,normal(size=d.shape)))
-            scale = size*rand(1.76,3.2,(len(i),1))
-            dye = dye[i]*rand(.57,1.49,(len(i),1))
-            cards(center,d*scale,w*scale*.46,dye,organ,level,1,fine)
-            cards(center+.71*d*scale,norm(d+.48*w)*scale*.49,w*scale*.18,dye,organ,level,0,fine)
+            axis = norm((tip-p)[k])
+            dye = tint*rand(.48,1.05,(m,1))*(.38+.62*tip[k,2:].clip(0,1))
+            # In the middle distance three fans turn about the shoot. Nearer, each
+            # leaf and its two pairs of neighbours grow from a node on the same curve.
+            for count_,group in ((3,far),(sprays,fine)):
+                i = np.repeat(np.arange(m),count_)
+                u = np.tile(np.linspace(.17,.99,count_),m)[:,None]
+                v = u[:,0]*steps
+                j = v.astype(int)
+                center = path[k[i],j]+(path[k[i],j+1]-path[k[i],j])*(v-j)[:,None]
+                turn = np.arange(len(i))[:,None]*2.4
+                lateral = side[k[i]]*np.cos(turn)+out[k[i]]*np.sin(turn)
+                d = norm(axis[i]*(.45+.56*u)+lateral+normal(0,.34,center.shape)+up*(.32-get("droop",0)-.38*u))
+                if hang: d = norm(.49*d-up)
+                w = norm(np.cross(d,up+normal(0,.58,d.shape)))
+                scale = rand(.69,1.18,u.shape)*(span[i]*.86 if group is far else size*2.65)
+                paint = dye[i]*rand(.6,1.28,u.shape)
+                cards(center,d*scale,w*(span[i]*.27 if hang else scale*.47),paint,organ,level,2 if group is far else 1,group)
+            cards(center+.59*d*scale,norm(d+.48*w-.35*up)*scale*.48,w*scale*.17,paint,organ,level,0,fine)
             # Each bough gives way to its own shoots, including the single leaves at their ends.
             left,right = fine[-2:]
             order = np.column_stack((left[3].reshape(m,-1),right[3].reshape(m,-1)+len(left[0])))
@@ -383,6 +397,7 @@ def grown(key,seed):
         if count*14>ROOM: raise ValueError(f"Use litter up to {ROOM//14} per plant, or lay pieces with s.ground")
         scale = min(.12/h,.15)
         p = radial(rand(0,6.28,count))*rand(0,spread*1.18,(count,1))+up*scale*.053
+        p[::3] = radial(rand(0,6.28,len(p[::3])))*trunk*rand(1.1,3.6,(len(p[::3]),1))+up*scale*.15
         e = radial(rand(0,6.28,count))
         cards(p,(e+up*.09)*scale,np.cross(e,up)*scale*.48,pigment("#87542c")*rand(.41,1.36,(count,1)),leaf,{})
         if count>24:
@@ -559,7 +574,7 @@ def surface(ground,layer,eye,detail,weather,water,sun,seed):
         lo,hi = piece.get("height",(-1e9,1e9))
         low,high = np.cos(np.radians(piece.get("slope",(0,60))))
         loss *= (q[:,2]>=max(lo,water if water is not None else lo))&(q[:,2]<=hi)&(normal[:,2]>=high-1e-7)&(normal[:,2]<=low+1e-7)
-        dye = pigment(plant.get("color",plant.get("bark","#779437"))) if "body" in plant else foliage(plant,weather)
+        dye = pigment(plant.get("color",plant.get("bark","#617636"))) if "body" in plant else foliage(plant,weather)
         tint += loss[:,None]*dye
         cover += loss
     weight = np.maximum(.00001,cover)
@@ -655,6 +670,12 @@ def scatter(ground, barriers, radius, *, count=500, slope=(0,60), height=(-1e9,1
             a,b = a[live],b[live]
         j = j[keep[j]]
     turn = turns([0,0,1],rng.uniform(0,6.283,len(j)) if density is None else 6.283*dice[j,5])
+    if stand.get("shelter",True) and radius and len(j)>1 and stand and "body" not in stand and any(l.get("reach") for l in stand.get("levels",[dict(reach=True)])):
+        # Crowded crowns narrow and lean into the nearest gap.
+        dist,near = cKDTree(p[j,:2]).query(p[j,:2],k=min(5,len(j)))
+        force = np.clip(1-dist[:,1:]/(5*radius),0,1)
+        turn[:,:2,2] += .12*(norm(p[j,None,:2]-p[j[near[:,1:]],:2])*force[:,:,None]).sum(1)
+        turn[:,:,:2] *= (1-.19*force[:,:1])[:,:,None]
     if lean:
         axis = n[i[j]]
         turn = turns(np.cross([0,0,1],axis),lean*np.arccos(np.clip(axis[:,2],-1,1))) @ turn
@@ -906,10 +927,10 @@ def seen(scene, camera, aspect, height):
                 r[:,29] = 2*np.floor(close*far*.5)
                 r[:,35] = far+wood+2*np.ceil(close*fine*.5)
             if distant:
-                close = np.clip((dots-44)/112,0,1)
-                open_ = np.clip((dots*spec.get("leaf_size",.032)-4)/10,0,1)*close
+                close = np.clip((dots-40)/98,0,1)
+                open_ = np.clip((dots*spec.get("leaf_size",.032)-2)/5,0,1)*np.clip((dots-165)/60,0,1)
                 r[:,29] = 2*np.floor((close*distant+open_*far)*.5)
-                r[:,35] = distant+2*np.ceil((far*close+wood*np.clip((dots-100)/160,0,1)+fine*open_)*.5)
+                r[:,35] = distant+2*np.ceil((far*close+wood*np.clip((dots-88)/77,0,1)+fine*open_)*.5)
                 if not far:
                     r[:,29] = 0
                     r[:,35] = distant+2*np.ceil(wood*.5*np.clip(dots/180,0,1))
