@@ -289,7 +289,7 @@ CONTACT = dict(contacts={"type":"object","additionalProperties":either("World XY
 ROUTE_STEP = either("Give a walk in metres, turn in degrees, wait in seconds or stairs with tread and rise",
                     *(record({key:{"type":"number"}},key) for key in ("walk","turn","wait")),
                     record(dict(stairs={"type":"integer"},rise={"type":"number"},tread={"type":"number"}),"stairs"))
-DEED = record(dict(GOAL["properties"],**CONTACT,gravity={"type":"number","exclusiveMinimum":0},route=series(ROUTE_STEP,1),
+DEED = record(dict(GOAL["properties"],**CONTACT,impaired=UNIT,gravity={"type":"number","exclusiveMinimum":0},route=series(ROUTE_STEP,1),
                    release={"type":"number","exclusiveMinimum":0},velocity=XYZ,flight={"type":"number","exclusiveMinimum":0},land=XYZ,rungs={"type":"boolean"},transport={"type":"boolean"},handles=array(WORD,2,2),meet=XYZ,thing=WORD,site=WORD,hand=choice("left","right","both"),sitting={"type":"boolean"},
                    approach={"type":"number"},by={"type":"number"},seconds={"type":"number","exclusiveMinimum":0},
                    speed={"type":"number","exclusiveMinimum":0},beats=series(record(GOAL["properties"]|CONTACT,"at"),1)))

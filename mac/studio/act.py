@@ -204,14 +204,14 @@ def climb(levels,place,facing,h):
 
 
 @lru_cache(maxsize=128)
-def movement(key,path,seconds,seat0,seat1,load,gravity,tired,limp,drop):
+def movement(key,path,seconds,seat0,seat1,load,gravity,tired,limp,drop,impairment):
     from scipy.interpolate import CubicSpline
     from .locomotion import balance
     b = player(key)
     j,q = b.joints,b.who
     h = q["height"]*.01
     old = np.clip((q["age"]-45)/40,0,1)
-    reserve = (1-.42*old-.21*tired)*np.sqrt(23/q["bmi"])
+    reserve = (1-.42*old-.21*tired)*np.sqrt(23/q["bmi"])/(1+.4*impairment)
     n = max(17,7*path.summary["steps"]+1,3*len(drop))
     u = np.linspace(0,1,n)
     dt = seconds/(n-1)
@@ -239,24 +239,29 @@ def movement(key,path,seconds,seat0,seat1,load,gravity,tired,limp,drop):
         hip += seated[:,None]*seat[:2]
         depth += seated*(j["pelvis"][2]-seat[2]-.041*h)
         support[:,1] -= .04*h*seated
-    if seat0 and seat1: support = hip
     # Segment centres along the fitted chain. Both upper arms hang from the shoulders.
     length = j["head"][2]-j["pelvis"][2]
     lever = sum(m*(j[k][2]-j["pelvis"][2]) for m,k in
                 ((.32,"spine_02"),(.10,"upperarm_l"),(.081,"head")))/length
     cargo = np.array([0,-.2*h])*np.interp(u,*zip(*load))[:,None]/q["weight"]
-    hip[:,1] += .92*abs(cargo[:,1])
-    shift,bend = balance(dt,gravity,.54*h-depth,lever,hip,support,cargo,reserve,free)
+    # Estimate the knee line from the two measured lengths before solving. Wide foot
+    # separation and a low seat leave less room to bring the hips over the ankles.
+    thigh = np.linalg.norm(j["thigh_l"]-j["calf_l"])
+    shin = np.linalg.norm(j["calf_l"]-j["foot_l"])
+    reach = np.maximum(0,thigh+shin-depth)
+    knee = .5*(hip+feet.mean(1))
+    knee[:,1] -= np.sqrt(np.maximum(0,thigh*shin-.25*(reach**2+np.sum((hip-feet.mean(1))**2,1))))
+    # Draw a load into the hips so its moment can be shared with the trunk.
+    brace = -1.52*cargo
+    shift,bend = balance(dt,gravity,j["pelvis"][2]-depth,lever,hip+brace,support,cargo,reserve,free,knee)
     # Keep the hips pinned at full contact. Give the shoulders time to catch up to the pelvis.
     envelope = np.minimum(1,5*np.minimum(u,1-u))[:,None]
-    shift = (shift-hip)*envelope*(1-seated[:,None]**4)
-    shift[:,1] += 1.25*abs(cargo[:,1])
-    bend = np.degrees(np.arctan(bend/length))*envelope
+    shift = ((shift-hip)*envelope+brace*(1-envelope))*(1-seated[:,None]**4)
+    bend = np.degrees(np.arctan((bend*envelope-brace*(1-envelope))/length))
     bend[:,1] *= 1-.27*old
-    bend[:,1] -= np.degrees(np.arctan(1.4*abs(cargo[:,1])/length))
     yaw = np.array([p.swing*p.activity for p in steps])
     delayed = lambda v,s: np.interp(u-s/seconds,u,v)
-    return CubicSpline(u,np.column_stack((seated,shift,bend,delayed(yaw,.085),delayed(yaw,.16),
+    return CubicSpline(u,np.column_stack((seated,shift,bend,delayed(yaw,.085+.1*impairment),delayed(yaw,.16+.2*impairment),
                                           delayed(bend[:,1],.13)-bend[:,1])),bc_type="clamped")
 
 
@@ -355,7 +360,9 @@ def perform(t,settings,seed,color,pos,heading,props):
     if "rig" in settings:
         from .body import creature
         spec = settings["rig"]
-        return creature(json.dumps(dict(like=spec) if isinstance(spec,str) else spec),rows,t,pos,heading,color,settings.get("gravity",9.81))
+        mesh = creature(json.dumps(dict(like=spec) if isinstance(spec,str) else spec),rows,t,pos,heading,color,settings.get("gravity",9.81))
+        if notice: mesh.deed["read_as"] = notice
+        return mesh
     who = settings.get("who",settings.get("physique",dict(like="athlete",height=100*settings.get("height",1.75))))
     key = json.dumps(dict(seed=seed)| (dict(like=who) if isinstance(who,str) else who))
     b = player(key)
@@ -440,7 +447,8 @@ def perform(t,settings,seed,color,pos,heading,props):
         if beats and any(a["at"]>=b["at"] for a,b in zip(beats,beats[1:])): raise ValueError("Give beats increasing at times in seconds")
         speed = row.get("speed",1)*settings.get("tempo",1)
         strain = np.clip((b.who["age"]-45)/40,0,1)+.64*row.get("tired",0)
-        speed /= 1+strain*(.72 if "sitting" in row else .24)+.65*kg/b.who["weight"]
+        impairment = row.get("impaired",0)
+        speed /= 1+.24*impairment+strain*(.72 if "sitting" in row else .24)+.65*kg/b.who["weight"]
         end = row.get("by",start+(approach+row.get("seconds",span))*np.sqrt(size)/speed)
         if end<=start or span<=0: raise ValueError("Give a positive duration or a later by in seconds")
         u = np.clip((t-start)/(end-start),0,1)
@@ -504,7 +512,7 @@ def perform(t,settings,seed,color,pos,heading,props):
     if approach:
         if walked<step: seat = None
         else: duration *= 1-f
-    motion = movement(key,course,duration,local(support),local(seat),load,gravity,row.get("tired",0),row.get("limp",0),drop)
+    motion = movement(key,course,duration,local(support),local(seat),load,gravity,row.get("tired",0),row.get("limp",0),drop,impairment)
     state = motion(walked/step if approach and walked<step else u)
     if "sitting" in row and (seat is not None or support is not None):
         amount = 1-state[0] if support is not None else state[0]

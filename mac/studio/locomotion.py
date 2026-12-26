@@ -294,7 +294,7 @@ class Pose:
     seated: float = 0.
 
 
-def balance(dt,gravity,height,lever,hip,support,load,reserve,free):
+def balance(dt,gravity,height,lever,hip,support,load,reserve,free,knee=None):
     """Minimise support error and joint moments together. Distances are horizontal metres,
     moments divided by body weight. The two unknowns at each knot are hip and trunk travel."""
     from scipy.sparse import diags, eye, vstack
@@ -315,6 +315,9 @@ def balance(dt,gravity,height,lever,hip,support,load,reserve,free):
              (torque, -load, 1.), (centre, support-load, 1.3*anchor/reserve),
              (x, hip, 1.4+14*(1-anchor)),(y, 0, .42),
              (acc@x,0,.022/reserve),(acc@y,0,.012/reserve)]
+    if knee is not None:
+        # Below the thigh, the knee carries the upper links and their load with a shorter lever.
+        costs.append((.86*centre-(acc@centre).multiply(.46*z/gravity),.86*knee-load,.9*anchor/reserve))
     A = vstack([a.multiply(w) for a,_,w in costs],format="csr")
     b = np.vstack([np.broadcast_to(v*w,hip.shape) for _,v,w in costs])
     H = A.T@A
