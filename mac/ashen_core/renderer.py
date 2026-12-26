@@ -101,23 +101,25 @@ def hevc():
 
 @cache
 def _store():
-    """Where built shaders are kept for every later start, of this copy of Ashen or another. What was used longest ago
-    goes once it all passes a twentieth of the free disk, or 1.5 GB."""
+    """Where built shaders are kept for every later start, of this copy of Ashen or another. They and what earlier versions
+    piled up in .build together stay under a twentieth of the free disk, 1.5 GB at most. What was used longest ago goes."""
+    build = _MAC.parent/".build"
     folder = Path.home()/"Library/Caches/Ashen/shaders"           # the app keeps its own things beside this
     try:
         folder.mkdir(parents=True, exist_ok=True)
-        room = min(1.5e9, shutil.disk_usage(folder).free/20)
     except OSError:
-        return _MAC.parent/".build"
+        folder = build
     files = []
-    for entry in os.scandir(folder):
+    for path in {*folder.glob("metal-*"), *(p for kind in ("metal", "cut", "stride", "fold") for p in build.glob(kind+"-*"))}:
         with suppress(OSError):                                 # another process may tidy at the same time
-            files.append((entry.stat().st_mtime, entry.stat().st_size, entry.path))
+            stat = path.stat()
+            files.append((stat.st_mtime, stat.st_size, path))
+    room = min(1.5e9, shutil.disk_usage(folder).free/20)
     for _, size, path in sorted(files, reverse=True):
         room -= size
         if room < 0:
             with suppress(OSError):
-                os.unlink(path)
+                path.unlink()                                   # one that is being read stays whole for its reader
     return folder
 
 
@@ -967,24 +969,28 @@ class Renderer:
             return frame[2]
 
     def _read(self, output):
-        """The pixels of a frame, or None where macOS cut it off."""
+        """The pixels of a frame, or None where macOS stopped it, which then stands in _stopped."""
         rgb = (np.empty((self.height * 3 // 2, self.width), np.uint16) if self._hdr
                else np.empty((self.height, self.width, 3), np.uint8))
         error = ct.create_string_buffer(4096)
         status = self._lib.ashen_core_read(self._handle, output, rgb.ctypes.data, error, len(error))
         if status < 0:
             raise RuntimeError(error.value.decode(errors="replace"))
-        return None if status else rgb
+        if status:
+            self._stopped = status, error.value.decode(errors="replace")
+            return None
+        return rgb
 
     def _again(self):
-        """Everything still under way was drawn on top of what was cut off, so it is all drawn once more, one frame at a time."""
+        """Everything still under way was drawn on top of what was stopped, so it is all drawn once more, one frame at a time."""
         waiting, self._flight, shorter = self._flight, [], False
         self._outputs += [frame[1] for frame in waiting]
         for frame in waiting:
             for tried in range(1, 6):
+                status, said = self._stopped
                 if tried == 5:
-                    raise RuntimeError("macOS stopped the graphics chip five times over one frame. Close other heavy work and draw it again.")
-                shorter = shorter or tried > 1                    # cut off twice: send it in shorter stretches
+                    raise RuntimeError(f"macOS stopped the graphics chip five times over one frame. Close other heavy work and draw it again. It said: {said}")
+                shorter = shorter or tried > 1 or status == 2     # stopped twice, or too long: send it in shorter stretches
                 self._lib.ashen_core_forget(self._handle, shorter)
                 time.sleep(.25*2**tried)
                 self._uploaded = self._geometry_key = self._packed = None

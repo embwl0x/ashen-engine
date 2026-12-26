@@ -354,6 +354,9 @@ inline float coreFold(float3 p, float3 way) {
     return sum;
 }
 
+// how much of an arm's lift a place near its joint takes
+inline float coreNearJoint(float3 q, float4 joint) { return 1.f-smoothstep(.2f,1.f,distance(q,joint.xyz)/joint.w); }
+
 inline float3 coreJoined(float3 p, float3 rest, uint mark, const device CoreJoin &join, const device float *grids, const device CoreBone *bones, thread float4 &tone) {
     const uint tag = mark&3u; const float hid = float(mark>>2)/63.f; // how surely no picture shows it, for the other one lay on it
     const device CoreBone &trunk = bones[join.bones.x];
@@ -362,8 +365,7 @@ inline float3 coreJoined(float3 p, float3 rest, uint mark, const device CoreJoin
     const float3x3 R = transpose(float3x3(trunk.now[0].xyz,trunk.now[1].xyz,trunk.now[2].xyz));
     float3 up[2];
     for (int a = 0; a < 2; ++a) up[a] = join.lift[a].xyz*bones[join.bones[a+1]].swell.z;
-    const auto much = [&](float3 q, int a) { return 1.f-smoothstep(.2f,1.f,distance(q,join.joint[a].xyz)/join.joint[a].w); };
-    if (tag == 1) for (int a = 0; a < 2; ++a) p += R*up[a]*much(rest,a);
+    if (tag == 1) for (int a = 0; a < 2; ++a) p += R*up[a]*coreNearJoint(rest,join.joint[a]);
     for (int a = 0; a < 2; ++a) {
         const device CoreBone &arm = bones[join.bones[a+1]];
         const float k = max(arm.swell.y,1e-5f), raised = arm.swell.w;
@@ -373,7 +375,7 @@ inline float3 coreJoined(float3 p, float3 rest, uint mark, const device CoreJoin
         const float step = join.low[a].w; const float3 low = join.low[a].xyz; const float3 from = p;
         float own = 0.f, share = 0.f, inside = 0.f;
         for (int t = 0; t < 7; ++t) {
-            const float3 qa = coreHome(arm,p), high = coreHome(trunk,p); float3 qt = high-up[a]*much(high,a); qt = high-up[a]*much(qt,a);
+            const float3 qa = coreHome(arm,p), high = coreHome(trunk,p); float3 qt = high-up[a]*coreNearJoint(high,join.joint[a]); qt = high-up[a]*coreNearJoint(qt,join.joint[a]);
             const float3 ga = (qa-low)*step, gt = (qt-low)*step;
             float4 fa = coreFar(grids+2*a*many,n,ga), ft = coreFar(grids+(2*a+1)*many,n,gt);
             fa.xyz = A*fa.xyz*step; ft.xyz = R*ft.xyz*step;
@@ -609,11 +611,17 @@ inline float4 skyRow(constant CoreView &view, int i) {
 // largest, and with a copy at each call the compiler runs out of room, so there they share one.
 // Share only these two. Sharing the small helpers too made a wood ten times slower.
 // A shared function hands back a value. Never pass it the address of a local: Apple's compiler then stops with
-// "Unable to materialize frameindex", which Metal reports only as an interrupted connection.
-#if ASHEN_SOLAR
-#define SHARED __attribute__((noinline)) static
+// "Unable to materialize frameindex", which Metal reports only as an interrupted connection. Where that line lies nobody
+// can foresee, and it differs from chip to chip. When it stops, Core.mm asks again with less of the two shared.
+#if ASHEN_SOLAR && ASHEN_WAY < 2
+#define SHARED_TRACE __attribute__((noinline)) static
 #else
-#define SHARED inline
+#define SHARED_TRACE inline
+#endif
+#if ASHEN_SOLAR && ASHEN_WAY % 2 == 0
+#define SHARED_RAY __attribute__((noinline)) static
+#else
+#define SHARED_RAY inline
 #endif
 
 inline float coreGrain(float3 p);
@@ -1563,7 +1571,7 @@ inline float3 glassPast(const device CoreObject &o, CoreMet hit, float3 dir, thr
 
 // The share of light that gets from one point to another. Without `solid` only glass counts, for light that
 // has a shadow map for all the rest.
-SHARED float3 emitterRay(float3 origin, float3 point, CoreWorld sceneAS,
+SHARED_RAY float3 emitterRay(float3 origin, float3 point, CoreWorld sceneAS,
                          const device CoreObject *mesh, bool solid = true) {
     float3 delta = point-origin;
     if (dot(delta,delta) < .000004f) return float3(1.f);
@@ -2040,7 +2048,7 @@ inline float3 hitLight(CoreMet hit, CoreHit surface, float3 wp, float3 normal, f
 // `sought` is how many glowing points were drawn beside this ray and its own chance to go where it goes.
 // `blur` is the roughness of the face that sent it. A blurred ray cannot show what metal mirrors
 // sharply. There metal mirrors a guess, without the glint of the sun, which would leave bright specks.
-SHARED CoreTrace traceFull(float3 from, float3 dir, CoreWorld sceneAS,
+SHARED_TRACE CoreTrace traceFull(float3 from, float3 dir, CoreWorld sceneAS,
                          const device CoreObject *mesh, constant CoreView &view,
                          CoreShadow shadow, bool glossy, float dice, int looks = 1, float blur = 0.f,
                          float2 sought = float2(0.f), float4 glass = float4(0.f,0.f,0.f,-1.f), float3 n = float3(0.f)) {
@@ -3939,7 +3947,7 @@ fragment CoreSurfaceResult coreSurface(CoreVaryings in [[stage_in]],
         }
         unlit = true; base = onScreen(base,view);
     }
-#else
+#elif !ASHEN_FOLK && !ASHEN_CITY && !ASHEN_GROW // people, houses and plants shine by themselves and never show a plain colour
     if (in.finish.z < -7.5f && in.finish.z > -8.5f && in.finish.x < .5f) { unlit = true; base = onScreen(base,view); }
 #endif
 #if ASHEN_PLACE
@@ -4473,40 +4481,33 @@ fragment CoreSurfaceResult coreSurface(CoreVaryings in [[stage_in]],
         dx -= dir*dot(dir,dx);
         dy -= dir*dot(dir,dy);
         float span = max(dot(dx,dx),dot(dy,dy));
+        // One loop, for each place that sends rays costs the compiler room. A damp or brushed floor spreads what it mirrors,
+        // more the rougher it is. Elsewhere a stable, symmetric pattern avoids a fresh noise field every frame, and thin
+        // polished rims get more rays than broad flat faces.
+        const bool damp = in.reflection>0.f && !water && roughness>.03f, sharp = !damp && span < .000004f;
+        const int rays = damp ? mirrorRays(view) : sharp ? 1 : span > .0004f ? 8 : (span > .00004f ? 4 : 2);
+        const float spread = pow(roughness,4.f), radius = min(.5f, .22f*grooves*rsqrt(span))*rsqrt(max(1.f,view.shutter.w));
+        // The rings move through the grooves from sample to sample.
+        const float ring = brush > 0.f ? fract(.5f+view.shutter.z*.7548777f) : .5f, angle = view.shutter.z*2.39996323f + .463648f;
+        const float3 side = normalize(cross(abs(refNormal.z)<.995f ? float3(0,0,1) : float3(0,1,0),refNormal)), other = cross(refNormal,side);
+        float2 axis = float2(cos(angle),sin(angle));
         float3 reflected = 0;
-        if (in.reflection>0.f && !water && roughness>.03f) {
-            // A damp or brushed floor spreads what it mirrors, more the rougher it is.
-            const int rays = mirrorRays(view);
-            const float spread = pow(roughness,4.f);
-            float3 side = normalize(cross(abs(refNormal.z)<.995f ? float3(0,0,1) : float3(0,1,0),refNormal)), other = cross(refNormal,side);
-            for (int k=0; k<rays; ++k) {
-                const float at = view.shutter.z*float(rays)+float(k);
+        for (int k=0; k<rays; ++k) {
+            const float at = sharp ? view.shutter.z : view.shutter.z*float(rays)+float(k);
+            float3 way = dir;
+            if (damp) {
                 const float2 two = coreScatter(in.position.xy+3.f,at);
-                float high = sqrt((1.f-.96f*two.x)/(1.f+(spread-1.f)*.96f*two.x)), low = sqrt(max(0.f,1.f-high*high));
-                float3 h = refNormal*high+low*(cos(6.2831853f*two.y)*side+sin(6.2831853f*two.y)*other);
-                reflected += traceLight(origin,reflect(-v,h),sceneAS,mesh,view,shadow,true,mirrorDice(in.position.xy,at),1,roughness)/float(rays);
+                const float high = sqrt((1.f-.96f*two.x)/(1.f+(spread-1.f)*.96f*two.x)), low = sqrt(max(0.f,1.f-high*high));
+                way = reflect(-v,refNormal*high+low*(cos(6.2831853f*two.y)*side+sin(6.2831853f*two.y)*other));
+            } else if (!sharp) {
+                const float2 uv = axis * (radius*sqrt((float(k/2)+ring)/float(rays/2)));
+                const float3 delta = dx*uv.x + dy*uv.y;
+                way = normalize(k&1 ? dir-delta : dir+delta);
+                if (k&1) axis = float2(-.737369f*axis.x-.675490f*axis.y, .675490f*axis.x-.737369f*axis.y);
             }
-        } else if (span < .000004f) {
-            reflected = traceLight(origin,dir,sceneAS,mesh,view,shadow,true,mirrorDice(in.position.xy,view.shutter.z),lampLooks(view));
-        } else {
-            // A stable, symmetric pattern avoids a fresh noise field every
-            // frame. Thin polished rims get more rays than broad flat faces.
-            int pairs = span > .0004f ? 4 : (span > .00004f ? 2 : 1);
-            float radius = min(.5f, .22f*grooves*rsqrt(span))*rsqrt(max(1.f,view.shutter.w));
-            float angle = view.shutter.z*2.39996323f + .463648f;
-            float2 axis = float2(cos(angle),sin(angle));
-            for (int j=0; j<pairs; ++j) {
-                // The rings move through the grooves from sample to sample.
-                const float ring = brush > 0.f ? fract(.5f+view.shutter.z*.7548777f) : .5f, at = view.shutter.z*float(2*pairs)+float(2*j);
-                float2 uv = axis * (radius*sqrt((float(j)+ring)/float(pairs)));
-                float3 delta = dx*uv.x + dy*uv.y;
-                reflected += traceLight(origin,normalize(dir+delta),sceneAS,mesh,view,shadow,true,mirrorDice(in.position.xy,at));
-                reflected += traceLight(origin,normalize(dir-delta),sceneAS,mesh,view,shadow,true,mirrorDice(in.position.xy,at+1.f));
-                axis = float2(-.737369f*axis.x-.675490f*axis.y,
-                               .675490f*axis.x-.737369f*axis.y);
-            }
-            reflected /= float(2*pairs);
+            reflected += traceLight(origin,way,sceneAS,mesh,view,shadow,true,mirrorDice(in.position.xy,at),sharp ? lampLooks(view) : 1,damp ? roughness : 0.f);
         }
+        reflected /= float(rays);
         float3 tint = mix(float3(1),base,metalness);
         float weight = mirrorWeight * (in.reflection>0.f ? .46f+.54f*rim : 1.f);
         // In brushed metal it takes the place of the guess, and the light of sun and lamps along the grooves stays.

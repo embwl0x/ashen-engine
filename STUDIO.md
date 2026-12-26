@@ -409,7 +409,7 @@ Picture paths are read on the command line only. Relative paths start at the che
 
 ### Custom Metal
 
-All six module-level strings are optional. Keep scene-specific code in the shot file. See [First Light](examples/observatory.py) for a moving camera, custom geometry, shader hooks and music, or [Meadow](examples/meadow.py) for wind in `MOVE`.
+All six module-level strings are optional. Keep scene-specific code in the shot file. They are compiled as Metal 3.0, the version macOS 13 has, so write no lambdas. See [First Light](examples/observatory.py) for a moving camera, custom geometry, shader hooks and music, or [Meadow](examples/meadow.py) for wind in `MOVE`.
 
 | String | Available inputs and output |
 | --- | --- |
