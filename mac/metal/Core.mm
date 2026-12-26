@@ -189,7 +189,7 @@ struct CoreRenderer {
     Texture priorLight, priorFace, nextFace;
     Buffer priorView;
     unsigned spacing = 1;
-    Pipeline daySky;
+    Pipeline daySky, natSky[4];
     id<MTLComputePipelineState> gather, meter;
     Buffer exposure;
     bool daylight = false;
@@ -246,7 +246,7 @@ struct CoreRenderer {
     // Smoke is a kind of its own, and so is anything seen in a mirror plane. Both
     // drop pixels, and the GPU lights every hidden layer of code that might. Solid
     // code has no such line, so it lights only what the camera sees.
-    static constexpr int anyTag = 64, porous = 128, living = 256; // living kinds count from 1 to 4 above the rest
+    static constexpr int anyTag = 64, porous = 128, living = 256, nature = 2048; // living kinds count from 1 to 4 above the rest
     // Pictures are read by code of their own as well. A shot without any keeps the code it always had.
     static constexpr int painted = 4096, among = 8192, veil = 16384; // it has pictures, another thing has, light passes it
     // Lamps throw shadows, for which rays are needed. A shot without lamps keeps its lighter code.
@@ -259,7 +259,7 @@ struct CoreRenderer {
     static constexpr int city = 16777216, matter = 33554432, growth = 67108864, folk = 536870912;
     static constexpr int foliage = 1073741824; // rays can meet leaves
     static constexpr int day = 134217728, solar = 268435456; // day stores faces for the bounce pass, solar also lights mirrors
-    static constexpr int alive(int kind) { return (kind & (painted - 1))/living; }
+    static constexpr int alive(int kind) { return (kind & 2047)/living; }
     int added = 0;            // what this frame adds to every kind
     int grounded = 0;         // and to the layers of a place, once something is there to throw a shadow or a light on them
     int adds(int kind, bool reflected) const { return (added | (kind & scenery ? grounded : 0)) & (reflected ? ~(beyond | day) : ~0); }
@@ -300,6 +300,7 @@ struct CoreRenderer {
         macros[@"ASHEN_BEYOND"] = @(kind & beyond ? 1 : 0);
         macros[@"ASHEN_SHINING"] = @(kind & shining ? 1 : 0);
         macros[@"ASHEN_MANY"] = @(kind & many ? 1 : 0);
+        macros[@"ASHEN_NATURE"] = @(kind & nature ? 1 : 0);
         if (depthOnly) macros[@"ASHEN_HIDDEN"] = @1;
         options.preprocessorMacros = macros;
         options.preserveInvariance = alive(kind) || (kind & growth);
@@ -1248,7 +1249,7 @@ struct CoreRenderer {
     // Split the lights along their longest axis. Each fork gives the two
     // centres and total powers, so a point can favour its nearest lights.
     struct Lamp { simd_float4 from, to, energy, aim; };
-    static NSUInteger skyRows(const float *sky) { return 11+3*NSUInteger(sky[0])+2*NSUInteger(sky[1])+NSUInteger(sky[40]); }
+    static NSUInteger skyRows(const float *sky) { return 11+3*NSUInteger(sky[0])+2*NSUInteger(sky[1])+NSUInteger(sky[40])+NSUInteger(sky[42]); }
     Buffer lights;
     void sources(const float *view, Mesh *const *order, NSUInteger count) {
         const float *sky = view+viewBytes/4;
@@ -1318,7 +1319,7 @@ struct CoreRenderer {
     }
 
     void drawLight(Command cmd, const float *view, Texture image, const unsigned *grid = nullptr) {
-        const int kind = anyTag | (grid ? day | solar : 0) | (samples > 1 ? many : 0) | (built ? lamplit | (grounded & (among | glazed | listed | foliage)) : 0);
+        const int kind = anyTag | (grid ? day | solar : (added & (solar | nature))) | (samples > 1 ? many : 0) | (built ? lamplit | (grounded & (among | glazed | listed | foliage)) : 0);
         auto &with = air[kind];
         if (!with) {
             NSError *error = nil;
@@ -1400,7 +1401,7 @@ struct CoreRenderer {
 
     void drawView(Command cmd, const float *view, bool reflected) {
         Buffer from = viewed(view);
-        const bool dusty = !reflected && view[22*4+1] > 0;
+        const bool dusty = !reflected && (view[22*4+1] > 0 || (added & nature));
         if (dusty && !(depth.usage & MTLTextureUsageShaderRead)) depth = texture(depthFormat, width, height, samples);
         buildSurfaces(reflected, drawn);
         const bool through = !reflected && added & beyond;
@@ -1408,7 +1409,13 @@ struct CoreRenderer {
         Encoder e = reflected ? begin(cmd, mirror, mirrorDepth, nil, false) :
                     begin(cmd, samples > 1 ? msaa : color, depth, msaa ? color : nil, dusty);
         e.label = reflected ? @"Core reflected view" : @"Core camera";
-        [e setRenderPipelineState:reflected ? mirrorSky : daylight ? daySky : sky];
+        Pipeline bg = reflected ? mirrorSky : daylight ? daySky : sky;
+        if (added & nature) {
+            int slot = int(reflected) + 2*int(daylight && !reflected);
+            if (!natSky[slot]) natSky[slot] = pipeline(@"coreBackground", @"coreSky", colorFormat, reflected ? 1 : samples, anyTag | nature | (daylight && !reflected ? day : 0));
+            bg = natSky[slot];
+        }
+        [e setRenderPipelineState:bg];
         [e setFragmentBuffer:from offset:0 atIndex:1];
         [e drawPrimitives:MTLPrimitiveTypeTriangle vertexStart:0 vertexCount:3];
         if (!drawn.empty()) {
@@ -1555,6 +1562,7 @@ struct CoreRenderer {
         grounded = (trace && !(flags & Trace) ? lamplit : 0) | (trace && pictures ? among : 0) | (trace && plants ? foliage : 0) | (trace && glass ? glazed : 0) | (trace && !passing.empty() && (glass || (daylight && (metal || coated))) ? beyond : 0) | (trace && copies ? listed : 0) | (trace && wet && (flags & Trace || sharp || (coated && wet > 1)) ? glossed : 0);
         added = flags & Trace || rays ? grounded : 0;
         if (view[22*4+3] > 0) added |= solar | (daylight ? day : 0);
+        if (view[viewBytes/sizeof(float)+42] > 0) added |= nature;
         objects.lastUse = world.lastUse = serial;
         if (relit) {
             std::memcpy(sunMatrix, view + 32, sizeof(sunMatrix));
@@ -1629,7 +1637,7 @@ struct CoreRenderer {
             [denoise endEncoding];
             result = combined;
         }
-        if (view[22*4+1] > 0) drawLight(cmd, view, result);
+        if (view[22*4+1] > 0 || (added & nature)) drawLight(cmd, view, result);
         if (integrate) {
             auto acc = [cmd computeCommandEncoder];
             check(acc, "Could not encode shutter integration");

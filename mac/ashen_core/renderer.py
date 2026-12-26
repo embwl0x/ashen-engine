@@ -379,7 +379,7 @@ class Renderer:
         self._outputs = [0, 1, 2]
         self._lib = _library()
         if source is None:
-            source = (_MAC / "metal/Core.metal").read_bytes()
+            source = (_MAC / "metal/Core.metal").read_bytes().replace(b"// CORE_NATURE", (_MAC / "metal/Nature.metal").read_bytes())
         self.shader_sha256 = sha256(source).hexdigest()
         # Code of a shot that moves things on the GPU can bring them into the frame from anywhere.
         self._stays = b"// ASHEN_MOVE" in (source.encode() if isinstance(source, str) else source)
@@ -765,7 +765,7 @@ class Renderer:
         sky = getattr(scene,"atmosphere",())
         if len(sky):
             bodies,layers = sky[0,:2]
-            if min(bodies,layers)<0 or len(sky)!=11+3*int(bodies)+2*int(layers)+int(sky[10,0]):
+            if min(bodies,layers)<0 or len(sky)!=11+3*int(bodies)+2*int(layers)+int(sky[10,0])+int(sky[10,2]):
                 raise ValueError("Sky counts disagree with the rows. Use s.light(bodies=..., layers=...)")
 
         def view(matrix, position, mirror_mode):

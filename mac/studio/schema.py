@@ -4,6 +4,7 @@ import math
 import re
 from . import dynamics, ways, face
 from .grow import KINDS, GROUNDS, SEASONS
+from .nature import VOLUME_SPEC, WATER_SPEC, WEATHER_SPEC
 
 
 class Problem(ValueError):
@@ -482,6 +483,9 @@ SCENE = record({
             "description":"Switch to a named view or camera at increasing scene times before the end. Tracks use absolute seconds."},
     "materials": mapping({**record(MATERIAL), "anyOf":[{"required":["color"]},{"required":["made"]}]}, 64, minimum=1),
     "objects": mapping(thing, 128, minimum=1),
+    "volumes": mapping(VOLUME_SPEC, 16),
+    "water": WATER_SPEC,
+    "weather": WEATHER_SPEC,
     "ease": choice("linear", "smooth"),
     "tracks": {**mapping(array(array({}, 2, 2), 1, 128), 128, r"^([a-z][a-z0-9_.-]{1,120}|objects\.[a-z][a-z0-9_.-]{0,120}\.shapes\..{1,80})$"),
                "description":"Keys [second, value] by dotted name, such as camera.eye or objects.orb.position. A point can also go by a way: [8, {\"around\": [0, 0, 1]}] orbits until second 8, [8, {\"follow\": \"hero\"}] goes with hero, [6, {\"along\": [[4, 0, 1], [4, 9, 2]]}] flies a path. It begins at the key before, or at second 0 from the field itself. See describe way. A patch changes single keys by their second: {\"tracks\": {\"camera.eye\": {\"2\": [1, -8, 3], \"4\": null}}}."}
