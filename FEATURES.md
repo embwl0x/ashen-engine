@@ -52,6 +52,7 @@
 | A room lit by lamps, or a hologram, ghost or other see-through figure | [`lamps`](STUDIO.md#lamps) in JSON, [`MATERIAL` in Metal](STUDIO.md#custom-metal) in Python | [Short shot](STUDIO.md#custom-metal) |
 | A multi-shot title sequence with a score | One Python timeline for geometry, lens, shaders and music | [Astra 6.3 guide](ASTRA.md) · [Source](examples/astra_tidal_engine.py) |
 | A custom rendering loop, PNG sequence or reusable mesh | [Core](MAC.md#core-and-custom-scenes) | [Constructors](Ashen%20Core/API.md#constructors-and-limits) |
+| Recessed doors, tiled roofs, weathered streets and traffic on curves | [Guild Lane](examples/guild.py) · [Houses and towns](STUDIO.md#draw-a-house-or-a-town) | `./run.sh agent describe flow cart` |
 | Your own houses, roof profiles, streets and canals | [Houses and towns](STUDIO.md#draw-a-house-or-a-town) · [Lanterns](examples/lanterns.json) | `./run.sh agent describe building timber` |
 | A city with moving traffic, lit rooms and wet or snowy streets | [City](STUDIO.md#city) · [Metropolis](examples/metropolis.json) | `./run.sh agent board metropolis` |
 | A park beside the avenue, a tower that rises and a car you drive | [City blocks](STUDIO.md#city) · [Aurora Drive](examples/aurora-drive.json) | `./run.sh agent board examples/aurora-drive.json` |
