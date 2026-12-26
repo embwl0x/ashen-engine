@@ -260,7 +260,7 @@ Tape whole(const Scene &c) {
 struct Leaf { int level, x, y, z; Tape tape; std::vector<float> d; };
 inline uint64_t key(int l, int x, int y, int z) { return uint64_t(l)<<60|uint64_t(x&0xfffff)<<40|uint64_t(y&0xfffff)<<20|uint64_t(z&0xfffff); }
 struct Piece { std::vector<float> p, n, look, d; std::vector<int> of; std::vector<uint32_t> id; };
-std::vector<Piece> made;
+thread_local std::vector<Piece> mesh;        // of whoever asked, until ashen_clay_take fetches it. The loops of a call run elsewhere, so they go by `made`
 }
 
 // Whether one sheet is enough for a cell: its corners inside hang together along its edges, and so do those outside.
@@ -321,7 +321,7 @@ void ashen_clay(const ClayStroke *strokes, int count, const float *data, int gro
         now = std::move(next);
     }
     std::unordered_map<uint64_t, int> here; here.reserve(done.size()*2); for (size_t i = 0; i < done.size(); ++i) here[key(done[i].level, done[i].x, done[i].y, done[i].z)] = int(i);
-    made.assign(done.size(), {}); const int C = B+1; const float *skin = base;
+    auto &made = mesh; made.assign(done.size(), {}); const int C = B+1; const float *skin = base;
     auto width = [&](const Leaf &b) { return cells[0]/(1<<b.level); };
     auto corner = [&](const Leaf &b, int x, int y, int z) { return lo+V{float(b.x*B+x), float(b.y*B+y), float(b.z*B+z)}*width(b); };
     // One point for a cell, slid from where its edges are cut onto the surface itself.
@@ -384,7 +384,7 @@ void ashen_clay(const ClayStroke *strokes, int count, const float *data, int gro
 }
 
 void ashen_clay_take(float *p, float *n, float *look, uint32_t *id) {
-    std::vector<size_t> v(made.size()+1), e(made.size()+1);
+    auto &made = mesh; std::vector<size_t> v(made.size()+1), e(made.size()+1);
     for (size_t i = 0; i < made.size(); ++i) v[i+1] = v[i]+made[i].p.size()/3, e[i+1] = e[i]+made[i].id.size();
     each(made.size(), [&](size_t i) { const Piece &m = made[i];
         if (!m.p.empty()) memcpy(p+3*v[i], m.p.data(), m.p.size()*4); memcpy(n+3*v[i], m.n.data(), m.n.size()*4); memcpy(look+6*v[i], m.look.data(), m.look.size()*4);
@@ -451,5 +451,46 @@ void ashen_clay_spread(float *w, const float *flow, const int64_t *dims, int rou
         }
         for (int64_t i = 0; i < n; ++i) w[i] += add[i];
     }
+}
+
+// How far points are from a line of circles and how far along it, in joints. A row of `line` is where a stretch begins, how it
+// goes on, its radius there, what that changes by, and one over its length squared. Every step is rounded as numpy does it.
+void ashen_limb_near(const float *line, int stretches, float span, const float *p, int64_t n, const float *stretch, float *far, float *along) {
+    each((n+4095)/4096, [&](size_t part) {
+        #pragma clang fp contract(off)
+        float x[256], y[256], z[256];
+        for (int64_t at = part*4096, end = std::min<int64_t>(n, at+4096); at < end; at += 256) {
+            const int m = int(std::min<int64_t>(256, end-at)); const float *q = p+3*at; float *d = far+at, *a = along+at;
+            for (int i = 0; i < m; ++i) { x[i] = q[3*i]*stretch[0]; y[i] = q[3*i+1]*stretch[1]; z[i] = q[3*i+2]*stretch[2]; d[i] = 1e9f; a[i] = 0; }
+            for (int k = 0; k < stretches; ++k) {
+                const float *s = line+9*k; const float K = float(k);
+                for (int i = 0; i < m; ++i) {
+                    float u = x[i]-s[0], v = y[i]-s[1], w = z[i]-s[2]; const float ux = u*s[3], vy = v*s[4], wz = w*s[5]; float t = ux+vy; t += wz; t *= s[8]; t = t > 0 ? t : 0; t = t < 1 ? t : 1;
+                    const float tx = t*s[3], ty = t*s[4], tz = t*s[5]; u -= tx; v -= ty; w -= tz; const float uu = u*u, vv = v*v, ww = w*w; float e = uu+vv; e += ww; e = std::sqrt(e); const float g = s[7]*t, r = s[6]+g; e -= r;
+                    float l = K+t; l /= span; const bool less = e < d[i]; d[i] = less ? e : d[i]; a[i] = less ? l : a[i];
+                }
+            }
+        }
+    });
+}
+
+// In how many of some directions each place can look out of a box of cells without meeting a full one, up to three.
+// Every sum stands alone, so none is rounded otherwise than numpy does it.
+void ashen_clay_seen(const uint8_t *full, const int64_t *dims, const double *lo, double size, const double *p, const double *n, int64_t count, const double *ways, int many, const double *far, int steps, uint8_t *clear) {
+    each((count+1023)/1024, [&](size_t part) {
+        #pragma clang fp contract(off)
+        for (int64_t i = part*1024, end = std::min<int64_t>(count, i+1024); i < end; ++i) for (int w = 0; w < many && clear[i] < 3; ++w) {
+            const double *way = ways+3*w, *a = p+3*i, *b = n+3*i, x = b[0]*way[0], y = b[1]*way[1], z = b[2]*way[2]; double lean = x+y; lean += z;
+            if (!(lean > .15)) continue;
+            bool open = true;
+            for (int s = 0; s < steps; ++s) {
+                int64_t c[3]; bool out = false;
+                for (int k = 0; k < 3; ++k) { double d = way[k]*far[s]; d *= size; d += a[k]; d -= lo[k]; d /= size; c[k] = int64_t(d)+1; out |= c[k] < 0 || c[k] >= dims[k]; }
+                if (out) break;
+                if (full[(c[0]*dims[1]+c[1])*dims[2]+c[2]]) { open = false; break; }
+            }
+            clear[i] += open;
+        }
+    });
 }
 }

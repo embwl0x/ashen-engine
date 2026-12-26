@@ -49,6 +49,12 @@ def _native():
 def _at(a): return a.ctypes.data_as(ct.c_void_p)
 
 
+def lookout(full, dims, lo, size, p, n, ways, far):
+    """In how many of some directions each place can look out of a box of cells, up to three."""
+    full, dims, lo, p, n, ways, far = (np.ascontiguousarray(a, t) for a, t in ((full, "u1"), (dims, "i8"), (lo, "f8"), (p, "f8"), (n, "f8"), (ways, "f8"), (far, "f8"))); clear = np.zeros(len(p), "u1")
+    _native().ashen_clay_seen(_at(full), _at(dims), _at(lo), ct.c_double(size), _at(p), _at(n), ct.c_int64(len(p)), _at(ways), len(ways), _at(far), len(far), _at(clear)); return clear
+
+
 def smooth_line(q, per, closed=False):
     """A round curve through points, with every column carried along."""
     from scipy.interpolate import CubicSpline, PchipInterpolator

@@ -4,6 +4,7 @@ A skeleton is a set of named limbs. A limb is a line of joints that grows on ano
 one that grows on nothing is the trunk. Every point of a body follows the bones it lies along, so
 skin, clothes, hair, horns and eyes all move by the same rule."""
 from copy import copy
+import ctypes as ct
 from functools import partial
 from hashlib import sha256
 import json
@@ -42,13 +43,9 @@ class Limb:
 
     def near(self, p):
         """Distance to the surface and how far along the line, in joints, each point is."""
-        x, y, z = (np.asarray(p, "f4")*self.stretch.astype("f4")).T; a, r = (self.line*self.stretch).astype("f4"), self.wide.astype("f4")
-        d, along = np.full(len(x), 1e9, "f4"), np.zeros(len(x), "f4")
-        for k in range(len(a)-1):
-            v = a[k+1]-a[k]; i, j, l = x-a[k, 0], y-a[k, 1], z-a[k, 2]
-            t = np.minimum(np.maximum((i*v[0]+j*v[1]+l*v[2])*np.float32(1/max(float(v @ v), 1e-12)), 0), 1)
-            i -= t*v[0]; j -= t*v[1]; l -= t*v[2]; e = np.sqrt(i*i+j*j+l*l)-(r[k]+(r[k+1]-r[k])*t)
-            m = e < d; d = np.where(m, e, d); along = np.where(m, (k+t)/SPAN, along)
+        p, a, r = np.ascontiguousarray(p, "f4"), (self.line*self.stretch).astype("f4"), self.wide.astype("f4"); v = np.diff(a, axis=0); d, along = np.empty(len(p), "f4"), np.empty(len(p), "f4")
+        line = np.column_stack((a[:-1], v, r[:-1], np.diff(r), np.float32([1/max(float(q @ q), 1e-12) for q in v]))); stretch = self.stretch.astype("f4")
+        _native().ashen_limb_near(_at(line), len(line), ct.c_float(SPAN), _at(p), ct.c_int64(len(p)), _at(stretch), _at(d), _at(along))
         return d*np.float32(min(1, self.flat*1.2)), along
 
 
