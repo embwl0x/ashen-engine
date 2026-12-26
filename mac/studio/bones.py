@@ -16,7 +16,7 @@ from scipy.sparse.csgraph import connected_components
 from scipy.spatial.transform import Rotation
 
 from ashen_core import Mesh
-from .crew import each
+from .clay import _at, _native
 from .moves import Mover, steered
 from .sculpt import rotate
 from .threads import batches, together
@@ -217,14 +217,8 @@ def spreads(start, ups, limbs, own, axes, places, label, flow, inside, rounds, r
     open_ = np.isin(label[box], [k for k, i in enumerate(own) if int(i) in kin]); l = limbs[limb]
     if l.on: q = np.stack(np.meshgrid(*(axes[k][a[k]:z[k]] for k in range(3)), indexing="ij"), -1); open_ |= inside[box] & (np.linalg.norm(q-l.joints[0], axis=-1) < 2*l.reach)
     ends = [np.flatnonzero(open_.any(k))[[0, -1]] for k in ((1, 2), (0, 2), (0, 1))]; tight = tuple(slice(i, j+1) for i, j in ends); open_ = open_[tight]      # nothing gets out of what is open
-    box = tuple(slice(b.start+t.start, b.start+t.stop) for b, t in zip(box, tight)); w = (places[box] == b).astype("f4"); f = flow[box]*open_; line = w.ravel(); add = np.empty_like(line); ties = []
-    for k in range(3):                                          # what crosses from one cell to the next, only through flesh. All cells lie in one line, and nothing crosses at the end of a row
-        i, j = [slice(None)]*3, [slice(None)]*3; i[k], j[k] = slice(1, None), slice(None, -1); i, j = tuple(i), tuple(j); g = np.zeros_like(w); g[j] = np.minimum(f[i], f[j])*(open_[i] & open_[j])
-        d = w.strides[k]//4; ties.append((line[d:], line[:-d], add[d:], add[:-d], g.ravel()[:-d], np.empty(len(line)-d, "f4")))
-    for _ in range(rounds):                                     # there are hundreds, so they share their arrays
-        add[:] = 0
-        for wi, wj, ai, aj, g, q in ties: np.subtract(wi, wj, q); np.multiply(q, g, q); np.add(aj, q, aj); np.subtract(ai, q, ai)
-        line += add
+    box = tuple(slice(b.start+t.start, b.start+t.stop) for b, t in zip(box, tight)); w, f = np.ascontiguousarray(places[box] == b, "f4"), np.ascontiguousarray(flow[box]*open_, "f4"); dims = np.array(w.shape, "i8")
+    _native().ashen_clay_spread(_at(w), _at(f), _at(dims), rounds)
     return box, w
 
 
@@ -260,7 +254,7 @@ class Binding:
         places = np.full(n, -1); places[inside] = bone; index = distance_transform_edt(~inside, return_distances=False, return_indices=True)
 
         reach = int(3.2*spread.max()/h)+2; alike = partial(spreads, s.start, s.up, s.limbs, own, axes, places, label, flow, inside, rounds, reach)
-        for b, (box, w) in zip(names, each(alike, names)): full = np.zeros(n, "f4"); full[box] = w; out[int(b)] = full
+        for b, (box, w) in zip(names, together(alike, names)): full = np.zeros(n, "f4"); full[box] = w; out[int(b)] = full
         total = np.maximum(sum(out.values()), 1e-6); soft = ~inside
 
         def beyond(b): w = (out[b]/total)[tuple(index)]; g = gaussian_filter(w, 1.); return b, np.where(soft, g, w).astype("f4")      # cloth and hair outside follow the flesh nearest to them

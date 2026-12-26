@@ -435,4 +435,21 @@ void ashen_clay_wear(float *xyz, int64_t n, const uint32_t *link, const float *r
     }
     for (int64_t i = 0; i < n; ++i) for (int k = 0; k < 3; ++k) xyz[3*i+k] = p[i][k];
 }
+
+// How far the hold of a bone runs through flesh. What crosses from a cell to the next is what both let through of the
+// difference between them, and nothing crosses at the end of a row. numpy's order of adding, so its very numbers.
+void ashen_clay_spread(float *w, const float *flow, const int64_t *dims, int rounds) {
+    const int64_t n = dims[0]*dims[1]*dims[2], step[3] = {dims[1]*dims[2], dims[2], 1}; std::vector<float> gate[3], add(n), run(n);
+    for (int k = 0; k < 3; ++k) { gate[k].assign(n, 0); for (int64_t i = 0; i < n; ++i) if (i/step[k]%dims[k] < dims[k]-1) gate[k][i] = std::min(flow[i], flow[i+step[k]]); }
+    for (int r = 0; r < rounds; ++r) {
+        std::fill(add.begin(), add.end(), 0.f);
+        for (int k = 0; k < 3; ++k) {
+            const int64_t d = step[k], m = n-d; const float *g = gate[k].data(); float *q = run.data(), *a = add.data();
+            for (int64_t i = 0; i < m; ++i) { const float v = w[i+d]-w[i]; q[i] = g[i]*v; }
+            for (int64_t i = 0; i < m; ++i) a[i] += q[i];
+            for (int64_t i = 0; i < m; ++i) a[i+d] -= q[i];
+        }
+        for (int64_t i = 0; i < n; ++i) w[i] += add[i];
+    }
+}
 }
