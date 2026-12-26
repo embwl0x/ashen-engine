@@ -614,6 +614,8 @@ inline float4 skyRow(constant CoreView &view, int i) {
 
 // Every lamp, mirror and bounce asks the same two things of the world. Daylight shaders are the
 // largest, and with a copy at each call the compiler runs out of room, so there they share one.
+// A shared function hands back a value. Never pass it the address of a local: Apple's compiler then stops with
+// "Unable to materialize frameindex", which Metal reports only as an interrupted connection.
 #if ASHEN_SOLAR
 #define SHARED __attribute__((noinline)) static
 #else
@@ -733,14 +735,15 @@ inline float3 coreDaylight(float3 p, float3 n, float sun, constant CoreView &vie
 
 // Integral of an exponential density between two heights. Return the light
 // scattered into the path and pass back the fraction that made it through.
-SHARED float3 coreAerial(float3 a, float3 b, constant CoreView &view, thread float3 &through) {
+struct CoreAir { float3 light, through; };
+SHARED CoreAir coreAerial(float3 a, float3 b, constant CoreView &view) {
     float3 ray = b-a;
     float distance = max(.0001f,length(ray));
     float haze = view.room.w-1.f, scale = mix(1.f/6500.f,1.f/580.f,haze);
     float h = abs(ray.z)*scale;
     float column = distance*exp(-max(-.5f,min(a.z,b.z)*scale))*(h < .002f ? 1.f-.5f*h : (1.f-exp(-h))/h);
     float3 extinction = mix(float3(.68f,1.f,1.42f),float3(1.f),haze);
-    through = exp(-extinction*(view.horizonAndFog.w*column));
+    float3 through = exp(-extinction*(view.horizonAndFog.w*column));
     // Nearby air sees the whole dome. Only forward scatter takes the sunset colour.
     float mu = dot(ray/distance,view.directionAndPower.xyz);
     float3 top = pow(view.zenithAndTime.rgb,float3(2.2f)), rim = pow(view.horizonAndFog.rgb,float3(2.2f));
@@ -763,7 +766,7 @@ SHARED float3 coreAerial(float3 a, float3 b, constant CoreView &view, thread flo
         scatter = mix(float3(.002f,.125f,.195f)*(.16f+1.45f*up*up),scatter,keep);
         through *= keep;
     }
-    return scatter;
+    return {scatter,through};
 }
 // END DAYLIGHT
 
@@ -1017,9 +1020,9 @@ fragment float4 coreSky(CoreSky in [[stage_in]], constant CoreView &view [[buffe
     if (view.room.w>0) sky = pow(coreDaySky(ray,view,true),1.f/2.2f);
     sky = studioSky(sky, ray, float2(length(dfdx(ray)),length(dfdy(ray))), view);
     if (view.sky.z>0.f || view.sky.y>0.f) {
-        float3 eye = view.eyeAndPlane.xyz, keep;
-        float3 air = coreAerial(eye,eye+ray*3000.f,view,keep);
-        sky = pow(air+keep*pow(max(sky,0.f),2.2f),1.f/2.2f);
+        float3 eye = view.eyeAndPlane.xyz;
+        CoreAir air = coreAerial(eye,eye+ray*3000.f,view);
+        sky = pow(air.light+air.through*pow(max(sky,0.f),2.2f),1.f/2.2f);
     }
     // inverseCamera already includes the jitter for world-space rays. Screen
     // shaders using in.ndc need the same subpixel sample position.
@@ -1665,9 +1668,10 @@ inline float3 coreBounce(float3 p, float3 n, float2 pixel, float rank, CoreWorld
         float3 finish = coreFinish(o,s.corner.x);
         float metal = o.finish.z == -20.f || o.finish.z == -22.f || finish.z < 0.f ? 0.f : finish.y;
         n = dot(s.normal,d)>0.f ? -s.normal : s.normal;
-        float3 keep, there = p+d*hit.distance;
-        sum += share*coreAerial(p,there,view,keep);
-        share *= keep;
+        float3 there = p+d*hit.distance;
+        CoreAir air = coreAerial(p,there,view);
+        sum += share*air.light;
+        share *= air.through;
         // A shader can light just the letters of a sign. Read its colour where the ray landed.
         float4 clip = view.camera*float4(there,1);
         float2 uv = clip.xy/clip.w*float2(.5f,-.5f)+.5f;
@@ -1835,6 +1839,7 @@ inline float3 waterWay(float3 p, float3 dir, float3 n, constant CoreView &view) 
 // Where a ray last left glass on its way from the eye: from where and which way, how far it got, what
 // it had seen by then and the share of light it still brings.
 struct CoreLeft { float3 from, dir; float far; float3 seen, share; };
+struct CoreTrace { float3 light; CoreLeft left; };
 
 // The sky where a ray leaves the scene.
 inline float3 skyLight(float3 dir, constant CoreView &view, bool glossy) {
@@ -1925,10 +1930,11 @@ inline float3 hitLight(CoreMet hit, CoreHit surface, float3 wp, float3 normal, f
 // `sought` is how many glowing points were drawn beside this ray and its own chance to go where it goes.
 // `blur` is the roughness of the face that sent it. A blurred ray cannot show what metal mirrors
 // sharply. There metal mirrors a guess, without the glint of the sun, which would leave bright specks.
-SHARED float3 traceLight(float3 from, float3 dir, CoreWorld sceneAS,
+SHARED CoreTrace traceFull(float3 from, float3 dir, CoreWorld sceneAS,
                          const device CoreObject *mesh, constant CoreView &view,
                          CoreShadow shadow, bool glossy, float dice, int looks = 1, float blur = 0.f,
-                         float2 sought = float2(0.f), float4 glass = float4(0.f,0.f,0.f,-1.f), float3 n = float3(0.f), thread CoreLeft *left = nullptr) {
+                         float2 sought = float2(0.f), float4 glass = float4(0.f,0.f,0.f,-1.f), float3 n = float3(0.f)) {
+    CoreLeft left = {};
     constexpr float eta = 1.5f;
     const float3 air = pow(max(view.horizonAndFog.xyz,float3(0)),float3(2.2f));
     const bool outside = glass.w < 0.f;
@@ -1954,7 +1960,7 @@ SHARED float3 traceLight(float3 from, float3 dir, CoreWorld sceneAS,
         if (inside) {
             const float path = glass.w > 0.f ? glass.w/max(.12f,abs(dot(n,dir))) : found ? hit.distance : .006f;
             share *= glassFilter(glass.xyz,found ? min(path,hit.distance) : path);
-        } else if (left && !mirrors) *left = {from,dir,found ? hit.distance : 3000.f,sum,share};
+        } else if (!mirrors) left = {from,dir,found ? hit.distance : 3000.f,sum,share};
         if (glossy && view.lamp.w>0.f) {
             float3 toLamp = view.lamp.xyz-from;
             float along = dot(dir,toLamp);
@@ -1972,9 +1978,9 @@ SHARED float3 traceLight(float3 from, float3 dir, CoreWorld sceneAS,
         wp = from + dir*hit.distance;
         if (!inside) {
             if (ASHEN_SOLAR) {
-                float3 keep;
-                sum += share*coreAerial(from,wp,view,keep);
-                share *= keep;
+                CoreAir way = coreAerial(from,wp,view);
+                sum += share*way.light;
+                share *= way.through;
             } else {
                 const float fog = exp(-view.horizonAndFog.w*hit.distance);
                 sum += share*(1.f-fog)*air;
@@ -2107,7 +2113,12 @@ SHARED float3 traceLight(float3 from, float3 dir, CoreWorld sceneAS,
 #if ASHEN_COAT
     if (laid > 0.f) sum = held+much*coreLaid(below,sum,laid);
 #endif
-    return sum;
+    return {sum,left};
+}
+// The light alone, for those who do not ask where the ray left the glass.
+inline float3 traceLight(float3 from, float3 dir, CoreWorld sceneAS, const device CoreObject *mesh, constant CoreView &view,
+                         CoreShadow shadow, bool glossy, float dice, int looks = 1, float blur = 0.f, float2 sought = float2(0.f)) {
+    return traceFull(from,dir,sceneAS,mesh,view,shadow,glossy,dice,looks,blur,sought).light;
 }
 
 #if ASHEN_BEYOND
@@ -3902,9 +3913,10 @@ fragment CoreSurfaceResult coreSurface(CoreVaryings in [[stage_in]],
     if (transmission>0.f) {
         float3 faceNormal = dot(n,v)<0.f ? -n : n;
 #if ASHEN_GLASS
-        CoreLeft left = {};
-        float3 through = traceLight(ground,refract(-v,faceNormal,1.f/1.5f),sceneAS,mesh,view,shadow,true,mirrorDice(in.position.xy,view.shutter.z),
-                                    lampLooks(view),0.f,float2(0.f),float4(base,optics.z),faceNormal,&left);
+        CoreTrace traced = traceFull(ground,refract(-v,faceNormal,1.f/1.5f),sceneAS,mesh,view,shadow,true,mirrorDice(in.position.xy,view.shutter.z),
+                                    lampLooks(view),0.f,float2(0.f),float4(base,optics.z),faceNormal);
+        CoreLeft left = traced.left;
+        float3 through = traced.light;
 #if ASHEN_BEYOND
         float3 passed;
         if (left.far > 0.f && passedBy(left,view,beyond,beyondDepth,passed)) through = left.seen+left.share*passed;
@@ -3972,9 +3984,10 @@ fragment CoreSurfaceResult coreSurface(CoreVaryings in [[stage_in]],
             // A bumpy picture can send a ray into the very face it lies on. Lift it out.
             if (dot(dir,level_) < .02f) dir = normalize(dir+level_*(.03f-dot(dir,level_)));
 #endif
-            CoreLeft left = {};
-            float3 found = traceLight(origin,dir,sceneAS,mesh,view,shadow,true,mirrorDice(in.position.xy,at),1,
-                                      transmission > 0.f || water ? 0.f : roughness,float2(0),float4(0,0,0,-1),float3(0),&left);
+            CoreTrace traced = traceFull(origin,dir,sceneAS,mesh,view,shadow,true,mirrorDice(in.position.xy,at),1,
+                                      transmission > 0.f || water ? 0.f : roughness,float2(0),float4(0,0,0,-1),float3(0));
+            CoreLeft left = traced.left;
+            float3 found = traced.light;
 #if ASHEN_BEYOND && ASHEN_SOLAR
             if (left.far>0.f) passedBy(left,view,beyond,beyondDepth,found);
 #endif
@@ -4090,7 +4103,9 @@ fragment CoreSurfaceResult coreSurface(CoreVaryings in [[stage_in]],
 #endif
     float3 throughAir = 1;
     if (ASHEN_SOLAR) {
-        float3 veil = coreAerial(view.eyeAndPlane.xyz,p,view,throughAir);
+        CoreAir air = coreAerial(view.eyeAndPlane.xyz,p,view);
+        float3 veil = air.light;
+        throughAir = air.through;
         // Sample the sun maps along the eye ray. Sky still lights air in shade.
         if (!ASHEN_SHINING && throughAir.g < .999f && view.directionAndPower.w>0.f && view.viewportAndFlags.z>0.f && dot(-v,light)>.5f) {
             float seen = 0;
