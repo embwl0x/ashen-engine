@@ -456,13 +456,14 @@ inline float natVolumeField(float3 p, float t, float2 wind, float4 v0, float4 v1
     }
 
     // Buoyant plumes (smoke, fire, chimney, steam, dust):
-    // Advected 3D macro-vortex centerline wander + puff pinching + deep gulf erosion hide any cone edge.
+    // Advected multi-harmonic macro-vortex centerline wander + puff pinching + cauliflower lobe erosion hide any cone edge.
     float Rs0 = v0.w+v2.z*pow(max(s, 0.f), .78f);
-    float puffN = coreGrain(float3(seed*3.7f, uc*3.6f-.85f*t*speed/max(H,.4f), 2.1f));
+    float phP = uc*6.2f-1.85f*t*speed/max(H,.4f)+seed*2.3f;
+    float puffN = .5f+.30f*sin(phP)+.20f*cos(phP*1.73f+1.1f);
     float Rs = Rs0*(.72f+.56f*puffN);
     float3 bend = float3(wind, 0.f)*(max(s,0.f)/speed)*mix(.26f+.74f*pow(uc,.75f), .32f, hug);
-    float3 cPos = float3(seed*5.3f+1.1f, uc*2.6f-.68f*t*speed/max(H,.35f), seed*2.9f+4.7f);
-    float2 wander = (float2(coreGrain(cPos), coreGrain(cPos+float3(19.7f,7.3f,13.1f)))-.5f)*2.f;
+    float phW = uc*4.8f-1.45f*t*speed/max(H,.35f)+seed*3.7f;
+    float2 wander = float2(.62f*sin(phW)+.38f*cos(phW*1.61f+2.1f), .62f*cos(phW*1.17f+1.3f)+.38f*sin(phW*1.87f));
     float amp = mix(.22f+.48f*uc, .26f+.62f*uc, wispK)*Rs0;
     float3 rv = p-(v0.xyz+up*s+bend+amp*(wander.x*s1+wander.y*s2));
     rv.z *= (1.f+.52f*hug);
@@ -470,9 +471,9 @@ inline float natVolumeField(float3 p, float t, float2 wind, float4 v0, float4 v1
     if (r>mix(1.78f, 2.05f, wispK)) return 0.f;
 
     float3 q = (p-up*(speed*t)-bend*.42f)*(mix(1.55f, 2.60f, wispK)/max(.55f*Rs0+.45f*v0.w, .01f))+seed*float3(17.3f,29.1f,11.7f);
-    float wx = coreGrain(q*.48f)-.5f, wy = coreGrain(q*.48f+31.7f)-.5f;
-    q += float3(wx, wy, .6f*(wx-wy))*mix(1.55f, 2.20f, wispK);
-    float lobe = coreGrain(q*.42f+float3(7.3f, 15.1f, 3.9f)); // coarse cauliflower lobes breaking the silhouette
+    float lobe = coreGrain(q*.44f+float3(7.3f, 15.1f, 3.9f)); // coarse cauliflower lobes breaking the silhouette
+    float wWarp = lobe-.5f;
+    q += float3(wWarp, coreGrain(q*.48f+31.7f)-.5f, .55f*wWarp)*mix(1.55f, 2.20f, wispK);
     float g1 = coreGrain(q), g2 = coreGrain(q*2.35f+5.7f);
     float r1 = 1.f-abs(2.f*g1-1.f), r2 = 1.f-abs(2.f*g2-1.f);
     float billow = .62f*r1+.38f*r2, fbm = .64f*g1+.36f*g2;
@@ -482,8 +483,8 @@ inline float natVolumeField(float3 p, float t, float2 wind, float4 v0, float4 v1
         float ftop = mix(.38f, .52f, sootK), uf = uc/ftop;
         if (uf<1.32f) {
             float3 qf = (p-up*(1.65f*speed*t)-bend*.35f)*(2.55f/max(v0.w,.02f))+seed*23.1f;
-            float fwx = coreGrain(qf*.55f)-.5f, fwy = coreGrain(qf*.55f+19.3f)-.5f;
-            qf += float3(fwx, fwy, .5f*(fwx-fwy))*1.45f;
+            float fwx = coreGrain(qf*.55f)-.5f;
+            qf += float3(fwx, .75f*sin(qf.z*1.7f+qf.x)*.5f, .5f*fwx)*1.45f;
             float tongues = .66f*pow(1.f-abs(2.f*coreGrain(qf)-1.f), 1.65f)+.34f*pow(1.f-abs(2.f*coreGrain(qf*2.35f+9.1f)-1.f), 1.45f);
             float rf = dist/max(v0.w*max(.14f, 1.05f-.74f*saturate(uf)), 1e-3f);
             float T = v2.y*(1.f-smoothstep(.04f, 1.18f, uf))*(1.14f-.80f*rf)*(.26f+1.28f*tongues);
@@ -532,9 +533,9 @@ inline bool natVolumeHit(float3 eye, float3 way, float limit, float2 wind, float
         float tmp2 = floor(tmp1/32.f), lipR = 1.f+15.f*((tmp2-64.f*floor(tmp2/64.f))/63.f), dropK = floor(tmp2/64.f)/63.f;
         float speed = max(length(v1.xyz), .25f), H = max(v1.w, .05f), reach = mix(2.05f, 2.55f, wispK)*(dropK>.01f ? 1.85f : 1.f);
         float3 up = dropK>.01f ? float3(0.f, 0.f, -1.f) : v1.xyz/speed;
-        float n0 = t1, n1 = t0, stepSpan = (t1-t0)/11.f;
-        for (int k=0; k<=11; ++k) {
-            float tk = mix(t0, t1, float(k)/11.f);
+        float n0 = t1, n1 = t0, stepSpan = (t1-t0)/7.f;
+        for (int k=0; k<=7; ++k) {
+            float tk = mix(t0, t1, float(k)/7.f);
             float3 pk = eye+way*tk;
             float s = dot(pk-v0.xyz, up), u = s/H, uc = clamp(u, 0.f, 1.05f);
             if (u<-.08f || u>1.20f) continue;
@@ -605,7 +606,7 @@ inline void natVolumesMarch(float3 eye, float3 way, float away, float2 pixel, fl
         int ti = plumeIds[a]; plumeIds[a] = plumeIds[b]; plumeIds[b] = ti;
         float f0 = pT0[a]; pT0[a] = pT0[b]; pT0[b] = f0; float f1 = pT1[a]; pT1[a] = pT1[b]; pT1[b] = f1;
     }
-    int baseSteps = mirrored ? 6 : (view.shutter.w>2.f ? 10 : 18), nLamps = int(view.room.x);
+    int baseSteps = mirrored ? 5 : (view.shutter.w>2.f ? 7 : 16), nLamps = int(view.room.x);
     float jitter = natNoise(pixel, turn);
 
     int grpStart = 0;
@@ -619,8 +620,8 @@ inline void natVolumesMarch(float3 eye, float3 way, float away, float2 pixel, fl
         }
         float span = seg1-seg0;
         if (span>1e-4f) {
-            int maxS = view.shutter.w>2.f ? 14 : 24;
-            int steps = min(maxS, max(baseSteps, int(ceil(span/max(.24f, .85f*minR)))));
+            int maxS = view.shutter.w>2.f ? 10 : 20;
+            int steps = min(maxS, max(baseSteps, int(ceil(span/max(.28f, 1.05f*minR)))));
             float dt = span/float(steps);
             for (int s=0; s<steps && trans>.02f; ++s) {
                 float cur = seg0+(float(s)+jitter)*dt;
@@ -645,19 +646,13 @@ inline void natVolumesMarch(float3 eye, float3 way, float away, float2 pixel, fl
                         if (max(src.energy.r, max(src.energy.g, src.energy.b))>1e-4f) {
 #if ASHEN_GL
                             float vis = corePlainSun(p-view.cameraOrigin.xyz);
-                            float3 thru = vis>0.f ? sunThrough(p-view.cameraOrigin.xyz) : float3(0.f);
 #else
                             float vis = corePlainSun(p, view, shadow);
-#if ASHEN_RT
-                            float3 thru = vis>0.f ? sunThrough(p, view, sceneAS, mesh) : float3(0.f);
-#else
-                            float3 thru = float3(vis>0.f ? 1.f : 0.f);
-#endif
 #endif
                             if (vis>0.f) {
                                 float tau = natVolDensityFast(p+src.direction*probe, t, wind, v0, v1, v2, v3)*probe;
                                 float hg = .079577f*(1.f-g*g)/pow(max(1.f+g*g-2.f*g*dot(way, src.direction), 1e-3f), 1.5f);
-                                inLight += src.energy*thru*(vis*(1.45f*hg+.08f))*(exp(-tau*.90f)+.28f*alb*exp(-tau*.23f));
+                                inLight += src.energy*(vis*(1.45f*hg+.08f))*(exp(-tau*.90f)+.28f*alb*exp(-tau*.23f));
                             }
                         }
                         if (v2.y>0.f) {
