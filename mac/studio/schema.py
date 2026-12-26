@@ -331,7 +331,7 @@ FOLK = dict(like=either("Name or seed",WORD,SEED),weight=MEASURE,hurry=CM,look=X
     measures=record({k:CM for k in "male jaw cheeks lips nose build waist hips shoulders bust muscle smile open full age freckles pores oil".split()}),
     shift={"type":"object","additionalProperties":XYZ,"description":"Move named places on the face in cm, as in a sculpture."},
     face=record(dict(eyes=HEX,iris=number(.01,10),**dict.fromkeys(face.FACE,MEASURE))),missing=array(WORD,0,4),prosthesis=mapping(HEX,4),
-    skin={"anyOf":[HEX,record(dict(color=HEX,made=choice(*MATTER),melanin=UNIT,blood=UNIT,freckles=UNIT,spots=UNIT,ears=CM,pores=CM,makeup=HEX,scar=XYZ,paint=several(record(dict(at=XYZ,size=XYZ,color=HEX),"at","size","color"))))],"description":"Skin colour, freckles, ear tips and paint around the face."},
+    skin={"anyOf":[HEX,record(dict(color=HEX,made=choice(*MATTER),melanin=UNIT,blood=UNIT,freckles=UNIT,spots=UNIT,ears=CM,pores=CM,makeup=HEX,scar=XYZ,paint=several(record(dict(at=XYZ,size=XYZ,color=HEX),"at","size","color"))))],"description":"Melanin and blood from 0 to 1, or a colour. Scar is [x,z,half length] in cm from eye level."},
     hair={"anyOf":[HEX,CM,record(dict(color=DYE,density=CM,thickness=CM,hairline=CM,recession=CM,grey=UNIT,stubble=UNIT,beardColor=HEX,length=CM,part=CM,curl=CM,wave=CM,volume=CM,sweep=CM,loose=CM,streaks=CM,ponytail=XYZ,
         bun=either("A bun or several at [x,y,z,radius]",array(CM,4,4),several(array(CM,4,4))),locks=several(several(array(CM,4,4))),beard=CM,shaved=UNIT,braid={"type":"boolean"}))],"description":"Colour, length in cm, or hair fields."},
     color=DYE,trousers=DYE,accent=DYE,gloves=HEX,wind=array(CM,2,2),ranks={"type":"boolean"},do=ACT,
@@ -339,7 +339,7 @@ FOLK = dict(like=either("Name or seed",WORD,SEED),weight=MEASURE,hurry=CM,look=X
     carry=several(GARMENT),wear={"anyOf":[*GARMENT["anyOf"],several(GARMENT)],"description":"One pattern or a list, inside first."})
 ROW = {"anyOf":[WORD,SEED,record(FOLK)],"description":"Name, street number or person fields."}
 WHO = {"anyOf":[*ROW["anyOf"][:2],record(dict(**FOLK,mix=several(ROW))),several(ROW)],
-       "description":"Try a person sculpture, winter, a list, or {\"like\":\"street\",\"age\":[60,85]}. See describe who and describe winter."}
+       "description":"Try 45, a person sculpture, winter, a list, or {\"like\":45,\"face\":{\"jaw\":\"wide\"}}. See describe who 45 and describe winter."}
 CROWD = {
     "who":WHO,
     "together":{**number(1,10000,"integer"),"description":"How many walk abreast in step. Give a path or places."},

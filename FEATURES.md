@@ -23,6 +23,7 @@
 | The pose, build and clothes colors of a person in a picture | [Mark the joints and draw the outline, and the figure stands and fills out the same way](SCULPTING.md#the-whole-figure) | `./run.sh agent sculpt sam --set '{"match": {"body": {"picture": "standing.jpg"}}}'` |
 | A sculpture, a figure, a model or a scene in Blender, a game engine, a web page or on an iPhone, with its bones and moves | [One `.glb` or `.usdz` file](MODELS.md#open-it-somewhere-else) | `./run.sh agent export sam` |
 | Crowds with editable people, draped clothing, companions and timed moves | [Flying cape](examples/mantle.py) · [Winter street](examples/folk.json) · [Crowds](CHARACTERS.md#crowds) · [Pavement](examples/pavement.json) · [400 walkers](examples/crowd.json) | `./run.sh agent board crowd` |
+| Draw a face by number, change its proportions or follow it through life | [Close up](examples/faces.json) · [Crowds](CHARACTERS.md#crowds) | `./run.sh agent describe who 45` |
 | A walker from a sculpture with a new haircut and clothes | [Portrait](examples/portrait.py) · [Crowds](CHARACTERS.md#crowds) | `./run.sh agent describe who person` |
 | A person, a portrait or a walk | [Procedural adult characters](CHARACTERS.md) through JSON, MCP or Python | [Editable person](examples/person.json) · `./run.sh agent board person` |
 | A directed walk with sound | [Walk, turn, climb, sit and stand](CHARACTERS.md#direct-a-route) | [Arrival](examples/arrival.json) · `./run.sh agent render arrival --footsteps` |
