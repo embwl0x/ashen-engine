@@ -149,7 +149,8 @@ class Stage:
             raise ValueError("Use air from 0 to 50 and softness from 0 to 20 degrees")
         s = self.scene
         if isinstance(direction,str): like,direction = direction,None
-        light = dict(time=time,exposure=exposure,horizon=horizon,zenith=zenith,wind=wind,sun=sun,real=real,haze=haze,clouds=clouds,direction=direction,color=color,power=power,
+        light = dict(time=time,exposure=exposure,horizon=horizon,zenith=zenith,wind=wind,sun=sun,real=real,
+                     haze=haze,clouds=clouds,direction=direction,color=color,power=power,
                      like=like,bodies=bodies,layers=layers,ground=ground,aurora=aurora,water=water,softness=softness)
         light = {k:v for k,v in light.items() if v is not None}
         from .schema import LIGHT, validate
