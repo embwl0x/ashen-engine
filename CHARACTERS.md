@@ -14,9 +14,11 @@ s.crowd(400, path=[[-75,0],[75,0]], width=11)
 {"shape":"crowd","count":400,"area":[[-10,0],[10,20]],"do":"cheer","toward":[0,-20,1]}
 ```
 
-A path fills in both directions. End on the first point for a circuit. On an open path put the ends out of sight. An area spaces people between opposite XY corners. For seats give `places`, one `[x,y,z,heading]` each. Heading 0 faces −Y. `toward` can name an object.
+A path fills in lanes. Allow about a metre across per lane and a metre along per walker. End on the first point for a circuit. On an open path put the ends out of sight. An area spaces people between opposite XY corners. For seats give `places`, one `[x,y,z,heading]` each. Heading 0 faces −Y. `toward` can name an object.
 
-Mix `walk`, `run`, `idle`, `talk`, `cheer`, `clap`, `dance`, `wave` and `sit` in a list, or give just one. Change `seed` for new people. Or give `cast` a list of person settings, sculpture names or model names. A sculpture needs the move, a model a clip named for it. The first draw keeps each loop for later shots.
+Leave `cast` out for 24 sculpted adults in street clothes. Change `seed` for a new mix of faces, colours and steps. Try the [walk past the shops](examples/pavement.json) or choose `cast=[0,6,17]` for a bag, phone and backpack. Mix numbers [0 to 23](mac/studio/cast/people.py), person settings and names of sculptures or models. Ashen keeps the reduced loops of your own characters on disk.
+
+Mix `walk`, `run`, `idle`, `talk`, `cheer`, `clap`, `dance`, `wave` and `sit` in a list, or give just one. Walkers, runners and people standing still need separate lanes. In an area, people who talk turn to the nearest speaker. A sculpture needs the move, a model a clip named for it.
 
 Use `"except":{"12":{"do":"wave","cast":{"color":"#ae3422"}},"15":false}` to change one and leave another out. In Python write `except_={12:{"do":"wave"},15:False}`. Point the camera at `crowd` or `crowd.12` if the object is called crowd. Try [400 walkers](examples/crowd.json) with `./run.sh agent board crowd`.
 

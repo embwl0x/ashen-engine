@@ -26,7 +26,7 @@ EXAMPLES = {
     "group": 'with s.group(build=1, breaks=2): s.add("box")',
     "swarm": 's.swarm("sphere", [(x, y, .1) for x in range(-5, 6) for y in range(12)], scale=.1, color="#7fd0ff", emission=2)',
     "mesh": 's.mesh([(0, 0, 0), (1, 0, 0), (0, 0, 1)], [(0, 1, 2)], "#ffffff")',
-    "crowd": 's.crowd(24, area=[[-3,-2],[3,2]], do=["cheer","clap"])',
+    "crowd": 's.crowd(24, path=[[-7,0],[7,0]])',
     "person": 's.person((0, 0, 0), heading=20, cut="bun", smile=.4)',
     "bring": 's.bring("fox", (0, 0, 0), do=["wave"])',
     "place": 's.place("citadel")',
@@ -255,7 +255,7 @@ def recipe(name):
     if kind == "ring": material.update(color="#d8a24a", metallic=.9)
     if kind == "crowd":
         item.pop("material")
-        item.update(count=24,area=[[-3,-2],[3,2]],do=["cheer","clap"])
+        item.update(count=24,path=[[-7,0],[7,0]])
         out["fields"].update(material=None,count=40)
     if kind == "person": material.update(color="#286776")
     if kind == "text": material.update(color="#ffd9a0", metallic=1, roughness=.25)
