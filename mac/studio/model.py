@@ -399,6 +399,19 @@ class Moved(Mesh):
         self.corners = rest.corners
 
 
+class Waiting(Moved):
+    """The same, cut when somebody first looks at it. One that is only placed, or placed again before the picture, costs nothing."""
+
+    def __init__(self, bones, make):
+        self.bones, self.make, self.shapes, self.amounts = bones, make, None, []
+
+    def __getattr__(self, k):
+        if k not in ("rest", "skin", "corners", "positions", "alive"): raise AttributeError(k)
+        self.rest, self.skin, reach, self.alive = self.make()
+        self.corners, self.positions = self.rest.corners, bent(self.rest.positions[reach], self.skin[reach], self.bones)
+        return self.__dict__[k]
+
+
 def bent(p, skin, bones):
     """Where the bones take some points. The GPU does the same to all of them."""
     n = len(p)
