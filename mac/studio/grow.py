@@ -564,6 +564,7 @@ def cover(scene, names, requests, cache, eye=None, fov=45, pixels=None):
                 labeled.append(name)
                 objects.append(ground)
                 scene.objects.append(ground if k==len(layers)-1 else Swarm(ground.mesh,[]))
+                scene.objects[-1].owner = on
                 for j,piece in enumerate(layer.get("pieces",[])):
                     word = f"{name}.{j}"
                     settings = dict(on=name,density=1,detail=detail,eye=anchor,seed=spec.get("seed",0)+j+31*k,clumps=0,lean=1)
@@ -680,7 +681,9 @@ def seen(scene, camera, aspect, height):
         plant = hasattr(o.mesh,"rule")
         if not plant and not getattr(o,"covered",False): continue
         if not hasattr(o,"records"):
-            o = Swarm.of(o,np.eye(3)[None],np.zeros((1,3)))
+            single = o
+            o = Swarm.of(single,np.eye(3)[None],np.zeros((1,3)))
+            o.owner = getattr(single,"owner",None)
         if not o.count: continue
         p = o.records[:,3:12:4]
         visible = lambda q: ((q @ sides[:,:3].T+sides[:,3]) > -2*o.reach[:,None]).all(1)
