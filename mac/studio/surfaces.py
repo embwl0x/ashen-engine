@@ -184,15 +184,20 @@ class Refinement:
                     size = np.linalg.norm(obj.records[:,:12].reshape(-1,3,4)[:,:,:3], axis=1)
                     scale = tuple(np.round(np.median(size/size.min(1, keepdims=True), axis=0), 2))
             if crowd:
-                # The finest cut that many copies can bear, by their number alone so that it holds for the whole shot.
-                cuts = [level(kind, tube, self.height*.45), level(kind, tube, 0), *{"box":[(0,1)], "cylinder":[(48,1)]}.get(kind, ())]
+                # The finest cut that many copies can bear, by their number and world size so that it holds for the whole shot.
+                reach = float(np.linalg.norm(obj.records[:,:12].reshape(-1,3,4)[:,:,:3], axis=1).max())
+                px = self.height*.45*min(1., 3.*reach)
+                cuts = ([(12,6) if reach<.025 else (24,12)] if kind=="sphere" and reach<.08 else
+                        [level(kind, tube, px), level(kind, tube, 0), *{"box":[(0,1)], "cylinder":[(48,1)], "sphere":[(24,12),(12,6)]}.get(kind, ())])
                 fits = [c for c in cuts if (cost(kind, *c)-triangle_count(obj.mesh))*many(obj) <= self.CROWD]
                 if not fits:
                     limited += many(obj)
                     continue
                 cuts = [(fits[0], obj)]
             elif key not in self.levels:
-                cuts = [(level(kind, tube, float(np.max(self.radii.get(key, self.height*.45)))), obj)]
+                reach = 1. if key in self.radii else float(np.linalg.norm(obj.transform, axis=0).max())
+                cut = ((12,6) if reach<.025 else (24,12)) if kind=="sphere" and reach<.08 else level(kind, tube, float(np.max(self.radii.get(key, self.height*.45*min(1., 3.*reach)))))
+                cuts = [(cut, obj)]
             else:
                 cuts = [(cut, obj.subset(some)) for cut, some in self.levels[key]] if len(self.levels[key]) > 1 else [(self.levels[key][0][0], obj)]
                 scene.objects[place] = cuts[0][1]
