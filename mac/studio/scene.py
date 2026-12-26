@@ -125,7 +125,7 @@ def world(value, light=None, season=None, t=0, tracks=None, local=None):
     snow = state.get("snow",precipitation if temp<=0 else 0) if temp<=0 else 0
     if precipitation:
         sky.setdefault("clouds",.7+.3*precipitation)
-        sky.setdefault("fog",.012*precipitation)
+        sky.setdefault("fog",.0025*precipitation**1.5)     # a downpour hides what is half a kilometre away
     since = state.get("since")
     rate = max(.08,.014*temp)
     damp = 0 if since is None else math.exp(-since*rate)
