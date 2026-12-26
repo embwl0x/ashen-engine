@@ -864,7 +864,7 @@ def heard(film):
                 own += footstep_cues(shot, s["from"]+s["seconds"])
             if s["impacts"]:
                 from .dynamics import impact_cues
-                own += impact_cues(shot.drops, s["from"]+s["seconds"])
+                own += impact_cues(shot, s["from"]+s["seconds"])
         made = s["cues"]
         for c in own:
             for j in range(c.get("count", 1)):

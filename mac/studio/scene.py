@@ -284,7 +284,11 @@ class Shot:
                          made.moving and data["objects"][k].get("clip") != "none" for k,made in self.models.items())
         moving = moving or any(made.moving and data["objects"][k].get("life",1) for k,made in self.places.items())
         moving = moving or any(made.bones for made in self.sculptures.values()) and (any(data.get("light",{}).get("wind",())) or "light.wind" in data.get("tracks",{}))
-        self.static = (not self.drops and not moving and all(item["shape"] not in ("person","figure","sparks",*dynamics.SHAPES) and not str(item.get("picture","")).lower().endswith(MOVIES)
+        self.pieces,self.actions = {},{}
+        if any("build" in v or "break" in v for group in ("objects","groups") for v in data.get(group,{}).values()):
+            from .pieces import actions
+            self.actions = actions(data)
+        self.static = (not self.actions and not self.drops and not moving and all(item["shape"] not in ("person","figure","sparks",*dynamics.SHAPES) and not str(item.get("picture","")).lower().endswith(MOVIES)
                        for item in data["objects"].values()) and not any(
                        key.startswith(("objects.","groups.","materials.","light.direction","lamps.")) for key in data.get("tracks",{})))
         self.has_focus = (any(view.get("focus") for view in [data["camera"],*data.get("views",{}).values()])
@@ -315,7 +319,7 @@ class Shot:
             view,lo = cut["view"],cut["at"]
         return view,lo,hi
 
-    def frame(self, time, frozen=None):
+    def frame(self, time, frozen=None, raw=False):
         p = pose(self.data, time)
         dynamics.apply_drops(self.drops,p,time)
         light = p["light"]
@@ -350,6 +354,12 @@ class Shot:
             scene._static_token = frozen._static_token
         else:
             self.stand(scene, p, time, wind)
+        if self.actions:
+            from .pieces import apply
+            owners = [*self.meshes, *(o.owner for o in scene.objects[len(self.meshes):])]
+            scene.actions = {k:([i for i,name in enumerate(owners) if name in keys],spec) for k,(keys,spec) in self.actions.items()}
+            if not raw:
+                apply(self,scene,self.lens(camera))
         return self.focused(scene, whole_view(scene, self.lens(camera)), word, time)
 
     def air(self, key, time, wind):

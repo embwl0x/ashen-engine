@@ -65,7 +65,7 @@ ACTIONS = {
     "board": ("Render a six-frame contact sheet in time order. found says what a viewer would notice over the whole shot.", {**FPS, **OPTIONS}),
     "render": ("Export a movie. Add soundtrack=auto for music and cut detection. Defaults to silent full HD 60.",
                {**QUALITY, **FPS, **sound.OPTIONS, "codec": choice(*CODECS),
-                "impacts":{"type":"boolean","description":"Score landings and bounces of dropped props."},
+                "impacts":{"type":"boolean","description":"Hear dropped props and pieces land."},
                 "reuse":{"type":"boolean","default":True,"description":"Reuse static geometry and shadows across camera samples."},
                 "footsteps":{"type":"boolean","description":"Add sound at each character's foot contacts. Optional with music."}}),
     "bring": ("Bring in a 3D model (.glb, .gltf, .fbx, .obj, .stl or .ply) with its pictures, bones and clips, or turn a picture into a place a camera flies through with everyone in it alive, or a picture of one figure on a plain backdrop into a figure that walks and waves. Pictures of one person or character from several sides become a figure that matches them all: on the command line pass their folder, with every file named by its side, such as front-0.jpg, right-90.jpg and back-180.jpg. A folder whose names say no sides becomes a film, unless kind is person. Pass the file, then run the `next` it answers with until ready is true. Every answer has the same fields.",
@@ -262,7 +262,6 @@ def inputs(action, script=False, local=False, *, backend=None):
     fields = {**({} if script or standalone else SOURCE), **ACTIONS[action][1]}
     if script:
         fields.pop("footsteps",None)
-        fields.pop("impacts",None)
         fields.pop("reuse",None)
     if backend and action in ("preview", "board", "render"):
         fields = {k: v for k, v in fields.items() if k not in OPTIONS}
@@ -707,8 +706,8 @@ def main(argv, script=False, *, backend=None, launcher="./run.sh"):
         parser.add_argument("--subject")
         parser.add_argument("--fill", type=float)
         parser.add_argument("--footsteps",action="store_true",default=None,help="Hear every step of the people, figures and sculptures that walk or run")
-        parser.add_argument("--impacts",action="store_true",default=None,help="Score contact times of dropped props")
         parser.add_argument("--no-reuse",dest="reuse",action="store_false",default=None,help="Rebuild static geometry on each pose")
+    parser.add_argument("--impacts",action="store_true",default=None,help="Hear dropped props and pieces land")
     parser.add_argument("--size", help=SIZE["description"])
     parser.add_argument("--samples", type=int)
     parser.add_argument("--fps", type=int, choices=STUDIO_FPS, help="Output frame rate and shutter timing (default 60)")

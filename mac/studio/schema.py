@@ -229,6 +229,11 @@ OBJECT = {**TRANSFORM, "material": {"type": "string", "pattern": ID},
           "lit": {"type":"boolean", "description":"Light a figure with the scene instead of showing the picture's own light."},
           **LETTERING, **PANEL,
           "depth": {**number(0,100), "description":"Thickness. For text a share of size, default 0.12. For a picture metres, default 0.004."},
+          "break": {"anyOf":[number(0,60),record({"at":number(0,60),"hit":XYZ},"at")],
+                    "description":"Break a solid, text, closed model, copies or group at a second, or {at, hit} with the point of impact in world metres."},
+          "build": {"anyOf":[number(.001,60),record({"from":number(0,60),"to":number(.001,60),"beat":number(1,600)},"to"),
+                             record({"cues":array(number(.001,60),1,128)},"cues")],
+                    "description":"Land the pieces from the ground up. Give the last second, {from, to, beat} in seconds and beats per minute, or {cues: [0.5, 1, 1.5]} for exact landing times."},
           "person": PERSON, **dynamics.FIELDS(array,number,record,ID)}
 thing = {**record(OBJECT), "oneOf": [{"required":["objects"]}, {"required":["shape","material"]}]}
 SCENE = record({

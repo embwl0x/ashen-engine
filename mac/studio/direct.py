@@ -1,5 +1,5 @@
 """Small, trusted Python shot interface. Only the local CLI loads scripts."""
-from contextlib import redirect_stdout
+from contextlib import contextmanager, redirect_stdout
 from functools import cached_property, lru_cache
 from pathlib import Path
 import re
@@ -53,6 +53,7 @@ class Stage:
         self.grip = grip                                # how everybody holds things through the shot, by name
         self.u = t / duration
         self.scene = Scene(surface_time=t)
+        self.scene.actions = {}
         self.first_sun = self.scene.sun = Sun()
         self.meshes = {}
         self.sharp = None                               # who the camera keeps sharp, by name
@@ -140,10 +141,26 @@ class Stage:
             one = self.add(mesh, color, at, name=f"lamp{len(lamps)}", emission=look.emission, shadow=False, traced=False)
             one.transform = turn
 
+    def _pieces(self, name, start, build, breaks):
+        if build is not None or breaks is not None:
+            from .pieces import times
+            self.scene.actions[name] = (range(start,len(self.scene.objects)),times(build,breaks,name))
+
+    @contextmanager
+    def group(self, *, build=None, breaks=None):
+        """Build or break everything added inside the block together. Takes the same seconds or settings as s.add."""
+        start = len(self.scene.objects)
+        yield
+        if start<len(self.scene.objects):
+            self._pieces(f"group {start}",start,build,breaks)
+
     def add(self, shape, color="#ffffff", pos=(0, 0, 0), scale=1, rot=(0, 0, 0),
             *, name=None, tag=0, emission=0, roughness=.55, metallic=0, grain=0,
             reflection=0, shadow=True, seed=0, count=None, tube=.035,
-            transmission=0, thickness=0, brush=0, splashes=None, traced=True, light=False):
+            transmission=0, thickness=0, brush=0, splashes=None, traced=True, light=False, build=None, breaks=None):
+        """Place a shape or mesh. On solids, build=2 lands the last piece at 2 seconds. Or give {"from":0, "to":2, "beat":120}
+        in beats per minute, or {"cues":[.5, 1, 2]}. breaks=3 breaks it at 3 seconds, or give {"at":3, "hit":(0, 0, 1)}
+        with the hit in world metres. These work on text, swarms, groups and closed models too."""
         key = name or f"item{len(self.meshes)}"
         if key in self.meshes:
             raise ValueError(f"Duplicate object name {key}")
@@ -170,10 +187,11 @@ class Stage:
             instance.casts_shadow = instance.traced = False
         if isinstance(shape, str):
             instance.studio_primitive = (shape, tube)
+        self._pieces(key,len(self.scene.objects)-1,build,breaks)
         return instance
 
     def swarm(self, shape, positions, rotation=None, scale=1, color="#ffffff", *, name=None,
-              seed=0, count=None, tube=.035, **material):
+              seed=0, count=None, tube=.035, build=None, breaks=None, **material):
         """Draw one shape at N positions. Rotation, scale, color and emission can vary per copy.
         `data` hands up to four numbers of your own for each copy to the hooks, as data.x to data.w, and lights nothing.
         When copies come and go, `ids` with a whole number for each tells which is which, and keeps fast motion fast."""
@@ -187,6 +205,7 @@ class Stage:
         self.meshes[key] = mesh
         crowd.known_as = name
         self.scene.objects.append(crowd)
+        self._pieces(key,len(self.scene.objects)-1,build,breaks)
         return crowd
 
     def mesh(self, vertices, faces, *args, **kwargs):
@@ -278,7 +297,7 @@ class Stage:
         return out
 
     def model(self, model, pos=(0,0,0), clip=None, *, shapes=None, pose=None, heading=0, scale=1, color="#ffffff",
-              emission=0, name=None, shadow=True, tag=0):
+              emission=0, name=None, shadow=True, tag=0, build=None, breaks=None):
         """Add a model from a .glb, .gltf, .fbx, .obj, .stl or .ply file, by its path or by the name `./run.sh agent bring FILE` gave it. It
         plays its first clip unless `clip` names another, or lists some with `from` and `to` in seconds, or is
         "none". `shapes` sets its face shapes from 0 to 1 and `pose` turns bones in degrees on top of the clip.
@@ -303,6 +322,7 @@ class Stage:
         if not many:
             joints = {k: turn @ W[:3, 3]+np.asarray(pos, float) for k, W in zip(made.nodes, nodes)}
             for one in out.values(): one.joints = joints
+        self._pieces(name,len(self.scene.objects)-len(parts),build,breaks)
         return out
 
     def text(self, text, pos=(0,0,0), size=1, font="Helvetica Neue Bold", *, depth=.12, bevel=.012, align="center",
@@ -377,7 +397,7 @@ class Script:
         cuts = module.get("CUTS")
         if isinstance(cuts, (list, tuple)) and cuts and all(isinstance(at, (int, float)) for at in cuts):
             self.data["cuts"] = [{"at": float(at), "view": "camera"} for at in sorted(cuts) if 0 < at < self.data["duration"]]
-        self.source, self.grips = self.shader(module), {}
+        self.source, self.grips, self.pieces = self.shader(module), {}, {}
 
     @staticmethod
     def shader(module):
@@ -430,11 +450,16 @@ class Script:
             self.build(stage, 0)
         return list(stage.meshes)
 
-    def frame(self, time):
+    def frame(self, time, raw=False):
         stage = Stage(time, self.data["duration"], self.grip)
         try:
             with redirect_stdout(sys.stderr):
                 self.build(stage, time)
+                if raw:
+                    return stage.scene,stage.view
+                if stage.scene.actions:
+                    from .pieces import apply
+                    apply(self,stage.scene,stage.view)
                 stage.focused()
         except Exception as problem:
             problem.second = round(float(time), 4)           # a shot can be fine at one moment and not at another
