@@ -501,7 +501,7 @@ class Renderer:
         if not count:
             return np.empty((0, RECORD), "f4"), None, None, False, None, items
         if any(hasattr(item, "records") for item in items):
-            return self._crowd(items, shadows)
+            return self._crowd(items, shadows, getattr(scene,"daylight",0))
         return self._singles(items, shadows)
 
     def _singles(self, items, shadows):
@@ -537,7 +537,7 @@ class Renderer:
         # Hold the objects so their meshes outlive this pose on the GPU.
         return records, handles, casts, len(lit) > 0, sun, [item.mesh for item in items]
 
-    def _crowd(self, items, shadows):
+    def _crowd(self, items, shadows, daylight):
         """Join swarms, which bring their own records, with single objects."""
         blocks, handles, casts, suns, start = [], [], [], [], 0
         while start < len(items):
@@ -547,6 +547,8 @@ class Renderer:
                 blocks.append(item.records)
                 handles.append(np.full(item.count, upload.handle, np.uint64))
                 casts.append(np.full(item.count, _rays(item), np.uint8))
+                if daylight and hasattr(item,"who"):  # the same moving silhouettes in windows and in the street
+                    casts[-1] &= 0xfd
                 casts[-1][getattr(item, "shown", item.count):] |= 4
                 sun = None
                 if shadows and item.casts_shadow and item.count:
