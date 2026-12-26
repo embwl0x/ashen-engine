@@ -299,11 +299,35 @@ s.car(town.lane("north",-16,outer=True), "#d61016", along=[town.lane("north",30,
 
 Choose `park`, `square` for paving, `empty` for bare ground, `houses`, `offices` or `towers`. Or give fields as in `{"kind":"offices","height":40,"style":"stone","color":"#ac9072","seed":7}`. Run `./run.sh agent inspect examples/aurora-drive.json` for street centres, pitch, lane and pavement offsets and the middle and free width of each named block. Stand on the pavement at `town.corner("1,1","sw")`. Use sw, se, nw or ne. Give `lane` a direction, metres along the street and optionally the street centre across it. With a central square it defaults to the first street east or north. `town.plan()` gives the same numbers as inspect.
 
-In [Aurora Drive](examples/aurora-drive.json) a `building` rises on the empty block. It takes `build`, `break`, groups and copies. Give height, width and depth in metres and choose glass, brick or stone. Add a sign with [text](#letters-and-pictures). Drive a `car` with [along](#ways-to-move) on its position. Its lane stays clear for the shot. Choose kind car, taxi, van or bus. Both shapes take their own `color`.
+In [Aurora Drive](examples/aurora-drive.json) a `building` rises on the empty block. It takes `build`, `break`, groups and copies. Give height, width and depth in metres or leave them to the style. Add a sign with [text](#letters-and-pictures). Drive a `car` with [along](#ways-to-move) on its position. Its lane stays clear for the shot. Choose kind car, taxi, van or bus. Both shapes take their own `color`.
 
 Set `traffic` and `people` from 0 to 2. Both start at 1. People walk round the blocks and talk at corners. A low or dim sun lights the rooms and shop signs. On Metal, `wet` reflects the street and `snow` leaves tracks in it and snow on the bare branches. The city uses the default fog more sparingly and takes the mirror plane at street level if it is free.
 
-Give the city its own object outside groups. In JSON one of `size`, `height`, `traffic`, `people`, `wet`, `snow`, `square` or `blocks` asks for this city. A plain `{"shape":"city"}`, also with `scale` and `count`, stays the two-metre tile of towers it always was. See `agent describe object city` or `agent describe s.city`.
+Give the city its own object outside groups. In JSON one of `town`, `size`, `height`, `traffic`, `people`, `wet`, `snow`, `square` or `blocks` asks for this city. A plain `{"shape":"city"}`, also with `scale` and `count`, stays the two-metre tile of towers it always was. See `agent describe object city` or `agent describe s.city`.
+
+#### Draw a house or a town
+
+Write `s.building(style="timber")` or `s.city(town="village")`. In JSON put the same `style` on a building or `town` on a city. Try [Lanterns](examples/lanterns.json). Run `./run.sh agent describe building timber`, `describe town village`, `describe part window`, `describe roof hip` or `describe block park`. Paste the returned `row` or change just one thing with `{"like":"timber","roof":"thatch"}`. The names are in `describe object building` and `describe object city`.
+
+Make both from scratch in five lines.
+
+```python
+house = dict(storeys=[3.8,3], wall="plaster", roof="hip", parts=["window","door","shutter"])
+lane = dict(style=house, width=4, trees="birch", streets={"mill":[[-36,0],[0,5],[36,-2]]})
+s.floor(made="stone")
+s.city(town=lane, blocks={"mill+1":{"name":"inn","style":"timber"}})
+s.camera((-32,1,3), (0,5,4), 52)
+```
+
+Give `footprint` as XY corners in metres around the building's position, first edge first, counterclockwise. A rectangle starts at the front, facing −Y. Or give `curve` as the number of sides of an oval. Add a `court` as a share of the outline or another outline. `storeys` takes heights in metres or a count. `setbacks={"2":.7}` pulls the third floor in to 70%. `lift` raises the house on posts. `height` fits the whole building including the roof. Draw a roof from eave to ridge with `roof=[[0,1],[.7,.8],[1,0]]`. Each pair gives shares of `rise` and radius. Add a third number for a different radius front to back. `eaves` is the overhang in metres.
+
+Set `wall`, `frame` and `tiles` to any [made](#what-things-are-made-of) including a palette. Tint them with `color`, `trim` and `cap`. Try `age`, `broken`, `grown` or all three together with `abandoned`, from 0 to 1. The commercial rows brick, stone and glass batch repeating rooms across a face. Giving them storeys, parts or a new roof draws the floors individually.
+
+`bay` is the desired width in metres. The bays share the face evenly. Try `{"like":"balcony","side":0,"storey":1,"rhythm":2,"chance":0.7}`. Side, storey and `at` (bay) count from zero. Or use `"at":"middle"`. Give an earlier mesh by name with `{"object":"crest","size":1,"up":0.8,"out":0.15}`. It takes the shape centred and scaled to that longest side in metres. Give it a `color`. To draw a part, give `boards`. Each row is centre across from the bay middle, out from the wall, up from the sill of the floor, then width, depth and height. Across and up use shares of the bay and floor. Out and depth are metres. A seventh entry can be a colour, an eighth the lean in degrees.
+
+Give a town one `style` or a list to mix. Set `spacing` in metres or `plots` per side. Give `streets` by name in XY or XYZ. Looking along the points, `mill+` is the left bank, `mill-` the right. Use `sides=[1]` for the left alone. Change one plot with `mill+0`. On the traffic grid use `1,1/0`. A click gives the address. `town.plan()` shows the layout.
+
+Without points, use `rows` parallel streets, `radial` spokes, `winding` metres of bend or `terrace` metres of rise per row. Generated streets start at `0`. Give `ground` the name of a terrain added earlier. Otherwise add a floor or water. Set `width`, `kerb` in metres, `paving` in hex, `lamps`, `trams` or `canal` to true and `trees` to a plant name or its settings. Moving road traffic and automatic pedestrians use the traffic grid.
 
 ### Letters and pictures
 

@@ -45,7 +45,7 @@ STYLES = dict(
     stilt=dict(storeys=[2.9],lift=2,wall="wood",tiles="grass",roof="thatch",eaves=.7,parts=["window","door","balcony","column"]))
 DISTRICTS = dict(park=dict(lawn=True,plots=0),square=dict(plots=0),empty=dict(plots=0,paving="#a59a89"),
                  houses=dict(height=18),offices=dict(height=39),towers=dict(height=124))
-TOWNS = dict(city=dict(size=720,height=190),village=dict(style="timber",winding=6,spacing=15,trees="birch"),
+TOWNS = dict(city=dict(size=720,height=190,grid=True),village=dict(style="timber",winding=6,spacing=15,trees="birch"),
              small_town=dict(style="japanese",spacing=11,lamps=True,rows=3),
              old_town=dict(style="timber",spacing=9,width=4,winding=4,rows=4,lamps=True))
 
@@ -91,16 +91,22 @@ def outline(points):
     return p if x@np.roll(y,-1)>y@np.roll(x,-1) else p[::-1]
 
 
+def floors(levels,sides=4):
+    if not isinstance(levels,int): return levels
+    if sides*levels*2>750000: raise ValueError("Use fewer storeys or a simpler footprint to fit 750000 triangles")
+    return [3.2]*levels
+
+
 def house(b,r,s,xy=(0,0),turn=0,z=0):
     w,d = s["width"],s["depth"]
+    if s.get("curve",0)*2>750000: raise ValueError("Use fewer sides for curve to fit 750000 triangles")
     a = np.array([np.cos(turn),np.sin(turn)])
     axes = np.array([a,[-a[1],a[0]]])
     p = outline(s["footprint"]) if "footprint" in s else ring(s["curve"],.5,-np.pi/2)*[w,d] if s.get("curve") else np.roll(rect(w,d),1,0)
     p = p@axes
     court = s.get("court")
     inside = outline(court)@axes if isinstance(court,list) else p*float(court or 0)
-    levels = s["storeys"]
-    if isinstance(levels,int): levels = [3.2]*levels
+    levels = floors(s["storeys"],len(p))
     if not len(levels) or min(w,d,s["bay"],*levels)<=0: raise ValueError("Give positive widths, bay and storey heights")
     lift = s.get("lift",0)
     heights = np.r_[0,np.cumsum(levels)]+z+lift
@@ -110,10 +116,12 @@ def house(b,r,s,xy=(0,0),turn=0,z=0):
     def paint(color,made=None,part=TRIM):
         from .scene import Surface
         mat = Surface(made=made)
+        # The palette uses the slot which holds a panel's vertical coordinate.
+        if mat.palette and part==DOOR: part = TRIM
         return part+damage+128*(mat.matter&31),mat.palette or color
     wall,trim,cap = [paint(s[c],s[k]) for c,k in (("color","wall"),("trim","frame"),("cap","tiles"))]
     dyes = {None:trim,"cap":cap,"panel":paint(s.get("door",s["trim"]),s["frame"],DOOR),
-            "pane":(PANE+damage,"#a8d2ed"),"shop":(SHOP+damage,s["trim"]),"light":(SIGN,LIGHT),
+            "pane":(PANE+damage,"#a8d2ed"),"shop":(SHOP+damage+128*30,s["trim"]),"light":(SIGN,LIGHT),
             "cloth":(AWNING,s.get("awning","#9e402b"))}
     def strip(low,high,look):
         b.faces.append((np.stack((low,np.roll(low,-1,0),np.roll(high,-1,0),high),1),*look,b.dice))
@@ -133,6 +141,7 @@ def house(b,r,s,xy=(0,0),turn=0,z=0):
             sides = np.roll(path,-1,0)-path
             widths = np.linalg.norm(sides,axis=1)
             counts = np.maximum(1,np.rint(widths/s["bay"]).astype(int))
+            if counts.sum()>375000: raise ValueError("Increase bay to fit the scene budget of 750000 triangles")
             ix = np.repeat(np.arange(len(path)),counts)
             bay = np.arange(len(ix))-np.repeat(np.cumsum(counts)-counts,counts)
             along = norm(sides)[ix]
@@ -170,6 +179,7 @@ def house(b,r,s,xy=(0,0),turn=0,z=0):
         profile = ROOFS[profile]
     top = heights[-1]
     last = rim(p*f,top)
+    start = len(b.faces)
     for t,radius,*other in profile:
         scale = np.array([radius,other[0] if other else radius])
         edge = ((p*f@axes.T)*(1+2*s["eaves"]/np.array([w,d]))*scale)@axes
@@ -177,6 +187,8 @@ def house(b,r,s,xy=(0,0),turn=0,z=0):
         new = rim(edge,top+s["rise"]*t)
         strip(last,new,cap)
         last = new
+    if s.get("curve") and len(profile)>2:
+        b.smooth.append((start,len(b.faces),len(p)))
     if court:
         # Match unequal rings by perimeter, starting at the closest pair of corners.
         inner = np.roll(inside,-np.linalg.norm(inside-p[0],axis=1).argmin(),axis=0)
@@ -200,7 +212,7 @@ def dye(paint):
 class Blocks:
     def __init__(self,course=(),models=None):
         self.models,self.marks = models or {},[(0,0,"")]
-        self.course = course
+        self.course,self.smooth = course,[]
         self.boxes, self.faces, self.dice = [], [], .5
         self.trees, self.posts, self.grove, self.tracks = [], [], [], []
 
@@ -304,7 +316,8 @@ class Blocks:
                 self.faces.append((np.stack((u,c,v,v),1)+sign*along[:,None],TRIM,"#b6aa94",.5))
 
     def mesh(self, weather, pitch=None):
-        # Each face shares four corners. Finish carries the building's seed, the part and the weather.
+        # One exact integer per face. Low seven bits are part and weather, then five
+        # for made and four each for age, broken glass and growth.
         x,y,w,d,lo,hi,*look = np.array(self.boxes,"f4").reshape(-1,11).T
         xy = rect(2,2)[None]*np.stack((w,d),1)[:,None]*.5+np.stack((x,y),1)[:,None]
         v = np.concatenate([np.concatenate((xy,np.broadcast_to(z[:,None,None],(*xy.shape[:2],1))),2) for z in (lo,hi)],1)
@@ -336,9 +349,17 @@ class Blocks:
         panes = (kind==PANE)|(kind==DOOR)|((kind==SHOP)&(look[:,4]>SHOP))
         finish[panes,:,3:5] = [[0,0],[0,1],[1,1],[1,0]]
         finish[panes,:,3] += (2*np.flatnonzero(panes)%2048)[:,None]
-        mesh = settle(Figure(p.reshape(-1,3),np.repeat(normal,4,0),finish.reshape(-1,6),ids.astype("u4").ravel()))
-        mesh.alive = 20
+        normals = np.repeat(normal,4,0)
         offsets = np.cumsum([len(q) for q in faces])
+        for start,end,n in self.smooth:
+            lo,hi = offsets[[start+1,end]]
+            q = normal[lo:hi].reshape(-1,n,3)
+            side = norm(q+np.roll(q,1,1))
+            edge = norm(np.concatenate((side[:1],side[1:]+side[:-1],side[-1:])))
+            around = np.roll(edge,-1,1)
+            normals[4*lo:4*hi] = np.stack((edge[:-1],around[:-1],around[1:],edge[1:]),2).reshape(-1,3)
+        mesh = settle(Figure(p.reshape(-1,3),normals,finish.reshape(-1,6),ids.astype("u4").ravel()))
+        mesh.alive = 20
         stops = {}
         for boxes,patches,name in self.marks:
             if boxes<len(self.boxes): stops[6*boxes] = name
@@ -352,11 +373,23 @@ class Blocks:
 SLABS = [dict(fins=.73),dict(shift=.09),dict(curve=20),dict(rake=.81)]
 CROWNS = [dict(spire=.11),dict(spire=.21)]
 TALL = SLABS+[dict(braces=3),dict(curve=8,taper=.21)]
-HIGH = dict(width=30,depth=26,height=120,shops=True,rise=1,eaves=0,roof="flat",parts=["window","shop"])
-STYLES.update(brick=dict(HIGH,wall="brick",color="#dc9174",bay=2.75,terrace=9,wings=.4),
-              stone=dict(HIGH,wall="stone",color="#f8dfbe",bay=2.2,piers=8,crowns=CROWNS),
-              glass=dict(HIGH,wall=None,color="#377487",bay=2.15,crowns=TALL))
 STYLES = {k:{**HOME,**s} for k,s in STYLES.items()}
+HIGH = dict(width=30,depth=26,height=120,shops=True)
+STYLES.update(brick=dict(HIGH,terrace=9,wings=.4,front=dict(wall="brick",color="#dc9174",bay=2.75)),
+              stone=dict(HIGH,piers=8,crowns=CROWNS,front=dict(wall="stone",color="#f8dfbe",bay=2.2)),
+              glass=dict(HIGH,crowns=TALL,front=dict(wall=None,color="#377487",bay=2.15)))
+
+
+def design(style, height=None):
+    # Repeating shop floors fit on a single face. An explicit section takes their place.
+    s = row(STYLES,style)
+    if s.get("shops"):
+        h = height or s.get("height",120)
+        drawn = HOME.keys()-HIGH.keys()-{"color"} | {"footprint","court","curve","lift","setbacks","door","awning"}
+        if h>=12 and not s.keys() & drawn:
+            return {**HIGH,**s}
+        s = {**s.get("front",{}),"parts":["window","shop"],"roof":"flat","rise":.58,"storeys":max(1,round(h/3.7)),**s,"shops":False}
+    return {**HOME,**s}
 
 
 def building(b,r,x,y,w,d,h,style=None,color=None):
@@ -366,13 +399,15 @@ def building(b,r,x,y,w,d,h,style=None,color=None):
     brick = r.choice(["#965846","#77453a","#a47857","#684643","#965c45","#b69b7a"])
     glass = r.choice(["#3b7482","#20314b","#396181","#65493c","#22494b"])
     metal = r.choice(["#a39c92","#525c63","#776e64","#b6bdbe"])
-    if color: brick = stone = glass = color
     slim = h/max(w,d)
     low = h<43 or slim<1.12
+
     if style is None:
-        if h<21 or low: style = "brick" if h<21 or r.random()>=.5 else "stone"
-        else: style = dict(crowns=SLABS if h<72 or slim<1.9 else [*CROWNS[:1],*CROWNS,*SLABS,dict(curve=16,twist=1.5),*TALL[4:]])
+        if low: style = "brick" if h<21 or r.random()>=.5 else "stone"
+        else: style = dict(crowns=SLABS if h<72 or slim<1.9 else [*CROWNS[:1],*CROWNS,*SLABS[:3],dict(curve=16,twist=1.5),*TALL[3:]])
     s = row(STYLES,style)
+    color = color or s.get("color")
+    if color: brick = stone = glass = color
     if s.get("crowns") and not (low and s.get("piers")):
         s = {**s,**r.choice(s["crowns"])}
     if h<21 and s.get("terrace"):
@@ -472,7 +507,7 @@ def building(b,r,x,y,w,d,h,style=None,color=None):
     if rake:=s.get("rake"):
         loft(GLASS,glass,x,y,rect(w,d),rect(w,d),5,h*np.array([rake,rake,1,1]))
         for z in np.arange(9,h*.8,4): box(TRIM,metal,x,y,w+.52,d+.52,z,z+.55)
-    if fins:=s.get("fins"):
+    if fins:=s.get("fins",0 if lo>5 or s.get("rake") or s.get("braces") else 1):
         d *= fins
         box(GLASS,glass,x,y,w,d,5,h-4)
         for e in (-1,1):
@@ -482,18 +517,19 @@ def building(b,r,x,y,w,d,h,style=None,color=None):
         equipment(h,w*.62,d*.63,x,y)
 
 
-def tower(height=None,width=None,depth=None,style="glass",color=None,seed=0,models=None):
-    return raised(height,width,depth,json.dumps(style),color,seed,models or ())
+def tower(height=None,width=None,depth=None,style="glass",color=None,seed=0,models=()):
+    return raised(height,width,depth,json.dumps(style),color,seed,models if isinstance(style,dict) else ())
 
 
 @lru_cache(maxsize=32)
 def raised(height,width,depth,style,color,seed,models):
     style = json.loads(style)
-    rule = {**HOME,**row(STYLES,style)}
+    rule = design(style,height)
     w,d = width or rule["width"],depth or rule["depth"]
     h = height or rule.get("height")
     if min(w,d,h or 1)<=0: raise ValueError("Use positive building dimensions")
-    commercial = rule.get("shops") and h>=12 and min(w,d)>=8 and rule in STYLES.values()
+    commercial = rule.get("shops") and min(w,d)>=8
+    if not commercial and rule.get("shops"): rule = design(dict(rule,storeys=max(1,round(h/3.7))))
     course = tuple(np.arange(5,h-2,4*max(1,round(h/40)))) if commercial else ()
     b,r = Blocks(course,dict(models)),np.random.default_rng(seed)
     b.dice = r.uniform(.35,.92)
@@ -503,11 +539,8 @@ def raised(height,width,depth,style,color,seed,models):
         building(b,r,0,0,w,d,h,style,color)
     else:
         rule.update(width=w,depth=d,color=color or rule["color"])
-        if rule.get("shops") and h and "storeys" not in style:
-            rule["storeys"] = max(1,round(h/3.6))
         house(b,r,rule)
-        levels = rule["storeys"]
-        course = np.cumsum([3.2]*levels if isinstance(levels,int) else levels)
+        course = np.cumsum(floors(rule["storeys"]))
     mesh = b.mesh(0)
     z = mesh.positions[:,2]
     anchor = 5 if commercial else 0
@@ -544,7 +577,9 @@ def posts(pitch,weather):
 def tree(snow,settings=True):
     from .grow import plant
     rule = dict(kind=settings) if isinstance(settings,str) else settings if isinstance(settings,dict) else {}
-    return plant(**{**dict(kind="birch",height=7,branching=6,spread=.25,leaf_size=.018,seed=91),**rule,**(dict(leaf="none") if snow else {})})
+    defaults = dict(height=7,seed=91)
+    if settings is True: defaults.update(kind="birch",branching=6,spread=.25,leaf_size=.018)
+    return plant(**{**defaults,**rule,**(dict(leaf="none") if snow else {})})
 
 
 def park(b,r,x,y,width,color):
@@ -592,6 +627,28 @@ def block(b,r,x,y,pitch,h,empty,address,lots=None,style=None,color=None,height=N
         return
     h = height or h
     n = plots or (1 if h>78 and width<55 else 2)
+    if n*n*12>750000: raise ValueError("Use fewer plots per block to fit 750000 triangles")
+    def lot(b,r,edit):
+        look = edit.get("style",style)
+        if isinstance(look,list): look = look[r.integers(len(look))]
+        tint = edit.get("color",color)
+        if edit.get("plots")==0: return False
+        b.dice = r.uniform(.35,.92)
+        high = edit.get("height",height)
+        rule = design(look,high) if look is not None else None
+        if rule is not None and not rule.get("shops"):
+            if tint: rule["color"] = tint
+            if high:
+                levels = np.array(floors(rule["storeys"]))
+                rule["storeys"] = levels*high/levels.sum()
+            house(b,r,rule,(u,v),np.pi if j else 0,.16)
+            return False
+        b.box(SHOP,r.choice(["#795a45","#a19787","#665751","#555660"]),u,v,a-.12,a-.12,.16,4.84)
+        b.box(TRIM,IRON,u,v,a+.08,a+.08,4.84,5)
+        z = max(11,edit.get("height",h)*(1 if i==j==0 else r.uniform(.38,1.04)))
+        building(b,r,u,v,a-r.uniform(.6,2),a-r.uniform(.6,2),z,look,tint)
+        return True
+    fronts = set()
     for i in range(n):
         for j in range(n):
             u,v = x+width*((i+.5)/n-.5),y+width*((j+.5)/n-.5)
@@ -599,25 +656,13 @@ def block(b,r,x,y,pitch,h,empty,address,lots=None,style=None,color=None,height=N
             key = f"{address}/{i*n+j}"
             b.mark(key)
             edit = (lots or {}).pop(key,{})
-            look = edit.get("style",style)
-            tint = edit.get("color",color)
-            if edit.get("plots")==0: continue
-            b.dice = r.uniform(.35,.92)
-            if look is not None and not row(STYLES,look).get("shops"):
-                rule = {**HOME,**row(STYLES,look)}
-                if tint: rule["color"] = tint
-                if high:=edit.get("height",height):
-                    floors = rule["storeys"]
-                    levels = np.array([3]*floors if isinstance(floors,int) else floors)
-                    rule["storeys"] = levels*high/levels.sum()
-                house(b,r,rule,(u,v),np.pi if j else 0,.16)
-                continue
-            box(SHOP,r.choice(["#795a45","#a19787","#665751","#555660"]),u,v,a-.12,a-.12,.16,4.84)
-            box(TRIM,IRON,u,v,a+.08,a+.08,4.84,5)
-            z = max(11,edit.get("height",h)*(1 if i==j==0 else r.uniform(.38,1.04)))
-            building(b,r,u,v,a-r.uniform(.6,2),a-r.uniform(.6,2),z,look,tint)
+            local = r
+            if edit:
+                local = np.random.default_rng(edit["seed"]) if "seed" in edit else deepcopy(r)
+                lot(Blocks(models=b.models),r,{})
+            if lot(b,local,edit): fronts.add((i,j))
     b.mark(address)
-    if style is not None and not row(STYLES,style).get("shops"): return
+    if not fronts: return
     for e in (-1,1):
         for flip in (False,True):
             shops = n*round((width/n-.12)/6)
@@ -625,7 +670,8 @@ def block(b,r,x,y,pitch,h,empty,address,lots=None,style=None,color=None,height=N
                 if r.random()<.56:
                     v = e*(width/2+.8)
                     paint = r.choice(["#7b2022","#175450","#292f42","#dfa349","#e9d7b6"])
-                    if i>=shops: continue
+                    bank,k = (0 if e<0 else n-1),i*n//max(shops,1)
+                    if i>=shops or ((bank,k) if flip else (k,bank)) not in fronts: continue
                     u = (i+.5)*width/shops-width/2
                     span = width/shops-.31
                     a,c = (v+e*.86,u) if flip else (u,v+e*.86)
@@ -803,6 +849,9 @@ def district(value):
 def city(size=None,height=None,seed=0,traffic=1,wet=False,snow=False,square=False,blocks=None,town=None,ground=None,models=()):
     rule = row(TOWNS,town)
     if isinstance(town,dict) and not rule: rule["rows"] = 1
+    if {"streets","radial","rows","winding","canal","ground","trams","terrace"} & rule.keys():
+        rule.pop("grid",None)
+    if not rule and not blocks: models = ()
     size = size or rule.get("size",120 if town is not None else 720)
     return streets(size,height or rule.get("height",190),seed,traffic,wet,snow,square,json.dumps(blocks or {}),json.dumps(rule),ground,models)
 
@@ -829,7 +878,10 @@ def plots(b,s,lines,edits,ground,seed):
     if ground:
         mesh,offset,matrix = ground
         floor = Footing((mesh,np.array(offset),np.array(matrix).reshape(3,3)),[0]*3,np.eye(3),1,np.eye(3),np.zeros(3),1)
-    sites,occupied = {},[]
+    sites,occupied,crossings = {},[],{}
+    for name,points in lines.items():
+        q = np.array(points)[:,:2]
+        crossings[name] = np.concatenate([np.linspace(a,c,2+int(np.linalg.norm(a-c)/width)) for a,c in zip(q,q[1:])])
     styles = s.get("style",{})
     if not isinstance(styles,list): styles = [styles]
     for i,(name,points) in enumerate(lines.items()):
@@ -853,8 +905,9 @@ def plots(b,s,lines,edits,ground,seed):
         half = width/2
         canal = s.get("canal")
         cuts = np.linspace(-half,half,1+int(np.ceil(width/.5)) if ground else 2)
+        level = .018 if canal else .098
         for a,c in zip(cuts,cuts[1:]):
-            band(edge(a,.098),edge(c,.098),s.get("paving","#205565" if canal else "#a99986"),WATER if canal else ROOF)
+            band(edge(a,level),edge(c,level),s.get("paving","#205565" if canal else "#a99986"),WATER if canal else ROOF)
         if s.get("trams"):
             for k in (-.74,.74): band(edge(k-.047,.109),edge(k+.047,.109),IRON)
             b.tracks.append((samples,edge(0,.11)))
@@ -870,6 +923,7 @@ def plots(b,s,lines,edits,ground,seed):
             fields = district(edits.pop(block,{}))
             sites[block] = (path[len(path)//2].tolist(),length)
             lots = fields.get("plots",count)
+            if lots*8>750000: raise ValueError("Use fewer plots or wider spacing to fit 750000 triangles")
             for j in range(lots):
                 address = f"{block}{j}"
                 change = {**fields,**district(edits.pop(address,{}))}
@@ -881,14 +935,16 @@ def plots(b,s,lines,edits,ground,seed):
                 mid = (1-f)*path[k-1]+f*path[k]
                 away = sign*norm((1-f)*left[k-1]+f*left[k])
                 u = away[::-1]*[1,-1]
-                rule = {**HOME,**row(STYLES,change.get("style",styles[r.integers(len(styles))]))}
+                style = change.get("style",styles[r.integers(len(styles))])
+                rule = row(STYLES,style)
+                if rule.get("shops"): rule = design({"parts":["window","shop"],**rule},change.get("height",s.get("height",14)))
+                rule = {**HOME,**rule}
                 variation = s.get("variation",.17)
                 scale = r.uniform(1-variation,1+variation,3)
                 w = rule["width"] = min(length/lots*.92,rule["width"]*scale[0])
                 d = rule["depth"] = rule["depth"]*scale[1]
                 height = change.get("height",s.get("height"))
-                levels = rule["storeys"]
-                if isinstance(levels,int): levels = [3.2]*levels
+                levels = floors(rule["storeys"])
                 rule["storeys"] = np.array(levels)*((height/sum(levels)) if height else scale[2])
                 if s.get("colors"): rule["color"] = r.choice(s["colors"])
                 rule["color"] = change.get("color",rule["color"])
@@ -896,8 +952,8 @@ def plots(b,s,lines,edits,ground,seed):
                 center = mid[:2]+away*(half+walk+d*.5+.24)
                 axes = np.array([u,away])
                 corners = rect(w,d)@axes+center
-                if any((np.abs((np.array(other)[:,:2]-center)@axes.T)<[w*.5+half,d*.5+half]).all(1).any()
-                       for road,other in lines.items() if road!=name): continue
+                if any((np.abs((other-center)@axes.T)<[w*.5+half,d*.5+half]).all(1).any()
+                       for road,other in crossings.items() if road!=name): continue
                 if any((np.abs((center-c)@axes.T)<[w*.5+old*.5,d*.5+deep*.5]).all()
                        for c,old,deep in occupied): continue
                 occupied.append((center,w,d))
@@ -927,7 +983,8 @@ def streets(size,height,seed,traffic,wet,snow,square,changes,settlement,ground,m
     if not 0<=traffic<=2: raise ValueError("Use traffic from 0 to 2")
     r = np.random.default_rng(seed)
     b = Blocks(models=dict(models))
-    lines = paths(size,s) if s.keys()-{"size","height"} else None
+    lines = paths(size,s) if s and not s.get("grid") else None
+    if lines is not None and not lines: raise ValueError("Give a street with two points, or rows=1")
     if lines:
         sites = plots(b,s,lines,edits,ground,seed)
         pitch,roads,centers = s.get("spacing",11),[],{}
@@ -946,7 +1003,7 @@ def streets(size,height,seed,traffic,wet,snow,square,changes,settlement,ground,m
                 radius = np.hypot(x,y)/size
                 h = max(12,min(height,height*r.uniform(.24,1.12)*np.exp(-6.1*radius**2)))
                 address = f"{i},{j}"
-                change = district(edits.pop(address,{}))
+                change = {**{k:s[k] for k in ("style","plots","paving") if k in s},**district(edits.pop(address,{}))}
                 lots = {k:district(edits.pop(k)) for k in list(edits) if k.startswith(address+"/")}
                 local = r
                 if change or lots:
@@ -962,15 +1019,14 @@ def streets(size,height,seed,traffic,wet,snow,square,changes,settlement,ground,m
     mesh.addresses = list(json.loads(changes))
     mesh.names = {k:v["name"] for k,v in json.loads(changes).items() if isinstance(v,dict) and "name" in v}
     mesh.street = []
-    for name,places,model in (("trees",b.trees,None),("grove",b.grove,None),("posts",b.posts,None)):
-        if not places:
+    for name,places in (("trees",b.trees),("grove",b.grove),("posts",b.posts)):
+        if not places or not s.get("lamps" if name=="posts" else "trees",True):
             continue
         model = posts(pitch,weather) if name=="posts" else tree(snow,s.get("trees",True))
         a = np.asarray(places)
         size_ = a[:,4] if name!="posts" else 1
         data = np.zeros((len(a),4))
         if name!="posts":
-            # A park tree is twice the size of the saplings at the kerb.
             data[:,0] = a[:,5]
         else:
             data[:,0] = abs(np.sin(a[:,3]))

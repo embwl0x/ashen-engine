@@ -2482,6 +2482,11 @@ inline void citySurface(CoreVaryings in, constant CoreView &view, float3 n, floa
         return;
     }
     base *= wear;
+    if (part==6 && n.z>0.f && (in.masonry>>7)) {
+        if (snow) base = mix(base,float3(.79f,.86f,.95f),smoothstep(.12f,.56f,n.z+.18f*(grain-.5f)));
+        aglow = base*night*cool*.042f;
+        return;
+    }
     if (part==1 || n.z>.6f || part==7) {
         if (part==5) base = mix(base,float3(.045f,.070f,.081f),.73f);
         float2 tile = q.xy/(part==1 ? 1.48f : 3.47f);
@@ -3146,7 +3151,7 @@ fragment CoreSurfaceResult coreSurface(CoreVaryings in [[stage_in]],
         n = reliefNormal(n,px,py,slope(.026f*coreGrain(water)+.009f*coreGrain(water*3.f)));
         roughness = .13f;
         base = in.albedo*(.55f+.63f*coreGrain(water));
-    } else if (recipeID>0 && footprint<.42f) {
+    } else if (recipeID>0 && recipeID<30 && footprint<.42f) {
         float age = float((in.masonry>>12)&15)/15.f;
         Matter skin = coreMatter(recipeID,in.local,footprint,data,age,0.f);
         float close = 1.f-smoothstep(.14f,.42f,footprint);
