@@ -240,6 +240,32 @@ vec3 lampLight(CoreLamp lamp, vec3 way, float far2) {
     return lamp.energy.rgb * (inside / max(.01, far2));
 }
 
+// What the signs, windows and lamps of a town throw on a place. Every cell of its plan names the dozen that count for it
+// most, so a street costs the same however many there are. They fade out before the cell where they are left out.
+vec3 townLamps(vec3 p, vec3 n) {
+    int at = int(view.adaptation.z);
+    if (at <= 0) return vec3(0.0);
+    vec4 plan = skyRow(at-1); // corner, cells to a metre, cells a side
+    vec2 c = floor((p.xy - plan.xy) * plan.z);
+    if (min(c.x, c.y) < 0.0 || max(c.x, c.y) >= plan.w) return vec3(0.0);
+    int cell = at + 3 * int(c.x + c.y * plan.w), first = at + 3 * int(plan.w * plan.w);
+    vec3 sum = vec3(0.0);
+    for (int k = 0; k < 12; ++k) {
+        int i = int(skyRow(cell + k / 4)[k % 4]);
+        if (i < 0) break;
+        i = first + 4 * i;
+        CoreLamp lamp = CoreLamp(skyRow(i), skyRow(i+1), skyRow(i+2), skyRow(i+3));
+        float far2;
+        vec3 d = lampPoint(lamp, p, .5, .5, far2) - p;
+        float d2 = dot(d, d), near = saturate(1.0 - d2 / 324.0);
+        d *= inversesqrt(max(1e-8, d2));
+        // No shadow is looked up. A window sends its light to the side it looks to.
+        if (lamp.aim.w <= -1.0 && dot(lamp.aim.xyz, lamp.aim.xyz) > 0.0) near *= smoothstep(-.1, .3, -dot(d, lamp.aim.xyz));
+        sum += lampLight(lamp, d, far2 + lamp.from.w * lamp.from.w) * (saturate(dot(n, d)) * near * near);
+    }
+    return sum;
+}
+
 // The place on a lamp that a shiny surface shows best, from `p` along the mirrored
 // ray. `gain` keeps a wide lamp from shining brighter than it is.
 vec3 lampGlint(CoreLamp lamp, vec3 p, vec3 r, float wide, out float gain) {
@@ -315,6 +341,11 @@ vec3 figureSurface(inout vec3 albedo, vec3 finish, vec3 n, vec3 v, vec3 light,
         diffuse = vec3(saturate((dot(round_,light)+.55)/1.55)*(.45+.55*across));
         spec = .03*sqrt(base)*pow(across,24.0);
         extra = base*.2*rim;
+    } else if (part == 21) {
+        // Horn, beak, claw and hoof: the lie's length says how far from the root, dull there and polished at the tip.
+        float worn = saturate((length(vec3(finish.xy, (finish.z+21.0)*2.5))-.002)/.006);
+        diffuse = saturate((nl+.15)/1.15) + vec3(.34,.2,.1)*saturate(.35-nl);
+        spec = vec3(mix(.02,.06,worn)*pow(nh, mix(12.0,45.0,worn)));
     } else if (part >= 13 && part <= 18) {
         // Skin under a coat: soft light, the satin of a short lie, or the shine of bare wet leather.
         float shown = step(1e-4, length(finish.xy));
@@ -1044,6 +1075,12 @@ void citySurface(vec3 n, vec3 v, inout vec3 base, inout vec3 aglow, inout float 
     int code = int(round(abs(vData.w)*128.0)), part = code % 16;
     bool wet = (code & 16) != 0, snow = (code & 32) != 0;
     base = vAlbedo;
+    if (part == 2) {
+        // A room behind glass brings its own light, worked out where it was built.
+        aglow = base*vFinish.x*vec3((ivec3(round(vFinish.y))>>ivec3(0,5,10))&31)*(view.daylight.z*(.27+.73*night)/31.0);
+        crease = 0.0; rough = .7;
+        return;
+    }
     if (part == VEHICLE) {
         if (shining == 1) {
             float beyond = abs(q.y)-(vData.x > 1.5 ? 6.0 : 2.35);
@@ -1642,6 +1679,7 @@ void main() {
 #if ASHEN_CITY
     if (view.daylight.x>0.0) aglow *= mix(.24,1.0,smoothstep(.17,.85,max(aglow.r,max(aglow.g,aglow.b))));
 #endif
+    if (!unlit) direct += townLamps(p, n) * (smoke ? base * .23 : saturate(base) * (1.0 - metalness) * (1.0 - transmission));
     direct += emission * base + aglow;
 #if ASHEN_NATURE
     if (natOcean) direct += natureCrestLight(light, v, emitter.energy, lit, natFoam, natCrest);

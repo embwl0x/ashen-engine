@@ -52,7 +52,9 @@ def lift(x,y,r,rng):
     z = .52+.4*rock(u*.74,v*.63)
     for k in range(7):
         slip = rock(u*1.38,v*.85)
-        z += (.46**k)*(.41-abs(slip))*(1 if not k else r["rough"]*1.3)
+        # A fold narrower than two cells of the survey would only comb the slopes it cannot show.
+        cell = np.maximum(*(np.hypot(np.gradient(u,axis=i),np.gradient(v,axis=i)) for i in (0,1)))
+        z += (.46**k)*(.41-abs(slip))*(1 if not k else r["rough"]*1.3)*np.clip(2-2*cell,0,1)
         u,v = 1.82*u+.71*v+.13*slip,1.82*v-.71*u
     return (.02+np.maximum(0,z)**1.24)*r["relief"],bend
 
@@ -82,7 +84,8 @@ def drain(z):
 
 class Land(Figure):
     @lru_cache(maxsize=48)
-    def grove(self,index,route):
+    def grove(self,index,route,free=None):
+        """The plants of one kind round a flight, as groups of copies: single ones near it, and further off whole stands."""
         from .grow import plant, debris
         from .swarm import Swarm, turns
         from scipy.spatial import cKDTree
@@ -96,12 +99,12 @@ class Land(Figure):
         # the nearest station plants a given foot. Halve the rate in each dimension.
         density = piece.get("density",.024 if not index else .63/h**2)
         if density<0: raise ValueError("Use density=0 or a positive number of plants per square metre")
-        if not density or "shore" in piece and self.water is None: return Swarm(tree,[])
+        if not density or "shore" in piece and self.water is None: return []
         pitch = 1/np.sqrt(density)
         route,sites = np.asarray(self.route or route,float),[]
         span = pitch*self.lens*(42 if not index else 18)
         n = max(1,int(4*(span/pitch)**2))
-        for k in range(max(1,int(np.ceil(np.log2(h*(23 if not index else 7)/pitch))))):
+        for k in range(max(1,int(np.ceil(np.log2(h*(23 if not index else 45 if spec.get("fill") else 7)/pitch))))):
             radius = span*2**k
             stations = [route[0]]
             for a,b in zip(route,route[1:]):
@@ -116,16 +119,43 @@ class Land(Figure):
             q = np.column_stack((xy,sampler(self.axes,*xy.T)[0](self.positions[:,2])))
             d,j = cKDTree(stations).query(q)
             sites.append(q[(d<radius)&(d>=radius*.5 if k else True)&(j==np.arange(len(q))//n)])
-        if not sites: return Swarm(tree,[])
-        p = np.vstack(sites)
-        site,z = self.at(*p[:,:2].T),p[:,2]
+        if not sites: return []
+        p,ring = np.vstack(sites),np.repeat(np.arange(len(sites)),list(map(len,sites)))
+        def bears(p):
+            """What a foot stands on, and whether this plant may stand there."""
+            site = self.at(*p[:,:2].T)
+            lo,hi = piece.get("slope",(0,39))
+            good = (site["slope"]>=lo)&(site["slope"]<=hi)&site["solid"]
+            if self.water is not None:
+                above = p[:,2]-sampler(self.axes,*p[:,:2].T)[0](self.water)
+                a,b = piece.get("shore",(.034,np.inf))
+                good &= (above>=a)&(above<=b)
+            return site,good if free is None else good&free(p)
+        lean = np.zeros((len(p),2),"f4")
+        if tree.cuts[0] or spec.get("fill"):
+            # A foot further off speaks for four times as many trees at each ring, and stands for all of them on the plane
+            # through its ground. Where the ground bends more than that, or some of it bears none, four smaller stands do.
+            done = [(p[ring==0],lean[ring==0],ring[ring==0])]
+            left = p[ring>0],ring[ring>0],np.maximum(0,ring[ring>0]-2)
+            while len(left[0]):
+                q,k,last = left
+                wide = pitch*2.**k[:,None]
+                rim = np.repeat(q,4,axis=0)
+                rim[:,:2] += (wide[:,None]*np.array([[1,0],[-1,0],[0,1],[0,-1]])).reshape(-1,2)
+                rim[:,2] = sampler(self.axes,*rim[:,:2].T)[0](self.positions[:,2])
+                edge = rim[:,2].reshape(-1,4)
+                fit = bears(rim)[1].reshape(-1,4).all(1)&(np.abs(edge.reshape(-1,2,2).mean(2)-q[:,2:]).max(1)<.1*wide[:,0])
+                done.append((q[fit],(edge[:,::2]-edge[:,1::2])[fit]/(2*wide[fit]),k[fit]))
+                go = ~fit&(k>last)                               # smaller than this one would not see it from there
+                q,k,last = np.repeat(q[go],4,axis=0),np.repeat(k[go],4)-1,np.repeat(last[go],4)
+                q[:,:2] += rng.normal(0,.4,(len(q),2))*pitch*2.**(k+1)[:,None]
+                q[:,2] = sampler(self.axes,*q[:,:2].T)[0](self.positions[:,2])
+                done.append((q[k==0],np.zeros((np.sum(k==0),2),"f4"),k[k==0]))
+                left = q[k>0],k[k>0],last[k>0]
+            p,lean,ring = (np.concatenate(v) for v in zip(*done))
+        else: ring = np.zeros(len(p),int)
+        (site,keep),z = bears(p),p[:,2]
         wet,grade = site["dampness"],site["slope"]
-        lo,hi = piece.get("slope",(0,39))
-        keep = (grade>=lo)&(grade<=hi)&site["solid"]
-        if self.water is not None:
-            above = z-sampler(self.axes,*p[:,:2].T)[0](self.water)
-            a,b = piece.get("shore",(.034,np.inf))
-            keep &= (above>=a)&(above<=b)
         high = np.clip((self.line-z)/max(h,.42*self.line),0,1) if not index else 1
         if not index: keep &= z>(self.sea or 0)+h*.21
         patch = habitat(p,piece.get("patch",None if index else 2*h),self.seed+index,self.trail,None,piece.get("damp"),wet,None,None,.68)
@@ -135,7 +165,7 @@ class Land(Figure):
         turn = turns([0,0,1],yaw)
         if spec.get("fill"):
             scale = np.column_stack((scale,scale,scale))
-            scale[:,:2] *= np.clip(cKDTree(route).query(p)[0][:,None]/(pitch*self.lens*18),1,2.6)
+            scale[:,:2] *= np.where(ring>0,1,np.clip(cKDTree(route).query(p)[0]/(pitch*self.lens*18),1,2.6))[:,None]
             if self.trail: scale[:,2] *= np.clip(distance_to(self.trail,p)-.35,.12,1)
         elif spec.get("body",{}).get("fractures"):
             # The largest fragments roll furthest. Three feet give a resting plane even across a crease.
@@ -163,18 +193,31 @@ class Land(Figure):
             p[keep,2] = np.minimum(foot[:,2],z.mean(1))-h*scale[keep]*(.09+.32*site["soil"][keep])
         tint = rng.uniform(.62,1.16,keep.sum())
         if spec.get("body",{}).get("fractures"): tint *= 1-.51*wet[keep]
-        many = Swarm(tree,p[keep],turn,scale[keep],color=tint[:,None]*np.ones(3))
-        many.ids,many.view = np.arange(many.count),{}
-        many.nearest = cKDTree(route).query(p[keep]+many.records[:,2:12:4]*h*.5)[0]
-        return many
+        groups = []
+        for k in range(ring.max(initial=0)+1):
+            pick = ring[keep]==k
+            if not pick.any(): continue
+            many = Swarm(tree,p[keep][pick],turn[pick],scale[keep][pick],color=tint[pick,None]*np.ones(3))
+            if k:
+                # Upright trees on a slope: the plane they stand on leans, and they do not.
+                slant = np.tile(np.eye(3,dtype="f4"),(many.count,1,1))
+                slant[:,2,:2] = lean[keep][pick]
+                many.stand,many.pitch = k,float(pitch)
+                many.placed(slant@many.records[:,:12].reshape(-1,3,4)[:,:,:3],np.eye(4))
+                many.reach = many.reach+1.6*pitch*2**k
+            many.ids,many.view = np.arange(many.count),{}
+            many.nearest = cKDTree(route).query(p[keep][pick]+many.records[:,2:12:4]*h*.5)[0]
+            groups.append(many)
+        return groups
 
     def at(self,x,y):
-        """Height in metres, slope in degrees, normal, soil, dampness and log upstream area."""
+        """Height in metres, the same or the water over it as top, slope in degrees, normal, soil, dampness and log upstream area."""
         sample,solid = sampler(self.axes,x,y)
         n = norm(xyz(*map(sample,self.normals.T)))
         z = sample(self.positions[:,2])
         if self.bottom is not None: solid = solid & (z>sample(self.bottom))
-        return dict(height=z,solid=solid,normal=n,slope=np.degrees(np.arccos(n[...,2].clip(-1,1))),
+        top = z if self.water is None else np.maximum(z,sample(self.water))
+        return dict(height=z,top=top,solid=solid,normal=n,slope=np.degrees(np.arccos(n[...,2].clip(-1,1))),
                     dampness=sample(self.wet),flow=sample(self.flow),soil=sample(self.soil))
 
 
@@ -191,7 +234,32 @@ def land(kind="alps",*,eye=(0,0,0),pixels=1080,fov=45,seed=0,fn=None,picture=Non
         picture = a.shape,a.tobytes()
     if "route" in r and (not len(r["route"]) or any(len(p)!=3 for p in r["route"])): raise ValueError("Give route in XYZ metres, such as [[0,-5,2],[0,4,2]]")
     if solid: r.setdefault("base",0)
+    if "grass" not in fields: r["grass"] = grown_over(json.dumps(r["underfoot"]),r["grass"])
     return survey(json.dumps(r),seed,n,tuple(r.get("center",eye[:2])),fn,picture)
+
+
+@lru_cache(maxsize=16)
+def grown_over(plants, earth):
+    """The colour of earth under what grows on it, as an eye far above the blades sees the two."""
+    from .grow import plant
+    leaves = []
+    for piece in json.loads(plants):
+        if not isinstance(piece,dict) or "plant" not in piece: piece = dict(plant=piece)
+        if "shore" in piece or "slope" in piece: continue
+        tuft = plant(piece["plant"],seed=0)
+        spec = tuft.rule[2]
+        if spec.get("body",{}).get("fractures") or not tuft.corners.size: continue
+        a,b,c = tuft.positions[tuft.corners.reshape(-1,3)].transpose(1,0,2)
+        area = np.linalg.norm(np.cross(b-a,c-a),axis=1)*.5
+        dye = (tuft.surface[tuft.corners[::3],:3]*area[:,None]).sum(0)/max(1e-9,area.sum())
+        leaves.append((area.sum()*piece.get("density",.63/spec.get("height",3)**2),dye))
+    if not leaves: return earth
+    whole = sum(a for a,_ in leaves)
+    dye = sum(a*c for a,c in leaves)/whole
+    # Half of a leaf's face turns away, and what lies between the blades is in their shade.
+    hidden = 1-np.exp(-.5*whole)
+    dye = pigment(earth)*(1-hidden)+dye*hidden*.8
+    return "#"+"".join(f"{round(255*(12.92*v if v<.0031308 else 1.055*v**(1/2.4)-.055)):02x}" for v in dye.clip(0,1).tolist())
 
 
 @lru_cache(maxsize=4)
@@ -294,8 +362,12 @@ def survey(key,seed,n,center,fn,picture):
     if water is not None: wet = np.maximum(wet,np.clip(1-(z-water)*2.3,0,1))
     soil = np.clip(5.7*(normal[:,:,2]-.79)+bank*.23,0,1)
     if water is not None: soil *= np.clip((z-water)*4,0,1)
+    # Waves wash the earth off a shore and leave the stones.
+    if sea is not None: soil *= np.clip((z-sea-.5-.6*np.clip(fault,-.8,1))/1.3,0,1)
     line = max(1,scale*.093)
-    wood = np.clip((r["trees"]-z)/line+.36*bend+wet,0,1)*soil*np.clip((z-3)/19,0,1)
+    # By a lake or the sea the trees come down to where the ground floods, further in one bay than in the next.
+    dry = np.clip((z-3)/19,0,1) if sea is None else np.clip((z-sea-.7-.9*np.maximum(0,bend+.5*fault))/1.6,0,1)
+    wood = np.clip((r["trees"]-z)/line+.36*bend+wet,0,1)*soil*dry
     if not r["forest"]: wood.fill(0)
     if trail:=r.get("trail"):
         worn = np.clip(1.4-distance_to(trail,xyz(x,y,z).reshape(-1,3)).reshape(z.shape),0,1)

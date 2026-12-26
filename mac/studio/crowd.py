@@ -510,7 +510,7 @@ def strolling(mesh,density,seed,cold,wind):
     centres = posts.records[::4,3:12:4]
     pitch = round((mesh.size-16)/np.sqrt(len(centres)),5)
     rng = np.random.default_rng(seed+58)
-    n = max(1,round(len(centres)*pitch*.39*density))
+    n = max(1,round(len(centres)*pitch*min(.39*density,2.6)))         # no more than have room to walk
     which = np.arange(n)%len(centres)
     rng.shuffle(which)
     offset = centres[which].copy()

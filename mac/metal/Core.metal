@@ -1221,7 +1221,7 @@ vertex CoreVaryings coreGeometry(uint i [[vertex_id]], uint id [[instance_id]],
     at = strandPoint(o,i,view,normal);
 #elif ASHEN_LIFE == 5
     // A coat is skin and strands in one mesh: finish.z -19 marks a strand, and its finish.x the skin it grows from.
-    const bool strand = o.surface && float3(o.surface[2*i+1]).z < -18.5f;
+    const bool strand = o.surface && abs(float3(o.surface[2*i+1]).z+19.f) < .5f;
     if (strand) at = strandPoint(o,i,view,normal);
 #endif
 #if ASHEN_RT
@@ -2033,6 +2033,7 @@ inline float3 hitLight(CoreMet hit, CoreHit surface, float3 wp, float3 normal, f
         int part = int(round(abs(o.surface[2*surface.corner.x+1].z)*128.f))%16;
         float night = cityNight(view);
         if (part==8 || part==9) shine = surface.albedo*(part==8 ? 2.5f : 1.2f)*(.09f+night);
+        if (part==2) shine = surface.albedo*finish.x*float3(int3(round(finish.y))>>int3(0,5,10)&31)*(view.world.w*(.27f+.73f*night)/31.f);
         if ((part==3 || part==15) && abs(normal.z)<.6f) {
             uint3 i = surface.corner;
             float2 uv = hit.triangle_barycentric_coord;
@@ -2830,13 +2831,17 @@ inline float3 living(CoreVaryings in, float3 n, float3 v, float3 p, thread float
 // metres, z's fraction holding the third part, and the whole of z how broad a piece is: 13 a thread of fur to
 // 18 a scale. Near, the skin shows overlapping tufts, feathers or scales along the lie with darker partings
 // between, far off their mean, and the sheen follows the lie at every distance. A strand (19) is lit the same way.
+// Horn (21) holds in the lie the way it grew and, as its length, how far from the root: layers along the growth
+// with rings across it, dull at the root and polished at the tip, and light gets a little way in.
 inline float3 living(CoreVaryings in, float3 n, float3 v, float3 p, thread float3 &base, float3 fill, float emitter, constant CoreView &view
 #if ASHEN_RT
                      , CoreWorld sceneAS, const device CoreObject *mesh, CoreShadow shadow
 #endif
                      ) {
-    const bool strand = in.finish.z < -18.5f;
+    const bool strand = abs(in.finish.z+19.f) < .5f;
     const int level = strand ? 0 : int(round(-in.finish.z))-13;
+    const bool horn = level == 8;
+    float worn = 0.f;
     const float broad = float(level)*.2f;
     float3 T = strand ? normalize(in.rest) : float3(0), m = n;
     float L = strand ? .02f : 0.f;
@@ -2844,7 +2849,12 @@ inline float3 living(CoreVaryings in, float3 n, float3 v, float3 p, thread float
     if (!strand) {
         const float3 lie = float3(in.finish.xy,(in.finish.z+13.f+float(level))*2.5f);
         L = length(lie);
-        if (L > 1e-4f) {
+        if (horn) {
+            const float3 d = lie/max(L,1e-6f);
+            const float fade = 1.f-smoothstep(.0008f,.003f,length(fwidth(in.rest)));
+            worn = saturate((L-.002f)/.006f); L = 0.f;
+            base *= 1.f+fade*(.5f*(coreGrain((in.rest-d*(dot(in.rest,d)*.95f))*650.f)-.5f)+.3f*(coreGrain(d*(dot(in.rest,d)*380.f))-.5f)+.34f*(coreGrain(d*(dot(in.rest,d)*120.f))-.5f));
+        } else if (L > 1e-4f) {
             const float3 d = lie/L;
             // The lie at rest, taken to where the skin is now by how both run over the screen.
             const float a = dot(rx,rx), b = dot(rx,ry), c = dot(ry,ry), u = dot(d,rx), w = dot(d,ry), det = max(a*c-b*b,1e-30f);
@@ -2882,10 +2892,10 @@ inline float3 living(CoreVaryings in, float3 n, float3 v, float3 p, thread float
         }
     }
     // Bare wet leather, a nose, is pebbled.
-    if (!strand && L <= 1e-4f && level > 2) {
+    if (!strand && !horn && L <= 1e-4f && level > 2) {
         // Little plates a few millimetres across. A regular wave would read as weaving.
-        const float3 q = in.rest*520.f;
-        m = normalize(n+.7f*(float3(coreGrain(q),coreGrain(q+19.f),coreGrain(q+43.f))-.5f)*(1.f-smoothstep(.0008f,.003f,length(fwidth(in.rest)))));
+        const float3 q = in.rest*720.f;
+        m = normalize(n+.5f*(float3(coreGrain(q),coreGrain(q+19.f),coreGrain(q+43.f))-.5f)*(1.f-smoothstep(.0008f,.003f,length(fwidth(in.rest)))));
     }
     const float coat = smoothstep(.0001f,.002f,L), sleek = 1.f-smoothstep(.006f,.04f,L), scale = smoothstep(.65f,.95f,broad);
     const float nv = max(dot(m,v),.02f), rim = pow(1.f-saturate(dot(m,v)),3.f);
@@ -2904,6 +2914,7 @@ inline float3 living(CoreVaryings in, float3 n, float3 v, float3 p, thread float
         const float3 l = a.direction, h = normalize(v+l);
         const float nl = dot(m,l), soft = saturate((nl+.34f*coat)/(1.f+.34f*coat));
         float3 give = base*soft;
+        if (horn) give += base*float3(.34f,.2f,.1f)*saturate(.35f-nl);
         if (strand) give = base*saturate((dot(n,l)+.55f)/1.55f)*(.45f+.55f*sqrt(saturate(1.f-dot(T,l)*dot(T,l))));
         float3 shine = 0.f;
         if (coat > 0.f) {
@@ -2915,7 +2926,7 @@ inline float3 living(CoreVaryings in, float3 n, float3 v, float3 p, thread float
             give += base*rim*.25f*saturate(dot(n,l)+.6f)*coat*(1.f-scale);
         }
         // Bare skin: a nose or a lip, the wetter the broader.
-        shine += (1.f-coat)*(.028f+.972f*pow(1.f-saturate(dot(v,h)),5.f))*lobe(saturate(dot(m,h)),nv,max(nl,.02f),.5f-.07f*float(level))*saturate(nl);
+        shine += (1.f-coat)*(.028f+.972f*pow(1.f-saturate(dot(v,h)),5.f))*lobe(saturate(dot(m,h)),nv,max(nl,.02f),horn ? mix(.55f,.28f,worn) : .5f-.07f*float(level))*saturate(nl);
         all += a.light*(give+shine)/float(looks);
     }
     return all;
@@ -3024,6 +3035,12 @@ WHOLE inline void citySurface(CoreVaryings in, constant CoreView &view, float3 n
     int code = int(round(in.finish.z*128.f)), part = code%16;
     bool wet = code&16, snow = code&32;
     base = in.albedo;
+    if (part==2) {
+        // A room behind glass brings its own light, worked out where it was built.
+        aglow = base*in.finish.x*float3(int3(round(in.finish.y))>>int3(0,5,10)&31)*(view.world.w*(.27f+.73f*night)/31.f);   // the eye is used to the street by day
+        crease = 0.f; rough = .7f;
+        return;
+    }
     if (part==13) {
 #if ASHEN_SHINING
         float beyond = abs(q.y)-(in.data.x>1.5f ? 6.f : 2.35f);
@@ -3180,7 +3197,8 @@ WHOLE inline void citySurface(CoreVaryings in, constant CoreView &view, float3 n
         if (snow) base = mix(base,float3(.59f,.62f,.66f),smoothstep(.51f,.89f,.50f*patch+.18f*grain+.38f*smoothstep(.12f,.76f,abs(track-.81f))+.48f*step(7.45f,a)));
         float2 pool = float2(a-6.7f,b-pitch/3.f);
         float lamp = exp(-dot(pool,pool)*.027f);
-        aglow = night*wear*(warm*step(0.f,seed)*(.009f+.46f*lamp+.061f*exp(-.012f*b*b))+base*.23f)*(wet && ASHEN_TRACE ? .41f : 1.f);
+        // Film lights the street from its lamps and windows. Only the unlit pass paints pools under them.
+        aglow = ASHEN_SOLAR ? float3(0) : night*wear*(warm*step(0.f,seed)*(.009f+.46f*lamp+.061f*exp(-.012f*b*b))+base*.23f)*(wet && ASHEN_TRACE ? .41f : 1.f);
         return;
     }
     base *= wear;
@@ -3199,7 +3217,7 @@ WHOLE inline void citySurface(CoreVaryings in, constant CoreView &view, float3 n
         base *= 1.f-.52f*(1.f-smoothstep(.004f,.019f+px*.24f,min(joint.x,joint.y)))*(1.f-smoothstep(.03f,.35f,px));
         if (snow) base = mix(base,float3(.72f,.76f,.81f)*(.6f+.56f*patch+.12f*grain),smoothstep(.33f,.68f,n.z+.21f*(patch-.5f)));
         aglow = base*night*cool*.042f;
-        if (part==1) {
+        if (part==1 && !ASHEN_SOLAR) {
             float2 pool = float2(min(grid.x,grid.y)-6.7f,max(grid.x,grid.y)-pitch/3.f);
             aglow += warm*night*base*(.12f+1.53f*exp(-dot(pool,pool)*.033f)+.14f*patch);
         }
@@ -3244,47 +3262,6 @@ WHOLE inline void citySurface(CoreVaryings in, constant CoreView &view, float3 n
     float on = step(mix(suite,dice,mirrorGlass ? .41f : .78f),busy*(.55f+.65f*night));
     float3 lamp = mix(float3(1,.32f,.066f),cool,mirrorGlass ? .2f+.44f*fract(salt*.78f)+.35f*tone : tone*tone*.77f);
     float3 ray = float3(dot(-v,side),-v.z,max(dot(v,n),.035f));
-    if (paneOnly && in.finish.x<0.f) {
-        // Intersect the view through the glass with the first shelf wall, ceiling or floor.
-        float2 slope = ray.xy/ray.z;
-        float2 reach = (.5f-sign(slope)*g)*float2(1.55f,1.f)/max(abs(slope),.0001f);
-        float depth = min(1.34f,min(reach.x,reach.y));
-        float2 at = g+depth*slope/float2(1.55f,1.f);
-        float levels = ceil(-in.finish.x/2048.f);
-        float2 shelf = float2(depth==reach.x ? depth : at.x*1.55f,at.y+.5f)*float2(2.4f*levels+5.f,levels);
-        float2 cell = fract(shelf);
-        float stock = cityDie(floor(shelf)+salt);
-        float cap = .46f+.42f*fract(stock*21.f);
-        float neck = smoothstep(.44f,.78f,cell.y/cap)*(1.f-smoothstep(4.f,6.f,levels));
-        float jar = 1.f-smoothstep(-.035f,.035f,max(cell.y-cap,abs(cell.x-.5f)-.43f+.23f*neck));
-        float lamp = 1.f-smoothstep(.02f,.35f,abs(fract(shelf.x*.15f)-.5f));
-        float3 goods = mix(float3(.36f,.055f,.035f),float3(.04f,.25f,.26f),stock);
-        goods += float3(.45f,.39f,.25f)*step(.65f,stock+.19f*step(abs(cell.y-.31f),.096f));
-        float3 shop = mix(float3(.37f,.32f,.25f),goods,jar)*(.24f+.63f*cell.y+.6f*lamp);
-        shop *= (.21f+.79f*smoothstep(.0f,.09f,cell.y))*(.64f+.36f*abs(at.x)*2.f);
-        if (depth==reach.y) {
-            float strip = 1.f-smoothstep(.01f,.04f,abs(fract(depth*2.1f)-.5f));
-            shop = float3(at.y>0.f ? .15f+2.f*strip : .06f+.07f*lamp);
-        }
-        // The counter hides the lower shelves, its top catches the strip lights.
-        float2 clerk = g+slope*.57f/float2(1.55f,1.f)-float2(.49f*dice-.26f,.11f);
-        float head = length(clerk*float2(1.9f,1.f))-.061f;
-        clerk.x += .042f*clerk.y;
-        float body = length((clerk+float2(.0f,.225f))*float2(1.43f,.71f))-.138f;
-        if (depth>.57f && dice>.54f) shop *= .09f+.91f*smoothstep(-.007f,.008f,min(head,body));
-        float counter = g.y+slope.y*.29f+.18f;
-        if (depth>.29f && counter<0.f) {
-            float x = g.x+slope.x*.29f/1.55f;
-            shop = float3(.13f,.072f,.04f)*(.56f+.24f*grain+.2f*sin(x*210.f))*(1.f+counter);
-            shop += float3(.34f,.25f,.14f)*smoothstep(-.035f,-.025f,counter);
-        } else if (depth>.29f && counter+.17f*slope.y<0.f) shop = float3(.33f,.26f,.18f)+.18f*lamp;
-        float frame = smoothstep(.002f,.023f,.5f-max(abs(g.x),abs(g.y)));
-        base = float3(.016f,.022f,.026f);
-        coat.x = .12f+.33f*rim;
-        rough = .16f;
-        aglow = mix(shop,float3(.18f),1.f-fine)*in.albedo*frame*(.52f+.79f*night)*(.92f-.61f*rim)*view.world.w;
-        return;
-    }
     float2 deep = g+ray.xy*(paneOnly ? .015f : mirrorGlass ? .075f : .31f)*fine/(size*ray.z);
     float2 edge = min(w,.45f)*.57f;
     float2 hole = 1.f-smoothstep(opening-edge,opening+edge,abs(g));
@@ -3614,6 +3591,12 @@ inline float3 reliefNormal(float3 n, float3 x, float3 y, float2 h) {
     float3 g = (u*h.x+v*h.y)*sign(det)/max(abs(det),1e-16f);
     return normalize(n-g*rsqrt(1.f+dot(g,g)*.72f));
 }
+// Rough at every distance: four octaves that follow the width of a dot, each fading in before the last is gone.
+inline float ragged(float3 p, float span) {
+    float e = log2(.35f/max(span,1e-5f)), k = floor(e), part = e-k, sum = 0.f;
+    for (int i=0; i<5; ++i) sum += (i==0 ? part : i==4 ? 1.f-part : 1.f)*bed(p*exp2(k-float(i))+float(i)*7.3f,0.f);
+    return sum;
+}
 inline Matter outcrop(Matter m, float3 p, float span, float3 dye, float area, float radius, float up) {
     float soil = saturate(radius-1.f);
     float3 x = dfdx(p), y = dfdy(p);
@@ -3646,7 +3629,10 @@ inline Matter outcrop(Matter m, float3 p, float span, float3 dye, float area, fl
     }
     float hold = up+.17f*m.depth+.22f*band-.26f*seam+.17f*grit.x+.13f*fold+.16f*shelf;
     float snow = smoothstep(.43f,.72f,hold+.086f*(area-3.f))*smoothstep(2.52f,3.42f,area+.35f*band-.35f*seam);
-    float stain = .86f+.42f*fold+.35f*band+.27f*seam+.47f*grit.x;
+    // Snow lies or it does not. What was a haze between the two is how likely it is.
+    float torn = ragged(float3(strata.xy,strata.z*1.8f),span);
+    snow = smoothstep(.36f,.64f,snow+.62f*torn*smoothstep(0.f,.3f,snow));
+    float stain = .86f+.42f*fold+.35f*band+.27f*seam+.47f*grit.x+.3f*torn*(1.f-soil);
     float face = max(.14f,1.f+.51f*flakes+.76f*shelf-.65f*split);
     float turf = bed(p*7.f,span*7.f)+bed(p*39.f,span*39.f);
     float hay = bed(p*.067f,span*.067f)+bed(p*.016f,span*.016f);
@@ -3835,7 +3821,7 @@ fragment CoreSurfaceResult coreSurface(CoreVaryings in [[stage_in]],
 #endif
 #if ASHEN_LIFE == 5
     // A strand takes the light and the shadow of the skin it grows from, and carries its own way in rest.
-    if (in.finish.z < -18.5f) { const float3 way = in.normal; in.normal = in.rest; in.rest = way; }
+    if (abs(in.finish.z+19.f) < .5f) { const float3 way = in.normal; in.normal = in.rest; in.rest = way; }
 #endif
     float4 lightClip = in.lightClip;
     const float side = float(shadow.get_width()), whole = 2.f/length(float3(view.sunMatrix[0].x,view.sunMatrix[1].x,view.sunMatrix[2].x));
@@ -4240,6 +4226,10 @@ fragment CoreSurfaceResult coreSurface(CoreVaryings in [[stage_in]],
     }
 #endif
     NAT_SURFACE
+#if ASHEN_CITY
+    // Pavements, steps and sills drain to the gutter. They shine, but water stands only on roads and roofs.
+    if (int part = in.masonry&15; part!=0 && part!=7) in.reflection = min(in.reflection,.24f);
+#endif
     // ASHEN_MATERIAL
 #if ASHEN_SHINING
     // Light adds to the picture, so a share of it is simply less of it. No pixel is dropped.
@@ -4432,7 +4422,7 @@ fragment CoreSurfaceResult coreSurface(CoreVaryings in [[stage_in]],
 #endif
                              );
 #if ASHEN_CITY
-    if (ASHEN_SOLAR) {
+    if (ASHEN_SOLAR && crease>0.f) {
         aglow *= mix(.24f,1.f,smoothstep(.17f,.85f,max3(aglow.r,aglow.g,aglow.b)));
     }
 #endif

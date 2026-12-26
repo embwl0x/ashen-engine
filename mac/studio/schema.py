@@ -309,16 +309,21 @@ FUR = either("Try fur, feathers, scales or false for bare skin",{"type":"boolean
 # What a coat's colours keep to, and what rises or hollows on the skin under it.
 MARK = record(dict(color=TINT,on=series(WORD,1),near=array(number(-100,100),4,4),face=XYZ,below=number(-100,100),spots=LENGTH_M,stripes=LENGTH_M,along=XYZ,
                    share=UNIT,soft=UNIT,cover=UNIT),"color")
-FORM = record(dict(path=series(XYZ,1),radius=LENGTH_M,rise=number(-10,10),color=TINT),"path")
+ON = either("A segment name such as fore, or several",WORD,series(WORD,1))
+FORM = record(dict(path=series(XYZ,1),radius=LENGTH_M,rise=number(-10,10),color=TINT,on=ON,flat=UNIT,hair=number(0,40),both={"type":"boolean"}),"path")
+PLACE = either("A joint counted from 0, as in 2, or at, size, turn and like",{"type":"number"},record(dict(at={"type":"number"},size=LENGTH_M,turn={"type":"number"},like=WORD)))
+UNDER = {"type":"object","description":"What shows under the skin and at which joint, as in {\"knee\":2,\"cord\":2}. See describe under.",
+         "additionalProperties":either("One place or a list of them",PLACE,series(PLACE,1))}
 PAD = either("Try sole, toes, hoof or claw",WORD,record(dict(like=WORD,toes={"type":"integer","minimum":1},
-             length=LENGTH_M,width=LENGTH_M,nail=LENGTH_M,color=HEX)))
+             length=LENGTH_M,width=LENGTH_M,nail=LENGTH_M,color=HEX,pad=LENGTH_M,thick=LENGTH_M,
+             wall=either("A hoof wall: true, or its slope and heel in degrees",{"type":"boolean"},record(dict(slope=number(20,89),heel=number(20,89)))))))
 PACE = either("Try describe gait",WORD,record(dict(like=WORD,duty={"type":"number","minimum":0,"exclusiveMaximum":1},
               stride=LENGTH_M,offset=UNIT,pair=UNIT,bounce=UNIT,bend=UNIT,wing=UNIT)))
 DEED["properties"]["gait"] = PACE
 SEGMENT = either("Joint centres, radius and optional depth in metres",CHAIN,record(dict(path=CHAIN,
           foot=either("Try toes or hoof",{"type":"boolean"},PAD),phase=UNIT,kg=LENGTH_M,color=HEX,swing=XYZ,join={"type":"boolean"},level=UNIT,
           coat=FUR,swell=series({"type":"number","minimum":-.9,"maximum":3}),made=MADE,lag=UNIT,flap=UNIT,eye=HEX,lid={"type":"boolean"},
-          nostril=number(0,4),mouth={"type":"boolean"},cup=UNIT,open=XYZ,inner=TINT,square=UNIT,wet=UNIT,form=series(FORM))))
+          nostril=number(0,4),mouth={"type":"boolean"},cup=UNIT,open=XYZ,inner=TINT,square=UNIT,wet=UNIT,form=series(FORM),under=UNDER,horn={"type":"boolean"})))
 RIG = record(dict(like=WORD,color=HEX,belly=HEX,kg=LENGTH_M,coat=FUR,marks=series(MARK),form=series(FORM),gait=PACE,made=MADE,segments={"type":"object","additionalProperties":SEGMENT}))
 PERSON["properties"].update(rig=either("Try describe rig dog or give segments",WORD,RIG),who=PERSON["properties"]["physique"],gravity=DEED["properties"]["gravity"])
 SITES = record(dict(rungs=series(XYZ,1),seat=XYZ,opening=XYZ,hinge=XYZ,hold=XYZ,hold_l=XYZ,hold_r=XYZ,kg={"type":"number","minimum":0},radius=METRES,rim=METRES))
@@ -339,8 +344,15 @@ ATTACH = dict(sign=series(either("A sign or its fields. Try describe sign blade.
     side=SEED,storey=SEED,at=either("Bay or middle",WORD,SEED),rhythm=number(1,2147483647,"integer"),chance=UNIT)))),
     stack=series(either("A building style with offset XYZ, turn, repeat, step XYZ and chance. Try describe stack bridge.",WORD,{"type":"object"})))
 BAY["anyOf"][1]["properties"]["sign"] = ATTACH["sign"]
+WARE = record(dict(like=WORD,turned=series(array({},2,3),2),cut=series(XY,3),deep=METRES,boxes=series(array({},7,7)),tubes=series(series(XYZ,2)),
+                   thick=METRES,at=series(XYZ,1),colors=series(HEX,1)))
 ROOM = either("Room use or fields. Try describe room flat.",WORD,record(dict(like=WORD,bay=METRES,parts=series(BAY),stock=series(series(BAY),1),
-              hours=array(number(0,24),2,2),light=HEX,shelves={"type":"integer","minimum":1},sign=ATTACH["sign"],blade=ATTACH["sign"])))
+              hours=array(number(0,24),2,2),light=HEX,sign=ATTACH["sign"],blade=ATTACH["sign"],tubes={**series(series(XY,2)),"description":"Its neon drawing. Left out, the first ware is drawn."},
+              name={"type":"string","description":"What the sign says."},wide={**SEED,"description":"Bays one tenant takes."},people=SEED,bright=POSITIVE,walls=HEX,ink={**HEX,"description":"Neon."},
+              goods={"type":"array","items":{"type":"array","prefixItems":[either("A ware such as mask, an object in the scene, or its form. Try describe ware mask.",WORD,WARE,series(WARE,1)),
+                  either("Try window, shelf, table, counter, wall, floor or hung. See describe laid shelf.",WORD,
+                      record(dict(like=WORD,up=series(number(0,100),1),at=DISTANCE,deep=METRES,body={"type":"boolean"},hang={"type":"boolean"},gap={**POSITIVE,"description":"Room one takes as a multiple of its width."},turn=DISTANCE))),SEED],"minItems":2,"maxItems":3},
+                  "description":"What is sold, how it is laid out and how many to a bay. The first lies in the window."})))
 ROOM["anyOf"][1]["properties"]["bays"] = {"type":"object","propertyNames":{"pattern":"^[0-9]+$"},
     "additionalProperties":either("Another use in this bay",WORD,record(dict(like=WORD,hours=array(number(0,24),2,2),light=HEX,parts=series(BAY))))}
 LIFE = dict(rooms=series(either("One use or a choice for this floor",ROOM,series(ROOM,1))),hour=number(0,24),wealth=POSITIVE,above=POSITIVE,density=UNIT,trade=UNIT,neon=UNIT,climate=UNIT,law=UNIT,technology=UNIT)
@@ -413,13 +425,6 @@ TOWNS.update(
 
 # A part is a list of boards in bay coordinates. Centre across, out from the face, up,
 # then width, projection and height. Across and up are fractions, out is in metres.
-def vessels(x,y,base):
-    return [[x+.044*i,y,base,c,[[z*(1+.23*(i%2)),radius,*ink] for z,radius,*ink in [
-        [0,.061],[.02,.077],[.068,.079],[.169,.079,"#e1c99b"],[.196,.079],[.238,.067],[.294,.03],
-        [.36,.03],[.37,.035,"#bc8c48"],[.391,.035,"#bc8c48"],[.394,0,"#9a623b"]]]]
-        for i,c in enumerate(["#674125","#985726","#364534","#943e27","#613f26","#495730"])]
-
-
 # Keep faces that show off each other's plane by a few millimetres. In one plane, chance says which of the two is seen.
 PARTS = dict(
     window=dict(opening=True,cut=[.52,.25,.81],boards=[[0,-.03,.53,.52,.06,.56,"pane"],
@@ -443,13 +448,20 @@ PARTS = dict(
                          *[[i*.09,1.09,.19,.014,.036,.26] for i in range(-5,6)]]),
     buttress=dict(boards=[[-.472,.36,.42,.14,1.09,.84],[-.47,.2,.91,.117,.74,.18]]),
     sign=dict(storey=0,boards=[[0,.29,.832,.92,.13,.12,"light"]]),
-    shop=dict(storey=0,entry=True,bay=5.4,sign=["trade"],cut=[.92,.024,.72],reveal=.55,boards=[
-        [-.31,-.015,.372,.298,.03,.70,"panel"],[-.31,.014,.431,.254,.03,.52,"pane"],
+    shop=dict(storey=0,entry=True,open=True,wide="glazing",bay=5.4,cut=[.92,.024,.72],reveal=.55,boards=[
+        [-.31,-.015,.125,.298,.03,.21,"panel"],[-.31,-.015,.70,.298,.03,.05,"panel"],[-.31,.0,.45,.25,.03,.46,"shop"],
+        *[[-.31+x,-.015,.372,.026,.03,.70,"panel"] for x in (-.137,.137)],
         [-.18,.064,.29,.013,.073,.15,"#c49554"],[-.31,.04,.58,.29,.05,.018],
         [-.31,.29,.013,.34,.64,.026,"#b4a798"],[.15,-.03,.41,.62,.06,.62,"shop"],
-        [.15,.22,.085,.618,.49,.123,"panel"],[.15,.43,.154,.618,.18,.019],
-        [.15,.23,.583,.618,.085,.016],[.15,.23,.431,.013,.09,.57],
+        [.15,.22,.085,.618,.49,.123,"panel"],[.15,.43,.154,.618,.18,.019],[.15,.23,.583,.618,.085,.016],
         *[[x,.25,.37,.027,.16,.70] for x in (-.456,-.16,.456)],
+        [0,.059,.84,.99,.21,.211,"panel"],[0,.13,.734,1,.29,.022],[0,.14,.939,1,.34,.022]]),
+    glazing=dict(storey=0,entry=True,open=True,cut=[.96,.024,.72],reveal=.55,boards=[
+        [0,-.03,.41,.94,.06,.62,"shop"],[0,.22,.085,.96,.49,.123,"panel"],[0,.43,.154,.96,.18,.019],
+        [0,.23,.583,.96,.085,.016],*[[x,.25,.37,.02,.16,.70] for x in (-.47,0,.47)],
+        [0,.059,.84,.99,.21,.211,"panel"],[0,.13,.734,1,.29,.022],[0,.14,.939,1,.34,.022]]),
+    roller=dict(storey=0,entry=True,cut=[.96,.024,.72],reveal=.2,boards=[[0,-.03,.372,.96,.03,.70,"#7d817e"],
+        *[[0,-.006,.05+i*.037,.95,.018,.012,"#5d615f"] for i in range(18)],
         [0,.059,.84,.99,.21,.211,"panel"],[0,.13,.734,1,.29,.022],[0,.14,.939,1,.34,.022]]),
     bench=dict(storey=0,at=0,side=0,boards=[[0,.37,.144,.64,.43,.022],[0,.17,.215,.64,.062,.126],
                 *[[x,.37,.071,.04,.37,.142] for x in (-.26,.26)]]),
@@ -457,7 +469,6 @@ PARTS = dict(
     shade=dict(storey=0,chance=.68,sag=.16,profile=[[.735,.19],[.603,1.74],[.552,1.74]]),
     cable=dict(storey=0,boards=[[0,.26,.97,1,.021,.006,"#211915"]]),
     repair=dict(storey=1,chance=.16,boards=[[-.385,.015,.49,.143,.032,.24,"#aa9784"]]),
-    shelf=dict(storey=0,chance=.78,boards=[[.15,.145,.259,.6,.24,.017]],turned=vessels(.048,.127,.267)),
     curtain=dict(opening=True,boards=[[-.177,-.019,.50,.12,.018,.48,"cloth",3],[.195,-.019,.51,.08,.018,.5,"#ddd5be",-2]]),
     blind=dict(opening=True,boards=[[0,-.027,.68,.8,.018,.24,"#c6b697"]]),
     transom=dict(cut=[.84,.32,.79],boards=[[0,-.04,.555,.84,.08,.47,"pane"],*[[i*.14,.01,.555,.012,.09,.47] for i in range(-2,3)]]),
@@ -471,11 +482,6 @@ PARTS = dict(
     cooler=dict(at=0,chance=.66,boards=[[.34,.07,.24,.018,.07,.48,"#836653"],[.28,.01,.07,.107,.019,.14,"#766652"],
         [.06,.22,.092,.41,.48,.16,"#b7afa0"],
         *[[.024,.47,.045+i*.021,.27,.034,.01,"#393938"] for i in range(6)]]),
-    rack=dict(storey=0,boards=[[.14,.12,.255,.57,.32,.026],
-        *[[.14+.145*i,.13,.296+k*.056,.121,.31,.053,c] for i,c in enumerate(["cloth","#b88243","#cbd5d8"]) for k in range(4-i)]]),
-    display=dict(ground=True,storey=0,chance=.57,boards=[
-        *[[x,.55,.068,.017,.42,.136,"#533d2e"] for x in (.153,.387)],[.27,.56,.182,.28,.48,.108,"#8d582d"],
-        *[[.27,.81,z,.29,.04,.023,"#c99159"] for z in (.15,.19,.23)]],turned=vessels(.16,.65,.236)),
     arch=dict(boards=[[s*(.27-.24*t*t),.09,.798+.168*t,.064,.2,.069,None,s*t*60]
                       for s in (-1,1) for t in (i/6 for i in range(7))]))
 
@@ -497,9 +503,8 @@ SIGNS = dict(enamel=dict(text="OPEN",back="#185351",color="#ffedc5",glow=.34),
     lantern=dict(width=.43,height=.74,out=.46,depth=.39,back="#ffb263",glow=3),
     bulbs=dict(text="FILM",bulbs=.18,back="#78292d",glow=2.7),
     neon=dict(tubes=[[[-.72,0],[-.31,.24],[0,-.18],[.42,.22],[.72,0]]],color="#ff442b",glow=6))
-SIGNS["trade"] = dict(text=["BAKE","TEA","BOOKS","CAFE","VIN","BAR","MARKET","POST","DELI","BLOOM",
-             "OPTIC","PRINT","SHOES","BIKES","MOTEL","PIZZA","BANK","SILK","LUNCH","REPAIR","PASTA","RADIO","GLASS","SODA","PHOTO","TAILOR","MUSIC","LOFT","TOYS","SALON"],
-             rhythm=2,up=.835,back=["#233231","#75261e","#29475b","#68452a","#123f31"],glow=.94)
+# The board over a shop says its trade once, across all the bays it rents.
+SIGNS["trade"] = dict(up=.835,back=["#233231","#75261e","#29475b","#68452a","#123f31","#252331"],glow=1.1)
 STACK = dict(bridge=dict(width=4,depth=12,storeys=[2.8],roof="flat",rise=.19,chimney=0,lay=[],parts=["window"]),
              stair=dict(width=1.4,depth=.33,storeys=[.16],repeat=18,step=[0,.32,.17],parts=[],rise=.01,
                         wall="stone",roof="flat",eaves=0,lay=[],tiles="stone",cap="#908577",color="#908577"),
@@ -535,35 +540,132 @@ ROOMS = dict(
     flat=dict(hours=[17,24],light="#ffbb75",bays={"0":"stair"},parts=[dict(like="cooler",chance={"heat":1,"technology":1,"age":.5})],
         stock=[["curtain",dict(like="blind",chance=.67)],["shutter","curtain"],[dict(like="glazed",chance={"gallery":1})],
                ["balcony",dict(like="garden",chance=.32)],["balcony",dict(like="line",chance=.53)],["curtain"]]),
-    shop=dict(hours=[8,22],bay=4.75,light="#ffd594",parts=["shop","shade","cable"],
-              stock=[["shelf","display"],["rack"],["notice","crate"],["bench"]],sign=["trade"],
-              blade=[dict(like="blade",text="OPEN",width=1.66,height=.94,out=1.14,back="#182731",color="#5cfcef",glow=5)]),
+    # A shop is its trade. Goods are [what, how it is laid out, how many to a bay], and what comes first lies in the window.
+    shop=dict(hours=[8,22],bay=4.75,light="#ffd594",parts=["shop","shade","cable"],stock=[["planter"],["notice","crate"],["bench"],[]],
+              goods=[],wide=2,people=2,bright=1,walls="#cdbfa6",sign=["trade"]),
     workshop=dict(hours=[6,18],bay=3.6,light="#e5f3ff",parts=["door","transom","vent","crate","cable"]),
     stair=dict(hours=[0,24],bay=1.9,light="#ffddad",parts=["slot","pipe"]),
     hotel=dict(hours=[18,2],bay=3.4,light="#ff9452",blade=[dict(text="宿",turn=90,out=.94,width=1.28,height=1.49,back="#472524",glow=4)],parts=["door","curtain",dict(like="balcony",rhythm=2)]),
     office=dict(hours=[7,19],bay=3.8,light="#b6dcff",parts=["door","ribbon",dict(like="blind",chance=.43)]),
     plant=dict(hours=[0,24],bay=4,light="#c8f0fb",parts=["vent","slot","pipe"]))
 PARTS.update(
-    cups=dict(PARTS["shelf"],chance=1,turned=[[x,.145,.267,ink,[[0,.061],[.024,.067],[.116,.105],[.143,.107,"#dbb274"],[.145,.097],[.139,0,"#884c24"]]]
-        for x,ink in zip([-.04,.024,.088,.152,.216,.28,.344],["#508987","#f2e3c5","#37494e","#f2e3c5","#508987","#37494e","#f2e3c5"])]),
-    loaves=dict(PARTS["shelf"],chance=1,turned=[[x,.145,.267,"#be662a",[[0,.11],[.052,.144],[.109,.12],[.154,.076,"#d98538"],[.17,0,"#f6bc67"]]]
-        for x in [-.052,.03,.112,.194,.276,.358]]),
-    volumes=dict(boards=[[.13,-.17,.227,.54,.29,.024,"#543924"],
-        *[[-.097+i*.032,-.15,.239+h/2,.028,.18,h,["#6d3631","#c48b41","#225558","#bc6754","#28405b"][i%5]] for i in range(15) for h in [.086+.009*(i*7%5)]]]),
     glazed=dict(boards=[[0,.5,.047,.97,1,.09],[0,1,.48,.94,.046,.79,"pane"],
         *[[x,1.04,.475,.024,.08,.82] for x in (-.47,0,.47)]]),
     garden=dict(plant=[.09,.74,.27],boards=[[.09,.74,.225,.37,.28,.108,"#954833"]]))
-# The same lease chooses what is in the window and what hangs over the walk.
-for key,word,ink,light,shelves,stock,lines in (
-    ("tea","茶","#21ced9","#cae7c5",3,["cups"],[[[-.48,.07],[-.42,-.28],[-.27,-.4],[.15,-.4],[.29,-.29],[.34,.07],[-.48,.07]],
-        [[.34,.04],[.53,.03],[.57,-.1],[.49,-.2],[.3,-.24]],*[ [[x,.16],[x-.04,.28],[x+.035,.41],[x,.55]] for x in (-.23,0,.16)]]),
-    ("books","BOOKS","#ff4866","#ffe5bf",6,["volumes"],[[[-.58,.4],[-.3,.38],[0,.23],[.27,.38],[.57,.4],[.57,-.27],[.28,-.3],[0,-.44],[-.3,-.3],[-.58,-.27],[-.58,.4]],
-        [[0,.22],[0,-.44]],[[-.45,.17],[-.24,.12],[-.11,.04]],[[.12,-.16],[.31,-.06],[.46,-.04]]]),
-    ("bar","VIN","#9572ff","#ffad80",4,["shelf"],[[[-.47,.39],[.47,.39],[0,-.09],[-.47,.39]],[[0,-.09],[0,-.48]],[[-.26,-.48],[.26,-.48]],[[.06,.08],[.36,.57]]]),
-    ("bakery","PAN","#ff892a","#ffcf95",2,["loaves"],[[[-.58,-.18],[-.54,.09],[-.38,.28],[-.16,.34],[.29,.33],[.49,.23],[.59,.04],[.59,-.18],[.47,-.26],[-.46,-.26],[-.58,-.18]],
-        *[[[x,.28],[x+.1,.11]] for x in (-.34,-.08,.18)]])):
-    ROOMS[key] = dict(ROOMS["shop"],light=light,shelves=shelves,stock=[stock],sign=[dict(text=word,back="#252331",up=.84,glow=1.35,rhythm=2)],
-        blade=[dict(name=word,tubes=lines,width=1.21+.1*shelves,height=1.18+.08*shelves,turn=90,out=1.27,color=ink,back="#17171e",glow=8)])
+# What a ware is cut from: a section turned on a lathe [height, radius], a sheet cut to an outline and `deep`, boxes
+# [colour, x, y, width, depth, bottom, top] and tubes, in metres, standing on zero with its face toward -Y. No colour means
+# one of `colors`. Repeat it with `at`, or give a list of such forms.
+SPOTS = [[x*.09,y*.09,0] for x in (-2,-1,0,1,2) for y in (-1,0,1)]
+FACE = [[-.02,.0],[-.075,.05],[-.1,.14],[-.105,.24],[-.07,.31],[0,.33],[.07,.31],[.105,.24],[.1,.14],[.075,.05],[.02,0]]
+WARES = dict(
+    bottle=dict(turned=[[0,.036],[.19,.038],[.25,.014],[.31,.015]],colors=["#1f3d26","#4b2415","#7a5a1c","#233a45","#5a1420"]),
+    jar=dict(turned=[[0,.055],[.13,.057],[.145,.043],[.175,.05,"#c9a24e"]],colors=["#c4552a","#d6a53a","#6d7f3a","#8c2f2b","#e0cfa2"]),
+    cup=dict(turned=[[0,.026],[.02,.03],[.075,.044],[.07,.03,"#4a2a18"]],tubes=[[[.036,0,.062],[.068,0,.056],[.066,0,.026],[.03,0,.02]]],thick=.006,colors=["#508987","#f2e3c5","#37494e","#b5563c"]),
+    goblet=dict(turned=[[0,.034],[.008,.005],[.09,.006],[.12,.034],[.18,.029]],colors=["#c8dcdc","#a9c6cf"]),
+    vase=dict(turned=[[0,.05],[.09,.1],[.19,.075],[.27,.035],[.31,.05]],colors=["#3f8f9c","#c46a3a","#d9d3c2","#6a4a86","#2f6b4c"]),
+    can=dict(turned=[[0,.033],[.115,.033],[.12,.028,"#c9c9c5"]],colors=["#c2302c","#2a6fb0","#e3b52c","#2e8b57"]),
+    loaf=dict(turned=[[0,.1],[.045,.13],[.09,.11],[.125,.04]],colors=["#b0622a","#c98038","#8f4a20"]),
+    cake=dict(turned=[[0,.13,"#d9cfc0"],[.02,.1],[.1,.1],[.115,.06,"#fbeee0"]],colors=["#f2d8c8","#7a4630","#e9b7bd"]),
+    pizza=dict(turned=[[0,.16],[.015,.17],[.02,.14,"#d6492a"]],colors=["#d59a50"]),
+    book=dict(boxes=[[None,0,0,.034,.17,0,.24]],colors=["#6d3631","#c48b41","#225558","#bc6754","#28405b","#d8cdb4"]),
+    parcel=dict(boxes=[[None,0,0,.3,.24,0,.2],["#8a6b42",0,-.001,.05,.244,0,.202]],colors=["#b28a5b","#a37a4a","#c9a678"]),
+    fruit=[dict(boxes=[["#8a5a2e",0,0,.52,.36,0,.09]]),
+           dict(turned=[[.08,.02],[.1,.04],[.135,.04],[.155,.015]],at=SPOTS,colors=["#d8481f","#e8a01c","#7fa52a","#a81f2a"])],
+    flower=[dict(turned=[[0,.09],[.26,.12]],colors=["#6d7d80","#4c5b57"]),
+            dict(turned=[[.26,.01,"#3f6b2f"],[.44,.02,"#3f6b2f"],[.47,.055],[.53,.05],[.55,.01]],at=[[x*.9,y*.9,(x*x-y*y)*4] for x,y,_ in SPOTS],
+                 colors=["#e0486a","#f3c02e","#f5efe6","#b45ad0","#ee7a34"])],
+    shoe=dict(cut=[[-.13,0],[.14,0],[.15,.03],[.06,.06],[.0,.1],[-.05,.14],[-.13,.13]],deep=.085,colors=["#1f1a19","#6b3a20","#ebe7df","#a3202a"]),
+    hat=dict(turned=[[0,.16],[.012,.165],[.02,.095],[.1,.085],[.125,.04]],colors=["#2c2a2b","#8a6a45","#5b2b2b","#38485a"]),
+    dress=dict(cut=[[-.27,0],[.27,0],[.13,.55],[.15,.78],[.24,.82],[.2,1.02],[.07,1.05],[-.07,1.05],[-.2,1.02],[-.24,.82],[-.15,.78],[-.13,.55]],
+               deep=.1,colors=["#b1303c","#234e6e","#e4d8c4","#2f5d4b","#d2933a","#34283a"]),
+    suit=dict(cut=[[-.2,0],[.2,0],[.2,.42],[.27,.12],[.34,.14],[.27,.68],[.08,.76],[-.08,.76],[-.27,.68],[-.34,.14],[-.27,.12],[-.2,.42]],
+              deep=.12,colors=["#2a2d38","#4a4038","#5c6068","#1f2a25"]),
+    cloth=dict(boxes=[[None,0,0,.56,.2,0,.075]],colors=["#a5243c","#1f6a78","#d8a13a","#5a3a7a","#e8dcc8","#2f6f4a"]),
+    radio=dict(boxes=[[None,0,0,.36,.15,0,.22],["#cbb48a",-.06,-.076,.2,.006,.03,.19],["#e8a94c",.11,-.076,.09,.006,.13,.18],["#20201e",.11,-.08,.05,.02,.04,.09]],
+               colors=["#5e2f1c","#28292b","#c9c0aa","#7a2a22"]),
+    camera=dict(boxes=[[None,0,0,.14,.06,0,.09],["#15161a",0,-.05,.06,.06,.015,.07],["#8fb7c9",0,-.081,.035,.004,.028,.058]],colors=["#26272a","#b7b4ac","#53371f"]),
+    picture=dict(boxes=[["#2b2622",0,0,.52,.03,0,.42],[None,0,-.017,.44,.006,.04,.38],["#e9dfc8",.05,-.021,.16,.004,.12,.3]],colors=["#3b6a80","#b9793c","#7f8f5a","#8c3f3a"]),
+    glasses=dict(tubes=[[[e*.036+.027*x,0,.03+.02*z] for x,z in ((1,0),(.5,.87),(-.5,.87),(-1,0),(-.5,-.87),(.5,-.87),(1,0))] for e in (-1,1)],
+                 thick=.004,colors=["#1d1c1b","#8a4a22","#b9a36a"]),
+    clock=dict(cut=[[0,0],[.1,.04],[.14,.14],[.1,.24],[0,.28],[-.1,.24],[-.14,.14],[-.1,.04]],deep=.05,
+               boxes=[["#201d1b",0,-.05,.012,.006,.14,.23],["#201d1b",.035,-.05,.07,.006,.134,.146]],colors=["#efe6d2","#c7a14c","#dfe6e4"]),
+    mask=dict(cut=FACE,deep=.07,boxes=[*[["#141012",e*.045,-.062,.045,.01,.19,.212] for e in (-1,1)],["#141012",0,-.062,.06,.01,.085,.1]],
+              colors=["#f1e7d3","#b3262a","#d9a63a","#2e6a6d","#e8e4e0","#3a2a4a"]),
+    guitar=dict(cut=[[-.15,.06],[0,0],[.15,.06],[.17,.18],[.1,.29],[.13,.42],[0,.48],[-.13,.42],[-.1,.29],[-.17,.18]],deep=.08,
+                boxes=[["#2f1c12",0,-.03,.05,.03,.4,.98],["#201612",0,-.03,.075,.03,.98,1.09],["#1a100b",0,-.062,.09,.006,.2,.29]],colors=["#b5662a","#d79a4c","#7c2119","#20201f"]),
+    chair=dict(boxes=[[None,0,0,.42,.42,.42,.46],[None,0,.2,.42,.035,.46,.88],*[[None,x,y,.04,.04,0,.42] for x in (-.18,.18) for y in (-.18,.18)]],colors=["#7a4c2a","#31586a","#c5b79c","#8e3127"]),
+    lamp=dict(turned=[[0,.09],[.015,.09],[.025,.012],[.3,.012],[.3,.14,"#ffe2ae"],[.47,.09,"#ffe2ae"]],colors=["#b08a45","#2d3433"]),
+    ball=dict(turned=[[0,.02],[.03,.07],[.09,.095],[.15,.07],[.18,.02]],colors=["#d8342c","#2a72b8","#f0bf2c","#36935a"]),
+    robot=dict(boxes=[[None,0,0,.16,.11,.1,.25],[None,0,0,.11,.1,.265,.35],["#141416",0,-.051,.08,.004,.3,.325],*[["#4a4d52",x,0,.05,.09,0,.1] for x in (-.045,.045)],
+                      *[["#4a4d52",x,0,.035,.05,.12,.24] for x in (-.105,.105)]],colors=["#c93a2c","#3a7fa0","#d9b23a","#9fa6a8"]),
+    ham=dict(turned=[[0,.02],[.05,.085],[.2,.095],[.34,.045],[.42,.015]],colors=["#8c3a2a","#a85a3c","#702a20"]),
+    fish=dict(cut=[[-.2,.05],[-.12,.0],[.06,.0],[.15,.05],[.23,-.01],[.21,.06],[.23,.13],[.15,.07],[.06,.12],[-.12,.12]],deep=.05,colors=["#8fa3ab","#c07a62","#6f858c"]),
+    tool=dict(boxes=[["#8a5d33",0,0,.03,.03,0,.3],[None,.01,0,.15,.04,.3,.35]],colors=["#5b6166","#8b2f23","#2f3335"]),
+    sack=dict(turned=[[0,.2],[.1,.25],[.38,.22],[.5,.1],[.55,.13]],colors=["#b89c6c","#a58a5c","#c9b48a"]),
+    rope=dict(turned=[[0,.2],[.05,.23],[.1,.2],[.15,.23],[.2,.2],[.22,.1]],colors=["#c2a56c","#9d8352"]),
+    arm=dict(boxes=[["#33373b",0,0,.36,.36,0,.12],[None,0,0,.2,.2,.12,.3],["#33373b",.3,0,.1,.12,.94,1.04]],colors=["#e0781f","#d9d9d2","#c9a21d"],
+             tubes=[[[0,0,.28],[-.16,0,.86]],[[-.16,0,.86],[.3,0,1.06]],[[.3,0,.96],[.26,0,.8],[.29,0,.72]],[[.3,0,.96],[.36,0,.8],[.33,0,.72]]],thick=.055))
+# How wares are laid out: `up` from the floor, `at` metres behind the glass or, below zero, before the back wall. `deep` is the
+# board they lie on and `body` a solid front down to the floor. What hangs is hung by its top.
+LAID = dict(
+    window=dict(up=[.52],at=.36,deep=.62,body=True,gap=1.3),
+    shelf=dict(up=[.1,.5,.88,1.26,1.64,2.02],at=-.19,deep=.34,gap=1.12),
+    table=dict(up=[.78],at=1.35,deep=.75,gap=1.5),
+    counter=dict(up=[1.02],at=-1.35,deep=.62,body=True,gap=2.2),
+    wall=dict(up=[1.15,1.7],at=-.06,gap=1.4),
+    floor=dict(up=[0],at=1.05,gap=1.3,turn=28),
+    hung=dict(up=[2.05],at=.95,hang=True,gap=.62,turn=62))
+# One line is a whole shop. Add one, or write the same fields where a trade is asked for.
+for key,word,light,goods,more in (
+    ("tea","茶","#cae7c5",[["cup","shelf"],["jar","shelf"],["jar","counter",3]],dict(ink="#21ced9",walls="#5d6b57",tubes=[[[-.48,.07],[-.42,-.28],[-.27,-.4],[.15,-.4],[.29,-.29],[.34,.07],[-.48,.07]],
+        [[.34,.04],[.53,.03],[.57,-.1],[.49,-.2],[.3,-.24]],*[[[x,.16],[x-.04,.28],[x+.035,.41],[x,.55]] for x in (-.23,0,.16)]])),
+    ("books","BOOKS","#ffe5bf",[["book","shelf"],["book","table"]],dict(ink="#ff4866",walls="#6a5238",tubes=[[[-.58,.4],[-.3,.38],[0,.23],[.27,.38],[.57,.4],[.57,-.27],[.28,-.3],[0,-.44],[-.3,-.3],[-.58,-.27],[-.58,.4]],
+        [[0,.22],[0,-.44]],[[-.45,.17],[-.24,.12],[-.11,.04]],[[.12,-.16],[.31,-.06],[.46,-.04]]])),
+    ("bar","VIN","#ffad80",[["bottle","shelf"],["goblet","counter",6]],dict(ink="#9572ff",hours=[16,2],people=3,bright=.75,walls="#54433b",tubes=[[[-.47,.39],[.47,.39],[0,-.09],[-.47,.39]],[[0,-.09],[0,-.48]],[[-.26,-.48],[.26,-.48]],[[.06,.08],[.36,.57]]])),
+    ("bakery","PAN","#ffcf95",[["loaf","shelf"],["cake","counter",3]],dict(ink="#ff892a",hours=[6,20],tubes=[[[-.58,-.18],[-.54,.09],[-.38,.28],[-.16,.34],[.29,.33],[.49,.23],[.59,.04],[.59,-.18],[.47,-.26],[-.46,-.26],[-.58,-.18]],
+        *[[[x,.28],[x+.1,.11]] for x in (-.34,-.08,.18)]])),
+    ("cafe","CAFE","#ffc98a",[["cake","counter",4],["chair","floor",3],["cup","shelf"]],dict(people=4,hours=[7,23],walls="#8a5b3c")),
+    ("market","MARKET","#fff0cf",[["fruit","table"],["fruit","floor",3],["can","shelf"]],dict(wide=3,people=3,bright=1.4)),
+    ("post","POST","#eef0e4",[["parcel","shelf",8]],dict(hours=[8,18],people=2,walls="#b9a24c")),
+    ("deli","DELI","#ffe0ae",[["jar","shelf"],["ham","hung",4]],{}),
+    ("florist","BLOOM","#f2f6df",[["flower","floor"],["flower","table",3]],dict(hours=[8,20],ink="#ff6fae",walls="#66775a")),
+    ("optician","OPTICS","#eaf4ff",[["glasses","shelf"],["glasses","table"]],dict(hours=[9,19],bright=1.5,walls="#e4e6e2")),
+    ("printer","PRINT","#f4f1e6",[["picture","wall"]],dict(hours=[8,18])),
+    ("shoes","SHOES","#fff2dc",[["shoe","shelf"],["shoe","table"]],dict(bright=1.3)),
+    ("bikes","BIKES","#eef5ff",[["bicycle","floor",2],["tool","wall",6]],dict(hours=[9,20],wide=3,walls="#8e979b")),
+    ("motel","MOTEL","#ffb56a",[],dict(hours=[0,24],people=1,ink="#ff5a7a",walls="#7d5a42")),
+    ("pizza","PIZZA","#ffb873",[["pizza","counter",3],["can","shelf"]],dict(hours=[11,24],people=4,ink="#ff5a2a",walls="#8c3b2a")),
+    ("bank","BANK","#e6efff",[],dict(hours=[9,17],wide=4,people=2,walls="#a99a80")),
+    ("silk","SILK","#ffe9c9",[["cloth","shelf"],["dress","hung",4]],dict(hours=[9,19])),
+    ("lunch","LUNCH","#ffe2ae",[["cake","counter",3],["chair","floor",3]],dict(hours=[7,16],people=4)),
+    ("repair","REPAIR","#e6f0f4",[["tool","wall"],["radio","shelf",9]],dict(hours=[8,18],people=1,walls="#77807f")),
+    ("pasta","PASTA","#ffd59a",[["jar","shelf"],["chair","floor",3]],dict(hours=[11,23],people=4)),
+    ("radio","RADIO","#ffe6b4",[["radio","shelf"],["radio","table"]],dict(ink="#5cfcef")),
+    ("glass","GLASS","#f0f7ff",[["vase","shelf"],["goblet","table"]],dict(bright=1.4,walls="#7e9196")),
+    ("soda","SODA","#d9fbff",[["can","shelf"]],dict(hours=[9,24],ink="#3fd0ff",bright=1.3)),
+    ("photo","PHOTO","#f6f2ff",[["camera","shelf"],["picture","wall",4]],dict(hours=[9,19])),
+    ("tailor","TAILOR","#ffe3b8",[["suit","hung"],["cloth","shelf"]],dict(hours=[9,19],walls="#6b5444")),
+    ("music","MUSIC","#ffd9a0",[["guitar","wall"],["radio","table",3]],dict(ink="#ffb52e",walls="#7b4a35")),
+    ("furniture","LOFT","#ffe0b0",[["chair","floor"],["lamp","table"]],dict(hours=[10,20],wide=3)),
+    ("toys","TOYS","#fff0d2",[["robot","shelf"],["ball","floor",4],["robot","table"]],dict(bright=1.4,ink="#ffe03a")),
+    ("salon","SALON","#fbeaff",[["chair","floor",2],["bottle","shelf",12]],dict(hours=[9,21],people=3,ink="#ff7ad0")),
+    ("hats","HATS","#ffe6c4",[["hat","shelf"],["hat","table"]],dict(hours=[9,19])),
+    ("clocks","CLOCKS","#ffe2b0",[["clock","wall"],["clock","shelf"]],dict(hours=[9,19],walls="#5e4632")),
+    ("masks","MASKS","#ffcf98",[["mask","wall"],["mask","shelf"]],dict(ink="#ff4a3a",walls="#4a3540")),
+    ("arms","ROBOT ARMS","#dff0ff",[["arm","floor",2],["tool","wall"]],dict(ink="#59e0ff",walls="#5f6a70",bright=1.4)),
+    ("fish","FISH","#eaf8ff",[["fish","table"],["fish","counter"]],dict(hours=[6,18],bright=1.4)),
+    ("bread","BREAD","#ffd9a0",[["loaf","shelf"]],dict(hours=[6,19])),
+    ("honey","HONEY","#ffcf7a",[["jar","shelf"]],dict(hours=[8,18])),
+    ("ink","INK","#ffe8c4",[["bottle","shelf",20],["book","table"]],dict(hours=[8,18])),
+    ("tools","TOOLS","#fff0d6",[["tool","wall"],["tool","table"]],dict(hours=[7,18])),
+    ("iron","IRON","#ffcf9c",[["tool","wall"],["lamp","table"]],dict(hours=[7,18])),
+    ("rope","ROPE","#ffe0b0",[["rope","floor"],["rope","shelf",9]],dict(hours=[7,18])),
+    *((k,k.upper(),"#ffe0b0",[["sack","floor",4],["jar","shelf"]],dict(hours=[7,18])) for k in ("salt","rye","grain","flour","coal","dates")),
+    ("maps","MAPS","#ffeac8",[["picture","wall"],["book","shelf"]],dict(hours=[9,18]))):
+    ROOMS[key] = dict(ROOMS["shop"],name=word,light=light,goods=goods,**more)
+# What a high street has when nobody says. A town's own `trades` replace it.
+TRADES = ("bakery tea books cafe bar market post deli florist optician printer shoes bikes motel pizza bank silk lunch repair pasta "
+          "radio glass soda photo tailor music furniture toys salon hats clocks").split()
 STYLE = either("A building name or fields. Try describe building timber.",WORD,
     record(dict(**ATTACH,**LIFE,years=DISTANCE,like=WORD,footprint=OUTLINE,court=either("Share of width or an outline",UNIT,OUTLINE),
                 curve=number(3,2147483647,"integer"),setbacks={"type":"object","additionalProperties":METRES},
@@ -662,7 +764,7 @@ FLOW = either("A vehicle or its parts. See describe flow cart.",WORD,record(dict
     seats=series(array(CM,3,4)),pedals=either("Crank or [] to park",array(CM,4,4),array(CM,0,0)),who=WHO,hull=OUTLINE,tubes=series(series(XYZ,2)))))
 DRAW = either("Place a draw at XY or along a line of XY pairs.",XY,series(XY,2))
 TOWN = either("A settlement name or fields. Try describe town harbour.",WORD,
-              record(dict(**ATTACH,**LIFE,wet={"type":"boolean"},hall={**STYLE,"description":"A building beside the strongest draw."},trades={**series(WORD),"description":"Shop names in the local script."},grid={"type":"boolean"},like=WORD,style=either("One style or a mix",STYLE,series(STYLE,1)),size=METRES,height=METRES,
+              record(dict(**ATTACH,**LIFE,wet={"type":"boolean"},hall={**STYLE,"description":"A building beside the strongest draw."},trades={**series(either("What the sign says or a whole trade",WORD,ROOM)),"description":"Shops, as words in the local script or rows such as {\"name\":\"MASKS\",\"goods\":[[\"mask\",\"wall\"]]}."},grid={"type":"boolean"},like=WORD,style=either("One style or a mix",STYLE,series(STYLE,1)),size=METRES,height=METRES,
                           reasons={"type":"object","additionalProperties":either("Named destination",DRAW,record(dict(at=DRAW,weight=METRES),"at"))},
                           gates={"type":"object","additionalProperties":XY},population=SEED,homes=SEED,
                           periods={"type":"object","additionalProperties":STYLE},corner=STYLE,back=STYLE,yard=number(0,10000),parking={"type":"boolean"},

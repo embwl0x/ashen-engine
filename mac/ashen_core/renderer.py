@@ -853,9 +853,14 @@ class Renderer:
         lamps = np.asarray(getattr(scene, "lamps", ()), "f4").reshape(-1, 4, 4)
         if not np.isfinite(lamps).all():
             raise ValueError("Use finite lamp settings")
-        extra = len(lamps) if len(lamps)>64 else 0
-        if extra and not (getattr(scene,"daylight",0) and self._film and capabilities()["ray_tracing"]):
+        traced = getattr(scene,"daylight",0) and self._film and capabilities()["ray_tracing"]
+        many = len(lamps)>64
+        if many and not traced:
             raise ValueError("For more than 64 lamps use s.light(time=21) and Film on a ray tracing Mac, or use emission")
+
+        # What glows without being a lamp of the scene goes to the light tree alone, however much there is.
+        glows = [*(lamps if many else ()),*(getattr(scene,"glows",()) if traced else ())]
+        if many: lamps = lamps[:0]
 
         sky = getattr(scene,"atmosphere",())
         if len(sky):
@@ -883,10 +888,8 @@ class Renderer:
                 matrix = matrix.copy()
                 matrix[2] = .5*(matrix[3]-matrix[2])
             values[23:29] = levels
-            if extra:
-                values[22,0], values[22,2] = 0, extra
-            else:
-                values[29:29+4*len(lamps)] = lamps.reshape(-1, 4)
+            values[22,2] = len(glows)
+            values[29:29+4*len(lamps)] = lamps.reshape(-1, 4)
             values[:4] = matrix.T
             values[4:8] = np.linalg.inv(matrix).T
             values[8:12] = light.T
@@ -903,7 +906,7 @@ class Renderer:
             if travel is not None:
                 values[299,2] = len(travel)
                 values = np.vstack((values,travel.astype("f4")))
-            return np.vstack((values,lamps.reshape(-1,4))) if extra else values
+            return np.vstack((values,np.reshape(glows,(-1,4)).astype("f4"))) if glows else values
 
         main = view(vp, eye, int(reflection))
         reflected = None

@@ -41,7 +41,7 @@ class Ready(SourceFileLoader):
     def get_code(self, name):
         path = self.get_filename(name)
         source = self.get_data(path)
-        file = f"{KEPT}/{blake2b(source, digest_size=16, key=blake2b(f'{sys.version} {path}'.encode()).digest()).hexdigest()}"
+        file = f"{KEPT}/{blake2b(source, digest_size=16, key=blake2b(f'{sys.version} {sys.flags.optimize} {path}'.encode()).digest()).hexdigest()}"
         with suppress(OSError, ValueError, EOFError, TypeError):
             with open(file, "rb") as f:
                 code = marshal.loads(f.read())

@@ -4,7 +4,7 @@ from pathlib import Path
 import numpy as np
 import json,re
 
-from .once import hangs
+from .once import Agreed,hangs,shelf
 
 FILE = Path(__file__).with_suffix(".npz")
 
@@ -132,7 +132,7 @@ def rgb(c):
 
 
 def recipe(value,cover=0,wear=0):
-    """The number of a material in this process. Whatever is made with it hangs on that number."""
+    """The number of a material, the same in all processes of a command. Whatever is made with it hangs on that number."""
     return hangs(numbered,json.dumps(value,sort_keys=True),cover,wear)
 
 
@@ -146,12 +146,26 @@ def numbered(key,cover,wear):
 
 @cache
 def _recipe(key,cover,wear):
-    from .schema import Problem
     value = json.loads(key)
-    if isinstance(value,dict):
-        from .schema import INVENT,validate
-        validate(value,INVENT,"made")
     if not cover and not wear and isinstance(value,str) and value in ROWS: return list(ROWS).index(value)+1
+    source(invented(key).get("piece","split"))
+    i = len(ROWS)+1+invents.place(json.dumps([key,cover,wear],default=lambda v: v.item()))
+    with shelf:
+        while len(recipes)<=i:
+            one,*rest = json.loads(invents.lines[len(recipes)-len(ROWS)-1])
+            recipes.append((DEFAULT|invented(one),*rest))
+    return i
+
+
+invents = Agreed("matter")
+
+
+@cache
+def invented(key):
+    """Everything about a material that somebody describes."""
+    from .schema import INVENT,Problem,validate
+    value = json.loads(key)
+    if isinstance(value,dict): validate(value,INVENT,"made")
     d = resolve(value) if value is not None else dict(color="#ffffff",contrast=0,relief=0,roughness=.55)
     for word in re.split(r"\s*(?:,|\band\b)\s*",d.pop("wish","").lower().strip()):
         if not word: continue
@@ -174,9 +188,7 @@ def _recipe(key,cover,wear):
                 limit = INVENT["properties"][k].get("maximum",max(1.5*x,v))
                 d[k] = x*.4 if more[1]=="less" else x+.74*(limit-x)
             else: d[k] = v
-    source(d.get("piece","split"))
-    recipes.append((DEFAULT|d,cover,wear))
-    return len(recipes)-1
+    return d
 
 
 # A plain town still needs the paving stone and its grout.

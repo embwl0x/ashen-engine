@@ -55,6 +55,12 @@ s.person(rig={"like":"cat","color":"#2a2a2e","marks":[{"color":"#eeeae0","below"
 
 The parts of a head cut into its skull. A part with `eye` gets a socket, a brow and lids. `nostril=1` bores a nose, `mouth=True` draws the line of the lips along a path, `cup=.6` makes a thin ear that opens toward `open` and `square=.5` flattens the sides of a muzzle. `form` raises or hollows the skin along a line or at a spot, on both sides: `{"path":[[0.14,-1.39,1.77],[0.12,-1.49,1.67]],"radius":0.03,"rise":0.01}`.
 
+#### Under the skin
+
+What makes a leg more than a tube is said once for every creature. Ask for it by name on the part that carries it, at a joint counted from the root: `under={"elbow":1,"knee":2,"cord":2,"fetlock":3,"muscle":1}` on a foreleg, `stifle` and `hock` behind, `chest` on the trunk. `{"at":2,"size":1.3,"turn":30}` makes one bigger or turns it round the bone. Run `describe under` for the names and copy a row into `form` to change it: `on` names the part, the path is `[along,out,front]` and sizes are widths of the bone there. `flat` makes a plate, `hair` lengthens the coat into a tuft and `both` draws the far side too.
+
+`foot="hoof"` stands the leg in a horn cone with a fringed band above it. `foot={"like":"hoof","toes":2}` splits it for a deer or a cow and `wall={"slope":50,"heel":72}` sets its angles. `horn=True` on an antler, claw or beak grows it in layers, dull at the root and worn pale at the tip. [A deer and a camel](examples/herd.py) are written from nothing in these words.
+
 #### Legs and pace
 
 Give a leg a root, bend, optional high heel and pad. Set `foot="hoof"` or `foot=dict(toes=5,width=2)`. Run `describe pad` and `describe gait`. Give `travel` in metres along the heading and `by` in seconds. Speed, leg length and `kg` set the stride. Override with `gait={"like":"trot","bounce":.08}` or set `phase` on one leg in cycles. A beat with `contacts={"tail":[0,.3,.5]}` takes the tip there in world metres. Flight and swimming need the body placed clear of the ground. Animal paths go straight and do not handle props.

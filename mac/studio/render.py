@@ -493,7 +493,10 @@ class Drawing(Work):
 
     def runs(self, t, lo, hi):
         """Whether things move on straight lines round a moment. Every process finds the same."""
-        if round(t, 6) not in self.straights: self.between(t, lo, hi)
+        if round(t, 6) not in self.straights:
+            kept, self.near = self.near, {}                                   # how finely that frame is cut is not for the one that asks
+            self.between(t, lo, hi)
+            self.near = kept
         return self.straights[round(t, 6)]
 
     def follow(self, t, lo, hi, interval):
