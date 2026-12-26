@@ -631,33 +631,22 @@ class Stage:
         self.add(motor(kind),color,pos,rot=(0,0,heading),name=name,tag=tag)
         return wheel(self.scene,-1,kind,metres,road)
 
-    def city(self, pos=(0,0,0), size=None, height=None, *, town=None, seed=0, traffic=1, people=None, wet=None, snow=None, square=False, blocks=None, name=None, tag=0):
-        """A city in metres from pos. Streets run along x=0 and y=0. Look from (0,-46,2.1) to (0,0,6).
-        Grow town="harbour" or town={"like":"hill","years":40,"ruler":.5}. Try describe town harbour.
-        Give reasons={"well":[0,0]}, gates={"pass":[0,100]}, population=240, wealth=1 or periods={"80":"brick"}.
-        Weight a line with reasons={"quay":{"at":[[-20,0],[20,0]],"weight":2}}. Set ruler from 0 for paths to 1 for a grid, or add spokes=7.
-        Use town="block" for a single traffic block at 0,0. Try town={"like":"hill","bank":"meadow"}.
-        Bank takes a ground name or pieces=[{"plant":"fern","density":2}]. Use describe town hill to copy the row.
-        Ground can also be a function of x and y. Paint plots with through=[{"line":[[-30,0],[30,0]],"set":{"style":"brick"}}].
-        Try town="village" or town={"style":"adobe","streets":{"bay":[[-40,0],[0,5],[40,0]]}}.
-        Describe town village for a row. Width, kerb, lamps, trees, trams, canal, radial, winding and rows shape its streets.
-        Give flow="cart" or {"like":"boat","street":"bay","speed":2}, walkers={"who":"winter"} or years=-40 for abandonment.
-        Ground names an earlier terrain or mesh. Use extend for the run past the plots, water for sea level, shore=["pier",""] or edge=["barn",""].
-        Try describe flow bicycle. Give pedals as crank Y, height, radius and travel per turn in metres.
-        A street's left bank is bay+, its first plot bay+0. Give a town or lot sign=["lantern"] or stack=["shed"].
-        A low or dim sun lights the rooms and shops. Wet streets reflect them. Snow settles on branches. Set s.world before s.city for the whole street.
-        With square=True (size at least 196) build on the middle block at z=.16. Streets run half a block
-        either side. Use blocks={"1,1":"park","-1,1":"empty"} counting east,north from the middle. Skip 0 unless square.
-        Choose park, square, empty, houses, offices, towers or fields kind, height, style, color, seed.
-        town.block("1,1") gives (position, free width). town.corner("1,1","sw") stands on the pavement.
-        town.lane("north",-30,street=0,outer=False) gives a point 30 m south on the inner northbound lane.
-        town.plan() gives the streets, pitch, lane and pavement offsets and named blocks as in inspect."""
-        from .urban import city, drive, view
+    def city(self, pos=(0,0,0), size=None, height=None, *, town=None, ground=None, seed=0, traffic=1, people=None, wet=None, snow=None, square=False, blocks=None, name=None, tag=0):
+        """s.land("fjord"); s.city(town="harbour")
+        Try town={"like":"mine","trades":["IRON","SALT"]} or town={"reasons":{"kiln":[0,0]},"hall":"barn"}.
+        Ground defaults to the last land. Give its name, the mesh or a function of x and y.
+        Describe town harbour to copy the row, object city for fields and flow cart for traffic.
+        Use blocks={"1,1":"park"} on the grid or {"mill+0":"empty"} on streets={"mill":[[-30,0],[30,0]]}.
+        Ask the result for plan(), block("1,1"), corner("1,1","sw") or lane("north",-30)."""
+        from .urban import city, drive, view, terrain
+        key = terrain(town,self.meshes,ground)
         ground = None
-        if isinstance(town,dict) and (key:=town.get("ground")) and not callable(key):
-            one = dict(zip(self.meshes,self.scene.objects)).get(key)
-            if one is None: raise ValueError("Add a named ground mesh before the town")
-            ground = one.mesh,tuple(one.position-pos),tuple(one.transform.ravel()),getattr(one,"studio_primitive",(None,))[0]=="terrain"
+        if key is not None:
+            if callable(key): ground = key
+            else:
+                one = dict(zip(self.meshes,self.scene.objects))[key]
+                ground = one.mesh,tuple(one.position-pos),tuple(one.transform.ravel()),getattr(one,"studio_primitive",(None,))[0]=="terrain"
+        if isinstance(town,dict) and "ground" in town: town = {k:v for k,v in town.items() if k!="ground"}
         pixels = getattr(self,"pixels",1080)
         lens = view(getattr(self,"lenses",{}),name or len(self.meshes),np.subtract(self.view.eye,pos),self.view.fov,pixels)
         change = {k:v for k,v in dict(people=people,wet=wet,snow=snow).items() if v is not None}
@@ -666,7 +655,7 @@ class Stage:
         state = self._resolve() if change else self.world()
         mesh = city(size,height,seed,traffic,wet,snow,square,blocks,town,ground,
                     tuple(self.meshes.items()) if town or blocks else (),lens,state)
-        if ground: one.mesh = self.meshes[key] = mesh.land
+        if mesh.land: one.mesh = self.meshes[key] = mesh.land
         host = self.add(mesh,pos=pos,name=name,tag=tag)
         first = len(self.scene.objects)
         drive(self.scene,host,self.t,next(reversed(self.meshes)),seed,self.view.eye,self.view.fov)

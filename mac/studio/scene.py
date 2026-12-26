@@ -488,7 +488,7 @@ class Shot:
                 mesh = self.meshes[key] = motor(item.get("kind","car"))
                 self.triangles += triangle_count(mesh)
             elif item["shape"]=="building" or item["shape"]=="city" and CITY.keys() & item.keys():
-                from .urban import city, tower
+                from .urban import city, tower, terrain
                 make,fields = (tower,("height","width","depth","style","color","sign","stack")) if item["shape"]=="building" else (city,CITY)
                 try:
                     opts = {k:item[k] for k in ("seed",*fields) if k in item and k!="people"}
@@ -496,7 +496,7 @@ class Shot:
                     camera = data["camera"]
                     eye = rotate(*item.get("rotation",())).T @ np.subtract(camera["eye"],item.get("position",[0]*3))
                     opts["lens"] = tuple(eye),2*np.tan(np.radians(camera.get("fov",45)*.5))/1080
-                    if isinstance(town,dict) and (ground:=town.get("ground")):
+                    if make is city and (ground:=terrain(town,self.meshes)):
                         site = data["objects"].get(ground,{})
                         if not hasattr(self.meshes.get(ground),"positions"):
                             raise ValueError("Add a named ground mesh before the town")
@@ -689,7 +689,7 @@ class Shot:
                 if lens!=opts["lens"] or town!=opts.get("town") or p.get("state")!=opts["state"]:
                     opts.update(lens=lens,town=town,state=p.get("state"))
                     mesh = self.meshes[key] = city(**opts)
-                    if mesh.land: self.meshes[town["ground"]] = mesh.land
+                    if mesh.land: self.meshes[terrain(town,self.meshes)] = mesh.land
         shaped, modeled, shown, groups = {}, {}, {}, []
         def target(name):
             if name not in p["objects"]: raise Problem("toward",f"No object called {name}")
