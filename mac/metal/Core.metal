@@ -138,7 +138,7 @@ inline float cityDie(float2 id) {
 // One upload holds both ends of the exposure. Every sample in between is made
 // here, so smooth motion costs draws and never another pose.
 inline float coreMoment(const device CoreObject &o, constant CoreView &view) {
-    return o.later ? view.finish.w : 0.f;
+    return o.later && view.adaptation.z==0.f ? view.finish.w : 0.f;
 }
 
 inline float3 corePoint(const device CoreObject &o, uint i) {
@@ -175,6 +175,9 @@ struct CoreVaryings {
     float4 position [[position]];
 #endif
     float3 worldPoint;
+#if ASHEN_DAY
+    float4 later;
+#endif
 #if ASHEN_RT
     float3 still; // where it was as the shutter opened, which is the moment that rays see
 #endif
@@ -1161,6 +1164,19 @@ inline float3 coreWorn(const CoreWornAt in, const device CoreWear &wear, float3 
 }
 #endif
 
+// A cut carries the next projection followed by the route of its lens.
+inline int route(constant CoreView &v) { return int(3*v.sky.x+2*v.sky.y+v.adaptation.x); }
+#if ASHEN_DAY
+inline float4 motion(float3 later, constant CoreView &v) {
+    if (v.adaptation.z==0.f) return 0;
+    int i = route(v);
+    float4 q = float4x4(skyRow(v,i),skyRow(v,i+1),skyRow(v,i+2),skyRow(v,i+3))*float4(later,1);
+    float4 lens = skyRow(v,i+4);
+    float focus = length(float3(v.camera[0].y,v.camera[1].y,v.camera[2].y))*v.viewportAndFlags.y*.5f;
+    return float4(q.xy,q.w,lens.y*focus*(1.f-q.w/lens.z));
+}
+#endif
+
 vertex CoreVaryings coreGeometry(uint i [[vertex_id]], uint id [[instance_id]],
                                 const device CoreObject *objects [[buffer(0)]],
                                 constant CoreView &view [[buffer(1)]]) {
@@ -1235,6 +1251,9 @@ vertex CoreVaryings coreGeometry(uint i [[vertex_id]], uint id [[instance_id]],
     const bool casts = o.albedo.w >= 0.f;
     float4 clip = view.camera*p;
     return {view.room.w>0 ? clip : coreProject(clip), p.xyz,
+#if ASHEN_DAY
+            motion(o.later ? corePoint(*o.later,i) : p.xyz,view),
+#endif
 #if ASHEN_RT
             s > 0.f || casts ? still : p.xyz,
 #endif
@@ -1452,6 +1471,11 @@ inline float3 lampLight(CoreLamp lamp, float3 way, float far2) {
         in = smoothstep(lamp.aim.w,lamp.aim.w+.45f*e,c)*(.55f+.45f*smoothstep(lamp.aim.w,1.f,c));
     }
     return lamp.energy.rgb*(in/max(.01f,far2));
+}
+
+// The core of a small source casts a sharp shadow. A broad lamp shares its penumbra between neighbours.
+inline float edgeLight(CoreLamp lamp) {
+    return 1.f-smoothstep(.02f,.21f,lamp.from.w+.09f*distance(lamp.from.xyz,lamp.to.xyz));
 }
 
 // The place on a lamp that a shiny surface shows best, from `p` along the mirrored
@@ -1680,7 +1704,7 @@ inline CoreMet firstHit(float3 from, float3 dir, CoreWorld sceneAS, const device
 #if ASHEN_DAY
 // Pick a light by power softened by distance, even in a street of windows.
 inline float3 neighbourhood(float3 p, float3 n, float2 dice, const device CoreLamp *tree,
-                             CoreWorld world, const device CoreObject *mesh) {
+                             CoreWorld world, const device CoreObject *mesh, bool diffuse=false) {
     float chance = 1.f, u = dice.x;
     CoreLamp lamp = tree[0];
     while (lamp.to.w<0.f) {
@@ -1693,6 +1717,8 @@ inline float3 neighbourhood(float3 p, float3 n, float2 dice, const device CoreLa
         chance *= keep;
         lamp = tree[uint(-lamp.to.w)+uint(right)];
     }
+    float weight = diffuse && lamp.to.w==0.f ? 1.f-edgeLight(lamp) : 1.f;
+    if (weight==0.f) return 0;
     float d2;
     float3 q = lampPoint(lamp,p,u,dice.y,d2), d = (q-p)*rsqrt(max(1.e-10f,dot(q-p,q-p)));
     float cosine = saturate(dot(n,d));
@@ -1703,7 +1729,7 @@ inline float3 neighbourhood(float3 p, float3 n, float2 dice, const device CoreLa
         if (hit.type!=intersection_type::none && hit.distance<length(q-p) && hit.geometry_id+1!=uint(lamp.to.w)) return 0;
         d2 += lamp.from.w*lamp.from.w;
     } else share = emitterRay(p,q,world,mesh);
-    return share*lampLight(lamp,d,d2)*(cosine/max(1.e-8f,chance));
+    return share*lampLight(lamp,d,d2)*(weight*cosine/max(1.e-8f,chance));
 }
 
 // Round the plane much more finely than its two long axes. In particular, a thin
@@ -1764,7 +1790,20 @@ kernel void coreIndirect(texture2d<float,access::read> surface [[texture(0)]],
             }
         } else {
             float focal = length(float3(view.camera[0].y,view.camera[1].y,view.camera[2].y))*view.viewportAndFlags.y;
-            float step = exp2(floor(log2(max(max(.00025f,length(from)*1.e-7f),hit.w*6.f/focal))));
+            float pixel = hit.w*2.f/focal;
+            if (view.adaptation.z>0.f) {
+                int start = route(view)+5;
+                float4 a = skyRow(view,start);
+                pixel = INFINITY;
+                for (int j=1;j<int(view.adaptation.z)-5;++j) {
+                    float4 b = skyRow(view,start+j);
+                    float3 d = b.xyz-a.xyz;
+                    float u = saturate(dot(from-a.xyz,d)/max(1.e-9f,dot(d,d)));
+                    pixel = min(pixel,distance(from,a.xyz+u*d)*min(a.w,b.w));
+                    a = b;
+                }
+            }
+            float step = exp2(floor(log2(max(max(.00025f,length(from)*1.e-7f),pixel*3.f))));
             uint3 key = site(from,n,step,grid.w,0);
             Flux f;
             if (remembered(table,key,epoch)) f = table[key.x].flux;
@@ -1774,7 +1813,7 @@ kernel void coreIndirect(texture2d<float,access::read> surface [[texture(0)]],
                 int looks = view.weather.z>0 ? int(view.weather.z) : ASHEN_FOLIAGE || view.room.z<0.f || step>.03125f ? 1 : max3(abs(n.x),abs(n.y),abs(n.z))>.999f ? 20 : 3;
                 if (view.room.z<0) for (int j=0;j<12;++j) {
                     float2 u = coreScatter(seed+9.f,float(j));
-                    lamps += neighbourhood(from,n,float2((j+u.x)/12.f,u.y),tree,world,mesh)/12.f;
+                    lamps += neighbourhood(from,n,float2((j+u.x)/12.f,u.y),tree,world,mesh,view.room.x>0.f)/12.f;
                 }
                 for (int k=0;k<looks;++k) {
                     float3 q = from, m = n, share = 1, light = 0, glow = 0;
@@ -1824,7 +1863,8 @@ kernel void coreIndirect(texture2d<float,access::read> surface [[texture(0)]],
                     Flux second = {half4(half3(light),0),half4(half3(glow),0)};
                     if (save) remember(table,notes,i+1,other,epoch,second);
                     sky += carried*float3(second.sky.xyz)/float(looks);
-                    lamps += carried*float3(second.lamps.xyz)/float(looks);
+                    float3 bleed = carried*float3(second.lamps.xyz);
+                    lamps += bleed/(float(looks)*(1.f+dot(bleed,float3(.3f,.5f,.2f))));
                 }
                 f = {half4(half3(sky),0),half4(half3(lamps),0)};
                 remember(table,notes,i,key,epoch,f);
@@ -2203,8 +2243,11 @@ inline bool passedBy(CoreLeft left, constant CoreView &view, texture2d<float,acc
 
 // Reconstruct irradiance along each axis before putting the surface colour back.
 // A dark edge can cross a wall freely. Two walls meeting in a corner stay apart.
+#if ASHEN_DAY && ASHEN_RT
 kernel void coreGather(constant uint4 &grid [[buffer(0)]],
-                       device Place *table [[buffer(1)]], const device Note *notes [[buffer(2)]],
+                       device Place *table [[buffer(4)]], const device Note *notes [[buffer(6)]],
+                       constant CoreView &view [[buffer(1)]], CoreWorld world [[buffer(2)]],
+                       const device CoreObject *mesh [[buffer(3)]],
                        texture2d<float,access::read> direct [[texture(0)]],
                        texture2d<float,access::read> incoming [[texture(1)]],
                        texture2d<float,access::write> output [[texture(2)]],
@@ -2227,11 +2270,11 @@ kernel void coreGather(constant uint4 &grid [[buffer(0)]],
     float3 sum = 0;
     float mass = 0;
     if (here.w!=0) {
-        int count = here.w<0 ? 2 : 7;
+        int count = here.w<0 ? 2 : 10;
         bool plane = max3(abs(here.x),abs(here.y),abs(here.z))>.999f;
         int2 step = last ? int2(0,1) : int2(1,0);
         float2 at = (float2(centre)-float2(offset))/float2(stride);
-        float width = here.w<0 ? 1.45f : (plane ? .046f : .062f);
+        float width = here.w<0 ? 1.45f : (plane ? .023f : .053f);
         for (int i=-count;i<=count;++i) {
             int2 q = int2(round(at))+step*i;
             if (any(q<0) || any(uint2(q)>=uint2(incoming.get_width(),incoming.get_height()))) continue;
@@ -2239,19 +2282,34 @@ kernel void coreGather(constant uint4 &grid [[buffer(0)]],
             float angle = saturate(dot(here.xyz,other.xyz));
             float2 d = float2(q)-at;
             float separation = abs((other.w-here.w)/here.w);
-            float w = angle>.7f && separation<.14f ? exp2(-dot(d,d)*width-22.f*separation-12.f*(1.f-angle)) : 0.f;
+            float w = angle>.3f && separation<.18f ? exp2(-dot(d,d)*width-22.f*separation-8.f*(1.f-angle)) : 0.f;
             sum += b.rgb*w;
             mass += w;
         }
-        sum /= max(.0001f,mass);
+        sum /= max(1.e-9f,mass);
     }
     float4 out = float4(sum,here.w);
     if (last) {
         out = direct.read(p);
+        if (here.w>0 && view.room.x>0 && dot(here.xyz,here.xyz)>.8f) {
+            float2 uv = (float2(p)+.5f)/view.viewportAndFlags.xy*float2(2,-2)+float2(-1,1);
+            float4 at = view.inverseCamera*float4(uv,0,1);
+            float3 eye = view.eyeAndPlane.xyz, n = normalize(here.xyz);
+            float3 from = eye+normalize(at.xyz-eye*at.w)*(here.w+face.read(p).w);
+            for (int j=0;j<int(view.room.x);++j) {
+                CoreLamp lamp = view.lamps[j];
+                float edge = edgeLight(lamp), d2;
+                if (edge<=0.f) continue;
+                float3 q = lampPoint(lamp,from,.5f,.5f,d2), d = normalize(q-from);
+                float3 add = lampLight(lamp,d,d2)*(edge*saturate(dot(n,d)));
+                if (max3(add.r,add.g,add.b)>.00025f) sum += add*emitterRay(from+n*.001f,q,world,mesh);
+            }
+        }
         out.rgb += face.read(p).rgb*sum;
     }
     output.write(out,p);
 }
+#endif
 
 #if ASHEN_GI
 struct CoreSurfaceResult {
@@ -2259,6 +2317,7 @@ struct CoreSurfaceResult {
     float4 bounce [[color(1)]];
 #if ASHEN_DAY
     float4 face [[color(2)]];
+    float4 travel [[color(3)]];
 #endif
 };
 
@@ -3457,7 +3516,7 @@ inline float3 coreLamps(float3 radiance, float3 p, float3 ground, float3 n, floa
         if (ASHEN_DAY && !smoke && max3(shine.x,shine.y,shine.z)<.0005f) continue;
         int count = ASHEN_DAY ? 1 : max(1,int(ceil(12.f/view.shutter.w)));
         for (int k=0;k<count;++k) {
-            float2 u = coreScatter(pixel,view.shutter.z*count+k);
+            float2 u = ASHEN_DAY ? float2(.5f) : coreScatter(pixel,view.shutter.z*count+k);
             float far2;
             float3 q = lampPoint(lamp,p,u.x,u.y,far2), d = normalize(q-p);
             float3 light = shine;
@@ -3480,6 +3539,7 @@ struct CoreVeilResult {
     float4 bounce [[color(1)]];
 #if ASHEN_DAY
     float4 face [[color(2)]];
+    float4 travel [[color(3)]];
 #endif
 #endif
     uint covered [[sample_mask]];
@@ -4397,7 +4457,8 @@ fragment CoreSurfaceResult coreSurface(CoreVaryings in [[stage_in]],
     // Alpha carries the mask upside down, so the sky and older shots stay unmarked.
     return {float4(rgb,1.f-saturate(mark)),
 #if ASHEN_DAY
-            hit,receiver
+            hit,receiver,float4(((in.later.xy/max(.0001f,in.later.z)*float2(.5f,-.5f)+.5f)*view.viewportAndFlags.xy-in.position.xy)*view.finish.w,
+                                in.position.w,in.later.w*in.position.w)
 #else
             float4(bounce,length(eyeVector))
 #endif
@@ -4526,6 +4587,37 @@ kernel void coreAir(
 
 #if ASHEN_FILM
 // Each pixel owns its running mean. No history is shared across frames.
+// Follow a surface back to the lit picture. Near an edge try the foreground
+// velocity too, but only if that surface actually travels over this sample.
+kernel void coreShutter(texture2d<float> image [[texture(0)]], texture2d<float> travel [[texture(1)]],
+                        texture2d<float,access::write> out [[texture(2)]], constant CoreView &v [[buffer(1)]],
+                        uint2 p [[thread_position_in_grid]]) {
+    constexpr sampler point(coord::pixel,filter::nearest,address::clamp_to_edge);
+    constexpr sampler linear(coord::pixel,filter::linear,address::clamp_to_edge);
+    float2 here = float2(p)+.5f;
+    float4 speed = travel.read(p), near = speed;
+    for (int j=0;j<4;++j) {
+        float4 q = travel.sample(point,here+float2(j&1 ? 2 : -2,j&2 ? 2 : -2));
+        if (q.z>near.z) near=q;
+    }
+    float4 sum = 0;
+    float count = skyRow(v,route(v)+4).w;
+    if (max(length(speed.xy)+abs(speed.w),length(near.xy)+abs(near.w))<.25f) {
+        out.write(image.read(p),p); return;
+    }
+    for (int i=0;i<int(count);++i) {
+        float time = (float(i)+.5f)/count-.5f;
+        float a = float(i/2)*2.39996323f;
+        float2 lens = float2(cos(a),sin(a))*sqrt((float(i/2)+.5f)/ceil(count*.5f))*(i%2 ? -1.f : 1.f);
+        float2 source = here-time*speed.xy-lens*speed.w;
+        float2 q = here-time*near.xy-lens*near.w;
+        float4 there = travel.sample(point,q);
+        if (there.z>speed.z && length(q+time*there.xy+lens*there.w-here)<.8f) source=q;
+        sum += clamp(image.sample(linear,source),0.f,65504.f);
+    }
+    out.write(sum/count,p);
+}
+
 kernel void coreIntegrate(texture2d<float,access::read> image [[texture(0)]],
                           texture2d<float,access::read_write> mean [[texture(1)]],
                           constant CoreView &view [[buffer(1)]], uint2 p [[thread_position_in_grid]]) {
@@ -4536,7 +4628,7 @@ kernel void coreIntegrate(texture2d<float,access::read> image [[texture(0)]],
 }
 
 // A small log-average meter. Limit the lift so night stays night.
-kernel void coreMeter(device CoreView &view [[buffer(1)]], device float4 &meter [[buffer(2)]],
+kernel void coreMeter(device CoreView &view [[buffer(1)]],
                       texture2d<float,access::read> image [[texture(0)]], texture2d<float,access::read> faces [[texture(1)]],
                       uint i [[thread_index_in_threadgroup]]) {
     if (view.skyUp.w<0.f) return;
@@ -4551,12 +4643,7 @@ kernel void coreMeter(device CoreView &view [[buffer(1)]], device float4 &meter 
     }
     float mean = simd_sum(sum)/simd_sum(mass);
     if (i==0) {
-        // Adapt in stops. Cuts, seeks and a first frame start already adjusted.
         float target = clamp(.61f*(log2(.15f)-mean),-1.55f,3.1f);
-        float dt = view.finish.z-meter.y;
-        if (meter.w>0.f && dt>0.f && meter.z==view.adaptation.y)
-            target = mix(target,meter.x,exp(-dt*3.f));
-        meter = float4(target,view.finish.z,view.adaptation.y,1);
         view.weather.w *= exp2(target);
     }
 }

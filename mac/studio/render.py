@@ -231,7 +231,7 @@ class Drawing:
         may be a few pixels off where something curves."""
         self.running, self.draft = (running or draft) and hasattr(renderer_type, "sweep"), draft
         self.passed, self.alone, self.bent = {}, 0, 0
-        self.weather = {}
+        self.weather, self.paths, self.next_pose = {}, {}, None
         self.shot, self.plan, self.size, self.action = shot, plan, size, action
         self.report = {} if report is None else report
         self.reusable = getattr(shot,"static",False) if reusable is None else reusable
@@ -328,6 +328,31 @@ class Drawing:
         if shot.data.get("cuts"):
             _,lo,hi = shot.interval(t)
         self.cut = lo
+        if total>1 and getattr(renderer,"surface_light",False):
+            fps = self.plan["sampling_fps"]
+            # Anchor the building cuts at the same camera on a seek and on a run.
+            if lo not in self.paths:
+                here = pose_at(lo)
+                scene,camera = here
+                self.paths[lo] = []
+                if getattr(scene,"daylight",0) or len(getattr(scene,"lamps",())):
+                    times = sorted(set(np.linspace(lo,hi,2+int((hi-lo)*2))) | {k for k in self.keys if lo<k<hi})
+                    for k in times:
+                        v = camera if k==lo else shot.frame(k)[1]
+                        self.paths[lo].append((*v.eye,2*np.tan(np.radians(v.fov/2))/self.plan["internal"][1]))
+                    self.next_pose = lo,here
+                self.near = {}
+            if self.paths[lo]:
+                here = self.next_pose[1] if self.next_pose and abs(t-self.next_pose[0])<1.e-10 else pose_at(t)
+                scene,camera = here
+                if scene.objects and (getattr(scene,"daylight",0) or len(getattr(scene,"lamps",()))):
+                    if preview: self.report["framing"] = framing(shot,scene,camera,w/h)
+                    then = min(hi,(round(t*fps)+1)/fps if abs(t*fps-round(t*fps))<1.e-8 else t+1/fps) if interval else t
+                    self.near = {}
+                    later = pose_at(then) if then>t else here
+                    self.next_pose = then,later
+                    self.words = getattr(scene,"titles",())
+                    return renderer.shutter(here,later,interval*fps,self.paths[lo])
         # Even a straight midpoint can miss a whole gesture between two keys.
         i = bisect_right(self.keys,t-interval/2)
         keyed = i<len(self.keys) and self.keys[i]<t+interval/2

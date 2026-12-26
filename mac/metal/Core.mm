@@ -191,8 +191,9 @@ struct CoreRenderer {
     std::vector<float> weather;
     unsigned spacing = 1;
     Pipeline daySky;
-    id<MTLComputePipelineState> gather, meter;
-    Buffer exposure;
+    id<MTLComputePipelineState> meter;
+    Texture travel, travelMS;
+    id<MTLComputePipelineState> shutter;
     bool daylight = false;
     unsigned builds = 0, tracedFrames = 0;
     std::unordered_map<Mesh *, std::unique_ptr<Mesh>> meshes;
@@ -333,6 +334,8 @@ struct CoreRenderer {
         if (kind & day) {
             desc.colorAttachments[2].pixelFormat = MTLPixelFormatRGBA16Float;
             desc.colorAttachments[2].writeMask = desc.colorAttachments[1].writeMask;
+            desc.colorAttachments[3].pixelFormat = MTLPixelFormatRGBA16Float;
+            desc.colorAttachments[3].writeMask = desc.colorAttachments[1].writeMask;
         }
         desc.depthAttachmentPixelFormat = depthFormat;
         desc.rasterSampleCount = count;
@@ -1010,7 +1013,7 @@ struct CoreRenderer {
                 ++repeats;
                 again += (order[i]->corners ?: order[i]->count) / 3;
             }
-        copies = !(flags & Trace) && (repeats >= 128 || (daylight && repeats && met.size()<repeats) || again > (metal || coated ? 4 : 1) * width * height);
+        copies = !(flags & Trace) && (daylight || repeats >= 128 || again > (metal || coated ? 4 : 1) * width * height);
         trees = nil;
         recycle(world);
         for (const auto &one : meshes)                 // only what rays can meet now keeps a tree
@@ -1237,6 +1240,11 @@ struct CoreRenderer {
                 surface.loadAction = gi.loadAction;
                 surface.storeAction = gi.storeAction;
                 if (reflectanceMS) surface.resolveTexture = reflectance;
+                auto way = pass.colorAttachments[3];
+                way.texture = travelMS ?: travel;
+                way.loadAction = gi.loadAction;
+                way.storeAction = gi.storeAction;
+                if (travelMS) way.resolveTexture = travel;
             }
         }
         pass.depthAttachment.texture = z;
@@ -1258,7 +1266,7 @@ struct CoreRenderer {
         const float *sky = view+viewBytes/4;
         size_t extra = view[90]+view[88];
         std::vector<Lamp> bulbs(extra);
-        if (extra) std::memcpy(bulbs.data(),view[90] ? sky+4*skyRows(sky) : view+116,extra*sizeof(Lamp));
+        if (extra) std::memcpy(bulbs.data(),view[90] ? sky+4*(skyRows(sky)+NSUInteger(sky[42])) : view+116,extra*sizeof(Lamp));
         for (NSUInteger i=0;i<count;++i) {
             auto &o = pose[i];
             if (o.turn[7]<=0 || (cast[i]&Untraced) || o.smoke) continue;
@@ -1329,20 +1337,20 @@ struct CoreRenderer {
     // Lamps make a view too long to pass along as loose bytes.
     Buffer viewed(const float *view) {
         const float *sky = view + viewBytes/sizeof(float);
-        NSUInteger bytes = viewBytes + skyRows(sky)*16;
+        NSUInteger bytes = viewBytes + (skyRows(sky)+NSUInteger(sky[42]))*16;
         Buffer made = [device newBufferWithBytes:view length:bytes options:MTLResourceStorageModeShared];
         check(made, "Could not upload the camera");
         static_cast<float *>(made.contents)[90] = daylight ? single ? -2.f : -float(lights!=nil) : view[88] ? 0 : glowing; // lamps stand in for what glows
         return made;
     }
 
-    void drawLight(Command cmd, const float *view, Texture image, const unsigned *grid = nullptr) {
+    void drawLight(Command cmd, const float *view, Texture image, const unsigned *grid = nullptr, bool join = false) {
         const int kind = anyTag | (grid ? day | solar : 0) | (samples > 1 ? many : 0) | (built ? lamplit | (grounded & (among | glazed | listed | foliage)) : 0);
-        auto &with = air[kind];
+        auto &with = air[join ? ~kind : kind];
         if (!with) {
             NSError *error = nil;
             auto code = compile(kind);
-            with = [device newComputePipelineStateWithFunction:[code newFunctionWithName:grid ? @"coreIndirect" : @"coreAir"] error:&error];
+            with = [device newComputePipelineStateWithFunction:[code newFunctionWithName:join ? @"coreGather" : grid ? @"coreIndirect" : @"coreAir"] error:&error];
             check(with, "Could not create the pipeline for light transport", error);
         }
         auto e = [cmd computeCommandEncoder];
@@ -1359,6 +1367,12 @@ struct CoreRenderer {
         [e setTexture:grid ? indirect : depth atIndex:0];
         [e setTexture:image atIndex:1];
         [e setTexture:shadow atIndex:2];
+        if (join) {
+            [e setTexture:color atIndex:0];
+            [e setTexture:grid[3] ? across : incoming atIndex:1];
+            [e setTexture:image atIndex:2];
+            [e setTexture:indirect atIndex:4];
+        }
         [e setBuffer:viewed(view) offset:0 atIndex:1];
         if (built) {
             [e setAccelerationStructure:world.tree atBufferIndex:2];
@@ -1522,7 +1536,10 @@ struct CoreRenderer {
             if (!indirect) bounceTargets();
             reflectance = texture(MTLPixelFormatRGBA16Float, width, height);
             if (samples > 1) reflectanceMS = texture(MTLPixelFormatRGBA16Float, width, height, samples, true);
-            // Gather a little over a hundred thousand places per shutter sample.
+            travel = texture(colorFormat,width,height);
+            if (samples>1) travelMS = texture(colorFormat,width,height,samples,true);
+            shutter = kernel(@"coreShutter");
+            // Gather a little over a hundred thousand places per frame.
             spacing = std::max<unsigned>(flags & Bounce ? 1 : 2, (height+239)/240);
             incoming = texture(colorFormat,(width+spacing-1)/spacing,(height+spacing-1)/spacing,1,false,MTLTextureUsageShaderWrite);
             // Collisions lose reuse only. A long flight never grows this table.
@@ -1537,7 +1554,6 @@ struct CoreRenderer {
             arrivals = [device newBufferWithLength:64*dots options:MTLResourceStorageModePrivate];
             check(places && arrivals ? places : nil,"Cannot store surface light. Reduce the picture size.");
             across = texture(colorFormat,width,incoming.height,1,false,MTLTextureUsageShaderWrite);
-            gather = kernel(@"coreGather");
             daySky = pipeline(@"coreBackground", @"coreSky", colorFormat, samples, anyTag | day);
         }
         const bool rays = (daylight && view[viewBytes/4]>1.f) || view[22*4] > 0 || view[21*4+3] > 0 || metal || coated;
@@ -1627,21 +1643,10 @@ struct CoreRenderer {
             unsigned row = (spacing/2+rank*(spacing>2 && spacing%2 ? 2 : spacing-1))%spacing;
             unsigned grid[] = {rank%spacing, row, spacing, mask};
             drawLight(cmd,view,incoming,grid);
-            for (unsigned axis=0; axis<2; ++axis) {
-                grid[3] = axis;
-                auto e = [cmd computeCommandEncoder];
-                [e setComputePipelineState:gather];
-                [e setBuffer:places offset:0 atIndex:1];
-                [e setBuffer:arrivals offset:0 atIndex:2];
-                [e setBytes:grid length:sizeof(grid) atIndex:0];
-                [e setTexture:color atIndex:0];
-                [e setTexture:axis ? across : incoming atIndex:1];
-                [e setTexture:axis ? combined : across atIndex:2];
-                [e setTexture:reflectance atIndex:3];
-                [e setTexture:indirect atIndex:4];
-                [e dispatchThreads:MTLSizeMake(width,axis ? height : across.height,1) threadsPerThreadgroup:MTLSizeMake(16,16,1)];
-                [e endEncoding];
-            }
+            grid[3] = 0;
+            drawLight(cmd,view,across,grid,true);
+            grid[3] = 1;
+            drawLight(cmd,view,combined,grid,true);
             result = combined;
         } else if (filter) {
             auto denoise = [cmd computeCommandEncoder];
@@ -1656,7 +1661,17 @@ struct CoreRenderer {
             result = combined;
         }
         if (view[22*4+1] > 0) drawLight(cmd, view, result);
-        if (integrate) {
+        if (daylight && view[viewBytes/4+42]>0) {
+            auto e = [cmd computeCommandEncoder];
+            [e setComputePipelineState:shutter];
+            [e setBuffer:viewed(view) offset:0 atIndex:1];
+            [e setTexture:result atIndex:0];
+            [e setTexture:travel atIndex:1];
+            [e setTexture:average atIndex:2];
+            [e dispatchThreads:MTLSizeMake(width,height,1) threadsPerThreadgroup:MTLSizeMake(16,16,1)];
+            [e endEncoding];
+            result = average;
+        } else if (integrate) {
             auto acc = [cmd computeCommandEncoder];
             check(acc, "Could not encode shutter integration");
             [acc setComputePipelineState:integrate];
@@ -1692,17 +1707,10 @@ struct CoreRenderer {
         finalView[17*4+1] = float(outHeight);
         finalView[16*4+3] = view[20*4+2]; // POST runs once at the nominal timestamp.
         if (view[22*4+3] > 0 && flags & Film) {
-            // The queue visits frames in order, so the last exposure is ready here.
-            if (!meter) {
-                meter = kernel(@"coreMeter");
-                exposure = [device newBufferWithLength:sizeof(simd_float4) options:MTLResourceStorageModeShared];
-                check(exposure,"Could not keep exposure");
-                std::memset(exposure.contents,0,sizeof(simd_float4));
-            }
+            if (!meter) meter = kernel(@"coreMeter");
             auto e = [cmd computeCommandEncoder];
             [e setComputePipelineState:meter];
             [e setBuffer:grade offset:0 atIndex:1];
-            [e setBuffer:exposure offset:0 atIndex:2];
             [e setTexture:result atIndex:0];
             [e setTexture:daylight ? indirect : result atIndex:1];
             [e dispatchThreads:MTLSizeMake(32,1,1) threadsPerThreadgroup:MTLSizeMake(32,1,1)];
