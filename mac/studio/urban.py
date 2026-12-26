@@ -8,6 +8,7 @@ from copy import copy
 from functools import lru_cache, partial
 from types import SimpleNamespace
 import numpy as np
+from .crew import each
 from .traffic import CARS, lanes, pavement, ride, ring, routes
 
 from .sculpt import Figure, norm, pigment, triangle_count
@@ -2209,7 +2210,7 @@ class Survey:
         from .matter import recipe
         new = [(i,key) for i,key in enumerate(keys) if key not in self.pieces[i]]
         jobs = [(draw,key,dice,lot,self.models,self.weather) for i,key in new for _,draw,dice,lot in [self.jobs[i]]]
-        for (i,key),job,part in zip(new,jobs,[built(q) for q in jobs]):
+        for (i,key),job,part in zip(new,jobs,each(built,jobs)):
             # A material's number is this process's own. A house drawn elsewhere is asked about here, and redrawn if they differ.
             if any(recipe(made)!=code for made,code in part.made): part = built(job)
             part.job = i
