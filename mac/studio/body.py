@@ -368,7 +368,7 @@ def skeleton(b,u,walk,turn,grip,aim,rows,ground,track,adjust=None):
     if adjust is not None: shift += world.T@adjust
     # Let an outlying wrist draw the torso forward before the elbow runs out of reach.
     for suffix,_ in SIDE:
-        if any("hand"+suffix in r for _,r in rows) and not seat:
+        if any("hand"+suffix in r for _,r in rows) and not seat and not rows[0][1].get("_bind"):
             arm,elbow,wrist = (j[a+suffix] for a in ("upperarm","lowerarm","hand"))
             reach = np.linalg.norm(elbow-arm)+np.linalg.norm(wrist-elbow)
             d = world.T@(get("hand"+suffix,origin+world@wrist)-origin)-arm-shift
@@ -446,7 +446,7 @@ def skeleton(b,u,walk,turn,grip,aim,rows,ground,track,adjust=None):
         legs.append((suffix,s,hip,knee,heel,F,pitch-toe,delta,a,c,room))
     dz = legs[0][-1]
     for leg in legs[1:]: dz = soft_min(dz,leg[-1],.025)
-    if seat or get("drop") or dance or get("_air"): dz = min(0,dz)
+    if seat or get("drop") or dance or get("_air") or deed and adjust is not None: dz = min(0,dz)
     shift[2] += dz
     R["Root"] = world
     lap = {}
@@ -475,6 +475,17 @@ def skeleton(b,u,walk,turn,grip,aim,rows,ground,track,adjust=None):
         face = chest@R["neck_01"]
         head += face@(j["head"]-j["neck_01"]+rows[0][1]["_eyes"])
         bind(origin+world@head,world@face,world@chest,rows)
+        if adjust is None and not seat:
+            # A low grip needs both knees. Allow for the last few cm of shoulder travel.
+            lower = 0.
+            for suffix,_ in SIDE:
+                if not any("hand"+suffix in r for _,r in rows): continue
+                arm,elbow,wrist = (j[k+suffix] for k in ("upperarm","lowerarm","hand"))
+                d = world.T@(get("hand"+suffix,origin+world@wrist)-origin)-base-chest@(arm-last)
+                length = np.linalg.norm(arm-elbow)+np.linalg.norm(elbow-wrist)
+                lower = max(lower,-d[2]-np.sqrt(max(0,(length+.004*scale)**2-d[:2]@d[:2])))
+            if lower>.001:
+                return skeleton(b,u,walk,turn,grip,aim,rows,ground,track,[0,0,-min(.16*scale,lower)*get("touch")])
     for suffix,s in SIDE:
         collar,arm,elbow,wrist = (j[a+suffix] for a in ("clavicle","upperarm","lowerarm","hand"))
         a,c = np.linalg.norm(elbow-arm),np.linalg.norm(wrist-elbow)
