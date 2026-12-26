@@ -48,6 +48,7 @@
 | A multi-shot title sequence with a score | One Python timeline for geometry, lens, shaders and music | [Astra 6.3 guide](ASTRA.md) · [Source](examples/astra_tidal_engine.py) |
 | A custom rendering loop, PNG sequence or reusable mesh | [Core](MAC.md#core-and-custom-scenes) | [Constructors](Ashen%20Core/API.md#constructors-and-limits) |
 | A city with moving traffic, lit rooms and wet or snowy streets | [City](STUDIO.md#city) · [Metropolis](examples/metropolis.json) | `./run.sh agent board metropolis` |
+| A park beside the avenue, a tower that rises and a car you drive | [City blocks](STUDIO.md#city) · [Aurora Drive](examples/aurora-drive.json) | `./run.sh agent board examples/aurora-drive.json` |
 | The original eight-second city flight | Full repository with [Bridge](MAC.md#bridge) | `./run.sh photo` for the arch |
 
 > Skim a dark lake at dawn, then rise to reveal a city of gold rings.
@@ -80,7 +81,7 @@ For [MCP over stdio](STUDIO.md#connecting-an-mcp-client), launch `./run.sh agent
 | [Sculptures](SCULPTING.md) | `sculpture` in JSON or `s.sculpt()` in Python. Solid shapes from plain strokes with skin, eyes, hair, fur, hanging cloth, scales and hard edges. Bones are found from the strokes, so it takes the same `do`, `pose` and `life` as a figure. |
 | [Models from other programs](MODELS.md) | `model` in JSON or `s.model()` in Python. Clips that follow or blend into each other, face shapes, single bones with `pose`, crowds, and materials you can set by name. |
 | [Letters and pictures](STUDIO.md#letters-and-pictures) | `text` and `picture` in JSON, `s.text()` and `s.picture()` in Python. Any font on the Mac with depth and a bevel, whole or letter by letter. Prints, see-through logos, and screens with `glow` that play a movie. Words over the picture with `s.title()`. |
-| Shapes and scenery | `sphere`, `ring`, `box`, `cylinder`, `terrain`, `city`, `sparks`, `mug`, `carrier`, `key`, `bottle`, `pool`, `spray`, `reeds`, `dust`, `smoke`. Use `tube` on rings, `count` for populations and `seed` for repeatability. Check `./run.sh agent describe object shape`. |
+| Shapes and scenery | `sphere`, `ring`, `box`, `cylinder`, `terrain`, `city`, `building`, `car`, `sparks`, `mug`, `carrier`, `key`, `bottle`, `pool`, `spray`, `reeds`, `dust`, `smoke`. Use `tube` on rings, `count` for populations and `seed` for repeatability. Check `./run.sh agent describe object shape`. |
 | Custom models | Python `s.mesh` for indexed triangles. Pass reusable Core meshes to `s.add`. Use `lathe` for turned profiles, `prism` for extrusions and `Mesh` for custom normals. |
 | Materials and water | Hex color, roughness, metallic, grain, emission, reflection, [transmission, thickness, brush](OPTICS.md) and shadow casting. Metal and glass show what is around them in every preset. Use `light.reflection_z` with a reflective surface or Python `s.water()` for one level of water or wet floor, sharp or blurred by its `roughness`. |
 | Lamps | Up to 64 bulbs, tubes and spotlights with soft traced shadows, beams in dusty air and bounced light. [`lamps`](STUDIO.md#lamps) in JSON or `s.lamp()` in Python. |

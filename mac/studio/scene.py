@@ -177,7 +177,7 @@ class Shot:
         self.sculptures = {}
         self.models = {}
         self.places = {}
-        self.cities = {}
+        self.cities,self.cars = {},{}
         self.routes = {}
         self.triangles = 0
         cache, cost = {}, {}
@@ -256,14 +256,23 @@ class Shot:
                 except ValueError as e:
                     raise Problem(f"$.objects.{key}", str(e)) from None
                 self.triangles += triangle_count(mesh)
-            elif item["shape"]=="city" and CITY.keys() & item.keys():
-                from .urban import city
+            elif item["shape"]=="car":
+                from .urban import motor
+                self.cars[key] = len(self.meshes)
+                mesh = self.meshes[key] = motor(item.get("kind","car"))
+                self.triangles += triangle_count(mesh)
+            elif item["shape"]=="building" or item["shape"]=="city" and CITY.keys() & item.keys():
+                from .urban import city, tower
+                make,fields = (tower,("height","width","depth","style","color")) if item["shape"]=="building" else (city,CITY)
                 try:
-                    mesh = self.meshes[key] = city(**{k:item[k] for k in ("seed",*CITY) if k in item})
+                    mesh = self.meshes[key] = make(**{k:item[k] for k in ("seed",*fields) if k in item})
                 except ValueError as e:
                     raise Problem(f"$.objects.{key}",str(e)) from None
-                self.cities[key] = len(self.meshes)-1
-                self.triangles += mesh.cost
+                if make is city:
+                    self.cities[key] = len(self.meshes)-1
+                    self.triangles += mesh.cost
+                else:
+                    self.triangles += triangle_count(mesh)
             else:
                 signature = (item["shape"],item.get("seed"),item.get("count"),item.get("tube"),
                              repr(item.get("splashes")))
@@ -462,8 +471,10 @@ class Shot:
                 if shows is not item["picture"] or f"materials.{item['material']}.roughness" in self.data.get("tracks",{}) or f"materials.{item['material']}.metallic" in self.data.get("tracks",{}):
                     mesh = panel(shows, **{k:item[k] for k in ("width","height","corner","depth") if k in item}, roughness=look.roughness, metallic=look.metallic)
                 look = Surface(**shine(item.get("glow",0)))
-            if key in self.cities:
+            if key in self.cities or item["shape"]=="building":
                 look = Surface("#ffffff")
+            if key in self.cars:
+                look = Surface(item.get("color","#ffb52e" if item.get("kind")=="taxi" else "#40546a"))
             if item["shape"] == "text":
                 item = dict(item, scale=np.multiply(item.get("scale",1),item.get("size",1)))
             instance = scene.add(mesh, look,
@@ -524,6 +535,19 @@ class Shot:
         for key,i in self.cities.items():
             from .urban import drive
             drive(scene,scene.objects[i],time,key)
+        if self.cars:
+            from .urban import wheel, reserve
+            for key,i in self.cars.items():
+                item = p["objects"][key]
+                keys = self.data.get("tracks",{}).get(f"objects.{key}.position")
+                at = item.get("position",[0,0,0])
+                path,metres = [scene.objects[i].position],0
+                if keys:
+                    times,path = zip(*keys)
+                    k = max(0,np.searchsorted(times,time)-1)
+                    metres = np.linalg.norm(np.diff(path[:k+1],axis=0),axis=1).sum()+np.linalg.norm(np.subtract(at,path[k]))
+                wheel(scene,i,item.get("kind","car"),metres,path)
+            reserve(scene)
 
     def found(self, scene, name):
         """What a name stands for: one thing, or everything in a group."""

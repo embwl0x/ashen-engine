@@ -18,7 +18,7 @@ from .sculpt import rotate, triangle_count
 from .swarm import Swarm
 from .view import Camera
 
-OWN = {"person": "person", "figure": "bring", "sculpture": "sculpt", "model": "model", "place": "place", "text": "text", "picture": "picture", "city": "city"}      # shapes with a call of their own
+OWN = {"person": "person", "figure": "bring", "sculpture": "sculpt", "model": "model", "place": "place", "text": "text", "picture": "picture", "city": "city", "building":"building", "car":"car"}      # shapes with a call of their own
 CORE = Path(__file__).resolve().parents[1] / "metal/Core.metal"
 
 
@@ -430,14 +430,40 @@ class Stage:
         """A level square centred on X=Y=0, size metres across, top at z. Takes the finish of s.add."""
         return self.add("box", color, (0,0,z-.05), (size,size,.05), name=name, **look)
 
-    def city(self, pos=(0,0,0), size=720, height=190, *, seed=0, traffic=1, wet=False, snow=False, square=False, name=None, tag=0):
+    def building(self, pos=(0,0,0), height=120, width=30, depth=26, *, style="glass", color=None, seed=0, **look):
+        """A building in metres with shops and rooms that light at night. Use glass, stone or brick.
+        Height 12 to 500, width and depth 8 to 100. Takes build, breaks, name, rot and scale as s.add."""
+        from .urban import tower
+        return self.add(tower(height,width,depth,style,color,seed),pos=pos,**look)
+
+    def car(self, pos=(0,0,0), color=None, *, kind="car", heading=0, along=None, curve=False, name=None, tag=0):
+        """A car, taxi, van or bus facing -Y. Along takes points after pos, reached over the shot.
+        It turns into the bends with curve=True. The lane stays free. Lamps come on with the city."""
+        from .urban import motor, wheel
+        from .ways import go, path, check
+        road,metres = [pos],0
+        if along is not None:
+            way = dict(along=along,curve=curve)
+            check(way,pos,"s.car")
+            road,far,_,_ = path(way,pos)
+            pos,heading = go(way,pos,self.u,1)
+            metres = self.u*far[-1]
+        color = color or ("#ffb52e" if kind=="taxi" else "#40546a")
+        self.add(motor(kind),color,pos,rot=(0,0,heading),name=name,tag=tag)
+        return wheel(self.scene,-1,kind,metres,road)
+
+    def city(self, pos=(0,0,0), size=720, height=190, *, seed=0, traffic=1, wet=False, snow=False, square=False, blocks=None, name=None, tag=0):
         """A city in metres from pos. Streets run along x=0 and y=0. Look from (0,-46,2.1) to (0,0,6).
         Size spans 144 to 1000, height 12 to 500. Seed changes the streetscape. Traffic runs from 0 to 2.
         A low or dim sun lights the rooms and shops. Wet streets reflect them. Snow leaves the trees bare and settles on their branches.
         With square=True (size at least 196) build on the middle block at z=.16. Streets run half a block
-        either side. At size 720 look down x=39.11 from (39.11,-90,3) to (39.11,0,9)."""
+        either side. Use blocks={"1,1":"park","-1,1":"empty"} counting east,north from the middle. Skip 0 unless square.
+        Choose park, square, empty, houses, offices, towers or fields kind, height, style, color, seed.
+        town.block("1,1") gives (position, free width). town.corner("1,1","sw") stands on the pavement.
+        town.lane("north",-30,street=0,outer=False) gives a point 30 m south on the inner northbound lane.
+        town.plan() gives the streets, pitch, lane and pavement offsets and named blocks as in inspect."""
         from .urban import city, drive
-        mesh = city(size,height,seed,traffic,wet,snow,square)
+        mesh = city(size,height,seed,traffic,wet,snow,square,blocks)
         host = self.add(mesh,pos=pos,name=name,tag=tag)
         first = len(self.scene.objects)
         drive(self.scene,host,self.t,next(reversed(self.meshes)))
@@ -567,6 +593,9 @@ class Script:
         try:
             with redirect_stdout(sys.stderr):
                 self.build(stage, time)
+                if hasattr(stage.scene,"drivers"):
+                    from .urban import reserve
+                    reserve(stage.scene)
                 if stage.scene.actions:
                     for o,name in zip(stage.scene.objects,stage.meshes):
                         o.owner = name

@@ -186,7 +186,7 @@ PERSON_DEFAULTS = dict(motion="idle", tempo=1, phase=0, in_place=False, height=1
 for field, spec in PERSON["properties"].items():
     if field in PERSON_DEFAULTS or spec["type"] == "number" and field not in ("blink","left_grip","right_grip"):
         PERSON["properties"][field] = dict(spec, default=PERSON_DEFAULTS.get(field, 0))
-SHAPES = ("sphere", "ring", "box", "cylinder", "terrain", "city", "sparks", "person", "mug", "carrier", "bottle", "figure", "sculpture", "model", "place", "text", "picture", *dynamics.SHAPES)
+SHAPES = ("sphere", "ring", "box", "cylinder", "terrain", "city", "building", "car", "sparks", "person", "mug", "carrier", "bottle", "figure", "sculpture", "model", "place", "text", "picture", *dynamics.SHAPES)
 MOVES = ("idle", "walk", "run", "turn", "wave", "cheer", "point", "bow", "look", "nod", "hop", "dance", "sway", "flap", "fly")
 MOVE = {"anyOf":[choice(*MOVES), record({"move":choice(*MOVES), "from":number(0,60), "to":number(0,60), "by":{**number(-1080,1080),"description":"For turn: degrees, counterclockwise from above."}}, "move")]}
 WAY = array(number(-1,1),3,3)
@@ -209,8 +209,8 @@ LETTERING = {
     "line": {**number(.1,20), "description":"From one line down to the next, in font sizes. Default 1.25."}}
 PANEL = {
     "picture": {"type":"string", "description":"Path of the PNG, JPEG, MP4 or MOV that a picture object shows. A movie plays from its start, again and again. It stands on position and faces -y. Set width, height, corner, depth and glow beside it. It keeps its own colours and takes roughness and metallic from the material. Give paths on the command line. MCP and agent call can draw a revision that was saved there."},
-    "width": {**number(.0001,10000), "description":"Metres. Default 1."},
-    "height": {**number(.0001,10000), "description":"Metres. Leave out to keep the shape of the picture. For a city, skyline height from 12 to 500, default 190."},
+    "width": {**number(.0001,10000), "description":"Metres. Default 1. For a building 8 to 100, default 30."},
+    "height": {**number(.0001,10000), "description":"Metres. Leave out to keep the shape of the picture. For a city, skyline height from 12 to 500, default 190. For a building 12 to 500, default 120."},
     "corner": {**number(0,5000), "description":"Radius of rounded corners in metres."},
     "glow": {**number(0,100), "description":"0 is a print, lit by the scene. 1 is a screen about as bright as the picture itself. Can be animated. Choose gi for its light to fall on the room."}}
 WAY = {"step": {**XYZ,"description":"Metres [x, y, z] from one to the next."},
@@ -225,7 +225,12 @@ WAY = record({**WAY, "step": {**XYZ,"description":"Metres [x, y, z] it moves on 
               "along": {**WAY["along"],"description":"Points it passes at an even pace, from where it is to the last one. An object turns its front, -y, to the way ahead."},
               "around": {"anyOf":[XYZ,{"type":"string"}],"description":"Go round the upright line through a point, or round an object by name while it moves, such as hero or hero.head."},
               "follow": {"type":"string","description":"Go wherever this object goes, at the distance there was at the key before. Also a part of somebody, such as hero.head."}})
+STYLE = choice("brick","stone","glass")
+DISTRICT = choice("park","square","empty","houses","offices","towers")
+BLOCK = {"anyOf":[DISTRICT,record(dict(kind=DISTRICT,height=number(12,500),style=STYLE,color=MATERIAL["color"],seed=SEED))],
+         "description":"Use park, square, empty, houses, offices, towers or fields kind, height, style, color, seed."}
 CITY = {
+    "blocks": {**mapping(BLOCK,144,r"^-?[0-6],-?[0-6]$"),"description":'Changes by column,row from the centre. East and north are positive. Skip zero unless square is true. Try {"1,1":"park","-1,1":{"kind":"houses","style":"brick"}}.'},
     "size": {**number(144,1000),"description":"Width of the city in metres. Default 720."},
     "height": {**number(12,500),"description":"Height of the skyline in metres. Default 190."},
     "traffic": {"anyOf":[number(0,2),{"type":"boolean"}],"description":"Moving cars and buses, from 0 for empty streets to 2 for rush hour. Default 1."},
@@ -251,8 +256,9 @@ OBJECT = {**TRANSFORM, "material": {"type": "string", "pattern": ID},
                    "description":"How a figure or sculpture holds itself, on top of what it does. A joint takes XYZ degrees: arm for its first joint, arm.1 for the next, arm.* to bend it evenly. An arm, a leg or the body can be put somewhere instead: left_arm {\"at\": [30, -30, 120], \"palm\": [0, 0, 1]} brings that hand there, in centimetres as the figure stands: x to the right in front view, y away, z up. A list goes from pose to pose, each reached `at` its second."},
           "life": {**UNIT, "description":"How much a figure or sculpture with bones breathes, blinks and shifts while it stands. 0 holds it still."},
           "lit": {"type":"boolean", "description":"Light a figure with the scene instead of showing the picture's own light."},
+          "style": STYLE, "color": MATERIAL["color"], "kind": choice("car","taxi","van","bus"),
           **LETTERING, **PANEL, **{k:v for k,v in CITY.items() if k not in ("size","height")},
-          "depth": {**number(0,100), "description":"Thickness. For text a share of size, default 0.12. For a picture metres, default 0.004."},
+          "depth": {**number(0,100), "description":"For text a share of size, default 0.12. For a picture metres, default 0.004. For a building 8 to 100 metres, default 26."},
           "break": {"anyOf":[number(0,60),record({"at":number(0,60),"hit":XYZ},"at")],
                     "description":"Break a solid, text, closed model, copies or group at a second, or {at, hit} with the point of impact in world metres."},
           "build": {"anyOf":[number(.001,60),record({"from":number(0,60),"to":number(.001,60),"beat":number(1,600)},"to"),
@@ -260,15 +266,16 @@ OBJECT = {**TRANSFORM, "material": {"type": "string", "pattern": ID},
                     "description":"Land the pieces from the ground up. Give the last second, {from, to, beat} in seconds and beats per minute, or {cues: [0.5, 1, 1.5]} for exact landing times."},
           "person": PERSON, **dynamics.FIELDS(array,number,record,ID)}
 SCATTERED = ("sparks","city","reeds","dust","smoke","spray")
-USED_BY = {"tube": ("ring",), "count": SCATTERED, "seed": ("terrain","person",*SCATTERED),
+USED_BY = {"tube": ("ring",), "count": SCATTERED, "seed": ("terrain","person","building",*SCATTERED),
            "person": ("person",), "sculpture": ("sculpture",), "figure": ("figure",), "lit": ("figure",),
            "model": ("model",), "clip": ("model",), "shapes": ("model",), "pose": ("figure","sculpture","model"),
-           "do": ("figure","sculpture"), "life": ("figure","sculpture","place"), "depth": ("text","picture"),
+           "do": ("figure","sculpture"), "life": ("figure","sculpture","place"), "depth": ("text","picture","building"),
            **dict.fromkeys(("place","only","without","blinks"), ("place",)),
            **dict.fromkeys(LETTERING, ("text",)), **dict.fromkeys(PANEL, ("picture",)), **dict.fromkeys(CITY, ("city",)),
-           "size": ("text","city"), "height": ("picture","city"),
+           "size": ("text","city"), "height": ("picture","city","building"), "width": ("picture","building"),
+           "color": ("building","car"), "kind": ("car",), "style": ("building",),
            "drop": dynamics.RIGID, "splashes": ("pool","spray")}
-thing = {**record(OBJECT), "oneOf": [{"required":["objects"]}, {"required":["shape","material"]}]}
+thing = {**record(OBJECT), "oneOf": [{"required":["objects"]}, {"required":["shape"],"anyOf":[{"required":["material"]},{"properties":{"shape":choice("building","car")}}]}]}
 SCENE = record({
     "version": choice("1"), "duration": number(.1, 60), "aspect": choice("wide", "portrait", "square"),
     "camera": record(CAMERA, "eye", "target"), "light": record(LIGHT),
@@ -369,6 +376,7 @@ def check(data, where=None, apart=()):
             raise Problem("$.tracks." + name, "This track has no keys to change yet. Send them all as a list, such as [[0, VALUE], [4, VALUE]]")
     validate(data, SCENE)
     data = ways.lay(data, apart)
+    data["objects"] = dict(data["objects"])
     laid, paths, said = (data.get(k,{}) for k in ("layout","paths","said"))
     previous = -1
     for i,cut in enumerate(data.get("cuts",[])):
@@ -392,6 +400,10 @@ def check(data, where=None, apart=()):
         for shape, missing in (("place","Name the place. Bring one in with ./run.sh agent bring PICTURE --kind place"), ("text","Say what it reads"), ("picture","Give the path of a PNG or JPEG")):
             if item["shape"] == shape and shape not in item:
                 raise Problem(f"{path}.{shape}", missing)
+        if "material" not in item:
+            if item["shape"] not in ("building","car"):
+                raise Problem(path+".material","Missing required field")
+            data["objects"][name] = item = dict(item,material=next(iter(data["materials"])))
         if item["material"] not in data["materials"]:
             raise Problem(path + ".material", "Choose " + ", ".join(data["materials"]))
         if item["shape"]=="city":

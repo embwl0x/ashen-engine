@@ -256,11 +256,22 @@ Put `{"shape":"city","material":"stone","seed":4,"wet":true}` in objects, or wri
 
 Street centres run along x = 0 and y = 0, measured from the city’s position. Look from `[0,-46,2.1]` to `[0,0,6]` at 38 degrees. At the default width (`size` 720) the next street is 70.4 metres away. The skyline reaches about 190 metres (`height`).
 
-With `square` true the centre is a free block at z = 0.16. Streets pass half a block to either side. At size 720 look from `[39.11,-90,3]` to `[39.11,0,9]`. For other sizes divide `size - 16` by the block count to get the spacing. The engine chooses the count giving spacing closest to 72 m, at least 60 m, from 2, 4, …, 12 or, with a square, 3, 5, …, 11. Use size 196 or more for a square.
+Count blocks from the middle, east first, then north. Skip zero on both axes. With `square` true (size 196 or more), include zero. The middle block `0,0` starts as open paving. Change just the addresses you name.
+
+```python
+town = s.city(seed=8, blocks={"-1,1":"park", "1,1":"empty"})
+middle, width = town.block("1,1")
+s.building(middle, height=58, seed=3, build=1.62)
+s.car(town.lane("north",-16,outer=True), "#d61016", along=[town.lane("north",30,outer=True)])
+```
+
+Choose `park`, `square` for paving, `empty` for bare ground, `houses`, `offices` or `towers`. Or give fields as in `{"kind":"offices","height":40,"style":"stone","color":"#ac9072","seed":7}`. Run `./run.sh agent inspect examples/aurora-drive.json` for street centres, pitch, lane and pavement offsets and the middle and free width of each named block. Stand on the pavement at `town.corner("1,1","sw")`. Use sw, se, nw or ne. Give `lane` a direction, metres along the street and optionally the street centre across it. With a central square it defaults to the first street east or north. `town.plan()` gives the same numbers as inspect.
+
+In [Aurora Drive](examples/aurora-drive.json) a `building` rises on the empty block. It takes `build`, `break`, groups and copies. Give height, width and depth in metres and choose glass, brick or stone. Add a sign with [text](#letters-and-pictures). Drive a `car` with [along](#ways-to-move) on its position. Its lane stays clear for the shot. Choose kind car, taxi, van or bus. Both shapes take their own `color`.
 
 Set `traffic` from 0 to 2. A low or dim sun lights the rooms and shop signs. On Metal, `wet` reflects the street and `snow` leaves tracks in it and snow on the bare branches. The city uses the default fog more sparingly and takes the mirror plane at street level if it is free.
 
-Give the city its own object outside groups. In JSON one of `size`, `height`, `traffic`, `wet`, `snow` or `square` asks for this city. A plain `{"shape":"city"}`, also with `scale` and `count`, stays the two-metre tile of towers it always was. See `agent describe object city` or `agent describe s.city`.
+Give the city its own object outside groups. In JSON one of `size`, `height`, `traffic`, `wet`, `snow`, `square` or `blocks` asks for this city. A plain `{"shape":"city"}`, also with `scale` and `count`, stays the two-metre tile of towers it always was. See `agent describe object city` or `agent describe s.city`.
 
 ### Letters and pictures
 
@@ -434,7 +445,7 @@ Use `./run.sh agent frame start --subject orb --fill .75` for a static camera fi
 
 ### Scene format
 
-- Use the string `"1"` for `version`. Include `duration` in seconds, a camera with `eye` and `target`, named materials and named objects. Coordinates use metres with Z up. Angles are degrees. A material needs a hex color. Each object names a shape and a material.
+- Use the string `"1"` for `version`. Include `duration` in seconds, a camera with `eye` and `target`, named materials and named objects. Coordinates use metres with Z up. Angles are degrees. A material needs a hex color. Each object names a shape and a material. A building or car can leave out the material.
 - Use `wide`, `portrait` or `square` for `aspect`. Use XYZ arrays for position, rotation and scale. Set a seed on procedural shapes to repeat a result.
 - Tracks use dotted property names such as `objects.orb.position` and ordered pairs of seconds and values. Set `"ease":"smooth"` for easing. Linear interpolation is the default. Values hold outside the key range. A track overrides the static field.
 - For exact field names and ranges, request `schema`. Run `validate` for timeline and material checks. The data interface allows 1 MiB, 128 named objects, 750,000 triangles and up to 60 seconds per film. A row of copies counts once toward both limits. A copy with its own `except` or track counts as one more object.
