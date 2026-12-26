@@ -65,10 +65,6 @@ class Swarm:
         optics = round(look.transmission*255)+256*round(look.brush*255)+65536*round(look.thickness*1000)
         r[:, 27] = optics if shadow else -optics-1
         r[:, 28:31] = roughness, metallic, look.matter or grain
-        if look.palette:
-            if np.any(data):
-                raise Problem("s.swarm.data", "A made-up palette uses data. Leave data out or choose a named material")
-            data = np.broadcast_to(look.palette,(n,4))
         own = np.asarray(data, "f4")
         own = own[:, None] if own.ndim == 1 else own
         if own.ndim and (own.ndim != 2 or len(own) != n or not 1 <= own.shape[1] <= 4) or not np.isfinite(own).all():
@@ -91,7 +87,6 @@ class Swarm:
         many.material = look
         if getattr(look, "matter", 0):
             many.records[:, 30] = look.matter
-            if look.palette: many.records[:, 32:36] = look.palette
         elif getattr(one.mesh, "alive", 0):
             many.records[:, 30] = -one.mesh.alive
         # The corners of each copy say how far it reaches, which keeps the shadow maps as sharp as for single things.

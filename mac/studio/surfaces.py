@@ -31,7 +31,9 @@ def rounded_box(scale, steps):
             # Invert the instance scale here so the fillet is circular in
             # world space. The renderer applies inverse transpose to normals.
             patches.append(grid((c*core+radius*n)/size + (0,0,.5), n*size))
-    return Mesh(np.vstack([g.positions for g in patches]), np.vstack([g.normals for g in patches]))
+    mesh = Mesh(np.vstack([g.positions for g in patches]), np.vstack([g.normals for g in patches]))
+    mesh.bevel = True
+    return mesh
 
 
 def smooth_drum(scale, sides, steps):
@@ -142,6 +144,39 @@ def cost(kind, count, steps):
             4*count*(steps+1) if kind=="cylinder" else 2*count*steps)
 
 
+@lru_cache(maxsize=8)
+def raised(mesh,code,size,up,eye,reach):
+    """Cut both sides of an edge together. Leave fine slopes to the normal map."""
+    from .grow import divide
+    from .matter import recipes,displacement
+    from .sculpt import norm
+    d,cap,_ = recipes[code]
+    p = mesh.positions*size
+    eye = np.array(eye)
+    if np.linalg.norm(np.maximum(0,np.maximum(p.min(0)-eye,eye-p.max(0))))>reach: return mesh
+    def pitch(mid):
+        r = np.linalg.norm(mid-eye,axis=2)/reach
+        return np.maximum(.005,reach*(.007*r+.097*r**3))
+    tri = np.column_stack((p,mesh.normals/size))
+    q = divide(tri[getattr(mesh,"corners",slice(None))].reshape(-1,3,6),pitch)
+    p,n = q[:,:3].copy(),norm(q[:,3:])
+    fade = np.clip(1-np.linalg.norm(p-eye,axis=1)/reach,0,1)
+    mask = fade>0
+    plane = np.abs(n[mask]).argmax(1)
+    v = p[mask]
+    uv = np.stack((np.where(plane==0,v[:,1],v[:,0]),np.where(plane==2,v[:,1],v[:,2])),1)
+    if isinstance(d["piece"],str) and "." in d["piece"] and np.allclose(norm(mesh.positions),norm(mesh.normals),atol=.0001):
+        uv = v[:,[0,2]]*(1.45/(1+abs(v[:,1])/np.linalg.norm(v,axis=1)))[:,None]
+    h = displacement(d,uv)
+    if cap:
+        share = np.clip((n[mask]@up-.37)*3,0,1)
+        h += share*(.014+displacement(recipes[cap][0],uv)-h)
+    p[mask] += n[mask]*(np.clip(h,-.06*min(size),.06*min(size))*np.minimum(1,2*fade[mask]))[:,None]
+    result = Mesh(p/size,n*size)
+    result.flat = (q[:,:3]/size).astype("f4")
+    return settle(result)
+
+
 class Refinement:
     CROWD = 250000                                  # triangles that finer cuts may add to one swarm. Ray tracing slows with each
 
@@ -207,6 +242,20 @@ class Refinement:
         m = camera.matrix(1.)
         across, depth = np.linalg.norm(m[1, :3])*self.height/2, m[3]
         for k, obj in enumerate(scene.objects):
+            code = getattr(obj.material,"matter",0)
+            if code and not hasattr(obj,"records") and not hasattr(obj.mesh,"surface") and not getattr(obj,"floor",False) and not hasattr(obj.mesh,"wrap"):
+                size = np.linalg.norm(obj.transform,axis=0)
+                turn = obj.transform/size
+                eye = (camera.eye-obj.position)@turn
+                reach = 2**round(math.log2(across*.003))
+                # A broad flat face cannot cut the sky until a second side comes within reach.
+                if hasattr(obj.mesh,"bevel"):
+                    if np.count_nonzero(abs(abs(eye-size*[0,0,.5])-size*.5)<reach)<2: continue
+                focus = tuple(np.round(eye/(.25*reach))*(.25*reach))
+                mesh = raised(obj.mesh,code-32,tuple(size),tuple(turn[2]),focus,reach)
+                if mesh is not obj.mesh:
+                    scene.objects[k] = copy(obj)
+                    scene.objects[k].mesh = mesh
             if not hasattr(obj.mesh, "seen"):
                 continue
             if k not in chosen:

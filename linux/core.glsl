@@ -74,7 +74,7 @@ layout(std140) uniform CoreView {
     vec4 localLampEnds[128]; // two camera-relative endpoints per lamp
     vec4 localShade[65];
     vec4 localSunOffset;
-    vec4 sky, groundLight, aurora, dome, rimLight, beam, skyUp, airLight, bank, drift, adaptation, daylight;
+    vec4 sky, groundLight, aurora, dome, rimLight, beam, skyUp, airLight, bank, drift, adaptation, daylight, snow;
 } view;
 
 #define saturate(x) clamp((x), 0.0, 1.0)
@@ -759,6 +759,7 @@ void main() {
 #if ASHEN_MATTER
 in vec4 substance;
 out vec3 metres;
+out float radial;
 out float grainRadius;
 flat out int recipe;
 #endif
@@ -833,9 +834,16 @@ void main() {
     vLocal = local;
 #if ASHEN_MATTER
     metres = substance.xyz;
+    radial = abs(length(local)-1.);
     grainRadius = max(0.0,-32.0-finish.y);
-    vFinish.y = max(0.0,finish.y);
     recipe = int(substance.w);
+    if (recipe>0) vFinish.y = max(0.0,finish.y);
+    else if (finish.z < -32.) {
+        metres = vec3(finish.x,0.,finish.y)*.001;
+        recipe = int(round(-finish.z));
+        vFinish = vec3(.55,0.,0.);
+        grainRadius = 0.;
+    }
 #endif
     // ASHEN_DATA vData = data;
 #if ASHEN_CITY
@@ -863,13 +871,16 @@ void main() {
 //// surface.frag
 #if ASHEN_MATTER
 in vec3 metres;
+in float radial;
 in float grainRadius;
 flat in int recipe;
 #endif
 #if ASHEN_GROW
 // ASHEN_LEAVES
 #endif
-#if ASHEN_MATTER || ASHEN_GROW
+#if ASHEN_MATTER || ASHEN_GROW || ASHEN_CITY
+uniform sampler2D pieces;
+uniform sampler2D curves;
 // ASHEN_FIELDS
 #endif
 in vec3 vCameraPoint;
@@ -1334,9 +1345,22 @@ void main() {
     // A figure brought from a picture keeps the picture's own light.
     if (vFinish.z < -7.5 && vFinish.z > -8.5 && vFinish.x < .5) { unlit = true; base = onScreen(base); }
     // ASHEN_DATA vec4 data = vData;
+    vec3 climate = vec3(view.daylight.yw,view.snow.x);
 #if ASHEN_CITY
     metalness = 0.0;
     citySurface(n, v, base, aglow, roughness, crease);
+    int masonry = int(round(abs(vData.w)*128.0));
+    int id = (masonry>>7)&31;
+    if (id>0 && id<30 && (masonry&15)!=3 && footprint<.14) {
+        if (id==29) id = int(vFinish.x);
+        Matter skin = coreMatter(pieces,curves,id,vLocal,footprint,n.z,0.,climate,-1.);
+        float detail = 1.-smoothstep(.054,.14,footprint);
+        base *= mix(vec3(1),skin.color/(((masonry>>7)&31)==29 ? vec3(.46) : max(vec3(.035),ROW(id,1).xyz)),detail);
+        n = reliefNormal(n,px,py,detail*skin.slope);
+        roughness = mix(roughness,skin.rough,detail);
+        metalness = skin.metal;
+        aglow += skin.glow;
+    }
     if (view.daylight.y<0.0) {
         aglow = vec3(0);
         float ruin = saturate(-view.daylight.y/58.0)*step(0.0,vData.w);
@@ -1347,17 +1371,19 @@ void main() {
 #if ASHEN_MATTER
     float span = max(length(px),length(py))*.76;
     float edge = saturate(length(fwidth(n))*.019/max(span,1e-6))+.84*(1.0-smoothstep(.01,.49,p.z));
+    vec3 here = ROW(max(0,recipe-32),0).z>1. ? photograph(metres,radial) : metres;
+    Matter rock = strata(pieces,curves,here,span,max(32,recipe),base,n.z,edge,climate);
 #if ASHEN_LAND
-    Matter rock = Matter(vec3(.22),vec3(0),0.,.72,0.,vec2(0),vec3(0));
     rock = outcrop(rock,metres,span,vLocal*base,vFinish.z,grainRadius,n.z);
 #else
-    Matter rock = strata(metres,span,recipe,data,base,n.z,edge);
     rock = deposits(rock,metres,span,vLocal*base,vFinish.z,grainRadius,mirrorMode>0.0 ? p.z-view.eyeAndPlane.w : 1.0,view.zenithAndTime.w,saturate((.7-vFinish.x)/.34));
 #endif
-    base = rock.color; aglow += rock.glow;
-    roughness = clamp(roughness+rock.rough-.55,.05,1.0);
-    metalness = max(metalness,rock.metal);
-    n = reliefNormal(n,px,py,rock.slope);
+    if (recipe>=32) {
+        base = rock.color; aglow += rock.glow;
+        roughness = clamp(roughness+rock.rough-.55,.05,1.0);
+        metalness = max(metalness,rock.metal);
+        n = reliefNormal(n,px,py,rock.slope);
+    }
 #endif
 #if ASHEN_GROW
     data.w = 0.0;

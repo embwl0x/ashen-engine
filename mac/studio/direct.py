@@ -214,7 +214,9 @@ class Stage:
             transmission=0, thickness=0, brush=0, splashes=None, traced=True, light=False, drop=None, build=None, breaks=None, sites=None):
         """Place a shape or a Core mesh. Scale by one number or XYZ, rotate in XYZ degrees. Returns the instance.
         With daylight in Metal Film, emission=4 lights nearby surfaces in the solid’s color.
-        Try made="rock", top="snow", wear=.3. Color tints it. See describe material made for every kind and how to invent one.
+        Try made="copper", made={"like":"granite","wish":"darker and polished"} or made={"piece":"photo.jpg","across":1.2}.
+        Set crystal in metres. Use stain, patina, peel, frost and moss from 0 to 1. Try wish="less rough, more moss".
+        Color tints it. Try top="snow", wear=.3. See describe made granite for its whole row.
         Give sites=dict(hold=[0,0,.08],kg=3) to guide a deed in local units. A name keeps it in focus. When something replaces it, give that a different name.
         To drop a prop, first add s.floor(), then give drop={"support":"floor"} and a fixed starting pos above it.
         On solids, build=2 lands the last piece at 2 seconds. Or give {"from":0, "to":2, "beat":120} in beats per minute,
@@ -283,7 +285,7 @@ class Stage:
         Try {"like":"alps","snow":950} or scale=3600, relief=1800, angle=30 in metres and degrees.
         Give forms=[dict(at=[0,3500],height=1700,radius=2500)] or path of XY points.
         Profile pairs give distance in radii and height in shares. With mix=True blend from height to the old surface.
-        Try step=50 for ledges, spacing=140 for dunes, sea=14 for water or rivers=1250 for streams.
+        Try made="sandstone", step=50 for ledges, spacing=140 for dunes, sea=14 for water or rivers=1250 for streams.
         In a form cut a brook with height=-.6, water=-.15 in metres from the old slope. A sudden drop makes a waterfall.
         Set base in metres for a solid. A form with below=True raises its underside. Describe arch.
         For a path use trail=dict(points=[[0,-5],[1,4]],width=1). Give underfoot plants or dict(plant="grass",density=12).
@@ -292,11 +294,12 @@ class Stage:
         from .land import land
         if not self.sky and not self.climate: self.light(time=10)
         eye,pixels,fov = getattr(self,"lenses",{}).setdefault(("land",name),(self.view.eye,getattr(self,"pixels",1080),self.view.fov))
+        made = fields.pop("made","rock")
         mesh = land(kind,eye=eye,pixels=pixels,fov=fov,**fields)
         if self.view is self.opening and not self.scene.objects:
             self.camera(*mesh.outlook)
             self.outlook = self.view
-        self.add(mesh,name=name,made="rock",roughness=.7)
+        self.add(mesh,name=name,made=made,roughness=.7)
         if mesh.sea is not None: self.scene.reflection_z = mesh.sea
         return mesh
 
@@ -382,7 +385,6 @@ class Stage:
               seed=0, count=None, tube=.035, build=None, breaks=None, **material):
         """Draw one static mesh at N XYZ positions in metres. Use N×3×3 rotations (studio.swarm.turns takes radians),
         scalar or XYZ scales, hex or N×3 linear RGB. Color and emission can vary per copy. Pass made="bark" as in s.add.
-        An invented palette uses all four slots of data.
         `data` hands up to four numbers of your own for each copy to the hooks, as data.x to data.w, and lights nothing.
         When copies come and go, `ids` with a whole number for each tells which is which, and keeps fast motion fast."""
         key = name or f"item{len(self.meshes)}"

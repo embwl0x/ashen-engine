@@ -56,13 +56,13 @@ AT.origin = AT.shades + 1
 AT.camera, AT.inverse, AT.eye, AT.area, AT.ends = (AT.origin + k for k in (1, 5, 9, 10, 11))
 AT.near_shade = AT.ends + 2 * LAMPS
 AT.sun = AT.near_shade + LAMPS + 1
-VIEW_VECTORS = AT.sun + 13
+VIEW_VECTORS = AT.sun + 14
 VERTEX = "3f 3f 3f 3f 1f 1f 1f 1f"
 ATTRIBUTES = ("point", "normal", "albedo", "finish", "reflection", "emission", "tag", "optics")
 LOCAL = " 3f", ("local",)  # for city surfaces and hooks that read in.local
 DATA = " 4f", ("data",)  # the numbers of each copy
 UNITS = dict(shadowMap=0, slopeMap=1, mirrorMap=2, lampMap=16, paintMap=17, litMap=18, depthMap=19, thickMap=20,
-             finishMap=21, normalMap=22, glowMap=23, paletteMap=24, tintMap=27, paintAO=28)
+             finishMap=21, normalMap=22, glowMap=23, paletteMap=24, tintMap=27, paintAO=28, pieces=5, curves=6)
 GL_CLAMP_TO_EDGE, GL_MIRRORED_REPEAT = 33071, 33648
 PAINT_MAPS = ("paintMap", "finishMap", "normalMap", "glowMap", "paintAO")
 
@@ -117,7 +117,7 @@ def stage_source(parts, stage, defines=None):
             text += parts[name]
     text += parts[stage]
     grow = defines and defines.get("ASHEN_GROW")
-    if grow or defines and defines.get("ASHEN_MATTER") and stage=="surface.frag":
+    if grow or stage=="surface.frag" and defines and (defines.get("ASHEN_MATTER") or defines.get("ASHEN_CITY")):
         from studio.direct import metal_to_glsl
         core = (SOURCE.parent.parent / "mac/metal/Core.metal").read_text()
         def field(name):
@@ -1133,7 +1133,9 @@ class Renderer:
             scene.objects = moving
         items = [(item, getattr(item, "count", 1)) for item in moving]
         streets = bool(fixed) or any(getattr(item.mesh, "alive", 0) == 20 for item in moving)
-        matter = any(getattr(item.material,"matter",0) for item in moving)
+        made = [bool(getattr(o.material,"matter",0)) or (hasattr(o.mesh,"surface") and not hasattr(o.mesh,"damp")
+                and not hasattr(o,"drawn") and np.any(o.mesh.surface[:,5]<-32)) for o in moving]
+        matter = any(made)
         plants = any(hasattr(item,"drawn") for item in moving)
         local, data = self._local or streets or plants or matter, self._data or streets or matter or plants
         vertices = flatten(scene, False, local, optics=True, data=data, matter=matter)[0]
@@ -1146,7 +1148,7 @@ class Renderer:
             batches.append(batch)
             items.append((item, len(batch.first)))
         self._keep_blocks(blocks)
-        made = [k < len(moving) and bool(getattr(item.material,"matter",0)) for k, (item, _) in enumerate(items)]
+        made += [False]*len(fixed)
         town = [getattr(item.mesh, "alive", 0) == 20 for item, _ in items]
         each = [len(getattr(item.mesh, "corners", None) if getattr(item.mesh, "corners", None) is not None else item.mesh.positions) for item, _ in items]
         # A part is one object, or one copy in a swarm.
@@ -1358,8 +1360,9 @@ class Renderer:
             # CoreView uses column-major matrices. Linux appends local camera data.
             values = np.zeros((VIEW_VECTORS, 4), "f4")
             state = getattr(scene,"world",{})
-            values[-1] = getattr(scene,"daylight",0),state.get("years",0),state.get("lights",1),state.get("wet",0)
-            if len(sky): values[-12:-1] = sky[:11]
+            values[-1,0] = state.get("snow",0)
+            values[-2] = getattr(scene,"daylight",0),state.get("years",0),state.get("lights",1),state.get("wet",0)
+            if len(sky): values[-13:-2] = sky[:11]
             values[AT.room] = len(lamps), getattr(scene, "air", 0), look, self._air_order[i]
             values[AT.level:AT.lamps] = levels
             values[AT.lamps:AT.lamps+4*len(lamps)] = lamps.reshape(-1, 4)
@@ -1900,6 +1903,20 @@ class Renderer:
         ctx.depth_func = "<"
         self.shadow.use(0)
         self.slopes.use(1)
+        if any(a is not None for a in (geometry.matter,geometry.city,geometry.grow)):
+            from studio import matter
+            if getattr(self,"_rows",0)!=len(matter.active):
+                pixels,table = matter.maps()
+                # A border on every tile gives the same repeat through the last visible mip.
+                w = int(np.ceil(np.sqrt(len(pixels))))
+                blocks = np.pad(pixels,((0,w*w-len(pixels)),(32,32),(32,32),(0,0)),mode="wrap")
+                sheet = blocks.reshape(w,w,320,320,4).transpose(0,2,1,3,4).copy()
+                self._pieces = self._keep(ctx.texture((320*w,320*w),4,sheet))
+                self._pieces.build_mipmaps(max_level=6)
+                self._curves = self._keep(ctx.texture((64,len(table)),4,table,dtype="f4"))
+                self._rows = len(matter.active)
+            self._pieces.use(UNITS["pieces"])
+            self._curves.use(UNITS["curves"])
         (self.dummy if self.tint_target is None else self.tint).use(UNITS["tintMap"])
         if self.lamp_maps is not None:
             self.lamp_maps.use(UNITS["lampMap"])

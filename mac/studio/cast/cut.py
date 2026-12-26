@@ -8,11 +8,13 @@ from .. import clay, human
 from ..sculpt import pigment, indices, xyz, rotate, norm
 from .people import CLOTH, row
 from ..schema import MATTER, Problem
+from ..matter import recipe
 
 
 def cloth(q):
     mat = q.get("made","linen")
     if isinstance(mat,str) and mat in MATTER and mat not in CLOTH: return dict(surface=mat)
+    if isinstance(mat,dict) and (mat.get("like") in MATTER or "piece" in mat or "wish" in mat): return dict(surface=mat)
     cloth = row(mat,CLOTH)
     if cloth.get("weight",1)<=0: raise Problem("wear.made.weight","Give a positive weight, such as 1 for linen")
     wet = q.get("wet",0)
@@ -114,7 +116,7 @@ def tailor(w,b,j,head,names):
         if q.get("opening"): shade[:,[0,-1]] *= .62
         if stripes:=q.get("stripes"): shade += .33*np.cos(z*np.pi/stripes)
         if "surface" in mat:
-            k = -33-MATTER.index(mat["surface"])
+            k = -32-recipe(mat["surface"])
             c = q.get("color","#ffffff")
         if "colors" in mat:
             # A print follows the warp. Sample broad bands of dye at the vertices.
@@ -576,7 +578,7 @@ def tailor(w,b,j,head,names):
     v = np.vstack(rows).astype("f4")
 
     bare = (v[:,12]<-8.5)&(v[:,12]>-9.6)
-    if skin.get("made") in MATTER: v[bare,12] = -33-MATTER.index(skin["made"])
+    if skin.get("made"): v[bare,12] = -32-recipe(skin["made"])
     elif not head or not j:
         v[bare,10:12] = clay.told(age=m["age"],seed=w["seed"],size=skin.get("pores",1),freckles=skin.get("freckles",.18))
     else:

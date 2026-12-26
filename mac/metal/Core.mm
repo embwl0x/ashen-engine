@@ -179,6 +179,7 @@ struct CoreRenderer {
     std::unordered_map<int, Pipeline> hidden[2]; // only the depth of living surfaces, for the same two
     bool tagged; // the shot's hooks can read the tag
     bool veiled; // the shot's hooks can let light through
+    Texture pieces, curves;
     Texture shadow, slopes, color, depth, msaa, mirror, mirrorDepth, dummy, passed, passedDepth;
     Buffer scratch;
     // Finished frames wait here while the host prepares the next ones.
@@ -1460,6 +1461,10 @@ struct CoreRenderer {
         [e setFragmentTexture:shadow atIndex:0];
         [e setFragmentTexture:slopes atIndex:1];
         [e setFragmentTexture:plane atIndex:2];
+        if (pieces) {
+            [e setFragmentTexture:pieces atIndex:5];
+            [e setFragmentTexture:curves atIndex:6];
+        }
     }
 
     void drawView(Command cmd, const float *view, bool reflected) {
@@ -1970,6 +1975,30 @@ extern "C" void ashen_mesh_bounds(const float *const *points, const size_t *coun
 
 // Draw one sample without waiting. The last sample of a frame names an output
 // from 0 to 2, which stays reserved until ashen_core_read collects it.
+extern "C" int ashen_matter(void *handle, const uint8_t *pixels, unsigned count, const float *table, unsigned rows) {
+    @autoreleasepool {
+        auto r = static_cast<CoreRenderer *>(handle);
+        auto d = [MTLTextureDescriptor texture2DDescriptorWithPixelFormat:MTLPixelFormatRGBA8Unorm width:256 height:256 mipmapped:YES];
+        d.textureType = MTLTextureType2DArray;
+        d.arrayLength = count;
+        d.storageMode = MTLStorageModeShared;
+        r->pieces = [r->device newTextureWithDescriptor:d];
+        d = [MTLTextureDescriptor texture2DDescriptorWithPixelFormat:MTLPixelFormatRGBA32Float width:64 height:rows mipmapped:NO];
+        d.storageMode = MTLStorageModeShared;
+        r->curves = [r->device newTextureWithDescriptor:d];
+        if (!r->pieces || !r->curves) return -1;
+        for (unsigned i=0; i<count; ++i)
+            [r->pieces replaceRegion:MTLRegionMake2D(0,0,256,256) mipmapLevel:0 slice:i withBytes:pixels+i*262144 bytesPerRow:1024 bytesPerImage:262144];
+        [r->curves replaceRegion:MTLRegionMake2D(0,0,64,rows) mipmapLevel:0 withBytes:table bytesPerRow:1024];
+        Command cmd = [r->queue commandBuffer];
+        auto blit = [cmd blitCommandEncoder];
+        [blit generateMipmapsForTexture:r->pieces];
+        [blit endEncoding];
+        [cmd commit];
+        return 0;
+    }
+}
+
 extern "C" int ashen_core_draw(void *handle, const float *records, void *const *meshes, const uint8_t *casts,
                               size_t count, const float *view, const float *reflected,
                               int output, const float *closing, void *const *closingMeshes, const uint8_t *within,

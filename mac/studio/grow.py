@@ -39,10 +39,10 @@ KINDS = {
                 bark="#675348",spacing=.32,grain=.85,forks=17,sprays=12,limb=dict(loss=.045,light=.12,crown=True),twig=dict(light=.24)),
     "oak":tree(10,.024,.72,21,"#506631",.024,.22,.21,length=[.66,.81,.71,.48,.08],angle=[68,65,59,51],sprays=15,forks=23,
                bark="#49372b",grain=.84,spacing=.27,leaf="lobed"),
-    "beech":tree(15,.022,.43,26,"#577036",.017,.19,.17,sprays=19,forks=21,angle=[66,59,42],bark="#857e72",leaf="round",
+    "beech":tree(15,.022,.43,26,"#577036",.017,.19,.17,sprays=19,forks=21,angle=[66,59,42],bark="#857e72",made="beech",leaf="round",
                  spacing=.22,grain=.88,stem=dict(wander=.009),twig=dict(light=.24,turn=174)),
     "birch":tree(12,.014,.22,24,"#708839",.015,.26,.11,angle=39,droop=.18,sprays=12,
-                 bark="#dddbca",grain=.95,spacing=.2,stem=dict(wander=.006),limb=dict(wander=.014,bend=.14),twig=dict(wander=.039)),
+                 bark="#dddbca",made="birch",grain=.95,spacing=.2,stem=dict(wander=.006),limb=dict(wander=.014,bend=.14),twig=dict(wander=.039)),
     "fir":tree(13,.015,.234,85,"#365637",.015,.032,.11,length=[1,.74,.46,.23,.035],angle=91,
                sprays=7,forks=11,spacing=.24,young=.15,bare=.05,**SPIRE),
     "pine":tree(16,.016,.22,47,"#536f39",.015,.48,.088,angle=78,sprays=4,forks=8,spacing=.42,**SPIRE),
@@ -152,6 +152,8 @@ def grown(key,seed):
     rng = np.random.default_rng(seed)
     rand,normal = rng.uniform,rng.normal
     bark,green = pigment(get("bark","#604635")),pigment(get("color","#81776a" if "body" in spec else "#617636"))
+    from .matter import recipe
+    recipe("rock"),recipe("bark")  # Unpainted pebbles and limbs carry these addresses directly.
     weather = get("weather",SEASONS["summer"])
     bud,fall,snow,wet = (weather[k] for k in ("bud","fall","snow","wet"))
     change = 1-get("evergreen",0)
@@ -262,6 +264,7 @@ def grown(key,seed):
     if "body" in spec: body(np.zeros((1,3)),get("body"),spread,green)
     levels = get("levels")
     if levels is None: levels = [] if "body" in spec else tree(h,trunk,spread,branches,"",size,.2,.17)["levels"]
+    wood_id = recipe(get("made") or dict(like="bark",color=get("bark","#604635"))) if levels else 0
     paths,live,room = [],[],ROOM-2*get("litter",0)
     for index,level in enumerate(levels):
         l = level.get
@@ -364,6 +367,13 @@ def grown(key,seed):
                     shell(path[:,:1,None]+trunk*flare*(center[:,:,None]+rim*(.49-.46*u_)[:,:,None,None]),bark)
                 n = None
             shell(q,bark,n=None if l("reach") else n)
+            # Unroll the grain along each limb and fold it back around the far half.
+            coat = wood[-1][2].reshape(m,steps+1,sides,6)
+            along = np.linalg.norm(np.diff(path,axis=1,prepend=path[:,:1]),axis=2).cumsum(1)
+            coat[:,:,:,:3] = 1
+            coat[:,:,:,3] = np.minimum(a,2*np.pi-a)*radius[:,:1,None]+path[:,:1,:1]
+            coat[:,:,:,4] = along[:,:,None]+path[:,:1,2:]
+            coat[:,:,:,5] = 32+wood_id
             if flare: wood[-1][2][:,:3] *= (1-.72*np.exp(-np.maximum(0,q[...,2])/max(.001,1.5*trunk))).reshape(-1,1)
         if organ=="leaf": organ = leaf
         if organ is None or organ=="none": continue
@@ -447,14 +457,18 @@ def grown(key,seed):
     p = np.concatenate(p)
     scale = h/max(.001,p[:,2].max())
     mesh = Figure(p*scale,np.concatenate(n),np.concatenate(f),order.astype("u4"))
+    rings = mesh.surface[:,5]>=32
+    mesh.surface[rings,3:5] *= scale
     if snow or wet:
         load = snow*np.clip(2*mesh.normals[:,2:3]-.17,0,1)
         mesh.surface[:,:3] = mesh.surface[:,:3]*(1-.36*wet)*(1-load)+load*[.79,.85,.91]
-        mesh.surface[mesh.surface[:,5]>=.25,3] *= 1-.58*wet
+        timber = (mesh.surface[:,5]>=.25)&~rings
+        mesh.surface[timber,3] *= 1-.58*wet
     if made:=get("made"):
         from .scene import Surface
         look = Surface("#ffffff",made=made)
-        mesh.surface[mesh.surface[:,5]>=.25] = [*(look.palette or (0,0,0,0)),look.matter,.5]
+        mask = (mesh.surface[:,5]>=.25)&~rings
+        mesh.surface[mask] = [1,1,1,0,look.matter,.5]
     mesh.cuts = tuple(sum(len(q[3]) for q in group)//3 for group in (distant,far,wood,fine))
     mesh.radius = np.linalg.norm(mesh.positions[:,:2],axis=1).max()
     mesh.rule = key,seed,spec
@@ -588,6 +602,32 @@ def parcels(q,n,layer,sun,water,seed,reserve):
     return plot,edge,wild,np.clip(soil,0,1),gap,width*(u*np.cos(angle)+v*np.sin(angle))
 
 
+def divide(tri,pitch):
+    chunks = []
+    while len(tri):
+        # Decide on each edge, so both faces share its midpoint even across a change of detail.
+        other = tri[:,[1,2,0]]
+        mid = (tri+other)*.5
+        split = np.linalg.norm((tri-other)[:,:,:3],axis=2)>pitch(mid[:,:,:3])
+        count = split.sum(1)
+        chunks.append(tri[count==0])
+        if len(tri)+count.sum()+sum(map(len,chunks))>ROOM:
+            raise ValueError(f"Keep each surface within {ROOM} working triangles. Lower detail or use a wider view")
+        parts = []
+        for n in (1,2,3):
+            i = np.flatnonzero(count==n)
+            if not len(i): continue
+            start = (split[i] if n==1 else ~split[i]).argmax(1)+(n==2)
+            j = (start[:,None]+np.arange(3))%3
+            a,b,c = tri[i[:,None],j].transpose(1,0,2)
+            d,e,f = mid[i[:,None],j].transpose(1,0,2)
+            faces = ([[a,d,c],[d,b,c]] if n==1 else [[a,d,c],[d,b,e],[d,e,c]] if n==2 else
+                     [[a,d,f],[d,b,e],[f,e,c],[d,e,f]])
+            parts.append(np.stack(faces,axis=1).transpose(2,1,0,3).reshape(-1,3,mid.shape[2]))
+        tri = np.concatenate(parts) if parts else []
+    return np.concatenate(chunks).reshape(-1,mid.shape[2])
+
+
 def surface(ground,layer,eye,detail,weather,water,sun,seed):
     """Split the nearest faces again. Keep the pitch of the relief fixed in world space."""
     from .scene import Surface
@@ -602,32 +642,12 @@ def surface(ground,layer,eye,detail,weather,water,sun,seed):
     if not len(tri): raise ValueError("Choose a ground with upward faces")
     scale = layer.get("wave",layer.get("cells",.47))
     if scale<=0: raise ValueError("Give positive cells or wave in metres, such as .25")
-    chunks = []
-    while len(tri):
-        # Decide on each edge, so both faces share its midpoint even across a change of detail.
-        other = tri[:,[1,2,0]]
-        mid = (tri+other)*.5
+    def spacing(mid):
         pitch = np.maximum(scale*.076,distance(mid,eye)*.074)/detail
         if farm: pitch *= .47+.53*np.clip(5/np.maximum(pitch,.01),0,1)
         if water is not None: pitch *= .29+.71*np.clip(abs(mid[:,:,2]-water)/.16,0,1)
-        split = np.linalg.norm(tri-other,axis=2)>pitch
-        count = split.sum(1)
-        chunks.append(tri[count==0])
-        if len(tri)+count.sum()+sum(map(len,chunks))>ROOM:
-            raise ValueError(f"Keep each ground layer within {ROOM} working triangles. Lower detail or widen the ripples")
-        parts = []
-        for n in (1,2,3):
-            i = np.flatnonzero(count==n)
-            if not len(i): continue
-            start = (split[i] if n==1 else ~split[i]).argmax(1)+(n==2)
-            j = (start[:,None]+np.arange(3))%3
-            a,b,c = tri[i[:,None],j].transpose(1,0,2)
-            d,e,f = mid[i[:,None],j].transpose(1,0,2)
-            faces = ([[a,d,c],[d,b,c]] if n==1 else [[a,d,c],[d,b,e],[d,e,c]] if n==2 else
-                     [[a,d,f],[d,b,e],[f,e,c],[d,e,f]])
-            parts.append(np.stack(faces,axis=1).transpose(2,1,0,3).reshape(-1,3,3))
-        tri = np.concatenate(parts) if parts else []
-    q = np.concatenate(chunks).reshape(-1,3)
+        return pitch
+    q = divide(tri,spacing)
     d = distance(q,eye)/detail
     level = bed(q,layer,eye,detail)
     reserve = None
@@ -643,9 +663,13 @@ def surface(ground,layer,eye,detail,weather,water,sun,seed):
         ridge = .5+.5*np.cos(6.283185*across/row_width)
         level = (.36*level+.64*ridge*np.clip(1-d*.077/row_width,0,1))*np.clip(gap-1,0,1)
     q[:,2] += .0006+layer.get("relief",0)*level
+    mat = Surface(layer.get("color","#ffffff"),made=layer.get("made","earth"),top="snow" if weather["snow"] else None)
+    near = d<3
+    if near.any() and layer.get("relief",0):
+        from .matter import displacement,recipes
+        q[near,2] += displacement(recipes[mat.matter-32][0],q[near,:2])*(1-d[near]/3)**2
     a,b,c = q.reshape(-1,3,3).transpose(1,0,2)
     from ashen_core.scene import Instance
-    mat = Surface(layer.get("color","#ffffff"),made=layer.get("made","earth"),top="snow" if weather["snow"] else None)
     # Each piece gives back its share of the ground colour as it shrinks below the sampling pitch.
     normal = norm(np.cross(b-a,c-a)).repeat(3,0)
     if farm: normal = norm(normal+(n-normal)*np.clip(d[:,None]*.006,0,1))
@@ -1061,6 +1085,35 @@ def reduced(points, indices, want):
     return order
 
 
+@lru_cache(maxsize=4)
+def rind(mesh,eye,reach):
+    """Keep the extra triangles inside the wood cut, so a gust still moves the whole branch."""
+    from .matter import displacement,recipes
+    a,b,c,f = mesh.cuts
+    ids = mesh.corners.reshape(-1,3)
+    wood = ids[a+b:a+b+c]
+    stem = mesh.surface[wood[:,0],5]>=32
+    if not stem.any(): return mesh
+    tri = wood[stem]
+    v = np.concatenate([x[tri] for x in (mesh.positions,mesh.normals,mesh.surface)],2)
+    def pitch(mid):
+        return np.maximum(.005,.058*reach*(distance(mid,eye)/reach)**3)
+    q = divide(v,pitch)
+    p,n,coat = q[:,:3],norm(q[:,3:6]),q[:,6:]
+    fade = np.clip(2-2*distance(p,eye)/reach,0,1)
+    near = fade>0
+    if not near.any(): return mesh
+    d = recipes[round(coat[0,5])-32][0]
+    h = displacement(d,coat[near,3:5])
+    p[near] += n[near]*(np.clip(h,-.009,.009)*fade[near])[:,None]
+    m = copy(mesh)
+    m.positions,m.normals,m.surface = (np.vstack((x,y)) for x,y in zip((mesh.positions,mesh.normals,mesh.surface),(p,n,coat)))
+    extra = np.arange(len(q),dtype="u4")+len(mesh.positions)
+    m.corners = np.concatenate((ids[:a+b].ravel(),wood[~stem].ravel(),extra,ids[a+b+c:].ravel()))
+    m.cuts = a,b,c+len(q)//3-len(tri),f
+    return settle(m)
+
+
 def seen(scene, camera, aspect, height):
     """Keep a margin for shadows. Only trees that can be seen need their finest leaves."""
     from .swarm import Swarm
@@ -1135,6 +1188,12 @@ def seen(scene, camera, aspect, height):
             mesh,r,h = part.mesh,part.records,spec.get("height",3)
             d = o.nearest[pick] if hasattr(o,"nearest") else np.linalg.norm(r[:,3:12:4]+r[:,2:12:4]*h*.5-camera.eye,axis=1)
             dots = lens*(h*np.linalg.norm(r[:,2:12:4],axis=1))/np.maximum(.001,d)
+            if o.count==1 and not getattr(o,"covered",False) and mesh.cuts[2] and not spec.get("fill"):
+                turn = r[0,:12].reshape(3,4)
+                reach = 2**round(np.log2(.003*lens))
+                eye = (camera.eye-turn[:,3])@turn[:,:3]/np.maximum(1e-12,(turn[:,:3]**2).sum(0))
+                if np.linalg.norm(eye[:2])<reach+h*spec.get("trunk",.023) and -reach<eye[2]<h+reach:
+                    mesh = part.mesh = rind(mesh,tuple(np.round(eye*4/reach)*reach/4),reach)
             distant,far,wood,fine = mesh.cuts
             r[:,28:31] = weather["wet"] if weather else 0,0,-22
             r[:,32:34] = (0,0) if "body" in spec else getattr(scene,"wind",(0,0))

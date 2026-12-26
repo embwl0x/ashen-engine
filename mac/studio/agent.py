@@ -206,7 +206,12 @@ def own_pictures(data, old, path="$"):
                 yield f"{where}.{what}", item[what]
             for key, inner in item.items():
                 yield from named(inner, f"{where}.{key}", what)
-    known = {what: [name for _, name in named(old["objects"], "", what)] if old else [] for what in ("picture", "model")}
+        elif isinstance(item,list):
+            for i,inner in enumerate(item): yield from named(inner,f"{where}.{i}",what)
+    known = {what: [name for _, name in named(old, "", what)] if old else [] for what in ("picture","model","piece")}
+    for where,piece in named(data,path,"piece"):
+        if piece not in known["piece"] and ("/" in piece or "." in piece or "\\" in piece):
+            raise Problem(where,"Add pictures on the command line with ./run.sh agent edit, then use the revision it returns")
     things = data.get("objects") if isinstance(data, dict) else None
     from .models import LOCAL_IMPORT, NAME
     for where, model in named(things, path+".objects", "model") if LOCAL_IMPORT else ():
@@ -647,6 +652,10 @@ def answer(text, *, backend=None):
         raise Problem("name",missing(word))
     from .grow import KINDS, GROUNDS, SEASONS
     from .land import LANDS
+    from .matter import ROWS,resolve
+    name = text.replace("."," ").removeprefix("material ").removeprefix("made ")
+    if name in ROWS and (name!=text or name not in KINDS and name not in GROUNDS and name not in LANDS):
+        return {"row":resolve(name),"python":f's.add("box", made={resolve(name)!r})'}
     for field,rows in (("land",LANDS),("plant",KINDS),("ground",GROUNDS),("season",SEASONS)):
         word = text.removeprefix(field+" ").removeprefix(field+".").replace("_"," ")
         if word in rows:

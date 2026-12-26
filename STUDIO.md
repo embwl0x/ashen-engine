@@ -268,17 +268,22 @@ Shapes include `sphere` and `ring` of radius 1, a unit `box` and `cylinder` that
 
 ### What things are made of
 
-Put `{"made":"rock","top":"snow"}` in materials or write `s.add(mesh, made="rock", top="snow")`. Color tints it. The grain runs through the solid in metres and turns with it. Try `s.text("NORTH", made="paint", wear=.7)`. Wear goes from 0 to 1 and gathers on bends and near Z = 0. Any of these can lie on top, on faces that point up.
-
-`rock` (cliff), `stone` (dressed), `earth`, `sand`, `grass`, `moss`, `snow`, `ice`, `bark`, `wood`, `leaf`, `brick`, `concrete`, `plaster`, `rust`, `paint` (painted metal), `cloth`, `leather`, `skin`, `scales`, `lava`.
-
-Or invent one as in [The amber fault](examples/fault.py). Give two to four hex colors. The first two mix, the third picks out veins and the last lights the cracks. Larger scale spreads them apart. Run `./run.sh agent describe made` for ranges.
+Write `{"made":"granite","top":"snow"}` in a material. Color tints it. Try [three wishes](examples/matter.py).
 
 ```python
-s.floor(made=dict(colors=["#07192a","#126780","#45bcba","#ff711f"], scale=2, veins=.4, cracks=.8, glow=6))
+s.add("box", made="granite")
+s.sphere(made={"like":"granite","wish":"darker and polished"})
+s.box(made={"piece":"oxide","metal":.8,"patina":.6})
+s.add(mesh, made={"piece":"photo.jpg","across":1.2})
 ```
 
-Bumps change the light and leave the outline alone. Traced reflections and bounces see the underlying Core material. An invented palette uses the four numbers of `s.swarm`'s `data`. Named materials leave them free.
+Run `./run.sh agent describe made granite` for the whole row, `describe material made` for the fields. Give a square view of the surface and its width in metres. Ashen evens the light and guesses height from brightness. Blend in another name or piece with `{"like":"granite","mix":"basalt","share":0.3}`.
+
+`lay` is `free` for soil, `along` to keep the grain or `laid` for separate pieces. Try `{"piece":"cast","lay":"laid","unit":[0.3,0.2],"joint":0.012}`. Pick the `grout` by name and its `mortar` color in hex. Set `angle` in degrees or `range` to 1 to see the same grain at several sizes. World wet, snow and years reach into hollows. Add `wear` from 0 to 1 for older edges.
+
+Set `crystal` in metres. For rain trails, bare patches and blue-green copper try `stain`, `peel` and `patina` from 0 to 1. Try `"wish":"sun bleached and salty"` or `"wish":"less rough, more moss"`. Use `rise=-1` to wet or burn from below, 1 from above. The change crosses local Z zero. For examples ask for copper, weave, peach, wax, clay, frost or oil with `describe made`.
+
+Or give two to four hex `colors` as in [The amber fault](examples/fault.py). The first two mix, the third picks out veins and the last lights the cracks. Use `scale` to spread them apart. Relief moves vertices on refined ground, nearby single solids and the bark of a single tree. Copies, town walls and clothes keep their own mesh. On a sphere a photo folds back over the far half. Traced reflections and bounces see the underlying Core material.
 
 ### City
 

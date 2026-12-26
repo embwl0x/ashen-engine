@@ -196,6 +196,8 @@ The first command renders the arch. The second saves `Bridge-60fps.mp4`, PNGs, s
 
 ## Credits
 
+Surface measurements come from [ambientCG](https://ambientcg.com/) (CC0 1.0).
+
 Head shapes for age, sex and weight come from [MakeHuman](https://www.makehumancommunity.org/) (CC0 1.0). The head model uses [ICT-FaceKit](https://github.com/ICT-VGL/ICT-FaceKit) from the USC Institute for Creative Technologies, under the [MIT license](mac/studio/head.LICENSE).
 
 The body mesh, shape targets and rig are from MakeHuman (CC0), gathered in Anny by NAVER LABS Europe.
