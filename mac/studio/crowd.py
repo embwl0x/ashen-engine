@@ -271,7 +271,8 @@ class Crowd:
             if isinstance(who,str) and style not in keys: keys[style] = source(who)
             if style in styles:
                 w = who["dressed"]
-                frames,period,step = players.loop(styles[style],move,paces[styles[style],move])
+                frames = players.Loop(styles[style],move,paces[styles[style],move])
+                period,step = frames.period,frames.step
                 if step:
                     self.size[ids,1] = 1 if together>1 else self.size[ids,2].mean()
                     step *= self.size[ids[0],1]
@@ -347,27 +348,24 @@ class Crowd:
         level = 4*body+head
         if self.batches is None or not np.array_equal(level,self.level):
             self.level = level
-            self.batches,loops,seen = [],{},[]
+            self.batches,loops,asked = [],{},[]
             for ids,frames,period,phase,dye in self.groups:
                 own = (ids+self.count*np.arange(len(R))[:,None]).ravel()
-                levels = level[own] if callable(frames) else np.maximum(0,body[own]-1)
+                made = callable(frames)
+                levels = level[own] if made else np.maximum(0,body[own]-1)
                 if phase is None: levels[:] = 0
-                seen.append((own,levels))
-            every(players.bake,[key for key in dict.fromkeys(frames.shared(*divmod(k,4)) for (_,frames,*_),(_,levels) in zip(self.groups,seen)
-                                                            if callable(frames) for k in np.unique(levels)) if key])
-            for (ids,frames,period,phase,dye),(own,levels) in zip(self.groups,seen):
                 for k in np.unique(levels):
                     visible = own[levels==k]
-                    if callable(frames) and k%4<2 and all(index%self.count in self.seeds for index in visible):
-                        for index in visible:
-                            poses = frames(*divmod(k,4),self.seeds[index%self.count])
-                            self.batches.append((np.array([index]),poses,period,phase,dye))
-                    else:
-                        poses = frames(*divmod(k,4)) if callable(frames) else frames[k]
-                        if sys.platform=="darwin" and callable(frames) and not hasattr(poses[0],"parts"):
-                            loops.setdefault(id(poses),(poses,[],[]))[1].append(visible)
-                            loops[id(poses)][2].extend([(1/period,phase)]*len(visible))
-                        else: self.batches.append((visible,poses,period,phase,dye))
+                    if made and k%4<2 and all(index%self.count in self.seeds for index in visible):
+                        asked.extend((np.array([index]),frames,(*divmod(k,4),self.seeds[index%self.count]),period,phase,dye) for index in visible)
+                    else: asked.append((visible,frames,divmod(k,4) if made else k,period,phase,dye))
+            every(players.level,[frames.key(*seen) for _,frames,seen,*_ in asked if callable(frames)])
+            for visible,frames,seen,period,phase,dye in asked:
+                poses = frames(*seen) if callable(frames) else frames[seen]
+                if sys.platform=="darwin" and callable(frames) and not hasattr(poses[0],"parts"):
+                    loops.setdefault(id(poses),(poses,[],[]))[1].append(visible)
+                    loops[id(poses)][2].extend([(1/period,phase)]*len(visible))
+                else: self.batches.append((visible,poses,period,phase,dye))
             for poses,ids,times in loops.values():
                 base = poses[0]
                 if not hasattr(base,"loop"):
@@ -421,7 +419,7 @@ class Crowd:
                 mesh = poses[int(j)%len(poses)]
                 act = getattr(poses[0],"awake",None)
                 k = pick[0]
-                spin = rotate(tilt[k],0,look[k]) if act and not poses[0].reading and phase is not None and (look[k] or tilt[k]) else None
+                spin = rotate(tilt[k],0,look[k]) if act and not act.reading and phase is not None and (look[k] or tilt[k]) else None
                 p,n = mesh.positions,mesh.normals
                 if u>1e-6 or act:
                     b = poses[(int(j)+1)%len(poses)]
