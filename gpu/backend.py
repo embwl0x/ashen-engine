@@ -66,7 +66,7 @@ def _placements(objects):
                 or m.positions.flags.writeable or m.normals.flags.writeable):
             return None
         if hasattr(item, "records"):
-            if item.records.shape != (item.count, 32):
+            if item.records.shape != (item.count, 36):
                 return None
             # The last column of each normal row holds material values.
             position = item.records[:, :12]

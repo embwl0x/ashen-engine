@@ -200,7 +200,7 @@ Compute motion from time so a single preview matches the same instant in a film.
 | `s.picture("poster.png",pos,width,glow=0,*,corner=0,...)` | Stand a [picture](#letters-and-pictures) in the scene as a print, a cut-out logo or a screen. A movie plays. |
 | `s.title("ASHEN","bottom left",.05,opacity=1)` | Lay [words on the finished picture](FILMS.md#titles). |
 | `s.mesh(vertices,faces,color,...)` | Indexed triangles with zero-based indices. Use [Core constructors](Ashen%20Core/API.md#constructors-and-limits) for custom smooth normals, revolved profiles, prisms and other reusable meshes. |
-| `s.swarm(shape,positions,rotation,scale,color,*,emission=0,...)` | Draw one mesh thousands of times from NumPy arrays. Positions are N×3. Rotation can be N×3×3 (`turns(axis, angle)` from `studio.swarm` makes them, with angles in radians). Scale is a number, a tuple `(x, y, z)` for all copies, or an array with a number or XYZ for each. Color and emission can vary per copy too, colors are then linear RGB. Takes the material options of `s.add`. Copies with `shadow=False` are skipped when they are outside the frame, unless a `MOVE` hook could bring them in. When copies come and go, give `ids`, a whole number of its own for each, so that [fast motion stays fast](#fast-motion). Python only. |
+| `s.swarm(shape,positions,rotation,scale,color,*,emission=0,...)` | Draw one mesh thousands of times from NumPy arrays. Positions are N×3. Rotation can be N×3×3 (`turns(axis, angle)` from `studio.swarm` makes them, with angles in radians). Scale is a number, a tuple `(x, y, z)` for all copies, or an array with a number or XYZ for each. Color and emission can vary per copy too, colors are then linear RGB. The other material options are those of `s.add`, one value for all copies. `data` hands [numbers of your own](#numbers-for-each-copy) to the hooks. Copies with `shadow=False` are skipped when they are outside the frame, unless a `MOVE` hook could bring them in. When copies come and go, give `ids`, a whole number of its own for each, so that [fast motion stays fast](#fast-motion). Python only. |
 | `s.lamp(pos,color,power,radius,to=None,aim=None,spread=60,air=1,show=False)` | [Light the scene](#lamps) from a glowing ball, from a tube that ends at `to`, or from a spotlight pointed at `aim`. Up to 64 per frame, positions and radius in metres. A larger radius gives softer shadows. `show=True` adds the bulb itself. |
 | `s.water(z=0,size=120)` | Add water with small waves. Give it a `roughness` for a still, wet or polished floor instead, from 0 for a mirror to about .5 for damp stone. Use one height per shot. |
 | `SOUNDTRACK` | Optional preset name or [mix dictionary](SOUND.md). For example, `SOUNDTRACK = "astra"`. |
@@ -254,12 +254,33 @@ All six module-level strings are optional. Keep scene-specific code in the shot 
 | --- | --- |
 | `COMMON` | Shared Metal Shading Language helpers. `coreGrain(float3)` and `studioHash(float3)` are available. |
 | `SKY` | Write `sky` using the world-space `ray` and time `t`. |
-| `MOVE` | Bend or shift a mesh on the GPU before it is drawn. Change `at` in world space, and `normal`, `albedo` or `emission` if needed. Read `local` (the mesh's own coordinates), `tag`, `t` and `view`. It runs for each vertex and each motion sample. Shadows and traced rays use the unmoved mesh. What throws a shadow is also lit and shaded as if it had not moved, so give something that travels far `shadow=False` or a new position in `build`. With this hook every copy of a swarm is drawn, also outside the frame, since it may move in. |
-| `MATERIAL` | Change a surface before light falls on it: `base` (linear color), `n`, `roughness`, `metalness` and `emission`. Set `clear` from 0 to 1 to let that share of the light behind come through. Set `unlit = true` to show `base` as it is and trace nothing, which suits glows, screens and holograms. Read `p`, `v`, `in.local`, `tag` and `t`. Traced secondary hits use the material passed to `s.add`. |
-| `SURFACE` | Write `rgb` after lighting and reflections. Use world position `p`, normal `n`, direction to camera `v`, `light`, `tag` and `t`. `in.local` is the position in the mesh's own coordinates, for detail that moves with an object. Set `clear` here too when it depends on the light. Set `mark` from 0 to 1 to hand `POST` a clean mask of the surface. It runs in the raster mirror pass. Traced secondary hits use Core materials. |
+| `MOVE` | Bend or shift a mesh on the GPU before it is drawn. Change `at` in world space, and `normal`, `albedo` or `emission` if needed. Read `local` (the mesh's own coordinates), `tag`, `data`, `t` and `view`. It runs for each vertex and each motion sample. Shadows and traced rays use the unmoved mesh. What throws a shadow is also lit and shaded as if it had not moved, so give something that travels far `shadow=False` or a new position in `build`. With this hook every copy of a swarm is drawn, also outside the frame, since it may move in. |
+| `MATERIAL` | Change a surface before light falls on it: `base` (linear color), `n`, `roughness`, `metalness` and `emission`. Set `clear` from 0 to 1 to let that share of the light behind come through. Set `unlit = true` to show `base` as it is and trace nothing, which suits glows, screens and holograms. Read `p`, `v`, `in.local`, `tag`, `data` and `t`. The surface then glows with `emission` times `base` on top, also when it is `unlit`, so set `emission = 0.f` where `base` is all it should show. Traced secondary hits use the material passed to `s.add`. |
+| `SURFACE` | Write `rgb` after lighting and reflections. Use world position `p`, normal `n`, direction to camera `v`, `light`, `tag`, `data` and `t`. `in.local` is the position in the mesh's own coordinates, for detail that moves with an object. Set `clear` here too when it depends on the light. Set `mark` from 0 to 1 to hand `POST` a clean mask of the surface. It runs in the raster mirror pass. Traced secondary hits use Core materials. |
 | `POST` | Write `color` in the final Metal pass with top-left `uv`, pixel `xy`, `t` and read-only `image`. `mark` holds the mask written in `SURFACE`, and `1.f-image.read(at).a` reads it at a neighbor. Clamp neighboring coordinates. Enhanced modes supply linear light in `image` and display-encoded values in `color`. HDR values may exceed one before PQ conversion. |
 
 Give each kind of surface a whole-number `tag` from 0 to 63 and branch on it, as in `if (tag == 1.f)`. On the Mac `MOVE`, `MATERIAL` and `SURFACE` compile once for every tag in the picture, and each copy keeps only its own branches. A costly surface then slows only the objects that wear it. In a test shader with a heavy effect in eleven branches, a 1280 × 720 sample went from 108 to 13 ms on the M5 Max. Other tag values work and share one copy with every branch in it. The first frame of a new shader takes up to about a second longer while the copies compile.
+
+#### Numbers for each copy
+
+`emission` of a swarm is light: it brightens whatever a hook paints. To tell a hook something about a copy, such as when it wakes up or how far along it is, use `data`. Give a number for each copy, or up to four with an N×2, N×3 or N×4 array. The hooks read them as `data.x`, `data.y`, `data.z` and `data.w`, exactly as they are, and nothing else in the engine looks at them. Numbers that change over time blend across the shutter like positions. Things from `s.add` read zeros.
+
+```python
+import numpy as np
+DURATION = 4
+
+def build(s, t):
+    s.camera((0, -9, 3), (0, 0, .8), 40)
+    s.light()
+    s.add("box", "#55585c", (0, 0, -.1), (12, 6, .2))
+    x = np.linspace(-4, 4, 17)
+    wakes = .15*np.arange(17)                              # the second each one jumps
+    heat = np.clip(t-wakes, 0, 1)
+    s.swarm("sphere", np.c_[x, 0*x, 0*x+.3], scale=.22, name="beads", tag=1, data=np.c_[wakes, heat], shadow=False)
+
+MOVE = "if (tag == 1.f) at.z += 1.2f*abs(sin(3.f*max(t-data.x, 0.f)))*exp(-.6f*max(t-data.x, 0.f));"
+MATERIAL = "if (tag == 1.f) base = mix(base, float3(1.f, .25f, .03f), data.y);"
+```
 
 `clear` drops whole samples in a fixed pattern, so it needs many of them to look smooth. Use `--subframes 24` with `--quality film`. This shot stands a see-through figure in lamplight.
 

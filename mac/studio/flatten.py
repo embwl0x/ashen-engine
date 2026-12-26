@@ -78,7 +78,7 @@ def _copies(chunk, items, pick, optics):
 def swarm_materials(out, rows):
     """Broadcast each record's material over corners or triangles."""
     out[..., :3] = rows[:, None, 24:27]
-    out[..., 3:6] = rows[:, None, 28:31]
+    out[..., 3:6] = np.minimum(rows[:, None, 28:31], 1)   # more grain than that is smoke, which has a mesh of its own
     out[..., 6:9] = rows[:, None, 15:24:4]
 
 
@@ -109,16 +109,18 @@ def _swarm(chunk, item, pick, optics):
         out[..., 6:15+optics] = material
 
 
-def flatten(scene, shadows=True, local=False, optics=False):
+def flatten(scene, shadows=True, local=False, optics=False, data=False):
     """Return (vertices, casters).
 
     local adds three columns with each corner's position in its own mesh.
+    data adds four before those with the numbers a shot gave each copy of a swarm.
     optics is for a renderer with all of Core.metal's surfaces, such as OpenGL.
     It adds a column for glass and brushed metal, keeps the skin, hair and eyes
     of a generated character and draws smoke. Otherwise characters get plain
     materials and smoke is left out.
     """
-    width = 15+optics+3*local
+    own = 15+optics
+    width = own+4*data+3*local
     items = [item for item in scene.objects if optics or not hasattr(item.mesh, "smoke")]
     if not optics and any(getattr(item.mesh, "paint", None) for item in items):
         raise RuntimeError("Pictures need the Metal or the OpenGL renderer")
@@ -171,6 +173,8 @@ def flatten(scene, shadows=True, local=False, optics=False):
             chunk.reshape(count, -1, width)[..., 6:12] = surface[pick]
         if hasattr(mesh, "smoke"):
             chunk.reshape(count, -1, width)[..., 11] = 2+np.asarray(mesh.smoke, "f4")[pick]
+        if data:
+            chunk.reshape(count, -1, width)[..., own:own+4] = item.records[:, None, 32:36] if swarm else 0
         if local:
             chunk.reshape(count, -1, width)[..., -3:] = mesh.positions[pick]
         start = end

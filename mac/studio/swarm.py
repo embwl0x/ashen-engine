@@ -26,12 +26,13 @@ class Swarm:
 
     positions is N×3. rotation is None, 3×3 or N×3×3. scale is a number, a
     tuple (x, y, z) for all, an array of N or N×3. color is hex or N×3 linear
-    RGB. emission is a number or N.
+    RGB. emission is a number or N. data is a number, N or N×1 to N×4 for the hooks of
+    a shot, which read it as the float4 `data`. Nothing else looks at it.
     """
 
     def __init__(self, mesh, positions, rotation=None, scale=1, color="#ffffff", emission=0,
                  roughness=.55, metallic=0, grain=0, tag=0, shadow=True, traced=True,
-                 reflection=0, transmission=0, brush=0, thickness=0, ids=None):
+                 reflection=0, transmission=0, brush=0, thickness=0, ids=None, data=0):
         p = np.asarray(positions, "f4").reshape(-1, 3)
         n = self.count = len(p)
         self.ids = None if ids is None else np.asarray(ids).reshape(-1)
@@ -49,7 +50,7 @@ class Swarm:
         self.mesh, self.casts_shadow, self.traced = mesh, bool(shadow), traced
         look = self.material = Surface("#ffffff" if not isinstance(color, str) else color, roughness, metallic, grain, reflection, 0, tag, transmission, brush, thickness)
         rgb = Material(color).linear_rgb() if isinstance(color, str) else np.asarray(color, "f4")
-        r = self.records = np.zeros((n, 32), "f4")
+        r = self.records = np.zeros((n, 36), "f4")
         place, normal = r[:, :12].reshape(n, 3, 4), r[:, 12:24].reshape(n, 3, 4)
         place[:, :, :3] = turn*size[:, None, :]
         place[:, :, 3] = p
@@ -61,6 +62,11 @@ class Swarm:
         optics = round(look.transmission*255)+256*round(look.brush*255)+65536*round(look.thickness*1000)
         r[:, 27] = optics if shadow else -optics-1
         r[:, 28:31] = roughness, metallic, grain
+        own = np.asarray(data, "f4")
+        own = own[:, None] if own.ndim == 1 else own
+        if own.ndim and (own.ndim != 2 or len(own) != n or not 1 <= own.shape[1] <= 4) or not np.isfinite(own).all():
+            raise Problem("s.swarm.data", f"Give one finite number, or an array with 1 to 4 of them for each of the {n} copies")
+        r[:, 32:32+(own.shape[1] if own.ndim else 1)] = own
         # A sphere around each copy is close enough to aim the shadow map.
         reach = np.linalg.norm(mesh.positions, axis=1).max()*size.max(axis=1, keepdims=True) if n else np.zeros((0, 1))
         self.reach = np.asarray(reach[:, 0], "f4")

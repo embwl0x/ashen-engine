@@ -173,6 +173,7 @@ class Stage:
     def swarm(self, shape, positions, rotation=None, scale=1, color="#ffffff", *, name=None,
               seed=0, count=None, tube=.035, **material):
         """Draw one shape at N positions. Rotation, scale, color and emission can vary per copy.
+        `data` hands up to four numbers of your own for each copy to the hooks, as data.x to data.w, and lights nothing.
         When copies come and go, `ids` with a whole number for each tells which is which, and keeps fast motion fast."""
         key = name or f"item{len(self.meshes)}"
         if key in self.meshes:

@@ -73,6 +73,8 @@ def shader(module, core_text=None):
                 extra = "vec2 uv = (vec2(xy) + .5) / view.viewportAndFlags.xy;"
             body = "{ float t = view.zenithAndTime.w; " + extra + "\n" + body + "\n}"
         source = source.replace("// ASHEN_" + name, f"// {name} from the shot\n{body}\n// end of {name}")
+        if name in ("MOVE", "MATERIAL", "SURFACE") and re.search(r"\bdata\b", body):
+            source = source.replace("// ASHEN_DATA ", "")
     return source
 
 

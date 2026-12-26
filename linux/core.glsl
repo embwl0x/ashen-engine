@@ -12,6 +12,9 @@
 // passes (ambient occlusion, reflections and one diffuse bounce), a surface with
 // a picture on it and a depth with several samples a pixel. ASHEN_TINT is the pass
 // that draws glass from the sun, to find what the light keeps on its way through.
+//
+// Lines behind "// ASHEN_DATA" carry the numbers of a shot's own for each copy. They are
+// opened for a shot whose hooks read them, because a stage has 16 inputs at most.
 #version 410 core
 #ifndef ASHEN_LINEAR
 #define ASHEN_LINEAR 0
@@ -750,6 +753,7 @@ in float reflection;
 in float emission;
 in float tag;
 in vec3 local;
+// ASHEN_DATA in vec4 data;
 in float optics;
 #if ASHEN_PAINT
 in vec2 wrap;
@@ -757,8 +761,7 @@ in vec4 ink;
 flat out uint vTriangle;
 uniform vec3 paintUV[10];
 uniform bool separateUV;
-in vec2 finishUV, normalUV;
-in vec4 glowAndAO;
+in vec4 finishAndNormal, glowAndAO;
 out vec2 vWrap, vFinishUV, vNormalUV, vGlowUV, vAO;
 out vec4 vInk;
 #endif
@@ -772,6 +775,7 @@ out float vEmission;
 flat out float vTag;
 flat out float vOptics;
 out vec3 vLocal; // the mesh's own coordinates
+// ASHEN_DATA flat out vec4 vData;
 out float vLies;  // 1 where it lies in the mirror plane, before a MOVE hook raises waves on it
 // Keep the receiver position on the covered triangle at multisample edges.
 centroid out vec4 vLightClip;
@@ -799,13 +803,14 @@ void main() {
     vTag = tag;
     vOptics = optics;
     vLocal = local;
+    // ASHEN_DATA vData = data;
 #if ASHEN_PAINT
     vTriangle = uint(gl_VertexID) / 3u;
     vec3 uv = vec3(wrap, 1.0);
     vWrap = vec2(dot(paintUV[0], uv), dot(paintUV[1], uv));
-    if (separateUV) uv.xy = finishUV;
+    if (separateUV) uv.xy = finishAndNormal.xy;
     vFinishUV = vec2(dot(paintUV[2], uv), dot(paintUV[3], uv));
-    if (separateUV) uv.xy = normalUV;
+    if (separateUV) uv.xy = finishAndNormal.zw;
     vNormalUV = vec2(dot(paintUV[4], uv), dot(paintUV[5], uv));
     if (separateUV) uv.xy = glowAndAO.xy;
     vGlowUV = vec2(dot(paintUV[6], uv), dot(paintUV[7], uv));
@@ -827,6 +832,7 @@ in float vEmission;
 flat in float vTag;
 flat in float vOptics;
 in vec3 vLocal;
+// ASHEN_DATA flat in vec4 vData;
 in float vLies;
 centroid in vec4 vLightClip;
 layout(location = 0) out vec4 fragColor; // alpha holds the mask for POST upside down
@@ -1030,6 +1036,7 @@ void main() {
 #endif
     // A figure brought from a picture keeps the picture's own light.
     if (vFinish.z < -7.5 && vFinish.z > -8.5 && vFinish.x < .5) { unlit = true; base = onScreen(base); }
+    // ASHEN_DATA vec4 data = vData;
     // ASHEN_MATERIAL
     if (clear > 0.0 && coreShuffle(fragIn.position.xy, view.shutter.z) < clear) discard;
     CoreEmitter emitter = coreEmitter(vCameraPoint);

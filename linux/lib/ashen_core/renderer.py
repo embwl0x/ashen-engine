@@ -59,6 +59,7 @@ VIEW_VECTORS = AT.sun + 1
 VERTEX = "3f 3f 3f 3f 1f 1f 1f 1f"
 ATTRIBUTES = ("point", "normal", "albedo", "finish", "reflection", "emission", "tag", "optics")
 LOCAL = " 3f", ("local",)  # only for a hook that reads in.local
+DATA = " 4f", ("data",)  # and for one that reads the numbers of each copy
 UNITS = dict(shadowMap=0, slopeMap=1, mirrorMap=2, lampMap=16, paintMap=17, litMap=18, depthMap=19, thickMap=20,
              finishMap=21, normalMap=22, glowMap=23, paletteMap=24, tintMap=27, paintAO=28)
 GL_CLAMP_TO_EDGE, GL_MIRRORED_REPEAT = 33071, 33648
@@ -567,7 +568,7 @@ class Renderer:
             self._anywhere = self._parts["surface.frag"].count("metalness") > default["surface.frag"].count("metalness")
             for name, stages in programs.items():
                 self._program(name, *stages)
-            self._local = self.programs["surface"].get("local", None) is not None
+            self._local, self._data = (self.programs["surface"].get(name, None) is not None for name in ("local", "data"))
             self.view_buffer = self._keep(ctx.buffer(reserve=VIEW_VECTORS * 16))
             # Only the stock screen-space passes are independent of world
             # coordinates. Replacement passes and hooks retain the main view.
@@ -1020,7 +1021,7 @@ class Renderer:
         if any(hasattr(item.mesh, "rest") for item in scene.objects):
             from .deform import pose_scene
             scene = pose_scene(scene)
-        vertices = flatten(scene, False, self._local, optics=True)[0]
+        vertices = flatten(scene, False, self._local, optics=True, data=self._data)[0]
         items = [(item, getattr(item, "count", 1)) for item in scene.objects]
         each = [len(getattr(item.mesh, "corners", None) if getattr(item.mesh, "corners", None) is not None else item.mesh.positions) for item, _ in items]
         # A part is one object, or one copy in a swarm.
@@ -1271,7 +1272,8 @@ class Renderer:
             buffer = own(ctx.buffer(vertices))
             # GLSL can optimise out any input unused by the shot (e.g. tag
             # without a SURFACE hook). Keep its slot in the packed stride.
-            layout, names = (VERTEX+LOCAL[0], ATTRIBUTES+LOCAL[1]) if self._local else (VERTEX, ATTRIBUTES)
+            more = [one for one, used in ((DATA, self._data), (LOCAL, self._local)) if used]
+            layout, names = VERTEX+"".join(f for f, _ in more), ATTRIBUTES+tuple(n for _, name in more for n in name)
             correction = []
             if geometry.errors is not None:
                 correction.append((own(ctx.buffer(geometry.errors)), "3f", "pointError"))
@@ -1279,7 +1281,7 @@ class Renderer:
                 content = [(buffer, layout, *names)] + correction
                 for name in ("thick", *(("tint",) if geometry.tints.any() else ()), *(("surface glass",) if self._screen else ())):
                     self._vaos[name] = own(ctx.vertex_array(self._program(name), content, skip_errors=True))
-            inputs = {"caster": [(buffer, "3f 64x" if self._local else "3f 52x", "point")], "surface": [(buffer, layout, *names)]}
+            inputs = {"caster": [(buffer, f"3f {52+16*self._data+12*self._local}x", "point")], "surface": [(buffer, layout, *names)]}
             if extra is not None:
                 uv_buffer = own(ctx.buffer(extra))
                 multiple = extra.shape[1] == 11
@@ -1292,7 +1294,7 @@ class Renderer:
                     if multiple:
                         # Shadow cutouts only sample base color. Skip the remaining coordinates.
                         fields = (("2f 4f1 32x", "wrap", "ink") if name == "caster" else
-                                  ("2f 4f1 2f 2f 4f", "wrap", "ink", "finishUV", "normalUV", "glowAndAO"))
+                                  ("2f 4f1 4f 4f", "wrap", "ink", "finishAndNormal", "glowAndAO"))
                     self._vaos[name+" paint"] = own(ctx.vertex_array(self._program(name+" paint"), content+[(uv_buffer, *fields)], skip_errors=True))
         # A cached pose reuses these GPU buffers. Only the draw ranges,
         # materials and lighting bounds are needed on the CPU from here.

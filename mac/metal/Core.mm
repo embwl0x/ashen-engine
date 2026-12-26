@@ -48,14 +48,15 @@ void check(id object, const char *what, NSError *error = nil) {
     if (!object) throw std::runtime_error(error ? plainly(error.localizedDescription) : what);
 }
 
-// Layout shared with CoreObject in Core.metal. The host writes the first 32
-// floats and the renderer fills in the mesh addresses.
+// Layout shared with CoreObject in Core.metal. The host writes the first 36
+// floats, its record, and the renderer fills in the mesh addresses.
 struct Object {
-    float place[12], turn[12], albedo[4], finish[4];
+    float place[12], turn[12], albedo[4], finish[4], data[4];
     uint64_t points, normals, surface, smoke, corners, later, wrap, paint, wear;
     uint32_t glows; float upto;
 };
-static_assert(sizeof(Object) == 208);
+static_assert(sizeof(Object) == 224);
+constexpr NSUInteger recordFloats = 36;
 constexpr NSUInteger rowBytes = 3 * sizeof(float);
 constexpr NSUInteger bindBytes = 32, boneBytes = 72 * sizeof(float), joinBytes = 160; // CoreBind, CoreBone and CoreJoin in Core.metal
 
@@ -237,7 +238,7 @@ struct CoreRenderer {
     int special(const Object &o, const Paint *paint, const Worn *worn = nullptr) const {
         const float tag = o.turn[11];
         return (tagged && tag >= 0 && tag < 64 && tag == std::floor(tag) ? int(tag) : anyTag)
-             + (o.smoke || o.finish[2] > 1.5f ? porous : 0)
+             + (o.smoke ? porous : 0)
              + (o.finish[2] < -8.5f && o.finish[2] > -12.5f ? living*int(-o.finish[2]-7.5f) : 0)
              + (paint ? painted + (paint->veil ? veil : 0) : 0) + (worn ? dressed : 0)
              + (paint && o.finish[2] < -7.5f && o.finish[2] > -8.5f ? scenery : 0);
@@ -991,7 +992,7 @@ struct CoreRenderer {
         for (NSUInteger i = 0; i < total; ++i) {
             const bool end = i >= count;
             auto &o = next[i];
-            std::memcpy(&o, end ? closing + 32*(i-count) : records + 32*i, 32*sizeof(float));
+            std::memcpy(&o, end ? closing + recordFloats*(i-count) : records + recordFloats*i, recordFloats*sizeof(float));
             const Mesh &m = end ? *closingOrder[i-count] : *order[i];
             if (end && (m.count != order[i-count]->count || m.detail != order[i-count]->detail))
                 throw std::runtime_error("A mesh changed its layout during the exposure");
@@ -1301,7 +1302,7 @@ struct CoreRenderer {
             metal = coated = glass = sharp = false;
             wet = 0;
             for (NSUInteger i = 0; i < count; ++i) {
-                const float *o = records + 32*i;
+                const float *o = records + recordFloats*i;
                 glass |= clears(o[27]) && device.supportsRaytracingFromRender;
                 metal |= (o[29] > .3f && o[28] < .85f && o[30] > -.5f) || clears(o[27]); // or glass
                 sharp |= (o[29] > .3f && o[28] < .1f && o[30] > -.5f) || clears(o[27]); // shows in film what mirrors show

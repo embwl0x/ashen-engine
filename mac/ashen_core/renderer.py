@@ -19,6 +19,7 @@ import numpy as np
 from .scene import Camera, Scene, Sun, unit, vector, view_matrix
 
 _MAC = Path(__file__).resolve().parents[1]
+RECORD = 36                                        # numbers that say how one object is drawn, the first ones of Object in Core.mm
 _SHADOW_WORK = 6e7                                 # triangles the sun may draw for one frame
 
 
@@ -485,7 +486,7 @@ class Renderer:
         items = scene.objects
         count = len(items)
         if not count:
-            return np.empty((0, 32), "f4"), None, None, False, None, items
+            return np.empty((0, RECORD), "f4"), None, None, False, None, items
         if any(hasattr(item, "records") for item in items):
             return self._crowd(items, shadows)
         return self._singles(items, shadows)
@@ -497,7 +498,7 @@ class Renderer:
         casts = np.array([_rays(item) for item in items], np.uint8)
         turns = np.asarray([item.transform for item in items], float)
         places = np.asarray([item.position for item in items], float)
-        records = np.empty((count, 32), "f4")
+        records = np.zeros((count, RECORD), "f4")
         grid = records[:, :12].reshape(count, 3, 4)
         grid[:, :, :3] = turns
         grid[:, :, 3] = places
@@ -505,7 +506,7 @@ class Renderer:
         grid = records[:, 12:24].reshape(count, 3, 4)
         grid[:, :, :3] = np.linalg.inv(turns).transpose(0, 2, 1)
         grid[:, :, 3] = finish[:, :3]
-        records[:, 24:] = finish[:, 3:]
+        records[:, 24:32] = finish[:, 3:]
         lit = np.flatnonzero(casts & 1) if shadows else ()
         sun = None
         if len(lit):

@@ -27,6 +27,9 @@ class Surface(Material):
     thickness: float = 0
 
     def __post_init__(self):
+        for name in ("roughness", "metallic", "grain", "reflection"):
+            if np.ndim(getattr(self, name)) or not 0<=getattr(self, name)<=1:
+                raise Problem(name, f"Give one {name} from 0 to 1. Numbers of your own for each copy go in data of s.swarm, where the MOVE and MATERIAL hooks read them")
         super().__post_init__()
         if not (0<=self.transmission<=1 and 0<=self.brush<=1 and 0<=self.thickness<=.255):
             raise Problem("material","Use transmission and brush in 0..1, thickness in 0..0.255 metres")

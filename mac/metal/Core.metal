@@ -84,12 +84,13 @@ struct CoreWear {            // one mesh in one pose
 };
 
 // A mesh stays on the GPU in its own coordinates. A pose is only a list of
-// these records in draw order, so moving an object rewrites 208 bytes.
+// these records in draw order, so moving an object rewrites 224 bytes.
 struct CoreObject {
     float4 place[3];   // rows of the 3x4 local-to-world matrix
     float4 turn[3];    // inverse transpose, w = reflection, emission, tag
     float4 albedo;     // rgb, w = packed optics
     float4 finish;     // roughness, metallic, grain, how often its glow is sought at each of its triangles
+    float4 data;       // numbers of a shot's own for each copy, which only its hooks read
     const device packed_float3 *points;
     const device packed_float3 *normals;
     const device packed_float3 *surface; // albedo and finish pairs of a figure
@@ -133,9 +134,10 @@ inline float3 coreAlbedo(const device CoreObject &o, uint i) {
 }
 
 inline float3 coreFinish(const device CoreObject &o, uint i) {
-    if (o.surface) return float3(o.surface[2*i+1]);
-    // Grain is otherwise in [0, 1]. Reserve [2, 3] for plume seeds.
-    return float3(o.finish.xy,o.smoke ? 2.f+o.smoke[i] : o.finish.z);
+    // Grain ends at 1. What lies in [2, 3] is the seed of a plume, and only a mesh that brings one is smoke.
+    if (o.smoke) return float3(o.finish.xy,2.f+o.smoke[i]);
+    const float3 own = o.surface ? float3(o.surface[2*i+1]) : o.finish.xyz;
+    return float3(own.xy,min(own.z,1.f));
 }
 
 struct CoreVaryings {
@@ -156,6 +158,7 @@ struct CoreVaryings {
     float4 lightClip [[centroid_perspective]];
     float3 local; // the mesh's own coordinates
     float lies;   // 1 where it lies in the mirror plane, before a MOVE hook raises waves on it
+    float4 data [[flat]];
 #if ASHEN_PAINT
     float2 wrap;
     float4 ink;
@@ -803,6 +806,7 @@ vertex CoreVaryings coreGeometry(uint i [[vertex_id]], uint id [[instance_id]],
     }
     const float lies = normal.z > .9f && abs(at.z-view.eyeAndPlane.w) < .06f ? 1.f : 0.f;
     const float3 stood = at;
+    const float4 data = s > 0.f ? mix(o.data,o.later->data,s) : o.data;
     // ASHEN_MOVE
     float4 p = float4(at, 1);
     // Shadow maps and rays know a mesh without the hook. What throws a shadow gets its light there too,
@@ -813,7 +817,7 @@ vertex CoreVaryings coreGeometry(uint i [[vertex_id]], uint id [[instance_id]],
             s > 0.f || casts ? still : p.xyz,
 #endif
             normal, albedo, coreFinish(o,i),
-            o.turn[0].w, emission, o.turn[2].w, o.albedo.w, view.sunMatrix * float4(casts ? stood : at, 1), float3(o.points[i]), lies
+            o.turn[0].w, emission, o.turn[2].w, o.albedo.w, view.sunMatrix * float4(casts ? stood : at, 1), float3(o.points[i]), lies, data
 #if ASHEN_PAINT
             , float3(o.wrap[i]).xy, coreInk(o,i), id
 #endif
@@ -2164,6 +2168,7 @@ fragment CoreSurfaceResult coreSurface(CoreVaryings in [[stage_in]],
                               ),base,own);
     }
 #endif
+    const float4 data = in.data;
     // ASHEN_MATERIAL
     if (clear > 0.f && coreShuffle(in.position.xy,view.shutter.z) < clear) { discard_fragment(); unlit = true; }
     CoreEmitter emitter = coreEmitter(p,view);
