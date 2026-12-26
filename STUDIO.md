@@ -594,9 +594,11 @@ s.plant("oak",(0,300,land.at(0,300)["height"]))
 
 Try `step` for ledges, `spacing` for dunes, `rain`, `ice`, `wind` and `frost` for wear. `sea`, `trees` and `snow` are levels in metres. Try `rivers=1250` for pools and streams fed by that many survey cells. Give `forest` one plant and `underfoot` a list. Use `False` and `[]` to clear them. Ask `land.at(x,y)` for height, normal, slope in degrees, soil, dampness, flow (log of upstream cell count) and whether there is solid ground. The survey extends `reach` metres each way around the first eye or `center=[x,y]`. For a close view put the camera first. Raise `detail` to fit more points. The mesh stays put through a move.
 
+Cut a [brook](examples/brook.py) with `s.land("brook")`. On any form set `height=-.6, water=-.15` to dig 60 cm and run water 15 cm below the old slope. A sudden drop makes a waterfall. Give a piece `shore=[-.12,.22]` for the band from 12 cm under water to 22 cm above it. Metal Film sees the bed through shallow water.
+
 Try [a rock gate](examples/rock-gate.py) with `s.land("arch")`. Set `base` in metres for the underside. Give a form `below=True` to lift or hollow it. Where the two sides meet, the rock ends. For a floating shelf try `s.land(dict(scale=40, relief=2, base=8, forms=[dict(radius=20, height=18)]))`. Walk the top with `s.person(ground="land")`.
 
-Plant along the camera move, or choose the line yourself with `route=[[0,-5,2],[0,8,2]]` in XYZ metres. The survey still needs to reach the whole move. Wear a path with `trail=dict(points=[[0,-5],[1,4]],width=1)`. Try `underfoot=[dict(plant="grass",density=12,patch=2)]`. Density counts sites per square metre. Use `size` for a scale range, `slope` in degrees, `damp` from 0 to 1 or `shore` in metres above sea level.
+Plant along the camera move, or choose the line yourself with `route=[[0,-5,2],[0,8,2]]` in XYZ metres. The survey still needs to reach the whole move. Wear a path with `trail=dict(points=[[0,-5],[1,4]],width=1)`. Try `underfoot=[dict(plant="grass",density=12,patch=2)]`. Density counts sites per square metre. Use `size` for a scale range, `slope` in degrees, `damp` from 0 to 1 or `shore` in metres above the local water.
 
 ### Plants and cover
 
@@ -624,7 +626,9 @@ s.ground(dict(layers=[dict(made="moss",relief=.024,
 
 Each level grows `count` stems on each previous stem. Set `parent=0` to go back to the trunk or `-1` to start at the ground. Give `at` as a fraction or interval along the parent. `turn` goes around it and `angle` leaves it, both in degrees. Give `length` and `angle` as numbers or evenly spaced samples across the children. `taper` samples the radius along each stem. Shape the path with `light`, `gravity`, `bend`, `twist` and `wander`. Try `flare=1` on a trunk to spread its foot into the soil, `loss=.1` for broken limbs or `hang=.3` on the shoots of a weeping tree. Raise `steps` for smoother turns or `sides` for a rounder stem.
 
-Put an `organ` on the tip. Try `leaf` with `sprays` for boughs or `pairs` for fronds, `petal` with `ring` for flowers, `needle`, `thorn`, `ribbon`, `cap`, `fruit` or `{"object":"lamp","size":0.024}` to repeat a named object about its local origin. The original stays in the scene.
+Try `s.plant(dict(height=4,whorl=2,color="#b44c29"))`. A bud opens `whorl` leaves. Turn to the next bud by `divergence` degrees. Give a row or a level `whorl=1, divergence=180` for two ranks or `whorl=2, divergence=90` for opposite pairs that cross. For a spiral leave out the angle.
+
+Put an `organ` on the tip. Try `leaf` with `sprays` buds along the shoot or `pairs` for fronds, `petal` with `ring` for flowers, `needle`, `thorn`, `ribbon`, `cap`, `fruit` or `{"object":"lamp","size":0.024}` to repeat a named object about its local origin. The original stays in the scene.
 
 For `leaf` try `round`, `lobed`, `heart`, `blade`, `needle`, `none` or `{"outline":[[0,0],[0.32,1],[0.6,0.76],[1,0]],"through":0.68}`. Ashen samples five half widths along the midrib. Adjust `fold`, `curl`, `veins` and `thickness`. Give the plant a list of hex `colors` and move `season` from 0 to 1. A track on `objects.tree.season` does the same. Use [made](#what-things-are-made-of) for bark or stone. For a solid give `body` a `profile` of height and radius pairs, `cut` sides, `layers` and `wear`.
 
@@ -654,7 +658,7 @@ s.cover(s.plant("fir"), on="land", count=60000, slope=(0,35), height=(2,190), cl
 
 `count` is how many sites to try. `slope` is degrees from level, `height` here is world Z, `size` a range of scales. Raise `clumps` toward 1 for more clearings. Copies stand upright. Set `lean` to 1 to follow the slope. Ashen varies turn, size and brightness, mixes eight forms of each plant and draws fewer leaves in the distance.
 
-[Walk through birches](examples/birches.json) with `./run.sh agent render birches`. Trees bring fallen leaves, twigs and undergrowth. On a mountain trees favour hollows and grow smaller near the upper height limit. Use `{"like":"fir","shelter":false}` to keep their size. For a meadow try `s.cover(s.plant("grass"), on="land", count=3200)` on a patch about 10 m across.
+[Walk through birches](examples/birches.json) with `./run.sh agent render birches`. Lay twigs, litter and saplings with `s.ground("forest floor")`. On a mountain trees favour hollows and grow smaller near the upper height limit. Use `{"like":"fir","shelter":false}` to keep their size. Try `s.cover("meadow")` on its own or add `on="land"`. On a ribbon level set `heads=.2` for one stalk in five to go to seed. A ground path presses the grass down and clears trees in later covers.
 
 Put `cover` on a rock, model, sculpture or whole [group](#copies-and-groups) too. Start with one, without `copies`. Place its feet at local Z zero. Copies in one cover leave room at the foot. Crowns can overlap. Separate covers can meet.
 
