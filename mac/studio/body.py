@@ -1060,8 +1060,11 @@ def jointed(text):
     (segment names), near [x,y,z,radius], face [x,y,z], below a height, spots or stripes so many cm, share, soft.
     A head is cut by its parts: eye="#895326" has a socket and lids, nostril=1 bores a nose, mouth=True draws a
     lip line, cup=.5 makes a thin ear open toward `open`, square=.5 squares a muzzle, and form=[dict(path=[[x,y,z]],
-    radius=.03,rise=.01)] raises or hollows the skin on both sides. Legs that touch at rest grow into one skin,
-    so keep them apart. Try describe rig dog or describe gait."""
+    radius=.03,rise=.01)] raises or hollows the skin on both sides; flat=.6 makes it a plate and hair=4 a tuft.
+    What shows under a skin is asked by name on the bone it belongs to, under=dict(knee=2,cord=2,fetlock=3),
+    or drawn there: a form with on="fore" has path [[along,out,front]] in joints along the bone and its widths.
+    horn=True grows a part in layers, and foot=dict(like="hoof",toes=2,wall=dict(slope=50)) stands it on two
+    cones. Legs that touch at rest grow into one skin, so keep them apart. Try describe rig dog, under or gait."""
     spec = json.loads(text)
     base = pattern(spec,RIGS)
     rows = RIGS.get(spec.get("like"),{}).get("segments",{})

@@ -25,6 +25,7 @@
 | Crowds with editable people, draped clothing, companions and timed moves | [Flying cape](examples/mantle.py) · [Winter street](examples/folk.json) · [Crowds](CHARACTERS.md#crowds) · [Pavement](examples/pavement.json) · [400 walkers](examples/crowd.json) | `./run.sh agent board crowd` |
 | Balance a clothed person through a lift, drink from a named cup or write a deed | [Deeds](CHARACTERS.md#deeds) · [Interval](examples/interval.py) | `./run.sh agent describe verb drink` |
 | Give an animal a spine, feet, coat, markings, a face and a gait, or make one that does not exist | [Other joints](CHARACTERS.md#other-joints) · [Creatures](examples/creatures.py) · [Hound](examples/hound.py) · [Paces](examples/paces.py) | `./run.sh agent describe rig dog` |
+| Knees, tendons, hocks, hooves, horn and antlers, for a horse, a deer, a camel or anything with bones | [Under the skin](CHARACTERS.md#under-the-skin) · [Deer and camel](examples/herd.py) | `./run.sh agent describe under` |
 | Give a measured body a seat, a step or a hand target | [Measured bodies](CHARACTERS.md#measured-bodies) · [A salute](examples/salute.json) | `./run.sh agent describe goal.wave` |
 | Fit a body in centimetres and kilograms, pose it or share a walk cycle | [Measured bodies](CHARACTERS.md#measured-bodies) · [Four walkers](examples/body.py) | `./run.sh agent describe body athlete` |
 | Cut a cloth from its weight, weave and bend | [Two walkers](examples/twill.py) · [Fabrics](CHARACTERS.md#dressing-a-walker) | `./run.sh agent describe fabric denim` |
