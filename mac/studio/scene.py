@@ -394,7 +394,7 @@ class Shot:
         self.places = {}
         self.cities,self.cars,self.crowds = {},{},{}
         self.routes = {}
-        self.triangles = 0
+        self.triangles = surveyed = 0
         cache, cost = {}, {}
         for key, item in data["objects"].items():
             before = self.triangles
@@ -528,7 +528,8 @@ class Shot:
                     cache[signature] = settle(geometry(item))
                 mesh = self.meshes[key] = cache[signature]
                 self.triangles += len(getattr(mesh,"corners",mesh.normals))//3
-            if self.triangles > 750000:
+            if item["shape"] in ("land","plant"): surveyed += self.triangles-before  # budgeted by the survey or grower
+            if self.triangles-surveyed > 750000:
                 raise Problem("$.objects." + key, "Reduce the scene to 750,000 triangles or fewer")
             cost[key] = self.triangles-before
         # A figure that walks and then turns stays where it walked to.

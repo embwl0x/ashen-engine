@@ -13,7 +13,7 @@ from .world import settle
 def tree(height, trunk, spread, branching, color, leaf_size, low, shoot, *, length=(1,.8,.52,.08),
          angle=58, droop=.05, sprays=8, forks=14, litter=128, stem=None, limb=None, twig=None, **fields):
     return dict(height=height,trunk=trunk,spread=spread,branching=branching,color=color,leaf_size=leaf_size,
-                droop=droop,litter=litter,levels=[
+                droop=droop,litter=litter,whorl=fields.pop("whorl",4),divergence=137.51,levels=[
         dict(length=1,taper=[1.16,.83,.66,.5,.32,.17,.01],wander=.019,steps=32,sides=20,flare=1) | (stem or {}),
         dict(reach=True,at=[low,.99],angle=angle,length=list(length),radius=trunk*.61,
              taper=[1.48,.82,.69,.53,.38,.26,.19,.1,.02],bend=.24,wander=.059,loss=.24,steps=12,sides=7) | (limb or {}),
@@ -260,7 +260,9 @@ def grown(key,seed):
         shoots,pairs,ring = l("sprays",0),l("pairs",0),l("ring",0)
         whorl = l("whorl",get("whorl",4 if shoots else 1))
         if not isinstance(whorl,int) or whorl<1: raise ValueError("Give whorl a positive whole number of leaves per bud")
-        copies = max(shoots*whorl+3,pairs*whorl,ring)
+        if any(type(v)!=int or v<0 for v in (shoots,pairs,ring)): raise ValueError("Use whole numbers for sprays, pairs and ring, or leave them out")
+        nodes,number = shoots or pairs or 1,ring or whorl
+        copies = nodes*number+3 if shoots or pairs or ring else 1
         room -= 2*len(path)*count*(steps*(sides if l("radius",1) else 1)+copies)
         if room<0: raise ValueError(f"Keep a plant within {ROOM} working triangles. Reduce count, steps or sprays at level {index}, or use cover for copies")
         j = np.repeat(np.arange(len(path)),count)
@@ -366,7 +368,7 @@ def grown(key,seed):
                     arm = radial(np.arange(loose)*2.4)*size
                     cards(tip[:loose],arm,np.cross(up,arm)*.5,tint,organ,level,3)
             k = rng.permutation(np.flatnonzero(alive))
-            if not len(k): continue
+            if not k.size: continue
             dye = tint*rand(.72,1.21,(m,1))*(.42+.58*light[:,None])
             if shoots or pairs:
                 # Gather a shoot, then a bough, about the same wood as the individual leaves.
@@ -384,8 +386,6 @@ def grown(key,seed):
                     arm = (up+.21*ray)*reach[:,2:]*1.81
                     cards(centre-.53*arm,arm,np.cross(up,ray)*reach*.57,
                           np.array([dye[b].mean(0) for b in bunches]),organ,level,2,distant)
-            nodes = shoots or pairs or 1
-            number = ring or whorl
             i = np.repeat(k,nodes*number)
             node = np.arange(len(i))//number%nodes
             phase = np.radians(l("divergence",get("divergence",180 if pairs else 137.51)))
@@ -822,6 +822,7 @@ def cover(scene, names, requests, cache, eye=None, fov=45, pixels=None):
                 water = copy(o)
                 water.mesh,water.material = o.mesh.stream,Surface("#ffffff",made="rock",reflection=.9 if o.mesh.sea is not None else 0,transmission=.78)
                 water.owner,water.part,water.casts_shadow = name,"water" if o.mesh.sea is not None else "river",False
+                water.known_as = f"{name}.{water.part}"  # the shutter matches land and water separately
                 extras.append(water)
             if name in explicit: continue
             route = cache.setdefault("route",(tuple(eye),))

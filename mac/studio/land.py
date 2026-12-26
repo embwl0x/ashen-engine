@@ -136,11 +136,12 @@ class Land(Figure):
             scale = np.column_stack((scale,scale,scale))
             scale[:,:2] *= np.clip(cKDTree(route).query(p)[0][:,None]/(pitch*self.lens*18),1,2.6)
             if self.trail: scale[:,2] *= np.clip(distance_to(self.trail,p)-.35,.12,1)
-        if "body" in tree.rule[2]:
+        elif "body" in tree.rule[2]:
             scale *= .65+np.clip(grade*.022,0,.74)
             p[:,2] -= h*scale*.31
         many = Swarm(tree,p[keep],turns([0,0,1],rng.uniform(0,6.28,keep.sum())),scale[keep],
                      color=rng.uniform(.62,1.16,(keep.sum(),1))*np.ones(3))
+        many.ids,many.view = np.arange(many.count),{}
         many.nearest = cKDTree(route).query(p[keep]+many.records[:,2:12:4]*h*.5)[0]
         return many
 
@@ -322,7 +323,7 @@ def survey(key,seed,n,center,fn,picture):
     mesh.water,mesh.stream = None,None
     if water is not None:
         # The same triangles above and below give a continuous, slanting waterline.
-        deep = water-z
+        deep = water-z if bottom is None else np.where(bottom>water,4,water-z)
         mesh.water = water.ravel()
         faces = indices(len(z),len(z)).reshape(-1,3)
         ids = faces[(deep.ravel()[faces]>0).any(1)].ravel()
