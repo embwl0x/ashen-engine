@@ -31,11 +31,10 @@ class Collar:
         if not len(i): return out
         q = p[i]; d, v = self.neck(q); z = q[:, 2]; side = np.degrees(np.arctan2(v[:, 0], v[:, 1])); over = np.interp(side, np.arange(-180, 181), self.edge)-z      # below the edge
         deep_, wide = self.far[36], (self.far[18]+self.far[54])/2; ahead = -v[:, 1]/deep_; gap = .45+.75*smooth(-.2, .7, ahead); deep = 2.2+1.6*smooth(-.2, .7, ahead); clear = .05-d
-        above = np.maximum(np.maximum(np.maximum(over, clear), -over-1.8), (ahead-.3)*4)      # higher up nothing hides the neck, and the outlines have it
+        above = np.maximum(np.maximum(np.maximum(over, clear), np.maximum(-over-1.8, d-gap-1.2)), (ahead-.3)*4)      # higher up nothing hides the neck, and the outlines have it. Hair that hangs further out is no part of the gap
         hollow = np.maximum(np.maximum(clear, d-gap*(1-smooth(.4, 1., over/deep))), np.maximum(over-deep, -over))
-        front = np.maximum(np.maximum(clear, np.abs(v[:, 0]-(self.far[18]-self.far[54])/2)-wide-.35), np.maximum(self.floor-.55*np.maximum(d, 0)-z, -over)); front = np.where(ahead > -.15, front+(1-smooth(-.15, .1, ahead))*3, 9.)
-        room = np.minimum(np.minimum(above, hollow), front); rim = np.maximum(np.maximum(np.abs(d-gap-.22)-.22, np.maximum(-over, over-1.2)), (ahead+.1)*4)
-        neck = np.maximum(d, np.maximum(-over-.6, self.floor-3-z)); has = np.minimum(np.maximum(out[i], -room), rim); k = .35; h = np.clip(.5+(has-neck)/(2*k), 0, 1)      # the neck flows into what it stands in
+        room = np.minimum(above, np.maximum(hollow, (ahead-.1)*4)); rim = np.maximum(np.maximum(np.abs(d-gap-.22)-.22, np.maximum(-over, over-1.2)), (ahead+.1)*4)
+        neck = np.maximum(d, np.maximum(-over-.6, self.floor-3-z)); has = np.minimum(np.maximum(out[i], -room), rim); k = .35; h = np.clip(.5+(has-neck)/(2*k), 0, 1)      # the neck flows into what it stands in, and in front, where a collar is open, every picture sees down it
         out = out.copy(); out[i] = has+(neck-has)*h-k*h*(1-h); return out
 
 
@@ -64,7 +63,7 @@ def found(pictures, views, face, tell=lambda *a: None, each=map):
             ok = np.isfinite(x)
             if ok.sum() < 30: continue
             x = gaussian_filter1d(np.interp(np.arange(len(x)), np.flatnonzero(ok), x[ok]), 1.5); fall = np.gradient(x, STEP); n = int(np.argmin(np.where(ok, x, 99)[:100])); go = np.flatnonzero((fall > 1.1) & (np.arange(len(x)) >= n) & ok)
-            if not len(go) or go[0]-n > 40: continue
+            if not len(go) or go[0]-n > 40 or fall[max(0, go[0]-5)] > .35: continue      # a bare neck goes over into its shoulders in a curve, and only a collar makes a corner
             g = max(n, go[0]-2); a = np.arctan2(*(side*r)); corners.append((a, Z[g])); h = np.arange(max(0, n-5), max(g-1, n+1)); walls += [(a, Z[i], x[i], 1/len(h)) for i in h]
     if len(corners) < 8: return None
     a, high = np.array(corners).T; b, z, x, much = np.array(walls).T; much = much*(1+4*(np.cos(b) < -.9)); z0 = float(np.median(z)); round_ = lambda t, a: t[0]*np.sin(a)+t[1]*np.cos(a)+np.hypot(t[2]*np.sin(a), t[3]*np.cos(a)); at_ = lambda t: round_(t, b)-t[4]*(z-z0)*np.cos(b); t = np.r_[0, 2, 4, 4., .2]

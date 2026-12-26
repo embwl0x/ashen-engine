@@ -82,15 +82,18 @@ def listened(straight_, views, face, start, seed=2):
     if len(W) < 3: return None
 
     def put(x, p, side):
-        R = Rotation.from_euler("zyx", x[5:8].T, degrees=True).as_matrix(); q = np.einsum("nij,npj->npi", R, p[None]*np.stack((x[3], x[3], x[3]*x[4]), 1)[:, None])+x[[2, 0, 1]].T[:, None]; return q*[side, 1, 1]
+        R = Rotation.from_euler("zyx", x[5:8].T, degrees=True).as_matrix(); q = np.einsum("nij,npj->npi", R, p[None]*np.stack((x[3], x[3], x[3]*x[4]), 1)[:, None])+x[[2, 0, 1]].T[:, None]; return q*[side, 1, 1]+x[8][:, None, None]*[1, 0, 0]
 
+    from .around import MARKS
+    from .eyes import NAMES, PART
+    end, brow = np.sort(face[PART[MARKS] == list(NAMES).index("nose")][:, 2])[:3].mean(), face[BROWS][:, 2].max(); usual = np.array([(start+2.1, 1.3), (.5*(end+brow), .8), (7.7, 1.2), (1., .2), (1., .12), (0, 20), (0, 14), (0, 12), (0, .35)])      # an ear stands between the brows and the end of the nose, on everybody
     def off(x, fine, each=False):
-        x = np.asarray(x, float); x = x.reshape(8, -1); got = []
+        x = np.asarray(x, float); x = x.reshape(9, -1); got = []
         for v, side, some in W:
             u = v(put(x, rim, side)); t = np.roll(u, -1, 1)-np.roll(u, 1, 1); n = unit(np.stack((t[..., 1], -t[..., 0]), -1)).reshape(-1, 2); gx, gy = (sample(a, u.reshape(-1, 2)) for a in some[fine]); got.append(np.abs(gx*n[:, 0]+gy*n[:, 1]).reshape(u.shape[:2]).mean(1))
-        got = np.sort(got, 0)[len(got)//5:].mean(0); return -got
-    box = [(start-.5, start+4.5), (face[NOSE][:, 2].min()-1, face[BROWS][:, 2].max()+2), (6.5, 10.5), (.8, 1.5), (.85, 1.25), (-25, 25), (-25, 25), (-20, 20)]; go = lambda box, fine, x=None: differential_evolution(off, box, args=(fine,), maxiter=60, popsize=14, seed=seed, tol=1e-5, vectorized=True, updating="deferred", polish=False, x0=x)
-    x = go(box, 0).x; r = go([(a-w, a+w) for a, w in zip(x, (.8, .8, .7, .15, .1, 9, 9, 9))], 1, x); return (r.x, mid, put) if r.fun < -.42 else None
+        got = np.sort(np.tanh(np.array(got)/.7), 0)[len(got)//5:].mean(0); return -got+.02*(((x-usual[:, :1])/usual[:, 1:])**2).sum(0)
+    box = [(start-.5, start+4.5), (face[NOSE][:, 2].min()-1, face[BROWS][:, 2].max()+2), (6.5, 10.5), (.8, 1.5), (.85, 1.25), (-45, 25), (-25, 25), (-20, 20), (-.8, .8)]; go = lambda box, fine, x=None: differential_evolution(off, box, args=(fine,), maxiter=60, popsize=14, seed=seed, tol=1e-5, vectorized=True, updating="deferred", polish=False, x0=x)
+    x = go(box, 0).x; r = go([(a-w, a+w) for a, w in zip(x, (.8, .8, .7, .15, .1, 9, 9, 9, .3))], 1, x); return (r.x, mid, put) if r.fun < -.36 else None
 
 
 def head(face, marks, pictures, views, straight_, hull, seed=1, tell=lambda *_: None):

@@ -135,6 +135,21 @@ Name each picture by its side, in degrees.
 
 **Already good?** `ready` is true once the figure can move. `better` then lists what would improve it most, in the same form: a picture that does not match the ones beside it, a side nobody has seen, close pictures of the head, a head halfway between two others, or a side view without arms. Add some and run the same line again.
 
+### See where it differs from your pictures
+
+Every answer lays the figure over your own pictures, drawn from the exact camera each one was taken with.
+
+| Field | What it tells |
+| --- | --- |
+| `overlay` | One sheet with the picture, the figure and both outlines for the places that differ most |
+| `found` | Those places by name, the worst first: how many centimetres off, too light, smeared, or a tear that is in no picture. `closer` is the line that shows it large. |
+| `fit` | The whole figure in numbers: `line` is how far the outlines lie apart in centimetres, `light` how far the brightness is off, `sharp` how much of the detail is there, `torn` how much of it shows edges your pictures do not have, `face` how far eyes, nose, mouth and jaw are off in centimetres |
+| `before`, `worse` | The figure as it was before your last change. `worse` appears when the change made it worse, with the way back. |
+
+Look at any place yourself with `./run.sh agent bring FOLDER --near 'front-0 jaw'`. It shows the picture, the figure from the same place, half of each, and both outlines.
+
+A figure that glows in its pictures glows along its outline from every side. Ashen draws it, holds that light against the pictures and corrects it until the two agree.
+
 ### Clean up hair and clothes
 
 Where many pictures meet, no two agree on every strand and seam. Once the figure has close pictures of the head, `better` begins with views to draw over. Ashen draws the figure from cameras of its own and saves each view. An image tool draws it again with clean hair and clothes, and Ashen puts the result back on the figure from the same camera.

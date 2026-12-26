@@ -108,6 +108,16 @@ def found(limbs, pictures, views, top, hem=None, tell=lambda *a: None):
     for i, l in enumerate(legs):
         l.told(res.x[i*(N+M):]); t = res.x[i*(N+M)+N:(i+1)*(N+M)].reshape(-1, 2); by = np.linalg.lstsq(across, t[:, 0], rcond=None)[0]; l.c = l.c+by; t[:, 0] -= across @ by; t[:, 1] += l.up; low = l.z < 4; j = np.argmax(np.where(low, l.a*l.b, 0))
         for v, k in ((l.a, .99), (l.b, .99), (l.c, 1)): v[:j] = v[j]*k
+    for _ in range(4):                           # where the soles end: a camera sees the edge nearest to it lowest, and there it is the outline
+        d = []
+        for j, k in enumerate(some):
+            q, v = pictures[k], views[k]; size = np.exp(v.v[3]); r = v.turn[0][:2]/max(np.linalg.norm(v.turn[0][:2]), 1e-6); near = v.eye[:2]/max(np.linalg.norm(v.eye[:2]), 1e-6)
+            if q.floor: continue
+            for i, l in enumerate(legs): p = np.stack([l.rim(near*np.cos(a)+r*np.sin(a))[0] for a in np.radians([-50, -25, 0, 25, 50])]); p[:, 2] = l.up; u = q.on(v(p))+res.x[i*(N+M)+N:(i+1)*(N+M)].reshape(-1, 2)[j]*[size, 0]; d.append(np.median(map_coordinates(lines[k], [u[:, 1]-.5, u[:, 0]-.5], order=1, mode="nearest"))/size)
+        if len(d) < 4: break
+        step = float(np.clip(np.median(d), -1, 1.5))
+        for l in legs: l.up += step
+    tell("soles", round(legs[0].up, 2))
     if fork is not None:                         # and there they do meet
         inner = [l.c[:, 0]-np.sign(l.c[-1, 0]-legs[1-i].c[-1, 0])*l.a for i, l in enumerate(legs)]; meet = np.interp(fork, z, (inner[0]+inner[1])/2)
         for l, e in zip(legs, inner): s = np.sign(l.c[-1, 0]-meet); more = smooth(fork-4.5, fork+.5, z)*np.maximum(s*(e-meet)+.4, 0); l.a += more/2; l.c[:, 0] -= s*more/2

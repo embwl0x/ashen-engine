@@ -9,14 +9,14 @@ from pathlib import Path
 
 import numpy as np
 from PIL import Image, ImageDraw, ImageOps
-from scipy.ndimage import binary_erosion, distance_transform_edt, gaussian_filter, label
+from scipy.ndimage import binary_erosion, distance_transform_edt, gaussian_filter, label, maximum_filter
 
-from .around import POOL, notice
+from .around import POOL, REACH, STEPS, notice
 from .match import View
 from .schema import Problem
 from .shared import font, whole
 
-GREY = np.array([.3, .5, .2]); LEAST = {"line": .5, "light": .07, "marks": .22, "sharp": .45}      # what a viewer would notice: centimetres, a share of full light, centimetres on a face, and how much of the detail
+GREY = np.array([.3, .5, .2]); LEAST = {"line": .5, "light": .07, "marks": .22, "sharp": .45, "torn": .1}      # what a viewer would notice: centimetres, a share of full light, centimetres on a face, and how much of the detail
 SHOWN = 6                                             # how many places an answer names
 
 
@@ -92,6 +92,8 @@ class Laid:
         both = a & b; soft = gaussian_filter(both.astype(float), .5*s)+1e-3; ya, yb = (gaussian_filter((c @ GREY)*both, .5*s)/soft for c in (rgb, g)); d = (yb-ya); deep = both & (distance_transform_edt(both) > .5*s); fit["light"] = float(np.abs(d[both]).mean()) if both.any() else 0.
         if deep.any(): d = d-np.median(d[deep]); gathered(deep & (np.abs(d) > LEAST["light"]), d, "light", 1.5)
         fine = [np.sqrt(gaussian_filter((q-gaussian_filter(q, .25*s))**2, .8*s)) for q in (rgb @ GREY, g @ GREY)]; much = fine[1]/np.maximum(fine[0], 1e-3); inside = distance_transform_edt(both) > 1.2*s; gathered(inside & (fine[0] > .02) & (much < 1-LEAST["sharp"]), 1-much, "sharp", 4.); fit["sharp"] = float(np.clip(much[inside & (fine[0] > .012)], 0, 1.5).mean()) if (inside & (fine[0] > .012)).any() else 1.
+        edge = lambda q: np.hypot(*np.gradient(gaussian_filter(q @ GREY, .1*s)))*s; torn = np.maximum(edge(g)-1.25*maximum_filter(gaussian_filter(edge(rgb), .1*s), int(1.1*s) | 1)-.05, 0)*(distance_transform_edt(both) > .6*s); torn = gaussian_filter(torn, .25*s); fit["torn"] = float(100*(torn > .025).sum()/max(both.sum(), 1))      # an edge on the figure where its picture has none near, in hundredths of all there is to see
+        gathered(torn > .025, 4*torn, "torn", .12)
         return n, fit, out
 
     def faces(self, drawn):
@@ -111,18 +113,45 @@ class Laid:
                 if a in words and (far := float(np.linalg.norm(e.mean(0)))) > LEAST["marks"]: q = m[PART == i].mean(0); x, y = e.mean(0).tolist(); out.append(dict(kind="marks", picture=n, place=words[a], size=9., off=far, sign=1., way=" and ".join([f"{abs(y):.1f} cm too {'low' if y > 0 else 'high'}"]*(abs(y) > .12)+[f"{abs(x):.1f} cm too far {'right' if x > 0 else 'left'} in the picture"]*(abs(x) > .12)), near=[int(q[0]), int(q[1]), int(14*s)]))
         return out, float(np.mean(off)) if off else None
 
+    def lit(self, rounds=2):
+        """The light along its outline, put right by what is seen: drawn, held against the pictures step by step in from the edge, and corrected. The new table, or None where nothing glows or it was right."""
+        from .figures import load
+        made = load(self.name)
+        if not made.coat.rings[1]: return None
+        even = made.coat.even; first = even[-3*STEPS:].reshape(3, STEPS, 4).copy(); now = first; most = first[0, :3, 3]; bare = lambda c: -most*np.log(1-np.minimum(c/most, .97)); light = lambda c: np.where(c < .04045, c/12.92, ((c+.055)/1.055)**2.4)
+        level = [n for n in self.names if not n.startswith("over-") and abs(self.views[n].turn[1][2]) < .3]; some = [[n for n in level if (n in self.close) == near] for near in (True, False)]; some = [[q[i] for i in np.unique(np.linspace(0, len(q)-1, min(4, len(q))).round().astype(int))] for q in some]
+        def along(n, im, on):
+            """What a picture shows at every step in from an outline."""
+            deep = (STEPS-1)*np.sqrt(distance_transform_edt(on)/np.exp(self.views[n].v[3])/REACH); c = light(im/255.); out = np.full((STEPS, 3), np.nan)
+            for k in range(1, STEPS):
+                m = on & (np.abs(deep-k) < .5)
+                if m.sum() > 300: out[k] = np.median(c[m], 0)
+            return out
+        real = {n: along(n, self.picture(n), self.own[n]) for q in some for n in q}; best = None
+        for r in range(rounds+1):
+            made.coat.even = np.concatenate((even[:-3*STEPS], now.reshape(-1, 4))).astype(even.dtype); seen = self.drawn([n for q in some for n in q]); off = [[(real[n], along(n, *seen[n])) for n in q] for q in some]
+            miss = float(np.nanmean([np.abs(a-b)[2:-2] for q in off for a, b in q]))
+            if best is None or miss < best[0]: best = miss, now
+            if r == rounds: break
+            now = now.copy()
+            for near, tables in ((0, (2,)), (1, (1, 0))):              # a head is mostly skin and hair, a body mostly cloth
+                if not off[near]: continue
+                add = np.stack([np.nan_to_num(np.nanmean([bare(np.clip(q[i], 0, .97)) for q in off[near]], 0)) if np.isfinite([q[i] for q in off[near]]).any() else np.zeros((STEPS, 3)) for i in (0, 1)]); add = add[0]-add[1]; add -= add[-1]*np.linspace(0, 1, STEPS)[:, None]**2; add[0] = add[1]
+                for j in tables: now[j, :, :3] = np.maximum(0, now[j, :, :3]+.8*add)
+        made.coat.even = self.figure.coat.even = np.concatenate((even[:-3*STEPS], best[1].reshape(-1, 4))).astype(even.dtype); return None if best[1] is first else made.coat.even
+
     def judged(self):
         """The places, worst first, each with where it shows most, and the numbers for the whole."""
         some = self.names; self.last = drawn = self.drawn(some); spots = self.places(); each = list(POOL.map(lambda n: self.compared(n, drawn[n], spots), some)); marks, off = self.faces(drawn); every = [q for n, _, o in each for q in o if n in (self.head if q["place"] in self.above else self.body)]+marks; told = {}
         for q in every: told.setdefault((q["kind"], q["place"], q["sign"]), []).append(q)
-        weigh = lambda q: q["off"]/LEAST[q["kind"]]*min(3., q["size"]**.5); worth = {"line": 1., "marks": 1.6, "light": .7, "sharp": .5}; face = {"chin", "mouth", "nose", "eyes", "brows", "jaw", "right jaw", "left jaw", "forehead"}
+        weigh = lambda q: q["off"]/LEAST[q["kind"]]*min(3., q["size"]**.5); worth = {"line": 1., "marks": 1.6, "light": .7, "sharp": .5, "torn": 1.6}; face = {"chin", "mouth", "nose", "eyes", "brows", "jaw", "right jaw", "left jaw", "forehead"}
         out = []
         for (kind, place, sign), q in told.items():
             top = max(q, key=weigh); each_ = {}; [each_.__setitem__(a["picture"], max(weigh(a), each_.get(a["picture"], 0))) for a in q]; many = len([n for n in self.marks if n in self.head and -self.views[n].eye[1] > .55] if kind == "marks" else self.head if place in self.above else self.body); value = worth[kind]*sum(min(a, 6) for a in each_.values())/max(3, many)*(1.6 if place in face else 1.);      # one picture alone may show something else than the rest
             top = sorted((a for a in q if weigh(a) >= .999*each_[a["picture"]]), key=weigh)[len(each_)//2]; off_, stem = top["off"], Path(top["picture"]).stem
-            says = {"line": f"{off_:.1f} cm too {'wide' if sign > 0 else 'thin'}", "light": f"too {'light' if sign > 0 else 'dark'}", "marks": top.get("way") or f"{off_:.1f} cm off", "sharp": "smeared, the picture is sharper"}[kind]
+            says = {"line": f"{off_:.1f} cm too {'wide' if sign > 0 else 'thin'}", "light": f"too {'light' if sign > 0 else 'dark'}", "marks": top.get("way") or f"{off_:.1f} cm off", "sharp": "smeared, the picture is sharper", "torn": "a tear or an edge that is not in the picture"}[kind]
             out.append((value, dict(place=place, what=says, picture=top["picture"], pictures=len({a["picture"] for a in q}), near=f"{stem} {place}", at=top["near"])))
-        fit = {k: round(float(np.mean([f[k] for _, f, _ in each])), 3) for k in ("line", "light", "sharp")}
+        fit = {k: round(float(np.mean([f[k] for _, f, _ in each])), 3) for k in ("line", "light", "sharp", "torn")}
         if off is not None: fit["face"] = round(off, 3)
         self.each = {n: f for n, f, _ in each}; self.found = [q for _, q in sorted(out, key=lambda q: -q[0])]; return self.found[:SHOWN], fit
 

@@ -151,12 +151,17 @@ def fitted(here, name, figure, say):
     """How well it lies over its pictures, what is off, and whether it was better before."""
     if not (here/"overlay.npz").is_file(): return {}
     file, page = here/"fit.json", here/"overlay.png"; now = said(file) if file.is_file() and page.is_file() else None
-    if now is None: laid = overlay.Laid(here, name, figure); found, fit = laid.judged(); put(page, laid.page(found)); now = dict(fit=fit, each=laid.each, found=found, around={n: a for n, a in said(here/"reading.json")["around"].items()}); put(file, json.dumps(now)+"\n")
+    if now is None:
+        laid = overlay.Laid(here, name, figure)
+        if (even := laid.lit()) is not None:
+            with np.load(here/"worn.npz") as z: all_ = {k: z[k] for k in z.files}
+            with whole(here/"worn.npz") as new: np.savez(new, **{**all_, "even": even})
+        found, fit = laid.judged(); put(page, laid.page(found)); now = dict(fit=fit, each=laid.each, found=found, around={n: a for n, a in said(here/"reading.json")["around"].items()}); put(file, json.dumps(now)+"\n")
     out = dict(fit=now["fit"], found=[{k: v for k, v in q.items() if k != "at"} | {"closer": say(near=q["near"])} for q in now["found"]], overlay=str(page)); [q.pop("near") for q in out["found"]]; old = here/"before"/"fit.json"
     if old.is_file():
         was = said(old); both = [n for n in now["each"] if n in was["each"]]
         if len(both) > 3:
-            a, b = ({k: float(np.mean([e["each"][n][k] for n in both])) for k in ("line", "light", "sharp")} for e in (was, now)); value = lambda q: q["line"]+6*q["light"]+1.5*(1-q["sharp"]); worse = value(b)/max(value(a), 1e-6)-1; out["before"] = {k: round(v, 3) for k, v in a.items()}
+            a, b = ({k: float(np.mean([e["each"][n][k] for n in both])) for k in ("line", "light", "sharp", "torn") if all(k in o["each"][n] for o in (was, now) for n in both)} for e in (was, now)); value = lambda q: q["line"]+6*q["light"]+1.5*(1-q["sharp"])+.1*q.get("torn", 0); worse = value(b)/max(value(a), 1e-6)-1; out["before"] = {k: round(v, 3) for k, v in a.items()}
             if worse > .02: change = {n: None for n in now["around"] if n not in was["around"]} | {n: q for n, q in was["around"].items() if now["around"].get(n, 999) != q}; out["worse"] = dict(why=f"It lies {worse*100:.0f}% further from the pictures than the figure before did. Look at `overlay`, and if you do not see why this one is better, go back. That one is still here, so it takes no time.", **({"change": say(set=change)} if change else {}))
     return out
 
