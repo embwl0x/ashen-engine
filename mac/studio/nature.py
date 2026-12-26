@@ -114,10 +114,10 @@ def proxy_box(low, high):
 
 @lru_cache(maxsize=4)
 def water_sheet(reach=3200.):
-    """Adaptive multi-scale grid: ~0.11 m near-shore core expanding smoothly to 3.2 km horizon with no seam."""
-    near = np.linspace(-3.5, 3.5, 65)
-    mid = 3.5 + 14.5 * (np.linspace(0., 1., 21)[1:] ** 1.35)
-    outer = 18. + (reach - 18.) * (np.linspace(0., 1., 21)[1:] ** 2.95)
+    """Adaptive multi-scale grid: ~0.14 m near-shore core expanding smoothly to 3.2 km horizon with no seam."""
+    near = np.linspace(-3.5, 3.5, 49)
+    mid = 3.5 + 14.5 * (np.linspace(0., 1., 15)[1:] ** 1.35)
+    outer = 18. + (reach - 18.) * (np.linspace(0., 1., 15)[1:] ** 2.95)
     ax = np.concatenate((-outer[::-1], -mid[::-1], near, mid, outer)).astype("f4")
     x, y = np.meshgrid(ax, ax, indexing="xy")
     pts = np.column_stack((x.ravel(), y.ravel(), np.zeros(x.size, "f4")))

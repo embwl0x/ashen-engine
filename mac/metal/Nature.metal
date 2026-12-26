@@ -87,6 +87,7 @@ inline float3 natWaterDisplace(float3 p0, float t, float foot, constant CoreView
     float2 grad = float2(0.f);
     for (int i=0; i<nWakes; ++i) {
         float4 wk = natRow(view, 8+i);
+        if (wk.z==0.f && wk.w==0.f) break;
         if (wk.z<=0.f || wk.w<=0.f) continue;
         float2 rel = p0.xy-wk.xy;
         float r = length(rel), R = wk.z, dr = r-R;
@@ -186,6 +187,7 @@ inline float3 natWaterDisplace(float3 p0, float t, float foot, constant CoreView
     float wakeFoam = rockFoam;
     for (int i=0; i<nWakes; ++i) {
         float4 wk = natRow(view, 8+i);
+        if (wk.z==0.f && wk.w==0.f) break;
         if (wk.z>0.f && wk.w>0.f) continue;
         float2 rel = p0.xy-wk.xy;
         if (wk.w<0.f) {
@@ -446,6 +448,10 @@ inline float natVolumeField(float3 p, float t, float2 wind, float4 v0, float4 v1
             mistD = mistMask*envM*smoothstep(.16f, .74f, nm+.35f*(1.f-rMist))*.48f;
         }
         float dens = max(sheetD, mistD);
+        if (v2.y>0.f && sheetD>.02f) {
+            float k = v2.y*sheetD*(1.35f-.55f*ucF);
+            emit = float3(1.55f*k, .42f*k*k, .07f*pow(max(k-.35f,0.f), 3.f))*5.2f;
+        }
         return dens>1e-4f ? v2.x*dens : 0.f;
     }
 
@@ -464,19 +470,21 @@ inline float natVolumeField(float3 p, float t, float2 wind, float4 v0, float4 v1
     if (r>mix(1.78f, 2.05f, wispK)) return 0.f;
 
     float3 q = (p-up*(speed*t)-bend*.42f)*(mix(1.55f, 2.60f, wispK)/max(.55f*Rs0+.45f*v0.w, .01f))+seed*float3(17.3f,29.1f,11.7f);
-    q += (float3(coreGrain(q*.48f), coreGrain(q*.48f+31.7f), coreGrain(q*.48f+67.3f))-.5f)*mix(1.55f, 2.20f, wispK);
+    float wx = coreGrain(q*.48f)-.5f, wy = coreGrain(q*.48f+31.7f)-.5f;
+    q += float3(wx, wy, .6f*(wx-wy))*mix(1.55f, 2.20f, wispK);
     float lobe = coreGrain(q*.42f+float3(7.3f, 15.1f, 3.9f)); // coarse cauliflower lobes breaking the silhouette
-    float g1 = coreGrain(q), g2 = coreGrain(q*2.17f+5.7f), g3 = coreGrain(q*4.53f+13.9f);
-    float r1 = 1.f-abs(2.f*g1-1.f), r2 = 1.f-abs(2.f*g2-1.f), r3 = 1.f-abs(2.f*g3-1.f);
-    float billow = .52f*r1+.31f*r2+.17f*g3, fbm = .54f*g1+.30f*g2+.16f*g3;
+    float g1 = coreGrain(q), g2 = coreGrain(q*2.35f+5.7f);
+    float r1 = 1.f-abs(2.f*g1-1.f), r2 = 1.f-abs(2.f*g2-1.f);
+    float billow = .62f*r1+.38f*r2, fbm = .64f*g1+.36f*g2;
     float axial = smoothstep(mix(-.05f, -.005f, wispK), .05f, u)*(1.f-smoothstep(.54f, 1.02f, u));
     float flameSoot = 1.f;
     if (v2.y>0.f) {
         float ftop = mix(.38f, .52f, sootK), uf = uc/ftop;
         if (uf<1.32f) {
             float3 qf = (p-up*(1.65f*speed*t)-bend*.35f)*(2.55f/max(v0.w,.02f))+seed*23.1f;
-            qf += (float3(coreGrain(qf*.55f), coreGrain(qf*.55f+19.3f), coreGrain(qf*.55f+47.1f))-.5f)*1.45f;
-            float tongues = .58f*pow(1.f-abs(2.f*coreGrain(qf)-1.f), 1.65f)+.28f*pow(1.f-abs(2.f*coreGrain(qf*2.27f+9.1f)-1.f), 1.45f)+.14f*coreGrain(qf*4.7f+21.7f);
+            float fwx = coreGrain(qf*.55f)-.5f, fwy = coreGrain(qf*.55f+19.3f)-.5f;
+            qf += float3(fwx, fwy, .5f*(fwx-fwy))*1.45f;
+            float tongues = .66f*pow(1.f-abs(2.f*coreGrain(qf)-1.f), 1.65f)+.34f*pow(1.f-abs(2.f*coreGrain(qf*2.35f+9.1f)-1.f), 1.45f);
             float rf = dist/max(v0.w*max(.14f, 1.05f-.74f*saturate(uf)), 1e-3f);
             float T = v2.y*(1.f-smoothstep(.04f, 1.18f, uf))*(1.14f-.80f*rf)*(.26f+1.28f*tongues);
             if (T>.25f && u>-.03f) {
@@ -486,10 +494,10 @@ inline float natVolumeField(float3 p, float t, float2 wind, float4 v0, float4 v1
             flameSoot = mix(.02f, sootK, smoothstep(.82f, .18f, T))*smoothstep(mix(.22f,.04f,sootK), mix(.52f,.24f,sootK), uc);
         } else flameSoot = sootK;
     }
-    float turb = mix(.68f*billow+.32f*fbm, .74f*billow+.16f*pow(r3,1.3f)+.10f*fbm, sootK);
+    float turb = mix(.68f*billow+.32f*fbm, .78f*billow+.22f*fbm, sootK);
     float erosion = (.54f*(lobe-.49f)+.46f*(turb-.47f))*(1.65f+1.15f*uc);
     float plumeD = pow(smoothstep(.02f, .66f, (1.f-r*.86f)+erosion), 1.38f)*flameSoot;
-    float ribbon = max(pow(r1,1.75f)*(.46f+.82f*r2), .84f*pow(1.f-abs(2.f*coreGrain(q*1.28f+float3(11.f,4.f,7.f))-1.f), 1.85f));
+    float ribbon = pow(r1,1.75f)*(.52f+.82f*r2);
     float wispD = (1.f-.52f*uc)*smoothstep(.12f,.66f,(1.f-r*.90f)+1.28f*(ribbon-.38f));
     float dens = mix(plumeD, wispD, wispK)*axial;
     return dens>1e-4f ? v2.x*dens : 0.f;
@@ -545,14 +553,14 @@ inline bool natVolumeHit(float3 eye, float3 way, float limit, float2 wind, float
 inline float natureVolumeShadow(float3 p, float3 sunDir, constant CoreView &view) {
     float4 hdr = natRow(view, 0);
     int vStart = 8+int(hdr.y+.5f), count = min(int(hdr.z+.5f), 16);
-    if (count<=0) return 1.f;
+    if (count<=0 || sunDir.z<-.04f || view.directionAndPower.w<.02f) return 1.f;
     float t = view.zenithAndTime.w; float2 wind = view.climate.xy; float tau = 0.f;
-    for (int i=0; i<count && tau<3.5f; ++i) {
+    for (int i=0; i<count && tau<3.2f; ++i) {
         float4 v0 = natRow(view, vStart+4*i), v1 = natRow(view, vStart+4*i+1), v2 = natRow(view, vStart+4*i+2), v3 = natRow(view, vStart+4*i+3);
         float t0, t1;
         if (v3.w<0.f || !natVolumeHit(p, sunDir, 400.f, wind, v0, v1, v2, v3, t0, t1, false)) continue;
-        float dt = (t1-t0)*(1.f/5.f);
-        for (int k=0; k<5; ++k) tau += natVolDensityFast(p+sunDir*(t0+(float(k)+.5f)*dt), t, wind, v0, v1, v2, v3)*dt;
+        float dt = (t1-t0)*(1.f/3.f);
+        for (int k=0; k<3; ++k) tau += natVolDensityFast(p+sunDir*(t0+(float(k)+.5f)*dt), t, wind, v0, v1, v2, v3)*dt;
     }
     return exp(-tau*.65f);
 }
@@ -597,7 +605,7 @@ inline void natVolumesMarch(float3 eye, float3 way, float away, float2 pixel, fl
         int ti = plumeIds[a]; plumeIds[a] = plumeIds[b]; plumeIds[b] = ti;
         float f0 = pT0[a]; pT0[a] = pT0[b]; pT0[b] = f0; float f1 = pT1[a]; pT1[a] = pT1[b]; pT1[b] = f1;
     }
-    int baseSteps = mirrored ? 8 : (view.shutter.w>2.f ? 16 : 26), nLamps = int(view.room.x);
+    int baseSteps = mirrored ? 6 : (view.shutter.w>2.f ? 10 : 18), nLamps = int(view.room.x);
     float jitter = natNoise(pixel, turn);
 
     int grpStart = 0;
@@ -611,7 +619,8 @@ inline void natVolumesMarch(float3 eye, float3 way, float away, float2 pixel, fl
         }
         float span = seg1-seg0;
         if (span>1e-4f) {
-            int steps = min(28, max(baseSteps, int(ceil(span/max(.18f, .65f*minR)))));
+            int maxS = view.shutter.w>2.f ? 14 : 24;
+            int steps = min(maxS, max(baseSteps, int(ceil(span/max(.24f, .85f*minR)))));
             float dt = span/float(steps);
             for (int s=0; s<steps && trans>.02f; ++s) {
                 float cur = seg0+(float(s)+jitter)*dt;
@@ -670,7 +679,7 @@ inline void natVolumesMarch(float3 eye, float3 way, float away, float2 pixel, fl
                                 float3 le = lampLight(L, ldir, max(far2, .02f))*(float(nLamps)/float(evals));
                                 if (max(le.r, max(le.g, le.b))>.003f) {
 #if !ASHEN_GL && ASHEN_RT
-                                    if (!mirrored && d2>.04f) le *= emitterRay(p, q, sceneAS, mesh);
+                                    if (!mirrored && v2.y<=0.f && (s&1)==0 && d2>.04f) le *= emitterRay(p, q, sceneAS, mesh);
 #endif
                                     float hgL = .079577f*(1.f-g*g)/pow(max(1.f+g*g-2.f*g*dot(way, ldir), 1e-3f), 1.5f);
                                     inLight += le*(1.45f*hgL+.08f)*exp(-sig*probe*.45f);
@@ -766,11 +775,11 @@ inline void natWeatherMarch(float3 eye, float3 way, float away, float2 pixel, fl
     int nLamps = int(view.room.x);
     float3 skyAmb = natAmbientLight(eye+way*6.f, view);
 
-    // Four distance bands to 66 m: keeps 1080p60 storm under 25 ms while rain fades smoothly into the base rain fog.
-    float cBase[4] = {.31f, .72f, 1.72f, 4.25f};
-    float sStarts[4] = {.40f, 2.3f, 7.4f, 20.0f};
-    float sEnds[4] = {3.1f, 9.2f, 24.5f, 66.0f};
-    float prob = saturate((.42f+.20f*streakK)*min(amt, 2.2f));
+    // Four distance bands to 62 m: keeps 1080p60 storm under 25 ms while rain fades smoothly into the base rain fog.
+    float cBase[4] = {.36f, .86f, 2.05f, 4.90f};
+    float sStarts[4] = {.40f, 2.4f, 7.6f, 20.5f};
+    float sEnds[4] = {3.2f, 9.6f, 25.0f, 62.0f};
+    float prob = saturate((.44f+.22f*streakK)*min(amt, 2.2f));
     float3 sw = float3(abs(way.x)<1e-6f ? (way.x<0.f ? -1e-6f : 1e-6f) : way.x,
                        abs(way.y)<1e-6f ? (way.y<0.f ? -1e-6f : 1e-6f) : way.y,
                        abs(way.z)<1e-6f ? (way.z<0.f ? -1e-6f : 1e-6f) : way.z);
@@ -793,7 +802,7 @@ inline void natWeatherMarch(float3 eye, float3 way, float away, float2 pixel, fl
         float3 tMax = s0+max((nextB-way*s0)*invWay, float3(0.f));
         float sCur = s0;
 
-        for (int step=0; step<11 && sCur<s1 && trans>.03f; ++step) {
+        for (int step=0; step<7 && sCur<s1 && trans>.03f; ++step) {
             float sNext = min(min(tMax.x, min(tMax.y, tMax.z)), s1);
             float3 cf = float3(cell);
             float h0 = studioHash(cf+float3(seed, float(lvl)*19.f, 3.7f));
@@ -842,7 +851,7 @@ inline void natWeatherMarch(float3 eye, float3 way, float away, float2 pixel, fl
                     float3 wHit = eye+way*sHit;
                     float shelter = 1.f;
 #if !ASHEN_GL && ASHEN_RT
-                    if (sHit<14.f && wHit.z<9.f && alpha>.012f) {
+                    if (sHit<9.f && wHit.z<7.f && alpha>.035f) {
                         float reachS = uVel.z<-.05f ? 12.f : min(9.f, max(0.f, wHit.z-.08f));
                         if (reachS>.12f) {
                             float3 roofVis = emitterRay(wHit, wHit-uVel*reachS, sceneAS, mesh);
@@ -871,7 +880,7 @@ inline void natWeatherMarch(float3 eye, float3 way, float away, float2 pixel, fl
                                                   .20f+1.65f*pow(saturate(cSun*.5f+.5f), 5.f), streakK);
                                 pLight += src.energy*(vis*phase);
                             }
-                            for (int li=0; li<min(nLamps, 6); ++li) {
+                            for (int li=0; li<min(nLamps, 4); ++li) {
                                 CoreLamp L = view.lamps[li];
                                 float far2;
                                 float3 q = lampPoint(L, wHit, .5f, .5f, far2);
@@ -958,26 +967,23 @@ inline float3 natureAirPass(DepthTex depth, uint2 at, float2 ndc, float3 eye, co
 // BEGIN NATURE_SURF
 // Analytical gradient for smooth raindrop impact rings on water and puddles (zero 2x2 quad stair-stepping).
 inline float2 natRainRingsGrad(float2 xy, float t, float foot, float amount) {
-    if (foot>.26f) return float2(0.f);
-    float filt = (1.f-smoothstep(.04f, .24f, foot))*min(1.4f, amount);
+    if (foot>.24f) return float2(0.f);
+    float filt = (1.f-smoothstep(.04f, .22f, foot))*min(1.4f, amount);
     float2 gSum = float2(0.f);
-    float scales[2] = {2.1f, 3.6f};
-    float rates[2] = {1.35f, 1.95f};
-    for (int s=0; s<2; ++s) {
-        float2 g = xy*scales[s]+float(s)*17.3f, baseC = floor(g), fg = fract(g);
-        int2 qOff = int2(fg.x>=.5f ? 0 : -1, fg.y>=.5f ? 0 : -1);
-        for (int j=0; j<=1; ++j) for (int i=0; i<=1; ++i) {
-            float2 cell = baseC+float2(float(qOff.x+i), float(qOff.y+j));
-            float h0 = studioHash(float3(cell, 3.1f+float(s)*7.f));
-            if (h0>.62f*saturate(amount)) continue;
-            float2 ctr = cell+.22f+.56f*float2(studioHash(float3(cell,5.7f)), studioHash(float3(cell,9.3f)));
-            float2 dxy = (g-ctr)/scales[s];
-            float r = length(dxy), life = fract(t*rates[s]+h0*7.13f)/rates[s], front = .72f*life;
-            if (r>1e-4f && r<front+.07f && r<.48f) {
-                float env = exp(-life*3.6f)*exp(-pow((r-front*.86f)/(.038f+.08f*life),2.f))*smoothstep(front+.045f, front-.025f, r);
-                float dhdr = env*cos(62.f*(r-front))*62.f*(.0032f/(1.f+.55f*float(s))) - r*exp(-r*r/.0005f)*exp(-life*16.f)*16.8f;
-                gSum += (dxy/r)*dhdr;
-            }
+    float sc = 2.65f, rate = 1.62f;
+    float2 g = xy*sc+17.3f, baseC = floor(g), fg = fract(g);
+    int2 qOff = int2(fg.x>=.5f ? 0 : -1, fg.y>=.5f ? 0 : -1);
+    for (int j=0; j<=1; ++j) for (int i=0; i<=1; ++i) {
+        float2 cell = baseC+float2(float(qOff.x+i), float(qOff.y+j));
+        float h0 = studioHash(float3(cell, 3.1f));
+        if (h0>.68f*saturate(amount)) continue;
+        float2 ctr = cell+.22f+.56f*float2(studioHash(float3(cell,5.7f)), studioHash(float3(cell,9.3f)));
+        float2 dxy = (g-ctr)/sc;
+        float r = length(dxy), life = fract(t*rate+h0*7.13f)/rate, front = .72f*life;
+        if (r>1e-4f && r<front+.07f && r<.46f) {
+            float env = exp(-life*3.5f)*exp(-pow((r-front*.86f)/(.038f+.08f*life),2.f))*smoothstep(front+.045f, front-.025f, r);
+            float dhdr = env*cos(64.f*(r-front))*64.f*.0032f - r*exp(-r*r/.0005f)*exp(-life*16.f)*16.8f;
+            gSum += (dxy/r)*dhdr;
         }
     }
     return gSum*filt;
@@ -1076,23 +1082,30 @@ inline void natureSurface(float3 p, float3 ground, float3 v, float3 px, float3 p
 
     if (isOcean) {
         float3 wNorm = n;
-        if (foot<1.8f) {
+        if (foot<.48f) {
             natWaterDisplace(float3(p.xy, w0.y), view.zenithAndTime.w, foot, view, wNorm, oceanFoam, oceanCrest, oceanDepth);
         } else {
-            oceanFoam = smoothstep(.85f, 2.2f, hdr.x)*.16f;
+            oceanFoam = smoothstep(.75f, 2.2f, hdr.x)*smoothstep(.15f, .55f, (p.z-w0.y)/max(hdr.x,.2f))*.55f;
         }
         float3 smoothN = normalize(mix(n, wNorm, .88f));
         float t = view.zenithAndTime.w, chopK = .45f+.65f*w0.x;
         float2 wf = w1.xy;
-        float f0 = 1.f/(1.f+4.f*foot*foot), f1 = 1.f/(1.f+16.f*foot*foot), f2 = 1.f/(1.f+48.f*foot*foot);
-        // Analytical finite-step capillary normal so water facets stay smooth without 2x2 quad stair-steps.
-        float e = max(.018f, .45f*foot);
-        float2 q0 = p.xy*.75f-wf*.35f*t, q1 = p.xy*2.2f-wf*.55f*t+5.f, q2 = p.xy*6.8f-wf*.85f*t+13.f;
-        float wS = min(hdr.x*1.5f, 1.4f)*chopK;
-        float hC = f0*.042f*(1.f-abs(2.f*coreGrain(float3(q0,.28f*t))-1.f))*wS + f1*.020f*coreGrain(float3(q1,.48f*t))*chopK + f2*.008f*coreGrain(float3(q2,.92f*t))*chopK;
-        float hX = f0*.042f*(1.f-abs(2.f*coreGrain(float3(q0+float2(e*.75f,0.f),.28f*t))-1.f))*wS + f1*.020f*coreGrain(float3(q1+float2(e*2.2f,0.f),.48f*t))*chopK + f2*.008f*coreGrain(float3(q2+float2(e*6.8f,0.f),.92f*t))*chopK;
-        float hY = f0*.042f*(1.f-abs(2.f*coreGrain(float3(q0+float2(0.f,e*.75f),.28f*t))-1.f))*wS + f1*.020f*coreGrain(float3(q1+float2(0.f,e*2.2f),.48f*t))*chopK + f2*.008f*coreGrain(float3(q2+float2(0.f,e*6.8f),.92f*t))*chopK;
-        n = normalize(smoothN-float3((hX-hC)/e, (hY-hC)/e, 0.f));
+        // Analytical directional capillary wavelets: smooth C1 normals with zero finite-difference noise overhead.
+        float f0 = 1.f/(1.f+5.f*foot*foot), f1 = 1.f/(1.f+24.f*foot*foot);
+        float wS = min(hdr.x*1.4f, 1.3f)*chopK;
+        float2 gCap = float2(0.f);
+        if (f0>.01f) {
+            float2 k0 = float2(2.6f, 1.5f), k1 = float2(-1.9f, 3.1f), k2 = float2(5.4f, -3.8f), k3 = float2(-4.7f, -6.2f);
+            float2 xy0 = p.xy-wf*(.35f*t);
+            gCap += k0*(cos(dot(k0, xy0)-3.4f*t)*(.012f*wS*f0))
+                  + k1*(cos(dot(k1, xy0)+2.9f*t)*(.010f*wS*f0));
+            if (f1>.01f) {
+                float2 xy1 = p.xy-wf*(.60f*t);
+                gCap += k2*(cos(dot(k2, xy1)-5.8f*t)*(.0046f*chopK*f1))
+                      + k3*(cos(dot(k3, xy1)+6.4f*t)*(.0038f*chopK*f1));
+            }
+        }
+        n = normalize(smoothN-float3(gCap.x, gCap.y, 0.f));
 
         if (underWater) {
             float3 nUp = normalize(float3(n.xy, abs(n.z)));
@@ -1124,10 +1137,12 @@ inline void natureSurface(float3 p, float3 ground, float3 v, float3 px, float3 p
             unlit = true; refl = 0.f; metalness = 0.f; roughness = 1.f;
             return;
         }
-        float3 fq = float3(p.xy*3.0f-wf*.42f*t, .36f*t);
-        float c1 = 1.f-abs(2.f*coreGrain(fq)-1.f), c2 = 1.f-abs(2.f*coreGrain(fq*3.1f+7.3f)-1.f);
-        float lace = pow(.52f*c1+.48f*c2, 2.25f);
-        oceanFoam = saturate(oceanFoam*smoothstep(.26f, .78f, lace+.36f*oceanFoam));
+        if (oceanFoam>.005f) {
+            float3 fq = float3(p.xy*3.0f-wf*.42f*t, .36f*t);
+            float c1 = 1.f-abs(2.f*coreGrain(fq)-1.f), c2 = 1.f-abs(2.f*coreGrain(fq*3.1f+7.3f)-1.f);
+            float lace = pow(.52f*c1+.48f*c2, 2.25f);
+            oceanFoam = saturate(oceanFoam*smoothstep(.26f, .78f, lace+.36f*oceanFoam));
+        }
         float bedShare = saturate(w1.w)*(1.f-metalness)*smoothstep(.08f, .35f, hdr.x)*smoothstep(0.f, .18f, oceanDepth);
         if (oceanDepth<3.2f && bedShare>.01f) {
             float3 sandBed = float3(.24f,.185f,.125f)*(.88f+.24f*coreGrain(float3(p.xy*1.6f, 3.f)));
@@ -1262,7 +1277,7 @@ inline void natureSurface(float3 p, float3 ground, float3 v, float3 px, float3 p
         } else {
             float rShelter = 1.f;
 #if !ASHEN_GL && ASHEN_RT
-            if (n.z>.08f && length(view.eyeAndPlane.xyz-p)<28.f) {
+            if (n.z>.65f && length(view.eyeAndPlane.xyz-p)<22.f) {
                 float3 upRain = normalize(float3(-.12f*wWind.x, -.12f*wWind.y, 1.f));
                 float3 rVis = emitterRay(ground+n*.012f, ground+n*.012f+upRain*16.f, sceneAS, mesh);
                 rShelter = max(rVis.r, max(rVis.g, rVis.b));
@@ -1274,7 +1289,7 @@ inline void natureSurface(float3 p, float3 ground, float3 v, float3 px, float3 p
             roughness = mix(roughness, .11f, .68f*wetS);
             if (lies>.5f) refl = max(refl, .22f*wetS);
             if (puddleCov>.01f && n.z>.92f && rShelter>.15f) {
-                float pNoise = .56f*coreGrain(float3(p.xy*.22f,5.1f))+.28f*coreGrain(float3(p.xy*.68f+13.f,2.7f))+.16f*coreGrain(float3(p.xy*2.1f,9.3f));
+                float pNoise = .66f*coreGrain(float3(p.xy*.24f,5.1f))+.34f*coreGrain(float3(p.xy*.85f+13.f,2.7f));
                 float thresh = .63f-.22f*min(puddleCov, 1.35f);
                 float dampRim = smoothstep(thresh-.08f, thresh, pNoise)*smoothstep(.92f,.985f,n.z)*rShelter;
                 float pud = smoothstep(thresh, thresh+.028f, pNoise)*smoothstep(.92f,.985f,n.z)*rShelter;
