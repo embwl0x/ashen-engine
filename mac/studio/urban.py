@@ -9,6 +9,7 @@ from functools import lru_cache, partial
 from types import SimpleNamespace
 import numpy as np
 from .crew import every, once
+from .once import lasting
 from .traffic import CARS, lanes, pavement, ride, ring, routes
 
 from .sculpt import Figure, norm, pigment, triangle_count
@@ -949,6 +950,7 @@ def split(whole,cuts):
         last = cut
 
 
+@lasting
 def built(job):
     """One waiting part of a town. Arguments in, arrays out, with nothing shared, so it can be drawn anywhere."""
     draw,sight,dice,lot,models,weather = job
@@ -2116,12 +2118,7 @@ def plots(b,s,lines,edits,ground,seed,size):
             shade = rng.uniform(.58,1.32,len(seeds))[patch[:,0]]-.37*np.exp(-.6*(gap[:,1]-gap[:,0]))
             b.land.surface = mesh.surface.copy()
             b.land.surface[top,:3] *= (1+tilled*(shade-1))[:,None]
-            cleared = cKDTree(plan[changed])
-            @lru_cache(maxsize=len(mesh.plants))
-            def grove(index,route): return ground_mesh.grove(index,route,free)
-            def free(p): return cleared.query((p@matrix.T+offset)[:,:2],distance_upper_bound=3)[0]>1.8
-            ground_mesh = ground[0]
-            b.land.grove = grove
+            b.land.bare,b.land.clear = ground[0],(plan[changed],matrix,offset)
         # Average the new face normals at coincident corners just along the cut.
         changed = ids[(land[ids,2]!=mesh.positions[ids,2]).any(1)]
         if len(changed):
@@ -2313,6 +2310,7 @@ class Survey:
         return out
 
 
+@lasting
 def survey(size,height,seed,traffic,wet,snow,square,changes,settlement,ground,models):
     """Everything about a town that no lens can change."""
     s,edits = json.loads(settlement),json.loads(changes)
