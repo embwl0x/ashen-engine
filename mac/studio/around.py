@@ -23,6 +23,7 @@ from scipy.spatial.transform import Rotation
 
 from . import eyes, knobs, spectacles, visage
 from .bones import Bent, Binding, Limb, Skeleton, outer, told
+from .crew import hands
 from .match import View, seat
 from .place import fill, native, notice
 from .schema import Problem
@@ -873,7 +874,7 @@ class Solid:
         """Press the surface in, or raise it, where the pictures put what they show deeper or higher than the outlines alone."""
         tree = cKDTree(home)
         for grid, F in [self.body, *([self.top] if self.top else [])]:
-            i = np.flatnonzero(np.abs(F.ravel()) < 2.5); d, j = tree.query(grid.at[i], 24, distance_upper_bound=4., workers=-1); ok = np.isfinite(d); j = np.where(ok, j, 0); w = np.where(ok, much[j]*np.exp(-(d/1.1)**2), 0); s = (w*out[j]).sum(1)/(w.sum(1)+.6); add = np.zeros(F.size, "f4"); add[i] = s; F -= gaussian_filter(add.reshape(F.shape), .6/grid.h)*(np.abs(F) < 2.5)
+            i = np.flatnonzero(np.abs(F.ravel()) < 2.5); d, j = tree.query(grid.at[i], 24, distance_upper_bound=4., workers=hands()); ok = np.isfinite(d); j = np.where(ok, j, 0); w = np.where(ok, much[j]*np.exp(-(d/1.1)**2), 0); s = (w*out[j]).sum(1)/(w.sum(1)+.6); add = np.zeros(F.size, "f4"); add[i] = s; F -= gaussian_filter(add.reshape(F.shape), .6/grid.h)*(np.abs(F) < 2.5)
 
     def combed(self, chin, face=None):
         """The outlines of many pictures never quite agree on a head of hair, and what each takes off leaves a dent. Hair lies in one sweep."""
@@ -1269,7 +1270,7 @@ def brink(p, view, q, cell=.25, step=1.5, below=False):
 def owned(p, n, put, colours, deep, order, pictures, views, piece, heads, inner, face=None, marks={}, tell=lambda *a: None, cell=.7, rounds=200):
     """Which picture every spot of the surface wears, from wherever it is looked at: few of them, each in one large piece, and seams where two show the same."""
     _, own = np.unique(np.c_[np.floor(p/cell), piece, np.round(n*1.2)].astype(int), axis=0, return_inverse=True); own = own.ravel(); many = np.bincount(own); rims = [.02+.98*smooth(0, .4, a) for a in deep]; rim_ = deep; mean = lambda a: np.stack([np.bincount(own, a[:, j]) for j in range(a.shape[1])], 1)/many[:, None]
-    q, m = mean(p), mean(n); m /= np.maximum(np.linalg.norm(m, axis=1, keepdims=True), 1e-6); see = mean(np.stack([a[1] for a in put], 1)); deep = mean(np.stack(deep, 1)); tree = cKDTree(np.c_[q, 2.5*m]); d, i = tree.query(np.c_[q, 2.5*m], 10, workers=-1); share = np.exp(-(d/(1.6*cell))**2)*(d < 4*cell); share[:, 0] = 0; share /= np.maximum(share.sum(1), 1e-6)[:, None]
+    q, m = mean(p), mean(n); m /= np.maximum(np.linalg.norm(m, axis=1, keepdims=True), 1e-6); see = mean(np.stack([a[1] for a in put], 1)); deep = mean(np.stack(deep, 1)); tree = cKDTree(np.c_[q, 2.5*m]); d, i = tree.query(np.c_[q, 2.5*m], 10, workers=hands()); share = np.exp(-(d/(1.6*cell))**2)*(d < 4*cell); share[:, 0] = 0; share /= np.maximum(share.sum(1), 1e-6)[:, None]
     wide = m.copy()
     for _ in range(40): wide = m*.15+.85*(wide[i]*share[..., None]).sum(1)                       # the way a whole region faces, not a wrinkle of it
     wide /= np.maximum(np.linalg.norm(wide, axis=1, keepdims=True), 1e-6); sides = np.array([side_now(views[k]) for k in order]); near = np.array([pictures[k].close for k in order]) & bool(heads); high = np.array([pictures[k].tip > 0 or pictures[k].over is not None for k in order]); cost = np.zeros((len(q), len(order)), "f4")
@@ -1296,7 +1297,7 @@ def owned(p, n, put, colours, deep, order, pictures, views, piece, heads, inner,
     for r in range(rounds//2): P = soft(cost+2.2*(1-(P[i]*share[..., None]).sum(1)), .25-.15*2*r/rounds)
     used = np.flatnonzero(np.bincount(P.argmax(1), minlength=len(order)) > .003*len(q)); tell("used", [order[j] for j in used]); cost, C = cost[:, used], np.stack([mean(colours[j]) for j in used], 1); apart = np.sqrt(((C[:, :, None]-C[:, None])**2).sum(-1)).astype("f4"); apart = .6*apart+.4*(apart[i]*share[..., None, None]).sum(1); apart = apart/max(np.median(apart[apart > 0]), 1e-4); P = soft(cost, .25)
     for r in range(rounds): N = (P[i]*share[..., None]).sum(1); P = soft(cost+np.einsum("nb,nab->na", N, 1.6*(1-np.eye(len(used)))+1.1*np.minimum(apart, 3)), .25-.19*r/rounds)      # a seam costs more where the two differ
-    H = np.eye(len(used), dtype="f4")[P.argmax(1)]; H = .5*H+.5*(H[i]*share[..., None]).sum(1); d, i = tree.query(np.c_[p, 2.5*n], 4, workers=-1); w = 1/(d+.15)**2; W = np.zeros((len(p), len(order)), "f4")
+    H = np.eye(len(used), dtype="f4")[P.argmax(1)]; H = .5*H+.5*(H[i]*share[..., None]).sum(1); d, i = tree.query(np.c_[p, 2.5*n], 4, workers=hands()); w = 1/(d+.15)**2; W = np.zeros((len(p), len(order)), "f4")
     for c in range(4): W[:, used] += H[i[:, c]]*w[:, c, None].astype("f4")
     W /= w.sum(1)[:, None]; sure = np.zeros((len(p), len(order)), "f4")
     if mine is not None: far = cKDTree(marks_).query(p)[0]; sure[:, front] = (1-smooth(.7, 1.6, far))*np.maximum(smooth(.3, .6, -n[:, 1]), 1-smooth(.3, .7, far))*smooth(.5, 1.5, rim_[front]); W *= 1-sure[:, front, None]; W[:, front] = np.maximum(W[:, front], sure[:, front])      # the sides of the nose too, which another would draw a second time
@@ -1306,7 +1307,7 @@ def owned(p, n, put, colours, deep, order, pictures, views, piece, heads, inner,
 
 def hollow(p, n, reach=1.6):
     """How much a spot lies in a hollow, as beside a nose, from 0 to 1."""
-    _, i = np.unique(np.floor(p/.3).astype(int), axis=0, return_index=True); d, j = cKDTree(p[i]).query(p, 90, distance_upper_bound=reach, workers=-1); ok = np.isfinite(d); j = i[np.minimum(j, len(i)-1)]; ok &= (n[j]*n[:, None]).sum(2) > -.2; up = (((p[j]-p[:, None])*n[:, None]).sum(2)*ok).sum(1)/np.maximum(ok.sum(1), 1)/reach; up = smooth(-.085, -.01, up)*(ok.sum(1) > 8); far = np.minimum(1, 1.8*(up[j]*ok).sum(1)/np.maximum(ok.sum(1), 1)); return np.maximum(up, far*smooth(.1, .5, far))
+    _, i = np.unique(np.floor(p/.3).astype(int), axis=0, return_index=True); d, j = cKDTree(p[i]).query(p, 90, distance_upper_bound=reach, workers=hands()); ok = np.isfinite(d); j = i[np.minimum(j, len(i)-1)]; ok &= (n[j]*n[:, None]).sum(2) > -.2; up = (((p[j]-p[:, None])*n[:, None]).sum(2)*ok).sum(1)/np.maximum(ok.sum(1), 1)/reach; up = smooth(-.085, -.01, up)*(ok.sum(1) > 8); far = np.minimum(1, 1.8*(up[j]*ok).sum(1)/np.maximum(ok.sum(1), 1)); return np.maximum(up, far*smooth(.1, .5, far))
 
 
 def usual(a):
@@ -1319,7 +1320,7 @@ class Level:
 
     def __init__(self, p, n, cell=1.2):
         own = np.unique(np.c_[np.floor(p/cell), np.round(n*.8)].astype(int), axis=0, return_inverse=True)[1].ravel(); self.own, self.many = own, np.bincount(own); mean = lambda a: np.stack([np.bincount(own, a[:, j]) for j in range(3)], 1)/self.many[:, None]
-        self.q = np.c_[mean(p), 2*mean(n)]; self.tree = cKDTree(self.q); d, self.i = self.tree.query(np.c_[p, 2*n], min(8, len(self.q)), workers=-1); w = np.exp(-(d/cell)**2)+1e-6; self.w = w/w.sum(1, keepdims=True)
+        self.q = np.c_[mean(p), 2*mean(n)]; self.tree = cKDTree(self.q); d, self.i = self.tree.query(np.c_[p, 2*n], min(8, len(self.q)), workers=hands()); w = np.exp(-(d/cell)**2)+1e-6; self.w = w/w.sum(1, keepdims=True)
 
     def back(self, a): return (a[self.i]*(self.w if a.ndim < 2 else self.w[..., None])).sum(1)
     def level(self, a): return self.back(np.bincount(self.own, a)/self.many)
@@ -1328,7 +1329,7 @@ class Level:
         """How bright each picture is to be shown in every place, so that where one takes over from another there is no step: only what the pictures themselves show from spot to spot counts, not which of them a spot wears."""
         count = len(self.many); L = np.full((count, len(light)), np.nan, "f4"); share = np.stack([np.bincount(self.own, W[:, j]) for j in range(W.shape[1])], 1)/self.many[:, None]
         for j, (a, ok) in enumerate(zip(light, known)): m = np.bincount(self.own, ok.astype(float)); some = m > .4*self.many; L[some, j] = np.log(np.maximum((np.bincount(self.own, a*ok)/np.maximum(m, 1))[some], 1e-4))
-        own = np.nan_to_num(share*np.isfinite(L)); much = own.sum(1); on = np.flatnonzero(much > .3); F = (np.nan_to_num(L)*own).sum(1)/np.maximum(much, 1e-6); kind = np.bincount(self.own, piece)/self.many; d, i = cKDTree(self.q[on]).query(self.q[on], 9, distance_upper_bound=3.2, workers=-1); a = np.repeat(np.arange(len(on)), 8); b = i[:, 1:].ravel(); ok = np.isfinite(d[:, 1:].ravel()); a, b = a[ok], b[ok]; ok = np.abs(kind[on[a]]-kind[on[b]]) < .1; a, b = a[ok], b[ok]
+        own = np.nan_to_num(share*np.isfinite(L)); much = own.sum(1); on = np.flatnonzero(much > .3); F = (np.nan_to_num(L)*own).sum(1)/np.maximum(much, 1e-6); kind = np.bincount(self.own, piece)/self.many; d, i = cKDTree(self.q[on]).query(self.q[on], 9, distance_upper_bound=3.2, workers=hands()); a = np.repeat(np.arange(len(on)), 8); b = i[:, 1:].ravel(); ok = np.isfinite(d[:, 1:].ravel()); a, b = a[ok], b[ok]; ok = np.abs(kind[on[a]]-kind[on[b]]) < .1; a, b = a[ok], b[ok]
         A, B = on[a], on[b]; w = (own[A]+own[B])*(np.isfinite(L[A]) & np.isfinite(L[B])); total = w.sum(1); ok = total > .2; a, b, A, B, w, total = (v[ok] for v in (a, b, A, B, w, total)); D = (w*np.nan_to_num(L[B]-L[A])).sum(1)/total; n = len(on); hold = 1/far**2; E = csr_matrix((np.r_[np.ones(len(a)), -np.ones(len(a))], (np.r_[np.arange(len(a)), np.arange(len(a))], np.r_[b, a])), (len(a), n)); X = cg((E.T @ E+hold*8*identity(n)).tocsr(), E.T @ D+hold*8*F[on], F[on], maxiter=400)[0]
         G = np.zeros((count, len(light)), "f4"); step = X-F[on]; G[on] = np.where(np.isfinite(L[on]), X[:, None]-np.nan_to_num(L[on]), step[:, None])
         return np.clip(np.exp(np.stack([self.back(G[:, j]) for j in range(len(light))], 1)), .7, 1.4)
@@ -1340,7 +1341,7 @@ class Level:
             n = np.bincount(self.own, known[j].astype(float)); ok = n > .5*self.many
             for c in range(3): at[ok, j, c] = (np.bincount(self.own, others[j][:, c]*known[j])/np.maximum(n, 1))[ok]
         together(one, range(len(others))); few = np.isfinite(at[..., 0]).sum(1) < 2; at[few] = sums[few, None]; told = usual(at); sure = np.flatnonzero(~few)
-        if len(sure) > 100 and few.any(): near = np.median(told[sure][cKDTree(self.q[sure]).query(self.q[few], 60, workers=-1)[1]], 1); much = sums[few].sum(1)/np.maximum(near.sum(1), 1e-4); told[few] = np.where((much > 1.5)[:, None], near*1.3, told[few])      # seen by one alone, it is held to what lies around it
+        if len(sure) > 100 and few.any(): near = np.median(told[sure][cKDTree(self.q[sure]).query(self.q[few], 60, workers=hands())[1]], 1); much = sums[few].sum(1)/np.maximum(near.sum(1), 1e-4); told[few] = np.where((much > 1.5)[:, None], near*1.3, told[few])      # seen by one alone, it is held to what lies around it
         hue = lambda a: a/np.maximum(a.sum(1, keepdims=True), 1e-4); w = (smooth(.12, .3, np.abs(hue(told)-hue(sums)).sum(1))*(1-smooth(1., 1.3, sums.sum(1)/np.maximum(told.sum(1), 1e-4))))[:, None]; told = told*(1-w)+sums*w      # light makes a thing brighter, not another colour. Something darker of another colour is an arm in front of it
         told = self.back(told); return np.clip(1.08*told.sum(1)/np.maximum(self.back(sums).sum(1), 1e-4), .4, 1), told
 
@@ -1363,7 +1364,7 @@ def one_light(p, n, piece, W, every, put, used, face, glass=None, cell=.45, far=
     most of them still tell the same, so the step most of them show is the true one. Returns where that holds and how far each picture is from it there, for each colour."""
     c, chin, brow = face.mean(0), face[:, 2].min(), face[:, 2].max(); much = smooth(chin-6, chin-3, p[:, 2])*(1-smooth(brow+1, brow+4.5, p[:, 2]))*(1-smooth(c[1]+7, c[1]+10, p[:, 1]))*(piece == 0); on = np.flatnonzero((much > 0) & (W.sum(1) > .5))
     if len(on) < 500: return None
-    some = Level(p[on], n[on], cell); count = len(some.many); L = np.full((count, len(used), 3), np.nan, "f4"); rough = np.full((count, len(used)), np.nan, "f4"); share = np.stack([np.bincount(some.own, W[on, j]) for j in used], 1)/some.many[:, None]; trust = np.zeros((count, len(used)), "f4"); d, near = some.tree.query(some.q, 24, distance_upper_bound=3.2*cell, workers=-1); ok = np.isfinite(d); near = np.where(ok, near, np.arange(count)[:, None])
+    some = Level(p[on], n[on], cell); count = len(some.many); L = np.full((count, len(used), 3), np.nan, "f4"); rough = np.full((count, len(used)), np.nan, "f4"); share = np.stack([np.bincount(some.own, W[on, j]) for j in used], 1)/some.many[:, None]; trust = np.zeros((count, len(used)), "f4"); d, near = some.tree.query(some.q, 24, distance_upper_bound=3.2*cell, workers=hands()); ok = np.isfinite(d); near = np.where(ok, near, np.arange(count)[:, None])
     for x, j in enumerate(used):
         _, see, square = put[j]; w = smooth(.3, .8, see[on])*smooth(.12, .5, square[on]); w = w if glass is None or glass[j] is None else w*(1-glass[j][on]); trust[:, x] = np.bincount(some.own, w)/some.many; w = (see[on] > .1)*(square[on] > .02)*1.; m = np.bincount(some.own, w); good = m > .25*some.many      # what it sees aslant is no witness, but gets the same light
         for a in range(3): L[good, x, a] = np.log(np.maximum((np.bincount(some.own, np.maximum(every[j][on, a], 1e-3)*w)/np.maximum(m, 1e-6))[good], 1e-3))
@@ -1441,11 +1442,11 @@ def dressed(pictures, tell=lambda *a: None):
     def shade(j, u): k = order[j]; q = [u[:, 1]-.5, u[:, 0]-.5]; deep = -map_coordinates(sheet[k].away, q, order=1, mode="nearest")/np.exp(views[k].v[3]); return np.stack([map_coordinates(lit[j][..., a], q, order=1, mode="nearest")*np.interp(deep, np.arange(STEPS)*.2+.1, even[j][:, a]) for a in range(3)], 1).astype("f4")
     lit = together(light, full); every = together(lambda j: shade(j, put[j][0]), range(len(order))); W = owned(p, n, put, [np.sqrt(a) for a in every], together(lambda j: -map_coordinates(sheet[order[j]].away, [put[j][0][:, 1]-.5, put[j][0][:, 0]-.5], order=1, mode="nearest")/np.exp(views[order[j]].v[3]), range(len(order))), order, pictures, views, np.where(sleeve, 2, piece == 1), heads, inner, found["face"], found["marks"], tell); shows = list(put); onward(p, n, piece, W, put, [(views[k], sheet[k]) for k in order], inner); low = np.zeros(len(p)); bright = []
     if found["face"] is not None and heads:                              # under a chin every picture shows its own bright edge and nothing more, so that is plain skin
-        c, chin = found["face"].mean(0), found["face"][:, 2].min(); i = np.flatnonzero((piece == 0) & (p[:, 2] > chin-5) & (p[:, 2] < chin+4) & (np.abs(p[:, 0]-c[0]) < 9) & (p[:, 1] < c[1]+11)); d, j = cKDTree(p[i]).query(p[i], 200, workers=-1); down = -(n[i][j, 2]*np.exp(-(d/.9)**2)).sum(1)/np.exp(-(d/.9)**2).sum(1)
+        c, chin = found["face"].mean(0), found["face"][:, 2].min(); i = np.flatnonzero((piece == 0) & (p[:, 2] > chin-5) & (p[:, 2] < chin+4) & (np.abs(p[:, 0]-c[0]) < 9) & (p[:, 1] < c[1]+11)); d, j = cKDTree(p[i]).query(p[i], 200, workers=hands()); down = -(n[i][j, 2]*np.exp(-(d/.9)**2)).sum(1)/np.exp(-(d/.9)**2).sum(1)
         low[i] = smooth(.25, .6, down)*smooth(chin-5, chin-3.5, p[i, 2])*(1-smooth(chin+2.5, chin+4, p[i, 2]))*(1-smooth(c[1]+8, c[1]+11, p[i, 1])); bright.append((i[low[i] > 0], 2.5, None))
         i = np.flatnonzero((piece == 0) & (p[:, 2] > chin-7) & (p[:, 2] < chin+2) & (np.abs(p[:, 0]-c[0]) < 9) & (p[:, 1] < c[1]+13)); on = [j for j in range(len(order)) if len(i) and W[i, j].max() > .02]      # and the light round a chin is not a line across the neck behind it
         if on:
-            d, near = cKDTree(p[i]).query(p[i], min(200, len(i)), workers=-1); d = np.exp(-(d/.9)**2); d /= d.sum(1, keepdims=True); had = W[i].sum(1)
+            d, near = cKDTree(p[i]).query(p[i], min(200, len(i)), workers=hands()); d = np.exp(-(d/.9)**2); d /= d.sum(1, keepdims=True); had = W[i].sum(1)
             for j, far in zip(on, together(lambda j: brink(p, views[order[j]], p[i], below=True), on)): W[i, j] *= (smooth(.6, 2.2, far)[near]*d).sum(1)
             kept = np.maximum(W[i].sum(1)/np.maximum(had, 1e-6), 1e-3); kept[had < 1e-3] = 1; W[i] /= kept[:, None]; low[i] = np.maximum(low[i], 1-kept); bright[0] = np.union1d(bright[0][0], i[kept < .999]), 2.5, None
     if field.legs is not None: i = np.flatnonzero((piece == 0) & (p[:, 2] < field.hip)); far = field.facing(p[i], n[i])*(1-np.max([a[1][i]*smooth(.2, .5, a[2][i]) for a in shows], 0)); low[i] = np.maximum(low[i], far); bright.append((i[far > 0], 4.5, None))      # nor does one show all of the inside of a leg
@@ -1475,13 +1476,13 @@ def dressed(pictures, tell=lambda *a: None):
     for k in np.unique(piece):                                         # each piece by what is seen of that piece
         src = np.flatnonzero(ok & (piece == k)); to = np.flatnonzero(~ok & (piece == k)); src = src[np.random.default_rng(0).permutation(len(src))[:150000]]
         if not len(to) or len(src) < 12: continue
-        near = np.c_[p, 3*n]; cells = np.unique(np.floor(near[to]/1.5).astype(int), axis=0, return_inverse=True)[1].ravel(); many = np.bincount(cells); mid = np.stack([np.bincount(cells, near[to][:, c])/many for c in range(6)], 1); d, i = cKDTree(near[src]).query(mid, min(200, len(src)), workers=-1); told = np.median(colour[src][i], 1); d, i = cKDTree(mid).query(near[to], min(8, len(mid)), workers=-1); d, i = d.reshape(len(to), -1), i.reshape(len(to), -1); w = 1/(d+.5)**2; colour[to] = (told[i]*w[..., None]).sum(1)/w.sum(1, keepdims=True)      # what is usual near there, for no picture shows it
+        near = np.c_[p, 3*n]; cells = np.unique(np.floor(near[to]/1.5).astype(int), axis=0, return_inverse=True)[1].ravel(); many = np.bincount(cells); mid = np.stack([np.bincount(cells, near[to][:, c])/many for c in range(6)], 1); d, i = cKDTree(near[src]).query(mid, min(200, len(src)), workers=hands()); told = np.median(colour[src][i], 1); d, i = cKDTree(mid).query(near[to], min(8, len(mid)), workers=hands()); d, i = d.reshape(len(to), -1), i.reshape(len(to), -1); w = 1/(d+.5)**2; colour[to] = (told[i]*w[..., None]).sum(1)/w.sum(1, keepdims=True)      # what is usual near there, for no picture shows it
     edge = visage.jawline(*real, piece, inner, found["face"], [(raw[j], there*smooth(.4, .8, put[j][1])*smooth(.1, .8, put[j][2])*smooth(.4, 1., -map_coordinates(sheet[k].away, [put[j][0][:, 1]-.5, put[j][0][:, 0]-.5], order=1, mode="nearest")/np.exp(views[k].v[3]))) for j, k in enumerate(order) if k in flatly and pictures[k].close], colour, tell, about=visage.beside(*real, found["marks"], pictures, views)) if found["face"] is not None and heads else None
     if edge is not None: under = np.zeros(len(p)); under[edge[0]] = edge[3]; bright.insert(1, (bright[0][0], 2.5, under))      # below the line of a jaw it is as dark as the neck, not as light as the cheek
     for i, reach, below in bright:
         if not len(i): continue
         src = np.flatnonzero((piece == 0) & (low == 0) & ok & (p[:, 2] > p[i, 2].min()-3) & (p[:, 2] < p[i, 2].max()+3) & (p[:, 1] < p[i, 1].max()+2)); d, j = cKDTree(p[i]).query(p[src]); src = src[(d < reach) & (True if below is None else (p[src, 2] < p[i[j], 2]-.2) & (below[src] > .9))]; much = colour[src].sum(1); src = src[much < (1.15 if reach > 3 else .95 if below is None else .88)*np.median(much)] if len(src) else src      # what glows beside it is an edge too
-        if len(src) > 50: at = np.unique(np.floor(p[i]/.8).astype(int), axis=0, return_inverse=True)[1].ravel(); many = np.bincount(at); mid = np.stack([np.bincount(at, p[i, a])/many for a in range(3)], 1); g = np.exp(-(((mid[:, None]-p[src[::4]])**2).sum(2))/2.5**2)+1e-9; tone = (g @ colour[src[::4]])/g.sum(1, keepdims=True); d, j = cKDTree(mid).query(p[i], min(8, len(mid)), workers=-1); w = np.exp(-(d.reshape(len(i), -1)/.9)**2)+1e-6; new = (tone[j.reshape(len(i), -1)]*w[..., None]).sum(1)/w.sum(1, keepdims=True); colour[i] = new if below is None else colour[i]+(new-colour[i])*below[i, None]
+        if len(src) > 50: at = np.unique(np.floor(p[i]/.8).astype(int), axis=0, return_inverse=True)[1].ravel(); many = np.bincount(at); mid = np.stack([np.bincount(at, p[i, a])/many for a in range(3)], 1); g = np.exp(-(((mid[:, None]-p[src[::4]])**2).sum(2))/2.5**2)+1e-9; tone = (g @ colour[src[::4]])/g.sum(1, keepdims=True); d, j = cKDTree(mid).query(p[i], min(8, len(mid)), workers=hands()); w = np.exp(-(d.reshape(len(i), -1)/.9)**2)+1e-6; new = (tone[j.reshape(len(i), -1)]*w[..., None]).sum(1)/w.sum(1, keepdims=True); colour[i] = new if below is None else colour[i]+(new-colour[i])*below[i, None]
     if edge is not None: i, much, tone, _ = edge; colour[i] += (tone-colour[i])*much[:, None]; seen["face"][i] = np.round(seen["face"][i]*(1-much)[:, None])
     def coat(k, u): j = order.index(k); q = [u[:, 1]-.5, u[:, 0]-.5]; deep = -map_coordinates(sheet[k].away, q, order=1, mode="nearest")/np.exp(views[k].v[3]); return np.stack([map_coordinates(light(full[j][..., a]), q, order=1, mode="nearest")*np.maximum(np.interp(deep, np.arange(STEPS)*.2+.1, even[j][:, a]), .3) for a in range(3)], 1)
     alone = []
@@ -1507,10 +1508,10 @@ def onward(p, n, piece, W, put, seen_by, inner, most=9.):
         if k in (2, 4): continue
         have = np.flatnonzero((piece == k) & (W.sum(1) > .5)); need = np.flatnonzero((piece == k) & (W.sum(1) <= .5))
         if len(have) < 200 or not len(need): continue
-        tree = cKDTree(np.c_[p[have], 1.5*n[have]]); d, i = tree.query(np.c_[p[need], 1.5*n[need]], 24, distance_upper_bound=most, workers=-1); ok = np.isfinite(d[:, 0]); need, d, i = need[ok], d[ok], i[ok]
+        tree = cKDTree(np.c_[p[have], 1.5*n[have]]); d, i = tree.query(np.c_[p[need], 1.5*n[need]], 24, distance_upper_bound=most, workers=hands()); ok = np.isfinite(d[:, 0]); need, d, i = need[ok], d[ok], i[ok]
         if not len(need): continue
         w = np.where(np.isfinite(d), np.exp(-(d-d[:, :1])/(.15+.12*d[:, :1])), 0); i = np.minimum(i, len(have)-1); w /= w.sum(1, keepdims=True); edge = (p[have][i]*w[..., None]).sum(1); over = 2*edge-p[need]
-        d, i = cKDTree(p[have]).query(over, 12, workers=-1); flat = (n[have][i]*n[need][:, None]).sum(2) > -.2; w = np.exp(-(d/(d[:, :1]+.15))**2)*(flat+1e-3); w /= w.sum(1, keepdims=True); p[need] = (p[have][i]*w[..., None]).sum(1); n[need] = (n[have][i]*w[..., None]).sum(1); n[need] /= np.maximum(np.linalg.norm(n[need], axis=1, keepdims=True), 1e-6); V = (W[have][i]*w[..., None]).sum(1); W[need] = V/np.maximum(V.sum(1, keepdims=True), 1e-6); inner[need] = False
+        d, i = cKDTree(p[have]).query(over, 12, workers=hands()); flat = (n[have][i]*n[need][:, None]).sum(2) > -.2; w = np.exp(-(d/(d[:, :1]+.15))**2)*(flat+1e-3); w /= w.sum(1, keepdims=True); p[need] = (p[have][i]*w[..., None]).sum(1); n[need] = (n[have][i]*w[..., None]).sum(1); n[need] /= np.maximum(np.linalg.norm(n[need], axis=1, keepdims=True), 1e-6); V = (W[have][i]*w[..., None]).sum(1); W[need] = V/np.maximum(V.sum(1, keepdims=True), 1e-6); inner[need] = False
         for j, (view, q) in enumerate(seen_by):
             u, see, square = put[j]; u, see, square = (np.array(a) for a in (u, see, square)); u[need] = (u[have][i]*w[..., None]).sum(1); see[need] = (see[have][i]*w).sum(1); square[need] = (square[have][i]*w).sum(1); put[j] = u, see, square
 
@@ -1625,12 +1626,12 @@ class Around(Skeleton):
         spots = lambda lo, count: lo+2*reach/(count-1)*np.stack(np.meshgrid(*[np.arange(count)]*3, indexing="ij"), -1).reshape(-1, 3); step = 2*reach/(many-1)
         for a, l in enumerate(arms):
             at = l.joints[0]/k; side = np.sign(l.joints[1][0]-l.joints[0][0]) or 1; lo = at-reach; tags[(piece == 5) & ((p[:, 0]-mid)*side > 0)] = a+2; near = [np.flatnonzero((tags == tag) & (np.abs(p/k-at) < reach+6).all(1)) for tag in (a+2, 1)]; pair = []
-            for m, deep in zip(near, (10., 99.)): v, w = p[m]/k, n[m]; d, i = cKDTree(v).query(spots(lo, many), 8, workers=-1); g = 1/(d+.1)**2; g /= g.sum(1, keepdims=True); s = (((spots(lo, many)[:, None]-v[i])*w[i]).sum(2)*g).sum(1); pair.append(gaussian_filter((np.where(d[:, 0] > deep, 1., np.sign(s))*np.where(d[:, 0] < 1, np.abs(s), d[:, 0])).reshape((many,)*3), .7).astype("f4"))
+            for m, deep in zip(near, (10., 99.)): v, w = p[m]/k, n[m]; d, i = cKDTree(v).query(spots(lo, many), 8, workers=hands()); g = 1/(d+.1)**2; g /= g.sum(1, keepdims=True); s = (((spots(lo, many)[:, None]-v[i])*w[i]).sum(2)*g).sum(1); pair.append(gaussian_filter((np.where(d[:, 0] > deep, 1., np.sign(s))*np.where(d[:, 0] < 1, np.abs(s), d[:, 0])).reshape((many,)*3), .7).astype("f4"))
             sewn, kinds = self.sewn(colour, np.concatenate(near)[np.linalg.norm(p[np.concatenate(near)]/k-at, axis=1) < 17])
             for m, other in zip(near, pair[::-1]):
                 far = map_coordinates(other, ((p[m]/k-lo)/step).T, order=1, mode="nearest"); odd = np.zeros(len(m), bool)
                 if sewn and other is pair[1]: c = colour[m]; much = c.sum(1); kind = cKDTree(kinds).query(c/np.maximum(much, 1e-4)[:, None])[1]; few_ = np.bincount(kind, minlength=2).argmin(); odd = ((kind == few_) & ((kind == few_).mean() < .3)) | (much < .4*np.median(much)); hid[m[odd]] = 1      # the edge of a shirt on the end of a bare arm is none of the arm's own
-                seen = m[(far > 2.5) & ~odd]; seen = seen if len(seen) > 100 else m; seen = seen[rng.permutation(len(seen))[:20000]]; d, i = cKDTree(p[seen]/k).query(spots(lo, few), 80, workers=-1); g = np.exp(-((d-d[:, :1])/3.)**2); g /= g.sum(1, keepdims=True); paint = colour[seen][i]; g = g*(1+0*d if not sewn else np.exp(-(np.linalg.norm(paint-np.median(paint[:, :7], 1)[:, None], axis=2)/(.25*paint.mean((1, 2))[:, None]+1e-4))**2)); g /= g.sum(1, keepdims=True); light = np.log(np.maximum(colour[seen].sum(1), 1e-3)); light -= light[cKDTree(p[seen]/k).query(p[seen]/k, 40, workers=-1)[1]].mean(1); tones.append(np.c_[(paint*g[..., None]).sum(1), np.minimum(3*np.sqrt((light[i]**2*g).sum(1)), .5)])
+                seen = m[(far > 2.5) & ~odd]; seen = seen if len(seen) > 100 else m; seen = seen[rng.permutation(len(seen))[:20000]]; d, i = cKDTree(p[seen]/k).query(spots(lo, few), 80, workers=hands()); g = np.exp(-((d-d[:, :1])/3.)**2); g /= g.sum(1, keepdims=True); paint = colour[seen][i]; g = g*(1+0*d if not sewn else np.exp(-(np.linalg.norm(paint-np.median(paint[:, :7], 1)[:, None], axis=2)/(.25*paint.mean((1, 2))[:, None]+1e-4))**2)); g /= g.sum(1, keepdims=True); light = np.log(np.maximum(colour[seen].sum(1), 1e-3)); light -= light[cKDTree(p[seen]/k).query(p[seen]/k, 40, workers=hands())[1]].mean(1); tones.append(np.c_[(paint*g[..., None]).sum(1), np.minimum(3*np.sqrt((light[i]**2*g).sum(1)), .5)])
                 if other is pair[1] or not bare: hid[m] = np.maximum(hid[m], 1-smooth(.3, 2.5, far))
             grids += [g.ravel()*np.float32(k) for g in pair]; low.append([*(lo*k), 1/(step*k)]); joint.append([*l.joints[0], 14*k]); lift.append([-side*.35, 0, 1., 1.]); way.append([*((l.joints[1]-l.joints[0])/np.linalg.norm(l.joints[1]-l.joints[0])), sewn]); self.risen[l.name] = np.array(lift[-1][:3])
         bones = [self.start[self.order[0]+1]-1, *(self.start[self.named[l.name]] for l in arms), 0]
@@ -1670,7 +1671,7 @@ class Around(Skeleton):
             R, T = self.standing(t, [{"move": move, "from": 0, "to": 4}], None, 0., None); q = sum(w[:, i, None]*(np.einsum("nij,nj->ni", R[b["bone"][:, i]], p)+T[b["bone"][:, i]]) for i in range(4)); far = np.maximum(far, np.linalg.norm(q[e[:, 0]]-q[e[:, 1]], axis=1)/(np.linalg.norm(p[e[:, 0]]-p[e[:, 1]], axis=1)+2e-4*self.height))
         share = np.max([(w*(b["bone"] == a)).sum(1) for a in arms], 0); trunk = (w*(b["bone"] < self.start[1])).sum(1); both = (share > .03) & (trunk > .03); hot = e[(far > 1.7) & both[e].any(1)]
         if len(hot) < 50: return
-        near = cKDTree(p[hot].mean(1)).query(p[:n], 4, workers=-1)[0][:, 3]/self.height; much = 1-smooth(.004, .016, near); about = np.flatnonzero((near > .012) & (near < .05)); at = np.flatnonzero(much > .02); much = much[at]; c = o["colour"]; d, j = cKDTree(p[about]).query(p[at], 400, workers=-1); g = 1/(d+.01*self.height)**2; plain = np.median(c[about[j]], 1)*.5+(c[about[j]]*g[..., None]).sum(1)/g.sum(1, keepdims=True)*.5
+        near = cKDTree(p[hot].mean(1)).query(p[:n], 4, workers=hands())[0][:, 3]/self.height; much = 1-smooth(.004, .016, near); about = np.flatnonzero((near > .012) & (near < .05)); at = np.flatnonzero(much > .02); much = much[at]; c = o["colour"]; d, j = cKDTree(p[about]).query(p[at], 400, workers=hands()); g = 1/(d+.01*self.height)**2; plain = np.median(c[about[j]], 1)*.5+(c[about[j]]*g[..., None]).sum(1)/g.sum(1, keepdims=True)*.5
         plain = c[at]+(plain-c[at])*smooth(0, .3, much)[:, None]; c[at] = plain; see, spot = o["seen"]["see"], o["seen"]["at"]; grade = np.zeros(n, np.uint8); grade[at] = np.round(much*15)      # kept in the last bits of what four pictures say of a point
         for k in range(4): see[:n, k] = see[:n, k] & 254 | grade >> k & 1
         spot[:n, 0, 0] = spot[:n, 0, 0] & 65534 | (p[:n, 0] > self.limbs[0].joints[-1][0]); s.setflags(write=True); s[at, :3] = np.clip(plain, 0, .97); s.setflags(write=False)
@@ -1680,7 +1681,7 @@ class Around(Skeleton):
         _, one = np.unique(np.round(p/(1e-5*self.height)).astype(np.int64), axis=0, return_inverse=True); one = one.ravel(); f = f[which[f].all(1)]; e = one[np.concatenate((f[:, :2], f[:, 1:], f[:, ::2]))]; first = np.full(one.max()+1, -1); first[one[::-1]] = np.arange(len(p))[::-1]
         V = W[first]; q = p[first]; e = np.unique(np.sort(e[e[:, 0] != e[:, 1]], 1), axis=0); torn = np.abs(V[e[:, 0]]-V[e[:, 1]]).max(1) > .12
         if not torn.any(): return W
-        far = cKDTree(q[e[torn]].mean(1)).query(q, distance_upper_bound=2*reach*self.height, workers=-1)[0]/self.height; at = np.flatnonzero(far < 1.6*reach); new = np.full(len(q), -1); new[at] = np.arange(len(at)); e = new[e]; e = e[(e >= 0).all(1)]
+        far = cKDTree(q[e[torn]].mean(1)).query(q, distance_upper_bound=2*reach*self.height, workers=hands())[0]/self.height; at = np.flatnonzero(far < 1.6*reach); new = np.full(len(q), -1); new[at] = np.arange(len(at)); e = new[e]; e = e[(e >= 0).all(1)]
         n = len(at); A = csr_matrix((np.ones(2*len(e), "f4"), (e.ravel(), e[:, ::-1].ravel())), (n, n)); many = np.maximum(np.asarray(A.sum(1)), 1); a = (1-smooth(reach, 1.6*reach, far[at]))[:, None].astype("f4"); X0 = V[at]; some = np.flatnonzero(X0.max(0) > 0); X0 = X0[:, some]; X = X0
         for _ in range(rounds): X = X0*(1-a)+a*(.3*X+.7*(A @ X)/many)
         V[np.ix_(at, some)] = X; out = W.copy(); m = np.isin(one, at); out[m] = V[one[m]]; return out
@@ -1703,7 +1704,7 @@ class Around(Skeleton):
         if m.any(): z = p[m][:, 2]; W[m] = np.eye(W.shape[1], dtype=W.dtype)[self.start[self.named.get("head", 0)]]; fall[m] = z.max()-z; loose[m] = .85*smooth(0, .5, fall[m]/max(np.ptp(z), 1e-6))      # hair that hangs goes with the head and swings
         m = piece == 3
         if m.any():                                                    # a whole lock goes with its root, whatever its end hangs over
-            d, j = cKDTree(p[~m]).query(p[m], 6, workers=-1); w = 1/(d+.004*self.height)**2; w /= w.sum(1, keepdims=True); own = np.flatnonzero(~m)[j]; at = np.cumsum(m)-1; e = at[f[m[f].all(1)]]; lock = connected_components(csr_matrix((np.ones(2*len(e), "f4"), (e[:, :2].ravel("F"), e[:, 1:].ravel("F"))), (len(d), len(d))), False)[1]
+            d, j = cKDTree(p[~m]).query(p[m], 6, workers=hands()); w = 1/(d+.004*self.height)**2; w /= w.sum(1, keepdims=True); own = np.flatnonzero(~m)[j]; at = np.cumsum(m)-1; e = at[f[m[f].all(1)]]; lock = connected_components(csr_matrix((np.ones(2*len(e), "f4"), (e[:, :2].ravel("F"), e[:, 1:].ravel("F"))), (len(d), len(d))), False)[1]
             near = np.argsort(d[:, 0], kind="stable"); first = np.unique(lock[near], return_index=True)[1]; root = near[first][lock]; W[m] = (W[own[root]]*w[root][..., None]).sum(1); q = p[m]; far = np.linalg.norm(q-q[root], axis=1); fall[m] = np.maximum(q[root, 2]-q[:, 2], .3*far); apart_[m] = (lock*.618) % 1; loose[m] = np.minimum((loose[own[root]]*w[root]).sum(1)+.75*smooth(0, .05, far/self.height)*smooth(.001, .01, d[:, 0]/self.height), .9)
         if (piece == 4).any(): W[piece == 4] = np.eye(W.shape[1], dtype=W.dtype)[self.start[self.named.get("head", 0)]]      # glasses
         return b.bind(p, W, loose=loose, fall=fall, own=apart_)

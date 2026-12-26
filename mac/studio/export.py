@@ -21,7 +21,7 @@ from scipy.spatial import cKDTree
 from scipy.spatial.transform import Rotation
 
 from . import glb, usd
-from .crew import each
+from .crew import each, hands
 from .glb import TURN, Clip, Piece, Stage, apart, eight, linear, quaternions, srgb
 from .lighter import Sheet, edges, facing, thin, told, unit
 from .pictures import DARK, MOVIES
@@ -74,7 +74,7 @@ def small(stage, parts, want, name, unlit=False, roots=None, coat=None):
     if coat is not None: ink[:, :3] = told(coat[0], coat[1], at, up, coat[2])[0]
     look = (ink[:, 5] < -9.6) & (ink[:, 5] > -10.5) | (ink[:, 5] < -3.9) & (ink[:, 5] > -4.6); rough, metal = finish(ink); color = ink[:, :3].copy(); color[look] = iris(ink[look, 3:5], color[look]); q = {}
     if roots is not None and len(roots[0]) > 50:
-        tree = cKDTree(roots[0]); near = np.median(tree.query(roots[0][::37], 17, workers=-1)[0][:, 16]); bald = np.flatnonzero(tree.query(at, workers=-1, distance_upper_bound=2.2*near)[0] < 2.2*near); d, i = tree.query(at[bald], 16, workers=-1); much = np.where(look[bald], 0, 1-ease(.9*near, 2.2*near, d[:, 15]))[:, None]; color[bald] += (.6*roots[1][i].mean(1)-color[bald])*much; rough[bald] += (.95-rough[bald])*much[:, 0]
+        tree = cKDTree(roots[0]); near = np.median(tree.query(roots[0][::37], 17, workers=hands())[0][:, 16]); bald = np.flatnonzero(tree.query(at, workers=hands(), distance_upper_bound=2.2*near)[0] < 2.2*near); d, i = tree.query(at[bald], 16, workers=hands()); much = np.where(look[bald], 0, 1-ease(.9*near, 2.2*near, d[:, 15]))[:, None]; color[bald] += (.6*roots[1][i].mean(1)-color[bald])*much; rough[bald] += (.95-rough[bald])*much[:, 0]
     if not unlit:
         if np.ptp(rough) > .02 or np.ptp(metal) > .02: q["finish"] = sheet.filled(eight(np.stack((np.ones(len(rough)), rough, metal), 1)))
         else: q["rough"], q["metal"] = float(rough.mean()), float(metal.mean())
@@ -97,7 +97,7 @@ def outside(parts, cell=350, rim=8):
     for i, (p, n, back) in enumerate(spots):
         full = np.any([q for j, q in enumerate(solid) if j != i], 0); clear, under = np.zeros(len(p), int), np.zeros(len(p), bool)
         for j, (q, *_) in enumerate(spots):                              # close under any of them
-            if j != i: d, near = trees[j].query(p, distance_upper_bound=2*size, workers=-1); have = np.isfinite(d); under[have] |= ((q[near[have]]-p[have])*n[have]).sum(1) > .1*size
+            if j != i: d, near = trees[j].query(p, distance_upper_bound=2*size, workers=hands()); have = np.isfinite(d); under[have] |= ((q[near[have]]-p[have])*n[have]).sum(1) > .1*size
         left = np.flatnonzero(~under)
         for way in ways:                                                 # one stray line of sight between two cells is not enough
             left = left[clear[left] < 3]; go = left[n[left] @ way > .15]
@@ -105,7 +105,7 @@ def outside(parts, cell=350, rim=8):
                 c = at(p[go]+way*far*size); out = ((c < 0) | (c >= dims)).any(1); clear[go[out]] += 1; go = go[~out]; go = go[~full[flat(c[~out])]]
                 if not len(go): break
             clear[go] += 1
-        shows = clear > 2; keep.append(((cKDTree(p[shows]).query(p, distance_upper_bound=rim*size, workers=-1)[0] <= rim*size) if shows.any() else shows)[back])
+        shows = clear > 2; keep.append(((cKDTree(p[shows]).query(p, distance_upper_bound=rim*size, workers=hands())[0] <= rim*size) if shows.any() else shows)[back])
     return keep
 
 
@@ -135,7 +135,7 @@ def tresses(stage, parts, want, name, wide=2048):
         p, _, s, B, W, body = parts[k]; P, S = p.reshape(n, m, 3).astype(float), s.reshape(n, m, 6); mid = (P[:, ::2]+P[:, 1::2])/2; half = np.abs(S[:, ::2, 4]); row = np.unique(np.round(np.linspace(0, steps-1, rows)).astype(int)); rows = len(row); chosen = np.sort(np.random.default_rng(5).permutation(n)[:lead])
         many = int(np.clip(round(n/lead), 1, 16)) if n > 6 else 1; near = chosen[:, None]
         if many > 1:                                                     # it runs down the middle of them, and a stray hair does not lead
-            mark = np.concatenate((mid[:, 0], mid[:, steps//2], mid[:, -1]), 1); tree = cKDTree(mark); far = tree.query(mark, 6, workers=-1)[0][:, 5]; tame = np.flatnonzero(far <= np.quantile(far, .9)); chosen = np.sort(np.random.default_rng(5).permutation(tame)[:lead]); near = tree.query(mark[chosen], many, workers=-1)[1]; lead = len(chosen)
+            mark = np.concatenate((mid[:, 0], mid[:, steps//2], mid[:, -1]), 1); tree = cKDTree(mark); far = tree.query(mark, 6, workers=hands())[0][:, 5]; tame = np.flatnonzero(far <= np.quantile(far, .9)); chosen = np.sort(np.random.default_rng(5).permutation(tame)[:lead]); near = tree.query(mark[chosen], many, workers=hands())[1]; lead = len(chosen)
         q = mid[near[:, :5]].mean(1)[:, row]; way = unit(np.gradient(q, axis=1)); out_, deep = outward(q, body, mid); out_ = unit(out_-way*(out_*way).sum(2, keepdims=True)); side = np.cross(way, out_); h = (half[chosen][:, row]*min((n/lead)**.96, 40)*(np.r_[.35, .8, np.ones(rows)][:rows] if many > 1 else 1))[..., None]; round_ = .3*side*(lead < n)
         V = np.stack((q-side*h, q+side*h), 2).reshape(-1, 3); N = unit(np.stack((out_-round_, out_+round_), 2)).reshape(-1, 3); base = np.arange(lead)[:, None]*2*rows+np.arange(rows-1)*2; f = np.stack((base, base+1, base+3, base, base+3, base+2), -1).reshape(-1, 3)
         # Each strand has a few columns of the picture, one for every strand it stands for, from root to tip.
@@ -157,9 +157,9 @@ def outward(q, body, mid):
     """Which way is out at places along some strands: off the body where they lie on it, and away from the thick
     of the hair where they hang. Also how open each place is to the light, from 0 deep inside to 1."""
     cell = np.unique(np.round(mid.reshape(-1, 3)[::3]/.004).astype(int), axis=0)*.004; at = q.reshape(-1, 3); tree = cKDTree(cell); cell = np.r_[cell, [[0, 0, 0]]]; mean, far = np.empty_like(at), np.empty(len(at))
-    for k in range(0, len(at), 200000): d, i = tree.query(at[k:k+200000], 160, distance_upper_bound=.028, workers=-1); have = np.isfinite(d); mean[k:k+200000] = (cell[i]*have[..., None]).sum(1)/np.maximum(have.sum(1), 1)[:, None]; far[k:k+200000] = np.where(have, d, 0).max(1)
+    for k in range(0, len(at), 200000): d, i = tree.query(at[k:k+200000], 160, distance_upper_bound=.028, workers=hands()); have = np.isfinite(d); mean[k:k+200000] = (cell[i]*have[..., None]).sum(1)/np.maximum(have.sum(1), 1)[:, None]; far[k:k+200000] = np.where(have, d, 0).max(1)
     out = unit(at-mean); deep = ease(.0, .45, np.linalg.norm(at-mean, axis=1)/np.maximum(far, 1e-6))
-    if body is not None: p, n = body; d, i = cKDTree(p).query(at, workers=-1); on = np.exp(-(d/.018)**2)[:, None]; out = unit(n[i])*(on+.02)+out*(1-on)
+    if body is not None: p, n = body; d, i = cKDTree(p).query(at, workers=hands()); on = np.exp(-(d/.018)**2)[:, None]; out = unit(n[i])*(on+.02)+out*(1-on)
     out = out.reshape(q.shape)
     for _ in range(3): out[:, 1:-1] = .5*out[:, 1:-1]+.25*(out[:, 2:]+out[:, :-2])
     return unit(out), deep.reshape(q.shape[:2])

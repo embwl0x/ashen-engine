@@ -8,6 +8,7 @@ import numpy as np
 from scipy.optimize import least_squares
 from scipy.spatial.transform import Rotation
 
+from . import crew
 from .threads import batches, together
 
 MIRROR = np.array([-1., 1, 1])
@@ -194,7 +195,7 @@ class Mover:
 def lay(view, px, head, middle, lift):
     """Lay pixels on a round thing: where the line of sight first comes within `lift` of it, or passes it closest."""
     from scipy.spatial import cKDTree
-    v = head-middle; far = np.linalg.norm(v, axis=1); tree = cKDTree(v/far[:, None]); a, s = view.line(px); t = np.arange(-24, 24, .1); p = a[:, None]+s[:, None]*t[None, :, None]-middle; d = np.linalg.norm(p, axis=2); e, i = tree.query((p/d[..., None]).reshape(-1, 3), 4, workers=-1)
+    v = head-middle; far = np.linalg.norm(v, axis=1); tree = cKDTree(v/far[:, None]); a, s = view.line(px); t = np.arange(-24, 24, .1); p = a[:, None]+s[:, None]*t[None, :, None]-middle; d = np.linalg.norm(p, axis=2); e, i = tree.query((p/d[..., None]).reshape(-1, 3), 4, workers=crew.hands())
     over = d-((far[i]/(e+.02)).sum(1)/(1/(e+.02)).sum(1)).reshape(d.shape)-np.asarray(lift, float)[:, None]; hit = over <= 0; k = np.where(hit.any(1), hit.argmax(1), over.argmin(1)); return p[np.arange(len(k)), k]+middle
 
 
@@ -287,10 +288,10 @@ def colours(pictures, views, parts, shape, marks, mid, wide, lead, flat=(), know
         t = np.minimum(sure[n]*1.15, 1); c = sum_[n]/np.maximum(held[n], 1e-9)[:, None]; k = np.flatnonzero(t > .6)
         if len(k) < 50: continue
         if n == lead or whole and not -11.9 < parts[n][3] < -10.9:       # the side no picture shows borrows from its twin
-            need = np.flatnonzero(t < .6); need = need if whole else need[np.linalg.norm(rest[n][need]-mid, axis=1) < wide]; gap, i = cKDTree(p[k]*MIRROR).query(p[need], workers=-1); b = ease(1.5-gap/(1. if whole else .012*wide))*ease(1-t[need]/.6); c[need] = c[need]*(1-b[:, None])+c[k[i]]*b[:, None]; t[need] = np.maximum(t[need], b)
+            need = np.flatnonzero(t < .6); need = need if whole else need[np.linalg.norm(rest[n][need]-mid, axis=1) < wide]; gap, i = cKDTree(p[k]*MIRROR).query(p[need], workers=crew.hands()); b = ease(1.5-gap/(1. if whole else .012*wide))*ease(1-t[need]/.6); c[need] = c[need]*(1-b[:, None])+c[k[i]]*b[:, None]; t[need] = np.maximum(t[need], b)
         if n == lead and not whole:                                      # behind glasses, and past the last named place, a picture tells little: there skin is as it is beside it
             open_ = np.flatnonzero((t > .6) & (vague < .02) & ~behind); need = np.flatnonzero(((behind & (t < .9)) | (vague > .02)) & (np.linalg.norm(rest[n]-mid, axis=1) < wide))
-            if len(open_) > 500 and len(need): open_ = open_[np.random.default_rng(0).permutation(len(open_))[:60000]]; gap, i = cKDTree(rest[n][open_]).query(rest[n][need], k=48, workers=-1); g = np.exp(-.5*((gap-gap[:, :1])/(.035*wide))**2); g /= g.sum(1, keepdims=True); by = np.einsum("nk,nkj->nj", g, c[open_][i]); b = ease(1.5-gap[:, 0]/(.16*wide))*np.where(behind[need], 1-ease((t[need]-.5)/.4), ease((vague[need]-.02)/.06)); c[need] = c[need]*(1-b[:, None])+by*b[:, None]; t[need] = np.maximum(t[need], b)
+            if len(open_) > 500 and len(need): open_ = open_[np.random.default_rng(0).permutation(len(open_))[:60000]]; gap, i = cKDTree(rest[n][open_]).query(rest[n][need], k=48, workers=crew.hands()); g = np.exp(-.5*((gap-gap[:, :1])/(.035*wide))**2); g /= g.sum(1, keepdims=True); by = np.einsum("nk,nkj->nj", g, c[open_][i]); b = ease(1.5-gap[:, 0]/(.16*wide))*np.where(behind[need], 1-ease((t[need]-.5)/.4), ease((vague[need]-.02)/.06)); c[need] = c[need]*(1-b[:, None])+by*b[:, None]; t[need] = np.maximum(t[need], b)
         y = bright_(own); usual_ = np.median(c[k], 0)
         if -11.9 < parts[n][3] < -10.9: c = c*np.clip(y/max(np.median(y), 1e-3), .4, 2.2)[:, None].astype("f4")      # a strand is finer than any picture: it keeps its own streak
         if whole: zs = np.linspace(p[:, 2].min(), p[:, 2].max(), 16); g = np.exp(-.5*((p[k, 2][:, None]-zs)/4)**2)+1e-6; few = .02*len(k); usual_ = (g.T @ c[k]+few*usual_)/(g.sum(0)[:, None]+few); usual_ = np.stack([np.interp(p[:, 2], zs, usual_[:, j]) for j in range(3)], 1)

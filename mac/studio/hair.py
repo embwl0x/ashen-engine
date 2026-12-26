@@ -8,6 +8,7 @@ import numpy as np
 from scipy.spatial import cKDTree
 
 from .clay import smooth_line
+from .crew import hands
 from .sculpt import Figure, norm, pigment, xyz
 from .threads import batches, together
 EYES = 156.8                                                              # how high the pupils are
@@ -64,7 +65,7 @@ def fur(clay, mesh, part, color=None, *, length=2., lie=(0, 1, -.35), count=None
     if count*(1+2*ribs)*7>ROOM:
         raise ValueError(f"The coat exceeds room for {ROOM} points. Give fewer roots or a wider strand, for example count 12000 and width .05")
     r, n = scatter(mesh, count, rng); K = 7; u = np.linspace(0, 1, K)[None, :, None]; lie = np.asarray(lie, float); way = norm(lie-(n @ lie)[:, None]*n+rng.normal(0, spread*.5, (count, 3)))
-    clump = r[rng.integers(0, count, max(1, count//14))]; near = clump[cKDTree(clump).query(r, workers=-1)[1]]-r; long = length*rng.uniform(.65, 1.1, (count, 1, 1))
+    clump = r[rng.integers(0, count, max(1, count//14))]; near = clump[cKDTree(clump).query(r, workers=hands())[1]]-r; long = length*rng.uniform(.65, 1.1, (count, 1, 1))
     if bare: long *= np.clip(bare(r)/(1.05*length), .72 if vane else .1, 1)[:,None,None]
     path = r[:, None]+long*(way[:, None]*(.80*u+.12*u*u)+n[:, None]*(.52*u-.34*u*u))+near[:, None]*(.08 if vane else .45)*u**1.5
     if curl: a = np.cross(way, n); turn = 6.283*u*curl+rng.uniform(0, 6.283, (count, 1, 1)); path = path+(a[:, None]*np.sin(turn)+n[:, None]*np.cos(turn))*u*length*.12
