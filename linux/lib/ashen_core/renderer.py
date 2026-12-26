@@ -2020,7 +2020,12 @@ class Renderer:
                 pixels = np.frombuffer(image.read(), image.dtype).reshape(self.height,self.width,4)
                 x,y = ((np.arange(n)+.5)*size//n for n,size in ((32,self.width),(18,self.height)))
                 luma = pixels[y.astype(int)[:,None],x.astype(int),:3] @ [.2126,.7152,.0722]
-                self._gain = np.clip((.12/np.exp2(np.log2(luma.clip(.002,5)).mean()))**.64,.38,4)
+                weight = np.exp2(-15*((x/self.width-.5)**2+(y[:,None]/self.height-.46)**2))
+                if not self.depth.samples:
+                    depth = np.frombuffer(self.depth.read(), "f4").reshape(self.height,self.width)
+                    weight[depth[y.astype(int)[:,None],x.astype(int)] >= 1] *= .06
+                average = np.exp2(np.average(np.log2(luma.clip(.006,2)),weights=weight))
+                self._gain = np.clip((.15/average)**.68,.34,3.2)
             main[18,3] *= self._gain
             self.view_buffer.write(main.tobytes())
         if hasattr(self, "glow"):

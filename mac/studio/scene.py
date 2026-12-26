@@ -105,20 +105,23 @@ def daylight(light):
     moon = z < -.12
     mass = 1/math.sqrt(max(0.,-z if moon else z)**2+.002)
     beam = np.exp(-mass*(np.array([.062,.129,.265])+.12*haze))
-    power = .025*(1-rise(-.22,-.12)) if moon else 4.5*rise(-.01,.012)
+    power = .038*(1-rise(-.22,-.12)) if moon else 4.5*rise(-.01,.012)
     light["direction"] = tuple(-way if moon else way)
     light.setdefault("power",power*max(beam)*(1-.98*cloud**3))
-    light.setdefault("color",tuple(beam/max(beam)))
+    # Adapt to the light on an open grey card. Leave some of the long evening path warm.
+    white = np.exp(np.array([0,.045,.119])*min(mass,4.))
+    light.setdefault("color",tuple(white*beam/max(beam)))
     day = rise(-.105,.22)**.72
     gold = rise(-.14,-.02)*(1-rise(.0,.36))
-    night = np.array([.0016,.003,.007])
-    zenith = night + day*np.array([.082,.235,.59]) + gold*np.array([.03,.039,.088])
-    horizon = 3*night + day*np.array([.78,1.01,1.31]) + gold*np.array([.66,.19,.054])
-    grey = .56*haze+.42*cloud
+    night = np.array([.0015,.003,.006])
+    zenith = night + day*np.array([.075,.218,.52]) + gold*np.array([.006,.03,.105])
+    horizon = 2*night + day*np.array([1.14,1.32,1.47]) + gold*np.array([1.18,.38,.095])
+    grey = .35*haze+.42*cloud
     light.setdefault("zenith",tuple(((1-grey)*zenith+grey*.48*horizon)**(1/2.2)))
     light.setdefault("horizon",tuple(horizon**(1/2.2)))
     light.setdefault("stars",.68*(1-rise(-.19,-.045))*(1-cloud))
-    light.setdefault("fog",.000085+.00165*haze**1.55)
+    # A black target against the horizon retains 2% contrast at the visibility limit.
+    light.setdefault("fog",.000049+.00072*haze*haze)
     return 1+haze
 
 

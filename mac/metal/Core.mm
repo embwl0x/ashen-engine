@@ -168,6 +168,8 @@ struct CoreRenderer {
     Texture scaled, indirect, indirectMS, combined;
     id<MTLComputePipelineState> filter, integrate, highlights, marks;
     Texture average, glow, reflectance, reflectanceMS, incoming, across;
+    Texture priorLight, priorFace, nextFace;
+    Buffer priorView;
     unsigned spacing = 1;
     Pipeline daySky;
     id<MTLComputePipelineState> gather, meter;
@@ -204,9 +206,9 @@ struct CoreRenderer {
     static constexpr long inFlight = 8;
 
     Texture texture(MTLPixelFormat format, NSUInteger w, NSUInteger h, NSUInteger count = 1,
-                    bool transient = false, MTLTextureUsage extra = MTLTextureUsageUnknown) {
+                    bool transient = false, MTLTextureUsage extra = MTLTextureUsageUnknown, bool mips = false) {
         auto desc = [MTLTextureDescriptor texture2DDescriptorWithPixelFormat:format
-                                                                    width:w height:h mipmapped:NO];
+                                                                    width:w height:h mipmapped:mips];
         if (count > 1) {
             desc.textureType = MTLTextureType2DMultisample;
             desc.sampleCount = count;
@@ -1233,6 +1235,10 @@ struct CoreRenderer {
         if (grid) {
             [e setBytes:grid length:4*sizeof(unsigned) atIndex:0];
             [e setTexture:reflectance atIndex:3];
+            [e setTexture:priorLight atIndex:4];
+            [e setTexture:priorFace atIndex:5];
+            [e setTexture:nextFace atIndex:6];
+            [e setBuffer:priorView ?: viewed(view) offset:0 atIndex:4];
         }
         [e setTexture:grid ? indirect : depth atIndex:0];
         [e setTexture:image atIndex:1];
@@ -1395,6 +1401,7 @@ struct CoreRenderer {
             }
         }
         daylight = view[22*4+3] > 0 && (flags & (Film | Bounce)) && device.supportsRaytracingFromRender && count;
+        if (!daylight) priorView = nil;
         if (daylight && !daySky) {
             if (!indirect) bounceTargets();
             reflectance = texture(MTLPixelFormatRGBA16Float, width, height);
@@ -1402,6 +1409,8 @@ struct CoreRenderer {
             // At Film keep about a draft picture of rays per shutter sample. Cinema takes every pixel.
             spacing = flags & Bounce ? 1 : std::clamp<unsigned>(height/260,1,4);
             incoming = texture(colorFormat,(width+spacing-1)/spacing,(height+spacing-1)/spacing,1,false,MTLTextureUsageShaderWrite);
+            for (auto t : {&priorLight,&priorFace,&nextFace})
+                *t = texture(colorFormat,incoming.width,incoming.height,1,false,MTLTextureUsageShaderWrite);
             across = texture(colorFormat,width,incoming.height,1,false,MTLTextureUsageShaderWrite);
             gather = kernel(@"coreGather");
             daySky = pipeline(@"coreBackground", @"coreSky", colorFormat, samples, anyTag | day);
@@ -1459,23 +1468,28 @@ struct CoreRenderer {
             }
         }
         if (reflected) {
-            if (!mirror) {
+            if (!mirror || (added & solar && mirror.mipmapLevelCount==1)) {
                 // Film settles the jagged edges of a reflection over its samples,
                 // so it can afford every pixel. Single frames stay at half size.
                 const NSUInteger shrink = flags & Accumulate ? 1 : 2;
                 NSUInteger mw = MAX(1ul, width / shrink), mh = MAX(1ul, height / shrink);
                 mirrorSky = samples == 1 ? sky : pipeline(@"coreBackground", @"coreSky", colorFormat, 1);
                 mirrorDepth = texture(depthFormat, mw, mh, 1, true);
-                mirror = texture(colorFormat, mw, mh);
+                mirror = texture(colorFormat,mw,mh,1,false,MTLTextureUsageUnknown,added & solar);
             }
             drawView(cmd, reflected, true);
+            if (added & solar && mirror.mipmapLevelCount>1) {
+                auto blur = [cmd blitCommandEncoder];
+                [blur generateMipmapsForTexture:mirror];
+                [blur endEncoding];
+            }
         }
         drawView(cmd, view, false);
 
         Texture result = color;
         if (daylight) {
             unsigned rank = unsigned(view[19*4+2]);
-            unsigned grid[] = {rank%spacing, (spacing-1-rank%spacing+spacing/2)%spacing, spacing, 0};
+            unsigned grid[] = {rank%spacing, (spacing-1-rank%spacing+spacing/2)%spacing, spacing, unsigned(priorView != nil)};
             drawLight(cmd,view,incoming,grid);
             for (unsigned axis=0; axis<2; ++axis) {
                 grid[3] = axis;
@@ -1490,6 +1504,9 @@ struct CoreRenderer {
                 [e dispatchThreads:MTLSizeMake(width,axis ? height : across.height,1) threadsPerThreadgroup:MTLSizeMake(16,16,1)];
                 [e endEncoding];
             }
+            std::swap(incoming,priorLight);
+            std::swap(nextFace,priorFace);
+            priorView = viewed(view);
             result = combined;
         } else if (filter) {
             auto denoise = [cmd computeCommandEncoder];
@@ -1553,6 +1570,7 @@ struct CoreRenderer {
             [e setBuffer:grade offset:0 atIndex:1];
             [e setBuffer:exposure offset:0 atIndex:2];
             [e setTexture:result atIndex:0];
+            [e setTexture:daylight ? indirect : result atIndex:1];
             [e dispatchThreads:MTLSizeMake(32,1,1) threadsPerThreadgroup:MTLSizeMake(32,1,1)];
             [e endEncoding];
         }
