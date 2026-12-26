@@ -954,22 +954,24 @@ RIGS = dict(
         chest=[[0,-.026,.083,.07,.061],[0,-.073,.086,.077,.064],[0,-.127,.079,.057,.049]],
         head=[[0,-.093,.065,.05],[0,-.155,.076,.059,.041],[0,-.194,.076,.037,.025]],
         **pair("jaw",[[.031,-.156,.066,.019],[.046,-.211,.078,.014],[.013,-.25,.084,.002]],color="#181719"),
-        **pair("eye",[[.044,-.158,.085,.016],[.063,-.166,.089,.014]],eye="#512e1c"),
+        **pair("eye",[[.044,-.158,.085,.016],[.063,-.166,.089,.014]],eye="#241713",lid=False),
+        seam=dict(color="#0a0d0c",join=False,path=[[0,.172,.1,.002],[0,.12,.15,.0035],[0,.053,.158,.0035],[0,-.05,.147,.002]]),
         **pair("feel",[[.044,-.184,.087,.007],[.086,-.205,.15,.004],[.111,-.277,.18,.007]],swing=[20,0,9]),
         **pair("fore",[[.048,-.089,.067,.014],[.104,-.156,.092,.009],[.148,-.19,.008,.006]],foot="claw"),
         **pair("middle",[[.054,.003,.068,.015],[.143,-.009,.106,.01],[.196,.004,.008,.006]],foot="claw"),
         **pair("hind",[[.052,.075,.063,.014],[.112,.128,.105,.011],[.157,.199,.008,.006]],foot="claw"))),
-    whale=dict(color="#334756",kg=7500,belly="#999ea5",made=dict(like="leather",across=1.1,wet=.29,color="#59717e",contrast=.41),segments=dict(
+    whale=dict(color="#2f4556",kg=7500,belly="#b4bcc2",coat=False,segments=dict(
         trunk=[[0,3.5,1.7,.127],[0,2.77,1.5,.202,.35],[0,1.67,1.39,.41,.562],[0,.35,1.46,.771,.792],[0,-.95,1.53,.868,.889],[0,-2.14,1.53,.757,.773],[0,-2.94,1.46,.5,.55],[0,-3.44,1.41,.154,.18]],
-        chin=dict(color="#657385",join=True,path=[[0,-.8,1.21,.633,.516],[0,-2.18,1.201,.662,.5],[0,-3.125,1.214,.45,.241],[0,-3.49,1.34,.158,.063]]),
+        chin=dict(color="#a3adb6",join=True,path=[[0,-.8,1.21,.633,.516],[0,-2.18,1.201,.662,.5],[0,-3.125,1.214,.45,.241],[0,-3.49,1.34,.158,.063]]),
         fin=[[0,.53,2.031,.114,.367],[0,.772,2.254,.09,.24],[0,1.113,2.559,.012]],
+        **pair("lip",[[.15,-3.47,1.37,.028],[.51,-2.96,1.34,.032],[.77,-2.15,1.39,.028],[.82,-1.9,1.45,.006]],color="#151c24",join=False),
         **pair("eye",[[.714,-2.028,1.48,.088],[.79,-2.044,1.49,.048]],eye="#583929"),
         **pair("wing",[[.59,-1.41,1.28,.25,.368],[1.15,-.94,.892,.156,.287],[1.775,.154,.538,.024,.078]],swing=[9,9,0],lag=.12),
-        **pair("fluke",[[.001,3.213,1.65,.46,.133],[.618,3.38,1.67,.415,.133],[1.481,3.997,1.81,.037,.013]],swing=[18,0,0],lag=.26))))
+        **pair("fluke",[[.001,3.213,1.65,.09,.5],[.618,3.38,1.67,.07,.44],[1.481,3.997,1.81,.015,.04]],swing=[18,0,0],lag=.26))))
 
 
 PADS = dict(sole=dict(toes=1,length=2,width=1.12),toes=dict(toes=4,length=2.25,width=1.45,nail=.33),
-            hoof=dict(toes=1,length=.7,width=1.6,wall=1.2,color="#332b27"),claw=dict(toes=3,length=5,width=2.7,nail=1.6))
+            hoof=dict(toes=1,length=.7,width=1.6,wall=1.2,color="#332b27"),claw=dict(toes=3,length=5,width=3.4,thick=.5,nail=1.6))
 PACES = dict(walk=dict(duty=.63,stride=1.14,offset=.23,bounce=.026),
              trot=dict(duty=.48,stride=1.62,offset=.5,bounce=.057),
              gallop=dict(duty=.32,stride=2.26,offset=.55,pair=.16,bounce=.091),
@@ -1121,7 +1123,7 @@ def hide(text,color,detail):
             # Lids overlap the ball above and below, so it looks out of the head and is not stuck on it.
             up = norm([0,0,1]-way*way[2])
             a = np.linspace(0,np.pi,17)
-            for lift in (.55,-.72):
+            for lift in (.55,-.72) if row.get("lid",True) else ():
                 x,z = np.cos(a),lift*np.sin(a)
                 lid = np.outer(x,np.cross(up,way))+np.outer(z,up)+np.outer(np.sqrt(np.maximum(0,1.08-x*x-z*z)),way)
                 f.tube(p[-1]+(lid-way)*r[-1,0]*.93,np.outer(.11+.11*np.sin(a),[1,1])*r[-1,0],
@@ -1141,14 +1143,13 @@ def hide(text,color,detail):
         v,no,s,t = f.parts[-1]
         link = np.repeat(a,len(v)//len(a))
         # The back takes the darker guard hairs, the belly the softer undercoat.
-        s[:,:3] *= (.94-.26*no[:,2:3]+.085*np.cos((v[:,1:2]*2+v[:,2:])*17/h))
+        s[:,:3] *= .94-.26*no[:,2:3]
         if "belly" in base and "color" not in row:
             s[:,:3] += (pigment(base["belly"])-s[:,:3])*np.clip(-2.4*no[:,2:3]-.59,0,1)
         s[:,3:5] *= 1000
-        if coat:
-            # No pelt is one colour. Patches a few hand widths across, then flecks.
-            q = v/h
-            s[:,:3] *= (1+.09*np.sin(q@[9,4,7]+2*np.sin(q@[3,11,5]))+.06*np.sin(q@[31,19,23]+3*np.sin(q@[17,29,13])))[:,None]
+        # No hide is one colour. Patches a few hand widths across, then flecks.
+        q = v/h
+        s[:,:3] *= (1+.09*np.sin(q@[9,4,7]+2*np.sin(q@[3,11,5]))+.06*np.sin(q@[31,19,23]+3*np.sin(q@[17,29,13])))[:,None]
         links.append(first+link)
         inside = row.get("join","color" not in row and not row.get("flap") and not row.get("swing") and r.max()>.09*h and r.min()>.028*h)
         if inside: joined.append((row,len(f.parts)-1))
@@ -1189,7 +1190,9 @@ def hide(text,color,detail):
                 d = length*(1-.23*abs(x))
                 tip = end+[x*span,-d,-.4*z]
                 f.tube([end+[0,.45*z,0],end+[x*span*.57,-.49*d,-.16*z],tip,tip+[0,-.41*z,0]],
-                       [[span*.54,z*.9],[1.17*span/toes,z*.84],[span/toes,.56*z],[.001,.001]],dye,LEATHER,12)
+                       
+                       np.array([[span*.54,z*.9],[1.17*span/toes,z*.84],[span/toes,.56*z],[.001,.001]])*[[1,1],*[[foot.get("thick",1)]*2]*3],dye,kind if made else LEATHER,12)
+                if made: f.parts[-1][2][:,3:5] *= 1000
                 links.append(np.full(len(f.parts[-1][0]),first+n-1))
                 if nail:=foot.get("nail"):
                     f.tube([tip,tip+[x*z,-z*nail,-.46*z]],[.21*z,.024*z],dye*.12,LEATHER,8)
