@@ -394,7 +394,7 @@ class Pieces:
         for piece in divide(parts,count,breaking,rng,wrapped):
             store(piece)
 
-    def cracks(self,scene,t):
+    def cracks(self,scene,t,pane):
         """Before a pane opens, let light catch the rims of its future shards, outwards from the hit."""
         from .scene import Surface
         normal = self.glass
@@ -419,9 +419,13 @@ class Pieces:
             n = np.where(((a-self.hit) @ normal>0)[:,None],normal,-normal)
             w = unit(np.cross(n,b-a))*width[seen,None]
             p = np.stack((a-w,a+w,b),1)+.0002*self.span*n[:,None]
-            scene.add(Mesh(p.reshape(-1,3),np.repeat(n,3,0)),Surface("#a3daea",.23,.54,emission=.3),casts_shadow=False)
+            lines = scene.add(Mesh(p.reshape(-1,3),np.repeat(n,3,0)),Surface("#a3daea",.23,.54,emission=.3),casts_shadow=False)
+            old = self.matrices[0][0]
+            lines.transform = pane.transform @ np.linalg.inv(old[:,:3])
+            lines.position = pane.position-lines.transform @ old[:,3]
+            lines.owner = pane.owner
 
-    def prepare(self, schedule, floor, rng):
+    def prepare(self, schedule, floor, rng, previous, dt):
         start,seats,at,_ = schedule
         low,high = np.array([p.min(0) for p in self.pieces]),np.array([p.max(0) for p in self.pieces])
         for parts in self.draw:
@@ -446,16 +450,19 @@ class Pieces:
         r = np.linalg.norm(d,axis=1)/self.span
         near = np.exp(-r/.28)
         self.floor = floor
+        # A millimetre chip would hop right out of the picture on a full-sized bounce.
+        self.scale = min(1.,np.sqrt(self.span/.15))
         if self.glass is not None:
-            self.when = at+(r-r.min())/11.5
+            self.when = at+(r-r.min())*self.scale/11.5
             self.vel = self.glass*((.45+2.45*near)*rng.uniform(.8,1.25,n))[:,None]+unit(d)*((.22+1.35*near)*rng.uniform(.75,1.25,n))[:,None]
             self.vel[:,2] += .15*near
+            self.vel *= self.scale
             self.floor = floor+np.arange(n)*self.span*.000006
             self.axis = unit(np.cross(self.glass,unit(d))+rng.normal(0,.48,c.shape))
             self.speed = (2.6+7.5*near)*rng.uniform(.7,1.35,n)
             self.gravity = 9.81
         else:
-            self.when = at+(r-r.min())*.32
+            self.when = at+(r-r.min())*.32*self.scale
             size = self.span
             self.gravity = max(12.,size*5.3)
             power = np.sqrt(size*self.gravity)*.32
@@ -466,6 +473,17 @@ class Pieces:
                 middle = (high.max(0)+low.min(0))*.5
                 self.vel[:,:2] += unit(c[:,:2]-middle[:2])*(.57*power)
             self.speed = rng.uniform(1.8,5.6,n)
+        self.speed /= self.scale
+        # Carry each centre along at the velocity it had just before the blow, even inside a turning group.
+        self.at,self.carry = at,np.zeros_like(c)
+        for parts,ms,old in zip(self.draw,self.matrices,previous):
+            if not parts or ms.shape!=old.shape or np.array_equal(ms,old):
+                continue
+            i,k = np.array([q[:2] for q in parts]).T
+            local = np.linalg.solve(ms[k,:,:3],(c[i]-ms[k,:,3])[:,:,None])
+            delta = ms[k]-old[k]
+            self.carry[i] = ((delta[:,:,:3] @ local)[:,:,0]+delta[:,:,3])/dt
+        self.vel += self.carry
         # Find the first contact with the ground on the falling part of the arc.
         self.hulls,faces = [],[]
         for p,m in zip(self.pieces,c):
@@ -482,10 +500,11 @@ class Pieces:
             self.hulls.append(p)
         vz = self.vel[:,2]
         a = np.maximum(0,vz/self.gravity)
-        b = a+np.sqrt(np.maximum(0,2*(c[:,2]-floor)/self.gravity)+a*a)
+        height = c[:,2]+self.carry[:,2]*(self.when-at)
+        b = a+np.sqrt(np.maximum(0,2*(height-floor)/self.gravity)+a*a)
         for _ in range(14):
             t = (a+b)*.5
-            z = c[:,2]+vz*t-.5*self.gravity*t*t
+            z = height+vz*t-.5*self.gravity*t*t
             up = z>self.bottom(turns(self.axis,t*self.speed))
             a,b = np.where(up,t,a),np.where(up,b,t)
         self.land = self.when+b
@@ -497,7 +516,7 @@ class Pieces:
             else:
                 score = area*(1.1-normals @ M[2])**4
                 rest.append(normals[score.argmax()])
-        self.hop = np.clip((self.gravity*b-vz)*.32/self.gravity,.13,.26)
+        self.hop = np.clip((self.gravity*b-vz)*.32/self.gravity,.13*self.scale,.26*self.scale)
         down = (turns(self.axis,(b+.5*self.hop)*self.speed) @ unit(np.array(rest))[:,:,None])[:,:,0]
         self.tip = unit(np.cross(down,[0,0,-1]))
         self.angle = np.arccos(np.clip(-down[:,2],-1,1))
@@ -523,10 +542,11 @@ class Pieces:
         u = np.minimum(1,after/self.hop)
         spin = fly+self.hop*u*(1-.5*u)
         M = turns(self.tip,self.angle*u*u*(3-2*u)) @ turns(self.axis,self.speed*spin)
-        shift = self.vel*(fly+.095*(1-np.exp(-6*after)))[:,None]
+        drift = self.carry*(np.minimum(t,self.when)-self.at)[:,None]
+        shift = drift+self.vel*(fly+.095*self.scale*(1-np.exp(-6*after/self.scale)))[:,None]
         base = self.bottom(M)-self.center[:,2]
         shift[:,2] = np.where(after>0,base+.5*self.gravity*self.hop**2*u*(1-u),
-                              np.maximum(base,self.vel[:,2]*fly-.5*self.gravity*fly**2))
+                              np.maximum(base,drift[:,2]+self.vel[:,2]*fly-.5*self.gravity*fly**2))
         return shift,M
 
     def place(self,scene,indices,building,camera):
@@ -609,13 +629,21 @@ def prepare(shot,key,schedule,building):
         low = np.min([p.min(0) for p in plan.pieces],0)
         high = np.max([p.max(0) for p in plan.pieces],0)
         floor = min(0.,low[2])
+        # A support that has just broken, or has yet to arrive, cannot catch these pieces.
+        absent = {i for group,(_,ends,blow,_) in scene.actions.values()
+                  if (ends and time<ends[-1]) or (blow is not None and time>=blow) for i in group}
         for i,o in enumerate(scene.objects):
-            if i not in indices and not hasattr(o,"records"):
+            if i not in absent and i not in indices and not hasattr(o,"records"):
                 p = corners(o.mesh) @ o.transform.T+o.position
                 a,b = p.min(0),p.max(0)
                 if b[2]<=low[2]+1e-5 and (b[:2]>=low[:2]).all() and (a[:2]<=high[:2]).all():
                     floor = max(floor,b[2])
-        plan.prepare((start,seats if building else [],at,hit),floor,rng)
+        previous,dt = [],min(time,1/240)
+        if not building and dt>0:
+            before,_ = shot.frame(time-dt,raw=True)
+            if key in before.actions:
+                previous = [matrices(before.objects[i]) for i in before.actions[key][0]]
+        plan.prepare((start,seats if building else [],at,hit),floor,rng,previous,dt)
         shot.pieces[token] = plan
     return shot.pieces[token]
 
@@ -627,7 +655,7 @@ def apply(shot,scene,camera):
         if building or at is not None and scene.surface_time>=at:
             prepare(shot,key,schedule,building).place(scene,indices,building,camera)
         elif at is not None and at-scene.surface_time<.14 and len(indices)==1 and scene.objects[indices[0]].material.transmission>.2:
-            prepare(shot,key,schedule,False).cracks(scene,scene.surface_time-at)
+            prepare(shot,key,schedule,False).cracks(scene,scene.surface_time-at,scene.objects[indices[0]])
 
 
 def impacts(shot,seconds,actions):
