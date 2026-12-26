@@ -41,45 +41,58 @@ def comb(w,m,j,add):
     if not trim or not (length or hair.get("bun") or hair.get("locks")): return
     if not hair.get("density",1): return
     if hair.get("braid"): length = 8
+    if trim<20: length = min(length,7)
     curl = max(0,hair["curl"])
     if j>=2:
         # Once a lock is less than a pixel wide, draw its fall from the same hairline.
-        a = np.linspace(-np.pi,np.pi,19 if j==2 else 9)
+        a = np.linspace(-np.pi,np.pi,25 if j==2 else 9)
         u = np.linspace(0,1,9 if j==2 else 5)[:,None]
         bottom = np.interp(abs(np.degrees(a)),human.LINE[:,0],human.LINE[:,1])
         bottom += human.retreat(np.column_stack((7*np.sin(a),-9*np.cos(a),bottom)),hair.get("hairline",0),hair["recession"])
-        bottom -= max(0,length-9)*human.smooth_(.74,1.84,abs(a))
+        bottom -= max(0,length-10)*human.smooth_(.74,1.84,abs(a))*(.87+.12*np.cos(9*a))
+        bottom += np.sin(11*a)
         z = (1-u)*bottom+u*(12+curl)
         r = np.sqrt(np.maximum(.0001,1-(np.maximum(z-3,0)/(9.1+curl))**2))
+        r *= 1+.06*np.sin(9*a+.23*z)*(1-u)-.22*np.clip(-z/13,0,1)
         p = np.stack((r*(7.7+curl)*np.sin(a),.7-r*(10+curl)*np.cos(a),np.minimum(z,trim)+human.EYES),2)
         return add(features.skull(p.reshape(-1,3),m),indices(*p.shape[:2]),hair["tone"],2,-3)
     opts = {k:hair[k] for k in ("volume","sweep","ponytail","bun","loose","locks","streaks","hairline","recession") if k in hair}
     opts.update(length=length,part=hair.get("part",-1.9),wave=hair.get("wave",curl*1.38),pitch=14/(1+3*curl**3))
-    count,step = ((8100,2),(1320,5))[j]
-    p,n,s = grown(count=count,guides=(390,150)[j],seed=w["seed"],**opts)
+    count,step = ((4800,2),(490,5))[j]
+    p,n,s = grown(count=count,guides=(270,86)[j],seed=w["seed"],**opts)
     rings = np.unique(np.r_[np.arange(0,26,step),25])
     take = np.arange(len(p)).reshape(-1,26,2)[:,rings].ravel()
     p,n,s = p[take],n[take],s[take]
     p = features.skull(p*100,m)*.01
-    p[:,2] = np.minimum(p[:,2],(human.EYES+trim)*.01)
+    # Draw the ends back towards the nape. Neighbouring strands bend in the same lock.
+    x,y,z = p.T
+    fall = np.clip((1.57-z)/.125,0,1)
+    if not any(k in opts for k in ("bun","ponytail","locks")):
+        a = np.arctan2(x,y)
+        x *= 1-fall*(.33+.062*np.sin(14*a+28*z))
+        y -= fall*np.maximum(0,y-.096)*.55
+        z += fall*.013*np.sin(13*a)
+    if trim<20:
+        p[:,:2] *= 1-.24*np.clip((z-1.56)/.05,0,1)[:,None]
+        z[:] = np.minimum(z,(human.EYES+trim)*.01)
     if hair.get("shaved"): p[:,2] += np.maximum(0,1.54-p[:,2])*hair["shaved"]
     # Preserve coverage as adjacent strands become one broad ribbon.
-    wider = (.96,2.1)[j]*hair.get("thickness",1)*hair.get("density",1)
+    wider = (.95,3.85)[j]*hair.get("thickness",1)*hair.get("density",1)
     side = norm(np.cross(n,np.where(abs(n[:,2:])<.95,[0,0,1],[0,1,0])))
     p += side*s[:,4:5]*(wider-1)
     s[:,4] *= wider
-    # Wind lifts the loose ends, leaving roots and the part alone.
-    wind = np.asarray(w.get("wind",[0,0]))
-    p[:,:2] += .026*wind*np.clip((1.54-p[:,2:])/ .18,0,1)**2
+    s[:,3] *= np.clip((1.55-z)/.17,0,1)
     if w["age"]<17: p += (p-[0,0,1.48])*(.36*min(1,(17-w["age"])/14))
     grey = np.random.default_rng(w["seed"]).random(len(take)//(2*len(rings)))<hair["grey"]
     strands = np.where(grey.repeat(len(rings)*2)[:,None],[.32,.31,.29],hair["ink"])
     # A ribbon covers a bundle. Mix silver through it before the bundle becomes a pixel.
     s[:,:3] *= (.32*strands+.68*np.array(hair["tone"]))/.3
-    s[:,5] = -11.4
+    s[:,5] = -11.45
     t = indices(len(rings),2,strips=len(p)//(len(rings)*2)).astype("u4")
     for q in (p,n,s,t): q.flags.writeable = False
-    return Figure(p,n,s,t)
+    f = Figure(p,n,s,t)
+    f.wind = w.get("wind",[0,0])
+    return f
 
 
 def face(w,m,j,add):
@@ -145,7 +158,7 @@ def face(w,m,j,add):
                 color=pigment(m["eyes"]),gaze=(-sign*1.1,-2),steps=(32,14)[j])
             # Lids change their opening, the cornea stays round and tangent to them.
             pole = at+[0,-1.32,0]
-            add(a+shape(pole[None])[0]-pole,d,c[:,:3],2,-10,c[:,3:5],b)
+            add(a+shape(pole[None])[0]-pole,d,c[:,:3],2,-10.2,c[:,3:5],b)
         for name in ("lashes","brows"):
             a = kept(name)
             wide = m["brow"] if name=="brows" else 1-.28*male
@@ -155,8 +168,9 @@ def face(w,m,j,add):
                 corners = indices(5,2,strips=len(a)//10)
             else: corners = kept(name+"T")
             at = a[:,:3].copy()
-            if name=="brows": at[:,2] += .28*(wide-1)*(at[:,2]-human.EYES-1.65)
+            if name=="brows":
+                at[:,2] += np.interp(abs(at[:,0]),[1.4,3.8,5.4],[.47,-.12,.2])+.23*(wide-1)*(at[:,2]-human.EYES-1.65)
             add(shape(at),corners,a[:,6:9]*np.minimum([.070,.046,.036],hair["tone"]),2,-11.4,a[:,9:11]*[1,wide*(1+2*j)],a[:,3:6])
         if length:=hair.get("beard") or (.065 if hair["stubble"]>.25 and j==0 else 0):
-            f = human.beard(None,(p,n,None,t),color,length=length,count=int(3700*beard),seed=w["seed"])
+            f = human.beard(None,(p,n,None,t),color,length=length,count=int((2400,360)[j]*beard),seed=w["seed"])
             add(f.positions*100,f.corners,f.surface[:,:3],2,-11.4,f.surface[:,3:5]*[1,3 if length>.2 else 1.1],f.normals)

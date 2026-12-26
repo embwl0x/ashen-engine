@@ -363,8 +363,8 @@ class Crowd:
                 off = np.sqrt(np.maximum(0,dist**2-ahead**2))*np.cos(half)-ahead*np.sin(half)>r*scale
                 return np.where(off,0,focal/dist)
             return focal/dist
-        body = np.searchsorted([-780,-375,-130],-dots(.96,1.19))
-        return np.stack((body,np.searchsorted([-865,-313,-108],-dots(1.55,.42))))
+        body = np.searchsorted([-1000,-478,-142],-dots(.96,1.19))
+        return np.stack((body,np.searchsorted([-1280,-370,-118],-dots(1.55,.42))))
 
     def draw(self,t,name,eye,R,T,target,shadow=True,tag=0,city=False,fov=45,pixels=1080,aim=None,lens=None):
         start,turn,lap = self.places(t,R,T,target)
@@ -454,6 +454,7 @@ class Crowd:
                     piece.records[:,30] = -11
                     piece.known_as += ".hair"
                     piece.mesh = hair
+                    piece.records[:,32:] = [*hair.wind,.011*np.sin(2*np.pi*x/len(poses)),.006*np.sin(4*np.pi*x/len(poses))]
                     a = heads[int(j)%len(heads)]*(1-u)+heads[(int(j)+1)%len(heads)]*u
                     if spin is not None:
                         a[:,3] += (np.eye(3)-spin)@a[:,:3]@[0,.008,1.51]

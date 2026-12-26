@@ -1150,8 +1150,12 @@ vertex CoreVaryings coreGeometry(uint i [[vertex_id]], uint id [[instance_id]],
     at = blown(o,i,at,view);
     if (coreFinish(o,i).z != .5f) albedo *= o.albedo.xyz;
 #endif
-    const float3 stood = at;
     float4 data = s > 0.f ? mix(o.data,o.later->data,s) : o.data;
+#if ASHEN_LIFE == 3
+    float3 lock = coreFinish(o,i);
+    if (lock.z < -11.42f) at.xy += lock.x*lock.x*(data.zw+.019f*data.xy*(1.f+.28f*sin(5.f*view.zenithAndTime.w+at.z*18.f)));
+#endif
+    const float3 stood = at;
 #if ASHEN_GROW
     data.w = o.finish.x;
 #endif
@@ -2556,6 +2560,7 @@ inline float3 living(CoreVaryings in, float3 n, float3 v, float3 p, thread float
     float edge = smoothstep(.93f-w*.5f,1.05f+w*.5f,out); base = mix(iris,white,edge);
     // The lids and lashes keep most of the light off the top of an eye and out of its corners.
     float lidded = 1.f-.70f*smoothstep(-.25f,.70f,uv.y), corner = 1.f-.5f*smoothstep(1.05f,2.2f,abs(uv.x)); base *= mix(mix(1.f,lidded,.6f),.80f*lidded*corner,edge);
+    if (in.finish.z < -10.1f) base *= .72f-.32f*smoothstep(-.6f,.4f,uv.y);
     const int looks = (ASHEN_SOLAR && view.room.x==0.f && view.lamp.w==0.f) || view.shutter.w > 8.f ? 1 : view.shutter.w > 2.f ? 4 : 12;
     float3 all = base*fill*mix(.85f,1.f,edge); float3 bowl = normalize(F-.42f*(X*at.x+Z*at.y));
     for (int j=0; j<looks; ++j) {
@@ -2611,6 +2616,7 @@ inline float3 living(CoreVaryings in, float3 n, float3 v, float3 p, thread float
         s += bellCurve(B.y,m-shift)*exp(-3.65f*cp-3.98f)*(1.f-f)*(1.f-f)*pow(c,float3(.5f*sqrt(saturate(1.f-h*h*ia*ia))/cd));
         f = glance(cd*.5f); s += bellCurve(B.z,m-4.f*shift)*exp(17.f*cp-16.78f)*(1.f-f)*(1.f-f)*f*pow(c,float3(.8f/cd));
         s += .32f*sqrt(c)*c/max(.05f,sqrt(dot(c,float3(.3f,.59f,.11f))))*saturate((dot(facing,l)+1.f)*.25f);   // what bounces on between strands
+        if (in.finish.z < -11.2f) s /= 1.f+s/(.045f+.32f*sqrt(c));
         all += s*a.light*3.1416f/float(looks);
     }
     return all;

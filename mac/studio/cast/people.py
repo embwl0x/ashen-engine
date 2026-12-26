@@ -44,7 +44,7 @@ PATTERN = dict(
     skirt=dict(top=101,length=47,flare=11,color="trousers"),
     dress=dict(length=96,flare=12,ease=1,neck=8,sleeve=0,belt=3,made="silk"),
     coat=dict(length=85,ease=3,flare=8,collar=5,opening=1,buttons=5,pockets=2,made="wool"),
-    jacket=dict(length=55,ease=2,opening=5,collar=3,made="leather"),
+    jacket=dict(length=55,ease=2,opening=5,collar=3,pockets=2,made="leather"),
     suit=dict(length=61,ease=1.7,opening=.6,collar=4,buttons=3,pockets=2,made="wool",color="trousers"),
     hoodie=dict(length=56,ease=2.6,pockets=1,made="knit"),
     work=dict(length=58,ease=2.4,collar=3,opening=.4,buttons=6,pockets=2,made="denim"),

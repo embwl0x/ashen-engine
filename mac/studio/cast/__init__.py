@@ -124,11 +124,11 @@ def awake(v,frames,w):
     f = w["face"]
     mid = np.array([3.12*f["spacing"],-7+.54*(f["orbit"]-1),human.EYES])
     left -= (mid-[3.12,-7,human.EYES])*np.column_stack((np.sign(left[:,0]),np.ones((len(head),2))))
-    lid = (human.blinks(left,1)+human.blinks(left,-1))*(v[head,12]!=-10)
+    lid = (human.blinks(left,1)+human.blinks(left,-1))*(v[head,12]!=np.float32(-10.2))
     lids = head[lid>0]
     hinge = np.column_stack((np.sign(x[lids]),np.ones((len(lids),2))))*mid*.01
     shut = (v[lids,:3]-hinge)@(rotate(45)-np.eye(3)).T*lid[lid>0,None]
-    iris = np.flatnonzero(v[:,12]==-10)
+    iris = np.flatnonzero(v[:,12]==np.float32(-10.2))
     chest = np.flatnonzero((z>1.05)&(z<1.34)&(y<0)&(abs(x)<.16))
     rise = np.exp(-((z[chest]-1.19)/.08)**2)[:,None]
     lips = np.flatnonzero((abs(x)<.028)&(abs(z-1.5)<.007)&(y<-.088))
@@ -138,8 +138,8 @@ def awake(v,frames,w):
         p[chest] += rise*R[1,:,1]*breath
         blink = np.clip(1-abs((t+.81*seed)%(2.6+.15*(seed%6))-.93)/.093,0,1)
         if blink: p[lids] += blink*shut@R[2,:,:3].T
-        dart = .0008*np.tanh(6*np.sin(3*t+seed))
-        p[iris] += R[2,:,:3]@[dart,0,.0005*np.sin(4*t+seed)]
+        dart = .00055*np.tanh(8*np.sin(2*t+seed))-(.003*turn[0,1] if turn is not None else 0)
+        p[iris] += R[2,:,:3]@[dart,0,-.0004+.00025*np.sin(3*t+seed)]
         if w.get("together") and np.sin(t*2+seed)>.1:
             p[lips] -= R[2,:,2]*(.002+.002*np.sin(t*23+seed))
         if turn is not None:
@@ -207,10 +207,10 @@ def loop(style,move):
         pose,go,face = body.turned(period*u,actions or act,shift,0,None)
         go[1] += step*u
         if walk:
-            a = 2*np.pi*(period*u/mover.round+.15)
+            a = 2*np.pi*(period*u/(mover.quick_round if act=="run" else mover.round)+.15)
             s,c = np.sin(a),np.cos(a)
-            pose["body.1"] = pose.get("body.1",np.eye(3)) @ rotate(1+3*old+burden*.19+lean*2+7*hurry,2*s*lean,4*c*swing)
-            pose["head"] = pose.get("head",np.eye(3)) @ rotate(-1-4*old-4*feel+22*bool(phone)+.65*np.sin(2*a),lean*(1-2*s),2*s-4*c*swing)
+            pose["body.1"] = pose.get("body.1",np.eye(3)) @ rotate(1+3*old+burden*.19+lean*2+7*hurry,(1.45*lean-1.6)*s,2.85*c*swing)
+            pose["head"] = pose.get("head",np.eye(3)) @ rotate(-1-4*old-4*feel+22*bool(phone)+.65*np.sin(2*a),lean*(1-2*s),2*s-2.85*c*swing)
         elif act=="idle":
             pose["head"] = rotate(6*np.sin(2*a),2*c,5*s if move=="talk" else 19*s)
             pose["body.1"] = rotate(1.8*c,3*s,4*c)
@@ -227,10 +227,10 @@ def loop(style,move):
                 elif hand in held: aim = [(sign*.29,.09*s,-1),(sign*.09,.13,-1),(0,0,-1)]
                 elif move=="sit": aim = [(sign*.3,.34,-1),(-sign*.36,1,-.2),(0,1,-.3)]
                 elif walk or move=="idle":
-                    bend = .22+.12*lean+.23*hurry+.08*old
-                    swing_ = sign*(.32+.14*swing+.086*feel+.1*hurry)*c if walk else .05*s
-                    aim = [(sign*(.155+.021*clearance+.44*(b-1)),swing_-.1,-1),
-                           (-sign*.05,swing_+bend,-1),(-sign*.14,.6*swing_+.19,-1)]
+                    bend = .185+.084*lean+.23*hurry+.08*old
+                    swing_ = sign*(.275+.11*swing+.086*feel+.1*hurry)*np.cos(a-.21) if walk else .05*s
+                    aim = [(sign*(.15+.018*clearance+.39*(b-1)),swing_-.1,-1),
+                           (-sign*.033,swing_+bend-.08*sign*s,-1),(-sign*.12,swing_+.12-.12*sign*s,-1)]
             if aim: pose.update(mover.reach(arm,aim,1,(-sign*.3,-1,.5) if hand in phone else (-sign,0,0) if hand in held else None))
         pose["body.1"] = pose.get("body.1",np.eye(3)) @ rotate(w.get("posture",0))
         if track:

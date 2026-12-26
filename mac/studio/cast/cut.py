@@ -116,7 +116,8 @@ def tailor(w,m,j,head):
         # The warp runs the length of the panel, even after the knee bends.
         r = np.ptp(p[:,:,0],axis=1).mean()*.5
         uv = np.stack(np.broadcast_arrays(a*r,z-z[0]),2)*10
-        shade = 1+.13*stress-.34*(z-z[0]<q.get("hem",1.1))-.17*(np.abs(np.cos(a))*r<q.get("seams",.55))
+        shade = 1+.16*np.clip(stress,-2,1.2)-.3*(z-z[0]<q.get("hem",1.3))-.31*(np.abs(np.cos(a))*r<q.get("seams",.65))
+        if q.get("opening"): shade[:,[0,-1]] *= .62
         if stripes:=q.get("stripes"):
             shade += .33*np.cos(z*np.pi/stripes)
         if mat.get("weave"): uv *= 2/mat["weave"]
@@ -147,7 +148,7 @@ def tailor(w,m,j,head):
     for layer,q in enumerate(body):
         top = q.get("top",140)
         low = top-q["length"]
-        z = np.linspace(low,top,max(4,int((top-low)/(1.25,2.35,5,14)[j])))[:,None]
+        z = np.linspace(low,top,max(4,int((top-low)/(1.14,2,4.15,14)[j])))[:,None]
         if j>=2 and top>=135:
             # Keep a ring at the shoulder even on a long coat.
             z = np.unique(np.r_[z[:,0],np.arange(top-3,max(low,top-14),-3)])[:,None]
@@ -160,7 +161,7 @@ def tailor(w,m,j,head):
         # Cut across the clavicle. The sleeve cap ends at this slope.
         loose = np.clip(ease*.28,0,.85)
         r += ease*.67+flare*.64+loose*np.maximum(0,16*b-r)
-        r = np.where(z>126,np.interp(z,[126,132,135,137,140],[np.interp(126,u,width)+ease,S[0]+.2+ease*.47,S[0]+.15+ease*.33,S[0]-1,6.2]),r)
+        r = np.where(z>126,np.interp(z,[126,132,135,137,140],[np.interp(126,u,width)+ease,S[0]+.4+ease*.53,S[0]-.25+ease*.33,S[0]-2,6.2]),r)
         f -= ease*.78+flare*.48+np.interp(z,[82,103,119,126,136,140],[1,0,1.3+2*m["bust"],1.5,1.1,1])
         h += ease*.7+flare*.45
         high = around(z,136,8)
@@ -174,16 +175,21 @@ def tailor(w,m,j,head):
         if gap:
             edge = np.arcsin(np.clip((gap*.5+np.maximum(0,z-118)*.21)/r,0,.84))
             a = edge+a*(1-edge/np.pi)+np.radians(q.get("side",0))
-        stress = (np.sin(11*a+.08*z)+.44*np.cos(16*a-.21*z))*(.41+flare*.12)
-        stress += np.cos(.86*z+3*np.sin(a))*np.exp(-((z-104)/7)**2)+np.sin(z+4*a)*np.exp(-((z-126)/6)**2)*np.sin(a)**4
-        fold = stress*(1-.81*around(z,127,11))*q.get("folds",.84)*(1-mat.get("stiff",.35))
+        stiff = mat.get("stiff",.35)
+        # Bias creases run out from the waist and the scye. The free skirt keeps its flutes.
+        pleat = q.get("pleats",9)
+        stress = (.24+.11*flare)*np.sin(pleat*a+.72*np.sin(3*a)+.034*z)
+        stress += np.sin(.68*z+5*abs(np.sin(a))+.6*np.cos(5*a))*np.exp(-((z-104)/8)**2)
+        stress += np.sin(.72*z+6*np.cos(a))*np.exp(-((z-123)/8)**2)*np.sin(a)**4
+        stress *= q.get("folds",1)*(1-.86*stiff)
+        fold = stress*(1-.8*around(z,128,9))
         drop = q.get("neck",2)
         neck = np.maximum(0,np.cos(a))**2*drop*around(z,138-drop*.5,4+drop)
         p = xyz((r+fold)*np.sin(a),(h+f)*.5-((h-f)*.5+fold)*np.cos(a),z-neck+.12*np.sin(5*a+.16*z))
         p[:,:,1] -= (.8*m["bust"]*np.exp(-((abs(p[:,:,0])-6)/5)**2-((z-121)/7)**2)+
                      (5*m["belly"]+5*max(0,w["waist"]-1))*np.exp(-((z-103)/11)**2))*np.maximum(0,np.cos(a))
         if top>=135:
-            p[:,:,2] += 1.05*around(z,136,6)*np.sin(a)**2
+            p[:,:,2] -= .48*around(z,136,6)*np.sin(a)**2
             if not gap:
                 # Turn the knit in to meet the neck instead of leaving the shoulder ellipse open.
                 rim = p[-1]
@@ -199,9 +205,9 @@ def tailor(w,m,j,head):
                 patch(np.stack((edge*[.95,.91,1]+[0,0,-.55],edge)),q.get("color","color"),trunk,shade=.74)
         if gap:
             path = np.linspace(0,1,max(3,count//4))[None,:,None]
-            inner = p[z[:,0]>=max(low,81)]
+            inner = p[z[:,0]>=max(low,84)]
             under = inner[:,:1]*(1-path)+inner[:, -1:]*path
-            under[:,:,1] += .15
+            under[:,:,1] += .45
             under[:,:,2] -= 2.5*(path[0,:,0]*(1-path[0,:,0])*4)*around(inner[:,:1,2],137,6)
             if layer==0 and len(under)>1: patch(under,"#e8dfcf",trunk)
             if j<3:
@@ -224,26 +230,28 @@ def tailor(w,m,j,head):
             patch(xyz(radius*np.sin(theta),1-radius*1.23*np.cos(theta),139+collar*high-3*np.cos(theta)**3),
                   q.get("color","color"),1,shade=1.13)
         if j<3:
-            for at in np.linspace(max(low+5,92),118,q.get("buttons",0)):
-                x,y,z0 = p[np.argmin(abs(z-at)),0]
-                theta = np.linspace(0,2*np.pi,(17,10,6)[j])[None,:]
-                r = np.array([.03,.68,.78,.78,.68,.03])[:,None]
-                depth = np.array([0,.04,.1,.33,.39,.42])[:,None]
-                patch(xyz(x+1+r*np.cos(theta),y-.55-depth,z0+r*np.sin(theta)),"#946945",trunk,-6)
-            if q.get("pockets"):
-                for sign in (-1,1):
-                    idx = np.arange(1,max(3,count//8))*sign
-                    pocket = p[(z[:,0]>97)&(z[:,0]<110)][:,idx].copy()
-                    if len(pocket)>1:
-                        pocket[:,:,1] -= .62
-                        patch(pocket,q.get("color","color"),trunk,shade=1.28)
-
-        if j<3:
-            pin = .105+.79*around(z,128,17)
-            pin = pin*(1-loose)+loose*(.023+.023*mat.get("stiff",.35))
+            buttons = q.get("buttons",0)
+            if buttons:
+                theta = np.linspace(0,2*np.pi,(13,9,6)[j])[None,:]
+                r = np.array([.65,.75,.66,.02])[:,None]
+                for at in np.linspace(max(low+6,87),117,buttons):
+                    x,y,h = [np.interp(at,z[:,0],v) for v in p[:,0].T]
+                    patch(xyz(x+1.65+r*np.cos(theta),y-.64-np.array([[0],[.34],[.48],[.48]]),h+r*np.sin(theta)),q.get("buttonsColor","#473533"),trunk,-6)
+            for i in range(q.get("pockets",0)):
+                idx = (1-2*(i%2))*np.arange(max(1,count//16),1+count//6)
+                pocket = p[abs(z[:,0]-min(121,max(98,low+13)+17*(i//2)))<=6][:,idx].copy()
+                if len(pocket)>1:
+                    pocket[:,:,:2] *= 1.056
+                    pocket[-1,:,2] += np.linspace(-1,1,len(idx))
+                    patch(pocket[:,::1-2*(i%2)],q.get("color","color"),trunk,shade=.86)
+                    cord(pocket[-1],.42,q.get("color","color"),trunk)
+            pin = .115+.13*stiff+.63*around(z,128,17)
+            pin = pin*(1-loose)+loose*(.009+.027*stiff)
             if q.get("belt"): pin[abs(z-99)<2] = .75
             pin[-1] = 1
-            panels.append((start,end,q,"body",np.broadcast_to(pin,p.shape[:2]),not gap,size))
+            pin = np.broadcast_to(pin,p.shape[:2]).copy()
+            if gap: pin[:,[0,-1]] += .22*(1-pin[:,[0,-1]])*(1-loose)
+            panels.append((start,end,q,"body",pin,not gap,size))
 
     ties = []
     for sign,side,off in ((1,"left_",0),(-1,"right_",7)):
@@ -265,53 +273,56 @@ def tailor(w,m,j,head):
                 profile = [6,12,21,32,39,47,56,67,77,87,94]
                 width = [3.2,3.1,4.1,5.5,4.8,4.9,6,7.5,8.1,8.6,7.8]
             for cut,q in [(low,bare),*layers]:
-                top = min(high,min((v+3 for v,_ in layers),default=high)) if q is bare else high
+                top = min(high,min((v+1.2 for v,_ in layers),default=high)) if q is bare else high
                 if not arm: cut = max(cut,shoes["shoe"]-(2 if q is bare else .55))
                 if cut>=top: continue
-                z = np.linspace(cut,top,max(4,int((top-cut)/(1.25,2,9,18)[j])))[:,None]
-                a = np.linspace(0,2*np.pi,(20,12,7,5)[j]+1)[None,:]
+                z = np.linspace(cut,top,max(4,int((top-cut)/(1.14,1.95,4,18)[j])))[:,None]
+                a = np.linspace(0,2*np.pi,(20,12,8,5)[j]+1)[None,:]
                 if arm:
                     x,y = (np.interp(z,[W[2],E[2],S[2]],[l,k,i]) for i,k,l in zip(S[:2],E[:2],W[:2]))
                 else:
                     x = np.interp(z,[8,46,87],[7.7,8.1,8.6])+.52*(m["hips"]-1)
                     y = np.interp(z,[8,32,47,87],[1.5,2.6,.1,.8])
-                stress = np.cos(1.46*z+2*np.sin(a)+.74*np.cos(a*3))*np.exp(-((z-(107 if arm else 46))/9)**2)
-                stress += np.sin(z+.7*np.sin(a*3))*np.exp(-((z-cut)/6)**2)+.37*np.sin(a*7+.23*z)
-                ease = 0 if q is bare else q.get("ease",1.45)*.72+cloth(q).get("thickness",.32)
-                radius = np.interp(z,profile,width)*b+ease*(1+.29*stress*(1-cloth(q).get("stiff",.35)))
+                radius = np.interp(z,profile,width)*b
+                stress = 0
+                if q is not bare:
+                    mat = cloth(q)
+                    ease = q.get("ease",1.45)*.72+mat.get("thickness",.32)
+                    # The inside of a bent joint buckles. The outer seam stays taut.
+                    joint = z-(106 if arm else 45)
+                    wave = np.cos(a)*(1 if arm else -1)
+                    stress = np.sin(.99*joint+2.8*np.sin(a)+wave)*(.9+.63*wave)*np.exp(-(joint/9)**2)
+                    stress += np.cos(.92*(z-cut)+1.8*np.sin(a))*np.exp(-((z-cut-5)/6)**2)+.33*np.sin(5*a+.09*z)
+                    if not arm:
+                        stress += np.sin(.83*z+3*wave)*np.exp(-((z-77)/7)**2)
+                        radius = np.maximum(radius,4.28*b)
+                    stress *= q.get("folds",1)*(1-.75*mat.get("stiff",.35))
+                    radius = radius+ease+.82*stress+around(cut-z,-2,2)*.42
                 if arm:
-                    x -= np.maximum(0,z-133)*.52
-                    radius *= 1-.89*around(z,136,4)
-                elif q is not bare:
-                    radius = np.maximum(radius,4.9*b+ease*.64+.48*stress)
+                    x -= np.maximum(0,z-130)*.62
+                    radius *= 1-.88*around(z,135.6,5)
                 p = xyz(x*sign+radius*np.sin(a),y-radius*np.cos(a)*(1+.29*around(z,69,25)*(not arm)),z)
-                if arm and q is not bare and j<2:
+                if arm and q is not bare and j<3:
                     # Sew the cap to the bodice along an oval from the armpit to the shoulder.
                     cloth_,offset = seams[id(q)]
-                    u = np.sin(a[0])*sign
-                    v = np.cos(a[0])
                     mid = np.argmax(sign*cloth_[:,:,0],axis=1)
-                    line = np.argmin(abs(cloth_[:,0,2,None]-(130+7.3*u)),axis=0)
-                    col = np.clip(mid[line]-sign*np.rint(count*.09*v).astype(int),0,count)
-                    edge = cloth_[line,col]
-                    rise = np.clip((z-122)/16,0,1)
-                    bend = np.sin(rise*np.pi*.5)
-                    outer = p[np.argmin(abs(z-124))].copy()
-                    outer[:,0] -= sign*(.95+.4*ease)
-                    outer[:,2] = 124
-                    center = outer*(np.cos(rise*np.pi*.5)[:,:,None])+edge*(1-np.cos(rise*np.pi*.5)[:,:,None])
-                    center[:,:,2] = 124+(edge[:,2]-124)*bend
-                    p += np.clip(rise*4,0,1)[:,:,None]*(center-p)
-                    cap = size+np.arange(p.size//3).reshape(p.shape[:2])[-max(3,int(len(p)*14/(top-cut))):].T
+                    line = np.argmin(abs(cloth_[:,0,2,None]-(130+6.4*sign*np.sin(a))),axis=0)
+                    col = np.clip(mid[line]-sign*np.rint(count*.074*np.cos(a[0])).astype(int),0,count)
+                    rise = around(z,133,10)[:,:,None]
+                    p += rise**2*(cloth_[line,col]-p)
+                    cap = size+np.arange(p.size//3).reshape(p.shape[:2])[-max(3,int(len(p)*9/(top-cut))):].T
                     ties.append((cap,offset+line*(count+1)+col))
                 if not arm:
                     p[:,:,:2] *= 1-.105*around(z[:,:,None],85,12)
                 start = size
                 fabric(p,bind,q,a,stress if q is not bare else 0)
                 if j<2 and q is not bare:
-                    pin = .12+.86*around(z,top-10,14)
+                    end = size
+                    center = p[0].mean(0)
+                    patch(np.stack((center+.85*(p[0]-center),p[0],p[0]+[0,0,1.4])),q.get("color","color"),bind,shade=.68)
+                    pin = .19+.15*mat.get("stiff",.35)+.62*around(z,top-10,14)
                     pin[-1] = 1
-                    panels.append((start,size,q,limb,np.broadcast_to(pin,p.shape[:2]),True,size))
+                    panels.append((start,end,q,limb,np.broadcast_to(pin,p.shape[:2]),True,size))
             if arm:
                 v,t = carving("hand",j)
                 M = [sign,1,1]*human.WRIST(m).T
@@ -325,7 +336,7 @@ def tailor(w,m,j,head):
                     u = np.radians(-angle*grip)*free*around(pivot-z,0,2)
                     y[:],z[:] = depth+(y-depth)*np.cos(u)-(z-pivot)*np.sin(u),pivot+(y-depth)*np.sin(u)+(z-pivot)*np.cos(u)
                 y -= (1-free)*abs(grip)*around(-z,6,4)
-                add(hand@M+W*[sign,1,1],t[::sign],w.get("gloves",bare["color"]),5+off,-6 if prosthesis or "gloves" in w else v[:,9])
+                add(hand@M+W*[sign,1,1],t[::sign],w.get("gloves",v[:,6:9]*colour(bare["color"])),5+off,-6 if prosthesis or "gloves" in w else v[:,9])
             else:
                 ankle = sign*(7.7+.52*(m["hips"]-1))
                 def shoe(x,y,z):
@@ -334,6 +345,9 @@ def tailor(w,m,j,head):
                 sole,heel = shoes.get("sole",1.65 if height else 0),shoes.get("heel",.85 if height else 0)
                 dye,rubber = shoes.get("color","#413234"),shoes.get("rubber","#292329")
                 def lift(y): return heel*around(y,-4,10)+.8*around(-y,15,4)**2
+                if j==3:
+                    tube([[0,4.6,-17,7,ankle],[5,4.6,-17,7,ankle],[max(height,8),4,-4,6,ankle]],shoe,shoes if height else skincloth)
+                    continue
                 a = np.linspace(0,2*np.pi,max(8,count//2)+1)[None]
                 y = np.array([7.1,6.4,5,2,0,-4,-8,-11,-14,-16,-17.5,-18])[:,None]
                 r = np.array([.1,2.4,3.4,3.95,3.8,3.86,4.5,4.8,4.6,3.8,2.3,.1])[:,None]
@@ -353,7 +367,7 @@ def tailor(w,m,j,head):
                 if j<3:
                     for at in shoes.get("straps",[]):
                         patch(xyz(ankle+4.6*np.sin(a),at+np.array([[-1],[1]]),sole+lift(at)+3-3.35*np.cos(a)),dye,shoe,-6)
-                    if shoes.get("laces"):
+                    if j<2 and shoes.get("laces"):
                         for i in range(4):
                             for d in (-1,1):
                                 x = np.linspace(-2.25,2.25,5)
