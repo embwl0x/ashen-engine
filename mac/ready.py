@@ -18,6 +18,25 @@ KEPT = str(Path.home()/"Library/Caches/Ashen/python" if sys.platform == "darwin"
 DAYS = 30                                             # unused for this long, it goes
 
 
+spent, since = 0., None                               # seconds that loading took, and when the present module began
+
+
+def loading():
+    """Seconds this process has spent on loading Python code. It happens once and says nothing about the work that asked for it."""
+    return spent+(time.monotonic()-now if (now := since) else 0.)
+
+
+def timed(self, module, load=SourceFileLoader.exec_module):
+    global spent, since
+    if since: return load(self, module)               # it is part of another
+    since = time.monotonic()
+    try: load(self, module)
+    finally: spent, since = spent+time.monotonic()-since, None
+
+
+SourceFileLoader.exec_module = timed
+
+
 class Ready(SourceFileLoader):
     def get_code(self, name):
         path = self.get_filename(name)

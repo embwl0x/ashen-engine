@@ -7,11 +7,12 @@
 Write the work on one item as a plain function of a module, or a functools.partial of one: arguments in, arrays out, its own
 seed, nothing shared written. Do not think about cores, sizes or batches. The first items are begun here and timed, and only
 when the rest is worth it do other processes help. Arrays travel through shared memory. The first item that fails raises what
-the plain loop raises. A call from inside a helper is the plain loop. `flow` gives the results one by one and holds few.
-A library with threads of its own gets as many as hands() says."""
+the plain loop raises. A call from inside another one is no different: whoever has nothing to do comes, at any depth. `flow` gives the
+results one by one and holds few. A library with threads of its own gets as many as hands() says."""
 from collections import deque
 from contextlib import suppress
 from functools import cache, partial
+from hashlib import blake2b
 import os
 import pickle
 import select
@@ -22,16 +23,25 @@ import sys
 import threading
 from time import monotonic, process_time, thread_time
 
+from ready import loading
 from . import once as files
-from .machine import Machine, cores, memory, seat, union, weight
+from .machine import Machine, cores, memory, seat, seats, union, weight
 from .once import once                        # for whoever takes both from here
 from .table import DONE, FAILED, Table
 from .wire import hear, pack, say
 
-starts = {"new": process_time(), "warm": 0.}       # seconds until a helper can work. At first what this process needed to come here
+starts = {"warm": 0.}                         # seconds until a helper can work, once one has shown it
+bare = process_time()-loading()              # what this process needed to come here, but for loading
+
+
+def start(kind=None):
+    """Seconds until one more can work. A new one has to load what was loaded here."""
+    kind = kind or ("warm" if idle else "new")
+    return starts[kind] if kind in starts else bare+loading()
 inside = False                               # whether this is a helper
 path = tuple(sys.path)                       # where Ashen lies. What a job adds is there for that job only
 begin = []                                   # what a launcher did to this process before anything else. Helpers do it too
+current = threading.local()                  # .job is the loop this thread is in, if others can help with that
 idle, busy, parting = [], threading.Lock(), None         # helpers without work, whether somebody has the crew, and when idle ones go
 
 
@@ -93,13 +103,20 @@ def serve(link, life):
     os.nice(10)                                                  # windows and whoever asked come first
     gone = threading.Thread(target=lambda: (os.read(life, 1), files.clear(), os._exit(1)), daemon=True)     # who asked died
     gone.start()
-    orders, cpu = deque(), 0.
+    orders, cpu, since = deque(), 0., 0.
 
     def more(wait):
         """The next item that was ordered, after a look for new orders."""
-        while (wait and not orders) or select.select([link], [], [], 0)[0]:
-            word, *what = hear(link)
-            if word == "rest": return None
+        nonlocal cpu, since
+        word = lambda seconds=0: select.select([link], [], [], seconds)[0]
+        while (wait and not orders) or word():
+            if not orders and not word(.005):                    # nothing to do, so whoever has much of something gets a hand
+                if files.lend(word, lambda: say(link, "lends")):
+                    before, cpu, since = cpu, process_time(), monotonic()-loading()
+                    say(link, "lent", cpu-before, weight())
+                continue
+            order, *what = hear(link)
+            if order == "rest": return None
             orders.append(range(*what))
         if not orders: return None
         k, orders[0] = orders[0][0], orders[0][1:]
@@ -115,13 +132,13 @@ def serve(link, life):
             while len(what := hear(link, change=False)) == 1: files.unpack(*what)
             work, items = what
             work.open()
-            batch, lasts, met, since = [], set(), set(), monotonic()
+            batch, lasts, met, since = [], set(), set(), monotonic()-loading()
             for k, state, answer in answers(work, items, more):
                 batch.append((k, state, answer if state is DONE else None))
-                if k in lasts or (kin := work.kin(items[k])) not in met and not met.add(kin) or monotonic()-since > .05 or bulk(answer) > 1 << 20:
+                if k in lasts or (kin := work.kin(items[k])) not in met and not met.add(kin) or monotonic()-loading()-since > .05 or bulk(answer) > 1 << 20:
                     before, cpu = cpu, process_time()
-                    say(link, "made", batch, monotonic()-since, cpu-before, work.chip(), weight())
-                    batch, since = [], monotonic()
+                    say(link, "made", batch, monotonic()-loading()-since, cpu-before, work.chip(), weight())
+                    batch, since = [], monotonic()-loading()
             work.close()
             del what, work, items
     except (EOFError, ConnectionError):
@@ -162,6 +179,7 @@ class Helper:
         self.seat, self.spoke, self.kind = seat, monotonic(), kind
         self.taken = self.spoke
         self.owes = self.last = self.holds = 0                   # items without an answer, those of the last order, bytes
+        self.lends = False                                       # whether it is at somebody's list
         trunks = files.packed()
         if trunks is not self.trunks: self.trunks, self.has = trunks, 0
         for file in (*trunks[self.has:], packed): socket.send_fds(self.link, [b"."], [file])
@@ -209,10 +227,12 @@ class Foreman(threading.Thread):
 
     def run(self):
         try:
-            while not self.over and (self.table.free or any(h.owes for h in self.crew)):
+            while not self.over:
                 while self.hire(): self.order()
                 self.order()
                 self.listen()
+                for h in [h for h in self.crew if h.holds and not (h.owes or h.lends or self.table.free) and monotonic()-h.spoke > .05]:
+                    self.part(h, warm=True)                      # its core is free for others, until somebody posts a list
                 self.weigh()
         except pickle.PicklingError:                             # what cannot be sent is done where it is
             pass
@@ -231,6 +251,7 @@ class Foreman(threading.Thread):
     def part(self, h, warm=False):
         self.crew.remove(h)
         self.table.give_back(h)
+        if not warm: files.tidy()
         self.table.workers = 1+len(self.crew)
         self.since, self.rates = None, []
         with suppress(OSError):
@@ -244,8 +265,10 @@ class Foreman(threading.Thread):
         """One more helper, if its share in what is left is more than its start costs, and as long as there is memory for as
         much as the others hold. Until one of them has shown that, it is what whoever asked holds, who does the same."""
         n, shown = len(self.crew), [h.holds for h in self.crew if h.holds]
-        worth = self.job.worth() > starts["warm" if idle else "new"] and all(h.owes for h in self.crew)
-        if n and not worth and monotonic()-self.looked < .1: return
+        lists = sum(int(name.split("-")[-1]) for name in files.posted())/1000/(n+1)
+        worth = max(self.job.worth(), lists) > start()
+        worth = worth and all(h.owes or h.lends or monotonic()-h.taken < start(h.kind) for h in self.crew)
+        if not worth and (not n or monotonic()-self.looked < .1): return
         self.looked = monotonic()
         total, free = memory()
         if n and free < total//10:                               # rather one less than a machine that swaps
@@ -273,10 +296,11 @@ class Foreman(threading.Thread):
     def order(self):
         """Something to do for everybody who has none, or has only begun the last. An order is two numbers. The first of a helper
         is one that is wanted only when it can be ready."""
+        if self.job.work.builds and not self.job.count: return  # they came for a list, and nobody knows yet what an item costs
         for h in self.crew[:-1] if len(self.rates) == 1 else self.crew:
             if h.owes > h.last or h.owes and not h.holds: continue
             if h.owes >= self.job.work.ahead and h.owes*self.table.pace(h) > .1: continue        # nothing waits behind something long
-            run = self.table.claim(h, self.job.pace(), starts[h.kind] if self.job.count and not h.holds else 0, stay=h.owes > 0)
+            run = self.table.claim(h, self.job.pace(), start(h.kind) if self.job.count and not h.holds else 0, stay=h.owes > 0)
             if not run: continue
             h.owes, h.last = h.owes+len(run), len(run)
             if h.owes == h.last: h.spoke = monotonic()
@@ -293,6 +317,12 @@ class Foreman(threading.Thread):
                 self.part(h)
                 continue
             if word == "cannot": raise RuntimeError(more[0])     # nor could any other
+            if h.lends or word == "lends": h.spoke = monotonic()
+            h.lends = word == "lends"
+            if word == "lent":
+                Machine.note(more[0], ())
+                h.holds = more[1]
+            if word != "made": continue
             batch, wall, cpu, spans, holds = more
             if not h.holds: starts[h.kind] = max(0., monotonic()-h.taken-wall)
             self.table.timed(h, batch[0][0], len(batch), wall, union(spans))
@@ -337,17 +367,17 @@ class Job:
         self.path = sys.path[:]                                  # where what the items need is found
         self.run = ()                                            # items this side has claimed and not begun
         self.asked = inside or len(items) < 2 or cores() < 2    # for help, which happens once
-        self.count, self.wall, self.began = 0, 0., monotonic()   # items timed here, and the seconds they took
+        self.count, self.wall, self.began = 0, 0., monotonic()-loading()   # items timed here, and the seconds they took
         self.cpu, self.chip, self.built = 0., 0., 0.             # on this core, on the chip, and for what all of them need
         self.door, self.bell = threading.Lock(), None
         if not self.asked and not self.work.builds:              # the first item may be a long one, and then so are the others
-            self.bell = threading.Timer(2*starts["warm" if idle else "new"]/(len(items)-1), self.call)
+            self.bell = threading.Timer(2*start()/(len(items)-1), self.call)
             self.bell.daemon = True
             self.bell.start()
 
     def pace(self):
         """Seconds of an item. The first takes at least as long as it did so far."""
-        return max(1e-9, self.wall/self.count if self.count else monotonic()-self.began)
+        return max(1e-9, self.wall/self.count if self.count else monotonic()-loading()-self.began)
 
     def cost(self):
         """Seconds of an item that others could take over. While the chip works, or something else is waited for, nobody can."""
@@ -355,6 +385,7 @@ class Job:
 
     def worth(self):
         """Seconds that one more pair of hands would save, before it is there."""
+        if self.work.builds and not self.count: return 0.
         return self.table.best(self.pace(), part=self.cost()/self.pace())[0]
 
     def mine(self, wait):
@@ -366,11 +397,15 @@ class Job:
     def make(self):
         """One more item. False when none is left to be made here."""
         self.made = self.made or answers(self.work, self.items, self.mine)
-        wall, cpu = monotonic(), thread_time()
-        if (answer := next(self.made, None)) is None:
+        wall, cpu, load, outer = monotonic(), thread_time(), loading(), getattr(current, "job", None)
+        if len(self.items) > 1: current.job = self
+        try: answer = next(self.made, None)
+        finally: current.job = outer
+        if answer is None:
             self.made = None
             return False
-        wall, cpu, spans = monotonic()-wall, thread_time()-cpu, self.work.chip()
+        load = loading()-load
+        wall, cpu, spans = monotonic()-wall-load, max(0., thread_time()-cpu-load), self.work.chip()
         Machine.note(0, spans)
         if self.work.builds and not self.count and not self.built:
             self.built = cpu
@@ -383,24 +418,26 @@ class Job:
         if not self.asked and self.count: self.call()
         return True
 
-    def call(self):
-        """Ask for help, if a second pair of hands would save more than its start costs."""
+    def call(self, more=0.):
+        """Ask for help, if a second pair of hands would save more than its start costs. `more` is how many seconds a loop
+        within an item still takes."""
         with self.door:
-            if self.asked or self.worth() < starts["warm" if idle else "new"] or not busy.acquire(blocking=False): return
+            if self.asked or max(self.worth(), more/2) < start() or not busy.acquire(blocking=False): return
             self.asked = True
             try:
+                sys.setswitchinterval(.0005)                     # the foreman needs little time, but soon
                 files.open_folder()
                 files.filing = True                              # from here on nobody makes what another is making
                 self.foreman = Foreman(self)
-                sys.setswitchinterval(.0005)                     # the foreman needs little time, but soon
                 self.foreman.start()
             except Exception:                                    # no folder or no thread to be had
                 self.foreman = None
+                sys.setswitchinterval(.005)
                 busy.release()
 
     def result(self, k):
         found = self.table.take(k)
-        while not found: found = self.table.take(k, wait=not self.make())
+        while not found: found = self.table.take(k, wait=not (self.make() or files.filing and files.lend(lambda: k in self.table.answers)))
         state, answer = found
         if state == DONE: return answer
         if answer is not None: raise answer
@@ -426,6 +463,7 @@ class Job:
 
 def each(work, items):
     """[work(x) for x in items], only sooner."""
+    if within() and not isinstance(work, Work): return beside([(work, x) for x in items])
     job = Job(work, list(items))
     try:
         return [job.result(k) for k in range(len(job.items))]
@@ -440,21 +478,47 @@ def every(function, items):
 
 def together(calls):
     """[f(*args) for f, *args in calls], only sooner. The functions may differ. What a call of once() gives is kept."""
+    if within(): return beside(calls)
     out, names = {}, [files.name(args[0], args[1:]) if f is once else None for f, *args in calls]
-    if inside or busy.locked():                                  # all cores have work. Nobody waits here for one that another makes now
-        for key, (f, *args) in zip(names, calls):
-            with suppress(Exception): key and files.find(key, args[0], args[1:], wait=False)
-    else:
-        new = {key or n: call for n, (key, call) in enumerate(zip(names, calls)) if not (files.here(key) if key else call[0] is once)}
-        for (key, call), told in zip(new.items(), each(files.offered, new.values())):
-            if call[0] is once: files.accept(key, call, told)
-            else: out[key] = told
+    new = {key or n: call for n, (key, call) in enumerate(zip(names, calls)) if not (files.here(key) if key else call[0] is once)}
+    for (key, call), told in zip(new.items(), each(files.offered, new.values())):
+        if call[0] is once: files.accept(key, call, told)
+        else: out[key] = told
     return [files.find(key, args[0], args[1:]) if key else out[n] if n in out else f(*args) for n, (key, (f, *args)) in enumerate(zip(names, calls))]
 
 
+def within():
+    """Whether the cores may all have work already."""
+    return inside or busy.locked() or getattr(current, "job", None)
+
+
+def beside(calls):
+    """The same where the cores may all have work: one after another. When that takes a while the list is posted, and whoever
+    has nothing to do begins somewhere else in it. Nobody waits here but for what somebody is making."""
+    names, out, note, began = [files.name(args[0], args[1:]) if f is once else None for f, *args in calls], {}, None, monotonic()
+    try:
+        for n, (f, *args) in enumerate(calls):
+            left = 0. if note or not n else (monotonic()-began)/n*(len(calls)-n)
+            if left > .01 and not busy.locked() and not inside and (job := getattr(current, "job", None)): job.call(left)
+            if left > .01 and files.filing:
+                once_only = os.urandom(8)                        # a name for what nobody wants twice
+                names[n:] = [names[k] if g is once else blake2b(once_only+k.to_bytes(8), digest_size=16).hexdigest() for k, (g, *_) in enumerate(calls[n:], n)]
+                note = files.post([(key, *((q[0], tuple(q[1:])) if g is once else (g, tuple(q))), g is once) for key, (g, *q) in zip(names[n:], calls[n:]) if isinstance(key, str)], left)
+            try:
+                if f is once: names[n] and files.find(names[n], args[0], args[1:], wait=False)
+                elif not note: out[n] = f(*args)
+                elif made := files.begin(names[n], f, args): out[n] = made[0]
+            except Exception: break                              # the first failure is met below, after all before it
+        for n, (f, *args) in enumerate(calls):
+            if n not in out: out[n] = files.find(names[n], args[0], args[1:]) if f is once else files.pick(names[n], f, args) if note else f(*args)
+        return [out[n] for n in range(len(calls))]
+    finally:
+        if note: files.tear(*note, [key for key, (f, *_) in zip(names, calls) if key and f is not once])
+
+
 def hands():
-    """How many threads a library may start here, as in tree.query(p, workers=hands()): all cores, unless others are at work."""
-    return 1 if inside or busy.locked() else cores()
+    """How many threads a library may start here, as in tree.query(p, workers=hands()): one, and one for each core nobody has."""
+    return 1+seats()
 
 
 def flow(work, items):
