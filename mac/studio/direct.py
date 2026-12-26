@@ -354,7 +354,8 @@ class Stage:
 
     def person(self, pos=(0,0,0), *, color="#286776", heading=0, name=None,
                seed=0, shadow=True, tag=0, **settings):
-        """Generate one articulated adult. 1.75 m tall, feet at pos, facing -Y. Heading 90 faces +X. Walk and run travel unless in_place=True."""
+        """Generate one articulated adult. 1.75 m tall, feet at pos, facing -Y. Heading 90 faces +X. Walk and run travel unless in_place=True.
+        Give head=45 or head=dict(like=45,wish=dict(jaw=1.5)) to use a measured head with the same speech keys."""
         from .person import Person, rig
         from .schema import PERSON, SEED, validate, check_performance, Problem
         settings = {k: v.item() if isinstance(v, np.generic) else v for k,v in settings.items()}
@@ -522,6 +523,7 @@ class Stage:
         Repeat the first point to close a path. Mix walk (default on paths), run, idle (elsewhere), talk, cheer, clap,
         dance, wave and sit in do. Face a point or name with toward. Give who="winter", {"like":"street","age":[60,85]} or a list.
         Try who=45 or who={"like":45,"age":62,"face":{"jaw":"wide"}}. Get the whole row with describe who 45.
+        In who try wish={"jaw":1.5}, feel="tired" or feel=[[0,"rest"],[1,{"smile":.6}]] and speech keys. See describe wish and describe feel.
         A person sculpture supplies measures, shift, eyes, hair and clothes. Give look=[x,y,z] in who to turn the head.
         Try who={"wear":["jeans",{"like":"coat","length":77}],"hair":23}. See describe who, describe coat.
         A step of .68 is 68 cm. Try rhythm=1.1, mood=.6 in who, or together=2 on the crowd.

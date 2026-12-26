@@ -11,6 +11,8 @@ The [three-second scene](examples/dialogue.json) mouths â€œMeet me at the lake,â
 
 ## Mark the sounds
 
+Give the person `"head":45` or write `s.person(head=45, speech=keys)` for a [measured head](CHARACTERS.md#faces-and-feelings). A walker takes the same `speech` keys in `who`. See [a short answer](examples/answer.json).
+
 In `objects.hero.person.speech`, place keys at the **centers** of the mouth poses. Times are seconds from the beginning of the shot, in strictly increasing order. Use up to 128 keys. The engine eases between poses and holds the first and last outside the keyed interval. Start and end with `rest` for a silent lead-in and tail.
 
 ```json
