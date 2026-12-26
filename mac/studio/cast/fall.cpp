@@ -1,7 +1,7 @@
 #include "fall.h"
-#ifdef __APPLE__
+#ifdef __OBJC__
 #import <Metal/Metal.h>
-static bool bake(const char *source, int pieces, float4 **p, int *bytes) {
+static bool bake(const char *source, int rounds, float4 **p, int *bytes) {
     static id<MTLDevice> gpu=MTLCreateSystemDefaultDevice();
     static id<MTLCommandQueue> queue=[gpu newCommandQueue];
     static id<MTLComputePipelineState> pipe;
@@ -16,14 +16,19 @@ static bool bake(const char *source, int pieces, float4 **p, int *bytes) {
     auto enc=[cmd computeCommandEncoder];
     [enc setComputePipelineState:pipe];
     id<MTLBuffer> out=nil;
-    for (int i=0;i<8;++i) {
+    for (int i=0;i<6;++i) {
         auto buf=[gpu newBufferWithLength:max(16,bytes[i]) options:MTLResourceStorageModeShared];
         if (!buf) return false;
         if (i==5) out=buf;
         else if (i && bytes[i]) memcpy(buf.contents,p[i],bytes[i]);
         [enc setBuffer:buf offset:0 atIndex:i];
     }
-    [enc dispatchThreadgroups:MTLSizeMake(pieces,1,1) threadsPerThreadgroup:MTLSizeMake(256,1,1)];
+    int n=p[4][0][0]*p[4][0][1], frames=bytes[5]/(16*n), passes=p[4][3][0];
+    for (int f=0;f<frames*rounds;++f) for (int j=0;j<=passes;++j) {
+        int tick[]={j,f%frames,f ? (f-1)%frames : -1,passes};
+        [enc setBytes:tick length:sizeof tick atIndex:6];
+        [enc dispatchThreads:MTLSizeMake(n,1,1) threadsPerThreadgroup:MTLSizeMake(256,1,1)];
+    }
     [enc endEncoding]; [cmd commit]; [cmd waitUntilCompleted];
     if (cmd.error) return false;
     memcpy(p[5],out.contents,bytes[5]);
@@ -31,11 +36,15 @@ static bool bake(const char *source, int pieces, float4 **p, int *bytes) {
 }
 #endif
 
-extern "C" int drape(const char *source, int pieces, float4 **p, int *bytes) {
-#ifdef __APPLE__
-    @autoreleasepool { if (bake(source,pieces,p,bytes)) return 1; }
+extern "C" int drape(const char *source, int rounds, float4 **p, int *bytes) {
+#ifdef __OBJC__
+    if (source) @autoreleasepool { if (bake(source,rounds,p,bytes)) return 1; }
 #endif
-    for (int i=0;i<pieces;++i) fall(p[0],p[1],p[2],p[3],p[4],p[5],p[6],p[7],i);
+    int n=p[4][0][0]*p[4][0][1], frames=bytes[5]/(16*n), passes=p[4][3][0];
+    for (int f=0;f<frames*rounds;++f) for (int j=0;j<=passes;++j) {
+        int tick[]={j,f%frames,f ? (f-1)%frames : -1,passes};
+        for (int i=0;i<n;++i) fall(p[0],p[1],p[2],p[3],p[4],p[5],tick,i);
+    }
     return 0;
 }
 

@@ -255,8 +255,8 @@ def loop(style,move):
                 return [Figure(a,b,s,t) for a,b in zip(p,n)]
             except (OSError,ValueError,EOFError): pass
         person = w if seed is None else dict(w,seed=seed)
-        b = foot if j==3 and foot and not who.get("missing") and seed is None else body.body(dict(who,seed=person["seed"]),pixels=(1080,400,310,125)[j])
-        keys = int(np.ceil(period*30))+1 if actions else max((16,14,10,8)[j] if step else 8,2*len(track) if isinstance(track,list) else 0)
+        b = body.body(dict(who,seed=person["seed"]),pixels=1080)
+        keys = int(np.ceil(period*30))+1 if actions else max(14 if step else 8,2*len(track) if isinstance(track,list) else 0)
         frames,travel = [],[]
         for u in np.arange(keys)/(keys-bool(actions)):
             act,phase,offset,yaw = move,u,0,0
@@ -302,6 +302,15 @@ def loop(style,move):
             p[a,:len(bodyids)],n[a,:len(bodyids)] = f.points[bodyids],f.normals[bodyids]
         close = neckline(b,bodyids,t,throat,height)
         close(p,n,frames,period,np.array(w.get("wind",[0,0]))+[0,step/period],not actions)
+        if j and panels:
+            used = np.ones(len(v),bool)
+            for start,end,*_ in panels: used[start:end] = False
+            used[t] = True
+            back = used.cumsum()-1
+            v,p,n,t = v[used],p[:,used],n[:,used],back[t].astype("u4")
+            place[4:] -= (~used[:int(place[4])]).sum()
+            close.band = back[close.band]
+            if screen: screen = back[screen].tolist()
         if keep and hair is None:
             surface = v[:,[6,7,8,10,11,12]].copy()
             if j==3:

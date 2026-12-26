@@ -1,115 +1,59 @@
-// One workgroup per piece. Seams share particles. The same passes run in order on a CPU.
+// Dispatch the whole cloth between barriers. A workgroup cannot settle a long fold by itself.
 #ifdef __METAL_VERSION__
 #include <metal_stdlib>
 using namespace metal;
-#define SYNC threadgroup_barrier(mem_flags::mem_device)
-kernel void fall(device float4 *state, device const float4 *cut, device const float4 *links,
-                 device const float4 *body, device const float4 *fit, device float4 *film,
-                 device const float4 *sizes, device const float4 *air,
-                 uint g [[threadgroup_position_in_grid]], uint lane [[thread_index_in_threadgroup]],
-                 uint lanes [[threads_per_threadgroup]]) {
+kernel void fall(device float4 *state, device const float4 *lengths, device const float4 *fit,
+                 device const float4 *plane, device const float4 *load, device float4 *film,
+                 constant int4 &tick, uint i [[thread_position_in_grid]]) {
 #else
 #include <cmath>
 #include <algorithm>
 using namespace std;
 typedef float float4 __attribute__((vector_size(16)));
-#define SYNC
 #define device
-static void fall(float4 *state, const float4 *cut, const float4 *links, const float4 *body,
-                 const float4 *fit, float4 *film, const float4 *sizes, const float4 *air, int g) {
-    int lane=0, lanes=1;
+static void fall(float4 *state, const float4 *lengths, const float4 *fit, const float4 *plane,
+                 const float4 *load, float4 *film, const int *tick, int i) {
 #endif
-    float4 size=sizes[0], piece=sizes[g+2];
-    int count=size[0], frames=size[1], steps=size[2], repeat=size[3];
-    int start=piece[0], end=piece[1], first=piece[2], last=piece[3];
-    float dt=air[0][3]/steps;
-    device float4 *before=state+count, *next=before+count;
-    for (int i=start+lane; i<end; i+=lanes) state[i]=before[i]=fit[i];
-    SYNC;
-    // Compare the same instant on successive rounds. A turbulent hem may never settle.
-#ifdef __METAL_VERSION__
-    threadgroup atomic_uint moving;
-#else
-    bool moving;
-#endif
-    // Give a one-off performance half a second in its opening pose before the shutter opens.
-    int firstFrame=repeat ? 1 : -int(.5f/max(.001f,air[0][3]));
-    for (int frame=firstFrame; frame<=(repeat ? 8*frames : frames-1); ++frame) {
-        int b=max(0,frame)%frames, a=frame>0 ? (frame-1)%frames : 0;
-        float4 force=air[b]; force[3]=0;
-        for (int sub=1; sub<=steps; ++sub) {
-            float u=float(sub)/steps;
-            for (int i=start+lane; i<end; i+=lanes) {
-                float4 home=fit[a*count+i]*(1-u)+fit[b*count+i]*u;
-                float4 p=state[i], v=(p-before[i])*.91f;
-                float4 q=p+v+force*(dt*dt);
-                before[i]=p;
-                state[i]=q+(home-q)*cut[i][0];
-            }
-            SYNC;
-            for (int pass=0;pass<4;++pass) {
-                for (int i=start+lane;i<end;i+=lanes) {
-                    float4 p=state[i], delta=p*0.f;
-                    float4 tether=p*0.f;
-                    int lo=cut[i][1], hi=cut[i][2];
-                    for (int j=lo;j<hi;++j) {
-                        float4 link=links[j], d=state[int(link[0])]-p;
-                        float len=sqrt(d[0]*d[0]+d[1]*d[1]+d[2]*d[2]+1.e-12f);
-                        if (link[2]<0) tether=d*max(0.f,1-link[1]/len);
-                        else delta+=d*((1-link[1]/len)*link[2]+link[3]);
-                    }
-                    p+=(delta+.78f*tether)*(1-cut[i][0]);
-                    if (pass==3 && cut[i][0]<1) {
-                        // Signed distance to the moving lining, measured along its normal.
-                        float4 plane=fit[(frames+a)*count+i]*(1-u)+fit[(frames+b)*count+i]*u;
-                        float depth=plane[3]-p[0]*plane[0]-p[1]*plane[1]-p[2]*plane[2];
-                        plane[3]=0;
-                        p+=plane*max(0.f,depth);
-                        for (int j=first;j<last;j+=2) {
-                            int stride=int(sizes[1][2]); // first two entries are reserved for the dimensions
-                            float4 x=body[a*stride+j]*(1-u)+body[b*stride+j]*u;
-                            float4 y=body[a*stride+j+1]*(1-u)+body[b*stride+j+1]*u;
-                            float4 h=y-x, d=p-x;
-                            float t=(d[0]*h[0]+d[1]*h[1]+d[2]*h[2])/(h[0]*h[0]+h[1]*h[1]+h[2]*h[2]+1.e-10f);
-                            d-=h*min(1.f,max(0.f,t));
-                            float r=cut[i][3]-d[3];
-                            float len=sqrt(d[0]*d[0]+d[1]*d[1]+d[2]*d[2]+1.e-12f);
-                            if (len<r) { d[3]=0; p+=d*(r/len-1); }
-                        }
-                        p[2]=max(p[2],sizes[1][0]);
-                    }
-                    next[i]=p;
-                }
-                SYNC;
-                device float4 *swap=next; next=state; state=swap;
-            }
-        }
-        if (repeat && !b && frame>frames) {
-#ifdef __METAL_VERSION__
-            if (!lane) atomic_store_explicit(&moving,0,memory_order_relaxed);
-            threadgroup_barrier(mem_flags::mem_threadgroup);
-#else
-            moving=false;
-#endif
-            for (int i=start+lane;i<end;i+=lanes) {
-                float4 d=state[i]-film[i];
-                if (d[0]*d[0]+d[1]*d[1]+d[2]*d[2]>1.e-6f) {
-#ifdef __METAL_VERSION__
-                    atomic_store_explicit(&moving,1,memory_order_relaxed);
-#else
-                    moving=true;
-#endif
-                }
-            }
-#ifdef __METAL_VERSION__
-            threadgroup_barrier(mem_flags::mem_threadgroup);
-            if (!atomic_load_explicit(&moving,memory_order_relaxed)) break;
-#else
-            if (!moving) break;
-#endif
-        }
-        if (frame>=0) for (int i=start+lane;i<end;i+=lanes) film[b*count+i]=state[i];
+    int w=load[0][0], h=load[0][1], n=w*h, closed=load[0][2];
+    int pass=tick[0], k=tick[1]*n+i, prev=tick[2]*n+i;
+    device float4 *src=state+n*(pass%3), *dst=state+n*((pass+1)%3);
+    float4 home=fit[k];
+    float pin=home[3]; home[3]=0;
+    if (!pass) {
+        // Carry the displacement, not the world position, round the stride.
+        if (prev>=0) home+=(film[prev]-fit[prev])*load[0][3]*(1-pin);
+        home[3]=0;
+        dst[i]=home;
+        return;
     }
+    float4 p=src[i], delta=load[1]; delta[3]=0;
+    int x=i%w,y=i/w;
+    int l=x ? i-1 : closed ? i+w-2 : -1, r=x<w-1 ? i+1 : closed ? i-w+2 : -1;
+    int a=y ? i-w : -1, b=y<h-1 ? i+w : -1;
+    int to[]={l,r,a,b,l<0||a<0?-1:l-w,r<0||a<0?-1:r-w,l<0||b<0?-1:l+w,r<0||b<0?-1:r+w};
+    for (int j=0;j<8;++j) if (to[j]>=0) {
+        float4 d=src[to[j]]-p;
+        float len=sqrt(d[0]*d[0]+d[1]*d[1]+d[2]*d[2]+1.e-14f);
+        float rest=lengths[2*i+j/4][j%4];
+        delta+=d*((1-rest/len)*(j<4 ? load[2][0] : load[2][1]));
+    }
+    // The two slopes of a thread should agree. A free edge has only one.
+    if (l>=0 && r>=0) delta+=(src[l]+src[r]-p*2.f)*load[2][2];
+    if (a>=0 && b>=0) delta+=(src[a]+src[b]-p*2.f)*load[2][2];
+    if (pass>1) delta+=(p-state[n*((pass+2)%3)+i])*.71f;
+    float4 q=p+delta+(home-p)*pin;
+    float4 normal=plane[k];
+    float depth=normal[3]-q[0]*normal[0]-q[1]*normal[1]-q[2]*normal[2];
+    normal[3]=0;
+    if (depth>0) {
+        float4 slide=q-p+normal*depth;
+        float len=sqrt(slide[0]*slide[0]+slide[1]*slide[1]+slide[2]*slide[2]+1.e-14f);
+        q+=normal*depth-slide*min(.83f,load[2][3]*depth/len);
+    }
+    q[2]=max(q[2],load[1][3]);
+    if (pin>=1) q=home;
+    dst[i]=q;
+    if (pass==tick[3]) film[k]=q;
 }
 #ifndef __METAL_VERSION__
 #undef device
