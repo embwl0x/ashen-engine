@@ -810,7 +810,7 @@ inline CoreAir coreCloud(float3 eye, float3 ray, float farthest, constant CoreVi
     float3 sun = view.directionAndPower.xyz;
     float mu = pow(saturate(dot(ray,sun)),12.f);
     float pixel = max(start,depth)/view.viewportAndFlags.y;
-    float count = ceil(span/max(pixel,min(depth,scale)*.064f));
+    float count = span/max(pixel,min(depth,scale)*.064f);
     count = clamp(count,3.f,(mirror ? .42f : 2.5f)*sqrt(view.viewportAndFlags.y));
     float stepM = span/count, spacing = max(pixel,stepM)/scale;
     float middle = view.drift.w*.24f*(1.f-smoothstep(.08f,.24f,spacing));
@@ -819,8 +819,10 @@ inline CoreAir coreCloud(float3 eye, float3 ray, float farthest, constant CoreVi
     float3 scatter = 0;
     float trans = 1.f;
     float3 fill = .71f*view.skyUp.rgb+.15f*view.rimLight.rgb;
-    for (int i=0;i<int(count) && trans>.008f;++i) {
-        float t = start+(float(i)+offset)*stepM;
+    // A final fraction keeps adjacent sightlines on the same steps.
+    for (int i=0;float(i)<count && trans>.008f;++i) {
+        float part = min(1.f,count-float(i));
+        float t = start+(float(i)+part*offset)*stepM;
         float3 p = eye+t*ray, q = cloudPoint(p,view);
         float z = (p.z-base)/depth;
         float mass = cloudMass(q);
@@ -829,7 +831,7 @@ inline CoreAir coreCloud(float3 eye, float3 ray, float farthest, constant CoreVi
         edge += middle*(cloudNoise(q*6.3f)-.5f)+fine*(cloudNoise(q*16.1f)-.5f);
         float gas = smoothstep(-.06f,.09f,edge)*smoothstep(0.f,.12f,z)*(1.f-smoothstep(.86f,1.f,z));
         if (gas==0.f) continue;
-        float opacity = 1.f-exp(-gas*view.bank.w*stepM/depth);
+        float opacity = 1.f-exp(-gas*view.bank.w*stepM*part/depth);
         float shade = coreGrain(q+.24f*sun);
         float side = saturate(.12f+1.04f*z+2.7f*(mass-shade)-1.35f*edge);
         float silver = mu*(1.f-smoothstep(.01f,.15f,edge));
@@ -4195,6 +4197,7 @@ fragment CoreSurfaceResult coreSurface(CoreVaryings in [[stage_in]],
 #endif
 #endif
     float3 throughAir = 1;
+    float clearSky = 1.f;
     if (ASHEN_SOLAR) {
         CoreAir air = coreAerial(view.eyeAndPlane.xyz,p,view);
         float3 veil = air.light;
@@ -4215,6 +4218,7 @@ fragment CoreSurfaceResult coreSurface(CoreVaryings in [[stage_in]],
             CoreAir cloud = coreCloud(view.eyeAndPlane.xyz,-v,length(eyeVector),view,false);
             veil = cloud.light+cloud.through*veil;
             throughAir *= cloud.through;
+            clearSky = cloud.through.x;
         }
         radiance = radiance*throughAir+(ASHEN_SHINING ? float3(0) : veil);
     }
@@ -4303,7 +4307,7 @@ fragment CoreSurfaceResult coreSurface(CoreVaryings in [[stage_in]],
             amount = max(mix(amount,film,.48f),.52f*contact);
             rgb *= 1.f-.53f*(1.f-smoothstep(.004f,.033f,near.a));
         }
-        rgb = mix(rgb, reflected, amount);
+        rgb = mix(rgb, reflected, amount*clearSky);
     }
 #endif
     float mark = 0.f; // a mask the finishing hook can read, with clean edges
