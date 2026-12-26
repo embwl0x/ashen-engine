@@ -2170,7 +2170,13 @@ fragment CoreSurfaceResult coreSurface(CoreVaryings in [[stage_in]],
 #endif
     const float4 data = in.data;
     // ASHEN_MATERIAL
+#if ASHEN_SHINING
+    // Light adds to the picture, so a share of it is simply less of it. No pixel is dropped.
+    const float3 fades = float3(1.f-saturate(clear));
+    unlit = true; clear = 0.f;
+#else
     if (clear > 0.f && coreShuffle(in.position.xy,view.shutter.z) < clear) { discard_fragment(); unlit = true; }
+#endif
     CoreEmitter emitter = coreEmitter(p,view);
     float3 light = emitter.direction;
     float nl = max(dot(n,light), 0.f);
@@ -2500,7 +2506,7 @@ fragment CoreSurfaceResult coreSurface(CoreVaryings in [[stage_in]],
 #else
     float3 rgb = pow(1.f-exp(-max(radiance, float3(0))), float3(1.f/2.2f));
 #endif
-    rgb = mix(view.horizonAndFog.xyz, rgb, exp(-view.horizonAndFog.w * length(eyeVector)));
+    rgb = mix(ASHEN_SHINING ? float3(0) : view.horizonAndFog.xyz, rgb, exp(-view.horizonAndFog.w * length(eyeVector)));
 #if !ASHEN_TRACE
     if (pool) {
         float t = view.zenithAndTime.w;
@@ -2541,12 +2547,17 @@ fragment CoreSurfaceResult coreSurface(CoreVaryings in [[stage_in]],
     // ASHEN_SURFACE
     // Every layer at a pixel draws the same number, so a veil shows what is
     // behind it and never its own far side. The exposure adds the layers up.
+#if !ASHEN_SHINING
     if (clear > 0.f && coreShuffle(in.position.xy,view.shutter.z) < clear) discard_fragment();
+#endif
 #if ASHEN_HIDDEN
     return;
 #else
 #if ASHEN_LINEAR
     rgb = pow(max(rgb,float3(0)),float3(2.2f));
+#endif
+#if ASHEN_SHINING
+    rgb = max(rgb,float3(0))*fades*(1.f-saturate(clear));
 #endif
 #if ASHEN_GI
     // Alpha carries the mask upside down, so the sky and older shots stay unmarked.

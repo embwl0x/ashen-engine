@@ -95,8 +95,8 @@ def _finish(mat, casts, alive=0):
 
 
 def _rays(item):
-    """Bit 0 casts a sun shadow, bit 1 hides the object from traced rays. Bit 2 is for copies only rays can meet."""
-    return bool(item.casts_shadow) + 2*(not getattr(item, "traced", True))
+    """Bit 0 casts a sun shadow, bit 1 hides the object from traced rays. Bit 2 is for copies only rays can meet, bit 3 for light."""
+    return bool(item.casts_shadow) + 2*(not getattr(item, "traced", True)) + 8*bool(getattr(item, "light", False))
 
 
 def _wear(renderer, handle, worn, turned, seen=None):

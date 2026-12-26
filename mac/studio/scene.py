@@ -27,6 +27,8 @@ class Surface(Material):
     thickness: float = 0
 
     def __post_init__(self):
+        if isinstance(self.color, str) and len(self.color) == 4 and self.color[0] == "#":
+            object.__setattr__(self, "color", "#"+"".join(2*c for c in self.color[1:]))        # #a64 is #aa6644
         for name in ("roughness", "metallic", "grain", "reflection"):
             if np.ndim(getattr(self, name)) or not 0<=getattr(self, name)<=1:
                 raise Problem(name, f"Give one {name} from 0 to 1. Numbers of your own for each copy go in data of s.swarm, where the MOVE and MATERIAL hooks read them")

@@ -145,7 +145,7 @@ struct CoreRenderer {
     id<MTLCommandQueue> queue;
     id<MTLLibrary> library;
     NSString *shaders;
-    id<MTLDepthStencilState> depthWrite, depthMatch;
+    id<MTLDepthStencilState> depthWrite, depthMatch, depthRead;
     std::unordered_map<int, id<MTLComputePipelineState>> air; // light that shows in the air, for each kind of pose
     id<MTLComputePipelineState> pack, bend, faces, facing, skinned, shaped;
     Buffer around;            // room for the same of a bent mesh
@@ -231,6 +231,7 @@ struct CoreRenderer {
     static constexpr int glazed = 524288, beyond = 1048576; // there is glass, and behind it may be things that rays pass by
     static constexpr int listed = 2097152; // rays meet a list of objects
     static constexpr int glossed = 4194304; // rays that mirror can meet a coat that does too
+    static constexpr int shining = 8388608; // light itself, which adds to what is behind it and hides nothing
     static constexpr int alive(int kind) { return (kind & (painted - 1))/living; }
     int added = 0;            // what this frame adds to every kind
     int grounded = 0;         // and to the layers of a place, once something is there to throw a shadow or a light on them
@@ -263,6 +264,7 @@ struct CoreRenderer {
         macros[@"ASHEN_COPIES"] = @(kind & listed ? 1 : 0);
         macros[@"ASHEN_COAT"] = @(kind & glossed ? 1 : 0);
         macros[@"ASHEN_BEYOND"] = @(kind & beyond ? 1 : 0);
+        macros[@"ASHEN_SHINING"] = @(kind & shining ? 1 : 0);
         macros[@"ASHEN_MANY"] = @(kind & many ? 1 : 0);
         if (depthOnly) macros[@"ASHEN_HIDDEN"] = @1;
         options.preprocessorMacros = macros;
@@ -282,9 +284,15 @@ struct CoreRenderer {
         desc.fragmentFunction = fragment ? [from newFunctionWithName:fragment] : nil;
         desc.colorAttachments[0].pixelFormat = format;
         if (depthOnly) desc.colorAttachments[0].writeMask = MTLColorWriteMaskNone;
+        if (kind & shining) {
+            auto light = desc.colorAttachments[0];
+            light.blendingEnabled = YES;
+            light.sourceRGBBlendFactor = light.destinationRGBBlendFactor = MTLBlendFactorOne;
+            light.writeMask = MTLColorWriteMaskAll & ~MTLColorWriteMaskAlpha; // the mask of what lies behind it stays
+        }
         if ((flags & Bounce) && format == colorFormat) {
             desc.colorAttachments[1].pixelFormat = MTLPixelFormatRGBA16Float;
-            if (depthOnly || [fragment isEqualToString:@"coreSky"])
+            if (depthOnly || kind & shining || [fragment isEqualToString:@"coreSky"])
                 desc.colorAttachments[1].writeMask = MTLColorWriteMaskNone;
         }
         desc.depthAttachmentPixelFormat = depthFormat;
@@ -366,6 +374,10 @@ struct CoreRenderer {
         ds.depthWriteEnabled = YES;
         depthWrite = [device newDepthStencilStateWithDescriptor:ds];
         check(depthWrite, "Could not create depth state");
+        ds.depthWriteEnabled = NO;
+        depthRead = [device newDepthStencilStateWithDescriptor:ds];
+        check(depthRead, "Could not create depth state");
+        ds.depthWriteEnabled = YES;
         ds.depthCompareFunction = MTLCompareFunctionLessEqual;
         depthMatch = [device newDepthStencilStateWithDescriptor:ds];
         check(depthMatch, "Could not create depth state");
@@ -772,7 +784,7 @@ struct CoreRenderer {
         meshes.erase(it);
     }
 
-    enum Flags : uint8_t { Casts = 1, Untraced = 2, Unseen = 4 };
+    enum Flags : uint8_t { Casts = 1, Untraced = 2, Unseen = 4, Shines = 8 };
 
     // As many shadow maps of the sun as the scene has asked for so far.
     void sunMaps(NSUInteger levels) {
@@ -996,7 +1008,7 @@ struct CoreRenderer {
             const Mesh &m = end ? *closingOrder[i-count] : *order[i];
             if (end && (m.count != order[i-count]->count || m.detail != order[i-count]->detail))
                 throw std::runtime_error("A mesh changed its layout during the exposure");
-            if (!end) members[i] = 8*m.name + casts[i];
+            if (!end) members[i] = 16*m.name + casts[i];
             const uint64_t base = m.memory.data.gpuAddress, block = m.count*rowBytes;
             o.points = base;
             o.normals = base + block;
@@ -1037,8 +1049,9 @@ struct CoreRenderer {
         for (NSUInteger i = 0; i < count; ++i) {
             const Paint *paint = order[i]->shared().paint;
             const bool seen = !(casts[i] & Unseen);
-            if (seen) extend(drawn, i, special(pose[i], paint, order[i]->wear ? order[i]->shared().worn : nullptr));
-            if (seen && glass && casts[i] & Untraced) extend(passing, i, drawn.back().kind);
+            const bool shines = casts[i] & Shines;
+            if (seen) extend(drawn, i, special(pose[i], paint, order[i]->wear ? order[i]->shared().worn : nullptr) + (shines ? shining : 0));
+            if (seen && !shines && glass && casts[i] & Untraced) extend(passing, i, drawn.back().kind);
             const bool clear = glass && !(casts[i] & Untraced) && clears(pose[i].albedo[3]); // rays find its shadow, and what colour it is
             if (casts[i] & Casts && !clear) extend(casting, i, paint && paint->veil ? anyTag | painted | veil : anyTag);
         }
@@ -1092,8 +1105,13 @@ struct CoreRenderer {
         if (byKind)
             for (const auto &run : runs)
                 if (alive(run.kind)) send(run, hidden[(add & porous) != 0].at(depthKind(run, add))), people = true;
+        // Light comes last, once everything that can stand in its way has.
+        bool light = false;
+        for (int late = 0; late < 2; ++late)
         for (const auto &run : runs) {
-            if (people) [e setDepthStencilState:CoreRenderer::alive(run.kind) ? depthMatch : depthWrite];
+            if ((run.kind & shining) != (late ? shining : 0)) continue;
+            if (late && !light) [e setDepthStencilState:depthRead], light = true;
+            if (people && !late) [e setDepthStencilState:CoreRenderer::alive(run.kind) ? depthMatch : depthWrite];
             Pipeline with = byKind ? byKind->at(run.kind | adds(run.kind, add & porous) | add) : run.kind & veil ? veilCaster : caster;
             if (!within) { send(run, with); continue; }
             // Leave out what this map of the sun cannot see.

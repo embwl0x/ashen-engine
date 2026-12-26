@@ -32,7 +32,7 @@ class Swarm:
 
     def __init__(self, mesh, positions, rotation=None, scale=1, color="#ffffff", emission=0,
                  roughness=.55, metallic=0, grain=0, tag=0, shadow=True, traced=True,
-                 reflection=0, transmission=0, brush=0, thickness=0, ids=None, data=0):
+                 reflection=0, transmission=0, brush=0, thickness=0, ids=None, data=0, light=False):
         p = np.asarray(positions, "f4").reshape(-1, 3)
         n = self.count = len(p)
         self.ids = None if ids is None else np.asarray(ids).reshape(-1)
@@ -47,9 +47,10 @@ class Swarm:
         if not (np.isfinite(p).all() and np.isfinite(size).all() and (size > 0).all()):
             raise ValueError("Swarm positions must be finite and scales positive")
         turn = np.broadcast_to(np.eye(3, dtype="f4") if rotation is None else np.asarray(rotation, "f4"), (n, 3, 3))
-        self.mesh, self.casts_shadow, self.traced = mesh, bool(shadow), traced
+        shadow, traced = shadow and not light, traced and not light
+        self.mesh, self.casts_shadow, self.traced, self.light = mesh, bool(shadow), traced, bool(light)
         look = self.material = Surface("#ffffff" if not isinstance(color, str) else color, roughness, metallic, grain, reflection, 0, tag, transmission, brush, thickness)
-        rgb = Material(color).linear_rgb() if isinstance(color, str) else np.asarray(color, "f4")
+        rgb = look.linear_rgb() if isinstance(color, str) else np.asarray(color, "f4")
         r = self.records = np.zeros((n, 36), "f4")
         place, normal = r[:, :12].reshape(n, 3, 4), r[:, 12:24].reshape(n, 3, 4)
         place[:, :, :3] = turn*size[:, None, :]
@@ -80,7 +81,7 @@ class Swarm:
         own[:3, :3], spots = one.transform, places+turns @ one.position
         extra = {k: getattr(look, k, 0) for k in ("emission", "tag", "reflection", "transmission", "brush", "thickness")}
         many = cls(one.mesh, spots, color=look.color, roughness=look.roughness, metallic=look.metallic, grain=look.grain, shadow=one.casts_shadow,
-                   traced=getattr(one, "traced", True), **extra).placed(turns, own)
+                   traced=getattr(one, "traced", True), light=getattr(one, "light", False), **extra).placed(turns, own)
         many.material = look
         if getattr(one.mesh, "alive", 0):
             many.records[:, 30] = -one.mesh.alive

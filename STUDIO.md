@@ -313,7 +313,26 @@ MOVE = "if (tag == 1.f) at.z += 1.2f*abs(sin(3.f*max(t-data.x, 0.f)))*exp(-.6f*m
 MATERIAL = "if (tag == 1.f) base = mix(base, float3(1.f, .25f, .03f), data.y);"
 ```
 
-`clear` drops whole samples in a fixed pattern, so it needs many of them to look smooth. Use `--subframes 24` with `--quality film`. This shot stands a see-through figure in lamplight.
+#### Things made of light
+
+Give glows, halos, beams, sparks, fire and holograms `light=True` in `s.add` or `s.swarm`. Light adds its color to whatever is behind it, in any order, and hides nothing. It stays perfectly smooth at every quality, also where it is very faint. Things in front still cover it. It throws no shadow, and metal, glass and `s.lamp` don't see it. Still water and polished floors with `reflection` do in every raster preset, such as film. In `MATERIAL` write its color to `base`. `clear` takes away that share.
+
+```python
+DURATION = 4
+
+def build(s, t):
+    s.camera((0, -7, 1.6), (0, 0, 1.2), 40)
+    s.light((-.4, -.5, .8), power=.3, ambient=.05, horizon=(.01,.02,.04), zenith=(.002,.004,.01))
+    s.add("box", "#445", (0, 0, -.1), (12, 12, .2))
+    s.add("box", "#a64", (-1.1, -1, 0), (.5, .5, 1.6))
+    s.add("sphere", "#4af", (0, 0, 1.2), 1.1, tag=1, light=True)
+
+MATERIAL = "if (tag == 1.f) base *= 1.4f*pow(abs(dot(n, v)), 3.f);"
+```
+
+#### See-through things
+
+`clear` lets part of what is behind a solid thing show through. It drops whole samples in a fixed pattern, so it needs many of them to look smooth. Use `--subframes 24` with `--quality film`, and `light=True` for anything that only glows. This shot stands a see-through figure in lamplight.
 
 ```python
 DURATION = 4

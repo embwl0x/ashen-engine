@@ -860,6 +860,7 @@ uniform vec4 paintColor, paintMatter, paintLight;
 uniform float paintCutoff;
 uniform int coverage_; // samples a pixel
 #endif
+uniform int shining; // 1: light itself, which adds to what is behind it and hides nothing
 #if !ASHEN_SCREEN
 uniform int seen; // 1: the picture without this surface is there to look at, for mirrors and glass
 #endif
@@ -1038,6 +1039,9 @@ void main() {
     if (vFinish.z < -7.5 && vFinish.z > -8.5 && vFinish.x < .5) { unlit = true; base = onScreen(base); }
     // ASHEN_DATA vec4 data = vData;
     // ASHEN_MATERIAL
+    // Light adds to the picture, so a share of it is simply less of it. No pixel is dropped.
+    float fades = 1.0 - saturate(clear);
+    if (shining == 1) { unlit = true; clear = 0.0; }
     if (clear > 0.0 && coreShuffle(fragIn.position.xy, view.shutter.z) < clear) discard;
     CoreEmitter emitter = coreEmitter(vCameraPoint);
     vec3 light = emitter.direction;
@@ -1205,7 +1209,7 @@ void main() {
 #else
     vec3 rgb = pow(1.0 - exp(-max(radiance, vec3(0.0))), vec3(1.0 / 2.2));
 #endif
-    rgb = mix(view.horizonAndFog.xyz, rgb, exp(-view.horizonAndFog.w * length(eyeVector)));
+    rgb = mix(shining == 1 ? vec3(0.0) : view.horizonAndFog.xyz, rgb, exp(-view.horizonAndFog.w * length(eyeVector)));
     vec3 reflected = vec3(0.0);
     float mirrorWeight = 0.0;
     if (mirrorMode > 0.0 && pool) {
@@ -1256,8 +1260,17 @@ void main() {
     }
 #endif
     // ASHEN_SURFACE
-    if (clear > 0.0 && coreShuffle(fragIn.position.xy, view.shutter.z) < clear) discard;
+    if (shining == 0 && clear > 0.0 && coreShuffle(fragIn.position.xy, view.shutter.z) < clear) discard;
     float mask = 1.0 - saturate(mark);
+#if !ASHEN_SCREEN
+    if (shining == 1) {
+#if ASHEN_LINEAR
+        rgb = coreLinear(rgb);
+#endif
+        fragColor = vec4(max(rgb, vec3(0.0)) * fades * (1.0 - saturate(clear)), 0.0);
+        return;
+    }
+#endif
 #if ASHEN_SCREEN
     if (mirrorMode < 0.0 || unlit || smoke) {
         // Finished already.

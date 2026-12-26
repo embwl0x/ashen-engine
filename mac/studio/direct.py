@@ -143,7 +143,7 @@ class Stage:
     def add(self, shape, color="#ffffff", pos=(0, 0, 0), scale=1, rot=(0, 0, 0),
             *, name=None, tag=0, emission=0, roughness=.55, metallic=0, grain=0,
             reflection=0, shadow=True, seed=0, count=None, tube=.035,
-            transmission=0, thickness=0, brush=0, splashes=None, traced=True):
+            transmission=0, thickness=0, brush=0, splashes=None, traced=True, light=False):
         key = name or f"item{len(self.meshes)}"
         if key in self.meshes:
             raise ValueError(f"Duplicate object name {key}")
@@ -162,7 +162,9 @@ class Stage:
         self.meshes[key] = mesh
         instance = self.scene.add(mesh, mat, pos, rot, scale, shadow)
         instance.__class__ = Placed
-        instance.traced = traced
+        instance.traced, instance.light = traced and not light, light
+        if light:
+            instance.casts_shadow = False
         instance.known_as = name
         if hasattr(mesh, "smoke"):
             instance.casts_shadow = instance.traced = False

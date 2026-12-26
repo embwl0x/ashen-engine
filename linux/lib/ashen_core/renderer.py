@@ -1112,7 +1112,12 @@ class Renderer:
         untraced = np.repeat([not getattr(item, "traced", True) for item, _ in items], [n if size else 0 for (_, n), size in zip(items, each)]).astype(bool)
         # Light goes on through glass that rays meet. The sun's maps hold the rest, and lamps still count half-clear things as solid.
         tints = casts & glass & ~untraced
-        geometry = SimpleNamespace(vertices=vertices, extra=extra, starts=starts, sizes=sizes, casts=casts, glass=glass, shiny=shiny, untraced=untraced,
+        # Light adds to what is behind it. A picture that shines is still drawn like any other.
+        light = np.repeat([bool(getattr(item, "light", False)) for item, _ in items], [n if size else 0 for (_, n), size in zip(items, each)]).astype(bool)
+        if paint_keys is not None:
+            light &= paint_keys < 0
+        glass, shiny = glass & ~light, shiny & ~light
+        geometry = SimpleNamespace(vertices=vertices, extra=extra, starts=starts, sizes=sizes, casts=casts, light=light, glass=glass, shiny=shiny, untraced=untraced,
                                    paint=paint_keys, paints=paints, palette=palette, palette_keys={k for _, k in palette.values()},
                                    caster_paint=caster_paint, spheres=spheres, sun=sun,
                                    solid=casts & ~tints, tints=tints, shades=casts & (clear < .5))
@@ -1277,9 +1282,11 @@ class Renderer:
             correction = []
             if geometry.errors is not None:
                 correction.append((own(ctx.buffer(geometry.errors)), "3f", "pointError"))
+            content = [(buffer, layout, *names)] + correction
+            if self._screen and (geometry.glass.any() or geometry.light.any()):
+                self._vaos["surface glass"] = own(ctx.vertex_array(self._program("surface glass"), content, skip_errors=True))
             if geometry.glass.any():
-                content = [(buffer, layout, *names)] + correction
-                for name in ("thick", *(("tint",) if geometry.tints.any() else ()), *(("surface glass",) if self._screen else ())):
+                for name in ("thick", *(("tint",) if geometry.tints.any() else ())):
                     self._vaos[name] = own(ctx.vertex_array(self._program(name), content, skip_errors=True))
             inputs = {"caster": [(buffer, f"3f {52+16*self._data+12*self._local}x", "point")], "surface": [(buffer, layout, *names)]}
             if extra is not None:
@@ -1707,7 +1714,8 @@ class Renderer:
             self.lamp_maps.use(UNITS["lampMap"])
         if geometry.palette_keys:
             self._palette.use(UNITS["paletteMap"])
-        behind = ~geometry.glass
+        light = geometry.light
+        behind = ~geometry.glass & ~light
 
         def draw_view(target, size, values, mirror, chosen, *, seen=0, fresh=True, name="surface"):
             target.use()
@@ -1716,6 +1724,7 @@ class Renderer:
                 if k in programs:
                     _set(programs[k], "targetSize", size)
                     _set(programs[k], "seen", seen)
+                    _set(programs[k], "shining", 0)
             if fresh:
                 target.clear(0, 0, 0, 0, depth=1)
                 if not self._sky_last:
@@ -1734,10 +1743,30 @@ class Renderer:
                 self.empty.render(vertices=3)
                 ctx.depth_func = "<"
 
+        def shine(target, size, values, mirror):
+            """Light comes last, once everything that can stand in its way has."""
+            if not light.any():
+                return
+            name = "surface glass" if self._screen else "surface"
+            target.use()
+            self.view_buffer.write(values.tobytes())
+            self.view_buffer.bind_to_uniform_block(0)
+            for k, value in (("targetSize", size), ("seen", 0), ("shining", 1)):
+                _set(programs[name], k, value)
+            mirror.use(2)
+            ctx.enable_only(gl.DEPTH_TEST | gl.BLEND)
+            ctx.blend_func = gl.ONE, gl.ONE, gl.ZERO, gl.ONE
+            target.depth_mask = False
+            self._render(name, geometry, light)
+            target.depth_mask = True
+            ctx.enable_only(gl.DEPTH_TEST)
+            _set(programs[name], "shining", 0)
+
         mirrored = self.dummy
         if reflected is not None and not sky_only:
             texture, target = self._mirror_target()
-            draw_view(target, texture.size, reflected, self.dummy, np.ones(len(behind), bool))
+            draw_view(target, texture.size, reflected, self.dummy, ~light)
+            shine(target, texture.size, reflected, self.dummy)
             mirrored = texture
         if self._screen and not sky_only and (sky_key is None or self._sky_key != sky_key):
             self._sky_key = None
@@ -1806,6 +1835,7 @@ class Renderer:
             ctx.depth_func = "<"
             if looking is shiny and apart.any():
                 draw_view(target, self._size, main, mirrored, apart, fresh=False)
+        shine(self.color_target if sky_only else target, self._size, main, mirrored)
         if self.resolved is not None:
             ctx.copy_framebuffer(self.resolved, self.camera_target)
         ctx.disable(gl.DEPTH_TEST)
