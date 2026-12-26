@@ -42,7 +42,9 @@ s.crowd(places=[[0,3]], who=dict(wear=["jeans","shirt",dict(like="coat",opening=
 
 Cloth settles over moving limbs once. The step repeats from disk. Timed moves carry the cloth through stops and turns. In `made`, try `stretch` and `lining` from 0 to 1. The solver keeps loose hems off tapered limbs, checks points on the triangles between poses and gives outer layers room. Thin edges can still cross, especially at the fingers, trim and between layers. Distant people use simpler cuts. Accessories such as hats and scarves stay on their joint.
 
-On a sculpture hang a back panel with `s.sculpt("dragon",do="fly",wear="cape")`. Try `wear={"span":28,"length":56,"on":"body"}`. Span is the top width in cm. The last joint of that bone carries the top. See [a flying cape](examples/mantle.py).
+On a sculpture hang a back panel with `s.sculpt("dragon",do="fly",wear="cape")`. Try `wear={"span":28,"length":56}`. Span is the top width in cm. The last joint of the trunk carries the top. Give `on` to choose another bone. See [a flying cape](examples/mantle.py).
+
+Put `ASHEN_FIT=1` before a draw to see which pieces came from disk. On a new cut it reports the deepest sampled crossing in mm against the tapered shapes around the bones, before packing or smoothing.
 
 Omit both `who` and `cast` for street clothes. Change `seed` for a new mix. Try the [walk past the shops](examples/pavement.json) or choose `cast=[0,6,17]` for a bag, phone and backpack. Mix numbers [0 to 23](mac/studio/cast/people.py), person settings and names of sculptures or models. Ashen keeps the reduced loops of imported characters on disk.
 

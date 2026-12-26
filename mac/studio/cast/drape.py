@@ -67,8 +67,11 @@ def solve(parts,seconds,wind,repeat=True,floor=0):
     dt = seconds/(frames if repeat else frames-1)
     air = np.zeros((frames,4),"f4")
     air[:,:2] = np.asarray(wind)*1.75
-    if not repeat: air[:,:2] *= (1+.19*np.sin(np.arange(frames)*dt*7))[:,None]
     air[:,2:] = -9.81,dt
+    if not repeat:
+        t = np.arange(frames)*dt
+        air[:,:2] *= (1+.23*np.sin(t*7))[:,None]
+        air[:,2] += np.linalg.norm(wind)*(.62*np.sin(9*t)+.26*np.sin(15*t))
     sizes,cut,links,fit,bodies = [],[],[],[],[]
     n = bones = edges = 0
     for p,pattern,closed,pin,mat,over in parts:
@@ -185,13 +188,7 @@ def fit_clothes(p,n,v,panels,bones,period,wind,repeat):
             gap = .003+.01*mat.get("thickness",.24)
             lift = np.maximum(0,gap-(delta*outward).sum(2))*(d<.06)
             points += (outward*lift[:,:,None]).reshape(points.shape)
-        if body.size:
-            points = np.ascontiguousarray(points)
-            body = np.ascontiguousarray(body,"f4")
-            depth = native().finish_fit(ct.c_void_p(points.ctypes.data),len(p),*pin.shape,
-                                        ct.c_void_p(body.ctypes.data),body.shape[1],int(repeat),int(closed))
-            if closed: points[:,:,-1] = points[:,:,0]
-            if os.getenv("ASHEN_FIT"): print(zone,"worst against capsules",round(depth*1000,3),"mm",file=sys.stderr)
+        if body.size: points = finish(points,body,zone,repeat,closed)
         previous[zone] = start,end
         if over>end:
             from scipy.spatial import cKDTree
@@ -199,6 +196,16 @@ def fit_clothes(p,n,v,panels,bones,period,wind,repeat):
             p[:,end:over] += (points.reshape(len(p),-1,3)-p[:,start:end])[:,own]
         p[:,start:end] = points.reshape(len(p),-1,3)
         n[:,start:end] = normals(points,closed).reshape(len(p),-1,3)
+
+
+def finish(points,body,zone,repeat,closed):
+    points = np.ascontiguousarray(points,"f4")
+    body = np.ascontiguousarray(body,"f4")
+    depth = native().finish_fit(ct.c_void_p(points.ctypes.data),*points.shape[:3],
+                                ct.c_void_p(body.ctypes.data),body.shape[1],int(repeat),int(closed))
+    if closed: points[:,:,-1] = points[:,:,0]
+    if os.getenv("ASHEN_FIT"): print(zone,"worst against capsules",round(depth*1000,3),"mm",file=sys.stderr)
+    return points
 
 
 def clearance(points,body):
@@ -268,6 +275,8 @@ def worn(made,wear,do,pose,life,duration,wind,t):
         fit = ((p+np.asarray(q.get("offset",0)))*.01+home)@R[:,None].transpose(0,1,3,2)+T[:,None,None]
         mat = dict(cloth(q),anchor=0)
         points = next(solve([(fit,flat*.01,False,pins,mat,body)],duration,wind,False,-1.e8))
+        # The sheet cuts its quads on the opposite diagonal to the tailor.
+        if body.size: points = finish(points[:,:,::-1],body,"back",False,False)[:,:,::-1]
         made.panels = np.pad(points.reshape(n+1,-1,3),((1,1),(0,0),(0,0)),mode="edge")
         made.fabric = Fabric(sheet(1,1,w,h)[1],h*w,rounds=1,thickness=mat.get("thickness",.28)*.01)
         made.dressed = key

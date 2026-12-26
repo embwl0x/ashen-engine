@@ -32,8 +32,10 @@ static void fall(float4 *state, const float4 *cut, const float4 *links, const fl
 #else
     bool moving;
 #endif
-    for (int frame=repeat ? 1 : 0; frame<=(repeat ? 8*frames : frames-1); ++frame) {
-        int b=frame%frames, a=frame ? (frame-1)%frames : 0;
+    // Give a one-off performance half a second in its opening pose before the shutter opens.
+    int firstFrame=repeat ? 1 : -int(.5f/max(.001f,air[0][3]));
+    for (int frame=firstFrame; frame<=(repeat ? 8*frames : frames-1); ++frame) {
+        int b=max(0,frame)%frames, a=frame>0 ? (frame-1)%frames : 0;
         float4 force=air[b]; force[3]=0;
         for (int sub=1; sub<=steps; ++sub) {
             float u=float(sub)/steps;
@@ -109,7 +111,7 @@ static void fall(float4 *state, const float4 *cut, const float4 *links, const fl
             if (!moving) break;
 #endif
         }
-        for (int i=start+lane;i<end;i+=lanes) film[b*count+i]=state[i];
+        if (frame>=0) for (int i=start+lane;i<end;i+=lanes) film[b*count+i]=state[i];
     }
 }
 #ifndef __METAL_VERSION__

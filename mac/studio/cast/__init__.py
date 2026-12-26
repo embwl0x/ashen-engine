@@ -263,6 +263,9 @@ def loop(style,move):
         surface = v[:,[6,7,8,13,14,12]].copy()
         t.flags.writeable = surface.flags.writeable = False
         poses = [Figure(x,y,surface,t) for x,y in zip(p,n)]
+        if actions:
+            # The root moves within the mesh on a timed walk. Keep its mark for focus.
+            poses[0].travel = (np.asarray(frames)[:,0]@[0,.008,.88,1])*[1,1,0]
         if j<2: poses[0].awake = awake(v,frames,w)
         return poses
     return level,period,step

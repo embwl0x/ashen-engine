@@ -251,7 +251,6 @@ class Crowd:
                     worn = {looks[j] for j in close if j<i}
                     if looks[i] in worn: looks[i] = next((k for k in rng.permutation(deck) if k not in worn),looks[i])
             beats %= 2
-
         elif self.lanes:
             pace[:] = 1.16
         if together>1:
@@ -401,6 +400,10 @@ class Crowd:
             if dye: group.records[:,30] = -21
             group.owner, group.known_as, group.who = name,f"{name}.batch{i}",pick
             out.append(group)
+            if phase is None:
+                path = poses[0].travel
+                at = (1-u)*path[int(j)]+u*path[(int(j)+1)%len(path)]
+                start[pick] += (turn[pick]@(at*self.size[own[pick]])[:,:,None])[:,:,0]
         if not city:
             main = out[0]
             feet = start.reshape(len(R),-1,3)
