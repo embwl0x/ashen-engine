@@ -280,8 +280,15 @@ class Drawing:
         state = getattr(scene,"world",{})
         rain = state.get("rain")
         if state and self.action=="render" and (getattr(scene,"outdoors",False) or self.plan.get("sound")):
+            # The solid angle of nearby roofs gives the low patter under the hiss of rain.
+            roofs = 0.
+            if rain and state["temperature"]>0:
+                for o in scene.objects:
+                    if hasattr(o.mesh,"roofs") and len(q:=o.mesh.roofs):
+                        d = q[:,:3] @ o.transform.T + o.position - camera.eye
+                        roofs += np.sum(q[:,3]/(1+(d*d).sum(1)))
             self.weather[scene.surface_time] = (rain if state["temperature"]>0 else 0,
-                min(1,float(np.linalg.norm(state["wind"]))/9),state["snow"],state["wet"])
+                min(1,float(np.linalg.norm(state["wind"]))/9),state["snow"],state["wet"],roofs/(1+roofs))
         if not self.refine and not growing and not rain:
             return scene, camera
         objects = scene.objects

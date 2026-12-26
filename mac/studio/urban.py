@@ -266,6 +266,7 @@ def house(b,r,s,xy=(0,0),turn=0,z=0):
     if not len(levels) or min(w,d,s["bay"],*levels)<=0: raise ValueError("Give positive widths, bay and storey heights")
     lift = s.get("lift",0)
     heights = np.r_[0,np.cumsum(levels)]+z+lift
+    b.roofs.append((*xy,heights[-1],w*d))
     start_face = len(b.faces)
     if "years" in s: s["abandoned" if s["years"]<0 else "age"] = min(1,abs(s["years"])/50)
     abandoned = s["abandoned"]
@@ -576,7 +577,7 @@ class Blocks:
         self.lens,self.units,self.weeds = lens,{},[]
         self.models,self.marks,self.sites = models or {},[(0,0,"")],{}
         self.smooth,self.rounded = [],[]
-        self.signs,self.kept = [],[]
+        self.signs,self.kept,self.roofs = [],[],[]
         self.fronts = [(0,0,0,0,0,0)]
         self.boxes, self.faces, self.dice = [], [], .5
         self.trees,self.posts,self.grove,self.tracks,self.walks = [],[],[],[],[]
@@ -703,7 +704,7 @@ class Blocks:
         for boxes,patches,name in self.marks:
             if boxes<len(self.boxes): stops[6*boxes] = name
             stops[offsets[patches]] = name
-        mesh.plots,mesh.signs = stops,self.signs
+        mesh.plots,mesh.signs,mesh.roofs = stops,self.signs,np.asarray(self.roofs)
         return mesh
 
 

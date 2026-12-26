@@ -103,6 +103,7 @@ def synth(cue, seed):
             sound = .045*noise(52,220)*drift+.106*noise(1100,7800)*bursts(19,.009)
         elif kind=="rain":
             sound = .04*noise(370,7100)+.048*noise(1600,10300)*bursts(76,.005)
+            if pitch<1: sound += .054*(1-pitch)*noise(410*pitch,2300*pitch)*bursts(96,.014)
         elif kind=="wind":
             sound = .069*noise(65,490)*drift+.017*noise(950,3700)
         else:
