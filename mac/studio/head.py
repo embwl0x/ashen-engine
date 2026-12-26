@@ -323,44 +323,48 @@ def face(w,m,j,add,portrait=False):
     outer = take<11248
     rgb[outer] *= detail("shade")[take[outer],None]
     if hair.get("length",8):
-        edge = growth.line(home,hair)
-        shade = human.smooth_(-.26,.95,edge)*min(.98,hair.get("density",1))*(z>-7)
-        rgb += (np.array(hair["tone"])*.48-rgb)*shade[:,None]
+        edge = growth.line(p[take]-[0,0,human.EYES],hair)
+        shade = human.smooth_(-.22,1.8,edge)*min(.96,hair.get("density",1))*(z>-8)*growth.aside(home)
+        rgb += (np.minimum(rgb,np.array(hair["ink"])*.65+rgb*.36*hair["grey"])-rgb)*shade[:,None]
     moustache = hair.get("moustache")
     beard = max(hair["stubble"],.8 if hair.get("beard") else 0)
     color = pigment(hair["beardColor"]) if "beardColor" in hair else np.array(hair["ink"])
-    rgb += (np.minimum(color,rgb)-rgb)*(.76*np.maximum(beard,(.95 if moustache else 0)*(z>-6.6)*(a<2.7))*growth.shaved(home))[:,None]
+    shadow = np.maximum(beard,(.95 if moustache else 0)*(z>-6.6)*(a<2.7))*growth.shaved(home)
+    rgb += (np.minimum(color,rgb)*.42-rgb*[.59,.48,.38])*shadow[:,None]*(1-.42*hair["grey"])
+    kind -= .108*shadow
     old = m["age"]
     blood = skin["blood"]
     base = pigment(skin["color"])
     dark = 1-np.clip(base[0]/.85,0,1)
-    m["oil"] *= .64-.37*dark
-    m["pores"] *= .83+.17*old
     shadow = np.exp(-((z+.77)/1.03)**2-((a-3.19)/1.86)**4)*(y<-5)
     fold = np.exp(-((a-2.21+.46*(z+5.4))/.26)**2-((z+5.7)/1.94)**2)*(y<-5)
     # Light dies away along the nasal passage, behind the rim of the nostril.
     well = np.exp(-((a-.88)/.62)**4-((z+4.03)/.52)**4)*human.smooth_(-10.52,-9.91,y)*(y<-8)
     rgb *= (1-.81*well)[:,None]
     rgb *= np.exp(-np.outer(shadow*(.39+.71*old)+fold*(.2+.97*old),[.21,.32,.26]))
-    flush = np.exp(-((a-4.1)/2.1)**2-((z+2.9)/1.6)**2)*(y<-4)+.6*np.exp(-((a-7.85)/.9)**2-((z+1)/3)**2)
-    flush += .72*np.exp(-(a/1.53)**2-((z+3.26)/1.43)**2)*(y<-7)
-    rgb *= np.exp(np.outer(flush*blood,[.13,-.27,-.15]))
+    # The forehead and bridge catch both sun and shine. Lids and ears show the blood beneath.
+    oil = np.maximum(np.exp(-(a/4.7)**4-((z-4)/2.65)**2),np.exp(-(a/1.46)**2-((z+2.6)/2.3)**2))*(y<-5)
+    bone = np.exp(-((a-4.5)/1.9)**2-((z+2.2)/1.4)**2)*(y<-4)
+    flush = .79*bone+.54*shadow+.93*np.exp(-((a-7.68)/1.05)**2-((z+1)/3)**2-((y-1)/2.6)**2)+np.exp(-(a/1.63)**2-((z+3.37)/1.29)**2)*(y<-7)
+    rgb *= np.exp(np.outer(flush*blood,[.20+.14*dark,-.29,-.17])-np.outer((bone+oil)*old,[.09,.17,.24]))
+    kind += .41*oil
+
     # Blend across the vermilion border. The lower lip reflects more sky.
     d = (a/2.54)**2+((z+7+.12*np.exp(-((a-.66)/.49)**2))/.96)**2
     lip = human.smooth_(1.38,.52,d)*human.smooth_(-8.74,-9.6,y)
     dye = base*[.99+.21*dark,.74-.22*blood,.78-.12*blood]
     lipcolor = pigment(skin["makeup"]) if "makeup" in skin else dye
     rgb += (lipcolor*(.84+.24*human.smooth_(-6.7,-7.42,z))[:,None]-rgb)*lip[:,None]
-    kind -= .21*lip
+    kind += (-9.19-.14*np.exp(-((z+6.98)/.35)**2)-kind)*lip
     shade = np.exp(-((z-growth.brow(a,m))/(.22+.125*m["brow"]+.12*j))**2-((a-3.22)/2.01)**6)*(y<-4)
     rgb += (np.minimum(hair["tone"],.44*rgb)-rgb)*(.93*shade[:,None])
-    length = hair.get("beard") or (.085 if beard>.25 and not j else 0)
+    length = hair.get("beard",0)
     def whiskers(n):
         if not (length or moustache): return []
         from scipy.spatial import cKDTree
         f = growth.beard(None,(p[:11248],n,None,tris[:22288]),color,length=length,moustache=moustache,grey=hair["grey"],
                          count=max(1,int((5100,1550,280,58)[j]*max(.48,beard))),seed=w["seed"],
-                         width=.015*((2.1,5,18,65)[j] if length>.2 or moustache else 1.1))
+                         width=.015*(2.1,5,18,65)[j])
         if not len(f.positions): return []
         add(f.positions*100,f.corners,f.surface[:,:3],2,-11.4,f.surface[:,3:5],f.normals)
         step = 12 if max(length,moustache or 0)<.6 else 24
@@ -396,14 +400,12 @@ def face(w,m,j,add,portrait=False):
     uv = np.zeros((len(take),2),"f4")
     pole = np.where(take[eye]<23021,21451,23021)
     uv[eye] = (p[take[eye]]-p[pole])[:,[0,2]]/w["face"]["iris"]
-    radius = np.linalg.norm(uv[eye],axis=1)
-    centre = human.smooth_(.9,.53,radius)
-    p[take[eye],1] += (p[pole,1]+.034-p[take[eye],1])*centre
+    p[take[eye],1] += .154
     rest = p[take]
     n = clay.normals(rest,t)
     neutral = clay.normals(p[:11248],tris[:22288]).astype("f4") if j else n[:11248].astype("f4")
     # A smooth corneal normal at the pole keeps the pupil round through refraction.
-    n[eye] = growth.norm((rest[eye]-p[pole])*(1-centre[:,None])-[0,1.19,0])
+    n[eye] = growth.norm(rest[eye]-p[pole]-[0,1.21,0])
     if j: n[outer] = neutral[take[outer]]
     add(rest,t,rgb,(False,[136,147,151],[1,2,2]),kind,uv,n)
     hairs = growth.fringe(p,w,m,j,add)
