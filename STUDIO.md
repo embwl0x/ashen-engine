@@ -314,6 +314,8 @@ Write `s.building(style="timber")` or `s.city(town="village")`. In JSON put the 
 
 Try [the night arcade](examples/arcade.py) with `s.world(hour=19,wet=1)` and `s.city(town="neon")`. Give the town, plot or building style `rooms=["shop",{"like":"flat","hours":[18,2]}]`. Start at the street. The last use repeats upstairs. Set `bays={"0":"stair"}` in a room to change the first bay on each wall. Try `describe room flat` or make a use with `{"bay":3,"light":"#ffd260","parts":["slot","vent"]}`. Give `rooms=[]` for the building's own parts alone.
 
+Try `s.city(town={"like":"neon","rooms":[["tea","books"],"flat"]})`. Each address takes one of the choices on that floor. Run `./run.sh agent describe room tea` for the whole shop. Start your own with `{"parts":["shop"],"shelves":3,"light":"#ffdbaa"}`. Metal draws the room behind the glass. Give `sign` for the wall and `blade` for a choice of hanging signs. Set `neon=1` in the town to hang one every time. A turn of 90 puts letters and tubes on both faces. In [Copper](examples/copper.json) each line of tubing has a `fault` chance of going dark.
+
 Set `trade`, `density`, `technology`, `neon`, `climate` (heat) and `law` from 0 to 1. For more money upstairs try `wealth=.2,above=1`. A room part can take `chance={"technology":1,"age":.5}` to multiply technology by the square root of age. Try `need` for little money or `freedom` for little regulation. A part puts `plant` or `steam` at [across, out, up] like a board. Use `"ground":true` on a part that needs pavement under it. Give a room `stock=[["rack"],["shelf","display"]]` to choose one set of fittings per tenant. The `gallery` chance favours balconies in dense streets with few restrictions or many signs.
 
 Make both from scratch in five lines.
@@ -363,7 +365,7 @@ Without points, use `rows` parallel streets, `radial` spokes, `winding` metres o
 
 People walk the kerbs. Try `walkers={"who":"winter"}` in the town and `people=0` on the city to empty it. Give the town `flow="cart"`, `flow={"like":"boat","street":"mill","speed":2}` or a list. Use negative speed to reverse, `across` in metres to the left and `gap` for spacing. Traffic sets density. Later streams wait for earlier ones at crossings. Tight queues can still overlap. Add `seats=[[0,-0.24,0.4,180]]` for a rider in local XYZ and degrees. Choose a `who` as for a crowd.
 
-Try `agent describe flow bicycle` or `flow tram`. Forward is +Y. With a rider, `pedals=[0,.33,.16,4]` gives crank Y, height, radius and travel per turn in metres. Boxes take colour (or pane or lamp), centre X and Y, width, depth, bottom and top. Add `wheels` as X, Y and radius, `tubes` as lines of XYZ points and `hull` as an XY outline. For the grid use `agent describe building skyline`. Each tier picks from `styles` below a height in metres or a ratio of height to longest side (`slim`). The first match wins.
+Try `agent describe flow bicycle` or `flow tram`. Forward is +Y. Park with `flow={"like":"bicycle","speed":0,"seats":[],"pedals":[],"across":-3.6}`. With a rider, `pedals=[0,.33,.16,4]` gives crank Y, height, radius and travel per turn in metres. Boxes take colour (or pane or lamp), centre X and Y, width, depth, bottom and top. Add `wheels` as X, Y and radius, `tubes` as lines of XYZ points and `hull` as an XY outline. For the grid use `agent describe building skyline`. Each tier picks from `styles` below a height in metres or a ratio of height to longest side (`slim`). The first match wins.
 
 ### Letters and pictures
 

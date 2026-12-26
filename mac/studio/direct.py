@@ -683,6 +683,7 @@ class Stage:
         """s.land("fjord"); s.city(town="harbour")
         Try town={"like":"mine","trades":["IRON","SALT"]} or town={"reasons":{"kiln":[0,0]},"hall":"barn"}.
         Try town="neon" after s.world(hour=19,wet=1). Change density, trade, climate, wealth, above, technology, law and years.
+        Try rooms=[["tea","books"],"flat"] in town. A room takes shelves, stock, sign and blade. A blade takes tubes and fault.
         Grade is the rise per metre of road out of town. Try .08. Give rooms from the street up or describe room workshop.
         Ground defaults to the last land. Give its name, the mesh or a function of x and y.
         Describe town harbour to copy the row, object city for fields and flow cart for traffic.
@@ -844,7 +845,6 @@ class Script:
     def frame(self, time, raw=False, *, calls=None):
         stage = Stage(time, self.data["duration"], self.grip)
         stage.lenses = self.sites.setdefault("lenses",{})
-        stage.scene.streetlights = []
         stage.pixels = getattr(self,"piece_detail",None) or 1080
         if calls is not None:
             stage.meshes = calls
@@ -865,9 +865,6 @@ class Script:
                             break
                     self.sites["route"] = tuple(p for i,p in enumerate(eyes) if not i or p!=eyes[i-1])
                 if not self.data.get("cuts"): stage.scene.plant_eyes = self.sites.get("route")
-                if hosts:=getattr(stage.scene,"streetlights",()):
-                    from .urban import streetlights
-                    for host in hosts: streetlights(stage.scene,host,stage.view.eye,stage.view.fov,stage.pixels)
                 if hasattr(stage.scene,"drivers"):
                     from .traffic import reserve
                     reserve(stage.scene)
