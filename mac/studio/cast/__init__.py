@@ -159,7 +159,7 @@ def performance(b,w,move,u):
     walk = move in ("walk","run")
     turn = dict(spine_03=[w.get("posture",0)+w.get("load",0)*.18+6*w.get("hurry",0),0,0],
                 head=[3*c-3*w.get("mood",0),0,(4 if walk else 12)*s])
-    aim,grip = {},w.get("grip",{}).copy()
+    aim,grip,held = {},w.get("grip",{}).copy(),{}
     for side,d in SIDES:
         arm = "upperarm_"+side
         turn[arm] = [0,-d*(2+min(8,max([0]+[g.get("flare",0)*.55 for g in w["wear"]]))),0]
@@ -176,6 +176,7 @@ def performance(b,w,move,u):
             if BONES.get(g.get("on"),g.get("on"))!="hand_"+side: continue
             curl = g.get("grip",0)
             if "grip" in g: grip.setdefault(side,"phone" if curl<0 else [curl]*5)
+            if "grip" in g and "shape" in g: held["_"+side] = g
             if g.get("reading"): turn["head"] = [24,0,d*8]
             if "hold" in g: aim[side] = [(d*x,-y,z) for x,y,z in g["hold"]]+[(0,0,1)]
             elif g.get("reading"): aim[side] = [(d*.18,-.55,-1),(-d*.54,-1,1.15),(-d*.27,-.46,.85),(-d,0,0)]
@@ -197,6 +198,16 @@ def performance(b,w,move,u):
             aim[k[-1]] = [target+[.12*d,.18,-.2],target-[.12*d,.18,-.2],v.get("fingers",[0,-1,0]),[0,0,1]]
         else: turn[k] = v.get("turn",[0]*3) if isinstance(v,dict) else v
     f = b.pose(u,walk=walk,turn=turn,aim=aim,grip=grip,do=dict(run=1,lean=9) if move=="run" else None)
+    for k,g in held.items():
+        # Bring the finger pads onto the prop in its own moving frame.
+        from ..direct import primitive
+        points = primitive(g["shape"],0,None,g.get("tube",.06)).positions*g.get("scale",1)
+        box = dict(center=(points.max(0)+points.min(0))*.5,half=np.ptp(points,axis=0)*.5)
+        j = b.joints
+        palm = f.frames[list(j).index("hand"+k)]@body.frame(j["hand"+k]-j["middle_01"+k],j["index_01"+k]-j["pinky_01"+k])
+        center = f.joints["hand"+k]+palm@(np.asarray(g.get("offset",[0]*3))*.01)
+        axes = palm@rotate(*g.get("turn",[0]*3))
+        body.clear(b,f.points,[(1,{"hold"+k:lambda p:body.gap(box,(p-center)@axes),"touch":1,"grasp":1})])
     for v in track.values():
         if isinstance(v,dict) and "move" in v:
             delta = np.asarray(v["move"])*.01
@@ -225,9 +236,9 @@ def loop(style,move):
     if not stride and (actions or move in ("walk","run")):
         # During flat contact the sole moves back exactly as fast as the person travels.
         foot = body.body(dict(who,missing=[]),pixels=125)
-        walk = body.stride([foot],keys=5)
         heel = foot.weights[:,list(foot.joints).index("foot_l")].argmax()
-        stride = float(walk([.4])[0][0,heel,1]-walk([.2])[0][0,heel,1])*5
+        a,b = (np.float32(foot.pose(u,walk=True).points[heel,1]) for u in (.2,.4))
+        stride = float(b-a)*5
     step = stride if not actions and move in ("walk","run") else 0
     @lru_cache(None)
     def level(j,head,seed=None):
@@ -236,7 +247,7 @@ def loop(style,move):
             # The distant ribbon takes its dye from the instance. Share the same bake.
             hair = dict(w["hair"],tone=[.055,.037,.029])
             hair.pop("ink")
-            return loop(json.dumps(dict(w,hair=hair)),move)[0](j,head)
+            return loop(json.dumps(dict(w,hair=hair,step=stride*.5)),move)[0](j,head)
         if keep:
             folder = clay.held(hashlib.sha1((CODE+style+move+str((j,head))).encode()).hexdigest()[:20])
             try:
@@ -290,9 +301,7 @@ def loop(style,move):
         for a,f in enumerate(frames):
             p[a,:len(bodyids)],n[a,:len(bodyids)] = f.points[bodyids],f.normals[bodyids]
         close = neckline(b,bodyids,t,throat,height)
-        close(p,n)
-        if panels and j<3:
-            drape.dress(p,n,v,panels,frames,period,np.array(w.get("wind",[0,0]))+[0,step/period],not actions)
+        close(p,n,frames,period,np.array(w.get("wind",[0,0]))+[0,step/period],not actions)
         if keep and hair is None:
             surface = v[:,[6,7,8,10,11,12]].copy()
             if j==3:
@@ -327,7 +336,7 @@ def loop(style,move):
             target = back[int(place[4]):int(place[5])]
             cuts = np.r_[0,np.flatnonzero(np.diff(target)!=1)+1,len(target)]
             runs = [(slice(a,b),int(target[a])) for a,b in zip(cuts,cuts[1:])]
-            if throat:
+            if len(close.band):
                 band = close.band[close.band<place[4]]
                 collar = back[band]
                 follow = np.clip((v[band,2]-b.joints["neck_01"][2]+.01)/.05,0,1)[:,None]
@@ -352,7 +361,7 @@ def loop(style,move):
                         if len(r): n[start:start+len(r)] += r@(A[:,:3].T/place[3])
                 if turn is not None:
                     pivot = A@[0,0,1.51,1]
-                    if throat:
+                    if len(close.band):
                         p[collar] += follow*((p[collar]-pivot)@(turn.T-np.eye(3)))
                         n[collar] += follow*(n[collar]@(turn.T-np.eye(3)))
                     for src,start in runs:
