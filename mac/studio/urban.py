@@ -1066,8 +1066,8 @@ def plots(b,s,lines,edits,ground,seed,size):
             return q[:,:2]@s.get("incline",[0,0])+s.get("relief",0)*(
                 .62*np.sin(.026*x+.018*y)*np.cos(.031*y)+.29*np.sin(.045*y-.017*x)+.09*np.sin(.11*x+.073*y))
         side = size*.5+30
-        edge = side*np.geomspace(1.012,14,62)
-        span = np.r_[-edge[::-1],np.linspace(-side,side,1+int(side/(1+side/600))),edge]
+        edge = side*np.geomspace(1.014,14,46)
+        span = np.r_[-edge[::-1],np.linspace(-side,side,1+int(side/(1.5+side/400))),edge]
         plan = np.column_stack([a.ravel() for a in np.meshgrid(span,span)])
         matrix,offset = np.eye(3),np.zeros(3)
     from scipy.spatial import cKDTree
@@ -1399,11 +1399,18 @@ def plots(b,s,lines,edits,ground,seed,size):
         patches = cKDTree(r.uniform(-side*3,side*3,(min(len(q),int(36*(side/51)**2)),2)))
         dist,k = patches.query(q+6*np.sin(q[:,::-1]*.029),2)
         colors = np.array([dye(c) for c in fields])
+        line = dist[:,1]-dist[:,0]
         b.field_index,b.field = len(b.faces),colors[k[:,0]%len(fields)]
+        if len(fields)>1:
+            # Dark headlands separate the crops. Bleach the strip just above the water.
+            b.field *= (1-.68*np.exp(-line*.6))[:,None]
+            if "water" in s:
+                foam = np.clip(1-(surface[:,0,2]-s["water"])*1.6,0,1)
+                b.field += (dye("#bfab7d")-b.field)*foam[:,None]
         b.faces.append((surface,GRASS,fields[0],.5))
         if s.get("trees"):
-            margin = (dist[:,1]-dist[:,0]<4)&(dist[:,0]<60)&(surface[:,0,2]>s.get("water",-np.inf))
-            fringe = margin & ~np.isfinite(grade.reshape(len(span),-1)[:-1,:-1].ravel()) & (r.random(len(q))<.042)
+            margin = (line<4)&(dist[:,0]<60)&(surface[:,0,2]>s.get("water",-np.inf))
+            fringe = margin & ~np.isfinite(grade.reshape(len(span),-1)[:-1,:-1].ravel()) & (r.random(len(q))<.12)
             for point in surface[fringe,0]: b.trees.append((*point,r.random()*6,r.uniform(.76,1.7),0))
         for key,p in gates.items():
             if not np.any(p): continue
