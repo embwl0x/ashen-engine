@@ -114,9 +114,9 @@ def tailor(w,b,j,head,names):
     for d,suffix in sides:
         arm,elbow,wrist = (at[k+suffix] for k in ("upperarm","lowerarm","hand"))
         reach = np.linalg.norm(elbow-arm)+np.linalg.norm(wrist-elbow)
-        along = np.where(main=="upperarm"+suffix,np.linalg.norm(points-arm,axis=1),reach-np.linalg.norm(points-wrist,axis=1))
+        along = np.where(main=="upperarm"+suffix,(points-arm)@norm(elbow-arm),reach-np.linalg.norm(points-wrist,axis=1))
         side = points[:,0]*d>0
-        show |= side&arms&(along>reach*sleeve/56-2*scale)
+        show |= side&arms&(along>reach*sleeve/56-scale)
         ankle = at["foot"+suffix][2]
         hem = min([waist]+[waist-(waist-ankle)*q["legs"]/85 for q in pants]+[top+(q.get("top",140)-140-q["length"])*scale for q in tops])
         show |= side&leg&(z<hem+6*scale)&(z>scale*(shoes["shoe"]-2))
@@ -316,7 +316,7 @@ def tailor(w,b,j,head,names):
             for layer,q in enumerate(q for q in tops if id(q) in seams and q.get("sleeve",56)>0):
                 bodice,offset = seams[id(q)]
                 length = np.linalg.norm(np.diff(path,axis=0),axis=1).sum()*q.get("sleeve",56)/56
-                p,a,drop = wrap(dict(q,flare=0,ease=q.get("ease",1)*.62),path,arms&(points[:,0]*d>0),length,layer,max(5,count//2))
+                p,a,drop = wrap(dict(q,flare=0,ease=q.get("ease",1)*.62+min(1.25,pitch*.4)),path,arms&(points[:,0]*d>0),length,layer,max(5,count//2))
                 along = d*np.sin(a)
                 y = np.interp(shoulder+scale*(6.5*along-1.1),bodice[:,:,2].max(1),np.arange(len(bodice)))
                 mid = np.argmax(d*bodice[:,:,0],axis=1)

@@ -145,12 +145,11 @@ def fit_clothes(p,n,v,panels,bones,period,wind,repeat):
         fit = p[:,start:end].reshape(shape)
         rest = v[start:end,:3].reshape(shape[1:])
         flat = q.get("_flat",rest)
+        # Ease the bend over several threads before fastening the edges.
+        fit = rest+gaussian_filter(fit-rest,(0,1.4,1.4,0),mode="nearest")
         for edge,src,weights in q.get("_stitch",[]):
             fit.reshape(len(p),-1,3)[:,edge] = (p[:,src]*weights[None,:,:,None]).sum(2)
             pin.ravel()[edge] = 1
-        # A thread spans several measured triangles. Remove steps from nearest-joint binding.
-        if not q.get("_stitch"):
-            fit = rest+gaussian_filter(fit-rest,(0,1.4,1.4,0),mode="nearest")
         axis = norm(n[:,start:end])
         # The contact plane follows the skin in every key. Distant tangent planes must
         # not catch a skirt in the hollow between the knees.
