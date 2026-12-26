@@ -4,6 +4,8 @@ from pathlib import Path
 import numpy as np
 import json,re
 
+from .once import hangs
+
 FILE = Path(__file__).with_suffix(".npz")
 
 
@@ -130,7 +132,12 @@ def rgb(c):
 
 
 def recipe(value,cover=0,wear=0):
-    i = _recipe(json.dumps(value,sort_keys=True),cover,wear)
+    """The number of a material in this process. Whatever is made with it hangs on that number."""
+    return hangs(numbered,json.dumps(value,sort_keys=True),cover,wear)
+
+
+def numbered(key,cover,wear):
+    i = _recipe(key,cover,wear)
     active.add(i)
     d = recipes[i][0]
     if d["lay"]=="laid": active.add(list(ROWS).index(d["grout"])+1)

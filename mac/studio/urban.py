@@ -8,6 +8,7 @@ from copy import copy
 from functools import lru_cache, partial
 from types import SimpleNamespace
 import numpy as np
+from .crew import every, once
 from .traffic import CARS, lanes, pavement, ride, ring, routes
 
 from .sculpt import Figure, norm, pigment, triangle_count
@@ -227,6 +228,10 @@ def shape(s,xy,turn,z):
             bool(s.get("twist") or s.get("shift") or s.get("taper")),bool(s.get("rooms")),bool(s.get("parts") or s.get("rooms")))
 
 
+def glance(lens,hour,q):
+    return sight(lens,hour,*q)
+
+
 def sight(lens,hour,xy,z,size,walls,out,floor,resolution,moving,rooms,lived):
     """What the lens can ask of one house: how large a pixel is there, in half octaves, which walls stand before it,
     which face it and which floors are within reach. A house is drawn again only when one of these changes."""
@@ -292,7 +297,6 @@ def house(b,seed,s,xy,turn,z,sight):
     def paint(color,made=None,part=TRIM):
         from .matter import recipe
         code = recipe(made) if made else 0
-        if made: b.made.append((made,code))
         if code<29: return part+damage+128*code,color
         # Longer addresses ride in the same slot as the panel coordinate.
         return (TRIM if part==DOOR else part)+damage+128*29, (*np.array(pigment(color))*16777216,code)
@@ -698,7 +702,7 @@ class Blocks:
         self.models,self.marks,self.sites = models or {},[(0,0,"")],{}
         self.smooth,self.rounded = [],[]
         self.signs,self.kept,self.roofs,self.lights,self.steam = [],[],[],[],[]
-        self.roots,self.made = [],[]
+        self.roots = []
         self.fronts = [(0,0,0,0,0,0)]
         self.boxes, self.faces, self.dice = [], [], .5
         self.trees,self.posts,self.grove,self.tracks,self.walks = [],[],[],[],[]
@@ -782,7 +786,7 @@ class Blocks:
     def house(self,r,s,xy=(0,0),turn=0,z=0):
         """A house waits until the lens says how finely to draw it. Its dice are thrown now."""
         if "years" in s: s["abandoned" if s["years"]<0 else "age"] = min(1,abs(s["years"])/50)     # the street asks after this
-        self.later(lambda lens,hour,q=shape(s,xy,turn,z):sight(lens,hour,*q),
+        self.later(partial(glance,q=shape(s,xy,turn,z)),
                    partial(house,seed=r.integers(2**32),s=dict(s,number=s.get("lot",len(self.waits))),xy=xy,turn=turn,z=z))
 
     def mesh(self, weather):
@@ -885,7 +889,6 @@ def built(job):
     draw(b,sight=sight)
     out = b.arrays(weather)
     out.marks = []                                    # its lot was marked where it waits
-    out.made = b.made
     return out
 
 
@@ -1197,8 +1200,8 @@ def city(size=None,height=None,seed=0,traffic=1,wet=False,snow=False,square=Fals
     models = tuple((k,m) for k,m in models if json.dumps(k) in changes+settlement)
     if state and state["years"]>=0 and rule and not rule.get("grid"): traffic *= state["traffic"]
     size = size or rule.get("size",120 if town is not None else 720)
-    town = survey(size,height or rule.get("height",190),seed,traffic,wet or rule.get("wet",False),snow,square,
-                  changes,settlement,ground,models)
+    town = once(survey,size,height or rule.get("height",190),seed,traffic,wet or rule.get("wet",False),snow,square,
+                changes,settlement,ground,models)
     return town.cut(lens,int((state or {}).get("hour",19)))
 
 
@@ -2183,8 +2186,11 @@ class Survey:
         self.parts = list(split(b.arrays(weather),[cut for cut,_ in b.waits]))
         self.jobs = [job for _,job in b.waits]
         self.reserve,self.banks = getattr(b,"reserve",()),b.banks
-        self.pieces = [{} for _ in self.jobs]
         self.towns,self.cuts = {},{}
+
+    def __getstate__(self):
+        """How it was looked at so far stays in this process."""
+        return {**self.__dict__,"towns":{},"cuts":{}}
 
     def cut(self,lens,hour):
         """The town as this lens sees it. Only what it asks something new of is drawn, so going back costs nothing."""
@@ -2206,15 +2212,9 @@ class Survey:
         return kept(self.cuts,(lens,hour),mesh,8)
 
     def drawn(self,keys):
-        from .matter import recipe
-        new = [(i,key) for i,key in enumerate(keys) if key not in self.pieces[i]]
-        jobs = [(draw,key,dice,lot,self.models,self.weather) for i,key in new for _,draw,dice,lot in [self.jobs[i]]]
-        for (i,key),job,part in zip(new,jobs,[built(q) for q in jobs]):
-            # A material's number is this process's own. A house drawn elsewhere is asked about here, and redrawn if they differ.
-            if any(recipe(made)!=code for made,code in part.made): part = built(job)
-            part.job = i
-            kept(self.pieces[i],key,part,6)
-        mesh = join([q for i,key in enumerate(keys) for q in (self.parts[i],self.pieces[i][key])]+self.parts[-1:],self.reserve)
+        parts = [copy(part) for part in every(built,[(draw,key,dice,lot,self.models,self.weather) for key,(_,draw,dice,lot) in zip(keys,self.jobs)])]
+        for i,part in enumerate(parts): part.job = i
+        mesh = join([q for pair in zip(self.parts,parts) for q in pair]+self.parts[-1:],self.reserve)
         mesh.__dict__.update(self.about,pavement=self)
         mesh.street = [(name,fresh(group)) for name,group in self.street]
         if mesh.weeds and self.vine: mesh.street.append(stand("weeds",self.vine,mesh.weeds,mesh.tufts))
@@ -2248,7 +2248,6 @@ class Survey:
         return out
 
 
-@lru_cache(maxsize=3)
 def survey(size,height,seed,traffic,wet,snow,square,changes,settlement,ground,models):
     """Everything about a town that no lens can change."""
     s,edits = json.loads(settlement),json.loads(changes)

@@ -10,6 +10,7 @@ import numpy as np
 from scipy.spatial import cKDTree
 
 from . import clay, ways
+from .crew import every
 from .schema import Problem
 from . import cast as players
 from .sculpt import Figure, norm, rotate
@@ -262,12 +263,15 @@ class Crowd:
             key = json.dumps(who,sort_keys=True),move,beats[i],rate
             groups.setdefault(key,[]).append(i)
         keys = {}
+        styles = {k:json.dumps(json.loads(k)["dressed"]) for k in {k for k,*_ in groups} if k[0]=="{"}
+        acts = sorted({(styles[style],move) for style,move,*_ in groups if style in styles})
+        paces = dict(zip(acts,every(players.gait,acts)))
         for (style,move,beat,rate),ids in sorted(groups.items()):
             who = json.loads(style)
             if isinstance(who,str) and style not in keys: keys[style] = source(who)
-            if isinstance(who,dict) and "dressed" in who:
+            if style in styles:
                 w = who["dressed"]
-                frames,period,step = players.loop(json.dumps(w),move)
+                frames,period,step = players.loop(styles[style],move,paces[styles[style],move])
                 if step:
                     self.size[ids,1] = 1 if together>1 else self.size[ids,2].mean()
                     step *= self.size[ids[0],1]
@@ -343,11 +347,15 @@ class Crowd:
         level = 4*body+head
         if self.batches is None or not np.array_equal(level,self.level):
             self.level = level
-            self.batches,loops = [],{}
+            self.batches,loops,seen = [],{},[]
             for ids,frames,period,phase,dye in self.groups:
                 own = (ids+self.count*np.arange(len(R))[:,None]).ravel()
                 levels = level[own] if callable(frames) else np.maximum(0,body[own]-1)
                 if phase is None: levels[:] = 0
+                seen.append((own,levels))
+            every(players.bake,[key for key in dict.fromkeys(frames.shared(*divmod(k,4)) for (_,frames,*_),(_,levels) in zip(self.groups,seen)
+                                                            if callable(frames) for k in np.unique(levels)) if key])
+            for (ids,frames,period,phase,dye),(own,levels) in zip(self.groups,seen):
                 for k in np.unique(levels):
                     visible = own[levels==k]
                     if callable(frames) and k%4<2 and all(index%self.count in self.seeds for index in visible):

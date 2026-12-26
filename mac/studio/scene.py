@@ -3,6 +3,7 @@ from copy import deepcopy
 from dataclasses import dataclass, field, replace
 from functools import lru_cache
 from itertools import product
+import json
 import math
 from weakref import WeakKeyDictionary
 import numpy as np
@@ -409,8 +410,8 @@ class Shot:
             elif item["shape"] == "measured":
                 self.meshes[key] = None
             elif item["shape"] == "crowd":
-                from .crowd import Crowd
-                self.meshes[key] = self.crowds[key] = Crowd(item)
+                first = pose(data,0,weather=True)
+                self.meshes[key] = self.crowds[key] = self.company(key,item,first.get("state"),first.get("state",first["light"]).get("wind",(0,0)))
             elif item["shape"] == "figure":
                 from .figures import load
                 self.meshes[key] = load(item["figure"])
@@ -666,6 +667,12 @@ class Shot:
             wind = blown(lambda t: sample(keys,t,self.data.get("ease")=="smooth"),time)
         return np.linalg.solve(carry(time)[0],[*wind,0.]) if any(wind) else None, carry if carry.moves else None
 
+    def company(self, key, item, state, wind):
+        """The people of a crowd, dressed for the weather."""
+        from .crowd import company
+        if state and state["temperature"]<9 and "cast" not in item: item = {"who":"winter",**item}
+        return company(json.dumps({k:v for k,v in item.items() if k not in ("shape","position","rotation","scale","casts_shadow","material")}),key,tuple(wind))
+
     def stand(self, scene, p, time, wind, only=None, camera=None):
         """Put everything into a scene as it is posed at a moment, or only one thing."""
         materials = {k: Surface(**({"roughness":.55} | m if "made" in m else m)) for k, m in p["materials"].items()}
@@ -710,11 +717,7 @@ class Shot:
             if key in self.crowds:
                 R,T = ways.frames(self.data,key,p)
                 at,turn = transform(key)
-                if state:=p.get("state"):
-                    from .crowd import company
-                    import json
-                    if state["temperature"]<9 and "cast" not in item: item = {"who":"winter",**item}
-                    mesh = company(json.dumps({k:v for k,v in item.items() if k not in ("shape","position","rotation","scale","casts_shadow","material")}),key,tuple(wind))
+                if state:=p.get("state"): mesh = self.company(key,item,state,wind)
                 first,*rest = mesh.draw(time,key,camera["eye"],R @ turn,R @ at+T,target,item.get("casts_shadow",True),fov=camera.get("fov",45),pixels=getattr(self,"piece_detail",None) or 1080,aim=camera["target"],lens=getattr(self,"crowd_views",None))
                 if only is not None: return first
                 scene.objects.append(first)

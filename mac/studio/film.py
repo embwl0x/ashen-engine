@@ -730,7 +730,7 @@ def _blend(draws, task, i, fps, hdr):
 
 # The lead hands out the pieces, joins them and looks at what came of it.
 
-START = f"import sys; sys.path[:] = {sys.path!r}; from studio.film import "
+START = f"import sys; sys.path[:] = {sys.path!r}; import ready; from studio.film import "
 
 
 def python(call):
