@@ -282,13 +282,13 @@ def close(j,suffix,s,H,at,curls,hold,steps_per_curl):
     for i in range(3):
         v = np.radians(angles[:,i]*curls)[:,None]*axis
         if i==0:
-            v[1:] += np.array([.09,-.045,-.19,-.25])[:,None]*norm(np.cross(across,palm))
+            v[1:] += np.array([.035,-.015,-.045,-.06] if hold else [.09,-.045,-.19,-.25])[:,None]*norm(np.cross(across,palm))
         rot = Rotation.from_rotvec((steps[:,None,None]*v).reshape(-1,3)).as_matrix().reshape(-1,5,3,3)
         if hold is not None:
             d = ((parent@rot)@segments[:,i,:,None])[...,0]
             points = (point[:,None]+d[:,:,None,:]*np.array([.5,1])[None,None,:,None])@H.T+at
             hit = gap(hold,points).min(2)<=pad
-            stop = np.where(hit.any(0),hit.argmax(0),len(steps)-1)
+            stop = np.where(hit.any(0)&~hit[0],hit.argmax(0),len(steps)-1)
             if i==0: stop[0] = max(stop[0],round(.68*(len(steps)-1)))
             rot = rot[stop,np.arange(5)]
         else: rot = rot[0]
@@ -331,6 +331,10 @@ def skeleton(b,u,walk,turn,grip,aim,rows,ground,track,adjust=None):
         origin += path.origin*scale/1750
         heading += path.heading
         tilt,swing,pace = path.weight,path.swing,path.activity
+    direct = rows[0][1].get("_step")
+    if direct:
+        path = direct
+        tilt,swing,pace = path.weight,path.swing,path.activity
     deed = rows[0][1].get("_path")
     if deed:
         path = deed
@@ -352,6 +356,7 @@ def skeleton(b,u,walk,turn,grip,aim,rows,ground,track,adjust=None):
     lean = 1+8*old+1.6*child+8*tired+get("lean")+1.6*(q["muscle"]-.55)
     rock = tilt*pace+.36*np.cos(q["seed"]+.25*np.sin(step))*(1-pace)+dance
     shift = np.array([(.024+.015*child)*rock+.035*dance+.023*get("limp"),.43*get("drop"),-get("drop")-.023*dance**2])*scale
+    if direct: shift += get("_shift")
     seat = sum(w for w,r in rows if "seat" in r)
     if seat or path and path.seated:
         if seat:
@@ -379,6 +384,11 @@ def skeleton(b,u,walk,turn,grip,aim,rows,ground,track,adjust=None):
     yaw = 6*swing*pace+11*dance
     R = dict(pelvis=rotate(y=3*rock,z=-yaw),spine_01=rotate(.38*lean,-2*rock),
              spine_03=rotate(.62*lean,-3*rock,2*yaw),neck_01=rotate(-.84*lean,rock,-.7*yaw))
+    if direct:
+        twist = get("_twist")
+        R["pelvis"] = rotate(y=3*rock,z=.34*twist-yaw)
+        R["spine_03"] = rotate(.62*lean,-3*rock,2*yaw+.66*twist)
+        R["neck_01"] = rotate(-.93*lean,rock,-yaw)
     if deed:
         breath = get("breath")
         yaw += 6*(twist-swing*pace)
@@ -422,7 +432,10 @@ def skeleton(b,u,walk,turn,grip,aim,rows,ground,track,adjust=None):
         if ground:
             x,y = spot[:2]
             r = .035*scale
-            grade = [(ground(x+r,y)-ground(x-r,y))/(2*r),(ground(x,y+r)-ground(x,y-r))/(2*r)]
+            if hasattr(ground,"heights"):
+                a,c,d,e = ground.heights(spot[:2]+r*np.array([[1,0],[-1,0],[0,1],[0,-1]]))
+                grade = [(a-c)/(2*r),(d-e)/(2*r)]
+            else: grade = [(ground(x+r,y)-ground(x-r,y))/(2*r),(ground(x,y+r)-ground(x,y-r))/(2*r)]
             yaw = world.T@frame([-grade[0],-grade[1],1],world[:,0])@yaw
         toe = max(0,pitch)+min(0,pitch+34)
         F = yaw@rotate(-pitch)
@@ -436,7 +449,7 @@ def skeleton(b,u,walk,turn,grip,aim,rows,ground,track,adjust=None):
             ahead = sole[:,1]<ball[1]
             local[ahead] = (sole[ahead]-ball)@(yaw@rotate(-toe)).T+F@(ball-heel)
             xy = ((local+target)@world.T+origin)[:,:2]
-            target[2] = spot[2]-origin[2]+lift+max(ground(x,y)-z for (x,y),z in zip(xy,local[:,2]))
+            target[2] = spot[2]-origin[2]+lift+(np.max(ground.heights(xy)-local[:,2]) if hasattr(ground,"heights") else max(ground(x,y)-z for (x,y),z in zip(xy,local[:,2])))
         else:
             base = (sole-heel)@F[2]
             toes = (sole-ball)@(yaw@rotate(-toe))[2]+F[2]@(ball-heel)
@@ -447,7 +460,7 @@ def skeleton(b,u,walk,turn,grip,aim,rows,ground,track,adjust=None):
         legs.append((suffix,s,hip,knee,heel,F,pitch-toe,delta,a,c,room))
     dz = legs[0][-1]
     for leg in legs[1:]: dz = soft_min(dz,leg[-1],.025)
-    if seat or get("drop") or dance or get("_air") or deed and adjust is not None: dz = min(0,dz)
+    if direct and not ground or seat or get("drop") or dance or get("_air") or deed and adjust is not None: dz = min(0,dz)
     shift[2] += dz
     R["Root"] = world
     lap = {}
@@ -491,6 +504,7 @@ def skeleton(b,u,walk,turn,grip,aim,rows,ground,track,adjust=None):
         collar,arm,elbow,wrist = (j[a+suffix] for a in ("clavicle","upperarm","lowerarm","hand"))
         a,c = np.linalg.norm(elbow-arm),np.linalg.norm(wrist-elbow)
         swing_arm = s*pace*(22+19*fast-6*tired-5*old)*swing
+        if direct: swing_arm = s*(20+22*fast)*swing+get("_breath")
         if deed: swing_arm = s*(22+19*fast-6*tired-5*old)*pendulum+.46*follow
         flex = 11+pace*(8+55*fast-7*s*np.sin(step)) + 6*child
         upper = rotate(swing_arm-lean+5,s*(-7-7*wide-8*child))@[0,0,-a]
@@ -528,7 +542,18 @@ def skeleton(b,u,walk,turn,grip,aim,rows,ground,track,adjust=None):
                     hand = (1-seat)*hand+seat*np.array([0,-1,-.07])
                     edge = (1-seat)*np.asarray(edge)+seat*np.array([-s,0,0])
                 if s>0: hand = rotate(y=24*np.sin(11*u)*get("wave"))@hand
-            if deed and iteration==2: break
+            if direct:
+                if "_palm"+suffix in row:
+                    axis = norm(-lower)
+                    start = np.array([0,.8,.6])
+                    tangent = norm([1,0,0]-(start+axis)*axis[0]/max(.001,1+start@axis))
+                    palm_turn = np.column_stack((tangent,np.cross(axis,tangent),axis))@rotate(*row["_palm"+suffix])
+                    hand,edge = -palm_turn[:,2],-palm_turn[:,1]
+                if (hold:=row.get("_hold"+suffix)) is not None:
+                    way = chest.T@world.T@hold.basis
+                    hand = (1-hold.reach)*norm(lower)-hold.reach*way[:,1]
+                    edge = [0,0,1] if hold.reach<.01 else way[:,2]
+            if (direct or deed) and iteration==2: break
             rise = high or np.degrees(np.arccos(np.clip(-upper[2]/a,-1,1)))
             C = rotate(y=-s*max(0,rise-45)*.24,z=-s*max(0,-upper[1]/a)*17)
         R["clavicle"+suffix] = C
@@ -783,11 +808,6 @@ def body(who=None,*,pixels=1080,head=False):
         arms[s] = arm>.15,np.flatnonzero(fore>.65),np.flatnonzero(hand>.3)
     return Body(bands=bands,parent=parent,legs=legs,arms=arms,sitting=(w[:,1]+w[:,3]+w[:,4]>.65)&(z>-.1),fold=fold,around=around,relax=relax,hems=hems,points=v,pixels=pixels,fine=near,neighbours=neighbours,triangles=t,normals=normals(v,t),joints=j,uv=k.uv[ids],weights=w,ring=ring,
                 cloth=k.cloth[ids],who=q,skin=csr_matrix(w),feet=k.v[ids,2]<-.69,soles=soles,soft=soft)
-
-
-@lru_cache(maxsize=16)
-def fitted(row):
-    return body(json.loads(row),head=True)
 
 
 def stride(people,keys=24):

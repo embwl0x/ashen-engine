@@ -274,20 +274,37 @@ def costume(key,style,color):
     opts = json.loads(style)
     seed = b.who["seed"]
     q = person(opts.get("head",{}),0)
-    for k,value in dict(age=b.who["age"],male=b.who["sex"],hair=dict(length=0 if opts.get("cut")=="none" else 7),
-                        skin="#b67953").items(): q.setdefault(k,value)
+    from .hair import HAIR
+    cut = opts.get("cut","swept")
+    locks = opts.get("locks",0)
+    hair = dict(swept=dict(length=8,sweep=.85,curl=.22),none=dict(length=0))|HAIR
+    if cut not in hair: raise ValueError("Try describe hair or give head.hair with length in cm")
+    q.setdefault("hair",dict(hair[cut],density=1.65))
+    if "hair" in opts or locks:
+        h = q["hair"]
+        h = dict(h) if isinstance(h,dict) else dict(length=h) if isinstance(h,(float,int)) else dict(like=h)
+        if locks and cut!="none": h.update(length=10+38*locks,ponytail=[0,10,160])
+        if "hair" in opts: h.update(color=opts["hair"])
+        q["hair"] = h
+    q.setdefault("skin",opts.get("skin","#b67953"))
+    q.setdefault("male",b.who["sex"])
+    q.setdefault("age",b.who["age"])
     q.update(height=b.who["height"]*.01,wear=opts.get("wear","work"),feel={})
-    if "skin" in opts: q["skin"] = opts["skin"]
-    if "hair" in opts: q["hair"] = dict(color=opts["hair"],length=7)
-    if isinstance(q["hair"],dict): q["hair"].update({"bun":dict(length=18,bun=[0,8,162,4]),"none":dict(length=0)}.get(opts.get("cut"),{}))
+    if "head" not in opts:
+        q.update(spread=.63,wish=dict(jaw=1.8*opts.get("jaw",0)-.32,open=.56+opts.get("style",0),arch=.4))
+    elif "jaw" in opts: q.setdefault("wish",{}).setdefault("jaw",1.8*opts["jaw"])
     if "eyes" in opts: q["face"] = dict(q.get("face",{}),eyes=opts["eyes"])
-    dye = [int(c.lstrip("#"),16) for c in (color,"#263344","#b88047","#34201b")]
+    dye = [int(c.lstrip("#"),16) for c in (color,opts.get("trousers","#263046"),"#b88047","#34201b")]
     w,_ = dressed(q,0,0,dye,np.random.default_rng(seed),seed)
-    v,t,panels,hair,play,place,ids,throat,_ = tailor(w,b,1,1,BONES)
+    if "shoes" in opts: w["wear"] = [dict(g,color=opts["shoes"]) if "shoe" in g else g for g in w["wear"]]
+    v,t,panels,hair,play,place,ids,throat,_ = tailor(w,b,1,0 if opts.get("_close") else 1,BONES)
     close = neckline(b,ids,t,throat,w["height"])
     ink = v[:,[6,7,8,10,11,12]].copy()
     # A single figure uses the iris and hair finishes directly, without the crowd instance tags.
-    ink[np.rint(ink[:,5])==-10,5] = -4
+    kind = ink[:,5]
+    flesh = (kind<-8)&(kind>-9.5)
+    ink[flesh,3:5] = (v[flesh][:,[0,2]]-.37*v[flesh,1:2])*1000
+    ink[:,5] = np.select([(kind<-10.5)&(kind>-12),(kind<-9.5)&(kind>-12),(kind<-9.15)&(kind>-12),flesh],[-3,-4,-2,-1],kind)
     if hair:
         strands = hair.surface.copy()
         strands[:,5] = -3
@@ -295,28 +312,37 @@ def costume(key,style,color):
         mask = ink[:,0]==-1-i
         ink[mask,:3] = pigment(f"#{c:06x}")*ink[mask,1:2]
     bone = v[:,9].astype(int)
-    soft = bone<0
+    soft = np.flatnonzero(bone<0)
+    hard = np.flatnonzero(bone>=0)
     at = -bone[soft]-1
     weights = b.skin[at]
     rest = np.array(list(b.joints.values()))
     offset = v[:,:3].copy()
     offset[soft] -= b.points[at]
-    rigid = np.minimum(bone[~soft],len(rest))
-    offset[~soft] -= np.vstack((rest,[0,0,0]))[rigid]
+    rigid = np.minimum(bone[hard],len(rest))
+    offset[hard] -= np.vstack((rest,[0,0,0]))[rigid]
     home = place[:3]+[0,0,.01*EYES*place[3]]-b.joints["head"]
-    def draw(p,tick,actor,target):
+    if hair:
+        free = strands[:,3:4]**2
+        ink = np.vstack((ink,strands))
+        t = np.concatenate((t,hair.corners+len(v)))
+    ink.flags.writeable = t.flags.writeable = False
+    n0 = np.ascontiguousarray(v[:,3:6],"f4")
+    offset = np.ascontiguousarray(offset,"f4")
+    def draw(p,tick,actor,target=None,air=None):
         R = p.frames[list(b.joints).index("head")]
         eyes = p.joints["head"]+R@home
-        gaze = R.T@norm(target-eyes)
-        actor["feel"].update(right=24*np.clip(gaze[0]*2,-1,1),up=24*np.clip(gaze[2]*2,-1,1))
+        if target is not None:
+            gaze = R.T@norm(target-eyes)
+            actor["feel"].update(right=24*np.clip(gaze[0]*2,-1,1),up=24*np.clip(gaze[2]*2,-1,1))
         delta,dn = play(tick,0,actor)
         spin = np.empty((len(v),3,3),"f4")
         spin[soft] = (weights@p.frames.reshape(-1,9)).reshape(-1,3,3)
-        spin[~soft] = np.vstack((p.frames,np.eye(3)[None]))[rigid]
-        pos = (spin@offset[:,:,None])[:,:,0]
+        spin[hard] = np.vstack((p.frames,np.eye(3)[None]))[rigid]
+        pos = np.einsum("ijk,ik->ij",spin,offset)
         pos[soft] += p.points[at]
-        pos[~soft] += np.vstack((list(p.joints.values()),[0,0,0]))[rigid]
-        n = (spin@v[:,3:6,None])[:,:,0]
+        pos[hard] += np.vstack((list(p.joints.values()),[0,0,0]))[rigid]
+        n = np.einsum("ijk,ik->ij",spin,n0)
         n[:len(ids)] = p.normals[ids]
         close(pos[None],n[None])
         for a,_,panel,*_ in panels:
@@ -325,20 +351,29 @@ def costume(key,style,color):
         start = int(place[4])
         pos[start:start+len(delta)] += delta@R.T*(.01*place[3])
         n[start:start+len(dn)] += dn@R.T
-        out = Sculpt()
-        out.parts.append((pos,n,ink,t))
         if hair:
             shift = eyes-R[:,2]*(.01*EYES*place[3])
-            out.parts.append((hair.positions@R.T*place[3]+shift,hair.normals@R.T,strands,hair.corners))
-        return Figure(*out.shared()),eyes
+            R = R.astype("f4")
+            tips = hair.positions@(R.T*float(place[3]))+shift.astype("f4")
+            if air is not None: tips[:,:2] += free*air
+            pos,n = np.vstack((pos,tips)),np.vstack((n,hair.normals@R.T))
+        return Figure(pos,n,ink,t),eyes
     return draw,home
+
+
+def actor(settings,seed,color):
+    who = settings.get("who",settings.get("physique",dict(like="athlete",height=100*settings.get("height",1.75))))
+    key = json.dumps(dict(seed=seed)| (dict(like=who) if isinstance(who,str) else who))
+    style = {k:settings[k] for k in ("head","hair","cut","skin","wear","eyes","trousers","shoes","locks","jaw","style","_close") if k in settings}
+    if "speech" in settings: style["_close"] = True
+    return key,player(key),*costume(key,json.dumps(style),color)
 
 
 def perform(t,settings,seed,color,pos,heading,props):
     """Resolve named places on the original mesh, in its own units, before moving anything."""
     verbs = VERBS|{k:read(v) for k,v in settings.get("verbs",{}).items()}
     notice = {}
-    rows = [read(w,verbs,notice) for w in settings["do"]]
+    rows = [read(w,verbs,notice) for w in settings.get("do",["wait"])]
     # A named contact follows the prop's own axes, even when the shot moves it.
     for row in rows:
         if "beats" in row: row["beats"] = [beat.copy() for beat in row["beats"]]
@@ -365,11 +400,7 @@ def perform(t,settings,seed,color,pos,heading,props):
         mesh = creature(json.dumps(dict(like=spec) if isinstance(spec,str) else spec),rows,t,pos,heading,color,settings.get("gravity",9.81))
         if notice: mesh.deed["read_as"] = notice
         return mesh
-    who = settings.get("who",settings.get("physique",dict(like="athlete",height=100*settings.get("height",1.75))))
-    key = json.dumps(dict(seed=seed)| (dict(like=who) if isinstance(who,str) else who))
-    b = player(key)
-    style = {k:settings[k] for k in ("head","hair","cut","skin","wear","eyes") if k in settings}
-    dress,home = costume(key,json.dumps(style),color)
+    key,b,dress,home = actor(settings,seed,color)
     h = b.who["height"]*.01
     size = h/1.75
     planted = []

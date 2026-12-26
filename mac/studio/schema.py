@@ -92,7 +92,7 @@ def validate(value, spec, path="$"):
             raise Problem(path, f"Expected {spec['minProperties']} to {spec['maxProperties']} entries")
         props = spec.get("properties", {})
         needs = [one["required"] for one in spec.get("oneOf", spec.get("anyOf", [spec])) if "required" in one]
-        if props is OBJECT and value.get("shape") in ("crowd","measured"): needs = [["shape"]]
+        if props is OBJECT and value.get("shape") in ("crowd","measured","person"): needs = [["shape"]]
         for k in next((n for n in needs if n and n[0] in value), needs[-1] if needs else []):
             if k not in value:
                 raise Problem(path + "." + k, "Missing required field")
@@ -219,7 +219,7 @@ PERSON = record({
     "build": number(.72,1.48), "shoulders": number(.75,1.32), "hips": number(.75,1.32),
     "muscle": UNIT, "waist": number(.8,1.25), "leg_length": number(.94,1.06),
     "stride": number(.65,1.15),
-    "jaw": number(-1,1), "style": UNIT, "cut": choice("swept","bun","none"),
+    "jaw": number(-1,1), "style": UNIT, "cut": {"type":"string","description":"Try bun, swept, none or describe hair."},
     "tailored": {"type":"boolean","description":"Sloped shoulders, a low collar and a shaped neck."},
     **{k:MATERIAL["color"] for k in ("skin","hair","eyes","trousers","shoes")},
     **PERFORMANCE})
@@ -721,7 +721,7 @@ USED_BY = {"land":("land",),**dict.fromkeys(ATTACH, ("building",)),**dict.fromke
            "size": ("text","city"), "glow": ("picture","plant"), "height": ("picture","plant","city","building"), "width": ("picture","building","crowd"),
            **{k:("crowd",) for k in CROWD}, "color": ("building","car","plant"), "kind": ("car","plant"), "style": ("building",),
            "drop": dynamics.RIGID, "splashes": ("pool","spray")}
-thing = {**record(OBJECT), "oneOf": [{"required":["objects"]}, {"required":["shape"],"anyOf":[{"required":["material"]},{"properties":{"shape":choice("building","car","crowd","plant","land","measured")}}]}]}
+thing = {**record(OBJECT), "oneOf": [{"required":["objects"]}, {"required":["shape"],"anyOf":[{"required":["material"]},{"properties":{"shape":choice("building","car","crowd","plant","land","measured","person")}}]}]}
 WORLDS = {
     "clear evening":dict(hour=17.8,wind=[1,.3]),
     "after rain":dict(hour=18.2,since=.35,clouds=.46,wind=[1.4,.3]),
@@ -892,7 +892,7 @@ def check(data, where=None, apart=()):
             check_crowd(item,path)
         elif "count" in item:
             validate(item["count"],number(1,4000,"integer"),path+".count")
-        if "material" not in item and item["shape"] not in ("crowd","plant","land","measured"):
+        if "material" not in item and item["shape"] not in ("crowd","plant","land","measured","person"):
             if item["shape"] not in ("building","car"):
                 raise Problem(path+".material","Missing required field")
             data["objects"][name] = item = dict(item,material=next(iter(data["materials"])))

@@ -46,7 +46,7 @@ def treads(opts, seconds):
         period = cycle_seconds(motion,opts.get("tempo",1))
         stride = (1820 if motion=="run" else 1160)*opts.get("stride",1)*opts.get("leg_length",1)
         for side,phase in ((1,0),(-1,.5)):
-            foot = rotate(x=-incline)@step(0,motion,side,hips,stride)[3]["sole"]
+            foot = rotate(x=-incline)@step(0,motion,side,hips,stride)[0]
             first = (phase-opts.get("phase",0))%1*period
             for k in range(ceil((seconds-first)/period-1e-9)):
                 yield first+k*period,side,1 if motion=="run" else .8,foot

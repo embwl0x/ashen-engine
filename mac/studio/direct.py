@@ -1,7 +1,7 @@
 """Small, trusted Python shot interface. Only the local CLI loads scripts."""
 import ast
 from contextlib import contextmanager, redirect_stdout
-from functools import cached_property, lru_cache, partialmethod
+from functools import lru_cache, partialmethod
 from pathlib import Path
 import re
 import sys
@@ -50,10 +50,9 @@ class Placed(Instance):
 
 
 class Stage:
-    def __init__(self, t, duration, grip=lambda name: None):
+    def __init__(self, t, duration):
         self.t = t
         self.duration = duration
-        self.grip = grip                                # how everybody holds things through the shot, by name
         self.u = t / duration
         self.scene = Scene(surface_time=t)
         self.scene.actions = {}
@@ -412,14 +411,13 @@ class Stage:
         return name
 
     def measured(self,goal=None,physique="athlete",*,color="#355064",skin="#b67953",pos=(0,0,0),heading=0,name=None,ground=None):
-        """A measured body in a smooth suit. Try wave, folded or a row like dict(hand_l=[.35,-.4,1.3]).
+        """A dressed actor with measured joints. Try wave, folded or a row like dict(hand_l=[.35,-.4,1.3]).
         Give a list of rows with at in seconds. Point a bent knee with knee_l=[1,-1,0].
         See describe goal and describe body. Ground takes x,y in local metres."""
-        import json
-        from .body import fitted
-        p = fitted(json.dumps(physique)).pose(self.t,do=goal,ground=ground)
-        one = self.add(p.mesh(color,skin),pos=pos,rot=(0,0,heading),name=name)
-        one.joints = {k:one.transform@v+one.position for k,v in p.joints.items()}
+        from .person import measured
+        mesh = measured(self.t,physique,goal,color,skin,ground)
+        one = self.add(mesh,pos=pos,rot=(0,0,heading),name=name)
+        one.joints = {k:one.transform@v+one.position for k,v in mesh.joints.items()}
         return one
 
     def person(self, pos=(0,0,0), *, color="#286776", heading=0, name=None,
@@ -441,7 +439,7 @@ class Stage:
         validate(settings, PERSON, "person")
         check_performance(settings,self.duration,"person")
         validate(seed, SEED, "seed")
-        if "do" in settings:
+        if "do" in settings or "rig" in settings:
             from .act import perform
             mesh = perform(self.t,settings,seed,color,pos,heading,dict(zip(self.meshes,self.scene.objects)))
             one = self.add(mesh,name=name,shadow=shadow,tag=tag)
@@ -466,8 +464,8 @@ class Stage:
         if self.recording:
             self.data["objects"][key] = dict(shape="person", position=pos, rotation=(0,0,heading), person=settings)
         model = Person({"seed":seed}, color).build(self.t,settings,holds,ground=ground,position=pos,
-                    rotation=rotate(z=heading),wind=getattr(self.scene,"wind",(0,0)),grip=self.grip(key))
-        return rig(self.add(model, color, pos, rot=(0,0,heading), name=name, shadow=shadow, tag=tag))
+                    rotation=rotate(z=heading),wind=getattr(self.scene,"wind",(0,0)))
+        return rig(self.add(model, "#ffffff", pos, rot=(0,0,heading), name=name, shadow=shadow, tag=tag))
 
     def breeze(self, heading, scale):
         """The wind in the frame of something that is turned."""
@@ -772,7 +770,7 @@ class Script:
         cuts = module.get("CUTS")
         if isinstance(cuts, (list, tuple)) and cuts and all(isinstance(at, (int, float)) for at in cuts):
             self.data["cuts"] = [{"at": float(at), "view": "camera"} for at in sorted(cuts) if 0 < at < self.data["duration"]]
-        self.source, self.grips, self.flights, self.pieces = self.shader(module), {}, {}, {}
+        self.source, self.flights, self.pieces = self.shader(module), {}, {}
 
     @staticmethod
     def shader(module):
@@ -801,33 +799,9 @@ class Script:
             shader += "\n// ASHEN_VEILED\n"                      # the host draws the depth of what light can pass through with care
         return shader.encode()
 
-    def grip(self, name):
-        """How a character holds things through this shot. Asked about another moment, the shot is built up to that character.
-        Something may hang from the hand of one who came before, so those are posed as they are. Anybody else is posed
-        for that moment alone, or two who are built in turns would ask about each other without end."""
-        from .grasp import Asked, Grip
-        def ask(t):
-            t = min(max(t, 0), self.data["duration"])
-            others = lambda k: self.grip(k) if k in self.order[:self.order.index(name) if name in self.order else None] else Grip(lambda t: None)
-            with redirect_stdout(sys.stderr):
-                try:
-                    self.build(Stage(t, self.data["duration"], lambda k: None if k == name else others(k)), t)
-                except Asked as found:
-                    return found.args
-        return self.grips.setdefault(name, Grip(ask))
-
-    @cached_property
-    def order(self):
-        """The names of a shot as they are built at its start."""
-        from .grasp import Grip
-        stage = Stage(0, self.data["duration"], lambda k: Grip(lambda t: None))
-        with redirect_stdout(sys.stderr):
-            self.build(stage, 0)
-        return list(stage.meshes)
-
     def contacts(self):
         """Read the cast, drop paths and listening position once, only for automatic sound."""
-        stage = Stage(0, self.data["duration"], self.grip)
+        stage = Stage(0, self.data["duration"])
         stage.recording = True
         stage.data = dict(self.data, objects={})
         stage.drops = dynamics.Drops(stage.data)
@@ -841,7 +815,7 @@ class Script:
         return stage
 
     def frame(self, time, raw=False, *, calls=None):
-        stage = Stage(time, self.data["duration"], self.grip)
+        stage = Stage(time, self.data["duration"])
         stage.lenses = self.sites.setdefault("lenses",{})
         stage.scene.streetlights = []
         stage.pixels = getattr(self,"piece_detail",None) or 1080
@@ -855,7 +829,7 @@ class Script:
                     # Keep all feet fixed for the shot, including bends between the two ends.
                     eyes = []
                     for t in np.linspace(0,stage.duration,2+int(stage.duration*2)):
-                        sample = Stage(t,stage.duration,self.grip)
+                        sample = Stage(t,stage.duration)
                         sample.lenses,sample.pixels = stage.lenses,stage.pixels
                         self.build(sample,t)
                         eyes.append(tuple(sample.view.eye))
@@ -884,7 +858,7 @@ class Script:
                     request, focus = stage.flight
                     if lo not in self.flights:
                         def sample(t):
-                            other = Stage(t, self.data["duration"], self.grip)
+                            other = Stage(t, self.data["duration"])
                             self.build(other, t)
                             if not other.flight:
                                 raise ValueError("Call s.fly throughout this cut")
