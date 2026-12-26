@@ -491,6 +491,7 @@ def distance_to(path,p):
 
 
 def distance(p,route):
+    route = np.atleast_2d(route)     # one eye or every eye of the shot
     if len(route)==1: return np.linalg.norm(p-route[0],axis=-1)
     from scipy.spatial import cKDTree
     return cKDTree(route).query(p)[0]
