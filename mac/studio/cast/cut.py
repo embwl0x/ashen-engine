@@ -26,7 +26,7 @@ def colour(c):
 
 def tailor(w,b,j,head,names):
     from ..head import face
-    from .skin import comb
+    from ..hair import comb
     wear,skin = w["wear"],w["skin"]
     m = dict(human.MEASURES,male=w["male"],build=w["build"],waist=w["waist"],
              blood=skin["blood"]) | w.get("measures",{}) | w["body"] | w["face"]
@@ -408,13 +408,7 @@ def tailor(w,b,j,head,names):
                 n[rim] = normal[len(points):]
         add(p,t,c,skull,k,uv,n)
     play = face(w,m,head,portrait)
-    hair = comb(w,m,head,portrait)
-    if w["hair"].get("braid") and all(g.get("trim",1) for g in wear):
-        length = w["hair"].get("length",24)
-        for strand in range(3):
-            f = np.linspace(0,1,(80,46,24,8)[j])
-            a = strand*2*np.pi/3+length*.47*f
-            cord(home+xyz(1.35*np.cos(a),10+5*f+np.sin(2*a),-length*f)*reach,1.1*reach,np.array(w["hair"]["tone"])*(1+.25*strand),skull)
+    hair = comb(w,m,head)
     swing = len(joints)
     portrait_end = size
     for q in sorted(wear,key=lambda q:q.get("on")!="head"):

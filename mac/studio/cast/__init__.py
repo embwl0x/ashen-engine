@@ -9,7 +9,8 @@ from scipy.sparse import csr_matrix
 
 from .. import clay, body, head as faces, face as features
 from ..sculpt import Figure, rotate, norm
-from .people import PEOPLE, PATTERN, HAIR, row, person
+from .people import PEOPLE, PATTERN, row, person
+from ..hair import HAIR
 from .cut import tailor
 from . import drape
 

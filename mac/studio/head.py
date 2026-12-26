@@ -4,7 +4,7 @@ import json
 from pathlib import Path
 import numpy as np
 
-from . import clay, human
+from . import clay, human, hair as growth
 from .sculpt import pigment, rotate
 
 # Multi-PIE 68. The first point on each cornea is its forward pole.
@@ -79,8 +79,8 @@ def weights(w):
     z = np.random.default_rng(seed).normal(size=len(I))*w.get("spread",1.24)
     young = np.clip((18-w["age"])/15,0,1)
     sex = (w["male"]-.5)*(1-young)
-    want = dict(jaw=2.6*sex-1.45*young,chinWidth=2*sex-young,ridge=2.3*sex-young,
-                open=-.8*sex+.65*young,lips=-1.1*sex-.66*np.clip((w["age"]-34)/51,0,1),noseLength=sex-1.6*young)
+    want = dict(jaw=3.2*sex-1.1*young,chinWidth=2.5*sex-young,ridge=2.9*sex-young,
+                open=-.8*sex+.65*young,lips=-1.1*sex-.66*np.clip((w["age"]-34)/51,0,1),noseLength=1.4*sex-1.6*young,cheekFront=-young,angle=1.35*sex)
     explicit = {k:(v-FACE[k][0])/FACE[k][2] for k,v in w["face"].items() if k in MEASURES}
     explicit.update(w.get("wish",{}))
     rows,values,errors = [],[],[]
@@ -94,7 +94,7 @@ def weights(w):
         if not np.any(row): raise Problem("who.wish."+k,"Those landmarks move together on this axis. Try [12,4,0,2].")
         rows.append(row/np.linalg.norm(row))
         values.append((-1.8 if v in ("short","narrow","low","thin","small") else 1.8) if isinstance(v,str) else v)
-        errors.append(w.get("tolerance",.38) if k in explicit else 1.22)
+        errors.append(w.get("tolerance",.38) if k in explicit else .94)
     for points in w.get("_photos",[]):
         from .match import seat
         home = marks(b)
@@ -159,7 +159,8 @@ def shape(w,m):
     p[:,1] += old*creases()
     cheek = np.exp(-((abs(x)-4.7)/2)**2-((z+4)/2.4)**2)*front
     p[:,2] -= .81*old*cheek
-    p[:,1] += (.43*old-.13*young)*cheek
+    p[:,1] += (.43*old-.34*young)*cheek
+    p[:,0] += young*.32*np.sign(x)*cheek
     p[:11248] = surface()[0]@p[:11248]
     if w.get("shift"):
         from .match import shifted
@@ -295,75 +296,6 @@ def cut(j,inside):
     return take[ids],t.reshape(-1,3)
 
 
-def brow(a,m):
-    return 1.46+.39*np.sin((a-1.72)*1.04)+.44*(m["arch"]-1)
-
-
-def fur(p,w,m,j,add):
-    from scipy.spatial import Delaunay
-    from scipy.sparse import csr_matrix
-    from .strands import ribbons
-    rng = np.random.default_rng(w["seed"])
-    b = kit()[0][:9409]
-    front = np.flatnonzero((b[:,1]<-4)&(b[:,2]>human.EYES+.42))
-    patch = Delaunay(b[front][:,[0,2]])
-    count = (410,76)[j]
-    sign = rng.choice([-1,1],count)
-    a = rng.uniform(1.13,4.72,count)
-    u = np.linspace(0,1,6)
-    along = a[:,None]+rng.uniform(.6,.99,(count,1))*u
-    thick = rng.normal(0,.14,(count,1))*np.clip(m["brow"],.45,1.8)
-    z = brow(along,m)+thick*(1.53-.23*along)+(.27-.07*a[:,None]+rng.normal(0,.074,(count,1)))*u
-    line = np.stack((sign[:,None]*along,z+human.EYES),2).reshape(-1,2)
-    # Carry every point of a strand on its triangle, including when the brow lifts.
-    i = patch.find_simplex(line)
-    i[i<0] = patch.find_simplex(np.clip(line[i<0],[-4,human.EYES+1],[4,human.EYES+3]))
-    tri = patch.transform[i]
-    uv = np.einsum("nij,nj->ni",tri[:,:2],line-tri[:,2])
-    ids = front[patch.simplices[i]]
-    weights = np.maximum(0,np.column_stack((uv,1-uv.sum(1))))
-    weights /= weights.sum(1,keepdims=True)
-    guide = detail("lashes")
-    row = rng.integers(0,len(guide),count//3)
-    v = rng.uniform(1,17,len(row))
-    a,c = guide[row,v.astype(int)],guide[row,v.astype(int)+1]
-    # Let the lid steer both ends through a blink. Bow the shaft out of the eye.
-    top = (row%6<3)[:,None]
-    tip = u*rng.uniform(.48,.96,(len(row),1))*np.where(top,1,.48)
-    end = np.where(v%1<.5,a[:,-1],c[:,-1])
-    ids = np.vstack((ids,np.repeat(np.column_stack((a[:,0],c[:,0],end)),6,0)))
-    side = (1-tip)*(v[:,None]%1)
-    weights = np.vstack((weights,np.stack((1-tip-side,side,tip),2).reshape(-1,3)))
-    M = csr_matrix((weights.ravel().astype("f4"),ids.ravel(),np.arange(len(ids)+1)*3),shape=(len(ids),len(p)))
-    path = (M@p).reshape(-1,6,3)
-    path[:count,:,1] -= .014+.026*np.sin(u*np.pi)
-    path[count:,:,1] -= .018+.24*u*(1-u)
-    path[count:,:,2] += top*u*(.27*u-.145)
-    tone = np.minimum([.19,.16,.14],w["hair"]["tone"])*.76+.19*pigment(w["skin"]["color"])
-    f = ribbons(path,(.013,.022)[j],tone[None]*rng.uniform(.64,1.18,(len(path),1)))
-    add(f.positions*100,f.corners,f.surface[:,:3],2,-11.4,f.surface[:,3:5],f.normals)
-    return M
-
-
-def fit_roots(p,m,rings):
-    """Sample both skulls along each root's radius. Let long loose ends return to the old fall."""
-    from scipy.spatial import cKDTree
-    from .cast.skin import kept
-    origin = np.array([0,.8,human.EYES+1],"f4")
-    q = p.reshape(-1,2*rings,3)
-    root = q[:,0]-origin
-    ray = root/np.maximum(.1,np.linalg.norm(root,axis=1,keepdims=True))
-    def radius(v):
-        shell = v[(v[:,2]>149)&((abs(v[:,0])<7.95)|(v[:,2]>159))]-origin
-        r = np.linalg.norm(shell,axis=1)
-        d,i = cKDTree(shell/r[:,None]).query(ray,6)
-        return np.mean(r[i],axis=1)
-    lift = radius(m["_vault"])-radius(kept("v1")[:,:3])
-    fall = human.smooth_(141,154,q[:,:,2])
-    q += (ray*lift[:,None])[:,None]*fall[:,:,None]
-    return p
-
-
 def face(w,m,j,add,portrait=False):
     from .schema import Problem
     for k in ("speech","feel"):
@@ -391,12 +323,13 @@ def face(w,m,j,add,portrait=False):
     outer = take<11248
     rgb[outer] *= detail("shade")[take[outer],None]
     if hair.get("length",8):
-        edge = human.above_line(home)-human.retreat(home,hair.get("hairline",0),hair["recession"])
-        shade = human.smooth_(0,1.25,edge)*min(.97,hair.get("density",1))*(z>-7)
-        rgb += (hair["tone"]-rgb)*shade[:,None]
+        edge = growth.line(home,hair)
+        shade = human.smooth_(-.26,.95,edge)*min(.98,hair.get("density",1))*(z>-7)
+        rgb += (np.array(hair["tone"])*.48-rgb)*shade[:,None]
+    moustache = hair.get("moustache")
     beard = max(hair["stubble"],.8 if hair.get("beard") else 0)
-    color = pigment(hair["beardColor"]) if "beardColor" in hair else np.array(hair["tone"])*(.57 if hair.get("beard") else .09)
-    rgb += (np.minimum(color,rgb)-rgb)*(.67*beard*human.shaved(home))[:,None]
+    color = pigment(hair["beardColor"]) if "beardColor" in hair else np.array(hair["ink"])
+    rgb += (np.minimum(color,rgb)-rgb)*(.76*np.maximum(beard,(.95 if moustache else 0)*(z>-6.6)*(a<2.7))*growth.shaved(home))[:,None]
     old = m["age"]
     blood = skin["blood"]
     base = pigment(skin["color"])
@@ -410,7 +343,8 @@ def face(w,m,j,add,portrait=False):
     rgb *= (1-.81*well)[:,None]
     rgb *= np.exp(-np.outer(shadow*(.39+.71*old)+fold*(.2+.97*old),[.21,.32,.26]))
     flush = np.exp(-((a-4.1)/2.1)**2-((z+2.9)/1.6)**2)*(y<-4)+.6*np.exp(-((a-7.85)/.9)**2-((z+1)/3)**2)
-    rgb *= np.exp(np.outer(flush*blood,[.09,-.28,-.19]))
+    flush += .72*np.exp(-(a/1.53)**2-((z+3.26)/1.43)**2)*(y<-7)
+    rgb *= np.exp(np.outer(flush*blood,[.13,-.27,-.15]))
     # Blend across the vermilion border. The lower lip reflects more sky.
     d = (a/2.54)**2+((z+7+.12*np.exp(-((a-.66)/.49)**2))/.96)**2
     lip = human.smooth_(1.38,.52,d)*human.smooth_(-8.74,-9.6,y)
@@ -418,8 +352,19 @@ def face(w,m,j,add,portrait=False):
     lipcolor = pigment(skin["makeup"]) if "makeup" in skin else dye
     rgb += (lipcolor*(.84+.24*human.smooth_(-6.7,-7.42,z))[:,None]-rgb)*lip[:,None]
     kind -= .21*lip
-    shade = np.exp(-((z-brow(a,m))/(.22+.125*m["brow"]+.12*j))**2-((a-3.22)/2.01)**6)*(y<-4)
+    shade = np.exp(-((z-growth.brow(a,m))/(.22+.125*m["brow"]+.12*j))**2-((a-3.22)/2.01)**6)*(y<-4)
     rgb += (np.minimum(hair["tone"],.44*rgb)-rgb)*(.93*shade[:,None])
+    length = hair.get("beard") or (.085 if beard>.25 and not j else 0)
+    def whiskers(n):
+        if not (length or moustache): return []
+        from scipy.spatial import cKDTree
+        f = growth.beard(None,(p[:11248],n,None,tris[:22288]),color,length=length,moustache=moustache,grey=hair["grey"],
+                         count=max(1,int((5100,1550,280,58)[j]*max(.48,beard))),seed=w["seed"],
+                         width=.015*((2.1,5,18,65)[j] if length>.2 or moustache else 1.1))
+        if not len(f.positions): return []
+        add(f.positions*100,f.corners,f.surface[:,:3],2,-11.4,f.surface[:,3:5],f.normals)
+        step = 12 if max(length,moustache or 0)<.6 else 24
+        return np.repeat(cKDTree(p[:11248]).query(f.positions[::step]*100)[1],step)
     if j>=2:
         rgb *= (1-.34*np.exp(-((a-3.12)/1.7)**4-(z/.86)**2)*(y<-5))[:,None]
         # The eye is a few pixels across. Give it the same shadow and a soft limbus.
@@ -429,6 +374,7 @@ def face(w,m,j,add,portrait=False):
         rgb[~outer&~eye] = .24*base
         rgb *= (1-.59*np.exp(-((z+7)/.23)**2-(a/2.33)**4)*(y<-8))[:,None]
         add(p[take],t,rgb,(False,[136,147,151],[1,2,2]),kind)
+        if length or moustache: take = np.r_[take,whiskers(growth.norm(p[:11248]-[0,0,human.EYES]))].astype(int)
         if acting:
             return lambda time,lead: (motion(w,p,time,lead)[take],np.empty((0,3)))
         return
@@ -450,19 +396,18 @@ def face(w,m,j,add,portrait=False):
     uv = np.zeros((len(take),2),"f4")
     pole = np.where(take[eye]<23021,21451,23021)
     uv[eye] = (p[take[eye]]-p[pole])[:,[0,2]]/w["face"]["iris"]
+    radius = np.linalg.norm(uv[eye],axis=1)
+    centre = human.smooth_(.9,.53,radius)
+    p[take[eye],1] += (p[pole,1]+.034-p[take[eye],1])*centre
     rest = p[take]
     n = clay.normals(rest,t)
     neutral = clay.normals(p[:11248],tris[:22288]).astype("f4") if j else n[:11248].astype("f4")
+    # A smooth corneal normal at the pole keeps the pupil round through refraction.
+    n[eye] = growth.norm((rest[eye]-p[pole])*(1-centre[:,None])-[0,1.19,0])
     if j: n[outer] = neutral[take[outer]]
     add(rest,t,rgb,(False,[136,147,151],[1,2,2]),kind,uv,n)
-    hairs = fur(p,w,m,j,add)
-    roots = []
-    if length:=hair.get("beard") or (.065 if beard>.25 and j==0 else 0):
-        f = human.beard(None,(p[:11248],neutral,None,tris[:22288]),color,length=length,count=max(1,int(3700*beard)),seed=w["seed"])
-        add(f.positions*100,f.corners,f.surface[:,:3],2,-11.4,f.surface[:,3:5]*[1,3 if length>.2 else 1.1],f.normals)
-        from scipy.spatial import cKDTree
-        step = 12 if length<.6 else 24
-        roots = np.repeat(cKDTree(p[:11248]).query(f.positions[::step]*100)[1],step)
+    hairs = growth.fringe(p,w,m,j,add)
+    roots = whiskers(neutral)
     def play(time,lead,actor=w):
         d = motion(actor,p,time,lead)
         change = np.take(d,take,axis=0)
@@ -481,7 +426,7 @@ def face(w,m,j,add,portrait=False):
 def parts(text):
     """The same surfaces for a speaking portrait or a sculpture, before the body bends."""
     from .cast import resolved
-    from .cast.skin import comb
+    from .hair import comb
     from .cast.people import person
     w = resolved(person(json.loads(text),0),0)
     w["wear"] = []
@@ -495,7 +440,7 @@ def parts(text):
         s = np.column_stack((c,uv,np.broadcast_to(k,len(p)))).astype("f4")
         out.append((p,n,s,t.ravel().astype("u4")))
     play = face(w,m,0,add,True)
-    if (hair:=comb(w,m,0,add)) is not None:
+    if (hair:=comb(w,m,0)) is not None:
         out.append((hair.positions*100,hair.normals,hair.surface,hair.corners))
     return out,play,m
 
