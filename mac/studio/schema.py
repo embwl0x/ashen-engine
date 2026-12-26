@@ -158,12 +158,15 @@ LIGHT = {"exposure":{"anyOf":[number(-6,6),choice("keep it dark")],"description"
 TRANSFORM = {"position": XYZ, "rotation": array(number(-36000, 36000)),
              "scale": array(number(.001, 500))}
 HEX = {"type": "string", "pattern": "^#[a-fA-F0-9]{6}$"}
-# In order in coreMatter. Zero is plain colour.
-MATTER = "rock stone earth sand grass moss snow ice bark wood leaf brick concrete plaster rust paint cloth leather skin scales lava".split()
-INVENT = record({"colors":array(HEX,2,4), "scale":number(.01,1000), "veins":UNIT, "cracks":UNIT, "glow":number(0,16)}, "colors")
+from .matter import ROWS, WISH
+MATTER = list(ROWS)
+INVENT = record(dict(like=choice(*MATTER),piece={"type":"string","description":"JPEG or PNG, or bed, split, furrow, smooth, soil, litter, sand, snow, cast, fired, grain, oxide, weave or hide."},across={"type":"number","exclusiveMinimum":0},
+    lay=choice("free","along","laid"),unit=array({"type":"number","minimum":.000001},2,2),joint=POSITIVE,mortar=HEX,grout=choice(*MATTER),color=HEX,angle=ANGLE,
+    relief=POSITIVE,contrast=POSITIVE,years=POSITIVE,scale=number(.01,1000),colors=array(HEX,2,4),glow=number(0,16),
+    wish={"type":"string"},mix=choice(*MATTER),share=UNIT,**dict.fromkeys("roughness metal cracks moss wet dust rust range through veins".split(),UNIT)))
+MADE = {"anyOf":[choice(*MATTER),INVENT], "description":'Try "granite", {"like":"granite","wish":"mossy and old"} or {"piece":"photo.jpg","across":1.2} in metres. Try describe made granite. Wishes include '+", ".join(WISH)+'.'}
 MATERIAL = {"color": HEX,
-            "made":{"anyOf":[choice(*MATTER), INVENT], "description":'Try {"made":"rock","top":"snow","wear":0.3} or s.box(made="brick"). Color tints it. Choose '+", ".join(MATTER)+', or give {"colors":["#122736","#38ac98","#ffe088"],"scale":2,"veins":0.5,"cracks":0.7,"glow":3}. The last color lights the cracks.'},
-            "top":{**choice(*MATTER), "description":"A covering on upward faces, such as moss or snow."},
+            "made":MADE, "top":MADE,
             "wear":{**UNIT, "description":"Dirt, chips and damp, strongest low down and on edges."},
             "transmission":{**UNIT,"description":"Glass clarity. Use reflections or gi for refraction through closed geometry."},
             "thickness":{**number(0,.255),"description":"Glass absorption depth in metres, rounded to millimetres. Zero uses traced distance."},
@@ -339,7 +342,7 @@ CLOTH_PANEL = record(dict(path={**several(XYZ),"minItems":2},length=CM,fall=XYZ,
 GARMENT = {"anyOf":[WORD,record({
     "press":{**CM,"description":"Depth in cm a strap presses into the cloth below it. Try 0.5."},
     "panels":{**several(CLOTH_PANEL),"description":"Hang each panel from an XYZ path in cm. Pair edges with the same name in sew."},
-    "like":WORD,"color":WORD,"made":{"anyOf":[WORD,record(dict(like=WORD,weight={"type":"number","minimum":0},stiff=UNIT,stretch=UNIT,lining=UNIT,shine=UNIT,rib=UNIT,weave=number(.01,100),thickness=CM,colors=INVENT["properties"]["colors"],scale=INVENT["properties"]["scale"],veins=UNIT))],"description":"A fabric or its fields."},
+    "like":WORD,"color":WORD,"made":{"anyOf":[WORD,INVENT,record(dict(like=WORD,weight={"type":"number","minimum":0},stiff=UNIT,stretch=UNIT,lining=UNIT,shine=UNIT,rib=UNIT,weave=number(.01,100),thickness=CM,colors=INVENT["properties"]["colors"],scale=INVENT["properties"]["scale"],veins=UNIT))],"description":"A fabric or its fields."},
     **{k:CM for k in "top length legs shoe sleeve neck ease flare opening side hem seams collar folds belt stripes trim heel sole radius grip brim pleats".split()},
     "span":{**number(.01,10000),"description":"Width of a loose back panel in cm. Try cape."},
     "gap":several(CM),"buttonsColor":WORD,"rubber":WORD,"straps":several(CM),"cord":{**several(XYZ),"minItems":2},"lens":array(CM,2,2),
@@ -365,7 +368,7 @@ FOLK = dict(wish=either("Try boy of 7 or {like:woman,jaw:1}. See describe wish."
     measures=record({k:CM for k in "male jaw cheeks lips nose build waist hips shoulders bust muscle smile open full age freckles pores oil".split()}),
     shift={"type":"object","additionalProperties":XYZ,"description":"Move named places on the face in cm, as in a sculpture."},
     face=record(dict(eyes=HEX,iris=number(.01,10),**dict.fromkeys(face.FACE,MEASURE))),missing=array(WORD,0,4),prosthesis=mapping(HEX,4),
-    skin={"anyOf":[HEX,record(dict(color=HEX,made=choice(*MATTER),melanin=UNIT,blood=UNIT,freckles=UNIT,spots=UNIT,ears=CM,pores=CM,makeup=HEX,scar=XYZ,paint=several(record(dict(at=XYZ,size=XYZ,color=HEX),"at","size","color"))))],"description":"Melanin and blood from 0 to 1, or a colour. Scar is [x,z,half length] in cm from eye level."},
+    skin={"anyOf":[HEX,record(dict(color=HEX,made=MADE,melanin=UNIT,blood=UNIT,freckles=UNIT,spots=UNIT,ears=CM,pores=CM,makeup=HEX,scar=XYZ,paint=several(record(dict(at=XYZ,size=XYZ,color=HEX),"at","size","color"))))],"description":"Melanin and blood from 0 to 1, or a colour. Scar is [x,z,half length] in cm from eye level."},
     hair={"anyOf":[WORD,CM,record(dict(like=WORD,color=DYE,density=CM,thickness=CM,hairline=CM,recession=CM,grey=UNIT,stubble=UNIT,beardColor=HEX,length=CM,part=CM,curl=CM,wave=CM,volume=CM,sweep=CM,loose=CM,streaks=CM,ponytail=XYZ,
         bun=either("A bun or several at [x,y,z,radius]",array(CM,4,4),several(array(CM,4,4))),locks=several(several(array(CM,4,4))),beard=CM,shaved=UNIT,braid={"type":"boolean"}))],"description":"Haircut, colour, length in cm, or fields. Try bob or describe hair tied."},
     color=DYE,trousers=DYE,accent=DYE,gloves=HEX,wind=array(CM,2,2),ranks={"type":"boolean"},do=ACT,
@@ -432,7 +435,7 @@ PIECE = {"type":"object","properties":{"plant":PLANT["kind"],"object":WORD,"shor
          "rows":either("Spacing in metres or true for the layer's furrow.",POSITIVE,{"type":"boolean","enum":[True]})},
          "description":"Use plant or object, density per square metre, size range, patch and lift in metres. Path takes points in XY and width. With fields use plot and wild ranges in 0 to 1 or edge distances in metres."}
 TOWN["anyOf"][1]["properties"]["bank"] = either("Ground name or a row of plants on the banks. Try meadow or describe town hill.",WORD,
-    record(dict(like=WORD,made=WORD,detail=METRES,pieces=series(PIECE))))
+    record(dict(like=WORD,made=MADE,detail=METRES,pieces=series(PIECE))))
 TRAIL = record({"points":array(array(number(-3.4e38,3.4e38),2,2),2,2147483647),"width":METRES},"points")
 LAYER = {"type":"object","properties":{"made":MATERIAL["made"],"path":TRAIL,"fields":{**POSITIVE,"description":"Field width in metres, as in farmland."},
          "furrow":{**POSITIVE,"description":"Spacing in metres, by default .68."},"crops":series(HEX,1),"relief":number(0,3.4e38),"pieces":array(PIECE,0,2147483647)},

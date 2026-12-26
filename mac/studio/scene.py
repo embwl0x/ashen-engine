@@ -10,7 +10,7 @@ import numpy as np
 from ashen_core import Scene, Sun, Material
 from ashen_core.scene import Instance
 from .focus import PARTS, Attention, lacks, part, point, sharp, split
-from .schema import SKIES, CLOUDS, check, CITY, PLANT, Problem, MATERIAL, MATTER, validate
+from .schema import SKIES, CLOUDS, check, CITY, PLANT, Problem, MATERIAL, validate
 from .world import geometry, settle, Sparks
 from . import dynamics, ways
 from .pictures import MOVIES
@@ -27,10 +27,9 @@ class Surface(Material):
     brush: float = 0
     thickness: float = 0
     made: object = field(default=None, hash=False)
-    top: str = None
+    top: object = field(default=None, hash=False)
     wear: float = 0
     matter: int = field(default=0, init=False)
-    palette: tuple = field(default=(), init=False)
 
     def __post_init__(self):
         if isinstance(self.color, str) and len(self.color) == 4 and self.color[0] == "#":
@@ -43,19 +42,9 @@ class Surface(Material):
             for key in ("made","top","wear"):
                 if getattr(self,key) is not None:
                     validate(getattr(self,key), MATERIAL[key], key)
-            kind = self.made
-            if isinstance(kind, dict):
-                # Four exact 24-bit integers fit the spare data of a copy. Six bits per sRGB channel and per dial.
-                colors = kind["colors"]
-                dials = (32+3*math.log2(kind.get("scale",1)), 63*kind.get("veins",.4), 63*kind.get("cracks",.45), 4*kind.get("glow",0))
-                palette = tuple(min(63,round(d))*262144 + sum(round(int(c[j:j+2],16)*63/255)<<shift for j,shift in ((1,12),(3,6),(5,0)))
-                                for c,d in zip(colors+[colors[-1]]*(4-len(colors)), dials))
-                object.__setattr__(self, "palette", palette)
-                code = len(MATTER)+1
-            else:
-                code = MATTER.index(kind)+1 if kind else 0
-            cover = MATTER.index(self.top)+1 if self.top else 0
-            object.__setattr__(self, "matter", code+32*(1+cover+32*round(255*self.wear)))
+            from .matter import recipe
+            cover = recipe(self.top) if self.top else 0
+            object.__setattr__(self, "matter", 32+recipe(self.made,cover,self.wear))
         if not (0<=self.transmission<=1 and 0<=self.brush<=1 and 0<=self.thickness<=.255):
             raise Problem("material","Use transmission and brush in 0..1, thickness in 0..0.255 metres")
 

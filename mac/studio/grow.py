@@ -31,10 +31,10 @@ SPIRE = dict(stem=dict(wander=.005,sides=8),limb=dict(steps=4,sides=4,bend=.04,w
 KINDS = {
     "oak":tree(10,.024,.72,21,"#506631",.009,.22,.19,length=[.66,.81,.71,.48,.08],angle=[68,65,59,51],sprays=15,forks=23,
                bark="#49372b",grain=.84,spacing=.41,leaf="lobed"),
-    "beech":tree(15,.022,.43,26,"#577036",.0047,.19,.16,sprays=19,forks=21,angle=[66,59,42],bark="#857e72",leaf="round",
+    "beech":tree(15,.022,.43,26,"#577036",.0047,.19,.16,sprays=19,forks=21,angle=[66,59,42],bark="#857e72",made="beech",leaf="round",
                  spacing=.42,grain=.88,stem=dict(wander=.009),twig=dict(light=.24,turn=174)),
     "birch":tree(12,.014,.22,24,"#708839",.005,.26,.11,angle=39,droop=.18,sprays=12,
-                 bark="#dddbca",grain=.95,spacing=.2,stem=dict(wander=.006),limb=dict(wander=.014,bend=.14),twig=dict(wander=.039)),
+                 bark="#dddbca",made="birch",grain=.95,spacing=.2,stem=dict(wander=.006),limb=dict(wander=.014,bend=.14),twig=dict(wander=.039)),
     "fir":tree(13,.015,.234,85,"#365637",.00154,.032,.083,length=[1,.74,.46,.23,.035],angle=91,
                sprays=7,forks=11,spacing=.27,young=.15,bare=.05,**SPIRE),
     "pine":tree(16,.016,.22,47,"#536f39",.0038,.48,.088,angle=78,sprays=4,forks=8,spacing=.42,**SPIRE),
@@ -144,6 +144,7 @@ def grown(key,seed):
     rng = np.random.default_rng(seed)
     rand,normal = rng.uniform,rng.normal
     bark,green = pigment(get("bark","#604635")),pigment(get("color","#617636"))
+    from .matter import recipe
     weather = get("weather",SEASONS["summer"])
     bud,fall,snow,wet = (weather[k] for k in ("bud","fall","snow","wet"))
     change = 1-get("evergreen",0)
@@ -240,6 +241,7 @@ def grown(key,seed):
     if "body" in spec: body(np.zeros((1,3)),get("body"),spread,green)
     levels = get("levels")
     if levels is None: levels = [] if "body" in spec else tree(h,trunk,spread,branches,"",size,.2,.17)["levels"]
+    wood_id = recipe(get("made") or dict(like="bark",color=get("bark","#604635"))) if levels else 0
     paths = []
     room = ROOM-14*get("litter",0)
     for index,level in enumerate(levels):
@@ -328,6 +330,14 @@ def grown(key,seed):
                 q += flare*foot*trunk*(n*(.35+1.48*ridge)-up*.83)
                 n = None
             shell(q,bark,n=n)
+            if get("made") or .8<get("grain",.9)<.99:
+                # Unroll the grain along each limb and fold it back around the far half.
+                coat = wood[-1][2].reshape(m,steps+1,sides,6)
+                along = np.linalg.norm(np.diff(path,axis=1,prepend=path[:,:1]),axis=2).cumsum(1)
+                coat[:,:,:,:3] = 1
+                coat[:,:,:,3] = np.minimum(a,2*np.pi-a)*radius[:,:1,None]+path[:,:1,:1]
+                coat[:,:,:,4] = along[:,:,None]+path[:,:1,2:]
+                coat[:,:,:,5] = 32+wood_id
             if flare: wood[-1][2][:,:3] *= (1-.72*np.exp(-np.maximum(0,q[...,2])/max(.001,1.5*trunk))).reshape(-1,1)
         if organ=="leaf": organ = leaf
         if organ is None or organ=="none": continue
@@ -424,16 +434,18 @@ def grown(key,seed):
     p = np.concatenate(p)
     scale = h/max(.001,p[:,2].max())
     mesh = Figure(p*scale,np.concatenate(n),np.concatenate(f),order.astype("u4"))
+    rings = mesh.surface[:,5]>=32
+    mesh.surface[rings,3:5] *= scale
     if snow or wet:
         load = snow*np.clip(2*mesh.normals[:,2:3]-.17,0,1)
         mesh.surface[:,:3] = mesh.surface[:,:3]*(1-.36*wet)*(1-load)+load*[.79,.85,.91]
-        timber = mesh.surface[:,5]>=.25
+        timber = (mesh.surface[:,5]>=.25)&~rings
         mesh.surface[timber,3] *= 1-.58*wet
     if made:=get("made"):
         from .scene import Surface
         look = Surface("#ffffff",made=made)
-        mask = mesh.surface[:,5]>=.25
-        mesh.surface[mask] = [*(look.palette or (0,0,0,0)),look.matter,.5]
+        mask = (mesh.surface[:,5]>=.25)&~rings
+        mesh.surface[mask] = [1,1,1,0,look.matter,.5]
     mesh.cuts = tuple(sum(len(q[3]) for q in group)//3 for group in (distant,far,wood,fine))
     mesh.radius = np.linalg.norm(mesh.positions[:,:2],axis=1).max()
     mesh.rule = key,seed,spec
@@ -468,7 +480,7 @@ GROUNDS = {
         dict(plant=dict(like="grass",height=.93,leaf_size=.016,color="#697032",branching=19,litter=0),density=12,patch=.86,shore=[.07,.31],lean=0),
         dict(plant=GRAVEL,density=60,size=[.45,3],patch=.48,shore=[0,.24]),
         dict(plant=dict(like="twig",bark="#b89d79"),density=5,size=[1,4],shore=[.09,.15])]),
-    "forest floor":dict(made="earth",relief=.129,pieces=[*FALLEN,dict(plant="fern",density=.62,patch=2),dict(plant=GRAVEL,density=15,patch=.74)]),
+    "forest floor":dict(made="litter",relief=.129,pieces=[*FALLEN,dict(plant="fern",density=.62,patch=2),dict(plant=GRAVEL,density=15,patch=.74)]),
     "meadow":dict(made="grass",relief=.118,pieces=[dict(plant="grass",density=4,size=[.4,.85]),dict(plant="flowers",density=.9,patch=2)]),
     "pebble beach":dict(made="sand",relief=.068,pieces=[dict(plant=GRAVEL,density=275,size=[.32,1.35]),dict(plant="shell",density=4,patch=1)]),
     "cracked clay":dict(made=dict(colors=["#4b3022","#b37347","#d39969"],cracks=.94),relief=.018,cells=.34),
@@ -610,6 +622,10 @@ def surface(ground,layer,eye,detail,weather,water,sun,seed):
         ridge = .5+.5*np.cos(6.283185*across/row_width)
         level = (.36*level+.64*ridge*np.clip(1-d*.077/row_width,0,1))*np.clip(gap-1,0,1)
     q[:,2] += .0006+layer.get("relief",0)*level
+    near = d<3
+    if near.any() and layer.get("relief",0):
+        from .matter import displacement
+        q[near,2] += displacement(layer.get("made","earth"),q[near])*(1-d[near]/3)**2
     a,b,c = q.reshape(-1,3,3).transpose(1,0,2)
     from ashen_core.scene import Instance
     mat = Surface(layer.get("color","#ffffff"),made=layer.get("made","earth"),top="snow" if weather["snow"] else None)

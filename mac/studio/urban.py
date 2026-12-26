@@ -282,14 +282,11 @@ def house(b,r,s,xy=(0,0),turn=0,z=0):
     age,broken,grown = (max(s[k],abandoned*f) for k,f in zip(("age","broken","grown"),(.87,.52,.61)))
     damage = sum(round(np.clip(v,0,1)*15)<<i for v,i in zip((age,broken,grown),(12,16,20)))
     def paint(color,made=None,part=TRIM):
-        from .scene import Surface
-        from .schema import MATTER
-        if made is None or isinstance(made,str) and made in MATTER:
-            return part+damage+(128*(1+MATTER.index(made)) if made else 0),color
-        mat = Surface(made=made)
-        # The palette uses the slot which holds a panel's vertical coordinate.
-        if mat.palette and part==DOOR: part = TRIM
-        return part+damage+128*(mat.matter&31),mat.palette or color
+        from .matter import recipe
+        code = recipe(made) if made else 0
+        if code<29: return part+damage+128*code,color
+        # Longer addresses ride in the same slot as the panel coordinate.
+        return (TRIM if part==DOOR else part)+damage+128*29, (*np.array(pigment(color))*16777216,code)
     wall,trim,cap = [paint(s[c],s[k]) for c,k in (("color","wall"),("trim","frame"),("cap","tiles"))]
     dyes = {None:trim,"cap":cap,"panel":paint(s.get("door",s["trim"]),s["frame"],DOOR),
             "pane":(PANE+damage,"#a8d2ed"),"shop":(PANE+damage,"#c8b192"),"light":(SIGN,LIGHT),
@@ -1533,9 +1530,9 @@ def plots(b,s,lines,edits,ground,seed,size):
         b.field *= (1-.23*weight[:-1,:-1].ravel())[:,None]
         if grid:
             b.field += (dye("#967c5c")-b.field)*np.clip(1.2-abs(verge.reshape(l,l)[:-1,:-1].ravel())*.4,0,1)[:,None]
-        from .schema import MATTER
-        made = bank.get("made")
-        b.faces.append((surface,GRASS+(128*(1+MATTER.index(made)) if made in MATTER else 0),fields[0],.5))
+        from .matter import recipe
+        code = recipe(bank["made"]) if bank.get("made") else 0
+        b.faces.append((surface,GRASS+128*min(29,code),fields[0],code if code>=29 else .5))
         if s.get("trees"):
             margin = (line<4)&(dist[:,0]<60)&(surface[:,0,2]>s.get("water",-np.inf))
             fringe = margin & free & (r.random(len(q))<.032) & (weight[:-1,:-1].ravel()<.04)

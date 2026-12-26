@@ -32,6 +32,7 @@ def _library():
     ptr, uint, size, char = ct.c_void_p, ct.c_uint, ct.c_size_t, ct.c_char_p
     lib.ashen_core_create.argtypes = [uint, uint, uint, uint, char, char, size, uint, uint, uint]
     lib.ashen_core_create.restype = ptr
+    lib.ashen_matter.argtypes = [ptr, ptr, uint, ptr, uint]
     lib.ashen_core_draw.argtypes = [ptr, ptr, ptr, ptr, size, ptr, ptr, ct.c_int, ptr, ptr, ptr, char, size]
     lib.ashen_core_draw.restype = ct.c_int
     lib.ashen_core_read.argtypes = [ptr, uint, ptr, char, size]
@@ -92,7 +93,7 @@ def _finish(mat, casts, alive=0):
     return (mat.reflection, getattr(mat, 'emission', 0), getattr(mat, 'tag', 0),
             *mat.linear_rgb(), packed if casts else -packed-1,
             mat.roughness, mat.metallic, getattr(mat, "matter", 0) or (-float(alive) if alive else mat.grain), 0,
-            *(getattr(mat, "palette", ()) or (0,0,0,0)))
+            0,0,0,0)
 
 
 def _rays(item):
@@ -861,6 +862,14 @@ class Renderer:
                 if not self._outputs:
                     raise RuntimeError("Collect an earlier frame before starting another")
                 output = self._outputs.pop()
+            from studio import matter
+            if getattr(self,"_rows",0)!=len(matter.recipes) and len(records):
+                finish = records[:,30]
+                if np.any((finish>=32) | ((finish<=-20) & (finish>=-22))):
+                    pieces,curves = matter.maps()
+                    if len(pieces)>2048 or len(curves)>16384 or self._lib.ashen_matter(self._handle,pieces.ctypes.data,len(pieces),curves.ctypes.data,len(curves)):
+                        raise ValueError("Matter exceeds the Metal texture space. Reuse a piece with a new color or scale")
+                    self._rows = len(matter.recipes)
             status = self._lib.ashen_core_draw(
                 self._handle, None if closing and known else records.ctypes.data,
                 None if handles is None else handles.ctypes.data,

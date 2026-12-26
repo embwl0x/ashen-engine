@@ -185,9 +185,10 @@ def flatten(scene, shadows=True, local=False, optics=False, data=False, matter=F
             chunk.reshape(count, -1, width)[..., 11] = 2+np.asarray(mesh.smoke, "f4")[pick]
         if data:
             chunk.reshape(count, -1, width)[..., own:own+4] = item.records[:, None, 32:36] if swarm else 0
+        if matter and not code:
+            chunk[:,own+4*data:own+4*data+4] = 0
         if code:
             chunk[:,11] = 0
-            if item.material.palette: chunk[:,own:own+4] = item.material.palette
             # Like coreGeometry, keep the lengths of the three axes, without their turn.
             axes = item.records[:,:12].reshape(count,3,4)[:,:,:3] if swarm else np.broadcast_to(item.transform,(count,3,3))
             at = own+4*data

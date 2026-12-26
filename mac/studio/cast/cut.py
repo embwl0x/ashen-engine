@@ -8,6 +8,7 @@ from .. import clay, human
 from ..sculpt import pigment, indices, xyz, rotate, norm
 from .people import CLOTH, row
 from ..schema import MATTER, Problem
+from ..matter import recipe
 
 
 @lru_cache(None)
@@ -19,6 +20,7 @@ def carving(name,j):
 def cloth(q):
     mat = q.get("made","linen")
     if isinstance(mat,str) and mat in MATTER and mat not in CLOTH: return dict(surface=mat)
+    if isinstance(mat,dict) and (mat.get("like") in MATTER or "piece" in mat or "wish" in mat): return dict(surface=mat)
     cloth = row(mat,CLOTH)
     if cloth.get("weight",1)<=0: raise Problem("wear.made.weight","Give a positive weight, such as 1 for linen")
     return cloth
@@ -145,7 +147,7 @@ def tailor(w,m,j,head):
         if q is skincloth:
             k,shade = -9,np.ones_like(z)
         if "surface" in mat:
-            k = -33-MATTER.index(mat["surface"])
+            k = -32-recipe(mat["surface"])
             c = q.get("color","#ffffff")
         if "colors" in mat:
             # A print follows the warp. Sample broad bands of dye at the vertices.
@@ -515,13 +517,13 @@ def tailor(w,m,j,head):
                 add(p,getattr(part,"corners",np.arange(len(p))),q.get("color","accent"),bone,-6,n=None if "grip" in q else norm(part.normals/scale)@R)
     v = np.vstack(rows).astype("f4")
     bare = (v[:,12]<-8.5)&(v[:,12]>-9.6)
-    if skin.get("made") in MATTER: v[bare,12] = -33-MATTER.index(skin["made"])
+    if skin.get("made"): v[bare,12] = -32-recipe(skin["made"])
     elif head<2 or j<2:
         s = human.complexion(v[bare][:,[6,7,8,13,14,12]],v[bare,:3]*100,v[bare,3:6],m)
         v[bare,6:9],v[bare,13:15],v[bare,12] = s[:,:3],s[:,3:5],s[:,5]
     if head and j:
         # A street eye spans a handful of pixels. Shade it with the suit in the same draw.
-        if skin.get("made") not in MATTER: v[bare,12] = -1
+        if not skin.get("made"): v[bare,12] = -1
         v[v[:,12]==np.float32(-10.2),12] = -4.22
     return v,np.concatenate(tri).astype("u4"),panels,hair
 

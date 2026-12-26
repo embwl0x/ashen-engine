@@ -100,7 +100,7 @@ struct CoreObject {
     float4 turn[3];    // inverse transpose, w = reflection, emission, tag
     float4 albedo;     // rgb, w = packed optics
     float4 finish;     // roughness, metallic, grain (32 and up is a recipe), how often its glow is sought at each of its triangles
-    float4 data;       // numbers of a shot's own for each copy, or four colours of a custom material
+    float4 data;       // numbers of a shot's own for each copy,
     const device packed_float3 *points;
     const device packed_float3 *normals;
     const device packed_float3 *surface; // albedo and finish pairs of a figure
@@ -165,7 +165,7 @@ inline float3 coreFinish(const device CoreObject &o, uint i) {
     // Grain ends at 1. What lies in [2, 3] is the seed of a plume, and only a mesh that brings one is smoke.
     if (o.smoke) return float3(o.finish.xy,2.f+o.smoke[i]);
     const float3 own = o.surface ? float3(o.surface[2*i+1]) : o.finish.xyz;
-    return float3(own.xy,min(own.z,1.f));
+    return o.finish.z==-22.f ? own : float3(own.xy,min(own.z,1.f));
 }
 
 struct CoreVaryings {
@@ -1235,9 +1235,8 @@ vertex CoreVaryings coreGeometry(uint i [[vertex_id]], uint id [[instance_id]],
                             max(.01f,floor(facade.x)*.01f),float(masonry>>21));
         masonry &= 127;
         facade.x = fract(facade.x);
-    } else if (((masonry>>7)&31)==22) {
-        recipeData = float4(albedo*16777216.f,facade.x);
-        albedo = float3(1.f);
+    } else if (((masonry>>7)&31)==29) {
+        recipeData.x = facade.x;
         facade.x = .5f;
     }
 #endif
@@ -3167,240 +3166,180 @@ inline float4 bedSlope(float3 p, float span) {
 }
 inline float bed(float3 p, float span) { return bedSlope(p,span).x; }
 
-// Distance from a joint between neighbouring grains. A wider pixel sees part of the joint.
-inline float joint(float3 p, float span, float width) {
-    if (span >= .75f) return 0.f;
-    float3 cell = floor(p), f = p-cell;
-    float a = 4.f, b = 4.f;
-    for (int j=0; j<27; ++j) {
-        float3 o = float3(j%3,(j/3)%3,j/9)-1.f;
-        float3 d = fract((cell+o)*float3(.1031f,.11369f,.13787f));
-        d += dot(d,d.yzx+19.19f);
-        d = o+.12f+.76f*fract((d.xxy+d.yzz)*d.zyx)-f;
-        float r = dot(d,d);
-        b = min(b,max(a,r)); a = min(a,r);
-    }
-    float blur = width+span;
-    return (1.f-smoothstep(0.f,blur,sqrt(b)-sqrt(a)))*width/blur*fades(span);
+#ifdef __METAL_VERSION__
+#define PIECES texture2d_array<float> pieces, texture2d<float> curves
+#define ROW(i,x) curves.read(uint2(x,i))
+#define HEIGHT int(curves.get_height())
+#define PIECE(uv,j,l) pieces.sample(repeatPiece,uv,uint(j),level(l))
+#define CURVE(x,y) curves.sample(curvePixel,float2(x,y)/float2(64,HEIGHT),level(0.f))
+constexpr sampler repeatPiece(address::repeat,filter::linear,mip_filter::linear);
+constexpr sampler curvePixel(filter::linear);
+#else
+#define PIECES sampler2D pieces, sampler2D curves
+#define ROW(i,x) texelFetch(curves,ivec2(x,i),0)
+#define HEIGHT textureSize(curves,0).y
+inline float4 tileRead(sampler2D sheet,float2 at,int j,float lod) {
+    int w = textureSize(sheet,0).x/320;
+    float2 uv = (float2(j%w,j/w)+.1f+.8f*fract(at))/float(w);
+    return mix(textureLod(sheet,uv,lod),float4(.5f),smoothstep(5.f,8.f,lod));
 }
-
-inline float3 mineral(float code) {
-    int k = int(code);
-    float3 c = float3((k>>12)&63,(k>>6)&63,k&63)/63.f;
-    return pow((c+.055f)/1.055f,float3(2.4f));
-}
+#define PIECE(uv,j,l) tileRead(pieces,uv,j,l)
+#define CURVE(x,y) textureLod(curves,float2(x,y)/float2(64,HEIGHT),0.f)
+#endif
 
 struct Matter {
     float3 color, glow;
-    float relief, rough, metal;
+    float rough, metal;
     float2 slope;
-    float3 gradient;
+    float depth;
 };
-
-inline Matter coreMatter(int kind, float3 q, float px, float4 palette, float wear, float edge) {
-    Matter m;
-    m.glow = float3(0.f); m.metal = 0.f; m.rough = .79f;
-    float4 dial = floor(palette/262144.f);
-    float size = kind>21 ? exp2((dial.x-32.f)/3.f) : 1.f;
-    q /= size; px /= size;
-    float3 p = q+float3(5.34f,1.63f,8.17f);
-    float hills = bed(p*.021f,px*.021f), bank = bed(p*.17f,px*.17f);
-    // Turn the lattice away from flat walls. Reflecting twice brings the slope back.
-    float3 axis_ = float3(.267261f,.534522f,.801784f);
-    float3 r = p-2.f*axis_*dot(p,axis_);
-    float4 b = bedSlope(r*1.13f,px*1.13f), ch = bedSlope(r*5.7f,px*5.7f);
-    float4 fl = bedSlope(r*23.f,px*23.f), gr = bedSlope(r*108.f,px*108.f);
-    float4 du = bedSlope(r*480.f,px*480.f), po = bedSlope(r*1930.f,px*1930.f);
-    float broad = b.x, chips = ch.x, fleck = fl.x, grit = gr.x, dust = du.x, pore = po.x;
-    float patchy = broad+.65f*chips+.42f*fleck+.31f*grit+.21f*dust;
-    float fine = fleck+.9f*grit+.7f*dust+.54f*pore;
-    float3 bedding = float3(0.f);
-    float grain = 1.f;
-    float tone = .94f+.52f*bank+.53f*patchy+.42f*fine;
-    float height = 0.f;
-    m.color = float3(1.f);
-    if (kind==0) { tone = 1.f; grain = 0.f; m.rough = .55f; }
-    else if (kind==1 || kind>=21) {
-        // Tilt the beds and break long bedding planes with faults at several scales.
-        float3 tilt = float3(p.xy,p.z+.103f*p.x-.058f*p.y);
-        float seam = tilt.z+.93f*hills+.43f*bank+.107f*broad+.026f*chips+.006f*fleck;
-        float layer = bed(float3(p.xy*.08f,seam)*3.1f,3.1f*px);
-        float shale = bed(float3(p.xy*.05f,seam)*26.f,26.f*px);
-        float3 warped = tilt+float3(.74f,-.27f,.38f)*(broad*.25f+chips*.126f+fleck*.041f+grit*.012f);
-        float cut = kind==1 ? (1.f-smoothstep(0.f,.046f+px*3.f,abs(chips+.24f*fleck)))*fades(px*12.f)
-                            : joint(warped*float3(1.6f,1.9f,3.1f),px*2.8f,.033f);
-        cut *= smoothstep(-.24f,.08f,patchy+.36f*fine);
-        float split = joint((p+.33f*broad+.11f*chips+.035f*fleck)*.23f,.23f*px,.018f);
-        if (kind==1) split *= smoothstep(-.34f,.1f,bank-.34f*layer+.38f*broad);
-        float vein = (1.f-smoothstep(.005f,.097f,abs(layer+.23f*shale)))*fades(5.f*px);
-        float fissure = max(cut,split);
-        grain = .97f; height = .014f*layer+.0017f*shale-.001f*cut-.006f*split;
-        if (kind==1) {
-            float4 wall = bedSlope(float3(p.xy*.047f,seam*.24f),px*.24f);
-            float4 shelf = bedSlope(float3(p.xy*.007f,seam*.035f),px*.035f);
-            float4 streak = bedSlope(p*float3(.62f,.62f,.043f),px*.62f);
-            float cliff = wall.x, band = shelf.x, stain = streak.x;
-            float clay = smoothstep(-.22f,.31f,cliff+.46f*layer+.5f*band+.34f*patchy);
-            m.color = mix(float3(.087f,.089f,.092f),float3(.38f,.288f,.203f),clay);
-            float splitBed = bed(float3(p.xy*.39f,seam*2.8f)*.27f,.76f*px);
-            float ledge = smoothstep(.03f,.22f,abs(splitBed+.32f*layer+.085f*shale));
-            float ridge = .42f-abs(chips+.44f*fleck)-.78f*abs(grit+.41f*dust);
-            tone += .42f*layer+.43f*shale+.86f*band+.63f*stain+.44f*hills+.33f*ledge+ridge;
-            tone *= (1.f-.82f*max(split,cut*.46f))*(1.f-.39f*vein);
-            float cleavage = bed(float3(p.xy*.25f,seam)*78.f,78.f*px);
-            tone += .37f*cleavage+.25f*grit+.29f*dust;
-            bedding = (.12f*wall.yzw+.084f*shelf.yzw)*float3(.2f,.2f,1.f)+.05f*streak.yzw*float3(1.f,1.f,.07f);
-            height = .012f*layer+.0012f*shale-.003f*split;
-        } else if (kind==21) {
-            float hot = saturate(fissure*1.7f+.6f*vein+.34f*patchy+.24f*fine-.09f);
-            m.color = float3(.028f,.018f,.017f);
-            m.glow = float3(4.f,1.13f*hot,.13f*hot*hot)*hot*hot;
-        } else {
-            float3 a = mineral(palette.x), b = mineral(palette.y), c = mineral(palette.z), d = mineral(palette.w);
-            float pool = saturate(.45f+patchy+.86f*bank+.75f*layer+.7f*hills);
-            float inlay = saturate((vein+.43f*smoothstep(.14f,.36f,shale+patchy))*dial.y/43.f);
-            float line = saturate(fissure*dial.z/35.f);
-            m.color = mix(mix(a,b,pool),c,inlay);
-            m.glow = d*(.25f*dial.w*line*line);
-            tone *= 1.f-.86f*line;
-            m.rough = .42f-.22f*inlay;
-            height = .011f*layer+.001f*shale+.003f*inlay-.005f*line;
-        }
-    } else if (kind==2 || kind==12) { // dressed stone and brick
-        // Stagger successive courses. The same joints continue round corners and across the top.
-        bool brick = kind==12;
-        float3 unit = brick ? float3(.225f,.115f,.075f) : float3(.59f,.33f,.275f);
-        float3 course = (q+.002f*fine)/unit+float3(.31f,.46f,.18f);
-        course.xy += .5f*floor(course.z);
-        float3 g = (.5f-abs(fract(course)-.5f))*unit;
-        float gap = min(g.x,min(g.y,g.z)), aa = .002f+px;
-        float mortar = (1.f-smoothstep(.004f-aa,.006f+aa,gap))*fades(px/unit.z);
-        float die = bed(floor(course),px/unit.z);
-        m.color = brick ? float3(.385f,.096f,.046f) : float3(.41f,.361f,.272f);
-        m.color = mix(m.color*(.89f+.82f*die),brick ? float3(.295f,.25f,.207f) : float3(.13f,.124f,.111f),mortar);
-        grain = .53f; height = -.0018f*mortar;
-    } else if (kind<=8) { // earth, sand, grass, moss, snow and ice
-        if (kind==3) {
-            m.color = mix(float3(.058f,.024f,.011f),float3(.26f,.143f,.058f),saturate(.42f+patchy+fine));
-            grain = 1.24f;
-        } else if (kind==4) {
-            float ripple = sin(36.f*p.y+4.f*chips+8.f*broad)*fades(7.f*px);
-            m.color = float3(.67f,.454f,.234f);
-            tone = .98f+.23f*patchy+.21f*fine+.07f*ripple;
-            grain = .32f; height = .0026f*ripple;
-        } else if (kind==5 || kind==6) {
-            m.color = mix(float3(.034f,.044f,.011f),kind==5 ? float3(.186f,.24f,.055f) : float3(.136f,.151f,.035f),saturate(.39f+.56f*patchy+.48f*fine+.6f*bank));
-            if (kind==5) {
-                float blade = bed(p*float3(186.f,34.f,25.f)+chips*3.f,px*186.f);
-                float straw = bed(float3(p.x+.31f*p.y+.16f*p.z,p.y,p.z)*float3(87.f,16.f,12.f)+broad*4.f+fleck*.68f,px*87.f);
-                tone += .87f*straw+1.41f*blade;
-                m.color += float3(.16f,.093f,.023f)*smoothstep(.18f,.32f,straw+.25f*blade);
-                grain = .76f; height = .00092f*blade+.0014f*straw;
-            } else {
-                tone += .32f*fine+.53f*abs(grit);
-                grain = 1.36f;
-            }
-        } else if (kind==7) {
-            m.color = float3(.83f,.89f,.97f);
-            tone = .98f+.125f*fine+.14f*patchy;
-            grain = .38f;
-        } else {
-            float frost = joint(p*2.7f,px*2.7f,.037f);
-            m.color = mix(float3(.053f,.215f,.31f),float3(.65f,.87f,.99f),saturate(.23f+.66f*patchy+frost));
-            m.rough = .16f+.2f*frost;
-            grain = .14f; height = -.002f*frost;
-        }
-    } else if (kind==9 || kind==10) { // bark and sawn boards
-        bool bark = kind==9;
-        float3 timber = bark ? p : p.zyx;
-        float3 axis = timber*float3(41.f,41.f,3.2f)+1.1f*chips+.32f*fleck;
-        float fibre = bed(axis,41.f*px), hair = bed(axis*6.f,246.f*px);
-        float rings = sin(length(timber.xy)*628.f+10.f*fibre+4.f*chips)*fades(px*112.f);
-        float2 board = q.yz/.15f+float2(.63f,.317f);
-        float2 slat = abs(fract(board)-.5f);
-        float2 join = (1.f-smoothstep(float2(0.f),float2(.023f+px*6.f),.5f-slat))*fades(px*28.f);
-        float3 face = abs(cross(dfdx(q),dfdy(q)));
-        float line = mix(join.y,join.x,smoothstep(.33f,.67f,face.z/max(face.z+face.y,1e-18f)));
-        float furrow = bark ? smoothstep(.09f,.29f,fibre+.27f*hair+.29f*fleck) : line;
-        m.color = bark ? float3(.142f,.074f,.036f) : float3(.427f,.186f,.056f);
-        tone += .68f*fibre+.45f*hair+(bark ? .64f*chips : .19f*rings+.52f*bed(float3(floor(board),8.f),px*7.f));
-        tone *= 1.f-.88f*furrow;
-        grain = bark ? .84f : .095f; height = bark ? .004f*fibre-.004f*furrow : .00011f*rings-.0018f*line;
-        m.rough = bark ? .9f : .42f;
-    } else if (kind==11) { // leaf
-        float stem = abs(q.x+.006f*chips);
-        float rib = abs(fract((q.z+q.y-.63f*stem-1.4f*stem*stem+.003f*fleck)*34.f)-.5f);
-        float vein = (1.f-smoothstep(0.f,.08f+px*31.f,rib))*.08f/(.08f+px*31.f)*fades(px*62.f);
-        vein = max(vein,1.f-smoothstep(.0004f,.003f+px,stem));
-        m.color = mix(float3(.036f,.143f,.018f),float3(.262f,.384f,.062f),vein);
-        m.rough = .36f; grain = .083f; height = .00031f*vein;
-    } else if (kind<=16) { // concrete, plaster, rust and paint
-        float pit = smoothstep(.32f,.47f,grit+.35f*dust);
-        if (kind<=14) {
-            m.color = kind==13 ? float3(.324f,.312f,.286f) : float3(.793f,.706f,.55f);
-            tone = .98f+.42f*patchy+.28f*fine-(kind==13 ? .76f : .13f)*pit;
-            grain = .32f; height = -.00072f*pit;
-        } else {
-            float oxide = saturate(.42f+patchy+.76f*fine);
-            m.color = mix(float3(.067f,.015f,.005f),float3(.48f,.119f,.019f),oxide);
-            grain = .78f; height = -.00093f*pit;
-            if (kind==16) {
-                float peel = smoothstep(.46f,.62f,patchy+.41f*fine+.29f*edge+.54f*wear);
-                m.color = mix(float3(.036f,.186f,.217f),m.color,peel);
-                m.rough = .31f+.47f*peel; m.metal = .32f*(1.f-peel);
-                grain *= .085f+peel; height = height*(.085f+peel)-.001f*peel;
-            }
-        }
-    } else if (kind==17) { // cloth
-        float3 yarn = cos(q*2094.f);
-        float weave = (yarn.x*yarn.y+yarn.z*(yarn.x+yarn.y))*fades(px*333.f);
-        float thread_ = bed(p*float3(88.f,11.f,8.f),px*88.f);
-        m.color = float3(.268f,.034f,.027f);
-        tone = .94f+.32f*patchy+.32f*fine+.24f*weave+.51f*thread_;
-        grain = .14f; height = .000084f*weave+.0007f*thread_;
-    } else {
-        bool scales = kind==20; // leather, skin and scales
-        float freq = scales ? 23.f : kind==18 ? 134.f : 813.f;
-        float groove = joint(p*freq,px*freq,.19f);
-        m.color = scales ? mix(float3(.014f,.077f,.081f),float3(.31f,.384f,.153f),saturate(.3f+patchy+fleck)) :
-                  kind==18 ? float3(.176f,.047f,.016f) : float3(.536f,.253f,.149f);
-        tone = (.98f+.41f*patchy+.25f*fine)*(1.f-(scales ? .8f : .33f)*groove);
-        m.rough = scales ? .31f : .44f;
-        if (kind==18) {
-            float fold = smoothstep(.18f,.35f,abs(fleck+.29f*grit));
-            tone *= 1.f-.37f*fold;
-            m.rough -= .16f*fold;
-        }
-        if (kind==19) m.color *= mix(float3(1.f),float3(.61f,.41f,.35f),smoothstep(.31f,.43f,grit+.23f*dust));
-        grain = scales ? .51f : kind==18 ? .32f : .11f; height = -.059f*groove/freq;
-    }
-    float dirt = smoothstep(.41f,.78f,wear*(.68f+edge*.62f+patchy+.54f*fine));
-    m.color *= clamp(tone,.16f,1.85f)*mix(float3(1.f),float3(.36f,.254f,.17f),dirt);
-    m.gradient = grain*(.075f*b.yzw+.134f*ch.yzw+.212f*fl.yzw+.261f*gr.yzw+.28f*du.yzw+.31f*po.yzw);
-    m.gradient += bedding-2.f*axis_*dot(axis_,m.gradient);
-    m.relief = size*(height-.00058f*dirt);
-    m.rough = clamp(m.rough+.13f*fine+.14f*patchy-.32f*dirt,.09f,1.f);
-    return m;
-}
 
 inline float2 slope(float h) { return float2(dfdx(h),dfdy(h)); }
 
-inline Matter strata(float3 q, float px, int code, float4 palette, float3 tint, float up, float edge) {
-    int cover = ((code>>5)-1)&31;
-    float wear = float((code-32)>>10)/255.f;
-    Matter m = coreMatter(code&31,q,px,palette,wear,edge);
+// Three corners of the containing triangle. Squared weights must sum to one,
+// otherwise the stains vanish halfway between two pieces.
+struct Grain { float4 ink, grain; };
+inline Grain printPiece(PIECES, float4 spec, float2 uv, float px) {
+    float2 a = float2(uv.x-.57735027f*uv.y,1.15470054f*uv.y)*1.6f;
+    float2 cell = floor(a), f = fract(a);
+    float side = step(1.f,f.x+f.y);
+    float3 w = normalize(float3(abs(1.f-f.x-f.y),side>0.f ? 1.f-f.yx : f));
+    float lod = clamp(log2(max(.001f,px*256.f)),0.f,8.f);
+    int j = int(spec.x);
+    float4 ink = float4(0.f), grain = float4(0.f);
+    for (int i=0;i<3;i++) {
+        float2 p = cell+(i==0 ? float2(side) : i==1 ? float2(1,0) : float2(0,1));
+        uint key = uint(int(p.x))+12582917u*uint(int(p.y));
+        float4 dice = stoneHash(key+uint4(0,317,113,79));
+        float2 flip = sign(dice.zw);
+        bool turn = spec.z>.5f && dice.x>0.f;
+        float2 at = (turn ? uv.yx : uv)*flip+dice.xy;
+        float4 g = PIECE(at,j*2+1,lod)-.5f;
+        g.yz *= flip;
+        if (turn) g.yz = g.zy;
+        ink += w[i]*(PIECE(at,j*2,lod)-.5f);
+        grain += w[i]*g;
+    }
+    float y = float(HEIGHT-19*(j+1))+.5f+lod;
+    float4 x = clamp(ink*63.f+32.f,.5f,63.5f);
+    ink = float4(CURVE(x.x,y).x,CURVE(x.y,y).y,CURVE(x.z,y).z,CURVE(x.w,y).w);
+    grain.x = CURVE(clamp(grain.x*63.f+32.f,.5f,63.5f),y+9.f).x;
+    return Grain{ink,grain};
+}
+
+inline Matter coreMatter(PIECES, int id, float3 q, float px, float up, float edge, float3 weather) {
+    float4 spec = ROW(id,0), dye = ROW(id,1), mean = ROW(id,2), unit = ROW(id,3);
+    float4 mortar = ROW(id,4), age = ROW(id,5), coat = ROW(id,6), axis = ROW(id,7);
+    float3 qx = dfdx(q), qy = dfdy(q);
+    float3 face = abs(cross(qx,qy));
+    float3 weight = max(float3(0.f),face-.64f*max(face.x,max(face.y,face.z)));
+    weight /= max(1e-22f,weight.x+weight.y+weight.z);
+    float gap = 0.f, die = 0.f, rim = 0.f;
+    float2 offset = float2(0.f);
+    // The most detailed visible decade stays anchored while another comes into focus.
+    float band = spec.w*log2(max(.000001f,px*275.f/spec.y))*.30103f;
+    float size = spec.y*pow(10.f,floor(band));
+    float blend = smoothstep(.08f,.92f,fract(band));
+    Grain g;
+    g.ink = g.grain = float4(0.f);
+    float2 tilt = float2(0.f);
+#ifdef __METAL_VERSION__
+    while (max(weight.x,max(weight.y,weight.z))>0.f)
+#endif
+    {
+        int plane = weight.z>max(weight.x,weight.y) ? 2 : weight.y>weight.x ? 1 : 0;
+#ifdef __METAL_VERSION__
+        float part = unit.w>0.f ? 1.f : weight[plane];
+        weight[plane] = 0.f;
+#else
+        // A second loop around the three patches drops some GL drivers to software.
+        float part = 1.f;
+#endif
+        float2 uv = plane==2 ? q.xy : plane==1 ? q.xz : q.yz;
+        uv = uv*axis.x+float2(-uv.y,uv.x)*axis.y;
+        float2 dx = plane==2 ? qx.xy : plane==1 ? qx.xz : qx.yz;
+        float2 dy = plane==2 ? qy.xy : plane==1 ? qy.xz : qy.yz;
+        if (unit.w>0.f) {
+            float fine = bed(q*94.f,px*94.f);
+            float2 block = (uv+.42f*unit.z*fine)/unit.xy+float2(.31f,.18f);
+            block.x += .5f*floor(block.y);
+            float2 d = (.5f-abs(fract(block)-.5f))*unit.xy;
+            float h = min(d.x,d.y);
+            float aa = .16f*unit.z+.67f*px;
+            float fade = fades(px/min(unit.x,unit.y));
+            gap = (1.f-smoothstep(.5f*unit.z-aa,.5f*unit.z+aa,h))*fade*min(1.f,unit.z/aa);
+            rim = (1.f-smoothstep(.34f*unit.z,1.25f*unit.z+aa,h))*fade*min(1.f,unit.z/aa);
+            float4 seed = stoneHash(uint(int(floor(block.x)))+317u*uint(int(floor(block.y)))+uint4(0,9,47,31));
+            die = seed.z*fade;
+            offset = seed.xy*spec.y;
+            weight = float3(0.f);
+        }
+        if (gap>0.f) {
+            int fill = int(ROW(id,15).x);
+            float4 lime = ROW(fill,0);
+            float width = max(.02f,unit.z*9.f);
+            float4 sand = PIECE((uv+offset)/width,int(lime.x)*2+1,clamp(log2(px*256.f/width),0.f,8.f))-.5f;
+            mortar.xyz *= max(.1f,1.f+3.f*sand.w-sand.x);
+            tilt += gap*ROW(fill,2).w*float2(dot(sand.yz,dx),dot(sand.yz,dy));
+        }
+        uv += offset;
+        Grain a = printPiece(pieces,curves,spec,uv/size,px/size);
+        if (blend>0.f) {
+            Grain b = printPiece(pieces,curves,spec,uv/(size*10.f),px/(size*10.f));
+            a.ink = mix(a.ink,b.ink,blend);
+            a.grain = mix(a.grain,b.grain,blend);
+        }
+        g.ink += part*a.ink;
+        g.grain += part*a.grain;
+        float2 grad = a.grain.yz*axis.x+float2(a.grain.z,-a.grain.y)*axis.y;
+        tilt += part*(1.f-gap)*float2(dot(grad,dx),dot(grad,dy));
+    }
+    float3 ink = g.ink.x*ROW(id,12).xyz+g.ink.y*ROW(id,13).xyz+g.ink.z*ROW(id,14).xyz;
+    float depth = clamp(-g.ink.w*148.f-1.7f*g.grain.w,-1.f,1.f);
+    float field = .62f*bed(q*.81f+3.67f,px*.81f)+.73f*bed(q*5.f+4.38f,px*5.f);
+    float crack = smoothstep(.08f,.68f,depth+.34f*field)*age.y;
+    float3 color = dye.xyz*max(float3(.045f),1.f+dye.w*ink/max(mean.xyz,float3(.002f)));
+    Matter m;
+    m.glow = float3(0.f);
+    if (axis.w>0.f) {
+        float4 a = ROW(id,8), b = ROW(id,9);
+        float pool = saturate(.47f+field+.45f*depth);
+        float vein = 1.f-smoothstep(0.f,.094f,abs(field+.12f*depth));
+        color = mix(mix(a.xyz,b.xyz,pool),ROW(id,10).xyz,vein*a.w);
+        m.glow = ROW(id,11).xyz*b.w*crack*crack;
+    }
+    float years = saturate(age.w+abs(weather.x)/55.f);
+    float pit = .39f*depth+.77f*gap+field+.18f*edge;
+    float wet = saturate(coat.x+weather.y)*saturate(.69f+.31f*up+pit);
+    float moss = smoothstep(.84f,1.14f,pit+age.z+.28f*up+.22f*wet+.06f*years+.31f*bed(q*49.f,px*49.f))*saturate(age.z*2.f+years*.67f);
+    float rust = smoothstep(.57f,1.08f,pit+coat.y+years*.44f)*saturate(2.f*coat.y+age.x*years);
+    float dust = saturate(coat.z+years*.24f)*saturate(pit+.67f*up);
+    float snow = weather.z*smoothstep(.27f,.75f,up+.42f*pit);
+    color *= max(.08f,1.f+.62f*die-.29f*rim-.61f*crack-.32f*max(depth,0.f));
+    color = mix(color,mortar.xyz*(.64f+.47f*field-.23f*depth),gap);
+    color = mix(color,float3(.28f,.061f,.014f),rust);
+    color = mix(color,float3(.29f,.22f,.15f),dust);
+    color = mix(color,float3(.068f,.096f,.018f)*max(.12f,.76f+field+.38f*depth),moss);
+    m.color = mix(color*(1.f-.52f*wet),float3(.81f,.87f,.94f),snow);
+    m.rough = mix(clamp(g.grain.x+mortar.w+.3f*(gap+rust+moss+dust),.055f,1.f),.09f,wet);
+    m.metal = age.x*(1.f-rust)*(1.f-gap);
+    m.depth = depth+rim;
+    m.slope = tilt*2.f*mean.w+slope(-unit.z*(.23f*rim+.07f*gap));
+    return m;
+}
+
+inline Matter strata(PIECES, float3 q, float px, int code, float3 tint, float up, float edge, float3 weather) {
+    int id = code-32, cover = int(ROW(id,6).w);
+    Matter m = coreMatter(pieces,curves,id,q,px,up,edge,weather);
     m.color *= tint; m.glow *= tint;
-    m.slope = slope(m.relief);
     if (cover>0) {
-        float drift = .46f*bed(q*.37f,px*.37f)+.36f*bed(q*3.7f,px*3.7f)+.31f*bed(q*24.f,px*24.f)+.16f*bed(q*118.f,px*118.f);
-        float amount = smoothstep(.39f,.69f,up+drift);
-        Matter snow = coreMatter(cover,q,px,palette,0.f,edge);
+        float drift = .46f*bed(q*.37f,px*.37f)+.36f*bed(q*3.7f,px*3.7f)+.31f*bed(q*24.f,px*24.f);
+        float amount = smoothstep(.39f,.69f,up+drift+.23f*m.depth);
+        Matter snow = coreMatter(pieces,curves,cover,q,px,up,edge,weather);
         m.color = mix(m.color,snow.color,amount); m.glow = mix(m.glow,snow.glow,amount);
         m.rough = mix(m.rough,snow.rough,amount); m.metal = mix(m.metal,snow.metal,amount);
-        m.gradient = mix(m.gradient,snow.gradient,amount);
-        m.slope = mix(m.slope,slope(snow.relief),amount)+slope(amount)*.0017f;
+        m.slope = mix(m.slope,snow.slope,amount)+slope(amount)*.0017f;
     }
-    m.slope += float2(dot(m.gradient,dfdx(q)),dot(m.gradient,dfdy(q)));
     return m;
 }
 
@@ -3411,36 +3350,13 @@ inline float3 reliefNormal(float3 n, float3 x, float3 y, float2 h) {
     return normalize(n-g*rsqrt(1.f+dot(g,g)*.72f));
 }
 inline Matter outcrop(Matter m, float3 p, float span, float3 dye, float area, float radius, float up) {
-    float3 x = dfdx(p), y = dfdy(p);
-    // Bedding cuts across the joints. A gully shelters snow down past the snow line.
     float soil = saturate(radius-1.f);
-    float3 strata = float3(p.xy,p.z+.17f*p.x-.07f*p.y);
-    float fold = bed(strata*float3(.001f,.001f,.004f),span*.004f);
-    float band = bed(strata*float3(.003f,.003f,.041f)+fold,span*.041f);
-    // A pair of oblique joint sets split the beds, including their undersides.
-    float3 wall = float3(p.x+.32f*p.y+.14f*p.z,p.y-.32f*p.x-.17f*p.z,strata.z);
-    float4 crack = bedSlope(wall*.009f,span*.009f);
-    float4 chip = bedSlope(wall*.043f+.6f*crack.x,span*.043f);
-    float4 grit = bedSlope(wall*.19f+.6f*chip.x,span*.19f);
-    float seam = crack.x+.48f*chip.x+.26f*grit.x;
-    float3 g = sign(seam)*(.62f*crack.yzw+.46f*chip.yzw+.36f*grit.yzw);
-    float flakes = bed(wall*.62f,span*.62f)+bed(wall*2.7f,span*2.7f);
-    float3 block = wall*float3(.41f,.31f,.78f)+.46f*grit.x+.13f*flakes;
-    float split = joint(block,span*.78f,.031f)*smoothstep(-.28f,.21f,grit.x+.4f*flakes)
-                +joint(block*.087f,span*.067f,.026f)*smoothstep(-.19f,.23f,chip.x-.57f*band);
-    float shelf = bed(float3(wall.xy*.19f,wall.z*3.f)+.47f*flakes,span*3.f);
-    float hold = up+.28f*band-.31f*seam+.19f*grit.x+.11f*fold-.18f*split;
-    float snow = smoothstep(.64f,.85f,hold+.064f*(area-3.f))*smoothstep(2.53f,3.55f,area+.35f*band-.35f*seam);
-    float stain = .85f+.42f*fold+.35f*band+.27f*seam+.47f*grit.x;
-    float face = (.75f+.37f*smoothstep(.012f,.099f,abs(seam))+.49f*flakes+.49f*shelf)*max(.17f,1.f-.68f*split);
-    float turf = bed(p*7.f,span*7.f)+bed(p*39.f,span*39.f);
-    float hay = bed(p*.067f,span*.067f)+bed(p*.016f,span*.016f);
-    float field = max(.18f,.98f+.81f*flakes+.71f*turf+.53f*hay);
-    m.rough = mix(m.rough,.86f+.12f*turf,soil);
-    m.color = mix(dye*max(.19f,stain)*mix(face,field,soil)*(.54f+1.84f*m.color),
-                  float3(.76f,.845f,.97f)*(.85f+.38f*seam+.22f*band+.19f*grit.x),snow);
-    m.slope = mix(m.slope+float2(dot(x,g),dot(y,g))*.58f+slope(.048f*shelf-.034f*split),
-                  slope(turf)*.009f+slope(flakes)*.065f,soil)*(1.f-.78f*snow);
+    float band = bed(p*float3(.003f,.003f,.041f),span*.041f);
+    float hold = up+.28f*band+.17f*m.depth;
+    float snow = smoothstep(.64f,.85f,hold+.064f*(area-3.f))*smoothstep(2.53f,3.55f,area+.35f*band);
+    m.color = mix(dye*(.89f+.32f*band)*(.32f+2.7f*m.color),float3(.76f,.845f,.97f)*(1.f-.19f*m.depth),snow);
+    m.rough = mix(m.rough,.86f,soil);
+    m.slope *= 1.f-.78f*snow;
     return m;
 }
 
@@ -3594,6 +3510,9 @@ fragment CoreSurfaceResult coreSurface(CoreVaryings in [[stage_in]],
                             CoreShadow shadow [[texture(0)]],
                             CoreSlopes slopes [[texture(1)]],
                             texture2d<float> mirror [[texture(2)]]
+#if ASHEN_MATTER || ASHEN_GROW || ASHEN_CITY || ASHEN_FOLK
+                            , texture2d_array<float> pieces [[texture(5)]], texture2d<float> curves [[texture(6)]]
+#endif
 #if ASHEN_RT
                             , CoreWorld sceneAS [[buffer(2)]]
                             , const device CoreObject *mesh [[buffer(3)]]
@@ -3676,7 +3595,7 @@ fragment CoreSurfaceResult coreSurface(CoreVaryings in [[stage_in]],
     // drop a pixel makes the GPU light every layer behind it as well.
     const bool smoke = false;
 #else
-    bool smoke = in.finish.z > 1.5f;
+    bool smoke = !ASHEN_GROW && in.finish.z > 1.5f;
 #endif
     if (smoke) {
         // Resolve overlapping puffs by stochastic coverage. Stable screen
@@ -3692,7 +3611,7 @@ fragment CoreSurfaceResult coreSurface(CoreVaryings in [[stage_in]],
     float roughness = figure ? .57f : in.finish.x;
     float metalness = figure ? 0.f : in.finish.y;
     float emission = in.emission;
-    float variation = (smoke ? 0.f : max(0.f,in.finish.z)) * (
+    float variation = (smoke || in.finish.z>1.5f ? 0.f : max(0.f,in.finish.z)) * (
         .55f*(coreGrain(p*2.5f)-.5f)*(1.f-smoothstep(.4f,1.4f,footprint*2.5f)) +
         .38f*(coreGrain(p*18.f)-.5f)*(1.f-smoothstep(.4f,1.4f,footprint*18.f)));
     float3 base = in.albedo * (1.f + variation);
@@ -3775,6 +3694,7 @@ fragment CoreSurfaceResult coreSurface(CoreVaryings in [[stage_in]],
     }
 #endif
     const float4 data = in.data;
+    float3 climate = float3(view.world.x,view.climate.zw);
 #if ASHEN_CITY
     metalness = 0.f;
     float3 topcoat = 0;
@@ -3841,37 +3761,16 @@ fragment CoreSurfaceResult coreSurface(CoreVaryings in [[stage_in]],
                 base = mix(base,float3(.066f,.089f,.017f)*(.9f+grit),age*smoothstep(.53f,.9f,damp));
             }
         }
-        if (recipeID>0 && (close>0.f || recipeID==22)) {
-            // Run grain along each piece of joinery, never across the post every six inches.
-            float3 wood = (part==12 || in.finish.y>.5f) ? q.zxy : float3(face.x,q.z,dot(q,n));
-            Matter skin = coreMatter(recipeID,recipeID==10 ? wood*float3(1,.1f,.1f) : q,footprint,data,age,0.f);
-            float3 tint = skin.color*1.72f;
-            if (recipeID==10) {
-                float fibre = coreGrain(wood*float3(2,71,71)+.7f*coreGrain(q*4.f));
-                float cut = smoothstep(.67f,.86f,fibre)*(1.f-smoothstep(.003f,.026f,footprint));
-                tint = float3(1.09f,.97f,.87f)*(.64f+.57f*coreGrain(wood*float3(.73f,13,13))+.19f*fibre-.48f*cut);
-                skin.relief = -.0012f*cut;
-            }
-            if (part==4 && recipeID!=22) tint = mix(float3(.74f),tint,.23f);
-            if (recipeID==13 || recipeID==14) {
-                float grit = coreGrain(q*38.f)-.5f;
-                float stain = coreGrain(q*.84f)+.33f*coreGrain(q*6.f)+.13f*grit;
-                float peel = smoothstep(1.23f,1.29f,stain+.52f*age);
-                float2 stone = (face+.033f*grit)/float2(.43f,.22f);
-                stone.x += .5f*floor(stone.y);
-                float2 edge = abs(fract(stone)-.5f);
-                float crack = smoothstep(.4f,.49f,max(edge.x,edge.y));
-                float mark = recipeID==13 ? smoothstep(.46f,.5f,edge.y) : 0.f;
-                base = mix(base,float3(.23f,.16f,.11f)*(.59f+.73f*cityDie(floor(stone))-.43f*crack),peel*close);
-                base *= 1.f-.27f*mark;
-                relief -= peel*(.012f+.009f*crack)+.0016f*mark;
-            }
-            base *= recipeID==22 ? tint : mix(float3(1.f),tint,close);
+        if (recipeID>0 && close>0.f) {
+            int address = recipeID==29 ? int(data.x) : recipeID;
+            float3 local = (part==12 || (part==6 && in.finish.y>.5f)) ? q.zxy : q;
+            Matter skin = coreMatter(pieces,curves,address,local,footprint,n.z,0.f,float3(55.f*age,climate.yz));
+            float3 tint = skin.color/(recipeID==29 ? float3(.46f) : max(float3(.035f),ROW(address,1).xyz));
+            base *= mix(float3(1.f),tint,close);
             aglow += skin.glow;
             roughness = mix(roughness,skin.rough,close);
             metalness = skin.metal;
-            relief += skin.relief;
-            shift = float2(dot(skin.gradient,px),dot(skin.gradient,py));
+            shift = skin.slope;
         }
         if (close>0.f) n = reliefNormal(n,px,py,close*(slope(relief)+shift));
     }
@@ -3926,7 +3825,7 @@ fragment CoreSurfaceResult coreSurface(CoreVaryings in [[stage_in]],
 #if ASHEN_MATTER
     float span = max(length(px),length(py))*.76f;
     float edge = saturate(length(fwidth(n))*.019f/max(span,1e-6f))+.84f*(1.f-smoothstep(.01f,.49f,p.z));
-    Matter rock = strata(in.metres,span,in.recipe,data,base,n.z,edge);
+    Matter rock = strata(pieces,curves,in.metres,span,in.recipe,base,n.z,edge,climate);
     if (in.deposit.w>1.f) {
         float3 face = normalize(cross(px,py));
         n = normalize(mix(n,face*sign(dot(face,n)),.37f*(1.f-smoothstep(.54f,.88f,n.z))));
@@ -3937,10 +3836,6 @@ fragment CoreSurfaceResult coreSurface(CoreVaryings in [[stage_in]],
             rock.rough -= .27f*wet;
         }
     } else rock = deposits(rock,in.metres,span,in.deposit.rgb*base,in.deposit.w,in.grainRadius,mirrorMode>0.f ? p.z-view.eyeAndPlane.w : 1.f,view.zenithAndTime.w,saturate((.7f-in.finish.x)/.34f));
-    if (ASHEN_SOLAR && (in.recipe&31)==14) {
-        rock.color = mix(base*float3(.793f,.706f,.55f),rock.color,.3f);
-        rock.slope *= .4f;
-    }
     base = rock.color; aglow += rock.glow;
     roughness = clamp(roughness+rock.rough-.55f,.05f,1.f);
     metalness = max(metalness,rock.metal);
@@ -3977,43 +3872,14 @@ fragment CoreSurfaceResult coreSurface(CoreVaryings in [[stage_in]],
                 roughness = clamp(roughness+.16f*fleck+.33f*smoothstep(.015f,.2f,width),.31f,.93f);
             }
         }
-    } else if ((in.finish.z>.45f && in.finish.z<.55f) || (in.finish.z>.6f && in.finish.z<.99f)) {
-        // One material lookup for bark, stone or a painted stem. Plants have one coat.
-        float3 q = in.local;
-        bool painted = in.finish.z<.55f, stone = in.finish.z<.8f;
-        int kind = painted ? int(round(in.finish.y))&31 : stone ? 1 : 9;
-        Matter skin = coreMatter(kind,q,footprint,painted ? float4(in.albedo,in.finish.x) : float4(0.f),0.f,0.f);
-        if (painted) {
-            base = skin.color; aglow += skin.glow;
-            roughness = skin.rough; metalness = skin.metal;
-        } else {
-            float3 grain = skin.color/(stone ? float3(.24f,.21f,.18f) : float3(.142f,.074f,.036f));
-            base *= mix(float3(1.f),grain,in.finish.z>.92f ? .26f : .91f);
-            if (in.finish.z>.81f && in.finish.z<.86f) {
-                float ridge = bed(q*float3(12,12,1.6f),footprint*12.f);
-                float split = bed(q*float3(38,38,4)+ridge*1.7f,footprint*38.f);
-                float cleft = 1.f-smoothstep(.008f,.11f,abs(ridge+.31f*split));
-                base *= (1.f-.84f*cleft*fades(footprint*12.f))*(.9f+split);
-                skin.relief += .016f*ridge-.012f*cleft+.005f*split;
-            }
-            if (in.finish.z>.92f) {
-                float scar = bed(q*float3(4,4,47),footprint*47.f)+.42f*bed(q*32.f,footprint*32.f);
-                base *= 1.f-.73f*smoothstep(.18f,.42f,scar);
-            }
-            if (stone) {
-                float fault = bed(q*19.f,footprint*19.f);
-                float fissure = joint(q*float3(5,7,11)+.18f*fault,footprint*11.f,.023f)*smoothstep(-.16f,.24f,fault);
-                base *= .74f+.35f*fault+.22f*n.z;
-                base *= 1.f-.65f*fissure;
-                skin.relief -= .0014f*fissure;
-            }
-            float moss = smoothstep(-.22f,.38f,bed(q*2.f,footprint*2.f)+.6f*bed(q*17.f,footprint*17.f)
-                          +.54f*bed(q*78.f,footprint*78.f)-.43f*dot(n,view.directionAndPower.xyz));
-            moss *= stone ? .6f : .86f*(1.f-smoothstep(.15f,1.9f,q.z))*(.64f+.36f*saturate(view.horizonAndFog.w*48.f));
-            base = mix(base,float3(.075f,.093f,.024f)*(1.f+.87f*bed(q*92.f,footprint*92.f)),moss);
-            skin.relief += .004f*moss;
-        }
-        n = reliefNormal(n,px,py,slope(skin.relief)+float2(dot(skin.gradient,dfdx(q)),dot(skin.gradient,dfdy(q))));
+    } else if (in.finish.z>=32.f || (in.finish.z>.45f && in.finish.z<.55f) || (in.finish.z>.6f && in.finish.z<.99f)) {
+        bool stem = in.finish.z>=32.f, painted = in.finish.z<.55f;
+        int id = stem ? int(round(in.finish.z))-32 : painted ? int(round(in.finish.y))-32 : in.finish.z<.8f ? 1 : 9;
+        float3 q = stem ? float3(in.finish.x,0.f,in.finish.y) : in.local;
+        Matter skin = coreMatter(pieces,curves,id,q,footprint,n.z,0.f,climate);
+        base = skin.color*(stem ? in.albedo : painted ? float3(1.f) : base/ROW(id,1).xyz);
+        roughness = skin.rough; metalness = skin.metal; aglow += skin.glow;
+        n = reliefNormal(n,px,py,skin.slope);
     } else if (in.finish.z < .4f) {
         float fleck = coreGrain(in.local*340.f);
         base = mix(base,float3(.8f,.62f,.39f),smoothstep(.75f,.84f,fleck)*(1.f-smoothstep(.001f,.004f,footprint)));
@@ -4029,7 +3895,7 @@ fragment CoreSurfaceResult coreSurface(CoreVaryings in [[stage_in]],
     if (abs(in.finish.z+7.35f)<.01f && coreShuffle(in.position.xy,view.shutter.z)<.84f) discard_fragment();
     if (in.finish.z < -32.f) {
         float3 cloth = float3(in.finish.x,0.f,in.finish.y)*.001f;
-        Matter made = strata(cloth,footprint,int(round(-in.finish.z)),float4(0.f),base,n.z,0.f);
+        Matter made = strata(pieces,curves,cloth,footprint,int(round(-in.finish.z)),base,n.z,0.f,climate);
         n = reliefNormal(n,px,py,made.slope);
         base = made.color;
         aglow = made.glow;
@@ -4164,7 +4030,7 @@ fragment CoreSurfaceResult coreSurface(CoreVaryings in [[stage_in]],
         if (paint.light.w>0 && base.g>max(base.r,base.b)) thin = .38f;
 #endif
 #if ASHEN_MATTER
-        if ((in.recipe&31)==11) thin = .42f;
+        thin = ROW(in.recipe-32,7).z;
 #endif
         float wrap = mix(nl,saturate(-dot(n,light)),thin);
         float3 sun = lit*emitter.energy;
