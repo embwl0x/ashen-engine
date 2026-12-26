@@ -29,7 +29,7 @@ OPTIONS = {
     "gi_samples": number(1, 64, "integer"),
     "exposure": {**number(-6, 6), "description": "Exposure in stops."},
     "samples": {"type": "integer", "enum": [1, 2, 4]},
-    "dry_run": {"type": "boolean", "description": "Return resolved settings without creating a take."},
+    "dry_run": {"type": "boolean", "description": "Return resolved settings without creating a take. preview and board also build their moments and count what stands there, or say what is wrong."},
 }
 
 

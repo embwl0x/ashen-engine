@@ -66,6 +66,8 @@ For a sequence of actions, run `./run.sh agent validate arrival` and check `rout
 | --- | --- | --- |
 | Storyboard | `./run.sh agent board SCENE` | `./run.sh shot FILE.py board` |
 | Still | `./run.sh agent preview SCENE --at 0` | `./run.sh shot FILE.py preview --at 0` |
+| Several stills and a sheet | `./run.sh agent preview SCENE --at 0,1.5,3` | `./run.sh shot FILE.py preview --at 0,1.5,3` |
+| Check without a picture | `./run.sh agent preview SCENE --at 0,3 --dry-run` | `./run.sh shot FILE.py preview --at 0,3 --dry-run` |
 | Plan | `./run.sh agent render SCENE --dry-run` | `./run.sh shot FILE.py render --dry-run` |
 | Export | `./run.sh agent render SCENE` | `./run.sh shot FILE.py render` |
 
@@ -81,7 +83,7 @@ Deliver the returned `file` and keep the mix for edits. For a Studio render, `fi
 
 ## Check and deliver
 
-1. For a film, follow `do` until `ready` is true and look at the sheet yourself. For a single shot, inspect the six-frame board before export. Preview important moments with `--at` in seconds. Edit a moving property’s track when it overrides a static value.
+1. For a film, follow `do` until `ready` is true and look at the sheet yourself. For a single shot, inspect the six-frame board before export. Preview important moments with `--at` in seconds, several at once with commas between them. Edit a moving property’s track when it overrides a static value.
 2. Repeat quality flags and `--fps` on each draw. Use `--size` on preview and render, and `--codec` only on render. [4K60 example](STUDIO.md#a-4k60-shot) · [Presets](STUDIO.md#choosing-render-quality)
 3. Check exit status or MCP `isError`. Use `path` and `message` to repair errors. Pass the returned JSON revision to subsequent calls.
 4. [Verify the take](STUDIO.md#verify-a-take). Return the movie, editable source location, duration, dimensions, playback rate and audio status. Distinguish internal and output resolution. Keep takes local unless the user asks to share them.

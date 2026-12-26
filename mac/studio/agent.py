@@ -43,6 +43,8 @@ SECTIONS = {"person":PERSON, "scene":SCENE,
 SOURCE = {"scene": {"anyOf": [{"type":"string"}, {"type":"object"}], "description": "Scene object, saved revision or "+", ".join(BUILTINS)},
           "patch": {"type": "object", "description": "Optional recursive edit. null deletes a field. Lists are replaced whole, except that keys of a track change by their second: {\"tracks\": {\"camera.eye\": {\"2\": [1,-8,3], \"4\": null}}}."}}
 TIME = {"at": number(0, 3600)}
+TIMES = {"at": {"anyOf":[number(0, 3600), array(number(0, 3600), 1, 12)],
+                "description":"A second, or a list of up to 12, such as [0.5, 2, 3.25], for a still of each and one labelled sheet of all of them. On the command line 0.5,2,3.25."}}
 QUALITY = {"size": SIZE, **OPTIONS}
 FPS = {"fps": {"type":"integer", "enum":list(STUDIO_FPS), "default":60,
                "description":"Output frames per second. Sets shutter timing on boards and previews. 120 samples motion twice as often as 60 at the same duration."}}
@@ -57,7 +59,7 @@ ACTIONS = {
     "inspect": ("See the shot without rendering. framing has projected bounds, with joints, foot contacts and active grasps of people. seen has how much of each object shows at this time and what hides it. found says what a viewer would notice over the whole shot, such as a face behind a pillar, a cut-off head or feet above the floor, and what to do.", TIME),
     "frame": ("Save a static camera. Use an object ID or a part of somebody, such as hero.head, eyes, chest, pelvis, left_hand or left_foot, or a limb such as dragon.tail. Replaces camera tracks in the new revision.",
               {**TIME, "subject": {"type": "string"}, "fill": number(.05, 1), "dry_run":OPTIONS["dry_run"]}),
-    "preview": ("Render one still. Default 1280x720. FPS sets shutter timing. found says what a viewer would notice over the whole shot.", {**TIME, **QUALITY, **FPS}),
+    "preview": ("Render one still, or one of each second in at with a sheet of all of them. Default 1280x720. FPS sets shutter timing. found says what a viewer would notice over the whole shot. With dry_run it draws nothing and counts what stands there.", {**TIMES, **QUALITY, **FPS}),
     "board": ("Render a six-frame contact sheet in time order. found says what a viewer would notice over the whole shot.", {**FPS, **OPTIONS}),
     "render": ("Export a movie. Add soundtrack=auto for music and cut detection. Defaults to silent full HD 60.",
                {**QUALITY, **FPS, **sound.OPTIONS, "codec": choice(*CODECS),
@@ -117,7 +119,7 @@ GUIDE = {
     "copies": "Say a thing once: \"copies\": {\"count\":7,\"step\":[0,3.4,0]} for a row, around for a ring, along for a path, a list for a grid. A group is an object with objects in it. \"except\": {\"3\": {\"material\":\"red\"}} changes one copy, a track objects.NAME.3.position moves it. See describe object copies.",
     "patch": {"objects": {"orb": {"position": [0,0,1.5]}}, "tracks": {"camera.eye": {"4": [-2,-5,2]}}},
     "bounds": "Boxes are normalized left/top/right/bottom, 0..1 is on screen. inspect also gives seen, how much of each object shows and what hides it. validate, inspect, preview and board answer with found when a viewer would notice something, such as a hidden face. No found means nothing stood out.",
-    "quality": "Sizes draft, hd, full or 4k. Film is the default at every size, for boards and previews too. Standard is the faster single pass. Quick for MetalFX ray drafts, cinema for native GI + HDR (4 subframes), master for 8. Set dry_run=true to plan.",
+    "quality": "Sizes draft, hd, full or 4k. Film is the default at every size, for boards and previews too. Standard is the faster single pass. Quick for MetalFX ray drafts, cinema for native GI + HDR (4 subframes), master for 8. Set dry_run=true to plan. On preview and board it also builds the moments, so an error shows without a picture.",
     "geometry": "Automatic smooth curves and bevels on Studio primitives. Choose geometry=original for facets. Check receipt.geometry for refinement and budget limits.",
     "sound": "Use soundtrack=auto on render or ashen_score with the returned take. Use ashen_sound for WAV. Try cues=[{\"at\":1.2,\"kind\":\"reveal\"}] or parts=[{\"voice\":\"strings\",\"notes\":\"D3+A3:2 - Bb3\"}]. Discover names with capabilities. See SOUND.md.",
     "movie": "For more than one shot use film with a name. Try film lightkeeper for a finished example. List the shots with set, look at the sheet, follow next until ready is true, then run it with final. It draws, scores, joins, watches and shrinks by itself. See FILMS.md.",
@@ -608,6 +610,12 @@ def direct_request(argv, *, backend=None):
     return run(action, request, backend=backend, way="call")
 
 
+def seconds(text):
+    """2.5 or 0.5,2,3.25"""
+    several = [float(part) for part in text.split(",")]
+    return several if "," in text else several[0]
+
+
 class Parser(argparse.ArgumentParser):
     def error(self, message):
         raise Problem("arguments", message)
@@ -680,8 +688,8 @@ def main(argv, script=False, *, backend=None, launcher="./run.sh"):
         parser.add_argument("--scale", choices=OPTIONS["scale"]["enum"])
         parser.add_argument("--gi-samples", type=int, help="Diffuse rays per shaded pixel, 1 to 64")
         parser.add_argument("--exposure", type=float, help="Exposure in stops, -6 to 6")
-    parser.add_argument("--dry-run", action="store_true", default=None, help="Show the resolved plan without rendering")
-    parser.add_argument("--at", type=float)
+    parser.add_argument("--dry-run", action="store_true", default=None, help="Show the resolved plan without rendering. preview and board also build their moments and count what stands there")
+    parser.add_argument("--at", type=seconds, help="A second. preview also takes several, such as 0.5,2,3.25, and answers with a still of each and one sheet")
     parser.add_argument("--soundtrack", choices=sound.STYLES,help=sound.OPTIONS["soundtrack"]["description"])
     parser.add_argument("--cue", action="append", help="Repeat SECONDS:EFFECT[:GAIN]. List effects with agent capabilities")
     parser.add_argument("--clip", action="append", help="Repeat SECONDS:LOCAL_AUDIO_FILE to mix recordings")

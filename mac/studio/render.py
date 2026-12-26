@@ -315,6 +315,37 @@ class Drawing:
         return self.renderer.submit((near[3*i//total] for i in range(total)), t)
 
 
+def levels(pixels):
+    """How dark, middling and bright a picture is."""
+    return np.percentile(pixels[::4, ::4] @ [.2126, .7152, .0722], [5,50,95]).round(1).tolist()
+
+
+def told(draw, shot, time):
+    """What stands in a shot at one moment, counted as it would be drawn."""
+    scene, _ = draw.pose_at(time)
+    each = [(triangle_count(o.mesh)*getattr(o, "count", 1), name, getattr(o, "count", None)) for name, o in zip(shot.meshes, scene.objects)]
+    return {"at": time, "objects": len(each), "copies": sum(n or 0 for _, _, n in each), "triangles": sum(t for t, _, _ in each),
+            "heaviest": [{"name": name, **({} if n is None else {"copies": n}), "triangles": t} for t, name, n in sorted(each, key=lambda e: -e[0])[:5]]}
+
+
+def contact(pictures, words):
+    """Pictures of one size on one sheet up to 1920 wide, each with its words in the corner."""
+    from PIL import ImageDraw
+    from .shared import font
+    w, h = pictures[0].size
+    n = len(pictures)
+    across = min(range(1, n+1), key=lambda k: abs(np.log(k*w/(-(-n//k)*h)/2)) + -n%k/n)   # about twice as wide as high, with few empty places
+    k = min(1, 1920/across/w)
+    w, h = round(w*k), round(h*k)
+    sheet = Image.new("RGB", (w*across, h*-(-n//across)))
+    size = max(12, round(min(w, h)/14))
+    for i, (picture, word) in enumerate(zip(pictures, words)):
+        x, y = i%across*w, i//across*h
+        sheet.paste(picture.resize((w, h), Image.Resampling.LANCZOS), (x, y))
+        ImageDraw.Draw(sheet).text((x+size//2, y+size//3), word, font=font(size), fill="white", stroke_width=max(1, size//10), stroke_fill="black")
+    return sheet
+
+
 def glimpse(shot, **args):
     """One still for a sheet. Nothing of it stays on disk."""
     take = Path(render(shot, "preview", args, "0"*20)["file"])
@@ -330,7 +361,10 @@ def render(shot, action, args, revision, *, renderer_type=Renderer, writer=strea
     w, h = dimensions(shot.data, size)
     fps, duration = args.get("fps", 60), shot.data["duration"]
     count = max(1, round(duration*fps))
-    frames = {"board":6, "preview":1, "render":count}[action]
+    at = args.get("at", 0)
+    several = action == "preview" and isinstance(at, list)
+    times = [float(t) for t in np.linspace(0, max(0, duration - 1/fps), 6)] if action == "board" else list({round(t, 4): t for t in at}.values()) if several else [at]
+    frames = count if action == "render" else len(times)
     options = dict(args)
     if getattr(shot,"places",None) and args.get("quality","film")=="film":
         options.setdefault("subframes",48)            # soft edges of a cut-out add up from many samples
@@ -374,11 +408,14 @@ def render(shot, action, args, revision, *, renderer_type=Renderer, writer=strea
             custom = getattr(shot,"score",None)
             if custom:
                 plan["sound"] = "Python score(t)"
-    at = args.get("at", 0)
-    if not 0 <= at <= duration:
+    if not 0 <= min(times) <= max(times) <= duration:
         raise Problem("at", f"Choose seconds between 0 and {duration}")
     if args.get("dry_run"):
-        return {"plan":plan, "action":action, "dry_run":True}
+        out = {"plan":plan, "action":action, "dry_run":True}
+        if action != "render":                        # all of the work but the drawing, on a tiny target
+            with Drawing(shot, plan, settings, (64, 64), "draft", action=action, renderer_type=renderer_type) as draw:
+                out["moments"] = [told(draw, shot, t) for t in times]
+        return out
     if TAKES.is_symlink():
         raise ValueError("Use a local takes directory")
     directory = Path(tempfile.mkdtemp(prefix="shot-", dir=TAKES))
@@ -420,19 +457,32 @@ def render(shot, action, args, revision, *, renderer_type=Renderer, writer=strea
                 dest = scored
         elif action == "board":
             dest = directory/"board.jpg"
-            times = np.linspace(0, max(0, duration - 1/fps), 6)
             sheet = Image.new("RGB", (w*3, h*2))
             for i, t in enumerate(times):
-                sheet.paste(Image.fromarray(draw(float(t))()), (i%3*w, i//3*h))
+                sheet.paste(Image.fromarray(draw(t)()), (i%3*w, i//3*h))
             sheet.save(dest, quality=91)
-            report.update(times=times.round(4).tolist())
+            report.update(times=np.round(times, 4).tolist())
+        elif several:
+            dest = directory/"board.jpg"
+            stills, pictures = [], []
+            for t in times:
+                word = f"{t:.4f}".rstrip("0").rstrip(".")
+                file = directory/f"at-{word}.png"
+                pixels = draw(t)()
+                save_png(file, pixels)
+                stills.append({"at": t, "file": str(file), "luma_5_50_95": levels(pixels), "framing": report.pop("framing")})
+                picture = Image.fromarray(pixels)
+                picture.thumbnail((1920, 1920))
+                pictures.append(picture)
+            contact(pictures, [f"{Path(s['file']).stem[3:]} s" for s in stills]).save(dest, quality=91)
+            report["stills"] = stills
+            del report["width"], report["height"]      # those of a still are in the plan, and the sheet has its own
         else:
             dest = directory/"preview.png"
             pixels = draw(at)()
             save_png(dest, pixels)
             report["at"] = at
-            luma = pixels[::4, ::4] @ [.2126, .7152, .0722]
-            report["luma_5_50_95"] = np.percentile(luma, [5,50,95]).round(1).tolist()
+            report["luma_5_50_95"] = levels(pixels)
         report["device"] = renderer.device
     report.update(file=str(dest), take=directory.name, elapsed=round(perf_counter()-start, 3))
     receipt = directory/"receipt.json"
@@ -447,7 +497,9 @@ def render(shot, action, args, revision, *, renderer_type=Renderer, writer=strea
         result["plan"] = dict(plan,sound=sound.summary(music)) if music else plan
         if plan["lighting"] in ("gi", "reflections") and report["device"]["ray_pass_frames"] == 0:
             result["warning"] = "No triangle geometry. Sky and post shaders alone do not trace rays."
-    if action == "preview":
+    if several:
+        result["stills"] = [{k:v for k,v in still.items() if k != "framing"} for still in report["stills"]]
+    elif action == "preview":
         boxes = report["framing"]
         if len(boxes) <= 12:
             # Keep the reply compact. Full rig coordinates stay in the receipt

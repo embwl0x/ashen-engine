@@ -85,11 +85,30 @@ Inspect the board for motion and the full-size PNG for detail. For this shot, ex
 | --- | --- | --- |
 | `inspect` | `--at` | Projected bounds, how much of each object shows and [what a viewer would notice](#what-a-viewer-would-notice), without drawing |
 | `frame` (JSON only) | `--at`, required `--subject`, optional `--fill` | Static camera revision |
-| `preview` | `--at`, `--size`, `--fps` | One PNG. FPS sets shutter timing. |
+| `preview` | `--at`, `--size`, `--fps` | One PNG, or [several and a sheet](#look-at-several-moments-at-once). FPS sets shutter timing. |
 | `board` | `--fps` | JPEG with six draft frames |
 | `render` | `--size`, `--fps`, `--codec` | Movie |
 
-Use seconds for `--at`. For JSON scenes, `--patch` applies edits before the action. Only `preview`, `board` and `render` take the quality options below. MCP uses the same rules with field names such as `at` and `fps`.
+Use seconds for `--at`. `preview` also takes a list of them. For JSON scenes, `--patch` applies edits before the action. Only `preview`, `board` and `render` take the quality options below. MCP uses the same rules with field names such as `at` and `fps`.
+
+### Look at several moments at once
+
+Give `preview` up to 12 seconds with commas between them. The scene is made ready once, so this takes far less time than a preview for each.
+
+```sh
+./run.sh agent preview halo --at 0.5,1.5,2.75
+./run.sh shot examples/meadow.py preview --at 0,2,4.5
+```
+
+`file` is one sheet with the second written on every picture. `stills` lists the full-size PNG of each second with its brightness. For MCP pass `at` as an array, as in `{"scene":"halo","at":[0.5,1.5,2.75]}`. The thumbnail is then the sheet.
+
+### Check a shot without a picture
+
+```sh
+./run.sh shot examples/meadow.py preview --at 0,4.5 --dry-run
+```
+
+A dry run of `preview` or `board` builds every moment it would draw, compiles the shader hooks and stops there. It answers with the error, or with `moments`: how many `objects`, `copies` and `triangles` stand in the scene at each second, and the five `heaviest` by name. Names come from `name=` in Python, so give one to whatever is large. A dry run of `render` returns the plan alone.
 
 ### What a viewer would notice
 
@@ -122,9 +141,9 @@ Glass, smoke, dust, spray and water hide nothing. Pictures with clear parts, pla
 | `--scale` | `scale` | `native`, `quality` (75%), `performance` (50%) |
 | `--exposure` | `exposure` | −6 to +6 stops |
 | `--samples` | `samples` | 1, 2 or 4 multisamples. 4 by default, and 1 above 8 subframes, which smooth the edges themselves |
-| `--dry-run` | `dry_run` | Set to true for a plan on preview, board or render, or to check an edit or a reframe without saving it |
+| `--dry-run` | `dry_run` | Set to true for a plan on preview, board or render, to [check a shot without a picture](#check-a-shot-without-a-picture), or to check an edit or a reframe without saving it |
 
-Explicit flags override the preset. Adding any of the six Film controls to another preset enables Film finishing while retaining the chosen lighting, scale and codec. MSAA covers triangle edges within a draw. Subframes also sample shaders and movement. Repeat quality settings on each draw. Scene revisions store the scene independently of render options. A dry run returns a plan without saving a take or revision. Python still executes top-level code. The actual render compiles shaders and checks the requested encoder.
+Explicit flags override the preset. Adding any of the six Film controls to another preset enables Film finishing while retaining the chosen lighting, scale and codec. MSAA covers triangle edges within a draw. Subframes also sample shaders and movement. Repeat quality settings on each draw. Scene revisions store the scene independently of render options. A dry run returns a plan without saving a take or revision. Python still executes top-level code, and `build` too for `preview` and `board`. The actual render checks the requested encoder.
 
 The native renderer requires macOS 13 or later. MetalFX spatial scaling also requires a compatible GPU. Ray modes require Metal ray tracing in render passes. The hardware HEVC probe checks availability at 1080p. The final profile and size must also be supported. The engine reports an error when a requested mode is unavailable. Check `suggested_render` from the capability report for alternatives.
 
@@ -458,7 +477,7 @@ The CLI column follows `./run.sh agent`. Replace `SCENE` with a built-in name, r
 | `ashen_export` | `export NAME` | A sculpture, a figure from pictures, a model or a scene as a [`.glb` or `.usdz` file](MODELS.md#open-it-somewhere-else) for Blender, a game engine, a web page or an iPhone, with its bones and moves. |
 | `ashen_inspect` | `inspect SCENE --at 1` | Projected bounds, how much of each object shows and [what a viewer would notice](#what-a-viewer-would-notice), without drawing |
 | `ashen_frame` | `frame SCENE --subject orb` | Static camera on an object. For a [character](CHARACTERS.md#frame-a-portrait), use `hero.head`, `hero.left_hand` or another [part](CHARACTERS.md#frame-a-portrait). |
-| `ashen_preview` | `preview SCENE --at 1` | One PNG and framing summary |
+| `ashen_preview` | `preview SCENE --at 1` | One PNG and framing summary, or [several and a sheet](#look-at-several-moments-at-once) |
 | `ashen_board` | `board SCENE` | Six moments in reading order |
 | `ashen_render` | `render SCENE` | Movie from scene data. Add `soundtrack` for [music and effects](SOUND.md). |
 | `ashen_film` | `film NAME` | A [whole film](FILMS.md) from a list of shots, with sound, titles and copies to share. Repeat with `next` until `ready`. |

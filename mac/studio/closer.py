@@ -77,6 +77,8 @@ def source(take, movie, at):
         draw, fps = film.draw(shot, film.final), film.fps/shot["speed"]             # frames in a second of the shot
         return shot["name"], draw.get("file") or draw["data"], draw["from"]+(k-shot["start"])/fps, draw["from"]+draw.get("seconds", 0), draw["look"], fps, film.wide/film.high
     receipt = json.loads((take/"receipt.json").read_text())
+    if "stills" in receipt:
+        raise NotHere("A sheet of chosen moments. Each has a still of its own beside it")
     file = take/"shot.py"
     if file.is_file():
         ours(file)
