@@ -1532,7 +1532,7 @@ void main() {
         direct = mix(direct, lit * emitter.energy * (brush > 0.0 ? base * (1.0 - .72 * roughness) * shine * nl * 2.8 : coreGloss(n, v, light, wide, face)), share_);
 #endif
 #if ASHEN_GROW
-    if (vFinish.z < .25) direct += base*vec3(1.2,.98,.71)*emitter.energy*lit*(.09+.68*saturate(-dot(n,light)));
+    if (vFinish.z < .25) direct += 2.0*leafLight(vFinish.z)*base*vec3(1.2,.98,.71)*emitter.energy*lit*(.09+.68*saturate(-dot(n,light)));
 #endif
     vec3 sheen = mirrored * around * share_;
     if (view.daylight.x>0.0 && !figure) {
@@ -1540,6 +1540,13 @@ void main() {
         ambient = coreDaylight(n)*diffuse*crease;
         direct = lit*emitter.energy*(nl*diffuse+coreGloss(n,v,light,wide,face));
         sheen = mirrored*around;
+#if ASHEN_GROW
+        if (vFinish.z < .25) {
+            float thin = leafLight(vFinish.z), forward = saturate(-dot(v,light));
+            ambient += thin*diffuse*(.6*coreDaylight(vec3(0,0,1))+emitter.energy*vec3(.84,1,.49)*(.044+.22*forward*forward)*(1.0-.63*lit));
+            direct += thin*lit*emitter.energy*diffuse*(saturate(-dot(n,light))-nl);
+        }
+#endif
 #if ASHEN_CITY
         // Street level sees only a strip of sky. Use the city's existing estimate of openness.
         ambient *= crease;
