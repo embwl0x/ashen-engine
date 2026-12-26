@@ -2643,7 +2643,7 @@ inline float3 living(CoreVaryings in, float3 n, float3 v, float3 p, thread float
             SkinCell net = skinCell((home+bend*.5f)*2.3f+bend.zxy*.6f); float furrow = 1.f-smoothstep(.0f,.52f,net.next-net.near); net_ = furrow-.4f;
             SkinCell hole = skinCell(own*1.32f+bend*.35f); float wide = (.10f+.20f*hole.dice)*(.55f+.65f*open)*size*1.32f;
             pit = (1.f-smoothstep(wide*.25f,wide,hole.near))*smoothstep(.02f,.30f,open*(.55f+hole.dice));
-            height -= fine*dry*(.017f*(1.f+.9f*old)*furrow+.095f*min(open*size,1.6f)*(.4f+.6f*hole.dice)*pit); height += fine*dry*.007f*(coreGrain(home*7.f)-.5f);
+            height -= fine*dry*(.017f*(1.f+.9f*old)*furrow+.060f*min(open*size,1.6f)*(.4f+.6f*hole.dice)*pit); height += fine*dry*.007f*(coreGrain(home*7.f)-.5f);
         }
         float3 way = home*float3(.13f,.13f,1.05f)+bend*float3(.7f,.7f,1.5f); float a = 1.f-abs(2.f*coreGrain(way)-1.f), b = 1.f-abs(2.f*coreGrain(way*2.3f+19.f)-1.f); a *= a; a *= a; b *= b; b *= b;
         crease = dry*lined*(a*a*(.35f+1.1f*old)+.45f*b*b*(.5f+old)); height -= mid*.060f*crease;
@@ -2792,7 +2792,9 @@ inline float3 living(CoreVaryings in, float3 n, float3 v, float3 p, thread float
     float3 white = mix(float3(.59f,.54f,.50f),float3(.60f,.37f,.31f),smoothstep(1.45f,2.15f,abs(uv.x))*.75f); white = mix(white,float3(.60f,.24f,.20f),.33f*veins); white *= mix(float3(.80f,.86f,.95f),float3(1),smoothstep(.98f,1.25f,out));
     float edge = smoothstep(.93f-w*.5f,1.05f+w*.5f,out); base = mix(iris,white,edge);
     // The lids and lashes keep most of the light off the top of an eye and out of its corners.
-    float lidded = 1.f-.70f*smoothstep(-.25f,.70f,uv.y), corner = 1.f-.5f*smoothstep(1.05f,2.2f,abs(uv.x)); base *= mix(mix(1.f,lidded,.6f),.66f*lidded*corner,edge);
+    float lidded = 1.f-.74f*smoothstep(-.15f,.62f,uv.y), corner = 1.f-.5f*smoothstep(1.05f,2.2f,abs(uv.x)); base *= mix(mix(1.f,lidded,.75f),.62f*lidded*corner,edge);
+    // What light an eye gets without the sun has mostly touched skin on its way.
+    fill = mix(fill,dot(fill,float3(.3f,.59f,.11f))*float3(1.10f,.97f,.90f),.62f);
     if (in.finish.z < -10.1f) base *= .89f-.40f*smoothstep(-.6f,.4f,uv.y);
     const int looks = (ASHEN_SOLAR && view.room.x==0.f && view.lamp.w==0.f) || view.shutter.w > 8.f ? 1 : view.shutter.w > 2.f ? 4 : 12;
     float3 all = base*fill*mix(.85f,1.f,edge); float3 bowl = normalize(F-.42f*(X*at.x+Z*at.y));
@@ -2856,7 +2858,7 @@ inline float3 living(CoreVaryings in, float3 n, float3 v, float3 p, thread float
         s += .32f*sqrt(c)*c/max(.05f,sqrt(dot(c,float3(.3f,.59f,.11f))))*saturate((dot(facing,l)+1.f)*.25f);   // what bounces on between strands
         if (in.finish.z < -11.2f) {
             float shine = in.finish.z < -11.42f ? .088f+.1f*wet : .012f;
-            s /= 1.f+s/(shine+.26f*sqrt(c));
+            s /= 1.f+s/(shine+(in.finish.z < -11.42f ? .26f : .12f)*sqrt(c));
         }
         all += s*a.light*3.1416f/float(looks);
     }

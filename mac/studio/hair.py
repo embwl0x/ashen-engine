@@ -361,6 +361,7 @@ def fringe(p,w,m,j,add):
     dye = tone[None]*rng.uniform(.64,1.18,(len(path),1))
     dye[count:] *= np.where(top,.24,.68)
     f = ribbons(path,np.repeat([.012,.008],count)*(1+j*.5),dye)
+    f.normals = norm(f.normals+rng.normal(0,.11,(len(path),3)).repeat(12,0)).astype('f4')
     add(f.positions*100,f.corners,f.surface[:,:3],2,-11.4,f.surface[:,3:5],f.normals)
     return M
 
@@ -519,7 +520,9 @@ def hair(clay,mesh,color,o=(0,0,EYES),*,length=8,part=-1.9,volume=1,sweep=.45,cu
         if clump>.78 and not (gather or bun or rows):
             twist = smooth_(.78,1,clump)*smooth_(0,.35,u)
             path += twist*np.concatenate((.37*np.sin(turn[pick]*2),.34*np.cos(turn[pick]*2),0*turn[pick]),2)
-        if coil: path += rng.normal(0,.36*coil,path.shape)*u
+        if coil:                                                  # each strand wanders off its lock in bends, never in kinks
+            bends = np.linspace(.6,min(3.2,steps/5),3)[:,None,None,None]
+            path += (np.sin(6.283*(u[None]*bends+rng.random((3,len(r),1,3))))*rng.normal(0,.36*coil,(3,len(r),1,3))).sum(0)*u
         fly = rng.random((len(r),1,1))<.033*free
         spread = np.minimum(1,length/5 if bun or gather else span[pick]/5)
         path += rng.normal(size=(len(r),1,3))*u*(.15*free+.66*fly+.19*clump**4+.32*bool(gather))*spread

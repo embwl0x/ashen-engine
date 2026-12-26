@@ -386,7 +386,7 @@ def face(w,m,j,add,portrait=False):
     # The forehead and bridge catch both sun and shine. Lids and ears show the blood beneath.
     oil = np.maximum(np.exp(-(a/4.7)**4-((z-4)/2.65)**2),np.exp(-(a/1.46)**2-((z+2.6)/2.3)**2))*(y<-5)
     bone = np.exp(-((a-4.5)/1.9)**2-((z+2.2)/1.4)**2)*(y<-4)
-    flush = .79*bone+.54*shadow+.93*np.exp(-((a-7.68)/1.05)**2-((z+1)/3)**2-((y-1)/2.6)**2)+np.exp(-(a/1.63)**2-((z+3.37)/1.29)**2)*(y<-7)
+    flush = .55*bone+.54*shadow+.93*np.exp(-((a-7.68)/1.05)**2-((z+1)/3)**2-((y-1)/2.6)**2)+np.exp(-(a/1.63)**2-((z+3.37)/1.29)**2)*(y<-7)
     rgb *= np.exp(np.outer(flush*blood,[.20+.14*dark,-.29,-.17])-np.outer((bone+oil)*old,[.09,.17,.24]))
     kind += .41*oil
     # Blend across the vermilion border. The lower lip reflects more sky.
