@@ -311,7 +311,7 @@ PACE = either("Try describe gait",WORD,record(dict(like=WORD,duty={"type":"numbe
 DEED["properties"]["gait"] = PACE
 SEGMENT = either("Joint centres, radius and optional depth in metres",CHAIN,record(dict(path=CHAIN,
           foot=either("Try toes or hoof",{"type":"boolean"},PAD),phase=UNIT,kg=LENGTH_M,color=HEX,swing=XYZ,join={"type":"boolean"},level=UNIT,
-          coat=FUR,swell=array({"type":"number","minimum":-.9,"maximum":3}),made=MADE,lag=UNIT,flap=UNIT,eye=HEX,lid={"type":"boolean"})))
+          coat=FUR,swell=series({"type":"number","minimum":-.9,"maximum":3}),made=MADE,lag=UNIT,flap=UNIT,eye=HEX,lid={"type":"boolean"})))
 RIG = record(dict(like=WORD,color=HEX,belly=HEX,kg=LENGTH_M,coat=FUR,gait=PACE,made=MADE,segments={"type":"object","additionalProperties":SEGMENT}))
 PERSON["properties"].update(rig=either("Try describe rig dog or give segments",WORD,RIG),who=PERSON["properties"]["physique"],gravity=DEED["properties"]["gravity"])
 SITES = record(dict(rungs=series(XYZ,1),seat=XYZ,opening=XYZ,hinge=XYZ,hold=XYZ,hold_l=XYZ,hold_r=XYZ,kg={"type":"number","minimum":0},radius=METRES,rim=METRES))

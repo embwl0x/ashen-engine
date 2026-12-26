@@ -36,6 +36,8 @@ s.person(rig=dict(color="#426961", segments=dict(
     sail=[[0,.12,.55,.07],[0,.14,.79,.003]])), do=["swim"])
 ```
 
+In a JSON scene write `{"shape":"person","person":{"rig":"dog","do":["trot"]}}`.
+
 Give each path `[x,y,z,radius]` in metres. A fifth value sets depth. Or give a row with `path`, `color`, `made` for the hide or `coat` for fur or feathers. Set `belly` on the whole body. Coat length is in cm. Overlapping muscles share a skin with `join=True`. Give eyes a path pointing out and `eye="#895326"`, with `lid=False` for an insect. `swell=[.2]` thickens the middle of each bone in turn. `coat=False` leaves skin bare. Legs that touch at rest grow into one skin, so keep them apart. Try `level=1` on the head, `swing=[12,0,33], lag=.23` on the tail and `flap=1` on folded wings.
 
 Give a leg a root, bend, optional high heel and pad. Set `foot="hoof"` or `foot=dict(toes=5,width=2)`. Run `describe pad` and `describe gait`. Give `travel` in metres along the heading and `by` in seconds. Speed, leg length and `kg` set the stride. Override with `gait={"like":"trot","bounce":.08}` or set `phase` on one leg in cycles. A beat with `contacts={"tail":[0,.3,.5]}` takes the tip there in world metres. Flight and swimming need the body placed clear of the ground. Animal paths go straight and do not handle props.
