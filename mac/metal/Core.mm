@@ -1309,7 +1309,8 @@ struct CoreRenderer {
 
     void drawRuns(Encoder e, const std::vector<Run> &runs, MTLRenderStages stages,
                   const std::unordered_map<int, Pipeline> *byKind = nullptr, int add = 0,
-                  const uint8_t *within = nullptr, uint8_t bit = 0, const float *view = nullptr) {
+                  const uint8_t *within = nullptr, uint8_t bit = 0, const float *view = nullptr,
+                  Pipeline behind = nil) {
         [e useResources:vertexMemory.data() count:vertexMemory.size() usage:MTLResourceUsageRead stages:stages];
         if (!paintMemory.empty()) {
             [e useResources:paintMemory.data() count:paintMemory.size() usage:MTLResourceUsageRead
@@ -1367,7 +1368,8 @@ struct CoreRenderer {
                 if (depthFirst(run.kind)) send(run, hidden[(add & porous) != 0].at(depthKind(run, add))), people = true;
         // Light comes last, once everything that can stand in its way has.
         bool light = false;
-        for (int late = 0; late < 2; ++late)
+        for (int late = 0; late < 2; ++late) {
+        if (late && behind) backdrop(e, behind), current = behind;
         for (const auto &run : runs) {
             if (!!(run.kind & (shining | smoky)) != late) continue;
             if (late && !light) [e setDepthStencilState:depthRead[bool(added & solar)]], light = true;
@@ -1385,6 +1387,14 @@ struct CoreRenderer {
                 i = last;
             }
         }
+        }
+    }
+
+    // The sky comes after all that is solid, which hides most of it.
+    void backdrop(Encoder e, Pipeline with) {
+        [e setRenderPipelineState:with];
+        [e setDepthStencilState:depthMatch[bool(added & solar)]];
+        [e drawPrimitives:MTLPrimitiveTypeTriangle vertexStart:0 vertexCount:3];
     }
 
     Encoder begin(Command cmd, Texture target, Texture z, Texture resolve, bool storeDepth, NSUInteger slice = 0) {
@@ -1601,15 +1611,16 @@ struct CoreRenderer {
         Encoder e = reflected ? begin(cmd, mirror, mirrorDepth, nil, false) :
                     begin(cmd, samples > 1 ? msaa : color, depth, msaa ? color : nil, dusty);
         e.label = reflected ? @"Core reflected view" : @"Core camera";
-        [e setRenderPipelineState:reflected ? mirrorSky : daylight ? daySky : sky];
+        Pipeline behind = reflected ? mirrorSky : daylight ? daySky : sky;
+        [e setVertexBuffer:from offset:0 atIndex:1];
         [e setFragmentBuffer:from offset:0 atIndex:1];
-        [e drawPrimitives:MTLPrimitiveTypeTriangle vertexStart:0 vertexCount:3];
-        if (!drawn.empty()) {
+        if (drawn.empty()) backdrop(e, behind);
+        else {
             surround(e, from, (!reflected && mirror) ? mirror : dummy);
             if (built) ++tracedFrames;
             if (through) [e setFragmentTexture:passed atIndex:3], [e setFragmentTexture:passedDepth atIndex:4];
             drawRuns(e, drawn, built ? MTLRenderStageVertex | MTLRenderStageFragment : MTLRenderStageVertex,
-                     &surfaces[reflected], reflected ? porous : 0, nullptr, 0, view);
+                     &surfaces[reflected], reflected ? porous : 0, nullptr, 0, view, behind);
         }
         [e endEncoding];
     }
