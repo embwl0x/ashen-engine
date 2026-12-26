@@ -31,6 +31,7 @@ from .moves import listed
 from .once import reads
 from .pictures import opened
 from .schema import Problem
+from .threads import batches, together
 from . import face as features, head
 from .sculpt import Figure, indices, rotate
 from .shared import alone, put, said
@@ -185,9 +186,11 @@ def pushed(q, move, eyes=(), whole=False, piece=None):
     if piece is not None: k = next(i for i, v in enumerate(move.steps) if isinstance(v, match_.Build)); q = pushed(q, match_.Mover(*move.steps[:k])) if k else q; return pushed((move.steps[k](q[0], piece).astype("f4"), *q[1:]), match_.Mover(*move.steps[k+1:]))
     new = move(p); hit = np.flatnonzero(np.abs(new-p).max(1) > 1e-7)
     if not len(hit): return q
-    e = .02; J = np.stack([(move(p[hit]+np.eye(3)[k]*e)-new[hit])/e for k in range(3)], 2); m = n.copy()
-    v = np.einsum("nij,nj->ni", J if len(q[2]) and -11.9 < q[2][0, 5] < -10.9 else np.linalg.inv(J).transpose(0, 2, 1), n[hit])      # a hair's normal is the way it runs
-    m[hit] = v/np.maximum(np.linalg.norm(v, axis=1, keepdims=True), 1e-9); return (new.astype("f4"), m, *q[2:])
+    e = .02; m = n.copy(); hairy = len(q[2]) and -11.9 < q[2][0, 5] < -10.9
+    def turned(i):
+        i = hit[i]; J = np.stack([(move(p[i]+np.eye(3)[k]*e)-new[i])/e for k in range(3)], 2)
+        v = np.einsum("nij,nj->ni", J if hairy else np.linalg.inv(J).transpose(0, 2, 1), n[i]); m[i] = v/np.maximum(np.linalg.norm(v, axis=1, keepdims=True), 1e-9)      # a hair's normal is the way it runs
+    together(turned, batches(len(hit))); return (new.astype("f4"), m, *q[2:])
 
 
 def strokes(part): return {k: v for k, v in part.items() if isinstance(v, dict) and k not in PLAIN}
@@ -426,19 +429,24 @@ def bound(doc, made):
         """Cloth goes with what lies right under it, layer upon layer, so they never cross. Where it hangs free or
         spans a gap it evens out between the places that hold it."""
         p, n, _, corners, _ = made[name]; piece = lumps(corners, len(p)); size = np.bincount(piece); small = (size <= .2*size.max())[piece]; cloth, hem = np.flatnonzero(~small), np.flatnonzero(small)
-        q, m, b = (np.concatenate([v[k] for v in below]) for k in range(3)); far, at_ = cKDTree(q).query(p, 6, workers=hands()); near = 1/(far+.05)**2*(np.einsum("nkj,nj->nk", m[at_], m[at_[:, 0]]) > .3); near = (near/near.sum(1, keepdims=True)).astype("f4")
+        q, m, b = (np.concatenate([v[k] for v in below]) for k in range(3)); tree_ = cKDTree(q, balanced_tree=False); far, at_ = (np.concatenate(v) for v in zip(*together(lambda i: tree_.query(p[i], 6), batches(len(p), 5000)))); near = 1/(far+.05)**2*(np.einsum("nkj,nj->nk", m[at_], m[at_[:, 0]]) > .3); near = (near/near.sum(1, keepdims=True)).astype("f4")
         W, foot = np.zeros((len(p), s.start[-1]), "f4"), np.zeros((len(p), 3)); loose = np.maximum(.5*smooth(1.2, 7, far[:, 0]), (b["loose"][at_]*near).sum(1)); rows = np.arange(len(p))
-        for k in range(6):
-            foot += b["middle"][at_[:, k]]*near[:, k:k+1]
-            for v in range(4): W[rows, b["bone"][at_[:, k], v]] += b["weight"][at_[:, k], v]/np.float32(65535)*near[:, k]
+        def held_(i):
+            for k in range(6):
+                c = b[at_[i, k]]; foot[i] += c["middle"]*near[i, k:k+1]
+                for v in range(4): W[rows[i], c["bone"][:, v]] += c["weight"][:, v]/np.float32(65535)*near[i, k]
+        together(held_, batches(len(p), 30000))
         g = m[at_[:, 0]]+(p-q[at_[:, 0]])/np.maximum(far[:, :1], .5); g /= np.maximum(np.linalg.norm(g, axis=1, keepdims=True), 1e-9); c = (smooth(.2, .6, (g*n).sum(1))*(1-smooth(.7, 2.6, far[:, 0]))**2).astype("f4"); c[small] = 0; c *= .85
         t = corners.reshape(-1, 3); t = t[~small[t[:, 0]]]; used = np.flatnonzero(W.max(0) > .004); V = np.column_stack((W[:, used], foot, p[:, 2])).astype("f4")      # and how high the place is that holds it
-        _, cell = np.unique(np.column_stack((np.round(p/.55).astype("i4"), np.round(n*1.2).astype("i4"))), axis=0, return_inverse=True); cell = cell.ravel(); N = cell.max()+1      # solved on patches half a centimetre wide, then carried back
+        spot = np.column_stack((np.round(p/.55).astype("i4"), np.round(n*1.2).astype("i4"))); lo = spot.min(0); _, cell = np.unique(np.ravel_multi_index((spot-lo).T, spot.max(0)-lo+1), return_inverse=True); N = cell.max()+1      # solved on patches half a centimetre wide, then carried back
         e = np.concatenate((cell[t[:, [0, 1]]], cell[t[:, [1, 2]]], cell[t[:, [2, 0]]])); e = e[e[:, 0] != e[:, 1]]; A = coo_matrix((np.ones(2*len(e)), (np.r_[e[:, 0], e[:, 1]], np.r_[e[:, 1], e[:, 0]])), (N, N)).tocsr(); A.data[:] = 1; many = np.asarray(A.sum(1)).ravel()
         gather = csr_matrix((np.ones(len(p), "f4"), (cell, rows)), (N, len(p))); held = gather @ c; count = np.asarray(gather.sum(1)).ravel(); hold = np.maximum(held/count, .0005); want = np.where(held[:, None] > 1e-6, (gather @ (V*c[:, None]))/np.maximum(held, 1e-6)[:, None], (gather @ V)/count[:, None]); hold = many*hold/np.maximum(1-hold, .002)+1e-6
         wide = splu((diags(many+hold)-A).tocsc(), permc_spec="MMD_AT_PLUS_A", options={"SymmetricMode": True}).solve(want*hold[:, None])[cell].astype("f4"); e = np.concatenate((t[:, [0, 1]], t[:, [1, 2]], t[:, [2, 0]])); A = csr_matrix((np.ones(2*len(e), "f4"), (np.r_[e[:, 0], e[:, 1]], np.r_[e[:, 1], e[:, 0]])), (len(p), len(p))); A = diags(1/np.maximum(np.asarray(A.sum(1)).ravel(), 1).astype("f4")) @ A
-        out_ = c[:, None]*V+(1-c[:, None])*wide
-        for _ in range(30): out_ = c[:, None]*V+(1-c[:, None])*(A @ out_)
+        def even(k):                                                     # no column knows of another
+            own, free = c[:, None]*V[:, k], 1-c[:, None]; o = own+free*wide[:, k]
+            for _ in range(30): o = own+free*(A @ o)
+            return o
+        out_ = np.concatenate(together(even, batches(V.shape[1], 3)), 1)
         W[:, used], foot, high = out_[:, :-4], out_[:, -4:-1], out_[:, -1]; root = np.arange(len(p))
         if len(hem): root[hem] = cloth[cKDTree(p[cloth]).query(p[hem], workers=hands())[1]]      # a hem goes with the edge it is sewn to
         return binding(below[0][3]).bind(p, W[root], loose=loose[root], middle=foot[root], fall=np.maximum(high-p[:, 2], 0)[root])
