@@ -146,6 +146,7 @@ def person(value,i):
 
 
 def changed(base,q):
+    if "age" in q and "height" not in q: base = {k:v for k,v in base.items() if k!="height"}
     if isinstance(q.get("skin"),dict) and "melanin" in q["skin"]: base = {k:v for k,v in base.items() if k!="skin"}
     if isinstance(base.get("skin"),str) and isinstance(q.get("skin"),dict): q["skin"] = {"color":base["skin"],**q["skin"]}
     for k in ("hair","skin","face","body","shift","measures"):

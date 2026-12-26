@@ -7,7 +7,7 @@ import json
 import numpy as np
 from scipy.sparse import csr_matrix
 
-from .. import clay, body, face as features
+from .. import clay, body, head as faces, face as features
 from ..sculpt import Figure, rotate, norm
 from .people import PEOPLE, PATTERN, HAIR, row, person
 from .cut import tailor
@@ -73,9 +73,10 @@ def cells(p,dot):
 
 
 def resolved(q,seed):
-    seed = q.get("seed",seed)
+    seed = q.get("seed",q.get("body",{}).get("seed",seed))
     rng = np.random.default_rng([seed,41])
     given = q.get("body",{})
+    if "like" in given: given = row(given,body.PEOPLE)
     male = given.get("sex",q.get("sex",given.get("male",q.get("male",float(rng.beta(.32,.32))))))
     age = given.get("age",q.get("age",rng.uniform(18,80)))
     if isinstance(age,list):
@@ -88,6 +89,8 @@ def resolved(q,seed):
     if "ancestry" in q: size["ancestry"] = q["ancestry"]
     size.update({k:v for k,v in given.items() if k in body.PHYSIQUE["properties"] and k not in ("arms","muscle","waist")})
     if kg: size["weight"] = kg
+    size["seed"] = seed
+    if len(size.get("ancestry",[1]*3))!=3: raise ValueError("Give three ancestry shares such as [1,1,1]")
     if given.get("waist",0)>3: size["waist"] = given["waist"]
     size,_ = body.sample(size)
     bmi = np.interp(age,[2,10,18,45,85],[16,17,22,25,24])
@@ -111,12 +114,11 @@ def resolved(q,seed):
         size["weight"] = bmi*w["height"]**2*(w["build"]*w["waist"])**.84
     size.pop("bmi")
     size.update(arms=measures["arms"],muscle=float(np.clip(measures["muscle"],0,1)))
-    if "shoulders" in given: size.setdefault("shoulder",size["height"]*.21*measures["shoulders"])
-    if "legs" in given: size.setdefault("inseam",size["height"]*.46*measures["legs"])
-    if "hips" in given:
-        size.setdefault("shift",{f"thigh_{k}":[s*10*(measures["hips"]-1),0,0] for k,s in SIDES})
+    size.setdefault("shoulder",size["height"]*.21*measures["shoulders"])
+    size.setdefault("inseam",size["height"]*np.interp(age,[2,10,18],[.34,.43,.46])*measures["legs"])
+    size.setdefault("shift",{f"thigh_{k}":[s*10*(measures["hips"]-1),0,0] for k,s in SIDES})
     if "missing" in w: size["missing"] = [BONES.get(k,k) for k in w["missing"]]
-    w["body"] = measures | size
+    w["body"] = measures | {k:v for k,v in size.items() if k not in ("age","seed","height","sex")}
     return w
 
 
@@ -156,7 +158,7 @@ def performance(b,w,move,u):
     aim,grip = {},w.get("grip",{}).copy()
     for side,d in SIDES:
         arm = "upperarm_"+side
-        turn[arm] = [0,-d*(2+min(8,max([0]+[g.get("flare",0)*.4 for g in w["wear"]]))),0]
+        turn[arm] = [0,-d*(2+min(8,max([0]+[g.get("flare",0)*.55 for g in w["wear"]]))),0]
         if move=="sit":
             turn.update({k+"_"+side:[x,0,0] for k,x in zip(("thigh","calf","foot"),(-91,92,-1))})
             aim[side] = [(d*.32,-.27,-1),(-d*.28,-1,-.25),(0,-1,-.35),(0,0,1)]
@@ -181,18 +183,28 @@ def performance(b,w,move,u):
         track = {k:[np.interp(u*times[-1],times,x) for x in zip(*(q["pose"].get(k,[0]*3) for q in track))] for k in keys}
     for name,v in track.items():
         k = BONES.get(name,name)
-        if isinstance(v,dict):
+        if isinstance(v,dict) and "at" in v:
             target = np.array(v["at"])*.01-b.joints[k]
             d = 1 if k.endswith("_l") else -1
             aim[k[-1]] = [target+[.12*d,.18,-.2],target-[.12*d,.18,-.2],v.get("fingers",[0,-1,0]),[0,0,1]]
-        else: turn[k] = v
-    return b.pose(u,walk=walk,turn=turn,aim=aim,grip=grip)
+        else: turn[k] = v.get("turn",[0]*3) if isinstance(v,dict) else v
+    f = b.pose(u,walk=walk,turn=turn,aim=aim,grip=grip)
+    for v in track.values():
+        if isinstance(v,dict) and "move" in v:
+            delta = np.asarray(v["move"])*.01
+            f.points += delta
+            for joint in f.joints.values(): joint += delta
+    return f
+
+
+CODE = hashlib.sha1(b"".join(f.read_bytes() for f in (*Path(__file__).parent.glob("*.py"),Path(body.__file__),Path(faces.__file__)))+drape.KEY.encode()).hexdigest()
 
 
 @lru_cache(maxsize=96)
 def loop(style,move):
     w = json.loads(style)
     who = {k:v for k,v in w["body"].items() if k in body.PHYSIQUE["properties"]}
+    who.update(age=w["age"],seed=w["seed"],height=w["height"]*100,sex=w["male"])
     age,height = w["age"],w["height"]
     actions,track = w.get("moves"),w.get("pose")
     beat = (1+.06*np.sin(w["seed"])+.002*(age-35))*np.exp(-.2*w.get("hurry",0))/w.get("rhythm",1)
@@ -204,6 +216,13 @@ def loop(style,move):
     step = stride if not actions and move in ("walk","run","stairs") else 0
     @lru_cache(None)
     def level(j,head,seed=None):
+        keep = j>=2 and head>=2 and not actions and not any(k in w for k in ("mouth","feel","speech","look")) and not any("sculpture" in q for q in w["wear"])
+        if keep:
+            folder = clay.held(hashlib.sha1((CODE+style+move+str((j,head))).encode()).hexdigest()[:20])
+            try:
+                p,n,s,t = (clay.read(folder/(k+".npy")) for k in "pnst")
+                return [Figure(a,b,s,t) for a,b in zip(p,n)]
+            except (OSError,ValueError,EOFError): pass
         b = body.body(who,pixels=(1080,400,310,125)[j])
         keys = int(np.ceil(period*30))+1 if actions else max((16,14,10,8)[j] if step else 8,2*len(track) if isinstance(track,list) else 0)
         frames,travel = [],[]
@@ -241,17 +260,30 @@ def loop(style,move):
         pick = v[:,9].astype(int)
         soft = pick<0
         ids = -pick[soft]-1
-        p,n = np.empty((2,keys,len(v),3),"f4")
-        for mask,weights in ((soft,csr_matrix(b.weights[ids])),(~soft,None)):
-            if not mask.any(): continue
-            mats = transforms.transpose(1,0,2,3).reshape(len(transforms[0]),-1)
-            A = (weights@mats[:len(b.joints)] if mask is soft else mats[pick[mask]]).reshape(-1,keys,3,4).astype("f4")
-            p[:,mask] = np.einsum("nkij,nj->kni",A[...,:3],v[mask,:3])+A[...,3].transpose(1,0,2)
-            n[:,mask] = np.einsum("nkij,nj->kni",A[...,:3],v[mask,3:6])
+        # Multiply both homogeneous points at once. Normals get no translation.
+        skin = csr_matrix(b.weights[ids])
+        i = np.flatnonzero(soft)
+        bone = np.r_[skin.indices,pick[~soft]]
+        vertex = np.r_[np.repeat(i,np.diff(skin.indptr)),np.flatnonzero(~soft)]
+        weights = np.r_[skin.data,np.ones((~soft).sum())].astype("f4")
+        V = np.stack((np.column_stack((v[:,:3],np.ones(len(v),"f4"))),np.column_stack((v[:,3:6],np.zeros(len(v),"f4")))))
+        row = np.tile(np.repeat(vertex,4),2)+np.repeat([0,len(v)],4*len(vertex))
+        col = np.tile((4*bone[:,None]+np.arange(4)).ravel(),2)
+        mix = csr_matrix(((V[:,vertex]*weights[None,:,None]).ravel(),(row,col)),shape=(2*len(v),4*transforms.shape[1]))
+        p,n = (mix@transforms.transpose(1,3,0,2).reshape(-1,keys*3)).reshape(2,len(v),keys,3).transpose(0,2,1,3).copy()
         for a,f in enumerate(frames):
             p[a,:len(bodyids)],n[a,:len(bodyids)] = f.points[bodyids],f.normals[bodyids]
         if panels and j<3:
             drape.dress(p,n,v,panels,frames,period,np.array(w.get("wind",[0,0]))+[0,step/period],not actions)
+        if keep and hair is None:
+            surface = v[:,[6,7,8,10,11,12]].copy()
+            if j==3:
+                # Keep pieces apart when two layers would land in one cell.
+                own,_,t = cluster(v[:,:3]+np.column_stack((v[:,6]*4,v[:,12],np.zeros(len(v)))),v[:,3:6],t,np.where(v[:,2:3]<.1*height,.031,.068)*height/1.7)
+                p,n,surface = p[:,own],n[:,own],surface[own]
+            clay.keep(folder,dict(p=p,n=n,s=surface,t=t))
+            surface.flags.writeable = t.flags.writeable = False
+            return [Figure(a,b,surface,t) for a,b in zip(p,n)]
         kinds = np.where((v[:,12]<-8.5)&(v[:,12]>-12),np.rint(-v[:,12]),21).astype(int)
         order = np.argsort(-kinds,kind="stable")
         back = np.empty_like(order)
@@ -274,13 +306,15 @@ def loop(style,move):
         poses[0].parts = parts,hair,heads
         if actions: poses[0].travel = np.array(travel)
         if play or "look" in w:
-            first,target = place[4],back[int(place[4]):]
+            target = back[int(place[4]):int(place[5])]
             cuts = np.r_[0,np.flatnonzero(np.diff(target)!=1)+1,len(target)]
             runs = [(slice(a,b),int(target[a])) for a,b in zip(cuts,cuts[1:])]
+            motion = lru_cache(3)(play) if play else None
             def awake(p,n,t,j,turn,u):
                 A = heads[j]*(1-u)+heads[(j+1)%keys]*u
                 if play:
-                    d,dn = play(t,0 if turn is None else 9*turn[1,0])
+                    lead = 0 if turn is None else 9*turn[1,0]
+                    d,dn = motion(round(t*60)/60,round(lead,1)) if head else play(t,lead)
                     for src,start in runs:
                         if src.start>=len(d): break
                         a,r = d[src],dn[src]

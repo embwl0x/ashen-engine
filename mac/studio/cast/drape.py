@@ -108,7 +108,7 @@ def normals(q,closed):
 
 
 def dress(p,n,v,panels,bones,period,wind,repeat):
-    # Cache only the moving cloth. Half precision offsets retain fine folds far from the origin.
+    # Half precision offsets retain fine folds far from the origin.
     take = np.concatenate([np.arange(a,b) for a,_,_,_,_,_,b in panels])
     before = p[:,take]
     key = sha256(KEY.encode()+Path(__file__).read_bytes())
@@ -159,38 +159,38 @@ def fit_clothes(p,n,v,panels,bones,period,wind,repeat):
         mat["plane"] = np.concatenate((axis,((axis*rest_fit).sum(2)-space)[...,None]),2).reshape((*shape[:-1],4))
         if "panels" in q or "span" in q: mat.update(bias=True,anchor=0)
         body = np.empty((len(p),0,4))
-        if layers:=[ids for owner,ids in previous.get(zone,[]) if owner!=id(q.get("panels",q))]:
+        under = previous.get(zone,[])
+        if "panels" in q: under = under+previous.get("legs",[])
+        if layers:=[ids for owner,ids in under if owner!=id(q.get("panels",q))]:
             ids = np.concatenate(layers)
             tree = cKDTree(v[ids,:3])
             d,i = tree.query(v[start:end,:3])
             inside,axis = p[:,ids[i]],n[:,ids[i]]
-            if "panels" in q:
-                if press:=q.get("press"):
-                    # The strap bears on the outermost cloth beneath its footprint.
-                    contact = cKDTree(rest.reshape(-1,3)).query(v[ids,:3])[0]
-                    p[:,ids] -= n[:,ids]*(.01*press*np.maximum(0,1-contact/.055))[:,None]
-                    inside = p[:,ids[i]]
-                    # Lay the band tangent to the sewn surface and move it with that surface.
-                    axis = n[:,ids[i]]
-                    delta = fit.reshape(len(p),-1,3)-inside
-                    fit = (inside+delta-axis*((delta*axis).sum(2,keepdims=True)-.013)).reshape(shape)
-                    pin = np.maximum(pin,.46)
-                else:
-                    # A nearby valley in the shirt does not clear the crest beside it.
-                    axis = norm(n[:,start:end])
-                    for k in ids[tree.query(v[start:end,:3],k=6)[1]].T:
-                        inside += axis*np.maximum(0,((p[:,k]-inside)*axis).sum(2,keepdims=True))
+            if press:=q.get("press"):
+                contact = cKDTree(rest.reshape(-1,3)).query(v[ids,:3])[0]
+                p[:,ids] -= n[:,ids]*(.01*press*np.maximum(0,1-contact/.055))[:,None]
+                inside = p[:,ids[i]]
+                delta = rest_fit-inside
+                fit = (rest_fit-axis*((delta*axis).sum(2,keepdims=True)-.013)).reshape(shape)
+                pin = np.maximum(pin,.46)
             elif zone=="body":
                 axis = norm(n[:,start:end])
                 for k in ids[tree.query(v[start:end,:3],k=5)[1]].T:
                     inside += axis*np.maximum(0,((p[:,k]-inside)*axis).sum(2,keepdims=True))
             gap = .008+.01*mat.get("thickness",.24)
             plane = np.concatenate((axis,((inside*axis).sum(2)+gap)[...,None]),2).reshape((*shape[:-1],4))
-            mat["plane"] = np.where((d<.084).reshape(*pin.shape,1),plane,mat.get("plane",0))
+            blend = np.clip((.084-d)/.04,0,1).reshape(*pin.shape,1)
+            mat["plane"] += blend*(plane-mat["plane"])
+            if "panels" in q:
+                # A pin on the apron belongs on the outer layer, even when the pattern
+                # starts inside a broad chest.
+                deep = np.maximum(0,((inside-rest_fit)*axis).sum(2)+gap)
+                fit = fit+(axis*deep[...,None]).reshape(shape)*blend
         points = solve(fit,flat,closed,pin,mat,body,period,wind,repeat)
 
         if zone.endswith("leg"):
-            previous.setdefault("body",[]).append((id(q),np.arange(start,end)))
+            previous.setdefault("legs",[]).append((id(q),np.arange(start,end)))
+            previous.setdefault("body",[]).append((id(q),np.arange(start,end)[-pin.size//3:]))
         previous.setdefault(zone,[]).append((id(q.get("panels",q)),np.arange(start,end)))
         for edge,src,weights in q.get("_stitch",[]):
             points.reshape(len(p),-1,3)[:,edge] = fit.reshape(len(p),-1,3)[:,edge]
