@@ -3,6 +3,7 @@ from math import pi, ceil
 import re
 import numpy as np
 from .crew import flow
+from .filters import band, folded
 from .schema import Problem
 from .threads import batches, together
 
@@ -49,7 +50,6 @@ def notes(parts, seconds):
 
 def phrase(length, style, seed, music, effects, index, events, offset, whole):
     """One stereo movement of `whole` seconds. Score in seconds and change the tempo, never the sample rate."""
-    from scipy.signal import butter, sosfilt, fftconvolve
     from numpy import sin, exp, sqrt, clip, log2
     rng = np.random.default_rng(seed+index)
     rate = RATE
@@ -63,9 +63,6 @@ def phrase(length, style, seed, music, effects, index, events, offset, whole):
 
     def rms(x):
         return x / max(1e-8, sqrt(np.mean(x*x)))
-
-    def band(x, lo, hi):
-        return sosfilt(butter(2, (lo,hi), 'bandpass', fs=rate, output='sos'), x, axis=0)
 
     def ramp(x):
         u = clip(x,0,1)
@@ -156,8 +153,8 @@ def phrase(length, style, seed, music, effects, index, events, offset, whole):
         for j,ratio in enumerate((1,1.51,1.91,2.37,2.96,3.76,4.62)):
             phase = tau*ratio*hz*(x+.011*(1-exp(-x*31)))
             body += sin(phase+rng.uniform(-.7,.7))*exp(-x*(3+j*1.67))/(1+j*.52)
-        crack = rms(band(rng.normal(size=x.size),180,3600))
-        head = rms(band(rng.normal(size=x.size),63,310))
+        crack = rms(band(rng.normal(size=x.size),180,3600,rate))
+        head = rms(band(rng.normal(size=x.size),63,310,rate))
         wave = body+.33*crack*exp(-x*44)+.42*head*exp(-x*7.9)
         place(stage,sl,strength*wave*ramp(x/.004)*ramp((1.85-x)/.15),pan)
 
@@ -167,7 +164,7 @@ def phrase(length, style, seed, music, effects, index, events, offset, whole):
         sl,x = span(max(0.,at-3*width),6*width)
         q = (time[sl]-at)/width
         gust = rng.normal(size=x.size)
-        roar = rms(band(gust,66,460))+.46*rms(band(gust,480,2700))
+        roar = rms(band(gust,66,460,rate))+.46*rms(band(gust,480,2700,rate))
         whistle = sin(tau*(196*x-76*width*np.log(np.cosh(q))))
         motion = level*(roar+.39*whistle)*exp(-q*q*1.7)
         place(wind,sl,motion,direction*.94*np.tanh(2.7*q))
@@ -226,8 +223,8 @@ def phrase(length, style, seed, music, effects, index, events, offset, whole):
             drum(at+.008,52,.212*gain,.22)
             drum(at+.041,64,.113*gain,-.26)
             for side in (-1,1):
-                thunder = rms(band(rng.normal(size=len(x)),33,156))
-                dust = rms(band(rng.normal(size=len(x)),350,7100))
+                thunder = rms(band(rng.normal(size=len(x)),33,156,rate))
+                dust = rms(band(rng.normal(size=len(x)),350,7100,rate))
                 wave = (.084*thunder*exp(-2.6*x)+.037*dust*exp(-3.8*x))*gain*ramp(x/.014)
                 place(wind,sl,wave,side)
 
@@ -238,8 +235,8 @@ def phrase(length, style, seed, music, effects, index, events, offset, whole):
             passby(cue[0]*scale,cue[1]*scale,*cue[2:])
 
         for side in (-1,1):
-            air = rms(band(rng.normal(size=length),1100,9800))
-            surf = rms(band(rng.normal(size=length),90,665))
+            air = rms(band(rng.normal(size=length),1100,9800,rate))
+            surf = rms(band(rng.normal(size=length),90,665,rate))
             tide = .032*exp(-((time/scale-1.65)/1.37)**2)+.022*exp(-((time/scale-15.2)/1.68)**2)
             rise = ramp((time/scale-9.85)/2.3)**3
             wash = (surf+.37*air)*tide + rise*(.084*air+.058*surf)*ramp((12.24-time/scale)/.15)
@@ -247,11 +244,11 @@ def phrase(length, style, seed, music, effects, index, events, offset, whole):
             for i in range(12):
                 at = (3.5+.25*i+.015*side)*scale
                 sl,x = span(at,.25)
-                tick = rms(band(rng.normal(size=x.size),760,6200))*exp(-x*104)
+                tick = rms(band(rng.normal(size=x.size),760,6200,rate))*exp(-x*104)
                 place(stage,sl,.069*tick*ramp(x/.001),side)
             for _ in range(58):
                 sl,x = span(rng.uniform(6.55,8.63)*scale,.24)
-                chips = rms(band(rng.normal(size=x.size),1800,9400))
+                chips = rms(band(rng.normal(size=x.size),1800,9400,rate))
                 place(wind,sl,.022*chips*ramp(x/.002)*exp(-x*rng.uniform(20,90)),side)
 
         if effects != 1:
@@ -297,13 +294,13 @@ def phrase(length, style, seed, music, effects, index, events, offset, whole):
     mix = stage+close+wind
     hall_t = np.arange(3*rate)/rate
     for ch in range(2):
-        tail = band(rng.normal(size=len(hall_t)),128,5100)
+        tail = band(rng.normal(size=len(hall_t)),128,5100,rate)
         tail *= exp(-hall_t*2.62)*ramp((hall_t-.037)/.075)
         tail /= np.linalg.norm(tail)
         for j,ms in enumerate((27,42,59,81,105,133)):
             tail[round((ms+ch*(j%3+1))*rate/1000)] += .42*.83**j
         send = stage[:,ch]*.77+stage[:,1-ch]*.23+.37*wind[:,ch]
-        mix[:,ch] += .43*fftconvolve(send,tail)[:length]
+        mix[:,ch] += .43*folded(send,tail)[:length]
 
     if style=="astra":
         clock = time/scale
@@ -313,7 +310,7 @@ def phrase(length, style, seed, music, effects, index, events, offset, whole):
     ends = whole if style != "astra" else offset+duration
     since = time+(offset if style != "astra" else 0)
     mix *= (ramp(since/min(.16,duration*.1))*ramp((ends-offset-time)/min(.79,duration*.25)))[:,None]
-    mix = band(mix,24,17200)
+    mix = band(mix,24,17200,rate)
     # Linked stereo gain keeps low impacts centred and gives the AAC encoder headroom.
     from scipy.ndimage import maximum_filter1d, uniform_filter1d
     peak = maximum_filter1d(np.max(np.abs(mix),axis=1),size=4801)
