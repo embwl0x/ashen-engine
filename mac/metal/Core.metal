@@ -4393,7 +4393,12 @@ fragment CoreSurfaceResult coreSurface(CoreVaryings in [[stage_in]],
         }
         constexpr sampler linearClamp(filter::linear, address::clamp_to_edge);
         float3 reflected = float3(0);
-        if (water) reflected = mirror.sample(linearClamp, clamp(uv+ripple, float2(.002), float2(.998)), level(0)).rgb;
+        if (water) {
+            reflected = mirror.sample(linearClamp, clamp(uv+ripple, float2(.002), float2(.998)), level(0)).rgb;
+#if ASHEN_NATURE && !ASHEN_MATTER && !ASHEN_GROW
+            if (natOcean) naturePlanarReflect(p, reflect(-v, up), in.position.xy, view.shutter.z, view, reflected);
+#endif
+        }
         else if (ASHEN_SOLAR) {
             // Pre-filter across the streak. Integrate along it without rolling dice per pixel.
             constexpr sampler streak(filter::linear, mip_filter::linear, address::clamp_to_edge);

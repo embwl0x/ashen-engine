@@ -1664,7 +1664,12 @@ void main() {
             vec4 there = view.localCamera * vec4(vCameraPoint + vec3(back.xy, -abs(back.z)) * (.5 * length(eyeVector)), 1.0);
             if (there.w > 0.0) uv = there.xy / there.w * .5 + .5;
         }
-        if (water) reflected = textureLod(mirrorMap, clamp(uv + ripple, vec2(.002), vec2(.998)), 0.0).rgb;
+        if (water) {
+            reflected = textureLod(mirrorMap, clamp(uv + ripple, vec2(.002), vec2(.998)), 0.0).rgb;
+#if ASHEN_NATURE
+            if (natOcean) naturePlanarReflect(p, reflect(-v, up), gl_FragCoord.xy, view.shutter.z, reflected);
+#endif
+        }
         else {
             // A wet or polished floor lies still and blurs what it shows, more so along the view.
             int taps = view.shutter.w > 8.0 ? 6 : view.shutter.w > 2.0 ? 12 : 32;
