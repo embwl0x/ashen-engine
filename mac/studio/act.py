@@ -392,11 +392,13 @@ def casting(settings,seed,color):
         if hips!=1: who["shift"] = {"thigh"+k:[s*10*(hips-1),0,0] for k,s in SIDE}
         if "waist" in settings: who["waist"] = h*(41+3*sex)*build*settings["waist"]
         style["who"] = who
-    if coat: style.setdefault("wear",["jeans",dict(like="work",length=58+40*coat,ease=4,flare=7*coat),"boots"])
-    else: style.setdefault("wear",[dict(like="jeans",ease=.55,folds=.3),"jacket" if get("tailored") else dict(like="work",ease=.75,length=53,pockets=0,opening=.2,collar=1.5,folds=.5)])
+    # Close trousers that hang clean under a jacket, or under a long coat.
+    top = dict(like="work",length=58+40*coat,ease=2.4,flare=7*coat,folds=.6) if coat else \
+          "jacket" if get("tailored") else dict(like="work",ease=.75,length=53,pockets=0,opening=.2,collar=1.5,folds=.5)
+    style.setdefault("wear",[dict(like="jeans",ease=.55,folds=.3),top,*(["boots"] if coat else [])])
     if load:
-        wear = style.get("wear","work")
-        style["wear"] = [*(wear if isinstance(wear,list) else [wear]),"pack"]
+        wear = style["wear"]
+        style["wear"] = [*(wear if isinstance(wear,list) else [wear]),dict(like="pack",color="accent")]
     style.setdefault("skin","#b97452")
     if "head" not in style: style.setdefault("eyes","#57827a")
     who = style.get("who",style.get("physique"))
