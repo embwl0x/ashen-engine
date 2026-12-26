@@ -1315,7 +1315,7 @@ def seen(scene, camera, aspect, height):
                 r[:,35] = 2*np.ceil(wood*.5*fraction)
                 r[:,:12].reshape(-1,3,4)[:,:,:2] /= np.sqrt(fraction)[:,None,None]
             if far or distant:
-                gather = np.clip(np.floor((dots-92)/19)/8,0,1) if distant else 1
+                gather = np.clip(np.floor((dots-32)/7)/8,0,1) if distant else 1
                 unfold = np.clip(np.floor((dots-305)/48 if distant else (dots-6)/5)/10,0,1)
                 r[:,29] = 2*np.floor((gather*max(0,distant-6)+unfold*(far+min(6,distant)))*.5)
                 r[:,35] = distant+2*np.ceil((far*gather**2+wood*(gather==1)+fine*unfold**2)*.5)
