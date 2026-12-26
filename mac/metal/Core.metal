@@ -1532,8 +1532,15 @@ typedef intersection_query<triangle_data> CoreQuery;
 #endif
 struct CoreMet { intersection_type type; uint geometry_id, primitive_id; float distance; float2 triangle_barycentric_coord; };
 
-// What the query has taken.
-inline CoreMet coreTaken(thread CoreQuery &q) {
+// What a ray meets first. It goes through a query: an intersector inside the loops
+// below left small blocks of wrong pixels on the GPU, other ones in every run.
+inline CoreMet coreMeet(ray r, CoreWorld world) {
+    intersection_params how;
+    how.assume_geometry_type(geometry_type::triangle);
+    how.force_opacity(forced_opacity::opaque);
+    CoreQuery q;
+    q.reset(r,world,how);
+    q.next();
 #if ASHEN_COPIES
     const uint object = q.get_committed_instance_id();
 #else
@@ -1541,63 +1548,6 @@ inline CoreMet coreTaken(thread CoreQuery &q) {
 #endif
     return {q.get_committed_intersection_type(),object,q.get_committed_primitive_id(),
             q.get_committed_distance(),q.get_committed_triangle_barycentric_coord()};
-}
-
-// Walks the query to its end. Of all it is shown, the lowest object and triangle takes `met`'s place.
-inline void coreLowest(thread CoreQuery &q, thread CoreMet &met) {
-    while (q.next()) {
-#if ASHEN_COPIES
-        const uint object = q.get_candidate_instance_id();
-#else
-        const uint object = q.get_candidate_geometry_id();
-#endif
-        const uint triangle = q.get_candidate_primitive_id();
-        if (object < met.geometry_id || (object == met.geometry_id && triangle < met.primitive_id))
-            met = {met.type,object,triangle,q.get_candidate_triangle_distance(),q.get_candidate_triangle_barycentric_coord()};
-    }
-}
-
-// Turns the ray and the query to what stands at `distance`: each one there is shown, and none is taken.
-inline void coreThere(thread ray &r, thread intersection_params &how, float distance) {
-    const float same = 2.e-6f*(1.f+distance);
-    r.min_distance = max(r.min_distance,distance-same);
-    r.max_distance = min(r.max_distance,distance+same);
-    how.force_opacity(forced_opacity::non_opaque);
-}
-
-// What a ray meets first. It goes through a query: an intersector inside the loops
-// below left small blocks of wrong pixels on the GPU, other ones in every run.
-// Of surfaces at one distance a query takes the one its walk of the tree reached first, and the chip does not
-// lay out the same tree every time. So it looks there once more, and the lowest object and triangle answer.
-inline CoreMet coreMeet(ray r, CoreWorld world) {
-    intersection_params how;
-    how.assume_geometry_type(geometry_type::triangle);
-    how.force_opacity(forced_opacity::opaque);
-    CoreQuery q;
-    CoreMet met = {};
-    // A kernel writes the two looks out. A surface shader takes both through one query and one loop, or it does
-    // not get through the compiler. A kernel made that way lost light, in blocks that moved from run to run.
-#if ASHEN_KERNEL
-    q.reset(r,world,how);
-    q.next();
-    met = coreTaken(q);
-    if (met.type != intersection_type::none) {
-        coreThere(r,how,met.distance);
-        q.reset(r,world,how);
-        coreLowest(q,met);
-    }
-#else
-#pragma unroll 1
-    for (int look=0; look<2; ++look) {
-        q.reset(r,world,how);
-        coreLowest(q,met); // the first look shows nothing
-        if (look) break;
-        met = coreTaken(q);
-        if (met.type == intersection_type::none) break;
-        coreThere(r,how,met.distance);
-    }
-#endif
-    return met;
 }
 
 struct CoreHit {
