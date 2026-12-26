@@ -1020,6 +1020,35 @@ def reduced(points, indices, want):
     return order
 
 
+@lru_cache(maxsize=4)
+def rind(mesh,eye,reach):
+    """Keep the extra triangles inside the wood cut, so a gust still moves the whole branch."""
+    from .matter import displacement,recipes
+    a,b,c,f = mesh.cuts
+    ids = mesh.corners.reshape(-1,3)
+    wood = ids[a+b:a+b+c]
+    stem = mesh.surface[wood[:,0],5]>=32
+    if not stem.any(): return mesh
+    tri = wood[stem]
+    v = np.concatenate([x[tri] for x in (mesh.positions,mesh.normals,mesh.surface)],2)
+    def pitch(mid):
+        return np.maximum(.005,.058*reach*(distance(mid,eye)/reach)**3)
+    q = divide(v,pitch)
+    p,n,coat = q[:,:3],norm(q[:,3:6]),q[:,6:]
+    fade = np.clip(2-2*distance(p,eye)/reach,0,1)
+    near = fade>0
+    if not near.any(): return mesh
+    d = recipes[round(coat[0,5])-32][0]
+    h = displacement(d,coat[near,3:5])
+    p[near] += n[near]*(np.clip(h,-.009,.009)*fade[near])[:,None]
+    m = copy(mesh)
+    m.positions,m.normals,m.surface = (np.vstack((x,y)) for x,y in zip((mesh.positions,mesh.normals,mesh.surface),(p,n,coat)))
+    extra = np.arange(len(q),dtype="u4")+len(mesh.positions)
+    m.corners = np.concatenate((ids[:a+b].ravel(),wood[~stem].ravel(),extra,ids[a+b+c:].ravel()))
+    m.cuts = a,b,c+len(q)//3-len(tri),f
+    return settle(m)
+
+
 def seen(scene, camera, aspect, height):
     """Keep a margin for shadows. Only trees that can be seen need their finest leaves."""
     from .swarm import Swarm
@@ -1094,6 +1123,12 @@ def seen(scene, camera, aspect, height):
             mesh,r,h = part.mesh,part.records,spec.get("height",3)
             d = o.nearest[pick] if hasattr(o,"nearest") else np.linalg.norm(r[:,3:12:4]+r[:,2:12:4]*h*.5-camera.eye,axis=1)
             dots = lens*(h*np.linalg.norm(r[:,2:12:4],axis=1))/np.maximum(.001,d)
+            if o.count==1 and not getattr(o,"covered",False) and mesh.cuts[2] and not spec.get("fill"):
+                turn = r[0,:12].reshape(3,4)
+                reach = 2**round(np.log2(.003*lens))
+                eye = (camera.eye-turn[:,3])@turn[:,:3]/np.maximum(1e-12,(turn[:,:3]**2).sum(0))
+                if np.linalg.norm(eye[:2])<reach+h*spec.get("trunk",.023) and -reach<eye[2]<h+reach:
+                    mesh = part.mesh = rind(mesh,tuple(np.round(eye*4/reach)*reach/4),reach)
             distant,far,wood,fine = mesh.cuts
             r[:,28:31] = weather["wet"] if weather else 0,0,-22
             r[:,32:34] = (0,0) if "body" in spec else getattr(scene,"wind",(0,0))
