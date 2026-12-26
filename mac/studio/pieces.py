@@ -552,14 +552,15 @@ class Pieces:
 
 def prepare(shot,key,schedule,building):
     from .scene import corners
-    start,seats,at,hit = schedule
+    _,seats,at,_ = schedule
     time = seats[-1] if building else at
     token = key,building,time,getattr(shot,"piece_detail",None)
     if token not in shot.pieces:
         scene,_ = shot.frame(min(time,shot.data["duration"]),raw=True)
         if key not in scene.actions:
             raise Problem(key,"Keep this in the shot at the time it breaks or finishes building")
-        indices = scene.actions[key][0]
+        # A Python shot may compute the point of impact from a moving prop. Read it at the blow.
+        indices,(start,seats,at,hit) = scene.actions[key]
         objects = [scene.objects[i] for i in indices]
         if token[-1]:
             from .surfaces import Refinement
@@ -587,7 +588,7 @@ def prepare(shot,key,schedule,building):
 
 def apply(shot,scene,camera):
     for key,(indices,schedule) in scene.actions.items():
-        start,seats,at,hit = schedule
+        _,seats,at,_ = schedule
         building = bool(seats and scene.surface_time<seats[-1])
         if building or at is not None and scene.surface_time>=at:
             prepare(shot,key,schedule,building).place(scene,indices,building,camera)
