@@ -1450,7 +1450,7 @@ def hide(text,color,detail,px):
         mix = mix.multiply(1/mix.sum(1)).tocsr().astype("f4")
         w = vstack((w,mix),format="csr")
     field,own,worn = np.vstack(fields),np.concatenate(owners),np.concatenate(skins)
-    L,d,broad,curl,spread,tuft = field[:,0],field[:,1:4],field[:,4],field[:,5],field[:,6],field[:,7]
+    d = field[:,1:4]                                                    # smoothed where joined parts meet
     if adj is not None:
         tail = len(v)-adj.shape[0]
         for _ in range(4): d[tail:] = (d[tail:]+adj@d[tail:])*.5
