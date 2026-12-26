@@ -3,8 +3,9 @@
 A foot stays where it was put until it steps. A path says where the body goes, the feet take turns to
 follow it, and each leg bends to join the hips to its foot. So no foot slides, and a start, a stop or a
 turn takes just the steps it needs."""
+from functools import cache
+
 import numpy as np
-from scipy.interpolate import PchipInterpolator
 
 UP = np.array([0, 0, 1.])
 RATE = 120                                       # how finely a path is laid out, in steps a second
@@ -33,7 +34,11 @@ def flat(q, h):
 
 def loop(keys):
     """A curve through (phase, value) that comes round to where it began."""
-    x, y = np.array(keys, float).T; f = PchipInterpolator(np.r_[x-1, x, x+1], np.r_[y, y, y]); return lambda u: float(f(u % 1))
+    @cache
+    def curve():                                 # drawn when somebody walks by it, as its library takes long to load
+        from scipy.interpolate import PchipInterpolator
+        x, y = np.array(keys, float).T; return PchipInterpolator(np.r_[x-1, x, x+1], np.r_[y, y, y])
+    return lambda u: float(curve()(u % 1))
 
 
 class Gait:

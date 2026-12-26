@@ -7,6 +7,7 @@ import sys
 
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "mac"))
+import ready  # noqa: E402, F401  from here on Ashen's own code is kept ready to run
 
 
 def borrow(name, path):

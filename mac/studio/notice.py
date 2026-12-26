@@ -5,6 +5,7 @@ Every object is laid on its own small picture of distances, with numpy alone, so
 Comparing the pictures tells how much of each object is seen and what stands in front of it. A thing is only said
 when it lasts and when it is about what the shot is about. Glass, smoke, dust and water hide nothing."""
 from collections import Counter
+from functools import reduce
 import re
 from time import perf_counter
 from weakref import WeakKeyDictionary
@@ -75,33 +76,44 @@ class Lens:
         self.dots = self.h/(2*np.tan(np.radians(camera.fov)/2))      # the size of a metre at a metre
         self.away = float(np.linalg.norm(self.target-self.eye))
 
+    def onto(self, p):
+        """Across and down times the distance, and the distance."""
+        return np.asarray(p) @ self.view[:, :3].T+self.view[:, 3]
+
     def see(self, p):
         """Across, down and how far away. What is behind the lens has no place."""
-        q = np.asarray(p) @ self.view[:, :3].T+self.view[:, 3]
+        return self.over(self.onto(p))
+
+    def over(self, q):
         far = np.where((q[..., 2] > self.near) & (q[..., 2] <= self.far), q[..., 2], np.nan)
         return q[..., 0]/far, q[..., 1]/far, far
 
 
-def fill(flat, lens, tri):
-    """Lay triangles, given as across, down and distance before the division, on a picture of distances."""
+def fill(flat, lens, q, corners):
+    """Lay triangles on a picture of distances. The points come as across, down and distance before the division."""
     w, h, near, far = lens.w, lens.h, lens.near, lens.far
-    ahead = tri[:, :, 2] > near
-    tri, ahead = tri[ahead.any(1)], ahead[ahead.any(1)]
-    if not len(tri):
-        return
-    x, y = (np.where(ahead, tri[:, :, k], np.nan)/tri[:, :, 2] for k in range(2))
+    ahead = q[:, 2] > near
+    x, y = (np.where(ahead, q[:, k], np.nan)/q[:, 2] for k in range(2))
+    if not ahead.any() or ahead.all() and (x.max() < .5 or x.min() > w-.5 or y.max() < .5 or y.min() > h-.5):
+        return                                        # all of it is beside the frame
+    corners = np.asarray(corners).reshape(-1, 3).T
+    x, y = ([v[k] for k in corners] for v in (x, y))
     if not ahead.all():                               # what reaches behind the lens is cut off at it
-        cut = np.flatnonzero(~ahead.all(1))
-        p, q = tri[cut], tri[cut][:, [1, 2, 0]]
+        ahead = ahead[corners]
+        cut = np.flatnonzero(ahead.any(0) & ~ahead.all(0))
+        a = q[corners[:, cut].T]
+        b = a[:, [1, 2, 0]]
         with np.errstate(divide="ignore", invalid="ignore"):
-            u = (near-p[:, :, 2:])/(q[:, :, 2:]-p[:, :, 2:])
-            ends = np.where((u > 0) & (u < 1), p+u*(q-p), np.nan)
-        x, y = (np.concatenate((a, np.full(a.shape, np.nan)), 1) for a in (x, y))
-        x[cut, 3:], y[cut, 3:] = ends[:, :, 0]/near, ends[:, :, 1]/near
-    x0, y0 = (np.clip(np.ceil(np.fmin.reduce(q, 1)-.5), 0, m) for q, m in ((x, w), (y, h)))
-    x1, y1 = (np.clip(np.floor(np.fmax.reduce(q, 1)-.5), -1, m-1) for q, m in ((x, w), (y, h)))
+            u = (near-a[:, :, 2:])/(b[:, :, 2:]-a[:, :, 2:])
+            ends = np.where((u > 0) & (u < 1), a+u*(b-a), np.nan)
+        for k, v in enumerate((x, y)):
+            for i in range(3):
+                v.append(np.full(len(corners[0]), np.nan))
+                v[-1][cut] = ends[:, i, k]/near
+    x0, y0 = (np.clip(np.ceil(reduce(np.fmin, v)-.5), 0, m) for v, m in ((x, w), (y, h)))
+    x1, y1 = (np.clip(np.floor(reduce(np.fmax, v)-.5), -1, m-1) for v, m in ((x, w), (y, h)))
     keep = np.flatnonzero((x1 >= x0) & (y1 >= y0))          # most triangles of a figure miss every dot
-    a, b, c = (tri[keep, k] for k in range(3))
+    a, b, c = (q[k[keep]] for k in corners)
     size = np.einsum("ij,ij->i", a, np.cross(b, c))
     some = np.abs(size) > 1e-12
     keep, a, b, c, size = keep[some], a[some], b[some], c[some], size[some, None]
@@ -131,9 +143,9 @@ def fill(flat, lens, tri):
         np.minimum.at(flat, v[inside]*w+u[inside], 1/total[inside])
 
 
-def dab(flat, lens, p, gap):
+def dab(flat, lens, q, gap):
     """Lay points on it, each as wide as the room between them."""
-    x, y, far = lens.see(p)
+    x, y, far = lens.over(q)
     ok = np.isfinite(far)
     x, y, far = x[ok], y[ok], far[ok]
     half = np.minimum(np.round((gap*lens.dots/far-1)/2), 9).clip(0).astype(int)
@@ -148,9 +160,17 @@ def dab(flat, lens, p, gap):
                 np.minimum.at(flat, ((v+j)*lens.w+u+i)[in_it], d[in_it])
 
 
+def ends(p):
+    """The least and the most of each column."""
+    return np.array([v.min() for v in p.T]), np.array([v.max() for v in p.T])
+
+
 def spread(place, p):
     """The points of a mesh in each of its copies."""
-    return (np.einsum("nij,kj->nki", place[:, :, :3], p)+place[:, None, :, 3]).reshape(-1, 3)
+    out = np.empty((len(place), len(p), 3), np.result_type(place, p))
+    for i in range(3):
+        out[:, :, i] = place[:, i, 0, None]*p[:, 0]+place[:, i, 1, None]*p[:, 1]+place[:, i, 2, None]*p[:, 2]+place[:, i, 3, None]
+    return out.reshape(-1, 3)
 
 
 class Thing:
@@ -212,23 +232,18 @@ class Thing:
 
     def lay(self, lens):
         self.flat = np.full(lens.w*lens.h, np.inf)
-        ends = []
+        reach, box = [], []
         for k, (p, corners, gap) in enumerate(self.parts):
-            ends += [p.min(0), p.max(0)]
-            if k in self.panes and not self.clear:
-                continue
-            if corners is None:
-                dab(self.flat, lens, p, gap)
-            else:
-                fill(self.flat, lens, (p @ lens.view[:, :3].T+lens.view[:, 3])[corners].reshape(-1, 3, 3))
-        self.low, self.high = np.min(ends, 0) if ends else np.zeros(3), np.max(ends, 0) if ends else np.zeros(3)
+            q = lens.onto(p)
+            reach += ends(p)
+            box.append(ends(np.stack(lens.over(q), 1)))
+            if k not in self.panes or self.clear:
+                dab(self.flat, lens, q, gap) if corners is None else fill(self.flat, lens, q, corners)
+        self.low, self.high = np.min(reach, 0) if reach else np.zeros(3), np.max(reach, 0) if reach else np.zeros(3)
         self.dots = np.flatnonzero(np.isfinite(self.flat))
-        # Its box in the picture, also where it leaves it.
-        self.box = None
-        if ends:
-            x, y, far = (np.concatenate(q) for q in zip(*(lens.see(p) for p, _, _ in self.parts)))
-            if np.isfinite(far).all():
-                self.box = x.min(), y.min(), x.max(), y.max()
+        # Its box in the picture, also where it leaves it. A point without a place leaves it without one.
+        low, high = np.min([b[0] for b in box], 0) if box else np.full(3, np.nan), np.max([b[1] for b in box], 0) if box else 0
+        self.box = (low[0], low[1], high[0], high[1]) if np.isfinite(low).all() else None
 
     @property
     def size(self):

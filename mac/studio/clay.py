@@ -15,14 +15,12 @@ from functools import cache
 from pathlib import Path
 import hashlib
 import json
+import math
+import mmap
 import os
+import weakref
 
 import numpy as np
-from scipy.interpolate import CubicSpline, PchipInterpolator
-from scipy.sparse import coo_matrix
-from scipy.sparse.csgraph import connected_components
-from scipy.spatial import cKDTree
-from scipy.ndimage import gaussian_filter1d
 
 from ashen_core import Material
 from .cloth import LIBRARY
@@ -54,6 +52,7 @@ def _at(a): return a.ctypes.data_as(ct.c_void_p)
 
 def smooth_line(q, per, closed=False):
     """A round curve through points, with every column carried along."""
+    from scipy.interpolate import CubicSpline, PchipInterpolator
     q = np.asarray(q, float)
     if len(q) < 2 or per < 2: return q
     if len(q) == 2: return q[0]+np.linspace(0, 1, per+2)[:, None]*(q[1]-q[0])
@@ -124,8 +123,15 @@ def keep(folder, arrays):
 
 
 def read(file):
-    """A kept array. It stays in its file until something looks at it, and then all who use it share it."""
-    return np.asarray(np.load(file, mmap_mode="r"))
+    """A kept array. It stays in its file until something looks at it, and then all who use it share it. Python's own mmap
+    has a Mac write out everything that waits for the disk first, which takes longer than all the rest, so the system is asked."""
+    with open(file, "rb") as f:
+        size, C = os.fstat(f.fileno()).st_size, ct.CDLL(None, use_errno=True); C.mmap.restype = ct.c_void_p
+        shape, turned, kind = getattr(np.lib.format, "read_array_header_%d_%d" % np.lib.format.read_magic(f))(f); first = f.tell()
+        at = C.mmap(None, ct.c_size_t(size), mmap.PROT_READ, mmap.MAP_SHARED, f.fileno(), ct.c_int64(0))
+    if at == ct.c_void_p(-1).value: raise OSError(ct.get_errno(), f"Cannot read {file}")
+    page = (ct.c_char*size).from_address(at); weakref.finalize(page, C.munmap, ct.c_void_p(at), ct.c_size_t(size)).atexit = False
+    return np.frombuffer(memoryview(page).toreadonly(), kind, math.prod(shape), first).reshape(shape, order="F" if turned else "C")
 
 
 class Clay:
@@ -205,6 +211,8 @@ class Clay:
         elif shape == "block":
             a[:3] = np.broadcast_to(np.asarray(s["size"], float), 3); a[3] = min(s.get("round", .12*a[:3].min()), a[:3].min()); least = max(a[3], .3*a[:3].min()); around = np.array([-a[:3], a[:3]])
         elif shape == "loft":
+            from scipy.interpolate import PchipInterpolator
+            from scipy.ndimage import gaussian_filter1d
             t = np.array([[*r, *([0., s.get("square", 2.)][len(r)-4:])] for r in s["rows"]], float); t = t[np.argsort(t[:, 0])]; n = int(s.get("per", 160)); z = np.linspace(t[0, 0], t[-1, 0], n)
             data = PchipInterpolator(t[:, 0], t[:, 1:])(z); data = gaussian_filter1d(data, s.get("smooth", 2.5), axis=0, mode="nearest") if s.get("smooth", 2.5) else data
             data[:, 0] = np.maximum(data[:, 0], .01); data[:, 2] = np.maximum(data[:, 2], data[:, 1]+.02); data[:, 4] = np.clip(data[:, 4], 1.2, 12)
@@ -315,7 +323,7 @@ class Clay:
         if f"{part}/open" in self.names:
             far = d(f"{part}/open", p, 3.); t = t[far[t].mean(1) > 0]
             for _ in range(3): t = t[np.isin(t, np.flatnonzero(np.bincount(t.ravel(), minlength=len(p)) > 1)).all(1)]
-            _, k = connected_components(coo_matrix((np.ones(2*len(t)), (np.r_[t[:, 0], t[:, 1]], np.r_[t[:, 1], t[:, 2]])), (len(p), len(p))), directed=False); size = np.bincount(k[t[:, 0]]); t = t[size[k[t[:, 0]]] > .02*len(t)]      # scraps fall away
+            k = joined(t, len(p)); size = np.bincount(k[t[:, 0]]); t = t[size[k[t[:, 0]]] > .02*len(t)]      # scraps fall away
             if not len(t): raise ValueError(f"{part} is open everywhere. Make its open strokes smaller")
             used, t = np.unique(t, return_inverse=True); t = t.reshape(-1, 3); p, s = p[used], s[used]; rim = edge_loops(t)
             for _ in range(4):                                           # bring the edge onto the line of the cut and even it out
@@ -345,9 +353,16 @@ class Clay:
         rows, data = self.packed(); return hashlib.sha1(rows.tobytes()+data.tobytes()+repr((self.names, self.fine, [b.tobytes() for b in self.bases.values()])).encode()).hexdigest()[:16]
 
 
+def joined(t, n):
+    """The number of the piece that each of n points belongs to."""
+    from scipy.sparse import coo_matrix
+    from scipy.sparse.csgraph import connected_components
+    return connected_components(coo_matrix((np.ones(2*len(t)), (np.r_[t[:, 0], t[:, 1]], np.r_[t[:, 1], t[:, 2]])), (n, n)), directed=False)[1]
+
+
 def pieces(raw):
     """The points of each separate piece of a part, largest first."""
-    p, t = raw[0], raw[3].reshape(-1, 3); n = len(p); _, k = connected_components(coo_matrix((np.ones(2*len(t)), (np.r_[t[:, 0], t[:, 1]], np.r_[t[:, 1], t[:, 2]])), (n, n)), directed=False)
+    p, t = raw[0], raw[3].reshape(-1, 3); k = joined(t, len(p))
     return sorted((p[k == j] for j in np.unique(k[t.ravel()])), key=len, reverse=True)
 
 
