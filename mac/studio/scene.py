@@ -387,12 +387,13 @@ class Shot:
                         offset = turn @ np.subtract(site.get("position",[0]*3),item.get("position",[0]*3))
                         matrix = turn @ rotate(*site.get("rotation",()))*np.asarray(site.get("scale",1))
                         opts["ground"] = self.meshes[ground],tuple(offset),tuple(matrix.ravel()),site.get("shape")=="terrain"
-                    mesh = self.meshes[key] = make(**opts,models=tuple(self.meshes.items()))
+                    opts["models"] = tuple(self.meshes.items())
+                    mesh = self.meshes[key] = make(**opts)
                 except ValueError as e:
                     raise Problem(f"$.objects.{key}",str(e)) from None
                 if make is city:
                     if mesh.land: self.meshes[ground] = mesh.land
-                    self.cities[key] = len(self.meshes)-1
+                    self.cities[key] = len(self.meshes)-1,opts
                     self.triangles += mesh.cost
                 else:
                     self.triangles += triangle_count(mesh)
@@ -565,6 +566,17 @@ class Shot:
             matrix = rotate(*prop.get("rotation",()))*np.asarray(prop.get("scale",1))
             return np.asarray(prop.get("position",[0,0,0])),matrix
         if camera is None: camera = p["camera"]
+        if self.cities and not only:
+            from .urban import city, view
+            for key,(_,opts) in self.cities.items():
+                item = p["objects"][key]
+                at,turn = transform(key)
+                lens = view(self.sites.setdefault("lenses",{}),key,turn.T@np.subtract(camera["eye"],at),camera.get("fov",45),1080)
+                town = item.get("town")
+                if lens!=opts["lens"] or town!=opts.get("town"):
+                    opts.update(lens=lens,town=town)
+                    mesh = self.meshes[key] = city(**opts)
+                    if mesh.land: self.meshes[town["ground"]] = mesh.land
         shaped, modeled, shown, groups = {}, {}, {}, []
         def target(name):
             if name not in p["objects"]: raise Problem("toward",f"No object called {name}")
@@ -705,7 +717,7 @@ class Shot:
             if key not in self.cities and getattr(host.mesh,"signs",None):
                 from .urban import hang
                 hang(scene,host,time,key)
-        for key,i in self.cities.items():
+        for key,(i,_) in self.cities.items():
             from .urban import drive
             from .traffic import pavement
             item = p["objects"][key]

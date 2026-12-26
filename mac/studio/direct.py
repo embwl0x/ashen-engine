@@ -554,10 +554,9 @@ class Stage:
         A part takes cut=[width,sill,head] in bay and floor shares, profile=[[height share,out in metres],...] or boards.
         Add sign=[{"like":"blade","text":"茶"}] or stack=["shed"]. Try parts=["shop","shade","shelf","window"].
         Describe building timber, part shop, sign bulbs or stack bridge for rows. Omit dimensions to use the style's own."""
-        from .urban import tower, hang
+        from .urban import tower, hang, view
         pixels = getattr(self,"pixels",1080)
-        lens = getattr(self,"lenses",{}).setdefault((look.get("name") or len(self.meshes),pixels),
-            (tuple(rotate(*look.get("rot",())).T@np.subtract(self.view.eye,pos)),2*np.tan(np.radians(self.view.fov*.5))/pixels))
+        lens = view(getattr(self,"lenses",{}),look.get("name") or len(self.meshes),rotate(*look.get("rot",())).T@np.subtract(self.view.eye,pos),self.view.fov,pixels)
         mesh = tower(height,width,depth,style,color,seed,tuple(self.meshes.items()),sign,stack,lens)
         host = self.add(mesh,pos=pos,**look)
         first = len(self.scene.objects)
@@ -583,10 +582,15 @@ class Stage:
 
     def city(self, pos=(0,0,0), size=None, height=None, *, town=None, seed=0, traffic=1, people=1, wet=False, snow=False, square=False, blocks=None, name=None, tag=0):
         """A city in metres from pos. Streets run along x=0 and y=0. Look from (0,-46,2.1) to (0,0,6).
+        Grow town="harbour" or town={"like":"hill","years":40,"ruler":.5}. Try describe town harbour.
+        Give reasons={"well":[0,0]}, gates={"pass":[0,100]}, population=240, wealth=1 or periods={"80":"brick"}.
+        Weight a line with reasons={"quay":{"at":[[-20,0],[20,0]],"weight":2}}. Set ruler from 0 for paths to 1 for a grid, or add spokes=7.
+        Ground can also be a function of x and y. Paint plots with through=[{"line":[[-30,0],[30,0]],"set":{"style":"brick"}}].
         Try town="village" or town={"style":"adobe","streets":{"bay":[[-40,0],[0,5],[40,0]]}}.
         Describe town village for a row. Width, kerb, lamps, trees, trams, canal, radial, winding and rows shape its streets.
         Give flow="cart" or {"like":"boat","street":"bay","speed":2}, walkers={"who":"winter"} or years=-40 for abandonment.
         Ground names an earlier terrain or mesh. Use extend for the run past the plots, water for sea level, shore=["pier",""] or edge=["barn",""].
+        Try describe flow bicycle. Give pedals as crank Y, height, radius and travel per turn in metres.
         A street's left bank is bay+, its first plot bay+0. Give a town or lot sign=["lantern"] or stack=["shed"].
         A low or dim sun lights the rooms and shops. Wet streets reflect them. Snow leaves the trees bare and settles on their branches.
         With square=True (size at least 196) build on the middle block at z=.16. Streets run half a block
@@ -595,16 +599,14 @@ class Stage:
         town.block("1,1") gives (position, free width). town.corner("1,1","sw") stands on the pavement.
         town.lane("north",-30,street=0,outer=False) gives a point 30 m south on the inner northbound lane.
         town.plan() gives the streets, pitch, lane and pavement offsets and named blocks as in inspect."""
-        from .urban import city, drive
+        from .urban import city, drive, view
         ground = None
-        if isinstance(town,dict) and (key:=town.get("ground")):
+        if isinstance(town,dict) and (key:=town.get("ground")) and not callable(key):
             one = dict(zip(self.meshes,self.scene.objects)).get(key)
             if one is None: raise ValueError("Add a named ground mesh before the town")
             ground = one.mesh,tuple(one.position-pos),tuple(one.transform.ravel()),getattr(one,"studio_primitive",(None,))[0]=="terrain"
-        # Keep the same cuts through a camera move, including the two ends of the shutter.
         pixels = getattr(self,"pixels",1080)
-        lens = getattr(self,"lenses",{}).setdefault((name or len(self.meshes),pixels),
-            (tuple(np.subtract(self.view.eye,pos)),2*np.tan(np.radians(self.view.fov*.5))/pixels))
+        lens = view(getattr(self,"lenses",{}),name or len(self.meshes),np.subtract(self.view.eye,pos),self.view.fov,pixels)
         mesh = city(size,height,seed,traffic,wet,snow,square,blocks,town,ground,
                     tuple(self.meshes.items()) if town or blocks else (),lens)
         if ground: one.mesh = self.meshes[key] = mesh.land
