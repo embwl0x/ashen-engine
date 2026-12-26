@@ -1218,7 +1218,7 @@ vertex CoreVaryings coreGeometry(uint i [[vertex_id]], uint id [[instance_id]],
     at = strandPoint(o,i,view,normal);
 #elif ASHEN_LIFE == 5
     // A coat is skin and strands in one mesh: finish.z -19 marks a strand, and its finish.x the skin it grows from.
-    const bool strand = o.surface && float3(o.surface[2*i+1]).z < -18.5f;
+    const bool strand = o.surface && abs(float3(o.surface[2*i+1]).z+19.f) < .5f;
     if (strand) at = strandPoint(o,i,view,normal);
 #endif
 #if ASHEN_RT
@@ -2827,13 +2827,17 @@ inline float3 living(CoreVaryings in, float3 n, float3 v, float3 p, thread float
 // metres, z's fraction holding the third part, and the whole of z how broad a piece is: 13 a thread of fur to
 // 18 a scale. Near, the skin shows overlapping tufts, feathers or scales along the lie with darker partings
 // between, far off their mean, and the sheen follows the lie at every distance. A strand (19) is lit the same way.
+// Horn (21) holds in the lie the way it grew and, as its length, how far from the root: layers along the growth
+// with rings across it, dull at the root and polished at the tip, and light gets a little way in.
 inline float3 living(CoreVaryings in, float3 n, float3 v, float3 p, thread float3 &base, float3 fill, float emitter, constant CoreView &view
 #if ASHEN_RT
                      , CoreWorld sceneAS, const device CoreObject *mesh, CoreShadow shadow
 #endif
                      ) {
-    const bool strand = in.finish.z < -18.5f;
+    const bool strand = abs(in.finish.z+19.f) < .5f;
     const int level = strand ? 0 : int(round(-in.finish.z))-13;
+    const bool horn = level == 8;
+    float worn = 0.f;
     const float broad = float(level)*.2f;
     float3 T = strand ? normalize(in.rest) : float3(0), m = n;
     float L = strand ? .02f : 0.f;
@@ -2841,7 +2845,12 @@ inline float3 living(CoreVaryings in, float3 n, float3 v, float3 p, thread float
     if (!strand) {
         const float3 lie = float3(in.finish.xy,(in.finish.z+13.f+float(level))*2.5f);
         L = length(lie);
-        if (L > 1e-4f) {
+        if (horn) {
+            const float3 d = lie/max(L,1e-6f);
+            const float fade = 1.f-smoothstep(.0008f,.003f,length(fwidth(in.rest)));
+            worn = saturate((L-.002f)/.006f); L = 0.f;
+            base *= 1.f+fade*(.5f*(coreGrain((in.rest-d*(dot(in.rest,d)*.95f))*650.f)-.5f)+.3f*(coreGrain(d*(dot(in.rest,d)*380.f))-.5f)+.34f*(coreGrain(d*(dot(in.rest,d)*120.f))-.5f));
+        } else if (L > 1e-4f) {
             const float3 d = lie/L;
             // The lie at rest, taken to where the skin is now by how both run over the screen.
             const float a = dot(rx,rx), b = dot(rx,ry), c = dot(ry,ry), u = dot(d,rx), w = dot(d,ry), det = max(a*c-b*b,1e-30f);
@@ -2879,10 +2888,10 @@ inline float3 living(CoreVaryings in, float3 n, float3 v, float3 p, thread float
         }
     }
     // Bare wet leather, a nose, is pebbled.
-    if (!strand && L <= 1e-4f && level > 2) {
+    if (!strand && !horn && L <= 1e-4f && level > 2) {
         // Little plates a few millimetres across. A regular wave would read as weaving.
-        const float3 q = in.rest*520.f;
-        m = normalize(n+.7f*(float3(coreGrain(q),coreGrain(q+19.f),coreGrain(q+43.f))-.5f)*(1.f-smoothstep(.0008f,.003f,length(fwidth(in.rest)))));
+        const float3 q = in.rest*720.f;
+        m = normalize(n+.5f*(float3(coreGrain(q),coreGrain(q+19.f),coreGrain(q+43.f))-.5f)*(1.f-smoothstep(.0008f,.003f,length(fwidth(in.rest)))));
     }
     const float coat = smoothstep(.0001f,.002f,L), sleek = 1.f-smoothstep(.006f,.04f,L), scale = smoothstep(.65f,.95f,broad);
     const float nv = max(dot(m,v),.02f), rim = pow(1.f-saturate(dot(m,v)),3.f);
@@ -2901,6 +2910,7 @@ inline float3 living(CoreVaryings in, float3 n, float3 v, float3 p, thread float
         const float3 l = a.direction, h = normalize(v+l);
         const float nl = dot(m,l), soft = saturate((nl+.34f*coat)/(1.f+.34f*coat));
         float3 give = base*soft;
+        if (horn) give += base*float3(.34f,.2f,.1f)*saturate(.35f-nl);
         if (strand) give = base*saturate((dot(n,l)+.55f)/1.55f)*(.45f+.55f*sqrt(saturate(1.f-dot(T,l)*dot(T,l))));
         float3 shine = 0.f;
         if (coat > 0.f) {
@@ -2912,7 +2922,7 @@ inline float3 living(CoreVaryings in, float3 n, float3 v, float3 p, thread float
             give += base*rim*.25f*saturate(dot(n,l)+.6f)*coat*(1.f-scale);
         }
         // Bare skin: a nose or a lip, the wetter the broader.
-        shine += (1.f-coat)*(.028f+.972f*pow(1.f-saturate(dot(v,h)),5.f))*lobe(saturate(dot(m,h)),nv,max(nl,.02f),.5f-.07f*float(level))*saturate(nl);
+        shine += (1.f-coat)*(.028f+.972f*pow(1.f-saturate(dot(v,h)),5.f))*lobe(saturate(dot(m,h)),nv,max(nl,.02f),horn ? mix(.55f,.28f,worn) : .5f-.07f*float(level))*saturate(nl);
         all += a.light*(give+shine)/float(looks);
     }
     return all;
@@ -3611,6 +3621,12 @@ inline float3 reliefNormal(float3 n, float3 x, float3 y, float2 h) {
     float3 g = (u*h.x+v*h.y)*sign(det)/max(abs(det),1e-16f);
     return normalize(n-g*rsqrt(1.f+dot(g,g)*.72f));
 }
+// Rough at every distance: four octaves that follow the width of a dot, each fading in before the last is gone.
+inline float ragged(float3 p, float span) {
+    float e = log2(.35f/max(span,1e-5f)), k = floor(e), part = e-k, sum = 0.f;
+    for (int i=0; i<5; ++i) sum += (i==0 ? part : i==4 ? 1.f-part : 1.f)*bed(p*exp2(k-float(i))+float(i)*7.3f,0.f);
+    return sum;
+}
 inline Matter outcrop(Matter m, float3 p, float span, float3 dye, float area, float radius, float up) {
     float soil = saturate(radius-1.f);
     float3 x = dfdx(p), y = dfdy(p);
@@ -3643,7 +3659,10 @@ inline Matter outcrop(Matter m, float3 p, float span, float3 dye, float area, fl
     }
     float hold = up+.17f*m.depth+.22f*band-.26f*seam+.17f*grit.x+.13f*fold+.16f*shelf;
     float snow = smoothstep(.43f,.72f,hold+.086f*(area-3.f))*smoothstep(2.52f,3.42f,area+.35f*band-.35f*seam);
-    float stain = .86f+.42f*fold+.35f*band+.27f*seam+.47f*grit.x;
+    // Snow lies or it does not. What was a haze between the two is how likely it is.
+    float torn = ragged(float3(strata.xy,strata.z*1.8f),span);
+    snow = smoothstep(.36f,.64f,snow+.62f*torn*smoothstep(0.f,.3f,snow));
+    float stain = .86f+.42f*fold+.35f*band+.27f*seam+.47f*grit.x+.3f*torn*(1.f-soil);
     float face = max(.14f,1.f+.51f*flakes+.76f*shelf-.65f*split);
     float turf = bed(p*7.f,span*7.f)+bed(p*39.f,span*39.f);
     float hay = bed(p*.067f,span*.067f)+bed(p*.016f,span*.016f);
@@ -3832,7 +3851,7 @@ fragment CoreSurfaceResult coreSurface(CoreVaryings in [[stage_in]],
 #endif
 #if ASHEN_LIFE == 5
     // A strand takes the light and the shadow of the skin it grows from, and carries its own way in rest.
-    if (in.finish.z < -18.5f) { const float3 way = in.normal; in.normal = in.rest; in.rest = way; }
+    if (abs(in.finish.z+19.f) < .5f) { const float3 way = in.normal; in.normal = in.rest; in.rest = way; }
 #endif
     float4 lightClip = in.lightClip;
     const float side = float(shadow.get_width()), whole = 2.f/length(float3(view.sunMatrix[0].x,view.sunMatrix[1].x,view.sunMatrix[2].x));

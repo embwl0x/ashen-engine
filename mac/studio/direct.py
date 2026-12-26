@@ -290,7 +290,7 @@ class Stage:
         Set base in metres for a solid. A form with below=True raises its underside. Describe arch.
         For a path use trail=dict(points=[[0,-5],[1,4]],width=1). Give underfoot plants or dict(plant="grass",density=12).
         Give route as XYZ points to choose where detail goes along a move.
-        Give fn(x,y) on arrays or picture for height. Ask land.at(x,y) for height, slope, normal, soil, dampness and flow."""
+        Give fn(x,y) on arrays or picture for height. Ask land.at(x,y) for height, top (the water where there is any), slope, normal, soil, dampness and flow."""
         from .land import land
         if not self.sky and not self.climate: self.light(time=10)
         eye,pixels,fov = getattr(self,"lenses",{}).setdefault(("land",name),(self.view.eye,getattr(self,"pixels",1080),self.view.fov))

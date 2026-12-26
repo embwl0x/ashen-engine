@@ -491,10 +491,10 @@ def ask(question, most=4):
             row = read(question[5:],notice=notice)
             return dict(row=row,read_as=notice) if notice else dict(row=row)
         return dict(schema=DEED,sites=SITES,rows=VERBS,pace=PACE,python='s.person(do=["sit on the stool","drink from the cup"])')
-    from .body import RIGS, PACES, PADS, jointed
-    from .schema import RIG, PACE as GAIT, PAD
+    from .body import RIGS, PACES, PADS, UNDER, jointed
+    from .schema import RIG, PACE as GAIT, PAD, UNDER as BONED
     from .hair import COATS
-    for key,rows,schema in (("rig",RIGS,RIG),("gait",PACES,GAIT),("pad",PADS,PAD)):
+    for key,rows,schema in (("rig",RIGS,RIG),("gait",PACES,GAIT),("pad",PADS,PAD),("under",UNDER,BONED)):
         if question==key: return dict(schema=schema,rows=rows,about=jointed.__doc__,python='s.person(rig="dog",do=["walk"])',**(dict(coats=COATS) if key=="rig" else {}))
         if question.startswith(key+" ") and question[len(key)+1:] in rows: return dict(row=rows[question[len(key)+1:]])
     if question in RIGS: return dict(row=RIGS[question],python=f's.person(rig="{question}")')

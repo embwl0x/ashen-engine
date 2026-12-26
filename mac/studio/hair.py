@@ -121,6 +121,13 @@ def pelt(p, no, tri, field, rows, px, seed=11):
     Lt, bt, whose = L[tri].mean(1), broad[tri].mean(1), own[tri[:, 0]]
     flat = bt >= .3; shows = Lt > np.where(flat, np.clip(5*px, .003, .008), np.clip(8*px, .0085, .012))      # shorter than that is only its sheen
     shows &= bt < .75                                                                     # and a scale lies too tight to stand off it
+    skinned, skin_ = np.unique(tri), None
+    for k in np.unique(whose[Lt >= .05]):
+        # Long hair rooted under another part's skin would come out through it as stray wires, so only what shows grows.
+        ids, other = np.flatnonzero((whose == k) & (Lt >= .05)), skinned[own[skinned] != k]
+        if not len(other): continue
+        c_ = (a[ids]+b[ids]+c[ids])/3; far, i = cKDTree(p[other]).query(c_); i = other[i]
+        shows[ids[(far < .09) & (((c_-p[i])*no[i]).sum(1) < -.001)]] = False
     fine = float(np.clip(1.4*px, .0004, .0018))
     groups = [(shows & (whose == k), count, width) for k, (count, width) in rows.items() if count]
     rest = shows & ~np.isin(whose, [k for k, (count, _) in rows.items() if count])
@@ -159,6 +166,13 @@ def pelt(p, no, tri, field, rows, px, seed=11):
         if not broad_:
             guides = rng.choice(n, max(1, n//14), replace=False); g = guides[cKDTree(r[guides]).query(r)[1]]
             path = path+(path[g]-path)*(at(tuft)[:, None]*u*u)[..., None]
+        hang = np.flatnonzero(long >= .05)
+        if len(hang) and not broad_:
+            # Long hair lies over whatever it falls against, so a mane is a sheet on the neck and not wire through it.
+            if skin_ is None: skin_ = cKDTree(p[skinned])
+            far, i = skin_.query(path[hang])
+            i = skinned[i]
+            path[hang] += no[i]*(np.maximum(0, .004+.012*u[None]-((path[hang]-p[i])*no[i]).sum(2))*(far < .09)*np.minimum(1, 4*u[None]))[..., None]
         short = long < .05
         under = np.minimum(0, ((path-r[:, None])*nr[:, None]).sum(2)-.0004*u)*short[:, None]
         path = path-under[..., None]*nr[:, None]

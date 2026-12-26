@@ -559,7 +559,7 @@ def _build(text, seen=()):
         p = parts[n]
         try: "eye" in p or p.get("worn") or ("grow" not in p and whole().raw(n) or p.get("grow") == "hair" and whole().raw(host(parts, n), finest=.12))
         except ValueError: break                                         # part() says where
-    first = [n for n in new if not parts[n].get("drawn")]; made = dict(zip(first, each(partial(part, text), first)))
+    first = [n for n in new if not parts[n].get("drawn")]; made = dict(zip(first, together(partial(part, text), first)))      # threads, as cloth hangs in C and all of it is over before a process has come
     for n in new:                                                        # what hangs on others that are finished, in the order they are put on
         before = {k: out[k] for k in names[:names.index(n)]}; out[n] = made.get(n) or part(text, n, traced(doc, before, m, parts[n]["drawn"]))
         if below := [before[k][:2] for k in cloths(parts, n) if k in before]: out[n] = settled(out[n], below, parts[n].get("gap", .3)); keep(held(called[n]), dict(zip("pqsic", out[n])))
