@@ -261,14 +261,15 @@ CITY = {
     "snow": {"type":"boolean","description":"Snow on roofs and pavements, tracks on wet streets."},
     "square": {"type":"boolean","description":"Leave the middle block free. Use size 196 or more. Its pavement stands at z = 0.16."}}
 PLANT = {"kind":choice(*KINDS), "trunk":number(.0001,2), "branching":number(1,128,"integer"),
-         "spread":number(.001,10), "droop":number(-2,2), "leaf":choice("round","heart","blade","needle","none"),
+         "spread":number(.001,10), "droop":number(-2,2), "leaf":{**choice("round","heart","blade","needle","none"),
+         "description":"Outline of each leaf. Round gives an oak lobes and a birch fine teeth."},
          "leaf_size":number(.0001,3), "color":MATERIAL["color"], "age":{**UNIT,"description":"Grow a plant from 0 to 1."}}
 DISTANCE = {"anyOf":[{"type":"string"},array({"type":"string"},1,128),mapping(number(0,10000),128)],
             "description":"A name, list of names or names with distances in metres."}
 COVER = {**record({"on":{"type":"string"},"count":number(1,200000,"integer"),"slope":array(number(0,90),2,2),
                    "height":array(number(-1e9,1e9),2,2),"size":array(number(.001,100),2,2),"seed":SEED,
                    "lean":UNIT,"clumps":UNIT,"near":DISTANCE,"away":DISTANCE},"on"),
-         "description":"Scatter copies on a named surface. Try count sites, slope in degrees, height in world metres. Lean 1 follows the slope."}
+         "description":"Scatter copies on a named surface. Try count sites, slope in degrees, height in world metres. Lean 1 follows the slope. Plants mix eight forms. High on a mountain firs thin out."}
 MOTORS = ("car","taxi","van","bus")
 OBJECT = {**TRANSFORM, **PLANT, "cover":COVER, "material": {"type": "string", "pattern": ID},
           "copies": {"anyOf":[COPIES, array(COPIES,1,3)], "description":"Say a thing once and how it repeats: {\"count\": 7, \"step\": [0, 3.4, 0]} is a row, {\"count\": 12, \"around\": [0, 0, 0]} a ring, {\"count\": 40, \"along\": [[6, 0, 0], [6, 9, 0]]} a path. The first copy, 0, stands as written. A list repeats again what the one before made: a row of rows is a grid. Hundreds cost little."},

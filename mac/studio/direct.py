@@ -256,7 +256,8 @@ class Stage:
         mushroom, vine or coral. Or make a boulder, slab, cliff or crystal. Height in metres. Trunk and spread
         are radii in heights, droop and leaf_size lengths in heights. Branching counts limbs. Leaf is round, heart,
         blade, needle or none. Color is hex. Change seed for another individual, age from 0 to 1 to grow it.
-        Wind comes from s.light. Takes scale, rot, tag and shadow like s.add."""
+        Use s.light(wind=(2,1)) to stir the branches, leaves and shadows. Trees bring their own litter.
+        Takes scale, rot, tag and shadow like s.add."""
         from .grow import plant
         mesh = plant(kind,height=height,trunk=trunk,branching=branching,spread=spread,droop=droop,leaf=leaf,
                      leaf_size=leaf_size,color=color,seed=seed,age=age)
@@ -265,6 +266,7 @@ class Stage:
     def cover(self, thing, *, on, count=500, slope=(0,60), height=(-1e9,1e9), clumps=.25, near=(), away=(),
               size=(.8,1.25), seed=0, lean=0):
         """Scatter a placed thing, group of parts or named object on a named surface. Count tries that many sites.
+        Plants mix eight forms. Grass fills a field, firs favour gullies and shrink high on a mountain.
         Slope is degrees from level, height world Z metres, size a scale range. Lean 0 stands upright, 1 follows
         the slope. Clumps 0 to 1 leaves larger clearings. Near and away take names or a dict of names to metres."""
         from .schema import COVER,validate

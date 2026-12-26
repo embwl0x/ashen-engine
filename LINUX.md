@@ -70,7 +70,7 @@ The launcher translates a subset of Metal in `COMMON`, `SKY`, `MOVE`, `MATERIAL`
 
 ### Plants and cover
 
-Try `./run.sh agent board growth`. OpenGL uses the same [plants and cover](STUDIO.md#plants-and-cover) and rounds tree detail to four levels. Wind in the leaves, light through them and the fine grain of bark need Metal. Keep groves small here as OpenGL expands the triangles of each copy.
+Try `./run.sh agent board growth`. OpenGL uses the same [plants and cover](STUDIO.md#plants-and-cover) as Metal. Both cut the leaf outlines in the picture and its shadows and move them with the wind. Keep groves small here as OpenGL expands the triangles of each copy.
 
 ### City, flight and pieces
 
