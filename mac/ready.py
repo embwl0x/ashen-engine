@@ -50,7 +50,7 @@ def tidy(done=[]):
 
 
 def ours(folder):
-    if not (os.path.realpath(folder)+os.sep).startswith(OURS):
+    if not os.path.isdir(folder) or not (os.path.realpath(folder)+os.sep).startswith(OURS):
         raise ImportError
     return FileFinder(folder, (Ready, [".py"]))
 

@@ -14,6 +14,7 @@ from scipy.sparse.csgraph import connected_components
 
 from ashen_core import Mesh
 from .cloth import LIBRARY
+from .crew import once
 from .world import settle
 
 FONT = "Helvetica Neue Bold"
@@ -38,7 +39,6 @@ def plain(name):
     return re.sub(r"^(sfpro(display|text)|sanfrancisco)", "sfpro", re.sub(r"[\W_]+", "", name.lower()))
 
 
-@cache
 def fonts():
     """Every font on this Mac by the names it goes by, and the full names of each family."""
     rows = [r.split("\t") for r in _native().ashen_fonts().decode().splitlines()]
@@ -55,7 +55,7 @@ def fonts():
 @cache
 def face(name):
     """Open a font by the name a person would type. Returns its number, and its own size when capitals are 1 high."""
-    named, families = fonts()
+    named, families = once(fonts)
     want = plain(name)
     if want not in named:
         family = max((f for f in families if f and want.startswith(f)), key=len, default=None)
