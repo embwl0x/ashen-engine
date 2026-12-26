@@ -111,34 +111,24 @@ def dressed(value,index,base,dyes,rng,seed):
     return w,h if "height" in q else h*(1-.44*np.clip((17-w["age"])/14,0,1))
 
 
-def awake(v,frames,w):
+def awake(v,frames,w,back,child,start,play):
     """Eyes, lids and breath run on the shot clock, independently of the feet."""
     seed = w["seed"]
     x,y,z = v[:,:3].T
     head = np.flatnonzero((v[:,9]==2)|(v[:,10]==2))
     pull = np.where(v[head,9:10]==2,1,v[head,11:12])
-    left = v[head,:3]*100
-    f = w["face"]
-    mid = np.array([3.12*f["spacing"],-7+.54*(f["orbit"]-1),human.EYES])
-    left -= (mid-[3.12,-7,human.EYES])*np.column_stack((np.sign(left[:,0]),np.ones((len(head),2))))
-    lid = (human.blinks(left,1)+human.blinks(left,-1))*(v[head,12]!=-10)
-    lids = head[lid>0]
-    hinge = np.column_stack((np.sign(x[lids]),np.ones((len(lids),2))))*mid*.01
-    shut = (v[lids,:3]-hinge)@(rotate(45)-np.eye(3)).T*lid[lid>0,None]
-    iris = np.flatnonzero(v[:,12]==-10)
+    target = back[start:]
     chest = np.flatnonzero((z>1.05)&(z<1.34)&(y<0)&(abs(x)<.16))
     rise = np.exp(-((z[chest]-1.19)/.08)**2)[:,None]
-    lips = np.flatnonzero((abs(x)<.028)&(abs(z-1.5)<.007)&(y<-.088))
     def act(p,n,t,j,turn):
         R = frames[j]
         breath = .003*np.sin(1.93*t+seed)
         p[chest] += rise*R[1,:,1]*breath
-        blink = np.clip(1-abs((t+.81*seed)%(2.6+.15*(seed%6))-.93)/.093,0,1)
-        if blink: p[lids] += blink*shut@R[2,:,:3].T
-        dart = .0008*np.tanh(6*np.sin(3*t+seed))
-        p[iris] += R[2,:,:3]@[dart,0,.0005*np.sin(4*t+seed)]
-        if w.get("together") and np.sin(t*2+seed)>.1:
-            p[lips] -= R[2,:,2]*(.002+.002*np.sin(t*23+seed))
+        if play:
+            lead = 0 if turn is None else 9*turn[1,0]
+            d,dn = play(t,lead)
+            n[target[:len(dn)]] += dn@R[2,:,:3].T
+            p[target[:len(d)]] += d@R[2,:,:3].T*(.01*(1+.36*child))
         if turn is not None:
             axis = R[2]@[0,.008,1.51,1]
             p[head] += pull*((p[head]-axis)@(turn-np.eye(3)).T)
@@ -256,10 +246,10 @@ def loop(style,move):
     @lru_cache(None)
     def level(j,head,seed=None):
         # Share a stride beyond portrait range. A resolved face belongs to the walker, not the coat.
-        person,measure = w,m
+        person,measure = w,m.copy()
         if seed is not None:
             face = features.draw(seed,age,w["male"],(b-1)*5,{})
-            person = dict(w,seed=seed,face={k:face[k] for k in features.FACE})
+            person = dict(w,seed=seed,face=w["face"]|{k:face[k] for k in ("arch","brow","ear","flare","point")})
             measure = m | person["face"]
         v,t,panels,ties,hair = tailor(person,measure,j,head)
         v[:,2] = grow(v[:,2]*100,np.isin(v[:,9],[3,4,5,10,11,12]))*.01
@@ -329,6 +319,6 @@ def loop(style,move):
         if actions:
             # The root moves within the mesh on a timed walk. Keep its mark for focus.
             poses[0].travel = (np.asarray(frames)[:,0]@[0,.008,.88,1])*[1,1,0]
-        if head<2 or "look" in w: poses[0].awake = awake(v,frames,person)
+        if head<2 or "look" in w: poses[0].awake = awake(v,frames,person,back,child,*measure["_face"])
         return poses
     return level,period,step

@@ -308,7 +308,9 @@ def tailor(w,m,j,head):
                     for i in range(4):
                         patch(xyz(np.array([[-2,2],[-2,2]])+sign*ankle,-12+2*i+np.array([[0],[.5]]),6.3+.57*i), "#c9bca7",shoe)
     from .skin import face,comb
-    face(w,m,head,add)
+    start = size
+    play = face(w,m,head,add)
+    m["_face"] = start,play
     hair = comb(w,m,head,add)
     if w["hair"].get("braid"):
         length = w["hair"].get("length",24)

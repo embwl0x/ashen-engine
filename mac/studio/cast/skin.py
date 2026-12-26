@@ -8,7 +8,8 @@ import numpy as np
 from scipy.ndimage import map_coordinates
 
 from .. import clay, human, sculpture, face as features
-from ..sculpt import Figure, pigment, norm, indices
+from ..sculpt import Figure, norm, indices
+from ..head import face
 
 
 @cache
@@ -80,83 +81,3 @@ def comb(w,m,j,add):
     t = indices(len(rings),2,strips=len(p)//(len(rings)*2)).astype("u4")
     for q in (p,n,s,t): q.flags.writeable = False
     return Figure(p,n,s,t)
-
-
-def face(w,m,j,add):
-    skin,hair = w["skin"],w["hair"]
-    v,t = kept(f"v{j}"),kept(f"t{j}")
-    old,male = m["age"],m["male"]
-    shape = lambda p: features.head(p,m)
-    if w.get("shift"):
-        doc = dict(parts={"skin":{"from":"body"}},shift=w["shift"])
-        shift = sculpture.sent(doc,{"skin":(kept("v0")[:,:3],)},m,None)
-        shape = lambda p: shift(features.head(p,m)).astype("f4")
-    p = shape(v[:,:3]+v[:,3:6]*(old*v[:,10:11]))
-    p[:,0] *= 1+np.clip((150-v[:,2])/5,0,1)*(.16*male+.29*(m["build"]-1))
-    # Keep what a neckline can reveal. Below its edge the body is inside the cloth.
-    x,y,z = p.T
-    drop = max((q.get("neck",2) for q in w["wear"] if q.get("top",140)>=135 and "length" in q),default=2)
-    throat = np.clip(1-abs(x)/8,0,1)
-    radius = np.hypot(x,y-1.6)
-    draw = np.minimum(1,(4.32+.53*male+.22*np.maximum(0,143-z))/np.maximum(radius,.01))
-    draw += (1-draw)*human.smooth_(143.5,147.2,v[:,2]-.62*np.minimum(0,y+3))
-    p[:,0] *= draw
-    p[:,1] = 1.6+(y-1.6)*draw
-    use = z>138-drop*np.where(y<0,throat,0)
-    t = t.reshape(-1,3)
-    keep,t = np.unique(t[use[t].any(1)].ravel(),return_inverse=True)
-    p,v = p[keep],v[keep]
-    n = norm(clay.normals(p,t.reshape(-1,3))+.55*v[:,3:6])
-    rgb = pigment(skin["color"])*v[:,6:9]
-    home = v[:,:3]-[0,0,human.EYES]
-    x,y,z = home.T
-    if hair.get("length",8):
-        edge = human.above_line(home)-human.retreat(home,hair.get("hairline",0),hair["recession"])
-        shade = human.smooth_(0,1.4,edge)*min(.97,hair.get("density",1))*(z>-7)
-        rgb += (hair["tone"]-rgb)*shade[:,None]
-    if beard:=max(hair["stubble"],.8 if hair.get("beard") else 0):
-        color = pigment(hair["beardColor"]) if "beardColor" in hair else np.array(hair["tone"])*(.57 if hair.get("beard") else .09)
-        rgb += (np.minimum(color,rgb)-rgb)*(.62*beard*human.shaved(home))[:,None]
-    if j<2:
-        a = abs(x)
-        lines = np.exp(-((a-2.6+.49*(z+5))/.22)**2-((z+5.3)/1.7)**2)
-        lines += np.exp(-((z+1.42-.19*(a-3)**2)/.19)**2-((a-3)/1.6)**4)
-        lines += np.exp(-((z+14+.11*x*x)/2.1)**2)*np.cos(5*z+.22*x*x)**8
-        rgb *= (1-.34*old*lines*(y<-2))[:,None]
-        if spots:=skin.get("spots",old*.44): rgb *= 1-spots*human.smooth_(.76,.96,human.grain(home/.27,w["seed"]))[:,None]
-        if scar:=skin.get("scar"):
-            d = ((x-scar[0]+.28*(z-scar[1]))/.13)**2+((z-scar[1])/max(.01,scar[2]))**2
-            rgb += np.exp(-d)[:,None]*[.17,.061,.055]*(y<-4)[:,None]
-        if ink:=skin.get("makeup"): rgb[v[:,9]<-9.15] = pigment(ink)
-    if j>=2:
-        x,y,z = p.T
-        socket = np.exp(-((abs(x)-3.1)/1.65)**4-((z-human.EYES)/.94)**2)
-        brow = np.exp(-((abs(x)-3.15)/2)**4-((z-human.EYES-1.6)/.55)**2)
-        rgb *= (1-(.77*socket+.56*brow)*(y<-5))[:,None]
-    for mark in skin.get("paint",[]):
-        d = np.linalg.norm((p-[0,0,human.EYES]-mark["at"])/mark["size"],axis=1)
-        rgb += (pigment(mark["color"])-rgb)*np.clip((1-d)*6,0,1)[:,None]
-    neck = (False,[136,147,151],[1,2,2])
-    add(p,t,rgb,neck,v[:,9],n=n)
-    if j<2:
-        for sign in (-1,1):
-            at = np.array([3.12*sign,-7,human.EYES])
-            a,b,c,d = sculpture.eyeball(at,iris=m.get("iris",.65),
-                color=pigment(m["eyes"]),gaze=(-sign*1.1,-2),steps=(32,14)[j])
-            # Lids change their opening, the cornea stays round and tangent to them.
-            pole = at+[0,-1.32,0]
-            add(a+shape(pole[None])[0]-pole,d,c[:,:3],2,-10,c[:,3:5],b)
-        for name in ("lashes","brows"):
-            a = kept(name)
-            wide = m["brow"] if name=="brows" else 1-.28*male
-            if j:
-                rings = 10 if name=="lashes" else 9
-                a = a.reshape(-1,rings,2,12)[::4,::2].reshape(-1,12)
-                corners = indices(5,2,strips=len(a)//10)
-            else: corners = kept(name+"T")
-            at = a[:,:3].copy()
-            if name=="brows": at[:,2] += .28*(wide-1)*(at[:,2]-human.EYES-1.65)
-            add(shape(at),corners,a[:,6:9]*np.minimum([.070,.046,.036],hair["tone"]),2,-11.4,a[:,9:11]*[1,wide*(1+2*j)],a[:,3:6])
-        if length:=hair.get("beard") or (.065 if hair["stubble"]>.25 and j==0 else 0):
-            f = human.beard(None,(p,n,None,t),color,length=length,count=int(3700*beard),seed=w["seed"])
-            add(f.positions*100,f.corners,f.surface[:,:3],2,-11.4,f.surface[:,3:5]*[1,3 if length>.2 else 1.1],f.normals)

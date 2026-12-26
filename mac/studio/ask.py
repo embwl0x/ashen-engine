@@ -463,6 +463,10 @@ def ask(question, most=4):
     name = question.lower().strip()
     if name.startswith(("who ","wear ","fabric ")): name = name.split(" ",1)[1]
     from . import sculpture
+    from .head import FEEL, MEASURES, kit
+    if name=="wish": return dict(measures=MEASURES,example={"wish":{"jaw":1.6,"custom":[27,8,2,-1]}})
+    if name=="feel": return dict(feel=FEEL,shapes=list(kit()[3]),example={"feel":{"like":"joy","brows":.4}})
+    if where=="feel" and key in FEEL: return {"feel":FEEL[key]}
     if name in ("who","clothes","garments"):
         people = ["person"]
         for n in sculpture.names():
