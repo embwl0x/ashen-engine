@@ -56,7 +56,7 @@ AT.origin = AT.shades + 1
 AT.camera, AT.inverse, AT.eye, AT.area, AT.ends = (AT.origin + k for k in (1, 5, 9, 10, 11))
 AT.near_shade = AT.ends + 2 * LAMPS
 AT.sun = AT.near_shade + LAMPS + 1
-VIEW_VECTORS = AT.sun + 14
+VIEW_VECTORS = AT.sun + 15
 VERTEX = "3f 3f 3f 3f 1f 1f 1f 1f"
 ATTRIBUTES = ("point", "normal", "albedo", "finish", "reflection", "emission", "tag", "optics")
 LOCAL = " 3f", ("local",)  # for city surfaces and hooks that read in.local
@@ -126,7 +126,22 @@ def stage_source(parts, stage, defines=None):
             text = text.replace("// ASHEN_FIELDS", field("MATTER"))
             if grow: text = text.replace("// ASHEN_FOLIAGE", field("FOLIAGE"))
         if grow: text = text.replace("// ASHEN_LEAVES", field("LEAVES"))
-    return text.replace("// ASHEN_DATA ", "") if grow or defines and (defines.get("ASHEN_CITY") or defines.get("ASHEN_MATTER")) else text
+    nat = defines and defines.get("ASHEN_NATURE")
+    if nat:
+        from studio.direct import metal_to_glsl
+        nat_src = (SOURCE.parent.parent / "mac/metal/Nature.metal").read_text()
+        def nat_block(name):
+            blk = nat_src.split("// BEGIN "+name)[1].split("// END "+name)[0]
+            blk = re.sub(r"\bthread\s+(\w+)\s*&", r"inout \1 ", blk)
+            blk = re.sub(r",\s*constant CoreView &view", "", blk)
+            blk = re.sub(r"constant CoreView &view\s*,\s*", "", blk)
+            blk = blk.replace("constant CoreView &view", "")
+            blk = blk.replace("skyRow(view,", "skyRow(").replace("(view, ", "(").replace(", view)", ")").replace(", view,", ",").replace("(view)", "()")
+            return metal_to_glsl(blk)
+        for tag in ("NATURE_COMMON", "NATURE_SKY", "NATURE_VOLS", "NATURE_WEATHER", "NATURE_SURF"):
+            if "// CORE_"+tag in text:
+                text = text.replace("// CORE_"+tag, nat_block(tag))
+    return text.replace("// ASHEN_DATA ", "") if grow or nat or defines and (defines.get("ASHEN_CITY") or defines.get("ASHEN_MATTER")) else text
 
 
 def _tube_stride(subframes):
@@ -827,12 +842,13 @@ class Renderer:
         if name not in self.programs:
             if vertex is None:
                 vertex, fragment = (PROGRAMS | EXTRA)[name.split()[0]]
-            defines = self._defines | dict(ASHEN_PAINT="paint" in name, ASHEN_MANY=name == "air" and self._samples > 1, ASHEN_TINT=name == "tint")
-            defines["ASHEN_MATTER"] = name in ("surface matter","surface land")
-            defines["ASHEN_LAND"] = name == "surface land"
-            defines["ASHEN_GROW"] = name.endswith(" grow")
-            defines["ASHEN_CITY"] = name == "surface city"
-            if name == "surface glass":
+            defines = self._defines | dict(ASHEN_PAINT="paint" in name, ASHEN_MANY=name.startswith("air") and self._samples > 1, ASHEN_TINT=name == "tint")
+            defines["ASHEN_MATTER"] = "matter" in name or "land" in name
+            defines["ASHEN_LAND"] = "land" in name
+            defines["ASHEN_GROW"] = "grow" in name
+            defines["ASHEN_CITY"] = "city" in name
+            defines["ASHEN_NATURE"] = "nature" in name
+            if "glass" in name:
                 defines["ASHEN_SCREEN"] = False
             if name == "post" and self._builtin_finish:
                 defines["ASHEN_TOP_DOWN"] = True
@@ -851,10 +867,10 @@ class Renderer:
             _set(program,"skyMap",15)
             for uniform, unit_ in GLASS_UNITS.items():
                 _set(program, uniform, unit_)
-            if vertex != "screen.vert" or name == "air":
+            if vertex != "screen.vert" or name.startswith("air"):
                 for uniform, unit_ in UNITS.items():
                     _set(program, uniform, unit_)
-                if name == "air":
+                if name.startswith("air"):
                     _set(program, "tubeStride", float(_tube_stride(self._subframes)))
                 _set(program, "coverage_", self._samples)
                 _set(program, "sunTileSize", self._shadow)
@@ -986,6 +1002,7 @@ class Renderer:
         return self._scratch
 
     def _needs_air(self, main):
+        if main[-2,2] > 0: return True
         if main[-1,0] and main[18,0]: return True
         count, air = main[AT.room, :2]
         if not air > 0:
@@ -1137,7 +1154,8 @@ class Renderer:
                 and not hasattr(o,"drawn") and np.any(o.mesh.surface[:,5]<-32)) for o in moving]
         matter = any(made)
         plants = any(hasattr(item,"drawn") for item in moving)
-        local, data = self._local or streets or plants or matter, self._data or streets or matter or plants
+        nat = len(getattr(scene,"atmosphere",())) > 11 and float(scene.atmosphere[10,2]) > 0
+        local, data = self._local or streets or plants or matter, self._data or streets or matter or plants or nat
         vertices = flatten(scene, False, local, optics=True, data=data, matter=matter)[0]
         batches = []
         for item, mesh, offset in fixed:
@@ -1254,7 +1272,7 @@ class Renderer:
             light &= paint_keys < 0
         glass, shiny = glass & ~light, shiny & ~light
         geometry = SimpleNamespace(vertices=vertices, extra=extra, starts=starts, sizes=sizes, casts=casts, light=light, glass=glass, shiny=shiny, untraced=untraced,
-                                   city=city, grow=grow, matter=np.repeat(made,counts) if matter else None, local=local, data=data,
+                                   city=city, grow=grow, matter=np.repeat(made,counts) if matter else None, local=local, data=data, nature=nat,
                                    paint=paint_keys, paints=paints, palette=palette, palette_keys={k for _, k in palette.values()},
                                    caster_paint=caster_paint, spheres=spheres, sun=sun,
                                    solid=casts & ~tints, tints=tints, shades=casts & (clear < .5))
@@ -1345,7 +1363,7 @@ class Renderer:
         if len(sky)>11:
             n = len(sky)-11
             height = (n+1023)//1024
-            if not hasattr(self,"sky_rows") or self.sky_rows.height<height:
+            if not hasattr(self,"sky_rows") or self.sky_rows.size[1]<height:
                 if height>self.ctx.info["GL_MAX_TEXTURE_SIZE"]:
                     raise ValueError("Sky rows exceed this GPU's texture height. Combine nearby bodies or layers")
                 self.sky_rows = self._keep(self.ctx.texture((1024,height),4,dtype="f4"))
@@ -1360,9 +1378,10 @@ class Renderer:
             # CoreView uses column-major matrices. Linux appends local camera data.
             values = np.zeros((VIEW_VECTORS, 4), "f4")
             state = getattr(scene,"world",{})
-            values[-1,0] = state.get("snow",0)
-            values[-2] = getattr(scene,"daylight",0),state.get("years",0),state.get("lights",1),state.get("wet",0)
-            if len(sky): values[-13:-2] = sky[:11]
+            values[AT.sun+1:AT.sun+3] = [(*state.get("wind",(0,0)),state.get("wet",0),state.get("snow",0)),
+                                         (state.get("hour",12),state.get("day",172),state.get("temperature",20),state.get("rain",0))]
+            values[-1] = getattr(scene,"daylight",0),state.get("years",0),state.get("lights",1),state.get("wet",0)
+            if len(sky): values[-12:-1] = sky[:11]
             values[AT.room] = len(lamps), getattr(scene, "air", 0), look, self._air_order[i]
             values[AT.level:AT.lamps] = levels
             values[AT.lamps:AT.lamps+4*len(lamps)] = lamps.reshape(-1, 4)
@@ -1455,6 +1474,13 @@ class Renderer:
                                ("surface grow",geometry.grow), ("caster grow",geometry.grow)):
                 if mask is not None:
                     self._vaos[name] = own(ctx.vertex_array(self._program(name), content, skip_errors=True))
+            if geometry.nature:
+                self._vaos["surface nature"] = own(ctx.vertex_array(self._program("surface nature"), content, skip_errors=True))
+                for base_n, mask in (("surface city",geometry.city), ("surface land",geometry.land), ("surface matter",geometry.matter), ("surface grow",geometry.grow)):
+                    if mask is not None:
+                        self._vaos[base_n+" nature"] = own(ctx.vertex_array(self._program(base_n+" nature", "surface.vert", "surface.frag"), content, skip_errors=True))
+                if self._screen and (geometry.glass.any() or geometry.light.any()):
+                    self._vaos["surface glass nature"] = own(ctx.vertex_array(self._program("surface glass nature", "surface.vert", "surface.frag"), content, skip_errors=True))
             if self._screen and (geometry.glass.any() or geometry.light.any()):
                 self._vaos["surface glass"] = own(ctx.vertex_array(self._program("surface glass"), content, skip_errors=True))
             if geometry.glass.any():
@@ -1475,14 +1501,17 @@ class Renderer:
                         fields = (("2f 4f1 32x", "wrap", "ink") if name == "caster" else
                                   ("2f 4f1 4f 4f", "wrap", "ink", "finishAndNormal", "glowAndAO"))
                     self._vaos[name+" paint"] = own(ctx.vertex_array(self._program(name+" paint"), content+[(uv_buffer, *fields)], skip_errors=True))
+                    if name == "surface" and geometry.nature:
+                        _set(self._program("surface paint nature", "surface.vert", "surface.frag"), "separateUV", multiple)
+                        self._vaos["surface paint nature"] = own(ctx.vertex_array(self._program("surface paint nature", "surface.vert", "surface.frag"), content+[(uv_buffer, *fields)], skip_errors=True))
         # A cached pose reuses these GPU buffers. Only the draw ranges,
         # materials and lighting bounds are needed on the CPU from here.
         geometry.vertices = geometry.extra = geometry.palette = None
         self._loaded = geometry
         geometry.errors = None
 
-    def _bind_paint(self, name, paint):
-        program = self._program(name+" paint")
+    def _bind_paint(self, name, paint, suffix=""):
+        program = self._program(name+" paint"+suffix)
         for uniform, at in (("paintColor", 0), ("paintMatter", 4), ("paintLight", 8)):
             _set(program, uniform, tuple(paint.numbers[at:at+4]))
         rows = program.get("paintUV", None)
@@ -1555,29 +1584,31 @@ class Renderer:
                 chosen[start:end] = False
                 end = start
             if not chosen.any(): return
+        suf = " nature" if name.endswith(" nature") else ""
         if geometry.grow is not None and name!="tint":
-            program = "caster grow" if name=="caster" else "surface grow"
+            program = "caster grow" if name=="caster" else ("surface grow"+suf)
             for first,count in _runs(chosen & geometry.grow,geometry.starts,geometry.sizes):
                 self._vaos[program].render(vertices=count, first=first)
             chosen = chosen & ~geometry.grow
             if bridgeable is not None: bridgeable = bridgeable & ~geometry.grow
         if name.startswith("surface"):
-            for program, mask in (("surface city",geometry.city), ("surface land",geometry.land), ("surface matter",geometry.matter)):
+            for program, mask in (("surface city"+suf,geometry.city), ("surface land"+suf,geometry.land), ("surface matter"+suf,geometry.matter)):
                 if mask is None: continue
                 for first, count in _runs(chosen & mask, geometry.starts, geometry.sizes):
                     self._vaos[program].render(vertices=count, first=first)
                 chosen = chosen & ~mask
-        keys = geometry.paint if name == "surface" else geometry.caster_paint
+        base_name = "surface" if name in ("surface", "surface nature") else name
+        keys = geometry.paint if base_name == "surface" else geometry.caster_paint
         if keys is not None:
             bound = None
             for k, first, count in _paint_runs(keys, chosen, geometry.starts, geometry.sizes):
                 paint = geometry.paints[k]
                 if paint is not bound:
-                    self._bind_paint(name, paint)
-                    if name == "surface" and self._batch_paint:
-                        _set(self.programs["surface paint"], "usePalette", k in geometry.palette_keys)
+                    self._bind_paint(base_name, paint, suf if base_name == "surface" else "")
+                    if base_name == "surface" and self._batch_paint:
+                        _set(self.programs["surface paint"+suf], "usePalette", k in geometry.palette_keys)
                     bound = paint
-                self._vaos[name+" paint"].render(vertices=count, first=first)
+                self._vaos[base_name+" paint"+(suf if base_name == "surface" else "")].render(vertices=count, first=first)
             plain = keys < 0
             chosen = chosen & plain
             if bridgeable is not None:
@@ -1925,30 +1956,39 @@ class Renderer:
         light = geometry.light
         behind = ~geometry.glass & ~light
 
+        nat_on = main[-2,2] > 0
+        sky_name = "sky nature" if nat_on else "sky"
+        if nat_on and sky_name not in programs:
+            self.vaos[sky_name] = self._keep(ctx.vertex_array(self._program(sky_name, "sky.vert" if self._sky_last else "screen.vert", "sky.frag"), []))
+        sky_vao = self.vaos[sky_name] if nat_on else self.empty
+
         def draw_view(target, size, values, mirror, chosen, *, seen=0, fresh=True, name="surface"):
+            if nat_on and name in ("surface", "surface glass"):
+                name = name + " nature"
             target.use()
             self.view_buffer.write(values.tobytes())
-            for k in ("sky", "surface", "surface paint", "surface glass", "surface city", "surface land", "surface matter", "surface grow"):
-                if k in programs:
-                    _set(programs[k], "targetSize", size)
-                    _set(programs[k], "seen", seen)
-                    _set(programs[k], "shining", 0)
+            for k, prog in programs.items():
+                if k.startswith(("sky", "surface")):
+                    _set(prog, "targetSize", size)
+                    _set(prog, "seen", seen)
+                    _set(prog, "shining", 0)
             if fresh:
                 target.clear(0, 0, 0, 0, depth=1)
                 if not self._sky_last:
                     ctx.disable(gl.DEPTH_TEST)
-                    self.empty.render(vertices=3)
+                    sky_vao.render(vertices=3)
             ctx.enable(gl.DEPTH_TEST)
             mirror.use(2)
-            if "surface paint" in programs:
-                # The planar mirror always has one sample per pixel.
-                _set(programs["surface paint"], "coverage_", self._samples if target is self.camera_target else 1)
+            for pk in ("surface paint", "surface paint nature"):
+                if pk in programs:
+                    # The planar mirror always has one sample per pixel.
+                    _set(programs[pk], "coverage_", self._samples if target is self.camera_target else 1)
             self._render(name, geometry, chosen)
             if fresh and self._sky_last:
                 # Shade the sky only where no surface wrote depth. Keep custom
                 # skies in their original pass so hooks still see the same z.
                 ctx.depth_func = "=="
-                self.empty.render(vertices=3)
+                sky_vao.render(vertices=3)
                 ctx.depth_func = "<"
 
         def shine(target, size, values, mirror):
@@ -2067,12 +2107,13 @@ class Renderer:
             else:
                 picture = self.color
                 image, finished = self._air_target()
-            if "air" not in programs:
-                self.vaos["air"] = self._keep(ctx.vertex_array(self._program("air"), []))
+            air_name = "air nature" if nat_on else "air"
+            if air_name not in programs:
+                self.vaos[air_name] = self._keep(ctx.vertex_array(self._program(air_name, *EXTRA["air"]), []))
             picture.use(UNITS["litMap"])
             self.depth.use(UNITS["depthMap"])
             finished.use()
-            self.vaos["air"].render(vertices=3)
+            self.vaos[air_name].render(vertices=3)
         if "integrate" in programs:
             self.mean_target.use()
             # The first built-in sample covers the whole target. Later

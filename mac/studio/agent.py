@@ -698,6 +698,8 @@ def answer(text, *, backend=None):
             raise Problem("shape", "Choose "+", ".join(SHAPES))
     if name in SECTIONS or name in ACTIONS:
         fields = SECTIONS[name] if name in SECTIONS else inputs(name, backend=backend)
+    elif rest and name in ("volume", "water", "weather") and "row" in (got := ask(text)):
+        return got
     elif rest and name in SCENE["properties"]:                            # a field by its path in a scene, such as views.detail.focus
         fields, rest = SCENE, [name,*rest]
     else:

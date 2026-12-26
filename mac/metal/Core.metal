@@ -36,6 +36,7 @@ struct CoreView {
     float4 climate; // wind XY, wet, snow
     float4 calendar; // hour, day, Celsius, precipitation
     float4 world; // years, people, latitude, lights
+    float4 nature; // rows for fire, smoke, water and weather. They follow those of the towns.
     float4 sky; // bodies, layers, water level, solar radius. Their rows follow the view.
     float4 groundLight, aurora, dome, rimLight, beam, skyUp, airLight;
     float4 bank, drift, adaptation;
@@ -1030,6 +1031,10 @@ inline float3 studioSky(float3 rgb, float3 ray, float2 span, constant CoreView &
 }
 
 // END SKY
+#if ASHEN_NATURE
+inline void natureSky(float3 ray, constant CoreView &view, thread float3 &sky, thread bool &under);
+inline float3 natureVertex(const device CoreObject &o, float3 at, thread float3 &normal, float4 data, constant CoreView &view);
+#endif
 // The `base` to give an unlit surface so that `y`, linear and up to 1, is the colour
 // on screen. It undoes the finishing curve, so the surface can match a picture exactly.
 inline float3 onScreen(float3 y, constant CoreView &view) {
@@ -1066,6 +1071,9 @@ fragment float4 coreSky(CoreSky in [[stage_in]], constant CoreView &view [[buffe
          * own * pow(min(1.f,view.directionAndPower.w),.45f);
     if (view.room.w>0) sky = pow(coreDaySky(ray,view,true),1.f/2.2f);
     sky = studioSky(sky, ray, float2(length(dfdx(ray)),length(dfdy(ray))), view);
+#if ASHEN_NATURE
+    bool natUnder = false; natureSky(ray, view, sky, natUnder); if (natUnder) return float4(ASHEN_LINEAR ? pow(max(sky,float3(0)),float3(2.2f)) : sky, 1);
+#endif
     if (view.sky.z>0.f || view.sky.y>0.f) {
         float3 eye = view.eyeAndPlane.xyz;
         CoreAir air = coreAerial(eye,eye+ray*3000.f,view);
@@ -1155,7 +1163,7 @@ inline float3 coreWorn(const CoreWornAt in, const device CoreWear &wear, float3 
 #endif
 
 // A cut carries the next projection followed by the route of its lens.
-inline int route(constant CoreView &v) { return int(3*v.sky.x+2*v.sky.y+v.adaptation.x); }
+inline int route(constant CoreView &v) { return int(3*v.sky.x+2*v.sky.y+v.adaptation.x+v.nature.x); }
 #if ASHEN_DAY
 inline float4 motion(float3 later, constant CoreView &v) {
     if (v.adaptation.z==0.f) return 0;
@@ -1225,6 +1233,9 @@ vertex CoreVaryings coreGeometry(uint i [[vertex_id]], uint id [[instance_id]],
     if (lock.z < -11.42f) at.xy += lock.x*lock.x*(data.zw+.019f*data.xy*(1.f+.28f*sin(5.f*view.zenithAndTime.w+at.z*18.f)));
 #endif
     const float3 stood = at;
+#if ASHEN_NATURE
+    at = natureVertex(o, at, normal, data, view);
+#endif
 #if ASHEN_GROW
     data.w = o.finish.x;
 #endif
@@ -1618,6 +1629,9 @@ inline float3 sunThrough(float3 p, constant CoreView &view, CoreWorld sceneAS, c
     return float3(1.f);
 #endif
 }
+#endif
+// CORE_NATURE
+#if ASHEN_RT
 
 inline float3 emitterVisibility(float3 p, float3 n, float3 axis, float2 pixel, constant CoreView &view,
                                 CoreWorld sceneAS,
@@ -2228,7 +2242,7 @@ SHARED_TRACE CoreTrace traceFull(float3 from, float3 dir, CoreWorld sceneAS,
 #endif
         }
     }
-    if (!ends) sum += share*(found ? hitLight(hit,surface,wp,normal,dir,sceneAS,mesh,view,shadow,glossy,lamps,sought) : skyLight(dir,view,glossy));
+    if (!ends) { float3 endL = found ? hitLight(hit,surface,wp,normal,dir,sceneAS,mesh,view,shadow,glossy,lamps,sought) : skyLight(dir,view,glossy); NAT_REFLECT sum += share*endL; }
 #if ASHEN_COAT
     if (laid > 0.f) sum = held+much*coreLaid(below,sum,laid);
 #endif
@@ -3836,7 +3850,7 @@ fragment CoreSurfaceResult coreSurface(CoreVaryings in [[stage_in]],
         lit = 1.f-cover*(1.f/24.f);
     }
     float mirrorMode = view.viewportAndFlags.w;
-    const bool pool = mirrorMode > 0.f && in.reflection > 0.f && in.lies > .5f; // it shows the mirrored view, and has ripples
+    bool pool = mirrorMode > 0.f && in.reflection > 0.f && in.lies > .5f; // it shows the mirrored view, and has ripples
     float3 p = in.worldPoint;
 #if ASHEN_RT
     const float3 ground = in.still; // where its rays start
@@ -4202,6 +4216,7 @@ fragment CoreSurfaceResult coreSurface(CoreVaryings in [[stage_in]],
         figure = false;
     }
 #endif
+    NAT_SURFACE
     // ASHEN_MATERIAL
 #if ASHEN_SHINING
     // Light adds to the picture, so a share of it is simply less of it. No pixel is dropped.
@@ -4238,6 +4253,7 @@ fragment CoreSurfaceResult coreSurface(CoreVaryings in [[stage_in]],
 #if ASHEN_RT
     else if (!unlit && !ASHEN_LIFE && lit > 0.f) emitter.energy *= sunThrough(ground+n*.003f,view,sceneAS,mesh);
 #endif
+    NAT_SHADOW
 #if ASHEN_PAINT
     // A coarse face that turns from the light goes dark by itself, before its rounded normal says so.
     lit *= smoothstep(0.f,.16f,dot(level_,light));
@@ -4399,7 +4415,7 @@ fragment CoreSurfaceResult coreSurface(CoreVaryings in [[stage_in]],
 #endif
     const float3 lightOfItsOwn = emission * base + aglow;
     radiance += lightOfItsOwn;
-    const bool water = coreWater(roughness);
+    NAT_CREST
 #if ASHEN_RT || ASHEN_DAY
     float3 facing = dot(n,v) < 0 ? -n : n;
 #endif
@@ -4469,7 +4485,11 @@ fragment CoreSurfaceResult coreSurface(CoreVaryings in [[stage_in]],
 #if !ASHEN_PAINT
     if (!unlit && mirrorWeight > .001f) {
         float3 refNormal = facing;
-        if (pool && !ASHEN_CITY) {
+        if (pool && !ASHEN_CITY
+#if ASHEN_NATURE
+            && !natOcean
+#endif
+        ) {
             float t = view.zenithAndTime.w;
             float2 along = float2(px.y,py.y);
             refNormal = normalize(facing+float3(.005f*filteredWave(p.y*5.f+t,along*5.f,coverage),
@@ -4605,8 +4625,11 @@ fragment CoreSurfaceResult coreSurface(CoreVaryings in [[stage_in]],
         float2 uv = in.position.xy / view.viewportAndFlags.xy;
         // Metal camera targets are top-down, including the reflected image.
         float2 ripple = float2(.0018f*(w1+w2*.44f), -.0052f*(w1+w2*.62f))/(1.f+.025f*length(eyeVector));
+#if ASHEN_NATURE
+        if (natOcean) ripple = float2(0.f);
+#endif
         // Splashes and rings that the mesh itself has bend what is seen in it.
-        const float3 up = normalize(in.normal);
+        const float3 up = normalize(NAT_UP);
         if (up.z < .99999f) {
             const float3 back = reflect(-v,up);
             const float4 there = view.camera*float4(p+float3(back.xy,abs(back.z)*-1.f)*(.5f*length(eyeVector)),1.f);
@@ -4614,7 +4637,12 @@ fragment CoreSurfaceResult coreSurface(CoreVaryings in [[stage_in]],
         }
         constexpr sampler linearClamp(filter::linear, address::clamp_to_edge);
         float3 reflected = float3(0);
-        if (water) reflected = mirror.sample(linearClamp, clamp(uv+ripple, float2(.002), float2(.998)), level(0)).rgb;
+        if (water) {
+            reflected = mirror.sample(linearClamp, clamp(uv+ripple, float2(.002), float2(.998)), level(0)).rgb;
+#if ASHEN_NATURE && !ASHEN_MATTER && !ASHEN_GROW
+            if (natOcean) naturePlanarReflect(p, reflect(-v, up), in.position.xy, view.shutter.z, view, reflected);
+#endif
+        }
         else if (ASHEN_SOLAR) {
             // Pre-filter across the streak. Integrate along it without rolling dice per pixel.
             constexpr sampler streak(filter::linear, mip_filter::linear, address::clamp_to_edge);
@@ -4719,7 +4747,7 @@ kernel void coreAir(
     float prevFar = -1.f, away = 1e4f;
     float3 way = float3(0, 1, 0);
     float3 sum = 0.f;
-    for (int k=0; k<looks; ++k) {
+    for (int k=0; thick > 0.f && k<looks; ++k) {
         const float turn = view.shutter.z*float(looks)+float(k);
 #if ASHEN_MANY
         const float far = depth.read(at,uint(turn)%depth.get_num_samples());
@@ -4802,6 +4830,7 @@ kernel void coreAir(
 #else
     c.rgb = pow(1.f-(1.f-pow(min(c.rgb,.9999f),2.2f))*exp(-sum),1.f/2.2f);
 #endif
+    NAT_AIR
     image.write(c,at);
 }
 
