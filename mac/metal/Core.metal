@@ -3788,6 +3788,7 @@ fragment CoreSurfaceResult coreSurface(CoreVaryings in [[stage_in]],
 // END FOLIAGE
 #endif
 #if ASHEN_FOLK
+    if (abs(in.finish.z+7.35f)<.01f && coreShuffle(in.position.xy,view.shutter.z)<.84f) discard_fragment();
     if (in.finish.z < -32.f) {
         float3 cloth = float3(in.finish.x,0.f,in.finish.y)*.001f;
         Matter made = strata(cloth,footprint,int(round(-in.finish.z)),float4(0.f),base,n.z,0.f);

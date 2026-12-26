@@ -8,7 +8,7 @@ from scipy.sparse import csr_matrix
 
 from .. import clay, human, rig, face as features
 from ..sculpt import Figure, rotate, norm
-from .people import PEOPLE, PATTERN, row, person
+from .people import PEOPLE, PATTERN, HAIR, row, person
 from .cut import tailor
 from . import drape
 
@@ -86,9 +86,12 @@ def resolved(q,seed):
     w.update({k:v for k,v in w.get("body",{}).items() if k in ("male","waist","build")})
     skin,hair = w.get("skin",{}),w.get("hair",{})
     w["skin"] = dict(color=skin) if isinstance(skin,str) else skin.copy()
-    w["hair"] = dict(color=hair) if isinstance(hair,str) else dict(length=hair) if isinstance(hair,(int,float)) else hair.copy()
+    w["hair"] = dict(length=hair) if isinstance(hair,(int,float)) else dict(color=hair) if str(hair).startswith("#") else row(hair,HAIR)
     w["hair"].setdefault("length",round(rng.uniform(2,12+27*(1-male)),1))
     w["hair"].setdefault("curl",round(rng.uniform(0,1),2))
+    if "eyes" not in w.get("face",{}):
+        iris = rng.choice(["#352624","#49322b","#573d2d","#654f39","#596052","#536673"],p=[.29,.23,.18,.11,.09,.1])
+        w["face"] = dict(w.get("face",{}),eyes=iris)
     return features.identity(w)
 
 
@@ -221,14 +224,14 @@ def loop(style,move):
             elif move=="talk" and sign>0: aim = [(.25,.23,-.9),(-.2+.24*c,1,.12+.55*s),(-.35,1,.34+.52*s)]
             elif act=="idle" or walk:
                 if hand in phone: aim = [(sign*.13,.45,-1),(-sign*.52,.93,.94),(-sign*.28,.28,.8)]
-                elif hand in held: aim = [(sign*.24,.08*s,-1),(.02,.13,-1),(0,0,-1)]
+                elif hand in held: aim = [(sign*.29,.09*s,-1),(sign*.09,.13,-1),(0,0,-1)]
                 elif move=="sit": aim = [(sign*.3,.34,-1),(-sign*.36,1,-.2),(0,1,-.3)]
                 elif walk or move=="idle":
                     bend = .22+.12*lean+.23*hurry+.08*old
                     swing_ = sign*(.32+.14*swing+.086*feel+.1*hurry)*c if walk else .05*s
                     aim = [(sign*(.155+.021*clearance+.44*(b-1)),swing_-.1,-1),
                            (-sign*.05,swing_+bend,-1),(-sign*.14,.6*swing_+.19,-1)]
-            if aim: pose.update(mover.reach(arm,aim,1,(-sign*.3,-1,.5) if hand in phone else None))
+            if aim: pose.update(mover.reach(arm,aim,1,(-sign*.3,-1,.5) if hand in phone else (-sign,0,0) if hand in held else None))
         pose["body.1"] = pose.get("body.1",np.eye(3)) @ rotate(w.get("posture",0))
         if track:
             if isinstance(track,list):
@@ -259,7 +262,7 @@ def loop(style,move):
         person,measure = w,m
         if seed is not None:
             face = features.draw(seed,age,w["male"],(b-1)*5,{})
-            person = dict(w,seed=seed,face={k:face[k] for k in features.FACE})
+            person = dict(w,seed=seed,face=w["face"] | {k:face[k] for k in features.FACE})
             measure = m | person["face"]
         v,t,panels,ties,hair = tailor(person,measure,j,head)
         v[:,2] = grow(v[:,2]*100,np.isin(v[:,9],[3,4,5,10,11,12]))*.01

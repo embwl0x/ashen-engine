@@ -67,23 +67,43 @@ def tailor(w,m,j,head):
             kw["n"] = n.reshape(-1,3)
         add(p,t,*args,**kw)
 
+    def cord(line,r,c,bone):
+        line = np.asarray(line)
+        along = norm(np.gradient(line,axis=0))
+        across = norm(np.cross(along,[.23,.44,1]))
+        a = np.linspace(0,2*np.pi,(9,6,4,4)[j])[:,None]
+        patch(line[:,None]+r*(np.cos(a)*across[:,None]+np.sin(a)*np.cross(along,across)[:,None]),c,bone,-6)
+
     def tube(pos,bone,q,steps=count,angle=0):
         # Height, radius, front and back of each ring in the resting pose.
         a = np.linspace(0,2*np.pi,steps+1)[None,:]+angle
         z,r,f,h,x = np.array(pos).T[:,:,None]
+        if gap:=q.get("gap"):
+            if len(gap)!=len(pos): raise Problem("wear.gap","Give one angle from the front for each row")
+            edge = np.radians(gap)[:,None]
+            a = edge+(1-edge/np.pi)*a
         p = xyz(x+r*np.sin(a),(h+f)/2-(h-f)*.5*np.cos(a),z)
         if q.get("on") in ("head","neck"):
             if q["on"]=="head":
                 p *= [m["width"],m["depth"],1+.58*(m["forehead"]-1)]
             else: p *= [1+.35*(b-1),1+.24*(b-1),1]
-            if j<2 and ("trim" in q or q["on"]=="neck") and cloth(q).get("stiff",0)<1:
-                from scipy.interpolate import PchipInterpolator
-                p = PchipInterpolator(np.arange(len(p)),p)(np.linspace(0,len(p)-1,4*len(p)-3))
-                fold = np.sin(3*a+.32*p[:,:,2])+np.sin(7*a-.45*p[:,:,2])
-                p[:,:,2] += (.26 if q["on"]=="head" else .86)*fold
-                p[:,:,:2] *= 1+.022*fold[:,:,None]
+            if "trim" in q or q["on"]=="neck":
+                if j<2:
+                    from scipy.interpolate import PchipInterpolator
+                    p = PchipInterpolator(np.arange(len(p)),p)(np.linspace(0,len(p)-1,4*len(p)-3))
+                z = p[:,:,2]
+                a = np.arctan2(p[:,:,0],.8-p[:,:,1])%(2*np.pi)
+                fold = np.sin(5*a+.29*z)+.65*np.sin(11*a-.39*z)
+                loose = around(-z,1,9)
+                p[:,:,:2] *= 1+((.009+.061*loose)*fold)[:,:,None]
+                z += (.09+.65*loose)*fold+.5*np.cos(a)
+                if brim:=q.get("brim"):
+                    u = np.linspace(-1,1,steps+1)
+                    line = xyz(8*u,-9.5+4*u*u,3.8-1.85*u*u)
+                    lip = line+xyz(0,-brim*(1-u**4),-1+.45*u*u)
+                    patch(attach(np.stack((line,lip,lip+[0,0,.36],line+[0,0,.36]))),q.get("color","color"),bone)
         if q.get("on"):
-            p = p @ rotate(*q.get("turn",[0,0,0])).T+anchors[q["on"]][1]+np.asarray(q.get("offset",0))
+            p = attach(p)
         fabric(p,bone,q,a)
         if q.get("mirror"): fabric(p[:,::-1]*[-1,1,1],bone,q,a)
 
@@ -246,7 +266,7 @@ def tailor(w,m,j,head):
                 width = [3.2,3.1,4.1,5.5,4.8,4.9,6,7.5,8.1,8.6,7.8]
             for cut,q in [(low,bare),*layers]:
                 top = min(high,min((v+3 for v,_ in layers),default=high)) if q is bare else high
-                if not arm: cut = max(cut,shoes["shoe"]-3)
+                if not arm: cut = max(cut,shoes["shoe"]-(2 if q is bare else .55))
                 if cut>=top: continue
                 z = np.linspace(cut,top,max(4,int((top-cut)/(1.25,2,9,18)[j])))[:,None]
                 a = np.linspace(0,2*np.pi,(20,12,7,5)[j]+1)[None,:]
@@ -295,18 +315,50 @@ def tailor(w,m,j,head):
             if arm:
                 v,t = carving("hand",j)
                 M = [sign,1,1]*human.WRIST(m).T
-                add(v[:,:3]@M+W*[sign,1,1],t[::sign],w.get("gloves",bare["color"]),5+off,-6 if prosthesis or "gloves" in w else v[:,9],n=v[:,3:6]@M)
+                hand = v[:,:3].copy()
+                x,y,z = hand.T
+                grip = max((g["grip"] for g in wear if g.get("on")==side+"hand" and "grip" in g),default=0)
+                # Roll about the knuckles and then the middle joint. Leave the thumb in opposition.
+                free = around(4-x,0,1)
+                x += .09*x*free*around(-z,12,6)
+                for pivot,depth,angle in ((-12,-.9,55),(-8.4,.25,54)):
+                    u = np.radians(-angle*grip)*free*around(pivot-z,0,2)
+                    y[:],z[:] = depth+(y-depth)*np.cos(u)-(z-pivot)*np.sin(u),pivot+(y-depth)*np.sin(u)+(z-pivot)*np.cos(u)
+                y -= (1-free)*abs(grip)*around(-z,6,4)
+                add(hand@M+W*[sign,1,1],t[::sign],w.get("gloves",bare["color"]),5+off,-6 if prosthesis or "gloves" in w else v[:,9])
             else:
-                ankle = 7.7+.52*(m["hips"]-1)
+                ankle = sign*(7.7+.52*(m["hips"]-1))
                 def shoe(x,y,z):
-                    toe = around(-y,9,4)
-                    return np.column_stack((np.full(len(z),8+off),7+off+2*(y<-7),np.where(y<-7,toe,around(z,11,8))))
-                tube([[z,r,f,h,sign*ankle] for z,r,f,h in [(0,.01,-4,-3.99),(0,4.3,-17,7),(1.8,4.65,-17.5,7.4)]],shoe,dict(color="#272025"),count//2)
-                tube([[z,r,f,h,sign*ankle] for z,r,f,h in [(1.65,4.6,-17.4,7.4),(4,4.5,-17,7),(5.3,4.3,-14,6.6),(8,4,-5,6),(shoes["shoe"],5,-4,7)]],shoe,shoes,count//2)
-                if j<2 and shoes.get("laces"):
-                    patch(xyz(np.array([[-2.5,2.5]])+sign*ankle,np.array([[-13],[-6],[-4]]),np.array([[5.8],[8],[10]])),shoes.get("color","trousers"),shoe,-6,shade=1.5)
-                    for i in range(4):
-                        patch(xyz(np.array([[-2,2],[-2,2]])+sign*ankle,-12+2*i+np.array([[0],[.5]]),6.3+.57*i), "#c9bca7",shoe)
+                    return np.column_stack((np.full(len(z),8+off),7+off+2*(y<-7),np.where(y<-7,around(-y,9,4),around(z,11,8))))
+                height = shoes["shoe"]
+                sole,heel = shoes.get("sole",1.65 if height else 0),shoes.get("heel",.85 if height else 0)
+                dye,rubber = shoes.get("color","#413234"),shoes.get("rubber","#292329")
+                def lift(y): return heel*around(y,-4,10)+.8*around(-y,15,4)**2
+                a = np.linspace(0,2*np.pi,max(8,count//2)+1)[None]
+                y = np.array([7.1,6.4,5,2,0,-4,-8,-11,-14,-16,-17.5,-18])[:,None]
+                r = np.array([.1,2.4,3.4,3.95,3.8,3.86,4.5,4.8,4.6,3.8,2.3,.1])[:,None]
+                if sole:
+                    x = ankle+(r+.35)*np.sin(a)
+                    patch(xyz(x,y,lift(y)+sole*(.5-.5*np.tanh(4*np.cos(a)))),rubber,shoe,-6)
+                    if heel: tube([[0,3.3,0,6,ankle],[heel,3.65,-1,6.6,ankle],[heel+.4,3.5,-1,6.6,ankle]],shoe,dict(color=rubber),len(a[0])-1)
+                top = np.interp(y,[-18,-16,-12,-9,-4,0,5,7.1],[.4,3.6,4.35,5,7.2,7,6,.5])
+                if not height: top = top*around(y,-13,5)
+                patch(xyz(ankle+r*np.sin(a),y,lift(y)+sole*.63+top*(.5-.5*np.cos(a))),dye if height else bare["color"],shoe,-6 if height else -9)
+                if height:
+                    tube([[z+heel,r,f,h,ankle] for z,r,f,h in [(4,3.95,-6,6.8),(7,4,-4.9,6.6),(height,4.55,-3.7,6.4),(height+.32,4.15,-3.2,6),(height-1,3.6,-2.8,5)]],shoe,shoes,len(a[0])-1)
+                elif j<3:
+                    for i in range(5):
+                        x = ankle+sign*(i*1.62-3)
+                        tube([[sole+z,r*(1-.085*i),f+i*.45,-10,x] for z,r,f in [(0,.4,-16),(1.18,1.06,-18),(2.2,.73,-17.4),(2.65,.1,-15)]],shoe,skincloth,8)
+                if j<3:
+                    for at in shoes.get("straps",[]):
+                        patch(xyz(ankle+4.6*np.sin(a),at+np.array([[-1],[1]]),sole+lift(at)+3-3.35*np.cos(a)),dye,shoe,-6)
+                    if shoes.get("laces"):
+                        for i in range(4):
+                            for d in (-1,1):
+                                x = np.linspace(-2.25,2.25,5)
+                                h = -11.6+i*1.75+d*.34*x
+                                cord(xyz(ankle+x,h,sole*.63+lift(h)+np.interp(h,y[::-1,0],top[::-1,0])+.13-.075*x*x+.07*d),.125,shoes.get("rubber","#937d66"),shoe)
     from .skin import face,comb
     face(w,m,head,add)
     hair = comb(w,m,head,add)
@@ -333,7 +385,7 @@ def tailor(w,m,j,head):
             pin = np.full(p.shape[:2],.001)
             pin[0] = 1
             panels.append((start,size,q,"cape",pin,False,size))
-        if not any(k in q for k in ("rows","shape","sculpture")): continue
+        if not any(k in q for k in ("rows","shape","sculpture","cord","lens")): continue
         if q.get("on") not in anchors:
             raise Problem("who.wear.on","Attach to "+", ".join(anchors))
         bone,at = anchors[q["on"]]
@@ -341,17 +393,37 @@ def tailor(w,m,j,head):
             if bone!=19: raise Problem("who.wear","Use swing on ground, or turn the joint with pose")
             swing += 1
             bone = swing
+        R = rotate(*q.get("turn",[0,0,0])).T
+        def attach(p):
+            p = p@R+np.asarray(q.get("offset",0))
+            if "grip" in q:
+                return (p@human.WRIST(m).T+W)*[1 if q["on"]=="left_hand" else -1,1,1]
+            return p+at
+        c = q.get("color","accent")
+        if "cord" in q: cord(attach(np.asarray(q["cord"])),q.get("radius",.45),c,bone)
+        if "lens" in q:
+            rx,rz = q["lens"]
+            r = q.get("radius",.15)
+            theta = np.linspace(0,2*np.pi,count+1)
+            for sign in (-1,1):
+                x = 3.35*m["spacing"]+rx*np.sin(theta)
+                rim = xyz(sign*x,-10.45*m["depth"]+.042*x*x,rz*np.cos(theta))
+                cord(attach(rim),r,c,bone)
+                if j<2:
+                    glass = rim.mean(0)+np.array([0,-.38,0])
+                    patch(attach(np.stack((rim,np.broadcast_to(glass,rim.shape)))),c,bone,-7.35)
+                cord(attach(np.array([rim[count//4],[sign*7.4,-6,.3],[sign*7.7,0,.7],[sign*7.6,2,-.3]])),r,c,bone)
+                cord(attach(np.array([[0,-11*m["depth"],.6],rim[3*count//4+1]])),r,c,bone)
         if "rows" in q: tube([[*r,0][:5] for r in q["rows"]],bone,q)
         if "shape" in q or "sculpture" in q:
             from ..direct import primitive
             from .. import sculpture
             parts = sculpture.load(q["sculpture"]).meshes.values() if "sculpture" in q else [primitive(q["shape"],0,None,q.get("tube",.06))]
             for part in parts:
-                R = rotate(*q.get("turn",[0,0,0])).T
                 scale = np.asarray(q.get("scale",1))
                 if np.any(scale<=0): raise Problem("who.wear.scale","Use a positive scale, such as 0.3")
-                p = (part.positions*scale*100)@R+at+np.asarray(q.get("offset",0))
-                add(p,getattr(part,"corners",np.arange(len(p))),q.get("color","accent"),bone,-6,n=norm(part.normals/scale)@R)
+                p = attach(part.positions*scale*100)
+                add(p,getattr(part,"corners",np.arange(len(p))),q.get("color","accent"),bone,-6,n=None if "grip" in q else norm(part.normals/scale)@R)
     v = np.vstack(rows).astype("f4")
     bare = (v[:,12]<-8.5)&(v[:,12]>-9.6)
     if skin.get("made") in MATTER: v[bare,12] = -33-MATTER.index(skin["made"])
