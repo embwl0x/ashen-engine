@@ -3995,11 +3995,13 @@ fragment CoreSurfaceResult coreSurface(CoreVaryings in [[stage_in]],
                 base *= 1.f-.73f*smoothstep(.18f,.42f,scar);
             }
             if (stone) {
-                float fault = bed(q*19.f,footprint*19.f);
+                float3 face = normalize(cross(px,py));
+                n = normalize(mix(n,face*sign(dot(face,n)),.54f));
+                float fault = bed(q*19.f,footprint*19.f)+.64f*bed(q*75.f,footprint*75.f);
                 float fissure = joint(q*float3(5,7,11)+.18f*fault,footprint*11.f,.023f)*smoothstep(-.16f,.24f,fault);
-                base *= .74f+.35f*fault+.22f*n.z;
+                base *= (.62f+.56f*fault+.17f*n.z)*(.54f+.46f*smoothstep(0.f,.23f,q.z));
                 base *= 1.f-.65f*fissure;
-                skin.relief -= .0014f*fissure;
+                skin.relief += .006f*fault-.002f*fissure;
             }
             float moss = smoothstep(-.22f,.38f,bed(q*2.f,footprint*2.f)+.6f*bed(q*17.f,footprint*17.f)
                           +.54f*bed(q*78.f,footprint*78.f)-.43f*dot(n,view.directionAndPower.xyz));

@@ -67,9 +67,9 @@ KINDS = {
     "coin":solid(.0022,5,"#bd8437",32,profile=[[-.3,0],[-.3,1],[1,1],[1,.91],[.7,.88],[.7,.58],[.93,.53],[.93,.41],[.73,.36],[.73,0]],metal=.42,wear=.002,grain=.4),
     "shell":solid(.014,1.6,"#f0d4af",42,profile=[[-.1,1],[.45,.87],[.85,.56],[1,0]],ribs=14,lean=.74,wear=.013,grain=.39),
     "bone":solid(.026,1,"#ddc9a5",12,profile=[[-.4,.02],[-.1,.87],[.6,.93],[1,.48],[4,.4],[4.6,.91],[5.4,.88],[5.7,0]],lay=90,wear=.028,grain=.39),
-    "boulder":solid(1,.78,"#79746b",20,chips=11,fractures=12),
-    "slab":solid(.42,2.4,"#827865",18,layers=5),
-    "cliff":solid(9,.65,"#77695a",24,layers=11),
+    "boulder":solid(1,.78,"#79746b",24,fractures=9,wear=.12,oval=.76),
+    "slab":solid(.42,2.4,"#827865",20,layers=5,fractures=5,wear=.04),
+    "cliff":solid(9,.65,"#77695a",36,layers=11,fractures=8,wear=.06),
     "crystal":solid(1.4,.22,"#70b7ce",6,profile=[[-.2,1],[.73,1],[1,0]],wear=.03,lean=.24,metal=.41)}
 
 KINDS.update(shrub=KINDS["bush"],flower=KINDS["flowers"])
@@ -113,6 +113,8 @@ def season(value):
 
 def plant(kind="oak", *, seed=0, age=1, **fields):
     spec = row(kind,KINDS) | {k:v for k,v in fields.items() if v is not None}
+    if (body:=spec.get("body")) is not None and "profile" not in body:
+        spec["body"] = dict(fractures=8,wear=.12)|body
     return growing(grown(json.dumps(spec),seed),age)
 
 
@@ -147,7 +149,7 @@ def grown(key,seed):
     if h<=0 or branches<1: raise ValueError("Give positive height and branching")
     rng = np.random.default_rng(seed)
     rand,normal = rng.uniform,rng.normal
-    bark,green = pigment(get("bark","#604635")),pigment(get("color","#617636"))
+    bark,green = pigment(get("bark","#604635")),pigment(get("color","#81776a" if "body" in spec else "#617636"))
     weather = get("weather",SEASONS["summer"])
     bud,fall,snow,wet = (weather[k] for k in ("bud","fall","snow","wet"))
     change = 1-get("evergreen",0)
@@ -210,35 +212,47 @@ def grown(key,seed):
         w = b.get("cut",16)
         if not isinstance(w,int) or w<3: raise ValueError("Give a solid at least three sides, such as cut=6")
         profile = b.get("profile")
-        if 2*w*(len(profile) if profile else 14)*(len(p)+b.get("chips",0))>ROOM:
-            raise ValueError(f"Keep the solid within {ROOM} working triangles. Reduce cut, chips or the number of profile points")
+        cuts = b.get("fractures",0)
+        if not isinstance(cuts,int) or cuts<0: raise ValueError("Give a whole number of fractures, such as 9")
+        rows = len(profile) if profile else max(9,w//2+1)
+        if w*rows*(2*(len(p)+b.get("chips",0))+cuts)>ROOM:
+            raise ValueError(f"Keep the solid within {ROOM} working faces. Reduce cut, fractures, chips or profile points")
         ring = radial(np.arange(w)*2*np.pi/w)
         if profile: z,width = np.array(profile).T
         else:
-            z = np.linspace(-.81,1,14)
-            width = (1-z*z)**.41
-            ring /= np.linalg.norm(ring,ord=2.7,axis=1,keepdims=True)
-        q = up*z[:,None,None]+r*width[:,None,None]*ring
-        wear = b.get("wear",.079)
-        q *= 1+wear*(np.sin(q@radial(1.3)*4+q[:,:,2]*3)+.42*np.cos(q[:,:,1]*7-3*q[:,:,2]))[:,:,None]
-        q[:,:,:2] *= 1+.043*np.sin(z*b.get("layers",0)*6.28)[:,None,None]
-        q[:,:,2] -= wear*(1.2*q[:,:,0]+.7*np.maximum(q[:,:,1],0))
+            a = np.linspace(-np.pi/2,np.pi/2,rows)
+            z,width = np.sin(a),np.cos(a)
+        q = up*z[:,None,None]+width[:,None,None]*ring
+        wear = b.get("wear",.12 if cuts else .079)
+        faces = None
+        if cuts:
+            # Intersect rays with two sets of joints and the bedding. Abrasion softens the closest cut.
+            axes = np.vstack((np.eye(3),-np.eye(3),norm(normal(size=(cuts,3)))*rand(.85,1.42,(cuts,1))))
+            axes[:5] += normal(0,.16,(5,3))
+            plane = q@axes.T
+            roundness = np.clip(wear,0,1)
+            faces = norm(axes[plane.argmax(2)])*(1-roundness)+q*roundness
+            faces = norm(faces/np.maximum(.0001,[r,r*b.get("oval",1),.5]))
+            q /= np.maximum(.001,plane.max(2,keepdims=True))*(1-roundness)+roundness
+            q[:,:,2] = .5+.5*q[:,:,2]
+        q[:,:,:2] *= r
+        grain = np.sin(q@radial(1.3)*4+q[:,:,2]*3)+.42*np.cos(q[:,:,1]*7-3*q[:,:,2])
+        q *= 1+(min(.055,.14*wear) if cuts else wear)*grain[:,:,None]
+        q[:,:,:2] *= 1+.043*np.sin((q[:,:,2:] if cuts else z[:,None,None])*b.get("layers",0)*6.28)
+        if not cuts: q[:,:,2] -= wear*(1.2*q[:,:,0]+.7*np.maximum(q[:,:,1],0))
         q[:,:,0] += z[:,None]*b.get("lean",0)
         q[:,:,1] *= b.get("oval",1)
         if ribs:=b.get("ribs"): q *= (1+.086*np.cos(np.arange(w)*ribs*2*np.pi/w))[:,None]
         if lay:=b.get("lay"):
             from .sculpt import rotate
             q = q @ rotate(y=lay).T
-        # Fracture along planes, keeping the shared edges of the new faces closed.
-        if b.get("fractures",0):
-            if not isinstance(b["fractures"],int) or b["fractures"]<0: raise ValueError("Give a whole number of fractures, such as 9")
-            for axis in norm(normal(size=(b["fractures"],3))):
-                q -= np.maximum(0,q@axis-.86*np.linalg.norm(axis*[r,r,1]))[:,:,None]*axis
-        if width[-1]: q = np.concatenate((q,q[-1:].mean(1,keepdims=True)+0*ring))
-        if width[0]: q = np.concatenate((q[:1].mean(1,keepdims=True)+0*ring,q))
+            if cuts: faces = faces @ rotate(y=lay).T
+        if cuts: q[:,:,2] -= q[:,:,2].min()
+        if profile and width[-1]: q = np.concatenate((q,q[-1:].mean(1,keepdims=True)+0*ring))
+        if profile and width[0]: q = np.concatenate((q[:1].mean(1,keepdims=True)+0*ring,q))
         q[:,:,2] *= rise
         metal = b.get("metal",0)
-        shell(p[:,None,None]+q,paint,[.88-1.45*metal,metal,max(.25,b.get("grain",1 if metal else .74))],b.get("flat",w<9))
+        shell(p[:,None,None]+q,paint,[.88-1.45*metal,metal,max(.25,b.get("grain",1 if metal else .74))],b.get("flat",w<9),n=None if faces is None or profile else faces[None])
         if chips:=b.get("chips"):
             d = radial(rand(0,6.28,chips))*r*rand(1,1.7,(chips,1))
             shell(d[:,None,None]+q[np.r_[0:len(q)-1:3,-1],::3]*rand(.047,.24,(chips,1,1,1)),paint,[.87,0,.74])
@@ -462,7 +476,7 @@ GROUNDS = {
     "sand":dict(made="sand",relief=.046,wave=.34,pieces=[dict(plant=GRAVEL,density=5,patch=.4)]),
     "shore":dict(made="sand",relief=.052,pieces=[
         dict(plant=dict(like="grass",height=.93,leaf_size=.016,color="#697032",branching=19,litter=0),density=5,patch=.48,shore=[-.08,.15],lean=0),
-        dict(plant=dict(like="boulder",height=.28,body=dict(chips=0)),density=2.4,size=[.23,1.24],patch=1.2,shore=[-.6,.34]),
+        dict(plant=dict(like="boulder",height=.28,body=dict(wear=.69)),density=9,size=[.24,2.3],patch=1.2,shore=[-.6,.34]),
         dict(plant=GRAVEL,density=98,size=[.45,4],patch=.48,shore=[-.28,.26]),
         dict(plant=dict(like="twig",bark="#b89d79"),density=8,size=[1,6],shore=[.07,.16])]),
     "forest floor":dict(made="earth",relief=.129,pieces=[*MOSS["pieces"],
@@ -664,6 +678,13 @@ def surface(ground,layer,eye,detail,weather,water,sun,seed):
     return Instance(settle(mesh),mat,np.zeros(3),np.eye(3),True)
 
 
+def debris(scale,size):
+    # Inverse sampling keeps the tail when either end of the size range moves.
+    a,b = size
+    if not 0<a<=b: raise ValueError("Give two positive sizes, smaller first, such as size=[.1,2]")
+    return (a**-1.45+(b**-1.45-a**-1.45)*(scale-a)/max(1e-9,b-a))**(-1/1.45)
+
+
 def scatter(ground, barriers, radius, *, count=500, slope=(0,60), height=(-1e9,1e9), size=(.8,1.25),
             seed=0, lean=0, clumps=.25, stand=None, density=None, eye=None, detail=1, patch=None,
             damp=None, shade=None, path=None, trail=None, lift=0, sun=None, plot=None, wild=None, edge=None, rows=None):
@@ -718,6 +739,8 @@ def scatter(ground, barriers, radius, *, count=500, slope=(0,60), height=(-1e9,1
     p = a[i]*(1-u)+(b[i]*(1-v)+c[i]*v)*u
     if lift: p[:,2] += lift*dice[:,3]
     stand = stand or {}
+    if stand.get("body",{}).get("fractures"):
+        scale,lean = debris(scale,size),lean or .84
     if stand.get("young"): scale *= np.where(rng.random(len(i))<stand["young"],.44,1.)
     mountain = not hasattr(m,"parcels") and stand.get("shelter",bool(stand) and "body" not in stand) and len(i)>1 and np.ptp(q[:,2])>25
     keep = (p[:,2]>=height[0])&(p[:,2]<=height[1])
@@ -780,6 +803,7 @@ def scatter(ground, barriers, radius, *, count=500, slope=(0,60), height=(-1e9,1
         trampled = np.clip(1.34-distance_to(trail,p[j]),0,1)
         turn[:,2,2] -= .89*trampled
         turn[:,1,2] += trampled*.86
+    if stand.get("body",{}).get("fractures"): p[j,2] -= .15*stand.get("height",3)*scale[j]
     if lean:
         axis = n[i[j]]
         turn = turns(np.cross([0,0,1],axis),lean*np.arccos(np.clip(axis[:,2],-1,1))) @ turn

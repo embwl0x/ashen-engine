@@ -12,7 +12,7 @@ from .world import settle, sampler
 BASE = dict(scale=3600,relief=1850,reach=60000,angle=17,rough=.64,rain=.67,ice=.24,frost=.46,wind=.16,
             rock="#82776b",grass="#838246",wood="#354637",trees=890,forest=dict(like="fir",branching=41,litter=0),snow=1480,rivers=0,forms=[],detail=1,
             underfoot=[dict(plant=GRAVEL,density=18,size=[.4,2.3]),*GROUNDS["meadow"]["pieces"],
-                dict(plant=dict(like="boulder",height=.51,color="#60584f",body=dict(chips=0)),density=1.4,size=[.14,1.32],slope=[13,54]),*GROUNDS["shore"]["pieces"]])
+                dict(plant=dict(like="boulder",height=.51),density=4,size=[.15,3.6],slope=[10,54]),*GROUNDS["shore"]["pieces"]])
 TROUGH = dict(path=[[500,-100000],[-430,-2900],[0,0],[230,1450],[-810,4250],[-3450,6650]],radius=2700,
               profile=[[0,0],[.05,.001],[.16,.023],[.4,.29],[.76,.78],[1,1]],mix=True,bend=.35)
 LANDS = {k:BASE|v for k,v in {
@@ -80,14 +80,15 @@ def drain(z):
 class Land(Figure):
     @lru_cache(maxsize=48)
     def grove(self,index,route):
-        from .grow import plant
+        from .grow import plant, debris
         from .swarm import Swarm, turns
         from scipy.spatial import cKDTree
         rng = np.random.default_rng(self.seed+index)
         piece = self.plants[index]
         if not isinstance(piece,dict) or "plant" not in piece: piece = dict(plant=piece)
         tree = plant(piece["plant"],seed=self.seed)
-        h = tree.rule[2].get("height",3)
+        spec = tree.rule[2]
+        h = spec.get("height",3)
         # Sample concentric strips along the flight. A bend can overlap itself, so only
         # the nearest station plants a given foot. Halve the rate in each dimension.
         density = piece.get("density",.024 if not index else .63/h**2)
@@ -127,15 +128,39 @@ class Land(Figure):
         patch = habitat(p,piece.get("patch",None if index else 2*h),self.seed+index,self.trail,None,piece.get("damp"),wet,None,None,.68)
         keep &= rng.random(len(p))<high*patch*(1+.59*wet)
         scale = rng.uniform(*piece.get("size",[.55,1.32]),len(p))*(.44+.56*high)
-        if tree.rule[2].get("fill"):
+        yaw = rng.uniform(0,6.28,keep.sum())
+        turn = turns([0,0,1],yaw)
+        if spec.get("fill"):
             scale = np.column_stack((scale,scale,scale))
             scale[:,:2] *= np.clip(cKDTree(route).query(p)[0][:,None]/(pitch*self.lens*18),1,2.6)
             if self.trail: scale[:,2] *= np.clip(distance_to(self.trail,p)-.35,.12,1)
-        elif "body" in tree.rule[2]:
-            scale *= .65+np.clip(grade*.022,0,.74)
-            p[:,2] -= h*scale*.31
-        many = Swarm(tree,p[keep],turns([0,0,1],rng.uniform(0,6.28,keep.sum())),scale[keep],
-                     color=rng.uniform(.62,1.16,(keep.sum(),1))*np.ones(3))
+        elif spec.get("body",{}).get("fractures"):
+            # The largest fragments roll furthest. Three feet give a resting plane even across a crease.
+            scale = debris(scale,piece.get("size",[.55,1.32]))*(1.2-.012*grade).clip(.46,1.2)
+            scale *= np.clip(.86+.12*site["flow"],.86,1.08)
+            # Large rocks displace smaller ones. Small chips can still lodge between them.
+            j = np.flatnonzero(keep)
+            if len(j)>1:
+                radius = .58*h*spec.get("spread",.56)*scale
+                d,k = cKDTree(p[j]).query(p[j],k=min(len(j),9))
+                near = j[k[:,1:]]
+                keep[j] &= ~((radius[near]>radius[j,None])&(d[:,1:]<radius[near]+radius[j,None])).any(1)
+                turn,yaw = turn[keep[j]],yaw[keep[j]]
+            if "shore" in piece:
+                yaw = np.arctan2(*site["normal"][keep,1::-1].T)+1.57+.31*np.sin(yaw)
+                turn = turns([0,0,1],yaw)
+            foot = p[keep]
+            a = yaw[:,None]+np.arange(3)*2.0944
+            r = (.37*tree.radius*scale[keep])[:,None]
+            x,y = foot[:,0:1]+r*np.cos(a),foot[:,1:2]+r*np.sin(a)
+            z = sampler(self.axes,x,y)[0](self.positions[:,2])
+            q = xyz(x,y,z)-foot[:,None]
+            axis = norm(np.cross(q[:,1]-q[:,0],q[:,2]-q[:,0]))
+            turn = turns(np.cross([0,0,1],axis),np.arccos(axis[:,2].clip(-1,1))) @ turn
+            p[keep,2] = np.minimum(foot[:,2],z.mean(1))-h*scale[keep]*(.09+.32*site["soil"][keep])
+        tint = rng.uniform(.62,1.16,keep.sum())
+        if spec.get("body",{}).get("fractures"): tint *= 1-.51*wet[keep]
+        many = Swarm(tree,p[keep],turn,scale[keep],color=tint[:,None]*np.ones(3))
         many.ids,many.view = np.arange(many.count),{}
         many.nearest = cKDTree(route).query(p[keep]+many.records[:,2:12:4]*h*.5)[0]
         return many
