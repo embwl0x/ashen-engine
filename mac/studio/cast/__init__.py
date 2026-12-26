@@ -153,7 +153,9 @@ def dressed(value,index,base,dyes,rng,seed):
     dyes[3] = int.from_bytes((255*np.clip(w["hair"]["tone"],0,1)**(1/2.2)).astype("u1").tobytes(),"big")
     wear = w["wear"]
     w["wear"] = [garment(g) for g in (wear if isinstance(wear,list) else [wear])]
-    if not any("length" in g and "span" not in g and g.get("top",140)>=135 for g in w["wear"]): w["wear"].insert(0,PATTERN["tee"])
+    # What hangs open is worn over something, unless it says it is worn bare.
+    tops = [g for g in w["wear"] if "length" in g and "span" not in g and g.get("top",140)>=135]
+    if not any(g.get("bare") or g.get("opening",0)<2.5 for g in tops): w["wear"].insert(0,PATTERN["tee"]|(dict(color="#d9d4c8") if tops else {}))
     if not any("legs" in g or not g.get("opening") and "span" not in g and "panels" not in g and g.get("top",140)-g.get("length",0)<75 for g in w["wear"]): w["wear"].append(PATTERN["jeans"])
     w["wear"].extend(garment(g) for g in w.pop("carry",[]))
     if not any("shoe" in g for g in w["wear"]): w["wear"].append(PATTERN["shoes"])
@@ -400,22 +402,24 @@ def posed(style,move,pace,j,head,seed,shared):
             A = np.array([rotate(*(np.array(g["swing"])*np.sin(a+np.radians(g.get("phase",0))))) for a in np.arange(keys)*2*np.pi/keys])
             extra.append(np.dstack((A,at-A@at)))
     transforms = np.concatenate((transforms,np.stack(extra,1)),1).astype("f4")
-    v,t,panels,hair,play,place,bodyids,throat,screen = tailor(person,b,j,head,BONES)
+    v,t,panels,hair,play,place,bodyids,throat,screen,crown = tailor(person,b,j,head,BONES)
     p,n = carried(b,v,transforms)
     for a,f in enumerate(frames):
         p[a,:len(bodyids)],n[a,:len(bodyids)] = f.points[bodyids],f.normals[bodyids]
     if panels:
         wind = np.array(w.get("wind",[0,0]))+[0,step/period]
         if actions:
-            parts = [drape.stretch(b,v,panels,frames.__getitem__,lambda bodies,ids:carried(b,v[ids],turned(b,bodies)),lambda i:wind,k,keys-1)
+            parts = [drape.stretch(b,v,panels,crown,frames.__getitem__,lambda bodies,ids:carried(b,v[ids],turned(b,bodies)),lambda i:wind,k,keys-1)
                      for k in range(max(1,-(-(keys-1)//drape.LONG)))]
             layers = [(one[0][0],np.concatenate([q[1][k>0:] for k,q in enumerate(one)])) for one in zip(*parts)]
         else:
             bodies = drape.dressing(b,frames[0],7)
             way = carried(b,v,turned(b,bodies))
-            layers = drape.dress(b,v,panels,bodies+frames,lambda ids:[np.concatenate((x[:,ids],y[:,ids])) for x,y in zip(way,(p,n))],
+            layers = drape.dress(b,v,panels,crown,bodies+frames,lambda ids:[np.concatenate((x[:,ids],y[:,ids])) for x,y in zip(way,(p,n))],
                                  np.arange(keys+1)*period/keys,wind,True,7)
-        for one,film,*_ in layers: drape.trimmed(one,v)(film,p,n)
+        for one,film,*_ in layers:
+            own,lie = drape.trimmed(one,v)
+            p[:,own],n[:,own] = lie(film,n[:,own[:film.shape[1]]])
     close = neckline(b,bodyids,t,throat,height)
     close(p,n)
     if j and panels:

@@ -93,30 +93,12 @@ CALL pull(SHEET) {
 }
 
 CALL touch(SHEET) {
-    int m=load[3][1], N=tick[0][2], s=at[i];
+    int n=load[3][0], m=load[3][1], N=tick[0][2];
     float u=float(tick[1][2])/float(tick[1][3]);
     device const float4 *A=skin+2*m*tick[1][0], *B=skin+2*m*tick[1][1];
-    float4 q=state[N+i], old=state[tick[0][1]+i], normal=q*0.f, moved=normal;
-    float sum=0, depth=0, best=1.e9f;
-    int close=s;
-    for (int j=-1;j<8;++j) {
-        int k=j<0 ? s : ring[8*s+j];
-        if (k<0) break;
-        float4 d=q-A[2*k]-(B[2*k]-A[2*k])*u;
-        float r=dot3(d,d), w=1/((r+4.e-5f)*(r+4.e-5f));
-        if (r<best) { best=r; close=k; }
-        float4 up=A[2*k+1]+(B[2*k+1]-A[2*k+1])*u;
-        sum+=w;
-        depth+=w*dot3(d,up);
-        normal+=up*w;
-        moved+=(B[2*k]-A[2*k])*w;
-    }
-    at[i]=close;
-    normal[3]=0;
-    normal/=sqrt(dot3(normal,normal)+1.e-14f);
-    depth=load[2][0]-depth/sum;
+    float4 q=state[N+i], old=state[tick[0][1]+i];
     // The waistband is a ring that sits on the hips. It gives a little when the seat is under strain.
-    float4 stay=home[int(load[3][0])*tick[1][0]+i], next=home[int(load[3][0])*tick[1][1]+i];
+    float4 stay=home[n*tick[1][0]+i], next=home[n*tick[1][1]+i];
     float hold=stay[3];
     if (hold>0) { stay+=(next-stay)*u; stay=(stay-q)*hold; stay[3]=0; q+=stay; }
     if (tick[2][0]>=0) {
@@ -126,9 +108,31 @@ CALL touch(SHEET) {
         stay[3]=0;
         q+=stay;
     }
-    // Flesh gives way a little, and nothing is thrown out at once.
-    depth=min(depth*.3f,1.5e-3f);
-    if (depth>0) {
+    // It follows the body and what is worn on it, and the head on its own, which a raised shoulder comes close to.
+    for (int side=0;side<2;++side) {
+        int s=at[3*n*side+i], close=s;
+        if (s<0) break;
+        float4 normal=q*0.f, moved=normal;
+        float sum=0, depth=0, best=1.e9f;
+        for (int j=-1;j<8;++j) {
+            int k=j<0 ? s : ring[8*s+j];
+            if (k<0) break;
+            float4 d=q-A[2*k]-(B[2*k]-A[2*k])*u;
+            float r=dot3(d,d), w=1/((r+4.e-5f)*(r+4.e-5f));
+            if (r<best) { best=r; close=k; }
+            float4 up=A[2*k+1]+(B[2*k+1]-A[2*k+1])*u;
+            sum+=w;
+            depth+=w*dot3(d,up);
+            normal+=up*w;
+            moved+=(B[2*k]-A[2*k])*w;
+        }
+        at[3*n*side+i]=close;
+        if (best>1.6e-3f) continue;
+        normal[3]=0;
+        normal/=sqrt(dot3(normal,normal)+1.e-14f);
+        // Flesh gives way a little, and nothing is thrown out at once.
+        depth=min((load[2][0]-depth/sum)*.3f,1.5e-3f);
+        if (depth<=0) continue;
         q+=normal*depth;
         float4 slide=q-old-moved/(sum*float(tick[1][3]));
         slide[3]=0;

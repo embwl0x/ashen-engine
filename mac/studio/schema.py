@@ -611,6 +611,7 @@ GARMENT = {"anyOf":[WORD,record({
     "press":{**CM,"description":"Depth in cm a strap presses into the cloth below it. Try 0.5."},
     "gathers":{**several(UNIT),"description":"Where spare thread folds, in fractions down from the top. Try [0.5,0.9] for the knee and ankle."},
     "hang":{**UNIT,"description":"Least fraction of the width above to keep below."},
+    "bare":{"type":"boolean","description":"Wear an open jacket or coat with nothing under it. Otherwise it goes over a tee."},
     "panels":{**several(CLOTH_PANEL),"description":"Give a panel a path in cm or wrap it around joints. Pair edges with the same name in sew."},
     "like":WORD,"color":WORD,"made":{"anyOf":[WORD,INVENT,record(dict(like=WORD,weight={"type":"number","minimum":0},stiff=UNIT,stretch=UNIT,friction={**UNIT,"description":"Grip on skin or the layer beneath, from 0 to 1. Defaults to 0.48."},lining=UNIT,shine=UNIT,rib=UNIT,wear={**UNIT,"description":"Fading at edges and over joints."},weave=POSITIVE,thickness=CM,colors=INVENT["properties"]["colors"],scale=INVENT["properties"]["scale"],veins=UNIT))],"description":"A fabric or its fields."},
     **{k:CM for k in "top length legs shoe sleeve neck ease flare opening side hem seams collar folds belt stripes trim heel sole radius grip brim pleats".split()},

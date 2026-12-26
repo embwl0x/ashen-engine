@@ -2,7 +2,7 @@
 from functools import partial
 
 import numpy as np
-from scipy.ndimage import gaussian_filter1d
+from scipy.ndimage import gaussian_filter1d, maximum_filter1d
 from scipy.spatial import cKDTree
 from scipy.ndimage import gaussian_filter
 from scipy.sparse import csr_matrix
@@ -73,7 +73,7 @@ def closed(tuck,band,blend,mean,tri,p,n):
 
 
 def tailor(w,b,j,head,names):
-    from ..head import face
+    from ..head import cut as traced, face
     from ..hair import comb
     wear,skin = [dict(g,_layer=i) for i,g in enumerate(sorted(w["wear"],key=lambda g:"legs" not in g))],w["skin"]
     m = dict(human.MEASURES,male=w["male"],build=w["build"],waist=w["waist"],
@@ -535,6 +535,7 @@ def tailor(w,b,j,head,names):
             below = np.concatenate([x for part,x in laid if part==0])
             tip[:,2] = np.maximum(tip[:,2],.35*scale+(below[:,2]-((below[:,:2]-tip[:,None,:2])**2).sum(2)/scale).max(1))
             leaf = [line-outward*.1*scale,(line+stand)*.5-outward*.05*scale,stand,fold,fold*.6+tip*.4+outward*.15*scale,tip]
+            laid.append((0,np.concatenate(leaf[2:])))
             patch(np.stack(leaf),c,None,shade=.98,out=(outward*(np.arange(len(leaf))>2)[:,None,None]).reshape(-1,3))
             cord(tip,.06,c,None)
             for k in (0,-1): cord(np.stack(leaf)[2:,k],.06,c,None)
@@ -696,6 +697,13 @@ def tailor(w,b,j,head,names):
             p = PchipInterpolator(distance,p)(np.linspace(0,distance[-1],max(4,round(distance[-1]/pitch)+1)))
             a = np.arctan2(p[:,:,0],.8-p[:,:,1])%(2*np.pi)
         p = attach(p)
+        if q.get("on")=="neck" and q.get("folds"):
+            # It is wound around the neck over what is worn there. The first turn stays there, the others fall.
+            cloud = np.concatenate((points[core|arms],*[x for k,x in laid if k==0]))
+            cloud = cloud[cloud[:,2]>p[:,:,2].min()-5]
+            d = ((p[:,:,None,:2]-cloud[:,:2])**2).sum(3)
+            up = ((cloud[:,2]-2*d).max(2)+.8-p[:,:,2]).max(0).clip(0)
+            p[:,:,2] += gaussian_filter1d(maximum_filter1d(up[1:],9,mode="wrap"),2,mode="wrap")[np.arange(len(up))-1]
         for panel in ([p,p[:,::-1]*[-1,1,1]] if q.get("mirror") else [p]):
             if folds:=q.get("folds"): make(q|dict(gathers=np.linspace(.8,.2,int(np.ceil(folds)))),panel,None,a,np.linspace(1,0,len(p)),not gap,bone)
             else: fabric(panel,bone,q,a)
@@ -733,6 +741,11 @@ def tailor(w,b,j,head,names):
         add(p,t,c,skull,k,uv,n)
     play = face(w,m,head,portrait)
     hair = comb(w,m,head)
+    # What cloth meets of the head and the neck is the same from near and far.
+    take,t = traced(2,False)
+    p = m["_vault"][np.minimum(take,len(m["_vault"])-1)]-[0,0,human.EYES]
+    some = (take<len(m["_vault"]))&(p[:,2]-.32*p[:,1]>-14)
+    crown = ((p*reach+home)[some]*.01,clay.normals(p,t)[some])
     if hair is not None and head>=2:
         # Far away the hair is part of the figure. Everybody with this cut shares it and brings a dye.
         c = hair.surface[:,:3]
@@ -837,7 +850,7 @@ def tailor(w,b,j,head,names):
     else:
         v[bare,12] = -1
         v[v[:,12]==-10,12] = -4.22
-    return v,np.concatenate(tri).astype("u4"),panels,hair,play,np.r_[(home-[0,0,human.EYES*reach])*.01,reach,start,portrait_end],ids,(throat,under[ids]*.01),screen
+    return v,np.concatenate(tri).astype("u4"),panels,hair,play,np.r_[(home-[0,0,human.EYES*reach])*.01,reach,start,portrait_end],ids,(throat,under[ids]*.01),screen,crown
 
 
 def sample(p,offset,y,x):

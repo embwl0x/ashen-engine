@@ -330,7 +330,7 @@ def costume(key,style,color):
     b = once(player,key)
     opts = json.loads(style)
     locks = opts.get("locks",0)
-    dye,height,(v,t,panels,hair,play,place,ids,throat,_) = once(sewn,key,style,color)
+    dye,height,(v,t,panels,hair,play,place,ids,throat,_,crown) = once(sewn,key,style,color)
     close = neckline(b,ids,t,throat,height)
     ink = v[:,[6,7,8,10,11,12]].copy()
     # A single figure uses the iris and hair finishes directly, without the crowd instance tags.
@@ -358,7 +358,7 @@ def costume(key,style,color):
         return np.einsum("ijk,ik->ij",spin,offset[some])+at,np.einsum("ijk,ik->ij",spin,n0[some])
     layers = {}
     for panel in panels: layers.setdefault(panel[2]["_layer"],[]).append(panel)
-    layers = [(np.concatenate([np.arange(a,z) for a,z,*_ in parts]),trimmed(parts,v)) for _,parts in sorted(layers.items())]
+    layers = [(sum(z-a for a,z,*_ in parts),*trimmed(parts,v)) for _,parts in sorted(layers.items())]
     hem = next((np.arange(a,last) for a,_,panel,*_,last in panels if "length" in panel and panel.get("flare")),()) if opts.get("coat") else ()
     home = place[:3]+[0,0,.01*EYES*place[3]]-b.joints["head"]
     if hair:
@@ -376,8 +376,9 @@ def costume(key,style,color):
         delta,dn = play(tick,0,actor)
         pos,n = carry(p)
         n[:len(ids)] = p.normals[ids]
-        for (some,lie),off in zip(layers,settled(past,tick,key,style,color) if past and panels else ()):
-            lie((pos[some]+np.einsum("ijk,ik->ij",p.frames[limb[some]],off))[None],pos[None],n[None])
+        for (many,own,lie),off in zip(layers,settled(past,tick,key,style,color) if past and panels else ()):
+            some = own[:many]
+            pos[own],n[own] = (q[0] for q in lie((pos[some]+np.einsum("ijk,ik->ij",p.frames[limb[some]],off))[None],n[None,some]))
         close(pos[None],n[None])
         start = int(place[4])
         pos[start:start+len(delta)] += delta@R.T*(.01*place[3])
@@ -394,7 +395,7 @@ def costume(key,style,color):
         if hair and locks: mesh.marks["hair_tip"] = tips[tips[:,2].argmin()]
         if woven: mesh.alive = 21
         return mesh,eyes
-    return draw,home,(v,panels,carry,limb,layers)
+    return draw,home,(v,panels,crown,carry,limb,layers)
 
 
 class Shown:
@@ -439,7 +440,7 @@ def hung(past,k,key,style,color):
     first,end = k*LONG,min(last,(k+1)*LONG)
     early = max(0,first-OVER)
     seen = [q[who] if who in q else None for q in every(partial(glimpse,shown,None if shown.together else who),range(early,end+1))]
-    b,(_,_,(v,panels,carry,limb,layers)) = once(player,key),once(costume,key,style,color)
+    b,(_,_,(v,panels,crown,carry,limb,layers)) = once(player,key),once(costume,key,style,color)
     # Somebody who comes later or leaves sooner stands as he was first or last seen.
     known = [i for i,q in enumerate(seen) if q]
     seen = [seen[min(known,key=lambda j:abs(i-j))] for i in range(len(seen))]
@@ -456,9 +457,10 @@ def hung(past,k,key,style,color):
         p.joints = {k:turn@x+place for k,x in p.joints.items()}
         return p
     def carried(bodies,ids): return map(np.stack,zip(*(carry(p,ids) for p in bodies)))
-    fell = stretch(b,v,panels,stood,carried,lambda ids:np.array([seen[i-early][3] for i in ids]),k,last)
+    fell = stretch(b,v,panels,crown,stood,carried,lambda ids:np.array([seen[i-early][3] for i in ids]),k,last)
     kept,size = {},[]
-    for n,((ids,_),(_,film,_)) in enumerate(zip(layers,fell)):
+    for n,((many,own,_),(_,film,_)) in enumerate(zip(layers,fell)):
+        ids = own[:many]
         off = np.empty(film.shape,"f4")
         for i,x in enumerate(film):
             p = stood(first+i)
