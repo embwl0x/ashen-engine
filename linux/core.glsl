@@ -1602,7 +1602,7 @@ void main() {
     direct += emission * base + aglow;
 #if ASHEN_NATURE
     if (natOcean) direct += natureCrestLight(light, v, emitter.energy, lit, natFoam, natCrest);
-    bool water = natOcean ? (natFoam < .35) : (abs(roughness - .55) < 1e-4 || abs(roughness - .7) < 1e-4);
+    bool water = natOcean ? true : (abs(roughness - .55) < 1e-4 || abs(roughness - .7) < 1e-4);
 #else
     bool water = abs(roughness - .55) < 1e-4 || abs(roughness - .7) < 1e-4; // a mirror nobody called rough or smooth
 #endif
