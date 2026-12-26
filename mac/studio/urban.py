@@ -839,7 +839,7 @@ def tree(settings):
     rule = dict(settings) if isinstance(settings,dict) else dict(kind=settings) if isinstance(settings,str) else {}
     if "like" in rule: rule["kind"] = rule.pop("like")
     defaults = dict(height=7,seed=91)
-    if settings is True: defaults.update(kind="birch",branching=6,spread=.25,leaf_size=.018)
+    if settings is True: defaults["kind"] = "avenue"
     return plant(**{**defaults,**rule})
 
 

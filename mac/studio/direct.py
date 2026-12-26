@@ -279,7 +279,7 @@ class Stage:
     ring = partialmethod(add, "ring")
 
     def land(self, kind="alps", *, name="land", **fields):
-        """Raise a range. Describe alps, coast or brook for a row.
+        """Raise a range. Describe alps, coast, brook or falls for a row.
         Try {"like":"alps","snow":950} or scale=3600, relief=1800, angle=30 in metres and degrees.
         Give forms=[dict(at=[0,3500],height=1700,radius=2500)] or path of XY points.
         Profile pairs give distance in radii and height in shares. With mix=True blend from height to the old surface.
@@ -309,6 +309,8 @@ class Stage:
         Change seed for another individual, age from 0 to 1 to grow it, season from 0 to 1 through hex colors.
         Set whorl and divergence on a row or level. Try whorl=2 for opposite leaves or whorl=1, divergence=180 for two rows.
         Sprays count buds, heads is the share of grass with seed heads. Try flare=1, loss=.1 or hang=.3.
+        For a clear trunk try avenue. On a level use crown=True to count length from the lowest branch, blade=.28 for short needles.
+        Try {"height":.6,"spread":1.3,"body":{"fractures":9,"wear":.4}} for a broken stone. Wear rounds it from 0 to 1.
         Use s.light(wind=(2,1)) to stir the branches, leaves and shadows.
         Takes scale, rot, tag and shadow like s.add."""
         from .grow import plant
@@ -347,7 +349,7 @@ class Stage:
         Each takes made, relief and pieces like {"plant":"fern","density":2,"shore":[0.1,0.6]}. Density is per square metre. Shore is metres above s.water().
         Try farmland after s.city(town="hill") or {"fields":60,"crops":["#997938","#647432"]}.
         Fields and furrow are metres. Pieces take plot and wild ranges in 0 to 1, edge in metres and rows=True for furrows.
-        A path with points in XY and width in metres wears a trail. Raise detail for finer relief and more distant pieces."""
+        Try scree for broken stone. A path with points in XY and width in metres wears a trail. Raise detail for finer relief and more distant pieces."""
         from .grow import row,GROUNDS
         spec = row(kind,GROUNDS)
         if detail is not None: spec["detail"] = detail

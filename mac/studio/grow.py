@@ -27,7 +27,7 @@ def solid(height,spread,color,cut=10,**body):
 
 
 SPIRE = dict(stem=dict(wander=.005,sides=8),limb=dict(steps=4,sides=4,bend=.04,wander=.034),
-             twig=dict(light=.06,angle=51,steps=2,radius=.0012,through=.64,width=.067,veins=0),whorl=8,leaf="needle",evergreen=1)
+             twig=dict(light=.06,blade=.28,angle=51,steps=2,radius=.0012,through=.64,width=.067,veins=0),whorl=8,leaf="needle",evergreen=1)
 KINDS = {
     "spruce":tree(21,.014,.19,96,"#314d40",.013,.083,.085,angle=99,**SPIRE),
     "bamboo":tree(7,.009,.16,19,"#789534",.024,.51,.09,angle=37,bark="#97a345",evergreen=1,
@@ -35,6 +35,8 @@ KINDS = {
     "cactus":dict(height=4,trunk=.079,color="#72934e",bark="#72934e",grain=.35,levels=[
         dict(steps=18,sides=19,wander=.003,taper=[1,1.1,1.2,1.18,1,0]),
         dict(count=5,at=[.22,.61],length=.28,angle=85,light=1.4,radius=.059,sides=14,steps=14,taper=[.93,1,1,1,1,1,.97,0])]),
+    "avenue":tree(7,.022,.39,25,"#577538",.024,.41,.17,length=[.59,.92,.96,.68,.08],angle=[78,67,49,34],
+                bark="#675348",spacing=.32,grain=.85,forks=17,sprays=12,limb=dict(loss=.045,light=.12,crown=True),twig=dict(light=.24)),
     "oak":tree(10,.024,.72,21,"#506631",.024,.22,.21,length=[.66,.81,.71,.48,.08],angle=[68,65,59,51],sprays=15,forks=23,
                bark="#49372b",grain=.84,spacing=.27,leaf="lobed"),
     "beech":tree(15,.022,.43,26,"#577036",.017,.19,.17,sprays=19,forks=21,angle=[66,59,42],bark="#857e72",leaf="round",
@@ -67,9 +69,9 @@ KINDS = {
     "coin":solid(.0022,5,"#bd8437",32,profile=[[-.3,0],[-.3,1],[1,1],[1,.91],[.7,.88],[.7,.58],[.93,.53],[.93,.41],[.73,.36],[.73,0]],metal=.42,wear=.002,grain=.4),
     "shell":solid(.014,1.6,"#f0d4af",42,profile=[[-.1,1],[.45,.87],[.85,.56],[1,0]],ribs=14,lean=.74,wear=.013,grain=.39),
     "bone":solid(.026,1,"#ddc9a5",12,profile=[[-.4,.02],[-.1,.87],[.6,.93],[1,.48],[4,.4],[4.6,.91],[5.4,.88],[5.7,0]],lay=90,wear=.028,grain=.39),
-    "boulder":solid(1,.78,"#79746b",20,chips=11,fractures=12),
-    "slab":solid(.42,2.4,"#827865",18,layers=5),
-    "cliff":solid(9,.65,"#77695a",24,layers=11),
+    "boulder":solid(1,.78,"#79746b",24,fractures=9,wear=.12,oval=.76),
+    "slab":solid(.42,2.4,"#827865",20,layers=5,fractures=5,wear=.04),
+    "cliff":solid(9,.65,"#77695a",36,layers=11,fractures=8,wear=.06),
     "crystal":solid(1.4,.22,"#70b7ce",6,profile=[[-.2,1],[.73,1],[1,0]],wear=.03,lean=.24,metal=.41)}
 
 KINDS.update(shrub=KINDS["bush"],flower=KINDS["flowers"])
@@ -113,6 +115,8 @@ def season(value):
 
 def plant(kind="oak", *, seed=0, age=1, **fields):
     spec = row(kind,KINDS) | {k:v for k,v in fields.items() if v is not None}
+    if (body:=spec.get("body")) is not None and "profile" not in body:
+        spec["body"] = dict(fractures=8,wear=.12)|body
     return growing(grown(json.dumps(spec),seed),age)
 
 
@@ -147,7 +151,7 @@ def grown(key,seed):
     if h<=0 or branches<1: raise ValueError("Give positive height and branching")
     rng = np.random.default_rng(seed)
     rand,normal = rng.uniform,rng.normal
-    bark,green = pigment(get("bark","#604635")),pigment(get("color","#617636"))
+    bark,green = pigment(get("bark","#604635")),pigment(get("color","#81776a" if "body" in spec else "#617636"))
     weather = get("weather",SEASONS["summer"])
     bud,fall,snow,wet = (weather[k] for k in ("bud","fall","snow","wet"))
     change = 1-get("evergreen",0)
@@ -210,35 +214,47 @@ def grown(key,seed):
         w = b.get("cut",16)
         if not isinstance(w,int) or w<3: raise ValueError("Give a solid at least three sides, such as cut=6")
         profile = b.get("profile")
-        if 2*w*(len(profile) if profile else 14)*(len(p)+b.get("chips",0))>ROOM:
-            raise ValueError(f"Keep the solid within {ROOM} working triangles. Reduce cut, chips or the number of profile points")
+        cuts = b.get("fractures",0)
+        if not isinstance(cuts,int) or cuts<0: raise ValueError("Give a whole number of fractures, such as 9")
+        rows = len(profile) if profile else max(9,w//2+1)
+        if w*rows*(2*(len(p)+b.get("chips",0))+cuts)>ROOM:
+            raise ValueError(f"Keep the solid within {ROOM} working faces. Reduce cut, fractures, chips or profile points")
         ring = radial(np.arange(w)*2*np.pi/w)
         if profile: z,width = np.array(profile).T
         else:
-            z = np.linspace(-.81,1,14)
-            width = (1-z*z)**.41
-            ring /= np.linalg.norm(ring,ord=2.7,axis=1,keepdims=True)
-        q = up*z[:,None,None]+r*width[:,None,None]*ring
-        wear = b.get("wear",.079)
-        q *= 1+wear*(np.sin(q@radial(1.3)*4+q[:,:,2]*3)+.42*np.cos(q[:,:,1]*7-3*q[:,:,2]))[:,:,None]
-        q[:,:,:2] *= 1+.043*np.sin(z*b.get("layers",0)*6.28)[:,None,None]
-        q[:,:,2] -= wear*(1.2*q[:,:,0]+.7*np.maximum(q[:,:,1],0))
+            a = np.linspace(-np.pi/2,np.pi/2,rows)
+            z,width = np.sin(a),np.cos(a)
+        q = up*z[:,None,None]+width[:,None,None]*ring
+        wear = b.get("wear",.12 if cuts else .079)
+        faces = None
+        if cuts:
+            # Intersect rays with two sets of joints and the bedding. Abrasion softens the closest cut.
+            axes = np.vstack((np.eye(3),-np.eye(3),norm(normal(size=(cuts,3)))*rand(.85,1.42,(cuts,1))))
+            axes[:5] += normal(0,.16,(5,3))
+            plane = q@axes.T
+            roundness = np.clip(wear,0,1)
+            faces = norm(axes[plane.argmax(2)])*(1-roundness)+q*roundness
+            faces = norm(faces/np.maximum(.0001,[r,r*b.get("oval",1),.5]))
+            q /= np.maximum(.001,plane.max(2,keepdims=True))*(1-roundness)+roundness
+            q[:,:,2] = .5+.5*q[:,:,2]
+        q[:,:,:2] *= r
+        grain = np.sin(q@radial(1.3)*4+q[:,:,2]*3)+.42*np.cos(q[:,:,1]*7-3*q[:,:,2])
+        q *= 1+(min(.055,.14*wear) if cuts else wear)*grain[:,:,None]
+        q[:,:,:2] *= 1+.043*np.sin((q[:,:,2:] if cuts else z[:,None,None])*b.get("layers",0)*6.28)
+        if not cuts: q[:,:,2] -= wear*(1.2*q[:,:,0]+.7*np.maximum(q[:,:,1],0))
         q[:,:,0] += z[:,None]*b.get("lean",0)
         q[:,:,1] *= b.get("oval",1)
         if ribs:=b.get("ribs"): q *= (1+.086*np.cos(np.arange(w)*ribs*2*np.pi/w))[:,None]
         if lay:=b.get("lay"):
             from .sculpt import rotate
             q = q @ rotate(y=lay).T
-        # Fracture along planes, keeping the shared edges of the new faces closed.
-        if b.get("fractures",0):
-            if not isinstance(b["fractures"],int) or b["fractures"]<0: raise ValueError("Give a whole number of fractures, such as 9")
-            for axis in norm(normal(size=(b["fractures"],3))):
-                q -= np.maximum(0,q@axis-.86*np.linalg.norm(axis*[r,r,1]))[:,:,None]*axis
-        if width[-1]: q = np.concatenate((q,q[-1:].mean(1,keepdims=True)+0*ring))
-        if width[0]: q = np.concatenate((q[:1].mean(1,keepdims=True)+0*ring,q))
+            if cuts: faces = faces @ rotate(y=lay).T
+        if cuts: q[:,:,2] -= q[:,:,2].min()
+        if profile and width[-1]: q = np.concatenate((q,q[-1:].mean(1,keepdims=True)+0*ring))
+        if profile and width[0]: q = np.concatenate((q[:1].mean(1,keepdims=True)+0*ring,q))
         q[:,:,2] *= rise
         metal = b.get("metal",0)
-        shell(p[:,None,None]+q,paint,[.88-1.45*metal,metal,max(.25,b.get("grain",1 if metal else .74))],b.get("flat",w<9))
+        shell(p[:,None,None]+q,paint,[.88-1.45*metal,metal,max(.25,b.get("grain",1 if metal else .74))],b.get("flat",w<9),n=None if faces is None or profile else faces[None])
         if chips:=b.get("chips"):
             d = radial(rand(0,6.28,chips))*r*rand(1,1.7,(chips,1))
             shell(d[:,None,None]+q[np.r_[0:len(q)-1:3,-1],::3]*rand(.047,.24,(chips,1,1,1)),paint,[.87,0,.74])
@@ -279,14 +295,14 @@ def grown(key,seed):
         angle = np.radians(curve(l("angle",55 if parent>=0 else 0),along))
         if l("reach"): angle = angle+normal(0,.16,(m,1))
         direction = np.sin(angle)*out+np.cos(angle)*axis
-        length = curve(l("length",1 if parent<0 else .33),u if l("reach") else along)
+        length = curve(l("length",1 if parent<0 else .33),u if l("reach") and not l("crown") else along)
         if l("reach"): length = length*spread/np.maximum(.35,np.sin(angle))
         if l("shorten"): length = length*(.34+.66*(1-p[:,2:].clip(0,1))**.52)
         vary = l("vary",.27 if m>1 else 0)
         length = length*rand(1-vary,1+.67*vary,(m,1))
         alive = live[parent][j] if parent>=0 else np.ones(m,bool)
         if l("loss"): alive &= rng.random(m)>l("loss")*(1-u[:,0])
-        length[~alive] *= rand(.07,.32,(sum(~alive),1))
+        length[~alive] *= rand(.13,.83,(sum(~alive),1))**2
         live.append(alive)
         t = np.linspace(0,1,steps+1)[None,:,None]
         gravity = l("gravity",get("droop",0) if main else 0)
@@ -333,11 +349,19 @@ def grown(key,seed):
             n = np.cross(y,axis)[:,:,None]*np.cos(a)[:,None]+y[:,:,None]*np.sin(a)[:,None]
             q = path[:,:,None]+n*radius[:,:,None,None]*rand(.92,1.08,(m,1,sides,1))
             if flare:=l("flare"):
-                # The buttresses are folds of the trunk. Sink the last ring below the soil.
-                foot = np.exp(-t[:,:,None]/max(.001,1.34*trunk))
-                ridge = (.5+.5*np.sin((6*a+1.4*np.sin(3*a))[:,None]+foot))**2
-                q += flare*foot*trunk*(n*(.35+2.4*ridge)-up*.63)
-                if steps>1: q[:,1] += flare*trunk*ridge[:,0]*(n[:,1]*.97-up*.34)
+                foot = flare*np.exp(-t[:,:,None]/max(.001,trunk))
+                q += foot*trunk*(n*.42-up*.51)
+                # Each root narrows as it turns away from the trunk and dives into the soil.
+                if not index and m==1:
+                    walk = np.random.default_rng(seed)
+                    k = np.arange(max(3,sides//2))
+                    u_ = np.linspace(0,1,8)[None,:]
+                    heading = k[:,None]*2.4+walk.normal(0,.22,(len(k),8)).cumsum(1)
+                    run = np.cumsum(radial(heading)*walk.uniform(.37,.87,(len(k),1,1)),1)
+                    center = run+up*(1.24*np.exp(-u_*6)-.24*u_)[:,:,None]
+                    angle = np.arange(6)*np.pi/3
+                    rim = np.cross(radial(heading),up)[:,:,None]*np.cos(angle)[:,None]+up*np.sin(angle)[:,None]
+                    shell(path[:,:1,None]+trunk*flare*(center[:,:,None]+rim*(.49-.46*u_)[:,:,None,None]),bark)
                 n = None
             shell(q,bark,n=None if l("reach") else n)
             if flare: wood[-1][2][:,:3] *= (1-.72*np.exp(-np.maximum(0,q[...,2])/max(.001,1.5*trunk))).reshape(-1,1)
@@ -396,6 +420,7 @@ def grown(key,seed):
             d = norm(direction)
             w = norm(np.cross(d,up+normal(0,.34,d.shape)))
             size_ = size*rand(.69,1.34,u.shape)*(1-u*u if pairs else 1)
+            if shoots: size_ *= l("blade",1)
             cards(root,d*size_,w*size_*l("width",.41),dye[i]*rand(.62,1.29,u.shape),organ,level,0,wood if ring else fine)
         else:
             scale = l("size",size) if np.any(radius) else length
@@ -462,7 +487,7 @@ GROUNDS = {
     "sand":dict(made="sand",relief=.046,wave=.34,pieces=[dict(plant=GRAVEL,density=5,patch=.4)]),
     "shore":dict(made="sand",relief=.052,pieces=[
         dict(plant=dict(like="grass",height=.93,leaf_size=.016,color="#697032",branching=19,litter=0),density=5,patch=.48,shore=[-.08,.15],lean=0),
-        dict(plant=dict(like="boulder",height=.28,body=dict(chips=0)),density=2.4,size=[.23,1.24],patch=1.2,shore=[-.6,.34]),
+        dict(plant=dict(like="boulder",height=.28,body=dict(wear=.69)),density=9,size=[.24,2.3],patch=1.2,shore=[-.6,.34]),
         dict(plant=GRAVEL,density=98,size=[.45,4],patch=.48,shore=[-.28,.26]),
         dict(plant=dict(like="twig",bark="#b89d79"),density=8,size=[1,6],shore=[.07,.16])]),
     "forest floor":dict(made="earth",relief=.129,pieces=[*MOSS["pieces"],
@@ -480,7 +505,8 @@ GROUNDS = {
     "pebble beach":dict(made="sand",relief=.068,pieces=[dict(plant=GRAVEL,density=275,size=[.32,1.35]),dict(plant="shell",density=4,patch=1)]),
     "cracked clay":dict(made=dict(colors=["#4b3022","#b37347","#d39969"],cracks=.94),relief=.018,cells=.34),
     "desert sand":dict(made="sand",relief=.024,wave=.25),
-    "scree":dict(made="rock",relief=.065,pieces=[dict(plant=GRAVEL,density=6,size=[1,6])]),
+    "scree":dict(made="rock",relief=.065,pieces=[dict(plant=GRAVEL,density=23,size=[.5,4]),
+        dict(plant=dict(like="boulder",height=.46),density=8,size=[.14,3.6],patch=2)]),
     "snow":dict(made="snow",relief=.068,pieces=[dict(plant="grass",density=1.9,patch=3,size=[.17,.42])]),
     "moss garden":dict(MOSS,pieces=[*MOSS["pieces"],dict(plant="boulder",density=.32,size=[.2,1]),dict(plant="fern",density=1.8,patch=1)]),
     "city dirt":dict(made="earth",relief=.006,pieces=[dict(plant=GRAVEL,density=16,size=[.15,.72],patch=.32)])}
@@ -664,6 +690,13 @@ def surface(ground,layer,eye,detail,weather,water,sun,seed):
     return Instance(settle(mesh),mat,np.zeros(3),np.eye(3),True)
 
 
+def debris(scale,size):
+    # Inverse sampling keeps the tail when either end of the size range moves.
+    a,b = size
+    if not 0<a<=b: raise ValueError("Give two positive sizes, smaller first, such as size=[.1,2]")
+    return (a**-1.45+(b**-1.45-a**-1.45)*(scale-a)/max(1e-9,b-a))**(-1/1.45)
+
+
 def scatter(ground, barriers, radius, *, count=500, slope=(0,60), height=(-1e9,1e9), size=(.8,1.25),
             seed=0, lean=0, clumps=.25, stand=None, density=None, eye=None, detail=1, patch=None,
             damp=None, shade=None, path=None, trail=None, lift=0, sun=None, plot=None, wild=None, edge=None, rows=None):
@@ -718,6 +751,8 @@ def scatter(ground, barriers, radius, *, count=500, slope=(0,60), height=(-1e9,1
     p = a[i]*(1-u)+(b[i]*(1-v)+c[i]*v)*u
     if lift: p[:,2] += lift*dice[:,3]
     stand = stand or {}
+    if stand.get("body",{}).get("fractures"):
+        scale,lean = debris(scale,size),lean or .84
     if stand.get("young"): scale *= np.where(rng.random(len(i))<stand["young"],.44,1.)
     mountain = not hasattr(m,"parcels") and stand.get("shelter",bool(stand) and "body" not in stand) and len(i)>1 and np.ptp(q[:,2])>25
     keep = (p[:,2]>=height[0])&(p[:,2]<=height[1])
@@ -780,6 +815,7 @@ def scatter(ground, barriers, radius, *, count=500, slope=(0,60), height=(-1e9,1
         trampled = np.clip(1.34-distance_to(trail,p[j]),0,1)
         turn[:,2,2] -= .89*trampled
         turn[:,1,2] += trampled*.86
+    if stand.get("body",{}).get("fractures"): p[j,2] -= .15*stand.get("height",3)*scale[j]
     if lean:
         axis = n[i[j]]
         turn = turns(np.cross([0,0,1],axis),lean*np.arccos(np.clip(axis[:,2],-1,1))) @ turn
@@ -980,6 +1016,34 @@ def cover(scene, names, requests, cache, eye=None, fov=45, pixels=None):
                 many.part = "layer"+part
             scene.objects[i] = many
     scene.objects.extend(extras)
+    # Read the route up to this shutter, so grass stays down even when seeking backwards.
+    marks = [p for o in objects for p in getattr(o.mesh,"prints",())]
+    tracks = []
+    for car,path in getattr(scene,"drivers",()):
+        left = car.records[0,33]
+        for a,b in zip(path,path[1:]):
+            if left<=0: break
+            axis = np.subtract(b,a)
+            end = min(left,np.linalg.norm(axis))
+            tracks.append((a,norm(axis),end))
+            left -= end
+    if marks or tracks:
+        from scipy.spatial import cKDTree
+        feet = cKDTree(marks) if marks else None
+        for j,o in enumerate(scene.objects):
+            if not hasattr(o,"records") or not hasattr(o.mesh,"rule") or not o.mesh.rule[2].get("fill"): continue
+            p = o.records[:,3:12:4]
+            d = feet.query(p,distance_upper_bound=.27)[0] if feet else np.full(o.count,np.inf)
+            for a,axis,end in tracks:
+                q = p-a
+                q -= np.clip(q@axis,0,end)[:,None]*axis
+                for side in (-.79,.79): d = np.minimum(d,np.linalg.norm(q-side*np.cross(axis,[0,0,1]),axis=1))
+            if not (d<.27).any(): continue
+            part = scene.objects[j] = copy(o)
+            part.records,part.view = o.records.copy(),{}
+            bend = np.clip((.27-d)*7,0,1)*part.records[:,10]
+            part.records[:,10] -= .9*bend
+            part.records[:,6] -= .87*bend
 
 
 @lru_cache(maxsize=16)
