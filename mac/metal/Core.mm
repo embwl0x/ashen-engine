@@ -1635,14 +1635,9 @@ struct CoreRenderer {
         sent.push_back({mine, cmd, nil});
     }
 
-    // macOS stops work that keeps the screen waiting, and whatever else is under way with it. Nothing is wrong with such work.
-    static bool cut(NSError *error) {
-        NSString *why = error.localizedDescription;
-        return [why containsString:@"ImpactingInteractivity"] || [why containsString:@"InnocentVictim"];
-    }
-
-    // Wait for one finished frame and copy it out. False: it, or something it was drawn on top of, was cut off.
-    bool read(unsigned output, unsigned char *rgb) {
+    // Wait for one finished frame and copy it out. 0: here it is. It, or something it was drawn on top of, was stopped by
+    // macOS and nothing is wrong with it: 1 to keep the screen moving, with whatever else was under way, 2 for taking too long.
+    int read(unsigned output, unsigned char *rgb, std::string &said) {
         Command cmd = output < outputs ? pending[output] : nil;
         check(cmd, "No frame was drawn for this output");
         if (broken) throw std::runtime_error("An earlier sample of this film failed on the GPU");
@@ -1650,17 +1645,21 @@ struct CoreRenderer {
             Command one = sent.front().cmd;
             [one waitUntilCompleted];
             if (one.status == MTLCommandBufferStatusCompleted) continue;
-            if (cut(one.error)) return false;
+            NSString *why = one.error.localizedDescription;
+            said = why.UTF8String;
+            if ([why containsString:@"ImpactingInteractivity"] || [why containsString:@"InnocentVictim"]) return 1;
+            if (one.error.code == MTLCommandBufferErrorTimeout) return 2;
             broken = true;
-            check(nil, "Core Metal command failed", one.error);
+            check(nil, [why containsString:@"SubmissionsIgnored"] ? "macOS takes no more graphics work from this run after the errors before it. Run the same command again"
+                                                                 : "Core Metal command failed", one.error);
         }
         pending[output] = nil;
         copy(reinterpret_cast<char *>(rgb), readback[output].contents, outWidth * outHeight * 3);
-        return true;
+        return 0;
     }
 
-    // Drop whatever lost work may have left half made, so that the frames under way can be drawn again. Twice cut off, a
-    // frame goes to the chip in shorter stretches.
+    // Drop whatever lost work may have left half made, so that the frames under way can be drawn again. A frame that was
+    // stopped twice, or took too long, goes to the chip in shorter stretches.
     void forget(bool shorter) {
         std::deque<Sent> lost;
         lost.swap(sent);
@@ -2185,11 +2184,14 @@ extern "C" void ashen_core_forget(void *handle, int shorter) {
     @autoreleasepool { static_cast<CoreRenderer *>(handle)->forget(shorter); }
 }
 
-// 1: macOS cut the frame off. Forget, and draw it again.
+// 1 or 2: macOS stopped the frame and `error` says what it said. Forget, and draw it again.
 extern "C" int ashen_core_read(void *handle, unsigned output, unsigned char *rgb, char *error, size_t length) {
     @autoreleasepool {
         try {
-            return static_cast<CoreRenderer *>(handle)->read(output, rgb) ? 0 : 1;
+            std::string said;
+            const int status = static_cast<CoreRenderer *>(handle)->read(output, rgb, said);
+            if (status) std::snprintf(error, length, "%s", said.c_str());
+            return status;
         } catch (const std::exception &e) {
             std::snprintf(error, length, "%s", e.what());
             return -1;

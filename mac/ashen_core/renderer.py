@@ -960,24 +960,28 @@ class Renderer:
             return frame[2]
 
     def _read(self, output):
-        """The pixels of a frame, or None where macOS cut it off."""
+        """The pixels of a frame, or None where macOS stopped it, which then stands in _stopped."""
         rgb = (np.empty((self.height * 3 // 2, self.width), np.uint16) if self._hdr
                else np.empty((self.height, self.width, 3), np.uint8))
         error = ct.create_string_buffer(4096)
         status = self._lib.ashen_core_read(self._handle, output, rgb.ctypes.data, error, len(error))
         if status < 0:
             raise RuntimeError(error.value.decode(errors="replace"))
-        return None if status else rgb
+        if status:
+            self._stopped = status, error.value.decode(errors="replace")
+            return None
+        return rgb
 
     def _again(self):
-        """Everything still under way was drawn on top of what was cut off, so it is all drawn once more, one frame at a time."""
+        """Everything still under way was drawn on top of what was stopped, so it is all drawn once more, one frame at a time."""
         waiting, self._flight, shorter = self._flight, [], False
         self._outputs += [frame[1] for frame in waiting]
         for frame in waiting:
             for tried in range(1, 6):
+                status, said = self._stopped
                 if tried == 5:
-                    raise RuntimeError("macOS stopped the graphics chip five times over one frame. Close other heavy work and draw it again.")
-                shorter = shorter or tried > 1                    # cut off twice: send it in shorter stretches
+                    raise RuntimeError(f"macOS stopped the graphics chip five times over one frame. Close other heavy work and draw it again. It said: {said}")
+                shorter = shorter or tried > 1 or status == 2     # stopped twice, or too long: send it in shorter stretches
                 self._lib.ashen_core_forget(self._handle, shorter)
                 time.sleep(.25*2**tried)
                 self._uploaded = self._geometry_key = self._packed = None
