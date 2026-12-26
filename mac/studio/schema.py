@@ -285,6 +285,14 @@ GOAL = record(dict(like=WORD,route=series(PERSON["properties"]["route"]["items"]
 BEATS = series({**GOAL,"required":["at"]},1)
 INTENT = either("Try describe goal wave. Give a name, a goal or rows at increasing seconds. Hand, foot, seat, gaze and to in metres. Reach from shoulder in arm lengths.",WORD,record({**GOAL["properties"],"beats":BEATS}),BEATS)
 
+CONTACT = {k:{"type":"number"} for k in "touch grasp sip tilt swing carry lift".split()}
+DEED = record(dict(GOAL["properties"],**CONTACT,thing=WORD,hand=choice("left","right","both"),sitting={"type":"boolean"},
+                   approach={"type":"number"},by={"type":"number"},seconds={"type":"number","exclusiveMinimum":0},
+                   speed={"type":"number","exclusiveMinimum":0},beats=series(record(GOAL["properties"]|CONTACT,"at"),1)))
+PERSON["properties"].update(do=series(either("Try drink from the cup or describe verb",WORD,DEED),1),
+                            physique=either("Try athlete or a row from describe body",WORD,PHYSIQUE))
+SITES = record(dict(seat=XYZ,opening=XYZ,hinge=XYZ,hold=XYZ,hold_l=XYZ,hold_r=XYZ,kg={"type":"number"},radius=METRES,rim=METRES))
+
 XY = array(number(-10000,10000),2,2)
 OUTLINE = series(XY,3)
 BAY = either("A part or scene object by name, or change a part with like.",WORD,
@@ -480,7 +488,7 @@ OBJECT = {"land":LAND,**TRANSFORM, **PLANT, "ground":GROUND, "cover":COVER, "mat
                              record({"cues":array(number(.001,60),1,128)},"cues")],
                     "description":"Land the pieces from the ground up. Give the last second, {from, to, beat} in seconds and beats per minute, or {cues: [0.5, 1, 1.5]} for exact landing times."},
           "physique":either("Try athlete or a row from describe body",WORD,PHYSIQUE),"goal":INTENT,
-          "person": PERSON, **dynamics.FIELDS(array,number,record,ID)}
+          "person": PERSON, "sites": SITES, **dynamics.FIELDS(array,number,record,ID)}
 SCATTERED = ("crowd","sparks","city","reeds","dust","smoke","spray")
 USED_BY = {"land":("land",),**dict.fromkeys(ATTACH, ("building",)),**dict.fromkeys(PLANT, ("plant",)), "tube": ("ring",), "count": SCATTERED, "seed": ("land","plant","terrain","person","building",*SCATTERED),
            "physique":("measured",),"goal":("measured",),"person": ("person",), "sculpture": ("sculpture",), "figure": ("figure",), "lit": ("figure",),

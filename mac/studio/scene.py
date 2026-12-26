@@ -406,6 +406,8 @@ class Shot:
                 from .grow import plant
                 mesh = self.meshes[key] = plant(**{k:item[k] for k in (*PLANT,"height","seed") if k in item and k!="age"})
                 self.triangles += triangle_count(mesh)
+            elif "do" in item.get("person",{}):
+                self.meshes[key] = None
             elif item["shape"] == "person":
                 from .person import Person, figure_triangles
                 from .locomotion import plan_route
@@ -695,6 +697,18 @@ class Shot:
                     mesh = self.meshes[key] = city(**opts)
                     if mesh.land: self.meshes[town["ground"]] = mesh.land
         shaped, modeled, shown, groups = {}, {}, {}, []
+        actors,props = {},{}
+        for name,entry in p["objects"].items():
+            if "do" not in entry.get("person",{}): continue
+            from .act import perform
+            from types import SimpleNamespace
+            if not props:
+                for k,v in p["objects"].items():
+                    if hasattr(self.meshes[k],"positions"):
+                        at,M = transform(k)
+                        props[k] = SimpleNamespace(mesh=self.meshes[k],position=at,transform=M,sites=v.get("sites",{}))
+            actors[name] = perform(time,entry["person"],entry.get("seed",0),materials[entry["material"]].color,
+                                   entry.get("position",[0,0,0]),entry.get("rotation",[0,0,0])[2],props)
         def target(name):
             if name not in p["objects"]: raise Problem("toward",f"No object called {name}")
             return self.where(name,time)
@@ -723,7 +737,9 @@ class Shot:
                 mesh = parts[made.main]
             if item["shape"] in dynamics.SHAPES:
                 mesh = dynamics.animate(mesh,item,time,wind)
-            if item["shape"] == "person":
+            if key in actors:
+                mesh = actors[key]
+            elif item["shape"] == "person":
                 opts = item.get("person",{})
                 if p.get("state",{}).get("temperature",20)<9: opts = {"coat":.92,**opts}
                 holds = {}
@@ -801,7 +817,12 @@ class Shot:
                 instance.joints = {k:instance.transform @ v+instance.position for k,v in places.items()}
             if item["shape"] == "sculpture" and len(parts) > 1:
                 instance.whole = np.concatenate([m.positions if hasattr(m,"rest") else m.positions[::max(1,len(m.positions)//2000)] for m in parts.values()]) @ instance.transform.T+instance.position
-            if item["shape"] == "person":
+            if key in props:
+                instance.position,instance.transform = props[key].position,props[key].transform
+            if key in actors:
+                instance.material,instance.position,instance.transform = Surface(),np.zeros(3),np.eye(3)
+                instance.joints = mesh.joints
+            elif item["shape"] == "person":
                 from .person import rig
                 rig(instance)
                 dynamics.wet_shoes(instance,p,lambda k: ways.frames(self.data,k,p),key)
@@ -1089,6 +1110,7 @@ def framing(shot, scene, camera, aspect):
             record["drop"] = shot.drops[name].report(scene.surface_time)
         if hasattr(obj, "joints"):
             record["joints"] = {k:v.round(5).tolist() for k,v in obj.joints.items()}
+        if hasattr(obj.mesh,"deed"): record["deed"] = obj.mesh.deed
         if hasattr(obj, "contacts"):
             record["contacts"] = obj.contacts
             record["gait"] = obj.gait
