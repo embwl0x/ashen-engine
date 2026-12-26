@@ -1,4 +1,5 @@
 """One mesh for the blocks, swarms for trees, lamps and moving traffic."""
+import json
 from copy import copy, deepcopy
 from functools import lru_cache
 import numpy as np
@@ -8,7 +9,8 @@ from .sculpt import Figure, norm, pigment, triangle_count
 from .swarm import Swarm, turns
 from .world import settle
 
-ROAD, WALK, SHOP, BRICK, STONE, GLASS, TRIM, ROOF, LAMP, SIGN, AWNING, SIGNAL, TREE, CAR, GRASS = range(15)
+ROAD, WALK, SHOP, BRICK, STONE, GLASS, TRIM, ROOF, LAMP, SIGN, AWNING, SIGNAL, DOOR, CAR, GRASS, PANE = range(16)
+QUADS = [[0,1,5,4],[1,2,6,5],[2,3,7,6],[3,0,4,7],[4,5,6,7],[3,2,1,0]]
 SLATE, IRON, LIGHT = "#424750", "#34343a", "#ffdfae"
 
 
@@ -22,8 +24,160 @@ def rect(w,d):
     return np.array([[w,-d],[w,d],[-w,d],[-w,-d]])*.5
 
 
+# Roof sections are height, half span and (when different) half depth, all as shares.
+ROOFS = dict(flat=[[0,1],[1,1]],gable=[[0,1],[1,0,1]],hip=[[0,1],[1,0,.48]],
+             mansard=[[0,1],[.66,.79],[1,.24]],spire=[[0,1],[1,0]],
+             thatch=[[0,1],[.15,.88],[.82,.23,.82],[1,0,.72]],
+             dome=[[float(np.sin(a)),float(np.cos(a))] for a in np.linspace(0,np.pi/2,13)])
+HOME = dict(width=8,depth=9,storeys=[3.3,3],bay=2.6,wall="plaster",frame="wood",tiles="brick",
+            color="#ffebc6",trim="#6b4632",cap="#bb7051",roof="hip",rise=2.4,eaves=.32,
+            parts=["window","door"],age=.18,abandoned=0,broken=0,grown=0)
+STYLES = dict(
+    timber=dict(parts=["window","door","column","beam","brace"],roof="gable",trim="#502e22",tiles="rock",cap="#636975"),
+    adobe=dict(roof="flat",rise=.48,wall="earth",tiles="earth",color="#ffbd83",cap="#ffc393",eaves=.03,parts=["window","door","joist"]),
+    gothic=dict(storeys=[7,6],width=14,depth=24,bay=4,roof="gable",rise=7,wall="stone",frame="stone",tiles="rock",
+                parts=["window","door","arch","buttress"],trim="#decbae",cap="#495668"),
+    deco=dict(storeys=[4]+[3.6]*9,setbacks={"5":.85,"8":.66},roof="flat",rise=1.3,parts=["window","door","column","beam"],tiles="concrete"),
+    japanese=dict(wall="wood",tiles="rock",roof="hip",eaves=.89,cap="#485161",parts=["window","door","column","beam","shutter","brow"]),
+    concrete=dict(storeys=[3]*6,width=21,wall="concrete",frame="concrete",tiles="concrete",trim="#c6c5bc",roof="flat",rise=.36,parts=["window","door","balcony","pipe"]),
+    barn=dict(storeys=[5],depth=16,bay=3,wall="wood",color="#a33d2c",roof="gable",rise=4,trim="#ffdead",tiles="rust",parts=["door","beam","column","brace"]),
+    stilt=dict(storeys=[2.9],lift=2,wall="wood",tiles="grass",roof="thatch",eaves=.7,parts=["window","door","balcony","column"]))
+DISTRICTS = dict(park=dict(lawn=True,plots=0),square=dict(plots=0),empty=dict(plots=0,paving="#a59a89"),
+                 houses=dict(height=18),offices=dict(height=39),towers=dict(height=124))
+TOWNS = dict(city=dict(size=720,height=190),village=dict(style="timber",winding=6,spacing=15,trees="birch"),
+             small_town=dict(style="japanese",spacing=11,lamps=True,rows=3),
+             old_town=dict(style="timber",spacing=9,width=4,winding=4,rows=4,lamps=True))
+
+
+def row(book, value):
+    fields = dict(like=value) if isinstance(value,str) else dict(value or {})
+    base = fields.pop("like",None)
+    if base is None: return fields
+    if base not in book: raise ValueError(f"Unknown {base}. Start with {next(iter(book))} or give fields")
+    return {**book[base],**fields}
+
+
+# A part is a list of boards in bay coordinates. Centre across, out from the face, up,
+# then width, projection and height. Across and up are fractions, out is in metres.
+PARTS = dict(
+    window=dict(opening=True,boards=[[0,.02,.53,.52,.06,.56,"pane"],[0,.1,.235,.65,.34,.047],[0,.07,.825,.61,.21,.042],
+                        *[[s*.27,.053,.53,.034,.14,.59] for s in (-1,1)]]),
+    door=dict(entry=True,side=0,storey=0,at="middle",boards=[[0,.11,.36,.49,.26,.72],[0,.25,.34,.39,.06,.66,"panel"],
+              [0,.19,.738,.58,.42,.052],[0,.26,.023,.62,.68,.046,"#958672"],[.132,.32,.33,.028,.13,.034,"#e6ad54"]]),
+    column=dict(boards=[[-.478,.06,.5,.057,.24,1]]),beam=dict(boards=[[0,.06,.956,1.01,.2,.08]]),
+    brace=dict(boards=[[.378,.06,.47,.041,.15,.89,None,9]]),joist=dict(boards=[[-.31,.14,.88,.069,.42,.06]]),
+    brow=dict(boards=[[0,.32,.9,1.04,.82,.052,"cap"]]),pipe=dict(at=0,boards=[[-.4,.15,.5,.045,.12,1,"#494848"]]),
+    shutter=dict(boards=[[s*.377,.095,.53,.18,.09,.56,"panel"] for s in (-1,1)]),
+    balcony=dict(boards=[[0,.54,.045,.98,1.21,.079],[0,1.09,.32,.98,.066,.033],
+                         *[[i*.09,1.09,.19,.014,.036,.26] for i in range(-5,6)]]),
+    buttress=dict(boards=[[-.47,.36,.42,.14,1.09,.84],[-.47,.2,.91,.117,.74,.18]]),
+    sign=dict(storey=0,boards=[[0,.29,.832,.92,.13,.12,"light"]]),
+    shop=dict(storey=0,boards=[[0,.12,.5,1,.29,1,"shop"],[0,.65,.725,1,1.34,.067,"cloth"]]),
+    arch=dict(boards=[[s*(.27-.24*t*t),.09,.798+.168*t,.064,.2,.069,None,s*t*60]
+                      for s in (-1,1) for t in np.linspace(0,1,7)]))
+
+
+def outline(points):
+    p = np.asarray(points,float)
+    if p.ndim!=2 or p.shape[1]!=2 or len(p)<3: raise ValueError("Give a footprint of at least three XY pairs")
+    if np.array_equal(p[0],p[-1]): p = p[:-1]
+    x,y = p.T
+    return p if x@np.roll(y,-1)>y@np.roll(x,-1) else p[::-1]
+
+
+def house(b,r,s,xy=(0,0),turn=0,z=0):
+    w,d = s["width"],s["depth"]
+    a = np.array([np.cos(turn),np.sin(turn)])
+    axes = np.array([a,[-a[1],a[0]]])
+    p = outline(s["footprint"]) if "footprint" in s else ring(s["curve"],.5,-np.pi/2)*[w,d] if s.get("curve") else np.roll(rect(w,d),1,0)
+    p = p@axes
+    court = s.get("court")
+    inside = outline(court)@axes if isinstance(court,list) else p*float(court or 0)
+    levels = s["storeys"]
+    if isinstance(levels,int): levels = [3.2]*levels
+    if not levels or min(w,d,s["bay"],*levels)<=0: raise ValueError("Give positive widths, bay and storey heights")
+    lift = s.get("lift",0)
+    heights = np.r_[0,np.cumsum(levels)]+z+lift
+    abandoned = s["abandoned"]
+    age,broken,grown = (max(s[k],abandoned*f) for k,f in zip(("age","broken","grown"),(.87,.52,.61)))
+    damage = sum(round(np.clip(v,0,1)*15)<<i for v,i in zip((age,broken,grown),(12,16,20)))
+    def paint(color,made=None,part=TRIM):
+        from .scene import Surface
+        mat = Surface(made=made)
+        return part+damage+128*(mat.matter&31),mat.palette or color
+    wall,trim,cap = [paint(s[c],s[k]) for c,k in (("color","wall"),("trim","frame"),("cap","tiles"))]
+    dyes = {None:trim,"cap":cap,"panel":paint(s.get("door",s["trim"]),s["frame"],DOOR),
+            "pane":(PANE+damage,"#a8d2ed"),"shop":(SHOP+damage,s["trim"]),"light":(SIGN,LIGHT),
+            "cloth":(AWNING,s.get("awning","#9e402b"))}
+    def strip(low,high,look):
+        b.faces.append((np.stack((low,np.roll(low,-1,0),np.roll(high,-1,0),high),1),*look,b.dice))
+    def rim(f,h):
+        return np.column_stack((xy+f,np.full(len(f),h)))
+    if lift:
+        for point in p+xy: b.box(*trim,*point,.28,.28,z,z+lift)
+    rules = [row(PARTS,k) if not isinstance(k,str) or k in PARTS else dict(object=k) for k in s["parts"]]
+    f = 1
+    for j,(lo,hi) in enumerate(zip(heights,heights[1:])):
+        g = s.get("setbacks",{}).get(str(j),f)
+        if g!=f: strip(rim(p*f,lo),rim(p*g,lo),cap)
+        f = g
+        for path in ([p*f,inside[::-1]] if court else [p*f]):
+            bottom = rim(path,lo)
+            strip(bottom,rim(path,hi),wall)
+            sides = np.roll(path,-1,0)-path
+            widths = np.linalg.norm(sides,axis=1)
+            counts = np.maximum(1,np.rint(widths/s["bay"]).astype(int))
+            ix = np.repeat(np.arange(len(path)),counts)
+            bay = np.arange(len(ix))-np.repeat(np.cumsum(counts)-counts,counts)
+            along = norm(sides)[ix]
+            out = along[:,::-1]*[1,-1]
+            span = widths[ix]/counts[ix]
+            at = bottom[ix,:2]+along*((bay+.5)*span)[:,None]
+            for part in rules:
+                if part.get("storey",j)!=j: continue
+                which = part.get("at")
+                keep = (ix==part.get("side",ix)) & (bay%part.get("rhythm",1)==0)
+                if which is not None: keep &= bay==(counts[ix]//2 if which=="middle" else which)
+                if part.get("opening"):
+                    for entry in rules:
+                        if entry.get("entry") and entry.get("storey",j)==j:
+                            where = entry.get("at")
+                            keep &= ~((ix==entry.get("side",ix))&(bay==(counts[ix]//2 if where=="middle" else where)))
+                if "chance" in part or broken: keep &= r.random(len(ix))<part.get("chance",1)*(1-.43*broken)
+                if not keep.any(): continue
+                u,v,h = along[keep],out[keep],hi-lo
+                place,width = at[keep],span[keep]
+                if "object" in part:
+                    b.objects(part,place,u,v,lo,width,h)
+                for x,y,t,l,m,n,*look in part.get("boards",[]):
+                    dye = part.get("color",look[0] if look else None)
+                    ink = dyes[dye] if dye in dyes else paint(dye,part.get("made"))
+                    mid = place+u*(width*x)[:,None]+v*y
+                    b.boards(ink,mid,lo+t*h,u,v,width*l,m,n*h,look[1] if len(look)>1 else 0)
+    # Draw the same section round every outline, including the eaves of the court.
+    profile = s["roof"]
+    if isinstance(profile,str):
+        if profile not in ROOFS: raise ValueError("Give roof points [height,radius] or try hip")
+        profile = ROOFS[profile]
+    top = heights[-1]
+    last = rim(p*f,top)
+    for t,radius,*other in profile:
+        scale = np.array([radius,other[0] if other else radius])
+        edge = ((p*f@axes.T)*(1+2*s["eaves"]/np.array([w,d]))*scale)@axes
+        if court: edge = inside+(edge-inside*scale)*.5
+        new = rim(edge,top+s["rise"]*t)
+        strip(last,new,cap)
+        last = new
+    strip(last,rim(inside,top if court else last[0,2]),cap)
+
+
+def dye(paint):
+    return pigment(paint) if isinstance(paint,str) else np.asarray(paint[:3])/16777216
+
+
 class Blocks:
-    def __init__(self,course=()):
+    def __init__(self,course=(),models=None):
+        self.models,self.marks = models or {},[(0,0,"")]
         self.course = course
         self.boxes, self.faces, self.dice = [], [], .5
         self.trees, self.posts, self.grove = [], [], []
@@ -33,7 +187,7 @@ class Blocks:
             if lo<z<hi:
                 self.boxes.append((x,y,w,d,lo,z,*pigment(paint),self.dice,kind))
                 lo = z
-        self.boxes.append((x,y,w,d,lo,hi,*pigment(paint),self.dice,kind))
+        self.boxes.append((x,y,w,d,lo,hi,*dye(paint),self.dice if isinstance(paint,str) else paint[3],kind))
 
     def loft(self, kind, paint, x,y,a,b,lo,hi):
         for z in self.course:
@@ -65,6 +219,35 @@ class Blocks:
         next_ = np.roll(rim,-1,1)
         strip = np.stack((rim[:-1],next_[:-1],next_[1:],rim[1:]),2)
         self.faces.append((strip.reshape(-1,4,3),kind,paint,self.dice))
+
+    def boards(self,ink,mid,z,u,v,w,d,h,angle=0):
+        # Make a whole course at once. The front faces out, the long edge runs along the wall.
+        x,y,t = np.array([[-1,1,-1],[1,1,-1],[1,-1,-1],[-1,-1,-1],
+                          [-1,1,1],[1,1,1],[1,-1,1],[-1,-1,1]]).T*.5
+        dx,dz = w[:,None]*x,t*h
+        if angle:
+            a = np.radians(angle)
+            dx,dz = dx*np.cos(a)+dz*np.sin(a),dz*np.cos(a)-dx*np.sin(a)
+        points = np.empty((len(w),8,3))
+        points[:,:,:2] = mid[:,None]+dx[:,:,None]*u[:,None]+(y*d)[:,None]*v[:,None]
+        points[:,:,2] = z+dz
+        self.faces.append((points[:,QUADS].reshape(-1,4,3),*ink,self.dice))
+
+    def objects(self,part,at,u,v,lo,width,h):
+        name = part["object"]
+        if name not in self.models: raise ValueError(f"Add {name} before this building or use a part such as window")
+        model = self.models[name]
+        p = model.positions
+        q = (p-(p.max(0)+p.min(0))*.5)/max(.0001,np.ptp(p,0).max())*part.get("size",1)
+        q = q[np.asarray(getattr(model,"corners",np.arange(len(q)))).reshape(-1,3)[:,[0,1,2,2]]]
+        for mid,a,c in zip(at,u,v):
+            points = q.copy()
+            points[:,:,:2] = mid+c*part.get("out",.2)+q[:,:,:2]@np.array([a,-c])
+            points[:,:,2] += lo+h*part.get("up",.5)
+            self.faces.append((points,TRIM,part.get("color","#ac937e"),self.dice))
+
+    def mark(self,name):
+        self.marks.append((len(self.boxes),len(self.faces),name))
 
     def ledges(self, walls, kinds, pitch, square):
         # Only street fronts need projecting stonework. Match the bays cut by the shader.
@@ -98,10 +281,10 @@ class Blocks:
 
     def mesh(self, weather, pitch=None):
         # Each face shares four corners. Finish carries the building's seed, the part and the weather.
-        x,y,w,d,lo,hi,*look = np.array(self.boxes,"f4").T
+        x,y,w,d,lo,hi,*look = np.array(self.boxes,"f4").reshape(-1,11).T
         xy = rect(2,2)[None]*np.stack((w,d),1)[:,None]*.5+np.stack((x,y),1)[:,None]
         v = np.concatenate([np.concatenate((xy,np.broadcast_to(z[:,None,None],(*xy.shape[:2],1))),2) for z in (lo,hi)],1)
-        q = [[0,1,5,4],[1,2,6,5],[2,3,7,6],[3,0,4,7],[4,5,6,7],[3,2,1,0]]
+        q = QUADS
         walls = v[:,q]
         if pitch:
             self.ledges(walls,look[-1],pitch,bool(weather&4))
@@ -109,7 +292,8 @@ class Blocks:
         looks = [np.repeat(np.stack(look,1),6,0)]
         for p,kind,paint,dice in self.faces:
             faces.append(p)
-            looks.append(np.broadcast_to([*pigment(paint),dice,kind],(len(p),5)))
+            if not isinstance(paint,str): dice = paint[3]
+            looks.append(np.broadcast_to([*dye(paint),dice,kind],(len(p),5)))
         p, look = np.concatenate(faces).astype("f4"), np.concatenate(looks).astype("f4")
         normal = np.cross(p[:,1]-p[:,0],p[:,3]-p[:,0])
         normal /= np.maximum(np.linalg.norm(normal,axis=1,keepdims=True),1e-8)
@@ -124,188 +308,192 @@ class Blocks:
         shop = look[walls,4]==SHOP
         bays[shop] = 2*np.maximum(1,np.round(width[shop]/6))
         finish[walls,:,4] = bays[:,None]*np.array([0,1,1,0])/1024
+        kind = look[:,4].astype(int)%16
+        panes = (kind==PANE)|(kind==DOOR)|((kind==SHOP)&(look[:,4]>SHOP))
+        finish[panes,:,3:5] = [[0,0],[0,1],[1,1],[1,0]]
+        finish[panes,:,3] += (2*np.flatnonzero(panes)%2048)[:,None]
         mesh = settle(Figure(p.reshape(-1,3),np.repeat(normal,4,0),finish.reshape(-1,6),ids.astype("u4").ravel()))
         mesh.alive = 20
+        offsets = np.cumsum([len(q) for q in faces])
+        stops = {}
+        for boxes,patches,name in self.marks:
+            stops[6*boxes] = name
+            stops[offsets[patches]] = name
+        mesh.plots = stops
         return mesh
 
 
+# For a skyline choose the section by height and slenderness. Draw all the lots from
+# one stream so a change of address leaves the next corner and its traffic alone.
+SLABS = [dict(fins=.73),dict(shift=.09),dict(curve=20),dict(rake=.81)]
+CROWNS = [dict(spire=.11),dict(spire=.21)]
+TALL = SLABS+[dict(braces=3),dict(curve=8,taper=.21)]
+HIGH = dict(width=30,depth=26,height=120,shops=True,rise=1,eaves=0,roof="flat",parts=["window","shop"])
+STYLES.update(brick=dict(HIGH,wall="brick",color="#dc9174",bay=2.75,terrace=9,wings=.4),
+              stone=dict(HIGH,wall="stone",color="#f8dfbe",bay=2.2,piers=8,crowns=CROWNS),
+              glass=dict(HIGH,wall=None,color="#377487",bay=2.15,crowns=TALL))
+STYLES = {k:{**HOME,**s} for k,s in STYLES.items()}
+
+
 def building(b,r,x,y,w,d,h,style=None,color=None):
-    """Row houses, courtyard blocks and offices below the skyline. Only tall, slender towers get a crown."""
-    box, loft = b.box, b.loft
+    box,loft = b.box,b.loft
     b.dice = r.uniform(.31,.91)
     stone = r.choice(["#dbc6a8","#af9180","#a4b0b5","#806657","#e4dece"])
     brick = r.choice(["#965846","#77453a","#a47857","#684643","#965c45","#b69b7a"])
     glass = r.choice(["#3b7482","#20314b","#396181","#65493c","#22494b"])
     metal = r.choice(["#a39c92","#525c63","#776e64","#b6bdbe"])
-    if color:
-        brick = stone = glass = color
-    def band(z,a=w,c=d,thick=.56):
-        box(TRIM,stone,x,y,a+.64,c+.64,z-thick,z)
-    def plant(z,a,c,offset=0,x=x,y=y):
-        for e in (-1,1):
-            box(ROOF,IRON,x+e*(a/2-.15),y+offset,.26,c,z,z+.55)
-            box(ROOF,IRON,x,y+offset+e*(c/2-.15),a,.26,z,z+.55)
-        if b.dice>.68 and min(a,c)>8:
-            box(ROOF,"#51663c",x,y+offset,a-1.8,c-1.8,z,z+.16)
-        for _ in range(3):
-            u,v = x+r.uniform(-.32,.32)*a,y+offset+r.uniform(-.31,.31)*c
-            w,d,top = a*r.uniform(.13,.29),c*r.uniform(.15,.31),z+r.uniform(.8,3.4)
-            box(ROOF,SLATE,u,v,w,d,z,top)
-            box(TRIM,metal,u,v,w+.2,d+.2,top-.21,top+.05)
-            box(ROOF,IRON,u,v,w*.7,d*.7,top,top+.16)
-    def piers(a,c,lo,hi,pitch):
-        def edges(span):
-            count = round(span/2.2)
-            return np.round(np.linspace(0,count,max(3,round(span/pitch)+1)))/count-.5
-        for e in (-1,1):
-            for t in edges(a):
-                box(TRIM,stone,x+t*a,y+e*c/2,.53,.77,lo,hi)
-            for t in edges(c):
-                box(TRIM,stone,x+e*a/2,y+t*c,.77,.53,lo,hi)
-    if h<21 and style in (None,"brick"):
-        # Terraces have separate party walls, cornices, chimneys and mansards.
-        n = max(1,round(w/9))
+    if color: brick = stone = glass = color
+    slim = h/max(w,d)
+    low = h<43 or slim<1.12
+    if style is None:
+        if h<21 or low: style = "brick" if h<21 or r.random()>=.5 else "stone"
+        else: style = dict(crowns=SLABS if h<72 or slim<1.9 else [*CROWNS[:1],*CROWNS,*SLABS,dict(curve=16,twist=1.5),*TALL[4:]])
+    s = row(STYLES,style)
+    if s.get("crowns") and not (low and s.get("piers")):
+        s = {**s,**r.choice(s["crowns"])}
+    if h<21 and s.get("terrace"):
+        n = max(1,round(w/s["terrace"]))
         for i in range(n):
-            a, u, z = w/n-.08, x+(i+.5-n/2)*w/n, h*r.uniform(.68,.87)
+            a,u,z = w/n-.08,x+(i+.5-n/2)*w/n,h*r.uniform(.68,.87)
             b.dice = r.uniform(.31,.91)
             z = 5.24+3.7*max(1,round((z-5)/3.7))
             box(BRICK,r.choice([brick,stone,color or "#834e3c"]),u,y,a,d,5,z)
-            box(TRIM,stone,u,y,a+.24,d+.34,z-.45,z)
-            box(TRIM,stone,u,y,a+.33,d+.89,z-.18,z+.1)
+            box(TRIM,stone,u,y,a+.33,d+.89,z-.28,z+.1)
             loft(ROOF,("#354351","#634e43","#445855",SLATE)[int(b.dice*31)%4],u,y,rect(a,d),rect(a*.94,d*r.uniform(.4,.88)),z,z+2.4)
             box(TRIM,brick,u+a*.4,y+2,1,1.8,z,z+3.6)
         return
-    slim = h/max(w,d)
-    if style=="brick" or style!="glass" and (h<43 or slim<1.12):
-        if style=="stone" or style is None and r.random()<.5:
-            top = 5.5+3.85*round((h-10)/3.85)
-            box(STONE,stone,x,y,w,d,5,top)
-            piers(w,d,5,top,8)
-            band(top-.81,thick=.19)
-            band(top,w+.47,d+.47,thick=.58)
-            loft(ROOF,SLATE,x,y,rect(w,d),rect(w-4,d-4),top,h)
-            for e in (-1,1):
-                for t in (-.31,0,.31):
-                    box(TRIM,stone,x+w*t,y+e*(d/2-.8),2.5,2,top,top+2.8)
-                    box(SIGN,LIGHT,x+w*t,y+e*(d/2+.22),1.55,.12,top+.3,top+2.35)
-        else:
-            for e in (-1,1):
-                z = h if e<0 else h*r.uniform(.68,.97)
-                z = 5.28+3.7*round((z-5)/3.7)
-                if e<0: h = z
-                box(BRICK,brick,x,y+e*d*.3,w,d*.4,5,z)
-                box(TRIM,stone,x,y+e*d*.3,w+.6,d*.4+.6,z-.65,z)
-                box(TRIM,stone,x,y+e*d*.3,w+.97,d*.4+.97,z-.17,z+.12)
-                plant(z,w,d*.4,e*d*.3)
-                for zz in np.arange(9,z-1,3.7):
-                    box(ROOF,IRON,x+e*w*.21,y+e*d*.51,5,1.4,zz,zz+.23)
-            box(BRICK,brick,x,y,w*.72,d*.21,5,h*.88)
-            if r.random()<.48:
-                tank = ring(10,1.9)
-                u,v = x-w*.28,y-d*.29
-                box(ROOF,IRON,u,v,2,2,h,h+2)
-                loft(TRIM,"#81583c",u,v,tank,tank,h+2,h+6)
-                loft(ROOF,SLATE,u,v,tank,tank*.05,h+6,h+7)
+    def equipment(z,a,c,u,v):
+        for e in (-1,1):
+            box(ROOF,IRON,u+e*(a/2-.15),v,.26,c,z,z+.55)
+            box(ROOF,IRON,u,v+e*(c/2-.15),a,.26,z,z+.55)
+        for _ in range(3):
+            X,Y = u+r.uniform(-.32,.32)*a,v+r.uniform(-.31,.31)*c
+            W,D,top = a*r.uniform(.13,.29),c*r.uniform(.15,.31),z+r.uniform(.8,3.4)
+            box(ROOF,SLATE,X,Y,W,D,z,top)
+            box(TRIM,metal,X,Y,W+.2,D+.2,top-.21,top+.05)
+    if f:=s.get("wings"):
+        for e in (-1,1):
+            z = 5.28+3.7*round(((h if e<0 else h*r.uniform(.68,.97))-5)/3.7)
+            if e<0: h = z
+            v = y+e*d*(1-f)/2
+            box(BRICK,brick,x,v,w,d*f,5,z)
+            box(TRIM,stone,x,v,w+.97,d*f+.97,z-.47,z+.12)
+            equipment(z,w,d*f,x,v)
+            for zz in np.arange(9,z-1,3.7):
+                box(ROOF,IRON,x+e*w*.21,y+e*d*.51,5,1.4,zz,zz+.23)
+        box(BRICK,brick,x,y,w*.72,d*(1.01-2*f),5,h*.88)
+        if r.random()<.48:
+            u,v,tank = x-w*.28,y-d*.29,ring(10,1.9)
+            box(ROOF,IRON,u,v,2,2,h,h+2)
+            loft(TRIM,"#81583c",u,v,tank,tank,h+2,h+6)
+            loft(ROOF,SLATE,u,v,tank,tank*.05,h+6,h+7)
         return
-    if style=="stone":
-        style = r.choice(["deco","gothic"])
-    elif style=="glass":
-        style = r.choice(["slab","stack","round","wedge","braced","taper"])
-    else:
-        style = r.choice(["slab","stack","round","wedge"] if h<72 or slim<1.9 else
-                     ["deco","deco","gothic","slab","stack","round","twist","wedge","braced","taper"])
-    if style in ("deco","gothic"):
-        top = h*(.89 if style=="deco" else .79)
-        lo = 5
-        for z,f in ((.3*top,1),(.71*top,.81),(top,.62)):
-            a,c = w*f,d*f
+    lo = 5
+    if (spire:=s.get("spire")) or s.get("piers"):
+        top = h*(1-spire) if spire else 5.5+3.85*round((h-10)/3.85)
+        for t,f in ([(.3,1),(.71,.81),(1,.62)] if spire else [(1,1)]):
+            a,c,z = w*f,d*f,t*top
             box(STONE,stone,x,y,a,c,lo,z)
-            piers(a,c,lo,z+.9,4.5)
-            band(z,a,c,1)
+            box(TRIM,stone,x,y,a+.87,c+.87,z-.76,z)
+            for flip,L,D in ((False,a,c),(True,c,a)):
+                n = max(1,round(L/2.2))
+                for k in np.round(np.linspace(0,n,max(3,round(L/s.get("piers",4.5))+1)))/n-.5:
+                    for e in (-1,1):
+                        box(TRIM,stone,x+(e*D/2 if flip else k*L),y+(k*L if flip else e*D/2),.63,.63,lo,z+.38)
             lo = z
-        if style=="deco":
+        loft(ROOF,"#44716a",x,y,rect(a,c),rect(.7,.7) if spire else rect(a-4,c-4),lo,h)
+        if spire:
             for f in (.49,.36,.21):
                 box(TRIM,stone,x,y,w*f,d*f,lo,lo+h*.018)
                 lo += h*.018
                 box(SIGN,LIGHT,x,y,w*f*.93,d*f*.93,lo,lo+h*.006)
                 lo += h*.006
-            box(TRIM,metal,x,y,.72,.72,lo,h)
             box(LAMP,"#ff3822",x,y,.55,.55,h,h+.7)
         else:
-            loft(ROOF,"#44716a",x,y,rect(a,c),rect(.7,.7),lo,h)
-            for i in (-1,1):
-                for j in (-1,1):
-                    loft(TRIM,stone,x+i*a*.44,y+j*c*.44,rect(3,3),rect(.3,.3),lo,lo+h*.085)
-    elif style in ("twist","round","taper"):
-        def outline(t):
-            if style=="taper":
-                return ring(8,.48-.21*t,0,1-t)*[w,d]
-            return ring(16,.46-.06*t,t*1.5,.54)*[w,d] if style=="twist" else ring(20,.47)*[w,d*.92]
-        steps = 12 if style=="twist" else 4
-        for i in range(steps):
-            a,c = outline(i/steps),outline((i+1)/steps)
-            z = 5+(.95*h-5)*(i+1)/steps
-            loft(GLASS,glass,x,y,a,c,5+(.95*h-5)*i/steps,z)
+            for e in (-1,1):
+                for t in (-.31,0,.31):
+                    box(TRIM,stone,x+w*t,y+e*(d/2-.8),2.5,2,top,top+2.8)
+                    box(SIGN,LIGHT,x+w*t,y+e*(d/2+.22),1.55,.12,top+.3,top+2.35)
+        return
+    if count:=s.get("curve"):
+        twist,taper = s.get("twist",0),s.get("taper",0)
+        def section(t):
+            return ring(count,.47-taper*t,t*twist,1-t if taper else .54 if twist else 0)*[w,d]
+        a = section(0)
+        for t in np.linspace(0,1,1+max(4,round(twist*8)))[1:]:
+            c,z = section(t),5+(.95*h-5)*t
+            loft(GLASS,glass,x,y,a,c,lo,z)
             loft(TRIM,metal,x,y,c*1.025,c*1.025,z-.58,z+.05)
+            a,lo = c,z
         loft(SIGN,LIGHT,x,y,c*.89,c*.89,z,z+.8)
         loft(ROOF,metal,x,y,c*.8,c*.74,z+.8,h)
-    elif style=="stack":
-        lo = 5
+    if shift:=s.get("shift"):
         for z in np.linspace(5,h,max(4,round(h/16)))[1:]:
-            u,v = x+w*r.uniform(-.09,.09),y+d*r.uniform(-.09,.09)
+            u,v = x+w*r.uniform(-shift,shift),y+d*r.uniform(-shift,shift)
             box(GLASS,glass,u,v,w*.8,d*.8,lo,z)
-            for zz in np.arange(lo,z,4):
-                box(TRIM,stone,u,v,w*.8+1.6,d*.8+1.6,zz,zz+.44)
+            for zz in np.arange(lo,z,4): box(TRIM,stone,u,v,w*.8+1.6,d*.8+1.6,zz,zz+.44)
             lo = z
-        plant(h,w*.8,d*.8,x=u,y=v)
-    elif style=="braced":
+        equipment(h,w*.8,d*.8,u,v)
+    if braces:=s.get("braces"):
         loft(GLASS,glass,x,y,rect(w,d),rect(.68*w,.68*d),5,h)
         for a,c,flip in ((w,d,False),(d,w,True)):
             for e in (-1,1):
-                for i in range(3):
+                for i in range(braces):
                     for sign in (-1,1):
                         def end(t,s):
                             f = 1-.32*t
                             u,v = s*a*.48*f,e*(c*.5*f+.24)
                             return rect(.95,.95)+([v,u] if flip else [u,v])
-                        loft(TRIM,metal,x,y,end(i/3,sign),end((i+1)/3,-sign),5+(h-5)*i/3,5+(h-5)*(i+1)/3)
-    elif style=="wedge":
-        loft(GLASS,glass,x,y,rect(w,d),rect(w,d),5,h*np.array([.81,.81,1,1]))
-        for z in np.arange(9,h*.8,4):
-            box(TRIM,metal,x,y,w+.52,d+.52,z,z+.55)
-    else:
-        d *= .73
+                        loft(TRIM,metal,x,y,end(i/braces,sign),end((i+1)/braces,-sign),5+(h-5)*i/braces,5+(h-5)*(i+1)/braces)
+    if rake:=s.get("rake"):
+        loft(GLASS,glass,x,y,rect(w,d),rect(w,d),5,h*np.array([rake,rake,1,1]))
+        for z in np.arange(9,h*.8,4): box(TRIM,metal,x,y,w+.52,d+.52,z,z+.55)
+    if fins:=s.get("fins"):
+        d *= fins
         box(GLASS,glass,x,y,w,d,5,h-4)
         for e in (-1,1):
-            for t in np.linspace(-.49,.49,round(w/2)):
-                box(TRIM,metal,x+w*t,y+e*d/2,.25,.68,5,h-3.4)
-        for z in (.46*h,h-5):
-            box(ROOF,IRON,x,y,w+.6,d+.6,z-1.4,z)
+            for t in np.linspace(-.49,.49,round(w/2)): box(TRIM,metal,x+w*t,y+e*d/2,.25,.68,5,h-3.4)
+        for z in (.46*h,h-5): box(ROOF,IRON,x,y,w+.6,d+.6,z-1.4,z)
         box(TRIM,metal,x,y,w*.62,d*.63,h-4,h)
-        plant(h,w*.62,d*.63)
+        equipment(h,w*.62,d*.63,x,y)
 
 
-@lru_cache(maxsize=64)
-def tower(height=120,width=30,depth=26,style="glass",color=None,seed=0):
-    if not (12<=height<=500 and 8<=width<=100 and 8<=depth<=100 and style in ("glass","stone","brick")):
-        raise ValueError("Use height 12 to 500, width and depth 8 to 100 and style glass, brick or stone")
-    # Cut the tall walls and their mouldings together. A course lands as one piece.
-    course = tuple(np.arange(5,height-2,4*max(1,round(height/40))))
-    b,r = Blocks(course),np.random.default_rng(seed)
+def tower(height=None,width=None,depth=None,style="glass",color=None,seed=0,models=None):
+    return raised(height,width,depth,json.dumps(style),color,seed,models or ())
+
+
+@lru_cache(maxsize=32)
+def raised(height,width,depth,style,color,seed,models):
+    style = json.loads(style)
+    rule = {**HOME,**row(STYLES,style)}
+    w,d = width or rule["width"],depth or rule["depth"]
+    h = height or rule.get("height")
+    if min(w,d,h or 1)<=0: raise ValueError("Use positive building dimensions")
+    commercial = rule.get("shops") and h>=12 and min(w,d)>=8 and isinstance(style,str)
+    course = tuple(np.arange(5,h-2,4*max(1,round(h/40)))) if commercial else ()
+    b,r = Blocks(course,dict(models)),np.random.default_rng(seed)
     b.dice = r.uniform(.35,.92)
-    b.box(SHOP,IRON,0,0,width,depth,0,4.84)
-    b.box(TRIM,SLATE,0,0,width+.2,depth+.2,4.84,5)
-    building(b,r,0,0,width,depth,height,style,color)
+    if commercial:
+        b.box(SHOP,IRON,0,0,w,d,0,4.84)
+        b.box(TRIM,SLATE,0,0,w+.2,d+.2,4.84,5)
+        building(b,r,0,0,w,d,h,style,color)
+    else:
+        rule.update(width=w,depth=d,color=color or rule["color"])
+        if rule.get("shops") and h and "storeys" not in style:
+            rule["storeys"] = max(1,round(h/3.6))
+        house(b,r,rule)
+        levels = rule["storeys"]
+        course = np.cumsum([3.2]*levels if isinstance(levels,int) else levels)
     mesh = b.mesh(0)
-    # Fit the crown and plant room above the shop within the requested height.
-    mesh.positions = mesh.positions.copy()
     z = mesh.positions[:,2]
-    scale = (height-5)/(z.max()-5)
-    z[z>5] = 5+(z[z>5]-5)*scale
-    limits = 5+(np.array(course)-5)*scale
-    spans = z[mesh.corners.reshape(-1,3)]
-    # A horizontal lid goes with the wall below it, a base with the one above.
-    level = spans.mean(1)-mesh.normals[mesh.corners[::3],2]*.01
+    anchor = 5 if commercial else 0
+    scale = (h-anchor)/(z.max()-anchor) if h else 1
+    if scale!=1:
+        mesh.positions = mesh.positions.copy()
+        z = mesh.positions[:,2]
+        z[z>anchor] = anchor+(z[z>anchor]-anchor)*scale
+    limits = anchor+(np.array(course)-anchor)*scale
+    level = z[mesh.corners.reshape(-1,3)].mean(1)-mesh.normals[mesh.corners[::3],2]*.01
     mesh.course = np.searchsorted(limits,level)
     return settle(mesh)
 
@@ -329,48 +517,10 @@ def posts(pitch,weather):
     return b.mesh(weather)
 
 
-@lru_cache(maxsize=2)
-def tree(snow):
-    b,r = Blocks(),np.random.default_rng(91)
-    bark = "#514237"
-    b.box(TRIM,IRON,0,0,1.43,1.43,-.01,.048)
-    b.tube(TREE,bark,[(0,0,0,.26),(.04,0,.42,.18),(-.07,.04,2.2,.135),(.1,0,3.65,.095),
-                      (0,.13,4.8,.058),(.23,.12,6.8,.014)],9)
-    tips, twigs = [],[]
-    for k in range(11):
-        angle = 2.4*k
-        along = np.array([np.cos(angle),np.sin(angle),0])
-        z = 2.28+k*.28
-        root = np.array([np.interp(z,[2.2,3.65,4.8,6.8],[-.07,.1,0,.23]),.045+.07*k/10,z])
-        end = root+along*(1.8-.09*k)+[0,0,r.uniform(1.4,2.28)]
-        bend = root+.55*(end-root)+r.uniform(-.26,.26,3)
-        b.tube(TREE,bark,[(*root,.087),(*bend,.057),(*end,.021)],4)
-        for j in range(5):
-            start = bend+(end-bend)*j/4
-            tip = start+r.uniform([-.8,-.8,.18],[.8,.8,1.04])+.33*along
-            twigs.append([(*start,.032),(*tip,.006)])
-            tips.append(tip)
-            if snow:
-                for _ in range(3):
-                    a = start+(tip-start)*r.uniform(.4,.87)
-                    twigs.append([(*a,.016),(*(a+r.uniform([-.44,-.44,.1],[.44,.44,.6])),.003)])
-    leaves = []
-    if not snow:
-        # Scatter pointed leaves in sprays. Keep the broad inner leaves first for distant copies.
-        for count,length,color in ((132,.34,"#335623"),(1700,.174,"#3c682d"),(2800,.138,"#648b3a")):
-            p = np.asarray(tips)[r.integers(len(tips),size=count)]
-            delta = norm(r.normal(size=p.shape))*r.random((count,1))**.4
-            p += delta*[.72,.72,.65]
-            a = norm(r.normal(size=p.shape)+delta)*length
-            side = norm(np.cross(a,r.normal(size=p.shape)))*length*.32
-            leaves.append((np.stack((p-.54*a,p-side,p+a,p+side),1),TREE,color,b.dice))
-        b.faces.append(leaves.pop(0))
-    for path in twigs:
-        b.tube(TREE,bark,path,3)
-    b.faces.extend(leaves)
-    mesh = b.mesh(2*int(snow))
-    mesh.minimum = triangle_count(mesh)-6*len(twigs)-sum(2*len(p) for p,*_ in leaves)
-    return mesh
+def tree(snow,settings=True):
+    from .grow import plant
+    rule = dict(kind=settings) if isinstance(settings,str) else settings if isinstance(settings,dict) else {}
+    return plant(**{**dict(kind="birch",height=7,branching=10,spread=.21,seed=91),**rule,**(dict(leaf="none") if snow else {})})
 
 
 def park(b,r,x,y,width,color):
@@ -657,11 +807,12 @@ def streets(size,height,seed,traffic,wet,snow,square,changes):
         data = np.zeros((len(a),4))
         if name!="posts":
             # A park tree is twice the size of the saplings at the kerb.
-            data[:,0],data[:,3] = a[:,5],model.minimum if name=="trees" else max(model.minimum,3700)
+            data[:,0] = a[:,5]
         else:
             data[:,0] = abs(np.sin(a[:,3]))
         group = Swarm(model,a[:,:3],turns([0,0,1],a[:,3]),size_,data=data,traced=False)
-        group.records[:,30] = -20
+        group.covered = hasattr(model,"rule")
+        group.records[:,30] = -22 if group.covered else -20
         mesh.street.append((name,group))
     mesh.lanes = lanes(r,roads,pitch,traffic) if traffic else ()
     mesh.size, mesh.wet = size, wet or snow

@@ -79,7 +79,7 @@ def validate(value, spec, path="$"):
         if value not in spec.get("enum", (value,)):
             raise Problem(path, "Only false goes here")
     elif kind == "array":
-        lo, hi = spec["minItems"], spec["maxItems"]
+        lo, hi = spec["minItems"], spec.get("maxItems",math.inf)
         if type(value) != list or not lo <= len(value) <= hi:
             raise Problem(path, f"Expected an array with {lo} to {hi} entries")
         for i, item in enumerate(value):
@@ -242,10 +242,41 @@ WAY = record({**WAY, "step": {**XYZ,"description":"Metres [x, y, z] it moves on 
               "along": {**WAY["along"],"description":"Points it passes at an even pace, from where it is to the last one. An object turns its front, -y, to the way ahead."},
               "around": {"anyOf":[XYZ,{"type":"string"}],"description":"Go round the upright line through a point, or round an object by name while it moves, such as hero or hero.head."},
               "follow": {"type":"string","description":"Go wherever this object goes, at the distance there was at the key before. Also a part of somebody, such as hero.head."}})
-STYLE = choice("brick","stone","glass")
-DISTRICT = choice("park","square","empty","houses","offices","towers")
-BLOCK = {"anyOf":[DISTRICT,record(dict(kind=DISTRICT,height=number(12,500),style=STYLE,color=MATERIAL["color"],seed=SEED))],
-         "description":"Use park, square, empty, houses, offices, towers or fields kind, height, style, color, seed."}
+WORD = {"type":"string"}
+METRES = number(.0001,10000)
+def series(item,least=0):
+    return {"type":"array","items":item,"minItems":least}
+
+
+def either(about,*specs):
+    return {"anyOf":list(specs),"description":about}
+
+
+XY = array(number(-10000,10000),2,2)
+OUTLINE = series(XY,3)
+BAY = either("A part or scene object by name, or change a part with like.",WORD,
+             record(dict(opening={"type":"boolean"},entry={"type":"boolean"},like=WORD,object=WORD,size=METRES,out=number(-10000,10000),up=number(-10000,10000),
+                         side=SEED,storey=SEED,at=either("Bay number or middle",WORD,SEED),chance=UNIT,
+                         color=HEX,made=MATERIAL["made"],rhythm=number(1,2147483647,"integer"),boards=series(array({},6,8)))))
+STYLE = either("A building name or fields. Try describe building timber.",WORD,
+    record(dict(like=WORD,footprint=OUTLINE,court=either("Share of width or an outline",UNIT,OUTLINE),
+                curve=number(3,2147483647,"integer"),setbacks={"type":"object","additionalProperties":METRES},
+                storeys=either("A count or heights from the ground up",number(1,2147483647,"integer"),series(METRES,1)),
+                width=METRES,depth=METRES,height=METRES,bay=METRES,lift=number(0,10000),parts=series(BAY),
+                roof=either("Name or [height,radius,depth] points in shares",WORD,series(array(number(-10000,10000),2,3),2)),
+                eaves=number(0,10000),rise=number(0,10000),color=HEX,trim=HEX,door=HEX,cap=HEX,awning=HEX,
+                wall={},frame={},tiles={},age=UNIT,broken=UNIT,grown=UNIT,abandoned=UNIT,
+                shops={"type":"boolean"},terrace=METRES,piers=METRES,wings=UNIT,crowns=series({"type":"object"}))))
+BLOCK = either("A district or fields for just this address.",WORD,
+               record(dict(kind=WORD,like=WORD,style=STYLE,color=HEX,seed=SEED,height=METRES,name=WORD,
+                           plots=SEED,paving=HEX,lawn={"type":"boolean"})))
+STREET = series(array(number(-10000,10000),2,3),2)
+TOWN = either("A settlement name or fields. Try describe town village.",WORD,
+              record(dict(like=WORD,style=either("One style or a mix",STYLE,series(STYLE,1)),size=METRES,height=METRES,
+                          streets={"type":"object","additionalProperties":STREET},rows=SEED,radial=SEED,winding=number(0,10000),
+                          width=METRES,spacing=METRES,kerb=number(0,1000),paving=HEX,ground=WORD,trees={},lamps={"type":"boolean"},
+                          trams={"type":"boolean"},canal={"type":"boolean"},sides=series(number(-1,1,"integer")),
+                          colors=series(HEX,1),variation=UNIT,plots=SEED,terrace=number(-10000,10000))))
 ACT = choice("walk","run","idle","talk","cheer","clap","dance","wave","sit")
 ACTS = {"anyOf":[ACT,array(ACT,1,32)],"description":"One crowd action or a list to mix."}
 ACTOR = {"anyOf":[{"type":"string","pattern":r"^[a-z0-9][a-z0-9_-]{0,39}$"},
@@ -260,10 +291,11 @@ CROWD = {
     "cast": {**array(ACTOR,1,32),"description":"Person settings or names of sculptures and models. Omit for a mix of adults."}}
 CHANGE = record({"position":SPOT,"heading":number(-3600,3600),"do":ACT,"cast":ACTOR,"toward":CROWD["toward"]})
 CITY = {
+    "town":TOWN,
     "people": {**number(0,2),"description":"People on the pavement, from 0 to 2. Default 1."},
-    "blocks": {**mapping(BLOCK,144,r"^-?[0-6],-?[0-6]$"),"description":'Changes by column,row from the centre. East and north are positive. Skip zero unless square is true. Try {"1,1":"park","-1,1":{"kind":"houses","style":"brick"}}.'},
-    "size": {**number(144,1000),"description":"Width of the city in metres. Default 720."},
-    "height": {**number(12,500),"description":"Height of the skyline in metres. Default 190."},
+    "blocks": {"type":"object","additionalProperties":BLOCK,"description":'Changes by column,row from the centre. East and north are positive. Skip zero unless square is true. Try {"1,1":"park","-1,1":{"kind":"houses","style":"brick"}}.'},
+    "size": {**METRES,"description":"Width of the city in metres. Default 720."},
+    "height": {**METRES,"description":"Height of the skyline in metres. Default 190."},
     "traffic": {"anyOf":[number(0,2),{"type":"boolean"}],"description":"Moving cars and buses, from 0 for empty streets to 2 for rush hour. Default 1."},
     "wet": {"type":"boolean","description":"Reflect the city in wet asphalt."},
     "snow": {"type":"boolean","description":"Snow on roofs and pavements, tracks on wet streets."},

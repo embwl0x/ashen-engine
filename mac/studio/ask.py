@@ -257,6 +257,9 @@ def recipe(name):
     if kind == "city":
         item.update(seed=8,wet=True,blocks={"1,1":"park"})
         scene["light"] = dict(time=18.4)
+    if kind in ("building","city"):
+        from .urban import STYLES,TOWNS,ROOFS,PARTS,DISTRICTS
+        out["rows"] = {k:list(v) for k,v in dict(building=STYLES,town=TOWNS,roof=ROOFS,part=PARTS,block=DISTRICTS).items()}
     if kind=="building": item.update(height=120,style="glass",seed=3)
     if kind=="car": item.update(color="#be1b15")
     if kind == "ring": material.update(color="#d8a24a", metallic=.9)
@@ -433,6 +436,13 @@ def library():
 
 def ask(question, most=4):
     """The best answers to a question in plain words."""
+    from .urban import STYLES, TOWNS, ROOFS, PARTS, DISTRICTS
+    books = dict(building=STYLES,town=TOWNS,roof=ROOFS,part=PARTS,block=DISTRICTS)
+    where,_,key = question.lower().replace("."," ").partition(" ")
+    for title,book in books.items():
+        label = key if where==title else question
+        if label in book:
+            return {"name":label,"use":{"building":"style","part":"parts","block":"blocks"}.get(title,title),"row":book[label]}
     known = library()
     wanted = {}
     for w in re.findall(r"[a-z0-9][a-z0-9-]*", question.lower()):

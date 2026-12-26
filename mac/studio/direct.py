@@ -500,11 +500,12 @@ class Stage:
             self.scene.objects.append(part)
         return parts[0]
 
-    def building(self, pos=(0,0,0), height=120, width=30, depth=26, *, style="glass", color=None, seed=0, **look):
-        """A building in metres with shops and rooms that light at night. Use glass, stone or brick.
-        Height 12 to 500, width and depth 8 to 100. Takes build, breaks, name, rot and scale as s.add."""
+    def building(self, pos=(0,0,0), height=None, width=None, depth=None, *, style="glass", color=None, seed=0, **look):
+        """A building in metres. Try style="timber" or style={"like":"adobe","storeys":[4,3],"roof":"dome"}.
+        A style takes footprint (XY points), court, bay, parts, wall, frame and tiles (made), age, broken, grown.
+        Describe building timber or part balcony for editable rows. Omit dimensions to use the style's own."""
         from .urban import tower
-        return self.add(tower(height,width,depth,style,color,seed),pos=pos,**look)
+        return self.add(tower(height,width,depth,style,color,seed,tuple(self.meshes.items()) if isinstance(style,dict) else ()),pos=pos,**look)
 
     def car(self, pos=(0,0,0), color=None, *, kind="car", heading=0, along=None, curve=False, name=None, tag=0):
         """A car, taxi, van or bus facing -Y. Along takes points after pos, reached over the shot.
