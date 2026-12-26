@@ -20,6 +20,7 @@
 #include <unordered_set>
 #include <utility>
 #include <vector>
+#include <sys/sysctl.h>
 #include <sys/time.h>
 #include "Turns.h"
 
@@ -551,7 +552,10 @@ struct CoreRenderer {
             throw std::runtime_error("Output exceeds this GPU's buffer limit");
         queue = [device newCommandQueue];
         check(queue, "Could not create Metal queue");
-        cache = [NSString stringWithFormat:@"%s-%@-%u", folder, [device.name stringByReplacingOccurrencesOfString:@" " withString:@"-"], flags];
+        char system[32] = "";                          // code made before an update of macOS no longer fits after it
+        size_t length = sizeof(system);
+        sysctlbyname("kern.osversion", system, &length, nullptr, 0);
+        cache = [NSString stringWithFormat:@"%s-%@-%s-%u", folder, [device.name stringByReplacingOccurrencesOfString:@" " withString:@"-"], system, flags];
         shaders = [NSString stringWithUTF8String:source];
         tagged = std::strstr(source, "tag = CORE_TAG(");
         veiled = std::strstr(source, "// ASHEN_VEILED");
