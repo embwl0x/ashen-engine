@@ -292,6 +292,8 @@ class Out:
         stage.add(name+"_body", root, mesh=stage.put(name, [piece]), skin=rig.skin)
         if clips: stage.clips += rig.clips(); self.say("The move turn only changes the way it faces, so it is not a clip.")
         self.say(f"{name} keeps the light of its pictures, so lamps of the other program do not change it.")
+        if getattr(F, "lean", None): self.say(f"{name} is one solid there. In Ashen its outline follows the picture of the side it is seen from.")
+        if hasattr(F, "coat") and F.coat.rings[3]: self.say(f"{name} is a little softer there. Ashen brings its detail up to that of its pictures while it draws.")
         return root, rig
 
     def model(self, M, name, up=-1, clips=True):
