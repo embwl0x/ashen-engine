@@ -39,7 +39,9 @@ Try `s.crowd(places=[[0,0]], who={"wear":["shirt","mantle"]})`. Run `./run.sh ag
 
 Each panel hangs from a path of XYZ points in cm from the feet. Both ends stay put. Give `pins` as fractions along the path, `on` for a joint or `fall` for the starting direction per cm down. To cut a shape, replace length with `"outline":[[0,0,32],[80,-20,52]]`. Each row gives drop, left and right on the flat cloth. For a seam give one edge `"sew":{"bottom":"waist"}` and the next panel `"sew":{"top":"waist"}`. Pair left or right edges the same way. See [the apron](examples/selvedge.json).
 
-The first panel carries the next. Put layers in order, inside first. Start clear of the body and check the turn for cloth crossing itself. Try `"made":{"like":"wool","weight":2,"stretch":0.1}` for less pull from wind and a little give. Weight is relative to linen. For a prop try `"wear":["shirt","cup"]`. Run `describe wear cup` for `hold`, three directions for upper arm, forearm and fingers, each [out, forward, up].
+The first panel carries the next. Put layers in order, inside first. Start clear of the body and check the turn for cloth crossing itself. Try `"made":{"like":"wool","weight":2,"stretch":0.1}` for less pull from wind and a little give. Weight is relative to linen. A strap with `"press":0.5` sinks half a cm into the layer below. See `describe wear pack`.
+
+For a prop try `"wear":["shirt","cup"]`. Run `describe wear cup` for `hold`, three directions for upper arm, forearm and fingers, each [out, forward, up].
 
 See [the pair](examples/tailor.json). Try `"hair":"bob"`, `"hair":{"like":"tied","length":32}` or `"hair":{"length":18,"curl":0.6}`. Run `./run.sh agent describe hair tied` or `./run.sh agent describe wear trainers` for the row. Give a skirt `pleats` and a coat `buttonsColor`. For shoes try `trainers`, `boots`, `heels`, `sandals`, `bare` or `{"shoe":11,"sole":2,"laces":true}`. Give the sole a colour with `rubber`. Set `heel` in cm and `opening` for the cut back from the ankle towards the toe. For sandals set `shoe` to zero and give `straps` at Y positions along the foot.
 

@@ -326,6 +326,7 @@ CLOTH_PANEL = record(dict(path={**several(XYZ),"minItems":2},length=CM,fall=XYZ,
     pins={"type":"array","items":UNIT,"description":"Fractions along the top to pin. Omit for both ends."},
     sew=record(dict.fromkeys(("top","bottom","left","right"),WORD))),"path")
 GARMENT = {"anyOf":[WORD,record({
+    "press":{**CM,"description":"Depth in cm a strap presses into the cloth below it. Try 0.5."},
     "panels":{**several(CLOTH_PANEL),"description":"Hang each panel from an XYZ path in cm. Pair edges with the same name in sew."},
     "like":WORD,"color":WORD,"made":{"anyOf":[WORD,record(dict(like=WORD,weight={"type":"number","minimum":0},stiff=UNIT,stretch=UNIT,lining=UNIT,shine=UNIT,rib=UNIT,weave=number(.01,100),thickness=CM,colors=INVENT["properties"]["colors"],scale=INVENT["properties"]["scale"],veins=UNIT))],"description":"A fabric or its fields."},
     **{k:CM for k in "top length legs shoe sleeve neck ease flare opening side hem seams collar folds belt stripes trim heel sole radius grip brim pleats".split()},

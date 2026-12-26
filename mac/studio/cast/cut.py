@@ -193,25 +193,24 @@ def tailor(w,m,j,head):
         if tuck: room *= -.42+1.42*around(z,max(tuck)+4,8)
         p = home+room[:,:,None]*out
         if top>=135:
-            p[:,:,1] -= around(z,136,5)*np.maximum(0,np.cos(a))*1.35
+            p[:,:,1] -= around(z,136,5)*np.maximum(0,np.cos(a))*(1.35+.16*drop)
             p[:,:,2] -= drop*np.maximum(0,np.cos(a))**2*around(z,138-drop*.5,4+drop)
             rim = p[-1]
             rim[:,0] = (5.15+.48*m["male"]+.09*drop)*np.sin(a[-1])
             rim[:,1] = 1.6-(5.85+.4*m["male"]+.30*drop)*np.cos(a[-1])
             seams[id(q)] = (p,size)
         # Excess across the grain is gathered into the waist and across the shoulder blades.
-        width = np.linalg.norm(np.diff(p,axis=1),axis=2).sum(1)
         fullness = (.073*around(133-z,0,8)+.45*flare/(12+flare))*q.get("folds",1)
-        width *= 1+fullness[:,0]
         pleats = q.get("pleats",0)
         if pleats:
-            tuck = 1-2*abs((a*pleats/np.pi)%2-1)
-            p += out*(tuck*flare*.17)[:,:,None]
+            crease = 1-2*abs((a*pleats/np.pi)%2-1)
+            p += out*(crease*flare*.17)[:,:,None]
+        width = np.linalg.norm(np.diff(p,axis=1),axis=2).sum(1)*(1+fullness[:,0])
         length = np.linalg.norm(np.diff(p,axis=0),axis=2).mean(1)
         length = np.where(z[1:,0]<94,np.diff(z[:,0]),length)
         flat = xyz(width[:,None]*np.linspace(0,1,count+1),np.r_[0,(length*(1+.12*around(132-z[1:,0],0,8)*around(z[1:,0],99,8)*q.get("folds",1))).cumsum()][:,None],0)[:,:,:2]
         pin = (.009+.24*around(z,128,12))*(1-loose)+loose*.00045
-        if pleats: pin += .022*loose
+        if pleats: pin += .046*loose
         if belt:=q.get("belt"): pin[abs(z-99-belt*.5)<=belt*.5+pitch*.5] = .8
         if low>77: pin = np.maximum(pin,.052+.29*bool(tuck)*around(105-z,0,8))
         if gap:
@@ -223,11 +222,13 @@ def tailor(w,m,j,head):
             for edge in (p[0],p[-1]):
                 patch(np.stack((edge*[.97,.95,1]+[0,0,-.45],edge)),q.get("color","color"),trunk,shade=.74)
         if gap:
-            path = np.linspace(0,1,max(3,count//4))[None,:,None]
+            path = np.linspace(-1,1,max(3,count//4))[None,:,None]
             inner = p[z[:,0]>=max(low,84)]
-            under = inner[:,:1]*(1-path)+inner[:, -1:]*path
-            under[:,:,1] += .85
-            under[:,:,2] -= 2.5*(path[0,:,0]*(1-path[0,:,0])*4)*around(inner[:,:1,2],137,6)
+            under = .5*(inner[:,:1]*(1-path)+inner[:, -1:]*(1+path))
+            neck = around(inner[:,:1,2],135,7)
+            under[:,:,0] *= 1.2+neck
+            under[:,:,1] += .76-neck*(2-2*path[:,:,0]**2)
+            under[:,:,2] -= neck*(3-2*path[:,:,0]**2)
             if layer==0 and len(under)>1: patch(under,"#e8dfcf",trunk)
             if j<3:
                 for side in (0,-1):
@@ -246,17 +247,18 @@ def tailor(w,m,j,head):
             patch(xyz(radius*np.sin(theta),1-radius*1.23*np.cos(theta),139+collar*high-3*np.cos(theta)**3),
                   q.get("color","color"),1,shade=1.13)
         if j<3:
+            front = 0 if gap else count//2
             buttons = q.get("buttons",0)
             if buttons:
                 theta = np.linspace(0,2*np.pi,(13,9,6)[j])[None,:]
                 r = np.array([.65,.75,.66,.02])[:,None]
                 for at in np.linspace(max(low+6,87),117,buttons):
-                    x,y,h = [np.interp(at,z[:,0],v) for v in p[:,0].T]
+                    x,y,h = [np.interp(at,z[:,0],v) for v in p[:,front].T]
                     patch(xyz(x+1.65+r*np.cos(theta),y-.64-np.array([[0],[.34],[.48],[.48]]),h+r*np.sin(theta)),q.get("buttonsColor","#473533"),trunk,-6)
             for i in range(q.get("pockets",0)):
                 high = max(98,low+13)+17*(i//2)
                 if high>top: break
-                idx = (1-2*(i%2))*np.arange(max(1,count//16),1+count//6)
+                idx = front+(1-2*(i%2))*np.arange(max(1,count//16),1+count//6)
                 pocket = p[abs(z[:,0]-high)<=6][:,idx].copy()
                 if len(pocket)>1:
                     pocket[:,:,:2] *= 1.056
@@ -274,7 +276,7 @@ def tailor(w,m,j,head):
             if arm:
                 bind = (False,[82,86,100,113,128,139],[5+off,4+off,4+off,3+off,3+off,1])
                 layers = [(140-q.get("sleeve",56),q) for q in body if q.get("top",140)>=135 and q.get("sleeve",56)]
-                high,low = (138 if layers else 136),81
+                high,low = 138,81
                 profile = [81,85,94,101,107,116,124,132,136,139,140]
                 radii = [2.55,2.85,3.5,4,3.65,4.25,4.7,4.9,3.5,.2,.1]
             else:
@@ -296,8 +298,12 @@ def tailor(w,m,j,head):
                     y = np.interp(z,[8,32,47,87],[1.5,2.6,.1,.8])
                 radius = np.interp(z,profile,radii)*b
                 if q is bare:
-                    tube_skin = xyz(x*sign+radius*np.sin(a),y-radius*np.cos(a),z)
-                    fabric(tube_skin,bind,q,a)
+                    if arm:
+                        # The deltoid turns in under the collarbone.
+                        slope = around(z,134,8)**2
+                        x -= 3.1*slope
+                        radius *= 1-.94*slope
+                    fabric(xyz(x*sign+radius*np.sin(a),y-radius*np.cos(a),z),bind,q,a)
                     continue
                 mat = cloth(q)
                 ease = q.get("ease",1.35)*.65+mat.get("thickness",.24)
@@ -455,7 +461,8 @@ def tailor(w,m,j,head):
                 else: sewn[label] = edge+size
             if "on" in part and part["on"] not in anchors: raise Problem("wear.panels.on","Attach to "+", ".join(anchors))
             bind = anchors[part["on"]][0] if "on" in part else trunk
-            cut_panel(p,flat,bind,q,u,"body",pin,False,_stitch=stitch,_axis=norm(p*[1,1,0]))
+            cut_panel(p,flat,bind,q,u,"body",pin,False,_stitch=stitch)
+            rows[-1][:,3:6] = norm(p.reshape(-1,3)*[1,1,0])
         if sewn: raise Problem("wear.panels.sew","Give each seam twice. Missing a partner for "+", ".join(sewn))
         if "span" in q:
             from .drape import mantle

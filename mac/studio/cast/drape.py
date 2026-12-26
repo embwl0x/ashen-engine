@@ -80,7 +80,7 @@ def solve(p,pattern,closed,pin,mat,body,seconds,wind,repeat=True,floor=0):
         air[:,2] += np.linalg.norm(wind)*(.62*np.sin(9*t)+.26*np.sin(15*t))
     if closed: p,pattern,pin = p[:,:,:-1],pattern[:,:-1],pin[:,:-1]
     n = pin.size
-    if frames*n>=2**24 or n*14>=2**24:
+    if frames*n*32>=2**31 or n*13>=2**24 or body.nbytes>=2**31:
         raise ValueError("Cloth buffer too large. Shorten the shot or split the panel at a seam")
     links = seams(pattern,closed,mat)
     offsets = np.searchsorted(links[:,0],np.arange(n+1))
@@ -114,8 +114,9 @@ def dress(p,n,v,panels,bones,period,wind,repeat):
     key = sha256(KEY.encode()+Path(__file__).read_bytes())
     key.update(repr((period,wind,repeat)).encode())
     for a,end,q,zone,pin,closed,b in panels:
-        key.update(str((a,end,cloth(q),zone,closed,b)).encode())
+        key.update(str((a,end,cloth(q),zone,closed,b,q.get("press"))).encode())
         key.update(pin.tobytes())
+        if "panels" in q: key.update(n[:,a:end].tobytes())
         for k in ("_flat","_space"):
             if k in q: key.update(q[k].tobytes())
         for stitch in q.get("_stitch",[]):
@@ -139,7 +140,7 @@ def fit_clothes(p,n,v,panels,bones,period,wind,repeat):
     if not panels: return
     from scipy.spatial import cKDTree
     previous = {}
-    for start,end,q,zone,pin,closed,over in panels:
+    for start,end,q,zone,pin,closed,over in sorted(panels,key=lambda part:not part[3].endswith("leg")):
         mat = cloth(q)
         shape = (len(p),*pin.shape,3)
         fit = p[:,start:end].reshape(shape)
@@ -154,13 +155,13 @@ def fit_clothes(p,n,v,panels,bones,period,wind,repeat):
         if "panels" in q:
             mat.update(bias=True,anchor=0)
             # A free panel can wrap all the way round. Keep it on its side of the body.
-            axis = q["_axis"]
-            mat["plane"] = np.concatenate((np.broadcast_to(axis,shape),((axis*fit).sum(3)-.009)[...,None]),3)
+            axis = norm(n[:,start:end].reshape(shape))
+            mat["plane"] = np.concatenate((axis,((axis*fit).sum(3)-.009)[...,None]),3)
         if "span" in q: mat["anchor"] = 0
         if zone.endswith(("arm","leg")): mat["anchor"] = len(pin)-1
-        if zone=="body" and rest[0,0,2]<.88: mat["anchor"] = np.argmin(abs(rest[:,0,2]-.96))
         body = bones.get(zone,np.empty((len(p),0,4)))
-        if zone=="body" and rest[0,0,2]<.88 and body.size:
+        if zone=="body" and "panels" not in q and rest[0,0,2]<.88:
+            mat["anchor"] = np.argmin(abs(rest[:,0,2]-.96))
             # Start on the outside even if a stride already crosses the flat hem at frame zero.
             # Slide over each leg along the outward direction of the fitting.
             fit = fit.copy()
@@ -169,21 +170,42 @@ def fit_clothes(p,n,v,panels,bones,period,wind,repeat):
             for a,b in zip(body[:,::2].transpose(1,0,2),body[:,1::2].transpose(1,0,2)):
                 h = (b-a)[:,None,None]
                 d = fit-a[:,None,None,:3]
-                u = np.clip(d[...,2]/np.minimum(-.01,h[...,2]),0,1)
+                u = np.clip((d*h[...,:3]).sum(3)/np.maximum(1.e-9,(h[...,:3]**2).sum(3)),0,1)
                 d -= h[...,:3]*u[...,None]
                 r = a[:,3,None,None]+u*h[...,3]+.016
                 along = (d*normal).sum(3)
                 reach = np.sqrt(np.maximum(0,r*r-(d*d).sum(3)+along**2))
                 fit += normal*(np.maximum(0,reach-along)*np.clip(reach/.044,0,1))[...,None]
         mat["outside"] = True
+        if zone.endswith("leg"):
+            waist = start+np.flatnonzero(rest[:,:,2]>.76)
+            if len(waist): previous.setdefault("body",[]).append((id(q),waist))
         if layers:=[ids for owner,ids in previous.get(zone,[]) if owner!=id(q.get("panels",q))]:
             ids = np.concatenate(layers)
-            d,i = cKDTree(v[ids,:3]).query(v[start:end,:3])
+            tree = cKDTree(v[ids,:3])
+            d,i = tree.query(v[start:end,:3])
             inside,axis = p[:,ids[i]],n[:,ids[i]]
-            if "panels" in q: axis = np.broadcast_to(q["_axis"].reshape(-1,3),inside.shape)
-            gap = .012+.01*mat.get("thickness",.24)
+            if "panels" in q:
+                if press:=q.get("press"):
+                    # The strap bears on the outermost cloth beneath its footprint.
+                    contact = cKDTree(rest.reshape(-1,3)).query(v[ids,:3])[0]
+                    p[:,ids] -= n[:,ids]*(.01*press*np.maximum(0,1-contact/.055))[:,None]
+                    inside = p[:,ids[i]]
+                    # Lay the band tangent to the sewn surface and move it with that surface.
+                    axis = n[:,ids[i]]
+                    delta = fit.reshape(len(p),-1,3)-inside
+                    fit = (inside+delta-axis*((delta*axis).sum(2,keepdims=True)-.013)).reshape(shape)
+                    pin = np.maximum(pin,.46)
+                else:
+                    # A nearby valley in the shirt does not clear the crest beside it.
+                    axis = norm(n[:,start:end])
+                    for k in ids[tree.query(v[start:end,:3],k=6)[1]].T:
+                        inside += axis*np.maximum(0,((p[:,k]-inside)*axis).sum(2,keepdims=True))
+            elif zone=="body":
+                axis = normals(fit,closed).reshape(len(p),-1,3)
+            gap = .008+.01*mat.get("thickness",.24)
             plane = np.concatenate((axis,((inside*axis).sum(2)+gap)[...,None]),2).reshape((*shape[:-1],4))
-            mat["plane"] = np.where((d<.062).reshape(*pin.shape,1),plane,mat.get("plane",0))
+            mat["plane"] = np.where((d<.052).reshape(*pin.shape,1),plane,mat.get("plane",0))
         points = solve(fit,flat,closed,pin,mat,body,period,wind,repeat)
         if body.size: points = finish(points,body,zone,repeat,closed)
         previous.setdefault(zone,[]).append((id(q.get("panels",q)),np.arange(start,end)))
@@ -198,7 +220,7 @@ def fit_clothes(p,n,v,panels,bones,period,wind,repeat):
         p[:,start:end] = points.reshape(len(p),-1,3)
         # Preserve the short changes of slope where the cloth buckled between stitches.
         normal = normals(points,closed)
-        if "panels" in q and (normal[0,:,:,:2]*rest[:,:,:2]).sum()<0: normal *= -1
+        if "panels" in q and (normal*n[:,start:end].reshape(shape)).sum()<0: normal *= -1
         if len(pin[0])>16:
             blur = (np.roll(normal,1,1)+np.roll(normal,-1,1))*.5
             normal[:,1:-1] = norm(1.55*normal[:,1:-1]-.55*blur[:,1:-1])
