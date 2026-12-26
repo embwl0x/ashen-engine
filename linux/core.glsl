@@ -1527,7 +1527,7 @@ void main() {
 #if ASHEN_GROW
         if (vFinish.z < .25) {
             float thin = leafLight(vFinish.z), forward = saturate(-dot(v,light));
-            ambient += thin*diffuse*(.6*coreDaylight(vec3(0,0,1))+emitter.energy*vec3(.84,1,.49)*(.044+.22*forward*forward)*(1.0-.63*lit));
+            ambient += thin*diffuse*(.6*coreDaylight(vCameraPoint+view.cameraOrigin.xyz,vec3(0,0,1),0.)+emitter.energy*vec3(.84,1,.49)*(.044+.22*forward*forward)*(1.0-.63*lit));
             direct += thin*lit*emitter.energy*diffuse*(saturate(-dot(n,light))-nl);
         }
 #endif

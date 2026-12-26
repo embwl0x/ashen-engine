@@ -53,7 +53,7 @@ TOWNS.update(
         gates={"pass":[-146,155],"road":[161,72],"west":[-170,16]},style=["timber","japanese","timber"],incline=[0,.084],relief=5,
         water=-1.75,shore=["pier","pier",""],roofs=["hip","gable","gable","mansard"],lamps=True,trees=True,spacing=9,colors=["#edd7a7","#d5a46e","#ffedcd","#d78960"],caps=["#983e28","#a9573c","#5e5351","#624c42"]),
     capital=dict(size=276,reasons={"station":[0,0]},style="skyline",height=47,ruler=1,spacing=16,width=9,paving="#535355",trees=True,lamps=True),
-    camp=dict(size=136,reasons={"fire":[0,0]},style=dict(storeys=[.82],roof="gable",rise=2,parts=["door"],wall="cloth",tiles="cloth",chimney=0,lay=[],depth=5,width=4),
+    camp=dict(size=136,yard=0,years=15,reasons={"fire":[0,0]},style=dict(storeys=[.82],roof="gable",rise=2,parts=["door"],wall="cloth",tiles="cloth",chimney=0,lay=[],depth=5,width=4),
         width=2,kerb=0,spacing=7,relief=2,wealth=.24,caps=["#a16135","#d1aa74","#76704b"],trees=True),
     abbey=dict(size=201,reasons={"cloister":[0,0],"orchard":[-57,45]},style=["gothic","timber"],spacing=16,width=3,trees=True,
         ruler=.81,relief=4,pitch=48,homes=36,caps=["#686055","#7b4839"]),
@@ -642,6 +642,7 @@ class Blocks:
             looks.append(np.broadcast_to([*dye(paint),dice,kind],(len(p),5)))
         p, look = np.concatenate(faces).astype("f4"), np.concatenate(looks).astype("f4")
         normal = np.cross(p[:,2]-p[:,0],p[:,3]-p[:,1])
+        normal[~normal.any(1),2] = 1  # Coincident edges at a step still pass through normalisation on OpenGL.
         normal /= np.maximum(np.linalg.norm(normal,axis=1,keepdims=True),1e-8)
         # Repeated windows need no extra faces. Store their section in place of the
         # material recipe, and keep the random seed in the fraction below the floor height.
@@ -658,15 +659,18 @@ class Blocks:
         finish[wall,:,4] = np.maximum(1,np.round(span/width))[:,None]*np.array([0,1,1,0])/1024
         kind = look[:,4].astype(int)%16
         offsets = np.cumsum([len(q) for q in faces])
+        normals = np.repeat(normal,4,0)
         if hasattr(self,"field"):
             start,end = offsets[self.field_index:self.field_index+2]
             l = round(len(self.field)**.5)
-            field = np.pad(self.field.reshape(l,l,3),((0,1),(0,1),(0,0)),mode="edge")
-            finish[start:end,:,:3] = np.stack((field[:-1,:-1],field[:-1,1:],field[1:,1:],field[1:,:-1]),2).reshape(-1,4,3)
+            # Average both tint and slope at the four copies of each field corner.
+            for source,dest in ((self.field,finish[start:end,:,:3]),(normal[start:end],normals[4*start:4*end])):
+                grid = np.pad(source.reshape(l,l,3),((1,1),(1,1),(0,0)),mode="edge")
+                v = sum(grid[i:i+l+1,j:j+l+1] for i in (0,1) for j in (0,1))*.25
+                dest[:] = np.stack((v[:-1,:-1],v[:-1,1:],v[1:,1:],v[1:,:-1]),2).reshape(dest.shape)
         panes = (kind==PANE)|(kind==DOOR)
         finish[panes,:,3:5] = [[0,0],[0,1],[1,1],[1,0]]
         finish[panes,:,3] += (2*np.flatnonzero(panes)%2048)[:,None]
-        normals = np.repeat(normal,4,0)
         timber = ((look[:,4].astype(int)>>7)&31)==10
         timber &= ~(panes|wall)
         finish[timber,:,4] = (np.ptp(p[timber,:,2],axis=1)>np.linalg.norm(p[timber,1,:2]-p[timber,0,:2],axis=1))[:,None]
@@ -927,7 +931,7 @@ def grow(size,s,seed,floor):
     if n*n>750000: raise ValueError("Increase pitch above size/140 to fit the street survey in memory")
     y,x = np.indices((n,n))-n//2
     xy = np.column_stack((x.ravel(),y.ravel()))*size/(n-1)
-    z = floor(xy) if floor else np.zeros(len(xy))
+    z = floor(xy)
     level = s.get("water",-np.inf)
     mud = np.clip(1+level-z,0,1)
     # Raising the ruler makes the surveyed axes cheap. A wheel of rays works like a grid.
@@ -962,7 +966,7 @@ def grow(size,s,seed,floor):
     homes = s.get("homes",round(s.get("population",size**2/(step*step)*1.5)/4))
     gates = dict(s.get("gates",{}))
     if "gates" not in s:
-        for i in range(1 if homes==1 else 5):
+        for i in range(1 if homes<=1 else 5):
             t = i*2*np.pi/5+.23
             gates[f"gate{i}"] = [np.cos(t)*size,np.sin(t)*size]
     for i in hubs: journeys.append((i,centre,weights[i]))
@@ -1028,7 +1032,7 @@ def grow(size,s,seed,floor):
             pull = max(w/(1+np.linalg.norm(xy[k]-mid)/pitch) for k,w in weights.items())
             for sign in "+-":
                 worth[f"{name}{sign}{j}"] = pull*r.uniform(.68,1.24)*(1+.22*(j in (0,lots-1)))
-    return streets,widths,gates,{key:(i+.5)/max(1,homes) for i,key in enumerate(sorted(worth,key=worth.get,reverse=True))}
+    return streets,widths,gates,{key:(i+.5)/homes if homes else np.inf for i,key in enumerate(sorted(worth,key=worth.get,reverse=True))}
 
 
 def paths(size,s):
@@ -1101,8 +1105,7 @@ def plots(b,s,lines,edits,ground,seed,size):
                 return z
         plan,vertex = np.unique(world[top,:2],axis=0,return_inverse=True)
     widths = {}
-    if growing:
-        lines,widths,gates,rank = grow(size,s,seed,floor)
+    if growing: lines,widths,gates,rank = grow(size,s,seed,floor)
     if floor:
         tree = cKDTree(plan)
         grade = np.full(len(plan),np.inf)
@@ -1112,6 +1115,11 @@ def plots(b,s,lines,edits,ground,seed,size):
         for name,points in lines.items():
             q = np.array(points)[:,:2]
             crossings[name] = np.concatenate([np.linspace(a,c,2+int(np.linalg.norm(a-c))) for a,c in zip(q,q[1:])])
+    # A stroke paints the parcels along it. A change by address still wins.
+    strokes = []
+    for stroke in s.get("through",[]):
+        q = np.asarray(stroke["line"],float)
+        strokes.append((q[:-1],np.diff(q,axis=0),district(stroke["set"])))
     styles = s.get("style",{})
     if not isinstance(styles,list): styles = [styles]
     for i,(name,points) in enumerate(lines.items()):
@@ -1211,14 +1219,18 @@ def plots(b,s,lines,edits,ground,seed,size):
             for j in range(lots):
                 address = f"{block}{j}"
                 change = {**fields,**district(edits.pop(address,{}))}
-                if not change.get("plots",1): continue
-                r = np.random.default_rng([change.get("seed",seed),i,sign+1,j])
                 at = run+length*(j+.5)/lots
                 k = np.searchsorted(samples,at)
                 f = (at-samples[k-1])/(samples[k]-samples[k-1])
                 mid = (1-f)*path[k-1]+f*path[k]
                 away = sign*norm((1-f)*left[k-1]+f*left[k])
                 u = away[::-1]*[1,-1]
+                for start,delta,edit in strokes:
+                    point = mid[:2]+away*(half+walk+step*.4)-start
+                    t = np.clip((point*delta).sum(1)/np.maximum(1e-9,(delta*delta).sum(1)),0,1)
+                    if np.linalg.norm(point-delta*t[:,None],axis=1).min()<step*.52: change = {**edit,**change}
+                if not change.get("plots",1): continue
+                r = np.random.default_rng([change.get("seed",seed),i,sign+1,j])
                 style = change.get("style",styles[r.integers(len(styles))])
                 fringe = s.get("edge",[])
                 if fringe and "style" not in change and r.random()<abs(2*(j+.5)/lots-1)**3:
@@ -1233,7 +1245,7 @@ def plots(b,s,lines,edits,ground,seed,size):
                 fields_ = {k:v for source in (s,change) for k,v in source.items() if k in ("age","abandoned","broken","grown","years","sign","stack")}
                 if growing:
                     value = rank.get(address,0)
-                    born = 145*value**1.43
+                    born = 0 if change else 145*value**1.43
                     if not change and born>(years if years>=0 else 150): continue
                     age = max(0,years-born)
                     cycle = r.uniform(68,208)/max(.01,wealth)
@@ -1328,8 +1340,12 @@ def plots(b,s,lines,edits,ground,seed,size):
                         b.boards((TRIM,ink),(back+x*u+y*away)[None],z+h-t/2,u[None],-away[None],np.array([l]),m,t)
                     board("#897c66" if s.get("parking") else "#88804a",0,0,w,yard,-.02,max(.35,z-bottom))
                     board("#66533f",0,yard/2,w,.11,.91,1)
-                    for e in (-1,1): board("#67533a",e*w/2,0,.09,yard,.92,1)
+                    for e in (-1,1):
+                        opening = min(yard,4) if s.get("parking") and e>0 else 0
+                        board("#67533a",e*w/2,opening/2,.09,yard-opening,.92,1)
                     if s.get("parking"):
+                        board("#827c76",w/2+1.8,-(yard+d-4)/2,3.6,d+4,-.03,max(.4,z-bottom))
+                        board("#948d80",-w/2-.9,-(yard+d)/2,1.8,d,-.03,max(.4,z-bottom))
                         for x in np.arange(-w/2+1,w/2,2.6): board("#e6d6ba",x,0,.1,5,.01,.05)
                         for x in (-.41,.41):
                             board("#355852",x,-yard/2+.56,.76,.72,.93,1)
@@ -1380,7 +1396,7 @@ def plots(b,s,lines,edits,ground,seed,size):
         r = np.random.default_rng(seed)
         fields = s.get("fields",[s["soil"]] if "soil" in s else ["#625f36","#83793f","#767340","#536336","#686531","#908451"])
         q = surface[:,0,:2]
-        patches = cKDTree(r.uniform(-side*3,side*3,(int(36*(side/51)**2),2)))
+        patches = cKDTree(r.uniform(-side*3,side*3,(min(len(q),int(36*(side/51)**2)),2)))
         dist,k = patches.query(q+6*np.sin(q[:,::-1]*.029),2)
         colors = np.array([dye(c) for c in fields])
         b.field_index,b.field = len(b.faces),colors[k[:,0]%len(fields)]
@@ -1461,6 +1477,7 @@ def streets(size,height,seed,traffic,wet,snow,square,changes,settlement,ground,m
             data[:,0] = abs(np.sin(a[:,3]))
         group = Swarm(model,a[:,:3],turns([0,0,1],a[:,3]),size_,data=data,traced=False)
         group.covered = hasattr(model,"rule")
+        if group.covered: group.view = {}
         group.records[:,30] = -22 if group.covered else -20
         mesh.street.append((name,group))
     mesh.lanes = lanes(r,roads,pitch,traffic) if traffic and not lines else ()
