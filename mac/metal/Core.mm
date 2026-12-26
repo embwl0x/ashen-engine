@@ -183,7 +183,7 @@ struct CoreRenderer {
     id<MTLFXSpatialScaler> scaler;
     Texture scaled, indirect, indirectMS, combined;
     id<MTLComputePipelineState> filter, integrate, highlights, marks;
-    Texture average, glow, reflectance, reflectanceMS, incoming, across;
+    Texture average, glow, reflectance, incoming, across;
     Buffer places, arrivals;
     unsigned epoch = 0, mask = 0;
     std::vector<float> weather;
@@ -472,7 +472,7 @@ struct CoreRenderer {
 
     void bounceTargets() {
         indirect = texture(MTLPixelFormatRGBA16Float, width, height);
-        if (samples > 1) indirectMS = texture(MTLPixelFormatRGBA16Float, width, height, samples, true);
+        if (samples > 1) indirectMS = texture(MTLPixelFormatRGBA16Float, width, height, samples, !daylight);
         combined = texture(colorFormat, width, height, 1, false, scaler.colorTextureUsage | MTLTextureUsageShaderWrite);
     }
 
@@ -1232,15 +1232,15 @@ struct CoreRenderer {
             if (indirectMS) gi.resolveTexture = indirect;
             if (daylight) {
                 auto surface = pass.colorAttachments[2];
-                surface.texture = reflectanceMS ?: reflectance;
+                surface.texture = reflectance;
                 surface.loadAction = gi.loadAction;
-                surface.storeAction = gi.storeAction;
-                if (reflectanceMS) surface.resolveTexture = reflectance;
+                surface.storeAction = MTLStoreActionStore;
                 auto way = pass.colorAttachments[3];
                 way.texture = travelMS ?: travel;
                 way.loadAction = gi.loadAction;
                 way.storeAction = gi.storeAction;
                 if (travelMS) way.resolveTexture = travel;
+                if (indirectMS) gi.storeAction = MTLStoreActionStoreAndMultisampleResolve;
             }
         }
         pass.depthAttachment.texture = z;
@@ -1360,17 +1360,17 @@ struct CoreRenderer {
             [e setBytes:&epoch length:sizeof(epoch) atIndex:7];
             [e setBuffer:lights ?: objects.data offset:0 atIndex:5];
         }
-        [e setTexture:grid ? indirect : depth atIndex:0];
+        [e setTexture:grid ? (indirectMS ?: indirect) : depth atIndex:0];
         [e setTexture:image atIndex:1];
         [e setTexture:shadow atIndex:2];
         if (join) {
             [e setTexture:color atIndex:0];
             [e setTexture:grid[3] ? across : incoming atIndex:1];
             [e setTexture:image atIndex:2];
-            [e setTexture:indirect atIndex:4];
+            [e setTexture:indirectMS ?: indirect atIndex:4];
         }
-        [e setBuffer:viewed(view) offset:0 atIndex:1];
-        if (built) {
+        if (!join) [e setBuffer:viewed(view) offset:0 atIndex:1];
+        if (built && !join) {
             [e setAccelerationStructure:world.tree atBufferIndex:2];
             [e setBuffer:objects.data offset:0 atIndex:3];
             [e useResource:world.tree usage:MTLResourceUsageRead];
@@ -1530,8 +1530,8 @@ struct CoreRenderer {
         daylight = (view[91] > 0 || view[88] > 0 || view[90] > 0) && (flags & (Film | Bounce)) && device.supportsRaytracingFromRender && count;
         if (daylight && !daySky) {
             if (!indirect) bounceTargets();
-            reflectance = texture(MTLPixelFormatRGBA16Float, width, height);
-            if (samples > 1) reflectanceMS = texture(MTLPixelFormatRGBA16Float, width, height, samples, true);
+            reflectance = texture(MTLPixelFormatRGBA16Float,width,height,samples);
+            if (indirectMS.storageMode == MTLStorageModeMemoryless) indirectMS = texture(MTLPixelFormatRGBA16Float,width,height,samples);
             travel = texture(colorFormat,width,height);
             if (samples>1) travelMS = texture(colorFormat,width,height,samples,true);
             if (integrate && !(flags & Trace)) shutter = kernel(@"coreShutter");
