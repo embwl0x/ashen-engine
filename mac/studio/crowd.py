@@ -10,7 +10,7 @@ import numpy as np
 from scipy.spatial import cKDTree
 
 from . import clay, ways
-from .crew import each
+from .crew import every
 from .schema import Problem
 from . import cast as players
 from .sculpt import Figure, norm, rotate
@@ -265,7 +265,7 @@ class Crowd:
         keys = {}
         styles = {k:json.dumps(json.loads(k)["dressed"]) for k in {k for k,*_ in groups} if k[0]=="{"}
         acts = sorted({(styles[style],move) for style,move,*_ in groups if style in styles})
-        paces = dict(zip(acts,each(players.gait,acts)))
+        paces = dict(zip(acts,every(players.gait,acts)))
         for (style,move,beat,rate),ids in sorted(groups.items()):
             who = json.loads(style)
             if isinstance(who,str) and style not in keys: keys[style] = source(who)
@@ -353,8 +353,8 @@ class Crowd:
                 levels = level[own] if callable(frames) else np.maximum(0,body[own]-1)
                 if phase is None: levels[:] = 0
                 seen.append((own,levels))
-            each(players.bake,[key for key in dict.fromkeys(frames.shared(*divmod(k,4)) for (_,frames,*_),(_,levels) in zip(self.groups,seen)
-                                                           if callable(frames) for k in np.unique(levels)) if key])
+            every(players.bake,[key for key in dict.fromkeys(frames.shared(*divmod(k,4)) for (_,frames,*_),(_,levels) in zip(self.groups,seen)
+                                                            if callable(frames) for k in np.unique(levels)) if key])
             for (ids,frames,period,phase,dye),(own,levels) in zip(self.groups,seen):
                 for k in np.unique(levels):
                     visible = own[levels==k]

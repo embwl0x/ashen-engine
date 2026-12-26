@@ -8,6 +8,7 @@ import numpy as np
 from scipy.sparse import csr_matrix
 
 from .. import clay, body, head as faces, face as features
+from ..crew import once
 from ..sculpt import Figure, rotate, norm
 from .people import PEOPLE, PATTERN, row, person, garment
 from ..hair import HAIR
@@ -230,7 +231,7 @@ def figure(w,pixels,**more):
 
 
 def kept(what,names,make):
-    """Arrays that hang on nothing but what. They are made once and kept."""
+    """Arrays that hang on nothing but what. They stay on this Mac, so the next run has them too."""
     folder = clay.held(hashlib.sha1((CODE+repr(what)).encode()).hexdigest()[:20])
     try: return [clay.read(folder/(k+".npy")) for k in names]
     except (OSError,ValueError,EOFError): made = make()
@@ -284,15 +285,13 @@ def loop(style,move,pace):
 
 @lru_cache(maxsize=288)
 def afar(*key):
-    p,n,s,t = bake(key)
+    p,n,s,t = once(bake,key)
     return [Figure(a,b,s,t) for a,b in zip(p,n)]
 
 
 def bake(key):
     """The arrays of a shared loop."""
-    made = kept(key,"pnst",lambda:posed(*key,shared=True))
-    for a in made[2:]: a.flags.writeable = False
-    return made
+    return kept(key,"pnst",lambda:posed(*key,shared=True))
 
 
 def posed(style,move,pace,j,head,seed=None,shared=False):
