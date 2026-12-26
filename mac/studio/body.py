@@ -1253,7 +1253,7 @@ def hide(text,color,detail,px):
         if "count" not in q:
             # Short on the face and down the legs, long underneath, at the throat and behind the thighs.
             scale *= .2+.8*smooth_(.02*h,.42*h,np.linalg.norm(v-nose,axis=1))
-            if k in feet and row is not None: scale *= 1-.45*smooth_(.05,.8,far)
+            if k in feet and row is not None: scale *= 1-.72*smooth_(.05,.75,far)*(1-.5*np.clip(no[:,1],0,1))
             scale = np.maximum(scale,.6*min(1,q.get("vane",0)/q.get("length",2)))   # a scale stays a scale on a snout
             thick = q.get("fringe",.5)
             scale *= 1+thick*np.maximum(np.clip(-no[:,2],0,1),.7*np.clip(no[:,1],0,1)*(k in feet))
@@ -1459,7 +1459,7 @@ def hide(text,color,detail,px):
             span = r[-1,0]*foot.get("width",1.35)
             length = r[-1,0]*foot.get("length",2)
             dye = pigment(foot["color"]) if "color" in foot else ink*(.94 if q else .8)
-            fur_ = q and dict(q,length=q.get("length",2)*.75,count=None)
+            fur_ = q and dict(q,length=q.get("length",2)*.4,count=None)
             if wall:=foot.get("wall"):
                 # A cone standing on the ground, wider below: the front slopes, the heel is steeper and lower,
                 # and a soft band of skin rims the top. Two toes split it.
