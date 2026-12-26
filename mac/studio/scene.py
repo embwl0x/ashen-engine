@@ -570,7 +570,7 @@ class Shot:
             if key in self.crowds:
                 R,T = ways.frames(self.data,key,p)
                 at,turn = transform(key)
-                first,*rest = mesh.draw(time,key,camera["eye"],R @ turn,R @ at+T,target,item.get("casts_shadow",True),fov=camera.get("fov",45))
+                first,*rest = mesh.draw(time,key,camera["eye"],R @ turn,R @ at+T,target,item.get("casts_shadow",True),fov=camera.get("fov",45),pixels=getattr(self,"piece_detail",None) or 1080)
                 if only is not None: return first
                 scene.objects.append(first)
                 groups.extend(rest)

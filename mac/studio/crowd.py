@@ -342,14 +342,16 @@ class Crowd:
         start[:,self.straight] -= turn[:,:,:,1][:,self.straight]*(t*self.speed[self.straight,None])
         return start,turn,lap
 
-    def draw(self,t,name,eye,R,T,target,shadow=True,tag=0,city=False,fov=45):
+    def draw(self,t,name,eye,R,T,target,shadow=True,tag=0,city=False,fov=45,pixels=1080):
         start,turn,lap = self.places(t,R,T,target)
         start,turn = start.reshape(-1,3),turn.reshape(-1,3,3)
-        if self.batches is None:
-            # Pick once for the shot. A change of corners partway through an exposure breaks motion blur.
-            distance = np.linalg.norm(start-eye,axis=1)
-            height = 2*distance*np.tan(np.radians(fov/2))
-            level = np.searchsorted([1.45,4.3,12],height/self.size[np.arange(len(height))%self.count,2])
+        # Measure the angle at the head, including the camera height and the size of each copy.
+        scale = self.size[np.arange(len(start))%self.count,2]
+        distance = np.linalg.norm(start+turn[:,:,2]*(1.55*scale[:,None])-eye,axis=1)
+        dots = pixels*scale*np.linalg.norm(turn[:,:,2],axis=1)/np.maximum(.001,2*distance*np.tan(np.radians(fov/2)))
+        level = np.searchsorted([-540,-235,-74],-dots)
+        if self.batches is None or not np.array_equal(level,self.level):
+            self.level = level
             self.batches = []
             for ids,frames,period,phase,dye in self.groups:
                 own = (ids+self.count*np.arange(len(R))[:,None]).ravel()
@@ -399,7 +401,31 @@ class Crowd:
             group.low,group.high = (start[pick]-reach).min(0),(start[pick]+reach).max(0)
             if dye: group.records[:,30] = -21
             group.owner, group.known_as, group.who = name,f"{name}.batch{i}",pick
-            out.append(group)
+            if hasattr(poses[0],"parts"):
+                order,parts,hair,heads = poses[0].parts
+                p,n = mesh.positions[order],mesh.normals[order]
+                for kind,take,ink,corners in parts:
+                    piece = group if kind==21 else group.subset(slice(None))
+                    piece.mesh = Figure(p[take],n[take],ink,corners)
+                    if kind!=21:
+                        piece.records = group.records.copy()
+                        piece.records[:,30] = -kind
+                        piece.known_as += "."+str(kind)
+                    out.append(piece)
+                if hair is not None:
+                    piece = group.subset(slice(None))
+                    piece.records = group.records.copy()
+                    piece.records[:,30] = -11
+                    piece.known_as += ".hair"
+                    piece.mesh = hair
+                    a = heads[int(j)%len(heads)]*(1-u)+heads[(int(j)+1)%len(heads)]*u
+                    if phase is not None and look[pick[0]]:
+                        spin = ways.spin(np.array([look[pick[0]]]))[0]
+                        a[:,3] += (np.eye(3)-spin)@a[:,:3]@[0,.008,1.51]
+                        a[:,:3] = spin@a[:,:3]
+                    piece.placed(turn[pick]*self.size[own[pick],None,:],a)
+                    out.append(piece)
+            else: out.append(group)
             if phase is None:
                 path = poses[0].travel
                 at = (1-u)*path[int(j)]+u*path[(int(j)+1)%len(path)]

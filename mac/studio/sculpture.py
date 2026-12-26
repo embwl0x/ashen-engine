@@ -313,9 +313,9 @@ def clay(parts, m, fine=1.):
     except ValueError as e: raise Problem("set", str(e)) from None
 
 
-def eyeball(at, size=1.24, iris=.6, color=(.105, .165, .185), gaze=(0, 0)):
+def eyeball(at, size=1.24, iris=.6, color=(.105, .165, .185), gaze=(0, 0), steps=90):
     """An eye that looks down -y, with a clear front standing over the iris. `gaze` turns it right and up in degrees."""
-    k = size/1.24; u = np.linspace(0, np.pi, 90)[:, None]**1.5/np.pi**.5; v = np.linspace(0, 2*np.pi, 97); d = np.stack(np.broadcast_arrays(np.sin(u)*np.cos(v), -np.cos(u), np.sin(u)*np.sin(v)), -1)
+    k = size/1.24; u = np.linspace(0, np.pi, steps)[:, None]**1.5/np.pi**.5; v = np.linspace(0, 2*np.pi, steps+7); d = np.stack(np.broadcast_arrays(np.sin(u)*np.cos(v), -np.cos(u), np.sin(u)*np.sin(v)), -1)
     r = size+.11*k*np.clip(1-(np.sin(u)*size/(iris*1.07))**2, 0, 1)*(u < 1.5); p = d*r[..., None]; h, w = p.shape[:2]; n = np.cross(np.gradient(p, axis=0), np.gradient(p, axis=1)); n /= np.maximum(np.linalg.norm(n, axis=-1, keepdims=True), 1e-9)
     n = np.where((n*d).sum(-1, keepdims=True) < 0, -n, n); n[np.linalg.norm(n, axis=-1) < .5] = (0, -1, 0); s = np.zeros((h, w, 6), "f4"); s[..., :3] = color; s[..., 3] = np.where(d[..., 1] > 0, 9, d[..., 0]*size/iris); s[..., 4] = d[..., 2]*size/iris; s[..., 5] = LOOKS["eye"]
     a, b = np.radians(gaze); A = np.array([[np.cos(a), -np.sin(a), 0], [np.sin(a), np.cos(a), 0], [0, 0, 1]]); B = np.array([[1, 0, 0], [0, np.cos(b), np.sin(b)], [0, -np.sin(b), np.cos(b)]]); T = (A @ B).T

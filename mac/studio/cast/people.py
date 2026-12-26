@@ -96,14 +96,41 @@ def row(value,book):
     return {**book.get(name,{}),**{k:v for k,v in q.items() if k!="like"}}
 
 
+def portrait(name):
+    """Read the measures and parts of a person straight from the sculpture file."""
+    from .. import sculpture
+    doc = sculpture.PERSON if name=="person" else sculpture.read(name)
+    skin = sculpture.person(doc)
+    if not skin: return
+    parts,m = doc["parts"],doc.get("measures",{})
+    hair = next((p for p in parts.values() if p.get("grow")=="hair"),{})
+    eyes = next((p for p in parts.values() if "eye" in p),{})
+    wear = [dict(like=p["from"],color=p["color"]) for p in parts.values() if p.get("from") in PATTERN and "color" in p]
+    return dict(seed=0,height=1.69,build=m.get("build",1),waist=m.get("waist",1),male=m.get("male",0),
+                age=20+60*m.get("age",0),measures={k:v for k,v in m.items() if k not in ("male","build","age","waist")},
+                shift=doc.get("shift",{}),skin=parts[skin].get("color",sculpture.TONE),wear=wear,
+                face=dict(eyes=eyes.get("color","#50331e"),iris=eyes.get("iris",.6)),
+                hair={k:v for k,v in hair.items() if k in ("color","length","part","volume","sweep","wave","ponytail","bun","locks","loose","streaks")} or 0)
+
+
 def person(value,i):
     if isinstance(value,int): return {**PEOPLE[value],"seed":value}
     if isinstance(value,list): value = dict(mix=value)
+    name = value if isinstance(value,str) else value.get("like")
+    q = {} if isinstance(value,str) else {k:v for k,v in value.items() if k!="like"}
+    if name and name not in WHO:
+        from .. import sculpture
+        if name=="person" or name in sculpture.names():
+            if base:=portrait(name): return changed(base,q)
     q = row(value,WHO)
     mix = q.pop("mix",None)
     if not mix: return q
     base = person(mix[i%len(mix)],i//len(mix))
-    for k in ("hair","skin","face","body"):
+    return changed(base,q)
+
+
+def changed(base,q):
+    for k in ("hair","skin","face","body","shift","measures"):
         if isinstance(base.get(k),dict) and isinstance(q.get(k),dict): q[k] = {**base[k],**q[k]}
     return {**base,**q}
 

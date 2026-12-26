@@ -145,7 +145,7 @@ inline float3 coreNormal(const device CoreObject &o, uint i) {
 
 inline float3 coreAlbedo(const device CoreObject &o, uint i) {
     float3 base = o.surface ? float3(o.surface[2*i]) : o.albedo.xyz;
-    if (o.finish.z == -21.f && base.x < 0.f) {
+    if ((o.finish.z == -21.f || o.finish.z == -11.f) && base.x < 0.f) {
         uint rgb = uint(o.data[uint(-base.x-1.f)]);
         float3 dye = float3(rgb >> 16, (rgb >> 8) & 255u, rgb & 255u)/255.f;
         return dye*dye*base.y;

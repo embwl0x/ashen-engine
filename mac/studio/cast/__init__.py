@@ -92,20 +92,20 @@ def dressed(value,index,base,dyes,rng,scale):
     w["wear"].extend(row(g,PATTERN) for g in w.pop("carry",[]))
     w["age"] = round(age)
     h = w.pop("height")/1.69
-    return w,h if isinstance(value,dict) and "height" in value else h*(.96+.08*scale)*(1-.44*np.clip((17-age)/14,0,1))
+    return w,h if "height" in q and not isinstance(value,int) else h*(.96+.08*scale)*(1-.44*np.clip((17-age)/14,0,1))
 
 
 def awake(v,frames,w):
     """Eyes, lids and breath run on the shot clock, independently of the feet."""
     seed = w["seed"]
     x,y,z = v[:,:3].T
-    head = np.flatnonzero((v[:,9]==2)&(z>1.45))
+    head = np.flatnonzero(((v[:,9]==2)|(v[:,10]==2))&(z>1.45))
     left = v[head,:3]*100
-    lid = (human.blinks(left,1)+human.blinks(left,-1))*(v[head,12]!=-4)
+    lid = (human.blinks(left,1)+human.blinks(left,-1))*(v[head,12]!=-10)
     lids = head[lid>0]
     hinge = np.column_stack((np.sign(x[lids])*.0312,np.full(len(lids),-.07),np.full(len(lids),1.568)))
     shut = (v[lids,:3]-hinge)@(rotate(45)-np.eye(3)).T*lid[lid>0,None]
-    iris = np.flatnonzero(v[:,12]==-4)
+    iris = np.flatnonzero(v[:,12]==-10)
     chest = np.flatnonzero((z>1.05)&(z<1.34)&(y<0)&(abs(x)<.16))
     rise = np.exp(-((z[chest]-1.19)/.08)**2)[:,None]
     lips = np.flatnonzero((abs(x)<.028)&(abs(z-1.5)<.007)&(y<-.088))
@@ -133,8 +133,12 @@ def loop(style,move):
     w = json.loads(style)
     i,age,b = w["seed"],w["age"],w["build"]
     child,old = np.clip([(17-age)/14,(age-49)/33],0,1)
-    m = human.settled(dict(male=w["male"],age=(age-20)/60,build=b,waist=w["waist"],
-                           shoulders=.93+.52*(b-1)-.1*child,bust=1-child,hips=1-.075*child) | w.get("body",{}))
+    jaw,cheeks,nose,lips,full = np.random.default_rng([i,37]).uniform(-1,1,5)
+    m = human.settled(dict(jaw=1+.14*jaw,cheeks=1+.14*cheeks,nose=1+.23*nose,lips=1+.25*lips,
+                           full=.35+.32*full+.42*child+.6*(b-1)-.28*old,male=w["male"],age=max(0,(age-20)/60),build=b,waist=w["waist"],
+                           shoulders=.93+.52*(b-1)-.1*child,bust=1-child,hips=1-.075*child,
+                           freckles=w["skin"].get("freckles",.18),smile=.32*w.get("mood",0)) |
+                      w.get("measures",{}) | w.get("body",{}) | {k:v for k,v in w.get("face",{}).items() if k in human.MEASURES})
     held = {q["on"]:q for q in w["wear"] if "on" in q}
     bones = {k:q for k,q in human.bones(m).items() if q["as"] not in ("finger","lid")}
     body = rig.skeleton(bones,.01,0,human.stance(m),human.palms(m))
@@ -223,7 +227,7 @@ def loop(style,move):
     transforms = np.asarray(frames,"f4").transpose(1,3,0,2).reshape(-1,keys*3)
     @lru_cache(None)
     def level(j):
-        v,t,panels = tailor(w,m,j)
+        v,t,panels,ties = tailor(w,m,j)
         if child:
             head = (v[:,9]==2)|(v[:,10]==2)
             v[head,:3] += (v[head,:3]-[0,0,1.48])*(.36*child)
@@ -260,9 +264,28 @@ def loop(style,move):
                 over["body"][:,3::4,3] += .013
             wind = np.array(w.get("wind",[0,0]))+[0,step/period]
             drape.dress(p,n,v,panels,over,period,wind,not actions)
+        for cap,seam in ties:
+            p[:,cap] = p[:,seam]
+            n[:,cap] = n[:,seam]
+        from .skin import comb
+        # A draw has one shader. Keep each surface contiguous so poses can share it.
+        kinds = np.where((v[:,12]<-8.5)&(v[:,12]>-12),np.rint(-v[:,12]),21).astype(int)
+        order = np.argsort(-kinds,kind="stable")
+        parts = []
+        for kind in np.unique(kinds)[::-1]:
+            ids = np.flatnonzero(kinds[order]==kind)
+            take = order[ids]
+            remap = np.full(len(v),-1)
+            remap[take] = np.arange(len(ids))
+            corners = remap[t].reshape(-1,3)
+            corners = corners[corners[:,0]>=0].ravel().astype("u4")
+            ink = v[take][:,[6,7,8,13,14,12]].copy()
+            ink.flags.writeable = corners.flags.writeable = False
+            parts.append((kind,slice(ids[0],ids[-1]+1),ink,corners))
         surface = v[:,[6,7,8,13,14,12]].copy()
         t.flags.writeable = surface.flags.writeable = False
         poses = [Figure(x,y,surface,t) for x,y in zip(p,n)]
+        poses[0].parts = order,parts,comb(w,j),np.asarray(frames,"f4")[:,2]
         if actions:
             # The root moves within the mesh on a timed walk. Keep its mark for focus.
             poses[0].travel = (np.asarray(frames)[:,0]@[0,.008,.88,1])*[1,1,0]
