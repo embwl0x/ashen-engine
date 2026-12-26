@@ -414,16 +414,20 @@ class Shot:
             if hasattr(mesh, "smoke"):                                    # it is mostly air, so it neither shades nor shows up solid in a mirror
                 instance.casts_shadow = instance.traced = False
             if item["shape"] == "model":
+                instance.part = parts[made.main][0]
                 turn, at = instance.transform, instance.position
                 modeled[key] = parts, turn, at, look, instance.casts_shadow
                 instance.joints = {made.nodes[k]:turn @ nodes[k][:3,3]+at for k in made.bones}
                 instance.whole = np.concatenate([(m.positions if hasattr(m,"rest") else m.positions[::max(1,len(m.positions)//2000)]) @ M[:3,:3].T+M[:3,3] for _,m,M in parts]) @ turn.T+at
                 instance.transform, instance.position = turn @ parts[made.main][2][:3,:3], turn @ parts[made.main][2][:3,3]+at
             if item["shape"] == "place":
+                instance.part = shown[key][0][0]
                 instance.joints = {k:instance.transform @ v+instance.position for k,v in self.places[key].joints(item.get("only")).items()}
                 instance.position, instance.casts_shadow = instance.transform @ shift+instance.position, False
             if item["shape"] == "figure":
                 instance.joints = {k:instance.transform @ v+instance.position for k,v in mesh.joints.items()}
+            if item["shape"] == "sculpture":
+                instance.part = made.main
             if item["shape"] == "sculpture" and places:
                 instance.joints = {k:instance.transform @ v+instance.position for k,v in places.items()}
             if item["shape"] == "sculpture" and len(parts) > 1:
@@ -445,24 +449,29 @@ class Shot:
             for part, mesh in shaped[key][0].items():
                 if part != made.main:
                     scene.add(mesh, materials[item["material"]], **{k: item[k] for k in ("position","rotation","scale","casts_shadow") if k in item}).owner = key
+                    scene.objects[-1].part = part
         for key, made in self.models.items():
             # The main part already validated the placement and material. Keep
             # secondary parts in draw order without rebuilding the same rotation.
             parts, turn, at, look, shadow = modeled[key]
-            for k, (_, mesh, M) in enumerate(parts):
+            for k, (part, mesh, M) in enumerate(parts):
                 if k != made.main:
                     scene.objects.append(Instance(mesh, look, turn @ M[:3,3]+at, turn @ M[:3,:3], shadow))
                     scene.objects[-1].owner = key
+                    scene.objects[-1].part = part
         for key in self.places:
             item = p["objects"][key]
-            for _, mesh, bright, shift in shown[key][1:]:
+            for part, mesh, bright, shift in shown[key][1:]:
                 one = scene.add(mesh, pictured(bright, item.get("life",1), mesh.takes), casts_shadow=False, **{k: item[k] for k in ("position","rotation","scale") if k in item})
                 one.position, one.owner = one.transform @ shift+one.position, key
+                one.part = part
         if "layout" in self.data:
             for i, (key, one) in enumerate(zip([*p["objects"], *(getattr(one, "owner", None) for one in scene.objects[len(p["objects"]):])], scene.objects)):
                 if key in self.data["layout"]:
                     scene.objects[i] = ways.put(one, *ways.frames(self.data, key, p))
                     scene.objects[i].owner = key
+                    if hasattr(one, "part"):
+                        scene.objects[i].part = one.part
 
     def found(self, scene, name):
         """What a name stands for: one thing, or everything in a group."""

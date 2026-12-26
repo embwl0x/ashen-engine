@@ -436,7 +436,9 @@ def step(name, room, whole, im, change, kind, height, way, near, ask):
         spots = [q["spot"] for q in wrong if "spot" in q]; ground = dict(not_the_figure=say(set={"background": spots})) if spots else {}
         return dict(step="2 of 3: put these right", do="; ".join(q["say"] for q in wrong[:4])+". Look at the sheet, then run `next` for the engine's own fix or send better points with `change`."+(" If an uncovered spot is background, run `not_the_figure` instead." if spots else ""), change=say(set={example: points[example]}), **ground, next=say(set=fix), ready=False, **answer)
     figure = build(here, reading, full, mask); can = figure.mover.can(); liked = [m for m in ("wave", "walk", "hop", "dance", "look", "sway", "turn") if m in can][:4]
-    sides, moving = views(name, figure, liked); left = chart(rgba, mask, full["parts"], sides.height+moving.height); page = Image.new("RGB", (left.width+sides.width, left.height)); page.paste(left, (0, 0)); page.paste(sides, (left.width, 0)); page.paste(moving, (left.width, sides.height)); put(sheet, page)
+    sides, moving = views(name, figure, liked); left = chart(rgba, mask, full["parts"], sides.height+moving.height); page = Image.new("RGB", (left.width+sides.width, left.height)); page.paste(left, (0, 0)); page.paste(sides, (left.width, 0)); page.paste(moving, (left.width, sides.height))
+    page.info["cells"] = [(0,0,*left.size,"original"),(left.width,0,*sides.size,"sides"),(left.width,sides.height,*moving.size,"moves")]
+    put(sheet, page)
     from .agent import save
     lead = liked[0]; scene = save(dict(stage(name, figure, [{"do": [{"move": lead, "from": .5, "to": 3.5}]}], aspect="square"), duration=4)); notes = figure.report["notes"]
     return dict(step="3 of 3: alive", do=f"Look at the sheet: the figure from four sides and in motion. If a limb looks wrong, send its points with `change`. Otherwise it is done, and `next` films it.{' Worth a look: '+'; '.join(notes[:3])+'.' if notes else ''}{soft}",

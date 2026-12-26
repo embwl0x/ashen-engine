@@ -417,7 +417,9 @@ class Person:
             bulk.append(np.where(f<1,hip+f*(knee-hip),knee+(f-1)*(ankle-knee)))
         bulk = np.concatenate(bulk),np.tile(wide,2),np.tile(deep,2)
         # Pelvis and a shaped long-sleeved jacket with a raised collar.
+        regions = {0: "pelvis"}
         s.oval(pelvis+[0,9,-9], ((157+7*seated)*hips,(112+6*seated)*build,106), pants, FABRIC, hip_rot, 32)
+        regions[len(s.parts)] = "chest"
         upper = [(-20,199*shoulder,106,0),(9,184*shoulder,90,0),
                    (31,113,69,0),(49,72,64,0),(52,67,63,0),(87,67,63,0),(89,55,55,0)]
         if tailored:
@@ -486,10 +488,12 @@ class Person:
         joints = {"pelvis":pelvis, "chest":chest}
         frames = {}
         if load:
+            regions[len(s.parts)] = "pack"
             joints["pack"] = movement.pack(s,chest,chest_rot,cloth,points,z,load)
         clearance = 0
         rings = points[z<0]
         if coat:
+            regions[len(s.parts)] = "coat"
             hanging,clearance = movement.skirt(s,points[0],bulk,cloth,coat,seated,time,air,lag)
             joints["coat_hem"] = hanging[-1,0]
             rings = np.concatenate((hanging[:0:-1],rings))
@@ -500,7 +504,9 @@ class Person:
             hip = pelvis + offset
             knee = knees[label]
             joints.update({label+"_"+k:v for k,v in marks.items()})
+            regions[len(s.parts)] = label+"_leg"
             limb(s,hip,knee,ankle,trousers,pants,FABRIC,seat=pose.move.seat if seated else None)
+            regions[len(s.parts)] = label+"_foot"
             s.place(shoe(get("shoes","#382827")), ankle-foot_rotation @ [0,0,80], foot_rotation)
             arm = chest + trunk @ sockets[label]
             # Contralateral arm swing with a little phase lag at the wrist.
@@ -577,9 +583,11 @@ class Person:
                 sleeve[:7] = [(-.19,1,1),(-.165,20,28),(-.11,37,49),(-.03,50,61),(.19,58,65),(.46,57,60),(.8,53,55)]
             k,w,h = np.array(sleeve).T
             size = build**.5*(1+muscle*(.31*np.exp(-((k-.38)/.44)**2)+.19*np.exp(-((k-1.28)/.28)**2)))
+            regions[len(s.parts)] = label+"_arm"
             limb(s,arm,elbow,wrist,np.column_stack((k,w*size,h*size)),cloth,FABRIC,
                  guide=(1,0,0) if target is None and not hold else np.cross(elbow-arm,wrist-elbow))
             palm,tips = hand(side,skin,digits,hold.curl if hold else 0.,hold.reach if hold else 0.)
+            regions[len(s.parts)] = label+"_hand"
             s.place(palm, wrist, hand_rot)
             frames[label+"_hand"] = hand_rot
             joints.update({label+"_"+k:wrist+hand_rot@v for k,v in tips.items()})
@@ -587,6 +595,7 @@ class Person:
                                   (hip,knee,ankle,arm,elbow,wrist)):
                 joints[label+"_"+key] = value
 
+        regions[len(s.parts)] = "neck"
         neck = chest + chest_rot @ [0, 0, 19]
         head = chest + trunk @ rotate(z=twist) @ [-6*weight, -26-lean*3, 220-lean-bob*(11 if run else 6)-5*tailored]
         if not tailored:
@@ -603,6 +612,7 @@ class Person:
         rot = bow @ rotate(z=twist) @ rotate(-nod, 1.25*weight, look)*(1+style*.2)
         if tailored:
             shaped_neck(s,chest,chest_rot,head,rot,look-turn,skin)
+        regions[len(s.parts)] = "head"
         s.place(skull, head, rot)
         if locks:
             joints["hair_tip"],hits = movement.locks(s,head,rot,chest,pigment(hair),locks,time,
@@ -639,6 +649,11 @@ class Person:
             frames = {key:facing@frame for key,frame in frames.items()}
         p += origin
         mesh = Figure(p*height,n,surface,corners)
+        start, mesh.regions = 0, {}
+        for i, piece in enumerate(s.parts):
+            if i in regions:
+                mesh.regions[start] = regions[i]
+            start += len(piece[0])
         mesh.joints = {name:(point+origin)*height for name, point in joints.items()}
         mesh.frames = frames
         mesh.contacts = contacts

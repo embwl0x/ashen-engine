@@ -60,25 +60,40 @@ def alone(film, k):
     return not (task["dim"] or any(l["fade"] for l in task["layers"]) or any(first <= i < last for first, last, _ in (w["show"] for w in task.get("words", ()))))
 
 
-def source(take, movie, at):
+def source(take, movie, at, *, point=None, receipt=None, local=True):
     """The shot a take shows at a second: what to draw it from, its second in there, how long it runs, its look, its rate and its shape."""
     take = Path(take)
     if (take/"film.json").is_file():
-        from .film import Film
-        scenes = [s["scene"] for s in json.loads((take/"film.json").read_text())["shots"]]
+        from .film import Film, noted, plan_key, read
+        doc = json.loads((take/"film.json").read_text())
+        scenes = [s["scene"] for s in doc["shots"]]
         ours(*(take/Path(s).expanduser() for s in scenes if isinstance(s, str) and s.lower().endswith(".py")))
-        film = Film(take, final=Path(movie).name != "draft.mp4")
+        drawing = read(take/"pieces"/"now.json") if movie is None else {}
+        film = Film(take, final=drawing["final"] if drawing else Path(movie).name != "draft.mp4", local=local, doc=doc)
         k = min(film.frames-1, max(0, round(at*film.fps)))
+        if point is not None:
+            k = min(film.frames-1, int((at+.0005)*film.fps))
+            done = drawing or read(noted(film))
+            if not drawing and Path(movie).name not in {Path(done[w]).name for w in ("movie","share","phone") if w in done}:
+                raise NotHere("There is no record of drawing this movie")
+            if done.get("film") != plan_key(film):
+                raise NotHere("The film has changed since it was drawn")
         shot = [s for s in film.shots if s["start"] <= k < s["start"]+s["frames"]][-1]
+        if point is not None:
+            point.update(frame=k, at=k/film.fps, shot=shot["name"], shot_at=round((k-shot["start"])/film.fps,6), height=film.high)
+            if not drawing and not next(p for p in film.pieces() if p.start <= k < p.start+p.frames).good():
+                raise NotHere("The engine or a file used by this shot has changed or is missing")
         if shot["kind"] == "movie":
             raise NotHere("This shot is a movie, so there is nothing to draw again")
         if not alone(film, k):
             raise NotHere("A fade, a blend or a title is on the picture")
         draw, fps = film.draw(shot, film.final), film.fps/shot["speed"]             # frames in a second of the shot
         return shot["name"], draw.get("file") or draw["data"], draw["from"]+(k-shot["start"])/fps, draw["from"]+draw.get("seconds", 0), draw["look"], fps, film.wide/film.high
-    receipt = json.loads((take/"receipt.json").read_text())
+    receipt = receipt or json.loads((take/"receipt.json").read_text())
     file = take/"shot.py"
     if file.is_file():
+        if not local:
+            raise NotHere("Ask about Python shots on the command line")
         ours(file)
     return "", str(file) if file.is_file() else json.loads((take/"scene.json").read_text()), at, at, receipt["options"], receipt.get("fps", 60), receipt["width"]/receipt["height"]
 

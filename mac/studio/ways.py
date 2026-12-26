@@ -135,7 +135,7 @@ def lay(data, apart=()):
         return data
     from .agent import merge
     from .schema import ID, mapping, thing, validate
-    out = dict(data, objects={}, groups={}, layout={}, paths={}, split={}, said={}, tracks={k: v for k, v in tracks.items() if not k.startswith("objects.")})
+    out = dict(data, objects={}, groups={}, layout={}, paths={}, numbers={}, split={}, said={}, tracks={k: v for k, v in tracks.items() if not k.startswith("objects.")})
     views = [data["camera"], *data.get("views", {}).values()]
     named = [*apart, *(v["focus"] for v in views if isinstance(v.get("focus"), str)),
              *(w for keys in tracks.values() for _, v in keys if isinstance(v, dict) for w in (v.get("around"), v.get("follow")) if isinstance(w, str))]
@@ -182,6 +182,7 @@ def lay(data, apart=()):
                       (*chain, (R[i:i+1], T[i:i+1])), many)
             if not rest:
                 return
+            out["numbers"][key] = [names[i] for i in rest]       # row numbers change when a copy stands alone
             own, chain, many = shared, (*chain, (R[rest], T[rest])), many*len(rest)
         if many > MOST:
             raise problem(where, f"The copies of a group and of its parts multiply. Use {MOST} or fewer in all")

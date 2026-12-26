@@ -1456,6 +1456,7 @@ def look(name, near=None, way="cli"):
             raise Problem("movie", f"There is no film called {name} yet. Pass the path of a movie, a take or a film")
     (ROOT/"takes").mkdir(exist_ok=True)
     folder = Path(tempfile.mkdtemp(prefix="watch-", dir=ROOT/"takes"))
+    write(folder/"source.json", dict(movie=str(movie)))
     about = media.info(movie)
     answer = dict(movie=str(movie), seconds=round(about["seconds"], 3), size=[about["width"], about["height"]], fps=about["fps"])
     if near is not None:

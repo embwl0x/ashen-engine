@@ -29,6 +29,10 @@ def record(fields, *required):
 
 
 ID = r"^[a-z][a-z0-9_-]{0,47}$"
+SPOT = {**array(number(0,1),2,2), "description":"Across and down from the top left of the whole picture, 0 to 1."}
+POINT = {"take":{"type":"string","description":"Take ID or film name instead of scene. Give spot too."},
+         "spot":SPOT, "to":{**SPOT,"description":"Second spot. Read there beside on."},
+         "area":{**array(SPOT,3,128),"description":"Outline of a patch. Read on by share of the patch, largest first."}}
 
 
 def mapping(item, limit, pattern=ID, minimum=0):

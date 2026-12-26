@@ -16,7 +16,8 @@ SAID = Path("takes/.live/said")
 FIRST = 1                                    # seconds that a note is left to who works in the checkout it is about
 ENDS = {signal.SIGTERM, signal.SIGINT, *([signal.SIGHUP] if hasattr(signal, "SIGHUP") else [])}
 HOW = ("When a person watches in the Ashen app, run ./run.sh agent listen in the background, while you work and after you are done. "
-       "It ends the moment they say something, and its answer has their words, the file, the second and the spot. Do that first, then start it again.")
+       "It gives their words, file, second and spot. Read on for what they pointed at and change for where it is written. "
+       "If that takes over two seconds, ask again with ./run.sh agent point TAKE X Y --at S. Do what they say first, then start it again.")
 
 
 def checkouts():
@@ -59,12 +60,39 @@ def take(files):
     return out
 
 
+def understood(notes):
+    """Only after a note arrives, ask in a process we can stop even in the middle of a Python shot."""
+    if not notes:
+        return []
+    import subprocess
+    notes = [note for note, *_ in notes]
+    code = f"import sys; sys.path[:] = {sys.path!r}; from studio.point import explain; explain()"
+    try:
+        with subprocess.Popen([sys.executable,"-I","-B","-c",code], stdin=subprocess.PIPE, stdout=subprocess.PIPE,
+                              stderr=subprocess.DEVNULL, start_new_session=True) as child:
+            try:
+                out, _ = child.communicate(json.dumps(notes).encode(), timeout=1.8)
+            except subprocess.TimeoutExpired as exc:
+                os.killpg(child.pid, signal.SIGKILL)
+                out = exc.output or b""
+        for line in out.splitlines():
+            i, result = json.loads(line)
+            notes[i].pop("why", None)
+            notes[i].update(result)
+    except (OSError, ValueError):
+        pass
+    for note in notes:
+        if "spot" in note and "on" not in note:
+            note.update(on=[], why="The scene did not answer in time for the note")
+    return notes
+
+
 def heard():
     """What the person has said about pictures of this checkout since the last time."""
     out = take(waiting())
     for _, mine, _ in out:
         mine.unlink(missing_ok=True)
-    return [note for note, *_ in out]
+    return understood(out)
 
 
 def near(path):
@@ -128,7 +156,7 @@ def wait(seconds=None):
 def hand(notes, **more):
     """Print them. A note that could not be printed goes back for somebody else."""
     try:
-        print(json.dumps({"person_watching": [note for note, *_ in notes], **more}, separators=(",", ":")), flush=True)
+        print(json.dumps({"person_watching": understood(notes), **more}, separators=(",", ":")), flush=True)
     except OSError:
         for _, mine, file in notes:
             os.replace(mine, file)

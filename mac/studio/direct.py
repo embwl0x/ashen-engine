@@ -120,6 +120,8 @@ class Stage:
         s.clouds, s.stars = clouds, stars
         s.wind, s.area_position, s.area_radius = wind,area_position,area_radius
         s.air, s.softness = air, softness
+        if hasattr(self.meshes,"record"):
+            self.meshes.record(None)
 
     def lamp(self, pos, color="#ffd2a0", power=1, radius=.03, to=None, aim=None, spread=60, air=1, show=False):
         """Light the scene from a glowing ball, or from a tube that ends at `to`.
@@ -313,8 +315,12 @@ class Stage:
         if not letters:
             return self.add(solid(text, **settings), pos=pos, scale=size, rot=turn, name=name, **look)
         name = name or f"text{len(self.meshes)}"
-        return [self.add(mesh, pos=pos+rotate(*turn) @ middle*size, scale=size, rot=turn, name=f"{name}.{k}", **look)
-                for k, (mesh, middle) in enumerate(singles(text, **settings))]
+        out = []
+        for k, (mesh, middle, char) in enumerate(singles(text, **settings)):
+            one = self.add(mesh, pos=pos+rotate(*turn) @ middle*size, scale=size, rot=turn, name=f"{name}.{k}", **look)
+            one.letter = char
+            out.append(one)
+        return out
 
     def title(self, text, place="bottom", size=.05, color="#ffffff", opacity=1, **look):
         """Lay words on the finished picture: a title, a name or a caption. `place` is center, top, bottom left and so on,
@@ -422,8 +428,10 @@ class Script:
             self.build(stage, 0)
         return list(stage.meshes)
 
-    def frame(self, time):
+    def frame(self, time, *, calls=None):
         stage = Stage(time, self.data["duration"], self.grip)
+        if calls is not None:
+            stage.meshes = calls
         with redirect_stdout(sys.stderr):
             self.build(stage, time)
             stage.focused()
