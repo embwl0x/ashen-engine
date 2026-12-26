@@ -167,7 +167,12 @@ struct CoreRenderer {
     id<MTLFXSpatialScaler> scaler;
     Texture scaled, indirect, indirectMS, combined;
     id<MTLComputePipelineState> filter, integrate, highlights, marks;
-    Texture average, glow;
+    Texture average, glow, reflectance, reflectanceMS, incoming, across;
+    unsigned spacing = 1;
+    Pipeline daySky;
+    id<MTLComputePipelineState> gather, meter;
+    Buffer exposure;
+    bool daylight = false;
     unsigned builds = 0, tracedFrames = 0;
     std::unordered_map<Mesh *, std::unique_ptr<Mesh>> meshes;
     std::unordered_map<Paint *, std::unique_ptr<Paint>> paints;
@@ -232,10 +237,11 @@ struct CoreRenderer {
     static constexpr int glossed = 4194304; // rays that mirror can meet a coat that does too
     static constexpr int shining = 8388608; // light itself, which adds to what is behind it and hides nothing
     static constexpr int city = 16777216, matter = 33554432, growth = 67108864;
+    static constexpr int day = 134217728, solar = 268435456; // day stores faces for the bounce pass, solar also lights mirrors
     static constexpr int alive(int kind) { return (kind & (painted - 1))/living; }
     int added = 0;            // what this frame adds to every kind
     int grounded = 0;         // and to the layers of a place, once something is there to throw a shadow or a light on them
-    int adds(int kind, bool reflected) const { return (added | (kind & scenery ? grounded : 0)) & (reflected ? ~beyond : ~0); }
+    int adds(int kind, bool reflected) const { return (added | (kind & scenery ? grounded : 0)) & (reflected ? ~(beyond | day) : ~0); }
     int special(const Object &o, const Paint *paint, const Worn *worn = nullptr) const {
         const float tag = o.turn[11];
         return (tagged && tag >= 0 && tag < 64 && tag == std::floor(tag) ? int(tag) : anyTag)
@@ -248,7 +254,8 @@ struct CoreRenderer {
     id<MTLLibrary> compile(int kind = anyTag, bool depthOnly = false) {
         auto options = [MTLCompileOptions new];
         NSMutableDictionary *macros = [@{
-            @"ASHEN_RT": @(flags & Trace || kind & lamplit ? 1 : 0), @"ASHEN_TRACE": @((flags & Trace) != 0 ? 1 : 0), @"ASHEN_GI": @((flags & Bounce) != 0 ? 1 : 0),
+            @"ASHEN_RT": @(flags & Trace || kind & (lamplit | day) ? 1 : 0), @"ASHEN_TRACE": @((flags & Trace) != 0 ? 1 : 0), @"ASHEN_GI": @(flags & Bounce || kind & day ? 1 : 0),
+            @"ASHEN_DAY": @(kind & day ? 1 : 0), @"ASHEN_SOLAR": @(kind & solar ? 1 : 0),
             @"ASHEN_LINEAR": @((flags & Linear) != 0 ? 1 : 0), @"ASHEN_PQ": @((flags & PQ) != 0 ? 1 : 0),
             @"ASHEN_FILM": @((flags & Film) != 0 ? 1 : 0)
         } mutableCopy];
@@ -294,10 +301,14 @@ struct CoreRenderer {
             light.sourceRGBBlendFactor = light.destinationRGBBlendFactor = MTLBlendFactorOne;
             light.writeMask = MTLColorWriteMaskAll & ~MTLColorWriteMaskAlpha; // the mask of what lies behind it stays
         }
-        if ((flags & Bounce) && format == colorFormat) {
+        if ((flags & Bounce || kind & day) && format == colorFormat) {
             desc.colorAttachments[1].pixelFormat = MTLPixelFormatRGBA16Float;
             if (depthOnly || kind & shining || [fragment isEqualToString:@"coreSky"])
                 desc.colorAttachments[1].writeMask = MTLColorWriteMaskNone;
+        }
+        if (kind & day) {
+            desc.colorAttachments[2].pixelFormat = MTLPixelFormatRGBA16Float;
+            desc.colorAttachments[2].writeMask = desc.colorAttachments[1].writeMask;
         }
         desc.depthAttachmentPixelFormat = depthFormat;
         desc.rasterSampleCount = count;
@@ -309,7 +320,7 @@ struct CoreRenderer {
 
     // Which code draws the depth of a living surface. If the shot can let light
     // through, that code has to drop the same pixels as the one that lights it.
-    int depthKind(const Run &run, int add) const { return veiled ? run.kind | (add & porous) : anyTag + alive(run.kind)*living; }
+    int depthKind(const Run &run, int add) const { return (veiled ? run.kind | (add & porous) : anyTag + alive(run.kind)*living) | (daylight && !(add & porous) ? day : 0); }
 
     // Build what this pose needs and has not been drawn before, all at once.
     void buildSurfaces(bool reflected, const std::vector<Run> &drawn) {
@@ -421,9 +432,7 @@ struct CoreRenderer {
             check(highlights, "Could not create highlight pipeline", error);
         }
         if (flags & Bounce) {
-            indirect = texture(MTLPixelFormatRGBA16Float, w, h);
-            if (samples > 1) indirectMS = texture(MTLPixelFormatRGBA16Float, w, h, samples, true);
-            combined = texture(colorFormat, w, h, 1, false, scaler.colorTextureUsage | MTLTextureUsageShaderWrite);
+            bounceTargets();
             filter = [device newComputePipelineStateWithFunction:[library newFunctionWithName:@"coreDenoise"]
                                                            error:&error];
             check(filter, "Could not create indirect lighting filter", error);
@@ -431,6 +440,12 @@ struct CoreRenderer {
         depth = texture(depthFormat, w, h, samples, true);
         if (samples > 1) msaa = texture(colorFormat, w, h, samples, true);
         dummy = texture(colorFormat, 1, 1);
+    }
+
+    void bounceTargets() {
+        indirect = texture(MTLPixelFormatRGBA16Float, width, height);
+        if (samples > 1) indirectMS = texture(MTLPixelFormatRGBA16Float, width, height, samples, true);
+        combined = texture(colorFormat, width, height, 1, false, scaler.colorTextureUsage | MTLTextureUsageShaderWrite);
     }
 
     // Ray structures circulate among themselves, never under a mesh.
@@ -1171,13 +1186,20 @@ struct CoreRenderer {
         attachment.clearColor = MTLClearColorMake(0, 0, 0, 0);
         attachment.storeAction = resolve ? MTLStoreActionMultisampleResolve : MTLStoreActionStore;
         if (resolve) attachment.resolveTexture = resolve;
-        if ((flags & Bounce) && target != slopes) {
+        if ((flags & Bounce || (daylight && target != mirror)) && target != slopes) {
             auto gi = pass.colorAttachments[1];
             gi.texture = indirectMS ? indirectMS : indirect;
             gi.loadAction = MTLLoadActionClear;
             gi.clearColor = MTLClearColorMake(0, 0, 0, 0);
             gi.storeAction = indirectMS ? MTLStoreActionMultisampleResolve : MTLStoreActionStore;
             if (indirectMS) gi.resolveTexture = indirect;
+            if (daylight) {
+                auto surface = pass.colorAttachments[2];
+                surface.texture = reflectanceMS ?: reflectance;
+                surface.loadAction = gi.loadAction;
+                surface.storeAction = gi.storeAction;
+                if (reflectanceMS) surface.resolveTexture = reflectance;
+            }
         }
         pass.depthAttachment.texture = z;
         pass.depthAttachment.loadAction = MTLLoadActionClear;
@@ -1196,19 +1218,23 @@ struct CoreRenderer {
         return made;
     }
 
-    void drawAir(Command cmd, const float *view, Texture image) {
-        const int kind = anyTag | (samples > 1 ? many : 0) | (built ? lamplit | (grounded & (among | glazed | listed)) : 0);
+    void drawLight(Command cmd, const float *view, Texture image, const unsigned *grid = nullptr) {
+        const int kind = anyTag | (grid ? day | solar : 0) | (samples > 1 ? many : 0) | (built ? lamplit | (grounded & (among | glazed | listed)) : 0);
         auto &with = air[kind];
         if (!with) {
             NSError *error = nil;
             auto code = compile(kind);
-            with = [device newComputePipelineStateWithFunction:[code newFunctionWithName:@"coreAir"] error:&error];
-            check(with, "Could not create the pipeline for light in the air", error);
+            with = [device newComputePipelineStateWithFunction:[code newFunctionWithName:grid ? @"coreIndirect" : @"coreAir"] error:&error];
+            check(with, "Could not create the pipeline for light transport", error);
         }
         auto e = [cmd computeCommandEncoder];
-        check(e, "Could not encode light in the air");
+        check(e, "Could not encode light transport");
         [e setComputePipelineState:with];
-        [e setTexture:depth atIndex:0];
+        if (grid) {
+            [e setBytes:grid length:4*sizeof(unsigned) atIndex:0];
+            [e setTexture:reflectance atIndex:3];
+        }
+        [e setTexture:grid ? indirect : depth atIndex:0];
         [e setTexture:image atIndex:1];
         [e setTexture:shadow atIndex:2];
         [e setBuffer:viewed(view) offset:0 atIndex:1];
@@ -1220,7 +1246,7 @@ struct CoreRenderer {
             [e useResources:vertexMemory.data() count:vertexMemory.size() usage:MTLResourceUsageRead];
             if (!paintMemory.empty()) [e useResources:paintMemory.data() count:paintMemory.size() usage:MTLResourceUsageRead];
         }
-        [e dispatchThreads:MTLSizeMake(width, height, 1) threadsPerThreadgroup:MTLSizeMake(8, 8, 1)];
+        [e dispatchThreads:MTLSizeMake(image.width, image.height, 1) threadsPerThreadgroup:MTLSizeMake(8, 8, 1)];
         [e endEncoding];
     }
 
@@ -1278,7 +1304,7 @@ struct CoreRenderer {
         Encoder e = reflected ? begin(cmd, mirror, mirrorDepth, nil, false) :
                     begin(cmd, samples > 1 ? msaa : color, depth, msaa ? color : nil, dusty);
         e.label = reflected ? @"Core reflected view" : @"Core camera";
-        [e setRenderPipelineState:reflected ? mirrorSky : sky];
+        [e setRenderPipelineState:reflected ? mirrorSky : daylight ? daySky : sky];
         [e setFragmentBuffer:from offset:0 atIndex:1];
         [e drawPrimitives:MTLPrimitiveTypeTriangle vertexStart:0 vertexCount:3];
         if (!drawn.empty()) {
@@ -1368,7 +1394,19 @@ struct CoreRenderer {
                 }
             }
         }
-        const bool rays = view[22*4] > 0 || view[21*4+3] > 0 || metal || coated;
+        daylight = view[22*4+3] > 0 && (flags & (Film | Bounce)) && device.supportsRaytracingFromRender && count;
+        if (daylight && !daySky) {
+            if (!indirect) bounceTargets();
+            reflectance = texture(MTLPixelFormatRGBA16Float, width, height);
+            if (samples > 1) reflectanceMS = texture(MTLPixelFormatRGBA16Float, width, height, samples, true);
+            // At Film keep about a draft picture of rays per shutter sample. Cinema takes every pixel.
+            spacing = flags & Bounce ? 1 : std::clamp<unsigned>(height/260,1,4);
+            incoming = texture(colorFormat,(width+spacing-1)/spacing,(height+spacing-1)/spacing,1,false,MTLTextureUsageShaderWrite);
+            across = texture(colorFormat,width,incoming.height,1,false,MTLTextureUsageShaderWrite);
+            gather = kernel(@"coreGather");
+            daySky = pipeline(@"coreBackground", @"coreSky", colorFormat, samples, anyTag | day);
+        }
+        const bool rays = daylight || view[22*4] > 0 || view[21*4+3] > 0 || metal || coated;
         Slot slot(slots);
         ++serial;
         const bool known = std::exchange(posed, false); // until this pose is safely encoded
@@ -1399,6 +1437,7 @@ struct CoreRenderer {
         built = trace;
         grounded = (trace && !(flags & Trace) ? lamplit : 0) | (trace && pictures ? among : 0) | (trace && glass ? glazed | (passing.empty() ? 0 : beyond) : 0) | (trace && copies ? listed : 0) | (trace && wet && (flags & Trace || sharp || (coated && wet > 1)) ? glossed : 0);
         added = flags & Trace || rays ? grounded : 0;
+        if (view[22*4+3] > 0) added |= solar | (daylight ? day : 0);
         objects.lastUse = world.lastUse = serial;
         if (relit) {
             std::memcpy(sunMatrix, view + 32, sizeof(sunMatrix));
@@ -1434,7 +1473,25 @@ struct CoreRenderer {
         drawView(cmd, view, false);
 
         Texture result = color;
-        if (filter) {
+        if (daylight) {
+            unsigned rank = unsigned(view[19*4+2]);
+            unsigned grid[] = {rank%spacing, (spacing-1-rank%spacing+spacing/2)%spacing, spacing, 0};
+            drawLight(cmd,view,incoming,grid);
+            for (unsigned axis=0; axis<2; ++axis) {
+                grid[3] = axis;
+                auto e = [cmd computeCommandEncoder];
+                [e setComputePipelineState:gather];
+                [e setBytes:grid length:sizeof(grid) atIndex:0];
+                [e setTexture:color atIndex:0];
+                [e setTexture:axis ? across : incoming atIndex:1];
+                [e setTexture:axis ? combined : across atIndex:2];
+                [e setTexture:reflectance atIndex:3];
+                [e setTexture:indirect atIndex:4];
+                [e dispatchThreads:MTLSizeMake(width,axis ? height : across.height,1) threadsPerThreadgroup:MTLSizeMake(16,16,1)];
+                [e endEncoding];
+            }
+            result = combined;
+        } else if (filter) {
             auto denoise = [cmd computeCommandEncoder];
             check(denoise, "Could not encode indirect lighting filter");
             [denoise setComputePipelineState:filter];
@@ -1446,7 +1503,7 @@ struct CoreRenderer {
             [denoise endEncoding];
             result = combined;
         }
-        if (view[22*4+1] > 0) drawAir(cmd, view, result);
+        if (view[22*4+1] > 0) drawLight(cmd, view, result);
         if (integrate) {
             auto acc = [cmd computeCommandEncoder];
             check(acc, "Could not encode shutter integration");
@@ -1477,10 +1534,33 @@ struct CoreRenderer {
             [mask endEncoding];
             result = scaled;
         }
+        float finalView[viewBytes / sizeof(float)];
+        std::memcpy(finalView, view, viewBytes);
+        finalView[17*4] = float(outWidth);
+        finalView[17*4+1] = float(outHeight);
+        finalView[16*4+3] = view[20*4+2]; // POST runs once at the nominal timestamp.
+        Buffer grade = viewed(finalView);
+        if (view[22*4+3] > 0 && flags & Film) {
+            // Meter once. All frames on the queue read the same gain, including across a cut.
+            if (!meter) {
+                meter = kernel(@"coreMeter");
+                exposure = [device newBufferWithLength:sizeof(float) options:MTLResourceStorageModeShared];
+                check(exposure,"Could not keep exposure");
+                *static_cast<float *>(exposure.contents) = 0;
+            }
+            auto e = [cmd computeCommandEncoder];
+            [e setComputePipelineState:meter];
+            [e setBuffer:grade offset:0 atIndex:1];
+            [e setBuffer:exposure offset:0 atIndex:2];
+            [e setTexture:result atIndex:0];
+            [e dispatchThreads:MTLSizeMake(32,1,1) threadsPerThreadgroup:MTLSizeMake(32,1,1)];
+            [e endEncoding];
+        }
         if (highlights && view[20*4]>0.f) {
             auto bright = [cmd computeCommandEncoder];
             check(bright, "Could not encode highlight separation");
             [bright setComputePipelineState:highlights];
+            [bright setBuffer:grade offset:0 atIndex:1];
             [bright setTexture:result atIndex:0];
             [bright setTexture:glow atIndex:1];
             [bright dispatchThreads:MTLSizeMake(glow.width,glow.height,1) threadsPerThreadgroup:MTLSizeMake(16,16,1)];
@@ -1495,12 +1575,7 @@ struct CoreRenderer {
         [compute setComputePipelineState:pack];
         [compute setTexture:result atIndex:0];
         [compute setTexture:glow ?: dummy atIndex:1];
-        float finalView[viewBytes / sizeof(float)];
-        std::memcpy(finalView, view, viewBytes);
-        finalView[17*4] = float(outWidth);
-        finalView[17*4+1] = float(outHeight);
-        finalView[16*4+3] = view[20*4+2]; // POST runs once at the nominal timestamp.
-        [compute setBuffer:viewed(finalView) offset:0 atIndex:1];
+        [compute setBuffer:grade offset:0 atIndex:1];
         auto &target = readback[output];
         if (!target) target = [device newBufferWithLength:outWidth * outHeight * 3 options:MTLResourceStorageModeShared];
         check(target, "Could not allocate RGB readback buffer");

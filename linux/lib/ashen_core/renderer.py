@@ -56,7 +56,7 @@ AT.origin = AT.shades + 1
 AT.camera, AT.inverse, AT.eye, AT.area, AT.ends = (AT.origin + k for k in (1, 5, 9, 10, 11))
 AT.near_shade = AT.ends + 2 * LAMPS
 AT.sun = AT.near_shade + LAMPS + 1
-VIEW_VECTORS = AT.sun + 1
+VIEW_VECTORS = AT.sun + 2
 VERTEX = "3f 3f 3f 3f 1f 1f 1f 1f"
 ATTRIBUTES = ("point", "normal", "albedo", "finish", "reflection", "emission", "tag", "optics")
 LOCAL = " 3f", ("local",)  # for city surfaces and hooks that read in.local
@@ -494,6 +494,7 @@ class Renderer:
         self._samples = 1 if self._screen else samples
         self._rays = gi_samples if lighting == "gi" else 0
         self._exposure = 2.0 ** exposure
+        self._gain = None
         self._subframes, self._aperture, self._focus = subframes, aperture, focus
         rank = np.arange(subframes)
         order = lambda step: np.argsort(np.argsort((rank * step) % 1))
@@ -1314,6 +1315,7 @@ class Renderer:
         def view(matrix, position, mirror_mode):
             # CoreView uses column-major matrices. Linux appends local camera data.
             values = np.zeros((VIEW_VECTORS, 4), "f4")
+            values[-1,0] = getattr(scene,"daylight",0)
             values[AT.room] = len(lamps), getattr(scene, "air", 0), look, self._air_order[i]
             values[AT.level:AT.lamps] = levels
             values[AT.lamps:AT.lamps+4*len(lamps)] = lamps.reshape(-1, 4)
@@ -1365,7 +1367,7 @@ class Renderer:
         sky_key = None
         if self._screen and self._builtin_sky and not getattr(scene, "clouds", 0):
             sky_key = (tuple(direction), tuple(horizon), tuple(zenith), getattr(scene, "stars", 0),
-                       tuple(color), scene.sun.power, total)
+                       tuple(color), scene.sun.power, total, main[-1,0])
         return self._draw(geometry, main, reflected, i, total, sky_key)
 
     def _load(self, geometry):
@@ -2012,6 +2014,15 @@ class Renderer:
             image = self.mean
         if i + 1 < total:
             return None
+        if self._film and main[-1,0]:
+            if self._gain is None:
+                # Only the first frame comes back for metering. Match the Metal grid.
+                pixels = np.frombuffer(image.read(), image.dtype).reshape(self.height,self.width,4)
+                x,y = ((np.arange(n)+.5)*size//n for n,size in ((32,self.width),(18,self.height)))
+                luma = pixels[y.astype(int)[:,None],x.astype(int),:3] @ [.2126,.7152,.0722]
+                self._gain = np.clip((.12/np.exp2(np.log2(luma.clip(.002,5)).mean()))**.64,.38,4)
+            main[18,3] *= self._gain
+            self.view_buffer.write(main.tobytes())
         if hasattr(self, "glow"):
             self.glow_target.use()
             image.use(3)

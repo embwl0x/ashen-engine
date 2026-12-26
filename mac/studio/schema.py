@@ -79,7 +79,7 @@ def validate(value, spec, path="$"):
         if type(value) != list or not lo <= len(value) <= hi:
             raise Problem(path, f"Expected an array with {lo} to {hi} entries")
         for i, item in enumerate(value):
-            validate(item, spec["items"], f"{path}[{i}]")
+            validate(item, spec["prefixItems"][i] if "prefixItems" in spec else spec["items"], f"{path}[{i}]")
     elif kind == "object":
         if type(value) != dict:
             raise Problem(path, "Expected a JSON object")
@@ -116,7 +116,11 @@ CAMERA = {"fly": FLY, "eye": XYZ, "target": XYZ, "fov": number(3, 140),
           "roll": {**number(-3600,3600),"description":"Lean in degrees, to the right above zero. Animate it to bank into a turn. Default 0."},
           "focus": {"anyOf":[number(.001,10000),{"type":"string"},{"type":"boolean","enum":[False]}],"description":"What the lens keeps sharp. auto follows whoever speaks, else whoever acts, else whoever the camera looks at. A name such as hero or hero.left_hand also tells inspect who matters and stays in focus after frame. Or metres, which can be animated for a focus pull. false keeps everything sharp."},
           "breathing": {**number(-.15,.15),"description":"Fractional focal length change at one metre, default zero."}}
-LIGHT = {"direction": array(number(-1, 1)), "power": number(0, 32),
+LIGHT = {"time": {**number(0,24),"description":"Solar hour. Sunrise 6, noon 12, sunset 18. Sets the sun, sky and air together."},
+         "sun": {**array({},2,2),"prefixItems":[number(-3600,3600),number(-90,90)],"description":"Azimuth from +X toward +Y and height (-90 to 90) in degrees. Overrides time."},
+         "real": {"type":"boolean","description":"Use daylight with direction. Already on with time or sun."},
+         "haze": {**UNIT,"description":"Haze in daylight. 0 clear, 1 thick. Default .26."},
+         "direction": array(number(-1, 1)), "power": number(0, 32),
          "area_position":{**XYZ,"description":"Centre of the area light in world metres. Set area_radius above zero."},
          "area_radius":{**number(0,100),"description":"Disk radius in metres. Zero uses the sun. Choose reflections or gi for moving shadows."},
          "wind":{**array(number(-60,60),2,2),"description":"World XY velocity in m/s for hair, clothes, coats, reeds, dust, smoke and spray. 5 lifts long hair."},
@@ -324,7 +328,7 @@ SCENE = record({
                "description":"Keys [second, value] by dotted name, such as camera.eye or objects.orb.position. A point can also go by a way: [8, {\"around\": [0, 0, 1]}] orbits until second 8, [8, {\"follow\": \"hero\"}] goes with hero, [6, {\"along\": [[4, 0, 1], [4, 9, 2]]}] flies a path. It begins at the key before, or at second 0 from the field itself. See describe way. A patch changes single keys by their second: {\"tracks\": {\"camera.eye\": {\"2\": [1, -8, 3], \"4\": null}}}."}
 }, "version", "duration", "camera", "materials", "objects")
 
-ANIMATED = {"camera": {k:v for k,v in CAMERA.items() if k != "fly"}, "light": LIGHT, "objects": TRANSFORM,
+ANIMATED = {"camera": {k:v for k,v in CAMERA.items() if k != "fly"}, "light": {k:v for k,v in LIGHT.items() if k!="real"}, "objects": TRANSFORM,
             "materials": {k: v for k, v in MATERIAL.items() if k not in ("color", "made", "top")},
             "lamps": {k: v for k, v in LAMP.items() if k not in ("color","show")}}
 

@@ -20,7 +20,7 @@ EXAMPLES = {
     "ring": 's.ring("#d8a24a", metallic=.9)',
     "fly": 's.fly((-8, -9, 3), (6, 3, 2), "hero", via=[(-2, -6, 2)], at=[1.5])',
     "orbit": "s.orbit(6, 30+12*t, 15, (0, 0, 1))",
-    "light": "s.light((.6, -.5, .6), 2.4, (1, .9, .78), ambient=.4, horizon=(.8, .6, .5), zenith=(.15, .25, .5), stars=.3)",
+    "light": "s.light(time=17.5)",
     "lamp": 's.lamp((1, -1, 2.4), "#ffb070", 12, aim=(0, 0, 1), spread=50, show=True)',
     "add": 's.add("sphere", "#d8a24a", (0, 0, 1), .5, roughness=.2, metallic=1)',
     "group": 'with s.group(build=1, breaks=2): s.add("box")',
@@ -68,7 +68,7 @@ def banner():
 
 def build(s, t):
     s.camera((-1.5, -4, 1.6), (0, 0, 1.5), 36)
-    s.light((-.5, -.7, .6), 2.4)
+    s.light(time=15)
     pose, fabric = banner()
     s.add(fabric.mesh(pose(t), "#a02018"))"""),
     "studio.swarm": ("A rotation of its own for every copy of s.swarm.", ("turns",), """import numpy as np
@@ -78,7 +78,7 @@ PLACES = np.array([(x, y, 0) for x in range(-3, 4) for y in range(5)], float)
 
 def build(s, t):
     s.camera((0, -7, 3), (0, 1, 0), 40)
-    s.light()
+    s.light(time=15)
     s.swarm("box", PLACES, turns((0, 0, 1), np.arange(len(PLACES))*.2+t), scale=.3)"""),
 }
 SHOT = {
@@ -241,7 +241,7 @@ def recipe(name):
     if kind == "terrain": eye, target = (0,-back,high), (0,14,aim)
     material = dict(color="#456680",roughness=.55)
     item = dict(shape=kind, material="finish")
-    scene = dict(version="1", duration=2, camera=dict(eye=eye, target=target, fov=38),
+    scene = dict(version="1", duration=2, light=dict(time=15), camera=dict(eye=eye, target=target, fov=38),
                  materials=dict(finish=material), objects=dict(subject=item))
     line, extra = out["example"], ""
     if kind == "plant":
@@ -256,8 +256,7 @@ def recipe(name):
         extra = EXAMPLES["water"]
     if kind == "city":
         item.update(seed=8,wet=True,blocks={"1,1":"park"})
-        extra = "s.light((-.6, .7, .04), 1, ambient=.12, horizon=(.05, .07, .16), zenith=(.01, .015, .05))"
-        scene["light"] = dict(direction=[-.6,.7,.04],power=1,ambient=.12,horizon=[.05,.07,.16],zenith=[.01,.015,.05])
+        scene["light"] = dict(time=18.4)
     if kind=="building": item.update(height=120,style="glass",seed=3)
     if kind=="car": item.update(color="#be1b15")
     if kind == "ring": material.update(color="#d8a24a", metallic=.9)
@@ -292,7 +291,7 @@ def recipe(name):
             scene["camera"] = dict(eye=(-8,-9,3),target=target,fov=45,fly=dict(to=(6,3,2),subject="hero",via=[(-2,-6,2)],at=[1.5]))
         if name not in ("mesh","add","swarm"): extra = EXAMPLES["add"]
         if name=="lamp": scene["lamps"] = dict(key=dict(position=[1,-1,2.4],color="#ffb070",power=12,aim=target,spread=50,show=True))
-        if name=="light": scene["light"] = dict(direction=[.6,-.5,.6],power=2.4,color=[1,.9,.78],ambient=.4,horizon=[.8,.6,.5],zenith=[.15,.25,.5],stars=.3)
+        if name=="light": scene["light"] = dict(time=17.5)
         if name=="orbit": scene["tracks"] = {"camera.eye":[[2,{"around":target,"turn":24}]]}
         if name=="camera": scene["tracks"] = {"camera.eye":[[0,eye],[2,[0,-3,1.6]]]}
         if name=="swarm": item.update(position=[-1,0,1],scale=[.1]*3,copies=dict(count=11,step=[.2,0,0]))
@@ -307,7 +306,7 @@ def recipe(name):
         extra = 's.floor("#384453")'
     if name=="fly": extra = extra[:-1]+', name="hero")'
     camera = "" if name in ("camera","orbit","fly") else f"s.camera({eye}, {target}, {scene['camera']['fov']})"
-    light = "" if name=="light" else "s.light()"
+    light = "" if name=="light" else f's.light(time={scene["light"]["time"]})'
     grounded = name=="cover" or kind in ("plant","car","building","mug","carrier","bottle","key","box","cylinder","person","crowd","sculpture","figure","reeds","text")
     wet = name=="water" or kind=="terrain"
     if grounded or name=="floor" or wet:
@@ -315,9 +314,8 @@ def recipe(name):
         scene["materials"]["base"] = dict(color="#384453" if grounded else "#8a8f96",roughness=.55)
         if wet:
             scene["materials"]["base"] = dict(color="#072439",reflection=1,roughness=.55)
-            scene["light"] = dict(reflection_z=0)
-        if grounded: light = 's.floor("#384453")'
-    lines = [camera, extra or light, line] if camera else [light, extra, line]
+            scene["light"]["reflection_z"] = 0
+    lines = [camera, light, 's.floor("#384453")' if grounded else "", extra, line]
     out.update(example=line, json=scene, python="DURATION = 2\ndef build(s, t):"+"".join("\n    "+q for q in lines if q))
     return out
 
@@ -347,7 +345,7 @@ def shot():
     about = {}
     for name in names():
         about["s."+name] = method(name)["example"]
-    return {"file": 'DURATION = 6\n\ndef build(s, t):\n    s.camera((0, -5, 1.6), (0, 0, 1))\n    s.light()\n    s.add("sphere", "#d8a24a", (0, 0, 1+.2*t), .5, metallic=1)',
+    return {"file": 'DURATION = 6\n\ndef build(s, t):\n    s.camera((0, -5, 1.6), (0, 0, 1))\n    s.light(time=15)\n    s.add("sphere", "#d8a24a", (0, 0, 1+.2*t), .5, metallic=1)',
             "s": about, "beside build": SHOT, "more": "./run.sh agent describe s.text gives every argument. A question in plain words works too.",
             "draw": "./run.sh shot FILE.py preview --at 0"}
 

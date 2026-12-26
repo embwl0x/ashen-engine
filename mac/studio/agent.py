@@ -110,6 +110,7 @@ GUIDE = {
     "direct":"Try reverse for cuts and a focus pull, windwalk for terrain, dialogue for speech, keyfall with impacts=true, shallows for wind and water, glass for clear glass and metal.",
     "connect": "No plugin required. Run ./run.sh agent describe for actions, describe preview for its schema. Pipe one JSON object to ./run.sh agent call, e.g. {\"action\":\"preview\",\"scene\":\"start\"}.",
     "loop": "capabilities, preview, patch by revision, board, render. Pass quality on each call. File paths are local. read returns editable JSON.",
+    "light": 'Try "light":{"time":17.5} or s.light(time=17.5). Sunrise 6, noon 12, sunset 18. See describe s.light.',
     "units": "Metres, Z up. XYZ rotation in degrees. Vertical FOV. Seconds. Linear RGB light. Materials take a hex color, made or both. Try describe made.",
     "shapes": "Unit radius sphere/ring, unit box/cylinder based at Z=0, terrain, city, building, car, sparks, person, crowd, mug, carrier, key, bottle, pool, spray, reeds, smoke, dust. Shape model draws a model file brought in with bring. Shape place draws a picture turned into a place. Shape text stands solid letters in any font, shape picture shows a PNG or JPEG as a print or a screen. Use agent describe object city, object text and object picture.",
     "model": "To use a model made elsewhere run bring with its .glb, .gltf, .fbx, .obj, .stl or .ply file. It finds the pictures and answers with the clips it can play. In a scene use shape model with model and clip. See MODELS.md.",
@@ -380,7 +381,7 @@ def act(action, params, script=None, *, local=False, film=None, backend=None, wa
         return answer(params["ask"], backend=backend)
     if action == "guide":
         guide = backend.guide(GUIDE) if backend else GUIDE
-        return {**guide, "scene": load("start")}
+        return {**guide, "scene": dict(load("start"),light=dict(time=16.5,clouds=.3,reflection_z=0))}
     if action == "schema":
         return {"schema": SCENE, "tracks": {**{k: list(fields) for k, fields in ANIMATED.items()},
                                            "views.ID":list(ANIMATED["camera"]),"objects.ID.person": list(PERFORMANCE)}}
