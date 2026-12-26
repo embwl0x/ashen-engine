@@ -3850,7 +3850,18 @@ fragment CoreSurfaceResult coreSurface(CoreVaryings in [[stage_in]],
     float span = max(length(px),length(py))*.76f;
     float edge = saturate(length(fwidth(n))*.019f/max(span,1e-6f))+.84f*(1.f-smoothstep(.01f,.49f,p.z));
     Matter rock = strata(in.metres,span,in.recipe,data,base,n.z,edge);
-    if (in.deposit.w>1.f) {
+    if (in.deposit.w>=5.f) {
+        float depth = in.deposit.w-6.f, rush = in.grainRadius;
+        float3 q = p*float3(6.f,5.f,1.3f)+float3(0,.69f,3.2f)*view.zenithAndTime.w;
+        float wave = bed(q,span*6.f)+.51f*bed(q*3.1f,span*18.f)+.34f*bed(q*8.f,span*48.f);
+        float foam = smoothstep(.23f,1.15f,rush*(.85f+.84f*wave)+.38f*wave);
+        float through = exp(-4.f*max(0.f,depth)/max(.36f,abs(dot(n,v))));
+        rock.color = mix(mix(float3(.009f,.034f,.038f),in.deposit.rgb*(1.f+.42f*wave),through),float3(.62f,.71f,.72f)*(1.f+.39f*wave),foam);
+        rock.rough = pool ? .55f : .18f+.54f*foam;
+        rock.slope = slope(wave)*(.011f+.024f*rush);
+        transmission *= (1.f-foam)*exp(-1.63f*depth);
+        in.reflection *= (1.f-.81f*through)*(1.f-foam);
+    } else if (in.deposit.w>1.f) {
         float3 face = normalize(cross(px,py));
         n = normalize(mix(n,face*sign(dot(face,n)),.37f*(1.f-smoothstep(.54f,.88f,n.z))));
         rock = outcrop(rock,in.metres,span,in.deposit.rgb*base,in.deposit.w+2.f*view.climate.w,in.grainRadius,n.z);

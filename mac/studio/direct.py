@@ -289,7 +289,7 @@ class Stage:
         mesh = land(kind,eye=eye,pixels=pixels,fov=fov,**fields)
         if self.view is self.opening and not self.scene.objects: self.camera(*mesh.outlook)
         self.add(mesh,name=name,made="rock",roughness=.7)
-        if mesh.sea is not None: self.water(mesh.sea,mesh.reach*2,name=name+".water")
+        if mesh.sea is not None: self.scene.reflection_z = mesh.sea
         return mesh
 
     def plant(self, kind="oak", pos=(0,0,0), *, height=None, trunk=None, branching=None, spread=None, droop=None,

@@ -474,7 +474,8 @@ GROUNDS = {
     "rock":dict(made="rock",relief=.095,pieces=[dict(plant=GRAVEL,density=18,size=[.4,2])]),
     "sand":dict(made="sand",relief=.046,wave=.34,pieces=[dict(plant=GRAVEL,density=5,patch=.4)]),
     "shore":dict(made="sand",relief=.052,pieces=[
-        dict(plant=dict(like="grass",height=.93,leaf_size=.016,color="#697032",branching=19,litter=0),density=8,patch=.49,shore=[-.11,.19],lean=0),
+        dict(plant=dict(like="grass",height=.93,leaf_size=.016,color="#697032",branching=19,litter=0),density=5,patch=.48,shore=[-.08,.15],lean=0),
+        dict(plant=dict(like="boulder",height=.28,body=dict(chips=0)),density=2.4,size=[.23,1.24],patch=1.2,shore=[-.6,.34]),
         dict(plant=GRAVEL,density=98,size=[.45,4],patch=.48,shore=[-.28,.26]),
         dict(plant=dict(like="twig",bark="#b89d79"),density=8,size=[1,6],shore=[.07,.16])]),
     "forest floor":dict(made="earth",relief=.129,pieces=[*MOSS["pieces"],
@@ -485,7 +486,7 @@ GROUNDS = {
     "meadow":dict(made="grass",relief=.118,pieces=[
         dict(plant=dict(like="grass",height=.32,branching=19,spread=.53,leaf_size=.034,color="#81963a",litter=0),density=49,size=[.46,1.28]),
         dict(plant=dict(like="grass",height=.52,branching=14,leaf_size=.022,color="#abc153",litter=0),density=15,patch=1.7),
-        dict(plant=dict(like="grass",height=.68,branching=6,leaf_size=.017,color="#ccac5e",litter=0),density=6,patch=.74),
+        dict(plant=dict(like="grass",height=.54,branching=6,leaf_size=.014,color="#ccac5e",litter=0),density=6,patch=.74),
         dict(plant=dict(height=.12,trunk=.012,color="#649637",leaf_size=.26,bark="#568134",
              levels=[dict(count=7,scatter=.79,angle=36,organ="heart",ring=3,width=.52,steps=2,sides=3)]),density=18,patch=.52),
         dict(plant=dict(like="flowers",height=.39,leaf_size=.048,color="#ffe4a2"),density=1.6,patch=1.1)]),
@@ -817,13 +818,14 @@ def cover(scene, names, requests, cache, eye=None, fov=45, pixels=None):
     explicit = {opts["on"] for _,opts in work}
     for name,o in zip(labeled,objects):
         made = getattr(o.material,"made",None)
-        if hasattr(o.mesh,"grove") and name not in explicit:
+        if hasattr(o.mesh,"grove"):
             if o.mesh.stream:
                 from .scene import Surface
                 water = copy(o)
-                water.mesh,water.material = o.mesh.stream,Surface("#245561",roughness=.18)
-                water.owner,water.part,water.casts_shadow = name,"river",False
+                water.mesh,water.material = o.mesh.stream,Surface("#ffffff",made="rock",reflection=.9 if o.mesh.sea is not None else 0,transmission=.78)
+                water.owner,water.part,water.casts_shadow = name,"water" if o.mesh.sea is not None else "river",False
                 extras.append(water)
+            if name in explicit: continue
             route = cache.setdefault("route",(tuple(eye),))
             for i,kind in enumerate(o.mesh.plants):
                 if not kind: continue

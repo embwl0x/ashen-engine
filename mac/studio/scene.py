@@ -527,7 +527,7 @@ class Shot:
                 if signature not in cache:
                     cache[signature] = settle(geometry(item))
                 mesh = self.meshes[key] = cache[signature]
-                self.triangles += len(mesh.normals)//3
+                self.triangles += len(getattr(mesh,"corners",mesh.normals))//3
             if self.triangles > 750000:
                 raise Problem("$.objects." + key, "Reduce the scene to 750,000 triangles or fewer")
             cost[key] = self.triangles-before
@@ -812,8 +812,7 @@ class Shot:
             return ways.put(scene.objects[0],*ways.frames(self.data,only,p))
         for o in list(scene.objects):
             if getattr(o.mesh,"sea",None) is not None:
-                z = scene.reflection_z = o.position[2]+o.transform[2,2]*o.mesh.sea
-                scene.add(geometry(dict(shape="box")),Surface("#072439",reflection=1),(*o.position[:2],z-.05),scale=(*np.linalg.norm(o.transform[:2,:2],axis=0)*o.mesh.reach*2,.05),casts_shadow=False).owner = o.owner
+                scene.reflection_z = o.position[2]+o.transform[2,2]*o.mesh.sea
         for key, lamp in p.get("lamps",{}).items():
             if lamp.get("show"):
                 mesh, look, at, turn = bulb(**lamp)

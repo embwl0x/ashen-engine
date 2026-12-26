@@ -1127,7 +1127,6 @@ def plots(b,s,lines,edits,ground,seed,size):
     if ground:
         mesh,offset,matrix,tile = ground
         from .movement import Footing
-        from .world import TILE
         # Work on a private copy. All six references to a grid corner get the same cut.
         b.land = copy(mesh)
         b.land.positions = mesh.positions.copy()
@@ -1137,7 +1136,7 @@ def plots(b,s,lines,edits,ground,seed,size):
         world = land@matrix.T+offset
         if tile:
             floor = Footing((mesh,np.array(offset),matrix),[0]*3,np.eye(3),1,np.eye(3),np.zeros(3),1).heights
-            top = np.arange(6*TILE*TILE)
+            top = np.arange(np.prod(list(map(len,mesh.axes))))
         else:
             from scipy.interpolate import LinearNDInterpolator
             top = np.flatnonzero(mesh.normals[:,2]>0)
