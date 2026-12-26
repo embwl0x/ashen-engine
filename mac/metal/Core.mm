@@ -1083,7 +1083,7 @@ struct CoreRenderer {
 
     void drawRuns(Encoder e, const std::vector<Run> &runs, MTLRenderStages stages,
                   const std::unordered_map<int, Pipeline> *byKind = nullptr, int add = 0,
-                  const uint8_t *within = nullptr, uint8_t bit = 0) {
+                  const uint8_t *within = nullptr, uint8_t bit = 0, const float *view = nullptr) {
         [e useResources:vertexMemory.data() count:vertexMemory.size() usage:MTLResourceUsageRead stages:stages];
         if (!paintMemory.empty()) {
             [e useResources:paintMemory.data() count:paintMemory.size() usage:MTLResourceUsageRead
@@ -1095,8 +1095,23 @@ struct CoreRenderer {
         const auto send = [&](const Run &run, Pipeline with) {
             const Mesh &m = *run.mesh;
             if (with && with != current) [e setRenderPipelineState:current = with];
-            if (m.corners)
-                [e drawIndexedPrimitives:MTLPrimitiveTypeTriangle indexCount:m.corners indexType:MTLIndexTypeUInt32
+            // A car casts the shape of its body. Street trees put the trunk and broad leaves first. Add fine leaves one at a time as we approach.
+            const Object &o = pose[run.first];
+            NSUInteger count = m.corners;
+            if (m.corners && o.finish[2] == -20.f && o.data[3] > 0 && (!view || o.surface)) {
+                count = std::min(m.corners, 3 * NSUInteger(o.data[3]));
+                if (view && count < m.corners) for (NSUInteger i = run.first; i < run.first + run.count; ++i) {
+                    const float *p = pose[i].place, *eye = view+48;
+                    float x = p[3]-eye[0], y = p[7]-eye[1], z = p[11]+5-eye[2];
+                    float share = std::clamp(900.f / (1+x*x+y*y+z*z) - .04f, 0.f, 1.f);
+                    NSUInteger extra = 3 * NSUInteger(share * ((m.corners-count)/3));
+                    if (extra) [e drawIndexedPrimitives:MTLPrimitiveTypeTriangle indexCount:extra indexType:MTLIndexTypeUInt32
+                        indexBuffer:m.memory.data indexBufferOffset:m.cornerOffset+count*sizeof(uint32_t)
+                        instanceCount:1 baseVertex:0 baseInstance:i];
+                }
+            }
+            if (count)
+                [e drawIndexedPrimitives:MTLPrimitiveTypeTriangle indexCount:count indexType:MTLIndexTypeUInt32
                     indexBuffer:m.shared().memory.data indexBufferOffset:m.cornerOffset
                     instanceCount:run.count baseVertex:0 baseInstance:run.first];
             else
@@ -1256,7 +1271,7 @@ struct CoreRenderer {
             if (built) ++tracedFrames;
             if (through) [e setFragmentTexture:passed atIndex:3], [e setFragmentTexture:passedDepth atIndex:4];
             drawRuns(e, drawn, built ? MTLRenderStageVertex | MTLRenderStageFragment : MTLRenderStageVertex,
-                     &surfaces[reflected], reflected ? porous : 0);
+                     &surfaces[reflected], reflected ? porous : 0, nullptr, 0, view);
         }
         [e endEncoding];
     }

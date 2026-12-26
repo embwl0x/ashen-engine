@@ -2044,7 +2044,7 @@ inline void citySurface(CoreVaryings in, constant CoreView &view, float3 n, floa
         base = (q.y>0 ? float3(.46f,.38f,.29f) : float3(.36f,.009f,.003f))*night*fall*across;
         return;
 #endif
-        bool bus = in.data.x>1.5f;
+        bool bus = in.data.x>1.5f, wagon = in.data.x==1.f;
         float ax = abs(q.x), ay = abs(q.y), wheel = bus ? 3.65f : 1.45f;
         float r = bus ? .5f : in.data.x>.5f ? .38f : .34f;
         float hub = length(float2(ay-wheel,z-r))/r;
@@ -2052,27 +2052,38 @@ inline void citySurface(CoreVaryings in, constant CoreView &view, float3 n, floa
         rough = .27f;
         aglow = sky*(.025f+.28f*rim)+night*base*(.075f+.19f*saturate(n.z))*warm;
         if (ax>.7f && hub<1.04f) {
-            base = float3(hub<.54f ? .23f : .009f);
+            float spoke = cos(7.f*atan2(z-r,ay-wheel));
+            base = float3(hub<.59f ? (hub<.17f || hub>.48f || spoke>.1f ? .34f : .056f) : .009f);
             aglow *= .08f;
-        } else if (z>belt && (n.z<.81f || ay>.24f && n.z<.97f) && (!bus || z<2.58f) && (ay>.14f || ax<.6f)) {
-            if (!bus || ay>5.7f || abs(fract(q.y/1.52f)-.5f)>.047f) {
-                base = float3(.013f,.023f,.036f);
-                aglow = sky*(.062f+.26f*rim)+(bus ? warm*.44f*night : float3(0));
+        } else if (z>belt && z<(bus ? 2.58f : wagon ? 1.61f : 1.36f)) {
+            float t = (z-belt)/(wagon ? .59f : .42f);
+            float end = q.y>0.f ? 1.01f-.72f*t : wagon ? 2.13f-.27f*t : 1.54f-.62f*t;
+            bool windshield = ax<.71f-.083f*t;
+            bool window = bus ? ay>5.7f || abs(fract(q.y/1.52f)-.5f)>.047f :
+                          ax<.91f && (windshield || (ay<end && abs(q.y+.16f)>.068f));
+            if (window) {
+                float shine = .065f+.38f*rim+.14f*smoothstep(.1f,.6f,reflected.z);
+                base = float3(.008f,.016f,.025f);
+                aglow = sky*shine+(bus ? warm*.44f*night : float3(0));
+                if (!bus && (z<belt+.04f || (!windshield && ay>end-.042f))) aglow *= .12f;
             }
         }
         if (bus && z<1.16f && z>.8f) base = float3(.73f,.68f,.58f);
-        if (!bus && ax>.82f && abs(z-.85f)<.027f) base *= .16f;
-        if (!bus && ax>.88f && z<.94f && min(ay,abs(ay-1.1f))<.014f) base *= .32f;
-        if (hub>=1.04f && (z<.39f || (ax>.76f && abs(ay-wheel)<r && z<r*1.83f))) { base *= .11f; aglow *= .09f; }
+        if (!bus && ax>.81f && abs(z-.85f)<.014f) base *= .18f;
+        if (!bus && ax>.88f && z<.94f) {
+            if (min(abs(q.y+.16f),abs(ay-1.1f))<.012f) base *= .25f;
+            if (min(abs(q.y+.93f),abs(q.y-.06f))<.102f && abs(z-.79f)<.021f) base = float3(.28f);
+        }
+        if (hub>=1.04f && (z<.285f || (ax>.76f && hub<1.15f))) { base *= .11f; aglow *= .09f; }
         if (ay>(bus ? 5.74f : 2.04f)) {
-            if (ax<.44f && z<.76f && q.y>0.f) base = float3(.013f);
+            if (ax<.42f && z<.65f && q.y>0.f) base = float3(.012f+.034f*step(.72f,fract(z*27.f)));
             if (abs(z-.42f)<.02f) base = float3(.022f);
             bool front = q.y>0.f;
-            float spread = min(.40f,.34f*px);
-            float lamp = (1.f-smoothstep(.10f,.21f+spread,abs(ax-(bus ? .94f : .61f))))*
-                         (1.f-smoothstep(.06f,.15f+spread,abs(z-(front ? .62f : .73f))));
+            float spread = min(.21f,.4f*px);
+            float lamp = (1.f-smoothstep(.13f,.21f+spread,abs(ax-(bus ? .94f : .61f))))*
+                         (1.f-smoothstep(.028f,.091f+spread,abs(z-(front ? .58f : .68f)-.16f*(ax-.6f))));
             aglow += lamp*(front ? float3(1,.90f,.72f)*(.33f+night*7.f) : float3(1,.018f,.006f)*(.55f+night*2.3f));
-            if (ax<.28f && abs(z-.47f)<.088f) base = float3(.76f,.73f,.61f);
+            if (ax<.23f && abs(z-.438f)<.066f) base = float3(.53f,.53f,.51f);
             if (bus && front && z>2.62f && ax<.91f) aglow += float3(1,.48f,.08f);
         }
         return;
@@ -2081,11 +2092,16 @@ inline void citySurface(CoreVaryings in, constant CoreView &view, float3 n, floa
     float wear = .72f+.36f*patch+.21f*grain;
     rough = .74f;
     if (part==12) {
-        float leaf = coreGrain(q*10.f);
-        base *= (.42f+1.28f*grain+1.06f*(leaf-.5f))*(.46f+.87f*smoothstep(3.2f,6.9f,z));
-        base += float3(.14f,.17f,.042f)*smoothstep(.6f,.87f,leaf);
-        if (snow) base = mix(base,float3(.67f,.73f,.89f),smoothstep(.49f,.88f,grain+n.z*.28f));
-        aglow = warm*base*night*(.28f+.62f*patch);
+        bool leaf = base.g>base.r;
+        if (leaf) {
+            base *= mix(float3(.72f,.8f,1),float3(1.35f,1.08f,.65f),in.data.x*.5f);
+            base *= (.57f+.78f*grain)*(.53f+.83f*smoothstep(3.2f,7.f,z));
+            aglow = base*(1.f-night)*(.19f+.27f*abs(dot(n,view.directionAndPower.xyz)));
+        } else {
+            base *= wear;
+            if (snow) base = mix(base,float3(.79f,.86f,.95f),smoothstep(.12f,.56f,n.z+.18f*(grain-.5f)));
+        }
+        aglow += warm*base*night*(.13f+.37f*patch);
         return;
     }
     float pitch = seed*128.f;
@@ -2114,6 +2130,7 @@ inline void citySurface(CoreVaryings in, constant CoreView &view, float3 n, floa
     }
     base *= wear;
     if (part==1 || n.z>.6f || part==7) {
+        if (part==5) base = mix(base,float3(.045f,.070f,.081f),.73f);
         float2 tile = q.xy/(part==1 ? 1.48f : 3.47f);
         float2 joint = abs(fract(tile)-.5f);
         base *= .76f+.25f*patch+.11f*cityDie(floor(tile+.5f));
@@ -2128,10 +2145,14 @@ inline void citySurface(CoreVaryings in, constant CoreView &view, float3 n, floa
     }
     if (part==8 || part==9) { aglow = base*(part==8 ? 7.f : 1.6f)*(.09f+night); return; }
     if (part==11) {
-        bool along = abs(road.x)<abs(road.y);
+        bool along = in.data.x>.5f;
         bool go = (fract(view.zenithAndTime.w*10.5f/pitch+.25f)<.5f)==along;
-        float2 light = float2(abs(along ? road.x : road.y)-3.4f,z-(go ? 4.56f : 5.55f));
-        if ((along ? -n.y*road.x : n.x*road.y)>1.f && length(light)<.18f) aglow = go ? float3(.02f,2.f,.74f) : float3(3,.02f,.005f);
+        float2 light = float2(q.y-pitch*.5f-3.4f,z-(go ? 4.56f : 5.55f));
+        if (abs(q.x-pitch*.5f+8.88f)<.005f) {
+            base *= .36f;
+            float lens = 1.f-smoothstep(.14f,.18f+min(.13f,.36f*px),length(light));
+            aglow = lens*(go ? float3(.02f,2.f,.74f) : float3(3,.02f,.005f));
+        }
         return;
     }
     float3 side = normalize(float3(-n.y,n.x,0)+1e-6f);
@@ -2166,18 +2187,32 @@ inline void citySurface(CoreVaryings in, constant CoreView &view, float3 n, floa
         room = mix(1.f,cityRoom(clamp(deep/opening,-1.f,1.f),ray/float3(opening*size,3.f+3.f*dice),dice,shade),fine);
         pane *= mix(1.f,smoothstep(.01f,.03f,abs(deep.x))*(office || shop ? 1.f : smoothstep(.012f,.034f,abs(deep.y-.04f))),fine);
         float2 block = float2(u,z)/(brick ? float2(.58f,.22f) : float2(1.55f,.78f));
-        block.x += .5f*step(.5f,fract(block.y*.5f));
+        block.x += .5f*step(.5f,fract((block.y+.5f)*.5f));
         float2 seam = abs(fract(block)-.5f);
         base *= 1.f-fine*(.32f*(1.f-smoothstep(.015f,.063f,min(seam.x,seam.y)))+.22f*cityDie(floor(block+.5f)));
     }
-    float3 wall = base*(office ? .52f : 1.f);
+    if (brick || part==4) {
+        float2 trim = (abs(g)-opening)*size;
+        float border = max(trim.x,trim.y);
+        float frame = fine*(1.f-smoothstep(.08f,.13f,border));
+        base = mix(base,float3(.33f,.29f,.24f)*wear,frame);
+        base *= 1.f-.57f*frame*(1.f-smoothstep(.015f,.06f,border));
+        base *= 1.f-.43f*fine*step(trim.x,.19f)*smoothstep(-.24f,0.f,trim.y);
+    }
+    float3 wall = base*(office ? .46f : 1.f);
     float3 glass = float3(.012f,.023f,.034f);
+    if (!office && !shop) {
+        float2 cloth = deep/opening;
+        float blind = step(.65f,shade)*smoothstep(.92f-1.26f*tone,.98f-1.26f*tone,cloth.y);
+        float curtain = step(.69f,dice)*smoothstep(.65f,.72f,abs(cloth.x)+.1f*cos(3.f*cloth.y));
+        glass += fine*(float3(.26f,.22f,.17f)*blind+float3(.31f,.26f,.2f)*curtain*(.75f+.18f*sin(33.f*cloth.x)));
+    }
     float area = 4.f*opening.x*opening.y;
     float windows = mix(pane,area,blur);
     base = mix(wall,glass,windows);
     base *= 1.f-.54f*(hole.x*hole.y-pane)*fine;
     rough = mix(.8f,.28f,windows);
-    float mirror = (.08f+.46f*rim)*(office ? 2.15f : .78f)*(.24f+.76f*smoothstep(-.19f,.35f,reflected.z));
+    float mirror = (.08f+.46f*rim)*(office ? 2.55f : .78f)*(.24f+.76f*smoothstep(-.19f,.35f,reflected.z));
     // Facing buildings cut into the reflection of the sky. A slight bend from pane to pane breaks the edges.
     float3 across = q+reflected*(34.f/max(.14f,dot(reflected,n)));
     float2 other = float2(dot(across,side),across.z)+float2(dice,shade)*.86f;
@@ -2188,21 +2223,47 @@ inline void citySurface(CoreVaryings in, constant CoreView &view, float3 n, floa
     float lit = step(.74f,cityDie(floor(rows)))*step(abs(fract(rows.x)-.5f),.32f)*step(abs(fract(rows.y)-.5f),.30f);
     float3 opposite = float3(.066f,.095f,.14f)*(.32f+block)+warm*mix(.1f,lit,show)*(.41f+night);
     aglow = base*street+mix(sky,opposite,cover)*mirror*windows*(1.f-.35f*night);
+    if (office) aglow += windows*(1.f-night)*in.albedo*(.25f+.67f*rim);
     // Below a pixel keep the light of a group of rooms. No random points to sparkle in motion.
     float3 inside = lamp*room*on*(.085f+1.82f*shade*shade*shade)*pane;
     float3 distant = mix(warm,cool,office ? .52f : .17f)*area*busy*(.11f+.61f*patch);
     aglow += mix(inside,distant,blur)*(.13f+1.19f*night)*(shop ? 1.72f : 1.f);
     if (shop && fine>0.f) {
-        float shelf = step(.68f,fract(z*2.8f))*step(z,1.68f);
+        float shelf = step(.78f,fract(z*2.8f))*step(z,1.68f);
         aglow *= 1.f-fine*windows*(.58f*shelf+.52f*coreGrain(float3(u*2.6f,z*3.3f,salt)));
     }
-    if (shop && z>3.61f && z<4.54f) {
-        float3 sign = .54f+.43f*cos(6.28f*(suite+float3(0,.33f,.67f)));
-        float2 letter = float2(fract(bay.x*.5f)*12.f,(z-3.81f)*1.89f);
-        float2 edge = abs(fract(letter)-.5f);
-        float stroke = step(edge.x,.36f)*step(edge.y,.46f)*step(.39f,cityDie(floor(letter*float2(3,5))+salt));
-        aglow += sign*step(.58f,suite)*stroke*step(abs(letter.y-.5f),.5f)*(.13f+1.29f*night);
-        base *= .44f;
+    if (shop) {
+        // One door and one enamel plaque for each pair of display windows.
+        float x = (fract(.5f*bay.x)-.5f)*6.f;
+        float3 enamel = mix(float3(.02f,.068f,.074f),float3(.18f,.043f,.023f),step(.52f,suite));
+        if (z<3.54f && abs(x)<.76f) {
+            float2 door = abs(float2(x,z-1.57f));
+            float light = step(door.x,.49f)*step(abs(z-1.94f),.89f)*step(.048f,abs(z-2.47f));
+            float stile = abs(door.x-.66f);
+            base = mix(enamel,glass,light)*(.46f+.54f*smoothstep(.01f,.055f,stile));
+            base *= 1.f-.56f*step(max(door.x-.48f,abs(z-.62f)-.25f),0.f);
+            aglow = street*base+mix(warm,cool,suite)*(.024f+.16f*night)*light*(.46f+.62f*grain);
+            aglow += light*.16f*mix(sky,opposite,cover);
+            if (abs(x-.56f)<.034f && abs(z-1.26f)<.25f) base = float3(.82f,.49f,.18f);
+        }
+        if (z>3.54f) {
+            float2 p = float2(x,z-4.13f);
+            float border = max(abs(p.x)-(.91f+.63f*fract(9.f*suite)),abs(p.y)-.395f);
+            float edge = suite<.33f ? length(p)-.43f : border;
+            base *= .55f;
+            if (edge<0.f) {
+                float radius = length(p);
+                float mark = suite<.33f ? abs(p.x)+abs(p.y) : suite<.66f ? radius :
+                             radius+.065f*cos(6.f*atan2(p.y,p.x));
+                float line = abs(mark-.23f);
+                if (suite>.33f) line = min(line,max(abs(p.y)-.004f,max(.45f-abs(x),edge+.22f)));
+                if (suite>.66f || suite<.15f) line = min(line,abs(edge+.062f));
+                float wide = max(.009f,.5f*px);
+                float ink = (1.f-smoothstep(.023f-wide,.035f+wide,line))*min(1.f,.052f/wide);
+                base = mix(enamel,float3(.92f,.76f,.41f),ink);
+                aglow = street*base+ink*mix(warm,cool,step(.33f,suite)*.64f)*(.21f+1.7f*night);
+            }
+        }
     }
 }
 #endif
