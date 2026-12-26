@@ -34,6 +34,7 @@ from . import wire
 from .machine import memory
 
 OURS = (os.path.dirname(os.path.dirname(os.path.abspath(__file__)))+os.sep, sys.base_prefix, sys.prefix)
+LIES = Path(tempfile.gettempdir(), f"ashen-once-{os.getuid()}")
 folder = guard = None                        # where the files lie, and the open file whose bytes stand for what is being made
 filing = False                               # whether others are at work who may want what is made here
 least = 0.                                   # seconds to file and fetch something small, as measured here
@@ -239,12 +240,11 @@ def open_folder():
     """Where the files of this process lie, once it has helpers."""
     global least
     if not folder:
-        ours = Path(tempfile.gettempdir(), f"ashen-once-{os.getuid()}")
-        ours.mkdir(0o700, exist_ok=True)
-        if (what := ours.lstat()).st_uid != os.getuid() or not S_ISDIR(what.st_mode): raise PermissionError(f"{ours} is not ours")
-        sweep(ours)
+        LIES.mkdir(0o700, exist_ok=True)
+        if (what := LIES.lstat()).st_uid != os.getuid() or not S_ISDIR(what.st_mode): raise PermissionError(f"{LIES} is not ours")
+        sweep(LIES)
         while True:
-            new = tempfile.mkdtemp(dir=ours)
+            new = tempfile.mkdtemp(dir=LIES)
             owner = os.open(new, os.O_RDONLY)                    # stays open, and so locked, until this process ends
             fcntl.flock(owner, fcntl.LOCK_EX)
             if os.path.exists(new): break                        # nobody took it for a dead one's before it was locked
