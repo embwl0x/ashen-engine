@@ -187,7 +187,7 @@ FLOW = dict(
                      *[["#623d21",e*.69,y,.076,.1,.55,1.22] for e in (-1,1) for y in (-.93,.91)],
                      *[["#976039",0,e*1.02,1.28,.08,z,z+.131] for e in (-1,1) for z in (.69,.84,.99)],
                      *[["#3c3630",x,-1.08,.061,.04,.56,1.13] for x in (-.51,.51)]]),
-    bicycle=dict(speed=4,gap=38,seats=[[0,-.24,.4,180]],who=dict(like="street",posture=18),wheels=[[0,y,.35] for y in (-.57,.57)],
+    bicycle=dict(speed=4,gap=38,seats=[[0,-.24,.065,180]],pedals=[0,.33,.16,4],who=dict(like="jacket",height=1.69,carry=[]),wheels=[[0,y,.35] for y in (-.57,.57)],
               tubes=[[[0,-.57,.35],[0,-.24,.82],[0,.39,.84],[0,0,.33],[0,-.57,.35]],
                      [[0,-.24,.82],[0,0,.33]],[[0,.57,.35],[0,.31,1.02],[0,.16,1.04]], [[-.22,.16,1.04],[.22,.16,1.04]]],
               boxes=[["#513121",0,-.24,.18,.26,.82,.88]]))
@@ -218,6 +218,22 @@ def routes(b,s,density):
             hub.tube(TRIM,IRON,[(-.12*r,0,0,.11*r),(.12*r,0,0,.11*r)])
             for a,c in zip(q[:16:2],q[16::2]): hub.tube(TRIM,IRON,[(0,*a,.026*r),(0,*c,.026*r)],4)
             pieces.append((hub.mesh(0),[x,y,r]))
+        who = rule.get("who","street")
+        if crank:=rule.get("pedals"):
+            y,z,r,travel = crank
+            if not rule.get("seats") or min(r,travel)<=0: raise ValueError("Give seats and pedals=[y,z,radius,metres per turn], with positive radius and travel")
+            _,seat,h,*_ = rule["seats"][0]
+            hub,keys = Blocks(),[]
+            for e in (-1,1):
+                hub.tube(TRIM,IRON,[(0,0,0,.022),(e*.08,0,0,.022),(e*.08,0,-e*r,.019),(e*.16,0,-e*r,.019)])
+            pieces.append((hub.mesh(0),[0,y,z,travel/(2*np.pi)]))
+            for a in np.linspace(0,2*np.pi,13):
+                pose = {"body.1":[21,0,0],"head":[-16,0,0]}
+                for side,e in (("left",1),("right",-1)):
+                    pose[side+"_leg"] = dict(at=[e*12,100*(seat-y-e*r*np.sin(a))+9,100*(z-h+e*r*np.cos(a))+2])
+                    pose[side+"_arm"] = dict(at=[e*18,-40,98],fingers=[0,-1,0])
+                keys.append(dict(at=a*travel/(2*np.pi*max(.001,abs(rule.get("speed",3)))),pose=pose))
+            who = dict(mix=[who],pose=keys)
         if not pieces: raise ValueError("Give flow boxes, tubes, wheels or a hull, or try cart")
         if rule.get("gap",50)<=0: raise ValueError("Use a positive gap between vehicles, such as 25 metres")
         paths = []
@@ -241,7 +257,7 @@ def routes(b,s,density):
             if speed: priority.append((label,cKDTree(q),length,speed,gap))
             paths.append((length,q,(np.arange(n)+.26)*gap,waits))
         if paths:
-            riders = Crowd(dict(places=rule["seats"],who=rule.get("who","street"),do="sit")) if rule.get("seats") else None
+            riders = Crowd(dict(places=rule["seats"],who=who,do="sit")) if rule.get("seats") else None
             yield pieces,speed,paths,riders
 
 
@@ -309,8 +325,8 @@ def ride(scene,host,t,name,town,daylight):
         for j,(body,axle) in enumerate(pieces):
             pos,rot = at,turn
             if axle:
-                pos = at+turn@axle
-                rot = turn@turns([1,0,0],-np.array(travel)/axle[2])
+                pos = at+turn@axle[:3]
+                rot = turn@turns([1,0,0],-np.array(travel)/axle[-1])
             cars = Swarm(body,pos,rot,ids=ids,tag=host.material.tag,shadow=host.casts_shadow)
             cars.owner,cars.known_as = name,f"{name}.flow{i}.{j}"
             cars.records[:,30] = -20
