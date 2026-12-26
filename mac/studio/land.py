@@ -104,7 +104,7 @@ class Land(Figure):
         route,sites = np.asarray(self.route or route,float),[]
         span = pitch*self.lens*(42 if not index else 18)
         n = max(1,int(4*(span/pitch)**2))
-        for k in range(max(1,int(np.ceil(np.log2(h*(23 if not index else 7)/pitch))))):
+        for k in range(max(1,int(np.ceil(np.log2(h*(23 if not index else 45 if spec.get("fill") else 7)/pitch))))):
             radius = span*2**k
             stations = [route[0]]
             for a,b in zip(route,route[1:]):
@@ -132,7 +132,7 @@ class Land(Figure):
                 good &= (above>=a)&(above<=b)
             return site,good if free is None else good&free(p)
         lean = np.zeros((len(p),2),"f4")
-        if tree.cuts[0] and not spec.get("fill"):
+        if tree.cuts[0] or spec.get("fill"):
             # A foot further off speaks for four times as many trees at each ring, and stands for all of them on the plane
             # through its ground. Where the ground bends more than that, or some of it bears none, four smaller stands do.
             done = [(p[ring==0],lean[ring==0],ring[ring==0])]
@@ -165,7 +165,7 @@ class Land(Figure):
         turn = turns([0,0,1],yaw)
         if spec.get("fill"):
             scale = np.column_stack((scale,scale,scale))
-            scale[:,:2] *= np.clip(cKDTree(route).query(p)[0][:,None]/(pitch*self.lens*18),1,2.6)
+            scale[:,:2] *= np.where(ring>0,1,np.clip(cKDTree(route).query(p)[0]/(pitch*self.lens*18),1,2.6))[:,None]
             if self.trail: scale[:,2] *= np.clip(distance_to(self.trail,p)-.35,.12,1)
         elif spec.get("body",{}).get("fractures"):
             # The largest fragments roll furthest. Three feet give a resting plane even across a crease.
@@ -234,7 +234,32 @@ def land(kind="alps",*,eye=(0,0,0),pixels=1080,fov=45,seed=0,fn=None,picture=Non
         picture = a.shape,a.tobytes()
     if "route" in r and (not len(r["route"]) or any(len(p)!=3 for p in r["route"])): raise ValueError("Give route in XYZ metres, such as [[0,-5,2],[0,4,2]]")
     if solid: r.setdefault("base",0)
+    if "grass" not in fields: r["grass"] = grown_over(json.dumps(r["underfoot"]),r["grass"])
     return survey(json.dumps(r),seed,n,tuple(r.get("center",eye[:2])),fn,picture)
+
+
+@lru_cache(maxsize=16)
+def grown_over(plants, earth):
+    """The colour of earth under what grows on it, as an eye far above the blades sees the two."""
+    from .grow import plant
+    leaves = []
+    for piece in json.loads(plants):
+        if not isinstance(piece,dict) or "plant" not in piece: piece = dict(plant=piece)
+        if "shore" in piece or "slope" in piece: continue
+        tuft = plant(piece["plant"],seed=0)
+        spec = tuft.rule[2]
+        if spec.get("body",{}).get("fractures") or not tuft.corners.size: continue
+        a,b,c = tuft.positions[tuft.corners.reshape(-1,3)].transpose(1,0,2)
+        area = np.linalg.norm(np.cross(b-a,c-a),axis=1)*.5
+        dye = (tuft.surface[tuft.corners[::3],:3]*area[:,None]).sum(0)/max(1e-9,area.sum())
+        leaves.append((area.sum()*piece.get("density",.63/spec.get("height",3)**2),dye))
+    if not leaves: return earth
+    whole = sum(a for a,_ in leaves)
+    dye = sum(a*c for a,c in leaves)/whole
+    # Half of a leaf's face turns away, and what lies between the blades is in their shade.
+    hidden = 1-np.exp(-.5*whole)
+    dye = pigment(earth)*(1-hidden)+dye*hidden*.8
+    return "#"+"".join(f"{round(255*(12.92*v if v<.0031308 else 1.055*v**(1/2.4)-.055)):02x}" for v in dye.clip(0,1).tolist())
 
 
 @lru_cache(maxsize=4)

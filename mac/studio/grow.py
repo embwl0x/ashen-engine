@@ -1169,10 +1169,34 @@ def stand(rule):
     tree = once(grown,(key,seed))
     count,rng = 4**k,np.random.default_rng(seed+k)
     # The further off, the fewer and the broader the fans of a crown. Its stem is the last to come and the first to go.
-    few = 1 if k<3 else 2 if k<4 else 4
-    ids = tree.corners[:3*(tree.cuts[0]-6*(k>1))].reshape(-1,6)[::few]
+    if tree.cuts[0]:
+        few = 1 if k<3 else 2 if k<4 else 4
+        ids = tree.corners[:3*(tree.cuts[0]-6*(k>1))].reshape(-1,6)[::few]
+        broad = few**.4
+    else:
+        # Low growth is seen along the ground, blade behind blade. A few broad ones close the view.
+        ids = tree.corners[:3*sum(tree.cuts)].reshape(-1,3)
+        from scipy.sparse import coo_matrix
+        from scipy.sparse.csgraph import connected_components
+        size = len(tree.positions)
+        blade = connected_components(coo_matrix((np.ones(2*len(ids)),(ids[:,[0,1]].ravel(),ids[:,[1,2]].ravel())),shape=(size,size)))[1]
+        ids,whole = ids[np.isin(blade[ids[:,0]],(own:=np.unique(blade[ids[:,0]]))[::1 if k<2 else 2])],k<2
+        count = min(count,(4,14,20,24)[min(k,4)-1])
+        if not whole:   # From root to tip in one.
+            tips = []
+            for b in own[::2]:
+                v = np.flatnonzero(blade==b)
+                foot = v[np.argsort(tree.positions[v,2])[:2]]
+                tips.append([*foot,v[np.linalg.norm(tree.positions[v]-tree.positions[foot].mean(0),axis=1).argmax()]])
+            ids = np.array(tips)
+        broad = 2**(.8*k)
     used,ids = np.unique(ids,return_inverse=True)
-    p,n,f = tree.positions[used]*[few**.4,few**.4,1],tree.normals[used],tree.surface[used]
+    p,n,f = tree.positions[used],tree.normals[used],tree.surface[used]
+    if tree.cuts[0]: p = p*[broad,broad,1]
+    elif not whole:     # A blade grows broader about its own middle, not further from the tuft.
+        a,b = ids.reshape(-1,3)[:,:2].T
+        side = norm((p[b]-p[a])*[1,1,0])*np.minimum(.03*2**k,np.linalg.norm(p[b]-p[a],axis=1,keepdims=True)*broad)*.5
+        p[a],p[b] = p[a]-side,p[b]+side
     turn = turns([0,0,1],rng.uniform(0,6.283,count))
     size = rng.uniform(.62,1.26,(count,1,1))
     way,out = rng.uniform(0,6.283,count),.95*pitch*2**k*rng.random(count)**.62
