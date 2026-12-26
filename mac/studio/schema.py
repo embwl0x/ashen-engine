@@ -39,7 +39,7 @@ def mapping(item, limit, pattern=ID, minimum=0):
 def validate(value, spec, path="$"):
     if not spec:
         return
-    if "anyOf" in spec:
+    if "anyOf" in spec and "properties" not in spec:
         fits = [sub for sub in spec["anyOf"] if type(value) in (dict, list) and sub.get("type") == ("object" if type(value) == dict else "array")]
         if len(fits) == 1:                                 # only one reading, so its own message says more
             return validate(value, fits[0], path)
@@ -85,7 +85,7 @@ def validate(value, spec, path="$"):
         if not spec.get("minProperties", 0) <= len(value) <= spec.get("maxProperties", math.inf):
             raise Problem(path, f"Expected {spec['minProperties']} to {spec['maxProperties']} entries")
         props = spec.get("properties", {})
-        needs = [one["required"] for one in spec.get("oneOf", [spec]) if "required" in one]
+        needs = [one["required"] for one in spec.get("oneOf", spec.get("anyOf", [spec])) if "required" in one]
         if props is OBJECT and value.get("shape")=="crowd": needs = [["shape"]]
         for k in next((n for n in needs if n and n[0] in value), needs[-1] if needs else []):
             if k not in value:
@@ -126,7 +126,14 @@ LIGHT = {"direction": array(number(-1, 1)), "power": number(0, 32),
          "softness": {**number(0,20),"description":"Width of the sun in degrees. Wider gives softer shadows, 0.27 is the real one."}}
 TRANSFORM = {"position": XYZ, "rotation": array(number(-36000, 36000)),
              "scale": array(number(.001, 500))}
-MATERIAL = {"color": {"type": "string", "pattern": "^#[a-fA-F0-9]{6}$"},
+HEX = {"type": "string", "pattern": "^#[a-fA-F0-9]{6}$"}
+# In order in coreMatter. Zero is plain colour.
+MATTER = "rock stone earth sand grass moss snow ice bark wood leaf brick concrete plaster rust paint cloth leather skin scales lava".split()
+INVENT = record({"colors":array(HEX,2,4), "scale":number(.01,1000), "veins":UNIT, "cracks":UNIT, "glow":number(0,16)}, "colors")
+MATERIAL = {"color": HEX,
+            "made":{"anyOf":[choice(*MATTER), INVENT], "description":'Try {"made":"rock","top":"snow","wear":0.3} or s.box(made="brick"). Color tints it. Choose '+", ".join(MATTER)+', or give {"colors":["#122736","#38ac98","#ffe088"],"scale":2,"veins":0.5,"cracks":0.7,"glow":3}. The last color lights the cracks.'},
+            "top":{**choice(*MATTER), "description":"A covering on upward faces, such as moss or snow."},
+            "wear":{**UNIT, "description":"Dirt, chips and damp, strongest low down and on edges."},
             "transmission":{**UNIT,"description":"Glass clarity. Use reflections or gi for refraction through closed geometry."},
             "thickness":{**number(0,.255),"description":"Glass absorption depth in metres, rounded to millimetres. Zero uses traced distance."},
             "brush":{**UNIT,"description":"Strength of directional grooves and elongated highlights on a surface."},
@@ -259,8 +266,8 @@ OBJECT = {**TRANSFORM, "material": {"type": "string", "pattern": ID},
           "shape": {**choice(*SHAPES), "description":"Use describe object NAME for size, axes, defaults and a shot in JSON and Python. A floor is a box with its top at zero."}, "casts_shadow": {"type": "boolean"},
           "seed": SEED, "tube": number(.002, .99), "count": {**number(1,10000,"integer"),"description":"Up to 10000 people in a crowd, 4000 for other shapes."}, **CROWD,
           "figure": {"type":"string", "pattern":r"^[a-z0-9][a-z0-9_-]{0,39}$", "description":"A figure brought in from a picture with ./run.sh agent bring PICTURE."},
-          "sculpture": {"type":"string", "pattern":r"^[a-z0-9][a-z0-9_-]{0,39}$", "description":"A sculpture made with ./run.sh agent sculpt NAME. It keeps its own colours."},
-          "model": {"type":"string", "pattern":r"^[a-z0-9][a-z0-9_-]{0,39}$", "description":"A model brought in from its file with ./run.sh agent bring FILE.glb. It keeps its own colours and pictures."},
+          "sculpture": {"type":"string", "pattern":r"^[a-z0-9][a-z0-9_-]{0,39}$", "description":"A sculpture made with ./run.sh agent sculpt NAME. It keeps its own colours unless the material says made."},
+          "model": {"type":"string", "pattern":r"^[a-z0-9][a-z0-9_-]{0,39}$", "description":"A model brought in from its file with ./run.sh agent bring FILE.glb. It brings its own colours and pictures. Use made for a surface across all its parts."},
           "place": {"type":"string", "pattern":r"^[a-z0-9][a-z0-9_-]{0,39}$", "description":"A picture turned into a place with ./run.sh agent bring PICTURE. The camera that took it stands at [0, 0, eye] and looks along +y."},
           "only": {"anyOf":[{"type":"string"}, array({"type":"string"},1,24)], "description":"What to take out of a place by name, such as person_1, or a list of names. The first one stands on position and the others round it as they were."},
           "without": {**array({"type":"string"},1,24), "description":"Parts of a place to leave out."},
@@ -299,7 +306,7 @@ SCENE = record({
     "views":mapping(record(CAMERA,"eye","target"),24),
     "cuts":{**array(record({"at":number(0,60),"view":{"type":"string","pattern":ID}},"at","view"),1,128),
             "description":"Switch to a named view or camera at increasing scene times before the end. Tracks use absolute seconds."},
-    "materials": mapping(record(MATERIAL, "color"), 64, minimum=1),
+    "materials": mapping({**record(MATERIAL), "anyOf":[{"required":["color"]},{"required":["made"]}]}, 64, minimum=1),
     "objects": mapping(thing, 128, minimum=1),
     "ease": choice("linear", "smooth"),
     "tracks": {**mapping(array(array({}, 2, 2), 1, 128), 128, r"^([a-z][a-z0-9_.-]{1,120}|objects\.[a-z][a-z0-9_.-]{0,120}\.shapes\..{1,80})$"),
@@ -307,7 +314,7 @@ SCENE = record({
 }, "version", "duration", "camera", "materials", "objects")
 
 ANIMATED = {"camera": {k:v for k,v in CAMERA.items() if k != "fly"}, "light": LIGHT, "objects": TRANSFORM,
-            "materials": {k: v for k, v in MATERIAL.items() if k != "color"},
+            "materials": {k: v for k, v in MATERIAL.items() if k not in ("color", "made", "top")},
             "lamps": {k: v for k, v in LAMP.items() if k not in ("color","show")}}
 
 

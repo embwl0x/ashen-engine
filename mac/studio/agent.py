@@ -110,7 +110,7 @@ GUIDE = {
     "direct":"Try reverse for cuts and a focus pull, windwalk for terrain, dialogue for speech, keyfall with impacts=true, shallows for wind and water, glass for clear glass and metal.",
     "connect": "No plugin required. Run ./run.sh agent describe for actions, describe preview for its schema. Pipe one JSON object to ./run.sh agent call, e.g. {\"action\":\"preview\",\"scene\":\"start\"}.",
     "loop": "capabilities, preview, patch by revision, board, render. Pass quality on each call. File paths are local. read returns editable JSON.",
-    "units": "Metres, Z up. XYZ rotation in degrees. Vertical FOV. Seconds. Linear RGB light, hex materials.",
+    "units": "Metres, Z up. XYZ rotation in degrees. Vertical FOV. Seconds. Linear RGB light. Materials take a hex color, made or both. Try describe made.",
     "shapes": "Unit radius sphere/ring, unit box/cylinder based at Z=0, terrain, city, building, car, sparks, person, crowd, mug, carrier, key, bottle, pool, spray, reeds, smoke, dust. Shape model draws a model file brought in with bring. Shape place draws a picture turned into a place. Shape text stands solid letters in any font, shape picture shows a PNG or JPEG as a print or a screen. Use agent describe object city, object text and object picture.",
     "model": "To use a model made elsewhere run bring with its .glb, .gltf, .fbx, .obj, .stl or .ply file. It finds the pictures and answers with the clips it can play. In a scene use shape model with model and clip. See MODELS.md.",
     "picture": "To bring a drawing or photo to life use bring with its path, look at the sheet, then follow next until ready is true. A whole scene becomes a place to fly through, try bring citadel. One figure on a plain backdrop becomes a figure that walks, try bring fox. In a scene use shape place, or shape figure with do. See PICTURES.md.",
@@ -625,6 +625,8 @@ def answer(text, *, backend=None):
         if word in names(): return method(word)
         if word in SHAPES: return {"note":missing(word), **recipe(word)}
         raise Problem("name",missing(word))
+    if text in ("made","wear","top"):
+        text = "material."+text
     words = text.split()
     name, *rest = text.replace(" ",".").split(".") if len(words) in (1,2) else [""]
     if not rest and name not in SECTIONS and name not in ACTIONS and name in (*SHAPES,*methods()):
@@ -679,7 +681,7 @@ def direct_request(argv, *, backend=None):
     if argv[0] == "describe":
         if len(argv) == 1:
             return {"actions": {name: entry[0] for name,entry in offered(backend).items()},
-                    "sections":list(SECTIONS),"examples":list(BUILTINS),"shapes":SHAPES,"shape":"describe object bottle gives size, defaults and both shots",
+                    "sections":list(SECTIONS),"examples":list(BUILTINS),"shapes":SHAPES,"material":"describe made for rock, wood, cloth and more","shape":"describe object bottle gives size, defaults and both shots",
                     "python shot":"describe s lists all a shot can use, describe s.text one of them","ask":"describe \"how do I make letters glow\" answers a question in plain words",
                     "example": {"action":"preview", "scene":"start"}}
         return answer(" ".join(argv[1:]), backend=backend)

@@ -1,6 +1,6 @@
 """Data-only shots. No evaluation of user code or paths."""
 from copy import deepcopy
-from dataclasses import dataclass, replace
+from dataclasses import dataclass, field, replace
 from functools import lru_cache
 from itertools import product
 import math
@@ -10,7 +10,7 @@ import numpy as np
 from ashen_core import Scene, Sun, Material
 from ashen_core.scene import Instance
 from .focus import PARTS, Attention, lacks, part, point, sharp, split
-from .schema import check, CITY, Problem
+from .schema import check, CITY, Problem, MATERIAL, MATTER, validate
 from .world import geometry, settle, Sparks
 from . import dynamics, ways
 from .pictures import MOVIES
@@ -20,11 +20,17 @@ from .view import Camera
 
 @dataclass(frozen=True)
 class Surface(Material):
+    color: str = "#ffffff"
     emission: float = 0
     tag: float = 0
     transmission: float = 0
     brush: float = 0
     thickness: float = 0
+    made: object = field(default=None, hash=False)
+    top: str = None
+    wear: float = 0
+    matter: int = field(default=0, init=False)
+    palette: tuple = field(default=(), init=False)
 
     def __post_init__(self):
         if isinstance(self.color, str) and len(self.color) == 4 and self.color[0] == "#":
@@ -33,6 +39,23 @@ class Surface(Material):
             if np.ndim(getattr(self, name)) or not 0<=getattr(self, name)<=1:
                 raise Problem(name, f"Give one {name} from 0 to 1. Numbers of your own for each copy go in data of s.swarm, where the MOVE and MATERIAL hooks read them")
         super().__post_init__()
+        if self.made is not None or self.top is not None or self.wear:
+            for key in ("made","top","wear"):
+                if getattr(self,key) is not None:
+                    validate(getattr(self,key), MATERIAL[key], key)
+            kind = self.made
+            if isinstance(kind, dict):
+                # Four exact 24-bit integers fit the spare data of a copy. Six bits per sRGB channel and per dial.
+                colors = kind["colors"]
+                dials = (32+3*math.log2(kind.get("scale",1)), 63*kind.get("veins",.4), 63*kind.get("cracks",.45), 4*kind.get("glow",0))
+                palette = tuple(min(63,round(d))*262144 + sum(round(int(c[j:j+2],16)*63/255)<<shift for j,shift in ((1,12),(3,6),(5,0)))
+                                for c,d in zip(colors+[colors[-1]]*(4-len(colors)), dials))
+                object.__setattr__(self, "palette", palette)
+                code = len(MATTER)+1
+            else:
+                code = MATTER.index(kind)+1 if kind else 0
+            cover = MATTER.index(self.top)+1 if self.top else 0
+            object.__setattr__(self, "matter", code+32*(1+cover+32*round(255*self.wear)))
         if not (0<=self.transmission<=1 and 0<=self.brush<=1 and 0<=self.thickness<=.255):
             raise Problem("material","Use transmission and brush in 0..1, thickness in 0..0.255 metres")
 
@@ -189,7 +212,7 @@ class Shot:
                 route = plan_route(item.get("person",{}),f"objects.{key}.person")
                 if route:
                     self.routes[key] = route
-                figure = Person(item, data["materials"][item["material"]]["color"])
+                figure = Person(item, data["materials"][item["material"]].get("color","#ffffff"))
                 self.meshes[key] = figure
                 opts = item.get("person",{})
                 self.triangles += figure_triangles(opts.get("cut","swept"),bool(opts.get("coat")),
@@ -426,7 +449,7 @@ class Shot:
 
     def stand(self, scene, p, time, wind, only=None, asked=False, eye=None):
         """Put everything into a scene as it is posed at a moment, or only one thing. When `asked`, it ends where a character reaches for something."""
-        materials = {k: Surface(**m) for k, m in p["materials"].items()}
+        materials = {k: Surface(**({"roughness":.55} | m if "made" in m else m)) for k, m in p["materials"].items()}
         def transform(name):
             prop = p["objects"][name]
             matrix = rotate(*prop.get("rotation",()))*np.asarray(prop.get("scale",1))
@@ -478,7 +501,7 @@ class Shot:
                 shown[key] = made.at(time,item.get("life",1),item.get("only"),item.get("without",()),item.get("blinks"))
                 (_, mesh, bright, shift), look = shown[key][0], None
                 look = pictured(bright, item.get("life",1), mesh.takes)
-            if item["shape"] == "model":                                  # it brings its own colours
+            if item["shape"] == "model" and not look.matter:              # it brings its own colours
                 look = Surface("#ffffff", emission=look.emission)
             if item["shape"] == "picture":
                 from .pictures import panel, playing, shine

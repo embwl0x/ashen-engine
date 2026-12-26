@@ -185,10 +185,11 @@ class Stage:
             self._pieces(f"group {start}",start,build,breaks)
 
     def add(self, shape, color="#ffffff", pos=(0, 0, 0), scale=1, rot=(0, 0, 0),
-            *, name=None, tag=0, emission=0, roughness=.55, metallic=0, grain=0,
+            *, name=None, made=None, top=None, wear=0, tag=0, emission=0, roughness=.55, metallic=0, grain=0,
             reflection=0, shadow=True, seed=0, count=None, tube=.035,
             transmission=0, thickness=0, brush=0, splashes=None, traced=True, light=False, drop=None, build=None, breaks=None):
         """Place a shape or a Core mesh. Scale by one number or XYZ, rotate in XYZ degrees. Returns the instance.
+        Try made="rock", top="snow", wear=.3. Color tints it. See describe material made for every kind and how to invent one.
         A name keeps it in focus. When something replaces it, give that a different name.
         To drop a prop, first add s.floor(), then give drop={"support":"floor"} and a fixed starting pos above it.
         On solids, build=2 lands the last piece at 2 seconds. Or give {"from":0, "to":2, "beat":120} in beats per minute,
@@ -224,7 +225,7 @@ class Stage:
             if self.recording:
                 self.data["objects"][key] = item
                 self.drops[key] = path
-        mat = Surface(color, roughness, metallic, grain, reflection, emission, tag,transmission,brush,thickness)
+        mat = Surface(color, roughness, metallic, grain, reflection, emission, tag,transmission,brush,thickness,made,top,wear)
         self.meshes[key] = mesh
         instance = self.scene.add(mesh, mat, pos, rot, scale, shadow)
         instance.__class__ = Placed
@@ -251,7 +252,8 @@ class Stage:
     def swarm(self, shape, positions, rotation=None, scale=1, color="#ffffff", *, name=None,
               seed=0, count=None, tube=.035, build=None, breaks=None, **material):
         """Draw one static mesh at N XYZ positions in metres. Use N×3×3 rotations (studio.swarm.turns takes radians),
-        scalar or XYZ scales, hex or N×3 linear RGB. Color and emission can vary per copy.
+        scalar or XYZ scales, hex or N×3 linear RGB. Color and emission can vary per copy. Pass made="bark" as in s.add.
+        An invented palette uses all four slots of data.
         `data` hands up to four numbers of your own for each copy to the hooks, as data.x to data.w, and lights nothing.
         When copies come and go, `ids` with a whole number for each tells which is which, and keeps fast motion fast."""
         key = name or f"item{len(self.meshes)}"
@@ -352,13 +354,13 @@ class Stage:
             one.position = one.transform @ shift+one.position
         return out
 
-    def sculpt(self, sculpture, pos=(0,0,0), do=(), *, pose=None, life=None, heading=0, scale=1, name=None, shadow=True, tag=0):
+    def sculpt(self, sculpture, pos=(0,0,0), do=(), *, pose=None, life=None, heading=0, scale=1, name=None, shadow=True, tag=0, color="#ffffff", **look):
         """Add a sculpture made with `./run.sh agent sculpt NAME`, by its name or as its dictionary. `do`, `pose` and
         `life` move its bones as in `bring`. `tag` can be a dictionary with one for each part. Returns its parts by name,
-        each with the places of its `joints`."""
+        each with the places of its `joints`. Use made="stone" to carve all parts from stone."""
         from .sculpture import build, load
         made = load(sculpture) if isinstance(sculpture, str) else build(sculpture if "parts" in sculpture else {"parts": sculpture})
-        parts, places = made.at(self.t, do, pose, life, wind=self.breeze(heading, scale)); name = name or self.fresh(sculpture if isinstance(sculpture, str) else "sculpture", parts); out = {part: self.add(mesh, "#ffffff", pos, scale, (0,0,heading), name=f"{name}.{part}", shadow=shadow, tag=tag.get(part, 0) if isinstance(tag, dict) else tag) for part, mesh in parts.items()}
+        parts, places = made.at(self.t, do, pose, life, wind=self.breeze(heading, scale)); name = name or self.fresh(sculpture if isinstance(sculpture, str) else "sculpture", parts); out = {part: self.add(mesh, color, pos, scale, (0,0,heading), name=f"{name}.{part}", shadow=shadow, tag=tag.get(part, 0) if isinstance(tag, dict) else tag, **look) for part, mesh in parts.items()}
         if self.recording and do:
             self.data["objects"][name] = dict(shape="sculpture", position=pos, rotation=(0,0,heading), scale=scale, do=do, pose=pose)
             self.sculptures[name] = made
@@ -366,7 +368,7 @@ class Stage:
         return out
 
     def model(self, model, pos=(0,0,0), clip=None, *, shapes=None, pose=None, heading=0, scale=1, color="#ffffff",
-              emission=0, name=None, shadow=True, tag=0, build=None, breaks=None):
+              emission=0, name=None, shadow=True, tag=0, build=None, breaks=None, **look):
         """Add a model from a .glb, .gltf, .fbx, .obj, .stl or .ply file, by its path or by the name `./run.sh agent bring FILE` gave it. It
         plays its first clip unless `clip` names another, or lists some with `from` and `to` in seconds, or is
         "none". `shapes` sets its face shapes from 0 to 1 and `pose` turns bones in degrees on top of the clip.
@@ -384,9 +386,9 @@ class Stage:
             if many:
                 key = f"{name}.{part}"
                 if key in self.meshes: raise ValueError(f"Duplicate object name {key}")
-                out[part] = Swarm(mesh, pos, color=color, emission=emission, tag=mark, shadow=shadow).placed(turn, M)
+                out[part] = Swarm(mesh, pos, color=color, emission=emission, tag=mark, shadow=shadow, **look).placed(turn, M)
                 self.meshes[key] = mesh; self.scene.objects.append(out[part]); continue
-            one = out[part] = self.add(mesh, color, pos, name=f"{name}.{part}", shadow=shadow, tag=mark, emission=emission)
+            one = out[part] = self.add(mesh, color, pos, name=f"{name}.{part}", shadow=shadow, tag=mark, emission=emission, **look)
             one.transform, one.position = turn @ M[:3, :3], turn @ M[:3, 3]+one.position
         if not many:
             joints = {k: turn @ W[:3, 3]+np.asarray(pos, float) for k, W in zip(made.nodes, nodes)}
@@ -398,7 +400,7 @@ class Stage:
              spacing=0, line=1.25, letters=False, heading=0, rot=(0,0,0), name=None, **look):
         """Stand solid letters in the scene, in any font on this computer by its name. `size` is the height of a capital
         in metres. Letters stand at pos facing -Y. `depth`, `bevel` and `spacing` are shares of it. Every "\\n" starts a line, `line` font sizes further
-        down. `look` is what s.add takes: color, roughness, metallic, emission, shadow, tag. `letters=True` returns a
+        down. `look` is what s.add takes: made, color, roughness, metallic, emission, shadow, tag. `letters=True` returns a
         list with one object for each letter, turning around its own middle, already where it belongs."""
         from .letters import singles, solid
         settings, turn = dict(font=font, depth=depth, bevel=bevel, align=align, spacing=spacing, line=line), (*rot[:2], rot[2]+heading)
@@ -426,9 +428,9 @@ class Stage:
         return self.add(panel(source, width, height, corner, depth, roughness, metallic), pos=pos, rot=(*rot[:2], rot[2]+heading),
                         name=name, shadow=shadow, tag=tag, traced=traced, **shine(glow))
 
-    def floor(self, color="#8a8f96", z=0, size=120, *, name="floor", **look):
+    def floor(self, color=None, z=0, size=120, *, name="floor", **look):
         """A level square centred on X=Y=0, size metres across, top at z. Takes the finish of s.add."""
-        return self.add("box", color, (0,0,z-.05), (size,size,.05), name=name, **look)
+        return self.add("box", color or ("#ffffff" if look.get("made") else "#8a8f96"), (0,0,z-.05), (size,size,.05), name=name, **look)
 
     def crowd(self, count=None, *, area=None, path=None, width=3.6, places=None, do=None,
               toward=None, cast=None, seed=0, except_=None, name="crowd", shadow=True, tag=0):

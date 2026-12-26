@@ -747,6 +747,11 @@ void main() {
 }
 
 //// surface.vert
+#if ASHEN_MATTER
+in vec4 substance;
+out vec3 metres;
+flat out int recipe;
+#endif
 in vec3 point;
 in vec3 pointError;
 in vec3 normal;
@@ -811,6 +816,10 @@ void main() {
     vTag = tag;
     vOptics = optics;
     vLocal = local;
+#if ASHEN_MATTER
+    metres = substance.xyz;
+    recipe = int(substance.w);
+#endif
     // ASHEN_DATA vData = data;
 #if ASHEN_PAINT
     vTriangle = uint(gl_VertexID) / 3u;
@@ -831,6 +840,11 @@ void main() {
 }
 
 //// surface.frag
+#if ASHEN_MATTER
+in vec3 metres;
+flat in int recipe;
+// ASHEN_FIELDS
+#endif
 in vec3 vCameraPoint;
 in vec3 vNormal;
 in vec3 vAlbedo;
@@ -1370,6 +1384,15 @@ void main() {
 #if ASHEN_CITY
     metalness = 0.0;
     citySurface(n, v, base, aglow, roughness, crease);
+#endif
+#if ASHEN_MATTER
+    float span = max(length(px),length(py))*.76;
+    float edge = saturate(length(fwidth(n))*.019/max(span,1e-6))+.84*(1.0-smoothstep(.01,.49,p.z));
+    Matter rock = strata(metres,span,recipe,data,base,n.z,edge);
+    base = rock.color; aglow += rock.glow;
+    roughness = clamp(roughness+rock.rough-.55,.05,1.0);
+    metalness = max(metalness,rock.metal);
+    n = reliefNormal(n,px,py,rock.slope);
 #endif
     // ASHEN_MATERIAL
     // Light adds to the picture, so a share of it is simply less of it. No pixel is dropped.
