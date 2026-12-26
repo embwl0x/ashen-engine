@@ -11,7 +11,7 @@ from scipy.spatial import cKDTree
 from . import clay, person, ways, portrait, movement, locomotion, anatomy
 from .schema import Problem
 from . import cast as players
-from .sculpt import Figure, pigment, norm, FABRIC, HAIR, SKIN, LIP, LEATHER, EYE
+from .sculpt import Figure, pigment, norm, rotate, FABRIC, HAIR, SKIN, LIP, LEATHER, EYE
 from .swarm import Swarm
 
 WARDROBE = range(len(players.PEOPLE))
@@ -259,7 +259,9 @@ class Crowd:
         self.speed, self.groups = np.zeros(n), []
         groups, change = {}, item.get("except",{})
         self.present = np.ones(n,bool)
-        sizes = rng.uniform(size=(n,2))
+        self.gaze,self.seeds = {},{}
+        seed = item.get("seed",0)
+        sizes = rng.uniform(.962,1.038,n)
         for i in range(n):
             q = change.get(str(i),{})
             if q is False:
@@ -273,7 +275,11 @@ class Crowd:
             if "who" in q or ("who" in item and "cast" not in q) or isinstance(who,int):
                 value = q.get("who",who if "cast" in q else item.get("who",who))
                 base = int(who) if isinstance(who,int) else i%len(WARDROBE)
-                w,height = players.dressed(value,i,base,self.dyes[i],rng,sizes[i,0])
+                w,height = players.dressed(value,i,base,self.dyes[i],rng,seed+i)
+                if "look" in w: self.gaze[i] = w["look"]
+                if cast is WARDROBE and "who" not in item and "who" not in q and "cast" not in q:
+                    self.seeds[i] = seed+i
+                    height *= sizes[i]
                 if any(wind): w.setdefault("wind",list(wind))
                 if together>1: w["together"] = True
                 if w.pop("ranks",False) and not self.lanes and "places" not in item:
@@ -281,7 +287,7 @@ class Crowd:
                     a,b = np.sort(item.get("area",[[-cols/2]*2,[cols/2]*2]),axis=0)
                     self.base[i,:2] = a+(b-a)*np.array([i%cols+.5,i//cols+.5])/cols
                     self.base[i,3] = 0
-                self.size[i] = height*(.94+.12*sizes[i,1]),height,height
+                self.size[i] = height
                 move = q.get("do",w.pop("do",move))
                 who = {"dressed":w}
             elif isinstance(who,dict):
@@ -318,7 +324,7 @@ class Crowd:
         self.fixed = [int(k) for k,v in change.items() if v and "position" in v]
         self.headings = [int(k) for k,v in change.items() if v and "heading" in v]
         self.straight = self.fixed if self.lanes else slice(None)
-        self.batches = None
+        self.batches = self.lens = None
         self.look = any(m in ("walk","run","talk") for m in moves) and n>1
 
     def places(self,t,R,T,target):
@@ -342,16 +348,36 @@ class Crowd:
         start[:,self.straight] -= turn[:,:,:,1][:,self.straight]*(t*self.speed[self.straight,None])
         return start,turn,lap
 
-    def draw(self,t,name,eye,R,T,target,shadow=True,tag=0,city=False,fov=45,pixels=1080):
-        start,turn,lap = self.places(t,R,T,target)
-        start,turn = start.reshape(-1,3),turn.reshape(-1,3,3)
+    def detail(self,start,turn,eye,aim,fov,pixels):
         # A close camera can see a face long after the coat has left the frame.
         scale = self.size[np.arange(len(start))%self.count,2]
         up = turn[:,:,2]*scale[:,None]
         focal = pixels*np.linalg.norm(up,axis=1)/(2*np.tan(np.radians(fov/2)))
-        def dots(z): return focal/np.maximum(.001,np.linalg.norm(start+up*z-eye,axis=1))
-        body = np.searchsorted([-515,-207,-65],-dots(.96))
-        level = 4*body+np.searchsorted([-650,-157,-57],-dots(1.55))
+        def dots(z,r):
+            delta = start+up*z-eye
+            dist = np.maximum(.001,np.linalg.norm(delta,axis=1))
+            if aim is not None:
+                # Behind the lens a passer-by still needs a shadow, but no individual lashes.
+                ahead = delta@norm(np.subtract(aim,eye))
+                half = np.arctan(2.14*np.tan(np.radians(fov/2)))
+                off = np.sqrt(np.maximum(0,dist**2-ahead**2))*np.cos(half)-ahead*np.sin(half)>r*scale
+                return np.where(off,0,focal/dist)
+            return focal/dist
+        body = np.searchsorted([-780,-375,-130],-dots(.96,1.19))
+        return np.stack((body,np.searchsorted([-865,-313,-108],-dots(1.55,.42))))
+
+    def draw(self,t,name,eye,R,T,target,shadow=True,tag=0,city=False,fov=45,pixels=1080,aim=None,lens=None):
+        start,turn,lap = self.places(t,R,T,target)
+        start,turn = start.reshape(-1,3),turn.reshape(-1,3,3)
+        if lens is not None and self.lens!=pixels:
+            # Keep the same cut through a camera move. A distant back still casts a shadow.
+            def need(t,c):
+                a,b,_ = self.places(t,R,T,target)
+                return self.detail(a.reshape(-1,3),b.reshape(-1,3,3),c["eye"],c["target"],c.get("fov",45),pixels)
+            self.detail_needed = np.minimum.reduce([need(at,c) for at,c in lens])
+            self.lens = pixels
+        body,head = self.detail_needed if lens is not None else self.detail(start,turn,eye,aim,fov,pixels)
+        level = 4*body+head
         if self.batches is None or not np.array_equal(level,self.level):
             self.level = level
             self.batches = []
@@ -360,10 +386,15 @@ class Crowd:
                 levels = level[own] if callable(frames) else np.maximum(0,body[own]-1)
                 if phase is None: levels[:] = 0
                 for k in np.unique(levels):
-                    poses = frames(*divmod(k,4)) if callable(frames) else frames[k]
                     visible = own[levels==k]
-                    self.batches.append((visible,poses,period,phase,dye))
-        look = np.zeros(len(start))
+                    if callable(frames) and k%4<2 and all(index%self.count in self.seeds for index in visible):
+                        for index in visible:
+                            poses = frames(*divmod(k,4),self.seeds[index%self.count])
+                            self.batches.append((np.array([index]),poses,period,phase,dye))
+                    else:
+                        poses = frames(*divmod(k,4)) if callable(frames) else frames[k]
+                        self.batches.append((visible,poses,period,phase,dye))
+        look,tilt = np.zeros((2,len(start)))
         if self.look:
             # A passing face holds attention while it is ahead and within conversational distance.
             focus = [pick[0] for pick,poses,*_ in self.batches if hasattr(poses[0],"awake")]
@@ -378,6 +409,10 @@ class Crowd:
                     aside = (turn[focus,:,1]*turn[near[:,1],:,1]).sum(1)<0
                     start[focus] -= turn[focus,:,0]*(aside*close*np.sign(across)*.49)[:,None]
                 look[focus] += 20*np.tanh(2*across)*np.clip(2.15-d[:,1],0,1)*np.clip(.72-ahead,0,1)
+        for i,point in self.gaze.items():
+            across,back,up = np.subtract(point,start[i])@turn[i]
+            look[i] = np.clip(np.degrees(np.arctan2(across,-back)),-65,65)
+            tilt[i] = np.clip(np.degrees(np.arctan2(1.57*self.size[i,2]-up,np.hypot(across,back))),-35,42)
         # Pack the placements once. Only a batch's pose and shadow bounds differ.
         own = np.arange(len(start))%self.count
         ids = np.arange(len(start))+len(start)*lap[own] if self.lanes and not self.lanes[0][-1] else None
@@ -389,10 +424,12 @@ class Crowd:
             j,u = divmod(x,1)
             mesh = poses[int(j)%len(poses)]
             act = getattr(poses[0],"awake",None)
+            k = pick[0]
+            spin = rotate(tilt[k],0,look[k]) if act and phase is not None and (look[k] or tilt[k]) else None
             if u>1e-6 or act:
                 b = poses[(int(j)+1)%len(poses)]
                 p,n = mesh.positions+u*(b.positions-mesh.positions),mesh.normals+u*(b.normals-mesh.normals)
-                if act: act(p,n,t,int(j)%len(poses),look[pick[0]] if phase is not None else 0)
+                if act: act(p,n,t,int(j)%len(poses),spin)
                 mesh = Figure(p,n,mesh.surface,mesh.corners)
             group = pool.subset(pick)
             group.mesh = mesh
@@ -418,8 +455,7 @@ class Crowd:
                     piece.known_as += ".hair"
                     piece.mesh = hair
                     a = heads[int(j)%len(heads)]*(1-u)+heads[(int(j)+1)%len(heads)]*u
-                    if phase is not None and look[pick[0]]:
-                        spin = ways.spin(np.array([look[pick[0]]]))[0]
+                    if spin is not None:
                         a[:,3] += (np.eye(3)-spin)@a[:,:3]@[0,.008,1.51]
                         a[:,:3] = spin@a[:,:3]
                     place = piece.records[:,:12].reshape(-1,3,4)

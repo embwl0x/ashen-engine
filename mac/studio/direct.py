@@ -521,7 +521,8 @@ class Stage:
         """Space people in an XY rectangle, stream both ways along path points within width, or give places [x,y,z,heading].
         Repeat the first point to close a path. Mix walk (default on paths), run, idle (elsewhere), talk, cheer, clap,
         dance, wave and sit in do. Face a point or name with toward. Give who="winter", {"like":"street","age":[60,85]} or a list.
-        A person sculpture supplies measures, shift, eyes, hair and clothes. Try who={"like":"person","hair":{"wave":1.2}}.
+        Try who=45 or who={"like":45,"age":62,"face":{"jaw":"wide"}}. Get the whole row with describe who 45.
+        A person sculpture supplies measures, shift, eyes, hair and clothes. Give look=[x,y,z] in who to turn the head.
         Try who={"wear":["jeans",{"like":"coat","length":77}],"hair":23}. See describe who, describe coat.
         A step of .68 is 68 cm. Try rhythm=1.1, mood=.6 in who, or together=2 on the crowd.
         Give who={"moves":[{"move":"walk","to":3}]} to walk once and stop. Light wind stirs the hair and hems.
@@ -539,7 +540,7 @@ class Stage:
             for k,one in zip(self.meshes,self.scene.objects):
                 if k==key: return one.position
             raise Problem("toward",f"Add {key} before the crowd")
-        parts = crowd.draw(self.t,name,self.view.eye,np.eye(3)[None],np.zeros((1,3)),target,shadow,tag,fov=self.view.fov,pixels=getattr(self,"pixels",1080))
+        parts = crowd.draw(self.t,name,self.view.eye,np.eye(3)[None],np.zeros((1,3)),target,shadow,tag,fov=self.view.fov,pixels=getattr(self,"pixels",1080),aim=self.view.target)
         for i,part in enumerate(parts):
             key = part.known_as if i else name
             if key in self.meshes: raise ValueError(f"Duplicate object name {key}")

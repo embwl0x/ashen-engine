@@ -59,7 +59,7 @@ PATTERN = dict(
     visor=panel("head",[[-9,7,-15,-9],[-6,12,-18,-6],[2,14,-19,-4],[9,11,-16,-6],[11,7,-14,-7]],made="plate",color="#593c24"),
     pack=panel("chest",[[-20,11,10,20],[-18,15,9,25],[13,15,8,25],[19,12,9,23],[20,.1,16,17]],color="#423e3a"),
     bag=panel("left_hand",[[-25,4,-14,14],[-4,6,-16,16],[0,3,-4,4],[1,.2,0,.2]],made="leather",color="#753c2b"),
-    phone=panel("left_hand",[[-6,.6,-4,3],[8,.6,-4,3]],color="#211e1d",made="plate"),
+    phone=dict(on="left_hand",shape="box",scale=[.042,.005,.095],color="#211e1d",reading=True,turn=[9,-4,-116],offset=[-.2,-5,-7]),
     shades=panel("head",[[-2,5,-10,-8],[0,7,-10,-5],[2,7,-10,-5]],color="#221e23",made="plate"),
     hoop=panel("head",[[-6,.4,0,.8,7],[-2,.6,-.5,1,7]],color="#ffbe64",mirror=True,made="plate"))
 OUTFIT = {k:["jeans",k,"shoes"] for k in ("shirt","tee","work","suit","jacket","coat","raincoat")}
@@ -68,7 +68,7 @@ OUTFIT.update(tank=["shorts","tank","shoes"], shorts=["shorts","tee","shoes"], s
 PEOPLE = [dict(height=h/100,age=a,build=b,waist=w,male=i%2,skin="#"+skin,hair=dict(length=l,beard=4*("beard" in extra),
                braid="tail" in extra,curl=.17+.18*(i%4)),wear=OUTFIT[cut]+[e for e in extra.split() if e in PATTERN])
           for i,(h,a,b,w,skin,l,cut,extra) in enumerate(STREET)]
-WHO = dict(street=dict(mix=list(range(len(PEOPLE)))), summer=dict(mix=["tee","shorts","tank","dress","skirt"]),
+WHO = dict(street=dict(mix=PEOPLE), summer=dict(mix=["tee","shorts","tank","dress","skirt"]),
            winter=dict(mix=[dict(wear=["jeans","coat","scarf","boots"]),dict(wear=["jeans","coat","beanie","boots"]),
                             dict(wear=["jeans","hoodie","hood","scarf","beanie","boots"])]),
            business=dict(mix=["suit",dict(wear=["skirt","suit","shoes"])]),
@@ -102,6 +102,7 @@ def portrait(name):
     doc = sculpture.PERSON if name=="person" else sculpture.read(name)
     skin = sculpture.person(doc)
     if not skin: return
+    if "who" in doc: return dict(doc["who"],shift=doc.get("shift",{}))
     parts,m = doc["parts"],doc.get("measures",{})
     hair = next((p for p in parts.values() if p.get("grow")=="hair"),{})
     eyes = next((p for p in parts.values() if "eye" in p),{})
@@ -114,10 +115,11 @@ def portrait(name):
 
 
 def person(value,i):
-    if isinstance(value,int): return {**PEOPLE[value],"seed":value}
+    if isinstance(value,int): return {**(PEOPLE[value] if value<len(PEOPLE) else dict(wear=PEOPLE[value%len(PEOPLE)]["wear"])),"seed":value}
     if isinstance(value,list): value = dict(mix=value)
     name = value if isinstance(value,str) else value.get("like")
     q = {} if isinstance(value,str) else {k:v for k,v in value.items() if k!="like"}
+    if isinstance(name,int): return changed(person(name,i),q)
     if name and name not in WHO:
         from .. import sculpture
         if name=="person" or name in sculpture.names():
@@ -130,6 +132,7 @@ def person(value,i):
 
 
 def changed(base,q):
+    if isinstance(q.get("skin"),dict) and "melanin" in q["skin"]: base = {k:v for k,v in base.items() if k!="skin"}
     if isinstance(base.get("skin"),str) and isinstance(q.get("skin"),dict): q["skin"] = {"color":base["skin"],**q["skin"]}
     for k in ("hair","skin","face","body","shift","measures"):
         if isinstance(base.get(k),dict) and isinstance(q.get(k),dict): q[k] = {**base[k],**q[k]}
