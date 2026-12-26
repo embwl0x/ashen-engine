@@ -24,6 +24,7 @@ from .direct import Script
 from .listen import HOW, heard
 from .live import RAN, Live
 from .machine import Machine
+from .once import fresh
 from .notice import look, seen
 from .quality import PRESETS, CODECS, OPTIONS, feature_report
 from .render import ROOT, TAKES, SIZE, dimensions, render
@@ -297,6 +298,7 @@ def inputs(action, script=False, local=False, *, backend=None):
 def run(action, params, *args, **how):
     """Do one action, let anyone who watches know when it is a long one, and bring along what they said."""
     with use(), Machine() as machine:
+        fresh()
         result = watched(action, params, *args, **how)
         if isinstance(result, dict) and action not in ("guide", "schema", "capabilities", "film"):       # a film is drawn by a process of its own
             result.setdefault("machine", machine.told())
