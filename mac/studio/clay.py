@@ -16,9 +16,7 @@ from pathlib import Path
 import hashlib
 import json
 import math
-import mmap
 import os
-import weakref
 
 import numpy as np
 
@@ -26,6 +24,7 @@ from ashen_core import Material
 from .cloth import LIBRARY
 from .sculpt import INK, LEATHER, Figure, rotate
 from .shared import trim
+from .wire import seen
 
 SHAPES = ("ball", "limb", "block", "loft", "plate", "wrap", "plane", "web")
 VERBS = {"add": 0, "cut": 1, "keep": 2, "swell": 3, "crease": 3, "rough": 4, "paint": 5}
@@ -123,15 +122,11 @@ def keep(folder, arrays):
 
 
 def read(file):
-    """A kept array. It stays in its file until something looks at it, and then all who use it share it. Python's own mmap
-    has a Mac write out everything that waits for the disk first, which takes longer than all the rest, so the system is asked."""
+    """A kept array. It stays in its file until something looks at it, and then all who use it share it."""
     with open(file, "rb") as f:
-        size, C = os.fstat(f.fileno()).st_size, ct.CDLL(None, use_errno=True); C.mmap.restype = ct.c_void_p
-        shape, turned, kind = getattr(np.lib.format, "read_array_header_%d_%d" % np.lib.format.read_magic(f))(f); first = f.tell()
-        at = C.mmap(None, ct.c_size_t(size), mmap.PROT_READ, mmap.MAP_SHARED, f.fileno(), ct.c_int64(0))
-    if at == ct.c_void_p(-1).value: raise OSError(ct.get_errno(), f"Cannot read {file}")
-    page = (ct.c_char*size).from_address(at); weakref.finalize(page, C.munmap, ct.c_void_p(at), ct.c_size_t(size)).atexit = False
-    return np.frombuffer(memoryview(page).toreadonly(), kind, math.prod(shape), first).reshape(shape, order="F" if turned else "C")
+        shape, turned, kind = getattr(np.lib.format, "read_array_header_%d_%d" % np.lib.format.read_magic(f))(f)
+        return np.frombuffer(seen(f.fileno()), kind, math.prod(shape), f.tell()).reshape(shape, order="F" if turned else "C")
+
 
 
 class Clay:

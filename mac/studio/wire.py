@@ -46,7 +46,7 @@ def lay(raws, rest, room):
             out.write(bytes(-memoryview(part).nbytes%64))
 
 
-def seen(file, change):
+def seen(file, change=False):
     """The bytes of a file as memory. Python's own mmap first makes a Mac write the file out to its disk, which takes longer than all the rest."""
     size, call = os.fstat(file).st_size, ct.CDLL(None, use_errno=True)
     call.mmap.argtypes = ct.c_void_p, ct.c_size_t, ct.c_int, ct.c_int, ct.c_int, ct.c_int64
