@@ -1391,6 +1391,7 @@ inline float3 coreBounce(float3 p, float3 n, float2 pixel, float rank, CoreWorld
         }
 #endif
         share *= saturate(s.albedo);
+        if (max3(share.x,share.y,share.z)<.015f && o.turn[1].w<=0.f) break;
         sum += share*o.turn[1].w;
         // Nearby blockers hide the sky even when their far side is bright.
         share *= (.64f+.32f*smoothstep(.0f,.38f,hit.distance))*(1.f-metal);
@@ -1416,33 +1417,55 @@ kernel void coreIndirect(texture2d<float,access::read> surface [[texture(0)]],
     uint2 p = min(cell*grid.z+grid.xy,uint2(view.viewportAndFlags.xy)-1);
     float4 hit = surface.read(p);
     float3 sum = 0;
-    if (hit.w>0 && dot(hit.xyz,hit.xyz)>.8f) {
+    if (hit.w!=0 && dot(hit.xyz,hit.xyz)>.8f) {
         float2 ndc = (float2(p)+.5f)/view.viewportAndFlags.xy*float2(2,-2)+float2(-1,1);
         float4 at = view.inverseCamera*float4(ndc,0,1);
         float3 eye = view.eyeAndPlane.xyz, n = normalize(hit.xyz);
-        float3 from = eye+normalize(at.xyz/at.w-eye)*(hit.w+face.read(p).w);
+        float3 from = eye+normalize(at.xyz/at.w-eye)*(abs(hit.w)+face.read(p).w);
+        from += n*max(.001f,length(from)*.00001f);
+        if (hit.w<0.f) {
+            float3 dir = reflect(normalize(from-eye),n), share = 1;
+            CoreMet met = firstHit(from,dir,world,mesh,true,.0006f,share);
+            if (met.type == intersection_type::none) sum = coreDaySky(dir,view,true);
+            else {
+                const device CoreObject &o = mesh[met.geometry_id];
+                CoreHit wall = coreHit(o,met.primitive_id,met.triangle_barycentric_coord);
+                float3 point = from+dir*met.distance;
+                float3 normal = dot(wall.normal,dir)>0.f ? -wall.normal : wall.normal;
+                sum = wall.albedo*(o.turn[1].w+coreDaylight(point,normal,corePlainSun(point+normal*.003f,view,shadow),view));
+            }
+            incoming.write(float4(sum,1),cell);
+            next.write(hit,cell);
+            return;
+        }
+        // Reproject only irradiance. Old paint, glints and shadows never follow the camera.
         float4 clip = prev.camera*float4(from,1);
         float oldDepth = length(from-prev.eyeAndPlane.xyz);
-        from += n*max(.001f,length(from)*.00001f);
-        // In a small set a window may occupy very little of the hemisphere.
-        float span = length(float3(view.sunMatrix[0].x,view.sunMatrix[1].x,view.sunMatrix[2].x));
-        float count = view.weather.z>0 ? view.weather.z : span>.08f ? 5.f : (abs(n.z)>.999f && hit.w<28.f ? 2.f : 1.f);
-        for (int k=0;k<int(count);++k)
-            sum += coreBounce(from,n,float2(cell),view.shutter.z*count+float(k),world,mesh,view,shadow);
-        sum /= count;
-        // Reproject only irradiance. Old paint, glints and shadows never follow the camera.
         float2 uv = clip.xy/clip.w*float2(.5f,-.5f)+.5f;
         float age = 1.f;
+        float3 history = 0;
         if (grid.w && clip.w>0 && all(uv>=0.f) && all(uv<1.f) && abs(prev.finish.z-view.finish.z)<.09f
-            && distance(prev.directionAndPower,view.directionAndPower)<.04f) {
+            && distance(prev.directionAndPower,view.directionAndPower)<.04f && view.room.x==0.f && prev.room.x==0.f) {
             uint2 q = uint2(uv*view.viewportAndFlags.xy/float(grid.z));
             float4 old = prior.read(q), normal = normals.read(q);
             if (abs(normal.w-oldDepth)<.014f*oldDepth && dot(normal.xyz,n)>.94f) {
-                age = min(12.f,1.f+old.w);
-                sum = mix(old.rgb,sum,1.f/age);
+                // On settled faces renew half the cells per sample. Always trace newly uncovered areas.
+                if (grid.z>1 && view.shutter.w>1.f && old.w>=4 && ((cell.x+cell.y+uint(view.shutter.z))&1u)) {
+                    incoming.write(old,cell);
+                    next.write(hit,cell);
+                    return;
+                }
+                age = min(8.f,1.f+old.w);
+                history = old.rgb;
             }
         }
-        incoming.write(float4(sum,age),cell);
+        // In a small set a window may occupy very little of the hemisphere.
+        float span = length(float3(view.sunMatrix[0].x,view.sunMatrix[1].x,view.sunMatrix[2].x));
+        float count = view.weather.z>0 ? view.weather.z : span>.08f ? 4.f : 1.f;
+        for (int k=0;k<int(count);++k)
+            sum += coreBounce(from,n,float2(cell),view.shutter.z*count+float(k),world,mesh,view,shadow);
+        sum /= count;
+        incoming.write(float4(mix(history,sum,1.f/age),age),cell);
     } else incoming.write(float4(0),cell);
     next.write(hit,cell);
 }
@@ -1537,7 +1560,7 @@ inline float3 hitLight(CoreMet hit, CoreHit surface, float3 wp, float3 normal, f
     float glow = o.turn[1].w;
     if (sought.x > 0.f && o.finish.w > 0.f) glow *= sought.y/(sought.y+sought.x*glowChance(o,surface.corner,dir,hit.distance));
     float3 shine = float3(0);
-#if ASHEN_CITY && (ASHEN_TRACE || ASHEN_DAY)
+#if ASHEN_CITY && ASHEN_TRACE
     // The wet road sees the lamps and pools of light in windows. Rays have no screen derivatives.
     if (glossy && o.finish.z == -20.f && o.surface) {
         int part = int(round(finish.z*128.f))%16;
@@ -1818,21 +1841,21 @@ kernel void coreGather(constant uint4 &grid [[buffer(0)]],
     float4 here = surface.read(centre);
     float3 sum = 0;
     float mass = 0;
-    if (here.w>0) {
-        int count = grid.z>1 ? 7 : 11;
+    if (here.w!=0) {
+        int count = here.w<0 ? 2 : grid.z>1 ? 5 : 9;
         bool plane = abs(here.z)>.999f;
         if (plane && !last) count *= 2;
         int2 step = last ? int2(0,1) : int2(1,0);
         float2 at = (float2(centre)-float2(offset))/float2(stride);
+        float width = here.w<0 ? 1.45f : (grid.z>1 ? .086f : .03f)*(plane && !last ? .25f : 1.f);
         for (int i=-count;i<=count;++i) {
             int2 q = int2(round(at))+step*i;
             if (any(q<0) || any(uint2(q)>=uint2(incoming.get_width(),incoming.get_height()))) continue;
             float4 b = incoming.read(uint2(q)), other = surface.read(min(uint2(q)*stride+offset,end));
             float angle = saturate(dot(here.xyz,other.xyz));
             float2 d = float2(q)-at;
-            float separation = abs(other.w-here.w)/here.w;
-            float w = other.w>0 && angle>.7f && separation<.14f ?
-                exp2(-dot(d,d)*(grid.z>1 ? .066f : .024f)*(plane && !last ? .25f : 1.f)-22.f*separation-12.f*(1.f-angle)) : 0.f;
+            float separation = abs((other.w-here.w)/here.w);
+            float w = angle>.7f && separation<.14f ? exp2(-dot(d,d)*width-22.f*separation-12.f*(1.f-angle)) : 0.f;
             sum += b.rgb*w;
             mass += w;
         }
@@ -2369,10 +2392,11 @@ inline void citySurface(CoreVaryings in, constant CoreView &view, float3 n, floa
                 base = float3(.006f,.012f,.019f);
                 aglow = strip*(.23f+.41f*rim)+(bus ? warm*.44f*night : float3(0));
                 rough = .145f;
+                if (ASHEN_DAY) coat.x = .13f;
                 if (!bus && seal<.028f) aglow *= .12f;
             }
         }
-        if (ASHEN_DAY && z>.29f) coat.x = rough==.145f ? .16f : .043f;
+        if (ASHEN_DAY && z>.29f && coat.x==0.f) coat.x = .043f;
         if (bus && z<1.16f && z>.8f) base = float3(.73f,.68f,.58f);
         if (!bus && ax>.81f && abs(z-.85f)<.014f) base *= .18f;
         if (!bus && ax>.88f && z<.94f) {
@@ -2440,7 +2464,13 @@ inline void citySurface(CoreVaryings in, constant CoreView &view, float3 n, floa
         float crosswalk = step(abs(b-10.45f),1.62f)*step(.43f,fract(a/.94f))*step(a,7.55f);
         float stop = step(abs(b-13.f),.17f)*step(a,7.64f);
         float mark = max(max(stop,crosswalk),step(13.f,b)*max(line,dash)*.17f/max(.17f,w));
-        base *= (.77f+.5f*grain+.24f*patch)*(.78f+.22f*smoothstep(0.f,.39f,abs(track-.81f)));
+        float tracks = .78f+.22f*smoothstep(0.f,.39f,abs(track-.81f));
+        if (ASHEN_SOLAR && !wet) {
+            // Open aggregate traps light. Keep the white stripes and the grit on top.
+            float grit = coreGrain(q*32.f+q.yxz*9.f)-.5f;
+            base *= tracks*(.53f+.1f*grain+.08f*patch+.28f*grit*(1.f-smoothstep(.01f,.12f,px)));
+            rough = .85f;
+        } else base *= (.77f+.5f*grain+.24f*patch)*tracks;
         base = mix(base,a<.52f && b>13.f ? float3(.8f,.45f,.09f) : float3(.63f,.62f,.55f),saturate(mark)*wear*(1.f-smoothstep(.3f,1.8f,px)));
         if (wet) {
             base *= .59f;
@@ -3215,7 +3245,10 @@ fragment CoreSurfaceResult coreSurface(CoreVaryings in [[stage_in]],
                     + mirrored*around + lit*emitter.energy*coreGloss(n,v,light,wide,face);
 #else
     // Metal has no colour of its own but what it mirrors. The rest is lit as paint is.
-    const float3 face = mix(float3(.04f),base,metalness);
+    float3 face = mix(float3(.04f),base,metalness);
+#if ASHEN_CITY && ASHEN_SOLAR
+    if ((int(round(in.finish.z*128.f))&31)==0) face = .009f;
+#endif
     const float wide = min(1.f,max(roughness*roughness*roughness*roughness,2e-5f)+min(.18f,2.f*variance));
     const float3 mirrored = coreMirrored(face,roughness,saturate(abs(dot(n,v))));
     const float share_ = figure ? 0.f : metalness;
@@ -3378,24 +3411,6 @@ fragment CoreSurfaceResult coreSurface(CoreVaryings in [[stage_in]],
     float3 origin = ground + facing * max(.0009f, length(p)*.00001f);
 #endif
 #if ASHEN_RT
-#if ASHEN_CITY && ASHEN_DAY
-    if (!unlit && topcoat.x>.005f) {
-        float3 pane = normalize(facing+topcoat.y*cross(facing,float3(0,0,1))+float3(0,0,topcoat.z));
-        // One clean reflection. Stop at the next facade, even when it too is glass.
-        float3 dir = reflect(-v,pane), share = 1;
-        CoreMet met = firstHit(origin,dir,sceneAS,mesh,true,.0006f,share);
-        float3 reflection;
-        if (met.type == intersection_type::none) reflection = coreDaySky(dir,view,true);
-        else {
-            CoreHit wall = coreHit(mesh[met.geometry_id],met.primitive_id,met.triangle_barycentric_coord);
-            float3 normal = dot(wall.normal,dir)>0.f ? -wall.normal : wall.normal;
-            reflection = hitLight(met,wall,origin+met.distance*dir,normal,dir,sceneAS,mesh,view,shadow,true,float3(0),float2(0));
-        }
-        float amount = topcoat.x*(1.f+2.3f*rim);
-        radiance += amount*reflection;
-        soft = 0;
-    }
-#endif
     // What is really there takes the place of the guess, as far as the lobe is narrow enough to look for it.
     const float most = max(mirrored.r,max(mirrored.g,mirrored.b));
 #if ASHEN_TRACE && ASHEN_PAINT
@@ -3536,11 +3551,12 @@ fragment CoreSurfaceResult coreSurface(CoreVaryings in [[stage_in]],
     if (ASHEN_SOLAR) {
         float3 veil = coreAerial(view.eyeAndPlane.xyz,p,view,throughAir);
         // Sample the sun maps along the eye ray. Sky still lights air in shade.
-        if (!ASHEN_SHINING && throughAir.g < .9995f && view.directionAndPower.w>0.f && view.viewportAndFlags.z>0.f) {
+        if (!ASHEN_SHINING && throughAir.g < .999f && view.directionAndPower.w>0.f && view.viewportAndFlags.z>0.f) {
             float seen = 0;
-            for (int i=0;i<3;++i)
-                seen += corePlainSun(mix(view.eyeAndPlane.xyz,p,(float(i)+(view.shutter.z+.5f)/max(1.f,view.shutter.w))/3.f),view,shadow);
-            veil *= mix(1.f,.24f+.76f*seen/3.f,smoothstep(.0005f,.003f,1.f-throughAir.g));
+            float count = throughAir.g>.985f ? 1.f : 3.f;
+            for (int i=0;i<int(count);++i)
+                seen += corePlainSun(mix(view.eyeAndPlane.xyz,p,(float(i)+(view.shutter.z+.5f)/max(1.f,view.shutter.w))/count),view,shadow);
+            veil *= mix(1.f,.24f+.76f*seen/count,smoothstep(.001f,.003f,1.f-throughAir.g));
         }
         radiance = radiance*throughAir+(ASHEN_SHINING ? float3(0) : veil);
     }
@@ -3550,6 +3566,15 @@ fragment CoreSurfaceResult coreSurface(CoreVaryings in [[stage_in]],
         float distance = length(eyeVector);
         hit = float4(facing,float(half(distance)));
         receiver = float4((figure ? saturate(base) : diffuse+soft)*throughAir*(crease*(1.f-transmission)*(1.f-in.reflection)),distance-hit.w);
+#if ASHEN_CITY
+        // On a pane spend the diffuse ray on the reflection instead. Negative depth keeps the two filters apart.
+        if (topcoat.x>.005f) {
+            radiance += diffuse*coreDaylight(p,n,0.f,view)*throughAir*(.47f*crease);
+            hit.xyz = normalize(facing+topcoat.y*cross(facing,float3(0,0,1))+float3(0,0,topcoat.z));
+            hit.w = -hit.w;
+            receiver.rgb = throughAir*topcoat.x*(1.f+2.3f*rim);
+        }
+#endif
     }
 #endif
 #if ASHEN_LINEAR
@@ -3778,7 +3803,7 @@ kernel void coreMeter(device CoreView &view [[buffer(1)]], device float &gain [[
         for (int j=0;j<18;++j) {
             float2 uv = (float2(i,j)+.5f)/float2(32,18), d = uv-float2(.5f,.54f);
             float w = exp2(-15.f*dot(d,d));
-            if (faces.read(uint2(uv*float2(faces.get_width(),faces.get_height()))).w<=0.f) w *= .06f;
+            if (faces.read(uint2(uv*float2(faces.get_width(),faces.get_height()))).w==0.f) w *= .06f;
             float luma = dot(image.read(uint2(uv*view.viewportAndFlags.xy)).rgb,float3(.2126f,.7152f,.0722f));
             sum += w*log2(clamp(luma,.006f,2.f));
             mass += w;

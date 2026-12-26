@@ -1407,7 +1407,7 @@ struct CoreRenderer {
             reflectance = texture(MTLPixelFormatRGBA16Float, width, height);
             if (samples > 1) reflectanceMS = texture(MTLPixelFormatRGBA16Float, width, height, samples, true);
             // At Film keep about a draft picture of rays per shutter sample. Cinema takes every pixel.
-            spacing = flags & Bounce ? 1 : std::clamp<unsigned>(height/260,1,4);
+            spacing = flags & Bounce ? 1 : std::clamp<unsigned>(height/210,1,5);
             incoming = texture(colorFormat,(width+spacing-1)/spacing,(height+spacing-1)/spacing,1,false,MTLTextureUsageShaderWrite);
             for (auto t : {&priorLight,&priorFace,&nextFace})
                 *t = texture(colorFormat,incoming.width,incoming.height,1,false,MTLTextureUsageShaderWrite);
@@ -1489,7 +1489,8 @@ struct CoreRenderer {
         Texture result = color;
         if (daylight) {
             unsigned rank = unsigned(view[19*4+2]);
-            unsigned grid[] = {rank%spacing, (spacing-1-rank%spacing+spacing/2)%spacing, spacing, unsigned(priorView != nil)};
+            unsigned row = spacing==5 ? (1+2*rank)%5 : (spacing-1-rank%spacing+spacing/2)%spacing;
+            unsigned grid[] = {rank%spacing, row, spacing, unsigned(priorView != nil)};
             drawLight(cmd,view,incoming,grid);
             for (unsigned axis=0; axis<2; ++axis) {
                 grid[3] = axis;

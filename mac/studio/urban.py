@@ -534,7 +534,7 @@ def wheel(scene,i,kind,metres,path):
     car = one if hasattr(one,"records") else Swarm.of(one,np.eye(3)[None],np.zeros((1,3)))
     car.records[:,:24].reshape(-1,6,4)[:,:,:2] *= -1
     car.records[:,32:35] = KINDS[kind],metres,1
-    car.traced = False
+    car.traced = bool(getattr(scene,"daylight",0))
     car.known_as = getattr(one,"known_as",None)
     scene.objects[i] = car
     if not hasattr(scene,"drivers"):

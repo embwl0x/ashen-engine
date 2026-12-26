@@ -1128,7 +1128,12 @@ void citySurface(vec3 n, vec3 v, inout vec3 base, inout vec3 aglow, inout float 
         float crosswalk = step(abs(b-10.45), 1.62)*step(.43, fract(a/.94))*step(a, 7.55);
         float stop = step(abs(b-13.0), .17)*step(a, 7.64);
         float mark = max(max(stop, crosswalk), step(13.0, b)*max(line, dash)*.17/max(.17, w));
-        base *= (.77+.5*grain+.24*mottle)*(.78+.22*smoothstep(0.0, .39, abs(track-.81)));
+        float tracks = .78+.22*smoothstep(0.0, .39, abs(track-.81));
+        if (view.daylight.x>0.0 && !wet) {
+            float grit = coreGrain(q*32.0+q.yxz*9.0)-.5;
+            base *= tracks*(.53+.1*grain+.08*mottle+.28*grit*(1.0-smoothstep(.01,.12,px)));
+            rough = .85;
+        } else base *= (.77+.5*grain+.24*mottle)*tracks;
         base = mix(base, a < .52 && b > 13.0 ? vec3(.8, .45, .09) : vec3(.63, .62, .55), saturate(mark)*wear*(1.0-smoothstep(.3, 1.8, px)));
         if (wet) {
             base *= .59;
@@ -1524,6 +1529,9 @@ void main() {
     vec3 ambient = view.sunlightAndAmbient.w * sky * base * crease;
     // Metal has no colour of its own but what it mirrors. The rest is lit as paint is.
     vec3 face = mix(vec3(.04), base, metalness);
+#if ASHEN_CITY
+    if (view.daylight.x>0.0 && (int(round(vFinish.z*128.0))&31)==0) face = vec3(.009);
+#endif
     float wide = min(1.0, max(roughness * roughness * roughness * roughness, 2e-5) + min(.18, 2.0 * variance));
     vec3 mirrored = coreMirrored(face, roughness, saturate(abs(dot(n, v))));
     vec3 around = surroundings * crease;
