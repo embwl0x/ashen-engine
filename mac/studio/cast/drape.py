@@ -201,39 +201,41 @@ def dress(b,p,n,v,panels,bones=None,period=1,wind=(0,0),repeat=True,lead=0):
         seams = [(place[a],da,place[b],db) for part in parts for a,da,b,db in part[2]["_seams"]]
         grids = [(p[0,a:b].reshape(*part[3].shape,3),part[2]["_weft"],part[2]["_warp"]) for part in parts for a,b in [part[:2]]]
         film = settle(grids,seams,home,cloth(q),(*skin,near),times,wind,repeat,lead)
-        lie(film,parts,place,seams,p,n,v,lead)
+        lie(film,parts,seams,p,n,v,lead)
         cover(ids[::3],.05)
 
 
-def lie(film,parts,place,seams,p,n,v,lead):
+def lie(film,parts,seams,p,n,v,lead):
     """Write what a garment settled to, with its normals, and carry collars, hems and buttons along with it."""
     p,n = p[lead:],n[lead:]
-    for start,end,q,pin,closed,over in parts:
-        x = film[:,place[start]:place[start]+end-start]
-        grid = x.reshape(len(x),*pin.shape,3)
-        old = n[:,start:end].copy()
-        normal = norm(np.cross(np.gradient(grid,axis=2),np.gradient(grid,axis=1))).reshape(x.shape)
-        p[:,start:end],n[:,start:end] = x,normal if (normal*old).sum()>0 else -normal
-    back = np.concatenate([np.arange(a,b) for a,b,*_ in parts])
-    for a,_,b,_ in seams:
-        n[:,back[a]] = n[:,back[b]] = norm(n[:,back[a]]+n[:,back[b]])
-    for start,end,q,pin,closed,over in parts:
-        if over==end: continue
-        # Each stitch keeps its place in the frame of the cloth around it.
-        d,i = cKDTree(v[start:end,:3]).query(v[end:over,:3],4)
-        weights = 1/(d*d+1.e-7)
-        weights = (weights/weights.sum(1,keepdims=True))[None,:,:,None]
-        def frame(p,n):
-            x = np.gradient(p.reshape(-1,*pin.shape,3),axis=2).reshape(n.shape)
-            x = norm(x-(x*n).sum(-1,keepdims=True)*n)
-            return np.stack((x,np.cross(n,x),n),-2)
-        sign = 1 if (np.cross(np.gradient(v[start:end,:3].reshape(*pin.shape,3),axis=1),np.gradient(v[start:end,:3].reshape(*pin.shape,3),axis=0)).reshape(-1,3)*v[start:end,3:6]).sum()>0 else -1
-        F0,F = frame(v[None,start:end,:3],v[None,start:end,3:6])[0],frame(p[:,start:end],n[:,start:end])
-        r = v[end:over,None,:3]-v[start:end,:3][i]
-        local = np.einsum("nkij,nkj->nki",F0[i],r)
-        p[:,end:over] = ((p[:,start:end][:,i]+np.einsum("fnkij,nki->fnkj",F[:,i],local))*weights).sum(2)
-        local = np.einsum("nij,nj->ni",F0[i[:,0]],v[end:over,3:6])
-        n[:,end:over] = np.einsum("fnij,ni->fnj",F[:,i[:,0]],local)
+    ids = np.concatenate([np.arange(a,b) for a,b,*_ in parts])
+    p[:,ids] = film
+    first = np.r_[0,np.cumsum([b-a for a,b,*_ in parts])]
+    def frames(p,n):
+        """Along the rows, across them and out of the cloth, at every point."""
+        x,up = np.empty((2,*n.shape),"f4")
+        for i,(*_,q,pin,closed,over) in zip(first,parts):
+            grid = p[:,i:i+pin.size].reshape(-1,*pin.shape,3)
+            x[:,i:i+pin.size] = (dx:=np.gradient(grid,axis=2)).reshape(len(p),-1,3)
+            normal = np.cross(dx,np.gradient(grid,axis=1)).reshape(len(p),-1,3)
+            up[:,i:i+pin.size] = normal if (normal*n[:,i:i+pin.size]).sum()>0 else -normal
+        up = norm(up)
+        for a,_,b,_ in seams: up[:,a] = up[:,b] = norm(up[:,a]+up[:,b])
+        x = norm(x-(x*up).sum(-1,keepdims=True)*up)
+        return np.stack((x,np.cross(up,x),up),-2)
+    F = frames(film,n[:,ids])
+    n[:,ids] = F[:,:,2]
+    trim = np.concatenate([np.arange(b,over) for _,b,*_,over in parts])
+    if not len(trim): return
+    # Each stitch keeps its place in the frame of the cloth around it.
+    rest = v[ids,:3]
+    F0 = frames(rest[None],v[None,ids,3:6])[0]
+    d,i = cKDTree(rest).query(v[trim,:3],4)
+    weights = 1/(d*d+1.e-7)
+    weights = (weights/weights.sum(1,keepdims=True))[None,:,:,None]
+    local = np.einsum("nkij,nkj->nki",F0[i],v[trim,None,:3]-rest[i])
+    p[:,trim] = ((film[:,i]+np.einsum("fnkij,nki->fnkj",F[:,i],local))*weights).sum(2)
+    n[:,trim] = np.einsum("fnij,ni->fnj",F[:,i[:,0]],np.einsum("nij,nj->ni",F0[i[:,0]],v[trim,3:6]))
 
 
 def mantle(q):
