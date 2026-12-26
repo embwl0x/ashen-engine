@@ -92,6 +92,10 @@ def snapshot(scene, names, target, items, subject, path):
                 reach = np.einsum("nij,nj->ni",abs(b[:,6:].reshape(-1,3,3)),b[:,3:6])
                 radius = max(radius,b[:,3:6].min())
                 aim.extend([(b[:,:3]-reach).min(0),(b[:,:3]+reach).max(0)])
+        elif not isinstance(subject,str):
+            # A point inside a solid is a look at its surface. A thin rim in front can cross its centre.
+            local = np.einsum("ni,nij->nj",target-b[:,:3],b[:,6:].reshape(-1,3,3))
+            radius = max(radius,(b[:,3:6]-abs(local)).min(1).max())
         clear = own or getattr(one.material,"transmission",0) > .3
         key = (name,i if i >= len(names) else 0)
         out[key] = np.column_stack((b,np.full(len(b),clear))), getattr(one,"ids",None)
