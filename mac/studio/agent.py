@@ -59,7 +59,7 @@ ACTIONS = {
     "validate": ("Check structure, camera paths, material references and geometry budget, and look through the shot for what a viewer would notice.", {}),
     "edit": ("Save an immutable scene revision. Use patch to change only selected fields.", {"dry_run":OPTIONS["dry_run"]}),
     "inspect": ("See the shot without rendering. framing has projected bounds, with joints, foot contacts and active grasps of people. seen has how much of each object shows at this time and what hides it. found says what a viewer would notice over the whole shot, such as a face behind a pillar, a cut-off head or feet above the floor, and what to do.", TIME),
-    "frame": ("Save a static camera. Use an object ID or a part of somebody, such as hero.head, eyes, chest, pelvis, left_hand or left_foot, or a limb such as dragon.tail. Replaces camera tracks in the new revision.",
+    "frame": ("Save a static camera. Use an object ID or a part of somebody, such as hero.head, eyes, chest, pelvis, left_hand or left_foot, or a limb such as dragon.tail. Keeps named focus and breathing, replacing camera tracks in the new revision.",
               {**TIME, "subject": {"type": "string"}, "fill": number(.05, 1), "dry_run":OPTIONS["dry_run"]}),
     "preview": ("Render one still, or one of each second in at with a sheet of all of them. Default 1280x720. FPS sets shutter timing. found says what a viewer would notice over the whole shot. With dry_run it draws nothing and counts what stands there.", {**TIMES, **QUALITY, **FPS}),
     "board": ("Render a six-frame contact sheet in time order. found says what a viewer would notice over the whole shot.", {**FPS, **OPTIONS}),
