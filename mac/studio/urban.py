@@ -846,7 +846,7 @@ class Blocks:
         """A street lamp. Its glass glows softly all round and the most of its light goes down, so there is a pool under it
         and dark between it and the next."""
         from .scene import glow
-        self.lights.append((*at,*size,turn,power*.15))
+        self.lights.append((*at,*size,turn,power*.1))
         self.glows.append(glow((*at[:2],at[2]-.24),LIGHT,power*2.2,.5*min(size[:2]),aim=(*at[:2],at[2]-9),spread=164))
 
     def house(self,r,s,xy=(0,0),turn=0,z=0):

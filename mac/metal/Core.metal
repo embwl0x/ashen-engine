@@ -4214,6 +4214,10 @@ fragment CoreSurfaceResult coreSurface(CoreVaryings in [[stage_in]],
     }
 #endif
     NAT_SURFACE
+#if ASHEN_CITY
+    // Pavements, steps and sills drain to the gutter. They shine, but water stands only on roads and roofs.
+    if (int part = in.masonry&15; part!=0 && part!=7) in.reflection = min(in.reflection,.24f);
+#endif
     // ASHEN_MATERIAL
 #if ASHEN_SHINING
     // Light adds to the picture, so a share of it is simply less of it. No pixel is dropped.

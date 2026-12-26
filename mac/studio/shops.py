@@ -375,7 +375,7 @@ def shine(rents,p,lengths,counts,low,h):
         u,bay = (c-a)/lengths[i],lengths[i]/counts[i]
         # Just before the glass, under the head of the window, which keeps it off the wall above.
         a,c = (np.array([*(a+u*x-np.array([u[1],-u[0]])*.3),low+h*.62]) for x in (j*bay+.4,k*bay-.4))
-        out.append(lamp(a,t["light"],8*(k-j)*t["bright"],.12,to=c))
+        out.append(lamp(a,t["light"],4*(k-j)*t["bright"],.12,to=c))
     return out
 
 
