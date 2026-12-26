@@ -955,7 +955,7 @@ def cover(scene, names, requests, cache, eye=None, fov=45, pixels=None):
         if getattr(o,"floor",False) or name in ("land","floor") or getattr(o,"studio_primitive",(None,))[0]=="terrain":
             layer = GROUNDS.get(made) if isinstance(made,str) else None
             if layer is None:
-                layer = dict(made=made,relief=.004,pieces=[dict(plant=dict(GRAVEL,height=.003,made=made),density=13)])
+                layer = dict(made=made,relief=.004,pieces=[dict(plant=dict(GRAVEL,height=.003),density=13)])
             work.append(([],dict(on=name,ground=layer,auto=True,floor=getattr(o,"floor",False))))
     work.extend((keys,opts) for keys,opts in requests if "ground" not in opts)
     for keys,options in work:
@@ -995,6 +995,15 @@ def cover(scene, names, requests, cache, eye=None, fov=45, pixels=None):
                 seed = spec.get("seed",0)+31*k
                 default = FARM["pieces"] if "fields" in layer else ()
                 pieces = [dict(piece) for piece in layer.get("pieces",default)]
+                if opts.get("auto"):
+                    # A floor's own stones are its stuff's colour under its tint, and of many sizes. Grey and untinted
+                    # ones showed as white specks.
+                    from .matter import ROWS
+                    stuff = ROWS.get(layer["made"],{}) if isinstance(layer["made"],str) else {}
+                    pieces = [dict(size=[.35,1.35])|v for v in pieces]
+                    for v in pieces:
+                        if isinstance(v["plant"],dict) and v["plant"].get("color")==GRAVEL["color"]:
+                            v["plant"] = dict(v["plant"],color=stuff.get("color",GRAVEL["color"]))
                 if weather["fall"] and not weather["snow"]: pieces.append(dict(plant=LITTER,density=320*weather["fall"]))
                 for piece in pieces:
                     if "shore" in piece:
@@ -1029,7 +1038,7 @@ def cover(scene, names, requests, cache, eye=None, fov=45, pixels=None):
                         o.position = np.zeros(3)
                     else:
                         o = copy(ground)
-                        o.mesh,o.material = plant(settings.pop("plant","grass")),Surface("#ffffff")
+                        o.mesh,o.material = plant(settings.pop("plant","grass")),Surface(objects[base].material.color if opts.get("auto") else "#ffffff")
                     labeled.append(word)
                     objects.append(o)
                     scene.objects.append(o)
