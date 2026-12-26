@@ -139,8 +139,9 @@ class Stage:
               aurora=None, water=None):
         """Try time=17.5 for late sun, sun=(135,12) for azimuth from +X toward +Y and height in degrees, or real=True with direction.
         Start with s.light("storm") or like="moonlit". Change bodies=[dict(sun=(85,16),radius=8,ring=2,power=.1)].
+        Each body casts a shadow in Film on a ray tracing Mac.
         Add layers=[dict(level=0,height=2,density=.04)], water=10, ground or aurora in linear RGB. See describe sky.
-        Sunrise at 6, noon at 12, sunset at 18. See about 40 km by day, 80 with haze=0 or 5 with haze=1.
+        Sunrise at 6, noon at 12, sunset at 18. Higher peaks see it longer. See about 40 km by day, 80 with haze=0 or 5 with haze=1.
         Try clouds=.4 for passing shade. Clouds and stars go from 0 to 1. Explicit power, linear color, ambient, fog and sky colors win.
         Wind is XY m/s. Air shows beams, about 1 in a hazy room. Softness is the sun radius in degrees."""
         if not 0 <= air <= 50 or softness is not None and not 0 <= softness <= 20:
@@ -167,6 +168,7 @@ class Stage:
 
     def lamp(self, pos, color="#ffd2a0", power=1, radius=.03, to=None, aim=None, spread=60, air=1, show=False):
         """Light the scene from a glowing ball, or from a tube that ends at `to`.
+        For more than 64 lamps use daylight in Film on a ray tracing Mac.
 
         `aim` is a place to point a spotlight at and `spread` how wide it opens, in degrees.
         `show` adds the bulb or tube itself. `air` is how much this lamp shows in dusty air."""
@@ -208,6 +210,7 @@ class Stage:
             reflection=0, shadow=True, seed=0, count=None, tube=.035,
             transmission=0, thickness=0, brush=0, splashes=None, traced=True, light=False, drop=None, build=None, breaks=None):
         """Place a shape or a Core mesh. Scale by one number or XYZ, rotate in XYZ degrees. Returns the instance.
+        With daylight in Metal Film, emission=4 lights nearby surfaces in the solid’s color.
         Try made="rock", top="snow", wear=.3. Color tints it. See describe material made for every kind and how to invent one.
         A name keeps it in focus. When something replaces it, give that a different name.
         To drop a prop, first add s.floor(), then give drop={"support":"floor"} and a fixed starting pos above it.

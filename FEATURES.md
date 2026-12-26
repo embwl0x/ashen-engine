@@ -37,6 +37,7 @@
 | Splash through water | [Wind, vegetation and spray](DYNAMICS.md#walk-into-shallow-water) | `./run.sh agent board shallows` |
 | A tree growing, a forest or a hillside covered in stones | [Plants and cover](STUDIO.md#plants-and-cover) · [Oak at sunset](examples/growth.json) · [A walk through birches](examples/birches.json) | `./run.sh agent describe s.plant,s.cover` |
 | Draw a leaf, grow your own tree or layer the ground under it | [Plants and cover](STUDIO.md#plants-and-cover) · [Copper leaves over ferns](examples/copse.json) | `./run.sh agent describe fir,meadow,s.ground` |
+| Hundreds of glowing things | [Lamplight](STUDIO.md#lamps) from `emission=4` in daylight | [Lanterns](examples/lanterns.py) |
 | Two suns, a ringed planet, low mist or light under water | [Write a sky](STUDIO.md#daylight) with `s.light(bodies=...)` or start at `./run.sh agent describe sky` | [Orbit](examples/orbit.py) |
 | Sun, sky and bounced light from one hour | [Daylight](STUDIO.md#daylight) with `s.light(time=17.5)` | [One window](examples/window.py) |
 | Passing clouds, clear hills or a wet street at dusk | [Daylight](STUDIO.md#daylight) with `s.light(time=18.2, clouds=.3)` | [After rain](examples/after_rain.py) |
@@ -93,7 +94,7 @@ For [MCP over stdio](STUDIO.md#connecting-an-mcp-client), launch `./run.sh agent
 | Custom models | Python `s.mesh` for indexed triangles. Pass reusable Core meshes to `s.add`. Use `lathe` for turned profiles, `prism` for extrusions and `Mesh` for custom normals. |
 | [What things are made of](STUDIO.md#what-things-are-made-of) | `{"made":"rock","top":"moss","wear":0.4}` or `s.box(made="brick")`. Choose from 21 surfaces or [invent one with glowing cracks](examples/fault.py). |
 | Materials and water | Hex color, roughness, metallic, grain, emission, reflection, [transmission, thickness, brush](OPTICS.md) and shadow casting. Metal and glass show what is around them in every preset. Use `light.reflection_z` with a reflective surface or Python `s.water()` for one level of water or wet floor, sharp or blurred by its `roughness`. |
-| Lamps | Up to 64 bulbs, tubes and spotlights with soft traced shadows, beams in dusty air and bounced light. [`lamps`](STUDIO.md#lamps) in JSON or `s.lamp()` in Python. |
+| Lamps | Bulbs, tubes and spotlights. For more than 64 use daylight in Film on a ray tracing Mac. [`lamps`](STUDIO.md#lamps) in JSON or `s.lamp()` in Python. |
 | Atmosphere | Sun direction, color, power and softness, ambient fill, dust that shows shafts of light, distance fog, horizon and zenith colors, clouds and stars. |
 | Camera and motion | Eye, target, vertical field of view, XYZ translation, rotation and scale. [JSON tracks](STUDIO.md#scene-format) support linear or smooth interpolation for camera, light, transforms and numeric material fields, and [orbit, follow or fly a path](STUDIO.md#ways-to-move) in one key. Python adds clipping planes and arbitrary per-frame logic. |
 | [Custom Metal](STUDIO.md#custom-metal) | `COMMON` for helpers, `SKY` for the background, `MOVE` to bend meshes on the GPU, `MATERIAL` for textures, see-through and unlit surfaces, `SURFACE` for tagged effects and `POST` for screen effects. Traced hits use Core materials. |

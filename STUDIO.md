@@ -258,7 +258,7 @@ Compute motion from time so a single preview matches the same instant in a film.
 | `s.mesh(vertices,faces,color,...)` | Indexed triangles with zero-based indices. Use [Core constructors](Ashen%20Core/API.md#constructors-and-limits) for custom smooth normals, revolved profiles, prisms and other reusable meshes. |
 | `s.plant("oak",pos,age=s.u)` · `s.cover(thing,on="land")` | [Grow a tree or cover a hillside](#plants-and-cover). Give cover one placed thing, its name or its parts. |
 | `s.swarm(shape,positions,rotation,scale,color,*,emission=0,...)` | Draw one mesh thousands of times from NumPy arrays. Positions are N×3. Rotation can be N×3×3 (`turns(axis, angle)` from `studio.swarm` makes them, with angles in radians). Scale is a number, a tuple `(x, y, z)` for all copies, or an array with a number or XYZ for each. Color and emission can vary per copy too, colors are then linear RGB. The other material options are those of `s.add`, one value for all copies. `data` hands [numbers of your own](#numbers-for-each-copy) to the hooks. Copies with `shadow=False` are skipped when they are outside the frame, unless a `MOVE` hook could bring them in. When copies come and go, give `ids`, a whole number of its own for each, so that [fast motion stays fast](#fast-motion). Python only. |
-| `s.lamp(pos,color,power,radius,to=None,aim=None,spread=60,air=1,show=False)` | [Light the scene](#lamps) from a glowing ball, from a tube that ends at `to`, or from a spotlight pointed at `aim`. Up to 64 per frame, positions and radius in metres. A larger radius gives softer shadows. `show=True` adds the bulb itself. |
+| `s.lamp(pos,color,power,radius,to=None,aim=None,spread=60,air=1,show=False)` | [Light the scene](#lamps) from a glowing ball, from a tube that ends at `to`, or from a spotlight pointed at `aim`. Positions and radius in metres. For more than 64 see [lamps](#lamps). A larger radius gives softer shadows. `show=True` adds the bulb itself. |
 | `s.floor("#8a8f96")` | A level square 120 metres across, top at zero. Change `z`, `size` or the finish. For a landing use `s.add("key", pos=(0,0,1), drop={"support":"floor"})`. [The last step](examples/last_step.py) uses both `--impacts` and `--footsteps`. |
 | `s.box()`, `s.sphere()`, `s.ring()`, `s.cylinder()` | As in `s.add`, starting with color. |
 | `s.city(seed=4, wet=True)` | [A city in metres](#city), with moving traffic. |
@@ -448,7 +448,7 @@ SURFACE = "if (tag == 1.f) mark = 1.f;"
 
 ### Daylight
 
-Write `"light":{"time":17.5}` or `s.light(time=17.5)`. The sun rises at 6 on +X, passes through −Y at noon and sets at 18 on −X. After dusk come the moon and stars. To place the sun yourself use `sun=(135,12)` for azimuth from +X toward +Y and height in degrees. Or add `real=True` to a direction. See about 40 km on level ground, 80 with `haze=0` or 5 with `haze=1`. Try `clouds=.4` for passing shade or `clouds=1` for overcast. Explicit light settings win.
+Write `"light":{"time":17.5}` or `s.light(time=17.5)`. The sun rises at 6 on +X, passes through −Y at noon and sets at 18 on −X. After dusk come the moon and stars. To place the sun yourself use `sun=(135,12)` for azimuth from +X toward +Y and height in degrees. Or add `real=True` to a direction. See about 40 km on level ground. Try `haze=0` for a clear 80 km, .5 for summer haze or 1 for 5 km. The sun stays on high peaks after the valley falls into shade. Try `clouds=.4` for passing shade or `clouds=1` for overcast. Explicit light settings win.
 
 Film on a ray tracing Mac follows two diffuse reflections, even [through a window](examples/window.py). It meters the middle of the first frame, gives the sky little weight and holds that exposure. Try the [wet street at dusk](examples/after_rain.py). Use `--exposure -1` for one stop less. Scenes without daylight or a new sky keep the old light.
 
@@ -462,7 +462,7 @@ s.light(zenith=(.05,.39,.32), horizon=(.52,.86,.52),
         aurora=(.06,.3,.17))
 ```
 
-`bodies` replaces the sun. The first casts shadows. Others add light from their own directions. Give the radius in degrees. Set `shade=1` for a planet, `glow` for how bright it looks and `ring=2` to put a ring round it twice its radius. See [Orbit](examples/orbit.py). Keep `time` to set the sky behind it.
+`bodies` replaces the sun. Each casts a shadow in Film on a ray tracing Mac. Elsewhere the first casts shadows. Give the radius in degrees. Set `shade=1` for a planet, `glow` for how bright it looks and `ring=2` to put a ring round it twice its radius. See [Orbit](examples/orbit.py). Keep `time` to set the sky behind it.
 
 With `bodies=[]` the sky goes dark. Light it with lamps or let the ground shine upward with `ground=(.1,.04,.01)`. Each layer thins above and below its level, falling to 37% density one height away. Density is per metre. Try `water=10` for moving light and blue water below Z 10. Zero turns it off.
 
@@ -486,7 +486,9 @@ A JSON scene lists its lamps by name beside `light`. `position` is required. Ani
 }
 ```
 
-A bulb shines all round, `to` makes it a tube and `aim` a spotlight that opens `spread` degrees wide. `show` adds the glowing bulb or tube. A scene takes 64.
+A bulb shines all round, `to` makes it a tube and `aim` a spotlight that opens `spread` degrees wide. `show` adds the glowing bulb or tube. Use up to 64 for individual glints and beams.
+
+With daylight in Film on a ray tracing Mac, set `emission=4` on a solid to light what is near it. See [Lanterns](examples/lanterns.py). The renderer estimates the size of the light from the mesh. For a long sign, light its letters separately. More than 64 lamps share this same diffuse light pass. Neighbouring pixels sample different lights, so a tiny patch of colour can look grainy.
 
 Set `light.air` to about 1 for a hazy room and the beams show. A lamp's own `air` sets how much that one shows. The sun draws shafts through windows the same way.
 

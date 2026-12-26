@@ -130,7 +130,7 @@ BODY = record(dict(sun={**array({},2,2),"prefixItems":[ANGLE,number(-90,90)]},co
                    shade={**UNIT,"description":"0 for a bright disk, 1 for a shaded sphere. Dim lights get more shade."}))
 LAYER = record(dict(level=ANGLE,height={**ANGLE,"minimum":.00001},density=POSITIVE,color=array(POSITIVE)))
 LIGHT = {"like":{"type":"string","description":"Start with "+", ".join(SKIES)+". Try describe sky storm for the row."},
-         "bodies":{"type":"array","items":BODY,"description":"Replace the sun. Give sun [azimuth,elevation], radius and tilt in degrees, linear color, power, glow and outer ring in radii. First casts shadows. [] for dark."},
+         "bodies":{"type":"array","items":BODY,"description":"Replace the sun. Give sun [azimuth,elevation], radius and tilt in degrees, linear color, power, glow and outer ring in radii. Each casts a shadow in Film on a ray tracing Mac. [] for dark."},
          "layers":{"type":"array","items":LAYER,"description":"Air thickest at level, thinning over height metres. Give linear color and density per metre."},
          "ground":{**array(POSITIVE),"description":"Linear light rising from the ground."},
          "aurora":{**array(POSITIVE),"description":"Linear color and brightness of drifting curtains."},
@@ -162,7 +162,7 @@ MATERIAL = {"color": HEX,
             "thickness":{**number(0,.255),"description":"Glass absorption depth in metres, rounded to millimetres. Zero uses traced distance."},
             "brush":{**UNIT,"description":"Strength of directional grooves and elongated highlights on a surface."},
             "roughness": UNIT, "metallic": UNIT, "grain": UNIT, "reflection": UNIT,
-            "emission": number(0, 16)}
+            "emission": {**number(0,16),"description":"With daylight in Metal Film a glowing solid lights nearby surfaces in its color. Try 4."}}
 LAMP = {"position": XYZ, "to": {**XYZ,"description":"Other end of a tube light. Leave out for a round bulb."},
         "color": MATERIAL["color"], "power": number(0,1000),
         "radius": {**number(.001,10),"description":"Bulb or tube radius in metres. Larger gives softer shadows."},
@@ -412,8 +412,8 @@ thing = {**record(OBJECT), "oneOf": [{"required":["objects"]}, {"required":["sha
 SCENE = record({
     "version": choice("1"), "duration": number(.1, 60), "aspect": choice("wide", "portrait", "square"),
     "camera": record(CAMERA, "eye", "target"), "light":{"anyOf":[record(LIGHT),{"type":"string"}],"description":"A sky name such as moonlit or its fields."},
-    "lamps":{**mapping(record(LAMP,"position"),64),
-             "description":"Bulbs, tubes and spotlights that light the scene and cast soft shadows. Set show to add the glowing bulb itself."},
+    "lamps":{"type":"object","propertyNames":{"pattern":ID},"additionalProperties":record(LAMP,"position"),
+             "description":"Bulbs, tubes and spots. For more than 64 use daylight in Film on a ray tracing Mac. Set show to see the bulb."},
     "views":mapping(record(CAMERA,"eye","target"),24),
     "cuts":{**array(record({"at":number(0,60),"view":{"type":"string","pattern":ID}},"at","view"),1,128),
             "description":"Switch to a named view or camera at increasing scene times before the end. Tracks use absolute seconds."},
