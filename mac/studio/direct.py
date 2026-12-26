@@ -153,6 +153,11 @@ class Stage:
                      haze=haze,clouds=clouds,direction=direction,color=color,power=power,
                      like=like,bodies=bodies,layers=layers,ground=ground,aurora=aurora,water=water,softness=softness)
         light = {k:v for k,v in light.items() if v is not None}
+        for k in ("color","ground","aurora"):                            # written like any other color
+            if isinstance(light.get(k),str): light[k] = Surface(light[k]).linear_rgb()
+        for k in ("horizon","zenith"):
+            if isinstance(light.get(k),str): light[k] = tuple(int(light[k].lstrip("#")[i:i+2],16)/255 for i in (0,2,4))
+        horizon,zenith = light.get("horizon"),light.get("zenith")
         from .schema import LIGHT, validate
         for key in ("bodies","layers","ground","aurora","water","exposure","clouds"):
             if key in light: validate(light[key],LIGHT[key],"s.light."+key)
