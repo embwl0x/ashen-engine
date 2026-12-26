@@ -452,13 +452,16 @@ def strands(f, dot):
     return f.placed(f.raw[own]), f.normals[own], s, np.stack((a, b, c, c, b, d), -1).astype("u4").ravel(), own
 
 
-def merged(f, dot):
+def merged(f, dot, island=None):
     """One point for all that lie in half a dot, and for all of a larger patch where it is flat and of one colour."""
     p, n, s, count = f.positions, f.normals, f.surface, 0; low = p.min(0); group, left = np.full(len(p), -1), np.arange(len(p))
     for size in dot*np.array([8, 4, 2, 1, .5]):
         m, last = n[left], size < dot; a = ((p[left]-low)/np.float32(size)).astype("i8"); way = np.abs(m).argmax(1)
         side = way*2+(m[np.arange(len(m)), way] > 0) if last else 0      # the two sides of a thin thing stay apart
-        k = np.unique(a[:, 0] << 43 | a[:, 1] << 23 | a[:, 2] << 3 | side, return_inverse=True)[1]; many = np.bincount(k); mean = lambda v: np.stack([np.bincount(k, w) for w in v.T], 1)/many[:, None]
+        cell = a[:, 0] << 43 | a[:, 1] << 23 | a[:, 2] << 3 | side
+        if island is not None:                # The other side of a sleeve belongs with it. A hand touching it does not.
+            cell = np.ravel_multi_index((*a.T,island[left]),(*a.max(0)+1,island.max()+1))
+        k = np.unique(cell, return_inverse=True)[1]; many = np.bincount(k); mean = lambda v: np.stack([np.bincount(k, w) for w in v.T], 1)/many[:, None]
         if last: good = np.ones(len(many), bool)
         else: bend = np.sqrt(np.maximum(1-(mean(m)**2).sum(1), 0)); x = s[left]; spread = mean(x*x)-mean(x)**2; good = (bend < .04) & (bend*size < .2*dot) & (spread[:, :3].max(1) < 1.5e-4) & (spread[:, 5] < 1e-6)
         new = np.full(len(many), -1); new[good] = count+np.arange(good.sum()); count += int(good.sum()); group[left] = new[k]; left = left[group[left] < 0]

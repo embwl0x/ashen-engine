@@ -4,6 +4,22 @@ Ashen generates a clothed adult figure, a joint pose and Metal surface detail on
 
 [Walking scene](examples/person.json) · [Walk to a bench](examples/arrival.json) · [Point and open a hand](examples/gesture.request.json) · [Close-up](examples/afterglow.py) · [Tracking shot](examples/crossing.py) · [Export settings](STUDIO.md#output)
 
+## Crowds
+
+```python
+s.crowd(400, path=[[-75,0],[75,0]], width=11)
+```
+
+```json
+{"shape":"crowd","count":400,"area":[[-10,0],[10,20]],"do":"cheer","toward":[0,-20,1]}
+```
+
+A path fills in both directions. End on the first point for a circuit. On an open path put the ends out of sight. An area spaces people between opposite XY corners. For seats give `places`, one `[x,y,z,heading]` each. Heading 0 faces −Y. `toward` can name an object.
+
+Mix `walk`, `run`, `idle`, `talk`, `cheer`, `clap`, `dance`, `wave` and `sit` in a list, or give just one. Change `seed` for new people. Or give `cast` a list of person settings, sculpture names or model names. A sculpture needs the move, a model a clip named for it. The first draw keeps each loop for later shots.
+
+Use `"except":{"12":{"do":"wave","cast":{"color":"#ae3422"}},"15":false}` to change one and leave another out. In Python write `except_={12:{"do":"wave"},15:False}`. Point the camera at `crowd` or `crowd.12` if the object is called crowd. Try [400 walkers](examples/crowd.json) with `./run.sh agent board crowd`.
+
 ## Start with a shot
 
 Run from the checkout root after [setup](ONBOARDING.md).

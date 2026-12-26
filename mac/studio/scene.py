@@ -177,7 +177,7 @@ class Shot:
         self.sculptures = {}
         self.models = {}
         self.places = {}
-        self.cities,self.cars = {},{}
+        self.cities,self.cars,self.crowds = {},{},{}
         self.routes = {}
         self.triangles = 0
         cache, cost = {}, {}
@@ -195,6 +195,9 @@ class Shot:
                 self.triangles += figure_triangles(opts.get("cut","swept"),bool(opts.get("coat")),
                                                   bool(opts.get("locks")),bool(opts.get("load_kg")),
                                                   bool(opts.get("tailored")))
+            elif item["shape"] == "crowd":
+                from .crowd import Crowd
+                self.meshes[key] = self.crowds[key] = Crowd(item)
             elif item["shape"] == "figure":
                 from .figures import load
                 self.meshes[key] = load(item["figure"])
@@ -265,7 +268,7 @@ class Shot:
                 from .urban import city, tower
                 make,fields = (tower,("height","width","depth","style","color")) if item["shape"]=="building" else (city,CITY)
                 try:
-                    mesh = self.meshes[key] = make(**{k:item[k] for k in ("seed",*fields) if k in item})
+                    mesh = self.meshes[key] = make(**{k:item[k] for k in ("seed",*fields) if k in item and k!="people"})
                 except ValueError as e:
                     raise Problem(f"$.objects.{key}",str(e)) from None
                 if make is city:
@@ -312,7 +315,7 @@ class Shot:
                 if at is not None:
                     for name in self.drops.keys() & names:
                         self.drops[name].fracture(at)
-        self.static = (not self.cities and not self.actions and not self.drops and not moving and all(item["shape"] not in ("person","figure","sparks",*dynamics.SHAPES[1:]) and not str(item.get("picture","")).lower().endswith(MOVIES)
+        self.static = (not self.crowds and not self.cities and not self.actions and not self.drops and not moving and all(item["shape"] not in ("person","figure","sparks",*dynamics.SHAPES[1:]) and not str(item.get("picture","")).lower().endswith(MOVIES)
                        for item in data["objects"].values()) and not any(
                        key.startswith(("objects.","groups.","materials.","light.direction","lamps.")) for key in data.get("tracks",{})))
         self.has_focus = (any(view.get("focus") for view in [data["camera"],*data.get("views",{}).values()])
@@ -398,7 +401,7 @@ class Shot:
             scene.objects = frozen.objects
             scene._static_token = frozen._static_token
         else:
-            self.stand(scene, p, time, wind)
+            self.stand(scene, p, time, wind, eye=camera["eye"])
         if self.actions:
             from .pieces import apply
             owners = [*self.meshes, *(o.owner for o in scene.objects[len(self.meshes):])]
@@ -421,16 +424,28 @@ class Shot:
             wind = blown(lambda t: sample(keys,t,self.data.get("ease")=="smooth"),time)
         return np.linalg.solve(carry(time)[0],[*wind,0.]) if any(wind) else None, carry if carry.moves else None
 
-    def stand(self, scene, p, time, wind, only=None, asked=False):
+    def stand(self, scene, p, time, wind, only=None, asked=False, eye=None):
         """Put everything into a scene as it is posed at a moment, or only one thing. When `asked`, it ends where a character reaches for something."""
         materials = {k: Surface(**m) for k, m in p["materials"].items()}
         def transform(name):
             prop = p["objects"][name]
             matrix = rotate(*prop.get("rotation",()))*np.asarray(prop.get("scale",1))
             return np.asarray(prop.get("position",[0,0,0])),matrix
-        shaped, modeled, shown = {}, {}, {}
+        if eye is None: eye = p["camera"]["eye"]
+        shaped, modeled, shown, groups = {}, {}, {}, []
+        def target(name):
+            if name not in p["objects"]: raise Problem("toward",f"No object called {name}")
+            return self.where(name,time)
         for key, item in p["objects"].items() if only is None else [(only,p["objects"][only])]:
             mesh = self.meshes[key]
+            if key in self.crowds:
+                R,T = ways.frames(self.data,key,p)
+                at,turn = transform(key)
+                first,*rest = mesh.draw(time,key,eye,R @ turn,R @ at+T,target,item.get("casts_shadow",True))
+                if only is not None: return first
+                scene.objects.append(first)
+                groups.extend(rest)
+                continue
             if isinstance(mesh, Sparks):
                 mesh = mesh.at(time)
             if item["shape"] == "figure":
@@ -528,13 +543,18 @@ class Shot:
                 one.position, one.owner = one.transform @ shift+one.position, key
         if "layout" in self.data:
             for i, (key, one) in enumerate(zip([*p["objects"], *(getattr(one, "owner", None) for one in scene.objects[len(p["objects"]):])], scene.objects)):
-                if key in self.data["layout"]:
+                if key in self.data["layout"] and key not in self.crowds:
                     scene.objects[i] = ways.put(one, *ways.frames(self.data, key, p))
                     scene.objects[i].owner = key
 
+        scene.objects.extend(groups)
         for key,i in self.cities.items():
             from .urban import drive
-            drive(scene,scene.objects[i],time,key)
+            from .crowd import pavement
+            item = p["objects"][key]
+            host = scene.objects[i]
+            host.people = pavement(item.get("people",1),item.get("seed",0),eye)
+            drive(scene,host,time,key)
         if self.cars:
             from .urban import wheel, reserve
             for key,i in self.cars.items():
