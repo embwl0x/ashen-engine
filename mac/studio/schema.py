@@ -79,7 +79,7 @@ def validate(value, spec, path="$"):
         if value not in spec.get("enum", (value,)):
             raise Problem(path, "Only false goes here")
     elif kind == "array":
-        lo, hi = spec["minItems"], spec["maxItems"]
+        lo, hi = spec["minItems"], spec.get("maxItems",math.inf)
         if type(value) != list or not lo <= len(value) <= hi:
             raise Problem(path, f"Expected an array with {lo} to {hi} entries")
         for i, item in enumerate(value):
@@ -246,19 +246,46 @@ STYLE = choice("brick","stone","glass")
 DISTRICT = choice("park","square","empty","houses","offices","towers")
 BLOCK = {"anyOf":[DISTRICT,record(dict(kind=DISTRICT,height=number(12,500),style=STYLE,color=MATERIAL["color"],seed=SEED))],
          "description":"Use park, square, empty, houses, offices, towers or fields kind, height, style, color, seed."}
-ACT = choice("walk","run","idle","talk","cheer","clap","dance","wave","sit")
+ACT = {"type":"string","pattern":".+","description":"A move, or a clip name for a model."}
 ACTS = {"anyOf":[ACT,array(ACT,1,32)],"description":"One crowd action or a list to mix."}
 ACTOR = {"anyOf":[number(0,23,"integer"),{"type":"string","pattern":r"^[a-z0-9][a-z0-9_-]{0,39}$"},
                    record({**{k:v for k,v in PERSON["properties"].items() if k not in ("ground","grasp","pushes","speech","motion","route","in_place","incline","phase")},
                            "color":MATERIAL["color"],"seed":SEED})],"description":"Street figure 0 to 23, person settings or a sculpture or model name."}
 SPOT = array(number(-10000,10000),2,3)
+
+
+def several(item):
+    return {"type":"array","items":item,"minItems":1}
+
+
+WORD, CM = {"type":"string"}, number(-10000,10000)
+DYE = {"anyOf":[HEX,several(HEX)],"description":"A colour or colours to pick from."}
+GARMENT = {"anyOf":[WORD,record({
+    "like":WORD,"color":WORD,"made":{"anyOf":[WORD,record(dict(like=WORD,stiff=UNIT,shine=UNIT,rib=UNIT,weave=number(.01,100),thickness=CM,colors=INVENT["properties"]["colors"],scale=INVENT["properties"]["scale"],veins=UNIT))],"description":"A fabric or its fields."},
+    **{k:CM for k in "top length legs shoe sleeve neck ease flare opening side hem seams collar folds belt stripes trim".split()},
+    "buttons":number(0,1000,"integer"),"pockets":number(0,2,"integer"),"laces":{"type":"boolean"},
+    "on":WORD,"swing":XYZ,"phase":CM,"tube":number(.002,.99),"offset":XYZ,"turn":XYZ,"mirror":{"type":"boolean"},"shape":WORD,"sculpture":WORD,
+    "scale":{"anyOf":[XYZ,CM],"description":"One scale or XYZ."},"rows":array(array(CM,4,5),2,10000)
+})],"description":"A pattern name or measurements in cm. Give length down from the shoulders, legs from waist, shoe height or on and rows."}
+FOLK = dict(like=WORD,seed=SEED,age={"anyOf":[number(0,10000),array(number(0,10000),2,2)],"description":"Years or [youngest,oldest]."},
+    height=number(.01,10000),build=number(.01,10000),waist=number(.01,10000),male=UNIT,posture=CM,load=number(0,10000),body=mapping(CM,100),
+    face=record(dict(eyes=HEX,nose=CM,cheeks=CM,jaw=CM)),missing=array(WORD,0,4),prosthesis=mapping(HEX,4),
+    skin={"anyOf":[HEX,record(dict(color=HEX,made=choice(*MATTER),freckles=UNIT,ears=CM,paint=several(record(dict(at=XYZ,size=XYZ,color=HEX),"at","size","color"))))],"description":"Skin colour, freckles, ear tips and paint around the face."},
+    hair={"anyOf":[HEX,CM,record(dict(color=DYE,length=CM,curl=CM,beard=CM,shaved=UNIT,braid={"type":"boolean"}))],"description":"Colour, length in cm, or hair fields."},
+    color=DYE,trousers=DYE,accent=DYE,gloves=HEX,wind=array(CM,2,2),ranks={"type":"boolean"},do=ACT,
+    pose={"anyOf":[POSE,several(record(dict(at=number(0,3600),pose=POSE,hold=CM,heading=CM),"at","pose"))],"description":"Joint turns or repeating keys with at and pose."},
+    carry=several(GARMENT),wear={"anyOf":[*GARMENT["anyOf"],several(GARMENT)],"description":"One pattern or a list, inside first."})
+ROW = {"anyOf":[WORD,number(0,23,"integer"),record(FOLK)],"description":"Name, street number or person fields."}
+WHO = {"anyOf":[*ROW["anyOf"][:2],record(dict(**FOLK,mix=several(ROW))),several(ROW)],
+       "description":"Try winter, a list, or {\"like\":\"street\",\"age\":[60,85]}. See describe who and describe winter."}
 CROWD = {
+    "who":WHO,
     "area": {**array(array(number(-10000,10000),2,2),2,2),"description":"Two opposite XY corners. People stand apart in this rectangle."},
     "places": {**array(array(number(-10000,10000),2,4),1,10000),"description":"One [x,y,z,heading] per person. Z and heading in degrees default to zero."},
     "path": {**array(SPOT,2,128),"description":"Walk both ways through XY or XYZ points. End on the first to go round."},
     "toward": {"anyOf":[SPOT,{"type":"string"}],"description":"Face a point or named object."},
     "cast": {**array(ACTOR,1,32),"description":"Omit for 24 sculpted adults. Mix numbers 0 to 23, person settings and names of sculptures or models. Try [0,6,17] for a bag, phone and backpack."}}
-CHANGE = record({"position":SPOT,"heading":number(-3600,3600),"do":ACT,"cast":ACTOR,"toward":CROWD["toward"]})
+CHANGE = record({"who":WHO,"position":SPOT,"heading":number(-3600,3600),"do":ACT,"cast":ACTOR,"toward":CROWD["toward"]})
 CITY = {
     "people": {**number(0,2),"description":"People on the pavement, from 0 to 2. Default 1."},
     "blocks": {**mapping(BLOCK,144,r"^-?[0-6],-?[0-6]$"),"description":'Changes by column,row from the centre. East and north are positive. Skip zero unless square is true. Try {"1,1":"park","-1,1":{"kind":"houses","style":"brick"}}.'},
@@ -419,6 +446,7 @@ def check_crowd(item,path):
     if "places" in item and len(item["places"]) != count:
         raise Problem(path+".places","Give one place for each person or omit count")
     if "do" in item: validate(item["do"],ACTS,path+".do")
+    if "who" in item and "cast" in item: raise Problem(path,"Give who or cast, or change one in except")
     change = item.get("except",{})
     for k,v in change.items():
         if not re.fullmatch(r"0|[1-9][0-9]{0,3}",k) or int(k)>=count: raise Problem(path+".except",f"Choose a number from 0 to {count-1}")

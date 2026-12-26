@@ -16,7 +16,24 @@ s.crowd(400, path=[[-75,0],[75,0]], width=11)
 
 A path fills in lanes. Allow about a metre across per lane and a metre along per walker. End on the first point for a circuit. On an open path put the ends out of sight. An area spaces people between opposite XY corners. For seats give `places`, one `[x,y,z,heading]` each. Heading 0 faces −Y. `toward` can name an object.
 
-Leave `cast` out for 24 sculpted adults in street clothes. Change `seed` for a new mix of faces, colours and steps. Try the [walk past the shops](examples/pavement.json) or choose `cast=[0,6,17]` for a bag, phone and backpack. Mix numbers [0 to 23](mac/studio/cast/people.py), person settings and names of sculptures or models. Ashen keeps the reduced loops of your own characters on disk.
+Try [a winter street](examples/folk.json) or write `s.crowd(20, who="winter")`. Run `./run.sh agent describe who` for names, `describe winter`, `describe coat` or `describe who 4` for the rows and `describe crowd.who` for fields. A list deals its rows in turn. Give the same fields to everyone outside `mix`. Try `"who":{"like":"street","age":[60,85]}` or `"who":["street","raincoat"]`.
+
+```python
+coat = dict(length=78, sleeve=54, flare=8, collar=4, buttons=6, made="wool")
+outfit = ["jeans", coat, "boots", "scarf"]
+one = dict(age=63, height=1.74, hair=dict(length=20, curl=.7), wear=outfit)
+s.crowd(12, who=[one, "winter"], path=[[-6,0],[6,0]])
+```
+
+Height is in metres. Age is in years, `load` in kg, `posture` a forward bend in degrees. Try `body={"hips":1.1,"shoulders":1.2}`, `face={"jaw":1.1,"eyes":"#638485"}`, `skin={"color":"#288ab7","ears":4,"freckles":.7}`. Skin paint takes a list of `at`, `size` and `color` patches in cm from the centre between the ears at eye height. For horns or jewellery give a pattern on the head. Hair takes length in cm, curl, shaved, braid, beard and color. `missing=["left_arm"]` leaves the arm off. `prosthesis={"right_leg":"#697c88"}` replaces bare skin on that leg.
+
+Give `wear` inside first. The pattern uses cm on a 169 cm figure and grows with it. Length hangs from `top` (140 at the shoulders), `legs` from 94, `shoe` rises from the ground. Add ease, flare, neck depth, opening width, side in degrees, sleeve length, hem, seams, collar, folds, pockets, buttons and belt as needed. For stripes give the width of one band. Try `made={"like":"knit","weave":3,"rib":.6,"stiff":.2,"shine":.1,"thickness":.4}` or print bands with `made={"colors":["#143344","#cc8645"],"scale":2}`. Use a hex colour or pick up `color`, `trousers`, `accent` or `hair` from the wearer.
+
+For a piece of your own, try `carry=[{"on":"head","rows":[[4,10,-12,12],[10,9,-10,11],[14,.1,0,.1]]}]`. Each ring gives height, half width, front, back and optional centre X. Add `mirror`, `offset` in cm or `turn` in degrees. Instead of rows give a `shape` such as bottle or a `sculpture` name with optional scale. Attach at head, neck, chest, waist, ground or either shoulder, elbow, hand, knee or foot, as in `left_hand`. Ground follows the person without the bob of a step. Give a ground piece `swing` in XYZ degrees and a phase in degrees. See `describe dog`, `describe cart` and `describe wheelchair`.
+
+A person can have a `do` and a `pose` like a sculpture. Try `"pose":{"head":[0,0,30]}` or a list of `{"at":0,"pose":{...}}` keys ending at a positive second. The last key sets the loop length. Keep the first and last pose alike. `wind` on a person is an XY pair in the person's frame. Check hands against props and long hems against moving legs. The cloth bends with the joints and has no collision solver.
+
+Omit both `who` and `cast` for street clothes. Change `seed` for a new mix. Try the [walk past the shops](examples/pavement.json) or choose `cast=[0,6,17]` for a bag, phone and backpack. Mix numbers [0 to 23](mac/studio/cast/people.py), person settings and names of sculptures or models. Ashen keeps the reduced loops of imported characters on disk.
 
 Mix `walk`, `run`, `idle`, `talk`, `cheer`, `clap`, `dance`, `wave` and `sit` in a list, or give just one. Walkers, runners and people standing still need separate lanes. In an area, people who talk turn to the nearest speaker. A sculpture needs the move, a model a clip named for it.
 

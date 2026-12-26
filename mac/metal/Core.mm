@@ -239,7 +239,7 @@ struct CoreRenderer {
     static constexpr int listed = 2097152; // rays meet a list of objects
     static constexpr int glossed = 4194304; // rays that mirror can meet a coat that does too
     static constexpr int shining = 8388608; // light itself, which adds to what is behind it and hides nothing
-    static constexpr int city = 16777216, matter = 33554432, growth = 67108864;
+    static constexpr int city = 16777216, matter = 33554432, growth = 67108864, folk = 536870912;
     static constexpr int day = 134217728, solar = 268435456; // day stores faces for the bounce pass, solar also lights mirrors
     static constexpr int alive(int kind) { return (kind & (painted - 1))/living; }
     int added = 0;            // what this frame adds to every kind
@@ -248,7 +248,7 @@ struct CoreRenderer {
     int special(const Object &o, const Paint *paint, const Worn *worn = nullptr) const {
         const float tag = o.turn[11];
         return (tagged && tag >= 0 && tag < 64 && tag == std::floor(tag) ? int(tag) : anyTag)
-             + (o.finish[2] >= 32.f ? matter : 0) + (o.smoke ? porous : 0) + (o.finish[2] == -20.f ? city : o.finish[2] == -22.f ? growth : 0)
+             + (o.finish[2] >= 32.f ? matter : 0) + (o.smoke ? porous : 0) + (o.finish[2] == -20.f ? city : o.finish[2] == -22.f ? growth : o.finish[2] == -21.f ? folk : 0)
              + (o.finish[2] < -8.5f && o.finish[2] > -12.5f ? living*int(-o.finish[2]-7.5f) : 0)
              + (paint ? painted + (paint->veil ? veil : 0) : 0) + (worn ? dressed : 0)
              + (paint && o.finish[2] < -7.5f && o.finish[2] > -8.5f ? scenery : 0);
@@ -266,6 +266,7 @@ struct CoreRenderer {
         macros[@"ASHEN_SOLID"] = @(kind & porous ? 0 : 1);
         macros[@"ASHEN_MATTER"] = @(kind & matter ? 1 : 0);
         macros[@"ASHEN_GROW"] = @(kind & growth ? 1 : 0);
+        macros[@"ASHEN_FOLK"] = @(kind & folk ? 1 : 0);
         macros[@"ASHEN_CITY"] = @(kind & city ? 1 : 0);
         macros[@"ASHEN_LIFE"] = @(alive(kind));
         macros[@"ASHEN_PAINT"] = @(kind & painted ? 1 : 0);

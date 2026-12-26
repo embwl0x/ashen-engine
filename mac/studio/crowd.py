@@ -224,7 +224,7 @@ class Crowd:
             looks[:] = np.resize(deck,n)
             if self.lanes:
                 bands = min(3,len(self.lanes))
-                age = [players.PEOPLE[k][1]+rng.uniform(-18,18) for k in deck]
+                age = [players.PEOPLE[k]["age"]+rng.uniform(-18,18) for k in deck]
                 casts = np.array_split(deck[np.argsort(age)[::-1]],bands)
                 offset = rng.integers(bands)
                 for j,(ids,*_) in enumerate(self.lanes):
@@ -256,16 +256,19 @@ class Crowd:
             if (to:=q.get("toward",item.get("toward"))) is not None:
                 self.toward.setdefault(to if isinstance(to,str) else tuple(to),[]).append(i)
             who, move = q.get("cast",cast[looks[i]]), q.get("do",moves[i])
-            if isinstance(who,int):
-                h,age,_,_,_,_,cut,_ = players.PEOPLE[who]
-                height = h/169*(.96+.08*sizes[i,0])
-                self.size[i] = height*(.91+.18*sizes[i,1]),height,height
-                if cut=="suit": self.dyes[i,0] = self.dyes[i,1]
-                self.dyes[i,2] = rng.choice([0x263441,0x612934,0x39433f,0xaa7350,0x927d6b])
-                if cut in ("coat","jacket","work"): self.dyes[i,0] = rng.choice([0x343744,0x344a5a,0x393331,0xab8056,0x556050,0x5e3232])
-                if age>60: self.dyes[i,3] = rng.choice([0x99958c,0xbeb9af,0x686661])
-                elif who in (0,3,6,7,12,18): self.dyes[i,3] = rng.choice([0x21191a,0x2a1f1a,0x41261f])
-            if isinstance(who,dict):
+            if "who" in q or ("who" in item and "cast" not in q) or isinstance(who,int):
+                value = q.get("who",who if "cast" in q else item.get("who",who))
+                base = int(who) if isinstance(who,int) else i%len(WARDROBE)
+                w,height = players.dressed(value,i,base,self.dyes[i],rng,sizes[i,0])
+                if w.pop("ranks",False) and not self.lanes and "places" not in item:
+                    cols = int(np.ceil(np.sqrt(n)))
+                    a,b = np.sort(item.get("area",[[-cols/2]*2,[cols/2]*2]),axis=0)
+                    self.base[i,:2] = a+(b-a)*np.array([i%cols+.5,i//cols+.5])/cols
+                    self.base[i,3] = 0
+                self.size[i] = height*(.94+.12*sizes[i,1]),height,height
+                move = q.get("do",w.pop("do",move))
+                who = {"dressed":w}
+            elif isinstance(who,dict):
                 who = who.copy()
                 for j,k in enumerate(("color","trousers","skin","hair")):
                     if k in who: self.dyes[i,j] = int(who.pop(k)[1:],16)
@@ -277,15 +280,17 @@ class Crowd:
         for (style,move,beat,rate),ids in sorted(groups.items()):
             who = json.loads(style)
             if isinstance(who,str) and style not in keys: keys[style] = source(who)
-            if isinstance(who,int):
-                frames,period,step = players.loop(who,move)
+            if isinstance(who,dict) and "dressed" in who:
+                w = who["dressed"]
+                frames,period,step = players.loop(json.dumps(w),move)
                 if step:
-                    self.size[ids,1] = players.PEOPLE[who][0]/169
+                    self.size[ids,1] = self.size[ids,2].mean()
                     step *= self.size[ids[0],1]
+                beat = 0 if w.get("pose") else beat*3+2.292*w["seed"]
             else: frames,period,step = loop(style,move,keys.get(style,""))
             if rate and step: period = step/rate
             self.speed[ids] = step/period
-            self.groups.append((np.array(ids),frames,period,beat/2+who*.382 if isinstance(who,int) else beat/6,not isinstance(who,str)))
+            self.groups.append((np.array(ids),frames,period,beat/6,not isinstance(who,str)))
         if not self.lanes and "places" not in item:
             chat = np.flatnonzero((moves=="talk")&self.present)
             if len(chat)>1:
@@ -327,13 +332,14 @@ class Crowd:
             # Pick once for the shot. A change of corners partway through an exposure breaks motion blur.
             distance = np.linalg.norm(start-eye,axis=1)
             height = 2*distance*np.tan(np.radians(fov/2))
-            level = np.searchsorted([6.6,17],height)
+            level = np.searchsorted([1.45,4.3,12],height/self.size[np.arange(len(height))%self.count,2])
             self.batches = []
             for ids,frames,period,phase,dye in self.groups:
                 own = (ids+self.count*np.arange(len(R))[:,None]).ravel()
-                for k,poses in enumerate(frames):
-                    pick = own[level[own]==k]
-                    if len(pick): self.batches.append((pick,poses,period,phase,dye))
+                levels = level[own] if callable(frames) else np.maximum(0,level[own]-1)
+                for k in np.unique(levels):
+                    poses = frames(k) if callable(frames) else frames[k]
+                    self.batches.append((own[levels==k],poses,period,phase,dye))
         out = []
         for i,(pick,poses,period,phase,dye) in enumerate(self.batches):
             x = (t/period+phase)*len(poses)
@@ -471,7 +477,7 @@ def imported(name,move):
                 yield p,n,s,c
     else:
         made = models.load(name)
-        clip = next((c for c in made.clips if move in c.name.lower()),None)
+        clip = next((c for c in made.clips if move.lower() in c.name.lower()),None)
         if not clip and move!="idle": raise Problem("cast",f"Give {name} a {move} clip or use idle")
         if clip: period = max(.1,clip.length)
         if move in ("walk","run"):

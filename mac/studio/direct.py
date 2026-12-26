@@ -477,15 +477,17 @@ class Stage:
         return self.add("box", color or ("#ffffff" if look.get("made") else "#8a8f96"), (0,0,z-.05), (size,size,.05), name=name, **look)
 
     def crowd(self, count=None, *, area=None, path=None, width=3.6, places=None, do=None,
-              toward=None, cast=None, seed=0, except_=None, name="crowd", shadow=True, tag=0):
-        """Space adults in an XY rectangle, stream both ways along path points within width, or give places [x,y,z,heading].
+              toward=None, cast=None, who=None, seed=0, except_=None, name="crowd", shadow=True, tag=0):
+        """Space people in an XY rectangle, stream both ways along path points within width, or give places [x,y,z,heading].
         Repeat the first point to close a path. Mix walk (default on paths), run, idle (elsewhere), talk, cheer, clap,
-        dance, wave and sit in do. Face a point or name with toward. Omit cast for 24 sculpted adults.
+        dance, wave and sit in do. Face a point or name with toward. Give who="winter", {"like":"street","age":[60,85]} or a list.
+        Try who={"wear":["jeans",{"like":"coat","length":77}],"hair":23}. See describe who, describe coat.
+        Omit who and cast for street clothes.
         Try cast=[0,6,17] for a bag, phone and backpack. Mix 0 to 23, person settings and sculpture or model names.
         Change one with except_={2: {"do":"wave"}, 5:False} (except in JSON). Focus on crowd.2."""
         import json
         from .crowd import company
-        options = dict(count=count,area=area,path=path,width=width,places=places,do=do,toward=toward,cast=cast,seed=seed)
+        options = dict(count=count,area=area,path=path,width=width,places=places,do=do,toward=toward,cast=cast,who=who,seed=seed)
         options["except"] = except_
         item = json.dumps({k:v for k,v in options.items() if v is not None},default=lambda x:x.tolist())
         crowd = company(item,name)

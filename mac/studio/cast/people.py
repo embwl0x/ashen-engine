@@ -1,5 +1,5 @@
 # Height, age, build, waist, skin, haircut in cm, clothes, things worn or carried.
-PEOPLE = [
+STREET = [
     (166,27,.92,.94,"74432f",31,"jacket","bag"),
     (181,45,1.05,1.04,"bd805d",7,"suit","shades"),
     (158,68,1.07,1.12,"e1ad88",13,"coat","scarf"),
@@ -24,3 +24,110 @@ PEOPLE = [
     (182,28,.95,.92,"e9b48b",13,"shirt","pack"),
     (168,24,1.06,1,"df9970",36,"work","tail"),
     (178,42,1.05,1.03,"804c35",0,"coat","beard pockets")]
+
+# Around a joint a row gives height, half width, front, back and optionally centre X, all in cm.
+def panel(on,rows,**q): return dict(on=on,rows=rows,**q)
+
+
+CLOTH = dict(denim=dict(weave=1.4,stiff=.6), wool=dict(weave=2.7), linen=dict(weave=1.6),
+             silk=dict(weave=.7,shine=.65,stiff=.12), leather=dict(shine=.45,stiff=.7),
+             knit=dict(weave=4,rib=.8), plate=dict(stiff=1,shine=1,thickness=1.2), straw=dict(weave=3,rib=.45,stiff=.9))
+PATTERN = dict(
+    jeans=dict(legs=83,color="trousers",made="denim"),
+    shorts=dict(legs=22,color="trousers",made="linen"),
+    tee=dict(length=52,sleeve=18), tank=dict(length=51,neck=10,sleeve=0),
+    shirt=dict(length=56,opening=.45,collar=3,buttons=7,made="linen"),
+    skirt=dict(top=101,length=47,flare=11,color="trousers"),
+    dress=dict(length=96,flare=12,ease=1,neck=8,sleeve=0,belt=3,made="silk"),
+    coat=dict(length=85,ease=3,flare=8,collar=5,opening=1,buttons=5,pockets=2,made="wool"),
+    jacket=dict(length=55,ease=2,opening=5,collar=3,made="leather"),
+    suit=dict(length=61,ease=1.7,opening=.6,collar=4,buttons=3,pockets=2,made="wool",color="trousers"),
+    hoodie=dict(length=56,ease=2.6,pockets=1,made="knit"),
+    work=dict(length=58,ease=2.4,collar=3,opening=.4,buttons=6,pockets=2,made="denim"),
+    robe=dict(length=123,ease=3.2,flare=14,neck=6,belt=4,sleeve=47,made="linen"),
+    raincoat=dict(length=80,made=dict(shine=.5),color="#d9972d",opening=.5,buttons=6,ease=3,collar=6,flare=7),
+    shoes=dict(shoe=10,made="leather",color="#423435",laces=True),
+    boots=dict(shoe=24,made="leather",color="#332729",laces=True),
+    hood=panel("neck",[[-11,9,6,15],[-4,14,-7,19],[2,12,-9,17],[5,7,3,13],[6,.1,9,10]]),
+    beanie=panel("head",[[4,9,-10,11],[4.5,9.8,-11,12],[7,9.8,-11,12],[7.4,9,-10,11],[12,7,-6,10],[15,3,0,6],[16,.1,3,3.1]],made="knit",color="accent",trim=4),
+    hat=panel("head",[[4,15,-16,17],[4.6,15,-16,17],[5,9,-11,11],[6,9,-11,11],[12,8,-9,10],[13,7,-8,9],[13.2,.1,0,.1]],made="straw",color="#ba9054",trim=4),
+    cap=panel("head",[[4,9,-16,10],[4.7,9,-16,10],[5,9,-10,11],[10,7,-8,9],[13,.1,1,1.1]],color="accent",trim=4),
+    scarf=panel("neck",[[-5,8,-13,10],[-2,12,-15,11],[2,11,-12,12],[4,12,-11,11],[6,9,-8,9],[6,6,-6,6]],made="knit",color="accent"),
+    veil=panel("head",[[-19,14,-3,16],[1,10,-5,13],[9,9,-10,12],[14,.1,0,.1]],trim=1,color="accent"),
+    helmet=panel("head",[[-14,10,-10,12],[-9,15,-14,16],[1,16,-16,17],[10,14,-14,15],[16,8,-7,9],[18,.1,0,.1]],made="plate",color="#eae5db",trim=0),
+    visor=panel("head",[[-9,7,-15,-9],[-6,12,-18,-6],[2,14,-19,-4],[9,11,-16,-6],[11,7,-14,-7]],made="plate",color="#593c24"),
+    pack=panel("chest",[[-20,11,10,20],[-18,15,9,25],[13,15,8,25],[19,12,9,23],[20,.1,16,17]],color="#423e3a"),
+    bag=panel("left_hand",[[-25,4,-14,14],[-4,6,-16,16],[0,3,-4,4],[1,.2,0,.2]],made="leather",color="#753c2b"),
+    phone=panel("left_hand",[[-6,.6,-4,3],[8,.6,-4,3]],color="#211e1d",made="plate"),
+    shades=panel("head",[[-2,5,-10,-8],[0,7,-10,-5],[2,7,-10,-5]],color="#221e23",made="plate"),
+    hoop=panel("head",[[-6,.4,0,.8,7],[-2,.6,-.5,1,7]],color="#ffbe64",mirror=True,made="plate"))
+OUTFIT = {k:["jeans",k,"shoes"] for k in ("shirt","tee","work","suit","jacket","coat","raincoat")}
+OUTFIT.update(tank=["shorts","tank","shoes"], shorts=["shorts","tee","shoes"], skirt=["skirt","tee","shoes"],
+              dress=["dress","shoes"], hoodie=["jeans","hoodie","hood","shoes"], robe=["robe","boots"])
+PEOPLE = [dict(height=h/100,age=a,build=b,waist=w,male=i%2,skin="#"+skin,hair=dict(length=l,beard=4*("beard" in extra),
+               braid="tail" in extra,curl=.17+.18*(i%4)),wear=OUTFIT[cut]+[e for e in extra.split() if e in PATTERN])
+          for i,(h,a,b,w,skin,l,cut,extra) in enumerate(STREET)]
+WHO = dict(street=dict(mix=list(range(len(PEOPLE)))), summer=dict(mix=["tee","shorts","tank","dress","skirt"]),
+           winter=dict(mix=[dict(wear=["jeans","coat","scarf","boots"]),dict(wear=["jeans","coat","beanie","boots"]),
+                            dict(wear=["jeans","hoodie","hood","scarf","beanie","boots"])]),
+           business=dict(mix=["suit",dict(wear=["skirt","suit","shoes"])]),
+           medieval=dict(mix=[dict(wear=["robe","hood","boots"]),dict(wear=[dict(like="robe",length=72,flare=4),"jeans","boots","hat"])]),
+           desert=dict(wear=["robe","veil","scarf","shoes"],color=["#dac29f","#934934","#7f886d","#ddd4b8"]),
+           beach=dict(age=[6,84],mix=[dict(wear=["shorts","tank","hat","shoes"]), "shorts","dress"]),
+           fans=dict(wear=["jeans",dict(like="tee",length=57,stripes=6),"cap","shoes"],color=["#9b2828","#29438b"]),
+           astronauts=dict(wear=[dict(like="jeans",ease=3,color="#d9d5cb"),dict(like="work",ease=4,opening=0,buttons=0,belt=5),
+                                 "helmet","visor","pack",dict(like="boots",color="#797878",shoe=19),
+                                 panel("neck",[[-4,12,-12,12],[2,12,-12,12]],color="#353748"),
+                                 panel("chest",[[-7,10,-20,-13],[7,10,-20,-13]],color="#6d737b"),
+                                 panel("chest",[[0,6,-21,-17],[3,6,-21,-17]],color="#e66934")],color="#eeeae2",hair=0,load=18,gloves="#b3b2ab"),
+           soldiers=dict(wear=["jeans","work","cap","boots"],color="#555940",trousers="#3b4033",accent="#444738",ranks=True),
+           monks=dict(wear=["robe","hood","shoes"],hair=0,color=["#8a4020","#c86a28","#69352b"]))
+WHO["1920s"] = dict(mix=[dict(male=0,wear=[dict(like="dress",neck=11,belt=6,hem=4,length=86,stripes=2),"hoop","shoes"],hair=13),
+                          dict(male=1,wear=["suit","jeans","hat","shoes"],trousers="#282733",hair=3)])
+WHO.update({k:dict(wear=v) for k,v in OUTFIT.items()})
+
+
+def row(value,book):
+    from ..schema import Problem
+    q = dict(like=value) if isinstance(value,str) else value
+    name = q.get("like")
+    if name and name not in book: raise Problem("who",f"Unknown {name}. Give fields instead or try "+", ".join(book))
+    return {**book.get(name,{}),**{k:v for k,v in q.items() if k!="like"}}
+
+
+def person(value,i):
+    if isinstance(value,int): return {**PEOPLE[value],"seed":value}
+    if isinstance(value,list): value = dict(mix=value)
+    q = row(value,WHO)
+    mix = q.pop("mix",None)
+    if not mix: return q
+    base = person(mix[i%len(mix)],i//len(mix))
+    for k in ("hair","skin","face","body"):
+        if isinstance(base.get(k),dict) and isinstance(q.get(k),dict): q[k] = {**base[k],**q[k]}
+    return {**base,**q}
+
+
+def part(shape,offset,scale,color="#363438",**q):
+    return dict(on="ground",shape=shape,offset=offset,scale=scale,color=color,**q)
+
+
+WHO.update(
+    wheelchair=dict(do="sit",wear=["jeans","tee","shoes",part("box",[0,-6,34],[.45,.44,.04]),
+        part("box",[0,15,34],[.45,.04,.51]),part("box",[0,-46,1],[.38,.18,.02]),
+        *[part("ring",[s*26,0,31],.295,turn=[0,90,0],tube=.055) for s in (-1,1)],
+        *[part("ring",[s*19,-31,8],.07,turn=[0,90,0],tube=.15) for s in (-1,1)]]),
+    cart=dict(do="walk",wear=OUTFIT["work"],pose={s+"_arm":{"at":[x*21,-42,99],"fingers":[0,-1,0]} for s,x in (("left",1),("right",-1))},
+        carry=[part("box",[0,-69,50],[.6,.55,.35],"#997053"),part("box",[0,-42,97],[.56,.04,.035]),
+        *[part("box",[s*23,-42,12],[.03,.04,.86]) for s in (-1,1)],
+        *[part("ring",[s*29,y,14],.125,turn=[0,90,0],tube=.13) for s in (-1,1) for y in (-44,-88)]]))
+
+WHO["dog"] = dict(do="walk",wear=OUTFIT["jacket"],pose={"left_arm":{"at":[32,-19,88],"fingers":[0,-1,0]}},
+    carry=[panel("ground",[[25,5,-18,14],[30,9,-24,21],[39,10,-26,22],[45,8,-24,20],[48,.5,-20,15]],offset=[62,-37,0],color="#874825"),
+           panel("ground",[[37,4,-6,6],[48,10,-17,8],[54,9,-15,8],[60,6,-6,6],[61,.5,0,1]],offset=[62,-60,0],color="#ab6c3a"),
+           panel("ground",[[47,4,-19,-12],[50,4,-19,-12],[51,1,-18,-14]],offset=[62,-60,0],color="#251a17"),
+           *[panel("ground",[[51,.1,-14,-13],[53,1.3,-15,-12],[54,.1,-14,-13]],offset=[62+s*5,-60,0],color="#211a16") for s in (-1,1)],
+           *[panel("ground",[[38,1,-2,1],[43,3,-5,3],[56,2,-4,1]],offset=[62+s*9,-59,0],color="#4c2817") for s in (-1,1)],
+           panel("ground",[[43,.52,-.52,.52],[88,.5,40.5,41.5,-30]],offset=[62,-60,0],color="#302127"),
+           panel("ground",[[0,3,-2,2],[9,2,6,10],[19,1,18,20]],offset=[62,-19,42],color="#874825",swing=[0,26,0]),
+           *[panel("ground",[[-34,3,-6,2],[-30,2,-4,1],[-16,2,1,4],[0,4,-6,7]],offset=[62+x*6,-37+y*16,34],
+                   color="#874825",swing=[34*x*y,0,0]) for x in (-1,1) for y in (-1,1)]])
