@@ -3254,7 +3254,7 @@ fragment CoreSurfaceResult coreSurface(CoreVaryings in [[stage_in]],
 #if ASHEN_CITY
         if (int(round(in.finish.z*128.f))%16==12 && base.g>base.r) thin = .38f;
 #elif ASHEN_GROW
-        if (in.finish.z < .1f) thin = .38f;
+        if (in.finish.z < .25f) thin = .38f;
 #elif ASHEN_PAINT
         if (paint.light.w>0 && base.g>max(base.r,base.b)) thin = .38f;
 #endif
