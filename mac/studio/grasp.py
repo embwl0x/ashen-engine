@@ -58,6 +58,9 @@ def summarize(report, name, grasps, time):
         key = f"{name}.{side}.{grasp['prop']}"
         summary = report.setdefault("grasp_summary",{}).setdefault(
             key,dict(samples=0,missed=0,max_error_m=0.,worst_at=round(time,6)))
+        if pads:=grasp.get("pads_mm"):
+            summary["gap_mm"] = max(summary.get("gap_mm",0),max(pads))
+            summary["depth_mm"] = max(summary.get("depth_mm",0),-min(pads))
         summary["samples"] += 1
         summary["missed"] += int(not grasp["held"])
         if grasp["error_m"]>summary["max_error_m"]:

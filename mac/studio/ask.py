@@ -478,6 +478,11 @@ def ask(question, most=4):
     from .urban import STYLES, TOWNS, ROOFS, PARTS, DISTRICTS, SIGNS, STACK
     from .traffic import FLOW
     from .body import PEOPLE, GRIP, GOALS, kit
+    if question=="verb" or question.startswith("verb "):
+        from .act import VERBS, PACE, read
+        from .schema import DEED, SITES
+        if question!="verb": return dict(row=read(question[5:]))
+        return dict(schema=DEED,sites=SITES,rows=VERBS,pace=PACE,python='s.person(do=["sit on the stool","drink from the cup"])')
     if question=="goal":
         from .schema import INTENT
         return dict(schema=INTENT,rows=GOALS,python='s.measured("wave")',json=dict(shape="measured",goal="wave"))

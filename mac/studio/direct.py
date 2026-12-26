@@ -211,11 +211,11 @@ class Stage:
     def add(self, shape, color="#ffffff", pos=(0, 0, 0), scale=1, rot=(0, 0, 0),
             *, name=None, made=None, top=None, wear=0, tag=0, emission=0, roughness=.55, metallic=0, grain=0,
             reflection=0, shadow=True, seed=0, count=None, tube=.035,
-            transmission=0, thickness=0, brush=0, splashes=None, traced=True, light=False, drop=None, build=None, breaks=None):
+            transmission=0, thickness=0, brush=0, splashes=None, traced=True, light=False, drop=None, build=None, breaks=None, sites=None):
         """Place a shape or a Core mesh. Scale by one number or XYZ, rotate in XYZ degrees. Returns the instance.
         With daylight in Metal Film, emission=4 lights nearby surfaces in the solid’s color.
         Try made="rock", top="snow", wear=.3. Color tints it. See describe material made for every kind and how to invent one.
-        A name keeps it in focus. When something replaces it, give that a different name.
+        Give sites=dict(hold=[0,0,.08],kg=3) to guide a deed in local units. A name keeps it in focus. When something replaces it, give that a different name.
         To drop a prop, first add s.floor(), then give drop={"support":"floor"} and a fixed starting pos above it.
         On solids, build=2 lands the last piece at 2 seconds. Or give {"from":0, "to":2, "beat":120} in beats per minute,
         or {"cues":[.5, 1, 2]}. breaks=3 breaks it at 3 seconds, or give {"at":3, "hit":(0, 0, 1)} with the hit in world
@@ -257,6 +257,10 @@ class Stage:
         instance.traced, instance.light = traced and not light, light
         if light:
             instance.casts_shadow = False
+        if sites is not None:
+            from .schema import SITES, validate
+            validate(sites,SITES,"sites")
+            instance.sites = sites
         instance.known_as = name
         if hasattr(mesh, "smoke"):
             instance.casts_shadow = instance.traced = False
@@ -401,7 +405,8 @@ class Stage:
 
     def measured(self,goal=None,physique="athlete",*,color="#355064",skin="#b67953",pos=(0,0,0),heading=0,name=None,ground=None):
         """A measured body in a smooth suit. Try wave, folded or a row like dict(hand_l=[.35,-.4,1.3]).
-        Give a list of rows with at in seconds. See describe goal and describe body. Ground takes x,y in local metres."""
+        Give a list of rows with at in seconds. Point a bent knee with knee_l=[1,-1,0].
+        See describe goal and describe body. Ground takes x,y in local metres."""
         import json
         from .body import fitted
         p = fitted(json.dumps(physique)).pose(self.t,do=goal,ground=ground)
@@ -412,6 +417,8 @@ class Stage:
     def person(self, pos=(0,0,0), *, color="#286776", heading=0, name=None,
                seed=0, shadow=True, tag=0, **settings):
         """Generate one articulated adult. 1.75 m tall, feet at pos, facing -Y. Heading 90 faces +X. Walk and run travel unless in_place=True.
+        Try do=["walk to the stool","sit","drink from the cup","stand up","wave"] after adding the named props.
+        With do, give physique as in describe body. See describe verb for the rows and describe verb drink for one.
         Give head=45 or head=dict(like=45,wish=dict(jaw=1.5)) to use a measured head with the same speech keys."""
         from .person import Person, rig
         from .schema import PERSON, SEED, validate, check_performance, Problem
@@ -424,6 +431,12 @@ class Stage:
         validate(settings, PERSON, "person")
         check_performance(settings,self.duration,"person")
         validate(seed, SEED, "seed")
+        if "do" in settings:
+            from .act import perform
+            mesh = perform(self.t,settings,seed,color,pos,heading,dict(zip(self.meshes,self.scene.objects)))
+            one = self.add(mesh,name=name,shadow=shadow,tag=tag)
+            one.joints,one.grasps = mesh.joints,mesh.grasps
+            return one
         holds = {}
         if settings.get("grasp"):
             from .schema import check_grasps

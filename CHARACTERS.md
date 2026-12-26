@@ -4,6 +4,22 @@ Ashen generates a clothed adult figure, a joint pose and Metal surface detail on
 
 [Walking scene](examples/person.json) · [Walk to a bench](examples/arrival.json) · [Point and open a hand](examples/gesture.request.json) · [Close-up](examples/afterglow.py) · [Tracking shot](examples/crossing.py) · [Export settings](STUDIO.md#output)
 
+## Deeds
+
+Name the props first, as in [Interval](examples/interval.py). Give a person the list. In JSON put the same list in `objects.hero.person.do`.
+
+```python
+s.person(do=["walk to the stool","sit","drink from the cup","stand up","wave"])
+s.person(do=[{"like":"drink","thing":"cup","hand":"right","by":3.5}])
+s.person(verbs={"vow":{"reach_r":[.24,-.41,-.08],"fingers_r":[.9,0,.43],"lean":7}}, do=["slowly vow"])
+```
+
+Run `./run.sh agent describe verb` for the rows or `describe verb drink` for one to paste. Try “in a hurry”, “tired” or “angry”. `by` is a finish time in the shot. `seconds` sets the length. For a sequence inside a deed give `beats` with `at` in seconds from its start and [body goals](#measured-bodies). Use `touch=1` to reach the grip, `grasp=1` to curl, `carry=1` to lift, `sip=1` to bring the rim to the mouth, `tilt` or `swing` in degrees. End with the original position to set it back. A release uses `velocity` in local metres per second and stops at floor height.
+
+The mesh gives a flat seat, rim and grip. Override with `sites` on the object or in `s.add`. Give local XYZ points for `seat`, `opening`, `hold`, `hold_l`, `hold_r`, `hinge` or a point of your own named by `site`. Give `radius` for the grip, `rim` for the opening, `kg` to suggest two hands and `rungs` for a ladder from low to high. For “dance in hold” give both people the same `meet` point in world metres. For a shared lift use “move” then “help” with a pair of named `handles` each.
+
+With `do` the person wears the smooth suit. Give `physique` and `head` for the build and face. Keep props within reach and leave the route clear. Inspect `framing.hero.deed`, `joints` and `grasps`. A held wrist can still miss the surface with a finger. `pads_mm` gives the nearest signed distance from each fingertip to the prop triangles, thumb first. Negative means inside.
+
 ## Measured bodies
 
 Try `s.measured("wave")` or put `{"shape":"measured","goal":"wave"}` in objects. [A salute](examples/salute.json) goes from hands on hips to a wave. Run `./run.sh agent describe goal` for the rows or `describe goal.folded` to copy one. Change a field or write your own.
@@ -15,7 +31,7 @@ s.measured([{"at":0},{"at":1,"hand_l":[.34,-.35,1.34],"gaze":[.4,-.8,1.4]}], pos
 
 Use local metres before placing the person. Give `hand_l` the left wrist, `foot_r` the floor under the right ankle, `seat` the top of the chair and `to` the whole person's place on the ground. Write each pose in full at its second. For a path give `to` at each key, or use `route=[{"walk":1},{"stairs":4}]`. Draw the steps and chair separately. In Python `ground(x,y)` can give the height under each foot.
 
-`reach_l` goes from the shoulder in arm lengths. `elbow_l`, `fingers_l` and `edge_l` point the elbow, the hand and the index side of the hand. Give `hold_l` a ball as `{"center":[0.23,-0.49,1.23],"radius":0.044}`, add box half sizes with `half`, or pass a Python function taking rows of XYZ and returning signed distances, negative inside. Place the wrist beside the prop. The fingers stop as the pads meet it. `grip_l=[.8,0,1,1,1]` leaves the index straight. Check both sides for gaps and clipping.
+`reach_l` goes from the shoulder in arm lengths. `knee_l`, `elbow_l`, `fingers_l` and `edge_l` point the knee, the elbow, the hand and the index side of the hand. Give `hold_l` a ball as `{"center":[0.23,-0.49,1.23],"radius":0.044}`, add box half sizes with `half`, or pass a Python function taking rows of XYZ and returning signed distances, negative inside. Place the wrist beside the prop. The fingers stop as the pads meet it. `grip_l=[.8,0,1,1,1]` leaves the index straight. Check both sides for gaps and clipping.
 
 For the mesh itself use `from studio.body import body`, then `b = body("athlete", head=True)` and `b.pose(t, do="dance").draw(s)`. See [four walkers](examples/body.py) and `describe body` for fields and bones. Try `legs=[[0,.24]]` in the physique for another leg with its foot 24 cm behind.
 

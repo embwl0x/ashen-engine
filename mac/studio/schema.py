@@ -279,11 +279,24 @@ HOLD = record(dict(center=XYZ,half=XYZ,radius={"type":"number","minimum":0}),"ce
 GOAL = record(dict(like=WORD,route=series(PERSON["properties"]["route"]["items"],1),period={"type":"number","exclusiveMinimum":0},
                    lap=UNIT,run=UNIT,tired=UNIT,limp=UNIT,seat=XYZ,to=XYZ,gaze=XYZ,
                    **dict.fromkeys("at travel turn heading lean drop sway beat wave".split(),{"type":"number"}),
-                   **{f+"_"+s:XYZ for f in "hand reach foot elbow fingers edge".split() for s in "lr"},
+                   **{f+"_"+s:XYZ for f in "hand reach foot elbow knee fingers edge".split() for s in "lr"},
                    **{"hold_"+s:HOLD for s in "lr"},
                    **{"grip_"+s:either("Name or five curls from thumb to little finger",WORD,array(UNIT,5,5)) for s in "lr"}))
 BEATS = series({**GOAL,"required":["at"]},1)
 INTENT = either("Try describe goal wave. Give a name, a goal or rows at increasing seconds. Hand, foot, seat, gaze and to in metres. Reach from shoulder in arm lengths.",WORD,record({**GOAL["properties"],"beats":BEATS}),BEATS)
+
+CONTACT = dict(join_l=XYZ,join_r=XYZ,**dict.fromkeys("touch grasp sip tilt swing carry lift turns bob offer".split(),{"type":"number"}))
+ROUTE_STEP = either("Give a walk in metres, turn in degrees, wait in seconds or stairs with tread and rise",
+                    *(record({key:{"type":"number"}},key) for key in ("walk","turn","wait")),
+                    record(dict(stairs={"type":"integer"},rise={"type":"number"},tread={"type":"number"}),"stairs"))
+DEED = record(dict(GOAL["properties"],**CONTACT,route=series(ROUTE_STEP,1),
+                   release={"type":"number","exclusiveMinimum":0},velocity=XYZ,flight={"type":"number","exclusiveMinimum":0},land=XYZ,rungs={"type":"boolean"},transport={"type":"boolean"},handles=array(WORD,2,2),meet=XYZ,thing=WORD,site=WORD,hand=choice("left","right","both"),sitting={"type":"boolean"},
+                   approach={"type":"number"},by={"type":"number"},seconds={"type":"number","exclusiveMinimum":0},
+                   speed={"type":"number","exclusiveMinimum":0},beats=series(record(GOAL["properties"]|CONTACT,"at"),1)))
+PERSON["properties"].update(verbs={"type":"object","additionalProperties":DEED},do=series(either("Try drink from the cup or describe verb",WORD,DEED),1),
+                            physique=either("Try athlete or a row from describe body",WORD,PHYSIQUE))
+SITES = record(dict(rungs=series(XYZ,1),seat=XYZ,opening=XYZ,hinge=XYZ,hold=XYZ,hold_l=XYZ,hold_r=XYZ,kg={"type":"number"},radius=METRES,rim=METRES))
+SITES["additionalProperties"] = XYZ
 
 XY = array(number(-10000,10000),2,2)
 OUTLINE = series(XY,3)
@@ -483,7 +496,7 @@ OBJECT = {"land":LAND,**TRANSFORM, **PLANT, "ground":GROUND, "cover":COVER, "mat
                              record({"cues":array(number(.001,60),1,128)},"cues")],
                     "description":"Land the pieces from the ground up. Give the last second, {from, to, beat} in seconds and beats per minute, or {cues: [0.5, 1, 1.5]} for exact landing times."},
           "physique":either("Try athlete or a row from describe body",WORD,PHYSIQUE),"goal":INTENT,
-          "person": PERSON, **dynamics.FIELDS(array,number,record,ID)}
+          "person": PERSON, "sites": SITES, **dynamics.FIELDS(array,number,record,ID)}
 SCATTERED = ("crowd","sparks","city","reeds","dust","smoke","spray")
 USED_BY = {"land":("land",),**dict.fromkeys(ATTACH, ("building",)),**dict.fromkeys(PLANT, ("plant",)), "tube": ("ring",), "count": SCATTERED, "seed": ("land","plant","terrain","person","building",*SCATTERED),
            "physique":("measured",),"goal":("measured",),"person": ("person",), "sculpture": ("sculpture",), "figure": ("figure",), "lit": ("figure",),
