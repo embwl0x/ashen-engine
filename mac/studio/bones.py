@@ -5,6 +5,7 @@ one that grows on nothing is the trunk. Every point of a body follows the bones 
 skin, clothes, hair, horns and eyes all move by the same rule."""
 from concurrent.futures import ThreadPoolExecutor
 from copy import copy
+from functools import partial
 from hashlib import sha256
 import json
 
@@ -16,6 +17,7 @@ from scipy.sparse.csgraph import connected_components
 from scipy.spatial.transform import Rotation
 
 from ashen_core import Mesh
+from .crew import each
 from .moves import Mover, steered
 from .sculpt import rotate
 
@@ -203,6 +205,30 @@ def blown(wind, t):
 
 
 # ---- which bones move which points --------------------------------------------------------
+def spreads(start, ups, limbs, own, axes, places, label, flow, inside, rounds, reach, b):
+    """How far the hold of bone b runs through the flesh round it: the box it stays in and how strong it is there."""
+    limb = int(np.searchsorted(start, b, "right")-1); kin = {limb}; up = limb
+    for _ in range(2):
+        up = ups[up] if up >= 0 else -1
+        if up >= 0: kin.add(up)
+    for i in own:
+        j = ups[i]
+        if j == limb or j >= 0 and ups[j] == limb: kin.add(int(i))
+    at = np.argwhere(places == b); a, z = np.maximum(at.min(0)-reach, 0), np.minimum(at.max(0)+reach+1, places.shape); box = tuple(slice(i, j) for i, j in zip(a, z))
+    open_ = np.isin(label[box], [k for k, i in enumerate(own) if int(i) in kin]); l = limbs[limb]
+    if l.on: q = np.stack(np.meshgrid(*(axes[k][a[k]:z[k]] for k in range(3)), indexing="ij"), -1); open_ |= inside[box] & (np.linalg.norm(q-l.joints[0], axis=-1) < 2*l.reach)
+    ends = [np.flatnonzero(open_.any(k))[[0, -1]] for k in ((1, 2), (0, 2), (0, 1))]; tight = tuple(slice(i, j+1) for i, j in ends); open_ = open_[tight]      # nothing gets out of what is open
+    box = tuple(slice(b.start+t.start, b.start+t.stop) for b, t in zip(box, tight)); w = (places[box] == b).astype("f4"); f = flow[box]*open_; line = w.ravel(); add = np.empty_like(line); ties = []
+    for k in range(3):                                          # what crosses from one cell to the next, only through flesh. All cells lie in one line, and nothing crosses at the end of a row
+        i, j = [slice(None)]*3, [slice(None)]*3; i[k], j[k] = slice(1, None), slice(None, -1); i, j = tuple(i), tuple(j); g = np.zeros_like(w); g[j] = np.minimum(f[i], f[j])*(open_[i] & open_[j])
+        d = w.strides[k]//4; ties.append((line[d:], line[:-d], add[d:], add[:-d], g.ravel()[:-d], np.empty(len(line)-d, "f4")))
+    for _ in range(rounds):                                     # there are hundreds, so they share their arrays
+        add[:] = 0
+        for wi, wj, ai, aj, g, q in ties: np.subtract(wi, wj, q); np.multiply(q, g, q); np.add(aj, q, aj); np.subtract(ai, q, ai)
+        line += add
+    return box, w
+
+
 class Binding:
     """How much of every bone there is at every place in and around a body.
 
@@ -226,34 +252,16 @@ class Binding:
         s = self.s; mid = np.round(lo/h)*h; n = np.ceil((hi-mid)/h).astype(int)+1; axes = [mid[k]+h*np.arange(n[k]) for k in range(3)]; grid = np.stack(np.meshgrid(*axes, indexing="ij"), -1).reshape(-1, 3).astype("f4")
         d = solid(grid, 3*h).reshape(n); inside = d < 0; inside |= (d < .87*h) & ~binary_dilation(inside)       # a sheet thinner than the grid still counts
         P = grid[inside.ravel()]; far = np.empty((len(own), len(P)), "f4"); along = np.empty_like(far)
-        def one(k): far[k], along[k] = s.limbs[own[k]].near(P)
-        list(POOL.map(one, range(len(own)))); who = far.argmin(0); u = along[who, np.arange(len(P))]; own = np.array(own); count = np.array([max(1, len(s.limbs[i].joints)-1) for i in own])
+        for k in range(len(own)): far[k], along[k] = s.limbs[own[k]].near(P)
+        who = far.argmin(0); u = along[who, np.arange(len(P))]; own = np.array(own); count = np.array([max(1, len(s.limbs[i].joints)-1) for i in own])
         bone = s.start[own[who]]+np.minimum(np.floor(u).astype(int), count[who]-1); wide = np.array([np.interp(u[who == k], np.arange(len(s.limbs[i].wide))/SPAN, s.limbs[i].wide).astype("f4") if (who == k).any() else 0 for k, i in enumerate(own)], object); r = np.empty(len(P), "f4")
         for k in range(len(own)): r[who == k] = wide[k]
         spread = np.zeros(n, "f4"); spread[inside] = np.clip(.52*r*np.array([min(1, s.limbs[i].flat*1.1) for i in own])[who], .8*h, None); rounds = int(np.clip(np.ceil(3.2*(spread.max()/h)**2), 6, 260)); flow = np.minimum(spread**2/(2*h*h*rounds), .166).astype("f4")
         label = np.full(n, -1); label[inside] = who; names = np.unique(bone); out = {}
         places = np.full(n, -1); places[inside] = bone; index = distance_transform_edt(~inside, return_distances=False, return_indices=True)
 
-        def spreads(b):
-            limb = int(np.searchsorted(s.start, b, "right")-1); kin = {limb}; up = limb
-            for _ in range(2):
-                up = s.up[up] if up >= 0 else -1
-                if up >= 0: kin.add(up)
-            for i in own:
-                j = s.up[i]
-                if j == limb or j >= 0 and s.up[j] == limb: kin.add(int(i))
-            at = np.argwhere(places == b); reach = int(3.2*spread.max()/h)+2; a, z = np.maximum(at.min(0)-reach, 0), np.minimum(at.max(0)+reach+1, n); box = tuple(slice(i, j) for i, j in zip(a, z))
-            open_ = np.isin(label[box], [k for k, i in enumerate(own) if int(i) in kin]); l = s.limbs[limb]
-            if l.on: q = np.stack(np.meshgrid(*(axes[k][a[k]:z[k]] for k in range(3)), indexing="ij"), -1); open_ |= inside[box] & (np.linalg.norm(q-l.joints[0], axis=-1) < 2*l.reach)
-            w = (places[box] == b).astype("f4"); f = flow[box]*open_; ties = []
-            for k in range(3):                                          # what crosses from one cell to the next, only through flesh
-                i, j = [slice(None)]*3, [slice(None)]*3; i[k], j[k] = slice(1, None), slice(None, -1); i, j = tuple(i), tuple(j); ties.append((i, j, np.minimum(f[i], f[j])*(open_[i] & open_[j])))
-            for _ in range(rounds):
-                add = np.zeros_like(w)
-                for i, j, g in ties: q = g*(w[i]-w[j]); add[j] += q; add[i] -= q
-                w += add
-            return b, box, w
-        for b, box, w in POOL.map(spreads, names): full = np.zeros(n, "f4"); full[box] = w; out[int(b)] = full
+        reach = int(3.2*spread.max()/h)+2; alike = partial(spreads, s.start, s.up, s.limbs, own, axes, places, label, flow, inside, rounds, reach)
+        for b, (box, w) in zip(names, each(alike, names)): full = np.zeros(n, "f4"); full[box] = w; out[int(b)] = full
         total = np.maximum(sum(out.values()), 1e-6); soft = ~inside
 
         def beyond(b): w = (out[b]/total)[tuple(index)]; g = gaussian_filter(w, 1.); return b, np.where(soft, g, w).astype("f4")      # cloth and hair outside follow the flesh nearest to them
