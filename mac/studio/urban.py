@@ -230,7 +230,14 @@ def house(b,r,s,xy=(0,0),turn=0,z=0):
     pixel = max(.001,(np.linalg.norm(np.subtract(eye,(*xy,z)))-max(w,d))*scale)
     a = np.array([np.cos(turn),np.sin(turn)])
     axes = np.array([a,[-a[1],a[0]]])
-    p = outline(s["footprint"]) if "footprint" in s else ring(s["curve"],.5,-np.pi/2)*[w,d] if s.get("curve") else np.roll(rect(w,d),1,0)
+    wing = s.get("wings",0)
+    if "footprint" in s: p = outline(s["footprint"])
+    elif s.get("curve"): p = ring(s["curve"],.5,-np.pi/2)*[w,d]
+    elif 0<wing<.5 and sum(floors(s["storeys"]))>21:
+        a = 1-2*wing
+        flank = np.array([[1,-1],[1,-a],[.72,-a],[.72,a],[1,a],[1,1]])
+        p = np.roll(np.vstack((flank,-flank)),1,0)*[w/2,d/2]
+    else: p = np.roll(rect(w,d),1,0)
     p = p@axes
     court = s.get("court")
     inside = outline(court)@axes if isinstance(court,list) else p*float(court or 0)
@@ -685,19 +692,19 @@ TOWNS["city"]["style"] = "skyline"
 
 def design(style,r,height=None,span=None):
     s = row(STYLES,style)
+    h = height or s.get("height") or 14
     for tier in s.get("tiers",[]):
-        h = height or s.get("height") or 14
         if "below" not in tier or h<tier["below"] or h/(span or s.get("width",8))<tier.get("slim",0):
             s = {**row(STYLES,r.choice(tier["styles"])),**s}
             break
-    if "storeys" not in s and s.get("crowns") and (height or s.get("height") or 0)>42: s = {**r.choice(s["crowns"]),**s}
+    if "storeys" not in s and s.get("crowns") and h>42: s = {**r.choice(s["crowns"]),**s}
     if "front" in s or s.get("shops"):
         front = {**FRONT,**s.get("front",{})}
         bay,floor = front["bay"],front["floor"]
         wide,up = front["opening"]
         if min(bay,floor)<=0 or min(wide,up)<0 or max(wide,up)>1:
             raise ValueError("Give front positive bay and floor in metres and opening shares from 0 to 1")
-        h = height or s.get("height") or 14
+        given = s.keys()
         shop = s.get("shops",True)
         n = max(1,round((h-4.7*shop)/floor))
         sill = (1-up)/2
@@ -705,15 +712,16 @@ def design(style,r,height=None,span=None):
         if front["sills"]: boards += [[0,.055,t,wide+.11,.24,.042] for t in (sill-.021,1-sill+.021)]
         parts = (["shop","shade","display","shelf","cable","repair"] if shop else [])+[dict(cut=[wide,sill,1-sill],boards=boards)]*bool(wide*up)+["cornice","pipe","cooler"]
         if s.get("piers") or s.get("fins"): parts.append(dict(like="column",rhythm=max(1,round(s.get("piers",bay)/bay))))
-        if s.get("braces"): parts.append("brace")
+        if s.get("braces"): parts.append(dict(like="brace",rhythm=s["braces"]))
         s = dict(dict(bay=bay,parts=parts,roof="flat",rise=.57,eaves=.16,lay=[],chimney=0,
                       storeys=[4.7]*shop+[floor]*n,tiles="concrete",cap=SLATE,frame="wood",trim="#5c5046",
                       courses=[.31,.11] if front["small"] else [.93,.44],**s.get("fill",{})),**s)
         if s.get("spire"): s.update(roof="spire",rise=h*s["spire"],setbacks={str(int(n*.5)):.83,str(int(n*.8)):.67})
         if s.get("sides"): s["curve"] = s["sides"]
         if span: s.update(width=span,depth=span*s.get("fins",1))
-        if s.get("terrace") and h<=21 and "roof" not in row(STYLES,style):
+        if s.get("terrace") and h<=21 and "roof" not in given:
             s.update(roof=[[0,1],[1,.93,float(r.uniform(.34,.81))]],rise=2.3,lay=[.32,.2],chimney=.74,tiles="rock")
+            if "bay" not in given: s["bay"] = s["terrace"]/max(1,round(s["terrace"]/bay))
     s = {**HOME,**s}
     if height or s.get("height"):
         h = height or s["height"]
