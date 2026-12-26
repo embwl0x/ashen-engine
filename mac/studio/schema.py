@@ -219,15 +219,15 @@ CLIP = {"anyOf":[{"type":"string"}, array(record({"clip":{"type":"string"}, "fro
 LETTERING = {
     "text": {"type":"string", "description":"What a text object says, in solid letters that stand on position and face -y. \\n starts a line. Set font, size, depth, bevel, align, spacing and line beside it. The material colours it."},
     "font": {"type":"string", "description":"Any font on this computer by its name, such as Didot Bold, Futura or SF Pro Heavy. Default Helvetica Neue Bold. Another font steps in for letters it does not have."},
-    "size": {**number(.001,1000), "description":"Height of a capital letter in metres (1), or width of a city (144 to 1000, default 720)."},
+    "size": {**number(.001,1000), "description":"Height of a capital letter in metres (1), or width of a city (default 720)."},
     "bevel": {**number(0,20), "description":"How far the front edge is rounded, as a share of size. Default 0.012."},
     "align": {**choice("left","center","right"), "description":"Which part of each line stands at position. Default center."},
     "spacing": {**number(-1,20), "description":"Extra room between letters, as a share of size."},
     "line": {**number(.1,20), "description":"From one line down to the next, in font sizes. Default 1.25."}}
 PANEL = {
     "picture": {"type":"string", "description":"Path of the PNG, JPEG, MP4 or MOV that a picture object shows. A movie plays from its start, again and again. It stands on position and faces -y. Set width, height, corner, depth and glow beside it. It keeps its own colours and takes roughness and metallic from the material. Give paths on the command line. MCP and agent call can draw a revision that was saved there."},
-    "width": {**number(.0001,10000), "description":"Metres. Default 1. For a building 8 to 100, default 30."},
-    "height": {**number(.0001,10000), "description":"Metres. For a plant, metres to its top. Leave out to keep the shape of a picture. For a city, skyline height from 12 to 500, default 190. For a building 12 to 500, default 120."},
+    "width": {**number(.0001,10000), "description":"Metres. Default 1. For a building the style gives the default."},
+    "height": {**number(.0001,10000), "description":"Metres. For a plant, metres to its top. Leave out to keep the shape of a picture. For a city, skyline height (190). For a building, scale the storeys and roof together."},
     "corner": {**number(0,5000), "description":"Radius of rounded corners in metres."},
     "glow": {**number(0,100), "description":"Light from a plant. For pictures 0 is a print, lit by the scene. 1 is a screen about as bright as the picture itself. Can be animated. Choose gi for its light to fall on the room."}}
 WAY = {"step": {**XYZ,"description":"Metres [x, y, z] from one to the next."},
@@ -242,10 +242,43 @@ WAY = record({**WAY, "step": {**XYZ,"description":"Metres [x, y, z] it moves on 
               "along": {**WAY["along"],"description":"Points it passes at an even pace, from where it is to the last one. An object turns its front, -y, to the way ahead."},
               "around": {"anyOf":[XYZ,{"type":"string"}],"description":"Go round the upright line through a point, or round an object by name while it moves, such as hero or hero.head."},
               "follow": {"type":"string","description":"Go wherever this object goes, at the distance there was at the key before. Also a part of somebody, such as hero.head."}})
-STYLE = choice("brick","stone","glass")
-DISTRICT = choice("park","square","empty","houses","offices","towers")
-BLOCK = {"anyOf":[DISTRICT,record(dict(kind=DISTRICT,height=number(12,500),style=STYLE,color=MATERIAL["color"],seed=SEED))],
-         "description":"Use park, square, empty, houses, offices, towers or fields kind, height, style, color, seed."}
+WORD = {"type":"string"}
+METRES = number(.0001,10000)
+def series(item,least=0):
+    return {"type":"array","items":item,"minItems":least}
+
+
+def either(about,*specs):
+    return {"anyOf":list(specs),"description":about}
+
+
+XY = array(number(-10000,10000),2,2)
+OUTLINE = series(XY,3)
+BAY = either("A part or scene object by name, or change a part with like.",WORD,
+             record(dict(opening={"type":"boolean"},entry={"type":"boolean"},like=WORD,object=WORD,size=METRES,out=number(-10000,10000),up=number(-10000,10000),
+                         side=SEED,storey=SEED,at=either("Bay number or middle",WORD,SEED),chance=UNIT,
+                         color=HEX,made=MATERIAL["made"],rhythm=number(1,2147483647,"integer"),boards=series(array({},6,8)))))
+STYLE = either("A building name or fields. Try describe building timber.",WORD,
+    record(dict(like=WORD,footprint=OUTLINE,court=either("Share of width or an outline",UNIT,OUTLINE),
+                curve=number(3,2147483647,"integer"),setbacks={"type":"object","additionalProperties":METRES},
+                storeys=either("A count or heights from the ground up",number(1,2147483647,"integer"),series(METRES,1)),
+                width=METRES,depth=METRES,height=METRES,bay=METRES,lift=number(0,10000),parts=series(BAY),
+                roof=either("Name or [height,radius,depth] points in shares",WORD,series(array(number(-10000,10000),2,3),2)),
+                eaves=number(0,10000),rise=number(0,10000),color=HEX,trim=HEX,door=HEX,cap=HEX,awning=HEX,
+                wall={},frame={},tiles={},age=UNIT,broken=UNIT,grown=UNIT,abandoned=UNIT,
+                shops={"type":"boolean"},fill=record(dict(wall={},color=HEX)),
+                front=record(dict(bay=METRES,floor=METRES,opening=array(UNIT,2,2),sills={"type":"boolean"},
+                                  mirror={"type":"boolean"},small={"type":"boolean"})),terrace=METRES,piers=METRES,wings=UNIT,crowns=series({"type":"object"}))))
+BLOCK = either("A district or fields for just this address.",WORD,
+               record(dict(kind=WORD,like=WORD,style=STYLE,color=HEX,seed=SEED,height=METRES,name=WORD,
+                           plots=SEED,paving=HEX,lawn={"type":"boolean"})))
+STREET = series(array(number(-10000,10000),2,3),2)
+TOWN = either("A settlement name or fields. Try describe town village.",WORD,
+              record(dict(grid={"type":"boolean"},like=WORD,style=either("One style or a mix",STYLE,series(STYLE,1)),size=METRES,height=METRES,
+                          streets={"type":"object","additionalProperties":STREET},rows=SEED,radial=SEED,winding=number(0,10000),
+                          width=METRES,spacing=METRES,kerb=number(0,1000),paving=HEX,ground=WORD,trees={},lamps={"type":"boolean"},
+                          trams={"type":"boolean"},canal={"type":"boolean"},sides=series(number(-1,1,"integer")),
+                          colors=series(HEX,1),variation=UNIT,plots=SEED,terrace=number(-10000,10000))))
 ACT = {"type":"string","pattern":".+","description":"A move, or a clip name for a model."}
 ACTS = {"anyOf":[ACT,array(ACT,1,32)],"description":"One crowd action or a list to mix."}
 ACTOR = {"anyOf":[number(0,23,"integer"),{"type":"string","pattern":r"^[a-z0-9][a-z0-9_-]{0,39}$"},
@@ -287,10 +320,11 @@ CROWD = {
     "cast": {**array(ACTOR,1,32),"description":"Omit for 24 sculpted adults. Mix numbers 0 to 23, person settings and names of sculptures or models. Try [0,6,17] for a bag, phone and backpack."}}
 CHANGE = record({"who":WHO,"position":SPOT,"heading":number(-3600,3600),"do":ACT,"cast":ACTOR,"toward":CROWD["toward"]})
 CITY = {
+    "town":TOWN,
     "people": {**number(0,2),"description":"People on the pavement, from 0 to 2. Default 1."},
-    "blocks": {**mapping(BLOCK,144,r"^-?[0-6],-?[0-6]$"),"description":'Changes by column,row from the centre. East and north are positive. Skip zero unless square is true. Try {"1,1":"park","-1,1":{"kind":"houses","style":"brick"}}.'},
-    "size": {**number(144,1000),"description":"Width of the city in metres. Default 720."},
-    "height": {**number(12,500),"description":"Height of the skyline in metres. Default 190."},
+    "blocks": {"type":"object","additionalProperties":BLOCK,"description":'Changes by column,row from the centre. East and north are positive. Skip zero unless square is true. Try {"1,1":"park","-1,1":{"kind":"houses","style":"brick"}}.'},
+    "size": {**METRES,"description":"Width of the city in metres. Default 720."},
+    "height": {**METRES,"description":"Height of the skyline in metres. Default 190."},
     "traffic": {"anyOf":[number(0,2),{"type":"boolean"}],"description":"Moving cars and buses, from 0 for empty streets to 2 for rush hour. Default 1."},
     "wet": {"type":"boolean","description":"Reflect the city in wet asphalt."},
     "snow": {"type":"boolean","description":"Snow on roofs and pavements, tracks on wet streets."},
@@ -327,7 +361,7 @@ OBJECT = {**TRANSFORM, **PLANT, "cover":COVER, "material": {"type": "string", "p
           "lit": {"type":"boolean", "description":"Light a figure with the scene instead of showing the picture's own light."},
           "style": STYLE, "color": MATERIAL["color"], "kind": choice(*KINDS,*MOTORS),
           **LETTERING, **PANEL, **{k:v for k,v in CITY.items() if k not in ("size","height")},
-          "depth": {**number(0,100), "description":"For text a share of size, default 0.12. For a picture metres, default 0.004. For a building 8 to 100 metres, default 26."},
+          "depth": {**number(0,100), "description":"For text a share of size, default 0.12. For a picture metres, default 0.004. For a building the style gives the default."},
           "break": {"anyOf":[number(0,60),record({"at":number(0,60),"hit":XYZ},"at")],
                     "description":"Break a solid, text, closed model, copies or group at a second, or {at, hit} with the point of impact in world metres."},
           "build": {"anyOf":[number(.001,60),record({"from":number(0,60),"to":number(.001,60),"beat":number(1,600)},"to"),
