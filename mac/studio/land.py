@@ -188,10 +188,14 @@ def survey(key,seed,n,center,fn,picture):
     stream = None
     if r["rivers"]>0:
         from ashen_core import Mesh
+        from scipy.ndimage import minimum_filter
         # Cut a bed below the overflow. On either bank tuck the water back into the rock.
         flow,spill = drain(z)
-        river = gaussian_filter(np.clip(flow-np.log(r["rivers"])+.5,0,1),.83)
-        water = np.where(spill>z+.01,spill,z-.045*pitch)
+        river = gaussian_filter(np.clip(flow-np.log(r["rivers"])+.5,0,1),1.42)
+        # Continue the lake level under the first dry triangle or the edge follows its teeth.
+        pools = spill>z+.01
+        shore = minimum_filter(np.where(pools,spill,np.inf),3)
+        water = np.where(pools,spill,np.minimum(shore,z-.031*pitch))
         z -= .19*pitch*river
         flood = (water>z+.001)&(water>(sea if sea is not None else -np.inf))
         faces = indices(len(z),len(z)).reshape(-1,3)

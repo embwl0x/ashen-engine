@@ -593,7 +593,10 @@ def surface(ground,layer,eye,detail,weather,water,sun,seed):
     if farm:
         from scipy.spatial import cKDTree
         if hasattr(m,"reserve"): reserve = cKDTree(m.reserve@ground.transform[:2,:2].T+ground.position[:2])
+        # At low sun a faceted slope reads as a quilt of tiny fields across a single crop.
+        _,corner = np.unique(q[:,0]+1j*q[:,1],return_inverse=True)
         n = norm(np.cross(q[1::3]-q[::3],q[2::3]-q[::3])).repeat(3,0)
+        n = norm(xyz(*(np.bincount(corner,a) for a in n.T)))[corner]
         plot,edge,wild,soil,gap,across = parcels(q,n,layer,sun,water,seed,reserve)
         row_width = layer.get("furrow",FARM["furrow"])
         ridge = .5+.5*np.cos(6.283185*across/row_width)
@@ -604,6 +607,7 @@ def surface(ground,layer,eye,detail,weather,water,sun,seed):
     mat = Surface(layer.get("color","#ffffff"),made=layer.get("made","earth"),top="snow" if weather["snow"] else None)
     # Each piece gives back its share of the ground colour as it shrinks below the sampling pitch.
     normal = norm(np.cross(b-a,c-a)).repeat(3,0)
+    if farm: normal = norm(normal+(n-normal)*np.clip(d[:,None]*.006,0,1))
     wet = np.clip(weather["wet"]+.77-level,0,1)
     if water is not None: wet = np.maximum(wet,np.clip(1.1-3*(q[:,2]-water),0,1))
     tint,cover,width,total = np.zeros_like(q),np.zeros_like(level),0.,0.
@@ -632,6 +636,7 @@ def surface(ground,layer,eye,detail,weather,water,sun,seed):
         crops = np.array([pigment(c) for c in layer.get("crops",FARM["crops"])])
         if not len(crops): raise ValueError("Give crops at least one hex colour, such as #708038")
         crop = crops[(plot*len(crops)).astype(int)]*(.76+.42*plot[:,None])
+        crop += (crops.mean(0)-crop)*(.64*np.clip(d[:,None]/1300,0,1))
         crop += (pigment("#81502a")-crop)*(.64*weather["turn"]+.27*(1-weather["bud"]))
         heath = pigment("#445529")+(pigment("#675e4b")-pigment("#445529"))*np.clip((.92-n[:,2:])*4,0,1)
         paint[:,:3] = crop+(heath-crop)*wild[:,None]
