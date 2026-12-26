@@ -927,12 +927,12 @@ RIGS = dict(
         marks=[dict(color="#1c1210",on=["fore","hind"],below=.56,soft=.7),dict(color="#2a1a14",near=[0,-1.67,1.4,.17],soft=.8)],
         form=[# the hollow over the eye, the brow, the round plate of the jaw and the ridge under it
               dict(path=[[.1,-1.355,1.905],[.108,-1.40,1.885]],radius=.048,rise=-.018),dict(path=[[.135,-1.39,1.76],[.115,-1.49,1.665]],radius=.038,rise=.008),
-              dict(path=[[.115,-1.27,1.70]],radius=.15,rise=.024,flat=.6),dict(path=[[.11,-1.22,1.56],[.1,-1.34,1.56],[.075,-1.47,1.52]],radius=.075,rise=-.008),
+              dict(path=[[.115,-1.27,1.70]],radius=.15,rise=.022,flat=.4),dict(path=[[.11,-1.22,1.56],[.1,-1.34,1.56],[.075,-1.47,1.52]],radius=.075,rise=-.008),
               # the long straight bone of the nose and the flat beside it
               dict(path=[[0,-1.38,1.89],[0,-1.60,1.55]],radius=.05,rise=.008),dict(path=[[.08,-1.47,1.68],[.065,-1.57,1.55]],radius=.05,rise=-.01),
               # a long nostril that flares, lips without a rim, and a knob on the chin
               dict(path=[[.062,-1.668,1.445],[.082,-1.652,1.487],[.066,-1.612,1.515]],radius=.02,rise=-.016,color="#140b09"),
-              dict(path=[[.04,-1.685,1.47],[.092,-1.648,1.51],[.082,-1.60,1.528]],radius=.022,rise=.011),
+              dict(path=[[.04,-1.685,1.47],[.092,-1.648,1.51],[.082,-1.60,1.528]],radius=.03,rise=.008),
               dict(path=[[0,-1.625,1.365]],radius=.055,rise=.016),
               # windpipe and jugular furrow, and the shoulder blade's front edge
               dict(path=[[.09,-1.13,1.66],[.13,-.98,1.51],[.16,-.86,1.36]],radius=.055,rise=-.009),
@@ -943,17 +943,17 @@ RIGS = dict(
         trunk=dict(path=[[0,.96,1.27,.08],[0,.842,1.28,.27,.30],[0,.608,1.275,.325,.345],[0,.31,1.23,.285,.315],
                [0,.002,1.165,.315,.375],[0,-.38,1.175,.315,.43],[0,-.63,1.19,.27,.40],[0,-.82,1.18,.155,.258]],under=dict(chest=6.3)),
         neck=[[0,-.476,1.23,.215,.36],[0,-.735,1.405,.135,.33],[0,-.977,1.66,.098,.235],[0,-1.227,1.845,.08,.145]],
-        mane=dict(path=[[.015,-.48,1.62,.02],[.015,-.726,1.755,.03],[.015,-1.07,1.955,.028],[.01,-1.24,1.985,.018]],color="#140e0d",join=False,
+        mane=dict(path=[[.015,-.48,1.62,.02],[.015,-.726,1.755,.03],[.015,-1.07,1.955,.028],[.01,-1.19,1.975,.012]],color="#140e0d",join=False,
                   coat=dict(length=23,width=.28,count=14000,spread=.05,tuft=.45,curl=.05,lie=[1,.4,-1.3])),
-        forelock=dict(path=[[0,-1.215,1.985,.022],[0,-1.285,1.965,.016]],color="#140e0d",join=False,
-                      coat=dict(length=14,width=.22,count=2600,spread=.05,tuft=.6,lie=[.3,-.5,-1])),
+        forelock=dict(path=[[0,-1.205,1.995,.016],[0,-1.268,1.99,.012]],color="#140e0d",join=False,
+                      coat=dict(length=17,width=.3,count=2600,spread=0,tuft=.15,lie=[.02,-1,-.55])),
         head=dict(level=1,square=.55,under=dict(vein=dict(at=2,size=.6)),path=[[0,-1.102,1.877,.072],[0,-1.263,1.81,.122,.19],[0,-1.39,1.71,.108,.162],[0,-1.518,1.545,.074,.103],[0,-1.615,1.44,.075,.098],[0,-1.672,1.385,.055,.055]]),
         tail=dict(path=[[0,.9,1.42,.045],[0,1.02,1.35,.038],[0,1.11,1.15,.028],[0,1.15,.94,.012]],color="#1a1210",join=False,
                   coat=dict(length=64,width=.3,count=12000,spread=.05,tuft=.7,curl=.07,lie=[0,.14,-1]),swing=[8,15,4],lag=.31),
         **pair("ear",[[.07,-1.21,1.945,.042,.028],[.1,-1.213,2.03,.052,.022],[.092,-1.243,2.105,.004,.008]],cup=.85,open=[.3,-1,0],inner="#3b2117",swing=[5,0,7],lag=.2),
-        **pair("lip",[[.028,-1.708,1.388,.004],[.066,-1.668,1.382,.006],[.084,-1.625,1.386,.0045],[.088,-1.59,1.392,.002]],color="#2e1c16",mouth=True),
+        **pair("lip",[[.026,-1.70,1.388,.0025],[.066,-1.668,1.382,.006],[.084,-1.625,1.386,.0045],[.088,-1.59,1.392,.002]],color="#2e1c16",mouth=True),
         muzzle=dict(color="#452418",join=True,square=.75,path=[[0,-1.575,1.475,.082,.1],[0,-1.668,1.385,.066,.062]]),
-        **pair("eye",[[.095,-1.362,1.825,.036],[.128,-1.378,1.826,.027]],eye="#3a2112"),
+        **pair("eye",[[.095,-1.362,1.825,.036],[.128,-1.378,1.826,.031]],eye="#1c0e06"),
         **pair("fore",[[.135,-.618,1.25,.11,.21],[.172,-.565,.87,.085,.125],[.17,-.60,.46,.04,.054],[.168,-.59,.215,.034,.042],[.166,-.668,.095,.046]],
                       foot="hoof",swell=[.1,.04,-.16,0],under=dict(muscle=1,elbow=1,knee=2,cord=2,fetlock=3,vein=1)),
         **pair("hind",[[.155,.645,1.27,.15,.28],[.185,.47,.87,.105,.16],[.188,.755,.50,.043,.06],[.18,.725,.225,.037,.047],[.176,.642,.095,.047]],
@@ -1030,7 +1030,7 @@ UNDER = dict(
     fetlock=[dict(path=[[0,0,-.5]],radius=1.7,rise=.26,flat=.3),dict(path=[[.08,0,-1]],radius=1,hair=7)],
     muscle=[dict(path=[[.12,.65,.45],[.42,.6,.35]],radius=1.15,rise=.22),dict(path=[[.18,1,-.2],[.8,.85,-.05]],radius=.42,rise=-.08)],
     chest=[dict(path=[[0,.45,-.55],[.45,.4,-.85]],radius=.8,rise=.08,both=True),dict(path=[[-.6,0,-.7],[0,0,-.8],[.7,0,-.9]],radius=.32,rise=-.07)],
-    vein=[dict(path=[[.05,1,.35],[.15,1,.1],[.25,1,.3],[.4,1,.05],[.55,1,.2]],radius=.16,rise=.055),dict(path=[[.25,1,.3],[.36,.85,.55]],radius=.12,rise=.045)])
+    vein=[dict(path=[[.05,1,.32],[.2,1,.18],[.38,1,.16],[.55,1,.1]],radius=.15,rise=.035),dict(path=[[.2,1,.18],[.36,.85,.5]],radius=.11,rise=.028)])
 HOOF = dict(slope=50,heel=72)
 PADS = dict(sole=dict(toes=1,length=2,width=1.12),toes=dict(toes=4,length=1.55,width=1.2,nail=.25,pad=.74),
             hoof=dict(toes=1,width=1.5,wall=dict(HOOF),color="#2e2521"),claw=dict(toes=3,length=5,width=3.4,thick=.5,nail=1.6))

@@ -119,12 +119,18 @@ def pelt(p, no, tri, field, rows, px, seed=11):
     Lt, bt, whose = L[tri].mean(1), broad[tri].mean(1), own[tri[:, 0]]
     flat = bt >= .3; shows = Lt > np.where(flat, np.clip(5*px, .003, .008), np.clip(8*px, .0085, .012))      # shorter than that is only its sheen
     shows &= bt < .75                                                                     # and a scale lies too tight to stand off it
+    skinned, skin_ = np.unique(tri), None
+    for k in np.unique(whose[Lt >= .05]):
+        # Long hair rooted under another part's skin would come out through it as stray wires, so only what shows grows.
+        ids, other = np.flatnonzero((whose == k) & (Lt >= .05)), skinned[own[skinned] != k]
+        if not len(other): continue
+        c_ = (a[ids]+b[ids]+c[ids])/3; far, i = cKDTree(p[other]).query(c_); i = other[i]
+        shows[ids[(far < .09) & (((c_-p[i])*no[i]).sum(1) < -.001)]] = False
     fine = float(np.clip(1.4*px, .0004, .0018))
     groups = [(shows & (whose == k), count, width) for k, (count, width) in rows.items() if count]
     rest = shows & ~np.isin(whose, [k for k, (count, _) in rows.items() if count])
     widths = np.array([rows.get(k, (0, 0))[1] or 0 for k in range(int(own.max())+1)])
     groups += [(rest & ~flat, None, None), (rest & flat, None, None)]
-    skinned, skin_ = np.unique(tri), None
     for pick, count, width in groups:
         ids = np.flatnonzero(pick)
         if not len(ids): continue
