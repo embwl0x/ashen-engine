@@ -283,7 +283,7 @@ class Crowd:
             ids = pick+len(start)*lap[own] if self.lanes and not self.lanes[0][-1] else None
             group = Swarm(mesh,start[pick],turn[pick],self.size[own],shadow=shadow,traced=False,ids=ids,tag=tag,data=self.dyes[own])
             if dye: group.records[:,30] = -21
-            group.owner, group.known_as = name,f"{name}.batch{i}"
+            group.owner, group.known_as, group.who = name,f"{name}.batch{i}",pick
             out.append(group)
         if not city:
             main = out[0]

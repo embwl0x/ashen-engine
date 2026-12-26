@@ -131,14 +131,18 @@ def named(data, key, i):
     return ".".join(words)
 
 
-def describe(shot, calls, key, one, i, vertex, q, faces, near, start):
+def describe(shot, calls, key, one, i, vertex, q, faces, near, start, towns=()):
     data, mesh, mat = shot.data, one.mesh, one.material
     item = data.get("objects", {}).get(key, {})
     name = whole = named(data, key, i)
     info = {"letter":one.letter} if hasattr(one,"letter") else {}
     if calls is not None and hasattr(one, "records"):
-        info["copy"] = int(one.ids[i]) if one.ids is not None else i
-        name += "."+str(info["copy"])
+        if not hasattr(one,"who"):
+            info["copy"] = int(one.ids[i]) if one.ids is not None else i
+            name += "."+str(info["copy"])
+    crowd = hasattr(one,"who") and key not in towns
+    if crowd:                                          # crowd.12 is one person, for the lens and for except
+        name = whole = f"{key}.{one.who[i]}"
     if part := getattr(one, "part", None):
         name += "."+part
     if regions := getattr(mesh, "regions", None):
@@ -170,7 +174,11 @@ def describe(shot, calls, key, one, i, vertex, q, faces, near, start):
     elif hasattr(rest, "surface"):
         raw = rest.surface[vertex]
         kind = -round(float(raw[5]))
-        look = dict(linear_rgb=raw[:3].astype(float).round(5).tolist())
+        rgb = raw[:3]
+        if rgb[0] < 0 and hasattr(one,"who"):          # clothes that each one has in another colour
+            dye = int(one.records[i,32+int(-rgb[0]-1)])
+            rgb = np.array([dye>>16,dye>>8&255,dye&255])**2/65025*rgb[1]
+        look = dict(linear_rgb=rgb.astype(float).round(5).tolist())
         if getattr(rest,"hair",False): look["surface"] = "hair"
         if 1 <= kind <= 7:
             look["surface"] = ("skin","lip","hair","eye","fabric","leather","ink")[kind-1]
@@ -182,10 +190,11 @@ def describe(shot, calls, key, one, i, vertex, q, faces, near, start):
         path = data.get("paths", {}).get(key, "$.objects."+key)
         if "material" in item and "linear_rgb" not in look:
             look["name"] = item["material"]
-        field = next((k for k in ("person","sculpture","place","model","figure","text","picture","drop","material") if k in item), "shape")
+        field = next((k for k in ("person","sculpture","place","model","figure","text","picture","drop","material") if k in item), "")
+        if item.get("shape") in ("crowd","city","plant"): field = ""
         if item.get("shape")=="person" and look.get("surface") in item.get("person",{}):
             field += "."+look["surface"]
-        change = path+"."+field
+        change = (path+"."+field).rstrip(".")
         for override in reversed(list(re.finditer(r"\.except\.\d+(?:\.\d+)*", path))):
             here = shot.written                        # an override may have inherited this field
             for word in re.findall(r"\d+(?:\.\d+)*|[a-z][\w-]*", change):
@@ -194,7 +203,7 @@ def describe(shot, calls, key, one, i, vertex, q, faces, near, start):
             change = change[:override.start()]+change[override.end():]
         if whole != key:                               # change speaks of every copy, only_this of the one under the spot
             words = re.sub(r"\.(\d+(?:\.\d+)*)", r".except.\1", whole)
-            one_path = "$.objects."+re.sub(r"(?<!except)\.(?=[a-z_])(?!except\b)", ".objects.", words)+"."+field
+            one_path = "$.objects."+re.sub(r"(?<!except)\.(?=[a-z_])(?!except\b)", ".objects.", words)+("."+field if field else "")
             if one_path != change:
                 info["only_this"] = one_path
         roots = ["objects."+key+".", "materials."+item.get("material","")+"."]
@@ -221,6 +230,7 @@ def pick(shot, at, aspect, height, look, spots, area):
     eye = np.asarray(camera.eye)
     rays = np.column_stack((spots, np.ones(len(spots)))) @ np.linalg.inv(screen).T
     layers = [[] for _ in spots]
+    towns = getattr(scene,"towns",{})
     for one in scene.objects:
         key, mesh = one.owner, one.mesh
         shape = data.get("objects",{}).get(key,{}).get("shape") or getattr(one,"studio_primitive",(None,))[0]
@@ -236,13 +246,25 @@ def pick(shot, at, aspect, height, look, spots, area):
                 p, faces = vertices(mesh, faces, *(() if hasattr(one,"records") else (back @ (eye-pos), rays @ back.T)))
             q = p @ (screen @ turn).T+screen @ (pos-eye)
             for k, depth, v in intersections(q, faces, spots, camera):
-                row = int(one.ids[i]) if calls is None and getattr(one,"ids",None) is not None else i
+                row = int(one.ids[i]) if calls is None and getattr(one,"ids",None) is not None and not hasattr(one,"who") else i
                 region = max((j for j in getattr(mesh,"regions",()) if j<=v), default=0)
                 if (i,region) not in details:
-                    details[i,region] = describe(shot, calls, key, one, row, v, q, faces, camera.near, region)
+                    details[i,region] = describe(shot, calls, key, one, row, v, q, faces, camera.near, region, towns)
                 hit = details[i,region].copy()
                 d = depth*rays[k]
                 hit.update(world=(eye+d).round(5).tolist(), distance=round(float(np.linalg.norm(d)),5))
+                if key in towns and one.owner == key:
+                    town = towns[key]
+                    spot = town.turn.T @ (eye+d-town.origin)
+                    near = [min(town.mesh.centers.items(), key=lambda c:abs(c[1]-q)) for q in spot[:2]]
+                    if hasattr(one,"who"):
+                        hit["name"] = key+".person"
+                    elif all(abs(c-q) <= town.free/2 for (_,c),q in zip(near,spot)):
+                        block = f"{near[0][0]},{near[1][0]}"
+                        hit["name"] = f"{key} block {block}"
+                        if calls is None: hit["only_this"] = f'{hit["change"]}.blocks["{block}"]'
+                    else:
+                        hit["name"] = key+" street"
                 layers[k].append((depth, clear, hit))
     def front(hits):
         seen = set()
