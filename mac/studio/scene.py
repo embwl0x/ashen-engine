@@ -332,7 +332,7 @@ class Shot:
                     raise Problem(f"$.objects.{key}", str(e)) from None
                 self.triangles += triangle_count(mesh)
             elif item["shape"]=="car":
-                from .urban import motor
+                from .traffic import motor
                 self.cars[key] = len(self.meshes)
                 mesh = self.meshes[key] = motor(item.get("kind","car"))
                 self.triangles += triangle_count(mesh)
@@ -660,13 +660,13 @@ class Shot:
         scene.objects.extend(groups)
         for key,i in self.cities.items():
             from .urban import drive
-            from .crowd import pavement
+            from .traffic import pavement
             item = p["objects"][key]
             host = scene.objects[i]
             host.people = pavement(item.get("people",1),item.get("seed",0),camera["eye"],camera.get("fov",45))
             drive(scene,host,time,key)
         if self.cars:
-            from .urban import wheel, reserve
+            from .traffic import wheel, reserve
             for key,i in self.cars.items():
                 item = p["objects"][key]
                 keys = self.data.get("tracks",{}).get(f"objects.{key}.position")

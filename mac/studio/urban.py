@@ -3,7 +3,7 @@ import json
 from copy import copy, deepcopy
 from functools import lru_cache
 import numpy as np
-from ashen_core import Mesh
+from .traffic import CARS, lanes, ride, ring, routes
 
 from .sculpt import Figure, norm, pigment, triangle_count
 from .swarm import Swarm, turns
@@ -13,12 +13,6 @@ ROAD, WALK, SHOP, FACE, LAID, COURSE, TRIM, ROOF, LAMP, SIGN, AWNING, SIGNAL, DO
 QUADS = [[0,1,5,4],[1,2,6,5],[2,3,7,6],[3,0,4,7],[4,5,6,7],[3,2,1,0]]
 WATER = 7+128*31
 SLATE, IRON, LIGHT = "#424750", "#34343a", "#ffdfae"
-
-
-def ring(n, radius, angle=0, square=0):
-    a = np.arange(n)*2*np.pi/n
-    r = radius/np.maximum(abs(np.cos(a)),abs(np.sin(a)))**square
-    return np.column_stack((np.cos(a+angle)*r,np.sin(a+angle)*r))
 
 
 def rect(w,d):
@@ -315,7 +309,7 @@ class Blocks:
         self.course,self.smooth = course,[]
         self.fronts = [(0,0,0,0,0,0)]
         self.boxes, self.faces, self.dice = [], [], .5
-        self.trees, self.posts, self.grove, self.tracks = [], [], [], []
+        self.trees,self.posts,self.grove,self.tracks,self.walks = [],[],[],[],[]
 
     def box(self, kind, paint, x,y,w,d,lo,hi):
         for z in self.course:
@@ -482,9 +476,9 @@ class Blocks:
 
 # For a skyline choose the section by height and slenderness. Draw all the lots from
 # one stream so a change of address leaves the next corner and its traffic alone.
-SLABS = [dict(fins=.73),dict(shift=.09),dict(curve=20),dict(rake=.81)]
+SLABS = [dict(fins=.73),dict(shift=.09),dict(sides=20),dict(rake=.81)]
 CROWNS = [dict(spire=.11),dict(spire=.21)]
-TALL = SLABS+[dict(braces=3),dict(curve=8,taper=.21)]
+TALL = SLABS+[dict(braces=3),dict(sides=8,taper=.21)]
 STYLES = {k:{**HOME,**s} for k,s in STYLES.items()}
 HIGH = dict(width=30,depth=26,height=120,shops=True)
 FRONT = dict(bay=2.2,floor=3.85,opening=[.62,.708],sills=True,mirror=False,small=False)
@@ -493,7 +487,12 @@ STYLES.update(brick=dict(HIGH,terrace=9,wings=.4,front=dict(FRONT,bay=2.75,floor
                          fill=dict(wall="brick",color="#dc9174")),
               stone=dict(HIGH,piers=8,crowns=CROWNS,front=FRONT,fill=dict(wall="stone",color="#f8dfbe")),
               glass=dict(HIGH,crowns=TALL,front=CURTAIN,
-                         fill=dict(wall=None,color="#377487")))
+                         fill=dict(wall=None,color="#377487")),
+              skyline=dict(HIGH,
+                  tiers=[dict(below=21,styles=["brick"]),dict(below=43,slim=1.12,styles=["stone","brick"]),
+                         dict(below=72,slim=1.9,styles=[dict(like="glass",crowns=SLABS)]),
+                         dict(styles=[dict(like="glass",crowns=[CROWNS[0],*CROWNS,*SLABS[:3],dict(sides=16,twist=1.5),*TALL[3:]])])]))
+TOWNS["city"]["style"] = "skyline"
 
 
 def design(style, height=None):
@@ -518,18 +517,17 @@ def building(b,r,x,y,w,d,h,style=None,color=None):
     brick = r.choice(["#965846","#77453a","#a47857","#684643","#965c45","#b69b7a"])
     glass = r.choice(["#3b7482","#20314b","#396181","#65493c","#22494b"])
     metal = r.choice(["#a39c92","#525c63","#776e64","#b6bdbe"])
-    slim = h/max(w,d)
-    low = h<43 or slim<1.12
-
-    if style is None:
-        if low: style = "brick" if h<21 or r.random()>=.5 else "stone"
-        else: style = dict(crowns=SLABS if h<72 or slim<1.9 else [*CROWNS[:1],*CROWNS,*SLABS[:3],dict(curve=16,twist=1.5),*TALL[3:]])
-    s = row(STYLES,style)
+    s = row(STYLES,style or TOWNS["city"]["style"])
+    for tier in s.get("tiers",[]):
+        if "below" not in tier or h<tier["below"] or h/max(w,d)<tier.get("slim",0):
+            choices = tier["styles"]
+            s = {**row(STYLES,choices[int(r.random()*len(choices)) if len(choices)>1 else 0]),**s}
+            break
     color = color or s.get("color")
     if color: brick = stone = glass = color
-    if s.get("crowns") and not (low and s.get("piers")):
+    if s.get("crowns") and (not s.get("piers") or h>=43 and h/max(w,d)>=1.12):
         s = {**s,**r.choice(s["crowns"])}
-    front = {**FRONT,**s.get("front",FRONT if s.get("spire") else CURTAIN)}
+    front = {**FRONT,**s.get("front",CURTAIN)}
     bay,floor = front["bay"],front["floor"]
     if min(bay,floor)<=0 or min(front["opening"])<0 or max(front["opening"])>1:
         raise ValueError("Give front positive bay and floor in metres and opening shares from 0 to 1")
@@ -599,7 +597,7 @@ def building(b,r,x,y,w,d,h,style=None,color=None):
                     box(TRIM,stone,x+w*t,y+e*(d/2-.8),2.5,2,top,top+2.8)
                     box(SIGN,LIGHT,x+w*t,y+e*(d/2+.22),1.55,.12,top+.3,top+2.35)
         return
-    if count:=s.get("curve"):
+    if count:=s.get("sides",s.get("curve")):
         twist,taper = s.get("twist",0),s.get("taper",0)
         def section(t):
             return ring(count,.47-taper*t,t*twist,1-t if taper else .54 if twist else 0)*[w,d]
@@ -760,8 +758,8 @@ def block(b,r,x,y,pitch,h,empty,address,lots=None,style=None,color=None,height=N
         if edit.get("plots")==0: return False
         b.dice = r.uniform(.35,.92)
         high = edit.get("height",height)
-        rule = design(look,high) if look is not None else None
-        if rule is not None and not rule.get("shops"):
+        rule = design(look or TOWNS["city"]["style"],high)
+        if not rule.get("shops"):
             if tint: rule["color"] = tint
             if high:
                 levels = np.array(floors(rule["storeys"]))
@@ -806,164 +804,6 @@ def block(b,r,x,y,pitch,h,empty,address,lots=None,style=None,color=None,height=N
                     z = 3.38-.212*e*edge[:,0 if flip else 1]
                     at = (x+v,y+u) if flip else (x+u,y+v)
                     b.loft(AWNING,paint,*at,edge,edge,z-.065,z)
-
-
-def vehicle(stations,radius,axles,taxi=False,close=False):
-    # Smooth around the shoulders and along the bonnet. Keep the ends and wheel faces sharp.
-    rings = []
-    for y,w,belt,top in stations:
-        roof = .87 if radius>.4 else .74
-        left = [(.86,.15),(.99,.265),(1,belt-.14),(.93,belt),
-                (roof,top-.052),(.44,top+.028)]
-        rings.append([(x*w,y,z) for x,z in left]+[(-x*w,y,z) for x,z in reversed(left)])
-    points, normals, ids = [],[],[]
-    def shell(p,tyre=False):
-        p = np.asarray(p)
-        n = norm(np.cross(np.gradient(p,axis=0),np.roll(p,-1,1)-np.roll(p,1,1)))
-        width = len(p[0])
-        for j,(a,side) in enumerate(zip(p,n)):
-            k = len(points)
-            points.extend(a)
-            normals.extend(side)
-            if j:
-                for i in range(width):
-                    u,v = k+i,k+(i+1)%width
-                    ids.extend((u-width,u,v,u-width,v,v-width))
-        for a in ((p[-1][::-1],) if tyre else (p[0],p[-1][::-1])):
-            k = len(points)
-            points.extend(a)
-            normals.extend([norm(np.cross(a[1]-a[0],a[-1]-a[0]))]*len(a))
-            for i in range(2,len(a)):
-                ids.extend((k,k+i-1,k+i))
-    if close:
-        # Round the shoulders and bonnet while keeping the crease under the windows.
-        for axis in (0,1):
-            for _ in range(2):
-                a = np.asarray(rings)
-                b = np.roll(a,-1,axis)
-                rings = np.stack((.82*a+.18*b,.18*a+.82*b),axis+1)
-                rings = rings.reshape(-1,a.shape[1],3)[:-2] if not axis else rings.reshape(len(a),-1,3)
-                if not axis:
-                    rings = np.concatenate(([a[0]],rings,[a[-1]]))
-    shell(rings)
-    if taxi:
-        shell([[(.32,y,1.42),(.26,y,1.63),(-.26,y,1.63),(-.32,y,1.42)] for y in (-.52,-.28)])
-    body = len(ids)//3
-    width = max(s[1] for s in stations)
-    tyre = [(-.19,1),(.025,1)] if not close else [(-.2,.93),(-.17,1),(.016,1),(.04,.92),(.04,.655),(.048,.62),(.041,.58)]
-    for e in (-1,1):
-        for y in axles:
-            shell([[(e*(width+x),y+u,z+radius) for u,z in ring(36 if close else 12,radius*f)[::-e]]
-                   for x,f in tyre],True)
-    if radius<.4:
-        for e in (-1,1):
-            shell([[(e*x,y,z) for x,z in ((.83,.92),(1.09,.96),(1.065,1.055),(.88,1.08))][::e]
-                   for y in (.63,.80)])
-    # Mesh takes triples even when the corners set the draw order.
-    pad = -len(points)%3
-    points.extend(points[:pad])
-    normals.extend(normals[:pad])
-    mesh = Mesh(points,normals)
-    mesh.corners = np.asarray(ids,"u4")
-    mesh.body,mesh.profile = body,(stations,radius,axles)
-    return settle(mesh)
-
-
-SEDAN = [(-2.35,.74,.73,.79),(-2.24,.88,.84,.9),(-1.68,.93,.94,1),(-1.03,.94,.95,1.36),
-                 (-.68,.94,.95,1.45),(.26,.94,.92,1.43),(1.14,.94,.88,.95),
-                 (2.04,.90,.78,.86),(2.23,.863,.71,.79),(2.31,.789,.68,.76),(2.34,.714,.67,.744)]
-CARS = (vehicle(SEDAN,.34,(-1.45,1.45)),
-        vehicle([(-2.4,.84,.95,1.24),(-2.23,.96,1.02,1.61),(-1.92,.98,1.04,1.73),
-                 (.16,.98,1.01,1.74),(.45,.98,1,1.65),(1.19,.97,.95,1.04),
-                 (2.12,.94,.88,.96),(2.37,.82,.75,.82)],.38,(-1.45,1.45)),
-        vehicle([(-6,1.19,1.2,2.95),(-5.75,1.3,1.2,3.1),(5.75,1.29,1.2,3.1),(6,1.19,1.1,2.9)],.5,(-3.65,3.65)))
-KINDS = {"car":0,"taxi":-1,"van":1,"bus":2}
-
-
-@lru_cache(maxsize=4)
-def motor(kind):
-    if kind not in KINDS:
-        raise ValueError("Choose car, taxi, van or bus")
-    mesh = vehicle(*CARS[max(0,KINDS[kind])].profile,taxi=KINDS[kind]<0,close=True)
-    mesh.alive = 20
-    return mesh
-
-
-def wheel(scene,i,kind,metres,path):
-    # Traffic meshes point up the avenue (+Y). Tracks turn -Y towards the next point.
-    one = scene.objects[i]
-    car = one if hasattr(one,"records") else Swarm.of(one,np.eye(3)[None],np.zeros((1,3)))
-    car.records[:,:24].reshape(-1,6,4)[:,:,:2] *= -1
-    car.records[:,32:35] = KINDS[kind],metres,1
-    car.traced = bool(getattr(scene,"daylight",0))
-    car.known_as = getattr(one,"known_as",None)
-    scene.objects[i] = car
-    if not hasattr(scene,"drivers"):
-        scene.drivers = []
-    scene.drivers.append((car,path))
-    return car
-
-
-def reserve(scene):
-    for car,_ in scene.drivers:
-        rows = car.records[:,:12].reshape(-1,3,4)
-        at = rows[:,:,3].copy()
-        at[:,2] += .01
-        beam = Swarm(POOL,at,rows[:,:,:3],light=True,data=car.records[:,32],tag=car.material.tag)
-        beam.records[:,30] = -20
-        beam.owner = "headlights"
-        scene.objects.append(beam)
-    # Keep the lane clear for the whole shot, including the approach to a turn.
-    for town in getattr(scene,"towns",{}).values():
-        roads = [[],[]]
-        for _,path in scene.drivers:
-            p = (np.asarray(path)-town.origin) @ town.turn
-            for axis in (0,1):
-                a = p[:,axis]
-                if len(a)>1:
-                    a = a[:-1][abs(np.diff(a))<=abs(np.diff(p[:,1-axis]))]
-                roads[axis].extend(a)
-        for i,fixed,east in town.traffic:
-            keep = np.ones(len(fixed),bool)
-            for axis,a in enumerate(roads):
-                if a:
-                    values = np.unique(fixed[east==axis])
-                    held = values[(abs(values[:,None]-a)<2.45).any(1)]
-                    keep &= (east!=axis)|~np.isin(fixed,held)
-            if not keep.all():
-                for j in (i,i+1):
-                    scene.objects[j] = scene.objects[j].subset(keep)
-
-
-_quad = np.float32([[-2,-10,0],[2,-10,0],[2,16,0],[-2,-10,0],[2,16,0],[-2,16,0]])
-POOL = settle(Mesh(_quad,np.tile(np.float32([0,0,1]),(6,1))))
-
-
-def lanes(r,roads,pitch,density):
-    # All crossings are a block apart. A car has cleared the last lane (5.7 m)
-    # plus half a bus width and its own nose before the other stream arrives.
-    rows = []
-    span = pitch/4-10
-    for east in (False,True):
-        for road in roads:
-            for way in (-1,1):
-                for lane in (1.9,5.7):
-                    for cell in roads[:-1]:
-                        if r.random()>=min(.98,.69*density):
-                            continue
-                        bus = lane>4 and r.random()<.12
-                        count = 1 if bus else min(int(2*span/7)+1,1+int(r.random()<.6*density)+int(r.random()<.17*density))
-                        offsets = (0,) if bus else np.arange(count)*7+r.uniform(-span,span-7*(count-1))
-                        for offset in offsets:
-                            kind = 2 if bus else int(r.random()<.32)
-                            rows.append((kind,east,way,road+lane*way*(-1 if east else 1),cell+offset+east*pitch/2))
-    if not rows:
-        return ()
-    kind, east, way, fixed, start = np.array(rows).T
-    colors = np.array([pigment(c) for c in ("#171820","#f7f5ed","#a2abb6","#575864","#14264d","#a41e19","#ffb52e","#1c4743")])
-    paint = colors[r.choice(len(colors),len(rows),p=[.17,.23,.17,.12,.08,.09,.11,.03])]
-    turn = turns([0,0,1],(1-way-east)*np.pi/2)
-    return [(car,east[i],way[i],fixed[i],start[i],paint[i],turn[i]) for car in range(3) if len(i:=np.flatnonzero(kind==car))]
 
 
 def district(value):
@@ -1051,7 +891,9 @@ def plots(b,s,lines,edits,ground,seed):
         band(edge(-half,level),edge(half,level),s.get("paving","#205565" if canal else "#ae9c87"),WATER if canal else pave)
         if s.get("trams"):
             for k in (-.74,.74): band(edge(k-.047,.109),edge(k+.047,.109),IRON)
-            b.tracks.append((samples,edge(0,.11)))
+        b.tracks.append((name,samples,edge(0,level+.012),left))
+        if walk:
+            for e in (-1,1): b.walks.append(edge(e*(half+walk*.66),.21))
         count = s.get("plots",int(length/step))
         for sign in (-1,1):
             near,far = sign*half,sign*(half+walk)
@@ -1166,7 +1008,7 @@ def streets(size,height,seed,traffic,wet,snow,square,changes,settlement,ground,m
                 radius = np.hypot(x,y)/size
                 h = max(12,min(height,height*r.uniform(.24,1.12)*np.exp(-6.1*radius**2)))
                 address = f"{i},{j}"
-                change = {**{k:s[k] for k in ("style","plots","paving") if k in s},**district(edits.pop(address,{}))}
+                change = {**{k:s[k] for k in ("style","plots","paving") if k in s and s[k]!=TOWNS["city"].get(k)},**district(edits.pop(address,{}))}
                 lots = {k:district(edits.pop(k)) for k in list(edits) if k.startswith(address+"/")}
                 local = r
                 if change or lots:
@@ -1179,7 +1021,9 @@ def streets(size,height,seed,traffic,wet,snow,square,changes,settlement,ground,m
     mesh = b.mesh(weather,None if lines else pitch)
     mesh.land = (ground[0],settle(b.land)) if ground else None
     mesh.roads,mesh.pitch,mesh.centers = roads,pitch,centers
-    mesh.sites,mesh.lines,mesh.tracks = sites,lines,b.tracks
+    mesh.sites,mesh.lines = sites,lines
+    mesh.tracks = list(routes(b,s,traffic)) if lines else []
+    mesh.walks,mesh.walkers = b.walks,s.get("walkers",{})
     changes = json.loads(changes)
     mesh.addresses = list(changes)
     mesh.names = {k:v["name"] for k,v in changes.items() if isinstance(v,dict) and "name" in v}
@@ -1206,6 +1050,7 @@ def streets(size,height,seed,traffic,wet,snow,square,changes,settlement,ground,m
     mesh.size, mesh.wet = size, wet or snow or s.get("canal",False)
     # Studio counts a swarm once against its geometry budget. The receipt counts every copy.
     mesh.cost = triangle_count(mesh)+sum(triangle_count(group.mesh) for _,group in mesh.street)
+    mesh.cost += sum(triangle_count(model) for model,*_ in mesh.tracks)
     mesh.cost += sum(triangle_count(CARS[row[0]])+2 for row in mesh.lanes)
     return mesh
 
@@ -1259,21 +1104,6 @@ class Town:
                     **({} if aligned else dict(axes=self.turn[:,:2].T.round(6).tolist())))
 
 
-@lru_cache(maxsize=1)
-def tram():
-    b = Blocks()
-    b.box(TRIM,IRON,0,0,2.16,11,.04,.57)
-    b.box(TRIM,"#a5251b",0,0,2.54,11.9,.54,1.42)
-    b.box(TRIM,"#ffe9b5",0,0,2.49,11.8,1.42,3)
-    b.box(ROOF,SLATE,0,0,2.6,12,3,3.21)
-    for e in (-1,1):
-        for y in np.arange(-5,6,1.24):
-            b.box(PANE,"#354249",e*1.25,y,.06,1.1,1.48,2.77)
-        b.box(PANE,"#354249",0,e*5.93,2.24,.05,1.48,2.61)
-        b.box(LAMP,LIGHT,0,e*5.98,.28,.08,.73,.99)
-    return b.mesh(0)
-
-
 def drive(scene,host,t,name):
     mesh = host.mesh
     town = Town(host)
@@ -1304,35 +1134,5 @@ def drive(scene,host,t,name):
         part.owner,part.known_as,part.casts_shadow = name,f"{name}.{label}",host.casts_shadow
         scene.objects.append(part)
     town.traffic = []
-    if not mesh.lines: host.people(scene,host,t,name)
-    if mesh.tracks:
-        at,angle = [],[]
-        for length,q in mesh.tracks:
-            along = (length[-1]*.26+t*7)%length[-1]
-            a,c = np.array([np.interp([along,along+1],length,x) for x in q.T]).T
-            at.append(a)
-            angle.append(np.arctan2(a[0]-c[0],c[1]-a[1]))
-        cars = Swarm(tram(),np.array(at)@host.transform.T+host.position,host.transform@turns([0,0,1],angle))
-        cars.owner,cars.known_as = name,name+".trams"
-        cars.records[:,30] = -20
-        scene.objects.append(cars)
-    loop = mesh.size-16
-    for car,east,way,fixed,start,paint,turn in mesh.lanes:
-        travel = start+way*t*10.5
-        along = (travel+loop/2)%loop-loop/2
-        at = np.column_stack((np.where(east,along,fixed),np.where(east,fixed,along),np.full(len(east),.015)))
-        ids = np.arange(len(at))+len(at)*np.floor((travel+loop/2)/loop).astype(int)
-        at, turn = at @ host.transform.T+host.position, host.transform @ turn
-        cars = Swarm(CARS[car],at,turn,color=paint,
-                     shadow=host.casts_shadow,traced=daylight,ids=ids,tag=host.material.tag,data=car)
-        cars.records[:,30] = -20
-        cars.records[:,35] = CARS[car].body
-        cars.owner, cars.known_as = name, f"{name}.cars{car}"
-        town.traffic.append((len(scene.objects),fixed,east))
-        scene.objects.append(cars)
-        # Pools are light only. The reflected view already sees the headlamps.
-        beam = Swarm(POOL,at,turn,light=True,ids=ids,
-                     data=car,tag=host.material.tag)
-        beam.records[:,30] = -20
-        beam.owner, beam.known_as = name, f"{name}.lights{car}"
-        scene.objects.append(beam)
+    host.people(scene,host,t,name)
+    ride(scene,host,t,name,town,daylight)
