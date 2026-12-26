@@ -36,7 +36,10 @@ EXAMPLES = {
     "title": 's.title("Chapter one", "bottom left", .04)',
     "picture": 's.picture("examples/places/citadel/picture.png", (0, 1, .5), 1.6, glow=1)',
     "floor": 's.floor("#8a8f96")',
-    "water": "s.water(0)",
+    "water": 's.water("sea")',
+    "volume": 's.volume("campfire", (0, 0, 0))',
+    "weather": 's.weather("storm")',
+    "float": 's.float(boat)',
     "city": 'town = s.city(seed=8, wet=True, blocks={"1,1":"park"})',
     "building": 's.building(height=120, style="glass", seed=3)',
     "car": 's.car(color="#be1b15")',
@@ -461,7 +464,11 @@ def ask(question, most=4):
     """The best answers to a question in plain words."""
     from .urban import STYLES, TOWNS, ROOFS, PARTS, DISTRICTS, SIGNS, STACK
     from .traffic import FLOW
-    books = dict(building=STYLES,town=TOWNS,roof=ROOFS,part=PARTS,block=DISTRICTS,sign=SIGNS,stack=STACK,flow=FLOW)
+    from .nature import VOLUMES, WATERS, WEATHERS, VOLUME_BASE, WATER_BASE, WEATHER_BASE
+    books = dict(building=STYLES,town=TOWNS,roof=ROOFS,part=PARTS,block=DISTRICTS,sign=SIGNS,stack=STACK,flow=FLOW,
+                 volume={k:{**VOLUME_BASE,**v} for k,v in VOLUMES.items()},
+                 water={k:{**WATER_BASE,**v} for k,v in WATERS.items()},
+                 weather={k:{**WEATHER_BASE,**v} for k,v in WEATHERS.items()})
     where,_,key = question.lower().replace("."," ").partition(" ")
     for title,book in books.items():
         label = key if where==title else question
