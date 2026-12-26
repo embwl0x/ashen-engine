@@ -1,5 +1,5 @@
 """Measured people in a continuous underlayer. Rest and posed meshes are in metres, Z up."""
-from functools import cache, cached_property
+from functools import cache, cached_property, lru_cache
 from pathlib import Path
 from types import SimpleNamespace
 
@@ -169,68 +169,268 @@ def frame(d,across):
     return np.stack((np.cross(y,z),y,z),1)
 
 
-def skeleton(b,u,walk,turn,grip,aim):
-    from .person import step
+GOALS = dict(
+    walk=dict(travel=.72), run=dict(travel=1.1,run=1,lean=9), limp=dict(travel=.49,limp=.7),
+    tired=dict(travel=.49,tired=.9), climb=dict(route=[dict(stairs=4)]),
+    sit=dict(seat=[0,.36,.44],lean=7,lap=.72), squat=dict(drop=.32,lean=36,reach_l=[.1,-.9,.21],reach_r=[-.1,-.9,.21]),
+    raise_arm=dict(reach_l=[.12,-.12,.98],fingers_l=[0,0,1],edge_l=[-1,0,0]),
+    wave=dict(reach_l=[.62,-.36,.55],fingers_l=[0,0,1],edge_l=[-1,0,0],wave=1,grip_l="open"),
+    hips=dict(reach_l=[.015,-.06,-.66],reach_r=[-.015,-.06,-.66],elbow_l=[1,.35,0],elbow_r=[-1,.35,0],
+              fingers_l=[-.45,-.62,-.55],fingers_r=[.45,-.62,-.55]),
+    folded=dict(reach_l=[-.55,-.36,-.29],reach_r=[.54,-.36,-.52],elbow_l=[.52,-.34,-1],elbow_r=[-.52,-.34,-1],
+                fingers_l=[-1,.3,.32],fingers_r=[1,.3,.12],edge_l=[0,0,1],edge_r=[0,0,1]),
+    carry=dict(reach_l=[.02,-.64,-.55],reach_r=[-.02,-.64,-.55],grip_l="handle",grip_r="handle",lean=-4),
+    lean=dict(lean=16,reach_l=[.1,-.9,-.2],reach_r=[-.1,-.9,-.2],fingers_l=[0,0,1],fingers_r=[0,0,1]),
+    dance=dict(sway=1,reach_l=[.8,-.27,.22],reach_r=[-.48,-.65,-.23]),
+    take=dict(reach_l=[.06,-.89,-.32],fingers_l=[0,-1,0],edge_l=[0,0,1],grip_l="cup"))
+
+
+def goals(do,t):
+    def read(row):
+        q = dict(like=row) if isinstance(row,str) else row
+        name = q.get("like")
+        if name and name not in GOALS: raise ValueError("Try describe goal or write a goal such as {lean:12}")
+        return GOALS.get(name,{}) | q
+    if not isinstance(do,list): return [(1,read(do))]
+    keys = [q["at"] for q in do]
+    if not keys or any(a>=b for a,b in zip(keys,keys[1:])): raise ValueError("Give increasing seconds in at, starting at 0")
+    i = np.searchsorted(keys,t)
+    if i==0 or i==len(keys): return [(1,read(do[-1 if i else 0]))]
+    f = (t-keys[i-1])/(keys[i]-keys[i-1])
+    f = f*f*(3-2*f)
+    return [(1-f,read(do[i-1])),(f,read(do[i]))]
+
+
+def gap(hold,points):
+    if callable(hold): return np.asarray(hold(points.reshape(-1,3))).reshape(points.shape[:-1])
+    delta = np.abs(points-hold["center"])-hold.get("half",0)
+    return np.linalg.norm(np.maximum(delta,0),axis=-1)+np.minimum(delta.max(-1),0)-hold.get("radius",0)
+
+
+def clear(b,p,rows):
+    # The closest surface must belong to another limb. Never push a hand away from its own wrist.
+    n = None
+    for suffix,s in SIDE:
+        arm,fore,hand = b.arms[s]
+        if not len(fore): continue
+        if any("reach"+suffix in r or "hand"+suffix in r or "lap" in r for _,r in rows):
+            if n is None: n = normals(p,b.triangles)
+            other = Body(points=p[~arm],normals=n[~arm])
+            d,i = other.tree.query(p[fore],distance_upper_bound=.045)
+            near = np.isfinite(d)
+            a,i = fore[near],i[near]
+            push = .001-((p[a]-other.points[i])*other.normals[i]).sum(1)
+            p[a] += other.normals[i]*np.clip(push,0,.018)[:,None]
+        for w,row in rows:
+            if "hold"+suffix not in row: continue
+            obj = row["hold"+suffix]
+            d = gap(obj,p[hand])
+            inside = hand[d<0]
+            if not len(inside): continue
+            v = np.stack([gap(obj,p[inside]+e)-gap(obj,p[inside]-e) for e in np.eye(3)*.0001],1)
+            p[inside] -= norm(v)*d[d<0,None]*w
+
+
+def close(j,suffix,s,H,at,curls,hold):
+    # Sweep the pads in hand space. Stop each finger at its first contact, even on a thin handle.
+    wrist = j["hand"+suffix]
+    palm = j["middle_01"+suffix]-wrist
+    across = j["index_01"+suffix]-j["pinky_01"+suffix]
+    along,side = norm(palm),frame(palm,across)[:,0]
+    names = [f+"_0" for f in ("thumb","index","middle","ring","pinky")]
+    joints = np.array([[j[f+str(i)+suffix] for i in (1,2,3)] for f in names])
+    angles = np.tile([65.,91.,58.],(5,1))
+    angles[0] = [68,22,34]
+    axis = np.tile(-s*side,(5,1))
+    axis[0] = along*s
+    segments = np.diff(joints,axis=1)
+    segments = np.concatenate((segments,segments[:,1:]*.90),1)
+    pad = np.linalg.norm(palm)*np.array([.105,.082,.085,.079,.069])
+    point = joints[:,0]-wrist
+    parent = np.broadcast_to(np.eye(3),(5,3,3))
+    out = {}
+    steps = np.linspace(0,1,33) if hold is not None else np.ones(1)
+    for i in range(3):
+        v = np.radians(angles[:,i]*curls)[:,None]*axis
+        if i==0:
+            v[1:] += np.array([.09,-.045,-.19,-.25])[:,None]*norm(np.cross(across,palm))
+        rot = Rotation.from_rotvec((steps[:,None,None]*v).reshape(-1,3)).as_matrix().reshape(-1,5,3,3)
+        if hold is not None:
+            d = ((parent@rot)@segments[:,i,:,None])[...,0]
+            points = (point[:,None]+d[:,:,None,:]*np.array([.5,1])[None,None,:,None])@H.T+at
+            hit = gap(hold,points).min(2)<=pad
+            rot = rot[np.where(hit.any(0),hit.argmax(0),-1),np.arange(5)]
+        else: rot = rot[0]
+        parent = parent@rot
+        point = point+(parent@segments[:,i,:,None])[...,0]
+        out.update({f+str(i+1)+suffix:m for f,m in zip(names,rot)})
+        axis[0] = norm(np.cross(across,palm))
+    return out
+
+
+def skeleton(b,u,walk,turn,grip,aim,rows,ground):
+    from .steps import WALK, RUN, between, spin
+    from .person import hinge, soft_min
+    from .locomotion import plan_route
     j,q = b.joints,b.who
+    def get(k,base=0): return sum(w*np.asarray(r.get(k,base)) for w,r in rows)
     old,child,wide = np.clip([(q["age"]-48)/40,(13-q["age"])/11,(q["bmi"]-22)/18],0,1)
-    phase = 2*np.pi*u
-    tilt = np.sin(phase) if walk else .62*np.cos(q.get("seed",0)+.25*np.sin(phase))
-    lean = 1+9*old+2*child
-    R = dict(pelvis=rotate(y=3*tilt,z=-5*np.cos(phase)*walk),spine_01=rotate(-4,-3*tilt),
-             spine_03=rotate(4+lean,-2*tilt,10*np.cos(phase)*walk),neck_01=rotate(-.94*lean))
     scale = q["height"]*.01
-    shift = np.array([(.018+.014*child)*tilt,0.,0.])*scale
+    tired,fast = get("tired"),get("run")
+    stride = scale*get("travel",.72 if walk else 0)*(1-.27*old-.13*child-.12*wide-.19*tired)
+    period = get("period",(1.05-.36*fast)*np.sqrt(scale/1.75)*(1+.18*old+.1*wide+.16*tired))
+    if period<=0: raise ValueError("Give a positive period in seconds, such as 1.05")
+    phase = u if walk else u/period
+    step = 2*np.pi*phase
+    pace = min(1,abs(stride)/(.5*scale))
+    tilt,swing = np.sin(step),np.cos(step-.28)
+    origin = get("to",[0.,0.,0.]).astype(float)
+    heading = get("heading")
+    route = next((r["route"] for _,r in rows if "route" in r),None)
+    path = plan_route(dict(route=route,height=scale)).pose(u,1+.42*wide) if route else None
+    if path:
+        origin += path.origin*scale/1750
+        heading += path.heading
+        tilt,swing,pace = path.weight,path.swing,path.activity
+    world = rotate(z=heading)
+    if not walk: origin -= world[:,1]*stride*phase
+    dance = np.sin(2*np.pi*u*get("beat",1))*get("sway")
+    lean = 1+8*old+1.6*child+8*tired+get("lean")+1.6*(q["muscle"]-.55)
+    rock = tilt*pace+.36*np.cos(q["seed"]+.25*np.sin(step))*(1-pace)+dance
+    shift = np.array([(.024+.015*child)*rock+.035*dance+.023*get("limp"),.43*get("drop"),-get("drop")-.023*dance**2])*scale
+    seat = sum(w for w,r in rows if "seat" in r)
+    if seat:
+        target = sum(w*np.asarray(r["seat"]) for w,r in rows if "seat" in r)/seat
+        shift = (1-seat)*shift+seat*(world.T@(target-origin)-j["pelvis"]+[0,0,.055*scale])
+        lean += 25*4*seat*(1-seat)
+    yaw = 6*swing*pace+11*dance
+    R = dict(pelvis=rotate(y=3*rock,z=-yaw),spine_01=rotate(.38*lean,-2*rock),
+             spine_03=rotate(.62*lean,-3*rock,2*yaw),neck_01=rotate(-.84*lean,rock,-.7*yaw))
+    if any("gaze" in r for _,r in rows):
+        look = world.T@(get("gaze",origin+world@[0,-2,scale*.9])-origin)-j["head"]-shift
+        pitch,yaw = np.clip(np.degrees([np.arctan2(-look[2],np.linalg.norm(look[:2])),np.arctan2(look[0],-look[1])]),[-46,-105],[52,105])
+        R["neck_01"] = rotate(.74*pitch,0,.74*yaw)@R["neck_01"]
+        R["spine_03"] = rotate(.26*pitch,0,.26*yaw)@R["spine_03"]
     legs = []
     for suffix,s in SIDE:
-        hip,knee,heel = (j[a+suffix] for a in ("thigh","calf","foot"))
-        target,foot,contact,_ = step((u+.5*(s<0))%1,"walk" if walk else "idle",s,1+.48*wide+.6*child,1110-210*old-260*child)
-        target *= scale/1750
+        hip,knee,heel,ball = (j[a+suffix] for a in ("thigh","calf","foot","ball"))
+        v = (phase+.5*(s<0))%1
+        mix = lambda a,b: a+(b-a)*fast
+        duty = mix(WALK.duty,RUN.duty)
+        f = max(0,(v-duty)/(1-duty))
+        pitch = mix(WALK.roll(v),RUN.roll(v))*pace*(1-.28*old)
+        lift = np.sin(np.pi*f)**2*scale*mix(.024,.116)*(1+.36*np.sin(2*np.pi*f))
+        forward = stride*(v-mix(WALK.over,RUN.over)-f**3*(10+f*(-15+6*f)))
+        width = (.068-.028*pace+.023*wide+.021*child)*scale
+        at,angle = np.array([s*width,forward,0]),s*(8-4*pace)
+        if path:
+            at,angle,pitch,contact = path.feet[s]
+            at = at*scale/1750
+            lift = 0
+        spot = origin+world@at
+        spot = get("foot"+suffix,spot)
+        at = world.T@(spot-origin)
+        yaw = rotate(z=angle)
+        if ground:
+            x,y = spot[:2]
+            r = .035*scale
+            grade = [(ground(x+r,y)-ground(x-r,y))/(2*r),(ground(x,y+r)-ground(x,y-r))/(2*r)]
+            yaw = world.T@frame([-grade[0],-grade[1],1],world[:,0])@yaw
+            at[2] += ground(x,y)
+        toe = max(0,pitch)+min(0,pitch+34)
+        F = yaw@rotate(-pitch)
         sole = b.soles[suffix]
-        target[2] = -((sole-heel)@foot[2]).min()+(0 if contact else .035*scale*np.sin(np.pi*((u+.5*(s<0))%1-.6)/.4)**2)
-        delta = target-j["pelvis"]-R["pelvis"]@(hip-j["pelvis"])-shift
+        pivot = np.array([0,.021*scale if pitch>0 else ball[1]-heel[1],-heel[2]])
+        tip = np.array([0,sole[:,1].min()-heel[1],-heel[2]])
+        target = at+yaw@(tip+rotate(-toe)@(pivot-tip))-F@pivot
+        if not ground:
+            base = (sole-heel)@F[2]
+            toes = (sole-ball)@(yaw@rotate(-toe))[2]+F[2]@(ball-heel)
+            target[2] = at[2]+lift-np.where(sole[:,1]<ball[1],toes,base).min()
+        else: target[2] += lift
         a,c = np.linalg.norm(knee-hip),np.linalg.norm(heel-knee)
-        shift[2] = min(shift[2],delta[2]+np.sqrt(max(0,(a+c)**2-delta[:2]@delta[:2]))-.002)
-        legs.append((suffix,s,hip,knee,heel,foot,delta,a,c))
-    for suffix,s,hip,knee,heel,foot,d,a,c in legs:
-        d -= [0,0,shift[2]]
-        m = (d@d+a*a-c*c)/(2*d@d)
-        bend = norm(np.cross(d,np.cross([.16*s,-1,0],d)))
-        upper = m*d+bend*np.sqrt(max(0,a*a-m*m*(d@d)))
+        delta = target-j["pelvis"]-R["pelvis"]@(hip-j["pelvis"])-shift
+        room = delta[2]+np.sqrt(max(0,(a+c)**2-delta[:2]@delta[:2]))-.002
+        legs.append((suffix,s,hip,knee,heel,F,pitch-toe,delta,a,c,room))
+    dz = soft_min(legs[0][-1],legs[1][-1],.025)
+    if seat or get("drop") or dance: dz = min(0,dz)
+    shift[2] += dz
+    R["Root"] = world
+    lap = {}
+    for suffix,s,hip,knee,heel,foot,bend,d,a,c,_ in legs:
+        d[2] -= dz
+        upper = hinge(np.zeros(3),d,[s*(.13+get("drop")),-1,0],a,c)
+        lap[suffix] = j["pelvis"]+shift+R["pelvis"]@(hip-j["pelvis"])+get("lap")*upper+[0,0,.073*scale]
         thigh = frame(upper,[1,0,0])@frame(knee-hip,[1,0,0]).T
         calf = frame(d-upper,[1,0,0])@frame(heel-knee,[1,0,0]).T
         R["thigh"+suffix],R["calf"+suffix],R["foot"+suffix] = R["pelvis"].T@thigh,thigh.T@calf,calf.T@foot
-        arm,elbow,wrist = (j[a+suffix] for a in ("upperarm","lowerarm","hand"))
-        swing = s*walk*18*np.cos(phase-.25)
-        reach = turn.get("upperarm"+suffix,(0,0,0))
-        R["clavicle"+suffix] = rotate(y=.23*reach[1],z=-s*(.15*swing+.16*abs(reach[0])))
-        A = rotate(swing-lean,s*(-8-6*wide-9*child))@frame([0,0,-1],[1,0,0])@frame(elbow-arm,[1,0,0]).T
-        B = rotate(swing-lean-12-9*walk,s*(-4-6*wide))@frame([0,0,-1],[1,0,0])@frame(wrist-elbow,[1,0,0]).T
-        R["upperarm"+suffix],R["lowerarm"+suffix] = A,A.T@B
+        R["ball"+suffix] = rotate(bend)
+    if set(turn)-j.keys(): raise ValueError("Use a bone from describe body such as upperarm_l")
+    def local(bone): return rotate(*turn[bone])@R[bone] if bone in turn else R[bone]
+    chest,base = local("pelvis"),j["pelvis"]+shift
+    last = j["pelvis"]
+    for name in ("spine_01","spine_02","spine_03"):
+        R.setdefault(name,np.eye(3))
+        base += chest@(j[name]-last)
+        last,chest = j[name],chest@local(name)
+    for suffix,s in SIDE:
+        collar,arm,elbow,wrist = (j[a+suffix] for a in ("clavicle","upperarm","lowerarm","hand"))
+        a,c = np.linalg.norm(elbow-arm),np.linalg.norm(wrist-elbow)
+        swing_arm = s*pace*(22+19*fast-6*tired-5*old)*swing
+        flex = 11+pace*(8+55*fast-7*s*np.sin(step)) + 6*child
+        upper = rotate(swing_arm-lean+5,s*(-7-7*wide-8*child))@[0,0,-a]
+        lower = rotate(swing_arm-lean+5-flex,s*(-4-5*wide))@[0,0,-c]
         palm = j["middle_01"+suffix]-wrist
         across = j["index_01"+suffix]-j["pinky_01"+suffix]
-        R["hand"+suffix] = B.T@rotate(swing-lean-10-9*walk)@frame([0,0,-1],[0,-1,0])@frame(palm,across).T
+        hand,edge = lower,[0,-1,0]
+        high = abs(turn.get("upperarm"+suffix,[0,0,0])[1])
         if suffix[1:] in aim:
             upper,lower,hand,edge = aim[suffix[1:]]
-            A = frame(upper,[s,0,0])@frame(elbow-arm,[s,0,0]).T
-            B = frame(lower,[0,0,1])@frame(wrist-elbow,across).T
-            R["upperarm"+suffix],R["lowerarm"+suffix] = A,A.T@B
-            R["hand"+suffix] = B.T@frame(hand,edge)@frame(palm,across).T
+            upper,lower = norm(np.array(upper))*a,norm(np.array(lower))*c
+        shoulder = base+chest@(collar-last)
+        weight = sum(w for w,r in rows if "hand"+suffix in r or "reach"+suffix in r or "lap" in r)
+        C = np.eye(3)
+        rest = upper+lower
+        for _ in range(3 if weight else 1):
+            if weight:
+                root = shoulder+chest@C@(arm-collar)
+                goal = sum(w*(lap[suffix]-root if "lap" in r else world.T@(np.asarray(r["hand"+suffix])-origin)-root if "hand"+suffix in r else
+                              chest@((a+c)*np.asarray(r["reach"+suffix])) if "reach"+suffix in r else chest@rest) for w,r in rows)
+                if np.linalg.norm(goal)<1e-6: goal = np.array([0.,0.,-.001])
+                goal = norm(goal)*np.clip(np.linalg.norm(goal),max(abs(a-c),.25*(a+c)),.998*(a+c))
+                pole = get("elbow"+suffix,[s*.55,.32,-1])
+                upper = chest.T@hinge(np.zeros(3),goal,pole,a,c)
+                lower = chest.T@goal-upper
+                hand = get("fingers"+suffix,norm(lower))
+                edge = get("edge"+suffix,[0,0,1])
+                if get("lap"):
+                    hand = np.array([0,-1,-.12])
+                    edge = [-s,0,0]
+                if s>0: hand = rotate(y=24*np.sin(11*u)*get("wave"))@hand
+            rise = high or np.degrees(np.arccos(np.clip(-upper[2]/a,-1,1)))
+            C = rotate(y=-s*max(0,rise-45)*.24,z=-s*max(0,-upper[1]/a)*17)
+        R["clavicle"+suffix] = C
+        A = spin(between(elbow-arm,upper if high else C.T@upper))
+        twist = np.eye(3) if high else C.T
+        B = frame(twist@lower,twist@edge)@frame(wrist-elbow,across).T
+        R["upperarm"+suffix],R["lowerarm"+suffix] = A,A.T@B
+        R["hand"+suffix] = B.T@frame(twist@hand,twist@edge)@frame(palm,across).T
         curl = grip.get(suffix[1:],"relaxed") if isinstance(grip,dict) else grip
-        curls = GRIP[curl] if isinstance(curl,str) else curl
-        if len(curls)!=5: raise ValueError("Give five curls from thumb to little finger or try fist")
-        for i,(finger,f) in enumerate(zip(("thumb","index","middle","ring","pinky"),curls)):
-            axis = norm(-s*frame(palm,across)[:,0] if i else np.cross(across,palm))
-            rot = Rotation.from_rotvec(np.radians([66,92,62] if i else [12,22,28])[:,None]*axis*f).as_matrix()
-            if i: rot[0] = Rotation.from_rotvec(norm(np.cross(across,palm))*np.radians((i-2)*(-3+2*f))).as_matrix()@rot[0]
-            else: rot[0] = Rotation.from_rotvec(norm(palm)*s*f*1.38).as_matrix()@rot[0]
-            for h,r in enumerate(rot): R[f"{finger}_0{h+1}"+suffix] = r
-    if set(turn)-j.keys(): raise ValueError("Use a bone from describe body such as upperarm_l")
+        def curls(key):
+            if isinstance(key,str) and key in GRIP: return np.array(GRIP[key])
+            if isinstance(key,str) or len(key)!=5: raise ValueError("Give five curls from thumb to little finger or try fist")
+            return np.asarray(key)
+        hold = next((r["hold"+suffix] for _,r in rows if "hold"+suffix in r),None)
+        fingers = sum(w*curls(r.get("grip"+suffix,"fist" if "hold"+suffix in r else curl)) for w,r in rows)
+        H = world@chest@C@B@R["hand"+suffix]
+        at = origin+world@(shoulder+chest@(C@(arm-collar)+upper+lower))
+        R.update(close(j,suffix,s,H,at,fingers,hold))
     for bone,r in turn.items(): R[bone] = rotate(*r)@R.get(bone,np.eye(3))
     bones = kit().bones
     M = np.array([R.get(b,np.eye(3)) for b in bones])
-    origin = np.array([j[b] for b in bones])
-    T = origin-(M@origin[:,:,None])[:,:,0]
-    T[0] += shift
+    rest = np.array([j[b] for b in bones])
+    T = rest-(M@rest[:,:,None])[:,:,0]
+    T[0] = origin+world@shift
     for i,h in enumerate(kit().parent):
         if h>=0: T[i],M[i] = M[h]@T[i]+T[h],M[h]@M[i]
     return M,T
@@ -285,13 +485,22 @@ class Body(SimpleNamespace):
         t = np.vstack((self.triangles,seam(p,self.ring,np.arange(len(self.points),len(p)))))
         return p,t,normals(p,t)
 
-    def pose(self,u=0,*,walk=False,turn=None,grip="relaxed",aim=None):
-        """One turn of a walk or a quiet breath. Add local XYZ degrees by bone. Grip takes five curls from thumb to little finger, or l and r rows. For aim give l or r four directions along the upper arm, forearm, fingers and toward the index finger."""
-        M,T = skeleton(self,u,walk,turn or {},grip,aim or {})
+    def pose(self,u=0,*,walk=False,turn=None,grip="relaxed",aim=None,do=None,ground=None):
+        """For do give a goal name, a row or rows with at in seconds. Ground takes x,y and returns height in metres.
+        One turn of a walk or a quiet breath. Add local XYZ degrees by bone. Grip takes five curls from thumb to little finger, or l and r rows. For aim give l or r four directions along the upper arm, forearm, fingers and toward the index finger."""
+        rows = goals(do or {},u)
+        M,T = skeleton(self,u,walk,turn or {},grip,aim or {},rows,ground)
         p = skin(self,M,T)
+        if do:
+            clear(self,p,rows)
+            for weight,row in rows:
+                if "seat" not in row: continue
+                h = row["seat"][2]
+                contact = self.sitting
+                p[contact,2] += np.maximum(0,h-p[contact,2])*weight
         if walk: p[:,2] += self.soft*np.sin(4*np.pi*u-.9)
         j = dict(zip(kit().bones,(M@np.array(list(self.joints.values()))[:,:,None])[:,:,0]+T))
-        floor = p[self.feet,2].min() if self.feet.any() else 0
+        floor = p[self.feet,2].min() if not do and not ground and self.feet.any() else 0
         p[:,2] -= floor
         for pos in j.values(): pos[2] -= floor
         n = normals(p,self.triangles)
@@ -300,6 +509,14 @@ class Body(SimpleNamespace):
             n = norm(n+self.fine*(n-self.neighbours@n))
         return Body(hems=self.hems,points=p,triangles=self.triangles,normals=n,joints=j,uv=self.uv,
                     weights=self.weights,ring=self.ring,cloth=self.cloth,who=self.who,frames=M,pixels=self.pixels)
+
+    def mesh(self,color,skin):
+        from .sculpt import Figure, Sculpt
+        figure = Sculpt()
+        for _,m in self.parts(color,skin): figure.parts.append((m.positions,m.normals,m.surface,m.corners))
+        mesh = Figure(*figure.shared())
+        mesh.joints = self.joints
+        return mesh
 
     def parts(self,color,skin):
         from .sculpt import Figure, pigment, SKIN, FABRIC
@@ -371,8 +588,20 @@ def body(who=None,*,pixels=1080,head=False):
     fold = np.flatnonzero((w[:,[3,4,5,6,13,14,17,18,19,20]].sum(1)>.02)&(w.max(1)<.999))
     around = csr_matrix((1/np.bincount(edge)[edge],(edge,np.roll(t,-1,1).ravel())),shape=(len(v),len(v)))[fold]
     relax = np.minimum(.48,2*(1-w[fold].max(1)))[:,None]*min(1,pixels/650)
-    return Body(fold=fold,around=around,relax=relax,hems=hems,points=v,pixels=pixels,fine=near,neighbours=neighbours,triangles=t,normals=normals(v,t),joints=j,uv=k.uv[ids],weights=w,ring=np.searchsorted(ids,k.ring),
+    arms = {}
+    for suffix,s in SIDE:
+        arm = w[:,[name.endswith(suffix) and i>=17 for i,name in enumerate(k.bones)]].sum(1)
+        fore = arm-w[:,k.bones.index("upperarm"+suffix)]
+        hand = fore-w[:,k.bones.index("lowerarm"+suffix)]
+        arms[s] = arm>.15,np.flatnonzero(fore>.65),np.flatnonzero(hand>.3)
+    return Body(arms=arms,sitting=(w[:,1]+w[:,3]+w[:,4]>.65)&(z>-.1),fold=fold,around=around,relax=relax,hems=hems,points=v,pixels=pixels,fine=near,neighbours=neighbours,triangles=t,normals=normals(v,t),joints=j,uv=k.uv[ids],weights=w,ring=np.searchsorted(ids,k.ring),
                 cloth=k.cloth[ids],who=q,skin=csr_matrix(w),feet=k.v[ids,2]<-.69,soles=soles,soft=soft)
+
+
+@lru_cache(maxsize=16)
+def fitted(row):
+    import json
+    return body(json.loads(row),head=True)
 
 
 def stride(people,keys=24):

@@ -92,7 +92,7 @@ def validate(value, spec, path="$"):
             raise Problem(path, f"Expected {spec['minProperties']} to {spec['maxProperties']} entries")
         props = spec.get("properties", {})
         needs = [one["required"] for one in spec.get("oneOf", spec.get("anyOf", [spec])) if "required" in one]
-        if props is OBJECT and value.get("shape")=="crowd": needs = [["shape"]]
+        if props is OBJECT and value.get("shape") in ("crowd","measured"): needs = [["shape"]]
         for k in next((n for n in needs if n and n[0] in value), needs[-1] if needs else []):
             if k not in value:
                 raise Problem(path + "." + k, "Missing required field")
@@ -225,7 +225,7 @@ PERSON_DEFAULTS = dict(motion="idle", tempo=1, phase=0, in_place=False, height=1
 for field, spec in PERSON["properties"].items():
     if field in PERSON_DEFAULTS or spec["type"] == "number" and field not in ("blink","left_grip","right_grip"):
         PERSON["properties"][field] = dict(spec, default=PERSON_DEFAULTS.get(field, 0))
-SHAPES = ("plant", "sphere", "ring", "box", "cylinder", "terrain", "city", "building", "car", "sparks", "person", "crowd", "mug", "carrier", "bottle", "figure", "sculpture", "model", "place", "text", "picture", *dynamics.SHAPES)
+SHAPES = ("plant", "sphere", "ring", "box", "cylinder", "terrain", "city", "building", "car", "sparks", "person", "measured", "crowd", "mug", "carrier", "bottle", "figure", "sculpture", "model", "place", "text", "picture", *dynamics.SHAPES)
 MOVES = ("idle", "walk", "run", "turn", "wave", "cheer", "point", "bow", "look", "nod", "hop", "dance", "sway", "flap", "fly")
 MOVE = {"description":"Choose a move or give its name with from and to.", "anyOf":[choice(*MOVES), record({"move":choice(*MOVES), "from":number(0,60), "to":number(0,60), "by":{**number(-1080,1080),"description":"For turn: degrees, counterclockwise from above."}}, "move")]}
 WAY = array(number(-1,1),3,3)
@@ -275,6 +275,15 @@ def either(about,*specs):
 
 
 PHYSIQUE = record(dict(like=WORD,seed={"type":"integer","minimum":0},shift={"type":"object","additionalProperties":XYZ},sex=UNIT,muscle=UNIT,proportions=UNIT,ancestry=array({"type":"number","minimum":0}),missing=series(WORD),**dict.fromkeys("age height weight bmi waist shoulder inseam shoe arms hump".split(),{"type":"number"})))
+HOLD = record(dict(center=XYZ,half=XYZ,radius={"type":"number","minimum":0}),"center")
+GOAL = record(dict(like=WORD,route=series(PERSON["properties"]["route"]["items"],1),period={"type":"number","exclusiveMinimum":0},
+                   lap=UNIT,run=UNIT,tired=UNIT,limp=UNIT,seat=XYZ,to=XYZ,gaze=XYZ,
+                   **dict.fromkeys("at travel heading lean drop sway beat wave".split(),{"type":"number"}),
+                   **{f+"_"+s:XYZ for f in "hand reach foot elbow fingers edge".split() for s in "lr"},
+                   **{"hold_"+s:HOLD for s in "lr"},
+                   **{"grip_"+s:either("Name or five curls from thumb to little finger",WORD,array(UNIT,5,5)) for s in "lr"}))
+INTENT = either("Try describe goal wave. Give a name, a goal or rows at increasing seconds. Hand, foot, seat, gaze and to in metres. Reach from shoulder in arm lengths.",WORD,GOAL,series({**GOAL,"required":["at"]},1))
+
 XY = array(number(-10000,10000),2,2)
 OUTLINE = series(XY,3)
 BAY = either("A part or scene object by name, or change a part with like.",WORD,
@@ -453,10 +462,11 @@ OBJECT = {**TRANSFORM, **PLANT, "ground":GROUND, "cover":COVER, "material": {"ty
           "build": {"anyOf":[number(.001,60),record({"from":number(0,60),"to":number(.001,60),"beat":number(1,600)},"to"),
                              record({"cues":array(number(.001,60),1,128)},"cues")],
                     "description":"Land the pieces from the ground up. Give the last second, {from, to, beat} in seconds and beats per minute, or {cues: [0.5, 1, 1.5]} for exact landing times."},
+          "physique":either("Try athlete or a row from describe body",WORD,PHYSIQUE),"goal":INTENT,
           "person": PERSON, **dynamics.FIELDS(array,number,record,ID)}
 SCATTERED = ("crowd","sparks","city","reeds","dust","smoke","spray")
 USED_BY = {**dict.fromkeys(ATTACH, ("building",)),**dict.fromkeys(PLANT, ("plant",)), "tube": ("ring",), "count": SCATTERED, "seed": ("plant","terrain","person","building",*SCATTERED),
-           "person": ("person",), "sculpture": ("sculpture",), "figure": ("figure",), "lit": ("figure",),
+           "physique":("measured",),"goal":("measured",),"person": ("person",), "sculpture": ("sculpture",), "figure": ("figure",), "lit": ("figure",),
            "model": ("model",), "clip": ("model",), "shapes": ("model",), "pose": ("figure","sculpture","model"),
            "do": ("figure","sculpture","crowd"), "life": ("figure","sculpture","place"), "depth": ("text","picture","building"),
            **dict.fromkeys(("place","only","without","blinks"), ("place",)),
@@ -464,7 +474,7 @@ USED_BY = {**dict.fromkeys(ATTACH, ("building",)),**dict.fromkeys(PLANT, ("plant
            "size": ("text","city"), "glow": ("picture","plant"), "height": ("picture","plant","city","building"), "width": ("picture","building","crowd"),
            **{k:("crowd",) for k in CROWD}, "color": ("building","car","plant"), "kind": ("car","plant"), "style": ("building",),
            "drop": dynamics.RIGID, "splashes": ("pool","spray")}
-thing = {**record(OBJECT), "oneOf": [{"required":["objects"]}, {"required":["shape"],"anyOf":[{"required":["material"]},{"properties":{"shape":choice("building","car","crowd","plant")}}]}]}
+thing = {**record(OBJECT), "oneOf": [{"required":["objects"]}, {"required":["shape"],"anyOf":[{"required":["material"]},{"properties":{"shape":choice("building","car","crowd","plant","measured")}}]}]}
 WORLDS = {
     "clear evening":dict(hour=17.8,wind=[1,.3]),
     "after rain":dict(hour=18.2,since=.35,clouds=.46,wind=[1.4,.3]),
@@ -618,7 +628,7 @@ def check(data, where=None, apart=()):
             raise Problem(f"$.cuts[{i}].view","Select camera or a named entry in views")
     if "camera" in data.get("views",{}):
         raise Problem("$.views.camera","The name camera refers to the primary camera. Choose another name.")
-    props = {k for k,v in data["objects"].items() if k not in laid and v["shape"] not in ("crowd","person","figure","sculpture","model","place","sparks","pool","spray","dust","smoke","reeds")}
+    props = {k for k,v in data["objects"].items() if k not in laid and v["shape"] not in ("crowd","person","measured","figure","sculpture","model","place","sparks","pool","spray","dust","smoke","reeds")}
     for name, item in data["objects"].items():
         path = paths.get(name, "$.objects." + name)
         opts = item.get("person",{})
@@ -635,7 +645,7 @@ def check(data, where=None, apart=()):
             check_crowd(item,path)
         elif "count" in item:
             validate(item["count"],number(1,4000,"integer"),path+".count")
-        if "material" not in item and item["shape"] not in ("crowd","plant"):
+        if "material" not in item and item["shape"] not in ("crowd","plant","measured"):
             if item["shape"] not in ("building","car"):
                 raise Problem(path+".material","Missing required field")
             data["objects"][name] = item = dict(item,material=next(iter(data["materials"])))
