@@ -610,6 +610,8 @@ inline float4 skyRow(constant CoreView &view, int i) {
 // Every lamp, mirror and bounce asks the same two things of the world. Daylight shaders are the
 // largest, and with a copy at each call the compiler runs out of room, so there they share one.
 // Share only these two. Sharing the small helpers too made a wood ten times slower.
+// A light kernel copies the ray in: shared there, it lost colours of the light its caller was holding, in small
+// blocks that moved from run to run. A surface shader with that copy at each call does not get through the compiler.
 // A shared function hands back a value. Never pass it the address of a local: Apple's compiler then stops with
 // "Unable to materialize frameindex", which Metal reports only as an interrupted connection. Where that line lies nobody
 // can foresee, and it differs from chip to chip. When it stops, Core.mm asks again with less of the two shared.
@@ -618,7 +620,7 @@ inline float4 skyRow(constant CoreView &view, int i) {
 #else
 #define SHARED_TRACE inline
 #endif
-#if ASHEN_SOLAR && ASHEN_WAY % 2 == 0
+#if ASHEN_SOLAR && ASHEN_WAY % 2 == 0 && !ASHEN_KERNEL
 #define SHARED_RAY __attribute__((noinline)) static
 #else
 #define SHARED_RAY inline
@@ -1513,15 +1515,8 @@ typedef intersection_query<triangle_data> CoreQuery;
 #endif
 struct CoreMet { intersection_type type; uint geometry_id, primitive_id; float distance; float2 triangle_barycentric_coord; };
 
-// What a ray meets first. It goes through a query: an intersector inside the loops
-// below left small blocks of wrong pixels on the GPU, other ones in every run.
-inline CoreMet coreMeet(ray r, CoreWorld world) {
-    intersection_params how;
-    how.assume_geometry_type(geometry_type::triangle);
-    how.force_opacity(forced_opacity::opaque);
-    CoreQuery q;
-    q.reset(r,world,how);
-    q.next();
+// What the query has taken.
+inline CoreMet coreTaken(thread CoreQuery &q) {
 #if ASHEN_COPIES
     const uint object = q.get_committed_instance_id();
 #else
@@ -1529,6 +1524,63 @@ inline CoreMet coreMeet(ray r, CoreWorld world) {
 #endif
     return {q.get_committed_intersection_type(),object,q.get_committed_primitive_id(),
             q.get_committed_distance(),q.get_committed_triangle_barycentric_coord()};
+}
+
+// Walks the query to its end. Of all it is shown, the lowest object and triangle takes `met`'s place.
+inline void coreLowest(thread CoreQuery &q, thread CoreMet &met) {
+    while (q.next()) {
+#if ASHEN_COPIES
+        const uint object = q.get_candidate_instance_id();
+#else
+        const uint object = q.get_candidate_geometry_id();
+#endif
+        const uint triangle = q.get_candidate_primitive_id();
+        if (object < met.geometry_id || (object == met.geometry_id && triangle < met.primitive_id))
+            met = {met.type,object,triangle,q.get_candidate_triangle_distance(),q.get_candidate_triangle_barycentric_coord()};
+    }
+}
+
+// Turns the ray and the query to what stands at `distance`: each one there is shown, and none is taken.
+inline void coreThere(thread ray &r, thread intersection_params &how, float distance) {
+    const float same = 2.e-6f*(1.f+distance);
+    r.min_distance = max(r.min_distance,distance-same);
+    r.max_distance = min(r.max_distance,distance+same);
+    how.force_opacity(forced_opacity::non_opaque);
+}
+
+// What a ray meets first. It goes through a query: an intersector inside the loops
+// below left small blocks of wrong pixels on the GPU, other ones in every run.
+// Of surfaces at one distance a query takes the one its walk of the tree reached first, and the chip does not
+// lay out the same tree every time. So it looks there once more, and the lowest object and triangle answer.
+inline CoreMet coreMeet(ray r, CoreWorld world) {
+    intersection_params how;
+    how.assume_geometry_type(geometry_type::triangle);
+    how.force_opacity(forced_opacity::opaque);
+    CoreQuery q;
+    CoreMet met = {};
+    // A kernel writes the two looks out. A surface shader takes both through one query and one loop, or it does
+    // not get through the compiler. A kernel made that way lost light, in blocks that moved from run to run.
+#if ASHEN_KERNEL
+    q.reset(r,world,how);
+    q.next();
+    met = coreTaken(q);
+    if (met.type != intersection_type::none) {
+        coreThere(r,how,met.distance);
+        q.reset(r,world,how);
+        coreLowest(q,met);
+    }
+#else
+#pragma unroll 1
+    for (int look=0; look<2; ++look) {
+        q.reset(r,world,how);
+        coreLowest(q,met); // the first look shows nothing
+        if (look) break;
+        met = coreTaken(q);
+        if (met.type == intersection_type::none) break;
+        coreThere(r,how,met.distance);
+    }
+#endif
+    return met;
 }
 
 struct CoreHit {
@@ -1759,11 +1811,11 @@ inline bool remembered(device Place *table, uint3 key, constant Changes &c) {
     return v.epoch==c.epoch || any(limits-.002f*(1.f+abs(limits))>float2(c.high,-c.low));
 }
 
-// Publish only between dispatches. Two threads asking for the same slot both
-// get their own light this time and only one of them writes it for next time.
+// Publish only between dispatches. Two threads asking for the same slot both get their own light this time, and
+// the note furthest along writes it for next time: the same one however the threads happened to run.
 inline void remember(device Place *table, device Note *notes, uint i, uint3 key, uint epoch, Flux f) {
     notes[i] = {uint4(key,epoch),f};
-    atomic_store_explicit(&table[key.x].owner,i,memory_order_relaxed);
+    atomic_fetch_max_explicit(&table[key.x].owner,i+1u,memory_order_relaxed);
 }
 
 // Never trace from a depth halfway between the foreground and the wall.
@@ -2284,7 +2336,8 @@ kernel void coreGather(constant uint4 &grid [[buffer(0)]],
         uint4 key = notes[i].key;
         if (!key.w) continue;
         device Place &slot = table[key.x];
-        if (atomic_load_explicit(&slot.owner,memory_order_relaxed)!=i) continue;
+        if (atomic_load_explicit(&slot.owner,memory_order_relaxed)!=i+1u) continue;
+        atomic_store_explicit(&slot.owner,0u,memory_order_relaxed); // free for the next sample
         slot.a = key.y; slot.b = key.z; slot.epoch = key.w; slot.flux = notes[i].flux;
     }
     uint2 end = uint2(direct.get_width(),direct.get_height())-1;
