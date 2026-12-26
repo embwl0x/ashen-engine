@@ -266,6 +266,12 @@ def standing(part,board,bay,h):
     return min(y+m/2,sorted((l*bay,m,n*h))[1])
 
 
+# House drawing asks these by the hundred thousand, where .any() and np.roll spend most of their time on ceremony.
+some = np.count_nonzero
+def onward(a):
+    return np.concatenate((a[1:],a[:1]))
+
+
 def house(b,seed,s,xy,turn,z,sight):
     """Draw one house as finely as `sight` asks. It depends on nothing else, so it can be drawn anywhere at any time."""
     s = dict(s)
@@ -295,7 +301,7 @@ def house(b,seed,s,xy,turn,z,sight):
             "pane":(PANE+damage,"#a8d2ed"),"shop":(PANE+damage,"#c8b192"),"light":(SIGN,LIGHT),
             "cloth":(AWNING,s.get("awning","#9e402b"))}
     def strip(low,high,look):
-        b.faces.append((np.stack((low,np.roll(low,-1,0),np.roll(high,-1,0),high),1),*look,b.dice))
+        b.faces.append((np.stack((low,onward(low),onward(high),high),1),*look,b.dice))
     def rim(f,h):
         return np.column_stack((xy+f,np.full(len(f),h)))
     def laid(ink,unit,part):
@@ -393,11 +399,11 @@ def house(b,seed,s,xy,turn,z,sight):
                 if which.all():
                     strip(bottom,rim(path,hi),look)
                     if s.get("curve"): b.smooth.append((len(b.faces)-1,len(b.faces),len(path)))
-                elif which.any():
-                    a,c = bottom[which],np.roll(bottom,-1,0)[which]
+                elif some(which):
+                    a,c = bottom[which],onward(bottom)[which]
                     b.faces.append((np.stack((a,c,c+[0,0,hi-lo],a+[0,0,hi-lo]),1),*look,b.dice))
             if not (rules or rooms): continue
-            sides = np.roll(path,-1,0)-path
+            sides = onward(path)-path
             widths = np.linalg.norm(sides,axis=1)
             # A flat wall may stand for several floors. What sticks out from them is still furnished floor by floor.
             for k in range(j,stops[index+1]):
@@ -424,7 +430,7 @@ def house(b,seed,s,xy,turn,z,sight):
                             lettering(b,sign,path+xy,low_,h,spacing,r,pixel,number)
                 # Where steam rises is the house's own business, however far the lens is.
                 stays = ["steam" in part or any(standing(part,x,spacing,h)>=least for x in part.get("boards",[[]])) for part in course]
-                if not (detailed.any() or any(stays)): continue
+                if not (some(detailed) or any(stays)): continue
                 counts = np.maximum(1,np.rint(widths/spacing).astype(int))
                 if counts.sum()>375000: raise ValueError("Increase bay to fit the scene budget of 750000 triangles")
                 ix = np.repeat(np.arange(len(path)),counts)
@@ -459,13 +465,13 @@ def house(b,seed,s,xy,turn,z,sight):
                         if not (0<wide<=1 and 0<=sill<head<=1): raise ValueError("Use cut=[width,sill,head] in shares, such as [.5,.25,.8]")
                         deep = min(part.get("reveal",s["reveal"]),.24*min(w,d))
                     close = keep&full
-                    if not (close.any() or stay and keep.any()): continue
+                    if not (some(close) or stay and some(keep)): continue
                     if rooms:
                         use,lit = part.get("room",room),opened
                         if use is not room:
                             a,c = use.get("hours",[17,24])
                             lit = (s["hour"]-a)%24<((c-a)%24 or 24)
-                    if close.any():
+                    if some(close):
                         u,v,place,width = along[close],out[close],at[close],span[close]
                         if cut:
                             def opening(w,a,c,y):
@@ -475,14 +481,14 @@ def house(b,seed,s,xy,turn,z,sight):
                                 return q
                             outer = last = opening(1,0,1,0)
                             for edge in (opening(wide,sill,head,0),opening(wide,sill,head,-deep)):
-                                q = np.stack((last,np.roll(last,-1,1),np.roll(edge,-1,1),edge),2)
+                                q = np.stack((last,last[:,[1,2,3,0]],edge[:,[1,2,3,0]],edge),2)
                                 if s.get("curve") and not court and last is outer:
                                     b.rounded.append((len(b.faces),xy,axes.T@np.diag([w**-2,d**-2])@axes))
                                 b.faces.append((q.reshape(-1,4,3),*wall,b.dice))
                                 last = edge
                         if cut and rooms and lit and not abandoned and pixel<.037 and any(len(q)>6 and q[6]=="pane" for q in part.get("boards",())):
                             on = dice(1)[close]<.35+.23*min(1,local["wealth"])
-                            if on.any():
+                            if some(on):
                                 x = .16 if part.get("entry") else 0
                                 mid = place[on]+u[on]*(width[on]*x)[:,None]-v[on]*(deep-.065)
                                 b.boards((SIGN,use.get("light",LIGHT)),mid,low_+h*(head-.075),u[on],v[on],width[on]*wide*.42,.041,.046)
@@ -504,7 +510,7 @@ def house(b,seed,s,xy,turn,z,sight):
                         for pt in at[keep]+along[keep]*(span[keep]*x)[:,None]+out[keep]*y:
                             group.append((*pt,low_+t*h,b.dice*6,.27,0))
                     u,v,place,width = along[keep],out[keep],at[keep],span[keep]
-                    if "object" in part and keep.any(): b.objects(part,place,u,v,low_,width,h)
+                    if "object" in part and some(keep): b.objects(part,place,u,v,low_,width,h)
                     profile = part.get("profile",[])
                     if "sag" in part:
                         for pos,axis,face,l,size,tint in zip(place,u,v,width,.64+.42*dice(2)[keep],dice(3)[keep]):
@@ -541,7 +547,7 @@ def house(b,seed,s,xy,turn,z,sight):
                         fills = inset(part,board)
                         stands = standing(part,board,spacing,h)>=least and not (fills and painted)
                         mask = (keep&seen if fills or y+m/2<=s["eaves"] else keep) if stands else close
-                        if not mask.any(): continue
+                        if not some(mask): continue
                         u,v,place,width = along[mask],out[mask],at[mask],span[mask]
                         dye = part.get("color",look[0] if look else None)
                         ink = dyes[dye] if dye in dyes else paint(dye,part.get("made"))
@@ -559,13 +565,13 @@ def house(b,seed,s,xy,turn,z,sight):
                         # On a flat wall there is no hole and no side worth seeing: a board is its face, laid on the wall
                         # for what fills an opening, in the same order front to back.
                         flat_ = ~full[mask] if fills or m<4*pixel else np.zeros(len(mid),bool)
-                        if flat_.any():
+                        if some(flat_):
                             face = .03+y*.1-depth if fills else m*.5
                             b.boards(ink,(mid+v*face)[flat_],z_,u[flat_],v[flat_],width[flat_]*l,0,n*h,angle)
                         rest = ~flat_
-                        if rest.any(): b.boards(ink,mid[rest],z_,u[rest],v[rest],width[rest]*l,m if m>pixel else 0,n*h,angle)
+                        if some(rest): b.boards(ink,mid[rest],z_,u[rest],v[rest],width[rest]*l,m if m>pixel else 0,n*h,angle)
                 keep = full&~occupied
-                if keep.any():
+                if some(keep):
                     u,v = along[keep],out[keep]
                     if s.get("curve") and not court:
                         b.rounded.append((len(b.faces),xy,axes.T@np.diag([w**-2,d**-2])@axes))
@@ -680,6 +686,11 @@ def dye(paint):
     return tint(paint) if isinstance(paint,str) else np.asarray(paint[:3])/16777216
 
 
+def cross(a,b):
+    a,b = np.asarray(a),np.asarray(b)
+    return a[...,[1,2,0]]*b[...,[2,0,1]]-a[...,[2,0,1]]*b[...,[1,2,0]]
+
+
 class Blocks:
     def __init__(self,models=None):
         self.street_z = self.limit = self.banks = None
@@ -717,14 +728,20 @@ class Blocks:
         self.faces.append((np.stack((top,np.roll(top,-1,0),mid,mid),1),kind,paint,self.dice))
 
     def tube(self, kind, paint, path, n=6):
-        # A tapering pole or bough. Carry the section round each bend.
+        # A tapering pole or bough. Carry the section round each bend. Trim is drawn by the thousand, so
+        # this does by hand what np.gradient, np.cross and np.roll do with far more ceremony.
         p = np.asarray(path)
-        axis = norm(np.gradient(p[:,:3],axis=0))
-        side = norm(np.cross(axis,[1,0,0] if abs(axis[0,0])<.8 else [0,1,0]))
+        q = p[:,:3]
+        along = np.empty(q.shape)
+        along[0],along[-1],along[1:-1] = q[1]-q[0],q[-1]-q[-2],(q[2:]-q[:-2])*.5
+        axis = norm(along)
+        side = norm(cross(axis,(1,0,0) if abs(axis[0,0])<.8 else (0,1,0)))
         a,b = ring(n,1).T
-        rim = p[:,None,:3]+p[:,None,3:]*(a[:,None]*side[:,None]+b[:,None]*np.cross(axis,side)[:,None])
-        next_ = np.roll(rim,-1,1)
-        strip = np.stack((rim[:-1],next_[:-1],next_[1:],rim[1:]),2)
+        rim = q[:,None]+p[:,None,3:]*(a[:,None]*side[:,None]+b[:,None]*cross(axis,side)[:,None])
+        strip = np.empty((len(p)-1,n,4,3))
+        strip[:,:,0],strip[:,:,3] = rim[:-1],rim[1:]
+        strip[:,:-1,1],strip[:,:-1,2] = rim[:-1,1:],rim[1:,1:]
+        strip[:,-1,1],strip[:,-1,2] = rim[:-1,0],rim[1:,0]
         self.faces.append((strip.reshape(-1,4,3),kind,paint,self.dice))
 
     def boards(self,ink,mid,z,u,v,w,d,h,angle=0):
