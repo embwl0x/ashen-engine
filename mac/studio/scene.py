@@ -51,7 +51,7 @@ class Surface(Material):
                 palette = tuple(min(63,round(d))*262144 + sum(round(int(c[j:j+2],16)*63/255)<<shift for j,shift in ((1,12),(3,6),(5,0)))
                                 for c,d in zip(colors+[colors[-1]]*(4-len(colors)), dials))
                 object.__setattr__(self, "palette", palette)
-                code = 21+len(colors)
+                code = len(MATTER)+1
             else:
                 code = MATTER.index(kind)+1 if kind else 0
             cover = MATTER.index(self.top)+1 if self.top else 0
@@ -426,7 +426,7 @@ class Shot:
 
     def stand(self, scene, p, time, wind, only=None, asked=False):
         """Put everything into a scene as it is posed at a moment, or only one thing. When `asked`, it ends where a character reaches for something."""
-        materials = {k: Surface(**m) for k, m in p["materials"].items()}
+        materials = {k: Surface(**({"roughness":.55} | m if "made" in m else m)) for k, m in p["materials"].items()}
         def transform(name):
             prop = p["objects"][name]
             matrix = rotate(*prop.get("rotation",()))*np.asarray(prop.get("scale",1))

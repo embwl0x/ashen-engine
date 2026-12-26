@@ -89,8 +89,8 @@ struct CoreObject {
     float4 place[3];   // rows of the 3x4 local-to-world matrix
     float4 turn[3];    // inverse transpose, w = reflection, emission, tag
     float4 albedo;     // rgb, w = packed optics
-    float4 finish;     // roughness, metallic, grain, how often its glow is sought at each of its triangles
-    float4 data;       // numbers of a shot's own for each copy, which only its hooks read
+    float4 finish;     // roughness, metallic, grain (32 and up is a recipe), how often its glow is sought at each of its triangles
+    float4 data;       // numbers of a shot's own for each copy, or four colours of a custom material
     const device packed_float3 *points;
     const device packed_float3 *normals;
     const device packed_float3 *surface; // albedo and finish pairs of a figure
@@ -2315,7 +2315,7 @@ inline float bed(float3 p, float span) { return bedSlope(p,span).x; }
 
 // Distance from a joint between neighbouring grains. A wider pixel sees part of the joint.
 inline float joint(float3 p, float span, float width) {
-    if (span >= .65f) return 0.f;
+    if (span >= .75f) return 0.f;
     float3 cell = floor(p), f = p-cell;
     float a = 4.f, b = 4.f;
     for (int j=0; j<27; ++j) {
@@ -2360,27 +2360,32 @@ inline Matter coreMatter(int kind, float3 q, float px, float4 palette, float wea
     float broad = b.x, chips = ch.x, fleck = fl.x, grit = gr.x, dust = du.x, pore = po.x;
     float patchy = broad+.65f*chips+.42f*fleck+.31f*grit+.21f*dust;
     float fine = fleck+.9f*grit+.7f*dust+.54f*pore;
+    float3 bedding = float3(0.f);
     float grain = 1.f;
     float tone = .94f+.52f*bank+.53f*patchy+.42f*fine;
     float height = 0.f;
     m.color = float3(1.f);
     if (kind==0) { tone = 1.f; grain = 0.f; m.rough = .55f; }
-    else if (kind==1 || kind==21 || kind>21) {
+    else if (kind==1 || kind>=21) {
         // Tilt the beds and break long bedding planes with faults at several scales.
         float3 tilt = float3(p.xy,p.z+.103f*p.x-.058f*p.y);
         float seam = tilt.z+.93f*hills+.43f*bank+.107f*broad+.026f*chips+.006f*fleck;
         float layer = bed(float3(p.xy*.08f,seam)*3.1f,3.1f*px);
         float shale = bed(float3(p.xy*.05f,seam)*26.f,26.f*px);
         float3 warped = tilt+float3(.74f,-.27f,.38f)*(broad*.25f+chips*.126f+fleck*.041f+grit*.012f);
-        float cut = joint(warped*float3(1.6f,1.9f,3.1f),px*2.8f,.033f)*smoothstep(-.24f,.08f,patchy+.36f*fine);
+        float cut = kind==1 ? (1.f-smoothstep(0.f,.046f+px*3.f,abs(chips+.24f*fleck)))*fades(px*12.f)
+                            : joint(warped*float3(1.6f,1.9f,3.1f),px*2.8f,.033f);
+        cut *= smoothstep(-.24f,.08f,patchy+.36f*fine);
         float split = joint((p+.33f*broad+.11f*chips+.035f*fleck)*.23f,.23f*px,.018f);
+        if (kind==1) split *= smoothstep(-.34f,.1f,bank-.34f*layer+.38f*broad);
         float vein = (1.f-smoothstep(.005f,.097f,abs(layer+.23f*shale)))*fades(5.f*px);
         float fissure = max(cut,split);
-        grain = .97f; height = .014f*layer+.0017f*shale-.004f*cut-.019f*split;
+        grain = .97f; height = .014f*layer+.0017f*shale-.001f*cut-.006f*split;
         if (kind==1) {
-            float cliff = bed(float3(p.xy*.047f,seam*.24f),px*.24f);
-            float band = bed(float3(p.xy*.007f,seam*.035f),px*.035f);
-            float stain = bed(p*float3(.62f,.62f,.043f),px*.62f);
+            float4 wall = bedSlope(float3(p.xy*.047f,seam*.24f),px*.24f);
+            float4 shelf = bedSlope(float3(p.xy*.007f,seam*.035f),px*.035f);
+            float4 streak = bedSlope(p*float3(.62f,.62f,.043f),px*.62f);
+            float cliff = wall.x, band = shelf.x, stain = streak.x;
             float clay = smoothstep(-.22f,.31f,cliff+.46f*layer+.5f*band+.34f*patchy);
             m.color = mix(float3(.087f,.089f,.092f),float3(.38f,.288f,.203f),clay);
             float splitBed = bed(float3(p.xy*.39f,seam*2.8f)*.27f,.76f*px);
@@ -2390,8 +2395,8 @@ inline Matter coreMatter(int kind, float3 q, float px, float4 palette, float wea
             tone *= (1.f-.82f*max(split,cut*.46f))*(1.f-.39f*vein);
             float cleavage = bed(float3(p.xy*.25f,seam)*78.f,78.f*px);
             tone += .37f*cleavage+.25f*grit+.29f*dust;
-            height += .00061f*cleavage;
-            height += .38f*cliff+2.f*band+.071f*stain-.0015f*vein;
+            bedding = (.12f*wall.yzw+.084f*shelf.yzw)*float3(.2f,.2f,1.f)+.05f*streak.yzw*float3(1.f,1.f,.07f);
+            height = .012f*layer+.0012f*shale-.003f*split;
         } else if (kind==21) {
             float hot = saturate(fissure*1.7f+.6f*vein+.34f*patchy+.24f*fine-.09f);
             m.color = float3(.028f,.018f,.017f);
@@ -2430,10 +2435,10 @@ inline Matter coreMatter(int kind, float3 q, float px, float4 palette, float wea
             tone = .98f+.23f*patchy+.21f*fine+.07f*ripple;
             grain = .32f; height = .0026f*ripple;
         } else if (kind==5 || kind==6) {
-            float blade = bed(p*float3(186.f,34.f,25.f)+chips*3.f,px*186.f);
-            float straw = bed(float3(p.x+.31f*p.y,p.y,p.z)*float3(87.f,12.f,8.f)+broad*4.f,px*87.f);
             m.color = mix(float3(.034f,.044f,.011f),kind==5 ? float3(.186f,.24f,.055f) : float3(.136f,.151f,.035f),saturate(.39f+.56f*patchy+.48f*fine+.6f*bank));
             if (kind==5) {
+                float blade = bed(p*float3(186.f,34.f,25.f)+chips*3.f,px*186.f);
+                float straw = bed(float3(p.x+.31f*p.y+.16f*p.z,p.y,p.z)*float3(87.f,16.f,12.f)+broad*4.f+fleck*.68f,px*87.f);
                 tone += .87f*straw+1.41f*blade;
                 m.color += float3(.16f,.093f,.023f)*smoothstep(.18f,.32f,straw+.25f*blade);
                 grain = .76f; height = .00092f*blade+.0014f*straw;
@@ -2454,13 +2459,15 @@ inline Matter coreMatter(int kind, float3 q, float px, float4 palette, float wea
     } else if (kind==9 || kind==10) { // bark and sawn boards
         bool bark = kind==9;
         float3 timber = bark ? p : p.zyx;
-        float3 axis = timber*float3(27.f,27.f,2.7f)+1.5f*chips+.42f*fleck;
-        float fibre = bed(axis,27.f*px), hair = bed(axis*8.1f,219.f*px);
+        float3 axis = timber*float3(41.f,41.f,3.2f)+1.1f*chips+.32f*fleck;
+        float fibre = bed(axis,41.f*px), hair = bed(axis*6.f,246.f*px);
         float rings = sin(length(timber.xy)*628.f+10.f*fibre+4.f*chips)*fades(px*112.f);
         float2 board = q.yz/.15f+float2(.63f,.317f);
         float2 slat = abs(fract(board)-.5f);
-        float line = (1.f-smoothstep(0.f,.023f+px*6.f,.5f-max(slat.x,slat.y)))*fades(px*28.f);
-        float furrow = bark ? smoothstep(.08f,.36f,abs(fibre)+.32f*hair) : line;
+        float2 join = (1.f-smoothstep(float2(0.f),float2(.023f+px*6.f),.5f-slat))*fades(px*28.f);
+        float3 face = abs(cross(dfdx(q),dfdy(q)));
+        float line = mix(join.y,join.x,smoothstep(.33f,.67f,face.z/max(face.z+face.y,1e-18f)));
+        float furrow = bark ? smoothstep(.09f,.29f,fibre+.27f*hair+.29f*fleck) : line;
         m.color = bark ? float3(.142f,.074f,.036f) : float3(.427f,.186f,.056f);
         tone += .68f*fibre+.45f*hair+(bark ? .64f*chips : .19f*rings+.52f*bed(float3(floor(board),8.f),px*7.f));
         tone *= 1.f-.88f*furrow;
@@ -2516,7 +2523,7 @@ inline Matter coreMatter(int kind, float3 q, float px, float4 palette, float wea
     float dirt = smoothstep(.41f,.78f,wear*(.68f+edge*.62f+patchy+.54f*fine));
     m.color *= clamp(tone,.16f,1.85f)*mix(float3(1.f),float3(.36f,.254f,.17f),dirt);
     m.gradient = grain*(.075f*b.yzw+.134f*ch.yzw+.212f*fl.yzw+.261f*gr.yzw+.28f*du.yzw+.31f*po.yzw);
-    m.gradient -= 2.f*axis_*dot(axis_,m.gradient);
+    m.gradient += bedding-2.f*axis_*dot(axis_,m.gradient);
     m.relief = size*(height-.00058f*dirt);
     m.rough = clamp(m.rough+.13f*fine+.14f*patchy-.32f*dirt,.09f,1.f);
     return m;
@@ -2537,7 +2544,7 @@ inline Matter strata(float3 q, float px, int code, float4 palette, float3 tint, 
         m.color = mix(m.color,snow.color,amount); m.glow = mix(m.glow,snow.glow,amount);
         m.rough = mix(m.rough,snow.rough,amount); m.metal = mix(m.metal,snow.metal,amount);
         m.gradient = mix(m.gradient,snow.gradient,amount);
-        m.slope = mix(m.slope,slope(snow.relief),amount)+slope(amount)*.009f;
+        m.slope = mix(m.slope,slope(snow.relief),amount)+slope(amount)*.0017f;
     }
     m.slope += float2(dot(m.gradient,dfdx(q)),dot(m.gradient,dfdy(q)));
     return m;
