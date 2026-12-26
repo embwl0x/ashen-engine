@@ -311,6 +311,18 @@ def matrices(one):
     return np.column_stack((one.transform,one.position))[None]
 
 
+def aligned(o, other):
+    """Take motion and colour by copy number. A missing copy keeps its pose at the event."""
+    if getattr(o,"ids",None) is None or np.array_equal(o.ids,getattr(other,"ids",None)):
+        return other
+    if getattr(other,"ids",None) is None: return o
+    _,i,j = np.intersect1d(o.ids,other.ids,assume_unique=True,return_indices=True)
+    live = copy(o)
+    live.material,live.records = other.material,o.records.copy()
+    live.records[i] = other.records[j]
+    return live
+
+
 class Pieces:
     def __init__(self, objects, breaking, hit, rng, origins):
         from .scene import corners
@@ -562,7 +574,7 @@ class Pieces:
             m[:,:,3] += self.center[i]+shift[i]-(R[i] @ self.center[i,:,None])[:,:,0]
             # Intact copies stay in one draw. Cut copies keep their own finish and shader data.
             crowd = hasattr(o,"records")
-            live = scene.objects[idx]
+            live = aligned(o,scene.objects[idx])
             if crowd:
                 normals = R[i] @ o.records[k,12:24].reshape(-1,3,4)[:,:,:3]
                 if live.count!=o.count:
@@ -644,15 +656,7 @@ def prepare(shot,key,schedule,building):
         if not building and dt>0:
             before,_ = shot.frame(time-dt,raw=True)
             if key in before.actions:
-                for o,ms,i in zip(objects,plan.matrices,before.actions[key][0]):
-                    past = before.objects[i]
-                    old = matrices(past)
-                    if getattr(o,"ids",None) is not None:
-                        old = ms.copy()                 # a new copy has no inherited velocity
-                        if getattr(past,"ids",None) is not None:
-                            _,now,then = np.intersect1d(o.ids,past.ids,assume_unique=True,return_indices=True)
-                            old[now] = matrices(past)[then]
-                    previous.append(old)
+                previous = [matrices(aligned(o,before.objects[i])) for o,i in zip(objects,before.actions[key][0])]
         plan.prepare((start,seats if building else [],at,hit),floor,rng,previous,dt)
         shot.pieces[token] = plan
     return shot.pieces[token]

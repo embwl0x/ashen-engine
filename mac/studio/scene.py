@@ -651,6 +651,9 @@ def reached(instance):
     """Points in the world that show how far an object reaches."""
     if hasattr(instance, "whole"):
         return instance.whole
+    if hasattr(instance,"records"):
+        m = instance.records[:,:12].reshape(-1,3,4)
+        return (corners(instance.mesh) @ m[:,:,:3].transpose(0,2,1)+m[:,None,:,3]).reshape(-1,3)
     return instance.mesh.positions @ instance.transform.T + instance.position
 
 
@@ -727,8 +730,7 @@ def framing(shot, scene, camera, aspect):
     matrix = camera.matrix(aspect)
     report = {}
     for name, obj in zip(shot.meshes, scene.objects):
-        p = (obj.records[:,[3,7,11]] if hasattr(obj,"records") and not hasattr(obj,"whole") else
-             reached(obj))
+        p = reached(obj)
         if not len(p):
             report[name] = {"frame":"outside"}
             continue

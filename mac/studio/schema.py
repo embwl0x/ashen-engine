@@ -109,7 +109,7 @@ FLY = {**record({
     "at": {**array(number(0,60),1,32),"description":"A second for each place in via. Leave out for steady speed."},
     "clearance": {**number(.05,100),"description":"Room around the camera in metres. By default it grows with speed."},
     "bank": {**number(0,2),"description":"How far to lean into turns. 1 is usual, 0 keeps the horizon level."}
-}, "to"), "description":'Fly from eye to this end, keeping target in sight and bending round obstacles. Try "fly":{"to":[6,3,2],"subject":"hero"}.'}
+}, "to"), "description":'Fly from eye to this end, watching target and dodging obstacles, including arriving parts and fragments. Try "fly":{"to":[6,3,2],"subject":"hero"}.'}
 CAMERA = {"fly": FLY, "eye": XYZ, "target": XYZ, "fov": number(3, 140),
           "roll": {**number(-3600,3600),"description":"Lean in degrees, to the right above zero. Animate it to bank into a turn. Default 0."},
           "focus": {"anyOf":[number(.001,10000),{"type":"string"},{"type":"boolean","enum":[False]}],"description":"What the lens keeps sharp. auto follows whoever speaks, else whoever acts, else whoever the camera looks at. A name such as hero or hero.left_hand also tells inspect who matters and stays in focus after frame. Or metres, which can be animated for a focus pull. false keeps everything sharp."},

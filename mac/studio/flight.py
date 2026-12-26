@@ -420,6 +420,8 @@ def plan(sample, lo, hi, path, shot, actions, fov, eye, to, subject=None, via=()
         # Arrivals depend on the view. Estimate it from the marks before looking for a way through.
         debris(shot,actions,frames,times,CubicSpline(dates,points,bc_type="natural")(times),aims,fov)
     road = None if clearance else min((k[2][2] for k in cache if isinstance(k,tuple)),default=None)
+    if road is not None:
+        room = min(room,4.2)                     # the street limits the search radius too
     world = Airspace(times,frames,room,road)
 
     def space(v,z):
@@ -528,7 +530,7 @@ def plan(sample, lo, hi, path, shot, actions, fov, eye, to, subject=None, via=()
     grid = np.linspace(lo,hi,len(t))
     roll = gaussian_filter1d(np.interp(grid,t,lean),max(1,.16/(grid[1]-grid[0])))
     roll *= bank*np.sin(np.clip(np.minimum(grid-lo,hi-grid)/.38,0,1)*np.pi/2)**2
-    closest,reach = None,max(1.,room*2)
+    closest,reach = None,max(1.,room)
     while len(world.mid):
         closest = world.hit(p,p,t,t,reach,measure=True)
         if closest<=reach:
