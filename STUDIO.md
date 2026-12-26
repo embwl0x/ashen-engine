@@ -198,6 +198,8 @@ For [custom Metal](#custom-metal), work out in Python what is the same for the w
 
 On a Mac, start as many renders as you like, from one agent or from several. All Ashen processes of one user take turns on the graphics chip, so the screen and other apps stay usable and nothing needs to be limited by hand. Four or five at once finish soonest. More than that share the same speed, and each one needs its own memory.
 
+Every command uses all the cores your computer has to spare, for one still as well as for a film, and a scene never has to say so. Work lies in one list and whichever core is free takes the next piece, a frame, a person, a house or a sound. Other processes help only where that is faster and the memory allows it. They run at low priority and end with the command, or a minute after its last call in `agent serve`. The frames come out the same. In the receipt `machine` says how many cores were at work on average (`cores`), the most helpers at once (`helpers`) and the share of the time the graphics chip had work (`chip`). A Python shot must give the same frame for the same `t`, whatever came before. Helpers draw frames out of order, so one that counts or remembers in a global comes out wrong.
+
 ### What the renderer computes
 
 The camera pass rasterizes triangles. Reflections trace secondary rays on metal and reflective surfaces. GI adds one diffuse bounce with a depth and color filter. Sun shadows use up to six shadow maps, fine near the camera and wide far away, as soft as `softness` makes the sun. Lamp shadows are traced. Thin reflected details can shimmer, and low sample counts can show noise.
@@ -256,6 +258,9 @@ Compute motion from time so a single preview matches the same instant in a film.
 | `s.mesh(vertices,faces,color,...)` | Indexed triangles with zero-based indices. Use [Core constructors](Ashen%20Core/API.md#constructors-and-limits) for custom smooth normals, revolved profiles, prisms and other reusable meshes. |
 | `s.plant("oak",pos,age=s.u)` · `s.cover(thing,on="land")` | [Grow a tree or cover a hillside](#plants-and-cover). Give cover one placed thing, its name or its parts. |
 | `s.swarm(shape,positions,rotation,scale,color,*,emission=0,...)` | Draw one mesh thousands of times from NumPy arrays. Positions are N×3. Rotation can be N×3×3 (`turns(axis, angle)` from `studio.swarm` makes them, with angles in radians). Scale is a number, a tuple `(x, y, z)` for all copies, or an array with a number or XYZ for each. Color and emission can vary per copy too, colors are then linear RGB. The other material options are those of `s.add`, one value for all copies. `data` hands [numbers of your own](#numbers-for-each-copy) to the hooks. Copies with `shadow=False` are skipped when they are outside the frame, unless a `MOVE` hook could bring them in. When copies come and go, give `ids`, a whole number of its own for each, so that [fast motion stays fast](#fast-motion). Python only. |
+| `s.volume(kind,pos,size=1,...)` | GPU fire, smoke, steam, dust, ground fog or waterfall. [Fire, water and weather](#fire-water-and-weather). |
+| `s.water(kind,z=0,...)`, `s.float(obj)` | GPU ocean, shore surf, lake or river waves that part around rocks, plus floating objects. [Fire, water and weather](#fire-water-and-weather). |
+| `s.weather(kind,amount=None,...)` | GPU 3D rain, snow, lightning, puddles and wet glass, sharing `s.world()`. [Fire, water and weather](#fire-water-and-weather). |
 | `s.lamp(pos,color,power,radius,to=None,aim=None,spread=60,air=1,show=False)` | [Light the scene](#lamps) from a glowing ball, from a tube that ends at `to`, or from a spotlight pointed at `aim`. Positions and radius in metres. For more than 64 see [lamps](#lamps). A larger radius gives softer shadows. `show=True` adds the bulb itself. |
 | `s.floor("#8a8f96")` | A level square 120 metres across, top at zero. Change `z`, `size` or the finish. For a landing use `s.add("key", pos=(0,0,1), drop={"support":"floor"})`. [The last step](examples/last_step.py) uses both `--impacts` and `--footsteps`. |
 | `s.box()`, `s.sphere()`, `s.ring()`, `s.cylinder()` | As in `s.add`, starting with color. |
@@ -314,6 +319,8 @@ Write `s.building(style="timber")` or `s.city(town="village")`. In JSON put the 
 
 Try [the night arcade](examples/arcade.py) with `s.world(hour=19,wet=1)` and `s.city(town="neon")`. Give the town, plot or building style `rooms=["shop",{"like":"flat","hours":[18,2]}]`. Start at the street. The last use repeats upstairs. Set `bays={"0":"stair"}` in a room to change the first bay on each wall. Try `describe room flat` or make a use with `{"bay":3,"light":"#ffd260","parts":["slot","vent"]}`. Give `rooms=[]` for the building's own parts alone.
 
+Try `s.city(town={"like":"neon","rooms":[["tea","books"],"flat"]})`. Each address takes one of the choices on that floor. Run `./run.sh agent describe room tea` for the whole shop. Start your own with `{"parts":["shop"],"shelves":3,"light":"#ffdbaa"}`. Metal draws the room behind the glass. Give `sign` for the wall and `blade` for a choice of hanging signs. Set `neon=1` in the town to hang one every time. A turn of 90 puts letters and tubes on both faces. In [Copper](examples/copper.json) each line of tubing has a `fault` chance of going dark.
+
 Set `trade`, `density`, `technology`, `neon`, `climate` (heat) and `law` from 0 to 1. For more money upstairs try `wealth=.2,above=1`. A room part can take `chance={"technology":1,"age":.5}` to multiply technology by the square root of age. Try `need` for little money or `freedom` for little regulation. A part puts `plant` or `steam` at [across, out, up] like a board. Use `"ground":true` on a part that needs pavement under it. Give a room `stock=[["rack"],["shelf","display"]]` to choose one set of fittings per tenant. The `gallery` chance favours balconies in dense streets with few restrictions or many signs.
 
 Make both from scratch in five lines.
@@ -363,7 +370,7 @@ Without points, use `rows` parallel streets, `radial` spokes, `winding` metres o
 
 People walk the kerbs. Try `walkers={"who":"winter"}` in the town and `people=0` on the city to empty it. Give the town `flow="cart"`, `flow={"like":"boat","street":"mill","speed":2}` or a list. Use negative speed to reverse, `across` in metres to the left and `gap` for spacing. Traffic sets density. Later streams wait for earlier ones at crossings. Tight queues can still overlap. Add `seats=[[0,-0.24,0.4,180]]` for a rider in local XYZ and degrees. Choose a `who` as for a crowd.
 
-Try `agent describe flow bicycle` or `flow tram`. Forward is +Y. With a rider, `pedals=[0,.33,.16,4]` gives crank Y, height, radius and travel per turn in metres. Boxes take colour (or pane or lamp), centre X and Y, width, depth, bottom and top. Add `wheels` as X, Y and radius, `tubes` as lines of XYZ points and `hull` as an XY outline. For the grid use `agent describe building skyline`. Each tier picks from `styles` below a height in metres or a ratio of height to longest side (`slim`). The first match wins.
+Try `agent describe flow bicycle` or `flow tram`. Forward is +Y. Park with `flow={"like":"bicycle","speed":0,"seats":[],"pedals":[],"across":-3.6}`. With a rider, `pedals=[0,.33,.16,4]` gives crank Y, height, radius and travel per turn in metres. Boxes take colour (or pane or lamp), centre X and Y, width, depth, bottom and top. Add `wheels` as X, Y and radius, `tubes` as lines of XYZ points and `hull` as an XY outline. For the grid use `agent describe building skyline`. Each tier picks from `styles` below a height in metres or a ratio of height to longest side (`slim`). The first match wins.
 
 ### Letters and pictures
 
@@ -405,7 +412,7 @@ Picture paths are read on the command line only. Relative paths start at the che
 
 ### Custom Metal
 
-All six module-level strings are optional. Keep scene-specific code in the shot file. See [First Light](examples/observatory.py) for a moving camera, custom geometry, shader hooks and music, or [Meadow](examples/meadow.py) for wind in `MOVE`.
+All six module-level strings are optional. Keep scene-specific code in the shot file. They are compiled as Metal 3.0, the version macOS 13 has, so write no lambdas. See [First Light](examples/observatory.py) for a moving camera, custom geometry, shader hooks and music, or [Meadow](examples/meadow.py) for wind in `MOVE`.
 
 | String | Available inputs and output |
 | --- | --- |
@@ -491,6 +498,14 @@ Give latitude, longitude and tilt in degrees, hour at longitude zero, day of yea
 Night and rain thin the street. Set `people`, `traffic` or `lights` as multiples, or string up a `garland` of hex colours. Negative years count [years empty](examples/reclaimed.py). Keep one house in repair with `blocks={"1,1/0":{"years":0}}`.
 
 Track `world.hour` like a camera field. In Python give `hour=[[0,12],[3,18]]` or `hour=lambda t: 12+2*t`. Add your own fields and read the result with `s.world()["hour"]`. Metal hooks see `view.climate` (wind X and Y, wet, snow), `view.calendar` (hour, day, temperature, rain) and `view.world` (years, people, latitude, lights).
+
+### Fire, water and weather
+
+All three read `s.world()` for wind, rain, wet and snow, run on the GPU on both Mac and Linux, and work in JSON (`volumes`, `water`, `weather`) and Python (`s.volume`, `s.water`, `s.weather`, `s.float`). Copy any starter row with `./run.sh agent describe volume campfire`, `./run.sh agent describe water shore` or `./run.sh agent describe weather storm`, and edit any field to invent something new.
+
+- **Volumes:** `s.volume("campfire", (0, 0, 0))`, `"fire"`, `"inferno"`, `"smoke"`, `"chimney"`, `"steam"`, `"dust"`, `"fog"` or `"falls"`. Or pass fields directly (`radius`, `height`, `sigma`, `heat`, `spread`, `color`, `flow`, `scatter`, `wisp`, `hug`, `soot`, `lip`, `drop`, `slab`, `power`, `fire_color`) — any rising or falling medium works from the same law. Fires light nearby surfaces and melt snow around them.
+- **Water:** `s.water("sea")`, `"storm"`, `"calm"`, `"shore"`, `"lake"` or `"river"`, or set `waves`, `chop`, `gravity`, `slope`, `width`, `flow`, `color`, `roughness`, `metallic`, `foam`, `clarity`, `wakes` and `ripples`. Shore waves measure depth from scene meshes, break in sections, part around rocks and meet `s.ground("shore")` wash foam. Call `s.float(boat)` or `s.float(boat, velocity=(2, 0))` to ride the waves and leave a wake. Setting `metallic=1` and `foam=0` turns the sea to liquid metal.
+- **Weather:** `s.weather("rain")`, `"storm"`, `"drizzle"`, `"snow"` or `"blizzard"`, or set `fall`, `size`, `streak`, `flutter`, `velocity`, `color`, `glow`, `puddles` and `lightning` (for example upward glowing ash or drifting pollen). Rain streaks vary in length and brightness, flash near lamps, wet surfaces with raindrop puddles and run down glass; snow settles with thickness on roofs, rocks and branches. See [Storm Cove](examples/storm_cove.py).
 
 ### Daylight
 
@@ -804,7 +819,7 @@ Check `plan.frames` and, for Film, `plan.scene_samples`. At the same settings 12
 ### Verify a take
 
 1. Check the exit status or tool result. Open the returned `file` on the rendering Mac. A CLI scene error returns a nonzero exit and a JSON error. Launcher and build failures may appear on stderr.
-2. Read the `receipt`. Check `device.name`, `device.backend`, `plan`, `frames`, `fps`, `seconds` and `codec` for a movie. Compare `device.internal_size` with `device.output_size`. For ray modes, `device.ray_pass_frames` counts geometry passes, including each subframe, and `device.acceleration_builds` counts scene builds.
+2. Read the `receipt`. Check `device.name`, `device.backend`, `plan`, `frames`, `fps`, `seconds` and `codec` for a movie. Compare `device.internal_size` with `device.output_size`. For ray modes, `device.ray_pass_frames` counts geometry passes, including each subframe, and `device.acceleration_builds` counts scene builds. `device.redrawn`, where there is one, counts frames that macOS stopped under load and Ashen drew again.
 3. Check the file itself when possible. If FFprobe is available, replace the path below with the returned movie. Inspect the first, middle and last moments. Report whether the film has audio.
 
 ```sh

@@ -1,15 +1,16 @@
 """One loop per costume and move. A group keeps its members, even through the shutter."""
 from copy import copy
-from functools import lru_cache
 from pathlib import Path
 import hashlib
 import json
 import sys
+from weakref import WeakKeyDictionary
 
 import numpy as np
 from scipy.spatial import cKDTree
 
 from . import clay, ways
+from .crew import every, once
 from .schema import Problem
 from . import cast as players
 from .sculpt import Figure, norm, rotate
@@ -21,6 +22,7 @@ COLOURS = ("263447 253835 333237 92765d 8e3e31 663245 c38332 a9a495 496277 2e526
            "784332 af6945 e3a67b d28d63 f1ba94 613929 be8057",
            "201a1a 342321 502f20 191517 46322a b78452 843f2a 706760")
 CODE = hashlib.sha1(Path(__file__).read_bytes()).hexdigest()
+outside = WeakKeyDictionary()                # the people of each town
 
 
 def actor(q):
@@ -66,7 +68,6 @@ def reduction(f,dot):
     return order.astype("u4"),own[used]
 
 
-@lru_cache(maxsize=48)
 def loop(style, move, key):
     """Thin the first pose. All later poses take exactly those vertices, in that order."""
     folder = clay.held(hashlib.sha1((CODE+style+move+key).encode()).hexdigest()[:20])
@@ -262,17 +263,21 @@ class Crowd:
             key = json.dumps(who,sort_keys=True),move,beats[i],rate
             groups.setdefault(key,[]).append(i)
         keys = {}
+        styles = {k:json.dumps(json.loads(k)["dressed"]) for k in {k for k,*_ in groups} if k[0]=="{"}
+        acts = sorted({(styles[style],move) for style,move,*_ in groups if style in styles})
+        paces = dict(zip(acts,every(players.gait,acts)))
         for (style,move,beat,rate),ids in sorted(groups.items()):
             who = json.loads(style)
             if isinstance(who,str) and style not in keys: keys[style] = source(who)
-            if isinstance(who,dict) and "dressed" in who:
+            if style in styles:
                 w = who["dressed"]
-                frames,period,step = players.loop(json.dumps(w),move)
+                frames = players.Loop(styles[style],move,paces[styles[style],move])
+                period,step = frames.period,frames.step
                 if step:
                     self.size[ids,1] = 1 if together>1 else self.size[ids,2].mean()
                     step *= self.size[ids[0],1]
                 beat = None if w.get("moves") else 0 if w.get("pose") else beat*3 if together>1 else beat*2.71+2.292*w["seed"]
-            else: frames,period,step = loop(style,move,keys.get(style,""))
+            else: frames,period,step = once(loop,style,move,keys.get(style,""))
             if rate and step: period = step/rate
             self.speed[ids] = step/period
             self.groups.append((np.array(ids),frames,period,None if beat is None else beat/6,not isinstance(who,str)))
@@ -289,6 +294,10 @@ class Crowd:
         self.straight = self.fixed if self.lanes else slice(None)
         self.batches = self.lens = None
         self.look = any(m in ("walk","run","talk") for m in moves) and n>1
+
+    def __getstate__(self):
+        """What it was last drawn with is not part of who they are."""
+        return self.__dict__ | dict(batches=None,lens=None)
 
     def places(self,t,R,T,target):
         at, heading = self.base[:,:3].copy(), self.base[:,3].copy()
@@ -343,23 +352,26 @@ class Crowd:
         level = 4*body+head
         if self.batches is None or not np.array_equal(level,self.level):
             self.level = level
-            self.batches,loops = [],{}
+            self.batches,loops,asked = [],{},[]
             for ids,frames,period,phase,dye in self.groups:
                 own = (ids+self.count*np.arange(len(R))[:,None]).ravel()
-                levels = level[own] if callable(frames) else np.maximum(0,body[own]-1)
+                made = callable(frames)
+                levels = level[own] if made else np.maximum(0,body[own]-1)
                 if phase is None: levels[:] = 0
                 for k in np.unique(levels):
                     visible = own[levels==k]
-                    if callable(frames) and k%4<2 and all(index%self.count in self.seeds for index in visible):
-                        for index in visible:
-                            poses = frames(*divmod(k,4),self.seeds[index%self.count])
-                            self.batches.append((np.array([index]),poses,period,phase,dye))
-                    else:
-                        poses = frames(*divmod(k,4)) if callable(frames) else frames[k]
-                        if sys.platform=="darwin" and callable(frames) and not hasattr(poses[0],"parts"):
-                            loops.setdefault(id(poses),(poses,[],[]))[1].append(visible)
-                            loops[id(poses)][2].extend([(1/period,phase)]*len(visible))
-                        else: self.batches.append((visible,poses,period,phase,dye))
+                    if made and k%4<2 and all(index%self.count in self.seeds for index in visible):
+                        asked.extend((np.array([index]),frames,(*divmod(k,4),self.seeds[index%self.count]),period,phase,dye) for index in visible)
+                    else: asked.append((visible,frames,divmod(k,4) if made else k,period,phase,dye))
+            # Whoever stands near takes far longer than one that may lie on the disk. The crew judges a list by its first, so they are two.
+            keys = [frames.key(*seen) for _,frames,seen,*_ in asked if callable(frames)]
+            for far in (True,False): every(players.level,[key for key in keys if key[-1]==far])
+            for visible,frames,seen,period,phase,dye in asked:
+                poses = frames(*seen) if callable(frames) else frames[seen]
+                if sys.platform=="darwin" and callable(frames) and not hasattr(poses[0],"parts"):
+                    loops.setdefault(id(poses),(poses,[],[]))[1].append(visible)
+                    loops[id(poses)][2].extend([(1/period,phase)]*len(visible))
+                else: self.batches.append((visible,poses,period,phase,dye))
             self.clock = np.zeros((len(start),5))
             for poses,ids,times in loops.values():
                 base = poses[0]
@@ -425,7 +437,7 @@ class Crowd:
             mesh = poses[int(j)%len(poses)]
             act = getattr(poses[0],"awake",None)
             k = pick[0]
-            spin = rotate(tilt[k],0,look[k]) if act and not poses[0].reading and phase is not None and (look[k] or tilt[k]) else None
+            spin = rotate(tilt[k],0,look[k]) if act and not act.reading and phase is not None and (look[k] or tilt[k]) else None
             p,n = mesh.positions,mesh.normals
             if u>1e-6 or act:
                 b = poses[(int(j)+1)%len(poses)]
@@ -482,8 +494,12 @@ class Crowd:
         return out
 
 
-@lru_cache(maxsize=12)
 def company(options,name,wind):
+    """The same people for every frame. `name` keeps two alike crowds apart, which may be seen from different distances."""
+    return once(gathered,options,name,wind)
+
+
+def gathered(options,name,wind):
     from .schema import OBJECT,validate,check_crowd
     item = json.loads(options)
     for k,v in item.items(): validate(v,OBJECT[k],"crowd."+k)
@@ -491,14 +507,20 @@ def company(options,name,wind):
     return Crowd(item,wind=wind)
 
 
-@lru_cache(maxsize=6)
 def streets(mesh,density,seed,cold,wind):
+    """The people on the pavements of a town, for as long as there is that town and until the weather turns."""
+    mine,now = outside.setdefault(mesh,{}),(cold,wind)
+    if mine.get((density,seed),(None,))[0]!=now: mine[density,seed] = now,strolling(mesh,density,seed,cold,wind)
+    return mine[density,seed][1]
+
+
+def strolling(mesh,density,seed,cold,wind):
     """Each set of four lamp posts gives one block. Stay between the trees and the shop fronts."""
     posts = next(group for k,group in mesh.street if k=="posts")
     centres = posts.records[::4,3:12:4]
     pitch = round((mesh.size-16)/np.sqrt(len(centres)),5)
     rng = np.random.default_rng(seed+58)
-    n = max(1,round(len(centres)*pitch*.39*density))
+    n = max(1,round(len(centres)*pitch*min(.39*density,2.6)))         # no more than have room to walk
     which = np.arange(n)%len(centres)
     rng.shuffle(which)
     offset = centres[which].copy()

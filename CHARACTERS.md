@@ -1,6 +1,6 @@
 # Direct a character
 
-Ashen generates a clothed adult figure, a joint pose and Metal surface detail on the Mac. It needs no character files, motion clips, texture downloads or additional packages. The result is **stylized**. Start with proportions and motion, then direct the eyes, head and hands.
+Write `s.person()` or put `{"shape":"person"}` in objects. The figure wears a jacket, jeans and shoes. Give `who` a measured build, `head` a face and `wear` a cut. These work with or without deeds. A [measured pose](#measured-bodies) and a [crowd](#crowds) use the same bones and tailor.
 
 [Walking scene](examples/person.json) · [Walk to a bench](examples/arrival.json) · [Point and open a hand](examples/gesture.request.json) · [Close-up](examples/afterglow.py) · [Tracking shot](examples/crossing.py) · [Export settings](STUDIO.md#output)
 
@@ -20,13 +20,44 @@ The mesh gives a flat seat, rim and grip. Override with `sites` on the object or
 
 Give `who` (or `physique`) a [body](#measured-bodies) and `wear` a [pattern](#dressing-a-walker) or a list, inside first. The default is a work jacket, jeans and shoes. Give a deed or beat `feel="joy"`. Give the deed [speech](#direct-a-performance) in seconds from its start. Try `s.person(gravity=1.62, do=["jump"])`. Age, weight, `tired`, `limp` and `impaired` change the timing or the effort of keeping balance. Give the last three as shares from 0 to 1 on the deed.
 
+For a heavy pot give `sites=dict(kg=18)` on the prop and `do=["take the pot",dict(route=[dict(walk=.65)])]` on the person. Watch the pause as the hands take the weight and the shorter steps that follow.
+
 A contact can name a point on a moving prop. For example try `dict(at=.7, contacts=dict(hand_l="rail.edge"))` in the beats. Use `handle`, `rim`, `edge`, `seat` or your own point. This takes the wrist there. To close fingers round a bar give the deed `thing="bar", hand="both"` and its beats `touch=1, grasp=1`. Keep props within reach and leave the route clear. Inspect `framing.hero.deed`, `joints` and `grasps`. A held wrist can still miss the surface with a finger. `pads_mm` gives the nearest signed distance from each fingertip to the prop triangles, thumb first. Negative means inside.
 
 ### Other joints
 
-Try `s.person(rig="dog", do=["walk"])` or `rig={"like":"dog","color":"#643522"}`. Run `./run.sh agent describe rig dog` for the strokes. [Paces](examples/paces.py) makes a six-legged walker from scratch. Give `segments` by name, each a list of `[x,y,z,radius]` in metres, or a row with that `path`, `color`, `kg` and `swing` in XYZ degrees. Mass otherwise follows volume. For `foot=True` give hip, knee and pad, with optional `phase` in strides.
+Try [a hound](examples/hound.py), a [six-legged walker](examples/paces.py) or [two animals that do not exist](examples/creatures.py). The rows are `dog`, `cat`, `horse`, `heron`, `lizard`, `beetle` and `whale`. Run `./run.sh agent describe rig dog` for the whole row. Name a segment under `segments` to change just that part.
 
-Give `travel` in metres along the heading and `by` in seconds. In a beat, `contacts={"tail":[0,.3,.5]}` takes the tip there in world metres. Three joints bend at the middle. These rigs share balance and contacts. They have no fingers, face, prop handling or route turns.
+```python
+s.person(rig="dog", do=["trot"])
+s.person(rig={"like":"dog","color":"#643522","segments":{"tail":{"swing":[8,0,42]}}})
+s.person(rig=dict(color="#426961", segments=dict(
+    spine=[[0,-.3,.5,.04],[0,0,.5,.15],[0,.36,.5,.02]],
+    sail=[[0,.12,.55,.07],[0,.14,.79,.003]])), do=["swim"])
+```
+
+In a JSON scene write `{"shape":"person","person":{"rig":"dog","do":["trot"]}}`.
+
+Give each path `[x,y,z,radius]` in metres. A fifth value sets depth. Or give a row with `path`, `color`, `made` for the hide or `coat`. Set `belly` on the whole body. Overlapping muscles share a skin with `join=True`. Give eyes a path pointing out and `eye="#895326"`, with `lid=False` for an insect. `swell=[.2]` thickens the middle of each bone in turn. `coat=False` leaves skin bare. Legs that touch at rest grow into one skin, so keep them apart. Try `level=1` on the head, `swing=[12,0,33], lag=.23` on the tail and `flap=1` on folded wings.
+
+#### Coat
+
+A coat is `"fur"`, `"feathers"`, `"scales"` or a row, on the body or on one part. It lies back from the nose and down from where a leg or tail is rooted, short on the face and legs and longer underneath. Near the lens it grows strands or overlapping pieces and farther off the same coat is shaded on the skin. Sizes are in cm.
+
+```python
+s.person(rig={"like":"dog","coat":{"length":6,"curl":.6,"tip":"#e8d0a0"}})
+s.person(rig={"like":"cat","color":"#2a2a2e","marks":[{"color":"#eeeae0","below":.09,"soft":.3}]})
+```
+
+`width` sets a strand, `vane` a feather or a scale, `tuft` how locks gather, `fringe` how much longer it is underneath, `lie` one direction and `count` how many grow. `marks` paint in turn. Each is a `color` and where it goes: `on` the parts named, `near` `[x,y,z,radius]`, skin that `face`s a way, `below` a height, `spots` or `stripes` so many cm. `share` says how much of that is covered and `soft` blurs the edge.
+
+#### Head
+
+The parts of a head cut into its skull. A part with `eye` gets a socket, a brow and lids. `nostril=1` bores a nose, `mouth=True` draws the line of the lips along a path, `cup=.6` makes a thin ear that opens toward `open` and `square=.5` flattens the sides of a muzzle. `form` raises or hollows the skin along a line or at a spot, on both sides: `{"path":[[0.14,-1.39,1.77],[0.12,-1.49,1.67]],"radius":0.03,"rise":0.01}`.
+
+#### Legs and pace
+
+Give a leg a root, bend, optional high heel and pad. Set `foot="hoof"` or `foot=dict(toes=5,width=2)`. Run `describe pad` and `describe gait`. Give `travel` in metres along the heading and `by` in seconds. Speed, leg length and `kg` set the stride. Override with `gait={"like":"trot","bounce":.08}` or set `phase` on one leg in cycles. A beat with `contacts={"tail":[0,.3,.5]}` takes the tip there in world metres. Flight and swimming need the body placed clear of the ground. Animal paths go straight and do not handle props.
 
 ## Measured bodies
 
@@ -202,6 +233,7 @@ The figure starts at ground height and faces −Y. A 90° heading turns it towar
 
 | Control | Values and intent |
 | --- | --- |
+| `pose` | Local XYZ turns in degrees by bone. Try `pose={"head":[0,0,20]}`. See `describe body`. |
 | `motion`, `tempo`, `phase` | `idle` (default), `walk` or `run`. Tempo is a multiplier from 0.1 to 3. Phase offsets the cycle by 0 to 1. |
 | `route` | Up to 32 [ordered actions](#direct-a-route). The last pose holds until the shot ends. |
 | `grasp` | Up to 16 [timed holds](#pick-up-a-prop). Animate the object and let the hands follow it. |
@@ -213,8 +245,8 @@ The figure starts at ground height and faces −Y. A 90° heading turns it towar
 | `height`, `build`, `shoulders`, `hips` | Nominal height 1.35–2.25 m, default 1.75. Build 0.72–1.48, shoulder and hip widths 0.75–1.32. Each multiplier defaults to 1. |
 | `waist`, `muscle` | Waist 0.8–1.25, default 1. Muscle volume 0–1, default 0.35, shapes the chest, sleeves, thighs and calves. |
 | `leg_length`, `stride` | Leg length 0.94–1.06 trades torso length for leg length. Stride 0.65–1.15 changes travel per cycle. Both default to 1. Keep proportions fixed across a shot. |
-| `jaw`, `style` | Jaw width −1 to 1. Style 0 to 1 increases the relative head and eye size and softens the nose. Both default to 0. |
-| `skin`, `hair`, `eyes`, `trousers`, `shoes` | Six-digit hex colors with a leading #. Use `cut` for `swept`, `bun` or `none`. |
+| `jaw`, `style` | Jaw width −1 to 1. Style 0 to 1 opens the eyes. Both default to 0. |
+| `skin`, `hair`, `eyes`, `trousers`, `shoes` | Six-digit hex colors with a leading #. Try `cut="bun"`, `"none"` or a name from `describe hair`. |
 | `look`, `nod` | Head turn −85° to 85° and pitch −40° to 40°. Positive values turn toward the character's left and tilt up. |
 | `gaze`, `blink` | Pair of horizontal and vertical iris offsets from −0.65 to 0.65. Positive moves toward local +X and up. Blink 0 opens, 1 closes. Omit either control to keep its automatic motion. |
 | `smile`, `brow` | −1 to 1. Raise mouth corners or brows with positive values. `brow_left` and `brow_right` move one brow alone and add to `brow`. |

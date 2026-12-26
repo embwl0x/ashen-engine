@@ -37,7 +37,10 @@ EXAMPLES = {
     "title": 's.title("Chapter one", "bottom left", .04)',
     "picture": 's.picture("examples/places/citadel/picture.png", (0, 1, .5), 1.6, glow=1)',
     "floor": 's.floor("#8a8f96")',
-    "water": "s.water(0)",
+    "water": 's.water("sea")',
+    "volume": 's.volume("campfire", (0, 0, 0))',
+    "weather": 's.weather("storm")',
+    "float": 's.float(boat)',
     "city": 's.land("fjord"); s.city(town="harbour")',
     "building": 's.building(height=120, style="glass", seed=3)',
     "car": 's.car(color="#be1b15")',
@@ -478,6 +481,7 @@ def ask(question, most=4):
     """The best answers to a question in plain words."""
     from .urban import STYLES, TOWNS, ROOMS, ROOFS, PARTS, DISTRICTS, SIGNS, STACK
     from .traffic import FLOW
+    from .nature import VOLUMES, WATERS, WEATHERS, VOLUME_BASE, WATER_BASE, WEATHER_BASE
     from .body import PEOPLE, GRIP, GOALS, kit
     if question=="verb" or question.startswith("verb "):
         from .act import VERBS, PACE, read
@@ -487,18 +491,23 @@ def ask(question, most=4):
             row = read(question[5:],notice=notice)
             return dict(row=row,read_as=notice) if notice else dict(row=row)
         return dict(schema=DEED,sites=SITES,rows=VERBS,pace=PACE,python='s.person(do=["sit on the stool","drink from the cup"])')
-    if question=="rig" or question.startswith("rig "):
-        from .body import RIGS, jointed
-        from .schema import RIG
-        if question[4:] in RIGS: return dict(row=RIGS[question[4:]])
-        return dict(schema=RIG,rows=RIGS,about=jointed.__doc__,python='s.person(rig="dog",do=["walk"])')
+    from .body import RIGS, PACES, PADS, jointed
+    from .schema import RIG, PACE as GAIT, PAD
+    from .hair import COATS
+    for key,rows,schema in (("rig",RIGS,RIG),("gait",PACES,GAIT),("pad",PADS,PAD)):
+        if question==key: return dict(schema=schema,rows=rows,about=jointed.__doc__,python='s.person(rig="dog",do=["walk"])',**(dict(coats=COATS) if key=="rig" else {}))
+        if question.startswith(key+" ") and question[len(key)+1:] in rows: return dict(row=rows[question[len(key)+1:]])
+    if question in RIGS: return dict(row=RIGS[question],python=f's.person(rig="{question}")')
     if question=="goal":
         from .schema import INTENT
         return dict(schema=INTENT,rows=GOALS,python='s.measured("wave")',json=dict(shape="measured",goal="wave"))
     if question in ("body","studio.body"):
         from .schema import PHYSIQUE
         return dict(helper("studio.body"),schema=PHYSIQUE,rows=PEOPLE,grips=GRIP,goals=list(GOALS),bones=kit().bones)
-    books = dict(body=PEOPLE,grip=GRIP,goal=GOALS,building=STYLES,town=TOWNS,room=ROOMS,roof=ROOFS,part=PARTS,block=DISTRICTS,sign=SIGNS,stack=STACK,flow=FLOW)
+    books = dict(body=PEOPLE,grip=GRIP,goal=GOALS,building=STYLES,town=TOWNS,room=ROOMS,roof=ROOFS,part=PARTS,block=DISTRICTS,sign=SIGNS,stack=STACK,flow=FLOW,
+                 volume={k:{**VOLUME_BASE,**v} for k,v in VOLUMES.items()},
+                 water={k:{**WATER_BASE,**v} for k,v in WATERS.items()},
+                 weather={k:{**WEATHER_BASE,**v} for k,v in WEATHERS.items()})
     where,_,key = question.lower().replace("."," ").partition(" ")
     if where=="room" and not key:
         return dict(python='s.building(style=dict(rooms=["shop","flat"]))',names=list(ROOMS),more="describe room shop")
@@ -526,7 +535,7 @@ def ask(question, most=4):
     from .cast.people import WHO, PATTERN, CLOTH, portrait, person, garment
     from . import hair
     HAIR = hair.HAIR
-    if question in hair.COATS: return dict(use=hair.fur.__doc__,row=hair.COATS[question])
+    if question in hair.COATS: return dict(use=hair.fur.__doc__,rig=f'coat="{question}" or coat=dict(like="{question}",length=3) on a rig or a segment',row=hair.COATS[question])
     if where=="hair" and not key: return dict(use=hair.__doc__,rows=HAIR)
     patterns = dict(who=WHO,wear=PATTERN,made=CLOTH,hair=HAIR)
     field = "made" if where=="fabric" else where

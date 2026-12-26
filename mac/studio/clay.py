@@ -15,19 +15,16 @@ from functools import cache
 from pathlib import Path
 import hashlib
 import json
+import math
 import os
 
 import numpy as np
-from scipy.interpolate import CubicSpline, PchipInterpolator
-from scipy.sparse import coo_matrix
-from scipy.sparse.csgraph import connected_components
-from scipy.spatial import cKDTree
-from scipy.ndimage import gaussian_filter1d
 
 from ashen_core import Material
 from .cloth import LIBRARY
 from .sculpt import INK, LEATHER, Figure, rotate
 from .shared import trim
+from .wire import seen
 
 SHAPES = ("ball", "limb", "block", "loft", "plate", "wrap", "plane", "web")
 VERBS = {"add": 0, "cut": 1, "keep": 2, "swell": 3, "crease": 3, "rough": 4, "paint": 5}
@@ -52,8 +49,15 @@ def _native():
 def _at(a): return a.ctypes.data_as(ct.c_void_p)
 
 
+def lookout(full, dims, lo, size, p, n, ways, far):
+    """In how many of some directions each place can look out of a box of cells, up to three."""
+    full, dims, lo, p, n, ways, far = (np.ascontiguousarray(a, t) for a, t in ((full, "u1"), (dims, "i8"), (lo, "f8"), (p, "f8"), (n, "f8"), (ways, "f8"), (far, "f8"))); clear = np.zeros(len(p), "u1")
+    _native().ashen_clay_seen(_at(full), _at(dims), _at(lo), ct.c_double(size), _at(p), _at(n), ct.c_int64(len(p)), _at(ways), len(ways), _at(far), len(far), _at(clear)); return clear
+
+
 def smooth_line(q, per, closed=False):
     """A round curve through points, with every column carried along."""
+    from scipy.interpolate import CubicSpline, PchipInterpolator
     q = np.asarray(q, float)
     if len(q) < 2 or per < 2: return q
     if len(q) == 2: return q[0]+np.linspace(0, 1, per+2)[:, None]*(q[1]-q[0])
@@ -113,19 +117,22 @@ def held(name):
 
 
 def keep(folder, arrays):
-    """Write arrays whole or not at all, and drop what was used longest ago once they fill an eighth of the free disk, 4 to 40 gigabytes."""
+    """Write arrays whole or not at all, and drop what was used longest ago once they fill a twentieth of the free disk, 2 to 10 gigabytes."""
     new = None
     try:
         KEPT.mkdir(exist_ok=True); new = Path(tempfile.mkdtemp(dir=KEPT, prefix="new-"))
         for k, a in arrays.items(): np.save(new/f"{k}.npy", a)
         if folder.exists(): shutil.rmtree(folder)                       # it was asked for before, so what is there is broken
-        new.rename(folder); trim(KEPT, min(max(shutil.disk_usage(KEPT).free/8, 4e9), 4e10))
+        new.rename(folder); trim(KEPT, min(max(shutil.disk_usage(KEPT).free/20, 2e9), 1e10))
     except OSError: new and shutil.rmtree(new, ignore_errors=True)      # the disk is full, or another run was quicker
 
 
 def read(file):
     """A kept array. It stays in its file until something looks at it, and then all who use it share it."""
-    return np.asarray(np.load(file, mmap_mode="r"))
+    with open(file, "rb") as f:
+        shape, turned, kind = getattr(np.lib.format, "read_array_header_%d_%d" % np.lib.format.read_magic(f))(f)
+        return np.frombuffer(seen(f.fileno()), kind, math.prod(shape), f.tell()).reshape(shape, order="F" if turned else "C")
+
 
 
 class Clay:
@@ -205,6 +212,8 @@ class Clay:
         elif shape == "block":
             a[:3] = np.broadcast_to(np.asarray(s["size"], float), 3); a[3] = min(s.get("round", .12*a[:3].min()), a[:3].min()); least = max(a[3], .3*a[:3].min()); around = np.array([-a[:3], a[:3]])
         elif shape == "loft":
+            from scipy.interpolate import PchipInterpolator
+            from scipy.ndimage import gaussian_filter1d
             t = np.array([[*r, *([0., s.get("square", 2.)][len(r)-4:])] for r in s["rows"]], float); t = t[np.argsort(t[:, 0])]; n = int(s.get("per", 160)); z = np.linspace(t[0, 0], t[-1, 0], n)
             data = PchipInterpolator(t[:, 0], t[:, 1:])(z); data = gaussian_filter1d(data, s.get("smooth", 2.5), axis=0, mode="nearest") if s.get("smooth", 2.5) else data
             data[:, 0] = np.maximum(data[:, 0], .01); data[:, 2] = np.maximum(data[:, 2], data[:, 1]+.02); data[:, 4] = np.clip(data[:, 4], 1.2, 12)
@@ -285,12 +294,12 @@ class Clay:
         look, across, up = view; q = np.asarray(q, float); box = self.boxes[part]
         if box[0, 0] > box[1, 0]: raise ValueError("There is nothing to draw on yet. Add a shape first")
         c = np.array([[box[i][0], box[j][1], box[k][2]] for i in (0, 1) for j in (0, 1) for k in (0, 1)]) @ look; near, far = c.min()-1, c.max()+1
-        p = np.outer(q[:, 0], across)+np.outer(q[:, 1], up)+look*near; t = np.zeros(len(q)); best, where = np.full(len(q), 1e9), np.zeros(len(q)); on = np.ones(len(q), bool)
+        p = np.outer(q[:, 0], across)+np.outer(q[:, 1], up)+look*near; t = np.zeros(len(q)); best, where = np.full(len(q), 1e9), np.zeros(len(q)); on = np.arange(len(q))
         for _ in range(140):
-            d = self.distance(part, p+look*t[:, None]); closer = on & (d < best); best[closer], where[closer] = d[closer], t[closer]
-            on &= (d > 1e-3) & (t < far-near)
-            if not on.any(): break
-            t[on] += np.maximum(d[on]*.7, .004)
+            d = self.distance(part, p[on]+look*t[on, None]); closer = d < best[on]; k = on[closer]; best[k], where[k] = d[closer], t[k]
+            go = (d > 1e-3) & (t[on] < far-near); on = on[go]            # who has arrived is not asked again
+            if not len(on): break
+            t[on] += np.maximum(d[go]*.7, .004)
         return p+look*where[:, None]
 
     def raw(self, part, coarse=None, finest=None):
@@ -315,7 +324,7 @@ class Clay:
         if f"{part}/open" in self.names:
             far = d(f"{part}/open", p, 3.); t = t[far[t].mean(1) > 0]
             for _ in range(3): t = t[np.isin(t, np.flatnonzero(np.bincount(t.ravel(), minlength=len(p)) > 1)).all(1)]
-            _, k = connected_components(coo_matrix((np.ones(2*len(t)), (np.r_[t[:, 0], t[:, 1]], np.r_[t[:, 1], t[:, 2]])), (len(p), len(p))), directed=False); size = np.bincount(k[t[:, 0]]); t = t[size[k[t[:, 0]]] > .02*len(t)]      # scraps fall away
+            k = joined(t, len(p)); size = np.bincount(k[t[:, 0]]); t = t[size[k[t[:, 0]]] > .02*len(t)]      # scraps fall away
             if not len(t): raise ValueError(f"{part} is open everywhere. Make its open strokes smaller")
             used, t = np.unique(t, return_inverse=True); t = t.reshape(-1, 3); p, s = p[used], s[used]; rim = edge_loops(t)
             for _ in range(4):                                           # bring the edge onto the line of the cut and even it out
@@ -345,15 +354,24 @@ class Clay:
         rows, data = self.packed(); return hashlib.sha1(rows.tobytes()+data.tobytes()+repr((self.names, self.fine, [b.tobytes() for b in self.bases.values()])).encode()).hexdigest()[:16]
 
 
+def joined(t, n):
+    """The number of the piece that each of n points belongs to."""
+    from scipy.sparse import coo_matrix
+    from scipy.sparse.csgraph import connected_components
+    return connected_components(coo_matrix((np.ones(2*len(t)), (np.r_[t[:, 0], t[:, 1]], np.r_[t[:, 1], t[:, 2]])), (n, n)), directed=False)[1]
+
+
 def pieces(raw):
     """The points of each separate piece of a part, largest first."""
-    p, t = raw[0], raw[3].reshape(-1, 3); n = len(p); _, k = connected_components(coo_matrix((np.ones(2*len(t)), (np.r_[t[:, 0], t[:, 1]], np.r_[t[:, 1], t[:, 2]])), (n, n)), directed=False)
+    p, t = raw[0], raw[3].reshape(-1, 3); k = joined(t, len(p))
     return sorted((p[k == j] for j in np.unique(k[t.ravel()])), key=len, reverse=True)
 
 
 def edge_loops(t):
     """The open edges of a mesh, each as a ring of vertices."""
-    e = np.concatenate((t[:, [0, 1]], t[:, [1, 2]], t[:, [2, 0]])); n = int(t.max())+1; one = e[~np.isin(e[:, 0]*n+e[:, 1], e[:, 1]*n+e[:, 0])]; after = dict(one.tolist()); out = []
+    e = np.concatenate((t[:, [0, 1]], t[:, [1, 2]], t[:, [2, 0]])); n = int(t.max())+1; there, back = (np.sort(q) for q in (e[:, 0]*n+e[:, 1], e[:, 1]*n+e[:, 0]))
+    q = np.sort(np.concatenate((2*there, 2*back+1)), kind="stable"); q = q[np.r_[True, q[1:] != q[:-1]]]; k = q >> 1; alone = k[(q & 1 == 0) & np.r_[k[1:] != k[:-1], True]]      # each way an edge is gone, and each way back that is there. A way without one lies on the rim
+    rim = np.zeros(n, bool); rim[alone//n] = True; some = e[rim[e[:, 0]]]; after = dict(some[np.isin(some[:, 0]*n+some[:, 1], alone)].tolist()); out = []
     while after:
         a, b = after.popitem(); ring = [a]
         while b != a and b in after: ring.append(b); b = after.pop(b)
@@ -463,9 +481,9 @@ def merged(f, dot, island=None):
             cell = np.ravel_multi_index((*a.T,island[left]),(*a.max(0)+1,island.max()+1))
         k = np.unique(cell, return_inverse=True)[1]; many = np.bincount(k); mean = lambda v: np.stack([np.bincount(k, w) for w in v.T], 1)/many[:, None]
         if last: good = np.ones(len(many), bool)
-        else: bend = np.sqrt(np.maximum(1-(mean(m)**2).sum(1), 0)); x = s[left]; spread = mean(x*x)-mean(x)**2; good = (bend < .04) & (bend*size < .2*dot) & (spread[:, :3].max(1) < 1.5e-4) & (spread[:, 5] < 1e-6)
+        else: bend = np.sqrt(np.maximum(1-(mean(m)**2).sum(1), 0)); x = s[left][:, [0, 1, 2, 5]]; spread = mean(x*x)-mean(x)**2; good = (bend < .04) & (bend*size < .2*dot) & (spread[:, :3].max(1) < 1.5e-4) & (spread[:, 3] < 1e-6)
         new = np.full(len(many), -1); new[good] = count+np.arange(good.sum()); count += int(good.sum()); group[left] = new[k]; left = left[group[left] < 0]
         if not len(left): break
-    many = np.bincount(group)[:, None]; mean = lambda v: np.stack([np.bincount(group, w) for w in v.T], 1)/many; far = ((p-mean(p)[group])**2).sum(1); order = np.lexsort((far, group)); own = order[np.searchsorted(group[order], np.arange(count))]      # the one nearest the middle stands for all of them
+    many = np.bincount(group)[:, None]; mean = lambda v: np.stack([np.bincount(group, w) for w in v.T], 1)/many; far = ((p-mean(p)[group])**2).sum(1); near = np.full(count, np.inf); np.minimum.at(near, group, far); at = np.flatnonzero(far == near[group])[::-1]; own = np.empty(count, "i8"); own[group[at]] = at      # the one nearest the middle stands for all of them, the first of several
     c = group[f.corners.reshape(-1, 3)]; c = c[(c[:, 0] != c[:, 1]) & (c[:, 1] != c[:, 2]) & (c[:, 2] != c[:, 0])]; m = mean(n); look = s[own].copy(); look[:, :3] = mean(s[:, :3])
     return p[own], (m/np.maximum(np.linalg.norm(m, axis=1, keepdims=True), 1e-9)).astype("f4"), look, c.astype("u4").ravel(), own

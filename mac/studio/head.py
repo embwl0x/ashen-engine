@@ -1,11 +1,12 @@
 """A draw from ICT-FaceKit, in cm. Measures are changes in proportion, independent of skull size."""
-from functools import cache, lru_cache
+from functools import cache
 import json
 import re
 from pathlib import Path
 import numpy as np
 
 from . import clay, human, hair as growth
+from .crew import once
 from .sculpt import pigment, rotate
 
 # Multi-PIE 68. The first point on each cornea is its forward pole.
@@ -222,7 +223,7 @@ def expression(w,t):
         x,y = feeling(a[1]),feeling(b[1])
         u = (t-a[0])/max(1e-6,b[0]-a[0])
         q = {}
-        for k in x.keys()|y.keys():
+        for k in x|y:                          # not a set, whose order and so the last digit of a sum differ in every process
             lag = 0 if k.startswith(("eye","blink","right","up")) else .13 if k.startswith("brow") else .26
             f = human.smooth_(lag,lag+.74,u)
             q[k] = x.get(k,0)*(1-f)+y.get(k,0)*f
@@ -313,6 +314,26 @@ def cut(j,inside):
     return take[ids],t.reshape(-1,3)
 
 
+class Play:
+    """How a face moves. It holds what that takes, so a finished person can go to another process or wait in a store."""
+    def __init__(self,w,p,take,hairs=None,roots=None,neutral=None,turns=False,near=False):
+        self.w,self.p,self.take,self.hairs,self.roots,self.neutral,self.turns,self.near = w,p,take,hairs,roots,neutral,turns,near
+
+    def __call__(self,time,lead,actor=None):
+        """How far each of its points goes, in cm, and how much the normals of the skin change."""
+        d,dn = motion(actor or self.w,self.p,time,lead),np.empty((0,3),"f4")
+        if self.neutral is None: return d[self.take],dn
+        change = np.take(d,self.take,axis=0)
+        if self.turns or (self.near and np.max(abs(d[:9409]))>.23):
+            a,b,c = np.take(self.p[:11248]+d[:11248],kit()[2][:22288].T,axis=0)
+            n = surface()[1]@np.cross(b-a,c-a)
+            diff = n/np.maximum(1e-10,np.sqrt(np.einsum("ij,ij->i",n,n)))[:,None]-self.neutral
+            dn = np.zeros((len(self.take),3),"f4")
+            outer = self.take<11248
+            dn[outer] = np.take(diff,self.take[outer],axis=0)
+        return np.vstack((change,(self.hairs@d).repeat(2,0),d[self.roots])),dn
+
+
 def face(w,m,j,add,portrait=False):
     from .schema import Problem
     for k in ("speech","feel"):
@@ -342,7 +363,7 @@ def face(w,m,j,add,portrait=False):
     ink = hair.get("ink",hair["tone"])
     if hair.get("length",8):
         edge = growth.line(p[take]-[0,0,human.EYES],hair)
-        cover = shade = human.smooth_(-.22,1.8,edge)*min(.96,hair.get("density",1))*(z>-8)*growth.aside(home)
+        cover = shade = human.smooth_(.3,2.8,edge)*min(.96,hair.get("density",1))*(z>-8)*growth.aside(home)
         roots = np.minimum(rgb,np.array(ink)*.65+rgb*.36*hair["grey"])
         if j>=2:
             # At street distance the scalp carries the body of the cut, strands its outline.
@@ -399,8 +420,7 @@ def face(w,m,j,add,portrait=False):
         if "ink" not in hair and hair.get("length",8): rgb[outer&(cover>.5)] = [-4,.54,0]     # the crowd dyes it per person
         add(p[take],t,rgb,(False,[136,147,151],[1,2,2]),kind)
         if length or moustache: take = np.r_[take,whiskers(growth.norm(p[:11248]-[0,0,human.EYES]))].astype(int)
-        if acting: return lambda time,lead: (motion(w,p,time,lead)[take],np.empty((0,3)))
-        return
+        return Play(w,p,take) if acting else None
     if spots:=skin.get("spots",old*.28): rgb *= 1-spots*human.smooth_(.76,.96,human.grain(home/.27,w["seed"]))[:,None]
     if scar:=skin.get("scar"):
         d = ((x-scar[0]+.28*(z-scar[1]))/.13)**2+((z-scar[1])/max(.01,scar[2]))**2
@@ -428,21 +448,9 @@ def face(w,m,j,add,portrait=False):
     if j: n[outer] = neutral[take[outer]]
     add(rest,t,rgb,(False,[136,147,151],[1,2,2]),kind,uv,n)
     hairs,roots = growth.fringe(p,w,m,j,add),whiskers(neutral)
-    def play(time,lead,actor=w):
-        d = motion(actor,p,time,lead)
-        change = np.take(d,take,axis=0)
-        dn = np.empty((0,3),"f4")
-        if acting or portrait or (not j and np.max(abs(d[:9409]))>.23):
-            a,b,c = np.take(p[:11248]+d[:11248],tris[:22288].T,axis=0)
-            n = surface()[1]@np.cross(b-a,c-a)
-            diff = n/np.maximum(1e-10,np.sqrt(np.einsum("ij,ij->i",n,n)))[:,None]-neutral
-            dn = np.zeros((len(take),3),"f4")
-            dn[outer] = np.take(diff,take[outer],axis=0)
-        return np.vstack((change,(hairs@d).repeat(2,0),d[roots])),dn
-    return play
+    return Play(w,p,take,hairs,roots,neutral,acting or portrait,not j)
 
 
-@lru_cache(maxsize=12)
 def parts(text):
     """The same surfaces for a speaking portrait or a sculpture, before the body bends."""
     from .cast import resolved
@@ -475,7 +483,7 @@ def speak(s,time,opts,seed,skin,hair,eyes,blink,gaze):
     if "jaw" in opts: q.setdefault("wish",{}).setdefault("jaw",opts["jaw"]*1.8)
     q.setdefault("hair",dict(color=hair,length=0 if opts.get("cut")=="none" else 8))
     q["face"] = dict(eyes=eyes)|q.get("face",{})
-    pieces,play,m = parts(json.dumps(q))
+    pieces,play,m = once(parts,json.dumps(q))
     mouth = opts.get("mouth") or mouth_at(opts.get("speech"),time)
     feel = dict(smile=opts.get("smile",.08),brows=opts.get("brow",0),blink=blink,right=24*gaze[0],up=24*gaze[1])
     for side,sign in (("L",1),("R",-1)):
@@ -562,7 +570,7 @@ def sculpt(doc,out,body):
     for q in doc["parts"].values():
         if "eye" in q: w["face"] = w["face"]|dict(eyes=q["color"],iris=q["iris"])
         if q.get("grow")=="hair": w["hair"] = w["hair"]|q|dict(grey=0)
-    pieces,play,m = parts(json.dumps(w))
+    pieces,play,m = once(parts,json.dumps(w))
     (p,n,s,t),fur,*extra = pieces
     d,dn = play(0,0)
     p = p+d[:len(p)]

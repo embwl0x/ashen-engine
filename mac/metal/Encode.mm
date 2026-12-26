@@ -92,7 +92,8 @@ NSString *encode(AVAssetWriter *writer, const char *const *paths, int count, int
             AVVideoCodecKey: AVVideoCodecTypeAppleProRes422,
             AVVideoWidthKey: @(width), AVVideoHeightKey: @(height),
             AVVideoColorPropertiesKey: settings[AVVideoColorPropertiesKey],
-            AVVideoEncoderSpecificationKey: settings[AVVideoEncoderSpecificationKey]
+            // Not every chip has an engine for ProRes. Without one the system encodes it on the processor cores.
+            AVVideoEncoderSpecificationKey: @{(__bridge NSString *)kVTVideoEncoderSpecification_EnableHardwareAcceleratedVideoEncoder: @YES}
         };
     }
     if (hevc) {

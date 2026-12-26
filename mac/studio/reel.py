@@ -1,0 +1,301 @@
+"""The frames of a film, drawn from its shots by whoever has a hand free. Two shots in one process see nothing of one another,
+and with each frame comes what its shots were made from, so a film draws again only what somebody changed."""
+from contextlib import redirect_stdout, suppress
+from functools import partial
+from hashlib import sha256
+import json
+import os
+from pathlib import Path
+import sys
+import tempfile
+import time
+
+import numpy as np
+import ready
+
+from ashen_core import Renderer
+from .crew import Work
+from .once import LIES, hangs
+from .quality import resolve
+from .shared import ROOT, long, read, short
+from .titles import over, title
+
+ENGINE = tuple(f"{ROOT/k}{os.sep}" for k in ("mac", "linux", "gpu", "Ashen Core", "Ashen Bridge", ".build"))
+MADE = tuple(os.path.realpath(p)+os.sep for p in (ROOT/".build"/"brought", Path(tempfile.gettempdir())/"ashen-clay", LIES, ready.KEPT))      # what Ashen made of a figure, a sculpture or its own code and can make again
+SYSTEM = tuple(str(Path(p).resolve())+os.sep for p in (sys.prefix, sys.base_prefix))+("/dev/", "/proc/", "/sys/", "/System/", "/usr/", "/Library/", "/private/var/db/", *MADE)
+
+
+# What something was made from.
+
+def stamp(path):
+    with suppress(OSError, ValueError):
+        s = os.stat(path)
+        return s.st_size, s.st_mtime_ns
+
+
+def mark(path, known={}):
+    """What a file holds, read again only when its size or date moved."""
+    try:
+        s = os.stat(path)
+    except OSError:
+        return None
+    key = path, s.st_size, s.st_mtime_ns
+    if key not in known:
+        with open(path, "rb") as file:
+            known[key] = sha256(file.read()).hexdigest()[:20] if s.st_size < 1 << 28 else f"{s.st_size}:{s.st_mtime_ns}"
+    return known[key]
+
+
+def ours(path):
+    """Whether a file is a part of Ashen itself."""
+    return path.startswith(ENGINE) and not path.startswith(SYSTEM)
+
+
+def looked(path):
+    """What a file looks like. Whoever asks reads it, or has something that was made from it."""
+    if Home.now: Home.now.add(path)
+    return stamp(path)
+
+
+class Home:
+    """Where one shot lives: the modules that lie beside it, where it looks for them, and all the files read for it."""
+    now, engine, wrote, began = None, {}, set(), time.time_ns()
+
+    def __init__(self):
+        self.path, self.modules, self.files, self.told, self.count = [], {}, {}, {}, None
+        if not Home.engine:
+            Home.engine[os.path.abspath(__file__)] = stamp(__file__)
+            sys.addaudithook(Home.notice)
+
+    def __enter__(self):
+        self.before, Home.now = (Home.now, sys.path[:], set(sys.modules)), self
+        sys.path.extend(self.path)
+        sys.modules.update(self.modules)
+
+    def __exit__(self, *problem):
+        Home.now, path, known = self.before
+        self.path = [p for p in sys.path if p not in path]
+        sys.path[:] = path
+        for name in [n for n in sys.modules if n not in known]:
+            file = getattr(sys.modules[name], "__file__", None)
+            if file and not ours(file := os.path.abspath(file)) and not file.startswith(SYSTEM):
+                self.modules[name] = sys.modules.pop(name)
+                self.add(file)
+
+    def add(self, path):
+        self.files.setdefault(os.path.abspath(path), stamp(path))
+
+    @staticmethod
+    def notice(event, args):
+        """Python opens a file, loads a library or gives a file another name."""
+        if event not in ("open", "ctypes.dlopen", "os.rename"): return
+        path = args[1] if event == "os.rename" else args[0]
+        if not isinstance(path, (str, bytes, os.PathLike)): return
+        path = os.path.abspath(os.fsdecode(path))
+        mode, flags = args[1:3] if event == "open" else (None, 0)
+        if event == "os.rename" or (any(c in mode for c in "wax+") if isinstance(mode, str) else (flags or 0) & (os.O_WRONLY | os.O_RDWR)):
+            Home.wrote.add(path)                                 # what this process made is nobody's source
+        elif ours(path):
+            Home.engine.setdefault(path, stamp(path))
+        elif Home.now and not path.startswith(SYSTEM) and not os.path.realpath(path).startswith(SYSTEM):
+            hangs(looked, path)
+
+    def sources(self):
+        """Everything this was made from: how each file looked when it was opened first, and what it holds. Of Ashen itself
+        all that is loaded here counts."""
+        if self.count != (count := (len(self.files), len(Home.engine), len(sys.modules))):
+            for m in list(sys.modules.values()):
+                file = getattr(m, "__file__", None)
+                if file and ours(file := os.path.abspath(file)): Home.engine.setdefault(file, stamp(file))
+            for path, look in {**self.files, **Home.engine}.items():
+                if path in self.told or path in Home.wrote or path.endswith(".pyc") or os.path.isdir(path): continue
+                with suppress(OSError):
+                    if look is None or not os.path.exists(path) and look[1] > Home.began: continue        # it came and went
+                self.told[path] = look, mark(path)
+            self.count = count
+        return self.told
+
+
+def marks(sources, folder):
+    """The same as it is written down. A file that somebody saved meanwhile counts as another, so the next run draws again."""
+    return {short(p, folder): held if look == stamp(p) else "changed" for p, (look, held) in sorted(sources.items())}
+
+
+def stands(note, folder):
+    """Whether what a note was written about still stands: all that it was made from is as it was."""
+    files = read(note).get("from")
+    return bool(files) and all(mark(long(p, folder)) == m for p, m in files.items() if not long(p, folder).startswith(MADE))
+
+
+# The frames.
+
+class Layer:
+    """Frames of a scene, a Python shot or a movie, by number."""
+
+    def __init__(self, draw, job):
+        self.first, self.size, self.file, self.home = draw["from"], job["size"], draw.get("file"), Home()
+        self.fps = job["fps"]/draw.get("speed", 1)                             # frames in a second of the shot
+        self.movie, self.draw, self.next = draw["kind"] == "movie", None, None
+        self.under, self.over = 0, False                                       # frames begun and not finished, and whether no more will come
+        with self.home:
+            if self.file: looked(self.file)
+            if not self.movie: self.open(draw, job)
+
+    def open(self, draw, job):
+        from .direct import Script
+        from .render import Drawing
+        from .scene import Shot
+        w, h = self.size
+        with redirect_stdout(sys.stderr):
+            shot = Script(draw["file"], text=draw["text"]) if draw["kind"] == "shot" else Shot(draw["data"],defer=True)
+        look = dict(draw["look"])
+        if getattr(shot, "places", None) and look.get("subframes") == 24:
+            look["subframes"] = 48                                             # as many as the glow round a thing cut from a picture wants
+        elif getattr(shot, "soft", False) and look.get("subframes") in (4, 12, 24):
+            look["subframes"] = 32 if look["subframes"] == 24 else 16 if getattr(shot, "places", None) else max(8, look["subframes"])                   # a soft edge is many sharp ones
+        if getattr(shot, "has_focus", False) and not getattr(shot, "soft", False) and look.get("subframes", 4) > 1:
+            look.setdefault("aperture", 6)
+        plan, settings = resolve(dict(look, codec=job["codec"]), "render", job["name"], w, h, 1, self.fps)
+        shot.data["duration"] = max(shot.data["duration"], self.first+draw.get("seconds", 0))
+        self.draw = Drawing(shot, plan, settings, (w, h), job["name"], running=True, draft=draw.get("draft", False))
+        self.draw.__enter__()
+
+    def close(self):
+        """It goes with its last frame."""
+        self.over = True
+        if self.draw and not self.under: self.draw.__exit__(None, None, None)
+
+    def __call__(self, k):
+        with self.home:
+            if not self.movie:
+                return self.draw(self.first+k/self.fps)
+            if k != self.next:
+                self.frames = self.film(k)
+            self.next = k+1
+            image = next(self.frames)
+            return lambda: image
+
+    def film(self, k):
+        import media
+        w, h = self.size
+        index = media.frame_index(self.file) if hasattr(media, "frame_index") else None
+        about = index[0] if index is not None else media.info(self.file)
+        scale = max(w/about["width"], h/about["height"])
+        full = max(w, round(about["width"]*scale)), max(h, round(about["height"]*scale))
+        x, y = (full[0]-w)//2, (full[1]-h)//2
+        def times():
+            i = k
+            while True:
+                yield min(self.first+i/self.fps, about["seconds"])
+                i += 1
+        if index is not None:
+            yield from media.frames(self.file, *full, at=times(), index=index, crop=(x, y, w, h), lookahead=True)
+            return
+        for image in media.frames(self.file, *full, at=times()):
+            yield np.ascontiguousarray(image[y:y+h, x:x+w])
+
+
+class Reel(Work):
+    """All frames of some pieces, one after another. An item is a piece and a frame in it, both by number. A job says how
+    large and how fast the film is, `draws` holds what a shot looks like, and the layers of a piece name theirs by number.
+    An item can also be a shot to look through: while the chip draws, other cores have time for that."""
+    ahead, builds = 3, True
+
+    def __init__(self, job, draws, pieces):
+        self.job, self.draws, self.pieces, self.layers = job, draws, pieces, {}
+        if hasattr(Renderer, "worked"): self.chip = Renderer.worked
+
+    def __reduce__(self):
+        return Reel, (self.job, self.draws, self.pieces)
+
+    def kin(self, item):
+        return json.dumps(item, sort_keys=True) if isinstance(item, dict) else tuple(l["draw"] for l in self.pieces[item[0]]["layers"])
+
+    def start(self, item):
+        if isinstance(item, dict): return partial(glance, item)
+        piece, i = self.pieces[item[0]], item[1]
+        wanted = [(l["draw"], k if l["draw"] in self.kin(item)[:k] else 0) for k, l in enumerate(piece["layers"])]     # a shot that blends into itself stands open twice
+        for one in [q for q in self.layers if q not in wanted][:-1]:           # one more may stay, as a blend leads on to the next
+            self.layers.pop(one).close()
+        for one in wanted:
+            if one not in self.layers: self.layers[one] = Layer(self.draws[one[0]], self.job)
+        layers = [self.layers[one] for one in wanted]
+        finish = blend(layers, piece, i, self.job["codec"] == "hdr")
+        for l in layers: l.under += 1
+
+        def picture():
+            try:
+                return finish(), {p: q for l in layers for p, q in l.home.sources().items()}
+            finally:
+                for l in layers:
+                    l.under -= 1
+                    if l.over: l.close()
+        return picture
+
+    def close(self):
+        while self.layers: self.layers.popitem()[1].close()
+
+
+def glance(words):
+    """Look through one shot for what a person would notice. Gives also what the shot was made from."""
+    from .direct import Script
+    from .notice import look
+    from .scene import Shot
+    with (home := Home()), redirect_stdout(sys.stderr):
+        shot = Script(words["file"]) if "file" in words else Shot(words["data"])
+        end = words["from"]+words["seconds"]
+        shot.data["duration"] = max(shot.data["duration"], end)
+        found = look(shot, words["aspect"], words["from"], end).get("found", [])
+    return found, home.sources()
+
+
+def lettered(one):
+    told = title(**{k: tuple(v) if isinstance(v, list) else v for k, v in one.items() if k not in ("at", "seconds", "fade", "show", "laid")})
+    return dict(told, **one.get("laid", {}))
+
+
+def fade(images, share, dim):
+    """Blend SDR frames in strips so the float32 workspace stays small at 4K."""
+    first = images[0]
+    out = np.empty(first.shape, np.uint8)
+    rows = max(1, 65536 // first.shape[1])
+    weight = np.float32(1-share if len(images) == 2 else share)
+    for y in range(0, len(first), rows):
+        strip = slice(y, y+rows)
+        pixels = first[strip]*weight
+        if len(images) == 2:
+            pixels += images[1][strip]*np.float32(share)
+        if dim != 1:
+            pixels *= np.float32(dim)
+        np.rint(pixels, out=out[strip], casting="unsafe")
+    return out
+
+
+def blend(draws, piece, i, hdr):
+    """Begin frame i of a piece from its layers, with its titles. Gives a call that finishes it."""
+    layers = piece["layers"]
+    if not draws:
+        raise ValueError("A piece needs a shot")
+    started = [draw(l["at"]+i) for draw, l in zip(draws, layers)]
+    share = [1.]*len(layers)
+    for k, l in enumerate(layers):
+        if l["fade"]:
+            share[k] = (l["fade"][0]+i+1)/(l["fade"][1]+1)
+    dim = min(1., (piece["dim"][0]-i-1)/piece["dim"][1]) if piece["dim"] else 1.
+    words = []
+    for one in piece.get("words", ()):
+        first, last, long = one["show"]
+        if first <= i < last:
+            part = min(1, (i-first+1)/(long+1), (last-i)/(long+1))
+            words.append(lettered(dict(one, opacity=one.get("opacity", 1)*part)))
+    if hdr or (len(layers) == 1 and share[0] == 1 and dim == 1):
+        return (lambda: over(started[-1](), words)) if words else started[-1]
+
+    def mixed():
+        images = [f() for f in started]
+        if not words:
+            return fade(images, share[-1], dim)
+        # Titles go on the rounded picture, before the final fade to black.
+        out = over(fade(images, share[-1], 1), words)
+        return out if dim == 1 else fade([out], dim, 1)
+    return mixed
