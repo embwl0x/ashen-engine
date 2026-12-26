@@ -9,7 +9,7 @@ from .sculpt import Figure, norm, pigment, triangle_count
 from .swarm import Swarm, turns
 from .world import settle
 
-ROAD, WALK, SHOP, BRICK, STONE, GLASS, TRIM, ROOF, LAMP, SIGN, AWNING, SIGNAL, DOOR, CAR, GRASS, PANE = range(16)
+ROAD, WALK, SHOP, FACE, _, _, TRIM, ROOF, LAMP, SIGN, AWNING, SIGNAL, DOOR, CAR, GRASS, PANE = range(16)
 QUADS = [[0,1,5,4],[1,2,6,5],[2,3,7,6],[3,0,4,7],[4,5,6,7],[3,2,1,0]]
 WATER = 7+128*31
 SLATE, IRON, LIGHT = "#424750", "#34343a", "#ffdfae"
@@ -35,11 +35,11 @@ HOME = dict(width=8,depth=9,storeys=[3.3,3],bay=2.6,wall="plaster",frame="wood",
             parts=["window","door"],age=.18,abandoned=0,broken=0,grown=0)
 STYLES = dict(
     timber=dict(parts=["window","door","column","beam","brace"],roof="gable",door="#337173",trim="#502e22",tiles="rock",cap="#636975"),
-    adobe=dict(roof="flat",rise=.48,wall="plaster",tiles="plaster",color="#ffbd83",cap="#ffc393",eaves=.03,parts=["window","door","joist"]),
+    adobe=dict(roof="flat",rise=.48,wall="plaster",tiles="plaster",color="#ffbd83",cap="#ffc393",eaves=.03,parts=["window","studded","joist"]),
     gothic=dict(storeys=[7,6],width=14,depth=24,bay=4,roof="gable",rise=7,wall="stone",frame="stone",tiles="rock",
                 parts=["window","door","arch","buttress"],trim="#decbae",cap="#495668"),
     deco=dict(storeys=[4]+[3.6]*9,setbacks={"5":.85,"8":.66},roof="flat",rise=1.3,parts=["window","door","column","beam"],tiles="concrete"),
-    japanese=dict(door="#c16039",wall="wood",tiles="rock",roof="hip",eaves=.89,cap="#485161",parts=["window","door","column","beam","shutter","brow"]),
+    japanese=dict(door="#c16039",wall="wood",tiles="rock",roof="hip",eaves=.89,cap="#485161",parts=["window","lattice","column","beam","shutter","brow"]),
     concrete=dict(storeys=[3]*6,width=21,wall="concrete",frame="concrete",tiles="concrete",trim="#c6c5bc",roof="flat",rise=.36,parts=["window","door","balcony","pipe"]),
     barn=dict(storeys=[5],depth=16,bay=3,wall="wood",color="#a33d2c",roof="gable",rise=4,trim="#ffdead",tiles="rust",parts=["door","beam","column","brace"]),
     stilt=dict(storeys=[2.9],lift=2,wall="wood",tiles="grass",roof="thatch",eaves=.7,parts=["window","door","balcony","column"]))
@@ -55,6 +55,8 @@ def row(book, value):
     base = fields.pop("like",None)
     if base is None: return fields
     if base not in book: raise ValueError(f"Unknown {base}. Start with {next(iter(book))} or give fields")
+    for k in ("front","fill"):
+        if k in fields: fields[k] = {**book[base].get(k,{}),**fields[k]}
     return {**book[base],**fields}
 
 
@@ -82,13 +84,27 @@ PARTS = dict(
     arch=dict(boards=[[s*(.27-.24*t*t),.09,.798+.168*t,.064,.2,.069,None,s*t*60]
                       for s in (-1,1) for t in np.linspace(0,1,7)]))
 
+# Keep the jambs, head and step when changing the leaf.
+jamb = PARTS["door"]["boards"][2:9]
+PARTS["lattice"] = dict(PARTS["door"],boards=[*jamb,[0,.18,.36,.39,.09,.66,"pane"],
+    *[[i*.049,.248,.36,.009,.04,.66] for i in range(-4,5)],
+    *[[0,.25,.065+i*.098,.4,.05,.012] for i in range(7)],
+    [0,.285,.36,.024,.06,.66],[.03,.31,.35,.012,.06,.096,"#a67b3e"]])
+PARTS["studded"] = dict(PARTS["door"],boards=[*jamb,
+    *[[i*.055,.21,.36,.053,.117,.65] for i in range(-3,4)],
+    *[[0,.29,h,.39,.052,.023,"#40352f"] for h in (.13,.37,.6)],
+    *[[i*.079,.325,h,.01,.024,.009,"#b79863"] for h in (.13,.37,.6) for i in range(-2,3)],
+    [.13,.36,.335,.019,.075,.073,"#39281d"]])
+
 
 def outline(points):
     p = np.asarray(points,float)
     if p.ndim!=2 or p.shape[1]!=2 or len(p)<3: raise ValueError("Give a footprint of at least three XY pairs")
     if np.array_equal(p[0],p[-1]): p = p[:-1]
     x,y = p.T
-    return p if x@np.roll(y,-1)>y@np.roll(x,-1) else p[::-1]
+    area = x@np.roll(y,-1)-y@np.roll(x,-1)
+    if not area or (np.diff(p,axis=0)==0).all(1).any(): raise ValueError("Use distinct corners enclosing an area")
+    return p if area>0 else p[::-1]
 
 
 def floors(levels,sides=4):
@@ -211,8 +227,9 @@ def dye(paint):
 
 class Blocks:
     def __init__(self,course=(),models=None):
-        self.models,self.marks = models or {},[(0,0,"")]
+        self.models,self.marks,self.sites = models or {},[(0,0,"")],{}
         self.course,self.smooth = course,[]
+        self.fronts = [(0,0,0,0,0,0)]
         self.boxes, self.faces, self.dice = [], [], .5
         self.trees, self.posts, self.grove, self.tracks = [], [], [], []
 
@@ -236,7 +253,7 @@ class Blocks:
         bottom, top = (np.column_stack((p+[x,y], np.broadcast_to(z,len(p)))) for p,z in ((a,lo),(b,hi)))
         self.faces.append((np.stack((bottom,np.roll(bottom,-1,0),np.roll(top,-1,0),top),1),kind,paint,self.dice))
         mid = np.broadcast_to(top.mean(0),top.shape)
-        lid = (ROOF,SLATE) if kind==GLASS else (kind,paint)
+        lid = (ROOF,SLATE) if kind<0 else (kind,paint)
         self.faces.append((np.stack((top,np.roll(top,-1,0),mid,mid),1),*lid,self.dice))
 
         if self.course:
@@ -288,23 +305,22 @@ class Blocks:
     def ledges(self, walls, kinds, pitch, square):
         # Only street fronts need projecting stonework. Match the bays cut by the shader.
         p = walls[:,:4].reshape(-1,4,3)
-        kind = kinds.repeat(4)
+        props = np.array(self.fronts)[np.maximum(0,-kinds.astype(int))].repeat(4,0)
         side = p[:,1]-p[:,0]
         out = norm(np.cross(side,[0,0,1]))
         street = (p[:,0]*out).sum(1)/pitch-.5*int(square)
-        front = ((kind==BRICK)|(kind==STONE)) & (p[:,0,2]==5) & ((-street%1)*pitch<14)
-        brick = kind[front]==BRICK
-        count = np.maximum(1,np.round(np.linalg.norm(side[front],axis=1)/np.where(brick,2.75,2.2))).astype(int)
-        story = np.where(brick,3.7,3.85)
-        floors = np.minimum(4,((p[front,2,2]-5.3)/story+.14).astype(int))
+        front = (props[:,4]>0) & (p[:,0,2]==5) & ((-street%1)*pitch<14)
+        width,story,across,up = props[front,:4].T
+        count = np.maximum(1,np.round(np.linalg.norm(side[front],axis=1)/width)).astype(int)
+        floors = np.maximum(0,np.minimum(4,((p[front,2,2]-5.3)/story+.14).astype(int)))
         i = np.repeat(np.arange(len(count)),count*floors)
         j = np.arange(len(i))-np.r_[0,np.cumsum(count*floors)][i]
         axis = side[front][i]/count[i,None]
         at = p[front,0][i]+(j%count[i]+.5)[:,None]*axis
         at[:,2] += story[i]*(j//count[i]+.5)
-        along = axis*np.where(brick[i],.32,.39)[:,None]
+        along = axis*(.5*across[i]+.077)[:,None]
         for top in (False,True):
-            z = np.where(brick[i],1.11,1.36)[:,None]*(1 if top else -1)
+            z = (.5*story[i]*up[i])[:,None]*(1 if top else -1)
             edge = at+z*[0,0,1]
             nose = edge+out[front][i]*(.19 if top else .29)
             back = edge+[0,0,.26 if top else -.19]
@@ -334,17 +350,21 @@ class Blocks:
         p, look = np.concatenate(faces).astype("f4"), np.concatenate(looks).astype("f4")
         normal = np.cross(p[:,1]-p[:,0],p[:,3]-p[:,0])
         normal /= np.maximum(np.linalg.norm(normal,axis=1,keepdims=True),1e-8)
+        # Repeated windows need no extra faces. Store their section in place of the
+        # material recipe, and keep the random seed in the fraction below the floor height.
+        shop,wall = look[:,4]==SHOP,look[:,4]<0
+        width,story,across,up,sills,flags = np.array(self.fronts)[-look[wall,4].astype(int)].T
+        look[wall,3] += np.rint(story*100)
+        look[wall,4] = FACE+128*(np.rint(across*127)+128*np.rint(up*127)+16384*(sills+flags))
         finish = np.column_stack((look[:,:4],look[:,4]*0,(look[:,4]+16*weather)/128))
         ids = np.arange(len(p),dtype="u4")[:,None]*4+[0,1,2,0,2,3]
         ids = ids.reshape(-1,3)[np.column_stack((np.ones(len(p),bool),np.any(p[:,2]!=p[:,3],1))).ravel()]
         # Give every wall a whole number of bays, even as its outline twists between floors.
         finish = np.repeat(finish[:,None,:],4,1)
-        walls = (look[:,4]>=SHOP)&(look[:,4]<=GLASS)&(abs(normal[:,2])<.6)
-        width = np.linalg.norm(p[walls,1]-p[walls,0],axis=1)
-        bays = np.maximum(1,np.round(width/np.choose(look[walls,4].astype(int)-SHOP,[3,2.75,2.2,2.15])))
-        shop = look[walls,4]==SHOP
-        bays[shop] = 2*np.maximum(1,np.round(width[shop]/6))
-        finish[walls,:,4] = bays[:,None]*np.array([0,1,1,0])/1024
+        for mask,unit,n in ((wall,width,1),(shop,6,2)):
+            span = np.linalg.norm(p[mask,1]-p[mask,0],axis=1)
+            bays = n*np.maximum(1,np.round(span/unit))
+            finish[mask,:,4] = bays[:,None]*np.array([0,1,1,0])/1024
         kind = look[:,4].astype(int)%16
         panes = (kind==PANE)|(kind==DOOR)|((kind==SHOP)&(look[:,4]>SHOP))
         finish[panes,:,3:5] = [[0,0],[0,1],[1,1],[1,0]]
@@ -375,9 +395,13 @@ CROWNS = [dict(spire=.11),dict(spire=.21)]
 TALL = SLABS+[dict(braces=3),dict(curve=8,taper=.21)]
 STYLES = {k:{**HOME,**s} for k,s in STYLES.items()}
 HIGH = dict(width=30,depth=26,height=120,shops=True)
-STYLES.update(brick=dict(HIGH,terrace=9,wings=.4,front=dict(wall="brick",color="#dc9174",bay=2.75)),
-              stone=dict(HIGH,piers=8,crowns=CROWNS,front=dict(wall="stone",color="#f8dfbe",bay=2.2)),
-              glass=dict(HIGH,crowns=TALL,front=dict(wall=None,color="#377487",bay=2.15)))
+FRONT = dict(bay=2.2,floor=3.85,opening=[.62,.708],sills=True,mirror=False,small=False)
+CURTAIN = dict(FRONT,bay=2.15,floor=4,opening=[.912,.778],sills=False,mirror=True)
+STYLES.update(brick=dict(HIGH,terrace=9,wings=.4,front=dict(FRONT,bay=2.75,floor=3.7,opening=[.492,.6],small=True),
+                         fill=dict(wall="brick",color="#dc9174")),
+              stone=dict(HIGH,piers=8,crowns=CROWNS,front=FRONT,fill=dict(wall="stone",color="#f8dfbe")),
+              glass=dict(HIGH,crowns=TALL,front=CURTAIN,
+                         fill=dict(wall=None,color="#377487")))
 
 
 def design(style, height=None):
@@ -388,7 +412,10 @@ def design(style, height=None):
         drawn = HOME.keys()-HIGH.keys()-{"color"} | {"footprint","court","curve","lift","setbacks","door","awning"}
         if h>=12 and not s.keys() & drawn:
             return {**HIGH,**s}
-        s = {**s.get("front",{}),"parts":["window","shop"],"roof":"flat","rise":.58,"storeys":max(1,round(h/3.7)),**s,"shops":False}
+        if "storeys" in s and isinstance(style,dict) and "height" not in style: s.pop("height",None)
+        front = {**FRONT,**s.get("front",{})}
+        s = {**s.get("fill",{}),"bay":front["bay"],"parts":["window","shop"],"roof":"flat","rise":.58,
+             "storeys":max(1,round(h/front["floor"])),**s,"shops":False}
     return {**HOME,**s}
 
 
@@ -410,13 +437,19 @@ def building(b,r,x,y,w,d,h,style=None,color=None):
     if color: brick = stone = glass = color
     if s.get("crowns") and not (low and s.get("piers")):
         s = {**s,**r.choice(s["crowns"])}
+    front = {**FRONT,**s.get("front",FRONT if s.get("spire") else CURTAIN)}
+    bay,floor = front["bay"],front["floor"]
+    if min(bay,floor)<=0 or min(front["opening"])<0 or max(front["opening"])>1:
+        raise ValueError("Give front positive bay and floor in metres and opening shares from 0 to 1")
+    b.fronts.append((bay,floor,*front["opening"],front["sills"],2*front["mirror"]+4*front["small"]))
+    face = 1-len(b.fronts)
     if h<21 and s.get("terrace"):
         n = max(1,round(w/s["terrace"]))
         for i in range(n):
             a,u,z = w/n-.08,x+(i+.5-n/2)*w/n,h*r.uniform(.68,.87)
             b.dice = r.uniform(.31,.91)
-            z = 5.24+3.7*max(1,round((z-5)/3.7))
-            box(BRICK,r.choice([brick,stone,color or "#834e3c"]),u,y,a,d,5,z)
+            z = 5.24+floor*max(1,round((z-5)/floor))
+            box(face,r.choice([brick,stone,color or "#834e3c"]),u,y,a,d,5,z)
             box(TRIM,stone,u,y,a+.33,d+.89,z-.28,z+.1)
             loft(ROOF,("#354351","#634e43","#445855",SLATE)[int(b.dice*31)%4],u,y,rect(a,d),rect(a*.94,d*r.uniform(.4,.88)),z,z+2.4)
             box(TRIM,brick,u+a*.4,y+2,1,1.8,z,z+3.6)
@@ -432,15 +465,15 @@ def building(b,r,x,y,w,d,h,style=None,color=None):
             box(TRIM,metal,X,Y,W+.2,D+.2,top-.21,top+.05)
     if f:=s.get("wings"):
         for e in (-1,1):
-            z = 5.28+3.7*round(((h if e<0 else h*r.uniform(.68,.97))-5)/3.7)
+            z = 5.28+floor*round(((h if e<0 else h*r.uniform(.68,.97))-5)/floor)
             if e<0: h = z
             v = y+e*d*(1-f)/2
-            box(BRICK,brick,x,v,w,d*f,5,z)
+            box(face,brick,x,v,w,d*f,5,z)
             box(TRIM,stone,x,v,w+.97,d*f+.97,z-.47,z+.12)
             equipment(z,w,d*f,x,v)
-            for zz in np.arange(9,z-1,3.7):
+            for zz in np.arange(9,z-1,floor):
                 box(ROOF,IRON,x+e*w*.21,y+e*d*.51,5,1.4,zz,zz+.23)
-        box(BRICK,brick,x,y,w*.72,d*(1.01-2*f),5,h*.88)
+        box(face,brick,x,y,w*.72,d*(1.01-2*f),5,h*.88)
         if r.random()<.48:
             u,v,tank = x-w*.28,y-d*.29,ring(10,1.9)
             box(ROOF,IRON,u,v,2,2,h,h+2)
@@ -449,13 +482,13 @@ def building(b,r,x,y,w,d,h,style=None,color=None):
         return
     lo = 5
     if (spire:=s.get("spire")) or s.get("piers"):
-        top = h*(1-spire) if spire else 5.5+3.85*round((h-10)/3.85)
+        top = h*(1-spire) if spire else 5.5+floor*round((h-10)/floor)
         for t,f in ([(.3,1),(.71,.81),(1,.62)] if spire else [(1,1)]):
             a,c,z = w*f,d*f,t*top
-            box(STONE,stone,x,y,a,c,lo,z)
+            box(face,stone,x,y,a,c,lo,z)
             box(TRIM,stone,x,y,a+.87,c+.87,z-.76,z)
             for flip,L,D in ((False,a,c),(True,c,a)):
-                n = max(1,round(L/2.2))
+                n = max(1,round(L/bay))
                 for k in np.round(np.linspace(0,n,max(3,round(L/s.get("piers",4.5))+1)))/n-.5:
                     for e in (-1,1):
                         box(TRIM,stone,x+(e*D/2 if flip else k*L),y+(k*L if flip else e*D/2),.63,.63,lo,z+.38)
@@ -481,7 +514,7 @@ def building(b,r,x,y,w,d,h,style=None,color=None):
         a = section(0)
         for t in np.linspace(0,1,1+max(4,round(twist*8)))[1:]:
             c,z = section(t),5+(.95*h-5)*t
-            loft(GLASS,glass,x,y,a,c,lo,z)
+            loft(face,glass,x,y,a,c,lo,z)
             loft(TRIM,metal,x,y,c*1.025,c*1.025,z-.58,z+.05)
             a,lo = c,z
         loft(SIGN,LIGHT,x,y,c*.89,c*.89,z,z+.8)
@@ -489,12 +522,12 @@ def building(b,r,x,y,w,d,h,style=None,color=None):
     if shift:=s.get("shift"):
         for z in np.linspace(5,h,max(4,round(h/16)))[1:]:
             u,v = x+w*r.uniform(-shift,shift),y+d*r.uniform(-shift,shift)
-            box(GLASS,glass,u,v,w*.8,d*.8,lo,z)
-            for zz in np.arange(lo,z,4): box(TRIM,stone,u,v,w*.8+1.6,d*.8+1.6,zz,zz+.44)
+            box(face,glass,u,v,w*.8,d*.8,lo,z)
+            for zz in np.arange(lo,z,floor): box(TRIM,stone,u,v,w*.8+1.6,d*.8+1.6,zz,zz+.44)
             lo = z
         equipment(h,w*.8,d*.8,u,v)
     if braces:=s.get("braces"):
-        loft(GLASS,glass,x,y,rect(w,d),rect(.68*w,.68*d),5,h)
+        loft(face,glass,x,y,rect(w,d),rect(.68*w,.68*d),5,h)
         for a,c,flip in ((w,d,False),(d,w,True)):
             for e in (-1,1):
                 for i in range(braces):
@@ -505,11 +538,11 @@ def building(b,r,x,y,w,d,h,style=None,color=None):
                             return rect(.95,.95)+([v,u] if flip else [u,v])
                         loft(TRIM,metal,x,y,end(i/braces,sign),end((i+1)/braces,-sign),5+(h-5)*i/braces,5+(h-5)*(i+1)/braces)
     if rake:=s.get("rake"):
-        loft(GLASS,glass,x,y,rect(w,d),rect(w,d),5,h*np.array([rake,rake,1,1]))
+        loft(face,glass,x,y,rect(w,d),rect(w,d),5,h*np.array([rake,rake,1,1]))
         for z in np.arange(9,h*.8,4): box(TRIM,metal,x,y,w+.52,d+.52,z,z+.55)
     if fins:=s.get("fins",0 if lo>5 or s.get("rake") or s.get("braces") else 1):
         d *= fins
-        box(GLASS,glass,x,y,w,d,5,h-4)
+        box(face,glass,x,y,w,d,5,h-4)
         for e in (-1,1):
             for t in np.linspace(-.49,.49,round(w/2)): box(TRIM,metal,x+w*t,y+e*d/2,.25,.68,5,h-3.4)
         for z in (.46*h,h-5): box(ROOF,IRON,x,y,w+.6,d+.6,z-1.4,z)
@@ -655,6 +688,7 @@ def block(b,r,x,y,pitch,h,empty,address,lots=None,style=None,color=None,height=N
             a = width/n
             key = f"{address}/{i*n+j}"
             b.mark(key)
+            b.sites[key] = ([u,v,.16],a)
             edit = (lots or {}).pop(key,{})
             local = r
             if edit:
@@ -758,7 +792,7 @@ KINDS = {"car":0,"taxi":-1,"van":1,"bus":2}
 def motor(kind):
     if kind not in KINDS:
         raise ValueError("Choose car, taxi, van or bus")
-    mesh = vehicle(*CARS[max(0,KINDS[kind])].profile,taxi=kind=="taxi",close=True)
+    mesh = vehicle(*CARS[max(0,KINDS[kind])].profile,taxi=KINDS[kind]<0,close=True)
     mesh.alive = 20
     return mesh
 
@@ -997,7 +1031,7 @@ def streets(size,height,seed,traffic,wet,snow,square,changes,settlement,ground,m
         b.box(ROAD,"#36383d",0,0,size,size,-.3,0)
         numbers = [k for k in range(-(n//2),n//2+1) if k or square]
         centers = dict(zip(numbers,roads[:-1]+pitch/2))
-        sites = {}
+        sites = b.sites
         for i,x in centers.items():
             for j,y in centers.items():
                 radius = np.hypot(x,y)/size
@@ -1016,8 +1050,12 @@ def streets(size,height,seed,traffic,wet,snow,square,changes,settlement,ground,m
     mesh = b.mesh(weather,None if lines else pitch)
     mesh.roads,mesh.pitch,mesh.centers = roads,pitch,centers
     mesh.sites,mesh.lines,mesh.tracks = sites,lines,b.tracks
-    mesh.addresses = list(json.loads(changes))
-    mesh.names = {k:v["name"] for k,v in json.loads(changes).items() if isinstance(v,dict) and "name" in v}
+    changes = json.loads(changes)
+    mesh.addresses = list(changes)
+    mesh.names = {k:v["name"] for k,v in changes.items() if isinstance(v,dict) and "name" in v}
+    for key in sites:
+        parent = key.rstrip("0123456789") if lines else key.split("/")[0]
+        if parent in mesh.names: mesh.names.setdefault(key,mesh.names[parent]+key[len(parent):])
     mesh.street = []
     for name,places in (("trees",b.trees),("grove",b.grove),("posts",b.posts)):
         if not places or not s.get("lamps" if name=="posts" else "trees",True):
@@ -1055,7 +1093,6 @@ class Town:
         if address in self.mesh.sites:
             p,w = self.mesh.sites[address]
             return self.point(*p),w
-        address = address.split("/")[0]
         try:
             x,y = (self.mesh.centers[int(k)] for k in address.split(","))
         except (ValueError,KeyError):
@@ -1085,7 +1122,7 @@ class Town:
         # Rotated streets have no single world x or y. Read offsets on the two city axes.
         aligned = np.array_equal(self.turn,np.eye(3))
         streets = {k:np.round(m.roads+(self.origin[i] if aligned else 0),5).tolist() for i,k in enumerate("xy")}
-        blocks = {key:dict(middle=np.round(self.block(key)[0],5).tolist(),size=round(self.free,5)) for key in m.addresses}
+        blocks = {key:dict(middle=np.round(self.block(key)[0],5).tolist(),size=round(self.block(key)[1],5)) for key in m.addresses}
         return dict(pitch=round(self.pitch,5),streets=streets,
                     lanes=dict(north=[1.9,5.7],south=[-1.9,-5.7],east=[-1.9,-5.7],west=[1.9,5.7]),
                     pavement=[-10.25,10.25],blocks=blocks,origin=self.origin.tolist(),

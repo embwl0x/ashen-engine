@@ -259,6 +259,8 @@ def pick(shot, at, aspect, height, look, spots, area):
                     block = plots.get(max((j for j in plots if 4*j<=v),default=0))
                     if hasattr(one,"who"):
                         hit["name"] = key+".person"
+                    elif block and mesh.lines and block in mesh.lines:
+                        hit["name"] = f"{key} street {block}"
                     elif block:
                         hit["name"] = f"{key} block {mesh.names.get(block,block)}"
                         if calls is None: hit["only_this"] = f'{hit["change"]}.blocks["{block}"]'

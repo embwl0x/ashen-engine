@@ -266,7 +266,9 @@ STYLE = either("A building name or fields. Try describe building timber.",WORD,
                 roof=either("Name or [height,radius,depth] points in shares",WORD,series(array(number(-10000,10000),2,3),2)),
                 eaves=number(0,10000),rise=number(0,10000),color=HEX,trim=HEX,door=HEX,cap=HEX,awning=HEX,
                 wall={},frame={},tiles={},age=UNIT,broken=UNIT,grown=UNIT,abandoned=UNIT,
-                shops={"type":"boolean"},front={"type":"object"},terrace=METRES,piers=METRES,wings=UNIT,crowns=series({"type":"object"}))))
+                shops={"type":"boolean"},fill=record(dict(wall={},color=HEX)),
+                front=record(dict(bay=METRES,floor=METRES,opening=array(UNIT,2,2),sills={"type":"boolean"},
+                                  mirror={"type":"boolean"},small={"type":"boolean"})),terrace=METRES,piers=METRES,wings=UNIT,crowns=series({"type":"object"}))))
 BLOCK = either("A district or fields for just this address.",WORD,
                record(dict(kind=WORD,like=WORD,style=STYLE,color=HEX,seed=SEED,height=METRES,name=WORD,
                            plots=SEED,paving=HEX,lawn={"type":"boolean"})))
