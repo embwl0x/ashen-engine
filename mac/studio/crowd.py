@@ -364,7 +364,7 @@ class Crowd:
                 return np.where(off,0,focal/dist)
             return focal/dist
         body = np.searchsorted([-780,-375,-130],-dots(.96,1.19))
-        return np.stack((body,np.searchsorted([-865,-313,-108],-dots(1.55,.42))))
+        return np.stack((body,np.searchsorted([-865,-465,-108],-dots(1.55,.42))))
 
     def draw(self,t,name,eye,R,T,target,shadow=True,tag=0,city=False,fov=45,pixels=1080,aim=None,lens=None):
         start,turn,lap = self.places(t,R,T,target)

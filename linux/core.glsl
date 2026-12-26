@@ -285,6 +285,7 @@ vec3 onScreen(vec3 y) {
 // finished base colour in albedo for the light that arrives from all around.
 vec3 figureSurface(inout vec3 albedo, vec3 finish, vec3 n, vec3 v, vec3 light,
                    float lit, vec3 sun, float spread) {
+    if (finish.z == -10.0) finish.z = -4.0;
     int part = int(round(-finish.z));
     vec2 uv = finish.xy;
     float rim = pow(1.0 - saturate(dot(n, v)), 3.0);

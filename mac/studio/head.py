@@ -77,9 +77,6 @@ def weights(w):
     seed = w["seed"]
     draw = lambda k: np.random.default_rng(k).normal(size=len(I))
     z = draw(seed)
-    if blend:=w.get("blend"):
-        other,u = blend
-        z += u*(draw(int(other))-z)
     z *= w.get("spread",1.24)
     young,old = np.clip([(18-w["age"])/14,(w["age"]-34)/51],0,1)
     sex = w["male"]*(1-young)-.5
@@ -97,9 +94,9 @@ def weights(w):
         if isinstance(v,(list,tuple)): a,c,axis,v = v
         elif k in MEASURES: a,c,axis = MEASURES[k]
         else: raise Problem("who.wish."+k,"Give [landmark,landmark,axis,spreads] or try describe wish")
-        if a not in range(len(L)) or c not in range(len(L)) or axis not in range(3) or a==c:
-            raise Problem("who.wish."+k,"Give two different landmarks 0–75 and axis 0, 1 or 2, such as [12,4,0,2]")
-        row = I[:,L[int(a)],int(axis)]-I[:,L[int(c)],int(axis)]
+        if a not in range(len(L)) or c not in range(len(L)) or axis not in range(3):
+            raise Problem("who.wish."+k,"Give two landmarks 0–75 and axis 0, 1 or 2, such as [12,4,0,2]")
+        row = I[:,L[int(a)],int(axis)]-(I[:,L[int(c)],int(axis)] if a!=c else 0)
         if not np.any(row): raise Problem("who.wish."+k,"Those landmarks move together on this axis. Try [12,4,0,2].")
         rows.append(row/np.linalg.norm(row))
         values.append((-1.8 if v in ("short","narrow","low","thin","small") else 1.8) if isinstance(v,str) else v)
@@ -121,7 +118,13 @@ def weights(w):
     # Solve in mode space even for hundreds of picture marks.
     scale = 1/np.maximum(errors,1e-6)
     A = M*scale[:,None]
-    return (z+np.linalg.lstsq(np.vstack((A,np.eye(len(z)))),np.r_[(values-M@z)*scale,np.zeros_like(z)],rcond=None)[0]).astype("f4")
+    z += np.linalg.lstsq(np.vstack((A,np.eye(len(z)))),np.r_[(values-M@z)*scale,np.zeros_like(z)],rcond=None)[0]
+    if blend:=w.get("blend"):
+        from .cast import resolved
+        from .cast.people import person
+        other,u = blend
+        z += u*(weights(resolved(person(other,0),0))-z)
+    return z.astype("f4")
 
 
 def shape(w,m):
@@ -182,7 +185,7 @@ def feeling(value):
 def expression(w,t):
     from .portrait import mouth_at
     value = w.get("feel",{})
-    if isinstance(value,list):
+    if isinstance(value,(list,tuple)):
         i = np.searchsorted([v[0] for v in value],t)
         a,b = value[max(0,i-1)],value[min(i,len(value)-1)]
         u = human.smooth_(a[0],b[0],t) if b[0]>a[0] else 0
@@ -262,7 +265,13 @@ def cut(j):
     slot[take] = np.arange(len(take))
     t = slot[t]
     t = t[t.min(1)>=0]
-    if j: return take,t,None
+    if j:
+        # Keep eye, lip and socket edges separate while merging subpixel triangles.
+        groups = np.searchsorted([11248,14062,17039,19247,21451,23021,24591],take,side="right")
+        p = b[take].copy()
+        p[:,0] += 40*groups
+        ids,_,t = cluster(p,clay.normals(p,t),t,.47)
+        return take[ids],t.reshape(-1,3),None
     # Smooth the outside once, reusing the same linear map on each expression.
     e = np.concatenate([skin[:,[i,i-2]] for i in range(3)])
     edge,k = np.unique(np.sort(e,axis=1)@[end,1],return_inverse=True)
@@ -396,20 +405,21 @@ def face(w,m,j,add):
     uv[eye] = (p[take[eye]]-p[pole])[:,[0,2]]/w["face"]["iris"]
     rest = fit(p[take])
     n = clay.normals(rest,t)
+    neutral = clay.normals(p[:11248],tris[:22288]).astype("f4")
+    if j: n[outer] = neutral[take[outer]]
     add(rest,t,fit(rgb),(False,[136,147,151],[1,2,2]),fit(kind),fit(uv),n)
     roots = fur(p,w,m,j,add)
     if length:=hair.get("beard") or (.065 if beard>.25 and j==0 else 0):
-        f = human.beard(None,(p[:11248],n[:11248],None,tris[:22288]),color,length=length,count=max(1,int(3700*beard)),seed=w["seed"])
+        f = human.beard(None,(p[:11248],neutral,None,tris[:22288]),color,length=length,count=max(1,int(3700*beard)),seed=w["seed"])
         add(f.positions*100,f.corners,f.surface[:,:3],2,-11.4,f.surface[:,3:5]*[1,3 if length>.2 else 1.1],f.normals)
         from scipy.spatial import cKDTree
         step = 12 if length<.6 else 24
         roots = np.r_[roots,np.repeat(cKDTree(p[:11248]).query(f.positions[::step]*100)[1],step)]
-    neutral = clay.normals(p[:11248],tris[:22288]).astype("f4")
     def play(time,lead,actor=w):
         d = motion(actor,p,time,lead)
         change = fit(d[take])
         dn = np.zeros((len(take),3),"f4")
-        if np.max(abs(d[:9409]))>.075:
+        if not j and np.max(abs(d[:9409]))>.075:
             dn[:11248] = clay.normals(p[:11248]+d[:11248],tris[:22288])-neutral
         return np.vstack((change,d[roots])),fit(dn)
     return play
@@ -443,7 +453,7 @@ def speak(s,time,opts,seed,skin,hair,eyes,blink,gaze):
     from .cast.people import person
     q = person(opts["head"],0)
     q.setdefault("seed",seed)
-    q["skin"] = dict(color=skin,**{k:v for k,v in q["skin"].items() if k!="color"}) if isinstance(q.get("skin"),dict) else skin
+    q["skin"] = q["skin"]|dict(color=skin) if isinstance(q.get("skin"),dict) else skin
     if "jaw" in opts: q.setdefault("wish",{}).setdefault("jaw",opts["jaw"]*1.8)
     q.setdefault("hair",dict(color=hair,length=0 if opts.get("cut")=="none" else 8))
     q["face"] = dict(eyes=eyes)|q.get("face",{})
@@ -520,13 +530,17 @@ def join(top,bottom):
             stitch.append([x,b[j%len(b)],y])
     t = np.vstack((sides[0][3],sides[1][3]+offset,stitch)).astype("u4")
     neck = np.r_[a,b]
-    n[neck] = clay.normals(p,t)[neck]
+    # The two cuts have different spacing. Smooth the throat across the long thin triangles.
+    radial = p[neck]-[0,1.6,0]
+    radial[:,2] = .95
+    n[neck] = radial/np.linalg.norm(radial,axis=1,keepdims=True)
     return p,n,s,t.ravel()
 
 
 def sculpt(doc,out,body):
+    from .whole import shows
     w = doc["who"].copy()
-    w["_photos"] = [q["points"] for k,q in doc.get("match",{}).items() if q.get("shows",k)=="face" and q.get("points")]
+    w["_photos"] = [q["points"] for k,q in (doc.get("match") or {}).items() if shows(k,q)=="face" and q.get("points")]
     for q in doc["parts"].values():
         if "eye" in q: w["face"] = w["face"]|dict(eyes=q["color"],iris=q["iris"])
         if q.get("grow")=="hair": w["hair"] = w["hair"]|q|dict(grey=0)
