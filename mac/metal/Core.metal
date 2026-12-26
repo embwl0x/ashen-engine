@@ -2830,7 +2830,9 @@ inline float3 living(CoreVaryings in, float3 n, float3 v, float3 p, thread float
                 if (fine > 0.f) base *= 1.f+fine*(coreGrain(float3(in_*size/.0009f,best*1.3f)+dice*31.f)-.5f)*.55f;
                 m = normalize(n+normalize(cross(n,T)+1e-6f)*off*.3f*shown*(1.f+broad)-T*(t-.6f)*(.22f+.3f*broad)*shown);
             }
-
+            // No coat is one colour: it shades in patches a hand wide, and a short one runs in streaks along the lie.
+            const float streak = (1.f-smoothstep(.006f,.04f,L))*(1.f-smoothstep(.001f,.004f,foot));
+            base *= 1.f+.2f*(coreGrain(in.rest*21.f)-.5f)+.26f*streak*(coreGrain((in.rest-d*(dot(in.rest,d)*.9f))*330.f)-.5f);
         }
     }
     // Bare wet leather, a nose, is pebbled.

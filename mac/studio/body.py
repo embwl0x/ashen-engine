@@ -926,7 +926,7 @@ RIGS = dict(
     horse=dict(color="#6b3420",kg=485,coat=dict(length=.6),
         marks=[dict(color="#1c1210",on=["fore","hind"],below=.56,soft=.7),dict(color="#2a1a14",near=[0,-1.67,1.4,.17],soft=.8)],
         form=[dict(path=[[.1,-1.36,1.905],[.11,-1.40,1.885]],radius=.05,rise=-.014),dict(path=[[.14,-1.39,1.765],[.115,-1.49,1.665]],radius=.032,rise=.011),
-              dict(path=[[.1,-1.27,1.70]],radius=.12,rise=.011),dict(path=[[0,-1.625,1.375]],radius=.055,rise=.012),dict(path=[[.075,-1.49,1.63],[.062,-1.585,1.545]],radius=.05,rise=-.011),
+              dict(path=[[.11,-1.26,1.69]],radius=.14,rise=.024),dict(path=[[.1,-1.33,1.61],[.085,-1.47,1.56]],radius=.05,rise=-.008),dict(path=[[0,-1.625,1.375]],radius=.055,rise=.012),dict(path=[[.075,-1.49,1.63],[.062,-1.585,1.545]],radius=.05,rise=-.011),
               dict(path=[[.13,-1.43,1.73],[.12,-1.485,1.665],[.105,-1.55,1.60]],radius=.009,rise=.0035),dict(path=[[.12,-1.47,1.69],[.135,-1.45,1.63]],radius=.008,rise=.003),
               dict(path=[[0,-.62,1.36],[0,-.7,1.12]],radius=.07,rise=-.012)],segments=dict(
         trunk=[[0,.96,1.24,.08],[0,.842,1.25,.28,.31],[0,.608,1.26,.334,.354],[0,.31,1.21,.304,.331],
@@ -938,8 +938,8 @@ RIGS = dict(
         **pair("ear",[[.069,-1.21,1.94,.045,.03],[.098,-1.213,2.023,.05,.026],[.113,-1.243,2.092,.006,.012]],cup=.75,open=[.35,-1,0]),
         **pair("lip",[[.03,-1.707,1.386,.005],[.081,-1.663,1.38,.007],[.099,-1.62,1.383,.0055],[.101,-1.582,1.389,.0025]],color="#24130f",mouth=True),
         muzzle=dict(color="#452418",join=True,square=.35,path=[[0,-1.575,1.48,.106,.108],[0,-1.672,1.38,.068,.062]]),
-        **pair("eye",[[.113,-1.364,1.827,.034],[.141,-1.378,1.829,.021]],eye="#53341e"),
-        **pair("nose",[[.068,-1.626,1.489,.026],[.079,-1.657,1.483,.018]],color="#271918",coat=False,wet=.5,nostril=2),
+        **pair("eye",[[.11,-1.364,1.825,.04],[.14,-1.378,1.827,.029]],eye="#3a2112"),
+        **pair("nose",[[.066,-1.622,1.497,.031],[.078,-1.66,1.484,.022]],color="#271918",coat=False,wet=.5,nostril=2.2),
         **pair("fore",[[.174,-.618,1.25,.155,.25],[.192,-.516,.85,.082,.116],[.17,-.598,.447,.055,.073],[.168,-.596,.2,.05],[.166,-.636,.085,.043]],foot="hoof",swell=[.18,.04,0,.05]),
         **pair("hind",[[.175,.645,1.27,.183,.3],[.185,.447,.85,.113,.158],[.192,.757,.49,.058,.082],[.18,.722,.21,.052],[.176,.66,.09,.046]],foot="hoof",swell=[.14,.04,0,.05]))),
     cat=dict(color="#8d7458",kg=4.3,belly="#d8c9ae",coat=dict(like="fur",length=1.6),
@@ -1162,7 +1162,7 @@ def carved(v,no,attrs,w,tri,forms,spared):
         here = np.clip(1.6-1.6*far,0,1)
         s[ids,:3] += (dye-s[ids,:3])*here[:,None]
         field[ids,0] *= np.clip((far-.6)*2,0,1)              # nothing hangs across a line that was drawn
-        field[ids,12] += (.5-field[ids,12])*here
+        field[ids,12] += (.25-field[ids,12])*here
     v,no = v.copy(),no.copy()
     v[ids] = q+n*lift[:,None]
     no[ids] = norm(n-slope)
@@ -1238,7 +1238,7 @@ def hide(text,color,detail,px):
         if "mouth" in row:
             # A wide flat row is a lip seen from above, so the line runs down both its sides.
             line = p+np.c_[r[:,0]*(r[:,0]>3*r[:,1]),0*r[:,0],0*r[:,0]]
-            gape = skull*.085
+            gape = skull*.065
             shape(line,gape,-gape*.55,shade(row.get("color","#2a1712")))
             shape(line-[0,0,gape],gape*1.1,gape*.3)
     owners,skins = [],[]
