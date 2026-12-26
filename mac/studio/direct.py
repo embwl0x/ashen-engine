@@ -623,10 +623,13 @@ class Stage:
         Set reveal in metres and chimney as a chance. Lay tiles with lay=[.24,.19] or walls with courses=[.5,.22]. Try parts=["window","door","cornice"].
         A part takes cut=[width,sill,head] in bay and floor shares, profile=[[height share,out in metres],...] or boards.
         Add sign=[{"like":"blade","text":"茶"}] or stack=["shed"]. Try parts=["shop","shade","shelf","window"].
+        Give rooms from the street up, such as rooms=["shop",{"like":"flat","hours":[18,2]}]. Describe room flat for parts and light.
         Describe building timber, part shop, sign bulbs or stack bridge for rows. Omit dimensions to use the style's own."""
         from .urban import tower, hang, view
         pixels = getattr(self,"pixels",1080)
         lens = view(getattr(self,"lenses",{}),look.get("name") or len(self.meshes),rotate(*look.get("rot",())).T@np.subtract(self.view.eye,pos),self.view.fov,pixels)
+        if hasattr(self.scene,"world"):
+            style = {"hour":int(self.scene.world["hour"]),**(dict(like=style) if isinstance(style,str) else style)}
         mesh = tower(height,width,depth,style,color,seed,tuple(self.meshes.items()),sign,stack,lens)
         host = self.add(mesh,pos=pos,**look)
         first = len(self.scene.objects)
@@ -653,6 +656,8 @@ class Stage:
     def city(self, pos=(0,0,0), size=None, height=None, *, town=None, ground=None, seed=0, traffic=1, people=None, wet=None, snow=None, square=False, blocks=None, name=None, tag=0):
         """s.land("fjord"); s.city(town="harbour")
         Try town={"like":"mine","trades":["IRON","SALT"]} or town={"reasons":{"kiln":[0,0]},"hall":"barn"}.
+        Try town="neon" after s.world(hour=19,wet=1). Change density, trade, climate, wealth, above, technology, law and years.
+        Grade is the rise per metre of road out of town. Try .08. Give rooms from the street up or describe room workshop.
         Ground defaults to the last land. Give its name, the mesh or a function of x and y.
         Describe town harbour to copy the row, object city for fields and flow cart for traffic.
         Use blocks={"1,1":"park"} on the grid or {"mill+0":"empty"} on streets={"mill":[[-30,0],[30,0]]}.

@@ -288,8 +288,8 @@ INTENT = either("Try describe goal wave. Give a name, a goal or rows at increasi
 XY = array(number(-10000,10000),2,2)
 OUTLINE = series(XY,3)
 BAY = either("A part or scene object by name, or change a part with like.",WORD,
-             record(dict(opening={"type":"boolean"},entry={"type":"boolean"},like=WORD,object=WORD,size=METRES,out=number(-10000,10000),up=number(-10000,10000),
-                         turned=series(array({},5,5)),bay=METRES,reveal=number(0,10000),sag=number(0,10000),cut=array(UNIT,3,3),profile=series(XY,2),side=SEED,storey=SEED,at=either("Bay number or middle",WORD,SEED),chance=UNIT,
+             record(dict(plant=XYZ,steam=XYZ,opening={"type":"boolean"},entry={"type":"boolean"},like=WORD,object=WORD,size=METRES,out=number(-10000,10000),up=number(-10000,10000),
+                         turned=series(array({},5,5)),bay=METRES,reveal=number(0,10000),sag=number(0,10000),cut=array(UNIT,3,3),profile=series(XY,2),side=SEED,storey=SEED,at=either("Bay number or middle",WORD,SEED),chance=either("A chance or powers of the local factors",UNIT,{"type":"object","additionalProperties":POSITIVE}),
                          color=HEX,made=MATERIAL["made"],rhythm=number(1,2147483647,"integer"),boards=series(array({},6,8)))))
 DISTANCE = number(-10000,10000)
 ATTACH = dict(sign=series(either("A sign or its fields. Try describe sign blade.",WORD,record(dict(
@@ -300,8 +300,20 @@ ATTACH = dict(sign=series(either("A sign or its fields. Try describe sign blade.
     side=SEED,storey=SEED,at=either("Bay or middle",WORD,SEED),rhythm=number(1,2147483647,"integer"),chance=UNIT)))),
     stack=series(either("A building style with offset XYZ, turn, repeat, step XYZ and chance. Try describe stack bridge.",WORD,{"type":"object"})))
 BAY["anyOf"][1]["properties"]["sign"] = ATTACH["sign"]
+ROOM = either("Room use or fields. Try describe room flat.",WORD,record(dict(like=WORD,bay=METRES,parts=series(BAY),
+              hours=array(number(0,24),2,2),light=HEX,sign=ATTACH["sign"])))
+LIFE = dict(rooms=series(ROOM),hour=number(0,24),wealth=POSITIVE,above=POSITIVE,density=UNIT,trade=UNIT,neon=UNIT,climate=UNIT,law=UNIT,technology=UNIT)
+ROOMS = dict(
+    flat=dict(hours=[17,24],light="#ffbb75",parts=[dict(like="curtain",chance=.54),dict(like="balcony",chance={"density":1,"freedom":.5}),
+        dict(like="line",chance={"heat":1,"need":1,"freedom":1}),dict(like="cooler",chance={"heat":1,"technology":1,"age":.5})]),
+    shop=dict(hours=[8,22],bay=4.75,light="#ffd594",parts=["shop","shade","shelf","display","cable",dict(like="grate",chance={"heat":1,"technology":1,"need":1})],sign=["trade"]),
+    workshop=dict(hours=[6,18],bay=3.6,light="#e5f3ff",parts=["transom","vent","crate","cable","grate"]),
+    stair=dict(hours=[0,24],bay=1.9,light="#ffddad",parts=["slot","pipe"]),
+    hotel=dict(hours=[18,2],bay=3.4,light="#ff9452",parts=["curtain",dict(like="balcony",rhythm=2)]),
+    office=dict(hours=[7,19],bay=3.8,light="#b6dcff",parts=["ribbon",dict(like="blind",chance=.43)]),
+    plant=dict(hours=[0,24],bay=4,light="#c8f0fb",parts=["vent","slot","pipe"]))
 STYLE = either("A building name or fields. Try describe building timber.",WORD,
-    record(dict(**ATTACH,years=DISTANCE,like=WORD,footprint=OUTLINE,court=either("Share of width or an outline",UNIT,OUTLINE),
+    record(dict(**ATTACH,**LIFE,years=DISTANCE,like=WORD,footprint=OUTLINE,court=either("Share of width or an outline",UNIT,OUTLINE),
                 curve=number(3,2147483647,"integer"),setbacks={"type":"object","additionalProperties":METRES},
                 storeys=either("A count or heights from the ground up",number(1,2147483647,"integer"),series(METRES,1)),
                 width=METRES,depth=METRES,height=METRES,bay=METRES,lift=number(0,10000),parts=series(BAY),
@@ -315,7 +327,7 @@ STYLE = either("A building name or fields. Try describe building timber.",WORD,
                 sides=SEED,twist=number(-10000,10000),taper=UNIT,fins=UNIT,rake=UNIT,shift=UNIT,spire=UNIT,braces=SEED,
                 tiers=series(record(dict(below=METRES,slim=METRES,styles=series({},1)),"styles")),crowns=series({"type":"object"}))))
 BLOCK = either("A district or fields for just this address.",WORD,
-               record(dict(**ATTACH,years=DISTANCE,kind=WORD,like=WORD,style=STYLE,color=HEX,seed=SEED,height=METRES,name=WORD,
+               record(dict(**ATTACH,**LIFE,years=DISTANCE,kind=WORD,like=WORD,style=STYLE,color=HEX,seed=SEED,height=METRES,name=WORD,
                            plots=SEED,paving=HEX,lawn={"type":"boolean"})))
 STREET = series(array(number(-10000,10000),2,3),2)
 ACT = {"type":"string","pattern":".+","description":"A move, or a clip name for a model."}
@@ -391,9 +403,9 @@ FLOW = either("A vehicle or its parts. See describe flow cart.",WORD,record(dict
     seats=series(array(CM,3,4)),pedals=array(CM,4,4),who=WHO,hull=OUTLINE,tubes=series(series(XYZ,2)))))
 DRAW = either("Place a draw at XY or along a line of XY pairs.",XY,series(XY,2))
 TOWN = either("A settlement name or fields. Try describe town harbour.",WORD,
-              record(dict(**ATTACH,hall={**STYLE,"description":"A building beside the strongest draw."},trades={**series(WORD),"description":"Shop names in the local script."},grid={"type":"boolean"},like=WORD,style=either("One style or a mix",STYLE,series(STYLE,1)),size=METRES,height=METRES,
+              record(dict(**ATTACH,**LIFE,wet={"type":"boolean"},hall={**STYLE,"description":"A building beside the strongest draw."},trades={**series(WORD),"description":"Shop names in the local script."},grid={"type":"boolean"},like=WORD,style=either("One style or a mix",STYLE,series(STYLE,1)),size=METRES,height=METRES,
                           reasons={"type":"object","additionalProperties":either("Named destination",DRAW,record(dict(at=DRAW,weight=METRES),"at"))},
-                          gates={"type":"object","additionalProperties":XY},population=SEED,homes=SEED,wealth=number(0,10000),
+                          gates={"type":"object","additionalProperties":XY},population=SEED,homes=SEED,
                           periods={"type":"object","additionalProperties":STYLE},corner=STYLE,back=STYLE,yard=number(0,10000),parking={"type":"boolean"},
                           grade={**METRES,"description":"Rise per metre of country road. Try .08 for eight percent."},slope=number(0,10000),damp=number(0,10000),altitude=number(0,10000),avoid=series(XYZ),incline=XY,relief=CM,
                           ruler=UNIT,pitch=METRES,spokes=SEED,caps=series(HEX,1),roofs=series(STYLE["anyOf"][1]["properties"]["roof"],1),
