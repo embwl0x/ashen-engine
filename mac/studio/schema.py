@@ -302,8 +302,13 @@ PERSON["properties"].update(pose={"type":"object","additionalProperties":XYZ,"de
                             physique=either("Try athlete or a row from describe body",WORD,PHYSIQUE))
 LENGTH_M = {"type":"number","exclusiveMinimum":0}
 CHAIN = series(array({"type":"number"},4,5),2)
-FUR = either("Try fur, feathers or false for bare skin",{"type":"boolean"},WORD,record(dict(like=WORD,lie=XYZ,length=LENGTH_M,width=LENGTH_M,vane=LENGTH_M,
-             count={"type":"integer","minimum":1},curl={"type":"number"},spread=LENGTH_M,color=array(UNIT),seed=SEED)))
+TINT = either("A colour as #a0522d or linear [r,g,b]",HEX,array(UNIT))
+FUR = either("Try fur, feathers, scales or false for bare skin",{"type":"boolean"},WORD,record(dict(like=WORD,lie=XYZ,length=LENGTH_M,width=LENGTH_M,vane=LENGTH_M,
+             count={"type":"integer","minimum":1},curl={"type":"number"},spread=LENGTH_M,color=TINT,tip=TINT,tuft=UNIT,fringe=number(0,3),seed=SEED)))
+# What a coat's colours keep to, and what rises or hollows on the skin under it.
+MARK = record(dict(color=TINT,on=series(WORD,1),near=array(number(-100,100),4,4),face=XYZ,below=number(-100,100),spots=LENGTH_M,stripes=LENGTH_M,along=XYZ,
+                   share=UNIT,soft=UNIT,cover=UNIT),"color")
+FORM = record(dict(path=series(XYZ,1),radius=LENGTH_M,rise=number(-10,10),color=TINT),"path")
 PAD = either("Try sole, toes, hoof or claw",WORD,record(dict(like=WORD,toes={"type":"integer","minimum":1},
              length=LENGTH_M,width=LENGTH_M,nail=LENGTH_M,color=HEX)))
 PACE = either("Try describe gait",WORD,record(dict(like=WORD,duty={"type":"number","minimum":0,"exclusiveMaximum":1},
@@ -311,8 +316,9 @@ PACE = either("Try describe gait",WORD,record(dict(like=WORD,duty={"type":"numbe
 DEED["properties"]["gait"] = PACE
 SEGMENT = either("Joint centres, radius and optional depth in metres",CHAIN,record(dict(path=CHAIN,
           foot=either("Try toes or hoof",{"type":"boolean"},PAD),phase=UNIT,kg=LENGTH_M,color=HEX,swing=XYZ,join={"type":"boolean"},level=UNIT,
-          coat=FUR,swell=series({"type":"number","minimum":-.9,"maximum":3}),made=MADE,lag=UNIT,flap=UNIT,eye=HEX,lid={"type":"boolean"})))
-RIG = record(dict(like=WORD,color=HEX,belly=HEX,kg=LENGTH_M,coat=FUR,gait=PACE,made=MADE,segments={"type":"object","additionalProperties":SEGMENT}))
+          coat=FUR,swell=series({"type":"number","minimum":-.9,"maximum":3}),made=MADE,lag=UNIT,flap=UNIT,eye=HEX,lid={"type":"boolean"},
+          nostril=number(0,4),mouth={"type":"boolean"},cup=UNIT,open=XYZ,inner=TINT,square=UNIT,wet=UNIT,form=series(FORM))))
+RIG = record(dict(like=WORD,color=HEX,belly=HEX,kg=LENGTH_M,coat=FUR,marks=series(MARK),form=series(FORM),gait=PACE,made=MADE,segments={"type":"object","additionalProperties":SEGMENT}))
 PERSON["properties"].update(rig=either("Try describe rig dog or give segments",WORD,RIG),who=PERSON["properties"]["physique"],gravity=DEED["properties"]["gravity"])
 SITES = record(dict(rungs=series(XYZ,1),seat=XYZ,opening=XYZ,hinge=XYZ,hold=XYZ,hold_l=XYZ,hold_r=XYZ,kg={"type":"number","minimum":0},radius=METRES,rim=METRES))
 SITES["additionalProperties"] = XYZ

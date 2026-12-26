@@ -408,7 +408,7 @@ class Out:
                 self.say(f"{key} is a place from a picture. It comes along as it stands at the start.")
                 if shot.places[key].reading.get("flow"): self.say(f"The light that runs along the streaks of {key} is Ashen's own.")
             else:
-                mesh = seen[k].mesh; look = item["material"], repr(item.get("glow", 0)) if shape == "picture" else None, id(mesh) if hasattr(mesh, "surface") or shape == "picture" or seen[k].material.transmission else None
+                mesh = still(seen[k].mesh); look = item["material"], repr(item.get("glow", 0)) if shape == "picture" else None, id(mesh) if hasattr(mesh, "surface") or shape == "picture" or seen[k].material.transmission else None
                 if hasattr(mesh, "surface"): piece = small(stage, [(mesh.positions, mesh.normals, mesh.surface, mesh.corners, None, None)], self.asked or (FULL if shape == "person" else WANT), key)
                 else:
                     if look not in looks: looks[look] = self.shown(mesh, seen[k].material, item, key if shape == "picture" else item["material"])
@@ -471,6 +471,10 @@ def still(mesh):
     if not hasattr(mesh, "rest"): return mesh
     out = copy(mesh.rest); out.positions, out.normals = mesh.rest.positions.copy(), mesh.rest.normals.copy()
     for first, count, much in mesh.amounts: row = mesh.shapes[first:first+count]; out.positions[row["at"]] += much*row["p"]; out.normals[row["at"]] += much*row["n"]
+    if mesh.shapes is None:                                                  # an animal: only its bones move it
+        from .model import bent
+        turns = mesh.bones.copy(); turns[:, :, 3] = 0
+        out.positions, out.normals = bent(out.positions, mesh.skin, mesh.bones), unit(bent(out.normals, mesh.skin, turns))
     return out
 
 

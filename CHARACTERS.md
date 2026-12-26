@@ -26,7 +26,7 @@ A contact can name a point on a moving prop. For example try `dict(at=.7, contac
 
 ### Other joints
 
-Try [a hound](examples/hound.py) or a [six-legged walker](examples/paces.py). Run `./run.sh agent describe rig dog` for the whole row. Name a segment under `segments` to change just that part.
+Try [a hound](examples/hound.py), a [six-legged walker](examples/paces.py) or [two animals that do not exist](examples/creatures.py). The rows are `dog`, `cat`, `horse`, `heron`, `lizard`, `beetle` and `whale`. Run `./run.sh agent describe rig dog` for the whole row. Name a segment under `segments` to change just that part.
 
 ```python
 s.person(rig="dog", do=["trot"])
@@ -38,7 +38,24 @@ s.person(rig=dict(color="#426961", segments=dict(
 
 In a JSON scene write `{"shape":"person","person":{"rig":"dog","do":["trot"]}}`.
 
-Give each path `[x,y,z,radius]` in metres. A fifth value sets depth. Or give a row with `path`, `color`, `made` for the hide or `coat` for fur or feathers. Set `belly` on the whole body. Coat length is in cm. Overlapping muscles share a skin with `join=True`. Give eyes a path pointing out and `eye="#895326"`, with `lid=False` for an insect. `swell=[.2]` thickens the middle of each bone in turn. `coat=False` leaves skin bare. Legs that touch at rest grow into one skin, so keep them apart. Try `level=1` on the head, `swing=[12,0,33], lag=.23` on the tail and `flap=1` on folded wings.
+Give each path `[x,y,z,radius]` in metres. A fifth value sets depth. Or give a row with `path`, `color`, `made` for the hide or `coat`. Set `belly` on the whole body. Overlapping muscles share a skin with `join=True`. Give eyes a path pointing out and `eye="#895326"`, with `lid=False` for an insect. `swell=[.2]` thickens the middle of each bone in turn. `coat=False` leaves skin bare. Legs that touch at rest grow into one skin, so keep them apart. Try `level=1` on the head, `swing=[12,0,33], lag=.23` on the tail and `flap=1` on folded wings.
+
+#### Coat
+
+A coat is `"fur"`, `"feathers"`, `"scales"` or a row, on the body or on one part. It lies back from the nose and down from where a leg or tail is rooted, short on the face and legs and longer underneath. Near the lens it grows strands or overlapping pieces and farther off the same coat is shaded on the skin. Sizes are in cm.
+
+```python
+s.person(rig={"like":"dog","coat":{"length":6,"curl":.6,"tip":"#e8d0a0"}})
+s.person(rig={"like":"cat","color":"#2a2a2e","marks":[{"color":"#eeeae0","below":.09,"soft":.3}]})
+```
+
+`width` sets a strand, `vane` a feather or a scale, `tuft` how locks gather, `fringe` how much longer it is underneath, `lie` one direction and `count` how many grow. `marks` paint in turn. Each is a `color` and where it goes: `on` the parts named, `near` `[x,y,z,radius]`, skin that `face`s a way, `below` a height, `spots` or `stripes` so many cm. `share` says how much of that is covered and `soft` blurs the edge.
+
+#### Head
+
+The parts of a head cut into its skull. A part with `eye` gets a socket, a brow and lids. `nostril=1` bores a nose, `mouth=True` draws the line of the lips along a path, `cup=.6` makes a thin ear that opens toward `open` and `square=.5` flattens the sides of a muzzle. `form` raises or hollows the skin along a line or at a spot, on both sides: `{"path":[[0.14,-1.39,1.77],[0.12,-1.49,1.67]],"radius":0.03,"rise":0.01}`.
+
+#### Legs and pace
 
 Give a leg a root, bend, optional high heel and pad. Set `foot="hoof"` or `foot=dict(toes=5,width=2)`. Run `describe pad` and `describe gait`. Give `travel` in metres along the heading and `by` in seconds. Speed, leg length and `kg` set the stride. Override with `gait={"like":"trot","bounce":.08}` or set `phase` on one leg in cycles. A beat with `contacts={"tail":[0,.3,.5]}` takes the tip there in world metres. Flight and swimming need the body placed clear of the ground. Animal paths go straight and do not handle props.
 
