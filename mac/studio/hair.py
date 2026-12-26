@@ -175,7 +175,7 @@ def pelt(p, no, tri, field, rows, px, seed=11):
 
 
 # Where the hair begins, as a height above the pupils for every direction from the face (0) round to the nape (180).
-LINE = np.array([(0, 6.6), (14, 6.5), (28, 5.85), (40, 4.6), (51, 3.9), (62, 3), (68, 1.2), (73, -1.5), (82, -1.7), (86, .8), (97, 1.75), (106, .65), (111, -1.7), (119, -4.9), (138, -6.5), (160, -7.3), (180, -7.2)])
+LINE = np.array([(0, 6.0), (14, 5.95), (28, 5.45), (40, 4.45), (51, 3.9), (62, 3), (68, 1.2), (73, -1.5), (82, -1.7), (86, .8), (97, 1.75), (106, .65), (111, -1.7), (119, -4.9), (138, -6.5), (160, -7.3), (180, -7.2)])
 
 
 def above_line(p):
@@ -416,7 +416,8 @@ def hair(clay,mesh,color,o=(0,0,EYES),*,length=8,part=-1.9,volume=1,sweep=.45,cu
     edge = line(r-o,h)
     x,y,z = (r-o).T
     split = x-part*np.clip((5-y)/12,0,1)+.09*np.sin(2*y)
-    keep = rng.random(many)<smooth_(-.62,.19,edge)*(1-.8*np.exp(-(split/.13)**2)*smooth_(2,-3,y)*smooth_(2,7,length))
+    drawn = bool(bun or gather)                                  # drawn back, it starts sparse and fine at the line
+    keep = rng.random(many)<smooth_(-.62,.19+1.2*drawn,edge)*(1-.8*np.exp(-(split/.13)**2)*smooth_(2,-3,y)*smooth_(2,7,length))
     if not length and not bun: keep[:] = False
     r,n,edge,split = r[keep],n[keep],edge[keep],split[keep]
     # A lock keeps its guide as the lens draws closer. Never average across the part.
@@ -440,6 +441,10 @@ def hair(clay,mesh,color,o=(0,0,EYES),*,length=8,part=-1.9,volume=1,sweep=.45,cu
             p += xyz(side*.8,0,1.5)[:,None]*np.sin(np.pi*t)
             rad = np.linalg.norm(p/[7.7,9.6,9.6],axis=2,keepdims=True)
             path = centre+p*(1+np.maximum(0,(1+.1*puff*np.sin(np.pi*t))/np.maximum(.05,rad)-1)*smooth_(0,.14,t))
+            # A skull is no ball: hair drawn back lies over it from the line on and never dips under.
+            i = cKDTree(mesh[0]).query(path)[1]
+            away = mesh[1][i]
+            path += away*np.maximum(0,.3*smooth_(0,.1,t)[...,0]-((path-mesh[0][i])*away).sum(2))[...,None]
             v = np.clip((u-.57)/.43,0,1)
             phase = rng.uniform(0,6.28,(guides,1,1))
             if bun:
@@ -504,6 +509,8 @@ def hair(clay,mesh,color,o=(0,0,EYES),*,length=8,part=-1.9,volume=1,sweep=.45,cu
         path += rng.normal(size=(len(r),1,3))*u*(.15*free+.66*fly+.19*clump**4+.32*bool(gather))*spread
         path += n[:,None]*np.sin(np.pi*u)*rng.normal(0,.23*free,(len(r),1,1))*spread
         taper = smooth_(-.58,1.25,edge)[:,None,None]
+        # No two begin at one height, so the line is soft.
+        if drawn: path[:,0] += (path[:,1]-path[:,0])*(rng.random((len(r),1))*smooth_(2.4,0,edge)[:,None])
         if not (bun or gather): path = r[:,None]+(path-r[:,None])*(1-.61*(1-taper)*smooth_(14,5,length))*rng.uniform(.83,1.03,taper.shape)
         elif gather: path[:,:,2:] += (1 if braid else 5)*rng.normal(size=taper.shape)*smooth_(.53,1,u)
         wide = (.14+.86*taper.ravel())*np.where(fly.ravel(),.36,1)
@@ -529,7 +536,7 @@ def hair(clay,mesh,color,o=(0,0,EYES),*,length=8,part=-1.9,volume=1,sweep=.45,cu
     ink = ink[:,None]*(.31+.56*smooth_(0,.68,u))*(1-.48*wet)
     width = .011*(56000/many)**(.82 if j<2 else .68)*h.get("density",1)*h.get("thickness",1)
     if clay: width = min(width,.075)
-    f = ribbons(path,width*wide*rng.uniform(.68,1.35,len(wide)),ink,taper=(.52,1,.94,.64,.03+.44*blunt))
+    f = ribbons(path,width*wide*rng.uniform(.68,1.35,len(wide)),ink,taper=(.12 if bun or gather else .52,1,.94,.64,.03+.44*blunt))
     if not clay:
         wave = path[:,0]@[.75,.44,.17]
         sway = (.89+.16*np.sin(wave)+.09*np.sin(1.9*wave)).repeat(2*steps)
