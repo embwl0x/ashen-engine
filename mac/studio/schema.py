@@ -362,7 +362,7 @@ LEVEL = {"type":"object","properties":{"parent":number(-1,2147483647,"integer"),
          "at":{"anyOf":[UNIT,array(UNIT,2,2)],"description":"A fraction or two ends along the parent."},"color":HEX},
          "description":"Parent from zero or -1 for ground, turn and angle in degrees, length and taper as numbers or samples, radius, light, gravity, bend, twist, wander, steps, sides. Give organ a name or an object and size. Sprays make boughs, pairs make fronds and ring repeats petals. Lengths in heights."}
 GROW = {"type":"object","properties":{"like":choice(*KINDS),"levels":array(LEVEL,1,2147483647),
-        "evergreen":UNIT,"autumn":HEX,"footprint":METRES,"shelter":{"type":"boolean","description":"Favour hollows and thin the stand near the upper height."},"leaf":LEAF,"made":MATERIAL["made"],"bark":HEX,"color":HEX,"colors":array(HEX,1,2147483647),"season":UNIT,
+        "evergreen":UNIT,"autumn":HEX,"footprint":METRES,"shelter":either("Favour hollows and thin the stand near the upper height.",{"type":"boolean"},number(0,1,"integer")),"leaf":LEAF,"made":MATERIAL["made"],"bark":HEX,"color":HEX,"colors":array(HEX,1,2147483647),"season":UNIT,
         "body":{"type":"object","description":"Profile pairs [height,radius], cut around each ring, lean, oval, lay in degrees, ribs, layers, wear, flat, chips, metal."}},
         "description":"Start with like or write levels from the root out. Height in metres, trunk, spread and leaf_size in heights, branching counts limbs. Bark and color are hex. Give a body for stone."}
 PLANT = {"kind":{"anyOf":[choice(*KINDS),GROW],"description":"Describe a plant name for the whole row, or give a row of your own."},
