@@ -327,13 +327,18 @@ def fur(p,w,m,j,add):
     row = rng.integers(0,len(guide),count//3)
     v = rng.uniform(1,17,len(row))
     a,c = guide[row,v.astype(int)],guide[row,v.astype(int)+1]
-    ids = np.vstack((ids,np.column_stack((a.ravel(),c.ravel(),a.ravel()))))
-    weights = np.vstack((weights,np.repeat(np.column_stack((1-v%1,v%1,v*0)),6,0)))
+    # Let the lid steer both ends through a blink. Bow the shaft out of the eye.
+    top = (row%6<3)[:,None]
+    tip = u*rng.uniform(.48,.96,(len(row),1))*np.where(top,1,.48)
+    end = np.where(v%1<.5,a[:,-1],c[:,-1])
+    ids = np.vstack((ids,np.repeat(np.column_stack((a[:,0],c[:,0],end)),6,0)))
+    side = (1-tip)*(v[:,None]%1)
+    weights = np.vstack((weights,np.stack((1-tip-side,side,tip),2).reshape(-1,3)))
     M = csr_matrix((weights.ravel().astype("f4"),ids.ravel(),np.arange(len(ids)+1)*3),shape=(len(ids),len(p)))
     path = (M@p).reshape(-1,6,3)
     path[:count,:,1] -= .014+.026*np.sin(u*np.pi)
-    lash = path[count:]
-    lash[:] = lash[:,:1]+(lash-lash[:,:1])*rng.uniform(.4,.87,(len(row),1,1))*np.where(row%6<3,1,.48)[:,None,None]
+    path[count:,:,1] -= .018+.24*u*(1-u)
+    path[count:,:,2] += top*u*(.27*u-.145)
     tone = np.minimum([.19,.16,.14],w["hair"]["tone"])*.76+.19*pigment(w["skin"]["color"])
     f = ribbons(path,(.013,.022)[j],tone[None]*rng.uniform(.64,1.18,(len(path),1)))
     add(f.positions*100,f.corners,f.surface[:,:3],2,-11.4,f.surface[:,3:5],f.normals)
