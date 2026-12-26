@@ -25,7 +25,7 @@ CORE = Path(__file__).resolve().parents[1] / "metal/Core.metal"
 @lru_cache(maxsize=24)
 def primitive(shape, seed, count, tube):
     from .schema import SHAPES, Problem
-    own = [k for k in SHAPES if k not in OWN]
+    own = [k for k in SHAPES if k not in OWN or k == "city"]        # the small tile of towers is a shape too
     if shape not in own:
         from .ask import nearest, recipe
         near = nearest(str(shape))

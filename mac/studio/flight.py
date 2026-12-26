@@ -86,7 +86,7 @@ def snapshot(scene, names, target, items, subject, path):
     for i, one in enumerate(scene.objects):
         name = getattr(one,"owner",None) or (names[i] if i < len(names) else str(i))
         shape = items.get(name,{}).get("shape",getattr(one,"studio_primitive",(None,))[0])
-        if shape in ("dust","smoke","spray","sparks") or not getattr(one,"count",1):
+        if shape in ("dust","smoke","spray","sparks") or not getattr(one,"count",1) or getattr(one,"light",False):
             continue
         b = boxes(one,shape)
         own = bool(who and (name == who or name.startswith(who+".")))
@@ -104,7 +104,7 @@ def snapshot(scene, names, target, items, subject, path):
             local = np.einsum("ni,nij->nj",target-b[:,:3],b[:,6:].reshape(-1,3,3))
             radius = max(radius,(b[:,3:6]-abs(local)).min(1).max())
         clear = own or getattr(one.material,"transmission",0) > .3
-        key = (name,i if i >= len(names) else 0)
+        key = (name,getattr(one,"known_as",None),i if i >= len(names) else 0)      # the traffic of a city belongs to the city and is not it
         out[key] = np.column_stack((b,np.full(len(b),clear))), getattr(one,"ids",None)
     if isinstance(subject,str):
         if not aim:
