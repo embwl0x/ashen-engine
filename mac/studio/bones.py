@@ -65,6 +65,10 @@ class Skeleton:
         """The bones without the body on them, which is all a move needs and little to hand to another process."""
         s = Skeleton(); s.__dict__.update({k: v for k, v in self.__dict__.items() if k in ("limbs", "height", "named", "up", "order", "start", "stance", "palms")}); return s
 
+    def __getstate__(self):
+        """What it finds out as it moves stays here: it is soon made again, and it may grow while it is being packed."""
+        return {k: v for k, v in self.__dict__.copy().items() if k not in ("_mover", "_grown")}
+
     def depth(self, i):
         d = 0
         while self.up[i] >= 0:
