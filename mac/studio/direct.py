@@ -18,7 +18,7 @@ from .sculpt import rotate, triangle_count
 from .swarm import Swarm
 from .view import Camera
 
-OWN = {"crowd":"crowd", "person": "person", "figure": "bring", "sculpture": "sculpt", "model": "model", "place": "place", "text": "text", "picture": "picture", "city": "city", "building":"building", "car":"car"}      # shapes with a call of their own
+OWN = {"plant":"plant", "crowd":"crowd", "person": "person", "figure": "bring", "sculpture": "sculpt", "model": "model", "place": "place", "text": "text", "picture": "picture", "city": "city", "building":"building", "car":"car"}      # shapes with a call of their own
 CORE = Path(__file__).resolve().parents[1] / "metal/Core.metal"
 
 
@@ -59,6 +59,7 @@ class Stage:
         self.scene.actions = {}
         self.first_sun = self.scene.sun = Sun()
         self.meshes = {}
+        self.covers = []
         self.recording = False
         self.sharp = None                               # who the camera keeps sharp, by name
         self.camera((0, -6, 2))
@@ -248,6 +249,33 @@ class Stage:
     box = partialmethod(add, "box")
     cylinder = partialmethod(add, "cylinder")
     ring = partialmethod(add, "ring")
+
+    def plant(self, kind="oak", pos=(0,0,0), *, height=None, trunk=None, branching=None, spread=None, droop=None,
+              leaf=None, leaf_size=None, color=None, glow=0, age=1, seed=0, name=None, **look):
+        """Grow an oak, birch, fir, pine, palm, willow, dead tree (dead), bush, fern, tall grass (grass), flowers,
+        mushroom, vine or coral. Or make a boulder, slab, cliff or crystal. Height in metres. Trunk and spread
+        are radii in heights, droop and leaf_size lengths in heights. Branching counts limbs. Leaf is round, heart,
+        blade, needle or none. Color is hex. Change seed for another individual, age from 0 to 1 to grow it.
+        Wind comes from s.light. Takes scale, rot, tag and shadow like s.add."""
+        from .grow import plant
+        mesh = plant(kind,height=height,trunk=trunk,branching=branching,spread=spread,droop=droop,leaf=leaf,
+                     leaf_size=leaf_size,color=color,seed=seed,age=age)
+        return self.add(mesh,pos=pos,name=name,emission=glow,**look)
+
+    def cover(self, thing, *, on, count=500, slope=(0,60), height=(-1e9,1e9), clumps=.25, near=(), away=(),
+              size=(.8,1.25), seed=0, lean=0):
+        """Scatter a placed thing, group of parts or named object on a named surface. Count tries that many sites.
+        Slope is degrees from level, height world Z metres, size a scale range. Lean 0 stands upright, 1 follows
+        the slope. Clumps 0 to 1 leaves larger clearings. Near and away take names or a dict of names to metres."""
+        from .schema import COVER,validate
+        things = list(thing.values()) if isinstance(thing,dict) else list(thing) if isinstance(thing,(list,tuple)) else [thing]
+        keys = [k for k,o in zip(self.meshes,self.scene.objects) if any(o is x or isinstance(x,str) and (k==x or k.startswith(x+".")) for x in things)]
+        if not keys: raise ValueError("Cover with a thing in the shot, such as s.plant('fir')")
+        opts = dict(on=on,count=count,slope=list(slope),height=list(height),clumps=clumps,size=list(size),seed=seed,lean=lean)
+        for k,q in (("near",near),("away",away)):
+            if q: opts[k] = list(q) if isinstance(q,tuple) else q
+        validate(opts,COVER,"s.cover")
+        self.covers.append((keys,opts))
 
     def swarm(self, shape, positions, rotation=None, scale=1, color="#ffffff", *, name=None,
               seed=0, count=None, tube=.035, build=None, breaks=None, **material):
@@ -537,6 +565,7 @@ class Script:
         self.places = any(getattr(c.func, "attr", None) == "place" for c in calls)
         self.soft = self.has_focus = any(k.arg == "focus" and not (isinstance(k.value, ast.Constant) and k.value.value in (None, False))
                                          for c in calls for k in c.keywords)
+        self.sites = {}
         self.score = module.get("score")
         self.soundtrack = module.get("SOUNDTRACK")
         if sound:
@@ -625,6 +654,9 @@ class Script:
                 if hasattr(stage.scene,"drivers"):
                     from .urban import reserve
                     reserve(stage.scene)
+                if stage.covers:
+                    from .grow import cover
+                    cover(stage.scene,stage.meshes,stage.covers,self.sites)
                 if stage.scene.actions:
                     for o,name in zip(stage.scene.objects,stage.meshes):
                         o.owner = name

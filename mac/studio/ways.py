@@ -201,10 +201,10 @@ def lay(data, apart=()):
             for field, said in own.items():
                 track("objects", key, field, said)
             return
-        if extra := item.keys()-{"objects", "build", "break", *PLACED}:
+        if extra := item.keys()-{"objects", "build", "break", "cover", *PLACED}:
             raise problem(f"{where}.{min(extra)}", "A group has objects, copies, except, position, rotation and scale. Put this on its parts")
         validate(item["objects"], mapping(thing, THINGS, ID, 1), where+".objects")
-        out["groups"][key] = {k: item[k] for k in (*PLACED,"break","build") if k in item}
+        out["groups"][key] = {k: item[k] for k in (*PLACED,"break","build","cover") if k in item}
         out["layout"][key] = chain
         parts = {}
         for field, said in own.items():

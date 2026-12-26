@@ -35,7 +35,7 @@ REVISION = r"^[a-f0-9]{20}$"
 SECOND = r"^(\d+(\.\d*)?|\.\d+)$"
 TIMED = ("cuts", "speech", "pushes")                # lists of {"at": second}
 LIMIT = 1 << 20
-BUILTINS = ("start","halo","person","crowd","arrival","pickup","windwalk","dialogue","keyfall","shallows","glass","reverse","daybreak","flight","beacon","metropolis")
+BUILTINS = ("start","halo","person","crowd","arrival","pickup","windwalk","dialogue","keyfall","shallows","glass","reverse","daybreak","flight","beacon","metropolis","growth")
 SECTIONS = {"person":PERSON, "scene":SCENE,
             "camera":SCENE["properties"]["camera"], "light":SCENE["properties"]["light"],
             "lamp":SCENE["properties"]["lamps"]["additionalProperties"],

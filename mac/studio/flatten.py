@@ -179,6 +179,8 @@ def flatten(scene, shadows=True, local=False, optics=False, data=False, matter=F
                 for i in range(4):
                     use = surface[pick,0] == -1-i
                     out[:,use,6:9] = dyes[:,i:i+1]**2*surface[pick[use],1,None]
+            if swarm and hasattr(mesh,"rule"):
+                chunk.reshape(count, -1, width)[..., 6:9] *= item.records[:,None,24:27]
         if hasattr(mesh, "smoke"):
             chunk.reshape(count, -1, width)[..., 11] = 2+np.asarray(mesh.smoke, "f4")[pick]
         if data:

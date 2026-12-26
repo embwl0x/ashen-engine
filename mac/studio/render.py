@@ -176,6 +176,10 @@ def bend(opening, middle, closing, u, height):
     return None
 
 
+def drawn(o):
+    return o.drawn if hasattr(o,"drawn") else triangle_count(o.mesh)*getattr(o,"count",1)
+
+
 def prepare(shot, plan):
     """Choose the cut of the pieces before planning any flight or sound."""
     height = plan["internal"][1] if plan["geometry"]=="auto" else None
@@ -231,7 +235,7 @@ class Drawing:
             self.frozen = scene
         scene, camera = self.seen(scene, camera)
         if "triangles" not in report:
-            report.update(triangles=sum(triangle_count(o.mesh)*getattr(o,"count",1) for o in scene.objects),
+            report.update(triangles=sum(drawn(o) for o in scene.objects),
                           objects=sum(getattr(o,"count",1) for o in scene.objects))
             if info:
                 report["geometry"] = info
@@ -239,12 +243,16 @@ class Drawing:
 
     def seen(self, scene, camera):
         """Sculptures as finely as the picture can show them."""
-        if not self.refine:
+        growing = any(hasattr(o.mesh,"rule") or getattr(o,"covered",False) for o in scene.objects)
+        if not self.refine and not growing:
             return scene, camera
         objects = scene.objects
         scene = copy(scene)
         scene.objects = list(objects)
-        self.refine.seen(scene, camera, self.near)
+        if growing:
+            from .grow import seen
+            seen(scene,camera,self.size[0]/self.size[1],self.plan["internal"][1])
+        if self.refine: self.refine.seen(scene, camera, self.near)
         if getattr(scene, "_static_token", None) is not None:                  # what stands still is laid out once for each way it is cut
             scene._static_token = self.laid.setdefault(tuple(id(o.mesh) for o in scene.objects), object())
         return scene, camera

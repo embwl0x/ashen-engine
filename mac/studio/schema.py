@@ -3,6 +3,7 @@ import difflib
 import math
 import re
 from . import dynamics, ways
+from .grow import KINDS
 
 
 class Problem(ValueError):
@@ -194,7 +195,7 @@ PERSON_DEFAULTS = dict(motion="idle", tempo=1, phase=0, in_place=False, height=1
 for field, spec in PERSON["properties"].items():
     if field in PERSON_DEFAULTS or spec["type"] == "number" and field not in ("blink","left_grip","right_grip"):
         PERSON["properties"][field] = dict(spec, default=PERSON_DEFAULTS.get(field, 0))
-SHAPES = ("sphere", "ring", "box", "cylinder", "terrain", "city", "building", "car", "sparks", "person", "crowd", "mug", "carrier", "bottle", "figure", "sculpture", "model", "place", "text", "picture", *dynamics.SHAPES)
+SHAPES = ("plant", "sphere", "ring", "box", "cylinder", "terrain", "city", "building", "car", "sparks", "person", "crowd", "mug", "carrier", "bottle", "figure", "sculpture", "model", "place", "text", "picture", *dynamics.SHAPES)
 MOVES = ("idle", "walk", "run", "turn", "wave", "cheer", "point", "bow", "look", "nod", "hop", "dance", "sway", "flap", "fly")
 MOVE = {"description":"Choose a move or give its name with from and to.", "anyOf":[choice(*MOVES), record({"move":choice(*MOVES), "from":number(0,60), "to":number(0,60), "by":{**number(-1080,1080),"description":"For turn: degrees, counterclockwise from above."}}, "move")]}
 WAY = array(number(-1,1),3,3)
@@ -218,9 +219,9 @@ LETTERING = {
 PANEL = {
     "picture": {"type":"string", "description":"Path of the PNG, JPEG, MP4 or MOV that a picture object shows. A movie plays from its start, again and again. It stands on position and faces -y. Set width, height, corner, depth and glow beside it. It keeps its own colours and takes roughness and metallic from the material. Give paths on the command line. MCP and agent call can draw a revision that was saved there."},
     "width": {**number(.0001,10000), "description":"Metres. Default 1. For a building 8 to 100, default 30."},
-    "height": {**number(.0001,10000), "description":"Metres. Leave out to keep the shape of the picture. For a city, skyline height from 12 to 500, default 190. For a building 12 to 500, default 120."},
+    "height": {**number(.0001,10000), "description":"Metres. For a plant, metres to its top. Leave out to keep the shape of a picture. For a city, skyline height from 12 to 500, default 190. For a building 12 to 500, default 120."},
     "corner": {**number(0,5000), "description":"Radius of rounded corners in metres."},
-    "glow": {**number(0,100), "description":"0 is a print, lit by the scene. 1 is a screen about as bright as the picture itself. Can be animated. Choose gi for its light to fall on the room."}}
+    "glow": {**number(0,100), "description":"Light from a plant. For pictures 0 is a print, lit by the scene. 1 is a screen about as bright as the picture itself. Can be animated. Choose gi for its light to fall on the room."}}
 WAY = {"step": {**XYZ,"description":"Metres [x, y, z] from one to the next."},
        "around": {**XYZ,"description":"Go round the upright line through this point and turn with it. Left out, turn works on the spot."},
        "turn": {**number(-36000,36000),"description":"Degrees from one to the next, counterclockwise from above. With around the default goes all the way round."},
@@ -259,7 +260,17 @@ CITY = {
     "wet": {"type":"boolean","description":"Reflect the city in wet asphalt."},
     "snow": {"type":"boolean","description":"Snow on roofs and pavements, tracks on wet streets."},
     "square": {"type":"boolean","description":"Leave the middle block free. Use size 196 or more. Its pavement stands at z = 0.16."}}
-OBJECT = {**TRANSFORM, "material": {"type": "string", "pattern": ID},
+PLANT = {"kind":choice(*KINDS), "trunk":number(.0001,2), "branching":number(1,128,"integer"),
+         "spread":number(.001,10), "droop":number(-2,2), "leaf":choice("round","heart","blade","needle","none"),
+         "leaf_size":number(.0001,3), "color":MATERIAL["color"], "age":{**UNIT,"description":"Grow a plant from 0 to 1."}}
+DISTANCE = {"anyOf":[{"type":"string"},array({"type":"string"},1,128),mapping(number(0,10000),128)],
+            "description":"A name, list of names or names with distances in metres."}
+COVER = {**record({"on":{"type":"string"},"count":number(1,200000,"integer"),"slope":array(number(0,90),2,2),
+                   "height":array(number(-1e9,1e9),2,2),"size":array(number(.001,100),2,2),"seed":SEED,
+                   "lean":UNIT,"clumps":UNIT,"near":DISTANCE,"away":DISTANCE},"on"),
+         "description":"Scatter copies on a named surface. Try count sites, slope in degrees, height in world metres. Lean 1 follows the slope."}
+MOTORS = ("car","taxi","van","bus")
+OBJECT = {**TRANSFORM, **PLANT, "cover":COVER, "material": {"type": "string", "pattern": ID},
           "copies": {"anyOf":[COPIES, array(COPIES,1,3)], "description":"Say a thing once and how it repeats: {\"count\": 7, \"step\": [0, 3.4, 0]} is a row, {\"count\": 12, \"around\": [0, 0, 0]} a ring, {\"count\": 40, \"along\": [[6, 0, 0], [6, 9, 0]]} a path. The first copy, 0, stands as written. A list repeats again what the one before made: a row of rows is a grid. Hundreds cost little."},
           "except": {**mapping({"anyOf":[{"type":"object"},{"type":"boolean","enum":[False]}],"description":"Fields for this copy, or false to leave it out"},128,r"^\d+(\.\d+)*$"), "description":"Override position, heading, do, cast or toward for one crowd member. For copies give object fields, by number from 0: {\"3\": {\"material\": \"red\"}, \"5\": false}. false leaves a copy out. In a list of copies the number is 2.0, the last way last. Write a copy as if it were the first one. Tracks move one copy as objects.NAME.3.position."},
           "objects": {**mapping({},128,minimum=1), "description":"A group: named objects that belong together, instead of shape and material. The position, rotation, scale and copies of the group hold for all of them. A part is called GROUP.PART, and GROUP.3.PART in one copy."},
@@ -278,7 +289,7 @@ OBJECT = {**TRANSFORM, "material": {"type": "string", "pattern": ID},
                    "description":"How a figure or sculpture holds itself, on top of what it does. A joint takes XYZ degrees: arm for its first joint, arm.1 for the next, arm.* to bend it evenly. An arm, a leg or the body can be put somewhere instead: left_arm {\"at\": [30, -30, 120], \"palm\": [0, 0, 1]} brings that hand there, in centimetres as the figure stands: x to the right in front view, y away, z up. A list goes from pose to pose, each reached `at` its second."},
           "life": {**UNIT, "description":"How much a figure or sculpture with bones breathes, blinks and shifts while it stands. 0 holds it still."},
           "lit": {"type":"boolean", "description":"Light a figure with the scene instead of showing the picture's own light."},
-          "style": STYLE, "color": MATERIAL["color"], "kind": choice("car","taxi","van","bus"),
+          "style": STYLE, "color": MATERIAL["color"], "kind": choice(*KINDS,*MOTORS),
           **LETTERING, **PANEL, **{k:v for k,v in CITY.items() if k not in ("size","height")},
           "depth": {**number(0,100), "description":"For text a share of size, default 0.12. For a picture metres, default 0.004. For a building 8 to 100 metres, default 26."},
           "break": {"anyOf":[number(0,60),record({"at":number(0,60),"hit":XYZ},"at")],
@@ -288,16 +299,16 @@ OBJECT = {**TRANSFORM, "material": {"type": "string", "pattern": ID},
                     "description":"Land the pieces from the ground up. Give the last second, {from, to, beat} in seconds and beats per minute, or {cues: [0.5, 1, 1.5]} for exact landing times."},
           "person": PERSON, **dynamics.FIELDS(array,number,record,ID)}
 SCATTERED = ("crowd","sparks","city","reeds","dust","smoke","spray")
-USED_BY = {"tube": ("ring",), "count": SCATTERED, "seed": ("terrain","person","building",*SCATTERED),
+USED_BY = {**dict.fromkeys(PLANT, ("plant",)), "tube": ("ring",), "count": SCATTERED, "seed": ("plant","terrain","person","building",*SCATTERED),
            "person": ("person",), "sculpture": ("sculpture",), "figure": ("figure",), "lit": ("figure",),
            "model": ("model",), "clip": ("model",), "shapes": ("model",), "pose": ("figure","sculpture","model"),
            "do": ("figure","sculpture","crowd"), "life": ("figure","sculpture","place"), "depth": ("text","picture","building"),
            **dict.fromkeys(("place","only","without","blinks"), ("place",)),
            **dict.fromkeys(LETTERING, ("text",)), **dict.fromkeys(PANEL, ("picture",)), **dict.fromkeys(CITY, ("city",)),
-           "size": ("text","city"), "height": ("picture","city","building"), "width": ("picture","building","crowd"),
-           **{k:("crowd",) for k in CROWD}, "color": ("building","car"), "kind": ("car",), "style": ("building",),
+           "size": ("text","city"), "glow": ("picture","plant"), "height": ("picture","plant","city","building"), "width": ("picture","building","crowd"),
+           **{k:("crowd",) for k in CROWD}, "color": ("building","car","plant"), "kind": ("car","plant"), "style": ("building",),
            "drop": dynamics.RIGID, "splashes": ("pool","spray")}
-thing = {**record(OBJECT), "oneOf": [{"required":["objects"]}, {"required":["shape"],"anyOf":[{"required":["material"]},{"properties":{"shape":choice("building","car","crowd")}}]}]}
+thing = {**record(OBJECT), "oneOf": [{"required":["objects"]}, {"required":["shape"],"anyOf":[{"required":["material"]},{"properties":{"shape":choice("building","car","crowd","plant")}}]}]}
 SCENE = record({
     "version": choice("1"), "duration": number(.1, 60), "aspect": choice("wide", "portrait", "square"),
     "camera": record(CAMERA, "eye", "target"), "light": record(LIGHT),
@@ -332,6 +343,8 @@ def track_spec(name, data):
         return PERFORMANCE[parts[3]]
     if (len(parts)>=4 and group=="objects" and parts[2]=="shapes" and data["objects"].get(parts[1],{}).get("shape")=="model"):
         return number(-2,2)
+    if len(parts)==3 and group=="objects" and parts[2] in ("age","glow") and data["objects"].get(parts[1],{}).get("shape")=="plant":
+        return OBJECT[parts[2]]
     if len(parts)==3 and group=="objects" and parts[2]=="glow" and data["objects"].get(parts[1],{}).get("shape")=="picture":
         return PANEL["glow"]
     if (group in ANIMATED and parts[-1] in ANIMATED[group]
@@ -440,10 +453,12 @@ def check(data, where=None, apart=()):
             check_crowd(item,path)
         elif "count" in item:
             validate(item["count"],number(1,4000,"integer"),path+".count")
-        if "material" not in item and item["shape"]!="crowd":
+        if "material" not in item and item["shape"] not in ("crowd","plant"):
             if item["shape"] not in ("building","car"):
                 raise Problem(path+".material","Missing required field")
             data["objects"][name] = item = dict(item,material=next(iter(data["materials"])))
+        if "kind" in item and item["kind"] not in (kinds := KINDS if item["shape"]=="plant" else MOTORS):
+            raise Problem(path+".kind", "Choose "+", ".join(kinds))
         if "material" in item and item["material"] not in data["materials"]:
             raise Problem(path + ".material", "Choose " + ", ".join(data["materials"]))
         if item["shape"]=="city":

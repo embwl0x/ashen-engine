@@ -176,7 +176,7 @@ class Refinement:
                 kind, tube = getattr(obj,"studio_primitive",(None,None))
             if getattr(obj,"in_pieces",False) or kind not in ("ring","cylinder","sphere","box") or not many(obj):
                 continue
-            scale, crowd = (), not self.objects and hasattr(obj, "records")
+            scale, crowd = (), getattr(obj,"covered",False) or not self.objects and hasattr(obj, "records")
             if kind in ("box","cylinder"):
                 size = np.linalg.norm(obj.transform, axis=0)
                 scale = tuple(np.round(size/size.min(), 7))
