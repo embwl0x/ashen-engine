@@ -361,7 +361,7 @@ def costume(key,style,color):
     return draw,home
 
 
-def actor(settings,seed,color):
+def casting(settings,seed,color):
     who = settings.get("who",settings.get("physique",dict(like="athlete",height=100*settings.get("height",1.75))))
     key = json.dumps(dict(seed=seed)| (dict(like=who) if isinstance(who,str) else who))
     style = {k:settings[k] for k in ("head","hair","cut","skin","wear","eyes","trousers","shoes","locks","jaw","style","_close") if k in settings}
@@ -400,7 +400,7 @@ def perform(t,settings,seed,color,pos,heading,props):
         mesh = creature(json.dumps(dict(like=spec) if isinstance(spec,str) else spec),rows,t,pos,heading,color,settings.get("gravity",9.81))
         if notice: mesh.deed["read_as"] = notice
         return mesh
-    key,b,dress,home = actor(settings,seed,color)
+    key,b,dress,home = casting(settings,seed,color)
     h = b.who["height"]*.01
     size = h/1.75
     planted = []
@@ -448,7 +448,8 @@ def perform(t,settings,seed,color,pos,heading,props):
                 route = [dict(turn=turn)] if abs(turn)>.01 else []
             if distance>.001: route = route+[dict(walk=distance)]
             if name and abs(finish)>.01: route.append(dict(turn=finish))
-        path = plan_route(dict(route=route,height=h)) if route else None
+        burden = kg/(kg+.14*b.who["weight"])
+        path = plan_route(dict(route=route,height=h,stride=1-.41*burden)) if route else None
         beats = row.get("beats")
         if row.get("rungs"):
             if not name or "rungs" not in spec: raise ValueError("Give the ladder sites with rungs, a list of local XYZ centres from the bottom up")
@@ -463,8 +464,14 @@ def perform(t,settings,seed,color,pos,heading,props):
             beats = [dict(at=0),dict(at=.31,drop=.1,lean=22),dict(at=.45),
                      dict(at=.45+up,reach_l=[.6,-.23,.48],reach_r=[-.67,-.23,.41]),
                      dict(at=.45+air),dict(at=.61+air,drop=.16,lean=32),dict(at=1.1+air)]
-        close = .09*kg/(kg+4)
-        carry = place+facing@[0,-(.38-close)*size,.64*h]
+        # Take the strain before the load starts to move. Only retime the gap before lift.
+        if burden and beats:
+            lift = next((i for i in range(1,len(beats)) if beats[i].get("carry") and beats[i-1].get("grasp") and not beats[i-1].get("carry")),None)
+            if lift:
+                pause = .39*burden
+                beats = beats[:lift]+[dict(q,at=q["at"]+pause) for q in beats[lift-1:]]
+        carrying = facing@[0,-(.38-.09*burden)*size,(.64-.105*burden)*h]
+        carry = place+carrying
         if "release" in row:
             if not name: raise ValueError("Name a prop or take it first")
             velocity = facing@row.get("velocity",[0,0,0])
@@ -500,7 +507,7 @@ def perform(t,settings,seed,color,pos,heading,props):
                 u = max(0,(u-f)/(1-f))
             seat = (P+M@spec["seat"] if name else place+facing@[0,.19*h,.25*h]) if row["sitting"] else None
         if path:
-            for time,_,_,foot in treads(dict(route=route,height=h),walked):
+            for time,_,_,foot in treads(dict(route=route,height=h,stride=1-.41*burden),walked):
                 if time>walked: break
                 landing = path.pose(time,1)
                 planted.append(place+facing@(landing.origin+rotate(z=landing.heading)@foot)*(.001*size))
@@ -534,7 +541,7 @@ def perform(t,settings,seed,color,pos,heading,props):
         elapsed = np.clip(span*u-.45,0,air)
         place += (land-place)*(elapsed/air)+[0,0,gravity*.5*elapsed*(air-elapsed)]
     if "sitting" in row: beats = [dict(at=0),dict(at=span)]
-    carry = place+facing@[0,-(.38-close)*size,.64*h]
+    carry = place+carrying
     if "transport" in row:
         if not name: raise ValueError("Give the object to move, as in move the sofa")
         if row["transport"]: P = P+travel
@@ -556,6 +563,9 @@ def perform(t,settings,seed,color,pos,heading,props):
     if "sitting" in row and (seat is not None or support is not None):
         amount = 1-state[0] if support is not None else state[0]
         u = .5-np.sin(np.arcsin(np.clip(1-2*amount,-1,1))/3)
+    # Even partners reaching for the same mark come to it a moment apart.
+    if not route and not row.get("flight") and not row.get("release"):
+        u += .055*np.sin(seed*2.37+np.asarray(pos)[0]*3.4+heading*.017)*np.sin(np.pi*u)**2
     samples = goals(beats,u*span)
     def val(k): return sum(w*q.get(k,0) for w,q in samples)
     def seated(p): return {} if p is None else dict(seat=p,lap=.56,lean=7)
@@ -572,6 +582,9 @@ def perform(t,settings,seed,color,pos,heading,props):
     base = dict(to=place+[0,0,val("lift")],heading=heading,_path=path,_motion=state,_eyes=home,gaze=look,
                 breath=np.sin(phase),lean=.8*np.sin(phase)+row.get("lean",0)*np.sin(np.pi*u),
                 tired=row.get("tired",0),limp=row.get("limp",0),run=row.get("run",0))
+    brace = burden*val("grasp")
+    base["breath"] += brace*(2.6*np.sin(4.7*t+seed)-2*val("carry"))
+    base["lean"] += brace*(11-8*val("carry"))
     if "flight" in row:
         base["_air"] = 0<elapsed<air
         lift = np.sin(np.pi*elapsed/air)**2
@@ -599,6 +612,8 @@ def perform(t,settings,seed,color,pos,heading,props):
             q.setdefault("elbow"+k,[s,.12,-.35])
             q["fingers"+k],q["edge"+k],q["grip"+k] = [0,-1,0],[0,0,1],"cup"
             q["_align"+k] = facing
+        if q.get("grasp"):
+            q["drop"] = q.get("drop",0)+burden*(.064-.048*q.get("carry",0))
         track.append(q)
     reach,grasp = val("touch"),val("grasp")
     grips = {}
@@ -623,7 +638,10 @@ def perform(t,settings,seed,color,pos,heading,props):
             side = row.get("hand","both" if spec.get("kg",0)>2*size or spec["rim"]*scale[1]>.11*size else
                            "left" if facing[:,0]@(P+M@spec.get("hold_l",spec["hold"])-place)>0 else "right")
             for suffix,s in SIDE:
-                if side not in ("both","left" if s>0 else "right"): continue
+                if side not in ("both","left" if s>0 else "right"):
+                    for _,q in active:
+                        if q.get("touch"): q.setdefault("reach"+suffix,[s*(.15+.36*burden),.12+.27*burden,-.91])
+                    continue
                 handle = max(handles if s>0 else handles[::-1],key=lambda v:s*facing[:,0]@M@v)
                 center = at+D@M@handle
                 radius = spec["radius"]*scale[1]

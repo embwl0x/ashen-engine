@@ -225,6 +225,9 @@ class Route:
         # and velocity match the constant-speed middle and both rest poses.
         k = min(m.count-1,int(t*m.count))
         u = t*m.count-k
+        if m.rise:
+            # Wait over the new foot, then hurry the other one past the riser.
+            u -= .076*sin(2*pi*u)
         side = (-1 if m.angle<0 else 1)*(-1)**k
         progress = k-.5+u
         if k==0:

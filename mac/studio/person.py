@@ -5,7 +5,7 @@ from math import sin,cos,pi,sqrt
 import numpy as np
 
 from . import movement
-from .act import actor
+from .act import casting
 from .body import SIDE
 from .locomotion import Pose, cycle_seconds, plan_route, travelled
 from .portrait import mouth_at
@@ -105,7 +105,7 @@ def rig(instance):
 
 
 def measured(t,physique,goal,color,skin="#b67953",ground=None):
-    _,b,dress,_ = actor(dict(physique=physique,skin=skin),0,color)
+    _,b,dress,_ = casting(dict(physique=physique,skin=skin),0,color)
     p = b.pose(t,do=goal,ground=ground)
     mesh,eyes = dress(p,t,dict(seed=b.who["seed"],feel={}))
     mesh.joints = p.joints|dict(eyes=eyes)
@@ -137,7 +137,7 @@ class Person:
             style["wear"] = [*(wear if isinstance(wear,list) else [wear]),"pack"]
         style.setdefault("skin","#b97452")
         style.setdefault("eyes","#57827a")
-        _,b,dress,home = actor(style,self.seed,self.color)
+        _,b,dress,home = casting(style,self.seed,self.color)
         h = b.who["height"]*.01
         opts = dict(opts,height=h)
         route = plan_route(opts)

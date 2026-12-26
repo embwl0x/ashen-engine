@@ -817,6 +817,7 @@ class Shot:
             elif item["shape"] == "person":
                 from .person import rig
                 rig(instance)
+                if any(o["shape"]=="pool" for o in p["objects"].values()): mesh.surface = mesh.surface.copy()
                 dynamics.wet_shoes(instance,p,lambda k: ways.frames(self.data,k,p),key)
         if only is not None:                                              # one part of it knows where all the joints are
             return ways.put(scene.objects[0],*ways.frames(self.data,only,p))
