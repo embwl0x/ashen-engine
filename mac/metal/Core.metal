@@ -670,11 +670,11 @@ inline float3 coreDaySky(float3 d, constant CoreView &view, bool disc) {
     float3 sky = mix(top,rim,path)*(.86f+.28f*mu*mu);
     // The earth's shadow rises opposite the sun, with a rose band just above it.
     float belt = z+view.directionAndPower.z*1.25f;
-    float3 blue = rim.r*float3(.21f,.28f,.48f);
-    float3 pink = rim.r*float3(.84f,.41f,.42f);
+    // Bring in the brightness last. Apple's OpenGL compiler never finishes otherwise.
+    const float3 blue = float3(.21f,.28f,.48f), pink = float3(.84f,.41f,.42f);
     float3 east = mix(blue,pink,smoothstep(-.045f,.045f,belt))*exp(-7.f*max(0.f,belt-.045f));
     float away = dusk*(1.f-smoothstep(.1f,.94f,mu));
-    sky = mix(sky,top*(1.f-path)+mix(blue*1.22f*path,east,smoothstep(-.58f,.89f,-mu)),away);
+    sky = mix(sky,top*(1.f-path)+rim.r*mix(blue*1.22f*path,east,smoothstep(-.58f,.89f,-mu)),away);
     float3 beam = view.sunlightAndAmbient.rgb*view.directionAndPower.w;
     float forward = 1.f/max(.022f,1.022f-mu);
     sky += beam*((.003f+.012f*haze)*forward*sqrt(forward));
@@ -768,7 +768,7 @@ inline CoreAir coreAerial(float3 a, float3 b, constant CoreView &view) {
         scatter = mix(float3(.002f,.125f,.195f)*(.16f+1.45f*up*up),scatter,keep);
         through *= keep;
     }
-    return {scatter,through};
+    return CoreAir{scatter,through};
 }
 // END DAYLIGHT
 

@@ -98,7 +98,7 @@ def sections(source, kind=()):
         core = (SOURCE.parent.parent / "mac/metal/Core.metal").read_text()
         sky = core.split("// BEGIN DAYLIGHT")[1].split("// END DAYLIGHT")[0]
         sky = sky.replace(", constant CoreView &view","").replace("skyRow(view,","skyRow(").replace(",view)",")").replace(",view,",",")
-        sky = sky.replace("view.room.w","view.daylight.x").replace("thread float3 &through","out float3 through")
+        sky = sky.replace("view.room.w","view.daylight.x")
         parts["fragment"] = parts["fragment"].replace("// ASHEN_DAYLIGHT",metal_to_glsl(sky))
     return parts
 

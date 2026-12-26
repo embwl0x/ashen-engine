@@ -379,9 +379,9 @@ vec3 coreMirrored(vec3 face, float rough, float nv) {
 }
 
 vec3 coreAerial(vec3 c, vec3 ray, float height, bool shining, float seen) {
-    vec3 through, eye = vec3(0,0,height);
-    vec3 scatter = coreAerial(eye,eye+ray,through);
-    return c*through+(shining ? vec3(0) : scatter*seen);
+    vec3 eye = vec3(0,0,height);
+    CoreAir air = coreAerial(eye,eye+ray);
+    return c*air.through+(shining ? vec3(0) : air.light*seen);
 }
 
 // The sky as a rough mirror sees it, over ground of a middling grey in the same light.

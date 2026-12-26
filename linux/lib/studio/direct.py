@@ -31,6 +31,8 @@ TYPES = [(r"\b(?:float|half)([234])x([234])\b", lambda m: "mat" + (m[1] if m[1] 
           r"\1 \2 = \1(\3);"),
          # GLSL 4.10 spells `int a[2] = {1, 2};` as a constructor.
          (r"\b(\w+)\s+(\w+)\s*\[(\d+)\]\s*=\s*\{([^{}]*)\}", r"\1 \2[\3] = \1[\3](\4)"),
+         # A struct is made with braces in Metal and with a call in GLSL.
+         (r"\breturn\s+([A-Z]\w*)\{([^{}]*)\};", r"return \1(\2);"),
          # GLSL float literals accept f but not h.
          (r"(\d(?:\.\d*)?|\.\d+)h\b", r"\1")]
 
