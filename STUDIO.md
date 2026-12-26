@@ -309,7 +309,7 @@ Write `s.building(style="timber")` or `s.city(town="village")`. In JSON put the 
 
 Try [the night arcade](examples/arcade.py) with `s.world(hour=19,wet=1)` and `s.city(town="neon")`. Give the town, plot or building style `rooms=["shop",{"like":"flat","hours":[18,2]}]`. Start at the street. The last use repeats upstairs. Set `bays={"0":"stair"}` in a room to change the first bay on each wall. Try `describe room flat` or make a use with `{"bay":3,"light":"#ffd260","parts":["slot","vent"]}`. Give `rooms=[]` for the building's own parts alone.
 
-Set `trade`, `density`, `technology`, `neon`, `climate` (heat) and `law` from 0 to 1. For more money upstairs try `wealth=.2,above=1`. A room part can take `chance={"technology":1,"age":.5}` to multiply technology by the square root of age. Try `need` for little money or `freedom` for little regulation. A part puts `plant` or `steam` at [across, out, up] like a board.
+Set `trade`, `density`, `technology`, `neon`, `climate` (heat) and `law` from 0 to 1. For more money upstairs try `wealth=.2,above=1`. A room part can take `chance={"technology":1,"age":.5}` to multiply technology by the square root of age. Try `need` for little money or `freedom` for little regulation. A part puts `plant` or `steam` at [across, out, up] like a board. Use `ground=true` on a part that needs pavement under it.
 
 Make both from scratch in five lines.
 

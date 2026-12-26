@@ -30,6 +30,8 @@ ROOFS = dict(flat=[[0,1],[1,1]],gable=[[0,1],[1,0,1]],hip=[[0,1],[1,0,.48]],
              mansard=[[0,1],[.66,.79],[1,.24]],spire=[[0,1],[1,0]],
              thatch=[[0,1],[.15,.88],[.82,.23,.82],[1,0,.72]],
              dome=[[float(np.sin(a)),float(np.cos(a))] for a in np.linspace(0,np.pi/2,13)])
+
+
 def row(book, value):
     fields = dict(like=value) if isinstance(value,str) else dict(value or {})
     base = fields.pop("like",None)
@@ -111,6 +113,7 @@ def lettering(b,spec,path,lo,h,spacing,r,pixel):
 
 def hang(scene,host,t,name):
     from .pictures import panel,playing
+    from ashen_core.scene import Instance
     from dataclasses import replace
     lost = max(0,-getattr(scene,"world",{}).get("years",0))
     for i,(at,source) in enumerate(host.mesh.steam if not lost else ()):
@@ -124,8 +127,8 @@ def hang(scene,host,t,name):
         if isinstance(mesh,tuple):
             source,w,h,speed,start = mesh
             mesh = panel(playing(source,start+t*speed),w,h)
-        one = scene.add(mesh,look,host.position+host.transform@at)
-        one.transform = host.transform@turn
+        one = Instance(mesh,look,host.position+host.transform@at,host.transform@turn,True)
+        scene.objects.append(one)
         one.owner,one.part = name,".".join(filter(None,(lot,str(label))))
         one.known_as = f"{name}.{one.part}.{i}"
 
@@ -182,7 +185,7 @@ def tenancy(s,levels,seed):
         for bay,use in room.get("bays",{}).items():
             other = row(ROOMS,use)
             parts[:0] = [dict(part,at=int(bay),room=other) for part in fittings(other.get("parts",[]))]
-        if not j and "rooms" not in s:
+        if not j and not s.get("lift") and "rooms" not in s:
             parts.extend([dict(PARTS["planter"],at=0,chance=trade*.44),dict(PARTS["bin"],chance=dense*tech*.52),
                           dict(PARTS["notice"],chance=trade*freedom*.29)])
         if j and local["neon"]*dense>.44 and j%2 and "rooms" not in s:
@@ -263,7 +266,9 @@ def house(b,r,s,xy=(0,0),turn=0,z=0):
     r = np.random.default_rng(detail_seed)
     s.setdefault("hour",getattr(b,"hour",19))
     lived = s.get("rooms",any(q.get("cut") and not q.get("entry") for q in rules)) and not s.get("soffit")
-    rooms = list(tenancy(s,levels,detail_seed)) if lived and pixel<.095 else []
+    # Keep large projections on an authored facade until a bay spans fewer than four pixels.
+    custom = s.get("rooms") and pixel<min(s["bay"],min(levels))*.25
+    rooms = list(tenancy(s,levels,detail_seed)) if lived and (custom or pixel<.075) else []
     roofline = s["roof"]
     if isinstance(roofline,str):
         if roofline not in ROOFS: raise ValueError("Give roof points [height,radius] or try hip")
@@ -296,7 +301,7 @@ def house(b,r,s,xy=(0,0),turn=0,z=0):
     # Gather unbroken runs of small floors into one wall. Keep the outline through the whole move.
     # A tall, deeply cut opening still casts a long shadow across the square.
     resolution = min(.084,.031+max(0,s["reveal"]-.24)*.22+max(0,pitch-3.8)*.01)
-    drawn = (rules or rooms) and not front and pixel<min(.056,min(s["bay"],pitch)*.046)
+    drawn = custom or (rules or rooms) and not front and pixel<min(.056,min(s["bay"],pitch)*.046)
     detail = max(0,(resolution+.008)/scale-np.linalg.norm(np.subtract(eye[:2],xy))+.6*max(w,d))
     cuts = set(int(i) for i in s.get("setbacks",{}))
     moving = s.get("twist") or s.get("shift") or s.get("taper")
@@ -377,7 +382,7 @@ def house(b,r,s,xy=(0,0),turn=0,z=0):
             occupied = np.zeros(len(ix),bool)
             doors = occupied.copy()
             for part in sorted(course,key=lambda k:not k.get("entry")):
-                if part.get("storey",j)!=j: continue
+                if part.get("storey",j)!=j or lift and part.get("ground"): continue
                 which = part.get("at")
                 keep = (ix==part.get("side",ix)) & (bay%part.get("rhythm",1)==0)
                 if which is not None: keep &= bay==(counts[ix]//2 if which=="middle" else which)
@@ -422,7 +427,7 @@ def house(b,r,s,xy=(0,0),turn=0,z=0):
                         mid = place[on]+u[on]*(width[on]*x)[:,None]-v[on]*(deep-.065)
                         b.boards((SIGN,use.get("light",LIGHT)),mid,lo+h*(head-.075),u[on],v[on],width[on]*wide*.42,.041,.046)
                 for key,group in (("plant",b.weeds),("steam",b.steam)):
-                    if key not in part or pixel>.048 or abandoned: continue
+                    if key not in part or pixel>.024 or abandoned: continue
                     x,y,t = part[key]
                     for pt in place+u*(width*x)[:,None]+v*y:
                         group.append((*pt,lo+t*h,b.dice*6,.27,0))
@@ -742,7 +747,7 @@ class Blocks:
             if boxes<len(self.boxes): stops[6*boxes] = name
             stops[offsets[patches]] = name
         from .environment import Weather
-        mesh.steam = [(q[:3],Weather(dict(shape="smoke",count=68,seed=i))) for i,q in enumerate(self.steam)]
+        mesh.steam = [(q[:3],Weather(dict(shape="smoke",count=16,seed=i))) for i,q in enumerate(self.steam)]
         mesh.plots,mesh.signs,mesh.roofs = stops,self.signs,np.asarray(self.roofs)
         return mesh
 
@@ -2170,7 +2175,8 @@ def streetlights(scene,host,eye,fov,pixels=1080):
     lamps = scene.lamps = getattr(scene,"lamps",[])
     points = fires[:,:3]@host.transform.T+host.position
     distance = np.linalg.norm(points-eye,axis=1)
-    power = fires[:,3]*strength*np.clip(2-distance*(2*np.tan(np.radians(fov/2))/pixels)/.054,0,1)
+    footprint = distance*(2*np.tan(np.radians(fov/2))/pixels)
+    power = fires[:,3]*strength*np.clip(2-footprint/.027,0,1)
     # Cull subpixel pools before the portable buffer's 64 source limit.
     order = np.argsort(-power/(1+distance**2))[:max(0,64-len(lamps))]
     keep = order[power[order]>0]

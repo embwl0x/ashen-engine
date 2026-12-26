@@ -288,7 +288,7 @@ INTENT = either("Try describe goal wave. Give a name, a goal or rows at increasi
 XY = array(number(-10000,10000),2,2)
 OUTLINE = series(XY,3)
 BAY = either("A part or scene object by name, or change a part with like.",WORD,
-             record(dict(plant=XYZ,steam=XYZ,opening={"type":"boolean"},entry={"type":"boolean"},like=WORD,object=WORD,size=METRES,out=number(-10000,10000),up=number(-10000,10000),
+             record(dict(plant=XYZ,steam=XYZ,ground={"type":"boolean"},opening={"type":"boolean"},entry={"type":"boolean"},like=WORD,object=WORD,size=METRES,out=number(-10000,10000),up=number(-10000,10000),
                          turned=series(array({},5,5)),bay=METRES,reveal=number(0,10000),sag=number(0,10000),cut=array(UNIT,3,3),profile=series(XY,2),side=SEED,storey=SEED,at=either("Bay number or middle",WORD,SEED),chance=either("A chance or powers of the local factors",UNIT,{"type":"object","additionalProperties":POSITIVE}),
                          color=HEX,made=MATERIAL["made"],rhythm=number(1,2147483647,"integer"),boards=series(array({},6,8)))))
 DISTANCE = number(-10000,10000)
@@ -416,15 +416,15 @@ PARTS = dict(
     transom=dict(cut=[.84,.32,.79],boards=[[0,-.04,.555,.84,.08,.47,"pane"],*[[i*.14,.01,.555,.012,.09,.47] for i in range(-2,3)]]),
     slot=dict(cut=[.26,.16,.87],boards=[[0,-.02,.515,.26,.04,.71,"pane"]]),
     ribbon=dict(cut=[.92,.21,.87],boards=[[0,-.02,.54,.92,.04,.66,"pane"],[0,.08,.19,1,.22,.04]]),
-    crate=dict(storey=0,at=0,boards=[[0,.44,.091,.27,.71,.18,"#915632"],*[[0,.81,.03+.054*i,.3,.047,.042,"#bb8443"] for i in range(3)]]),
-    planter=dict(plant=[.25,.62,.135],boards=[[.25,.62,.071,.22,.38,.14,"#934126"],[.25,.62,.137,.25,.43,.027,"#b15f44"]]),
-    grate=dict(steam=[.39,1.08,.015],at=0,boards=[[.39,1.08,.004,.2,.54,.009,"#34343a"],*[[.39,.88+.081*i,.01,.19,.033,.006,"#756b66"] for i in range(6)]]),
+    crate=dict(ground=True,storey=0,at=0,boards=[[0,.44,.091,.27,.71,.18,"#915632"],*[[0,.81,.03+.054*i,.3,.047,.042,"#bb8443"] for i in range(3)]]),
+    planter=dict(ground=True,plant=[.25,.62,.135],boards=[[.25,.62,.071,.22,.38,.14,"#934126"],[.25,.62,.137,.25,.43,.027,"#b15f44"]]),
+    grate=dict(ground=True,steam=[.39,1.08,.015],at=0,boards=[[.39,1.08,.004,.2,.54,.009,"#34343a"],*[[.39,.88+.081*i,.01,.19,.033,.006,"#756b66"] for i in range(6)]]),
     notice=dict(boards=[[-.385,.024,.54,.152,.033,.18,"#d5c8a2",3],[-.385,.045,.57,.13,.018,.073,"#983d2e",3]]),
-    bin=dict(at=0,boards=[[-.31,.51,.128,.22,.58,.25,"#264b40"],[-.31,.51,.258,.25,.62,.036,"#34343a"]]),
+    bin=dict(ground=True,at=0,boards=[[-.31,.51,.128,.22,.58,.25,"#264b40"],[-.31,.51,.258,.25,.62,.036,"#34343a"]]),
     cooler=dict(at=0,chance=.66,boards=[[.34,.07,.24,.018,.07,.48,"#836653"],[.28,.01,.07,.107,.019,.14,"#766652"],
         [.06,.22,.092,.41,.48,.16,"#b7afa0"],
         *[[.024,.47,.045+i*.021,.27,.034,.01,"#393938"] for i in range(6)]]),
-    display=dict(storey=0,chance=.57,boards=[
+    display=dict(ground=True,storey=0,chance=.57,boards=[
         *[[x,.55,.068,.017,.42,.136,"#533d2e"] for x in (.153,.387)],[.27,.56,.182,.28,.48,.108,"#8d582d"],
         *[[.27,.81,z,.29,.04,.023,"#c99159"] for z in (.15,.19,.23)]],turned=vessels(.16,.65,.236)),
     arch=dict(boards=[[s*(.27-.24*t*t),.09,.798+.168*t,.064,.2,.069,None,s*t*60]
@@ -486,10 +486,10 @@ ROOMS = dict(
     flat=dict(hours=[17,24],light="#ffbb75",bays={"0":"stair"},parts=[dict(like="curtain",chance=.54),dict(like="balcony",chance={"density":1,"freedom":.5}),
         dict(like="line",chance={"heat":1,"need":1,"freedom":1}),dict(like="cooler",chance={"heat":1,"technology":1,"age":.5})]),
     shop=dict(hours=[8,22],bay=4.75,light="#ffd594",parts=["shop","shade","shelf","display","cable",dict(like="grate",chance={"heat":1,"technology":1,"need":1})],sign=["trade"]),
-    workshop=dict(hours=[6,18],bay=3.6,light="#e5f3ff",parts=["transom","vent","crate","cable","grate"]),
+    workshop=dict(hours=[6,18],bay=3.6,light="#e5f3ff",parts=["door","transom","vent","crate","cable","grate"]),
     stair=dict(hours=[0,24],bay=1.9,light="#ffddad",parts=["slot","pipe"]),
-    hotel=dict(hours=[18,2],bay=3.4,light="#ff9452",parts=["curtain",dict(like="balcony",rhythm=2)]),
-    office=dict(hours=[7,19],bay=3.8,light="#b6dcff",parts=["ribbon",dict(like="blind",chance=.43)]),
+    hotel=dict(hours=[18,2],bay=3.4,light="#ff9452",parts=["door","curtain",dict(like="balcony",rhythm=2)]),
+    office=dict(hours=[7,19],bay=3.8,light="#b6dcff",parts=["door","ribbon",dict(like="blind",chance=.43)]),
     plant=dict(hours=[0,24],bay=4,light="#c8f0fb",parts=["vent","slot","pipe"]))
 STYLE = either("A building name or fields. Try describe building timber.",WORD,
     record(dict(**ATTACH,**LIFE,years=DISTANCE,like=WORD,footprint=OUTLINE,court=either("Share of width or an outline",UNIT,OUTLINE),
