@@ -10,15 +10,23 @@ Name the props first, as in [Interval](examples/interval.py). Give a person the 
 
 ```python
 s.person(do=["walk to the stool","sit","drink from the cup","stand up","wave"])
-s.person(do=[{"like":"drink","thing":"cup","hand":"right","by":3.5}])
+s.person(who=dict(age=60), wear="raincoat", do=[{"like":"drink","thing":"cup","hand":"right","by":3.5}])
 s.person(verbs={"vow":{"reach_r":[.24,-.41,-.08],"fingers_r":[.9,0,.43],"lean":7}}, do=["slowly vow"])
 ```
 
-Run `./run.sh agent describe verb` for the rows or `describe verb drink` for one to paste. Try “in a hurry”, “tired” or “angry”. `by` is a finish time in the shot. `seconds` sets the length. For a sequence inside a deed give `beats` with `at` in seconds from its start and [body goals](#measured-bodies). Use `touch=1` to reach the grip, `grasp=1` to curl, `carry=1` to lift, `sip=1` to bring the rim to the mouth, `tilt` or `swing` in degrees. End with the original position to set it back. A release uses `velocity` in local metres per second and stops at floor height.
+Run `./run.sh agent describe verb` for the rows or `describe verb drink` for one to paste. A misspelt verb in plain words uses the closest spelling and returns `read_as`. Try “in a hurry”, “tired” or “angry”. `by` is a finish time in the shot. `seconds` sets the length. For a sequence inside a deed give `beats` with `at` in seconds from its start and [body goals](#measured-bodies). Use `touch=1` to reach the grip, `grasp=1` to curl, `carry=1` to lift, `sip=1` to bring the rim to the mouth, `tilt` or `swing` in degrees. End with the original position to set it back. A release uses `velocity` in local metres per second and stops at floor height.
 
 The mesh gives a flat seat, rim and grip. Override with `sites` on the object or in `s.add`. Give local XYZ points for `seat`, `opening`, `hold`, `hold_l`, `hold_r`, `hinge` or a point of your own named by `site`. Give `radius` for the grip, `rim` for the opening, `kg` to suggest two hands and `rungs` for a ladder from low to high. For “dance in hold” give both people the same `meet` point in world metres. For a shared lift use “move” then “help” with a pair of named `handles` each.
 
-With `do` the person wears the smooth suit. Give `physique` and `head` for the build and face. Keep props within reach and leave the route clear. Inspect `framing.hero.deed`, `joints` and `grasps`. A held wrist can still miss the surface with a finger. `pads_mm` gives the nearest signed distance from each fingertip to the prop triangles, thumb first. Negative means inside.
+Give `who` (or `physique`) a [body](#measured-bodies) and `wear` a [pattern](#dressing-a-walker) or a list, inside first. The default is a work jacket, jeans and shoes. Give a deed or beat `feel="joy"`. Give the deed [speech](#direct-a-performance) in seconds from its start. Try `s.person(gravity=1.62, do=["jump"])`. Age, weight, `tired`, `limp` and `impaired` change the timing or the effort of keeping balance. Give the last three as shares from 0 to 1 on the deed.
+
+A contact can name a point on a moving prop. For example try `dict(at=.7, contacts=dict(hand_l="rail.edge"))` in the beats. Use `handle`, `rim`, `edge`, `seat` or your own point. This takes the wrist there. To close fingers round a bar give the deed `thing="bar", hand="both"` and its beats `touch=1, grasp=1`. Keep props within reach and leave the route clear. Inspect `framing.hero.deed`, `joints` and `grasps`. A held wrist can still miss the surface with a finger. `pads_mm` gives the nearest signed distance from each fingertip to the prop triangles, thumb first. Negative means inside.
+
+### Other joints
+
+Try `s.person(rig="dog", do=["walk"])` or `rig={"like":"dog","color":"#643522"}`. Run `./run.sh agent describe rig dog` for the strokes. [Paces](examples/paces.py) makes a six-legged walker from scratch. Give `segments` by name, each a list of `[x,y,z,radius]` in metres, or a row with that `path`, `color`, `kg` and `swing` in XYZ degrees. Mass otherwise follows volume. For `foot=True` give hip, knee and pad, with optional `phase` in strides.
+
+Give `travel` in metres along the heading and `by` in seconds. In a beat, `contacts={"tail":[0,.3,.5]}` takes the tip there in world metres. Three joints bend at the middle. These rigs share balance and contacts. They have no fingers, face, prop handling or route turns.
 
 ## Measured bodies
 

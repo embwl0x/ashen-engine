@@ -11,7 +11,7 @@ from .. import clay, body, head as faces, face as features
 from ..sculpt import Figure, rotate, norm
 from .people import PEOPLE, PATTERN, row, person, garment
 from ..hair import HAIR
-from .cut import tailor
+from .cut import neckline, tailor
 from . import drape
 
 
@@ -289,32 +289,8 @@ def loop(style,move):
             n[i] = np.einsum("ijk,ik->ij",A[:,:,:3],v[:,3:6])
         for a,f in enumerate(frames):
             p[a,:len(bodyids)],n[a,:len(bodyids)] = f.points[bodyids],f.normals[bodyids]
-        # Turn the skin under the shoulder seam, keeping the measured rim at the jaw.
-        x,_,z = b.points[bodyids].T/(height/1.69)
-        neck = b.points[b.ring].mean(0)/(height/1.69)
-        tuck = np.clip((neck[2]-z)/.032,0,1)*np.clip((z-neck[2]+.30)/.075,0,1)*np.clip((.21-abs(x))/.08,0,1)
-        p[:,:len(bodyids)] -= (.014*height*tuck[:,None])*(n[:,:len(bodyids)]+[0,0,.53])
-        if throat:
-            # Fair the joined rings in the posed skin so the skull can turn independently.
-            local = t.reshape(-1,3)
-            band = np.asarray(throat)
-            for _ in range(4):
-                strip = local[np.isin(local,band).any(1)]
-                band,tri = np.unique(strip,return_inverse=True)
-            tri = tri.reshape(-1,3)
-            a,c = tri.ravel(),np.roll(tri,1,1).ravel()
-            adj = csr_matrix((np.ones(len(a),"f4"),(a,c)),shape=(len(band),)*2)
-            adj = adj+adj.T
-            mean = adj.multiply(1/adj.sum(1)).tocsr()
-            blend = np.isin(band,throat).astype("f4")
-            for _ in range(3): blend = np.maximum(blend,.56*(adj@blend>0))
-            x = p[:,band].transpose(1,0,2).reshape(len(band),-1)
-            for _ in range(7): x += (.57*blend[:,None])*(mean@x-x)
-            x = x.reshape(len(band),keys,3).transpose(1,0,2)
-            p[:,band] = x
-            for i,y in enumerate(x):
-                normal = clay.normals(y,tri)
-                n[i,band] = norm(n[i,band]+blend[:,None]*(norm(normal+mean@normal)-n[i,band])+[0,0,1e-6])     # a folded point keeps a side
+        close = neckline(b,bodyids,t,throat,height)
+        close(p,n)
         if panels and j<3:
             drape.dress(p,n,v,panels,frames,period,np.array(w.get("wind",[0,0]))+[0,step/period],not actions)
         if keep and hair is None:
@@ -352,8 +328,9 @@ def loop(style,move):
             cuts = np.r_[0,np.flatnonzero(np.diff(target)!=1)+1,len(target)]
             runs = [(slice(a,b),int(target[a])) for a,b in zip(cuts,cuts[1:])]
             if throat:
-                collar = back[band[band<place[4]]]
-                follow = np.clip((v[band[band<place[4]],2]-b.joints["neck_01"][2]+.01)/.05,0,1)[:,None]
+                band = close.band[close.band<place[4]]
+                collar = back[band]
+                follow = np.clip((v[band,2]-b.joints["neck_01"][2]+.01)/.05,0,1)[:,None]
             motion = lru_cache(3)(play) if play else None
             def awake(p,n,t,j,turn,u):
                 A = heads[j]*(1-u)+heads[(j+1)%keys]*u

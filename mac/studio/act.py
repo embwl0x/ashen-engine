@@ -7,7 +7,7 @@ import numpy as np
 
 from .body import GOALS, SIDE, body, goals
 from .locomotion import ease, plan_route, treads
-from .sculpt import Figure, Sculpt, norm, rotate, pigment, FABRIC
+from .sculpt import Figure, Sculpt, norm, rotate, pigment
 
 VERBS = {
     "walk":dict(approach=.38), "run":dict(approach=.48,run=1,lean=9,speed=1.8),
@@ -17,7 +17,7 @@ VERBS = {
     "climb":dict(rungs=True), "jump off":dict(flight=.15,land=[0,.56,0]),
     "shake hands":dict(join_r=[0,0,0],beat=2.1,bob=.047,seconds=1.8),
     "dance in hold":dict(join_l=[.39,0,0],join_r=[-.39,0,0],beat=.65,sway=.86,bob=.04,seconds=4),
-    "hug":dict(join_l=[.21,-.23,.09],join_r=[-.21,-.21,-.06],lean=11,seconds=2.3),
+    "hug":dict(join_l=[.17,-.25,.1],join_r=[-.17,-.25,-.08],lean=13,aside=.075,feel=dict(smile=.34),seconds=2.3),
     "fight stance":dict(reach_l=[-.12,-.64,.25],reach_r=[.2,-.37,.26],grip_l="fist",grip_r="fist",drop=.06,lean=15),
     "scratch":dict(reach_r=[.25,-.18,.48],fingers_r=[.7,0,.8],grip_r="cup",lean=8),
     "talk":dict(reach_l=[.06,-.62,-.37],fingers_l=[-.35,-.7,.3],beat=1.2,sway=.21,seconds=2.4),
@@ -51,7 +51,7 @@ PACE = {"slowly":dict(speed=.66),"in a hurry":dict(speed=1.45),"tired":dict(spee
         "angry":dict(speed=1.25,lean=7,grip_l="fist",grip_r="fist")}
 
 
-def read(word,verbs=VERBS):
+def read(word,verbs=VERBS,notice=None):
     q = dict(like=word) if isinstance(word,str) else word.copy()
     name = q.pop("like","").strip().replace("_"," ")
     if by:=re.search(r" by (\d*\.?\d+)$",name):
@@ -62,7 +62,13 @@ def read(word,verbs=VERBS):
             q = row|q
             name = name.removeprefix(mood+" ").removesuffix(" "+mood)
     verb = max((k for k in verbs if name==k or name.startswith(k+" ")),key=len,default="")
-    if name and not verb: raise ValueError(f"No deed called {name}. Try describe verb or give beats")
+    if name and not verb and not isinstance(word,str): raise ValueError(f"No row called {name}. Try describe verb {name} or give beats")
+    if name and not verb:
+        from difflib import get_close_matches
+        phrase = re.split(r" (?:from|to|on|with|the|a|at) ",name,1)[0]
+        verb = get_close_matches(phrase,verbs,1,0)[0]
+        if notice is not None: notice[phrase] = verb
+        name = verb+name[len(phrase):]
     if name!=verb:
         q.setdefault("thing",re.sub(r"^(?:(?:from|to|on|with|the|a|at) )+","",name[len(verb):].strip()).replace(" ","_"))
     return verbs.get(verb,{})|q
@@ -78,7 +84,7 @@ def sites(mesh):
     mid = top.copy()
     mid[2] = (hi[2]+lo[2])*.5
     r = np.ptp(p[:,1])*.5
-    out = dict(seat=top,opening=top,hold=mid,hinge=[lo[0],mid[1],lo[2]],radius=r,rim=np.ptp(ring[:,1])*.5)
+    out = dict(seat=top,opening=top,hold=mid,edge=ring[ring[:,1].argmin()],hinge=[lo[0],mid[1],lo[2]],radius=r,rim=np.ptp(ring[:,1])*.5)
     # A back or an armrest may be higher than the broadest flat top.
     tri = (p[mesh.corners] if hasattr(mesh,"corners") else p).reshape(-1,3,3)
     a,b,c = tri.transpose(1,0,2)
@@ -95,6 +101,8 @@ def sites(mesh):
         if s*(end-mid[0])>1.15*r and np.ptp(tip[:,1])<r and np.ptp(tip[:,2])>.32*np.ptp(p[:,2]):
             out["hold"+suffix] = [end-s*np.ptp(tip[:,1])*.5,mid[1],mid[2]]
             out["radius"] = np.ptp(tip[:,1])*.5
+    out["span"] = hi[2]-lo[2]
+    out["handle"] = out.get("hold_l",out.get("hold_r",mid))
     return out
 
 
@@ -114,7 +122,7 @@ def faces(mesh,scale):
     for power in np.unique(bins[ok]):
         ids = np.flatnonzero(ok & (bins==power))
         groups.append((cKDTree(centers[ids]),ids,2.**power))
-    return groups,tri,edges,norm(normal)
+    return groups,tri,edges,norm(normal),tri.min(1),tri.max(1),{}
 
 
 def contact(obj,points):
@@ -122,32 +130,52 @@ def contact(obj,points):
     scale = np.linalg.norm(obj.transform,axis=0)
     axes = obj.transform/scale
     p = (points-obj.position)@axes
-    groups,tri,edges,n = faces(obj.mesh,tuple(scale))
-    bound = np.minimum.reduce([tree.query(p)[0] for tree,_,_ in groups])
+    groups,tri,edges,n,lo,hi,recent = faces(obj.mesh,tuple(scale))
+    # A closed grip stays rigid in prop space. The nearest distance can only change by
+    # the distance moved, so a face more than twice that far behind cannot overtake.
+    key = tuple(np.round(p.mean(0),2))
+    if key in recent:
+        old,i,ids = recent[key]
+        if old.shape==p.shape and np.max(np.abs(old-p))<.00028:
+            d,N = project(p,i,ids,tri,edges,n)
+            return d,N@axes.T
+    bound = np.minimum.reduce([tree.query(p)[0] for tree,_,_ in groups])+.001
     pairs = []
     for tree,index,radius in groups:
         near = tree.query_ball_point(p,bound+radius)
         pairs.append((np.repeat(np.arange(len(p)),list(map(len,near))),index[np.concatenate(near).astype(int)]))
     i,ids = map(np.concatenate,zip(*pairs))
+    # A long handle can have hundreds of narrow triangles with the same bounding sphere.
+    # Reject their boxes before making the three edge vectors for every pad sample.
+    keep = np.ones(len(i),bool)
+    for axis in range(3):
+        keep &= (lo[ids,axis]<=p[i,axis]+bound[i]) & (hi[ids,axis]>=p[i,axis]-bound[i])
+    i,ids = i[keep],ids[keep]
+    distance,N = project(p,i,ids,tri,edges,n,recent,key)
+    return distance,N@axes.T
+
+
+def project(p,i,ids,tri,edges,n,recent=None,key=None):
     e,N = edges[ids],n[ids]
     d = p[i,None]-tri[ids]
     above = (d[:,0]*N).sum(-1)
     inside = (np.cross(e,d)*N[:,None]).sum(-1).min(-1)>=0
     along = np.clip((d*e).sum(-1)/(e*e).sum(-1),0,1)
     distance = np.where(inside,abs(above),np.linalg.norm(d-e*along[...,None],axis=-1).min(-1))
-    order = np.lexsort((distance,i))
-    hit = order[np.r_[True,np.diff(i[order])!=0]]
-    return np.copysign(distance[hit],above[hit]),N[hit]@axes.T
+    best = np.full(len(p),np.inf)
+    np.minimum.at(best,i,distance)
+    if recent is not None:
+        keep = distance<=best[i]+.001
+        if len(recent)>=16: recent.pop(next(iter(recent)))
+        recent[key] = p,i[keep],ids[keep]
+    hit = np.flatnonzero(distance==best[i])
+    hit = hit[np.unique(i[hit],return_index=True)[1]]
+    return np.copysign(distance[hit],above[hit]),N[hit]
 
 
 @lru_cache(maxsize=16)
 def player(row):
     b = body(json.loads(row))
-    for i,(mask,bone,*rest) in enumerate(b.bands):
-        if bone.startswith("hand"):
-            fingers = b.weights[:,21:].sum(1)>.65
-            b.bands[i] = mask[~fingers[mask]],bone,*rest
-            b.hems[fingers,0] = -.02
     # Round the outer edge of the bent elbow with the same fold weights as the armpit.
     elbow = b.weights[b.fold,19:21].sum(1)
     b.relax[:,0] += .21*np.minimum(elbow,1-elbow)*2
@@ -171,23 +199,187 @@ def climb(levels,place,facing,h):
             beats.append(dict(at=.23*len(beats),foot_l=feet[0],foot_r=feet[1],to=np.mean(feet,0)+facing@[0,.127*h,-.07*h],
                               knee_l=[1.4,-1,0],knee_r=[-1.4,-1,0],hand_l=hands[0],hand_r=hands[1],lean=6,
                               fingers_l=[0,-1,.15],fingers_r=[0,-1,.15],edge_l=[-1,0,0],edge_r=[1,0,0],grip_l="handle",grip_r="handle"))
-    beats.append(dict(at=beats[-1]["at"]+.33,to=np.mean(feet,0)))
+    beats.append(dict(beats[-1],at=beats[-1]["at"]+.33))
     return beats
+
+
+@lru_cache(maxsize=128)
+def movement(key,path,seconds,seat0,seat1,load,gravity,tired,limp,drop,impairment):
+    from scipy.interpolate import CubicSpline
+    from .locomotion import balance
+    b = player(key)
+    j,q = b.joints,b.who
+    h = q["height"]*.01
+    old = np.clip((q["age"]-45)/40,0,1)
+    reserve = (1-.42*old-.21*tired)*np.sqrt(23/q["bmi"])/(1+.4*impairment)
+    n = max(17,7*path.summary["steps"]+1,3*len(drop))
+    u = np.linspace(0,1,n)
+    dt = seconds/(n-1)
+    steps = [path.pose(t*path.starts[-1],1+.42*np.clip((q["bmi"]-22)/18,0,1)) for t in u]
+    feet = np.array([[p.feet[s][0][:2] for _,s in SIDE] for p in steps])*h/1750
+    planted = np.array([[p.feet[s][-1] for _,s in SIDE] for p in steps],float)
+    planted[:,1] *= 1-.86*limp
+    support = (feet*planted[:,:,None]).sum(1)/planted.sum(1)[:,None]
+    # During double support it costs less to stay near the middle of the stride.
+    support[:,1] *= .35
+    rise = np.array([p.move.rise*p.activity for p in steps])*h/1750
+    depth = np.interp(u,*zip(*drop))*h
+    hip = np.column_stack((np.zeros(n),.43*depth))
+    hip[:,1] -= .16*rise
+    free = np.ones(n)
+    seated = np.zeros(n)
+    if seat0 or seat1:
+        v = u if seat0 else 1-u
+        if seat0 and seat1: v = np.zeros(n)
+        # Take pressure off the seat before leaving it. On the way down the feet brake the fall.
+        off = np.clip((v-.21-.1*old)/(.79-.1*old),0,1)
+        seated = 1-off**2*(3-2*off)
+        free = np.clip((v-.07)/.26,0,1)
+        seat = np.array(seat0 or seat1)
+        hip += seated[:,None]*seat[:2]
+        depth += seated*(j["pelvis"][2]-seat[2]-.041*h)
+        support[:,1] -= .04*h*seated
+    # Segment centres along the fitted chain. Both upper arms hang from the shoulders.
+    length = j["head"][2]-j["pelvis"][2]
+    lever = sum(m*(j[k][2]-j["pelvis"][2]) for m,k in
+                ((.32,"spine_02"),(.10,"upperarm_l"),(.081,"head")))/length
+    cargo = np.array([0,-.2*h])*np.interp(u,*zip(*load))[:,None]/q["weight"]
+    # Estimate the knee line from the two measured lengths before solving. Wide foot
+    # separation and a low seat leave less room to bring the hips over the ankles.
+    thigh = np.linalg.norm(j["thigh_l"]-j["calf_l"])
+    shin = np.linalg.norm(j["calf_l"]-j["foot_l"])
+    reach = np.maximum(0,thigh+shin-depth)
+    knee = .5*(hip+feet.mean(1))
+    knee[:,1] -= np.sqrt(np.maximum(0,thigh*shin-.25*(reach**2+np.sum((hip-feet.mean(1))**2,1))))
+    # Draw a load into the hips so its moment can be shared with the trunk.
+    brace = -1.52*cargo
+    shift,bend = balance(dt,gravity,j["pelvis"][2]-depth,lever,hip+brace,support,cargo,reserve,free,knee)
+    # Keep the hips pinned at full contact. Give the shoulders time to catch up to the pelvis.
+    envelope = np.minimum(1,5*np.minimum(u,1-u))[:,None]
+    shift = ((shift-hip)*envelope+brace*(1-envelope))*(1-seated[:,None]**4)
+    bend = np.degrees(np.arctan((bend*envelope-brace*(1-envelope))/length))
+    bend[:,1] *= 1-.27*old
+    yaw = np.array([p.swing*p.activity for p in steps])
+    delayed = lambda v,s: np.interp(u-s/seconds,u,v)
+    return CubicSpline(u,np.column_stack((seated,shift,bend,delayed(yaw,.085+.1*impairment),delayed(yaw,.16+.2*impairment),
+                                          delayed(bend[:,1],.13)-bend[:,1])),bc_type="clamped")
+
+
+@lru_cache(maxsize=16)
+def costume(key,style,color):
+    """Cut once. Stitches follow the skin at the cuff, rigid pieces follow a joint."""
+    from .cast import BONES, dressed, neckline, person, tailor
+    from .human import EYES
+    b = player(key)
+    opts = json.loads(style)
+    seed = b.who["seed"]
+    q = person(opts.get("head",{}),0)
+    for k,value in dict(age=b.who["age"],male=b.who["sex"],hair=dict(length=0 if opts.get("cut")=="none" else 7),
+                        skin="#b67953").items(): q.setdefault(k,value)
+    q.update(height=b.who["height"]*.01,wear=opts.get("wear","work"),feel={})
+    if "skin" in opts: q["skin"] = opts["skin"]
+    if "hair" in opts: q["hair"] = dict(color=opts["hair"],length=7)
+    if isinstance(q["hair"],dict): q["hair"].update({"bun":dict(length=18,bun=[0,8,162,4]),"none":dict(length=0)}.get(opts.get("cut"),{}))
+    if "eyes" in opts: q["face"] = dict(q.get("face",{}),eyes=opts["eyes"])
+    dye = [int(c.lstrip("#"),16) for c in (color,"#263344","#b88047","#34201b")]
+    w,_ = dressed(q,0,0,dye,np.random.default_rng(seed),seed)
+    v,t,panels,hair,play,place,ids,throat,_ = tailor(w,b,1,1,BONES)
+    close = neckline(b,ids,t,throat,w["height"])
+    ink = v[:,[6,7,8,10,11,12]].copy()
+    # A single figure uses the iris and hair finishes directly, without the crowd instance tags.
+    ink[np.rint(ink[:,5])==-10,5] = -4
+    if hair:
+        strands = hair.surface.copy()
+        strands[:,5] = -3
+    for i,c in enumerate(dye):
+        mask = ink[:,0]==-1-i
+        ink[mask,:3] = pigment(f"#{c:06x}")*ink[mask,1:2]
+    bone = v[:,9].astype(int)
+    soft = bone<0
+    at = -bone[soft]-1
+    weights = b.skin[at]
+    rest = np.array(list(b.joints.values()))
+    offset = v[:,:3].copy()
+    offset[soft] -= b.points[at]
+    rigid = np.minimum(bone[~soft],len(rest))
+    offset[~soft] -= np.vstack((rest,[0,0,0]))[rigid]
+    home = place[:3]+[0,0,.01*EYES*place[3]]-b.joints["head"]
+    def draw(p,tick,actor,target):
+        R = p.frames[list(b.joints).index("head")]
+        eyes = p.joints["head"]+R@home
+        gaze = R.T@norm(target-eyes)
+        actor["feel"].update(right=24*np.clip(gaze[0]*2,-1,1),up=24*np.clip(gaze[2]*2,-1,1))
+        delta,dn = play(tick,0,actor)
+        spin = np.empty((len(v),3,3),"f4")
+        spin[soft] = (weights@p.frames.reshape(-1,9)).reshape(-1,3,3)
+        spin[~soft] = np.vstack((p.frames,np.eye(3)[None]))[rigid]
+        pos = (spin@offset[:,:,None])[:,:,0]
+        pos[soft] += p.points[at]
+        pos[~soft] += np.vstack((list(p.joints.values()),[0,0,0]))[rigid]
+        n = (spin@v[:,3:6,None])[:,:,0]
+        n[:len(ids)] = p.normals[ids]
+        close(pos[None],n[None])
+        for a,_,panel,*_ in panels:
+            for edge,src,weight in panel.get("_stitch",[]):
+                pos[a+edge] = (pos[src]*weight[:,:,None]).sum(1)
+        start = int(place[4])
+        pos[start:start+len(delta)] += delta@R.T*(.01*place[3])
+        n[start:start+len(dn)] += dn@R.T
+        out = Sculpt()
+        out.parts.append((pos,n,ink,t))
+        if hair:
+            shift = eyes-R[:,2]*(.01*EYES*place[3])
+            out.parts.append((hair.positions@R.T*place[3]+shift,hair.normals@R.T,strands,hair.corners))
+        return Figure(*out.shared()),eyes
+    return draw,home
 
 
 def perform(t,settings,seed,color,pos,heading,props):
     """Resolve named places on the original mesh, in its own units, before moving anything."""
-    who = settings.get("physique",dict(like="athlete",height=100*settings.get("height",1.75)))
-    b = player(json.dumps(dict(seed=seed)| (dict(like=who) if isinstance(who,str) else who)))
+    verbs = VERBS|{k:read(v) for k,v in settings.get("verbs",{}).items()}
+    notice = {}
+    rows = [read(w,verbs,notice) for w in settings["do"]]
+    # A named contact follows the prop's own axes, even when the shot moves it.
+    for row in rows:
+        if "beats" in row: row["beats"] = [beat.copy() for beat in row["beats"]]
+        for beat in row.get("beats",[row]):
+            targets = {}
+            for joint,point in beat.get("contacts",{}).items():
+                if isinstance(point,str):
+                    name,_,site = point.rpartition(".")
+                    if name not in props: raise ValueError(f"Give a prop and point such as cup.rim for {joint}")
+                    obj = props[name]
+                    spec = sites(obj.mesh)|getattr(obj,"sites",{})
+                    local = spec.get("edge" if site=="rim" else site)
+                    if np.shape(local)!=(3,): raise ValueError(f"Give {name} a point called {site} in sites")
+                    point = obj.position+obj.transform@local
+                if "rig" not in settings and joint not in ("hand_l","hand_r","foot_l","foot_r","seat","gaze","to"):
+                    raise ValueError(f"Use a hand, foot, seat, gaze or to for {joint}, for example hand_l")
+                targets[joint] = point
+            if targets:
+                if "rig" in settings: beat["contacts"] = targets
+                else: beat.update(targets)
+    if "rig" in settings:
+        from .body import creature
+        spec = settings["rig"]
+        mesh = creature(json.dumps(dict(like=spec) if isinstance(spec,str) else spec),rows,t,pos,heading,color,settings.get("gravity",9.81))
+        if notice: mesh.deed["read_as"] = notice
+        return mesh
+    who = settings.get("who",settings.get("physique",dict(like="athlete",height=100*settings.get("height",1.75))))
+    key = json.dumps(dict(seed=seed)| (dict(like=who) if isinstance(who,str) else who))
+    b = player(key)
+    style = {k:settings[k] for k in ("head","hair","cut","skin","wear","eyes") if k in settings}
+    dress,home = costume(key,json.dumps(style),color)
     h = b.who["height"]*.01
     size = h/1.75
-    verbs = VERBS|{k:read(v) for k,v in settings.get("verbs",{}).items()}
-    rows = [read(w,verbs) for w in settings["do"]]
     planted = []
     held = None
     place,seat,last,start = np.asarray(pos,float),None,None,0.
     for i,row in enumerate(rows):
         name = row.get("thing")
+        gravity = row.get("gravity",settings.get("gravity",9.81))
+        if gravity<=0: raise ValueError("Give positive gravity, for example 1.62")
+        kg = 0
         if row.get("sitting"): name = name or last
         name = name or held
         if name:
@@ -195,13 +387,15 @@ def perform(t,settings,seed,color,pos,heading,props):
             obj = props[name]
             given = getattr(obj,"sites",{})
             spec = sites(obj.mesh)|given
+            kg = spec.get("kg",0)
             if site:=row.get("site"):
-                if site not in spec: raise ValueError(f"Give {name} a {site} point in sites, in local XYZ")
+                if site=="rim": site = "edge"
+                if site not in spec or np.shape(spec[site])!=(3,): raise ValueError(f"Give {name} a {site} point in sites, in local XYZ")
                 spec["hold"] = spec[site]
             if pair:=row.get("handles"):
-                for (k,_),key in zip(SIDE,pair):
-                    if key not in spec: raise ValueError(f"Give {name} a {key} point in sites")
-                    spec["hold"+k] = spec[key]
+                for (k,_),point in zip(SIDE,pair):
+                    if point not in spec: raise ValueError(f"Give {name} a {point} point in sites")
+                    spec["hold"+k] = spec[point]
             elif "hold" in given or site:
                 for k in ("hold_l","hold_r"):
                     if k not in given: spec.pop(k,None)
@@ -233,18 +427,19 @@ def perform(t,settings,seed,color,pos,heading,props):
         if "flight" in row:
             land = np.array(row.get("land",place),float)
             top = max(place[2],land[2])+row["flight"]
-            up,down = np.sqrt(2*(top-np.array([place[2],land[2]]))/9.81)
+            up,down = np.sqrt(2*(top-np.array([place[2],land[2]]))/gravity)
             air = up+down
             beats = [dict(at=0),dict(at=.31,drop=.1,lean=22),dict(at=.45),
                      dict(at=.45+up,reach_l=[.6,-.23,.48],reach_r=[-.67,-.23,.41]),
                      dict(at=.45+air),dict(at=.61+air,drop=.16,lean=32),dict(at=1.1+air)]
-        carry = place+facing@[0,-.38*size,.64*h]
+        close = .09*kg/(kg+4)
+        carry = place+facing@[0,-(.38-close)*size,.64*h]
         if "release" in row:
             if not name: raise ValueError("Name a prop or take it first")
             velocity = facing@row.get("velocity",[0,0,0])
             at = carry-M@spec["hold"]
             bottom = at[2]+(obj.mesh.positions@M[2]).min()
-            fall = (velocity[2]+np.sqrt(velocity[2]**2+19.62*max(0,bottom-place[2])))/9.81
+            fall = (velocity[2]+np.sqrt(velocity[2]**2+2*gravity*max(0,bottom-place[2])))/gravity
             release = row["release"]
             beats = [dict(at=0,touch=1,grasp=1,carry=1),dict(at=release,touch=1,grasp=1,carry=1),
                      dict(at=release+max(.45,fall),lean=8)]
@@ -254,13 +449,16 @@ def perform(t,settings,seed,color,pos,heading,props):
         if approach: span = 1
         if beats and any(a["at"]>=b["at"] for a,b in zip(beats,beats[1:])): raise ValueError("Give beats increasing at times in seconds")
         speed = row.get("speed",1)*settings.get("tempo",1)
+        strain = np.clip((b.who["age"]-45)/40,0,1)+.64*row.get("tired",0)
+        impairment = row.get("impaired",0)
+        speed /= 1+.24*impairment+strain*(.72 if "sitting" in row else .24)+.65*kg/b.who["weight"]
         end = row.get("by",start+(approach+row.get("seconds",span))*np.sqrt(size)/speed)
         if end<=start or span<=0: raise ValueError("Give a positive duration or a later by in seconds")
         u = np.clip((t-start)/(end-start),0,1)
         if "release" in row:
             dt = np.clip(span*u-release,0,fall)
             if dt>0:
-                obj.position,obj.moved = at+velocity*dt-[0,0,4.905*dt*dt],True
+                obj.position,obj.moved = at+velocity*dt-[0,0,gravity*.5*dt*dt],True
                 held = None
         walked = step*u
         support = seat
@@ -295,15 +493,17 @@ def perform(t,settings,seed,color,pos,heading,props):
             heading += path.heading
         start = end
 
-    path = (path or plan_route(dict(route=[dict(wait=1)],height=h))).pose(walked,1+.42*np.clip((b.who["bmi"]-22)/18,0,1))
+    course = path or plan_route(dict(route=[dict(wait=1)],height=h))
+    path = course.pose(walked,1+.42*np.clip((b.who["bmi"]-22)/18,0,1))
     travel = facing@(path.origin*size*.001)
     place = place+travel
     heading += path.heading
     facing = rotate(z=heading)
     if "flight" in row:
         elapsed = np.clip(span*u-.45,0,air)
-        place += (land-place)*(elapsed/air)+[0,0,4.905*elapsed*(air-elapsed)]
+        place += (land-place)*(elapsed/air)+[0,0,gravity*.5*elapsed*(air-elapsed)]
     if "sitting" in row: beats = [dict(at=0),dict(at=span)]
+    carry = place+facing@[0,-(.38-close)*size,.64*h]
     if "transport" in row:
         if not name: raise ValueError("Give the object to move, as in move the sofa")
         if row["transport"]: P = P+travel
@@ -313,31 +513,51 @@ def perform(t,settings,seed,color,pos,heading,props):
         beats = [dict(at=0),dict(pose,at=.32*span),dict(pose,at=.76*span),dict(at=span)]
     if held==name and held and not any("touch" in q for q in beats):
         beats = [dict(touch=1,grasp=1,carry=1)|q for q in beats]
+    def local(point): return None if point is None else tuple(np.round(facing.T@(point-place),6))
+    load = tuple((r["at"]/span,kg*r.get("grasp",0)) for r in beats)
+    drop = tuple((r["at"]/span,r.get("drop",0)) for r in beats)
+    duration = end-start
+    if approach:
+        if walked<step: seat = None
+        else: duration *= 1-f
+    motion = movement(key,course,duration,local(support),local(seat),load,gravity,row.get("tired",0),row.get("limp",0),drop,impairment)
+    state = motion(walked/step if approach and walked<step else u)
+    if "sitting" in row and (seat is not None or support is not None):
+        amount = 1-state[0] if support is not None else state[0]
+        u = .5-np.sin(np.arcsin(np.clip(1-2*amount,-1,1))/3)
     samples = goals(beats,u*span)
     def val(k): return sum(w*q.get(k,0) for w,q in samples)
-    def seated(p): return {} if p is None else dict(seat=p,lap=.72,lean=7)
+    def seated(p): return {} if p is None else dict(seat=p,lap=.56,lean=7)
     look = place+facing@[0,-2,.91*h-.41*size*(seat is not None)]
     if "meet" in row: look = np.asarray(row["meet"])+facing@[0,-.35,.29]
     if name and not route and "sitting" not in row and not held and not row.get("rungs"):
         attention = ease(u*5)*ease((1-u)*5)*(1-val("sip"))
         look += attention*(P+M@spec["hold"]-look)
     phase = 1.68*t+seed
-    look += facing@[.09*np.sin(phase*.64),0,.06*np.cos(phase)]
-    if "sitting" in row: look[2] += .41*size*(1-u)*(1 if seat is not None else -1)
+    look += facing@[.09*np.sin(phase*.64)+.025*path.lead,0,.06*np.cos(phase)]
+    look += facing@[2*np.sin(np.radians(settings.get("look",0))),0,2*np.sin(np.radians(settings.get("nod",0)))]
+    if "sitting" in row and (seat is not None or support is not None): look[2] += .41*size*(1-u)*(1 if seat is not None else -1)
     look[2] += val("sip")*.53*size
-    base = dict(to=place+[0,0,val("lift")],heading=heading,_path=path,gaze=look,
+    base = dict(to=place+[0,0,val("lift")],heading=heading,_path=path,_motion=state,_eyes=home,gaze=look,
                 breath=np.sin(phase),lean=.8*np.sin(phase)+row.get("lean",0)*np.sin(np.pi*u),
                 tired=row.get("tired",0),limp=row.get("limp",0),run=row.get("run",0))
+    if "flight" in row:
+        base["_air"] = 0<elapsed<air
+        lift = np.sin(np.pi*elapsed/air)**2
+        for k,s in SIDE:
+            base["foot"+k] = place+facing@[s*.052*h,lift*.052*h*s,lift*(.064+.03*s)*h]
+    state[3] += np.degrees(row.get("aside",0)/(.34*h))*ease(u/.32)*ease((1-u)/.24)
     eyes_at = look.copy()
     if i+1<len(rows) and (target:=rows[i+1].get("thing")) in props:
         aim = props[target].position-look
-        eyes_at += ease(1+(t-end)/.35)*aim
+        eyes_at += ease(1+(t-end)/.48)*aim
         look += .32*ease(1+(t-end)/.20)*aim
     track = []
     for beat in beats:
         one = seated(support if beat["at"]==0 else seat)
         q = base|one|beat
         if "like" in beat: q = base|one|read(beat,verbs)
+        q.pop("like",None)
         q.pop("route",None)
         q.pop("beats",None)
         for k,s in SIDE:
@@ -345,6 +565,7 @@ def perform(t,settings,seed,color,pos,heading,props):
             if "meet" not in row: raise ValueError("Give both people the same meet point in metres, for example [0,0,1.2]")
             palm = np.asarray(row["meet"])+facing@q["join"+k]+[0,0,q.get("bob",0)*np.sin(2*np.pi*t*q.get("beat",1))]
             q["hand"+k] = palm+facing@[s*.018,.087,0]
+            q.setdefault("elbow"+k,[s,.12,-.35])
             q["fingers"+k],q["edge"+k],q["grip"+k] = [0,-1,0],[0,0,1],"cup"
             q["_align"+k] = facing
         track.append(q)
@@ -362,7 +583,7 @@ def perform(t,settings,seed,color,pos,heading,props):
             rim = M@spec["opening"]+facing[:,1]*spec["rim"]*scale[1]
             at += val("sip")*(lip-D@rim-at)
             at -= facing[:,1]*(.18*size*val("sip")*(1-val("sip")))
-            at += val("carry")*(place+facing@[0,-.38*size,.64*h]-D@M@spec["hold"]-at)
+            at += val("carry")*(carry-D@M@spec["hold"]-at)
             angle = val("turns")*2*np.pi
             at += facing@[.047*np.sin(angle),.047*(1-np.cos(angle)),0]
             if val("offer"): at += val("offer")*(np.asarray(row["meet"])-D@M@spec["hold"]-at)
@@ -376,6 +597,12 @@ def perform(t,settings,seed,color,pos,heading,props):
                 center = at+D@M@handle
                 radius = spec["radius"]*scale[1]
                 orient = D@facing@rotate(z=-s*57*val("sip"))
+                # Wrap over a transverse bar. The index finger runs along its axis.
+                axis = norm(M[:,2])
+                if abs(axis@facing[:,0])>.9 and spec["span"]*scale[2]>5*radius:
+                    orient = D@facing@rotate(y=-s*90)
+                    if len(handles)==1 and not row.get("site"):
+                        center += D@axis*np.sign(axis@facing[:,0])*s*min(.115*h,.39*spec["span"]*scale[2])
                 # Come round the side of the handle. A straight line from the lap cuts through the cup.
                 wrist = center+orient@[s*(radius+(.021+.15*(1-reach))*size),.105*size,.09*size*(1-reach)]
                 def surface(points,c=center,r=radius,axes=orient):
@@ -409,23 +636,37 @@ def perform(t,settings,seed,color,pos,heading,props):
     if report:
         from .clay import normals
         p.normals = normals(p.points,p.triangles)
-    from .head import speak
-    skin = settings.get("skin","#b67953")
-    out,face = Sculpt(),Sculpt()
-    R = p.frames[list(b.joints).index("head")]
-    eyes = p.joints["head"]+R@[0,.016*size,.04*size]
-    blink = (t+.45*seed+.9)%3.67-1.64
-    gaze = R.T@norm(eyes_at-eyes)
-    opts = dict(head=dict(age=b.who["age"],male=b.who["sex"]))|settings
-    speak(face,t,opts,seed,skin,opts.get("hair","#34201b"),opts.get("eyes","#57827a"),
-          ease(min(1+blink/.065,1-(blink-.022)/.119)),np.clip(gaze[[0,2]]*2,-1,1))
-    for v,n,a,ix in face.parts: out.parts.append((eyes+v@R.T*(size*.001),n@R.T,a,ix))
-    # Roll the collar in toward the neck so the cut cannot show the sky.
-    ring = p.points[p.ring]
-    center = ring.mean(0)
-    out.patch(np.stack([np.vstack((r,r[0])) for r in (ring,center+.78*(ring-center)+R[:,2]*.004,center+.45*(ring-center))]),pigment(color),FABRIC,loop=True)
-    for _,m in p.parts(color,skin): out.parts.append((m.positions,m.normals,m.surface,m.corners))
-    mesh = Figure(*out.shared())
+    from .head import feeling
+    effort = min(1,abs(state[4])*.021+kg*grasp/b.who["weight"]*2+val("drop")*3)
+    mood = dict(smile=settings.get("smile",.08-.21*effort),brows=settings.get("brow",.12*reach-.33*effort),
+                jawOpen=.14*effort,mouthPucker=.42*val("sip"))
+    if smirk:=settings.get("smirk"): mood["mouthSmile_L" if smirk>0 else "mouthSmile_R"] = .49*abs(smirk)
+    mood.update(feeling(row.get("feel",{})))
+    for weight,beat in samples:
+        for k,v in feeling(beat.get("feel",{})).items():
+            if "feel" not in row: mood[k] = mood.get(k,0)+weight*v
+    actor = dict(seed=seed,feel=mood)
+    actor.update({k:settings[k] for k in ("speech","mouth") if k in settings})
+    if "speech" in row: actor["speech"] = [dict(q,at=start+q["at"]) for q in row["speech"]]
+    mesh,eyes = dress(p,t,actor,eyes_at)
+    # Intersect a horizontal plane with the inside of the moving rim. Overflow lowers the plane.
+    for cup in {r.get("thing") for r in rows if any(q.get("sip") for q in r.get("beats",[]))}:
+        if cup not in props: continue
+        vessel = props[cup]
+        spec = sites(vessel.mesh)|getattr(vessel,"sites",{})
+        M = vessel.transform
+        if M[2,2]<=0: continue
+        radius = spec["rim"]*.89
+        a = np.linspace(0,2*np.pi,65)
+        ring = radius*np.column_stack((np.cos(a),np.sin(a)))@M[:,:2].T
+        top = vessel.position+M@spec["opening"]
+        z = min(-.25*radius*M[2,2],ring[:,2].min()-.001)
+        edge = top+ring+(z-ring[:,2:])*M[:,2]/M[2,2]
+        centre = top+z*M[:,2]/M[2,2]
+        liquid = Sculpt()
+        liquid.parts.append((mesh.positions,mesh.normals,mesh.surface,mesh.corners))
+        liquid.patch(np.stack((np.broadcast_to(centre,edge.shape),edge)),pigment("#492313"),0,loop=True)
+        mesh = Figure(*liquid.shared())
     mesh.joints = p.joints|dict(eyes=eyes)
     for k,s in SIDE:
         sole = b.feet & (b.points[:,0]*s>0)
@@ -434,5 +675,6 @@ def perform(t,settings,seed,color,pos,heading,props):
             if len(edge): mesh.joints[label+k] = p.points[edge[b.points[edge,2].argmin()]]
     mesh.deed = dict(start=round(start,4),end=round(end,4),planted=[k for k,s in SIDE if path.feet[s][-1] and not val("lift") and not row.get("rungs") and not ("flight" in row and 0<elapsed<air)])
     mesh.prints = planted
+    if notice: mesh.deed["read_as"] = notice
     mesh.grasps = report
     return mesh

@@ -2,6 +2,7 @@
 import numpy as np
 from scipy.spatial import cKDTree
 from scipy.ndimage import gaussian_filter
+from scipy.sparse import csr_matrix
 
 from .. import clay, human
 from ..sculpt import pigment, indices, xyz, rotate, norm
@@ -24,6 +25,38 @@ def colour(c):
     if c.startswith("#"): return pigment(c)
     if c not in ("color","trousers","accent","hair"): raise Problem("wear.color","Write #rrggbb or color, trousers, accent or hair")
     return [-1-("color","trousers","accent","hair").index(c),1,0]
+
+
+def neckline(b,ids,t,throat,height):
+    """Close the neck in every pose. The skull can turn on its own and no skin shows above the shoulder seam."""
+    x,_,z = b.points[ids].T/(height/1.69)
+    top = b.points[b.ring].mean(0)[2]/(height/1.69)
+    tuck = .014*height*(np.clip((top-z)/.032,0,1)*np.clip((z-top+.30)/.075,0,1)*np.clip((.21-abs(x))/.08,0,1))[:,None]
+    if throat:
+        # Fair the joined rings in the posed skin.
+        local,band = t.reshape(-1,3),np.asarray(throat)
+        for _ in range(4):
+            strip = local[np.isin(local,band).any(1)]
+            band,tri = np.unique(strip,return_inverse=True)
+        tri = tri.reshape(-1,3)
+        a,c = tri.ravel(),np.roll(tri,1,1).ravel()
+        adj = csr_matrix((np.ones(len(a),"f4"),(a,c)),shape=(len(band),)*2)
+        adj = adj+adj.T
+        mean = adj.multiply(1/adj.sum(1)).tocsr()
+        blend = np.isin(band,throat).astype("f4")
+        for _ in range(3): blend = np.maximum(blend,.56*(adj@blend>0))
+        blend = blend[:,None]
+    def close(p,n):
+        p[:,:len(ids)] -= tuck*(n[:,:len(ids)]+[0,0,.53])
+        if not throat: return
+        x = p[:,band].transpose(1,0,2).reshape(len(band),-1)
+        for _ in range(7): x += (.57*blend)*(mean@x-x)
+        p[:,band] = x = x.reshape(len(band),len(p),3).transpose(1,0,2)
+        for i,y in enumerate(x):
+            normal = clay.normals(y,tri)
+            n[i,band] = norm(n[i,band]+blend*(norm(normal+mean@normal)-n[i,band])+[0,0,1e-6])     # a folded point keeps a side
+    if throat: close.band = band
+    return close
 
 
 def tailor(w,b,j,head,names):
