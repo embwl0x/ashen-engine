@@ -180,7 +180,7 @@ def apply_drops(drops,p,time):
 def impact_cues(shot,seconds):
     from .schema import Problem
     from .sound import heard
-    contacts, hits = [], []
+    contacts, hits, stage = [], [], shot
     if hasattr(shot,"drops"):
         drops,actions = shot.drops,shot.actions
     else:
@@ -197,7 +197,7 @@ def impact_cues(shot,seconds):
             contacts.append((hit["at"],name,np.zeros(3),[dict(kind="tick",gain=gain,pitch=-5,duration=.14),
                                                          dict(kind="impact",gain=gain*.4,pitch=10,duration=.22)]))
     if contacts:
-        hits += heard(drops.data,drops,seconds,contacts)
+        hits += heard(drops.data,drops,seconds,contacts,stage.flights)
     if not hits:
         raise Problem("impacts","Include a drop, break or build that lands before the cut")
     return hits

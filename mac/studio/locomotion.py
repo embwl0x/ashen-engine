@@ -107,7 +107,7 @@ def footstep_cues(shot, seconds):
         contacts += [(t,name,point,[dict(kind="footstep",count=1,pitch=.55*side,gain=gain)]) for t,side,gain,point in steps]
     if not contacts:
         raise Problem("footsteps","Include a walk, run, turn or stairs with a landing before the cut")
-    return heard(shot.data,shot.drops,seconds,contacts)
+    return heard(shot.data,shot.drops,seconds,contacts,shot.flights)
 
 
 def ease(t):

@@ -71,7 +71,7 @@ def boxes(one, shape, cache):
     """Keep the holes in arches, gaps between buildings and valleys in the ground."""
     from .notice import points
     from .world import TILE
-    city = getattr(one.mesh,"alive",0)==20
+    city = getattr(one.mesh,"alive",0)==20 and hasattr(one.mesh,"size")       # its cars are alive too
     if not city:
         p, corners, _ = points(one.mesh)
     if city:
@@ -110,7 +110,7 @@ def boxes(one, shape, cache):
 def snapshot(scene, names, target, items, subject, path, cache):
     """One row per solid or copy, in the same order from one look to the next."""
     names = list(names)
-    who, detail = ways.under(subject, [*names, *(k.split(".")[0] for k in names)]) if isinstance(subject,str) else ("","")
+    who, detail = ways.under(subject, [*names, *(k[:i] for k in names for i,c in enumerate(k) if c==".")]) if isinstance(subject,str) else ("","")
     aim, out, radius = [], {}, 0.
     for i, one in enumerate(scene.objects):
         name = getattr(one,"owner",None) or (names[i] if i < len(names) else str(i))
@@ -120,7 +120,7 @@ def snapshot(scene, names, target, items, subject, path, cache):
         if shape=="city" and getattr(one,"owner",None) and getattr(one,"known_as",None):
             shape = None                  # the cars share the city name in JSON
         b = boxes(one,shape,cache)
-        own = bool(who and (name == who or name.startswith(who+".")))
+        own = bool(who and any(ways.spelled(who).fullmatch(name[:i]) for i in range(1,len(name)+1) if i==len(name) or name[i]=="."))
         if own:
             if detail:
                 q = point(getattr(one,"joints",None) or {},detail)
@@ -350,11 +350,14 @@ def course(points, pins, dates, t, timed):
 
 
 def debris(shot,actions,frames,times,eyes,aims,fov):
-    """Keep the finished solids throughout. Also follow the pieces from their entrance or the blow."""
+    """Follow the pieces from their entrance and from the blow. The finished solid stands only in between."""
     from .pieces import prepare
     from .view import Camera
-    for key,(_,schedule) in actions.items():
+    for key,(members,schedule) in actions.items():
         _,seats,at,_ = schedule
+        for t,frame in zip(times,frames):
+            if seats and t<seats[-1] or at is not None and t>=at:
+                for k in [k for k in frame if k[0] in members]: del frame[k]
         for building in (True,False):
             if building and (not seats or seats[-1]<=times[0]): continue
             if not building and (at is None or at>times[-1]): continue
@@ -450,9 +453,12 @@ def plan(sample, lo, hi, path, shot, actions, fov, eye, to, subject=None, via=()
                 i = hidden.nonzero()[0]
                 if not len(i): break
                 hidden[i] &= world.hit(p[j[i]],front[i]+.85*radius*side[i],t[j[i]],t[j[i]],.02,True)
-        if hidden[t[j]>=(lo+hi)*.5].all(): return None
+        if isinstance(subject,str) and hidden[t[j]>=(lo+hi)*.5].all():
+            unseen.append(subject)
+            return None
         return hidden.mean()+.2*tight.any(),p,t,goal
 
+    unseen = []
     best = check(points,pins)
     for fine in (False,True):
         if best and best[0]<.14: break
@@ -478,6 +484,8 @@ def plan(sample, lo, hi, path, shot, actions, fov, eye, to, subject=None, via=()
             if choice:
                 if not best or choice[0]<best[0]: best = choice
                 if choice[0]<.2: break
+    if not best and unseen:
+        raise Problem(path,f"Something stands in front of {subject} the whole second half. Move the last place or add one in via")
     if not best:
         raise Problem(path,"No clear way between these places. Add a place in via or give the flight more time")
     _,p,t,goal = best

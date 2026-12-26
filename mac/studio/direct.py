@@ -550,6 +550,14 @@ class Script:
             self.build(stage, 0)
         stage.data["camera"] = vars(stage.view)
         stage.meshes.update(stage.figures)
+        stage.flights = {}
+        if stage.flight:
+            def seen(t):
+                lo = self.interval(t)[1]
+                if lo not in self.flights:
+                    self.frame(lo)
+                return self.flights[lo](t) if lo in self.flights else {}
+            stage.flights["camera"] = seen
         return stage
 
     def frame(self, time, raw=False):

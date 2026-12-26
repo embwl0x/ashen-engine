@@ -69,7 +69,7 @@ class Made(dict):
     """A cue the engine worked out from a scene, or one that was checked before with the shot it is from. There can be as many as it takes."""
 
 
-def heard(data, drops, seconds, contacts):
+def heard(data, drops, seconds, contacts, flights={}):
     """The cues of steps and landings as the camera of that moment hears them.
 
     Each contact is (second, object, point on it in metres before the scene places it, cues). In a shot of a whole
@@ -88,8 +88,10 @@ def heard(data, drops, seconds, contacts):
         turn,shift = ways.frames(data,name,p)
         at = item.get("position",(0,0,0))+rotate(*item.get("rotation",()))@(point*np.asarray(item.get("scale",1)))
         spots = turn@at+shift
-        view = next((c["view"] for c in reversed(data.get("cuts",[])) if c["at"]<=now),"camera")
-        view = p["camera"] if view=="camera" else p["views"][view]
+        shown = next((c["view"] for c in reversed(data.get("cuts",[])) if c["at"]<=now),"camera")
+        view = p["camera"] if shown=="camera" else p["views"][shown]
+        if shown in flights:
+            view = dict(view,**flights[shown](now))
         camera = Camera(**{k:view[k] for k in ("eye","target","fov","roll") if k in view})
         x,_,_,depth = camera.matrix(aspect)@np.column_stack((spots,np.ones(len(spots)))).T
         # x equals the depth at the edge of the picture. Beside or behind the camera only the side counts.
