@@ -93,13 +93,14 @@ def sections(source, kind=()):
     missing -= set(parts)
     if missing:
         raise ValueError(f"Core shader source is missing sections: {sorted(missing)}")
-    if "// ASHEN_DAYLIGHT" in parts["fragment"]:
+    if "// CORE_DAYLIGHT" in parts["fragment"]:
         from studio.direct import metal_to_glsl
         core = (SOURCE.parent.parent / "mac/metal/Core.metal").read_text()
-        sky = core.split("// BEGIN DAYLIGHT")[1].split("// END DAYLIGHT")[0]
-        sky = sky.replace(", constant CoreView &view","").replace("skyRow(view,","skyRow(").replace(",view)",")").replace(",view,",",")
-        sky = sky.replace("view.room.w","view.daylight.x")
-        parts["fragment"] = parts["fragment"].replace("// ASHEN_DAYLIGHT",metal_to_glsl(sky))
+        for section, name in (("fragment","DAYLIGHT"),("sky.frag","SKY")):
+            sky = core.split("// BEGIN "+name)[1].split("// END "+name)[0]
+            sky = sky.replace(", constant CoreView &view","").replace("skyRow(view,","skyRow(").replace(",view)",")").replace(",view,",",")
+            sky = sky.replace("view.room.w","view.daylight.x").replace("bool mirrored = false","bool mirrored")
+            parts[section] = parts[section].replace("// CORE_"+name,metal_to_glsl(sky))
     return parts
 
 

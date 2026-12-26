@@ -156,7 +156,7 @@ vec4 skyRow(int i) {
     return texelFetch(skyRows,ivec2(i&1023,i>>10),0);
 }
 
-// ASHEN_DAYLIGHT
+// CORE_DAYLIGHT
 
 CoreEmitter coreEmitter(vec3 point) {
     vec3 energy = view.directionAndPower.w * view.sunlightAndAmbient.xyz;
@@ -712,60 +712,7 @@ struct SkyIn {
     vec2 ndc;
 };
 
-// World-anchored stars and a moving slab of participating cloud density.
-vec3 studioSky(vec3 rgb, vec3 ray) {
-    float t = view.zenithAndTime.w;
-    if (view.weather.y > 0.0) {
-        vec3 p = ray * 184.0;
-        vec3 c = floor(p);
-        float h = studioHash(c);
-        float d = length(fract(p) - .5);
-        // Convolve the Gaussian core with the pixel footprint. Compensate
-        // for its wider profile so stars don't pulse during a slow pan.
-        vec2 span = vec2(length(dFdx(p)), length(dFdy(p)));
-        float width = 1.0 + 62.0 * dot(span, span) / (12.0 * max(1.0, view.shutter.w));
-        float sparkle = exp(-d * d * (62.0 / width)) * smoothstep(.87, 1.0, h) / width;
-        sparkle *= 1.0 - smoothstep(.34, .5, d);
-        rgb += view.weather.y * sparkle * mix(vec3(.62, .8, 1.0), vec3(1.0, .82, .54), studioHash(c + 1.0));
-    }
-    if (view.weather.x <= 0.0) return rgb;
-    if (view.daylight.x>0. || ray.z < .005) return rgb;
-    vec3 light = view.directionAndPower.xyz;
-    vec3 p = view.eyeAndPlane.xyz * .018 + vec3(.012 * t, 0.0, 0.0);
-    vec3 stepRay = ray / max(ray.z, .08);
-    p += stepRay * (1.2 - p.z);
-    float trans = 1.0;
-    vec3 scatter = vec3(0.0);
-    float phase = pow(saturate(dot(ray, light)), 9.0);
-    vec3 warm = view.sunlightAndAmbient.xyz * min(1.6, view.directionAndPower.w * .52);
-    // A moving camera must not reseed the density integral at every pixel.
-    // Stratify the distance through the cloud over the exposure instead.
-    float jitter = (view.shutter.z + .5) / max(1.0, view.shutter.w);
-    // Long grazing rays span many density cells. Integrate more slices there
-    // and suppress noise octaves too fine for the spacing between samples.
-    float depth = .52 * 3.1 * length(stepRay);
-    float slices = clamp(depth * 5.0, 20.0, 60.0);
-    float spacing = depth / slices;
-    float middle = .26 * (1.0 - smoothstep(.38, 1.1, spacing * 2.2));
-    float fine = .10 * (1.0 - smoothstep(.40, 1.1, spacing * 5.1));
-    for (int i = 0; i < 60; ++i) {
-        float fraction = saturate(slices - float(i));
-        if (fraction <= 0.0) break;
-        float z = (float(i) + fraction * jitter) / slices;
-        vec3 q = (p + z * .52 * stepRay) * 3.1;
-        float a = coreGrain(q);
-        float n = .5 + .64 * (a - .5) + middle * (coreGrain(q * 2.2) - .5);
-        if (fine > 0.0) n += fine * (coreGrain(q * 5.1) - .5);
-        float gas = saturate((n - .77 + .47 * view.weather.x) * 5.0 - 2.4 * (z - .5) * (z - .5));
-        float opacity = 1.0 - exp(-gas * 7.4 * fraction / (slices * max(ray.z, .24)));
-        float diffuse = saturate(.44 + 2.7 * (a - coreGrain(q + .36 * light)) + z * .36);
-        vec3 tint = view.horizonAndFog.xyz * .39 + warm * diffuse * (.57 + .48 * phase);
-        scatter += trans * opacity * tint;
-        trans *= 1.0 - opacity;
-        if (trans < .01) break;
-    }
-    return mix(rgb, rgb * trans + scatter, smoothstep(.005, .14, ray.z));
-}
+// CORE_SKY
 
 void main() {
     vec4 farPoint = view.inverseLocalCamera * vec4(ndc, 1.0, 1.0);
@@ -784,7 +731,7 @@ void main() {
     sky += (vec3(.25, .17, .08) * pow(sun, 24.0) + vec3(.6, .51, .32) * smoothstep(.9994, .99983, sun))
          * own * pow(min(1.0, view.directionAndPower.w), .45);
     if (view.daylight.x>0.0) sky = coreGamma(coreDaySky(ray,true));
-    sky = studioSky(sky, ray);
+    sky = studioSky(sky,ray,vec2(length(dFdx(ray)),length(dFdy(ray))),panorama==1);
     if (view.sky.z>0. || view.sky.y>0.) sky = coreGamma(coreAerial(coreLinear(sky),ray*3000.,view.eyeAndPlane.z,false,1.));
     // inverseCamera already includes the subframe jitter; hooks get the same sample.
     SkyIn fragIn = SkyIn(vec4(gl_FragCoord.x, targetSize.y - gl_FragCoord.y, gl_FragCoord.zw), ndc + view.shutter.xy);
@@ -2313,10 +2260,12 @@ void main() {
 #else
         float z = texelFetch(depthMap,g,0).r;
 #endif
-        vec3 ray = coreLocalAt(gl_FragCoord.xy/size,z)-coreLocalEye();
-        CoreAir cloud = coreCloud(view.eyeAndPlane.xyz,normalize(ray),z<1. ? length(ray) : 80000.,false);
-        vec3 color = cloud.light+cloud.through*(ASHEN_LINEAR!=0 ? c.rgb : coreLinear(c.rgb));
-        c.rgb = ASHEN_LINEAR!=0 ? color : coreGamma(color);
+        if (z<1.) {
+            vec3 ray = coreLocalAt(gl_FragCoord.xy/size,z)-coreLocalEye();
+            CoreAir cloud = coreCloud(view.eyeAndPlane.xyz,normalize(ray),length(ray),false);
+            vec3 color = cloud.light+cloud.through*(ASHEN_LINEAR!=0 ? c.rgb : coreLinear(c.rgb));
+            c.rgb = ASHEN_LINEAR!=0 ? color : coreGamma(color);
+        }
         if (view.room.y<=0.) { fragColor = c; return; }
     }
     float thick = .03 * view.room.y;

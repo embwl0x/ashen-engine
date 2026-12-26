@@ -962,6 +962,7 @@ inline float studioHash(float3 p) {
     return fract((p.x + p.y)*p.z);
 }
 
+// BEGIN SKY
 // `span` is how far apart two pixels look on it. A mirror asks many times a pixel, so each of its
 // rays walks a few steps of its own through the cloud and together they see all of it.
 inline float3 studioSky(float3 rgb, float3 ray, float2 span, constant CoreView &view, bool mirrored = false) {
@@ -982,7 +983,7 @@ inline float3 studioSky(float3 rgb, float3 ray, float2 span, constant CoreView &
     if (view.weather.x <= 0) return rgb;
     if (view.room.w>0.f) {
         CoreAir cloud = coreCloud(view.eyeAndPlane.xyz,ray,80000.f,view,mirrored);
-        return pow(cloud.light+cloud.through*pow(rgb,2.2f),1.f/2.2f);
+        return pow(cloud.light+cloud.through*pow(rgb,float3(2.2f)),float3(1.f/2.2f));
     }
     if (ray.z < .005f) return rgb;
     float3 light = view.directionAndPower.xyz;
@@ -1023,6 +1024,7 @@ inline float3 studioSky(float3 rgb, float3 ray, float2 span, constant CoreView &
     return mix(rgb, rgb*trans + scatter, smoothstep(.005f,.14f,ray.z));
 }
 
+// END SKY
 // The `base` to give an unlit surface so that `y`, linear and up to 1, is the colour
 // on screen. It undoes the finishing curve, so the surface can match a picture exactly.
 inline float3 onScreen(float3 y, constant CoreView &view) {
