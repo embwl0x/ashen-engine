@@ -864,6 +864,9 @@ def heard(film):
                 own += footstep_cues(shot, s["from"]+s["seconds"])
             if s["impacts"]:
                 from .dynamics import impact_cues
+                look = film.draw(s, film.final)["look"]
+                plan, _ = resolve(dict(look, codec=film.codec), "render", film.size, film.wide, film.high, 1, film.fps/s["speed"])
+                shot.piece_detail = plan["internal"][1] if plan["geometry"] == "auto" else None
                 own += impact_cues(shot, s["from"]+s["seconds"])
         made = s["cues"]
         for c in own:

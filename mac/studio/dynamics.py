@@ -66,6 +66,12 @@ class Flight:
 
 class Drop:
     """Rigid translation against the top of a stationary box, with fixed orientation."""
+    broken = float("inf")
+
+    def fracture(self, at):
+        self.broken = at
+        self.hits = [h for h in self.hits if h["at"]<at]
+
     def __init__(self, item, mesh, support, path="drop", until=float("inf")):
         from .schema import Problem
         from .sculpt import rotate
@@ -138,6 +144,8 @@ class Drop:
                 (1-u)*self.slide.velocity,"slide" if t<self.settle else "rest")
 
     def report(self,t):
+        if t>=self.broken:
+            return dict(phase="broken",impacts=self.hits)
         p,v,phase = self.state(t)
         return dict(phase=phase,position_m=p.round(6).tolist(),velocity_m_s=v.round(6).tolist(),
                     mass_kg=self.mass,rest_s=round(self.settle,7),impacts=self.hits)
@@ -173,10 +181,14 @@ def impact_cues(shot,seconds):
     from .schema import Problem
     from .sound import heard
     contacts, hits = [], []
-    drops = shot.drops if hasattr(shot,"drops") else shot.contacts().drops        # a Python shot says what falls as it is built
-    if getattr(shot,"actions",None) or not hasattr(shot,"drops"):
+    if hasattr(shot,"drops"):
+        drops,actions = shot.drops,shot.actions
+    else:
+        stage = shot.contacts()        # a Python shot says what falls as it is built
+        drops,actions = stage.drops,stage.scene.actions
+    if actions:
         from .pieces import impacts
-        hits = impacts(shot,seconds)
+        hits = impacts(shot,seconds,actions)
     for name,drop in drops.items():
         for hit in drop.hits:
             if hit["at"]>=seconds:

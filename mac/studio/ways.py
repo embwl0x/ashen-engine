@@ -146,7 +146,11 @@ def lay(data, apart=()):
         out["tracks"][name], out["said"][name] = tracks[said], said
         out["split"][name] = [kind, key, *field.split(".", 1 if field.startswith("shapes.") else -1)]
 
-    def place(key, where, item, own, chain, many=1):
+    def place(key, where, item, own, chain, many=1, source=None, order=(), patch=None):
+        # Singling out a copy only starts a new event if it says so.
+        patch = patch or {}
+        if source is None or patch.keys() & {"build","break"}:
+            source = key
         if "except" in item and "copies" not in item:
             raise problem(where+".except", "This speaks of single copies. Give the object copies first")
         if "copies" in item:
@@ -180,13 +184,16 @@ def lay(data, apart=()):
                 one = merge(item, q)
                 validate(one, thing, there)
                 place(f"{key}.{name}", there, one, {**{f: s for f, s in shared.items() if not told(q, f)}, **single.get(name, {})},
-                      (*chain, (R[i:i+1], T[i:i+1])), many)
+                      (*chain, (R[i:i+1], T[i:i+1])), many, source, (*order,[i]), q)
             if not rest:
                 return
             own, chain, many = shared, (*chain, (R[rest], T[rest])), many*len(rest)
+            order = (*order,rest)
         if many > MOST:
             raise problem(where, f"The copies of a group and of its parts multiply. Use {MOST} or fewer in all")
         out["paths"][key] = where
+        if order:
+            out.setdefault("origins", {})[key] = source,order
         if "objects" not in item:
             out["objects"][key] = item
             if chain:
@@ -209,7 +216,8 @@ def lay(data, apart=()):
             else:
                 raise problem("$.tracks."+said, f"{key} is a group. Move it by "+", ".join(f"objects.{key}.{k}" for k in PLACED)+", or one of its parts: "+", ".join(item["objects"]))
         for part in sorted(item["objects"]):
-            place(f"{key}.{part}", f"{where}.objects.{part}", item["objects"][part], parts.get(part, {}), (*chain, key), many)
+            place(f"{key}.{part}", f"{where}.objects.{part}", item["objects"][part], parts.get(part, {}), (*chain, key),
+                  many, f"{source}.{part}", order, patch.get("objects",{}).get(part))
 
     owned = {}
     for name in tracks:

@@ -1,5 +1,6 @@
 """The two sides of the same cut. Keep the skin, close the wound and move the solid about its own middle."""
 from copy import copy
+from itertools import product
 
 import numpy as np
 from scipy.sparse import coo_matrix
@@ -118,10 +119,13 @@ def cut(tri, normal, at, glass, rough, rng, wrapped=False):
         finish[:,:,2:5] *= .68
     elif glass:
         finish[:,:,:3] = .35*finish[:,:,:3]+.65*np.array([.92,.97,1.])
-        finish[:,:,3:] = .63,.02,.26
+        finish[:,:,3:6] = .63,.02,.26
+        finish[:,:,6:] *= .35
     elif rough:
-        finish[:,:,:3] *= rng.uniform(.57,.78,(len(face),1,1))
-        finish[:,:,3:] = .89,.02,.65
+        shade = rng.uniform(.57,.78,(len(face),1,1))
+        finish[:,:,:3] *= shade
+        finish[:,:,3:6] = .89,.02,.65
+        finish[:,:,6:] *= shade
     other = face[:,::-1].copy()
     other[:,:,3:6] *= -1
     return (np.concatenate((tri[count==0],single[~small[i]],double[small[i]],last[small],face)),
@@ -150,7 +154,8 @@ def skin(one, matrix, rgb):
     elif hasattr(mesh,"surface"):
         finish = mesh.surface
     else:
-        finish = np.broadcast_to([*rgb,look.roughness,look.metallic,look.grain],(len(p),6))
+        # The last number says how much of the source colour survives on a cut.
+        finish = np.broadcast_to([*rgb,look.roughness,look.metallic,look.grain,1.],(len(p),7))
     v = np.column_stack((p,n,finish))
     return v[getattr(mesh,"corners",slice(None))].reshape(-1,3,v.shape[1])
 
@@ -171,8 +176,10 @@ def fragment(one, matrix, tri):
         if v.shape[1]>12:
             mesh.map_uv = v[:,12:].astype("f4").reshape(len(v),-1,2)
     else:
-        mesh.surface = np.ascontiguousarray(v[:,6:],"f4")
+        mesh.surface = np.ascontiguousarray(v[:,6:12],"f4")
         mesh.surface.flags.writeable = False
+        if v.shape[1]==13:
+            mesh.tint = v[:,12].astype("f4")
     return mesh
 
 
@@ -284,13 +291,17 @@ def times(build, breaks, path):
 def actions(data):
     groups = {}
     for key,item in data["objects"].items():
+        outer = None
         for name in [*(l for l in data.get("layout",{}).get(key,()) if isinstance(l,str)),key]:
             spec = item if name==key else data["groups"][name]
             if "build" in spec or "break" in spec:
                 where = data.get("paths",{}).get(name,"$.objects."+name)
+                if outer:
+                    raise Problem(where,f"{outer} builds or breaks the whole group, so leave build and break off its parts")
+                outer = data.get("origins",{}).get(name,(name,))[0]
                 if item["shape"] in ("person","figure","place","sparks","spray","reeds","dust","smoke","pool","picture","sculpture"):
                     raise Problem(where,"Give break or build a solid shape, text, or a closed model")
-                groups.setdefault(name,([],times(spec.get("build"),spec.get("break"),where)))[0].append(key)
+                groups.setdefault(outer,([],times(spec.get("build"),spec.get("break"),where)))[0].append(key)
     return groups
 
 
@@ -301,7 +312,7 @@ def matrices(one):
 
 
 class Pieces:
-    def __init__(self, objects, breaking, hit, rng):
+    def __init__(self, objects, breaking, hit, rng, origins):
         from .scene import corners
         self.objects,self.matrices = objects,[matrices(o) for o in objects]
         self.pieces,self.glass = [],None
@@ -314,6 +325,11 @@ class Pieces:
         if not units:
             raise Problem("pieces","Give a solid or at least one copy at the event time")
         box = np.array(boxes)
+        # A lens may single out one copy. Cut and throw them in the original order.
+        if origins:
+            ranks = [(name,number) for name,order in origins for number in product(*order)]
+            order = sorted(range(len(units)),key=ranks.__getitem__)
+            units,box = [units[i] for i in order],box[order]
         low,high = box.min((0,1)),box.max((0,1))
         self.hit = np.asarray(hit) if hit is not None else (low+high)/2
         self.span = max(1e-9,np.linalg.norm(high-low))
@@ -378,7 +394,7 @@ class Pieces:
         for piece in divide(parts,count,breaking,rng,wrapped):
             store(piece)
 
-    def cracks(self,scene,t):
+    def cracks(self,scene,t,pane):
         """Before a pane opens, let light catch the rims of its future shards, outwards from the hit."""
         from .scene import Surface
         normal = self.glass
@@ -403,9 +419,13 @@ class Pieces:
             n = np.where(((a-self.hit) @ normal>0)[:,None],normal,-normal)
             w = unit(np.cross(n,b-a))*width[seen,None]
             p = np.stack((a-w,a+w,b),1)+.0002*self.span*n[:,None]
-            scene.add(Mesh(p.reshape(-1,3),np.repeat(n,3,0)),Surface("#a3daea",.23,.54,emission=.3),casts_shadow=False)
+            lines = scene.add(Mesh(p.reshape(-1,3),np.repeat(n,3,0)),Surface("#a3daea",.23,.54,emission=.3),casts_shadow=False)
+            old = self.matrices[0][0]
+            lines.transform = pane.transform @ np.linalg.inv(old[:,:3])
+            lines.position = pane.position-lines.transform @ old[:,3]
+            lines.owner = pane.owner
 
-    def prepare(self, schedule, floor, rng):
+    def prepare(self, schedule, floor, rng, previous, dt):
         start,seats,at,_ = schedule
         low,high = np.array([p.min(0) for p in self.pieces]),np.array([p.max(0) for p in self.pieces])
         for parts in self.draw:
@@ -430,16 +450,19 @@ class Pieces:
         r = np.linalg.norm(d,axis=1)/self.span
         near = np.exp(-r/.28)
         self.floor = floor
+        # A millimetre chip would hop right out of the picture on a full-sized bounce.
+        self.scale = min(1.,np.sqrt(self.span/.15))
         if self.glass is not None:
-            self.when = at+(r-r.min())/11.5
+            self.when = at+(r-r.min())*self.scale/11.5
             self.vel = self.glass*((.45+2.45*near)*rng.uniform(.8,1.25,n))[:,None]+unit(d)*((.22+1.35*near)*rng.uniform(.75,1.25,n))[:,None]
             self.vel[:,2] += .15*near
+            self.vel *= self.scale
             self.floor = floor+np.arange(n)*self.span*.000006
             self.axis = unit(np.cross(self.glass,unit(d))+rng.normal(0,.48,c.shape))
             self.speed = (2.6+7.5*near)*rng.uniform(.7,1.35,n)
             self.gravity = 9.81
         else:
-            self.when = at+(r-r.min())*.32
+            self.when = at+(r-r.min())*.32*self.scale
             size = self.span
             self.gravity = max(12.,size*5.3)
             power = np.sqrt(size*self.gravity)*.32
@@ -450,6 +473,17 @@ class Pieces:
                 middle = (high.max(0)+low.min(0))*.5
                 self.vel[:,:2] += unit(c[:,:2]-middle[:2])*(.57*power)
             self.speed = rng.uniform(1.8,5.6,n)
+        self.speed /= self.scale
+        # Carry each centre along at the velocity it had just before the blow, even inside a turning group.
+        self.at,self.carry = at,np.zeros_like(c)
+        for parts,ms,old in zip(self.draw,self.matrices,previous):
+            if not parts or ms.shape!=old.shape or np.array_equal(ms,old):
+                continue
+            i,k = np.array([q[:2] for q in parts]).T
+            local = np.linalg.solve(ms[k,:,:3],(c[i]-ms[k,:,3])[:,:,None])
+            delta = ms[k]-old[k]
+            self.carry[i] = ((delta[:,:,:3] @ local)[:,:,0]+delta[:,:,3])/dt
+        self.vel += self.carry
         # Find the first contact with the ground on the falling part of the arc.
         self.hulls,faces = [],[]
         for p,m in zip(self.pieces,c):
@@ -466,10 +500,11 @@ class Pieces:
             self.hulls.append(p)
         vz = self.vel[:,2]
         a = np.maximum(0,vz/self.gravity)
-        b = a+np.sqrt(np.maximum(0,2*(c[:,2]-floor)/self.gravity)+a*a)
+        height = c[:,2]+self.carry[:,2]*(self.when-at)
+        b = a+np.sqrt(np.maximum(0,2*(height-floor)/self.gravity)+a*a)
         for _ in range(14):
             t = (a+b)*.5
-            z = c[:,2]+vz*t-.5*self.gravity*t*t
+            z = height+vz*t-.5*self.gravity*t*t
             up = z>self.bottom(turns(self.axis,t*self.speed))
             a,b = np.where(up,t,a),np.where(up,b,t)
         self.land = self.when+b
@@ -481,7 +516,7 @@ class Pieces:
             else:
                 score = area*(1.1-normals @ M[2])**4
                 rest.append(normals[score.argmax()])
-        self.hop = np.clip((self.gravity*b-vz)*.32/self.gravity,.13,.26)
+        self.hop = np.clip((self.gravity*b-vz)*.32/self.gravity,.13*self.scale,.26*self.scale)
         down = (turns(self.axis,(b+.5*self.hop)*self.speed) @ unit(np.array(rest))[:,:,None])[:,:,0]
         self.tip = unit(np.cross(down,[0,0,-1]))
         self.angle = np.arccos(np.clip(-down[:,2],-1,1))
@@ -507,10 +542,11 @@ class Pieces:
         u = np.minimum(1,after/self.hop)
         spin = fly+self.hop*u*(1-.5*u)
         M = turns(self.tip,self.angle*u*u*(3-2*u)) @ turns(self.axis,self.speed*spin)
-        shift = self.vel*(fly+.095*(1-np.exp(-6*after)))[:,None]
+        drift = self.carry*(np.minimum(t,self.when)-self.at)[:,None]
+        shift = drift+self.vel*(fly+.095*self.scale*(1-np.exp(-6*after/self.scale)))[:,None]
         base = self.bottom(M)-self.center[:,2]
         shift[:,2] = np.where(after>0,base+.5*self.gravity*self.hop**2*u*(1-u),
-                              np.maximum(base,self.vel[:,2]*fly-.5*self.gravity*fly**2))
+                              np.maximum(base,drift[:,2]+self.vel[:,2]*fly-.5*self.gravity*fly**2))
         return shift,M
 
     def place(self,scene,indices,building,camera):
@@ -524,13 +560,28 @@ class Pieces:
             m[:,:,3] += self.center[i]+shift[i]-(R[i] @ self.center[i,:,None])[:,:,0]
             # Intact copies stay in one draw. Cut copies keep their own finish and shader data.
             crowd = hasattr(o,"records")
+            live = scene.objects[idx]
             if crowd:
                 normals = R[i] @ o.records[k,12:24].reshape(-1,3,4)[:,:,:3]
+                if live.count!=o.count:
+                    live = o
+            old,new = o.material,live.material
+            finish = lambda m: (m.roughness,m.metallic,m.grain)
+            changed = finish(old)!=finish(new)
+            tint = np.subtract(live.records[:,24:27],o.records[:,24:27]) if crowd else np.subtract(new.linear_rgb(),old.linear_rgb())
+            painted = changed or tint.any()
             batches = [slice(None)] if crowd and parts[0][2] is None else [slice(q,q+1) for q in range(len(k))]
             placed,whole = [],[]
             for rows in batches:
                 mesh = parts[rows.start or 0][2] or o.mesh
-                one = o.subset(k[rows]) if crowd else copy(o)
+                one = live.subset(k[rows]) if crowd else copy(live)
+                if painted and hasattr(mesh,"tint"):
+                    mesh = copy(mesh)
+                    mesh.surface = mesh.surface.copy()
+                    mesh.surface[:,:3] += mesh.tint[:,None]*(tint[k[rows]] if crowd else tint)
+                    if changed:
+                        mesh.surface[mesh.tint==1,3:] = finish(new)
+                    mesh.surface.flags.writeable = False
                 M = m[rows]
                 one.mesh = mesh
                 one.transform,one.position = M[0,:,:3],M[0,:,3]
@@ -562,26 +613,37 @@ def prepare(shot,key,schedule,building):
         # A Python shot may compute the point of impact from a moving prop. Read it at the blow.
         indices,(start,seats,at,hit) = scene.actions[key]
         objects = [scene.objects[i] for i in indices]
+        layout = shot.data.get("origins",{})
+        origins = [layout.get(o.owner,(o.owner,())) for o in objects] if layout else []
+        split = {name for o,(name,_) in zip(objects,origins) if name!=o.owner}
         if token[-1]:
             from .surfaces import Refinement
             detail = Refinement(shot.data,token[-1])
             detail.levels.clear()          # keep copies in their original order
             if not building:
                 for o in objects:          # keep a pane flat and the cuts through crowds small
-                    o.in_pieces = hasattr(o,"records") or o.material.transmission>.2
+                    o.in_pieces = hasattr(o,"records") or o.material.transmission>.2 or layout.get(o.owner,(None,))[0] in split
             detail.apply(scene,getattr(shot,"meshes",()))
         rng = np.random.default_rng(735)
-        plan = Pieces(objects,not building,hit,rng)
+        plan = Pieces(objects,not building,hit,rng,origins if split else None)
         low = np.min([p.min(0) for p in plan.pieces],0)
         high = np.max([p.max(0) for p in plan.pieces],0)
         floor = min(0.,low[2])
+        # A support that has just broken, or has yet to arrive, cannot catch these pieces.
+        absent = {i for group,(_,ends,blow,_) in scene.actions.values()
+                  if (ends and time<ends[-1]) or (blow is not None and time>=blow) for i in group}
         for i,o in enumerate(scene.objects):
-            if i not in indices and not hasattr(o,"records"):
+            if i not in absent and i not in indices and not hasattr(o,"records"):
                 p = corners(o.mesh) @ o.transform.T+o.position
                 a,b = p.min(0),p.max(0)
                 if b[2]<=low[2]+1e-5 and (b[:2]>=low[:2]).all() and (a[:2]<=high[:2]).all():
                     floor = max(floor,b[2])
-        plan.prepare((start,seats if building else [],at,hit),floor,rng)
+        previous,dt = [],min(time,1/240)
+        if not building and dt>0:
+            before,_ = shot.frame(time-dt,raw=True)
+            if key in before.actions:
+                previous = [matrices(before.objects[i]) for i in before.actions[key][0]]
+        plan.prepare((start,seats if building else [],at,hit),floor,rng,previous,dt)
         shot.pieces[token] = plan
     return shot.pieces[token]
 
@@ -593,15 +655,14 @@ def apply(shot,scene,camera):
         if building or at is not None and scene.surface_time>=at:
             prepare(shot,key,schedule,building).place(scene,indices,building,camera)
         elif at is not None and at-scene.surface_time<.14 and len(indices)==1 and scene.objects[indices[0]].material.transmission>.2:
-            prepare(shot,key,schedule,False).cracks(scene,scene.surface_time-at)
+            prepare(shot,key,schedule,False).cracks(scene,scene.surface_time-at,scene.objects[indices[0]])
 
 
-def impacts(shot,seconds):
+def impacts(shot,seconds,actions):
     """One thump per wave, a little scatter of lighter hits as fragments land."""
     from .sound import Made
-    scene,_ = shot.frame(0,raw=True)
     out = []
-    for key,(_,schedule) in scene.actions.items():
+    for key,(_,schedule) in actions.items():
         start,seats,at,_ = schedule
         for building in (True,False):
             if not (seats if building else at is not None and at<seconds):

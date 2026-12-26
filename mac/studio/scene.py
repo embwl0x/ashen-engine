@@ -299,6 +299,10 @@ class Shot:
         if any("build" in v or "break" in v for group in ("objects","groups") for v in data.get(group,{}).values()):
             from .pieces import actions
             self.actions = actions(data)
+            for names,(_,_,at,_) in self.actions.values():
+                if at is not None:
+                    for name in self.drops.keys() & names:
+                        self.drops[name].fracture(at)
         self.static = (not self.cities and not self.actions and not self.drops and not moving and all(item["shape"] not in ("person","figure","sparks",*dynamics.SHAPES[1:]) and not str(item.get("picture","")).lower().endswith(MOVIES)
                        for item in data["objects"].values()) and not any(
                        key.startswith(("objects.","groups.","materials.","light.direction","lamps.")) for key in data.get("tracks",{})))
@@ -380,6 +384,8 @@ class Shot:
         if self.actions:
             from .pieces import apply
             owners = [*self.meshes, *(o.owner for o in scene.objects[len(self.meshes):])]
+            for o,name in zip(scene.objects,owners):
+                o.owner = name
             scene.actions = {k:([i for i,name in enumerate(owners) if name in keys],spec) for k,(keys,spec) in self.actions.items()}
             if not raw:
                 apply(self,scene,self.lens(camera))
