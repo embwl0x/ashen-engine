@@ -390,7 +390,7 @@ class Crowd:
             mesh = poses[int(j)%len(poses)]
             act = getattr(poses[0],"awake",None)
             k = pick[0]
-            spin = rotate(tilt[k],0,look[k]) if act and phase is not None and (look[k] or tilt[k]) else None
+            spin = rotate(tilt[k],0,look[k]) if act and not poses[0].reading and phase is not None and (look[k] or tilt[k]) else None
             p,n = mesh.positions,mesh.normals
             if u>1e-6 or act:
                 b = poses[(int(j)+1)%len(poses)]

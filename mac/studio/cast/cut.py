@@ -104,15 +104,14 @@ def tailor(w,b,j,head,names):
     tops = [q for q in wear if "length" in q and "span" not in q and "panels" not in q]
     sides = [(d,"_"+k) for d,k in ((1,"l"),(-1,"r"))]
     z = points[:,2]
-    show = (core&(z>top-5*scale)&(abs(points[:,0])<.50*np.ptp(points[b.ring,0])))|fingers
-    show[b.ring] = True
+    show = fingers.copy()
     for d,suffix in sides:
         arm,elbow,wrist = (at[k+suffix] for k in ("upperarm","lowerarm","hand"))
         reach = np.linalg.norm(elbow-arm)+np.linalg.norm(wrist-elbow)
         sleeve = max([0]+[q.get("sleeve",56) for q in tops if q.get("top",140)>=135])
         along = np.where(main=="upperarm"+suffix,np.linalg.norm(points-arm,axis=1),reach-np.linalg.norm(points-wrist,axis=1))
         side = points[:,0]*d>0
-        show |= side&arms&(along>reach*sleeve/56-5*scale)
+        show |= side&arms&(along>reach*sleeve/56-2*scale)
         ankle = at["foot"+suffix][2]
         hem = min([waist]+[waist-(waist-ankle)*q["legs"]/85 for q in pants]+[top+(q.get("top",140)-140-q["length"])*scale for q in tops])
         show |= side&leg&(z<hem+6*scale)&(z>scale*(shoes["shoe"]-2))
@@ -121,8 +120,7 @@ def tailor(w,b,j,head,names):
         if shoes["shoe"] and not shoes.get("opening"): show &= ~(side&(z<ankle-scale))
     # Trim the underlayer before baking, leaving a turn-under inside each cuff.
     t = b.triangles[show[b.triangles].any(1)]
-    if any(q.get("sleeve",56)>0 for q in tops):
-        t = t[~((z[t].max(1)>shoulder-8*scale)&(abs(points[t,0]).max(1)>.55*np.ptp(points[b.ring,0])))]
+    if sleeve: t = t[z[t].max(1)<shoulder-min(6,sleeve*.31)*scale]
     ids,t = np.unique(t,return_inverse=True)
     rgb = np.tile(pigment(skin["color"]),(len(ids),1))
     k = np.full(len(ids),-9.)
@@ -239,6 +237,7 @@ def tailor(w,b,j,head,names):
         return pool,cKDTree(points[pool])
     trunk = bind = surface(core|leg)
     seams = {}
+    throat,screen = [],[]
     for layer,q in enumerate(tops):
         start = top+(q.get("top",140)-140)*scale
         length = q["length"]*scale
@@ -247,6 +246,17 @@ def tailor(w,b,j,head,names):
         p,a,drop = wrap(q,"body",path,core|(leg&(z>hip-8*scale)),length,layer,count,gap)
         if q.get("top",140)>=135:
             p[:,:,2] -= (1-drop)**12*q.get("neck",3)*np.maximum(0,np.cos(a))**2*scale
+            if not throat:
+                # Continue the skin into the shirt, following even a low neckline.
+                a0 = np.linspace(0,2*np.pi,count,endpoint=False)
+                r = np.ptp(points[b.ring,0])*.5
+                u = np.linspace(0,1,7)[:,None]
+                base = xyz(0,neck[1],top-q.get("neck",3)*np.maximum(0,np.cos(a0))**2*scale)
+                line = base+xyz(np.sin(a0),-np.cos(a0),0)*r*(1.04-.15*u[:,:,None])
+                line[:,:,2] += (1-u)*(-1.6*scale)+u*(neck[2]-base[:,2]-.32*r*np.cos(a0))
+                throat.extend(size+6*count+np.arange(count))
+                corners = indices(7,count+1)
+                add(line,corners//(count+1)*count+corners%(count+1)%count,skin["color"],None,-9)
             seams[id(q)] = p,size
         make(q,p,a,drop,"body",not gap)
         c = q.get("color","color")
@@ -386,26 +396,26 @@ def tailor(w,b,j,head,names):
     def portrait(p,t,c,bone,k,uv=None,n=None):
         p = (p-[0,0,human.EYES])*reach+home
         if size==start:
-            # The scan ends in a wide bust. Gather its boundary to the measured throat.
-            e = np.concatenate([t[:,[i,i-2]] for i in range(3)])
-            edge,num = np.unique(np.sort(e,axis=1)@[len(p),1],return_counts=True)
-            rim = np.unique(edge[num==1,None]//[len(p),1]%len(p))
-            rim = rim[p[rim,2]<home[2]-11*reach]
-            a = np.arctan2(p[:,0],neck[1]-p[:,1])
-            rim = rim[np.argsort(a[rim])]
-            target = points[b.ring]
-            theta = np.arctan2(target[:,0],neck[1]-target[:,1])
-            ring = np.stack([np.interp(a,theta,col,period=2*np.pi) for col in target.T],1)
-            mix = around(home[2]-p[:,2],13*reach,5*reach)
-            mix[rim] = 1
-            p += mix[:,None]*(ring+[0,0,.45]-p)
-            if len(rim):
-                _,bridge,normal = b.join(p[rim]*.01)
-                tri.append(np.r_[np.searchsorted(ids,np.arange(len(points))),start+rim][bridge[len(b.triangles):]].ravel())
-                rows[0][np.searchsorted(ids,b.ring),3:6] = normal[b.ring]
-                if n is None: n = clay.normals(p,t)
-                n = n.copy()
-                n[rim] = normal[len(points):]
+            # Cut below the jaw, higher at the nape. Keep face indices for speech.
+            h = (p[:,2]-home[2]-.32*(p[:,1]-home[1]))/reach
+            keep = h > -11.8
+            t = t[keep[t].all(1)]
+            # Walk the actual boundary. A concave rim can double back in angle.
+            edge = np.vstack([t[:,[i,i-2]] for i in range(3)])
+            edge = edge[h[edge].min(1)<-8]
+            _,index,num = np.unique(np.sort(edge,axis=1)@[len(p),1],return_index=True,return_counts=True)
+            path = dict(edge[index[num==1]])
+            if path and throat:
+                rim = [min(path,key=h.__getitem__)]
+                while (v:=path.pop(rim[-1],rim[0]))!=rim[0]: rim.append(v)
+                rim = np.array(rim)
+                lower = np.array(throat[::-1])
+                from ..body import seam
+                both = np.r_[lower,start+rim]
+                bridge = both[seam(np.vstack((line[-1,::-1],p[rim])),np.arange(count),count+np.arange(len(rim)))]
+                tri.append(bridge.ravel())
+                throat.extend(start+rim)
+                c += (pigment(skin["color"])-c)*around(-h,10,3)[:,None]
         add(p,t,c,skull,k,uv,n)
     play = face(w,m,head,portrait)
     hair = comb(w,m,head,portrait)
@@ -499,6 +509,7 @@ def tailor(w,b,j,head,names):
                 factor = np.asarray(q.get("scale",1))
                 if np.any(factor<=0): raise Problem("who.wear.scale","Use a positive scale, such as 0.3")
                 p = attach(part.positions*factor*100)
+                if q.get("reading"): screen.extend(range(size,size+len(p)))
                 add(p,getattr(part,"corners",np.arange(len(p))),q.get("color","accent"),bone,-6,n=None if "grip" in q else norm(part.normals/factor)@R)
         if bone==skull: portrait_end = size
     v = np.vstack(rows).astype("f4")
@@ -510,7 +521,7 @@ def tailor(w,b,j,head,names):
     else:
         v[bare,12] = -1
         v[v[:,12]==-10,12] = -4.22
-    return v,np.concatenate(tri).astype("u4"),panels,hair,play,np.r_[(home-[0,0,human.EYES*reach])*.01,reach,start,portrait_end],ids
+    return v,np.concatenate(tri).astype("u4"),panels,hair,play,np.r_[(home-[0,0,human.EYES*reach])*.01,reach,start,portrait_end],ids,throat,screen
 
 
 def sample(p,offset,y,x):
