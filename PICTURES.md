@@ -160,6 +160,23 @@ Where many pictures meet, no two agree on every strand and seam. Once the figure
 
 There are two rounds of three views. The second is drawn over the first, so front, sides and back show the same seams. Each view counts only at the heights it was asked for and never on the face. Leave one out with `null` if you like the figure better without it.
 
+### Give what they carry a shape of its own
+
+A pouch, a holster, a sword or a radio that hangs on a body swells the hip or the back in the outlines, and the figure wears it like a print. Mark its face in two or three pictures and it becomes a solid thing with sides and edges. The body under it is as slim as it is, and each is painted by the picture that shows it best.
+
+```bash
+./run.sh agent bring FOLDER --set '{"worn": [{"name": "pouch", "deep": 3, "seen": {"right-90.jpg": [[420, 574], [472, 579], [464, 644], [417, 639]], "right-45.jpg": [[327, 575], [362, 578], [349, 640], [318, 636]]}}]}'
+```
+
+| Field | What it is |
+| --- | --- |
+| `seen` | The corners of its face in each picture, in pixels of the picture kept in `takes/figures/NAME/around`, clockwise from the top left as you look at it. Four corners make a box. More make any flat outline, with the same corners in the same order in every picture. |
+| `deep` | How thick it is in centimetres, 2.5 if you leave it out |
+| `faces` | The side it looks to in degrees, 0 to the front, 90 to their right and -90 to their left. Give it when the pictures disagree and it stands off the body. |
+| `on` | The name of a thing before it that it sits on, such as a flap on a pouch or a pouch on a holster |
+
+Mark it in every picture that shows its face, from the front half and from beside at least. The same name again changes a row, and `{"name": "pouch", "seen": null}` takes it away. It moves with the part of the body it hangs on.
+
 | Need | Do |
 | --- | --- |
 | At least | 4 sides. 8 is a good start and 40 the most, views drawn over not counted. |

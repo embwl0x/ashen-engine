@@ -2801,7 +2801,7 @@ inline float2 coreReached(depth2d<float,access::read> depth, constant CoreView &
                 if (!over(r)) { in = r; continue; }
                 float out = r;
                 for (int s=0; s<4; ++s) { const float mid = .5f*(in+out); if (over(mid)) out = mid; else in = mid; }
-                best[side_] = min(best[side_],max(0.f,.5f*(in+out)-.5f)*dot_); break;
+                best[side_] = min(best[side_],.5f*(in+out)*dot_); break;
             }
         }
     }

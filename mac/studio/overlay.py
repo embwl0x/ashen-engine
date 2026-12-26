@@ -12,7 +12,7 @@ from PIL import Image, ImageDraw, ImageOps
 from scipy.ndimage import binary_erosion, distance_transform_edt, gaussian_filter, label, map_coordinates, maximum_filter, minimum_filter
 from scipy.spatial import cKDTree
 
-from .around import POOL, REACH, STEPS, notice
+from .around import POOL, REACH, STEPS, brim, notice
 from .match import View
 from .schema import Problem
 from .shared import font, whole
@@ -115,7 +115,7 @@ class Laid:
                 if a in words and (far := float(np.linalg.norm(e.mean(0)))) > LEAST["marks"]: q = m[PART == i].mean(0); x, y = e.mean(0).tolist(); out.append(dict(kind="marks", picture=n, place=words[a], size=9., off=far, sign=1., way=" and ".join([f"{abs(y):.1f} cm too {'low' if y > 0 else 'high'}"]*(abs(y) > .12)+[f"{abs(x):.1f} cm too far {'right' if x > 0 else 'left'} in the picture"]*(abs(x) > .12)), near=[int(q[0]), int(q[1]), int(14*s)]))
         return out, float(np.mean(off)) if off else None
 
-    def lit(self, rounds=2):
+    def lit(self, rounds=5):
         """The light along its outline, put right by what is seen: drawn, held against the pictures step by step in from the edge, and corrected. The new table, or None where nothing glows or it was right."""
         from .figures import load
         made = load(self.name)
@@ -124,7 +124,7 @@ class Laid:
         level = [n for n in self.names if not n.startswith("over-") and abs(self.views[n].turn[1][2]) < .3]; some = [[n for n in level if (n in self.close) == near] for near in (True, False)]; some = [[q[i] for i in np.unique(np.linspace(0, len(q)-1, min(4, len(q))).round().astype(int))] for q in some]
         def along(n, im, on):
             """What a picture shows at every step in from an outline."""
-            deep = (STEPS-1)*np.sqrt(distance_transform_edt(on)/np.exp(self.views[n].v[3])/REACH); c = light(im/255.); out = np.full((STEPS, 3), np.nan)
+            deep = (STEPS-1)*np.sqrt(np.maximum(brim(im/255., on, np.exp(self.views[n].v[3])), 0)/REACH); on = deep > 0; c = light(im/255.); out = np.full((STEPS, 3), np.nan)
             for k in range(1, STEPS):
                 m = on & (np.abs(deep-k) < .5)
                 if m.sum() > 300: out[k] = np.median(c[m], 0)
@@ -139,7 +139,7 @@ class Laid:
             for near, tables in ((0, (2,)), (1, (1, 0))):              # a head is mostly skin and hair, a body mostly cloth
                 if not off[near]: continue
                 add = np.stack([np.nan_to_num(np.nanmean([bare(np.clip(q[i], 0, .97)) for q in off[near]], 0)) if np.isfinite([q[i] for q in off[near]]).any() else np.zeros((STEPS, 3)) for i in (0, 1)]); add = add[0]-add[1]; add -= add[-1]*np.linspace(0, 1, STEPS)[:, None]**2; add[0] = add[1]
-                for j in tables: now[j, :, :3] = np.maximum(0, now[j, :, :3]+.8*add)
+                for j in tables: t = gaussian_filter(np.maximum(0, now[j, :, :3]+.8*add), (.5, 0), mode="nearest"); top = int(t.sum(1)[:5].argmax()); q = t[top:]; t[top:] = .5*(np.minimum.accumulate(q)+np.maximum.accumulate(q[::-1])[::-1]); now[j, :, :3] = t      # light only ever fades on its way in
         made.coat.even = self.figure.coat.even = np.concatenate((even[:-3*STEPS], best[1].reshape(-1, 4))).astype(even.dtype); return None if best[1] is first else made.coat.even
 
     def rimmed(self, rounds=2):
@@ -153,11 +153,11 @@ class Laid:
         for r in range(rounds):
             seen = self.drawn(names)
             def told(a):
-                v = self.views[a]; s = np.exp(v.v[3]); g, b = seen[a]; H = max(1, int(.1*s)); mine, his = (distance_transform_edt(m)[::H, ::H]/s for m in (self.own[a], b)); rim = (np.minimum(mine, his) > .12) & (np.maximum(mine, his) < 1.4) & (np.abs(mine-his) < .5); q, g, o = (bare(light(c[::H, ::H]/255.)) for c in (self.picture(a), g, plain[a][0])); want, has = (gaussian_filter(np.where(rim, np.maximum(c-o, 0).sum(2), 0), .5*s/H) for c in (q, g)); u = v(p); square = -(n @ v.turn[1]); d = (p-v.mid) @ v.turn[1]; h, w = self.own[a].shape; i = np.flatnonzero((square > -.1) & (square < .85) & (u > 1).all(1) & (u < [w-2, h-2]).all(1)); c = max(1., .4*s); cell = (u[i]/c).astype(int); wide = int(w/c)+1; cell = cell[:, 1]*wide+cell[:, 0]; front = np.full(wide*(int(h/c)+1), 1e9); np.minimum.at(front, cell, d[i]); i = i[d[i] < front[cell]+1.5]; at_ = [u[i, 1]/H-.5, u[i, 0]/H-.5]; return i, *(map_coordinates(m, at_, order=1, mode="nearest") for m in (want, has))
+                v = self.views[a]; s = np.exp(v.v[3]); g, b = seen[a]; H = max(1, int(.1*s)); mine, his = (brim(c/255., m, s)[::H, ::H] for c, m in ((self.picture(a), self.own[a]), (g, b))); rim = (np.minimum(mine, his) > .12) & (np.maximum(mine, his) < 1.4) & (np.abs(mine-his) < .5); q, g, o = (bare(light(c[::H, ::H]/255.)) for c in (self.picture(a), g, plain[a][0])); want, has = (gaussian_filter(np.where(rim, np.maximum(c-o, 0).sum(2), 0), .5*s/H) for c in (q, g)); u = v(p); square = -(n @ v.turn[1]); d = (p-v.mid) @ v.turn[1]; h, w = self.own[a].shape; i = np.flatnonzero((square > -.1) & (square < .85) & (u > 1).all(1) & (u < [w-2, h-2]).all(1)); c = max(1., .4*s); cell = (u[i]/c).astype(int); wide = int(w/c)+1; cell = cell[:, 1]*wide+cell[:, 0]; front = np.full(wide*(int(h/c)+1), 1e9); np.minimum.at(front, cell, d[i]); i = i[d[i] < front[cell]+1.5]; at_ = [u[i, 1]/H-.5, u[i, 0]/H-.5]; return i, *(map_coordinates(m, at_, order=1, mode="nearest") for m in (want, has))
             up, down = np.zeros(len(p), "f4"), np.zeros(len(p), "f4")
             for i, a, b in POOL.map(told, names): up[i] += a; down[i] += b
             a, b = up[some], down[some]; tree_ = cKDTree(np.c_[p[some], 1.5*n[some]]); d, j = tree_.query(np.c_[p[some], 1.5*n[some]], 48, workers=-1); w = np.exp(-(d/1.2)**2)
-            step = np.log2(((a[j]*w).sum(1)+.02)/((b[j]*w).sum(1)+.02)); w = np.exp(-(far/.6)**2)+1e-6; much = np.clip(much+((step[at]*w).sum(1)/w.sum(1)), -2, 2.5); own[..., 3] = np.round(32*much)[:, None]
+            step = np.log2(((a[j]*w).sum(1)+.02)/((b[j]*w).sum(1)+.02)); w = np.exp(-(far/.6)**2)+1e-6; much = np.clip(much+((step[at]*w).sum(1)/w.sum(1)), -2, 1.25); own[..., 3] = np.round(32*much)[:, None]
         return own[..., 3].copy()
 
     def relit(self, rounds=3):

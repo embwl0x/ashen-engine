@@ -67,13 +67,13 @@ def found(pictures, views, face, inside, tell=lambda *a: None, most=3):
     off = np.abs(span(x)[np.abs(A) < .3]).mean(); tell("knobs", (len(x)-HEAD)//KNOB, "off", round(float(off), 2), "cost", round(float(cost/first), 2)); return shapes(x)
 
 
-def freed(field, some, face, pictures, views, slack=.5):
+def freed(field, some, face, pictures, views, slack=.15):
     """Take away what lies between a head and what stands on it, and leave each knob whole."""
     head, *knobs = some; close = [k for k in pictures if pictures[k].close]; lines = {k: outline(pictures[k], views[k], CURLS) for k in close}; brow = face[:, 2].max()
     def past(k, p): q = pictures[k]; u = q.on(views[k](p)); ok = ((u > 2) & (u < [q.wide-3, q.tall-3])).all(1); return np.where(ok, map_coordinates(lines[k], [u[:, 1]-.5, u[:, 0]-.5], order=1, mode='nearest'), -9)
     for grid, F in (field.body, *([field.top] if field.top else [])):
         i = np.flatnonzero((np.abs(F.ravel()) < 9) & (grid.at[:, 2] > face[:, 2].mean())); p = grid.at[i]
         if not len(i): continue
-        h, k = outside(head, p)-slack, np.min([outside(b, p) for b in knobs], 0); r = 1.2; t = np.clip(.5+.5*(h-k)/r, 0, 1); both = h+(k-h)*t-r*t*(1-t)*.5      # hair runs into a knob, it does not end at one
+        h, k = outside(head, p)-slack, np.min([outside(b, p) for b in knobs], 0); r = .6; t = np.clip(.5+.5*(h-k)/r, 0, 1); both = h+(k-h)*t-r*t*(1-t)*.5      # hair runs into a knob, it does not end at one
         other = grid.sample(F, p*[-1, 1, 1]+[2*head[0], 0, 0])-.3; both = np.maximum(both, np.where(k > .3, other, both))      # below a knob loose ends hang before the head, and its other half says how wide it is there
         near = 1-smooth(5, 9, k); much = smooth(4, 7, cKDTree(face).query(p)[0])*smooth(face[:, 2].mean(), face[:, 2].mean()+4, p[:, 2]); f = F.ravel()[i]; bare = np.sort(np.stack([past(k, p) for k in close]), 0)[-2]-.15; bare = np.where(bare > -.5, np.minimum(bare, 3), -9); bare = f+smooth(brow-2, brow+1, p[:, 2])*np.maximum(bare-f, 0); new = np.maximum(f, both); new = np.where(k < 1, np.minimum(new, np.maximum(k, -3)+.2), new); add = np.zeros(F.size, "f4"); new = f+near*(new-f); add[i] = much*(np.maximum(new, np.where(k < 1, new, bare))-f); F += gaussian_filter(add.reshape(F.shape), .25/grid.h)
