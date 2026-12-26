@@ -315,7 +315,7 @@ class Pieces:
     def __init__(self, objects, breaking, hit, rng, origins):
         from .scene import corners
         self.objects,self.matrices = objects,[matrices(o) for o in objects]
-        self.pieces,self.glass = [],None
+        self.pieces,self.glass,self.bounds = [],None,[]
         self.draw = [[] for _ in objects]
         boxes, units = [],[]
         for j,(o,ms) in enumerate(zip(objects,self.matrices)):
@@ -340,6 +340,8 @@ class Pieces:
                 mesh = None if tri is None else fragment(objects[j],self.matrices[j][k],tri)
                 self.draw[j].append((len(self.pieces),k,mesh))
                 points.append(box[i] if tri is None else tri[:,:,:3].reshape(-1,3))
+                if a is None: a,b = box[i].min(0),box[i].max(0)
+                self.bounds.append((len(self.pieces),objects[j].owner,a,b))
             self.pieces.append(np.vstack(points))
         # Assemble authored parts whole. A long row can stand for thousands of very fine meshes.
         from .sculpt import triangle_count

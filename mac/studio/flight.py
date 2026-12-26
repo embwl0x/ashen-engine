@@ -60,6 +60,10 @@ def blocks(mesh):
     wide = slab | ((high-low).max(1)>6)
     group[wide] = (np.flatnonzero(wide)//6+len(q))[:,None]
     group[house] = cKDTree(lots).query(mid[house,:2])[1][:,None]-len(q)
+    return grouped(low,high,group)
+
+
+def grouped(low,high,group):
     _,order = np.unique(group,axis=0,return_inverse=True)
     order = order.ravel()
     i = order.argsort()
@@ -67,13 +71,30 @@ def blocks(mesh):
     return np.minimum.reduceat(low[i],at),np.maximum.reduceat(high[i],at)
 
 
+def parts(mesh):
+    """Keep air between separate fixtures and under long arms. Do this once in mesh space."""
+    p = mesh.positions
+    faces = (p if getattr(mesh,"corners",None) is None else p[mesh.corners]).reshape(-1,3,3)
+    low,high = faces.min(1),faces.max(1)
+    group = np.zeros(low.shape,int)
+    for k in range(3):
+        i = low[:,k].argsort()
+        group[i[1:],k] = np.cumsum(low[i[1:],k]>np.maximum.accumulate(high[i[:-1],k])+.05)
+    if np.ptp(p,0).max()>10:
+        group = np.column_stack((group,np.round((low+high)/6)))
+    return grouped(low,high,group)
+
+
 def boxes(one, shape, cache):
     """Keep the holes in arches, gaps between buildings and valleys in the ground."""
     from .notice import points
     from .world import TILE
     city = getattr(one.mesh,"alive",0)==20 and hasattr(one.mesh,"size")       # its cars are alive too
-    if not city:
+    swarm = hasattr(one,"records")
+    if not city and not swarm:
         p, corners, _ = points(one.mesh)
+    elif swarm:
+        p = one.mesh.positions
     if city:
         key = (one.mesh,one.transform.tobytes(),tuple(one.position))
         if key in cache: return cache[key]
@@ -85,14 +106,17 @@ def boxes(one, shape, cache):
     elif shape == "ring" or shape == "city":
         p = p.reshape(36 if shape == "ring" else len(p)//36,-1,3)
         low, high = p.min(1), p.max(1)
-    elif shape in (None,"model","place") and corners is not None and np.ptp(p,0).max() > 3 and not hasattr(one,"records"):
+    elif swarm and shape not in ("box","cylinder","sphere"):
+        if one.mesh not in cache: cache[one.mesh] = parts(one.mesh)
+        low,high = cache[one.mesh]
+    elif not swarm and shape in (None,"model","place") and corners is not None and np.ptp(p,0).max() > 3:
         # Neighbouring triangles usually belong to the same wall. Bound small patches separately.
         faces = p[np.asarray(corners).reshape(-1,3)]
         order = np.arange(0,len(faces),max(2,len(faces)//512))
         low, high = np.minimum.reduceat(faces.min(1),order), np.maximum.reduceat(faces.max(1),order)
     else:
         low, high = p.min(0)[None], p.max(0)[None]
-    if hasattr(one, "records"):
+    if swarm:
         rows = one.records[:, :12].reshape(-1,3,4)
         turn, at = rows[:,:,:3], rows[:,:,3]
     else:
@@ -355,19 +379,21 @@ def debris(shot,actions,frames,times,eyes,aims,fov):
     from .view import Camera
     for key,(members,schedule) in actions.items():
         _,seats,at,_ = schedule
-        for t,frame in zip(times,frames):
-            if seats and t<seats[-1] or at is not None and t>=at:
-                for k in [k for k in frame if k[0] in members]: del frame[k]
         for building in (True,False):
             if building and (not seats or seats[-1]<=times[0]): continue
             if not building and (at is None or at>times[-1]): continue
             parts = prepare(shot,key,schedule,building)
-            half = np.array([np.ptp(p,axis=0) for p in parts.pieces])*.5
+            # A single moving chunk can carry both a wall and its windows.
+            i,names,low,high = zip(*parts.bounds)
+            i,low,high = np.array(i),np.array(low),np.array(high)
+            offset = (low+high)*.5-parts.center[i]
             for t,eye,aim,frame in zip(times,eyes,aims,frames):
-                if (building and t>seats[-1]) or (not building and t<at): continue
+                if (building and t>=seats[-1]) or (not building and t<at): continue
+                clear = {k[0]:frame.pop(k)[0][0,15] for k in list(frame) if k[0] in members}
                 camera = Camera(eye,aim,fov)
                 shift,turn = parts.pose(t,camera,building)
-                box = np.column_stack((parts.center+shift,half,turn.reshape(-1,9),np.ones(len(half))))
+                mid = parts.center[i]+shift[i]+np.einsum("nij,nj->ni",turn[i],offset)
+                box = np.column_stack((mid,(high-low)*.5,turn[i].reshape(-1,9),[clear.get(k,1) for k in names]))
                 frame[key,building] = box,None
 
 
@@ -385,14 +411,15 @@ def plan(sample, lo, hi, path, shot, actions, fov, eye, to, subject=None, via=()
         raise Problem(path, "Choose bank from 0 to 2 and clearance from .05 to 100 metres")
     speed = step/np.diff(dates)
     room = clearance or .22+.08*speed.max()
-    times = np.unique(np.round([*np.linspace(lo,hi,min(121,max(5,int(np.ceil(10*(hi-lo)))+1))), *keys, *dates],10))
+    events = [t for _,(_,seats,hit,_) in actions.values() for t in [*seats,hit] if t is not None and lo<t<hi]
+    times = np.unique(np.round([*np.linspace(lo,hi,min(121,max(5,int(np.ceil(10*(hi-lo)))+1))), *keys, *dates, *events],10))
     times[0],times[-1] = lo,hi
     cache = {}
     frames, aims, radii = zip(*(snapshot(*sample(float(t)),items or {},subject,path,cache) for t in (times[:1] if still else times)))
     if actions:
         # Arrivals depend on the view. Estimate it from the marks before looking for a way through.
         debris(shot,actions,frames,times,CubicSpline(dates,points,bc_type="natural")(times),aims,fov)
-    road = None if clearance else min((pos[2] for _,_,pos in cache),default=None)
+    road = None if clearance else min((k[2][2] for k in cache if isinstance(k,tuple)),default=None)
     world = Airspace(times,frames,room,road)
 
     def space(v,z):
