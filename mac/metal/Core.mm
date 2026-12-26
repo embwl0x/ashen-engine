@@ -129,6 +129,14 @@ struct Mesh {
         }
         return part.get();
     }
+    void bounds() const {
+        if (low.x<=high.x) return;
+        auto p = static_cast<const float *>(memory.data.contents);
+        for (NSUInteger j=0;j<count;++j,p+=3) {
+            simd_float3 at = {p[0],p[1],p[2]};
+            low = simd_min(low,at); high = simd_max(high,at);
+        }
+    }
     float surface() {
         if (rest) return rest->surface();
         if (area >= 0) return area;
@@ -185,7 +193,8 @@ struct CoreRenderer {
     id<MTLComputePipelineState> filter, integrate, highlights, marks;
     Texture average, glow, reflectance, incoming, across;
     Buffer places, arrivals;
-    unsigned epoch = 0, mask = 0;
+    struct { unsigned epoch, stable; float low, high; } changes = {};
+    unsigned mask = 0;
     std::vector<float> weather;
     unsigned spacing = 1;
     Pipeline daySky;
@@ -418,7 +427,6 @@ struct CoreRenderer {
             throw std::runtime_error("Output exceeds this GPU's buffer limit");
         queue = [device newCommandQueue];
         check(queue, "Could not create Metal queue");
-        NSError *error = nil;
         cache = [NSString stringWithFormat:@"%s-%llu-%u",folder,device.registryID,flags];
         shaders = [NSString stringWithUTF8String:source];
         tagged = std::strstr(source, "tag = CORE_TAG(");
@@ -999,8 +1007,10 @@ struct CoreRenderer {
         const auto absent = [&](NSUInteger i) { return casts[i] & Untraced || (shades && !(casts[i] & Casts)); };
         std::vector<float> now;
         now.reserve(count * (daylight ? 18 : 14));
+        float low = INFINITY, high = -INFINITY;
         for (NSUInteger i = 0; i < count; ++i) {
             if (absent(i)) continue;
+            auto first = now.size();
             float key[2]; const uint32_t name[2] = {uint32_t(order[i]->name), uint32_t(i)};
             std::memcpy(key, name, sizeof(key));
             now.insert(now.end(), key, key + 2);
@@ -1011,12 +1021,27 @@ struct CoreRenderer {
                 now.push_back(pose[i].finish[1]);
                 now.push_back(pose[i].data[3]);
             }
+            // A car moving below a window cannot change a light path entirely above it.
+            auto m = order[i];
+            if (!daylight || now.size()>traced.size() || !std::memcmp(now.data()+first,traced.data()+first,4*(now.size()-first))) continue;
+            if (m->rest || std::memcmp(now.data()+first,traced.data()+first,8)) { low = -INFINITY; high = INFINITY; continue; }
+            m->bounds();
+            for (auto row : {now.data()+first+10,traced.data()+first+10}) {
+                simd_float3 z = {row[0],row[1],row[2]};
+                low = std::min(low,row[3]+simd_reduce_add(simd_min(z*m->low,z*m->high)));
+                high = std::max(high,row[3]+simd_reduce_add(simd_max(z*m->low,z*m->high)));
+            }
         }
         const bool same = world.tree && worldCount == count && now.size() == traced.size() &&
                           !std::memcmp(now.data(), traced.data(), now.size()*sizeof(float));
         if (same) return;
         const bool refit = copies && world.tree && layout && worldCount==count && now.size()==traced.size();
-        ++epoch;
+        if (!refit || !std::isfinite(low)) changes.stable = ++changes.epoch;
+        else {
+            if (changes.stable==changes.epoch) changes.low = INFINITY, changes.high = -INFINITY;
+            changes.low = std::min(low,changes.low); changes.high = std::max(high,changes.high);
+            ++changes.epoch;
+        }
         traced = std::move(now);
         worldCount = count;
         // Rays cross one tree in world space faster than they enter every object they pass. But it builds each
@@ -1287,11 +1312,7 @@ struct CoreRenderer {
             auto &o = pose[i];
             if (o.turn[7]<=0 || (cast[i]&Untraced) || o.smoke) continue;
             auto &m = order[i]->shared();
-            const float *p = static_cast<const float *>(m.memory.data.contents);
-            if (m.low.x>m.high.x) for (NSUInteger j=0;j<m.count;++j,p+=3) {
-                simd_float3 at = {p[0],p[1],p[2]};
-                m.low = simd_min(m.low,at); m.high = simd_max(m.high,at);
-            }
+            m.bounds();
             auto lo = m.low, hi = m.high;
             simd_float3 span, centre;
             for (int k=0;k<3;++k) {
@@ -1318,7 +1339,7 @@ struct CoreRenderer {
         if (!bulbs.empty()) std::memcpy(now.data()+at,bulbs.data(),bulbs.size()*sizeof(Lamp));
         if (weather==now) return;
         weather.swap(now);
-        ++epoch;
+        changes.stable = ++changes.epoch;
         single = flame;
         lights = nil;
         if (bulbs.empty()) return;
@@ -1372,7 +1393,7 @@ struct CoreRenderer {
             [e setTexture:reflectance atIndex:3];
             [e setBuffer:places offset:0 atIndex:4];
             [e setBuffer:arrivals offset:0 atIndex:6];
-            [e setBytes:&epoch length:sizeof(epoch) atIndex:7];
+            [e setBytes:&changes length:sizeof(changes) atIndex:7];
             [e setBuffer:lights ?: objects.data offset:0 atIndex:5];
         }
         [e setTexture:grid ? (indirectMS ?: indirect) : depth atIndex:0];

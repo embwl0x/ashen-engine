@@ -156,7 +156,7 @@ def awake(v,frames,w,back,child,start,play):
 def stride_code():
     here = Path(__file__).parent.parent
     files = [here/(name+".py") for name in ("bones","moves","steps","human","clay","rig","sculpt","schema","head","face")]
-    files += [here/"head.npz",here.parent/"metal"/"Clay.cpp",*sorted((here/"cast").glob("*.py")),*sorted((here/"cast").glob("*.npz"))]
+    files += [here/"head.npz",here/"body.npz",here.parent/"metal"/"Clay.cpp",*sorted((here/"cast").glob("*.py")),*sorted((here/"cast").glob("*.npz"))]
     return sha256(drape.KEY.encode()+b"".join(p.read_bytes() for p in files)).digest()
 
 

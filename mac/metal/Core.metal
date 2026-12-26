@@ -1695,7 +1695,8 @@ inline CoreMet firstHit(float3 from, float3 dir, CoreWorld sceneAS, const device
 
 #if ASHEN_DAY
 // Pick a light by power softened by distance, even in a street of windows.
-inline float3 neighbourhood(float3 p, float3 n, float2 dice, const device CoreLamp *tree,
+inline float2 spanOf(float z) { return float2(z,-z); }
+inline float3 neighbourhood(float3 p, float3 n, float2 dice, const device CoreLamp *tree, thread float2 &span,
                              CoreWorld world, const device CoreObject *mesh) {
     float chance = 1.f, u = dice.x;
     CoreLamp lamp = tree[0];
@@ -1714,6 +1715,7 @@ inline float3 neighbourhood(float3 p, float3 n, float2 dice, const device CoreLa
     float cosine = saturate(dot(n,d));
     if (cosine<=0.f) return 0;
     float3 share = 1;
+    span = min(span,spanOf(q.z));
     if (lamp.to.w>0.f) {
         auto hit = firstHit(p,d,world,mesh,false,.0006f,share);
         if (hit.type!=intersection_type::none && hit.distance<length(q-p) && hit.geometry_id+1!=uint(lamp.to.w)) return 0;
@@ -1737,9 +1739,13 @@ inline uint3 site(thread float3 &p, thread float3 &n, float step, uint mask, uin
     return uint3((h.x^h.y^h.z^h.w)&mask,h.y^h.w,h.x^h.z^h.y);
 }
 
-inline bool remembered(device Place *table, uint3 key, uint epoch) {
+// The spare half channels enclose all the rays that contributed to this patch.
+struct Changes { uint epoch, stable; float low, high; };
+inline bool remembered(device Place *table, uint3 key, constant Changes &c) {
     device Place &v = table[key.x];
-    return v.epoch==epoch && v.a==key.y && v.b==key.z;
+    if (v.a!=key.y || v.b!=key.z || v.epoch<c.stable) return false;
+    float2 limits = float2(v.flux.sky.w,v.flux.lamps.w);
+    return v.epoch==c.epoch || any(limits-.002f*(1.f+abs(limits))>float2(c.high,-c.low));
 }
 
 // Publish only between dispatches. Two threads asking for the same slot both
@@ -1764,7 +1770,7 @@ kernel void coreIndirect(Layers surface [[texture(0)]],
                          constant CoreView &view [[buffer(1)]], CoreWorld world [[buffer(2)]],
                          const device CoreObject *mesh [[buffer(3)]], device Place *table [[buffer(4)]],
                          const device CoreLamp *tree [[buffer(5)]], device Note *notes [[buffer(6)]],
-                         constant uint &epoch [[buffer(7)]], uint2 cell [[thread_position_in_grid]]) {
+                         constant Changes &changes [[buffer(7)]], uint2 cell [[thread_position_in_grid]]) {
     uint i = 2*(cell.y*incoming.get_width()+cell.x);
     notes[i].key.w = notes[i+1].key.w = 0;
     uint2 p = min(cell*grid.z+grid.xy,uint2(view.viewportAndFlags.xy)-1);
@@ -1805,26 +1811,29 @@ kernel void coreIndirect(Layers surface [[texture(0)]],
             float step = exp2(floor(log2(max(max(.00025f,length(from)*1.e-7f),pixel*3.f))));
             uint3 key = site(from,n,step,grid.w,0);
             Flux f;
-            if (remembered(table,key,epoch)) f = table[key.x].flux;
+            if (remembered(table,key,changes)) f = table[key.x].flux;
             else {
                 float2 seed = float2(key.yz&4095u);
                 float3 sky = 0, lamps = 0;
-                int looks = view.weather.z>0 ? int(view.weather.z) : ASHEN_FOLIAGE || view.room.z<0.f || step>.03125f ? 1 : max3(abs(n.x),abs(n.y),abs(n.z))>.999f ? 20 : 3;
+                float2 span = spanOf(from.z);
+                int looks = view.weather.z>0 ? int(view.weather.z) : ASHEN_FOLIAGE || step>.03125f ? 1 : view.room.z<0.f ? 3 : max3(abs(n.x),abs(n.y),abs(n.z))>.999f ? 20 : 9;
                 if (view.room.z<0) for (int j=0;j<12;++j) {
                     float2 u = coreScatter(seed+9.f,float(j));
-                    lamps += neighbourhood(from,n,float2((j+u.x)/12.f,u.y),tree,world,mesh)/12.f;
+                    lamps += neighbourhood(from,n,float2((j+u.x)/12.f,u.y),tree,span,world,mesh)/12.f;
                 }
                 for (int k=0;k<looks;++k) {
                     float3 q = from, m = n, share = 1, light = 0, glow = 0;
                     uint3 other = key;
                     float3 carried = 1;
                     bool save = false;
+                    float2 travel = INFINITY;
                     for (int j=0;j<2;++j) {
                         float2 u = coreScatter(float2(other.yz&4095u),j ? 0.f : float(k));
                         if (!j) u.x = (float(k)+u.x)/float(looks);
                         float phi = 6.2831853f*u.y;
                         float3 x = brushAxis(m), d = m*sqrt(1.f-u.x)+sqrt(u.x)*(cos(phi)*x+sin(phi)*cross(m,x));
                         CoreMet met = firstHit(q,d,world,mesh,false,.0005f,share);
+                        travel = min(travel,spanOf(q.z+d.z*(met.type==intersection_type::none ? 3000.f : met.distance)));
                         if (met.type==intersection_type::none) {
                             if (view.room.w>0) light += share*coreDaySky(d,view)*(view.sunlightAndAmbient.w/.39f)*smoothstep(-.12f,.04f,d.z);
                             break;
@@ -1846,8 +1855,9 @@ kernel void coreIndirect(Layers surface [[texture(0)]],
                         share *= saturate(s.albedo)*((.64f+.32f*smoothstep(0.f,.38f,met.distance))*(1.f-metal));
                         if (!j) {
                             other = site(q,m,step*2.f,grid.w,1);
-                            if (remembered(table,other,epoch)) {
+                            if (remembered(table,other,changes)) {
                                 Flux old = table[other.x].flux;
+                                travel = min(travel,float2(old.sky.w,old.lamps.w));
                                 carried = share; light = float3(old.sky.xyz); glow = float3(old.lamps.xyz);
                                 break;
                             }
@@ -1856,17 +1866,22 @@ kernel void coreIndirect(Layers surface [[texture(0)]],
                         float3 beam = view.room.w>0 ? coreBeam(q,view) : view.directionAndPower.w*view.sunlightAndAmbient.xyz;
                         float3 sun = view.directionAndPower.xyz;
                         float cosine = dot(m,sun);
-                        if (cosine>0 && any(beam>0.f)) light += share*beam*cosine*emitterRay(q,q+sun*20000.f,world,mesh);
-                        if (view.room.z<0) glow += share*neighbourhood(q,m,coreScatter(float2(other.yz&4095u),float(j)+5.f),tree,world,mesh);
+                        travel = min(travel,spanOf(q.z));
+                        if (cosine>0 && any(beam>0.f)) {
+                            travel = min(travel,spanOf(q.z+sun.z*20000.f));
+                            light += share*beam*cosine*emitterRay(q,q+sun*20000.f,world,mesh);
+                        }
+                        if (view.room.z<0) glow += share*neighbourhood(q,m,coreScatter(float2(other.yz&4095u),float(j)+5.f),tree,travel,world,mesh);
                     }
-                    Flux second = {half4(half3(light),0),half4(half3(glow),0)};
-                    if (save) remember(table,notes,i+1,other,epoch,second);
+                    span = min(span,travel);
+                    Flux second = {half4(half3(light),half(travel.x)),half4(half3(glow),half(travel.y))};
+                    if (save) remember(table,notes,i+1,other,changes.epoch,second);
                     sky += carried*float3(second.sky.xyz)/float(looks);
                     float3 bleed = carried*float3(second.lamps.xyz);
                     lamps += bleed/(float(looks)*(1.f+dot(bleed,float3(.3f,.5f,.2f))));
                 }
-                f = {half4(half3(sky),0),half4(half3(lamps),0)};
-                remember(table,notes,i,key,epoch,f);
+                f = {half4(half3(sky),half(span.x)),half4(half3(lamps),half(span.y))};
+                remember(table,notes,i,key,changes.epoch,f);
             }
             sum = float3(f.sky.xyz)+float3(f.lamps.xyz)*(view.room.z==-2.f ? view.lamps[0].energy.rgb : float3(1));
         }
@@ -4446,7 +4461,7 @@ fragment CoreSurfaceResult coreSurface(CoreVaryings in [[stage_in]],
             // Pre-filter across the streak. Integrate along it without rolling dice per pixel.
             constexpr sampler streak(filter::linear, mip_filter::linear, address::clamp_to_edge);
             float width = roughness*roughness*.028f;
-            float lod = max(0.f,log2(width*float(mirror.get_height())*1.24f+1.f));
+            float lod = max(.65f,log2(width*float(mirror.get_height())*1.24f+1.f));
             float weight = 0;
             for (int k=-6;k<=6;++k) {
                 float w = 7.f-abs(float(k));
