@@ -1406,6 +1406,14 @@ inline CoreHit coreHit(const device CoreObject &o, uint triangle, float2 uv) {
             o.surface ? coreAlbedo(o,i.x)*a+coreAlbedo(o,i.y)*uv.x+coreAlbedo(o,i.z)*uv.y : o.albedo.xyz};
 }
 
+// Every lamp, mirror and bounce asks the same two things of the world. Daylight shaders are the
+// largest, and with a copy at each call the compiler runs out of room, so there they share one.
+#if ASHEN_SOLAR
+#define SHARED __attribute__((noinline)) static
+#else
+#define SHARED inline
+#endif
+
 #if ASHEN_FOLIAGE
 // The acceleration structure holds every detail level. Only the drawn slice can stop light.
 inline float3 leafPass(const device CoreObject &o, CoreMet hit, bool glossy) {
@@ -1433,7 +1441,7 @@ inline float3 glassPast(const device CoreObject &o, CoreMet hit, float3 dir, thr
 
 // The share of light that gets from one point to another. Without `solid` only glass counts, for light that
 // has a shadow map for all the rest.
-inline float3 emitterRay(float3 origin, float3 point, CoreWorld sceneAS,
+SHARED float3 emitterRay(float3 origin, float3 point, CoreWorld sceneAS,
                          const device CoreObject *mesh, bool solid = true) {
     float3 delta = point-origin;
     if (dot(delta,delta) < .000004f) return float3(1.f);
@@ -1828,7 +1836,7 @@ inline float3 hitLight(CoreMet hit, CoreHit surface, float3 wp, float3 normal, f
 // `sought` is how many glowing points were drawn beside this ray and its own chance to go where it goes.
 // `blur` is the roughness of the face that sent it. A blurred ray cannot show what metal mirrors
 // sharply. There metal mirrors a guess, without the glint of the sun, which would leave bright specks.
-inline float3 traceLight(float3 from, float3 dir, CoreWorld sceneAS,
+SHARED float3 traceLight(float3 from, float3 dir, CoreWorld sceneAS,
                          const device CoreObject *mesh, constant CoreView &view,
                          CoreShadow shadow, bool glossy, float dice, int looks = 1, float blur = 0.f,
                          float2 sought = float2(0.f), float4 glass = float4(0.f,0.f,0.f,-1.f), float3 n = float3(0.f), thread CoreLeft *left = nullptr) {
