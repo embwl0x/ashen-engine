@@ -22,7 +22,7 @@
 | A sculpted person who looks like the one in a picture | [Mark the same places on both, and Ashen shapes and colors it to fit](SCULPTING.md#make-it-look-like-a-picture) | `./run.sh agent sculpt sam --set '{"match": {"face": {"picture": "face.jpg"}}}'` |
 | The pose, build and clothes colors of a person in a picture | [Mark the joints and draw the outline, and the figure stands and fills out the same way](SCULPTING.md#the-whole-figure) | `./run.sh agent sculpt sam --set '{"match": {"body": {"picture": "standing.jpg"}}}'` |
 | A sculpture, a figure, a model or a scene in Blender, a game engine, a web page or on an iPhone, with its bones and moves | [One `.glb` or `.usdz` file](MODELS.md#open-it-somewhere-else) | `./run.sh agent export sam` |
-| Crowds drawn from 24 sculpted adults in street clothes | [Crowds](CHARACTERS.md#crowds) · [Pavement](examples/pavement.json) · [400 walkers](examples/crowd.json) | `./run.sh agent board crowd` |
+| Crowds with editable people, garment patterns, carried things and pose loops | [Winter street](examples/folk.json) · [Crowds](CHARACTERS.md#crowds) · [Pavement](examples/pavement.json) · [400 walkers](examples/crowd.json) | `./run.sh agent board crowd` |
 | A person, a portrait or a walk | [Procedural adult characters](CHARACTERS.md) through JSON, MCP or Python | [Editable person](examples/person.json) · `./run.sh agent board person` |
 | A directed walk with sound | [Walk, turn, climb, sit and stand](CHARACTERS.md#direct-a-route) | [Arrival](examples/arrival.json) · `./run.sh agent render arrival --footsteps` |
 | A hand gesture | [Direct individual fingers and palm rotation](CHARACTERS.md#inspect-a-hand) | `./run.sh agent call < examples/gesture.request.json` |

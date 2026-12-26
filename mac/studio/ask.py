@@ -26,7 +26,7 @@ EXAMPLES = {
     "group": 'with s.group(build=1, breaks=2): s.add("box")',
     "swarm": 's.swarm("sphere", [(x, y, .1) for x in range(-5, 6) for y in range(12)], scale=.1, color="#7fd0ff", emission=2)',
     "mesh": 's.mesh([(0, 0, 0), (1, 0, 0), (0, 0, 1)], [(0, 1, 2)], "#ffffff")',
-    "crowd": 's.crowd(24, path=[[-7,0],[7,0]])',
+    "crowd": 's.crowd(24, who="winter", path=[[-7,0],[7,0]])',
     "person": 's.person((0, 0, 0), heading=20, cut="bun", smile=.4)',
     "bring": 's.bring("fox", (0, 0, 0), do=["wave"])',
     "place": 's.place("citadel")',
@@ -262,7 +262,7 @@ def recipe(name):
     if kind == "ring": material.update(color="#d8a24a", metallic=.9)
     if kind == "crowd":
         item.pop("material")
-        item.update(count=24,path=[[-7,0],[7,0]])
+        item.update(count=24,who="winter",path=[[-7,0],[7,0]])
         out["fields"].update(material=None,count=40)
     if kind == "person": material.update(color="#286776")
     if kind == "text": material.update(color="#ffd9a0", metallic=1, roughness=.25)
@@ -434,7 +434,8 @@ def library():
 def ask(question, most=4):
     """The best answers to a question in plain words."""
     from .cast.people import WHO, PATTERN, CLOTH, PEOPLE
-    name = question.lower().split()[-1] if question else ""
+    name = question.lower().strip()
+    if name.startswith(("who ","wear ","fabric ")): name = name.split(" ",1)[1]
     if name=="who": return dict(who=list(WHO),wear=list(PATTERN),made=list(CLOTH),example="describe winter")
     if name in WHO or name in PATTERN or name in CLOTH:
         return {k:book[name] for k,book in (("who",WHO),("wear",PATTERN),("made",CLOTH)) if name in book}

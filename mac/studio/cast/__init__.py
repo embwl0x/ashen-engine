@@ -72,7 +72,9 @@ def cells(p,dot):
 def dressed(value,index,base,dyes,rng,scale):
     q = person(value,index)
     w = {**PEOPLE[base],**q}
-    w["seed"] = w.get("seed",base)
+    if isinstance(q.get("age"),list) and q["age"][1]<q["age"][0]:
+        raise ValueError("Give age from young to old, such as [60,85]")
+    w.setdefault("seed",base)
     age = w["age"] = rng.uniform(*q["age"]) if isinstance(q.get("age"),list) else w["age"]
     w["skin"] = dict(color=w["skin"]) if isinstance(w["skin"],str) else {"color":PEOPLE[base]["skin"],**w["skin"]}
     hair = w["hair"]
@@ -81,11 +83,15 @@ def dressed(value,index,base,dyes,rng,scale):
     for i,k in enumerate(("color","trousers","accent","hair")):
         c = w["hair"].pop("color",None) if k=="hair" else w.pop(k,None)
         if c: dyes[i] = int((rng.choice(c) if isinstance(c,list) else c)[1:],16)
-    w["wear"] = [row(g,PATTERN) for g in ([w["wear"]] if isinstance(w["wear"],(str,dict)) else w["wear"])]
+    wear = w["wear"]
+    w["wear"] = [row(g,PATTERN) for g in (wear if isinstance(wear,list) else [wear])]
+    if not any("length" in g and g.get("top",140)>120 for g in w["wear"]): w["wear"].append(PATTERN["tee"])
+    if not any("legs" in g or g.get("top",140)-g.get("length",0)<75 for g in w["wear"]): w["wear"].append(PATTERN["jeans"])
+    if not any("shoe" in g for g in w["wear"]): w["wear"].append(PATTERN["shoes"])
     w["wear"].extend(row(g,PATTERN) for g in w.pop("carry",[]))
     w["age"] = round(age)
-    h = w.pop("height")/1.69*(1-.44*np.clip((17-age)/14,0,1))
-    return w,h if "height" in q else h*(.96+.08*scale)
+    h = w.pop("height")/1.69
+    return w,h if isinstance(value,dict) and "height" in value else h*(.96+.08*scale)*(1-.44*np.clip((17-age)/14,0,1))
 
 
 @lru_cache(maxsize=96)
@@ -108,7 +114,8 @@ def loop(style,move):
         mover.gait.lift *= .65 if age>60 else 1+i%4*.55
     period = dict(walk=mover.round,run=mover.quick_round,wave=4*np.pi/7.5,cheer=4*np.pi/7.5,
                   dance=1,clap=.64,talk=2.8).get(move,4.1)
-    step = period*(mover.pace if move=="walk" else mover.dash if move=="run" else 0)
+    if move not in mover.able and move not in ("clap","sit","talk"):
+        raise ValueError(f"No move {move}. Give a pose track, a model clip or "+", ".join(mover.able))
     act = move if move in mover.able else "idle"
     at = lambda k: body.start[body.named[k]]
     pick = [0,2,at("head"),*(at(side+k)+j for side in ("left_","right_") for k,n in (("arm",3),("leg",4)) for j in range(n)),0,at("head")]
@@ -116,8 +123,9 @@ def loop(style,move):
     if isinstance(track,list):
         if track[-1]["at"]<=0: raise ValueError("End the pose track after zero, for instance at 2 seconds")
         period = track[-1]["at"]
-        step = period*(mover.pace if move=="walk" else mover.dash if move=="run" else 0)
+    step = period*(mover.pace if move=="walk" else mover.dash if move=="run" else 0)
     keys = max(24 if walk else 12,len(track)*2 if isinstance(track,list) else 0)
+    swinging = [g for g in w["wear"] if "swing" in g]
     frames = []
     for u in np.arange(keys)/keys:
         a = 2*np.pi*u
@@ -157,11 +165,17 @@ def loop(style,move):
                 R,T = body.turns(pose)
         else: R,T = body.turns(pose)
         R,T = R[pick],T[pick]+go
+        wind = w.get("wind",[0,0])
         for j,z in ((17,.91),(18,1.53)):
-            shift = R[j] @ rotate((5 if j==17 else 7)*np.sin(a-.7)*(1 if walk else .25),2*c)
+            shift = R[j] @ rotate((5 if j==17 else 7)*np.sin(a-.7)*(1 if walk else .25)+wind[1]*(3+s),2*c-wind[0]*(3+s))
             T[j] += (R[j]-shift)[:,2]*z
             R[j] = shift
-        frames.append(np.vstack((np.concatenate((R,T[:,:,None]),2),np.eye(3,4)[None])))
+        free = [np.eye(3,4)]
+        for g in swinging:
+            hinge = np.array(g.get("offset",[0,0,0]))*.01
+            M = rotate(*(np.array(g["swing"])*np.sin(a+np.radians(g.get("phase",0)))))
+            free.append(np.column_stack((M,hinge-M@hinge)))
+        frames.append(np.concatenate((np.concatenate((R,T[:,:,None]),2),free)))
     transforms = np.asarray(frames,"f4").transpose(1,3,0,2).reshape(-1,keys*3)
     @lru_cache(None)
     def level(j):
@@ -184,7 +198,9 @@ def loop(style,move):
             joint = (v[:,12]<=-5)&(v[:,12]>-5.5)&(v[:,9]!=v[:,10])
             width = np.sin(np.pi*v[joint,11])
             crease = width*np.sin(161*v[joint,2]+37*v[joint,0])
-            p[:,joint] += n[:,joint]*(.0028*crease[None,:,None])
+            turns = transforms.reshape(-1,4,keys,3)[:,:3]
+            angle = np.linalg.norm(turns[v[joint,9].astype(int)]-turns[v[joint,10].astype(int)],axis=(1,3)).T
+            p[:,joint] += n[:,joint]*(.003*crease*angle)[:,:,None]
         surface = v[:,[6,7,8,13,14,12]].copy()
         t.flags.writeable = surface.flags.writeable = False
         return [Figure(x,y,surface,t) for x,y in zip(p,n)]

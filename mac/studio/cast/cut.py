@@ -23,7 +23,10 @@ def cloth(q):
 
 
 def colour(c):
-    return [-{"color":1,"trousers":2,"accent":3,"hair":4}[c],1,0] if isinstance(c,str) and not c.startswith("#") else pigment(c) if isinstance(c,str) else c
+    if not isinstance(c,str): return c
+    if c.startswith("#"): return pigment(c)
+    if c not in ("color","trousers","accent","hair"): raise Problem("wear.color","Write #rrggbb or color, trousers, accent or hair")
+    return [-1-("color","trousers","accent","hair").index(c),1,0]
 
 
 def tailor(w,m,j):
@@ -113,7 +116,7 @@ def tailor(w,m,j):
 
     body = [q for q in wear if "length" in q]
     pants = [q for q in wear if "legs" in q]
-    shoes = next((q for q in reversed(wear) if "shoe" in q),dict(shoe=8,color=skin["color"]))
+    shoes = next(q for q in reversed(wear) if "shoe" in q)
     hem = min((q.get("top",140)-q["length"] for q in body),default=140)
     for layer,q in enumerate(body):
         top = q.get("top",140)
@@ -213,9 +216,9 @@ def tailor(w,m,j):
                     p[:,:,:2] *= 1-.15*around(z[:,:,None],hem,9)
                 fabric(p,bind,q,a,stress if q is not bare else 0)
             if arm:
-                v,t = carving("hand",max(0,j-1) if j==1 else j)
+                v,t = carving("hand",0 if j<2 else j)
                 M = [sign,1,1]*human.WRIST(m).T
-                add(v[:,:3]@M+W*[sign,1,1],t[::sign],bare["color"],5+off,-6 if prosthesis else -1,n=v[:,3:6]@M)
+                add(v[:,:3]@M+W*[sign,1,1],t[::sign],w.get("gloves",bare["color"]),5+off,-6 if prosthesis or "gloves" in w else -1,n=v[:,3:6]@M)
             else:
                 ankle = 7.7+.52*(m["hips"]-1)
                 def shoe(x,y,z):
@@ -228,19 +231,27 @@ def tailor(w,m,j):
                     for i in range(4):
                         patch(xyz(np.array([[-2,2],[-2,2]])+sign*ankle,-12+2*i+np.array([[0],[.5]]),6.3+.57*i), "#c9bca7",shoe)
     face(w,j,add,patch)
+    swing = 19
     for q in wear:
-        if any(k in q for k in ("rows","shape","sculpture")) and q.get("on") not in anchors:
+        if not any(k in q for k in ("rows","shape","sculpture")): continue
+        if q.get("on") not in anchors:
             raise Problem("who.wear.on","Attach to "+", ".join(anchors))
-        if "rows" in q: tube([[*r,0][:5] for r in q["rows"]],anchors[q["on"]][0],q)
+        bone,at = anchors[q["on"]]
+        if "swing" in q:
+            if bone!=19: raise Problem("who.wear","Use swing on ground, or turn the joint with pose")
+            swing += 1
+            bone = swing
+        if "rows" in q: tube([[*r,0][:5] for r in q["rows"]],bone,q)
         if "shape" in q or "sculpture" in q:
             from ..direct import primitive
             from .. import sculpture
-            bone,at = anchors[q["on"]]
             parts = sculpture.load(q["sculpture"]).meshes.values() if "sculpture" in q else [primitive(q["shape"],0,None,q.get("tube",.06))]
             for part in parts:
                 R = rotate(*q.get("turn",[0,0,0])).T
-                p = part.positions*q.get("scale",1)*100@R+at+np.asarray(q.get("offset",0))
-                add(p,getattr(part,"corners",np.arange(len(p))),q.get("color","accent"),bone,-6,n=part.normals@R)
+                scale = np.asarray(q.get("scale",1))
+                if np.any(scale<=0): raise Problem("who.wear.scale","Use a positive scale, such as 0.3")
+                p = (part.positions*scale*100)@R+at+np.asarray(q.get("offset",0))
+                add(p,getattr(part,"corners",np.arange(len(p))),q.get("color","accent"),bone,-6,n=norm(part.normals/scale)@R)
     return np.vstack(rows).astype("f4"),np.concatenate(tri).astype("u4")
 
 
@@ -249,8 +260,9 @@ def face(w,j,add,patch):
     v,t = carving(f"face{int(w['male']>.5)+2*int(w['age']>=58)}",j)
     p = v[:,:3].copy()
     x,y,z = p.T
-    x *= 1+(m.get("jaw",1)-1)*around(-z,6,5)+(m.get("cheeks",1)-1)*around(abs(x),4,3)
-    y += (m.get("nose",1)-1)*np.minimum(0,y+9)*around(z,-4,1)
+    seed = w["seed"]
+    x *= 1+(m.get("jaw",.92+.04*(seed%5))-1)*around(-z,6,5)+(m.get("cheeks",1.06-.04*(seed%4))-1)*around(abs(x),4,3)
+    y += (m.get("nose",.86+.05*(seed%6))-1)*np.minimum(0,y+9)*around(z,-4,1)
     z += skin.get("ears",0)*around(abs(x),6,1.5)*around(z,1,3)
     rgb = pigment(skin["color"])*v[:,6:9]
     rgb *= (1-.37*np.exp(-((abs(x)-3.12)**2/4+z*z/1.6))*(y<-5))[:,None]
@@ -281,7 +293,14 @@ def face(w,j,add,patch):
         front = np.cos(a)
         fall = np.clip((.78-front)*1.8,0,1)
         long = max(0,length-10)*fall*(1-hair.get("shaved",0))
-        if hair.get("braid"): long *= np.maximum(0,-front)**8
+        if hair.get("braid"):
+            long *= 0
+            ring = np.linspace(0,2*np.pi,(10,8,6,4)[j]+1)
+            t = np.linspace(0,1,(46,22,10,6)[j])[:,None]
+            for strand in range(3):
+                twist = strand*2*np.pi/3+length*.83*t
+                r = 2.2*(1-t**4)
+                patch(xyz((np.cos(twist)+np.sin(ring))*r,12+r*(np.sin(twist)-np.cos(ring)),157-length*t)[::-1],"hair",(False,[125,152],[18,2]),-3)
         end = 1.02+fall*(1.12-.65*hair.get("shaved",0))+.09*np.sin(a*4)
         angle = np.minimum((1-u)*(end+long/9),end)
         z = 2.4+10.5*np.cos(angle)-np.maximum(0,(1-u)*long-u*end*9)

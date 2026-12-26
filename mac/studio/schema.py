@@ -79,7 +79,7 @@ def validate(value, spec, path="$"):
         if value not in spec.get("enum", (value,)):
             raise Problem(path, "Only false goes here")
     elif kind == "array":
-        lo, hi = spec["minItems"], spec["maxItems"]
+        lo, hi = spec["minItems"], spec.get("maxItems",math.inf)
         if type(value) != list or not lo <= len(value) <= hi:
             raise Problem(path, f"Expected an array with {lo} to {hi} entries")
         for i, item in enumerate(value):
@@ -252,25 +252,31 @@ ACTOR = {"anyOf":[number(0,23,"integer"),{"type":"string","pattern":r"^[a-z0-9][
                    record({**{k:v for k,v in PERSON["properties"].items() if k not in ("ground","grasp","pushes","speech","motion","route","in_place","incline","phase")},
                            "color":MATERIAL["color"],"seed":SEED})],"description":"Street figure 0 to 23, person settings or a sculpture or model name."}
 SPOT = array(number(-10000,10000),2,3)
+
+
+def several(item):
+    return {"type":"array","items":item,"minItems":1}
+
+
 WORD, CM = {"type":"string"}, number(-10000,10000)
-DYE = {"anyOf":[HEX,array(HEX,1,10000)],"description":"A colour or colours to pick from."}
+DYE = {"anyOf":[HEX,several(HEX)],"description":"A colour or colours to pick from."}
 GARMENT = {"anyOf":[WORD,record({
-    "like":WORD,"color":WORD,"made":{"anyOf":[WORD,record(dict(like=WORD,stiff=UNIT,shine=UNIT,rib=UNIT,weave=number(.01,100),thickness=CM,**INVENT["properties"]))],"description":"A fabric or its fields."},
+    "like":WORD,"color":WORD,"made":{"anyOf":[WORD,record(dict(like=WORD,stiff=UNIT,shine=UNIT,rib=UNIT,weave=number(.01,100),thickness=CM,colors=INVENT["properties"]["colors"],scale=INVENT["properties"]["scale"],veins=UNIT))],"description":"A fabric or its fields."},
     **{k:CM for k in "top length legs shoe sleeve neck ease flare opening side hem seams collar folds belt stripes trim".split()},
     "buttons":number(0,1000,"integer"),"pockets":number(0,2,"integer"),"laces":{"type":"boolean"},
-    "on":WORD,"tube":number(.002,.99),"offset":XYZ,"turn":XYZ,"mirror":{"type":"boolean"},"shape":WORD,"sculpture":WORD,
+    "on":WORD,"swing":XYZ,"phase":CM,"tube":number(.002,.99),"offset":XYZ,"turn":XYZ,"mirror":{"type":"boolean"},"shape":WORD,"sculpture":WORD,
     "scale":{"anyOf":[XYZ,CM],"description":"One scale or XYZ."},"rows":array(array(CM,4,5),2,10000)
 })],"description":"A pattern name or measurements in cm. Give length down from the shoulders, legs from waist, shoe height or on and rows."}
-FOLK = dict(like=WORD,seed=SEED,age={"anyOf":[CM,array(CM,2,2)],"description":"Years or [youngest,oldest]."},
-    height=number(.01,10000),build=CM,waist=CM,male=UNIT,posture=CM,load=CM,body=mapping(CM,100),
+FOLK = dict(like=WORD,seed=SEED,age={"anyOf":[number(0,10000),array(number(0,10000),2,2)],"description":"Years or [youngest,oldest]."},
+    height=number(.01,10000),build=number(.01,10000),waist=number(.01,10000),male=UNIT,posture=CM,load=number(0,10000),body=mapping(CM,100),
     face=record(dict(eyes=HEX,nose=CM,cheeks=CM,jaw=CM)),missing=array(WORD,0,4),prosthesis=mapping(HEX,4),
-    skin={"anyOf":[HEX,record(dict(color=HEX,made=choice(*MATTER),freckles=UNIT,ears=CM,paint=array(record(dict(at=XYZ,size=XYZ,color=HEX),"at","size","color"),1,10000)))],"description":"Skin colour, freckles, ear tips and paint around the face."},
+    skin={"anyOf":[HEX,record(dict(color=HEX,made=choice(*MATTER),freckles=UNIT,ears=CM,paint=several(record(dict(at=XYZ,size=XYZ,color=HEX),"at","size","color"))))],"description":"Skin colour, freckles, ear tips and paint around the face."},
     hair={"anyOf":[HEX,CM,record(dict(color=DYE,length=CM,curl=CM,beard=CM,shaved=UNIT,braid={"type":"boolean"}))],"description":"Colour, length in cm, or hair fields."},
-    color=DYE,trousers=DYE,accent=DYE,ranks={"type":"boolean"},do=ACT,
-    pose={"anyOf":[POSE,array(record(dict(at=number(0,3600),pose=POSE,hold=CM,heading=CM),"at","pose"),1,10000)],"description":"Joint turns or repeating keys with at and pose."},
-    carry=array(GARMENT,1,10000),wear={"anyOf":[*GARMENT["anyOf"],array(GARMENT,1,10000)],"description":"One pattern or a list, inside first."})
+    color=DYE,trousers=DYE,accent=DYE,gloves=HEX,wind=array(CM,2,2),ranks={"type":"boolean"},do=ACT,
+    pose={"anyOf":[POSE,several(record(dict(at=number(0,3600),pose=POSE,hold=CM,heading=CM),"at","pose"))],"description":"Joint turns or repeating keys with at and pose."},
+    carry=several(GARMENT),wear={"anyOf":[*GARMENT["anyOf"],several(GARMENT)],"description":"One pattern or a list, inside first."})
 ROW = {"anyOf":[WORD,number(0,23,"integer"),record(FOLK)],"description":"Name, street number or person fields."}
-WHO = {"anyOf":[*ROW["anyOf"][:2],record(dict(**FOLK,mix=array(ROW,1,10000))),array(ROW,1,10000)],
+WHO = {"anyOf":[*ROW["anyOf"][:2],record(dict(**FOLK,mix=several(ROW))),several(ROW)],
        "description":"Try winter, a list, or {\"like\":\"street\",\"age\":[60,85]}. See describe who and describe winter."}
 CROWD = {
     "who":WHO,
