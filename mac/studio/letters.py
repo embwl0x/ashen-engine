@@ -10,7 +10,6 @@ import re
 
 import numpy as np
 from PIL import Image, ImageDraw
-from scipy.sparse.csgraph import connected_components
 
 from ashen_core import Mesh
 from .cloth import LIBRARY
@@ -139,6 +138,7 @@ def _solid(text, font, depth, bevel, *rest):
         return Letters(np.eye(3, dtype="f4")*1e-6, np.tile(np.float32([0, -1, 0]), (3, 1)), np.arange(3, dtype="u4"))
     boxes = np.array([box for _, box, _ in letters])
     touch = (boxes[:, None, :2] <= boxes[None, :, 2:]).all(-1)
+    from scipy.sparse.csgraph import connected_components
     count, whose = connected_components(touch & touch.T, directed=False)
     P, N, C, start, regions = [], [], [], 0, {}
     for k in range(count):                                               # letters that run into each other become one
