@@ -705,9 +705,15 @@ class Renderer:
         plane = first.reflection_z
         views = [c.matrix(self.width/self.height) for c in (a, b)]
         for i, (x, y) in enumerate(zip(starts, ends)):
+            if motion and getattr(x,"ids",None) is not None and getattr(y,"ids",None) is not None and not np.array_equal(x.ids,y.ids):
+                _, before, after = np.intersect1d(x.ids,y.ids,assume_unique=True,return_indices=True)
+                part = copy(x)
+                part.records = x.records.copy()
+                part.records[before] = y.records[after]
+                ends[i] = y = part
             if motion and (getattr(x,"count",1)!=getattr(y,"count",1) or _count(x.mesh)!=_count(y.mesh)
                     or hasattr(x,"records")!=hasattr(y,"records") or hasattr(x.mesh,"surface")!=hasattr(y.mesh,"surface")
-                    or getattr(x,"ids",None) is not getattr(y,"ids",None) and not np.array_equal(getattr(x,"ids",None),getattr(y,"ids",None))):
+                    or (getattr(x,"ids",None) is None)!=(getattr(y,"ids",None) is None)):
                 ends[i] = y = x
             if hasattr(x, "records") != hasattr(y, "records") or getattr(x, "count", 1) != getattr(y, "count", 1):
                 raise ValueError("Objects may not change count during a swept exposure")

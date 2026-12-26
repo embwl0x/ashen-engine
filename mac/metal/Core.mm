@@ -898,8 +898,11 @@ struct CoreRenderer {
     }
 
     // Every object as one entry that points to the tree of its mesh.
-    template <class Absent> void listWorld(Command cmd, Mesh *const *order, NSUInteger count, const Absent &absent) {
+    template <class Absent> void listWorld(Command cmd, Mesh *const *order, NSUInteger count, const Absent &absent, bool refit) {
+        auto previous = trees;
         trees = [NSMutableArray array];
+        auto source = world.tree;
+        recycle(world);
         world = reserve(count * sizeof(MTLAccelerationStructureInstanceDescriptor), true);
         auto entries = static_cast<MTLAccelerationStructureInstanceDescriptor *>(world.data.contents);
         std::unordered_map<Mesh *, uint32_t> known;
@@ -924,6 +927,7 @@ struct CoreRenderer {
         growTrees(cmd, fresh);
         for (Mesh *mesh : met) [trees addObject:mesh->tree];
         auto desc = [MTLInstanceAccelerationStructureDescriptor descriptor];
+        desc.usage = MTLAccelerationStructureUsageRefit;
         desc.instancedAccelerationStructures = trees;
         desc.instanceCount = count;
         desc.instanceDescriptorBuffer = world.data;
@@ -931,10 +935,13 @@ struct CoreRenderer {
         if (!world.tree || world.tree.size < sizes.accelerationStructureSize)
             world.tree = [device newAccelerationStructureWithSize:sizes.accelerationStructureSize];
         check(world.tree, "Cannot allocate ray tracing structure");
-        room(sizes.buildScratchBufferSize);
+        // Only placement changed. Keep the partition and move its bounds.
+        refit = refit && [previous isEqualToArray:trees];
+        room(refit ? sizes.refitScratchBufferSize : sizes.buildScratchBufferSize);
         auto e = [cmd accelerationStructureCommandEncoder];
         check(e, "Cannot start ray tracing structure build");
-        [e buildAccelerationStructure:world.tree descriptor:desc scratchBuffer:scratch scratchBufferOffset:0];
+        if (refit) [e refitAccelerationStructure:source descriptor:desc destination:world.tree scratchBuffer:scratch scratchBufferOffset:0];
+        else [e buildAccelerationStructure:world.tree descriptor:desc scratchBuffer:scratch scratchBufferOffset:0];
         [e endEncoding];
     }
 
@@ -994,11 +1001,16 @@ struct CoreRenderer {
             now.insert(now.end(), key, key + 2);
             now.insert(now.end(), pose[i].place, pose[i].place + 12);
             if (daylight) now.insert(now.end(),pose[i].albedo,pose[i].albedo+4);
-            if (daylight && pose[i].finish[2]==-22.f) now.push_back(std::ceil(std::log2(std::max(1.f,pose[i].data[3]))));
+            // A prefix tree can stay while a different slice of leaves catches the light.
+            if (daylight && pose[i].finish[2]==-22.f) {
+                now.push_back(pose[i].finish[1]);
+                now.push_back(pose[i].data[3]);
+            }
         }
         const bool same = world.tree && worldCount == count && now.size() == traced.size() &&
                           !std::memcmp(now.data(), traced.data(), now.size()*sizeof(float));
         if (same) return;
+        const bool refit = copies && world.tree && layout && worldCount==count && now.size()==traced.size();
         ++epoch;
         traced = std::move(now);
         worldCount = count;
@@ -1014,11 +1026,10 @@ struct CoreRenderer {
                 again += (order[i]->corners ?: order[i]->count) / 3;
             }
         copies = !(flags & Trace) && (daylight || repeats >= 128 || again > (metal || coated ? 4 : 1) * width * height);
-        trees = nil;
-        recycle(world);
         for (const auto &one : meshes)                 // only what rays can meet now keeps a tree
             if (!copies || !met.count(one.first)) one.second->tree = nil;
-        copies ? listWorld(cmd, order, count, absent) : joinWorld(cmd, order, count, absent);
+        if (copies) listWorld(cmd, order, count, absent, refit);
+        else { trees = nil; recycle(world); joinWorld(cmd, order, count, absent); }
         ++builds;
     }
 
@@ -1538,7 +1549,7 @@ struct CoreRenderer {
             if (samples > 1) reflectanceMS = texture(MTLPixelFormatRGBA16Float, width, height, samples, true);
             travel = texture(colorFormat,width,height);
             if (samples>1) travelMS = texture(colorFormat,width,height,samples,true);
-            shutter = kernel(@"coreShutter");
+            if (integrate && !(flags & Trace)) shutter = kernel(@"coreShutter");
             // Gather a little over a hundred thousand places per frame.
             spacing = std::max<unsigned>(flags & Bounce ? 1 : 2, (height+239)/240);
             incoming = texture(colorFormat,(width+spacing-1)/spacing,(height+spacing-1)/spacing,1,false,MTLTextureUsageShaderWrite);
