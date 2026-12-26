@@ -5,7 +5,7 @@
     houses = every(build_house, rows)            # the same, when they are wanted again later. See once.py
 
 Write the work on one item as a plain function of a module, or a functools.partial of one: arguments in, arrays out, its own
-seed, nothing shared written. Do not think about cores, sizes or batches. The first items are made here and timed, and only
+seed, nothing shared written. Do not think about cores, sizes or batches. The first items are begun here and timed, and only
 when the rest is worth it do other processes help. Arrays travel through shared memory. The first item that fails raises what
 the plain loop raises. A call from inside a helper is the plain loop. `flow` gives the results one by one and holds few.
 A library with threads of its own gets as many as hands() says."""
@@ -32,7 +32,7 @@ starts = {"new": process_time(), "warm": 0.}       # seconds until a helper can 
 inside = False                               # whether this is a helper
 path = tuple(sys.path)                       # where Ashen lies. What a job adds is there for that job only
 begin = []                                   # what a launcher did to this process before anything else. Helpers do it too
-idle, busy, later = [], threading.Lock(), None         # helpers without work, whether somebody has the crew, and when idle ones go
+idle, busy, parting = [], threading.Lock(), None         # helpers without work, whether somebody has the crew, and when idle ones go
 
 
 class Work:
@@ -242,8 +242,10 @@ class Foreman(threading.Thread):
 
     def hire(self):
         """One more helper, if its share in what is left is more than its start costs. The first shows alone what a start
-        costs and what one holds. Then others come as long as there is memory for that much again."""
+        costs and what one holds. Then others come as long as there is memory for that much again. When its first item is a
+        long one, nobody waits for that: it holds what it does by then, or as much as whoever asked, who makes the same."""
         n, shown = len(self.crew), [h.holds for h in self.crew if h.holds]
+        if n and not shown and monotonic()-(first := self.crew[0]).taken > 2*starts[first.kind]: shown = [max(weight(), weight(first.process.pid))]
         worth = self.job.worth() > starts["warm" if idle else "new"] and all(h.owes for h in self.crew)
         if n and not shown or n and not worth and monotonic()-self.looked < .1: return
         self.looked = monotonic()
@@ -276,7 +278,7 @@ class Foreman(threading.Thread):
         for h in self.crew[:-1] if len(self.rates) == 1 else self.crew:
             if h.owes > h.last or h.owes and not h.holds: continue
             if h.owes >= self.job.work.ahead and h.owes*self.table.pace(h) > .1: continue        # nothing waits behind something long
-            run = self.table.claim(h, self.job.pace(), 0 if h.holds else starts[h.kind], stay=h.owes > 0)
+            run = self.table.claim(h, self.job.pace(), starts[h.kind] if self.job.count and not h.holds else 0, stay=h.owes > 0)
             if not run: continue
             h.owes, h.last = h.owes+len(run), len(run)
             if h.owes == h.last: h.spoke = monotonic()
@@ -330,24 +332,28 @@ class Foreman(threading.Thread):
 class Job:
     """One loop. This side makes items as well, in the order they are wanted, and could make all of them."""
 
-    def __init__(self, work, items, known=(0, 0.), flowing=False):
+    def __init__(self, work, items, flowing=False):
         self.work, self.items = work if isinstance(work, Work) else Work(work), items
         self.table, self.flowing = Table(len(items), [self.work.kin(x) for x in items], self.work.builds), flowing
         self.made = self.foreman = None
         self.path = sys.path[:]                                  # where what the items need is found
         self.run = ()                                            # items this side has claimed and not begun
         self.asked = inside or len(items) < 2 or cores() < 2    # for help, which happens once
-        self.count, self.wall = known                            # items timed here, and the seconds they took
-        if self.count and items: self.table.timed(self, 0, *known)
-        self.cpu, self.chip, self.built = self.wall, 0., 0.      # on this core, on the chip, and for what all of them need
-        if self.count and not self.asked: self.call()
+        self.count, self.wall, self.began = 0, 0., monotonic()   # items timed here, and the seconds they took
+        self.cpu, self.chip, self.built = 0., 0., 0.             # on this core, on the chip, and for what all of them need
+        self.door, self.bell = threading.Lock(), None
+        if not self.asked and not self.work.builds:              # the first item may be a long one, and then so are the others
+            self.bell = threading.Timer(2*starts["warm" if idle else "new"]/(len(items)-1), self.call)
+            self.bell.daemon = True
+            self.bell.start()
 
     def pace(self):
-        return max(1e-9, self.wall/self.count) if self.count else float("inf")
+        """Seconds of an item. The first takes at least as long as it did so far."""
+        return max(1e-9, self.wall/self.count if self.count else monotonic()-self.began)
 
     def cost(self):
         """Seconds of an item that others could take over. While the chip works, or something else is waited for, nobody can."""
-        return min(self.cpu, max(0., self.wall-self.chip))/self.count
+        return min(self.cpu, max(0., self.wall-self.chip))/self.count if self.count else self.pace()
 
     def worth(self):
         """Seconds that one more pair of hands would save, before it is there."""
@@ -381,16 +387,17 @@ class Job:
 
     def call(self):
         """Ask for help, if a second pair of hands would save more than its start costs."""
-        if self.worth() < starts["warm" if idle else "new"] or not busy.acquire(blocking=False): return
-        self.asked = files.filing = True
-        try:
-            files.open_folder()                                  # from here on nobody makes what another is making
-            self.foreman = Foreman(self)
-            sys.setswitchinterval(.0005)                         # the foreman needs little time, but soon
-            self.foreman.start()
-        except Exception:                                        # no folder or no thread to be had
-            self.foreman = None
-            busy.release()
+        with self.door:
+            if self.asked or self.worth() < starts["warm" if idle else "new"] or not busy.acquire(blocking=False): return
+            self.asked = files.filing = True
+            try:
+                files.open_folder()                              # from here on nobody makes what another is making
+                self.foreman = Foreman(self)
+                sys.setswitchinterval(.0005)                     # the foreman needs little time, but soon
+                self.foreman.start()
+            except Exception:                                    # no folder or no thread to be had
+                self.foreman = None
+                busy.release()
 
     def result(self, k):
         found = self.table.take(k)
@@ -403,31 +410,26 @@ class Job:
         return answer
 
     def close(self):
-        global later
+        global parting
+        if self.bell: self.bell.cancel()
+        with self.door: self.asked = True
         if self.foreman:
             self.foreman.over = True
             self.foreman.join()
             files.filing = False
             sys.setswitchinterval(.005)
-            if later: later.cancel()
-            later = threading.Timer(60, dismiss)
-            later.daemon = True
-            later.start()
+            if parting: parting.cancel()
+            parting = threading.Timer(60, dismiss)
+            parting.daemon = True
+            parting.start()
             busy.release()
 
 
 def each(work, items):
     """[work(x) for x in items], only sooner."""
-    work = work if isinstance(work, Work) else Work(work)
-    items, out, began, known = list(items), [], monotonic(), (0, 0.)
-    if not work.builds:
-        for n, item in enumerate(items, 1):
-            out.append(work.start(item)())
-            known = n, monotonic()-began
-            if not inside and known[1]/n*(len(items)-n)/2 > min(starts.values()): break
-    job = Job(work, items[len(out):], known)
+    job = Job(work, list(items))
     try:
-        return out+[job.result(k) for k in range(len(job.items))]
+        return [job.result(k) for k in range(len(job.items))]
     finally:
         job.close()
 
