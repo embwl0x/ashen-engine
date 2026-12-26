@@ -444,9 +444,9 @@ def together(calls):
         for key, (f, *args) in zip(names, calls):
             with suppress(Exception): key and files.find(key, args[0], args[1:], wait=False)
     else:
-        new = {key or n: call for n, (key, call) in enumerate(zip(names, calls)) if not (key and files.here(key))}
+        new = {key or n: call for n, (key, call) in enumerate(zip(names, calls)) if not (files.here(key) if key else call[0] is once)}
         for (key, call), told in zip(new.items(), each(files.offered, new.values())):
-            if call[0] is once: key in names and files.accept(key, call, told)
+            if call[0] is once: files.accept(key, call, told)
             else: out[key] = told
     return [files.find(key, args[0], args[1:]) if key else out[n] if n in out else f(*args) for n, (key, (f, *args)) in enumerate(zip(names, calls))]
 
