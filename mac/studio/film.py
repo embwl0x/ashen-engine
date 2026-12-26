@@ -25,6 +25,7 @@ import numpy as np
 from ashen_core import Renderer
 from . import listen, live, sound
 from .crew import each, flow
+from .machine import Machine
 from .quality import CODECS, OPTIONS, PRESETS, resolve
 from .reel import Reel, glance, lettered, mark, marks, stands
 from .render import SIZE, dimensions
@@ -686,6 +687,7 @@ def lead(folder, final, local, run):
     signal.signal(signal.SIGTERM, lambda *_: (_ for _ in ()).throw(Stopped()))
     state = dict(run=run, pid=os.getpid(), final=final, began=time.time())
     note = work/("final.json" if final else "draft.json")
+    machine = Machine().__enter__()                               # this process does nothing else
     try:
         shutil.rmtree(work/WORK, ignore_errors=True)              # from a film that was stopped
         (work/WORK).mkdir()
@@ -717,7 +719,7 @@ def lead(folder, final, local, run):
         state.update(doing="joining", left=0)
         write(work/"now.json", state)
         result = finish(film, pieces, state, cues, plan)
-        write(note, dict(result, run=run, film=state["film"], drew=len(todo), pieces=len(pieces), took=round(time.time()-state["began"], 1),
+        write(note, dict(result, machine=machine.told(), run=run, film=state["film"], drew=len(todo), pieces=len(pieces), took=round(time.time()-state["began"], 1),
                          made=[p.key for p in pieces]))
         keep = {p.key for p in pieces} | set(read(work/("draft.json" if final else "final.json")).get("made", []))
         for old in work.glob("*.*"):
@@ -1079,7 +1081,7 @@ def advance(name, change=None, final=False, near=None, wait=None, stop=False, wa
     fine = set(film.doc.get("fine", []))
     found = [f for f in done["found"] if f["id"] not in fine]
     here = {k: str(folder/Path(done[k]).name) for k in ("movie", "share", "phone", "look") if k in done}      # also when the folder was moved since
-    answer.update(here, **({"sound": done["sound"]} if "sound" in done else {}),
+    answer.update(here, **{k: done[k] for k in ("sound", *(() if fresh else ("machine",))) if k in done},
                   drew="nothing, since nothing changed" if fresh else f"{done['drew']} of {done['pieces']} pieces in {done['took']} s")
     if found:
         answer["found"] = found[:12]
