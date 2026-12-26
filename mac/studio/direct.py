@@ -654,8 +654,8 @@ class Stage:
         A style takes footprint (XY points), court, bay, parts, wall, frame and tiles (made), age, broken, grown.
         Set reveal in metres and chimney as a chance. Lay tiles with lay=[.24,.19] or walls with courses=[.5,.22]. Try parts=["window","door","cornice"].
         A part takes cut=[width,sill,head] in bay and floor shares, profile=[[height share,out in metres],...] or boards.
-        Add sign=[{"like":"blade","text":"茶"}] or stack=["shed"]. Try parts=["shop","shade","shelf","window"].
-        Give rooms from the street up, such as rooms=["shop",{"like":"flat","hours":[18,2]}]. Try stock=[["shelf"],["rack"]] in a room. Describe room flat for parts and light.
+        Add sign=[{"like":"blade","text":"茶"}] or stack=["shed"]. Try parts=["shop","shade","window"].
+        Give rooms from the street up, such as rooms=["shop",{"like":"flat","hours":[18,2]}]. A shop is rooms=[{"name":"MASKS","goods":[["mask","wall"]]}]. Describe room flat for parts and light.
         Describe building timber, part shop, sign bulbs or stack bridge for rows. Omit dimensions to use the style's own."""
         from .lens import view
         from .urban import tower, hang
@@ -691,7 +691,7 @@ class Stage:
         Try town={"like":"mine","trades":["IRON","SALT"]} or town={"reasons":{"kiln":[0,0]},"hall":"barn"}.
         Try town="neon" after s.world(hour=19,wet=1). Change density, trade, climate, wealth, above, technology, law and years.
         People and traffic are shares of what is usual: 0 for nobody, 2 for twice as many.
-        Try rooms=[["tea","books"],"flat"] in town. A room takes shelves, stock, sign and blade. A blade takes tubes and fault.
+        Try rooms=[["tea","books"],"flat"] in town. For a shop of your own put {"name":"MASKS","goods":[["mask","wall"],["mask","shelf"]]} among them. Describe room masks, ware mask or laid shelf.
         Grade is the rise per metre of road out of town. Try .08. Give rooms from the street up or describe room workshop.
         Ground defaults to the last land. Give its name, the mesh or a function of x and y.
         Describe town harbour to copy the row, object city for fields and flow cart for traffic.
