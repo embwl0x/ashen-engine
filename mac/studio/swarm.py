@@ -36,6 +36,8 @@ class Swarm:
         p = np.asarray(positions, "f4").reshape(-1, 3)
         n = self.count = len(p)
         self.ids = None if ids is None else np.asarray(ids).reshape(-1)
+        if ids is not None and not len(self.ids):
+            self.ids = np.empty(0, int)                        # [] before the first copy arrives has no type of its own
         if ids is not None and (len(self.ids) != n or not np.issubdtype(self.ids.dtype, np.integer) or len(np.unique(self.ids)) != n):
             raise Problem("s.swarm.ids", f"Give each of the {n} copies a whole number of its own")
         size = np.asarray(scale, "f4")
