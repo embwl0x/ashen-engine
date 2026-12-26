@@ -277,12 +277,11 @@ def seen(lens, meshes, place=lambda p: p, grow=1):
     w, h = (int(v) for v in lens.size); deep = np.full(w*h, np.inf); who = np.full((w*h, 2), -1)
     for k, p in enumerate(meshes):
         q = place(p); px = np.floor(lens.project(q)).astype(int); d = np.linalg.norm(q-lens.eye, axis=1)
-        for i in range(-(grow//2), grow-grow//2):
-            for j in range(-(grow//2), grow-grow//2):
-                x, y = px[:, 0]+i, px[:, 1]+j; ok = np.flatnonzero((x >= 0) & (x < w) & (y >= 0) & (y < h)); at = y[ok]*w+x[ok]
-                order = ok[np.lexsort((d[ok], at))]; cell = y[order]*w+x[order]; first = np.r_[True, cell[1:] != cell[:-1]]
-                order, cell = order[first], cell[first]; win = d[order] < deep[cell]-1e-9
-                deep[cell[win]] = d[order[win]]; who[cell[win], 0] = k; who[cell[win], 1] = order[win]
+        def nearest(way):
+            x, y = px[:, 0]+way[0], px[:, 1]+way[1]; ok = np.flatnonzero((x >= 0) & (x < w) & (y >= 0) & (y < h)); at = y[ok]*w+x[ok]
+            order = ok[np.lexsort((d[ok], at))]; cell = y[order]*w+x[order]; first = np.r_[True, cell[1:] != cell[:-1]]; return order[first], cell[first]
+        for order, cell in together(nearest, [(i, j) for i in range(-(grow//2), grow-grow//2) for j in range(-(grow//2), grow-grow//2)]):
+            win = d[order] < deep[cell]-1e-9; deep[cell[win]] = d[order[win]]; who[cell[win], 0] = k; who[cell[win], 1] = order[win]
     return who.reshape(h, w, 2), deep.reshape(h, w)
 
 

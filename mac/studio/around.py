@@ -28,7 +28,7 @@ from .match import View, seat
 from .place import fill, native, notice
 from .schema import Problem
 from .sculpt import Figure
-from .threads import together
+from .threads import batches, together
 
 MOST = 40                                        # pictures a figure can wear: coreWornMost in Core.metal and wornMost in Core.mm
 TALL = 170.                                      # it is worked on at this height, in centimetres
@@ -1110,9 +1110,11 @@ def held_so(field, q, view, p, arms):
     return same
 
 
-def laid(field, p, n, view, q, piece, tree, arms=None):
-    """Where points lie on a picture, how surely it shows them, and how squarely."""
-    step = max(1, round(np.exp(view.v[3])*.1)); u, P, cell = traced(field, view, q, step); deep = np.full((len(range(step//2, q.tall, step)), len(range(step//2, q.wide, step))), 1e3, "f4"); deep[cell[:, 1], cell[:, 0]] = (P-view.mid) @ view.turn[1]
+def laid(field, p, n, view, q, piece, tree, arms=None, found=None):
+    """Where points lie on a picture, how surely it shows them, and how squarely. What was traced for it goes into `found`, for its hair."""
+    step = max(1, round(np.exp(view.v[3])*.1)); u, P, cell = hit = traced(field, view, q, step)
+    if found is not None: found[id(q), step] = hit
+    deep = np.full((len(range(step//2, q.tall, step)), len(range(step//2, q.wide, step))), 1e3, "f4"); deep[cell[:, 1], cell[:, 0]] = (P-view.mid) @ view.turn[1]
     near = tree.query(P)[1]
     if q.bare and arms is not None: c = cell[arms[near] > 0]; deep[c[:, 1], c[:, 0]] = 1e3
     whose = np.full(deep.shape, -1); whose[cell[:, 1], cell[:, 0]] = piece[near]
@@ -1171,9 +1173,9 @@ def swept(a, size, cover, step):
     return None
 
 
-def strands(field, p, n, view, q, floor, face=None, sides=8, others=()):
+def strands(field, p, n, view, q, floor, face=None, sides=8, others=(), found={}):
     """Hair that stands off the solid in a picture, every lock of it round and grown from where it leaves the head, so it is the same hair from anywhere."""
-    size = np.exp(view.v[3]); step = max(1, round(.035*size)); unit = size/step; u, P, cell = traced(field, view, q, step); tall, wide = len(range(step//2, q.tall, step)), len(range(step//2, q.wide, step)); y, x = np.mgrid[:tall, :wide]; own = q.mask[step//2::step, step//2::step] > .4
+    size = np.exp(view.v[3]); step = max(1, round(.035*size)); unit = size/step; u, P, cell = found.get((id(q), step)) or traced(field, view, q, step); tall, wide = len(range(step//2, q.tall, step)), len(range(step//2, q.wide, step)); y, x = np.mgrid[:tall, :wide]; own = q.mask[step//2::step, step//2::step] > .4
     rgb = np.stack([gaussian_filter(q.rgb[..., c], .4*step)[step//2::step, step//2::step] for c in range(3)], -1); away_ = distance_transform_edt(~own); open_ = away_ > 2*unit; towards = np.median(rgb[own], 0)-np.median(rgb[open_], 0) if open_.sum() > 50 else np.ones(3); lit = rgb @ (towards/max(np.linalg.norm(towards), 1e-6))
     ridge = np.max([gaussian_filter(lit, a*unit)-gaussian_filter(lit, 2.6*a*unit) for a in (.03, .06, .1)], 0)                    # an outline misses what is as thin as a hair, and draws a tuft as one thing. The light on each lock does neither
     cover = np.zeros((tall, wide), bool); c = np.clip((q.on(u)/step).astype(int), 0, [wide-1, tall-1]); cover[c[:, 1], c[:, 0]] = True; cover = binary_closing(np.pad(cover, 4), iterations=3)[4:-4, 4:-4]; off = distance_transform_edt(~cover)/unit; room = ~cover & (y*step < view([[0, 0, floor]])[0, 1]) & (off < 6)
@@ -1271,8 +1273,8 @@ def owned(p, n, put, colours, deep, order, pictures, views, piece, heads, inner,
     """Which picture every spot of the surface wears, from wherever it is looked at: few of them, each in one large piece, and seams where two show the same."""
     _, own = np.unique(np.c_[np.floor(p/cell), piece, np.round(n*1.2)].astype(int), axis=0, return_inverse=True); own = own.ravel(); many = np.bincount(own); rims = [.02+.98*smooth(0, .4, a) for a in deep]; rim_ = deep; mean = lambda a: np.stack([np.bincount(own, a[:, j]) for j in range(a.shape[1])], 1)/many[:, None]
     q, m = mean(p), mean(n); m /= np.maximum(np.linalg.norm(m, axis=1, keepdims=True), 1e-6); see = mean(np.stack([a[1] for a in put], 1)); deep = mean(np.stack(deep, 1)); tree = cKDTree(np.c_[q, 2.5*m]); d, i = tree.query(np.c_[q, 2.5*m], 10, workers=hands()); share = np.exp(-(d/(1.6*cell))**2)*(d < 4*cell); share[:, 0] = 0; share /= np.maximum(share.sum(1), 1e-6)[:, None]
-    wide = m.copy()
-    for _ in range(40): wide = m*.15+.85*(wide[i]*share[..., None]).sum(1)                       # the way a whole region faces, not a wrinkle of it
+    wide = m.copy(); rows = batches(len(q), 4000); over = lambda one: np.concatenate(together(one, rows)); near_ = lambda a, s: (a[i[s]]*share[s][..., None]).sum(1)      # what lies around a spot, for some of them at a time
+    for _ in range(40): wide = over(lambda s: m[s]*.15+.85*near_(wide, s))                       # the way a whole region faces, not a wrinkle of it
     wide /= np.maximum(np.linalg.norm(wide, axis=1, keepdims=True), 1e-6); sides = np.array([side_now(views[k]) for k in order]); near = np.array([pictures[k].close for k in order]) & bool(heads); high = np.array([pictures[k].tip > 0 or pictures[k].over is not None for k in order]); cost = np.zeros((len(q), len(order)), "f4")
     marks_ = face
     if face is not None and len(face): mine = 1-smooth(1., 2.2, cKDTree(face*(1, .45, 1)).query(q*(1, .45, 1))[0]); mine *= smooth(.25, .6, wide @ [0, -1, 0])*smooth(.3, .65, m @ [0, -1, 0]); eye = np.isin(eyes.PART[MARKS], [i for i, a in enumerate(eyes.NAMES) if "_eye" in a]) if len(face) == MARKS.sum() else np.zeros(len(face), bool); core = 1-smooth(.4, .9, cKDTree(face).query(q)[0]); core = np.maximum(core, 1-smooth(1.5, 2., cKDTree(face[eye]).query(q)[0])) if eye.any() else core; mine = np.maximum(mine, core*smooth(.25, .6, wide @ [0, -1, 0])); front = np.argmin(np.where((near == bool(heads)) & ~high, np.abs(sides), 999))      # one picture has all of the face
@@ -1294,9 +1296,10 @@ def owned(p, n, put, colours, deep, order, pictures, views, piece, heads, inner,
         glow = 1-smooth(.3, 1.6, np.stack(together(lambda k: brink(p, views[k], q[crown]), order), 1)); clean = np.stack([m[crown] @ views[k].eye for k in order], 1)*smooth(.3, .8, see[crown])*(1-glow)*smooth(.5, 1.5, deep[crown])*near
         cost[crown] += 2.5*glow*smooth(.62, .78, clean.max(1))[:, None]      # where another sees the same spot squarely and away from any edge
     soft = lambda e, t: (lambda x: x/x.sum(1, keepdims=True))(np.exp(-(e-e.min(1, keepdims=True))/t)); P = soft(cost, .25)
-    for r in range(rounds//2): P = soft(cost+2.2*(1-(P[i]*share[..., None]).sum(1)), .25-.15*2*r/rounds)
+    for r in range(rounds//2): P = over(lambda s: soft(cost[s]+2.2*(1-near_(P, s)), .25-.15*2*r/rounds))
     used = np.flatnonzero(np.bincount(P.argmax(1), minlength=len(order)) > .003*len(q)); tell("used", [order[j] for j in used]); cost, C = cost[:, used], np.stack([mean(colours[j]) for j in used], 1); apart = np.sqrt(((C[:, :, None]-C[:, None])**2).sum(-1)).astype("f4"); apart = .6*apart+.4*(apart[i]*share[..., None, None]).sum(1); apart = apart/max(np.median(apart[apart > 0]), 1e-4); P = soft(cost, .25)
-    for r in range(rounds): N = (P[i]*share[..., None]).sum(1); P = soft(cost+np.einsum("nb,nab->na", N, 1.6*(1-np.eye(len(used)))+1.1*np.minimum(apart, 3)), .25-.19*r/rounds)      # a seam costs more where the two differ
+    step = 1.6*(1-np.eye(len(used)))+1.1*np.minimum(apart, 3)            # a seam costs more where the two differ
+    for r in range(rounds): P = over(lambda s: soft(cost[s]+np.einsum("nb,nab->na", near_(P, s), step[s]), .25-.19*r/rounds))
     H = np.eye(len(used), dtype="f4")[P.argmax(1)]; H = .5*H+.5*(H[i]*share[..., None]).sum(1); d, i = tree.query(np.c_[p, 2.5*n], 4, workers=hands()); w = 1/(d+.15)**2; W = np.zeros((len(p), len(order)), "f4")
     for c in range(4): W[:, used] += H[i[:, c]]*w[:, c, None].astype("f4")
     W /= w.sum(1)[:, None]; sure = np.zeros((len(p), len(order)), "f4")
@@ -1423,9 +1426,10 @@ def dressed(pictures, tell=lambda *a: None):
     if field.sleeves and field.hands: arms = np.where((piece == 2) | (piece == 5), arms, 0); sleeve &= (piece == 2) | (piece == 5)
 
     for k in bared if behind.any() else (): closed(pictures[k], views[k], [a.at for a in field.sleeves if a.side*views[k].turn[1][0] < 0])
+    hits = {}
     def lie(k):
-        if not field.sleeves: return laid(field, p, n, views[k], pictures[k], limb, tree, arms)
-        if not pictures[k].bare: u, see, square = laid(field, p, n, views[k], pictures[k], limb, tree, arms); return u, np.where(behind, 0, see), square
+        if not field.sleeves: return laid(field, p, n, views[k], pictures[k], limb, tree, arms, hits)
+        if not pictures[k].bare: u, see, square = laid(field, p, n, views[k], pictures[k], limb, tree, arms, hits); return u, np.where(behind, 0, see), square
         u, see, square = laid(field.undressed(), p, n, views[k], pictures[k], limb, tree, None); return u, np.where((piece == 5) | (piece == 2), 0, see), square
     put = together(lie, order); sheet = dict(pictures); inner &= ~behind
     if field.sleeves: m = np.flatnonzero(piece == 5); side = np.zeros(len(m)); [np.copyto(side, (p[m]-a.at) @ a.out, where=(p[m, 0]-field.trunk[0])*a.side > 0) for a in field.sleeves]; d = field.told(p[m])[0]; inner[m] |= (d < -.2) | ((d < .3) & (side < -.5))     # the round end of an arm inside its shoulder
@@ -1436,7 +1440,7 @@ def dressed(pictures, tell=lambda *a: None):
         put = [tuple(np.concatenate((a, a[twice])) for a in one) for one in put]; mine = put[order.index(k)]; them = them[0], np.r_[them[1], mine[1][len(p):]], np.r_[them[2], mine[2][len(p):]]; over_ = np.concatenate((them[0], them[0][twice])); them = over_, *them[1:]; m = np.r_[m, np.ones(len(twice), bool)]
         p, n, piece, inner, arms, limb, sleeve = (np.concatenate((a, a[twice])) for a in (p, n, piece, inner, arms, limb, sleeve)); real = [np.concatenate((a, a[twice])) for a in real]; put[order.index(k)] = tuple(np.where(m[:, None] if a.ndim > 1 else m, b+[q.start, 0] if a.ndim > 1 else b, a).astype("f4") for a, b in zip(mine, them))
     some = [k for k in order if k in flatly and (pictures[k].close or not heads)]; some = list(dict.fromkeys(min(some, key=lambda k: abs(turned(side_now(views[k])-a))) for a in (0, 90, 180, -90)))      # loose hair as the four that show it best have it, in the same order every time
-    tell("laid"); hair = [(order.index(k), *q) for k, q in zip(some, together(lambda k: strands(field, *real, views[k], pictures[k], fringe, found["face"], others=[(views[o], pictures[o]) for o in order if o in flatly and pictures[o].close == pictures[k].close]), some)) if q]; tell("strands", [len(q[1]) for q in hair])
+    tell("laid"); hair = [(order.index(k), *q) for k, q in zip(some, together(lambda k: strands(field, *real, views[k], pictures[k], fringe, found["face"], others=[(views[o], pictures[o]) for o in order if o in flatly and pictures[o].close == pictures[k].close], found=hits), some)) if q]; tell("strands", [len(q[1]) for q in hair])
     size = np.array([[sheet[k].wide, sheet[k].tall] for k in order], float); total = len(p)+sum(len(q[1]) for q in hair)+(0 if glasses is None else len(glasses[0])); seen = np.zeros((total, len(order)), SEEN); code = lambda u, j: np.clip((u/size[j]+.5)/2*65535+.5, 0, 65534)
     light = lambda c: np.where(c < .04045, c/12.92, ((c+.055)/1.055)**2.4).astype("f4"); full = together(lambda k: grown(sheet[k].rgb, sheet[k].mask > .5, 1.6), order); even = together(lambda j: evened(light(full[j]), sheet[order[j]].away, np.exp(views[order[j]].v[3])) if pictures[order[j]].over is None else np.ones((STEPS, 3), "f4"), range(len(order)))      # what was drawn over has even light already
     def shade(j, u): k = order[j]; q = [u[:, 1]-.5, u[:, 0]-.5]; deep = -map_coordinates(sheet[k].away, q, order=1, mode="nearest")/np.exp(views[k].v[3]); return np.stack([map_coordinates(lit[j][..., a], q, order=1, mode="nearest")*np.interp(deep, np.arange(STEPS)*.2+.1, even[j][:, a]) for a in range(3)], 1).astype("f4")
@@ -1458,11 +1462,10 @@ def dressed(pictures, tell=lambda *a: None):
         on, much, steps = mended; dark = lambda c: np.where(c < .0031308, c*12.92, 1.055*np.maximum(c, 1e-6)**(1/2.4)-.055).astype("f4")
         for j in (j for j in used if j in steps): m = put[j][1][on] > .1; lit[j] = repainted(lit[j], put[j][0][on][m], steps[j][m], much[m], np.exp(views[order[j]].v[3])); full[j] = np.clip(dark(lit[j]), 0, 1); lit[j] = light(full[j]); every[j] = shade(j, put[j][0])
     meet = [(a, b) for x, a in enumerate(used) for b in used[x+1:] if ((W[:, a] > .1) & (W[:, b] > .1)).sum() > 200 and (abs(turned(side_now(views[order[a]])-side_now(views[order[b]]))) < 65 if order[a] in flatly and order[b] in flatly else views[order[a]].eye @ views[order[b]].eye > .4)]; tell("meet", len(meet)); even_out = Level(p, n); moves = [np.zeros_like(put[j][0]) for j in range(len(order))]
-    for armed_ in (False, True):
-        who = np.flatnonzero(sleeve == armed_) if len(field.hands) else np.arange(0 if armed_ else len(p))
-        if not len(who): continue
-        name = lambda j: pair.get(order[j], order[j]) if armed_ else order[j]
-        for (a, b), (mid, step, *D) in zip(meet, together(lambda q: slid(field, pictures, views, name(q[0]), name(q[1])), meet)):
+    rounds = [armed_ for armed_ in (False, True) if (np.any(sleeve == armed_) if len(field.hands) else not armed_)]; pairs = {(armed_, q): tuple(pair.get(order[j], order[j]) if armed_ else order[j] for j in q) for armed_ in rounds for q in meet}; ways = list(dict.fromkeys(pairs.values())); ways = dict(zip(ways, together(lambda q: slid(field, pictures, views, *q), ways)))      # the arms go by the same two pictures as the rest, unless one of them has its arms from another
+    for armed_ in rounds:
+        for a, b in meet:
+            mid, step, *D = ways[pairs[armed_, (a, b)]]
             on = np.flatnonzero((W[:, a] > 0) & (W[:, b] > 0) & (sleeve == armed_)) if len(field.hands) else np.flatnonzero((W[:, a] > 0) & (W[:, b] > 0))
             if len(on) < 200: continue
             u = mid(p[on])/step-.5; A, B = (np.stack([map_coordinates(d[..., j], [u[:, 1], u[:, 0]], order=1, mode="nearest") for j in (0, 1)], 1) for d in D); here = Level(p[on], n[on]); level = here.level; gone = lambda s: level(np.abs(shade(a, put[a][0][on]+.5*s*A)-shade(b, put[b][0][on]+.5*s*B)).sum(1)); good = 1-smooth(.75, .95, gone(1)/np.maximum(gone(0), 1e-4)); good = level(good)*(1-smooth(1.5, 3., np.maximum(np.hypot(*A.T)/np.exp(views[order[a]].v[3]), np.hypot(*B.T)/np.exp(views[order[b]].v[3]))))      # only where it brings the two together

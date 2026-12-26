@@ -583,10 +583,10 @@ def house(b,seed,s,xy,turn,z,sight):
         # Damp reaches the first storey. Only rooted climbers reach higher.
         if not index and s.get("years",1)<0: start_face = len(b.faces)
     # Draw the same section round every outline, including the eaves of the court.
-    # A fascia closes the shadow below the overhang.
+    # A fascia closes the shadow below the overhang. It ends where the roof begins, under the lip of the first course.
     spread = 1+2*s["eaves"]/np.array([w,d])
     eave = ((p*f@axes.T)*spread)@axes
-    if pixel<.19: strip(rim(eave,heights[-1]-.17),rim(eave,heights[-1]+.018),trim)
+    if pixel<.19: strip(rim(eave,heights[-1]-.17),rim(eave,heights[-1]),trim)
     profile = roofline
     top = heights[-1]
     lay = s["lay"] if not s.get("curve") else []
@@ -639,7 +639,8 @@ def house(b,seed,s,xy,turn,z,sight):
         pos = xy+np.array([.13*w,.24*d])@axes
         flue = paint("#b88868","brick")
         peak = top+s["rise"]+.5+b.dice
-        for a,c,l,ink in ((top-.1,peak,.62,flue),(peak-.2,peak,.78,trim),(peak,peak+.31,.38,flue),(peak+.31,peak+.34,.32,(TRIM,"#231e1b"))):
+        # The shaft ends inside its collar.
+        for a,c,l,ink in ((top-.1,peak-.1,.62,flue),(peak-.2,peak,.78,trim),(peak,peak+.31,.38,flue),(peak+.31,peak+.34,.32,(TRIM,"#231e1b"))):
             b.box(*ink,*pos,l,l,a,c)
     if s.get("curve") and len(profile)>2 and len(b.faces)>start:
         b.smooth.append((start,len(b.faces),len(p)))
@@ -1158,7 +1159,7 @@ def city(size=None,height=None,seed=0,traffic=1,wet=False,snow=False,square=Fals
         if state.get("garland") and state["years"]>=0:
             if town is None: rule.update(TOWNS["city"])
             rule["garland"] = state["garland"]
-        wet,snow = state["wet"]>.08 or state["years"]<0,state["snow"]>0
+        wet,snow = bool(state["wet"]>.08 or state["years"]<0),bool(state["snow"]>0)      # NumPy's own True would name another town
         if state["years"]: rule["years"] = state["years"]
     if "years" in rule and rule.keys()<={"years"}: rule.update(TOWNS["city"])
     # The street stays put. Age the stone in the shader and let the new trees grow in place.
@@ -1417,7 +1418,8 @@ def stilts(b,sight,pave,corners,center,along,away,w,d,z,bottom,green):
         out = side[::-1]*[1,-1]
         piers = np.linspace(a,c,2+int(np.linalg.norm(a-c)/3))[:-1]+out*.11
         n = len(piers)
-        b.boards((pave,"#99836b"),piers,(z+bottom)/2,side[None],out[None],np.full(n,.37),.29,z-bottom)
+        # A pier carries the ledge, is let into it by a finger's breadth and stands a little deeper than the footing.
+        b.boards((pave,"#99836b"),piers,(z+bottom)/2-.125,side[None],out[None],np.full(n,.37),.29,z-bottom-.15)
         b.boards((TRIM,IRON),piers+out*.16,z-.58,side[None],out[None],np.full(n,.13),.17,.13)
         if green: b.weeds.extend((*pt,z-.54,b.dice*6,.27,0) for pt in piers+out*.15)
     b.kept.append((0,len(b.faces)))
@@ -1706,6 +1708,7 @@ def plots(b,s,lines,edits,ground,seed,size):
             band(a,c,road,WATER if canal else ROAD+wear if wet else COURSE+128*recipe("granite")+wear)
         for k in (0,-1):
             end = np.array([a[k],c[k]])
+            if k and np.array_equal(a[-2,:2],a[-1,:2]): end[:,2] = np.minimum(end[:,2],[a[-2,2],c[-2,2]])     # the last stair has a face of its own
             band(end,end-[0,0,1.5],"#82735f",pave)
         if outside:
             # Where the rock clears a lorry, keep the hill and line the bore.
@@ -1778,7 +1781,8 @@ def plots(b,s,lines,edits,ground,seed,size):
                     return q
                 b.walks.append(walk_edge(sign*(half+walk*.66),.21)[::sign])
                 band(edge(near,-1.3 if canal else -.24),walk_edge(near,.21),"#75634d",pave)
-                band(walk_edge(min(near,far),.21),walk_edge(max(near,far),.21),"#93816c" if growing else "#cabb9e",pave)
+                inner = sign*max(half,half+walk-.18)               # the paving ends at the coping, which is level with it at a crossing
+                band(walk_edge(min(near,inner),.21),walk_edge(max(near,inner),.21),"#93816c" if growing else "#cabb9e",pave)
                 drop = path[:,2]-floor(edge(far,0))
                 wall = walk_edge(far,.21)
                 band(wall[::sign],edge(far,-2-np.maximum(0,drop))[::sign],"#887365",pave)
@@ -1788,8 +1792,8 @@ def plots(b,s,lines,edits,ground,seed,size):
                         b.weeds.append((*pt,pt[1],.18+.29*np.sin(pt[0])**2,0))
                 coping = walk_edge(far+.14*sign,.22+.38*lip)
                 band(coping[::sign],edge(far+.14*sign,-.11)[::sign],"#745f51",pave)
-                band(walk_edge(far-sign*.18,.22+.38*lip)[::sign],coping[::sign],"#ac9a7f",pave)
-                band(walk_edge(far-sign*.18,.21)[::sign],walk_edge(far-sign*.18,.22+.38*lip)[::sign],"#746758",pave)
+                band(walk_edge(inner,.22+.38*lip)[::sign],coping[::sign],"#ac9a7f",pave)
+                band(walk_edge(inner,.21)[::sign],walk_edge(inner,.22+.38*lip)[::sign],"#746758",pave)
                 if not canal:
                     gutter = np.where(open_,.081,.101)
                     band(edge(near-sign*.16,gutter),edge(near,gutter),"#645647",pave)
@@ -1914,7 +1918,9 @@ def plots(b,s,lines,edits,ground,seed,size):
                 footing = len(b.faces)
                 if not rule["parts"] and "water" in s and z<s["water"]+2:
                     for x,y in corners: b.box(TRIM,"#554336",x,y,.22,.22,bottom,z)
-                else: b.boards((pave,"#806e5e"),center[None],(z+bottom)*.5,u[None],-away[None],np.array([w+.08]),d+.12,z-bottom)
+                else:
+                    # The footing stops just under the floor. The plinth, the pavement or a ledge on piers lies over it.
+                    b.boards((pave,"#806e5e"),center[None],(z+bottom)*.5-.003,u[None],-away[None],np.array([w+.08]),d+.12,z-bottom-.006)
                 if rule["parts"] and z-bottom>1.55:
                     b.later(partial(within,at=center.copy(),limit=.3),
                             partial(stilts,pave=pave,corners=corners,center=center.copy(),along=u,away=away,w=w,d=d,z=z,bottom=bottom,green=s.get("trees")))

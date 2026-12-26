@@ -481,9 +481,9 @@ def merged(f, dot, island=None):
             cell = np.ravel_multi_index((*a.T,island[left]),(*a.max(0)+1,island.max()+1))
         k = np.unique(cell, return_inverse=True)[1]; many = np.bincount(k); mean = lambda v: np.stack([np.bincount(k, w) for w in v.T], 1)/many[:, None]
         if last: good = np.ones(len(many), bool)
-        else: bend = np.sqrt(np.maximum(1-(mean(m)**2).sum(1), 0)); x = s[left]; spread = mean(x*x)-mean(x)**2; good = (bend < .04) & (bend*size < .2*dot) & (spread[:, :3].max(1) < 1.5e-4) & (spread[:, 5] < 1e-6)
+        else: bend = np.sqrt(np.maximum(1-(mean(m)**2).sum(1), 0)); x = s[left][:, [0, 1, 2, 5]]; spread = mean(x*x)-mean(x)**2; good = (bend < .04) & (bend*size < .2*dot) & (spread[:, :3].max(1) < 1.5e-4) & (spread[:, 3] < 1e-6)
         new = np.full(len(many), -1); new[good] = count+np.arange(good.sum()); count += int(good.sum()); group[left] = new[k]; left = left[group[left] < 0]
         if not len(left): break
-    many = np.bincount(group)[:, None]; mean = lambda v: np.stack([np.bincount(group, w) for w in v.T], 1)/many; far = ((p-mean(p)[group])**2).sum(1); order = np.lexsort((far, group)); own = order[np.searchsorted(group[order], np.arange(count))]      # the one nearest the middle stands for all of them
+    many = np.bincount(group)[:, None]; mean = lambda v: np.stack([np.bincount(group, w) for w in v.T], 1)/many; far = ((p-mean(p)[group])**2).sum(1); near = np.full(count, np.inf); np.minimum.at(near, group, far); at = np.flatnonzero(far == near[group])[::-1]; own = np.empty(count, "i8"); own[group[at]] = at      # the one nearest the middle stands for all of them, the first of several
     c = group[f.corners.reshape(-1, 3)]; c = c[(c[:, 0] != c[:, 1]) & (c[:, 1] != c[:, 2]) & (c[:, 2] != c[:, 0])]; m = mean(n); look = s[own].copy(); look[:, :3] = mean(s[:, :3])
     return p[own], (m/np.maximum(np.linalg.norm(m, axis=1, keepdims=True), 1e-9)).astype("f4"), look, c.astype("u4").ravel(), own
