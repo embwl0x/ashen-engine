@@ -193,17 +193,20 @@ struct CoreRenderer {
     Texture scaled, indirect, indirectMS, combined;
     id<MTLComputePipelineState> filter, integrate, highlights, marks;
     Texture average, glow, reflectance, incoming, across;
-    Buffer places, arrivals;
-    struct { unsigned epoch, stable; float low, high; } changes = {};
-    unsigned mask = 0;
     std::vector<float> weather;
     unsigned spacing = 1;
     Pipeline daySky;
     id<MTLComputePipelineState> meter;
     Texture travel, travelMS;
-    struct Look { Texture image, direct, hit, way; Buffer view; };
+    struct Look {
+        Texture image, direct, hit, way;
+        Buffer view;
+        unsigned light;
+        id<MTLAccelerationStructure> world;
+        NSArray<id<MTLAccelerationStructure>> *trees;
+    };
     Look ring[9];
-    id<MTLComputePipelineState> gather;
+    id<MTLComputePipelineState> gathers[2];
     std::atomic<unsigned> micros[2] = {};
     bool daylight = false;
     unsigned builds = 0, tracedFrames = 0;
@@ -509,6 +512,7 @@ struct CoreRenderer {
         for (size_t i = 0; i < spare.size(); ++i) {
             const auto &s = spare[i];
             if (s.lastUse > done || (s.tree != nil) != tree || s.data.length < bytes || s.data.length > 2*bytes + 65536) continue;
+            if (tree && std::any_of(ring,ring+9,[&](const Look &a){ return a.world==s.tree; })) continue;
             if (best == spare.size() || s.data.length < spare[best].data.length) best = i;
         }
         if (best < spare.size()) {
@@ -1011,10 +1015,8 @@ struct CoreRenderer {
         const auto absent = [&](NSUInteger i) { return casts[i] & Untraced || (shades && !(casts[i] & Casts)); };
         std::vector<float> now;
         now.reserve(count * (daylight ? 18 : 14));
-        float low = INFINITY, high = -INFINITY;
         for (NSUInteger i = 0; i < count; ++i) {
             if (absent(i)) continue;
-            auto first = now.size();
             float key[2]; const uint32_t name[2] = {uint32_t(order[i]->name), uint32_t(i)};
             std::memcpy(key, name, sizeof(key));
             now.insert(now.end(), key, key + 2);
@@ -1025,27 +1027,11 @@ struct CoreRenderer {
                 now.push_back(pose[i].finish[1]);
                 now.push_back(pose[i].data[3]);
             }
-            // A car moving below a window cannot change a light path entirely above it.
-            auto m = order[i];
-            if (!daylight || now.size()>traced.size() || !std::memcmp(now.data()+first,traced.data()+first,4*(now.size()-first))) continue;
-            if (m->rest || std::memcmp(now.data()+first,traced.data()+first,8)) { low = -INFINITY; high = INFINITY; continue; }
-            m->bounds();
-            for (auto row : {now.data()+first+10,traced.data()+first+10}) {
-                simd_float3 z = {row[0],row[1],row[2]};
-                low = std::min(low,row[3]+simd_reduce_add(simd_min(z*m->low,z*m->high)));
-                high = std::max(high,row[3]+simd_reduce_add(simd_max(z*m->low,z*m->high)));
-            }
         }
         const bool same = world.tree && worldCount == count && now.size() == traced.size() &&
                           !std::memcmp(now.data(), traced.data(), now.size()*sizeof(float));
         if (same) return;
         const bool refit = copies && world.tree && layout && worldCount==count && now.size()==traced.size();
-        if (!refit || !std::isfinite(low)) changes.stable = ++changes.epoch;
-        else {
-            if (changes.stable==changes.epoch) changes.low = INFINITY, changes.high = -INFINITY;
-            changes.low = std::min(low,changes.low); changes.high = std::max(high,changes.high);
-            ++changes.epoch;
-        }
         traced = std::move(now);
         worldCount = count;
         // Rays cross one tree in world space faster than they enter every object they pass. But it builds each
@@ -1306,7 +1292,7 @@ struct CoreRenderer {
     struct Lamp { simd_float4 from, to, energy, aim; };
     static NSUInteger skyRows(const float *sky) { return 11+3*NSUInteger(sky[0])+2*NSUInteger(sky[1])+NSUInteger(sky[40]); }
     Buffer lights;
-    bool single = false;
+    unsigned illumination = 0;
     void sources(const float *view, Mesh *const *order, NSUInteger count) {
         const float *sky = view+viewBytes/4;
         size_t extra = view[90]+view[88];
@@ -1330,9 +1316,6 @@ struct CoreRenderer {
             if (area>0) bulbs.push_back({simd_make_float4(centre,std::sqrt(area)),simd_make_float4(centre,float(i+1)),
                                          ink*(o.turn[7]*area),{0,0,0,-1}});
         }
-        // A single flame can change colour or power without moving any of its shadows.
-        bool flame = view[88]==1 && bulbs.size()==1;
-        if (flame) bulbs[0].energy.xyz = simd_make_float3(1,1,1);
         std::vector<float> now(view+52,view+67);
         now.insert(now.end(),view+84,view+92);
         now.insert(now.end(),sky,sky+4*skyRows(sky));
@@ -1343,8 +1326,7 @@ struct CoreRenderer {
         if (!bulbs.empty()) std::memcpy(now.data()+at,bulbs.data(),bulbs.size()*sizeof(Lamp));
         if (weather==now) return;
         weather.swap(now);
-        changes.stable = ++changes.epoch;
-        single = flame;
+        ++illumination;
         lights = nil;
         if (bulbs.empty()) return;
         std::vector<Lamp> tree(1);
@@ -1381,7 +1363,7 @@ struct CoreRenderer {
         NSUInteger bytes = viewBytes + (skyRows(sky)+NSUInteger(sky[42]))*16;
         Buffer made = [device newBufferWithBytes:view length:bytes options:MTLResourceStorageModeShared];
         check(made, "Could not upload the camera");
-        static_cast<float *>(made.contents)[90] = daylight ? single ? -2.f : -float(lights!=nil) : view[88] ? 0 : glowing; // lamps stand in for what glows
+        static_cast<float *>(made.contents)[90] = daylight ? -float(lights!=nil) : view[88] ? 0 : glowing; // lamps stand in for what glows
         return made;
     }
 
@@ -1395,9 +1377,6 @@ struct CoreRenderer {
         if (grid) {
             [e setBytes:grid length:4*sizeof(unsigned) atIndex:0];
             [e setTexture:reflectance atIndex:3];
-            [e setBuffer:places offset:0 atIndex:4];
-            [e setBuffer:arrivals offset:0 atIndex:6];
-            [e setBytes:&changes length:sizeof(changes) atIndex:7];
             [e setBuffer:lights ?: objects.data offset:0 atIndex:5];
         }
         [e setTexture:grid ? (indirectMS ?: indirect) : depth atIndex:0];
@@ -1583,17 +1562,6 @@ struct CoreRenderer {
             // Gather a little over a hundred thousand places per frame.
             spacing = std::max<unsigned>(flags & Bounce ? 1 : 2, (height+239)/240);
             incoming = texture(colorFormat,(width+spacing-1)/spacing,(height+spacing-1)/spacing,1,false,MTLTextureUsageShaderWrite);
-            // Collisions lose reuse only. A long flight never grows this table.
-            NSUInteger dots = incoming.width*incoming.height;
-            unsigned capacity = 1;
-            while (capacity < std::min<NSUInteger>(1u<<21,dots*10)) capacity *= 2;
-            do {
-                places = [device newBufferWithLength:32ul*capacity options:MTLResourceStorageModePrivate];
-                mask = capacity-1;
-                capacity /= 2;
-            } while (!places && capacity);
-            arrivals = [device newBufferWithLength:64*dots options:MTLResourceStorageModePrivate];
-            check(places && arrivals ? places : nil,"Cannot store surface light. Reduce the picture size.");
             across = texture(colorFormat,width,incoming.height,1,false,MTLTextureUsageShaderWrite);
             daySky = pipeline(@"coreBackground", @"coreSky", colorFormat, samples, anyTag | day);
         }
@@ -1608,7 +1576,6 @@ struct CoreRenderer {
         const bool moved = place(records, order, casts, count, known, closing, closingOrder);
         if (daylight) sources(view, order, count);
         if (keep) {
-            if (view[78]>=9) throw std::runtime_error("Use at most nine neighbours for a movie");
             auto &a = ring[int(view[78])];
             if (!a.image || a.image==a.direct) {
                 a.image = texture(colorFormat,width,height,1,false,MTLTextureUsageShaderWrite);
@@ -1617,7 +1584,7 @@ struct CoreRenderer {
                 a.way = texture(colorFormat,width,height);
             }
             combined = a.image; color = a.direct; indirect = a.hit; travel = a.way;
-            a.view = viewed(view);
+            a.view = viewed(view); a.light = illumination;
         }
         // What stands in a place darkens the picture round its feet, which only rays can tell. Nothing else asks for them then.
         const bool stands = !casting.empty() && std::any_of(drawn.begin(), drawn.end(), [](const Run &r) { return r.kind & scenery; });
@@ -1692,12 +1659,10 @@ struct CoreRenderer {
 
         Texture result = color;
         if (daylight && count) {
-            if (keep) changes.stable = ++changes.epoch; // a seek must see the same light
             unsigned rank = unsigned(view[19*4+2]);
             unsigned row = (spacing/2+rank*(spacing>2 && spacing%2 ? 2 : spacing-1))%spacing;
-            unsigned grid[] = {rank%spacing, row, spacing, mask};
+            unsigned grid[] = {rank%spacing, row, spacing, 0};
             drawLight(cmd,view,incoming,grid);
-            grid[3] = 0;
             drawLight(cmd,view,across,grid,true);
             grid[3] = 1;
             drawLight(cmd,view,combined,grid,true);
@@ -1716,7 +1681,9 @@ struct CoreRenderer {
         }
         if (view[22*4+1] > 0) drawLight(cmd, view, result);
         if (keep) {
-            if (!count) ring[int(view[78])].image = result;
+            auto &a = ring[int(view[78])];
+            a.image = result;
+            a.world = count ? world.tree : nil; a.trees = trees;
             slot.held = false;
             submit(cmd);
             posed = true;
@@ -1746,20 +1713,27 @@ struct CoreRenderer {
         Slot slot(slots);
         ++serial;
         Command cmd = [queue commandBuffer];
-        if (!gather) gather = kernel(@"coreMemory");
+        auto &now = ring[centre];
+        auto &gather = gathers[now.world!=nil];
+        if (!gather) gather = kernel(@"coreMemory",now.world ? anyTag|lamplit|listed : anyTag);
         auto e = [cmd computeCommandEncoder];
         [e setComputePipelineState:gather];
-        auto &now = ring[centre];
+        if (now.world) {
+            [e setAccelerationStructure:now.world atBufferIndex:3];
+            for (id<MTLAccelerationStructure> tree in now.trees) [e useResource:tree usage:MTLResourceUsageRead];
+            for (auto &s : spare) if (s.tree==now.world) s.lastUse = serial;
+            if (world.tree==now.world) world.lastUse = serial;
+        }
         const float *view = static_cast<const float *>(now.view.contents);
         int count = int(view[79]);
         int span[] = {before,after};
         [e setBytes:span length:sizeof(span) atIndex:0];
         [e setBuffer:now.view offset:0 atIndex:1];
-        simd_float2 offsets[9];
+        simd_float4 offsets[9];
         for (int k=-4;k<=4;++k) {
             auto &a = k < -before || k > after ? now : ring[(centre+count+k)%count];
             const float *v = static_cast<const float *>(a.view.contents);
-            offsets[4+k] = {v[76]*width*.5f,-v[77]*height*.5f};
+            offsets[4+k] = {v[76]*width*.5f,-v[77]*height*.5f,float(now.light==a.light),0};
             [e setTexture:a.image atIndex:4+k];
             [e setTexture:a.direct atIndex:13+k];
             [e setTexture:a.hit atIndex:22+k];

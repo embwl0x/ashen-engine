@@ -12,6 +12,7 @@ from hashlib import sha256
 from itertools import product
 from pathlib import Path
 from threading import RLock
+from time import perf_counter
 from weakref import finalize, ref
 
 import numpy as np
@@ -361,6 +362,7 @@ class Renderer:
         factor = {"native": 1, "quality": .75, "performance": .5}[scale]
         self._internal = tuple(max(1, round(n * factor)) for n in (width, height))
         self._size = (width, height)
+        self._started = perf_counter()
         self._trace = lighting != "raster"
         self._hdr = hdr
         self._gi = gi_samples if lighting == "gi" else 0
@@ -424,7 +426,7 @@ class Renderer:
     @property
     def device(self):
         with self._lock:
-            if self._release.alive and (self._trace or self._device.get("daylight")):
+            if self._release.alive and (self._trace or self._device.get("daylight") or self._device.get("film_memory")):
                 stats = (ct.c_uint * 4)()
                 self._lib.ashen_core_stats(self._handle, stats)
                 self._device.update(acceleration_builds=stats[0], ray_pass_frames=stats[1],
@@ -631,9 +633,11 @@ class Renderer:
 
     def look(self, now, later, slot, span, path):
         """Light the middle of the exposure. The next pose only gives the speed of each vertex."""
+        if not 0<=slot<self._subframes<=9: raise ValueError("Use up to nine looks in the film ring")
         scene, camera = now
         end, view = later
         with self._lock:
+            self._device["film_memory"] = self._subframes
             if now is later or scene.objects is end.objects:
                 geometry = self._prepare(self._framed(scene,camera),True)
             else:
@@ -643,6 +647,7 @@ class Renderer:
 
     def gather(self, slot, before, after):
         with self._lock:
+            if not self._outputs: raise RuntimeError("Collect an earlier frame before starting another")
             error = ct.create_string_buffer(4096)
             output = self._outputs.pop()
             if self._lib.ashen_core_gather(self._handle,output,slot,before,after,error,len(error)):
@@ -917,4 +922,5 @@ class Renderer:
             self._outputs.append(output)
         if status:
             raise RuntimeError(error.value.decode(errors="replace"))
+        self._device.setdefault("first_frame_seconds",round(perf_counter()-self._started,4))
         return rgb

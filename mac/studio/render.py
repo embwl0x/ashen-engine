@@ -242,13 +242,19 @@ class Drawing:
         self.frozen, self.near, self.laid, self.cut = None, {}, {}, 0.
         source = shot.source if isinstance(shot, Script) else None
         self.memory = 0
-        if hasattr(renderer_type,"remembers") and renderer_type.remembers(settings,source):
+        explicit = self.report.get("options",{})
+        if hasattr(renderer_type,"remembers") and renderer_type.remembers(settings,source) and "subframes" not in explicit and "samples" not in explicit:
             scene,camera = self.pose_at(0.)
             if (getattr(scene,"daylight",0) or len(getattr(scene,"lamps",())) or hasattr(scene,"wood")
                     or any(getattr(o.mesh,"alive",0) or getattr(o.material,"made",None) for o in scene.objects)):
                 movie = action=="render"
                 self.memory = (2 if name=="draft" else 4) if movie else 0
-                looks = self.memory*2+1 if movie else max(settings["subframes"],8 if name=="draft" else 32)
+                # An open lens spreads one point over many pixels. Sample across its diameter.
+                aperture = settings.get("aperture")
+                if aperture is None: aperture = getattr(scene,"aperture_mm",0)
+                focus = settings.get("focus") or getattr(scene,"focus_m",None) or np.linalg.norm(np.subtract(camera.target,camera.eye))
+                blur = aperture*.0005*plan["internal"][1]/(focus*np.tan(np.radians(camera.fov/2)))
+                looks = self.memory*2+1 if movie else max(settings["subframes"],8 if name=="draft" else min(128,32+8*int(np.ceil(blur/4))))
                 settings = dict(settings,samples=1,subframes=looks)
                 plan.update(samples=1,subframes=looks,scene_samples=plan["frames"]*(1 if movie else looks))
         self.renderer = renderer_type(*size, 1024 if name == "draft" else 3072 if max(size) > 2600 else 2048,
@@ -585,6 +591,7 @@ def render(shot, action, args, revision, *, renderer_type=Renderer, writer=strea
           Drawing(shot, plan, settings, (w, h), size, action=action, report=report, reusable=reusable, running=action == "render",
                   renderer_type=renderer_type) as draw):
         renderer, weather, draw = draw.renderer, draw.weather, live(draw)
+        if hasattr(renderer,"_started"): renderer._started = start
 
         if action == "render":
             codec = plan["codec"]
