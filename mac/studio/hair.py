@@ -117,7 +117,7 @@ def pelt(p, no, tri, field, rows, px, seed=11):
     L, d, broad, curl, spread, tuft, ink, tip, own = field
     rng = np.random.default_rng(seed); a, b, c = (p[tri[:, k]] for k in range(3)); area = np.linalg.norm(np.cross(b-a, c-a), axis=1)/2
     Lt, bt, whose = L[tri].mean(1), broad[tri].mean(1), own[tri[:, 0]]
-    flat = bt >= .3; shows = Lt > np.where(flat, np.clip(5*px, .003, .008), np.clip(5*px, .005, .012))      # shorter than that is only its sheen
+    flat = bt >= .3; shows = Lt > np.where(flat, np.clip(5*px, .003, .008), np.clip(8*px, .0085, .012))      # shorter than that is only its sheen
     fine = float(np.clip(1.4*px, .0004, .0018))
     groups = [(shows & (whose == k), count, width) for k, (count, width) in rows.items() if count]
     rest = shows & ~np.isin(whose, [k for k, (count, _) in rows.items() if count])
@@ -132,6 +132,9 @@ def pelt(p, no, tri, field, rows, px, seed=11):
         else:
             weight = area[ids]/np.maximum(Lt[ids], .01)
             n = int(count or min(.7*weight.sum()/fine, 60000))
+            # Near the lens a lock drawn with thick strands is drawn with more and finer ones.
+            split = max(1., min(2.5, width/max(1.8*px, 1e-9))) if count and width else 1.
+            n = int(n*split)
         n = max(n, 1); total = np.cumsum(weight)
         k = ids[np.searchsorted(total, rng.random(n)*total[-1]).clip(max=len(ids)-1)]
         u_, v_ = rng.random((2, n)); over = u_+v_ > 1; u_[over], v_[over] = 1-u_[over], 1-v_[over]
@@ -164,7 +167,7 @@ def pelt(p, no, tri, field, rows, px, seed=11):
             out = ribbons(path, wide*rng.uniform(.85, 1.15, n), colour, taper=(.55, 1, .85, .25), scale=1, finish=-19, flat=nr)
         else:
             auto = np.clip(.9*weight.sum()/n, .0003, .0028) if not count else fine
-            thick = np.where(widths[own[root]] > 0, widths[own[root]], auto)
+            thick = np.where(widths[own[root]] > 0, widths[own[root]]/split, auto)
             out = ribbons(path, thick*rng.uniform(.8, 1.25, n), colour, taper=(1, .9, .6, .08), scale=1, finish=-19)
         out.surface[:, 3] = np.repeat(root, 2*K)
         yield out, np.repeat(root, 2*K)

@@ -907,7 +907,9 @@ def pair(name,path,**fields):
 
 
 RIGS = dict(
-    dog=dict(color="#95542f",kg=24,belly="#dfac72",coat=dict(like="fur",length=2.3),segments=dict(
+    dog=dict(color="#95542f",kg=24,belly="#dfac72",coat=dict(like="fur",length=2.3),
+        form=[dict(path=[[0,-.425,.715]],radius=.032,rise=-.009),dict(path=[[.07,-.41,.632],[.075,-.385,.655]],radius=.03,rise=.007),
+              dict(path=[[.033,-.53,.583]],radius=.022,rise=.004),dict(path=[[0,-.45,.70],[0,-.53,.632]],radius=.014,rise=-.002)],segments=dict(
         trunk=[[0,.331,.431,.021],[0,.284,.446,.096,.118],[0,.19,.45,.114,.142],[0,.078,.465,.093,.113],
                [0,-.05,.432,.123,.152],[0,-.167,.424,.131,.18],[0,-.242,.432,.106,.151],[0,-.299,.465,.034,.08]],
         neck=dict(path=[[0,-.172,.428,.122,.16],[0,-.262,.512,.108,.134],[0,-.315,.589,.086,.101],[0,-.37,.645,.072]],coat=dict(length=3.4)),
@@ -918,23 +920,28 @@ RIGS = dict(
         nose=dict(color="#231b1c",coat=False,wet=.8,nostril=1,path=[[0,-.534,.615,.035,.018],[0,-.56,.615,.037,.024],[0,-.576,.618,.024,.014]]),
         tail=dict(swing=[12,0,33],lag=.23,coat=dict(length=5,tuft=.3),path=[[0,.258,.5,.037],[0,.38,.487,.036],[0,.51,.467,.029],[0,.603,.49,.021],[0,.685,.548,.004]]),
         **pair("eye",[[.04,-.421,.663,.019],[.066,-.46,.666,.017]],eye="#895326"),
-        **pair("ear",[[.049,-.349,.692,.037,.02],[.085,-.356,.707,.034,.017],[.106,-.363,.662,.016,.045],[.109,-.381,.583,.005,.012]],color="#5b321f",cup=.35,open=[-1,-.3,0],coat=dict(length=1.3,lie=[0,.2,-1]),swing=[11,4,3],lag=.12),
+        **pair("ear",[[.049,-.349,.692,.037,.02],[.081,-.356,.704,.034,.014],[.093,-.363,.66,.016,.042],[.095,-.381,.588,.005,.012]],color="#5b321f",cup=.25,open=[-.5,0,-1],coat=dict(length=1.3,lie=[0,.2,-1]),swing=[11,4,3],lag=.12),
         **pair("fore",[[.078,-.196,.465,.064,.109],[.093,-.136,.291,.044,.064],[.09,-.201,.087,.022,.026],[.09,-.217,.027,.022]],foot="toes",swell=[.13,.06,-.12]),
         **pair("hind",[[.074,.222,.458,.078,.114],[.094,.121,.276,.06,.074],[.094,.262,.122,.025,.031],[.091,.221,.027,.022]],foot="toes",swell=[.1,-.08,-.12]))),
-    horse=dict(color="#6b3420",kg=485,coat=dict(length=.6),segments=dict(
+    horse=dict(color="#6b3420",kg=485,coat=dict(length=.6),
+        marks=[dict(color="#1c1210",on=["fore","hind"],below=.56,soft=.7),dict(color="#2a1a14",near=[0,-1.67,1.4,.17],soft=.8)],
+        form=[dict(path=[[.1,-1.36,1.905],[.11,-1.40,1.885]],radius=.05,rise=-.014),dict(path=[[.14,-1.39,1.765],[.115,-1.49,1.665]],radius=.032,rise=.011),
+              dict(path=[[.1,-1.27,1.70]],radius=.12,rise=.011),dict(path=[[0,-1.625,1.375]],radius=.055,rise=.012),dict(path=[[.075,-1.49,1.63],[.062,-1.585,1.545]],radius=.05,rise=-.011),
+              dict(path=[[.13,-1.43,1.73],[.12,-1.485,1.665],[.105,-1.55,1.60]],radius=.009,rise=.0035),dict(path=[[.12,-1.47,1.69],[.135,-1.45,1.63]],radius=.008,rise=.003),
+              dict(path=[[0,-.62,1.36],[0,-.7,1.12]],radius=.07,rise=-.012)],segments=dict(
         trunk=[[0,.96,1.24,.08],[0,.842,1.25,.28,.31],[0,.608,1.26,.334,.354],[0,.31,1.21,.304,.331],
                [0,.002,1.17,.35,.39],[0,-.38,1.17,.355,.44],[0,-.63,1.17,.292,.397],[0,-.82,1.18,.155,.258]],
         neck=[[0,-.476,1.23,.26,.37],[0,-.735,1.391,.192,.345],[0,-.977,1.656,.147,.244],[0,-1.227,1.839,.113,.153]],
-        mane=dict(path=[[0,-.48,1.58,.022],[0,-.726,1.74,.035],[0,-1.07,1.95,.03],[0,-1.3,1.96,.02]],color="#22191a",coat=dict(length=30,width=.55,count=8000,spread=.16,tuft=.75,curl=.12,lie=[1,.3,-1.3])),
+        mane=dict(path=[[0,-.48,1.58,.022],[0,-.726,1.74,.035],[0,-1.07,1.95,.03],[0,-1.3,1.96,.02]],color="#150f0e",coat=dict(length=30,width=.55,count=8000,spread=.16,tuft=.75,curl=.12,lie=[1,.3,-1.3])),
         head=dict(level=1,path=[[0,-1.102,1.877,.077],[0,-1.263,1.805,.147,.19],[0,-1.39,1.706,.124,.167],[0,-1.518,1.547,.095,.11],[0,-1.615,1.442,.103,.104],[0,-1.674,1.379,.065,.057]]),
-        tail=dict(path=[[0,.86,1.36,.06],[0,1.01,1.2,.045],[0,1.1,.83,.03],[0,1.13,.55,.012]],color="#281b19",coat=dict(length=62,width=.6,count=7000,spread=.14,tuft=.65,curl=.1,lie=[0,.16,-1]),swing=[8,15,4],lag=.31),
+        tail=dict(path=[[0,.86,1.36,.06],[0,1.01,1.2,.045],[0,1.1,.83,.03],[0,1.13,.55,.012]],color="#1a1210",coat=dict(length=62,width=.6,count=7000,spread=.14,tuft=.65,curl=.1,lie=[0,.16,-1]),swing=[8,15,4],lag=.31),
         **pair("ear",[[.069,-1.21,1.94,.045,.03],[.098,-1.213,2.023,.05,.026],[.113,-1.243,2.092,.006,.012]],cup=.75,open=[.35,-1,0]),
-        **pair("lip",[[.03,-1.707,1.386,.005],[.081,-1.663,1.38,.007],[.099,-1.61,1.392,.0055],[.1,-1.575,1.41,.0025]],color="#24130f",mouth=True),
+        **pair("lip",[[.03,-1.707,1.386,.005],[.081,-1.663,1.38,.007],[.099,-1.62,1.383,.0055],[.101,-1.582,1.389,.0025]],color="#24130f",mouth=True),
         muzzle=dict(color="#452418",join=True,square=.35,path=[[0,-1.575,1.48,.106,.108],[0,-1.672,1.38,.068,.062]]),
         **pair("eye",[[.113,-1.364,1.827,.034],[.141,-1.378,1.829,.021]],eye="#53341e"),
-        **pair("nose",[[.068,-1.626,1.489,.026],[.079,-1.657,1.483,.018]],color="#271918",coat=False,wet=.5,nostril=1.2),
-        **pair("fore",[[.174,-.618,1.25,.155,.25],[.192,-.516,.85,.082,.116],[.17,-.598,.447,.055,.073],[.166,-.621,.078,.045]],foot="hoof",swell=[.18,.04,0]),
-        **pair("hind",[[.175,.645,1.27,.183,.3],[.185,.447,.85,.113,.158],[.192,.757,.49,.058,.082],[.176,.672,.085,.049]],foot="hoof",swell=[.14,.04,0]))),
+        **pair("nose",[[.068,-1.626,1.489,.026],[.079,-1.657,1.483,.018]],color="#271918",coat=False,wet=.5,nostril=2),
+        **pair("fore",[[.174,-.618,1.25,.155,.25],[.192,-.516,.85,.082,.116],[.17,-.598,.447,.055,.073],[.168,-.596,.2,.05],[.166,-.636,.085,.043]],foot="hoof",swell=[.18,.04,0,.05]),
+        **pair("hind",[[.175,.645,1.27,.183,.3],[.185,.447,.85,.113,.158],[.192,.757,.49,.058,.082],[.18,.722,.21,.052],[.176,.66,.09,.046]],foot="hoof",swell=[.14,.04,0,.05]))),
     heron=dict(color="#87929c",kg=2.4,coat=dict(like="feathers",length=2.6,vane=.8,width=.24),segments=dict(
         trunk=[[0,.36,.487,.018],[0,.1,.566,.104,.116],[0,-.126,.609,.121,.143],[0,-.25,.657,.069]],
         neck=dict(color="#e1ded2",join=True,coat=dict(length=1.6,vane=.35),path=[[0,-.188,.611,.093],[0,-.311,.702,.063],[0,-.295,.807,.037],[0,-.214,.941,.034],[0,-.235,1.038,.033],[0,-.314,1.066,.038]]),
@@ -973,7 +980,7 @@ RIGS = dict(
         **pair("fluke",[[.001,3.213,1.65,.09,.5],[.618,3.38,1.67,.07,.44],[1.481,3.997,1.81,.015,.04]],swing=[18,0,0],lag=.26))))
 
 
-PADS = dict(sole=dict(toes=1,length=2,width=1.12),toes=dict(toes=4,length=2.25,width=1.45,nail=.33),
+PADS = dict(sole=dict(toes=1,length=2,width=1.12),toes=dict(toes=4,length=1.75,width=1.25,nail=.28,pad=.6),
             hoof=dict(toes=1,length=.7,width=1.6,wall=1.2,color="#332b27"),claw=dict(toes=3,length=5,width=3.4,thick=.5,nail=1.6))
 PACES = dict(walk=dict(duty=.63,stride=1.14,offset=.23,bounce=.026),
              trot=dict(duty=.48,stride=1.62,offset=.5,bounce=.057),
@@ -1332,6 +1339,13 @@ def hide(text,color,detail,px):
                 links.append(np.full(len(f.parts[-1][0]),first+n-1))
                 put(k,lies(*f.parts[-1][:2],None,wet=.35))
                 toes = 0
+            fur_ = q and dict(q,length=q.get("length",2)*.45,count=None) if "color" not in foot else None
+            if pad:=foot.get("pad"):
+                # A rounded paw the toes hardly leave.
+                f.tube([end+[0,.5*z,.1*z],end+[0,-.2*length,-.05*z],end+[0,-pad*length,-.45*z],end+[0,-pad*length-.3*z,-.6*z]],
+                       np.array([[span*.5,z*.8],[span*.98,z*.82],[span*.8,z*.55],[.001,.001]]),dye,LEATHER,16)
+                links.append(np.full(len(f.parts[-1][0]),first+n-1))
+                put(k,lies(*f.parts[-1][:2],fur_,along=np.array([0,-1.,-.3])/1.044,k=k),skin)
             for i in range(toes):
                 x = (2*i+1-toes)/toes
                 d = length*(1-.23*abs(x))
@@ -1341,10 +1355,9 @@ def hide(text,color,detail,px):
                 if made and not q: f.parts[-1][2][:,3:5] *= 1000
                 links.append(np.full(len(f.parts[-1][0]),first+n-1))
                 # Toes wear a short coat of their own, lying forward.
-                fur_ = q and dict(q,length=q.get("length",2)*.45,count=None) if "color" not in foot else None
                 put(k,lies(*f.parts[-1][:2],fur_,along=norm(tip-end),k=k),skin)
                 if nail:=foot.get("nail"):
-                    f.tube([tip,tip+[x*z,-z*nail,-.46*z]],[.21*z,.024*z],dye*.12,LEATHER,8)
+                    f.tube([tip-[0,.22*z,0],tip+[x*z*.2,-z*nail,-.48*z]],[.16*z,.02*z],dye*.12,LEATHER,8)
                     links.append(np.full(len(f.parts[-1][0]),first+n-1))
                     put(k,lies(*f.parts[-1][:2],None,wet=.6))
         first += n
