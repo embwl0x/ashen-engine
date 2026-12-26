@@ -1,5 +1,6 @@
 """One mesh for the blocks, swarms for trees, lamps and moving traffic."""
 import json
+from math import dist
 from copy import copy
 from functools import lru_cache
 import numpy as np
@@ -147,7 +148,7 @@ SIGNS = dict(enamel=dict(text="OPEN",back="#185351",color="#ffedc5",glow=.34),
     neon=dict(tubes=[[[-.72,0],[-.31,.24],[0,-.18],[.42,.22],[.72,0]]],color="#ff442b",glow=6))
 SIGNS["trade"] = dict(text=["BAKE","TEA","BOOKS","CAFE","VIN","BAR","MARKET","POST","DELI","BLOOM",
              "OPTIC","PRINT","SHOES","BIKES","MOTEL","PIZZA","BANK","SILK","LUNCH","REPAIR","PASTA","RADIO","GLASS","SODA","PHOTO","TAILOR","MUSIC","LOFT","TOYS","SALON"],
-             rhythm=1,up=.835,back=["#233231","#75261e","#29475b","#68452a","#123f31"],glow=.94)
+             rhythm=2,up=.835,back=["#233231","#75261e","#29475b","#68452a","#123f31"],glow=.94)
 STACK = dict(bridge=dict(width=4,depth=12,storeys=[2.8],roof="flat",rise=.19,chimney=0,lay=[],parts=["window"]),
              stair=dict(width=1.4,depth=.33,storeys=[.16],repeat=18,step=[0,.32,.17],parts=[],rise=.01,
                         wall="stone",roof="flat",eaves=0,lay=[],tiles="stone",cap="#908577",color="#908577"),
@@ -183,8 +184,9 @@ def lettering(b,spec,path,lo,h,spacing,r,pixel):
         text = spec.get("text")
         if isinstance(text,list):
             start = r.integers(len(text))
-            text = max(text[start:]+text[:start],key=lambda word:min((np.linalg.norm(pos-q) for q in b.shops.get(word,())),default=np.inf))
-            b.shops.setdefault(text,[]).append(pos)
+            point = tuple(pos)
+            text = max(text[start:]+text[:start],key=lambda word:min((dist(point,q) for q in b.shops.get(word,())),default=np.inf))
+            b.shops.setdefault(text,[]).append(point)
         label = spec.get("name",text or "sign")
         def add(mesh,material,shift,size=1):
             b.signs.append((b.marks[-1][2],label,mesh,material,pos+turn@shift,turn*size))
@@ -483,6 +485,8 @@ def house(b,r,s,xy=(0,0),turn=0,z=0):
                 if s.get("curve") and not court:
                     b.rounded.append((len(b.faces),xy,axes.T@np.diag([w**-2,d**-2])@axes))
                 b.boards(wall,at[keep],lo+h/2,u,v,span[keep],0,h)
+        # Damp reaches the first storey. Only rooted climbers reach higher.
+        if not index and s.get("years",1)<0: start_face = len(b.faces)
     # Draw the same section round every outline, including the eaves of the court.
     # A fascia closes the shadow below the overhang.
     spread = 1+2*s["eaves"]/np.array([w,d]) if pixel<.12 else 1
@@ -562,7 +566,7 @@ def house(b,r,s,xy=(0,0),turn=0,z=0):
         ids = np.array(clip_ears(last))
         b.faces.append((last[ids[:,[0,1,2,2]]],*cap,b.dice))
 
-    if s.get("years")==0: b.kept.append((start_face,len(b.faces)))
+    if s.get("years",1)<=0: b.kept.append((start_face,len(b.faces)))
     if s.get("years",0)<0 and not lift and pixel<.19:
         # Root runners at the seams between bays. Shorter shoots spread at the foot.
         for a,c in zip(p,np.roll(p,-1,0)):
@@ -689,17 +693,15 @@ class Blocks:
         kind = look[:,4].astype(int)%16
         offsets = np.cumsum([len(q) for q in faces])
         for a,c in self.kept: finish[offsets[a]:offsets[c],:,5] *= -1
-        # Ground, stone and roofs take their greenery from planted roots.
-        planted = np.isin(kind,(GRASS,TRIM,ROOF,LAID,FACE))
-        finish[planted,:,5] = -abs(finish[planted,:,5])
+        finish[kind==GRASS,:,5] = -abs(finish[kind==GRASS,:,5])
         normals = np.repeat(normal,4,0)
         if hasattr(self,"field"):
             start,end = start_field,end_field = offsets[self.field_index:self.field_index+2]
-            l = h = round(len(self.field)**.5)
+            l = round(len(self.field)**.5)
             # Average both tint and slope at the four copies of each field corner.
             for source,dest in ((self.field,finish[start:end,:,:3]),(normal[start:end],normals[4*start:4*end])):
-                grid = np.pad(source.reshape(h,l,3),((1,1),(1,1),(0,0)),mode="edge")
-                v = sum(grid[i:i+h+1,j:j+l+1] for i in (0,1) for j in (0,1))*.25
+                grid = np.pad(source.reshape(l,l,3),((1,1),(1,1),(0,0)),mode="edge")
+                v = sum(grid[i:i+l+1,j:j+l+1] for i in (0,1) for j in (0,1))*.25
                 dest[:] = np.stack((v[:-1,:-1],v[:-1,1:],v[1:,1:],v[1:,:-1]),2).reshape(dest.shape)
         panes = (kind==PANE)|(kind==DOOR)
         finish[panes,:,3:5] = [[0,0],[0,1],[1,1],[1,0]]
@@ -839,7 +841,8 @@ def posts(pitch,weather):
 
 def tree(settings):
     from .grow import plant
-    rule = dict(kind=settings) if isinstance(settings,str) else settings if isinstance(settings,dict) else {}
+    rule = dict(settings) if isinstance(settings,dict) else dict(kind=settings) if isinstance(settings,str) else {}
+    if "like" in rule: rule["kind"] = rule.pop("like")
     defaults = dict(height=7,seed=91)
     if settings is True: defaults.update(kind="birch",branching=6,spread=.25,leaf_size=.018)
     return plant(**{**defaults,**rule})
@@ -945,15 +948,12 @@ def city(size=None,height=None,seed=0,traffic=1,wet=False,snow=False,square=Fals
     if "years" in rule and rule.keys()<={"years"}: rule.update(TOWNS["city"])
     # The street stays put. Age the stone in the shader and let the new trees grow in place.
     if rule.get("years",0)<0: rule["years"] = -1
-    if callable(rule.get("ground")):
-        ground = rule.pop("ground")
-        if not rule.get("grid") and not {"streets","rows","winding","radial"} & rule.keys(): rule.setdefault("reasons",{"well":[0,0]})
-    if isinstance(town,dict) and not rule: rule["reasons"] = {"well":[0,0]}
-    if {"reasons","population","ruler","gates","homes","wealth","periods","spokes","pitch","avoid"} & rule.keys() or rule.keys() & {"relief","incline"} and not (rule.get("grid") or "streets" in rule):
+    if callable(rule.get("ground")): ground = rule.pop("ground")
+    explicit = rule.keys() & {"streets","radial","rows","winding","canal","trams","terrace"}
+    grow = rule.keys() & {"reasons","population","ruler","gates","homes","wealth","periods","spokes","pitch","avoid"}
+    if grow or not (rule.get("grid") or explicit) and (callable(ground) or rule.keys() & {"relief","incline"} or town=={}):
         rule.setdefault("reasons",{"well":[0,0]})
-        rule.pop("grid",None)
-    if {"streets","radial","rows","winding","canal","trams","terrace"} & rule.keys():
-        rule.pop("grid",None)
+    if explicit or "reasons" in rule: rule.pop("grid",None)
     if "years" in rule and "reasons" in rule: rule["years"] = round(rule["years"])
     if not rule and not blocks: models = ()
     if state and state["years"]>=0 and rule and not rule.get("grid"): traffic *= state["traffic"]
@@ -1112,9 +1112,13 @@ def plots(b,s,lines,edits,ground,seed,size):
             return q[:,:2]@s.get("incline",[0,0])+s.get("relief",0)*(
                 .62*np.sin(.026*x+.018*y)*np.cos(.031*y)+.29*np.sin(.045*y-.017*x)+.09*np.sin(.11*x+.073*y))
         side = size*.5+30
-        step = max(1.18,side/122) if not grid or s.get("bank") else side/18
-        edge = side*np.geomspace(1.016,16,39)
+        flat = grid and not (field_fn or s.keys() & {"bank","incline","relief","water","fields"})
+        step = side/10 if flat else max(1.18,side/122)
+        edge = side*np.geomspace(1.016,16,8 if flat else 39)
         span = np.r_[-edge[::-1],np.linspace(-side,side,1+round(2*side/step)),edge]
+        if grid:
+            shoulder = size/2+np.arange(-11,5,2.5 if flat else 1.35)
+            span = np.unique(np.r_[span,shoulder,-shoulder])
         plan = np.column_stack([a.ravel() for a in np.meshgrid(span,span)])
     from scipy.spatial import cKDTree
     width,step,walk = s.get("width",6),s.get("spacing",11),s.get("kerb",1.35)
@@ -1149,14 +1153,22 @@ def plots(b,s,lines,edits,ground,seed,size):
                 z = field(q[:,:2])
                 if not np.isfinite(z).all(): raise ValueError("Enlarge the ground to hold the streets and plots")
                 return z
-        plan,vertex = np.unique(world[top,:2],axis=0,return_inverse=True)
+        plan,first,vertex = np.unique(world[top,:2],axis=0,return_index=True,return_inverse=True)
     if growing: lines,widths,gates,rank = grow(size,s,seed,floor)
+    if gates: exits = cKDTree(list(gates.values()))
     tree = cKDTree(plan)
-    raw = floor(plan)
+    raw = world[top[first],2] if ground else floor(plan)
     grade = np.full(len(plan),np.inf)
     if grid:
-        grade[abs(plan).max(1)<size/2+2] = -.038
-        gates = {i:np.roll([size/2-8,size/2],i%2)*e for i,e in enumerate([1,1,-1,-1])}
+        # Earth laps over the outside lane, except where a road runs on into the fields.
+        gates = dict(enumerate(ring(4,1)@np.array([[size/2,size/2-8],[8-size/2,size/2]])))
+        x,y = plan.T
+        rim = np.linalg.norm(np.maximum(0,abs(plan)-size/2+15),axis=1)-11.3
+        rim += .25*np.sin(x*.82+y*.34)+.55*np.sin(y*.66-x*.31)
+        mouth = np.min([np.linalg.norm((plan-p)*np.where(abs(p)>size/2-1,.34,1),axis=1) for p in gates.values()],0)
+        verge = np.minimum(rim,mouth-3.2)
+        cover = abs(plan).max(1)<size/2+3
+        grade[cover] = np.clip(.12*verge[cover],-.32,.23)
     sites,occupied,crossings = {},{},{}
     parallel = not (growing or "streets" in s or s.get("radial") or s.get("winding"))
     if not parallel:
@@ -1199,6 +1211,9 @@ def plots(b,s,lines,edits,ground,seed,size):
         nearby = cKDTree(obstacles)
         # Neighbours at different levels divide the hillside instead of opening a crossing.
         reach = np.full(len(path),float(half+walk))
+        if gates and growing:
+            distance_out = exits.query(path[:,:2])[0]
+            reach *= .53+.47*np.minimum(1,distance_out/8)
         if len(obstacles) and growing:
             gap,index = nearby.query(path[:,:2])
             separate = (abs(floor(obstacles[index])-path[:,2])>1.4)&(gap>3)
@@ -1262,12 +1277,12 @@ def plots(b,s,lines,edits,ground,seed,size):
                 b.walks.append(walk_edge(sign*(half+walk*.66),.21)[::sign])
                 band(edge(near,-1.3 if canal else -.24),walk_edge(near,.21),"#75634d",pave)
                 band(walk_edge(min(near,far),.21),walk_edge(max(near,far),.21),"#93816c" if growing else "#cabb9e",pave)
-                drop = np.maximum(0,path[:,2]-floor(edge(far,0)))
+                drop = path[:,2]-floor(edge(far,0))
                 wall = walk_edge(far,.21)
-                band(wall[::sign],edge(far,-2-drop)[::sign],"#887365",pave)
+                band(wall[::sign],edge(far,-2-np.maximum(0,drop))[::sign],"#887365",pave)
                 lip = np.clip((drop-.34)*1.7,0,1)*~open_
                 if s.get("bank") or s.get("trees"):
-                    for pt in edge(far-.16*sign,.19)[(abs(path[:,2]-floor(edge(far,0)))>.47)&~open_]:
+                    for pt in edge(far-.16*sign,.19)[(abs(drop)>.47)&~open_]:
                         b.weeds.append((*pt,pt[1],.18+.29*np.sin(pt[0])**2,0))
                 coping = walk_edge(far+.14*sign,.22+.38*lip)
                 band(coping[::sign],edge(far+.14*sign,-.11)[::sign],"#745f51",pave)
@@ -1329,7 +1344,7 @@ def plots(b,s,lines,edits,ground,seed,size):
                 scale = r.uniform(1-variation,1+variation,3)
                 w = rule["width"] = min(length/lots*.92,rule["width"]*scale[0])
                 d = rule["depth"] = rule["depth"]*scale[1]
-                yard = 0
+                yard = s.get("yard",0)
                 if growing:
                     if not change and not rule.get("lift") and rule["parts"]:
                         if dense>.42: w = length/lots-.05
@@ -1339,7 +1354,7 @@ def plots(b,s,lines,edits,ground,seed,size):
                         if s.get("caps"): rule["cap"] = r.choice(s["caps"])
                         if s.get("roofs"): rule["roof"] = s["roofs"][r.integers(len(s["roofs"]))]
                     yard = s.get("yard",r.uniform(5,12) if value>.45 and rule["parts"] else 0)
-                    d += yard
+                d += yard
                 levels = floors(rule["storeys"])
                 rule["storeys"] = np.array(levels)*(1 if height else scale[2])
                 if s.get("colors"): rule["color"] = r.choice(s["colors"])
@@ -1381,6 +1396,7 @@ def plots(b,s,lines,edits,ground,seed,size):
                 grade[inside] = np.minimum(grade[inside],z-.13)
                 b.mark(address)
                 bottom = min(z-.36,raw[ids].min(initial=z)-.65,grade[inside].min(initial=z)-.45)
+                footing = len(b.faces)
                 b.boards((pave,"#806e5e"),center[None],(z+bottom)*.5,u[None],-away[None],np.array([w+.08]),d+.12,z-bottom)
                 if z-bottom>1.55 and (not b.lens or np.linalg.norm(np.subtract(b.lens[0][:2],center))*b.lens[1]<.12):
                     b.boards((pave,"#baab93"),center[None],z-.11,u[None],-away[None],np.array([w+.46]),d+.56,.22)
@@ -1392,6 +1408,7 @@ def plots(b,s,lines,edits,ground,seed,size):
                         b.boards((pave,"#99836b"),piers,(z+bottom)/2,along[None],out[None],np.full(n,.37),.29,z-bottom)
                         b.boards((TRIM,IRON),piers+out*.16,z-.58,along[None],out[None],np.full(n,.13),.17,.13)
                         if s.get("trees"): b.weeds.extend((*pt,z-.54,b.dice*6,.27,0) for pt in piers+out*.15)
+                b.kept.append((footing,len(b.faces)))
                 d -= yard
                 center -= away*yard/2
                 sites[address] = ([*center,z],w)
@@ -1407,7 +1424,11 @@ def plots(b,s,lines,edits,ground,seed,size):
                     back = center+away*(d+yard)/2
                     def board(ink,x,y,l,m,h,t):
                         b.boards((TRIM,ink),(back+x*u+y*away)[None],z+h-t/2,u[None],-away[None],np.array([l]),m,t)
-                    board("#897c66" if s.get("parking") else "#88804a",0,0,w,yard,-.02,max(.35,z-bottom))
+                    if not s.get("parking"):
+                        b.boards((GRASS,"#747339"),back[None],z-.018,u[None],-away[None],np.array([w]),yard,.06)
+                        for x in np.arange(-w*.4,w*.42,.55):
+                            pt = back+u*x-away*(yard/2-.35)
+                            b.weeds.append((*pt,z,x,.18+.26*np.sin(3*x)**2,0))
                     board("#66533f",0,yard/2,w,.11,.91,1)
                     for e in (-1,1):
                         opening = min(yard,4) if s.get("parking") and e>0 else 0
@@ -1419,8 +1440,9 @@ def plots(b,s,lines,edits,ground,seed,size):
                         for x in (-.41,.41):
                             board("#355852",x,-yard/2+.56,.76,.72,.93,1)
                             board("#273134",x,-yard/2+.56,.79,.77,1.03,.12)
-                    elif age>56 and yard>5:
-                        shed = design(s.get("back",dict(like="barn",storeys=[2.6],rise=1.25)),r)
+                    elif (s.get("back") or not growing or age>56) and yard>5:
+                        shed = design(s.get("back",dict(like="barn",storeys=[2.6],rise=1.25,
+                            parts=["door","column",dict(like="line",side=0,chance=.65)])),r)
                         shed.update(width=w*.68,depth=yard*.53)
                         house(b,r,shed,back+away*.15*yard,np.arctan2(*u[::-1]),z)
                 if walk:
@@ -1443,11 +1465,26 @@ def plots(b,s,lines,edits,ground,seed,size):
                     b.box(TRIM,IRON,*post,.115,.115,z,z+3.48)
                     b.box(LAMP,LIGHT,*post,.33,.33,z+3.47,z+3.98)
                     b.box(TRIM,IRON,*post,.47,.47,z+3.98,z+4.08)
+    from .grow import GROUNDS, plant, scatter
+    bank = row(GROUNDS,s.get("bank","grass" if not ground and not grid and "soil" not in s else {}))
     if ground:
+        # A cut can affect the next triangle, even across duplicated vertices.
+        ids = getattr(mesh,"corners",np.arange(len(land))).reshape(-1,3)
+        corner = np.full(len(land),-1)
+        corner[top] = vertex
+        faces = corner[ids]
+        faces = faces[faces.min(1)>=0]
+        if not grid:
+            taken = np.isfinite(grade)
+            a,c = faces.ravel(),np.roll(faces,1,1).ravel()
+            run = np.linalg.norm(plan[c]-plan[a],axis=1)
+            for _ in range(2):
+                np.minimum.at(grade,a,grade[c]+run)
+                np.minimum.at(grade,c,grade[a]+run)
+            grade[(grade>=raw)&~taken] = np.inf
         changed = np.isfinite(grade[vertex])
         land[top[changed],2] = (grade[vertex[changed]]-offset[-1])/matrix[2,2]
         # Average the new face normals at coincident corners just along the cut.
-        ids = getattr(mesh,"corners",np.arange(len(land))).reshape(-1,3)
         changed = ids[(land[ids,2]!=mesh.positions[ids,2]).any(1)]
         if len(changed):
             a,c,d = land[changed].transpose(1,0,2)
@@ -1456,21 +1493,24 @@ def plots(b,s,lines,edits,ground,seed,size):
             np.add.at(normals,indices,np.repeat(np.cross(c-a,d-a),3,0))
             b.land.normals = mesh.normals.copy()
             b.land.normals[changed.ravel()] = norm(normals)[indices]
+        if bank.get("pieces"):
+            tri = np.column_stack((plan,np.where(np.isfinite(grade),grade,raw)))[faces[~np.isfinite(grade[faces]).all(1)]]
     else:
         from scipy.ndimage import gaussian_filter,minimum_filter
         b.mark("land")
-        h = l = len(span)
+        l = len(span)
         # Carry cut and fill out into the bank, keeping the bed below both adjoining sills.
         taken = np.isfinite(grade)
-        change = np.where(taken,grade-raw,0).reshape(h,l)
-        weight = gaussian_filter(taken.reshape(h,l).astype(float),1.26)
+        change = np.where(taken,grade-raw,0).reshape(l,l)
+        weight = gaussian_filter(taken.reshape(l,l).astype(float),1.26)
         bed = raw+(gaussian_filter(change,1.26)/np.maximum(.31,weight)).ravel()
-        bed = np.minimum(grade,bed).reshape(h,l)
-        limit = grade.reshape(h,l)
+        bed = np.minimum(grade,bed).reshape(l,l)
+        limit = grade.reshape(l,l)
         for _ in range(3): limit = np.minimum(limit,minimum_filter(limit,3)+.88*(span[l//2+1]-span[l//2]))
         bed = np.minimum(bed,limit)
         bed = np.minimum(limit,np.where(weight>.04,gaussian_filter(bed,.9),bed))
-        land = np.column_stack((plan,bed.ravel())).reshape(h,l,3)
+        if grid: bed = np.where(taken,grade,bed.ravel())
+        land = np.column_stack((plan,bed.ravel())).reshape(l,l,3)
         surface = np.stack((land[:-1,:-1],land[:-1,1:],land[1:,1:],land[1:,:-1]),2)
         # Fields follow the folds of the land. The worn tracks continue between them.
         surface = surface.reshape(-1,4,3)
@@ -1488,12 +1528,12 @@ def plots(b,s,lines,edits,ground,seed,size):
             if "water" in s:
                 foam = np.clip(1-(surface[:,0,2]-s["water"])*1.6,0,1)
                 b.field += (dye("#bfab7d")-b.field)*foam[:,None]
-        free = ~taken.reshape(h,l)[:-1,:-1].ravel()
-        b.reserve = plan[taken],s.get("water")
+        free = (grade>0 if grid else ~taken).reshape(l,l)[:-1,:-1].ravel()
+        b.reserve = plan[taken & (grade<=0 if grid else True)],s.get("water")
         b.field *= (1-.23*weight[:-1,:-1].ravel())[:,None]
-        from .grow import GROUNDS, plant, scatter
+        if grid:
+            b.field += (dye("#967c5c")-b.field)*np.clip(1.2-abs(verge.reshape(l,l)[:-1,:-1].ravel())*.4,0,1)[:,None]
         from .schema import MATTER
-        bank = row(GROUNDS,s.get("bank","grass" if not grid and "soil" not in s else {}))
         made = bank.get("made")
         b.faces.append((surface,GRASS+(128*(1+MATTER.index(made)) if made in MATTER else 0),fields[0],.5))
         if s.get("trees"):
@@ -1504,27 +1544,35 @@ def plots(b,s,lines,edits,ground,seed,size):
             gates = {(k,i):p[i,:2] for k,(_,_,p,_) in enumerate(b.tracks) for i in (0,-1)}
         if any(np.any(p) for p in gates.values()):
             t = np.arange(0,side*4,2)[:,None]
-            tracks = np.vstack([p+norm(p)*t+norm(p)[::-1]*[1,-1]*14*np.sin(t*.024)**2 for p in gates.values() if np.any(p)])
+            tracks = []
+            for p in gates.values():
+                if not np.any(p): continue
+                direction = norm(p)
+                if grid: direction = np.sign(p)*(abs(p)>size/2-1)
+                tracks.append(p+direction*t+direction[::-1]*[1,-1]*14*np.sin(t*.024)**2)
+            tracks = np.vstack(tracks)
             b.reserve = np.vstack((b.reserve[0],tracks)),b.reserve[1]
             trail = cKDTree(tracks).query(q)[0]
-            b.field += (dye("#b19974")-b.field)*np.clip(3-trail*.98,0,1)[:,None]
+            b.field += (dye("#a7906d")-b.field)*np.clip(3.2-trail*.95,0,1)[:,None]
             free &= trail>2
         if bank.get("pieces"):
-            from types import SimpleNamespace
-            eye,pixel = b.lens or ((0,0,0),.001)
             free |= np.ptp(surface[:,:,2],axis=1)>.57
-            ground = SimpleNamespace(position=np.zeros(3),transform=np.eye(3),
-                mesh=SimpleNamespace(positions=surface[free][:,[0,1,2,0,2,3]].reshape(-1,3)))
-            for j,piece in enumerate(bank["pieces"]):
-                opts = dict(density=1,seed=seed+j,slope=(0,89),height=(s.get("water",-np.inf),np.inf)) | piece
-                model = plant(opts.pop("plant","grass"))
-                if "shore" in opts: opts["height"] = np.asarray(opts.pop("shore"))+s.get("water",0)
-                p,turn,tint,_ = scatter(ground,[],0,eye=eye,detail=bank.get("detail",.74)*np.sqrt(.001/pixel),**opts)
-                if len(p):
-                    group = Swarm(model,p,turn,color=tint,traced=False)
-                    group.covered,group.view = True,{}
-                    b.street.append((f"bank{j}",group))
+            tri = surface[free][:,[0,1,2,0,2,3]]
         if "water" in s: b.box(WATER,"#205565",0,0,side*26,side*26,s["water"]-.1,s["water"])
+    if bank.get("pieces") and tri.size:
+        from types import SimpleNamespace
+        eye,pixel = b.lens or ((0,0,0),.001)
+        ground = SimpleNamespace(position=np.zeros(3),transform=np.eye(3),mesh=SimpleNamespace(positions=tri.reshape(-1,3)))
+        for j,piece in enumerate(bank["pieces"]):
+            opts = dict(density=1,seed=seed+j,slope=(0,89),height=(s.get("water",-np.inf),np.inf)) | piece
+            model = plant(opts.pop("plant","grass"))
+            if "shore" in opts: opts["height"] = np.asarray(opts.pop("shore"))+s.get("water",0)
+            try: p,turn,tint,_ = scatter(ground,[],0,eye=eye,detail=bank.get("detail",.74)*np.sqrt(.001/pixel),**opts)
+            except TypeError as exc: raise ValueError(f"{exc}. Use bank for plants or ground for a whole layer") from None
+            if len(p):
+                group = Swarm(model,p,turn,color=tint,traced=False)
+                group.covered,group.view = True,{}
+                b.street.append((f"bank{j}",group))
     return sites,lines
 
 
@@ -1576,9 +1624,9 @@ def streets(size,height,seed,traffic,wet,snow,square,changes,settlement,ground,m
     mesh.land = settle(b.land) if ground and not callable(ground) else None
     mesh.roads,mesh.pitch,mesh.centers = roads,pitch,centers
     if s.get("years",0)<0:
-        paths = [q for _,_,q,_ in b.tracks] if lines else [
+        routes_ = [q for _,_,q,_ in b.tracks] if lines else [
             np.array([[x,y,0] if axis else [y,x,0] for y in (-size/2,size/2)]) for x in roads for axis in (0,1)]
-        mesh.wild = cracks(paths,b.lens,seed,s.get("width",6)/2 if lines else 8)
+        mesh.wild = cracks(routes_,b.lens,seed,s.get("width",6)/2 if lines else 8)
         if b.roots:
             q = np.asarray(b.roots)
             mesh.wild.append(("ivy",tree(dict(kind="vine",height=3,branching=54)),q[:,:3],turns([0,0,1],q[:,3]*6.28),q[:,4],q[:,3]*24))

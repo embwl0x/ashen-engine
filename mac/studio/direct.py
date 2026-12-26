@@ -612,6 +612,8 @@ class Stage:
         Grow town="harbour" or town={"like":"hill","years":40,"ruler":.5}. Try describe town harbour.
         Give reasons={"well":[0,0]}, gates={"pass":[0,100]}, population=240, wealth=1 or periods={"80":"brick"}.
         Weight a line with reasons={"quay":{"at":[[-20,0],[20,0]],"weight":2}}. Set ruler from 0 for paths to 1 for a grid, or add spokes=7.
+        Use town="block" for a single traffic block at 0,0. Try town={"like":"hill","bank":"meadow"}.
+        Bank takes a ground name or pieces=[{"plant":"fern","density":2}]. Use describe town hill to copy the row.
         Ground can also be a function of x and y. Paint plots with through=[{"line":[[-30,0],[30,0]],"set":{"style":"brick"}}].
         Try town="village" or town={"style":"adobe","streets":{"bay":[[-40,0],[0,5],[40,0]]}}.
         Describe town village for a row. Width, kerb, lamps, trees, trams, canal, radial, winding and rows shape its streets.
