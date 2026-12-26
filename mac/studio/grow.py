@@ -27,7 +27,7 @@ def solid(height,spread,color,cut=10,**body):
 
 
 SPIRE = dict(stem=dict(wander=.005,sides=8),limb=dict(steps=4,sides=4,bend=.04,wander=.034),
-             twig=dict(light=.06,angle=51,steps=2,radius=.0012,through=.64,width=.067,veins=0),whorl=8,leaf="needle",evergreen=1)
+             twig=dict(light=.06,blade=.28,angle=51,steps=2,radius=.0012,through=.64,width=.067,veins=0),whorl=8,leaf="needle",evergreen=1)
 KINDS = {
     "spruce":tree(21,.014,.19,96,"#314d40",.013,.083,.085,angle=99,**SPIRE),
     "bamboo":tree(7,.009,.16,19,"#789534",.024,.51,.09,angle=37,bark="#97a345",evergreen=1,
@@ -35,6 +35,8 @@ KINDS = {
     "cactus":dict(height=4,trunk=.079,color="#72934e",bark="#72934e",grain=.35,levels=[
         dict(steps=18,sides=19,wander=.003,taper=[1,1.1,1.2,1.18,1,0]),
         dict(count=5,at=[.22,.61],length=.28,angle=85,light=1.4,radius=.059,sides=14,steps=14,taper=[.93,1,1,1,1,1,.97,0])]),
+    "avenue":tree(7,.022,.39,25,"#577538",.024,.41,.17,length=[.59,.92,.96,.68,.08],angle=[78,67,49,34],
+                bark="#675348",spacing=.32,grain=.85,forks=17,sprays=12,limb=dict(loss=.045,light=.12,crown=True),twig=dict(light=.24)),
     "oak":tree(10,.024,.72,21,"#506631",.024,.22,.21,length=[.66,.81,.71,.48,.08],angle=[68,65,59,51],sprays=15,forks=23,
                bark="#49372b",grain=.84,spacing=.27,leaf="lobed"),
     "beech":tree(15,.022,.43,26,"#577036",.017,.19,.17,sprays=19,forks=21,angle=[66,59,42],bark="#857e72",leaf="round",
@@ -293,14 +295,14 @@ def grown(key,seed):
         angle = np.radians(curve(l("angle",55 if parent>=0 else 0),along))
         if l("reach"): angle = angle+normal(0,.16,(m,1))
         direction = np.sin(angle)*out+np.cos(angle)*axis
-        length = curve(l("length",1 if parent<0 else .33),u if l("reach") else along)
+        length = curve(l("length",1 if parent<0 else .33),u if l("reach") and not l("crown") else along)
         if l("reach"): length = length*spread/np.maximum(.35,np.sin(angle))
         if l("shorten"): length = length*(.34+.66*(1-p[:,2:].clip(0,1))**.52)
         vary = l("vary",.27 if m>1 else 0)
         length = length*rand(1-vary,1+.67*vary,(m,1))
         alive = live[parent][j] if parent>=0 else np.ones(m,bool)
         if l("loss"): alive &= rng.random(m)>l("loss")*(1-u[:,0])
-        length[~alive] *= rand(.07,.32,(sum(~alive),1))
+        length[~alive] *= rand(.13,.83,(sum(~alive),1))**2
         live.append(alive)
         t = np.linspace(0,1,steps+1)[None,:,None]
         gravity = l("gravity",get("droop",0) if main else 0)
@@ -347,11 +349,19 @@ def grown(key,seed):
             n = np.cross(y,axis)[:,:,None]*np.cos(a)[:,None]+y[:,:,None]*np.sin(a)[:,None]
             q = path[:,:,None]+n*radius[:,:,None,None]*rand(.92,1.08,(m,1,sides,1))
             if flare:=l("flare"):
-                # The buttresses are folds of the trunk. Sink the last ring below the soil.
-                foot = np.exp(-t[:,:,None]/max(.001,1.34*trunk))
-                ridge = (.5+.5*np.sin((6*a+1.4*np.sin(3*a))[:,None]+foot))**2
-                q += flare*foot*trunk*(n*(.35+2.4*ridge)-up*.63)
-                if steps>1: q[:,1] += flare*trunk*ridge[:,0]*(n[:,1]*.97-up*.34)
+                foot = flare*np.exp(-t[:,:,None]/max(.001,trunk))
+                q += foot*trunk*(n*.42-up*.51)
+                # Each root narrows as it turns away from the trunk and dives into the soil.
+                if not index and m==1:
+                    walk = np.random.default_rng(seed)
+                    k = np.arange(max(3,sides//2))
+                    u_ = np.linspace(0,1,8)[None,:]
+                    heading = k[:,None]*2.4+walk.normal(0,.22,(len(k),8)).cumsum(1)
+                    run = np.cumsum(radial(heading)*walk.uniform(.37,.87,(len(k),1,1)),1)
+                    center = run+up*(1.24*np.exp(-u_*6)-.24*u_)[:,:,None]
+                    angle = np.arange(6)*np.pi/3
+                    rim = np.cross(radial(heading),up)[:,:,None]*np.cos(angle)[:,None]+up*np.sin(angle)[:,None]
+                    shell(path[:,:1,None]+trunk*flare*(center[:,:,None]+rim*(.49-.46*u_)[:,:,None,None]),bark)
                 n = None
             shell(q,bark,n=None if l("reach") else n)
             if flare: wood[-1][2][:,:3] *= (1-.72*np.exp(-np.maximum(0,q[...,2])/max(.001,1.5*trunk))).reshape(-1,1)
@@ -410,6 +420,7 @@ def grown(key,seed):
             d = norm(direction)
             w = norm(np.cross(d,up+normal(0,.34,d.shape)))
             size_ = size*rand(.69,1.34,u.shape)*(1-u*u if pairs else 1)
+            if shoots: size_ *= l("blade",1)
             cards(root,d*size_,w*size_*l("width",.41),dye[i]*rand(.62,1.29,u.shape),organ,level,0,wood if ring else fine)
         else:
             scale = l("size",size) if np.any(radius) else length
@@ -494,7 +505,8 @@ GROUNDS = {
     "pebble beach":dict(made="sand",relief=.068,pieces=[dict(plant=GRAVEL,density=275,size=[.32,1.35]),dict(plant="shell",density=4,patch=1)]),
     "cracked clay":dict(made=dict(colors=["#4b3022","#b37347","#d39969"],cracks=.94),relief=.018,cells=.34),
     "desert sand":dict(made="sand",relief=.024,wave=.25),
-    "scree":dict(made="rock",relief=.065,pieces=[dict(plant=GRAVEL,density=6,size=[1,6])]),
+    "scree":dict(made="rock",relief=.065,pieces=[dict(plant=GRAVEL,density=23,size=[.5,4]),
+        dict(plant=dict(like="boulder",height=.46),density=8,size=[.14,3.6],patch=2)]),
     "snow":dict(made="snow",relief=.068,pieces=[dict(plant="grass",density=1.9,patch=3,size=[.17,.42])]),
     "moss garden":dict(MOSS,pieces=[*MOSS["pieces"],dict(plant="boulder",density=.32,size=[.2,1]),dict(plant="fern",density=1.8,patch=1)]),
     "city dirt":dict(made="earth",relief=.006,pieces=[dict(plant=GRAVEL,density=16,size=[.15,.72],patch=.32)])}
@@ -1004,6 +1016,34 @@ def cover(scene, names, requests, cache, eye=None, fov=45, pixels=None):
                 many.part = "layer"+part
             scene.objects[i] = many
     scene.objects.extend(extras)
+    # Read the route up to this shutter, so grass stays down even when seeking backwards.
+    marks = [p for o in objects for p in getattr(o.mesh,"prints",())]
+    tracks = []
+    for car,path in getattr(scene,"drivers",()):
+        left = car.records[0,33]
+        for a,b in zip(path,path[1:]):
+            if left<=0: break
+            axis = np.subtract(b,a)
+            end = min(left,np.linalg.norm(axis))
+            tracks.append((a,norm(axis),end))
+            left -= end
+    if marks or tracks:
+        from scipy.spatial import cKDTree
+        feet = cKDTree(marks) if marks else None
+        for j,o in enumerate(scene.objects):
+            if not hasattr(o,"records") or not hasattr(o.mesh,"rule") or not o.mesh.rule[2].get("fill"): continue
+            p = o.records[:,3:12:4]
+            d = feet.query(p,distance_upper_bound=.27)[0] if feet else np.full(o.count,np.inf)
+            for a,axis,end in tracks:
+                q = p-a
+                q -= np.clip(q@axis,0,end)[:,None]*axis
+                for side in (-.79,.79): d = np.minimum(d,np.linalg.norm(q-side*np.cross(axis,[0,0,1]),axis=1))
+            if not (d<.27).any(): continue
+            part = scene.objects[j] = copy(o)
+            part.records,part.view = o.records.copy(),{}
+            bend = np.clip((.27-d)*7,0,1)*part.records[:,10]
+            part.records[:,10] -= .9*bend
+            part.records[:,6] -= .87*bend
 
 
 @lru_cache(maxsize=16)

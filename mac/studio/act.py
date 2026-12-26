@@ -6,7 +6,7 @@ import re
 import numpy as np
 
 from .body import GOALS, SIDE, body, goals
-from .locomotion import ease, plan_route
+from .locomotion import ease, plan_route, treads
 from .sculpt import Figure, Sculpt, norm, rotate, pigment, FABRIC
 
 VERBS = {
@@ -183,6 +183,7 @@ def perform(t,settings,seed,color,pos,heading,props):
     size = h/1.75
     verbs = VERBS|{k:read(v) for k,v in settings.get("verbs",{}).items()}
     rows = [read(w,verbs) for w in settings["do"]]
+    planted = []
     held = None
     place,seat,last,start = np.asarray(pos,float),None,None,0.
     for i,row in enumerate(rows):
@@ -269,6 +270,11 @@ def perform(t,settings,seed,color,pos,heading,props):
                 walked = min(step,walked/f)
                 u = max(0,(u-f)/(1-f))
             seat = (P+M@spec["seat"] if name else place+facing@[0,.19*h,.25*h]) if row["sitting"] else None
+        if path:
+            for time,_,_,foot in treads(dict(route=route,height=h),walked):
+                if time>walked: break
+                landing = path.pose(time,1)
+                planted.append(place+facing@(landing.origin+rotate(z=landing.heading)@foot)*(.001*size))
         if t<=end or i==len(rows)-1: break
         if beats: place = np.asarray(beats[-1].get("to",place))
         if "flight" in row: place = land
@@ -427,5 +433,6 @@ def perform(t,settings,seed,color,pos,heading,props):
             edge = np.flatnonzero(sole & ((b.points[:,1]-b.joints[("foot" if sign>0 else "ball")+k][1])*sign>0))
             if len(edge): mesh.joints[label+k] = p.points[edge[b.points[edge,2].argmin()]]
     mesh.deed = dict(start=round(start,4),end=round(end,4),planted=[k for k,s in SIDE if path.feet[s][-1] and not val("lift") and not row.get("rungs") and not ("flight" in row and 0<elapsed<air)])
+    mesh.prints = planted
     mesh.grasps = report
     return mesh

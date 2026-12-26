@@ -52,7 +52,7 @@ TOWNS.update(
     block=dict(grid=True,size=88,style="brick",height=15,bank="meadow",trees=True),
     hill=dict(size=240,bank=dict(like="grass",pieces=[
         dict(plant=dict(like="grass",branching=19,color="#92933e"),density=14,size=[.57,1.05],lean=.83),
-        dict(plant="boulder",density=.58,size=[.08,.43],patch=2),dict(plant="bush",density=.28,size=[.23,.75],patch=3)]),reasons={"spring":[0,0],"keep":[47,65]},relief=19,incline=[.05,.12],style=["timber","adobe"],trees=dict(kind="birch",branching=9,spread=.22,leaf_size=.013)),
+        dict(plant="boulder",density=.58,size=[.08,.43],patch=2),dict(plant="bush",density=.28,size=[.23,.75],patch=3)]),reasons={"spring":[0,0],"keep":[47,65]},relief=19,incline=[.05,.12],style=["timber","adobe"],trees=dict(like="avenue",spread=.32)),
     harbour=dict(size=320,reasons={"quay":{"at":[[-94,0],[-35,-18],[30,-21],[93,-13]],"weight":2},"market":[0,52],"mill":[73,91]},
         gates={"pass":[-146,155],"road":[161,72],"west":[-170,16]},style=["timber","japanese","timber"],incline=[0,.084],relief=5,
         water=-1.75,shore=["pier","pier",""],roofs=["hip","gable","gable","mansard"],lamps=True,trees=True,spacing=9,colors=["#edd7a7","#d5a46e","#ffedcd","#d78960"],caps=["#983e28","#a9573c","#5e5351","#624c42"]),
@@ -895,7 +895,7 @@ def tree(settings):
     rule = dict(settings) if isinstance(settings,dict) else dict(kind=settings) if isinstance(settings,str) else {}
     if "like" in rule: rule["kind"] = rule.pop("like")
     defaults = dict(height=7,seed=91)
-    if settings is True: defaults.update(kind="birch",branching=6,spread=.25,leaf_size=.018)
+    if settings is True: defaults["kind"] = "avenue"
     return plant(**{**defaults,**rule})
 
 
