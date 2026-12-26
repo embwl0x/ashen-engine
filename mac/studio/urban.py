@@ -356,8 +356,9 @@ def house(b,seed,s,xy,turn,z,sight):
                      2*front.get("mirror",0)+4*front.get("small",0)))
     distant = (1-len(b.fronts),s["color"]) if any(k.get("cut") for k in rules) else wall
     # A flat wall keeps its own panes until a window is about two pixels. Beyond that painted windows stand in.
-    # A facade designed as a whole is another matter: its painted wall is its own likeness, so it is left to that.
-    painted = pixel>.25*min(s["bay"],pitch)
+    # A facade designed as a whole is its own painted likeness, so its flat walls are left to that: nothing stands out.
+    painted = bool(front) or pixel>.25*min(s["bay"],pitch)
+    least = np.inf if front else pixel
     # Gather unbroken runs of small floors into one wall. Keep the outline through the whole move.
     drawn = custom or (rules or rooms) and not front and pixel<min(.056,min(s["bay"],pitch)*.046)
     cuts = set(int(i) for i in s.get("setbacks",{}))
@@ -388,7 +389,7 @@ def house(b,seed,s,xy,turn,z,sight):
             first += len(path)
             flat = not (rules or rooms) or stops[index+1]>j+1 or not drawn and pixel>max(.068,resolution)
             detailed = facing & (not flat and (custom or (low<=j<high if j else ground)))
-            for look,which in ((distant,~facing&~detailed),(distant if painted or front else wall,facing&~detailed)):
+            for look,which in ((distant,~facing&~detailed),(distant if painted else wall,facing&~detailed)):
                 if which.all():
                     strip(bottom,rim(path,hi),look)
                     if s.get("curve"): b.smooth.append((len(b.faces)-1,len(b.faces),len(path)))
@@ -421,7 +422,7 @@ def house(b,seed,s,xy,turn,z,sight):
                             if s.get("trades") and isinstance(sign.get("text"),list): sign["text"] = s["trades"]
                             if not opened: sign["glow"] = 0
                             lettering(b,sign,path+xy,low_,h,spacing,r,pixel,number)
-                stays = [not front and any(standing(part,x,spacing,h)>=pixel for x in part.get("boards",[[]])) for part in course]
+                stays = [any(standing(part,x,spacing,h)>=least for x in part.get("boards",[[]])) for part in course]
                 if not (detailed.any() or any(stays)): continue
                 counts = np.maximum(1,np.rint(widths/spacing).astype(int))
                 if counts.sum()>375000: raise ValueError("Increase bay to fit the scene budget of 750000 triangles")
@@ -496,17 +497,16 @@ def house(b,seed,s,xy,turn,z,sight):
                                     b.smooth.append((start,len(b.faces),len(circle)))
                     # What stands out from the wall stays on flat ones too, for as long as it can be told apart. On a wall
                     # turned away a high eye sees only what reaches past the eaves.
-                    there = keep
                     for key,group,coarse in (("plant",b.weeds,.12),("steam",b.steam,.3)):
                         if key not in part or pixel>coarse or abandoned: continue
                         x,y,t = part[key]
-                        for pt in at[there]+along[there]*(span[there]*x)[:,None]+out[there]*y:
+                        for pt in at[keep]+along[keep]*(span[keep]*x)[:,None]+out[keep]*y:
                             group.append((*pt,low_+t*h,b.dice*6,.27,0))
-                    u,v,place,width = along[there],out[there],at[there],span[there]
-                    if "object" in part and there.any(): b.objects(part,place,u,v,low_,width,h)
+                    u,v,place,width = along[keep],out[keep],at[keep],span[keep]
+                    if "object" in part and keep.any(): b.objects(part,place,u,v,low_,width,h)
                     profile = part.get("profile",[])
                     if "sag" in part:
-                        for pos,axis,face,l,size,tint in zip(place,u,v,width,.64+.42*dice(2)[there],dice(3)[there]):
+                        for pos,axis,face,l,size,tint in zip(place,u,v,width,.64+.42*dice(2)[keep],dice(3)[keep]):
                             if len(profile)<2: raise ValueError("Give sag a profile with at least two points")
                             (a,y),(c,t) = profile[:2]
                             section = [(a+(c-a)*i-4*i*(1-i)*part["sag"]/h,(y+(t-y)*i)*size) for i in np.linspace(0,1,7)]
@@ -520,8 +520,8 @@ def house(b,seed,s,xy,turn,z,sight):
                         continue
                     if profile:
                         # On a flat wall a section is its outline, and a wall that carries it end to end has one length of it.
-                        stands = not front and standing(part,[],spacing,h)>=pixel
-                        far = there&~full if stands else there&False
+                        stands = standing(part,[],spacing,h)>=least
+                        far = keep&~full&stands
                         whole = far&(np.bincount(ix[far],minlength=len(path))==counts)[ix]
                         one = whole&(bay==0)
                         flat_ = far&~whole
@@ -538,8 +538,8 @@ def house(b,seed,s,xy,turn,z,sight):
                     for board in part.get("boards",[]):
                         x,y,t,l,m,n,*look = board
                         fills = inset(part,board)
-                        stands = not front and standing(part,board,spacing,h)>=pixel and not (fills and painted)
-                        mask = (there&seen if fills or y+m/2<=s["eaves"] else there) if stands else close
+                        stands = standing(part,board,spacing,h)>=least and not (fills and painted)
+                        mask = (keep&seen if fills or y+m/2<=s["eaves"] else keep) if stands else close
                         if not mask.any(): continue
                         u,v,place,width = along[mask],out[mask],at[mask],span[mask]
                         dye = part.get("color",look[0] if look else None)
@@ -2195,10 +2195,8 @@ class Survey:
             # A material's number is this process's own. A house drawn elsewhere is asked about here, and redrawn if they differ.
             if any(recipe(made)!=code for made,code in part.made): part = built(job)
             part.job = i
-            self.pieces[i][key] = part
+            kept(self.pieces[i],key,part,6)
         mesh = join([q for i,key in enumerate(keys) for q in (self.parts[i],self.pieces[i][key])]+self.parts[-1:],self.reserve)
-        for store in self.pieces:
-            while len(store)>6: store.pop(next(iter(store)))
         mesh.__dict__.update(self.about,pavement=self)
         mesh.street = [(name,fresh(group)) for name,group in self.street]
         if mesh.weeds and self.vine: mesh.street.append(stand("weeds",self.vine,mesh.weeds,mesh.tufts))
