@@ -13,6 +13,7 @@ from publish import publish
 from . import ways
 from .effects import LENGTHS, SURFACES, layer
 from .dialogue import SAY, ROOMS, duck, finish, voiced
+from .machine import Machine
 from .orchestra import RATE, movements, notes
 from .schema import Problem, SEED, array, choice, number, record, validate
 from .sculpt import rotate
@@ -412,8 +413,8 @@ def create(takes, action, args, *, film=None):
         return dict(report,dry_run=True)
     directory = Path(tempfile.mkdtemp(prefix=action+"-",dir=takes))
     dest = directory/(("scored" if source else "sound")+suffix)
-    produce(spec,dest,source)
+    with Machine() as machine: produce(spec,dest,source)
     receipt = directory/"receipt.json"
-    report.update(file=str(dest),receipt=str(receipt),take=directory.name,elapsed=round(perf_counter()-start,3))
+    report.update(file=str(dest),receipt=str(receipt),take=directory.name,machine=machine.told(),elapsed=round(perf_counter()-start,3))
     receipt.write_text(json.dumps(report,indent=2)+"\n")
     return dict(report,sound=summary(spec))

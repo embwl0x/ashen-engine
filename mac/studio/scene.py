@@ -1,7 +1,7 @@
 """Data-only shots. No evaluation of user code or paths."""
 from copy import deepcopy
 from dataclasses import dataclass, field, replace
-from functools import lru_cache
+from functools import lru_cache, partial
 from itertools import product
 import json
 import math
@@ -10,6 +10,7 @@ import numpy as np
 
 from ashen_core import Scene, Sun, Material
 from ashen_core.scene import Instance
+from .later import Later, Posed, finish
 from .focus import PARTS, Attention, lacks, part, point, sharp, split
 from .schema import SKIES, CLOUDS, check, CITY, PLANT, Problem, MATERIAL, validate
 from .world import geometry, settle, Sparks
@@ -386,6 +387,9 @@ class Shot:
         self.routes,self.deeds = {},[]
         self.triangles = surveyed = 0
         cache, cost = {}, {}
+        if any(item["shape"] == "plant" for item in data["objects"].values()):
+            from .grow import plant, planted
+            finish((), {key: planted(**{k:item[k] for k in (*PLANT,"height","seed") if k in item and k!="age"}) for key, item in data["objects"].items() if item["shape"] == "plant"})
         for key, item in data["objects"].items():
             before = self.triangles
             if item["shape"] == "land":
@@ -393,7 +397,6 @@ class Shot:
                 mesh = self.meshes[key] = land(item.get("land","alps"),seed=item.get("seed",0),eye=data["camera"]["eye"],fov=data["camera"].get("fov",45))
                 self.triangles += triangle_count(mesh)
             elif item["shape"] == "plant":
-                from .grow import plant
                 mesh = self.meshes[key] = plant(**{k:item[k] for k in (*PLANT,"height","seed") if k in item and k!="age"})
                 self.triangles += triangle_count(mesh)
             elif {"do","rig"} & item.get("person",{}).keys():
@@ -599,6 +602,9 @@ class Shot:
                       if k.startswith(prefix)}
             check_axes(dict(data,camera=view,tracks=tracks))
 
+    def __reduce__(self):
+        return opened, (self.written, self.data["duration"], {k: v for k, v in self.sites.items() if k == "route"})
+
     def interval(self,time):
         view,lo,hi = "camera",0.,self.data["duration"]
         for cut in self.data.get("cuts",[]):
@@ -608,12 +614,14 @@ class Shot:
             view,lo = cut["view"],cut["at"]
         return view,lo,hi
 
-    def frame(self, time, frozen=None, raw=False):
+    def frame(self, time, frozen=None, raw=False, still=False):
+        """The scene and the camera at a time. With `still` only the camera counts, and what is only written down is not made."""
         p = pose(self.data, time, weather=True)
         dynamics.apply_drops(self.drops,p,time)
         light = p["light"]
         inside = next((k for k in self.places if (only := p["objects"][k].get("only")) is None or "room" in np.atleast_1d(only)), None)
         scene = Scene(surface_time=time)
+        scene.still = still
         if inside:
             told = self.places[inside].sunlight
             inside = dict(told,direction=rotate(*p["objects"][inside].get("rotation",())) @ told["direction"])
@@ -645,6 +653,8 @@ class Shot:
             if any(k in p for k in ("volumes","water","weather")):
                 from .nature import apply_json
                 apply_json(scene, p, time)
+            if still: return scene,self.lens(camera)
+            finish(scene.objects, {})
             if self.covers or any(getattr(o.material,"made",None) for o in scene.objects):
                 from .grow import cover
                 cover(scene,self.meshes,self.covers,self.sites,camera["eye"],camera.get("fov",45),getattr(self,"piece_detail",None))
@@ -685,7 +695,8 @@ class Shot:
             return np.asarray(prop.get("position",[0,0,0])),matrix
         if camera is None: camera = p["camera"]
         if self.cities and not only:
-            from .urban import city, view, terrain
+            from .lens import view
+            from .urban import city, terrain
             for key,(_,opts) in self.cities.items():
                 item = p["objects"][key]
                 at,turn = transform(key)
@@ -699,7 +710,7 @@ class Shot:
         actors,props = {},{}
         for name in self.deeds:
             entry = p["objects"][name]
-            from .act import perform
+            from .act import acted
             from types import SimpleNamespace
             if not props:
                 for k,v in p["objects"].items():
@@ -709,9 +720,9 @@ class Shot:
             pos = entry.get("position",[0,0,0])
             lens = None
             if camera:
-                lens = self.sites.setdefault(("actor",name),(np.subtract(camera["eye"],pos),getattr(self,"piece_detail",None) or 1080,camera.get("fov",45)))
-            actors[name] = perform(time,entry["person"],entry.get("seed",0),materials.get(entry.get("material"),Surface("#286776")).color,
-                                   pos,entry.get("rotation",[0,0,0])[2],props,lens,wind)
+                lens = self.sites.setdefault("lenses",{}).setdefault(("actor",name),(np.subtract(camera["eye"],pos),getattr(self,"piece_detail",None) or 1080,camera.get("fov",45)))
+            actors[name] = acted(time,entry["person"],entry.get("seed",0),materials.get(entry.get("material"),Surface("#286776")).color,
+                                 pos,entry.get("rotation",[0,0,0])[2],props,lens,wind)
         def target(name):
             if name not in p["objects"]: raise Problem("toward",f"No object called {name}")
             return self.where(name,time)
@@ -747,10 +758,10 @@ class Shot:
                     holds = targets(opts["grasp"],time,transform,item.get("position",[0,0,0]),
                                     rotate(*item.get("rotation",())),item.get("scale",1))
                 ground = opts.get("ground")
-                mesh = mesh.build(time,opts,holds,wind=wind,
-                                  ground=(self.meshes[ground],*transform(ground)) if ground else None,
-                                  position=item.get("position",[0,0,0]),rotation=rotate(*item.get("rotation",())),
-                                  scale=item.get("scale",1))
+                from .person import built
+                mesh = Later((partial(built,wind=wind,ground=(self.meshes[ground],*transform(ground)) if ground else None,
+                                      position=item.get("position",[0,0,0]),rotation=rotate(*item.get("rotation",())),
+                                      scale=item.get("scale",1)),{"seed":mesh.seed},mesh.color,time,opts,holds))
             if item["shape"] == "model":
                 made = self.models[key]
                 parts, nodes = made.at(time,item.get("clip"),item.get("shapes"),item.get("pose"))
@@ -823,12 +834,14 @@ class Shot:
                 instance.position,instance.transform = props[key].position,props[key].transform
             if key in actors:
                 instance.material,instance.position,instance.transform = Surface(),np.zeros(3),np.eye(3)
-                instance.joints,instance.grasps = mesh.joints,mesh.grasps
+                from .person import acting
+                instance.__class__,instance.known = Posed,acting
             elif item["shape"] == "person":
                 from .person import rig
-                rig(instance)
-                if any(o["shape"]=="pool" for o in p["objects"].values()): mesh.surface = mesh.surface.copy()
-                dynamics.wet_shoes(instance,p,lambda k: ways.frames(self.data,k,p),key)
+                instance.__class__,instance.known = Posed,rig
+                if any(o["shape"]=="pool" for o in p["objects"].values()):
+                    mesh.surface = mesh.surface.copy()
+                    dynamics.wet_shoes(instance,p,lambda k: ways.frames(self.data,k,p),key)
         if only is not None:                                              # one part of it knows where all the joints are
             return ways.put(scene.objects[0],*ways.frames(self.data,only,p))
         for o in list(scene.objects):
@@ -969,6 +982,14 @@ def corners(mesh):
     if not p.flags.writeable:                                              # it stays as it is
         _corners[mesh] = box
     return box
+
+
+def opened(written, duration, sites):
+    """A shot as it is, in another process."""
+    shot = Shot(written, defer=True)
+    shot.data["duration"] = duration
+    shot.sites.update(sites)
+    return shot
 
 
 def whole_view(scene, camera, bends=False):

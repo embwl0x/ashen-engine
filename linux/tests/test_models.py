@@ -257,10 +257,10 @@ class ImportedModels(unittest.TestCase):
         Image.new("RGBA", (8, 4)).save(self.folder/"large.png")
         Image.new("RGBA", (2, 2)).save(self.folder/"small.png")
         jobs = [("small.png", True), ("large.png", False)]
-        for room, limit in ((128, 1), (1024, 2), (8192, 8)):
+        for room, limit in ((128, 1), (1024, 2), (8192, 16)):
             with patch.object(paint, "ROOM", room):
-                _, workers = paint._map_plan(self.folder, jobs)
-                self.assertEqual(workers, limit)
+                _, most = paint._map_plan(self.folder, jobs)
+                self.assertEqual(most, limit)
 
     def test_packed_map_identity_and_color_spaces(self):
         from studio import paint
@@ -308,11 +308,11 @@ class ImportedModels(unittest.TestCase):
         self.assertEqual(meshes.scans, 2)  # one validation and one color index
 
     def test_plain_and_single_map_materials_need_no_loader_threads(self):
-        from studio import gltf, paint
+        from studio import gltf, paint, threads
         path = panel(self.folder)
         file = gltf.File(path.read_bytes(), path)
         plain = paint.gather(None, gltf.look(file, None, None), None, True, {})
-        with patch.object(paint, "ThreadPoolExecutor", side_effect=AssertionError("unexpected pool")):
+        with patch.object(threads, "ThreadPoolExecutor", side_effect=AssertionError("unexpected pool")):
             pictures, numbers = paint.pack(plain)
             self.assertEqual(pictures, [None]*4)
             plain["pictures"]["base"] = (self.folder/"base.png", "base.png")

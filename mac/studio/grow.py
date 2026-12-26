@@ -2,10 +2,12 @@
 import json
 import os
 from copy import copy
-from functools import lru_cache
+from functools import lru_cache, partial
 
 import numpy as np
 
+from .crew import every, once
+from .later import Later
 from .sculpt import Figure, norm, pigment, triangle_count, xyz
 from .world import settle
 
@@ -113,11 +115,17 @@ def season(value):
     return state
 
 
-def plant(kind="oak", *, seed=0, age=1, **fields):
+def plant(kind="oak", **fields):
+    mesh = planted(kind,**fields)
+    return mesh.made() if type(mesh) is Later else mesh
+
+
+def planted(kind="oak", *, seed=0, age=1, **fields):
+    """The same, only written down as long as nobody grew it."""
     spec = row(kind,KINDS) | {k:v for k,v in fields.items() if v is not None}
     if (body:=spec.get("body")) is not None and "profile" not in body:
         spec["body"] = dict(fractures=8,wear=.12)|body
-    return growing(grown(json.dumps(spec),seed),age)
+    return Later((once,grown,(json.dumps(spec),seed)),partial(growing,age=age)).ready()
 
 
 def foliage(spec,weather):
@@ -143,8 +151,9 @@ def growing(mesh, age):
     return settle(m)
 
 
-@lru_cache(maxsize=80)
-def grown(key,seed):
+def grown(rule):
+    """A plant from what kind it is, as text, and its seed."""
+    key,seed = rule
     spec = json.loads(key)
     get = spec.get
     h,trunk,spread = get("height",3),get("trunk",.023),get("spread",.56)
@@ -595,7 +604,8 @@ def gaps(q,reserve):
     return gap
 
 
-def parcels(q,n,layer,sun,water,seed,reserve):
+def parcels(q,layer,sun,water,seed,reserve):
+    """The crop at each point, its distance to the boundary, how far it is across the rows, and what wilds() goes on from."""
     # The shader finds these same boundaries between neighbouring farmsteads.
     width = layer["fields"]
     x,y = q[:,:2].T/width
@@ -612,11 +622,17 @@ def parcels(q,n,layer,sun,water,seed,reserve):
     plot = np.sin(lot*2.6+seed+.6)*19.7%1
     edge = width*.5*(np.sqrt(second)-np.sqrt(first))
     angle = 1.5*np.sin(lot*1.31)
+    return plot,edge,width*(u*np.cos(angle)+v*np.sin(angle)),np.stack((x,y,v))
+
+
+def wilds(q,n,around,layer,sun,water,seed,reserve):
+    """How wild it is there, how wet, and how far from the town."""
+    x,y,v = around
     soil = .48+.23*np.sin(1.27*x-.89*y)+.16*np.cos(4.1*y+2.3*x)-.17*(n@sun)
     if water is not None: soil = np.maximum(soil,np.clip(1-(q[:,2]-water)*.34,0,1))
     gap = gaps(q,reserve) if reserve is not None else np.zeros(len(q))+12
     wild = np.clip((1-n[:,2])*4.5+.002*q[:,2]+soil*.82+.26*np.sin(v*3+x)+.00061*gap-.39,0,1)
-    return plot,edge,wild,np.clip(soil,0,1),gap,width*(u*np.cos(angle)+v*np.sin(angle))
+    return wild,np.clip(soil,0,1),gap
 
 
 def divide(tri,pitch):
@@ -667,13 +683,16 @@ def shared(q):
     return points,corner
 
 
-def surface(ground,layer,eye,detail,weather,water,sun,seed):
-    """Split the nearest faces again. Keep the pitch of the relief fixed in world space."""
+def soiled(layer,weather):
     from .scene import Surface
-    m = ground.mesh
+    return Surface(layer.get("color","#ffffff"),made=layer.get("made","earth"),top="snow" if weather["snow"] else None)
+
+
+def surface(m,turn,place,layer,eye,detail,weather,water,sun,seed):
+    """Split the nearest faces again. Keep the pitch of the relief fixed in world space."""
     farm = "fields" in layer
     if farm and (layer["fields"]<=0 or layer.get("furrow",FARM["furrow"])<=0): raise ValueError("Give positive fields and furrow in metres, such as 60 and .7")
-    q = m.positions @ ground.transform.T+ground.position
+    q = m.positions @ turn.T+place
     tri = (q[m.corners] if hasattr(m,"corners") else q).reshape(-1,3,3)
     a,b,c = tri.transpose(1,0,2)
     top = np.cross(b-a,c-a)[:,2]>0
@@ -690,24 +709,24 @@ def surface(ground,layer,eye,detail,weather,water,sun,seed):
     reserve = None
     if farm:
         from scipy.spatial import cKDTree
-        if hasattr(m,"reserve"): reserve = cKDTree(m.reserve@ground.transform[:2,:2].T+ground.position[:2])
+        if hasattr(m,"reserve"): reserve = cKDTree(m.reserve@turn[:2,:2].T+place[:2])
         # At low sun a faceted slope reads as a quilt of tiny fields across a single crop.
         a,b,c = corner.reshape(-1,3).T
         flat = norm(np.cross(p[b]-p[a],p[c]-p[a])).repeat(3,0)
         n = norm(xyz(*(np.bincount(corner,axis,len(p)) for axis in flat.T)))
-        plot,edge,wild,soil,gap,across = parcels(p,n,layer,sun,water,seed,reserve)
+        rule = layer,sun,water,seed,reserve
+        plot,edge,across,around = parcels(p,*rule)
+        wild,soil,gap = wilds(p,n,around,*rule)
         row_width = layer.get("furrow",FARM["furrow"])
         ridge = .5+.5*np.cos(6.283185*across/row_width)
         level = (.36*level+.64*ridge*np.clip(1-d*.077/row_width,0,1))*np.clip(gap-1,0,1)
     p[:,2] += .0006+layer.get("relief",0)*level
-    mat = Surface(layer.get("color","#ffffff"),made=layer.get("made","earth"),top="snow" if weather["snow"] else None)
     near = d<3
     if near.any() and layer.get("relief",0):
         from .matter import displacement,recipes
-        p[near,2] += displacement(recipes[mat.matter-32][0],p[near,:2])*(1-d[near]/3)**2
+        p[near,2] += displacement(recipes[soiled(layer,weather).matter-32][0],p[near,:2])*(1-d[near]/3)**2
     q = p[corner]
     a,b,c = q.reshape(-1,3,3).transpose(1,0,2)
-    from ashen_core.scene import Instance
     # Each piece gives back its share of the ground colour as it shrinks below the sampling pitch.
     normal = norm(np.cross(b-a,c-a)).repeat(3,0)
     if farm: normal = norm(normal+(n[corner]-normal)*np.clip(d[corner,None]*.006,0,1))
@@ -750,9 +769,9 @@ def surface(ground,layer,eye,detail,weather,water,sun,seed):
         paint[:,3:] = np.column_stack((.42*wild,np.full(len(p),-layer["fields"]),np.full(len(p),-32-row_width)))
         paint,wet = paint[corner],wet[corner]
     mesh = Figure(q,normal,paint,np.arange(len(q),dtype="u4"))
-    if farm: mesh.parcels = layer,sun,water,seed,reserve
+    if farm: mesh.parcels = rule
     mesh.damp,mesh.skin_only = wet.reshape(-1,3).mean(1),top.all()
-    return Instance(settle(mesh),mat,np.zeros(3),np.eye(3),True)
+    return mesh
 
 
 def debris(scale,size):
@@ -823,14 +842,19 @@ def scatter(ground, barriers, radius, *, count=500, slope=(0,60), height=(-1e9,1
     mountain = not hasattr(m,"parcels") and stand.get("shelter",bool(stand) and "body" not in stand) and len(i)>1 and np.ptp(q[:,2])>25
     keep = (p[:,2]>=height[0])&(p[:,2]<=height[1])
     if hasattr(m,"parcels") and len(i):
-        field,margin,rough,soil,gap,across = parcels(p,n[i],*m.parcels)
-        keep &= gap>max(2.4,stand.get("height",1)*.31)
-        for limits,value in ((plot,field),(edge,margin),(wild,rough),(damp,soil)):
+        # Most candidates fall in another crop. Only the rest asks about the soil and the way to the town.
+        if rows is not None and rows<=0: raise ValueError("Give rows in metres, such as .68")
+        field,margin,across,around = parcels(p,*m.parcels)
+        for limits,value in ((plot,field),(edge,margin)):
+            if limits: keep &= (value>=limits[0])&(value<=limits[1])
+        if not edge: keep &= margin>1.4
+        if rows: keep &= abs((across/rows+.5)%1-.5)<.17
+        i,p,dice,scale,around = i[keep],p[keep],dice[keep],scale[keep],around[:,keep]
+        rough,soil,gap = wilds(p,n[i],around,*m.parcels)
+        keep = gap>max(2.4,stand.get("height",1)*.31)
+        for limits,value in ((wild,rough),(damp,soil)):
             if limits: keep &= (value>=limits[0])&(value<=limits[1])
         if not wild: keep &= dice[:,3]>rough
-        if not edge: keep &= margin>1.4
-        if rows is not None and rows<=0: raise ValueError("Give rows in metres, such as .68")
-        if rows: keep &= abs((across/rows+.5)%1-.5)<.17
         damp = None
     if mountain:
         # Compare each foot with the neighbouring slope. Hollows hold water and shelter seedlings.
@@ -891,6 +915,7 @@ def scatter(ground, barriers, radius, *, count=500, slope=(0,60), height=(-1e9,1
 
 def cover(scene, names, requests, cache, eye=None, fov=45, pixels=None):
     from hashlib import blake2b
+    from ashen_core.scene import Instance
     from .scene import Surface, bounds, corners
     from .schema import Problem
     from .swarm import Swarm
@@ -980,7 +1005,8 @@ def cover(scene, names, requests, cache, eye=None, fov=45, pixels=None):
                 light = tuple(sun) if "fields" in layer or any("shade" in v for v in pieces) else None
                 signature = ground.mesh,ground.transform.tobytes(),ground.position.tobytes(),repr(layer),tuple(weather.items()),tuple(anchor),detail,seed,water,light
                 if name not in cache or cache[name][0]!=signature:
-                    cache[name] = signature,surface(ground,layer,anchor,detail,weather,water,sun,seed)
+                    cache[name] = signature,Instance(once(surface,ground.mesh,ground.transform,ground.position,layer,anchor,detail,weather,water,sun,seed),
+                                                     soiled(layer,weather),np.zeros(3),np.eye(3),True)
                 ground = copy(cache[name][1])
                 # At long range the two skins can share a depth. Keep the original for planting.
                 if not k and not town and (opts.get("floor") or ground.mesh.skin_only): scene.objects[base] = Swarm(objects[base].mesh,[])
@@ -1040,7 +1066,7 @@ def cover(scene, names, requests, cache, eye=None, fov=45, pixels=None):
             o = objects[i]
             if hasattr(o.mesh,"rule"):
                 key_,seed,spec = o.mesh.rule
-                meshes = [grown(key_,seed+k) for k in range(8)]
+                meshes = every(grown,[(key_,seed+k) for k in range(8)])
                 if not o.transform[:2,2].any() and not opts.get("lean"):
                     width = max(m.radius for m in meshes)
                     # Crowns interlace. Leave elbow room at the trunk, not at the furthest leaf.
@@ -1180,13 +1206,14 @@ def seen(scene, camera, aspect, height):
             mirror = edge+2*(scene.reflection_z-p[:,2:])*sides[:,2]
             keep |= (mirror > -2*o.reach[:,None]).all(1)
             edge = np.maximum(edge,mirror)
-        if plant and hasattr(o,"view"):  # Keep the instance table while walking into it.
+        if plant and hasattr(o,"view"):  # A little more than is seen, so the table of copies often stays as it is.
             if o.mesh.cuts[0] and hasattr(o,"nearest"):
-                scene.wood = o.view.setdefault("sun",(tuple(camera.eye),tuple(camera.target),camera.fov))
+                there = getattr(scene,"settled",camera)
+                scene.wood = tuple(there.eye),tuple(there.target),there.fov
+            keep |= (edge > -2*o.reach[:,None]-np.minimum(9,.67*o.reach[:,None])).all(1)
             old = o.view.get("keep")
-            if old is None or (keep & ~old).any() or old.sum()>2*keep.sum():
-                o.view["keep"] = keep | (edge > -2*o.reach[:,None]-np.minimum(9,.67*o.reach[:,None])).all(1)
-            keep = o.view["keep"]
+            if old is not None and np.array_equal(old,keep): keep = old
+            o.view["keep"] = keep
         # Group visible copies once, by growth form or by mesh detail.
         mesh,weather = o.mesh,getattr(scene,"season",None)
         # With fixed sites and lens the vertex stage alone stirs the wood.
@@ -1210,6 +1237,7 @@ def seen(scene, camera, aspect, height):
                 continue
             variants = 3
             form = np.searchsorted([5,23],np.linalg.norm(p-camera.eye,axis=1)/np.maximum(.001,o.reach))
+        if plant: every(grown,[(key_,seed+int(j)) for j in np.unique(form[keep]) if j or weather])
         for j in range(variants):
             pick = np.flatnonzero(keep & (form==j))
             part = o.subset(pick)
@@ -1226,7 +1254,7 @@ def seen(scene, camera, aspect, height):
                         part.mesh.corners = order
                 continue
             if not part.count: continue
-            if j or weather: part.mesh = growing(grown(key_,seed+j),getattr(o.mesh,"age",1))
+            if j or weather: part.mesh = growing(once(grown,(key_,seed+j)),getattr(o.mesh,"age",1))
             mesh,r,h = part.mesh,part.records,spec.get("height",3)
             d = o.nearest[pick] if hasattr(o,"nearest") else np.linalg.norm(r[:,3:12:4]+r[:,2:12:4]*h*.5-camera.eye,axis=1)
             dots = lens*(h*np.linalg.norm(r[:,2:12:4],axis=1))/np.maximum(.001,d)

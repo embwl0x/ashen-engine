@@ -16,9 +16,7 @@ from pathlib import Path
 import hashlib
 import json
 import math
-import mmap
 import os
-import weakref
 
 import numpy as np
 
@@ -26,6 +24,7 @@ from ashen_core import Material
 from .cloth import LIBRARY
 from .sculpt import INK, LEATHER, Figure, rotate
 from .shared import trim
+from .wire import seen
 
 SHAPES = ("ball", "limb", "block", "loft", "plate", "wrap", "plane", "web")
 VERBS = {"add": 0, "cut": 1, "keep": 2, "swell": 3, "crease": 3, "rough": 4, "paint": 5}
@@ -48,6 +47,12 @@ def _native():
 
 
 def _at(a): return a.ctypes.data_as(ct.c_void_p)
+
+
+def lookout(full, dims, lo, size, p, n, ways, far):
+    """In how many of some directions each place can look out of a box of cells, up to three."""
+    full, dims, lo, p, n, ways, far = (np.ascontiguousarray(a, t) for a, t in ((full, "u1"), (dims, "i8"), (lo, "f8"), (p, "f8"), (n, "f8"), (ways, "f8"), (far, "f8"))); clear = np.zeros(len(p), "u1")
+    _native().ashen_clay_seen(_at(full), _at(dims), _at(lo), ct.c_double(size), _at(p), _at(n), ct.c_int64(len(p)), _at(ways), len(ways), _at(far), len(far), _at(clear)); return clear
 
 
 def smooth_line(q, per, closed=False):
@@ -123,15 +128,11 @@ def keep(folder, arrays):
 
 
 def read(file):
-    """A kept array. It stays in its file until something looks at it, and then all who use it share it. Python's own mmap
-    has a Mac write out everything that waits for the disk first, which takes longer than all the rest, so the system is asked."""
+    """A kept array. It stays in its file until something looks at it, and then all who use it share it."""
     with open(file, "rb") as f:
-        size, C = os.fstat(f.fileno()).st_size, ct.CDLL(None, use_errno=True); C.mmap.restype = ct.c_void_p
-        shape, turned, kind = getattr(np.lib.format, "read_array_header_%d_%d" % np.lib.format.read_magic(f))(f); first = f.tell()
-        at = C.mmap(None, ct.c_size_t(size), mmap.PROT_READ, mmap.MAP_SHARED, f.fileno(), ct.c_int64(0))
-    if at == ct.c_void_p(-1).value: raise OSError(ct.get_errno(), f"Cannot read {file}")
-    page = (ct.c_char*size).from_address(at); weakref.finalize(page, C.munmap, ct.c_void_p(at), ct.c_size_t(size)).atexit = False
-    return np.frombuffer(memoryview(page).toreadonly(), kind, math.prod(shape), first).reshape(shape, order="F" if turned else "C")
+        shape, turned, kind = getattr(np.lib.format, "read_array_header_%d_%d" % np.lib.format.read_magic(f))(f)
+        return np.frombuffer(seen(f.fileno()), kind, math.prod(shape), f.tell()).reshape(shape, order="F" if turned else "C")
+
 
 
 class Clay:
@@ -293,12 +294,12 @@ class Clay:
         look, across, up = view; q = np.asarray(q, float); box = self.boxes[part]
         if box[0, 0] > box[1, 0]: raise ValueError("There is nothing to draw on yet. Add a shape first")
         c = np.array([[box[i][0], box[j][1], box[k][2]] for i in (0, 1) for j in (0, 1) for k in (0, 1)]) @ look; near, far = c.min()-1, c.max()+1
-        p = np.outer(q[:, 0], across)+np.outer(q[:, 1], up)+look*near; t = np.zeros(len(q)); best, where = np.full(len(q), 1e9), np.zeros(len(q)); on = np.ones(len(q), bool)
+        p = np.outer(q[:, 0], across)+np.outer(q[:, 1], up)+look*near; t = np.zeros(len(q)); best, where = np.full(len(q), 1e9), np.zeros(len(q)); on = np.arange(len(q))
         for _ in range(140):
-            d = self.distance(part, p+look*t[:, None]); closer = on & (d < best); best[closer], where[closer] = d[closer], t[closer]
-            on &= (d > 1e-3) & (t < far-near)
-            if not on.any(): break
-            t[on] += np.maximum(d[on]*.7, .004)
+            d = self.distance(part, p[on]+look*t[on, None]); closer = d < best[on]; k = on[closer]; best[k], where[k] = d[closer], t[k]
+            go = (d > 1e-3) & (t[on] < far-near); on = on[go]            # who has arrived is not asked again
+            if not len(on): break
+            t[on] += np.maximum(d[go]*.7, .004)
         return p+look*where[:, None]
 
     def raw(self, part, coarse=None, finest=None):
@@ -368,7 +369,9 @@ def pieces(raw):
 
 def edge_loops(t):
     """The open edges of a mesh, each as a ring of vertices."""
-    e = np.concatenate((t[:, [0, 1]], t[:, [1, 2]], t[:, [2, 0]])); n = int(t.max())+1; one = e[~np.isin(e[:, 0]*n+e[:, 1], e[:, 1]*n+e[:, 0])]; after = dict(one.tolist()); out = []
+    e = np.concatenate((t[:, [0, 1]], t[:, [1, 2]], t[:, [2, 0]])); n = int(t.max())+1; there, back = (np.sort(q) for q in (e[:, 0]*n+e[:, 1], e[:, 1]*n+e[:, 0]))
+    q = np.sort(np.concatenate((2*there, 2*back+1)), kind="stable"); q = q[np.r_[True, q[1:] != q[:-1]]]; k = q >> 1; alone = k[(q & 1 == 0) & np.r_[k[1:] != k[:-1], True]]      # each way an edge is gone, and each way back that is there. A way without one lies on the rim
+    rim = np.zeros(n, bool); rim[alone//n] = True; some = e[rim[e[:, 0]]]; after = dict(some[np.isin(some[:, 0]*n+some[:, 1], alone)].tolist()); out = []
     while after:
         a, b = after.popitem(); ring = [a]
         while b != a and b in after: ring.append(b); b = after.pop(b)

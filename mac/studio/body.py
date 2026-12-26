@@ -1,5 +1,5 @@
 """Measured people in a continuous underlayer. Rest and posed meshes are in metres, Z up."""
-from functools import cache, cached_property, lru_cache
+from functools import cache, cached_property, partial
 import json
 from pathlib import Path
 from types import SimpleNamespace
@@ -11,6 +11,7 @@ from scipy.spatial.transform import Rotation
 
 from .clay import normals, subdivide
 from .sculpt import norm, rotate
+from .crew import once
 from .schema import PHYSIQUE, validate
 from .steps import WALK, RUN, between, spin
 
@@ -1019,7 +1020,6 @@ def pattern(row,names):
     return defaults|{k:defaults[k]|v if isinstance(v,dict) and isinstance(defaults.get(k),dict) else v for k,v in row.items()}
 
 
-@lru_cache(maxsize=24)
 def jointed(text):
     """Give segments by name with [x,y,z,radius,depth] along each bone in metres. Depth defaults to radius.
     Give a leg foot="toes" or dict(toes=5,width=2), the head level=1, an ear swing=[10,0,0], lag=.15.
@@ -1173,7 +1173,6 @@ def carved(v,no,attrs,w,tri,forms,spared):
     return v,no,(s,field,own,worn),w,tri
 
 
-@lru_cache(maxsize=16)
 def hide(text,color,detail,px):
     """Cut once along the bones. A root and all its fibres share the same skin weights."""
     from .sculpt import Figure,Sculpt,pigment,indices,FABRIC,LEATHER,EYE
@@ -1181,7 +1180,7 @@ def hide(text,color,detail,px):
     from .hair import COATS,painted,pelt,smooth_
     from .head import kit
     from .matter import recipe
-    base,parts,feet,centre,h = jointed(text)
+    base,parts,feet,centre,h = once(jointed,text)
     f,links = Sculpt(),[]
     first = 0
     joined,told = [],{}
@@ -1537,14 +1536,14 @@ def hide(text,color,detail,px):
     skin[r[keep],rank[keep]],share[r[keep],rank[keep]] = c[keep],d[keep]
     skin[:,4:] = np.rint(share/share.sum(1,keepdims=True)*65535)
     rest = Figure(v.astype("f4"),no.astype("f4"),s.astype("f4"),t.astype("u4"))
-    for a in (rest.positions,rest.normals,rest.surface,rest.corners,skin): a.flags.writeable = False
-    return rest,skin,outer(rest.positions,skin[:,0],first)
+    # A creature with a coat is drawn by the coat's law. One made of a material, like a beetle, is not.
+    return rest,skin,outer(rest.positions,skin[:,0],first),13 if (rest.surface[:,5]<-12.5).any() else 21
 
 
 def creature(text,rows,t,origin,heading,color,gravity,lens=None,wind=(0,0)):
     from .person import hinge
-    from .model import Moved,bent
-    base,parts,feet,centre,h = jointed(text)
+    from .later import Later
+    base,parts,feet,centre,h = once(jointed,text)
     start = 0
     world = rotate(z=heading)
     for row in rows:
@@ -1659,11 +1658,14 @@ def creature(text,rows,t,origin,heading,color,gravity,lens=None,wind=(0,0)):
         # What one dot of the picture covers on the nearest joint says how fine the coat has to be.
         near = np.linalg.norm(eye-np.vstack([r["p"] for r in parts.values()])@world.T,axis=1).min()
         px = float(2**(np.round(2*np.log2(2*max(.02,near)*np.tan(np.radians(fov*.5))/pixels))/2))
-    rest,skin,some = hide(text,color,detail,px)
-    bones = np.concatenate((M,shift[:,:,None]),2).astype("f4")
-    mesh = Moved(rest,skin,bones,None,[],bent(rest.positions[some],skin[some],bones))
-    # A creature with a coat is drawn by the coat's law. One made of a material, like a beetle, is not.
-    mesh.alive = 13 if (rest.surface[:,5]<-12.5).any() else 21
-    mesh.joints,mesh.grasps = joints,{}
-    mesh.deed = dict(start=start,end=end,planted=planted)
+    return Later((once,hide,text,color,detail,px),partial(coated,np.concatenate((M,shift[:,:,None]),2).astype("f4")),
+                 joints=joints,grasps={},deed=dict(start=start,end=end,planted=planted))
+
+
+def coated(bones,cut):
+    """A creature that was cut, on its bones."""
+    from .model import Moved,bent
+    rest,skin,reach,alive = cut
+    mesh = Moved(rest,skin,bones,None,[],bent(rest.positions[reach],skin[reach],bones))
+    mesh.alive = alive
     return mesh

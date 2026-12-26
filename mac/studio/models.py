@@ -20,6 +20,7 @@ from ashen_core import Renderer
 from . import model as model_, paint
 from .cloth import LIBRARY
 from .found import Broken, beside
+from .once import reads
 from .render import ROOT, TAKES
 from .schema import Problem
 from .shared import NEW, alone, font, local, put, said, slug
@@ -132,6 +133,7 @@ def stale(saved):
     return not current(saved) and same(saved["source"], more=True)
 
 
+@reads
 def load(name):
     """A model by its name, or by the path of its file."""
     if not LIBRARY.exists() and not LOCAL_IMPORT:
@@ -359,7 +361,7 @@ def stage(name, box, looks, aspect="wide", duration=4.):
 
 def drawn(name, made):
     """Four sides and up to eight clips, drawn by the engine itself."""
-    from .render import glimpse
+    from .render import glimpses
     from .scene import Shot
     low, high = bounds(made, "none")
     tiles = []
@@ -371,8 +373,8 @@ def drawn(name, made):
         at = round(.6*rests(c)+.4*c.length, 4)
         tiles.append((f"{c.name}  {c.length:.1f} s", bounds(made, c.name, (at,)), {"clip": [{"clip": c.name, "start": at}]}))
     pictures = []
-    for word, box, looks in tiles:
-        im = glimpse(Shot(stage(name, box, looks, "square")), at=0, size="hd").resize((640, 640), Image.LANCZOS)
+    for (word, _, _), im in zip(tiles, glimpses((Shot(stage(name, box, looks, "square")), dict(size="hd")) for _, box, looks in tiles)):
+        im = im.resize((640, 640), Image.LANCZOS)
         ImageDraw.Draw(im).text((320, 626), word if len(word) < 44 else word[:42]+"…", font=font(24, word), fill="white", stroke_width=3, stroke_fill="black", anchor="mb")
         pictures.append(im)
     page = Image.new("RGB", (2560, 640*((len(pictures)+3)//4)), "#8f9c98")

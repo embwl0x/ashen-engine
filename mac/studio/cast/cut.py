@@ -1,4 +1,6 @@
 """Wrap flat cloth around the measured rest mesh. Distances on the cutting table are cm."""
+from functools import partial
+
 import numpy as np
 from scipy.spatial import cKDTree
 from scipy.ndimage import gaussian_filter
@@ -33,6 +35,7 @@ def colour(c):
 def neckline(b,ids,t,seams,height):
     """Finish one acted pose or a whole walk together. Keep the neck closed when the head turns."""
     throat,v,panels,under = seams
+    band = blend = mean = tri = np.array([],int)
     x,_,z = b.points[ids].T/(height/1.69)
     top = b.points[b.ring].mean(0)[2]/(height/1.69)
     tuck = .014*height*(np.clip((top-z)/.032,0,1)*np.clip((z-top+.30)/.075,0,1)*np.clip((.21-abs(x))/.08,0,1))[:,None]
@@ -51,19 +54,23 @@ def neckline(b,ids,t,seams,height):
         blend = np.isin(band,throat).astype("f4")
         for _ in range(3): blend = np.maximum(blend,.56*(adj@blend>0))
         blend = blend[:,None]
-    from .drape import dress
-    def close(p,n,*motion):
-        if panels: dress(p,n,v,panels,*motion)
-        p[:,:len(ids)] -= tuck*(n[:,:len(ids)]+[0,0,.53])
-        if not throat: return
-        x = p[:,band].transpose(1,0,2).reshape(len(band),-1)
-        for _ in range(7): x += (.57*blend)*(mean@x-x)
-        p[:,band] = x = x.reshape(len(band),len(p),3).transpose(1,0,2)
-        for i,y in enumerate(x):
-            normal = clay.normals(y,tri)
-            n[i,band] = norm(n[i,band]+blend*(norm(normal+mean@normal)-n[i,band])+[0,0,1e-6])     # a folded point keeps a side
-    close.band = band if throat else np.array([],int)
+    close = partial(closed,v,panels,tuck,band,blend,mean,tri)
+    close.band = band
     return close
+
+
+def closed(v,panels,tuck,band,blend,mean,tri,p,n,*motion):
+    """The poses p and normals n with cloth hung, skin tucked under it and the neck faired, all in place."""
+    from .drape import dress
+    if panels: dress(p,n,v,panels,*motion)
+    p[:,:len(tuck)] -= tuck*(n[:,:len(tuck)]+[0,0,.53])
+    if not len(band): return
+    x = p[:,band].transpose(1,0,2).reshape(len(band),-1)
+    for _ in range(7): x += (.57*blend)*(mean@x-x)
+    p[:,band] = x = x.reshape(len(band),len(p),3).transpose(1,0,2)
+    for i,y in enumerate(x):
+        normal = clay.normals(y,tri)
+        n[i,band] = norm(n[i,band]+blend*(norm(normal+mean@normal)-n[i,band])+[0,0,1e-6])     # a folded point keeps a side
 
 
 def tailor(w,b,j,head,names):

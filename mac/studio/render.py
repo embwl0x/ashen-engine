@@ -1,9 +1,10 @@
 """Preview and stream the same camera samples through the selected renderer."""
 from bisect import bisect_right
+from collections import deque
 from contextlib import closing, redirect_stdout, suppress
 from copy import copy
 from itertools import combinations
-from functools import lru_cache
+from functools import lru_cache, partial
 import sys
 import json
 import re
@@ -20,6 +21,7 @@ from .audio import soundtrack
 from .crew import Work, flow
 from . import sound
 from .direct import Script
+from .lens import walk
 from .live import Live
 from .machine import Machine
 from .scene import Shot, framing
@@ -246,7 +248,7 @@ class Drawing(Work):
         self.keys = sorted({t for keys in shot.data.get("tracks",{}).values() for t,_ in keys})
         self.refine = Refinement(shot.data, plan["internal"][1]) if plan["geometry"] == "auto" else None
         self.frozen, self.near, self.laid, self.cut = None, {}, {}, 0.
-        self.made = dict(settings=settings, name=name, action=action, reusable=self.reusable, running=running, draft=draft, renderer_type=renderer_type)
+        self.made = dict(settings=settings, size=size, name=name, action=action, reusable=self.reusable, running=running, draft=draft, renderer_type=renderer_type)
         self.renderer = renderer_type(*size, 1024 if name == "draft" else 3072 if max(size) > 2600 else 2048,
                                       source=shot.source if isinstance(shot, Script) else None, **settings)
         if hasattr(renderer_type, "worked"): self.chip = renderer_type.worked
@@ -260,11 +262,7 @@ class Drawing(Work):
         return self.renderer.__exit__(*problem)
 
     def __reduce__(self):
-        shot = self.shot
-        if not getattr(self.renderer, "surface_light", False) and shot.sites.get("lenses"):
-            raise ValueError("Without a survey the cut of a town hangs on the frame before")
-        source = (shot.build.__globals__["__file__"], shot.text, shot.data) if isinstance(shot, Script) else shot.written
-        return reopened, (source, self.plan, self.size, self.made, {k: shot.sites[k] for k in ("lenses", "route") if k in shot.sites})
+        return partial(Drawing, **self.made), (self.shot, self.plan)
 
     def open(self):
         self.__enter__()
@@ -306,10 +304,10 @@ class Drawing(Work):
 
     def pose_at(self, time):
         shot, report = self.shot, self.report
-        if self.cut in self.lenses:
-            # Start each recut from the same surveyed lens, even on a seek.
-            views = self.lenses[self.cut]
-            shot.sites["lenses"] = views[min(views,key=lambda t: abs(time-t))].copy()
+        settled = None
+        if views := self.lenses.get(self.cut):
+            lenses, settled = views[min(views,key=lambda t: abs(time-t))]
+            shot.sites["lenses"] = {**lenses, "still": True}
         if self.frozen is not None:
             return self.seen(*shot.frame(time,self.frozen))
         scene, camera = shot.frame(time)
@@ -322,6 +320,7 @@ class Drawing(Work):
         if self.reusable:
             scene._static_token = object()
             self.frozen = scene
+        if settled: scene.settled = settled
         scene, camera = self.seen(scene, camera)
         if "triangles" not in report:
             report.update(triangles=sum(drawn(o) for o in scene.objects),
@@ -362,10 +361,6 @@ class Drawing(Work):
             nature_seen(scene, camera)
         if growing:
             from .grow import seen
-            # A previous camera's extra trees can block rays on a seek.
-            if self.paths.get(self.cut):
-                for o in scene.objects:
-                    if hasattr(o.mesh,"rule") and hasattr(o,"view"): o.view.pop("keep",None)
             seen(scene,camera,self.size[0]/self.size[1],self.plan["internal"][1])
         if self.refine: self.refine.seen(scene, camera, self.near)
         if getattr(scene, "_static_token", None) is not None:                  # what stands still is laid out once for each way it is cut
@@ -384,25 +379,23 @@ class Drawing(Work):
     def within(self, t):
         return self.shot.interval(t)[1:] if self.shot.data.get("cuts") else (0., self.duration)
 
-    def survey(self, lo, hi):
-        """Learn how the camera and its cuts of a town run between two cuts."""
-        shot = self.shot
+    def survey(self, t, lo, hi):
+        """Learn how the camera goes between two cuts, before the first picture there."""
         if lo in self.paths:
             return
-        shot.sites.pop("lenses",None)
-        here = self.pose_at(lo)
-        scene,camera = here
-        self.paths[lo] = []
-        if getattr(scene,"daylight",0) or len(getattr(scene,"lamps",())):
-            times = sorted(set(np.linspace(lo,hi,2+int((hi-lo)*2))) | {k for k in self.keys if lo<k<hi})
-            from .urban import Way
-            views,shot.sites["lenses"] = {},Way(shot.sites.get("lenses",{}))
-            for k in times:
-                v = camera if k==lo else shot.frame(k)[1]
-                if shot.sites.get("lenses"): views[k] = shot.sites["lenses"].copy()
-                self.paths[lo].append((*v.eye,2*np.tan(np.radians(v.fov/2))/self.plan["internal"][1]))
-            if views: self.lenses[lo] = views
-            self.next_pose = lo,here
+        swift = getattr(self.renderer,"surface_light",False) and self.plan.get("subframes",1)>1
+        first = lo if swift else t
+        self.shot.sites.pop("lenses",None)
+        # Where the lens first stands is where the town is cut for, so that comes first. Nothing is made for it unless it is drawn.
+        scene,_ = here = self.pose_at(first) if first==t else self.shot.frame(first,still=True)
+        self.next_pose = (lo,first,here) if first==t else None
+        lit = swift and (getattr(scene,"daylight",0) or len(getattr(scene,"lamps",())))
+        self.paths[lo],self.lenses[lo] = [],{}
+        if lit or self.shot.sites.get("lenses"):
+            times = set(np.linspace(lo,hi,2+int((hi-lo)*2))) | {k for k in self.keys if lo<k<hi}
+            cameras,self.lenses[lo] = walk(self.shot,times)
+            if lit: self.paths[lo] = [(*v.eye,2*np.tan(np.radians(v.fov/2))/self.plan["internal"][1]) for v in (cameras[k] for k in sorted(times))]
+            if not swift: self.next_pose = None                               # the walk may have found another lens for it
 
     def exposure(self, t):
         shot, renderer, pose_at, (w, h) = self.shot, self.renderer, self.pose_at, self.size
@@ -412,19 +405,20 @@ class Drawing(Work):
         preview = self.action == "preview"
         lo,hi = self.within(t)
         self.cut = lo
+        self.survey(t,lo,hi)
+        self.near = {}
+        ready = self.next_pose and self.next_pose[0]==lo and abs(t-self.next_pose[1])<1.e-10 and self.next_pose[2]
         if total>1 and getattr(renderer,"surface_light",False):
             fps = self.plan["sampling_fps"]
-            self.survey(lo,hi)
-            self.near = {}
             if self.paths[lo]:
-                here = self.next_pose[1] if self.next_pose and abs(t-self.next_pose[0])<1.e-10 else pose_at(t)
+                here = ready or pose_at(t)
                 scene,camera = here
                 if scene.objects and (getattr(scene,"daylight",0) or len(getattr(scene,"lamps",()))):
                     if preview: self.framed[t] = framing(shot,scene,camera,w/h)
-                    then = min(hi,(round(t*fps)+1)/fps if abs(t*fps-round(t*fps))<1.e-8 else t+1/fps) if interval else t
+                    then = max(t,min(hi,(round(t*fps)+1)/fps if abs(t*fps-round(t*fps))<1.e-8 else t+1/fps)) if interval else t
                     self.near = {}
                     later = pose_at(then) if then>t else here
-                    self.next_pose = then,later
+                    self.next_pose = lo,then,later
                     self.words = getattr(scene,"titles",())
                     return renderer.shutter(here,later,interval*fps,self.paths[lo])
         # Even a straight midpoint can miss a whole gesture between two keys.
@@ -455,7 +449,7 @@ class Drawing(Work):
                     self.framed[t] = framing(shot, *pose_at(t), w/h)
                 return frame
         if total==1 or not interval or preview:
-            scene, camera = pose_at(t)
+            scene, camera = ready or pose_at(t)
         else:
             scene, camera = pose_at(max(lo,t+interval*(.5/total-.5)))
         if preview:
@@ -528,18 +522,6 @@ class Drawing(Work):
         return self.renderer.submit((near[3*i//total] for i in range(total)), t)
 
 
-def reopened(source, plan, size, made, sites):
-    """A Drawing as it is, in another process."""
-    if isinstance(source, tuple):
-        file, text, data = source
-        shot = Script(file, text=text)
-        shot.data = data
-    else:
-        shot = Shot(source, defer=True)
-    shot.sites.update(sites)
-    return Drawing(shot, plan, size=size, **made)
-
-
 def levels(pixels):
     """How dark, middling and bright a picture is."""
     return np.percentile(pixels[::4, ::4] @ [.2126, .7152, .0722], [5,50,95]).round(1).tolist()
@@ -575,13 +557,62 @@ def contact(pictures, words):
     return sheet
 
 
+def planned(shot, action, args, size, wide, frames, fps, resolve_settings=resolve):
+    """How a shot is to be drawn: the plan, the settings of the renderer, and whether what it shows stands still."""
+    options = dict(args)
+    if getattr(shot,"places",None) and args.get("quality","film")=="film":
+        options.setdefault("subframes",48)            # soft edges of a cut-out add up from many samples
+    if args.get("subframes")==1 or args.get("quality")=="standard" and not any(args.get(k) for k in ("subframes","shutter","aperture","focus")):
+        pass                                          # one sharp pass is what was asked for
+    elif getattr(shot,"soft",False):
+        options.setdefault("subframes",32 if options.get("quality","film") == "film" else 12)      # a soft edge is many sharp ones
+    elif getattr(shot,"has_focus",False):
+        options.setdefault("aperture",6)
+    plan, settings = resolve_settings(options,action,size,*wide,frames,fps)
+    if "exposure" in args: plan["manual_exposure"] = True
+    prepare(shot,plan)
+    if getattr(shot, "soft", False) and "aperture" not in args and plan.get("subframes", 1) > 1:
+        plan["aperture"] = "scene"
+    if getattr(shot, "has_focus", False) and plan.get("aperture") and "focus" not in args:
+        plan["focus"] = "scene"
+    if shot.data.get("cuts"):
+        plan["cuts"] = shot.data["cuts"]
+    reusable = getattr(shot,"static",False) and args.get("reuse",True)
+    plan["reuse_geometry"] = reusable
+    return plan, settings, reusable
+
+
+def glimpses(stills):
+    """The pictures of a sheet, from pairs of a shot and its options. Whoever reads them one by one has the next ones laid out
+    while the chip still draws. Nothing of them stays on disk."""
+    begun = deque()
+
+    def finish():
+        shot, plan, at, draw, pixels = begun[0]
+        with Live(keep=True, doing="preview", name=getattr(shot, "name", None), width=draw.size[0], height=draw.size[1], frames=1, fps=60,
+                  revision="0"*20, at=at, geometry=plan["geometry"]) as live:
+            live.notice(out := pixels())
+        begun.popleft()
+        draw.close()
+        return Image.fromarray(out)
+    try:
+        for shot, args in stills:
+            size, at = args.get("size", "hd"), args.get("at", 0)
+            wide = dimensions(shot.data, size)
+            plan, settings, reusable = planned(shot, "preview", args, size, wide, 1, 60)
+            draw = Drawing(shot, plan, settings, wide, size, action="preview", reusable=reusable)
+            draw.open()
+            begun.append((shot, plan, at, draw, None))
+            begun[-1] = (shot, plan, at, draw, draw(at))
+            if len(begun) == Drawing.ahead: yield finish()
+        while begun: yield finish()
+    finally:
+        for *_, draw, _ in begun: draw.close()
+
+
 def glimpse(shot, **args):
-    """One still for a sheet. Nothing of it stays on disk."""
-    take = Path(render(shot, "preview", args, "0"*20)["file"])
-    with Image.open(take) as im:
-        out = im.convert("RGB")
-    shutil.rmtree(take.parent, ignore_errors=True)
-    return out
+    picture, = glimpses([(shot, args)])
+    return picture
 
 
 def render(shot, action, args, revision, *, renderer_type=Renderer, writer=stream, resolve_settings=resolve):
@@ -594,26 +625,7 @@ def render(shot, action, args, revision, *, renderer_type=Renderer, writer=strea
     several = action == "preview" and isinstance(at, list)
     times = [float(t) for t in np.linspace(0, max(0, duration - 1/fps), 6)] if action == "board" else list({round(t, 4): t for t in at}.values()) if several else [at]
     frames = count if action == "render" else len(times)
-    options = dict(args)
-    if getattr(shot,"places",None) and args.get("quality","film")=="film":
-        options.setdefault("subframes",48)            # soft edges of a cut-out add up from many samples
-    if args.get("subframes")==1 or args.get("quality")=="standard" and not any(args.get(k) for k in ("subframes","shutter","aperture","focus")):
-        pass                                          # one sharp pass is what was asked for
-    elif getattr(shot,"soft",False):
-        options.setdefault("subframes",32 if options.get("quality","film") == "film" else 12)      # a soft edge is many sharp ones
-    elif getattr(shot,"has_focus",False):
-        options.setdefault("aperture",6)
-    plan, settings = resolve_settings(options,action,size,w,h,frames,fps)
-    if "exposure" in args: plan["manual_exposure"] = True
-    prepare(shot,plan)
-    if getattr(shot, "soft", False) and "aperture" not in args and plan.get("subframes", 1) > 1:
-        plan["aperture"] = "scene"
-    if getattr(shot, "has_focus", False) and plan.get("aperture") and "focus" not in args:
-        plan["focus"] = "scene"
-    if shot.data.get("cuts"):
-        plan["cuts"] = shot.data["cuts"]
-    reusable = getattr(shot,"static",False) and args.get("reuse",True)
-    plan["reuse_geometry"] = reusable
+    plan, settings, reusable = planned(shot, action, args, size, (w, h), frames, fps, resolve_settings)
     music = None
     custom = None
     if action=="render":
