@@ -22,7 +22,9 @@ Use the returned `file`. Each run creates a fresh take. The `receipt` keeps the 
 
 ## Follow a character
 
-Use `--footsteps` on a JSON render or `"footsteps":true` in a render request. Ashen places a synthesized step at each landing in a continuous walk, run or [route](CHARACTERS.md#direct-a-route). Sculptures and figures that `walk`, `run` or `turn` with `do` are heard too. Left and right feet differ a little in pitch, turns are softer and pauses are silent. Use `--soundtrack ambient` to include music. With only footsteps, the rest of the track is silent.
+Try `./run.sh shot examples/last_step.py render --size draft --footsteps --impacts`. In Python, automatic sounds take the cast, routes, starting positions and camera from second zero. Keep them present then. Use `--cue` for events you animate yourself. Both paths take `--soundtrack`, `--cue` and `--mix`.
+
+Use `--footsteps` on a JSON or Python render or `"footsteps":true` in a render request. Ashen places a synthesized step at each landing in a continuous walk, run or [route](CHARACTERS.md#direct-a-route). Sculptures and figures that `walk`, `run` or `turn` with `do` are heard too. Left and right feet differ a little in pitch, turns are softer and pauses are silent. Use `--soundtrack ambient` to include music. With only footsteps, the rest of the track is silent.
 
 Every step and every [impact](DYNAMICS.md#drop-a-prop) is heard from where the camera is at that moment, after cuts, groups and copies. A foot that lands on the left of the picture sounds from the left. In a shot of a whole person or closer, steps have their full level. In a wider shot they get quieter, down to a tenth, and never go silent. Copies that move in step land up to 50 ms apart, the same way each time.
 

@@ -86,8 +86,8 @@ Inspect the board for motion and the full-size PNG for detail. For this shot, ex
 | `inspect` | `--at` | Projected bounds, how much of each object shows and [what a viewer would notice](#what-a-viewer-would-notice), without drawing |
 | `frame` (JSON only) | `--at`, required `--subject`, optional `--fill` | Static camera revision |
 | `preview` | `--at`, `--size`, `--fps` | One PNG, or [several and a sheet](#look-at-several-moments-at-once). FPS sets shutter timing. |
-| `board` | `--fps` | JPEG with six draft frames |
-| `render` | `--size`, `--fps`, `--codec` | Movie |
+| `board` | `--size`, `--fps` | JPEG with six frames, draft by default |
+| `render` | `--size`, `--fps`, `--codec`, [sound](SOUND.md) | Movie |
 
 Use seconds for `--at`. `preview` also takes a list of them. For JSON scenes, `--patch` applies edits before the action. Only `preview`, `board` and `render` take the quality options below. MCP uses the same rules with field names such as `at` and `fps`.
 
@@ -188,6 +188,8 @@ Secondary rays see Core materials, emission and the environment gradient. They d
 
 ## Python shots
 
+Run `./run.sh agent describe object bottle` for its dimensions, defaults and a framed shot in `json` and `python`. Use `./run.sh agent describe s.camera,s.light,s.floor` for several calls at once. Save just the scene you want. The same flags work on both paths.
+
 For an original shot, save this as `takes/light.py` after setup.
 
 ```python
@@ -235,6 +237,8 @@ Compute motion from time so a single preview matches the same instant in a film.
 | `s.mesh(vertices,faces,color,...)` | Indexed triangles with zero-based indices. Use [Core constructors](Ashen%20Core/API.md#constructors-and-limits) for custom smooth normals, revolved profiles, prisms and other reusable meshes. |
 | `s.swarm(shape,positions,rotation,scale,color,*,emission=0,...)` | Draw one mesh thousands of times from NumPy arrays. Positions are N×3. Rotation can be N×3×3 (`turns(axis, angle)` from `studio.swarm` makes them, with angles in radians). Scale is a number, a tuple `(x, y, z)` for all copies, or an array with a number or XYZ for each. Color and emission can vary per copy too, colors are then linear RGB. The other material options are those of `s.add`, one value for all copies. `data` hands [numbers of your own](#numbers-for-each-copy) to the hooks. Copies with `shadow=False` are skipped when they are outside the frame, unless a `MOVE` hook could bring them in. When copies come and go, give `ids`, a whole number of its own for each, so that [fast motion stays fast](#fast-motion). Python only. |
 | `s.lamp(pos,color,power,radius,to=None,aim=None,spread=60,air=1,show=False)` | [Light the scene](#lamps) from a glowing ball, from a tube that ends at `to`, or from a spotlight pointed at `aim`. Up to 64 per frame, positions and radius in metres. A larger radius gives softer shadows. `show=True` adds the bulb itself. |
+| `s.floor("#8a8f96")` | A level square 120 metres across, top at zero. Change `z`, `size` or the finish. For a landing use `s.add("key", pos=(0,0,1), drop={"support":"floor"})`. [The last step](examples/last_step.py) uses both `--impacts` and `--footsteps`. |
+| `s.box()`, `s.sphere()`, `s.ring()`, `s.cylinder()` | As in `s.add`, starting with color. |
 | `s.water(z=0,size=120)` | Add water with small waves. Give it a `roughness` for a still, wet or polished floor instead, from 0 for a mirror to about .5 for damp stone. Use one height per shot. |
 | `SOUNDTRACK` | Optional preset name or [mix dictionary](SOUND.md). For example, `SOUNDTRACK = "astra"`. |
 | `score(t)` | Optional NumPy function receiving a vector of absolute sample times at 48 kHz in blocks of up to one second. Return mono or N×2 stereo in −1 to 1. The movie gets it as AAC and its picture stays untouched. |

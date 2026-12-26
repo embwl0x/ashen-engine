@@ -14,20 +14,25 @@ ROOT = Path(__file__).resolve().parents[2]
 # One line that works for everything a Python shot can call. s is the shot and t the time in seconds.
 EXAMPLES = {
     "camera": "s.camera((0, -5+t, 1.6), (0, 0, 1), 40)",
+    "box": 's.box("#456680")',
+    "cylinder": 's.cylinder("#456680")',
+    "sphere": 's.sphere("#456680")',
+    "ring": 's.ring("#d8a24a", metallic=.9)',
     "orbit": "s.orbit(6, 30+12*t, 15, (0, 0, 1))",
     "light": "s.light((.6, -.5, .6), 2.4, (1, .9, .78), ambient=.4, horizon=(.8, .6, .5), zenith=(.15, .25, .5), stars=.3)",
     "lamp": 's.lamp((1, -1, 2.4), "#ffb070", 12, aim=(0, 0, 1), spread=50, show=True)',
     "add": 's.add("sphere", "#d8a24a", (0, 0, 1), .5, roughness=.2, metallic=1)',
     "swarm": 's.swarm("sphere", [(x, y, .1) for x in range(-5, 6) for y in range(12)], scale=.1, color="#7fd0ff", emission=2)',
     "mesh": 's.mesh([(0, 0, 0), (1, 0, 0), (0, 0, 1)], [(0, 1, 2)], "#ffffff")',
-    "person": 's.person((0, 0, 0), heading=20, cut="bun", motion="walk", smile=.4)',
+    "person": 's.person((0, 0, 0), heading=20, cut="bun", smile=.4)',
     "bring": 's.bring("fox", (0, 0, 0), do=["wave"])',
     "place": 's.place("citadel")',
-    "sculpt": 's.sculpt("traveler", do=[{"move": "walk"}], heading=10)',
-    "model": 's.model("/path/to/robot.glb", (0, 0, 0), heading=30)',
+    "sculpt": 's.sculpt("traveler", do="wave", heading=10)',
+    "model": 's.model("robot", (0, 0, 0), heading=30)',
     "text": 's.text("ASHEN", (0, 0, 0), .6, color="#ffd9a0", metallic=1, roughness=.25)',
-    "title": 's.title("Chapter one", "bottom left", .04, opacity=min(1, t))',
-    "picture": 's.picture("/path/to/poster.jpg", (0, 1, .5), 1.6, glow=1)',
+    "title": 's.title("Chapter one", "bottom left", .04)',
+    "picture": 's.picture("examples/places/citadel/picture.png", (0, 1, .5), 1.6, glow=1)',
+    "floor": 's.floor("#8a8f96")',
     "water": "s.water(0)",
 }
 OWN = {"u": ("How far the shot has come, from 0 at its start to 1 at its end.", "s.camera((2-4*s.u, -8, 1.8), (0, 0, 1))"),
@@ -112,11 +117,11 @@ def shown(value):
     return f"({', '.join(f'{v:g}' for v in value)})" if isinstance(value, tuple) and all(isinstance(v, (int, float)) for v in value) else repr(value)
 
 
-def called(name, f):
+def called(name, f, skip=()):
     """How something is called, with all it takes, and what it says about itself."""
     given, star = [], False
     for p in inspect.signature(f).parameters.values():
-        if p.name == "self":
+        if p.name == "self" or p.name in skip:
             continue
         if p.kind is p.KEYWORD_ONLY and not star:
             given.append("*"); star = True
@@ -136,22 +141,143 @@ def helper(where):
     return {"about": about, "import": f"from {where} import "+", ".join(n for n in calls if "." not in n), "calls": out, "example": example}
 
 
-def method(name):
+def method(name, skip=()):
     """How to use something on s, with a line that works."""
     if name in OWN:
         return {"name": "s."+name, "about": OWN[name][0], "example": OWN[name][1]}
     from .direct import Stage
-    call, text = called("s."+name, getattr(Stage, name))
+    call, text = called("s."+name, getattr(Stage, name), skip)
     out = {"call": call, "example": EXAMPLES[name]}
     if text:
         out["about"] = text
+    if name in ("box","cylinder","sphere","ring"):
+        out["about"] = SIZES[name][0]
     if name == "person":
         from .schema import PERSON
-        out["settings"] = {k: v.get("description") or rang(v) for k, v in PERSON["properties"].items()}
+        out["settings"] = {k: v.get("default", "auto") for k, v in PERSON["properties"].items()}
+        out["motion"] = "idle, walk (1.12 m/s), run (2.53 m/s) or route=[{'walk':2}, {'turn':90}]. See describe person FIELD for ranges."
     if name == "add":
-        from . import schema
-        shapes = schema.SCENE["properties"]["objects"]["additionalProperties"]["properties"]["shape"].get("enum", [])
-        out["shapes"] = [k for k in shapes if k not in ("person", "figure", "sculpture", "model", "place", "text", "picture")]
+        from .direct import OWN as special
+        from .schema import SHAPES
+        out["shapes"] = [k for k in SHAPES if k not in special]
+    if name in ("floor","water","text","mesh","swarm","title"):
+        from .swarm import Swarm
+        from .titles import title
+        source = {"swarm": Swarm, "title": title}.get(name, Stage.add)
+        skip = {"shape","tube","seed","count","splashes","drop"}
+        if name != "mesh": skip.update(("pos","scale","rot"))
+        if name == "water": skip.update(("shadow","reflection"))
+        skip.update(inspect.signature(getattr(Stage, name)).parameters)
+        out["options"] = {k: p.default for k,p in inspect.signature(source).parameters.items()
+                          if p.default is not p.empty and k not in skip}
+    return out
+
+
+# What fits in a frame: size at scale one, distance back, height of eye and of target.
+SIZES = {
+    "sphere": ("Ball centred at position, radius 1 m.", 4, 1, 0),
+    "ring": ("Horizontal torus in XY, radius 1 m to the tube centre. Rotate 90 about X to stand it up.", 3, 2, 0),
+    "box": ("1 m cube, position at base centre. Scale is width X, depth Y, height Z.", 2.6, 1.3, .5),
+    "cylinder": ("Upright drum, diameter and height 1 m, position at base centre.", 2.4, 1.3, .5),
+    "terrain": ("2 m square, valley along Y at Z=0. Ridges rise toward X=±1. Look along +Y from inside the tile. Start with Z scale below half the X scale for an open sky.", 13, .62, 2.65),
+    "city": ("Towers on a 2 m square grid centred on XY zero. Bases at Z=0, tallest near the middle, up to 1.1 m.", 3.2, 1.4, .32),
+    "sparks": ("Looping 1 s fountain from position toward +Z, about .5 m high. Give it emission.", 1.4, .38, .25),
+    "mug": ("Hollow cup, base at position, .16 m high, radius .048 m, handle at +X.", .35, .18, .08),
+    "carrier": ("Hollow bowl, base at position, .16 m high, radius .15 m, handles at ±X.", .55, .28, .07),
+    "bottle": ("Open bottle, base at position, .246 m high, radius .045 m. Neck points up.", .5, .16, .12),
+    "key": ("Skeleton key lying flat in XY, .12 m long, teeth toward +X.", .14, .16, 0),
+    "pool": ("Rippling square, 3 m across in XY, centred at position. Scale XY for footprint.", 2.5, 1.6, 0),
+    "spray": ("Droplets arc up about .2 m from splash XY in local metres. Needs splashes.", .55, .21, .09),
+    "reeds": ("Grass rooted on a 1 m square in XY, .16 to .65 m tall. Bends with wind.", 1.4, .45, .29),
+    "dust": ("Drifting specks in a 1 m cube rising from position. Wind moves them in XY.", 1.7, .55, .45),
+    "smoke": ("Soft plume rising about 1 m along Z, blown by XY wind.", 2.2, .67, .55),
+    "person": ("", 3.6, 1.2, .87), "text": ("", 4, .54, .3), "picture": ("", 2.6, 1, .95),
+    "figure": ("Height from the picture import, front toward -Y. The fox is .9 m tall.", 2, .6, .44),
+    "sculpture": ("Parts in cm, placed in metres. The traveler stands facing -Y.", 3.8, 1.15, .9),
+    "model": ("Size and front come from the import. First run ./run.sh agent bring robot.glb and use its name.", 4, 1.4, .85),
+    "place": ("Use the picture's eye height in metres. For citadel it is 2.2.", 0, 2.2, 2.2),
+}
+
+
+def recipe(name):
+    """One small scene in each language, with the fields that belong to this shape."""
+    from .direct import OWN, Stage
+    from .schema import OBJECT, SHAPES, USED_BY
+    shape = next((k for k,v in OWN.items() if v == name), name)
+    kind = shape if shape in SHAPES else "sphere"
+    about, back, high, aim = SIZES.get(kind, ("", 4, 1, 0))
+    call = OWN.get(shape, name if name in methods() else "add")
+    skip = {k for k,allowed in USED_BY.items() if kind not in allowed} if shape in SHAPES else set()
+    out = method(call, skip if call=="add" or call in ("box","ring","sphere","cylinder") else ())
+    if shape in SHAPES:
+        params = inspect.signature(getattr(Stage, call)).parameters
+        defaults = {k: p.default for k,p in params.items() if p.default is not p.empty}
+        defaults.update(position=[0]*3, rotation=[0]*3, scale=[1]*3, casts_shadow=kind!="smoke",
+                        count={"city":225,"sparks":512}.get(kind,256), person={}, life=None if kind=="sculpture" else 1)
+        out["fields"] = {k: "required" if k in ("shape","material",kind) and k!="person" else defaults.get(k)
+                         for k in OBJECT if k!="objects" and k not in skip}
+        if about: out["about"] = about+(" "+out["about"] if kind in OWN else "")
+        if call == "add":
+            out.pop("shapes")
+            out["example"] = f's.add("{kind}", "#456680")'
+    eye, target = (round(.23*back,3), -back, high), (0, 0, aim)
+    if kind == "place": target = (0, 8, aim)
+    if kind == "terrain": eye, target = (0,-back,high), (0,14,aim)
+    material = dict(color="#456680",roughness=.55)
+    item = dict(shape=kind, material="finish")
+    scene = dict(version="1", duration=2, camera=dict(eye=eye, target=target, fov=38),
+                 materials=dict(finish=material), objects=dict(subject=item))
+    line, extra = out["example"], ""
+    if kind == "terrain":
+        item.update(position=[0,6,-.8],scale=[24,30,9],seed=14)
+        material.update(color="#274249")
+        line = 's.add("terrain", "#274249", (0,6,-.8), (24,30,9), seed=14)'
+        extra = EXAMPLES["water"]
+    if kind == "ring": material.update(color="#d8a24a", metallic=.9)
+    if kind == "person": material.update(color="#286776")
+    if kind == "text": material.update(color="#ffd9a0", metallic=1, roughness=.25)
+    if kind in ("mug","carrier","bottle","key"):
+        material.update(color="#efa959",metallic=.85,roughness=.22)
+        line = f's.add("{kind}", "#efa959", metallic=.85, roughness=.22)'
+    if kind in ("sparks","dust"):
+        material.update(color="#ffac42", emission=4)
+        line = f's.add("{kind}", "#ffac42", emission=4)'
+    if kind in ("pool","spray"):
+        item["splashes"] = [dict(at=0,xy=[0,0])]
+        line = f's.add("{kind}", "#456680", splashes=[{{"at":0,"xy":[0,0]}}])'
+        out["preview"] = "--at .12"
+    if kind in OWN:
+        item.update({"person":dict(rotation=[0,0,20],person=dict(cut="bun",smile=.4)), "text":dict(text="ASHEN",size=.6),
+                     "picture":dict(picture="examples/places/citadel/picture.png",width=1.6,glow=1,position=[0,1,.5]),
+                     "figure":dict(figure="fox",do=["wave"]), "sculpture":dict(sculpture="traveler",do="wave",rotation=[0,0,10]),
+                     "place":dict(place="citadel"), "model":dict(model="robot",rotation=[0,0,30])}.get(kind,{}))
+    if shape not in SHAPES:
+        eye, target = (0,-5,1.6), (0,0,1)
+        scene["camera"] = dict(eye=eye,target=target,fov=40)
+        item.update(position=[0,0,1],scale=[.5]*3)
+        material.update(color="#d8a24a",roughness=.2,metallic=1)
+        if name not in ("mesh","add","swarm"): extra = EXAMPLES["add"]
+        if name=="lamp": scene["lamps"] = dict(key=dict(position=[1,-1,2.4],color="#ffb070",power=12,aim=target,spread=50,show=True))
+        if name=="light": scene["light"] = dict(direction=[.6,-.5,.6],power=2.4,color=[1,.9,.78],ambient=.4,horizon=[.8,.6,.5],zenith=[.15,.25,.5],stars=.3)
+        if name=="orbit": scene["tracks"] = {"camera.eye":[[2,{"around":target,"turn":24}]]}
+        if name=="camera": scene["tracks"] = {"camera.eye":[[0,eye],[2,[0,-3,1.6]]]}
+        if name=="swarm": item.update(position=[-1,0,1],scale=[.1]*3,copies=dict(count=11,step=[.2,0,0]))
+        if name=="title": item.update(shape="text",text="Chapter one")
+        if name in ("title","mesh","swarm"):
+            out["alternative"] = "Python only. JSON shows "+{"title":"solid letters","mesh":"a stock shape","swarm":"a row with copies"}[name]+"."
+    camera = "" if name in ("camera","orbit") else f"s.camera({eye}, {target}, {scene['camera']['fov']})"
+    light = "" if name=="light" else "s.light()"
+    grounded = kind in ("mug","carrier","bottle","key","box","cylinder","person","sculpture","figure","city","reeds","text")
+    wet = name=="water" or kind=="terrain"
+    if grounded or name=="floor" or wet:
+        scene["objects"]["base"] = dict(shape="box",material="base",position=[0,0,-.05],scale=[120,120,.05],casts_shadow=not wet)
+        scene["materials"]["base"] = dict(color="#384453" if grounded else "#8a8f96",roughness=.55)
+        if wet:
+            scene["materials"]["base"] = dict(color="#072439",reflection=1,roughness=.55)
+            scene["light"] = dict(reflection_z=0)
+        if grounded: light = 's.floor("#384453")'
+    lines = [camera, extra or light, line] if camera else [light, extra, line]
+    out.update(example=line, json=scene, python="DURATION = 2\ndef build(s, t):"+"".join("\n    "+q for q in lines if q))
     return out
 
 
@@ -212,7 +338,11 @@ def short(text, most):
 def library():
     """All there is to know, as (kind, name, words, answer)."""
     from .agent import ACTIONS, SECTIONS, inputs
+    from .schema import SHAPES
     out = []
+    for name in SHAPES:
+        q = recipe(name)
+        out.append(("shape", name, f"{name} {name} {name} {q['about']}", {"about":q["about"], "example":q["example"], "more":"./run.sh agent describe object "+name}))
     for name in methods():
         q = method(name)
         out.append(("shot", "s."+name, f"{name} {name} {name} {q['call']} {q.get('about', '')} {' '.join(q.get('settings', ()))}", q))
@@ -297,7 +427,27 @@ def ask(question, most=4):
     return {"asked": question, "answers": best}
 
 
+LIKE = {"ground":"floor", "plane":"floor", "cube":"box", "ball":"sphere", "torus":"ring", "disc":"cylinder",
+        "waves":"water", "wave":"water", "ocean":"water", "lake":"water", "sea":"water", "grass":"reeds",
+        "mountains":"terrain", "land":"terrain", "sky":"light", "sun":"light", "fog":"light", "wind":"light",
+        "spotlight":"lamp", "point_light":"lamp", "human":"person", "character":"person", "walk":"person",
+        "run":"person", "image":"picture", "logo":"picture", "label":"text", "caption":"title", "particles":"swarm"}
+
+
+def nearest(name):
+    from .schema import SHAPES
+    choices = [*SHAPES, *methods()]
+    if name in choices: return name
+    if name in LIKE: return LIKE[name]
+    near = get_close_matches(name, choices, 1, .55)
+    return near[0] if near else None
+
+
 def missing(name):
     """What to say when a shot calls something s does not have."""
-    near = get_close_matches(name, methods(), 1, .6) or [k for q in ask(name.replace("_", " "), 6)["answers"] if (k := q["name"][2:]) in methods() and q["name"].startswith("s.")][:1]
-    return f"s has no {name}. "+(f"Closest is {method(near[0])['call']}, as in {EXAMPLES[near[0]]}" if near else "It has "+", ".join(names()))
+    near = nearest(name)
+    if not near:
+        near = next((q["name"][2:] for q in ask(name.replace("_", " "), 6)["answers"] if q["name"].startswith("s.") and q["name"][2:] in methods()), "add")
+    line = {"run": 's.person(motion="run")', "walk": 's.person(motion="walk")',
+            "wind": 's.light(wind=(2,0))', "fog": 's.light(fog=.03)'}.get(name) or recipe(near)["example"]
+    return f"s has no {name}. Try {line}"

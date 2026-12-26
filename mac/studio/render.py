@@ -404,19 +404,21 @@ def render(shot, action, args, revision, *, renderer_type=Renderer, writer=strea
     custom = None
     if action=="render":
         audio_args = {k:v for k,v in args.items() if k in sound.OPTIONS or k in sound.LOCAL}
+        default = getattr(shot,"soundtrack",None)
+        if default is not None and "soundtrack" not in audio_args:
+            audio_args = {**sound.defaults(default),**audio_args}
+        if args.get("impacts") or args.get("footsteps"):
+            source = shot.contacts() if isinstance(shot, Script) else shot
         if args.get("impacts"):
             from .dynamics import impact_cues
-            hits = impact_cues(shot.drops,count/fps)
+            hits = impact_cues(source.drops,count/fps)
             plan["impact_cues"] = len(hits)
             audio_args["cues"] = [*audio_args.get("cues",[]),*hits]
         if args.get("footsteps"):
             from .locomotion import footstep_cues
-            contacts = footstep_cues(shot,count/fps)
+            contacts = footstep_cues(source,count/fps)
             plan["footsteps"] = sum(c["count"] for c in contacts)
             audio_args["cues"] = [*audio_args.get("cues",[]),*contacts]
-        default = getattr(shot,"soundtrack",None)
-        if default is not None and "soundtrack" not in audio_args:
-            audio_args = {**sound.defaults(default),**audio_args}
         if audio_args:
             music = sound.plan(audio_args,count/fps)
             if music:

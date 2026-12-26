@@ -1,7 +1,7 @@
 """Small, trusted Python shot interface. Only the local CLI loads scripts."""
 import ast
 from contextlib import redirect_stdout
-from functools import cached_property, lru_cache
+from functools import cached_property, lru_cache, partialmethod
 from pathlib import Path
 import re
 import sys
@@ -27,8 +27,10 @@ def primitive(shape, seed, count, tube):
     from .schema import SHAPES, Problem
     own = [k for k in SHAPES if k not in OWN]
     if shape not in own:
-        raise Problem("shape", f"{shape} comes from s.{OWN[shape]}" if isinstance(shape, str) and shape in OWN else
-                      f"No shape called {shape}. Use a mesh or one of "+", ".join(own))
+        from .ask import nearest, recipe
+        near = nearest(str(shape))
+        hint = "Try "+recipe(near)["example"] if near else "Choose "+", ".join(own)
+        raise Problem("shape", f"s.add takes no shape called {shape}. "+hint)
     item = dict(shape=shape, seed=seed, tube=tube)
     if count is not None:
         item["count"] = count
@@ -56,6 +58,7 @@ class Stage:
         self.scene = Scene(surface_time=t)
         self.first_sun = self.scene.sun = Sun()
         self.meshes = {}
+        self.recording = False
         self.sharp = None                               # who the camera keeps sharp, by name
         self.camera((0, -6, 2))
 
@@ -66,9 +69,8 @@ class Stage:
         raise AttributeError(missing(name))
 
     def camera(self, eye, target=(0, 0, 0), fov=45, near=.08, far=250, *, focus=None, roll=0):
-        """`focus` keeps something sharp while the rest falls soft: what s.add, s.bring or s.person returned, a name
-        such as "hero" or "hero.left_hand", a point, or metres. A name also tells inspect who matters.
-        False keeps everything sharp.
+        """Look from eye to target in metres, Z up. Vertical fov in degrees. `focus` keeps something sharp while the rest falls soft: what s.add, s.bring or s.person returned, a name
+        such as "hero" or "hero.left_hand", a point, or metres. A name also tells inspect who matters. False keeps everything sharp.
         `roll` leans the camera in degrees, to the right above zero, as in a right turn."""
         if focus is False: focus = None
         self.sharp = focus if isinstance(focus, str) else None
@@ -109,13 +111,14 @@ class Stage:
         raise Problem("s.camera.focus", lacks(*near) if near else f"Nothing here is called {self.sharp}. Give what it looks at a name, as in s.person(name=\"hero\"). There is "+", ".join(dict.fromkeys(k.split(".")[0] for k in self.meshes)))
 
     def orbit(self, radius, azimuth, elevation=15, target=(0, 0, 0), fov=45):
-        """Set a fresh camera around the target, with everything sharp."""
+        """Look at target from radius metres away, with everything sharp. Azimuth starts at +X and turns toward +Y. Elevation rises from horizontal. All angles in degrees."""
         self.camera(Camera.orbit(target, radius, azimuth, elevation, fov).eye, target, fov)
 
     def light(self, direction=Sun.direction, power=2, color=Sun.color,
               ambient=.39, fog=.009, horizon=Scene.horizon, zenith=Scene.zenith,
               clouds=0, stars=0, wind=(0,0), area_position=(0,0,0), area_radius=0, air=0, softness=.27):
-        """`air` is dust that shows beams of light, about 1 in a hazy room. `softness` is how wide the sun is, in degrees."""
+        """Sky and sun. Direction points toward the sun. Linear RGB, XY wind in m/s, clouds and stars from 0 to 1. Lower fog if distant shapes fade.
+        Air shows beams of light, about .1 outdoors or 1 in a hazy room. Softness is the width of the sun in degrees."""
         if not 0 <= air <= 50 or not 0 <= softness <= 20:
             raise ValueError("Use air from 0 to 50 and softness from 0 to 20 degrees")
         s = self.scene
@@ -147,8 +150,10 @@ class Stage:
     def add(self, shape, color="#ffffff", pos=(0, 0, 0), scale=1, rot=(0, 0, 0),
             *, name=None, tag=0, emission=0, roughness=.55, metallic=0, grain=0,
             reflection=0, shadow=True, seed=0, count=None, tube=.035,
-            transmission=0, thickness=0, brush=0, splashes=None, traced=True, light=False):
-        """Give a thing a name to keep it in focus. When something replaces it, give that a different name."""
+            transmission=0, thickness=0, brush=0, splashes=None, traced=True, light=False, drop=None):
+        """Place a shape or a Core mesh. Scale by one number or XYZ, rotate in XYZ degrees. Returns the instance.
+        A name keeps it in focus. When something replaces it, give that a different name.
+        To drop a prop, first add s.floor(), then give drop={"support":"floor"} and a fixed starting pos above it."""
         key = name or f"item{len(self.meshes)}"
         if key in self.meshes:
             raise ValueError(f"Duplicate object name {key}")
@@ -163,6 +168,22 @@ class Stage:
             mesh = dynamics.animate(mesh,dict(shape=shape,scale=scale),self.t,getattr(self.scene,"wind",(0,0)))
         if isinstance(mesh, Sparks):
             mesh = mesh.at(self.t)
+        if drop is not None:
+            from .schema import OBJECT, Problem, validate
+            validate(drop, OBJECT["drop"], "drop")
+            if drop.get("at",0) >= self.duration:
+                raise Problem("drop.at", "Release before the end of the shot")
+            support = dict(zip(self.meshes, self.scene.objects)).get(drop["support"])
+            if not isinstance(shape, str) or shape not in dynamics.RIGID:
+                raise Problem("drop", "Drop a "+", ".join(dynamics.RIGID))
+            if not hasattr(support, "top_box"):
+                raise Problem("drop.support", 'First add s.floor() or a named, level box')
+            item = dict(shape=shape, position=pos, rotation=rot, scale=scale, drop=drop)
+            path = dynamics.Drop(item, mesh, support.top_box, until=self.duration)
+            pos = path.state(self.t)[0]
+            if self.recording:
+                self.data["objects"][key] = item
+                self.drops[key] = path
         mat = Surface(color, roughness, metallic, grain, reflection, emission, tag,transmission,brush,thickness)
         self.meshes[key] = mesh
         instance = self.scene.add(mesh, mat, pos, rot, scale, shadow)
@@ -175,11 +196,21 @@ class Stage:
             instance.casts_shadow = instance.traced = False
         if isinstance(shape, str):
             instance.studio_primitive = (shape, tube)
+            if shape == "box" and name and drop is None and not any(rot):
+                instance.top_box = dict(position=instance.position, scale=instance.transform.diagonal())
+            if self.recording and shape == "terrain":
+                self.data["objects"][key] = dict(shape=shape, position=pos, scale=scale, rotation=rot)
         return instance
+
+    sphere = partialmethod(add, "sphere")
+    box = partialmethod(add, "box")
+    cylinder = partialmethod(add, "cylinder")
+    ring = partialmethod(add, "ring")
 
     def swarm(self, shape, positions, rotation=None, scale=1, color="#ffffff", *, name=None,
               seed=0, count=None, tube=.035, **material):
-        """Draw one shape at N positions. Rotation, scale, color and emission can vary per copy.
+        """Draw one static mesh at N XYZ positions in metres. Use N×3×3 rotations (studio.swarm.turns takes radians),
+        scalar or XYZ scales, hex or N×3 linear RGB. Color and emission can vary per copy.
         `data` hands up to four numbers of your own for each copy to the hooks, as data.x to data.w, and lights nothing.
         When copies come and go, `ids` with a whole number for each tells which is which, and keeps fast motion fast."""
         key = name or f"item{len(self.meshes)}"
@@ -195,6 +226,7 @@ class Stage:
         return crowd
 
     def mesh(self, vertices, faces, *args, **kwargs):
+        """Triangles from XYZ vertices in metres and zero-based index triples, front counterclockwise. Then the arguments of s.add after shape."""
         return self.add(triangles(vertices, faces), *args, **kwargs)
 
     def fresh(self, name, parts):
@@ -206,7 +238,7 @@ class Stage:
 
     def person(self, pos=(0,0,0), *, color="#286776", heading=0, name=None,
                seed=0, shadow=True, tag=0, **settings):
-        """Generate one articulated adult. Local forward is -Y, heading is degrees."""
+        """Generate one articulated adult. 1.75 m tall, feet at pos, facing -Y. Heading 90 faces +X. Walk and run travel unless in_place=True."""
         from .person import Person, rig
         from .schema import PERSON, SEED, validate, check_performance, Problem
         settings = {k: v.item() if isinstance(v, np.generic) else v for k,v in settings.items()}
@@ -233,6 +265,8 @@ class Stage:
                 raise Problem("person.ground","Add a named terrain before this character")
             ground = (obj.mesh,obj.position,obj.transform)
         key = name or f"item{len(self.meshes)}"
+        if self.recording:
+            self.data["objects"][key] = dict(shape="person", position=pos, rotation=(0,0,heading), person=settings)
         model = Person({"seed":seed}, color).build(self.t,settings,holds,ground=ground,position=pos,
                     rotation=rotate(z=heading),wind=getattr(self.scene,"wind",(0,0)),grip=self.grip(key))
         return rig(self.add(model, color, pos, rot=(0,0,heading), name=name, shadow=shadow, tag=tag))
@@ -249,6 +283,10 @@ class Stage:
         from .bring import bring
         from .figures import load
         figure = load(figure) if isinstance(figure, str) and not figure.endswith(".json") else bring(figure)
+        if self.recording and do:
+            key = name or f"item{len(self.meshes)}"
+            self.data["objects"][key] = dict(shape="figure", position=pos, rotation=(0,0,heading), scale=scale, do=do, pose=pose)
+            self.figures[key] = figure
         mesh = figure.mesh(pose, self.t, life, lit, do, coarse, wind=self.breeze(heading, scale))
         instance = self.add(mesh, "#ffffff", pos, scale, (0,0,heading), name=name, shadow=shadow, tag=tag)
         instance.joints = {k: instance.transform @ p+instance.position for k,p in mesh.joints.items()}
@@ -279,6 +317,9 @@ class Stage:
         from .sculpture import build, load
         made = load(sculpture) if isinstance(sculpture, str) else build(sculpture if "parts" in sculpture else {"parts": sculpture})
         parts, places = made.at(self.t, do, pose, life, wind=self.breeze(heading, scale)); name = name or self.fresh(sculpture if isinstance(sculpture, str) else "sculpture", parts); out = {part: self.add(mesh, "#ffffff", pos, scale, (0,0,heading), name=f"{name}.{part}", shadow=shadow, tag=tag.get(part, 0) if isinstance(tag, dict) else tag) for part, mesh in parts.items()}
+        if self.recording and do:
+            self.data["objects"][name] = dict(shape="sculpture", position=pos, rotation=(0,0,heading), scale=scale, do=do, pose=pose)
+            self.sculptures[name] = made
         for one in out.values(): one.joints = {k: one.transform @ p+one.position for k,p in places.items()}
         return out
 
@@ -313,7 +354,7 @@ class Stage:
     def text(self, text, pos=(0,0,0), size=1, font="Helvetica Neue Bold", *, depth=.12, bevel=.012, align="center",
              spacing=0, line=1.25, letters=False, heading=0, rot=(0,0,0), name=None, **look):
         """Stand solid letters in the scene, in any font on this computer by its name. `size` is the height of a capital
-        in metres. `depth`, `bevel` and `spacing` are shares of it. Every "\\n" starts a line, `line` font sizes further
+        in metres. Letters stand at pos facing -Y. `depth`, `bevel` and `spacing` are shares of it. Every "\\n" starts a line, `line` font sizes further
         down. `look` is what s.add takes: color, roughness, metallic, emission, shadow, tag. `letters=True` returns a
         list with one object for each letter, turning around its own middle, already where it belongs."""
         from .letters import singles, solid
@@ -333,7 +374,7 @@ class Stage:
 
     def picture(self, source, pos=(0,0,0), width=1, glow=0, *, start=0, speed=1, height=None, corner=0, depth=.004, heading=0, rot=(0,0,0),
                 roughness=.55, metallic=0, name=None, shadow=True, tag=0, traced=True):
-        """Stand a picture in the scene, the middle of its lower edge at `pos`: a PNG or JPEG by its path, a Pillow
+        """Stand a picture in the scene, facing -Y, the middle of its lower edge at `pos`: a PNG or JPEG by its path, a Pillow
         image or a uint8 array of RGB or RGBA. A movie plays, from its second `start`, again and again. Lengths are
         metres and the height follows from the picture. The scene lights it like a print. `glow` makes it a screen, and
         1 shows it about as bright as it is."""
@@ -342,7 +383,13 @@ class Stage:
         return self.add(panel(source, width, height, corner, depth, roughness, metallic), pos=pos, rot=(*rot[:2], rot[2]+heading),
                         name=name, shadow=shadow, tag=tag, traced=traced, **shine(glow))
 
+    def floor(self, color="#8a8f96", z=0, size=120, *, name="floor", **look):
+        """A level square centred on X=Y=0, size metres across, top at z. Takes the finish of s.add."""
+        return self.add("box", color, (0,0,z-.05), (size,size,.05), name=name, **look)
+
     def water(self, z=0, size=120, color="#072439", **kwargs):
+        """A square of rippling water centred on X=Y=0, size metres across at z. One height per shot.
+        Set roughness=.12 for a wet mirror floor."""
         self.scene.reflection_z = z
         return self.add("box", color, (0, 0, z-.05), (size, size, .05),
                         reflection=1, shadow=False, **kwargs)
@@ -438,6 +485,19 @@ class Script:
         with redirect_stdout(sys.stderr):
             self.build(stage, 0)
         return list(stage.meshes)
+
+    def contacts(self):
+        """Read the cast, drop paths and listening position once, only for automatic sound."""
+        stage = Stage(0, self.data["duration"], self.grip)
+        stage.recording = True
+        stage.data = dict(self.data, objects={})
+        stage.drops = dynamics.Drops(stage.data)
+        stage.sculptures, stage.figures, stage.headings = {}, {}, {}
+        with redirect_stdout(sys.stderr):
+            self.build(stage, 0)
+        stage.data["camera"] = vars(stage.view)
+        stage.meshes.update(stage.figures)
+        return stage
 
     def frame(self, time):
         stage = Stage(time, self.data["duration"], self.grip)
