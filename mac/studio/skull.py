@@ -142,9 +142,9 @@ def under(field, head, cover, face, shape, pictures=None, views=None):
         """What some of the cells become, and how softly."""
         q = grid.at[i]; d, j = tree.query(q, 8, distance_upper_bound=4.5, workers=1); m = np.isfinite(d).all(1); i, q, d, j = i[m], q[m], d[m], j[m]; g = 1/(d+.08)**2; g /= g.sum(1, keepdims=True); d2, j2 = scalp_.query(q, 12, workers=1); g2 = 1/(d2+.25)**2; g2 /= g2.sum(1, keepdims=True); up = (((q[:, None]-bone[j2])*boned[j2]).sum(2)*g2).sum(1); up = np.maximum(up, values[i]-1.2); e = (edge[plain][j2]*g2).sum(1); beside = lugs.query(q, distance_upper_bound=9, workers=1)[0] if lugs else np.full(len(q), 99.); beside = np.minimum(beside, 99.); S = values[i]
         # and no skin stands far out of the outlines, whatever a fold of it behind an ear makes of the air beside it
-        if pictures: k = np.flatnonzero((q[:, 1] < ears+4) & (q[:, 2] > brow-7) & (e > -.3)); S0 = S; S = S.copy(); front = np.zeros(len(q)); w = smooth(-7, 1, q[k, 2]-brow)*(1-smooth(face[:, 1].mean()+1, face[:, 1].mean()+7, q[k, 1])); S[k] = np.minimum(S[k], S[k]+w*(np.maximum(standing(q[k], pictures, views), S[k]-1.1-1.4*(1-smooth(-1, 2, q[k, 2]-brow)))-S[k])); front[k] = w
-        else: S0, front = S, 0
-        thick = np.where(e > 0, .1+1.5*(1-np.exp(-np.maximum(e, 0)/.7))+1.3*np.maximum(e-.3, 0), .1+2.*e)*(1+.8*front)*(.2+.8*np.clip((q[:, 2]-(low := face[EYES][:, 2].mean()-1.5))/(brow+4.5-low), 0, 1)); thick = np.minimum(thick, .1+.9*np.maximum(beside-.35, 0)); leaf = np.min([l(q) for l in leaves], 0) if leaves else np.full(len(q), 9.); t = np.clip(.5+.5*(up-leaf)/.35, 0, 1); skin = up+(leaf-up)*t-.35*t*(1-t); new_ = np.minimum(skin, np.maximum(S, up-thick))
+        if pictures: k = np.flatnonzero((q[:, 1] < ears+4) & (q[:, 2] > brow-7) & (e > -.3)); S0 = S; S = S.copy(); w = smooth(-7, 1, q[k, 2]-brow)*(1-smooth(face[:, 1].mean()+1, face[:, 1].mean()+7, q[k, 1])); S[k] = np.minimum(S[k], S[k]+w*(np.maximum(standing(q[k], pictures, views), S[k]-1.1-1.4*(1-smooth(-1, 2, q[k, 2]-brow)))-S[k]))
+        else: S0 = S
+        thick = np.where(e > 0, .1+1.4*(1-np.exp(-np.maximum(e, 0)/.6))+.6*np.maximum(e, 0), .1+2.*e)*(.8+.2*np.clip((q[:, 2]-(low := face[EYES][:, 2].mean()-1.5))/(brow+4.5-low), 0, 1)); thick = np.minimum(thick, .1+1.3*np.maximum(beside-.35, 0)); leaf = np.min([l(q) for l in leaves], 0) if leaves else np.full(len(q), 9.); t = np.clip(.5+.5*(up-leaf)/.35, 0, 1); skin = up+(leaf-up)*t-.35*t*(1-t); new_ = np.minimum(skin, np.maximum(S, up-thick))
         r = smooth(chin-1, chin+2, q[:, 2])*(1-smooth(ears+2.5, ears+5, q[:, 1])*(1-smooth(brow, brow+3, q[:, 2])))*(1-smooth(3., 4.5, d[:, 0]))      # the neck and the nape stay as the outlines have them
         if known is not None: r *= 1-(1-smooth(.4, 2.2, known.query(q, workers=1)[0]))*(1-smooth(brow-.5, brow+1.5, q[:, 2]))*(1-smooth(-.5, .3, e))      # and the face as it is
         add = r*(np.clip(new_, -3, 3)-np.clip(S0, -3, 3))
@@ -152,7 +152,7 @@ def under(field, head, cover, face, shape, pictures=None, views=None):
             now = np.clip(S0, -3, 3)+add; k = np.flatnonzero((now > -.3) & (up < 2.6) & (up > -.5) & (q[:, 1] < ears) & (q[:, 2] > face[MOUTH][:, 2].min()) & (q[:, 2] < brow+4) & (beside > .4)); l = lock(q[k], boned[j2[k, 0]]); m = l < .3; k, l = k[m], l[m]
             lies = np.zeros(len(q))
             if len(k):      # thinner towards its edge, as hair is
-                thick = 1.1*(1-np.exp(-np.maximum(.25-l, 0)/.7))*smooth(face[MOUTH][:, 2].min(), face[EYES][:, 2].min()-1, q[k, 2])*smooth(.4, 1.6, beside[k]); add[k] += np.minimum(np.maximum(up[k]-thick, standing(q[k], pictures, views)+.1)-now[k], 0)*(thick > .08); lies[k] = smooth(.1, .4, thick)
+                thick = .6*(1-np.exp(-np.maximum(.25-l, 0)/.7))*smooth(face[MOUTH][:, 2].min(), face[EYES][:, 2].min()-1, q[k, 2])*smooth(.4, 1.6, beside[k]); add[k] += np.minimum(np.maximum(up[k]-thick, standing(q[k], pictures, views)+.1)-now[k], 0)*(thick > .08); lies[k] = smooth(.1, .4, thick)
         else: lies = 0
         return i, add, np.maximum(smooth(.3, 1., e), lies)*(beside > .5)
     for grid, F in [field.body, *([field.top] if field.top else []), *new]:
@@ -161,5 +161,5 @@ def under(field, head, cover, face, shape, pictures=None, views=None):
             wide, G = field.top or field.body; now = wide.sample(G, grid.at); off = np.abs(now) > 1.3; np.copyto(F.reshape(-1), now, where=off); i = i[~off[i]]
         add, soft = np.zeros(F.size, "f4"), np.zeros(F.size, "f4")
         for where, much, how in A.POOL.map(lambda j: told(grid, F.ravel(), i[j:j+50000]), range(0, len(i), 50000)): add[where], soft[where] = much, how
-        soft = gaussian_filter(soft.reshape(F.shape), .2/grid.h); new_ = F+gaussian_filter(add.reshape(F.shape), .1/grid.h); F += (new_-F)*(1-soft)+(gaussian_filter(np.clip(new_, -3, 3), .35/grid.h)-np.clip(F, -3, 3))*soft*(np.abs(new_) < 2.5)      # hair lies in soft waves, its edge is crisp
+        soft = gaussian_filter(soft.reshape(F.shape), .2/grid.h); new_ = F+gaussian_filter(add.reshape(F.shape), .1/grid.h); F += (new_-F)*(1-soft)+(gaussian_filter(np.clip(new_, -3, 3), .9/grid.h)-np.clip(F, -3, 3))*soft*(np.abs(new_) < 2.5)      # hair lies in soft waves, its edge is crisp
     field.near = new[0]; field.ears = [(l.side, l.at) for l in leaves]
