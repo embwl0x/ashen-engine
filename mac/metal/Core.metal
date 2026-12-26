@@ -3208,13 +3208,14 @@ inline Grain printPiece(PIECES, float4 spec, float2 uv, float px, bool whole) {
     int j = int(spec.x);
     float4 ink = float4(0.f), grain = float4(0.f);
     // Mortar hides the join if the face fits in one cut.
-    if (whole) {
-        ink = PIECE(uv,j*2,lod)-.5f;
-        grain = PIECE(uv,j*2+1,lod)-.5f;
-    } else for (int i=0;i<3;i++) {
+    if (whole) w = float3(1,0,0);
+    for (int i=0;i<3;i++) {
+#ifdef __METAL_VERSION__
+        if (whole && i>0) break;
+#endif
         float2 p = cell+(i==0 ? float2(side) : i==1 ? float2(1,0) : float2(0,1));
         uint key = uint(int(p.x))+12582917u*uint(int(p.y));
-        float4 dice = stoneHash(key+uint4(0,317,113,79));
+        float4 dice = whole ? float4(0,0,1,1) : stoneHash(key+uint4(0,317,113,79));
         float2 flip = sign(dice.zw);
         bool turn = spec.z>.5f && dice.x>0.f;
         float2 at = (turn ? uv.yx : uv)*flip+dice.xy;
