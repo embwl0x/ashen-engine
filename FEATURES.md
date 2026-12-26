@@ -25,6 +25,7 @@
 | Crowds with editable people, draped clothing, companions and timed moves | [Flying cape](examples/mantle.py) · [Winter street](examples/folk.json) · [Crowds](CHARACTERS.md#crowds) · [Pavement](examples/pavement.json) · [400 walkers](examples/crowd.json) | `./run.sh agent board crowd` |
 | Give a measured body a seat, a step or a hand target | [Measured bodies](CHARACTERS.md#measured-bodies) · [A salute](examples/salute.json) | `./run.sh agent describe goal.wave` |
 | Fit a body in centimetres and kilograms, pose it or share a walk cycle | [Measured bodies](CHARACTERS.md#measured-bodies) · [Four walkers](examples/body.py) | `./run.sh agent describe body athlete` |
+| One shirt on different bodies, sized in cm | [Two builds](examples/fitted.json) · [Crowds](CHARACTERS.md#crowds) | `./run.sh agent describe wear shirt` |
 | Sew panels, hang a mantle or hold a cup | [Mantle and apron](examples/selvedge.json) · [Crowds](CHARACTERS.md#crowds) | `./run.sh agent describe wear mantle` |
 | Cut clothes, fit shoes and tie up hair | [A pair](examples/tailor.json) · [Crowds](CHARACTERS.md#crowds) | `./run.sh agent describe wear trainers` |
 | Keep a face through childhood, adulthood and old age | [Three ages](examples/growing.json) · [Wishes](CHARACTERS.md#crowds) | `./run.sh agent describe wish "boy of 7"` |

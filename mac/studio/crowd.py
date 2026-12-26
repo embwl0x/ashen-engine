@@ -8,10 +8,10 @@ import json
 import numpy as np
 from scipy.spatial import cKDTree
 
-from . import clay, person, ways, portrait, movement, locomotion, anatomy
+from . import clay, ways
 from .schema import Problem
 from . import cast as players
-from .sculpt import Figure, pigment, norm, rotate, FABRIC, HAIR, SKIN, LIP, LEATHER, EYE
+from .sculpt import Figure, norm, rotate
 from .swarm import Swarm
 
 WARDROBE = range(len(players.PEOPLE))
@@ -19,61 +19,33 @@ COLOURS = ("263447 253835 333237 92765d 8e3e31 663245 c38332 a9a495 496277 2e526
            "37343a 252a36 403831 3c5269 252527 817266 262d33 434748",
            "784332 af6945 e3a67b d28d63 f1ba94 613929 be8057",
            "201a1a 342321 502f20 191517 46322a b78452 843f2a 706760")
-CODE = hashlib.sha1(b"".join(Path(f).read_bytes() for f in (__file__, players.__file__, *(m.__file__ for m in (person,clay,portrait,movement,locomotion,anatomy))))).hexdigest()
+CODE = hashlib.sha1(Path(__file__).read_bytes()).hexdigest()
 
 
-def gesture(move, u, who):
-    a = u*2*np.pi
-    s, c = np.sin(a), np.cos(a)
-    q = dict(look=12*s, nod=3*c)
-    if move == "sit": q["route"] = [{"sit":.45*who.get("height",1.75)/1.75}]
-    if move == "talk": q.update(nod=6*np.sin(2*a), mouth=[.22+.2*np.sin(5*a),.1,0,0], twist=8*c)
-    if move == "dance": q.update(twist=19*s, look=-14*s, nod=9*np.sin(2*a), smile=.65)
-    if move in ("wave","cheer","clap"): q.update(smile=.75, nod=-7+4*c)
-    for side, arm in ((-1,"right"), (1,"left")):
-        if move == "cheer":
-            if side>0 and who["seed"]%3==1: continue
-            v = side*(.11+.08*s), -.19+.07*c, .32+.16*np.sin(a+side*(who["seed"]%5)*.45)
-            q[arm+"_grip"] = .8 if who["seed"]%2 == 0 else .1
-        elif move == "wave" and side < 0: v = -.21+.16*s,-.24,.33+.04*c
-        elif move == "dance": v = side*(.20+.11*c),-.28+.10*side*s,.02+.26*side*s
-        elif move == "talk" and side > 0: v = .06+.08*s,-.35-.07*c,-.23+.13*np.sin(2*a)
-        elif move == "clap":
-            v = side*(.03-.15*c),-.405,-.09+.035*s
-            q[arm+"_palm"] = [-26,0,-side*15]
-        else: continue
-        q[arm+"_wrist"] = v
-    return q
-
-
-def adult(who, move):
-    walking = move in ("walk","run")
-    period = locomotion.cycle_seconds(move, 1) if walking else dict(cheer=1.2,clap=.58,wave=.88,dance=1.46,talk=2.5).get(move,3.6)
-    model = person.Person(who, "#c0763a")
-    def pose(u):
-        # The limbs go round once. The slower breath and weight shift return to their start.
-        t = (2 if move=="sit" else 0)+.85*(1-np.cos(2*np.pi*u))
-        q = dict(phase=u-t/period, look=7*np.sin(2*np.pi*u+who["seed"])) if walking else gesture(move,u,who)
-        q.update(who, motion=move if walking else "idle", in_place=walking and bool(u), _crowd=not u, tempo=1)
-        return model.build(t,q)
-    return pose, period/who.get("tempo",1)
-
-
-def wardrobe(mesh):
-    """For a dyed part store the number of its colour and the shading in that colour."""
-    s = mesh.surface.copy()
-    rgb, k = s[:,:3], s[:,5].round()
-    shirt = ((k==FABRIC)&(rgb[:,0]>rgb[:,2])) | ((k==LEATHER)&(rgb[:,0]>.15))
-    # A highlight as wide as an eye at street distance would leave a white spot.
-    eye = k==EYE
-    rgb[eye] = np.where((np.linalg.norm(s[eye,3:5],axis=1)<1)[:,None],.028,.28)
-    s[eye,5] = -7
-    for i,(mask,base) in enumerate(((shirt,"#c0763a"), ((k==FABRIC)&~shirt,"#263046"),
-                                   ((k==SKIN)|(k==LIP),"#b97452"), (k==HAIR,"#34201b"))):
-        rgb[mask,1] = np.minimum(1.75,rgb[mask,0]/pigment(base)[0])
-        rgb[mask,0] = -i-1
-    rgb[k==LIP,1] *= .54
-    return s
+def actor(q):
+    """Cast rows give the wrist from the shoulder in metres."""
+    row = {k:q[k] for k in ("seed","height","build","waist","skin","color","trousers","mouth") if k in q}
+    row["body"] = {k:q[k] for k in ("hips","shoulders","muscle") if k in q}
+    row["body"]["legs"] = q.get("leg_length",1)
+    row["hair"] = dict(length=0 if q.get("cut")=="none" else 6+28*q.get("locks",0))
+    if q.get("cut")=="bun": row["hair"]["like"] = "knot"
+    if "hair" in q: row["hair"]["color"] = q["hair"]
+    row["face"] = dict(jaw=1+.15*q.get("jaw",0),eyes=q.get("eyes","#473526"))
+    row["feel"] = {k:q[k] for k in ("smile","blink") if k in q}
+    if "brow" in q: row["feel"]["brows"] = q["brow"]
+    if "gaze" in q: row["feel"].update(zip(("right","up"),np.asarray(q["gaze"])*24))
+    row["pose"] = dict(head=[-q.get("nod",0),0,q.get("look",0)],chest=[0,0,q.get("twist",0)])
+    for side,sign in (("left",1),("right",-1)):
+        if side+"_palm" in q: row["pose"][side+"_hand"] = q[side+"_palm"]
+        if side+"_wrist" in q: row["pose"][side+"_arm"] = dict(offset=q[side+"_wrist"])
+        if "brow_"+side in q: row["feel"]["browOuterUp_"+side[0].upper()] = q["brow_"+side]
+        if "smirk" in q: row["feel"]["mouthSmile_"+side[0].upper()] = max(0,.49*sign*q["smirk"])
+    if not row["feel"]: del row["feel"]
+    row["grip"] = {k[0]:q.get(k+"_fingers",[q.get(k+"_grip",.16)]*5) for k in ("left","right")}
+    row.update(rhythm=q.get("tempo",1),load=q.get("load_kg",0))
+    if "stride" in q: row["step"] = .55*q["stride"]
+    row["wear"] = ["jeans",dict(like="suit" if q.get("tailored") else "jacket",color="color",length=53+33*q.get("coat",0)),dict(like="shoes",color=q.get("shoes","#483c35"))]
+    return row
 
 
 def reduction(f,dot):
@@ -101,16 +73,8 @@ def loop(style, move, key):
         period,step = clay.read(folder/"gait.npy")
         levels = [[clay.read(folder/f"{i}{k}.npy") for k in "pnsc"] for i in range(3)]
     except (OSError,ValueError,EOFError):
-        who = json.loads(style)
-        if isinstance(who,str):
-            pose,period,step = imported(who,move)
-            first = pose(0)
-        else:
-            who = {"seed":0, **who}
-            pose,period = adult(who,move)
-            first = pose(0)
-            step = first.gait.get("travel_m",0)
-            first.surface = wardrobe(first)
+        pose,period,step = imported(json.loads(style),move)
+        first = pose(0)
         levels, take = [], []
         for j,dot in enumerate((.041,.096,.19)):
             c,own = pose.cuts[j] if hasattr(pose,"cuts") else reduction(first,dot)
@@ -225,6 +189,7 @@ class Crowd:
             self.base[pairs] = talk
             moves[pairs] = "talk"
         self.size = np.ones((n,3))
+        self.stature = np.ones(n)
         self.dyes = np.stack([rng.choice([int(v,16) for v in palette.split()],n) for palette in COLOURS],1)
         cast = item.get("cast",WARDROBE)
         looks, beats = rng.integers(len(cast),size=n), rng.integers(6,size=n)
@@ -272,14 +237,15 @@ class Crowd:
             if (to:=q.get("toward",item.get("toward"))) is not None:
                 self.toward.setdefault(to if isinstance(to,str) else tuple(to),[]).append(i)
             who, move = q.get("cast",cast[looks[i]]), q.get("do",moves[i])
-            if "who" in q or ("who" in item and "cast" not in q) or isinstance(who,int):
+            if "who" in q or ("who" in item and "cast" not in q) or isinstance(who,(int,dict)):
                 value = q.get("who",who if "cast" in q else item.get("who",who))
+                if value is who and isinstance(who,dict): value = actor(who)
                 base = int(who) if isinstance(who,int) else i%len(WARDROBE)
                 w,height = players.dressed(value,i,base,self.dyes[i],rng,seed+i)
                 if "look" in w: self.gaze[i] = w["look"]
                 if cast is WARDROBE and "who" not in item and "who" not in q and "cast" not in q:
                     self.seeds[i] = seed+i
-                    height *= sizes[i]
+                    self.size[i] *= sizes[i]
                 if any(wind): w.setdefault("wind",list(wind))
                 if together>1: w["together"] = True
                 if w.pop("ranks",False) and not self.lanes and "places" not in item:
@@ -287,13 +253,9 @@ class Crowd:
                     a,b = np.sort(item.get("area",[[-cols/2]*2,[cols/2]*2]),axis=0)
                     self.base[i,:2] = a+(b-a)*np.array([i%cols+.5,i//cols+.5])/cols
                     self.base[i,3] = 0
-                self.size[i] = height
+                self.stature[i] = height*self.size[i,2]
                 move = q.get("do",w.pop("do",move))
                 who = {"dressed":w}
-            elif isinstance(who,dict):
-                who = who.copy()
-                for j,k in enumerate(("color","trousers","skin","hair")):
-                    if k in who: self.dyes[i,j] = int(who.pop(k)[1:],16)
             moves[i] = move
             rate = pace[i]*(2.6 if move=="run" else 1) if move in ("walk","run") else 0
             key = json.dumps(who,sort_keys=True),move,beats[i],rate
@@ -350,7 +312,7 @@ class Crowd:
 
     def detail(self,start,turn,eye,aim,fov,pixels):
         # A close camera can see a face long after the coat has left the frame.
-        scale = self.size[np.arange(len(start))%self.count,2]
+        scale = self.stature[np.arange(len(start))%self.count]
         up = turn[:,:,2]*scale[:,None]
         focal = pixels*np.linalg.norm(up,axis=1)/(2*np.tan(np.radians(fov/2)))
         def dots(z,r):
@@ -363,8 +325,8 @@ class Crowd:
                 off = np.sqrt(np.maximum(0,dist**2-ahead**2))*np.cos(half)-ahead*np.sin(half)>r*scale
                 return np.where(off,0,focal/dist)
             return focal/dist
-        body = np.searchsorted([-1000,-384,-142],-dots(.96,1.19))
-        return np.stack((body,np.searchsorted([-865,-465,-108],-dots(1.55,.42))))
+        body = np.searchsorted([-1000,-384,-96],-dots(.96,1.19))
+        return np.stack((body,np.searchsorted([-1050,-320,-96],-dots(1.55,.42)/(scale**.5))))
 
     def draw(self,t,name,eye,R,T,target,shadow=True,tag=0,city=False,fov=45,pixels=1080,density=1,aim=None,lens=None):
         start,turn,lap = self.places(t,R,T,target)
@@ -412,7 +374,7 @@ class Crowd:
         for i,point in self.gaze.items():
             across,back,up = np.subtract(point,start[i])@turn[i]
             look[i] = np.clip(np.degrees(np.arctan2(across,-back)),-65,65)
-            tilt[i] = np.clip(np.degrees(np.arctan2(1.57*self.size[i,2]-up,np.hypot(across,back))),-35,42)
+            tilt[i] = np.clip(np.degrees(np.arctan2(1.57*self.stature[i]-up,np.hypot(across,back))),-35,42)
         # Pack the placements once. Only a batch's pose and shadow bounds differ.
         own = np.arange(len(start))%self.count
         ids = np.arange(len(start))+len(start)*lap[own] if self.lanes and not self.lanes[0][-1] else None
@@ -470,7 +432,7 @@ class Crowd:
                     normal[:,:,:3] = normal[:,:,:3]@a[:,:3]
                     out.append(piece)
             else:
-                group.mesh = Figure(p,n,mesh.surface,mesh.corners)
+                group.mesh = mesh if p is mesh.positions else Figure(p,n,mesh.surface,mesh.corners)
                 out.append(group)
             if phase is None:
                 path = poses[0].travel
@@ -479,7 +441,7 @@ class Crowd:
         if not city:
             main = out[0]
             feet = start.reshape(len(R),-1,3)
-            rise = turn[:,:,2].reshape(feet.shape)*self.size[None,:,2,None]
+            rise = turn[:,:,2].reshape(feet.shape)*self.stature[None,:,None]
             main.whole = np.concatenate((feet[:,self.present],(feet+1.8*rise)[:,self.present])).reshape(-1,3)
             main.position = main.whole.mean(0)
             foot, mid = feet.mean(0), (feet+.9*rise).mean(0)
