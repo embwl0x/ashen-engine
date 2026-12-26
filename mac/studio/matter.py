@@ -40,7 +40,7 @@ def photograph(path):
     with Image.open(path) as im:
         c = np.asarray(ImageOps.fit(ImageOps.exif_transpose(im).convert("RGB"),(256,256)),float)/255
     l = c @ [.21,.72,.07]
-    c *= ((l.mean()+.06)/(gaussian_filter(l,32)+.06))[:,:,None]
+    c *= ((l.mean()+.4)/(gaussian_filter(l,64)+.4))[:,:,None]
     # Remove the jump across each edge without mirroring the entire picture.
     for a in (c,c.swapaxes(0,1)):
         jump = .5*(a[0]-a[-1])*np.linspace(1,0,15)[:,None,None]**2
@@ -48,7 +48,7 @@ def photograph(path):
         a[:-16:-1] += jump
     l = c.mean(2)
     h = .002*(l-l.mean())/max(.05,l.std())
-    return learn(np.clip(c,0,1),h,.85-.28*l)
+    return learn(np.clip(c[::-1],0,1),h[::-1],.85-.28*l[::-1])
 
 
 def row(piece="split",across=1,color=None,lay="free",**fields):
@@ -58,29 +58,42 @@ def row(piece="split",across=1,color=None,lay="free",**fields):
 # The first rows have short addresses in building and figure meshes.
 ROWS = dict(
     rock=row("bed",4,"#917e68","along",relief=2.8,range=1,cracks=.32),
-    stone=row("split",.75,"#aca08a","laid",unit=[.59,.275],joint=.015,contrast=.49),
+    stone=row("split",.75,"#aca08a","laid",unit=[.59,.275],joint=.015,contrast=.49,stain=.57),
     earth=row("soil",1.2,"#704b31",relief=2), sand=row("sand",.65,"#dcb784",relief=.45),
     grass=row("litter",1.4,"#607136"), moss=row("litter",.45,"#54602b",relief=2),
     snow=row("snow",2.5,"#ecf2fb",roughness=.79), ice=row("split",1.2,"#82b4cc",roughness=.16,relief=.25),
     bark=row("furrow",.58,"#694834","along",relief=4,cracks=.46),
     wood=row("grain",.47,"#b37a4d","laid",unit=[2.7,.15],joint=.003,roughness=.43,mortar="#362418"),
     leaf=row("grain",.12,"#4b7827","along",angle=90,through=.42),
-    brick=row("fired",.31,"#ac573c","laid",unit=[.225,.075],joint=.011,relief=.51,mortar="#a49984"),
-    concrete=row("cast",1.5,"#999589",relief=3), plaster=row("cast",.65,"#e4d5ba",contrast=.64,relief=2.5),
-    rust=row("oxide",.7,metal=.28,relief=2), paint=row("oxide",.85,"#39757c",roughness=.31,contrast=.18,metal=.32,rust=.3),
+    brick=row("fired",.31,"#ac573c","laid",unit=[.225,.075],joint=.011,relief=.51,mortar="#c7bda7",stain=.64),
+    concrete=row("cast",.92,"#999589",relief=3,peel=.73,stain=.51), plaster=row("cast",.65,"#e4d5ba",contrast=.64,relief=2.5,peel=.92,stain=.62),
+    rust=row("oxide",.38,"#91421d",contrast=.42,roughness=.9,relief=1.6), paint=row("oxide",.85,"#39757c",roughness=.31,contrast=.18,metal=.32,rust=.3),
     cloth=row("weave",.16,"#8e3431"), leather=row("hide",.3), skin=row("hide",.09,"#c48b72",contrast=.28),
     scales=row("hide",1.9,"#35675b",cracks=.7), lava=row(color="#302421",colors=["#302421","#190f09","#692913","#ff6b17"],glow=6,cracks=.88),
-    beech=row("smooth",.58,"#857e72","along",contrast=.46,relief=.32), birch=row("bed",.53,"#dddbca","along",contrast=.38,cracks=.48),
+    beech=row("smooth",.58,"#857e72","along",contrast=.46,relief=.32), birch=row("bed",.53,"#dddbca","along",contrast=.46,cracks=.48,peel=.46,relief=1.6),
     pine=row("furrow",.58,"#775340","along",relief=4,cracks=.5), litter=row("litter",1.4),
-    granite=row("split",2,"#969390",range=1,contrast=.72,relief=1.8),
+    granite=row("sand",.12,"#807974",crystal=.0036,roughness=.62,contrast=.52,relief=.52),
     basalt=row("split",2,"#464342",range=1,cracks=.52,relief=2.5),
     sandstone=row("bed",3,"#be8759","along",range=1,relief=2),
-    limestone=row("bed",1.8,"#c7bca4","along",range=1,relief=2,contrast=.65))
+    limestone=row("bed",1.8,"#c7bca4","along",range=1,relief=2,contrast=.65),
+    copper=row("oxide",.36,"#a75930",contrast=.45,roughness=.32,metal=.92,patina=.73),
+    weave=row("weave",.18,"#c5ac8a",through=.18,roughness=.88),
+    peach=row("hide",.064,"#e88944",contrast=.35,relief=.15,through=.37,roughness=.87),
+    wax=row("smooth",.17,"#ffc275",relief=.08,through=.58,roughness=.32,contrast=.13),
+    clay=row("cast",.27,"#a15437",relief=.32,wet=.86),
+    frost=row("snow",.09,"#deeffb",crystal=.001,roughness=.42,through=.22),
+    oil=row("smooth",.43,"#403622",relief=.014,roughness=.08,contrast=.28))
 DEFAULT = row() | dict(relief=1,contrast=1,metal=0,angle=0,range=0,cracks=0,veins=0,glow=0,
-                       moss=0,wet=0,dust=0,rust=0,years=0,through=0,joint=.01,mortar="#847965",grout="concrete")
-WISH = {"darker":(-.55,-.55,-.55), "redder":(.65,-.2,-.2), "coarser":(0,0,0,1,.32),
-        "more cracked":(0,0,0,0,.25,.54), "mossy":(0,0,0,0,0,0,.67),
-        "polished":(0,0,0,0,-.22,0,0,-.62), "old":(0,0,0,0,0,0,0,0,.78)}
+                       moss=0,wet=0,dust=0,rust=0,years=0,through=0,joint=.01,mortar="#847965",grout="concrete",
+                       crystal=0,patina=0,stain=0,peel=0,frost=0,burn=0,rise=0,bleach=0)
+# Pigment and tool depth are relative to the piece. Coatings are shares of the face.
+WISH = {"darker":dict(dye=.28),"redder":dict(dye=[1.18,.31,.18]),"coarser":dict(width=2,depth=1.3),
+        "cracked":dict(cracks=.6),"mossy":dict(moss=.76),"polished":dict(depth=.012,roughness=.085),
+        "old":dict(years=44),"sun bleached":dict(bleach=.72),"salty":dict(frost=.34),
+        "freshly cut":dict(depth=.29,roughness=.39,years=0),"burnt":dict(burn=1),
+        "wet":dict(wet=1),"worn by hands":dict(depth=.12,roughness=.23,dye=.73),
+        "frozen":dict(frost=.9,roughness=.27),"under the sea":dict(moss=.48,wet=.7,frost=.17),
+        "dusty":dict(dust=.64),"rough":dict(roughness=.91)}
 
 
 def resolve(value):
@@ -129,12 +142,27 @@ def _recipe(key,cover,wear):
         validate(value,INVENT,"made")
     if not cover and not wear and isinstance(value,str) and value in ROWS: return list(ROWS).index(value)+1
     d = resolve(value) if value is not None else dict(color="#ffffff",contrast=0,relief=0,roughness=.55)
-    if wish:=d.pop("wish",""):
-        words = re.split(r"\s*(?:,|\band\b)\s*",wish.lower().strip())
-        if any(w not in WISH for w in words): raise Problem("made.wish","Combine with and or commas: "+", ".join(WISH))
-        # Solve for the smallest shift along all requested directions together.
-        a = np.array([np.pad(WISH[w],(0,9-len(WISH[w]))) for w in words])
-        d["shift"] = np.linalg.lstsq(a,(a*a).sum(1),rcond=None)[0]
+    for word in re.split(r"\s*(?:,|\band\b)\s*",d.pop("wish","").lower().strip()):
+        if not word: continue
+        if word.endswith("at one end"): word,d["rise"] = word[:-10].strip(),1
+        if word.endswith("from below"): word,d["rise"] = word[:-10].strip(),-1
+        word = word.replace("a thousand","1000")
+        if years:=re.match(r"(\d+) years *",word):
+            d["years"],word = int(years[1]),word[years.end():]
+            if not word: continue
+        more = re.match(r"(more|less|very) ",word)
+        if more: word = word[more.end():]
+        change = WISH.get(word,{word:1} if isinstance(DEFAULT.get(word),(float,int)) or word=="roughness" else {})
+        if not change: raise Problem("made.wish","Try more or less with a numeric field, or combine "+", ".join(WISH))
+        for k,v in change.items():
+            if k=="dye": d[k] = np.multiply(d.get(k,1),v)
+            elif k=="depth": d["relief"] *= v
+            elif k=="width": d["across"] *= v
+            elif more:
+                x = d[k] if k in d else float(source(d["piece"])[1][17,32,0])
+                limit = INVENT["properties"][k].get("maximum",max(1.5*x,v))
+                d[k] = x*.4 if more[1]=="less" else x+.74*(limit-x)
+            else: d[k] = v
     source(d.get("piece","split"))
     recipes.append((DEFAULT|d,cover,wear))
     return len(recipes)-1
@@ -172,7 +200,7 @@ def displacement(value,q):
     """The same corners and mirrors as printPiece, at the vertices already split for the lens."""
     from scipy.ndimage import map_coordinates
     d,_,_ = recipes[recipe(value)]
-    size = d["across"]*d.get("scale",1)*2**d.get("shift",[0]*4)[3]
+    size = d["across"]*d.get("scale",1)
     if d["lay"]=="laid": return 0
     a = np.radians(d["angle"])
     u,v = np.array([[np.cos(a),-np.sin(a)],[np.sin(a),np.cos(a)]])@q[:,:2].T/size
@@ -213,20 +241,19 @@ def maps():
         axes = curves[j][18,:4,:3]
         mean = axes[3]
         color = rgb(d["color"]) if "color" in d else mean
-        delta = d.get("shift",np.zeros(9))
-        size,bump,crack,moss,polish,age = delta[3:]
         rough = d.get("roughness",curves[j][17,32,0])
         ink = d.get("colors",[])
         unit = d.get("unit",[0,0])
         a = np.radians(d["angle"])
         table[i,:14] = [
-            [j,d["across"]*d.get("scale",1)*2**size,d["lay"]=="free",d["range"]],
-            [*color*np.exp2(delta[:3]),d["contrast"]],[*mean,d["relief"]*2**bump],
-            [*unit,d["joint"],d["lay"]=="laid"],[*rgb(d["mortar"]),rough+polish-curves[j][17,32,0]],
-            [d["metal"],d["cracks"]+crack,d["moss"]+moss,d["years"]/55+age+wear],
+            [j,d["across"]*d.get("scale",1),2 if isinstance(key,str) and "." in key else d["lay"]=="free",d["range"]],
+            [*color*d.get("dye",1),d["contrast"]],[*mean,d["relief"]],
+            [*unit,d["joint"],d["lay"]=="laid"],[*rgb(d["mortar"]),rough],
+            [d["metal"],d["cracks"],d["moss"],d["years"]/55+wear],
             [d["wet"],d["rust"],d["dust"],cover],[np.cos(a),np.sin(a),d["through"],len(ink)],
             *[[*(rgb(ink[min(k,len(ink)-1)]) if ink else [0,0,0]),v] for k,v in enumerate((d["veins"],d["glow"],0,0))],
             [*axes[0],0],[*axes[1],0]]
         table[i,14,:3] = axes[2]
-        table[i,15,0] = list(ROWS).index(d["grout"])+1
+        table[i,15:18] = [[list(ROWS).index(d["grout"])+1,curves[j][17,32,0],d["crystal"],d["stain"]],
+                          [d["peel"],d["patina"],d["frost"],d["bleach"]],[d["burn"],d["rise"],0,0]]
     return np.stack(atlas),np.concatenate([table,*curves[::-1]])

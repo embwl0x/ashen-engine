@@ -753,6 +753,7 @@ void main() {
 #if ASHEN_MATTER
 in vec4 substance;
 out vec3 metres;
+out float radial;
 out float grainRadius;
 flat out int recipe;
 #endif
@@ -825,6 +826,7 @@ void main() {
     vLocal = local;
 #if ASHEN_MATTER
     metres = substance.xyz;
+    radial = abs(length(local)-1.);
     grainRadius = max(0.0,-32.0-finish.y);
     recipe = int(substance.w);
     if (recipe>0) vFinish.y = max(0.0,finish.y);
@@ -861,6 +863,7 @@ void main() {
 //// surface.frag
 #if ASHEN_MATTER
 in vec3 metres;
+in float radial;
 in float grainRadius;
 flat in int recipe;
 #endif
@@ -1360,7 +1363,8 @@ void main() {
 #if ASHEN_MATTER
     float span = max(length(px),length(py))*.76;
     float edge = saturate(length(fwidth(n))*.019/max(span,1e-6))+.84*(1.0-smoothstep(.01,.49,p.z));
-    Matter rock = strata(pieces,curves,metres,span,max(32,recipe),base,n.z,edge,climate);
+    vec3 here = ROW(max(0,recipe-32),0).z>1. ? photograph(metres,radial) : metres;
+    Matter rock = strata(pieces,curves,here,span,max(32,recipe),base,n.z,edge,climate);
 #if ASHEN_LAND
     rock = outcrop(rock,metres,span,vLocal*base,vFinish.z,grainRadius,n.z);
 #else

@@ -195,6 +195,7 @@ struct CoreVaryings {
 #endif
 #if ASHEN_MATTER
     float3 metres;
+    float radial;
     float4 deposit;
     float grainRadius;
     int recipe [[flat]];
@@ -1242,7 +1243,7 @@ vertex CoreVaryings coreGeometry(uint i [[vertex_id]], uint id [[instance_id]],
             data
 #endif
 #if ASHEN_MATTER
-            , metres, deposit, max(0.f,-32.f-soil.z), int(o.finish.z)
+            , metres, abs(length(float3(o.points[i]))-1.f), deposit, max(0.f,-32.f-soil.z), int(o.finish.z)
 #endif
 #if ASHEN_PAINT
             , float3(o.wrap[i]).xy, coreInk(o,i), id
@@ -3219,9 +3220,10 @@ inline Grain printPiece(PIECES, float4 spec, float2 uv, float px, bool whole) {
 inline Matter coreMatter(PIECES, int id, float3 q, float px, float up, float edge, float3 weather, float tile) {
     float4 spec = ROW(id,0), dye = ROW(id,1), mean = ROW(id,2), unit = ROW(id,3);
     float4 mortar = ROW(id,4), age = ROW(id,5), coat = ROW(id,6), axis = ROW(id,7);
+    float4 finish = ROW(id,15), coat2 = ROW(id,16), local = ROW(id,17);
     float3 qx = dfdx(q), qy = dfdy(q);
     float3 face = abs(cross(qx,qy));
-    float3 weight = max(float3(0.f),face-.64f*max(face.x,max(face.y,face.z)));
+    float3 weight = max(float3(0.f),face-.52f*max(face.x,max(face.y,face.z)));
     weight /= max(1e-22f,weight.x+weight.y+weight.z);
     float gap = 0.f, die = 0.f, rim = 0.f;
     // A roof or street already has joints. Cut a different face for each tile.
@@ -3256,18 +3258,20 @@ inline Matter coreMatter(PIECES, int id, float3 q, float px, float up, float edg
             float2 block = (uv+.42f*unit.z*fine)/unit.xy+float2(.31f,.18f);
             block.x += .5f*floor(block.y);
             float2 d = (.5f-abs(fract(block)-.5f))*unit.xy;
-            float h = min(d.x,d.y);
-            float aa = .16f*unit.z+.67f*px;
-            float fade = fades(px/min(unit.x,unit.y));
-            gap = (1.f-smoothstep(.5f*unit.z-aa,.5f*unit.z+aa,h))*fade*min(1.f,unit.z/aa);
-            rim = (1.f-smoothstep(.34f*unit.z,1.25f*unit.z+aa,h))*fade*min(1.f,unit.z/aa);
+            // Integrate both edges of the joint. When a pixel spans a course it gets its share of lime.
+            float aa = max(.16f*unit.z,.66f*px);
+            float2 fade = 1.f-smoothstep(.23f*unit.xy,.91f*unit.xy,float2(px));
+            float2 joint = mix(min(float2(1.f),unit.z/unit.xy),
+                saturate((.5f*unit.z+aa-d)/(2.f*aa))-saturate((aa-.5f*unit.z-d)/(2.f*aa)),fade);
+            gap = 1.f-(1.f-joint.x)*(1.f-joint.y);
+            rim = (1.f-smoothstep(.34f*unit.z,1.25f*unit.z+aa,min(d.x,d.y)))*fade.y*min(1.f,unit.z/aa);
             float4 seed = stoneHash(uint(int(floor(block.x)))+317u*uint(int(floor(block.y)))+uint4(0,9,47,31));
-            die = seed.z*fade;
+            die = seed.z*sqrt(fade.x*fade.y);
             offset = seed.xy*spec.y;
             weight = float3(0.f);
         }
         if (gap>0.f) {
-            int fill = int(ROW(id,15).x);
+            int fill = int(finish.x);
             float4 lime = ROW(fill,0);
             float width = max(.02f,unit.z*9.f);
             float4 sand = PIECE((uv+offset)/width,int(lime.x)*2+1,clamp(log2(px*256.f/width),0.f,8.f))-.5f;
@@ -3276,8 +3280,8 @@ inline Matter coreMatter(PIECES, int id, float3 q, float px, float up, float edg
         }
         bool whole = unit.w>0.f && spec.w==0.f && max(unit.x,unit.y)<=size;
         float2 flip = whole ? sign(offset) : float2(1.f);
-        uv = uv*flip+offset;
-        Grain a = printPiece(pieces,curves,spec,uv/size,px/size,whole);
+        uv = uv*flip+offset+(spec.z>1.f ? .5f*size : 0.f);
+        Grain a = printPiece(pieces,curves,spec,uv/size,px/size,whole || spec.z>1.f);
         if (blend>0.f) {
             Grain b = printPiece(pieces,curves,spec,uv/(size*10.f),px/(size*10.f),false);
             a.ink = mix(a.ink,b.ink,blend);
@@ -3304,24 +3308,63 @@ inline Matter coreMatter(PIECES, int id, float3 q, float px, float up, float edg
         m.glow = ROW(id,11).xyz*b.w*crack*crack;
     }
     float years = saturate(age.w+abs(weather.x)/55.f);
+    if (finish.z>0.f && px<2.f*finish.z) {
+        float crystal = bed(q/finish.z,0.f)+.44f*bed(q*2.37f/finish.z,0.f)+.34f*bed(q*.19f/finish.z,0.f);
+        float quartz = smoothstep(.09f,.32f,crystal), mica = smoothstep(-.32f,-.12f,crystal);
+        float3 mineral = mix(float3(.006f),mix(color,float3(.32f,.28f,.24f),quartz),mica);
+        color = mix(color,mineral,1.f-smoothstep(.05f,2.f,px/finish.z));
+    }
     float pit = .39f*depth+.77f*gap+field+.18f*edge;
-    float wet = saturate(coat.x+weather.y)*saturate(.69f+.31f*up+pit);
+    float reach = mix(1.f,smoothstep(-.08f,.08f,q.z*local.y+.055f*field),abs(local.y));
+    float wet = saturate(coat.x*reach+weather.y)*saturate(.78f+.22f*up+pit);
     float moss = saturate(age.z*2.f+years*.67f);
-    if (moss>0.f) moss *= smoothstep(.84f,1.14f,pit+age.z+.28f*up+.22f*wet+.06f*years+.31f*bed(q*49.f,px*49.f));
     float rust = smoothstep(.57f,1.08f,pit+coat.y+years*.44f)*saturate(2.f*coat.y+age.x*years);
-    float dust = saturate(coat.z+years*.24f)*saturate(pit+.67f*up);
+    float dust = saturate(coat.z+years*.24f)*saturate(.26f+pit+.67f*up);
     float snow = weather.z*smoothstep(.27f,.75f,up+.42f*pit);
-    color *= max(.08f,1.f+.62f*die-.29f*rim-.61f*crack-.32f*max(depth,0.f));
-    color = mix(color,mortar.xyz*(.64f+.47f*field-.23f*depth),gap);
+    float salt = saturate(coat2.z*(.8f+pit+.31f*up));
+    float patina = max(coat2.y,age.x*age.z);
+    float scale = 0.f, tuft = 0.f;
+    color *= max(.08f,1.f+.76f*die-.24f*rim-.61f*crack-.24f*max(depth,0.f));
+    color = mix(color,mortar.xyz*(.68f+.47f*field-.23f*depth),gap);
+    if (finish.w+patina+coat2.x>0.f) {
+        float drip = bed(q*float3(8,8,.64f)+.23f*field,px*6.f);
+        float stain = .51f*drip+field+.43f*bed(q*.27f,px*.27f);
+        color *= clamp(1.f-finish.w*(.13f+1.26f*stain),.26f,1.36f);
+        if (coat2.x>0.f) {
+            float grit = bed(q*34.f,px*34.f);
+            float2 stone = (float2(q.x+q.y,q.z)+.026f*grit)/float2(.43f,.22f);
+            stone.x += .5f*floor(stone.y);
+            float2 joint = abs(fract(stone)-.5f);
+            float chip = smoothstep(.39f,.49f,max(joint.x,joint.y));
+            scale = smoothstep(.72f,.81f,stain+.23f*grit+.51f*years+.22f*coat2.x+.12f*depth);
+            color = mix(color,float3(.23f,.16f,.11f)*(.87f+.57f*grit-.51f*chip),scale);
+            scale *= 1.f+.63f*chip;
+        }
+        patina *= smoothstep(.43f,.87f,patina+1.43f*drip+field+.27f*depth+.16f*edge);
+    }
     color = mix(color,float3(.28f,.061f,.014f),rust);
     color = mix(color,float3(.29f,.22f,.15f),dust);
-    color = mix(color,float3(.068f,.096f,.018f)*max(.12f,.76f+field+.38f*depth),moss);
-    m.color = mix(color*(1.f-.52f*wet),float3(.81f,.87f,.94f),snow);
-    m.rough = mix(clamp(g.grain.x+mortar.w+.3f*(gap+rust+moss+dust),.055f,1.f),.09f,wet);
-    m.metal = age.x*(1.f-rust)*(1.f-gap);
+    if (moss>0.f) {
+        tuft = bed(q*53.f,px*53.f)+.59f*bed(q*224.f,px*224.f);
+        moss *= (1.f-age.x)*smoothstep(.76f,1.07f,field+.19f*depth+.63f*gap+age.z+.48f*up+.22f*wet+.32f*tuft+1.12f*bed(q*9.f,px*9.f));
+        color = mix(color,float3(.052f,.081f,.012f)*max(.12f,.91f+field+1.12f*tuft),moss);
+    }
+    color = mix(color*(1.f-.52f*wet)*(1.f-.53f*age.x*age.z),float3(.184f,.46f,.398f)*(.89f+field+.27f*depth),patina);
+    color = mix(color,float3(.72f,.64f,.48f),coat2.w*saturate(.49f+.51f*up-pit));
+    color = mix(color,float3(.015f,.009f,.006f),reach*local.x);
+    m.color = mix(color,float3(.81f,.87f,.94f),max(snow,salt));
+    float rough = mortar.w+(g.grain.x-finish.y)*min(1.f,2.f*mortar.w);
+    m.rough = mix(mix(clamp(rough+.29f*(gap+rust+dust),.055f,1.f),.09f,wet),.88f,max(moss,patina));
+    m.metal = age.x*(1.f-rust)*(1.f-gap)*(1.f-patina);
     m.depth = depth+rim;
-    m.slope = tilt*2.f*mean.w+slope(-unit.z*(.23f*rim+.07f*gap));
+    m.slope = tilt*2.f*mean.w+slope(.0026f*moss*(1.f+tuft)-.009f*scale-unit.z*(.23f*rim+.07f*gap));
     return m;
+}
+
+// Two conformal discs meet on the rim. A large mark can cross a pole without a pinch.
+inline float3 photograph(float3 q, float radial) {
+    if (radial>.0001f) return q;
+    return float3(q.x,0.f,q.z)*(1.45f/(1.f+abs(q.y)/max(.00001f,length(q))));
 }
 
 inline Matter strata(PIECES, float3 q, float px, int code, float3 tint, float up, float edge, float3 weather) {
@@ -3823,7 +3866,8 @@ fragment CoreSurfaceResult coreSurface(CoreVaryings in [[stage_in]],
 #if ASHEN_MATTER
     float span = max(length(px),length(py))*.76f;
     float edge = saturate(length(fwidth(n))*.019f/max(span,1e-6f))+.84f*(1.f-smoothstep(.01f,.49f,p.z));
-    Matter rock = strata(pieces,curves,in.metres,span,in.recipe,base,n.z,edge,climate);
+    float3 here = ROW(in.recipe-32,0).z>1.f ? photograph(in.metres,in.radial) : in.metres;
+    Matter rock = strata(pieces,curves,here,span,in.recipe,base,n.z,edge,climate);
     if (in.deposit.w>=5.f) {
         float depth = in.deposit.w-6.f, rush = in.grainRadius;
         float3 q = p*float3(6.f,5.f,1.3f)+float3(0,.69f,3.2f)*view.zenithAndTime.w;
