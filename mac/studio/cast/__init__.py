@@ -214,7 +214,7 @@ def loop(style,move):
             pose["body.1"] = pose.get("body.1",np.eye(3)) @ rotate(1+3*old+burden*.19+lean*2+7*hurry,(1.45*lean-1.6)*s,2.85*c*swing)
             pose["head"] = pose.get("head",np.eye(3)) @ rotate(-1-4*old-4*feel+22*bool(phone)+.65*np.sin(2*a),lean*(1-2*s),2*s-2.85*c*swing)
         elif act=="idle":
-            pose["head"] = rotate(6*np.sin(2*a)+21*bool(phone),2*c,5*s if move=="talk" or phone else 19*s)
+            pose["head"] = rotate(24 if phone else 6*np.sin(2*a),2*c,8 if phone else 5*s if move=="talk" else 19*s)
             pose["body.1"] = rotate(1.8*c,3*s,4*c)
             if move=="sit":
                 go += [0,-.02,-.42]
@@ -225,13 +225,16 @@ def loop(style,move):
             if move=="clap": aim = [(sign*.38,.52,-.8),(-sign*.75,1,.4),(-sign*(.67+.48*c),.7,.8)]
             elif move=="talk" and sign>0: aim = [(.25,.23,-.9),(-.2+.24*c,1,.12+.55*s),(-.35,1,.34+.52*s)]
             elif act=="idle" or walk:
-                if hand in phone: aim = [(sign*.13,.45,-1),(-sign*.52,.93,.94),(-sign*.28,.28,.8)]
-                elif hand in held: aim = [(sign*.21,.09*s,-1),(sign*.09,.13,-1),(0,0,-1)]
+                if hand in held and "hold" in held[hand]: aim = [(x*sign,y,z) for x,y,z in held[hand]["hold"]]
+                elif hand in phone: aim = [(sign*.13,.5,-1),(-sign*.54,1,1.15),(-sign*.27,.46,.85)]
+                elif hand in held:
+                    pendulum = (.19 if walk else .04)*sign
+                    aim = [(sign*.28,pendulum*s,-1),(sign*.09,.09+pendulum*s,-1),(0,pendulum*(s-.65*c),-1)]
                 elif move=="sit": aim = [(sign*.3,.34,-1),(-sign*.36,1,-.2),(0,1,-.3)]
                 elif walk or move=="idle":
                     bend = .185+.084*lean+.23*hurry+.08*old
                     swing_ = sign*(.275+.11*swing+.086*feel+.1*hurry)*np.cos(a-.21) if walk else .05*s
-                    aim = [(sign*(.186+.018*clearance+.39*(b-1)),swing_-.1,-1),
+                    aim = [(sign*(.204+.027*clearance+.39*(b-1)),swing_-.1,-1),
                            (-sign*.033,swing_+bend-.08*sign*s,-1),(-sign*.12,swing_+.12-.12*sign*s,-1)]
             if aim: pose.update(mover.reach(arm,aim,1,(-sign*.3,-1,.5) if hand in phone else (-sign,0,0) if hand in held else None))
         pose["body.1"] = pose.get("body.1",np.eye(3)) @ rotate(w.get("posture",0))

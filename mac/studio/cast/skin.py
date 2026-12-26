@@ -44,18 +44,22 @@ def comb(w,m,j,add):
     curl = max(0,hair["curl"])
     if j==3 or j==2 and not any(hair.get(k) for k in ("ponytail","bun","locks")):
         # Once a lock is less than a pixel wide, draw its fall from the same hairline.
-        a = np.linspace(-np.pi,np.pi,25 if j==2 else 9)
+        a = np.linspace(-np.pi,np.pi,41 if j==2 else 9)
         u = np.linspace(0,1,9 if j==2 else 5)[:,None]
         bottom = np.interp(abs(np.degrees(a)),human.LINE[:,0],human.LINE[:,1])
         bottom += human.retreat(np.column_stack((7*np.sin(a),-9*np.cos(a),bottom)),hair.get("hairline",0),hair["recession"])
         bottom -= max(0,length-10)*human.smooth_(.74,1.84,abs(a))*(.87+.12*np.cos(9*a))
-        bottom += .67*np.sin(11*a)
+        # Keep separate tips and a lighter ridge down the length of each lock.
+        tips = np.random.default_rng(w["seed"]).uniform(-1,1,len(a))
+        tips[-1] = tips[0]
+        bottom += (.48+.045*length)*tips
         z = (1-u)*bottom+u*(12+curl)
         r = np.sqrt(np.maximum(.0001,1-(np.maximum(z-3,0)/(9.1+curl))**2))
         r *= 1+.043*np.sin(8*a+.23*z)*(1-u)-.18*np.clip(-z/13,0,1)
         p = np.stack((r*(7.7+curl)*np.sin(a),.7-r*(10+curl)*np.cos(a),np.minimum(z,trim)+human.EYES),2)
         q = features.skull(p.reshape(-1,3),m)
-        return add(q,indices(*p.shape[:2]),hair["tone"],2,-3,n=norm((q-[0,1,159])*[1,.75,.56]))
+        ink = (1+.28*tips*(1-u))[:,:,None]*hair["tone"]
+        return add(q,indices(*p.shape[:2]),ink.reshape(-1,3),2,-3,n=norm((q-[0,1,159])*[1,.75,.56]))
     j = min(j,1)
     opts = {k:hair[k] for k in ("volume","sweep","ponytail","bun","loose","locks","streaks","hairline","recession") if k in hair}
     opts.update(length=length,part=hair.get("part",-1.9),wave=hair.get("wave",curl*1.38),pitch=14/(1+3*curl**3))
@@ -155,10 +159,11 @@ def face(w,m,j,add):
     neck = (False,[136,147,151],[1,2,2])
     add(p,t,rgb,neck,v[:,9],n=n)
     if j<2:
+        reading = any(q.get("reading") for q in w["wear"])
         for sign in (-1,1):
             at = np.array([3.12*sign,-7,human.EYES])
             a,b,c,d = sculpture.eyeball(at,iris=m.get("iris",.65),
-                color=pigment(m["eyes"]),gaze=(-sign*1.1,-2),steps=(32,14)[j])
+                color=pigment(m["eyes"]),gaze=(-sign*5,-13) if reading else (-sign*1.1,-2),steps=(32,14)[j])
             # Lids change their opening, the cornea stays round and tangent to them.
             pole = at+[0,-1.32,0]
             add(a+shape(pole[None])[0]-pole,d,c[:,:3],2,-10.2,c[:,3:5],b)

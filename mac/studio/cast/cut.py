@@ -19,7 +19,9 @@ def carving(name,j):
 def cloth(q):
     mat = q.get("made","linen")
     if isinstance(mat,str) and mat in MATTER and mat not in CLOTH: return dict(surface=mat)
-    return row(mat,CLOTH)
+    cloth = row(mat,CLOTH)
+    if cloth.get("weight",1)<=0: raise Problem("wear.made.weight","Give a positive weight, such as 1 for linen")
+    return cloth
 
 
 def colour(c):
@@ -177,15 +179,15 @@ def tailor(w,m,j,head):
         if j>=2 and top>=135: z = np.unique(np.r_[z[:,0],np.arange(top-3,max(low,top-14),-3)])[:,None]
         mat,gap = cloth(q),q.get("opening",0)
         ease = q.get("ease",1.4)+mat.get("thickness",.24)+layer*.65
-        loose = around(94-z,0,18)
-        flare = np.clip((94-z)/max(1,94-low),0,1)*q.get("flare",2)
+        loose = around(91-z,0,15)
+        flare = np.clip((94-z)/max(1,94-low),0,1)*q.get("flare",1)
         edge = np.arcsin(np.clip((gap*.5+np.maximum(0,z-114)*.22)/16,0,.88)) if gap else 0
         a = edge+np.linspace(0,1,count+1)[None,:]*(2*np.pi-2*edge)+np.radians(q.get("side",0))
         if not gap: a += np.pi
         home,out,_ = body_form(m,z,a)
         drop = q.get("neck",2)
         # Cut across the shoulder from neck to acromion, then straight past the waist.
-        room = ease+loose*3.35+flare*.57+around(107-z,0,12)*.84
+        room = ease+loose*2.85+flare*.53+around(107-z,0,12)*.65
         p = home+room[:,:,None]*out
         if top>=135:
             p[:,:,1] -= around(z,136,5)*np.maximum(0,np.cos(a))*1.35
@@ -196,16 +198,18 @@ def tailor(w,m,j,head):
             seams[id(q)] = (p,size)
         # Excess across the grain is gathered into the waist and across the shoulder blades.
         width = np.linalg.norm(np.diff(p,axis=1),axis=2).sum(1)
-        fullness = (.105*around(133-z,0,8)+.58*flare/(12+flare))*q.get("folds",1)
+        fullness = (.073*around(133-z,0,8)+.45*flare/(12+flare))*q.get("folds",1)
         width *= 1+fullness[:,0]
         pleats = q.get("pleats",0)
         if pleats:
             tuck = 1-2*abs((a*pleats/np.pi)%2-1)
-            p += out*(tuck*flare*.13)[:,:,None]
+            p += out*(tuck*flare*.17)[:,:,None]
         length = np.linalg.norm(np.diff(p,axis=0),axis=2).mean(1)
         flat = xyz(width[:,None]*np.linspace(0,1,count+1),np.r_[0,(length*(1+.135*around(132-z[1:,0],0,8)*q.get("folds",1))).cumsum()][:,None],0)[:,:,:2]
         pin = (.009+.24*around(z,128,12))*(1-loose)+loose*.00045
+        if pleats: pin += .014*loose
         if belt:=q.get("belt"): pin[abs(z-99-belt*.5)<=belt*.5+pitch*.5] = .8
+        if low>77: pin[0] = .14
         pin[-1] = 1
         cut_panel(p,flat,trunk,q,a,"body",pin,not gap,_space=(room*.005)*(1-loose)+loose*.5)
         if j<2:
@@ -265,13 +269,13 @@ def tailor(w,m,j,head):
                 layers = [(140-q.get("sleeve",56),q) for q in body if q.get("top",140)>=135 and q.get("sleeve",56)]
                 high,low = (138 if layers else 136),81
                 profile = [81,85,94,101,107,116,124,132,136,139,140]
-                width = [2.55,2.85,3.5,4,3.65,4.25,4.7,4.9,3.5,.2,.1]
+                radii = [2.55,2.85,3.5,4,3.65,4.25,4.7,4.9,3.5,.2,.1]
             else:
                 bind = (False,[7,12,39,53,81,94],[8+off,7+off,7+off,6+off,6+off,0])
                 layers = [(94-q["legs"],q) for q in pants]
                 high,low = (94 if pants and j<2 else min(95,hem+4)),6
                 profile = [5,9,13,20,26,30,33,39,47,56,67,77,87,94]
-                width = [3.46,3.18,3.08,3.81,4.99,5.37,5.42,4.8,4.9,6,7.5,8.1,8.6,7.8]
+                radii = [3.46,3.18,3.08,3.81,4.99,5.37,5.42,4.8,4.9,6,7.5,8.1,8.6,7.8]
             for cut,q in [(low,bare),*layers]:
                 top = min([high]+[v+.65 for v,_ in layers]) if q is bare else high
                 if not arm: cut = max(cut,shoes["shoe"]-(2 if q is bare else .55))
@@ -283,7 +287,7 @@ def tailor(w,m,j,head):
                 else:
                     x = np.interp(z,[8,46,87],[7.7,8.1,8.6])+.52*(m["hips"]-1)
                     y = np.interp(z,[8,32,47,87],[1.5,2.6,.1,.8])
-                radius = np.interp(z,profile,width)*b
+                radius = np.interp(z,profile,radii)*b
                 if q is bare:
                     tube_skin = xyz(x*sign+radius*np.sin(a),y-radius*np.cos(a),z)
                     fabric(tube_skin,bind,q,a)
@@ -303,6 +307,7 @@ def tailor(w,m,j,head):
                     radius = np.maximum(radius,3.15*b)+ease+.23
                     p = xyz(x*sign+radius*np.sin(a),y-radius*np.cos(a),z)
                     u = around(z,top-min(8,(top-cut)*.5),min(16,top-cut))
+                    edge[:,2] = np.maximum(edge[:,2],cut+1)
                     p[:,:,:2] += (u**(2.8+along))[:,:,None]*(edge[:,:2]-p[-1,:,:2])
                     p[:,:,2] += u*(edge[:,2]-top)
                     stitch.append((np.arange(p.shape[1])+(len(p)-1)*p.shape[1],*seam))
@@ -324,10 +329,10 @@ def tailor(w,m,j,head):
                 width = np.linalg.norm(np.diff(p,axis=1),axis=2).sum(1)[:,None]*(1+.056*q.get("folds",1))
                 flat = xyz(width*a/(2*np.pi),np.pad(length.cumsum(0),((1,0),(0,0))),0)[:,:,:2]
                 pin = .013+.4*around(z,top-3,7)
-                pin[0],pin[-1] = .84,1
+                pin[:2],pin[-1] = .48,1
                 if not arm: pin = np.maximum(pin,seat*(abs(turn)>2.05))
                 cut_panel(p,flat,bind,q,a,limb,pin,True,_stitch=stitch,_space=np.full_like(z,.005*ease))
-                if not arm and j<2 and q.get("pockets") and cut<77:
+                if not arm and j<2 and q.get("pockets") and cut<76:
                     patch_ = p[(z[:,0]>76)&(z[:,0]<88),:][:,abs(a[0]-np.pi)<.74].copy()
                     patch_[:,:,1] += .48
                     patch_[0,:,2] += np.linspace(-1,1,patch_.shape[1])**2*2
@@ -347,7 +352,13 @@ def tailor(w,m,j,head):
                 for pivot,depth,angle in ((-12,-.9,55),(-8.4,.25,54)):
                     u = np.radians(-angle*grip)*free*around(pivot-z,0,2)
                     y[:],z[:] = depth+(y-depth)*np.cos(u)-(z-pivot)*np.sin(u),pivot+(y-depth)*np.sin(u)+(z-pivot)*np.cos(u)
-                y -= (1-free)*abs(grip)*around(-z,6,4)
+                thumb = (1-free)*around(-z,6,4)
+                y -= thumb*abs(grip)
+                if grip<0:
+                    # Pad against the long edge, fingertips behind the screen.
+                    x -= .64*thumb
+                    y -= 1.45*thumb
+                    y += free*around(-z,12,6)*np.maximum(0,-1.42-y)
                 add(hand@M+W*[sign,1,1],t[::sign],w.get("gloves",v[:,6:9]*colour(bare["color"])),5+off,-6 if prosthesis or "gloves" in w else v[:,9])
             else:
                 ankle = sign*(7.7+.52*(m["hips"]-1))
@@ -416,7 +427,7 @@ def tailor(w,m,j,head):
             depth,left,right = np.array(part.get("outline",[[0,0,width],[part.get("length",66),0,width]])).T
             if not width or depth[0]!=0 or np.any(np.diff(depth)<=0) or np.any(right<=left):
                 raise Problem("wear.panels","Give a path between distinct points and outline rows [drop,left,right] from 0 down, left before right")
-            h,l = [max(4,int(np.ceil(d/pitch))+1) for d in (depth[-1],max(width,max(right-left)))]
+            h,l = [max(4,int(np.ceil(d/(pitch*1.42)))+1) for d in (depth[-1],max(width,max(right-left)))]
             if h*l*14>=2**24: raise Problem("wear.panels","Split the cloth at a seam or shorten the path")
             u,y = np.linspace(0,1,l),np.linspace(0,depth[-1],h)[:,None]
             x = np.interp(y,depth,left)*(1-u)+np.interp(y,depth,right)*u
