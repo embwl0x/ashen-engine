@@ -30,7 +30,7 @@ def _library():
         raise RuntimeError("Run the Mac launcher once to build .build/ashen.dylib")
     lib = ct.CDLL(str(dylib))
     ptr, uint, size, char = ct.c_void_p, ct.c_uint, ct.c_size_t, ct.c_char_p
-    lib.ashen_core_create.argtypes = [uint, uint, uint, uint, char, char, size, uint, uint, uint]
+    lib.ashen_core_create.argtypes = [uint, uint, uint, uint, char, char, size, uint, uint, uint, char]
     lib.ashen_core_create.restype = ptr
     lib.ashen_core_draw.argtypes = [ptr, ptr, ptr, ptr, size, ptr, ptr, ct.c_int, ptr, ptr, ptr, char, size]
     lib.ashen_core_draw.restype = ct.c_int
@@ -384,8 +384,9 @@ class Renderer:
         # Code of a shot that moves things on the GPU can bring them into the frame from anywhere.
         self._stays = b"// ASHEN_MOVE" in (source.encode() if isinstance(source, str) else source)
         info = ct.create_string_buffer(16384)
+        cache = _MAC.parent / ".build" / ("metal-"+self.shader_sha256[:24])
         self._handle = self._lib.ashen_core_create(*self._internal, shadow_size, samples,
-                                                   source, info, len(info), width, height, flags)
+                                                   source, info, len(info), width, height, flags, bytes(cache))
         name = info.value.decode(errors="replace")
         if not self._handle:
             raise RuntimeError(name)
@@ -564,12 +565,13 @@ class Renderer:
                 blocks.append(records)
                 handles.append(mesh)
                 casts.append(cast)
-            suns.append(sun or _Sun(np.full(3, np.inf), np.full(3, -np.inf), np.zeros((len(blocks[-1]), 4)), np.zeros(len(blocks[-1]))))
+            if shadows: suns.append(sun or _Sun(np.full(3, np.inf), np.full(3, -np.inf), np.zeros((len(blocks[-1]), 4)), np.zeros(len(blocks[-1]))))
             start = end
-        low, high = np.min([s.low for s in suns], axis=0), np.max([s.high for s in suns], axis=0)
-        sun = _Sun(low, high, np.concatenate([s.spheres for s in suns]), np.concatenate([s.triangles for s in suns]))
+        sun = None
+        if suns and np.isfinite(low := np.min([s.low for s in suns],axis=0)).all():
+            sun = _Sun(low, np.max([s.high for s in suns],axis=0), np.concatenate([s.spheres for s in suns]), np.concatenate([s.triangles for s in suns]))
         return (np.concatenate(blocks), np.concatenate(handles), np.concatenate(casts),
-                bool(np.isfinite(low).all()), sun if np.isfinite(low).all() else None, [item.mesh for item in items])
+                sun is not None, sun, [item.mesh for item in items])
 
     def _prepare(self,scene,shadows):
         # Only immutable Studio geometry gets a token. Any moving pose,
@@ -725,11 +727,11 @@ class Renderer:
             if self._stays and hasattr(x, "records") and not x.casts_shadow:
                 starts[i], ends[i] = self._cut(_seen(x, views[0], plane, (y, views[1])), x, y)
         first, last = copy(first), copy(last)
-        # The closing pose opens the next frame. Keep even the copies hidden here.
-        if motion: first, last = copy(first), copy(last)
         first.objects, last.objects = starts, ends
-        head, tail = self._place(first, shadows), self._place(last, False)
         self._geometry_key = self._packed = None
+        head = self._place(first, shadows)
+        if motion and all(x is y for x,y in zip(starts,ends)): return head
+        tail = self._place(last, False)
         if motion and np.array_equal(head[1],tail[1]) and np.array_equal(head[0],tail[0]):
             return head
         return (*head, tail[0], tail[1], tail[5])
@@ -774,7 +776,8 @@ class Renderer:
         records, handles, casts, shaded, sun, _, *closing = geometry
         if not i:
             self._sunlit, self._parts = None, 0
-        if sun and not self._parts:
+        if total==1: self._parts = 1
+        elif sun and not self._parts:
             # Draw the shadows again and again through the exposure, each time from another
             # point of the sun and another moment, as often as the size of the scene allows.
             near = sun.fit(scene, eye, camera.target, camera.fov, self.width/self.height, self._shadow)[2]

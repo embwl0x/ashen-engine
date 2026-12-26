@@ -16,19 +16,29 @@ For an engine improvement pass, choose the first open item in scope or a documen
 
 ## Verified in the Mac engine
 
-- [ ] **[Light on surfaces](examples/lamplight.py).** Reviewed ten pairs at 1600 × 900 and 1,800 frames on sheets at 640 × 360. Frame 90 matched a separate still before encoding in all ten, including the windows and portrait. The 30-frame neon street used 33 Python builds and 30 camera draws. Draft PNGs of start, glass, shallows, keyfall and halo at .3 s matched byte for byte on each of Metal and macOS OpenGL. OpenGL warned about an unloadable texture. Native Linux unchecked. Lamp shadows meet the walker's feet. Rock seams, mottled pavement, sparkling glints and jagged edges remain. Shutter samples reuse the visible picture and can miss newly uncovered surfaces. A moving object can still cost a full relight. Water has its own camera pass.
+- [ ] **[Light on surfaces](examples/lamplight.py).** Metal Film samples the lamp over its area and gathers light by depth and normal for each visible surface at an edge. At 100%, the red and black neck speckle and the cheek outline cleared. Car glass and the rims of the table and mug are cleaner. Hair tips, sun shadows, pavement, road glints and seams in rock still break up. Lit windows differ on the wet street. Moving solids can keep paths clear of their height range. New meshes or daylight can still cost a full relight. The shutter can miss newly uncovered surfaces.
 
-M5 Max at native 1080p60 Film, before → after in ms/frame. GPU passes give the faster whole frame at .12 or .14 s after a .10 s draw. Four draws before and one after. World includes acceleration work, camera includes sun and gloss, gather includes air and finish includes the shutter. Splitting Metal command buffers adds overhead. The separate wall column includes startup and encoding for 12 frames, best of three alternating pairs on the shared machine. No wall time met 45 ms or halved.
+At 1600 × 900 and 1.5 s, mean / peak absolute RGB channel error out of 255 against 64 full Film draws. Metal has no High preset. The first three use four coverage samples and the reference uses one. Draft PNGs of start, glass, shallows and keyfall at .3 s matched both earlier versions byte for byte. The portrait repeated exactly, as did a moving tabletop at .6 s drawn alone and after two earlier frames. Stopped a macOS OpenGL lamp preview after software fallback. Native Linux unchecked.
 
-| Scene | World | Sun maps | Mirror | Camera | Light | Gather | Finish | GPU total | Wall |
-|---|---:|---:|---:|---:|---:|---:|---:|---:|---:|
-| Dry street | 12.09 → 3.85 | 3.64 → 1.08 | 0.00 → 0.00 | 13.12 → 2.97 | 29.17 → 9.09 | 1.38 → 0.61 | 0.46 → 0.55 | 59.85 → 18.14 | 411.5 → 373.4 |
-| Wet street | 18.70 → 4.03 | 33.13 → 1.37 | 54.67 → 9.02 | 51.98 → 10.16 | 26.74 → 8.65 | 1.90 → 0.56 | 0.42 → 0.50 | 187.53 → 34.28 | 430.3 → 389.3 |
-| Valley | 1.38 → 1.32 | 49.52 → 4.04 | 48.26 → 6.32 | 59.58 → 12.74 | 4.57 → 1.33 | 1.31 → 0.45 | 0.46 → 0.45 | 165.10 → 26.65 | 247.4 → 228.7 |
-| Fjord | 0.00 → 0.00 | 37.53 → 0.71 | 94.58 → 15.85 | 137.37 → 29.17 | 7.51 → 0.39 | 4.83 → 1.03 | 1.97 → 0.31 | 283.79 → 47.45 | 310.6 → 237.1 |
-| Wood | 1.00 → 1.17 | 34.23 → 1.21 | 0.00 → 0.00 | 52.53 → 8.13 | 6.23 → 1.90 | 1.12 → 0.43 | 0.38 → 0.43 | 95.49 → 13.26 | 181.4 → 162.0 |
-| Face | 26.86 → 22.41 | 11.20 → 7.05 | 0.00 → 0.00 | 26.10 → 11.96 | 1.77 → 0.60 | 1.93 → 0.79 | 1.98 → 0.54 | 69.84 → 43.36 | 350.6 → 361.1 |
-| Crowd of 400 | 26.74 → 3.43 | 17.72 → 0.74 | 0.00 → 0.00 | 31.01 → 3.79 | 1.58 → 0.13 | 1.32 → 0.25 | 2.50 → 0.31 | 80.87 → 8.64 | 295.4 → 227.8 |
+| Scene | Four draws | One draw before | One draw now |
+|---|---:|---:|---:|
+| Portrait | 0.812 / 163 | 1.687 / 166 | 1.328 / 163 |
+| Table | 1.018 / 139 | 1.773 / 167 | 1.587 / 171 |
+| Wet street | 1.189 / 211 | 9.167 / 228 | 9.094 / 228 |
+| Wet street from frame zero | 0.856 / 211 | 1.954 / 194 | 1.792 / 194 |
+| Cave | 0.746 / 159 | 1.445 / 182 | 1.219 / 156 |
+| Fjord | 0.633 / 149 | 0.783 / 142 | 0.746 / 143 |
+| Room | 0.875 / 133 | 1.519 / 164 | 1.459 / 142 |
+
+The first eye sets the cut of the buildings. Drawing the old street and its reference at `--at 0,1.5` gives them the same starting eye as the one-draw route survey and restores the same shop windows.
+
+M5 Max, native 1080p60 Film with H.264. Best of three alternating pairs at each length, in seconds including setup and writing the movie. The last two columns fit setup plus a cost per frame to the two new times. Contention makes the fit uncertain. Separate timed runs took 2.64–4.08 s through first submission, so a warm start under two seconds remains open.
+
+| Scene | 60 frames before → now | 120 frames before → now | Setup s | ms/frame |
+|---|---:|---:|---:|---:|
+| Dry street | 5.555 → 2.453 | 5.735 → 4.377 | 0.529 | 32.07 |
+| Wood | 2.247 → 2.288 | 2.894 → 3.003 | 1.573 | 11.92 |
+| Face | 3.686 → 3.359 | 6.100 → 4.274 | 2.444 | 15.25 |
 
 - [ ] **[Hillside](examples/hillside.py).** Compared the hill in rain and after sixty years empty, four doorsteps and three new settlements at 1600 × 900. Looked at a block on the shore, in snow and from 300 m over a valley. Reviewed all 144 frames of the climb to 1 km on sheets. The six seconds of native 1600 × 900 Film at 24 fps with one sample took 11.264 s including encoding. Start, Glass, Shallows and Keyfall matched their earlier draft PNGs byte for byte. Retaining stone repeats and a traffic grid still leaves square corners. Three alternating one-second wet streets at native 1080p60 Film gave best times of 9.121 s before and 8.362 s after. The macOS OpenGL compiler fell back to software and stalled before drawing the street. Native Linux unchecked.
 

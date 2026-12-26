@@ -168,7 +168,7 @@ MCP uses `ashen_inspect` with `{"take":"TAKE","spot":[0.68,0.45],"at":0.5}` and 
 | `--gi-samples` | `gi_samples` | 1 to 64 diffuse rays with `gi` only |
 | `--scale` | `scale` | `native`, `quality` (75%), `performance` (50%) |
 | `--exposure` | `exposure` | −6 to +6 stops |
-| `--samples` | `samples` | 1, 2 or 4 multisamples. 4 by default, and 1 above 8 subframes, which smooth the edges themselves |
+| `--samples` | `samples` | 1, 2 or 4 samples along edges. Defaults to 4, or 1 at draft size or above 8 subframes. |
 | `--dry-run` | `dry_run` | Set to true for a plan on preview, board or render, to [check a shot without a picture](#check-a-shot-without-a-picture), or to check an edit or a reframe without saving it |
 
 Explicit flags override the preset. Adding any of the six Film controls to another preset enables Film finishing while retaining the chosen lighting, scale and codec. MSAA covers triangle edges within a draw. Subframes sample movement. Repeat quality settings on each draw. Scene revisions store the scene independently of render options. A dry run returns a plan without saving a take or revision. Python still executes top-level code, and `build` too for `preview` and `board`. The actual render checks the requested encoder.
@@ -177,7 +177,7 @@ The native renderer requires macOS 13 or later. MetalFX spatial scaling also req
 
 ### Fast motion
 
-Try `--subframes 16` for fast motion. With daylight or lamps, Film on a ray tracing Mac lights one picture per frame. The shutter follows each visible surface using its depth and travel towards the next pose. A fast turn, an object that changes mesh or a background hidden behind it can lose some blur. Use `--samples 4` for fine edges.
+Try `--subframes 16 --samples 4` for fast motion with fine edges. With daylight or lamps, Film on a ray tracing Mac lights one picture per frame. Where surfaces share a pixel, each gets its own light before the colours mix. The shutter follows depth and travel towards the next pose. A fast turn, a change of mesh or a hidden background can lose some blur.
 
 With a custom `MOVE` hook or a shader that drops samples using `clear`, the visible shape changes during the shutter. Each sample gets a full draw. This also applies without surface lighting or with ray modes. Metal can blend poses across those draws. A JSON key, jump, spin or change of geometry can cost a pose per sample. Above eight samples see `posed_per_sample` in the receipt. Very short movements in Python can slip between poses.
 
@@ -527,7 +527,7 @@ A JSON scene lists its lamps by name beside `light`. `position` is required. Ani
 
 A bulb shines all round, `to` makes it a tube and `aim` a spotlight that opens `spread` degrees wide. `show` adds the glowing bulb or tube. Use up to 64 for individual glints and beams.
 
-In Film on a ray tracing Mac, daylight or a lamp gives you bounced light too. The renderer remembers light on small patches of surface. Film samples the camera route through each cut to size them. The sun's shadow and reflections stay sharp. A lone lamp can [flicker](examples/embers.py) without changing the pattern of its light. Moving geometry or a changing sky can make the renderer light the scene again.
+Try `radius=.05` for a small bulb or `.2` for a [soft shadow](examples/lamplight.py). Film on a ray tracing Mac samples the lamp across its face and shares light between nearby patches of the same surface. The camera route sets their size. A lone lamp can [flicker](examples/embers.py) without changing the pattern. Light paths wholly above or below a moving solid can stay. A change of mesh or sky can still cost a full relight.
 
 Give a solid `emission=4` to light what is near it. See [Lanterns](examples/lanterns.py). The renderer estimates its size from the mesh. For a long sign, light its letters separately. With daylight, more than 64 lamps share this diffuse pass. Small patches of colour can look grainy.
 
