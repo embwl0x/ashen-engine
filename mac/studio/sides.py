@@ -14,11 +14,12 @@ import numpy as np
 from PIL import Image, ImageDraw, ImageOps
 
 from . import around, touch
-from .around import MOST, POOL, WORDS, Around, Limb, side_of, tip_of, turned
+from .around import MOST, WORDS, Around, Limb, side_of, tip_of, turned
 from .models import HERE, INSIDE, moved
 from .pictures import opened
 from .schema import Problem
 from .shared import font, local, put, said, slug, whole
+from .threads import together
 
 VERSION = 15                                     # a figure made by an older one is made again
 KINDS = (".png", ".jpg", ".jpeg", ".webp")
@@ -116,7 +117,7 @@ def load(here, reading, tell=lambda *a: None):
     if file.is_file():
         with np.load(file) as z:
             if str(z["key"]) == code: return kept(here, z, reading)
-    names = sorted(reading["around"]); some = dict(zip(names, POOL.map(lambda n: around.Picture(here/"around"/n, reading["around"][n]), names)))
+    names = sorted(reading["around"]); some = dict(zip(names, together(lambda n: around.Picture(here/"around"/n, reading["around"][n]), names)))
     for n, q in some.items():
         if (c := touch.camera(here, n)): q.over, q.side, q.tip = c, float(c["side"]), float(c["tip"])
     empty = [n for n, q in some.items() if q.empty]
@@ -126,7 +127,7 @@ def load(here, reading, tell=lambda *a: None):
     if not any(q.found.get("people") or q.found.get("faces") for q in some.values()) and np.median([q["shape"] for q in out["differ"].values()]) > .07:      # of what the pictures show, this much is missing from the solid they make together
         raise Problem("picture", f"There is no person in these pictures, and they do not fit together as one character or thing seen from all round. Use pictures of the same thing, as upright and as large in every one. Put right a side that was read wrong with set, such as {json.dumps({min(names): round(reading['around'][min(names)])})}, with null to leave one out. For a video of these pictures run ./run.sh agent film FOLDER")
     file.unlink(missing_ok=True); [old.unlink() for old in here.glob("coat-*.png")]      # the file that names them goes first and comes last, so half a coat never counts
-    list(POOL.map(lambda i: put(here/f"coat-{i:02d}.png", Image.fromarray(coats[i]), compress_level=1), range(len(coats)))); limbs = [dict(name=l.name, on=l.on, joints=l.joints.tolist(), radii=l.radii.tolist()) for l in out["limbs"]]
+    together(lambda i: put(here/f"coat-{i:02d}.png", Image.fromarray(coats[i]), compress_level=1), range(len(coats))); limbs = [dict(name=l.name, on=l.on, joints=l.joints.tolist(), radii=l.radii.tolist()) for l in out["limbs"]]
     seen = [dict(name=n, side=out["differ"][n].pop("side"), close=bool(some[n].close), differ=out["differ"][n], **({"above": True} if some[n].tip or some[n].over else {})) for n in order]
     chin = float(out["face"][:, 2].min()) if len(out["face"]) else np.nan
     with whole(file) as new: np.savez(new, key=code, chin=chin, limbs=json.dumps(limbs), pictures=json.dumps(seen), bind=figure.bind, **{k: out[k] for k in ("p", "n", "f", "colour", "seen", "start", "even", "rings", "skin", "piece")})
@@ -136,7 +137,7 @@ def load(here, reading, tell=lambda *a: None):
 
 def kept(here, z, reading):
     out = {k: z[k] for k in ("p", "n", "f", "colour", "seen", "start", "even", "rings", "piece")}; out["skin"] = int(z["skin"]); out["limbs"] = [Limb(q["name"], dict(on=q["on"]), np.array(q["joints"]), np.array(q["radii"])) for q in json.loads(str(z["limbs"]))]
-    figure = Around(dict(out=out, coats=list(POOL.map(lambda p: np.asarray(Image.open(p)), sorted(here.glob("coat-*.png")))), bind=z["bind"], bare=any(re.search(r"bare|no.?arms", q["name"], re.I) for q in json.loads(str(z["pictures"])))), reading.get("height", 1.7)); figure.pictures = json.loads(str(z["pictures"])); chin = float(z["chin"]) if "chin" in z else np.nan; figure.chin = chin if chin == chin else None; return figure
+    figure = Around(dict(out=out, coats=together(lambda p: np.asarray(Image.open(p)), sorted(here.glob("coat-*.png"))), bind=z["bind"], bare=any(re.search(r"bare|no.?arms", q["name"], re.I) for q in json.loads(str(z["pictures"])))), reading.get("height", 1.7)); figure.pictures = json.loads(str(z["pictures"])); chin = float(z["chin"]) if "chin" in z else np.nan; figure.chin = chin if chin == chin else None; return figure
 
 
 def gaps(pictures, close):
@@ -203,7 +204,7 @@ def advance(source, change=None, height=None, way="cli", ask=None, tell=lambda *
             try: im = opened(p).convert("RGBA")
             except Exception: raise Problem("picture", f"{p.name} is damaged, or not a picture Ashen can read. Put a PNG, JPEG or WebP in its place, or take it out of the folder") from None
             im = Image.alpha_composite(Image.new("RGBA", im.size, "black"), im).convert("RGB"); im.thumbnail((2048, 2048), Image.LANCZOS); put(to, im, quality=96, subsampling=0)
-        list(POOL.map(bring_in, names)); reading = {"from": str(path.resolve()), "height": (reading or {}).get("height", 1.7), "around": {n: old.get(n, sided(here, n)) for n in names if n not in out}, "without": out}
+        together(bring_in, names); reading = {"from": str(path.resolve()), "height": (reading or {}).get("height", 1.7), "around": {n: old.get(n, sided(here, n)) for n in names if n not in out}, "without": out}
     if height: reading["height"] = height
     for n, q in (change or {}).items():
         match = [k for k in [*reading["around"], *reading["without"]] if n in (k, Path(k).stem) or Path(n).stem == Path(k).stem]

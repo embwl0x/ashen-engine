@@ -8,6 +8,8 @@ import numpy as np
 from scipy.optimize import least_squares
 from scipy.spatial.transform import Rotation
 
+from .threads import together
+
 MIRROR = np.array([-1., 1, 1])
 
 
@@ -87,7 +89,6 @@ class Warp:
 
     def moved(self, p, n=None, chunk=30000):
         """Points after the change, and their normals when given."""
-        from concurrent.futures import ThreadPoolExecutor
         c, w, k = self.plain(); c32, k2 = (c/w[:, None]).astype("f4"), 1/w**2
         heavy = k.astype("f4"), (k[:, :, None]*(c*k2[:, None])[:, None]).reshape(-1, 9).astype("f4"), (k*k2[:, None]).astype("f4")
         even = np.ptp(w) == 0
@@ -104,8 +105,7 @@ class Warp:
             J = np.eye(3, dtype="f4")+2*((f @ heavy[1]).reshape(-1, 3, 3)-(f @ heavy[2])[:, :, None]*q[:, None])
             m = np.stack([np.cross(J[:, :, (i+1) % 3], J[:, :, (i+2) % 3]) for i in range(3)], -1); t = np.einsum("nij,nj->ni", m, n[j])     # cofactors carry normals
             return out, t/np.maximum(np.linalg.norm(t, axis=1, keepdims=True), 1e-12)
-        with ThreadPoolExecutor() as pool:
-            done = list(pool.map(one, np.array_split(np.arange(len(p)), len(p)//chunk+1)))
+        done = together(one, np.array_split(np.arange(len(p)), len(p)//chunk+1))
         return np.concatenate([d[0] for d in done]), None if n is None else np.concatenate([d[1] for d in done])
 
     def __call__(self, p):

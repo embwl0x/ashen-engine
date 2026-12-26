@@ -8,6 +8,8 @@ import numpy as np
 from scipy.optimize import least_squares
 from scipy.spatial.transform import Rotation
 
+from .threads import batches, together
+
 MIRROR = np.array([-1., 1, 1])
 
 
@@ -152,14 +154,6 @@ def solve(pictures, skin, wide, twin=True, stiff=.5, rounds=16, tell=False, deep
     return shape, views, signs
 
 
-def shared(work, items):
-    """Do a thing for every item, on all cores."""
-    from concurrent.futures import ThreadPoolExecutor
-    items = list(items)
-    if len(items) < 2: return [work(i) for i in items]
-    with ThreadPoolExecutor() as pool: return list(pool.map(work, items))
-
-
 class Mover:
     """Everything that moves what is already there: the change of shape a picture asked for, then the pushes."""
 
@@ -169,7 +163,7 @@ class Mover:
 
     def __call__(self, p):
         p = np.asarray(p); many = p.ndim == 2 and len(p) > 60000
-        if many: return np.concatenate(shared(self, (p[i:i+30000] for i in range(0, len(p), 30000))))
+        if many: return np.concatenate(together(lambda s: self(p[s]), batches(len(p))))
         for q in self.steps: p = q(p)
         return np.asarray(p, float).reshape(-1, 3)
 
@@ -180,22 +174,20 @@ class Mover:
 
     def many(self, p, run=None, step=.25):
         """For millions of points: worked out on a grid, then read from it. With `run`, also where each direction goes."""
-        from concurrent.futures import ThreadPoolExecutor
         lo = p.min(0)-2*step; n = np.ceil((p.max(0)+2*step-lo)/step).astype(int)+1; axes = [lo[k]+step*np.arange(n[k]) for k in range(3)]
         plane = lambda x: (lambda g: (self(g)-g).astype("f4"))(np.stack(np.meshgrid([x], axes[1], axes[2], indexing="ij"), -1).reshape(-1, 3))
-        with ThreadPoolExecutor() as pool:
-            G = np.stack(list(pool.map(plane, axes[0]))).reshape(-1, 3); dy, dx = n[2], n[1]*n[2]
-            def read(q):
-                v = (q-lo.astype("f4"))/np.float32(step); i = v.astype("i4"); f = v-i; g = 1-f; k = i[:, 0]*dx+i[:, 1]*dy+i[:, 2]; out = 0
-                for a, wa in ((0, g[:, 0]), (dx, f[:, 0])):
-                    for b, wb in ((0, g[:, 1]), (dy, f[:, 1])):
-                        w = wa*wb; out = out+G[k+a+b]*(w*g[:, 2])[:, None]+G[k+a+b+1]*(w*f[:, 2])[:, None]
-                return out
-            def one(s):
-                q = p[s].astype("f4"); a = q+read(q)
-                if run is None: return a, None
-                t = run[s]; b = q+t*np.float32(.05); b = b+read(b)-a; return a, b/np.maximum(np.linalg.norm(b, axis=1, keepdims=True), 1e-9)
-            done = list(pool.map(one, [slice(i, i+200000) for i in range(0, len(p), 200000)]))
+        G = np.stack(together(plane, axes[0])).reshape(-1, 3); dy, dx = n[2], n[1]*n[2]
+        def read(q):
+            v = (q-lo.astype("f4"))/np.float32(step); i = v.astype("i4"); f = v-i; g = 1-f; k = i[:, 0]*dx+i[:, 1]*dy+i[:, 2]; out = 0
+            for a, wa in ((0, g[:, 0]), (dx, f[:, 0])):
+                for b, wb in ((0, g[:, 1]), (dy, f[:, 1])):
+                    w = wa*wb; out = out+G[k+a+b]*(w*g[:, 2])[:, None]+G[k+a+b+1]*(w*f[:, 2])[:, None]
+            return out
+        def one(s):
+            q = p[s].astype("f4"); a = q+read(q)
+            if run is None: return a, None
+            t = run[s]; b = q+t*np.float32(.05); b = b+read(b)-a; return a, b/np.maximum(np.linalg.norm(b, axis=1, keepdims=True), 1e-9)
+        done = together(one, batches(len(p)))
         return np.concatenate([d[0] for d in done]), None if run is None else np.concatenate([d[1] for d in done])
 
 
@@ -450,8 +442,8 @@ class Girth:
     def named(self, g): return {n: [round(float(v)+1, 3) for v in g[self.first[n]:self.first[n]+k]] for n, k in GIRTHS.items()}
     def __call__(self, p, bind, sizes):
         p = np.asarray(p); g = self.spread(sizes); out = p.copy()
-        def some(i): out[i:i+50000] += np.einsum("nkj,k->nj", self.rows(p[i:i+50000].astype(float), bind[i:i+50000]), g).astype(p.dtype)
-        shared(some, range(0, len(p), 50000)); return out
+        def some(s): out[s] += np.einsum("nkj,k->nj", self.rows(p[s].astype(float), bind[s]), g).astype(p.dtype)
+        together(some, batches(len(p))); return out
 
 
 def flesh(points, normals, bind, girth, shots, tall, rounds=8, tell=False):

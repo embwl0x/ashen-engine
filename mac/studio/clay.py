@@ -363,7 +363,9 @@ def pieces(raw):
 
 def edge_loops(t):
     """The open edges of a mesh, each as a ring of vertices."""
-    e = np.concatenate((t[:, [0, 1]], t[:, [1, 2]], t[:, [2, 0]])); n = int(t.max())+1; one = e[~np.isin(e[:, 0]*n+e[:, 1], e[:, 1]*n+e[:, 0])]; after = dict(one.tolist()); out = []
+    e = np.concatenate((t[:, [0, 1]], t[:, [1, 2]], t[:, [2, 0]])); n = int(t.max())+1; there, back = (np.sort(q) for q in (e[:, 0]*n+e[:, 1], e[:, 1]*n+e[:, 0]))
+    q = np.sort(np.concatenate((2*there, 2*back+1)), kind="stable"); q = q[np.r_[True, q[1:] != q[:-1]]]; k = q >> 1; alone = k[(q & 1 == 0) & np.r_[k[1:] != k[:-1], True]]      # each way an edge is gone, and each way back that is there. A way without one lies on the rim
+    rim = np.zeros(n, bool); rim[alone//n] = True; some = e[rim[e[:, 0]]]; after = dict(some[np.isin(some[:, 0]*n+some[:, 1], alone)].tolist()); out = []
     while after:
         a, b = after.popitem(); ring = [a]
         while b != a and b in after: ring.append(b); b = after.pop(b)
