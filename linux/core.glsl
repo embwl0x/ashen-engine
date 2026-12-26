@@ -1051,7 +1051,7 @@ void citySurface(vec3 n, vec3 v, inout vec3 base, inout vec3 aglow, inout float 
     base = vAlbedo;
     if (part == 2) {
         // A room behind glass brings its own light, worked out where it was built.
-        aglow = base*vFinish.x*vec3((ivec3(round(vFinish.y))>>ivec3(0,5,10))&31)*view.world.w/31.0;
+        aglow = base*vFinish.x*vec3((ivec3(round(vFinish.y))>>ivec3(0,5,10))&31)*(view.world.w*(.27+.73*night)/31.0);
         crease = 0.0; rough = .7;
         return;
     }

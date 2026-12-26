@@ -16,6 +16,7 @@ from .sculpt import norm, pigment
 
 UNIT = np.array([[x,y,z] for z in (0,1) for x,y in ((-.5,-.5),(.5,-.5),(.5,.5),(-.5,.5))])
 SIDES = np.array([[0,1,5,4],[1,2,6,5],[2,3,7,6],[3,0,4,7],[4,5,6,7],[3,2,1,0]])
+PLAIN = [["chair","floor",2],["picture","wall",2],["lamp","counter",1]]   # a room where nothing says what is sold
 SEEN = .1                                               # metres a pixel, beyond which a window is only bright
 tint = lru_cache(maxsize=512)(pigment)
 
@@ -198,8 +199,8 @@ class Run:
     def laid(self):
         """Every way of laying out in this room, once: the row, where it stands and what lies on it."""
         from .urban import row
-        goods = [list(q)+[None]*(3-len(q)) for q in self.t["goods"]]
-        if goods and goods[0][1] in ("shelf","table","counter","wall"): goods.insert(0,[goods[0][0],"window",None])
+        goods = [list(q)+[None]*(3-len(q)) for q in self.t["goods"] or PLAIN]
+        if goods[0][1] in ("shelf","table","counter","wall"): goods.insert(0,[goods[0][0],"window",None])
         book = {}
         for what,how,many in goods: book.setdefault(json.dumps(how),[]).append((what,many))
         for how,wares in book.items():
@@ -362,6 +363,20 @@ def panes(rents,counts):
         ink[at],tone[at] = np.array(tint(t["walls"]))*.8,glow(t)[1]
         light[at] = np.array([.42,.42,.8,.8])*(.85*t["bright"] if t["lit"] else .03)
     return ink,light,tone
+
+
+def shine(rents,p,lengths,counts,low,h):
+    """The lamps of a town's light for each shop that is open: one tube along its windows, as strong as they are wide."""
+    from .scene import glow as lamp
+    out = []
+    for _,i,j,k,t in rents:
+        if not t["lit"]: continue
+        a,c = p[i],p[(i+1)%len(p)]
+        u,bay = (c-a)/lengths[i],lengths[i]/counts[i]
+        # Just before the glass, under the head of the window, which keeps it off the wall above.
+        a,c = (np.array([*(a+u*x-np.array([u[1],-u[0]])*.3),low+h*.62]) for x in (j*bay+.4,k*bay-.4))
+        out.append(lamp(a,t["light"],8*(k-j)*t["bright"],.12,to=c))
+    return out
 
 
 def rooms(b,rents,p,lengths,counts,low,h,deep,inner,seed,pixel,seen):
