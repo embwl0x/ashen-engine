@@ -301,7 +301,7 @@ Choose `park`, `square` for paving, `empty` for bare ground, `houses`, `offices`
 
 In [Aurora Drive](examples/aurora-drive.json) a `building` rises on the empty block. It takes `build`, `break`, groups and copies. Give height, width and depth in metres or leave them to the style. Add a sign with [text](#letters-and-pictures). Drive a `car` with [along](#ways-to-move) on its position. Its lane stays clear for the shot. Choose kind car, taxi, van or bus. Both shapes take their own `color`.
 
-Set `traffic` and `people` from 0 to 2. Both start at 1. People walk round the blocks and talk at corners. A low or dim sun lights the rooms and shop signs. On Metal, `wet` reflects the street and `snow` leaves tracks in it and snow on the bare branches. The city uses the default fog more sparingly and takes the mirror plane at street level if it is free.
+Set `traffic` and `people` from 0 to 2. Both start at 1 in fair daylight. People walk round the blocks and talk at corners. A low or dim sun lights the rooms and shop signs. On Metal, `wet` reflects the street and `snow` leaves tracks in it and snow on the bare branches. The city uses the default fog more sparingly and takes the mirror plane at street level if it is free.
 
 Give the city its own object outside groups. In JSON one of `town`, `size`, `height`, `traffic`, `people`, `wet`, `snow`, `square` or `blocks` asks for this city. A plain `{"shape":"city"}`, also with `scale` and `count`, stays the two-metre tile of towers it always was. See `agent describe object city` or `agent describe s.city`.
 
@@ -346,7 +346,7 @@ Track `objects.place.town.years` from 5 to 400 on a city named place with `"town
 
 Give a town one `style` or a list to mix. Set `spacing` in metres or `plots` per side. Give `streets` by name in XY or XYZ. Looking along the points, `mill+` is the left bank, `mill-` the right. Use `sides=[1]` for the left alone. Change one plot with `mill+0`. On the traffic grid use `1,1/0`. A click gives the address. `town.plan()` shows the layout.
 
-Without points, use `rows` parallel streets, `radial` spokes, `winding` metres of bend or `terrace` metres of rise per row. Generated streets start at `0`. Give `ground` the name of an earlier terrain or mesh with a single upper surface. The street cuts the ground and sets level footings. Give `extend` in metres past the last plot, `water` as the level of a water surface you added and `edge=["barn",""]` to mix barns and gaps into the ends. At the waterline `shore=["pier","",""]` leaves gaps between jetties. Give your own styles or `[]` to keep the street unchanged. Set `width`, `kerb` in metres, `paving` in hex, `lamps`, `trams` or `canal` to true and `trees` to a plant name or its settings. On named streets and rows, `years=40` weathers the frontage and paving. Try `years=0` for new or `years=-40` for forty years empty. Wear reaches full strength at fifty years. Use `s.cover` on the surrounding ground with the town in `away`.
+Without points, use `rows` parallel streets, `radial` spokes, `winding` metres of bend or `terrace` metres of rise per row. Generated streets start at `0`. Give `ground` the name of an earlier terrain or mesh with a single upper surface. The street cuts the ground and sets level footings. Give `extend` in metres past the last plot, `water` as the level of a water surface you added and `edge=["barn",""]` to mix barns and gaps into the ends. At the waterline `shore=["pier","",""]` leaves gaps between jetties. Give your own styles or `[]` to keep the street unchanged. Set `width`, `kerb` in metres, `paving` in hex, `lamps`, `trams` or `canal` to true and `trees` to a plant name or its settings. On named streets and rows, `years=40` weathers the frontage and paving. Try `years=0` for new or `years=-40` for forty years empty. Negative years also let trees through the road and turn off the lights. Use `s.cover` on the surrounding ground with the town in `away`.
 
 People walk the kerbs. Try `walkers={"who":"winter"}` in the town and `people=0` on the city to empty it. Give the town `flow="cart"`, `flow={"like":"boat","street":"mill","speed":2}` or a list. Use negative speed to reverse, `across` in metres to the left and `gap` for spacing. Traffic sets density. Later streams wait for earlier ones at crossings. Tight queues can still overlap. Add `seats=[[0,-0.24,0.4,180]]` for a rider in local XYZ and degrees. Choose a `who` as for a crowd.
 
@@ -468,6 +468,16 @@ if (tag == 1.f) {
 """
 SURFACE = "if (tag == 1.f) mark = 1.f;"
 ```
+
+### World
+
+Write `"world":"after rain"` in JSON or call `s.world("a rainy night in November")` before building. Try `./run.sh agent describe world` for names and `./run.sh agent describe world storm` to copy a row. Change it with `s.world({"like":"storm","years":-40})` or start with `s.world(hour=17,day=305,wind=(3,1))`.
+
+Give latitude, longitude and tilt in degrees, hour at longitude zero, day of year, temperature in °C and wind in XY metres per second. Give `sky` the name or fields of a [light](#daylight). Rain from 0 to 1 turns to snow at freezing. Set `since` to hours since rain stopped or set `wet` and `snow` yourself. Explicit light, season and city settings win.
+
+Night and rain thin the street. Set `people`, `traffic` or `lights` as multiples, or string up a `garland` of hex colours. Negative years count [years empty](examples/reclaimed.py). Keep one house in repair with `blocks={"1,1/0":{"years":0}}`.
+
+Track `world.hour` like a camera field. In Python give `hour=[[0,12],[3,18]]` or `hour=lambda t: 12+2*t`. Add your own fields and read the result with `s.world()["hour"]`. Metal hooks see `view.climate` (wind X and Y, wet, snow), `view.calendar` (hour, day, temperature, rain) and `view.world` (years, people, latitude, lights).
 
 ### Daylight
 
