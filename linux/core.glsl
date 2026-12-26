@@ -1654,6 +1654,7 @@ void main() {
         vec2 ripple = vec2(.0018 * (w1 + w2 * .44), .0052 * (w1 + w2 * .62)) / (1.0 + .025 * length(eyeVector));
         // Splashes and rings that the mesh itself has bend what is seen in it.
 #if ASHEN_NATURE
+        if (natOcean) ripple = vec2(0.0);
         vec3 up = normalize(natOcean ? n : vNormal);
 #else
         vec3 up = normalize(vNormal);

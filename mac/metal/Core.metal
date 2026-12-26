@@ -4233,7 +4233,11 @@ fragment CoreSurfaceResult coreSurface(CoreVaryings in [[stage_in]],
 #if !ASHEN_PAINT
     if (!unlit && mirrorWeight > .001f) {
         float3 refNormal = facing;
-        if (pool && !ASHEN_CITY) {
+        if (pool && !ASHEN_CITY
+#if ASHEN_NATURE
+            && !natOcean
+#endif
+        ) {
             float t = view.zenithAndTime.w;
             float2 along = float2(px.y,py.y);
             refNormal = normalize(facing+float3(.005f*filteredWave(p.y*5.f+t,along*5.f,coverage),
@@ -4377,6 +4381,9 @@ fragment CoreSurfaceResult coreSurface(CoreVaryings in [[stage_in]],
         float2 uv = in.position.xy / view.viewportAndFlags.xy;
         // Metal camera targets are top-down, including the reflected image.
         float2 ripple = float2(.0018f*(w1+w2*.44f), -.0052f*(w1+w2*.62f))/(1.f+.025f*length(eyeVector));
+#if ASHEN_NATURE
+        if (natOcean) ripple = float2(0.f);
+#endif
         // Splashes and rings that the mesh itself has bend what is seen in it.
         const float3 up = normalize(NAT_UP);
         if (up.z < .99999f) {

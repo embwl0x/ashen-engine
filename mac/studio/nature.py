@@ -25,10 +25,10 @@ VOLUME_BASE = dict(radius=.38, height=3.0, sigma=1.2, heat=0., spread=.28, color
                    flow=(0., 0., 1.6), scatter=.24, wisp=0., hug=0., soot=.36, lip=1., drop=0.,
                    slab=False, power=0., fire_color="#ff8e32")
 VOLUMES = {
-    "campfire": dict(radius=.28, height=2.25, sigma=.54, heat=1.18, spread=.22, color=(.34, .39, .46), flow=(0., 0., 1.75), scatter=.24, soot=.34, power=2.8, fire_color="#ff7820"),
-    "fire":     dict(radius=.48, height=3.50, sigma=1.18, heat=1.28, spread=.28, color=(.22, .24, .28), flow=(0., 0., 2.15), scatter=.24, soot=.36, power=8.5, fire_color="#ff7820"),
-    "inferno":  dict(radius=1.65, height=13.0, sigma=5.20, heat=1.46, spread=.42, color=(.032, .030, .034), flow=(0., 0., 3.20), scatter=.24, soot=.98, power=95., fire_color="#ff721c"),
-    "burning":  dict(radius=1.65, height=13.0, sigma=5.20, heat=1.46, spread=.42, color=(.032, .030, .034), flow=(0., 0., 3.20), scatter=.24, soot=.98, power=95., fire_color="#ff721c"),
+    "campfire": dict(radius=.28, height=2.25, sigma=.36, heat=1.20, spread=.20, color=(.46, .49, .54), flow=(0., 0., 1.85), scatter=.24, soot=.32, power=1.45, fire_color="#ffb25c"),
+    "fire":     dict(radius=.48, height=3.50, sigma=.95, heat=1.28, spread=.26, color=(.26, .28, .32), flow=(0., 0., 2.20), scatter=.24, soot=.36, power=5.5, fire_color="#ffa248"),
+    "inferno":  dict(radius=1.65, height=13.0, sigma=5.20, heat=1.46, spread=.42, color=(.032, .030, .034), flow=(0., 0., 3.20), scatter=.24, soot=.98, power=95., fire_color="#ff7820"),
+    "burning":  dict(radius=1.65, height=13.0, sigma=5.20, heat=1.46, spread=.42, color=(.032, .030, .034), flow=(0., 0., 3.20), scatter=.24, soot=.98, power=95., fire_color="#ff7820"),
     "chimney":  dict(radius=.16, height=6.80, sigma=2.65, heat=0.0, spread=.28, color=(.44, .47, .52), flow=(0., 0., 1.45), scatter=.24),
     "smoke":    dict(radius=.62, height=8.80, sigma=3.90, heat=0.0, spread=.38, color=(.13, .14, .16), flow=(0., 0., 1.75), scatter=.24),
     "steam":    dict(radius=.028, height=.38, sigma=1.35, heat=0.0, spread=.065, color=(.92, .95, 1.0), flow=(0., 0., .38), scatter=.55, wisp=1.0),
@@ -238,7 +238,7 @@ def add_volume(scene, t, kind=None, pos=(0, 0, 0), size=1., *, like=None, radius
         sway = r_base * .07 * np.array([math.sin(5.1 * t + s2), math.cos(6.3 * t + s1), .4 * math.sin(9.1 * t + s3)])
         up = axis / max(float(np.linalg.norm(axis)), 1e-6)
         f_col = row["fire_color"]
-        lamps.append(_glow(pos + up * (.24 * v_height if soot_k > .7 else .36 * v_height) + sway, f_col, emit_power * flick, min(9.5, max(.24, 1.05 * r_base)), air=.22))
+        lamps.append(_glow(pos + up * (.24 * v_height if soot_k > .7 else .24 * v_height) + sway, f_col, emit_power * flick, min(9.5, max(.18, .68 * r_base)), air=.16))
         if soot_k > .7 and len(lamps) < 64:
             lamps.append(_glow(pos + up * (.48 * v_height) + sway * 1.4, f_col, .38 * emit_power * flick, min(9.5, max(.32, 1.15 * r_base)), air=.38))
         scene.lamps = lamps
@@ -498,52 +498,67 @@ def _add_roof_snow_caps(scene, snow_w):
             gl_xy = gl_xy / gl_n
         else:
             gl_xy = np.array([0., 0.])
-        nu, nv = 22, 22
+        nu, nv = 26, 26
         u = np.linspace(-1., 1., nu)
         v = np.linspace(-1., 1., nv)
         uu, vv = np.meshgrid(u, v, indexing="xy")
-        # Smooth rounded pillow profile: swells plump across interior, rolls smoothly over edges, sags at eaves.
+        # Closed solid 3D snow cushion: thick plump dome in center, soft rounded rim, heavy broken sagging overhang on downslope eave.
         edge = np.maximum(np.abs(uu), np.abs(vv))
-        rad = np.sqrt(np.clip(uu * uu + vv * vv, 0., 2.))
-        # Gently round the rectangle corners and bulge slightly past eaves (+4..6% overhang).
-        over = 1.0 + .055 * np.clip((edge - .65) / .35, 0., 1.) ** 1.4
+        k_snow = min(float(snow_w), 1.4)
+        down_bias = np.clip((uu * gl_xy[0] + vv * gl_xy[1]) * .5 + .5, 0., 1.)
+        # Broken irregular cornice notches & heavy overhang lobes along the eaves (never a uniform straight sheet edge).
+        ang = np.arctan2(vv, uu)
+        break_wave = .65 + .35 * np.sin(ang * 5.0 + 0.7) * np.cos(ang * 3.0 - 0.4)
+        clump_wave = .55 + .25 * np.sin(ang * 9.0 + 1.4) + .20 * np.cos(ang * 13.0 - 0.9)
+        notch = np.clip((break_wave * .7 + clump_wave * .3) - .28, 0., 1.)
+        over_ring = np.clip((edge - .74) / .26, 0., 1.) ** 1.35
+        over = 1.0 + over_ring * (.035 + .075 * down_bias * notch)
         ex = .5 * (lx1 - lx0) * over
         ey = .5 * (ly1 - ly0) * over
         px = .5 * (lx0 + lx1) + uu * ex
         py = .5 * (ly0 + ly1) + vv * ey
-        # Organic multi-harmonic wind drift undulation (zero flat plane!).
-        drift = (.55 + .22 * np.sin(uu * 2.7 + vv * 1.9 + .6) + .14 * np.cos(uu * 4.9 - vv * 3.6 + 1.4)
-                 + .09 * np.sin(uu * 8.1 + vv * 6.3))
-        k_snow = min(float(snow_w), 1.4)
-        # Plump domed snow blanket (~16..24 cm thick), rolling gently down at outer perimeter.
-        rim_t = np.clip((1. - edge) / .24, 0., 1.)
-        dome = np.sqrt(np.clip(rim_t * (2. - rim_t), 0., 1.))
-        down_bias = np.clip((uu * gl_xy[0] + vv * gl_xy[1]) * .5 + .5, 0., 1.)
-        # Soft sagging cornice droop past the roof edges (extra heavy on downslope eave).
-        lip_ring = np.clip((edge - .82) / .18, 0., 1.) ** 1.7
-        scallop = .78 + .22 * np.sin(uu * 7.5 + vv * 6.2 + .9)
-        sag = lip_ring * (.065 + .075 * down_bias) * scallop * k_snow
-        # Thick upper snow body + rounded rolled skirt tucking beneath the top edge.
-        thick = (.16 + .12 * drift + .05 * down_bias) * k_snow * dome - sag
-        # Local Z scale factor so thickness is in real world metres regardless of box scale!
+        # Plump wind-sculpted center crown (24..34 cm thick in middle), softly rounded down to a thick pillowed rim.
+        drift = (.55 + .22 * np.sin(uu * 2.6 + vv * 1.8 + .5) + .14 * np.cos(uu * 4.8 - vv * 3.5 + 1.3)
+                 + .09 * np.sin(uu * 7.9 + vv * 6.1))
+        r_in = np.clip(1.0 - edge, 0., 1.)
+        dome = np.sqrt(np.clip(r_in / .32, 0., 1.)) ** .62
+        center_mound = np.exp(-1.10 * (uu * uu + vv * vv))
+        # Smooth rounded bullnose roll at rim + irregular broken overhang lobes sagging past the downslope eave.
+        rim_roll = np.sqrt(np.clip(1.0 - np.clip((edge - .88) / .12, 0., 1.) ** 2, 0., 1.))
+        sag = (np.clip((edge - .82) / .18, 0., 1.) ** 1.5) * (.040 + .110 * down_bias * (.40 + .90 * notch)) * k_snow
         z_scale = max(float(np.linalg.norm(T[:, 2])), 1e-3)
-        pz = lz1 + (thick / z_scale)
-        pos_grid = np.stack([px, py, pz], axis=-1).reshape(-1, 3).astype("f4")
-        # Build triangle indices for the (nu x nv) pillow grid.
-        idx = np.arange(nu * nv, dtype=np.int32).reshape(nv, nu)
+        pad_thick = (.10 + .16 * center_mound + .09 * drift) * k_snow * (.42 + .58 * dome) * (.38 + .62 * rim_roll)
+        top_thick = pad_thick - sag
+        # Thick closed underside: flush on roof inside, curved softly down into a plump 7..10 cm rounded cushion at the eave.
+        eave_thick = (.055 + .035 * down_bias) * k_snow * (.65 + .35 * rim_roll)
+        bot_thick = np.where(edge > .84, top_thick - eave_thick, np.minimum(-.012, top_thick - .08 * k_snow))
+
+        top_pos = np.stack([px, py, lz1 + top_thick / z_scale], axis=-1).reshape(-1, 3).astype("f4")
+        bot_pos = np.stack([px, py, lz1 + bot_thick / z_scale], axis=-1).reshape(-1, 3).astype("f4")
+        n_v = nu * nv
+        all_pos = np.concatenate([top_pos, bot_pos], axis=0)
+        idx = np.arange(n_v, dtype=np.int32).reshape(nv, nu)
         a, b, c, d = idx[:-1, :-1].ravel(), idx[:-1, 1:].ravel(), idx[1:, 1:].ravel(), idx[1:, :-1].ravel()
-        tris = np.concatenate([np.stack([a, b, c], 1), np.stack([a, c, d], 1)], 0)
-        # Smooth averaged vertex normals (non-indexed Mesh(positions, normals)).
-        e1 = pos_grid[tris[:, 1]] - pos_grid[tris[:, 0]]
-        e2 = pos_grid[tris[:, 2]] - pos_grid[tris[:, 0]]
+        tris_top = np.concatenate([np.stack([a, b, c], 1), np.stack([a, c, d], 1)], 0)
+        tris_bot = np.concatenate([np.stack([a + n_v, c + n_v, b + n_v], 1), np.stack([a + n_v, d + n_v, c + n_v], 1)], 0)
+        # Stitch outer perimeter ring into a closed rounded snow cushion rim.
+        ring = np.concatenate([idx[0, :-1], idx[:-1, -1], idx[-1, :0:-1], idx[:0:-1, 0]])
+        ring_next = np.roll(ring, -1)
+        tris_rim = np.concatenate([
+            np.stack([ring, ring_next, ring_next + n_v], 1),
+            np.stack([ring, ring_next + n_v, ring + n_v], 1),
+        ], 0)
+        tris = np.concatenate([tris_top, tris_bot, tris_rim], 0)
+        e1 = all_pos[tris[:, 1]] - all_pos[tris[:, 0]]
+        e2 = all_pos[tris[:, 2]] - all_pos[tris[:, 0]]
         fn = np.cross(e1, e2)
-        vn = np.zeros_like(pos_grid)
+        vn = np.zeros_like(all_pos)
         for k in range(3):
             np.add.at(vn, tris[:, k], fn)
         vn /= np.maximum(np.linalg.norm(vn, axis=1, keepdims=True), 1e-6)
         flat = tris.ravel()
-        cap_mesh = Mesh(pos_grid[flat], vn[flat].astype("f4"))
-        cap_surf = _surface("#dce6f4", roughness=.68)
+        cap_mesh = Mesh(all_pos[flat], vn[flat].astype("f4"))
+        cap_surf = _surface("#dce6f4", roughness=.72)
         cap_inst = Instance(cap_mesh, cap_surf, np.asarray(obj.position, float).copy(), T.copy(), True)
         cap_inst._nature_tag = "snowcap"
         added.append(cap_inst)
