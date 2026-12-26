@@ -481,7 +481,10 @@ def ask(question, most=4):
     if question=="verb" or question.startswith("verb "):
         from .act import VERBS, PACE, read
         from .schema import DEED, SITES
-        if question!="verb": return dict(row=read(question[5:]))
+        if question!="verb":
+            notice = {}
+            row = read(question[5:],notice=notice)
+            return dict(row=row,read_as=notice) if notice else dict(row=row)
         return dict(schema=DEED,sites=SITES,rows=VERBS,pace=PACE,python='s.person(do=["sit on the stool","drink from the cup"])')
     if question=="goal":
         from .schema import INTENT

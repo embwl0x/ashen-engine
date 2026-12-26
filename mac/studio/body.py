@@ -446,7 +446,7 @@ def skeleton(b,u,walk,turn,grip,aim,rows,ground,track,adjust=None):
         legs.append((suffix,s,hip,knee,heel,F,pitch-toe,delta,a,c,room))
     dz = legs[0][-1]
     for leg in legs[1:]: dz = soft_min(dz,leg[-1],.025)
-    if seat or get("drop") or dance: dz = min(0,dz)
+    if seat or get("drop") or dance or get("_air"): dz = min(0,dz)
     shift[2] += dz
     R["Root"] = world
     lap = {}
@@ -473,7 +473,7 @@ def skeleton(b,u,walk,turn,grip,aim,rows,ground,track,adjust=None):
     if bind:=rows[0][1].get("_bind"):
         head = base+chest@(j["neck_01"]-last)
         face = chest@R["neck_01"]
-        head += face@(j["head"]-j["neck_01"]+np.array([0,.016,.04])*scale/1.75)
+        head += face@(j["head"]-j["neck_01"]+rows[0][1]["_eyes"])
         bind(origin+world@head,world@face,world@chest,rows)
     for suffix,s in SIDE:
         collar,arm,elbow,wrist = (j[a+suffix] for a in ("clavicle","upperarm","lowerarm","hand"))

@@ -285,7 +285,7 @@ GOAL = record(dict(like=WORD,route=series(PERSON["properties"]["route"]["items"]
 BEATS = series({**GOAL,"required":["at"]},1)
 INTENT = either("Try describe goal wave. Give a name, a goal or rows at increasing seconds. Hand, foot, seat, gaze and to in metres. Reach from shoulder in arm lengths.",WORD,record({**GOAL["properties"],"beats":BEATS}),BEATS)
 
-CONTACT = dict(join_l=XYZ,join_r=XYZ,**dict.fromkeys("touch grasp sip tilt swing carry lift turns bob offer".split(),{"type":"number"}))
+CONTACT = dict(aside={"type":"number"},join_l=XYZ,join_r=XYZ,**dict.fromkeys("touch grasp sip tilt swing carry lift turns bob offer".split(),{"type":"number"}))
 ROUTE_STEP = either("Give a walk in metres, turn in degrees, wait in seconds or stairs with tread and rise",
                     *(record({key:{"type":"number"}},key) for key in ("walk","turn","wait")),
                     record(dict(stairs={"type":"integer"},rise={"type":"number"},tread={"type":"number"}),"stairs"))
@@ -296,7 +296,7 @@ DEED = record(dict(GOAL["properties"],**CONTACT,gravity={"type":"number","exclus
 PERSON["properties"].update(verbs={"type":"object","additionalProperties":DEED},do=series(either("Try drink from the cup or describe verb",WORD,DEED),1),
                             physique=either("Try athlete or a row from describe body",WORD,PHYSIQUE))
 PERSON["properties"].update(who=PERSON["properties"]["physique"],gravity=DEED["properties"]["gravity"])
-SITES = record(dict(rungs=series(XYZ,1),seat=XYZ,opening=XYZ,hinge=XYZ,hold=XYZ,hold_l=XYZ,hold_r=XYZ,kg={"type":"number"},radius=METRES,rim=METRES))
+SITES = record(dict(rungs=series(XYZ,1),seat=XYZ,opening=XYZ,hinge=XYZ,hold=XYZ,hold_l=XYZ,hold_r=XYZ,kg={"type":"number","minimum":0},radius=METRES,rim=METRES))
 SITES["additionalProperties"] = XYZ
 
 XY = array(number(-10000,10000),2,2)
@@ -387,6 +387,8 @@ FOLK = dict(wish=either("Try boy of 7 or {like:woman,jaw:1}. See describe wish."
     color=DYE,trousers=DYE,accent=DYE,gloves=HEX,wind=array(CM,2,2),ranks={"type":"boolean"},do=ACT,
     pose={"anyOf":[POSE,several(record(dict(at=number(0,3600),pose=POSE,hold=CM,heading=CM),"at","pose"))],"description":"Joint turns or repeating keys with at and pose."},
     carry=several(GARMENT),wear={"anyOf":[*GARMENT["anyOf"],several(GARMENT)],"description":"One pattern or a list, inside first."})
+PERSON["properties"]["wear"] = FOLK["wear"]
+DEED["properties"]["feel"] = FEEL
 ROW = {"anyOf":[WORD,SEED,record(FOLK)],"description":"Name, street number or person fields."}
 PERSON["properties"]["head"] = either("A measured head. Try 45 or {like:45,wish:{jaw:2}}.",SEED,
     record({k:FOLK[k] for k in ("like","seed","age","weight","male","skin","hair","face","wish","blend","spread","tolerance","shift")}))

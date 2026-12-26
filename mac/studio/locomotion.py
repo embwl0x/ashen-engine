@@ -312,7 +312,7 @@ def balance(dt,gravity,height,lever,hip,support,load,reserve,free):
     torque = lever*(y-(acc@centre).multiply(.35*z/gravity))
     anchor = np.asarray(free)[:,None]
     costs = [(pressure, support-load, 6*anchor),
-             (torque, -load, 1.), (centre, support-load, 1.3/reserve),
+             (torque, -load, 1.), (centre, support-load, 1.3*anchor/reserve),
              (x, hip, 1.4+14*(1-anchor)),(y, 0, .42),
              (acc@x,0,.022/reserve),(acc@y,0,.012/reserve)]
     A = vstack([a.multiply(w) for a,_,w in costs],format="csr")
