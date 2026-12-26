@@ -393,7 +393,7 @@ class Shot:
         self.models = {}
         self.places = {}
         self.cities,self.cars,self.crowds = {},{},{}
-        self.routes = {}
+        self.routes,self.deeds = {},[]
         self.triangles = 0
         cache, cost = {}, {}
         for key, item in data["objects"].items():
@@ -407,6 +407,7 @@ class Shot:
                 mesh = self.meshes[key] = plant(**{k:item[k] for k in (*PLANT,"height","seed") if k in item and k!="age"})
                 self.triangles += triangle_count(mesh)
             elif "do" in item.get("person",{}):
+                self.deeds.append(key)
                 self.meshes[key] = None
             elif item["shape"] == "person":
                 from .person import Person, figure_triangles
@@ -698,8 +699,8 @@ class Shot:
                     if mesh.land: self.meshes[town["ground"]] = mesh.land
         shaped, modeled, shown, groups = {}, {}, {}, []
         actors,props = {},{}
-        for name,entry in p["objects"].items():
-            if "do" not in entry.get("person",{}): continue
+        for name in self.deeds:
+            entry = p["objects"][name]
             from .act import perform
             from types import SimpleNamespace
             if not props:
@@ -817,7 +818,7 @@ class Shot:
                 instance.joints = {k:instance.transform @ v+instance.position for k,v in places.items()}
             if item["shape"] == "sculpture" and len(parts) > 1:
                 instance.whole = np.concatenate([m.positions if hasattr(m,"rest") else m.positions[::max(1,len(m.positions)//2000)] for m in parts.values()]) @ instance.transform.T+instance.position
-            if key in props:
+            if getattr(props.get(key),"moved",False):
                 instance.position,instance.transform = props[key].position,props[key].transform
             if key in actors:
                 instance.material,instance.position,instance.transform = Surface(),np.zeros(3),np.eye(3)

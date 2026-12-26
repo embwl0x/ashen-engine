@@ -247,7 +247,7 @@ def clear(b,p,rows):
                     d = gap(obj,p[tip])
                     x = p[tip[d.argmin()]]
                     grad = norm(gap(obj,x+np.eye(3)*.0001)-gap(obj,x-np.eye(3)*.0001))
-                    p[hand] -= np.minimum(1,2*weight[:,None])*grad*curl*np.clip(d.min()-.0003,0,.01)
+                    p[hand] -= np.minimum(1,2*weight[:,None])*grad*curl*np.clip(d.min()-.0003,-.01,.01)
             obj = row["hold"+suffix]
             d = gap(obj,p[hand])-.0007
             inside = hand[d<0]
