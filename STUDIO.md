@@ -499,7 +499,7 @@ Start with `oak`, `birch`, `fir`, `pine`, `palm`, `willow`, `dead`, `bush`, `fer
 s.plant("willow", height=6, spread=.35, droop=.38, leaf="heart", color="#fa4666", glow=2)
 ```
 
-`height` is metres. For a tree, `trunk` and `spread` are radii in heights, `droop` and `leaf_size` lengths in heights. So a 10 m tree with `trunk=.05` is a metre across at the base. `branching` counts main limbs. Choose `round`, `heart`, `blade`, `needle` or `none` for `leaf`. On Metal, `s.light(wind=(2,1))` stirs the tips. Shadows stay still.
+`height` is metres. For a tree, `trunk` and `spread` are radii in heights, `droop` and `leaf_size` lengths in heights. So a 10 m tree with `trunk=.05` is a metre across at the base. `branching` counts main limbs. Choose `round`, `heart`, `blade`, `needle` or `none` for `leaf`. Round gives an oak lobes and a birch fine teeth. Try `s.light(wind=(2,1))` to move the branches, leaves and their shadows.
 
 For a forest, name the ground `land`. It can be any single solid, including your own mesh.
 
@@ -513,9 +513,11 @@ s.cover(s.plant("fir"), on="land", count=60000, slope=(0,35), height=(2,190), cl
                     "clumps":0.6, "size":[0.7,1.4], "seed":3}}
 ```
 
-`count` is how many sites to try. `slope` is degrees from level, `height` here is world Z, `size` a range of scales. Raise `clumps` toward 1 for more clearings. Copies stand upright. Set `lean` to 1 to follow the slope. Ashen varies turn, size and tint, mixes up to three plants and draws fewer leaves in the distance.
+`count` is how many sites to try. `slope` is degrees from level, `height` here is world Z, `size` a range of scales. Raise `clumps` toward 1 for more clearings. Copies stand upright. Set `lean` to 1 to follow the slope. Ashen varies turn, size and tint, mixes eight forms of each plant and draws fewer leaves in the distance.
 
-Put `cover` on a rock, model, sculpture or whole [group](#copies-and-groups) too. Start with one, without `copies`. Place its feet at local Z zero. Copies in one cover leave room for each other. Separate covers can meet.
+[Walk through birches](examples/birches.json) with `./run.sh agent render birches`. Trees bring fallen leaves, twigs and undergrowth. On a mountain firs favour hollows and grow smaller near the upper height limit. For a meadow try `s.cover(s.plant("grass"), on="land", count=3200)` on a patch about 10 m across.
+
+Put `cover` on a rock, model, sculpture or whole [group](#copies-and-groups) too. Start with one, without `copies`. Place its feet at local Z zero. Copies in one cover leave room at the foot. Crowns can overlap. Separate covers can meet.
 
 Keep close to a path with `near={"path":3}` or clear of a house with `away={"house":2}`. Distances are metres from the box seen from above. A name alone means 5 m for `near` and no extra margin for `away`. Ashen skips ground below the water plane and keeps clear of things called `road`, `roads` or `water`. Run `./run.sh agent describe s.plant,s.cover` for framed shots.
 
