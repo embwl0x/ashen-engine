@@ -1785,19 +1785,19 @@ inline float3 hitLight(CoreMet hit, CoreHit surface, float3 wp, float3 normal, f
         int part = int(round(o.surface[2*surface.corner.x+1].z*128.f))%16;
         float night = cityNight(view);
         if (part==8 || part==9) shine = surface.albedo*(part==8 ? 2.5f : 1.2f)*(.09f+night);
-        if ((part==2 || part==3 || part==15) && abs(normal.z)<.6f) {
+        if ((part==3 || part==15) && abs(normal.z)<.6f) {
             uint3 i = surface.corner;
             float2 uv = hit.triangle_barycentric_coord;
             float3 w = float3(1.f-uv.x-uv.y,uv);
             float u = 1024.f*dot(w,float3(finish.y,coreFinish(o,i.y).y,coreFinish(o,i.z).y));
             float z = dot(w,float3(o.points[i.x].z,o.points[i.y].z,o.points[i.z].z));
-            float2 bay = float2(u,part==2 ? z/4.84f+.115f : (z-5.f)/max(.01f,floor(finish.x)*.01f));
-            if (part==15 || (part==2 && o.surface[2*i.x+1].z>=1.f)) {
+            float2 bay = float2(u,(z-5.f)/max(.01f,floor(finish.x)*.01f));
+            if (part==15) {
                 float t = dot(w,float3(finish.x,coreFinish(o,i.y).x,coreFinish(o,i.z).x));
                 bay = float2(u/1024.f,t-2.f*floor((t+.5f)*.5f));
             }
             float die = cityDie(floor(bay)+round(fract(finish.x)*1031.f)+round(atan2(normal.y,normal.x)*4.f));
-            if (all(abs(fract(bay)-.5f)<float2(.4f,.3f)) && die<(part==2 ? .82f : .31f))
+            if (all(abs(fract(bay)-.5f)<float2(.4f,.3f)) && die<.31f)
                 shine = mix(float3(1,.38f,.12f),float3(.7f,.83f,1),fract(die*31.7f))*(.05f+.51f*night);
         }
     }
@@ -2786,8 +2786,8 @@ inline void citySurface(CoreVaryings in, constant CoreView &view, float3 n, floa
     }
     float3 side = normalize(float3(-n.y,n.x,0)+1e-6f);
     float u = dot(q,side);
-    bool paneOnly = part==15, storefront = part==2 && in.masonry>=128;
-    if (paneOnly || storefront) {
+    bool paneOnly = part==15;
+    if (paneOnly) {
         seed = cityDie(float2(round(in.finish.x-level),1.f));
         z = level*4.84f;
     }
@@ -2801,23 +2801,21 @@ inline void citySurface(CoreVaryings in, constant CoreView &view, float3 n, floa
     aglow = street*base;
     if (part==10) { base *= .55f+.45f*step(.5f,fract(u*2.7f)); return; }
     if (part==6 || n.z<-.6f) return;
-    bool shop = part==2;
-    float2 size = shop ? float2(3,4.84f) : float2(1.5f,1.8f);
+    float2 size = float2(1.5f,1.8f);
     if (part==3) size = float2(max(.01f,fwidth(u)/max(1e-6f,1024.f*fwidth(in.finish.y))),in.data.z);
-    float2 bay = float2(in.finish.y*1024.f,(z-(shop ? 0.f : 5.f))/size.y);
-    if (paneOnly || storefront) bay = float2(in.finish.y*(storefront ? 2.f : 1.f),level);
+    float2 bay = float2(in.finish.y*1024.f,(z-5.f)/size.y);
+    if (paneOnly) bay = float2(in.finish.y,level);
     float2 id = floor(bay), g = fract(bay)-.5f, w = max(fwidth(bay),1e-4f);
-    float2 opening = shop ? float2(.46f,.29f) : paneOnly ? float2(.478f) : max(in.data.xy,.001f);
-    if (shop) g.y += .115f;
+    float2 opening = paneOnly ? float2(.478f) : max(in.data.xy,.001f);
     float foot = max(w.x,w.y), fine = 1.f-smoothstep(.066f,.23f,foot), blur = smoothstep(.28f,.72f,foot);
     float salt = round(seed*1031.f)+round(atan2(n.y,n.x)*4.f);
     float dice = cityDie(id+salt), shade = fract(dice*57.3f), tone = fract(dice*31.7f);
     float suite = cityDie(float2(floor(id.x/(mirrorGlass ? 5.f : 2.f)),id.y)+salt);
-    float busy = shop ? .82f : .22f+.35f*fract(salt*.318f);
+    float busy = .22f+.35f*fract(salt*.318f);
     float on = step(mix(suite,dice,mirrorGlass ? .41f : .78f),busy*(.55f+.65f*night));
     float3 lamp = mix(float3(1,.32f,.066f),cool,mirrorGlass ? .2f+.44f*fract(salt*.78f)+.35f*tone : tone*tone*.77f);
     float3 ray = float3(dot(-v,side),-v.z,max(dot(v,n),.035f));
-    float2 deep = g+ray.xy*(paneOnly || storefront ? .015f : mirrorGlass ? .075f : .31f)*fine/(size*ray.z);
+    float2 deep = g+ray.xy*(paneOnly ? .015f : mirrorGlass ? .075f : .31f)*fine/(size*ray.z);
     float2 edge = min(w,.45f)*.57f;
     float2 hole = 1.f-smoothstep(opening-edge,opening+edge,abs(g));
     float2 inset = 1.f-smoothstep(opening-edge,opening+edge,abs(deep));
@@ -2831,7 +2829,7 @@ inline void citySurface(CoreVaryings in, constant CoreView &view, float3 n, floa
     float room = 1.f;
     if (fine>0.f) {
         room = mix(1.f,cityRoom(clamp(deep/opening,-1.f,1.f),ray/float3(opening*size,3.f+3.f*dice),dice,shade),fine);
-        pane *= mix(1.f,smoothstep(.01f,.03f,abs(deep.x))*(mirrorGlass || shop ? 1.f : smoothstep(.012f,.034f,abs(deep.y-.04f))),fine);
+        pane *= mix(1.f,smoothstep(.01f,.03f,abs(deep.x))*(mirrorGlass ? 1.f : smoothstep(.012f,.034f,abs(deep.y-.04f))),fine);
         float2 block = float2(u,z)/((facade&4) ? float2(.58f,.22f) : float2(1.55f,.78f));
         block.x += .5f*step(.5f,fract((block.y+.5f)*.5f));
         float2 seam = abs(fract(block)-.5f);
@@ -2847,7 +2845,7 @@ inline void citySurface(CoreVaryings in, constant CoreView &view, float3 n, floa
     }
     float3 wall = base*(mirrorGlass ? .46f : 1.f);
     float3 glass = float3(.012f,.023f,.034f);
-    if (!mirrorGlass && !shop) {
+    if (!mirrorGlass) {
         float2 cloth = deep/opening;
         float blind = step(.65f,shade)*smoothstep(.92f-1.26f*tone,.98f-1.26f*tone,cloth.y);
         float curtain = step(.69f,dice)*smoothstep(.65f,.72f,abs(cloth.x)+.1f*cos(3.f*cloth.y));
@@ -2879,75 +2877,8 @@ inline void citySurface(CoreVaryings in, constant CoreView &view, float3 n, floa
     // Below a pixel keep the light of a group of rooms. No random points to sparkle in motion.
     float3 inside = lamp*room*on*(.085f+1.82f*shade*shade*shade)*pane;
     float3 distant = mix(warm,cool,mirrorGlass ? .52f : .17f)*area*busy*(.11f+.61f*patch);
-    aglow += mix(inside,distant,blur)*(.13f+1.19f*night)*(shop ? 1.72f : 1.f);
-    if (shop && fine>0.f) {
-        float shelf = step(.78f,fract(z*2.8f))*step(z,1.68f);
-        aglow *= 1.f-fine*windows*(.58f*shelf+.52f*coreGrain(float3(u*2.6f,z*3.3f,salt)));
-    }
-    if (shop) {
-        float x = (fract(.5f*bay.x)-.5f)*6.f;
-        float tint = fract(suite*9.37f);
-        float3 enamel = tint<.32f ? float3(.02f,.068f,.074f) : tint<.61f ? float3(.18f,.043f,.023f) :
-                        tint<.84f ? float3(.024f,.031f,.064f) : float3(.36f,.22f,.08f);
-        float offset = x+(suite<.29f ? 1.5f : suite>.72f ? -1.5f : 0.f);
-        if (z<3.54f && abs(offset)<.76f) {
-            float2 door = abs(float2(offset,z-1.57f));
-            float light = step(door.x,.49f)*step(abs(z-1.94f),tint<.5f ? .89f : 1.38f)*step(.048f,abs(z-2.47f));
-            float stile = abs(door.x-.66f);
-            base = mix(enamel,glass,light)*(.46f+.54f*smoothstep(.01f,.055f,stile));
-            base *= 1.f-.56f*step(max(door.x-.48f,abs(z-.62f)-.25f),0.f);
-            aglow = street*base+mix(warm,cool,suite)*(.024f+.16f*night)*light*(.46f+.62f*grain);
-            aglow += light*sky*(.09f+.22f*rim);
-            rough = mix(.65f,.26f,light);
-            if (abs(offset-.56f)<.034f && abs(z-1.26f)<.25f) base = float3(.82f,.49f,.18f);
-        } else if (z<3.54f && (z<.74f || abs(x)>2.79f || (tint<.32f && abs(z-2.76f)<.087f))) {
-            base = enamel*wear;
-            aglow = base*street;
-        }
-        if (z>3.54f) {
-            float2 p = float2(x,z-4.13f);
-            // Four by six enamel letters. One nibble per row, from the top.
-            if (suite>.23f) {
-                const uint signs[] = {
-                    0x788887u,0x699f99u,0xf8e888u,0xf8e88fu, // CAFE
-                    0xe9e99eu,0x699f99u,0x9acaa9u,0xf8e88fu, // BAKE
-                    0xe9e99eu,0x699996u,0x699996u,0x9acaa9u, // BOOK
-                    0x999996u,0xf6666fu,0x9dbb99u,0xf8e88fu, // VINE
-                    0x699f99u,0xe99ea9u,0xf66666u,0x78e11eu, // ARTS
-                    0xe99ea9u,0x699996u,0x78e11eu,0xf8e88fu, // ROSE
-                    0xe9999eu,0xf8e88fu,0x88888fu,0xf6666fu, // DELI
-                    0x99f999u,0x699996u,0x9ff999u,0xf8e88fu  // HOME
-                };
-                float width = .34f+.18f*fract(suite*35.f);
-                float2 cell = float2(p.x/width+2.f,3.f-p.y*14.f);
-                int slot = int(clamp(cell.x,0.f,3.f));
-                int shopID = int(abs(salt))+3*int(floor(bay.x*.5f));
-                uint glyph = signs[4*(shopID%8)+slot];
-                float2 pixel = float2(fract(cell.x)*6.f-1.f,cell.y);
-                int bit = int(clamp(floor(pixel.y),0.f,5.f))*4+int(clamp(pixel.x,0.f,3.f));
-                float ink = float((glyph>>uint(23-bit))&1u)*step(0.f,pixel.x)*step(pixel.x,4.f);
-                ink = mix(ink,.34f,smoothstep(.027f,.13f,px))*step(abs(cell.x-2.f),2.f)*step(abs(p.y),.214f);
-                float edge = max(abs(x)-(tint<.5f ? 2.93f : 2.f*width+.24f),abs(p.y)-.41f);
-                if (edge<0.f) {
-                    if (tint>.64f) ink += .5f*step(abs(edge+.064f),.014f);
-                    float3 neon = tint<.61f ? warm : cool;
-                    base = mix(enamel,neon,ink);
-                    aglow = base*street+ink*neon*(.21f+night*1.93f);
-                }
-                return;
-            }
-            float edge = length(p)-.44f;
-            base *= .55f;
-            if (edge<0.f) {
-                float mark = suite<.1f ? abs(p.x)+abs(p.y) : length(p)+.065f*cos(6.f*atan2(p.y,p.x));
-                float line = min(abs(mark-.23f),abs(edge+.062f));
-                float wide = max(.009f,.5f*px);
-                float ink = (1.f-smoothstep(.023f-wide,.035f+wide,line))*min(1.f,.052f/wide);
-                base = mix(enamel,float3(.92f,.76f,.41f),ink);
-                aglow = street*base+ink*mix(warm,cool,step(.33f,suite)*.64f)*(.21f+1.7f*night);
-            }
-        }
-    }
+    aglow += mix(inside,distant,blur)*(.13f+1.19f*night);
+
 }
 #endif
 

@@ -267,7 +267,7 @@ def pick(shot, at, aspect, height, look, spots, area):
                 hit = details[i,region].copy()
                 d = depth*rays[k]
                 hit.update(world=(eye+d).round(5).tolist(), distance=round(float(np.linalg.norm(d)),5))
-                if key in towns and one.owner == key:
+                if key in towns and one.owner == key and not getattr(one,"part",None):
                     town = towns[key]
                     plots = getattr(mesh,"plots",{})
                     block = plots.get(max((j for j in plots if 4*j<=v),default=0))

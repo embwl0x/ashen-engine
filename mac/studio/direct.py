@@ -525,14 +525,22 @@ class Stage:
             self.scene.objects.append(part)
         return parts[0]
 
-    def building(self, pos=(0,0,0), height=None, width=None, depth=None, *, style="glass", color=None, seed=0, **look):
+    def building(self, pos=(0,0,0), height=None, width=None, depth=None, *, style="glass", color=None, seed=0, sign=None, stack=None, **look):
         """A building in metres. Try style="timber" or style={"like":"adobe","storeys":[4,3],"roof":"dome"}.
         A style takes footprint (XY points), court, bay, parts, wall, frame and tiles (made), age, broken, grown.
         Set reveal in metres and chimney as a chance. Lay tiles with lay=[.24,.19] or walls with courses=[.5,.22]. Try parts=["window","door","cornice"].
         A part takes cut=[width,sill,head] in bay and floor shares, profile=[[height share,out in metres],...] or boards.
         Describe building timber or part balcony for editable rows. Omit dimensions to use the style's own."""
-        from .urban import tower
-        return self.add(tower(height,width,depth,style,color,seed,tuple(self.meshes.items()) if isinstance(style,dict) else ()),pos=pos,**look)
+        from .urban import tower, hang
+        pixels = getattr(self,"pixels",1080)
+        lens = getattr(self,"lenses",{}).setdefault((look.get("name") or len(self.meshes),pixels),
+            (tuple(rotate(*look.get("rot",())).T@np.subtract(self.view.eye,pos)),2*np.tan(np.radians(self.view.fov*.5))/pixels))
+        mesh = tower(height,width,depth,style,color,seed,tuple(self.meshes.items()),sign,stack,lens)
+        host = self.add(mesh,pos=pos,**look)
+        first = len(self.scene.objects)
+        hang(self.scene,host,self.t,next(reversed(self.meshes)))
+        for part in self.scene.objects[first:]: self.meshes[part.known_as] = part.mesh
+        return host
 
     def car(self, pos=(0,0,0), color=None, *, kind="car", heading=0, along=None, curve=False, name=None, tag=0):
         """A car, taxi, van or bus facing -Y. Along takes points after pos, reached over the shot.
