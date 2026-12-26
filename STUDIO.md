@@ -579,6 +579,8 @@ For `leaf` try `round`, `lobed`, `heart`, `blade`, `needle`, `none` or `{"outlin
 
 Each piece names an `object` or takes a `plant` name or row. `density` counts sites per square metre. Give `patch` and loose vertical scatter `lift` in metres. Try `path={"points":[[0,0],[3,2]],"width":1}` or the `slope`, `height`, `size`, `near` and `away` fields below. `damp` and `shade` take ranges within 0 to 1. Damp favours low patches and shade favours slopes facing away from the sun.
 
+On a [sloping bank](examples/shore.py) try `s.water()` and `s.ground("shore",on="bank")`. Give a piece `"shore":[0.1,0.3]` to keep it 10 to 30 cm above water. Raise the water and the wet strip, foam and reeds move uphill. Describe `shore` for the whole row. Change one field with `s.ground({"like":"shore","relief":.03},on="bank")`.
+
 For a forest, name the ground `land`. It can be any single solid, including your own mesh.
 
 ```python
@@ -591,9 +593,9 @@ s.cover(s.plant("fir"), on="land", count=60000, slope=(0,35), height=(2,190), cl
                     "clumps":0.6, "size":[0.7,1.4], "seed":3}}
 ```
 
-`count` is how many sites to try. `slope` is degrees from level, `height` here is world Z, `size` a range of scales. Raise `clumps` toward 1 for more clearings. Copies stand upright. Set `lean` to 1 to follow the slope. Ashen varies turn, size and tint, mixes eight forms of each plant and draws fewer leaves in the distance.
+`count` is how many sites to try. `slope` is degrees from level, `height` here is world Z, `size` a range of scales. Raise `clumps` toward 1 for more clearings. Copies stand upright. Set `lean` to 1 to follow the slope. Ashen varies turn, size and brightness, mixes eight forms of each plant and draws fewer leaves in the distance.
 
-[Walk through birches](examples/birches.json) with `./run.sh agent render birches`. Trees bring fallen leaves, twigs and undergrowth. On a mountain firs favour hollows and grow smaller near the upper height limit. For a meadow try `s.cover(s.plant("grass"), on="land", count=3200)` on a patch about 10 m across.
+[Walk through birches](examples/birches.json) with `./run.sh agent render birches`. Trees bring fallen leaves, twigs and undergrowth. On a mountain trees favour hollows and grow smaller near the upper height limit. Use `{"like":"fir","shelter":false}` to keep their size. For a meadow try `s.cover(s.plant("grass"), on="land", count=3200)` on a patch about 10 m across.
 
 Put `cover` on a rock, model, sculpture or whole [group](#copies-and-groups) too. Start with one, without `copies`. Place its feet at local Z zero. Copies in one cover leave room at the foot. Crowns can overlap. Separate covers can meet.
 

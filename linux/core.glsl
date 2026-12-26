@@ -1337,7 +1337,7 @@ void main() {
     vec3 vWorldPoint = vCameraPoint + view.cameraOrigin.xyz;
     CoreIn fragIn = CoreIn(vec4(gl_FragCoord.x, targetSize.y - gl_FragCoord.y, gl_FragCoord.z, gl_FragCoord.w),
                            vWorldPoint, vNormal, vAlbedo, vFinish, vReflection, vEmission, vTag, vLightClip, vLocal);
-    bool figure = vFinish.z < 0.0;
+    bool figure = ASHEN_GROW == 0 && vFinish.z < 0.0;
     vec4 lightClip = vLightClip;
     if (figure) {
         // An offset along the sculpted normal reduces self-shadow speckle on
@@ -1385,7 +1385,7 @@ void main() {
     vec3 n = normalize(vNormal);
     vec3 eyeVector = coreLocalEye() - vCameraPoint;
     vec3 v = normalize(eyeVector);
-    bool smoke = vFinish.z > 1.5;
+    bool smoke = ASHEN_GROW == 0 && vFinish.z > 1.5;
     if (smoke) {
         // Resolve overlapping puffs by stochastic coverage. Stable screen
         // noise avoids reseeding between frames. Film integrates the layers.
@@ -1502,7 +1502,7 @@ void main() {
     float span = max(length(px),length(py))*.76;
     float edge = saturate(length(fwidth(n))*.019/max(span,1e-6))+.84*(1.0-smoothstep(.01,.49,p.z));
     Matter rock = strata(metres,span,recipe,data,base,n.z,edge);
-    rock = deposits(rock,metres,span,vLocal*base,vFinish.z,grainRadius);
+    rock = deposits(rock,metres,span,vLocal*base,vFinish.z,grainRadius,mirrorMode>0.0 ? p.z-view.eyeAndPlane.w : 1.0);
     base = rock.color; aglow += rock.glow;
     roughness = clamp(roughness+rock.rough-.55,.05,1.0);
     metalness = max(metalness,rock.metal);
@@ -1594,7 +1594,7 @@ void main() {
 #if ASHEN_GROW
         if (vFinish.z < .25) {
             float thin = leafLight(vFinish.z), forward = saturate(-dot(v,light));
-            ambient += thin*diffuse*(.6*coreDaylight(vec3(0,0,1))+emitter.energy*vec3(.84,1,.49)*(.044+.22*forward*forward)*(1.0-.63*lit));
+            ambient += thin*diffuse*(.6*coreDaylight(p,vec3(0,0,1),0.)+emitter.energy*vec3(.84,1,.49)*(.044+.22*forward*forward)*(1.0-.63*lit));
             direct += thin*lit*emitter.energy*diffuse*(saturate(-dot(n,light))-nl);
         }
 #endif
