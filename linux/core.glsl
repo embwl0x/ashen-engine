@@ -469,7 +469,7 @@ void main() {
     vec3 localPoint = point - casterOrigin;
 #if ASHEN_GROW
     vFinish = finish;
-    localPoint.xy += data.w*breeze(point,saturate(local.z/data.z),data.xy,windTime,finish);
+    localPoint += data.w*breeze(point,saturate(local.z/data.z),data.xy,windTime,finish);
 #endif
     if (correctCaster) localPoint += pointError;
     gl_Position = light * vec4(localPoint, 1.0);
@@ -893,7 +893,7 @@ centroid out vec4 vLightClip;
 void main() {
     vec3 at = point, facing = normal, tint = albedo;
 #if ASHEN_GROW
-    at.xy += data.w*breeze(point,saturate(local.z/data.z),data.xy,view.zenithAndTime.w,finish);
+    at += data.w*breeze(point,saturate(local.z/data.z),data.xy,view.zenithAndTime.w,finish);
 #endif
     float glow = emission;
     vLies = normal.z > .9 && abs(point.z - view.eyeAndPlane.w) < .06 ? 1.0 : 0.0;
@@ -1509,12 +1509,14 @@ void main() {
     float span = max(length(px),length(py))*.76;
     float edge = saturate(length(fwidth(n))*.019/max(span,1e-6))+.84*(1.0-smoothstep(.01,.49,p.z));
     Matter rock = strata(metres,span,recipe,data,base,n.z,edge);
-    base = rock.color; aglow += rock.glow;
+    base = mix(rock.color,vLocal*base,vFinish.z); aglow += rock.glow;
+    rock.rough = mix(rock.rough,.79,vFinish.z);
     roughness = clamp(roughness+rock.rough-.55,.05,1.0);
     metalness = max(metalness,rock.metal);
     n = reliefNormal(n,px,py,rock.slope);
 #endif
 #if ASHEN_GROW
+    data.w = 0.0;
     // ASHEN_FOLIAGE
 #endif
     // ASHEN_MATERIAL

@@ -3,7 +3,7 @@ import difflib
 import math
 import re
 from . import dynamics, ways
-from .grow import KINDS, GROUNDS
+from .grow import KINDS, GROUNDS, SEASONS
 
 
 class Problem(ValueError):
@@ -335,8 +335,8 @@ LEVEL = {"type":"object","properties":{"parent":number(-1,2147483647,"integer"),
          "at":{"anyOf":[UNIT,array(UNIT,2,2)],"description":"A fraction or two ends along the parent."},"color":HEX},
          "description":"Parent from zero or -1 for ground, turn and angle in degrees, length and taper as numbers or samples, radius, light, gravity, bend, twist, wander, steps, sides. Give organ a name or an object and size. Sprays make boughs, pairs make fronds and ring repeats petals. Lengths in heights."}
 GROW = {"type":"object","properties":{"like":choice(*KINDS),"levels":array(LEVEL,1,2147483647),
-        "leaf":LEAF,"made":MATERIAL["made"],"bark":HEX,"color":HEX,"colors":array(HEX,1,2147483647),"season":UNIT,
-        "body":{"type":"object","description":"Profile pairs [height,radius], cut around each ring, lean, layers, wear, flat, chips, metal."}},
+        "evergreen":UNIT,"autumn":HEX,"footprint":METRES,"leaf":LEAF,"made":MATERIAL["made"],"bark":HEX,"color":HEX,"colors":array(HEX,1,2147483647),"season":UNIT,
+        "body":{"type":"object","description":"Profile pairs [height,radius], cut around each ring, lean, oval, lay in degrees, ribs, layers, wear, flat, chips, metal."}},
         "description":"Start with like or write levels from the root out. Height in metres, trunk, spread and leaf_size in heights, branching counts limbs. Bark and color are hex. Give a body for stone."}
 PLANT = {"kind":{"anyOf":[choice(*KINDS),GROW],"description":"Describe a plant name for the whole row, or give a row of your own."},
          "trunk":number(.0001,2), "branching":number(1,2147483647,"integer"), "spread":number(.001,10),
@@ -344,9 +344,10 @@ PLANT = {"kind":{"anyOf":[choice(*KINDS),GROW],"description":"Describe a plant n
          "season":{**UNIT,"description":"Sample leaf colors in order."},"age":{**UNIT,"description":"Grow a plant from 0 to 1."}}
 PIECE = {"type":"object","properties":{"plant":PLANT["kind"],"object":{"type":"string"},"damp":array(UNIT,2,2),"shade":array(UNIT,2,2)},
          "description":"Use plant or object, density per square metre, size range, patch and lift in metres. Path takes points in XY and width."}
-LAYER = {"type":"object","properties":{"made":MATERIAL["made"],"pieces":array(PIECE,0,2147483647)},
-         "description":"Relief in metres. Set wave for ripples or cells for hexagons. Each piece takes plant or object and density."}
-GROUND = {"anyOf":[choice(*GROUNDS),{"type":"object","properties":{"like":choice(*GROUNDS),"layers":array(LAYER,1,2147483647)}}],
+TRAIL = record({"points":array(array(number(-1e6,1e6),2,2),2,2147483647),"width":METRES},"points")
+LAYER = {"type":"object","properties":{"made":MATERIAL["made"],"path":TRAIL,"relief":number(0,1e6),"pieces":array(PIECE,0,2147483647)},
+         "description":"Relief in metres. Set wave for ripples or cells for hexagons. A path wears a strip through the layer. Each piece takes plant or object and density."}
+GROUND = {"anyOf":[choice(*GROUNDS),{"type":"object","properties":{**LAYER["properties"],"like":choice(*GROUNDS),"layers":array(LAYER,1,2147483647)}}],
           "description":"A named ground or a row with like, detail and layers from below. Each has made, relief and pieces with plant or object, density per square metre, size, patch, slope, height, near, away, damp, shade or path."}
 DISTANCE = {"anyOf":[{"type":"string"},array({"type":"string"},1,128),mapping(number(0,10000),128)],
             "description":"A name, list of names or names with distances in metres."}
@@ -395,6 +396,8 @@ USED_BY = {**dict.fromkeys(PLANT, ("plant",)), "tube": ("ring",), "count": SCATT
            "drop": dynamics.RIGID, "splashes": ("pool","spray")}
 thing = {**record(OBJECT), "oneOf": [{"required":["objects"]}, {"required":["shape"],"anyOf":[{"required":["material"]},{"properties":{"shape":choice("building","car","crowd","plant")}}]}]}
 SCENE = record({
+    "season":{"anyOf":[choice(*SEASONS),record({"like":choice(*SEASONS),**dict.fromkeys(SEASONS["summer"],UNIT)})],
+              "description":"Bud size, turning colour, fallen share, snow and wetness for plants and ground. Describe autumn for a row."},
     "version": choice("1"), "duration": number(.1, 60), "aspect": choice("wide", "portrait", "square"),
     "camera": record(CAMERA, "eye", "target"), "light": record(LIGHT),
     "lamps":{**mapping(record(LAMP,"position"),64),

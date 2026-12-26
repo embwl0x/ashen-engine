@@ -1120,7 +1120,7 @@ class Renderer:
         streets = bool(fixed) or any(getattr(item.mesh, "alive", 0) == 20 for item in moving)
         matter = any(getattr(item.material,"matter",0) for item in moving)
         plants = any(hasattr(item,"drawn") for item in moving)
-        local, data = self._local or streets or plants, self._data or streets or matter or plants
+        local, data = self._local or streets or plants or matter, self._data or streets or matter or plants
         vertices = flatten(scene, False, local, optics=True, data=data, matter=matter)[0]
         batches = []
         for item, mesh, offset in fixed:

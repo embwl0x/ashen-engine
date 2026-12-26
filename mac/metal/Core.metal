@@ -182,6 +182,7 @@ struct CoreVaryings {
 #endif
 #if ASHEN_MATTER
     float3 metres;
+    float4 deposit;
     int recipe [[flat]];
 #endif
 #if ASHEN_PAINT
@@ -492,18 +493,19 @@ inline float leafLight(float z) { return z>=.19f ? .38f : float((leafCode(z)>>15
 inline float3 blade(float3 f) {
     int code = leafCode(f.z), depth = (code>>17)&3;
     float x = f.x, y = f.y, twig = 0.f;
+    if (depth==3) y -= 2.f*floor(y*.5f+.1f);
     if (depth==2) {
         // Six shoots each side, three or four pairs on each shoot.
         x += .052f*sin(13.f*y);
         float u = abs(x), row = (y-u*(.23f+.084f*sin(11.f*y)))*6.f+.41f*sign(x);
         float j = floor(row), r = sin(14.3f*j+3.f*sign(x));
-        float reach = .74f+.14f*sin(1.3f*j)+.12f*r;
+        float reach = .81f+.11f*sin(1.3f*j)+.08f*r;
         float along = u/reach;
         float across = fract(row)-.5f+.11f*sin(8.f*along+r);
         twig = max(.022f*(1.f-y)-u,.043f*(1.f-along)-abs(across));
         float pair = 3.8f*along+.23f*sign(across)+.17f*r-.74f*abs(across);
-        x = 2.f*fract(pair)-1.f;
-        y = abs(across)*(2.f+.41f*sin(7.f*j+floor(pair)*11.f));
+        x = 1.64f*(fract(pair)-.5f);
+        y = abs(across)*(1.87f+.41f*sin(7.f*j+floor(pair)*11.f));
         if (j<0.f || j>5.f || along>1.f) return float3(0.f,0.f,.022f*(1.f-f.y)-u);
     } else if (depth==1) {
         twig = .032f*(1.f-y)-abs(x);
@@ -522,12 +524,17 @@ inline float3 blade(float3 f) {
     return float3(x,t,max(twig,max(.044f*(1.f-y),span)-abs(x)));
 }
 
-inline float2 breeze(float3 p, float rise, float2 wind, float time, float3 f) {
+inline float3 breeze(float3 p, float rise, float2 wind, float time, float3 f) {
+    if (f.z<.19f && ((leafCode(f.z)>>17)&3)==3) {
+        float t = fract(time*.21f+floor(f.y*.5f)*.618f);
+        float sway = sin(18.f*t);
+        return float3(t*wind*.08f+.024f*float2(sway,sin(25.f*t)),-rise*t*(1.38f-.38f*t));
+    }
     float crown = sin(dot(p.xy,float2(.28f,.17f))-1.7f*time);
     float limb = sin(dot(p,float3(.92f,.41f,1.4f))-3.4f*time);
     float sail = rise*rise*(.027f+.018f*crown+.006f*limb);
     if (f.z<.25f) sail += .0028f*rise*f.y*sin(dot(p,float3(7,9,6))+10.f*time);
-    return sail*wind/(3.f+length(wind));
+    return float3(sail*wind/(3.f+length(wind)),0.f);
 }
 // END LEAVES
 #endif
@@ -536,7 +543,7 @@ inline float2 breeze(float3 p, float rise, float2 wind, float time, float3 f) {
 inline float3 blown(const device CoreObject &o, uint i, float3 p, constant CoreView &view) {
     float h = max(.001f,o.data.z);
     float scale = length(float3(o.place[0].z,o.place[1].z,o.place[2].z));
-    p.xy += h*scale*breeze(p,saturate(o.points[i].z/h),o.data.xy,view.zenithAndTime.w,coreFinish(o,i));
+    p += h*scale*breeze(p,saturate(o.points[i].z/h),o.data.xy,view.zenithAndTime.w,coreFinish(o,i));
     return p;
 }
 #endif
@@ -985,7 +992,10 @@ vertex CoreVaryings coreGeometry(uint i [[vertex_id]], uint id [[instance_id]],
     float3 at = corePoint(o,i), normal = coreNormal(o,i), albedo = coreAlbedo(o,i);
     float emission = o.turn[1].w;
 #if ASHEN_MATTER
-    albedo = o.albedo.xyz;
+    float3 soil = o.surface ? float3(o.surface[2*i+1]) : float3(0);
+    float damp = soil.z == -32.f ? soil.x : 0.f;
+    float4 deposit = soil.z == -32.f ? float4(albedo,soil.y) : float4(0);
+    albedo = o.albedo.xyz*(1.f-.59f*damp);
     float3 scale = sqrt(o.place[0].xyz*o.place[0].xyz+o.place[1].xyz*o.place[1].xyz+o.place[2].xyz*o.place[2].xyz);
     float3 metres = scale*(o.surface ? float3(o.wrap[i]) : float3(o.points[i]));
 #endif
@@ -1016,7 +1026,10 @@ vertex CoreVaryings coreGeometry(uint i [[vertex_id]], uint id [[instance_id]],
     if (coreFinish(o,i).z != .5f) albedo *= o.albedo.xyz;
 #endif
     const float3 stood = at;
-    const float4 data = s > 0.f ? mix(o.data,o.later->data,s) : o.data;
+    float4 data = s > 0.f ? mix(o.data,o.later->data,s) : o.data;
+#if ASHEN_GROW
+    data.w = o.finish.x;
+#endif
 #if ASHEN_CITY
     int masonry = o.surface ? int(round(o.surface[2*i+1].z*128.f)) : 13;
     float3 facade = o.surface ? coreFinish(o,i) : float3(.27f,0,0);
@@ -1047,7 +1060,7 @@ vertex CoreVaryings coreGeometry(uint i [[vertex_id]], uint id [[instance_id]],
             facade,
             (masonry&31)==16 || ((masonry>>7)&31)==31 ? .77f : 0.f,
 #elif ASHEN_MATTER
-            float3(o.finish.xy,0.f), o.turn[0].w,
+            float3(o.finish.x-.34f*damp,o.finish.y,0.f), o.turn[0].w,
 #else
             coreFinish(o,i), o.turn[0].w,
 #endif
@@ -1058,7 +1071,7 @@ vertex CoreVaryings coreGeometry(uint i [[vertex_id]], uint id [[instance_id]],
             data
 #endif
 #if ASHEN_MATTER
-            , metres, int(o.finish.z)
+            , metres, deposit, int(o.finish.z)
 #endif
 #if ASHEN_PAINT
             , float3(o.wrap[i]).xy, coreInk(o,i), id
@@ -3359,6 +3372,8 @@ fragment CoreSurfaceResult coreSurface(CoreVaryings in [[stage_in]],
     float span = max(length(px),length(py))*.76f;
     float edge = saturate(length(fwidth(n))*.019f/max(span,1e-6f))+.84f*(1.f-smoothstep(.01f,.49f,p.z));
     Matter rock = strata(in.metres,span,in.recipe,data,base,n.z,edge);
+    rock.color = mix(rock.color,in.deposit.rgb*base,in.deposit.w);
+    rock.rough = mix(rock.rough,.79f,in.deposit.w);
     if (ASHEN_SOLAR && (in.recipe&31)==14) {
         rock.color = mix(base*float3(.793f,.706f,.55f),rock.color,.3f);
         rock.slope *= .4f;
@@ -3373,7 +3388,7 @@ fragment CoreSurfaceResult coreSurface(CoreVaryings in [[stage_in]],
     if (in.finish.z < .25f) {
         metalness = 0.f;
         if (dot(n,v)<0.f) n = -n;
-        roughness = n.z>0.f ? .44f : .71f;
+        roughness = (n.z>0.f ? .44f : .71f)*(1.f-.58f*data.w);
         if (in.finish.z < .19f) {
             float3 leaf = blade(in.finish);
             float x = saturate(abs(leaf.x)), t = saturate(leaf.y);
@@ -3413,7 +3428,7 @@ fragment CoreSurfaceResult coreSurface(CoreVaryings in [[stage_in]],
         }
         if (!stone && in.finish.z>.92f) {
             float scar = bed(q*float3(4,4,47),footprint*47.f)+.42f*bed(q*32.f,footprint*32.f);
-            base *= 1.f-.94f*smoothstep(.16f,.39f,scar);
+            base *= 1.f-.73f*smoothstep(.18f,.42f,scar);
         }
         moss *= stone ? .6f : .86f*(1.f-smoothstep(.15f,1.9f,q.z))*saturate(view.horizonAndFog.w*48.f);
         base = mix(base,float3(.075f,.093f,.024f)*(1.f+.87f*bed(q*92.f,footprint*92.f)),moss);
@@ -3544,7 +3559,7 @@ fragment CoreSurfaceResult coreSurface(CoreVaryings in [[stage_in]],
             float forward = saturate(-dot(v,light));
             fill += thin*.6f*coreDaylight(p,float3(0,0,1),0.f,view);
             fill += thin*2.f*emitter.energy*float3(.84f,1.f,.49f)*(.022f+.11f*forward*forward)*(1.f-.63f*lit);
-        }
+        } else fill += .19f*base*coreDaylight(p,float3(0,0,1),0.f,view);
 #elif ASHEN_PAINT
         if (paint.light.w>0 && base.g>max(base.r,base.b)) thin = .38f;
 #endif

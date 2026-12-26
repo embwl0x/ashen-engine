@@ -274,10 +274,17 @@ class Stage:
                      leaf_size=leaf_size,color=color,seed=seed,age=age,season=season,made=made)
         return self.add(mesh,pos=pos,name=name,emission=glow,**look)
 
+    def season(self, value=None):
+        """Set the year and weather for plants and soil. Try autumn or {"like":"spring","wet":1}.
+        Read s.season() for bud, turn, fall, snow and wet, each from 0 to 1."""
+        from .grow import season
+        if value is not None: self.scene.season = season(value)
+        return getattr(self.scene,"season",season("summer"))
+
     def ground(self, kind="forest floor", *, on=None, detail=None, size=120, seed=None, name="floor"):
         """Lay ground on a named solid or a new floor. Describe meadow to copy its row. Layers go from below up.
         Each takes made, relief in metres and pieces such as {"plant":"fern","density":2} per square metre.
-        Raise detail above 1 for finer relief and more distant pieces."""
+        A path with points in XY and width in metres wears a trail. Raise detail for finer relief and more distant pieces."""
         from .grow import row,GROUNDS
         spec = row(kind,GROUNDS)
         if detail is not None: spec["detail"] = detail
@@ -486,8 +493,10 @@ class Stage:
                         name=name, shadow=shadow, tag=tag, traced=traced, **shine(glow))
 
     def floor(self, color=None, z=0, size=120, *, name="floor", **look):
-        """A level square centred on X=Y=0, size metres across, top at z. Takes the finish of s.add."""
-        return self.add("box", color or ("#ffffff" if look.get("made") else "#8a8f96"), (0,0,z-.05), (size,size,.05), name=name, **look)
+        """A level square centred on X=Y=0, size metres across, top at z. Made adds relief and scattered pieces. Use s.ground to choose them."""
+        floor = self.add("box", color or ("#ffffff" if look.get("made") else "#8a8f96"), (0,0,z-.05), (size,size,.05), name=name, **look)
+        floor.floor = True
+        return floor
 
     def crowd(self, count=None, *, area=None, path=None, width=3.6, places=None, do=None,
               toward=None, cast=None, who=None, seed=0, except_=None, name="crowd", shadow=True, tag=0):
@@ -697,7 +706,7 @@ class Script:
                 if hasattr(stage.scene,"drivers"):
                     from .urban import reserve
                     reserve(stage.scene)
-                if stage.covers:
+                if stage.covers or any(getattr(o.material,"made",None) is not None for o in stage.scene.objects):
                     from .grow import cover
                     cover(stage.scene,stage.meshes,stage.covers,self.sites,stage.view.eye,stage.view.fov,getattr(self,"piece_detail",None))
                 if stage.scene.actions:
