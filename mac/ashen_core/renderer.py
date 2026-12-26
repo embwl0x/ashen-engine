@@ -94,23 +94,25 @@ def capabilities():
 
 @cache
 def _store():
-    """Where built shaders are kept for every later start, of this copy of Ashen or another. What was used longest ago
-    goes once it all passes a twentieth of the free disk, or 1.5 GB."""
+    """Where built shaders are kept for every later start, of this copy of Ashen or another. They and what earlier versions
+    piled up in .build together stay under a twentieth of the free disk, 1.5 GB at most. What was used longest ago goes."""
+    build = _MAC.parent/".build"
     folder = Path.home()/"Library/Caches/Ashen/shaders"           # the app keeps its own things beside this
     try:
         folder.mkdir(parents=True, exist_ok=True)
-        room = min(1.5e9, shutil.disk_usage(folder).free/20)
     except OSError:
-        return _MAC.parent/".build"
+        folder = build
     files = []
-    for entry in os.scandir(folder):
+    for path in {*folder.glob("metal-*"), *(p for kind in ("metal", "cut", "stride", "fold") for p in build.glob(kind+"-*"))}:
         with suppress(OSError):                                 # another process may tidy at the same time
-            files.append((entry.stat().st_mtime, entry.stat().st_size, entry.path))
+            stat = path.stat()
+            files.append((stat.st_mtime, stat.st_size, path))
+    room = min(1.5e9, shutil.disk_usage(folder).free/20)
     for _, size, path in sorted(files, reverse=True):
         room -= size
         if room < 0:
             with suppress(OSError):
-                os.unlink(path)
+                path.unlink()                                   # one that is being read stays whole for its reader
     return folder
 
 
