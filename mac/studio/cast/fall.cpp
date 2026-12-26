@@ -7,10 +7,12 @@
 typedef void (*Step)(float4*,const int4*,const float4*,const int4*,int*,const float4*,const int*,const float4*,float4*,const float4*,const int4*,int);
 
 // plan has two rows for each stretch of time: from key, to key, steps, where to keep the end from one, and the last row of tick. colours are the ends of the
-// lists of threads no two of which share a point. The chip gets one stretch at a time and has room for others in between.
-extern "C" int drape(const char *source, void **p, const long *bytes, const float4 *load, const int4 *plan, int stretches,
+// lists of threads no two of which share a point. air has the first and the last row of load for each stretch.
+// The chip gets one stretch at a time and has room for others in between.
+extern "C" int drape(const char *source, void **p, const long *bytes, const float4 *load, const int4 *plan, const float4 *air, int stretches,
                      const int *colours, int kinds, int seams) {
     int n=load[3][0], step=0;
+    float4 now[]={air[0],load[1],load[2],load[3],air[1]};
     const char *names[]={"fall","pull","touch","sew","keep"};
 #ifdef __OBJC__
     static id<MTLDevice> gpu=source ? MTLCreateSystemDefaultDevice() : nil;
@@ -33,11 +35,12 @@ extern "C" int drape(const char *source, void **p, const long *bytes, const floa
 #endif
     Step works[]={fall,pull,touch,sew,keep};
     for (int s=0;s<stretches;++s) {
+        now[0]=air[2*s]; now[4]=air[2*s+1];
 #ifdef __OBJC__
         id<MTLCommandBuffer> cmd=chip ? [queue commandBuffer] : nil;
         auto enc=[cmd computeCommandEncoder];
         for (int k=0;k<9;++k) [enc setBuffer:buffer[k] offset:0 atIndex:k];
-        [enc setBytes:load length:64 atIndex:9];
+        [enc setBytes:now length:sizeof now atIndex:9];
 #endif
         const int4 &go=plan[2*s];
         for (int j=1;j<=go[2];++j,++step) {
@@ -54,7 +57,7 @@ extern "C" int drape(const char *source, void **p, const long *bytes, const floa
                 }
 #endif
                 for (int i=0;i<count;++i) works[k]((float4*)p[0],(int4*)p[1],(float4*)p[2],(int4*)p[3],(int*)p[4],(float4*)p[5],
-                                                    (int*)p[6],(float4*)p[7],(float4*)p[8],load,tick,i);
+                                                    (int*)p[6],(float4*)p[7],(float4*)p[8],now,tick,i);
             };
             run(0,n,step);
             run(2,n,0);
@@ -71,7 +74,7 @@ extern "C" int drape(const char *source, void **p, const long *bytes, const floa
 #endif
     }
 #ifdef __OBJC__
-    if (chip) memcpy(p[8],buffer[8].contents,bytes[8]);
+    if (chip) for (int k : {0,4,8}) memcpy(p[k],buffer[k].contents,bytes[k]);
 #endif
     return chip;
 }

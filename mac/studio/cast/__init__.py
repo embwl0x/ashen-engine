@@ -342,21 +342,24 @@ class Awake:
                 n[sl] = n[sl]@turn.T
 
 
-def dressing(b,f,keys=7):
-    """The way from the pose clothes are cut for to the first pose of a move, turning every joint in its socket."""
-    M = f.frames
-    joints = np.array(list(b.joints.values()))
-    to = np.array(list(f.joints.values()))
-    local = Rotation.from_matrix([M[h].T@R if h>=0 else R for R,h in zip(M,b.parent)]).as_rotvec()
-    way = []
-    for u in np.arange(keys)/keys:
-        u = u*u*(3-2*u)
-        turn = Rotation.from_rotvec(u*local).as_matrix()
-        at = joints+u*(to-joints)
-        for i,h in enumerate(b.parent):
-            if h>=0: turn[i],at[i] = turn[h]@turn[i],at[h]+turn[h]@(joints[i]-joints[h])
-        way.append(b.flesh(turn,at-(turn@joints[:,:,None])[:,:,0],[]))
-    return way
+def turned(b,bodies):
+    """The turn and the shift of every joint in some poses."""
+    M = np.array([f.frames for f in bodies],"f4")
+    T = np.array([list(f.joints.values()) for f in bodies],"f4")-(M@np.array(list(b.joints.values()))[:,:,None])[...,0]
+    return np.concatenate((M,T[...,None]),3)
+
+
+def carried(b,v,transforms):
+    """Where joints and skin take the stitches v, with their normals. All the stitches nearest one skin point share its blend."""
+    pick,joints = v[:,9].astype(int),len(b.joints)
+    skin = csr_matrix(b.weights.astype("f4"))@transforms[:,:joints].transpose(1,0,2,3).reshape(joints,-1)
+    mix = np.concatenate((transforms,skin.reshape(len(b.points),len(transforms),3,4)[::-1].transpose(1,0,2,3)),1)
+    p,n = np.empty((2,len(transforms),len(v),3),"f4")
+    for i,M in enumerate(mix):
+        A = M[pick]
+        p[i] = np.einsum("ijk,ik->ij",A[:,:,:3],v[:,:3])+A[:,:,3]
+        n[i] = np.einsum("ijk,ik->ij",A[:,:,:3],v[:,3:6])
+    return p,n
 
 
 def posed(style,move,pace,j,head,seed,shared):
@@ -389,35 +392,32 @@ def posed(style,move,pace,j,head,seed,shared):
             f.normals,f.frames = f.normals@spin.T,spin@f.frames
             f.joints = {k:spin@v+travel[-1] for k,v in f.joints.items()}
         frames.append(f)
-    lead = 0
-    if any("rows" not in q and "shoe" not in q for q in w["wear"]):
-        frames,lead = dressing(b,frames[0])+frames,7
-    keys += lead
-    M = np.array([f.frames for f in frames],"f4")
-    T = np.array([list(f.joints.values()) for f in frames],"f4")-(M@np.array(list(b.joints.values()))[:,:,None])[...,0]
+    transforms = turned(b,frames)
     extra = [np.tile(np.eye(3,4),(keys,1,1))]
     for g in w["wear"]:
         if "swing" in g:
             at = np.array(g.get("offset",[0,0,0]))*.01
-            A = np.array([rotate(*(np.array(g["swing"])*np.sin(a+np.radians(g.get("phase",0))))) for a in np.maximum(0,np.arange(-lead,keys-lead))*2*np.pi/(keys-lead)])
+            A = np.array([rotate(*(np.array(g["swing"])*np.sin(a+np.radians(g.get("phase",0))))) for a in np.arange(keys)*2*np.pi/keys])
             extra.append(np.dstack((A,at-A@at)))
-    transforms = np.concatenate((np.concatenate((M,T[...,None]),3),np.stack(extra,1)),1).astype("f4")
+    transforms = np.concatenate((transforms,np.stack(extra,1)),1).astype("f4")
     v,t,panels,hair,play,place,bodyids,throat,screen = tailor(person,b,j,head,BONES)
-    # All the stitches nearest one skin point share its blend of frames.
-    pick = v[:,9].astype(int)
-    joints = len(b.joints)
-    skin = csr_matrix(b.weights.astype("f4"))@transforms[:,:joints].transpose(1,0,2,3).reshape(joints,-1)
-    mix = np.concatenate((transforms,skin.reshape(len(b.points),keys,3,4)[::-1].transpose(1,0,2,3)),1)
-    p,n = np.empty((2,keys,len(v),3),"f4")
-    for i,M in enumerate(mix):
-        A = M[pick]
-        p[i] = np.einsum("ijk,ik->ij",A[:,:,:3],v[:,:3])+A[:,:,3]
-        n[i] = np.einsum("ijk,ik->ij",A[:,:,:3],v[:,3:6])
+    p,n = carried(b,v,transforms)
     for a,f in enumerate(frames):
         p[a,:len(bodyids)],n[a,:len(bodyids)] = f.points[bodyids],f.normals[bodyids]
+    if panels:
+        wind = np.array(w.get("wind",[0,0]))+[0,step/period]
+        if actions:
+            parts = [drape.stretch(b,v,panels,frames.__getitem__,lambda bodies,ids:carried(b,v[ids],turned(b,bodies)),lambda i:wind,k,keys-1)
+                     for k in range(max(1,-(-(keys-1)//drape.LONG)))]
+            layers = [(one[0][0],np.concatenate([q[1][k>0:] for k,q in enumerate(one)])) for one in zip(*parts)]
+        else:
+            bodies = drape.dressing(b,frames[0],7)
+            way = carried(b,v,turned(b,bodies))
+            layers = drape.dress(b,v,panels,bodies+frames,lambda ids:[np.concatenate((x[:,ids],y[:,ids])) for x,y in zip(way,(p,n))],
+                                 np.arange(keys+1)*period/keys,wind,True,7)
+        for one,film,*_ in layers: drape.trimmed(one,v)(film,p,n)
     close = neckline(b,bodyids,t,throat,height)
-    close(p,n,frames,period,np.array(w.get("wind",[0,0]))+[0,step/period],not actions,lead)
-    p,n,transforms,frames,keys = p[lead:],n[lead:],transforms[lead:],frames[lead:],keys-lead
+    close(p,n)
     if j and panels:
         # Threads that only carried the folds are not drawn from afar.
         used = np.ones(len(v),bool)

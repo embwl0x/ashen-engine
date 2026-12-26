@@ -35,7 +35,7 @@ def colour(c):
 
 def neckline(b,ids,t,seams,height):
     """Finish one acted pose or a whole walk together. Keep the neck closed when the head turns."""
-    throat,v,panels,under = seams
+    throat,under = seams
     band = blend = mean = tri = np.array([],int)
     x,_,z = b.points[ids].T/(height/1.69)
     top = b.points[b.ring].mean(0)[2]/(height/1.69)
@@ -55,15 +55,13 @@ def neckline(b,ids,t,seams,height):
         blend = np.isin(band,throat).astype("f4")
         for _ in range(3): blend = np.maximum(blend,.56*(adj@blend>0))
         blend = blend[:,None]
-    close = partial(closed,b,v,panels,tuck,band,blend,mean,tri)
+    close = partial(closed,tuck,band,blend,mean,tri)
     close.band = band
     return close
 
 
-def closed(b,v,panels,tuck,band,blend,mean,tri,p,n,*motion):
-    """The poses p and normals n with cloth hung, skin tucked under it and the neck faired, all in place."""
-    from .drape import dress
-    if panels: dress(b,p,n,v,panels,*motion)
+def closed(tuck,band,blend,mean,tri,p,n):
+    """Tuck the skin of the poses p with normals n under their clothes and fair the neck, all in place."""
     p[:,:len(tuck)] -= tuck*(n[:,:len(tuck)]+[0,0,.53])
     if not len(band): return
     x = p[:,band].transpose(1,0,2).reshape(len(band),-1)
@@ -839,7 +837,7 @@ def tailor(w,b,j,head,names):
     else:
         v[bare,12] = -1
         v[v[:,12]==-10,12] = -4.22
-    return v,np.concatenate(tri).astype("u4"),panels,hair,play,np.r_[(home-[0,0,human.EYES*reach])*.01,reach,start,portrait_end],ids,(throat,v,panels,under[ids]*.01),screen
+    return v,np.concatenate(tri).astype("u4"),panels,hair,play,np.r_[(home-[0,0,human.EYES*reach])*.01,reach,start,portrait_end],ids,(throat,under[ids]*.01),screen
 
 
 def sample(p,offset,y,x):

@@ -20,7 +20,7 @@ typedef int int4 __attribute__((vector_size(16)));
     device int *at, device const float4 *skin, device const int *ring, device const float4 *home, device float4 *film, \
     constant float4 *load, constant int4 *tick, AT
 // load: gravity and wind drag, bend smooth press drag, gap friction floor give, points of the cloth and of the skin, room between folds and the
-// square of how close on the table two points still count as one place
+// square of how close on the table two points still count as one place, and what a change of pace of the place all is measured from does
 // tick: offsets of the last, this and next state and the first thread, the two keys and the steps between them,
 // what an earlier round came to at those keys and how much of that to follow, in thousandths
 
@@ -40,6 +40,7 @@ CALL fall(SHEET) {
         if (rr>=0) push-=state[C+rr]+p-state[C+r]*2.f;
     }
     vel+=(mean/float(max(1,sides))-vel)*load[1][1];
+    if (tick[1][2]==1) vel+=load[4];
     float4 fall=load[0], q;
     float drag=load[1][3], limit=load[1][2], bend=load[1][0];
     fall[3]=0;
