@@ -90,19 +90,25 @@ def resolve(value):
     if name and name not in ROWS: raise Problem("made.like",f"Unknown matter {name}. Try describe made or give piece and across")
     d = DEFAULT | ROWS.get(name,{}) | d
     if d["across"]<=0: raise Problem("made.across","Give the width in metres, such as 1.2")
-    if other:=d.pop("mix",None):
-        b = DEFAULT | ROWS[other]
-        t = d.pop("share",.5)
-        d["piece"] = (d["piece"],b["piece"],t)
-        for k,x in b.items():
-            if isinstance(x,(int,float)) and k in d: d[k] += t*(x-d[k])
-        if "color" in d and "color" in b:
-            c = rgb(d["color"])*(1-t)+rgb(b["color"])*t
-            d["color"] = "#"+bytes(np.rint(255*c**(1/2.2)).astype("u1")).hex()
     if "colors" in d:
         d.setdefault("color",d["colors"][0])
         if not name: d.update(veins=value.get("veins",.4),cracks=value.get("cracks",.45))
     if d["lay"]=="laid": d.setdefault("unit",[.225,.075])
+    if "mix" in d:
+        b = resolve(d.pop("mix"))
+        t = d.pop("share",.5)
+        if t==1: return b
+        if not t: return d
+        # The measured mean is the colour when no dye was given.
+        def mean(a):
+            curve = source(a["piece"])[1]
+            a.setdefault("roughness",float(curve[17,32,0]))
+            return rgb(a["color"]) if "color" in a else curve[18,3,:3]
+        c = mean(d)*(1-t)+mean(b)*t
+        d["color"] = "#"+bytes(np.rint(255*c**(1/2.2)).astype("u1")).hex()
+        for k,x in b.items():
+            if isinstance(x,(int,float)) and k in d: d[k] += t*(x-d[k])
+        d["piece"] = (d["piece"],b["piece"],t)
     return d
 
 
@@ -162,12 +168,6 @@ def piece(data,key):
     return learn(np.clip(m[:,:,:3],0,1)**(1/2.2),m[:,:,3],m[:,:,4])
 
 
-@cache
-def heights(key):
-    g,t = source(key)
-    return t[0,g[3],3].astype("f4")
-
-
 def displacement(value,q):
     """The same corners and mirrors as printPiece, at the vertices already split for the lens."""
     from scipy.ndimage import map_coordinates
@@ -182,15 +182,16 @@ def displacement(value,q):
     side = (f+g>1).astype(float)
     w = np.array([abs(1-f-g),np.where(side,1-g,f),np.where(side,1-f,g)])
     w /= np.linalg.norm(w,axis=0)
-    h = 0
+    ranks,table = source(d["piece"])
+    h = 31.5
     for i,j,k in ((side,side,0),(1,0,1),(0,1,2)):
         r = (x+i).astype('i8').astype('u4')[:,None]+(y+j).astype('i8').astype('u4')[:,None]*12582917+np.array([0,317,113,79],'u4')
         r ^= r>>16; r *= 0x7feb352d; r ^= r>>15; r *= 0x846ca68b; r ^= r>>16
         l,m,s,t = r.T/4294967296-.5
         turn = (d["lay"]=="free") & (l>0)
         at = np.array([m+np.sign(t)*np.where(turn,u,v),l+np.sign(s)*np.where(turn,v,u)])
-        h += w[k]*map_coordinates(heights(d["piece"]),at*256-.5,order=1,mode="grid-wrap")
-    return h*size*d["relief"]
+        h += w[k]*(map_coordinates(ranks[3],at*256-.5,order=1,mode="grid-wrap",output=float)-31.5)
+    return np.interp(h,np.arange(64),table[0,:,3])*size*d["relief"]
 
 
 def maps():

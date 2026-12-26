@@ -3227,7 +3227,7 @@ inline Grain printPiece(PIECES, float4 spec, float2 uv, float px) {
     return Grain{ink,grain};
 }
 
-inline Matter coreMatter(PIECES, int id, float3 q, float px, float up, float edge, float3 weather) {
+inline Matter coreMatter(PIECES, int id, float3 q, float px, float up, float edge, float3 weather, float tile) {
     float4 spec = ROW(id,0), dye = ROW(id,1), mean = ROW(id,2), unit = ROW(id,3);
     float4 mortar = ROW(id,4), age = ROW(id,5), coat = ROW(id,6), axis = ROW(id,7);
     float3 qx = dfdx(q), qy = dfdy(q);
@@ -3235,7 +3235,9 @@ inline Matter coreMatter(PIECES, int id, float3 q, float px, float up, float edg
     float3 weight = max(float3(0.f),face-.64f*max(face.x,max(face.y,face.z)));
     weight /= max(1e-22f,weight.x+weight.y+weight.z);
     float gap = 0.f, die = 0.f, rim = 0.f;
+    // A roof or street already has joints. Cut a different face for each tile.
     float2 offset = float2(0.f);
+    if (tile>=0.f) { unit.w = 0.f; offset = spec.y*fract(tile*float2(17.f,61.f)); }
     // The most detailed visible decade stays anchored while another comes into focus.
     float band = spec.w*log2(max(.000001f,px*275.f/spec.y))*.30103f;
     float size = spec.y*pow(10.f,floor(band));
@@ -3330,12 +3332,12 @@ inline Matter coreMatter(PIECES, int id, float3 q, float px, float up, float edg
 
 inline Matter strata(PIECES, float3 q, float px, int code, float3 tint, float up, float edge, float3 weather) {
     int id = code-32, cover = int(ROW(id,6).w);
-    Matter m = coreMatter(pieces,curves,id,q,px,up,edge,weather);
+    Matter m = coreMatter(pieces,curves,id,q,px,up,edge,weather,-1.f);
     m.color *= tint; m.glow *= tint;
     if (cover>0) {
         float drift = .46f*bed(q*.37f,px*.37f)+.36f*bed(q*3.7f,px*3.7f)+.31f*bed(q*24.f,px*24.f);
         float amount = smoothstep(.39f,.69f,up+drift+.23f*m.depth);
-        Matter snow = coreMatter(pieces,curves,cover,q,px,up,edge,weather);
+        Matter snow = coreMatter(pieces,curves,cover,q,px,up,edge,weather,-1.f);
         m.color = mix(m.color,snow.color,amount); m.glow = mix(m.glow,snow.glow,amount);
         m.rough = mix(m.rough,snow.rough,amount); m.metal = mix(m.metal,snow.metal,amount);
         m.slope = mix(m.slope,snow.slope,amount)+slope(amount)*.0017f;
@@ -3714,7 +3716,7 @@ fragment CoreSurfaceResult coreSurface(CoreVaryings in [[stage_in]],
         float3 q = in.local;
         float3 side = normalize(float3(-n.y,n.x,0)+1e-6f);
         float2 face = float2(dot(q,side),q.z);
-        float relief = 0.f;
+        float relief = 0.f, cut = -1.f;
         float2 shift = 0.f;
         // Measure up the pitch, so the laps stay parallel to the eaves on a hip.
         if (part==5 && in.finish.y==0.f && footprint>=.12f) {
@@ -3725,6 +3727,7 @@ fragment CoreSurfaceResult coreSurface(CoreVaryings in [[stage_in]],
             float2 uv = (q.xy+.012f*grit+.025f*coreGrain(q*3.f))/float2(.23f,.142f);
             uv.x += cityDie(float2(floor(uv.y),1));
             float die = cityDie(floor(uv));
+            cut = die;
             float2 edge = abs(fract(uv)-.5f);
             float gap = max(edge.x,edge.y)+.17f*min(edge.x,edge.y);
             float fade = 1.f-smoothstep(.01f,.12f,footprint);
@@ -3747,6 +3750,7 @@ fragment CoreSurfaceResult coreSurface(CoreVaryings in [[stage_in]],
             float2 uv = (face+.003f*grit+.009f*coreGrain(q*2.f))/unit;
             uv.x += sheet ? 0.f : .5f*floor(uv.y);
             float die = cityDie(floor(uv));
+            cut = die;
             float2 tile = fract(uv);
             float2 gap = min(tile,1.f-tile)*unit;
             float joint = 1.f-smoothstep(.002f,.009f+footprint*.38f,sheet ? gap.x : min(gap.x,gap.y));
@@ -3764,7 +3768,7 @@ fragment CoreSurfaceResult coreSurface(CoreVaryings in [[stage_in]],
         if (recipeID>0 && close>0.f) {
             int address = recipeID==29 ? int(data.x) : recipeID;
             float3 local = (part==12 || (part==6 && in.finish.y>.5f)) ? q.zxy : q;
-            Matter skin = coreMatter(pieces,curves,address,local,footprint,n.z,0.f,float3(55.f*age,climate.yz));
+            Matter skin = coreMatter(pieces,curves,address,local,footprint,n.z,0.f,float3(55.f*age,climate.yz),cut);
             float3 tint = skin.color/(recipeID==29 ? float3(.46f) : max(float3(.035f),ROW(address,1).xyz));
             base *= mix(float3(1.f),tint,close);
             aglow += skin.glow;
@@ -3876,7 +3880,7 @@ fragment CoreSurfaceResult coreSurface(CoreVaryings in [[stage_in]],
         bool stem = in.finish.z>=32.f, painted = in.finish.z<.55f;
         int id = stem ? int(round(in.finish.z))-32 : painted ? int(round(in.finish.y))-32 : in.finish.z<.8f ? 1 : 9;
         float3 q = stem ? float3(in.finish.x,0.f,in.finish.y) : in.local;
-        Matter skin = coreMatter(pieces,curves,id,q,footprint,n.z,0.f,climate);
+        Matter skin = coreMatter(pieces,curves,id,q,footprint,n.z,0.f,climate,-1.f);
         base = skin.color*(stem ? in.albedo : painted ? float3(1.f) : base/ROW(id,1).xyz);
         roughness = skin.rough; metalness = skin.metal; aglow += skin.glow;
         n = reliefNormal(n,px,py,skin.slope);

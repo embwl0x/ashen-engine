@@ -703,8 +703,7 @@ class Blocks:
         panes = (kind==PANE)|(kind==DOOR)
         finish[panes,:,3:5] = [[0,0],[0,1],[1,1],[1,0]]
         finish[panes,:,3] += (2*np.flatnonzero(panes)%2048)[:,None]
-        timber = ((look[:,4].astype(int)>>7)&31)==10
-        timber &= ~(panes|wall)
+        timber = kind==TRIM
         finish[timber,:,4] = (np.ptp(p[timber,:,2],axis=1)>np.linalg.norm(p[timber,1,:2]-p[timber,0,:2],axis=1))[:,None]
         for i,(a,c) in units:
             finish[offsets[i-1]:offsets[i],:,4] = a+4096*c
@@ -1248,7 +1247,8 @@ def plots(b,s,lines,edits,ground,seed,size):
                     high[:,2] = np.where(count[t]>1,low[:,2],high[:,2])
                     return np.vstack((np.stack((low,high),1).reshape(-1,3),q[-1]))
                 a,c = steps(a),steps(c)
-        band(a,c,road,WATER if canal else COURSE+wear)
+        from .matter import recipe
+        band(a,c,road,WATER if canal else COURSE+128*recipe("granite")+wear)
         for k in (0,-1):
             end = np.array([a[k],c[k]])
             band(end,end-[0,0,1.5],"#82735f",pave)

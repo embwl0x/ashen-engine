@@ -330,14 +330,13 @@ def grown(key,seed):
                 q += flare*foot*trunk*(n*(.35+1.48*ridge)-up*.83)
                 n = None
             shell(q,bark,n=n)
-            if get("made") or .8<get("grain",.9)<.99:
-                # Unroll the grain along each limb and fold it back around the far half.
-                coat = wood[-1][2].reshape(m,steps+1,sides,6)
-                along = np.linalg.norm(np.diff(path,axis=1,prepend=path[:,:1]),axis=2).cumsum(1)
-                coat[:,:,:,:3] = 1
-                coat[:,:,:,3] = np.minimum(a,2*np.pi-a)*radius[:,:1,None]+path[:,:1,:1]
-                coat[:,:,:,4] = along[:,:,None]+path[:,:1,2:]
-                coat[:,:,:,5] = 32+wood_id
+            # Unroll the grain along each limb and fold it back around the far half.
+            coat = wood[-1][2].reshape(m,steps+1,sides,6)
+            along = np.linalg.norm(np.diff(path,axis=1,prepend=path[:,:1]),axis=2).cumsum(1)
+            coat[:,:,:,:3] = 1
+            coat[:,:,:,3] = np.minimum(a,2*np.pi-a)*radius[:,:1,None]+path[:,:1,:1]
+            coat[:,:,:,4] = along[:,:,None]+path[:,:1,2:]
+            coat[:,:,:,5] = 32+wood_id
             if flare: wood[-1][2][:,:3] *= (1-.72*np.exp(-np.maximum(0,q[...,2])/max(.001,1.5*trunk))).reshape(-1,1)
         if organ=="leaf": organ = leaf
         if organ is None or organ=="none": continue
