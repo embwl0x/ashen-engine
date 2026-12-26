@@ -307,6 +307,10 @@ Give the city its own object outside groups. In JSON one of `town`, `size`, `hei
 
 Write `s.building(style="timber")` or `s.city(town="village")`. In JSON put the same `style` on a building or `town` on a city. Try [Lanterns](examples/lanterns.json). Run `./run.sh agent describe building timber`, `describe town village`, `describe part window`, `describe roof hip` or `describe block park`. Paste the returned `row` or change just one thing with `{"like":"timber","roof":"thatch"}`. The names are in `describe object building` and `describe object city`.
 
+Try [the night arcade](examples/arcade.py) with `s.world(hour=19,wet=1)` and `s.city(town="neon")`. Give the town, plot or building style `rooms=["shop",{"like":"flat","hours":[18,2]}]`. Start at the street. The last use repeats upstairs. Set `bays={"0":"stair"}` in a room to change the first bay on each wall. Try `describe room flat` or make a use with `{"bay":3,"light":"#ffd260","parts":["slot","vent"]}`. Give `rooms=[]` for the building's own parts alone.
+
+Set `trade`, `density`, `technology`, `neon`, `climate` (heat) and `law` from 0 to 1. For more money upstairs try `wealth=.2,above=1`. A room part can take `chance={"technology":1,"age":.5}` to multiply technology by the square root of age. Try `need` for little money or `freedom` for little regulation. A part puts `plant` or `steam` at [across, out, up] like a board. Use `"ground":true` on a part that needs pavement under it. Give a room `stock=[["rack"],["shelf","display"]]` to choose one set of fittings per tenant. The `gallery` chance favours balconies in dense streets with few restrictions or many signs.
+
 Make both from scratch in five lines.
 
 ```python
@@ -342,7 +346,7 @@ s.city(town=dict(hall="barn",trades=["IRON","NETS"],reasons={"forge":[0,0],"quay
 
 Give each reason a point or a line in XY metres. Trips share paths and wear wider streets. Use `ruler` from 0 for footpaths to 1 for a grid, `pitch` in metres or `spokes=7` for a star. Give the land an `incline` in X and Y, `relief` in metres, `fields` in hex or one `soil` colour. Or give `ground` a mesh name or a Python function of x and y returning height. Raise the cost of `slope`, `altitude` or `damp` near `water`. Keep clear of a circle with `avoid=[[20,0,8]]`.
 
-Stand on [a hillside](examples/hillside.py) with `s.city(town={"like":"hill","bank":"meadow"})`. Lanes narrow where they pass at different heights. The upper walk holds the bank with stone. Give `bank` a ground name or write `{"made":"earth","pieces":[{"plant":"fern","density":2}]}`. Density is per square metre. Named terrain keeps its material. Try `bank={"like":"shore","detail":1.4}` near water. Use `pieces=[]` for bare soil. For a whole layer with furrows use [farmland](#plants-and-cover).
+Stand on [a hillside](examples/hillside.py) with `s.city(town={"like":"hill","bank":"meadow"})`. Lanes narrow where they pass at different heights. The upper walk holds the bank with stone. Roads out of town weigh distance against climbing, earthworks and water. Set `grade=.08` for eight metres of climb per hundred along the road. The default is .14. Give `bank` a ground name or write `{"made":"earth","pieces":[{"plant":"fern","density":2}]}`. Density is per square metre. Named terrain keeps its material. Try `bank={"like":"shore","detail":1.4}` near water. Use `pieces=[]` for bare soil. For a whole layer with furrows use [farmland](#plants-and-cover).
 
 Try `s.city(town="block")` for one block at `0,0`. On flat ground its roads stand at zero. To put a valley round it write `s.city(town=dict(like="block",ground=lambda x,y: .28*max(0,abs(x)-60)))`. Use `describe town block` for the row.
 

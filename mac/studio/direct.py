@@ -642,10 +642,13 @@ class Stage:
         Set reveal in metres and chimney as a chance. Lay tiles with lay=[.24,.19] or walls with courses=[.5,.22]. Try parts=["window","door","cornice"].
         A part takes cut=[width,sill,head] in bay and floor shares, profile=[[height share,out in metres],...] or boards.
         Add sign=[{"like":"blade","text":"茶"}] or stack=["shed"]. Try parts=["shop","shade","shelf","window"].
+        Give rooms from the street up, such as rooms=["shop",{"like":"flat","hours":[18,2]}]. Try stock=[["shelf"],["rack"]] in a room. Describe room flat for parts and light.
         Describe building timber, part shop, sign bulbs or stack bridge for rows. Omit dimensions to use the style's own."""
         from .urban import tower, hang, view
         pixels = getattr(self,"pixels",1080)
         lens = view(getattr(self,"lenses",{}),look.get("name") or len(self.meshes),rotate(*look.get("rot",())).T@np.subtract(self.view.eye,pos),self.view.fov,pixels)
+        if hasattr(self.scene,"world"):
+            style = {"hour":int(self.scene.world["hour"]),**(dict(like=style) if isinstance(style,str) else style)}
         mesh = tower(height,width,depth,style,color,seed,tuple(self.meshes.items()),sign,stack,lens)
         host = self.add(mesh,pos=pos,**look)
         first = len(self.scene.objects)
@@ -672,12 +675,15 @@ class Stage:
     def city(self, pos=(0,0,0), size=None, height=None, *, town=None, ground=None, seed=0, traffic=1, people=None, wet=None, snow=None, square=False, blocks=None, name=None, tag=0):
         """s.land("fjord"); s.city(town="harbour")
         Try town={"like":"mine","trades":["IRON","SALT"]} or town={"reasons":{"kiln":[0,0]},"hall":"barn"}.
+        Try town="neon" after s.world(hour=19,wet=1). Change density, trade, climate, wealth, above, technology, law and years.
+        Grade is the rise per metre of road out of town. Try .08. Give rooms from the street up or describe room workshop.
         Ground defaults to the last land. Give its name, the mesh or a function of x and y.
         Describe town harbour to copy the row, object city for fields and flow cart for traffic.
         Use blocks={"1,1":"park"} on the grid or {"mill+0":"empty"} on streets={"mill":[[-30,0],[30,0]]}.
         Ask the result for plan(), block("1,1"), corner("1,1","sw") or lane("north",-30)."""
         from .urban import city, drive, view, terrain, landing, row, TOWNS
         key = terrain(town,self.meshes,ground)
+        eye = self.view.eye
         ground = None
         if key is not None:
             if callable(key): ground = key
@@ -691,9 +697,11 @@ class Stage:
                     x,y = centre[:2,None]+extent*.69*np.array([np.sin(a),-np.cos(a)])
                     i = np.argmin(one.mesh.at(x,y)["height"])
                     self.camera((x[i],y[i],centre[2]+.36*extent),centre+[0,0,.05*extent],43,far=one.mesh.reach)
+                    # A shot may still put its camera on the street after asking the land for its height.
+                    eye = centre+[0,-extent*.42,2]
         if isinstance(town,dict) and "ground" in town: town = {k:v for k,v in town.items() if k!="ground"}
         pixels = getattr(self,"pixels",1080)
-        lens = view(getattr(self,"lenses",{}),name or len(self.meshes),np.subtract(self.view.eye,pos),self.view.fov,pixels)
+        lens = view(getattr(self,"lenses",{}),name or len(self.meshes),np.subtract(eye,pos),self.view.fov,pixels)
         change = {k:v for k,v in dict(people=people,wet=wet,snow=snow).items() if v is not None}
         if isinstance(town,dict) and "years" in town: change["years"] = town["years"]
         self.local.update(change)
@@ -829,6 +837,7 @@ class Script:
     def frame(self, time, raw=False, *, calls=None):
         stage = Stage(time, self.data["duration"], self.grip)
         stage.lenses = self.sites.setdefault("lenses",{})
+        stage.scene.streetlights = []
         stage.pixels = getattr(self,"piece_detail",None) or 1080
         if calls is not None:
             stage.meshes = calls
@@ -849,6 +858,9 @@ class Script:
                             break
                     self.sites["route"] = tuple(p for i,p in enumerate(eyes) if not i or p!=eyes[i-1])
                 if not self.data.get("cuts"): stage.scene.plant_eyes = self.sites.get("route")
+                if stage.scene.streetlights:
+                    from .urban import streetlights
+                    for host in stage.scene.streetlights: streetlights(stage.scene,host,stage.view.eye,stage.view.fov,stage.pixels)
                 if hasattr(stage.scene,"drivers"):
                     from .traffic import reserve
                     reserve(stage.scene)

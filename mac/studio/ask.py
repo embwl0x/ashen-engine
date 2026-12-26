@@ -275,9 +275,9 @@ def recipe(name):
         item.update(seed=8,wet=True,blocks={"1,1":"park"})
         scene["light"] = dict(time=18.4)
     if kind in ("building","city"):
-        from .urban import STYLES,TOWNS,ROOFS,PARTS,DISTRICTS,SIGNS,STACK
+        from .urban import STYLES,TOWNS,ROOMS,ROOFS,PARTS,DISTRICTS,SIGNS,STACK
         from .traffic import FLOW
-        out["rows"] = {k:list(v) for k,v in dict(building=STYLES,town=TOWNS,roof=ROOFS,part=PARTS,block=DISTRICTS,sign=SIGNS,stack=STACK,flow=FLOW).items()}
+        out["rows"] = {k:list(v) for k,v in dict(building=STYLES,town=TOWNS,room=ROOMS,roof=ROOFS,part=PARTS,block=DISTRICTS,sign=SIGNS,stack=STACK,flow=FLOW).items()}
     if kind=="building": item.update(height=120,style="glass",seed=3)
     if kind=="car": item.update(color="#be1b15")
     if kind == "ring": material.update(color="#d8a24a", metallic=.9)
@@ -476,7 +476,7 @@ def library():
 
 def ask(question, most=4):
     """The best answers to a question in plain words."""
-    from .urban import STYLES, TOWNS, ROOFS, PARTS, DISTRICTS, SIGNS, STACK
+    from .urban import STYLES, TOWNS, ROOMS, ROOFS, PARTS, DISTRICTS, SIGNS, STACK
     from .traffic import FLOW
     from .body import PEOPLE, GRIP, GOALS, kit
     if question=="verb" or question.startswith("verb "):
@@ -490,22 +490,31 @@ def ask(question, most=4):
     if question in ("body","studio.body"):
         from .schema import PHYSIQUE
         return dict(helper("studio.body"),schema=PHYSIQUE,rows=PEOPLE,grips=GRIP,goals=list(GOALS),bones=kit().bones)
-    books = dict(body=PEOPLE,grip=GRIP,goal=GOALS,building=STYLES,town=TOWNS,roof=ROOFS,part=PARTS,block=DISTRICTS,sign=SIGNS,stack=STACK,flow=FLOW)
+    books = dict(body=PEOPLE,grip=GRIP,goal=GOALS,building=STYLES,town=TOWNS,room=ROOMS,roof=ROOFS,part=PARTS,block=DISTRICTS,sign=SIGNS,stack=STACK,flow=FLOW)
     where,_,key = question.lower().replace("."," ").partition(" ")
+    if where=="room" and not key:
+        return dict(python='s.building(style=dict(rooms=["shop","flat"]))',names=list(ROOMS),more="describe room shop")
     if where=="town" and not key:
         return dict(python='s.land("fjord"); s.city(town="harbour")',more="describe town harbour",names=list(TOWNS))
     if where=="town" and key not in TOWNS:
         wish = set(re.findall(r"\w+",key))-{"a","the","of","by","on","in","for","with","town"}
+        changes = {"wet":dict(wet=True),"rich":dict(wealth=1),"poor":dict(wealth=.18),
+                   "dense":dict(density=.94),"neon":dict(neon=.86,technology=.94),"shops":dict(trade=1)}
+        fields = {k:v for word,d in changes.items() if word in wish for k,v in d.items()}
+        for word in ("rich","poor"):
+            for end,k in (("above","above"),("below","wealth")):
+                if word+" "+end in key: fields[k] = changes[word]["wealth"]
         def score(name):
             town = TOWNS[name]
-            return len(wish & {name,*town.get("reasons",{}),*(word.lower() for word in town.get("trades",[]))})
+            return len(wish & {name,*town,*town.get("reasons",{}),*(word.lower() for word in town.get("trades",[]))})
         name = max(TOWNS,key=score)
+        if fields: return dict(use="town",row={**TOWNS[name],**fields})
         if score(name): key = name
         else: return dict(use="town",row=dict(reasons={key:[0,0]},trades=[key.upper()]))
     for title,book in books.items():
         label = key if where==title else question
         if label in book:
-            return {"name":label,"use":{"building":"style","part":"parts","block":"blocks"}.get(title,title),"row":book[label]}
+            return {"name":label,"use":{"building":"style","part":"parts","room":"rooms","block":"blocks"}.get(title,title),"row":book[label]}
     from .cast.people import WHO, PATTERN, CLOTH, portrait, person, garment
     from . import hair
     HAIR = hair.HAIR
