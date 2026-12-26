@@ -816,7 +816,6 @@ def posts(pitch,weather):
                           (x,y,5.7,.058),(x,y+.15,6.24,.055),(x,y+.58,6.55,.05),(x,y+2,6.63,.046)],5)
         a = ring(7,1)*[.31,.62]
         b.loft(TRIM,IRON,x,y+2,a,a*.58,6.54,6.71)
-        b.loft(LAMP,LIGHT,x,y+2,a*.08,a*.89,6.375,6.54)
     x,y = pitch/2-9,pitch/2-9.6
     b.tube(TRIM,IRON,[(x,y,.16,.19),(x,y,.48,.16),(x,y,4.96,.1),(x,y+.28,5.54,.09),
                       (x,y+1,5.91,.08),(x,y+13,5.81,.045)])
@@ -853,7 +852,8 @@ def park(b,r,x,y,width,color):
                 at = np.array([u,v])+a*([dx,dy]+r.uniform(-.085,.085,2))
                 b.grove.append((*at,.16+(b.street_z(at)[0] if b.street_z else 0),r.uniform(0,6.28),r.uniform(1.35,2.35),r.integers(3)))
             box(TRIM,IRON,x+i*1.84,y+j*1.84,.17,.17,.28,1.04)
-            box(LAMP,LIGHT,x+i*1.84,y+j*1.84,.16,.16,1.04,1.28)
+            pt = x+i*1.84,y+j*1.84
+            b.lights.append((*pt,1.04+(b.street_z(pt)[0] if b.street_z else 0),.16,.16,.24,0,5))
             box(TRIM,IRON,x+i*1.84,y+j*1.84,.2,.2,1.28,1.34)
             for e in (-.7,.7):
                 box(TRIM,IRON,u+e,y+j*1.23,.08,.54,.18,.62)
@@ -1309,7 +1309,7 @@ def plots(b,s,lines,edits,ground,seed,size):
     if not grid and not gates:
         gates = {k:np.asarray(p[-1][:2] if np.any(p[-1][:2]) else p[0][:2]) for k,p in lines.items()}
     if gates: exits = cKDTree(list(gates.values()))
-    approaches = set()
+    approaches,banks = {},[]
     climb = s.get("grade",.14)
     if climb<=0: raise ValueError("Give a positive grade, such as .08 for an eight percent climb")
     if (surveyed or not ground) and gates:
@@ -1321,7 +1321,7 @@ def plots(b,s,lines,edits,ground,seed,size):
             run = max(1250,4*size)
             lines[label] = (way_out(p,floor,s.get("water",-np.inf),run,climb,grid) if ground or field_fn or s.get("relief") or s.get("incline")
                             else [p,p+norm(p)*run])
-            approaches.add(label)
+            approaches[label] = None
 
     tree = cKDTree(plan)
     raw = world[top[first],2] if ground else floor(plan)
@@ -1339,14 +1339,16 @@ def plots(b,s,lines,edits,ground,seed,size):
                     excess = slope-np.clip(slope,-.11*np.diff(axis)[:,None],.11*np.diff(axis)[:,None])
                     v += np.diff(excess,axis=0,prepend=0,append=0)*.5
             b.street_z = RegularGridInterpolator((axis,axis),np.maximum(knots.T,s.get("water",-np.inf)+.7),bounds_error=False,fill_value=None)
-        if surveyed:
+        if surveyed or len(b.centers)>4:
             # Leave the expensive corners of the survey unbuilt. A through street
             # still needs a bank on the way to each gate.
             pitch = b.roads[1]-b.roads[0]
             axis = b.roads[:-1]+pitch/2
             centres = np.array(np.meshgrid(axis,axis)).reshape(2,-1).T
-            site = floor.at(centres)
-            cost = np.linalg.norm(centres,axis=1)/size+site["slope"]/130+.08*site["dampness"]
+            cost = np.linalg.norm(centres,axis=1)/size
+            if surveyed:
+                site = floor.at(centres)
+                cost += site["slope"]/130+.08*site["dampness"]
             cost += np.random.default_rng(seed).uniform(-.064,.064,len(cost))
             keep = (cost<.5)|(abs(centres).min(1)<pitch*.6)
             if edits:
@@ -1495,6 +1497,7 @@ def plots(b,s,lines,edits,ground,seed,size):
         if outside:
             # Where the rock clears a lorry, keep the hill and line the bore.
             deep = z>path[:,2]+5.6
+            approaches[name] = np.vstack((a[~deep],c[~deep]))
             if deep.any():
                 for q,t in ((edge(-half,0),edge(-half,4.7)),(edge(-half,4.7),edge(half,4.7)),(edge(half,4.7),edge(half,0))):
                     shell = np.stack((q[:-1],q[1:],t[1:],t[:-1]),1)
@@ -1509,7 +1512,7 @@ def plots(b,s,lines,edits,ground,seed,size):
                 h = path[k,2]
                 b.box(TRIM,"#755640",*pt,.16,.16,h-1,h+5)
                 if s.get("lamps",grid):
-                    b.box(LAMP,LIGHT,*pt,.31,.31,h+4.84,h+5.2)
+                    b.lights.append((*pt,h+4.84,.31,.31,.36,0,5))
                 if last is not None:
                     line = [(*((1-t)*last+t*pt),4.88+(1-t)*base+t*h-2.4*t*(1-t),.024) for t in np.linspace(0,1,8)]
                     b.tube(TRIM,IRON,line,3)
@@ -1521,6 +1524,7 @@ def plots(b,s,lines,edits,ground,seed,size):
                 bank[:,2] = np.clip(floor(bank)-.18,rim[:,2]-2.2,rim[:,2]+2)
                 bank[path[:,2]-z>2] = rim[path[:,2]-z>2]-[0,0,.48]
                 band(rim[::sign],bank[::sign],"#77703e",GRASS)
+                if not ground: banks.append(b.faces[-1][0])
                 for k in np.searchsorted(samples,np.cumsum(r.uniform(16,43,round(size**.5)))):
                     if k>=len(path) or r.random()>np.exp(-samples[k]/66): continue
                     if abs(z[k]-path[k,2])>1.8: continue
@@ -1550,6 +1554,7 @@ def plots(b,s,lines,edits,ground,seed,size):
         b.tracks.append((name,samples,edge(0,level+.012),left))
         count = int(length/15) if grid else s.get("plots",int(length/step))
         for sign in ((-1,) if grid else (-1,1)):
+            previous = None
             near,far = sign*half,sign*(half+walk)
             if walk:
                 # End the kerb at the mouth of a crossing.
@@ -1767,11 +1772,13 @@ def plots(b,s,lines,edits,ground,seed,size):
                 if s.get("trees",grid) and j%2==0:
                     b.trees.append((*post,z,r.random()*6,r.uniform(.74,1.28),0))
                 elif s.get("lamps"):
-                    if rule.get("technology",0) and abs(hi-lo)>2:
-                        end = center-away*d/2+u*w*.38
-                        b.tube(TRIM,IRON,[(*(post+(end-post)*f),z+3.3-f*1.5*(1-f),.019) for f in np.linspace(0,1,7)],4)
+                    if rule.get("technology",0) and previous is not None and np.linalg.norm(post-previous[:2])<2*step:
+                        line = np.linspace(previous,[*post,z+4.04],10)
+                        line[:,2] -= np.sin(np.linspace(0,np.pi,len(line)))*.47
+                        b.tube(TRIM,IRON,[(*pt,.021) for pt in line],4)
+                    previous = [*post,z+4.04]
                     b.box(TRIM,IRON,*post,.115,.115,z,z+3.48)
-                    b.lights.append((*post,z+3.47))
+                    b.lights.append((*post,z+3.47,.33,.33,.51,0,5))
                     b.box(TRIM,IRON,*post,.47,.47,z+3.98,z+4.08)
     if surveyed and "water" in s and s.get("shore"):
         # Follow the actual waterline, including stretches with no street at the edge.
@@ -1865,6 +1872,22 @@ def plots(b,s,lines,edits,ground,seed,size):
         outside = (abs(plan).max(1)>side-6).reshape(l,l)
         bed = np.where(outside,np.where(taken,grade,raw).reshape(l,l),bed)
         if grid: bed = np.where(taken,grade,bed.ravel())
+        if approaches:
+            # Far out, a bank may span the entire road. Cut the triangle the lens
+            # sees, including its diagonal, instead of sampling the hill again.
+            tracks = np.vstack(list(approaches.values()))
+            def surface_at(xy):
+                cell = np.clip(np.searchsorted(span,xy),1,l-1)-1
+                x,y = np.clip((xy-span[cell])/(span[cell+1]-span[cell]),0,1).T
+                corners = (cell@[1,l])[:,None]+[0,1,l+1,l]
+                weights = np.stack((1-np.maximum(x,y),np.maximum(x-y,0),np.minimum(x,y),np.maximum(y-x,0)),1)
+                return corners,(bed.ravel()[corners]*weights).sum(1)
+            corners,h = surface_at(tracks[:,:2])
+            np.minimum.at(bed.ravel(),corners,bed.ravel()[corners]-np.maximum(0,h-tracks[:,2]+.16)[:,None])
+            for bank_ in banks:
+                edge = bank_[:,2:]
+                z = surface_at(edge[:,:,:2].reshape(-1,2))[1].reshape(-1,2)
+                edge[:,:,2] = np.clip(z-.17,edge[:,:,2]-3,edge[:,:,2]+1.5)
         land = np.column_stack((plan,bed.ravel())).reshape(l,l,3)
         surface = np.stack((land[:-1,:-1],land[:-1,1:],land[1:,1:],land[1:,:-1]),2)
         # Fields follow the folds of the land. The worn tracks continue between them.
@@ -1897,13 +1920,13 @@ def plots(b,s,lines,edits,ground,seed,size):
             for point in surface[fringe,0]: b.trees.append((*point,r.random()*6,r.uniform(.76,1.7),0))
 
         if approaches:
-            tracks = np.vstack([lines[name] for name in sorted(approaches)])
+            tracks = tracks[:,:2]
             b.reserve = np.vstack((b.reserve[0],tracks)),b.reserve[1]
             trail = cKDTree(tracks).query(q)[0]
             b.field += (dye("#a7906d")-b.field)*np.clip(3.2-trail*.95,0,1)[:,None]
-            free &= trail>2
         if bank.get("pieces"):
             free |= np.ptp(surface[:,:,2],axis=1)>.57
+            if approaches: free &= trail>2
             tri = surface[free][:,[0,1,2,0,2,3]]
         if "water" in s: b.box(WATER,"#205565",0,0,side*26,side*26,s["water"]-.1,s["water"])
     if bank.get("pieces") and tri.size:
@@ -1984,21 +2007,21 @@ def streets(size,height,seed,traffic,wet,snow,square,changes,settlement,ground,m
     mesh = b.mesh(weather)
     mesh.land = settle(b.land) if ground and not callable(ground) else None
     mesh.origin,mesh.street_z = origin,b.street_z
-    fires = [(x,y,lo-.12,5,LIGHT) for x,y,w,d,lo,hi,*_,kind in b.boxes if kind==LAMP]
     if s.get("lamps",True):
         for x,y,_,a in b.posts:
             for u in (-pitch/6,pitch/6):
                 q = [x,y]+np.array([u,pitch/2-6.69])@np.array([[np.cos(a),np.sin(a)],[-np.sin(a),np.cos(a)]])
-                fires.append((*q,6.18+(b.street_z(q)[0] if b.street_z else 0),15,LIGHT))
+                b.lights.append((*q,6.375+(b.street_z(q)[0] if b.street_z else 0),.41,.81,.165,a,15))
     # Film samples glowing glass in its light tree. A second point source at each
     # sign or lantern would also trace every one of them in the wet mirror.
     if b.lights:
         from .scene import _bulb
-        bulbs = Swarm(_bulb("box"),b.lights,scale=(.33,.33,.51),color=LIGHT,emission=80)
+        lamps = np.array(b.lights)
+        w,d,h,a,power = lamps[:,3:].T
+        flux = power/(.14*(w*d+d*h+h*w))
+        bulbs = Swarm(_bulb("box"),lamps[:,:3],turns([0,0,1],a),lamps[:,3:6],LIGHT,flux)
         bulbs.dimmer = dusk
         b.street.append(("lanterns",bulbs))
-    mesh.fires = np.array([f[:4] for f in fires])
-    mesh.inks = np.array([tint(f[4]) for f in fires])
     mesh.roads,mesh.pitch,mesh.centers = roads,pitch,centers
     if s.get("years",0)<0:
         routes_ = [q for _,_,q,_ in b.tracks] if lines else [
@@ -2168,27 +2191,6 @@ def dusk(scene):
     return (1-np.clip((sun.direction[2]-.02)/.18,0,1)*np.clip((sun.power-.18)/.94,0,1))*getattr(scene,"world",{}).get("lights",1)
 
 
-def streetlights(scene,host,eye,fov,pixels=1080):
-    fires = host.mesh.fires
-    strength = dusk(scene)
-    if strength<=0: return
-    # Beyond the range of individual pools the street already carries their light.
-    lamps = scene.lamps = getattr(scene,"lamps",[])
-    points = fires[:,:3]@host.transform.T+host.position
-    distance = np.linalg.norm(points-eye,axis=1)
-    footprint = distance*(2*np.tan(np.radians(fov/2))/pixels)
-    power = fires[:,3]*strength*np.clip(2-footprint/.027,0,1)
-    # Cull subpixel pools before the portable buffer's 64 source limit.
-    order = np.argsort(-power/(1+distance**2))[:max(0,64-len(lamps))]
-    keep = order[power[order]>0]
-    lights = np.zeros((len(keep),4,4))
-    lights[:,0,:3] = lights[:,1,:3] = points[keep]
-    lights[:,0,3] = .34
-    lights[:,2,:3] = host.mesh.inks[keep]*power[keep,None]
-    lights[:,3,:3],lights[:,3,3] = -norm(host.transform[:,2]),np.cos(np.radians(76))
-    lamps.extend(lights)
-
-
 def drive(scene,host,t,name,seed,eye,fov):
     mesh = host.mesh
     host.position = host.position+host.transform@mesh.origin
@@ -2196,18 +2198,14 @@ def drive(scene,host,t,name,seed,eye,fov):
     host.block,host.corner,host.lane,host.pitch,host.plan = town.block,town.corner,town.lane,town.pitch,town.plan
     scene.towns = {**getattr(scene,"towns",{}),name:town}
     daylight = bool(getattr(scene,"daylight",0))
-    if not daylight and scene.fog==.009:
-        scene.fog = .00068
+    if not daylight and scene.fog==.009: scene.fog = .00068
     lost = max(0,-getattr(scene,"world",{}).get("years",0))
     if mesh.wet and scene.reflection_z is None:
         scene.reflection_z = float(host.position[2]+(.098 if mesh.lines else 0))
-    if daylight and mesh.fires.size and not lost:
-        if hasattr(scene,"streetlights"): scene.streetlights.append(host)
-        else: streetlights(scene,host,eye,fov)
+    moved = np.any(host.position) or not np.array_equal(host.transform,np.eye(3))
     for label,group in mesh.street:
         part = copy(group)
         if daylight: part.traced = True
-        moved = np.any(host.position) or not np.array_equal(host.transform,np.eye(3))
         dimmer = getattr(group,"dimmer",None)
         if moved or host.material.tag or not host.casts_shadow or dimmer:
             part.records = group.records.copy()
@@ -2224,9 +2222,7 @@ def drive(scene,host,t,name,seed,eye,fov):
         scene.objects.append(part)
     if lost and hasattr(mesh,"wild"): wild(scene,host,t,name,lost,daylight)
     hang(scene,host,t,name)
-    town.traffic = []
-    first = len(scene.objects)
-    foot = host
+    town.traffic,first,foot = [],len(scene.objects),host
     if hasattr(mesh,"pavement"):
         foot = copy(host)
         foot.mesh = mesh.pavement

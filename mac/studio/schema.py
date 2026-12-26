@@ -344,7 +344,7 @@ TOWNS = dict(city=dict(size=720,height=190,grid=True),village=dict(style="timber
 # Locations are metres from the centre. A point or a whole waterfront can earn its own streets.
 TOWNS.update(
     neon=dict(style="concrete",streets={"arcade":[[0,-60],[0,60],[7,78],[30,88]]},width=8,kerb=2,spacing=13,lamps=True,
-              rooms=[["tea","books","bar","bakery"],["flat","hotel","office"],"flat"],density=.94,technology=.94,trade=1,neon=.78,wet=True,wealth=.22,above=1,climate=.8,years=38,paving="#303039"),
+              rooms=[["tea","books","bar","bakery"],["flat","hotel","office"],"flat"],density=.94,technology=.94,trade=1,neon=1,wet=True,wealth=.22,above=1,climate=.8,years=38,paving="#303039"),
     block=dict(grid=True,size=88,style="brick",height=15,bank="meadow",trees=True),
     hill=dict(size=240,bank=dict(like="grass",pieces=[
         dict(plant=dict(like="grass",branching=19,color="#92933e"),density=14,size=[.57,1.05],lean=.83),
@@ -361,6 +361,13 @@ TOWNS.update(
         style=["adobe",dict(like="adobe",roof="dome",rise=4,curve=10,cap="#499995",tiles="rust")],colors=["#efbd85","#e1d7ad"]),
     farm=dict(size=132,homes=1,reasons={"well":[0,0]},width=3,kerb=.5,style="barn",trees=True,yard=18),
     yard=dict(size=100,homes=1,reasons={"shop":[0,0]},width=6,style="brick",height=12,yard=13,paving="#595655",parking=True))
+
+
+TOWNS["neon"]["flow"] = [dict(like="bicycle",speed=0,seats=[],pedals=[],across=-3.59,gap=31),
+    dict(speed=0,across=3.56,gap=42,wheels=[[0,-.56,.23],[0,.58,.23]],
+         tubes=[[[0,-.56,.23],[0,0,.22],[0,.39,.53],[0,.56,.23]],[[0,.57,.23],[0,.37,1.02]],[[-.27,.37,1.02],[.27,.37,1.02]]],
+         boxes=[["#7b3330",0,-.36,.47,.75,.36,.64],["#201a1c",0,-.31,.43,.69,.64,.73],
+                ["#493c3a",0,.16,.39,.5,.19,.25],["#a34639",0,.43,.41,.13,.24,.85],["#b4aca0",0,.42,.21,.18,.92,1.07]])]
 
 
 # The largest shop takes the first good frontage by the strongest draw.
@@ -624,7 +631,7 @@ CROWD = {
     "cast": {**array(ACTOR,1,32),"description":"Omit for 24 sculpted adults. Mix numbers 0 to 23, person settings and names of sculptures or models. Try [0,6,17] for a bag, phone and backpack."}}
 FLOW = either("A vehicle or its parts. See describe flow cart.",WORD,record(dict(
     like=WORD,street=WORD,across=CM,speed=CM,gap=METRES,boxes=series(array({},7,7)),wheels=series(XYZ),
-    seats=series(array(CM,3,4)),pedals=array(CM,4,4),who=WHO,hull=OUTLINE,tubes=series(series(XYZ,2)))))
+    seats=series(array(CM,3,4)),pedals=either("Crank or [] to park",array(CM,4,4),array(CM,0,0)),who=WHO,hull=OUTLINE,tubes=series(series(XYZ,2)))))
 DRAW = either("Place a draw at XY or along a line of XY pairs.",XY,series(XY,2))
 TOWN = either("A settlement name or fields. Try describe town harbour.",WORD,
               record(dict(**ATTACH,**LIFE,wet={"type":"boolean"},hall={**STYLE,"description":"A building beside the strongest draw."},trades={**series(WORD),"description":"Shop names in the local script."},grid={"type":"boolean"},like=WORD,style=either("One style or a mix",STYLE,series(STYLE,1)),size=METRES,height=METRES,
