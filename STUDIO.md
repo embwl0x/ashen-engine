@@ -574,7 +574,7 @@ s.plant("willow", height=6, spread=.35, droop=.38, leaf="heart", color="#fa4666"
 
 `height` is metres. For a tree, `trunk` and `spread` are radii in heights, `droop` and `leaf_size` lengths in heights. So a 10 m tree with `trunk=.05` is a metre across at the base. `branching` counts main limbs. Try `s.light(wind=(2,1))` to move the branches, leaves and their shadows.
 
-Run `./run.sh agent describe fir,meadow` and paste either `row`. Change one field with `s.plant({"like":"fir","height":5})`. A list of levels or layers replaces the whole list. In [JSON](examples/copse.json) put the plant row in `kind` and the ground row in `ground` on a solid.
+Run `./run.sh agent describe fir,beech,meadow` and paste a `row`. Change one field with `s.plant({"like":"fir","height":5})`. A list of levels or layers replaces the whole list. In [JSON](examples/copse.json) put the plant row in `kind` and the ground row in `ground` on a solid.
 
 ```python
 s.plant(dict(height=3, levels=[dict(twist=270,bend=.06,steps=24),
@@ -598,7 +598,7 @@ Each piece names an `object` or takes a `plant` name or row. `density` counts si
 
 Lay `s.ground("farmland")` by itself or after [a hill town](examples/farmland.py). It uses the town’s own land and keeps clear of roads and lots. In JSON put `"ground":"farmland"` on the city. Try `s.ground({"like":"farmland","fields":90})` or start with `s.ground({"fields":60,"crops":["#997938","#647432"]})`. Give field width and `furrow` spacing in metres. The colours follow the seasons.
 
-Run `./run.sh agent describe farmland` for the pieces. Each field draws one number from 0 to 1. Use `plot=[0,.5]` to plant about half the fields, `rows=True` to follow the furrows or `rows=6` for an orchard. Use `edge=[0,1]` for the first metre inside a boundary. High, steep or damp land and ground far from the streets favour `wild=[.5,1]`.
+Run `./run.sh agent describe farmland` for the pieces. A layer with `fields` gets those pieces unless you give your own list or `pieces=[]`. Each field draws one number from 0 to 1. Use `plot=[0,.5]` to plant about half the fields, `rows=True` to follow the furrows or `rows=6` for an orchard. Use `edge=[0,1]` for the first metre inside a boundary. High, steep or damp land and ground far from the streets favour `wild=[.5,1]`.
 
 On a [sloping bank](examples/shore.py) try `s.water()` and `s.ground("shore",on="bank")`. Give a piece `"shore":[0.1,0.3]` to keep it 10 to 30 cm above water. Foam washes up the bank and the sand dries behind it. Raise the water and the wet strip, foam and reeds move uphill. Describe `shore` for the whole row. Change one field with `s.ground({"like":"shore","relief":.03},on="bank")`.
 
