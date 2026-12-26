@@ -4331,7 +4331,8 @@ fragment CoreSurfaceResult coreSurface(CoreVaryings in [[stage_in]],
 #if ASHEN_LIFE == 5
     // An eye among the fur is wet: it shows the sky and the sun on its dome.
     if (!unlit && in.finish.z > -12.5f && int(round(-in.finish.z)) == 4)
-        radiance += (.04f+.96f*pow(1.f-saturate(dot(n,v)),5.f))*coreAround(reflect(-v,n),.02f,view)+
+        // The dome gathers light, so the iris glows in its socket.
+        radiance = radiance*1.1f+ (.04f+.96f*pow(1.f-saturate(dot(n,v)),5.f))*coreAround(reflect(-v,n),.02f,view)+
                     lit*emitter.energy*.6f*smoothstep(.9985f,.9996f,dot(n,normalize(v+light)));
 #endif
 #if ASHEN_LIFE

@@ -942,12 +942,30 @@ RIGS = dict(
         **pair("nose",[[.068,-1.626,1.489,.026],[.079,-1.657,1.483,.018]],color="#271918",coat=False,wet=.5,nostril=2),
         **pair("fore",[[.174,-.618,1.25,.155,.25],[.192,-.516,.85,.082,.116],[.17,-.598,.447,.055,.073],[.168,-.596,.2,.05],[.166,-.636,.085,.043]],foot="hoof",swell=[.18,.04,0,.05]),
         **pair("hind",[[.175,.645,1.27,.183,.3],[.185,.447,.85,.113,.158],[.192,.757,.49,.058,.082],[.18,.722,.21,.052],[.176,.66,.09,.046]],foot="hoof",swell=[.14,.04,0,.05]))),
-    heron=dict(color="#87929c",kg=2.4,coat=dict(like="feathers",length=2.6,vane=.8,width=.24),segments=dict(
+    cat=dict(color="#8d7458",kg=4.3,belly="#d8c9ae",coat=dict(like="fur",length=1.6),
+        marks=[dict(color="#35261a",stripes=4.6,share=.36,soft=.4,on=["trunk","neck","tail"]),dict(color="#35261a",stripes=3.2,along=[0,0,1],share=.3,on=["fore","hind"]),
+               dict(color="#35261a",stripes=1.9,along=[1,0,0],share=.3,near=[0,-.235,.365,.05]),dict(color="#eadfcb",near=[0,-.29,.29,.035],soft=.6),
+               dict(color="#2a1d13",near=[0,.36,.4,.07],soft=.6)],segments=dict(
+        trunk=[[0,.19,.255,.02],[0,.15,.255,.066,.074],[0,.06,.25,.062,.07],[0,-.04,.245,.064,.078],[0,-.11,.245,.058,.074],[0,-.155,.24,.02,.03]],
+        neck=[[0,-.1,.26,.054,.062],[0,-.15,.295,.046,.05],[0,-.185,.33,.038]],
+        head=dict(level=1,path=[[0,-.165,.345,.02],[0,-.205,.352,.06,.053],[0,-.248,.34,.054,.047],[0,-.27,.327,.031,.028]]),
+        muzzle=dict(join=True,square=.3,coat=dict(length=.5),path=[[0,-.255,.317,.033,.024],[0,-.28,.312,.025,.019]]),
+        mouth=dict(color="#4a2c24",mouth=True,path=[[0,-.262,.3,.022,.001],[0,-.284,.299,.015,.001],[0,-.296,.302,.001,.001]]),
+        nose=dict(color="#8c4f4a",coat=False,wet=.6,nostril=.8,path=[[0,-.288,.322,.009,.0055],[0,-.297,.323,.0105,.0058],[0,-.3,.321,.005,.003]]),
+        tail=dict(swing=[10,0,24],lag=.3,coat=dict(length=2.6,tuft=.3),path=[[0,.17,.27,.022],[0,.27,.265,.022],[0,.35,.3,.02],[0,.385,.37,.018],[0,.36,.44,.012]]),
+        **pair("eye",[[.02,-.235,.352,.011],[.03,-.268,.351,.0112]],eye="#b6a23c"),
+        **pair("ear",[[.031,-.21,.386,.026,.014],[.042,-.212,.42,.02,.008],[.05,-.214,.448,.002]],cup=.6,open=[.25,-1,0],coat=dict(length=.6)),
+        **pair("whisker",[[.016,-.288,.309,.0004],[.052,-.291,.305,.00035],[.092,-.273,.29,.0001]],color="#f1ead9",coat=False,join=False,wet=.2),
+        **pair("fore",[[.043,-.105,.24,.033,.045],[.047,-.075,.15,.022,.029],[.043,-.112,.045,.015],[.043,-.122,.016,.015]],foot="toes",swell=[.12,.05,0]),
+        **pair("hind",[[.042,.13,.25,.04,.058],[.055,.075,.15,.03,.038],[.052,.165,.072,.015],[.05,.14,.016,.014]],foot="toes",swell=[.1,-.05,-.1]))),
+    heron=dict(color="#87929c",kg=2.4,coat=dict(like="feathers",length=2.6,vane=.8,width=.24),
+        marks=[dict(color="#2c3442",near=[0,.4,.48,.13],soft=.7),dict(color="#2a2f3a",near=[.085,-.13,.66,.055],soft=.5)],segments=dict(
         trunk=[[0,.36,.487,.018],[0,.1,.566,.104,.116],[0,-.126,.609,.121,.143],[0,-.25,.657,.069]],
         neck=dict(color="#e1ded2",join=True,coat=dict(length=1.6,vane=.35),path=[[0,-.188,.611,.093],[0,-.311,.702,.063],[0,-.295,.807,.037],[0,-.214,.941,.034],[0,-.235,1.038,.033],[0,-.314,1.066,.038]]),
+        ruff=dict(color="#e8e6de",path=[[0,-.318,.71,.02],[0,-.32,.665,.012]],join=False,coat=dict(length=11,vane=.55,count=110,lie=[0,-.05,-1],spread=.18,fringe=0)),
         head=dict(level=1,color="#dfded7",coat=dict(length=1,vane=.2),path=[[0,-.219,1.052,.033],[0,-.306,1.067,.05,.055],[0,-.407,1.063,.025]]),
         beak=dict(color="#d68829",coat=False,wet=.3,path=[[0,-.368,1.061,.023,.026],[0,-.435,1.06,.018,.019],[0,-.622,1.053,.001]]),
-        **pair("gape",[[.022,-.372,1.056,.0022],[.0185,-.44,1.055,.0018],[.002,-.615,1.053,.0009]],color="#4a2f1a",coat=False),
+        **pair("gape",[[.022,-.372,1.056,.0022],[.0185,-.44,1.055,.0018],[.002,-.615,1.053,.0009]],color="#4a2f1a",mouth=True),
         **pair("eye",[[.033,-.35,1.081,.013],[.046,-.353,1.081,.009]],eye="#f7c83d"),
         **pair("crest",[[.039,-.344,1.093,.01],[.036,-.275,1.1,.022],[.015,-.103,1.057,.002]],color="#242936"),
         **pair("wing",[[.055,-.178,.653,.058],[.092,.013,.612,.051,.113],[.081,.246,.543,.031,.076],[.041,.406,.502,.004]],color="#6a7684",coat=dict(like="feathers",vane=2,width=.31),swing=[0,0,4],flap=1),
@@ -1244,21 +1262,23 @@ def hide(text,color,detail,px):
             points = b[ids]-b[21451]
             normal = norm(points-[0,1.21,0])
             v = p[-1]+points@axes.T*r[-1,0]/1.35
-            attr = np.column_stack((np.tile(pigment(row["eye"]),(len(ids),1)),points[:,[0,2]]/4.3,np.full(len(ids),EYE)))
+            attr = np.column_stack((np.tile(pigment(row["eye"]),(len(ids),1)),points[:,[0,2]]/1.15,np.full(len(ids),EYE)))
             f.parts.append((v,normal@axes.T,attr.astype("f4"),t.ravel().astype("u4")))
             links.append(np.full(len(ids),first))
             put(k,lies(v,normal,None),False)
             # Lids lie over the ball above and below an almond opening, each edged with a dark rim.
             up = norm([0,0,1]-way*way[2])
             side = np.cross(up,way)
+            # The point of a row is the front of the eye. Its ball lies behind it.
+            ball,round_ = p[-1]-way*r[-1,0]*.9,r[-1,0]*.92
             az = np.linspace(-1.75,1.75,25)
             open_ = np.clip(1-(az/1.3)**2,0,1)
-            for sign,most in ((1,.56),(-1,.42)) if row.get("lid",True) else ():
+            for sign,most in ((1,.6),(-1,.46)) if row.get("lid",True) else ():
                 edge = sign*most*open_**.7
                 el = edge[:,None]+(sign*1.35-edge)[:,None]*np.linspace(0,1,7)
                 way_ = np.cos(el)[...,None]*(np.cos(az)[:,None,None]*way+np.sin(az)[:,None,None]*side)+np.sin(el)[...,None]*up
-                thick = 1.06+.035*np.minimum(1,np.linspace(0,1,7)*5)[None,:,None]
-                grid = (p[-1]+way_*thick*r[-1,0]).reshape(-1,3)
+                thick = 1.07+.04*np.minimum(1,np.linspace(0,1,7)*5)[None,:,None]
+                grid = (ball+way_*thick*round_).reshape(-1,3)
                 i = np.arange(len(grid)).reshape(25,7)
                 a_,b_,c_,d_ = i[:-1,:-1],i[1:,:-1],i[1:,1:],i[:-1,1:]
                 quads = np.stack((a_,b_,c_,a_,c_,d_) if sign<0 else (a_,c_,b_,a_,d_,c_),-1).ravel()
@@ -1267,7 +1287,7 @@ def hide(text,color,detail,px):
                 f.parts.append((grid,way_.reshape(-1,3),np.tile(dye,(len(grid),1)).astype("f4"),quads.astype("u4")))
                 links.append(np.full(len(grid),first))
                 put(k,lies(grid,way_.reshape(-1,3),coat_ and dict(coat_,length=coat_.get("length",2)*.12),along=up*sign,k=k,wet=.3))
-                f.tube(p[-1]+way_[2:-2,0]*r[-1,0]*1.07,np.tile(r[-1,0]*.07*np.clip(open_[2:-2]+.4,0,1)[:,None],2),pigment("#120b09"),LEATHER,6,guide=way)
+                f.tube(ball+way_[2:-2,0]*round_*1.08,np.tile(round_*.06*np.clip(open_[2:-2]+.4,0,1)[:,None],2),pigment("#1d130f"),LEATHER,6,guide=way)
                 links.append(np.full(len(f.parts[-1][0]),first))
                 put(k,lies(*f.parts[-1][:2],None,wet=.7))
             first += n
@@ -1432,20 +1452,21 @@ def hide(text,color,detail,px):
             far,i = near.query(at)
             i = skin_[i]
             look = list(parts.values())[k]["p"]
+            was = norm(look[-1]-look[0])
+            at,size = at-was*size*.9,size*.92
+            aim = was
             if far<size*3:
                 # It looks out between where its row aims it and where the skin faces.
-                was = norm(look[-1]-look[0])
                 out = no[i]*[np.sign(at[0]*no[i,0]) or 1,1,1]
                 aim = norm(was+out)
                 turn = Rotation.align_vectors(aim[None],was[None])[0].as_matrix()
-                seat = v[i]-out*size*.4
+                seat = v[i]-out*size*.5
                 v[own==k] = seat+(v[own==k]-at)@turn.T
                 no[own==k] = no[own==k]@turn.T
                 at = seat
-            else: aim = norm(look[-1]-look[0])
             # The skull is hollowed under the ball and dark round the opening, with a brow over it.
-            forms.append((np.array([at+aim*size*.9]),size*1.7,-size*.85,pigment("#140d0a")))
-            shape([at+[0,.45*size,1.55*size],at+[0,-.85*size,1.3*size]],size*1.5,size*.32)
+            forms.append((np.array([at+aim*size]),size*1.3,-size*.62,pigment("#140d0a")))
+            shape([at+[0,.45*size,1.5*size],at+[0,-.85*size,1.25*size]],size*1.5,size*.3)
     if forms: v,no,(s,field,own,worn),w,tri = carved(v,no,(s,field,own,worn),w,tri,forms,[k for k,_,_ in seen])
     L,d,broad,curl,spread,tuft = field[:,0],field[:,1:4],field[:,4],field[:,5],field[:,6],field[:,7]
     tipped,tip,wet,on = field[:,8],field[:,9:12],field[:,12],field[:,13:]

@@ -104,7 +104,7 @@ def painted(color, marks, p, no, on):
         if "spots" in m: size = m["spots"]/100; w *= dappled(p+.22*size*np.sin(p[:, [1, 2, 0]]*9/size), size, m.get("share", .4), k+1)
         if "stripes" in m:
             size = m["stripes"]/100; along = p @ norm(np.asarray(m.get("along", (0, 1, 0)), float))
-            wave = np.cos(6.283*along/size+2.1*np.sin(p @ [2.3, 4.1, 6.7]/size)+1.1*np.sin(p @ [7.9, -3.1, 2.2]/size))
+            wave = np.cos(6.283*along/size+.9*np.sin(p @ [2.3, 4.1, 6.7]/size)+.4*np.sin(p @ [7.9, -3.1, 2.2]/size))
             edge = np.cos(np.pi*m.get("share", .4)); w *= smooth_(edge-.5*soft-.02, edge+.5*soft+.02, wave)
         color = color+(np.asarray(m["color"], float)-color)*w[:, None]
     return color
