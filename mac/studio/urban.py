@@ -3,7 +3,7 @@ import json
 from copy import copy
 from functools import lru_cache
 import numpy as np
-from .traffic import CARS, lanes, ride, ring, routes
+from .traffic import CARS, lanes, pavement, ride, ring, routes
 
 from .sculpt import Figure, norm, pigment, triangle_count
 from .swarm import Swarm, turns
@@ -813,12 +813,12 @@ def posts(pitch,weather):
     return b.mesh(weather)
 
 
-def tree(snow,settings=True):
+def tree(settings):
     from .grow import plant
     rule = dict(kind=settings) if isinstance(settings,str) else settings if isinstance(settings,dict) else {}
     defaults = dict(height=7,seed=91)
     if settings is True: defaults.update(kind="birch",branching=6,spread=.25,leaf_size=.018)
-    return plant(**{**defaults,**rule,**(dict(leaf="none") if snow else {})})
+    return plant(**{**defaults,**rule})
 
 
 def park(b,r,x,y,width,color):
@@ -917,8 +917,7 @@ def city(size=None,height=None,seed=0,traffic=1,wet=False,snow=False,square=Fals
             if town is None: rule.update(TOWNS["city"])
             rule["garland"] = state["garland"]
         wet,snow = state["wet"]>.08 or state["years"]<0,state["snow"]>0
-        if state["years"]: rule.setdefault("years",state["years"])
-        if state["years"]>=0: traffic *= state["traffic"]
+        if state["years"]: rule["years"] = state["years"]
     if "years" in rule and rule.keys()<={"years"}: rule.update(TOWNS["city"])
     # The street stays put. Age the stone in the shader and let the new trees grow in place.
     if rule.get("years",0)<0: rule["years"] = -1
@@ -933,6 +932,7 @@ def city(size=None,height=None,seed=0,traffic=1,wet=False,snow=False,square=Fals
         rule.pop("grid",None)
     if "years" in rule and "reasons" in rule: rule["years"] = round(rule["years"])
     if not rule and not blocks: models = ()
+    if state and state["years"]>=0 and rule and not rule.get("grid"): traffic *= state["traffic"]
     size = size or rule.get("size",120 if town is not None else 720)
     return streets(size,height or rule.get("height",190),seed,traffic,wet,snow,square,json.dumps(blocks or {}),json.dumps(rule),ground,models,lens)
 
@@ -1508,7 +1508,7 @@ def streets(size,height,seed,traffic,wet,snow,square,changes,settlement,ground,m
     for name,places in (("trees",b.trees),("grove",b.grove),("posts",b.posts),("weeds",b.weeds)):
         if not places or name!="weeds" and not s.get("lamps" if name=="posts" else "trees",True):
             continue
-        model = posts(pitch,weather) if name=="posts" else tree(snow,dict(kind="vine",height=2.7,leaf_size=.022,branching=25) if name=="weeds" else s.get("trees",True))
+        model = posts(pitch,weather) if name=="posts" else tree(dict(kind="vine",height=2.7,leaf_size=.022,branching=25) if name=="weeds" else s.get("trees",True))
         a = np.asarray(places)
         size_ = a[:,4] if name!="posts" else 1
         data = np.zeros((len(a),4))
@@ -1604,7 +1604,7 @@ def cracks(paths,lens,seed,half):
         ("saplings","birch",10,v[:,2]<.018,126)):
         if not keep.any(): continue
         a = v[keep]
-        mesh = tree(False,dict(kind=kind,height=height,seed=31))
+        mesh = tree(dict(kind=kind,height=height,seed=31))
         groups.append((name,mesh,q[keep],turns([0,0,1],a[:,1]*6.28),a[:,0]*1.15+.36,a[:,3]*delay))
     return groups
 
@@ -1634,7 +1634,7 @@ def wild(scene,host,t,name,years,daylight):
         scene.objects.append(part)
 
 
-def drive(scene,host,t,name):
+def drive(scene,host,t,name,seed,eye,fov):
     mesh = host.mesh
     town = Town(host)
     host.block,host.corner,host.lane,host.pitch,host.plan = town.block,town.corner,town.lane,town.pitch,town.plan
@@ -1662,5 +1662,5 @@ def drive(scene,host,t,name):
     if lost and hasattr(mesh,"wild"): wild(scene,host,t,name,lost,daylight)
     hang(scene,host,t,name)
     town.traffic = []
-    host.people(scene,host,t,name)
+    pavement(scene,host,t,name,seed,eye,fov)
     ride(scene,host,t,name,town,daylight)

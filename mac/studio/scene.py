@@ -73,6 +73,7 @@ def sample(keys, t, smooth):
         return keys[0][1]
     for (start, a), (end, b) in zip(keys, keys[1:]):
         if t <= end:
+            if isinstance(a,(str,dict,bool)) or isinstance(a,list) and a and isinstance(a[0],str): return b if t==end else a
             f = (t-start)/(end-start)
             if smooth:
                 f = f*f*(3-2*f)
@@ -83,24 +84,25 @@ def sample(keys, t, smooth):
 def world(value, light=None, season=None, t=0, tracks=None, local=None):
     """Resolve a moment without consulting the last frame. A cut can visit the hours in any order."""
     from .schema import WORLDS, WORLD, SEASONS
-    from .urban import row
+    from .grow import row
     given = dict(like=value) if isinstance(value,str) else dict(value or {})
-    if "like" in given: given["like"] = given["like"].lower()
     for k,v in given.items():
         if callable(v): given[k] = v(t)
         elif isinstance(v,list) and v and isinstance(v[0],(list,tuple)):
             given[k] = sample(v,t,False)
             tracks = {**(tracks or {}),"world."+k:v}
         validate(given[k],WORLD.get(k,{}),"world."+k)
-    state = row(WORLDS,given)
+    if "like" in given: given["like"] = given["like"].lower()
+    state = row(given,WORLDS)
     if season is not None:
-        state.update(row(SEASONS,season))
-    if local: state.update(local)
-    sky = row(SKIES,state.get("sky"))
+        state.update(row(season,SEASONS))
+    if local: state.update({k:int(v) if isinstance(v,bool) else v for k,v in local.items()})
+    sky = row(state.get("sky"),SKIES)
     sky.update({k:state[k] for k in ("clouds","haze","wind") if k in state})
     if "hour" in state: sky["time"] = state["hour"]
-    sky.update(row(SKIES,light))
-    hour,day,lat = sky.get("time",12),state.get("day",172),state.get("latitude",30)
+    sky.update(row(light,SKIES))
+    hour,lat = sky.get("time",12),state.get("latitude",30)
+    day = state.get("day",12 if state.get("snow") else 172)
     phase = (day+182*(lat<0))%365
     if value is not None:
         sky.setdefault("time",hour)
@@ -108,14 +110,16 @@ def world(value, light=None, season=None, t=0, tracks=None, local=None):
         if state["tilt"] or "longitude" in state or lat!=30:
             # Rotate the planet's pole into the local sky. Hour is at the prime meridian.
             a = math.radians((hour-6)*15+state.get("longitude",0))
-            d = math.radians(state.get("tilt",23.44))*math.sin((day-81)*math.tau/365)
-            b = math.radians(lat)
+            d = math.radians(state["tilt"])*math.sin((day-81)*math.tau/365)
+            b = math.radians(90-lat)
             x,y,z = math.cos(d)*math.cos(a),-math.cos(d)*math.sin(a),math.sin(d)
             sky.setdefault("sun",[math.degrees(math.atan2(y*math.cos(b)+z*math.sin(b),x)),
                                   math.degrees(math.asin(z*math.cos(b)-y*math.sin(b)))])
         for k in ("bud","turn","fall"):
             state.setdefault(k,float(np.interp(phase,[64,101,145,245,285,330],
                 [SEASONS[q][k] for q in ("winter","spring","summer","summer","autumn","winter")])))
+    elif state.get("snow"):
+        for k in ("bud","turn","fall"): state.setdefault(k,SEASONS["winter"][k])
     temp = state.get("temperature",-3 if state.get("snow") else round(26-.43*abs(lat)+.31*abs(lat)*math.cos((phase-190)*math.tau/365),2))
     precipitation = state.get("rain",0)
     snow = state.get("snow",precipitation if temp<=0 else 0) if temp<=0 else 0
@@ -123,13 +127,16 @@ def world(value, light=None, season=None, t=0, tracks=None, local=None):
         sky.setdefault("clouds",.7+.3*precipitation)
         sky.setdefault("fog",.012*precipitation)
     since = state.get("since")
-    if tracks and since is None and not precipitation:
-        for (a,r),(b,end) in zip(tracks.get("world.rain",()),tracks.get("world.rain",())[1:]):
-            if r and not end and b<=t:
-                clock = tracks.get("world.hour") or tracks.get("light.time")
-                since = (hour-sample(clock,b,False))%24 if clock else (t-b)/3600
+    rate = max(.08,.014*temp)
+    damp = 0 if since is None else math.exp(-since*rate)
+    if tracks and since is None and temp>0:
+        clock = tracks.get("world.hour") or tracks.get("light.time")
+        for a,r in tracks.get("world.rain",()):
+            if a>t: break
+            hours = (hour-sample(clock,a,False))%24 if clock else (t-a)/3600
+            damp = max(damp,math.sqrt(r)*math.exp(-hours*rate))
     rain = precipitation if temp>0 else 0
-    wet = state.get("wet",max(math.sqrt(rain),.18*snow,0 if since is None else math.exp(-since*max(.08,.014*temp))))
+    wet = state.get("wet",max(damp,math.sqrt(rain),.18*snow))
     years = state.get("years",0)
     busy = float(np.interp(hour,[0,3,6,8,18,21,24],[.29,.055,.22,1,1,.73,.29]))
     people = 0 if years<0 else state.get("people",busy*(1-.62*precipitation))
@@ -145,7 +152,8 @@ def illuminate(s, light, state=None, inside=None):
     if state:
         from .grow import SEASONS
         s.world = state
-        s.season = {k:state[k] for k in SEASONS["summer"]}
+        season = {k:state[k] for k in SEASONS["summer"]}
+        if season!=SEASONS["summer"] or hasattr(s,"season"): s.season = season
         light = dict(state["sky"])
     s.daylight,s.atmosphere = daylight(light)
     if inside and not s.daylight and not light.get("area_radius"):
@@ -159,10 +167,6 @@ def illuminate(s, light, state=None, inside=None):
 
 def daylight(light):
     """Both renderers take the same rows. The first body also gets the shadow maps."""
-    like = light.pop("like",None)
-    if like is not None:
-        if like not in SKIES: raise Problem("light.like","Try "+", ".join(SKIES)+" or leave out like")
-        for k,v in SKIES[like].items(): light.setdefault(k,v)
     custom = any(k in light for k in ("bodies","layers","ground","aurora","water"))
     bodies,layers = light.pop("bodies",None),light.pop("layers",[])
     water,ground,aurora = light.pop("water",0),light.pop("ground",(0,0,0)),light.pop("aurora",(0,0,0))
@@ -265,7 +269,7 @@ def bulb(position, color="#ffd2a0", power=1, radius=.03, to=None, **_):
     return _bulb("cylinder" if long > 1e-6 else "sphere"),Surface(color,emission=min(12,.5+power)),a,turn
 
 
-def pose(data, time):
+def pose(data, time, *, weather=False):
     if not 0 <= time <= data["duration"]:
         raise Problem("at", f"Choose seconds from 0 to {data['duration']}")
     # Only copy the branches we animate. Large lists of actions and
@@ -287,13 +291,14 @@ def pose(data, time):
             group, key, _ = data.get("split",{}).get(name) or name.split(".")
             x, y, z = out[group][key].get("rotation", (0, 0, 0))
             out[group][key]["rotation"] = [x, y, z+turn]
+    if not weather: return out
     value = out.get("world")
     local = {}
     for item in out["objects"].values():
         if item["shape"]!="city": continue
         local.update({k:item[k] for k in ("wet","snow","people") if k in item})
         if isinstance(town:=item.get("town"),dict) and "years" in town: local["years"] = town["years"]
-    if value is not None or local or "season" in out or "time" in out["light"] or "like" in out["light"]:
+    if value is not None or local or "season" in out or {"time","like","wind"} & out["light"].keys():
         out["state"] = world(value,out["light"],out.get("season"),time,data.get("tracks"),local)
     return out
 
@@ -360,7 +365,6 @@ class Shot:
         by_way = [v for v in data.get("tracks",{}).values() if isinstance(v,ways.Track)]
         if not by_way:
             self.check_views()
-        initial = pose({**data,"tracks":{k:v for k,v in data.get("tracks",{}).items() if k.startswith(("world.","light."))}},0).get("state")
         self.meshes = {}
         self.sculptures = {}
         self.models = {}
@@ -474,7 +478,9 @@ class Shot:
                         matrix = turn @ rotate(*site.get("rotation",()))*np.asarray(site.get("scale",1))
                         opts["ground"] = self.meshes[ground],tuple(offset),tuple(matrix.ravel()),site.get("shape")=="terrain"
                     opts["models"] = tuple(self.meshes.items())
-                    if make is city: opts["state"] = initial
+                    if make is city:
+                        keys = {k:v for k,v in data.get("tracks",{}).items() if k.startswith(("world.","light."))}
+                        opts["state"] = pose(dict(data,tracks=keys),0,weather=True).get("state")
                     mesh = self.meshes[key] = make(**opts)
                 except ValueError as e:
                     raise Problem(f"$.objects.{key}",str(e)) from None
@@ -577,7 +583,7 @@ class Shot:
         return view,lo,hi
 
     def frame(self, time, frozen=None, raw=False):
-        p = pose(self.data, time)
+        p = pose(self.data, time, weather=True)
         dynamics.apply_drops(self.drops,p,time)
         light = p["light"]
         inside = next((k for k in self.places if (only := p["objects"][k].get("only")) is None or "room" in np.atleast_1d(only)), None)
@@ -801,11 +807,7 @@ class Shot:
                 hang(scene,host,time,key)
         for key,(i,_) in self.cities.items():
             from .urban import drive
-            from .traffic import pavement
-            item = p["objects"][key]
-            host = scene.objects[i]
-            host.people = pavement(p.get("state",{}).get("people",1),item.get("seed",0),camera["eye"],camera.get("fov",45))
-            drive(scene,host,time,key)
+            drive(scene,scene.objects[i],time,key,p["objects"][key].get("seed",0),camera["eye"],camera.get("fov",45))
         if self.cars:
             from .traffic import wheel, reserve
             for key,i in self.cars.items():
@@ -861,7 +863,7 @@ class Shot:
         person = self.data["objects"][name].get("person",{})
         near = [*(f"objects.{k}." for k in (name,person.get("ground"),*(g["prop"] for g in person.get("grasp",[]))) if k),
                 *(f"groups.{k}." for k in self.data.get("layout",{}).get(name,()) if isinstance(k,str))]
-        p = pose(dict(self.data,tracks={k:v for k,v in self.data.get("tracks",{}).items() if k.startswith(("world.","light.wind",*near))}),t)
+        p = pose(dict(self.data,tracks={k:v for k,v in self.data.get("tracks",{}).items() if k.startswith(("world.","light.wind",*near))}),t,weather=True)
         dynamics.apply_drops({k:v for k,v in self.drops.items() if f"objects.{k}." in near},p,t)
         return self.stand(Scene(),p,t,p.get("state",p["light"]).get("wind",[0.,0.]),name,asked)
 

@@ -342,7 +342,7 @@ class Crowd:
         start[:,self.straight] -= turn[:,:,:,1][:,self.straight]*(t*self.speed[self.straight,None])
         return start,turn,lap
 
-    def draw(self,t,name,eye,R,T,target,shadow=True,tag=0,city=False,fov=45,pixels=1080):
+    def draw(self,t,name,eye,R,T,target,shadow=True,tag=0,city=False,fov=45,pixels=1080,density=1):
         start,turn,lap = self.places(t,R,T,target)
         start,turn = start.reshape(-1,3),turn.reshape(-1,3,3)
         # A close camera can see a face long after the coat has left the frame.
@@ -385,6 +385,9 @@ class Crowd:
         scale = self.size.max(1)[own]
         out = []
         for i,(pick,poses,period,phase,dye) in enumerate(self.batches):
+            if density<1:
+                pick = pick[(pick*.618034+.37)%1<density]
+                if not len(pick): continue
             x = np.clip(t/period,0,1)*(len(poses)-1) if phase is None else (t/period+phase)*len(poses)
             j,u = divmod(x,1)
             mesh = poses[int(j)%len(poses)]
@@ -469,7 +472,7 @@ def streets(mesh,density,seed,cold,wind):
     # Round each corner without cutting through the shops.
     side = [(x,half) for x in np.linspace(2-half,half-2,9)]
     path = [tuple((ways.spin(a)[:2,:2] @ p).tolist()) for a in range(0,-360,-90) for p in side]
-    pairs = np.arange(2*min(n//6,round(len(centres)*density*.64)))
+    pairs = np.arange(2*min(n//6,len(centres)*4,round(len(centres)*density*.64)))
     corners = rng.choice(len(centres)*4,len(pairs)//2,replace=False)
     offset[pairs] = np.repeat(centres[corners//4],2,axis=0)
     offset[pairs,2] = .16

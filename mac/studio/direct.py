@@ -147,7 +147,6 @@ class Stage:
         Wind is XY m/s. Air shows beams, about 1 in a hazy room. Softness is the sun radius in degrees."""
         if not 0 <= air <= 50 or softness is not None and not 0 <= softness <= 20:
             raise ValueError("Use air from 0 to 50 and softness from 0 to 20 degrees")
-        s = self.scene
         if isinstance(direction,str): like,direction = direction,None
         light = dict(ambient=ambient,fog=fog,horizon=horizon,zenith=zenith,stars=stars,wind=wind,
                      area_position=area_position,area_radius=area_radius,air=air,time=time,sun=sun,real=real,haze=haze,clouds=clouds,direction=direction,color=color,power=power,
@@ -157,7 +156,7 @@ class Stage:
         for key in ("bodies","layers","ground","aurora","water"):
             if key in light: validate(light[key],LIGHT[key],"s.light."+key)
         self.sky = light
-        self.world()
+        self._resolve()
         if hasattr(self.meshes,"record"):
             self.meshes.record(None)
 
@@ -287,6 +286,11 @@ class Stage:
         Give numbers, keys [[0,12],[3,18]] or functions of seconds. Read s.world()["wind"]. Describe world storm for the row."""
         if value is not None or fields:
             self.climate = {**(dict(like=value) if isinstance(value,str) else value or {}),**fields}
+            if hasattr(self.meshes,"record"): self.meshes.record(None)
+            return self._resolve()
+        return self.scene.world if hasattr(self.scene,"world") else world(None)
+
+    def _resolve(self):
         self.scene.outdoors = self.climate is not None
         state = world(self.climate,self.sky,t=self.t,local=self.local)
         illuminate(self.scene,self.sky,state)
@@ -297,8 +301,9 @@ class Stage:
         Read s.season() for bud, turn, fall, snow and wet, each from 0 to 1."""
         from .grow import season
         if value is not None:
-            self.local.update(season(value))
-            self.world()
+            change = season(value)
+            self.local.update(change if isinstance(value,str) or "like" in value else value)
+            self._resolve()
         return getattr(self.scene,"season",season("summer"))
 
     def ground(self, kind="forest floor", *, on=None, detail=None, size=120, seed=None, name="floor"):
@@ -602,7 +607,7 @@ class Stage:
         Ground names an earlier terrain or mesh. Use extend for the run past the plots, water for sea level, shore=["pier",""] or edge=["barn",""].
         Try describe flow bicycle. Give pedals as crank Y, height, radius and travel per turn in metres.
         A street's left bank is bay+, its first plot bay+0. Give a town or lot sign=["lantern"] or stack=["shed"].
-        A low or dim sun lights the rooms and shops. Wet streets reflect them. Snow leaves the trees bare and settles on their branches.
+        A low or dim sun lights the rooms and shops. Wet streets reflect them. Snow settles on branches. Set s.world before s.city for the whole street.
         With square=True (size at least 196) build on the middle block at z=.16. Streets run half a block
         either side. Use blocks={"1,1":"park","-1,1":"empty"} counting east,north from the middle. Skip 0 unless square.
         Choose park, square, empty, houses, offices, towers or fields kind, height, style, color, seed.
@@ -617,17 +622,16 @@ class Stage:
             ground = one.mesh,tuple(one.position-pos),tuple(one.transform.ravel()),getattr(one,"studio_primitive",(None,))[0]=="terrain"
         pixels = getattr(self,"pixels",1080)
         lens = view(getattr(self,"lenses",{}),name or len(self.meshes),np.subtract(self.view.eye,pos),self.view.fov,pixels)
-        if isinstance(town,dict) and "years" in town: self.local["years"] = town["years"]
-        self.local.update({k:v for k,v in dict(people=people,wet=wet,snow=snow).items() if v is not None})
-        state = self.world()
+        change = {k:v for k,v in dict(people=people,wet=wet,snow=snow).items() if v is not None}
+        if isinstance(town,dict) and "years" in town: change["years"] = town["years"]
+        self.local.update(change)
+        state = self._resolve() if change else self.world()
         mesh = city(size,height,seed,traffic,wet,snow,square,blocks,town,ground,
                     tuple(self.meshes.items()) if town or blocks else (),lens,state)
         if ground: one.mesh = self.meshes[key] = mesh.land
         host = self.add(mesh,pos=pos,name=name,tag=tag)
         first = len(self.scene.objects)
-        from .traffic import pavement
-        host.people = pavement(state["people"],seed,self.view.eye,self.view.fov)
-        drive(self.scene,host,self.t,next(reversed(self.meshes)))
+        drive(self.scene,host,self.t,next(reversed(self.meshes)),seed,self.view.eye,self.view.fov)
         # Keep names in draw order so a camera can focus on what comes after the city.
         for part in self.scene.objects[first:]:
             if part.known_as in self.meshes:

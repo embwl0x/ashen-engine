@@ -310,7 +310,9 @@ def watched(action, params, *args, **how):
 
 
 def streets(scene):
-    return {"cities":{key:town.plan() for key,town in scene.towns.items()}} if hasattr(scene,"towns") else {}
+    out = {"cities":{key:town.plan() for key,town in scene.towns.items()}} if hasattr(scene,"towns") else {}
+    if getattr(scene,"outdoors",False): out["world"] = scene.world
+    return out
 
 
 def act(action, params, script=None, *, local=False, film=None, backend=None, way="cli", called=None):

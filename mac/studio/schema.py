@@ -472,7 +472,7 @@ SCENE = record({
                "description":"Keys [second, value] by dotted name, such as camera.eye or objects.orb.position. A point can also go by a way: [8, {\"around\": [0, 0, 1]}] orbits until second 8, [8, {\"follow\": \"hero\"}] goes with hero, [6, {\"along\": [[4, 0, 1], [4, 9, 2]]}] flies a path. It begins at the key before, or at second 0 from the field itself. See describe way. A patch changes single keys by their second: {\"tracks\": {\"camera.eye\": {\"2\": [1, -8, 3], \"4\": null}}}."}
 }, "version", "duration", "camera", "materials", "objects")
 
-ANIMATED = {"camera": {k:v for k,v in CAMERA.items() if k != "fly"}, "light": {k:v for k,v in LIGHT.items() if k not in ("real","like","bodies","layers")}, "objects": TRANSFORM,
+ANIMATED = {"world":WORLD,"camera": {k:v for k,v in CAMERA.items() if k != "fly"}, "light": {k:v for k,v in LIGHT.items() if k not in ("real","like","bodies","layers")}, "objects": TRANSFORM,
             "materials": {k: v for k, v in MATERIAL.items() if k not in ("color", "made", "top")},
             "lamps": {k: v for k, v in LAMP.items() if k not in ("color","show")}}
 
@@ -480,7 +480,7 @@ ANIMATED = {"camera": {k:v for k,v in CAMERA.items() if k != "fly"}, "light": {k
 def track_spec(name, data):
     parts = data.get("split",{}).get(name) or name.split(".")
     group = parts[0]
-    if group=="world" and len(parts)==2: return WORLD.get(parts[1],ANGLE)
+    if group=="world" and len(parts)==2: return WORLD.get(parts[1],{})
     if group=="groups" and len(parts)==3 and parts[1] in data.get("groups",{}) and parts[2] in TRANSFORM:
         return TRANSFORM[parts[2]]
     if parts[-1]=="focus" and group in ("camera","views") and len(parts)==(2 if group=="camera" else 3):
@@ -635,7 +635,7 @@ def check(data, where=None, apart=()):
             validate(time, number(0, data["duration"]), path + "[0]")
             if time <= previous:
                 raise Problem(path, "Put keyframes in strictly increasing time order")
-            if isinstance(val,dict):
+            if isinstance(val,dict) and not name.startswith("world."):
                 check_way(name, val, data, path + "[1]")
                 if not time:
                     raise Problem(path + "[0]", "A way begins at the key before it, or at second 0. Give the second it arrives")
@@ -643,6 +643,6 @@ def check(data, where=None, apart=()):
                 validate(val, spec, path + "[1]")
             previous = time
     dynamics.check(data)
-    if any(isinstance(val,dict) for keys in data.get("tracks",{}).values() for _,val in keys):
-        data = dict(data, tracks=ways.tracks(data, where))
+    moving = {k:v for k,v in data.get("tracks",{}).items() if not k.startswith("world.") and any(isinstance(x,dict) for _,x in v)}
+    if moving: data = dict(data,tracks={**data["tracks"],**ways.tracks(dict(data,tracks=moving),where)})
     return data

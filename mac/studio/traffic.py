@@ -281,17 +281,16 @@ def walkers(mesh,density,seed,cold,wind):
     return people
 
 
-def pavement(density,seed,eye,fov):
+def pavement(scene,host,t,name,seed,eye,fov):
     from .crowd import streets
-    def draw(scene,host,t,name):
-        if not density: return
-        if not host.mesh.lines and not any(k=="posts" for k,_ in host.mesh.street): return
-        state = getattr(scene,"world",{})
-        make = walkers if host.mesh.lines else streets
-        if people:=make(host.mesh,density,seed,state.get("temperature",20)<9,tuple(state.get("wind",(0,0)))):
-            scene.objects.extend(people.draw(t,name,eye,host.transform[None],np.asarray(host.position)[None],None,
-                                            host.casts_shadow,host.material.tag,True,fov))
-    return draw
+    state = getattr(scene,"world",{})
+    density = state.get("people",1)
+    if not density or not host.mesh.lines and not any(k=="posts" for k,_ in host.mesh.street): return
+    make = walkers if host.mesh.lines else streets
+    full = np.ceil(density)
+    if people:=make(host.mesh,full,seed,state.get("temperature",20)<9,tuple(state.get("wind",(0,0)))):
+        scene.objects.extend(people.draw(t,name,eye,host.transform[None],np.asarray(host.position)[None],None,
+                                        host.casts_shadow,host.material.tag,True,fov,density=density/full))
 
 
 def ride(scene,host,t,name,town,daylight):
@@ -347,6 +346,11 @@ def ride(scene,host,t,name,town,daylight):
         wrecks.owner,wrecks.known_as = name,f"{name}.parked"
         scene.objects.append(wrecks)
     for car,east,way,fixed,start,paint,turn in mesh.lanes:
+        density = getattr(scene,"world",{}).get("traffic",1)
+        if not lost and density<1:
+            keep = (np.arange(len(start))*.618034+.37)%1<density
+            if not keep.any(): continue
+            east,way,fixed,start,paint,turn = (a[keep] for a in (east,way,fixed,start,paint,turn))
         travel = start if lost else start+way*t*10.5
         along = (travel+loop/2)%loop-loop/2
         at = np.column_stack((np.where(east,along,fixed),np.where(east,fixed,along),np.full(len(east),.015)))
