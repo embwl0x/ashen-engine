@@ -200,7 +200,7 @@ def flatten(scene, shadows=True, local=False, optics=False, data=False, matter=F
             dust = mesh.surface[pick]
             chunk[:,6:9] *= 1-.59*dust[:,3:4]
             chunk[:,9] -= .34*dust[:,3]
-            chunk[:,11] = dust[:,4]
+            chunk[:,10:12] = dust[:,[5,4]]
             chunk[:,-3:] = dust[:,:3]
         start = end
     _normalize(vertices[pending:, 3:6])

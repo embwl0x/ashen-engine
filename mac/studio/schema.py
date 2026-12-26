@@ -369,7 +369,7 @@ PLANT = {"kind":{"anyOf":[choice(*KINDS),GROW],"description":"Describe a plant n
          "trunk":number(.0001,2), "branching":number(1,2147483647,"integer"), "spread":number(.001,10),
          "droop":number(-2,2), "leaf":LEAF, "leaf_size":number(.0001,3), "color":MATERIAL["color"],
          "season":{**UNIT,"description":"Sample leaf colors in order."},"age":{**UNIT,"description":"Grow a plant from 0 to 1."}}
-PIECE = {"type":"object","properties":{"plant":PLANT["kind"],"object":{"type":"string"},"damp":array(UNIT,2,2),"shade":array(UNIT,2,2)},
+PIECE = {"type":"object","properties":{"plant":PLANT["kind"],"object":WORD,"shore":{**array(number(-1e9,1e9),2,2),"description":"Metres above the water plane."},"damp":array(UNIT,2,2),"shade":array(UNIT,2,2)},
          "description":"Use plant or object, density per square metre, size range, patch and lift in metres. Path takes points in XY and width."}
 TRAIL = record({"points":array(array(number(-3.4e38,3.4e38),2,2),2,2147483647),"width":METRES},"points")
 LAYER = {"type":"object","properties":{"made":MATERIAL["made"],"path":TRAIL,"relief":number(0,3.4e38),"pieces":array(PIECE,0,2147483647)},
@@ -378,7 +378,7 @@ GROUND = {"anyOf":[choice(*GROUNDS),{"type":"object","properties":{**LAYER["prop
           "description":"A named ground or a row with like, detail and layers from below. Each has made, relief and pieces with plant or object, density per square metre, size, patch, slope, height, near, away, damp, shade or path."}
 DISTANCE = {"anyOf":[{"type":"string"},array({"type":"string"},1,128),mapping(number(0,10000),128)],
             "description":"A name, list of names or names with distances in metres."}
-COVER = {**record({"on":{"type":"string"},"count":number(1,200000,"integer"),"slope":array(number(0,90),2,2),
+COVER = {**record({"on":{"type":"string"},"count":number(1,2147483647,"integer"),"slope":array(number(0,90),2,2),
                    "height":array(number(-1e9,1e9),2,2),"size":array(number(.001,100),2,2),"seed":SEED,
                    "lean":UNIT,"clumps":UNIT,"near":DISTANCE,"away":DISTANCE},"on"),
          "description":"Scatter copies on a named surface. Try count sites, slope in degrees, height in world metres. Lean 1 follows the slope. Plants mix eight forms. High on a mountain firs thin out."}

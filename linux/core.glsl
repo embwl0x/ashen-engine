@@ -842,6 +842,7 @@ void main() {
 #if ASHEN_MATTER
 in vec4 substance;
 out vec3 metres;
+out float grainRadius;
 flat out int recipe;
 #endif
 in vec3 point;
@@ -913,6 +914,8 @@ void main() {
     vLocal = local;
 #if ASHEN_MATTER
     metres = substance.xyz;
+    grainRadius = max(0.0,-32.0-finish.y);
+    vFinish.y = max(0.0,finish.y);
     recipe = int(substance.w);
 #endif
     // ASHEN_DATA vData = data;
@@ -937,6 +940,7 @@ void main() {
 //// surface.frag
 #if ASHEN_MATTER
 in vec3 metres;
+in float grainRadius;
 flat in int recipe;
 #endif
 #if ASHEN_GROW
@@ -1498,7 +1502,7 @@ void main() {
     float span = max(length(px),length(py))*.76;
     float edge = saturate(length(fwidth(n))*.019/max(span,1e-6))+.84*(1.0-smoothstep(.01,.49,p.z));
     Matter rock = strata(metres,span,recipe,data,base,n.z,edge);
-    rock = deposits(rock,metres,span,vLocal*base,vFinish.z);
+    rock = deposits(rock,metres,span,vLocal*base,vFinish.z,grainRadius);
     base = rock.color; aglow += rock.glow;
     roughness = clamp(roughness+rock.rough-.55,.05,1.0);
     metalness = max(metalness,rock.metal);

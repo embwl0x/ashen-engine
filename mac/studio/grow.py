@@ -44,12 +44,12 @@ KINDS = {
     "palm":dict(evergreen=1,height=9,trunk=.024,spread=.42,branching=19,droop=.32,color="#568435",leaf_size=.093,
         leaf="blade",bark="#8c704c",spacing=.31,litter=96,levels=[dict(length=.86,bend=.17,taper=[1.3,.82,.85],steps=32),
         dict(at=1,reach=True,angle=43,gravity=1.25,taper=.06,organ="leaf",pairs=51,width=.14)]),
-    "fern":dict(footprint=.26,height=.65,trunk=.009,spread=1.1,branching=15,droop=.46,color="#679b35",leaf_size=.25,
-        leaf="blade",spacing=.56,bark="#778337",levels=[dict(angle=28,gravity=.62,organ="leaf",pairs=32,width=.25)]),
-    "flowers":dict(height=.51,trunk=.007,spread=.44,branching=13,droop=.12,color="#ffb753",leaf_size=.095,
+    "fern":dict(footprint=.26,height=.65,trunk=.005,spread=1.1,branching=13,droop=.46,color="#679b35",leaf_size=.25,
+        leaf="blade",spacing=.56,bark="#778337",levels=[dict(angle=33,gravity=.58,organ="leaf",pairs=33,width=.108)]),
+    "flowers":dict(footprint=.088,height=.51,trunk=.007,spread=.44,branching=13,droop=.12,color="#ffb753",leaf_size=.095,
         bark="#487127",levels=[dict(count=13,angle=18,organ="petal",ring=9),dict(count=2,at=.35,length=.26,
         angle=76,organ="blade",color="#578532",radius=0)]),
-    "grass":dict(height=.74,trunk=.004,spread=.23,branching=60,droop=.29,color="#98a247",leaf_size=.009,
+    "grass":dict(footprint=.17,height=.74,trunk=.004,spread=.23,branching=60,droop=.29,color="#98a247",leaf_size=.009,
         spacing=.22,fill=True,litter=24,levels=[dict(angle=12,scatter=.25,organ="ribbon",vary=.53,steps=6,wander=.008,bend=.28)]),
     "vine":dict(height=3,trunk=.008,branching=36,color="#648134",leaf_size=.083,bark="#565e32",
         levels=[dict(twist=1080,bend=.05,steps=64),dict(angle=68,length=.07,organ="heart")]),
@@ -477,12 +477,26 @@ def bed(q,layer,eye,detail):
         nearest = np.minimum(np.maximum(2*u,u+1.5*v),.5-u+1.5*(1-v))
         level = nearest**8+.16*level
     # When the mesh cannot resolve the ripples, only the broad bank remains.
-    level = .5+(level-.5)*np.clip(1.4-np.linalg.norm(q-eye,axis=1)*.069/(scale*detail),0,1)
+    if eye is not None: level = .5+(level-.5)*np.clip(1.4-np.linalg.norm(q-eye,axis=1)*.069/(scale*detail),0,1)
     if path:=layer.get("path"): level *= .1+.9*np.clip(distance_to(path,q)-.54,0,1)
     return level
 
 
-def surface(ground,layer,eye,detail,weather):
+def habitat(p,patch,seed,trail,path,damp,wet,shade,light,clumps=1):
+    chance = 1.
+    if patch:
+        x,y = p[:,:2].T/patch
+        u = x+1.8*np.sin(.43*y+seed)+.54*np.cos(1.2*x+y)
+        field = np.sin(u+.71*y+seed)+np.sin(y-.36*u)+np.cos(2.7*x-1.9*y)+1.47*np.cos(.32*y+.18*u+np.sin(.27*x)+seed)
+        chance = 1-clumps+clumps*np.clip(.44+.44*field,0,1)
+    if trail: chance *= np.clip(distance_to(trail,p)-.43,0,1)
+    if path: chance *= distance_to(path,p)<=1
+    if damp: chance *= (wet>=damp[0])&(wet<=damp[1])
+    if shade: chance *= (light>=shade[0])&(light<=shade[1])
+    return chance
+
+
+def surface(ground,layer,eye,detail,weather,water,sun,seed):
     """Split the nearest faces again. Keep the pitch of the relief fixed in world space."""
     from .scene import Surface
     m = ground.mesh
@@ -524,23 +538,31 @@ def surface(ground,layer,eye,detail,weather):
     from ashen_core.scene import Instance
     mat = Surface(layer.get("color","#ffffff"),made=layer.get("made","earth"),top="snow" if weather["snow"] else None)
     # Each piece gives back its share of the ground colour as it shrinks below the sampling pitch.
+    normal = norm(np.cross(b-a,c-a)).repeat(3,0)
     wet = np.clip(weather["wet"]+.77-level,0,1)
-    tint = np.zeros_like(q)
-    cover = np.zeros_like(level)
-    for piece in layer.get("pieces",[]):
+    if water is not None: wet = np.maximum(wet,np.clip(1.1-3*(q[:,2]-water),0,1))
+    tint,cover,width,total = np.zeros_like(q),np.zeros_like(level),0.,0.
+    for j,piece in enumerate(layer.get("pieces",[])):
         if "object" in piece: continue
         plant = row(piece.get("plant","grass"),KINDS)
         density = piece.get("density",1)
-        width = plant.get("footprint",plant.get("height",3)*plant.get("spread",.56))*np.mean(piece.get("size",[.8,1.25]))
+        r = plant.get("footprint",plant.get("height",3)*plant.get("spread",.56))*np.mean(piece.get("size",[.8,1.25]))
         if density<0: raise ValueError("Use density 0 to leave out a piece, or a positive count per square metre")
-        area = 1-np.exp(-np.pi*density*width**2)
-        loss = area*np.clip(1-(20/np.maximum(.01,d*np.sqrt(density)))**2,0,1)
-        tint += loss[:,None]*pigment(plant.get("color","#779437"))
+        share = 1-np.exp(-np.pi*density*r*r)
+        width += share*r
+        total += share
+        loss = share*np.clip(1-(20/np.maximum(.01,d*np.sqrt(density)))**2,0,1)
+        if not loss.any(): continue
+        loss *= habitat(q,piece.get("patch"),piece.get("seed",seed+j),layer.get("path"),piece.get("path"),
+                        piece.get("damp"),wet,piece.get("shade"),1-np.clip(normal@sun,0,1))
+        lo,hi = piece.get("height",(-1e9,1e9))
+        low,high = np.cos(np.radians(piece.get("slope",(0,60))))
+        loss *= (q[:,2]>=max(lo,water if water is not None else lo))&(q[:,2]<=hi)&(normal[:,2]>=high-1e-7)&(normal[:,2]<=low+1e-7)
+        tint += loss[:,None]*pigment(plant.get("color",plant.get("bark","#779437")))
         cover += loss
-    tint /= np.maximum(.001,cover[:,None])
-    tint[cover==0] = .18
-    paint = np.column_stack((tint,wet,np.minimum(.83,cover)*(1-weather["snow"]),np.full(len(q),-32))).astype("f4")
-    mesh = Figure(q,norm(np.cross(b-a,c-a)).repeat(3,0),paint,np.arange(len(q),dtype="u4"))
+    weight = np.maximum(.00001,cover)
+    paint = np.column_stack((tint/weight[:,None],wet,np.minimum(.91,cover)*(1-weather["snow"]),np.full(len(q),-32-max(.002,width/max(total,.00001))))).astype("f4")
+    mesh = Figure(q,normal,paint,np.arange(len(q),dtype="u4"))
     mesh.damp = wet.reshape(-1,3).mean(1)
     return Instance(settle(mesh),mat,np.zeros(3),np.eye(3),True)
 
@@ -564,7 +586,7 @@ def scatter(ground, barriers, radius, *, count=500, slope=(0,60), height=(-1e9,1
         area[np.rint(m.surface[m.corners[::3],5]*128).astype(int)%16==0] = 0
     area[(np.maximum.reduce([a[:,2],b[:,2],c[:,2]])<height[0])|
          (np.minimum.reduce([a[:,2],b[:,2],c[:,2]])>height[1])] = 0
-    if density==0: return np.empty((0,3)),np.empty((0,3,3)),np.empty((0,3)),np.array([],int)
+    if count>SITES: raise ValueError(f"Try count={SITES} or fewer sites for this machine")
     if density is not None:
         # Density is per square metre. Thin the field once several pieces share a footprint.
         d = np.linalg.norm((a+b+c)/3-eye,axis=1)
@@ -592,6 +614,7 @@ def scatter(ground, barriers, radius, *, count=500, slope=(0,60), height=(-1e9,1
     stand = stand or {}
     if stand.get("young"): scale *= np.where(rng.random(len(i))<stand["young"],.44,1.)
     mountain = stand.get("shelter",bool(stand) and "body" not in stand) and len(i)>1 and np.ptp(q[:,2])>25
+    keep = (p[:,2]>=height[0])&(p[:,2]<=height[1])
     if mountain:
         # Compare each foot with the neighbouring slope. Hollows hold water and shelter seedlings.
         tree_line = min(height[1],q[:,2].max())
@@ -599,28 +622,19 @@ def scatter(ground, barriers, radius, *, count=500, slope=(0,60), height=(-1e9,1
         _,near = cKDTree(p[:,:2]).query(p[:,:2],k=min(13,len(i)))
         hollow = np.clip((p[near,2].mean(1)-p[:,2])*.23,-.45,.45)
         scale *= (1-.64*high**3)
-    r = radius*scale
-    keep = (p[:,2]>=height[0])&(p[:,2]<=height[1])
-    if mountain:
         keep &= rng.random(len(i))<.91+hollow-.81*high**3
+    r = radius*scale
     for close,margin,boxes in barriers:
         gap = np.full(len(p),np.inf)
         for lo,hi in boxes:
             d = np.maximum(0,np.maximum(lo[:2]-p[:,:2],p[:,:2]-hi[:2]))
             gap = np.minimum(gap,np.linalg.norm(d,axis=1))
         keep &= gap<=margin if close else gap>margin+r
-    if path: keep &= distance_to(path,p)<=1
-    if trail: keep &= dice[:,3]<np.clip(distance_to(trail,p)-.43,0,1)
-    if damp or shade:
-        for band,values in ((damp,m.damp[i] if hasattr(m,"damp") else np.clip(.5+.25*np.sin(p[:,0])+.25*np.cos(.8*p[:,1])-.12*p[:,2],0,1)),
-                            (shade,1-np.clip(n[i]@norm(np.array(sun if sun is not None else [0,0,1])),0,1))):
-            if band: keep &= (values>=band[0])&(values<=band[1])
-    if clumps or patch:
-        if patch: clumps = 1
-        x,y = p[:,:2].T/max(1e-4,patch or np.sqrt(1/density if density else total[-1]/count)*1.6)
-        u = x+1.8*np.sin(.43*y+seed)+.54*np.cos(1.2*x+y)
-        patch = np.sin(u+.71*y+seed)+np.sin(y-.36*u)+np.cos(2.7*x-1.9*y)+1.47*np.cos(.32*y+.18*u+np.sin(.27*x)+seed)
-        keep &= (rng.random(len(i)) if density is None else dice[:,4]) < 1-clumps+clumps*np.clip(.44+.44*patch,0,1)
+    if len(i) and (clumps or patch or path or trail or damp or shade):
+        pitch = patch or (np.sqrt(1/density if density else total[-1]/count)*1.6 if clumps else None)
+        wet = m.damp[i] if hasattr(m,"damp") else np.clip(.5-.12*p[:,2],0,1)
+        chance = habitat(p,pitch,seed,trail,path,damp,wet,shade,1-np.clip(n[i]@sun,0,1) if shade else None,1 if patch else clumps)
+        keep &= (rng.random(len(i)) if density is None else dice[:,4])<chance
     # At most one candidate per cell bounds the neighbour search even on a tiny surface.
     j = np.flatnonzero(keep)
     if len(j)>1 and radius>0:
@@ -685,7 +699,7 @@ def cover(scene, names, requests, cache, eye=None, fov=45, pixels=None):
             detail = spec.get("detail",1)*np.sqrt((pixels or 720)/(1750*np.tan(np.radians(fov)/2)))
             if detail<=0: raise ValueError("Use positive ground detail, such as 1")
             anchor = cache.get(("eye",on),eye)
-            if np.linalg.norm(np.subtract(anchor,eye))>max(.45,min(4,3*abs(eye[2]))): anchor = eye
+            if np.linalg.norm(np.subtract(anchor,eye))>max(.45,min(4,3*abs(eye[2])),.13*abs(eye[2]-ground.position[2])): anchor = eye
             anchor = cache["eye",on] = np.asarray(anchor)
             layers = spec.get("layers",[spec])
             if not layers: raise ValueError("Give a ground layer, such as layers=[dict(made='earth')]")
@@ -697,15 +711,23 @@ def cover(scene, names, requests, cache, eye=None, fov=45, pixels=None):
                 if "path" in spec: layer = dict(layer,path=spec["path"])
                 if weather["fall"] and not weather["snow"]:
                     layer = dict(layer,pieces=[*layer.get("pieces",[]),dict(plant=LITTER,density=320*weather["fall"])])
-                signature = ground.mesh,ground.transform.tobytes(),ground.position.tobytes(),repr((layer,weather)),tuple(anchor),detail
+                seed = spec.get("seed",0)+31*k
+                sun = norm(np.asarray(scene.sun.direction))
+                pieces = [dict(piece) for piece in layer.get("pieces",[])]
+                for piece in pieces:
+                    if "shore" in piece:
+                        if scene.reflection_z is None: raise ValueError("Add water for shore or give height in world metres")
+                        piece["height"] = np.asarray(piece.pop("shore"))+scene.reflection_z
+                layer = dict(layer,pieces=pieces)
+                signature = ground.mesh,ground.transform.tobytes(),ground.position.tobytes(),repr((layer,weather)),tuple(anchor),detail,seed,scene.reflection_z,tuple(sun) if any("shade" in v for v in pieces) else None
                 if name not in cache or cache[name][0]!=signature:
-                    cache[name] = signature,surface(ground,layer,anchor,detail,weather)
+                    cache[name] = signature,surface(ground,layer,anchor,detail,weather,scene.reflection_z,sun,seed)
                 ground = copy(cache[name][1])
                 if opts.get("auto"):
                     from dataclasses import replace
                     mat = objects[find(on)[0]].material
                     ground.material = replace(mat,top="snow") if weather["snow"] else mat
-                soil[on] = layer,anchor,detail
+                soil[on] = layer
                 ground.owner,ground.part = on,name[len(on)+1:]
                 labeled.append(name)
                 objects.append(ground)
@@ -713,10 +735,10 @@ def cover(scene, names, requests, cache, eye=None, fov=45, pixels=None):
                 scene.objects[-1].owner = on
                 for j,piece in enumerate(layer.get("pieces",[])):
                     word = f"{name}.{j}"
-                    settings = dict(on=name,density=1,detail=detail,eye=anchor,seed=spec.get("seed",0)+j+31*k,clumps=0,lean=1)
+                    settings = dict(on=name,density=1,detail=detail,eye=anchor,seed=seed+j,clumps=0,lean=1)
                     settings.update(piece)
                     if layer.get("path"): settings["trail"] = layer["path"]
-                    if "shade" in settings: settings["sun"] = scene.sun.direction
+                    if "shade" in settings: settings["sun"] = sun
                     if "object" in settings:
                         o = copy(objects[find(settings.pop("object"))[0]])
                         o.position = np.zeros(3)
@@ -780,8 +802,7 @@ def cover(scene, names, requests, cache, eye=None, fov=45, pixels=None):
             sites = scatter(ground,barriers,radius,**opts)
             # Draw the same lottery on the original faces, then sink each root into the new bed.
             if on in soil:
-                layer,anchor,detail = soil[on]
-                sites[0][:,2] += layer.get("relief",0)*bed(sites[0],layer,anchor,detail)*.92
+                sites[0][:,2] += soil[on].get("relief",0)*bed(sites[0],soil[on],None,1)*.92
             cache[key] = signature,sites,{}
         p,turn,tint,j = cache[key][1]
         for i in ids:
