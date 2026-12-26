@@ -57,6 +57,50 @@ def sample(keys, t, smooth):
     return keys[-1][1]
 
 
+def daylight(light):
+    """Resolve one sun for the shadow maps, the sky and both renderers. Keep explicit settings."""
+    real, time, sun, haze = (light.pop(k, None) for k in ("real","time","sun","haze"))
+    if not real and time is None and sun is None: return 0
+    if time is not None and not 0 <= time <= 24: raise Problem("light.time","Give an hour from 0 to 24")
+    haze = .26 if haze is None else haze
+    if not 0 <= haze <= 1: raise Problem("light.haze","Use 0 to 1")
+    if sun is not None:
+        if len(sun)!=2 or not -90 <= sun[1] <= 90: raise Problem("light.sun","Give azimuth and height from -90 to 90 degrees")
+        a,h = np.radians(sun)
+        way = np.array([math.cos(a)*math.cos(h), math.sin(a)*math.cos(h), math.sin(h)])
+    elif time is not None:
+        a = math.pi*(time-6)/12
+        way = np.array([math.cos(a), -.5*math.sin(a), .8660254*math.sin(a)])
+    else:
+        way = direction(light.get("direction",Sun.direction),"light.direction")
+    z = way[2]
+    cloud = light.get("clouds",0)
+    def rise(lo,hi):
+        u = min(1.,max(0.,(z-lo)/(hi-lo)))
+        return u*u*(3-2*u)
+    # Slant optical depth, bounded even through the long path at the horizon.
+    moon = z < -.12
+    mass = 1/math.sqrt(max(0.,-z if moon else z)**2+.002)
+    beam = np.exp(-mass*(np.array([.062,.129,.265])+.12*haze))
+    beam *= .025*(1-rise(-.22,-.12)) if moon else 4.5*rise(-.01,.012)
+    beam *= 1-.98*cloud**3
+    light["direction"] = tuple(-way if moon else way)
+    light.setdefault("power",max(beam))
+    light.setdefault("color",tuple(beam/max(1e-8,max(beam))))
+    day = rise(-.105,.22)**.72
+    gold = rise(-.14,-.02)*(1-rise(.0,.36))
+    night = np.array([.0016,.003,.007])
+    zenith = night + day*np.array([.082,.235,.59]) + gold*np.array([.03,.039,.088])
+    horizon = 3*night + day*np.array([.78,1.01,1.31]) + gold*np.array([.66,.19,.054])
+    grey = .56*haze+.42*cloud
+    light.setdefault("zenith",tuple(((1-grey)*zenith+grey*.48*horizon)**(1/2.2)))
+    light.setdefault("horizon",tuple(horizon**(1/2.2)))
+    light.setdefault("stars",.68*(1-rise(-.19,-.045))*(1-cloud))
+    light.setdefault("ambient",.39)
+    light.setdefault("fog",.000085+.00165*haze**1.55)
+    return 1+haze
+
+
 def glow(position, color="#ffd2a0", power=1, radius=.03, to=None, aim=None, spread=60, air=1):
     """Pack one lamp for the renderer: two ends of a capsule, its light, and the way it shines."""
     light = power*np.array(Surface(color).linear_rgb())
@@ -347,7 +391,8 @@ class Shot:
         dynamics.apply_drops(self.drops,p,time)
         light = p["light"]
         inside = next((k for k in self.places if (only := p["objects"][k].get("only")) is None or "room" in np.atleast_1d(only)), None)
-        if inside and not light.get("area_radius"):                       # what the scene leaves out about its light, the picture tells
+        sky = daylight(light)
+        if inside and not sky and not light.get("area_radius"):                       # what the scene leaves out about its light, the picture tells
             told = self.places[inside].sunlight
             for word, v in dict(told, direction=rotate(*p["objects"][inside].get("rotation",())) @ told["direction"]).items():
                 light.setdefault(word, v)
@@ -357,6 +402,7 @@ class Shot:
         lamp = light.pop("area_position",(0,0,0)),light.pop("area_radius",0)
         air, softness = light.pop("air",0), light.pop("softness",.27)
         scene = Scene(sun=sun, surface_time=time, **light)
+        scene.daylight = sky
         scene.clouds, scene.stars = clouds, stars
         scene.area_position,scene.area_radius = lamp
         scene.air, scene.softness = air, softness

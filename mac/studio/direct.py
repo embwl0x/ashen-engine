@@ -11,7 +11,7 @@ import numpy as np
 from ashen_core import Mesh, Scene, Sun, triangles
 from ashen_core.scene import Instance
 from .live import ran
-from .scene import Shot, Surface, bulb, glow, whole_view
+from .scene import Shot, Surface, bulb, daylight, glow, whole_view
 from .world import geometry, settle, Sparks
 from . import dynamics
 from .sculpt import rotate, triangle_count
@@ -124,17 +124,24 @@ class Stage:
         """Look at target from radius metres away, with everything sharp. Azimuth starts at +X and turns toward +Y. Elevation rises from horizontal. All angles in degrees."""
         self.camera(Camera.orbit(target, radius, azimuth, elevation, fov).eye, target, fov)
 
-    def light(self, direction=Sun.direction, power=2, color=Sun.color,
-              ambient=.39, fog=.009, horizon=Scene.horizon, zenith=Scene.zenith,
-              clouds=0, stars=0, wind=(0,0), area_position=(0,0,0), area_radius=0, air=0, softness=.27):
-        """Sky and sun. Direction points toward the sun. Linear RGB, XY wind in m/s, clouds and stars from 0 to 1. Lower fog if distant shapes fade.
-        Air shows beams of light, about .1 outdoors or 1 in a hazy room. Softness is the width of the sun in degrees."""
+    def light(self, direction=None, power=None, color=None, ambient=None, fog=None, horizon=None, zenith=None,
+              clouds=0, stars=None, wind=(0,0), area_position=(0,0,0), area_radius=0, air=0, softness=.27,
+              *, time=None, sun=None, real=False, haze=.26):
+        """Try time=17.5 for late sun, sun=(135,12) for azimuth from +X toward +Y and height in degrees, or real=True with direction.
+        Sunrise at 6, noon at 12, sunset at 18. Haze, clouds and stars go from 0 to 1. Explicit power, linear color, ambient, fog and sky colors win.
+        Wind is XY m/s. Air shows beams, about 1 in a hazy room. Softness is the sun radius in degrees."""
         if not 0 <= air <= 50 or not 0 <= softness <= 20:
             raise ValueError("Use air from 0 to 50 and softness from 0 to 20 degrees")
         s = self.scene
-        s.sun = Sun(direction, power, color)
-        s.ambient, s.fog, s.horizon, s.zenith = ambient, fog, horizon, zenith
-        s.clouds, s.stars = clouds, stars
+        light = dict(time=time,sun=sun,real=real,haze=haze,clouds=clouds)
+        if direction is not None: light["direction"] = direction
+        s.daylight = daylight(light)
+        def take(value, key, default):
+            return light.get(key,default) if value is None else value
+        s.sun = Sun(light.get("direction",Sun.direction), take(power,"power",2), take(color,"color",Sun.color))
+        s.ambient, s.fog = take(ambient,"ambient",.39), take(fog,"fog",.009)
+        s.horizon, s.zenith = take(horizon,"horizon",Scene.horizon), take(zenith,"zenith",Scene.zenith)
+        s.clouds, s.stars = clouds, take(stars,"stars",0)
         s.wind, s.area_position, s.area_radius = wind,area_position,area_radius
         s.air, s.softness = air, softness
 

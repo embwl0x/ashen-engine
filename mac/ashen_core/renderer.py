@@ -410,7 +410,7 @@ class Renderer:
     @property
     def device(self):
         with self._lock:
-            if self._release.alive and self._trace:
+            if self._release.alive and (self._trace or self._device.get("daylight")):
                 stats = (ct.c_uint * 2)()
                 self._lib.ashen_core_stats(self._handle, stats)
                 self._device.update(acceleration_builds=stats[0], ray_pass_frames=stats[1])
@@ -757,6 +757,9 @@ class Renderer:
             # Layout matches CoreView in Core.metal, with column-major matrices.
             values = np.zeros((285, 4), "f4")
             values[22, :2] = len(lamps), getattr(scene, "air", 0)
+            values[22,3] = getattr(scene,"daylight",0)
+            if values[22,3]:
+                self._device["daylight"] = True
             values[23:29] = levels
             values[29:29+4*len(lamps)] = lamps.reshape(-1, 4)
             values[:4] = matrix.T

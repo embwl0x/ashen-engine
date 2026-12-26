@@ -504,12 +504,14 @@ def city(size=720,height=190,seed=0,traffic=1,wet=False,snow=False,square=False)
 
 def drive(scene,host,t,name):
     mesh = host.mesh
-    if scene.fog==.009:
+    daylight = bool(getattr(scene,"daylight",0))
+    if not daylight and scene.fog==.009:
         scene.fog = .00068
     if mesh.wet and scene.reflection_z is None:
         scene.reflection_z = float(host.position[2])
     for label,group in mesh.street:
         part = copy(group)
+        if daylight: part.traced = True
         part.records = group.records.copy()
         part.records[:,23] = host.material.tag
         part.records[:,27] = 0 if host.casts_shadow else -1
@@ -529,7 +531,7 @@ def drive(scene,host,t,name):
         ids = np.arange(len(at))+len(at)*np.floor((travel+loop/2)/loop).astype(int)
         at, turn = at @ host.transform.T+host.position, host.transform @ turn
         cars = Swarm(CARS[car],at,turn,color=paint,
-                     shadow=host.casts_shadow,traced=False,ids=ids,tag=host.material.tag,data=car)
+                     shadow=host.casts_shadow,traced=daylight,ids=ids,tag=host.material.tag,data=car)
         cars.records[:,30] = -20
         cars.records[:,35] = CARS[car].body
         cars.owner, cars.known_as = name, f"{name}.cars{car}"
