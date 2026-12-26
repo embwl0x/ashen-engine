@@ -139,7 +139,7 @@ def world(value, light=None, season=None, t=0, tracks=None, local=None):
     wet = state.get("wet",max(damp,math.sqrt(rain),.18*snow))
     years = state.get("years",0)
     busy = float(np.interp(hour,[0,3,6,8,18,21,24],[.29,.055,.22,1,1,.73,.29]))
-    people = 0 if years<0 else state.get("people",busy*(1-.62*precipitation))
+    people = state.get("people",busy*(1-.62*precipitation)*max(0,1+min(0,years)/12)**2)
     state.update(hour=hour,day=day,latitude=lat,temperature=temp,years=years,people=people,wet=wet,snow=snow,
                  rain=precipitation,wind=sky.get("wind",[0,0]),sky=sky)
     state.setdefault("traffic",min(1,people))
