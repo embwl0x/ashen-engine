@@ -9,6 +9,7 @@ import sys
 import tempfile
 
 import numpy as np
+from scipy.ndimage import gaussian_filter
 
 from ..sculpt import norm
 from .cut import cloth
@@ -38,10 +39,10 @@ def seams(pattern,closed,mat):
     """Two neighbours along each thread, diagonals for shear, second neighbours for bending."""
     h,w = pattern.shape[:2]
     y,x = np.indices((h,w))
-    strength = .18-.12*mat.get("stretch",.08)
-    bend = .003+.032*mat.get("stiff",.35)**2+.008*mat.get("lining",0)
+    strength = .22-.12*mat.get("stretch",.08)
+    bend = .004+.034*mat.get("stiff",.35)**2+.006*mat.get("weight",1)
     links = []
-    for dy,dx,k in ((1,0,strength),(0,1,strength),(1,1,.077),(1,-1,.077),(2,0,.037),(0,2,.037)):
+    for dy,dx,k in ((1,0,strength),(0,1,strength),(1,1,.065),(1,-1,.065),(2,0,.032),(0,2,.032)):
         j,i = y+dy,x+dx
         take = (j<h)&(closed|((i>=0)&(i<w)))
         a,b = (y*w+x)[take],(j*w+i%w)[take]
@@ -109,16 +110,15 @@ def normals(q,closed):
 
 def dress(p,n,v,panels,bones,period,wind,repeat):
     # Half precision offsets retain fine folds far from the origin.
-    take = np.concatenate([np.arange(a,b) for a,_,_,_,_,_,b in panels])
+    take = np.concatenate([np.arange(a,b) for a,_,_,_,_,b in panels])
     before = p[:,take]
     key = sha256(KEY.encode()+Path(__file__).read_bytes())
     key.update(repr((period,wind,repeat)).encode())
-    for a,end,q,zone,pin,closed,b in panels:
-        key.update(str((a,end,cloth(q),zone,closed,b,q.get("press"))).encode())
+    for a,end,q,pin,closed,b in panels:
+        key.update(str((a,end,cloth(q),q["_layer"],"path" in q,closed,b,q.get("press"))).encode())
         key.update(pin.tobytes())
         key.update(n[:,a:end].tobytes())
-        for k in ("_flat","_space"):
-            if k in q: key.update(q[k].tobytes())
+        key.update(q["_flat"].tobytes())
         for stitch in q.get("_stitch",[]):
             for data in stitch: key.update(data.tobytes())
     for data in (v[take,:3],before,*(b.points for b in bones)): key.update(data.tobytes())
@@ -137,15 +137,16 @@ def dress(p,n,v,panels,bones,period,wind,repeat):
 
 
 def fit_clothes(p,n,v,panels,bones,period,wind,repeat):
-    if not panels: return
     from scipy.spatial import cKDTree
-    previous = {}
-    for start,end,q,zone,pin,closed,over in sorted(panels,key=lambda part:not part[3].endswith("leg")):
+    previous = []
+    for start,end,q,pin,closed,over in sorted(panels,key=lambda part:part[2]["_layer"]):
         mat = cloth(q)
         shape = (len(p),*pin.shape,3)
         fit = p[:,start:end].reshape(shape)
         rest = v[start:end,:3].reshape(shape[1:])
         flat = q.get("_flat",rest)
+        # Ease the bend over several threads before fastening the edges.
+        fit = rest+gaussian_filter(fit-rest,(0,1.4,1.4,0),mode="nearest")
         for edge,src,weights in q.get("_stitch",[]):
             fit.reshape(len(p),-1,3)[:,edge] = (p[:,src]*weights[None,:,:,None]).sum(2)
             pin.ravel()[edge] = 1
@@ -155,13 +156,11 @@ def fit_clothes(p,n,v,panels,bones,period,wind,repeat):
         rest_fit = fit.reshape(len(p),-1,3)
         gap = .003+.01*mat.get("thickness",.22)
         space = np.array([f.distance(x) for f,x in zip(bones,rest_fit)])
-        space = np.clip(space-gap,-.014,.08)
+        space = gaussian_filter(np.clip(space-gap,-.008,.08).reshape(shape[:-1]),(0,.85,1),mode="nearest").reshape(space.shape)
         mat["plane"] = np.concatenate((axis,((axis*rest_fit).sum(2)-space)[...,None]),2).reshape((*shape[:-1],4))
-        if "panels" in q or "span" in q: mat.update(bias=True,anchor=0)
+        if "path" in q or "span" in q: mat.update(bias=True,anchor=0)
         body = np.empty((len(p),0,4))
-        under = previous.get(zone,[])
-        if "panels" in q: under = under+previous.get("legs",[])
-        if layers:=[ids for owner,ids in under if owner!=id(q.get("panels",q))]:
+        if layers:=[ids for layer,ids in previous if layer<q["_layer"]]:
             ids = np.concatenate(layers)
             tree = cKDTree(v[ids,:3])
             d,i = tree.query(v[start:end,:3])
@@ -173,27 +172,21 @@ def fit_clothes(p,n,v,panels,bones,period,wind,repeat):
                 delta = rest_fit-inside
                 fit = (rest_fit-axis*((delta*axis).sum(2,keepdims=True)-.013)).reshape(shape)
                 pin = np.maximum(pin,.46)
-            elif zone=="body":
+            else:
                 axis = norm(n[:,start:end])
                 for k in ids[tree.query(v[start:end,:3],k=5)[1]].T:
                     inside += axis*np.maximum(0,((p[:,k]-inside)*axis).sum(2,keepdims=True))
-            gap = .008+.01*mat.get("thickness",.24)
+            gap = .008+.01*mat.get("thickness",.14)
             plane = np.concatenate((axis,((inside*axis).sum(2)+gap)[...,None]),2).reshape((*shape[:-1],4))
             blend = np.clip((.084-d)/.04,0,1).reshape(*pin.shape,1)
             mat["plane"] += blend*(plane-mat["plane"])
-            if "panels" in q:
-                # A pin on the apron belongs on the outer layer, even when the pattern
-                # starts inside a broad chest.
-                deep = np.maximum(0,((inside-rest_fit)*axis).sum(2)+gap)
-                fit = fit+(axis*deep[...,None]).reshape(shape)*blend
+            deep = np.maximum(0,((inside-rest_fit)*axis).sum(2)+gap)
+            fit = fit+(axis*deep[...,None]).reshape(shape)*blend
         points = solve(fit,flat,closed,pin,mat,body,period,wind,repeat)
 
-        if zone.endswith("leg"):
-            previous.setdefault("legs",[]).append((id(q),np.arange(start,end)))
-            previous.setdefault("body",[]).append((id(q),np.arange(start,end)[-pin.size//3:]))
-        previous.setdefault(zone,[]).append((id(q.get("panels",q)),np.arange(start,end)))
+        previous.append((q["_layer"],np.arange(start,end)))
         for edge,src,weights in q.get("_stitch",[]):
-            points.reshape(len(p),-1,3)[:,edge] = fit.reshape(len(p),-1,3)[:,edge]
+            points.reshape(len(p),-1,3)[:,edge] = (p[:,src]*weights[None,:,:,None]).sum(2)
         if over>end:
             d,i = cKDTree(v[start:end,:3]).query(v[end:over,:3],k=4)
             weights = 1/(d*d+1.e-8)
@@ -204,16 +197,6 @@ def fit_clothes(p,n,v,panels,bones,period,wind,repeat):
         # Preserve the short changes of slope where the cloth buckled between stitches.
         normal = normals(points,closed)
         if (normal*n[:,start:end].reshape(shape)).sum()<0: normal *= -1
-        if len(pin[0])>16:
-            # Bake short creases where the cloth is compressed along its grain.
-            along = np.gradient(points,axis=1)
-            length = np.maximum(.001,abs(np.gradient(flat[...,1],axis=0)))
-            strain = np.clip(1-np.linalg.norm(along,axis=3)/length,0,.32)
-            u,vv = flat.transpose(2,0,1)
-            wrinkle = np.sin(173*vv+18*u+1.6*np.sin(42*u+24*vv))
-            normal = norm(normal+norm(along)*(strain*wrinkle)[...,None])
-            blur = (np.roll(normal,1,1)+np.roll(normal,-1,1))*.5
-            normal[:,1:-1] = norm(1.55*normal[:,1:-1]-.55*blur[:,1:-1])
         n[:,start:end] = normal.reshape(len(p),-1,3)
 
 

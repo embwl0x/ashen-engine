@@ -29,6 +29,7 @@
 | One shirt on different bodies, sized in cm | [Two builds](examples/fitted.json) · [Crowds](CHARACTERS.md#crowds) | `./run.sh agent describe wear shirt` |
 | Sew panels, hang a mantle or hold a cup | [Mantle and apron](examples/selvedge.json) · [Crowds](CHARACTERS.md#crowds) | `./run.sh agent describe wear mantle` |
 | Part, curl, wet or tie hair and trim a beard | [Cuts](CHARACTERS.md#hair) · [Parting](examples/parting.json) | `./run.sh agent describe hair bob` |
+| Wrap cloth around joints or soak a coat | [Downpour](examples/downpour.json) · [Crowds](CHARACTERS.md#crowds) | `./run.sh agent describe wear "a long raincoat, too big, soaked"` |
 | Cut clothes, fit shoes and tie up hair | [A pair](examples/tailor.json) · [Crowds](CHARACTERS.md#crowds) | `./run.sh agent describe wear trainers` |
 | Keep a face through childhood, adulthood and old age | [Three ages](examples/growing.json) · [Wishes](CHARACTERS.md#crowds) | `./run.sh agent describe wish "boy of 7"` |
 | Draw a face by number, change its proportions or follow it through life | [Close up](examples/faces.json) · [Crowds](CHARACTERS.md#crowds) | `./run.sh agent describe who 45` |

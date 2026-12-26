@@ -345,14 +345,17 @@ def several(item):
 
 WORD, CM = {"type":"string"}, number(-10000,10000)
 DYE = {"anyOf":[HEX,several(HEX)],"description":"A colour or colours to pick from."}
-CLOTH_PANEL = record(dict(path={**several(XYZ),"minItems":2},length=CM,fall=XYZ,on=WORD,
+CLOTH_PANEL = record(dict(around={**several(WORD),"minItems":2,"description":"Wrap the skin along joints from top to hem, such as upperarm_l, lowerarm_l, hand_l."},path={**several(XYZ),"minItems":2},length=CM,fall=XYZ,on=WORD,
     outline={**several(XYZ),"minItems":2,"description":"Flat [drop,left,right] rows in cm from 0 down."},
     pins={"type":"array","items":UNIT,"description":"Fractions along the top to pin. Omit for both ends."},
-    sew=record(dict.fromkeys(("top","bottom","left","right"),WORD))),"path")
+    sew=record(dict.fromkeys(("top","bottom","left","right"),WORD))))
 GARMENT = {"anyOf":[WORD,record({
     "size":{**POSITIVE,"description":"Finished circumference in cm. Omit to measure the wearer."},
+    "wet":{**UNIT,"description":"Water held in cloth from dry to soaked. Adds weight, darkens the dye and softens the folds."},
     "press":{**CM,"description":"Depth in cm a strap presses into the cloth below it. Try 0.5."},
-    "panels":{**several(CLOTH_PANEL),"description":"Hang each panel from an XYZ path in cm. Pair edges with the same name in sew."},
+    "gathers":{**several(UNIT),"description":"Where spare thread folds, in fractions down from the top. Try [0.5,0.9] for the knee and ankle."},
+    "hang":{**UNIT,"description":"Least fraction of the width above to keep below."},
+    "panels":{**several(CLOTH_PANEL),"description":"Give a panel a path in cm or wrap it around joints. Pair edges with the same name in sew."},
     "like":WORD,"color":WORD,"made":{"anyOf":[WORD,record(dict(like=WORD,weight={"type":"number","minimum":0},stiff=UNIT,stretch=UNIT,lining=UNIT,shine=UNIT,rib=UNIT,weave=number(.01,100),thickness=CM,colors=INVENT["properties"]["colors"],scale=INVENT["properties"]["scale"],veins=UNIT))],"description":"A fabric or its fields."},
     **{k:CM for k in "top length legs shoe sleeve neck ease flare opening side hem seams collar folds belt stripes trim heel sole radius grip brim pleats".split()},
     "span":{**number(.01,10000),"description":"Width of a loose back panel in cm. Try cape."},
@@ -360,7 +363,8 @@ GARMENT = {"anyOf":[WORD,record({
     "buttons":{"type":"integer","minimum":0},"pockets":{"type":"integer","minimum":0},"laces":{"type":"boolean"},
     "on":WORD,"hold":{**array(XYZ),"description":"Upper arm, forearm and fingers, each [out,forward,up]."},"reading":{"type":"boolean"},"swing":XYZ,"phase":CM,"tube":number(.002,.99),"offset":XYZ,"turn":XYZ,"mirror":{"type":"boolean"},"shape":WORD,"sculpture":WORD,
     "scale":{"anyOf":[XYZ,CM],"description":"One scale or XYZ."},"rows":array(array(CM,4,5),2,10000)
-})],"description":"A pattern name or measurements in cm. Give length down from the shoulders, legs from waist, shoe height or on and rows."}
+})],"description":"Try a long raincoat, too big, soaked or give measurements in cm. Give length from the shoulders, legs from waist, shoe height or panels."}
+CLOTH_PANEL["properties"].update({k:GARMENT["anyOf"][1]["properties"][k] for k in ("made","color","wet","ease","flare","opening","side","pleats","hang","size","folds","gathers")})
 MEASURE = {"anyOf":[{"type":"number"},choice("low","small","short","narrow","thin","high","large","long","wide","full")],
            "description":"A number or low/high, narrow/wide, short/long, small/large or thin/full."}
 FEEL = either("Try tired, {smile:0.6} or describe feel",WORD,

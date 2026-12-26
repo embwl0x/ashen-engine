@@ -303,6 +303,7 @@ def comb(w,m,j):
     if trim==0 or h.get("density",1)<=0 or not (h.get("length",8) or h.get("bun") or h.get("locks")): return
     v = m["_vault"]
     mesh = v,norm(v-[0,.8,EYES+1]),None,kit()[2][:22288]
+    if "ink" not in h: h = dict(h,ink=[1,1,1],tone=[1,1,1],grey=0)     # the crowd dyes it per person
     f = hair(None,mesh,h["ink"],seed=w["seed"],j=j,trim=trim,**{k:v for k,v in h.items() if k!="color"})
     if f is None: return
     f.wind = w.get("wind",[0,0])

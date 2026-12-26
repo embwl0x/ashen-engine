@@ -257,6 +257,9 @@ def pick(shot, at, aspect, height, look, spots, area):
                 faces = np.asarray(mesh.corners if hasattr(mesh,"corners") else np.arange(len(rest))).reshape(-1,3)
                 back = np.linalg.inv(turn)
                 p, faces = vertices(mesh, faces, *(() if hasattr(one,"records") else (back @ (eye-pos), rays @ back.T)))
+            if hasattr(mesh,"stride") and one.records[i,28]<0:
+                a,b,u = one.records[i,24:27]
+                p = (1-u)*mesh.positions[int(a):int(a)+mesh.stride]+u*mesh.positions[int(b):int(b)+mesh.stride]
             q = p @ (screen @ turn).T+screen @ (pos-eye)
             visible = faces
             if hasattr(one,"drawn"):
