@@ -9,6 +9,7 @@ from scipy.spatial import cKDTree
 
 from .clay import smooth_line
 from .sculpt import Figure, norm, pigment, xyz
+from .threads import batches, together
 EYES = 156.8                                                              # how high the pupils are
 # Two indexed vertices per point. Leave room for the paths, their derivatives and the packed mesh.
 ROOM = min(2**31-1,os.sysconf("SC_PHYS_PAGES")*os.sysconf("SC_PAGE_SIZE")//1024) if hasattr(os,"sysconf") else 2**31-1
@@ -442,7 +443,7 @@ def hair(clay,mesh,color,o=(0,0,EYES),*,length=8,part=-1.9,volume=1,sweep=.45,cu
             rad = np.linalg.norm(p/[7.7,9.6,9.6],axis=2,keepdims=True)
             path = centre+p*(1+np.maximum(0,(1+.1*puff*np.sin(np.pi*t))/np.maximum(.05,rad)-1)*smooth_(0,.14,t))
             # A skull is no ball: hair drawn back lies over it from the line on and never dips under.
-            i = cKDTree(mesh[0]).query(path)[1]
+            tree = cKDTree(mesh[0]); i = np.concatenate(together(lambda s: tree.query(path[s])[1], batches(len(path), 1000)))
             away = mesh[1][i]
             path += away*np.maximum(0,.3*smooth_(0,.1,t)[...,0]-((path-mesh[0][i])*away).sum(2))[...,None]
             v = np.clip((u-.57)/.43,0,1)
