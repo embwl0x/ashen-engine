@@ -87,7 +87,7 @@ def cap(lines, normal, rough, rng):
 
 
 def cut(tri, normal, at, glass, rough, rng, wrapped=False):
-    """A corner carries XYZ, normal and six values of finish or wrap. Interpolate all twelve together."""
+    """A corner carries XYZ, normal and six values of finish or wrap. Interpolate them together."""
     d = (tri[:,:,:3]-at) @ normal
     count = (d>0).sum(1)
     cross = (count==1)|(count==2)
@@ -109,7 +109,7 @@ def cut(tri, normal, at, glass, rough, rng, wrapped=False):
     single = np.stack((a[i],left,right),1)
     double = np.stack((left,b[i],right),1)
     last = np.stack((b,c,f),1)
-    face = np.empty((*points.shape[:2],12))
+    face = np.empty((*points.shape[:2],tri.shape[2]))
     face[:,:,:3] = points
     face[:,:,3:6] = unit(normal+unit(np.cross(points[:,1]-points[:,0],points[:,2]-points[:,0])))[:,None]
     finish = face[:,:,6:]
@@ -117,8 +117,8 @@ def cut(tri, normal, at, glass, rough, rng, wrapped=False):
     if wrapped:
         finish[:,:,2:5] *= .68
     elif glass:
-        finish[:,:,:3] *= [.64,.86,1.08]
-        finish[:,:,3:] = .22,.12,.19
+        finish[:,:,:3] = .35*finish[:,:,:3]+.65*np.array([.92,.97,1.])
+        finish[:,:,3:] = .63,.02,.26
     elif rough:
         finish[:,:,:3] *= rng.uniform(.57,.78,(len(face),1,1))
         finish[:,:,3:] = .89,.02,.65
@@ -145,25 +145,31 @@ def skin(one, matrix, rgb):
     if hasattr(mesh,"wrap"):
         colors = np.ascontiguousarray(mesh.wrap[:,2]).view("u1").reshape(-1,4)
         finish = np.c_[mesh.wrap[:,:2],colors]
+        if getattr(mesh,"map_uv",None) is not None:
+            finish = np.c_[finish,mesh.map_uv.reshape(len(p),-1)]
     elif hasattr(mesh,"surface"):
         finish = mesh.surface
     else:
         finish = np.broadcast_to([*rgb,look.roughness,look.metallic,look.grain],(len(p),6))
-    return np.column_stack((p,n,finish))[getattr(mesh,"corners",slice(None))].reshape(-1,3,12)
+    v = np.column_stack((p,n,finish))
+    return v[getattr(mesh,"corners",slice(None))].reshape(-1,3,v.shape[1])
 
 
 def fragment(one, matrix, tri):
     # Back to the original local coordinates so a material painted by a shader stays put.
-    v,m = tri.reshape(-1,12),matrix[:,:3]
+    v,m = tri.reshape(-1,tri.shape[2]),matrix[:,:3]
     p = (v[:,:3]-matrix[:,3]) @ np.linalg.inv(m).T
     n = unit(v[:,3:6] @ m)
     n[np.linalg.norm(n,axis=1)<.5] = [0,0,1]
     mesh = settle(Mesh(p,n))
     if hasattr(one.mesh,"wrap") or hasattr(one.mesh,"skin"):
-        ink = np.clip(v[:,8:]+.5,0,255).astype("u1")
+        ink = np.clip(v[:,8:12]+.5,0,255).astype("u1")
         mesh.wrap = np.column_stack((v[:,6:8].astype("f4"),ink.view("f4")))
         mesh.paint = getattr(one.mesh,"rest",one.mesh).paint
-        mesh.wrap.flags.writeable = False
+        mesh.corners = np.arange(len(v),dtype="u4")
+        mesh.corners.flags.writeable = mesh.wrap.flags.writeable = False
+        if v.shape[1]>12:
+            mesh.map_uv = v[:,12:].astype("f4").reshape(len(v),-1,2)
     else:
         mesh.surface = np.ascontiguousarray(v[:,6:],"f4")
         mesh.surface.flags.writeable = False
@@ -229,7 +235,7 @@ def divide(parts, count, breaking, rng, wrapped):
         left,right = [],[]
         for i,tri,a,b in parts:
             d = ((a+b)*.5-at) @ n
-            if abs(d)>=.5*((b-a)@abs(n)) or (b-a).max()<size.max()*.23:
+            if tri is None or abs(d)>=.5*((b-a)@abs(n)) or (b-a).max()<size.max()*.23:
                 (left if d<0 else right).append((i,tri,a,b))
                 continue
             pair = cut(tri,n,at,False,breaking,rng,i in wrapped)
@@ -259,6 +265,8 @@ def times(build, breaks, path):
         else:
             spec = build if isinstance(build,dict) else {"to":build}
             start,end = spec.get("from",0),spec["to"]
+            if spec.get("beat",120)<=0:
+                raise Problem(path+".build.beat","Use a positive tempo in beats per minute")
             if end<=start:
                 raise Problem(path+".build","Finish after the start")
             step = 60/spec["beat"] if "beat" in spec else (end-start)/min(12,max(1,round((end-start)*6)))
@@ -303,10 +311,12 @@ class Pieces:
             p = corners(o.mesh) @ ms[:,:,:3].transpose(0,2,1)+ms[:,None,:,3]
             boxes.extend(p)
             units.extend((j,k) for k in range(len(ms)))
+        if not units:
+            raise Problem("pieces","Give a solid or at least one copy at the event time")
         box = np.array(boxes)
         low,high = box.min((0,1)),box.max((0,1))
         self.hit = np.asarray(hit) if hit is not None else (low+high)/2
-        self.span = np.linalg.norm(high-low)
+        self.span = max(1e-9,np.linalg.norm(high-low))
         def store(parts):
             points = []
             for i,tri,a,b in parts:
@@ -316,13 +326,27 @@ class Pieces:
                 points.append(box[i] if tri is None else tri[:,:,:3].reshape(-1,3))
             self.pieces.append(np.vstack(points))
         # Assemble authored parts whole. A long row can stand for thousands of very fine meshes.
-        if len(units)>1 and (not breaking or len(units)>256):
+        from .sculpt import triangle_count
+        if len(units)>1 and not breaking:
             for i in range(len(units)):
                 store([(i,None,None,None)])
             return
         parts,wrapped = [],set()
+        # Keep a large row of windows in a single draw as it goes with the wall.
+        budget = 750000
+        whole = set()
+        for j,(o,ms) in enumerate(zip(objects,self.matrices)):
+            cost = triangle_count(o.mesh)*len(ms)
+            small = np.linalg.norm(ms[:,:,:3] @ np.ptp(o.mesh.positions,axis=0),axis=1).max(initial=0)<.10*self.span
+            if len(units)>1 and (cost>budget or len(ms)>256 or small):
+                whole.add(j)
+            else:
+                budget -= cost
         for i,(j,k) in enumerate(units):
             one,m = objects[j],self.matrices[j][k]
+            if j in whole:
+                parts.append((i,None,box[i].min(0),box[i].max(0)))
+                continue
             rgb = one.records[k,24:27] if hasattr(one,"records") else one.material.linear_rgb()
             if hasattr(one.mesh,"wrap") or hasattr(one.mesh,"skin"):
                 wrapped.add(i)
@@ -354,9 +378,39 @@ class Pieces:
         for piece in divide(parts,count,breaking,rng,wrapped):
             store(piece)
 
+    def cracks(self,scene,t):
+        """Before a pane opens, let light catch the rims of its future shards, outwards from the hit."""
+        from .scene import Surface
+        normal = self.glass
+        if normal is None:
+            return
+        if not hasattr(self,"lines"):
+            edges = []
+            for p in self.pieces:
+                a = p.reshape(-1,3,3)
+                b = np.roll(a,-1,1)
+                side = np.ptp(a @ normal,axis=1)>.0001*self.span
+                rim = side[:,None] & (abs((a-b) @ normal)<1.e-7*self.span)
+                edges.append(np.stack((a[rim],b[rim]),1))
+            lines = np.concatenate(edges)
+            self.lines = lines[np.linalg.norm(lines[:,0]-self.hit,axis=1)<np.linalg.norm(lines[:,1]-self.hit,axis=1)]
+        a,b = self.lines.transpose(1,0,2)
+        d = np.linalg.norm(a-self.hit,axis=1)
+        width = .0014*self.span*np.clip((1+t/.14)*.75-d/self.span,0,.18)/.18
+        seen = width>0
+        if seen.any():
+            a,b = a[seen],b[seen]
+            n = np.where(((a-self.hit) @ normal>0)[:,None],normal,-normal)
+            w = unit(np.cross(n,b-a))*width[seen,None]
+            p = np.stack((a-w,a+w,b),1)+.0002*self.span*n[:,None]
+            scene.add(Mesh(p.reshape(-1,3),np.repeat(n,3,0)),Surface("#a3daea",.23,.54,emission=.3),casts_shadow=False)
+
     def prepare(self, schedule, floor, rng):
-        start,seats,at,hit = schedule
+        start,seats,at,_ = schedule
         low,high = np.array([p.min(0) for p in self.pieces]),np.array([p.max(0) for p in self.pieces])
+        for parts in self.draw:
+            if parts and parts[0][2] is None:
+                parts.sort(key=lambda p:p[1])
         self.center = c = (low+high)/2
         self.radius = np.linalg.norm(high-low,axis=1)/2
         n = len(c)
@@ -368,19 +422,20 @@ class Pieces:
             self.when = np.empty(n)
             self.when[order] = np.asarray(seats)[np.rint(np.linspace(0,len(seats)-1,n)).astype(int)] if n>1 else seats[-1]
             self.flight = np.minimum(self.when-start,rng.uniform(.36,.64,n))
-            self.angle = rng.uniform(-1.6,1.6,n)
+            self.angle = rng.uniform(-2.1,2.1,n)
             self.side = rng.uniform(-2.2,2.2,n)
             self.land = self.when
             return
         d = c-self.hit
-        r = np.linalg.norm(d,axis=1)/max(self.span,1e-9)
+        r = np.linalg.norm(d,axis=1)/self.span
         near = np.exp(-r/.28)
         self.floor = floor
         if self.glass is not None:
-            self.when = at+r/11.5
+            self.when = at+(r-r.min())/11.5
             self.vel = self.glass*((.45+2.45*near)*rng.uniform(.8,1.25,n))[:,None]+unit(d)*((.22+1.35*near)*rng.uniform(.75,1.25,n))[:,None]
             self.vel[:,2] += .15*near
-            self.axis = unit(np.cross(self.glass,unit(d))+.45*self.axis)
+            self.floor = floor+np.arange(n)*self.span*.000006
+            self.axis = unit(np.cross(self.glass,unit(d))+rng.normal(0,.48,c.shape))
             self.speed = (2.6+7.5*near)*rng.uniform(.7,1.35,n)
             self.gravity = 9.81
         else:
@@ -390,15 +445,24 @@ class Pieces:
             power = np.sqrt(size*self.gravity)*.32
             self.vel = (unit(d)*[1,1,.21]+rng.normal(0,.32,c.shape))*power*(.6+near[:,None])
             self.vel[:,2] += power*rng.uniform(.14,.52,n)
+            # A tall wall needs room for its storeys to fall clear of one another.
+            if (high[:,2].max()-low[:,2].min())>.72*size:
+                middle = (high.max(0)+low.min(0))*.5
+                self.vel[:,:2] += unit(c[:,:2]-middle[:2])*(.57*power)
             self.speed = rng.uniform(1.8,5.6,n)
         # Find the first contact with the ground on the falling part of the arc.
-        self.hulls = []
+        self.hulls,faces = [],[]
         for p,m in zip(self.pieces,c):
             p = p-m
             try:
-                p = p[ConvexHull(p).vertices]
+                hull = ConvexHull(p)
+                x,y,z = p[hull.simplices].transpose(1,0,2)
+                area = np.linalg.norm(np.cross(y-x,z-x),axis=1)
+                normals,ids = np.unique(hull.equations[:,:3].round(4),axis=0,return_inverse=True)
+                faces.append((normals,np.bincount(ids.ravel(),area)))
+                p = p[hull.vertices]
             except QhullError:
-                pass
+                faces.append((np.eye(3),np.ones(3)))
             self.hulls.append(p)
         vz = self.vel[:,2]
         a = np.maximum(0,vz/self.gravity)
@@ -411,19 +475,12 @@ class Pieces:
         self.land = self.when+b
         # Tip onto a broad face near the contact. A pane always comes to rest flat.
         rest = []
-        for p,M in zip(self.hulls,turns(self.axis,b*self.speed)):
+        for (normals,area),M in zip(faces,turns(self.axis,b*self.speed)):
             if self.glass is not None:
                 rest.append(self.glass*(-1 if M[2]@self.glass>0 else 1))
-                continue
-            try:
-                hull = ConvexHull(p)
-                x,y,z = p[hull.simplices].transpose(1,0,2)
-                area = np.linalg.norm(np.cross(y-x,z-x),axis=1)
-                normals,ids = np.unique(hull.equations[:,:3].round(4),axis=0,return_inverse=True)
-                score = np.bincount(ids.ravel(),area)*(1.1-normals @ M[2])**4
+            else:
+                score = area*(1.1-normals @ M[2])**4
                 rest.append(normals[score.argmax()])
-            except QhullError:
-                rest.append(-M[2])
         self.hop = np.clip((self.gravity*b-vz)*.32/self.gravity,.13,.26)
         down = (turns(self.axis,(b+.5*self.hop)*self.speed) @ unit(np.array(rest))[:,:,None])[:,:,0]
         self.tip = unit(np.cross(down,[0,0,-1]))
@@ -440,7 +497,7 @@ class Pieces:
             u = np.clip((self.when-t)/self.flight,0,1)
             reach = np.linalg.norm(self.center-camera.eye,axis=1)
             half = reach/np.linalg.norm(m[1,:3])
-            high = (half+2*self.radius)*1.3-(self.center-camera.eye) @ up
+            high = 1.25*half+(1.3+1/np.linalg.norm(m[1,:3]))*self.radius-(self.center-camera.eye) @ up
             bend = (self.side*half*u*u)[:,None]*right
             rise = (high*u)[:,None]*up
             return rise+bend, turns(self.axis,self.angle*u*u)
@@ -465,37 +522,30 @@ class Pieces:
             i,k = np.array([q[:2] for q in parts]).T
             m = R[i] @ ms[k]
             m[:,:,3] += self.center[i]+shift[i]-(R[i] @ self.center[i,:,None])[:,:,0]
-            placed = []
-            if hasattr(o,"records") and parts[0][2] is None:
-                one = o.subset(k)
-                one.records[:,:12] = m.reshape(-1,12)
-                one.records[:,12:24].reshape(-1,3,4)[:,:,:3] = np.linalg.inv(m[:,:,:3]).transpose(0,2,1)
-                box = corners(o.mesh) @ m[:,:,:3].transpose(0,2,1)+m[:,None,:,3]
+            # Intact copies stay in one draw. Cut copies keep their own finish and shader data.
+            crowd = hasattr(o,"records")
+            if crowd:
+                normals = R[i] @ o.records[k,12:24].reshape(-1,3,4)[:,:,:3]
+            batches = [slice(None)] if crowd and parts[0][2] is None else [slice(q,q+1) for q in range(len(k))]
+            placed,whole = [],[]
+            for rows in batches:
+                mesh = parts[rows.start or 0][2] or o.mesh
+                one = o.subset(k[rows]) if crowd else copy(o)
+                M = m[rows]
+                one.mesh = mesh
+                one.transform,one.position = M[0,:,:3],M[0,:,3]
+                one.in_pieces,one.known_as = True,None
+                box = corners(mesh) @ M[:,:,:3].transpose(0,2,1)+M[:,None,:,3]
                 one.whole = box.reshape(-1,3)
-                one.low,one.high = one.whole.min(0),one.whole.max(0)
-                if hasattr(one,"balls"):
-                    one.balls[:,:3] = box.mean(1)
+                if crowd:
+                    one.records[:,:12] = M.reshape(-1,12)
+                    one.records[:,12:24].reshape(-1,3,4)[:,:,:3] = normals[rows]
+                    one.low,one.high = one.whole.min(0),one.whole.max(0)
+                    if hasattr(one,"balls"):
+                        one.balls[:,:3] = box.mean(1)
                 placed.append(one)
-            else:
-                for (_,j,mesh),matrix in zip(parts,m):
-                    if hasattr(o,"records"):
-                        one = o.subset([j])
-                        one.records[0,:12] = matrix.ravel()
-                        one.records[0,12:24].reshape(3,4)[:,:3] = np.linalg.inv(matrix[:,:3]).T
-                        one.mesh = mesh
-                        box = corners(mesh) @ matrix[:,:3].T+matrix[:,3]
-                        one.low,one.high = box.min(0),box.max(0)
-                        if hasattr(one,"balls"):
-                            one.balls[0,:3] = box.mean(0)
-                    else:
-                        one = copy(o)
-                        if mesh is not None:
-                            one.mesh = mesh
-                    one.transform,one.position = matrix[:,:3],matrix[:,3]
-                    placed.append(one)
-                placed[0].whole = np.concatenate([corners(q.mesh) @ q.transform.T+q.position for q in placed])
-            for one in placed:
-                one.in_pieces = True
+                whole.append(one.whole)
+            placed[0].whole = np.concatenate(whole)
             scene.objects[idx] = placed[0]
             scene.objects.extend(placed[1:])
 
@@ -507,16 +557,18 @@ def prepare(shot,key,schedule,building):
     token = key,building,time,getattr(shot,"piece_detail",None)
     if token not in shot.pieces:
         scene,_ = shot.frame(min(time,shot.data["duration"]),raw=True)
+        if key not in scene.actions:
+            raise Problem(key,"Keep this in the shot at the time it breaks or finishes building")
         indices = scene.actions[key][0]
         objects = [scene.objects[i] for i in indices]
         if token[-1]:
-            from .surfaces import surface,level
-            for i,o in zip(indices,objects):
-                item = shot.data["objects"][list(shot.meshes)[i]] if "objects" in shot.data and i<len(shot.meshes) else {}
-                kind,tube = getattr(o,"studio_primitive",(item.get("shape"),item.get("tube",.035)))
-                if kind in ("box","sphere","cylinder","ring") and not hasattr(o,"records") and not (not building and o.material.transmission>.2):
-                    size = np.linalg.norm(o.transform,axis=0)
-                    o.mesh = settle(surface(kind,tube,tuple(size/size.min()),*level(kind,tube,token[-1]*.45)))
+            from .surfaces import Refinement
+            detail = Refinement(shot.data,token[-1])
+            detail.levels.clear()          # keep copies in their original order
+            if not building:
+                for o in objects:          # keep a pane flat and the cuts through crowds small
+                    o.in_pieces = hasattr(o,"records") or o.material.transmission>.2
+            detail.apply(scene,getattr(shot,"meshes",()))
         rng = np.random.default_rng(735)
         plan = Pieces(objects,not building,hit,rng)
         low = np.min([p.min(0) for p in plan.pieces],0)
@@ -539,6 +591,8 @@ def apply(shot,scene,camera):
         building = bool(seats and scene.surface_time<seats[-1])
         if building or at is not None and scene.surface_time>=at:
             prepare(shot,key,schedule,building).place(scene,indices,building,camera)
+        elif at is not None and at-scene.surface_time<.14 and len(indices)==1 and scene.objects[indices[0]].material.transmission>.2:
+            prepare(shot,key,schedule,False).cracks(scene,scene.surface_time-at)
 
 
 def impacts(shot,seconds):
@@ -559,5 +613,5 @@ def impacts(shot,seconds):
                 last = t
                 glass = plan.glass is not None
                 out.append(Made(at=float(t),kind="tick" if glass else "impact",pitch=8 if glass else -3,
-                                gain=.62 if building else .24,duration=.12 if glass else .24))
+                                gain=1.25 if building else .49,duration=.12 if glass else .24))
     return out
