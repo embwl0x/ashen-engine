@@ -71,12 +71,13 @@ def weight():
 def taken(k):
     """A core for a helper, if no other helper of this user has it. The system frees it when the file closes, however this process ends."""
     import fcntl
-    file = os.open(f"{tempfile.gettempdir()}/ashen-core-{os.getuid()}-{k}", os.O_RDWR | os.O_CREAT | os.O_NOFOLLOW, 0o600)
-    try:
-        fcntl.flock(file, fcntl.LOCK_EX | fcntl.LOCK_NB)
-        return file
-    except OSError:
-        os.close(file)
+    with suppress(OSError):                                      # nor one whose file somebody else has put there, or cannot be opened
+        file = os.open(f"{tempfile.gettempdir()}/ashen-core-{os.getuid()}-{k}", os.O_RDWR | os.O_CREAT | os.O_NOFOLLOW, 0o600)
+        try:
+            fcntl.flock(file, fcntl.LOCK_EX | fcntl.LOCK_NB)
+            return file
+        except OSError:
+            os.close(file)
 
 
 def seat():
