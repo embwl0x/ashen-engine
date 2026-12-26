@@ -1,5 +1,6 @@
 """Grow levels in batches. Keep a spray and its individual leaves in the same order."""
 import json
+import os
 from copy import copy
 from functools import lru_cache
 
@@ -10,14 +11,14 @@ from .world import settle
 
 
 def tree(height, trunk, spread, branching, color, leaf_size, low, shoot, *, length=(1,.8,.52,.08),
-         angle=58, droop=.05, sprays=8, forks=14, **fields):
+         angle=58, droop=.05, sprays=8, forks=14, litter=128, stem=None, limb=None, twig=None, **fields):
     return dict(height=height,trunk=trunk,spread=spread,branching=branching,color=color,leaf_size=leaf_size,
-                droop=droop,litter=128,levels=[
-        dict(length=1,taper=[1.48,.83,.66,.5,.32,.17,.01],wander=.019,steps=32,sides=14),
+                droop=droop,litter=litter,levels=[
+        dict(length=1,taper=[1.48,.83,.66,.5,.32,.17,.01],wander=.019,steps=32,sides=14) | (stem or {}),
         dict(reach=True,at=[low,.99],angle=angle,length=list(length),radius=trunk*.61,
-             taper=[1,.47,.22,.07,.01],bend=.22,wander=.043,steps=16,sides=6),
+             taper=[1,.47,.22,.07,.01],bend=.22,wander=.043,steps=16,sides=6) | (limb or {}),
         dict(count=forks,shorten=True,at=[.17,1],angle=63,length=shoot,radius=shoot*.034,turn=180,wander=.11,
-             light=.32,steps=5,sides=3,organ="leaf",sprays=sprays),
+             light=.32,steps=5,sides=3,organ="leaf",sprays=sprays) | (twig or {}),
         dict(parent=0,count=9,angle=119,at=.053,length=trunk*4,radius=trunk*.6,gravity=.44,wander=.09)
     ],**fields)
 
@@ -26,18 +27,20 @@ def solid(height,spread,color,cut=10,**body):
     return dict(height=height,spread=spread,color=color,branching=cut,body=dict(cut=cut,**body))
 
 
+SPIRE = dict(stem=dict(wander=.005,sides=8),limb=dict(steps=4,sides=4,bend=.04,wander=.034),
+             twig=dict(light=-.09,angle=47,steps=2),leaf="needle")
 KINDS = {
     "oak":tree(10,.024,.72,21,"#688630",.016,.22,.19,length=[.66,.81,.71,.48,.08],angle=59,sprays=12,forks=19,
                bark="#49372b",grain=.84,spacing=.41,leaf="lobed"),
     "birch":tree(12,.014,.22,24,"#97ab43",.009,.26,.11,angle=31,droop=.18,sprays=5,
-                 bark="#dddbca",grain=.95,spacing=.2),
+                 bark="#dddbca",grain=.95,spacing=.2,stem=dict(wander=.009)),
     "fir":tree(13,.015,.234,76,"#305842",.009,.032,.083,length=[1,.74,.46,.23,.035],angle=91,
-               sprays=7,forks=11,leaf="needle",spacing=.34,shelter=1,young=.23,bare=.05),
-    "pine":tree(16,.016,.22,47,"#456133",.012,.48,.088,angle=78,sprays=4,forks=8,leaf="needle",spacing=.42),
-    "willow":tree(10,.043,.51,18,"#889e3a",.022,.33,.19,angle=61,droop=.52,leaf="blade",spacing=.64),
-    "dead":tree(8,.04,.43,12,"#796555",.01,.26,.17,leaf="none"),
-    "bush":tree(1.3,.028,.69,18,"#658030",.046,.024,.18,sprays=3,spacing=.44),
-    "coral":tree(1,.088,.63,14,"#f56c50",.04,.11,.24,leaf="none",bark="#f56c50"),
+               sprays=7,forks=11,spacing=.34,shelter=1,young=.23,bare=.05,**SPIRE),
+    "pine":tree(16,.016,.22,47,"#456133",.012,.48,.088,angle=78,sprays=4,forks=8,spacing=.42,**SPIRE),
+    "willow":tree(10,.043,.51,18,"#889e3a",.022,.33,.19,angle=61,droop=.52,leaf="blade",spacing=.64,twig=dict(hang=.47)),
+    "dead":tree(8,.04,.43,12,"#796555",.01,.26,.17,leaf="none",litter=0),
+    "bush":tree(1.3,.028,.69,18,"#658030",.046,.024,.18,sprays=3,spacing=.44,litter=0),
+    "coral":tree(1,.088,.63,14,"#f56c50",.04,.11,.24,leaf="none",bark="#f56c50",litter=0,twig=dict(radius=.028)),
     "palm":dict(height=9,trunk=.024,spread=.42,branching=19,droop=.32,color="#568435",leaf_size=.093,
         leaf="blade",bark="#8c704c",spacing=.31,litter=96,levels=[dict(length=.86,bend=.17,taper=[1.3,.82,.85],steps=32),
         dict(at=1,reach=True,angle=43,gravity=1.25,taper=.06,organ="leaf",pairs=51,width=.14)]),
@@ -56,20 +59,14 @@ KINDS = {
     "slab":solid(.42,2.4,"#827865",18,layers=5),
     "cliff":solid(9,.65,"#77695a",24,layers=11),
     "crystal":solid(1.4,.22,"#70b7ce",6,profile=[[-.2,1],[.73,1],[1,0]],wear=.03,lean=.24,metal=.41)}
-for name in ("fir","pine"):
-    stem,limb,twig,root = KINDS[name]["levels"]
-    stem.update(wander=.005,sides=8)
-    limb.update(steps=4,sides=4,bend=.04,wander=.034)
-    twig.update(light=-.09,angle=47,steps=2)
-KINDS["birch"]["levels"][0].update(wander=.009)
-KINDS["willow"]["levels"][2].update(hang=.47)
-KINDS["coral"]["levels"][2].update(radius=.028)
-for name in ("bush","dead","coral"):
-    KINDS[name]["litter"] = 0
 
 # Widths at sixths along the midrib. Pack the samples with transmission, veins and branching depth.
 OUTLINES = dict(round=[5,6,6,5,3],lobed=[3,4,5,5,4],heart=[7,7,5,3,2],blade=[4,5,5,5,4],
                 needle=[3,3,3,3,2],petal=[2,4,6,7,6],thorn=[6,5,4,2,1])
+
+# The draw range travels as two floats. Allow space for the working arrays as well as the packed mesh.
+SITES = os.sysconf("SC_PHYS_PAGES")*os.sysconf("SC_PAGE_SIZE")//1024 if hasattr(os,"sysconf") else 1<<24
+ROOM = min(1<<24,SITES)
 
 
 def row(kind,table):
@@ -79,6 +76,8 @@ def row(kind,table):
     result = dict(table.get(name,{}))
     for k,v in change.items():
         if k=="like": continue
+        if k=="leaf" and isinstance(v,dict) and isinstance(result.get(k),str):
+            result[k] = dict(like=result[k])
         result[k] = {**result[k],**v} if isinstance(result.get(k),dict) and isinstance(v,dict) else v
     return result
 
@@ -162,8 +161,10 @@ def grown(key,seed):
     def body(p,b,r,paint,rise=1):
         w = b.get("cut",16)
         if not isinstance(w,int) or w<3: raise ValueError("Give a solid at least three sides, such as cut=6")
-        ring = radial(np.arange(w)*2*np.pi/w)
         profile = b.get("profile")
+        if 2*w*(len(profile) if profile else 14)*(len(p)+b.get("chips",0))>ROOM:
+            raise ValueError(f"Keep the solid within {ROOM} working triangles. Reduce cut, chips or the number of profile points")
+        ring = radial(np.arange(w)*2*np.pi/w)
         if profile: z,width = np.array(profile).T
         else:
             z = np.linspace(-.81,1,14)
@@ -186,6 +187,7 @@ def grown(key,seed):
     levels = get("levels")
     if levels is None: levels = [] if "body" in spec else tree(h,trunk,spread,branches,"",size,.2,.17)["levels"]
     paths = []
+    room = ROOM-14*get("litter",0)
     for index,level in enumerate(levels):
         l = level.get
         parent = l("parent",index-1)
@@ -194,6 +196,11 @@ def grown(key,seed):
         if parent>=index or parent< -1: raise ValueError(f"Level {index} needs an earlier parent or -1 for the ground")
         if not isinstance(count,int) or count<1: raise ValueError(f"Give level {index} a positive count, or leave that level out")
         path = paths[parent] if parent>=0 else np.zeros((1,2,3))
+        steps,sides = l("steps",7),l("sides",6)
+        if steps<1 or sides<3: raise ValueError("Use at least one step and three sides for a stem")
+        copies = max(2*l("sprays",0),l("pairs",0),l("ring",0))
+        room -= 2*len(path)*count*(steps*(sides if l("radius",1) else 1)+copies)
+        if room<0: raise ValueError(f"Keep a plant within {ROOM} working triangles. Reduce count, steps or sprays at level {index}, or use cover for copies")
         j = np.repeat(np.arange(len(path)),count)
         m = len(j)
         at = l("at",[.05,1] if parent>=0 else 0)
@@ -216,8 +223,6 @@ def grown(key,seed):
         if l("shorten"): length = length*(.34+.66*(1-p[:,2:].clip(0,1))**.52)
         vary = l("vary",.27 if m>1 else 0)
         length = length*rand(1-vary,1+.67*vary,(m,1))
-        steps = l("steps",7)
-        if steps<1 or l("sides",6)<3: raise ValueError("Use at least one step and three sides for a stem")
         t = np.linspace(0,1,steps+1)[None,:,None]
         gravity = l("gravity",get("droop",0) if main else 0)
         twist = np.radians(l("twist",0))*t
@@ -251,7 +256,6 @@ def grown(key,seed):
             cards(path[::27,-1],.18*up+.044*out[::27],side[::27]*.017,tint*[1.62,1.13,.73],"needle",level,1)
             continue
         if np.any(radius):
-            sides = l("sides",6)
             a = np.arange(sides)*2*np.pi/sides
             axis = norm(np.gradient(path,axis=1))
             x = norm(np.cross(axis[:,0],np.eye(3)[abs(axis[:,0]).argmin(1)]))
@@ -324,6 +328,7 @@ def grown(key,seed):
             scale = l("size",size) if np.any(radius) else length
             cards(tip if np.any(radius) else p,direction*scale,side*scale*l("width",.44),tint,organ,level)
     if count:=get("litter",0):
+        if count*14>ROOM: raise ValueError(f"Use litter up to {ROOM//14} per plant, or lay pieces with s.ground")
         scale = min(.12/h,.15)
         p = radial(rand(0,6.28,count))*rand(0,spread*1.18,(count,1))+up*scale*.053
         e = radial(rand(0,6.28,count))
@@ -352,7 +357,7 @@ def grown(key,seed):
     if made:=get("made"):
         from .scene import Surface
         look = Surface("#ffffff",made=made)
-        mask = mesh.surface[:,5]>.6
+        mask = mesh.surface[:,5]>=.25
         mesh.surface[mask] = [*(look.palette or (0,0,0,0)),look.matter,.5]
     mesh.buds = mesh.positions.copy()
     buds = mesh.buds[mesh.surface[:,5]<.19].reshape(-1,4,3)
@@ -396,6 +401,8 @@ def surface(ground,layer,eye,detail):
         distance = np.linalg.norm(tri.mean(1)-eye,axis=1)
         split = wide>np.maximum(scale*.16,distance*.046)/detail
         chunks.append(tri[~split])
+        if 4*split.sum()+sum(map(len,chunks))>ROOM:
+            raise ValueError(f"Keep each ground layer within {ROOM} working triangles. Lower detail or widen the ripples")
         a,b,c = tri[split].transpose(1,0,2)
         d,e,f = (a+b)/2,(b+c)/2,(c+a)/2
         tri = np.stack([[a,d,f],[d,b,e],[f,e,c],[d,e,f]],axis=1).transpose(2,1,0,3).reshape(-1,3,3)
@@ -445,6 +452,7 @@ def scatter(ground, barriers, radius, *, count=500, slope=(0,60), height=(-1e9,1
         face = (a+b+c) @ np.array([73.143,31.327,7.961])+seed
         copies = np.floor(area+np.sin(face)*43957%1).astype(int)
         count = copies.sum()
+        if count>SITES: raise ValueError(f"Keep visible sites within {SITES} for this machine. Lower detail or density")
         i = np.repeat(np.arange(len(a)),copies)
         order = np.arange(count)-np.repeat(copies.cumsum()-copies,copies)
         dice = np.sin(face[i,None]+order[:,None]*19.7+np.arange(10)*8.31)*43758.5453%1
