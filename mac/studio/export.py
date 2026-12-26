@@ -29,6 +29,7 @@ from .render import TAKES
 from .schema import Problem
 from .sculpt import rotate
 from .shared import NEW, alone, put, read, slug
+from .threads import together
 
 HOME = TAKES/"exports"
 FORMATS = {"glb": "opens in Blender, Unity, Unreal, Godot, three.js and Windows", "usdz": "opens with a tap on an iPhone and in Quick Look on a Mac"}
@@ -68,19 +69,22 @@ def small(stage, parts, want, name, unlit=False, roots=None, coat=None):
     detail[eyes] = detail.max()*3
     g = thin(p, f, want, weight=(detail/np.median(detail))**2) if len(f) > want else f; light = len(g) < len(f); size = 4096 if len(f) > 60000 else 2048 if len(f) > 6000 else 1024
     sheet = Sheet(p, g, size, detail); src, whole = sheet.source, np.arange(len(sheet.dot)); at, up = sheet.spread(whole, p[src], n[src]); up = unit(up); own = np.searchsorted(count, src[sheet.f[sheet.face][:, 0]], "right")-1; ink, shape = np.empty((len(at), 6), "f4"), np.empty((len(at), 3), "f4")
-    for k in range(len(parts)):
+    def ask(k):
         i = np.flatnonzero(own == k); c = slice(count[k], count[k+1])
         if len(i): ink[i], shape[i] = told(p[c], n[c], at[i], up[i], s[c], n[c]) if light else sheet.spread(i, s[src], n[src])
+    together(ask, range(len(parts)))
     if coat is not None: ink[:, :3] = told(coat[0], coat[1], at, up, coat[2])[0]
-    look = (ink[:, 5] < -9.6) & (ink[:, 5] > -10.5) | (ink[:, 5] < -3.9) & (ink[:, 5] > -4.6); rough, metal = finish(ink); color = ink[:, :3].copy(); color[look] = iris(ink[look, 3:5], color[look]); q = {}
+    look = (ink[:, 5] < -9.6) & (ink[:, 5] > -10.5) | (ink[:, 5] < -3.9) & (ink[:, 5] > -4.6); rough, metal = finish(ink); color = ink[:, :3].copy(); color[look] = iris(ink[look, 3:5], color[look]); q, dots = {}, {}
     if roots is not None and len(roots[0]) > 50:
         tree = cKDTree(roots[0]); near = np.median(tree.query(roots[0][::37], 17, workers=hands())[0][:, 16]); bald = np.flatnonzero(tree.query(at, workers=hands(), distance_upper_bound=2.2*near)[0] < 2.2*near); d, i = tree.query(at[bald], 16, workers=hands()); much = np.where(look[bald], 0, 1-ease(.9*near, 2.2*near, d[:, 15]))[:, None]; color[bald] += (.6*roots[1][i].mean(1)-color[bald])*much; rough[bald] += (.95-rough[bald])*much[:, 0]
     if not unlit:
-        if np.ptp(rough) > .02 or np.ptp(metal) > .02: q["finish"] = sheet.filled(eight(np.stack((np.ones(len(rough)), rough, metal), 1)))
+        if np.ptp(rough) > .02 or np.ptp(metal) > .02: dots["finish"] = np.stack((np.ones(len(rough)), rough, metal), 1)
         else: q["rough"], q["metal"] = float(rough.mean()), float(metal.mean())
         if light:                                               # the shape the triangles no longer have
-            shape = unit(shape); right, = sheet.spread(whole, sheet.right); right = unit(right-up*(right*up).sum(1, keepdims=True)); over = np.cross(up, right); bump = np.stack([(shape*v).sum(1) for v in (right, over, up)], 1); bump[:, 2] = np.maximum(bump[:, 2], .2); q["normal"] = sheet.filled(eight(unit(bump)*.5+.5))
-    mat = stage.look(name, base=sheet.filled(eight(srgb(color))), unlit=unlit, **{"rough": 1., "metal": 1. if "finish" in q else 0., **q})
+            shape = unit(shape); right, = sheet.spread(whole, sheet.right); right = unit(right-up*(right*up).sum(1, keepdims=True)); over = np.cross(up, right); bump = np.stack([(shape*v).sum(1) for v in (right, over, up)], 1); bump[:, 2] = np.maximum(bump[:, 2], .2); dots["normal"] = unit(bump)*.5+.5
+    q["base"] = sheet.filled(eight(srgb(color)))                    # the first one finds what lies beside every rim, for all of them
+    q |= zip(dots, together(lambda v: sheet.filled(eight(v)), dots.values()))
+    mat = stage.look(name, unlit=unlit, **{"rough": 1., "metal": 1. if "finish" in q else 0., **q})
     return Piece((p[src] @ TURN.T).astype("f4"), (n[src] @ TURN.T).astype("f4"), sheet.f, mat, sheet.uv, None, None if B is None else B[src], None if W is None else W[src])
 
 
@@ -284,10 +288,12 @@ class Out:
             for k, seen in enumerate(outside([(*q[:2], q[3]) for q in solid])):
                 if not seen.all(): p, n, s, f, B, W = solid[k]; f = np.asarray(f).reshape(-1, 3); f = f[seen[f].any(1)]; use, f = np.unique(f, return_inverse=True); solid[k] = (p[use], n[use], s[use], f.ravel(), B if B is None else B[use], W if W is None else W[use])
             solid = [q for q in solid if len(q[3])]
-        many = sum(len(q[3])//3 for q in solid); locks = sum(len(S.meshes[n].corners)//3 for n in S.meshes if S.doc["parts"].get(n, {}).get("grow")); grown = [q for q in hair if len(q[0]) > 200000]; roots = tuple(np.concatenate([v[k] for v in [(q[0][::points(q[2])], q[2][::points(q[2]), :3]) for q in grown]]) for k in (0, 1)) if grown else None; full = self.asked == FULL; want = self.asked or WANT+(STRANDS if hair else 0); mine = FULL if full else min(locks, max(want//2, want-many)); pieces = []
-        if solid: pieces.append(("", small(stage, solid, FULL if full else max(500, want-mine), name, roots=roots)))
-        if hair: pieces.append(("_hair", tresses(stage, hair, mine, name+"_hair")))
-        for word, q in pieces: stage.add(name+("_body" if rig and not word else word or "_shape"), root, mesh=stage.put(name+word, [q]), skin=rig and rig.skin)
+        many = sum(len(q[3])//3 for q in solid); locks = sum(len(S.meshes[n].corners)//3 for n in S.meshes if S.doc["parts"].get(n, {}).get("grow")); grown = [q for q in hair if len(q[0]) > 200000]; roots = tuple(np.concatenate([v[k] for v in [(q[0][::points(q[2])], q[2][::points(q[2]), :3]) for q in grown]]) for k in (0, 1)) if grown else None; full = self.asked == FULL; want = self.asked or WANT+(STRANDS if hair else 0); mine = FULL if full else min(locks, max(want//2, want-many)); jobs = []
+        if solid: jobs.append(("", small, solid, FULL if full else max(500, want-mine), dict(roots=roots)))
+        if hair: jobs.append(("_hair", tresses, hair, mine, {}))
+        def made(job): word, make, parts, many, more = job; own = Stage(); return word, make(own, parts, many, name+word, **more), own.looks
+        for word, q, looks in together(made, jobs):                      # the hair does not wait for the skin
+            q.look += len(stage.looks); stage.looks += looks; stage.add(name+("_body" if rig and not word else word or "_shape"), root, mesh=stage.put(name+word, [q]), skin=rig and rig.skin)
         if rig and clips: stage.clips += rig.clips(); self.say("The move turn only changes the way it faces, so it is not a clip.")
         kinds = {round(float(k)) for q in solid for k in np.unique(np.round(q[2][::97, 5]))}
         if kinds & {-9} and rig: self.say("The light inside its skin and its pores are drawn by Ashen. Elsewhere the skin is a plain surface with the same colors.")
