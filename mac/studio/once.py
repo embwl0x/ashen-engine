@@ -17,6 +17,7 @@ from contextlib import contextmanager, suppress
 import atexit
 import fcntl
 from functools import cache, partial, wraps
+from gc import get_referents
 from hashlib import blake2b
 import io
 from itertools import pairwise
@@ -28,7 +29,8 @@ import sys
 import tempfile
 import threading
 from time import perf_counter
-from types import FunctionType
+from types import FunctionType, ModuleType
+from weakref import WeakValueDictionary
 
 from . import wire
 from .machine import memory
@@ -39,16 +41,16 @@ folder = guard = None                        # where the files lie, and the open
 filing = False                               # whether others are at work who may want what is made here
 least = 0.                                   # seconds to file and fetch something small, as measured here
 kept, held, room = OrderedDict(), 0, 0       # what this process has, by name, its bytes, and the bytes it filed since it last tidied up
-known = {}                                   # id of each kept value: the call that made it
+known = {}                                   # id of each kept value: how its name is told. Its arguments may be others by now
 trunks = []                                  # see packed()
 walked = set()                               # lists of others that this process went through
-shelf, making, trail = threading.RLock(), {}, threading.local()
+shelf, making, trail = threading.RLock(), WeakValueDictionary(), threading.local()     # a lock is there as long as somebody has it or waits
 
 
 class Kept:
-    """A result, the call that makes it, the seconds that took and what it hangs on."""
-    def __init__(self, call, value, took, asked, filed=False):
-        self.call, self.value, self.took, self.asked, self.filed, self.packed, self.size = call, value, took, asked, filed, False, 0
+    """A result, the seconds it took, what it hangs on, and the call that makes it, if it lies in a file."""
+    def __init__(self, value, took, asked, call=None):
+        self.value, self.took, self.asked, self.call, self.packed, self.sealed, self.size = value, took, asked, call, False, False, 0
 
     def told(self):
         return self.value, self.took, self.asked
@@ -58,11 +60,24 @@ class Kept:
         with suppress(Exception):
             raws, rest = parts = wire.words(self.told())
             for raw in raws: raw.obj.flags.writeable = False
-            self.size = sum(raw.nbytes for raw in raws)+len(rest)
+            self.size, self.sealed = sum(raw.nbytes for raw in raws)+len(rest), True
             return parts
+        self.size = bytes_of(self.value)
 
-    def right(self):
-        return all(function(*args) == answer for (function, args), answer in self.asked.items())
+
+def bytes_of(thing):
+    """What something holds that cannot be pickled."""
+    size, todo, seen = 0, [thing], set()
+    while todo:
+        one = todo.pop()
+        if id(one) in seen or isinstance(one, (type, ModuleType, FunctionType)): continue
+        seen.add(id(one))
+        size, todo = size+(one.nbytes if hasattr(type(one), "nbytes") else sys.getsizeof(one)), todo+get_referents(one)
+    return size
+
+
+def fits(asked):
+    return all(function(*args) == answer for (function, args), answer in asked.items())
 
 
 class Namer(wire.Pickler):
@@ -96,17 +111,30 @@ def hangs(function, *args):
     return answer
 
 
+def tracked(function, *args):
+    """What a call gives, and what that hangs on."""
+    trail.asked = [*getattr(trail, "asked", ()), {}]
+    try:
+        value = function(*args)
+    finally:
+        *trail.asked, asked = trail.asked
+    return value, asked
+
+
+def taken(value, asked, function, *args):
+    """What tracked() gave in another process, or what the call gives here if that hangs on something else."""
+    if not fits(asked): return function(*args)
+    if getattr(trail, "asked", None): trail.asked[-1].update(asked)
+    return value
+
+
 def reads(function):
     """For a function that opens files and has a cache of another kind. Whoever gets what it kept hangs on those files as well."""
     told = {}
 
     @wraps(function)
     def again(*args):
-        trail.asked = [*getattr(trail, "asked", ()), {}]
-        try:
-            value = function(*args)
-        finally:
-            *trail.asked, asked = trail.asked
+        value, asked = tracked(function, *args)
         told[args] = asked or told.get(args, {})
         for what, about in told[args]: hangs(what, *about)
         return value
@@ -130,7 +158,6 @@ def alone(key, wait):
         yield free
     finally:
         if place: fcntl.lockf(guard, fcntl.LOCK_UN, *place)
-        with shelf: making.pop(key, None)
         mine.release()
 
 
@@ -146,22 +173,24 @@ def find(key, function, args, wait=True, tell=True):
     if not (one := kept.get(key)):
         with alone(key, wait) as free:
             if not free: return None
-            call = once, (function, *args)
-            one = kept.get(key) or keep(key, fetched(key, call) or made(key, call, tell))
+            one = kept.get(key) or keep(key, fetched(key, (function, *args)) or made(key, (function, *args), tell))
     with shelf:
         if key in kept: kept.move_to_end(key)
     if getattr(trail, "asked", None): trail.asked[-1].update(one.asked)      # what holds this hangs on the same
     return one.value
 
 
+def again(key, function, *args):
+    """What another process speaks of by its key. Its arguments count only where its file is gone, and if they are still the same."""
+    if key not in kept and (one := fetched(key, (function, *args))): keep(key, one)
+    if key not in kept and name(function, args) != key: raise LookupError(f"What {function.__qualname__} gave is gone")
+    return find(key, function, args)
+
+
 def made(key, call, tell):
-    trail.asked = [*getattr(trail, "asked", ()), {}]
     began = perf_counter()
-    try:
-        value = call[1][0](*call[1][1:])
-    finally:
-        *trail.asked, asked = trail.asked
-    one = Kept(call, value, perf_counter()-began, asked)
+    value, asked = tracked(*call)
+    one = Kept(value, perf_counter()-began, asked)
     parts = one.seal()
     return parts and filing and tell and file(key, one, parts) and fetched(key, call) or one
 
@@ -170,30 +199,40 @@ def file(key, one, parts):
     """Put it where others find it, if that is quicker for them than to make it."""
     global room
     if not isinstance(key, str) or one.took <= least or one.size*8 > shutil.disk_usage(folder).free: return False
-    part = f"{folder}/{key}.{os.getpid()}"
-    try:
-        wire.lay(*parts, lambda size: wire.whole(part))
-        os.replace(part, f"{folder}/{key}")
-    except OSError:
-        with suppress(OSError): os.unlink(part)
-        return False
+    try: put(key, parts)
+    except OSError: return False
     room += one.size
     if room > limit()/8:
         room, total = 0, 0
-        for size, _, path in sorted(((s.st_size, s.st_mtime, e.path) for e in os.scandir(folder) if len(e.name) == 32 and (s := e.stat())), key=lambda f: -f[1]):
+        files = []
+        for e in os.scandir(folder):
+            with suppress(FileNotFoundError):                    # another process may tidy up at the same time
+                if len(e.name) == 32: files.append(((s := e.stat()).st_mtime, s.st_size, e.path))
+        for _, size, path in sorted(files, reverse=True):
             total += size
             if total > limit():
                 with suppress(OSError): os.unlink(path)          # whoever reads it keeps what he has
     return True
 
 
+def put(key, parts):
+    """All of it lies there or nothing."""
+    part = f"{folder}/{key}.{os.getpid()}"
+    try:
+        wire.lay(*parts, lambda size: wire.whole(part))
+        os.replace(part, f"{folder}/{key}")
+    except BaseException:
+        with suppress(OSError): os.unlink(part)
+        raise
+
+
 def fetched(key, call):
     """What another process made, if it is right here too."""
     if not folder or not isinstance(key, str): return None
     with suppress(FileNotFoundError), open(f"{folder}/{key}", "rb") as f:
-        one = Kept(call, *wire.read(f.fileno()), filed=True)
+        one = Kept(*wire.read(f.fileno()), call)
         one.size = os.fstat(f.fileno()).st_size
-        if one.right(): return one
+        if fits(one.asked): return one
 
 
 def here(key):
@@ -207,13 +246,13 @@ def offered(call):
     key = name(args[0], args[1:])
     find(key, args[0], args[1:], tell=False)
     one = kept.get(key)
-    return one and not one.filed and one.told()
+    return one and not one.call and one.told()
 
 
-def accept(key, call, told):
+def accept(key, told):
     if told and key not in kept:
-        one = Kept((once, tuple(call[1:])), *told)
-        if one.seal() and one.right(): keep(key, one)
+        one = Kept(*told)
+        if one.seal() and fits(one.asked): keep(key, one)
 
 
 @cache
@@ -226,14 +265,25 @@ def keep(key, one):
     with shelf:
         if key in kept: return kept[key]
         kept[key] = one
-        known[id(one.value)] = one.call
-        if one.filed: wire.names[id(one.value)] = one.call
+        if isinstance(key, str): known[id(one.value)] = str, (key,)
+        if one.call: wire.names[id(one.value)] = again, (key, *one.call)
         held += one.size
-        while held > limit() and len(kept) > 1:
-            _, old = kept.popitem(last=False)
+        while held > limit() and len(kept) > 1: lose(next(iter(kept)))
+        return one
+
+
+def lose(key):
+    global held
+    with shelf:
+        if old := kept.pop(key, None):
             held -= old.size
             known.pop(id(old.value), None), wire.names.pop(id(old.value), None)
-        return one
+
+
+def fresh():
+    """Before somebody begins something new: what was made from a file that has changed since is made again."""
+    for key, one in list(kept.items()):
+        if not fits(one.asked): lose(key)
 
 
 def open_folder():
@@ -253,7 +303,7 @@ def open_folder():
         os.mkdir(f"{new}/lists")
         join(new, 0.)
         atexit.register(clear)
-        times, small = [perf_counter()], Kept(None, None, 1., {})
+        times, small = [perf_counter()], Kept(None, 1., {})
         for _ in range(3):                                       # the first file is always slow
             file("0", small, small.seal())
             fetched("0", None)
@@ -270,7 +320,7 @@ def packed():
         trunks = []                                              # much of it is long gone here. Begin again
         for one in kept.values(): one.packed = False
     new = {key: one for key, one in list(kept.items())
-           if one.size and one.took > least and isinstance(key, str) and not one.filed and not one.packed}
+           if one.sealed and one.took > least and isinstance(key, str) and not one.call and not one.packed}
     if new: trunks.append(wire.pack(new, folder=folder))
     for one in new.values(): one.packed = True
     return trunks
@@ -278,7 +328,7 @@ def packed():
 
 def unpack(trunk):
     for key, one in trunk.items():
-        if key not in kept and one.right(): keep(key, one)
+        if key not in kept and fits(one.asked): keep(key, one)
 
 
 def join(where, seconds):
@@ -291,10 +341,15 @@ def post(calls, seconds):
     """Lay out a list of calls with their names, for whoever has nothing to do, and say how long it may take one alone. The
     open file is locked as long as whoever wrote the list lives."""
     file, new = tempfile.mkstemp(dir=folder)
-    fcntl.flock(file, fcntl.LOCK_EX)
-    wire.lay(*wire.words(calls), lambda size: wire.whole(os.dup(file)))
-    path = f"{folder}/lists/{os.path.basename(new)}-{round(seconds*1000)}"
-    os.replace(new, path)
+    try:
+        fcntl.flock(file, fcntl.LOCK_EX)
+        wire.lay(*wire.words(calls), lambda size: wire.whole(os.dup(file)))
+        path = f"{folder}/lists/{os.path.basename(new)}-{round(seconds*1000)}"
+        os.replace(new, path)
+    except BaseException:
+        os.close(file)
+        os.unlink(new)
+        raise
     return file, path
 
 
@@ -318,12 +373,13 @@ def tidy():
 
 
 def lend(stop, begin=lambda: None):
-    """Go through the lists that others have posted, and make and file what nobody is at. Says whether there was one."""
+    """Go through the lists that others have posted, and make and file what nobody is at. Says whether there was one, and
+    calls begin() before a piece, if it has not for a while."""
     global walked
     names = set(posted())
     walked &= names
     if not (new := names-walked): return False
-    begin()
+    said = 0.
     for file in new:
         there = partial(os.path.exists, path := f"{folder}/lists/{file}")
         with suppress(OSError):
@@ -332,6 +388,7 @@ def lend(stop, begin=lambda: None):
             for key, function, args, wanted in calls[first:]+calls[:first]:
                 if stop(): return True
                 if not there(): break
+                if perf_counter()-said > .05: said = begin() or perf_counter()
                 with suppress(Exception):                        # whoever asked meets the reason first-hand
                     if not here(key): find(key, function, args, wait=False) if wanted else leave(key, function, args)
                 if not wanted and not there(): drop(key)
@@ -343,9 +400,7 @@ def leave(key, function, args):
     """Make a piece that nobody wants twice, for whoever asked to pick up."""
     with alone(key, False) as free:
         if not free or here(key): return
-        part = f"{folder}/{key}.{os.getpid()}"
-        wire.lay(*wire.words(function(*args)), lambda size: wire.whole(part))
-        os.replace(part, f"{folder}/{key}")
+        put(key, wire.words(tracked(function, *args)))
 
 
 def begin(key, function, args):
@@ -360,7 +415,7 @@ def begin(key, function, args):
 def pick(key, function, args):
     """What somebody left, once he is done, to be written to as if it had been made here."""
     with alone(key, True):
-        with suppress(OSError), open(f"{folder}/{key}", "r+b") as f: return wire.read(f.fileno(), change=True)
+        with suppress(OSError), open(f"{folder}/{key}", "r+b") as f: return taken(*wire.read(f.fileno(), change=True), function, *args)
         return function(*args)
 
 

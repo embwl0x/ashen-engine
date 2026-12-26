@@ -35,6 +35,8 @@ class Later(Mesh):
         return copy(self.made())
 
     def __reduce__(self):
+        """As what it is now. Somebody may have changed it since it was made."""
+        if "mesh" in self.__dict__: return same, (self.mesh,)
         return partial(Later, **self.told), (self.call, self.then)
 
     def ready(self):
@@ -52,6 +54,10 @@ class Later(Mesh):
             mesh.__dict__.update(self.told)
             self.__dict__["mesh"] = mesh
         return self.__dict__["mesh"]
+
+
+def same(mesh):
+    return mesh
 
 
 def finish(objects, meshes):

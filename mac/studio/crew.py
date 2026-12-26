@@ -26,7 +26,7 @@ from time import monotonic, process_time
 
 from ready import loading
 from . import once as files
-from .machine import Machine, cores, memory, seat, seats, union, weight
+from .machine import Machine, cores, memory, ran, seat, seats, union, weight
 from .once import once                        # for whoever takes both from here
 from .table import DONE, FAILED, Table
 from .wire import hear, pack, say, words
@@ -52,9 +52,6 @@ class Work:
     ahead = 1                                # how many items are under way at once, when starting one only sets something going
     builds = False                           # whether the first item also makes what all the others need
 
-    def __init__(self, function):
-        self.function = function
-
     def open(self):
         """In a helper, before its first item."""
 
@@ -63,7 +60,10 @@ class Work:
 
     def start(self, item):
         """Begin an item. Gives a call that finishes it and gives its result."""
-        return partial(self.function, item)
+
+    def take(self, item, answer):
+        """That result, for whoever asked."""
+        return answer
 
     def kin(self, item):
         """Items of a kind share what the first of them makes, so whoever began one kind stays with it."""
@@ -71,6 +71,18 @@ class Work:
     def chip(self):
         """When the graphics chip worked for this since the last call, as pairs of seconds."""
         return ()
+
+
+class Call(Work):
+    """A plain function. What it gives in another process comes with what that hangs on."""
+    def __init__(self, function):
+        self.function = function
+
+    def start(self, item):
+        return partial(files.tracked, self.function, item) if inside else lambda: (self.function(item), {})
+
+    def take(self, item, answer):
+        return files.taken(*answer, self.function, item)
 
 
 def answers(work, items, more):
@@ -130,6 +142,7 @@ def serve(link, life):
         while True:
             forget()
             sys.path[:] = hear(link)[1]
+            files.fresh()
             while len(what := hear(link, change=False)) == 1: files.unpack(*what)
             work, items = what
             work.open()
@@ -182,6 +195,7 @@ class Helper:
         self.owes = self.last = self.holds = 0                   # items without an answer, those of the last order, bytes
         self.shown = False                                       # whether it has made something, and so holds what that needs
         self.lends = False                                       # whether it is at somebody's list
+        self.ran = None                                          # how long it had calculated when it was last thought to hang
         trunks = files.packed()
         if trunks is not self.trunks: self.trunks, self.has = trunks, 0
         for file in (*trunks[self.has:], packed): socket.send_fds(self.link, [b"."], [file])
@@ -240,6 +254,7 @@ class Foreman(threading.Thread):
         self.since, self.rates, self.pause = None, [], 1         # see weigh
 
     def run(self):
+        wrong = None
         try:
             while not self.over:
                 while self.hire(): self.order()
@@ -248,14 +263,16 @@ class Foreman(threading.Thread):
                 for h in [h for h in self.crew if h.holds and not (h.owes or h.lends or self.table.free) and monotonic()-h.spoke > .05]:
                     self.part(h, warm=True)                      # its core is free for others, until somebody posts a list
                 self.weigh()
-        except pickle.PicklingError:                             # what cannot be sent is done where it is
-            print(f"{unsent(self.job.work, self.job.items)} is done in one process. It or what it is given cannot be sent to another one", file=sys.stderr)
-        except Exception as wrong:
-            print(f"The rest is done in one process. {type(wrong).__name__}: {wrong}", file=sys.stderr)
+        except Exception as problem:
+            wrong = problem
         finally:
             for h in self.crew: self.table.give_back(h)
             while self.crew: self.part(self.crew[-1], warm=not self.crew[-1].owes)
             if self.packed: os.close(self.packed)
+        if wrong and select.select([], [2], [], 1)[1]:           # nothing is said where nobody reads
+            said = f"The rest is done in one process. {type(wrong).__name__}: {wrong}"
+            if isinstance(wrong, pickle.PicklingError): said = f"{unsent(self.job.work, self.job.items)} is done in one process. It or what it is given cannot be sent to another one"
+            print(said[:500], file=sys.stderr)
 
     def parcel(self):
         """The work and its items, once for all helpers."""
@@ -332,6 +349,7 @@ class Foreman(threading.Thread):
                 self.part(h)
                 continue
             if word == "cannot": raise RuntimeError(more[0])     # nor could any other
+            if h.lends: self.longest = max(self.longest, monotonic()-h.spoke)
             if h.lends or word == "lends": h.spoke = monotonic()
             h.lends = word == "lends"
             if word == "lent":
@@ -345,8 +363,13 @@ class Foreman(threading.Thread):
             h.shown = True
             h.owes -= len(batch)
             Machine.note(cpu, spans)
-            for answer in batch: self.table.settle(*answer)
-        for h in [h for h in self.crew if h.owes and monotonic()-h.spoke > 10+10*self.longest]:
+            for answer in batch:
+                self.job.weigh(answer[2])
+                self.table.settle(*answer)
+        for h in [h for h in self.crew if (h.owes or h.lends) and monotonic()-h.spoke > 10+10*self.longest]:
+            if h.ran != (now := ran(h.process.pid)):             # it is at something long
+                h.ran, h.spoke = now, monotonic()
+                continue
             self.most = len(self.crew)-1                         # it hangs
             self.part(h)
 
@@ -377,8 +400,10 @@ class Job:
     """One loop. This side makes items as well, in the order they are wanted, and could make all of them."""
 
     def __init__(self, work, items, flowing=False):
-        self.work, self.items = work if isinstance(work, Work) else Work(work), items
+        self.work, self.items = work if isinstance(work, Work) else Call(work), items
         self.table, self.flowing = Table(len(items), [self.work.kin(x) for x in items], self.work.builds), flowing
+        if flowing: self.table.window = cores()                  # until a result has shown how much many of them hold
+        self.heaviest = 1
         self.made = self.foreman = None
         self.path = sys.path[:]                                  # where what the items need is found
         self.run = ()                                            # items this side has claimed and not begun
@@ -428,12 +453,17 @@ class Job:
             self.built = cpu
         else:
             self.count, self.wall, self.cpu, self.chip = self.count+1, self.wall+wall, self.cpu+cpu, self.chip+union(spans)
-        if self.flowing and (size := bulk(answer[2])):           # results wait for the ones before them, in an eighth of the free memory
-            self.table.window = max(1, memory()[1]//8//size)
+        self.weigh(answer[2])
         self.table.timed(self, answer[0], 1, wall, union(spans))
         self.table.settle(*answer)
         if not self.asked and self.count: self.call()
         return True
+
+    def weigh(self, result):
+        """Results wait for the ones before them, in an eighth of the free memory."""
+        if not self.flowing: return
+        self.heaviest = max(self.heaviest, bulk(result))
+        self.table.window = max(1, memory()[1]//8//self.heaviest)
 
     def call(self, more=0.):
         """Ask for help, if a second pair of hands would save more than its start costs. `more` is how many seconds a loop
@@ -456,11 +486,11 @@ class Job:
         found = self.table.take(k)
         while not found: found = self.table.take(k, wait=not (self.make() or files.filing and files.lend(lambda: k in self.table.answers)))
         state, answer = found
-        if state == DONE: return answer
-        if answer is not None: raise answer
-        answer = self.work.start(self.items[k])()                # it failed elsewhere. Here whoever asked meets the reason first-hand
-        self.table.mend(k)
-        return answer
+        if state == FAILED:
+            if answer is not None: raise answer
+            answer = self.work.start(self.items[k])()            # it failed elsewhere. Here whoever asked meets the reason first-hand
+            self.table.mend(k)
+        return self.work.take(self.items[k], answer)
 
     def close(self):
         global parting
@@ -498,8 +528,13 @@ def several(calls):
     if within(): return beside(calls)
     out, names = {}, [files.name(args[0], args[1:]) if f is once else None for f, *args in calls]
     new = {key or n: call for n, (key, call) in enumerate(zip(names, calls)) if not (files.here(key) if key else call[0] is once)}
-    for (key, call), told in zip(new.items(), each(files.offered, new.values())):
-        if call[0] is once: files.accept(key, call, told)
+    try: made = each(files.offered, new.values())
+    except Exception:                                            # one that only this process can name comes last, and may have been the first to fail
+        if any(f is once and key is None for key, (f, *_) in zip(names, calls)):
+            for f, *args in calls: f(*args)
+        raise
+    for (key, call), told in zip(new.items(), made):
+        if call[0] is once: files.accept(key, told)
         else: out[key] = told
     return [files.find(key, args[0], args[1:]) if key else out[n] if n in out else f(*args) for n, (key, (f, *args)) in enumerate(zip(names, calls))]
 
@@ -515,12 +550,13 @@ def beside(calls):
     names, out, note, began = [files.name(args[0], args[1:]) if f is once else None for f, *args in calls], {}, None, monotonic()
     try:
         for n, (f, *args) in enumerate(calls):
-            left = 0. if note or not n else (monotonic()-began)/n*(len(calls)-n)
+            left = 0. if note is not None or not n else (monotonic()-began)/n*(len(calls)-n)
             if left > .01 and not busy.locked() and not inside and (job := getattr(current, "job", None)): job.call(left)
             if left > .01 and files.filing:
                 once_only = os.urandom(8)                        # a name for what nobody wants twice
                 names[n:] = [names[k] if g is once else blake2b(once_only+k.to_bytes(8), digest_size=16).hexdigest() for k, (g, *_) in enumerate(calls[n:], n)]
-                note = files.post([(key, *((q[0], tuple(q[1:])) if g is once else (g, tuple(q))), g is once) for key, (g, *q) in zip(names[n:], calls[n:]) if isinstance(key, str)], left)
+                note = False                                     # with no room for the list all is done here
+                with suppress(Exception): note = files.post([(key, *((q[0], tuple(q[1:])) if g is once else (g, tuple(q))), g is once) for key, (g, *q) in zip(names[n:], calls[n:]) if isinstance(key, str)], left)
             try:
                 if f is once: names[n] and files.find(names[n], args[0], args[1:], wait=False)
                 elif not note: out[n] = f(*args)

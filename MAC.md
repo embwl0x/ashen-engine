@@ -138,6 +138,7 @@ Ashen keeps the shaders it has built in `~/Library/Caches/Ashen/shaders`, up to 
 
 - [Core](mac/ashen_core/renderer.py) sends meshes and object records to [Metal scene rendering](mac/metal/Core.mm), including slope-corrected shadows, sky, water reflections and multisample resolve.
 - [Bridge](mac/flight.py) builds the original scene and camera constants. [Bridge.mm](mac/metal/Bridge.mm) submits the visibility bake, shadows, scene, effects, grading and final RGB resolve. [Bridge.metal](mac/metal/Bridge.metal) contains the shader code.
+- [The crew](mac/studio/crew.py) spreads all work in Python over the free cores, and [once](mac/studio/once.py) makes a costly thing one time for all of them.
 - [Turns](mac/metal/Turns.h) lets every Ashen process on a Mac share the graphics chip with the screen. Each stretch of drawing holds one of six turns until the chip has finished it, and a process that ends gives its turns back.
 - [Agent commands](mac/studio/agent.py) share [quality settings](mac/studio/quality.py) and [render planning](mac/studio/render.py) with Python shots.
 - [Core shaders](mac/metal/Core.metal) handle direct and indirect light, reflections, grading and PQ conversion. [Core.mm](mac/metal/Core.mm) keeps meshes on the GPU, builds acceleration structures and runs MetalFX.

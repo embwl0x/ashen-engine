@@ -14,6 +14,7 @@ This fork keeps the original Ashen Core and Ashen Bridge release trees unchanged
 - Mac: `./run.sh agent capabilities` and a preview of the affected scene.
 - For rendering changes, include matching before and after frames, and list the operating system, graphics device, OpenGL or Metal version, Python and dependency versions. Say whether frames rendered at standard quality are unchanged.
 - Keep the release checks intact and describe your own tests separately.
+- Work that takes time goes through [`mac/studio/crew.py`](mac/studio/crew.py), so that all cores help with it on every computer. `./run.sh test` fails for code that starts processes or threads of its own for speed.
 
 ## Licences and credits
 
