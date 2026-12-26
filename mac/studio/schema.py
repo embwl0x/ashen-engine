@@ -274,6 +274,7 @@ def either(about,*specs):
     return {"anyOf":list(specs),"description":about}
 
 
+BODY = record(dict(like=WORD,seed=SEED,sex=UNIT,muscle=UNIT,proportions=UNIT,ancestry=array({"type":"number","minimum":0}),missing=series(WORD),**dict.fromkeys("age height weight bmi waist shoulder inseam shoe arms hump".split(),{"type":"number"})))
 XY = array(number(-10000,10000),2,2)
 OUTLINE = series(XY,3)
 BAY = either("A part or scene object by name, or change a part with like.",WORD,
