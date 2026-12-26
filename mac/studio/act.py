@@ -512,7 +512,7 @@ def perform(t,settings,seed,color,pos,heading,props,lens=None,wind=(0,0)):
             if lift:
                 pause = .39*burden
                 beats = beats[:lift]+[dict(q,at=q["at"]+pause) for q in beats[lift-1:]]
-        carrying = facing@[0,-(.38-.09*burden)*size,(.64-.105*burden)*h]
+        carrying = facing@[0,-(.38-.12*burden)*size,(.64-.2*burden)*h]
         carry = place+carrying
         if "release" in row:
             if not name: raise ValueError("Name a prop or take it first")
@@ -626,7 +626,7 @@ def perform(t,settings,seed,color,pos,heading,props,lens=None,wind=(0,0)):
                 tired=row.get("tired",0),limp=row.get("limp",0),run=row.get("run",0))
     brace = burden*val("grasp")
     base["breath"] += brace*(2.6*np.sin(4.7*t+seed)-2*val("carry"))
-    base["lean"] += brace*(11-8*val("carry"))
+    base["lean"] += brace*(13-16*val("carry"))
     if "flight" in row:
         base["_air"] = 0<elapsed<air
         lift = np.sin(np.pi*elapsed/air)**2
@@ -655,7 +655,7 @@ def perform(t,settings,seed,color,pos,heading,props,lens=None,wind=(0,0)):
             q["fingers"+k],q["edge"+k],q["grip"+k] = [0,-1,0],[0,0,1],"cup"
             q["_align"+k] = facing
         if q.get("grasp"):
-            q["drop"] = q.get("drop",0)+burden*(.064-.048*q.get("carry",0))
+            q["drop"] = q.get("drop",0)+burden*(.19-.16*q.get("carry",0))
         track.append(q)
     reach,grasp = val("touch"),val("grasp")
     grips = {}
