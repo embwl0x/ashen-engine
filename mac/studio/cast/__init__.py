@@ -9,7 +9,7 @@ from scipy.sparse import csr_matrix
 
 from .. import clay, body, head as faces, face as features
 from ..sculpt import Figure, rotate, norm
-from .people import PEOPLE, PATTERN, HAIR, row, person
+from .people import PEOPLE, PATTERN, HAIR, row, person, garment
 from .cut import tailor
 from . import drape
 
@@ -142,10 +142,10 @@ def dressed(value,index,base,dyes,rng,seed):
     ink = (np.array([int(dyes[3])>>k&255 for k in (16,8,0)])/255)**2.2
     w["hair"].update(ink=ink.tolist(),tone=(ink+(np.array([.38,.36,.33])-ink)*w["hair"]["grey"]).tolist())
     wear = w["wear"]
-    w["wear"] = [row(g,PATTERN) for g in (wear if isinstance(wear,list) else [wear])]
+    w["wear"] = [garment(g) for g in (wear if isinstance(wear,list) else [wear])]
     if not any("length" in g and "span" not in g and "panels" not in g and g.get("top",140)>120 for g in w["wear"]): w["wear"].append(PATTERN["tee"])
-    if not any("legs" in g or "span" not in g and "panels" not in g and g.get("top",140)-g.get("length",0)<75 for g in w["wear"]): w["wear"].append(PATTERN["jeans"])
-    w["wear"].extend(row(g,PATTERN) for g in w.pop("carry",[]))
+    if not any("legs" in g or not g.get("opening") and "span" not in g and "panels" not in g and g.get("top",140)-g.get("length",0)<75 for g in w["wear"]): w["wear"].append(PATTERN["jeans"])
+    w["wear"].extend(garment(g) for g in w.pop("carry",[]))
     if not any("shoe" in g for g in w["wear"]): w["wear"].append(PATTERN["shoes"])
     return w,w["height"]/1.69
 
@@ -194,7 +194,7 @@ def performance(b,w,move,u):
             d = 1 if k.endswith("_l") else -1
             aim[k[-1]] = [target+[.12*d,.18,-.2],target-[.12*d,.18,-.2],v.get("fingers",[0,-1,0]),[0,0,1]]
         else: turn[k] = v.get("turn",[0]*3) if isinstance(v,dict) else v
-    f = b.pose(u,walk=walk,turn=turn,aim=aim,grip=grip)
+    f = b.pose(u,walk=walk,turn=turn,aim=aim,grip=grip,do=dict(run=1,lean=9) if move=="run" else None)
     for v in track.values():
         if isinstance(v,dict) and "move" in v:
             delta = np.asarray(v["move"])*.01

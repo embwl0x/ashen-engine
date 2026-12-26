@@ -32,7 +32,7 @@ def panel(on,rows,**q): return dict(on=on,rows=rows,**q)
 HAIR = dict(bob=dict(length=22,curl=.14,volume=.65), tied=dict(length=25,ponytail=[0,10,159]),
             braided=dict(length=32,braid=True), coiled=dict(length=14,curl=1.32,volume=1.15),
             cropped=dict(length=3,shaved=.88), shaved=dict(length=.45), knot=dict(length=13,bun=[0,10,161,4]))
-CLOTH = dict(denim=dict(weave=1.4,stiff=.6), wool=dict(weave=2.7,weight=1.65,thickness=.48,stiff=.48), linen=dict(weave=1.6,stiff=.23),
+CLOTH = dict(denim=dict(weave=1.4,stiff=.6), wool=dict(weave=2.7,weight=1.65,thickness=.48,stiff=.48), linen=dict(weave=1.1,stiff=.23,thickness=.1),
              silk=dict(weave=.7,weight=.58,shine=.65,stiff=.12), leather=dict(shine=.45,stiff=.7),
              knit=dict(weave=4,rib=.8), plate=dict(stiff=1,shine=1,thickness=1.2), straw=dict(weave=3,rib=.45,stiff=.9))
 PATTERN = dict(
@@ -40,17 +40,17 @@ PATTERN = dict(
     mantle=dict(panels=[dict(path=[[-16,8,136],[0,16,137],[16,8,136]],fall=[0,.11,-1],outline=[[0,0,36],[87,-21,57]])],made="wool",color="accent"),
     jeans=dict(legs=85,pockets=2,color="trousers",made="denim"),
     shorts=dict(legs=22,color="trousers",made="linen"),
-    tee=dict(length=52,sleeve=18), tank=dict(length=51,neck=10,sleeve=0),
+    tee=dict(length=52,sleeve=18,neck=4), tank=dict(length=51,neck=10,sleeve=0),
     shirt=dict(length=56,opening=.45,collar=3,buttons=7,made="linen"),
     skirt=dict(top=101,length=47,flare=11,color="trousers"),
-    dress=dict(length=96,flare=12,ease=1,neck=8,sleeve=0,belt=3,made="silk"),
-    coat=dict(length=85,ease=3,flare=8,collar=5,opening=1,buttons=5,pockets=2,made="wool"),
+    dress=dict(length=96,flare=10,ease=1,neck=8,sleeve=0,belt=3,made="silk"),
+    coat=dict(length=85,ease=2.3,flare=0,collar=5,opening=1,buttons=5,pockets=2,made="wool"),
     jacket=dict(length=55,ease=2,opening=5,collar=3,pockets=2,made="leather"),
     suit=dict(length=61,ease=1.7,opening=.6,collar=4,buttons=3,pockets=2,made="wool",color="trousers"),
     hoodie=dict(length=56,ease=2.6,pockets=1,made="knit"),
     work=dict(length=58,ease=2.4,collar=3,opening=.4,buttons=6,pockets=2,made="denim"),
     robe=dict(length=123,ease=3.2,flare=14,neck=6,belt=4,sleeve=47,made="linen"),
-    raincoat=dict(length=80,made=dict(shine=.5),color="#d9972d",opening=.5,buttons=6,ease=3,collar=6,flare=7),
+    raincoat=dict(length=80,made=dict(shine=.5),color="#d9972d",opening=.5,buttons=6,ease=3,collar=6,flare=0),
     shoes=dict(shoe=10,made="leather",color="#423435",laces=True),
     trainers=dict(shoe=10,sole=2.6,rubber="#ded9c8",color="#3a5069",laces=True),
     heels=dict(shoe=7,heel=5,sole=.7,opening=9,made="leather",color="#722539"),
@@ -108,6 +108,21 @@ def row(value,book):
     name = q.get("like")
     if name and name not in book: raise Problem("who",f"Unknown {name}. Give fields instead or try "+", ".join(book))
     return {**book.get(name,{}),**{k:v for k,v in q.items() if k!="like"}}
+
+
+def garment(value):
+    if not isinstance(value,str) or value in PATTERN: return row(value,PATTERN)
+    words = value.lower().replace(","," ").split()
+    q = row(next((x for x in words if x in PATTERN),value),PATTERN)
+    for x in words:
+        if x in CLOTH: q["made"] = x
+        elif x in ("long","short"):
+            k = "legs" if "legs" in q else "length"
+            q[k] = q.get(k,60)*(1.24 if x=="long" else .74)
+        elif x in ("big","loose","oversized","tight"): q["ease"] = .28 if x=="tight" else q.get("ease",1)+2
+        elif x in ("soaked","wet","damp"): q["wet"] = 1 if x=="soaked" else .55 if x=="wet" else .25
+        elif x not in PATTERN and x not in ("a","an","too","the"): raise ValueError("Unknown cut "+x+". Try a long raincoat, too big, soaked or give measurements")
+    return q
 
 
 def portrait(name):

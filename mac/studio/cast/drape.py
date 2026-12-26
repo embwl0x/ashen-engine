@@ -9,6 +9,7 @@ import sys
 import tempfile
 
 import numpy as np
+from scipy.ndimage import gaussian_filter
 
 from ..sculpt import norm
 from .cut import cloth
@@ -38,10 +39,10 @@ def seams(pattern,closed,mat):
     """Two neighbours along each thread, diagonals for shear, second neighbours for bending."""
     h,w = pattern.shape[:2]
     y,x = np.indices((h,w))
-    strength = .18-.12*mat.get("stretch",.08)
-    bend = .003+.032*mat.get("stiff",.35)**2+.008*mat.get("lining",0)
+    strength = .22-.12*mat.get("stretch",.08)
+    bend = .004+.034*mat.get("stiff",.35)**2+.006*mat.get("weight",1)
     links = []
-    for dy,dx,k in ((1,0,strength),(0,1,strength),(1,1,.077),(1,-1,.077),(2,0,.037),(0,2,.037)):
+    for dy,dx,k in ((1,0,strength),(0,1,strength),(1,1,.065),(1,-1,.065),(2,0,.032),(0,2,.032)):
         j,i = y+dy,x+dx
         take = (j<h)&(closed|((i>=0)&(i<w)))
         a,b = (y*w+x)[take],(j*w+i%w)[take]
@@ -149,13 +150,16 @@ def fit_clothes(p,n,v,panels,bones,period,wind,repeat):
         for edge,src,weights in q.get("_stitch",[]):
             fit.reshape(len(p),-1,3)[:,edge] = (p[:,src]*weights[None,:,:,None]).sum(2)
             pin.ravel()[edge] = 1
+        # A thread spans several measured triangles. Remove steps from nearest-joint binding.
+        if not q.get("_stitch"):
+            fit = rest+gaussian_filter(fit-rest,(0,1.4,1.4,0),mode="nearest")
         axis = norm(n[:,start:end])
         # The contact plane follows the skin in every key. Distant tangent planes must
         # not catch a skirt in the hollow between the knees.
         rest_fit = fit.reshape(len(p),-1,3)
         gap = .003+.01*mat.get("thickness",.22)
         space = np.array([f.distance(x) for f,x in zip(bones,rest_fit)])
-        space = np.clip(space-gap,-.014,.08)
+        space = gaussian_filter(np.clip(space-gap,-.008,.08).reshape(shape[:-1]),(0,.85,1),mode="nearest").reshape(space.shape)
         mat["plane"] = np.concatenate((axis,((axis*rest_fit).sum(2)-space)[...,None]),2).reshape((*shape[:-1],4))
         if "panels" in q or "span" in q: mat.update(bias=True,anchor=0)
         body = np.empty((len(p),0,4))
@@ -177,20 +181,17 @@ def fit_clothes(p,n,v,panels,bones,period,wind,repeat):
                 axis = norm(n[:,start:end])
                 for k in ids[tree.query(v[start:end,:3],k=5)[1]].T:
                     inside += axis*np.maximum(0,((p[:,k]-inside)*axis).sum(2,keepdims=True))
-            gap = .008+.01*mat.get("thickness",.24)
+            gap = .008+.01*mat.get("thickness",.14)
             plane = np.concatenate((axis,((inside*axis).sum(2)+gap)[...,None]),2).reshape((*shape[:-1],4))
             blend = np.clip((.084-d)/.04,0,1).reshape(*pin.shape,1)
             mat["plane"] += blend*(plane-mat["plane"])
-            if "panels" in q:
-                # A pin on the apron belongs on the outer layer, even when the pattern
-                # starts inside a broad chest.
-                deep = np.maximum(0,((inside-rest_fit)*axis).sum(2)+gap)
-                fit = fit+(axis*deep[...,None]).reshape(shape)*blend
+            deep = np.maximum(0,((inside-rest_fit)*axis).sum(2)+gap)
+            fit = fit+(axis*deep[...,None]).reshape(shape)*blend
         points = solve(fit,flat,closed,pin,mat,body,period,wind,repeat)
 
         if zone.endswith("leg"):
             previous.setdefault("legs",[]).append((id(q),np.arange(start,end)))
-            previous.setdefault("body",[]).append((id(q),np.arange(start,end)[-pin.size//3:]))
+            previous.setdefault("body",[]).append((id(q),np.arange(start,end)))
         previous.setdefault(zone,[]).append((id(q.get("panels",q)),np.arange(start,end)))
         for edge,src,weights in q.get("_stitch",[]):
             points.reshape(len(p),-1,3)[:,edge] = fit.reshape(len(p),-1,3)[:,edge]
@@ -204,16 +205,6 @@ def fit_clothes(p,n,v,panels,bones,period,wind,repeat):
         # Preserve the short changes of slope where the cloth buckled between stitches.
         normal = normals(points,closed)
         if (normal*n[:,start:end].reshape(shape)).sum()<0: normal *= -1
-        if len(pin[0])>16:
-            # Bake short creases where the cloth is compressed along its grain.
-            along = np.gradient(points,axis=1)
-            length = np.maximum(.001,abs(np.gradient(flat[...,1],axis=0)))
-            strain = np.clip(1-np.linalg.norm(along,axis=3)/length,0,.32)
-            u,vv = flat.transpose(2,0,1)
-            wrinkle = np.sin(173*vv+18*u+1.6*np.sin(42*u+24*vv))
-            normal = norm(normal+norm(along)*(strain*wrinkle)[...,None])
-            blur = (np.roll(normal,1,1)+np.roll(normal,-1,1))*.5
-            normal[:,1:-1] = norm(1.55*normal[:,1:-1]-.55*blur[:,1:-1])
         n[:,start:end] = normal.reshape(len(p),-1,3)
 
 
