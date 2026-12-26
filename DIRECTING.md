@@ -42,7 +42,9 @@ s.fly((0,-130,1.7), (22,-49,69), (0,34,18), via=[(0,-103,3)], fov=55)
 
 Run `./run.sh agent inspect examples/avenue.json --at 1` for speed, roll and `min_clearance_m`, the smallest sampled gap to an obstacle over the flight. Faster flights leave more room. Set `clearance` in metres to choose your own, or `bank` to 0 for a level horizon.
 
-Check the board. The camera leaves room for a finished building from the start and samples traffic and flying pieces. Boxes can close a narrow gap. A quick change, an entrance that depends on the view or a move in a shader can escape the checks.
+The camera dodges arriving pieces, the finished building while it stands, then the fragments. Glass lets it see through. In [Orrery](examples/orrery.py) one flight sees the dial come together and the next sees it break. Give each Python flight its own cut. Use `focus="auto"` to keep the target sharp.
+
+Check the board at the size and geometry you will draw. Inspect uses the base mesh and a finer cut can throw pieces farther. Boxes can close a narrow gap. A quick change, an entrance that depends on the view or a move in a shader can escape the checks.
 
 ## Keep one clock across shots
 
