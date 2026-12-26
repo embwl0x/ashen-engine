@@ -257,7 +257,7 @@ class Crowd:
                 self.toward.setdefault(to if isinstance(to,str) else tuple(to),[]).append(i)
             who, move = q.get("cast",cast[looks[i]]), q.get("do",moves[i])
             if "who" in q or ("who" in item and "cast" not in q) or isinstance(who,int):
-                value = q.get("who",item.get("who",int(who) if isinstance(who,int) else 0))
+                value = q.get("who",who if "cast" in q else item.get("who",who))
                 base = int(who) if isinstance(who,int) else i%len(WARDROBE)
                 w,height = players.dressed(value,i,base,self.dyes[i],rng,sizes[i,0])
                 if w.pop("ranks",False) and not self.lanes and "places" not in item:
@@ -266,9 +266,9 @@ class Crowd:
                     self.base[i,:2] = a+(b-a)*np.array([i%cols+.5,i//cols+.5])/cols
                     self.base[i,3] = 0
                 self.size[i] = height*(.94+.12*sizes[i,1]),height,height
-                move = w.pop("do",move)
+                move = q.get("do",w.pop("do",move))
                 who = {"dressed":w}
-            if isinstance(who,dict):
+            elif isinstance(who,dict):
                 who = who.copy()
                 for j,k in enumerate(("color","trousers","skin","hair")):
                     if k in who: self.dyes[i,j] = int(who.pop(k)[1:],16)
@@ -332,7 +332,7 @@ class Crowd:
             # Pick once for the shot. A change of corners partway through an exposure breaks motion blur.
             distance = np.linalg.norm(start-eye,axis=1)
             height = 2*distance*np.tan(np.radians(fov/2))
-            level = np.searchsorted([3.4,7.5,18],height/self.size[np.arange(len(height))%self.count,2])
+            level = np.searchsorted([1.45,4.3,12],height/self.size[np.arange(len(height))%self.count,2])
             self.batches = []
             for ids,frames,period,phase,dye in self.groups:
                 own = (ids+self.count*np.arange(len(R))[:,None]).ravel()
@@ -477,7 +477,7 @@ def imported(name,move):
                 yield p,n,s,c
     else:
         made = models.load(name)
-        clip = next((c for c in made.clips if move in c.name.lower()),None)
+        clip = next((c for c in made.clips if move.lower() in c.name.lower()),None)
         if not clip and move!="idle": raise Problem("cast",f"Give {name} a {move} clip or use idle")
         if clip: period = max(.1,clip.length)
         if move in ("walk","run"):

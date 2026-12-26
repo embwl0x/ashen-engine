@@ -98,3 +98,18 @@ def person(value,i):
     q = row(value,WHO)
     mix = q.pop("mix",None)
     return {**(person(mix[i%len(mix)],i//len(mix)) if mix else {}),**q}
+
+
+def part(shape,offset,scale,color="#363438",**q):
+    return dict(on="ground",shape=shape,offset=offset,scale=scale,color=color,**q)
+
+
+WHO.update(
+    wheelchair=dict(do="sit",wear=["jeans","tee","shoes",part("box",[0,-6,34],[.45,.44,.04]),
+        part("box",[0,15,34],[.45,.04,.51]),part("box",[0,-46,1],[.38,.18,.02]),
+        *[part("ring",[s*26,0,31],.295,turn=[0,90,0],tube=.055) for s in (-1,1)],
+        *[part("ring",[s*19,-31,8],.07,turn=[0,90,0],tube=.15) for s in (-1,1)]]),
+    cart=dict(do="walk",pose={s+"_arm":{"at":[x*21,-42,99],"fingers":[0,-1,0]} for s,x in (("left",1),("right",-1))},
+        carry=[part("box",[0,-69,50],[.6,.55,.35],"#997053"),part("box",[0,-42,97],[.56,.04,.035]),
+        *[part("box",[s*23,-42,12],[.03,.04,.86]) for s in (-1,1)],
+        *[part("ring",[s*29,y,14],.125,turn=[0,90,0],tube=.13) for s in (-1,1) for y in (-44,-88)]]))

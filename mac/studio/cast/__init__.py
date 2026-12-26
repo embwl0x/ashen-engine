@@ -72,8 +72,9 @@ def cells(p,dot):
 def dressed(value,index,base,dyes,rng,scale):
     q = person(value,index)
     w = {**PEOPLE[base],**q}
+    w["seed"] = w.get("seed",base)
     age = w["age"] = rng.uniform(*q["age"]) if isinstance(q.get("age"),list) else w["age"]
-    if isinstance(w["skin"],str): w["skin"] = dict(color=w["skin"])
+    w["skin"] = dict(color=w["skin"]) if isinstance(w["skin"],str) else {"color":PEOPLE[base]["skin"],**w["skin"]}
     hair = w["hair"]
     w["hair"] = dict(color=hair) if isinstance(hair,str) else dict(length=hair) if isinstance(hair,(int,float)) else hair.copy()
     if age>60: dyes[3] = rng.choice([0x99958c,0xbeb9af,0x686661])
@@ -81,8 +82,8 @@ def dressed(value,index,base,dyes,rng,scale):
         c = w["hair"].pop("color",None) if k=="hair" else w.pop(k,None)
         if c: dyes[i] = int((rng.choice(c) if isinstance(c,list) else c)[1:],16)
     w["wear"] = [row(g,PATTERN) for g in ([w["wear"]] if isinstance(w["wear"],(str,dict)) else w["wear"])]
+    w["wear"].extend(row(g,PATTERN) for g in w.pop("carry",[]))
     w["age"] = round(age)
-    w["seed"] = w.get("seed",base)
     h = w.pop("height")/1.69*(1-.44*np.clip((17-age)/14,0,1))
     return w,h if "height" in q else h*(.96+.08*scale)
 
@@ -112,7 +113,10 @@ def loop(style,move):
     at = lambda k: body.start[body.named[k]]
     pick = [0,2,at("head"),*(at(side+k)+j for side in ("left_","right_") for k,n in (("arm",3),("leg",4)) for j in range(n)),0,at("head")]
     track = w.get("pose",{})
-    if isinstance(track,list): period = track[-1]["at"]
+    if isinstance(track,list):
+        if track[-1]["at"]<=0: raise ValueError("End the pose track after zero, for instance at 2 seconds")
+        period = track[-1]["at"]
+        step = period*(mover.pace if move=="walk" else mover.dash if move=="run" else 0)
     keys = max(24 if walk else 12,len(track)*2 if isinstance(track,list) else 0)
     frames = []
     for u in np.arange(keys)/keys:
@@ -146,7 +150,10 @@ def loop(style,move):
                 R,T = body.standing(period*u,act,track)
                 go = np.array([0,step*u,0])
             else:
-                for k,v in track.items(): pose[k] = rotate(*v)
+                for k,v in track.items():
+                    if not isinstance(v,dict): pose[k] = rotate(*v)
+                put = {k:v for k,v in track.items() if isinstance(v,dict)}
+                if put: pose = mover.hands(pose,go-[0,step*u,0],put)
                 R,T = body.turns(pose)
         else: R,T = body.turns(pose)
         R,T = R[pick],T[pick]+go
@@ -172,6 +179,13 @@ def loop(style,move):
         skin = csr_matrix((values.ravel(),np.tile(col.ravel(),2),np.arange(2*len(v)+1)*8),shape=(2*len(v),len(transforms)))
         p,n = (skin @ transforms).reshape(2,len(v),keys,3).transpose(0,2,1,3).copy()
         if move=="walk": p[:,:,2] = np.maximum(0,p[:,:,2])
+        # Bend tight cloth with the inside of each hinge.
+        if j<2:
+            joint = (v[:,12]<=-5)&(v[:,12]>-5.5)&(v[:,9]!=v[:,10])
+            width = np.sin(np.pi*v[joint,11])
+            crease = width*np.sin(161*v[joint,2]+37*v[joint,0])
+            p[:,joint] += n[:,joint]*(.0028*crease[None,:,None])
         surface = v[:,[6,7,8,13,14,12]].copy()
+        t.flags.writeable = surface.flags.writeable = False
         return [Figure(x,y,surface,t) for x,y in zip(p,n)]
     return level,period,step

@@ -2653,7 +2653,7 @@ inline void citySurface(CoreVaryings in, constant CoreView &view, float3 n, floa
 }
 #endif
 
-#if ASHEN_MATTER || ASHEN_GROW
+#if ASHEN_MATTER || ASHEN_GROW || ASHEN_FOLK
 // BEGIN MATTER
 // Shared with the OpenGL surface pass. Fade each octave before a pixel spans a cell.
 inline float fades(float cells) { return 1.f-smoothstep(.16f,.75f,cells); }
@@ -3182,6 +3182,18 @@ fragment CoreSurfaceResult coreSurface(CoreVaryings in [[stage_in]],
         base = mix(base,float3(.8f,.62f,.39f),smoothstep(.75f,.84f,fleck)*(1.f-smoothstep(.001f,.004f,footprint)));
     }
 // END FOLIAGE
+#endif
+#if ASHEN_FOLK
+    if (in.finish.z < -32.f) {
+        float3 cloth = float3(in.finish.x,0.f,in.finish.y)*.001f;
+        Matter made = strata(cloth,footprint,int(round(-in.finish.z)),float4(0.f),base,n.z,0.f);
+        n = reliefNormal(n,px,py,made.slope);
+        base = made.color;
+        aglow = made.glow;
+        roughness = made.rough;
+        metalness = made.metal;
+        figure = false;
+    }
 #endif
     // ASHEN_MATERIAL
 #if ASHEN_SHINING
