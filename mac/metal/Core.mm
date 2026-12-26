@@ -145,7 +145,7 @@ struct CoreRenderer {
     id<MTLCommandQueue> queue;
     id<MTLLibrary> library;
     NSString *shaders;
-    id<MTLDepthStencilState> depthWrite, depthMatch, depthRead;
+    id<MTLDepthStencilState> depthWrite, depthMatch, leafMatch, depthRead;
     std::unordered_map<int, id<MTLComputePipelineState>> air; // light that shows in the air, for each kind of pose
     id<MTLComputePipelineState> pack, bend, faces, facing, skinned, shaped;
     Buffer around;            // room for the same of a bent mesh
@@ -245,7 +245,7 @@ struct CoreRenderer {
     static constexpr int alive(int kind) { return (kind & (painted - 1))/living; }
     int added = 0;            // what this frame adds to every kind
     int grounded = 0;         // and to the layers of a place, once something is there to throw a shadow or a light on them
-    int adds(int kind, bool reflected) const { return (added | (kind & scenery ? grounded : 0)) & (reflected ? ~(beyond | day) : ~0); }
+    int adds(int kind, bool reflected) const { return (added | (kind & scenery || (daylight && alive(kind)) ? grounded : 0)) & (reflected ? ~(beyond | day) : ~0); }
     int special(const Object &o, const Paint *paint, const Worn *worn = nullptr) const {
         const float tag = o.turn[11];
         return (tagged && tag >= 0 && tag < 64 && tag == std::floor(tag) ? int(tag) : anyTag)
@@ -258,7 +258,7 @@ struct CoreRenderer {
     id<MTLLibrary> compile(int kind = anyTag, bool depthOnly = false) {
         auto options = [MTLCompileOptions new];
         NSMutableDictionary *macros = [@{
-            @"ASHEN_RT": @(flags & Trace || kind & (lamplit | day) ? 1 : 0), @"ASHEN_TRACE": @((flags & Trace) != 0 ? 1 : 0), @"ASHEN_GI": @(flags & Bounce || kind & day ? 1 : 0),
+            @"ASHEN_RT": @(flags & Trace || kind & lamplit ? 1 : 0), @"ASHEN_TRACE": @((flags & Trace) != 0 ? 1 : 0), @"ASHEN_GI": @(flags & Bounce || kind & day ? 1 : 0),
             @"ASHEN_DAY": @(kind & day ? 1 : 0), @"ASHEN_SOLAR": @(kind & solar ? 1 : 0),
             @"ASHEN_LINEAR": @((flags & Linear) != 0 ? 1 : 0), @"ASHEN_PQ": @((flags & PQ) != 0 ? 1 : 0),
             @"ASHEN_FILM": @((flags & Film) != 0 ? 1 : 0)
@@ -285,7 +285,7 @@ struct CoreRenderer {
         macros[@"ASHEN_MANY"] = @(kind & many ? 1 : 0);
         if (depthOnly) macros[@"ASHEN_HIDDEN"] = @1;
         options.preprocessorMacros = macros;
-        options.preserveInvariance = alive(kind) > 0;
+        options.preserveInvariance = alive(kind) || (kind & growth);
         NSError *error = nil;
         id<MTLLibrary> result = [device newLibraryWithSource:shaders options:options error:&error];
         check(result, "Could not compile Core.metal", error);
@@ -326,7 +326,8 @@ struct CoreRenderer {
 
     // Which code draws the depth of a living surface. If the shot can let light
     // through, that code has to drop the same pixels as the one that lights it.
-    int depthKind(const Run &run, int add) const { return (veiled ? run.kind | (add & porous) : anyTag + alive(run.kind)*living) | (daylight && !(add & porous) ? day : 0); }
+    bool depthFirst(int kind) const { return alive(kind) || (!veiled && (kind & growth) && !(kind & shining)); }
+    int depthKind(const Run &run, int add) const { return (veiled ? run.kind | (add & porous) : anyTag + alive(run.kind)*living + (run.kind & growth)) | (daylight && !(add & porous) ? day : 0); }
 
     // Build what this pose needs and has not been drawn before, all at once.
     void buildSurfaces(bool reflected, const std::vector<Run> &drawn) {
@@ -337,7 +338,7 @@ struct CoreRenderer {
             if (built.try_emplace(kind).second) missing.push_back(kind);
         }
         for (const auto &run : drawn)
-            if (alive(run.kind))
+            if (depthFirst(run.kind))
                 if (const int kind = depthKind(run, reflected ? porous : 0); hidden[reflected].try_emplace(kind).second) unseen.push_back(kind);
         const size_t lit = missing.size(), all = lit + unseen.size();
         missing.insert(missing.end(), unseen.begin(), unseen.end());
@@ -351,7 +352,7 @@ struct CoreRenderer {
         if (missing.size())
             dispatch_apply(missing.size(), dispatch_get_global_queue(QOS_CLASS_USER_INITIATED, 0), ^(size_t i) {
                 try {
-                    into[i] = pipeline(@"coreGeometry", i < lit || see ? @"coreSurface" : nil, colorFormat, count, kinds[i], i >= lit);
+                    into[i] = pipeline(@"coreGeometry", i < lit || see ? @"coreSurface" : kinds[i] & growth ? @"leafDepth" : nil, colorFormat, count, kinds[i], i >= lit);
                 } catch (const std::exception &e) {
                     failed[i] = e.what();
                 }
@@ -402,6 +403,9 @@ struct CoreRenderer {
         ds.depthCompareFunction = MTLCompareFunctionLessEqual;
         depthMatch = [device newDepthStencilStateWithDescriptor:ds];
         check(depthMatch, "Could not create depth state");
+        ds.depthCompareFunction = MTLCompareFunctionEqual;
+        leafMatch = [device newDepthStencilStateWithDescriptor:ds];
+        check(leafMatch, "Could not create leaf depth state");
         sunSize = size;
         sunMaps(1);
         if (w != ow || h != oh) {
@@ -1160,14 +1164,14 @@ struct CoreRenderer {
         bool people = false;
         if (byKind)
             for (const auto &run : runs)
-                if (alive(run.kind)) send(run, hidden[(add & porous) != 0].at(depthKind(run, add))), people = true;
+                if (depthFirst(run.kind)) send(run, hidden[(add & porous) != 0].at(depthKind(run, add))), people = true;
         // Light comes last, once everything that can stand in its way has.
         bool light = false;
         for (int late = 0; late < 2; ++late)
         for (const auto &run : runs) {
             if ((run.kind & shining) != (late ? shining : 0)) continue;
             if (late && !light) [e setDepthStencilState:depthRead], light = true;
-            if (people && !late) [e setDepthStencilState:CoreRenderer::alive(run.kind) ? depthMatch : depthWrite];
+            if (people && !late) [e setDepthStencilState:alive(run.kind) ? depthMatch : depthFirst(run.kind) ? leafMatch : depthWrite];
             Pipeline with = byKind ? byKind->at(run.kind | adds(run.kind, add & porous) | add) : run.kind & growth ? branchCaster : run.kind & veil ? veilCaster : caster;
             if (!within) { send(run, with); continue; }
             // Leave out what this map of the sun cannot see.
@@ -1420,7 +1424,7 @@ struct CoreRenderer {
             gather = kernel(@"coreGather");
             daySky = pipeline(@"coreBackground", @"coreSky", colorFormat, samples, anyTag | day);
         }
-        const bool rays = daylight || view[22*4] > 0 || view[21*4+3] > 0 || metal || coated;
+        const bool rays = view[22*4] > 0 || view[21*4+3] > 0 || metal || coated;
         Slot slot(slots);
         ++serial;
         const bool known = std::exchange(posed, false); // until this pose is safely encoded
@@ -1431,7 +1435,7 @@ struct CoreRenderer {
         const bool moved = place(records, order, casts, count, known, closing, closingOrder);
         // What stands in a place darkens the picture round its feet, which only rays can tell. Nothing else asks for them then.
         const bool stands = !casting.empty() && std::any_of(drawn.begin(), drawn.end(), [](const Run &r) { return r.kind & scenery; });
-        const bool trace = (flags & Trace || ((rays || stands) && device.supportsRaytracingFromRender)) && count;
+        const bool trace = (flags & Trace || ((daylight || rays || stands) && device.supportsRaytracingFromRender)) && count;
         const float *fit = view + 23*4;
         // One shadow per exposure, including a locked camera in moving air.
         bool wind = false;
@@ -1447,7 +1451,7 @@ struct CoreRenderer {
         Command cmd = [queue commandBuffer];
         check(cmd, "No Metal command buffer");
         if (moved && count) bendMeshes(cmd);
-        const bool shades = !(flags & Trace) && !rays;
+        const bool shades = !(flags & Trace) && !daylight && !rays;
         const bool other = trace && std::exchange(shaded, shades) != shades;
         aged |= moved || other;
         // The dark under a foot is soft, so where things stood as the shutter opened will do for the whole frame.

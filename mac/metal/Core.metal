@@ -159,7 +159,7 @@ inline float3 coreFinish(const device CoreObject &o, uint i) {
 }
 
 struct CoreVaryings {
-#if ASHEN_LIFE
+#if ASHEN_LIFE || ASHEN_GROW
     float4 position [[position, invariant]]; // its depth is laid down first by other code, and has to match
 #else
     float4 position [[position]];
@@ -3142,6 +3142,12 @@ struct CoreVeilResult {
 #if ASHEN_HIDDEN
 #define CoreSurfaceResult void // only which pixels a see-through surface drops
 #endif
+#if ASHEN_GROW
+// Cut all the holes before shading. In a wood dozens of leaves can cover the same pixel.
+fragment void leafDepth(CoreVaryings in [[stage_in]]) {
+    if (in.finish.z < .19f && blade(in.finish).z <= 0.f) discard_fragment();
+}
+#endif
 fragment CoreSurfaceResult coreSurface(CoreVaryings in [[stage_in]],
                             constant CoreView &view [[buffer(1)]],
                             CoreShadow shadow [[texture(0)]],
@@ -3165,7 +3171,7 @@ fragment CoreSurfaceResult coreSurface(CoreVaryings in [[stage_in]],
 #endif
 #endif
                             ) {
-#if ASHEN_GROW
+#if ASHEN_GROW && (ASHEN_VEILED || ASHEN_SHINING)
     if (in.finish.z < .19f && blade(in.finish).z <= 0.f) discard_fragment();
 #endif
     float4 lightClip = in.lightClip;
@@ -3606,7 +3612,7 @@ fragment CoreSurfaceResult coreSurface(CoreVaryings in [[stage_in]],
     float part[64], given = 0.f;
     float3 all = float3(0), sent = float3(0), came = float3(0), open_ = float3(0);
 #endif
-    for (int k=0; k<(unlit || ASHEN_LIFE ? 0 : looks); ++k) {
+    for (int k=0; k<(unlit || ASHEN_LIFE || (ASHEN_SOLAR && !lamps) ? 0 : looks); ++k) {
         // Each look sees another point of the lamp, which adds up to a soft shadow.
         const float2 two = coreScatter(in.position.xy,view.shutter.z*float(looks)+float(k));
         for (int j=0; j<lamps+draws; ++j) {
@@ -3668,8 +3674,10 @@ fragment CoreSurfaceResult coreSurface(CoreVaryings in [[stage_in]],
     const float3 lightOfItsOwn = emission * base + aglow;
     radiance += lightOfItsOwn;
     const bool water = coreWater(roughness);
-#if ASHEN_RT
+#if ASHEN_RT || ASHEN_DAY
     float3 facing = dot(n,v) < 0 ? -n : n;
+#endif
+#if ASHEN_RT
     float3 origin = ground + facing * max(.0009f, length(p)*.00001f);
 #endif
 #if ASHEN_RT
