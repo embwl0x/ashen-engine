@@ -1950,7 +1950,7 @@ class Renderer:
 
         # Trace a missed reflection into one panorama. Drawing every orbit inside every
         # glass ray exceeds the shader budget of some OpenGL drivers.
-        panorama = self._screen or main[-4,0]>0 or main[-2,3]>0
+        panorama = self._screen or main[-1,0]>0
         if panorama and not sky_only and (sky_key is None or self._sky_key != sky_key):
             if not hasattr(self,"sky_target"): self._panorama()
             self._sky_key = None

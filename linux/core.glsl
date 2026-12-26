@@ -384,28 +384,25 @@ vec3 coreAerial(vec3 c, vec3 ray, float height, bool shining, float seen) {
     return c*air.through+(shining ? vec3(0) : air.light*seen);
 }
 
+vec3 daylightReflection(vec3 dir, float rough) {
+    vec3 env = coreSkyReflection(dir,rough);
+    return ASHEN_LINEAR != 0 ? env : coreLinear(env);
+}
+
 // The sky as a rough mirror sees it, over ground of a middling grey in the same light.
 vec3 coreAround(vec3 dir, float rough) {
     vec3 sky = coreLinear(mix(view.horizonAndFog.xyz, view.zenithAndTime.xyz, pow(saturate(dir.z), .58)));
     vec3 fill = view.sunlightAndAmbient.w * mix(vec3(.50, .43, .39), vec3(.81, .94, 1.13), .5 + .5 * dir.z);
     float up = smoothstep(-.06 - .9 * rough, .06 + .9 * rough, dir.z);
     vec3 ground = .4 * (fill + view.sunlightAndAmbient.xyz * view.directionAndPower.w * saturate(view.directionAndPower.z));
-    if (view.daylight.x>0.0) return mix(ground,coreDaySky(dir),up);
+    if (view.daylight.x>0.0) return mix(ground,daylightReflection(dir,rough),up);
     return mix(ground, max(sky, .7 * fill), up);
 }
 
 // What a clear mirror sees where it meets nothing: the sky, and the sun or the area light in it.
 vec3 coreOpen(vec3 from, vec3 dir) {
     vec3 sky = coreLinear(mix(view.horizonAndFog.xyz, view.zenithAndTime.xyz, pow(saturate(dir.z), .58)));
-    if (view.daylight.x>0.0 && view.lamp.w <= 0.0) {
-        if (view.sky.x>0. || view.aurora.w>0.) {
-            vec3 env = coreSkyReflection(dir,0.);
-            return ASHEN_LINEAR != 0 ? env : coreLinear(env);
-        }
-        float r = max(.0001,view.sky.w);
-        return coreDaySky(dir)+view.sunlightAndAmbient.rgb*view.directionAndPower.w*540.*
-            (1.-smoothstep(.7*r,1.3*r,length(dir-view.directionAndPower.xyz)));
-    }
+    if (view.daylight.x>0.0 && view.lamp.w <= 0.0) return daylightReflection(dir,0.);
     if (view.lamp.w <= 0.0)
         return sky + pow(saturate(dot(dir, view.directionAndPower.xyz)), 340.0) * view.directionAndPower.w * view.sunlightAndAmbient.xyz;
     vec3 to = view.localArea.xyz - from;
@@ -1040,7 +1037,7 @@ void citySurface(vec3 n, vec3 v, inout vec3 base, inout vec3 aglow, inout float 
     vec3 warm = vec3(1, .51, .21), cool = vec3(.71, .86, 1);
     vec3 reflected = reflect(-v, n);
     vec3 sky = mix(view.horizonAndFog.xyz, view.zenithAndTime.xyz, sqrt(saturate(reflected.z)));
-    if (view.daylight.x>0.0) sky = coreDaySky(reflected);
+    if (view.daylight.x>0.0) sky = daylightReflection(reflected,.12);
     float rim = pow(1.0-saturate(dot(n, v)), 4.0);
     int code = int(round(vData.w*128.0)), part = code % 16;
     bool wet = (code & 16) != 0, snow = (code & 32) != 0;
