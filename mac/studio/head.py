@@ -1,6 +1,7 @@
 """A draw from ICT-FaceKit, in cm. Measures are changes in proportion, independent of skull size."""
 from functools import cache, lru_cache
 import json
+import re
 from pathlib import Path
 import numpy as np
 
@@ -33,8 +34,6 @@ FEEL = dict(rest={},joy=dict(smile=.81,cheekSquint=.46,jawOpen=.18,mouthUpperUp=
     grin=dict(smile=1,eyeSquint=.58,mouthUpperUp=.5,mouthLowerDown=.25,jawOpen=.22),
     amused=dict(smile=.54,cheekSquint=.31,mouthDimple_L=.24),cry=dict(browInnerUp=1,mouthFrown=.86,mouthShrugLower=.84,eyeSquint=.36),
     pout=dict(mouthPucker=.78,browDown=.29),wink=dict(eyeBlink_R=1,smile=.38,mouthSmile_R=.44,browOuterUp_L=.54))
-
-
 FEEL.update(happy=FEEL["joy"],angry=FEEL["anger"],scared=FEEL["fear"],sleepy=FEEL["tired"],smile=FEEL["amused"],surprised=FEEL["surprise"])
 
 
@@ -198,7 +197,6 @@ def creases():
 def phrase(name):
     """Mix words like tired but amused or about to cry. Give like and any changed muscles, or just the muscles."""
     from .schema import Problem
-    import re
     words = re.findall("[a-z]+",name.lower())
     rows = [FEEL[k] for k in words if k in FEEL]
     if not rows: raise Problem("who.feel","Give a feeling such as tired but amused, or a row like {smile:0.6}. See describe feel.")
@@ -211,8 +209,7 @@ def phrase(name):
 
 
 def feeling(value):
-    if isinstance(value,str): return phrase(value).copy()
-    q = value.copy()
+    q = dict(like=value) if isinstance(value,str) else value.copy()
     return phrase(q.pop("like","rest"))|q
 
 
@@ -252,8 +249,7 @@ def expression(w,t):
 def motion(w,p,t,lead=0):
     from .schema import Problem
     moves = kit()[3]
-    q = expression(w,t)
-    d = np.zeros_like(p)
+    q,d = expression(w,t),np.zeros_like(p)
     d[:,1] = creases()*(.54*q.get("mouthSmile",0)+.48*q.get("browInnerUp",0))
     if lift:=q.pop("tongue",0):
         x,y,z = kit()[0][14062:17039].T
@@ -294,9 +290,10 @@ def cut(j,inside):
     # Keep the outside and the clear front of each eye. Never weld eyelids to
     # corneas or upper to lower teeth, even when a cell spans the whole mouth.
     take = np.r_[0:(21451 if inside else 14062),21451:22221,23021:23791,24591:(24999 if j<2 else 24591)]
-    mask = np.zeros(len(b),bool)
-    mask[take] = True
-    t = np.searchsorted(take,t[mask[t].all(1)]).astype("i4")
+    slot = np.full(len(b),-1,"i4")
+    slot[take] = np.arange(len(take))
+    t = slot[t]
+    t = t[t.min(1)>=0]
     if not j: return take,t
     p = b[take].copy()
     x,y,z = (p-[0,0,human.EYES]).T
@@ -346,8 +343,8 @@ def face(w,m,j,add,portrait=False):
         edge = growth.line(p[take]-[0,0,human.EYES],hair)
         shade = human.smooth_(-.22,1.8,edge)*min(.96,hair.get("density",1))*(z>-8)*growth.aside(home)
         rgb += (np.minimum(rgb,np.array(hair["ink"])*.65+rgb*.36*hair["grey"])-rgb)*shade[:,None]
-    moustache = hair.get("moustache")
-    beard = max(hair["stubble"],.8 if hair.get("beard") else 0)
+    length,moustache = hair.get("beard",0),hair.get("moustache")
+    beard = max(hair["stubble"],.8 if length else 0)
     color = pigment(hair["beardColor"]) if "beardColor" in hair else np.array(hair["ink"])
     shadow = np.maximum(beard,(.95 if moustache else 0)*(z>-6.6)*(a<2.7))*growth.shaved(home)
     rgb += (np.minimum(color,rgb)*.42-rgb*[.59,.48,.38])*shadow[:,None]*(1-.42*hair["grey"])
@@ -366,7 +363,6 @@ def face(w,m,j,add,portrait=False):
     flush = .79*bone+.54*shadow+.93*np.exp(-((a-7.68)/1.05)**2-((z+1)/3)**2-((y-1)/2.6)**2)+np.exp(-(a/1.63)**2-((z+3.37)/1.29)**2)*(y<-7)
     rgb *= np.exp(np.outer(flush*blood,[.20+.14*dark,-.29,-.17])-np.outer((bone+oil)*old,[.09,.17,.24]))
     kind += .41*oil
-
     # Blend across the vermilion border. The lower lip reflects more sky.
     d = (a/2.54)**2+((z+7+.12*np.exp(-((a-.66)/.49)**2))/.96)**2
     lip = human.smooth_(1.38,.52,d)*human.smooth_(-8.74,-9.6,y)
@@ -376,7 +372,6 @@ def face(w,m,j,add,portrait=False):
     kind += (-9.19-.14*np.exp(-((z+6.98)/.35)**2)-kind)*lip
     shade = np.exp(-((z-growth.brow(a,m))/(.22+.125*m["brow"]+.12*j))**2-((a-3.22)/2.01)**6)*(y<-4)
     rgb += (np.minimum(hair["tone"],.44*rgb)-rgb)*(.93*shade[:,None])
-    length = hair.get("beard",0)
     def whiskers(n):
         if not (length or moustache): return []
         from scipy.spatial import cKDTree
@@ -397,8 +392,7 @@ def face(w,m,j,add,portrait=False):
         rgb *= (1-.59*np.exp(-((z+7)/.23)**2-(a/2.33)**4)*(y<-8))[:,None]
         add(p[take],t,rgb,(False,[136,147,151],[1,2,2]),kind)
         if length or moustache: take = np.r_[take,whiskers(growth.norm(p[:11248]-[0,0,human.EYES]))].astype(int)
-        if acting:
-            return lambda time,lead: (motion(w,p,time,lead)[take],np.empty((0,3)))
+        if acting: return lambda time,lead: (motion(w,p,time,lead)[take],np.empty((0,3)))
         return
     if spots:=skin.get("spots",old*.28): rgb *= 1-spots*human.smooth_(.76,.96,human.grain(home/.27,w["seed"]))[:,None]
     if scar:=skin.get("scar"):
@@ -426,8 +420,7 @@ def face(w,m,j,add,portrait=False):
     n[eye] = growth.norm(rest[eye]-p[pole]-[0,1.21,0])
     if j: n[outer] = neutral[take[outer]]
     add(rest,t,rgb,(False,[136,147,151],[1,2,2]),kind,uv,n)
-    hairs = growth.fringe(p,w,m,j,add)
-    roots = whiskers(neutral)
+    hairs,roots = growth.fringe(p,w,m,j,add),whiskers(neutral)
     def play(time,lead,actor=w):
         d = motion(actor,p,time,lead)
         change = np.take(d,take,axis=0)

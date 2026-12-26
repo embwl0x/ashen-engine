@@ -33,12 +33,12 @@ def scatter(mesh, count, rng, pick=None):
     t = t[k]; return p[t[:, 0]]+u*(p[t[:, 1]]-p[t[:, 0]])+v*(p[t[:, 2]]-p[t[:, 0]]), norm(n[t[:,0]]*(1-u-v)+u*n[t[:,1]]+v*n[t[:,2]])
 
 
-def ribbons(path, width, color, *, taper=(.75, 1, .9, .2), scale=.01):
+def ribbons(path, width, color, *, taper=(.75, 1, .9, .2), scale=.01, finish=-11):
     """Strands as ribbons. Rays meet them flat and the camera sees them turned to face it."""
     path = np.asarray(path, "f4"); n, K = path.shape[:2]; u = np.linspace(0, 1, K); T = norm(np.gradient(path, axis=1)).astype("f4")
     pick = np.where(np.abs(T[..., 2:]) < .95, np.array([0, 0, 1.], "f4"), np.array([0, 1., 0], "f4")); side = norm(np.cross(T, pick)).astype("f4")
     h = (np.broadcast_to(width, n)[:, None]*np.interp(u, np.linspace(0, 1, len(taper)), taper)[None]*.5).astype("f4"); s = np.zeros((n, K, 2, 6), "f4")
-    color = np.asarray(color, "f4"); s[..., :3] = color[:, None, None] if color.ndim == 2 else color[:, :, None]; s[..., 3] = u[None, :, None]; s[..., 4] = np.stack((h, -h), -1)*scale; s[..., 5] = -11
+    color = np.asarray(color, "f4"); s[..., :3] = color[:, None, None] if color.ndim == 2 else color[:, :, None]; s[..., 3] = u[None, :, None]; s[..., 4] = np.stack((h, -h), -1)*scale; s[..., 5] = finish
     p = np.stack((path+side*h[..., None], path-side*h[..., None]), 2)*scale; i = (np.arange(n*K).reshape(n, K)*2).astype("u4"); a, b = i[:, :-1].ravel(), i[:, 1:].ravel()
     out = Figure(p.reshape(-1, 3), np.repeat(T.reshape(-1, 3), 2, 0), s.reshape(-1, 6), np.stack((a, a+1, b, b, a+1, b+1), 1).ravel()); out.alive = 11; return out
 
@@ -164,12 +164,6 @@ def clear(clay, path, gap, parts=("skin",)):
     return q.reshape(path.shape)
 
 
-def dull(make):
-    """Brows and lashes hardly glint."""
-    def own(*a, **k): f = make(*a, **k); f.surface[:, 5] = -11.4; return f
-    return own
-
-
 def faced(clay, part, q):
     """Points of the front view on a face, and the way out of it there."""
     hit = clay.snap(part, FRONT, q); n, far = slope(clay, part, hit)
@@ -184,7 +178,7 @@ def brows(clay, color, o=(0, 0, EYES), seed=5, count=2600, thick=1., volume=1., 
         v = np.clip(rng.normal(0, .5, count), -1, 1); root = mid+np.stack((-.12*v, v*wide+.10*arch), 1); a = np.radians(np.interp(t, [0, .15, .5, 1], [78, 50, 20, -16])-22*v*np.interp(t, [0, .3, 1], [.3, 1, .6])+rng.normal(0, 7, count)); long = np.interp(t, [0, .3, .8, 1], [.50, .74, .68, .48])*rng.uniform(.7, 1.1, count)
         bend = np.radians(rng.normal(-24, 8, count))[:, None]*u; ang = a[:, None]+bend; step = np.stack((np.cos(ang), np.sin(ang)), -1)*(long/(K-1))[:, None, None]; q = root[:, None]+np.cumsum(step, 1)-step[:, :1]
         hit, n = faced(clay, part, np.column_stack((q[..., 0].ravel()*s+o[0], q[..., 1].ravel()+o[2]))); rise = (.012+.085*np.sin(np.pi*np.clip(u*.8, 0, 1))[None]*rng.uniform(.5, 1.3, (count, 1))).ravel(); path.append((hit+n*rise[:, None]).reshape(count, K, 3)); tone.append(shades(color, count, rng))
-    return dull(ribbons)(np.concatenate(path), .0098, np.concatenate(tone), taper=(.8, 1, .7, .15))
+    return ribbons(np.concatenate(path), .0098, np.concatenate(tone), taper=(.8, 1, .7, .15), finish=-11.4)
 
 
 FRONT = tuple(np.array(v, float) for v in ((0, 1, 0), (1, 0, 0), (0, 0, 1)))
@@ -199,7 +193,7 @@ def lashes(clay, color, o=(0, 0, EYES), seed=7, long=1., part="skin"):
             hit, _ = faced(clay, part, np.column_stack((x*s+o[0], z+o[2]))); l = long*np.interp(t, [0, .25, .75, 1], [.45, .75, 1.12, 1.2])*rng.uniform(.6, 1.1, n)*scale
             fan = (x-3.0)/1.4*.62+rng.normal(0, .10, n); fan += .72*(np.round(fan*11)/11-fan); d = norm(np.stack((s*fan, np.full(n, -1.), np.full(n, -.12 if up > 0 else -.35)), 1)); curve = np.stack((0*l, .18*l, up*np.where(up > 0, .70, .25)*l), 1)
             q = hit[:, None]+d[:, None]*l[:, None, None]*u+curve[:, None]*u**2.2; out.append(q); wide.append(np.full(n, .0105 if up > 0 else .0055))
-    q = np.concatenate(out); return dull(ribbons)(q, np.concatenate(wide), shades(np.asarray(color)*.16, len(q), rng), taper=(1, .95, .6, .08))
+    q = np.concatenate(out); return ribbons(q, np.concatenate(wide), shades(np.asarray(color)*.16, len(q), rng), taper=(1, .95, .6, .08), finish=-11.4)
 
 
 def brow(a,m):
@@ -220,10 +214,9 @@ def fringe(p,w,m,j,add):
     from .head import detail
     rng = np.random.default_rng(w["seed"])
     front,patch = forehead()
-    count = (410,76)[j]
+    count,u = (410,76)[j],np.linspace(0,1,6)
     sign = rng.choice([-1,1],count)
     a = rng.uniform(1.13,4.72,count)
-    u = np.linspace(0,1,6)
     along = a[:,None]+rng.uniform(.6,.99,(count,1))*u
     thick = rng.normal(0,.14,(count,1))*np.clip(m["brow"],.45,1.8)
     z = brow(along,m)+thick*(1.53-.23*along)+(.27-.07*a[:,None]+rng.normal(0,.074,(count,1)))*u
@@ -238,11 +231,11 @@ def fringe(p,w,m,j,add):
     weights /= weights.sum(1,keepdims=True)
     guide = detail("lashes")
     row = rng.integers(0,len(guide),count)
-    v = (np.arange(len(row))+rng.random(len(row)))*16/len(row)+1
+    v = (np.arange(count)+rng.random(count))*16/count+1
     a,c = guide[row,v.astype(int)],guide[row,v.astype(int)+1]
     # Let the lid steer both ends through a blink. Bow the shaft out of the eye.
     top = (row%6<3)[:,None]
-    tip = u*rng.uniform(.48,.96,(len(row),1))*np.where(top,1,.48)
+    tip = u*rng.uniform(.48,.96,(count,1))*np.where(top,1,.48)
     end = np.where(v%1<.5,a[:,-1],c[:,-1])
     ids = np.vstack((ids,np.repeat(np.column_stack((a[:,0],c[:,0],end)),6,0)))
     side = (1-tip)*(v[:,None]%1)
@@ -280,10 +273,9 @@ def line(q,h):
 
 def beard(clay,mesh,color,o=(0,0,EYES),*,length=.12,count=26000,seed=9,moustache=None,grey=0,width=.015):
     rng = np.random.default_rng(seed)
-    lip = lambda q: smooth_(-6.8,-5.9,q[:,2])*smooth_(3,1.85,abs(q[:,0]))
     r,n = scatter(mesh,count,rng,lambda p: shaved(p-o)>.01)
     x,y,z = (r-o).T
-    upper = lip(r-o)
+    upper = smooth_(-6.8,-5.9,z)*smooth_(3,1.85,abs(x))
     size = length+upper*((min(length,2.3) if moustache is None else moustache)-length)
     keep = (rng.random(len(r))<shaved(r-o))&(size>.005)
     r,n,size = r[keep],n[keep],size[keep,None,None]
@@ -294,20 +286,18 @@ def beard(clay,mesh,color,o=(0,0,EYES),*,length=.12,count=26000,seed=9,moustache
     path = r[:,None]+way[:,None]*run+n[:,None]*(1-np.exp(-run))*(1.2-.56*u)
     path += np.cross(n,way)[:,None]*np.sin(run*3.7)*.11*u
     ink = np.where(rng.random((len(r),1))<grey,[.38,.36,.33],color)
-    return dull(ribbons)(path,width*rng.uniform(.8,1.25,len(r)),shades(ink,len(r),rng)[:,None]*(.57+.57*u))
+    return ribbons(path,width*rng.uniform(.8,1.25,len(r)),shades(ink,len(r),rng)[:,None]*(.57+.57*u),finish=-11.4)
 
 
 def comb(w,m,j):
     """Grow from the measured head after face(w,m,j,add). Return the head bone's mesh or None."""
     from .head import kit
-    h = w["hair"]
+    h,v = w["hair"],m["_vault"]
     trim = min((g["trim"] for g in w["wear"] if "trim" in g),default=None)
     if trim==0 or h.get("density",1)<=0 or not (h.get("length",8) or h.get("bun") or h.get("locks")): return
-    v = m["_vault"]
     mesh = v,norm(v-[0,.8,EYES+1]),None,kit()[2][:22288]
     f = hair(None,mesh,h["ink"],seed=w["seed"],j=j,trim=trim,**{k:v for k,v in h.items() if k!="color"})
-    if f is None: return
-    f.wind = w.get("wind",[0,0])
+    if f is not None: f.wind = w.get("wind",[0,0])
     return f
 
 
@@ -344,8 +334,7 @@ def hair(clay,mesh,color,o=(0,0,EYES),*,length=8,part=-1.9,volume=1,sweep=.45,cu
         x,y,z = (root-o).T
         top,front = smooth_(1,9,z),smooth_(2,-6,y)
         side = np.tanh(split[:guides]*3)
-        free = loose*(1-.88*wet)
-        puff = volume*(1-.66*wet)
+        free,puff = loose*(1-.88*wet),volume*(1-.66*wet)
         if bun or gather:
             pins = np.reshape(bun or [*gather,0],(-1,4))
             at = pins[cKDTree(pins[:,:3]).query(root)[1]]
@@ -419,8 +408,7 @@ def hair(clay,mesh,color,o=(0,0,EYES),*,length=8,part=-1.9,volume=1,sweep=.45,cu
         path += rng.normal(size=(len(r),1,3))*u*(.15*free+.66*fly+.19*clump**4+.32*bool(gather))*spread
         path += n[:,None]*np.sin(np.pi*u)*rng.normal(0,.23*free,(len(r),1,1))*spread
         taper = smooth_(-.58,1.25,edge)[:,None,None]
-        if not (bun or gather):
-            path = r[:,None]+(path-r[:,None])*(1-.61*(1-taper)*smooth_(14,5,length))*rng.uniform(.83,1.03,taper.shape)
+        if not (bun or gather): path = r[:,None]+(path-r[:,None])*(1-.61*(1-taper)*smooth_(14,5,length))*rng.uniform(.83,1.03,taper.shape)
         elif gather: path[:,:,2:] += (1 if braid else 5)*rng.normal(size=taper.shape)*smooth_(.53,1,u)
         wide = (.14+.86*taper.ravel())*np.where(fly.ravel(),.36,1)
     else: path,wide = np.empty((0,steps,3)),np.empty(0)
@@ -437,8 +425,7 @@ def hair(clay,mesh,color,o=(0,0,EYES),*,length=8,part=-1.9,volume=1,sweep=.45,cu
         path[:,:,:2] *= 1-.21*smooth_(o[2]+trim-1,o[2]+trim+2,path[:,:,2:3])
         path[:,:,2] = np.minimum(path[:,:,2],o[2]+trim)
     if clay: path = clear(clay,path,.035,over)
-    grey = rng.random((len(path),1))<h.get("grey",0)
-    ink = np.where(grey,[.5,.47,.42],color)
+    ink = np.where(rng.random((len(path),1))<h.get("grey",0),[.5,.47,.42],color)
     # A distant ribbon stands for many fibres of different colours.
     ink += (np.asarray(h.get("tone",color))-ink)*(.48,.64,.8,.94)[j]
     ink = shades(ink,len(path),rng,.17)*tone[:,None]
