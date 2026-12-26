@@ -609,7 +609,8 @@ class Stage:
         Height in metres, weight in kg, size in cm around. Use body for measured fields in cm. See describe body.
         Give grip={"l":"cup","r":"open"} or turn a joint with pose={"head":[0,0,24]}. Attach with on="hand_l" and offset in cm.
         Cut a dress with wear={"length":98,"flare":17,"pleats":9}. For shoes give shoe, sole and heel in cm.
-        Try wear="a long raincoat, too big, soaked" or {"like":"coat","wet":1,"made":"linen"}. See describe wear raincoat.
+        Try wear="a long raincoat, too big, soaked" or {"like":"coat","wet":1,"made":"nylon"}. See describe wear raincoat.
+        Give made={"weave":1.3,"stiff":.28,"weight":1.1} or {"like":"denim","wear":.6}. See describe fabric denim.
         Wrap a sleeve with wear={"panels":[{"around":["lowerarm_l","hand_l"],"gathers":[0.8]}]}. Use hang=1 for a straight fall.
         Hang a flat panel with wear={"panels":[{"path":[[-16,9,136],[16,9,136]],"length":80}]}. See describe wear mantle.
         Give outline rows [drop,left,right] in cm. Use sew={"right":"join"} and sew={"left":"join"} on two panels.
