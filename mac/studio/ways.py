@@ -393,9 +393,6 @@ def tracks(data, where):
 
 def went(shot, name, item, t, turn, posed):
     """How far a character has gone by itself, in metres from where it stands."""
-    if item["shape"] == "crowd":
-        crowd = shot.crowds[name]
-        return crowd.places(t)[0][crowd.present].mean(0)
     if item["shape"] == "person":
         from .locomotion import travelled
         opts = item.get("person", {})
@@ -458,10 +455,14 @@ def whereabouts(shot, name, t):
         if name in shot.drops:
             item["position"] = shot.drops[name].state(t)[0]
         at = np.asarray(item.get("position", (0, 0, 0)), float)
+        R, T = frames(data, name, {"groups": {k: posed("groups", k) for k in data.get("layout", {}).get(name, ()) if isinstance(k, str)}})
         if kind == "objects":
             turn = rotate(*item.get("rotation", ()))
+            if item["shape"] == "crowd":
+                crowd = shot.crowds[name]
+                start, _, _ = crowd.places(t, R @ (turn*item.get("scale", 1.)), R @ at+T, lambda k: shot.where(k,t))
+                return start[:,crowd.present].mean(1)
             at = at+turn @ (went(shot, name, item, t, turn, posed)*np.asarray(item.get("scale", 1.)))
-        R, T = frames(data, name, {"groups": {k: posed("groups", k) for k in data.get("layout", {}).get(name, ()) if isinstance(k, str)}})
         return R @ at+T
     asking.append(name)
     try:

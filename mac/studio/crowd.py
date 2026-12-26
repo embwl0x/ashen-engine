@@ -237,7 +237,7 @@ class Crowd:
         self.straight = self.fixed if self.lanes else slice(None)
         self.batches = None
 
-    def places(self,t):
+    def places(self,t,R,T,target):
         at, heading = self.base[:,:3].copy(), self.base[:,3].copy()
         lap = np.zeros(self.count,int)
         for ids,p,d,a,start,sign,closed in self.lanes:
@@ -249,17 +249,17 @@ class Crowd:
         at += self.offset
         at[self.fixed],lap[self.fixed] = self.base[self.fixed,:3],0
         heading[self.headings] = self.base[self.headings,3]
-        return at,heading,lap
-
-    def draw(self,t,name,eye,R,T,target,shadow=True,tag=0,city=False):
-        at,h,lap = self.places(t)
         start = at @ R.transpose(0,2,1)+T[:,None]
-        turn = R[:,None] @ ways.spin(h)
+        turn = R[:,None] @ ways.spin(heading)
         for to,ids in self.toward.items():
             point = target(to) if isinstance(to,str) else to
             dx,dy = np.subtract(point[:2],start[:,ids,:2]).transpose(2,0,1)
             turn[:,ids] = ways.spin(np.degrees(np.arctan2(dx,-dy)))*np.linalg.norm(R,axis=1)[:,None,None,:]
         start[:,self.straight] -= turn[:,:,:,1][:,self.straight]*(t*self.speed[self.straight,None])
+        return start,turn,lap
+
+    def draw(self,t,name,eye,R,T,target,shadow=True,tag=0,city=False):
+        start,turn,lap = self.places(t,R,T,target)
         start,turn = start.reshape(-1,3),turn.reshape(-1,3,3)
         if self.batches is None:
             # Pick once for the shot. A change of corners partway through an exposure breaks motion blur.
