@@ -180,6 +180,7 @@ class Helper:
         self.seat, self.spoke, self.kind = seat, monotonic(), kind
         self.taken = self.spoke
         self.owes = self.last = self.holds = 0                   # items without an answer, those of the last order, bytes
+        self.shown = False                                       # whether it has made something, and so holds what that needs
         self.lends = False                                       # whether it is at somebody's list
         trunks = files.packed()
         if trunks is not self.trunks: self.trunks, self.has = trunks, 0
@@ -277,19 +278,20 @@ class Foreman(threading.Thread):
     def hire(self):
         """One more helper, if its share in what is left is more than its start costs, and as long as there is memory for as
         much as the others hold. Until one of them has shown that, it is what whoever asked holds, who does the same."""
-        n, shown = len(self.crew), [h.holds for h in self.crew if h.holds]
+        n, shown = len(self.crew), [h.holds for h in self.crew if h.shown]
         lists = sum(int(name.split("-")[-1]) for name in files.posted())/1000/(n+1)
         worth = max(self.job.worth(), lists) > start()
         worth = worth and all(h.owes or h.lends or monotonic()-h.taken < start(h.kind) for h in self.crew)
         if not worth and (not n or monotonic()-self.looked < .1): return
         self.looked = monotonic()
         total, free = memory()
-        if n and free < total//10:                               # rather one less than a machine that swaps
+        most = total*6//10-weight()                              # for all of them. What they hold grows with the work
+        if n and (free < total//10 or sum(h.holds for h in self.crew) > most):       # rather one less than a machine that swaps
             self.most = n-1
             self.part(self.crew[-1])
             return
         size = max(shown, default=weight())
-        room = min(free-total//10, total*6//10-weight()-sum(shown))-size*(n-len(shown))
+        room = min(free-total//10, most-sum(shown))-size*(n-len(shown))
         if n >= self.most or room < size or not worth or (core := seat()) is None: return
         h = None
         try:
@@ -340,6 +342,7 @@ class Foreman(threading.Thread):
             if not h.holds: starts[h.kind] = max(0., monotonic()-h.taken-wall)
             self.table.timed(h, batch[0][0], len(batch), wall, union(spans))
             self.longest, h.spoke, h.holds = max(self.longest, monotonic()-h.spoke), monotonic(), holds
+            h.shown = True
             h.owes -= len(batch)
             Machine.note(cpu, spans)
             for answer in batch: self.table.settle(*answer)

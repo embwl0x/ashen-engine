@@ -574,27 +574,42 @@ inline float4 coreCast(const device CoreObject &o, uint i, constant CoreView &vi
     return p;
 }
 
-vertex float4 coreCaster(uint i [[vertex_id]], uint id [[instance_id]],
-                         const device CoreObject *objects [[buffer(0)]],
-                         constant CoreView &view [[buffer(1)]], constant uint &level [[buffer(5)]]) {
-    return coreCast(objects[id],i,view,level);
+// How the depth of a caster's own triangle runs, a texel across and a texel down. It is read off that triangle and
+// never off the pixels beside it: in a block of four that two triangles share, a derivative of depth came out
+// otherwise on a renderer's first picture than on every later one.
+typedef interpolant<float, interpolation::no_perspective> CoreDepth;
+inline float2 coreSlant(CoreDepth depth) {
+    const float2 there = float2(depth.interpolate_at_offset(float2(.9375f,0.f)),
+                                depth.interpolate_at_offset(float2(0.f,.9375f)));
+    return clamp((there-depth.interpolate_at_offset(float2(0.f)))/.9375f,float2(-1),float2(1));
+}
+
+struct CoreSlant { float4 position [[position]]; float depth [[center_no_perspective]]; };
+vertex CoreSlant coreCaster(uint i [[vertex_id]], uint id [[instance_id]],
+                            const device CoreObject *objects [[buffer(0)]],
+                            constant CoreView &view [[buffer(1)]], constant uint &level [[buffer(5)]]) {
+    const float4 p = coreCast(objects[id],i,view,level);
+    return {p,p.z};
 }
 
 #if ASHEN_GROW
-struct Branch { float4 position [[position]]; float3 finish; };
+struct Branch { float4 position [[position]]; float3 finish; float depth [[center_no_perspective]]; };
+struct Branched { float3 finish; CoreDepth depth; };
 vertex Branch branchCaster(uint i [[vertex_id]], uint id [[instance_id]],
                            const device CoreObject *objects [[buffer(0)]],
                            constant CoreView &view [[buffer(1)]], constant uint &level [[buffer(5)]]) {
-    return {coreCast(objects[id],i,view,level),coreFinish(objects[id],i)};
+    const float4 p = coreCast(objects[id],i,view,level);
+    return {p,coreFinish(objects[id],i),p.z};
 }
-fragment float2 branchSlope(Branch b [[stage_in]]) {
+fragment float2 branchSlope(Branched b [[stage_in]]) {
     if (b.finish.z < .19f && cutLeaf(b.finish,fwidth(b.finish.xy)) <= 0.f) discard_fragment();
-    return clamp(float2(dfdx(b.position.z),dfdy(b.position.z)),float2(-1),float2(1));
+    return coreSlant(b.depth);
 }
 #endif
 
-fragment float2 coreSlope(float4 p [[position]]) {
-    return clamp(float2(dfdx(p.z), dfdy(p.z)), float2(-1), float2(1));
+struct CoreSlanted { CoreDepth depth; };
+fragment float2 coreSlope(CoreSlanted p [[stage_in]]) {
+    return coreSlant(p.depth);
 }
 
 // The share of everything around that a surface mirrors, over the whole lobe.
@@ -611,6 +626,8 @@ inline float4 skyRow(constant CoreView &view, int i) {
 // Every lamp, mirror and bounce asks the same two things of the world. Daylight shaders are the
 // largest, and with a copy at each call the compiler runs out of room, so there they share one.
 // Share only these two. Sharing the small helpers too made a wood ten times slower.
+// A light kernel copies the ray in: shared there, it lost colours of the light its caller was holding, in small
+// blocks that moved from run to run. A surface shader with that copy at each call does not get through the compiler.
 // A shared function hands back a value. Never pass it the address of a local: Apple's compiler then stops with
 // "Unable to materialize frameindex", which Metal reports only as an interrupted connection. Where that line lies nobody
 // can foresee, and it differs from chip to chip. When it stops, Core.mm asks again with less of the two shared.
@@ -619,7 +636,7 @@ inline float4 skyRow(constant CoreView &view, int i) {
 #else
 #define SHARED_TRACE inline
 #endif
-#if ASHEN_SOLAR && ASHEN_WAY % 2 == 0
+#if ASHEN_SOLAR && ASHEN_WAY % 2 == 0 && !ASHEN_KERNEL
 #define SHARED_RAY __attribute__((noinline)) static
 #else
 #define SHARED_RAY inline
@@ -927,21 +944,23 @@ inline float3 coreGloss(float3 n, float3 v, float3 l, float wide, float3 face) {
 }
 
 #if ASHEN_PAINT && ASHEN_VEIL
-struct CoreCast { float4 position [[position]]; float2 wrap; float4 ink; uint own [[flat]]; };
+struct CoreCast { float4 position [[position]]; float2 wrap; float4 ink; uint own [[flat]]; float depth [[center_no_perspective]]; };
+struct CoreCaught { float4 position [[position]]; float2 wrap; float4 ink; uint own [[flat]]; CoreDepth depth; };
 
 // Leaves and lace throw shadows with holes in them, and gauze a thin one.
 vertex CoreCast coreVeilCaster(uint i [[vertex_id]], uint id [[instance_id]],
                                const device CoreObject *objects [[buffer(0)]], constant CoreView &view [[buffer(1)]],
                                constant uint &level [[buffer(5)]]) {
-    return {coreCast(objects[id],i,view,level),float3(objects[id].wrap[i]).xy,coreInk(objects[id],i),id};
+    const float4 p = coreCast(objects[id],i,view,level);
+    return {p,float3(objects[id].wrap[i]).xy,coreInk(objects[id],i),id,p.z};
 }
 
-fragment float2 coreVeilSlope(CoreCast in [[stage_in]], const device CoreObject *objects [[buffer(4)]]) {
+fragment float2 coreVeilSlope(CoreCaught in [[stage_in]], const device CoreObject *objects [[buffer(4)]]) {
     const device CorePaint &q = *objects[in.own].paint;
     float solid = coreLook(q,in.wrap,in.ink,bias(0.f)).opacity;
     uint2 cell = uint2(in.position.xy) & 3u;
     const float order[16] = {0,8,2,10,12,4,14,6,3,11,1,9,15,7,13,5};
-    float2 slope = clamp(float2(dfdx(in.position.z),dfdy(in.position.z)),float2(-1),float2(1));
+    const float2 slope = coreSlant(in.depth); // before anything is thrown away
     if (solid < (q.light.w > 1.5f ? (order[4*cell.y+cell.x]+.5f)/16.f : q.way.y)) discard_fragment();
     return slope;
 }
@@ -1773,11 +1792,11 @@ inline bool remembered(device Place *table, uint3 key, constant Changes &c) {
     return v.epoch==c.epoch || any(limits-.002f*(1.f+abs(limits))>float2(c.high,-c.low));
 }
 
-// Publish only between dispatches. Two threads asking for the same slot both
-// get their own light this time and only one of them writes it for next time.
+// Publish only between dispatches. Two threads asking for the same slot both get their own light this time, and
+// the note furthest along writes it for next time: the same one however the threads happened to run.
 inline void remember(device Place *table, device Note *notes, uint i, uint3 key, uint epoch, Flux f) {
     notes[i] = {uint4(key,epoch),f};
-    atomic_store_explicit(&table[key.x].owner,i,memory_order_relaxed);
+    atomic_fetch_max_explicit(&table[key.x].owner,i+1u,memory_order_relaxed);
 }
 
 // Never trace from a depth halfway between the foreground and the wall.
@@ -2298,7 +2317,8 @@ kernel void coreGather(constant uint4 &grid [[buffer(0)]],
         uint4 key = notes[i].key;
         if (!key.w) continue;
         device Place &slot = table[key.x];
-        if (atomic_load_explicit(&slot.owner,memory_order_relaxed)!=i) continue;
+        if (atomic_load_explicit(&slot.owner,memory_order_relaxed)!=i+1u) continue;
+        atomic_store_explicit(&slot.owner,0u,memory_order_relaxed); // free for the next sample
         slot.a = key.y; slot.b = key.z; slot.epoch = key.w; slot.flux = notes[i].flux;
     }
     uint2 end = uint2(direct.get_width(),direct.get_height())-1;

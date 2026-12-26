@@ -1,6 +1,7 @@
 """GPU-evaluated volumes, water and weather driven by the shared world state."""
 from functools import lru_cache
 import math
+import weakref
 import numpy as np
 
 from ashen_core import Mesh
@@ -370,23 +371,36 @@ def add_weather(scene, t, kind=None, amount=None, *, like=None, fall=None, size=
         scene.lamps = lamps
 
 
-_MESH_AABB_CACHE = {}
-_BATHY_CACHE = {}
-_LEDGE_CACHE = {}
+class Found:
+    """What was found out about some arrays, for as long as all of them live. It keeps none of them alive."""
+
+    def __init__(self, most):
+        self.all, self.most = {}, most
+
+    def __call__(self, arrays, key, find):
+        name = (*map(id, arrays), *key)
+        told = self.all.get(name)
+        if told is None or any(r() is not a for r, a in zip(told[0], arrays)):
+            answer = find()
+            drop = lambda _, name=name, all=self.all: all.pop(name, None)
+            told = self.all[name] = [weakref.ref(a, drop) for a in arrays], answer
+            if len(self.all) > self.most: self.all.pop(next(iter(self.all)))
+        return told[1]
+
+
+_boxes, _depths, _ledges = Found(1 << 16), Found(64), Found(64)
 
 
 def _mesh_aabb(mesh):
-    """Cache local-space AABB keyed on positions array identity (holds array ref so id cannot be reused)."""
+    """Its own box. A figure knows how far it reaches and is not asked for its points, which would make all of them."""
+    if (ends := getattr(mesh, "ends", None)) is not None: return [e.astype(float) for e in ends]
     pos = mesh.positions
-    key = id(pos)
-    entry = _MESH_AABB_CACHE.get(key)
-    if entry is not None and entry[0] is pos:
-        return entry[1], entry[2]
-    lo, hi = pos.min(0).astype(float), pos.max(0).astype(float)
-    if len(_MESH_AABB_CACHE) > 2048:
-        _MESH_AABB_CACHE.clear()
-    _MESH_AABB_CACHE[key] = (pos, lo, hi)
-    return lo, hi
+    return _boxes((pos,), (), lambda: (pos.min(0).astype(float), pos.max(0).astype(float)))
+
+
+def _alive(mesh):
+    """Whether the chip makes its points, from a rule or from bones. Such a thing is neither the ground nor a ledge."""
+    return getattr(mesh, "rule", None) is not None or getattr(mesh, "rest", None) is not None
 
 
 def _world_aabb(obj):
@@ -404,16 +418,14 @@ def _sample_bathymetry(scene, z0, cx, cy, water):
     """Build (and cache strictly by exact positions array identity + exact transforms) a 32x32 depth grid."""
     span = 84.
     ox, oy = cx - .5 * span, cy - .5 * span
-    inv = 31. / span
-    # Build pure-time signature keyed on exact array identity + exact float transform bytes (zero rounding).
+    # Its name holds the exact arrays and exact places (zero rounding), so a picture depends on its time alone.
     cands = []
-    held_arrs = []
     sig = [float(z0), float(cx), float(cy), water["shore"], float(water["slope"])]
     for obj in scene.objects:
         wd = getattr(obj, "_nature_tag", None)
         if wd in ("water", "snowcap") or getattr(obj, "unseen", False) or hasattr(obj, "records"):
             continue
-        if getattr(obj.mesh, "rule", None) is not None:
+        if _alive(obj.mesh):
             continue
         lo, hi = _world_aabb(obj)
         if hi[0] < ox or lo[0] > ox + span or hi[1] < oy or lo[1] > oy + span:
@@ -422,15 +434,13 @@ def _sample_bathymetry(scene, z0, cx, cy, water):
             continue
         if max(hi[0] - lo[0], hi[1] - lo[1]) < 8.0:
             continue
-        pos_arr = obj.mesh.positions
         cands.append(obj)
-        held_arrs.append(pos_arr)
-        sig.append((id(pos_arr), np.asarray(obj.position, "f8").tobytes(), np.asarray(obj.transform, "f8").tobytes()))
-    cache_key = tuple(sig)
-    entry = _BATHY_CACHE.get(cache_key)
-    if entry is not None and len(entry[0]) == len(held_arrs) and all(a is b for a, b in zip(entry[0], held_arrs)):
-        return entry[1]
+        sig += np.asarray(obj.position, "f8").tobytes(), np.asarray(obj.transform, "f8").tobytes()
+    return _depths([obj.mesh.positions for obj in cands], sig, lambda: _depth_grid(cands, z0, ox, oy, span, water))
 
+
+def _depth_grid(cands, z0, ox, oy, span, water):
+    inv = 31. / span
     xs = np.linspace(ox, ox + span, 32)
     ys = np.linspace(oy, oy + span, 32)
     gx, gy = np.meshgrid(xs, ys, indexing="xy")
@@ -488,11 +498,7 @@ def _sample_bathymetry(scene, z0, cx, cy, water):
                 iy = np.clip(np.rint((sub_p[:, 1] - oy) * inv).astype(int), 0, 31)
                 np.minimum.at(depth, (iy, ix), (z0 - sub_p[:, 2]).astype("f4"))
                 found_ground = True
-    res = None if (not found_ground and water["shore"] is None) else ((ox, oy, inv, default_d), depth.ravel())
-    if len(_BATHY_CACHE) > 64:
-        _BATHY_CACHE.clear()
-    _BATHY_CACHE[cache_key] = (tuple(held_arrs), res)
-    return res
+    return None if (not found_ground and water["shore"] is None) else ((ox, oy, inv, default_d), depth.ravel())
 
 
 def _add_roof_snow_caps(scene, snow_w):
@@ -512,10 +518,8 @@ def _add_roof_snow_caps(scene, snow_w):
         boxes.append((obj, lo, hi))
     added = []
     for obj, lo, hi in boxes:
-        if getattr(obj.mesh, "rule", None) is not None or len(obj.mesh.positions) > 4096:
-            continue
         sx, sy, sz = float(hi[0] - lo[0]), float(hi[1] - lo[1]), float(hi[2] - lo[2])
-        if min(sx, sy) < .75 or max(sx, sy) > 26. or hi[2] < .65 or sz > 3.2:
+        if min(sx, sy) < .75 or max(sx, sy) > 26. or hi[2] < .65 or sz > 3.2 or len(obj.mesh.positions) > 4096:
             continue
         T = np.asarray(obj.transform, float)
         w_up = T @ np.array([0., 0., 1.])
@@ -732,7 +736,7 @@ def seen(scene, camera):
         if water["chan"] <= .5:
             bathy_pack = _sample_bathymetry(scene, z0, cx, cy, water)
 
-    # Probe real rock ledges under any falling-water volume (using cached AABBs + signature cache across subframes).
+    # Probe real rock ledges under any falling-water volume (found once for all subframes).
     ledge_rows = []
     has_ledges = 0
     for vr in vols:
@@ -751,28 +755,22 @@ def seen(scene, camera):
                 w_lim = max(r0 * lip_r * 1.35, 1.2)
                 f_lim = max(fl * math.sqrt(max(H, .5) * .204) + 3.2, 2.5)
                 l_cands = []
-                l_held = []
                 l_sig = [float(x0), float(y0), float(z0), float(H), float(w_lim), float(f_lim)]
                 for obj in scene.objects:
                     if getattr(obj, "unseen", False) or getattr(obj, "_nature_tag", None) in ("water", "snowcap") or hasattr(obj, "records"):
                         continue
-                    if getattr(obj.mesh, "rule", None) is not None:
+                    if _alive(obj.mesh):
                         continue
                     lo, hi = _world_aabb(obj)
                     if hi[2] < z0 - H + .3 or lo[2] > z0 - .25:
                         continue
                     if hi[0] < x0 - w_lim - f_lim or lo[0] > x0 + w_lim + f_lim or hi[1] < y0 - w_lim - f_lim or lo[1] > y0 + w_lim + f_lim:
                         continue
-                    pos_arr = obj.mesh.positions
-                    nrm_arr = obj.mesh.normals
                     l_cands.append(obj)
-                    l_held.append((pos_arr, nrm_arr))
-                    l_sig.append((id(pos_arr), id(nrm_arr), np.asarray(obj.position, "f8").tobytes(), np.asarray(obj.transform, "f8").tobytes()))
-                l_key = tuple(l_sig)
-                l_entry = _LEDGE_CACHE.get(l_key)
-                if l_entry is not None and len(l_entry[0]) == len(l_held) and all(a[0] is b[0] and a[1] is b[1] for a, b in zip(l_entry[0], l_held)):
-                    lrow = list(l_entry[1])
-                else:
+                    l_sig += np.asarray(obj.position, "f8").tobytes(), np.asarray(obj.transform, "f8").tobytes()
+
+                def ledges():
+                    row = [0., 0., 0., 0.]
                     hits_u = []
                     for obj in l_cands:
                         pts = obj.mesh.positions @ obj.transform.T + obj.position
@@ -792,12 +790,10 @@ def seen(scene, camera):
                                 picked.append(uh)
                             if len(picked) == 3:
                                 break
-                        for li, uh in enumerate(picked):
-                            lrow[li] = uh
-                        lrow[3] = min(1.4, max(.25, .11 * H))
-                    if len(_LEDGE_CACHE) > 64:
-                        _LEDGE_CACHE.clear()
-                    _LEDGE_CACHE[l_key] = (tuple(l_held), tuple(lrow))
+                        row[:len(picked)] = picked
+                        row[3] = min(1.4, max(.25, .11 * H))
+                    return row
+                lrow = _ledges([a for obj in l_cands for a in (obj.mesh.positions, obj.mesh.normals)], l_sig, ledges)
         ledge_rows.append(lrow)
 
     # Pad wakes to 8 whenever water is active so 32-subframe sweep() always sees identical atmosphere shape.
