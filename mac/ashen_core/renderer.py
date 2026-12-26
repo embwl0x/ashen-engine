@@ -718,6 +718,8 @@ class Renderer:
             if self._stays and hasattr(x, "records") and not x.casts_shadow:
                 starts[i], ends[i] = self._cut(_seen(x, views[0], plane, (y, views[1])), x, y)
         first, last = copy(first), copy(last)
+        # The closing pose opens the next frame. Keep even the copies hidden here.
+        if motion: first, last = copy(first), copy(last)
         first.objects, last.objects = starts, ends
         head, tail = self._place(first, shadows), self._place(last, False)
         self._geometry_key = self._packed = None

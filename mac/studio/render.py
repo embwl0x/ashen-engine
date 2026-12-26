@@ -231,7 +231,7 @@ class Drawing:
         may be a few pixels off where something curves."""
         self.running, self.draft = (running or draft) and hasattr(renderer_type, "sweep"), draft
         self.passed, self.alone, self.bent = {}, 0, 0
-        self.weather, self.paths, self.next_pose = {}, {}, None
+        self.weather, self.paths, self.lenses, self.next_pose = {}, {}, {}, None
         self.shot, self.plan, self.size, self.action = shot, plan, size, action
         self.report = {} if report is None else report
         self.reusable = getattr(shot,"static",False) if reusable is None else reusable
@@ -253,6 +253,10 @@ class Drawing:
 
     def pose_at(self, time):
         shot, report = self.shot, self.report
+        if self.cut in self.lenses:
+            # Start each recut from the same surveyed lens, even on a seek.
+            views = self.lenses[self.cut]
+            shot.sites["lenses"] = views[min(views,key=lambda t: abs(time-t))].copy()
         if self.frozen is not None:
             return self.seen(*shot.frame(time,self.frozen))
         scene, camera = shot.frame(time)
@@ -330,16 +334,19 @@ class Drawing:
         self.cut = lo
         if total>1 and getattr(renderer,"surface_light",False):
             fps = self.plan["sampling_fps"]
-            # Anchor the building cuts at the same camera on a seek and on a run.
             if lo not in self.paths:
+                shot.sites.pop("lenses",None)
                 here = pose_at(lo)
                 scene,camera = here
                 self.paths[lo] = []
                 if getattr(scene,"daylight",0) or len(getattr(scene,"lamps",())):
                     times = sorted(set(np.linspace(lo,hi,2+int((hi-lo)*2))) | {k for k in self.keys if lo<k<hi})
+                    views = {}
                     for k in times:
                         v = camera if k==lo else shot.frame(k)[1]
+                        if shot.sites.get("lenses"): views[k] = shot.sites["lenses"].copy()
                         self.paths[lo].append((*v.eye,2*np.tan(np.radians(v.fov/2))/self.plan["internal"][1]))
+                    if views: self.lenses[lo] = views
                     self.next_pose = lo,here
                 self.near = {}
             if self.paths[lo]:
