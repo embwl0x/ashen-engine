@@ -26,6 +26,7 @@ EXAMPLES = {
     "group": 'with s.group(build=1, breaks=2): s.add("box")',
     "swarm": 's.swarm("sphere", [(x, y, .1) for x in range(-5, 6) for y in range(12)], scale=.1, color="#7fd0ff", emission=2)',
     "mesh": 's.mesh([(0, 0, 0), (1, 0, 0), (0, 0, 1)], [(0, 1, 2)], "#ffffff")',
+    "crowd": 's.crowd(24, area=[[-3,-2],[3,2]], do=["cheer","clap"])',
     "person": 's.person((0, 0, 0), heading=20, cut="bun", smile=.4)',
     "bring": 's.bring("fox", (0, 0, 0), do=["wave"])',
     "place": 's.place("citadel")',
@@ -94,7 +95,7 @@ ALIKE = {"word": "text title", "words": "text title", "letter": "text", "logo": 
          "photo": "picture", "image": "picture", "jpg": "picture", "png": "picture", "screen": "picture glow", "video": "movie film", "blur": "focus aperture lens",
          "longer": "whole shots", "chrome": "metallic roughness", "bokeh": "focus aperture lens", "dof": "focus aperture lens", "depth": "focus aperture", "glow": "emission bloom", "shine": "emission metallic roughness", "neon": "emission lamp",
          "fog": "fog air", "haze": "air fog", "beam": "air lamp", "hologram": "clear material", "transparent": "transmission clear glass", "see-through": "transmission clear glass",
-         "crowd": "swarm copies", "grass": "swarm move wind", "many": "swarm copies", "instance": "swarm copies", "duplicate": "copies", "clone": "copies", "fence": "copies along", "follow": "tracks", "chase": "follow tracks", "human": "person sculpt", "character": "person sculpt bring",
+         "people": "crowd person", "crowd": "crowd", "grass": "swarm move wind", "many": "swarm copies", "instance": "swarm copies", "duplicate": "copies", "clone": "copies", "fence": "copies along", "follow": "tracks", "chase": "follow tracks", "human": "person sculpt", "character": "person sculpt bring",
          "flag": "cloth", "banner": "cloth", "curtain": "cloth", "woman": "person sculpt", "man": "person sculpt", "talk": "speech mouth", "lipsync": "speech mouth", "walk": "motion route move", "fbx": "model", "glb": "model export", "gltf": "model export", "usdz": "export", "usd": "export", "blender": "export model", "unity": "export", "unreal": "export", "godot": "export", "threejs": "export", "iphone": "export usdz",
          "flight": "fly camera", "drone": "fly camera bank", "avoid": "fly clearance",
          "orbit": "around way", "circle": "around", "keyframe": "tracks", "row": "copies", "grid": "copies", "blocked": "seen hides", "occluded": "seen hides", "hidden": "seen hides", "cutoff": "found framing",
@@ -185,7 +186,7 @@ SIZES = {
     "box": ("1 m cube, position at base centre. Scale is width X, depth Y, height Z.", 2.6, 1.3, .5),
     "cylinder": ("Upright drum, diameter and height 1 m, position at base centre.", 2.4, 1.3, .5),
     "terrain": ("2 m square, valley along Y at Z=0. Ridges rise toward X=±1. Look along +Y from inside the tile. Start with Z scale below half the X scale for an open sky.", 13, .62, 2.65),
-    "city": ("In JSON give one of size, height, traffic, wet, snow or square. Without them it is a small tile of plain towers, 2 m square.", 46, 2.1, 6),
+    "city": ("In JSON give one of size, height, traffic, people, wet, snow or square. Without them it is a small tile of plain towers, 2 m square.", 46, 2.1, 6),
     "sparks": ("Looping 1 s fountain from position toward +Z, about .5 m high. Give it emission.", 1.4, .38, .25),
     "mug": ("Hollow cup, base at position, .16 m high, radius .048 m, handle at +X.", .35, .18, .08),
     "carrier": ("Hollow bowl, base at position, .16 m high, radius .15 m, handles at ±X.", .55, .28, .07),
@@ -196,7 +197,7 @@ SIZES = {
     "reeds": ("Grass rooted on a 1 m square in XY, .16 to .65 m tall. Bends with wind.", 1.4, .45, .29),
     "dust": ("Drifting specks in a 1 m cube rising from position. Wind moves them in XY.", 1.7, .55, .45),
     "smoke": ("Soft plume rising about 1 m along Z, blown by XY wind.", 2.2, .67, .55),
-    "person": ("", 3.6, 1.2, .87), "text": ("", 4, .54, .3), "picture": ("", 2.6, 1, .95),
+    "crowd": ("", 7, 1.6, 1), "person": ("", 3.6, 1.2, .87), "text": ("", 4, .54, .3), "picture": ("", 2.6, 1, .95),
     "figure": ("Height from the picture import, front toward -Y. The fox is .9 m tall.", 2, .6, .44),
     "sculpture": ("Parts in cm, placed in metres. The traveler stands facing -Y.", 3.8, 1.15, .9),
     "model": ("Size and front come from the import. First run ./run.sh agent bring robot.glb and use its name.", 4, 1.4, .85),
@@ -244,6 +245,10 @@ def recipe(name):
         extra = "s.light((-.6, .7, .04), 1, ambient=.12, horizon=(.05, .07, .16), zenith=(.01, .015, .05))"
         scene["light"] = dict(direction=[-.6,.7,.04],power=1,ambient=.12,horizon=[.05,.07,.16],zenith=[.01,.015,.05])
     if kind == "ring": material.update(color="#d8a24a", metallic=.9)
+    if kind == "crowd":
+        item.pop("material")
+        item.update(count=24,area=[[-3,-2],[3,2]],do=["cheer","clap"])
+        out["fields"].update(material=None,count=40)
     if kind == "person": material.update(color="#286776")
     if kind == "text": material.update(color="#ffd9a0", metallic=1, roughness=.25)
     if kind in ("mug","carrier","bottle","key"):
@@ -281,7 +286,7 @@ def recipe(name):
     if name=="fly": extra = extra[:-1]+', name="hero")'
     camera = "" if name in ("camera","orbit","fly") else f"s.camera({eye}, {target}, {scene['camera']['fov']})"
     light = "" if name=="light" else "s.light()"
-    grounded = kind in ("mug","carrier","bottle","key","box","cylinder","person","sculpture","figure","reeds","text")
+    grounded = kind in ("mug","carrier","bottle","key","box","cylinder","person","crowd","sculpture","figure","reeds","text")
     wet = name=="water" or kind=="terrain"
     if grounded or name=="floor" or wet:
         scene["objects"]["base"] = dict(shape="box",material="base",position=[0,0,-.05],scale=[120,120,.05],casts_shadow=not wet)

@@ -151,7 +151,7 @@ def lay(data, apart=()):
         patch = patch or {}
         if source is None or patch.keys() & {"build","break"}:
             source = key
-        if "except" in item and "copies" not in item:
+        if "except" in item and "copies" not in item and item.get("shape")!="crowd":
             raise problem(where+".except", "This speaks of single copies. Give the object copies first")
         if "copies" in item:
             R, T, names = spread(item["copies"], item.get("position", (0, 0, 0)), where+".copies")
@@ -393,6 +393,9 @@ def tracks(data, where):
 
 def went(shot, name, item, t, turn, posed):
     """How far a character has gone by itself, in metres from where it stands."""
+    if item["shape"] == "crowd":
+        crowd = shot.crowds[name]
+        return crowd.places(t)[0][crowd.present].mean(0)
     if item["shape"] == "person":
         from .locomotion import travelled
         opts = item.get("person", {})

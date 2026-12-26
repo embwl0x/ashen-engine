@@ -18,7 +18,7 @@ from .sculpt import rotate, triangle_count
 from .swarm import Swarm
 from .view import Camera
 
-OWN = {"person": "person", "figure": "bring", "sculpture": "sculpt", "model": "model", "place": "place", "text": "text", "picture": "picture", "city": "city"}      # shapes with a call of their own
+OWN = {"crowd":"crowd", "person": "person", "figure": "bring", "sculpture": "sculpt", "model": "model", "place": "place", "text": "text", "picture": "picture", "city": "city"}      # shapes with a call of their own
 CORE = Path(__file__).resolve().parents[1] / "metal/Core.metal"
 
 
@@ -422,9 +422,34 @@ class Stage:
         """A level square centred on X=Y=0, size metres across, top at z. Takes the finish of s.add."""
         return self.add("box", color, (0,0,z-.05), (size,size,.05), name=name, **look)
 
-    def city(self, pos=(0,0,0), size=720, height=190, *, seed=0, traffic=1, wet=False, snow=False, square=False, name=None, tag=0):
+    def crowd(self, count=None, *, area=None, path=None, width=3.6, places=None, do=None,
+              toward=None, cast=None, seed=0, except_=None, name="crowd", shadow=True, tag=0):
+        """Space adults in an XY rectangle, stream both ways along path points within width, or give places [x,y,z,heading].
+        Repeat the first point to close a path. Mix walk (default on paths), run, idle (elsewhere), talk, cheer, clap,
+        dance, wave and sit in do. Face a point or name with toward. Cast takes person settings or sculpture and model names.
+        Change one with except_={2: {"do":"wave"}, 5:False} (except in JSON). Focus on crowd.2."""
+        import json
+        from .crowd import company
+        options = dict(count=count,area=area,path=path,width=width,places=places,do=do,toward=toward,cast=cast,seed=seed)
+        options["except"] = except_
+        item = json.dumps({k:v for k,v in options.items() if v is not None},default=lambda x:x.tolist())
+        crowd = company(item,name)
+        def target(key):
+            from .schema import Problem
+            for k,one in zip(self.meshes,self.scene.objects):
+                if k==key: return one.position
+            raise Problem("toward",f"Add {key} before the crowd")
+        parts = crowd.draw(self.t,name,self.view.eye,np.eye(3)[None],np.zeros((1,3)),target,shadow,tag)
+        for i,part in enumerate(parts):
+            key = part.known_as if i else name
+            if key in self.meshes: raise ValueError(f"Duplicate object name {key}")
+            self.meshes[key] = part.mesh
+            self.scene.objects.append(part)
+        return parts[0]
+
+    def city(self, pos=(0,0,0), size=720, height=190, *, seed=0, traffic=1, people=1, wet=False, snow=False, square=False, name=None, tag=0):
         """A city in metres from pos. Streets run along x=0 and y=0. Look from (0,-46,2.1) to (0,0,6).
-        Size spans 144 to 1000, height 12 to 500. Seed changes the streetscape. Traffic runs from 0 to 2.
+        Size spans 144 to 1000, height 12 to 500. Seed changes the streetscape. People and traffic run from 0 to 2.
         A low or dim sun lights the rooms and shops. Wet streets reflect them. Snow leaves the trees bare and settles on their branches.
         With square=True (size at least 196) build on the middle block at z=.16. Streets run half a block
         either side. At size 720 look down x=39.11 from (39.11,-90,3) to (39.11,0,9)."""
@@ -432,6 +457,8 @@ class Stage:
         mesh = city(size,height,seed,traffic,wet,snow,square)
         host = self.add(mesh,pos=pos,name=name,tag=tag)
         first = len(self.scene.objects)
+        from .crowd import pavement
+        host.people = pavement(people,seed,self.view.eye)
         drive(self.scene,host,self.t,next(reversed(self.meshes)))
         # Keep names in draw order so a camera can focus on what comes after the city.
         for part in self.scene.objects[first:]:

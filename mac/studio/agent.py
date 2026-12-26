@@ -35,7 +35,7 @@ REVISION = r"^[a-f0-9]{20}$"
 SECOND = r"^(\d+(\.\d*)?|\.\d+)$"
 TIMED = ("cuts", "speech", "pushes")                # lists of {"at": second}
 LIMIT = 1 << 20
-BUILTINS = ("start","halo","person","arrival","pickup","windwalk","dialogue","keyfall","shallows","glass","reverse","daybreak","flight","beacon","metropolis")
+BUILTINS = ("start","halo","person","crowd","arrival","pickup","windwalk","dialogue","keyfall","shallows","glass","reverse","daybreak","flight","beacon","metropolis")
 SECTIONS = {"person":PERSON, "scene":SCENE,
             "camera":SCENE["properties"]["camera"], "light":SCENE["properties"]["light"],
             "lamp":SCENE["properties"]["lamps"]["additionalProperties"],
@@ -111,12 +111,13 @@ GUIDE = {
     "connect": "No plugin required. Run ./run.sh agent describe for actions, describe preview for its schema. Pipe one JSON object to ./run.sh agent call, e.g. {\"action\":\"preview\",\"scene\":\"start\"}.",
     "loop": "capabilities, preview, patch by revision, board, render. Pass quality on each call. File paths are local. read returns editable JSON.",
     "units": "Metres, Z up. XYZ rotation in degrees. Vertical FOV. Seconds. Linear RGB light, hex materials.",
-    "shapes": "Unit radius sphere/ring, unit box/cylinder based at Z=0, terrain, city, sparks, person, mug, carrier, key, bottle, pool, spray, reeds, smoke, dust. Shape model draws a model file brought in with bring. Shape place draws a picture turned into a place. Shape text stands solid letters in any font, shape picture shows a PNG or JPEG as a print or a screen. Use agent describe object city, object text and object picture.",
+    "shapes": "Unit radius sphere/ring, unit box/cylinder based at Z=0, terrain, city, sparks, person, crowd, mug, carrier, key, bottle, pool, spray, reeds, smoke, dust. Shape model draws a model file brought in with bring. Shape place draws a picture turned into a place. Shape text stands solid letters in any font, shape picture shows a PNG or JPEG as a print or a screen. Use agent describe object city, object text and object picture.",
     "model": "To use a model made elsewhere run bring with its .glb, .gltf, .fbx, .obj, .stl or .ply file. It finds the pictures and answers with the clips it can play. In a scene use shape model with model and clip. See MODELS.md.",
     "picture": "To bring a drawing or photo to life use bring with its path, look at the sheet, then follow next until ready is true. A whole scene becomes a place to fly through, try bring citadel. One figure on a plain backdrop becomes a figure that walks, try bring fox. In a scene use shape place, or shape figure with do. See PICTURES.md.",
     "sculpture": "To make a person, a creature or any object from scratch use sculpt with a name, and start person for a woman, start man for a man, or start traveler for one in a jacket and boots. Look at the sheet, send set until it looks right. To make it look like a picture send set {\"match\": {\"face\": {\"picture\": \"face.jpg\"}}}, or body with a picture of the whole figure, and follow do. Try sculpt dragon. In a scene use shape sculpture. See SCULPTING.md.",
     "export": "To open something from here in Blender, a game engine, a web page or on an iPhone use export with its name and format glb or usdz. It takes colors, bones and moves along and says what stays. See MODELS.md.",
     "grasp": "Try pickup. Animate the prop and set person.grasp with prop, start, end and left or right handle coordinates. Inspect framing.hero.grasps during the hold for held and error_m.",
+    "crowd": "Try crowd for 400 walkers. Space people in area, along a path or at places. Look at crowd.12. See describe crowd.",
     "person": "Try arrival for a walk, turn, sit and stand. Validate routes for duration and end pose. Render with footsteps=true for contact sounds. Inspect person for gait, soles and fingertips. Try left_fingers and left_palm, frame hero.left_hand. Use agent describe person for ranges. See CHARACTERS.md.",
     "example": {"tool":"ashen_preview","arguments":{"scene":"halo","quality":"cinema","at":1.5}},
     "animate": {"tracks": {"camera.eye": [[0,[1,-8,3]], [4,[-2,-5,1]]]}},
@@ -421,6 +422,9 @@ def act(action, params, script=None, *, local=False, film=None, backend=None, wa
             return {**info, **told}
         if action == "inspect":
             scene,camera = shot.frame(at)
+            if shot.crowds or shot.cities:
+                from .sculpt import triangle_count
+                info["triangles"] = sum(triangle_count(o.mesh)*getattr(o,"count",1) for o in scene.objects)
             if flight := shot.flights.get(shot.interval(at)[0]):
                 info["flight"] = flight.inspect(at,camera)
             return {**info,"view":shot.interval(at)[0],"focus_m":scene.focus_m,
@@ -621,6 +625,11 @@ def answer(text, *, backend=None):
     name, *rest = text.replace(" ",".").split(".") if len(words) in (1,2) else [""]
     if not rest and name not in SECTIONS and name not in ACTIONS and name in (*SHAPES,*methods()):
         return recipe(name)
+    if name=="crowd" and rest:
+        from .schema import ACTS,CHANGE
+        if rest[0] in ("do","except"):
+            return {"path":"objects.ID."+rest[0],"schema":ACTS if rest[0]=="do" else CHANGE}
+        name = "object"
     if name in ("render","score","sound") and len(rest)==1 and rest[0] in SOUND_FLAGS:
         return SOUND_FLAGS[rest[0]]
     if name in ("object","shape") and len(rest)==1:

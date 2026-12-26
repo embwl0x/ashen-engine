@@ -639,6 +639,7 @@ class Person:
             frames = {key:facing@frame for key,frame in frames.items()}
         p += origin
         mesh = Figure(p*height,n,surface,corners)
+        if get("_crowd"): mesh.panels = np.repeat(np.arange(len(s.parts)), [len(q[0]) for q in s.parts])
         mesh.joints = {name:(point+origin)*height for name, point in joints.items()}
         mesh.frames = frames
         mesh.contacts = contacts

@@ -86,6 +86,7 @@ def validate(value, spec, path="$"):
             raise Problem(path, f"Expected {spec['minProperties']} to {spec['maxProperties']} entries")
         props = spec.get("properties", {})
         needs = [one["required"] for one in spec.get("oneOf", [spec]) if "required" in one]
+        if props is OBJECT and value.get("shape")=="crowd": needs = [["shape"]]
         for k in next((n for n in needs if n and n[0] in value), needs[-1] if needs else []):
             if k not in value:
                 raise Problem(path + "." + k, "Missing required field")
@@ -186,9 +187,9 @@ PERSON_DEFAULTS = dict(motion="idle", tempo=1, phase=0, in_place=False, height=1
 for field, spec in PERSON["properties"].items():
     if field in PERSON_DEFAULTS or spec["type"] == "number" and field not in ("blink","left_grip","right_grip"):
         PERSON["properties"][field] = dict(spec, default=PERSON_DEFAULTS.get(field, 0))
-SHAPES = ("sphere", "ring", "box", "cylinder", "terrain", "city", "sparks", "person", "mug", "carrier", "bottle", "figure", "sculpture", "model", "place", "text", "picture", *dynamics.SHAPES)
+SHAPES = ("sphere", "ring", "box", "cylinder", "terrain", "city", "sparks", "person", "crowd", "mug", "carrier", "bottle", "figure", "sculpture", "model", "place", "text", "picture", *dynamics.SHAPES)
 MOVES = ("idle", "walk", "run", "turn", "wave", "cheer", "point", "bow", "look", "nod", "hop", "dance", "sway", "flap", "fly")
-MOVE = {"anyOf":[choice(*MOVES), record({"move":choice(*MOVES), "from":number(0,60), "to":number(0,60), "by":{**number(-1080,1080),"description":"For turn: degrees, counterclockwise from above."}}, "move")]}
+MOVE = {"description":"Choose a move or give its name with from and to.", "anyOf":[choice(*MOVES), record({"move":choice(*MOVES), "from":number(0,60), "to":number(0,60), "by":{**number(-1080,1080),"description":"For turn: degrees, counterclockwise from above."}}, "move")]}
 WAY = array(number(-1,1),3,3)
 PUT = record({"at":{**array(number(-1000,1000),3,3),"description":"Where the hand (the root of its fingers) or the foot (the floor under its ankle) goes, in centimetres."},
               "fingers":{**WAY,"description":"The way the hand points."}, "palm":{**WAY,"description":"The way the palm faces."}, "elbow":{**WAY,"description":"The way the elbow goes."},
@@ -225,7 +226,21 @@ WAY = record({**WAY, "step": {**XYZ,"description":"Metres [x, y, z] it moves on 
               "along": {**WAY["along"],"description":"Points it passes at an even pace, from where it is to the last one. An object turns its front, -y, to the way ahead."},
               "around": {"anyOf":[XYZ,{"type":"string"}],"description":"Go round the upright line through a point, or round an object by name while it moves, such as hero or hero.head."},
               "follow": {"type":"string","description":"Go wherever this object goes, at the distance there was at the key before. Also a part of somebody, such as hero.head."}})
+ACT = choice("walk","run","idle","talk","cheer","clap","dance","wave","sit")
+ACTS = {"anyOf":[ACT,array(ACT,1,32)],"description":"One crowd action or a list to mix."}
+ACTOR = {"anyOf":[{"type":"string","pattern":r"^[a-z0-9][a-z0-9_-]{0,39}$"},
+                   record({**{k:v for k,v in PERSON["properties"].items() if k not in ("ground","grasp","pushes","speech","motion","route","in_place","incline","phase")},
+                           "color":MATERIAL["color"],"seed":SEED})],"description":"Person settings or a sculpture or model name."}
+SPOT = array(number(-10000,10000),2,3)
+CROWD = {
+    "area": {**array(array(number(-10000,10000),2,2),2,2),"description":"Two opposite XY corners. People stand apart in this rectangle."},
+    "places": {**array(array(number(-10000,10000),2,4),1,10000),"description":"One [x,y,z,heading] per person. Z and heading in degrees default to zero."},
+    "path": {**array(SPOT,2,128),"description":"Walk both ways through XY or XYZ points. End on the first to go round."},
+    "toward": {"anyOf":[SPOT,{"type":"string"}],"description":"Face a point or named object."},
+    "cast": {**array(ACTOR,1,32),"description":"Person settings or names of sculptures and models. Omit for a mix of adults."}}
+CHANGE = record({"position":SPOT,"heading":number(-3600,3600),"do":ACT,"cast":ACTOR,"toward":CROWD["toward"]})
 CITY = {
+    "people": {**number(0,2),"description":"People on the pavement, from 0 to 2. Default 1."},
     "size": {**number(144,1000),"description":"Width of the city in metres. Default 720."},
     "height": {**number(12,500),"description":"Height of the skyline in metres. Default 190."},
     "traffic": {"anyOf":[number(0,2),{"type":"boolean"}],"description":"Moving cars and buses, from 0 for empty streets to 2 for rush hour. Default 1."},
@@ -234,10 +249,10 @@ CITY = {
     "square": {"type":"boolean","description":"Leave the middle block free. Use size 196 or more. Its pavement stands at z = 0.16."}}
 OBJECT = {**TRANSFORM, "material": {"type": "string", "pattern": ID},
           "copies": {"anyOf":[COPIES, array(COPIES,1,3)], "description":"Say a thing once and how it repeats: {\"count\": 7, \"step\": [0, 3.4, 0]} is a row, {\"count\": 12, \"around\": [0, 0, 0]} a ring, {\"count\": 40, \"along\": [[6, 0, 0], [6, 9, 0]]} a path. The first copy, 0, stands as written. A list repeats again what the one before made: a row of rows is a grid. Hundreds cost little."},
-          "except": {**mapping({"anyOf":[{"type":"object"},{"type":"boolean","enum":[False]}],"description":"Fields for this copy, or false to leave it out"},128,r"^\d+(\.\d+)*$"), "description":"What is different about single copies, by number from 0: {\"3\": {\"material\": \"red\"}, \"5\": false}. false leaves a copy out. In a list of copies the number is 2.0, the last way last. Write a copy as if it were the first one. Tracks move one copy as objects.NAME.3.position."},
+          "except": {**mapping({"anyOf":[{"type":"object"},{"type":"boolean","enum":[False]}],"description":"Fields for this copy, or false to leave it out"},128,r"^\d+(\.\d+)*$"), "description":"Override position, heading, do, cast or toward for one crowd member. For copies give object fields, by number from 0: {\"3\": {\"material\": \"red\"}, \"5\": false}. false leaves a copy out. In a list of copies the number is 2.0, the last way last. Write a copy as if it were the first one. Tracks move one copy as objects.NAME.3.position."},
           "objects": {**mapping({},128,minimum=1), "description":"A group: named objects that belong together, instead of shape and material. The position, rotation, scale and copies of the group hold for all of them. A part is called GROUP.PART, and GROUP.3.PART in one copy."},
           "shape": {**choice(*SHAPES), "description":"Use describe object NAME for size, axes, defaults and a shot in JSON and Python. A floor is a box with its top at zero."}, "casts_shadow": {"type": "boolean"},
-          "seed": SEED, "tube": number(.002, .99), "count": number(1, 4000, "integer"),
+          "seed": SEED, "tube": number(.002, .99), "count": {**number(1,10000,"integer"),"description":"Up to 10000 people in a crowd, 4000 for other shapes."}, **CROWD,
           "figure": {"type":"string", "pattern":r"^[a-z0-9][a-z0-9_-]{0,39}$", "description":"A figure brought in from a picture with ./run.sh agent bring PICTURE."},
           "sculpture": {"type":"string", "pattern":r"^[a-z0-9][a-z0-9_-]{0,39}$", "description":"A sculpture made with ./run.sh agent sculpt NAME. It keeps its own colours."},
           "model": {"type":"string", "pattern":r"^[a-z0-9][a-z0-9_-]{0,39}$", "description":"A model brought in from its file with ./run.sh agent bring FILE.glb. It keeps its own colours and pictures."},
@@ -246,7 +261,7 @@ OBJECT = {**TRANSFORM, "material": {"type": "string", "pattern": ID},
           "without": {**array({"type":"string"},1,24), "description":"Parts of a place to leave out."},
           "blinks": {**array(number(0,3600),0,200), "description":"Seconds at which eyes in a place close. Without it they blink by themselves."},
           "clip": CLIP, "shapes": {**mapping(number(-2,2),200,r"^.{1,80}$"),"description":"Face shapes of a model by name, 0 to 1."},
-          "do": {"anyOf":[*MOVE["anyOf"], array(MOVE, 1, 12)], "description":"What a figure or sculpture does: one move, or a list of moves with from and to in seconds. They add up."},
+          "do": {"anyOf":[*MOVE["anyOf"], array(MOVE, 1, 12), *ACTS["anyOf"]], "description":"For crowds mix actions by name. For a figure or sculpture: one move, or a list of moves with from and to in seconds. They add up."},
           "pose": {"anyOf":[POSE, array(record({"at":number(0,3600), "hold":{**number(0,3600),"description":"Seconds it stays before it goes on."}, "pose":POSE, "heading":{**number(-1080,1080),"description":"Degrees it has turned by then, counterclockwise from above. Its feet step round."}}, "at", "pose"), 1, 40)],
                    "description":"How a figure or sculpture holds itself, on top of what it does. A joint takes XYZ degrees: arm for its first joint, arm.1 for the next, arm.* to bend it evenly. An arm, a leg or the body can be put somewhere instead: left_arm {\"at\": [30, -30, 120], \"palm\": [0, 0, 1]} brings that hand there, in centimetres as the figure stands: x to the right in front view, y away, z up. A list goes from pose to pose, each reached `at` its second."},
           "life": {**UNIT, "description":"How much a figure or sculpture with bones breathes, blinks and shifts while it stands. 0 holds it still."},
@@ -259,16 +274,16 @@ OBJECT = {**TRANSFORM, "material": {"type": "string", "pattern": ID},
                              record({"cues":array(number(.001,60),1,128)},"cues")],
                     "description":"Land the pieces from the ground up. Give the last second, {from, to, beat} in seconds and beats per minute, or {cues: [0.5, 1, 1.5]} for exact landing times."},
           "person": PERSON, **dynamics.FIELDS(array,number,record,ID)}
-SCATTERED = ("sparks","city","reeds","dust","smoke","spray")
+SCATTERED = ("crowd","sparks","city","reeds","dust","smoke","spray")
 USED_BY = {"tube": ("ring",), "count": SCATTERED, "seed": ("terrain","person",*SCATTERED),
            "person": ("person",), "sculpture": ("sculpture",), "figure": ("figure",), "lit": ("figure",),
            "model": ("model",), "clip": ("model",), "shapes": ("model",), "pose": ("figure","sculpture","model"),
-           "do": ("figure","sculpture"), "life": ("figure","sculpture","place"), "depth": ("text","picture"),
+           "do": ("figure","sculpture","crowd"), "life": ("figure","sculpture","place"), "depth": ("text","picture"),
            **dict.fromkeys(("place","only","without","blinks"), ("place",)),
            **dict.fromkeys(LETTERING, ("text",)), **dict.fromkeys(PANEL, ("picture",)), **dict.fromkeys(CITY, ("city",)),
-           "size": ("text","city"), "height": ("picture","city"),
+           **dict.fromkeys(CROWD, ("crowd",)), "width": ("picture","crowd"), "size": ("text","city"), "height": ("picture","city"),
            "drop": dynamics.RIGID, "splashes": ("pool","spray")}
-thing = {**record(OBJECT), "oneOf": [{"required":["objects"]}, {"required":["shape","material"]}]}
+thing = {**record(OBJECT), "oneOf": [{"required":["objects"]}, {"required":["shape","material"]},{"required":["shape"], "properties":{"shape":choice("crowd")}, "not":{"required":["material"]}}]}
 SCENE = record({
     "version": choice("1"), "duration": number(.1, 60), "aspect": choice("wide", "portrait", "square"),
     "camera": record(CAMERA, "eye", "target"), "light": record(LIGHT),
@@ -361,6 +376,20 @@ def check_performance(opts, duration, path):
         raise Problem(path+".ground","Choose terrain without incline, stairs or in_place")
 
 
+def check_crowd(item,path):
+    if len({"area","path","places"} & item.keys()) > 1:
+        raise Problem(path,"Choose area, path or places")
+    count = item.get("count",len(item.get("places",())) or 40)
+    if "places" in item and len(item["places"]) != count:
+        raise Problem(path+".places","Give one place for each person or omit count")
+    if "do" in item: validate(item["do"],ACTS,path+".do")
+    change = item.get("except",{})
+    for k,v in change.items():
+        if not re.fullmatch(r"0|[1-9][0-9]{0,3}",k) or int(k)>=count: raise Problem(path+".except",f"Choose a number from 0 to {count-1}")
+        if v is not False: validate(v,CHANGE,path+".except."+k)
+    if sum(v is False for v in change.values())==count: raise Problem(path+".except","Leave someone in the crowd")
+
+
 def check(data, where=None, apart=()):
     """Check a scene and return it as it is drawn, with groups and copies laid out."""
     keys = data.get("tracks") if isinstance(data, dict) else None
@@ -379,7 +408,7 @@ def check(data, where=None, apart=()):
             raise Problem(f"$.cuts[{i}].view","Select camera or a named entry in views")
     if "camera" in data.get("views",{}):
         raise Problem("$.views.camera","The name camera refers to the primary camera. Choose another name.")
-    props = {k for k,v in data["objects"].items() if k not in laid and v["shape"] not in ("person","figure","sculpture","model","place","sparks","pool","spray","dust","smoke","reeds")}
+    props = {k for k,v in data["objects"].items() if k not in laid and v["shape"] not in ("crowd","person","figure","sculpture","model","place","sparks","pool","spray","dust","smoke","reeds")}
     for name, item in data["objects"].items():
         path = paths.get(name, "$.objects." + name)
         opts = item.get("person",{})
@@ -392,7 +421,11 @@ def check(data, where=None, apart=()):
         for shape, missing in (("place","Name the place. Bring one in with ./run.sh agent bring PICTURE --kind place"), ("text","Say what it reads"), ("picture","Give the path of a PNG or JPEG")):
             if item["shape"] == shape and shape not in item:
                 raise Problem(f"{path}.{shape}", missing)
-        if item["material"] not in data["materials"]:
+        if item["shape"]=="crowd":
+            check_crowd(item,path)
+        elif "count" in item:
+            validate(item["count"],number(1,4000,"integer"),path+".count")
+        if "material" in item and item["material"] not in data["materials"]:
             raise Problem(path + ".material", "Choose " + ", ".join(data["materials"]))
         if item["shape"]=="city":
             for k in CITY.keys() & item.keys():

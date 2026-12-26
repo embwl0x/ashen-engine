@@ -1,0 +1,412 @@
+"""One loop per costume and move. A group keeps its members, even through the shutter."""
+from copy import copy
+from functools import lru_cache
+from pathlib import Path
+import hashlib
+import json
+
+import numpy as np
+
+from . import clay, person, ways, portrait, movement, locomotion, anatomy
+from .schema import Problem
+from .sculpt import Figure, pigment, norm, FABRIC, HAIR, SKIN, LIP, LEATHER, EYE
+from .swarm import Swarm
+
+WARDROBE = [dict(seed=8, jaw=.72, shoulders=1.09, build=1.08, waist=1.08, muscle=.58),
+            dict(seed=1, jaw=-.7, cut="bun", tailored=True, build=.9, hips=1.08, shoulders=.91, waist=.87),
+            dict(seed=22, jaw=.45, cut="swept", tailored=True, load_kg=4, build=1.02),
+            dict(seed=4, jaw=-.48, shoulders=.94, hips=1.04, waist=.94, coat=.85, locks=.8, tailored=True),
+            dict(seed=16, jaw=.84, cut="none", build=1.14, waist=1.19, shoulders=1.03, tailored=True),
+            dict(seed=15, jaw=-.82, cut="swept", tailored=True, waist=.88, shoulders=.89, locks=.53)]
+COLOURS = ("263447 253835 333237 92765d 8e3e31 663245 c38332 a9a495 496277 2e5261 20232c 535540 d7cebc 273e55",
+           "37343a 252a36 403831 3c5269 252527 817266 262d33 434748",
+           "784332 af6945 e3a67b d28d63 f1ba94 613929 be8057",
+           "201a1a 342321 502f20 191517 46322a b78452 843f2a 706760")
+CODE = hashlib.sha1(b"".join(Path(f).read_bytes() for f in (__file__, *(m.__file__ for m in (person,clay,portrait,movement,locomotion,anatomy))))).hexdigest()
+
+
+def gesture(move, u, who):
+    a = u*2*np.pi
+    s, c = np.sin(a), np.cos(a)
+    q = dict(look=12*s, nod=3*c)
+    if move == "sit": q["route"] = [{"sit":.45*who.get("height",1.75)/1.75}]
+    if move == "talk": q.update(nod=6*np.sin(2*a), mouth=[.22+.2*np.sin(5*a),.1,0,0], twist=8*c)
+    if move == "dance": q.update(twist=19*s, look=-14*s, nod=9*np.sin(2*a), smile=.65)
+    if move in ("wave","cheer","clap"): q.update(smile=.75, nod=-7+4*c)
+    for side, arm in ((-1,"right"), (1,"left")):
+        if move == "cheer":
+            if side>0 and who["seed"]%3==1: continue
+            v = side*(.11+.08*s), -.19+.07*c, .32+.16*np.sin(a+side*(who["seed"]%5)*.45)
+            q[arm+"_grip"] = .8 if who["seed"]%2 == 0 else .1
+        elif move == "wave" and side < 0: v = -.21+.16*s,-.24,.33+.04*c
+        elif move == "dance": v = side*(.20+.11*c),-.28+.10*side*s,.02+.26*side*s
+        elif move == "talk" and side > 0: v = .06+.08*s,-.35-.07*c,-.23+.13*np.sin(2*a)
+        elif move == "clap":
+            v = side*(.03-.15*c),-.405,-.09+.035*s
+            q[arm+"_palm"] = [-26,0,-side*15]
+        else: continue
+        q[arm+"_wrist"] = v
+    return q
+
+
+def adult(who, move):
+    walking = move in ("walk","run")
+    period = locomotion.cycle_seconds(move, 1) if walking else dict(cheer=1.2,clap=.58,wave=.88,dance=1.46,talk=2.5).get(move,3.6)
+    model = person.Person(who, "#c0763a")
+    def pose(u):
+        # The limbs go round once. The slower breath and weight shift return to their start.
+        t = (2 if move=="sit" else 0)+.85*(1-np.cos(2*np.pi*u))
+        q = dict(phase=u-t/period, look=7*np.sin(2*np.pi*u+who["seed"])) if walking else gesture(move,u,who)
+        q.update(who, motion=move if walking else "idle", in_place=walking and bool(u), _crowd=not u, tempo=1)
+        return model.build(t,q)
+    return pose, period/who.get("tempo",1)
+
+
+def wardrobe(mesh):
+    """For a dyed part store the number of its colour and the shading in that colour."""
+    s = mesh.surface.copy()
+    rgb, k = s[:,:3], s[:,5].round()
+    shirt = ((k==FABRIC)&(rgb[:,0]>rgb[:,2])) | ((k==LEATHER)&(rgb[:,0]>.15))
+    # A highlight as wide as an eye at street distance would leave a white spot.
+    eye = k==EYE
+    rgb[eye] = np.where((np.linalg.norm(s[eye,3:5],axis=1)<1)[:,None],.028,.28)
+    s[eye,5] = -7
+    for i,(mask,base) in enumerate(((shirt,"#c0763a"), ((k==FABRIC)&~shirt,"#263046"),
+                                   ((k==SKIN)|(k==LIP),"#b97452"), (k==HAIR,"#34201b"))):
+        rgb[mask,1] = np.minimum(1.75,rgb[mask,0]/pigment(base)[0])
+        rgb[mask,0] = -i-1
+    rgb[k==LIP,1] *= .54
+    return s
+
+
+def reduction(f,dot):
+    """Keep small features in a near face. Cut each garment apart from what it touches."""
+    sample = copy(f)
+    if dot < .05 and hasattr(f,"joints"):
+        q = f.positions-f.joints["head"]
+        face = np.minimum.reduceat(q[:,2],np.r_[0,1+np.flatnonzero(np.diff(f.panels))])>-.14
+        sample.positions = f.positions+q*face[f.panels,None]*1.5
+    if dot < .05 and not hasattr(f,"joints"): dot *= .48
+    *_,c,own = clay.merged(sample,dot,f.panels)
+    # Tiny folds and strands can fall onto the same three corners.
+    tri = c.reshape(-1,3)
+    a,b,d = np.sort(tri.astype("i8"),axis=1).T
+    take = np.unique((a*len(own)+b)*len(own)+d,return_index=True)[1]
+    used,order = np.unique(tri[np.sort(take)].ravel(),return_inverse=True)
+    return order.astype("u4"),own[used]
+
+
+@lru_cache(maxsize=48)
+def loop(style, move, key):
+    """Thin the first pose. All later poses take exactly those vertices, in that order."""
+    folder = clay.held(hashlib.sha1((CODE+style+move+key).encode()).hexdigest()[:20])
+    try:
+        period,step = clay.read(folder/"gait.npy")
+        levels = [[clay.read(folder/f"{i}{k}.npy") for k in "pnsc"] for i in range(3)]
+    except (OSError,ValueError,EOFError):
+        who = json.loads(style)
+        if isinstance(who,str):
+            pose,period,step = imported(who,move)
+            first = pose(0)
+        else:
+            who = {"seed":0, **who}
+            pose,period = adult(who,move)
+            first = pose(0)
+            step = first.gait.get("travel_m",0)
+            first.surface = wardrobe(first)
+        levels, take = [], []
+        for dot in (.041,.096,.19):
+            c,own = reduction(first,dot)
+            levels.append([[],[],first.surface[own],c])
+            take.append(own)
+        # Interpolate the expensive poses once, including the two either side of the seam.
+        keys = 20 if step else 10
+        for j in range(keys):
+            f = pose(j/keys) if j else first
+            for (p,n,*_), own in zip(levels,take):
+                p.append(f.positions[own])
+                n.append(f.normals[own])
+        for level in levels:
+            for i in (0,1):
+                a = np.asarray(level[i])
+                count = min(120,max(24,6*round(period*10)))
+                x = np.arange(count)*keys/count
+                b = x.astype(int)
+                u = (x-b).astype("f4")[:,None,None]
+                h,j,k,l = (a[(b+d)%keys] for d in (-1,0,1,2))
+                level[i] = j+.5*u*(k-h+u*(2*h-5*j+4*k-l+u*(3*(j-k)+l-h)))
+        clay.keep(folder, {"gait":[period,step], **{f"{i}{k}":a for i,row in enumerate(levels) for k,a in zip("pnsc",row)}})
+    frames = []
+    for p,n,s,c in levels:
+        p.flags.writeable = n.flags.writeable = s.flags.writeable = c.flags.writeable = False
+        frames.append([Figure(a,b,s,c) for a,b in zip(p,n)])
+    return frames,float(period),float(step)
+
+
+def road(points, width, n, rng):
+    """Separate the two streams. Measure each lane along its own bends."""
+    line = ways.line(tuple(tuple(p)+((0,) if len(p)==2 else ()) for p in points),True)
+    if line is None: raise Problem("path","Give two different points")
+    p, distance, heading, closed = line
+    angle = np.radians(np.interp(distance,(distance[1:]+distance[:-1])/2,heading))
+    across = np.stack((np.cos(angle),np.sin(angle),angle*0),1)
+    lanes = max(2,min(n,round(width/.88)))
+    for k, ids in enumerate(np.array_split(rng.permutation(n),lanes)):
+        if not len(ids): continue
+        shift = width*((k+.5)/lanes-.5)
+        lane = p+across*shift
+        if closed: lane[-1] = lane[0]
+        d = np.r_[0,np.cumsum(np.linalg.norm(np.diff(lane,axis=0),axis=1))]
+        start = (np.arange(len(ids))+rng.uniform(.19,.81,len(ids)))*d[-1]/len(ids)
+        yield ids,lane,d,angle,start,1 if shift>0 else -1,closed
+
+
+def field(area,n,rng):
+    a,b = np.sort([p[:2] for p in area],axis=0)
+    span = b-a
+    cols = min(n,max(1,round(np.sqrt(n*span[0]/max(.1,span[1])))))
+    rows = int(np.ceil(n/cols))
+    gap = span/[cols,rows]
+    if min(gap)<.65:
+        cols = int(span[0]/.65)
+        if cols*int(span[1]/.65)<n: raise Problem("area",f"Leave more room for {n} people")
+        rows = int(np.ceil(n/cols))
+        gap = span/[cols,rows]
+    ij = rng.choice(cols*rows,n,replace=False)
+    xy = a+(np.stack((ij%cols,ij//cols),1)+.5)*gap+rng.uniform(-.5,.5,(n,2))*(gap-.65)
+    return np.column_stack((xy,np.zeros((n,2))))
+
+
+class Crowd:
+    def __init__(self, item, blocks=None):
+        rng = np.random.default_rng(item.get("seed",0))
+        n = self.count = item.get("count",len(item.get("places",())) or 40)
+        self.lanes, self.toward = [], {}
+        self.base = np.zeros((n,4))
+        if "path" in item:
+            self.lanes = list(road(item["path"],item.get("width",3.6),n,rng))
+        elif "places" in item:
+            for i,p in enumerate(item["places"]): self.base[i,:len(p)] = p
+        else:
+            self.base = field(item.get("area",[[-np.sqrt(n)/2]*2,[np.sqrt(n)/2]*2]),n,rng)
+            self.base[:,3] = rng.normal(0,13,n)
+        self.offset = 0
+        moves = rng.choice(np.atleast_1d(item.get("do","walk" if self.lanes else "idle")),n).astype(object)
+        if blocks is not None:
+            self.offset,talk = blocks
+            pairs = np.arange(len(talk))
+            self.base[pairs] = talk
+            self.lanes = [(i[i>=len(pairs)],p,d,a,start[i>=len(pairs)],sign,closed) for i,p,d,a,start,sign,closed in self.lanes]
+            moves[pairs] = "talk"
+        self.size = np.ones((n,3))
+        self.dyes = np.stack([rng.choice([int(v,16) for v in palette.split()],n) for palette in COLOURS],1)
+        cast = item.get("cast",WARDROBE)
+        looks, beats = rng.integers(len(cast),size=n), rng.integers(6,size=n)
+        self.speed, self.groups = np.zeros(n), []
+        groups, change = {}, item.get("except",{})
+        self.present = np.ones(n,bool)
+        sizes = rng.uniform(size=(n,2))
+        for i in range(n):
+            q = change.get(str(i),{})
+            if q is False:
+                self.present[i] = False
+                continue
+            if "position" in q: self.base[i,:len(q["position"])] = q["position"]
+            if "heading" in q: self.base[i,3] = q["heading"]
+            if (to:=q.get("toward",item.get("toward"))) is not None:
+                self.toward.setdefault(to if isinstance(to,str) else tuple(to),[]).append(i)
+            who, move = q.get("cast",cast[looks[i]]), q.get("do",moves[i])
+            if cast is WARDROBE and "cast" not in q:
+                height = (.94+.12*sizes[i,0])*(.965 if looks[i]%2 else 1.035)
+                self.size[i] = height*(.87+.27*sizes[i,1]),1 if move in ("walk","run") else height,height
+            if isinstance(who,dict):
+                who = who.copy()
+                for j,k in enumerate(("color","trousers","skin","hair")):
+                    if k in who: self.dyes[i,j] = int(who.pop(k)[1:],16)
+            key = json.dumps(who,sort_keys=True),move,beats[i]
+            groups.setdefault(key,[]).append(i)
+        keys = {}
+        for (style,move,beat),ids in sorted(groups.items()):
+            who = json.loads(style)
+            if isinstance(who,str) and style not in keys: keys[style] = source(who)
+            frames,period,step = loop(style,move,keys.get(style,""))
+            self.speed[ids] = step/period
+            self.groups.append((np.array(ids),frames,period,beat/6,isinstance(who,dict)))
+        self.fixed = [int(k) for k,v in change.items() if v and "position" in v]
+        self.headings = [int(k) for k,v in change.items() if v and "heading" in v]
+        self.straight = self.fixed if self.lanes else slice(None)
+        self.batches = None
+
+    def places(self,t):
+        at, heading = self.base[:,:3].copy(), self.base[:,3].copy()
+        lap = np.zeros(self.count,int)
+        for ids,p,d,a,start,sign,closed in self.lanes:
+            along = start+sign*t*self.speed[ids]
+            if not closed: lap[ids] = np.floor(along/d[-1]).astype(int)
+            u = along%d[-1]
+            at[ids] = np.stack([np.interp(u,d,v) for v in p.T],1)
+            heading[ids] = np.degrees(np.interp(u,d,a))+(180 if sign<0 else 0)
+        at += self.offset
+        at[self.fixed],lap[self.fixed] = self.base[self.fixed,:3],0
+        heading[self.headings] = self.base[self.headings,3]
+        return at,heading,lap
+
+    def draw(self,t,name,eye,R,T,target,shadow=True,tag=0,city=False):
+        at,h,lap = self.places(t)
+        start = at @ R.transpose(0,2,1)+T[:,None]
+        turn = R[:,None] @ ways.spin(h)
+        for to,ids in self.toward.items():
+            point = target(to) if isinstance(to,str) else to
+            dx,dy = np.subtract(point[:2],start[:,ids,:2]).transpose(2,0,1)
+            turn[:,ids] = ways.spin(np.degrees(np.arctan2(dx,-dy)))*np.linalg.norm(R,axis=1)[:,None,None,:]
+        start[:,self.straight] -= turn[:,:,:,1][:,self.straight]*(t*self.speed[self.straight,None])
+        start,turn = start.reshape(-1,3),turn.reshape(-1,3,3)
+        if self.batches is None:
+            # Pick once for the shot. A change of corners partway through an exposure breaks motion blur.
+            distance = np.linalg.norm(start-eye,axis=1)
+            level = np.searchsorted([8,27],distance)
+            self.batches = []
+            for ids,frames,period,phase,dye in self.groups:
+                own = (ids+self.count*np.arange(len(R))[:,None]).ravel()
+                for k,poses in enumerate(frames):
+                    pick = own[level[own]==k]
+                    if len(pick): self.batches.append((pick,poses,period,phase,dye))
+        out = []
+        for i,(pick,poses,period,phase,dye) in enumerate(self.batches):
+            x = (t/period+phase)*len(poses)
+            j,u = divmod(x,1)
+            mesh = poses[int(j)%len(poses)]
+            if u>1e-6:
+                b = poses[(int(j)+1)%len(poses)]
+                mesh = Figure(mesh.positions+u*(b.positions-mesh.positions),mesh.normals+u*(b.normals-mesh.normals),mesh.surface,mesh.corners)
+            own = pick%self.count
+            ids = pick+len(start)*lap[own] if self.lanes and not self.lanes[0][-1] else None
+            group = Swarm(mesh,start[pick],turn[pick],self.size[own],shadow=shadow,traced=False,ids=ids,tag=tag,data=self.dyes[own])
+            if dye: group.records[:,30] = -21
+            group.owner, group.known_as = name,f"{name}.batch{i}"
+            out.append(group)
+        if not city:
+            main = out[0]
+            feet = start.reshape(len(R),-1,3)
+            rise = turn[:,:,2].reshape(feet.shape)*self.size[None,:,2,None]
+            main.whole = np.concatenate((feet[:,self.present],(feet+1.8*rise)[:,self.present])).reshape(-1,3)
+            main.position = main.whole.mean(0)
+            foot, mid = feet.mean(0), (feet+.9*rise).mean(0)
+            main.joints = {str(i)+suffix:q[i] for i in np.flatnonzero(self.present) for suffix,q in ((".foot",foot),(".middle",mid))}
+        return out
+
+
+@lru_cache(maxsize=12)
+def company(options,name):
+    from .schema import OBJECT,validate,check_crowd
+    item = json.loads(options)
+    for k,v in item.items(): validate(v,OBJECT[k],"crowd."+k)
+    check_crowd(item,"crowd")
+    return Crowd(item)
+
+
+@lru_cache(maxsize=6)
+def streets(mesh,density,seed):
+    """Each set of four lamp posts gives one block. Stay between the trees and the shop fronts."""
+    posts = next(group for k,group in mesh.street if k=="posts")
+    centres = posts.records[::4,3:12:4]
+    pitch = round((mesh.size-16)/np.sqrt(len(centres)),5)
+    rng = np.random.default_rng(seed+58)
+    n = max(1,round(len(centres)*pitch*.39*density))
+    which = np.arange(n)%len(centres)
+    rng.shuffle(which)
+    offset = centres[which].copy()
+    offset[:,2] = .16
+    half = pitch*.5-11
+    # Round each corner without cutting through the shops.
+    side = [(x,half) for x in np.linspace(2-half,half-2,9)]
+    path = [tuple((ways.spin(a)[:2,:2] @ p).tolist()) for a in range(0,360,90) for p in side]
+    pairs = np.arange(2*min(n//6,round(len(centres)*density*.64)))
+    corners = rng.choice(len(centres)*4,len(pairs)//2,replace=False)
+    offset[pairs] = np.repeat(centres[corners//4],2,axis=0)
+    offset[pairs,2] = .16
+    angle = np.repeat(90*(corners%4),2)
+    spot = np.tile([[half+1.35,half,0],[half+.38,half+1.42,0]],(len(corners),1))
+    talk = np.column_stack((np.einsum("nij,nj->ni",ways.spin(angle),spot),angle+np.tile([215,35],len(corners))))
+    return Crowd(dict(count=n,path=path+[path[0]],width=1.85,seed=seed),(offset,talk))
+
+
+def pavement(density,seed,eye):
+    if not 0<=density<=2: raise Problem("people","Choose people from 0 to 2")
+    def draw(scene,host,t,name):
+        if density:
+            people = streets(host.mesh,density,seed)
+            scene.objects.extend(people.draw(t,name,eye,host.transform[None],np.asarray(host.position)[None],None,
+                                            host.casts_shadow,host.material.tag,True))
+    return draw
+
+
+def source(name):
+    from . import sculpture, models
+    if name in sculpture.names():
+        return sculpture.CODE+json.dumps(sculpture.read(name))
+    if name in models.names(): return str((models.folder(name)/"model.json").stat().st_mtime_ns)
+    raise Problem("cast",f"No sculpture or model called {name}")
+
+
+def imported(name,move):
+    """Bring the bends and the colours of a named character into the same loop as a person."""
+    from . import sculpture, models, bones, model
+    period, step, travel = 1.,0.,np.zeros(3)
+    if name in sculpture.names():
+        made = sculpture.load(name)
+        mover = made.bones.mover if made.bones else None
+        if move!="idle" and (not mover or move not in mover.able):
+            raise Problem("cast",f"{name} cannot {move}. Choose "+(", ".join(sorted(mover.able)) if mover else "idle"))
+        if move in ("walk","run"):
+            period, speed = (mover.round,mover.pace) if move=="walk" else (mover.quick_round,mover.dash)
+            step = period*speed
+            travel[1] = -step
+        elif move in ("wave","cheer"): period = 4*np.pi/7.5
+        def parts(t):
+            for f in made.at(t,move if mover else (),life=int(move=="idle"))[0].values():
+                f = f.seen(.011)
+                rest = getattr(f,"rest",f)
+                p,n,s = rest.positions,rest.normals,rest.surface.copy()
+                if hasattr(f,"bones"):
+                    p = bones.bent(p,f.bind,f.bones)
+                    n = np.einsum("nk,nkij,nj->ni",f.bind["weight"].astype("f4"),f.bones[f.bind["bone"],:3,:3],n)
+                s[:,3:] = [.65,0,0]
+                yield p,n,s,rest.corners
+    else:
+        made = models.load(name)
+        clip = next((c for c in made.clips if move in c.name.lower()),None)
+        if not clip and move!="idle": raise Problem("cast",f"Give {name} a {move} clip or use idle")
+        if clip: period = max(.1,clip.length)
+        if move in ("walk","run"):
+            # A clip can travel or walk on the spot. The lowest shoe moves back by the stride either way.
+            p = np.array([made.points(t,clip.name,most=5000) for t in np.linspace(0,period-.00001,25)])
+            travel = np.median(p[-1]-p[0],axis=0)
+            low = p[:-1,:,2]
+            planted = low<low.min(1,keepdims=True)+.025
+            step = max(0,24*np.median(np.diff(p[:,:,1],axis=0)[planted])-travel[1])
+        def parts(t):
+            from .export import still
+            for _,f,M in made.at(t,clip.name if clip else "none")[0]:
+                rest = still(f)
+                p,n = rest.positions,rest.normals
+                if getattr(f,"bones",None) is not None:
+                    p = model.bent(p,f.skin,f.bones)
+                    n = model.bent(n,f.skin,f.bones*np.array([1,1,1,0],"f4"))
+                w,paint = rest.wrap,rest.paint
+                ink = (w[:,2].copy().view("u1").reshape(-1,4)[:,:3]/255)**2.2*paint.numbers[:3]
+                if (pic:=paint.pictures[0]) is not None:
+                    x,y = (w[:,:2]%1*pic.shape[1::-1]).astype(int).T
+                    ink *= (pic[y,x,:3]/255)**2.2
+                yield p @ M[:3,:3].T+M[:3,3],n @ np.linalg.pinv(M[:3,:3]),np.column_stack((ink,np.tile([.65,0,0],(len(p),1)))),rest.corners
+
+    def pose(u):
+        rows = list(parts(period*u))
+        p,n,s = (np.concatenate(a).astype("f4") for a in list(zip(*rows))[:3])
+        p -= travel*u
+        sizes = [len(a) for a,*_ in rows]
+        c = np.concatenate([row[3].ravel()+i for i,row in zip(np.cumsum([0,*sizes]),rows)]).astype("u4")
+        mesh = Figure(p,norm(n),s,c)
+        mesh.panels = np.repeat(np.arange(len(rows)),sizes)
+        return mesh
+    return pose,period,step

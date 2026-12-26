@@ -521,6 +521,7 @@ def drive(scene,host,t,name):
             part.low,part.high = (at-part.reach[:,None]).min(0),(at+part.reach[:,None]).max(0)
         part.owner,part.known_as,part.casts_shadow = name,f"{name}.{label}",host.casts_shadow
         scene.objects.append(part)
+    host.people(scene,host,t,name)
     loop = mesh.size-16
     for car,east,way,fixed,start,paint,turn in mesh.lanes:
         travel = start+way*t*10.5
