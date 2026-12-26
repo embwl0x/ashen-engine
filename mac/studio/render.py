@@ -1,6 +1,7 @@
 """Preview and stream the same camera samples through the selected renderer."""
 from contextlib import redirect_stdout, suppress
 from copy import copy
+from itertools import combinations
 import sys
 import json
 import os
@@ -56,7 +57,7 @@ def cast(poses):
     if any(list(one) != list(lists[0]) for one in lists):
         if len({sum(isinstance(k, int) for k in one) for one in lists}) > 1:
             return poses                                                    # nobody can tell which one is new
-        for before, after in zip(lists, lists[1:]):
+        for before, after in combinations(lists, 2):
             if before.keys()-after.keys() and after.keys()-before.keys():
                 raise ValueError("named objects replace one another")         # holding both would draw them on top of each other
         order = list(lists[0])
@@ -253,7 +254,7 @@ class Drawing:
         lo,hi = 0.,self.duration
         if shot.data.get("cuts"):
             _,lo,hi = shot.interval(t)
-        if self.running and interval and (total>1 if self.draft else 1<total<9):   # with more samples, two poses of its own make a frame
+        if self.running and interval and (total>1 if self.draft else 2<total<9):   # with more samples, two poses of its own make a frame
             if self.alone:
                 self.alone -= 1
             else:
@@ -305,9 +306,10 @@ class Drawing:
 
     def follow(self, t, lo, hi, interval):
         """A frame of a film that runs, with its motion blur, for one new pose. The poses stand halfway between the frames
-        and each serves the frame before it and the one after. Where three in a row are not on a line, a draft takes three of
-        its own, and blends between them or, where something hops or spins fast, shows each for a third of the time. A film
-        that is to keep gets nothing from here then, and takes the poses it needs."""
+        and each serves the frame before it and the one after. A film that is to keep also looks at the middle of the frame,
+        so nothing quick slips by, and where that is a pixel off the line it takes the poses it needs. Where three poses in a
+        row are not on a line, a draft takes three of its own, and blends between them or, where something hops or spins
+        fast, shows each for a third of the time."""
         step, total, high = 1/self.plan["fps"], self.plan["subframes"], self.size[1]
         times = lambda *q: [min(hi, max(lo, t+k)) for k in q]
 
@@ -315,11 +317,12 @@ class Drawing:
             with suppress(ValueError):                           # something came, went or changed its shape
                 poses = cast(poses)
                 return None if bend(*poses, .5, height) else poses
-        near = times(-1.5*step, -.5*step, .5*step)
+        near = times(-1.5*step if self.draft else 0, -.5*step, .5*step)
         self.passed = {round(k, 6): self.passed.get(round(k, 6)) or self.pose_at(k) for k in near}
         near = [self.passed[round(k, 6)] for k in near]
         there = [[getattr(o, "known_as", None) for o in scene.objects] for scene, _ in near]
-        if there[0] == there[1] == there[2] and straight(near, high/(12 if self.draft else 4)):      # over twice the time a curve strays four times as far, so this is off by a pixel at most, or three in a draft
+        # The oldest pose tells how the motion bends. Over twice the time a curve strays four times as far, so a draft is off by three pixels at most.
+        if there[0] == there[1] == there[2] and (straight(near, high/12) if self.draft else straight([near[1], near[0], near[2]], high)):
             ends, within = cast(near[1:]), min(1, interval/step)              # without the oldest, which may hold what is gone by now
         elif not self.draft:
             return None
@@ -327,7 +330,7 @@ class Drawing:
             near = [self.pose_at(k) for k in times(-interval/2, 0, interval/2)]
             line, within = straight(near, high/3), 1
             ends = line and line[::2]
-        self.words = getattr(near[1][0], "titles", ())
+        self.words = getattr(near[1 if self.draft else 0][0], "titles", ())
         if ends:
             return self.renderer.sweep(*ends, t, within=within)
         return self.renderer.submit((near[3*i//total] for i in range(total)), t)

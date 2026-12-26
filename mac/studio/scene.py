@@ -10,7 +10,7 @@ import numpy as np
 from ashen_core import Scene, Sun, Material
 from ashen_core.scene import Instance
 from .focus import PARTS, Attention, lacks, part, point, sharp, split
-from .schema import check, Problem
+from .schema import check, CITY, Problem
 from .world import geometry, settle, Sparks
 from . import dynamics, ways
 from .pictures import MOVIES
@@ -256,9 +256,8 @@ class Shot:
                 except ValueError as e:
                     raise Problem(f"$.objects.{key}", str(e)) from None
                 self.triangles += triangle_count(mesh)
-            elif item["shape"]=="city" and "count" not in item and "scale" not in item and f"objects.{key}.scale" not in data.get("tracks",{}):
+            elif item["shape"]=="city" and CITY.keys() & item.keys():
                 from .urban import city
-                from .schema import CITY
                 try:
                     mesh = self.meshes[key] = city(**{k:item[k] for k in ("seed",*CITY) if k in item})
                 except ValueError as e:
@@ -699,6 +698,8 @@ def reframe(shot, subject, time, occupancy, aspect):
     data.pop("cuts",None)
     data.pop("views",None)
     data["tracks"] = {k:v for k,v in data.get("tracks",{}).items() if not k.startswith(("views.","camera."))}
+    if lens.pop("fly", None):
+        lens["roll"] = camera.roll
     data["camera"] = dict(lens, eye=eye.round(6).tolist(), target=centre.round(6).tolist(), fov=lens.get("fov",45))
     if lens.get("focus") and not isinstance(lens["focus"], str):
         del data["camera"]["focus"]                         # metres from the old eye no longer reach the subject

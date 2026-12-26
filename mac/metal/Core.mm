@@ -1037,8 +1037,7 @@ struct CoreRenderer {
         objects = reserve(total*sizeof(Object));
         if (closing)
             for (NSUInteger i = 0; i < count; ++i)
-                if (closingOrder[i] != order[i] || std::memcmp(pose[i].place, pose[count + i].place, 12*sizeof(float)) ||
-                    pose[i].turn[7] != pose[count + i].turn[7])
+                if (closingOrder[i] != order[i] || std::memcmp(&pose[i], &pose[count + i], recordFloats*sizeof(float)))
                     pose[i].later = objects.data.gpuAddress + (count + i)*sizeof(Object);
         std::memcpy(objects.data.contents, pose.data(), total*sizeof(Object));
         // Keep the draw order. It settles ties between coplanar surfaces.

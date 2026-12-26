@@ -398,7 +398,7 @@ def check(data, where=None, apart=()):
             for k in CITY.keys() & item.keys():
                 validate(item[k],CITY[k],path+"."+k)
             if CITY.keys() & item.keys() and ("count" in item or "scale" in item or f"objects.{name}.scale" in data.get("tracks",{})):
-                raise Problem(path, "Use size and height for a city. Leave out count and scale, which make a tile")
+                raise Problem(path, "Use size and height for a city. Leave out count and scale, which belong to the small tile")
         for key, shapes in USED_BY.items():
             if key in item and item["shape"] not in shapes:
                 raise Problem(path + "." + key, "Only used by " + ", ".join(shapes))

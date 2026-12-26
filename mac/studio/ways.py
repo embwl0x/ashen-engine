@@ -234,8 +234,9 @@ def alone(flat, key, item):
     if not chain:
         return
     person = item.get("person", {})
+    from .schema import CITY
     for field, word in ((f, w) for f, w in (("drop", "drop" in item), ("splashes", "splashes" in item), ("place", item["shape"] == "place"),
-                                          ("city", item["shape"]=="city" and not {"scale","count"} & item.keys()),
+                                          ("city", item["shape"]=="city" and bool(CITY.keys() & item.keys())),
                                           ("person.ground", "ground" in person), ("person.grasp", "grasp" in person)) if w):
         raise problem(f"{where}.{field}", "Put this in an object of its own, outside of groups and copies")
     from .dynamics import SHAPES

@@ -252,7 +252,7 @@ Put `{"shape":"city","material":"stone","seed":4,"wet":true}` in objects, or wri
 
 Two avenues cross at the origin. Look from `[0,-90,3]` to `[0,0,7]`. The city is 720 metres across (`size`), with a skyline up to about 190 metres (`height`). Set `traffic` from 0 to 2. A low or dim sun switches on the lights. On Metal, `wet` reflects the street and `snow` leaves tracks in it. Film shows the rooms and cars in the wet road too. The city uses the default fog more sparingly and takes the mirror plane at street level if it is free.
 
-Set `square` to true to leave the middle block free at z = 0.16. Use size 196 or more. Give the city its own object outside groups. Leave out `scale` and `count`, which select the two-metre tile. See `agent describe object city` or `agent describe s.city`.
+Set `square` to true to leave the middle block free at z = 0.16. Use size 196 or more. Give the city its own object outside groups. In JSON one of `size`, `height`, `traffic`, `wet`, `snow` or `square` asks for this city. A plain `{"shape":"city"}`, also with `scale` and `count`, stays the two-metre tile of towers it always was. See `agent describe object city` or `agent describe s.city`.
 
 ### Letters and pictures
 

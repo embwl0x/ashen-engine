@@ -185,7 +185,7 @@ SIZES = {
     "box": ("1 m cube, position at base centre. Scale is width X, depth Y, height Z.", 2.6, 1.3, .5),
     "cylinder": ("Upright drum, diameter and height 1 m, position at base centre.", 2.4, 1.3, .5),
     "terrain": ("2 m square, valley along Y at Z=0. Ridges rise toward X=±1. Look along +Y from inside the tile. Start with Z scale below half the X scale for an open sky.", 13, .62, 2.65),
-    "city": ("With count or scale it is the small tile of plain towers, 2 m square, for a model or a far skyline.", 90, 3, 9),
+    "city": ("In JSON give one of size, height, traffic, wet, snow or square. Without them it is a small tile of plain towers, 2 m square.", 90, 3, 9),
     "sparks": ("Looping 1 s fountain from position toward +Z, about .5 m high. Give it emission.", 1.4, .38, .25),
     "mug": ("Hollow cup, base at position, .16 m high, radius .048 m, handle at +X.", .35, .18, .08),
     "carrier": ("Hollow bowl, base at position, .16 m high, radius .15 m, handles at ±X.", .55, .28, .07),
@@ -266,6 +266,9 @@ def recipe(name):
         scene["camera"] = dict(eye=eye,target=target,fov=40)
         item.update(position=[0,0,1],scale=[.5]*3)
         material.update(color="#d8a24a",roughness=.2,metallic=1)
+        if name=="fly":
+            scene["objects"] = dict(hero=scene["objects"].pop("subject"))
+            scene["camera"] = dict(eye=(-8,-9,3),target=target,fov=45,fly=dict(to=(6,3,2),subject="hero",via=[(-2,-6,2)],at=[1.5]))
         if name not in ("mesh","add","swarm"): extra = EXAMPLES["add"]
         if name=="lamp": scene["lamps"] = dict(key=dict(position=[1,-1,2.4],color="#ffb070",power=12,aim=target,spread=50,show=True))
         if name=="light": scene["light"] = dict(direction=[.6,-.5,.6],power=2.4,color=[1,.9,.78],ambient=.4,horizon=[.8,.6,.5],zenith=[.15,.25,.5],stars=.3)
@@ -275,7 +278,8 @@ def recipe(name):
         if name=="title": item.update(shape="text",text="Chapter one")
         if name in ("title","mesh","swarm"):
             out["alternative"] = "Python only. JSON shows "+{"title":"solid letters","mesh":"a stock shape","swarm":"a row with copies"}[name]+"."
-    camera = "" if name in ("camera","orbit") else f"s.camera({eye}, {target}, {scene['camera']['fov']})"
+    if name=="fly": extra = extra[:-1]+', name="hero")'
+    camera = "" if name in ("camera","orbit","fly") else f"s.camera({eye}, {target}, {scene['camera']['fov']})"
     light = "" if name=="light" else "s.light()"
     grounded = kind in ("mug","carrier","bottle","key","box","cylinder","person","sculpture","figure","reeds","text")
     wet = name=="water" or kind=="terrain"
