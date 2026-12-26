@@ -2850,7 +2850,8 @@ inline float3 living(CoreVaryings in, float3 n, float3 v, float3 p, thread float
     for (int k=0; k<looks; ++k) {
         float4 dice = lampDice(in.position.xy,k,looks,view);
 #if ASHEN_RT
-        Arrival a = arriving(p,n,.45f,dice,view,sceneAS,mesh);
+        // A traced shadow starts above the hairs around it, or every one of them speckles the next.
+        Arrival a = arriving(p+n*min(L,.015f),n,.45f,dice,view,sceneAS,mesh);
 #else
         Arrival a = arriving(p,n,.45f,dice,view); a.light *= emitter;
 #endif
