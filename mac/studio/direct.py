@@ -301,6 +301,7 @@ class Stage:
             self.outlook = self.view
         self.add(mesh,name=name,made=made,roughness=.7)
         if mesh.sea is not None: self.scene.reflection_z = mesh.sea
+        for one in mesh.falls: self.volume("falls",**one)
         return mesh
 
     def plant(self, kind="oak", pos=(0,0,0), *, height=None, trunk=None, branching=None, spread=None, droop=None,

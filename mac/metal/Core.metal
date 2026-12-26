@@ -4119,27 +4119,16 @@ fragment CoreSurfaceResult coreSurface(CoreVaryings in [[stage_in]],
     Matter rock = strata(pieces,curves,here,span,in.recipe,base,n.z,edge,climate);
     if (in.deposit.w>=5.f) {
         float depth = in.deposit.w-6.f, rush = in.grainRadius;
-        float time = view.zenithAndTime.w, drop = abs(in.albedo.x);
+        float time = view.zenithAndTime.w;
         float3 q = p*float3(6.f,5.f,1.3f)+float3(0,.69f,3.2f)*time;
         float wave = bed(q,span*6.f)+.51f*bed(q*3.1f,span*18.f)+.34f*bed(q*8.f,span*48.f);
         float foam = smoothstep(.23f,1.15f,rush*(.85f+.84f*wave)+.38f*wave);
         float through = exp(-4.f*max(0.f,depth)/max(.36f,abs(dot(n,v))));
         rock.color = mix(mix(float3(.009f,.034f,.038f),in.deposit.rgb*(1.f+.42f*wave),through),float3(.62f,.71f,.72f)*(1.f+.39f*wave),foam);
-        if (drop>.001f) {
-            // Follow the instant of release. The gaps grow as the stream stretches.
-            float age = sqrt(drop/4.905f), birth = time-age, torn = smoothstep(.09f,.93f,age);
-            float skin = step(0.f,-in.albedo.x);
-            float across = dot(in.local.xy,float2(n.y,-n.x))+8.f*skin;
-            float3 stream = float3(across*3.f,birth*5.f,age*.6f);
-            float cord = bed(stream*float3(1,.16f,1),0.f);
-            stream.x += age*.63f*bed(stream*.36f,0.f);
-            float lace = bed(stream,0.f)+.67f*bed(stream*3.3f,0.f)+.44f*bed(stream*9.f,0.f);
-            float milk = cord+lace*(.37f+.74f*torn)-.12f*skin;
-            if (milk < -.61f+.62f*torn) discard_fragment();
-            foam = saturate(.84f+.48f*milk+.21f*lace);
-            rock.color = float3(.32f,.41f,.45f)*foam*(.86f+.49f*lace);
-            wave = lace*.43f;
-            rush = 1.f;
+        if (in.albedo.x>0.f) {
+            // Over a lip the skin parts in strands, and the falling sheet takes them on.
+            float3 strand = float3(dot(in.local.xy,float2(n.y,-n.x))*7.f,time*1.7f,in.local.z*.6f);
+            if (in.albedo.x > .5f+.55f*bed(strand,span*7.f)+.3f*bed(strand*3.7f,span*26.f)+.2f*coreShuffle(in.position.xy,view.shutter.z)) discard_fragment();
         }
         rock.rough = pool ? .55f : .18f+.54f*foam;
         rock.slope = slope(wave)*(.011f+.024f*min(rush,1.f));

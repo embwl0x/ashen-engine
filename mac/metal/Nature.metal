@@ -657,7 +657,8 @@ inline float natFallsSheetEval(float3 p, float t, float2 wind, float pixFoot, fl
     if (abs(rx)>1.16f) return 0.f;
 
     // Exact Lagrangian gravitational free-fall time from the lip: strictly monotonic in fall (zero stationary points).
-    float vLip = max(abs(v1.z), 3.6f);
+    float vLip = max(abs(v1.z), .8f);
+    float thin = max(1.f, .26f/v0.w); // Thin water tears sooner, and foam hides what is behind it however thin.
     float gEff = 9.81f*(.45f+.55f*dropK);
     float fallPos = max(fall, 0.f);
     float vFall = sqrt(vLip*vLip+2.f*gEff*fallPos);
@@ -666,7 +667,7 @@ inline float natFallsSheetEval(float3 p, float t, float2 wind, float pixFoot, fl
     float zOut  = (tDrop*1.32f-t)*(vLip*.68f);
     float zWarp = (tDrop*.90f-t)*(vLip*.48f);
 
-    float rScale = max(.22f, v0.w*.92f);
+    float rScale = max(.05f, v0.w*.92f);
     float hf = 1.f/(1.f+pow(pixFoot/(rScale*.45f), 2.f));
     float hfFine = 1.f/(1.f+pow(pixFoot/(rScale*.14f), 2.f));
 
@@ -730,11 +731,11 @@ inline float natFallsSheetEval(float3 p, float t, float2 wind, float pixFoot, fl
     float frontRelief = saturate(.44f+.48f*layerSide);
     float packetCrest = saturate((.56f*packets+.44f*filStrand)*frontRelief*(.42f+.58f*smoothstep(.16f, .86f, waterThick))+localLedge*.36f);
     float strandPace = .38f+1.18f*(.52f*packets+.24f*ropes+.24f*filStrand)+.65f*localLedge;
-    float airBody = saturate(1.f-exp(-tDrop*dropK*(1.95f*strandPace)));
+    float airBody = saturate(1.f-exp(-tDrop*dropK*(1.95f*sqrt(thin)*strandPace)));
 
     // Little air: clear water darkening rock slightly behind it. More air: the same water turns white.
     float clearSigma = .38f*waterThick;
-    float foamSigma  = v2.x*(.34f+.96f*airBody)*waterThick;
+    float foamSigma  = v2.x*thin*(.34f+.96f*airBody)*waterThick;
     float sig = mix(clearSigma, foamSigma, smoothstep(.04f, .52f, airBody))*smoothstep(.004f, .055f, waterThick);
 
     airShare = min(.98f, airBody);
@@ -1098,7 +1099,8 @@ inline void natVolumesMarch(float3 eye, float3 way, float away, float2 pixel, fl
         float3 mBase = float3(cBot+wind*.10f, v0.z-H);
         float wBot = v0.w*lipR*(1.f+.18f*lSb)+v2.z*pow(H, .82f)*.38f;
         float tBot = v0.w*(.48f/sqrt(4.2f)+.32f+.24f*lAb)+v2.z*pow(H, .78f)*(.18f+.24f*dropK);
-        float3 mRad = float3(max(wBot*1.70f, 1.6f), max(tBot*2.6f+1.8f, 2.2f), max(.32f*H, 2.1f));
+        float low = min(1.f, H/6.5f); // A small fall throws up a small mist.
+        float3 mRad = float3(max(wBot*1.70f, 1.6f*low), max(tBot*2.6f+1.8f*low, 2.2f*low), max(.32f*H, 2.1f*low));
         float3 mCtr = mBase+float3(0.f, 0.f, .30f*mRad.z);
         float3 oc = eye-mCtr;
         float3 oE = float3(dot(oc.xy, latB)/mRad.x, dot(oc.xy, fwdB)/mRad.y, oc.z/mRad.z);
