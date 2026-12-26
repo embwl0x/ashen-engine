@@ -913,35 +913,34 @@ RIGS = dict(
         neck=[[0,-.172,.428,.122,.16],[0,-.262,.512,.108,.134],[0,-.315,.589,.086,.101],[0,-.37,.645,.072]],
         head=dict(level=1,path=[[0,-.285,.646,.036],[0,-.364,.655,.082,.088],[0,-.424,.637,.075,.077],
              [0,-.464,.616,.054,.051],[0,-.526,.599,.043,.038],[0,-.558,.601,.033,.029]]),
-        muzzle=dict(color="#b87c4c",path=[[0,-.42,.588,.061,.036],[0,-.49,.575,.043,.022],[0,-.55,.574,.031,.018]]),
-        lip=dict(color="#371e19",path=[[0,-.43,.589,.056,.003],[0,-.51,.58,.046,.005],[0,-.556,.581,.029,.002]]),
-        nose=dict(color="#231b1c",path=[[0,-.534,.615,.035,.018],[0,-.56,.615,.037,.024],[0,-.576,.618,.024,.014]]),
+        muzzle=dict(color="#a9683c",join=True,coat=dict(length=.7),path=[[0,-.41,.592,.056,.034],[0,-.49,.577,.042,.023],[0,-.548,.576,.029,.018]]),
+        lip=dict(color="#371e19",coat=False,path=[[0,-.452,.574,.052,.0022],[0,-.505,.563,.043,.0032],[0,-.55,.563,.028,.002]]),
+        nose=dict(color="#231b1c",coat=False,path=[[0,-.534,.615,.035,.018],[0,-.56,.615,.037,.024],[0,-.576,.618,.024,.014]]),
         tail=dict(swing=[12,0,33],lag=.23,path=[[0,.258,.5,.037],[0,.38,.487,.036],[0,.51,.467,.029],[0,.603,.49,.021],[0,.685,.548,.004]]),
         **pair("eye",[[.04,-.421,.663,.019],[.066,-.46,.666,.017]],eye="#895326"),
-        **pair("brow",[[.038,-.446,.68,.006],[.058,-.434,.682,.008],[.072,-.421,.675,.003]],color="#894222"),
-        **pair("ear",[[.049,-.349,.692,.037,.02],[.085,-.356,.707,.034,.017],[.106,-.363,.662,.016,.045],[.109,-.381,.583,.005,.012]],color="#502d1d",swing=[11,4,3],lag=.12),
-        **pair("fore",[[.078,-.196,.465,.064,.109],[.093,-.136,.291,.044,.064],[.09,-.201,.087,.022,.026],[.09,-.217,.027,.022]],foot="toes"),
-        **pair("hind",[[.074,.222,.458,.078,.114],[.094,.121,.276,.06,.074],[.094,.262,.122,.025,.031],[.091,.221,.027,.022]],foot="toes"))),
-    horse=dict(color="#753724",kg=485,coat=dict(length=.8),segments=dict(
+        **pair("ear",[[.049,-.349,.692,.037,.02],[.085,-.356,.707,.034,.017],[.106,-.363,.662,.016,.045],[.109,-.381,.583,.005,.012]],color="#5b321f",coat=dict(length=1.3,lie=[0,.2,-1]),swing=[11,4,3],lag=.12),
+        **pair("fore",[[.078,-.196,.465,.064,.109],[.093,-.136,.291,.044,.064],[.09,-.201,.087,.022,.026],[.09,-.217,.027,.022]],foot="toes",swell=[.13,.06,-.12]),
+        **pair("hind",[[.074,.222,.458,.078,.114],[.094,.121,.276,.06,.074],[.094,.262,.122,.025,.031],[.091,.221,.027,.022]],foot="toes",swell=[.1,-.08,-.12]))),
+    horse=dict(color="#6b3420",kg=485,coat=dict(length=.8),segments=dict(
         trunk=[[0,.96,1.24,.08],[0,.842,1.25,.28,.31],[0,.608,1.26,.334,.354],[0,.31,1.21,.304,.331],
                [0,.002,1.17,.35,.39],[0,-.38,1.17,.355,.44],[0,-.63,1.17,.292,.397],[0,-.82,1.18,.155,.258]],
         neck=[[0,-.476,1.23,.26,.37],[0,-.735,1.391,.192,.345],[0,-.977,1.656,.147,.244],[0,-1.227,1.839,.113,.153]],
-        mane=dict(path=[[0,-.48,1.597,.05],[0,-.726,1.749,.079],[0,-1.07,1.955,.055],[0,-1.3,1.966,.042]],color="#22191a",coat=dict(length=21,lie=[1,.1,-1])),
+        mane=dict(path=[[0,-.48,1.58,.022],[0,-.726,1.74,.035],[0,-1.07,1.95,.03],[0,-1.3,1.96,.02]],color="#22191a",coat=dict(length=24,width=.2,count=1600,lie=[1,.1,-1])),
         head=dict(level=1,path=[[0,-1.102,1.877,.077],[0,-1.263,1.805,.147,.19],[0,-1.39,1.706,.124,.167],[0,-1.518,1.547,.095,.11],[0,-1.615,1.442,.103,.104],[0,-1.674,1.379,.065,.057]]),
-        tail=dict(path=[[0,.85,1.37,.069],[0,1.04,1.2,.082],[0,1.124,.83,.079],[0,1.17,.394,.039]],color="#281b19",coat=dict(length=26,lie=[0,.1,-1]),swing=[8,15,4],lag=.31),
+        tail=dict(path=[[0,.86,1.36,.06],[0,1.01,1.2,.045],[0,1.1,.83,.03],[0,1.13,.55,.012]],color="#281b19",coat=dict(length=56,width=.24,count=1500,spread=.2,lie=[0,.12,-1]),swing=[8,15,4],lag=.31),
         **pair("ear",[[.069,-1.21,1.94,.04],[.098,-1.213,2.023,.044],[.117,-1.248,2.119,.006]]),
         **pair("eye",[[.113,-1.364,1.827,.034],[.141,-1.378,1.829,.021]],eye="#53341e"),
-        **pair("nose",[[.068,-1.626,1.489,.026],[.079,-1.657,1.483,.018]],color="#271918"),
-        **pair("fore",[[.174,-.618,1.25,.155,.25],[.192,-.516,.85,.082,.116],[.17,-.598,.447,.048,.061],[.166,-.621,.078,.045]],foot="hoof"),
-        **pair("hind",[[.175,.645,1.27,.183,.3],[.185,.447,.85,.113,.158],[.192,.757,.49,.052,.069],[.176,.672,.085,.049]],foot="hoof"))),
-    heron=dict(color="#87929c",kg=2.4,coat=dict(like="feathers",vane=1.1,width=.28),segments=dict(
+        **pair("nose",[[.068,-1.626,1.489,.026],[.079,-1.657,1.483,.018]],color="#271918",coat=False),
+        **pair("fore",[[.174,-.618,1.25,.155,.25],[.192,-.516,.85,.082,.116],[.17,-.598,.447,.055,.073],[.166,-.621,.078,.045]],foot="hoof",swell=[.18,.04,0]),
+        **pair("hind",[[.175,.645,1.27,.183,.3],[.185,.447,.85,.113,.158],[.192,.757,.49,.058,.082],[.176,.672,.085,.049]],foot="hoof",swell=[.14,.04,0]))),
+    heron=dict(color="#87929c",kg=2.4,coat=dict(like="feathers",length=3.6,vane=.9,width=.24),segments=dict(
         trunk=[[0,.36,.487,.018],[0,.1,.566,.104,.116],[0,-.126,.609,.121,.143],[0,-.25,.657,.069]],
-        neck=dict(color="#e1ded2",path=[[0,-.188,.611,.093],[0,-.311,.702,.063],[0,-.295,.807,.037],[0,-.214,.941,.034],[0,-.235,1.038,.033],[0,-.314,1.066,.038]]),
+        neck=dict(color="#e1ded2",join=True,path=[[0,-.188,.611,.093],[0,-.311,.702,.063],[0,-.295,.807,.037],[0,-.214,.941,.034],[0,-.235,1.038,.033],[0,-.314,1.066,.038]]),
         head=dict(level=1,color="#dfded7",path=[[0,-.219,1.052,.033],[0,-.306,1.067,.05,.055],[0,-.407,1.063,.025]]),
         beak=dict(color="#d68829",path=[[0,-.368,1.061,.023,.026],[0,-.435,1.06,.018,.019],[0,-.622,1.053,.001]]),
         **pair("eye",[[.033,-.35,1.081,.013],[.046,-.353,1.081,.009]],eye="#f7c83d"),
         **pair("crest",[[.039,-.344,1.093,.01],[.036,-.275,1.1,.022],[.015,-.103,1.057,.002]],color="#242936"),
-        **pair("wing",[[.055,-.178,.653,.058],[.092,.013,.612,.051,.113],[.081,.246,.543,.031,.076],[.041,.406,.502,.004]],coat=dict(like="feathers",vane=2,width=.31),swing=[0,0,4],flap=1),
+        **pair("wing",[[.055,-.178,.653,.058],[.092,.013,.612,.051,.113],[.081,.246,.543,.031,.076],[.041,.406,.502,.004]],color="#6a7684",coat=dict(like="feathers",vane=2,width=.31),swing=[0,0,4],flap=1),
         **pair("leg",[[.049,.013,.576,.031],[.054,-.053,.4,.014],[.046,.102,.269,.012],[.05,-.039,.012,.011]],foot="claw",color="#65513c"))),
     lizard=dict(color="#6c8b3a",kg=.34,belly="#c6c16c",made=dict(like="scales",across=.065),segments=dict(
         trunk=[[0,.184,.071,.03],[0,.119,.068,.069,.052],[0,-.026,.064,.082,.057],[0,-.146,.069,.063,.052],[0,-.21,.09,.051]],
@@ -970,7 +969,7 @@ RIGS = dict(
 
 
 PADS = dict(sole=dict(toes=1,length=2,width=1.12),toes=dict(toes=4,length=2.25,width=1.45,nail=.33),
-            hoof=dict(toes=1,length=1.56,width=1.65,color="#292321"),claw=dict(toes=3,length=5,width=2.7,nail=1.6))
+            hoof=dict(toes=1,length=.7,width=1.6,wall=1.2,color="#332b27"),claw=dict(toes=3,length=5,width=2.7,nail=1.6))
 PACES = dict(walk=dict(duty=.63,stride=1.14,offset=.23,bounce=.026),
              trot=dict(duty=.48,stride=1.62,offset=.5,bounce=.057),
              gallop=dict(duty=.32,stride=2.26,offset=.55,pair=.16,bounce=.091),
@@ -1019,16 +1018,25 @@ def jointed(text):
     return base,parts,feet,centre,h
 
 
+def swept(table,m,swell=()):
+    """Joints and radii drawn out along a bone. A swell thickens the middle of a segment, a negative one leaves its joints knobbed."""
+    from .sculpt import profile
+    line = profile(table,m).T
+    at = np.arange(len(line))/m
+    k = np.minimum(at.astype(int),len(table)-2)
+    if len(swell): line[:,3:] *= (1+np.asarray((*swell,*[0]*len(table)),float)[k]*np.sin(np.pi*(at-k)))[:,None]
+    return line
+
+
 def mantle(rows,step):
     # One skin over overlapping muscles. Sample small ellipsoids only inside their own boxes.
     from scipy.ndimage import gaussian_filter,map_coordinates
     from .cloth import surface_nets
-    from .sculpt import profile
     lines = []
     for row in rows:
         p,r = row["p"],row["r"]
         count = max(3,int(row["length"].max()/step))
-        line = profile(np.c_[p,r],count).T
+        line = swept(np.c_[p,r],count,row.get("swell",()))
         tangent = norm(np.gradient(line[:,:3],axis=0))
         side = norm(np.cross(tangent,[1,.01,.01]))
         across = np.cross(side,tangent)
@@ -1048,7 +1056,7 @@ def mantle(rows,step):
             d = sum(((x*u+y*v+z*w)/h)**2 for (u,v,w),h in zip(R.T,r))
             area = field[tuple(map(slice,a,b))]
             np.minimum(area,(np.sqrt(d)-1)*r.min(),out=area)
-    field = gaussian_filter(field,.83)
+    field = gaussian_filter(field,.75)
     def sample(q): return map_coordinates(field,((q-low)/step).T,order=1,mode="nearest")
     p,quads = surface_nets(sample,low,high,step)
     t = quads[:,[0,1,2,0,2,3]].reshape(-1,3)
@@ -1058,19 +1066,44 @@ def mantle(rows,step):
 @lru_cache(maxsize=16)
 def hide(text,color,detail):
     """Cut once along the bones. A root and all its fibres share the same skin weights."""
-    from .sculpt import Sculpt,pigment,profile,indices,FABRIC,LEATHER,EYE
+    from .sculpt import Sculpt,pigment,indices,FABRIC,LEATHER,EYE
     from .hair import COATS,fur
     from .head import kit
     from .matter import recipe
     base,parts,feet,centre,h = jointed(text)
     f,links = Sculpt(),[]
     first = 0
-    joined = []
+    joined,skins,late = [],{},[]
+    # One budget of strands for the whole animal, shared by the skin each coat has to cover. Long hair takes more.
+    coats,shares = {},{}
+    for k,row in parts.items():
+        coat = row.get("coat",base.get("coat") if "color" not in row and "eye" not in row else None)
+        if not coat: continue
+        q = pattern(coat,COATS)
+        area = 2*np.pi*1e4*np.sum(row["length"]*row["r"][:-1].mean(1))
+        coats[k] = q,area
+        shares[k] = area*max(1,q.get("length",2))**.5
+    whole = sum(shares.values())
+    def grow(mesh,opts):
+        """Strands for one coat on one stretch of skin, and the vertex each is rooted in."""
+        wool = fur(None,mesh,None,**opts)
+        wool.surface[:,5] = -3
+        at = cKDTree(mesh[0]*.01).query(wool.positions[::14])[1]
+        # Preserve the bow and taper. Spend extra spans where the lens resolves them.
+        spans = np.unique(np.rint(np.linspace(0,6,2+detail)).astype(int))
+        take = (np.arange(len(at))[:,None,None]*14+2*spans[:,None]+[0,1]).ravel()
+        pos,fibre = wool.positions[take],wool.surface[take]
+        fibre[:,3:5] = pos[:,[0,2]]*1000
+        fibre[:,:3] *= 1.18
+        roots = np.repeat(at,len(spans)*2)
+        return (pos,norm(mesh[1][roots]+.16*wool.normals[take]),fibre,
+                indices(len(spans),2,strips=len(at)).astype("u4")),roots
     for k,row in parts.items():
         p,r = row["p"],row["r"]
         n = len(p)
         ink = pigment(row.get("color",base.get("color",color)))
         made = row.get("made",base.get("made"))
+        coat = coats.get(k)
         kind = -32-recipe(made) if made else FABRIC
         if "eye" in row:
             # The same corneal pole, triangles and iris coordinates as a portrait.
@@ -1082,9 +1115,18 @@ def hide(text,color,detail):
             points = b[ids]-b[21451]
             normal = norm(points-[0,1.21,0])
             v = p[-1]+points@axes.T*r[-1,0]/1.35
-            attr = np.column_stack((np.tile(pigment(row["eye"]),(len(ids),1)),points[:,[0,2]]/1.58,np.full(len(ids),EYE)))
+            attr = np.column_stack((np.tile(pigment(row["eye"]),(len(ids),1)),points[:,[0,2]]/2.7,np.full(len(ids),EYE)))
             f.parts.append((v,normal@axes.T,attr.astype("f4"),t.ravel().astype("u4")))
             links.append(np.full(len(ids),first))
+            # Lids overlap the ball above and below, so it looks out of the head and is not stuck on it.
+            up = norm([0,0,1]-way*way[2])
+            a = np.linspace(0,np.pi,17)
+            for lift in (.55,-.72):
+                x,z = np.cos(a),lift*np.sin(a)
+                lid = np.outer(x,np.cross(up,way))+np.outer(z,up)+np.outer(np.sqrt(np.maximum(0,1.08-x*x-z*z)),way)
+                f.tube(p[-1]+(lid-way)*r[-1,0]*.93,np.outer(.11+.11*np.sin(a),[1,1])*r[-1,0],
+                       pigment(base.get("color",color))*.45,LEATHER,8,guide=way)
+                links.append(np.full(len(f.parts[-1][0]),first))
             first += n
             continue
         # Round off both ends without a separate ball at any joint.
@@ -1092,7 +1134,7 @@ def hide(text,color,detail):
         cap = np.array([p[0]-axis[0]*r[0].min()*.63,p[-1]+axis[-1]*r[-1].min()*.63])
         table = np.c_[np.vstack((cap[0],p,cap[1])),np.vstack((r[0]*.013,r,r[-1]*.013))]
         m = 3+detail
-        line = profile(table,m).T
+        line = swept(table,m,[0,*row["swell"]] if "swell" in row else ())
         a = np.clip(np.arange(len(line))/m-1,0,n-1)
         guide = np.eye(3)[np.argmax(np.min(1-abs(axis),axis=0)+[.23,0,0])]
         f.tube(line[:,:3],line[:,3:],ink,kind,10+6*detail,guide=guide)
@@ -1103,31 +1145,29 @@ def hide(text,color,detail):
         if "belly" in base and "color" not in row:
             s[:,:3] += (pigment(base["belly"])-s[:,:3])*np.clip(-2.4*no[:,2:3]-.59,0,1)
         s[:,3:5] *= 1000
-        links.append(first+link)
-        if row.get("join","color" not in row and not row.get("flap") and not row.get("swing") and r.max()>.09*h and r.min()>.028*h):
-            joined.append((row,len(f.parts)-1))
-        coat = row.get("coat",base.get("coat") if "color" not in row and "eye" not in row else None)
         if coat:
-            q = pattern(coat,COATS)
-            opts = {k:v for k,v in q.items() if k not in ("grow","on","like")}
+            # No pelt is one colour. Patches a few hand widths across, then flecks.
+            q = v/h
+            s[:,:3] *= (1+.09*np.sin(q@[9,4,7]+2*np.sin(q@[3,11,5]))+.06*np.sin(q@[31,19,23]+3*np.sin(q@[17,29,13])))[:,None]
+        links.append(first+link)
+        inside = row.get("join","color" not in row and not row.get("flap") and not row.get("swing") and r.max()>.09*h and r.min()>.028*h)
+        if inside: joined.append((row,len(f.parts)-1))
+        if coat:
+            q,area = coat
+            opts = {key:val for key,val in q.items() if key not in ("grow","on","like")}
             opts.setdefault("lie",[0,.21,-1] if k in feet else [0,1,-.36])
-            width = max(.015,h*.31/detail)
-            opts.setdefault("width",width)
-            opts.setdefault("count",max(2,int(1460*detail**1.35*np.sum(row["length"]*r[:-1].mean(1))/h**2)))
             # Short hair follows the muscle. Do not grow long strands across a bent joint.
             if k in feet and "coat" not in row: opts["length"] = min(h*2,opts.get("length",2))
-            wool = fur(None,(v*100,no,s,t),k,**opts)
-            wool.surface[:,5] = -3
-            at = cKDTree(v).query(wool.positions[::14])[1]
-            # Preserve the bow and taper. Spend extra spans where the lens resolves them.
-            spans = np.unique(np.rint(np.linspace(0,6,2+detail)).astype(int))
-            take = (np.arange(len(at))[:,None,None]*14+2*spans[:,None]+[0,1]).ravel()
-            pos,fibre = wool.positions[take],wool.surface[take]
-            fibre[:,3:5] = pos[:,[0,2]]*1000
-            fibre[:,:3] *= 1.28
-            roots = np.repeat(at,len(spans)*2)
-            f.parts.append((pos,norm(no[roots]+.16*wool.normals[take]),fibre,indices(len(spans),2,strips=len(at)).astype("u4")))
-            links.append(first+link[roots])
+            long = opts.get("length",2)
+            # A vaned feather costs its ribs, so fewer of them make the same work.
+            strips = 1+2*round(opts.get("vane",0)/opts.get("width",.2))
+            count = int(opts.setdefault("count",max(40,int(9500*detail**1.3*shares[k]/whole/strips**.7))))
+            opts.setdefault("width",float(np.clip(1.1*area/(count*long),.03,.24)))
+            if inside: skins[len(joined)-1] = opts
+            else:
+                wool,roots = grow((v*100,no,s,t),opts)
+                f.parts.append(wool)
+                links.append(first+link[roots])
         if k in feet:
             foot = pattern("sole" if row["foot"] is True else row["foot"],PADS)
             toes = foot.get("toes",3)
@@ -1135,7 +1175,15 @@ def hide(text,color,detail):
             z = min(r[-1,0]*1.45,max(.001,end[2]))
             span = r[-1,0]*foot.get("width",1.35)
             length = r[-1,0]*foot.get("length",2)
-            dye = pigment(foot["color"]) if "color" in foot else ink*.4
+            dye = pigment(foot["color"]) if "color" in foot else ink*.8
+            if tall:=foot.get("wall"):
+                wide = r[-1,0]*foot.get("width",1.35)
+                ring = lambda y,up,w: (end+[0,-y*length,up*z],[w,w*1.06])
+                line,across = zip(ring(-.1,tall,wide*.6),ring(.02,.55*tall,wide*.73),ring(.24,-.15,wide*.87),
+                                  ring(.42,-.9,wide),ring(.42,-1,wide*.94),ring(.42,-1,.002))
+                f.tube(line,across,dye,LEATHER,16)
+                links.append(np.full(len(f.parts[-1][0]),first+n-1))
+                toes = 0
             for i in range(toes):
                 x = (2*i+1-toes)/toes
                 d = length*(1-.23*abs(x))
@@ -1144,13 +1192,21 @@ def hide(text,color,detail):
                        [[span*.54,z*.9],[1.17*span/toes,z*.84],[span/toes,.56*z],[.001,.001]],dye,LEATHER,12)
                 links.append(np.full(len(f.parts[-1][0]),first+n-1))
                 if nail:=foot.get("nail"):
-                    f.tube([tip,tip+[x*z,-z*nail,-.46*z]],[.21*z,.024*z],dye*.16,LEATHER,8)
+                    f.tube([tip,tip+[x*z,-z*nail,-.46*z]],[.21*z,.024*z],dye*.12,LEATHER,8)
                     links.append(np.full(len(f.parts[-1][0]),first+n-1))
         first += n
     smooth = None
+    if len(joined)==1 and skins:
+        j = joined[0][1]
+        part = f.parts[j]
+        wool,roots = grow((part[0]*100,*part[1:]),skins[0])
+        links.append(links[j][roots])
+        f.parts.append(wool)
     if len(joined)>1:
         rows,ids = zip(*joined)
         step = max(h,np.ptp(np.vstack([q["p"] for q in rows]),axis=0).max()*.45)/(33+detail*10)
+        # A shin thinner than the grid comes out ragged, so the grid follows the thinnest joined limb.
+        step = min(step,max(h/90,.65*min(q["r"].min() for q in rows)))
         p,no,patches = mantle(rows,step)
         v,_,s,_ = zip(*(f.parts[i] for i in ids))
         tree = cKDTree(np.vstack(v))
@@ -1161,6 +1217,17 @@ def hide(text,color,detail):
         dye[:,:3] = (np.vstack(s)[i,:3]*w[:,:,None]).sum(1)
         dye[:,3:5] = np.c_[p[:,1]+.61*p[:,0],p[:,2]-.36*p[:,0]]*1000
         smooth = np.concatenate([links[i] for i in ids])[i],w
+        # Joined muscles lie under the shared skin, so their coats grow on that.
+        owner = np.repeat(np.arange(len(ids)),[len(x) for x in v])[i[:,0]]
+        groups = {}
+        for j,opts in skins.items():
+            key = json.dumps({x:y for x,y in opts.items() if x not in ("count","width")},sort_keys=True)
+            groups.setdefault(key,[]).append(j)
+        for group in groups.values():
+            tri = patches.reshape(-1,3)
+            tri = tri[np.isin(owner[tri[:,0]],group)]
+            count = sum(skins[j]["count"] for j in group)
+            if len(tri): late.append(grow((p*100,no,dye,tri.ravel()),dict(skins[group[0]],count=count)))
         f.parts = [part for j,part in enumerate(f.parts) if j not in ids]+[(p,no,dye,patches)]
         links = [link for j,link in enumerate(links) if j not in ids]
     v,no,s,t = f.shared()
@@ -1185,7 +1252,20 @@ def hide(text,color,detail):
         adj = adj.multiply(1/np.maximum(1,adj.sum(1))).tocsr()
         mix = mix.astype("f4")
         for _ in range(3): mix = (mix+adj@mix)*.5
+        # A hundredth of a joint moves nothing anyone can see and costs as much as a whole one.
+        mix.data[mix.data<.04] = 0
+        mix.eliminate_zeros()
+        mix = mix.multiply(1/mix.sum(1)).tocsr().astype("f4")
         w = vstack((w,mix),format="csr")
+    if late:
+        from scipy.sparse import vstack
+        off = w.shape[0]-len(smooth[0])
+        for (pos,normal,fibre,tri),roots in late:
+            tri = tri+len(v)
+            v,no,s,t = np.vstack((v,pos)),np.vstack((no,normal)),np.vstack((s,fibre)),np.concatenate((t,tri))
+            bind = np.vstack((bind,np.column_stack((pos,np.ones(len(pos)),normal)).astype("f4")))
+            w = vstack((w,w[off+roots]),format="csr")
+        s,t = s.astype("f4"),t.astype("u4")
     w.eliminate_zeros()
     def apply(p):
         return csr_matrix(((w.data[:,None]*np.repeat(p,np.diff(w.indptr),0)).ravel(),
