@@ -226,7 +226,7 @@ def tailor(w,m,j,head):
             inner = p[z[:,0]>=max(low,84)]
             under = .5*(inner[:,:1]*(1-path)+inner[:, -1:]*(1+path))
             neck = around(inner[:,:1,2],135,7)
-            under[:,:,0] *= 1.2+neck
+            under[:,:,0] *= 1.12
             under[:,:,1] += .76-neck*(2-2*path[:,:,0]**2)
             under[:,:,2] -= neck*(3-2*path[:,:,0]**2)
             if layer==0 and len(under)>1: patch(under,"#e8dfcf",trunk)
