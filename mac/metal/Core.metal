@@ -490,21 +490,23 @@ inline float3 blade(float3 f) {
     float twig = 0.f;
     if (kind==18) {
         float rim = 3.9f*y*(1.f-y)-x*x;
-        float2 cell = float2(6.f*x+1.7f*y,9.f*y-1.9f*x);
+        x += .081f*sin(33.f*y+3.f*x);
+        y += .065f*cos(18.f*x+5.f*y);
+        float2 cell = float2(9.f*x+1.7f*y,15.f*y-1.9f*x);
         float spin = sin(dot(floor(cell),float2(11.2f,27.1f)));
         x = 2.f*fract(cell.x)-1.f;
         y = fract(cell.y);
-        return float3(x,y,min(rim,4.f*y*(1.f-y)-x*x-.29f*spin));
+        return float3(x,y,min(rim,4.f*y*(1.f-y)-x*x-.37f*spin));
     }
     if (kind>10) {
         kind -= 10;
         twig = .032f*(1.f-y)-abs(x);
-        float u = y-.31f*abs(x);
-        float rows = kind==5 ? 13.f : kind==6 ? 8.f : 3.f;
-        float row = u*rows*1.4f-(x<0.f ? .32f : 0.f);
+        float u = y-abs(x)*(.31f+.057f*sin(13.f*y));
+        float rows = kind==5 ? 13.f : kind==6 ? 8.f : 2.f;
+        float row = u*rows*1.57f-(x<0.f ? .32f : 0.f);
         float k = floor(row);
         x = fract(row)*2.f-1.f;
-        y = k<0.f || k>=rows ? 2.f : abs(f.x)/(.98f-.51f*u*u);
+        y = k<0.f || k>=rows ? 2.f : abs(f.x)/(.94f-.58f*u*u+.039f*sin(5.f*k+sign(f.x)));
     }
     float t = saturate((y-.07f)*1.07527f);
     x += .065f*sin(6.283f*t);
@@ -519,7 +521,7 @@ inline float3 blade(float3 f) {
     if (kind==6) span = w*(1.73f-.46f*t)*(.9f+.2f*lobe);
     if (kind==7) span = w*(.62f+2.f*t);
     span = min(span,.92f)-.055f*abs(2.f*tooth-1.f)*w;
-    float stem = .034f*(1.f-y)-edge;
+    float stem = .044f*(1.f-y)-edge;
     return float3(x,t,max(twig,max(stem,span-edge)));
 }
 
@@ -2938,8 +2940,8 @@ fragment CoreSurfaceResult coreSurface(CoreVaryings in [[stage_in]],
             float vein = abs(fract((t-.14f*x)*5.f+.5f)-.5f);
             float net = (1.f-smoothstep(.0f,.09f,vein))*(1.f-x);
             float rib = 1.f-smoothstep(0.f,.055f,x);
-            base *= (.73f+.36f*t+.16f*x+.19f*sign(leaf.x)*t);
-            base += float3(.15f,.115f,.023f)*(rib+.24f*net)*(1.f-smoothstep(.02f,.18f,width));
+            base *= (.68f+.32f*t+.16f*x+.12f*sign(leaf.x)*t);
+            base += float3(.094f,.082f,.019f)*(rib+.24f*net)*(1.f-smoothstep(.02f,.18f,width));
             float curve = .24f*x+.37f*t*(1.f-t)+.028f*rib;
             float span = min(.12f,footprint/width);
             n = reliefNormal(n,px,py,slope(curve)*span*.49f);
@@ -2950,7 +2952,8 @@ fragment CoreSurfaceResult coreSurface(CoreVaryings in [[stage_in]],
         float moss = smoothstep(-.22f,.38f,bed(q*2.f,footprint*2.f)+.6f*bed(q*17.f,footprint*17.f)
                       +.54f*bed(q*78.f,footprint*78.f)-.43f*dot(n,view.directionAndPower.xyz));
         Matter skin = strata(q,footprint,stone ? 33 : 41,float4(0.f),float3(1.f),n.z,0.f);
-        base *= skin.color/(stone ? float3(.24f,.21f,.18f) : float3(.142f,.074f,.036f));
+        float3 grain = skin.color/(stone ? float3(.24f,.21f,.18f) : float3(.142f,.074f,.036f));
+        base *= mix(float3(1.f),grain,in.finish.z>.92f ? .26f : .91f);
         if (!stone && in.finish.z>.92f) {
             float scar = bed(q*float3(4,4,47),footprint*47.f)+.42f*bed(q*32.f,footprint*32.f);
             base *= 1.f-.94f*smoothstep(.16f,.39f,scar);
