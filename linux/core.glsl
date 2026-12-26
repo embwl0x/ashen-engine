@@ -2620,6 +2620,8 @@ vec3 coreGrade(ivec2 g) {
     }
     c = clamp(c * view.weather.w, 0.0, 4096.0);
     if (view.daylight.x>0.0) {
+        float high = max(c.r,max(c.g,c.b));
+        c = mix(c,vec3(high),(.018+.09*smoothstep(.65,6.,high))*saturate(1.-3.*min(c.r,min(c.g,c.b))/max(.0001,high)));
         c += c*(.45*exp(-c*17.));
         float peak = max(c.r,max(c.g,c.b));
         vec3 x = c*(1.75*c+.11);

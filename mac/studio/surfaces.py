@@ -214,7 +214,9 @@ class Refinement:
                 M = obj.records[:,:12].reshape(-1,3,4) if hasattr(obj, "records") else np.column_stack((obj.transform, obj.position))[None]
                 near = ((box @ M[:,:,:3].transpose(0,2,1)+M[:,None,:,3]) @ depth[:3]+depth[3]).min(1)
                 chosen[k] = float((np.maximum(near, 0)/np.linalg.norm(M[:,:,:3], axis=1).max(1)).min(initial=np.inf)/across)
-            mesh = obj.mesh.seen(chosen[k])
+            # A ribbon covers several hairs at camera distance. Keep it about one pixel wide.
+            strand = getattr(scene,"daylight",0) and getattr(obj.mesh,"alive",0)==11
+            mesh = obj.mesh.seen(chosen[k]*(4 if strand else 1))
             if mesh is not obj.mesh:
                 obj = scene.objects[k] = copy(obj)
                 obj.mesh = mesh
