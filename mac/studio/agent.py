@@ -385,14 +385,14 @@ def act(action, params, script=None, *, local=False, film=None, backend=None, wa
         shot = Script(script)
         rev = sha256(shot.text).hexdigest()[:20]
         if action == "inspect":
-            if args.get("at", 0) > shot.data["duration"]:
-                raise Problem("at", "Choose a time within the shot")
-            scene, camera = shot.frame(args.get("at", 0))
-            w, h = dimensions(shot.data, "draft")
             at = args.get("at", 0)
+            if at > shot.data["duration"]:
+                raise Problem("at", "Choose a time within the shot")
+            scene, camera = shot.frame(at)
+            w, h = dimensions(shot.data, "draft")
             flight = shot.flights.get(shot.interval(at)[1])
-            return {**({"flight":flight.inspect(at)} if flight else {}), "triangles": shot.triangles, "framing": framing(shot, scene, camera, w/h),
-                    "seen": seen(shot, scene, camera, w/h, args.get("at", 0)), **look(shot, w/h)}
+            return {**({"flight":flight.inspect(at,camera)} if flight else {}), "triangles": shot.triangles, "framing": framing(shot, scene, camera, w/h),
+                    "seen": seen(shot, scene, camera, w/h, at), **look(shot, w/h)}
     else:
         source = args.pop("scene")
         old = load(source)
@@ -423,7 +423,7 @@ def act(action, params, script=None, *, local=False, film=None, backend=None, wa
         if action == "inspect":
             scene,camera = shot.frame(at)
             if flight := shot.flights.get(shot.interval(at)[0]):
-                info["flight"] = flight.inspect(at)
+                info["flight"] = flight.inspect(at,camera)
             return {**info,"view":shot.interval(at)[0],"focus_m":scene.focus_m,
                     "framing":framing(shot,scene,camera,w/h),
                     "seen":seen(shot,scene,camera,w/h,at), **look(shot,w/h)}
