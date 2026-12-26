@@ -457,7 +457,7 @@ void main() {
     vec3 localPoint = point - casterOrigin;
 #if ASHEN_GROW
     vFinish = finish;
-    localPoint.xy += data.w*breeze(point,saturate(local.z/data.z),data.xy,windTime,finish);
+    localPoint += data.w*breeze(point,saturate(local.z/data.z),data.xy,windTime,finish);
 #endif
     if (correctCaster) localPoint += pointError;
     gl_Position = light * vec4(localPoint, 1.0);
@@ -494,7 +494,7 @@ const float order[16] = float[16](0., 8., 2., 10., 12., 4., 14., 6., 3., 11., 1.
 #endif
 void main() {
 #if ASHEN_GROW
-    if (vFinish.z < .19 && blade(vFinish).z <= 0.0) discard;
+    if (vFinish.z < .19 && cutLeaf(vFinish,fwidth(vFinish.xy)) <= 0.0) discard;
 #endif
     slope = clamp(vec2(dFdx(gl_FragCoord.z), dFdy(gl_FragCoord.z)), vec2(-1.0), vec2(1.0));
 #if ASHEN_PAINT
@@ -882,7 +882,7 @@ centroid out vec4 vLightClip;
 void main() {
     vec3 at = point, facing = normal, tint = albedo;
 #if ASHEN_GROW
-    at.xy += data.w*breeze(point,saturate(local.z/data.z),data.xy,view.zenithAndTime.w,finish);
+    at += data.w*breeze(point,saturate(local.z/data.z),data.xy,view.zenithAndTime.w,finish);
 #endif
     float glow = emission;
     vLies = normal.z > .9 && abs(point.z - view.eyeAndPlane.w) < .06 ? 1.0 : 0.0;
@@ -1328,7 +1328,7 @@ void citySurface(vec3 n, vec3 v, inout vec3 base, inout vec3 aglow, inout float 
 
 void main() {
 #if ASHEN_GROW
-    if (vFinish.z < .19 && blade(vFinish).z <= 0.0) discard;
+    if (vFinish.z < .19 && cutLeaf(vFinish,fwidth(vFinish.xy)) <= 0.0) discard;
 #endif
     vec3 vWorldPoint = vCameraPoint + view.cameraOrigin.xyz;
     CoreIn fragIn = CoreIn(vec4(gl_FragCoord.x, targetSize.y - gl_FragCoord.y, gl_FragCoord.z, gl_FragCoord.w),
@@ -1498,12 +1498,14 @@ void main() {
     float span = max(length(px),length(py))*.76;
     float edge = saturate(length(fwidth(n))*.019/max(span,1e-6))+.84*(1.0-smoothstep(.01,.49,p.z));
     Matter rock = strata(metres,span,recipe,data,base,n.z,edge);
+    rock = deposits(rock,metres,span,vLocal*base,vFinish.z);
     base = rock.color; aglow += rock.glow;
     roughness = clamp(roughness+rock.rough-.55,.05,1.0);
     metalness = max(metalness,rock.metal);
     n = reliefNormal(n,px,py,rock.slope);
 #endif
 #if ASHEN_GROW
+    data.w = 0.0;
     // ASHEN_FOLIAGE
 #endif
     // ASHEN_MATERIAL

@@ -503,6 +503,9 @@ class Shot:
         lamp = light.pop("area_position",(0,0,0)),light.pop("area_radius",0)
         air, softness = light.pop("air",0), light.pop("softness",.27)
         scene = Scene(sun=sun, surface_time=time, **light)
+        if "season" in p:
+            from .grow import season
+            scene.season = season(p["season"])
         scene.daylight,scene.atmosphere = sky,atmosphere
         scene.clouds, scene.stars, scene.wind = clouds, stars, wind
         scene.area_position,scene.area_radius = lamp
@@ -528,7 +531,7 @@ class Shot:
             scene._static_token = frozen._static_token
         else:
             self.stand(scene, p, time, wind, camera=camera)
-            if self.covers:
+            if self.covers or any("made" in m for m in p["materials"].values()):
                 from .grow import cover
                 cover(scene,self.meshes,self.covers,self.sites,camera["eye"],camera.get("fov",45),getattr(self,"piece_detail",None))
         if self.actions:
@@ -633,6 +636,7 @@ class Shot:
             instance = scene.add(mesh, look,
                                  **{k: item[k] for k in ("position","rotation","scale","casts_shadow") if k in item})
             instance.owner = key
+            if item["shape"]=="terrain": instance.studio_primitive = ("terrain",None)
             if hasattr(mesh, "smoke"):                                    # it is mostly air, so it neither shades nor shows up solid in a mirror
                 instance.casts_shadow = instance.traced = False
             if item["shape"] == "model":

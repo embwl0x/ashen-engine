@@ -41,6 +41,7 @@ EXAMPLES = {
     "building": 's.building(height=120, style="glass", seed=3)',
     "car": 's.car(color="#be1b15")',
     "plant": 's.plant("oak")',
+    "season": 's.season("autumn")',
     "ground": 's.ground("meadow")',
     "cover": 's.cover(s.plant("fir"), on="floor", count=500, seed=3)',
 }
@@ -306,6 +307,12 @@ def recipe(name):
     if name in ("plant","ground"):
         from .grow import KINDS,GROUNDS
         out["rows"] = list(KINDS if name=="plant" else GROUNDS)
+    if name=="season":
+        from .grow import SEASONS
+        out["rows"] = list(SEASONS)
+        scene["season"] = "autumn"
+        scene["objects"]["subject"] = dict(shape="plant",kind="oak",height=2)
+        extra = 's.plant("oak", height=2)'
     if name=="ground":
         scene["objects"]["subject"] = dict(shape="box",material="finish",position=[0,0,-.05],scale=[120,120,.05],ground="meadow")
         scene["materials"]["finish"] = dict(made="grass")

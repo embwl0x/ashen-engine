@@ -547,6 +547,8 @@ Use `./run.sh agent frame start --subject orb --fill .75` for a static camera fi
 
 Stand one tree with `s.plant("oak")` or `{"shape":"plant","kind":"oak"}`. Its root is at the origin. Watch [an oak grow in three seconds](examples/growth.json) with `./run.sh agent board growth`. To grow your own, animate `objects.tree.age` from 0 to 1 or write `s.plant("oak", age=s.u)`.
 
+Turn the whole wood with `s.season("autumn")` or [`"season":"autumn"` on the scene](examples/leaf-fall.json). Try `spring`, `summer`, `winter`, `rain` or `{"like":"spring","wet":1}`. Read `s.season()` for `bud`, `turn`, `fall`, `snow` and `wet`, each from 0 to 1. On a plant row give `autumn` a hex colour or set `evergreen` to 1 to keep the leaves.
+
 Start with `oak`, `birch`, `fir`, `pine`, `palm`, `willow`, `dead`, `bush`, `fern`, `grass`, `flowers`, `mushroom`, `vine` or `coral`. The same call makes a `boulder`, `slab`, `cliff` or `crystal`. Give another `seed` for a different individual.
 
 ```python
@@ -571,7 +573,9 @@ Put an `organ` on the tip. Try `leaf` with `sprays` for boughs or `pairs` for fr
 
 For `leaf` try `round`, `lobed`, `heart`, `blade`, `needle`, `none` or `{"outline":[[0,0],[0.32,1],[0.6,0.76],[1,0]],"through":0.68}`. Ashen samples five half widths along the midrib. Adjust `fold`, `curl`, `veins` and `thickness`. Give the plant a list of hex `colors` and move `season` from 0 to 1. A track on `objects.tree.season` does the same. Use [made](#what-things-are-made-of) for bark or stone. For a solid give `body` a `profile` of height and radius pairs, `cut` sides, `layers` and `wear`.
 
-`s.ground("pebble beach")` lays a floor. Add `on="land"` for the upward faces of an existing solid. Try `forest floor`, `meadow`, `cracked clay`, `desert sand`, `scree`, `snow`, `moss garden` or `city dirt`. Layers go from below up. Give each a `made` and `relief` in metres. Set the pitch of ripples with `wave` or hexagons with `cells`. Raise `detail` above 1 to split the surface more finely and keep pieces farther away.
+`s.floor(made="moss")` grows a low carpet with damp hollows, twigs and stones. A `made` on terrain or a solid named `floor` or `land` works too. To choose the pieces yourself run `./run.sh agent describe ground.moss,shell,twig,bone,coin`. On a solid body use `oval` for the second radius as a fraction of the first, `lay` in degrees and `ribs` around the rim. Set `footprint` in metres on the plant row to control how much colour the pieces leave in the distance.
+
+`s.ground("pebble beach")` lays a floor. Add `on="land"` for the upward faces of an existing solid. Cut a trail with `s.ground({"like":"forest floor","path":{"points":[[0,-5],[1,4]],"width":1}})`. Layers go from below up. Give each a `made` and `relief` in metres. Set the pitch of ripples with `wave` or hexagons with `cells`. Raise `detail` above 1 to split the surface more finely and keep pieces farther away.
 
 Each piece names an `object` or takes a `plant` name or row. `density` counts sites per square metre. Give `patch` and loose vertical scatter `lift` in metres. Try `path={"points":[[0,0],[3,2]],"width":1}` or the `slope`, `height`, `size`, `near` and `away` fields below. `damp` and `shade` take ranges within 0 to 1. Damp favours low patches and shade favours slopes facing away from the sun.
 

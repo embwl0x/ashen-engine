@@ -161,7 +161,7 @@ inline float3 coreFinish(const device CoreObject &o, uint i) {
 }
 
 struct CoreVaryings {
-#if ASHEN_LIFE
+#if ASHEN_LIFE || ASHEN_GROW
     float4 position [[position, invariant]]; // its depth is laid down first by other code, and has to match
 #else
     float4 position [[position]];
@@ -184,6 +184,7 @@ struct CoreVaryings {
 #endif
 #if ASHEN_MATTER
     float3 metres;
+    float4 deposit;
     int recipe [[flat]];
 #endif
 #if ASHEN_PAINT
@@ -494,18 +495,19 @@ inline float leafLight(float z) { return z>=.19f ? .38f : float((leafCode(z)>>15
 inline float3 blade(float3 f) {
     int code = leafCode(f.z), depth = (code>>17)&3;
     float x = f.x, y = f.y, twig = 0.f;
+    if (depth==3) y -= 2.f*floor(y*.5f+.1f);
     if (depth==2) {
         // Six shoots each side, three or four pairs on each shoot.
         x += .052f*sin(13.f*y);
         float u = abs(x), row = (y-u*(.23f+.084f*sin(11.f*y)))*6.f+.41f*sign(x);
         float j = floor(row), r = sin(14.3f*j+3.f*sign(x));
-        float reach = .74f+.14f*sin(1.3f*j)+.12f*r;
+        float reach = .81f+.11f*sin(1.3f*j)+.08f*r;
         float along = u/reach;
         float across = fract(row)-.5f+.11f*sin(8.f*along+r);
         twig = max(.022f*(1.f-y)-u,.043f*(1.f-along)-abs(across));
         float pair = 3.8f*along+.23f*sign(across)+.17f*r-.74f*abs(across);
-        x = 2.f*fract(pair)-1.f;
-        y = abs(across)*(2.f+.41f*sin(7.f*j+floor(pair)*11.f));
+        x = 1.64f*(fract(pair)-.5f);
+        y = abs(across)*(1.87f+.41f*sin(7.f*j+floor(pair)*11.f));
         if (j<0.f || j>5.f || along>1.f) return float3(0.f,0.f,.022f*(1.f-f.y)-u);
     } else if (depth==1) {
         twig = .032f*(1.f-y)-abs(x);
@@ -524,12 +526,30 @@ inline float3 blade(float3 f) {
     return float3(x,t,max(twig,max(.044f*(1.f-y),span)-abs(x)));
 }
 
-inline float2 breeze(float3 p, float rise, float2 wind, float time, float3 f) {
+// Once several leaves fit in a pixel, keep the ragged edge of the spray.
+inline float cutLeaf(float3 f, float2 width) {
+    float edge = blade(f).z;
+    int depth = (leafCode(f.z)>>17)&3;
+    if (depth==2 || depth==1) {
+        float across = abs(f.x+.054f*sin(13.f*f.y));
+        float span = .57f-.34f*f.y*f.y+.11f*sin(27.f*f.y+2.f*sign(f.x));
+        float pitch = max(width.x*.5f,width.y)*(depth==2 ? 6.f : 2.f);
+        edge = mix(edge,span-across,smoothstep(.29f,1.3f,pitch));
+    }
+    return edge;
+}
+
+inline float3 breeze(float3 p, float rise, float2 wind, float time, float3 f) {
+    if (f.z<.19f && ((leafCode(f.z)>>17)&3)==3) {
+        float t = fract(time*.21f+floor(f.y*.5f)*.618f);
+        float sway = sin(18.f*t);
+        return float3(t*wind*.08f+.024f*float2(sway,sin(25.f*t)),-rise*t*(1.38f-.38f*t));
+    }
     float crown = sin(dot(p.xy,float2(.28f,.17f))-1.7f*time);
     float limb = sin(dot(p,float3(.92f,.41f,1.4f))-3.4f*time);
     float sail = rise*rise*(.027f+.018f*crown+.006f*limb);
     if (f.z<.25f) sail += .0028f*rise*f.y*sin(dot(p,float3(7,9,6))+10.f*time);
-    return sail*wind/(3.f+length(wind));
+    return float3(sail*wind/(3.f+length(wind)),0.f);
 }
 // END LEAVES
 #endif
@@ -538,7 +558,7 @@ inline float2 breeze(float3 p, float rise, float2 wind, float time, float3 f) {
 inline float3 blown(const device CoreObject &o, uint i, float3 p, constant CoreView &view) {
     float h = max(.001f,o.data.z);
     float scale = length(float3(o.place[0].z,o.place[1].z,o.place[2].z));
-    p.xy += h*scale*breeze(p,saturate(o.points[i].z/h),o.data.xy,view.zenithAndTime.w,coreFinish(o,i));
+    p += h*scale*breeze(p,saturate(o.points[i].z/h),o.data.xy,view.zenithAndTime.w,coreFinish(o,i));
     return p;
 }
 #endif
@@ -572,7 +592,7 @@ vertex Branch branchCaster(uint i [[vertex_id]], uint id [[instance_id]],
     return {coreCast(objects[id],i,view,level),coreFinish(objects[id],i)};
 }
 fragment float2 branchSlope(Branch b [[stage_in]]) {
-    if (b.finish.z < .19f && blade(b.finish).z <= 0.f) discard_fragment();
+    if (b.finish.z < .19f && cutLeaf(b.finish,fwidth(b.finish.xy)) <= 0.f) discard_fragment();
     return clamp(float2(dfdx(b.position.z),dfdy(b.position.z)),float2(-1),float2(1));
 }
 #endif
@@ -1070,7 +1090,10 @@ vertex CoreVaryings coreGeometry(uint i [[vertex_id]], uint id [[instance_id]],
     float3 at = corePoint(o,i), normal = coreNormal(o,i), albedo = coreAlbedo(o,i);
     float emission = o.turn[1].w;
 #if ASHEN_MATTER
-    albedo = o.albedo.xyz;
+    float3 soil = o.surface ? float3(o.surface[2*i+1]) : float3(0);
+    float damp = soil.z == -32.f ? soil.x : 0.f;
+    float4 deposit = soil.z == -32.f ? float4(albedo,soil.y) : float4(0);
+    albedo = o.albedo.xyz*(1.f-.59f*damp);
     float3 scale = sqrt(o.place[0].xyz*o.place[0].xyz+o.place[1].xyz*o.place[1].xyz+o.place[2].xyz*o.place[2].xyz);
     float3 metres = scale*(o.surface ? float3(o.wrap[i]) : float3(o.points[i]));
 #endif
@@ -1101,7 +1124,10 @@ vertex CoreVaryings coreGeometry(uint i [[vertex_id]], uint id [[instance_id]],
     if (coreFinish(o,i).z != .5f) albedo *= o.albedo.xyz;
 #endif
     const float3 stood = at;
-    const float4 data = s > 0.f ? mix(o.data,o.later->data,s) : o.data;
+    float4 data = s > 0.f ? mix(o.data,o.later->data,s) : o.data;
+#if ASHEN_GROW
+    data.w = o.finish.x;
+#endif
 #if ASHEN_CITY
     int masonry = o.surface ? int(round(o.surface[2*i+1].z*128.f)) : 13;
     float3 facade = o.surface ? coreFinish(o,i) : float3(.27f,0,0);
@@ -1132,7 +1158,7 @@ vertex CoreVaryings coreGeometry(uint i [[vertex_id]], uint id [[instance_id]],
             facade,
             (masonry&31)==16 || ((masonry>>7)&31)==31 ? .77f : 0.f,
 #elif ASHEN_MATTER
-            float3(o.finish.xy,0.f), o.turn[0].w,
+            float3(o.finish.x-.34f*damp,o.finish.y,0.f), o.turn[0].w,
 #else
             coreFinish(o,i), o.turn[0].w,
 #endif
@@ -1143,7 +1169,7 @@ vertex CoreVaryings coreGeometry(uint i [[vertex_id]], uint id [[instance_id]],
             data
 #endif
 #if ASHEN_MATTER
-            , metres, int(o.finish.z)
+            , metres, deposit, int(o.finish.z)
 #endif
 #if ASHEN_PAINT
             , float3(o.wrap[i]).xy, coreInk(o,i), id
@@ -3220,6 +3246,19 @@ inline float3 reliefNormal(float3 n, float3 x, float3 y, float2 h) {
     float3 g = (u*h.x+v*h.y)*sign(det)/max(abs(det),1e-16f);
     return normalize(n-g*rsqrt(1.f+dot(g,g)*.72f));
 }
+// Pieces too small to draw still gather in beds. Lose the grains first, then the banks.
+inline Matter deposits(Matter m, float3 p, float span, float3 dye, float area) {
+    float3 x = dfdx(p), y = dfdy(p);
+    if (area<=0.f) return m;
+    float bank = bed(p*.11f,span*.11f)+.72f*bed(p*.64f,span*.64f);
+    float4 bits = bedSlope(p*13.f,span*13.f);
+    float grain = bits.x+.66f*bed(p*4.f,span*4.f);
+    float cover = saturate(area*(1.f+.84f*bank+1.42f*grain));
+    m.color = mix(m.color,dye*(.87f+.61f*grain),cover)*(1.f+.39f*area*bank);
+    m.slope += .32f*cover*float2(dot(bits.yzw,x),dot(bits.yzw,y));
+    m.rough = mix(m.rough,.79f+.15f*grain,cover);
+    return m;
+}
 // END MATTER
 #endif
 
@@ -3240,6 +3279,12 @@ struct CoreVeilResult {
 #endif
 #if ASHEN_HIDDEN
 #define CoreSurfaceResult void // only which pixels a see-through surface drops
+#endif
+#if ASHEN_GROW
+// Cut all the holes before shading. In a wood dozens of leaves can cover the same pixel.
+fragment void leafDepth(CoreVaryings in [[stage_in]]) {
+    if (in.finish.z < .19f && cutLeaf(in.finish,fwidth(in.finish.xy)) <= 0.f) discard_fragment();
+}
 #endif
 fragment CoreSurfaceResult coreSurface(CoreVaryings in [[stage_in]],
                             constant CoreView &view [[buffer(1)]],
@@ -3264,8 +3309,8 @@ fragment CoreSurfaceResult coreSurface(CoreVaryings in [[stage_in]],
 #endif
 #endif
                             ) {
-#if ASHEN_GROW
-    if (in.finish.z < .19f && blade(in.finish).z <= 0.f) discard_fragment();
+#if ASHEN_GROW && (ASHEN_VEILED || ASHEN_SHINING)
+    if (in.finish.z < .19f && cutLeaf(in.finish,fwidth(in.finish.xy)) <= 0.f) discard_fragment();
 #endif
     float4 lightClip = in.lightClip;
     const float side = float(shadow.get_width()), whole = 2.f/length(float3(view.sunMatrix[0].x,view.sunMatrix[1].x,view.sunMatrix[2].x));
@@ -3531,6 +3576,7 @@ fragment CoreSurfaceResult coreSurface(CoreVaryings in [[stage_in]],
     float span = max(length(px),length(py))*.76f;
     float edge = saturate(length(fwidth(n))*.019f/max(span,1e-6f))+.84f*(1.f-smoothstep(.01f,.49f,p.z));
     Matter rock = strata(in.metres,span,in.recipe,data,base,n.z,edge);
+    rock = deposits(rock,in.metres,span,in.deposit.rgb*base,in.deposit.w);
     if (ASHEN_SOLAR && (in.recipe&31)==14) {
         rock.color = mix(base*float3(.793f,.706f,.55f),rock.color,.3f);
         rock.slope *= .4f;
@@ -3545,7 +3591,7 @@ fragment CoreSurfaceResult coreSurface(CoreVaryings in [[stage_in]],
     if (in.finish.z < .25f) {
         metalness = 0.f;
         if (dot(n,v)<0.f) n = -n;
-        roughness = n.z>0.f ? .44f : .71f;
+        roughness = (n.z>0.f ? .44f : .71f)*(1.f-.58f*data.w);
         if (in.finish.z < .19f) {
             float3 leaf = blade(in.finish);
             float x = saturate(abs(leaf.x)), t = saturate(leaf.y);
@@ -3585,7 +3631,7 @@ fragment CoreSurfaceResult coreSurface(CoreVaryings in [[stage_in]],
         }
         if (!stone && in.finish.z>.92f) {
             float scar = bed(q*float3(4,4,47),footprint*47.f)+.42f*bed(q*32.f,footprint*32.f);
-            base *= 1.f-.94f*smoothstep(.16f,.39f,scar);
+            base *= 1.f-.73f*smoothstep(.18f,.42f,scar);
         }
         moss *= stone ? .6f : .86f*(1.f-smoothstep(.15f,1.9f,q.z))*saturate(view.horizonAndFog.w*48.f);
         base = mix(base,float3(.075f,.093f,.024f)*(1.f+.87f*bed(q*92.f,footprint*92.f)),moss);
@@ -3717,7 +3763,7 @@ fragment CoreSurfaceResult coreSurface(CoreVaryings in [[stage_in]],
             float forward = saturate(-dot(v,light));
             fill += thin*.6f*coreDaylight(p,float3(0,0,1),0.f,view);
             fill += thin*2.f*emitter.energy*float3(.84f,1.f,.49f)*(.022f+.11f*forward*forward)*(1.f-.63f*lit);
-        }
+        } else fill += .19f*base*coreDaylight(p,float3(0,0,1),0.f,view);
 #elif ASHEN_PAINT
         if (paint.light.w>0 && base.g>max(base.r,base.b)) thin = .38f;
 #endif

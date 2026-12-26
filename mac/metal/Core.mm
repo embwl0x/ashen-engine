@@ -145,7 +145,7 @@ struct CoreRenderer {
     id<MTLCommandQueue> queue;
     id<MTLLibrary> library;
     NSString *shaders;
-    id<MTLDepthStencilState> depthWrite, depthMatch, depthRead;
+    id<MTLDepthStencilState> depthWrite, depthMatch, leafMatch, depthRead;
     std::unordered_map<int, id<MTLComputePipelineState>> air; // light that shows in the air, for each kind of pose
     id<MTLComputePipelineState> pack, bend, faces, facing, skinned, shaped;
     Buffer around;            // room for the same of a bent mesh
@@ -285,7 +285,7 @@ struct CoreRenderer {
         macros[@"ASHEN_MANY"] = @(kind & many ? 1 : 0);
         if (depthOnly) macros[@"ASHEN_HIDDEN"] = @1;
         options.preprocessorMacros = macros;
-        options.preserveInvariance = alive(kind) > 0;
+        options.preserveInvariance = alive(kind) || (kind & growth);
         NSError *error = nil;
         id<MTLLibrary> result = [device newLibraryWithSource:shaders options:options error:&error];
         check(result, "Could not compile Core.metal", error);
@@ -326,7 +326,8 @@ struct CoreRenderer {
 
     // Which code draws the depth of a living surface. If the shot can let light
     // through, that code has to drop the same pixels as the one that lights it.
-    int depthKind(const Run &run, int add) const { return (veiled ? run.kind | (add & porous) : anyTag + alive(run.kind)*living) | (daylight && !(add & porous) ? day : 0); }
+    bool depthFirst(int kind) const { return alive(kind) || (!veiled && (kind & growth) && !(kind & shining)); }
+    int depthKind(const Run &run, int add) const { return (veiled ? run.kind | (add & porous) : anyTag + alive(run.kind)*living + (run.kind & growth)) | (daylight && !(add & porous) ? day : 0); }
 
     // Build what this pose needs and has not been drawn before, all at once.
     void buildSurfaces(bool reflected, const std::vector<Run> &drawn) {
@@ -337,7 +338,7 @@ struct CoreRenderer {
             if (built.try_emplace(kind).second) missing.push_back(kind);
         }
         for (const auto &run : drawn)
-            if (alive(run.kind))
+            if (depthFirst(run.kind))
                 if (const int kind = depthKind(run, reflected ? porous : 0); hidden[reflected].try_emplace(kind).second) unseen.push_back(kind);
         const size_t lit = missing.size(), all = lit + unseen.size();
         missing.insert(missing.end(), unseen.begin(), unseen.end());
@@ -351,7 +352,7 @@ struct CoreRenderer {
         if (missing.size())
             dispatch_apply(missing.size(), dispatch_get_global_queue(QOS_CLASS_USER_INITIATED, 0), ^(size_t i) {
                 try {
-                    into[i] = pipeline(@"coreGeometry", i < lit || see ? @"coreSurface" : nil, colorFormat, count, kinds[i], i >= lit);
+                    into[i] = pipeline(@"coreGeometry", i < lit || see ? @"coreSurface" : kinds[i] & growth ? @"leafDepth" : nil, colorFormat, count, kinds[i], i >= lit);
                 } catch (const std::exception &e) {
                     failed[i] = e.what();
                 }
@@ -402,6 +403,9 @@ struct CoreRenderer {
         ds.depthCompareFunction = MTLCompareFunctionLessEqual;
         depthMatch = [device newDepthStencilStateWithDescriptor:ds];
         check(depthMatch, "Could not create depth state");
+        ds.depthCompareFunction = MTLCompareFunctionEqual;
+        leafMatch = [device newDepthStencilStateWithDescriptor:ds];
+        check(leafMatch, "Could not create leaf depth state");
         sunSize = size;
         sunMaps(1);
         if (w != ow || h != oh) {
@@ -1162,14 +1166,14 @@ struct CoreRenderer {
         bool people = false;
         if (byKind)
             for (const auto &run : runs)
-                if (alive(run.kind)) send(run, hidden[(add & porous) != 0].at(depthKind(run, add))), people = true;
+                if (depthFirst(run.kind)) send(run, hidden[(add & porous) != 0].at(depthKind(run, add))), people = true;
         // Light comes last, once everything that can stand in its way has.
         bool light = false;
         for (int late = 0; late < 2; ++late)
         for (const auto &run : runs) {
             if ((run.kind & shining) != (late ? shining : 0)) continue;
             if (late && !light) [e setDepthStencilState:depthRead], light = true;
-            if (people && !late) [e setDepthStencilState:CoreRenderer::alive(run.kind) ? depthMatch : depthWrite];
+            if (people && !late) [e setDepthStencilState:alive(run.kind) ? depthMatch : depthFirst(run.kind) ? leafMatch : depthWrite];
             Pipeline with = byKind ? byKind->at(run.kind | adds(run.kind, add & porous) | add) : run.kind & growth ? branchCaster : run.kind & veil ? veilCaster : caster;
             if (!within) { send(run, with); continue; }
             // Leave out what this map of the sun cannot see.
