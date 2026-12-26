@@ -110,16 +110,15 @@ def normals(q,closed):
 
 def dress(p,n,v,panels,bones,period,wind,repeat):
     # Half precision offsets retain fine folds far from the origin.
-    take = np.concatenate([np.arange(a,b) for a,_,_,_,_,_,b in panels])
+    take = np.concatenate([np.arange(a,b) for a,_,_,_,_,b in panels])
     before = p[:,take]
     key = sha256(KEY.encode()+Path(__file__).read_bytes())
     key.update(repr((period,wind,repeat)).encode())
-    for a,end,q,zone,pin,closed,b in panels:
-        key.update(str((a,end,cloth(q),zone,closed,b,q.get("press"))).encode())
+    for a,end,q,pin,closed,b in panels:
+        key.update(str((a,end,cloth(q),q["_layer"],"path" in q,closed,b,q.get("press"))).encode())
         key.update(pin.tobytes())
         key.update(n[:,a:end].tobytes())
-        for k in ("_flat","_space"):
-            if k in q: key.update(q[k].tobytes())
+        key.update(q["_flat"].tobytes())
         for stitch in q.get("_stitch",[]):
             for data in stitch: key.update(data.tobytes())
     for data in (v[take,:3],before,*(b.points for b in bones)): key.update(data.tobytes())
@@ -138,10 +137,9 @@ def dress(p,n,v,panels,bones,period,wind,repeat):
 
 
 def fit_clothes(p,n,v,panels,bones,period,wind,repeat):
-    if not panels: return
     from scipy.spatial import cKDTree
-    previous = {}
-    for start,end,q,zone,pin,closed,over in sorted(panels,key=lambda part:not part[3].endswith("leg")):
+    previous = []
+    for start,end,q,pin,closed,over in sorted(panels,key=lambda part:part[2]["_layer"]):
         mat = cloth(q)
         shape = (len(p),*pin.shape,3)
         fit = p[:,start:end].reshape(shape)
@@ -161,11 +159,9 @@ def fit_clothes(p,n,v,panels,bones,period,wind,repeat):
         space = np.array([f.distance(x) for f,x in zip(bones,rest_fit)])
         space = gaussian_filter(np.clip(space-gap,-.008,.08).reshape(shape[:-1]),(0,.85,1),mode="nearest").reshape(space.shape)
         mat["plane"] = np.concatenate((axis,((axis*rest_fit).sum(2)-space)[...,None]),2).reshape((*shape[:-1],4))
-        if "panels" in q or "span" in q: mat.update(bias=True,anchor=0)
+        if "path" in q or "span" in q: mat.update(bias=True,anchor=0)
         body = np.empty((len(p),0,4))
-        under = previous.get(zone,[])
-        if "panels" in q: under = under+previous.get("legs",[])
-        if layers:=[ids for owner,ids in under if owner!=id(q.get("panels",q))]:
+        if layers:=[ids for layer,ids in previous if layer<q["_layer"]]:
             ids = np.concatenate(layers)
             tree = cKDTree(v[ids,:3])
             d,i = tree.query(v[start:end,:3])
@@ -177,7 +173,7 @@ def fit_clothes(p,n,v,panels,bones,period,wind,repeat):
                 delta = rest_fit-inside
                 fit = (rest_fit-axis*((delta*axis).sum(2,keepdims=True)-.013)).reshape(shape)
                 pin = np.maximum(pin,.46)
-            elif zone=="body":
+            else:
                 axis = norm(n[:,start:end])
                 for k in ids[tree.query(v[start:end,:3],k=5)[1]].T:
                     inside += axis*np.maximum(0,((p[:,k]-inside)*axis).sum(2,keepdims=True))
@@ -189,12 +185,9 @@ def fit_clothes(p,n,v,panels,bones,period,wind,repeat):
             fit = fit+(axis*deep[...,None]).reshape(shape)*blend
         points = solve(fit,flat,closed,pin,mat,body,period,wind,repeat)
 
-        if zone.endswith("leg"):
-            previous.setdefault("legs",[]).append((id(q),np.arange(start,end)))
-            previous.setdefault("body",[]).append((id(q),np.arange(start,end)))
-        previous.setdefault(zone,[]).append((id(q.get("panels",q)),np.arange(start,end)))
+        previous.append((q["_layer"],np.arange(start,end)))
         for edge,src,weights in q.get("_stitch",[]):
-            points.reshape(len(p),-1,3)[:,edge] = fit.reshape(len(p),-1,3)[:,edge]
+            points.reshape(len(p),-1,3)[:,edge] = (p[:,src]*weights[None,:,:,None]).sum(2)
         if over>end:
             d,i = cKDTree(v[start:end,:3]).query(v[end:over,:3],k=4)
             weights = 1/(d*d+1.e-8)

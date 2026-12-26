@@ -143,7 +143,7 @@ def dressed(value,index,base,dyes,rng,seed):
     w["hair"].update(ink=ink.tolist(),tone=(ink+(np.array([.38,.36,.33])-ink)*w["hair"]["grey"]).tolist())
     wear = w["wear"]
     w["wear"] = [garment(g) for g in (wear if isinstance(wear,list) else [wear])]
-    if not any("length" in g and "span" not in g and "panels" not in g and g.get("top",140)>120 for g in w["wear"]): w["wear"].append(PATTERN["tee"])
+    if not any("length" in g and "span" not in g and g.get("top",140)>=135 for g in w["wear"]): w["wear"].insert(0,PATTERN["tee"])
     if not any("legs" in g or not g.get("opening") and "span" not in g and "panels" not in g and g.get("top",140)-g.get("length",0)<75 for g in w["wear"]): w["wear"].append(PATTERN["jeans"])
     w["wear"].extend(garment(g) for g in w.pop("carry",[]))
     if not any("shoe" in g for g in w["wear"]): w["wear"].append(PATTERN["shoes"])
@@ -163,7 +163,7 @@ def performance(b,w,move,u):
         turn[arm] = [0,-d*(2+min(8,max([0]+[g.get("flare",0)*.55 for g in w["wear"]]))),0]
         if move=="sit":
             turn.update({k+"_"+side:[x,0,0] for k,x in zip(("thigh","calf","foot"),(-91,92,-1))})
-            aim[side] = [(d*.32,-.27,-1),(-d*.28,-1,-.25),(0,-1,-.35),(0,0,1)]
+            aim[side] = [(d*.43,-.27,-1),(-d*.12,-1,-.11),(0,-1,-.35),(0,0,1)]
         if move in ("wave","cheer","point","talk","clap","dance"):
             if move=="clap": aim[side] = [(d*.25,-.58,-1),(-d*.91,-1,.43),(-d*(.41+.32*c),-1,.74),(0,0,1)]
             elif move=="talk" and d>0: aim[side] = [(.3,-.23,-1),(-.2+.24*c,-1,.18+.55*s),(-.35,-1,.3),(0,0,1)]
@@ -229,7 +229,7 @@ def loop(style,move):
     step = stride if not actions and move in ("walk","run") else 0
     @lru_cache(None)
     def level(j,head,seed=None):
-        keep = j>=2 and head>=2 and not actions and not any(k in w for k in ("mouth","feel","speech","look")) and not any("sculpture" in q for q in w["wear"])
+        keep = j>=1 and head>=2 and not actions and not any(k in w for k in ("mouth","feel","speech","look")) and not any("sculpture" in q for q in w["wear"])
         if keep and "ink" in w["hair"] and head>=2 and not any(w["hair"].get(k) for k in ("ponytail","bun","locks")):
             # The distant ribbon takes its dye from the instance. Share the same bake.
             hair = dict(w["hair"],tone=[.055,.037,.029])
@@ -275,21 +275,16 @@ def loop(style,move):
                 extra.append(np.dstack((A,at-A@at)))
         transforms = np.concatenate((np.concatenate((M,T[...,None]),3),np.stack(extra,1)),1).astype("f4")
         v,t,panels,hair,play,place,bodyids,throat,screen = tailor(person,b,j,head,BONES)
-        # Transfer each stitch to the nearest skin. Blend the local frames using its joint weights.
+        # All the stitches nearest one skin point share its blend of frames.
         pick = v[:,9].astype(int)
-        soft = pick<0
-        ids = -pick[soft]-1
-        # Multiply both homogeneous points at once. Normals get no translation.
-        skin = csr_matrix(b.weights[ids])
-        i = np.flatnonzero(soft)
-        bone = np.r_[skin.indices,pick[~soft]]
-        vertex = np.r_[np.repeat(i,np.diff(skin.indptr)),np.flatnonzero(~soft)]
-        weights = np.r_[skin.data,np.ones((~soft).sum())].astype("f4")
-        V = np.stack((np.column_stack((v[:,:3],np.ones(len(v),"f4"))),np.column_stack((v[:,3:6],np.zeros(len(v),"f4")))))
-        row = np.tile(np.repeat(vertex,4),2)+np.repeat([0,len(v)],4*len(vertex))
-        col = np.tile((4*bone[:,None]+np.arange(4)).ravel(),2)
-        mix = csr_matrix(((V[:,vertex]*weights[None,:,None]).ravel(),(row,col)),shape=(2*len(v),4*transforms.shape[1]))
-        p,n = (mix@transforms.transpose(1,3,0,2).reshape(-1,keys*3)).reshape(2,len(v),keys,3).transpose(0,2,1,3).copy()
+        joints = len(b.joints)
+        skin = csr_matrix(b.weights.astype("f4"))@transforms[:,:joints].transpose(1,0,2,3).reshape(joints,-1)
+        mix = np.concatenate((transforms,skin.reshape(len(b.points),keys,3,4)[::-1].transpose(1,0,2,3)),1)
+        p,n = np.empty((2,keys,len(v),3),"f4")
+        for i,M in enumerate(mix):
+            A = M[pick]
+            p[i] = np.einsum("ijk,ik->ij",A[:,:,:3],v[:,:3])+A[:,:,3]
+            n[i] = np.einsum("ijk,ik->ij",A[:,:,:3],v[:,3:6])
         for a,f in enumerate(frames):
             p[a,:len(bodyids)],n[a,:len(bodyids)] = f.points[bodyids],f.normals[bodyids]
         if throat:

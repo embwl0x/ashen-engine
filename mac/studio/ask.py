@@ -490,7 +490,7 @@ def ask(question, most=4):
         label = key if where==title else question
         if label in book:
             return {"name":label,"use":{"building":"style","part":"parts","block":"blocks"}.get(title,title),"row":book[label]}
-    from .cast.people import WHO, PATTERN, CLOTH, HAIR, portrait, person
+    from .cast.people import WHO, PATTERN, CLOTH, HAIR, portrait, person, garment
     patterns = dict(who=WHO,wear=PATTERN,made=CLOTH,hair=HAIR)
     field = "made" if where=="fabric" else where
     name = key.strip() if key and field in patterns else question.lower().strip()
@@ -509,6 +509,7 @@ def ask(question, most=4):
             except (ValueError,KeyError,OSError): continue
         return dict({k:list(v) for k,v in patterns.items()},sculptures=people,example="describe who 45",walk='s.crowd(2, path=[[-4,0],[4,0]], together=2, who="coat")',panel='s.sculpt("dragon",do="fly",wear="cape")')
     if name in patterns.get(field,{}): return {field:patterns[field][name]}
+    if field=="wear" and any(x in PATTERN for x in name.replace(","," ").split()): return {"wear":garment(name)}
     if rows:={k:v[name] for k,v in patterns.items() if name in v}: return rows
     if where=="who" and name.isdigit():
         from .cast import resolved

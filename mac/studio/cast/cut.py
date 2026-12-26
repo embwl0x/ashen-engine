@@ -29,12 +29,12 @@ def colour(c):
 def tailor(w,b,j,head,names):
     from ..head import face
     from .skin import comb
-    wear,skin = w["wear"],w["skin"]
+    wear,skin = [dict(g,_layer=i) for i,g in enumerate(sorted(w["wear"],key=lambda g:"legs" not in g))],w["skin"]
     m = dict(human.MEASURES,male=w["male"],build=w["build"],waist=w["waist"],
              blood=skin["blood"]) | w.get("measures",{}) | w["body"] | w["face"]
     m["age"] = np.clip((w["age"]-34)/51,0,1)
     m["point"] += skin.get("ears",0)
-    count,pitch = (144,70,20,8)[j],(.62,1.24,4.3,13)[j]
+    count,pitch = (166,48,17,8)[j],(.48,1.65,4.8,14)[j]
     scale = b.who["height"]/169
     joints = list(b.joints)
     at = {k:v*100 for k,v in b.joints.items()}
@@ -103,7 +103,7 @@ def tailor(w,b,j,head,names):
     top = at["neck_01"][2]-1.5*scale
     shoes = next(q for q in reversed(wear) if "shoe" in q)
     pants = [q for q in wear if "legs" in q]
-    tops = [q for q in wear if "length" in q and "span" not in q and "panels" not in q]
+    tops = [q for q in wear if "length" in q and "span" not in q]
     sides = [(d,"_"+k) for d,k in ((1,"l"),(-1,"r"))]
     z = points[:,2]
     show = fingers.copy()
@@ -133,11 +133,11 @@ def tailor(w,b,j,head,names):
     if "gloves" in w: rgb[fingers[ids]],k[fingers[ids]] = pigment(w["gloves"]),-6
     add(points[ids],t,rgb,-ids-1,k,n=b.normals[ids])
 
-    def cut_panel(p,flat,bone,q,a,zone,pin,closed,**opts):
+    def cut_panel(p,flat,bone,q,a,pin,closed,stitch=()):
         start = size
         fabric(p,bone,q,a,flat)
         end = size
-        if "panels" in q:
+        if "path" in q:
             axis = rows[-1][:,3:6]
             axis *= np.where((axis*rows[-1][:,:3]*[1,1,0]).sum(1)<0,-1,1)[:,None]
         if j<2:
@@ -150,7 +150,21 @@ def tailor(w,b,j,head,names):
             if q.get("seams",.65):
                 for col in (0,-1) if not closed else (len(p[0])//4,3*len(p[0])//4):
                     cord(p[:,col]+normal[:,col]*.05,.075,dye,bone)
-        panels.append((start,end,dict(q,_flat=flat*.01,**opts),zone,np.broadcast_to(pin,p.shape[:2]).copy(),closed,size))
+        pin = np.broadcast_to(pin,p.shape[:2]).copy()
+        h,l = pin.shape
+        if "pins" in q: pin[-1 if "around" in q else 0,np.rint(np.asarray(q["pins"])*(l-1)).astype(int)] = 1
+        if "sew" in q:
+            grid,stitch = np.arange(h*l).reshape(h,l),list(stitch)
+            if "around" in q: grid = grid[::-1]
+            for name,label in q["sew"].items():
+                edge = dict(top=grid[0],bottom=grid[-1],left=grid[:,0],right=grid[:,-1])[name]
+                if label in sewn:
+                    line = sewn.pop(label)
+                    t = np.linspace(0,len(line)-1,len(edge))
+                    i = np.minimum(t.astype(int),len(line)-2)
+                    stitch.append((edge,np.stack((line[i],line[i+1]),1),np.stack((1-t+i,t-i),1)))
+                else: sewn[label] = edge+start
+        panels.append((start,end,dict(q,_flat=flat*.01,_stitch=stitch),pin,closed,size))
 
     def wrap(q,path,mask,length,layer,span,opening=0,neckline=False):
         # Unroll the measured surface into distance along the centreline and angle around it.
@@ -214,7 +228,7 @@ def tailor(w,b,j,head,names):
         if not opening: p[:,-1] = p[:,0]
         return p,a,drop
 
-    def make(q,p,a,drop,zone,closed=True,stitch=()):
+    def make(q,p,a,drop,closed=True,stitch=()):
         # Leave slack along the grain at a joint, across it where a hem hangs free.
         mat = cloth(q)
         width = np.linalg.norm(np.diff(p,axis=1),axis=2).sum(1)[:,None]
@@ -227,21 +241,21 @@ def tailor(w,b,j,head,names):
         pin = .038+.25*(1-drop)**9+.3*mat.get("stiff",.3)**6
         if q.get("flare"): pin *= 1-.70*drop
         if q.get("belt"): pin += .28*around(abs(p[:,:1,2]-waist),q["belt"]*.5,-3)
-        pin[-1] = 1
+        pin[-1] = .03 if "pins" in q else 1
         if not closed:
             pin = np.broadcast_to(pin,p.shape[:2]).copy()
             pin[:,[0,-1]] = np.maximum(.34,pin[:,[0,-1]])
         # Start the buckle on a bias from the hold. Only spare thread can rise off the body.
         grain = flat[:,:,1]
         normal = norm(np.cross(np.gradient(p,axis=1),np.gradient(p,axis=0)))
-        for h,d in ((.47,1),(.12,-1)) if q.get("breaks") else ((.47,1),):
-            reach = grain[-1]*h
+        for i,h in enumerate(q.get("gathers",[.53])):
+            d,reach = (-1)**i,grain[-1]*(1-h)
             breadth = 1.35+1.7*mat.get("stiff",.35)
             across = (grain-reach-d*2.9*np.cos(a))/breadth
             excess = np.sum(step*extra[:-1]*np.exp(-.16*across[:-1]**2),0)
             rise = np.sqrt(np.maximum(0,breadth*excess))*np.exp(-abs(across)**1.42)
-            p += normal*(rise*(.69+.31*np.cos(a*d)))[:,:,None]
-        cut_panel(p,flat,None,q,a,zone,pin,closed,_stitch=stitch)
+            p += normal*(rise*(.86+.38*d*np.cos(a)))[:,:,None]
+        cut_panel(p,flat,None,q,a,pin,closed,stitch)
 
     def surface(mask):
         pool = np.flatnonzero(mask)
@@ -269,17 +283,17 @@ def tailor(w,b,j,head,names):
                 corners = indices(7,count+1)
                 add(line,corners//(count+1)*count+corners%(count+1)%count,skin["color"],None,-9)
             seams[id(q)] = p,size
-        make(q,p,a,drop,"body",not gap)
+        make(q,p,a,drop,not gap)
         c = q.get("color","color")
         if gap and not layer:
-            path = np.linspace(-.06,1.06,6)[None,:,None]
+            path = np.linspace(-.14,1.14,5)[None,:,None]
             patch(p[:,0:1]*(1-path)+p[:,-1:]*path+[0,.22,0],c if gap<2 else "#e8dfcf",None)
         if j<3:
             if collar:=q.get("collar"):
                 out = xyz(np.sin(a),-np.cos(a),0)
                 front = np.maximum(0,np.cos(a))**9
                 lip = p[-1]+xyz(0,0,scale*collar*(.86-.36*front))
-                tip = lip+out*scale*collar*.83+xyz(np.sign(np.sin(a))*front*2,0,-scale*collar*(1+.51*front))
+                tip = lip+out*scale*collar*.57+xyz(np.sign(np.sin(a))*front*2,0,-scale*collar*(1+.51*front))
                 patch(np.stack((p[-1],lip,lip+.35*out,tip,tip-.13*out)),c,None,shade=.95)
                 cord(tip,.067,c,None)
             if belt:=q.get("belt"):
@@ -317,7 +331,7 @@ def tailor(w,b,j,head,names):
                 edge = (bodice.reshape(-1,3)[seam[0]-offset]*seam[1][:,:,None]).sum(1)
                 u = around(drop*length,6*scale,-12*scale)
                 p += (u*u*(3-2*u))[:,:,None]*(edge-p[-1])
-                make(dict(q,flare=0,belt=0,size=q.get("size",np.inf)*.38),p,a,drop,side+"arm",stitch=[(np.arange(len(a))+(len(p)-1)*len(a),*seam)])
+                make(dict(q,flare=0,belt=0,size=q.get("size",np.inf)*.38),p,a,drop,stitch=[(np.arange(len(a))+(len(p)-1)*len(a),*seam)])
         if side+"leg" in w.get("missing",[]) or "thigh"+suffix in b.who.get("missing",[]): continue
         bind = surface((leg|core)&(d*points[:,0]>=0))
         ankle,knee,thigh = [at[k+suffix] for k in ("foot","calf","thigh")]
@@ -337,7 +351,7 @@ def tailor(w,b,j,head,names):
             front = np.maximum(0,np.cos(a))
             p[:,:,2] += scale*(-1.8+4.6*front)*drop**28
             p[:,:,:2] += scale*(front*drop**22)[:,:,None]*xyz(np.sin(a),-np.cos(a),0)[:,:2]
-            make(dict(q,size=q.get("size",np.inf)*.54,breaks=1),p,a,drop,side+"leg")
+            make(dict(q,size=q.get("size",np.inf)*.54,gathers=q.get("gathers",[.53,.9])),p,a,drop)
         shoe = anchors["foot"+suffix][0]
         foot = points[(points[:,0]*d>0)&(z<ankle[2]+1.4*scale)]
         low,high = foot.min(0),foot.max(0)
@@ -446,35 +460,39 @@ def tailor(w,b,j,head,names):
     for q in sorted(wear,key=lambda q:q.get("on")!="head"):
         sewn = {}
         for part in q.get("panels",[]):
+            piece = q|part
+            if chain:=part.get("around"):
+                if "path" in part or "outline" in part: raise Problem("wear.panels","Use around with length and flare, or path with outline")
+                if any(k not in anchors or k=="ground" for k in chain): raise Problem("wear.panels.around","Give joints from "+", ".join(anchors))
+                path = [anchors[k][1] for k in chain[::-1]]
+                span = np.linalg.norm(np.diff(path,axis=0),axis=1)
+                mask = np.isin(main,[joints[anchors[k][0]] for k in chain[:-1]])
+                if not mask.any() or not span.all(): raise Problem("wear.panels.around","Choose separate joints on the body, such as upperarm_l and lowerarm_l")
+                bind = surface(mask)
+                gap = piece.get("opening",0)
+                make(piece,*wrap(piece,path,mask,part["length"]*scale if "length" in part else span.sum(),0,max(6,count//2),gap),not gap)
+                continue
+            if "path" not in part: raise Problem("wear.panels","Give path in cm or around with joint names")
             path = np.array(part["path"],float)
             distance = np.r_[0,np.linalg.norm(np.diff(path,axis=0),axis=1).cumsum()]
             width = distance[-1]
             depth,left,right = np.array(part.get("outline",[[0,0,width],[part.get("length",66),0,width]])).T
             if not width or depth[0]!=0 or np.any(np.diff(depth)<=0) or np.any(right<=left):
                 raise Problem("wear.panels","Give a path between distinct points and outline rows [drop,left,right] from 0 down, left before right")
-            h,l = [max(4,int(np.ceil(d/(pitch*1.42)))+1) for d in (depth[-1],max(width,max(right-left)))]
+            h,l = [max(4,int(np.ceil(d/(pitch)))+1) for d in (depth[-1],max(width,max(right-left)))]
             if h*l*14>=2**24: raise Problem("wear.panels","Split the cloth at a seam or shorten the path")
             u,y = np.linspace(0,1,l),np.linspace(0,depth[-1],h)[:,None]
             x = np.interp(y,depth,left)*(1-u)+np.interp(y,depth,right)*u
-            flat = xyz(x*(1+q.get("ease",0)/width),y,0)[:,:,:2]
+            flat = xyz(x*(1+piece.get("ease",0)/width),y,0)[:,:,:2]
             top = np.stack([np.interp(u*width,distance,k) for k in path.T],1)
             p = top+(x-width*u)[:,:,None]*(path[-1]-path[0])/width
             p += y[:,:,None]*np.asarray(part.get("fall",[0,0,-1]))
-            pin = np.full((h,l),.012+.29*cloth(q).get("stiff",.35)**6)
-            pin[0,np.rint(np.array(part.get("pins",[0,1]))*(l-1)).astype(int)] = 1
-            grid,stitch = np.arange(h*l).reshape(h,l),[]
-            for name,label in part.get("sew",{}).items():
-                edge = dict(top=grid[0],bottom=grid[-1],left=grid[:,0],right=grid[:,-1])[name]
-                if label in sewn:
-                    line = sewn.pop(label)
-                    t = np.linspace(0,len(line)-1,len(edge))
-                    i = np.minimum(t.astype(int),len(line)-2)
-                    stitch.append((edge,np.stack((line[i],line[i+1]),1),np.stack((1-t+i,t-i),1)))
-                else: sewn[label] = edge+size
+            pin = np.full((h,l),.012+.29*cloth(piece).get("stiff",.35)**6)
+            piece.setdefault("pins",[0,1])
             if "on" in part and part["on"] not in anchors: raise Problem("wear.panels.on","Attach to "+", ".join(anchors))
             bind = trunk
             joint = anchors[part["on"]][0] if "on" in part else None
-            cut_panel(p*scale,flat*scale,joint,q,u,"body",pin,False,_stitch=stitch)
+            cut_panel(p*scale,flat*scale,joint,piece,u,pin,False)
         if sewn: raise Problem("wear.panels.sew","Give each seam twice. Missing a partner for "+", ".join(sewn))
         if "span" in q:
             from .drape import mantle
@@ -482,7 +500,7 @@ def tailor(w,b,j,head,names):
             p = (p+np.asarray(q.get("offset",0)))*scale+[0,points[core,1].max(),shoulder]
             pin = np.full(p.shape[:2],.001)
             pin[0] = 1
-            cut_panel(p,flat*scale,anchors["chest"][0],q,np.zeros(p.shape[:2]),"body",pin,False)
+            cut_panel(p,flat*scale,anchors["chest"][0],q,np.zeros(p.shape[:2]),pin,False)
         if not any(k in q for k in ("rows","shape","sculpture","cord","lens")): continue
         if q.get("on") not in anchors:
             raise Problem("who.wear.on","Attach to "+", ".join(anchors))
