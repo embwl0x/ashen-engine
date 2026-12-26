@@ -77,6 +77,7 @@ def _library():
     lib.ashen_core_close.restype = None
     lib.ashen_core_features.argtypes = [char, size]
     lib.ashen_core_features.restype = uint
+    lib.ashen_core_hevc.argtypes, lib.ashen_core_hevc.restype = [], uint
     lib.ashen_core_worked.argtypes = [ptr, size]
     lib.ashen_core_worked.restype = size
     lib.ashen_core_stats.argtypes = [ptr, ct.POINTER(uint)]
@@ -89,7 +90,13 @@ def capabilities():
     name = ct.create_string_buffer(512)
     flags = _library().ashen_core_features(name, len(name))
     return dict(device=name.value.decode(errors="replace"), ray_tracing=bool(flags & 1),
-                metalfx_spatial=bool(flags & 2), hevc_hardware_1080p=bool(flags & 4))
+                metalfx_spatial=bool(flags & 2))
+
+
+@cache
+def hevc():
+    """Whether the chip writes HEVC. Tried at 1080p."""
+    return bool(_library().ashen_core_hevc())
 
 
 @cache

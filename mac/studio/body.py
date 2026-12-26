@@ -1101,15 +1101,18 @@ def mantle(rows,step):
     return p,normals(p,t),t.ravel().astype("u4")
 
 
-def apart(v,path):
-    """How far points are from a drawn line, or from a spot, on either side of the body."""
+def apart(v,path,reach):
+    """How far points are from a drawn line, or from a spot, on either side of the body. What is out of its reach is
+    infinitely far, and costs next to nothing."""
     q = v*np.stack((np.where(v[:,0]<0,-1,1),np.ones(len(v)),np.ones(len(v))),1) if path[:,0].mean()>-1e-6 else v
-    if len(path)==1: return np.linalg.norm(q-path[0],axis=1)
-    out = np.full(len(q),np.inf)
+    near = np.flatnonzero(((q>path.min(0)-reach)&(q<path.max(0)+reach)).all(1))
+    whole,q = np.full(len(q),np.inf),q[near]
+    out = np.linalg.norm(q-path[0],axis=1) if len(path)==1 else np.full(len(q),np.inf)
     for a,b in zip(path[:-1],path[1:]):
         t = np.clip((q-a)@(b-a)/max((b-a)@(b-a),1e-12),0,1)
         out = np.minimum(out,np.linalg.norm(q-a-t[:,None]*(b-a),axis=1))
-    return out
+    whole[near] = out
+    return whole
 
 
 def carved(v,no,attrs,w,tri,forms,spared):
@@ -1121,7 +1124,8 @@ def carved(v,no,attrs,w,tri,forms,spared):
         close = np.zeros(len(v),bool)
         # A third cut under colour alone, so the edge of a lip or a lid does not show the triangles.
         for path,radius,_,dye in forms:
-            if step<2 or dye is not None: close |= apart(v,path)<radius*(1.7 if step<2 else 1.1)
+            reach = radius*(1.7 if step<2 else 1.1)
+            if step<2 or dye is not None: close |= apart(v,path,reach)<reach
         cut_ = (worn&~np.isin(own,spared))[tri].all(1)&close[tri].any(1)
         if not cut_.any(): break
         chosen = tri[cut_]
@@ -1148,7 +1152,7 @@ def carved(v,no,attrs,w,tri,forms,spared):
     def height(q):
         out = np.zeros(len(q))
         for path,radius,rise,_ in forms:
-            if rise: out += rise*np.clip(1-(apart(q,path)/radius)**2,0,1)**2
+            if rise: out += rise*np.clip(1-(apart(q,path,radius)/radius)**2,0,1)**2
         return out
     q,n = v[ids],no[ids]
     lift = height(q)
@@ -1158,7 +1162,7 @@ def carved(v,no,attrs,w,tri,forms,spared):
     slope = u*((height(q+u*e)-height(q-u*e))/(2*e))[:,None]+other*((height(q+other*e)-height(q-other*e))/(2*e))[:,None]
     for path,radius,_,dye in forms:
         if dye is None: continue
-        far = apart(q,path)/radius
+        far = apart(q,path,1.2*radius)/radius
         here = np.clip(1.6-1.6*far,0,1)
         s[ids,:3] += (dye-s[ids,:3])*here[:,None]
         field[ids,0] *= np.clip((far-.6)*2,0,1)              # nothing hangs across a line that was drawn

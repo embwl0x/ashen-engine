@@ -943,9 +943,10 @@ struct CoreSky {
     float2 ndc;
 };
 
-vertex CoreSky coreBackground(uint i [[vertex_id]]) {
+// It lies as far as depth goes, so it is worked out only where nothing stands before it.
+vertex CoreSky coreBackground(uint i [[vertex_id]], constant CoreView &view [[buffer(1)]]) {
     float2 p = float2(float((i << 1) & 2u), float(i & 2u)) * 2.0f - 1.0f;
-    return {float4(p, 0, 1), p};
+    return {float4(p, view.room.w > 0 ? 0 : 1, 1), p};
 }
 
 

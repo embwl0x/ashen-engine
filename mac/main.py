@@ -57,6 +57,7 @@ def main(args):
         raise SystemExit("Launch the project using ./run.sh on Apple Silicon.")
     bridge_installed = PACK.is_dir()
     sys.path.insert(0, str(MAC))
+    import ready
     from studio.update import use
     engine = None if args[:1] == ["closer"] or args[:2] in (["agent", "serve"], ["agent", "listen"]) else use(args)  # Those wait most of the time and must not keep an update from going in.
     if bridge_installed:
