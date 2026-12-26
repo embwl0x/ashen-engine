@@ -52,7 +52,7 @@ PATTERN = dict(
     raincoat=dict(length=80,made=dict(shine=.5),color="#d9972d",opening=.5,buttons=6,ease=3,collar=6,flare=7),
     shoes=dict(shoe=10,made="leather",color="#423435",laces=True),
     trainers=dict(shoe=10,sole=2.6,rubber="#ded9c8",color="#3a5069",laces=True),
-    heels=dict(shoe=7,heel=5,sole=.7,made="leather",color="#722539"),
+    heels=dict(shoe=7,heel=5,sole=.7,opening=9,made="leather",color="#722539"),
     sandals=dict(shoe=0,sole=1.3,straps=[-10,-3],color="#855437"),
     bare=dict(shoe=0,sole=0),
     boots=dict(shoe=24,made="leather",color="#332729",laces=True),

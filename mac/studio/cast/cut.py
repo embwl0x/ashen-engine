@@ -269,8 +269,8 @@ def tailor(w,m,j,head):
                 bind = (False,[7,12,39,53,81,94],[8+off,7+off,7+off,6+off,6+off,0])
                 layers = [(94-q["legs"],q) for q in pants]
                 high,low = (94 if pants and j<2 else min(95,hem+4)),6
-                profile = [6,12,21,32,39,47,56,67,77,87,94]
-                width = [3.2,3.1,4.1,5.5,4.8,4.9,6,7.5,8.1,8.6,7.8]
+                profile = [5,9,13,20,26,30,33,39,47,56,67,77,87,94]
+                width = [3.46,3.18,3.08,3.81,4.99,5.37,5.42,4.8,4.9,6,7.5,8.1,8.6,7.8]
             for cut,q in [(low,bare),*layers]:
                 top = min([high]+[v+1.2 for v,_ in layers]) if q is bare else high
                 if not arm: cut = max(cut,shoes["shoe"]-(2 if q is bare else .55))
@@ -356,17 +356,22 @@ def tailor(w,m,j,head):
                     patch(xyz(ankle+r*1.055*np.tanh(3*np.sin(a)),y,lift(y)+sole*(.5-.5*np.tanh(4*np.cos(a)))),rubber,shoe,-6)
                     if heel: tube([[0,3.3,0,6,ankle],[heel,3.65,-1,6.6,ankle],[heel+.4,3.5,-1,6.6,ankle]],shoe,dict(color=rubber),len(a[0])-1)
                 top = np.interp(y,[-18,-16,-12,-9,-4,0,5,7.1],[.4,3.6,4.35,5,7.2,7,6,.5])
-                if not height: top = top*around(y,-13,5)
+                if not height: top *= around(y,-14.3,4.8)
+                if opening:=shoes.get("opening"):
+                    patch(xyz(ankle+r*.95*np.sin(a),y,lift(y)+sole*.86+top*.94*np.maximum(0,-np.cos(a))),bare["color"],shoe,-9)
+                    top *= 1-.66*around(y,-opening,4)*around(-y,-3,3)
                 patch(xyz(ankle+r*np.sin(a),y,lift(y)+sole*.86+top*np.maximum(0,-np.cos(a))),dye if height else bare["color"],shoe,-6 if height else -9)
-                if height:
+                if height and not opening:
                     shaft = 4.55+.065*max(0,height-12)
                     tube([[z+heel,r,f,h,ankle] for z,r,f,h in [(4,3.95,-6,6.8),(7,4,-4.9,6.6),(height,shaft,1-shaft,2+shaft),(height+.32,shaft-.32,1.4-shaft,1.7+shaft),(height-1,3.6,-2.8,5)]],shoe,shoes,len(a[0])-1)
-                else:
+                elif not height:
                     for i in range(5):
                         x = ankle+sign*(i*1.62-3)
-                        tube([[sole+z,r*(1-.085*i),f+i*.45,-10,x] for z,r,f in [(0,.4,-16),(1.18,1.06,-18),(2.2,.73,-17.4),(2.65,.1,-15)]],shoe,skincloth,8)
+                        tube([[sole+z,r*(1-.085*i),f+i*.45,-10,x] for z,r,f in [(.04,.56,-17.4),(1.1,.99,-18),(1.86,.84,-17.6),(2.25,.05,-15)]],shoe,skincloth,8)
                 for at in shoes.get("straps",[]):
-                    patch(xyz(ankle+4.6*np.sin(a),at+np.array([[-1],[1]]),sole+lift(at)+3-3.35*np.cos(a)),dye,shoe,-6)
+                    h = at+np.array([[-1],[1]])
+                    wide,high = (np.interp(h,y[::-1,0],v[::-1,0])+.18 for v in (r,top))
+                    patch(xyz(ankle+wide*np.sin(a),h,sole*.86+lift(h)+high*np.maximum(0,-np.cos(a))),dye,shoe,-6)
                 if j<2 and shoes.get("laces"):
                     for i in range(4):
                         for d in (-1,1):
