@@ -1629,7 +1629,8 @@ struct CoreRenderer {
         [e endEncoding];
     }
 
-    void submit(Command cmd) {
+    // `whole`: nothing more of this draw is to come, so what it used may be taken for the next once this has ended.
+    void submit(Command cmd, bool whole = true) {
         auto done = finished;
         auto gate = slots;
         const uint64_t mine = serial;
@@ -1639,7 +1640,7 @@ struct CoreRenderer {
             ashen::Turns::shared().give(turn);
             (void)held;
             Worked::shared().add(result.GPUStartTime, result.GPUEndTime);
-            done->store(mine);
+            if (whole) done->store(mine);
             dispatch_semaphore_signal(gate);
         }];
         [cmd commit];
@@ -1787,7 +1788,7 @@ struct CoreRenderer {
         auto stretch = [&] {
             if (!split) return;
             dispatch_semaphore_wait(slots, DISPATCH_TIME_FOREVER);
-            submit(cmd);
+            submit(cmd, false);
             cmd = [queue commandBuffer];
             check(cmd, "No Metal command buffer");
         };
