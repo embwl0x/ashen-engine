@@ -841,6 +841,7 @@ class Script:
     def frame(self, time, raw=False, *, calls=None, still=False):
         """The scene and the camera at a time. With `still` only the camera counts, and what is only written down is not made."""
         stage = Stage(time, self.data["duration"])
+        stage.scene.still = still
         stage.lenses = self.sites.setdefault("lenses",{})
         stage.pixels = getattr(self,"piece_detail",None) or 1080
         if calls is not None:
@@ -859,7 +860,7 @@ class Script:
                     for t in np.linspace(0,stage.duration,2+int(stage.duration*2)):
                         sample = Stage(t,stage.duration)
                         # Only the eye is wanted here. Keep every town and hill as this frame cut it.
-                        sample.lenses,sample.pixels = {**stage.lenses,"still":True},stage.pixels
+                        sample.lenses,sample.pixels,sample.scene.still = {**stage.lenses,"still":True},stage.pixels,True
                         self.build(sample,t)
                         eyes.append(tuple(sample.view.eye))
                         if sample.flight:

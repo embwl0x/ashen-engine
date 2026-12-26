@@ -565,12 +565,15 @@ class Moments(Work):
     def __reduce__(self):
         return Moments, (self.shot, self.aspect, self.shot.sites["lenses"])
 
-    def start(self, time):
-        return partial(self.see, time)
+    def start(self, item):
+        return partial(self.see, *item)
 
-    def see(self, time):
+    def see(self, time, look=True):
+        """The facts of a moment, or only whether it can be drawn."""
         try:
-            now = Moment(self.shot, *self.shot.frame(time), self.aspect, time)
+            scene = self.shot.frame(time)
+            if not look: return
+            now = Moment(self.shot, *scene, self.aspect, time)
             facts, people, thing = now.facts()
             return dict(at=time, facts=facts, people=people, size={k: now.tall(now.things[k]) for k in {*people, thing}-{None}},
                         shown={k: len(q.dots) > 0 and now.cover(q, q.dots, .1*q.size)[0] < .98 for k, q in now.people.items()},
@@ -582,13 +585,21 @@ class Moments(Work):
 def look(shot, aspect, start=0., end=None):
     """Look through a shot, or through the part of it that a film shows. Gives `found`, a list as `watch` gives it, when there is something to say,
     and `looked` when it did not look at all of it."""
-    end = shot.data["duration"] if end is None else end
-    stop, out = halt(shot, start, end), {}
-    if stop:                                          # a render would end there, so look at what comes before
-        end, at, why = stop
+    end, out = shot.data["duration"] if end is None else end, {}
+    try:
+        return through(shot, aspect, start, end, out, True)
+    except RuntimeError as problem:
+        if not (stop := halt(shot, start, end)): return {"looked": str(problem)}
+        end, at, why = stop                           # a render would end there, so look at what comes before
         out["found"] = [finding("stops", at, f"The shot cannot be drawn from {at:.2f} s on, so a render stops there.", str(why)[:200].rstrip(".")+".")]
-        if end-start < .1:
-            return out
+    try:
+        return through(shot, aspect, start, end, out) if end-start >= .1 else out
+    except RuntimeError as problem:
+        return {**out, "looked": str(problem)}
+
+
+def through(shot, aspect, start, end, out, last=False):
+    """The looks themselves, and with `last` whether the last frame can be drawn."""
     length = end-start
     edges = [start, *[c["at"] for c in shot.data.get("cuts", []) if start < c["at"] < end], end]
     shots = [*zip(edges, edges[1:])]
@@ -598,14 +609,11 @@ def look(shot, aspect, start=0., end=None):
     parts = [(*shots[i], int(n)) for i, n in zip(*np.unique(plan, return_counts=True))]
     every = len(parts) == len(shots)
     times = [(i, a+(b-a)*(k+.5)/n) for i, (a, b, n) in enumerate(parts) for k in range(n)]
-    try:
-        moments = Moments(shot, aspect)
-        looks = [dict(one, part=i) for (i, _), one in zip(times, each(moments, [t for _, t in times]))]
-        called = {k: name for one in reversed(looks) for k, name in one["called"].items()}
-        if found := said(shot, parts, looks, moments.see, called, every):
-            out["found"] = found+out.get("found", [])
-    except RuntimeError as problem:
-        return {**out, "looked": str(problem)}
+    moments = Moments(shot, aspect)
+    looks = [dict(one, part=i) for (i, _), one in zip(times, each(moments, [*([(max(start, end-1/60), False)] if last else []), *((t,) for _, t in times)])[last:])]
+    called = {k: name for one in reversed(looks) for k, name in one["called"].items()}
+    if found := said(shot, parts, looks, moments.see, called, every):
+        out["found"] = found+out.get("found", [])
     if not every:
         out["looked"] = f"Looked at {len(looks)} moments in {len(parts)} of {len(shots)} shots between cuts, up to {clock(parts[-1][1])}. Faults in the rest can slip through."
     return out

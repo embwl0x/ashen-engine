@@ -382,8 +382,9 @@ class Drawing(Work):
         swift = getattr(self.renderer,"surface_light",False) and self.plan.get("subframes",1)>1
         first = lo if swift else t
         self.shot.sites.pop("lenses",None)
-        scene,_ = here = self.pose_at(first)
-        self.next_pose = lo,first,here
+        # Where the lens first stands is where the town is cut for, so that comes first. Nothing is made for it unless it is drawn.
+        scene,_ = here = self.pose_at(first) if first==t else self.shot.frame(first,still=True)
+        self.next_pose = (lo,first,here) if first==t else None
         lit = swift and (getattr(scene,"daylight",0) or len(getattr(scene,"lamps",())))
         self.paths[lo],self.lenses[lo] = [],{}
         if lit or self.shot.sites.get("lenses"):

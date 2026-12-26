@@ -621,6 +621,7 @@ class Shot:
         light = p["light"]
         inside = next((k for k in self.places if (only := p["objects"][k].get("only")) is None or "room" in np.atleast_1d(only)), None)
         scene = Scene(surface_time=time)
+        scene.still = still
         if inside:
             told = self.places[inside].sunlight
             inside = dict(told,direction=rotate(*p["objects"][inside].get("rotation",())) @ told["direction"])
