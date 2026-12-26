@@ -337,6 +337,8 @@ struct CoreRenderer {
         macros[@"ASHEN_MANY"] = @(kind & many ? 1 : 0);
         if (depthOnly) macros[@"ASHEN_HIDDEN"] = @1;
         options.preprocessorMacros = macros;
+        // What macOS 13 speaks. Unasked, the newest one is used, whose built-in picture types take a second to read for every variant.
+        options.languageVersion = MTLLanguageVersion3_0;
         options.preserveInvariance = alive(kind) || (kind & growth);
         return options;
     }
@@ -368,7 +370,7 @@ struct CoreRenderer {
     struct Kept { id<MTLLibrary> library; id<MTLBinaryArchive> code; NSURL *file; };
     Kept kept(NSString *functions, int kind, bool depthOnly) {
         auto options = recipe(kind, depthOnly);
-        NSMutableString *words = [NSMutableString stringWithFormat:@"%d", options.preserveInvariance];
+        NSMutableString *words = [NSMutableString stringWithFormat:@"%lu %d", (unsigned long)options.languageVersion, options.preserveInvariance];
         for (NSString *name in [options.preprocessorMacros.allKeys sortedArrayUsingSelector:@selector(compare:)])
             [words appendFormat:@" %@=%@", name, options.preprocessorMacros[name]];
         uint64_t hash = 1469598103934665603ull;
