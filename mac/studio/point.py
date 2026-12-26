@@ -291,7 +291,7 @@ def pick(shot, at, aspect, height, look, spots, area):
             yield hit
             seen.add(hit["name"])
             if not clear or len(seen) == 3: return
-        yield dict(name="sky", change="$.light" if calls is None else calls.lines.get(None), box=[0,0,1,1],
+        yield dict(name="sky", change=calls.lines.get(None) if calls is not None else "$.world" if "world" in data and "light" not in data else "$.light", box=[0,0,1,1],
                    material=dict(horizon=list(scene.horizon),zenith=list(scene.zenith)))
     rows = [list(front(h)) for h in layers]
     result = dict(on=rows[0])

@@ -3,6 +3,7 @@ from bisect import bisect_right
 from contextlib import redirect_stdout, suppress
 from copy import copy
 from itertools import combinations
+from functools import lru_cache
 import sys
 import json
 import os
@@ -176,6 +177,37 @@ def bend(opening, middle, closing, u, height):
     return None
 
 
+def falling(scene,camera):
+    """Wrap a wind-borne volume round the lens, keeping each drop on its own path."""
+    from .swarm import Swarm,turns
+    w,t = scene.world,scene.surface_time
+    cold = w["temperature"]<=0
+    v = np.array([*w["wind"],-1.3 if cold else -11])
+    rng = np.random.default_rng(316)
+    points = rng.uniform(-16,16,(round(w["rain"]*32000),3))
+    eye = np.asarray(camera.eye)
+    p = eye+(points+t*v-eye+16)%32-16
+    d = p-eye
+    ray = np.subtract(camera.target,eye)
+    keep = (d@ray>np.linalg.norm(ray)*.54*np.linalg.norm(d,axis=1))&(np.linalg.norm(d,axis=1)>.7)
+    p = p[keep]
+    if cold: p[:,0] += .16*np.sin(p[:,2]*2+points[keep,1])
+    turn = turns([v[1],-v[0],0],np.arctan2(np.linalg.norm(v[:2]),-v[2]))
+    if cold: turn = turn@turns([1,1,0],points[keep,2]+t*2)
+    size = rng.uniform(.004,.014,len(points))[keep] if cold else (.002,.002,.063)
+    part = Swarm(drop(),p,turn,size,color="#d8e1ef",
+                 shadow=False,traced=False,emission=.18 if cold else .29,ids=np.flatnonzero(keep))
+    part.owner = part.known_as = "snow" if cold else "rain"
+    scene.objects.append(part)
+
+
+@lru_cache
+def drop():
+    from .world import settle
+    from ashen_core import triangles
+    return settle(triangles(np.vstack((np.eye(3),-np.eye(3))),[[i,j,k] for i in (0,3) for j in (1,4) for k in (2,5)]))
+
+
 def drawn(o):
     return o.drawn if hasattr(o,"drawn") else triangle_count(o.mesh)*getattr(o,"count",1)
 
@@ -199,6 +231,7 @@ class Drawing:
         may be a few pixels off where something curves."""
         self.running, self.draft = (running or draft) and hasattr(renderer_type, "sweep"), draft
         self.passed, self.alone, self.bent = {}, 0, 0
+        self.weather = {}
         self.shot, self.plan, self.size, self.action = shot, plan, size, action
         self.report = {} if report is None else report
         self.reusable = getattr(shot,"static",False) if reusable is None else reusable
@@ -250,11 +283,24 @@ class Drawing:
             if self.plan.get("manual_exposure"): sky[6,3] = -1
             sky[10,:2] = len(towns),self.cut
         growing = any(hasattr(o.mesh,"rule") or getattr(o,"covered",False) for o in scene.objects)
-        if not self.refine and not growing:
+        state = getattr(scene,"world",{})
+        rain = state.get("rain")
+        if state and self.action=="render" and (getattr(scene,"outdoors",False) or self.plan.get("sound")):
+            # The solid angle of nearby roofs gives the low patter under the hiss of rain.
+            roofs = 0.
+            if rain and state["temperature"]>0:
+                for o in scene.objects:
+                    if hasattr(o.mesh,"roofs") and len(q:=o.mesh.roofs):
+                        d = q[:,:3] @ o.transform.T + o.position - camera.eye
+                        roofs += np.sum(q[:,3]/(1+(d*d).sum(1)))
+            self.weather[scene.surface_time] = (rain if state["temperature"]>0 else 0,
+                min(1,float(np.linalg.norm(state["wind"]))/9),state["snow"],state["wet"],roofs/(1+roofs))
+        if not self.refine and not growing and not rain:
             return scene, camera
         objects = scene.objects
         scene = copy(scene)
         scene.objects = list(objects)
+        if rain: falling(scene,camera)
         if growing:
             from .grow import seen
             seen(scene,camera,self.size[0]/self.size[1],self.plan["internal"][1])
@@ -489,7 +535,7 @@ def render(shot, action, args, revision, *, renderer_type=Renderer, writer=strea
                revision=revision, at=at, geometry=plan["geometry"]) as live,
           Drawing(shot, plan, settings, (w, h), size, action=action, report=report, reusable=reusable, running=action == "render",
                   renderer_type=renderer_type) as draw):
-        renderer, draw = draw.renderer, live(draw)
+        renderer, weather, draw = draw.renderer, draw.weather, live(draw)
 
         if action == "render":
             codec = plan["codec"]
@@ -498,6 +544,9 @@ def render(shot, action, args, revision, *, renderer_type=Renderer, writer=strea
                    **({"hevc": True} if codec == "hevc" else {}))
             report["device"] = renderer.device
             report.update(frames=count, fps=fps, seconds=count/fps, codec=codec)
+            if weather and not custom and audio_args.get("soundtrack")!="off":
+                music = sound.outdoors(music,weather,count/fps)
+                if music: plan["sound"] = music
             if music or custom:
                 scored = directory/("scored"+dest.suffix)
                 # Keep a usable movie and receipt if an optional soundtrack fails.

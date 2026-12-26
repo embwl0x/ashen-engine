@@ -952,7 +952,7 @@ void citySurface(vec3 n, vec3 v, inout vec3 base, inout vec3 aglow, inout float 
     vec3 sky = mix(view.horizonAndFog.xyz, view.zenithAndTime.xyz, sqrt(saturate(reflected.z)));
     if (view.daylight.x>0.0) sky = daylightReflection(reflected,.12);
     float rim = pow(1.0-saturate(dot(n, v)), 4.0);
-    int code = int(round(vData.w*128.0)), part = code % 16;
+    int code = int(round(abs(vData.w)*128.0)), part = code % 16;
     bool wet = (code & 16) != 0, snow = (code & 32) != 0;
     base = vAlbedo;
     if (part == VEHICLE) {
@@ -1133,7 +1133,7 @@ void citySurface(vec3 n, vec3 v, inout vec3 base, inout vec3 aglow, inout float 
     float salt = round(seed*1031.0)+round(atan(n.y, n.x)*4.0);
     float dice = cityDie(id+salt), shade = fract(dice*57.3), tone = fract(dice*31.7);
     float suite = cityDie(vec2(floor(id.x/(office ? 5.0 : 2.0)), id.y)+salt);
-    float busy = .22+.35*fract(salt*.318);
+    float busy = (.22+.35*fract(salt*.318))*view.daylight.z;
     float on = step(mix(suite, dice, office ? .41 : .78), busy);
     vec3 lamp = mix(vec3(1, .32, .066), cool, office ? .2+.44*fract(salt*.78)+.35*tone : tone*tone*.77);
     vec3 ray = vec3(dot(-v, side), -v.z, max(dot(v, n), .035));
@@ -1347,6 +1347,12 @@ void main() {
 #if ASHEN_CITY
     metalness = 0.0;
     citySurface(n, v, base, aglow, roughness, crease);
+    if (view.daylight.y<0.0) {
+        aglow = vec3(0);
+        float ruin = saturate(-view.daylight.y/58.0)*step(0.0,vData.w);
+        float leaf = smoothstep(.47,.91,coreGrain(vLocal*.53)+.35*coreGrain(vLocal*6.0));
+        base = mix(base,vec3(.052,.105,.028),leaf*ruin);
+    }
 #endif
 #if ASHEN_MATTER
     float span = max(length(px),length(py))*.76;

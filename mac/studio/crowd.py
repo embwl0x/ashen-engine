@@ -366,7 +366,7 @@ class Crowd:
         body = np.searchsorted([-780,-375,-130],-dots(.96,1.19))
         return np.stack((body,np.searchsorted([-865,-313,-108],-dots(1.55,.42))))
 
-    def draw(self,t,name,eye,R,T,target,shadow=True,tag=0,city=False,fov=45,pixels=1080,aim=None,lens=None):
+    def draw(self,t,name,eye,R,T,target,shadow=True,tag=0,city=False,fov=45,pixels=1080,density=1,aim=None,lens=None):
         start,turn,lap = self.places(t,R,T,target)
         start,turn = start.reshape(-1,3),turn.reshape(-1,3,3)
         if lens is not None and self.lens!=pixels:
@@ -420,6 +420,9 @@ class Crowd:
         scale = self.size.max(1)[own]
         out = []
         for i,(pick,poses,period,phase,dye) in enumerate(self.batches):
+            if density<1:
+                pick = pick[(pick*.618034+.37)%1<density]
+                if not len(pick): continue
             x = np.clip(t/period,0,1)*(len(poses)-1) if phase is None else (t/period+phase)*len(poses)
             j,u = divmod(x,1)
             mesh = poses[int(j)%len(poses)]
@@ -490,7 +493,7 @@ def company(options,name,wind):
 
 
 @lru_cache(maxsize=6)
-def streets(mesh,density,seed):
+def streets(mesh,density,seed,cold,wind):
     """Each set of four lamp posts gives one block. Stay between the trees and the shop fronts."""
     posts = next(group for k,group in mesh.street if k=="posts")
     centres = posts.records[::4,3:12:4]
@@ -505,24 +508,16 @@ def streets(mesh,density,seed):
     # Round each corner without cutting through the shops.
     side = [(x,half) for x in np.linspace(2-half,half-2,9)]
     path = [tuple((ways.spin(a)[:2,:2] @ p).tolist()) for a in range(0,-360,-90) for p in side]
-    pairs = np.arange(2*min(n//6,round(len(centres)*density*.64)))
+    pairs = np.arange(2*min(n//6,len(centres)*4,round(len(centres)*density*.64)))
     corners = rng.choice(len(centres)*4,len(pairs)//2,replace=False)
     offset[pairs] = np.repeat(centres[corners//4],2,axis=0)
     offset[pairs,2] = .16
     angle = np.repeat(90*(corners%4),2)
     spot = np.tile([[half+1.35,half,0],[half+.38,half+1.42,0]],(len(corners),1))
     talk = np.column_stack((np.einsum("nij,nj->ni",ways.spin(angle),spot),angle+np.tile([215,35],len(corners))))
-    return Crowd(dict(count=n,path=path+[path[0]],width=1.85,seed=seed),(offset,talk))
-
-
-def pavement(density,seed,eye,fov):
-    if not 0<=density<=2: raise Problem("people","Choose people from 0 to 2")
-    def draw(scene,host,t,name):
-        if density:
-            people = streets(host.mesh,density,seed)
-            scene.objects.extend(people.draw(t,name,eye,host.transform[None],np.asarray(host.position)[None],None,
-                                            host.casts_shadow,host.material.tag,True,fov))
-    return draw
+    item = dict(count=n,path=path+[path[0]],width=1.85,seed=seed)
+    if cold: item["who"] = "winter"
+    return Crowd(item,(offset,talk),wind)
 
 
 def source(name):

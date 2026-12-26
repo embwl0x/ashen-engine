@@ -11,7 +11,7 @@ import numpy as np
 from ashen_core import Mesh, Scene, Sun, triangles
 from ashen_core.scene import Instance
 from .live import ran
-from .scene import Shot, Surface, bulb, daylight, glow, whole_view
+from .scene import Shot, Surface, bulb, illuminate, world, glow, whole_view
 from .world import geometry, settle, Sparks
 from . import dynamics
 from .sculpt import rotate, triangle_count
@@ -57,6 +57,7 @@ class Stage:
         self.u = t / duration
         self.scene = Scene(surface_time=t)
         self.scene.actions = {}
+        self.sky, self.climate, self.local = {}, None, {}
         self.first_sun = self.scene.sun = Sun()
         self.meshes = {}
         self.covers = []
@@ -134,7 +135,7 @@ class Stage:
         self.camera(Camera.orbit(target, radius, azimuth, elevation, fov).eye, target, fov)
 
     def light(self, direction=None, power=None, color=None, ambient=None, fog=None, horizon=None, zenith=None,
-              clouds=None, stars=None, wind=(0,0), area_position=(0,0,0), area_radius=0, air=0, softness=None,
+              clouds=None, stars=None, wind=None, area_position=(0,0,0), area_radius=0, air=0, softness=None,
               *, time=None, sun=None, real=False, haze=None, like=None, bodies=None, layers=None, ground=None,
               aurora=None, water=None, exposure=None):
         """Try time=17.5 for late sun, sun=(135,12) for azimuth from +X toward +Y and height in degrees, or real=True with direction.
@@ -147,29 +148,21 @@ class Stage:
         Wind is XY m/s. Air shows beams, about 1 in a hazy room. Softness is the sun radius in degrees."""
         if not 0 <= air <= 50 or softness is not None and not 0 <= softness <= 20:
             raise ValueError("Use air from 0 to 50 and softness from 0 to 20 degrees")
-        s = self.scene
         if isinstance(direction,str): like,direction = direction,None
-        light = dict(time=time,exposure=exposure,horizon=horizon,zenith=zenith,wind=wind,sun=sun,real=real,
-                     haze=haze,clouds=clouds,direction=direction,color=color,power=power,
+        light = dict(ambient=ambient,fog=fog,horizon=horizon,zenith=zenith,stars=stars,wind=wind,
+                     area_position=area_position,area_radius=area_radius,air=air,time=time,sun=sun,real=real,
+                     haze=haze,clouds=clouds,direction=direction,color=color,power=power,exposure=exposure,
                      like=like,bodies=bodies,layers=layers,ground=ground,aurora=aurora,water=water,softness=softness)
         light = {k:v for k,v in light.items() if v is not None}
         for k in ("color","ground","aurora"):                            # written like any other color
             if isinstance(light.get(k),str): light[k] = Surface(light[k]).linear_rgb()
         for k in ("horizon","zenith"):
             if isinstance(light.get(k),str): light[k] = tuple(int(light[k].lstrip("#")[i:i+2],16)/255 for i in (0,2,4))
-        horizon,zenith = light.get("horizon"),light.get("zenith")
         from .schema import LIGHT, validate
         for key in ("bodies","layers","ground","aurora","water","exposure","clouds"):
             if key in light: validate(light[key],LIGHT[key],"s.light."+key)
-        s.daylight,s.atmosphere = daylight(light)
-        def take(value, key, default):
-            return light.get(key,default) if value is None else value
-        s.sun = Sun(light.get("direction",Sun.direction), light.get("power",2), light.get("color",Sun.color))
-        s.ambient, s.fog = take(ambient,"ambient",.39), take(fog,"fog",.009)
-        s.horizon, s.zenith = take(horizon,"horizon",Scene.horizon), take(zenith,"zenith",Scene.zenith)
-        s.clouds, s.stars = light.get("clouds",0), take(stars,"stars",0)
-        s.wind, s.area_position, s.area_radius = wind,area_position,area_radius
-        s.air, s.softness = air, light.get("softness",.27)
+        self.sky = light
+        self._resolve()
         if hasattr(self.meshes,"record"):
             self.meshes.record(None)
 
@@ -293,11 +286,30 @@ class Stage:
                      leaf_size=leaf_size,color=color,seed=seed,age=age,season=season,made=made)
         return self.add(mesh,pos=pos,name=name,emission=glow,**look)
 
+    def world(self, value=None, **fields):
+        """Set one time and place before building. Try "a rainy night in November" or {"like":"storm","years":-40}.
+        Set hour, day, latitude, longitude, sky, wind, temperature (C), rain, since (dry hours), wet, snow, people or your own fields.
+        Give numbers, keys [[0,12],[3,18]] or functions of seconds. Read s.world()["wind"]. Describe world storm for the row."""
+        if value is not None or fields:
+            self.climate = {**(dict(like=value) if isinstance(value,str) else value or {}),**fields}
+            if hasattr(self.meshes,"record"): self.meshes.record(None)
+            return self._resolve()
+        return self.scene.world if hasattr(self.scene,"world") else world(None)
+
+    def _resolve(self):
+        self.scene.outdoors = self.climate is not None
+        state = world(self.climate,self.sky,t=self.t,local=self.local)
+        illuminate(self.scene,self.sky,state)
+        return state
+
     def season(self, value=None):
         """Set the year and weather for plants and soil. Try autumn or {"like":"spring","wet":1}.
         Read s.season() for bud, turn, fall, snow and wet, each from 0 to 1."""
         from .grow import season
-        if value is not None: self.scene.season = season(value)
+        if value is not None:
+            change = season(value)
+            self.local.update(change if isinstance(value,str) or "like" in value else value)
+            self._resolve()
         return getattr(self.scene,"season",season("summer"))
 
     def ground(self, kind="forest floor", *, on=None, detail=None, size=120, seed=None, name="floor"):
@@ -369,6 +381,7 @@ class Stage:
                     "left_palm", "right_palm"):
             if isinstance(settings.get(key), (tuple, np.ndarray)):
                 settings[key] = np.asarray(settings[key], float).tolist()
+        if getattr(self.scene,"world",{}).get("temperature",20)<9: settings.setdefault("coat",.92)
         validate(settings, PERSON, "person")
         check_performance(settings,self.duration,"person")
         validate(seed, SEED, "seed")
@@ -538,6 +551,7 @@ class Stage:
         Change one with except_={2: {"do":"wave"}, 5:False} (except in JSON). Focus on crowd.2."""
         import json
         from .crowd import company
+        if who is None and cast is None and getattr(self.scene,"world",{}).get("temperature",20)<9: who = "winter"
         options = dict(count=count,area=area,path=path,width=width,places=places,do=do,toward=toward,cast=cast,who=who,together=together,seed=seed)
         options["except"] = except_
         item = json.dumps({k:v for k,v in options.items() if v is not None},default=lambda x:x.tolist())
@@ -588,7 +602,7 @@ class Stage:
         self.add(motor(kind),color,pos,rot=(0,0,heading),name=name,tag=tag)
         return wheel(self.scene,-1,kind,metres,road)
 
-    def city(self, pos=(0,0,0), size=None, height=None, *, town=None, seed=0, traffic=1, people=1, wet=False, snow=False, square=False, blocks=None, name=None, tag=0):
+    def city(self, pos=(0,0,0), size=None, height=None, *, town=None, seed=0, traffic=1, people=None, wet=None, snow=None, square=False, blocks=None, name=None, tag=0):
         """A city in metres from pos. Streets run along x=0 and y=0. Look from (0,-46,2.1) to (0,0,6).
         Grow town="harbour" or town={"like":"hill","years":40,"ruler":.5}. Try describe town harbour.
         Give reasons={"well":[0,0]}, gates={"pass":[0,100]}, population=240, wealth=1 or periods={"80":"brick"}.
@@ -600,7 +614,7 @@ class Stage:
         Ground names an earlier terrain or mesh. Use extend for the run past the plots, water for sea level, shore=["pier",""] or edge=["barn",""].
         Try describe flow bicycle. Give pedals as crank Y, height, radius and travel per turn in metres.
         A street's left bank is bay+, its first plot bay+0. Give a town or lot sign=["lantern"] or stack=["shed"].
-        A low or dim sun lights the rooms and shops. Wet streets reflect them. Snow leaves the trees bare and settles on their branches.
+        A low or dim sun lights the rooms and shops. Wet streets reflect them. Snow settles on branches. Set s.world before s.city for the whole street.
         With square=True (size at least 196) build on the middle block at z=.16. Streets run half a block
         either side. Use blocks={"1,1":"park","-1,1":"empty"} counting east,north from the middle. Skip 0 unless square.
         Choose park, square, empty, houses, offices, towers or fields kind, height, style, color, seed.
@@ -615,14 +629,16 @@ class Stage:
             ground = one.mesh,tuple(one.position-pos),tuple(one.transform.ravel()),getattr(one,"studio_primitive",(None,))[0]=="terrain"
         pixels = getattr(self,"pixels",1080)
         lens = view(getattr(self,"lenses",{}),name or len(self.meshes),np.subtract(self.view.eye,pos),self.view.fov,pixels)
+        change = {k:v for k,v in dict(people=people,wet=wet,snow=snow).items() if v is not None}
+        if isinstance(town,dict) and "years" in town: change["years"] = town["years"]
+        self.local.update(change)
+        state = self._resolve() if change else self.world()
         mesh = city(size,height,seed,traffic,wet,snow,square,blocks,town,ground,
-                    tuple(self.meshes.items()) if town or blocks else (),lens)
+                    tuple(self.meshes.items()) if town or blocks else (),lens,state)
         if ground: one.mesh = self.meshes[key] = mesh.land
         host = self.add(mesh,pos=pos,name=name,tag=tag)
         first = len(self.scene.objects)
-        from .traffic import pavement
-        host.people = pavement(people,seed,self.view.eye,self.view.fov)
-        drive(self.scene,host,self.t,next(reversed(self.meshes)))
+        drive(self.scene,host,self.t,next(reversed(self.meshes)),seed,self.view.eye,self.view.fov)
         # Keep names in draw order so a camera can focus on what comes after the city.
         for part in self.scene.objects[first:]:
             if part.known_as in self.meshes:

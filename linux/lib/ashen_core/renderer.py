@@ -1351,7 +1351,8 @@ class Renderer:
         def view(matrix, position, mirror_mode):
             # CoreView uses column-major matrices. Linux appends local camera data.
             values = np.zeros((VIEW_VECTORS, 4), "f4")
-            values[-1,0] = getattr(scene,"daylight",0)
+            state = getattr(scene,"world",{})
+            values[-1] = getattr(scene,"daylight",0),state.get("years",0),state.get("lights",1),state.get("wet",0)
             if len(sky): values[-12:-1] = sky[:11]
             values[AT.room] = len(lamps), getattr(scene, "air", 0), look, self._air_order[i]
             values[AT.level:AT.lamps] = levels

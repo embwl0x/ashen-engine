@@ -3,7 +3,7 @@ import json
 from copy import copy
 from functools import lru_cache
 import numpy as np
-from .traffic import CARS, lanes, ride, ring, routes
+from .traffic import CARS, lanes, pavement, ride, ring, routes
 
 from .sculpt import Figure, norm, pigment, triangle_count
 from .swarm import Swarm, turns
@@ -213,7 +213,12 @@ def lettering(b,spec,path,lo,h,spacing,r,pixel):
 
 def hang(scene,host,t,name):
     from .pictures import panel,playing
+    from dataclasses import replace
+    lost = max(0,-getattr(scene,"world",{}).get("years",0))
     for i,(lot,label,mesh,look,at,turn) in enumerate(host.mesh.signs):
+        if lost:
+            fade = .21+.79*np.exp(-lost*.024)
+            look = replace(look,emission=0,color="#"+bytes(round(v*fade) for v in bytes.fromhex(look.color[1:])).hex())
         if isinstance(mesh,tuple):
             source,w,h,speed,start = mesh
             mesh = panel(playing(source,start+t*speed),w,h)
@@ -261,6 +266,8 @@ def house(b,r,s,xy=(0,0),turn=0,z=0):
     if not len(levels) or min(w,d,s["bay"],*levels)<=0: raise ValueError("Give positive widths, bay and storey heights")
     lift = s.get("lift",0)
     heights = np.r_[0,np.cumsum(levels)]+z+lift
+    b.roofs.append((*xy,heights[-1],w*d))
+    start_face = len(b.faces)
     if "years" in s: s["abandoned" if s["years"]<0 else "age"] = min(1,abs(s["years"])/50)
     abandoned = s["abandoned"]
     age,broken,grown = (max(s[k],abandoned*f) for k,f in zip(("age","broken","grown"),(.87,.52,.61)))
@@ -421,7 +428,7 @@ def house(b,r,s,xy=(0,0),turn=0,z=0):
                         b.faces.append((q.reshape(-1,4,3),*wall,b.dice))
                         last = edge
                 if "object" in part: b.objects(part,place,u,v,lo,width,h)
-                if pixel<.013:
+                if pixel<.013 and not abandoned:
                     for x,y,t,ink,section in part.get("turned",[]):
                         circle = ring(12 if pixel<.005 else 6,1)
                         for mid in place+u*(width*x)[:,None]+v*y:
@@ -459,7 +466,10 @@ def house(b,r,s,xy=(0,0),turn=0,z=0):
                     depth = y-(deep if inset else 0)
                     if flat: depth,m = .016+.18*max(0,y+m/2),0
                     mid = place+u*(width*x)[:,None]+v*depth
-                    b.boards(ink,mid,lo+t*h,u,v,width*l,m,n*h,look[1] if len(look)>1 else 0)
+                    if abandoned and n*h<.04 and l>.9 and m<.05:
+                        for a,c in zip(mid,u*width[:,None]*l):
+                            b.tube(*ink,[(*(a+c*k),lo+t*h-.57*(1-4*k*k),.014) for k in np.linspace(-.5,.5,9)],4)
+                    else: b.boards(ink,mid,lo+t*h,u,v,width*l,m,n*h,look[1] if len(look)>1 else 0)
             keep = ~occupied
             if not flat and keep.any():
                 u,v = along[keep],out[keep]
@@ -545,6 +555,7 @@ def house(b,r,s,xy=(0,0),turn=0,z=0):
         ids = np.array(clip_ears(last))
         b.faces.append((last[ids[:,[0,1,2,2]]],*cap,b.dice))
 
+    if s.get("years")==0: b.kept.append((start_face,len(b.faces)))
     for value in s.get("stack",[]):
         addon = dict(like=value) if isinstance(value,str) else value
         if addon.get("like") in STACK: addon = row(STACK,addon)
@@ -566,7 +577,7 @@ class Blocks:
         self.lens,self.units,self.weeds = lens,{},[]
         self.models,self.marks,self.sites = models or {},[(0,0,"")],{}
         self.smooth,self.rounded = [],[]
-        self.signs = []
+        self.signs,self.kept,self.roofs = [],[],[]
         self.fronts = [(0,0,0,0,0,0)]
         self.boxes, self.faces, self.dice = [], [], .5
         self.trees,self.posts,self.grove,self.tracks,self.walks = [],[],[],[],[]
@@ -659,6 +670,7 @@ class Blocks:
         finish[wall,:,4] = np.maximum(1,np.round(span/width))[:,None]*np.array([0,1,1,0])/1024
         kind = look[:,4].astype(int)%16
         offsets = np.cumsum([len(q) for q in faces])
+        for a,c in self.kept: finish[offsets[a]:offsets[c],:,5] *= -1
         normals = np.repeat(normal,4,0)
         if hasattr(self,"field"):
             start,end = offsets[self.field_index:self.field_index+2]
@@ -692,7 +704,7 @@ class Blocks:
         for boxes,patches,name in self.marks:
             if boxes<len(self.boxes): stops[6*boxes] = name
             stops[offsets[patches]] = name
-        mesh.plots,mesh.signs = stops,self.signs
+        mesh.plots,mesh.signs,mesh.roofs = stops,self.signs,np.asarray(self.roofs)
         return mesh
 
 
@@ -802,12 +814,12 @@ def posts(pitch,weather):
     return b.mesh(weather)
 
 
-def tree(snow,settings=True):
+def tree(settings):
     from .grow import plant
     rule = dict(kind=settings) if isinstance(settings,str) else settings if isinstance(settings,dict) else {}
     defaults = dict(height=7,seed=91)
     if settings is True: defaults.update(kind="birch",branching=6,spread=.25,leaf_size=.018)
-    return plant(**{**defaults,**rule,**(dict(leaf="none") if snow else {})})
+    return plant(**{**defaults,**rule})
 
 
 def park(b,r,x,y,width,color):
@@ -899,8 +911,17 @@ def view(lenses,key,eye,fov,pixels):
     return lens
 
 
-def city(size=None,height=None,seed=0,traffic=1,wet=False,snow=False,square=False,blocks=None,town=None,ground=None,models=(),lens=None):
+def city(size=None,height=None,seed=0,traffic=1,wet=False,snow=False,square=False,blocks=None,town=None,ground=None,models=(),lens=None,state=None):
     rule = row(TOWNS,town)
+    if state:
+        if state.get("garland") and state["years"]>=0:
+            if town is None: rule.update(TOWNS["city"])
+            rule["garland"] = state["garland"]
+        wet,snow = state["wet"]>.08 or state["years"]<0,state["snow"]>0
+        if state["years"]: rule["years"] = state["years"]
+    if "years" in rule and rule.keys()<={"years"}: rule.update(TOWNS["city"])
+    # The street stays put. Age the stone in the shader and let the new trees grow in place.
+    if rule.get("years",0)<0: rule["years"] = -1
     if callable(rule.get("ground")):
         ground = rule.pop("ground")
         rule.setdefault("reasons",{"well":[0,0]})
@@ -912,6 +933,7 @@ def city(size=None,height=None,seed=0,traffic=1,wet=False,snow=False,square=Fals
         rule.pop("grid",None)
     if "years" in rule and "reasons" in rule: rule["years"] = round(rule["years"])
     if not rule and not blocks: models = ()
+    if state and state["years"]>=0 and rule and not rule.get("grid"): traffic *= state["traffic"]
     size = size or rule.get("size",120 if town is not None else 720)
     return streets(size,height or rule.get("height",190),seed,traffic,wet,snow,square,json.dumps(blocks or {}),json.dumps(rule),ground,models,lens)
 
@@ -1247,7 +1269,7 @@ def plots(b,s,lines,edits,ground,seed,size):
                     value = rank.get(address,0)
                     born = 0 if change else 145*value**1.43
                     if not change and born>(years if years>=0 else 150): continue
-                    age = max(0,years-born)
+                    age = max(0,(150 if years<0 else years)-born)
                     cycle = r.uniform(68,208)/max(.01,wealth)
                     built = born+int(age/cycle)*cycle
                     fields_["years"] = change.get("years",years-built if years>=0 else years)
@@ -1428,7 +1450,7 @@ def plots(b,s,lines,edits,ground,seed,size):
 @lru_cache(maxsize=3)
 def streets(size,height,seed,traffic,wet,snow,square,changes,settlement,ground,models,lens):
     s,edits = json.loads(settlement),json.loads(changes)
-    if not 0<=traffic<=2: raise ValueError("Use traffic from 0 to 2")
+    if traffic<0: raise ValueError("Give traffic a nonnegative density")
     r = np.random.default_rng(seed)
     b = Blocks(models=dict(models),lens=lens)
     lines = None if "reasons" in s else paths(size,s) if s and not s.get("grid") else None
@@ -1443,6 +1465,15 @@ def streets(size,height,seed,traffic,wet,snow,square,changes,settlement,ground,m
         roads = (np.arange(n+1)-n*.5)*pitch
         b.dice = pitch/128
         b.box(ROAD,"#36383d",0,0,size,size,-.3,0)
+        if colors:=s.get("garland"):
+            for x in roads:
+                for y in roads[:-1]:
+                    if lens and np.linalg.norm(np.subtract(lens[0][:2],[x,y]))*lens[1]>.31: continue
+                    for e in (1,2):
+                        line = [(x+u,y+pitch*e/3,5.16+.021*u*u,.022) for u in np.linspace(-8.69,8.69,27)]
+                        b.tube(TRIM,IRON,line,4)
+                        for j,(a,c,z,_) in enumerate(line[1:-1]):
+                            b.tube(SIGN,colors[j%len(colors)],[(a,c,z-.33,.045),(a,c,z-.23,.13),(a,c,z-.09,.11),(a,c,z,.033)],7)
         numbers = [k for k in range(-(n//2),n//2+1) if k or square]
         centers = dict(zip(numbers,roads[:-1]+pitch/2))
         sites = b.sites
@@ -1457,12 +1488,16 @@ def streets(size,height,seed,traffic,wet,snow,square,changes,settlement,ground,m
                 block(b,local,x,y,pitch,h,i==j==0,address,lots,**change)
                 edits.update(lots)
     if edits: raise ValueError(f"Unknown address {next(iter(edits))}. Try {next(iter(sites),'1,1')} or read plan()")
-    weather = int(wet or snow)+2*int(snow)+4*int(square)
+    weather = int(bool(wet or snow))+2*int(bool(snow))+4*int(square)
     mesh = b.mesh(weather)
     mesh.land = settle(b.land) if ground and not callable(ground) else None
     mesh.roads,mesh.pitch,mesh.centers = roads,pitch,centers
+    if s.get("years",0)<0:
+        paths = [q for _,_,q,_ in b.tracks] if lines else [
+            np.array([[x,y,0] if axis else [y,x,0] for y in (-size/2,size/2)]) for x in roads for axis in (0,1)]
+        mesh.wild = cracks(paths,b.lens,seed,s.get("width",6)/2 if lines else 8)
     mesh.sites,mesh.lines = sites,lines
-    mesh.tracks = list(routes(b,s,traffic)) if lines else []
+    mesh.tracks = list(routes(b,s,traffic)) if lines and s.get("years",0)>=0 else []
     mesh.walks,mesh.walkers = b.walks,s.get("walkers",{})
     changes = json.loads(changes)
     mesh.addresses = list(changes)
@@ -1474,7 +1509,7 @@ def streets(size,height,seed,traffic,wet,snow,square,changes,settlement,ground,m
     for name,places in (("trees",b.trees),("grove",b.grove),("posts",b.posts),("weeds",b.weeds)):
         if not places or name!="weeds" and not s.get("lamps" if name=="posts" else "trees",True):
             continue
-        model = posts(pitch,weather) if name=="posts" else tree(snow,dict(kind="vine",height=2.7,leaf_size=.022,branching=25) if name=="weeds" else s.get("trees",True))
+        model = posts(pitch,weather) if name=="posts" else tree(dict(kind="vine",height=2.7,leaf_size=.022,branching=25) if name=="weeds" else s.get("trees",True))
         a = np.asarray(places)
         size_ = a[:,4] if name!="posts" else 1
         data = np.zeros((len(a),4))
@@ -1545,7 +1580,62 @@ class Town:
                     **({} if aligned else dict(axes=self.turn[:,:2].T.round(6).tolist())))
 
 
-def drive(scene,host,t,name):
+def cracks(paths,lens,seed,half):
+    """Root along seams in the paving. Scatter from the same points even when only trees will show."""
+    r = np.random.default_rng(seed+52)
+    rows = []
+    for path in paths:
+        d = np.r_[0,np.linalg.norm(np.diff(path,axis=0),axis=1).cumsum()]
+        m = np.arange(0,d[-1],.38)
+        p = np.array([np.interp(m,d,x) for x in path.T]).T
+        if len(p)<2: continue
+        side = norm(np.gradient(p[:,[1,0]],axis=0))*[1,-1]
+        for e in (-1,0,1):
+            q = p.copy()
+            q[:,:2] += side*(e*(half-.38)+.42*np.sin(m*.32)+r.normal(0,.11,len(p)))[:,None]
+            rows.append(q)
+    if not rows: return []
+    q = np.concatenate(rows)
+    v = r.random((len(q),4))
+    pixel = np.linalg.norm(q-lens[0],axis=1)*lens[1] if lens else np.zeros(len(q))
+    groups = []
+    for name,kind,height,keep,delay in (
+        ("tufts","grass",.78,(pixel<.072)&(v[:,2]<.85),3),
+        ("scrub","bush",1.4,(pixel<.16)&(v[:,2]<.055),28),
+        ("saplings","birch",10,v[:,2]<.018,126)):
+        if not keep.any(): continue
+        a = v[keep]
+        mesh = tree(dict(kind=kind,height=height,seed=31))
+        groups.append((name,mesh,q[keep],turns([0,0,1],a[:,1]*6.28),a[:,0]*1.15+.36,a[:,3]*delay))
+    return groups
+
+
+@lru_cache
+def wing(side):
+    from ashen_core import triangles
+    return settle(triangles([[side*x,y,z] for x,y,z in [(0,-.23,0),(0,.11,0),(.31,.09,.07),(.26,-.08,.06),(.68,-.21,-.01)]],
+                            [[0,1,3],[3,1,2],[2,4,3]]))
+
+
+def wild(scene,host,t,name,years,daylight):
+    # A flock wheels above the intersection. The two wings beat out of phase with the neighbours.
+    a = np.arange(9)
+    phase = t*.44+a*.12
+    p = np.stack((16*np.cos(phase+1),16*np.sin(phase+1),13+2*np.sin(a*47)+a*.42),1)
+    for side in (-1,1):
+        turn = turns([0,0,1],phase+1)@turns([0,1,0],side*.58*np.sin(a*17+t*14))
+        birds = Swarm(wing(side),p@host.transform.T+host.position,host.transform@turn,color="#201f1b",shadow=False,traced=False)
+        birds.owner,birds.known_as = name,f"{name}.birds{side}"
+        scene.objects.append(birds)
+    for label,model,q,turn,size,born in host.mesh.wild:
+        growth = np.clip((years-born)/(11+born),.001,1.36)
+        part = Swarm(model,q@host.transform.T+host.position,host.transform@turn,size*growth,traced=daylight)
+        part.covered,part.view = True,{}
+        part.owner,part.known_as = name,f"{name}.{label}"
+        scene.objects.append(part)
+
+
+def drive(scene,host,t,name,seed,eye,fov):
     mesh = host.mesh
     town = Town(host)
     host.block,host.corner,host.lane,host.pitch,host.plan = town.block,town.corner,town.lane,town.pitch,town.plan
@@ -1553,6 +1643,7 @@ def drive(scene,host,t,name):
     daylight = bool(getattr(scene,"daylight",0))
     if not daylight and scene.fog==.009:
         scene.fog = .00068
+    lost = max(0,-getattr(scene,"world",{}).get("years",0))
     if mesh.wet and scene.reflection_z is None:
         scene.reflection_z = float(host.position[2])
     for label,group in mesh.street:
@@ -1569,7 +1660,8 @@ def drive(scene,host,t,name):
             part.low,part.high = (at-part.reach[:,None]).min(0),(at+part.reach[:,None]).max(0)
         part.owner,part.known_as,part.casts_shadow = name,f"{name}.{label}",host.casts_shadow
         scene.objects.append(part)
+    if lost and hasattr(mesh,"wild"): wild(scene,host,t,name,lost,daylight)
     hang(scene,host,t,name)
     town.traffic = []
-    host.people(scene,host,t,name)
+    pavement(scene,host,t,name,seed,eye,fov)
     ride(scene,host,t,name,town,daylight)

@@ -42,6 +42,7 @@ EXAMPLES = {
     "car": 's.car(color="#be1b15")',
     "plant": 's.plant("oak")',
     "season": 's.season("autumn")',
+    "world": 's.world("after rain")',
     "ground": 's.ground("meadow")',
     "cover": 's.cover(s.plant("fir"), on="floor", count=500, seed=3)',
 }
@@ -307,6 +308,13 @@ def recipe(name):
     if name in ("plant","ground"):
         from .grow import KINDS,GROUNDS
         out["rows"] = list(KINDS if name=="plant" else GROUNDS)
+    if name=="world":
+        from .schema import WORLDS
+        out["rows"] = list(WORLDS)
+        scene.update(world="after rain",camera=dict(eye=(-2,-40,1.9),target=(1,0,5.5),fov=42))
+        scene.pop("light")
+        scene["objects"]["subject"] = dict(shape="city",material="finish",seed=5,height=22)
+        return dict(out,json=scene,python='DURATION = 2\ndef build(s,t):\n    s.camera((-2,-40,1.9),(1,0,5.5),42)\n    '+line+'\n    s.city(seed=5,height=22)')
     if name=="season":
         from .grow import SEASONS
         out["rows"] = list(SEASONS)

@@ -112,6 +112,31 @@ def heard(data, drops, seconds, contacts, flights={}):
     return out
 
 
+def outdoors(spec,weather,seconds):
+    # Use the shutter samples already taken, including cuts and Python functions.
+    t = sorted(weather)
+    rain,wind,snow,wet,roofs = np.array([weather[k] for k in t]).T
+    cues = list((spec or {}).get("cues",()))
+    for kind,level in (("wind",wind),("rain",rain)):
+        if any(c["kind"]==kind for c in cues): continue
+        beat = 1 if np.ptp(level)>.1 else 5
+        for start in np.arange(0,seconds,beat):
+            span = min(seconds-start,beat*1.09)
+            mid = start+span*.5
+            gain = float(np.interp(mid,t,level))
+            if not gain: continue
+            cue = Made(kind=kind,at=float(start),duration=span,gain=gain)
+            if kind=="rain": cue["pitch"] = -18*float(np.interp(mid,t,roofs))
+            cues.append(cue)
+    if not cues: return spec
+    if not (spec or {}).get("surfaces"):
+        for c in cues:
+            if c["kind"]!="footstep" or "material" in c: continue
+            if np.interp(c["at"],t,snow)>.05: c["material"] = "snow"
+            elif np.interp(c["at"],t,wet)>.6: c["material"] = "water"
+    return plan(dict(spec or {},cues=cues),seconds)
+
+
 def placements(spec):
     """Resolve a surface at each actual contact, even in a repeated cue."""
     for c in spec.get("cues",[]):

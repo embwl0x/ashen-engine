@@ -310,7 +310,9 @@ def watched(action, params, *args, **how):
 
 
 def streets(scene):
-    return {"cities":{key:town.plan() for key,town in scene.towns.items()}} if hasattr(scene,"towns") else {}
+    out = {"cities":{key:town.plan() for key,town in scene.towns.items()}} if hasattr(scene,"towns") else {}
+    if getattr(scene,"outdoors",False): out["world"] = scene.world
+    return out
 
 
 def act(action, params, script=None, *, local=False, film=None, backend=None, way="cli", called=None):
@@ -648,7 +650,13 @@ def answer(text, *, backend=None):
         word = text.removeprefix(field+" ").removeprefix(field+".").replace("_"," ")
         if word in rows:
             return {"row":rows[word],"python":f"s.{field}({rows[word]!r})"}
-    from .schema import SKIES, CLOUDS, LIGHT
+    from .schema import SKIES, WORLDS, CLOUDS, LIGHT
+    if text=="world": return {**recipe("world"),"schema":SCENE["properties"]["world"]}
+    label = text.lower().removeprefix("world ").removeprefix("world.")
+    if label in WORLDS and (text.startswith(("world ","world.")) or label not in SKIES):
+        from .scene import world
+        settings = world(label)
+        return {"row":settings,"python":f"s.world({settings!r})"}
     row = text.replace("."," ").removeprefix("sky ").removeprefix("light ")
     if row in SKIES: return {"light":SKIES[row]}
     if row in ("cloud","clouds"): return {"clouds":CLOUDS,"schema":LIGHT["clouds"]}
