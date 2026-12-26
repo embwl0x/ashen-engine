@@ -2405,7 +2405,10 @@ typedef float4 CoreSurfaceResult;
 
 // Generated characters store local millimetres or iris coordinates in finish.xy.
 // The coordinates move with the surface, even during a blink or a head turn. `base` becomes the colour here.
-inline float3 figureSurface(thread float3 &base, float3 finish, float3 n, float3 v, float3 light,
+// What it dresses in is handed back with the light. Taken into its caller it is more than Apple's compiler can build
+// for people in weather, and left on its own it may not be handed an address.
+struct FigureLook { float3 radiance, base; };
+inline FigureLook figureSurface(float3 base, float3 finish, float3 n, float3 v, float3 light,
                             float lit, float3 sun, float3 fill, float spread) {
     int part = int(round(-finish.z));
     float2 uv = finish.xy;
@@ -2510,7 +2513,7 @@ inline float3 figureSurface(thread float3 &base, float3 finish, float3 n, float3
 #if ASHEN_FOLK
     if (part==3 || part==5) extra *= fill+.24f*sun*lit*saturate(.4f-nl);
 #endif
-    return base*fill + lit*sun*(base*diffuse+spec*saturate(3.f*nl)) + extra;
+    return {base*fill + lit*sun*(base*diffuse+spec*saturate(3.f*nl)) + extra, base};
 }
 
 #if ASHEN_LIFE
@@ -4369,8 +4372,8 @@ fragment CoreSurfaceResult coreSurface(CoreVaryings in [[stage_in]],
         if (!ASHEN_DAY || metalness>0.f) radiance += (mirrored-soft)*coreAround(reflect(-v,n),roughness,view)*crease;
     }
     if (figure && !(ASHEN_LIFE==5 && in.finish.z < -12.5f)) {
-        radiance = figureSurface(base,in.finish,n,v,light,lit,emitter.energy,
-                                 fill,spread);
+        const FigureLook dressed = figureSurface(base,in.finish,n,v,light,lit,emitter.energy,fill,spread);
+        radiance = dressed.radiance; base = dressed.base;
     }
 #if ASHEN_LIFE == 5
     // An eye among the fur is wet: it shows the sky and the sun on its dome.
