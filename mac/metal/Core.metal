@@ -2830,9 +2830,13 @@ inline float3 living(CoreVaryings in, float3 n, float3 v, float3 p, thread float
                 if (fine > 0.f) base *= 1.f+fine*(coreGrain(float3(in_*size/.0009f,best*1.3f)+dice*31.f)-.5f)*.55f;
                 m = normalize(n+normalize(cross(n,T)+1e-6f)*off*.3f*shown*(1.f+broad)-T*(t-.6f)*(.22f+.3f*broad)*shown);
             }
-            // Muscle-scale patches of sheen, so a short coat is not one even gloss.
-            T = normalize(T+m*(coreGrain(in.rest*55.f)-.5f)*.35f);
+
         }
+    }
+    // Bare wet leather, a nose, is pebbled.
+    if (!strand && L <= 1e-4f && level > 2) {
+        const float3 q = in.rest*1900.f;
+        m = normalize(n+.22f*float3(sin(q.y+1.7f*sin(q.z)),sin(q.z+1.7f*sin(q.x)),sin(q.x+1.7f*sin(q.y)))*(1.f-smoothstep(.0005f,.002f,length(fwidth(in.rest)))));
     }
     const float coat = smoothstep(.0001f,.002f,L), sleek = 1.f-smoothstep(.006f,.04f,L), scale = smoothstep(.65f,.95f,broad);
     const float nv = max(dot(m,v),.02f), rim = pow(1.f-saturate(dot(m,v)),3.f);
@@ -2854,8 +2858,9 @@ inline float3 living(CoreVaryings in, float3 n, float3 v, float3 p, thread float
         float3 shine = 0.f;
         if (coat > 0.f) {
             const float t1 = dot(T1,h), t2 = dot(T2,h), lit = saturate(dot(n,l)*2.5f+.2f);
-            shine = lit*(mix(.006f,.06f,sleek)*pow(saturate(1.f-t1*t1),mix(14.f,44.f,sleek))+
-                         mix(.035f,.15f,sleek)*sqrt(saturate(base))*pow(saturate(1.f-t2*t2),mix(6.f,16.f,sleek)));
+            // A sleek coat is satin that follows the muscles. A dark hair shines little.
+            shine = lit*(mix(.006f,.022f,sleek)*(.3f+.7f*sqrt(saturate(base.r+base.g)))*pow(saturate(1.f-t1*t1),mix(14.f,20.f,sleek))+
+                         mix(.035f,.085f,sleek)*sqrt(saturate(base))*pow(saturate(1.f-t2*t2),mix(6.f,9.f,sleek)));
             shine = mix(shine,.05f*lit*lobe(saturate(dot(m,h)),nv,max(nl,.02f),.24f),scale);
             give += base*rim*.25f*saturate(dot(n,l)+.6f)*coat*(1.f-scale);
         }

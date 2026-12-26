@@ -913,26 +913,26 @@ RIGS = dict(
         neck=dict(path=[[0,-.172,.428,.122,.16],[0,-.262,.512,.108,.134],[0,-.315,.589,.086,.101],[0,-.37,.645,.072]],coat=dict(length=3.4)),
         head=dict(level=1,path=[[0,-.285,.646,.036],[0,-.364,.655,.082,.088],[0,-.424,.637,.075,.077],
              [0,-.464,.616,.054,.051],[0,-.526,.599,.043,.038],[0,-.558,.601,.033,.029]]),
-        muzzle=dict(color="#a9683c",join=True,coat=dict(length=.7),path=[[0,-.41,.592,.056,.034],[0,-.49,.577,.042,.023],[0,-.548,.576,.029,.018]]),
-        lip=dict(color="#371e19",coat=False,wet=.5,path=[[0,-.452,.574,.052,.0022],[0,-.505,.563,.043,.0032],[0,-.55,.563,.028,.002]]),
-        nose=dict(color="#231b1c",coat=False,wet=.8,path=[[0,-.534,.615,.035,.018],[0,-.56,.615,.037,.024],[0,-.576,.618,.024,.014]]),
+        muzzle=dict(color="#a9683c",join=True,square=.55,coat=dict(length=.7),path=[[0,-.41,.592,.056,.034],[0,-.49,.577,.042,.023],[0,-.548,.576,.029,.018]]),
+        lip=dict(color="#371e19",mouth=True,path=[[0,-.452,.574,.052,.0022],[0,-.505,.563,.043,.0032],[0,-.55,.563,.028,.002]]),
+        nose=dict(color="#231b1c",coat=False,wet=.8,nostril=1,path=[[0,-.534,.615,.035,.018],[0,-.56,.615,.037,.024],[0,-.576,.618,.024,.014]]),
         tail=dict(swing=[12,0,33],lag=.23,coat=dict(length=5,tuft=.3),path=[[0,.258,.5,.037],[0,.38,.487,.036],[0,.51,.467,.029],[0,.603,.49,.021],[0,.685,.548,.004]]),
         **pair("eye",[[.04,-.421,.663,.019],[.066,-.46,.666,.017]],eye="#895326"),
-        **pair("ear",[[.049,-.349,.692,.037,.02],[.085,-.356,.707,.034,.017],[.106,-.363,.662,.016,.045],[.109,-.381,.583,.005,.012]],color="#5b321f",coat=dict(length=1.3,lie=[0,.2,-1]),swing=[11,4,3],lag=.12),
+        **pair("ear",[[.049,-.349,.692,.037,.02],[.085,-.356,.707,.034,.017],[.106,-.363,.662,.016,.045],[.109,-.381,.583,.005,.012]],color="#5b321f",cup=.35,open=[-1,-.3,0],coat=dict(length=1.3,lie=[0,.2,-1]),swing=[11,4,3],lag=.12),
         **pair("fore",[[.078,-.196,.465,.064,.109],[.093,-.136,.291,.044,.064],[.09,-.201,.087,.022,.026],[.09,-.217,.027,.022]],foot="toes",swell=[.13,.06,-.12]),
         **pair("hind",[[.074,.222,.458,.078,.114],[.094,.121,.276,.06,.074],[.094,.262,.122,.025,.031],[.091,.221,.027,.022]],foot="toes",swell=[.1,-.08,-.12]))),
     horse=dict(color="#6b3420",kg=485,coat=dict(length=.6),segments=dict(
         trunk=[[0,.96,1.24,.08],[0,.842,1.25,.28,.31],[0,.608,1.26,.334,.354],[0,.31,1.21,.304,.331],
                [0,.002,1.17,.35,.39],[0,-.38,1.17,.355,.44],[0,-.63,1.17,.292,.397],[0,-.82,1.18,.155,.258]],
         neck=[[0,-.476,1.23,.26,.37],[0,-.735,1.391,.192,.345],[0,-.977,1.656,.147,.244],[0,-1.227,1.839,.113,.153]],
-        mane=dict(path=[[0,-.48,1.58,.022],[0,-.726,1.74,.035],[0,-1.07,1.95,.03],[0,-1.3,1.96,.02]],color="#22191a",coat=dict(length=26,width=.22,count=5000,spread=.2,lie=[1,.15,-1.3])),
+        mane=dict(path=[[0,-.48,1.58,.022],[0,-.726,1.74,.035],[0,-1.07,1.95,.03],[0,-1.3,1.96,.02]],color="#22191a",coat=dict(length=30,width=.55,count=8000,spread=.16,tuft=.75,curl=.12,lie=[1,.3,-1.3])),
         head=dict(level=1,path=[[0,-1.102,1.877,.077],[0,-1.263,1.805,.147,.19],[0,-1.39,1.706,.124,.167],[0,-1.518,1.547,.095,.11],[0,-1.615,1.442,.103,.104],[0,-1.674,1.379,.065,.057]]),
-        tail=dict(path=[[0,.86,1.36,.06],[0,1.01,1.2,.045],[0,1.1,.83,.03],[0,1.13,.55,.012]],color="#281b19",coat=dict(length=56,width=.22,count=4000,spread=.18,lie=[0,.12,-1]),swing=[8,15,4],lag=.31),
-        **pair("ear",[[.069,-1.21,1.94,.04],[.098,-1.213,2.023,.044],[.113,-1.243,2.092,.006]]),
-        **pair("lip",[[.03,-1.707,1.386,.005],[.081,-1.663,1.38,.007],[.099,-1.61,1.392,.0055],[.1,-1.575,1.41,.0025]],color="#24130f",join=False,coat=False,wet=.4),
-        muzzle=dict(color="#452418",join=True,path=[[0,-1.575,1.48,.106,.108],[0,-1.672,1.38,.068,.062]]),
+        tail=dict(path=[[0,.86,1.36,.06],[0,1.01,1.2,.045],[0,1.1,.83,.03],[0,1.13,.55,.012]],color="#281b19",coat=dict(length=62,width=.6,count=7000,spread=.14,tuft=.65,curl=.1,lie=[0,.16,-1]),swing=[8,15,4],lag=.31),
+        **pair("ear",[[.069,-1.21,1.94,.045,.03],[.098,-1.213,2.023,.05,.026],[.113,-1.243,2.092,.006,.012]],cup=.75,open=[.35,-1,0]),
+        **pair("lip",[[.03,-1.707,1.386,.005],[.081,-1.663,1.38,.007],[.099,-1.61,1.392,.0055],[.1,-1.575,1.41,.0025]],color="#24130f",mouth=True),
+        muzzle=dict(color="#452418",join=True,square=.35,path=[[0,-1.575,1.48,.106,.108],[0,-1.672,1.38,.068,.062]]),
         **pair("eye",[[.113,-1.364,1.827,.034],[.141,-1.378,1.829,.021]],eye="#53341e"),
-        **pair("nose",[[.068,-1.626,1.489,.026],[.079,-1.657,1.483,.018]],color="#271918",coat=False,wet=.5),
+        **pair("nose",[[.068,-1.626,1.489,.026],[.079,-1.657,1.483,.018]],color="#271918",coat=False,wet=.5,nostril=1.2),
         **pair("fore",[[.174,-.618,1.25,.155,.25],[.192,-.516,.85,.082,.116],[.17,-.598,.447,.055,.073],[.166,-.621,.078,.045]],foot="hoof",swell=[.18,.04,0]),
         **pair("hind",[[.175,.645,1.27,.183,.3],[.185,.447,.85,.113,.158],[.192,.757,.49,.058,.082],[.176,.672,.085,.049]],foot="hoof",swell=[.14,.04,0]))),
     heron=dict(color="#87929c",kg=2.4,coat=dict(like="feathers",length=2.6,vane=.8,width=.24),segments=dict(
@@ -1048,25 +1048,90 @@ def mantle(rows,step):
         across = np.cross(side,tangent)
         axes = np.stack((across,side,tangent),2)
         radii = np.column_stack((line[:,3:],np.maximum(step*1.3,.7*line[:,3:].min(1))))
-        lines.append((line[:,:3],axes,radii))
-    low = np.min([(p-r.max(1)[:,None]).min(0) for p,_,r in lines],0)-3*step
-    high = np.max([(p+r.max(1)[:,None]).max(0) for p,_,r in lines],0)+3*step
+        lines.append((line[:,:3],axes,radii,2+4*row.get("square",0)))
+    low = np.min([(p-r.max(1)[:,None]).min(0) for p,_,r,_ in lines],0)-3*step
+    high = np.max([(p+r.max(1)[:,None]).max(0) for p,_,r,_ in lines],0)+3*step
     size = np.ceil((high-low)/step).astype(int)+1
     field = np.full(size,step*2,"f4")
-    for points,axes,radii in lines:
+    for points,axes,radii,power in lines:
         for c,R,r in zip(points,axes,radii):
             radius = np.linalg.norm(R*r,axis=1)+2*step
             a,b = np.floor((c-radius-low)/step).astype(int),np.ceil((c+radius-low)/step).astype(int)
             grid = np.ogrid[tuple(map(slice,a,b))]
             x,y,z = [g*step+d for g,d in zip(grid,low-c)]
-            d = sum(((x*u+y*v+z*w)/h)**2 for (u,v,w),h in zip(R.T,r))
+            d = sum(np.abs((x*u+y*v+z*w)/h)**power for (u,v,w),h in zip(R.T,r))
             area = field[tuple(map(slice,a,b))]
-            np.minimum(area,(np.sqrt(d)-1)*r.min(),out=area)
+            np.minimum(area,(d**(1/power)-1)*r.min(),out=area)
     field = gaussian_filter(field,.75)
     def sample(q): return map_coordinates(field,((q-low)/step).T,order=1,mode="nearest")
     p,quads = surface_nets(sample,low,high,step)
     t = quads[:,[0,1,2,0,2,3]].reshape(-1,3)
     return p,normals(p,t),t.ravel().astype("u4")
+
+
+def apart(v,path):
+    """How far points are from a drawn line, or from a spot, on either side of the body."""
+    q = v*np.stack((np.where(v[:,0]<0,-1,1),np.ones(len(v)),np.ones(len(v))),1) if path[:,0].mean()>-1e-6 else v
+    if len(path)==1: return np.linalg.norm(q-path[0],axis=1)
+    out = np.full(len(q),np.inf)
+    for a,b in zip(path[:-1],path[1:]):
+        t = np.clip((q-a)@(b-a)/max((b-a)@(b-a),1e-12),0,1)
+        out = np.minimum(out,np.linalg.norm(q-a-t[:,None]*(b-a),axis=1))
+    return out
+
+
+def carved(v,no,attrs,w,tri,forms,spared):
+    """Raise, hollow and colour the skin where the forms say, cutting it finer there first. Each form is a drawn line
+    or one spot, how far it reaches, how much it rises and a colour, and holds on both sides of the body."""
+    from scipy.sparse import vstack
+    s,field,own,worn = attrs
+    for _ in range(2):
+        close = np.zeros(len(v),bool)
+        for path,radius,rise,_ in forms: close |= apart(v,path)<radius*1.7
+        cut_ = (worn&~np.isin(own,spared))[tri].all(1)&close[tri].any(1)
+        if not cut_.any(): break
+        chosen = tri[cut_]
+        edges = np.sort(chosen[:,[[0,1],[1,2],[2,0]]].reshape(-1,2),axis=1)
+        edges,back = np.unique(edges,axis=0,return_inverse=True)
+        a,b = edges.T
+        mid = (len(v)+back.reshape(-1,3))
+        i,j,k = chosen.T
+        x,y,z = mid.T
+        tri = np.vstack((tri[~cut_],np.stack((i,x,z,x,j,y,z,y,k,x,y,z),1).reshape(-1,3)))
+        v,no = np.vstack((v,(v[a]+v[b])/2)),np.vstack((no,norm(no[a]+no[b])))
+        s,field = np.vstack((s,(s[a]+s[b])/2)),np.vstack((field,(field[a]+field[b])/2))
+        own,worn = np.r_[own,own[a]],np.r_[worn,worn[a]&worn[b]]
+        w = vstack((w,(w[a]+w[b])*.5),format="csr")
+    ids = np.flatnonzero(worn&~np.isin(own,spared))
+    # A drawn line is laid onto the skin, so a row only has to say roughly where it runs.
+    skin_ = cKDTree(v[ids])
+    for n,(path,radius,rise,dye) in enumerate(forms):
+        line = np.vstack([a+(b-a)*np.linspace(0,1,9)[:,None] for a,b in zip(path[:-1],path[1:])] or [path])
+        far,i = skin_.query(line)
+        line = np.where(far[:,None]<radius*2.5,v[ids][i],line)
+        for _ in range(6): line[1:-1] = .5*line[1:-1]+.25*(line[:-2]+line[2:])
+        forms[n] = line,radius,rise,dye
+    def height(q):
+        out = np.zeros(len(q))
+        for path,radius,rise,_ in forms:
+            if rise: out += rise*np.clip(1-(apart(q,path)/radius)**2,0,1)**2
+        return out
+    q,n = v[ids],no[ids]
+    lift = height(q)
+    u = norm(np.cross(n,np.where(abs(n[:,2:])<.9,[0,0,1.],[0,1.,0])))
+    other = np.cross(n,u)
+    e = .0008
+    slope = u*((height(q+u*e)-height(q-u*e))/(2*e))[:,None]+other*((height(q+other*e)-height(q-other*e))/(2*e))[:,None]
+    for path,radius,_,dye in forms:
+        if dye is None: continue
+        here = np.clip(1.6-1.6*apart(q,path)/radius,0,1)
+        s[ids,:3] += (dye-s[ids,:3])*here[:,None]
+        field[ids,0] *= 1-here
+        field[ids,12] += (.5-field[ids,12])*here
+    v,no = v.copy(),no.copy()
+    v[ids] = q+n*lift[:,None]
+    no[ids] = norm(n-slope)
+    return v,no,(s,field,own,worn),w,tri
 
 
 @lru_cache(maxsize=16)
@@ -1120,6 +1185,27 @@ def hide(text,color,detail,px):
         out[:,13:] = [any(k==n or k.startswith(n+"_") for n in m.get("on",[])) for m in marks]
         return out
     def shade(x): return pigment(x) if isinstance(x,str) else np.asarray(x,float)
+    # A head is its skull and what is cut into it: sockets and brows at the eyes, nostrils, the line of the mouth,
+    # and whatever rises or hollows that the rows draw in form.
+    skull = max((r["r"].max() for r in parts.values() if r.get("level")),default=h*.18)
+    forms = []
+    def shape(path,radius,rise,dye=None): forms.append((np.asarray(path,float).reshape(-1,3),radius,rise,dye))
+    for x in (*base.get("form",[]),*(x for r in parts.values() for x in r.get("form",[]))):
+        shape(x["path"],x.get("radius",skull*.3),x.get("rise",0),shade(x["color"]) if "color" in x else None)
+    for k,row in parts.items():
+        p,r = row["p"],row["r"]
+        if "nostril" in row:
+            wide = r[-1,0]
+            tip = p[-1]+norm(p[-1]-p[0])*r[-1].min()*.5
+            if abs(tip[0])<wide*.5: tip = tip+[wide*.55,0,-wide*.15]
+            hole = wide*.45*row["nostril"]
+            shape([tip+[-.2*hole,0,-.15*hole],tip+[.45*hole,.2*hole,.35*hole]],hole,-hole*.55,pigment("#0b0807"))
+        if "mouth" in row:
+            # A wide flat row is a lip seen from above, so the line runs down both its sides.
+            line = p+np.c_[r[:,0]*(r[:,0]>3*r[:,1]),0*r[:,0],0*r[:,0]]
+            gape = skull*.11
+            shape(line,gape,-gape*.55,shade(row.get("color","#2a1712")))
+            shape(line-[0,0,gape],gape*1.1,gape*.3)
     owners,skins = [],[]
     def put(k,field,skin=True):
         """Keep the field and whose it is beside the part just drawn."""
@@ -1138,6 +1224,9 @@ def hide(text,color,detail,px):
         if q: told[list(parts).index(k)] = q.get("count"),q.get("width",0)/100
         kind = -32-recipe(made) if made and not q else FABRIC
         skin = bool(q) or not made
+        if "mouth" in row:
+            first += n
+            continue
         if "eye" in row:
             # The same corneal pole, triangles and iris coordinates as a portrait.
             b,_,tri,_ = kit()
@@ -1148,20 +1237,59 @@ def hide(text,color,detail,px):
             points = b[ids]-b[21451]
             normal = norm(points-[0,1.21,0])
             v = p[-1]+points@axes.T*r[-1,0]/1.35
-            attr = np.column_stack((np.tile(pigment(row["eye"]),(len(ids),1)),points[:,[0,2]]/2.7,np.full(len(ids),EYE)))
+            attr = np.column_stack((np.tile(pigment(row["eye"]),(len(ids),1)),points[:,[0,2]]/4.3,np.full(len(ids),EYE)))
             f.parts.append((v,normal@axes.T,attr.astype("f4"),t.ravel().astype("u4")))
             links.append(np.full(len(ids),first))
             put(k,lies(v,normal,None),False)
-            # Lids overlap the ball above and below, so it looks out of the head and is not stuck on it.
+            # Lids lie over the ball above and below an almond opening, each edged with a dark rim.
             up = norm([0,0,1]-way*way[2])
-            a = np.linspace(0,np.pi,17)
-            for lift in (.55,-.72) if row.get("lid",True) else ():
-                x,z = np.cos(a),lift*np.sin(a)
-                lid = np.outer(x,np.cross(up,way))+np.outer(z,up)+np.outer(np.sqrt(np.maximum(0,1.08-x*x-z*z)),way)
-                f.tube(p[-1]+(lid-way)*r[-1,0]*.93,np.outer(.11+.11*np.sin(a),[1,1])*r[-1,0],
-                       pigment(base.get("color",color))*.45,LEATHER,8,guide=way)
+            side = np.cross(up,way)
+            az = np.linspace(-1.75,1.75,25)
+            open_ = np.clip(1-(az/1.3)**2,0,1)
+            for sign,most in ((1,.56),(-1,.42)) if row.get("lid",True) else ():
+                edge = sign*most*open_**.7
+                el = edge[:,None]+(sign*1.35-edge)[:,None]*np.linspace(0,1,7)
+                way_ = np.cos(el)[...,None]*(np.cos(az)[:,None,None]*way+np.sin(az)[:,None,None]*side)+np.sin(el)[...,None]*up
+                thick = 1.06+.035*np.minimum(1,np.linspace(0,1,7)*5)[None,:,None]
+                grid = (p[-1]+way_*thick*r[-1,0]).reshape(-1,3)
+                i = np.arange(len(grid)).reshape(25,7)
+                a_,b_,c_,d_ = i[:-1,:-1],i[1:,:-1],i[1:,1:],i[:-1,1:]
+                quads = np.stack((a_,b_,c_,a_,c_,d_) if sign<0 else (a_,c_,b_,a_,d_,c_),-1).ravel()
+                coat_ = pattern(base["coat"],COATS) if base.get("coat") else None
+                dye = np.r_[pigment(base.get("color",color))*.72,0,0,FABRIC]
+                f.parts.append((grid,way_.reshape(-1,3),np.tile(dye,(len(grid),1)).astype("f4"),quads.astype("u4")))
+                links.append(np.full(len(grid),first))
+                put(k,lies(grid,way_.reshape(-1,3),coat_ and dict(coat_,length=coat_.get("length",2)*.12),along=up*sign,k=k,wet=.3))
+                f.tube(p[-1]+way_[2:-2,0]*r[-1,0]*1.07,np.tile(r[-1,0]*.07*np.clip(open_[2:-2]+.4,0,1)[:,None],2),pigment("#120b09"),LEATHER,6,guide=way)
                 links.append(np.full(len(f.parts[-1][0]),first))
-                put(k,lies(*f.parts[-1][:2],None,wet=.3))
+                put(k,lies(*f.parts[-1][:2],None,wet=.7))
+            first += n
+            continue
+        if "cup" in row:
+            # A thin shell, rounded across and open to one side, with its own skin inside.
+            line = swept(np.c_[p,r],6)
+            along = norm(np.gradient(line[:,:3],axis=0))
+            face = np.asarray(row.get("open",[0,-1,0]),float)*[-1 if p[:,0].mean()<0 else 1,1,1]
+            face = norm(face-along*(along@face)[:,None])
+            across = norm(np.cross(along,face))
+            x = np.linspace(-1,1,13)
+            wide,deep = line[:,3:].max(1)[:,None],line[:,3:].min(1)[:,None]
+            mid = line[:,None,:3]+across[:,None]*(wide*x)[...,None]+face[:,None]*(row["cup"]*wide*(x*x-.4))[...,None]
+            lining = shade(row["inner"]) if "inner" in row else ink*.6+pigment("#b97a70")*.22
+            grid_ = np.arange(mid[...,0].size).reshape(mid.shape[:2])
+            a_,b_,c_,d_ = grid_[:-1,:-1],grid_[1:,:-1],grid_[1:,1:],grid_[:-1,1:]
+            quads = np.stack((a_,b_,c_,a_,c_,d_),-1).ravel()
+            for side_,dye,long_ in ((-1,ink,1),(1,lining,.3)):
+                v = mid+side_*face[:,None]*(deep*.45*np.sqrt(1-x*x))[...,None]
+                no = norm(np.cross(np.gradient(v,axis=0),np.gradient(v,axis=1))).reshape(-1,3)
+                if (no*np.repeat(face,13,0)).sum()*side_<0: no = -no
+                v = v.reshape(-1,3)
+                attr = np.tile(np.r_[dye,0,0,FABRIC],(len(v),1)).astype("f4")
+                f.parts.append((v,no,attr,quads.astype("u4")))
+                link = np.repeat(np.clip(np.arange(len(line))/6,0,n-1),13)
+                links.append(first+link)
+                coat_ = q and dict(q,length=q.get("length",2)*long_)
+                put(k,lies(v,no,coat_,link,k=k,row=row,wet=.15),skin)
             first += n
             continue
         # Round off both ends without a separate ball at any joint.
@@ -1277,10 +1405,37 @@ def hide(text,color,detail,px):
         w = vstack((w,mix),format="csr")
     field,own,worn = np.vstack(fields),np.concatenate(owners),np.concatenate(skins)
     L,d,broad,curl,spread,tuft = field[:,0],field[:,1:4],field[:,4],field[:,5],field[:,6],field[:,7]
-    tipped,tip,wet,on = field[:,8],field[:,9:12],field[:,12],field[:,13:]
     if adj is not None:
         tail = len(v)-adj.shape[0]
         for _ in range(4): d[tail:] = (d[tail:]+adj@d[tail:])*.5
+    tri = t.reshape(-1,3).astype(int)
+    # An eye sits in the skull, wherever near the skin its row puts it, with a socket round it and a brow over it.
+    seen = [(k,r["p"][-1],r["r"][-1,0]) for k,r in enumerate(parts.values()) if "eye" in r]
+    if seen:
+        skin_ = np.flatnonzero(worn&~np.isin(own,[k for k,_,_ in seen]))
+        near = cKDTree(v[skin_])
+        v = v.copy()
+        for k,at,size in seen:
+            far,i = near.query(at)
+            i = skin_[i]
+            look = list(parts.values())[k]["p"]
+            if far<size*3:
+                # It looks out between where its row aims it and where the skin faces.
+                was = norm(look[-1]-look[0])
+                out = no[i]*[np.sign(at[0]*no[i,0]) or 1,1,1]
+                aim = norm(was+out)
+                turn = Rotation.align_vectors(aim[None],was[None])[0].as_matrix()
+                seat = v[i]-out*size*.4
+                v[own==k] = seat+(v[own==k]-at)@turn.T
+                no[own==k] = no[own==k]@turn.T
+                at = seat
+            else: aim = norm(look[-1]-look[0])
+            # The skull is hollowed under the ball and dark round the opening, with a brow over it.
+            forms.append((np.array([at+aim*size*.9]),size*1.7,-size*.85,pigment("#140d0a")))
+            shape([at+[0,.45*size,1.55*size],at+[0,-.85*size,1.3*size]],size*1.5,size*.32)
+    if forms: v,no,(s,field,own,worn),w,tri = carved(v,no,(s,field,own,worn),w,tri,forms,[k for k,_,_ in seen])
+    L,d,broad,curl,spread,tuft = field[:,0],field[:,1:4],field[:,4],field[:,5],field[:,6],field[:,7]
+    tipped,tip,wet,on = field[:,8],field[:,9:12],field[:,12],field[:,13:]
     # The lie runs along the skin, and weight bends long hair down.
     flat_ = d-no*(d*no).sum(1,keepdims=True)
     flat_[:,2] -= np.clip(L/.04,0,1)*.6*np.linalg.norm(flat_,axis=1)
@@ -1297,7 +1452,6 @@ def hide(text,color,detail,px):
     lie = d*np.where(coated,L,0)[:,None]
     s[worn,3:5] = lie[worn,:2]
     s[worn,5] = (-(13+level)+np.clip(.4*lie[:,2],-.45,.45))[worn]
-    tri = t.reshape(-1,3).copy()
     grown,roots = [],[]
     skinned = tri[worn[tri].all(1)]
     for mesh,root in pelt(v,no,skinned,(L,d,broad,curl,spread,tuft,ink,tips,own),told,px):
