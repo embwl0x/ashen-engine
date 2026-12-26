@@ -599,6 +599,9 @@ class Shot:
                       if k.startswith(prefix)}
             check_axes(dict(data,camera=view,tracks=tracks))
 
+    def __reduce__(self):
+        return opened, (self.written, self.data["duration"], {k: v for k, v in self.sites.items() if k == "route"})
+
     def interval(self,time):
         view,lo,hi = "camera",0.,self.data["duration"]
         for cut in self.data.get("cuts",[]):
@@ -707,7 +710,7 @@ class Shot:
             pos = entry.get("position",[0,0,0])
             lens = None
             if camera:
-                lens = self.sites.setdefault(("actor",name),(np.subtract(camera["eye"],pos),getattr(self,"piece_detail",None) or 1080,camera.get("fov",45)))
+                lens = self.sites.setdefault("lenses",{}).setdefault(("actor",name),(np.subtract(camera["eye"],pos),getattr(self,"piece_detail",None) or 1080,camera.get("fov",45)))
             actors[name] = perform(time,entry["person"],entry.get("seed",0),materials.get(entry.get("material"),Surface("#286776")).color,
                                    pos,entry.get("rotation",[0,0,0])[2],props,lens,wind)
         def target(name):
@@ -967,6 +970,14 @@ def corners(mesh):
     if not p.flags.writeable:                                              # it stays as it is
         _corners[mesh] = box
     return box
+
+
+def opened(written, duration, sites):
+    """A shot as it is, in another process."""
+    shot = Shot(written, defer=True)
+    shot.data["duration"] = duration
+    shot.sites.update(sites)
+    return shot
 
 
 def whole_view(scene, camera, bends=False):

@@ -5,14 +5,14 @@ Every object is laid on its own small picture of distances, with numpy alone, so
 Comparing the pictures tells how much of each object is seen and what stands in front of it. A thing is only said
 when it lasts and when it is about what the shot is about. Glass, smoke, dust and water hide nothing."""
 from collections import Counter
-from functools import reduce
+from functools import partial, reduce
 import re
-from time import perf_counter
 from weakref import WeakKeyDictionary
 
 import numpy as np
 
 from . import ways
+from .crew import Work, each
 from .focus import spot
 from .scene import crate
 from .watch import clock, finding, runs
@@ -20,7 +20,7 @@ from .watch import clock, finding, runs
 DOTS = 32000                                      # in one picture of distances
 MANY = 200000                                     # triangles of one object, above which a sample of its points will do
 SOME = 8000
-EVERY, LEAST, MOST, BUDGET = .25, 8, 48, .8       # seconds between looks, how many looks, and seconds to spend on them
+EVERY, LEAST, MOST = .25, 8, 48                   # seconds between looks, and how many looks
 AIR = ("sparks", "spray", "pool", "dust", "smoke")
 _sampled = WeakKeyDictionary()
 
@@ -554,9 +554,34 @@ def halt(shot, start, end):
     return good, bad, why
 
 
+class Moments(Work):
+    """What is there to be seen in a shot at one time after another. No town is cut anew for this, so whoever looks sees the same."""
+    builds = True
+
+    def __init__(self, shot, aspect, lenses=None):
+        self.shot, self.aspect = shot, aspect
+        shot.sites["lenses"] = {**(lenses or shot.sites.get("lenses", {})), "still": True}
+
+    def __reduce__(self):
+        return Moments, (self.shot, self.aspect, self.shot.sites["lenses"])
+
+    def start(self, time):
+        return partial(self.see, time)
+
+    def see(self, time):
+        try:
+            now = Moment(self.shot, *self.shot.frame(time), self.aspect, time)
+            facts, people, thing = now.facts()
+            return dict(at=time, facts=facts, people=people, size={k: now.tall(now.things[k]) for k in {*people, thing}-{None}},
+                        shown={k: len(q.dots) > 0 and now.cover(q, q.dots, .1*q.size)[0] < .98 for k, q in now.people.items()},
+                        called={k: one.called for k, one in now.things.items()})
+        except Exception as problem:
+            raise RuntimeError(f"Stopped looking at {clock(time)}: {str(problem)[:200]}") from problem
+
+
 def look(shot, aspect, start=0., end=None):
     """Look through a shot, or through the part of it that a film shows. Gives `found`, a list as `watch` gives it, when there is something to say,
-    and `looked` when it could not look as often as it wanted to."""
+    and `looked` when it did not look at all of it."""
     end = shot.data["duration"] if end is None else end
     stop, out = halt(shot, start, end), {}
     if stop:                                          # a render would end there, so look at what comes before
@@ -566,45 +591,23 @@ def look(shot, aspect, start=0., end=None):
             return out
     length = end-start
     edges = [start, *[c["at"] for c in shot.data.get("cuts", []) if start < c["at"] < end], end]
-    want = float(np.clip(round(length/EVERY), LEAST, MOST))
-    t, looks, called = start, [], {}
-
-    def see(time):
-        now = Moment(shot, *shot.frame(time), aspect, time)
-        facts, people, thing = now.facts()
-        for k, one in now.things.items():
-            called.setdefault(k, one.called)
-        return dict(facts=facts, people=people, size={k: now.tall(now.things[k]) for k in {*people, thing}-{None}},
-                    shown={k: len(q.dots) > 0 and now.cover(q, q.dots, .1*q.size)[0] < .98 for k, q in now.people.items()})
+    shots = [*zip(edges, edges[1:])]
+    plan = np.repeat(range(len(shots)), [max(2, round(np.clip(round(length/EVERY), LEAST, MOST)*(b-a)/length)) for a, b in shots])
+    if len(plan) > MOST:                              # many cuts share the looks there are, and some shots go without
+        plan = plan[np.linspace(0, len(plan)-1, MOST).round().astype(int)]
+    parts = [(*shots[i], int(n)) for i, n in zip(*np.unique(plan, return_counts=True))]
+    every = len(parts) == len(shots)
+    times = [(i, a+(b-a)*(k+.5)/n) for i, (a, b, n) in enumerate(parts) for k in range(n)]
     try:
-        see(t)                                        # what is needed once is read in
-        began, t = perf_counter(), start+length*.5
-        see(t)
-        fit = BUDGET/(perf_counter()-began)
-        can = min(want, fit)
-        if can < 2:
-            return {**out, "looked": f"Did not look for faults, because one moment of this scene takes {perf_counter()-began:.1f} s."}
-        shots = [*zip(edges, edges[1:])]
-        plan = np.repeat(range(len(shots)), [max(2, round(can*(b-a)/length)) for a, b in shots])
-        if len(plan) > (most := int(min(MOST, fit))):                 # many cuts share the looks there are, and some shots go without
-            plan = plan[np.linspace(0, len(plan)-1, most).round().astype(int)]
-        parts = [(*shots[i], int(n)) for i, n in zip(*np.unique(plan, return_counts=True))]
-        for i, (a, b, n) in enumerate(parts):
-            for k in range(n):
-                if looks and perf_counter()-began > 2*BUDGET:       # later moments took longer than the first
-                    parts[i:] = [(a, a+(b-a)*k/n, k)] if k else []
-                    break
-                t = a+(b-a)*(k+.5)/n
-                looks.append(dict(see(t), part=i, at=t))
-        every = len(parts) == len(shots) and parts[-1][1] == end
-        if found := said(shot, parts, looks, see, called, every):
+        moments = Moments(shot, aspect)
+        looks = [dict(one, part=i) for (i, _), one in zip(times, each(moments, [t for _, t in times]))]
+        called = {k: name for one in reversed(looks) for k, name in one["called"].items()}
+        if found := said(shot, parts, looks, moments.see, called, every):
             out["found"] = found+out.get("found", [])
-    except Exception as problem:
-        return {**out, "looked": f"Stopped looking at {clock(t)}: {str(problem)[:200]}"}
+    except RuntimeError as problem:
+        return {**out, "looked": str(problem)}
     if not every:
-        out["looked"] = f"Looked at {len(looks)} moments{f' in {len(parts)} of {len(shots)} shots between cuts' if len(parts) < len(shots) else ''}, up to {clock(parts[-1][1])}. Faults in the rest can slip through."
-    elif can < .5*want:
-        out["looked"] = f"Only every {max((b-a)/n for a, b, n in parts):.2g} s, because this scene is heavy. Shorter faults can slip through."
+        out["looked"] = f"Looked at {len(looks)} moments in {len(parts)} of {len(shots)} shots between cuts, up to {clock(parts[-1][1])}. Faults in the rest can slip through."
     return out
 
 

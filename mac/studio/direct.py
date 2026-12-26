@@ -741,6 +741,14 @@ class Stage:
                         reflection=1, shadow=False, **kwargs)
 
 
+def opened(file, text, data, sites):
+    """A shot as it is, in another process."""
+    shot = Script(file, text=text)
+    shot.data = data
+    shot.sites.update(sites)
+    return shot
+
+
 class Script:
     interval = Shot.interval                     # a frame beside a cut is drawn from its own side only
 
@@ -782,6 +790,9 @@ class Script:
         if isinstance(cuts, (list, tuple)) and cuts and all(isinstance(at, (int, float)) for at in cuts):
             self.data["cuts"] = [{"at": float(at), "view": "camera"} for at in sorted(cuts) if 0 < at < self.data["duration"]]
         self.source, self.flights, self.pieces = self.shader(module), {}, {}
+
+    def __reduce__(self):
+        return opened, (self.build.__globals__["__file__"], self.text, self.data, {k: v for k, v in self.sites.items() if k == "route"})
 
     @staticmethod
     def shader(module):

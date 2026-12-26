@@ -3,7 +3,7 @@ from bisect import bisect_right
 from contextlib import closing, redirect_stdout, suppress
 from copy import copy
 from itertools import combinations
-from functools import lru_cache
+from functools import lru_cache, partial
 import sys
 import json
 import re
@@ -247,7 +247,7 @@ class Drawing(Work):
         self.keys = sorted({t for keys in shot.data.get("tracks",{}).values() for t,_ in keys})
         self.refine = Refinement(shot.data, plan["internal"][1]) if plan["geometry"] == "auto" else None
         self.frozen, self.near, self.laid, self.cut = None, {}, {}, 0.
-        self.made = dict(settings=settings, name=name, action=action, reusable=self.reusable, running=running, draft=draft, renderer_type=renderer_type)
+        self.made = dict(settings=settings, size=size, name=name, action=action, reusable=self.reusable, running=running, draft=draft, renderer_type=renderer_type)
         self.renderer = renderer_type(*size, 1024 if name == "draft" else 3072 if max(size) > 2600 else 2048,
                                       source=shot.source if isinstance(shot, Script) else None, **settings)
         if hasattr(renderer_type, "worked"): self.chip = renderer_type.worked
@@ -261,9 +261,7 @@ class Drawing(Work):
         return self.renderer.__exit__(*problem)
 
     def __reduce__(self):
-        shot = self.shot
-        source = (shot.build.__globals__["__file__"], shot.text, shot.data) if isinstance(shot, Script) else shot.written
-        return reopened, (source, self.plan, self.size, self.made, {k: shot.sites[k] for k in ("route",) if k in shot.sites})
+        return partial(Drawing, **self.made), (self.shot, self.plan)
 
     def open(self):
         self.__enter__()
@@ -517,18 +515,6 @@ class Drawing(Work):
         if ends:
             return self.renderer.sweep(*ends, t, within=within)
         return self.renderer.submit((near[3*i//total] for i in range(total)), t)
-
-
-def reopened(source, plan, size, made, sites):
-    """A Drawing as it is, in another process."""
-    if isinstance(source, tuple):
-        file, text, data = source
-        shot = Script(file, text=text)
-        shot.data = data
-    else:
-        shot = Shot(source, defer=True)
-    shot.sites.update(sites)
-    return Drawing(shot, plan, size=size, **made)
 
 
 def levels(pixels):

@@ -212,7 +212,7 @@ class Foreman(threading.Thread):
     def parcel(self):
         """The work and its items, once for all helpers."""
         try: return pack(self.job.work, self.job.items, folder=files.folder)
-        except Exception as wrong: raise pickle.PicklingError from wrong
+        except TypeError as wrong: raise pickle.PicklingError from wrong
 
     def part(self, h, warm=False):
         self.crew.remove(h)
