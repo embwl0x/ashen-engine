@@ -225,6 +225,7 @@ class Crowd:
             self.base[pairs] = talk
             moves[pairs] = "talk"
         self.size = np.ones((n,3))
+        self.stature = np.ones(n)
         self.dyes = np.stack([rng.choice([int(v,16) for v in palette.split()],n) for palette in COLOURS],1)
         cast = item.get("cast",WARDROBE)
         looks, beats = rng.integers(len(cast),size=n), rng.integers(6,size=n)
@@ -279,7 +280,7 @@ class Crowd:
                 if "look" in w: self.gaze[i] = w["look"]
                 if cast is WARDROBE and "who" not in item and "who" not in q and "cast" not in q:
                     self.seeds[i] = seed+i
-                    height *= sizes[i]
+                    self.size[i] *= sizes[i]
                 if any(wind): w.setdefault("wind",list(wind))
                 if together>1: w["together"] = True
                 if w.pop("ranks",False) and not self.lanes and "places" not in item:
@@ -287,7 +288,7 @@ class Crowd:
                     a,b = np.sort(item.get("area",[[-cols/2]*2,[cols/2]*2]),axis=0)
                     self.base[i,:2] = a+(b-a)*np.array([i%cols+.5,i//cols+.5])/cols
                     self.base[i,3] = 0
-                self.size[i] = height
+                self.stature[i] = height*self.size[i,2]
                 move = q.get("do",w.pop("do",move))
                 who = {"dressed":w}
             elif isinstance(who,dict):
@@ -350,7 +351,7 @@ class Crowd:
 
     def detail(self,start,turn,eye,aim,fov,pixels):
         # A close camera can see a face long after the coat has left the frame.
-        scale = self.size[np.arange(len(start))%self.count,2]
+        scale = self.stature[np.arange(len(start))%self.count]
         up = turn[:,:,2]*scale[:,None]
         focal = pixels*np.linalg.norm(up,axis=1)/(2*np.tan(np.radians(fov/2)))
         def dots(z,r):
@@ -364,7 +365,7 @@ class Crowd:
                 return np.where(off,0,focal/dist)
             return focal/dist
         body = np.searchsorted([-1000,-384,-142],-dots(.96,1.19))
-        return np.stack((body,np.searchsorted([-865,-465,-108],-dots(1.55,.42))))
+        return np.stack((body,np.searchsorted([-1050,-314,-142],-dots(1.55,.42))))
 
     def draw(self,t,name,eye,R,T,target,shadow=True,tag=0,city=False,fov=45,pixels=1080,density=1,aim=None,lens=None):
         start,turn,lap = self.places(t,R,T,target)
@@ -412,7 +413,7 @@ class Crowd:
         for i,point in self.gaze.items():
             across,back,up = np.subtract(point,start[i])@turn[i]
             look[i] = np.clip(np.degrees(np.arctan2(across,-back)),-65,65)
-            tilt[i] = np.clip(np.degrees(np.arctan2(1.57*self.size[i,2]-up,np.hypot(across,back))),-35,42)
+            tilt[i] = np.clip(np.degrees(np.arctan2(1.57*self.stature[i]-up,np.hypot(across,back))),-35,42)
         # Pack the placements once. Only a batch's pose and shadow bounds differ.
         own = np.arange(len(start))%self.count
         ids = np.arange(len(start))+len(start)*lap[own] if self.lanes and not self.lanes[0][-1] else None
@@ -479,7 +480,7 @@ class Crowd:
         if not city:
             main = out[0]
             feet = start.reshape(len(R),-1,3)
-            rise = turn[:,:,2].reshape(feet.shape)*self.size[None,:,2,None]
+            rise = turn[:,:,2].reshape(feet.shape)*self.stature[None,:,None]
             main.whole = np.concatenate((feet[:,self.present],(feet+1.8*rise)[:,self.present])).reshape(-1,3)
             main.position = main.whole.mean(0)
             foot, mid = feet.mean(0), (feet+.9*rise).mean(0)

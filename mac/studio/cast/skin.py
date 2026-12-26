@@ -1,36 +1,42 @@
-"""The sculptor's body at rest. Comb once, then carry the strands on the head bone."""
+"""Comb once, then carry the strands on the head bone."""
 from functools import cache
 from pathlib import Path
 import hashlib
 import json
 
 import numpy as np
-from scipy.ndimage import map_coordinates
+from scipy.spatial import cKDTree
 
 from .. import clay, human, sculpture, face as features
 from ..sculpt import Figure, norm, indices
-from ..head import face, fit_roots
+from ..head import kit, fit_roots
 
 
 @cache
 def kept(key):
-    with np.load(Path(__file__).with_suffix(".npz")) as f: return f[key]
+    p,_,t,_ = kit()
+    p,t = p[:11248],t[:22288]
+    return dict(v1=np.column_stack((p,clay.normals(p,t))),t1=t)[key]
 
 
 class Comb:
+    def __init__(self,v):
+        self.v,self.tree = v,cKDTree(v[:,:3])
+
     def distance(self,part,p,reach):
-        return map_coordinates(kept("field"),((p-[-15,-16,120])*2).T,order=1,cval=127,output="f4")/30
+        d,i = self.tree.query(p)
+        return np.where(d>reach, d, ((p-self.v[i,:3])*self.v[i,3:]).sum(1))
 
 
 def grown(**opts):
     # A haircut survives a new costume, move or dye. Keep both sides of each ribbon.
     source = Path(__file__)
-    key = json.dumps([sculpture.CODE,source.stat().st_mtime_ns,source.with_suffix(".npz").stat().st_mtime_ns,opts],sort_keys=True)
+    key = json.dumps([sculpture.CODE,source.stat().st_mtime_ns,(source.parents[1]/"head.py").stat().st_mtime_ns,opts],sort_keys=True)
     folder = clay.held(hashlib.sha1(key.encode()).hexdigest()[:20])
     try: return tuple(clay.read(folder/f"{k}.npy") for k in "pns")
     except (OSError,ValueError,EOFError):
         v = kept("v1")
-        f = human.hair(Comb(),(v[:,:3],v[:,3:6],None,kept("t1")),np.full(3,.3),**opts)
+        f = human.hair(Comb(v),(v[:,:3],v[:,3:6],None,kept("t1")),np.full(3,.3),**opts)
         clay.keep(folder,dict(p=f.positions,n=f.normals,s=f.surface))
         return f.positions,f.normals,f.surface
 
@@ -45,21 +51,21 @@ def comb(w,m,j,add):
     curl = max(0,hair["curl"])
     if j==3 or j==2 and not any(hair.get(k) for k in ("ponytail","bun","locks")):
         # Once a lock is less than a pixel wide, draw its fall from the same hairline.
-        a = np.linspace(-np.pi,np.pi,41 if j==2 else 9)
-        u = np.linspace(0,1,9 if j==2 else 5)[:,None]
+        a = np.linspace(-np.pi,np.pi,49 if j==2 else 11)
+        u = np.linspace(0,1,12 if j==2 else 5)[:,None]
         bottom = np.interp(abs(np.degrees(a)),human.LINE[:,0],human.LINE[:,1])
         bottom += human.retreat(np.column_stack((7*np.sin(a),-9*np.cos(a),bottom)),hair.get("hairline",0),hair["recession"])
         bottom -= max(0,length-10)*human.smooth_(.74,1.84,abs(a))*(.87+.12*np.cos(9*a))
         # Keep separate tips and a lighter ridge down the length of each lock.
         tips = np.random.default_rng(w["seed"]).uniform(-1,1,len(a))
         tips[-1] = tips[0]
-        bottom += (.48+.045*length)*tips
+        bottom += (.28+.034*length)*tips
         z = (1-u)*bottom+u*(12+curl)
         r = np.sqrt(np.maximum(.0001,1-(np.maximum(z-3,0)/(9.1+curl))**2))
         r *= 1+.043*np.sin(8*a+.23*z)*(1-u)-.18*np.clip(-z/13,0,1)
         p = np.stack((r*(7.7+curl)*np.sin(a),.7-r*(10+curl)*np.cos(a),np.minimum(z,trim)+human.EYES),2)
         q = features.skull(p.reshape(-1,3),m)
-        ink = (1+.28*tips*(1-u))[:,:,None]*hair["tone"]
+        ink = (1+.15*tips*(1-u))[:,:,None]*hair["tone"]
         return add(q,indices(*p.shape[:2]),ink.reshape(-1,3),2,-3,n=norm((q-[0,1,159])*[1,.75,.56]))
     j = min(j,1)
     opts = {k:hair[k] for k in ("volume","sweep","ponytail","bun","loose","locks","streaks","hairline","recession") if k in hair}
@@ -90,7 +96,6 @@ def comb(w,m,j,add):
     p += side*s[:,4:5]*(wider-1)
     s[:,4] *= wider
     s[:,3] *= np.clip((1.55-z)/.17,0,1)
-    if w["age"]<17: p += (p-[0,0,1.48])*(.36*min(1,(17-w["age"])/14))
     grey = np.random.default_rng(w["seed"]).random(len(take)//(2*len(rings)))<hair["grey"]
     strands = np.where(grey.repeat(len(rings)*2)[:,None],[.32,.31,.29],hair["ink"])
     # A ribbon covers a bundle. Mix silver through it before the bundle becomes a pixel.
