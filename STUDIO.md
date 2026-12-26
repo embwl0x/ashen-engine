@@ -179,11 +179,7 @@ The native renderer requires macOS 13 or later. MetalFX spatial scaling also req
 
 Try `--subframes 16` for fast motion. With daylight or lamps, Film on a ray tracing Mac lights one picture per frame. The shutter follows each visible surface using its depth and travel towards the next pose. A fast turn, an object that changes mesh or a background hidden behind it can lose some blur. Use `--samples 4` for fine edges.
 
-With a custom `MOVE` hook, without surface lighting or with traced GI, each sample gets a full draw. In these shots a JSON track key inside the open shutter gives that frame a pose per sample.
-
-In Python, even `--subframes 9` and above can blend the two ends of the shutter, so a very short movement can slip between the poses. With `--subframes 2` the renderer poses both samples separately on a regular shot render.
-
-Metal checks a pose in between before blending. A jump, fast spin or change of geometry it detects can cost a pose per sample. Above eight samples the receipt lists these frames and their causes under `posed_per_sample`. Film renders reflections in water at full size.
+With a custom `MOVE` hook or a shader that drops samples using `clear`, the visible shape changes during the shutter. Each sample gets a full draw. This also applies without surface lighting or with ray modes. Metal can blend poses across those draws. A JSON key, jump, spin or change of geometry can cost a pose per sample. Above eight samples see `posed_per_sample` in the receipt. Very short movements in Python can slip between poses.
 
 A crowd that changes from frame to frame stays fast when every copy has a number of its own. Pass the same number for the same copy each time, and a new number when it starts over somewhere else.
 
@@ -196,7 +192,7 @@ s.swarm("box", road(way % 300), name="cars", ids=np.arange(len(way))+len(way)*la
 
 When one thing breaks into many, give the pieces a different name. In [Sunburst](examples/sunburst.py), `name="sun"` gives way to `name="spray"` at half a second. Only the frame of the swap needs a pose per sample. The droplets keep their `ids` as they fall away.
 
-A shot with [custom Metal](#custom-metal) can be slow for another reason. Its code runs at every pixel for every sample, so work out in Python what is the same for the whole picture, such as how hard a drum still rings. A loop over 300 beats in a hook took 90% of the time of one film.
+For [custom Metal](#custom-metal), work out in Python what is the same for the whole picture, such as how hard a drum still rings. A loop over 300 beats in a hook took 90% of the time of one film.
 
 ### Several renders at once
 

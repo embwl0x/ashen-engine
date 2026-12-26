@@ -390,7 +390,8 @@ class Renderer:
         if not self._handle:
             raise RuntimeError(name)
         self._release = finalize(self, self._lib.ashen_core_close, self._handle)
-        self.surface_light = film and not self._trace and self._stays and capabilities()["ray_tracing"]
+        # A clear hook drops different fragments at each shutter sample.
+        self.surface_light = film and not self._trace and self._stays and b"// ASHEN_VEILED" not in source and capabilities()["ray_tracing"]
         self._device = dict(backend="Metal", name=name, samples=samples, shadow_size=shadow_size,
                             lighting=lighting, gi_samples=self._gi, exposure=exposure,
                             scene_format="RGBA16Float" if linear else "RGBA8Unorm",

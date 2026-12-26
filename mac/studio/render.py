@@ -307,6 +307,10 @@ class Drawing:
         if rain: falling(scene,camera)
         if growing:
             from .grow import seen
+            # A previous camera's extra trees can block rays on a seek.
+            if self.paths.get(self.cut):
+                for o in scene.objects:
+                    if hasattr(o.mesh,"rule") and hasattr(o,"view"): o.view.pop("keep",None)
             seen(scene,camera,self.size[0]/self.size[1],self.plan["internal"][1])
         if self.refine: self.refine.seen(scene, camera, self.near)
         if getattr(scene, "_static_token", None) is not None:                  # what stands still is laid out once for each way it is cut
