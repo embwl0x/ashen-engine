@@ -489,8 +489,9 @@ def ask(question, most=4):
         return dict(schema=DEED,sites=SITES,rows=VERBS,pace=PACE,python='s.person(do=["sit on the stool","drink from the cup"])')
     from .body import RIGS, PACES, PADS, jointed
     from .schema import RIG, PACE as GAIT, PAD
+    from .hair import COATS
     for key,rows,schema in (("rig",RIGS,RIG),("gait",PACES,GAIT),("pad",PADS,PAD)):
-        if question==key: return dict(schema=schema,rows=rows,about=jointed.__doc__,python='s.person(rig="dog",do=["walk"])')
+        if question==key: return dict(schema=schema,rows=rows,about=jointed.__doc__,python='s.person(rig="dog",do=["walk"])',**(dict(coats=COATS) if key=="rig" else {}))
         if question.startswith(key+" ") and question[len(key)+1:] in rows: return dict(row=rows[question[len(key)+1:]])
     if question in RIGS: return dict(row=RIGS[question],python=f's.person(rig="{question}")')
     if question=="goal":
