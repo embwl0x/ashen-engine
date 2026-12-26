@@ -2213,6 +2213,14 @@ extern "C" unsigned ashen_core_features(char *name, size_t capacity) {
         auto device = MTLCreateSystemDefaultDevice();
         if (!device) return 0;
         std::snprintf(name, capacity, "%s", device.name.UTF8String);
+        return (device.supportsRaytracingFromRender ? 1u : 0u) |
+               ([MTLFXSpatialScalerDescriptor supportsDevice:device] ? 2u : 0u);
+    }
+}
+
+// Asked apart from the rest, as the answer takes longer than a small picture.
+extern "C" unsigned ashen_core_hevc() {
+    @autoreleasepool {
         NSDictionary *spec = @{
             (__bridge NSString *)kVTVideoEncoderSpecification_RequireHardwareAcceleratedVideoEncoder: @YES
         };
@@ -2220,9 +2228,7 @@ extern "C" unsigned ashen_core_features(char *name, size_t capacity) {
         OSStatus status = VTCopySupportedPropertyDictionaryForEncoder(
             1920, 1080, kCMVideoCodecType_HEVC, (__bridge CFDictionaryRef)spec, nullptr, &props);
         if (props) CFRelease(props);
-        return (device.supportsRaytracingFromRender ? 1u : 0u) |
-               ([MTLFXSpatialScalerDescriptor supportsDevice:device] ? 2u : 0u) |
-               (status == noErr ? 4u : 0u);
+        return status == noErr;
     }
 }
 
