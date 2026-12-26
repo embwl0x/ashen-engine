@@ -192,6 +192,12 @@ def describe(shot, calls, key, one, i, vertex, q, faces, near, start, towns=()):
             look["name"] = item["material"]
         field = next((k for k in ("person","sculpture","place","model","figure","text","picture","drop","material") if k in item), "")
         if item.get("shape") in ("crowd","city","plant"): field = ""
+        if "ground" in item and getattr(one,"part","").startswith("layer"):
+            field = "ground"
+            look.pop("name",None)
+            if isinstance(item["ground"],dict) and "layers" in item["ground"]:
+                layer,_,piece = one.part[5:].partition(".")
+                field += ".layers."+layer+(".pieces."+piece if piece else "")
         if item.get("shape")=="person" and look.get("surface") in item.get("person",{}):
             field += "."+look["surface"]
         change = (path+"."+field).rstrip(".")

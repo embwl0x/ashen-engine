@@ -41,6 +41,7 @@ EXAMPLES = {
     "building": 's.building(height=120, style="glass", seed=3)',
     "car": 's.car(color="#be1b15")',
     "plant": 's.plant("oak")',
+    "ground": 's.ground("meadow")',
     "cover": 's.cover(s.plant("fir"), on="floor", count=500, seed=3)',
 }
 OWN = {"u": ("How far the shot has come, from 0 at its start to 1 at its end.", "s.camera((2-4*s.u, -8, 1.8), (0, 0, 1))"),
@@ -298,6 +299,12 @@ def recipe(name):
         if name=="title": item.update(shape="text",text="Chapter one")
         if name in ("title","mesh","swarm"):
             out["alternative"] = "Python only. JSON shows "+{"title":"solid letters","mesh":"a stock shape","swarm":"a row with copies"}[name]+"."
+    if name in ("plant","ground"):
+        from .grow import KINDS,GROUNDS
+        out["rows"] = list(KINDS if name=="plant" else GROUNDS)
+    if name=="ground":
+        scene["objects"]["subject"] = dict(shape="box",material="finish",position=[0,0,-.05],scale=[120,120,.05],ground="meadow")
+        scene["materials"]["finish"] = dict(made="grass")
     if name=="cover":
         eye,target = (0,-42,14),(0,0,4)
         scene["camera"] = dict(eye=eye,target=target,fov=42)

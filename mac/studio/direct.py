@@ -260,17 +260,31 @@ class Stage:
     ring = partialmethod(add, "ring")
 
     def plant(self, kind="oak", pos=(0,0,0), *, height=None, trunk=None, branching=None, spread=None, droop=None,
-              leaf=None, leaf_size=None, color=None, glow=0, age=1, seed=0, name=None, **look):
+              leaf=None, leaf_size=None, color=None, glow=0, age=1, seed=0, season=None, made=None, name=None, **look):
         """Grow an oak, birch, fir, pine, palm, willow, dead tree (dead), bush, fern, tall grass (grass), flowers,
         mushroom, vine or coral. Or make a boulder, slab, cliff or crystal. Height in metres. Trunk and spread
         are radii in heights, droop and leaf_size lengths in heights. Branching counts limbs. Leaf is round, heart,
         blade, needle or none. Color is hex. Change seed for another individual, age from 0 to 1 to grow it.
         Use s.light(wind=(2,1)) to stir the branches, leaves and shadows. Trees bring their own litter.
+        Or pass a row such as {"like":"fir","height":5} or {"levels":[{},{"angle":55,"organ":"leaf"}]}.
+        Describe fir to copy its row. Season runs through colors from 0 to 1. Made paints bark or stone.
         Takes scale, rot, tag and shadow like s.add."""
         from .grow import plant
         mesh = plant(kind,height=height,trunk=trunk,branching=branching,spread=spread,droop=droop,leaf=leaf,
-                     leaf_size=leaf_size,color=color,seed=seed,age=age)
+                     leaf_size=leaf_size,color=color,seed=seed,age=age,season=season,made=made)
         return self.add(mesh,pos=pos,name=name,emission=glow,**look)
+
+    def ground(self, kind="forest floor", *, on=None, detail=None, size=120, seed=None, name="floor"):
+        """Lay ground on a named solid or a new floor. Describe meadow to copy its row. Layers go from below up.
+        Each takes made, relief in metres and pieces such as {"plant":"fern","density":2} per square metre.
+        Raise detail above 1 for finer relief and more distant pieces."""
+        from .grow import row,GROUNDS
+        spec = row(kind,GROUNDS)
+        if detail is not None: spec["detail"] = detail
+        if seed is not None: spec["seed"] = seed
+        if on is None:
+            self.floor(size=size,name=name,made=spec.get("layers",[spec])[0].get("made","earth"))
+        self.covers.append(([],dict(on=on or name,ground=spec,floor=on is None)))
 
     def cover(self, thing, *, on, count=500, slope=(0,60), height=(-1e9,1e9), clumps=.25, near=(), away=(),
               size=(.8,1.25), seed=0, lean=0):
@@ -673,7 +687,7 @@ class Script:
                     reserve(stage.scene)
                 if stage.covers:
                     from .grow import cover
-                    cover(stage.scene,stage.meshes,stage.covers,self.sites)
+                    cover(stage.scene,stage.meshes,stage.covers,self.sites,stage.view.eye,stage.view.fov,getattr(self,"piece_detail",None))
                 if stage.scene.actions:
                     for o,name in zip(stage.scene.objects,stage.meshes):
                         o.owner = name
