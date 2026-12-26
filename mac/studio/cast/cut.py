@@ -281,7 +281,11 @@ def tailor(w,b,j,head,names):
 
     def sewn(p,girth=None):
         """The lengths of the threads of a piece, along its rows and between them."""
-        weft,warp = (np.linalg.norm(np.diff(p,axis=k),axis=2) for k in (1,0))
+        weft = np.linalg.norm(np.diff(p,axis=1),axis=2)
+        # The warp is cut flat. It spans the hollows of the body and does not dip into them.
+        at,h = np.arange(len(p)-1),len(p)-1
+        a,z = np.maximum(0,at-6),np.minimum(h,at+7)
+        warp = np.linalg.norm(p[z]-p[a],axis=2)/(z-a)[:,None]
         if girth is not None: weft *= (girth/np.maximum(1e-6,weft.sum(1)))[:,None]
         return weft,warp
 
@@ -504,7 +508,10 @@ def tailor(w,b,j,head,names):
             h = scale*collar
             stand = line+around_*.1*scale+[0,0,.86*h]
             fold = stand+around_*.35*scale+[0,0,.1*h]
-            tip = fold+around_*(.55-.2*front_)*h+np.hstack((side_*front_*.75*h,-front_*.25*h,-h*(1.12+.75*front_)))
+            tip = fold+around_*(.55-.2*front_)*h+np.hstack((side_*front_*.75*h,-front_*.25*h,-h*(1.4+.45*front_)))
+            # The leaf comes to rest on the shoulders.
+            under_ = np.concatenate([x for k_,x in laid if k_==0])
+            tip[:,2] = np.maximum(tip[:,2],.35*scale+(under_[:,2]-((under_[:,:2]-tip[:,None,:2])**2).sum(2)/scale).max(1))
             rows_ = [line-around_*.1*scale,(line+stand)*.5-around_*.05*scale,stand,fold,fold*.6+tip*.4+around_*.15*scale,tip]
             patch(np.stack(rows_),c,None,shade=.98,out=(around_*(np.arange(len(rows_))>2)[:,None,None]).reshape(-1,3))
             cord(tip,.06,c,None)
@@ -567,7 +574,7 @@ def tailor(w,b,j,head,names):
             flatly = lower[-1:]+(upper-lower[-1:])*turn
             flatly[:,:,2] = rise[:,None]
             p = np.concatenate((lower,flatly))
-            weft,warp = (np.linalg.norm(np.diff(p,axis=k),axis=2) for k in (1,0))
+            weft,warp = sewn(p)
             warp[:n-1] = np.maximum(warp[:n-1],((fork-hem)/(n-1)))
             wide = np.pad(cut,(0,len(rise)),mode="edge")/np.maximum(1e-6,weft.sum(1))
             weft *= (wide+(1-wide)*np.pad(turn.ravel(),(n,0)))[:,None]
