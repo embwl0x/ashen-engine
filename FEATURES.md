@@ -32,7 +32,8 @@
 | Cut clothes, fit shoes and tie up hair | [A pair](examples/tailor.json) · [Crowds](CHARACTERS.md#crowds) | `./run.sh agent describe wear trainers` |
 | Keep a face through childhood, adulthood and old age | [Three ages](examples/growing.json) · [Wishes](CHARACTERS.md#crowds) | `./run.sh agent describe wish "boy of 7"` |
 | Draw a face by number, change its proportions or follow it through life | [Close up](examples/faces.json) · [Crowds](CHARACTERS.md#crowds) | `./run.sh agent describe who 45` |
-| Shape a head from landmarks and direct its expression | [Faces and feelings](CHARACTERS.md#faces-and-feelings) · [Listening](examples/listening.py) · [Speaking](examples/answer.json) | `./run.sh agent describe feel tired` |
+| Shape a head from landmarks and direct its expression | [Faces and feelings](CHARACTERS.md#faces-and-feelings) · [Listening](examples/listening.py) · [Speaking](examples/answer.json) | `./run.sh agent describe feel tired`
+| Mix feelings and time a glance, smile and reply | [A reply](examples/reply.json) · [Faces and feelings](CHARACTERS.md#faces-and-feelings) | `./run.sh agent describe feel "tired but amused"` |
 | A walker from a sculpture with a new haircut and clothes | [Portrait](examples/portrait.py) · [Crowds](CHARACTERS.md#crowds) | `./run.sh agent describe who person` |
 | A person, a portrait or a walk | [Procedural adult characters](CHARACTERS.md) through JSON, MCP or Python | [Editable person](examples/person.json) · `./run.sh agent board person` |
 | A directed walk with sound | [Walk, turn, climb, sit and stand](CHARACTERS.md#direct-a-route) | [Arrival](examples/arrival.json) · `./run.sh agent render arrival --footsteps` |

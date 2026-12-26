@@ -1,7 +1,7 @@
 """Hair in cm. Give who hair="bob", hair=dict(like="bob",part=-3,wet=.6) or hair=dict(length=18,curl=.2).
 Part is X at the brow. Sweep carries hair back, volume lifts it, shaved shortens the sides.
 Twist into ropes with clump, comb back in rows with rows, or tie at ponytail [x,y,z].
-Wet flattens and gathers. Loose lets strands escape. Beard and moustache are lengths too."""
+Wet flattens and gathers. Loose lets strands escape. Beard and moustache are lengths too. Stubble runs from 0 to 1."""
 from functools import cache
 import os
 import numpy as np
