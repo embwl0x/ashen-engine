@@ -33,25 +33,49 @@ class Calls(dict):
         super().__setitem__(key, mesh)
 
 
-def vertices(mesh):
-    """The posed vertices. A mesh for the GPU may carry only a few for framing."""
+def vertices(mesh, faces, start=None, ways=()):
+    """The posed vertices, and the faces to look at. A mesh for the GPU may carry only a few points for framing.
+    With rays from a start, dense hair is posed only where they can meet it."""
     if not hasattr(mesh, "rest"):
-        return mesh.positions
+        return mesh.positions, faces
     p = mesh.rest.positions
     if hasattr(mesh, "bind"):
         from .bones import bent
         out = np.empty_like(p)
-        for i in range(0, len(p), 32768):
-            s = slice(i, i+32768)
-            out[s] = bent(p[s], mesh.bind[s], mesh.bones)
-        return out
+        def pose(ids):
+            for i in range(0, len(ids), 32768):
+                at = ids[i:i+32768]
+                out[at] = bent(p[at], mesh.bind[at], mesh.bones)
+        if start is None or len(p) <= 300000:
+            pose(np.arange(len(p)))
+            return out, faces
+        # One point tells where the 16 around it went. Reach over every face that starts among them.
+        block = np.arange(len(p))//16
+        some = np.minimum(np.arange(0, len(p), 16)+8, len(p)-1)
+        pose(some)
+        wide = np.zeros(len(some))
+        own = block[faces[:,0]]
+        for corner in faces.T:
+            np.maximum.at(wide, own, np.linalg.norm(p[corner]-p[some[own]], axis=1))
+        keep = np.zeros(len(some), bool)
+        for ray in ways:
+            d = out[some]-start
+            d = d-np.outer(d @ ray/(ray @ ray), ray)
+            keep |= np.einsum("ij,ij->i", d, d) <= (1.3*wide+.005)**2
+        faces = faces[keep[own]]
+        far = np.ones(len(p), bool)
+        far[faces] = far[some] = False
+        out[far] = out[some[block[far]]]
+        far[some] = True
+        pose(np.flatnonzero(~far))
+        return out, faces
     from .model import bent
     if mesh.amounts:
         p = p.copy()
         for start, n, weight in mesh.amounts:
             row = mesh.shapes[start:start+n]
             p[row["at"]] += weight*row["p"]
-    return p if mesh.bones is None else bent(p, mesh.skin, mesh.bones)
+    return p if mesh.bones is None else bent(p, mesh.skin, mesh.bones), faces
 
 
 def copies(one, rays, eye):
@@ -201,8 +225,10 @@ def pick(shot, at, aspect, height, look, spots, area):
         details = {}
         for i, turn, pos in copies(one, rays, eye):
             if p is None:
-                p = vertices(mesh)
-                faces = (mesh.corners if hasattr(mesh,"corners") else np.arange(len(p))).reshape(-1,3)
+                rest = getattr(mesh,"rest",mesh).positions
+                faces = np.asarray(mesh.corners if hasattr(mesh,"corners") else np.arange(len(rest))).reshape(-1,3)
+                back = np.linalg.inv(turn)
+                p, faces = vertices(mesh, faces, *(() if hasattr(one,"records") else (back @ (eye-pos), rays @ back.T)))
             q = p @ (screen @ turn).T+screen @ (pos-eye)
             for k, depth, v in intersections(q, faces, spots, camera):
                 row = int(one.ids[i]) if calls is None and getattr(one,"ids",None) is not None else i
