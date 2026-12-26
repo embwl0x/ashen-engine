@@ -16,20 +16,19 @@ For an engine improvement pass, choose the first open item in scope or a documen
 
 ## Verified in the Mac engine
 
-- [ ] **[Light on surfaces](examples/embers.py).** Compared seven pairs at 1600 × 900 and all 1,260 frames on sheets. Native 1080p60 Film took 10 ms/frame by a window, 86 in a cave, 93 on a jetty, 128 in clouds, 223 on a noon street, 226 under signs and 635 on a face. Only the window met 45 ms. Frame 90 against a separate still differed by .93–7.07 levels of 255 including encoding. Windows can change with the opening camera. The road still mottles and cave shadows show seams. Moving things can force a full relight. Cells follow the current lens. Draft PNGs of start, glass, shallows, keyfall and halo matched byte for byte. Clouds and the flame drew on macOS OpenGL with a texture warning and no surface cache. Native Linux unchecked.
+- [ ] **[Light on surfaces](examples/lamplight.py).** Reviewed ten pairs at 1600 × 900 and 1,800 frames on sheets at 640 × 360. Frame 90 matched a separate still before encoding in all ten, including the windows and portrait. The 30-frame neon street used 33 Python builds and 30 camera draws. Draft PNGs of start, glass, shallows, keyfall and halo at .3 s matched byte for byte on each of Metal and macOS OpenGL. OpenGL warned about an unloadable texture. Native Linux unchecked. Lamp shadows meet the walker's feet. Rock seams, mottled pavement, sparkling glints and jagged edges remain. Shutter samples reuse the visible picture and can miss newly uncovered surfaces. A moving object can still cost a full relight. Water has its own camera pass.
 
-M5 Max Film, before → after. GPU columns give ms per 640 × 360 frame from Metal command buffer start and end times. Best whole frame at .31 or .32 s after a .30 s draw, four shutter samples summed. World includes acceleration builds, main includes sun and glints, light includes pane rays and finish includes grading. Splits add overhead and include interruptions. The last column gives seconds for 12 frames at 1080p60 including setup and encoding, best of three alternating runs on the same shared machine.
+M5 Max at native 1080p60 Film, before → after in ms/frame. GPU passes give the faster whole frame at .12 or .14 s after a .10 s draw. Four draws before and one after. World includes acceleration work, camera includes sun and gloss, gather includes air and finish includes the shutter. Splitting Metal command buffers adds overhead. The separate wall column includes startup and encoding for 12 frames, best of three alternating pairs on the shared machine. No wall time met 45 ms or halved.
 
-| Scene | World | Shadows | Mirror | Main | Light | Gather | Finish | GPU total | 12 frames (s) |
+| Scene | World | Sun maps | Mirror | Camera | Light | Gather | Finish | GPU total | Wall |
 |---|---:|---:|---:|---:|---:|---:|---:|---:|---:|
-| Dry street | 5.36 → 9.81 | 1.59 → 6.05 | 0 → 0 | 4.44 → 5.60 | 20.38 → 15.80 | .29 → .29 | .09 → .17 | 32.14 → 37.73 | 4.876 → 4.286 |
-| Wet street | 5.31 → 5.68 | 1.87 → 1.80 | 8.11 → 8.56 | 7.26 → 7.79 | 20.07 → 12.88 | .29 → .29 | .08 → .09 | 42.99 → 37.07 | 3.679 → 5.970 |
-| Valley | 0 → 0 | 1.77 → 1.82 | 11.89 → 12.44 | 11.33 → 12.97 | 3.92 → 1.89 | .27 → .19 | .08 → .08 | 29.26 → 29.40 | 2.006 → 1.977 |
-| Fjord | 0 → 0 | .55 → 15.42 | 18.69 → 20.19 | 19.24 → 18.28 | 3.84 → 1.17 | .68 → 1.15 | .10 → .80 | 43.10 → 57.01 | failed → 3.617 |
-| Wood | 0 → 0 | 1.45 → 1.51 | 0 → 0 | 1.92 → 1.94 | 6.97 → 2.88 | .26 → .25 | .08 → .09 | 10.68 → 6.68 | 2.753 → 2.278 |
-| Face | 12.29 → 14.51 | 3.68 → 3.69 | 0 → 0 | 9.87 → 8.31 | 1.20 → .86 | .40 → .49 | .09 → .11 | 27.53 → 27.97 | 3.505 → 3.287 |
-
-The old full-size fjord shader lost its compiler connection three times. With grain in place of rock and wood on both sides the pair took 3.987 → 4.059 s. The light pass fell in all six scenes. Mirror and main still dominate the valley and fjord. Building the world took longer than shading the face.
+| Dry street | 12.09 → 3.85 | 3.64 → 1.08 | 0.00 → 0.00 | 13.12 → 2.97 | 29.17 → 9.09 | 1.38 → 0.61 | 0.46 → 0.55 | 59.85 → 18.14 | 411.5 → 373.4 |
+| Wet street | 18.70 → 4.03 | 33.13 → 1.37 | 54.67 → 9.02 | 51.98 → 10.16 | 26.74 → 8.65 | 1.90 → 0.56 | 0.42 → 0.50 | 187.53 → 34.28 | 430.3 → 389.3 |
+| Valley | 1.38 → 1.32 | 49.52 → 4.04 | 48.26 → 6.32 | 59.58 → 12.74 | 4.57 → 1.33 | 1.31 → 0.45 | 0.46 → 0.45 | 165.10 → 26.65 | 247.4 → 228.7 |
+| Fjord | 0.00 → 0.00 | 37.53 → 0.71 | 94.58 → 15.85 | 137.37 → 29.17 | 7.51 → 0.39 | 4.83 → 1.03 | 1.97 → 0.31 | 283.79 → 47.45 | 310.6 → 237.1 |
+| Wood | 1.00 → 1.17 | 34.23 → 1.21 | 0.00 → 0.00 | 52.53 → 8.13 | 6.23 → 1.90 | 1.12 → 0.43 | 0.38 → 0.43 | 95.49 → 13.26 | 181.4 → 162.0 |
+| Face | 26.86 → 22.41 | 11.20 → 7.05 | 0.00 → 0.00 | 26.10 → 11.96 | 1.77 → 0.60 | 1.93 → 0.79 | 1.98 → 0.54 | 69.84 → 43.36 | 350.6 → 361.1 |
+| Crowd of 400 | 26.74 → 3.43 | 17.72 → 0.74 | 0.00 → 0.00 | 31.01 → 3.79 | 1.58 → 0.13 | 1.32 → 0.25 | 2.50 → 0.31 | 80.87 → 8.64 | 295.4 → 227.8 |
 
 - [ ] **[Cloud and exposure](examples/cloud_sea.py).** Compared a street to 3 km up at 18:40, 21:00 and 05:30. Reviewed all 360 frames of the night climb as thumbnails. M5 Max Film at 640 × 360 took 14.494 s including startup and encoding. Draft PNGs of start, glass, shallows and keyfall matched byte for byte. The glowing sphere over moss and 480 birches both drew in under four seconds on macOS OpenGL. Coloured light is smoother on cheeks but still speckles the shadow by the nose. Town glow uses the size of the town. The 45 ms target at 1080p60 and native Linux remain unchecked.
 - [ ] **[One street over two centuries](examples/reclaimed.py).** Viewed eight states at 1600 × 900 and all 144 frames at 24 fps. The six seconds took 8.653 s with one Film sample and wind. Saw the same weather over hills, trees and a ringed planet. Four stock draft previews matched byte for byte. Alternating three one-second runs of [After rain](examples/after_rain.py) at 640 × 360 and 60 fps gave best times of 8.171 s before and 7.805 s after. People vanish together and ivy still runs in streaks. The OpenGL wood remains unchecked.
