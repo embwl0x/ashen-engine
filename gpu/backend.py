@@ -150,6 +150,9 @@ class Renderer:
         # Studio shares one token only while geometry and materials are
         # frozen. Ordinary mutable scenes must be packed on every call.
         token = getattr(scene, "_static_token", None)
+        # A Python shot can add a city at any moment, even without traffic.
+        if any(getattr(item.mesh, "alive", 0) == 20 for item in scene.objects):
+            raise ValueError("Use the OpenGL or Metal renderer for a city with streets and rooms")
         if any(getattr(item, "light", False) for item in scene.objects):
             raise ValueError("light=True needs ./run.sh on a Mac or Linux. The CUDA backend draws solid things only")
         parts = _placements(scene.objects) if self._reuse_meshes and token is None else None
