@@ -284,6 +284,7 @@ def house(b,seed,s,xy,turn,z,sight):
     def paint(color,made=None,part=TRIM):
         from .matter import recipe
         code = recipe(made) if made else 0
+        if made: b.made.append((made,code))
         if code<29: return part+damage+128*code,color
         # Longer addresses ride in the same slot as the panel coordinate.
         return (TRIM if part==DOOR else part)+damage+128*29, (*np.array(pigment(color))*16777216,code)
@@ -641,7 +642,7 @@ class Blocks:
         self.models,self.marks,self.sites = models or {},[(0,0,"")],{}
         self.smooth,self.rounded = [],[]
         self.signs,self.kept,self.roofs,self.lights,self.steam = [],[],[],[],[]
-        self.asked,self.roots = [],[]
+        self.asked,self.roots,self.made = [],[],[]
         self.fronts = [(0,0,0,0,0,0)]
         self.boxes, self.faces, self.dice = [], [], .5
         self.trees,self.posts,self.grove,self.tracks,self.walks = [],[],[],[],[]
@@ -822,6 +823,7 @@ def built(job):
     draw(b,sight=sight)
     out = b.arrays(weather)
     out.marks = []                                    # its lot was marked where it waits
+    out.made = b.made
     return out
 
 
@@ -2143,9 +2145,12 @@ class Survey:
         return kept(self.cuts,(lens,hour),mesh,8)
 
     def drawn(self,keys):
+        from .matter import recipe
         new = [(i,key) for i,key in enumerate(keys) if key not in self.pieces[i]]
         jobs = [(draw,key,dice,lot,self.models,self.weather) for i,key in new for _,draw,dice,lot in [self.jobs[i]]]
-        for (i,key),part in zip(new,[built(q) for q in jobs]):
+        for (i,key),job,part in zip(new,jobs,[built(q) for q in jobs]):
+            # A material's number is this process's own. A house drawn elsewhere is asked about here, and redrawn if they differ.
+            if any(recipe(made)!=code for made,code in part.made): part = built(job)
             # Shops met on the first look know one another. Later ones avoid those words and their own.
             shops = self.shops if not self.seen else {word:list(q) for word,q in self.shops.items()}
             self.pieces[i][key] = lettered(part,self.words,shops)
