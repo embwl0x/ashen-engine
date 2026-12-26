@@ -122,7 +122,7 @@ def grown(key,seed):
         rows,w = p.shape[:2]
         f = np.empty((rows,w,6),"f4")
         f[:,:,:3] = np.asarray(paint).reshape(-1,1,3)
-        f[:,:,3:] = finish if finish is not None else [.87,0,get("grain",.9)]
+        f[:,:,3:] = finish if finish is not None else [.87,0,max(.25,get("grain",.9))]
         to.append((p.reshape(-1,3),norm(n).reshape(-1,3),f.reshape(-1,6),
                    (np.arange(rows)[:,None]*w+np.ravel(faces)).ravel()))
 
@@ -177,7 +177,7 @@ def grown(key,seed):
         q[:,:,0] += z[:,None]*b.get("lean",0)
         q[:,:,2] *= rise
         metal = b.get("metal",0)
-        shell(p[:,None,None]+q,paint,[.88-1.45*metal,metal,b.get("grain",1 if metal else .74)],b.get("flat",w<9))
+        shell(p[:,None,None]+q,paint,[.88-1.45*metal,metal,max(.25,b.get("grain",1 if metal else .74))],b.get("flat",w<9))
         if chips:=b.get("chips"):
             d = radial(rand(0,6.28,chips))*r*rand(1,1.7,(chips,1))
             shell(d[:,None,None]+q[::3,::3]*rand(.047,.24,(chips,1,1,1)),paint,[.87,0,.74])
@@ -262,7 +262,9 @@ def grown(key,seed):
             j1 = i-i%sides+(i+1)%sides
             add(q.reshape(m,-1,3),n,bark,np.stack((i,j1,i+sides,j1,j1+sides,i+sides),1))
         if not organ: continue
-        if isinstance(organ,str) and organ not in (*OUTLINES,"cap","fruit","leaf","none"): organ = dict(object=organ)
+        if organ=="leaf": organ = leaf
+        if organ=="none": continue
+        if isinstance(organ,str) and organ not in (*OUTLINES,"cap","fruit"): organ = dict(object=organ)
         tip = path[:,-1]
         if isinstance(organ,str) and organ in ("cap","fruit"):
             b = l("body",dict(profile=[[-.04,0],[-.09,1],[0,.98],[.18,.78],[.29,.39],[.32,0]],wear=.018,grain=.31)
@@ -271,15 +273,13 @@ def grown(key,seed):
         elif isinstance(organ,dict) and "object" in organ:
             attachments.append((organ["object"],tip,organ.get("size",size)))
         elif sprays:=l("sprays"):
-            blade = leaf if organ=="leaf" else organ
-            if blade=="none": continue
             # From across a valley each limb fits on one card.
             limb = paths[parent] if parent>=0 else path
             k = rng.permutation(len(limb))
             base = limb[k,0]
             reach = limb[k,-1]-base
             wing = norm(np.cross(reach,up)+.12*np.linalg.norm(reach,axis=1,keepdims=True))*length[k*count if parent>=0 else k]*1.34
-            cards(base,reach*1.2,wing,tint*rand(.6,1.08,(len(k),1)),blade,level,2,distant)
+            cards(base,reach*1.2,wing,tint*rand(.6,1.08,(len(k),1)),organ,level,2,distant)
             k = rng.permutation(m)
             delta = (tip-p)[k]
             span = length[k]
@@ -289,7 +289,7 @@ def grown(key,seed):
             if hang: a = -up*rand(.2,1,(m,1))*hang
             start = tip[k] if hang else tip[k]-.58*a
             dye = tint*rand(.53,1.14,(m,1))*(.62+.65*tip[k,2:])
-            cards(start,a,b,dye,blade,level,2,far)
+            cards(start,a,b,dye,organ,level,2,far)
             i = np.repeat(np.arange(m),sprays)
             center = start[i]+a[i]*rand(.05,.93,(len(i),1))
             center += b[i]*rand(-.55,.55,(len(i),1))+span[i]*normal(size=center.shape)*.09
@@ -298,14 +298,14 @@ def grown(key,seed):
             scale = size*rand(1.76,3.2,(len(i),1))
             dye = dye[i]*rand(.57,1.49,(len(i),1))
             dye[:,0] *= rand(.65,1.36,len(i))
-            cards(center,d*scale,w*scale*.46,dye,blade,level,1,fine)
-            cards(center+.71*d*scale,norm(d+.48*w)*scale*.49,w*scale*.18,dye,blade,level,0,fine)
+            cards(center,d*scale,w*scale*.46,dye,organ,level,1,fine)
+            cards(center+.71*d*scale,norm(d+.48*w)*scale*.49,w*scale*.18,dye,organ,level,0,fine)
             # Each bough gives way to its own shoots, including the single leaves at their ends.
             left,right = fine[-2:]
             order = np.column_stack((left[3].reshape(m,-1),right[3].reshape(m,-1)+len(left[0])))
             fine[-2:] = [(*(np.concatenate(pair) for pair in zip(left[:3],right[:3])),order.ravel())]
         elif pairs:=l("pairs"):
-            cards(p,tip-p,side*size*1.26,tint,leaf,level,2,far)
+            cards(p,tip-p,side*size*1.26,tint,organ,level,2,far)
             if np.any(radius): fine.append(wood.pop())
             i = np.repeat(np.arange(m),pairs)
             u = np.tile(np.linspace(.12,.99,pairs),m)[:,None]
@@ -316,13 +316,13 @@ def grown(key,seed):
             a = side[i]*np.where(np.arange(len(i))%2,1,-1)[:,None]+(.38+.34*u)*norm(d)+up*(.09-.55*u)
             scale = size*(1-u*u)*rand(.79,1.18,u.shape)
             cards(root,a*scale,norm(np.cross(side[i],np.cross(a,d)))*scale*l("width",.25),
-                  tint*rand(.42,1.18,u.shape),leaf,level,1,fine)
+                  tint*rand(.42,1.18,u.shape),organ,level,1,fine)
         elif ring:=l("ring"):
             a = radial(6.28*np.arange(m*ring)/ring)
             cards(tip.repeat(ring,0),size*(a+up*.34),size*.39*np.cross(up,a),tint,organ,level)
         else:
             scale = l("size",size) if np.any(radius) else length
-            cards(tip if np.any(radius) else p,direction*scale,side*scale*l("width",.44),tint,leaf if organ=="leaf" else organ,level)
+            cards(tip if np.any(radius) else p,direction*scale,side*scale*l("width",.44),tint,organ,level)
     if count:=get("litter",0):
         scale = min(.12/h,.15)
         p = radial(rand(0,6.28,count))*rand(0,spread*1.18,(count,1))+up*scale*.053
@@ -517,11 +517,11 @@ def scatter(ground, barriers, radius, *, count=500, slope=(0,60), height=(-1e9,1
     if lean:
         axis = n[i[j]]
         turn = turns(np.cross([0,0,1],axis),lean*np.arccos(np.clip(axis[:,2],-1,1))) @ turn
-    tint = rng.uniform(.72,1.17,(len(j),1))*rng.uniform(.88,1.12,(len(j),3))
-    if density is not None: tint = (.72+.45*dice[j,6:7])*(.88+.24*dice[j,7:])
+    tint = (rng.uniform(.72,1.17,(len(j),1))*rng.uniform(.88,1.12,(len(j),3)) if density is None
+            else (.72+.45*dice[j,6:7])*(.88+.24*dice[j,7:]))
     if stand.get("fill") and len(j) and radius:
         turn[:,:,:2] *= np.clip(np.sqrt(total[-1]*.5/len(j))/max(.001,radius),1,1.92)
-    return p[j],turn*scale[j,None,None],tint,j if density is None else (dice[j,0]*2**52).astype(np.int64)
+    return p[j],turn*scale[j,None,None],tint,j if density is None else (dice[j,0]*2**34).astype(np.int64)
 
 
 def cover(scene, names, requests, cache, eye=None, fov=45, pixels=None):
@@ -549,21 +549,21 @@ def cover(scene, names, requests, cache, eye=None, fov=45, pixels=None):
             detail = spec.get("detail",1)*np.sqrt((pixels or 720)/(1750*np.tan(np.radians(fov)/2)))
             if detail<=0: raise ValueError("Use positive ground detail, such as 1")
             anchor = np.round(eye,1)
-            for k,layer in enumerate(spec.get("layers",[spec])):
+            layers = spec.get("layers",[spec])
+            if not layers: raise ValueError("Give a ground layer, such as layers=[dict(made='earth')]")
+            if opts.get("floor"):
+                # Keep the supports for scattering but draw only the top skin. At distance they share one depth.
+                scene.objects[find(on)[0]] = Swarm(ground.mesh,[])
+            for k,layer in enumerate(layers):
                 name = f"{on}.layer{k}"
                 signature = ground.mesh,ground.transform.tobytes(),ground.position.tobytes(),repr(layer),tuple(anchor),detail
                 if name not in cache or cache[name][0]!=signature:
                     cache[name] = signature,surface(ground,layer,anchor,detail)
                 ground = copy(cache[name][1])
-                if not k and opts.get("floor"):
-                    # The new skin takes the place of the flat top. Two nearly level faces fight in the distance.
-                    floor = copy(objects[find(on)[0]])
-                    floor.position = floor.position-[0,0,.25]
-                    scene.objects[find(on)[0]] = floor
                 ground.owner,ground.part = on,name[len(on)+1:]
                 labeled.append(name)
                 objects.append(ground)
-                scene.objects.append(ground)
+                scene.objects.append(ground if k==len(layers)-1 else Swarm(ground.mesh,[]))
                 for j,piece in enumerate(layer.get("pieces",[])):
                     word = f"{name}.{j}"
                     settings = dict(on=name,density=1,detail=detail,eye=anchor,seed=spec.get("seed",0)+j+31*k,clumps=0,lean=1)
