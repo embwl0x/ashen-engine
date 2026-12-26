@@ -101,6 +101,7 @@ def sites(mesh):
         if s*(end-mid[0])>1.15*r and np.ptp(tip[:,1])<r and np.ptp(tip[:,2])>.32*np.ptp(p[:,2]):
             out["hold"+suffix] = [end-s*np.ptp(tip[:,1])*.5,mid[1],mid[2]]
             out["radius"] = np.ptp(tip[:,1])*.5
+    out["span"] = hi[2]-lo[2]
     out["handle"] = out.get("hold_l",out.get("hold_r",mid))
     return out
 
@@ -273,11 +274,17 @@ def costume(key,style,color):
     q.update(height=b.who["height"]*.01,wear=opts.get("wear","work"),feel={})
     if "skin" in opts: q["skin"] = opts["skin"]
     if "hair" in opts: q["hair"] = dict(color=opts["hair"],length=7)
+    if isinstance(q["hair"],dict): q["hair"].update({"bun":dict(length=18,bun=[0,8,162,4]),"none":dict(length=0)}.get(opts.get("cut"),{}))
     if "eyes" in opts: q["face"] = dict(q.get("face",{}),eyes=opts["eyes"])
     dye = [int(c.lstrip("#"),16) for c in (color,"#263344","#b88047","#34201b")]
     w,_ = dressed(q,0,0,dye,np.random.default_rng(seed),seed)
     v,t,panels,hair,play,place,ids = tailor(w,b,1,1,BONES)
     ink = v[:,[6,7,8,10,11,12]].copy()
+    # A single figure uses the iris and hair finishes directly, without the crowd instance tags.
+    ink[np.rint(ink[:,5])==-10,5] = -4
+    if hair:
+        strands = hair.surface.copy()
+        strands[:,5] = -3
     for i,c in enumerate(dye):
         mask = ink[:,0]==-1-i
         ink[mask,:3] = pigment(f"#{c:06x}")*ink[mask,1:2]
@@ -315,7 +322,7 @@ def costume(key,style,color):
         out.parts.append((pos,n,ink,t))
         if hair:
             shift = eyes-R[:,2]*(.01*EYES*place[3])
-            out.parts.append((hair.positions@R.T*place[3]+shift,hair.normals@R.T,hair.surface,hair.corners))
+            out.parts.append((hair.positions@R.T*place[3]+shift,hair.normals@R.T,strands,hair.corners))
         return Figure(*out.shared()),eyes
     return draw,home
 
@@ -325,6 +332,26 @@ def perform(t,settings,seed,color,pos,heading,props):
     verbs = VERBS|{k:read(v) for k,v in settings.get("verbs",{}).items()}
     notice = {}
     rows = [read(w,verbs,notice) for w in settings["do"]]
+    # A named contact follows the prop's own axes, even when the shot moves it.
+    for row in rows:
+        if "beats" in row: row["beats"] = [beat.copy() for beat in row["beats"]]
+        for beat in row.get("beats",[row]):
+            targets = {}
+            for joint,point in beat.get("contacts",{}).items():
+                if isinstance(point,str):
+                    name,_,site = point.rpartition(".")
+                    if name not in props: raise ValueError(f"Give a prop and point such as cup.rim for {joint}")
+                    obj = props[name]
+                    spec = sites(obj.mesh)|getattr(obj,"sites",{})
+                    local = spec.get("edge" if site=="rim" else site)
+                    if np.shape(local)!=(3,): raise ValueError(f"Give {name} a point called {site} in sites")
+                    point = obj.position+obj.transform@local
+                if "rig" not in settings and joint not in ("hand_l","hand_r","foot_l","foot_r","seat","gaze","to"):
+                    raise ValueError(f"Use a hand, foot, seat, gaze or to for {joint}, for example hand_l")
+                targets[joint] = point
+            if targets:
+                if "rig" in settings: beat["contacts"] = targets
+                else: beat.update(targets)
     if "rig" in settings:
         from .body import creature
         spec = settings["rig"]
@@ -492,6 +519,7 @@ def perform(t,settings,seed,color,pos,heading,props):
         look += attention*(P+M@spec["hold"]-look)
     phase = 1.68*t+seed
     look += facing@[.09*np.sin(phase*.64)+.025*path.lead,0,.06*np.cos(phase)]
+    look += facing@[2*np.sin(np.radians(settings.get("look",0))),0,2*np.sin(np.radians(settings.get("nod",0)))]
     if "sitting" in row and (seat is not None or support is not None): look[2] += .41*size*(1-u)*(1 if seat is not None else -1)
     look[2] += val("sip")*.53*size
     base = dict(to=place+[0,0,val("lift")],heading=heading,_path=path,_motion=state,_eyes=home,gaze=look,
@@ -553,6 +581,12 @@ def perform(t,settings,seed,color,pos,heading,props):
                 center = at+D@M@handle
                 radius = spec["radius"]*scale[1]
                 orient = D@facing@rotate(z=-s*57*val("sip"))
+                # Wrap over a transverse bar. The index finger runs along its axis.
+                axis = norm(M[:,2])
+                if abs(axis@facing[:,0])>.9 and spec["span"]*scale[2]>5*radius:
+                    orient = D@facing@rotate(y=-s*90)
+                    if len(handles)==1 and not row.get("site"):
+                        center += D@axis*np.sign(axis@facing[:,0])*s*min(.115*h,.39*spec["span"]*scale[2])
                 # Come round the side of the handle. A straight line from the lap cuts through the cup.
                 wrist = center+orient@[s*(radius+(.021+.15*(1-reach))*size),.105*size,.09*size*(1-reach)]
                 def surface(points,c=center,r=radius,axes=orient):
@@ -590,9 +624,14 @@ def perform(t,settings,seed,color,pos,heading,props):
     effort = min(1,abs(state[4])*.021+kg*grasp/b.who["weight"]*2+val("drop")*3)
     mood = dict(smile=settings.get("smile",.08-.21*effort),brows=settings.get("brow",.12*reach-.33*effort),
                 jawOpen=.14*effort,mouthPucker=.42*val("sip"))
+    if smirk:=settings.get("smirk"): mood["mouthSmile_L" if smirk>0 else "mouthSmile_R"] = .49*abs(smirk)
     mood.update(feeling(row.get("feel",{})))
+    for weight,beat in samples:
+        for k,v in feeling(beat.get("feel",{})).items():
+            if "feel" not in row: mood[k] = mood.get(k,0)+weight*v
     actor = dict(seed=seed,feel=mood)
     actor.update({k:settings[k] for k in ("speech","mouth") if k in settings})
+    if "speech" in row: actor["speech"] = [dict(q,at=start+q["at"]) for q in row["speech"]]
     mesh,eyes = dress(p,t,actor,eyes_at)
     # Intersect a horizontal plane with the inside of the moving rim. Overflow lowers the plane.
     for cup in {r.get("thing") for r in rows if any(q.get("sip") for q in r.get("beats",[]))}:
