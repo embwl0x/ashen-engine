@@ -11,8 +11,7 @@ its colours cover it, and every point of a line is a joint that can turn.
 
 Everything in a reading is in pixels of the picture, y down. `height` is in metres.
 figures.py drafts readings, measures the radii and guides an agent through the rest."""
-from concurrent.futures import ThreadPoolExecutor
-from functools import lru_cache
+from functools import lru_cache, partial
 from hashlib import sha256
 import json
 import os
@@ -27,12 +26,13 @@ from scipy.spatial import cKDTree
 
 from ashen_core import Material
 from .bones import BIND, SPAN, Bent, Limb, Skeleton, outer, smooth, told
-from .crew import hands
+from .crew import each, hands
 from .likeness import Lens, Light, Place, Warp, agree, borders, edge, fit, seen
 from .once import reads
 from .pictures import narrow
 from .sculpt import Figure
 from .shared import said, trim, whole
+from .threads import together
 
 PICTURE = -8                                     # the surface in Core.metal that shows its colour as it is
 STORE = Path(__file__).resolve().parents[2]/".build/brought"
@@ -90,7 +90,7 @@ def mesh(field, lo, hi, h):
     c = c[np.abs(field(lo+(c+.5)*B*h)) < B*h*1.05]
     g = np.stack(np.meshgrid(*[np.arange(B+1)]*3, indexing="ij"), -1).reshape(-1, 3)
     def read(c):
-        with ThreadPoolExecutor(hands()) as pool: return np.concatenate(list(pool.map(lambda b: field(lo+((b[:, None]*B+g)*h).reshape(-1, 3)), np.array_split(c, len(c)//60+1)))).reshape(len(c), B+1, B+1, B+1)
+        return np.concatenate(together(lambda b: field(lo+((b[:, None]*B+g)*h).reshape(-1, 3)), np.array_split(c, len(c)//240+1))).reshape(len(c), B+1, B+1, B+1)
     d = read(c); known = np.zeros(n, bool); known[tuple(c.T)] = True; fresh, new = c, d
     while len(fresh):                                                  # where the surface leaves a box it goes on in the next one
         more = []
@@ -127,9 +127,27 @@ def mesh(field, lo, hi, h):
         slope = lambda p, e: sum(w*field(p+e*w)[:, None] for w in ways)/(4*e)
         n = slope(p, h*.5); p = p-n*np.clip(field(p)/np.maximum((n*n).sum(1), .04), -.5*h, .5*h)[:, None]; n = slope(p, h*.8)
         return p, n/np.maximum(np.linalg.norm(n, axis=1, keepdims=True), 1e-9)
-    with ThreadPoolExecutor(hands()) as pool:
-        done = list(pool.map(finish, np.array_split(p, len(p)//12000+1)))
+    done = together(finish, np.array_split(p, len(p)//48000+1))
     return np.concatenate([q[0] for q in done]), np.concatenate([q[1] for q in done]), faces
+
+
+def field(body, i):
+    """The surface of one part, run together with its neighbours where they meet and cut off just inside them."""
+    own, ties = body.limbs[i], [(body.limbs[j], body.limbs[j if body.up[j] == i else i]) for j in range(len(body.limbs)) if body.up[j] == i or body.up[i] == j]
+
+    def f(p):
+        d = own.near(p)[0]; out, edge_ = d.copy(), np.full(len(p), -1e9, "f4")
+        for other, child in ties:
+            r = child.radii[0]; close = np.flatnonzero(d < 4*r); e = np.full(len(p), 1e9, "f4"); e[close] = other.near(p[close])[0]
+            here = 1-smooth(*MERGE, np.linalg.norm(p-child.joints[0], axis=1)/child.reach)
+            out = np.minimum(out, np.where(here > 0, melt(d, e, .9*r*here+1e-6), d)); edge_ = np.maximum(edge_, (d-e)*.5-.12*r)
+        return np.maximum(out, edge_).astype("f4")
+    return f
+
+
+def limbed(body, step, i):
+    l = body.limbs[i]; r = l.wide.max()*1.25+3*step; pad = np.array([r, r*max(1, l.flat), r])
+    return mesh(field(body, i), l.line.min(0)-pad, l.line.max(0)+pad, step)
 
 
 class Brought(Skeleton):
@@ -175,23 +193,9 @@ class Brought(Skeleton):
         return self.lens.eye+ray*t[:, None], c[:, 2]*self.k*t*(-ray[:, 1]*0+1)/(-self.lens.eye[1])
 
     # ---- the body ----------------------------------------------------------------
-    def field(self, i):
-        """The surface of one part, run together with its neighbours where they meet and cut off just inside them."""
-        own, ties = self.limbs[i], [(self.limbs[j], self.limbs[j if self.up[j] == i else i]) for j in range(len(self.limbs)) if self.up[j] == i or self.up[i] == j]
-
-        def f(p):
-            d = own.near(p)[0]; out, edge_ = d.copy(), np.full(len(p), -1e9, "f4")
-            for other, child in ties:
-                r = child.radii[0]; close = np.flatnonzero(d < 4*r); e = np.full(len(p), 1e9, "f4"); e[close] = other.near(p[close])[0]
-                here = 1-smooth(*MERGE, np.linalg.norm(p-child.joints[0], axis=1)/child.reach)
-                out = np.minimum(out, np.where(here > 0, melt(d, e, .9*r*here+1e-6), d)); edge_ = np.maximum(edge_, (d-e)*.5-.12*r)
-            return np.maximum(out, edge_).astype("f4")
-        return f
-
     def shape(self, step):
         P, N, F, who = [], [], [], []
-        for i, l in enumerate(self.limbs):
-            r = l.wide.max()*1.25+3*step; pad = np.array([r, r*max(1, l.flat), r]); p, n, f = mesh(self.field(i), l.line.min(0)-pad, l.line.max(0)+pad, step)
+        for i, (p, n, f) in enumerate(each(partial(limbed, self.bare(), step), range(len(self.limbs)))):
             F.append(f+sum(map(len, P))); P.append(p); N.append(n); who.append(np.full(len(p), i))
         return np.concatenate(P), np.concatenate(N), np.concatenate(F), np.concatenate(who)
 

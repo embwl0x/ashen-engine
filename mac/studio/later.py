@@ -7,7 +7,7 @@ import sys
 
 from ashen_core import Mesh
 from ashen_core.scene import Instance
-from .crew import together
+from .crew import several
 from .once import here, name
 
 HERE = str(Path(__file__).parent)
@@ -44,7 +44,7 @@ class Later(Mesh):
     def made(self, *value):
         if "mesh" not in self.__dict__:
             try:
-                value, = value or together([self.call])
+                value, = value or several([self.call])
                 mesh = self.then(value) if self.then else value
             except Exception as wrong:                           # it is a fault of the line that wrote it down
                 if not self.line: raise
@@ -59,7 +59,7 @@ def finish(objects, meshes):
     things = [m for m in dict.fromkeys([*(o.mesh for o in objects), *meshes.values()]) if type(m) is Later]
     new = [m for m in things if "mesh" not in m.__dict__]
     try:
-        for m, value in zip(new, together([m.call for m in new])): m.made(value)
+        for m, value in zip(new, several([m.call for m in new])): m.made(value)
     except Exception:
         for m in new: m.made()                                   # one after another the first that fails says where it was written
         raise

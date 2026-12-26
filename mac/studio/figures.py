@@ -7,8 +7,7 @@ Every run goes as far as it can and answers the same way: `look` is a sheet to l
 
 The engine drafts the joints, measures how wide each limb is and works out what is in
 front. An agent only says where a joint is when the draft has it wrong."""
-from concurrent.futures import ThreadPoolExecutor
-from functools import lru_cache
+from functools import lru_cache, partial
 import json
 from pathlib import Path
 import re
@@ -21,7 +20,7 @@ from scipy.ndimage import binary_dilation, binary_erosion, binary_opening, dista
 from scipy.spatial import cKDTree
 
 from .bring import bring, cut_out, part_from
-from .crew import hands
+from .crew import each, hands
 from .once import reads
 from .pictures import kept, opened
 from .schema import Problem
@@ -121,6 +120,11 @@ def settle(mask, P, R, bones, loose, soft, rounds=(9, 8, 8), blurs=(.07, .03, .0
     return P, np.exp(R), cost
 
 
+def missing(far, tall, corner, p):
+    """How far from the figure each point is."""
+    return map_coordinates(far, ((p*tall+corner)[:, ::-1]+.5).T, order=1, mode="nearest")
+
+
 class Frame:
     """The figure's own measure: heights of the figure, from the middle of its top edge."""
 
@@ -132,10 +136,15 @@ class Frame:
         v, u = np.meshgrid(np.arange(max(0, self.top-pad), min(tall, bottom+pad), k), np.arange(max(0, self.left-pad), min(wide, self.right+pad), k), indexing="ij"); v, u = v.ravel(), u.ravel()
         self.grid = (np.stack(((u+.5-self.x)/self.H, (v+.5-self.top)/self.H), 1), soft[np.minimum(v.astype(int), tall-1), np.minimum(u.astype(int), wide-1)])
 
-        far = distance_transform_edt(np.pad(mask, 1) < .5)/self.H; self.off = lambda p: map_coordinates(far, (self.out(p)[:, ::-1]+.5).T, order=1, mode="nearest")
+        far = distance_transform_edt(np.pad(mask, 1) < .5)/self.H; self.off = partial(missing, far, self.H, np.array([self.x, self.top]))
 
     def into(self, p): return (np.asarray(p, float)-[self.x, self.top])/self.H
     def out(self, p): return np.asarray(p)*self.H+[self.x, self.top]
+
+
+def slid(mask, bones, loose, soft, off, how, start):
+    """One try, from (joints, widths) and what they are tied to."""
+    return settle(mask, *start[0], bones, loose, soft, rigid=.06, ties=start[1], off=off, **how)
 
 
 def joined(parts):
@@ -170,9 +179,8 @@ def draft(rgba, kind):
     loose, soft = np.full(len(P), .16), np.full(len(P), .4); body = at["body"]; loose[body] = .08; near = lambda Q, n: body.start+int(np.hypot(*(Q[body]-Q[at[n].start]).T).argmin())
     ties = [[(near(Q, n), at[n].start) for n in usual if n != "body"] for Q, _ in starts]
     odd = lambda i: 1.3 if kind == "person" and i >= 25 else 1.          # big heads have to earn it
-    with ThreadPoolExecutor(hands()) as pool:
-        first = sorted(pool.map(lambda q: (*settle(f.grid, *q[1], bones, loose, soft, (3,), (.07,), .06, q[2], f.off), q[1:], q[0]), zip(range(len(starts)), starts, ties)), key=lambda r: r[2]*odd(r[4]))[:6]
-        P, R, *_ = min(pool.map(lambda r: settle(f.grid, *r[3][0], bones, loose, soft, rigid=.06, ties=r[3][1], off=f.off)+(r[4],), first), key=lambda r: r[2]*odd(r[3]))
+    tried = each(partial(slid, f.grid, bones, loose, soft, f.off, dict(rounds=(3,), blurs=(.07,))), list(zip(starts, ties))); first = sorted(range(len(starts)), key=lambda i: tried[i][2]*odd(i))[:6]
+    done = each(partial(slid, f.grid, bones, loose, soft, f.off, {}), [(starts[i], ties[i]) for i in first]); P, R, _ = min(zip(done, first), key=lambda r: r[0][2]*odd(r[1]))[0]
     P = f.out(P); reading = {"kind": kind, "height": {"person": 1.7, "animal": .7, "thing": .5}[kind], "parts": {}}
     for name, k in at.items():
         reading["parts"][name] = {"points": [[round(float(x)), round(float(y))] for x, y in P[k]]}

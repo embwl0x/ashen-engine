@@ -8,7 +8,8 @@ Write the work on one item as a plain function of a module, or a functools.parti
 seed, nothing shared written. Do not think about cores, sizes or batches. The first items are begun here and timed, and only
 when the rest is worth it do other processes help. Arrays travel through shared memory. The first item that fails raises what
 the plain loop raises. A call from inside another one is no different: whoever has nothing to do comes, at any depth. `flow` gives the
-results one by one and holds few. A library with threads of its own gets as many as hands() says."""
+results one by one and holds few, and `several` takes calls of different functions. Long calls of numpy, SciPy or the chip go
+side by side in threads with together() of threads.py. A library with threads of its own gets as many as hands() says."""
 from collections import deque
 from contextlib import suppress
 from functools import cache, partial
@@ -21,7 +22,7 @@ import socket
 import subprocess
 import sys
 import threading
-from time import monotonic, process_time, thread_time
+from time import monotonic, process_time
 
 from ready import loading
 from . import once as files
@@ -409,7 +410,7 @@ class Job:
     def make(self):
         """One more item. False when none is left to be made here."""
         self.made = self.made or answers(self.work, self.items, self.mine)
-        wall, cpu, load, outer = monotonic(), thread_time(), loading(), getattr(current, "job", None)
+        wall, cpu, load, outer = monotonic(), process_time(), loading(), getattr(current, "job", None)
         if len(self.items) > 1: current.job = self
         try: answer = next(self.made, None)
         finally: current.job = outer
@@ -417,7 +418,8 @@ class Job:
             self.made = None
             return False
         load = loading()-load
-        wall, cpu, spans = monotonic()-wall-load, max(0., thread_time()-cpu-load), self.work.chip()
+        wall, spans = monotonic()-wall-load, self.work.chip()
+        cpu = min(wall, max(0., process_time()-cpu-load))        # threads of a library may do it for this one
         Machine.note(0, spans)
         if self.work.builds and not self.count and not self.built:
             self.built = cpu
@@ -485,10 +487,10 @@ def each(work, items):
 
 def every(function, items):
     """[once(function, x) for x in items], only sooner."""
-    return together([(once, function, x) for x in items])
+    return several([(once, function, x) for x in items])
 
 
-def together(calls):
+def several(calls):
     """[f(*args) for f, *args in calls], only sooner. The functions may differ. What a call of once() gives is kept."""
     if within(): return beside(calls)
     out, names = {}, [files.name(args[0], args[1:]) if f is once else None for f, *args in calls]
