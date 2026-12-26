@@ -182,7 +182,7 @@ def grown(key,seed):
         else: add(q.reshape(m,-1,3),n,paint,np.stack((i,j,i+w,j,j+w,i+w),1),finish,to)
 
     def cards(p,a,b,tint,shape,level,depth=0,to=wood):
-        if shape=="none": return
+        if shape=="none" or not len(p): return
         if isinstance(shape,dict): level,shape = {**level,**shape},shape.get("like","round")
         outline = level.get("outline")
         if shape not in OUTLINES and not outline: raise ValueError("Draw a leaf with outline=[[0,0],[.4,1],[1,0]] or use "+", ".join(OUTLINES))
@@ -193,9 +193,7 @@ def grown(key,seed):
         thin = level.get("through",.55)/(1+level.get("thickness",0))
         code = sum(int(w)<<(3*i) for i,w in enumerate(widths))
         code += (round(3*np.clip(thin,0,1))<<15)+(depth<<17)+(int(level.get("lobes",shape=="lobed"))<<19)+(int(level.get("veins",1)>0)<<20)
-        if change and bud<1 and to is not wood:
-            unfold = 1-change*(1-bud)
-            a,b = a*unfold,b*unfold
+        if change and bud<1 and to is not wood: a,b = a*(1-change*(1-bud)),b*(1-change*(1-bud))
         curl = level.get("curl",.26)*np.cross(norm(a),b)
         q = np.stack((p-b,p+b,p+a-b+curl,p+a+b-curl),1)
         n = norm(np.cross(a,b))
@@ -248,7 +246,7 @@ def grown(key,seed):
     levels = get("levels")
     if levels is None: levels = [] if "body" in spec else tree(h,trunk,spread,branches,"",size,.2,.17)["levels"]
     paths,live = [],[]
-    room = ROOM-14*get("litter",0)
+    room = ROOM-2*get("litter",0)
     for index,level in enumerate(levels):
         l = level.get
         parent = l("parent",index-1)
@@ -327,7 +325,7 @@ def grown(key,seed):
             wood[-1][2][:,:3] *= (.34+.89*np.tile(np.repeat(t.ravel(),2),m))[:,None]
             if heads:=l("heads"):
                 i = rng.random(m)<heads
-                cards(path[i,-1],.18*up+.044*out[i],side[i]*.017,tint*1.45,"needle",level,1)
+                cards(path[i,-1],.18*up+.044*out[i],side[i]*.017,tint*1.45,"needle",level)
             continue
         if np.any(radius):
             a = np.arange(sides)*2*np.pi/sides
@@ -379,7 +377,7 @@ def grown(key,seed):
                 if pairs and np.any(radius): fine.append(wood.pop())
                 if shoots:
                     # Each fan spans the shoots in one height band, including their overhang.
-                    bunches = np.array_split(k[np.argsort(tip[k,2])],max(1,round(len(k)**.38)))
+                    bunches = np.array_split(k[np.argsort(tip[k,2])],max(1,round(len(k)**.34)))
                     centre = np.array([tip[b].mean(0) for b in bunches])
                     reach = np.array([np.ptp(tip[b],axis=0) for b in bunches])+.04
                     ray = radial(np.arange(len(centre))*2.4)
@@ -414,7 +412,7 @@ def grown(key,seed):
         for group in (distant,far,fine):
             group[:] = [(p,n,f,ids[:6*round(len(ids)/6*(1-fall*change))] if f[0,5]<.19 else ids) for p,n,f,ids in group]
     if count:=get("litter",0):
-        if count*14>ROOM: raise ValueError(f"Use litter up to {ROOM//14} per plant, or lay pieces with s.ground")
+        if count*2>ROOM: raise ValueError(f"Use litter up to {ROOM//2} per plant, or lay pieces with s.ground")
         scale = min(.12/h,.15)
         p = radial(rand(0,6.28,count))*rand(0,spread*1.18,(count,1))+up*scale*.053
         p[::3] = radial(rand(0,6.28,len(p[::3])))*trunk*rand(1.1,3.6,(len(p[::3]),1))+up*scale*.15
@@ -1031,17 +1029,22 @@ def seen(scene, camera, aspect, height):
             single = o
             o = Swarm.of(single,np.eye(3)[None],np.zeros((1,3)))
             o.owner = getattr(single,"owner",None)
+            if route:=getattr(scene,"plant_eyes",None):
+                o.nearest = distance(o.records[:,3:12:4]+o.records[:,2:12:4]*o.mesh.rule[2].get("height",3)*.5,route)
         if not o.count: continue
         p = o.records[:,3:12:4]
-        distance = p @ sides[:,:3].T+sides[:,3]
-        keep = (distance > -2*o.reach[:,None]).all(1)
+        edge = p @ sides[:,:3].T+sides[:,3]
+        keep = (edge > -2*o.reach[:,None]).all(1)
         if scene.reflection_z is not None:
-            mirror = distance+2*(scene.reflection_z-p[:,2:])*sides[:,2]
+            mirror = edge+2*(scene.reflection_z-p[:,2:])*sides[:,2]
             keep |= (mirror > -2*o.reach[:,None]).all(1)
+            edge = np.maximum(edge,mirror)
         if plant and hasattr(o,"view"):  # Keep the instance table while walking into it.
+            if o.mesh.cuts[0] and hasattr(o,"nearest"):
+                scene.wood = o.view.setdefault("sun",(tuple(camera.eye),tuple(camera.target),camera.fov))
             old = o.view.get("keep")
             if old is None or (keep & ~old).any() or old.sum()>2*keep.sum():
-                o.view["keep"] = keep | (distance > -2*o.reach[:,None]-np.minimum(6,.45*o.reach[:,None])).all(1)
+                o.view["keep"] = keep | (edge > -2*o.reach[:,None]-np.minimum(9,.67*o.reach[:,None])).all(1)
             keep = o.view["keep"]
         # Group visible copies once, by growth form or by mesh detail.
         mesh = o.mesh

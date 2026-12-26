@@ -816,7 +816,7 @@ class Script:
         try:
             with redirect_stdout(sys.stderr):
                 self.build(stage, time)
-                if "route" not in self.sites and (any(hasattr(m,"grove") and not m.route for m in stage.meshes.values())
+                if "route" not in self.sites and (any(hasattr(m,"grove") and not m.route or hasattr(m,"rule") for m in stage.meshes.values())
                         or stage.covers or any(getattr(o,"floor",False) and getattr(o.material,"made",None) for o in stage.scene.objects)):
                     # Keep all feet fixed for the shot, including bends between the two ends.
                     eyes = []
@@ -829,6 +829,7 @@ class Script:
                             eyes.extend(map(tuple,[*sample.flight[0]["via"],sample.flight[0]["to"]]))
                             break
                     self.sites["route"] = tuple(p for i,p in enumerate(eyes) if not i or p!=eyes[i-1])
+                if not self.data.get("cuts"): stage.scene.plant_eyes = self.sites.get("route")
                 if hasattr(stage.scene,"drivers"):
                     from .traffic import reserve
                     reserve(stage.scene)

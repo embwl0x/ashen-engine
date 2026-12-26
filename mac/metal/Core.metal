@@ -503,19 +503,12 @@ inline int leafCode(float z) { return int(round(z*16777216.f)); }
 inline float leafLight(float z) { return z>=.19f ? .38f : float((leafCode(z)>>15)&3)*.24f; }
 inline float3 blade(float3 f) {
     int code = leafCode(f.z), depth = (code>>17)&3;
-    float x = f.x, y = f.y, twig = 0.f;
+    float x = f.x, y = f.y;
     if (depth==3) y -= 2.f*floor(y*.5f+.1f);
     if (depth==2) {
         float edge = .88f-.48f*y*y+.13f*sin(21.f*y+3.f*x)+.09f*sin(39.f*y-4.f*x);
-        float holes = sin(35.f*x+21.f*y)*sin(54.f*y-13.f*x);
-        return float3(x,y,edge-abs(x)+.4f*holes);
-    } else if (depth==1) {
-        twig = .032f*(1.f-y)-abs(x);
-        float u = y-abs(x)*(.31f+.057f*sin(13.f*y));
-        float row = u*3.14f-(x<0.f ? .32f : 0.f);
-        float k = floor(row);
-        x = fract(row)*2.f-1.f;
-        y = k<0.f || k>=2.f ? 2.f : abs(f.x)/(.94f-.58f*u*u+.039f*sin(5.f*k+sign(f.x)));
+        float holes = sin(35.f*x+21.f*y+3.f*sin(13.f*y))*sin(54.f*y-13.f*x+3.f*sin(9.f*x));
+        return float3(x,y,edge-abs(x)+.37f*holes);
     }
     float t = saturate((y-.07f)*1.07527f);
     x += .065f*sin(6.283f*t);
@@ -523,7 +516,7 @@ inline float3 blade(float3 f) {
     float span = mix(float((widths>>(3*i))&7),float((widths>>(3*i+3))&7),6.f*t-float(i))/7.f;
     if ((code&524288)!=0) span *= .92f+.19f*cos(32.f*t+.6f*x);
     span -= .027f*abs(2.f*fract(24.f*t+.29f*x)-1.f);
-    return float3(x,t,max(twig,max(.044f*(1.f-y),span)-abs(x)));
+    return float3(x,t,max(.044f*(1.f-y),span)-abs(x));
 }
 
 inline float cutLeaf(float3 f, float2 width) { return blade(f).z; }

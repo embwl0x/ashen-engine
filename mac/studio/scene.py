@@ -593,7 +593,7 @@ class Shot:
                 self.flights[name] = through(self, name, view)
         if self.flights:
             self.data = dict(data, flight_eyes=np.vstack([f.eyes for f in self.flights.values()]))
-        if self.covers or any(hasattr(m,"grove") for m in self.meshes.values()):
+        if self.covers or any(hasattr(m,"grove") or hasattr(m,"rule") for m in self.meshes.values()):
             times = sorted({*np.linspace(0,data["duration"],2+int(2*data["duration"])),*(t for t,_ in data.get("tracks",{}).get("camera.eye",()))})
             self.sites["route"] = tuple(map(tuple,self.data["flight_eyes"])) if self.flights else tuple(tuple(pose(data,t)["camera"]["eye"]) for t in times)
         if self.words:
@@ -648,6 +648,7 @@ class Shot:
             distance = scene.focus_m or np.linalg.norm(np.subtract(camera["eye"],camera["target"]))
             zoom = 1+breathing/max(.5,distance)
             camera["fov"] = math.degrees(2*math.atan(math.tan(math.radians(camera.get("fov",45))*.5)/zoom))
+        if not self.data.get("cuts"): scene.plant_eyes = self.sites.get("route")
         if frozen is not None:
             scene.objects = frozen.objects
             scene._static_token = frozen._static_token

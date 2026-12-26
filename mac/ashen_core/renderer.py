@@ -252,6 +252,11 @@ class _Sun:
 
     def fit(self, scene, eye, target, fov, aspect, size, part=0, parts=1):
         """The light of one part of an exposure, each from its own point of the sun's disc."""
+        # Hold the wood's shadow maps still through a short move in steady light.
+        if parts==1 and hasattr(scene,"wood"):
+            start,aim,angle = scene.wood
+            if np.linalg.norm(eye-start)+np.linalg.norm(np.subtract(target,aim))<.25*np.linalg.norm(np.subtract(aim,start)):
+                eye,target,fov = np.asarray(start),aim,angle
         direction, wide = unit(scene.sun.direction, "sun direction"), .5
         if parts > 1:
             at, side = part*next(n for n in range(max(1, round(parts*.618)), parts+1) if np.gcd(n, parts) == 1) % parts, np.cross(direction, [0, 0, 1] if abs(direction[2]) < .99 else [0, 1, 0])
@@ -698,6 +703,7 @@ class Renderer:
         first.objects, last.objects = starts, ends
         head, tail = self._place(first, shadows), self._place(last, False)
         self._geometry_key = self._packed = None
+        if hasattr(first,"wood") and all(np.array_equal(a,b) for a,b in zip(head[:3],tail[:3])): return head
         return (*head, tail[0], tail[1], tail[5])
 
     def _sample(self, scene, camera, shadows, i, frame_time, geometry=None, moment=0, lens=None):
