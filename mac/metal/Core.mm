@@ -195,7 +195,7 @@ struct CoreRenderer {
     float sunMatrix[16], sunFit[4 * sunLevels];
     NSUInteger sunSize = 0;
     bool copies = false;      // whether rays meet a list of objects, and not all of them in one tree
-    bool posed = false, pictures = false, built = false, metal = false, coated = false, glass = false, sharp = false; // built: rays can meet this pose
+    bool posed = false, pictures = false, built = false, plants = false, metal = false, coated = false, glass = false, sharp = false; // built: rays can meet this pose
     bool aged = true, shaded = false; // the world has moved since it was built, and holds only what throws a shadow
     NSUInteger wet = 0;       // things with a coat that mirrors, for rays
     NSUInteger worldCount = 0, glowing = 0; // glowing: how many things a shader can look for
@@ -240,6 +240,7 @@ struct CoreRenderer {
     static constexpr int glossed = 4194304; // rays that mirror can meet a coat that does too
     static constexpr int shining = 8388608; // light itself, which adds to what is behind it and hides nothing
     static constexpr int city = 16777216, matter = 33554432, growth = 67108864, folk = 536870912;
+    static constexpr int foliage = 1073741824; // rays can meet leaves
     static constexpr int day = 134217728, solar = 268435456; // day stores faces for the bounce pass, solar also lights mirrors
     static constexpr int alive(int kind) { return (kind & (painted - 1))/living; }
     int added = 0;            // what this frame adds to every kind
@@ -265,6 +266,7 @@ struct CoreRenderer {
         if ((kind & 127) != anyTag) macros[@"ASHEN_TAG"] = @(kind & 127);
         macros[@"ASHEN_SOLID"] = @(kind & porous ? 0 : 1);
         macros[@"ASHEN_MATTER"] = @(kind & matter ? 1 : 0);
+        macros[@"ASHEN_FOLIAGE"] = @(kind & foliage ? 1 : 0);
         macros[@"ASHEN_GROW"] = @(kind & growth ? 1 : 0);
         macros[@"ASHEN_FOLK"] = @(kind & folk ? 1 : 0);
         macros[@"ASHEN_CITY"] = @(kind & city ? 1 : 0);
@@ -1223,7 +1225,7 @@ struct CoreRenderer {
     }
 
     void drawLight(Command cmd, const float *view, Texture image, const unsigned *grid = nullptr) {
-        const int kind = anyTag | (grid ? day | solar : 0) | (samples > 1 ? many : 0) | (built ? lamplit | (grounded & (among | glazed | listed)) : 0);
+        const int kind = anyTag | (grid ? day | solar : 0) | (samples > 1 ? many : 0) | (built ? lamplit | (grounded & (among | glazed | listed | foliage)) : 0);
         auto &with = air[kind];
         if (!with) {
             NSError *error = nil;
@@ -1386,10 +1388,11 @@ struct CoreRenderer {
         // Lamps need rays for their shadows, and metal to see what is around it.
         // A pose that is drawn again comes without its records.
         if (records || !count) {
-            metal = coated = glass = sharp = false;
+            plants = metal = coated = glass = sharp = false;
             wet = 0;
             for (NSUInteger i = 0; i < count; ++i) {
                 const float *o = records + recordFloats*i;
+                plants |= o[30] == -22.f;
                 glass |= clears(o[27]) && device.supportsRaytracingFromRender;
                 metal |= (o[29] > .3f && o[28] < .85f && o[30] > -.5f) || clears(o[27]); // or glass
                 sharp |= (o[29] > .3f && o[28] < .1f && o[30] > -.5f) || clears(o[27]); // shows in film what mirrors show
@@ -1453,7 +1456,7 @@ struct CoreRenderer {
             aged = false;
         }
         built = trace;
-        grounded = (trace && !(flags & Trace) ? lamplit : 0) | (trace && pictures ? among : 0) | (trace && glass ? glazed | (passing.empty() ? 0 : beyond) : 0) | (trace && copies ? listed : 0) | (trace && wet && (flags & Trace || sharp || (coated && wet > 1)) ? glossed : 0);
+        grounded = (trace && !(flags & Trace) ? lamplit : 0) | (trace && pictures ? among : 0) | (trace && plants ? foliage : 0) | (trace && glass ? glazed | (passing.empty() ? 0 : beyond) : 0) | (trace && copies ? listed : 0) | (trace && wet && (flags & Trace || sharp || (coated && wet > 1)) ? glossed : 0);
         added = flags & Trace || rays ? grounded : 0;
         if (view[22*4+3] > 0) added |= solar | (daylight ? day : 0);
         objects.lastUse = world.lastUse = serial;

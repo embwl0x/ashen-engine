@@ -531,7 +531,27 @@ Start with `oak`, `birch`, `fir`, `pine`, `palm`, `willow`, `dead`, `bush`, `fer
 s.plant("willow", height=6, spread=.35, droop=.38, leaf="heart", color="#fa4666", glow=2)
 ```
 
-`height` is metres. For a tree, `trunk` and `spread` are radii in heights, `droop` and `leaf_size` lengths in heights. So a 10 m tree with `trunk=.05` is a metre across at the base. `branching` counts main limbs. Choose `round`, `heart`, `blade`, `needle` or `none` for `leaf`. Round gives an oak lobes and a birch fine teeth. Try `s.light(wind=(2,1))` to move the branches, leaves and their shadows.
+`height` is metres. For a tree, `trunk` and `spread` are radii in heights, `droop` and `leaf_size` lengths in heights. So a 10 m tree with `trunk=.05` is a metre across at the base. `branching` counts main limbs. Try `s.light(wind=(2,1))` to move the branches, leaves and their shadows.
+
+Run `./run.sh agent describe fir,meadow` and paste either `row`. Change one field with `s.plant({"like":"fir","height":5})`. A list of levels or layers replaces the whole list. In [JSON](examples/copse.json) put the plant row in `kind` and the ground row in `ground` on a solid.
+
+```python
+s.plant(dict(height=3, levels=[dict(twist=270,bend=.06,steps=24),
+    dict(at=[.32,1],angle=65,length=[.46,.38,.12],light=.4),
+    dict(count=13,length=.16,organ="leaf",sprays=9)]))
+s.ground(dict(layers=[dict(made="moss",relief=.024,
+    pieces=[dict(plant="fern",density=1.2,size=[.3,.7],patch=1.4)])]))
+```
+
+Each level grows `count` stems on each previous stem. Set `parent=0` to go back to the trunk or `-1` to start at the ground. Give `at` as a fraction or interval along the parent. `turn` goes around it and `angle` leaves it, both in degrees. Give `length` and `angle` as numbers or evenly spaced samples across the children. `taper` samples the radius along each stem. Shape the path with `light`, `gravity`, `bend`, `twist` and `wander`. Raise `steps` for smoother turns or `sides` for a rounder stem.
+
+Put an `organ` on the tip. Try `leaf` with `sprays` for boughs or `pairs` for fronds, `petal` with `ring` for flowers, `needle`, `thorn`, `ribbon`, `cap`, `fruit` or `{"object":"lamp","size":0.024}` to repeat a named object about its local origin. The original stays in the scene.
+
+For `leaf` try `round`, `lobed`, `heart`, `blade`, `needle`, `none` or `{"outline":[[0,0],[0.32,1],[0.6,0.76],[1,0]],"through":0.68}`. Ashen samples five half widths along the midrib. Adjust `fold`, `curl`, `veins` and `thickness`. Give the plant a list of hex `colors` and move `season` from 0 to 1. A track on `objects.tree.season` does the same. Use [made](#what-things-are-made-of) for bark or stone. For a solid give `body` a `profile` of height and radius pairs, `cut` sides, `layers` and `wear`.
+
+`s.ground("pebble beach")` lays a floor. Add `on="land"` for the upward faces of an existing solid. Try `forest floor`, `meadow`, `cracked clay`, `desert sand`, `scree`, `snow`, `moss garden` or `city dirt`. Layers go from below up. Give each a `made` and `relief` in metres. Set the pitch of ripples with `wave` or hexagons with `cells`. Raise `detail` above 1 to split the surface more finely and keep pieces farther away.
+
+Each piece names an `object` or takes a `plant` name or row. `density` counts sites per square metre. Give `patch` and loose vertical scatter `lift` in metres. Try `path={"points":[[0,0],[3,2]],"width":1}` or the `slope`, `height`, `size`, `near` and `away` fields below. `damp` and `shade` take ranges within 0 to 1. Damp favours low patches and shade favours slopes facing away from the sun.
 
 For a forest, name the ground `land`. It can be any single solid, including your own mesh.
 

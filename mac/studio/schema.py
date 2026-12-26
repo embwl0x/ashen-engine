@@ -3,7 +3,7 @@ import difflib
 import math
 import re
 from . import dynamics, ways
-from .grow import KINDS
+from .grow import KINDS, GROUNDS
 
 
 class Problem(ValueError):
@@ -329,10 +329,25 @@ CITY = {
     "wet": {"type":"boolean","description":"Reflect the city in wet asphalt."},
     "snow": {"type":"boolean","description":"Snow on roofs and pavements, tracks on wet streets."},
     "square": {"type":"boolean","description":"Leave the middle block free. Use size 196 or more. Its pavement stands at z = 0.16."}}
-PLANT = {"kind":choice(*KINDS), "trunk":number(.0001,2), "branching":number(1,128,"integer"),
-         "spread":number(.001,10), "droop":number(-2,2), "leaf":{**choice("round","heart","blade","needle","none"),
-         "description":"Outline of each leaf. Round gives an oak lobes and a birch fine teeth."},
-         "leaf_size":number(.0001,3), "color":MATERIAL["color"], "age":{**UNIT,"description":"Grow a plant from 0 to 1."}}
+LEAF = {"anyOf":[{"type":"string"},{"type":"object","properties":{"outline":array(array(UNIT,2,2),2,2147483647),"through":UNIT}}],
+        "description":"A name or a row with outline pairs [along,half width], fold, curl, veins, thickness and through."}
+LEVEL = {"type":"object","properties":{"parent":number(-1,2147483647,"integer"),"count":number(1,2147483647,"integer"),
+         "at":{"anyOf":[UNIT,array(UNIT,2,2)],"description":"A fraction or two ends along the parent."},"color":HEX},
+         "description":"Parent from zero or -1 for ground, turn and angle in degrees, length and taper as numbers or samples, radius, light, gravity, bend, twist, wander, steps, sides. Give organ a name or an object and size. Sprays make boughs, pairs make fronds and ring repeats petals. Lengths in heights."}
+GROW = {"type":"object","properties":{"like":choice(*KINDS),"levels":array(LEVEL,1,2147483647),
+        "leaf":LEAF,"made":MATERIAL["made"],"bark":HEX,"color":HEX,"colors":array(HEX,1,2147483647),"season":UNIT,
+        "body":{"type":"object","description":"Profile pairs [height,radius], cut around each ring, lean, layers, wear, flat, chips, metal."}},
+        "description":"Start with like or write levels from the root out. Height in metres, trunk, spread and leaf_size in heights, branching counts limbs. Bark and color are hex. Give a body for stone."}
+PLANT = {"kind":{"anyOf":[choice(*KINDS),GROW],"description":"Describe a plant name for the whole row, or give a row of your own."},
+         "trunk":number(.0001,2), "branching":number(1,2147483647,"integer"), "spread":number(.001,10),
+         "droop":number(-2,2), "leaf":LEAF, "leaf_size":number(.0001,3), "color":MATERIAL["color"],
+         "season":{**UNIT,"description":"Sample leaf colors in order."},"age":{**UNIT,"description":"Grow a plant from 0 to 1."}}
+PIECE = {"type":"object","properties":{"plant":PLANT["kind"],"object":{"type":"string"},"damp":array(UNIT,2,2),"shade":array(UNIT,2,2)},
+         "description":"Use plant or object, density per square metre, size range, patch and lift in metres. Path takes points in XY and width."}
+LAYER = {"type":"object","properties":{"made":MATERIAL["made"],"pieces":array(PIECE,0,2147483647)},
+         "description":"Relief in metres. Set wave for ripples or cells for hexagons. Each piece takes plant or object and density."}
+GROUND = {"anyOf":[choice(*GROUNDS),{"type":"object","properties":{"like":choice(*GROUNDS),"layers":array(LAYER,1,2147483647)}}],
+          "description":"A named ground or a row with like, detail and layers from below. Each has made, relief and pieces with plant or object, density per square metre, size, patch, slope, height, near, away, damp, shade or path."}
 DISTANCE = {"anyOf":[{"type":"string"},array({"type":"string"},1,128),mapping(number(0,10000),128)],
             "description":"A name, list of names or names with distances in metres."}
 COVER = {**record({"on":{"type":"string"},"count":number(1,200000,"integer"),"slope":array(number(0,90),2,2),
@@ -340,7 +355,7 @@ COVER = {**record({"on":{"type":"string"},"count":number(1,200000,"integer"),"sl
                    "lean":UNIT,"clumps":UNIT,"near":DISTANCE,"away":DISTANCE},"on"),
          "description":"Scatter copies on a named surface. Try count sites, slope in degrees, height in world metres. Lean 1 follows the slope. Plants mix eight forms. High on a mountain firs thin out."}
 MOTORS = ("car","taxi","van","bus")
-OBJECT = {**TRANSFORM, **PLANT, "cover":COVER, "material": {"type": "string", "pattern": ID},
+OBJECT = {**TRANSFORM, **PLANT, "ground":GROUND, "cover":COVER, "material": {"type": "string", "pattern": ID},
           "copies": {"anyOf":[COPIES, array(COPIES,1,3)], "description":"Say a thing once and how it repeats: {\"count\": 7, \"step\": [0, 3.4, 0]} is a row, {\"count\": 12, \"around\": [0, 0, 0]} a ring, {\"count\": 40, \"along\": [[6, 0, 0], [6, 9, 0]]} a path. The first copy, 0, stands as written. A list repeats again what the one before made: a row of rows is a grid. Hundreds cost little."},
           "except": {**mapping({"anyOf":[{"type":"object"},{"type":"boolean","enum":[False]}],"description":"Fields for this copy, or false to leave it out"},128,r"^\d+(\.\d+)*$"), "description":"Override position, heading, do, cast or toward for one crowd member. For copies give object fields, by number from 0: {\"3\": {\"material\": \"red\"}, \"5\": false}. false leaves a copy out. In a list of copies the number is 2.0, the last way last. Write a copy as if it were the first one. Tracks move one copy as objects.NAME.3.position."},
           "objects": {**mapping({},128,minimum=1), "description":"A group: named objects that belong together, instead of shape and material. The position, rotation, scale and copies of the group hold for all of them. A part is called GROUP.PART, and GROUP.3.PART in one copy."},
@@ -359,7 +374,7 @@ OBJECT = {**TRANSFORM, **PLANT, "cover":COVER, "material": {"type": "string", "p
                    "description":"How a figure or sculpture holds itself, on top of what it does. A joint takes XYZ degrees: arm for its first joint, arm.1 for the next, arm.* to bend it evenly. An arm, a leg or the body can be put somewhere instead: left_arm {\"at\": [30, -30, 120], \"palm\": [0, 0, 1]} brings that hand there, in centimetres as the figure stands: x to the right in front view, y away, z up. A list goes from pose to pose, each reached `at` its second."},
           "life": {**UNIT, "description":"How much a figure or sculpture with bones breathes, blinks and shifts while it stands. 0 holds it still."},
           "lit": {"type":"boolean", "description":"Light a figure with the scene instead of showing the picture's own light."},
-          "style": STYLE, "color": MATERIAL["color"], "kind": choice(*KINDS,*MOTORS),
+          "style": STYLE, "color": MATERIAL["color"], "kind": {**PLANT["kind"],"anyOf":[choice(*KINDS,*MOTORS),GROW]},
           **LETTERING, **PANEL, **{k:v for k,v in CITY.items() if k not in ("size","height")},
           "depth": {**number(0,100), "description":"For text a share of size, default 0.12. For a picture metres, default 0.004. For a building the style gives the default."},
           "break": {"anyOf":[number(0,60),record({"at":number(0,60),"hit":XYZ},"at")],
@@ -413,7 +428,7 @@ def track_spec(name, data):
         return PERFORMANCE[parts[3]]
     if (len(parts)>=4 and group=="objects" and parts[2]=="shapes" and data["objects"].get(parts[1],{}).get("shape")=="model"):
         return number(-2,2)
-    if len(parts)==3 and group=="objects" and parts[2] in ("age","glow") and data["objects"].get(parts[1],{}).get("shape")=="plant":
+    if len(parts)==3 and group=="objects" and parts[2] in ("age","glow","season") and data["objects"].get(parts[1],{}).get("shape")=="plant":
         return OBJECT[parts[2]]
     if len(parts)==3 and group=="objects" and parts[2]=="glow" and data["objects"].get(parts[1],{}).get("shape")=="picture":
         return PANEL["glow"]
@@ -528,8 +543,8 @@ def check(data, where=None, apart=()):
             if item["shape"] not in ("building","car"):
                 raise Problem(path+".material","Missing required field")
             data["objects"][name] = item = dict(item,material=next(iter(data["materials"])))
-        if "kind" in item and item["kind"] not in (kinds := KINDS if item["shape"]=="plant" else MOTORS):
-            raise Problem(path+".kind", "Choose "+", ".join(kinds))
+        if "kind" in item:
+            validate(item["kind"],PLANT["kind"] if item["shape"]=="plant" else choice(*MOTORS),path+".kind")
         if "material" in item and item["material"] not in data["materials"]:
             raise Problem(path + ".material", "Choose " + ", ".join(data["materials"]))
         if item["shape"]=="city":

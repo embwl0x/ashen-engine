@@ -484,48 +484,42 @@ kernel void coreFacing(const device CoreBind *bind [[buffer(0)]], const device C
     normals[i] = normalize(n+cross(v,n)+cross(v,cross(v,n))/(1.f+c));
 }
 
-#if ASHEN_GROW
+#if ASHEN_GROW || ASHEN_FOLIAGE
 // BEGIN LEAVES
-// A spray has alternating leaves. Unroll each side into the coordinates of a single blade.
+// A card carries five half widths, transmission, branching depth, lobes and veins.
+inline int leafCode(float z) { return int(round(z*16777216.f)); }
+inline float leafLight(float z) { return z>=.19f ? .38f : float((leafCode(z)>>15)&3)*.24f; }
 inline float3 blade(float3 f) {
-    int kind = int(round(f.z*100.f));
-    float x = f.x, y = f.y;
-    float twig = 0.f;
-    if (kind==18) {
-        float rim = 3.9f*y*(1.f-y)-x*x;
-        x += .081f*sin(33.f*y+3.f*x);
-        y += .065f*cos(18.f*x+5.f*y);
-        float2 cell = float2(9.f*x+1.7f*y,15.f*y-1.9f*x);
-        float spin = sin(dot(floor(cell),float2(11.2f,27.1f)));
-        x = 2.f*fract(cell.x)-1.f;
-        y = fract(cell.y);
-        return float3(x,y,min(rim,4.f*y*(1.f-y)-x*x-.37f*spin));
-    }
-    if (kind>10) {
-        kind -= 10;
+    int code = leafCode(f.z), depth = (code>>17)&3;
+    float x = f.x, y = f.y, twig = 0.f;
+    if (depth==2) {
+        // Six shoots each side, three or four pairs on each shoot.
+        x += .052f*sin(13.f*y);
+        float u = abs(x), row = (y-u*(.23f+.084f*sin(11.f*y)))*6.f+.41f*sign(x);
+        float j = floor(row), r = sin(14.3f*j+3.f*sign(x));
+        float reach = .74f+.14f*sin(1.3f*j)+.12f*r;
+        float along = u/reach;
+        float across = fract(row)-.5f+.11f*sin(8.f*along+r);
+        twig = max(.022f*(1.f-y)-u,.043f*(1.f-along)-abs(across));
+        float pair = 3.8f*along+.23f*sign(across)+.17f*r-.74f*abs(across);
+        x = 2.f*fract(pair)-1.f;
+        y = abs(across)*(2.f+.41f*sin(7.f*j+floor(pair)*11.f));
+        if (j<0.f || j>5.f || along>1.f) return float3(0.f,0.f,.022f*(1.f-f.y)-u);
+    } else if (depth==1) {
         twig = .032f*(1.f-y)-abs(x);
         float u = y-abs(x)*(.31f+.057f*sin(13.f*y));
-        float rows = kind==5 ? 13.f : kind==6 ? 8.f : 2.f;
-        float row = u*rows*1.57f-(x<0.f ? .32f : 0.f);
+        float row = u*3.14f-(x<0.f ? .32f : 0.f);
         float k = floor(row);
         x = fract(row)*2.f-1.f;
-        y = k<0.f || k>=rows ? 2.f : abs(f.x)/(.94f-.58f*u*u+.039f*sin(5.f*k+sign(f.x)));
+        y = k<0.f || k>=2.f ? 2.f : abs(f.x)/(.94f-.58f*u*u+.039f*sin(5.f*k+sign(f.x)));
     }
     float t = saturate((y-.07f)*1.07527f);
     x += .065f*sin(6.283f*t);
-    float w = sqrt(max(0.f,t*(1.f-t)));
-    float lobe = cos(32.f*t+.6f*x);
-    float tooth = fract(24.f*t+.29f*x);
-    float edge = abs(x);
-    float span = w*(1.88f-.66f*t);
-    if (kind==1) span = w*(.84f+.89f*t)*(.92f+.19f*lobe);
-    if (kind==3) span = w*(2.85f-2.6f*t);
-    if (kind==4 || kind==5) span = w*1.56f;
-    if (kind==6) span = w*(1.73f-.46f*t)*(.9f+.2f*lobe);
-    if (kind==7) span = w*(.62f+2.f*t);
-    span = min(span,.92f)-.055f*abs(2.f*tooth-1.f)*w;
-    float stem = .044f*(1.f-y)-edge;
-    return float3(x,t,max(twig,max(stem,span-edge)));
+    int i = min(5,int(6.f*t)), widths = (code&32767)<<3;
+    float span = mix(float((widths>>(3*i))&7),float((widths>>(3*i+3))&7),6.f*t-float(i))/7.f;
+    if ((code&524288)!=0) span *= .92f+.19f*cos(32.f*t+.6f*x);
+    span -= .027f*abs(2.f*fract(24.f*t+.29f*x)-1.f);
+    return float3(x,t,max(twig,max(.044f*(1.f-y),span)-abs(x)));
 }
 
 inline float2 breeze(float3 p, float rise, float2 wind, float time, float3 f) {
@@ -536,7 +530,9 @@ inline float2 breeze(float3 p, float rise, float2 wind, float time, float3 f) {
     return sail*wind/(3.f+length(wind));
 }
 // END LEAVES
+#endif
 
+#if ASHEN_GROW
 inline float3 blown(const device CoreObject &o, uint i, float3 p, constant CoreView &view) {
     float h = max(.001f,o.data.z);
     float scale = length(float3(o.place[0].z,o.place[1].z,o.place[2].z));
@@ -1017,7 +1013,7 @@ vertex CoreVaryings coreGeometry(uint i [[vertex_id]], uint id [[instance_id]],
     const float lies = normal.z > .9f && abs(at.z-view.eyeAndPlane.w) < .06f ? 1.f : 0.f;
 #if ASHEN_GROW
     at = blown(o,i,at,view);
-    albedo *= o.albedo.xyz;
+    if (coreFinish(o,i).z != .5f) albedo *= o.albedo.xyz;
 #endif
     const float3 stood = at;
     const float4 data = s > 0.f ? mix(o.data,o.later->data,s) : o.data;
@@ -1325,6 +1321,21 @@ inline CoreHit coreHit(const device CoreObject &o, uint triangle, float2 uv) {
             o.surface ? coreAlbedo(o,i.x)*a+coreAlbedo(o,i.y)*uv.x+coreAlbedo(o,i.z)*uv.y : o.albedo.xyz};
 }
 
+#if ASHEN_FOLIAGE
+// The acceleration structure holds every detail level. Only the drawn slice can stop light.
+inline float3 leafPass(const device CoreObject &o, CoreMet hit, bool glossy) {
+    uint face = hit.primitive_id;
+    if (face < uint(o.finish.y) || face >= uint(o.data.w)) return float3(1.f);
+    uint3 i = uint3(o.corners[3*face],o.corners[3*face+1],o.corners[3*face+2]);
+    float3 f = coreFinish(o,i.x);
+    if (f.z >= .25f) return float3(0.f);
+    float2 uv = hit.triangle_barycentric_coord;
+    f += uv.x*(coreFinish(o,i.y)-f)+uv.y*(coreFinish(o,i.z)-f);
+    if (f.z < .19f && blade(f).z <= 0.f) return float3(1.f);
+    return glossy ? float3(0.f) : leafLight(f.z)*mix(float3(.46f),sqrt(saturate(coreAlbedo(o,i.x))),.65f)*1.55f;
+}
+#endif
+
 // What light keeps as it goes straight through one wall of glass. `into` is where the ray went into the solid, or -1.
 inline float3 glassPast(const device CoreObject &o, CoreMet hit, float3 dir, thread float &into) {
     const float wall = coreOptics(o.albedo.w).z;
@@ -1354,6 +1365,10 @@ inline float3 emitterRay(float3 origin, float3 point, CoreWorld sceneAS,
         const device CoreObject &o = mesh[hit.geometry_id];
         const float bits = o.albedo.w, clear = coreOptics(bits).x;
         if (bits>=0.f) {
+#if ASHEN_FOLIAGE
+            if (o.finish.z == -22.f) visibility *= solid ? leafPass(o,hit,false) : float3(1.f);
+            else
+#endif
 #if ASHEN_AMONG
             if (o.paint && o.paint->light.w > 0.f)
                 visibility *= solid ? 1.f-coreStruck(o,hit.primitive_id,hit.triangle_barycentric_coord,.004f*hit.distance).opacity : 1.f;
@@ -1435,12 +1450,19 @@ inline CoreMet firstHit(float3 from, float3 dir, CoreWorld sceneAS, const device
     r.min_distance = near;
     r.max_distance = 3000.f;
     auto hit = coreMeet(r,sceneAS);
-#if ASHEN_AMONG || ASHEN_GLASS
+#if ASHEN_AMONG || ASHEN_GLASS || ASHEN_FOLIAGE
     // A ray goes on through a hole in a leaf, and now and then through gauze. One that
     // gathers light from all around goes straight on through glass as well.
     float into = -1.f;
     for (int k=0; k<8 && hit.type != intersection_type::none; ++k) {
         const device CoreObject &o = mesh[hit.geometry_id];
+#if ASHEN_FOLIAGE
+        if (o.finish.z == -22.f) {
+            float3 through = leafPass(o,hit,glossy);
+            if (through.g == 0.f) break;
+            share *= through;
+        } else
+#endif
 #if ASHEN_AMONG
         if (o.paint && o.paint->light.w > 0.f) {
             float solid = coreStruck(o,hit.primitive_id,hit.triangle_barycentric_coord,(glossy ? .002f : .05f)*hit.distance).opacity;
@@ -1478,7 +1500,7 @@ inline float3 coreBounce(float3 p, float3 n, float2 pixel, float rank, CoreWorld
         const device CoreObject &o = mesh[hit.geometry_id];
         CoreHit s = coreHit(o,hit.primitive_id,hit.triangle_barycentric_coord);
         float3 finish = coreFinish(o,s.corner.x);
-        float metal = o.finish.z == -20.f || finish.z < 0.f ? 0.f : finish.y;
+        float metal = o.finish.z == -20.f || o.finish.z == -22.f || finish.z < 0.f ? 0.f : finish.y;
         n = dot(s.normal,d)>0.f ? -s.normal : s.normal;
         float3 keep, there = p+d*hit.distance;
         sum += share*coreAerial(p,there,view,keep);
@@ -1658,7 +1680,7 @@ inline float3 hitLight(CoreMet hit, CoreHit surface, float3 wp, float3 normal, f
         irradiance *= sunVis > 0.f ? sunVis*sunThrough(wp+normal*.003f,view,sceneAS,mesh) : float3(0.f);
     }
     float3 finish = coreFinish(o,surface.corner.x);
-    float metallic = finish.z < 0 ? 0.f : finish.y;
+    float metallic = o.finish.z == -22.f || finish.z < 0 ? 0.f : finish.y;
     float glow = o.turn[1].w;
     if (sought.x > 0.f && o.finish.w > 0.f) glow *= sought.y/(sought.y+sought.x*glowChance(o,surface.corner,dir,hit.distance));
     float3 shine = float3(0);
@@ -3348,9 +3370,9 @@ fragment CoreSurfaceResult coreSurface(CoreVaryings in [[stage_in]],
         roughness = n.z>0.f ? .44f : .71f;
         if (in.finish.z < .19f) {
             float3 leaf = blade(in.finish);
-            float x = abs(leaf.x), t = leaf.y;
+            float x = saturate(abs(leaf.x)), t = saturate(leaf.y);
             float width = max(.004f,fwidth(t));
-            float fine = 1.f-smoothstep(.018f,.084f,width);
+            float fine = leafCode(in.finish.z)>=1048576 ? 1.f-smoothstep(.018f,.084f,width) : 0.f;
             float vein = abs(fract((t-.15f*x-.042f*x*x)*5.2f+.51f+.058f*leaf.x)-.5f);
             float net = (1.f-smoothstep(0.f,.058f+width,vein))*(1.f-.78f*x);
             float rib = 1.f-smoothstep(0.f,.061f-.033f*t,x);
@@ -3361,8 +3383,13 @@ fragment CoreSurfaceResult coreSurface(CoreVaryings in [[stage_in]],
             float curve = .17f*x+.52f*t*(1.f-t)+.018f*rib+.006f*net+.009f*grain;
             float span = min(.12f,footprint/width);
             n = reliefNormal(n,px,py,slope(curve)*span*.85f);
-            roughness += .21f*fleck;
+            roughness = clamp(roughness+.21f*fleck,.25f,.88f);
         }
+    } else if (in.finish.z>.45f && in.finish.z<.55f) {
+        Matter skin = strata(in.local,footprint,int(round(in.finish.y)),float4(in.albedo,in.finish.x),float3(1.f),n.z,0.f);
+        base = skin.color; aglow += skin.glow;
+        roughness = skin.rough; metalness = skin.metal;
+        n = reliefNormal(n,px,py,skin.slope);
     } else if (in.finish.z > .6f && in.finish.z < .99f) {
         bool stone = in.finish.z < .8f;
         float3 q = in.local;
@@ -3371,6 +3398,13 @@ fragment CoreSurfaceResult coreSurface(CoreVaryings in [[stage_in]],
         Matter skin = strata(q,footprint,stone ? 33 : 41,float4(0.f),float3(1.f),n.z,0.f);
         float3 grain = skin.color/(stone ? float3(.24f,.21f,.18f) : float3(.142f,.074f,.036f));
         base *= mix(float3(1.f),grain,in.finish.z>.92f ? .26f : .91f);
+        if (in.finish.z>.81f && in.finish.z<.86f) {
+            float ridge = bed(q*float3(12,12,1.6f),footprint*12.f);
+            float split = bed(q*float3(38,38,4)+ridge*1.7f,footprint*38.f);
+            float cleft = 1.f-smoothstep(.008f,.11f,abs(ridge+.31f*split));
+            base *= (1.f-.84f*cleft*fades(footprint*12.f))*(.9f+split);
+            skin.slope += slope(.016f*ridge-.012f*cleft+.005f*split);
+        }
         if (!stone && in.finish.z>.92f) {
             float scar = bed(q*float3(4,4,47),footprint*47.f)+.42f*bed(q*32.f,footprint*32.f);
             base *= 1.f-.94f*smoothstep(.16f,.39f,scar);
@@ -3490,7 +3524,7 @@ fragment CoreSurfaceResult coreSurface(CoreVaryings in [[stage_in]],
 #if ASHEN_GROW && !ASHEN_SOLAR
     // Thin leaves pass warm light through the face turned away from the sun.
     if (in.finish.z < .25f)
-        radiance += base*float3(1.2f,.98f,.71f)*emitter.energy*lit*(.09f+.68f*saturate(-dot(n,light)));
+        radiance += 2.f*leafLight(in.finish.z)*base*float3(1.2f,.98f,.71f)*emitter.energy*lit*(.09f+.68f*saturate(-dot(n,light)));
 #endif
     float3 diffuse = saturate(base)*(1.f-metalness)*(1.f-saturate(mirrored));
     float3 fill = ASHEN_SOLAR ? (ASHEN_DAY ? float3(0) : coreDaylight(p,n,0.f,view)) : view.sunlightAndAmbient.w*sky;
@@ -3498,7 +3532,13 @@ fragment CoreSurfaceResult coreSurface(CoreVaryings in [[stage_in]],
     if (ASHEN_SOLAR && !figure) {
         float thin = 0.f;
 #if ASHEN_GROW
-        if (in.finish.z < .25f) thin = .38f;
+        if (in.finish.z < .25f) {
+            thin = leafLight(in.finish.z);
+            // A leaf facing down still gathers sky on its upper face. Backlight peaks looking into the sun.
+            float forward = saturate(-dot(v,light));
+            fill += thin*.6f*coreDaylight(p,float3(0,0,1),0.f,view);
+            fill += thin*2.f*emitter.energy*float3(.84f,1.f,.49f)*(.022f+.11f*forward*forward)*(1.f-.63f*lit);
+        }
 #elif ASHEN_PAINT
         if (paint.light.w>0 && base.g>max(base.r,base.b)) thin = .38f;
 #endif

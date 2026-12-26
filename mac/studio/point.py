@@ -192,6 +192,12 @@ def describe(shot, calls, key, one, i, vertex, q, faces, near, start, towns=()):
             look["name"] = item["material"]
         field = next((k for k in ("person","sculpture","place","model","figure","text","picture","drop","material") if k in item), "")
         if item.get("shape") in ("crowd","city","plant"): field = ""
+        if "ground" in item and (getattr(one,"part",None) or "").startswith("layer"):
+            field = "ground"
+            look.pop("name",None)
+            if isinstance(item["ground"],dict) and "layers" in item["ground"]:
+                layer,_,piece = one.part[5:].partition(".")
+                field += ".layers."+layer+(".pieces."+piece if piece else "")
         if item.get("shape")=="person" and look.get("surface") in item.get("person",{}):
             field += "."+look["surface"]
         change = (path+"."+field).rstrip(".")
@@ -215,12 +221,16 @@ def describe(shot, calls, key, one, i, vertex, q, faces, near, start, towns=()):
 
 def pick(shot, at, aspect, height, look, spots, area):
     calls = Calls() if isinstance(shot, Script) else None
+    shot.piece_detail = height if look.get("geometry")!="original" else None
     scene, camera = shot.frame(at, calls=calls) if calls is not None else shot.frame(at)
     data = shot.data
     for name, one in zip(shot.meshes, scene.objects):
         one.owner = name
-        if calls is None and hasattr(one,"records"):
+        if calls is None and hasattr(one,"records") and not getattr(one,"covered",False):
             one.ids = np.arange(one.count)
+    if any(hasattr(one.mesh,"rule") for one in scene.objects):
+        from .grow import seen
+        seen(scene,camera,aspect,height)
     if look.get("geometry") != "original":
         fine = Refinement(data, height)
         fine.apply(scene, shot.meshes)
@@ -245,7 +255,11 @@ def pick(shot, at, aspect, height, look, spots, area):
                 back = np.linalg.inv(turn)
                 p, faces = vertices(mesh, faces, *(() if hasattr(one,"records") else (back @ (eye-pos), rays @ back.T)))
             q = p @ (screen @ turn).T+screen @ (pos-eye)
-            for k, depth, v in intersections(q, faces, spots, camera):
+            visible = faces
+            if hasattr(one,"drawn"):
+                first,last = one.records[i,[29,35]].astype(int)
+                visible = faces[first:last]
+            for k, depth, v in intersections(q, visible, spots, camera):
                 row = int(one.ids[i]) if calls is None and getattr(one,"ids",None) is not None and not hasattr(one,"who") else i
                 region = max((j for j in getattr(mesh,"regions",()) if j<=v), default=0)
                 if (i,region) not in details:

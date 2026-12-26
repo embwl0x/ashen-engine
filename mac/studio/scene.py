@@ -400,6 +400,7 @@ class Shot:
         self.sites = {}
         self.covers = [([k for k in self.meshes if k==key or k.startswith(key+".")],v["cover"])
                        for group in ("objects","groups") for key,v in data.get(group,{}).items() if "cover" in v]
+        self.covers += [([],dict(on=k,ground=v["ground"])) for k,v in data["objects"].items() if "ground" in v]
         moving = moving or self.covers or any(v["shape"]=="plant" for v in data["objects"].values())
         self.static = (not self.crowds and not self.cities and not self.actions and not self.drops and not moving and all(item["shape"] not in ("person","figure","sparks",*dynamics.SHAPES[1:]) and not str(item.get("picture","")).lower().endswith(MOVIES)
                        for item in data["objects"].values()) and not any(
@@ -492,7 +493,7 @@ class Shot:
             self.stand(scene, p, time, wind, camera=camera)
             if self.covers:
                 from .grow import cover
-                cover(scene,self.meshes,self.covers,self.sites)
+                cover(scene,self.meshes,self.covers,self.sites,camera["eye"],camera.get("fov",45),getattr(self,"piece_detail",None))
         if self.actions:
             from .pieces import apply
             owners = [*self.meshes, *(o.owner for o in scene.objects[len(self.meshes):])]
@@ -564,7 +565,10 @@ class Shot:
                 parts, nodes = made.at(time,item.get("clip"),item.get("shapes"),item.get("pose"))
                 mesh = parts[made.main][1]
             if item["shape"] == "plant":
-                from .grow import growing
+                from .grow import growing, plant
+                if "season" in item and item["season"]!=mesh.rule[2].get("season"):
+                    _,seed,row = mesh.rule
+                    mesh = plant(row,seed=seed,season=item["season"])
                 mesh = growing(mesh,item.get("age",1))
                 look = materials.get(item.get("material"),Surface("#ffffff"))
                 if "glow" in item: look = replace(look,emission=item["glow"])
@@ -591,6 +595,7 @@ class Shot:
                 item = dict(item, scale=np.multiply(item.get("scale",1),item.get("size",1)))
             instance = scene.add(mesh, look,
                                  **{k: item[k] for k in ("position","rotation","scale","casts_shadow") if k in item})
+            instance.owner = key
             if hasattr(mesh, "smoke"):                                    # it is mostly air, so it neither shades nor shows up solid in a mirror
                 instance.casts_shadow = instance.traced = False
             if item["shape"] == "model":
