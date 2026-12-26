@@ -14,6 +14,7 @@ ROOT = Path(__file__).resolve().parents[2]
 # One line that works for everything a Python shot can call. s is the shot and t the time in seconds.
 EXAMPLES = {
     "camera": "s.camera((0, -5+t, 1.6), (0, 0, 1), 40)",
+    "fly": 's.fly((-8, -9, 3), (6, 3, 2), "hero", via=[(-2, -6, 2)], at=[1.5])',
     "orbit": "s.orbit(6, 30+12*t, 15, (0, 0, 1))",
     "light": "s.light((.6, -.5, .6), 2.4, (1, .9, .78), ambient=.4, horizon=(.8, .6, .5), zenith=(.15, .25, .5), stars=.3)",
     "lamp": 's.lamp((1, -1, 2.4), "#ffb070", 12, aim=(0, 0, 1), spread=50, show=True)',
@@ -87,6 +88,7 @@ ALIKE = {"word": "text title", "words": "text title", "letter": "text", "logo": 
          "fog": "fog air", "haze": "air fog", "beam": "air lamp", "hologram": "clear material", "transparent": "transmission clear glass", "see-through": "transmission clear glass",
          "crowd": "swarm copies", "grass": "swarm move wind", "many": "swarm copies", "instance": "swarm copies", "duplicate": "copies", "clone": "copies", "fence": "copies along", "follow": "tracks", "chase": "follow tracks", "human": "person sculpt", "character": "person sculpt bring",
          "flag": "cloth", "banner": "cloth", "curtain": "cloth", "woman": "person sculpt", "man": "person sculpt", "talk": "speech mouth", "lipsync": "speech mouth", "walk": "motion route move", "fbx": "model", "glb": "model export", "gltf": "model export", "usdz": "export", "usd": "export", "blender": "export model", "unity": "export", "unreal": "export", "godot": "export", "threejs": "export", "iphone": "export usdz",
+         "flight": "fly camera", "drone": "fly camera bank", "avoid": "fly clearance",
          "orbit": "around way", "circle": "around", "keyframe": "tracks", "row": "copies", "grid": "copies", "blocked": "seen hides", "occluded": "seen hides", "hidden": "seen hides", "cutoff": "found framing",
          "spectacles": "glasses", "eyeglasses": "glasses", "wrinkle": "skin age", "blemish": "skin", "freckle": "skin", "smoke": "smoke plume", "chimney": "smoke",
          "music": "soundtrack sound score", "audio": "sound soundtrack", "song": "sound soundtrack", "voice": "speech dialogue", "slow-motion": "speed fps", "slowmo": "speed fps",

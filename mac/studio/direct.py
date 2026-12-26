@@ -68,6 +68,7 @@ class Stage:
         """`focus` keeps something sharp while the rest falls soft: what s.add, s.bring or s.person returned, a name
         such as "hero" or "hero.left_hand", a point, or metres. False keeps everything sharp.
         `roll` leans the camera in degrees, to the right above zero, as in a right turn."""
+        self.flight = None
         if focus is False: focus = None
         self.sharp = focus if isinstance(focus, str) else None
         self.scene.focus_m, self.scene.aperture_mm = None if self.sharp else focus, 0
@@ -89,6 +90,13 @@ class Stage:
             from .focus import opened
             self.scene.aperture_mm = opened(self.view, self.scene.focus_m)
 
+    def fly(self, eye, to, subject, *, via=(), at=None, clearance=None, bank=1, fov=45, focus=None):
+        """Fly from `eye` to the point `to`, keeping a name like "hero.head" or a point in view. Pass through the points in
+        via at steady speed or give their seconds in at. Clearance in metres grows with speed unless set.
+        Bank into turns, or use bank=0 to stay level. The way is found once per cut after build places everything."""
+        self.camera(eye, fov=fov)
+        self.flight = dict(eye=eye, to=to, subject=subject, via=via, at=at, clearance=clearance, bank=bank), focus
+
     def focused(self):
         """Set the lens on a name, once everything stands."""
         if not self.sharp: return
@@ -106,6 +114,7 @@ class Stage:
         raise Problem("s.camera.focus", lacks(*near) if near else f"Nothing here is called {self.sharp}. Give what it looks at a name, as in s.person(name=\"hero\"). There is "+", ".join(dict.fromkeys(k.split(".")[0] for k in self.meshes)))
 
     def orbit(self, radius, azimuth, elevation=15, target=(0, 0, 0), fov=45):
+        self.flight = None
         self.view = Camera.orbit(target, radius, azimuth, elevation, fov)
 
     def light(self, direction=Sun.direction, power=2, color=Sun.color,
@@ -377,7 +386,7 @@ class Script:
         cuts = module.get("CUTS")
         if isinstance(cuts, (list, tuple)) and cuts and all(isinstance(at, (int, float)) for at in cuts):
             self.data["cuts"] = [{"at": float(at), "view": "camera"} for at in sorted(cuts) if 0 < at < self.data["duration"]]
-        self.source, self.grips = self.shader(module), {}
+        self.source, self.grips, self.flights = self.shader(module), {}, {}
 
     @staticmethod
     def shader(module):
@@ -435,6 +444,19 @@ class Script:
         try:
             with redirect_stdout(sys.stderr):
                 self.build(stage, time)
+                if stage.flight:
+                    from .flight import plan
+                    _, lo, hi = self.interval(time)
+                    request, focus = stage.flight
+                    if lo not in self.flights:
+                        def sample(t):
+                            other = Stage(t, self.data["duration"], self.grip)
+                            self.build(other, t)
+                            if not other.flight:
+                                raise ValueError("Call s.fly throughout this cut")
+                            return other.scene, other.meshes, other.flight[0]["subject"]
+                        self.flights[lo] = plan(sample, lo, hi, "s.fly", **request)
+                    stage.camera(**self.flights[lo](time), fov=stage.view.fov, focus=focus)
                 stage.focused()
         except Exception as problem:
             problem.second = round(float(time), 4)           # a shot can be fine at one moment and not at another

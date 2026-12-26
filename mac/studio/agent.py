@@ -35,7 +35,7 @@ REVISION = r"^[a-f0-9]{20}$"
 SECOND = r"^(\d+(\.\d*)?|\.\d+)$"
 TIMED = ("cuts", "speech", "pushes")                # lists of {"at": second}
 LIMIT = 1 << 20
-BUILTINS = ("start","halo","person","arrival","pickup","windwalk","dialogue","keyfall","shallows","glass","reverse","daybreak")
+BUILTINS = ("start","halo","person","arrival","pickup","windwalk","dialogue","keyfall","shallows","glass","reverse","daybreak","flight")
 SECTIONS = {"person":PERSON, "scene":SCENE,
             "camera":SCENE["properties"]["camera"], "light":SCENE["properties"]["light"],
             "lamp":SCENE["properties"]["lamps"]["additionalProperties"],
@@ -389,7 +389,9 @@ def act(action, params, script=None, *, local=False, film=None, backend=None, wa
                 raise Problem("at", "Choose a time within the shot")
             scene, camera = shot.frame(args.get("at", 0))
             w, h = dimensions(shot.data, "draft")
-            return {"triangles": shot.triangles, "framing": framing(shot, scene, camera, w/h),
+            at = args.get("at", 0)
+            flight = shot.flights.get(shot.interval(at)[1])
+            return {**({"flight":flight.inspect(at)} if flight else {}), "triangles": shot.triangles, "framing": framing(shot, scene, camera, w/h),
                     "seen": seen(shot, scene, camera, w/h, args.get("at", 0)), **look(shot, w/h)}
     else:
         source = args.pop("scene")
@@ -420,6 +422,8 @@ def act(action, params, script=None, *, local=False, film=None, backend=None, wa
             return {**info, **told}
         if action == "inspect":
             scene,camera = shot.frame(at)
+            if flight := shot.flights.get(shot.interval(at)[0]):
+                info["flight"] = flight.inspect(at)
             return {**info,"view":shot.interval(at)[0],"focus_m":scene.focus_m,
                     "framing":framing(shot,scene,camera,w/h),
                     "seen":seen(shot,scene,camera,w/h,at), **look(shot,w/h)}

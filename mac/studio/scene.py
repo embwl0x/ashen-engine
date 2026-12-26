@@ -148,6 +148,8 @@ def check_axes(data):
     ends = [axes(pose(data, t)) for t in times]
     for a, b, *pair in zip(times, times[1:], ends, ends[1:]):
         for i, (field, x, y) in enumerate(zip(("camera.eye", "light.direction"), *pair)):
+            if not i and "fly" in data["camera"]:
+                continue
             d = y-x
             if data.get("ease") == "smooth" and field == "camera.eye" and all(k in tracks for k in names[:2]):
                 # Different key times give a cubic relative trajectory. Check
@@ -291,6 +293,14 @@ class Shot:
                           or any(k.endswith(".focus") for k in data.get("tracks",{})))
         words = {path:view["focus"] for path,view in [("camera",data["camera"]),*((f"views.{k}",v) for k,v in data.get("views",{}).items())] if isinstance(view.get("focus"),str)}
         self.soft = bool(words) and not any(k.endswith(".focus") for k in data.get("tracks",{}))      # the lens opens as far as looks right
+        views = {"camera": data["camera"], **data.get("views", {})}
+        self.flights = {}
+        for name, view in views.items():
+            if "fly" in view:
+                from .flight import through
+                self.flights[name] = through(self, name, view)
+        if self.flights:
+            self.data = dict(data, flight_eyes=np.vstack([f.eyes for f in self.flights.values()]))
         if words:
             self.attention = Attention(data)
             scene, camera = self.frame(0)
@@ -336,6 +346,10 @@ class Shot:
         scene.lamps = [glow(**{k:v[k] for k in v if k!="show"}) for v in p.get("lamps",{}).values()]
         view = self.interval(time)[0]
         camera = dict(p["camera"] if view=="camera" else p["views"][view])
+        if camera.pop("fly", None):
+            turn = camera.get("roll", 0)
+            camera.update(self.flights[view](time))
+            camera["roll"] += turn
         focus = camera.pop("focus",None)
         word = focus if isinstance(focus,str) else None
         scene.focus_m = None if word else focus or None      # false keeps everything sharp

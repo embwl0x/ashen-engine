@@ -137,7 +137,8 @@ def lay(data, apart=()):
     from .schema import ID, mapping, thing, validate
     out = dict(data, objects={}, groups={}, layout={}, paths={}, split={}, said={}, tracks={k: v for k, v in tracks.items() if not k.startswith("objects.")})
     views = [data["camera"], *data.get("views", {}).values()]
-    named = [*apart, *(v["focus"] for v in views if isinstance(v.get("focus"), str)),
+    named = [*apart, *(v["fly"]["subject"] for v in views if "subject" in v.get("fly",{})),
+             *(v["focus"] for v in views if isinstance(v.get("focus"), str)),
              *(w for keys in tracks.values() for _, v in keys if isinstance(v, dict) for w in (v.get("around"), v.get("follow")) if isinstance(w, str))]
 
     def track(kind, key, field, said):
