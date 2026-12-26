@@ -299,9 +299,19 @@ DEED = record(dict(GOAL["properties"],**CONTACT,impaired=UNIT,gravity={"type":"n
                    speed={"type":"number","exclusiveMinimum":0},beats=series(record(GOAL["properties"]|CONTACT,"at"),1)))
 PERSON["properties"].update(verbs={"type":"object","additionalProperties":DEED},do=series(either("Try drink from the cup or describe verb",WORD,DEED),1),
                             physique=either("Try athlete or a row from describe body",WORD,PHYSIQUE))
-CHAIN = series(array({"type":"number"},4,4),2)
-SEGMENT = either("Joint centres and radius in metres",CHAIN,record(dict(path=CHAIN,foot={"type":"boolean"},phase=UNIT,kg=METRES,color=HEX,swing=XYZ),"path"))
-RIG = record(dict(like=WORD,color=HEX,segments={"type":"object","additionalProperties":SEGMENT}))
+LENGTH_M = {"type":"number","exclusiveMinimum":0}
+CHAIN = series(array({"type":"number"},4,5),2)
+FUR = either("Try fur or feathers",WORD,record(dict(like=WORD,lie=XYZ,length=LENGTH_M,width=LENGTH_M,vane=LENGTH_M,
+             count={"type":"integer","minimum":1},curl={"type":"number"},spread=LENGTH_M,color=array(UNIT),seed=SEED)))
+PAD = either("Try sole, toes, hoof or claw",WORD,record(dict(like=WORD,toes={"type":"integer","minimum":1},
+             length=LENGTH_M,width=LENGTH_M,nail=LENGTH_M,color=HEX)))
+PACE = either("Try describe gait",WORD,record(dict(like=WORD,duty={"type":"number","minimum":0,"exclusiveMaximum":1},
+              stride=LENGTH_M,offset=UNIT,pair=UNIT,bounce=UNIT,bend=UNIT,wing=UNIT)))
+DEED["properties"]["gait"] = PACE
+SEGMENT = either("Joint centres, radius and optional depth in metres",CHAIN,record(dict(path=CHAIN,
+          foot=either("Try toes or hoof",{"type":"boolean"},PAD),phase=UNIT,kg=LENGTH_M,color=HEX,swing=XYZ,join={"type":"boolean"},level=UNIT,
+          coat=FUR,made=MADE,lag=UNIT,flap=UNIT,eye=HEX)))
+RIG = record(dict(like=WORD,color=HEX,belly=HEX,kg=LENGTH_M,coat=FUR,gait=PACE,made=MADE,segments={"type":"object","additionalProperties":SEGMENT}))
 PERSON["properties"].update(rig=either("Try describe rig dog or give segments",WORD,RIG),who=PERSON["properties"]["physique"],gravity=DEED["properties"]["gravity"])
 SITES = record(dict(rungs=series(XYZ,1),seat=XYZ,opening=XYZ,hinge=XYZ,hold=XYZ,hold_l=XYZ,hold_r=XYZ,kg={"type":"number","minimum":0},radius=METRES,rim=METRES))
 SITES["additionalProperties"] = XYZ

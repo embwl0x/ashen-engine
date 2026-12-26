@@ -357,7 +357,9 @@ def costume(key,style,color):
             tips = hair.positions@(R.T*float(place[3]))+shift.astype("f4")
             if air is not None: tips[:,:2] += free*air
             pos,n = np.vstack((pos,tips)),np.vstack((n,hair.normals@R.T))
-        return Figure(pos,n,ink,t),eyes
+        mesh = Figure(pos,n,ink,t)
+        if np.min(ink[:,5])<-32: mesh.alive = 21
+        return mesh,eyes
     return draw,home
 
 
@@ -369,9 +371,12 @@ def casting(settings,seed,color):
     return key,player(key),*costume(key,json.dumps(style),color)
 
 
-def perform(t,settings,seed,color,pos,heading,props):
+def perform(t,settings,seed,color,pos,heading,props,lens=None,wind=(0,0)):
     """Resolve named places on the original mesh, in its own units, before moving anything."""
     verbs = VERBS|{k:read(v) for k,v in settings.get("verbs",{}).items()}
+    if "rig" in settings:
+        from .body import PACES
+        verbs = {k:dict(approach=1,gait=k) for k in PACES}|verbs
     notice = {}
     rows = [read(w,verbs,notice) for w in settings.get("do",["wait"])]
     # A named contact follows the prop's own axes, even when the shot moves it.
@@ -397,7 +402,7 @@ def perform(t,settings,seed,color,pos,heading,props):
     if "rig" in settings:
         from .body import creature
         spec = settings["rig"]
-        mesh = creature(json.dumps(dict(like=spec) if isinstance(spec,str) else spec),rows,t,pos,heading,color,settings.get("gravity",9.81))
+        mesh = creature(json.dumps(dict(like=spec) if isinstance(spec,str) else spec),rows,t,pos,heading,color,settings.get("gravity",9.81),lens,wind)
         if notice: mesh.deed["read_as"] = notice
         return mesh
     key,b,dress,home = casting(settings,seed,color)

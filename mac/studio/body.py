@@ -902,85 +902,289 @@ def walkers(people):
 
 
 # A stroke is a chain of joint centres and radii. A foot ends in a planted pad.
-RIGS = {"dog":dict(color="#9b4920",segments=dict(
-    trunk=[[0,.3,.44,.01],[0,.2,.43,.128],[0,0,.45,.115],[0,-.18,.43,.152],[0,-.29,.45,.02]],
-    neck=[[0,-.15,.42,.132],[0,-.255,.53,.104],[0,-.36,.6,.091]],
-    head=[[0,-.265,.6,.015],[0,-.37,.624,.107],[0,-.46,.59,.072],[0,-.55,.57,.039]],
-    bib=dict(color="#eac79d",path=[[0,-.278,.34,.023],[0,-.276,.424,.062],[0,-.322,.515,.042]]),
-    blaze=dict(color="#efc790",path=[[0,-.439,.687,.018],[0,-.466,.646,.016],[0,-.51,.592,.043]]),
-    muzzle=dict(color="#efc790",path=[[0,-.412,.55,.056],[0,-.51,.55,.049],[0,-.556,.555,.027]]),
-    nose=dict(color="#211b19",path=[[0,-.53,.58,.031],[0,-.56,.58,.03]]),
-    tail=dict(swing=[13,0,27],path=[[0,.21,.46,.04],[0,.38,.54,.037],[0,.45,.65,.026],[0,.43,.72,.004]])))}
-for suffix,d in SIDE:
-    RIGS["dog"]["segments"].update({
-        "eye"+suffix:dict(color="#1a1511",path=[[d*.065,-.447,.636,.017],[d*.065,-.459,.638,.014]]),
-        "brow"+suffix:dict(color="#e6a36c",path=[[d*.051,-.449,.662,.009],[d*.076,-.431,.656,.009]]),
-        "ear"+suffix:dict(swing=[8,5,2],color="#4a261c",path=[[d*.057,-.335,.679,.038],[d*.094,-.32,.632,.06],[d*.114,-.293,.515,.014]]),
-        "fore"+suffix:dict(foot=True,path=[[d*.082,-.175,.431,.071],[d*.09,-.094,.249,.039],[d*.09,-.218,.032,.032]]),
-        "hind"+suffix:dict(foot=True,path=[[d*.078,.19,.435,.079],[d*.09,.063,.25,.055],[d*.09,.214,.033,.033]])})
+# A fifth measure is depth across the bone. Make bilateral rows explicit for describe.
+def pair(name,path,**fields):
+    return {name+k:dict(fields,path=[[s*x,*p] for x,*p in path]) for k,s in SIDE}
 
 
-@lru_cache(maxsize=32)
+RIGS = dict(
+    dog=dict(color="#a35c32",kg=24,belly="#dfac72",coat=dict(like="fur",length=2.3),segments=dict(
+        trunk=[[0,.331,.431,.021],[0,.284,.446,.096,.118],[0,.19,.45,.114,.142],[0,.078,.465,.093,.113],
+               [0,-.05,.432,.123,.152],[0,-.167,.424,.131,.18],[0,-.242,.432,.106,.151],[0,-.299,.465,.034,.08]],
+        neck=[[0,-.172,.428,.122,.16],[0,-.262,.512,.108,.134],[0,-.315,.589,.086,.101],[0,-.37,.645,.072]],
+        head=dict(level=1,path=[[0,-.285,.646,.036],[0,-.364,.655,.082,.088],[0,-.424,.637,.075,.077],
+             [0,-.464,.616,.054,.051],[0,-.526,.599,.043,.038],[0,-.558,.601,.033,.029]]),
+        muzzle=dict(color="#b87c4c",path=[[0,-.42,.588,.061,.036],[0,-.49,.575,.043,.022],[0,-.55,.574,.031,.018]]),
+        lip=dict(color="#371e19",path=[[0,-.43,.589,.056,.003],[0,-.51,.58,.046,.005],[0,-.556,.581,.029,.002]]),
+        nose=dict(color="#231b1c",path=[[0,-.534,.615,.035,.018],[0,-.56,.615,.037,.024],[0,-.576,.618,.024,.014]]),
+        tail=dict(swing=[12,0,33],lag=.23,path=[[0,.258,.5,.037],[0,.38,.487,.036],[0,.51,.467,.029],[0,.603,.49,.021],[0,.685,.548,.004]]),
+        **pair("eye",[[.04,-.421,.663,.019],[.066,-.46,.666,.017]],eye="#895326"),
+        **pair("brow",[[.04,-.457,.683,.006],[.065,-.434,.689,.007]],color="#985524"),
+        **pair("ear",[[.049,-.349,.692,.037,.02],[.085,-.356,.707,.034,.017],[.106,-.363,.662,.016,.045],[.109,-.381,.583,.005,.012]],color="#502d1d",swing=[11,4,3],lag=.12),
+        **pair("fore",[[.078,-.196,.465,.064,.109],[.093,-.136,.291,.044,.064],[.09,-.201,.087,.022,.026],[.09,-.217,.027,.022]],foot="toes"),
+        **pair("hind",[[.074,.222,.458,.078,.114],[.094,.121,.276,.06,.074],[.094,.262,.122,.025,.031],[.091,.221,.027,.022]],foot="toes"))),
+    horse=dict(color="#753724",kg=485,coat=dict(length=.8),segments=dict(
+        trunk=[[0,.96,1.24,.08],[0,.842,1.25,.28,.31],[0,.608,1.26,.334,.354],[0,.31,1.21,.304,.331],
+               [0,.002,1.17,.35,.39],[0,-.38,1.17,.355,.44],[0,-.63,1.17,.292,.397],[0,-.82,1.18,.155,.258]],
+        neck=[[0,-.476,1.23,.26,.37],[0,-.735,1.391,.192,.345],[0,-.977,1.656,.147,.244],[0,-1.227,1.839,.113,.153]],
+        mane=dict(path=[[0,-.48,1.597,.05],[0,-.726,1.749,.079],[0,-1.07,1.955,.055],[0,-1.3,1.966,.042]],color="#22191a",coat=dict(length=21,lie=[1,.1,-1])),
+        head=dict(level=1,path=[[0,-1.102,1.877,.077],[0,-1.263,1.805,.147,.19],[0,-1.39,1.706,.124,.167],[0,-1.518,1.547,.095,.11],[0,-1.615,1.442,.103,.104],[0,-1.674,1.379,.065,.057]]),
+        tail=dict(path=[[0,.85,1.37,.069],[0,1.04,1.2,.082],[0,1.124,.83,.079],[0,1.17,.394,.039]],color="#281b19",coat=dict(length=26,lie=[0,.1,-1]),swing=[8,15,4],lag=.31),
+        **pair("ear",[[.069,-1.21,1.94,.04],[.098,-1.213,2.023,.044],[.117,-1.248,2.119,.006]]),
+        **pair("eye",[[.113,-1.364,1.827,.034],[.141,-1.378,1.829,.021]],eye="#53341e"),
+        **pair("nose",[[.068,-1.626,1.489,.026],[.079,-1.657,1.483,.018]],color="#271918"),
+        **pair("fore",[[.174,-.618,1.25,.155,.25],[.192,-.516,.85,.082,.116],[.17,-.598,.447,.048,.061],[.166,-.621,.078,.045]],foot="hoof"),
+        **pair("hind",[[.175,.645,1.27,.183,.3],[.185,.447,.85,.113,.158],[.192,.757,.49,.052,.069],[.176,.672,.085,.049]],foot="hoof"))),
+    heron=dict(color="#87929c",kg=2.4,coat=dict(like="feathers",vane=1.1,width=.28),segments=dict(
+        trunk=[[0,.36,.487,.018],[0,.1,.566,.104,.116],[0,-.126,.609,.121,.143],[0,-.25,.657,.069]],
+        neck=dict(color="#e1ded2",path=[[0,-.188,.611,.093],[0,-.311,.702,.063],[0,-.295,.807,.037],[0,-.214,.941,.034],[0,-.235,1.038,.033],[0,-.314,1.066,.038]]),
+        head=dict(level=1,color="#dfded7",path=[[0,-.219,1.052,.033],[0,-.306,1.067,.05,.055],[0,-.407,1.063,.025]]),
+        beak=dict(color="#d68829",path=[[0,-.368,1.061,.023,.026],[0,-.435,1.06,.018,.019],[0,-.622,1.053,.001]]),
+        **pair("eye",[[.033,-.35,1.081,.013],[.046,-.353,1.081,.009]],eye="#f7c83d"),
+        **pair("crest",[[.039,-.344,1.093,.01],[.036,-.275,1.1,.022],[.015,-.103,1.057,.002]],color="#242936"),
+        **pair("wing",[[.055,-.178,.653,.058],[.092,.013,.612,.051,.113],[.081,.246,.543,.031,.076],[.041,.406,.502,.004]],coat=dict(like="feathers",vane=2,width=.31),swing=[0,0,4],flap=1),
+        **pair("leg",[[.049,.013,.576,.031],[.054,-.053,.4,.014],[.046,.102,.269,.012],[.05,-.039,.012,.011]],foot="claw",color="#65513c"))),
+    lizard=dict(color="#6c8b3a",kg=.34,belly="#c6c16c",made=dict(like="scales",across=.065),segments=dict(
+        trunk=[[0,.184,.071,.03],[0,.119,.068,.069,.052],[0,-.026,.064,.082,.057],[0,-.146,.069,.063,.052],[0,-.21,.09,.051]],
+        head=dict(level=.65,path=[[0,-.164,.093,.046],[0,-.24,.122,.071,.057],[0,-.296,.123,.053,.042],[0,-.366,.119,.023,.017]]),
+        tail=dict(path=[[0,.108,.071,.05],[0,.215,.058,.041],[.04,.367,.035,.029],[.13,.56,.019,.016],[.09,.81,.008,.004]],swing=[0,0,18],lag=.38),
+        **pair("eye",[[.05,-.279,.14,.022],[.065,-.284,.145,.015]],eye="#d99819"),
+        **pair("fore",[[.049,-.129,.07,.02],[.121,-.064,.051,.015],[.155,-.158,.013,.012]],foot="claw"),
+        **pair("hind",[[.056,.114,.069,.029],[.142,.046,.058,.022],[.152,.163,.026,.014],[.177,.132,.012,.011]],foot="claw"))),
+    beetle=dict(color="#213931",kg=.036,made=dict(like="copper",across=.06,metal=.61,color="#35735d",contrast=.4),segments=dict(
+        trunk=[[0,.181,.067,.01],[0,.148,.073,.065,.06],[0,.053,.083,.096,.077],[0,-.05,.091,.079,.06]],
+        chest=[[0,-.026,.083,.07,.061],[0,-.073,.086,.077,.064],[0,-.127,.079,.057,.049]],
+        head=[[0,-.093,.065,.05],[0,-.155,.076,.059,.041],[0,-.194,.076,.037,.025]],
+        **pair("jaw",[[.031,-.156,.066,.019],[.046,-.211,.078,.014],[.013,-.25,.084,.002]],color="#181719"),
+        **pair("eye",[[.044,-.158,.085,.016],[.063,-.166,.089,.014]],eye="#512e1c"),
+        **pair("feel",[[.044,-.184,.087,.007],[.086,-.205,.15,.004],[.111,-.277,.18,.007]],swing=[20,0,9]),
+        **pair("fore",[[.048,-.089,.067,.014],[.104,-.156,.092,.009],[.148,-.19,.008,.006]],foot="claw"),
+        **pair("middle",[[.054,.003,.068,.015],[.143,-.009,.106,.01],[.196,.004,.008,.006]],foot="claw"),
+        **pair("hind",[[.052,.075,.063,.014],[.112,.128,.105,.011],[.157,.199,.008,.006]],foot="claw"))),
+    whale=dict(color="#334756",kg=7500,belly="#999ea5",made=dict(like="leather",across=1.1,wet=.29,color="#59717e",contrast=.41),segments=dict(
+        trunk=[[0,3.5,1.7,.127],[0,2.77,1.5,.202,.35],[0,1.67,1.39,.41,.562],[0,.35,1.46,.771,.792],[0,-.95,1.53,.868,.889],[0,-2.14,1.53,.757,.773],[0,-2.94,1.46,.5,.55],[0,-3.44,1.41,.154,.18]],
+        chin=dict(color="#657385",join=True,path=[[0,-.8,1.21,.633,.516],[0,-2.18,1.201,.662,.5],[0,-3.125,1.214,.45,.241],[0,-3.49,1.34,.158,.063]]),
+        fin=[[0,.53,2.031,.114,.367],[0,.772,2.254,.09,.24],[0,1.113,2.559,.012]],
+        **pair("eye",[[.714,-2.028,1.48,.088],[.79,-2.044,1.49,.048]],eye="#583929"),
+        **pair("wing",[[.59,-1.41,1.28,.25,.368],[1.15,-.94,.892,.156,.287],[1.775,.154,.538,.024,.078]],swing=[9,9,0],lag=.12),
+        **pair("fluke",[[.001,3.213,1.65,.46,.133],[.618,3.38,1.67,.415,.133],[1.481,3.997,1.81,.037,.013]],swing=[18,0,0],lag=.26))))
+
+
+PADS = dict(sole=dict(toes=1,length=2,width=1.12),toes=dict(toes=4,length=2.25,width=1.45,nail=.33),
+            hoof=dict(toes=1,length=1.56,width=1.65,color="#292321"),claw=dict(toes=3,length=5,width=2.7,nail=1.6))
+PACES = dict(walk=dict(duty=.63,stride=1.14,offset=.23,bounce=.026),
+             trot=dict(duty=.48,stride=1.62,offset=.5,bounce=.057),
+             gallop=dict(duty=.32,stride=2.26,offset=.55,pair=.16,bounce=.091),
+             hop=dict(duty=.31,stride=.98,offset=.1,pair=0,bounce=.27),
+             crawl=dict(duty=.76,stride=.86,offset=.5,bounce=.012,bend=.21),
+             fly=dict(duty=0,stride=2.2,bounce=.13,wing=1),
+             swim=dict(duty=0,stride=1.65,bounce=.046,bend=.12))
+
+
+def pattern(row,names):
+    row = dict(like=row) if isinstance(row,str) else row
+    name = row.get("like")
+    if name and name not in names: raise ValueError("Try "+", ".join(names)+" or give fields instead of like")
+    return names.get(name,{})|row
+
+
+@lru_cache(maxsize=24)
 def jointed(text):
-    """Give segments by name as [x,y,z,radius] rows in metres or a path with kg, color, swing or foot.
-    A foot has a root, a knee and a pad. Phase is a share of one stride. See describe rig dog."""
+    """Give segments by name with [x,y,z,radius,depth] along each bone in metres. Depth defaults to radius.
+    Give a leg foot="toes" or dict(toes=5,width=2), the head level=1, an ear swing=[10,0,0], lag=.15.
+    Coat takes fur, feathers or a row with length in cm. Try describe rig dog or describe gait."""
     spec = json.loads(text)
-    name = spec.get("like")
-    if name and name not in RIGS: raise ValueError("Try describe rig dog or write segments")
-    base = RIGS.get(name,{})
+    base = pattern(spec,RIGS)
+    rows = RIGS.get(spec.get("like"),{}).get("segments",{})
     parts = {}
-    for key,value in (base.get("segments",{})|spec.get("segments",{})).items():
+    for k,value in (rows|base.get("segments",{})).items():
         row = dict(path=value) if isinstance(value,list) else value
-        p = np.array(row["path"],float)
-        if np.any(p[:,3]<=0): raise ValueError(f"Give {key} positive radii in metres, such as .03")
-        if row.get("foot") and len(p)!=3: raise ValueError(f"Give {key} a hip, knee and foot for a hinged leg")
-        length = np.linalg.norm(np.diff(p[:,:3],axis=0),axis=1)
-        if length.min()<=0: raise ValueError(f"Separate the joints of {key} along its path")
-        mass = row.get("kg",np.pi*1000*(length*((p[1:,3]+p[:-1,3])*.5)**2).sum())
-        parts[key] = dict(row,p=p[:,:3],r=p[:,3],kg=mass,length=length)
+        if isinstance(rows.get(k),dict): row = rows[k]|row
+        if "path" not in row: raise ValueError(f"Give {k} a path such as [[0,0,.4,.12],[0,-.3,.5,.08]]")
+        raw = np.array([v+[v[-1]] if len(v)==4 else v for v in row["path"]],float)
+        p,r = raw[:,:3],raw[:,3:]
+        length = np.linalg.norm(np.diff(p,axis=0),axis=1)
+        if length.min()<=0 or r.min()<=0: raise ValueError(f"Separate the joints of {k} and give positive radii such as .03")
+        kg = row.get("kg",np.pi*1000*(length*(r[:-1]*r[1:]).mean(1)).sum())
+        if kg<=0: raise ValueError(f"Give {k} positive kg or leave it out for weight by volume")
+        parts[k] = dict(row,p=p,r=r,kg=kg,length=length)
     if not parts: raise ValueError("Give segments with paths, as in describe rig dog")
     centre = np.average([r["p"].mean(0) for r in parts.values()],axis=0,weights=[r["kg"] for r in parts.values()])
     feet = {k:r for k,r in parts.items() if r.get("foot")}
     for i,r in enumerate(sorted(feet.values(),key=lambda r:r["p"][0,1])):
-        r.setdefault("phase",(.5*((i+i//2)%2)+.08*(i//2))%1)
-    height = max((r["length"].sum() for r in feet.values()),default=np.ptp(np.vstack([r["p"] for r in parts.values()])[:,2]))
-    return parts,feet,centre,max(.001,height),spec.get("color",base.get("color"))
+        r["order"] = i
+    h = max((r["length"].sum() for r in feet.values()),default=np.ptp(np.vstack([r["p"] for r in parts.values()]),axis=0).max()*.45)
+    return base,parts,feet,centre,h
 
 
-@lru_cache(maxsize=64)
-def gait(text,travel,seconds,g):
-    from .locomotion import balance
-    from scipy.interpolate import CubicSpline
-    parts,feet,centre,h,_ = jointed(text)
-    cycles = max(1,round(1.3*abs(travel)/h)) if feet else 1
-    n = 16*cycles+1
-    t = np.linspace(0,1,n)
-    stride = travel/(cycles+1)
-    duty = np.clip(.8-.19*abs(travel)/seconds/np.sqrt(g*h),.44,.73)
-    def steps(u):
-        # Between swings the pad is stationary in world space, including the first and last half strides.
-        for k,r in feet.items():
-            a,v = np.divmod(u*(cycles+1)-duty*r["phase"],1)
-            x = np.clip(v/(1-duty),0,1)
-            lift = np.sin(np.pi*x)**2 if 0<=a<=cycles and travel else 0
-            left = max(0,a+duty*r["phase"]-.5*duty) if a>0 else 0
-            right = (a+1+duty*r["phase"]-.5*duty if a>=0 else 0) if a<cycles else cycles+1
-            y = (left+x*x*(3-2*x)*(right-left))*stride
-            yield k,r["p"][-1]+[0,u*travel-y,.18*abs(stride)*lift],lift
-    support = np.zeros((n,2))
-    for i,u in enumerate(t):
-        soles = [p[:2] for _,p,lift in steps(u) if lift<.001]
-        if soles:
-            support[i] = np.clip(centre[:2],np.min(soles,0),np.max(soles,0))-centre[:2]
-    xy,bend = balance(seconds/(n-1),g,[centre[2]],.32,0*support,support,0*support,1,np.ones(n))
-    return steps,CubicSpline(t,np.column_stack((xy,bend))*np.sin(np.pi*np.clip(t*cycles,0,.5))[:,None]*
-                             np.sin(np.pi*np.clip((1-t)*cycles,0,.5))[:,None]),cycles
+def mantle(rows,step):
+    # One skin over overlapping muscles. Sample small ellipsoids only inside their own boxes.
+    from scipy.ndimage import gaussian_filter,map_coordinates
+    from .cloth import surface_nets
+    from .sculpt import profile
+    lines = []
+    for row in rows:
+        p,r = row["p"],row["r"]
+        count = max(3,int(row["length"].max()/step))
+        line = profile(np.c_[p,r],count).T
+        tangent = norm(np.gradient(line[:,:3],axis=0))
+        side = norm(np.cross(tangent,[1,.01,.01]))
+        across = np.cross(side,tangent)
+        axes = np.stack((across,side,tangent),2)
+        radii = np.column_stack((line[:,3:],np.maximum(step*1.3,.7*line[:,3:].min(1))))
+        lines.append((line[:,:3],axes,radii))
+    low = np.min([(p-r.max(1)[:,None]).min(0) for p,_,r in lines],0)-3*step
+    high = np.max([(p+r.max(1)[:,None]).max(0) for p,_,r in lines],0)+3*step
+    size = np.ceil((high-low)/step).astype(int)+1
+    field = np.full(size,step*2,"f4")
+    for points,axes,radii in lines:
+        for c,R,r in zip(points,axes,radii):
+            radius = np.linalg.norm(R*r,axis=1)+2*step
+            a,b = np.floor((c-radius-low)/step).astype(int),np.ceil((c+radius-low)/step).astype(int)
+            grid = np.ogrid[tuple(map(slice,a,b))]
+            x,y,z = [g*step+d for g,d in zip(grid,low-c)]
+            d = sum(((x*u+y*v+z*w)/h)**2 for (u,v,w),h in zip(R.T,r))
+            area = field[tuple(map(slice,a,b))]
+            np.minimum(area,(np.sqrt(d)-1)*r.min(),out=area)
+    field = gaussian_filter(field,.83)
+    def sample(q): return map_coordinates(field,((q-low)/step).T,order=1,mode="nearest")
+    p,quads = surface_nets(sample,low,high,step)
+    t = quads[:,[0,1,2,0,2,3]].reshape(-1,3)
+    return p,normals(p,t),t.ravel().astype("u4")
 
 
-def creature(text,rows,t,origin,heading,color,gravity):
+@lru_cache(maxsize=16)
+def hide(text,color,detail):
+    """Cut once along the bones. A root and all its fibres share the same skin weights."""
+    from .sculpt import Sculpt,pigment,profile,FABRIC,LEATHER,EYE
+    from .hair import COATS,fur
+    from .head import kit
+    from .matter import recipe
+    base,parts,feet,centre,h = jointed(text)
+    f,links = Sculpt(),[]
+    first = 0
+    joined = []
+    for k,row in parts.items():
+        p,r = row["p"],row["r"]
+        n = len(p)
+        ink = pigment(row.get("color",base.get("color",color)))
+        made = row.get("made",base.get("made"))
+        kind = -32-recipe(made) if made else FABRIC
+        if "eye" in row:
+            # The same corneal pole, triangles and iris coordinates as a portrait.
+            b,_,tri,_ = kit()
+            faces = tri[(tri.min(1)>=21451)&(tri.max(1)<23021)]
+            ids,t = np.unique(faces,return_inverse=True)
+            way = norm(p[-1]-p[0])
+            axes = frame(way,[1,0,0])@rotate(-90)
+            points = b[ids]-b[21451]
+            normal = norm(points-[0,1.21,0])
+            v = p[-1]+points@axes.T*r[-1,0]/1.35
+            attr = np.column_stack((np.tile(pigment(row["eye"]),(len(ids),1)),points[:,[0,2]]/1.58,np.full(len(ids),EYE)))
+            f.parts.append((v,normal@axes.T,attr.astype("f4"),t.ravel().astype("u4")))
+            links.append(np.full(len(ids),first))
+            first += n
+            continue
+        # Round off both ends without a separate ball at any joint.
+        axis = norm(np.diff(p,axis=0))
+        cap = np.array([p[0]-axis[0]*r[0].min()*.63,p[-1]+axis[-1]*r[-1].min()*.63])
+        table = np.c_[np.vstack((cap[0],p,cap[1])),np.vstack((r[0]*.013,r,r[-1]*.013))]
+        m = 3+detail
+        line = profile(table,m).T
+        a = np.clip(np.arange(len(line))/m-1,0,n-1)
+        guide = np.eye(3)[np.argmax(np.min(1-abs(axis),axis=0)+[.23,0,0])]
+        f.tube(line[:,:3],line[:,3:],ink,kind,10+6*detail,guide=guide)
+        v,no,s,t = f.parts[-1]
+        link = np.repeat(a,len(v)//len(a))
+        # The back takes the darker guard hairs, the belly the softer undercoat.
+        s[:,:3] *= (.94-.26*no[:,2:3]+.085*np.cos((v[:,1:2]*2+v[:,2:])*17/h))
+        if "belly" in base and "color" not in row:
+            s[:,:3] += (pigment(base["belly"])-s[:,:3])*np.clip(-2.4*no[:,2:3]-.59,0,1)
+        s[:,3:5] *= 1000
+        links.append(first+link)
+        if row.get("join","color" not in row and not row.get("flap") and not row.get("swing") and r.min()>.034*h):
+            joined.append((row,len(f.parts)-1))
+        coat = row.get("coat",base.get("coat") if "color" not in row and "eye" not in row else None)
+        if coat:
+            q = pattern(coat,COATS)
+            opts = {k:v for k,v in q.items() if k not in ("grow","on","like")}
+            opts.setdefault("lie",[0,.21,-1] if k in feet else [0,1,-.36])
+            width = max(.015,h*.23/detail)
+            opts.setdefault("width",width)
+            opts.setdefault("count",max(2,int(2400*detail**1.35*np.sum(row["length"]*r[:-1].mean(1))/h**2)))
+            wool = fur(None,(v*100,no,s,t),k,**opts)
+            wool.surface[:,5] = -3
+            at = cKDTree(v).query(wool.positions[::14])[1]
+            outward = np.repeat(no[at],14,0)
+            wool.surface[:,3:5] = wool.positions[:,[0,2]]*1000
+            wool.surface[:,:3] *= 1.28
+            f.parts.append((wool.positions,norm(outward+.16*wool.normals),wool.surface,wool.corners))
+            links.append(first+np.repeat(link[at],14))
+        if k in feet:
+            foot = pattern("sole" if row["foot"] is True else row["foot"],PADS)
+            toes = foot.get("toes",3)
+            end = p[-1]
+            z = min(r[-1,0]*1.45,max(.001,end[2]))
+            span = r[-1,0]*foot.get("width",1.35)
+            length = r[-1,0]*foot.get("length",2)
+            dye = pigment(foot["color"]) if "color" in foot else ink*.4
+            for i in range(toes):
+                x = (2*i+1-toes)/toes
+                d = length*(1-.23*abs(x))
+                tip = end+[x*span,-d,-.4*z]
+                f.tube([end+[0,.45*z,0],end+[x*span*.57,-.49*d,-.16*z],tip,tip+[0,-.41*z,0]],
+                       [[span*.54,z*.9],[1.17*span/toes,z*.84],[span/toes,.56*z],[.001,.001]],dye,LEATHER,12)
+                links.append(np.full(len(f.parts[-1][0]),first+n-1))
+                if nail:=foot.get("nail"):
+                    f.tube([tip,tip+[x*z,-z*nail,-.46*z]],[.21*z,.024*z],dye*.16,LEATHER,8)
+                    links.append(np.full(len(f.parts[-1][0]),first+n-1))
+        first += n
+    smooth = None
+    if len(joined)>1:
+        rows,ids = zip(*joined)
+        step = max(h,np.ptp(np.vstack([q["p"] for q in rows]),axis=0).max()*.45)/(33+detail*10)
+        p,no,t = mantle(rows,step)
+        v,_,s,_ = zip(*(f.parts[i] for i in ids))
+        tree = cKDTree(np.vstack(v))
+        d,i = tree.query(p,8)
+        w = np.exp(-d/step)
+        w /= w.sum(1,keepdims=True)
+        dye = np.vstack(s)[i[:,0]].copy()
+        dye[:,:3] = (np.vstack(s)[i,:3]*w[:,:,None]).sum(1)
+        dye[:,3:5] = np.c_[p[:,1]+.61*p[:,0],p[:,2]-.36*p[:,0]]*1000
+        smooth = np.concatenate([links[i] for i in ids])[i],w
+        f.parts = [part for j,part in enumerate(f.parts) if j not in ids]+[(p,no,dye,t)]
+        links = [link for j,link in enumerate(links) if j not in ids]
+    v,no,s,t = f.shared()
+    link = np.concatenate(links) if links else np.empty(0)
+    # Pre-multiply rest offsets and normals. Each pose only supplies a small row of joint transforms.
+    bind = np.column_stack((v,np.ones(len(v)),no)).astype("f4")
+    rows = np.arange(len(link))
+    def weights(x):
+        return csr_matrix((np.ones(len(link),"f4"),(rows,x.astype(int))),shape=(len(link),first))
+    a = (link%1).astype("f4")
+    w = weights(np.floor(link)).multiply((1-a)[:,None])+weights(np.ceil(link)).multiply(a[:,None])
+    if smooth:
+        from scipy.sparse import vstack
+        link,a = smooth
+        rows = np.repeat(np.arange(len(link)),link.shape[1])
+        frac = link%1
+        mix = csr_matrix(((a*(1-frac)).ravel(),(rows,np.floor(link).astype(int).ravel())),shape=(len(link),first))
+        mix += csr_matrix(((a*frac).ravel(),(rows,np.ceil(link).astype(int).ravel())),shape=mix.shape)
+        w = vstack((w,mix.astype("f4")),format="csr")
+    w.eliminate_zeros()
+    def apply(p):
+        return csr_matrix(((w.data[:,None]*np.repeat(p,np.diff(w.indptr),0)).ravel(),
+                           (w.indices[:,None]*p.shape[1]+np.arange(p.shape[1])).ravel(),w.indptr*p.shape[1]),
+                          shape=(len(v),first*p.shape[1]))
+    s.flags.writeable = t.flags.writeable = False
+    return apply(bind[:,:4]),apply(bind[:,4:]),s,t
+
+
+def creature(text,rows,t,origin,heading,color,gravity,lens=None,wind=(0,0)):
     from .person import hinge
-    from .sculpt import Sculpt, Figure, FABRIC, profile, pigment
-    parts,feet,centre,h,dye = jointed(text)
+    from .sculpt import Figure
+    base,parts,feet,centre,h = jointed(text)
     start = 0
     world = rotate(z=heading)
     for row in rows:
@@ -995,37 +1199,96 @@ def creature(text,rows,t,origin,heading,color,gravity):
         origin = origin-world[:,1]*travel
         start = end
     u = np.clip((t-start)/(end-start),0,1)
-    steps,curve,count = gait(text,travel,end-start,g)
-    x,y,a,b = curve(u)
+    kg = base.get("kg",sum(r["kg"] for r in parts.values()))
+    speed = abs(travel)/(end-start)/np.sqrt(g*h)
+    # Change from four beats to diagonal pairs to a gathered stride as ground speed rises.
+    gait = pattern(row.get("gait",base.get("gait","swim" if not feet else "gallop" if speed>1.32 else "trot" if speed>.68 else "walk")),PACES)
+    duty = gait.get("duty",.63)
+    if duty>=1 or kg<=0 or gait.get("stride",1)<=0: raise ValueError("Use duty below one and positive kg and stride, for example .6, 15 and 1.2")
+    count = max(1,round(abs(travel)/(h*gait.get("stride",1.12))*(kg/(160*h**3))**.055))
     phase = 2*np.pi*u*count
-    offset = np.array([x,y,.008*h*np.sin(2*t)+.035*abs(travel)/count*np.sin(2*phase)])
-    A = rotate(*np.degrees(np.arctan(np.array([-b,a])/(2.7*h))))
     samples = goals(row.get("beats",row),u*row.get("beats",[dict(at=1)])[-1]["at"])
-    pads = {k:p for k,p,_ in steps(u)}
-    for k,pad in pads.items():
-        leg = feet[k]
-        d = A@(leg["p"][0]-centre)+centre+offset-pad
-        offset[2] -= max(0,d[2]-np.sqrt(max(0,(.995*leg["length"].sum())**2-d[:2]@d[:2])))
-    f,joints = Sculpt(),{}
     origin = np.asarray(origin)-world[:,1]*travel*u
+    pads,planted = {},[]
+    for k,r in feet.items():
+        i = r["order"]
+        shift = r.get("phase",(gait.get("pair",.5)*(i%2)+i//2*gait.get("offset",.23))%1)
+        a,v = divmod(u*count-shift,1)
+        x = np.clip((v-duty)/(1-duty),0,1)
+        pad = r["p"][-1].copy()
+        if duty and travel:
+            # Clamp the first and final prints, not the swinging foot.
+            y = a+shift+.5*duty
+            left,right = np.clip([y,y+1],0,count)
+            pad[1] += travel*(u-(left+(right-left)*x*x*(3-2*x))/count)
+            pad[2] += min(.22*h,.15*abs(travel)/count)*np.sin(np.pi*x)**2*np.clip((right-left)*2,0,1)
+        pads[k] = pad
+        if duty and (not travel or v<=duty): planted.append(k)
+    active = np.sin(np.pi*np.clip(min(u,1-u)*count*2,0,.5)) if travel else 0
+    beat = phase*(1 if gait.get("pair",.5)<.4 else 2)
+    lift = h*(.005*np.sin(2*t)+active*gait.get("bounce",.03)*(.27-np.cos(beat)))
+    sway = .034*h*active*np.sin(phase)
+    bend = gait.get("bend",.04)*active
+    def spine(p,level):
+        wave = phase-(p[...,1]-centre[1])/h
+        up = lift*(1-.84*level)+h*bend*(1-level)*np.sin(wave)*(.16 if duty else 1)
+        return p+np.stack((sway+h*bend*np.cos(wave),.012*h*active*np.cos(wave),up),-1)
+    steady = [r for r in parts.values() if r.get("level")]
+    air = world[:2,:2].T@wind+[0,travel/(end-start)]
+    joints,posed = {},[]
     for k,r in parts.items():
-        ink = pigment(r.get("color",dye or color))
-        rest,radius = r["p"],r["r"]
-        R = rotate(*(np.asarray(r.get("swing",[0,0,0]))*np.sin(phase+2*t)))
-        p = (rest-rest[0])@R.T+rest[0]
-        p = (p-centre)@A.T+centre+offset
-        if k in feet or any(k in beat.get("contacts",{}) for _,beat in samples):
+        rest = r["p"]
+        motion = np.sin(phase-6.28*r.get("lag",0))*active+.16*np.sin(3*t+rest[0,1]/h)
+        angles = np.asarray(r.get("swing",[0,0,0]),float)*motion
+        angles[1] += r.get("flap",0)*gait.get("wing",0)*np.sign(rest[0,0])*64*motion
+        angles[:2] += r.get("lag",0)*air[::-1]*2
+        p = spine(rest,r.get("level",0))
+        if steady and not k in feet:
+            # Nearby features ride the same head, even as the neck bends.
+            anchor = min(steady,key=lambda q:np.linalg.norm(q["p"]-rest.mean(0),axis=1).min())
+            distance = np.linalg.norm(anchor["p"]-rest.mean(0),axis=1).min()
+            share = np.clip((anchor["r"].max()*2.65-distance)/(.14*h),0,1)
+            mid = anchor["p"].mean(0)
+            p += share*(rest+spine(mid,anchor["level"])-mid-p)
+        p = (p-p[0])@rotate(*angles).T+p[0]
+        if (k in feet and duty) or any(k in beat.get("contacts",{}) for _,beat in samples):
             target = pads.get(k,p[-1])
             p[-1] = sum(w*(world.T@(beat["contacts"][k]-origin) if k in beat.get("contacts",{}) else target) for w,beat in samples)
-            if len(p)==3: p[1] = hinge(p[0],p[2],rest[1]-.5*(rest[0]+rest[2]),*r["length"])
+            if len(p)>=3:
+                # Fold the long heel back over the toes, then close the knee in its own bend plane.
+                distal = rest[2:]-rest[-1]
+                roll = 35*(p[-1,1]-rest[-1,1])/h
+                p[2:] = p[-1]+distal@rotate(roll).T
+                a,b = r["length"][:2]
+                d = p[2]-p[0]
+                p[0] += norm(d)*max(0,np.linalg.norm(d)-.997*(a+b))
+                p[1] = hinge(p[0],p[2],rest[1]-.5*(rest[0]+rest[2]),a,b)
         joints[k] = origin+world@p[-1]
-        line = profile(np.column_stack((p,radius))).T
-        f.tube(line[:,:3],line[:,3],ink,FABRIC,16,guide=(1,.14,.08))
-        f.oval(p[0],radius[0],ink,FABRIC)
-        toe = radius[-1]
-        f.oval(p[-1]-[0,.62*toe if k in feet else 0,0],toe*np.array([1.13,1.72 if k in feet else 1,1]),ink,FABRIC)
-    p,n,s,c = f.shared()
-    mesh = Figure(origin+p@world.T,n@world.T,s,c)
+        posed.append(p)
+    rest = np.vstack([r["p"] for r in parts.values()])
+    posed = np.vstack(posed)
+    # Rotate every section from its rest tangent to the posed tangent.
+    edges = np.cumsum([len(r["p"]) for r in parts.values()])-1
+    ids = np.arange(len(rest))
+    a,b = ids-1,ids+1
+    a[np.r_[0,edges[:-1]+1]] += 1
+    b[edges] -= 1
+    x,y = norm(rest[b]-rest[a]),norm(posed[b]-posed[a])
+    q = np.column_stack((np.cross(x,y),1+(x*y).sum(1)))
+    q[np.linalg.norm(q,axis=1)<1e-8] = [1,0,0,0]
+    M = world@Rotation.from_quat(q).as_matrix()
+    M[edges[[k in feet for k in parts]]] = world
+    shift = origin+posed@world.T-(M@rest[:,:,None])[:,:,0]
+    # Choose the cut once per shot, so roots stay in place through the stride.
+    detail = 1
+    if lens:
+        eye,pixels,fov = lens
+        span = np.linalg.norm(eye-world@centre)*np.tan(np.radians(fov*.5))
+        detail = max(1,round((pixels*h/max(h*.1,span)/500)**.5))
+    v,n,s,t = hide(text,color,detail)
+    mesh = Figure(v@np.concatenate((M,shift[:,:,None]),2).transpose(0,2,1).reshape(-1,3).astype("f4"),
+                  n@M.transpose(0,2,1).reshape(-1,3).astype("f4"),s,t)
+    if "made" in base or any("made" in r for r in parts.values()): mesh.alive = 21
     mesh.joints,mesh.grasps = joints,{}
-    mesh.deed = dict(start=start,end=end,planted=[k for k,_,v in steps(u) if v<.001])
+    mesh.deed = dict(start=start,end=end,planted=planted)
     return mesh

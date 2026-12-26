@@ -696,8 +696,12 @@ class Shot:
                     if hasattr(self.meshes[k],"positions"):
                         at,M = transform(k)
                         props[k] = SimpleNamespace(mesh=self.meshes[k],position=at,transform=M,sites=v.get("sites",{}))
+            pos = entry.get("position",[0,0,0])
+            lens = None
+            if camera:
+                lens = self.sites.setdefault(("actor",name),(np.subtract(camera["eye"],pos),getattr(self,"piece_detail",None) or 1080,camera.get("fov",45)))
             actors[name] = perform(time,entry["person"],entry.get("seed",0),materials.get(entry.get("material"),Surface("#286776")).color,
-                                   entry.get("position",[0,0,0]),entry.get("rotation",[0,0,0])[2],props)
+                                   pos,entry.get("rotation",[0,0,0])[2],props,lens,wind)
         def target(name):
             if name not in p["objects"]: raise Problem("toward",f"No object called {name}")
             return self.where(name,time)

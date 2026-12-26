@@ -441,7 +441,9 @@ class Stage:
         validate(seed, SEED, "seed")
         if "do" in settings or "rig" in settings:
             from .act import perform
-            mesh = perform(self.t,settings,seed,color,pos,heading,dict(zip(self.meshes,self.scene.objects)))
+            lens = getattr(self,"lenses",{}).setdefault(("actor",name or len(self.meshes)),
+                (np.subtract(self.view.eye,pos),getattr(self,"pixels",1080),self.view.fov))
+            mesh = perform(self.t,settings,seed,color,pos,heading,dict(zip(self.meshes,self.scene.objects)),lens,getattr(self.scene,"wind",(0,0)))
             one = self.add(mesh,name=name,shadow=shadow,tag=tag)
             one.joints,one.grasps = mesh.joints,mesh.grasps
             return one
