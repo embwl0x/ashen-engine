@@ -360,7 +360,7 @@ class Shot:
         scene.lamps = [glow(**{k:v[k] for k in v if k!="show"}) for v in p.get("lamps",{}).values()]
         view = self.interval(time)[0]
         camera = dict(p["camera"] if view=="camera" else p["views"][view])
-        if camera.pop("fly", None):
+        if camera.pop("fly", None) and not raw:
             turn = camera.get("roll", 0)
             camera.update(self.flights[view](time))
             camera["roll"] += turn

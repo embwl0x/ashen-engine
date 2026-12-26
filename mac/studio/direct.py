@@ -98,7 +98,8 @@ class Stage:
     def fly(self, eye, to, subject, *, via=(), at=None, clearance=None, bank=1, fov=45, focus=None):
         """Fly from `eye` to the point `to`, keeping a name like "hero.head" or a point in view. Pass through the points in
         via at steady speed or give their seconds in at. Clearance in metres grows with speed unless set.
-        Bank into turns, or use bank=0 to stay level. The way is found once per cut after build places everything."""
+        Bank into turns, or use bank=0 to stay level. The camera finds a way along streets or over roofs once per cut.
+        If a place is blocked, copy the suggested coordinates. Inspect gives min_clearance_m for the flight."""
         self.camera(eye, fov=fov)
         self.flight = dict(eye=eye, to=to, subject=subject, via=via, at=at, clearance=clearance, bank=bank), focus
 
@@ -562,7 +563,7 @@ class Script:
                             if not other.flight:
                                 raise ValueError("Call s.fly throughout this cut")
                             return other.scene, other.meshes, other.flight[0]["subject"]
-                        self.flights[lo] = plan(sample, lo, hi, "s.fly", **request)
+                        self.flights[lo] = plan(sample, lo, hi, "s.fly", self, stage.scene.actions, stage.view.fov, **request)
                     stage.camera(**self.flights[lo](time), fov=stage.view.fov, focus=focus)
                 if stage.scene.actions:
                     from .pieces import apply
