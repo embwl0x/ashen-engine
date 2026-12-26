@@ -128,7 +128,7 @@ def shaped(name,fine):
         def add(p,ink):
             points.append(p)
             inks.extend(ink if isinstance(ink,list) else [ink]*len(p))
-        if "turned" in q: add(*lathe(q["turned"],n if "at" not in q else max(4,n-3)))
+        if "turned" in q: add(*lathe(q["turned"],n if "at" not in q else max(3,n-3)))
         if "cut" in q:
             # A sheet with a soft edge: the outline, and the same drawn in on the face.
             rim,deep = np.asarray(q["cut"],float),q.get("deep",.03)
@@ -235,7 +235,7 @@ class Run:
             p = (1-q)*((1-s)*np.array(a,float)+s*np.array(c,float))+q*((1-s)*np.array(g,float)+s*np.array(e,float))
             put(np.stack((p[:-1,:-1],p[1:,:-1],p[1:,1:],p[:-1,1:]),2).reshape(-1,4,3),tint(ink))
         def box(x,y,w,d,lo,hi,ink,dim=1.):
-            put((UNIT*[w,d,hi-lo]+[x,y,lo])[SIDES[:5]],tint(ink) if isinstance(ink,str) else ink,dim)
+            put((UNIT*[w,d,hi-lo]+[x,y,lo])[SIDES[:5] if near else SIDES[[0,4]]],tint(ink) if isinstance(ink,str) else ink,dim)
         near = pixel<.03
         m = max(2,round(self.length/(.7 if near else 1.6)))
         (a,c),(e,g) = self.reach(self.front,.05),self.reach(self.back,.05)
@@ -264,9 +264,14 @@ class Run:
             elif hang: box((lo+hi)/2,y,hi-lo,.028,ups[0],ups[0]+.028,"#4a4845")
             for i,(what,many) in enumerate(wares):
                 x0,x1 = lo+(hi-lo)*i/len(wares)+.03,lo+(hi-lo)*(i+1)/len(wares)-.03
-                fine = min(3,int(pixel/.004))
-                q,ink,dyes = ware(what,fine,models)
-                if len(q)*len(ups)*(x1-x0)/max(.02,np.ptp(q[...,0]))>9000: q,ink,dyes = ware(what,3,models)      # hundreds of small things
+                # As fine as its pixels ask for, and never more faces than twice the pixels the shop is wide.
+                q,ink,dyes = ware(what,3,models)
+                size = np.ptp(q.reshape(-1,3),axis=0)
+                across,copies = size.max()/pixel,(x1-x0)/max(.02,size[0]*lay.get("gap",1.2))
+                for fine in range(int(across<200)+int(across<90)+int(across<40),4):
+                    q,ink,dyes = ware(what,fine,models)
+                    if len(q)*copies*len(ups)<2*self.length/pixel: break
+                else: across = min(across,13)
                 turn = np.radians(lay.get("turn",0))
                 q = q@np.array([[np.cos(turn),np.sin(turn),0],[-np.sin(turn),np.cos(turn),0],[0,0,1]])
                 flat = q.reshape(-1,3)
@@ -283,10 +288,10 @@ class Run:
                 bare = np.array([k is None for k in ink])
                 # Its dice are thrown for every place, however few of them are drawn, so nothing changes color on the way there.
                 chance = r.random((len(ups),len(at),5))
-                lump = max(1,int(np.ceil(2.6*pixel/gap)))           # what is smaller than a few pixels goes together
-                if lump>1:
-                    q = (UNIT*[gap*lump*.9,thick,tall]+[0,flat[:,1].mean(),0])[SIDES[:5]]
-                    own,bare,at,chance = np.zeros((5,3)),np.ones(5,bool),at[lump//2::lump],chance[:,lump//2::lump]
+                lump = max(1,int(np.ceil(3*pixel/gap)))              # what is smaller than a few pixels goes together
+                if across<14 or lump>1:                              # a front and a top will do
+                    q = (UNIT*[gap*lump*.9 if lump>1 else size,thick,tall]+[0,flat[:,1].mean(),0])[SIDES[[0,4]]]
+                    own,bare,at,chance = np.zeros((2,3)),np.ones(2,bool),at[lump//2::lump],chance[:,lump//2::lump]
                 for k,z in enumerate(ups):
                     keep = chance[k,:,0]<(.94 if many is None and lump==1 else 1)
                     n = int(keep.sum())
