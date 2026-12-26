@@ -337,6 +337,17 @@ class Stage:
         return self.add(panel(source, width, height, corner, depth, roughness, metallic), pos=pos, rot=(*rot[:2], rot[2]+heading),
                         name=name, shadow=shadow, tag=tag, traced=traced, **shine(glow))
 
+    def city(self, pos=(0,0,0), size=720, height=190, *, seed=0, traffic=1, wet=False, snow=False, square=False, name=None, tag=0):
+        """A city in metres. Avenues cross at pos. Look along +Y from (0,-90,3), or down from above the roofs.
+        Size spans 144 to 1000, height 12 to 500. Seed changes the streetscape. Traffic runs from 0 to 2.
+        A low or dim sun lights the rooms and shops. Wet streets reflect them. Snow settles on roofs and walks.
+        With square=True the middle block is free for your own building at z=.16."""
+        from .urban import city, drive
+        mesh = city(size,height,seed,traffic,wet,snow,square)
+        host = self.add(mesh,pos=pos,name=name,tag=tag)
+        drive(self.scene,host,self.t,name or "city")
+        return host
+
     def water(self, z=0, size=120, color="#072439", **kwargs):
         self.scene.reflection_z = z
         return self.add("box", color, (0, 0, z-.05), (size, size, .05),

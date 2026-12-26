@@ -185,7 +185,7 @@ CLIP = {"anyOf":[{"type":"string"}, array(record({"clip":{"type":"string"}, "fro
 LETTERING = {
     "text": {"type":"string", "description":"What a text object says, in solid letters that stand on position and face -y. \\n starts a line. Set font, size, depth, bevel, align, spacing and line beside it. The material colours it."},
     "font": {"type":"string", "description":"Any font on this computer by its name, such as Didot Bold, Futura or SF Pro Heavy. Default Helvetica Neue Bold. Another font steps in for letters it does not have."},
-    "size": {**number(.001,1000), "description":"Height of a capital letter in metres. Default 1."},
+    "size": {**number(.001,1000), "description":"Height of a capital letter in metres (1), or width of a city (144 to 1000, default 720)."},
     "bevel": {**number(0,20), "description":"How far the front edge is rounded, as a share of size. Default 0.012."},
     "align": {**choice("left","center","right"), "description":"Which part of each line stands at position. Default center."},
     "spacing": {**number(-1,20), "description":"Extra room between letters, as a share of size."},
@@ -193,7 +193,7 @@ LETTERING = {
 PANEL = {
     "picture": {"type":"string", "description":"Path of the PNG, JPEG, MP4 or MOV that a picture object shows. A movie plays from its start, again and again. It stands on position and faces -y. Set width, height, corner, depth and glow beside it. It keeps its own colours and takes roughness and metallic from the material. Give paths on the command line. MCP and agent call can draw a revision that was saved there."},
     "width": {**number(.0001,10000), "description":"Metres. Default 1."},
-    "height": {**number(.0001,10000), "description":"Metres. Leave out to keep the shape of the picture."},
+    "height": {**number(.0001,10000), "description":"Metres. Leave out to keep the shape of the picture. For a city, skyline height from 12 to 500, default 190."},
     "corner": {**number(0,5000), "description":"Radius of rounded corners in metres."},
     "glow": {**number(0,100), "description":"0 is a print, lit by the scene. 1 is a screen about as bright as the picture itself. Can be animated. Choose gi for its light to fall on the room."}}
 WAY = {"step": {**XYZ,"description":"Metres [x, y, z] from one to the next."},
@@ -208,6 +208,13 @@ WAY = record({**WAY, "step": {**XYZ,"description":"Metres [x, y, z] it moves on 
               "along": {**WAY["along"],"description":"Points it passes at an even pace, from where it is to the last one. An object turns its front, -y, to the way ahead."},
               "around": {"anyOf":[XYZ,{"type":"string"}],"description":"Go round the upright line through a point, or round an object by name while it moves, such as hero or hero.head."},
               "follow": {"type":"string","description":"Go wherever this object goes, at the distance there was at the key before. Also a part of somebody, such as hero.head."}})
+CITY = {
+    "size": {**number(144,1000),"description":"Width of the city in metres. Default 720."},
+    "height": {**number(12,500),"description":"Height of the skyline in metres. Default 190."},
+    "traffic": {"anyOf":[number(0,2),{"type":"boolean"}],"description":"Moving cars and buses, from 0 for empty streets to 2 for rush hour. Default 1."},
+    "wet": {"type":"boolean","description":"Reflect the city in wet asphalt."},
+    "snow": {"type":"boolean","description":"Snow on roofs and pavements, tracks on wet streets."},
+    "square": {"type":"boolean","description":"Leave the middle block free. Its pavement stands at z = 0.16."}}
 OBJECT = {**TRANSFORM, "material": {"type": "string", "pattern": ID},
           "copies": {"anyOf":[COPIES, array(COPIES,1,3)], "description":"Say a thing once and how it repeats: {\"count\": 7, \"step\": [0, 3.4, 0]} is a row, {\"count\": 12, \"around\": [0, 0, 0]} a ring, {\"count\": 40, \"along\": [[6, 0, 0], [6, 9, 0]]} a path. The first copy, 0, stands as written. A list repeats again what the one before made: a row of rows is a grid. Hundreds cost little."},
           "except": {**mapping({"anyOf":[{"type":"object"},{"type":"boolean","enum":[False]}],"description":"Fields for this copy, or false to leave it out"},128,r"^\d+(\.\d+)*$"), "description":"What is different about single copies, by number from 0: {\"3\": {\"material\": \"red\"}, \"5\": false}. false leaves a copy out. In a list of copies the number is 2.0, the last way last. Write a copy as if it were the first one. Tracks move one copy as objects.NAME.3.position."},
@@ -227,7 +234,7 @@ OBJECT = {**TRANSFORM, "material": {"type": "string", "pattern": ID},
                    "description":"How a figure or sculpture holds itself, on top of what it does. A joint takes XYZ degrees: arm for its first joint, arm.1 for the next, arm.* to bend it evenly. An arm, a leg or the body can be put somewhere instead: left_arm {\"at\": [30, -30, 120], \"palm\": [0, 0, 1]} brings that hand there, in centimetres as the figure stands: x to the right in front view, y away, z up. A list goes from pose to pose, each reached `at` its second."},
           "life": {**UNIT, "description":"How much a figure or sculpture with bones breathes, blinks and shifts while it stands. 0 holds it still."},
           "lit": {"type":"boolean", "description":"Light a figure with the scene instead of showing the picture's own light."},
-          **LETTERING, **PANEL,
+          **LETTERING, **PANEL, **{k:v for k,v in CITY.items() if k not in ("size","height")},
           "depth": {**number(0,100), "description":"Thickness. For text a share of size, default 0.12. For a picture metres, default 0.004."},
           "person": PERSON, **dynamics.FIELDS(array,number,record,ID)}
 thing = {**record(OBJECT), "oneOf": [{"required":["objects"]}, {"required":["shape","material"]}]}
@@ -357,8 +364,13 @@ def check(data, where=None, apart=()):
         if item["material"] not in data["materials"]:
             raise Problem(path + ".material", "Choose " + ", ".join(data["materials"]))
         scattered = ("sparks","city","reeds","dust","smoke","spray")
+        if item["shape"]=="city":
+            for k in CITY.keys() & item.keys():
+                validate(item[k],CITY[k],path+"."+k)
+            if CITY.keys() & item.keys() and ("count" in item or "scale" in item):
+                raise Problem(path, "Use size and height for a city. Leave out count and scale, which make a tile")
         for key, shapes in (("tube", ("ring",)), ("count", scattered),
-                            ("person", ("person",)), ("sculpture", ("sculpture",)), ("figure", ("figure",)), ("lit", ("figure",)), ("model", ("model",)), ("clip", ("model",)), ("shapes", ("model",)), ("pose", ("figure","sculpture","model")), ("do", ("figure","sculpture")), ("life", ("figure","sculpture","place")), *((k, ("place",)) for k in ("place","only","without","blinks")), *((k, ("text",)) for k in LETTERING), *((k, ("picture",)) for k in PANEL), ("depth", ("text","picture")), ("seed", ("terrain", "person", *scattered))):
+                            ("person", ("person",)), ("sculpture", ("sculpture",)), ("figure", ("figure",)), ("lit", ("figure",)), ("model", ("model",)), ("clip", ("model",)), ("shapes", ("model",)), ("pose", ("figure","sculpture","model")), ("do", ("figure","sculpture")), ("life", ("figure","sculpture","place")), *((k, ("place",)) for k in ("place","only","without","blinks")), *((k, ("text","city") if k=="size" else ("text",)) for k in LETTERING), *((k, ("picture","city") if k=="height" else ("picture",)) for k in PANEL), *((k,("city",)) for k in CITY if k not in ("size","height")), ("depth", ("text","picture")), ("seed", ("terrain", "person", *scattered))):
             if key in item and item["shape"] not in shapes:
                 raise Problem(path + "." + key, "Only used by " + ", ".join(shapes))
     for name, keys in data.get("tracks", {}).items():

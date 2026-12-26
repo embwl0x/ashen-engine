@@ -175,6 +175,7 @@ class Shot:
         self.sculptures = {}
         self.models = {}
         self.places = {}
+        self.cities = {}
         self.routes = {}
         self.triangles = 0
         cache, cost = {}, {}
@@ -253,6 +254,15 @@ class Shot:
                 except ValueError as e:
                     raise Problem(f"$.objects.{key}", str(e)) from None
                 self.triangles += triangle_count(mesh)
+            elif item["shape"]=="city" and "count" not in item and "scale" not in item and f"objects.{key}.scale" not in data.get("tracks",{}):
+                from .urban import city
+                from .schema import CITY
+                try:
+                    mesh = self.meshes[key] = city(**{k:item[k] for k in ("seed",*CITY) if k in item})
+                except ValueError as e:
+                    raise Problem(f"$.objects.{key}",str(e)) from None
+                self.cities[key] = len(self.meshes)-1
+                self.triangles += mesh.cost
             else:
                 signature = (item["shape"],item.get("seed"),item.get("count"),item.get("tube"),
                              repr(item.get("splashes")))
@@ -284,7 +294,7 @@ class Shot:
                          made.moving and data["objects"][k].get("clip") != "none" for k,made in self.models.items())
         moving = moving or any(made.moving and data["objects"][k].get("life",1) for k,made in self.places.items())
         moving = moving or any(made.bones for made in self.sculptures.values()) and (any(data.get("light",{}).get("wind",())) or "light.wind" in data.get("tracks",{}))
-        self.static = (not self.drops and not moving and all(item["shape"] not in ("person","figure","sparks",*dynamics.SHAPES) and not str(item.get("picture","")).lower().endswith(MOVIES)
+        self.static = (not self.cities and not self.drops and not moving and all(item["shape"] not in ("person","figure","sparks",*dynamics.SHAPES) and not str(item.get("picture","")).lower().endswith(MOVIES)
                        for item in data["objects"].values()) and not any(
                        key.startswith(("objects.","groups.","materials.","light.direction","lamps.")) for key in data.get("tracks",{})))
         self.has_focus = (any(view.get("focus") for view in [data["camera"],*data.get("views",{}).values()])
@@ -412,6 +422,8 @@ class Shot:
                 if shows is not item["picture"] or f"materials.{item['material']}.roughness" in self.data.get("tracks",{}) or f"materials.{item['material']}.metallic" in self.data.get("tracks",{}):
                     mesh = panel(shows, **{k:item[k] for k in ("width","height","corner","depth") if k in item}, roughness=look.roughness, metallic=look.metallic)
                 look = Surface(**shine(item.get("glow",0)))
+            if key in self.cities:
+                look = Surface("#ffffff")
             if item["shape"] == "text":
                 item = dict(item, scale=np.multiply(item.get("scale",1),item.get("size",1)))
             instance = scene.add(mesh, look,
@@ -468,6 +480,10 @@ class Shot:
                 if key in self.data["layout"]:
                     scene.objects[i] = ways.put(one, *ways.frames(self.data, key, p))
                     scene.objects[i].owner = key
+
+        for key,i in self.cities.items():
+            from .urban import drive
+            drive(scene,scene.objects[i],time,key)
 
     def found(self, scene, name):
         """What a name stands for: one thing, or everything in a group."""

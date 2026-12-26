@@ -29,6 +29,7 @@ EXAMPLES = {
     "title": 's.title("Chapter one", "bottom left", .04, opacity=min(1, t))',
     "picture": 's.picture("/path/to/poster.jpg", (0, 1, .5), 1.6, glow=1)',
     "water": "s.water(0)",
+    "city": "s.city(seed=8, wet=True)",
 }
 OWN = {"u": ("How far the shot has come, from 0 at its start to 1 at its end.", "s.camera((2-4*s.u, -8, 1.8), (0, 0, 1))"),
        "t": ("The time in seconds, the same t that build gets.", 's.add("sphere", pos=(0, 0, 1+.2*s.t))'),

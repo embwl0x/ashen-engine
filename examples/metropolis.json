@@ -1,0 +1,9 @@
+{
+  "version": "1", "duration": 2,
+  "camera": {"eye": [1,-98,4], "target": [0,-38,7], "fov": 49},
+  "light": {"direction": [-0.6,-0.4,-0.1], "power": 0.13, "color": [0.52,0.64,1],
+            "ambient": 0.075, "horizon": [0.21,0.25,0.35], "zenith": [0.02,0.03,0.09], "fog": 0.0023},
+  "materials": {"stone": {"color":"#bba480"}},
+  "objects": {"town": {"shape":"city", "material":"stone", "seed":8, "wet":true}},
+  "tracks": {"camera.eye": [[0,[1,-98,4]],[2,[-1,-74,6]]]}
+}
