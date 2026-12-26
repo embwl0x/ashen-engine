@@ -394,7 +394,7 @@ inline float3 coreJoined(float3 p, float3 rest, uint mark, const device CoreJoin
 kernel void coreBend(const device packed_float3 *points [[buffer(0)]], const device packed_float3 *normals [[buffer(1)]],
                      const device CoreBind *bind [[buffer(2)]], const device CoreBone *bones [[buffer(3)]],
                      device packed_float3 *bent [[buffer(4)]], device packed_float3 *turned [[buffer(5)]],
-                     device packed_float3 *facing [[buffer(6)]], constant bool &faces [[buffer(7)]],
+                     constant bool &faces [[buffer(7)]],
                      const device CoreJoin &join [[buffer(8)]], const device float *grids [[buffer(9)]],
                      const device uchar *tags [[buffer(10)]], constant bool &joins [[buffer(11)]],
                      device float4 *tones [[buffer(12)]],
@@ -434,7 +434,6 @@ kernel void coreBend(const device packed_float3 *points [[buffer(0)]], const dev
     }
     bent[i] = place;
     turned[i] = n;
-    if (faces) facing[i] = float3(0);
 }
 
 // A model from a file bends just as its maker saw it. Every bone carries the
@@ -470,20 +469,18 @@ kernel void coreShape(const device CoreChange *rows [[buffer(0)]], constant floa
     normals[c.at] = float3(normals[c.at])+amount*float3(c.tilt);
 }
 
-// Which way the triangles around every vertex face, added up.
-kernel void coreFaces(const device packed_float3 *points [[buffer(0)]], const device packed_uint3 *corners [[buffer(1)]],
-                      device atomic_float *facing [[buffer(2)]], uint i [[thread_position_in_grid]]) {
-    const uint3 k = corners[i];
-    const float3 a = points[k.x], n = 1e6f*cross(float3(points[k.y])-a,float3(points[k.z])-a);
-    for (int c = 0; c < 3; ++c) for (int x = 0; x < 3; ++x)
-        atomic_fetch_add_explicit(facing+3*k[c]+x,n[x],memory_order_relaxed);
-}
-
 // Skin that stretches over a bend faces another way than its bones alone would turn it.
 kernel void coreFacing(const device CoreBind *bind [[buffer(0)]], const device CoreBone *bones [[buffer(1)]],
                        const device packed_float3 *before [[buffer(2)]], const device packed_float3 *after [[buffer(3)]],
-                       device packed_float3 *normals [[buffer(4)]], uint i [[thread_position_in_grid]]) {
-    float3 a = before[i], b = after[i];
+                       device packed_float3 *normals [[buffer(4)]], const device uint *list [[buffer(5)]],
+                       const device packed_uint3 *corners [[buffer(6)]], uint i [[thread_position_in_grid]]) {
+    float3 a = 0, b = 0;
+    for (uint j=list[i];j<list[i+1];++j) {
+        uint3 k = corners[list[j]];
+        float3 p = before[k.x], q = after[k.x];
+        a += 1e6f*cross(float3(before[k.y])-p,float3(before[k.z])-p);
+        b += 1e6f*cross(float3(after[k.y])-q,float3(after[k.z])-q);
+    }
     const float la = length(a), lb = length(b);
     if (la < 1e-9f || lb < 1e-9f) return;
     float4 q = 0;

@@ -98,8 +98,7 @@ struct Mesh {
     // rest it shares with the mesh at rest, and the GPU bends it before it is drawn.
     Mesh *rest = nullptr;
     Buffer bind;              // at rest: which bones move each vertex
-    Buffer facing;            // at rest: which way the triangles around it face, unless it is made of strands
-    bool faced = false;
+    Buffer facing;            // triangles around each vertex in mesh order
     Buffer join;              // at rest: how its arms go over into its trunk. CoreJoin in Core.metal, the grids and what every vertex is of
     NSUInteger tagOffset = 0;
     NSUInteger boneOffset = 0, toneOffset = 0;
@@ -164,8 +163,7 @@ struct CoreRenderer {
     NSString *shaders;
     id<MTLDepthStencilState> depthWrite[2], depthMatch[2], depthRead[2], leafMatch;
     std::unordered_map<int, id<MTLComputePipelineState>> air; // light that shows in the air, for each kind of pose
-    id<MTLComputePipelineState> pack, bend, faces, facing, skinned, shaped;
-    Buffer around;            // room for the same of a bent mesh
+    id<MTLComputePipelineState> pack, bend, facing, skinned, shaped;
     float lastWind = -1;
     Pipeline caster, branchCaster, veilCaster, sky, mirrorSky;
     // Surface pipelines by kind, for the camera and for its reflection.
@@ -545,11 +543,22 @@ struct CoreRenderer {
         rest->bind = [device newBufferWithLength:bytes options:MTLResourceStorageModeShared];
         check(rest->bind, "Geometry upload failed");
         copy(static_cast<char *>(rest->bind.contents), bind, bytes);
-        rest->facing = surface && rest->corners ? [device newBufferWithLength:rest->count*rowBytes options:MTLResourceStorageModePrivate] : nil;
-        rest->faced = false;
-        if (!bend) {
-            bend = kernel(@"coreBend"), faces = kernel(@"coreFaces"), facing = kernel(@"coreFacing");
+        if (!bend) bend = kernel(@"coreBend"), facing = kernel(@"coreFacing");
+        if (!surface || !rest->corners) return;
+        // Each vertex sums its faces in the same order on every draw.
+        NSUInteger n = rest->count, m = rest->corners;
+        rest->facing = [device newBufferWithLength:(n+1+m)*sizeof(uint32_t) options:MTLResourceStorageModeShared];
+        check(rest->facing, "Cannot store skin triangles. Reduce mesh detail.");
+        auto index = static_cast<const uint32_t *>(rest->memory.data.contents)+rest->cornerOffset/4;
+        auto list = static_cast<uint32_t *>(rest->facing.contents);
+        std::fill_n(list,n+1,0u);
+        for (NSUInteger i=0;i<m;++i) {
+            if (index[i]>=n) throw std::runtime_error("Skin triangle outside the mesh. Check the vertex indices.");
+            ++list[index[i]];
         }
+        list[0] += n+1;
+        for (NSUInteger i=1;i<=n;++i) list[i] += list[i-1];
+        for (NSUInteger i=m;i--;) list[--list[index[i]]] = i/3;
     }
 
     void joinMesh(Mesh *rest, const void *join, size_t bytes, const uint8_t *tags) {
@@ -758,22 +767,7 @@ struct CoreRenderer {
 
     void bendMeshes(Command cmd) {
         moveMeshes(cmd);
-        NSUInteger most = 0;
-        for (Mesh *m : live) if (m->fresh) most = std::max<NSUInteger>(most, m->rest->facing ? m->count*rowBytes : 16);
-        if (!most) return;
-        if (!around || around.length < most) around = [device newBufferWithLength:most options:MTLResourceStorageModePrivate];
-        check(around, "Could not allocate room for bones");
-        for (Mesh *m : live) {                    // once for every mesh at rest
-            Mesh *r = m->rest;
-            if (!m->fresh || !r->facing || r->faced) continue;
-            id<MTLBlitCommandEncoder> b = [cmd blitCommandEncoder];
-            [b fillBuffer:r->facing range:NSMakeRange(0, r->facing.length) value:0];
-            [b endEncoding];
-            id<MTLComputeCommandEncoder> e = [cmd computeCommandEncoder];
-            addFaces(e, r, r->memory.data, r->facing);
-            [e endEncoding];
-            r->faced = true;
-        }
+        if (std::none_of(live.begin(),live.end(),[](Mesh *m){ return m->fresh; })) return;
         id<MTLComputeCommandEncoder> e = [cmd computeCommandEncoder];
         check(e, "Could not encode bones");
         auto run = [&](id<MTLComputePipelineState> with, NSUInteger count) {
@@ -790,7 +784,6 @@ struct CoreRenderer {
             [e setBuffer:m->memory.data offset:m->boneOffset atIndex:3];
             [e setBuffer:m->memory.data offset:0 atIndex:4];
             [e setBuffer:m->memory.data offset:block atIndex:5];
-            [e setBuffer:around offset:0 atIndex:6];
             [e setBytes:&surface length:sizeof(surface) atIndex:7];
             const bool joins = m->rest->join != nil;
             Buffer join = joins ? m->rest->join : m->rest->bind;
@@ -803,27 +796,19 @@ struct CoreRenderer {
             [e setBytes:&bones length:sizeof(bones) atIndex:13];
             run(bend, m->count);
             if (surface) {
-                addFaces(e, m->rest, m->memory.data, around);
                 [e setComputePipelineState:facing];
                 [e setBuffer:m->rest->bind offset:0 atIndex:0];
                 [e setBuffer:m->memory.data offset:m->boneOffset atIndex:1];
-                [e setBuffer:m->rest->facing offset:0 atIndex:2];
-                [e setBuffer:around offset:0 atIndex:3];
+                [e setBuffer:m->rest->memory.data offset:0 atIndex:2];
+                [e setBuffer:m->memory.data offset:0 atIndex:3];
                 [e setBuffer:m->memory.data offset:block atIndex:4];
+                [e setBuffer:m->rest->facing offset:0 atIndex:5];
+                [e setBuffer:m->rest->memory.data offset:m->rest->cornerOffset atIndex:6];
                 run(facing, m->count);
             }
             m->fresh = false;
         }
         [e endEncoding];
-    }
-
-    void addFaces(id<MTLComputeCommandEncoder> e, Mesh *rest, Buffer points, Buffer sum) {
-        [e setComputePipelineState:faces];
-        [e setBuffer:points offset:0 atIndex:0];
-        [e setBuffer:rest->memory.data offset:rest->cornerOffset atIndex:1];
-        [e setBuffer:sum offset:0 atIndex:2];
-        [e dispatchThreads:MTLSizeMake(rest->corners/3, 1, 1)
-            threadsPerThreadgroup:MTLSizeMake(faces.maxTotalThreadsPerThreadgroup, 1, 1)];
     }
 
     void dropMesh(Mesh *key) {
