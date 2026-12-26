@@ -172,8 +172,8 @@ def _recipe(key,cover,wear):
     return len(recipes)-1
 
 
-# The unpainted plant and paving meshes carry these addresses directly.
-active = {1,2,9,13}
+# A plain town still needs the paving stone and its grout.
+active = {2,13}
 recipes = [(DEFAULT,0,0)]+[(DEFAULT|d,0,0) for d in ROWS.values()]
 
 

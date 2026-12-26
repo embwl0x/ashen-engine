@@ -149,6 +149,7 @@ def grown(key,seed):
     rand,normal = rng.uniform,rng.normal
     bark,green = pigment(get("bark","#604635")),pigment(get("color","#617636"))
     from .matter import recipe
+    recipe("rock"),recipe("bark")  # Unpainted pebbles and limbs carry these addresses directly.
     weather = get("weather",SEASONS["summer"])
     bud,fall,snow,wet = (weather[k] for k in ("bud","fall","snow","wet"))
     change = 1-get("evergreen",0)
