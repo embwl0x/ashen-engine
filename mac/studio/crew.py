@@ -434,15 +434,21 @@ def each(work, items):
 
 def every(function, items):
     """[once(function, x) for x in items], only sooner."""
-    items = list(items)
-    names = [files.name(function, (x,)) for x in items]
+    return together([(once, function, x) for x in items])
+
+
+def together(calls):
+    """[f(*args) for f, *args in calls], only sooner. The functions may differ. What a call of once() gives is kept."""
+    out, names = {}, [files.name(args[0], args[1:]) if f is once else None for f, *args in calls]
     if inside or busy.locked():                                  # all cores have work. Nobody waits here for one that another makes now
-        for key, x in zip(names, items):
-            with suppress(Exception): files.find(key, function, (x,), wait=False)
+        for key, (f, *args) in zip(names, calls):
+            with suppress(Exception): key and files.find(key, args[0], args[1:], wait=False)
     else:
-        new = {key: x for key, x in zip(names, items) if key and not files.here(key)}
-        for (key, x), told in zip(new.items(), each(partial(files.offered, function), new.values())): files.accept(key, function, x, told)
-    return [files.find(key, function, (x,)) for key, x in zip(names, items)]
+        new = {key or n: call for n, (key, call) in enumerate(zip(names, calls)) if not (key and files.here(key))}
+        for (key, call), told in zip(new.items(), each(files.offered, new.values())):
+            if call[0] is once: key in names and files.accept(key, call, told)
+            else: out[key] = told
+    return [files.find(key, args[0], args[1:]) if key else out[n] if n in out else f(*args) for n, (key, (f, *args)) in enumerate(zip(names, calls))]
 
 
 def hands():

@@ -27,7 +27,7 @@ def walk(shot, times):
     cameras, lenses, left, last, settled = {}, {}, sorted(times, reverse=True), None, None
     while left:
         t, before = left.pop(), dict(way)
-        camera = shot.frame(t)[1]
+        camera = shot.frame(t, still=True)[1]
         if last is not None and t-last > .02 and np.linalg.norm(np.subtract(camera.eye, cameras[last].eye)) > LEAP:
             way.clear()
             way.update(before)

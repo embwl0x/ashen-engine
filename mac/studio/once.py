@@ -137,6 +137,7 @@ def find(key, function, args, wait=True, tell=True):
     """once(), when the name is known. Without waiting it gives nothing if somebody else is making it. What need not be told
     to the others is not filed."""
     if key is None: return function(*args)
+    args = tuple(args)
     if not (one := kept.get(key)):
         with alone(key, wait) as free:
             if not free: return None
@@ -194,17 +195,19 @@ def here(key):
     return key in kept or folder and isinstance(key, str) and os.path.exists(f"{folder}/{key}")
 
 
-def offered(function, item):
+def offered(call):
     """Makes it, and gives whoever asked for it all there is to know. That goes with other answers, which is quicker than a file."""
-    key = name(function, (item,))
-    find(key, function, (item,), tell=False)
+    function, *args = call
+    if function is not once: return function(*args)
+    key = name(args[0], args[1:])
+    find(key, args[0], args[1:], tell=False)
     one = kept.get(key)
     return one and not one.filed and one.told()
 
 
-def accept(key, function, item, told):
+def accept(key, call, told):
     if told and key not in kept:
-        one = Kept((once, (function, item)), *told)
+        one = Kept((once, tuple(call[1:])), *told)
         if one.seal() and one.right(): keep(key, one)
 
 

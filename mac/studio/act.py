@@ -6,6 +6,8 @@ import re
 import numpy as np
 
 from .body import GOALS, SIDE, body, goals
+from .later import Later
+from .once import once
 from .locomotion import ease, plan_route, treads
 from .sculpt import Figure, Sculpt, norm, rotate, pigment
 
@@ -173,7 +175,7 @@ def project(p,i,ids,tri,edges,n,recent=None,key=None):
     return np.copysign(distance[hit],above[hit]),N[hit]
 
 
-@lru_cache(maxsize=16)
+@lru_cache(maxsize=64)
 def player(row):
     b = body(json.loads(row))
     # Round the outer edge of the bent elbow with the same fold weights as the armpit.
@@ -265,11 +267,9 @@ def movement(key,path,seconds,seat0,seat1,load,gravity,tired,limp,drop,impairmen
                                           delayed(bend[:,1],.13)-bend[:,1])),bc_type="clamped")
 
 
-@lru_cache(maxsize=16)
-def costume(key,style,color):
-    """Cut once. Stitches follow the skin at the cuff, rigid pieces follow a joint."""
-    from .cast import BONES, dressed, neckline, person, tailor
-    from .human import EYES
+def sewn(key,style,color):
+    """The clothes, the head and the hair of a person, cut to size."""
+    from .cast import BONES, dressed, person, tailor
     b = player(key)
     opts = json.loads(style)
     seed = b.who["seed"]
@@ -301,8 +301,21 @@ def costume(key,style,color):
     dye = [int(c.lstrip("#"),16) for c in (color,opts.get("trousers","#263046"),"#b88047","#34201b")]
     w,_ = dressed(q,0,0,dye,np.random.default_rng(seed),seed)
     if "shoes" in opts: w["wear"] = [dict(g,color=opts["shoes"]) if "shoe" in g else g for g in w["wear"]]
-    v,t,panels,hair,play,place,ids,throat,_ = tailor(w,b,1,0 if opts.get("_close") else 1,BONES)
-    close = neckline(b,ids,t,throat,w["height"])
+    return dye,w["height"],tailor(w,b,1,0 if opts.get("_close") else 1,BONES)
+
+
+@lru_cache(maxsize=64)
+def costume(key,style,color):
+    """Stitches follow the skin at the cuff, rigid pieces follow a joint."""
+    from .cast import neckline
+    from .human import EYES
+    b = player(key)
+    opts = json.loads(style)
+    locks = opts.get("locks",0)
+    dye,height,(v,t,panels,hair,play,place,ids,throat,_) = once(sewn,key,style,color)
+    panels = [(a,z,q,pin.copy(),*more) for a,z,q,pin,*more in panels]             # hanging them holds them at their seams
+    throat = throat[0],throat[1],panels,throat[3]
+    close = neckline(b,ids,t,throat,height)
     ink = v[:,[6,7,8,10,11,12]].copy()
     # A single figure uses the iris and hair finishes directly, without the crowd instance tags.
     kind = ink[:,5]
@@ -406,6 +419,15 @@ def casting(settings,seed,color):
     style = {k:style[k] for k in ("head","hair","cut","skin","wear","eyes","trousers","shoes","locks","jaw","style","coat","_close") if k in style}
     if "speech" in settings: style["_close"] = True
     return key,player(key),*costume(key,json.dumps(style),color)
+
+
+def acted(t,settings,seed,color,pos,heading,props,lens,wind):
+    """Somebody who does something. Who names no other thing hangs on none, and is only written down. Who does may move it,
+    and the next line may ask where it is now."""
+    plain = lambda q: json.dumps(q,default=str).replace("_"," ")
+    said = plain(settings)
+    if "rig" in settings or any(plain(k)[1:-1] in said for k in props): return perform(t,settings,seed,color,pos,heading,props,lens,wind)
+    return Later((perform,t,settings,seed,color,pos,heading,{},lens,wind))
 
 
 def perform(t,settings,seed,color,pos,heading,props,lens=None,wind=(0,0)):

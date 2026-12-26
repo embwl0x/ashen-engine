@@ -104,6 +104,15 @@ def rig(instance):
     return instance
 
 
+def acting(instance):
+    """The joints of somebody who does something, in the world."""
+    instance.joints,instance.grasps = instance.mesh.joints,instance.mesh.grasps
+
+
+def built(item,color,*args,**fields):
+    return Person(item,color).build(*args,**fields)
+
+
 def measured(t,physique,goal,color,skin="#b67953",ground=None):
     _,b,dress,_ = casting(dict(physique=physique,skin=skin),0,color)
     p = b.pose(t,do=goal,ground=ground)
