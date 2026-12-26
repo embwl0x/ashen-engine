@@ -172,7 +172,9 @@ class Person:
                 row.update(touch=hold.reach,grasp=hold.curl)
         p = b.pose(time,do=row,turn=turn|get("pose",{}),ground=ground)
         feel = dict(smile=get("smile",.16),brows=get("brow",0))
-        if "blink" in opts: feel["eyeBlink"] = opts["blink"]
+        dt = (time+.45*self.seed+.9)%3.67-1.64
+        u = min(1.,max(0.,1+dt/.065),max(0.,1-(dt-.022)/.119))
+        feel["eyeBlink"] = get("blink",u*u*(3-2*u))
         for suffix,label,s in (("L","left",1),("R","right",-1)):
             if "smirk" in opts: feel["mouthSmile_"+suffix] = max(0,.49*s*opts["smirk"])
             if "brow_"+label in opts: feel["browOuterUp_"+suffix] = get("brow",0)+opts["brow_"+label]

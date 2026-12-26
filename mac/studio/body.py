@@ -330,15 +330,9 @@ def skeleton(b,u,walk,turn,grip,aim,rows,ground,track,adjust=None):
     if path:
         origin += path.origin*scale/1750
         heading += path.heading
-        tilt,swing,pace = path.weight,path.swing,path.activity
-    direct = rows[0][1].get("_step")
-    if direct:
-        path = direct
-        tilt,swing,pace = path.weight,path.swing,path.activity
-    deed = rows[0][1].get("_path")
-    if deed:
-        path = deed
-        tilt,swing,pace = path.weight,path.swing,path.activity
+    direct,deed = rows[0][1].get("_step"),rows[0][1].get("_path")
+    path = direct or deed or path
+    if path: tilt,swing,pace = path.weight,path.swing,path.activity
     timed = not deed and isinstance(track,list) and any("to" in r or "heading" in r for r in track)
     rate = get("turn")
     def place(v,start=origin):
@@ -1225,22 +1219,28 @@ def creature(text,rows,t,origin,heading,color,gravity,lens=None,wind=(0,0)):
     active = np.sin(np.pi*np.clip(min(u,1-u)*count*2,0,.5)) if travel else 0
     samples = goals(row.get("beats",row),u*row.get("beats",[dict(at=1)])[-1]["at"])
     origin = np.asarray(origin)-world[:,1]*travel*u
-    pads,planted = {},[]
+    # Give each foot a whole swing, including the first and last. Between swings its print stays put.
+    delays = {}
     for k,r in feet.items():
         i = r["order"]
-        shift = r.get("phase",(gait.get("pair",.5)*(i%2)+i//2*gait.get("offset",.23))%1)
-        a,v = divmod(u*count-shift,1)
-        pad = r["p"][-1].copy()
-        if duty and travel and 0<u<1:
-            # Clamp the first and final prints, not the swinging foot.
-            lift,land = max(0,a+shift+duty),min(count,a+shift+1)
-            left = 0 if a+shift<=0 else a+shift+.5*duty
-            right = count if land+duty>=count else land+.5*duty
-            x = np.clip((u*count-lift)/max(.01,land-lift),0,1)
-            pad[1] += travel*(u-(left+(right-left)*x*x*(3-2*x))/count)
-            pad[2] += min(.22*h,.15*abs(travel)/count)*np.sin(np.pi*x)**2*np.clip((land-lift)*3,0,1)
+        delays[k] = r.get("phase",(gait.get("pair",.5)*(i%2)+i//2*gait.get("offset",.23))%1)
+    pads,planted = {},[]
+    span = count+max(delays.values(),default=0)
+    for k,delay in delays.items():
+        pad = feet[k]["p"][-1].copy()
+        a,v = divmod(u*span-delay-.5*duty,1)
+        if duty and travel and 0<=a<count and v<1-duty:
+            x = v/(1-duty)
+            pad[2] += min(.22*h,.15*abs(travel)/span)*np.sin(np.pi*x)**2
+        else:
+            x = 1
+            if duty: planted.append(k)
+        if duty and travel:
+            left = 0 if a<=0 else a+delay
+            right = 0 if a<0 else span if a==count-1 else a+1+delay
+            if a>=count: left = right = span
+            pad[1] += travel*(u-(left+(right-left)*x*x*(3-2*x))/span)
         pads[k] = pad
-        if duty and (not travel or not active or v<=duty): planted.append(k)
     beat = phase*(1 if gait.get("pair",.5)<.4 else 2)
     lift = h*(.005*np.sin(2*t)+active*gait.get("bounce",.03)*(.27-np.cos(beat)))
     sway = .034*h*active*np.sin(phase)

@@ -279,11 +279,13 @@ def costume(key,style,color):
     locks = opts.get("locks",0)
     hair = dict(swept=dict(length=8,sweep=.85,curl=.22),none=dict(length=0))|HAIR
     if cut not in hair: raise ValueError("Try describe hair or give head.hair with length in cm")
-    q.setdefault("hair",dict(hair[cut],density=1.65))
+    style = dict(hair[cut],density=1.65)
+    if "bun" in style: style.update(bun=[0,9,168,4.8],volume=1.28)
+    q.setdefault("hair",style)
     if "hair" in opts or locks:
         h = q["hair"]
         h = dict(h) if isinstance(h,dict) else dict(length=h) if isinstance(h,(float,int)) else dict(like=h)
-        if locks and cut!="none": h.update(length=10+38*locks,ponytail=[0,10,160])
+        if locks and h.get("length",8): h.update(length=10+38*locks,ponytail=[0,10,160])
         if "hair" in opts: h.update(color=opts["hair"])
         q["hair"] = h
     q.setdefault("skin",opts.get("skin","#b67953"))
@@ -291,8 +293,10 @@ def costume(key,style,color):
     q.setdefault("age",b.who["age"])
     q.update(height=b.who["height"]*.01,wear=opts.get("wear","work"),feel={})
     if "head" not in opts:
-        q.update(spread=.63,wish=dict(jaw=1.8*opts.get("jaw",0)-.32,open=.56+opts.get("style",0),arch=.4))
-    elif "jaw" in opts: q.setdefault("wish",{}).setdefault("jaw",1.8*opts["jaw"])
+        q.update(spread=.54,wish=dict(jaw=1.8*opts.get("jaw",0)-.65,open=1.12+opts.get("style",0),arch=.4,width=-.73,length=.6))
+    elif "jaw" in opts:
+        if isinstance(q.get("wish"),str): q["wish"] = dict(like=q["wish"])
+        q.setdefault("wish",{}).setdefault("jaw",1.8*opts["jaw"])
     if "eyes" in opts: q["face"] = dict(q.get("face",{}),eyes=opts["eyes"])
     dye = [int(c.lstrip("#"),16) for c in (color,opts.get("trousers","#263046"),"#b88047","#34201b")]
     w,_ = dressed(q,0,0,dye,np.random.default_rng(seed),seed)
@@ -388,14 +392,13 @@ def casting(settings,seed,color):
         if hips!=1: who["shift"] = {"thigh"+k:[s*10*(hips-1),0,0] for k,s in SIDE}
         if "waist" in settings: who["waist"] = h*(41+3*sex)*build*settings["waist"]
         style["who"] = who
-    if not get("tailored") and not coat: style.setdefault("wear",dict(like="work",ease=1.05,length=55))
     if coat: style.setdefault("wear",["jeans",dict(like="work",length=58+40*coat,ease=4,flare=7*coat),"boots"])
-    if get("tailored"): style.setdefault("wear","jacket")
+    else: style.setdefault("wear","jacket" if get("tailored") else dict(like="work",ease=1.05,length=55))
     if load:
         wear = style.get("wear","work")
         style["wear"] = [*(wear if isinstance(wear,list) else [wear]),"pack"]
     style.setdefault("skin","#b97452")
-    style.setdefault("eyes","#57827a")
+    if "head" not in style: style.setdefault("eyes","#57827a")
     who = style.get("who",style.get("physique"))
     key = json.dumps(dict(seed=seed)|(dict(like=who) if isinstance(who,str) else who))
     style = {k:style[k] for k in ("head","hair","cut","skin","wear","eyes","trousers","shoes","locks","jaw","style","coat","_close") if k in style}
@@ -753,7 +756,7 @@ def perform(t,settings,seed,color,pos,heading,props,lens=None,wind=(0,0)):
         liquid.parts.append((mesh.positions,mesh.normals,mesh.surface,mesh.corners))
         liquid.patch(np.stack((np.broadcast_to(centre,edge.shape),edge)),pigment("#492313"),0,loop=True)
         mesh = Figure(*liquid.shared())
-    mesh.joints = p.joints|dict(eyes=eyes)
+    mesh.joints = p.joints|getattr(mesh,"marks",{})|dict(eyes=eyes)
     for k,s in SIDE:
         sole = b.feet & (b.points[:,0]*s>0)
         for label,sign in (("heel",1),("toe",-1)):
