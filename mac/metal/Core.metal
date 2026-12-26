@@ -641,6 +641,9 @@ inline float4 skyRow(constant CoreView &view, int i) {
 #else
 #define SHARED_RAY inline
 #endif
+// Nor may a function that the compiler leaves on its own be handed such an address. One that fills in its caller's
+// values is therefore always taken into the caller.
+#define WHOLE __attribute__((always_inline))
 
 inline float coreGrain(float3 p);
 
@@ -1482,7 +1485,7 @@ inline float coreCoat(float much, float nv) {
 
 // One point on a lamp, facing the receiver. U runs along it and V around it. A tube
 // is tried most where it is nearest, and `far2` is the squared distance to count with.
-inline float3 lampPoint(CoreLamp lamp, float3 p, float u, float v, thread float &far2) {
+WHOLE inline float3 lampPoint(CoreLamp lamp, float3 p, float u, float v, thread float &far2) {
     float3 along = lamp.to.xyz-lamp.from.xyz;
     const float size = length(along);
     float3 at = lamp.from.xyz;
@@ -1513,7 +1516,7 @@ inline float3 lampLight(CoreLamp lamp, float3 way, float far2) {
 
 // The place on a lamp that a shiny surface shows best, from `p` along the mirrored
 // ray. `gain` keeps a wide lamp from shining brighter than it is.
-inline float3 lampGlint(CoreLamp lamp, float3 p, float3 r, float wide, thread float &gain) {
+WHOLE inline float3 lampGlint(CoreLamp lamp, float3 p, float3 r, float wide, thread float &gain) {
     float3 a = lamp.from.xyz-p, u = lamp.to.xyz-lamp.from.xyz;
     float uu = dot(u,u), ur = dot(u,r), k = 0.f;
     if (uu > 1e-6f) k = saturate((dot(a,r)*ur-dot(a,u))/max(1e-6f*uu,uu-ur*ur));
@@ -1698,7 +1701,7 @@ inline float3 lampBounce(float3 p, float3 n, CoreWorld sceneAS, const device Cor
 }
 
 // The same for a ray that looks for light. `near` is where it starts to look, and `share` loses what glass on the way takes.
-inline CoreMet firstHit(float3 from, float3 dir, CoreWorld sceneAS, const device CoreObject *mesh, bool glossy,
+WHOLE inline CoreMet firstHit(float3 from, float3 dir, CoreWorld sceneAS, const device CoreObject *mesh, bool glossy,
                        float near, thread float3 &share) {
     ray r;
     r.origin = from;
@@ -2276,7 +2279,7 @@ inline float3 traceLight(float3 from, float3 dir, CoreWorld sceneAS, const devic
 #if ASHEN_BEYOND
 // Things that rays pass by, such as smoke and the bulbs of lamps, are drawn once more on their own when there
 // is glass to see them through. This walks along a ray that left the glass and looks whether it meets one.
-inline bool passedBy(CoreLeft left, constant CoreView &view, texture2d<float,access::read> image,
+WHOLE inline bool passedBy(CoreLeft left, constant CoreView &view, texture2d<float,access::read> image,
                      depth2d<float,access::read> depth, thread float3 &color) {
     const float2 size = view.viewportAndFlags.xy;
     float near = 0.f;
@@ -3007,7 +3010,7 @@ inline float cityRoom(float2 pane, float3 ray, float dice, float shade) {
     return mix(room*(1.35f-.67f*hit.z),.46f+.07f*sin(pane.y*39.f),blind);
 }
 
-inline void citySurface(CoreVaryings in, constant CoreView &view, float3 n, float3 v,
+WHOLE inline void citySurface(CoreVaryings in, constant CoreView &view, float3 n, float3 v,
                         thread float3 &base, thread float3 &aglow, thread float &rough, thread float &crease,
                         thread float3 &coat) {
     float3 q = in.local;
