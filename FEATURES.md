@@ -9,6 +9,7 @@
 | A scene built from shapes, camera moves or precise edits | JSON through the CLI or [18 MCP tools](STUDIO.md#all-18-tools) | [Minimal scene](examples/start.json) · [Animated scene](examples/halo.json) |
 | A whole film of several shots, with music, titles and copies to share | [One command, repeated](FILMS.md). It draws, joins, scores and watches the film, and says what a person would notice. | `./run.sh agent film lightkeeper` |
 | To know how a movie looks and sounds without playing it | [One picture of the whole movie, and what stands out](FILMS.md#watch-any-movie) | `./run.sh agent watch movie.mp4` |
+| To name a thing in a picture and find where to change it | [What they pointed at](STUDIO.md#what-they-pointed-at) · [Bays](examples/bays.json) | `./run.sh agent point TAKE .68 .45` |
 | A whole picture turned into a place the camera flies through, with the people in it breathing and blinking | [A picture as a place](PICTURES.md#a-whole-picture-as-a-place) | `./run.sh agent bring citadel` |
 | A drawing or photo turned into a figure that walks, waves or dances | [One command, repeated](PICTURES.md) | `./run.sh agent bring fox` |
 | A person or character you have pictures of from several sides, as a figure that matches each picture and moves | [Put them in a folder](PICTURES.md#a-person-from-several-pictures). With too few, the answer has the words to get the rest drawn. | `./run.sh agent bring FOLDER` |
