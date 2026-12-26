@@ -2,9 +2,12 @@
 from math import pi, ceil
 import re
 import numpy as np
+from .crew import flow
 from .schema import Problem
+from .threads import batches, together
 
 RATE = 48000
+PIECE = 16384                                # samples that are worth a thread of their own and stay near its core
 
 
 def notes(parts, seconds):
@@ -105,31 +108,43 @@ def phrase(length, style, seed, music, effects, index, events, offset, whole):
             return
         slide = .0023*min(1,duration/.8)                       # a quick note has no time to slide up to its pitch
         players = 7 if voice!='horn' else 5
+        chairs, waves = [], []
         for row, note in enumerate(pitches):
             freq = 440*2**((note-69)/12)
-            soft, bright = tables(freq,voice,rng)
-            bloom = ramp(x/(duration*.8))**swell
-            shape = ramp((duration-x)/fall)
+            waves.append(tables(freq,voice,rng))
             for i in range(players):
                 # Individual tuning, breath, bow pressure, vibrato and portamento.
                 pan = (i/(players-1)-.5)*1.42 + rng.uniform(-.1,.1)
                 bow = rng.uniform(.69,1.22)
                 phase = rng.uniform(0,tau)
-                age = np.maximum(0.,x-rng.uniform(.0,.071))
-                amp = ramp(age/(attack*bow))*shape
-                amp *= (.49+.51*bloom)*(.91+.09*sin(age*6.3*bow+phase))
+                late = rng.uniform(.0,.071)
                 detune = rng.normal(0,.0035 if voice=='air' else .0024)
-                pulse = rng.uniform(4.23,5.72)
-                pitch = age*(1+detune)-slide*(1-exp(-age*13))
-                pitch += .00019*sin(3.7*age+phase)+.00011*sin(tau*pulse*age+phase)*ramp(age/.5)
-                idx = ((freq*pitch+rng.random())%1)*4096
-                ix = idx.astype(np.int32)
-                u = idx-ix
-                a = soft[ix]+(soft[ix+1]-soft[ix])*u
-                b = bright[ix]+(bright[ix+1]-bright[ix])*u
-                sheen = (.27+.69*bloom) if voice=='horn' else (.5+.43*bloom)
-                tone = (a+(b-a)*sheen)*amp
-                place(stage,sl,tone*level/sqrt(len(pitches)*players),pan)
+                chairs.append((row*4097,freq,pan,bow,phase,late,detune,rng.uniform(4.23,5.72),rng.random()))
+        table,freq,pan,bow,phase,late,detune,pulse,turn = np.array(chairs).T[:,:,None]
+        table = table.astype(np.int32)
+        soft, bright = np.concatenate(waves,axis=1)
+
+        # Every player is a function of the time alone. So one core plays them all for a short while, and other cores what follows.
+        def bars(piece):
+            t = x[piece]
+            bloom = ramp(t/(duration*.8))**swell
+            age = np.maximum(0.,t-late)
+            amp = ramp(age/(attack*bow))*ramp((duration-t)/fall)
+            amp *= (.49+.51*bloom)*(.91+.09*sin(age*6.3*bow+phase))
+            pitch = age*(1+detune)-slide*(1-exp(-age*13))
+            pitch += .00019*sin(3.7*age+phase)+.00011*sin(tau*pulse*age+phase)*ramp(age/.5)
+            idx = ((freq*pitch+turn)%1)*4096
+            ix = idx.astype(np.int32)
+            u = idx-ix
+            ix += table
+            a = soft[ix]+(soft[ix+1]-soft[ix])*u
+            b = bright[ix]+(bright[ix+1]-bright[ix])*u
+            sheen = (.27+.69*bloom) if voice=='horn' else (.5+.43*bloom)
+            tone = (a+(b-a)*sheen)*amp*level/sqrt(len(chairs))
+            here = slice(sl.start+piece.start,sl.start+piece.start+len(t))
+            for wave, side in zip(tone,pan[:,0]):
+                place(stage,here,wave,side)
+        together(bars,batches(len(x),PIECE))
 
     # Skin and shell have different inharmonic modes. Offset the paired
     # strokes by a few milliseconds, with a short burst of stick noise.
@@ -164,27 +179,27 @@ def phrase(length, style, seed, music, effects, index, events, offset, whole):
         place(close,sl,gain*env*(sin(phase)+.49*sin(2*phase)+.19*sin(3*phase)),0)
 
     if style == "astra":
-        def play(voice, at, dur, notes, level, attack, fall, swell):
+        def score(voice, at, dur, notes, level, attack, fall, swell):
             section(voice, at*scale, dur*scale, notes, level, attack*scale, fall*scale, swell)
 
         # A low D under the shoreline. Open the harmony a section at a time.
-        play('bow',0,4.0,[38,45,50],.074,.88,.86,1.5)
-        play('air',.38,3.48,[62,69],.038,1.48,.52,1)
-        play('horn',1.24,2.64,[38,45],.080,.78,.63,2)
-        play('horn',3.43,3.33,[34,41,46,50],.097,.25,.67,1.9)
-        play('bow',3.45,3.49,[53,57,62,69],.063,.59,.81,1)
-        play('air',5.09,2.38,[65,72],.044,.92,.69,1)
-        play('bow',6.4,3.74,[41,48,53,57,60],.086,.34,.85,1.3)
-        play('air',6.46,3.52,[69,72,77],.058,.62,.79,1.6)
-        play('horn',6.48,2.7,[41,48,53],.08,.29,1.2,.8)
-        play('horn',9.4,2.84,[36,43,50,55],.105,.31,.21,2)
-        play('bow',9.2,3.08,[48,55,62,64,69],.087,.38,.18,2.2)
-        play('bow',10.28,1.97,[72,74,76,81],.041,1.12,.15,2)
+        score('bow',0,4.0,[38,45,50],.074,.88,.86,1.5)
+        score('air',.38,3.48,[62,69],.038,1.48,.52,1)
+        score('horn',1.24,2.64,[38,45],.080,.78,.63,2)
+        score('horn',3.43,3.33,[34,41,46,50],.097,.25,.67,1.9)
+        score('bow',3.45,3.49,[53,57,62,69],.063,.59,.81,1)
+        score('air',5.09,2.38,[65,72],.044,.92,.69,1)
+        score('bow',6.4,3.74,[41,48,53,57,60],.086,.34,.85,1.3)
+        score('air',6.46,3.52,[69,72,77],.058,.62,.79,1.6)
+        score('horn',6.48,2.7,[41,48,53],.08,.29,1.2,.8)
+        score('horn',9.4,2.84,[36,43,50,55],.105,.31,.21,2)
+        score('bow',9.2,3.08,[48,55,62,64,69],.087,.38,.18,2.2)
+        score('bow',10.28,1.97,[72,74,76,81],.041,1.12,.15,2)
         # A sudden break, then a major third above the returning D.
-        play('horn',12.49,4.74,[38,45,50,54,57],.156,.19,1.95,.67)
-        play('bow',12.51,4.91,[50,57,62,66,69],.105,.34,1.36,.64)
-        play('air',12.59,4.86,[62,69,76],.076,.6,1.6,.92)
-        play('bow',13.91,3.45,[69,74,81],.047,.56,1.29,.7)
+        score('horn',12.49,4.74,[38,45,50,54,57],.156,.19,1.95,.67)
+        score('bow',12.51,4.91,[50,57,62,66,69],.105,.34,1.36,.64)
+        score('air',12.59,4.86,[62,69,76],.076,.6,1.6,.92)
+        score('bow',13.91,3.45,[69,74,81],.047,.56,1.29,.7)
 
         # Tuned subwoofer glissandi reinforce the bass on small speakers via
         # the second and third harmonics. Keep this band centred and dry.
@@ -312,6 +327,10 @@ def phrase(length, style, seed, music, effects, index, events, offset, whole):
     return .94*np.tanh(mix*(gain*ride)[:,None]*1.26)
 
 
+def play(movement):
+    return phrase(*movement)
+
+
 def movements(samples, style, seed, music, effects, events):
     """Yield contiguous blocks. Adjacent movements overlap with an equal-power fade."""
     if (style=="effects" and not events) or (not music and style != "astra"):
@@ -321,14 +340,13 @@ def movements(samples, style, seed, music, effects, events):
     count = ceil(samples/(23*RATE))
     overlap = {"astra":1,"ambient":3}.get(style,2)*RATE
     tail = None
-    for i in range(count):
-        start = i*samples//count
-        end = (i+1)*samples//count
-        n = end-start+(overlap if i<count-1 else 0)
-        y = phrase(n,style,seed,music,effects,i,events,start/RATE,samples/RATE)
+    bounds = [i*samples//count for i in range(count+1)]
+    plays = [(b-a+(overlap if b<samples else 0),style,seed,music,effects,i,events,a/RATE,samples/RATE) for i,(a,b) in enumerate(zip(bounds,bounds[1:]))]
+    for i,y in enumerate(flow(play,plays)):
+        n = bounds[i+1]-bounds[i]
         if tail is not None:
             f = np.linspace(0,pi/2,overlap)[:,None]
             y[:overlap] = np.cos(f)*tail+np.sin(f)*y[:overlap]
         if i<count-1:
             tail = y[-overlap:].copy()
-        yield y[:end-start]
+        yield y[:n]
