@@ -137,7 +137,8 @@ class Stage:
               clouds=0, stars=None, wind=(0,0), area_position=(0,0,0), area_radius=0, air=0, softness=.27,
               *, time=None, sun=None, real=False, haze=.26):
         """Try time=17.5 for late sun, sun=(135,12) for azimuth from +X toward +Y and height in degrees, or real=True with direction.
-        Sunrise at 6, noon at 12, sunset at 18. Haze, clouds and stars go from 0 to 1. Explicit power, linear color, ambient, fog and sky colors win.
+        Sunrise at 6, noon at 12, sunset at 18. See about 40 km by day, 80 with haze=0 or 5 with haze=1.
+        Try clouds=.4 for passing shade. Clouds and stars go from 0 to 1. Explicit power, linear color, ambient, fog and sky colors win.
         Wind is XY m/s. Air shows beams, about 1 in a hazy room. Softness is the sun radius in degrees."""
         if not 0 <= air <= 50 or not 0 <= softness <= 20:
             raise ValueError("Use air from 0 to 50 and softness from 0 to 20 degrees")
