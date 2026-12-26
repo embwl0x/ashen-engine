@@ -341,7 +341,8 @@ def levels(pixels):
 def told(draw, shot, time):
     """What stands in a shot at one moment, counted as it would be drawn."""
     scene, _ = draw.pose_at(time)
-    each = [(triangle_count(o.mesh)*getattr(o, "count", 1), name, getattr(o, "count", None)) for name, o in zip(shot.meshes, scene.objects)]
+    names = [*shot.meshes, *(getattr(o,"owner",None) for o in scene.objects[len(shot.meshes):])]
+    each = [(triangle_count(o.mesh)*getattr(o, "count", 1), name, getattr(o, "count", None)) for name, o in zip(names, scene.objects)]
     return {"at": time, "objects": len(each), "copies": sum(n or 0 for _, _, n in each), "triangles": sum(t for t, _, _ in each),
             "heaviest": [{"name": name, **({} if n is None else {"copies": n}), "triangles": t} for t, name, n in sorted(each, key=lambda e: -e[0])[:5]]}
 

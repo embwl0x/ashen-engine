@@ -66,6 +66,12 @@ class Flight:
 
 class Drop:
     """Rigid translation against the top of a stationary box, with fixed orientation."""
+    broken = float("inf")
+
+    def fracture(self, at):
+        self.broken = at
+        self.hits = [h for h in self.hits if h["at"]<at]
+
     def __init__(self, item, mesh, support, path="drop", until=float("inf")):
         from .schema import Problem
         from .sculpt import rotate
@@ -138,6 +144,8 @@ class Drop:
                 (1-u)*self.slide.velocity,"slide" if t<self.settle else "rest")
 
     def report(self,t):
+        if t>=self.broken:
+            return dict(phase="broken",impacts=self.hits)
         p,v,phase = self.state(t)
         return dict(phase=phase,position_m=p.round(6).tolist(),velocity_m_s=v.round(6).tolist(),
                     mass_kg=self.mass,rest_s=round(self.settle,7),impacts=self.hits)
@@ -177,15 +185,13 @@ def impact_cues(shot,seconds):
         drops,actions = shot.drops,shot.actions
     else:
         stage = shot.contacts()        # a Python shot says what falls as it is built
-        drops, names = stage.drops,list(stage.meshes)
-        actions = {key:([names[i] for i in indices],spec) for key,(indices,spec) in stage.scene.actions.items()}
+        drops,actions = stage.drops,stage.scene.actions
     if actions:
         from .pieces import impacts
         hits = impacts(shot,seconds,actions)
-    broken = {name:spec[2] for names,spec in actions.values() if spec[2] is not None for name in names}
     for name,drop in drops.items():
         for hit in drop.hits:
-            if hit["at"]>=min(seconds,broken.get(name,seconds)):
+            if hit["at"]>=seconds:
                 break
             gain = min(1.8,sqrt(hit["impulse_ns"]))
             contacts.append((hit["at"],name,np.zeros(3),[dict(kind="tick",gain=gain,pitch=-5,duration=.14),

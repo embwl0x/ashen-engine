@@ -161,7 +161,11 @@ class Stage:
             from .pieces import times
             if any(parts.start>=start for parts,_ in self.scene.actions.values()):
                 raise ValueError("The outer group builds or breaks everything inside, so leave build and breaks off its parts")
-            self.scene.actions[name] = (range(start,len(self.scene.objects)),times(build,breaks,name))
+            schedule = times(build,breaks,name)
+            self.scene.actions[name] = (range(start,len(self.scene.objects)),schedule)
+            if self.recording and self.drops and schedule[2] is not None:
+                for key in self.drops.keys() & list(self.meshes)[start:]:
+                    self.drops[key].fracture(schedule[2])
 
     @contextmanager
     def group(self, *, build=None, breaks=None):
