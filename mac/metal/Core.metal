@@ -3396,17 +3396,16 @@ inline float3 coreLamps(float3 radiance, float3 p, float3 ground, float3 n, floa
     // light is already on the surface unless this is the mirror or a single draw.
     if (unlit || ASHEN_LIFE) return radiance;
     float3 r = reflect(-v,n);
+    // Broad dielectric shine is already in the patch's reflectance.
+    float sharp = ASHEN_DAY ? 1.f-smoothstep(.01f,.17f,wide)*(1.f-max3(face.r,face.g,face.b)) : 1.f;
     for (int i=0;i<int(view.room.x);++i) {
         CoreLamp lamp = view.lamps[i];
+        float reach = lamp.from.w+length(lamp.to.xyz-lamp.from.xyz)+50.f*sqrt(max3(lamp.energy.x,lamp.energy.y,lamp.energy.z));
+        if (distance(p,lamp.from.xyz)>reach) continue;
         float gain;
         float3 g = lampGlint(lamp,p,r,wide,gain), way = g*rsqrt(max(dot(g,g),1.e-10f));
-        float3 shine = smoke ? float3(0) : lampLight(lamp,way,dot(g,g))*gain*coreGloss(n,v,way,wide,face);
-#if ASHEN_DAY && ASHEN_RT
-        if (!smoke) {
-            if (max3(shine.x,shine.y,shine.z)>.0005f) radiance += shine*emitterRay(ground+n*.00065f,p+g,sceneAS,mesh);
-            continue;
-        }
-#endif
+        float3 shine = smoke ? float3(0) : lampLight(lamp,way,dot(g,g))*gain*sharp*coreGloss(n,v,way,wide,face);
+        if (ASHEN_DAY && !smoke && max3(shine.x,shine.y,shine.z)<.0005f) continue;
         int count = ASHEN_DAY ? 1 : max(1,int(ceil(12.f/view.shutter.w)));
         for (int k=0;k<count;++k) {
             float2 u = coreScatter(pixel,view.shutter.z*count+k);
