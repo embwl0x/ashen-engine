@@ -401,7 +401,7 @@ def act(action, params, script=None, *, local=False, film=None, backend=None, wa
         # Canonical draw order must survive saving and loading a revision.
         if isinstance(data, dict) and isinstance(data.get("objects"), dict):
             data["objects"] = dict(sorted(data["objects"].items()))
-        shot = Shot(data)
+        shot = Shot(data, defer=action in ("preview","board","render"))
         shot.name = called or (source if source in BUILTINS else None)
         if action == "read":
             return {"scene": data}

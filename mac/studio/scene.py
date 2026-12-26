@@ -167,7 +167,7 @@ def check_axes(data):
 
 
 class Shot:
-    def __init__(self, data, ready=None, apart=()):
+    def __init__(self, data, ready=None, apart=(), *, defer=False):
         self.written, self.asking, self.spots, self.carriers, self.grips = data, [], {}, {}, {}
         self.data = data = check(data, self.where, apart)       # as it is drawn, with every group and copy laid out
         by_way = [v for v in data.get("tracks",{}).values() if isinstance(v,ways.Track)]
@@ -308,9 +308,18 @@ class Shot:
                        key.startswith(("objects.","groups.","materials.","light.direction","lamps.")) for key in data.get("tracks",{})))
         self.has_focus = (any(view.get("focus") for view in [data["camera"],*data.get("views",{}).values()])
                           or any(k.endswith(".focus") for k in data.get("tracks",{})))
-        words = {path:view["focus"] for path,view in [("camera",data["camera"]),*((f"views.{k}",v) for k,v in data.get("views",{}).items())] if isinstance(view.get("focus"),str)}
-        self.soft = bool(words) and not any(k.endswith(".focus") for k in data.get("tracks",{}))      # the lens opens as far as looks right
+        self.words = {path:view["focus"] for path,view in [("camera",data["camera"]),*((f"views.{k}",v) for k,v in data.get("views",{}).items())] if isinstance(view.get("focus"),str)}
+        self.soft = bool(self.words) and not any(k.endswith(".focus") for k in data.get("tracks",{}))
+        if not defer:
+            self.direct(None)
+
+    def direct(self,height):
+        self.piece_detail = height
+        data = self.data
         views = {"camera": data["camera"], **data.get("views", {})}
+        marks = [p for v in views.values() if "fly" in v for p in [*v["fly"].get("via",()),v["fly"]["to"]]]
+        if marks:
+            self.data = dict(data,flight_eyes=marks)
         self.flights = {}
         for name, view in views.items():
             if "fly" in view:
@@ -318,10 +327,10 @@ class Shot:
                 self.flights[name] = through(self, name, view)
         if self.flights:
             self.data = dict(data, flight_eyes=np.vstack([f.eyes for f in self.flights.values()]))
-        if words:
+        if self.words:
             self.attention = Attention(data)
             scene, camera = self.frame(0)
-            for path,word in words.items():
+            for path,word in self.words.items():
                 sharp(self,scene,camera,word,0,f"$.{path}.focus")  # a wrong name is told at once
 
     def check_views(self):
@@ -389,6 +398,8 @@ class Shot:
             scene.actions = {k:([i for i,name in enumerate(owners) if name in keys],spec) for k,(keys,spec) in self.actions.items()}
             if not raw:
                 apply(self,scene,self.lens(camera))
+        if raw:
+            return scene,self.lens(camera)
         return self.focused(scene, whole_view(scene, self.lens(camera)), word, time)
 
     def air(self, key, time, wind):
@@ -699,7 +710,7 @@ def reframe(shot, subject, time, occupancy, aspect):
         raise Problem("subject", "Reduce subject scale or increase camera FOV. The camera would stand more than 10 km out")
     view = shot.interval(time)[0]
     now = pose(shot.data, time)
-    lens = now["camera"] if view == "camera" else now["views"][view]
+    lens = dict(now["camera"] if view == "camera" else now["views"][view])
     data = deepcopy(shot.written)
     data.pop("cuts",None)
     data.pop("views",None)

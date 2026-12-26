@@ -636,7 +636,7 @@ class _Drawn:
         from .scene import Shot
         w, h = self.size
         with redirect_stdout(sys.stderr):
-            shot = Script(draw["file"]) if draw["kind"] == "shot" else Shot(draw["data"])
+            shot = Script(draw["file"]) if draw["kind"] == "shot" else Shot(draw["data"],defer=True)
         look = dict(draw["look"])
         if getattr(shot, "places", None) and look.get("subframes") == 24:
             look["subframes"] = 48                                             # as many as the glow round a thing cut from a picture wants
@@ -858,15 +858,16 @@ def heard(film):
         if s["footsteps"] or s["impacts"]:
             from .scene import Shot
             with redirect_stdout(sys.stderr):
-                shot = Shot(s["data"])
+                shot = Shot(s["data"],defer=True)
+            from .render import prepare
+            look = film.draw(s, film.final)["look"]
+            plan, _ = resolve(dict(look, codec=film.codec), "render", film.size, film.wide, film.high, 1, film.fps/s["speed"])
+            prepare(shot,plan)
             if s["footsteps"]:
                 from .locomotion import footstep_cues
                 own += footstep_cues(shot, s["from"]+s["seconds"])
             if s["impacts"]:
                 from .dynamics import impact_cues
-                look = film.draw(s, film.final)["look"]
-                plan, _ = resolve(dict(look, codec=film.codec), "render", film.size, film.wide, film.high, 1, film.fps/s["speed"])
-                shot.piece_detail = plan["internal"][1] if plan["geometry"] == "auto" else None
                 own += impact_cues(shot, s["from"]+s["seconds"])
         made = s["cues"]
         for c in own:

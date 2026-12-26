@@ -642,7 +642,15 @@ def prepare(shot,key,schedule,building):
         if not building and dt>0:
             before,_ = shot.frame(time-dt,raw=True)
             if key in before.actions:
-                previous = [matrices(before.objects[i]) for i in before.actions[key][0]]
+                for o,ms,i in zip(objects,plan.matrices,before.actions[key][0]):
+                    past = before.objects[i]
+                    old = matrices(past)
+                    if getattr(o,"ids",None) is not None:
+                        old = ms.copy()                 # a new copy has no inherited velocity
+                        if getattr(past,"ids",None) is not None:
+                            _,now,then = np.intersect1d(o.ids,past.ids,assume_unique=True,return_indices=True)
+                            old[now] = matrices(past)[then]
+                    previous.append(old)
         plan.prepare((start,seats if building else [],at,hit),floor,rng,previous,dt)
         shot.pieces[token] = plan
     return shot.pieces[token]

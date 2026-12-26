@@ -550,14 +550,8 @@ class Script:
             self.build(stage, 0)
         stage.data["camera"] = vars(stage.view)
         stage.meshes.update(stage.figures)
-        stage.flights = {}
-        if stage.flight:
-            def seen(t):
-                lo = self.interval(t)[1]
-                if lo not in self.flights:
-                    self.frame(lo)
-                return self.flights[lo](t) if lo in self.flights else {}
-            stage.flights["camera"] = seen
+        # Each cut may start a flight or go back to an ordinary camera.
+        stage.flights = {"camera":lambda t: vars(self.frame(t)[1])}
         return stage
 
     def frame(self, time, raw=False):
@@ -581,7 +575,9 @@ class Script:
                             if not other.flight:
                                 raise ValueError("Call s.fly throughout this cut")
                             return other.scene, other.meshes, other.flight[0]["subject"]
-                        self.flights[lo] = plan(sample, lo, hi, "s.fly", self, stage.scene.actions, stage.view.fov, **request)
+                        names = list(stage.meshes)
+                        actions = {k:([names[i] for i in group],spec) for k,(group,spec) in stage.scene.actions.items()}
+                        self.flights[lo] = plan(sample, lo, hi, "s.fly", self, actions, stage.view.fov, **request)
                     stage.camera(**self.flights[lo](time), fov=stage.view.fov, focus=focus)
                 if stage.scene.actions:
                     from .pieces import apply

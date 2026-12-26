@@ -1,4 +1,5 @@
 """Preview and stream the same camera samples through the selected renderer."""
+from bisect import bisect_right
 from contextlib import redirect_stdout, suppress
 from copy import copy
 from itertools import combinations
@@ -175,6 +176,17 @@ def bend(opening, middle, closing, u, height):
     return None
 
 
+def prepare(shot, plan):
+    """Choose the cut of the pieces before planning any flight or sound."""
+    height = plan["internal"][1] if plan["geometry"]=="auto" else None
+    if isinstance(shot, Script):
+        if getattr(shot,"piece_detail",None)!=height:
+            shot.flights.clear()
+        shot.piece_detail = height
+    elif not hasattr(shot,"flights") or shot.actions and shot.piece_detail!=height:
+        shot.direct(height)
+
+
 class Drawing:
     """One shot at one size. Call it with a time to start a frame, and call what it gives back for the pixels."""
 
@@ -187,8 +199,9 @@ class Drawing:
         self.report = {} if report is None else report
         self.reusable = getattr(shot,"static",False) if reusable is None else reusable
         self.duration = shot.data["duration"]
+        prepare(shot,plan)
+        self.keys = sorted({t for keys in shot.data.get("tracks",{}).values() for t,_ in keys})
         self.refine = Refinement(shot.data, plan["internal"][1]) if plan["geometry"] == "auto" else None
-        shot.piece_detail = self.refine.height if self.refine else None
         self.frozen, self.near, self.laid = None, {}, {}
         self.renderer = renderer_type(*size, 1024 if name == "draft" else 3072 if max(size) > 2600 else 2048,
                                       source=shot.source if isinstance(shot, Script) else None, **settings)
@@ -254,7 +267,10 @@ class Drawing:
         lo,hi = 0.,self.duration
         if shot.data.get("cuts"):
             _,lo,hi = shot.interval(t)
-        if self.running and interval and (total>1 if self.draft else 2<total<9):   # with more samples, two poses of its own make a frame
+        # Even a straight midpoint can miss a whole gesture between two keys.
+        i = bisect_right(self.keys,t-interval/2)
+        keyed = i<len(self.keys) and self.keys[i]<t+interval/2
+        if self.running and interval and not keyed and (total>1 if self.draft else 2<total<9):
             if self.alone:
                 self.alone -= 1
             else:
@@ -267,7 +283,7 @@ class Drawing:
                 self.alone, self.passed = 0 if self.draft else 2**self.bent-1, {}
         # Many samples of smooth motion: two poses go up, the GPU makes the rest.
         # Motion a line cannot follow takes a pose per sample, as does a changing cast.
-        if total>8 and interval and not self.draft and hasattr(renderer,"sweep"):
+        if total>8 and interval and not keyed and not self.draft and hasattr(renderer,"sweep"):
             near, far = max(lo,t-interval/2), min(hi,t+interval/2)
             poses = [pose_at(near), pose_at(near+.4*(far-near)), pose_at(far)]
             try:
@@ -400,6 +416,7 @@ def render(shot, action, args, revision, *, renderer_type=Renderer, writer=strea
     elif getattr(shot,"has_focus",False):
         options.setdefault("aperture",6)
     plan, settings = resolve_settings(options,action,size,w,h,frames,fps)
+    prepare(shot,plan)
     if getattr(shot, "soft", False) and "aperture" not in args and plan.get("subframes", 1) > 1:
         plan["aperture"] = "scene"
     if getattr(shot, "has_focus", False) and plan.get("aperture") and "focus" not in args:
@@ -417,7 +434,6 @@ def render(shot, action, args, revision, *, renderer_type=Renderer, writer=strea
             audio_args = {**sound.defaults(default),**audio_args}
         if args.get("impacts"):
             from .dynamics import impact_cues
-            shot.piece_detail = plan["internal"][1] if plan["geometry"]=="auto" else None
             hits = impact_cues(shot,count/fps)
             plan["impact_cues"] = len(hits)
             audio_args["cues"] = [*audio_args.get("cues",[]),*hits]
