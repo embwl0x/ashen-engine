@@ -60,6 +60,7 @@ class Stage:
         self.first_sun = self.scene.sun = Sun()
         self.meshes = {}
         self.covers = []
+        self.unaimed = []                               # animals named before the camera
         self.recording = False
         self.sharp = None                               # who the camera keeps sharp, by name
         self.camera((0, -6, 2))
@@ -441,8 +442,11 @@ class Stage:
         validate(seed, SEED, "seed")
         if "do" in settings or "rig" in settings:
             from .act import perform
-            lens = getattr(self,"lenses",{}).setdefault(("actor",name or len(self.meshes)),
-                (np.subtract(self.view.eye,pos),getattr(self,"pixels",1080),self.view.fov))
+            key,held = ("actor",name or len(self.meshes)),getattr(self,"lenses",{})
+            lens = held.get(key) or (np.subtract(self.view.eye,pos),getattr(self,"pixels",1080),self.view.fov)
+            # An animal's coat is as fine as the lens sees it. Named before the camera, it waits to be built again.
+            if "rig" in settings and self.view is self.opening and key not in held: self.unaimed.append((key,pos))
+            else: held.setdefault(key,lens)
             mesh = perform(self.t,settings,seed,color,pos,heading,dict(zip(self.meshes,self.scene.objects)),lens,getattr(self.scene,"wind",(0,0)))
             one = self.add(mesh,name=name,shadow=shadow,tag=tag)
             one.joints,one.grasps = mesh.joints,mesh.grasps
@@ -827,6 +831,9 @@ class Script:
         try:
             with redirect_stdout(sys.stderr):
                 self.build(stage, time)
+                if stage.unaimed:
+                    for key,pos in stage.unaimed: stage.lenses[key] = np.subtract(stage.view.eye,pos),stage.pixels,stage.view.fov
+                    return self.frame(time,raw,calls=calls)
                 if "route" not in self.sites and (any(hasattr(m,"grove") and not m.route or not self.data.get("cuts") and hasattr(m,"rule") for m in stage.meshes.values())
                         or stage.covers or any(getattr(o,"floor",False) and getattr(o.material,"made",None) for o in stage.scene.objects)):
                     # Keep all feet fixed for the shot, including bends between the two ends.
