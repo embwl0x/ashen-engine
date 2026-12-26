@@ -323,13 +323,18 @@ def grown(key,seed):
                 where = tip[np.linspace(0,m-1,loose).astype(int)]
                 arm = radial(np.arange(loose)*2.4)*size
                 cards(where,arm,np.cross(up,arm)*.5,tint,organ,level,3)
-            # From across a valley each limb fits on one card.
+            # Across a valley adjacent limbs overlap. Carry their depth on a wider fan.
             limb = paths[parent] if parent>=0 else path
             k = rng.permutation(len(limb))
+            dye = tint*rand(.6,1.08,(len(k),1))
+            stride = max(1,round(np.sqrt(len(k))*.30))
+            k = k[::stride]
             base = limb[k,0]
             reach = limb[k,-1]-base
-            wing = norm(np.cross(reach,up)+.12*np.linalg.norm(reach,axis=1,keepdims=True))*length[k*count if parent>=0 else k]*1.34
-            cards(base,reach*1.2,wing,tint*rand(.6,1.08,(len(k),1)),organ,level,2,distant)
+            wing = norm(np.cross(reach,up)+.12*np.linalg.norm(reach,axis=1,keepdims=True))
+            wing += .29*(stride-1)*up*np.sin(k[:,None]*1.83)
+            wing *= length[k*count if parent>=0 else k]*1.34*np.sqrt(stride)
+            cards(base,reach*1.2,wing,dye[::stride],organ,level,2,distant)
             k = rng.permutation(m)
             delta = (tip-p)[k]
             span = length[k]
@@ -901,7 +906,7 @@ def seen(scene, camera, aspect, height):
                 r[:,29] = 2*np.floor(close*far*.5)
                 r[:,35] = far+wood+2*np.ceil(close*fine*.5)
             if distant:
-                close = np.clip((dots-24)/132,0,1)
+                close = np.clip((dots-44)/112,0,1)
                 open_ = np.clip((dots*spec.get("leaf_size",.032)-4)/10,0,1)*close
                 r[:,29] = 2*np.floor((close*distant+open_*far)*.5)
                 r[:,35] = distant+2*np.ceil((far*close+wood*np.clip((dots-100)/160,0,1)+fine*open_)*.5)
@@ -910,8 +915,11 @@ def seen(scene, camera, aspect, height):
                     r[:,35] = distant+2*np.ceil(wood*.5*np.clip(dots/180,0,1))
                 if spec.get("bare") and o.count>1:
                     bare = np.mod((part.ids if part.ids is not None else np.arange(part.count))*.61803399,1)<spec["bare"]
+                    r[bare,29] = distant-18
+                    r[bare,35] = distant
+                    bare &= dots>48
                     r[bare,29] = distant+far
-                    r[bare,35] = distant+far+2*np.ceil(wood*.5*np.clip(dots[bare]/200,.075,1))
+                    r[bare,35] = distant+far+2*np.ceil(wood*.5*np.clip((dots[bare]-48)/152,.02,1))
             for name,points,size in mesh.attachments:
                 if name not in originals: raise ValueError(f"Place an object called {name} for the organ")
                 turn = r[:,:12].reshape(-1,3,4)

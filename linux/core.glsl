@@ -506,7 +506,7 @@ const float order[16] = float[16](0., 8., 2., 10., 12., 4., 14., 6., 3., 11., 1.
 #endif
 void main() {
 #if ASHEN_GROW
-    if (vFinish.z < .19 && blade(vFinish).z <= 0.0) discard;
+    if (vFinish.z < .19 && cutLeaf(vFinish,fwidth(vFinish.xy)) <= 0.0) discard;
 #endif
     slope = clamp(vec2(dFdx(gl_FragCoord.z), dFdy(gl_FragCoord.z)), vec2(-1.0), vec2(1.0));
 #if ASHEN_PAINT
@@ -1339,7 +1339,7 @@ void citySurface(vec3 n, vec3 v, inout vec3 base, inout vec3 aglow, inout float 
 
 void main() {
 #if ASHEN_GROW
-    if (vFinish.z < .19 && blade(vFinish).z <= 0.0) discard;
+    if (vFinish.z < .19 && cutLeaf(vFinish,fwidth(vFinish.xy)) <= 0.0) discard;
 #endif
     vec3 vWorldPoint = vCameraPoint + view.cameraOrigin.xyz;
     CoreIn fragIn = CoreIn(vec4(gl_FragCoord.x, targetSize.y - gl_FragCoord.y, gl_FragCoord.z, gl_FragCoord.w),

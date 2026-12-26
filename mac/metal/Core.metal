@@ -524,6 +524,19 @@ inline float3 blade(float3 f) {
     return float3(x,t,max(twig,max(.044f*(1.f-y),span)-abs(x)));
 }
 
+// Once several leaves fit in a pixel, keep the ragged edge of the spray.
+inline float cutLeaf(float3 f, float2 width) {
+    float edge = blade(f).z;
+    int depth = (leafCode(f.z)>>17)&3;
+    if (depth==2 || depth==1) {
+        float across = abs(f.x+.054f*sin(13.f*f.y));
+        float span = .57f-.34f*f.y*f.y+.11f*sin(27.f*f.y+2.f*sign(f.x));
+        float pitch = max(width.x*.5f,width.y)*(depth==2 ? 6.f : 2.f);
+        edge = mix(edge,span-across,smoothstep(.29f,1.3f,pitch));
+    }
+    return edge;
+}
+
 inline float3 breeze(float3 p, float rise, float2 wind, float time, float3 f) {
     if (f.z<.19f && ((leafCode(f.z)>>17)&3)==3) {
         float t = fract(time*.21f+floor(f.y*.5f)*.618f);
@@ -577,7 +590,7 @@ vertex Branch branchCaster(uint i [[vertex_id]], uint id [[instance_id]],
     return {coreCast(objects[id],i,view,level),coreFinish(objects[id],i)};
 }
 fragment float2 branchSlope(Branch b [[stage_in]]) {
-    if (b.finish.z < .19f && blade(b.finish).z <= 0.f) discard_fragment();
+    if (b.finish.z < .19f && cutLeaf(b.finish,fwidth(b.finish.xy)) <= 0.f) discard_fragment();
     return clamp(float2(dfdx(b.position.z),dfdy(b.position.z)),float2(-1),float2(1));
 }
 #endif
@@ -3158,7 +3171,7 @@ struct CoreVeilResult {
 #if ASHEN_GROW
 // Cut all the holes before shading. In a wood dozens of leaves can cover the same pixel.
 fragment void leafDepth(CoreVaryings in [[stage_in]]) {
-    if (in.finish.z < .19f && blade(in.finish).z <= 0.f) discard_fragment();
+    if (in.finish.z < .19f && cutLeaf(in.finish,fwidth(in.finish.xy)) <= 0.f) discard_fragment();
 }
 #endif
 fragment CoreSurfaceResult coreSurface(CoreVaryings in [[stage_in]],
@@ -3185,7 +3198,7 @@ fragment CoreSurfaceResult coreSurface(CoreVaryings in [[stage_in]],
 #endif
                             ) {
 #if ASHEN_GROW && (ASHEN_VEILED || ASHEN_SHINING)
-    if (in.finish.z < .19f && blade(in.finish).z <= 0.f) discard_fragment();
+    if (in.finish.z < .19f && cutLeaf(in.finish,fwidth(in.finish.xy)) <= 0.f) discard_fragment();
 #endif
     float4 lightClip = in.lightClip;
     const float side = float(shadow.get_width()), whole = 2.f/length(float3(view.sunMatrix[0].x,view.sunMatrix[1].x,view.sunMatrix[2].x));
