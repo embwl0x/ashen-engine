@@ -73,9 +73,7 @@ def pack(*what, folder=None):
     if folder:
         file, name = tempfile.mkstemp(dir=folder)
         os.unlink(name)
-        lay(raws, rest, lambda size: whole(os.dup(file)))
-        return file
-    if hasattr(os, "memfd_create"):
+    elif hasattr(os, "memfd_create"):
         file = os.memfd_create("ashen")
     else:
         import _posixshmem
@@ -84,6 +82,7 @@ def pack(*what, folder=None):
         _posixshmem.shm_unlink(name)
 
     def room(size):
+        if folder: return whole(os.dup(file))
         size += -size%64
         os.ftruncate(file, size)
         return mmap.mmap(file, size, trackfd=False)
