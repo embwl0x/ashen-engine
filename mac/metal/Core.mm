@@ -21,6 +21,19 @@
 
 namespace {
 
+// When the chip had work of this process, in seconds of the clock every process shares.
+struct Worked {
+    std::mutex gate;
+    std::vector<std::pair<double, double>> spans;
+    static Worked &shared() { static auto *one = new Worked; return *one; }
+    void add(double from, double to) {
+        std::lock_guard<std::mutex> hold(gate);
+        if (!spans.empty() && from <= spans.back().second) spans.back().second = std::max(to, spans.back().second);
+        else spans.emplace_back(from, to);
+        if (spans.size() > 65536) spans.clear();       // nobody asks
+    }
+};
+
 constexpr NSUInteger sunLevels = 6, viewBytes = (3 * 16 + 14 * 4 + sunLevels * 4 + 64 * 16) * sizeof(float);
 enum Features : unsigned { Trace = 1, Bounce = 2, Linear = 4, PQ = 8, Film = 16, Accumulate = 32 };
 constexpr MTLPixelFormat depthFormat = MTLPixelFormatDepth32Float;
@@ -1501,6 +1514,7 @@ struct CoreRenderer {
             ashen::Turns::shared().give(turn);
             (void)held;
             if (result.status != MTLCommandBufferStatusCompleted) bad->store(true);
+            Worked::shared().add(result.GPUStartTime, result.GPUEndTime);
             done->store(mine);
             dispatch_semaphore_signal(gate);
         }];
@@ -2048,6 +2062,15 @@ extern "C" unsigned ashen_core_features(char *name, size_t capacity) {
                ([MTLFXSpatialScalerDescriptor supportsDevice:device] ? 2u : 0u) |
                (status == noErr ? 4u : 0u);
     }
+}
+
+extern "C" size_t ashen_core_worked(double *into, size_t most) {
+    auto &all = Worked::shared();
+    std::lock_guard<std::mutex> hold(all.gate);
+    const size_t n = std::min(most, all.spans.size());
+    for (size_t i = 0; i < n; ++i) into[2*i] = all.spans[i].first, into[2*i+1] = all.spans[i].second;
+    all.spans.erase(all.spans.begin(), all.spans.begin() + n);
+    return n;
 }
 
 extern "C" void ashen_core_stats(void *handle, unsigned *stats) {

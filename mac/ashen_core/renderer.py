@@ -71,6 +71,8 @@ def _library():
     lib.ashen_core_close.restype = None
     lib.ashen_core_features.argtypes = [char, size]
     lib.ashen_core_features.restype = uint
+    lib.ashen_core_worked.argtypes = [ptr, size]
+    lib.ashen_core_worked.restype = size
     lib.ashen_core_stats.argtypes = [ptr, ct.POINTER(uint)]
     lib.ashen_core_stats.restype = None
     return lib
@@ -425,6 +427,12 @@ class Renderer:
                 self._lib.ashen_core_stats(self._handle, stats)
                 self._device.update(acceleration_builds=stats[0], ray_pass_frames=stats[1])
             return self._device.copy()
+
+    @staticmethod
+    def worked():
+        """When the chip had work of this process since the last call, as pairs of seconds of the monotonic clock."""
+        spans = np.empty((4096, 2))
+        return [tuple(s) for s in spans[:_library().ashen_core_worked(spans.ctypes.data, len(spans))].tolist()]
 
     def close(self):
         with self._lock:
