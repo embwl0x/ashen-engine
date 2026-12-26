@@ -993,7 +993,7 @@ vertex CoreVaryings coreGeometry(uint i [[vertex_id]], uint id [[instance_id]],
             normal, albedo,
 #if ASHEN_CITY
             facade,
-            (masonry&31)==16 ? .77f : 0.f,
+            (masonry&31)==16 || ((masonry>>7)&31)==31 ? .77f : 0.f,
 #elif ASHEN_MATTER
             float3(o.finish.xy,0.f), o.turn[0].w,
 #else
@@ -3141,7 +3141,12 @@ fragment CoreSurfaceResult coreSurface(CoreVaryings in [[stage_in]],
     metalness = 0.f;
     citySurface(in,view,n,v,base,aglow,roughness,crease);
     int recipeID = (in.masonry>>7)&31;
-    if (recipeID>0 && footprint<.42f) {
+    if (recipeID==31) {
+        float3 water = in.local*float3(1.2f,6.f,1.f)+view.zenithAndTime.w*.43f;
+        n = reliefNormal(n,px,py,slope(.026f*coreGrain(water)+.009f*coreGrain(water*3.f)));
+        roughness = .13f;
+        base = in.albedo*(.55f+.63f*coreGrain(water));
+    } else if (recipeID>0 && footprint<.42f) {
         float age = float((in.masonry>>12)&15)/15.f;
         Matter skin = coreMatter(recipeID,in.local,footprint,data,age,0.f);
         float close = 1.f-smoothstep(.14f,.42f,footprint);

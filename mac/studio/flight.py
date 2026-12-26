@@ -50,6 +50,9 @@ def blocks(mesh):
     kind = np.rint(look[:,5]*128).astype(int)%16
     low, high = q.min(1),q.max(1)
     mid = (low+high)*.5
+    if mesh.lines:
+        starts = sorted(mesh.plots)
+        return grouped(low,high,np.searchsorted(starts,np.arange(len(q)),side="right")[:,None])
     lots = mid[(kind==SHOP)&(low[:,2]>4),:2]
     # In urban.Blocks the street uses the pitch as its seed. Each house has its own.
     house = (kind==SHOP)|((look[:,3]!=look[0,3])&(kind!=AWNING))
@@ -59,7 +62,7 @@ def blocks(mesh):
     group = np.round(mid/3)
     wide = slab | ((high-low).max(1)>6)
     group[wide] = (np.flatnonzero(wide)//6+len(q))[:,None]
-    group[house] = cKDTree(lots).query(mid[house,:2])[1][:,None]-len(q)
+    if len(lots): group[house] = cKDTree(lots).query(mid[house,:2])[1][:,None]-len(q)
     return grouped(low,high,group)
 
 

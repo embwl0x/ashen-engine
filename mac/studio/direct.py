@@ -523,9 +523,11 @@ class Stage:
         self.add(motor(kind),color,pos,rot=(0,0,heading),name=name,tag=tag)
         return wheel(self.scene,-1,kind,metres,road)
 
-    def city(self, pos=(0,0,0), size=720, height=190, *, seed=0, traffic=1, people=1, wet=False, snow=False, square=False, blocks=None, name=None, tag=0):
+    def city(self, pos=(0,0,0), size=None, height=None, *, town=None, seed=0, traffic=1, people=1, wet=False, snow=False, square=False, blocks=None, name=None, tag=0):
         """A city in metres from pos. Streets run along x=0 and y=0. Look from (0,-46,2.1) to (0,0,6).
-        Size spans 144 to 1000, height 12 to 500. Seed changes the streetscape. People and traffic run from 0 to 2.
+        Try town="village" or town={"style":"adobe","streets":{"bay":[[-40,0],[0,5],[40,0]]}}.
+        Describe town village for a row. Width, kerb, lamps, trees, trams, canal, radial, winding and rows shape its streets.
+        Ground names a terrain added earlier. A street's left bank is bay+, its first plot bay+0.
         A low or dim sun lights the rooms and shops. Wet streets reflect them. Snow leaves the trees bare and settles on their branches.
         With square=True (size at least 196) build on the middle block at z=.16. Streets run half a block
         either side. Use blocks={"1,1":"park","-1,1":"empty"} counting east,north from the middle. Skip 0 unless square.
@@ -534,7 +536,13 @@ class Stage:
         town.lane("north",-30,street=0,outer=False) gives a point 30 m south on the inner northbound lane.
         town.plan() gives the streets, pitch, lane and pavement offsets and named blocks as in inspect."""
         from .urban import city, drive
-        mesh = city(size,height,seed,traffic,wet,snow,square,blocks)
+        ground = None
+        if isinstance(town,dict) and (key:=town.get("ground")):
+            one = dict(zip(self.meshes,self.scene.objects)).get(key)
+            if getattr(one,"studio_primitive",(None,))[0]!="terrain": raise ValueError("Add a named terrain before the town")
+            ground = one.mesh,tuple(one.position-pos),tuple(one.transform.ravel())
+        mesh = city(size,height,seed,traffic,wet,snow,square,blocks,town,ground,
+                    tuple(self.meshes.items()) if town or blocks else ())
         host = self.add(mesh,pos=pos,name=name,tag=tag)
         first = len(self.scene.objects)
         from .crowd import pavement

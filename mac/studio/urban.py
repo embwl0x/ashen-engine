@@ -11,6 +11,7 @@ from .world import settle
 
 ROAD, WALK, SHOP, BRICK, STONE, GLASS, TRIM, ROOF, LAMP, SIGN, AWNING, SIGNAL, DOOR, CAR, GRASS, PANE = range(16)
 QUADS = [[0,1,5,4],[1,2,6,5],[2,3,7,6],[3,0,4,7],[4,5,6,7],[3,2,1,0]]
+WATER = 7+128*31
 SLATE, IRON, LIGHT = "#424750", "#34343a", "#ffdfae"
 
 
@@ -95,7 +96,7 @@ def house(b,r,s,xy=(0,0),turn=0,z=0):
     inside = outline(court)@axes if isinstance(court,list) else p*float(court or 0)
     levels = s["storeys"]
     if isinstance(levels,int): levels = [3.2]*levels
-    if not levels or min(w,d,s["bay"],*levels)<=0: raise ValueError("Give positive widths, bay and storey heights")
+    if not len(levels) or min(w,d,s["bay"],*levels)<=0: raise ValueError("Give positive widths, bay and storey heights")
     lift = s.get("lift",0)
     heights = np.r_[0,np.cumsum(levels)]+z+lift
     abandoned = s["abandoned"]
@@ -317,7 +318,7 @@ class Blocks:
         offsets = np.cumsum([len(q) for q in faces])
         stops = {}
         for boxes,patches,name in self.marks:
-            stops[6*boxes] = name
+            if boxes<len(self.boxes): stops[6*boxes] = name
             stops[offsets[patches]] = name
         mesh.plots = stops
         return mesh
@@ -545,14 +546,12 @@ def park(b,r,x,y,width,color):
                 b.box(TRIM,"#985032",u,y+j*1.43,1.96,.06,.76+.1*k,.84+.1*k)
 
 
-def block(b,r,x,y,pitch,h,empty,kind=None,style=None,color=None,height=None):
+def block(b,r,x,y,pitch,h,empty,address,lots=None,style=None,color=None,height=None,plots=None,lawn=False,paving=None,name=None):
+    b.mark(address)
     box = b.box
     side = pitch-16
     b.dice = pitch/128
-    if kind=="empty":
-        box(TRIM,color or "#a59a89",x,y,side,side,-.1,.16)
-    else:
-        box(WALK,color if color and kind=="square" else "#888481",x,y,side,side,-.1,.16)
+    box(TRIM if paving else WALK,paving or (color if color and plots==0 and not lawn else "#888481"),x,y,side,side,-.1,.16)
     for e in (-1,1):
         for flip in (False,True):
             b.posts.append((x,y,0,np.arctan2(-e if flip else 0,0 if flip else e)))
@@ -564,21 +563,38 @@ def block(b,r,x,y,pitch,h,empty,kind=None,style=None,color=None,height=None):
                     shape, green = r.random(10),r.integers(3)
                 b.trees.append((tx,ty,.16,shape[0]*6.28,.84+.29*shape[1],green))
     width = side-9
-    if kind=="park":
+    if lawn:
         return park(b,r,x,y,width,color)
-    if kind in ("square","empty") or empty and not (kind or height or style):
+    if plots==0 or empty and not (height or style or plots):
         return
-    h = height or dict(houses=18,offices=39,towers=124).get(kind,h)
-    n = 1 if h>78 and width<55 else 2
+    h = height or h
+    n = plots or (1 if h>78 and width<55 else 2)
     for i in range(n):
         for j in range(n):
             u,v = x+width*((i+.5)/n-.5),y+width*((j+.5)/n-.5)
             a = width/n
+            key = f"{address}/{i*n+j}"
+            b.mark(key)
+            edit = (lots or {}).pop(key,{})
+            look = edit.get("style",style)
+            tint = edit.get("color",color)
+            if edit.get("plots")==0: continue
             b.dice = r.uniform(.35,.92)
+            if look is not None and not row(STYLES,look).get("shops"):
+                rule = {**HOME,**row(STYLES,look)}
+                if tint: rule["color"] = tint
+                if high:=edit.get("height",height):
+                    floors = rule["storeys"]
+                    levels = np.array([3]*floors if isinstance(floors,int) else floors)
+                    rule["storeys"] = levels*high/levels.sum()
+                house(b,r,rule,(u,v),np.pi if j else 0,.16)
+                continue
             box(SHOP,r.choice(["#795a45","#a19787","#665751","#555660"]),u,v,a-.12,a-.12,.16,4.84)
             box(TRIM,IRON,u,v,a+.08,a+.08,4.84,5)
-            z = max(11,h*(1 if i==j==0 else r.uniform(.38,1.04)))
-            building(b,r,u,v,a-r.uniform(.6,2),a-r.uniform(.6,2),z,style,color)
+            z = max(11,edit.get("height",h)*(1 if i==j==0 else r.uniform(.38,1.04)))
+            building(b,r,u,v,a-r.uniform(.6,2),a-r.uniform(.6,2),z,look,tint)
+    b.mark(address)
+    if style is not None and not row(STYLES,style).get("shops"): return
     for e in (-1,1):
         for flip in (False,True):
             shops = n*round((width/n-.12)/6)
@@ -755,53 +771,173 @@ def lanes(r,roads,pitch,density):
     return [(car,east[i],way[i],fixed[i],start[i],paint[i],turn[i]) for car in range(3) if len(i:=np.flatnonzero(kind==car))]
 
 
-def city(size=720,height=190,seed=0,traffic=1,wet=False,snow=False,square=False,blocks=None):
-    if blocks:
-        from .schema import CITY, validate
-        validate(blocks,CITY["blocks"],"blocks")
-    changes = tuple((key,tuple((dict(kind=v) if isinstance(v,str) else v).items())) for key,v in (blocks or {}).items())
-    return streets(size,height,seed,traffic,wet,snow,square,changes)
+def district(value):
+    fields = dict(like=value) if isinstance(value,str) else dict(value or {})
+    if "kind" in fields: fields["like"] = fields.pop("kind")
+    return row(DISTRICTS,fields)
+
+
+def city(size=None,height=None,seed=0,traffic=1,wet=False,snow=False,square=False,blocks=None,town=None,ground=None,models=()):
+    rule = row(TOWNS,town)
+    if isinstance(town,dict) and not rule: rule["rows"] = 1
+    size = size or rule.get("size",120 if town is not None else 720)
+    return streets(size,height or rule.get("height",190),seed,traffic,wet,snow,square,json.dumps(blocks or {}),json.dumps(rule),ground,models)
+
+
+def paths(size,s):
+    if "streets" in s: return s["streets"]
+    count = s.get("radial",0)
+    rows = s.get("rows",1)
+    lines = {}
+    for i in range(count or rows):
+        a = i*2*np.pi/(count or 1)
+        t = np.linspace(0,1,max(3,round(size/3)))
+        x = (.5*t if count else t-.5)*size
+        y = (i-(rows-1)*.5)*size/rows if not count else 0
+        y += s.get("winding",0)*np.sin(7*t+i)
+        z = np.full(len(t),s.get("terrace",0)*i)
+        lines[str(i)] = np.column_stack((x*np.cos(a)-y*np.sin(a),x*np.sin(a)+y*np.cos(a),z)).tolist()
+    return lines
+
+
+def plots(b,s,lines,edits,ground,seed):
+    from .movement import Footing
+    width,step,walk = s.get("width",6),s.get("spacing",11),s.get("kerb",1.35)
+    if ground:
+        mesh,offset,matrix = ground
+        floor = Footing((mesh,np.array(offset),np.array(matrix).reshape(3,3)),[0]*3,np.eye(3),1,np.eye(3),np.zeros(3),1)
+    sites,occupied = {},[]
+    styles = s.get("style",{})
+    if not isinstance(styles,list): styles = [styles]
+    for i,(name,points) in enumerate(lines.items()):
+        p = np.asarray(points,float)
+        if p.shape[1]==2: p = np.column_stack((p,np.zeros(len(p))))
+        distance = np.r_[0,np.cumsum(np.linalg.norm(np.diff(p[:,:2],axis=0),axis=1))]
+        if np.any(np.diff(distance)<=0): raise ValueError(f"Give {name} distinct XY points along its length")
+        length = distance[-1]
+        samples = np.unique(np.r_[distance,np.linspace(0,length,1+int(np.ceil(length/(.8 if ground else 3))))])
+        path = np.column_stack([np.interp(samples,distance,u) for u in p.T])
+        left = norm(np.gradient(path[:,:2],samples,axis=0))[:,::-1]*[-1,1]
+        b.mark(name)
+        def edge(across,up):
+            q = path.copy()
+            q[:,:2] += left*across
+            if ground: q[:,2] += floor.heights(q)
+            q[:,2] += up
+            return q
+        def band(a,c,color,kind=ROOF):
+            b.faces.append((np.stack((a[:-1],a[1:],c[1:],c[:-1]),1),kind,color,b.dice))
+        half = width/2
+        canal = s.get("canal")
+        band(edge(-half,.04),edge(half,.04),s.get("paving","#205565" if canal else "#a99986"),WATER if canal else ROOF)
+        if s.get("trams"):
+            for k in (-.74,.74): band(edge(k-.047,.064),edge(k+.047,.064),IRON)
+        count = s.get("plots",int(length/step))
+        for sign in (-1,1):
+            near,far = sign*half,sign*(half+walk)
+            if walk:
+                band(edge(near,.02),edge(near,.21),"#655b52")
+                band(edge(min(near,far),.21),edge(max(near,far),.21),"#cab79c")
+                band(edge(far,.21),edge(far,-.24),"#655b52")
+            if sign not in s.get("sides",[-1,1]): continue
+            block = name+("+" if sign>0 else "-")
+            fields = district(edits.pop(block,{}))
+            sites[block] = (path[len(path)//2].tolist(),length)
+            lots = fields.get("plots",count)
+            for j in range(lots):
+                address = f"{block}{j}"
+                change = {**fields,**district(edits.pop(address,{}))}
+                if not change.get("plots",1): continue
+                r = np.random.default_rng([change.get("seed",seed),i,sign+1,j])
+                at = length*(j+.5)/lots
+                k = np.searchsorted(samples,at)
+                f = (at-samples[k-1])/(samples[k]-samples[k-1])
+                mid = (1-f)*path[k-1]+f*path[k]
+                away = sign*norm((1-f)*left[k-1]+f*left[k])
+                u = away[::-1]*[1,-1]
+                rule = {**HOME,**row(STYLES,change.get("style",styles[r.integers(len(styles))]))}
+                variation = s.get("variation",.17)
+                scale = r.uniform(1-variation,1+variation,3)
+                w = rule["width"] = min(length/lots*.92,rule["width"]*scale[0])
+                d = rule["depth"] = rule["depth"]*scale[1]
+                height = change.get("height",s.get("height"))
+                levels = rule["storeys"]
+                if isinstance(levels,int): levels = [3.2]*levels
+                rule["storeys"] = np.array(levels)*((height/sum(levels)) if height else scale[2])
+                if s.get("colors"): rule["color"] = r.choice(s["colors"])
+                rule["color"] = change.get("color",rule["color"])
+                rule["rise"] *= scale[0]
+                center = mid[:2]+away*(half+walk+d*.5+.24)
+                axes = np.array([u,away])
+                corners = rect(w,d)@axes+center
+                if any((np.abs((np.array(other)[:,:2]-center)@axes.T)<[w*.5+half,d*.5+half]).all(1).any()
+                       for road,other in lines.items() if road!=name): continue
+                if any((np.abs((center-c)@axes.T)<[w*.5+old*.5,d*.5+deep*.5]).all()
+                       for c,old,deep in occupied): continue
+                occupied.append((center,w,d))
+                z = mid[2]
+                if ground:
+                    samples_z = floor.heights(corners)
+                    z += samples_z.max()
+                    b.boards((TRIM,"#756453"),center[None],(z+samples_z.min())*.5,u[None],-away[None],np.array([w]),d,z-samples_z.min()+.16)
+                sites[address] = ([*center,z],w)
+                b.mark(address)
+                b.dice = r.uniform(.35,.92)
+                house(b,r,rule,center,np.arctan2(*u[::-1]),z)
+                post = mid[:2]+away*(half+walk*.46)+u*w*.44
+                if s.get("trees") and j%2==0: b.trees.append((*post,z+.16,r.random()*6,.81,0))
+                elif s.get("lamps"):
+                    b.box(TRIM,IRON,*post,.115,.115,z,z+3.48)
+                    b.box(LAMP,LIGHT,*post,.33,.33,z+3.47,z+3.98)
+                    b.box(TRIM,IRON,*post,.47,.47,z+3.98,z+4.08)
+    return sites
 
 
 @lru_cache(maxsize=3)
-def streets(size,height,seed,traffic,wet,snow,square,changes):
-    if not (144<=size<=1000 and 12<=height<=500 and 0<=traffic<=2):
-        raise ValueError("Use city size 144 to 1000, height 12 to 500 and traffic 0 to 2")
+def streets(size,height,seed,traffic,wet,snow,square,changes,settlement,ground,models):
+    s,edits = json.loads(settlement),json.loads(changes)
+    if not 0<=traffic<=2: raise ValueError("Use traffic from 0 to 2")
     r = np.random.default_rng(seed)
-    if square and size<196:
-        raise ValueError("Use size 196 or more to leave the middle block free")
-    n = min(range(2+int(square),min(12,int((size-16)/60))+1,2),key=lambda k:abs((size-16)/k-72))
-    pitch = (size-16)/n
-    roads = (np.arange(n+1)-n*.5)*pitch
-    b = Blocks()
-    b.dice = pitch/128
-    b.box(ROAD,"#36383d",0,0,size,size,-.3,0)
-    numbers = [k for k in range(-(n//2),n//2+1) if k or square]
-    centers = dict(zip(numbers,roads[:-1]+pitch/2))
-    edits = {key:dict(fields) for key,fields in changes}
-    for i,x in centers.items():
-        for j,y in centers.items():
-            radius = np.hypot(x,y)/size
-            h = max(12,min(height,height*r.uniform(.24,1.12)*np.exp(-6.1*radius**2)))
-            empty = i==j==0
-            change = edits.pop(f"{i},{j}",None)
-            if change:
-                # Spend the original block's draws so every later lot and car keeps its place.
-                local = np.random.default_rng(change.pop("seed")) if "seed" in change else deepcopy(r)
-                block(Blocks(),r,x,y,pitch,h,empty)
-                block(b,local,x,y,pitch,h,empty,**change)
-            else:
-                block(b,r,x,y,pitch,h,empty)
-    if edits:
-        raise ValueError(f"Unknown block {next(iter(edits))}. Use x,y with each of x and y in {numbers}")
+    b = Blocks(models=dict(models))
+    lines = paths(size,s) if s.keys()-{"size","height"} else None
+    if lines:
+        sites = plots(b,s,lines,edits,ground,seed)
+        pitch,roads,centers = s.get("spacing",11),[],{}
+    else:
+        if size<136+60*int(square): raise ValueError("Use size 196 or more for a square, 136 for a traffic grid or town='village' for a lane")
+        n = min(range(2+int(square),int((size-16)/60)+1,2),key=lambda k:abs((size-16)/k-72))
+        pitch = (size-16)/n
+        roads = (np.arange(n+1)-n*.5)*pitch
+        b.dice = pitch/128
+        b.box(ROAD,"#36383d",0,0,size,size,-.3,0)
+        numbers = [k for k in range(-(n//2),n//2+1) if k or square]
+        centers = dict(zip(numbers,roads[:-1]+pitch/2))
+        sites = {}
+        for i,x in centers.items():
+            for j,y in centers.items():
+                radius = np.hypot(x,y)/size
+                h = max(12,min(height,height*r.uniform(.24,1.12)*np.exp(-6.1*radius**2)))
+                address = f"{i},{j}"
+                change = district(edits.pop(address,{}))
+                lots = {k:district(edits.pop(k)) for k in list(edits) if k.startswith(address+"/")}
+                local = r
+                if change or lots:
+                    local = np.random.default_rng(change.pop("seed")) if "seed" in change else deepcopy(r)
+                    block(Blocks(),r,x,y,pitch,h,i==j==0,address)
+                block(b,local,x,y,pitch,h,i==j==0,address,lots,**change)
+                edits.update(lots)
+    if edits: raise ValueError(f"Unknown address {next(iter(edits))}. Try {next(iter(sites),'1,1')} or read plan()")
     weather = int(wet or snow)+2*int(snow)+4*int(square)
-    mesh = b.mesh(weather,pitch)
+    mesh = b.mesh(weather,None if lines else pitch)
     mesh.roads,mesh.pitch,mesh.centers = roads,pitch,centers
-    mesh.addresses = [key for key,_ in changes]
+    mesh.sites,mesh.lines = sites,lines
+    mesh.addresses = list(json.loads(changes))
+    mesh.names = {k:v["name"] for k,v in json.loads(changes).items() if isinstance(v,dict) and "name" in v}
     mesh.street = []
-    for name,places,model in (("trees",b.trees,tree(snow)),("grove",b.grove,tree(snow)),("posts",b.posts,posts(pitch,weather))):
+    for name,places,model in (("trees",b.trees,None),("grove",b.grove,None),("posts",b.posts,None)):
         if not places:
             continue
+        model = posts(pitch,weather) if name=="posts" else tree(snow,s.get("trees",True))
         a = np.asarray(places)
         size_ = a[:,4] if name!="posts" else 1
         data = np.zeros((len(a),4))
@@ -814,8 +950,8 @@ def streets(size,height,seed,traffic,wet,snow,square,changes):
         group.covered = hasattr(model,"rule")
         group.records[:,30] = -22 if group.covered else -20
         mesh.street.append((name,group))
-    mesh.lanes = lanes(r,roads,pitch,traffic) if traffic else ()
-    mesh.size, mesh.wet = size, wet or snow
+    mesh.lanes = lanes(r,roads,pitch,traffic) if traffic and not lines else ()
+    mesh.size, mesh.wet = size, wet or snow or s.get("canal",False)
     # Studio counts a swarm once against its geometry budget. The receipt counts every copy.
     mesh.cost = triangle_count(mesh)+sum(triangle_count(group.mesh) for _,group in mesh.street)
     mesh.cost += sum(triangle_count(CARS[row[0]])+2 for row in mesh.lanes)
@@ -832,6 +968,10 @@ class Town:
         return tuple(self.turn @ [x,y,z]+self.origin)
 
     def block(self,address):
+        if address in self.mesh.sites:
+            p,w = self.mesh.sites[address]
+            return self.point(*p),w
+        address = address.split("/")[0]
         try:
             x,y = (self.mesh.centers[int(k)] for k in address.split(","))
         except (ValueError,KeyError):
@@ -856,6 +996,8 @@ class Town:
 
     def plan(self):
         m = self.mesh
+        if m.lines:
+            return dict(streets=m.lines,blocks={k:dict(middle=list(self.point(*p)),size=w) for k,(p,w) in m.sites.items()})
         # Rotated streets have no single world x or y. Read offsets on the two city axes.
         aligned = np.array_equal(self.turn,np.eye(3))
         streets = {k:np.round(m.roads+(self.origin[i] if aligned else 0),5).tolist() for i,k in enumerate("xy")}
@@ -891,7 +1033,7 @@ def drive(scene,host,t,name):
         part.owner,part.known_as,part.casts_shadow = name,f"{name}.{label}",host.casts_shadow
         scene.objects.append(part)
     town.traffic = []
-    host.people(scene,host,t,name)
+    if not mesh.lines: host.people(scene,host,t,name)
     loop = mesh.size-16
     for car,east,way,fixed,start,paint,turn in mesh.lanes:
         travel = start+way*t*10.5

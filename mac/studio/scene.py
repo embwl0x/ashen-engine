@@ -337,7 +337,17 @@ class Shot:
                 from .urban import city, tower
                 make,fields = (tower,("height","width","depth","style","color")) if item["shape"]=="building" else (city,CITY)
                 try:
-                    mesh = self.meshes[key] = make(**{k:item[k] for k in ("seed",*fields) if k in item and k!="people"})
+                    opts = {k:item[k] for k in ("seed",*fields) if k in item and k!="people"}
+                    town = item.get("town")
+                    if isinstance(town,dict) and (ground:=town.get("ground")):
+                        site = data["objects"].get(ground,{})
+                        if ground not in self.meshes or site.get("shape")!="terrain":
+                            raise ValueError("Add a named terrain before the town")
+                        turn = rotate(*item.get("rotation",())).T
+                        offset = turn @ np.subtract(site.get("position",[0]*3),item.get("position",[0]*3))
+                        matrix = turn @ rotate(*site.get("rotation",()))*np.asarray(site.get("scale",1))
+                        opts["ground"] = self.meshes[ground],tuple(offset),tuple(matrix.ravel())
+                    mesh = self.meshes[key] = make(**opts,models=tuple(self.meshes.items()))
                 except ValueError as e:
                     raise Problem(f"$.objects.{key}",str(e)) from None
                 if make is city:

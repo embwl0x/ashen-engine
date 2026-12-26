@@ -255,13 +255,12 @@ def pick(shot, at, aspect, height, look, spots, area):
                 hit.update(world=(eye+d).round(5).tolist(), distance=round(float(np.linalg.norm(d)),5))
                 if key in towns and one.owner == key:
                     town = towns[key]
-                    spot = town.turn.T @ (eye+d-town.origin)
-                    near = [min(town.mesh.centers.items(), key=lambda c:abs(c[1]-q)) for q in spot[:2]]
+                    plots = getattr(mesh,"plots",{})
+                    block = plots.get(max((j for j in plots if 4*j<=v),default=0))
                     if hasattr(one,"who"):
                         hit["name"] = key+".person"
-                    elif all(abs(c-q) <= town.free/2 for (_,c),q in zip(near,spot)):
-                        block = f"{near[0][0]},{near[1][0]}"
-                        hit["name"] = f"{key} block {block}"
+                    elif block:
+                        hit["name"] = f"{key} block {mesh.names.get(block,block)}"
                         if calls is None: hit["only_this"] = f'{hit["change"]}.blocks["{block}"]'
                     else:
                         hit["name"] = key+" street"
