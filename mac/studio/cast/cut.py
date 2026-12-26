@@ -106,11 +106,14 @@ def tailor(w,b,j,head,names):
     tops = [q for q in wear if "length" in q and "span" not in q]
     sides = [(d,"_"+k) for d,k in ((1,"l"),(-1,"r"))]
     z = points[:,2]
-    show = fingers.copy()
+    sleeve = max([0]+[q.get("sleeve",56) for q in tops if q.get("top",140)>=135])
+    depth = max([3]+[q.get("neck",3) for q in tops])
+    show = fingers|((z>top-(depth+2)*scale)&(abs(points[:,0])<.57*np.ptp(points[b.ring,0])))
+    if not sleeve: show |= core&(z>shoulder-5*scale)
+    show[b.ring] = True
     for d,suffix in sides:
         arm,elbow,wrist = (at[k+suffix] for k in ("upperarm","lowerarm","hand"))
         reach = np.linalg.norm(elbow-arm)+np.linalg.norm(wrist-elbow)
-        sleeve = max([0]+[q.get("sleeve",56) for q in tops if q.get("top",140)>=135])
         along = np.where(main=="upperarm"+suffix,np.linalg.norm(points-arm,axis=1),reach-np.linalg.norm(points-wrist,axis=1))
         side = points[:,0]*d>0
         show |= side&arms&(along>reach*sleeve/56-2*scale)
@@ -122,7 +125,6 @@ def tailor(w,b,j,head,names):
         if shoes["shoe"] and not shoes.get("opening"): show &= ~(side&(z<ankle-scale))
     # Trim the underlayer before baking, leaving a turn-under inside each cuff.
     t = b.triangles[show[b.triangles].any(1)]
-    if sleeve: t = t[z[t].max(1)<shoulder-min(6,sleeve*.31)*scale]
     ids,t = np.unique(t,return_inverse=True)
     rgb = np.tile(pigment(skin["color"]),(len(ids),1))
     k = np.full(len(ids),-9.)
@@ -208,9 +210,9 @@ def tailor(w,b,j,head,names):
         ease = (q.get("ease",1.05)*(1-.4*wet)+cloth(q).get("thickness",.14)+layer*.83)*scale
         if neckline:
             taper = around(l,knots[-1]-(top-shoulder)*.36,(top-shoulder)*.72)
-            rad += taper*(np.ptp(points[b.ring,0])*.53-rad)
+            rad += taper**2*(np.ptp(points[b.ring,0])*.53-rad)
             center[:,:,1] += taper*(neck[1]-center[:,:,1])
-            ease *= 1-.83*(1-drop)**12
+            ease *= 1-.74*(1-drop)**12
         flare = q.get("flare",0)*scale*drop**2
         if neckline:
             ease += (1.65+layer*.75)*scale*around(waist-center[:,:,2],2,17)
@@ -224,7 +226,9 @@ def tailor(w,b,j,head,names):
         p = center+(rad+ease+flare)[:,:,None]*out
         if opening:
             # Both fronts follow the same plumb line below the buttons.
-            p[:,:,0] += (np.sin(a)*r-p[:,:,0]+np.sin(np.radians(q.get("side",0)))*(rad-r))*np.maximum(0,1-np.minimum(u,1-u)*16)
+            offset = np.radians(q.get("side",0))
+            shift = np.sin(a-offset)*(r-rad-ease-flare)*np.maximum(0,1-np.minimum(u,1-u)*16)
+            p += shift[:,:,None]*(x*np.cos(offset)+y*np.sin(offset))
         if not opening: p[:,-1] = p[:,0]
         return p,a,drop
 
@@ -236,7 +240,8 @@ def tailor(w,b,j,head,names):
         width *= 1+slack*(.018+.055*drop**2*min(1,q.get("flare",0)/10))
         if "size" in q: width = np.minimum(width,q["size"])
         step = np.linalg.norm(np.diff(p,axis=0),axis=2)
-        extra = slack*(.01+.16*np.exp(-((drop-.53)/.085)**2)+.14*drop**10)
+        gathers = q.get("gathers",[.53])
+        extra = slack*(.01+sum(.16*np.exp(-((drop-h)/.085)**2) for h in gathers)+.14*drop**10)
         flat = xyz(width*np.linspace(0,1,len(a)),np.pad((step*(1+extra[:-1])).cumsum(0),((1,0),(0,0))),0)[:,:,:2]
         pin = .038+.25*(1-drop)**9+.3*mat.get("stiff",.3)**6
         if q.get("flare"): pin *= 1-.70*drop
@@ -248,7 +253,7 @@ def tailor(w,b,j,head,names):
         # Start the buckle on a bias from the hold. Only spare thread can rise off the body.
         grain = flat[:,:,1]
         normal = norm(np.cross(np.gradient(p,axis=1),np.gradient(p,axis=0)))
-        for i,h in enumerate(q.get("gathers",[.53])):
+        for i,h in enumerate(gathers):
             d,reach = (-1)**i,grain[-1]*(1-h)
             breadth = 1.35+1.7*mat.get("stiff",.35)
             across = (grain-reach-d*2.9*np.cos(a))/breadth
@@ -262,7 +267,7 @@ def tailor(w,b,j,head,names):
         return pool,cKDTree(points[pool])
     trunk = bind = surface(core|leg)
     seams = {}
-    throat,screen = [],[]
+    throat,screen = np.searchsorted(ids,b.ring).tolist(),[]
     for layer,q in enumerate(tops):
         start = top+(q.get("top",140)-140)*scale
         length = q["length"]*scale
@@ -270,18 +275,7 @@ def tailor(w,b,j,head,names):
         path = [[0,0,h] for h in np.linspace(min(hip-5*scale,start-1),start,6)]
         p,a,drop = wrap(dict(q,hang=q.get("hang",.92)),path,core|(leg&(z>hip-8*scale)),length,layer,count,gap,q.get("top",140)>=135)
         if q.get("top",140)>=135:
-            p[:,:,2] -= (1-drop)**12*q.get("neck",3)*np.maximum(0,np.cos(a))**2*scale
-            if not throat:
-                # Continue the skin into the shirt, following even a low neckline.
-                a0 = np.linspace(0,2*np.pi,count,endpoint=False)
-                r = np.ptp(points[b.ring,0])*.5
-                u = np.linspace(0,1,7)[:,None]
-                base = xyz(0,neck[1],top-q.get("neck",3)*np.maximum(0,np.cos(a0))**2*scale)
-                line = base+xyz(np.sin(a0),-np.cos(a0),0)*r*(1.04-.15*u[:,:,None])
-                line[:,:,2] += (1-u)*(-1.6*scale)+u*(neck[2]-base[:,2]-.32*r*np.cos(a0))
-                throat.extend(size+6*count+np.arange(count))
-                corners = indices(7,count+1)
-                add(line,corners//(count+1)*count+corners%(count+1)%count,skin["color"],None,-9)
+            p[:,:,2] += scale*(1-drop)**12*(1.32*np.sin(a)**2-q.get("neck",3)*np.maximum(0,np.cos(a))**2)
             seams[id(q)] = p,size
         make(q,p,a,drop,not gap)
         c = q.get("color","color")
@@ -439,10 +433,10 @@ def tailor(w,b,j,head,names):
                 rim = [min(path,key=h.__getitem__)]
                 while (v:=path.pop(rim[-1],rim[0]))!=rim[0]: rim.append(v)
                 rim = np.array(rim)
-                lower = np.array(throat[::-1])
+                lower = np.array(throat)
                 from ..body import seam
                 both = np.r_[lower,start+rim]
-                bridge = both[seam(np.vstack((line[-1,::-1],p[rim])),np.arange(count),count+np.arange(len(rim)))]
+                bridge = both[seam(np.vstack((points[b.ring],p[rim])),np.arange(len(lower)),len(lower)+np.arange(len(rim)))]
                 tri.append(bridge.ravel())
                 throat.extend(start+rim)
                 c += (pigment(skin["color"])-c)*around(-h,10,3)[:,None]

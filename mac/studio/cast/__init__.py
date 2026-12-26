@@ -287,6 +287,11 @@ def loop(style,move):
             n[i] = np.einsum("ijk,ik->ij",A[:,:,:3],v[:,3:6])
         for a,f in enumerate(frames):
             p[a,:len(bodyids)],n[a,:len(bodyids)] = f.points[bodyids],f.normals[bodyids]
+        # Turn the skin under the shoulder seam, keeping the measured rim at the jaw.
+        x,_,z = b.points[bodyids].T/(height/1.69)
+        neck = b.points[b.ring].mean(0)/(height/1.69)
+        tuck = np.clip((neck[2]-z)/.032,0,1)*np.clip((z-neck[2]+.30)/.075,0,1)*np.clip((.21-abs(x))/.08,0,1)
+        p[:,:len(bodyids)] -= (.014*height*tuck[:,None])*(n[:,:len(bodyids)]+[0,0,.53])
         if throat:
             # Fair the joined rings in the posed skin so the skull can turn independently.
             local = t.reshape(-1,3)
