@@ -908,7 +908,7 @@ def pair(name,path,**fields):
 
 
 RIGS = dict(
-    dog=dict(color="#a35c32",kg=24,belly="#dfac72",coat=dict(like="fur",length=2.3),segments=dict(
+    dog=dict(color="#95542f",kg=24,belly="#dfac72",coat=dict(like="fur",length=2.3),segments=dict(
         trunk=[[0,.331,.431,.021],[0,.284,.446,.096,.118],[0,.19,.45,.114,.142],[0,.078,.465,.093,.113],
                [0,-.05,.432,.123,.152],[0,-.167,.424,.131,.18],[0,-.242,.432,.106,.151],[0,-.299,.465,.034,.08]],
         neck=[[0,-.172,.428,.122,.16],[0,-.262,.512,.108,.134],[0,-.315,.589,.086,.101],[0,-.37,.645,.072]],
@@ -919,7 +919,7 @@ RIGS = dict(
         nose=dict(color="#231b1c",path=[[0,-.534,.615,.035,.018],[0,-.56,.615,.037,.024],[0,-.576,.618,.024,.014]]),
         tail=dict(swing=[12,0,33],lag=.23,path=[[0,.258,.5,.037],[0,.38,.487,.036],[0,.51,.467,.029],[0,.603,.49,.021],[0,.685,.548,.004]]),
         **pair("eye",[[.04,-.421,.663,.019],[.066,-.46,.666,.017]],eye="#895326"),
-        **pair("brow",[[.04,-.457,.683,.006],[.065,-.434,.689,.007]],color="#985524"),
+        **pair("brow",[[.038,-.446,.68,.006],[.058,-.434,.682,.008],[.072,-.421,.675,.003]],color="#894222"),
         **pair("ear",[[.049,-.349,.692,.037,.02],[.085,-.356,.707,.034,.017],[.106,-.363,.662,.016,.045],[.109,-.381,.583,.005,.012]],color="#502d1d",swing=[11,4,3],lag=.12),
         **pair("fore",[[.078,-.196,.465,.064,.109],[.093,-.136,.291,.044,.064],[.09,-.201,.087,.022,.026],[.09,-.217,.027,.022]],foot="toes"),
         **pair("hind",[[.074,.222,.458,.078,.114],[.094,.121,.276,.06,.074],[.094,.262,.122,.025,.031],[.091,.221,.027,.022]],foot="toes"))),
@@ -985,7 +985,8 @@ def pattern(row,names):
     row = dict(like=row) if isinstance(row,str) else row
     name = row.get("like")
     if name and name not in names: raise ValueError("Try "+", ".join(names)+" or give fields instead of like")
-    return names.get(name,{})|row
+    defaults = names.get(name,{})
+    return defaults|{k:defaults[k]|v if isinstance(v,dict) and isinstance(defaults.get(k),dict) else v for k,v in row.items()}
 
 
 @lru_cache(maxsize=24)
@@ -999,7 +1000,9 @@ def jointed(text):
     parts = {}
     for k,value in (rows|base.get("segments",{})).items():
         row = dict(path=value) if isinstance(value,list) else value
-        if isinstance(rows.get(k),dict): row = rows[k]|row
+        if k in rows:
+            old = rows[k]
+            row = (dict(path=old) if isinstance(old,list) else old)|row
         if "path" not in row: raise ValueError(f"Give {k} a path such as [[0,0,.4,.12],[0,-.3,.5,.08]]")
         raw = np.array([v+[v[-1]] if len(v)==4 else v for v in row["path"]],float)
         p,r = raw[:,:3],raw[:,3:]
@@ -1056,7 +1059,7 @@ def mantle(rows,step):
 @lru_cache(maxsize=16)
 def hide(text,color,detail):
     """Cut once along the bones. A root and all its fibres share the same skin weights."""
-    from .sculpt import Sculpt,pigment,profile,FABRIC,LEATHER,EYE
+    from .sculpt import Sculpt,pigment,profile,indices,FABRIC,LEATHER,EYE
     from .hair import COATS,fur
     from .head import kit
     from .matter import recipe
@@ -1102,24 +1105,30 @@ def hide(text,color,detail):
             s[:,:3] += (pigment(base["belly"])-s[:,:3])*np.clip(-2.4*no[:,2:3]-.59,0,1)
         s[:,3:5] *= 1000
         links.append(first+link)
-        if row.get("join","color" not in row and not row.get("flap") and not row.get("swing") and r.min()>.034*h):
+        if row.get("join","color" not in row and not row.get("flap") and not row.get("swing") and r.max()>.09*h and r.min()>.028*h):
             joined.append((row,len(f.parts)-1))
         coat = row.get("coat",base.get("coat") if "color" not in row and "eye" not in row else None)
         if coat:
             q = pattern(coat,COATS)
             opts = {k:v for k,v in q.items() if k not in ("grow","on","like")}
             opts.setdefault("lie",[0,.21,-1] if k in feet else [0,1,-.36])
-            width = max(.015,h*.23/detail)
+            width = max(.015,h*.31/detail)
             opts.setdefault("width",width)
-            opts.setdefault("count",max(2,int(2400*detail**1.35*np.sum(row["length"]*r[:-1].mean(1))/h**2)))
+            opts.setdefault("count",max(2,int(1460*detail**1.35*np.sum(row["length"]*r[:-1].mean(1))/h**2)))
+            # Short hair follows the muscle. Do not grow long strands across a bent joint.
+            if k in feet and "coat" not in row: opts["length"] = min(h*2,opts.get("length",2))
             wool = fur(None,(v*100,no,s,t),k,**opts)
             wool.surface[:,5] = -3
             at = cKDTree(v).query(wool.positions[::14])[1]
-            outward = np.repeat(no[at],14,0)
-            wool.surface[:,3:5] = wool.positions[:,[0,2]]*1000
-            wool.surface[:,:3] *= 1.28
-            f.parts.append((wool.positions,norm(outward+.16*wool.normals),wool.surface,wool.corners))
-            links.append(first+np.repeat(link[at],14))
+            # Preserve the bow and taper. Spend extra spans where the lens resolves them.
+            spans = np.unique(np.rint(np.linspace(0,6,2+detail)).astype(int))
+            take = (np.arange(len(at))[:,None,None]*14+2*spans[:,None]+[0,1]).ravel()
+            pos,fibre = wool.positions[take],wool.surface[take]
+            fibre[:,3:5] = pos[:,[0,2]]*1000
+            fibre[:,:3] *= 1.28
+            roots = np.repeat(at,len(spans)*2)
+            f.parts.append((pos,norm(no[roots]+.16*wool.normals[take]),fibre,indices(len(spans),2,strips=len(at)).astype("u4")))
+            links.append(first+link[roots])
         if k in feet:
             foot = pattern("sole" if row["foot"] is True else row["foot"],PADS)
             toes = foot.get("toes",3)
@@ -1143,7 +1152,7 @@ def hide(text,color,detail):
     if len(joined)>1:
         rows,ids = zip(*joined)
         step = max(h,np.ptp(np.vstack([q["p"] for q in rows]),axis=0).max()*.45)/(33+detail*10)
-        p,no,t = mantle(rows,step)
+        p,no,patches = mantle(rows,step)
         v,_,s,_ = zip(*(f.parts[i] for i in ids))
         tree = cKDTree(np.vstack(v))
         d,i = tree.query(p,8)
@@ -1153,7 +1162,7 @@ def hide(text,color,detail):
         dye[:,:3] = (np.vstack(s)[i,:3]*w[:,:,None]).sum(1)
         dye[:,3:5] = np.c_[p[:,1]+.61*p[:,0],p[:,2]-.36*p[:,0]]*1000
         smooth = np.concatenate([links[i] for i in ids])[i],w
-        f.parts = [part for j,part in enumerate(f.parts) if j not in ids]+[(p,no,dye,t)]
+        f.parts = [part for j,part in enumerate(f.parts) if j not in ids]+[(p,no,dye,patches)]
         links = [link for j,link in enumerate(links) if j not in ids]
     v,no,s,t = f.shared()
     link = np.concatenate(links) if links else np.empty(0)
@@ -1171,7 +1180,13 @@ def hide(text,color,detail):
         frac = link%1
         mix = csr_matrix(((a*(1-frac)).ravel(),(rows,np.floor(link).astype(int).ravel())),shape=(len(link),first))
         mix += csr_matrix(((a*frac).ravel(),(rows,np.ceil(link).astype(int).ravel())),shape=mix.shape)
-        w = vstack((w,mix.astype("f4")),format="csr")
+        # Share each joint's pull along the skin, without pulling a leg towards its neighbour.
+        edges = patches.reshape(-1,3)
+        adj = csr_matrix((np.ones(edges.size,"f4"),(edges.ravel(),edges[:,[1,2,0]].ravel())),shape=(len(link),)*2)
+        adj = adj.multiply(1/np.maximum(1,adj.sum(1))).tocsr()
+        mix = mix.astype("f4")
+        for _ in range(3): mix = (mix+adj@mix)*.5
+        w = vstack((w,mix),format="csr")
     w.eliminate_zeros()
     def apply(p):
         return csr_matrix(((w.data[:,None]*np.repeat(p,np.diff(w.indptr),0)).ravel(),
@@ -1207,6 +1222,7 @@ def creature(text,rows,t,origin,heading,color,gravity,lens=None,wind=(0,0)):
     if duty>=1 or kg<=0 or gait.get("stride",1)<=0: raise ValueError("Use duty below one and positive kg and stride, for example .6, 15 and 1.2")
     count = max(1,round(abs(travel)/(h*gait.get("stride",1.12))*(kg/(160*h**3))**.055))
     phase = 2*np.pi*u*count
+    active = np.sin(np.pi*np.clip(min(u,1-u)*count*2,0,.5)) if travel else 0
     samples = goals(row.get("beats",row),u*row.get("beats",[dict(at=1)])[-1]["at"])
     origin = np.asarray(origin)-world[:,1]*travel*u
     pads,planted = {},[]
@@ -1214,17 +1230,17 @@ def creature(text,rows,t,origin,heading,color,gravity,lens=None,wind=(0,0)):
         i = r["order"]
         shift = r.get("phase",(gait.get("pair",.5)*(i%2)+i//2*gait.get("offset",.23))%1)
         a,v = divmod(u*count-shift,1)
-        x = np.clip((v-duty)/(1-duty),0,1)
         pad = r["p"][-1].copy()
-        if duty and travel:
+        if duty and travel and 0<u<1:
             # Clamp the first and final prints, not the swinging foot.
-            y = a+shift+.5*duty
-            left,right = np.clip([y,y+1],0,count)
+            lift,land = max(0,a+shift+duty),min(count,a+shift+1)
+            left = 0 if a+shift<=0 else a+shift+.5*duty
+            right = count if land+duty>=count else land+.5*duty
+            x = np.clip((u*count-lift)/max(.01,land-lift),0,1)
             pad[1] += travel*(u-(left+(right-left)*x*x*(3-2*x))/count)
-            pad[2] += min(.22*h,.15*abs(travel)/count)*np.sin(np.pi*x)**2*np.clip((right-left)*2,0,1)
+            pad[2] += min(.22*h,.15*abs(travel)/count)*np.sin(np.pi*x)**2*np.clip((land-lift)*3,0,1)
         pads[k] = pad
-        if duty and (not travel or v<=duty): planted.append(k)
-    active = np.sin(np.pi*np.clip(min(u,1-u)*count*2,0,.5)) if travel else 0
+        if duty and (not travel or not active or v<=duty): planted.append(k)
     beat = phase*(1 if gait.get("pair",.5)<.4 else 2)
     lift = h*(.005*np.sin(2*t)+active*gait.get("bounce",.03)*(.27-np.cos(beat)))
     sway = .034*h*active*np.sin(phase)
@@ -1240,16 +1256,19 @@ def creature(text,rows,t,origin,heading,color,gravity,lens=None,wind=(0,0)):
         rest = r["p"]
         motion = np.sin(phase-6.28*r.get("lag",0))*active+.16*np.sin(3*t+rest[0,1]/h)
         angles = np.asarray(r.get("swing",[0,0,0]),float)*motion
-        angles[1] += r.get("flap",0)*gait.get("wing",0)*np.sign(rest[0,0])*64*motion
+        wing = r.get("flap",0)*gait.get("wing",0)*np.sign(rest[0,0])
+        angles[1] += wing*64*motion
         angles[:2] += r.get("lag",0)*air[::-1]*2
         p = spine(rest,r.get("level",0))
-        if steady and not k in feet:
+        if steady and k not in feet:
             # Nearby features ride the same head, even as the neck bends.
             anchor = min(steady,key=lambda q:np.linalg.norm(q["p"]-rest.mean(0),axis=1).min())
             distance = np.linalg.norm(anchor["p"]-rest.mean(0),axis=1).min()
             share = np.clip((anchor["r"].max()*2.65-distance)/(.14*h),0,1)
             mid = anchor["p"].mean(0)
             p += share*(rest+spine(mid,anchor["level"])-mid-p)
+        if wing:
+            p = (p-p[0])@rotate(z=-79*wing).T+p[0]
         p = (p-p[0])@rotate(*angles).T+p[0]
         if (k in feet and duty) or any(k in beat.get("contacts",{}) for _,beat in samples):
             target = pads.get(k,p[-1])
