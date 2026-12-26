@@ -117,7 +117,7 @@ def pelt(p, no, tri, field, rows, px, seed=11):
     L, d, broad, curl, spread, tuft, ink, tip, own = field
     rng = np.random.default_rng(seed); a, b, c = (p[tri[:, k]] for k in range(3)); area = np.linalg.norm(np.cross(b-a, c-a), axis=1)/2
     Lt, bt, whose = L[tri].mean(1), broad[tri].mean(1), own[tri[:, 0]]
-    flat = bt >= .3; shows = Lt > np.where(flat, .002, .0035)
+    flat = bt >= .3; shows = Lt > np.where(flat, np.clip(5*px, .003, .008), np.clip(5*px, .005, .012))      # shorter than that is only its sheen
     fine = float(np.clip(1.4*px, .0004, .0018))
     groups = [(shows & (whose == k), count, width) for k, (count, width) in rows.items() if count]
     rest = shows & ~np.isin(whose, [k for k, (count, _) in rows.items() if count])
@@ -128,10 +128,10 @@ def pelt(p, no, tri, field, rows, px, seed=11):
         if not len(ids): continue
         broad_ = flat[ids].mean() > .5
         if broad_:
-            wide = bt[ids]*Lt[ids]; weight = area[ids]/(Lt[ids]*wide); n = int(count or min(2.4*weight.sum(), 40000))
+            wide = bt[ids]*Lt[ids]; weight = area[ids]/(Lt[ids]*wide); n = int(count or min(2.2*weight.sum(), 20000))
         else:
             weight = area[ids]/np.maximum(Lt[ids], .01)
-            n = int(count or min(.9*weight.sum()/fine, 70000))
+            n = int(count or min(.7*weight.sum()/fine, 60000))
         n = max(n, 1); total = np.cumsum(weight)
         k = ids[np.searchsorted(total, rng.random(n)*total[-1]).clip(max=len(ids)-1)]
         u_, v_ = rng.random((2, n)); over = u_+v_ > 1; u_[over], v_[over] = 1-u_[over], 1-v_[over]
@@ -140,7 +140,7 @@ def pelt(p, no, tri, field, rows, px, seed=11):
         r, nr, way, long = at(p), norm(at(no)), norm(at(d)), at(L)*rng.uniform(.75, 1.2, n)
         way = norm(way+rng.normal(0, 1, (n, 3))*(at(spread)*(.3 if broad_ else .5))[:, None])
         if not count: way = norm(way-nr*np.minimum(0, (way*nr).sum(1))[:, None])
-        most = float(long.max()); K = 4 if broad_ or most <= .06 else 7; u = np.linspace(0, 1, K)
+        most = float(np.percentile(long, 92)); K = 4 if broad_ or .035 < most <= .08 else 7 if most > .08 else 3; u = np.linspace(0, 1, K)
         lift = (.2 if broad_ else .24+.5*at(spread))[..., None] if not broad_ else np.full((n, 1), .2)
         if broad_: r = r+nr*(.0006+.04*long)[:, None]
         path = r[:, None]+long[:, None, None]*(way[:, None]*(.92*u+.08*u*u)[None, :, None]+nr[:, None]*(lift*(u-.62*u*u)[None])[:, :, None])
