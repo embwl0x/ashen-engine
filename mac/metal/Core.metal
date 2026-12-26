@@ -819,6 +819,16 @@ vertex CoreVaryings coreGeometry(uint i [[vertex_id]], uint id [[instance_id]],
     const float lies = normal.z > .9f && abs(at.z-view.eyeAndPlane.w) < .06f ? 1.f : 0.f;
     const float3 stood = at;
     const float4 data = s > 0.f ? mix(o.data,o.later->data,s) : o.data;
+#if ASHEN_GROW
+    float height = max(.001f,data.z);
+    float rise = saturate(o.points[i].z/height);
+    float tWind = view.zenithAndTime.w;
+    float wave = sin(dot(at.xy,float2(.7f,.31f))-2.4f*tWind)+.42f*sin(3.1f*at.z-4.8f*tWind);
+    float sail = rise*rise*(.032f+.017f*wave);
+    if (coreFinish(o,i).z < .1f) sail += rise*.003f*sin(dot(at,float3(7,9,6))+8.f*tWind);
+    at.xy += height*length(float3(o.place[0].z,o.place[1].z,o.place[2].z))*sail*data.xy/(3.f+length(data.xy));
+    albedo *= o.albedo.xyz;
+#endif
     // ASHEN_MOVE
     float4 p = float4(at, 1);
     // Shadow maps and rays know a mesh without the hook. What throws a shadow gets its light there too,
@@ -2474,6 +2484,20 @@ fragment CoreSurfaceResult coreSurface(CoreVaryings in [[stage_in]],
     metalness = 0.f;
     citySurface(in,view,n,v,base,aglow,roughness,crease);
 #endif
+#if ASHEN_GROW
+    if (in.finish.z > .8f) {
+        float3 q = in.local*float3(23,23,3);
+        float ridges = coreGrain(q+.8f*coreGrain(q*.36f));
+        float crease_ = coreGrain(q*float3(3.6f,3.6f,1.8f)+ridges);
+        base *= mix((.36f+1.23f*ridges)*(.58f+.8f*crease_),1.f,smoothstep(.01f,.1f,footprint));
+    } else if (in.finish.z > .6f) {
+        float3 stone = in.local*float3(5,5,14);
+        base *= mix(.45f+coreGrain(stone+coreGrain(stone*.25f)),1.f,smoothstep(.02f,.16f,footprint));
+    } else if (in.finish.z > .25f) {
+        float fleck = coreGrain(in.local*340.f);
+        base = mix(base,float3(.8f,.62f,.39f),smoothstep(.75f,.84f,fleck)*(1.f-smoothstep(.001f,.004f,footprint)));
+    }
+#endif
     // ASHEN_MATERIAL
 #if ASHEN_SHINING
     // Light adds to the picture, so a share of it is simply less of it. No pixel is dropped.
@@ -2561,6 +2585,11 @@ fragment CoreSurfaceResult coreSurface(CoreVaryings in [[stage_in]],
         radiance = mix(radiance, mirrored*around + lit*emitter.energy*
                        (brush > 0.f ? base*(1.f-.72f*roughness)*shine*nl*2.8f : coreGloss(n,v,light,wide,face)), share_);
     }
+#endif
+#if ASHEN_GROW
+    // Thin leaves pass warm light through the face turned away from the sun.
+    if (in.finish.z < .1f)
+        radiance += base*float3(1.2f,.98f,.71f)*emitter.energy*lit*(.09f+.68f*saturate(-dot(n,light)));
 #endif
     if (figure) {
         radiance = figureSurface(base,in.finish,n,v,light,lit,emitter.energy,

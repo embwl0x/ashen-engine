@@ -170,7 +170,10 @@ def flatten(scene, shadows=True, local=False, optics=False, data=False):
             _single(chunk, item, pick, optics)
         if hasattr(mesh, "surface"):
             surface = np.asarray(mesh.surface, "f4") if optics else _figure(mesh.surface)
-            chunk.reshape(count, -1, width)[..., 6:12] = surface[pick]
+            faces = chunk.reshape(count, -1, width)
+            faces[..., 6:12] = surface[pick]
+            if swarm and hasattr(mesh,"rule"):
+                faces[..., 6:9] *= item.records[:,None,24:27]
         if hasattr(mesh, "smoke"):
             chunk.reshape(count, -1, width)[..., 11] = 2+np.asarray(mesh.smoke, "f4")[pick]
         if data:

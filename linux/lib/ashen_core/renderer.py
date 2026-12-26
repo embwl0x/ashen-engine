@@ -1039,6 +1039,23 @@ class Renderer:
         if any(hasattr(item.mesh, "rest") for item in scene.objects):
             from .deform import pose_scene
             scene = pose_scene(scene)
+        # Flatten needs equal corner counts within a swarm. Round plant detail to the nearest spray.
+        if any(hasattr(o,"drawn") for o in scene.objects):
+            scene = copy(scene)
+            parts = []
+            for o in scene.objects:
+                if not hasattr(o,"drawn"):
+                    parts.append(o)
+                    continue
+                cuts = np.asarray(o.mesh.cuts)
+                level = np.abs(o.records[:,35:36]-cuts).argmin(1)
+                for k in np.unique(level):
+                    part = o.subset(level==k)
+                    part.mesh = copy(o.mesh)
+                    start = cuts[1] if k==3 else cuts[0] if k==2 else 0
+                    part.mesh.corners = o.mesh.corners[3*start:3*cuts[k]]
+                    parts.append(part)
+            scene.objects = parts
         items = [(item, getattr(item, "count", 1)) for item in scene.objects]
         town = [getattr(item.mesh, "alive", 0) == 20 for item, _ in items]
         streets = any(town)

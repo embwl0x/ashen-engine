@@ -231,7 +231,7 @@ struct CoreRenderer {
     static constexpr int listed = 2097152; // rays meet a list of objects
     static constexpr int glossed = 4194304; // rays that mirror can meet a coat that does too
     static constexpr int shining = 8388608; // light itself, which adds to what is behind it and hides nothing
-    static constexpr int city = 16777216;
+    static constexpr int city = 16777216, growth = 33554432;
     static constexpr int alive(int kind) { return (kind & (painted - 1))/living; }
     int added = 0;            // what this frame adds to every kind
     int grounded = 0;         // and to the layers of a place, once something is there to throw a shadow or a light on them
@@ -239,7 +239,7 @@ struct CoreRenderer {
     int special(const Object &o, const Paint *paint, const Worn *worn = nullptr) const {
         const float tag = o.turn[11];
         return (tagged && tag >= 0 && tag < 64 && tag == std::floor(tag) ? int(tag) : anyTag)
-             + (o.smoke ? porous : 0) + (o.finish[2] == -20.f ? city : 0)
+             + (o.smoke ? porous : 0) + (o.finish[2] == -20.f ? city : o.finish[2] == -21.f ? growth : 0)
              + (o.finish[2] < -8.5f && o.finish[2] > -12.5f ? living*int(-o.finish[2]-7.5f) : 0)
              + (paint ? painted + (paint->veil ? veil : 0) : 0) + (worn ? dressed : 0)
              + (paint && o.finish[2] < -7.5f && o.finish[2] > -8.5f ? scenery : 0);
@@ -254,6 +254,7 @@ struct CoreRenderer {
         } mutableCopy];
         if ((kind & 127) != anyTag) macros[@"ASHEN_TAG"] = @(kind & 127);
         macros[@"ASHEN_SOLID"] = @(kind & porous ? 0 : 1);
+        macros[@"ASHEN_GROW"] = @(kind & growth ? 1 : 0);
         macros[@"ASHEN_CITY"] = @(kind & city ? 1 : 0);
         macros[@"ASHEN_LIFE"] = @(alive(kind));
         macros[@"ASHEN_PAINT"] = @(kind & painted ? 1 : 0);
@@ -1097,6 +1098,20 @@ struct CoreRenderer {
             // A car casts the shape of its body. Street trees put the trunk and broad leaves first. Add fine leaves one at a time as we approach.
             const Object &o = pose[run.first];
             NSUInteger count = m.corners;
+            // Plants share a mesh from the trunk out. Draw neighbours with the same number of leaves together.
+            if (m.corners && o.finish[2] == -21.f) {
+                for (NSUInteger i = run.first, end = i+run.count; i < end;) {
+                    NSUInteger last = i+1;
+                    const NSUInteger stop = std::min(m.corners, 3*NSUInteger(pose[i].data[3]));
+                    const NSUInteger skip = std::min(stop, 3*NSUInteger(pose[i].finish[1]));
+                    while (last < end && pose[last].data[3] == pose[i].data[3] && pose[last].finish[1] == pose[i].finish[1]) ++last;
+                    [e drawIndexedPrimitives:MTLPrimitiveTypeTriangle indexCount:stop-skip
+                        indexType:MTLIndexTypeUInt32 indexBuffer:m.memory.data indexBufferOffset:m.cornerOffset+skip*sizeof(uint32_t)
+                        instanceCount:last-i baseVertex:0 baseInstance:i];
+                    i = last;
+                }
+                return;
+            }
             if (m.corners && o.finish[2] == -20.f && o.data[3] > 0 && (!view || o.surface)) {
                 count = std::min(m.corners, 3 * NSUInteger(o.data[3]));
                 if (view && count < m.corners) for (NSUInteger i = run.first; i < run.first + run.count; ++i) {

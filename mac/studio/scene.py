@@ -10,7 +10,7 @@ import numpy as np
 from ashen_core import Scene, Sun, Material
 from ashen_core.scene import Instance
 from .focus import PARTS, Attention, lacks, part, point, sharp, split
-from .schema import check, CITY, Problem
+from .schema import check, CITY, PLANT, Problem
 from .world import geometry, settle, Sparks
 from . import dynamics, ways
 from .pictures import MOVIES
@@ -183,7 +183,11 @@ class Shot:
         cache, cost = {}, {}
         for key, item in data["objects"].items():
             before = self.triangles
-            if item["shape"] == "person":
+            if item["shape"] == "plant":
+                from .grow import plant
+                mesh = self.meshes[key] = plant(**{k:item[k] for k in (*PLANT,"height","seed") if k in item and k!="age"})
+                self.triangles += triangle_count(mesh)
+            elif item["shape"] == "person":
                 from .person import Person, figure_triangles
                 from .locomotion import plan_route
                 route = plan_route(item.get("person",{}),f"objects.{key}.person")
@@ -303,6 +307,10 @@ class Shot:
                 if at is not None:
                     for name in self.drops.keys() & names:
                         self.drops[name].fracture(at)
+        self.sites = {}
+        self.covers = [([k for k in self.meshes if k==key or k.startswith(key+".")],v["cover"])
+                       for group in ("objects","groups") for key,v in data.get(group,{}).items() if "cover" in v]
+        moving = moving or self.covers or any(v["shape"]=="plant" for v in data["objects"].values())
         self.static = (not self.cities and not self.actions and not self.drops and not moving and all(item["shape"] not in ("person","figure","sparks",*dynamics.SHAPES[1:]) and not str(item.get("picture","")).lower().endswith(MOVIES)
                        for item in data["objects"].values()) and not any(
                        key.startswith(("objects.","groups.","materials.","light.direction","lamps.")) for key in data.get("tracks",{})))
@@ -357,7 +365,7 @@ class Shot:
         lamp = light.pop("area_position",(0,0,0)),light.pop("area_radius",0)
         air, softness = light.pop("air",0), light.pop("softness",.27)
         scene = Scene(sun=sun, surface_time=time, **light)
-        scene.clouds, scene.stars = clouds, stars
+        scene.clouds, scene.stars, scene.wind = clouds, stars, wind
         scene.area_position,scene.area_radius = lamp
         scene.air, scene.softness = air, softness
         scene.lamps = [glow(**{k:v[k] for k in v if k!="show"}) for v in p.get("lamps",{}).values()]
@@ -381,6 +389,9 @@ class Shot:
             scene._static_token = frozen._static_token
         else:
             self.stand(scene, p, time, wind)
+            if self.covers:
+                from .grow import cover
+                cover(scene,self.meshes,self.covers,self.sites)
         if self.actions:
             from .pieces import apply
             owners = [*self.meshes, *(o.owner for o in scene.objects[len(self.meshes):])]
@@ -437,7 +448,13 @@ class Shot:
                 made = self.models[key]
                 parts, nodes = made.at(time,item.get("clip"),item.get("shapes"),item.get("pose"))
                 mesh = parts[made.main][1]
-            look = materials[item["material"]]
+            if item["shape"] == "plant":
+                from .grow import growing
+                mesh = growing(mesh,item.get("age",1))
+                look = materials.get(item.get("material"),Surface("#ffffff"))
+                if "glow" in item: look = replace(look,emission=item["glow"])
+            else:
+                look = materials[item["material"]]
             if item["shape"] == "place":
                 made = self.places[key]
                 shown[key] = made.at(time,item.get("life",1),item.get("only"),item.get("without",()),item.get("blinks"))

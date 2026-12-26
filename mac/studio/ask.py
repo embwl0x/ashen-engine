@@ -37,6 +37,8 @@ EXAMPLES = {
     "floor": 's.floor("#8a8f96")',
     "water": "s.water(0)",
     "city": "s.city(seed=8, wet=True)",
+    "plant": 's.plant("oak")',
+    "cover": 's.cover(s.plant("fir"), on="floor", count=500, seed=3)',
 }
 OWN = {"u": ("How far the shot has come, from 0 at its start to 1 at its end.", "s.camera((2-4*s.u, -8, 1.8), (0, 0, 1))"),
        "t": ("The time in seconds, the same t that build gets.", 's.add("sphere", pos=(0, 0, 1+.2*s.t))'),
@@ -94,7 +96,7 @@ ALIKE = {"word": "text title", "words": "text title", "letter": "text", "logo": 
          "photo": "picture", "image": "picture", "jpg": "picture", "png": "picture", "screen": "picture glow", "video": "movie film", "blur": "focus aperture lens",
          "longer": "whole shots", "chrome": "metallic roughness", "bokeh": "focus aperture lens", "dof": "focus aperture lens", "depth": "focus aperture", "glow": "emission bloom", "shine": "emission metallic roughness", "neon": "emission lamp",
          "fog": "fog air", "haze": "air fog", "beam": "air lamp", "hologram": "clear material", "transparent": "transmission clear glass", "see-through": "transmission clear glass",
-         "crowd": "swarm copies", "grass": "swarm move wind", "many": "swarm copies", "instance": "swarm copies", "duplicate": "copies", "clone": "copies", "fence": "copies along", "follow": "tracks", "chase": "follow tracks", "human": "person sculpt", "character": "person sculpt bring",
+         "crowd": "swarm copies", "grass": "plant cover wind", "forest":"plant cover", "tree":"plant", "rocks":"plant boulder", "many": "swarm copies", "instance": "swarm copies", "duplicate": "copies", "clone": "copies", "fence": "copies along", "follow": "tracks", "chase": "follow tracks", "human": "person sculpt", "character": "person sculpt bring",
          "flag": "cloth", "banner": "cloth", "curtain": "cloth", "woman": "person sculpt", "man": "person sculpt", "talk": "speech mouth", "lipsync": "speech mouth", "walk": "motion route move", "fbx": "model", "glb": "model export", "gltf": "model export", "usdz": "export", "usd": "export", "blender": "export model", "unity": "export", "unreal": "export", "godot": "export", "threejs": "export", "iphone": "export usdz",
          "flight": "fly camera", "drone": "fly camera bank", "avoid": "fly clearance",
          "orbit": "around way", "circle": "around", "keyframe": "tracks", "row": "copies", "grid": "copies", "blocked": "seen hides", "occluded": "seen hides", "hidden": "seen hides", "cutoff": "found framing",
@@ -184,6 +186,7 @@ SIZES = {
     "ring": ("Horizontal torus in XY, radius 1 m to the tube centre. Rotate 90 about X to stand it up.", 3, 2, 0),
     "box": ("1 m cube, position at base centre. Scale is width X, depth Y, height Z.", 2.6, 1.3, .5),
     "cylinder": ("Upright drum, diameter and height 1 m, position at base centre.", 2.4, 1.3, .5),
+    "plant": ("An oak stands 10 m tall, its root at position.", 19, 1.6, 5),
     "terrain": ("2 m square, valley along Y at Z=0. Ridges rise toward X=±1. Look along +Y from inside the tile. Start with Z scale below half the X scale for an open sky.", 13, .62, 2.65),
     "city": ("In JSON give one of size, height, traffic, wet, snow or square. Without them it is a small tile of plain towers, 2 m square.", 46, 2.1, 6),
     "sparks": ("Looping 1 s fountain from position toward +Z, about .5 m high. Give it emission.", 1.4, .38, .25),
@@ -234,6 +237,11 @@ def recipe(name):
     scene = dict(version="1", duration=2, camera=dict(eye=eye, target=target, fov=38),
                  materials=dict(finish=material), objects=dict(subject=item))
     line, extra = out["example"], ""
+    if kind == "plant":
+        item.pop("material")
+        item.update(kind="oak")
+        out["fields"]["material"] = None
+        scene["materials"].pop("finish")
     if kind == "terrain":
         item.update(position=[0,6,-.8],scale=[24,30,9],seed=14)
         material.update(color="#274249")
@@ -278,10 +286,16 @@ def recipe(name):
         if name=="title": item.update(shape="text",text="Chapter one")
         if name in ("title","mesh","swarm"):
             out["alternative"] = "Python only. JSON shows "+{"title":"solid letters","mesh":"a stock shape","swarm":"a row with copies"}[name]+"."
+    if name=="cover":
+        eye,target = (0,-42,14),(0,0,4)
+        scene["camera"] = dict(eye=eye,target=target,fov=42)
+        scene["objects"]["subject"] = dict(shape="plant",kind="fir",cover=dict(on="base",count=500,seed=3))
+        scene["materials"].pop("finish")
+        extra = 's.floor("#384453")'
     if name=="fly": extra = extra[:-1]+', name="hero")'
     camera = "" if name in ("camera","orbit","fly") else f"s.camera({eye}, {target}, {scene['camera']['fov']})"
     light = "" if name=="light" else "s.light()"
-    grounded = kind in ("mug","carrier","bottle","key","box","cylinder","person","sculpture","figure","reeds","text")
+    grounded = name=="cover" or kind in ("plant","mug","carrier","bottle","key","box","cylinder","person","sculpture","figure","reeds","text")
     wet = name=="water" or kind=="terrain"
     if grounded or name=="floor" or wet:
         scene["objects"]["base"] = dict(shape="box",material="base",position=[0,0,-.05],scale=[120,120,.05],casts_shadow=not wet)
