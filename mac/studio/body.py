@@ -14,7 +14,7 @@ from .schema import PHYSIQUE, validate
 
 PEOPLE = dict(athlete=dict(age=26,muscle=.91,bmi=23,proportions=.72),
               stocky=dict(bmi=33,muscle=.66,proportions=.34),toddler=dict(age=2))
-GRIP = dict(relaxed=[.12,.1,.17,.22,.29],open=[0]*5,fist=[.84,1,1,1,1],
+GRIP = dict(relaxed=[.24,.18,.24,.29,.34],open=[0]*5,fist=[.84,1,1,1,1],
             handle=[.82,.79,.8,.82,.83],phone=[.42,.36,.46,.54,.69],cup=[.61,.48,.54,.57,.59])
 SIDE = (("_l",1),("_r",-1))
 AXES = ("female male","baby child young old","minmuscle averagemuscle maxmuscle",
@@ -175,9 +175,9 @@ def skeleton(b,u,walk,turn,grip,aim):
     old,child,wide = np.clip([(q["age"]-48)/40,(13-q["age"])/11,(q["bmi"]-22)/18],0,1)
     phase = 2*np.pi*u
     tilt = np.sin(phase) if walk else .62*np.cos(q.get("seed",0)+.25*np.sin(phase))
-    lean = 3+14*old+3*child
+    lean = 1+9*old+2*child
     R = dict(pelvis=rotate(y=3*tilt,z=-5*np.cos(phase)*walk),spine_01=rotate(-4,-3*tilt),
-             spine_03=rotate(4+lean,-2*tilt,10*np.cos(phase)*walk),neck_01=rotate(-.7*lean))
+             spine_03=rotate(4+lean,-2*tilt,10*np.cos(phase)*walk),neck_01=rotate(-.94*lean))
     scale = q["height"]*.01
     shift = np.array([(.018+.014*child)*tilt,0.,0.])*scale
     legs = []
@@ -202,7 +202,7 @@ def skeleton(b,u,walk,turn,grip,aim):
         arm,elbow,wrist = (j[a+suffix] for a in ("upperarm","lowerarm","hand"))
         swing = s*walk*18*np.cos(phase-.25)
         reach = turn.get("upperarm"+suffix,(0,0,0))
-        R["clavicle"+suffix] = rotate(y=.17*reach[1],z=-s*(.15*swing+.16*abs(reach[0])))
+        R["clavicle"+suffix] = rotate(y=.23*reach[1],z=-s*(.15*swing+.16*abs(reach[0])))
         A = rotate(swing-lean,s*(-8-6*wide-9*child))@frame([0,0,-1],[1,0,0])@frame(elbow-arm,[1,0,0]).T
         B = rotate(swing-lean-12-9*walk,s*(-4-6*wide))@frame([0,0,-1],[1,0,0])@frame(wrist-elbow,[1,0,0]).T
         R["upperarm"+suffix],R["lowerarm"+suffix] = A,A.T@B
@@ -221,7 +221,7 @@ def skeleton(b,u,walk,turn,grip,aim):
         for i,(finger,f) in enumerate(zip(("thumb","index","middle","ring","pinky"),curls)):
             axis = norm(-s*frame(palm,across)[:,0] if i else np.cross(across,palm))
             rot = Rotation.from_rotvec(np.radians([66,92,62] if i else [12,22,28])[:,None]*axis*f).as_matrix()
-            if i: rot[0] = Rotation.from_rotvec(norm(np.cross(across,palm))*np.radians((i-2)*(-10+8*f))).as_matrix()@rot[0]
+            if i: rot[0] = Rotation.from_rotvec(norm(np.cross(across,palm))*np.radians((i-2)*(-3+2*f))).as_matrix()@rot[0]
             else: rot[0] = Rotation.from_rotvec(norm(palm)*s*f*1.38).as_matrix()@rot[0]
             for h,r in enumerate(rot): R[f"{finger}_0{h+1}"+suffix] = r
     if set(turn)-j.keys(): raise ValueError("Use a bone from describe body such as upperarm_l")
@@ -245,7 +245,29 @@ def skin(b,M,T):
     q = b.skin@np.column_stack((r,d))
     q /= np.linalg.norm(q[:,:4],axis=1,keepdims=True)
     v,w,x,y = q[:,:3],q[:,3:4],q[:,4:7],q[:,7:]
-    return b.points+w*x-y*v+np.cross(v,x+2*(np.cross(v,b.points)+w*b.points))
+    p = b.points+w*x-y*v+np.cross(v,x+2*(np.cross(v,b.points)+w*b.points))
+    # Let the inside of a fold shorten. A rigid blend balloons at the armpit.
+    i = b.fold
+    A = (b.skin[i]@M.reshape(-1,9)).reshape(-1,3,3)
+    linear = (A@b.points[i,:,None])[:,:,0]+b.skin[i]@T
+    p[i] += .72*(linear-p[i])
+    for _ in range(3): p[i] += b.relax*(b.around@p-p[i])
+    return p
+
+
+def cut(p,attr,t,d):
+    # A triangle across the hem has one corner alone. Cut both edges from there.
+    inside = d[t]>=0
+    count = inside.sum(1)
+    split = (count==1)|(count==2)
+    one = count[split]==1
+    row = t[split]
+    a,b,c = np.take_along_axis(row,(np.argmax(inside[split]==one[:,None],1)[:,None]+np.arange(3))%3,1).T
+    i,j = np.tile(a,2),np.r_[b,c]
+    f = (d[i]/(d[i]-d[j]))[:,None]
+    u,v = np.arange(len(p),len(p)+len(i)).reshape(2,-1)
+    def extend(x): return np.vstack((x,x[i]+f*(x[j]-x[i])))
+    return extend(p),extend(attr),np.vstack((t[~split],np.c_[a,u,v],np.c_[u,b,c],np.c_[u,c,v])),np.r_[count[~split]==3,one,~one,~one]
 
 
 class Body(SimpleNamespace):
@@ -276,25 +298,28 @@ class Body(SimpleNamespace):
         if self.neighbours is not None:
             # Accentuate the small changes in slope across a nail, knuckle or tendon.
             n = norm(n+self.fine*(n-self.neighbours@n))
-        return Body(points=p,triangles=self.triangles,normals=n,joints=j,uv=self.uv,
+        return Body(hems=self.hems,points=p,triangles=self.triangles,normals=n,joints=j,uv=self.uv,
                     weights=self.weights,ring=self.ring,cloth=self.cloth,who=self.who,frames=M,pixels=self.pixels)
+
+    def parts(self,color,skin):
+        from .sculpt import Figure, pigment, SKIN, FABRIC
+        p,t,attr = self.points,self.triangles,np.column_stack((self.uv,self.normals,self.hems))
+        if self.pixels>1400: p,attr,t = subdivide(p,attr,t)
+        p,attr,t,fabric = cut(p,attr,t,attr[:,5])
+        bare,t = t[~fabric],t[fabric]
+        if self.who["age"]<18: p,attr,t,pants = cut(p,attr,t,attr[:,6])
+        else: pants = np.zeros(len(t),bool)
+        for faces,dye,label,kind in ((t[~pants],color,"",FABRIC),(t[pants],"#233246",".pants",FABRIC),(bare,skin,".skin",SKIN)):
+            if not len(faces): continue
+            ids,f = np.unique(faces,return_inverse=True)
+            surface = np.empty((len(ids),6),"f4")
+            surface[:,:3],surface[:,3:5],surface[:,5] = pigment(dye),attr[ids,:2]*2200,kind
+            yield label,Figure(p[ids],norm(attr[ids,2:5]),surface,f.ravel().astype("u4"))
 
     def draw(self,s,color="#355064",pos=(0,0,0),*,name="body",skin="#b67953",heading=0):
         """Draw a smooth suit in a Python shot. Pass head=True to body for the fitting head."""
-        from .sculpt import Figure, pigment, SKIN, FABRIC
-        p,n,t = self.points,self.normals,self.triangles
-        uv,fabric = self.uv,self.cloth[t].any(1)
-        legs = [b.startswith(("pelvis","thigh","calf","foot","ball")) for b in kit().bones]
-        pants = fabric & (self.weights[:,legs].sum(1)[t].mean(1)>.25) if self.who["age"]<18 else np.zeros_like(fabric)
-        if self.pixels>1400:
-            p,attr,t = subdivide(p,np.column_stack((uv,n)),t)
-            uv,n,fabric,pants = attr[:,:2],norm(attr[:,2:]),np.tile(fabric,4),np.tile(pants,4)
-        for mask,dye,label,kind in ((fabric&~pants,color,name,FABRIC),(pants,"#233246",name+".pants",FABRIC),(~fabric,skin,name+".skin",SKIN)):
-            f = t[mask].ravel()
-            if not len(f): continue
-            surface = np.empty((len(p),6),"f4")
-            surface[:,:3],surface[:,3:5],surface[:,5] = pigment(dye),uv.astype("f4")*2200,kind
-            s.add(Figure(p,n,surface,f.astype("u4")),pos=pos,rot=(0,0,heading),name=label)
+        for label,mesh in self.parts(color,skin):
+            s.add(mesh,pos=pos,rot=(0,0,heading),name=name+label)
 
 
 def body(who=None,*,pixels=1080,head=False):
@@ -338,7 +363,15 @@ def body(who=None,*,pixels=1080,head=False):
     near = (~k.cloth[ids]&~k.head[ids])[:,None]*np.clip((pixels-650)/1800,0,.45)
     edge = t.ravel()
     neighbours = csr_matrix((1/np.bincount(edge)[edge],(edge,np.roll(t,-1,1).ravel()))) if near.any() else None
-    return Body(points=v,pixels=pixels,fine=near,neighbours=neighbours,triangles=t,normals=normals(v,t),joints=j,uv=k.uv[ids],weights=w,ring=np.searchsorted(ids,k.ring),
+    x,y,z = k.v[ids].T
+    wrist = (.43-abs(x))*.5+(y+.176)*.7+(z-.245)*.5
+    cuff = np.where(abs(x)>.32,wrist+.014,z+.678)
+    cuff[k.head[ids]] = -.02
+    hems = np.c_[cuff,np.minimum(.16-z,.24-abs(x))]
+    fold = np.flatnonzero((w[:,[3,4,5,6,13,14,17,18,19,20]].sum(1)>.02)&(w.max(1)<.999))
+    around = csr_matrix((1/np.bincount(edge)[edge],(edge,np.roll(t,-1,1).ravel())),shape=(len(v),len(v)))[fold]
+    relax = np.minimum(.48,2*(1-w[fold].max(1)))[:,None]*min(1,pixels/650)
+    return Body(fold=fold,around=around,relax=relax,hems=hems,points=v,pixels=pixels,fine=near,neighbours=neighbours,triangles=t,normals=normals(v,t),joints=j,uv=k.uv[ids],weights=w,ring=np.searchsorted(ids,k.ring),
                 cloth=k.cloth[ids],who=q,skin=csr_matrix(w),feet=k.v[ids,2]<-.69,soles=soles,soft=soft)
 
 
