@@ -1,11 +1,12 @@
 """A draw from ICT-FaceKit, in cm. Measures are changes in proportion, independent of skull size."""
-from functools import cache, lru_cache
+from functools import cache
 import json
 import re
 from pathlib import Path
 import numpy as np
 
 from . import clay, human, hair as growth
+from .crew import once
 from .sculpt import pigment, rotate
 
 # Multi-PIE 68. The first point on each cornea is its forward pole.
@@ -450,7 +451,6 @@ def face(w,m,j,add,portrait=False):
     return Play(w,p,take,hairs,roots,neutral,acting or portrait,not j)
 
 
-@lru_cache(maxsize=12)
 def parts(text):
     """The same surfaces for a speaking portrait or a sculpture, before the body bends."""
     from .cast import resolved
@@ -483,7 +483,7 @@ def speak(s,time,opts,seed,skin,hair,eyes,blink,gaze):
     if "jaw" in opts: q.setdefault("wish",{}).setdefault("jaw",opts["jaw"]*1.8)
     q.setdefault("hair",dict(color=hair,length=0 if opts.get("cut")=="none" else 8))
     q["face"] = dict(eyes=eyes)|q.get("face",{})
-    pieces,play,m = parts(json.dumps(q))
+    pieces,play,m = once(parts,json.dumps(q))
     mouth = opts.get("mouth") or mouth_at(opts.get("speech"),time)
     feel = dict(smile=opts.get("smile",.08),brows=opts.get("brow",0),blink=blink,right=24*gaze[0],up=24*gaze[1])
     for side,sign in (("L",1),("R",-1)):
@@ -570,7 +570,7 @@ def sculpt(doc,out,body):
     for q in doc["parts"].values():
         if "eye" in q: w["face"] = w["face"]|dict(eyes=q["color"],iris=q["iris"])
         if q.get("grow")=="hair": w["hair"] = w["hair"]|q|dict(grey=0)
-    pieces,play,m = parts(json.dumps(w))
+    pieces,play,m = once(parts,json.dumps(w))
     (p,n,s,t),fur,*extra = pieces
     d,dn = play(0,0)
     p = p+d[:len(p)]

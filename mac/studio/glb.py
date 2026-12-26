@@ -9,6 +9,8 @@ import struct
 import numpy as np
 from PIL import Image
 
+from .threads import together
+
 TURN = np.array([[1., 0, 0], [0, 0, 1], [0, -1, 0]])     # Ashen has z up and the front at -y
 KINDS = {"f4": 5126, "u4": 5125, "u2": 5123, "u1": 5121}
 SHAPES = {1: "SCALAR", 2: "VEC2", 3: "VEC3", 4: "VEC4", 16: "MAT4"}
@@ -131,10 +133,16 @@ def packed(picture, exact=False):
     return out.getvalue(), "jpeg"
 
 
+def packs(looks):
+    """The pictures of all materials as packed() gives them, made side by side."""
+    jobs = {(id(a), exact): a for q in looks for a, exact in ((q.base, False), (q.finish, False), (q.normal, True), (q.shade, False), (q.shine if max(q.glow) > 0 else None, False)) if a is not None}
+    return dict(zip(jobs, together(lambda job: packed(jobs[job], job[1]), jobs)))
+
+
 class File:
     """The two halves of a .glb: what is where, and the bytes."""
 
-    def __init__(self): self.views, self.accessors, self.bytes, self.size, self.known, self.images, self.textures, self.samplers = [], [], [], 0, {}, [], [], []
+    def __init__(self, looks): self.views, self.accessors, self.bytes, self.size, self.known, self.images, self.textures, self.samplers, self.packs = [], [], [], 0, {}, [], [], [], packs(looks)
 
     def hold(self, data, target=None, stride=None):
         self.bytes.append(data); pad = -len(data) % 4; self.bytes.append(b"\0"*pad); view = {"buffer": 0, "byteOffset": self.size, "byteLength": len(data)}; self.size += len(data)+pad
@@ -155,7 +163,7 @@ class File:
 
     def picture(self, a, way, exact=False):
         key = "picture", id(a)
-        if key not in self.known: data, kind = packed(a, exact); self.images.append({"bufferView": self.hold(data), "mimeType": "image/"+kind}); self.known[key] = len(self.images)-1, a
+        if key not in self.known: data, kind = self.packs[id(a), exact]; self.images.append({"bufferView": self.hold(data), "mimeType": "image/"+kind}); self.known[key] = len(self.images)-1, a
         across, up, small, large = way; sampler = {"magFilter": large or 9729, "minFilter": small or 9987, "wrapS": across, "wrapT": up}; self.samplers += [sampler]*(sampler not in self.samplers)
         texture = {"source": self.known[key][0], "sampler": self.samplers.index(sampler)}; self.textures += [texture]*(texture not in self.textures); return {"index": self.textures.index(texture)}
 
@@ -167,7 +175,7 @@ def spread(q, count):
 
 def write(stage, path, author="Ashen Engine"):
     """The whole stage in one file. Says how many bytes it took."""
-    out, used = File(), set(); plain = lambda v: [round(float(x), 7) for x in v]; doc = {"asset": {"version": "2.0", "generator": author}, "scene": 0}
+    out, used = File(stage.looks), set(); plain = lambda v: [round(float(x), 7) for x in v]; doc = {"asset": {"version": "2.0", "generator": author}, "scene": 0}
     materials = []
     for q in stage.looks:
         base = {"baseColorFactor": plain(np.clip(q.color, 0, 1)), "metallicFactor": float(q.metal), "roughnessFactor": float(q.rough)}; m = {"name": q.name, "pbrMetallicRoughness": base, "doubleSided": True}; more = {}

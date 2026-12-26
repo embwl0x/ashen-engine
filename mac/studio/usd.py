@@ -11,7 +11,7 @@ import zipfile
 
 import numpy as np
 
-from .glb import eight, packed, srgb
+from .glb import eight, packed, packs, srgb
 from .lighter import Sheet
 
 BEAT = 60                                                # moments to a second
@@ -146,7 +146,7 @@ def write(stage, path, clip=None, say=lambda text: None):
     names = [free(plain(n.name)) for n in stage.nodes]
     N = len(stage.nodes); above = [n.up for n in stage.nodes]; under = [[] for _ in range(N)]
     for i, u in enumerate(above): u >= 0 and under[u].append(i)
-    skinned = bool(stage.skins); top = Prim(names[0], "SkelRoot" if skinned else "Xform"); looks = Prim("Looks", "Scope", top); files, pictures = [], {}; tracks = {}; times = np.zeros(1)
+    skinned = bool(stage.skins); top = Prim(names[0], "SkelRoot" if skinned else "Xform"); looks = Prim("Looks", "Scope", top); files, pictures, done = [], {}, packs(stage.looks); tracks = {}; times = np.zeros(1)
     for node, what, t, v in played(stage, clip) if clip else ():
         tracks[node, what] = t, v; times = np.union1d(times, np.asarray(t, float))
     beats = np.asarray(times, float)*BEAT
@@ -160,7 +160,7 @@ def write(stage, path, clip=None, say=lambda text: None):
         out = np.stack([np.interp(times, t, v[:, k]) for k in range(v.shape[1])], 1); return out/np.maximum(np.linalg.norm(out, axis=1, keepdims=True), 1e-9) if what == "turn" else out
 
     def picture(a, exact):
-        if id(a) not in pictures: data, kind = packed(a, exact); file = f"textures/{len(files)}.{'jpg' if kind == 'jpeg' else 'png'}"; files.append((file, data)); pictures[id(a)] = file, a
+        if id(a) not in pictures: data, kind = done.get((id(a), exact)) or packed(a, exact); file = f"textures/{len(files)}.{'jpg' if kind == 'jpeg' else 'png'}"; files.append((file, data)); pictures[id(a)] = file, a
         return pictures[id(a)][0]
 
     made, inked = {}, {}

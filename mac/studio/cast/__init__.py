@@ -306,7 +306,7 @@ class Awake:
         self.page = back[screen] if screen and head<2 else None
         band = band[band<place[4]]
         self.collar,self.follow = back[band],np.clip((v[band,2]-neck+.01)/.05,0,1)[:,None]
-        self.reading = bool(screen)
+        self.reading,self.last = bool(screen),{}
 
     def __call__(self,p,n,t,j,turn,u):
         """Move the points and normals in place, u of the way from key j to the next."""
@@ -319,7 +319,11 @@ class Awake:
             d,dn = play(t,0,dict(self.person,feel=faces.expression(self.person,t)|dict(up=up+1.8,right=right)))
         elif play:
             lead = 0 if turn is None else 9*turn[1,0]
-            d,dn = acted(play,round(t*60)/60,round(lead,1)) if self.head else play(t,lead)
+            if not self.head: d,dn = play(t,lead)
+            else:                                                    # wanted several times at one moment, for every sample of a frame
+                when = round(t*60)/60,round(lead,1)
+                if when not in self.last: self.last = {when:play(*when)}
+                d,dn = self.last[when]
         if play:
             for src,start in self.runs:
                 if src.start>=len(d): break
@@ -335,12 +339,6 @@ class Awake:
                 sl = slice(start,start+src.stop-src.start)
                 p[sl] = (p[sl]-pivot)@turn.T+pivot
                 n[sl] = n[sl]@turn.T
-
-
-@lru_cache(maxsize=64)
-def acted(play,t,lead):
-    """A face is wanted several times at one moment, for every sample of a frame."""
-    return play(t,lead)
 
 
 def posed(style,move,pace,j,head,seed,shared):

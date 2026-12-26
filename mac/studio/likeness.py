@@ -8,6 +8,7 @@ import numpy as np
 from scipy.optimize import least_squares
 from scipy.spatial.transform import Rotation
 
+from .crew import hands
 from .threads import together
 
 MIRROR = np.array([-1., 1, 1])
@@ -312,7 +313,7 @@ def borders(lens, meshes, who, deep, only=None, gap=.012, reach=2.5):
         if len(X) == 0: continue
         m = blur(own | (deep < far-gap), 1.8, output=float); g = -np.stack((np.gradient(m, axis=1)[Y, X], np.gradient(m, axis=0)[Y, X]), 1); g /= np.maximum(np.linalg.norm(g, axis=1, keepdims=True), 1e-9)
         px = lens.project(meshes[k]); d = np.linalg.norm(meshes[k]-lens.eye, axis=1); near = cKDTree(px)
-        for x, y, n, i in zip(X, Y, g, near.query_ball_point(np.stack((X, Y), 1)+.5, reach, workers=-1)):
+        for x, y, n, i in zip(X, Y, g, near.query_ball_point(np.stack((X, Y), 1)+.5, reach, workers=hands())):
             i = np.array(i); i = i[d[i] < far[y, x]+gap] if len(i) else i
             if len(i):
                 j = i[((px[i]-(x+.5, y+.5)) @ n-.35*np.abs((px[i]-(x+.5, y+.5)) @ [-n[1], n[0]])).argmax()]; out.append((k, j, *px[j], *n))
@@ -323,7 +324,7 @@ def agree(at, out, step, clear, reach=9., least=.03, close=1.6):
     """Keep only the steps their neighbours along the edge would also take. Returns a trust per step."""
     from scipy.spatial import cKDTree
     t = cKDTree(at); trust = np.zeros(len(at))
-    for i, near in enumerate(t.query_ball_point(at, reach, workers=-1)):
+    for i, near in enumerate(t.query_ball_point(at, reach, workers=hands())):
         near = np.array(near); near = near[(out[near] @ out[i] > .8) & (clear[near] > least)]
         if clear[i] > least and len(near) > 4:
             trust[i] = np.clip(1.5-abs(step[i]-np.median(step[near]))/close, 0, 1)
@@ -401,7 +402,7 @@ class Paint:
         """The colour at each point. It fades to nothing past `reach`."""
         if self.tree is None:
             return np.zeros((len(p), 3))
-        d, i = self.tree.query(p, 4, workers=-1); w = 1/(d+self.reach*.02)**2; near = np.clip(2-d[:, 0]/self.reach, 0, 1)
+        d, i = self.tree.query(p, 4, workers=hands()); w = 1/(d+self.reach*.02)**2; near = np.clip(2-d[:, 0]/self.reach, 0, 1)
         return (self.colour[i]*w[..., None]).sum(1)/w.sum(1, keepdims=True)*(near*near*(3-2*near))[:, None]
 
 

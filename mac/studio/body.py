@@ -1,5 +1,5 @@
 """Measured people in a continuous underlayer. Rest and posed meshes are in metres, Z up."""
-from functools import cache, cached_property, lru_cache, partial
+from functools import cache, cached_property, partial
 import json
 from pathlib import Path
 from types import SimpleNamespace
@@ -1020,7 +1020,6 @@ def pattern(row,names):
     return defaults|{k:defaults[k]|v if isinstance(v,dict) and isinstance(defaults.get(k),dict) else v for k,v in row.items()}
 
 
-@lru_cache(maxsize=24)
 def jointed(text):
     """Give segments by name with [x,y,z,radius,depth] along each bone in metres. Depth defaults to radius.
     Give a leg foot="toes" or dict(toes=5,width=2), the head level=1, an ear swing=[10,0,0], lag=.15.
@@ -1181,7 +1180,7 @@ def hide(text,color,detail,px):
     from .hair import COATS,painted,pelt,smooth_
     from .head import kit
     from .matter import recipe
-    base,parts,feet,centre,h = jointed(text)
+    base,parts,feet,centre,h = once(jointed,text)
     f,links = Sculpt(),[]
     first = 0
     joined,told = [],{}
@@ -1544,7 +1543,7 @@ def hide(text,color,detail,px):
 def creature(text,rows,t,origin,heading,color,gravity,lens=None,wind=(0,0)):
     from .person import hinge
     from .later import Later
-    base,parts,feet,centre,h = jointed(text)
+    base,parts,feet,centre,h = once(jointed,text)
     start = 0
     world = rotate(z=heading)
     for row in rows:
