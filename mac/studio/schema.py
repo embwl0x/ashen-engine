@@ -285,13 +285,14 @@ GOAL = record(dict(like=WORD,route=series(PERSON["properties"]["route"]["items"]
 BEATS = series({**GOAL,"required":["at"]},1)
 INTENT = either("Try describe goal wave. Give a name, a goal or rows at increasing seconds. Hand, foot, seat, gaze and to in metres. Reach from shoulder in arm lengths.",WORD,record({**GOAL["properties"],"beats":BEATS}),BEATS)
 
-CONTACT = {k:{"type":"number"} for k in "touch grasp sip tilt swing carry lift".split()}
-DEED = record(dict(GOAL["properties"],**CONTACT,thing=WORD,hand=choice("left","right","both"),sitting={"type":"boolean"},
+CONTACT = dict(join_l=XYZ,join_r=XYZ,**dict.fromkeys("touch grasp sip tilt swing carry lift turns bob".split(),{"type":"number"}))
+DEED = record(dict(GOAL["properties"],**CONTACT,meet=XYZ,thing=WORD,site=WORD,hand=choice("left","right","both"),sitting={"type":"boolean"},
                    approach={"type":"number"},by={"type":"number"},seconds={"type":"number","exclusiveMinimum":0},
                    speed={"type":"number","exclusiveMinimum":0},beats=series(record(GOAL["properties"]|CONTACT,"at"),1)))
-PERSON["properties"].update(do=series(either("Try drink from the cup or describe verb",WORD,DEED),1),
+PERSON["properties"].update(verbs={"type":"object","additionalProperties":DEED},do=series(either("Try drink from the cup or describe verb",WORD,DEED),1),
                             physique=either("Try athlete or a row from describe body",WORD,PHYSIQUE))
 SITES = record(dict(seat=XYZ,opening=XYZ,hinge=XYZ,hold=XYZ,hold_l=XYZ,hold_r=XYZ,kg={"type":"number"},radius=METRES,rim=METRES))
+SITES["additionalProperties"] = XYZ
 
 XY = array(number(-10000,10000),2,2)
 OUTLINE = series(XY,3)

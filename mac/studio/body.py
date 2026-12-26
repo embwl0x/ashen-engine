@@ -247,7 +247,7 @@ def clear(b,p,rows):
                     d = gap(obj,p[tip])
                     x = p[tip[d.argmin()]]
                     grad = norm(gap(obj,x+np.eye(3)*.0001)-gap(obj,x-np.eye(3)*.0001))
-                    p[hand] -= weight[:,None]*grad*curl*np.clip(d.min()-.0003,0,.008)
+                    p[hand] -= np.minimum(1,2*weight[:,None])*grad*curl*np.clip(d.min()-.0003,0,.01)
             obj = row["hold"+suffix]
             d = gap(obj,p[hand])-.0007
             inside = hand[d<0]
@@ -481,6 +481,10 @@ def skeleton(b,u,walk,turn,grip,aim,rows,ground,track,adjust=None):
             upper,lower,hand,edge = aim[suffix[1:]]
             upper,lower = norm(np.array(upper))*a,norm(np.array(lower))*c
         shoulder = base+chest@(collar-last)
+        for _,row in rows:
+            if (axes:=row.get("_align"+suffix)) is not None:
+                way = chest.T@world.T@axes
+                row["fingers"+suffix],row["edge"+suffix] = -way[:,1],way[:,2]
         weight = sum(w for w,r in rows if "hand"+suffix in r or "reach"+suffix in r or "lap" in r)
         C = np.eye(3)
         rest = upper+lower
