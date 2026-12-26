@@ -164,7 +164,7 @@ s.crowd(places=[[0,3]], who=dict(wear=["jeans","shirt",dict(like="coat",opening=
         moves=[{"move":"walk","to":3},{"move":"turn","from":1.8,"to":2.8,"by":160}]))
 ```
 
-Each panel settles from a coarse grid down to threads about 7 mm apart. For more grip on the layer beneath, try `"made":{"like":"wool","friction":0.6}` as in [Downpour](examples/downpour.json). Friction, stretch and lining run from 0 to 1. The next step starts with the last folds. The cut, pose and wind together give a sheet kept on disk. Farther away the same sheet draws with fewer triangles. Contact uses local planes on the moving skin. The cloth can cross itself or lose contact in a deep bend.
+Every garment is cut flat in cm, sewn at its seams and falls on the moving body, with threads about 7 mm apart that keep their length. So its folds are born, travel and go with the leg or the arm. `ease` is the room in the cut and `length` or `legs` past the body gives a break over the shoe. For more grip on the layer beneath, try `"made":{"like":"wool","friction":0.6}` as in [Downpour](examples/downpour.json). Friction, stretch and lining run from 0 to 1. Friction starts at 0.3. What a cut, body, move and wind settle to is kept on disk, so it falls once. Farther away the same cloth draws with fewer triangles. Cloth can still cross itself in a deep bend. A single `person` wears the folds it settled to standing.
 
 On a sculpture hang a back panel with `s.sculpt("dragon",do="fly",wear="cape")`. Try `wear={"span":28,"length":56}`. Span is the top width in cm. The last joint of the trunk carries the top. Give `on` to choose another bone. See [a flying cape](examples/mantle.py).
 

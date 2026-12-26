@@ -19,7 +19,8 @@ typedef int int4 __attribute__((vector_size(16)));
 #define SHEET device float4 *state, device const int4 *beside, device const float4 *yarn, device const int4 *seam, \
     device int *at, device const float4 *skin, device const int *ring, device const float4 *home, device float4 *film, \
     constant float4 *load, constant int4 *tick, AT
-// load: gravity and wind drag, bend smooth press drag, gap friction floor give, points of the cloth and of the skin, room between folds
+// load: gravity and wind drag, bend smooth press drag, gap friction floor give, points of the cloth and of the skin, room between folds and the
+// square of how close on the table two points still count as one place
 // tick: offsets of the last, this and next state and the first thread, the two keys and the steps between them,
 // what an earlier round came to at those keys and how much of that to follow, in thousandths
 
@@ -66,7 +67,7 @@ CALL fall(SHEET) {
         float r=dot3(d,d);
         if (r>=near) continue;
         float4 t=table-home[k];
-        if (dot3(t,t)<4.e-4f) continue;
+        if (dot3(t,t)<load[3][3]) continue;
         near=r; best=k; away=d;
     }
     at[new_+i]=best;

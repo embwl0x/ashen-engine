@@ -9,6 +9,7 @@ import sys
 import tempfile
 
 import numpy as np
+from scipy.ndimage import gaussian_filter
 from scipy.spatial import cKDTree
 from scipy.sparse import csr_matrix
 from scipy.sparse.csgraph import connected_components
@@ -85,7 +86,7 @@ def settle(panels,seams,home,mat,skin,times,wind,repeat,lead=0,floor=0,rest=.4):
     drag = 1-np.exp(-4/mat.get("weight",1)/RATE)
     load = np.array([[*(np.r_[wind,0]*drag/RATE+[0,0,-9.81*spare]),0],[min(.1,bend*spare/(weight*pitch**4)),.05,12/RATE,drag],
                      [.0025+.01*mat.get("thickness",.14),mat.get("friction",.3),floor,.04*mat.get("stretch",.08)],
-                     [n,points.shape[1],1.1*pitch,0]],"f4")
+                     [n,points.shape[1],min(.01,1.1*pitch),max(.02,2.5*pitch)**2]],"f4")
     # As long as the body takes, but no longer than cloth needs to follow when it hardly moves.
     far = np.linalg.norm(np.diff(points[lead:],axis=0,append=points[lead:lead+1]),axis=2).max(1)
     steps = np.ceil(np.clip(np.minimum(np.diff(times),far/.5),.012,None)*RATE).astype(int)
@@ -161,9 +162,19 @@ def dress(b,p,n,v,panels,bones=None,period=1,wind=(0,0),repeat=True,lead=0):
         ids = np.concatenate([np.arange(a,z) for a,z,*_ in parts])
         if "_hung" not in cut:
             q,m = v[None,:,:3].copy(),v[None,:,3:6].copy()
-            dress(b,q,m,v,panels,[b],repeat=False)
+            # It stays near its place, for a fold that wandered would not find its skin again.
+            dress(b,q,m,v,[(*part[:3],np.maximum(part[3],.01),*part[4:]) for part in parts],[b],repeat=False)
             cut["_hung"] = np.einsum("nij,nj->ni",frames(v[None,ids,:3],v[None,ids,3:6],parts)[0],q[0,ids]-v[ids,:3])
-        lie(p[:,ids]+np.einsum("fnij,ni->fnj",frames(p[:,ids],n[:,ids],parts),cut["_hung"]),parts,p,n,v,0)
+        fit = p[:,ids]-v[ids,:3]
+        first = 0
+        for *_,pin,closed,over in parts:
+            here = slice(first,first:=first+pin.size)
+            fit[:,here] = gaussian_filter(fit[:,here].reshape(-1,*pin.shape,3),(0,4,4,0),mode="nearest").reshape(len(p),-1,3)
+        for _ in range(3):
+            for a,_,c,_ in stitched(parts): fit[:,a] = fit[:,c] = (fit[:,a]+fit[:,c])*.5
+        fit += v[ids,:3]
+        fit += np.einsum("fnij,ni->fnj",frames(fit,n[:,ids],parts),cut["_hung"])
+        lie(fit,parts,p,n,v,0)
         return
     keys = len(p)-lead
     times = np.arange(keys+1)*period/keys if repeat else np.arange(keys)*period/max(1,keys-1)
@@ -256,8 +267,8 @@ def lie(film,parts,p,n,v,lead):
 def mantle(q):
     """A flared back cut in cm, gathered at the top."""
     from ..sculpt import xyz
-    x = np.linspace(-1,1,25)[None,:]
-    u = np.linspace(0,1,37)[:,None]
+    x = np.linspace(-1,1,65)[None,:]
+    u = np.linspace(0,1,97)[:,None]
     width = q.get("span",42)+2*q.get("flare",19)*u
     y = q.get("length",98)*u
     return xyz(x*width*.5,.32*y,-.94*y),xyz((x+1)*width*.5*(1+.09*q.get("folds",1)),y,0)[:,:,:2]
