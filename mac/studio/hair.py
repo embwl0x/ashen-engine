@@ -308,7 +308,7 @@ def hair(clay,mesh,color,o=(0,0,EYES),*,length=8,part=-1.9,volume=1,sweep=.45,cu
     curl = max(curl,0)
     coil = smooth_(.63,1.27,curl)
     gather = ponytail or ([0,10,157] if braid else None)
-    many = count or round((7600,1260,160,32)[j]*(1+2*smooth_(5,0,length)/(1+j)**2))
+    many = count or round((7600,1260,108,23)[j]*(1+2*smooth_(5,0,length)/(1+j)**2))
     steps = 26 if count or clay else (5,4,3,3)[j]+round((length*(.59+curl*.51+braid)+8*bool(bun))/(j+1)**2)
     if steps<2 or steps*many>ROOM:
         from .schema import Problem
@@ -431,18 +431,9 @@ def hair(clay,mesh,color,o=(0,0,EYES),*,length=8,part=-1.9,volume=1,sweep=.45,cu
     ink = shades(ink,len(path),rng,.17)*tone[:,None]
     if streaks: ink *= 1+streaks*(streaked(path[:,0,0:1])-1)
     ink = ink[:,None]*(.31+.56*smooth_(0,.68,u))*(1-.48*wet)
-    width = .011*(56000/many)**.82*h.get("density",1)*h.get("thickness",1)
+    width = .011*(56000/many)**(.82 if j<2 else .68)*h.get("density",1)*h.get("thickness",1)
     if clay: width = min(width,.075)
     f = ribbons(path,width*wide*rng.uniform(.68,1.35,len(wide)),ink,taper=(.52,1,.94,.64,.03+.44*blunt))
-    if j>=2 and len(path)>8 and not (gather or bun or locks or sheets):
-        # Join neighbouring locks under the loose tips. Leave space over the face.
-        from scipy.spatial import ConvexHull
-        ids = np.arange(len(path))*steps+round((steps-1)*.72)
-        d = norm(path.reshape(-1,3)[ids]-o-[0,1,1])
-        t = ConvexHull(d).simplices
-        gap = np.linalg.norm(np.diff(d[t[:,[0,1,2,0]]],axis=1),axis=2).max(1)
-        t = t[gap<(.68 if j==2 else 1.06)*min(1,h.get("density",1))]
-        f.corners = np.r_[f.corners,(2*ids[t]).astype("u4").ravel()]
     if not clay:
         wave = path[:,0]@[.75,.44,.17]
         sway = (.89+.16*np.sin(wave)+.09*np.sin(1.9*wave)).repeat(2*steps)

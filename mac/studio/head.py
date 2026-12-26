@@ -342,7 +342,12 @@ def face(w,m,j,add,portrait=False):
     if hair.get("length",8):
         edge = growth.line(p[take]-[0,0,human.EYES],hair)
         shade = human.smooth_(-.22,1.8,edge)*min(.96,hair.get("density",1))*(z>-8)*growth.aside(home)
-        rgb += (np.minimum(rgb,np.array(hair["ink"])*.65+rgb*.36*hair["grey"])-rgb)*shade[:,None]
+        roots = np.minimum(rgb,np.array(hair["ink"])*.65+rgb*.36*hair["grey"])
+        if j>=2:
+            # At street distance the scalp carries the body of the cut, strands its outline.
+            roots = .54*np.array(hair["tone"])
+            p[take] += growth.norm(home-[0,1,1])*shade[:,None]*min(1.8,hair.get("length",8)*.18)*hair.get("volume",1)
+        rgb += (roots-rgb)*shade[:,None]
     length,moustache = hair.get("beard",0),hair.get("moustache")
     beard = max(hair["stubble"],.8 if length else 0)
     color = pigment(hair["beardColor"]) if "beardColor" in hair else np.array(hair["ink"])
