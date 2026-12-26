@@ -214,7 +214,7 @@ CITY = {
     "traffic": {"anyOf":[number(0,2),{"type":"boolean"}],"description":"Moving cars and buses, from 0 for empty streets to 2 for rush hour. Default 1."},
     "wet": {"type":"boolean","description":"Reflect the city in wet asphalt."},
     "snow": {"type":"boolean","description":"Snow on roofs and pavements, tracks on wet streets."},
-    "square": {"type":"boolean","description":"Leave the middle block free. Its pavement stands at z = 0.16."}}
+    "square": {"type":"boolean","description":"Leave the middle block free. Use size 196 or more. Its pavement stands at z = 0.16."}}
 OBJECT = {**TRANSFORM, "material": {"type": "string", "pattern": ID},
           "copies": {"anyOf":[COPIES, array(COPIES,1,3)], "description":"Say a thing once and how it repeats: {\"count\": 7, \"step\": [0, 3.4, 0]} is a row, {\"count\": 12, \"around\": [0, 0, 0]} a ring, {\"count\": 40, \"along\": [[6, 0, 0], [6, 9, 0]]} a path. The first copy, 0, stands as written. A list repeats again what the one before made: a row of rows is a grid. Hundreds cost little."},
           "except": {**mapping({"anyOf":[{"type":"object"},{"type":"boolean","enum":[False]}],"description":"Fields for this copy, or false to leave it out"},128,r"^\d+(\.\d+)*$"), "description":"What is different about single copies, by number from 0: {\"3\": {\"material\": \"red\"}, \"5\": false}. false leaves a copy out. In a list of copies the number is 2.0, the last way last. Write a copy as if it were the first one. Tracks move one copy as objects.NAME.3.position."},
@@ -367,7 +367,7 @@ def check(data, where=None, apart=()):
         if item["shape"]=="city":
             for k in CITY.keys() & item.keys():
                 validate(item[k],CITY[k],path+"."+k)
-            if CITY.keys() & item.keys() and ("count" in item or "scale" in item):
+            if CITY.keys() & item.keys() and ("count" in item or "scale" in item or f"objects.{name}.scale" in data.get("tracks",{})):
                 raise Problem(path, "Use size and height for a city. Leave out count and scale, which make a tile")
         for key, shapes in (("tube", ("ring",)), ("count", scattered),
                             ("person", ("person",)), ("sculpture", ("sculpture",)), ("figure", ("figure",)), ("lit", ("figure",)), ("model", ("model",)), ("clip", ("model",)), ("shapes", ("model",)), ("pose", ("figure","sculpture","model")), ("do", ("figure","sculpture")), ("life", ("figure","sculpture","place")), *((k, ("place",)) for k in ("place","only","without","blinks")), *((k, ("text","city") if k=="size" else ("text",)) for k in LETTERING), *((k, ("picture","city") if k=="height" else ("picture",)) for k in PANEL), *((k,("city",)) for k in CITY if k not in ("size","height")), ("depth", ("text","picture")), ("seed", ("terrain", "person", *scattered))):

@@ -341,11 +341,17 @@ class Stage:
         """A city in metres. Avenues cross at pos. Look along +Y from (0,-90,3), or down from above the roofs.
         Size spans 144 to 1000, height 12 to 500. Seed changes the streetscape. Traffic runs from 0 to 2.
         A low or dim sun lights the rooms and shops. Wet streets reflect them. Snow settles on roofs and walks.
-        With square=True the middle block is free for your own building at z=.16."""
+        With square=True and size at least 196 the middle block is free for your own building at z=.16."""
         from .urban import city, drive
         mesh = city(size,height,seed,traffic,wet,snow,square)
         host = self.add(mesh,pos=pos,name=name,tag=tag)
-        drive(self.scene,host,self.t,name or "city")
+        first = len(self.scene.objects)
+        drive(self.scene,host,self.t,next(reversed(self.meshes)))
+        # Keep names in draw order so a camera can focus on what comes after the city.
+        for part in self.scene.objects[first:]:
+            if part.known_as in self.meshes:
+                raise ValueError(f"Duplicate object name {part.known_as}")
+            self.meshes[part.known_as] = part.mesh
         return host
 
     def water(self, z=0, size=120, color="#072439", **kwargs):

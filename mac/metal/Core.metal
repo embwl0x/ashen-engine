@@ -113,6 +113,18 @@ struct CoreObject {
 #define CORE_TAG(drawn) (drawn)
 #endif
 
+#if ASHEN_CITY
+inline float cityNight(constant CoreView &view) {
+    return 1.f-smoothstep(.02f,.20f,view.directionAndPower.z)*smoothstep(.18f,1.12f,view.directionAndPower.w);
+}
+
+inline float cityDie(float2 id) {
+    float3 a = fract(id.xyx*float3(.1031f,.1030f,.0973f));
+    a += dot(a,a.yzx+33.33f);
+    return fract((a.x+a.y)*a.z);
+}
+#endif
+
 // One upload holds both ends of the exposure. Every sample in between is made
 // here, so smooth motion costs draws and never another pose.
 inline float coreMoment(const device CoreObject &o, constant CoreView &view) {
@@ -1304,6 +1316,25 @@ inline float3 hitLight(CoreMet hit, CoreHit surface, float3 wp, float3 normal, f
     float glow = o.turn[1].w;
     if (sought.x > 0.f && o.finish.w > 0.f) glow *= sought.y/(sought.y+sought.x*glowChance(o,surface.corner,dir,hit.distance));
     float3 shine = float3(0);
+#if ASHEN_CITY && ASHEN_TRACE
+    // The wet road sees the lamps and pools of light in windows. Rays have no screen derivatives.
+    if (glossy && o.finish.z == -20.f && o.surface) {
+        int part = int(round(finish.z*128.f))%16;
+        float night = cityNight(view);
+        if (part==8 || part==9) shine = surface.albedo*(part==8 ? 2.5f : 1.2f)*(.09f+night);
+        if (part>=2 && part<=5 && abs(normal.z)<.6f) {
+            uint3 i = surface.corner;
+            float2 uv = hit.triangle_barycentric_coord;
+            float3 w = float3(1.f-uv.x-uv.y,uv);
+            float u = 1024.f*dot(w,float3(finish.y,coreFinish(o,i.y).y,coreFinish(o,i.z).y));
+            float z = dot(w,float3(o.points[i.x].z,o.points[i.y].z,o.points[i.z].z));
+            float2 bay = float2(u,part==2 ? z/4.84f+.115f : (z-5.f)/(part==5 ? 4.f : 3.7f));
+            float die = cityDie(floor(bay)+round(finish.x*1031.f)+round(atan2(normal.y,normal.x)*4.f));
+            if (all(abs(fract(bay)-.5f)<float2(.4f,.3f)) && die<(part==2 ? .82f : .31f))
+                shine = mix(float3(1,.38f,.12f),float3(.7f,.83f,1),fract(die*31.7f))*(.05f+.51f*night);
+        }
+    }
+#endif
 #if ASHEN_AMONG
     if (o.paint) {
         CoreLook look = coreStruck(o,hit.primitive_id,hit.triangle_barycentric_coord,(glossy ? .002f : .05f)*hit.distance);
@@ -1981,12 +2012,6 @@ inline float3 placeLight(float3 base, float shade, float3 p, float3 n, float lit
 #endif
 
 #if ASHEN_CITY
-inline float cityDie(float2 id) {
-    float3 a = fract(id.xyx*float3(.1031f,.1030f,.0973f));
-    a += dot(a,a.yzx+33.33f);
-    return fract((a.x+a.y)*a.z);
-}
-
 // Look past the reveal to the first wall, ceiling or floor the eye meets.
 inline float cityRoom(float2 pane, float3 ray, float dice, float shade) {
     float2 side = (1.f-sign(ray.xy)*pane)/max(abs(ray.xy),.0001f);
@@ -2002,8 +2027,7 @@ inline float cityRoom(float2 pane, float3 ray, float dice, float shade) {
 inline void citySurface(CoreVaryings in, constant CoreView &view, float3 n, float3 v,
                         thread float3 &base, thread float3 &aglow, thread float &rough, thread float &crease) {
     float3 q = in.local;
-    float z = q.z, seed = in.finish.x, sun = view.directionAndPower.z;
-    float night = 1.f-smoothstep(.02f,.20f,sun)*smoothstep(.18f,1.12f,view.directionAndPower.w);
+    float z = q.z, seed = in.finish.x, night = cityNight(view);
     float px = max(length(dfdx(q)),length(dfdy(q)));
     float3 warm = float3(1,.51f,.21f), cool = float3(.71f,.86f,1);
     float3 reflected = reflect(-v,n);
@@ -2036,12 +2060,15 @@ inline void citySurface(CoreVaryings in, constant CoreView &view, float3 n, floa
                 aglow = sky*(.062f+.26f*rim)+(bus ? warm*.44f*night : float3(0));
             }
         }
-        if (z<.39f || (ax>.76f && abs(ay-wheel)<r && z<r*1.83f)) { base *= .11f; aglow *= .09f; }
+        if (bus && z<1.16f && z>.8f) base = float3(.73f,.68f,.58f);
+        if (!bus && ax>.82f && abs(z-.85f)<.027f) base *= .16f;
+        if (!bus && ax>.88f && z<.94f && min(ay,abs(ay-1.1f))<.014f) base *= .32f;
+        if (hub>=1.04f && (z<.39f || (ax>.76f && abs(ay-wheel)<r && z<r*1.83f))) { base *= .11f; aglow *= .09f; }
         if (ay>(bus ? 5.74f : 2.04f)) {
             if (ax<.44f && z<.76f && q.y>0.f) base = float3(.013f);
             if (abs(z-.42f)<.02f) base = float3(.022f);
             bool front = q.y>0.f;
-            float spread = min(.36f,.42f*px);
+            float spread = min(.40f,.34f*px);
             float lamp = (1.f-smoothstep(.10f,.21f+spread,abs(ax-(bus ? .94f : .61f))))*
                          (1.f-smoothstep(.06f,.15f+spread,abs(z-(front ? .62f : .73f))));
             aglow += lamp*(front ? float3(1,.90f,.72f)*(.33f+night*7.f) : float3(1,.018f,.006f)*(.55f+night*2.3f));
@@ -2054,14 +2081,17 @@ inline void citySurface(CoreVaryings in, constant CoreView &view, float3 n, floa
     float wear = .72f+.36f*patch+.21f*grain;
     rough = .74f;
     if (part==12) {
-        base *= .45f+1.1f*grain+.64f*(coreGrain(q*6.f)-.5f);
+        float leaf = coreGrain(q*10.f);
+        base *= (.42f+1.28f*grain+1.06f*(leaf-.5f))*(.46f+.87f*smoothstep(3.2f,6.9f,z));
+        base += float3(.14f,.17f,.042f)*smoothstep(.6f,.87f,leaf);
         if (snow) base = mix(base,float3(.67f,.73f,.89f),smoothstep(.49f,.88f,grain+n.z*.28f));
         aglow = warm*base*night*(.28f+.62f*patch);
         return;
     }
+    float pitch = seed*128.f;
+    float2 road = (fract(q.xy/pitch+((code&64) ? 0.f : .5f))-.5f)*pitch;
+    float2 grid = abs(road);
     if (part==0) {
-        float pitch = seed*128.f;
-        float2 grid = abs(fract(q.xy/pitch+((code&64) ? 0.f : .5f))-.5f)*pitch;
         float a = min(grid.x,grid.y), b = max(grid.x,grid.y);
         float track = abs(fract(a/3.8f)-.5f)*3.8f;
         float w = min(1.f,px*.42f)+.015f;
@@ -2072,11 +2102,14 @@ inline void citySurface(CoreVaryings in, constant CoreView &view, float3 n, floa
         float mark = max(max(stop,crosswalk),step(13.f,b)*max(line,dash)*.17f/max(.17f,w));
         base *= (.77f+.5f*grain+.24f*patch)*(.78f+.22f*smoothstep(0.f,.39f,abs(track-.81f)));
         base = mix(base,a<.52f && b>13.f ? float3(.8f,.45f,.09f) : float3(.63f,.62f,.55f),saturate(mark)*wear*(1.f-smoothstep(.3f,1.8f,px)));
-        if (wet) { base *= .59f; rough = .108f+.12f*patch+.086f*grain; }
+        if (wet) {
+            base *= .59f;
+            rough = (.108f+.12f*patch+.086f*grain)*(ASHEN_TRACE ? .41f : 1.f);
+        }
         if (snow) base = mix(base,float3(.59f,.62f,.66f),smoothstep(.51f,.89f,.50f*patch+.18f*grain+.38f*smoothstep(.12f,.76f,abs(track-.81f))+.48f*step(7.45f,a)));
         float2 pool = float2(a-6.7f,b-pitch/3.f);
         float lamp = exp(-dot(pool,pool)*.027f);
-        aglow = night*wear*(warm*(.009f+.46f*lamp+.061f*exp(-.012f*b*b))+base*.23f);
+        aglow = night*wear*(warm*(.009f+.46f*lamp+.061f*exp(-.012f*b*b))+base*.23f)*(wet && ASHEN_TRACE ? .41f : 1.f);
         return;
     }
     base *= wear;
@@ -2086,35 +2119,42 @@ inline void citySurface(CoreVaryings in, constant CoreView &view, float3 n, floa
         base *= .76f+.25f*patch+.11f*cityDie(floor(tile+.5f));
         base *= 1.f-.52f*(1.f-smoothstep(.004f,.019f+px*.24f,min(joint.x,joint.y)))*(1.f-smoothstep(.03f,.35f,px));
         if (snow) base = mix(base,float3(.72f,.76f,.81f)*(.6f+.56f*patch+.12f*grain),smoothstep(.33f,.68f,n.z+.21f*(patch-.5f)));
-        aglow = base*night*(z<1 ? warm*(.39f+.46f*patch) : cool*.042f);
+        aglow = base*night*cool*.042f;
+        if (part==1) {
+            float2 pool = float2(min(grid.x,grid.y)-6.7f,max(grid.x,grid.y)-pitch/3.f);
+            aglow += warm*night*base*(.12f+1.53f*exp(-dot(pool,pool)*.033f)+.14f*patch);
+        }
         return;
     }
     if (part==8 || part==9) { aglow = base*(part==8 ? 7.f : 1.6f)*(.09f+night); return; }
     if (part==11) {
-        bool go = (fract(view.zenithAndTime.w*10.5f/(128.f*seed)+.25f)<.5f)==(abs(n.y)>.6f);
-        if (abs(z-(go ? 4.56f : 5.55f))<.16f && ((abs(n.y)>.6f)==(abs(fract(q.x/(128.f*seed)+.5f)-.5f)<abs(fract(q.y/(128.f*seed)+.5f)-.5f)))) aglow = go ? float3(.02f,2.f,.74f) : float3(3,.02f,.005f);
+        bool along = abs(road.x)<abs(road.y);
+        bool go = (fract(view.zenithAndTime.w*10.5f/pitch+.25f)<.5f)==along;
+        float2 light = float2(abs(along ? road.x : road.y)-3.4f,z-(go ? 4.56f : 5.55f));
+        if ((along ? -n.y*road.x : n.x*road.y)>1.f && length(light)<.18f) aglow = go ? float3(.02f,2.f,.74f) : float3(3,.02f,.005f);
         return;
     }
     float3 side = normalize(float3(-n.y,n.x,0)+1e-6f);
     float u = dot(q,side);
-    float3 street = warm*night*(.72f*exp(-z/12.f)+.08f*exp(-z/45.f));
+    float3 street = warm*night*(.62f*exp(-z/12.f)+.08f*exp(-z/45.f));
+    street += warm*night*(.035f+.2f*seed)*exp(-fract(z*.028f)*6.f)*smoothstep(6.f,22.f,z);
     crease = .46f+.54f*smoothstep(0.f,83.f,z);
     aglow = street*base;
     if (part==10) { base *= .55f+.45f*step(.5f,fract(u*2.7f)); return; }
     if (part==6 || n.z<-.6f) return;
     bool shop = part==2, brick = part==3, office = part==5;
     float2 size = shop ? float2(3,4.84f) : office ? float2(2.15f,4) : brick ? float2(2.75f,3.7f) : float2(2.2f,3.85f);
-    float2 bay = float2(u,z-(shop ? 0.f : 5.f))/size;
+    float2 bay = float2(in.finish.y*1024.f,(z-(shop ? 0.f : 5.f))/size.y);
     float2 id = floor(bay), g = fract(bay)-.5f, w = max(fwidth(bay),1e-4f);
     float2 opening = shop ? float2(.46f,.29f) : office ? float2(.456f,.389f) : brick ? float2(.246f,.30f) : float2(.31f,.354f);
     if (shop) g.y += .115f;
     float foot = max(w.x,w.y), fine = 1.f-smoothstep(.066f,.23f,foot), blur = smoothstep(.28f,.72f,foot);
-    float salt = round(seed*1031.f);
+    float salt = round(seed*1031.f)+round(atan2(n.y,n.x)*4.f);
     float dice = cityDie(id+salt), shade = fract(dice*57.3f), tone = fract(dice*31.7f);
     float suite = cityDie(float2(floor(id.x/(office ? 5.f : 2.f)),id.y)+salt);
     float busy = shop ? .82f : .22f+.35f*fract(salt*.318f);
     float on = step(mix(suite,dice,office ? .41f : .78f),busy);
-    float3 lamp = mix(float3(1,.38f,.095f),cool,office ? .26f+.70f*fract(salt*.78f)+.05f*tone : tone*tone*.77f);
+    float3 lamp = mix(float3(1,.32f,.066f),cool,office ? .2f+.44f*fract(salt*.78f)+.35f*tone : tone*tone*.77f);
     float3 ray = float3(dot(-v,side),-v.z,max(dot(v,n),.035f));
     float2 deep = g+ray.xy*(office ? .075f : .31f)*fine/(size*ray.z);
     float2 edge = min(w,.45f)*.57f;
@@ -2137,7 +2177,7 @@ inline void citySurface(CoreVaryings in, constant CoreView &view, float3 n, floa
     base = mix(wall,glass,windows);
     base *= 1.f-.54f*(hole.x*hole.y-pane)*fine;
     rough = mix(.8f,.28f,windows);
-    float mirror = (.05f+.4f*rim)*(office ? 1.8f : .78f)*(.24f+.76f*smoothstep(-.19f,.35f,reflected.z));
+    float mirror = (.08f+.46f*rim)*(office ? 2.15f : .78f)*(.24f+.76f*smoothstep(-.19f,.35f,reflected.z));
     // Facing buildings cut into the reflection of the sky. A slight bend from pane to pane breaks the edges.
     float3 across = q+reflected*(34.f/max(.14f,dot(reflected,n)));
     float2 other = float2(dot(across,side),across.z)+float2(dice,shade)*.86f;
@@ -2146,15 +2186,23 @@ inline void citySurface(CoreVaryings in, constant CoreView &view, float3 n, floa
     float2 rows = other/float2(2.6f,3.85f);
     float show = 1.f-smoothstep(.21f,.72f,max(fwidth(rows).x,fwidth(rows).y));
     float lit = step(.74f,cityDie(floor(rows)))*step(abs(fract(rows.x)-.5f),.32f)*step(abs(fract(rows.y)-.5f),.30f);
-    float3 opposite = float3(.064f,.083f,.12f)*(.45f+block)+warm*mix(.1f,lit,show)*(.41f+night);
+    float3 opposite = float3(.066f,.095f,.14f)*(.32f+block)+warm*mix(.1f,lit,show)*(.41f+night);
     aglow = base*street+mix(sky,opposite,cover)*mirror*windows*(1.f-.35f*night);
     // Below a pixel keep the light of a group of rooms. No random points to sparkle in motion.
-    float3 inside = lamp*room*on*(.21f+1.45f*shade*shade)*pane;
-    float3 distant = mix(warm,cool,office ? .52f : .17f)*area*busy*(.22f+.67f*patch);
-    aglow += mix(inside,distant,blur)*(.13f+1.28f*night)*(shop ? 1.8f : 1.f);
+    float3 inside = lamp*room*on*(.085f+1.82f*shade*shade*shade)*pane;
+    float3 distant = mix(warm,cool,office ? .52f : .17f)*area*busy*(.11f+.61f*patch);
+    aglow += mix(inside,distant,blur)*(.13f+1.19f*night)*(shop ? 1.72f : 1.f);
+    if (shop && fine>0.f) {
+        float shelf = step(.68f,fract(z*2.8f))*step(z,1.68f);
+        aglow *= 1.f-fine*windows*(.58f*shelf+.52f*coreGrain(float3(u*2.6f,z*3.3f,salt)));
+    }
     if (shop && z>3.61f && z<4.54f) {
         float3 sign = .54f+.43f*cos(6.28f*(suite+float3(0,.33f,.67f)));
-        aglow += sign*step(.58f,suite)*step(.56f,coreGrain(float3(u*3.4f,z*4.7f,salt)))*(.081f+.74f*night);
+        float2 letter = float2(fract(bay.x*.5f)*12.f,(z-3.81f)*1.89f);
+        float2 edge = abs(fract(letter)-.5f);
+        float stroke = step(edge.x,.36f)*step(edge.y,.46f)*step(.39f,cityDie(floor(letter*float2(3,5))+salt));
+        aglow += sign*step(.58f,suite)*stroke*step(abs(letter.y-.5f),.5f)*(.13f+1.29f*night);
+        base *= .44f;
     }
 }
 #endif
@@ -2358,6 +2406,7 @@ fragment CoreSurfaceResult coreSurface(CoreVaryings in [[stage_in]],
 #endif
     const float4 data = in.data;
 #if ASHEN_CITY
+    metalness = 0.f;
     citySurface(in,view,n,v,base,aglow,roughness,crease);
 #endif
     // ASHEN_MATERIAL
@@ -2611,7 +2660,7 @@ fragment CoreSurfaceResult coreSurface(CoreVaryings in [[stage_in]],
 #if !ASHEN_PAINT
     if (!unlit && mirrorWeight > .001f) {
         float3 refNormal = facing;
-        if (pool) {
+        if (pool && !ASHEN_CITY) {
             float t = view.zenithAndTime.w;
             float2 along = float2(px.y,py.y);
             refNormal = normalize(facing+float3(.005f*filteredWave(p.y*5.f+t,along*5.f,coverage),
