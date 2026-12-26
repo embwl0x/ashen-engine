@@ -461,6 +461,7 @@ out vec3 vFinish;
 in vec3 point;
 uniform vec3 casterOrigin;
 uniform bool correctCaster;
+noperspective out float vDepth; // of the sun's maps, which look straight on
 in vec3 pointError;
 uniform mat4 light; // the sun's or a lamp's view of the scene
 uniform vec4 fit;   // scale XY and offset XY of one map in it
@@ -487,6 +488,7 @@ void main() {
     if (correctCaster) localPoint += pointError;
     gl_Position = light * vec4(localPoint, 1.0);
     gl_Position.xy = gl_Position.xy * fit.xy + fit.zw * gl_Position.w;
+    vDepth = gl_Position.z * .5 + .5;
 #if ASHEN_PAINT
     vTriangle = uint(gl_VertexID) / 3u;
     vec3 uv = vec3(wrap, 1.0);
@@ -506,7 +508,9 @@ void main() {
 in vec3 vFinish;
 #endif
 // Per-texel slope of the caster that won the depth test. OpenGL window rows
-// already grow with shadow-map V, so no flip is needed here.
+// already grow with shadow-map V, so no flip is needed here. It is read off the caster's own triangle and
+// never off the pixels beside it, which may belong to another triangle or have been thrown away.
+noperspective in float vDepth;
 out vec2 slope;
 #if ASHEN_PAINT
 // Leaves and lace throw shadows with holes in them, and gauze a thin one.
@@ -521,7 +525,8 @@ void main() {
 #if ASHEN_GROW
     if (vFinish.z < .19 && cutLeaf(vFinish,fwidth(vFinish.xy)) <= 0.0) discard;
 #endif
-    slope = clamp(vec2(dFdx(gl_FragCoord.z), dFdy(gl_FragCoord.z)), vec2(-1.0), vec2(1.0));
+    vec2 there = vec2(interpolateAtOffset(vDepth, vec2(.4375, -.5)), interpolateAtOffset(vDepth, vec2(-.5, .4375)));
+    slope = clamp((there - interpolateAtOffset(vDepth, vec2(-.5))) / .9375, vec2(-1.0), vec2(1.0));
 #if ASHEN_PAINT
     ivec2 cell = ivec2(gl_FragCoord.xy) & 3;
     // Keep the ordered thresholds but vary their phase per layer and block.
