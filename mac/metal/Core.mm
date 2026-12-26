@@ -252,6 +252,10 @@ struct CoreRenderer {
     uint64_t serial = 0, names = 0;
     std::shared_ptr<std::atomic<uint64_t>> finished = std::make_shared<std::atomic<uint64_t>>(0);
     bool broken = false;
+    // Trees of rays built while the frame before is still under way make films differ from run to run. Metal tracks
+    // everything here and no memory of ours is written by the one and read by the other. So a build waits for that frame.
+    id<MTLSharedEvent> ended;
+    uint64_t lastEnded = 0;   // the serial the last whole frame will leave in it
     dispatch_semaphore_t slots = dispatch_semaphore_create(inFlight);
     static constexpr long inFlight = 8;
 
@@ -569,6 +573,8 @@ struct CoreRenderer {
             throw std::runtime_error("Output exceeds this GPU's buffer limit");
         queue = [device newCommandQueue];
         check(queue, "Could not create Metal queue");
+        ended = [device newSharedEvent];
+        check(ended, "Could not create a Metal event");
         char system[32] = "";                          // code made before an update of macOS no longer fits after it
         size_t length = sizeof(system);
         sysctlbyname("kern.osversion", system, &length, nullptr, 0);
@@ -1184,6 +1190,7 @@ struct CoreRenderer {
         const bool same = world.tree && worldCount == count && now.size() == traced.size() &&
                           !std::memcmp(now.data(), traced.data(), now.size()*sizeof(float));
         if (same) return;
+        [cmd encodeWaitForEvent:ended value:lastEnded];
         const bool refit = copies && world.tree && layout && worldCount==count && now.size()==traced.size();
         if (!refit || !std::isfinite(low)) changes.stable = ++changes.epoch;
         else {
@@ -1652,12 +1659,16 @@ struct CoreRenderer {
         auto gate = slots;
         const uint64_t mine = serial;
         auto held = trees;                             // a mesh may leave while the GPU still reads its tree
+        auto event = ended;
+        if (whole) [cmd encodeSignalEvent:event value:lastEnded = mine];
         const int turn = ashen::Turns::shared().take();
         [cmd addCompletedHandler:^(Command result) {
             ashen::Turns::shared().give(turn);
             (void)held;
             Worked::shared().add(result.GPUStartTime, result.GPUEndTime);
             if (whole) done->store(mine);
+            // A stopped buffer may never reach its signal, and whoever waits for it must not wait for ever.
+            if (whole && result.status == MTLCommandBufferStatusError && event.signaledValue < mine) event.signaledValue = mine;
             dispatch_semaphore_signal(gate);
         }];
         [cmd commit];
