@@ -5,9 +5,9 @@ from concurrent.futures import ThreadPoolExecutor
 from .crew import hands
 
 
-def together(work, items):
-    """What [work(i) for i in items] gives, side by side."""
-    items = list(items); many = min(len(items), hands())
+def together(work, items, most=None):
+    """What [work(i) for i in items] gives, side by side, `most` of them at once where each one holds much memory."""
+    items = list(items); many = min(len(items), most or len(items), hands())
     if many < 2: return [work(i) for i in items]
     with ThreadPoolExecutor(many) as pool: return list(pool.map(work, items))
 
