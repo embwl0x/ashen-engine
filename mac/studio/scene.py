@@ -675,7 +675,8 @@ class Shot:
             return np.asarray(prop.get("position",[0,0,0])),matrix
         if camera is None: camera = p["camera"]
         if self.cities and not only:
-            from .urban import city, view, terrain
+            from .lens import view
+            from .urban import city, terrain
             for key,(_,opts) in self.cities.items():
                 item = p["objects"][key]
                 at,turn = transform(key)

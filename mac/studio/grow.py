@@ -1180,13 +1180,14 @@ def seen(scene, camera, aspect, height):
             mirror = edge+2*(scene.reflection_z-p[:,2:])*sides[:,2]
             keep |= (mirror > -2*o.reach[:,None]).all(1)
             edge = np.maximum(edge,mirror)
-        if plant and hasattr(o,"view"):  # Keep the instance table while walking into it.
+        if plant and hasattr(o,"view"):  # A little more than is seen, so the table of copies often stays as it is.
             if o.mesh.cuts[0] and hasattr(o,"nearest"):
-                scene.wood = o.view.setdefault("sun",(tuple(camera.eye),tuple(camera.target),camera.fov))
+                there = getattr(scene,"settled",camera)
+                scene.wood = tuple(there.eye),tuple(there.target),there.fov
+            keep |= (edge > -2*o.reach[:,None]-np.minimum(9,.67*o.reach[:,None])).all(1)
             old = o.view.get("keep")
-            if old is None or (keep & ~old).any() or old.sum()>2*keep.sum():
-                o.view["keep"] = keep | (edge > -2*o.reach[:,None]-np.minimum(9,.67*o.reach[:,None])).all(1)
-            keep = o.view["keep"]
+            if old is not None and np.array_equal(old,keep): keep = old
+            o.view["keep"] = keep
         # Group visible copies once, by growth form or by mesh detail.
         mesh,weather = o.mesh,getattr(scene,"season",None)
         # With fixed sites and lens the vertex stage alone stirs the wood.

@@ -1123,22 +1123,6 @@ def district(value):
     return row(DISTRICTS,fields)
 
 
-class Way(dict):
-    """The lenses while a shot's way is learned. Every recut is noted, and the town that already stands is what is asked for."""
-    def __init__(self,lenses):
-        super().__init__(lenses)
-        self.built = {}
-
-
-def view(lenses,key,eye,fov,pixels):
-    # Recut after a move big enough to bring a different block into the foreground.
-    lens = tuple(eye),2*np.tan(np.radians(fov*.5))/pixels
-    old = lenses.get(key)
-    if old and (lenses.get("still") or np.linalg.norm(eye-old[0])<max(16,.42*abs(eye[2])) and .78<lens[1]/old[1]<1.28): lens = old
-    else: lenses[key] = lens
-    return lenses.built.setdefault(key,old or lens) if isinstance(lenses,Way) else lens
-
-
 def terrain(town,models,ground=None):
     if ground is None and isinstance(town,dict): ground = town.get("ground")
     if callable(ground): return ground

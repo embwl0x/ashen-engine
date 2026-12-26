@@ -655,7 +655,8 @@ class Stage:
         Add sign=[{"like":"blade","text":"茶"}] or stack=["shed"]. Try parts=["shop","shade","shelf","window"].
         Give rooms from the street up, such as rooms=["shop",{"like":"flat","hours":[18,2]}]. Try stock=[["shelf"],["rack"]] in a room. Describe room flat for parts and light.
         Describe building timber, part shop, sign bulbs or stack bridge for rows. Omit dimensions to use the style's own."""
-        from .urban import tower, hang, view
+        from .lens import view
+        from .urban import tower, hang
         pixels = getattr(self,"pixels",1080)
         lens = view(getattr(self,"lenses",{}),look.get("name") or len(self.meshes),rotate(*look.get("rot",())).T@np.subtract(self.view.eye,pos),self.view.fov,pixels)
         if hasattr(self.scene,"world"):
@@ -693,7 +694,8 @@ class Stage:
         Describe town harbour to copy the row, object city for fields and flow cart for traffic.
         Use blocks={"1,1":"park"} on the grid or {"mill+0":"empty"} on streets={"mill":[[-30,0],[30,0]]}.
         Ask the result for plan(), block("1,1"), corner("1,1","sw") or lane("north",-30)."""
-        from .urban import city, drive, view, terrain, landing, row, TOWNS
+        from .lens import view
+        from .urban import city, drive, terrain, landing, row, TOWNS
         key = terrain(town,self.meshes,ground)
         eye = self.view.eye
         ground = None
