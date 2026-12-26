@@ -265,8 +265,13 @@ def dress(b,v,panels,crown,bodies,carried,times,wind,repeat=False,lead=0,start=N
         own,(p,n) = v[own],lie(p,n)
         # The side of a collar that faces the neck holds nothing up.
         i = cKDTree(v[ids,:3]).query(own[:,:3])[1]
-        some = np.flatnonzero((own[:,12]!=-6)&((own[:,3:6]*v[ids[i],3:6]).sum(1)>0))[::3]
+        some = (own[:,12]!=-6)&((own[:,3:6]*v[ids[i],3:6]).sum(1)>0)
+        # Stitches of a seam are in one place and count once.
+        for a,_,b,_ in stitched(parts): some[b] = False
         own,p,n = own[some],p[:,some],n[:,some]
+        # What lies over it feels the lie of the cloth, not the side of every crease.
+        near = cKDTree(own[:,:3]).query(own[:,:3],25)[1]
+        n = norm(n[:,near].sum(2))
         d,i = cKDTree(own[:,:3]).query(rest)
         away = own[i,:3]-rest
         keep = ~((d<.05)&((away*up).sum(1)>-.004)&((own[i,3:6]*up).sum(1)>-.2))

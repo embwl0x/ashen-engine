@@ -319,7 +319,9 @@ def tailor(w,b,j,head,names):
         """Front and back, sewn at the shoulders, with sleeves set into the holes between them."""
         ease = (q.get("ease",1.05)*(1-.3*q.get("wet",0))+.4)*scale
         gap = q.get("opening",0)*scale
-        tip = abs(at["upperarm_l"][0])
+        # The seam ends on the bone, a little inside the joint. A lowered arm takes it further out.
+        joint = abs(at["upperarm_l"][0])
+        tip = joint-2.2*scale
         low = shoulder-(11.5+.5*q.get("ease",1.05))*scale
         hem = top-q["length"]*scale
         torso = core|(leg&(z>hip-20*scale))
@@ -345,7 +347,7 @@ def tailor(w,b,j,head,names):
         barrel = size+np.arange(p.size//3).reshape(p.shape[:2])
         # The holes for the arms start a hand's breadth wide.
         edge = p[-1]
-        wide = .87*tip
+        wide = .87*joint
         f = max(6,int(np.argmax(edge[:,0]>wide)))
         k = max(f+8,int(half-np.argmax(edge[:half][::-1][:,0]>wide)))
         buttoned = gap<2.5*scale
