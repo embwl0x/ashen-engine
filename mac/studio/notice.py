@@ -20,7 +20,7 @@ from .watch import clock, finding, runs
 DOTS = 32000                                      # in one picture of distances
 MANY = 200000                                     # triangles of one object, above which a sample of its points will do
 SOME = 8000
-EVERY, LEAST, MOST, BUDGET = .25, 8, 48, .8       # seconds between looks, how many looks, and seconds to spend on them
+EVERY, LEAST, MOST, BUDGET = .25, 8, 48, .5       # seconds between looks, how many looks, and seconds to spend on them
 AIR = ("sparks", "spray", "pool", "dust", "smoke")
 _sampled = WeakKeyDictionary()
 
