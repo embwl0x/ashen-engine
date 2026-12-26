@@ -40,7 +40,7 @@ READY = {"body": human.body, "suit": human.suit, "shirt": human.shirt, "tank": h
 GROWN = ("hair", "brows", "lashes", "beard", "fur")
 CODE, FIT = (hashlib.sha1(b"".join(Path(q).read_bytes() for q in made)).hexdigest() for made in ((__file__, features.__file__, head.__file__, *(m.__file__ for m in (bones_, clay_, human, rig, strands)), ROOT/"mac/metal/Clay.cpp"), (match_.__file__,)))      # what is kept is made again when any of these says something else
 PROBE = np.stack(np.meshgrid(np.linspace(-40, 40, 9), np.linspace(-20, 20, 7), np.linspace(0, 190, 24), indexing="ij"), -1).reshape(-1, 3)      # where a change of shape is looked at to know it again
-PLAIN = {"look", "color", "from", "worn", "slack", "stiff", "gap", "grow", "on", "length", "part", "wave", "sweep", "volume", "count", "lie", "width", "spread", "curl", "bun", "ponytail", "locks", "loose", "drawn", "streaks",
+PLAIN = {"look", "color", "from", "worn", "slack", "stiff", "gap", "grow", "on", "length", "part", "wave", "sweep", "volume", "count", "lie", "width", "vane", "spread", "curl", "bun", "ponytail", "locks", "loose", "drawn", "streaks",
          "eye", "lids", "size", "iris", "gaze", "pupil", "mirror", "roughness", "metalness", "grain", "finest", "coarse", "whole"}
 SKINS = (*LOOKS, "matte", "metal", "gloss")
 PERSON = {"measures": {"jaw": 0.97, "cheeks": 1.05, "full": 0.45, "nose": 0.88, "lips": 1.1, "build": 1.0, "waist": 0.97, "hips": 1.0, "shoulders": 0.9, "bust": 1.0, "smile": 0.16, "oil": 1.5}, "proportions": {"legs": 1.03}, "parts": {
@@ -199,7 +199,7 @@ def fits(v, *shapes):
 
 
 # What a setting of a part takes: the least it can be, or how many numbers.
-LEAST = {"length": 0, "count": 1, "size": .01, "iris": .01, "width": 0, "spread": 0, "slack": .1, "stiff": .001, "gap": 0, "finest": 0, "coarse": .001, **dict.fromkeys(("lids", "part", "wave", "sweep", "volume", "curl", "loose", "streaks", "roughness", "metalness", "grain"), -1e9)}
+LEAST = {"length": 0, "count": 1, "size": .01, "iris": .01, "width": 0, "spread": 0, "vane": 0, "slack": .1, "stiff": .001, "gap": 0, "finest": 0, "coarse": .001, **dict.fromkeys(("lids", "part", "wave", "sweep", "volume", "curl", "loose", "streaks", "roughness", "metalness", "grain"), -1e9)}
 MANY = {"eye": (3, "[x, y, z]"), "gaze": (2, "[right, up] in degrees"), "lie": (3, "the way it falls as [x, y, z]"), "ponytail": (3, "where it is tied as [x, y, z]")}
 
 
@@ -505,7 +505,7 @@ def _build(text, seen=()):
             def bare(r):                                                # how far each root is from an eye or any other part the fur would hide
                 far = [np.linalg.norm(r-np.array(q["eye"])*[k, 1, 1], axis=1)-q.get("size", 1.24) for q in parts.values() if "eye" in q for k in ((1, -1) if q.get("mirror") else (1,))]
                 return np.min([np.full(len(r), 1e3), *far, *(np.abs(c.distance(k, r, 12.)) for k, q in parts.items() if k != on and "eye" not in q and "grow" not in q)], 0)
-            if p["grow"] == "fur": f = strands.fur(c, c.raw(on, finest=max(size/500, .1)), on, ink, bare=bare, **pick, **{k: p[k] for k in ("lie", "width", "spread", "curl") if k in p})
+            if p["grow"] == "fur": f = strands.fur(c, c.raw(on, finest=max(size/500, .1)), on, ink, bare=bare, **pick, **{k: p[k] for k in ("lie", "width", "vane", "spread", "curl") if k in p})
             elif p["grow"] == "beard": f = strands.beard(c, c.raw(on), ink, o, **pick)
             elif p["grow"] == "hair":
                 if who: pick.update(roots,seed=who["seed"],pitch=14/(1+3*max(0,who["hair"]["curl"])**3))

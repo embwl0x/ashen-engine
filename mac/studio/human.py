@@ -408,11 +408,12 @@ def complexion(looks, p, n, m):
         for k, (a, wide) in enumerate(zip(q[:-1], (1.0, .62, .5))): knuckle[on] = np.maximum(knuckle[on], np.exp(-((np.linalg.norm(flat[on]-a[:3], axis=1)-a[3]*.8).clip(0)/wide)**2)*(1 if k else .7))
         tip[on] = np.maximum(tip[on], np.exp(-(np.linalg.norm(flat[on]-q[-1, :3], axis=1)/1.3)**2))
     knuckle *= back; elbow = np.exp(-((flat-(E+[.3, 3.2, 0]))**2/[9, 5, 12]).sum(1)); leg_ = p[:, 2] < 70; knee = np.where(leg_, np.exp(-((flat-[8.1, -5, 47])**2/[12, 8, 14]).sum(1)), 0); sole = np.where(p[:, 2] < 6, np.clip(-n[:, 2]*1.6-.3, 0, 1), 0)
-    pores = np.maximum.reduce([np.full(size, .12), .95*nose, 1.1*wings, .55*bridge, .75*cheek, .5*apple, .55*brow, .65*chin, .3*above, .3*ear, .2*throat])*(1-.85*lid)*(1-.6*bag)*(1-palm)*(1-sole)
+    pores = np.maximum.reduce([np.full(size, .12), 1.08*nose, 1.1*wings, .79*bridge, .47*cheek, .39*apple, .77*brow, .65*chin, .3*above, .3*ear, .2*throat])*(1-.85*lid)*(1-.6*bag)*(1-palm)*(1-sole)
     lines = np.maximum.reduce([np.full(size, .18), .75*brow, .95*crow, .8*lid, .85*bag, .55*throat, .45*above, .22*hand, 1.35*knuckle, 1.2*elbow, 1.1*knee, .5*palm]); lines = np.where(looks[:, 5] < -9.15, np.clip(mouth*.8-.1, 0, 1), lines)
     sun = np.clip(np.maximum.reduce([.85*nose, .9*cheek, apple, .8*brow, .6*bridge, .5*ear, .18*throat, np.where(up, .22, .08), .75*hand*back, np.where(arm, .38, 0), .55*np.exp(-((flat-S)**2/60).sum(1))]), 0, 1)*(1-.6*lid)
     base = looks[:, :3].astype(float); dark = 1-np.clip(np.median(base[::97], 0) @ [.3, .5, .2]/.42, 0, 1); patch = grain(own/1.1, 5)-.5; wide = grain(own/3.1, 9)-.5
-    blood = .30*nose+.55*wings+.16*apple+.12*cheek+.32*ear+.25*chin+.55*knuckle+.55*tip+.35*palm+.35*elbow+.35*knee-.20*above-.12*brow+.30*old*(nose+.6*apple); blood = blood*(1+.9*patch)+.20*patch+.12*wide
+    blood = .30*nose+.55*wings+.16*apple+.12*cheek+.41*ear+.25*chin+.69*knuckle+.55*tip+.35*palm+.35*elbow+.35*knee-.20*above-.12*brow+.30*old*(nose+.6*apple); blood = blood*(1+.9*patch)+.20*patch+.12*wide
+    pores *= np.clip(.95+.62*patch+.39*wide,.48,1.45)
     ink = .22*lid+.30*bag+.10*mouth+.05*brow+.35*knuckle+.40*elbow+.40*knee+.10*throat+.18*wide*(1+old)+.10*patch-1.5*(palm+sole)*dark-.10*(palm+sole)
     skin_ = (looks[:, 5] > -9.15)[:, None]*1.; k = .42*(1-.5*dark); c = np.exp(-np.outer(blood*k*(.35+1.3*m.get("blood",.5)), (.10, .74, .60))-np.outer(ink*(.42+.75*dark), (.46, .72, .92)))
     nail_ = on & (looks[:, 5] < -9.15); tone = np.zeros(size); rim_ = np.zeros(size)      # a pale half moon at the root of a nail and a white edge at its end

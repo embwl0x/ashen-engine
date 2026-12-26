@@ -378,9 +378,10 @@ def face(w,m,j,add,portrait=False):
         if not (length or moustache): return []
         from scipy.spatial import cKDTree
         f = growth.beard(None,(p[:11248],n,None,tris[:22288]),color,length=length,moustache=moustache,grey=hair["grey"],
-                         count=max(1,int((5100,1550,280,58)[j]*max(.48,beard))),seed=w["seed"])
+                         count=max(1,int((5100,1550,280,58)[j]*max(.48,beard))),seed=w["seed"],
+                         width=.015*((2.1,5,18,65)[j] if length>.2 or moustache else 1.1))
         if not len(f.positions): return []
-        add(f.positions*100,f.corners,f.surface[:,:3],2,-11.4,f.surface[:,3:5]*[1,(2.1,5,18,65)[j] if length>.2 or moustache else 1.1],f.normals)
+        add(f.positions*100,f.corners,f.surface[:,:3],2,-11.4,f.surface[:,3:5],f.normals)
         step = 12 if max(length,moustache or 0)<.6 else 24
         return np.repeat(cKDTree(p[:11248]).query(f.positions[::step]*100)[1],step)
     if j>=2:

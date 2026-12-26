@@ -486,6 +486,7 @@ def ask(question, most=4):
     from .cast.people import WHO, PATTERN, CLOTH, portrait, person
     from . import hair
     HAIR = hair.HAIR
+    if question in hair.COATS: return dict(use=hair.fur.__doc__,row=hair.COATS[question])
     if where=="hair" and not key: return dict(use=hair.__doc__,rows=HAIR)
     patterns = dict(who=WHO,wear=PATTERN,made=CLOTH,hair=HAIR)
     field = "made" if where=="fabric" else where
@@ -511,7 +512,7 @@ def ask(question, most=4):
         return {"who":resolved(person(int(name),0),int(name))}
     if (where=="who" and name=="person") or name in sculpture.names():
         if q:=portrait(name): return {"who":q}
-    if cut:=next((k for k in HAIR if re.search(r"\b"+re.escape(k)+r"\b",name)),None):
+    if (where=="hair" or set(name.split()) & {"wet","curly","hair","haircut"}) and (cut:=next((k for k in HAIR if re.search(r"\b"+re.escape(k)+r"\b",name)),None)):
         row = HAIR[cut].copy()
         if "wet" in name: row["wet"] = .65
         if "curly" in name: row["curl"] = .7

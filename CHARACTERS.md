@@ -59,6 +59,12 @@ Try [a glance](examples/listening.py) or [a spoken answer](examples/answer.json)
 
 Heads are draws from [ICT-FaceKit](https://github.com/ICT-VGL/ICT-FaceKit) by the USC Institute for Creative Technologies ([MIT](mac/studio/head.LICENSE)). Age, sex and weight move the same surface using [MakeHuman](https://www.makehumancommunity.org/) shapes (CC0).
 
+### Hair
+
+Try `who=dict(hair="bob")`, [move the part](examples/parting.json) with `hair={"like":"bob","length":18,"part":-3,"curl":.2,"wet":.6}` or start with `hair=dict(length=18,curl=.6,volume=1.3)`. Run `./run.sh agent describe hair` for cuts, `describe hair braid` for one row or `describe "wet curly bob"` for a starting point.
+
+Lengths are cm. Give `part` across the brow, `sweep` to comb it back, `volume` for lift, `shaved` for shorter sides and `blunt` to level the ends. Raise `curl` from 0 for straight to 1.2 for coils. Raise `clump` toward 1 for ropes. Give `rows` for ridges, `loose` for strays and `wet` from 0 to 1. Tie at `ponytail=[0,10,161]` or `bun=[0,8,165,4]` with a radius. Give `beard` and `moustache` in cm.
+
 ### Dressing a walker
 
 Start anywhere, even `"who":{"age":12,"weight":"thin","face":{"point":4}}`. Most widths and lengths are near 1. Try `narrow` or `wide`, `low` or `high`. Eye tilt is a slope and ear point is in cm. Try `male` from 0 to 1 and `weight` from −1 to 1. Omit height to let a child grow. In `skin` give `melanin`, `blood` and `spots` from 0 to 1, a lip colour in `makeup` or a `scar` at [x,z,half length] in cm from eye level. An explicit colour sets the base. In `hair` try `{"hairline":0.3,"recession":0.6,"density":0.8,"thickness":1.1,"grey":0.4,"stubble":0.6}`. Give `look` a point in the scene and try `hurry` at 0.5 for a quicker step.
@@ -84,7 +90,7 @@ The first panel carries the next. Put layers in order, inside first. Start clear
 
 For a prop try `"wear":["shirt","cup"]`. Run `describe wear cup` for `hold`, three directions for upper arm, forearm and fingers, each [out, forward, up].
 
-See [the pair](examples/tailor.json). Try `"hair":"bob"`, `"hair":{"like":"tied","length":32}` or `"hair":{"length":18,"curl":0.6}`. Run `./run.sh agent describe hair tied` or `./run.sh agent describe wear trainers` for the row. Give a skirt `pleats` and a coat `buttonsColor`. For shoes try `trainers`, `boots`, `heels`, `sandals`, `bare` or `{"shoe":11,"sole":2,"laces":true}`. Give the sole a colour with `rubber`. Set `heel` in cm and `opening` for the cut back from the ankle towards the toe. For sandals set `shoe` to zero and give `straps` at Y positions along the foot.
+See [the pair](examples/tailor.json). Run `./run.sh agent describe wear trainers` for the row. Give a skirt `pleats` and a coat `buttonsColor`. For shoes try `trainers`, `boots`, `heels`, `sandals`, `bare` or `{"shoe":11,"sole":2,"laces":true}`. Give the sole a colour with `rubber`. Set `heel` in cm and `opening` for the cut back from the ankle towards the toe. For sandals set `shoe` to zero and give `straps` at Y positions along the foot.
 
 For a piece of your own, try `carry=[{"on":"head","rows":[[4,10,-12,12],[10,9,-10,11],[14,.1,0,.1]]}]`. Each ring gives height, half width, front, back and optional centre X. Add `mirror`, `offset` in cm or `turn` in degrees. See `describe wear veil` for a `gap` in degrees either side of the front at each row. Give a hat `trim` for hair height above the eyes and `brim` in cm. For glasses use `{"on":"head","lens":[2.6,1.8]}` with half width and half height in cm. Run `describe wear bag` for a `cord` through XYZ points. Give the cord or rim a `radius` in cm. With `grip` the prop starts at the wrist, X towards the thumb, −Y out of the palm and −Z along the fingers. Try 0 for a loose hand or 0.9 to close it. Instead of rows give a `shape` such as bottle or a `sculpture` name with optional scale. Attach at head, neck, chest, waist, ground or either shoulder, elbow, hand, knee or foot, as in `left_hand`. Ground follows the person without the bob of a step. Give a ground piece `swing` in XYZ degrees and a phase in degrees. See `describe dog`, `describe cart` and `describe wheelchair`.
 

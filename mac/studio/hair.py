@@ -2,12 +2,16 @@
 Part is X at the brow. Sweep carries hair back, volume lifts it, shaved shortens the sides.
 Twist into ropes with clump, comb back in rows with rows, or tie at ponytail [x,y,z].
 Wet flattens and gathers. Loose lets strands escape. Beard and moustache are lengths too."""
+from functools import cache
+import os
 import numpy as np
 from scipy.spatial import cKDTree
 
 from .clay import smooth_line
 from .sculpt import Figure, norm, pigment, xyz
 EYES = 156.8                                                              # how high the pupils are
+# Two indexed vertices per point. Leave room for the paths, their derivatives and the packed mesh.
+ROOM = min(2**31-1,os.sysconf("SC_PHYS_PAGES")*os.sysconf("SC_PAGE_SIZE")//1024) if hasattr(os,"sysconf") else 2**31-1
 
 
 def slope(clay, part, p, e=.06):
@@ -44,16 +48,35 @@ def shades(color, n, rng, spread=.16, light=.06):
     c = np.asarray(color, float)*np.exp(rng.normal(0, spread, (n, 1))+rng.normal(0, .04, (n, 3))); c[rng.random(n) < light] *= 1.7; return np.clip(c, 0, .9)
 
 
-def fur(clay, mesh, part, color=None, *, length=2., lie=(0, 1, -.35), count=None, width=.02, spread=.35, curl=0., bare=None, seed=11):
-    """Short hair over a whole part. It lies along a direction, takes the colours painted under it and thins to nothing beside whatever `bare` says is near."""
+COATS = dict(fur=dict(grow="fur",on="hide",length=2), feathers=dict(grow="fur",on="wing",length=6,vane=1.2,width=.08))
+
+
+def fur(clay, mesh, part, color=None, *, length=2., lie=(0, 1, -.35), count=None, width=.02, vane=0., spread=.35, curl=0., bare=None, seed=11):
+    """Grow fur or feathers in the painted colours. Give lie for direction, vane across a feather and width of each rib in cm."""
     rng = np.random.default_rng(seed); p, _, s, i = mesh; t = i.reshape(-1, 3); area = np.linalg.norm(np.cross(p[t[:, 1]]-p[t[:, 0]], p[t[:, 2]]-p[t[:, 0]]), axis=1).sum()/2
-    count = max(1, int(min(count or 240000, 240000, 90*area))); r, n = scatter(mesh, count, rng); K = 7; u = np.linspace(0, 1, K)[None, :, None]; lie = np.asarray(lie, float); way = norm(lie-(n @ lie)[:, None]*n+rng.normal(0, spread*.5, (count, 3)))
+    if width<=0 or length<=0:
+        raise ValueError("Give positive length and width, for instance length 2 and width .02")
+    count = max(1,int(count or 2*area/(length*max(width,vane))))
+    ribs = max(1,round(vane/width)) if vane else 0
+    if count*(1+2*ribs)*7>ROOM:
+        raise ValueError(f"The coat exceeds room for {ROOM} points. Give fewer roots or a wider strand, for example count 12000 and width .05")
+    r, n = scatter(mesh, count, rng); K = 7; u = np.linspace(0, 1, K)[None, :, None]; lie = np.asarray(lie, float); way = norm(lie-(n @ lie)[:, None]*n+rng.normal(0, spread*.5, (count, 3)))
     clump = r[rng.integers(0, count, max(1, count//14))]; near = clump[cKDTree(clump).query(r, workers=-1)[1]]-r; long = length*rng.uniform(.65, 1.1, (count, 1, 1))
-    if bare: long *= np.clip(bare(r)/(1.05*length), .1, 1)[:, None, None]
-    path = r[:, None]+long*(way[:, None]*(.80*u+.12*u*u)+n[:, None]*(.52*u-.34*u*u))+near[:, None]*.45*u**1.5
+    if bare: long *= np.clip(bare(r)/(1.05*length), .72 if vane else .1, 1)[:,None,None]
+    path = r[:, None]+long*(way[:, None]*(.80*u+.12*u*u)+n[:, None]*(.52*u-.34*u*u))+near[:, None]*(.08 if vane else .45)*u**1.5
     if curl: a = np.cross(way, n); turn = 6.283*u*curl+rng.uniform(0, 6.283, (count, 1, 1)); path = path+(a[:, None]*np.sin(turn)+n[:, None]*np.cos(turn))*u*length*.12
     path[..., 2] = np.maximum(path[..., 2], p[:, 2].min())
-    ink = s[cKDTree(p).query(r, workers=-1)[1], :3] if color is None else np.asarray(color); ink = np.clip(ink*np.exp(rng.normal(0, .14, (count, 1))), 0, .95); return ribbons(path, width*rng.uniform(.8, 1.2, count), ink[:, None]*(.62+.5*u), taper=(1, .9, .6, .12))
+    ink = s[cKDTree(p).query(r)[1],:3] if color is None else np.asarray(color)
+    ink = np.clip(ink*np.exp(rng.normal(0,.14,(count,1))),0,.95)
+    if vane:
+        # Split the vane into ribs on either side of the shaft, all carried by the same root.
+        a = np.linspace(-1,1,2*ribs+1)[None,:,None,None]
+        fan = vane*np.sin(np.pi*u)**.72
+        across = norm(np.cross(way,n))[:,None,None]
+        path = path[:,None]+fan*(.5*a*across+abs(a)*(.31*way[:,None,None]-.14*n[:,None,None]))
+        ink = ink[:,None]*(.79+.48*(a[:,:,0]==0)+.21*a[:,:,0]+rng.normal(0,.07,(count,len(a[0]),1)))
+        path,ink = path.reshape(-1,K,3),ink.reshape(-1,3)
+    return ribbons(path,width*rng.uniform(.8,1.2,len(path)),ink[:,None]*(.62+.5*u),taper=(1,.9,.6,.12))
 
 
 # Where the hair begins, as a height above the pupils for every direction from the face (0) round to the nape (180).
@@ -183,14 +206,20 @@ def brow(a,m):
     return 1.46+.39*np.sin((a-1.72)*1.04)+.44*(m["arch"]-1)
 
 
-def fringe(p,w,m,j,add):
+@cache
+def forehead():
     from scipy.spatial import Delaunay
-    from scipy.sparse import csr_matrix
-    from .head import kit, detail
-    rng = np.random.default_rng(w["seed"])
+    from .head import kit
     b = kit()[0][:9409]
     front = np.flatnonzero((b[:,1]<-4)&(b[:,2]>EYES+.42))
-    patch = Delaunay(b[front][:,[0,2]])
+    return front,Delaunay(b[front][:,[0,2]])
+
+
+def fringe(p,w,m,j,add):
+    from scipy.sparse import csr_matrix
+    from .head import detail
+    rng = np.random.default_rng(w["seed"])
+    front,patch = forehead()
     count = (410,76)[j]
     sign = rng.choice([-1,1],count)
     a = rng.uniform(1.13,4.72,count)
@@ -247,7 +276,7 @@ def line(q,h):
     return above_line(q)-retreat(q,h.get("hairline",0),h.get("recession",0))+.16*np.sin(2*x+y)+.1*np.sin(5*y-4*x)
 
 
-def beard(clay,mesh,color,o=(0,0,EYES),*,length=.12,count=26000,seed=9,moustache=None,grey=0):
+def beard(clay,mesh,color,o=(0,0,EYES),*,length=.12,count=26000,seed=9,moustache=None,grey=0,width=.015):
     rng = np.random.default_rng(seed)
     lip = lambda q: smooth_(-6.8,-5.9,q[:,2])*smooth_(3,1.85,abs(q[:,0]))
     r,n = scatter(mesh,count,rng,lambda p: shaved(p-o)>.01)
@@ -263,7 +292,7 @@ def beard(clay,mesh,color,o=(0,0,EYES),*,length=.12,count=26000,seed=9,moustache
     path = r[:,None]+way[:,None]*run+n[:,None]*(1-np.exp(-run))*(1.2-.56*u)
     path += np.cross(n,way)[:,None]*np.sin(run*3.7)*.11*u
     ink = np.where(rng.random((len(r),1))<grey,[.38,.36,.33],color)
-    return dull(ribbons)(path,.015*rng.uniform(.8,1.25,len(r)),shades(ink,len(r),rng)[:,None]*(.57+.57*u))
+    return dull(ribbons)(path,width*rng.uniform(.8,1.25,len(r)),shades(ink,len(r),rng)[:,None]*(.57+.57*u))
 
 
 def comb(w,m,j):
@@ -285,13 +314,14 @@ def hair(clay,mesh,color,o=(0,0,EYES),*,length=8,part=-1.9,volume=1,sweep=.45,cu
          loose=1,wet=0,shaved=None,rows=0,braid=False,bun=None,ponytail=None,locks=(),sheets=(),streaks=0,
          count=None,seed=3,over=("skin",),j=0,trim=None,**h):
     rng = np.random.default_rng(seed)
+    curl = max(curl,0)
     coil = smooth_(.63,1.27,curl)
     gather = ponytail or ([0,10,157] if braid else None)
-    many = count or (6900,1520,288,66)[j]
-    steps = 26 if count or clay else (19,12,7,4)[j]+round((length*curl*.48+length*.75*braid+8*bool(bun))/(j+1))
-    if steps<2 or steps*many>12500000:
+    many = count or (6600,1280,209,36)[j]
+    steps = 26 if count or clay else (19,12,6,4)[j]+round((length*curl*.48+length*1.06*braid+8*bool(bun))/(j+1))
+    if steps<2 or steps*many>ROOM:
         from .schema import Problem
-        raise Problem("who.hair","Too many strand points to draw. Reduce length or curl, for example {length:30,curl:.6}.")
+        raise Problem("who.hair",f"Give positive lengths and stay within {ROOM} strand points. Reduce length or curl, for example {{length:30,curl:.6}}.")
     u = np.linspace(0,1,steps)[None,:,None]
     def scalp(v): return (above_line(v-o)>min(-.68,h.get("hairline",0)-.68))&aside(v-o)&(v[:,2]>o[2]-7)
     r,n = scatter(mesh,many,rng,scalp)
@@ -299,7 +329,7 @@ def hair(clay,mesh,color,o=(0,0,EYES),*,length=8,part=-1.9,volume=1,sweep=.45,cu
     edge = line(r-o,h)
     x,y,z = (r-o).T
     split = x-part*np.clip((5-y)/12,0,1)+.09*np.sin(2*y)
-    keep = rng.random(many)<smooth_(-.65,.46,edge)*(1-.8*np.exp(-(split/.13)**2)*(y<2))
+    keep = rng.random(many)<smooth_(-.62,.19,edge)*(1-.8*np.exp(-(split/.13)**2)*(y<2))
     if not length and not bun: keep[:] = False
     r,n,edge,split = r[keep],n[keep],edge[keep],split[keep]
     # A lock keeps its guide as the lens draws closer. Never average across the part.
@@ -331,9 +361,9 @@ def hair(clay,mesh,color,o=(0,0,EYES),*,length=8,part=-1.9,volume=1,sweep=.45,cu
                 arc = np.sin(v*np.pi)*at[:,None,3:4]
                 path += np.concatenate((arc*np.cos(turn),arc*(.7+.55*np.cos(phase)),arc*np.sin(turn)),2)
             else:
-                turn = (pick[:guides]%3)[:,None,None]*2.094+length*.55*v
+                turn = (pick[:guides]%3)[:,None,None]*2.094+length*.43*v
                 fan = 1.55*np.sin(phase)*smooth_(0,.28,v)
-                path += np.concatenate((1.6*np.sin(turn) if braid else fan,4.7*v+(np.sin(2*turn) if braid else fan*np.cos(phase)),-length*v+0*phase),2)*smooth_(0,.09,v)
+                path += np.concatenate((2.1*np.sin(turn) if braid else fan,4.7*v+(1.35*np.sin(2*turn) if braid else fan*np.cos(phase)),-length*v+0*phase),2)*smooth_(0,.09,v)
         else:
             fade = (1-coil)*smooth_(15,5,length)*.81 if shaved is None else shaved
             long = length*(1-fade*smooth_(7,1,z))*(1-.46*coil)
@@ -371,7 +401,7 @@ def hair(clay,mesh,color,o=(0,0,EYES),*,length=8,part=-1.9,volume=1,sweep=.45,cu
                 angle = np.arctan2(X,Z+1-o[2])
                 spacing = np.pi/rows
                 lane = spacing*np.round(angle[:,0:1]/spacing)
-                turn = (lane-angle)*smooth_(0,.36,u[...,0])
+                turn = (lane-angle)*smooth_(0,.22,u[...,0])
                 path = xyz(X*np.cos(turn)+(Z+1-o[2])*np.sin(turn),Y,Z+(Z+1-o[2])*(np.cos(turn)-1)-X*np.sin(turn))
         # Curl around a common spine. Only loose ends depart far from it.
         phase = rng.uniform(0,6.28,(guides,1,1))
@@ -382,26 +412,45 @@ def hair(clay,mesh,color,o=(0,0,EYES),*,length=8,part=-1.9,volume=1,sweep=.45,cu
         path[:,1:-1] = .22*(path[:,:-2]+path[:,2:])+.56*path[:,1:-1]
         path = path[pick]+(r-r[pick])[:,None]*(1-clump*smooth_(0,.53,u))
         if bun or gather: path -= (r-r[pick])[:,None]*(1-clump)*smooth_(0,.56,u)
-        if blunt: path[:,:,2] += blunt*smooth_(.48,.96,u[:,:,0])*(o[2]+12-length-path[:,-1:,2])
-        if rows: path += n[:,None]*.27*np.sin(4.1*u*length)*u
+        if blunt:
+            # Level only the ends that have reached the sides. The brow still sweeps away from the eyes.
+            past = smooth_(-6,-1,path[:,-1:,1])+smooth_(4,7,abs(path[:,-1:,0]))
+            path[:,:,2] += blunt*smooth_(.48,.96,u[:,:,0])*(o[2]+12-length-path[:,-1:,2])*np.minimum(1,past)
+        if rows: path += n[:,None]*(.36+.22*np.sin(3.6*u*length+pick[:,None,None]%3*2))*smooth_(0,.2,u)
+        if clump>.78 and not (gather or bun or rows):
+            twist = smooth_(.78,1,clump)*smooth_(0,.35,u)
+            path += twist*np.concatenate((.37*np.sin(turn[pick]*2),.34*np.cos(turn[pick]*2),0*turn[pick]),2)
         # Coil tips scatter in three dimensions, even on the side of the head.
         if coil: path += rng.normal(0,.42*coil,path.shape)*u
         fly = rng.random((len(r),1,1))<.033*free
-        path += rng.normal(size=(len(r),1,3))*u*(.13*free+.66*fly+.19*clump**4+.45*bool(gather))*min(length/6,1)
+        path += rng.normal(size=(len(r),1,3))*u*(.13*free+.66*fly+.19*clump**4+.35*bool(gather))*min(length/6,1)
         path += n[:,None]*np.sin(np.pi*u)*rng.normal(0,.23*free,(len(r),1,1))*min(length/5,1)
-        short = (edge<.44)&(rng.random(len(r))<.72)
+        # The short, flat growth under lifted locks breaks up the scalp between their roots.
+        if j<2 and not (gather or bun):
+            low = (rng.random(len(r))<.28)&(edge<2.6)
+            normal = n[low,None]
+            lie = path[low,2:3]-r[low,None]
+            lie = norm(lie-normal*(normal*lie).sum(2,keepdims=True))
+            path[low] = r[low,None]+min(length,2)*u*(lie+normal*(.34-.36*u))
+        short = (edge<.38)&(rng.random(len(r))<.63)
         run = np.where(short,rng.uniform(.045,.29,len(r)),rng.uniform(.92,1,len(r)))
         t = u[...,0]*(steps-1)*run[:,None]
         i = np.minimum(t.astype(int),steps-2)
         a = np.arange(len(r))[:,None]
         path = path[a,i]+(path[a,i+1]-path[a,i])*(t-i)[...,None]
         wide = np.where(short,.27,1)*np.where(fly.ravel(),.36,1)
+        # Drop the few locks that double back through a lid instead of emerging at the temple.
+        X,Y,Z = (path-o).transpose(2,0,1)
+        clear_face = ~((Y<-4)&(abs(X)<6.4)&(Z<3.7)&(Z>-10)).any(1)
+        path,wide = path[clear_face],wide[clear_face]
     else: path,wide = np.empty((0,steps,3)),np.empty(0)
     if locks:
         p,b = locked(locks,rng,count=int(many*.07)+1,points=steps)
         path,wide = np.concatenate((path,p)),np.r_[wide,b]
+    tone = np.ones(len(path))
     for q in sheets:
         p,b,dye = sheet(q,rng,points=steps)
+        tone = np.r_[tone,dye*q.get("tone",1)]
         path,wide = np.concatenate((path,p)),np.r_[wide,b]
     if not len(path): return
     if trim is not None:
@@ -412,12 +461,24 @@ def hair(clay,mesh,color,o=(0,0,EYES),*,length=8,part=-1.9,volume=1,sweep=.45,cu
     ink = np.where(grey,[.5,.47,.42],color)
     # A distant ribbon stands for many fibres of different colours.
     ink += (np.asarray(h.get("tone",color))-ink)*(.11,.44,.68,.88)[j]
-    ink = shades(ink,len(path),rng,.22)
+    ink = shades(ink,len(path),rng,.22)*tone[:,None]
     if streaks: ink *= 1+streaks*(streaked(path[:,0,0:1])-1)
     ink = ink[:,None]*(.32+.59*smooth_(0,.71,u))*(1-.48*wet)
     width = .011*(40000/many)**.82*h.get("density",1)*h.get("thickness",1)
+    if clay: width = min(width,.075)
     f = ribbons(path,width*wide*rng.uniform(.68,1.35,len(wide)),ink,taper=(.77,1,.94,.81,.08+.44*blunt))
+    if j>=2 and len(path)>8 and not (gather or bun or locks or sheets):
+        # Join neighbouring locks under the loose tips. Leave space over the face.
+        from scipy.spatial import ConvexHull
+        ids = np.arange(len(path))*steps+round((steps-1)*.72)
+        d = norm(path.reshape(-1,3)[ids]-o-[0,1,1])
+        t = ConvexHull(d).simplices
+        gap = np.linalg.norm(np.diff(d[t[:,[0,1,2,0]]],axis=1),axis=2).max(1)
+        t = t[gap<(.68 if j==2 else 1.06)*min(1,h.get("density",1))]
+        f.corners = np.r_[f.corners,(2*ids[t]).astype("u4").ravel()]
     if not clay:
-        f.surface[:,3] *= np.clip((1.59-f.positions[:,2])/.17,0,1)*(0 if bun else 1)
+        wave = path[:,0]@[.75,.44,.17]
+        sway = (.89+.16*np.sin(wave)+.09*np.sin(1.9*wave)).repeat(2*steps)
+        f.surface[:,3] *= np.clip((1.59-f.positions[:,2])/.17,0,1)*(0 if bun else sway)
         f.surface[:,5] = -11.45-.35*wet
     return f
