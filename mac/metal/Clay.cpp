@@ -260,7 +260,7 @@ Tape whole(const Scene &c) {
 struct Leaf { int level, x, y, z; Tape tape; std::vector<float> d; };
 inline uint64_t key(int l, int x, int y, int z) { return uint64_t(l)<<60|uint64_t(x&0xfffff)<<40|uint64_t(y&0xfffff)<<20|uint64_t(z&0xfffff); }
 struct Piece { std::vector<float> p, n, look, d; std::vector<int> of; std::vector<uint32_t> id; };
-std::vector<Piece> made;
+thread_local std::vector<Piece> mesh;        // of whoever asked, until ashen_clay_take fetches it. The loops of a call run elsewhere, so they go by `made`
 }
 
 // Whether one sheet is enough for a cell: its corners inside hang together along its edges, and so do those outside.
@@ -321,7 +321,7 @@ void ashen_clay(const ClayStroke *strokes, int count, const float *data, int gro
         now = std::move(next);
     }
     std::unordered_map<uint64_t, int> here; here.reserve(done.size()*2); for (size_t i = 0; i < done.size(); ++i) here[key(done[i].level, done[i].x, done[i].y, done[i].z)] = int(i);
-    made.assign(done.size(), {}); const int C = B+1; const float *skin = base;
+    auto &made = mesh; made.assign(done.size(), {}); const int C = B+1; const float *skin = base;
     auto width = [&](const Leaf &b) { return cells[0]/(1<<b.level); };
     auto corner = [&](const Leaf &b, int x, int y, int z) { return lo+V{float(b.x*B+x), float(b.y*B+y), float(b.z*B+z)}*width(b); };
     // One point for a cell, slid from where its edges are cut onto the surface itself.
@@ -384,7 +384,7 @@ void ashen_clay(const ClayStroke *strokes, int count, const float *data, int gro
 }
 
 void ashen_clay_take(float *p, float *n, float *look, uint32_t *id) {
-    std::vector<size_t> v(made.size()+1), e(made.size()+1);
+    auto &made = mesh; std::vector<size_t> v(made.size()+1), e(made.size()+1);
     for (size_t i = 0; i < made.size(); ++i) v[i+1] = v[i]+made[i].p.size()/3, e[i+1] = e[i]+made[i].id.size();
     each(made.size(), [&](size_t i) { const Piece &m = made[i];
         if (!m.p.empty()) memcpy(p+3*v[i], m.p.data(), m.p.size()*4); memcpy(n+3*v[i], m.n.data(), m.n.size()*4); memcpy(look+6*v[i], m.look.data(), m.look.size()*4);
