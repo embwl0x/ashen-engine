@@ -293,12 +293,12 @@ class Clay:
         look, across, up = view; q = np.asarray(q, float); box = self.boxes[part]
         if box[0, 0] > box[1, 0]: raise ValueError("There is nothing to draw on yet. Add a shape first")
         c = np.array([[box[i][0], box[j][1], box[k][2]] for i in (0, 1) for j in (0, 1) for k in (0, 1)]) @ look; near, far = c.min()-1, c.max()+1
-        p = np.outer(q[:, 0], across)+np.outer(q[:, 1], up)+look*near; t = np.zeros(len(q)); best, where = np.full(len(q), 1e9), np.zeros(len(q)); on = np.ones(len(q), bool)
+        p = np.outer(q[:, 0], across)+np.outer(q[:, 1], up)+look*near; t = np.zeros(len(q)); best, where = np.full(len(q), 1e9), np.zeros(len(q)); on = np.arange(len(q))
         for _ in range(140):
-            d = self.distance(part, p+look*t[:, None]); closer = on & (d < best); best[closer], where[closer] = d[closer], t[closer]
-            on &= (d > 1e-3) & (t < far-near)
-            if not on.any(): break
-            t[on] += np.maximum(d[on]*.7, .004)
+            d = self.distance(part, p[on]+look*t[on, None]); closer = d < best[on]; k = on[closer]; best[k], where[k] = d[closer], t[k]
+            go = (d > 1e-3) & (t[on] < far-near); on = on[go]            # who has arrived is not asked again
+            if not len(on): break
+            t[on] += np.maximum(d[go]*.7, .004)
         return p+look*where[:, None]
 
     def raw(self, part, coarse=None, finest=None):
