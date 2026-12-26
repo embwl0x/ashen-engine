@@ -931,7 +931,7 @@ def view(lenses,key,eye,fov,pixels):
     # Recut after a move big enough to bring a different block into the foreground.
     lens = tuple(eye),2*np.tan(np.radians(fov*.5))/pixels
     old = lenses.get(key)
-    if old and np.linalg.norm(eye-old[0])<max(16,.42*abs(eye[2])) and .78<lens[1]/old[1]<1.28: return old
+    if old and (lenses.get("still") or np.linalg.norm(eye-old[0])<max(16,.42*abs(eye[2])) and .78<lens[1]/old[1]<1.28): return old
     lenses[key] = lens
     return lens
 

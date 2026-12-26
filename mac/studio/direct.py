@@ -857,7 +857,8 @@ class Script:
                     eyes = []
                     for t in np.linspace(0,stage.duration,2+int(stage.duration*2)):
                         sample = Stage(t,stage.duration,self.grip)
-                        sample.lenses,sample.pixels = stage.lenses,stage.pixels
+                        # Only the eye is wanted here. Keep every town and hill as this frame cut it.
+                        sample.lenses,sample.pixels = {**stage.lenses,"still":True},stage.pixels
                         self.build(sample,t)
                         eyes.append(tuple(sample.view.eye))
                         if sample.flight:
