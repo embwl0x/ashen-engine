@@ -690,6 +690,7 @@ class Stage:
         """s.land("fjord"); s.city(town="harbour")
         Try town={"like":"mine","trades":["IRON","SALT"]} or town={"reasons":{"kiln":[0,0]},"hall":"barn"}.
         Try town="neon" after s.world(hour=19,wet=1). Change density, trade, climate, wealth, above, technology, law and years.
+        People and traffic are shares of what is usual: 0 for nobody, 2 for twice as many.
         Try rooms=[["tea","books"],"flat"] in town. A room takes shelves, stock, sign and blade. A blade takes tubes and fault.
         Grade is the rise per metre of road out of town. Try .08. Give rooms from the street up or describe room workshop.
         Ground defaults to the last land. Give its name, the mesh or a function of x and y.

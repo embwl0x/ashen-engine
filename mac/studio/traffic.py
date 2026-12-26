@@ -266,7 +266,8 @@ def routes(b,s,density):
 def walkers(mesh,density,seed,cold,wind):
     from .crowd import Crowd,road
     rng = np.random.default_rng(seed)
-    paths = [(p,round(density*np.linalg.norm(np.diff(p,axis=0),axis=1).sum()/17)) for p in mesh.walks]
+    long = [np.linalg.norm(np.diff(p,axis=0),axis=1).sum() for p in mesh.walks]
+    paths = [(p,min(round(density*d/17),int(d/.9))) for p,d in zip(mesh.walks,long)]        # no more than have room to walk
     n = sum(c for p,c in paths)
     if not n: return
     item = dict(**mesh.walkers,count=n,seed=seed,path=[[0,0],[n*2,0]])
