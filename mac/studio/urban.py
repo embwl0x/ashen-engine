@@ -888,7 +888,7 @@ def join(parts,reserve=()):
         box,face = box+len(q.box[0]),face+len(q.face[0])
     from .environment import Weather
     mesh.signs,weeds,steam,roots,roofs = ([x for q in parts for x in getattr(q,k)] for k in ("signs","weeds","steam","roots","roofs"))
-    mesh.steam = [(q[:3],Weather(dict(shape="smoke",count=16,seed=i))) for i,q in enumerate(steam)]
+    mesh.steam = [(q[:3],Weather(dict(shape="smoke",count=16,seed=hash(tuple(q[:3]))%2**31))) for q in steam]   # by where it rises
     # A tuft keeps its number, and so its growth form, however many the nearer houses put in their windows.
     ids,n = [],0
     for q in parts:
