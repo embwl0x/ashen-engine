@@ -214,7 +214,8 @@ class Stage:
             transmission=0, thickness=0, brush=0, splashes=None, traced=True, light=False, drop=None, build=None, breaks=None, sites=None):
         """Place a shape or a Core mesh. Scale by one number or XYZ, rotate in XYZ degrees. Returns the instance.
         With daylight in Metal Film, emission=4 lights nearby surfaces in the solid’s color.
-        Try made="granite", made={"like":"granite","wish":"mossy and old"} or made={"piece":"photo.jpg","across":1.2}.
+        Try made="copper", made={"like":"granite","wish":"darker and polished"} or made={"piece":"photo.jpg","across":1.2}.
+        Set crystal in metres. Use stain, patina, peel, frost and moss from 0 to 1. Try wish="less rough, more moss".
         Color tints it. Try top="snow", wear=.3. See describe made granite for its whole row.
         Give sites=dict(hold=[0,0,.08],kg=3) to guide a deed in local units. A name keeps it in focus. When something replaces it, give that a different name.
         To drop a prop, first add s.floor(), then give drop={"support":"floor"} and a fixed starting pos above it.
@@ -382,7 +383,6 @@ class Stage:
               seed=0, count=None, tube=.035, build=None, breaks=None, **material):
         """Draw one static mesh at N XYZ positions in metres. Use N×3×3 rotations (studio.swarm.turns takes radians),
         scalar or XYZ scales, hex or N×3 linear RGB. Color and emission can vary per copy. Pass made="bark" as in s.add.
-        An invented palette uses all four slots of data.
         `data` hands up to four numbers of your own for each copy to the hooks, as data.x to data.w, and lights nothing.
         When copies come and go, `ids` with a whole number for each tells which is which, and keeps fast motion fast."""
         key = name or f"item{len(self.meshes)}"
