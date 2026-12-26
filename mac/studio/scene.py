@@ -552,7 +552,10 @@ class Shot:
                 parts, nodes = made.at(time,item.get("clip"),item.get("shapes"),item.get("pose"))
                 mesh = parts[made.main][1]
             if item["shape"] == "plant":
-                from .grow import growing
+                from .grow import growing, plant
+                if "season" in item and item["season"]!=mesh.rule[2].get("season"):
+                    _,seed,row = mesh.rule
+                    mesh = plant(row,seed=seed,season=item["season"])
                 mesh = growing(mesh,item.get("age",1))
                 look = materials.get(item.get("material"),Surface("#ffffff"))
                 if "glow" in item: look = replace(look,emission=item["glow"])

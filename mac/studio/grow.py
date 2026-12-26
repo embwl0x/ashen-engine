@@ -758,10 +758,17 @@ def seen(scene, camera, aspect, height):
                 turn = r[:,:12].reshape(-1,3,4)
                 age = max(.0001,getattr(mesh,"age",1))
                 points = points*[age**1.23,age**1.23,age**.75]
-                pos = turn[:,:,:3] @ points.T+turn[:,:,3:]
+                pos = points @ turn[:,:,:3].transpose(0,2,1)+turn[:,None,:,3]
+                # An attached object has its own shader. Carry its origin with the stem as in breeze().
+                wind,t = r[0,32:34],scene.surface_time
+                if wind.any():
+                    rise = np.clip(points[:,2]/r[0,34],0,1)
+                    sail = .027+.018*np.sin(pos[:,:,:2]@[.28,.17]-1.7*t)+.006*np.sin(pos@[.92,.41,1.4]-3.4*t)
+                    sway = r[:,34,None]*np.linalg.norm(turn[:,:,2],axis=1)[:,None]*rise**2*sail
+                    pos[:,:,:2] += sway[:,:,None]*wind/(3+np.linalg.norm(wind))
                 fruit = copy(originals[name])
                 fruit.position = np.zeros(3)
-                bunch = Swarm.of(fruit,np.repeat(turn[:,:,:3]*(size*age),len(points),0),pos.transpose(0,2,1).reshape(-1,3))
+                bunch = Swarm.of(fruit,np.repeat(turn[:,:,:3]*(size*age),len(points),0),pos.reshape(-1,3))
                 bunch.owner = name
                 scene.objects.append(bunch)
             part.drawn = int(np.sum(r[:,35]-r[:,29],dtype=float))

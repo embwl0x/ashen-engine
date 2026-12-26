@@ -268,17 +268,22 @@ CITY = {
     "wet": {"type":"boolean","description":"Reflect the city in wet asphalt."},
     "snow": {"type":"boolean","description":"Snow on roofs and pavements, tracks on wet streets."},
     "square": {"type":"boolean","description":"Leave the middle block free. Use size 196 or more. Its pavement stands at z = 0.16."}}
-LEAF = {"anyOf":[{"type":"string"},{"type":"object"}],"description":"A name or a row with outline pairs [along,half width], fold, curl, veins, thickness and through."}
-LEVEL = {"type":"object","description":"Parent level (from zero), at fraction or interval, count, turn and angle in degrees, length and taper as numbers or samples, radius, light, gravity, bend, twist, wander, steps, sides, organ, sprays, colors. Lengths in heights."}
+LEAF = {"anyOf":[{"type":"string"},{"type":"object","properties":{"outline":array(array(UNIT,2,2),2,2147483647),"through":UNIT}}],
+        "description":"A name or a row with outline pairs [along,half width], fold, curl, veins, thickness and through."}
+LEVEL = {"type":"object","properties":{"parent":number(-1,2147483647,"integer"),"count":number(1,2147483647,"integer"),
+         "at":{"anyOf":[UNIT,array(UNIT,2,2)],"description":"A fraction or two ends along the parent."},"color":HEX},
+         "description":"Parent from zero or -1 for ground, turn and angle in degrees, length and taper as numbers or samples, radius, light, gravity, bend, twist, wander, steps, sides. Give organ a name or an object and size. Sprays make boughs, pairs make fronds and ring repeats petals. Lengths in heights."}
 GROW = {"type":"object","properties":{"like":choice(*KINDS),"levels":array(LEVEL,1,2147483647),
-        "leaf":LEAF,"made":MATERIAL["made"],"colors":array(HEX,1,2147483647),"season":UNIT,
+        "leaf":LEAF,"made":MATERIAL["made"],"bark":HEX,"color":HEX,"colors":array(HEX,1,2147483647),"season":UNIT,
         "body":{"type":"object","description":"Profile pairs [height,radius], cut around each ring, lean, layers, wear, flat, chips, metal."}},
         "description":"Start with like or write levels from the root out. Height in metres, trunk, spread and leaf_size in heights, branching counts limbs. Bark and color are hex. Give a body for stone."}
 PLANT = {"kind":{"anyOf":[choice(*KINDS),GROW],"description":"Describe a plant name for the whole row, or give a row of your own."},
          "trunk":number(.0001,2), "branching":number(1,2147483647,"integer"), "spread":number(.001,10),
          "droop":number(-2,2), "leaf":LEAF, "leaf_size":number(.0001,3), "color":MATERIAL["color"],
          "season":{**UNIT,"description":"Sample leaf colors in order."},"age":{**UNIT,"description":"Grow a plant from 0 to 1."}}
-LAYER = {"type":"object","properties":{"made":MATERIAL["made"],"pieces":array({"type":"object"},0,2147483647)},
+PIECE = {"type":"object","properties":{"plant":PLANT["kind"],"object":{"type":"string"},"damp":array(UNIT,2,2),"shade":array(UNIT,2,2)},
+         "description":"Use plant or object, density per square metre, size range, patch and lift in metres. Path takes points in XY and width."}
+LAYER = {"type":"object","properties":{"made":MATERIAL["made"],"pieces":array(PIECE,0,2147483647)},
          "description":"Relief in metres. Set wave for ripples or cells for hexagons. Each piece takes plant or object and density."}
 GROUND = {"anyOf":[choice(*GROUNDS),{"type":"object","properties":{"like":choice(*GROUNDS),"layers":array(LAYER,1,2147483647)}}],
           "description":"A named ground or a row with like, detail and layers from below. Each has made, relief and pieces with plant or object, density per square metre, size, patch, slope, height, near, away, damp, shade or path."}
@@ -362,7 +367,7 @@ def track_spec(name, data):
         return PERFORMANCE[parts[3]]
     if (len(parts)>=4 and group=="objects" and parts[2]=="shapes" and data["objects"].get(parts[1],{}).get("shape")=="model"):
         return number(-2,2)
-    if len(parts)==3 and group=="objects" and parts[2] in ("age","glow") and data["objects"].get(parts[1],{}).get("shape")=="plant":
+    if len(parts)==3 and group=="objects" and parts[2] in ("age","glow","season") and data["objects"].get(parts[1],{}).get("shape")=="plant":
         return OBJECT[parts[2]]
     if len(parts)==3 and group=="objects" and parts[2]=="glow" and data["objects"].get(parts[1],{}).get("shape")=="picture":
         return PANEL["glow"]

@@ -261,13 +261,12 @@ class Stage:
 
     def plant(self, kind="oak", pos=(0,0,0), *, height=None, trunk=None, branching=None, spread=None, droop=None,
               leaf=None, leaf_size=None, color=None, glow=0, age=1, seed=0, season=None, made=None, name=None, **look):
-        """Grow an oak, birch, fir, pine, palm, willow, dead tree (dead), bush, fern, tall grass (grass), flowers,
-        mushroom, vine or coral. Or make a boulder, slab, cliff or crystal. Height in metres. Trunk and spread
-        are radii in heights, droop and leaf_size lengths in heights. Branching counts limbs. Leaf is round, heart,
-        blade, needle or none. Color is hex. Change seed for another individual, age from 0 to 1 to grow it.
-        Use s.light(wind=(2,1)) to stir the branches, leaves and shadows. Trees bring their own litter.
-        Or pass a row such as {"like":"fir","height":5} or {"levels":[{},{"angle":55,"organ":"leaf"}]}.
-        Describe fir to copy its row. Season runs through colors from 0 to 1. Made paints bark or stone.
+        """Grow a named plant or solid. Describe fir to copy its row. Try {"like":"fir","height":5}
+        or {"levels":[{},{"angle":55,"organ":"leaf","sprays":9}]}. Height in metres. Trunk, spread,
+        droop and leaf_size in heights. Branching counts limbs. Draw a leaf with outline pairs of
+        [along,half width] or use lobed, round, heart, blade, needle or none. Made paints bark or stone.
+        Change seed for another individual, age from 0 to 1 to grow it, season from 0 to 1 through hex colors.
+        Use s.light(wind=(2,1)) to stir the branches, leaves and shadows.
         Takes scale, rot, tag and shadow like s.add."""
         from .grow import plant
         mesh = plant(kind,height=height,trunk=trunk,branching=branching,spread=spread,droop=droop,leaf=leaf,
@@ -283,7 +282,7 @@ class Stage:
         if detail is not None: spec["detail"] = detail
         if seed is not None: spec["seed"] = seed
         if on is None:
-            self.floor(size=size,name=name,made=spec.get("layers",[spec])[0].get("made","earth"))
+            self.floor(size=size,name=name)
         self.covers.append(([],dict(on=on or name,ground=spec,floor=on is None)))
 
     def cover(self, thing, *, on, count=500, slope=(0,60), height=(-1e9,1e9), clumps=.25, near=(), away=(),

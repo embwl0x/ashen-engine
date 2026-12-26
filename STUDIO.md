@@ -515,7 +515,7 @@ Each level grows `count` stems on each previous stem. Set `parent=0` to go back 
 
 Put an `organ` on the tip. Try `leaf` with `sprays` for boughs or `pairs` for fronds, `petal` with `ring` for flowers, `needle`, `thorn`, `ribbon`, `cap`, `fruit` or `{"object":"lamp","size":0.024}` to repeat a named object about its local origin. The original stays in the scene.
 
-For `leaf` try `round`, `lobed`, `heart`, `blade`, `needle`, `none` or `{"outline":[[0,0],[0.32,1],[0.6,0.76],[1,0]],"through":0.68}`. Ashen samples five half widths along the midrib. Adjust `fold`, `curl`, `veins` and `thickness`. Give the plant a list of hex `colors` and move `season` from 0 to 1. Use [made](#what-things-are-made-of) for bark or stone. For a solid give `body` a `profile` of height and radius pairs, `cut` sides, `layers` and `wear`.
+For `leaf` try `round`, `lobed`, `heart`, `blade`, `needle`, `none` or `{"outline":[[0,0],[0.32,1],[0.6,0.76],[1,0]],"through":0.68}`. Ashen samples five half widths along the midrib. Adjust `fold`, `curl`, `veins` and `thickness`. Give the plant a list of hex `colors` and move `season` from 0 to 1. A track on `objects.tree.season` does the same. Use [made](#what-things-are-made-of) for bark or stone. For a solid give `body` a `profile` of height and radius pairs, `cut` sides, `layers` and `wear`.
 
 `s.ground("pebble beach")` lays a floor. Add `on="land"` for the upward faces of an existing solid. Try `forest floor`, `meadow`, `cracked clay`, `desert sand`, `scree`, `snow`, `moss garden` or `city dirt`. Layers go from below up. Give each a `made` and `relief` in metres. Set the pitch of ripples with `wave` or hexagons with `cells`. Raise `detail` above 1 to split the surface more finely and keep pieces farther away.
 
