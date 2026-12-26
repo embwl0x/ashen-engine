@@ -215,8 +215,8 @@ struct CoreVaryings {
     float4 ink;
     uint own [[flat]];
 #endif
-#if ASHEN_LIFE == 1
-    float3 rest; // where this skin is on the body at rest, so its pores stay on it however it bends
+#if ASHEN_LIFE == 1 || ASHEN_LIFE == 5
+    float3 rest; // where this skin is on the body at rest, so its pores stay on it however it bends. A strand of a coat carries the skin's normal
 #endif
 #if ASHEN_WORN
     uint wornBy [[flat]];
@@ -1072,7 +1072,7 @@ fragment float4 coreSky(CoreSky in [[stage_in]], constant CoreView &view [[buffe
     return float4(sky, 1);
 }
 
-#if ASHEN_LIFE == 3
+#if ASHEN_LIFE == 3 || ASHEN_LIFE == 5
 // A strand is a flat ribbon for rays and turns to face the eye when it is drawn.
 // Its normals run along it and finish.y is half its width, negative on one edge.
 inline float3 strandPoint(const device CoreObject &o, uint i, constant CoreView &view, float3 along) {
@@ -1180,6 +1180,10 @@ vertex CoreVaryings coreGeometry(uint i [[vertex_id]], uint id [[instance_id]],
 #endif
 #if ASHEN_LIFE == 3
     at = strandPoint(o,i,view,normal);
+#elif ASHEN_LIFE == 5
+    // A coat is skin and strands in one mesh: finish.z -19 marks a strand, and its finish.x the skin it grows from.
+    const bool strand = o.surface && float3(o.surface[2*i+1]).z < -18.5f;
+    if (strand) at = strandPoint(o,i,view,normal);
 #endif
 #if ASHEN_RT
     const float3 still = at;
@@ -1188,6 +1192,8 @@ vertex CoreVaryings coreGeometry(uint i [[vertex_id]], uint id [[instance_id]],
         const device CoreObject &end = *o.later;
 #if ASHEN_LIFE == 3
         at = mix(at,strandPoint(end,i,view,coreNormal(end,i)),s);
+#elif ASHEN_LIFE == 5
+        at = mix(at,strand ? strandPoint(end,i,view,coreNormal(end,i)) : corePoint(end,i),s);
 #else
         at = mix(at,corePoint(end,i),s);
 #endif
@@ -1271,6 +1277,8 @@ vertex CoreVaryings coreGeometry(uint i [[vertex_id]], uint id [[instance_id]],
 #endif
 #if ASHEN_LIFE == 1
             , float3(o.wrap[i])
+#elif ASHEN_LIFE == 5
+            , strand ? coreNormal(o,uint(float3(o.surface[2*i+1]).x)) : float3(o.wrap[i])
 #endif
 #if ASHEN_WORN
             , id
@@ -2771,6 +2779,94 @@ inline float3 living(CoreVaryings in, float3 n, float3 v, float3 p, thread float
 }
 #endif
 
+#if ASHEN_LIFE == 5
+// A coat read from one field over the body. Skin carries in finish how hair lies at rest times its length in
+// metres, z's fraction holding the third part, and the whole of z how broad a piece is: 13 a thread of fur to
+// 18 a scale. Near, the skin shows overlapping tufts, feathers or scales along the lie with darker partings
+// between, far off their mean, and the sheen follows the lie at every distance. A strand (19) is lit the same way.
+inline float3 living(CoreVaryings in, float3 n, float3 v, float3 p, thread float3 &base, float3 fill, float emitter, constant CoreView &view
+#if ASHEN_RT
+                     , CoreWorld sceneAS, const device CoreObject *mesh, CoreShadow shadow
+#endif
+                     ) {
+    const bool strand = in.finish.z < -18.5f;
+    const int level = strand ? 0 : int(round(-in.finish.z))-13;
+    const float broad = float(level)*.2f;
+    float3 T = strand ? normalize(in.rest) : float3(0), m = n;
+    float L = strand ? .02f : 0.f;
+    const float3 px = dfdx(p), py = dfdy(p), rx = dfdx(in.rest), ry = dfdy(in.rest);
+    if (!strand) {
+        const float3 lie = float3(in.finish.xy,(in.finish.z+13.f+float(level))*2.5f);
+        L = length(lie);
+        if (L > 1e-4f) {
+            const float3 d = lie/L;
+            // The lie at rest, taken to where the skin is now by how both run over the screen.
+            const float a = dot(rx,rx), b = dot(rx,ry), c = dot(ry,ry), u = dot(d,rx), w = dot(d,ry), det = max(a*c-b*b,1e-30f);
+            T = px*((c*u-b*w)/det)+py*((a*w-b*u)/det);
+            T = T-n*dot(T,n); T = length(T) > 1e-6f ? normalize(T) : brushAxis(n);
+            const float size = clamp(L*(.22f+.3f*broad),.0016f,.04f), foot = max(length(rx),length(ry))/sqrt(max(1.f,view.shutter.w));
+            const float shown = 1.f-smoothstep(.22f,.75f,foot/size);
+            if (shown > 0.f) {
+                const float3 q = in.rest/size, low = floor(q-.5f);
+                const float3 aside = normalize(cross(d,float3(.34f,.53f,.78f))), other = cross(d,aside);
+                float best = -9.f, t = 0.f, off = 0.f, dice = .5f;
+                float2 in_ = 0.f;
+                for (uint i=0u; i<8u; ++i) {
+                    const float3 cell = low+float3(i&1u,i>>1u&1u,i>>2u); uint3 k = uint3(int3(cell)); uint h = k.x*73856093u^k.y*19349663u^k.z*83492791u;
+                    h ^= h>>15u; h *= 2246822519u; h ^= h>>13u;
+                    const float3 from = q-cell-.5f-(float3(h&1023u,h>>10u&1023u,h>>20u&1023u)/1023.f-.5f)*.8f;
+                    const float along = dot(from,d);
+                    if (along < -.45f || along > 1.3f || along <= best) continue;
+                    const float s = (along+.45f)/1.75f, wide = (.34f+.42f*broad)*sqrt(max(0.f,1.f-(2.f*s-1.f)*(2.f*s-1.f)*.85f));
+                    const float2 side = float2(dot(from,aside),dot(from,other));
+                    if (dot(side,side) >= wide*wide) continue;
+                    best = along; t = s; off = dot(cross(d,from),n)/max(wide,1e-3f); in_ = side; dice = float(h>>7u&1023u)/1023.f;
+                }
+                const float tip = t*t*(3.f-2.f*t);
+                const float tone = best > -9.f ? mix(.68f,1.2f,tip)*(1.f+(dice-.5f)*.34f)*(1.f-.2f*min(off*off,1.f)) : .62f;
+                base *= 1.f+shown*(tone-.93f)*(1.f-.3f*broad);
+                // Fine hairs inside each tuft, or the ribs of a feather, where a dot is small enough.
+                const float fine = (1.f-smoothstep(.0004f,.0011f,foot))*(1.f-smoothstep(.55f,.8f,broad));
+                if (fine > 0.f) base *= 1.f+fine*(coreGrain(float3(in_*size/.0009f,best*1.3f)+dice*31.f)-.5f)*.55f;
+                m = normalize(n+normalize(cross(n,T)+1e-6f)*off*.3f*shown*(1.f+broad)-T*(t-.6f)*(.22f+.3f*broad)*shown);
+            }
+            // Muscle-scale patches of sheen, so a short coat is not one even gloss.
+            T = normalize(T+m*(coreGrain(in.rest*55.f)-.5f)*.35f);
+        }
+    }
+    const float coat = smoothstep(.0001f,.002f,L), sleek = 1.f-smoothstep(.006f,.04f,L), scale = smoothstep(.65f,.95f,broad);
+    const float nv = max(dot(m,v),.02f), rim = pow(1.f-saturate(dot(m,v)),3.f);
+    // A tuft stands up from the skin, so what shines is tilted from the lie.
+    const float3 T1 = normalize(T+m*.25f+1e-6f), T2 = normalize(T-m*.12f+1e-6f);
+    const int looks = (ASHEN_SOLAR && view.room.x==0.f && view.lamp.w==0.f) || view.shutter.w > 8.f ? 1 : view.shutter.w > 2.f ? 3 : 8;
+    float3 all = base*fill*(1.f+.25f*rim*coat)*(1.f-.12f*coat); // hairs shade one another
+    for (int k=0; k<looks; ++k) {
+        float4 dice = lampDice(in.position.xy,k,looks,view);
+#if ASHEN_RT
+        Arrival a = arriving(p,n,.45f,dice,view,sceneAS,mesh);
+#else
+        Arrival a = arriving(p,n,.45f,dice,view); a.light *= emitter;
+#endif
+        const float3 l = a.direction, h = normalize(v+l);
+        const float nl = dot(m,l), soft = saturate((nl+.34f*coat)/(1.f+.34f*coat));
+        float3 give = base*soft;
+        if (strand) give = base*saturate((dot(n,l)+.55f)/1.55f)*(.45f+.55f*sqrt(saturate(1.f-dot(T,l)*dot(T,l))));
+        float3 shine = 0.f;
+        if (coat > 0.f) {
+            const float t1 = dot(T1,h), t2 = dot(T2,h), lit = saturate(dot(n,l)*2.5f+.2f);
+            shine = lit*(mix(.006f,.06f,sleek)*pow(saturate(1.f-t1*t1),mix(14.f,44.f,sleek))+
+                         mix(.035f,.15f,sleek)*sqrt(saturate(base))*pow(saturate(1.f-t2*t2),mix(6.f,16.f,sleek)));
+            shine = mix(shine,.05f*lit*lobe(saturate(dot(m,h)),nv,max(nl,.02f),.24f),scale);
+            give += base*rim*.25f*saturate(dot(n,l)+.6f)*coat*(1.f-scale);
+        }
+        // Bare skin: a nose or a lip, the wetter the broader.
+        shine += (1.f-coat)*(.028f+.972f*pow(1.f-saturate(dot(v,h)),5.f))*lobe(saturate(dot(m,h)),nv,max(nl,.02f),.5f-.07f*float(level))*saturate(nl);
+        all += a.light*(give+shine)/float(looks);
+    }
+    return all;
+}
+#endif
+
 #if ASHEN_LIFE == 4
 // Cloth: threads that cross, and a fuzz that catches light at the edge. finish.xy is millimetres.
 inline float3 living(CoreVaryings in, float3 n, float3 v, float3 p, thread float3 &base, float3 fill, float emitter, constant CoreView &view
@@ -3682,6 +3778,10 @@ fragment CoreSurfaceResult coreSurface(CoreVaryings in [[stage_in]],
 #if ASHEN_GROW && (ASHEN_VEILED || ASHEN_SHINING)
     if (in.finish.z < .19f && cutLeaf(in.finish,fwidth(in.finish.xy)) <= 0.f) discard_fragment();
 #endif
+#if ASHEN_LIFE == 5
+    // A strand takes the light and the shadow of the skin it grows from, and carries its own way in rest.
+    if (in.finish.z < -18.5f) { const float3 way = in.normal; in.normal = in.rest; in.rest = way; }
+#endif
     float4 lightClip = in.lightClip;
     const float side = float(shadow.get_width()), whole = 2.f/length(float3(view.sunMatrix[0].x,view.sunMatrix[1].x,view.sunMatrix[2].x));
     const float deep = 2.f/length(float3(view.sunMatrix[0].z,view.sunMatrix[1].z,view.sunMatrix[2].z)); // metres from front to back
@@ -4219,12 +4319,18 @@ fragment CoreSurfaceResult coreSurface(CoreVaryings in [[stage_in]],
         if (ASHEN_DAY) soft = saturate(mirrored)*(1.f-metalness)*mix(1.f,saturate(2.f*abs(dot(n,v))),roughness);
         if (!ASHEN_DAY || metalness>0.f) radiance += (mirrored-soft)*coreAround(reflect(-v,n),roughness,view)*crease;
     }
-    if (figure) {
+    if (figure && !(ASHEN_LIFE==5 && in.finish.z < -12.5f)) {
         radiance = figureSurface(base,in.finish,n,v,light,lit,emitter.energy,
                                  fill,spread);
     }
+#if ASHEN_LIFE == 5
+    // An eye among the fur is wet: it shows the sky and the sun on its dome.
+    if (!unlit && in.finish.z > -12.5f && int(round(-in.finish.z)) == 4)
+        radiance += (.04f+.96f*pow(1.f-saturate(dot(n,v)),5.f))*coreAround(reflect(-v,n),.02f,view)+
+                    lit*emitter.energy*.6f*smoothstep(.9985f,.9996f,dot(n,normalize(v+light)));
+#endif
 #if ASHEN_LIFE
-    if (!unlit) {
+    if (!unlit && !(ASHEN_LIFE==5 && in.finish.z > -12.5f)) {
         radiance = living(in,n,v,ground,base,fill,lit,view
 #if ASHEN_RT
                           ,sceneAS,mesh,shadow

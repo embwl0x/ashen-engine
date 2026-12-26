@@ -33,12 +33,13 @@ def scatter(mesh, count, rng, pick=None):
     t = t[k]; return p[t[:, 0]]+u*(p[t[:, 1]]-p[t[:, 0]])+v*(p[t[:, 2]]-p[t[:, 0]]), norm(n[t[:,0]]*(1-u-v)+u*n[t[:,1]]+v*n[t[:,2]])
 
 
-def ribbons(path, width, color, *, taper=(.75, 1, .9, .2), scale=.01, finish=-11):
-    """Strands as ribbons. Rays meet them flat and the camera sees them turned to face it."""
+def ribbons(path, width, color, *, taper=(.75, 1, .9, .2), scale=.01, finish=-11, flat=None):
+    """Strands as ribbons. Rays meet them flat and the camera sees them turned to face it.
+    Give `flat` the normals under broad pieces and they lie on that surface instead."""
     path = np.asarray(path, "f4"); n, K = path.shape[:2]; u = np.linspace(0, 1, K); T = norm(np.gradient(path, axis=1)).astype("f4")
-    pick = np.where(np.abs(T[..., 2:]) < .95, np.array([0, 0, 1.], "f4"), np.array([0, 1., 0], "f4")); side = norm(np.cross(T, pick)).astype("f4")
+    pick = np.where(np.abs(T[..., 2:]) < .95, np.array([0, 0, 1.], "f4"), np.array([0, 1., 0], "f4")); side = norm(np.cross(T, pick if flat is None else flat[:, None])).astype("f4")
     h = (np.broadcast_to(width, n)[:, None]*np.interp(u, np.linspace(0, 1, len(taper)), taper)[None]*.5).astype("f4"); s = np.zeros((n, K, 2, 6), "f4")
-    color = np.asarray(color, "f4"); s[..., :3] = color[:, None, None] if color.ndim == 2 else color[:, :, None]; s[..., 3] = u[None, :, None]; s[..., 4] = np.stack((h, -h), -1)*scale; s[..., 5] = finish
+    color = np.asarray(color, "f4"); s[..., :3] = color[:, None, None] if color.ndim == 2 else color[:, :, None]; s[..., 3] = u[None, :, None]; s[..., 4] = 0 if flat is not None else np.stack((h, -h), -1)*scale; s[..., 5] = finish
     p = np.stack((path+side*h[..., None], path-side*h[..., None]), 2)*scale; i = (np.arange(n*K).reshape(n, K)*2).astype("u4"); a, b = i[:, :-1].ravel(), i[:, 1:].ravel()
     out = Figure(p.reshape(-1, 3), np.repeat(T.reshape(-1, 3), 2, 0), s.reshape(-1, 6), np.stack((a, a+1, b, b, a+1, b+1), 1).ravel()); out.alive = 11; return out
 
@@ -48,7 +49,8 @@ def shades(color, n, rng, spread=.16, light=.06):
     c = np.asarray(color, float)*np.exp(rng.normal(0, spread, (n, 1))+rng.normal(0, .04, (n, 3))); c[rng.random(n) < light] *= 1.7; return np.clip(c, 0, .9)
 
 
-COATS = dict(fur=dict(grow="fur",on="hide",length=2), feathers=dict(grow="fur",on="wing",length=6,vane=1.2,width=.08))
+COATS = dict(fur=dict(grow="fur",on="hide",length=2), feathers=dict(grow="fur",on="wing",length=6,vane=1.2,width=.08),
+             scales=dict(grow="fur",on="hide",length=1,vane=.9,fringe=0,tuft=0))
 
 
 def fur(clay, mesh, part, color=None, *, length=2., lie=(0, 1, -.35), count=None, width=.02, vane=0., spread=.35, curl=0., bare=None, seed=11):
@@ -77,6 +79,95 @@ def fur(clay, mesh, part, color=None, *, length=2., lie=(0, 1, -.35), count=None
         ink = ink[:,None]*(.79+.48*(a[:,:,0]==0)+.21*a[:,:,0]+rng.normal(0,.07,(count,len(a[0]),1)))
         path,ink = path.reshape(-1,K,3),ink.reshape(-1,3)
     return ribbons(path,width*rng.uniform(.8,1.2,len(path)),ink[:,None]*(.62+.5*u),taper=(1,.9,.6,.12))
+
+
+def dappled(p, size, share, seed=1):
+    """1 on soft round spots about `size` across that cover near `share` of a surface."""
+    q = p/size; low = np.floor(q-.5).astype("i8"); out = np.zeros(len(p))
+    for i in range(8):
+        c = low+[i & 1, i >> 1 & 1, i >> 2]; h = (c*[73856093, 19349663, 83492791]).sum(1)+seed*2654435761
+        dice = np.stack([((h*k) >> 17 & 1023)/1023 for k in (2246822519, 3266489917, 668265263, 374761393)], 1)
+        out = np.maximum(out, (dice[:, 3] < min(1., 1.8*share))*smooth_(.56, .34, np.linalg.norm(q-c-.5-(dice[:, :3]-.5)*.7, axis=1)))
+    return out
+
+
+def painted(color, marks, p, no, on):
+    """Lay the marks of a coat over its colours in turn. A mark is a color and the places it keeps: `on` the parts
+    named, `near` [x,y,z,radius], on skin that `face`s a way, `below` a height, in `spots` or `stripes` so many cm
+    wide. Places given together must all hold. `share` of them is covered and `soft` blurs their edges."""
+    for k, m in enumerate(marks):
+        soft = m.get("soft", .5); w = np.ones(len(p))*m.get("cover", 1)
+        if "on" in m: w *= smooth_(.5-.45*soft-.02, .5+.45*soft+.02, on[:, k])
+        if "near" in m: *at, r = m["near"]; w *= smooth_(r*(1+soft), r*(1-.6*soft), np.linalg.norm(p-at, axis=1))
+        if "face" in m: w *= smooth_(.45-.6*soft-.05, .45+.3*soft+.05, no @ norm(np.asarray(m["face"], float)))
+        if "below" in m: z = m["below"]; w *= smooth_(z*(1+.3*soft)+.002, z*(1-.3*soft)-.002, p[:, 2])
+        if "spots" in m: size = m["spots"]/100; w *= dappled(p+.22*size*np.sin(p[:, [1, 2, 0]]*9/size), size, m.get("share", .4), k+1)
+        if "stripes" in m:
+            size = m["stripes"]/100; along = p @ norm(np.asarray(m.get("along", (0, 1, 0)), float))
+            wave = np.cos(6.283*along/size+2.1*np.sin(p @ [2.3, 4.1, 6.7]/size)+1.1*np.sin(p @ [7.9, -3.1, 2.2]/size))
+            edge = np.cos(np.pi*m.get("share", .4)); w *= smooth_(edge-.5*soft-.02, edge+.5*soft+.02, wave)
+        color = color+(np.asarray(m["color"], float)-color)*w[:, None]
+    return color
+
+
+def pelt(p, no, tri, field, rows, px, seed=11):
+    """Grow what shows of a coat: strands, or broad pieces lying on the skin. `field` says for every skin vertex how
+    long, which way, how broad, curled, spread and tufted the coat is, its colours at root and tip, and whose it is.
+    `px` is what one dot of the picture covers. Each strand carries the vertex it is rooted in."""
+    L, d, broad, curl, spread, tuft, ink, tip, own = field
+    rng = np.random.default_rng(seed); a, b, c = (p[tri[:, k]] for k in range(3)); area = np.linalg.norm(np.cross(b-a, c-a), axis=1)/2
+    Lt, bt, whose = L[tri].mean(1), broad[tri].mean(1), own[tri[:, 0]]
+    flat = bt >= .3; shows = Lt > np.where(flat, .002, .0035)
+    fine = float(np.clip(1.4*px, .0004, .0018))
+    groups = [(shows & (whose == k), count, width) for k, (count, width) in rows.items() if count]
+    rest = shows & ~np.isin(whose, [k for k, (count, _) in rows.items() if count])
+    widths = np.array([rows.get(k, (0, 0))[1] or 0 for k in range(int(own.max())+1)])
+    groups += [(rest & ~flat, None, None), (rest & flat, None, None)]
+    for pick, count, width in groups:
+        ids = np.flatnonzero(pick)
+        if not len(ids): continue
+        broad_ = flat[ids].mean() > .5
+        if broad_:
+            wide = bt[ids]*Lt[ids]; weight = area[ids]/(Lt[ids]*wide); n = int(count or min(2.4*weight.sum(), 40000))
+        else:
+            weight = area[ids]/np.maximum(Lt[ids], .01)
+            n = int(count or min(.9*weight.sum()/fine, 70000))
+        n = max(n, 1); total = np.cumsum(weight)
+        k = ids[np.searchsorted(total, rng.random(n)*total[-1]).clip(max=len(ids)-1)]
+        u_, v_ = rng.random((2, n)); over = u_+v_ > 1; u_[over], v_[over] = 1-u_[over], 1-v_[over]
+        w3 = np.stack((1-u_-v_, u_, v_), 1); corner = tri[k]; root = corner[np.arange(n), w3.argmax(1)]
+        at = lambda x: (x[corner]*(w3 if x.ndim == 1 else w3[..., None])).sum(1)
+        r, nr, way, long = at(p), norm(at(no)), norm(at(d)), at(L)*rng.uniform(.75, 1.2, n)
+        way = norm(way+rng.normal(0, 1, (n, 3))*(at(spread)*(.3 if broad_ else .5))[:, None])
+        if not count: way = norm(way-nr*np.minimum(0, (way*nr).sum(1))[:, None])
+        most = float(long.max()); K = 4 if broad_ or most <= .06 else 7; u = np.linspace(0, 1, K)
+        lift = (.2 if broad_ else .24+.5*at(spread))[..., None] if not broad_ else np.full((n, 1), .2)
+        if broad_: r = r+nr*(.0006+.04*long)[:, None]
+        path = r[:, None]+long[:, None, None]*(way[:, None]*(.92*u+.08*u*u)[None, :, None]+nr[:, None]*(lift*(u-.62*u*u)[None])[:, :, None])
+        fall = np.clip(long/.1, .05, .7)*(0 if broad_ else 1)
+        path[..., 2] -= (long*fall)[:, None]*(u*u)*.6
+        kink = at(curl)
+        if kink.any() and not broad_:
+            side = np.cross(way, nr); turn = 6.283*u[None]*kink[:, None]+rng.uniform(0, 6.283, (n, 1))
+            path = path+(side[:, None]*np.sin(turn)[..., None]+nr[:, None]*np.cos(turn)[..., None])*(u[None, :]*long[:, None]*.12*np.minimum(1, kink)[:, None])[..., None]
+        if not broad_:
+            guides = rng.choice(n, max(1, n//14), replace=False); g = guides[cKDTree(r[guides]).query(r)[1]]
+            path = path+(path[g]-path)*(at(tuft)[:, None]*u*u)[..., None]
+        short = long < .05
+        under = np.minimum(0, ((path-r[:, None])*nr[:, None]).sum(2)-.0004*u)*short[:, None]
+        path = path-under[..., None]*nr[:, None]
+        path[..., 2] = np.maximum(path[..., 2], .002)
+        dice = np.exp(rng.normal(0, .12, (n, 1, 1)))
+        colour = np.clip((at(ink)[:, None]*.8+(at(tip)-at(ink)*.8)[:, None]*(u**1.3)[None, :, None])*dice, 0, .95)
+        if broad_:
+            wide = at(broad)*long
+            out = ribbons(path, wide*rng.uniform(.85, 1.15, n), colour, taper=(.55, 1, .85, .25), scale=1, finish=-19, flat=nr)
+        else:
+            auto = np.clip(.9*weight.sum()/n, .0003, .0028) if not count else fine
+            thick = np.where(widths[own[root]] > 0, widths[own[root]], auto)
+            out = ribbons(path, thick*rng.uniform(.8, 1.25, n), colour, taper=(1, .9, .6, .08), scale=1, finish=-19)
+        out.surface[:, 3] = np.repeat(root, 2*K)
+        yield out, np.repeat(root, 2*K)
 
 
 # Where the hair begins, as a height above the pupils for every direction from the face (0) round to the nape (180).
