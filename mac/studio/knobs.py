@@ -52,8 +52,9 @@ def found(pictures, views, face, inside, tell=lambda *a: None, most=3):
     span = lambda x: np.min([passed(s, O, W) for s in shapes(x)], 0)
     def fit(x, alone=False):
         n = (len(x)-HEAD)//KNOB; a = np.r_[lo, [*(mid+[-25, -8, 0]), np.log(.18*wide), -.2]*n]; b = np.r_[hi, [*(mid+[25, 35, 32]), np.log(.53*wide), .2]*n]
-        r = least_squares(lambda x: weigh(np.tanh(span(x)/SOFT)-want, alone), np.clip(x, a+1e-3, b-1e-3), bounds=(a, b), loss="soft_l1", f_scale=.3, x_scale=np.r_[1, 1, 1, .1, .1, .1, .1, [1, 1, 1, .1, .2]*n], diff_step=1e-4, max_nfev=40); return r.x, r.cost
-    weigh = lambda e, alone: np.where(e < 0, 4*e, .5*e) if alone else e      # a head by itself stays inside every outline, and what stands on it may stick out
+        r = least_squares(lambda x: weigh(np.tanh(span(x)/SOFT)-want, alone or tight(x)), np.clip(x, a+1e-3, b-1e-3), bounds=(a, b), loss="soft_l1", f_scale=.3, x_scale=np.r_[1, 1, 1, .1, .1, .1, .1, [1, 1, 1, .1, .2]*n], diff_step=1e-4, max_nfev=40); return r.x, r.cost
+    weigh = lambda e, alone: np.where(e < 0, 4*e, .5*e) if alone is True else np.where(alone & (e < 0), 4*e, e)      # a head by itself stays inside every outline, and what stands on it may stick out
+    tight = lambda x: passed(shapes(x)[0], O, W) < span(x)+1e-6      # and it is no wider for what stands on it
     x = fit(x, True)[0]; cost = first = .5*(2*.3**2*(np.sqrt(1+((np.tanh(span(x)/SOFT)-want)/.3)**2)-1)).sum(); tell("the head", x[:3].round(1), np.exp(x[3:6]).round(1)); p = inside[inside[:, 2] > low]
     for _ in range(most):                                              # one more, where most is left that the others do not explain
         far = np.min([outside(s, p) for s in shapes(x)], 0); left = p[far > .6]
@@ -74,4 +75,5 @@ def freed(field, some, face, pictures, views, slack=.5):
         i = np.flatnonzero((np.abs(F.ravel()) < 9) & (grid.at[:, 2] > face[:, 2].mean())); p = grid.at[i]
         if not len(i): continue
         h, k = outside(head, p)-slack, np.min([outside(b, p) for b in knobs], 0); r = 1.2; t = np.clip(.5+.5*(h-k)/r, 0, 1); both = h+(k-h)*t-r*t*(1-t)*.5      # hair runs into a knob, it does not end at one
+        other = grid.sample(F, p*[-1, 1, 1]+[2*head[0], 0, 0])-.3; both = np.maximum(both, np.where(k > .3, other, both))      # below a knob loose ends hang before the head, and its other half says how wide it is there
         near = 1-smooth(5, 9, k); much = smooth(4, 7, cKDTree(face).query(p)[0])*smooth(face[:, 2].mean(), face[:, 2].mean()+4, p[:, 2]); f = F.ravel()[i]; bare = np.sort(np.stack([past(k, p) for k in close]), 0)[-2]-.15; bare = np.where(bare > -.5, np.minimum(bare, 3), -9); bare = f+smooth(brow-2, brow+1, p[:, 2])*np.maximum(bare-f, 0); new = np.maximum(f, both); new = np.where(k < 1, np.minimum(new, np.maximum(k, -3)+.2), new); add = np.zeros(F.size, "f4"); new = f+near*(new-f); add[i] = much*(np.maximum(new, np.where(k < 1, new, bare))-f); F += gaussian_filter(add.reshape(F.shape), .25/grid.h)

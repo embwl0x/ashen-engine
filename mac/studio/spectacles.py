@@ -34,7 +34,7 @@ class Spectacles:
     """What was found: the inner and the outer line of a rim, and how each picture holds them."""
 
     def __init__(self, eye):
-        self.eye = np.asarray(eye, float); k = self.k = eye[0]/3.5; self.at = np.array([1.1*eye[0], eye[1]-1.4*k, eye[2]-.6*k]); self.bend = np.array([.15, 0, 0.]); self.inner = k/(np.abs(np.cos(T)/2.8)**2.6+np.abs(np.sin(T)/2.1)**2.6)**(1/2.6); self.outer = None; self.held = {}
+        self.eye = np.asarray(eye, float); k = self.k = eye[0]/3.5; self.at = np.array([1.1*eye[0], eye[1]-1.4*k, eye[2]-.6*k]); self.bend = np.array([.2, 0, 0.]); self.inner = k/(np.abs(np.cos(T)/2.8)**2.6+np.abs(np.sin(T)/2.1)**2.6)**(1/2.6); self.outer = None; self.held = {}
 
     def ring(self, r, bend=None, at=None):
         b, at = self.bend if bend is None else bend, self.at if at is None else at; x, z = r*np.cos(T), r*np.sin(T); return at+np.stack((x, b[0]*x+b[1]*z+b[2]*x*x, z), 1)
@@ -58,7 +58,7 @@ def fit(eye, views, pictures, names, tell=lambda *_: None):
             for f in (1, -1):
                 if seen(L[key], f): out.append(1-L[key].says(g.hold(one*[f, 1, 1], held[i]), blur))
         return out
-    def cost(p, blur): return np.concatenate((*off(p, blur), 4*p[:3]*[1, .3, .8], 4*p[3:6]*[3, 3, 30], 4.5*p[6:M]*STIFF, (p[M:].reshape(n, 6)*[60, 60, 60, 30, 30, 30]).ravel()))
+    def cost(p, blur): return np.concatenate((*off(p, blur), 4*p[:3]*[1, .3, .8], 4*p[3:6]*[60, 3, 30], 4.5*p[6:M]*STIFF, (p[M:].reshape(n, 6)*[60, 60, 60, 30, 30, 30]).ravel()))
     p = np.zeros(M+6*n); scale = np.r_[.2, .2, .2, .1, .1, .02, np.full(W, .1), np.tile([.02]*3+[.05]*3, n)]
     for blur in blurs: p = least_squares(cost, p, args=(blur,), max_nfev=25, x_scale=scale).x
     g.at, g.bend, g.inner, held = parts(p); g.held = dict(zip(keys, held)); good = [1-o.mean() for o in off(p, .1)]; g.sure = float(np.median(good)); tell("glasses", round(g.sure, 2), [round(v, 2) for v in good], g.at.round(2), g.bend.round(3))
@@ -92,15 +92,17 @@ def fit(eye, views, pictures, names, tell=lambda *_: None):
     # and the piece between them, as far out as the front shows it
     ahead = [key for key in keys if abs(L[key].side) < 32] or keys; h = np.linspace(-.7, .7, 9)*g.high; reach = np.linspace(0, 1.5, 46)*k
     says = [np.mean([fine[key].says(g.hold((g.bar[0]+np.stack((0*h+x, 0*h, h), 1))*[f, 1, 1], g.held[key]), .05, False).mean() for key in ahead for f in (1, -1)]) for x in reach]
-    g.out = float(reach[int(np.argmax(np.array(says)*(reach > .25*k)))]); tell("hinge", round(g.out, 2), round(max(says), 2)); g.bridge = across(L, g, keys, fine); tell("bridge", g.bridge.round(2))
+    g.out = float(reach[int(np.argmax(np.array(says)*(reach > .25*k)))]); tell("hinge", round(g.out, 2), round(max(says), 2)); g.bridge = across(L, g, keys, fine, pictures); tell("bridge", g.bridge.round(2))
     return g
 
 
-def across(L, g, keys, fine):
-    """The bridge: where between the rims the front shows a line along its top and one along its foot."""
+def across(L, g, keys, fine, pictures):
+    """The bridge: where between the rims the front shows a line along its top and one along its foot, and between them the tone of a rim, not of the shadow it throws."""
     k = g.k; outer = g.ring(g.outer); half = np.abs(outer[:, 0]).min(); x = np.linspace(-.8, .8, 15)[:, None]*max(half, .3*k); y = outer[np.argmin(outer[:, 0]), 1]; ahead = [n for n in keys if abs(L[n].side) < 32] or keys
     z = np.arange(g.eye[2]-1.1*k, g.eye[2]+1.1*k, .05*k); line = lambda v: np.mean([fine[n].says(g.hold(np.c_[x, 0*x+y, 0*x+v], g.held[n]), .05, False).mean() for n in ahead]); s = np.array([line(v) for v in z]); d = np.arange(5, 16)
-    best = max(((s[i]+s[i+j], i, j) for j in d for i in range(len(z)-j)), default=(0, len(z)//2, 8)); low, high = z[best[1]], z[best[1]+best[2]]; return np.array([(low+high)/2, (high-low)/2])
+    def tone(n, p): u = pictures[n].on(L[n].view(g.hold(p, g.held[n]))); return map_coordinates(pictures[n].rgb.mean(2), [u[:, 1]-.5, u[:, 0]-.5], order=1, mode="nearest")
+    own = {n: np.median(np.concatenate([tone(n, g.ring((g.inner+g.outer)/2)*[f, 1, 1]) for f in (1, -1)])) for n in ahead}; off = np.array([np.mean([abs(np.median(tone(n, np.c_[x, 0*x+y, 0*x+v]))-own[n]) for n in ahead]) for v in z])
+    best = max(((s[i]+s[i+j]-4*off[i+1:i+j].mean(), i, j) for j in d for i in range(len(z)-j)), default=(0, len(z)//2, 8)); low, high = z[best[1]], z[best[1]+best[2]]; return np.array([(low+high)/2, (high-low)/2])
 
 
 def worn(g, field):
@@ -116,8 +118,12 @@ def worn(g, field):
         v = np.cross(q[f[:, 1]]-q[f[:, 0]], q[f[:, 2]]-q[f[:, 0]]); wrong = np.einsum("ij,ij->i", v, w[f[:, 0]]) < 0; f[wrong] = f[wrong][:, ::-1]; return q, w, f
     inner, outer = g.ring(g.inner), g.ring(g.outer); mid, half = (inner+outer)/2, np.linalg.norm(outer-inner, axis=1)/2; up = (outer-inner)/np.maximum(2*half[:, None], 1e-6); along = np.roll(mid, -1, 0)-np.roll(mid, 1, 0); out = np.cross(along, up); out /= np.linalg.norm(out, axis=1, keepdims=True); out *= np.sign(out[:, 1:2]); mid = mid+out*deep*.6
     parts["rim"] = tube(mid, up, out, half, deep, True)
-    z, h = g.bridge; m = mid[(np.abs(mid[:, 2]-z) < 1.2*h) & (mid[:, 0] < g.at[0])]; m = m if len(m) else mid[[np.argmin(mid[:, 0])]]; end = m.mean(0)+[.1*k, 0, 0]; x = np.linspace(0, 1, 13)[:, None]; path = np.c_[end[0]*x, end[1]-.12*k*(1-x*x), z+.1*k*(1-x*x)+0*x]; way = np.gradient(path, axis=0); way /= np.linalg.norm(way, axis=1, keepdims=True); o = np.tile([0., 1, 0], (13, 1)); o -= way*(o*way).sum(1, keepdims=True); parts["bridge"] = tube(path, np.cross(way, o), o, h, deep*.8)
-    corner = g.bar[0]+[g.out, 0, 0]; from_ = mid[np.argmin(np.linalg.norm((mid-corner)*[.3, 0, 1], axis=1)+9*(mid[:, 0] < g.at[0]))]; end = corner+[-.12*k, 0, 0]; x = np.linspace(0, 1, 9)[:, None]; path = from_+(end-from_)*x+[0, .12*k, 0]*x*x; way = np.gradient(path, axis=0); way /= np.linalg.norm(way, axis=1, keepdims=True); o = np.tile([0., 1, 0], (9, 1)); o -= way*(o*way).sum(1, keepdims=True); parts["hinge"] = tube(path, np.cross(way, o), o, (1.12+1.5*(1-x[:, 0])**2)*g.high, deep*1.1)      # the rim widens into it
+    z, h = g.bridge; m = mid[(np.abs(mid[:, 2]-z) < 1.2*h) & (mid[:, 0] < g.at[0])]; m = m if len(m) else mid[[np.argmin(mid[:, 0])]]; end = m.mean(0)+[.1*k, 0, 0]; x = np.linspace(0, 1, 13)[:, None]; path = np.c_[end[0]*x, end[1]+0*x, z+.1*k*(1-x*x)+0*x]; 
+    for _ in range(12): path[:, 1] -= np.clip(deep+.04*k-field(path), 0, .2*k).max()*(1-x[:, 0]**4)
+    way = np.gradient(path, axis=0); way /= np.linalg.norm(way, axis=1, keepdims=True); o = np.tile([0., 1, 0], (13, 1)); o -= way*(o*way).sum(1, keepdims=True); parts["bridge"] = tube(path, np.cross(way, o), o, h, deep*.8)
+    corner = g.bar[0]+[g.out, 0, 0]; from_ = mid[np.argmin(np.linalg.norm((mid-corner)*[.3, 0, 1], axis=1)+9*(mid[:, 0] < g.at[0]))]; end = corner+[-.12*k, 0, 0]; x = np.linspace(0, 1, 13)[:, None]; path = from_+(end-from_)*x+[0, .12*k, 0]*x*x      # the rim widens into it: its top runs on from the rim's own, its foot curves down into the rim
+    edge = g.ring(g.outer)[:STEPS//4+1]; over = edge[np.argsort(edge[:, 0])]; line = end[2]+1.15*g.high; top = np.minimum(line+.5*(1-x[:, 0])*g.high, np.maximum(line, np.interp(path[:, 0], over[:, 0], over[:, 2])-.02*k)); foot = end[2]-(1.15+1.6*(1-x[:, 0])**2)*g.high; path[:, 2] = (top+foot)/2
+    way = np.gradient(path*[1, 1, 0], axis=0); way /= np.linalg.norm(way, axis=1, keepdims=True); o = np.tile([0., 1, 0], (13, 1)); o -= way*(o*way).sum(1, keepdims=True); parts["hinge"] = tube(path, np.tile([0., 0, 1], (13, 1)), o, (top-foot)/2, deep*1.1)
     line = np.linspace(0, 1, 48)[:, None]; bar = g.bar[0]+(g.bar[-1]-g.bar[0])*line+[g.out-.1*k, 0, 0]; back = np.array([0, 3.0, -2.6])*k; t = np.linspace(0, 1, 14)[1:, None]; hook = bar[-1]+back*np.c_[0*t, 1.25*t-.25*t*t, t*t]; path = np.r_[bar, hook]; high = np.r_[np.linspace(g.high, .72*g.high, len(bar)), np.linspace(.72, .55, len(hook))*g.high]
     def laid(s):
         """The arm on one side: it lies against the head and not in it, and behind the ear it goes in to the head."""
@@ -130,19 +136,19 @@ def worn(g, field):
 
 
 def drawn(g, view, q, name):
-    """Where a picture shows its glasses: the frame to be painted over, and the glass, through which it tells little of the face from the side."""
+    """Where a picture shows its glasses: the frame to be painted over, the glass, through which it tells little of the face from the side, and the end behind an ear."""
     from PIL import Image, ImageDraw
-    big = np.exp(view.v[3]); how = g.held.get(name, np.zeros(6)); hole, glass = Image.new("L", (q.wide, q.tall)), Image.new("L", (q.wide, q.tall)); D, G = ImageDraw.Draw(hole), ImageDraw.Draw(glass); side = view.turn[1][0]; flat = abs(np.degrees(np.arctan2(*view.turn[1][:2]))); k = g.k; px = lambda p, f: [tuple(u) for u in q.on(view(g.hold(p*[f, 1, 1], how)))]
+    big = np.exp(view.v[3]); how = g.held.get(name, np.zeros(6)); hole, glass, hook = (Image.new("L", (q.wide, q.tall)) for _ in range(3)); D, G, H = (ImageDraw.Draw(a) for a in (hole, glass, hook)); side = view.turn[1][0]; flat = abs(np.degrees(np.arctan2(*view.turn[1][:2]))); k = g.k; px = lambda p, f: [tuple(u) for u in q.on(view(g.hold(p*[f, 1, 1], how)))]
     bar = lambda p, high, f, extra: D.polygon(px(p+np.c_[0*high, 0*high, high+extra], f)+px(p-np.c_[0*high, 0*high, high+extra], f)[::-1], fill=255)
     for f in (1, -1):
         near = f*side <= 0 or flat < 40
         if not near and flat > 75: continue
         outer, inner = g.ring(g.outer+.12*k), g.ring(g.inner-.1*k); back = np.array([0, .4*k*(flat > 25), 0]); n = STEPS
         for i in range(n): j = (i+1) % n; D.polygon(px(np.array([inner[i], inner[j], outer[j]+back, outer[i]+back]), f), fill=255); D.polygon(px(np.array([inner[i]+back, inner[j]+back, outer[j], outer[i]]), f), fill=255)
-        if near: G.polygon(px(outer, f), fill=255); some = g.path[f][:48]; bar(some, g.tall[:48], f, (.12 if flat < 60 else .3)*k)
+        if near: G.polygon(px(outer, f), fill=255); some = g.path[f][:48]; bar(some, g.tall[:48], f, (.12 if flat < 60 else .3)*k); H.line(px(g.path[f][46:], f), fill=255, width=max(1, int(1.5*k*big)), joint="curve")
         x = np.linspace(-.1, 1, 5)[:, None]; a, b = g.ring(g.outer)[np.argmin(np.abs(g.ring(g.outer)[:, 2]-g.bar[0][2])+9*(np.cos(T) < 0))], g.bar[0]+[g.out+.12*k, 0, 0]; bar(a+(b-a)*x, np.full(5, 1.2*g.high), f, .12*k)
     if flat < 80: x = np.linspace(-1, 1, 9)[:, None]; e = np.abs(g.ring(g.outer)[:, 0]).min()+.1*k; bar(np.c_[e*x, 0*x+g.ring(g.outer)[np.argmin(g.ring(g.outer)[:, 0]), 1], g.bridge[0]+.1*k*(1-x*x)], np.full(9, g.bridge[1]), 1, .13*k)
-    return np.asarray(hole) > 0, np.asarray(glass) > 0
+    return np.asarray(hole) > 0, np.asarray(glass) > 0, np.asarray(hook) > 0
 
 
 def coloured(g, parts, views, pictures):

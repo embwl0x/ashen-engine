@@ -41,6 +41,37 @@ def bare(face, shape, ears=None, seed=1):
     n = np.zeros_like(out); c = np.cross(out[f[:, 1]]-out[f[:, 0]], out[f[:, 2]]-out[f[:, 0]]); [np.add.at(n, f[:, k], c) for k in range(3)]; return out, unit(n), f, ear
 
 
+def forehead(head, face, pictures, views, tell=lambda *_: None):
+    """How far the forehead lies behind this head's, all the way up, from the line its edge draws in the pictures from beside: smooth skin inside, and air or hair outside.
+    Gives what moves places there. No other picture says this, and a plain person's forehead leans back more than most drawn ones."""
+    p = head[0]; mid = face[:, 0].mean(); on = p[(np.abs(p[:, 0]-mid) < .4) & (p[:, 1] < face[:, 1].mean()+6)]; low, brow = face[EYES][:, 2].mean(), face[BROWS][:, 2].mean(); z = np.arange(brow+.3, brow+7, .05); y = np.array([q[:, 1].min() if len(q := on[np.abs(on[:, 2]-h) < .15]) else np.nan for h in z]); some = []
+    if not np.isfinite(y).all(): return None
+    y = gaussian_filter(y, 2); t = np.arange(-2., 2.001, .02); wide = np.arange(-2.2, 3.4, .02)
+    for k, q in pictures.items():
+        v = views[k]
+        if not q.close or q.tip or q.over or abs(v.eye[0]) < .97: continue
+        P = np.stack(np.broadcast_arrays(mid, y[:, None]+wide, z[:, None]), -1); u = q.on(v(P.reshape(-1, 3))); c = np.stack([map_coordinates(q.rgb[..., a], [u[:, 1]-.5, u[:, 0]-.5], order=1, mode="nearest") for a in range(3)], -1).reshape(*P.shape); g = c @ GREY; fine = np.abs(g-gaussian_filter(g, 6))/np.maximum(g, .03); m = lambda a, b, x: np.stack([x[:, i+10+a:i+10+b].mean(1) for i in range(len(t))], 1)
+        c = gaussian_filter(c, (1.5, 2, 0)); step = np.linalg.norm(m(3, 9, c)-m(-8, -2, c), axis=2); step /= np.quantile(step.max(1), .8); rough = m(8, 32, fine); pay = np.minimum(step, 1)-np.clip(rough/FINE-.5, 0, 2)*.8-.06*np.abs(t)
+        C, back = pay[0].copy(), np.zeros(pay.shape, int); move = np.arange(-2, 3)
+        for i in range(1, len(z)): j = np.clip(np.arange(len(t))[:, None]+move, 0, len(t)-1); s = C[j]-.05*np.abs(move); b = s.argmax(1); back[i] = j[np.arange(len(t)), b]; C = pay[i]+s[np.arange(len(t)), b]
+        # upwards it ends where hair begins
+        total = np.zeros(pay.shape); total[0] = pay[0]
+        for i in range(1, len(z)): total[i] = pay[i]+(total[i-1][np.clip(np.arange(len(t))[:, None]+move, 0, len(t)-1)]-.05*np.abs(move)).max(1)
+        end = int(np.argmax(total.max(1)-.25*np.arange(len(z)))); j = int(total[end].argmax()); line = np.zeros(end+1)
+        for i in range(end, -1, -1): line[i] = t[j]; j = back[i][j]
+        sure = float((total[end].max()/(end+1))); tell("forehead", k[:14], "up to", round(z[end]-brow, 1), "sure", round(sure, 2), line[::max(1, end//6)].round(2))
+        if end > 25 and sure > .2: some.append(gaussian_filter(line, 4))
+    if not some: return None
+    n = int(np.median([len(s) for s in some])); all_ = np.full((len(some), n), np.nan)
+    for a, s in zip(all_, some): a[:min(n, len(s))] = s[:n]
+    line = gaussian_filter(np.nanmean(all_, 0), 6, mode="nearest"); rise = np.clip((line[-1]-line[max(0, n-30)])/(z[n-1]-z[max(0, n-30)]), -.4, .4); top = z[n-1]; h = np.r_[low, z[:n], top+1.5, top+9]; to = np.clip(np.r_[0, line, line[-1]+1.2*rise, 0], -1.5, 1.); tell("forehead", to[[1, n//2, n, -2]].round(2), "up to", round(top-brow, 1))
+    front = face[:, 1].min()
+    def bent(q):
+        """These places with the forehead where it belongs. It fades out round the temples and towards the back."""
+        q = q.copy(); q[:, 1] += np.interp(q[:, 2], h, to)*(1-smooth(4., 8.5, np.abs(q[:, 0]-mid)))*(1-smooth(front+5, front+15, q[:, 1])); return q
+    return bent
+
+
 def listening(head, pictures, views):
     """How far back and up the ears in the pictures lie from those of this head. Where a body is in the picture this Mac says roughly where, and the drawing of the ear itself says it to the millimetre."""
     from . import around as A
@@ -125,16 +156,17 @@ def standing(p, pictures, views):
     out = np.max([said(a, np.stack([far(k) for k in ks])) for a, ks in some.items()], 0); return np.where(out > -90, out, 99.)
 
 
-def under(field, head, cover, face, shape, pictures=None, views=None):
-    """Put this head into a solid: skin where no hair is, and hair on top of it no thicker near its edge than hair is there."""
+def under(field, head, cover, face, shape, pictures=None, views=None, apart=None):
+    """Put this head into a solid: skin where no hair is, and hair on top of it no thicker near its edge than hair is there. `apart` are ears that are things of their own: the head goes on under them."""
     from . import around as A
-    p, n, f, ear = head; tree = cKDTree(p); on = cover > .5; off = ~on & ~ear; edge = np.where(on | ear, cKDTree(p[off]).query(p, workers=-1)[0], -cKDTree(p[on]).query(p, workers=-1)[0]) if on.any() and off.any() else np.where(on, 9., -9.); chin, brow = face[:, 2].min(), face[BROWS][:, 2].max(); ears = p[ear, 1].mean() if ear.any() else face[:, 1].mean()+8; Q, _, w = shape; lugs = cKDTree(p[ear]) if ear.any() else None; known = cKDTree(Q[w > .5]) if (w > .5).any() else None; by = cKDTree(p).query(p, 12, workers=-1)[1]
+    p, n, f, ear = head; tree = cKDTree(p); on = cover > .5; off = ~on & ~ear; edge = np.where(on | ear, cKDTree(p[off]).query(p, workers=-1)[0], -cKDTree(p[on]).query(p, workers=-1)[0]) if on.any() and off.any() else np.where(on, 9., -9.); chin, brow = face[:, 2].min(), face[BROWS][:, 2].max(); ears = p[ear, 1].mean() if ear.any() else face[:, 1].mean()+8; Q, _, w = shape; lugs = cKDTree(p[ear] if apart is None else apart) if ear.any() else None; known = cKDTree(Q[w > .5]) if (w > .5).any() else None; by = cKDTree(p).query(p, 12, workers=-1)[1]
     scalp = (~ear)[by]; scalp = scalp/np.maximum(scalp.sum(1, keepdims=True), 1)
     for _ in range(3): edge = np.where(ear, edge, (edge[by]*scalp).sum(1))
     edge[ear] = -1.      # none on an ear, whatever lies beside it
-    leaves = [Lug(p, f[ear[f].all(1) & ((p[f[:, 0], 0]-face[:, 0].mean())*s > 0)], s, face[:, 0].mean()) for s in (-1, 1)] if ear.any() else []
+    leaves = [Lug(p, f[ear[f].all(1) & ((p[f[:, 0], 0]-face[:, 0].mean())*s > 0)], s, face[:, 0].mean()) for s in (-1, 1)] if ear.any() and apart is None else []
     fold = ~ear & (n[:, 0]*np.sign(p[:, 0]-face[:, 0].mean()) < -.1) & (lugs.query(p)[0] < 2.5) if lugs else np.zeros(len(p), bool)      # skin tucked in behind an ear looks into the head
-    plain = ~ear & ~fold; bone, boned = p[plain], n[plain]; scalp_ = cKDTree(bone)      # hair lies on the head, not on an ear
+    plain = (~ear | (apart is not None)) & ~fold; bone, boned = p[plain], n[plain]; scalp_ = cKDTree(bone)      # hair lies on the head, not on an ear
+    if apart is not None: d, j = scalp_.query(apart, 12); g = 1/(d+.25)**2; stand = (((apart[:, None]-bone[j])*boned[j]).sum(2)*g).sum(1)/g.sum(1)
     lo, hi = np.array([p[:, 0].min(), p[:, 1].min(), chin-1.]), np.array([0, ears+3, brow+11.]); wide = np.abs(p[ear, 0]).max()+1.5 if ear.any() else 10.; mid = face[:, 0].mean(); lo[0], hi[0] = mid-wide, mid+wide; lo[1] = min(face[:, 1].min(), p[p[:, 2] > chin, 1].min())-2.5; box = A.Grid(lo, hi, .12); F0 = field(box.at).reshape(box.n).astype("f4"); new = [(box, F0)]
     lock = locks(face, pictures, views, A.POOL.map) if pictures else None
 
@@ -144,7 +176,8 @@ def under(field, head, cover, face, shape, pictures=None, views=None):
         # and no skin stands far out of the outlines, whatever a fold of it behind an ear makes of the air beside it
         if pictures: k = np.flatnonzero((q[:, 1] < ears+4) & (q[:, 2] > brow-7) & (e > -.3)); S0 = S; S = S.copy(); w = smooth(-7, 1, q[k, 2]-brow)*(1-smooth(face[:, 1].mean()+1, face[:, 1].mean()+7, q[k, 1])); S[k] = np.minimum(S[k], S[k]+w*(np.maximum(standing(q[k], pictures, views), S[k]-1.1-1.4*(1-smooth(-1, 2, q[k, 2]-brow)))-S[k]))
         else: S0 = S
-        thick = np.where(e > 0, .1+1.4*(1-np.exp(-np.maximum(e, 0)/.6))+.6*np.maximum(e, 0), .1+2.*e)*(.8+.2*np.clip((q[:, 2]-(low := face[EYES][:, 2].mean()-1.5))/(brow+4.5-low), 0, 1)); thick = np.minimum(thick, .1+1.3*np.maximum(beside-.35, 0)); leaf = np.min([l(q) for l in leaves], 0) if leaves else np.full(len(q), 9.); t = np.clip(.5+.5*(up-leaf)/.35, 0, 1); skin = up+(leaf-up)*t-.35*t*(1-t); new_ = np.minimum(skin, np.maximum(S, up-thick))
+        thick = np.where(e > 0, .1+1.4*(1-np.exp(-np.maximum(e, 0)/(.6-.35*smooth(2., 4., q[:, 2]-brow))))+.6*np.maximum(e, 0), .1+2.*e)*(.8+.2*np.clip((q[:, 2]-(low := face[EYES][:, 2].mean()-1.5))/(brow+4.5-low), 0, 1)); thick = np.minimum(thick, .1+1.3*np.maximum(beside-.35, 0) if apart is None else np.maximum(stand[lugs.query(q, workers=1)[1]]-.45, .1)+1.3*np.maximum(beside-.1, 0));      # it runs up behind the rim of an ear
+        leaf = np.min([l(q) for l in leaves], 0) if leaves else np.full(len(q), 9.); t = np.clip(.5+.5*(up-leaf)/.35, 0, 1); skin = up+(leaf-up)*t-.35*t*(1-t); new_ = np.minimum(skin, np.maximum(S, up-thick))
         r = smooth(chin-1, chin+2, q[:, 2])*(1-smooth(ears+2.5, ears+5, q[:, 1])*(1-smooth(brow, brow+3, q[:, 2])))*(1-smooth(3., 4.5, d[:, 0]))      # the neck and the nape stay as the outlines have them
         if known is not None: r *= 1-(1-smooth(.4, 2.2, known.query(q, workers=1)[0]))*(1-smooth(brow-.5, brow+1.5, q[:, 2]))*(1-smooth(-.5, .3, e))      # and the face as it is
         add = r*(np.clip(new_, -3, 3)-np.clip(S0, -3, 3))

@@ -71,7 +71,7 @@ def made(pictures, views, skin, normals, corners, ears, tell=lambda *_: None):
     mid = skin[ears, 0].mean(); got = {k: ear(pictures[k], views[k], skin, ears & ((skin[:, 0]-mid)*views[k].eye[0] > 0)) for k in some}; best = max(some, key=lambda k: got[k][3]); tell("ears", {k[:12]: round(got[k][3], 2) for k in some}, best[:12]); p, c, new, sure = got[best]; s = np.sign(views[best].eye[0]); f = leaf_corners()
     if sure < .9: return None                                             # against skin of its own shade an ear shows no edge to go by, and the head's own ear wears the picture better
     a, b = skin[ears & ((skin[:, 0]-mid)*s > 0)], skin[ears & ((skin[:, 0]-mid)*s < 0)]; box = lambda q: .5*(np.quantile(q, .02, 0)+np.quantile(q, .98, 0)); flip = np.array([-1, 1, 1.]); shift = box(b)-box(a)*flip; other = p*flip+shift; moved = new-skin; q = skin*flip+shift*[1, 1, 1]
-    here = np.linalg.norm(moved, axis=1) > 1e-6; far, j = cKDTree(q[here]).query(skin); near = (far < .25) & ((skin[:, 0]-mid)*s < 0); add = np.zeros_like(skin); add[near] = (moved[here]*flip)[j[near]]; new = new+add
+    far, j = cKDTree(q).query(skin, 4); w = 1/(far+.05); add = ((moved*flip)[j]*w[..., None]).sum(1)/w.sum(1)[:, None]; new = new+add*(((skin[:, 0]-mid)*s < 0)*smooth(1.2, .5, far[:, 0]))[:, None]
     out = []
     for places, g in ((p, f if s*1 else f), (other, f[:, ::-1])):
         n = facing(places, g, None)
@@ -83,6 +83,24 @@ def made(pictures, views, skin, normals, corners, ears, tell=lambda *_: None):
         for i, (v, *rest) in enumerate(out):
             s = np.sign(v[:, 0].mean()-mid); far = s*(v[:, 0]-mid); low = far.min(); d = sample(line, views[k](v)); over = np.clip(np.quantile(d, .97), 0, .6*np.ptp(far)); tell("ear stands off", round(float(np.ptp(far)), 2), "too far by", round(float(over), 2))
             v = v.copy(); v[:, 0] = mid+s*(low+(far-low)*(1-over/np.ptp(far))); n = facing(v, rest[1], None); n = n*np.sign((n*rest[0]).sum(1).mean()); out[i] = (v, n, *rest[1:])
-    n = np.zeros_like(new); w = np.cross(new[corners[:, 1]]-new[corners[:, 0]], new[corners[:, 2]]-new[corners[:, 0]])
-    for k in range(3): np.add.at(n, corners[:, k], w)
-    return out, new, np.where((np.linalg.norm(new-skin, axis=1) > 1e-6)[:, None], unit(n), normals)
+    # an ear laid flat has facets both ways up, so which way the skin faces there is told by the places themselves
+    i = np.flatnonzero(np.linalg.norm(new-skin, axis=1) > 1e-3); q = new[cKDTree(new).query(new[i], 40)[1]]; q = q-q.mean(1, keepdims=True); n = np.linalg.eigh(np.einsum("ijk,ijl->ikl", q, q))[1][:, :, 0]; n *= np.where(n[:, :1]*(new[i, :1]-mid) < 0, -1, 1); normals = normals.copy(); normals[i] = n
+    return out, new, normals
+
+
+def painted_out(pictures, views, leaves, fill, pool, room=.3):
+    """Pictures without the ears they show, and without what glasses have behind them, so that none is painted a second time on what lies there."""
+    from PIL import Image, ImageDraw
+    mid = np.mean([l[0][:, 0].mean() for l in leaves]) if leaves else 0
+    def clean(k):
+        q, v = pictures[k], views[k]; s = float(np.exp(v.v[3])); all_ = np.zeros((q.tall, q.wide), bool)
+        for p, n, f, _ in leaves:
+            if (p[:, 0].mean()-mid)*v.eye[0] <= 0 and abs(v.eye[0]) > .3 or v.eye[1] > .2 or q.empty: continue      # the head is before it, or it is seen from behind, and such a picture paints nothing beside an ear
+            hole = Image.new("L", (q.wide, q.tall)); draw = ImageDraw.Draw(hole); u = q.on(v(p))
+            for t in f[::2]: draw.polygon([tuple(u[i]) for i in t], fill=255)
+            hole = np.asarray(hole) > 0
+            all_ |= hole
+        if all_.any(): all_ = beyond(~all_) < room*s
+        if getattr(q, "hook", None) is not None: all_ |= q.hook; q.hook = None
+        if all_.any(): q.rgb = fill(q.rgb.astype(float), all_, ~all_ & (q.mask > .5)).astype("f4")
+    list(pool.map(clean, [k for k in pictures if k in views]))
