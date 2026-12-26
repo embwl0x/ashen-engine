@@ -245,7 +245,7 @@ struct CoreRenderer {
     static constexpr int alive(int kind) { return (kind & (painted - 1))/living; }
     int added = 0;            // what this frame adds to every kind
     int grounded = 0;         // and to the layers of a place, once something is there to throw a shadow or a light on them
-    int adds(int kind, bool reflected) const { return (added | (kind & scenery ? grounded : 0)) & (reflected ? ~(beyond | day) : ~0); }
+    int adds(int kind, bool reflected) const { return (added | (kind & scenery || (daylight && alive(kind)) ? grounded : 0)) & (reflected ? ~(beyond | day) : ~0); }
     int special(const Object &o, const Paint *paint, const Worn *worn = nullptr) const {
         const float tag = o.turn[11];
         return (tagged && tag >= 0 && tag < 64 && tag == std::floor(tag) ? int(tag) : anyTag)
@@ -258,7 +258,7 @@ struct CoreRenderer {
     id<MTLLibrary> compile(int kind = anyTag, bool depthOnly = false) {
         auto options = [MTLCompileOptions new];
         NSMutableDictionary *macros = [@{
-            @"ASHEN_RT": @(flags & Trace || kind & (lamplit | day) ? 1 : 0), @"ASHEN_TRACE": @((flags & Trace) != 0 ? 1 : 0), @"ASHEN_GI": @(flags & Bounce || kind & day ? 1 : 0),
+            @"ASHEN_RT": @(flags & Trace || kind & lamplit ? 1 : 0), @"ASHEN_TRACE": @((flags & Trace) != 0 ? 1 : 0), @"ASHEN_GI": @(flags & Bounce || kind & day ? 1 : 0),
             @"ASHEN_DAY": @(kind & day ? 1 : 0), @"ASHEN_SOLAR": @(kind & solar ? 1 : 0),
             @"ASHEN_LINEAR": @((flags & Linear) != 0 ? 1 : 0), @"ASHEN_PQ": @((flags & PQ) != 0 ? 1 : 0),
             @"ASHEN_FILM": @((flags & Film) != 0 ? 1 : 0)
@@ -854,6 +854,7 @@ struct CoreRenderer {
                 shape.opaque = YES;
                 auto desc = [MTLPrimitiveAccelerationStructureDescriptor descriptor];
                 desc.geometryDescriptors = @[shape];
+                if (daylight && mesh.rest) desc.usage = MTLAccelerationStructureUsagePreferFastBuild;
                 const auto sizes = [device accelerationStructureSizesWithDescriptor:desc];
                 if (end > start && all + sizes.buildScratchBufferSize > most) break;
                 mesh.tree = [device newAccelerationStructureWithSize:sizes.accelerationStructureSize];
@@ -942,6 +943,7 @@ struct CoreRenderer {
         }
         auto desc = [MTLPrimitiveAccelerationStructureDescriptor descriptor];
         desc.geometryDescriptors = list;
+        if (daylight) desc.usage = MTLAccelerationStructureUsagePreferFastBuild;
         auto sizes = [device accelerationStructureSizesWithDescriptor:desc];
         if (!world.tree || world.tree.size < sizes.accelerationStructureSize)
             world.tree = [device newAccelerationStructureWithSize:sizes.accelerationStructureSize];
@@ -982,7 +984,7 @@ struct CoreRenderer {
                 ++repeats;
                 again += (order[i]->corners ?: order[i]->count) / 3;
             }
-        copies = !(flags & Trace) && (repeats >= 128 || again > (metal || coated ? 4 : 1) * width * height);
+        copies = !(flags & Trace) && (repeats >= 128 || (daylight && repeats && met.size()<repeats) || again > (metal || coated ? 4 : 1) * width * height);
         trees = nil;
         recycle(world);
         for (const auto &one : meshes)                 // only what rays can meet now keeps a tree
@@ -1078,7 +1080,7 @@ struct CoreRenderer {
             const bool seen = !(casts[i] & Unseen);
             const bool shines = casts[i] & Shines;
             if (seen) extend(drawn, i, special(pose[i], paint, order[i]->wear ? order[i]->shared().worn : nullptr) + (shines ? shining : 0));
-            if (seen && !shines && glass && casts[i] & Untraced) extend(passing, i, drawn.back().kind);
+            if (seen && !shines && (glass || (daylight && pose[i].smoke)) && casts[i] & Untraced) extend(passing, i, drawn.back().kind);
             const bool clear = glass && !(casts[i] & Untraced) && clears(pose[i].albedo[3]); // rays find its shadow, and what colour it is
             if (casts[i] & Casts && !clear) extend(casting, i, pose[i].finish[2] == -22.f ? anyTag | growth : paint && paint->veil ? anyTag | painted | veil : anyTag);
         }
@@ -1218,7 +1220,9 @@ struct CoreRenderer {
 
     // Lamps make a view too long to pass along as loose bytes.
     Buffer viewed(const float *view) {
-        Buffer made = [device newBufferWithBytes:view length:viewBytes options:MTLResourceStorageModeShared];
+        const float *sky = view + viewBytes/sizeof(float);
+        NSUInteger bytes = viewBytes + (3+3*NSUInteger(sky[0])+2*NSUInteger(sky[1]))*16;
+        Buffer made = [device newBufferWithBytes:view length:bytes options:MTLResourceStorageModeShared];
         check(made, "Could not upload the camera");
         if (view[22*4] == 0) static_cast<float *>(made.contents)[22*4+2] = glowing; // lamps stand in for what glows
         return made;
@@ -1420,7 +1424,7 @@ struct CoreRenderer {
             gather = kernel(@"coreGather");
             daySky = pipeline(@"coreBackground", @"coreSky", colorFormat, samples, anyTag | day);
         }
-        const bool rays = daylight || view[22*4] > 0 || view[21*4+3] > 0 || metal || coated;
+        const bool rays = view[22*4] > 0 || view[21*4+3] > 0 || metal || coated;
         Slot slot(slots);
         ++serial;
         const bool known = std::exchange(posed, false); // until this pose is safely encoded
@@ -1431,7 +1435,7 @@ struct CoreRenderer {
         const bool moved = place(records, order, casts, count, known, closing, closingOrder);
         // What stands in a place darkens the picture round its feet, which only rays can tell. Nothing else asks for them then.
         const bool stands = !casting.empty() && std::any_of(drawn.begin(), drawn.end(), [](const Run &r) { return r.kind & scenery; });
-        const bool trace = (flags & Trace || ((rays || stands) && device.supportsRaytracingFromRender)) && count;
+        const bool trace = (flags & Trace || ((daylight || rays || stands) && device.supportsRaytracingFromRender)) && count;
         const float *fit = view + 23*4;
         // One shadow per exposure, including a locked camera in moving air.
         bool wind = false;
@@ -1447,7 +1451,7 @@ struct CoreRenderer {
         Command cmd = [queue commandBuffer];
         check(cmd, "No Metal command buffer");
         if (moved && count) bendMeshes(cmd);
-        const bool shades = !(flags & Trace) && !rays;
+        const bool shades = !(flags & Trace) && !daylight && !rays;
         const bool other = trace && std::exchange(shaded, shades) != shades;
         aged |= moved || other;
         // The dark under a foot is soft, so where things stood as the shutter opened will do for the whole frame.
@@ -1456,7 +1460,7 @@ struct CoreRenderer {
             aged = false;
         }
         built = trace;
-        grounded = (trace && !(flags & Trace) ? lamplit : 0) | (trace && pictures ? among : 0) | (trace && plants ? foliage : 0) | (trace && glass ? glazed | (passing.empty() ? 0 : beyond) : 0) | (trace && copies ? listed : 0) | (trace && wet && (flags & Trace || sharp || (coated && wet > 1)) ? glossed : 0);
+        grounded = (trace && !(flags & Trace) ? lamplit : 0) | (trace && pictures ? among : 0) | (trace && plants ? foliage : 0) | (trace && glass ? glazed : 0) | (trace && !passing.empty() && (glass || (daylight && (metal || coated))) ? beyond : 0) | (trace && copies ? listed : 0) | (trace && wet && (flags & Trace || sharp || (coated && wet > 1)) ? glossed : 0);
         added = flags & Trace || rays ? grounded : 0;
         if (view[22*4+3] > 0) added |= solar | (daylight ? day : 0);
         objects.lastUse = world.lastUse = serial;
@@ -1564,12 +1568,11 @@ struct CoreRenderer {
             [mask endEncoding];
             result = scaled;
         }
-        float finalView[viewBytes / sizeof(float)];
-        std::memcpy(finalView, view, viewBytes);
+        Buffer grade = viewed(view);
+        float *finalView = static_cast<float *>(grade.contents);
         finalView[17*4] = float(outWidth);
         finalView[17*4+1] = float(outHeight);
         finalView[16*4+3] = view[20*4+2]; // POST runs once at the nominal timestamp.
-        Buffer grade = viewed(finalView);
         if (view[22*4+3] > 0 && flags & Film) {
             // Meter once. All frames on the queue read the same gain, including across a cut.
             if (!meter) {

@@ -501,7 +501,7 @@ class Renderer:
         if not count:
             return np.empty((0, RECORD), "f4"), None, None, False, None, items
         if any(hasattr(item, "records") for item in items):
-            return self._crowd(items, shadows)
+            return self._crowd(items, shadows, getattr(scene,"daylight",0))
         return self._singles(items, shadows)
 
     def _singles(self, items, shadows):
@@ -537,7 +537,7 @@ class Renderer:
         # Hold the objects so their meshes outlive this pose on the GPU.
         return records, handles, casts, len(lit) > 0, sun, [item.mesh for item in items]
 
-    def _crowd(self, items, shadows):
+    def _crowd(self, items, shadows, daylight):
         """Join swarms, which bring their own records, with single objects."""
         blocks, handles, casts, suns, start = [], [], [], [], 0
         while start < len(items):
@@ -547,6 +547,8 @@ class Renderer:
                 blocks.append(item.records)
                 handles.append(np.full(item.count, upload.handle, np.uint64))
                 casts.append(np.full(item.count, _rays(item), np.uint8))
+                if daylight and hasattr(item,"who"):  # the same moving silhouettes in windows and in the street
+                    casts[-1] &= 0xfd
                 casts[-1][getattr(item, "shown", item.count):] |= 4
                 sun = None
                 if shadows and item.casts_shadow and item.count:
@@ -643,6 +645,9 @@ class Renderer:
                 for word in ("air", "clouds", "stars", "daylight"):
                     if hasattr(first, word) and hasattr(last, word):
                         setattr(scene, word, float(between(getattr(first, word), getattr(last, word))))
+                if len(getattr(first,"atmosphere",())) and len(getattr(last,"atmosphere",())):
+                    if np.array_equal(first.atmosphere[0,:2],last.atmosphere[0,:2]):
+                        scene.atmosphere = between(first.atmosphere,last.atmosphere)
                 if lamps[0].size:
                     scene.lamps = blend(*lamps, k)
                 if hasattr(first, "area_position"):
@@ -754,9 +759,16 @@ class Renderer:
         if len(lamps) > 64 or not np.isfinite(lamps).all():
             raise ValueError("Use up to 64 lamps with finite settings")
 
+        sky = getattr(scene,"atmosphere",())
+        if len(sky):
+            bodies,layers = sky[0,:2]
+            if min(bodies,layers)<0 or len(sky)!=3+3*int(bodies)+2*int(layers):
+                raise ValueError("Sky counts disagree with the rows. Use s.light(bodies=..., layers=...)")
+
         def view(matrix, position, mirror_mode):
             # Layout matches CoreView in Core.metal, with column-major matrices.
-            values = np.zeros((285, 4), "f4")
+            values = np.zeros((285+max(3,len(sky)),4),"f4")
+            if len(sky): values[285:] = sky
             values[22, :2] = len(lamps), getattr(scene, "air", 0)
             values[22,3] = getattr(scene,"daylight",0)
             if values[22,3]:

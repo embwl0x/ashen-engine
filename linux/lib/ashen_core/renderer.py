@@ -56,7 +56,7 @@ AT.origin = AT.shades + 1
 AT.camera, AT.inverse, AT.eye, AT.area, AT.ends = (AT.origin + k for k in (1, 5, 9, 10, 11))
 AT.near_shade = AT.ends + 2 * LAMPS
 AT.sun = AT.near_shade + LAMPS + 1
-VIEW_VECTORS = AT.sun + 2
+VIEW_VECTORS = AT.sun + 5
 VERTEX = "3f 3f 3f 3f 1f 1f 1f 1f"
 ATTRIBUTES = ("point", "normal", "albedo", "finish", "reflection", "emission", "tag", "optics")
 LOCAL = " 3f", ("local",)  # for city surfaces and hooks that read in.local
@@ -93,6 +93,13 @@ def sections(source, kind=()):
     missing -= set(parts)
     if missing:
         raise ValueError(f"Core shader source is missing sections: {sorted(missing)}")
+    if "// ASHEN_DAYLIGHT" in parts["fragment"]:
+        from studio.direct import metal_to_glsl
+        core = (SOURCE.parent.parent / "mac/metal/Core.metal").read_text()
+        sky = core.split("// BEGIN DAYLIGHT")[1].split("// END DAYLIGHT")[0]
+        sky = sky.replace(", constant CoreView &view","").replace("skyRow(view,","skyRow(").replace(",view)",")").replace(",view,",",")
+        sky = sky.replace("view.room.w","view.daylight.x").replace("thread float3 &through","out float3 through")
+        parts["fragment"] = parts["fragment"].replace("// ASHEN_DAYLIGHT",metal_to_glsl(sky))
     return parts
 
 
@@ -669,11 +676,14 @@ class Renderer:
         self.color_target = self._keep(ctx.framebuffer([self.color], self.depth))
         self.resolved = self.camera_target = self.reflections = None
         self.screen_targets = {}
-        self.sky_panorama = self._keep(ctx.texture((512, 256), 4, dtype="f2"))
+        self._panorama()
+
+    def _panorama(self):
+        self.sky_panorama = self._keep(self.ctx.texture((512, 256), 4, dtype="f2"))
         self.sky_panorama.repeat_x, self.sky_panorama.repeat_y = True, False
         self.sky_panorama.build_mipmaps()
         self.sky_panorama.filter = gl.LINEAR_MIPMAP_LINEAR, gl.LINEAR
-        self.sky_target = self._keep(ctx.framebuffer([self.sky_panorama]))
+        self.sky_target = self._keep(self.ctx.framebuffer([self.sky_panorama]))
 
     def _reflection_target(self):
         # Air can be the first pass that needs this texture on an empty sky.
@@ -835,6 +845,8 @@ class Renderer:
             self.programs[name] = self._keep(program)
             if program.get("CoreView", None) is not None:
                 program["CoreView"].binding = 0
+            _set(program,"skyRows",29)
+            _set(program,"skyMap",15)
             for uniform, unit_ in GLASS_UNITS.items():
                 _set(program, uniform, unit_)
             if vertex != "screen.vert" or name == "air":
@@ -1319,10 +1331,26 @@ class Renderer:
         light, levels = self._draw_sun(scene, camera, eye, geometry, i, sun)
         lamps, shade, shades, look = self._draw_lamps(lamps, area, geometry, i)
 
+        sky = getattr(scene,"atmosphere",())
+        if len(sky)>3:
+            n = len(sky)-3
+            height = (n+1023)//1024
+            if not hasattr(self,"sky_rows") or self.sky_rows.height<height:
+                if height>self.ctx.info["GL_MAX_TEXTURE_SIZE"]:
+                    raise ValueError("Sky rows exceed this GPU's texture height. Combine nearby bodies or layers")
+                self.sky_rows = self._keep(self.ctx.texture((1024,height),4,dtype="f4"))
+            width = min(n,1024)
+            data = sky[3:] if n==width*height else np.pad(sky[3:],((0,width*height-n),(0,0)))
+            self.sky_rows.write(data,viewport=(0,0,width,height))
+            self.sky_rows.use(29)
+        else:
+            self.dummy.use(29)
+
         def view(matrix, position, mirror_mode):
             # CoreView uses column-major matrices. Linux appends local camera data.
             values = np.zeros((VIEW_VECTORS, 4), "f4")
             values[-1,0] = getattr(scene,"daylight",0)
+            if len(sky): values[-4:-1] = sky[:3]
             values[AT.room] = len(lamps), getattr(scene, "air", 0), look, self._air_order[i]
             values[AT.level:AT.lamps] = levels
             values[AT.lamps:AT.lamps+4*len(lamps)] = lamps.reshape(-1, 4)
@@ -1372,7 +1400,7 @@ class Renderer:
         # The built-in panorama is world-aligned. Only clouds and custom
         # shaders can make it depend on position, time or subframe jitter.
         sky_key = None
-        if self._screen and self._builtin_sky and not getattr(scene, "clouds", 0):
+        if self._screen and self._builtin_sky and not len(sky) and not getattr(scene, "clouds", 0):
             sky_key = (tuple(direction), tuple(horizon), tuple(zenith), getattr(scene, "stars", 0),
                        tuple(color), scene.sun.power, total, main[-1,0])
         return self._draw(geometry, main, reflected, i, total, sky_key)
@@ -1920,13 +1948,11 @@ class Renderer:
             for k in ("surface city", "surface matter", "surface grow"):
                 if k in programs: _set(programs[k], "shining", 0)
 
-        mirrored = self.dummy
-        if reflected is not None and not sky_only:
-            texture, target = self._mirror_target()
-            draw_view(target, texture.size, reflected, self.dummy, ~light)
-            shine(target, texture.size, reflected, self.dummy)
-            mirrored = texture
-        if self._screen and not sky_only and (sky_key is None or self._sky_key != sky_key):
+        # Trace a missed reflection into one panorama. Drawing every orbit inside every
+        # glass ray exceeds the shader budget of some OpenGL drivers.
+        panorama = self._screen or main[-4,0]>0 or main[-2,3]>0
+        if panorama and not sky_only and (sky_key is None or self._sky_key != sky_key):
+            if not hasattr(self,"sky_target"): self._panorama()
             self._sky_key = None
             self.sky_target.use()
             _set(programs["sky"], "targetSize", self.sky_panorama.size)
@@ -1937,6 +1963,13 @@ class Renderer:
             _set(programs["sky"], "panorama", 0)
             self.sky_panorama.build_mipmaps()
             self._sky_key = sky_key
+        (self.sky_panorama if panorama and not sky_only else self.dummy).use(15)
+        mirrored = self.dummy
+        if reflected is not None and not sky_only:
+            texture, target = self._mirror_target()
+            draw_view(target, texture.size, reflected, self.dummy, ~light)
+            shine(target, texture.size, reflected, self.dummy)
+            mirrored = texture
         # The screen-space passes find what opaque metal and mirrors show. Glass always looks at the picture without it.
         glass, shiny = geometry.glass, geometry.shiny & (not self._screen)
         name, target = ("surface glass", self.color_target) if self._screen else ("surface", self.camera_target)
