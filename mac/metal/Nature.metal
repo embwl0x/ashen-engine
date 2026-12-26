@@ -444,8 +444,196 @@ inline float natVolDensityFast(float3 p, float t, float2 wind, float4 v0, float4
     return v2.x*smoothstep(.15f,.68f,(1.f-r*.92f)+(n-.46f)*1.3f)*smoothstep(-.05f,.05f,u)*(1.f-smoothstep(.60f,1.02f,u));
 }
 
-// Unified continuous volume law: fire, campfire, inferno, smoke (no cone edge), steam, dust, fog, and physical waterfalls.
-// For waterfalls (dropK > 0.01), outputs water thickness & air entrainment share in `airShare` and `waterGlint` so light follows real optics.
+// Exact falling-water sheet centerline XY and ledge kinematics at height z (shared by analytic sheet crossing and foot mist).
+inline float2 natFallsKinematics(float z, float4 v0, float4 v1, float2 wind, float4 lRow, float dropK, float2 fwd2,
+                                 thread float &ledgePush, thread float &ledgeAerate, thread float &ledgeSplit) {
+    float H = max(v1.w, .05f);
+    float fall = max(v0.z-z, 0.f);
+    float ucF = clamp(fall/H, 0.f, 1.05f);
+    float tFall = sqrt(fall*.204f);
+    ledgePush = 0.f; ledgeAerate = 0.f; ledgeSplit = 0.f;
+    float lStep = lRow.w;
+    for (int li=0; li<3; ++li) {
+        float uL = li==0 ? lRow.x : (li==1 ? lRow.y : lRow.z);
+        if (uL>.08f && uL<.92f) {
+            float after = smoothstep(uL-.03f, uL+.11f, ucF);
+            float hitBand = exp(-pow((ucF-uL)/.065f, 2.f));
+            ledgePush += after*lStep*(.45f+.25f*float(li==0));
+            ledgeAerate = max(ledgeAerate, hitBand*.82f+after*.24f);
+            ledgeSplit += after*(.42f+.18f*float(li));
+        }
+    }
+    float fLen = length(v1.xy);
+    float launch = fLen*tFall*(.78f+.22f*dropK)+ledgePush;
+    float2 drift = wind*(pow(ucF, 1.9f)*tFall*(.16f+.32f*dropK));
+    return v0.xy+fwd2*launch+drift;
+}
+
+// Deterministic analytic ray crossing with the falling-water sheet (5 fixed Newton steps, zero random start).
+inline bool natFallsCross(float3 eye, float3 way, float t0, float t1, float4 v0, float4 v1, float4 v2, float2 wind,
+                          float4 lRow, float lipR, float dropK, thread float &sCross, thread float &sHalf, thread float2 &fwd2) {
+    float fLen = length(v1.xy);
+    fwd2 = fLen>1e-3f ? v1.xy/fLen : float2(0.f, -1.f);
+    float2 lat2 = float2(-fwd2.y, fwd2.x);
+    float H = max(v1.w, .05f);
+    float s = .5f*(t0+t1);
+    float lP, lA, lS;
+    for (int it=0; it<5; ++it) {
+        float3 pI = eye+way*s;
+        float2 c0 = natFallsKinematics(pI.z, v0, v1, wind, lRow, dropK, fwd2, lP, lA, lS);
+        float f0 = dot(pI.xy-c0, fwd2);
+        float eps = .04f;
+        float3 pE = pI+way*eps;
+        float2 c1 = natFallsKinematics(pE.z, v0, v1, wind, lRow, dropK, fwd2, lP, lA, lS);
+        float df = (dot(pE.xy-c1, fwd2)-f0)/eps;
+        if (abs(df)>1e-4f) s = clamp(s-clamp(f0/df, -4.f, 4.f), t0, t1);
+    }
+    float3 pC = eye+way*s;
+    float fall = v0.z-pC.z, uFall = fall/H;
+    if (uFall<-.035f || uFall>1.05f) return false;
+    float ucF = clamp(uFall, 0.f, 1.05f);
+    float2 cC = natFallsKinematics(pC.z, v0, v1, wind, lRow, dropK, fwd2, lP, lA, lS);
+    float2 relXY = pC.xy-cC;
+    float wHalf = v0.w*lipR*(1.f+.32f*lS)+v2.z*pow(max(fall, 0.f), .85f)*.55f;
+    float thinFactor = 1.f/sqrt(1.f+3.2f*smoothstep(0.f, .24f, ucF));
+    float tHalf = v0.w*(.52f*thinFactor+.55f*smoothstep(.12f, .78f, ucF)+.48f*lA)+v2.z*pow(max(fall, 0.f), .90f)*(.42f+.58f*ucF*dropK);
+    if (abs(dot(relXY, fwd2))>1.35f*tHalf+.25f || abs(dot(relXY, lat2))>1.28f*wHalf) return false;
+    // Exact sheet surface normal from parabolic launch slope d(ctr)/dz.
+    float ez = .08f;
+    float2 cUp = natFallsKinematics(pC.z+ez, v0, v1, wind, lRow, dropK, fwd2, lP, lA, lS);
+    float2 cDn = natFallsKinematics(pC.z-ez, v0, v1, wind, lRow, dropK, fwd2, lP, lA, lS);
+    float dFwdDz = dot(cUp-cDn, fwd2)/(2.f*ez);
+    float3 nSheet = normalize(float3(fwd2, -dFwdDz));
+    float cosTheta = max(abs(dot(way, nSheet)), .24f);
+    sCross = s;
+    sHalf = min(tHalf/cosTheta, .5f*(t1-t0));
+    return sHalf>1e-4f;
+}
+
+// Evaluate falling-water sheet optical density, color and scattering at an analytic front or back crossing.
+inline float natFallsSheetEval(float3 p, float t, float2 wind, float pixFoot, float4 v0, float4 v1, float4 v2, float4 v3,
+                               float4 lRow, float lipR, float dropK, float layerSide,
+                               thread float3 &emit, thread float3 &albedo, thread float &g, thread float &airShare) {
+    emit = float3(0.f); albedo = v3.xyz; g = .45f; airShare = .5f;
+    float H = max(v1.w, .05f), fall = v0.z-p.z, uFall = fall/H;
+    if (uFall<-.03f || uFall>1.04f) return 0.f;
+    float ucF = clamp(uFall, 0.f, 1.02f);
+    float seed = floor(v2.w+5e-4f);
+    float fLen = length(v1.xy);
+    float2 fwd2 = fLen>1e-3f ? v1.xy/fLen : float2(0.f, -1.f);
+    float2 lat2 = float2(-fwd2.y, fwd2.x);
+    float ledgePush, ledgeAerate, ledgeSplit;
+    float2 ctrXY = natFallsKinematics(p.z, v0, v1, wind, lRow, dropK, fwd2, ledgePush, ledgeAerate, ledgeSplit);
+    float2 relXY = p.xy-ctrXY;
+    float latPos = dot(relXY, lat2), fwdPos = dot(relXY, fwd2);
+
+    float wHalf = v0.w*lipR*(1.f+.32f*ledgeSplit)+v2.z*pow(max(fall, 0.f), .85f)*.55f;
+    float thinFactor = 1.f/sqrt(1.f+3.2f*smoothstep(0.f, .24f, ucF));
+    float tHalf = v0.w*(.52f*thinFactor+.55f*smoothstep(.12f, .78f, ucF)+.48f*ledgeAerate)+v2.z*pow(max(fall, 0.f), .90f)*(.42f+.58f*ucF*dropK);
+    float rx = latPos/max(wHalf, 1e-3f);
+    if (abs(rx)>1.26f) return 0.f;
+
+    float splitCarve = 0.f;
+    if (ledgeSplit>.05f) {
+        float ch = coreGrain(float3(latPos/(wHalf*.48f)+seed*3.1f, ucF*2.4f, 1.7f));
+        splitCarve = saturate(ledgeSplit*.75f)*smoothstep(.52f, .82f, ch)*smoothstep(.15f, .65f, 1.f-abs(rx));
+    }
+
+    float vCore = max(abs(v1.z), 4.8f)+5.2f*dropK*sqrt(max(fall, .04f));
+    float vOuter = vCore*.54f;
+    float rScale = max(.22f, v0.w*.92f);
+    float hf = 1.f/(1.f+pow(pixFoot/(rScale*.45f), 2.f));
+    float zStretch = 1.65f+2.30f*sqrt(max(ucF, .02f));
+
+    // Organic staggered tear-open height across the lip: dark clear sheet bends over first, tearing open at staggered heights.
+    float tearN = .62f*coreGrain(float3(latPos/(rScale*1.9f)+seed*3.7f, .18f*t, 2.3f))
+                + .38f*coreGrain(float3(latPos/(rScale*.78f)+seed*7.1f, .42f*t, 9.1f));
+    float uTear = .06f+.30f*tearN;
+    float lipSmooth = 1.f-smoothstep(uTear-.04f, uTear+.10f, ucF);
+    float breakup = saturate(smoothstep(uTear-.03f, min(.85f, uTear+.38f), ucF)*dropK+.62f*ledgeAerate);
+
+    // Distinct front/mid/back depth offset so deterministic sheet layers braid with real 3D parallax!
+    float dLayer = fwdPos+.26f*layerSide*tHalf;
+    float3 qWarp = float3(latPos/(rScale*3.0f), dLayer/(rScale*2.4f), (fall-vCore*t*.70f)/(rScale*5.2f))+seed*float3(4.7f,9.1f,3.3f);
+    float2 wLat = (float2(coreGrain(qWarp), coreGrain(qWarp+float3(13.7f,5.3f,19.1f)))-.5f)*(1.35f*breakup+.22f);
+
+    float3 qClump = float3((latPos/rScale)+wLat.x, (dLayer/(rScale*.88f))+wLat.y, (fall-vCore*t)/(rScale*zStretch))+seed*float3(7.1f,13.3f,5.7f);
+    float3 qPlume = float3((latPos/(rScale*1.28f))+wLat.x*1.30f, (dLayer/(rScale*1.10f))+wLat.y, (fall-vOuter*t)/(rScale*(zStretch*.78f)))+seed*float3(17.3f,2.9f,11.7f);
+    // Fine vertically-stretched falling filaments & spray threads (band-limited cleanly against pixFoot).
+    float hfFine = 1.f/(1.f+pow(pixFoot/(rScale*.18f), 2.f));
+    float3 qFil = float3((latPos/(rScale*.36f))+wLat.x*2.2f, (dLayer/(rScale*.45f))+wLat.y*1.6f, (fall-vCore*t*1.04f)/(rScale*(zStretch*1.85f)))+seed*float3(29.3f,7.7f,13.1f);
+
+    float c1 = coreGrain(qClump), c2 = coreGrain(qClump*float3(2.2f,2.0f,1.5f)+6.7f);
+    float p1 = coreGrain(qPlume), p2 = coreGrain(qPlume*float3(2.4f,2.1f,1.65f)+11.3f);
+    float f1 = coreGrain(qFil),   f2 = coreGrain(qFil*float3(2.3f,2.0f,1.5f)+19.7f);
+    float ridgeC = pow(saturate(1.f-abs(2.f*c1-1.f)), 1.35f);
+    float filStrand = smoothstep(.18f, .86f, .62f*f1+.38f*hfFine*f2);
+    float packets = smoothstep(.16f, .86f, .52f*ridgeC+.28f*hf*c2+.20f*hfFine*filStrand);
+    float ropes   = smoothstep(.14f, .86f, .48f*p1+.30f*hf*p2+.22f*hfFine*f1);
+
+    // Feathered multi-scale filament density with subtle outer spray veil (never hard Swiss-cheese cut-out stencils!).
+    float lipStri = .84f+.22f*sin(latPos/(rScale*.50f)+wLat.x*2.4f+.6f*c1);
+    float coreField = mix(lipStri*(.90f-.14f*c1), .56f*packets+.28f*ropes+.16f*filStrand, breakup);
+    float rLat = abs(rx);
+    float radialEnv = smoothstep(1.22f, .12f, rLat+splitCarve*.92f-.30f*breakup*(coreField-.45f));
+    float sheetMask = radialEnv*smoothstep(-.022f, .030f, uFall)*(1.f-smoothstep(.92f, 1.04f, uFall));
+    float bodySoft = pow(smoothstep(.14f+.10f*breakup, .86f, coreField+.18f*(1.f-rLat)), 1.28f);
+    float sprayVeil = .09f*breakup*pow(saturate(1.f-rLat*.85f), 1.6f)*smoothstep(.15f, .78f, p1*.6f+f1*.4f);
+    float waterThick = sheetMask*mix(.78f, saturate(bodySoft+sprayVeil), breakup);
+    if (waterThick<=.003f) return 0.f;
+
+    float frontRelief = saturate(.50f+.44f*layerSide);
+    float packetCrest = saturate((.68f*packets+.32f*filStrand)*frontRelief*(.52f+.48f*smoothstep(.12f, .82f, waterThick))+ledgeAerate*.60f);
+    float airBody = saturate(.03f+breakup*(.26f+.60f*packetCrest+.22f*ropes)+ledgeAerate*.68f);
+    airBody *= (1.f-.92f*lipSmooth);
+
+    float clearSigma = .09f+.14f*waterThick;
+    float foamSigma  = v2.x*(.24f+.86f*airBody)*waterThick;
+    float sig = mix(clearSigma, foamSigma, smoothstep(.05f, .55f, airBody))*smoothstep(.004f, .07f, waterThick);
+
+    airShare = min(.98f, airBody);
+    float3 darkClear = float3(.07f, .16f, .21f);
+    float3 midBody   = float3(.30f, .42f, .52f);
+    float3 whiteEdge = v3.xyz;
+    float whiteK = saturate(smoothstep(.42f, .88f, packetCrest)*smoothstep(.16f, .58f, airBody));
+    albedo = mix(mix(darkClear, midBody, smoothstep(.04f, .38f, airShare)), whiteEdge, whiteK);
+    g = mix(.82f, .32f, airShare);
+
+    if (v2.y>0.f) {
+        float k = v2.y*waterThick*(1.10f-.46f*ucF);
+        emit = float3(1.25f*k, .28f*k*k, .032f*pow(max(k-.40f, 0.f), 3.f))*2.35f;
+    }
+    return sig;
+}
+
+// Soft foot-only plunge boil and translucent base mist (marched only inside the foot ellipsoid).
+inline float natFallsMistEval(float3 p, float t, float2 wind, float dtStep, float4 v0, float4 v1, float4 v2, float4 lRow,
+                              float lipR, float dropK, float3 mBase, float3 mRad, float2 fwd2, float2 lat2) {
+    float H = max(v1.w, .05f), fall = v0.z-p.z, uFall = fall/H;
+    if (uFall<.72f || uFall>1.16f) return 0.f;
+    float ucF = clamp(uFall, 0.f, 1.05f);
+    float seed = floor(v2.w+5e-4f);
+    float3 mRel = p-mBase;
+    float rMist = length(float3(dot(mRel.xy, lat2)/mRad.x, dot(mRel.xy, fwd2)/mRad.y, (mRel.z-.22f*mRad.y)/mRad.z));
+    if (rMist>=1.f) return 0.f;
+    float hf = 1.f/(1.f+pow(dtStep/max(.22f, v0.w*.65f), 2.f));
+    float mistMask = smoothstep(.74f, .95f, ucF)*(1.f-smoothstep(1.00f, 1.16f, uFall));
+    float boilMask = smoothstep(.82f, .96f, ucF)*(1.f-smoothstep(.97f, 1.08f, uFall));
+    float3 mistDrift = float3(wind, 0.f)*(.55f*ucF);
+    float3 qm = (p-mistDrift*.45f-float3(0.f, 0.f, .55f*t))*(.95f/max(mRad.y*.45f, .45f))+seed*11.3f;
+    float nm = .64f*coreGrain(qm)+.36f*hf*coreGrain(qm*2.1f+7.f);
+    float envM = pow(saturate(1.f-rMist), 1.65f);
+    float mistD = mistMask*envM*smoothstep(.22f, .76f, nm+.24f*(1.f-rMist))*.26f;
+    float boilD = 0.f;
+    if (boilMask>.01f && rMist<.72f) {
+        float3 qb = (p-float3(0.f, 0.f, 1.2f*t))*(1.55f/max(mRad.y*.42f, .40f))+seed*5.1f;
+        float nb = .62f*coreGrain(qb)+.38f*hf*coreGrain(qb*2.2f+8.3f);
+        boilD = boilMask*smoothstep(.72f, .15f, rMist)*smoothstep(.34f, .80f, nb+.22f)*.72f;
+    }
+    return v2.x*max(mistD, boilD);
+}
+
+// Unified continuous volume law: fire, campfire, inferno, smoke (no cone edge), steam, dust and fog.
 inline float natVolumeField(float3 p, float t, float2 wind, float dtStep, float4 v0, float4 v1, float4 v2, float4 v3, float4 ledgeRow,
                             thread float3 &emit, thread float3 &albedo, thread float &g, thread float &airShare) {
     emit = float3(0.f); albedo = v3.xyz; airShare = 1.f;
@@ -468,8 +656,8 @@ inline float natVolumeField(float3 p, float t, float2 wind, float dtStep, float4
     float tmp1  = floor(bits/32.f);
     float wispK = (tmp1-32.f*floor(tmp1/32.f))/31.f;
     float tmp2  = floor(tmp1/32.f);
-    float lipR  = 1.f+15.f*((tmp2-64.f*floor(tmp2/64.f))/63.f);
     float dropK = floor(tmp2/64.f)/63.f;
+    if (dropK>.01f) return 0.f; // Falling water is evaluated analytically via natFallsCross + soft foot mist.
     float seed  = floor(v2.w+5e-4f), sootK = clamp(fract(v2.w), .02f, .98f);
 
     float speed = max(length(v1.xyz), .25f), H = max(v1.w, .05f);
@@ -478,147 +666,6 @@ inline float natVolumeField(float3 p, float t, float2 wind, float dtStep, float4
     if ((hug>.5f && p.z<v0.z-.14f*v0.w) || u<-.06f || u>1.08f) return 0.f;
     float uc = clamp(u, 0.f, 1.05f);
     float3 s1 = brushAxis(up), s2 = cross(up, s1);
-
-    // Physical falling water (dropK > 0):
-    // 1. Clear smooth sheet bending over the lip (low airShare, rock visible behind).
-    // 2. Continuity thinning + Rayleigh-Taylor tearing into multi-speed tumbling ropes & clumps.
-    // 3. Real rock ledge impacts kick water outward, split streams and spike airShare to white foam.
-    // 4. Churning plunge boil and billowing translucent base mist cloud.
-    if (dropK>.01f) {
-        float2 fXY = v1.xy; float fLen = length(fXY);
-        float2 fwd2 = fLen>1e-3f ? fXY/fLen : float2(0.f, -1.f);
-        float3 fwd = float3(fwd2, 0.f), lat = float3(-fwd2.y, fwd2.x, 0.f);
-        float fall = v0.z-p.z;
-        float uFall = fall/H;
-        if (uFall<-.04f || uFall>1.18f) return 0.f;
-        float ucF = clamp(uFall, 0.f, 1.05f);
-        float tFall = sqrt(max(fall, 0.f)*.204f);
-
-        // Accumulate outward bounces, lateral splits and aeration bursts from detected rock ledges.
-        float ledgePush = 0.f, ledgeAerate = 0.f, ledgeSplit = 0.f;
-        float lStep = ledgeRow.w;
-        for (int li=0; li<3; ++li) {
-            float uL = li==0 ? ledgeRow.x : (li==1 ? ledgeRow.y : ledgeRow.z);
-            if (uL>.08f && uL<.92f) {
-                float after = smoothstep(uL-.03f, uL+.11f, ucF);
-                float hitBand = exp(-pow((ucF-uL)/.065f, 2.f));
-                ledgePush += after*lStep*(.45f+.25f*float(li==0));
-                ledgeAerate = max(ledgeAerate, hitBand*.82f+after*.24f);
-                ledgeSplit += after*(.42f+.18f*float(li));
-            }
-        }
-
-        float launch = fLen*tFall*(.78f+.22f*dropK)+ledgePush;
-        float3 drift = float3(wind, 0.f)*(pow(ucF, 1.9f)*tFall*(.16f+.32f*dropK));
-        float3 center = float3(v0.x, v0.y, p.z)+fwd*launch+drift;
-        float3 rel = p-center;
-        float latPos = dot(rel, lat), fwdPos = dot(rel, fwd);
-
-        // Sheet thins initially as gravity accelerates it, then widens as entrained air & ledge splits spread it out.
-        float wHalf = v0.w*lipR*(1.f+.32f*ledgeSplit)+v2.z*pow(max(fall,0.f), .85f)*.55f;
-        float thinFactor = 1.f/sqrt(1.f+3.2f*smoothstep(0.f, .24f, ucF));
-        float tHalf = v0.w*(.52f*thinFactor+.55f*smoothstep(.12f, .78f, ucF)+.48f*ledgeAerate)+v2.z*pow(max(fall,0.f), .90f)*(.42f+.58f*ucF*dropK);
-
-        // Domain-warped organic lateral curvature & ledge stream-splitting (never parallel straight bars).
-        float lScale = max(.35f, v0.w*1.5f);
-        float rx = latPos/max(wHalf, 1e-3f), ry = fwdPos/max(tHalf, 1e-3f);
-        // Carve natural channel splits below rock ledges so the waterfall forks into distinct tumbling cascades.
-        float splitCarve = 0.f;
-        if (ledgeSplit>.05f) {
-            float ch = coreGrain(float3(latPos/(wHalf*.48f)+seed*3.1f, ucF*2.4f, 1.7f));
-            splitCarve = saturate(ledgeSplit*.75f)*smoothstep(.52f, .82f, ch)*smoothstep(.15f, .65f, 1.f-abs(rx));
-        }
-        float rLip = sqrt(rx*rx+ry*ry);
-
-        // Plunge boil & thin see-through mist restricted strictly to the foot.
-        float boilMask = smoothstep(.80f, .96f, ucF)*(1.f-smoothstep(.97f, 1.08f, uFall));
-        float mistMask = smoothstep(.76f, .96f, ucF)*(1.f-smoothstep(1.00f, 1.16f, uFall));
-        float3 mistDrift = float3(wind, 0.f)*(.55f*ucF);
-        float3 mBase = float3(v0.x, v0.y, v0.z-H)+fwd*(fLen*sqrt(H*.204f)+ledgePush)+mistDrift;
-        float3 mRel = p-mBase;
-        float rMist = length(float3(dot(mRel,lat)/(wHalf*1.70f), dot(mRel,fwd)/(tHalf*2.2f+1.0f), (mRel.z-.24f*max(tHalf,1.f))/max(.22f*H, 1.25f)));
-        if (rLip>1.55f && (mistMask<.01f || rMist>1.0f)) return 0.f;
-
-        // Band-limit turbulence against dtStep so 3m, 20m and 200m views stay crisp and smooth with zero dot grain.
-        float vCore = max(abs(v1.z), 4.8f)+5.2f*dropK*sqrt(max(fall, .04f));
-        float vOuter = vCore*.54f; // air-dragged outer plumes trail visibly slower than heavy falling packets
-        float rScale = max(.22f, v0.w*.92f);
-        float hf = 1.f/(1.f+pow(dtStep/(rScale*.50f), 2.f));
-        float zStretch = 1.65f+2.30f*sqrt(max(ucF, .02f));
-
-        // Organic staggered tear-open height across the lip: water bends over as one dark clear sheet first,
-        // then individual streaks tear open into falling whitewater packets at different heights (zero straight seam!).
-        float tearN = .62f*coreGrain(float3(latPos/(rScale*1.9f)+seed*3.7f, .18f*t, 2.3f))
-                    + .38f*coreGrain(float3(latPos/(rScale*.78f)+seed*7.1f, .42f*t, 9.1f));
-        float uTear = .06f+.30f*tearN;
-        float lipSmooth = 1.f-smoothstep(uTear-.04f, uTear+.10f, ucF);
-        float breakup = saturate(smoothstep(uTear-.03f, min(.85f, uTear+.38f), ucF)*dropK+.62f*ledgeAerate);
-
-        // 3D domain-warped coordinates so strands curve, braid and separate into distinct packets.
-        float3 qWarp = float3(latPos/(rScale*3.0f), fwdPos/(rScale*2.4f), (fall-vCore*t*.70f)/(rScale*5.2f))+seed*float3(4.7f,9.1f,3.3f);
-        float2 wLat = (float2(coreGrain(qWarp), coreGrain(qWarp+float3(13.7f,5.3f,19.1f)))-.5f)*(1.45f*breakup+.20f);
-
-        // Distinct heavy falling liquid packets (fast vCore) + lacy trailing frothy web (slower vOuter).
-        float3 qClump = float3((latPos/rScale)+wLat.x, (fwdPos/(rScale*.88f))+wLat.y, (fall-vCore*t)/(rScale*zStretch))+seed*float3(7.1f,13.3f,5.7f);
-        float3 qPlume = float3((latPos/(rScale*1.32f))+wLat.x*1.35f, (fwdPos/(rScale*1.12f))+wLat.y, (fall-vOuter*t)/(rScale*(zStretch*.76f)))+seed*float3(17.3f,2.9f,11.7f);
-
-        float c1 = coreGrain(qClump), c2 = coreGrain(qClump*float3(2.1f,2.0f,1.45f)+6.7f);
-        float p1 = coreGrain(qPlume), p2 = coreGrain(qPlume*float3(2.3f,2.1f,1.6f)+11.3f);
-        float ridgeC = pow(saturate(1.f-abs(2.f*c1-1.f)), 1.55f);
-        float dtSoft = saturate((dtStep-.12f)*1.4f);
-        float packets = smoothstep(.30f-.08f*dtSoft, .80f+.06f*dtSoft, .64f*ridgeC+.36f*hf*c2);
-        float ropes   = smoothstep(.24f-.06f*dtSoft, .78f+.06f*dtSoft, .58f*p1+.42f*hf*p2);
-
-        // Smooth curved glassy sheet above each stream's tear point, tearing into thick packets + thin see-through gaps!
-        float lipStri = .84f+.22f*sin(latPos/(rScale*.50f)+wLat.x*2.4f+.6f*c1);
-        float coreField = mix(lipStri*(.90f-.14f*c1), .68f*packets+.32f*ropes, breakup);
-        float radialEnv = smoothstep(1.16f, .16f, rLip+splitCarve*1.08f-.32f*breakup*(coreField-.45f));
-        float sheetMask = radialEnv*smoothstep(-.022f, .030f, uFall)*(1.f-smoothstep(.90f, 1.04f, uFall));
-        // Keep clear negative-space gaps between strands all the way down so wet cliff peeks through thin places!
-        float waterThick = sheetMask*mix(.78f, smoothstep(.24f+.14f*breakup-.10f*dtSoft, .82f, coreField+.20f*(1.f-rLip)), breakup);
-
-        // Front-vs-back relief inside the waterfall body: outer sunlit packet edges go crisp white, shadowed interior is mid grey-blue!
-        float frontRelief = saturate(.50f+.55f*(fwdPos/max(tHalf, .12f)));
-        float packetCrest = saturate(packets*frontRelief*(.55f+.45f*smoothstep(.15f, .85f, waterThick))+ledgeAerate*.65f);
-        float airBody = saturate(.03f+breakup*(.32f+.58f*packetCrest+.22f*ropes)+ledgeAerate*.72f+boilMask*.78f);
-        airBody *= (1.f-.92f*lipSmooth);
-
-        // Sculpted turbulent whitewater boil at splashdown (with shadowed troughs) + thin see-through base mist.
-        float boilD = 0.f;
-        if (boilMask>.01f && rLip<1.42f) {
-            float3 qb = (p-float3(0.f,0.f,1.2f*t))*(1.75f/max(tHalf,.40f))+seed*5.1f;
-            float nb = .62f*coreGrain(qb)+.38f*hf*coreGrain(qb*2.2f+8.3f);
-            boilD = boilMask*smoothstep(1.36f, .20f, rLip)*smoothstep(.34f, .80f, nb+.22f)*.82f;
-        }
-        float mistD = 0.f;
-        if (mistMask>.01f && rMist<1.0f) {
-            float3 qm = (p-mistDrift*.45f-float3(0.f,0.f,.55f*t))*(.95f/max(tHalf, .45f))+seed*11.3f;
-            float nm = .64f*coreGrain(qm)+.36f*hf*coreGrain(qm*2.1f+7.f);
-            float envM = pow(saturate(1.f-rMist), 1.85f);
-            mistD = mistMask*envM*smoothstep(.26f, .78f, nm+.20f*(1.f-rMist))*.16f;
-        }
-
-        // Optical extinction: dark clear glassy sheet at lip, moderate-depth body with see-through gaps, opaque only in thick packets.
-        float clearSigma = .09f+.15f*waterThick;
-        float foamSigma  = v2.x*(.28f+.92f*airBody)*waterThick;
-        float sigBody = mix(clearSigma, foamSigma, smoothstep(.05f, .55f, airBody))*smoothstep(.01f, .10f, waterThick);
-        float sigTotal = max(max(sigBody, v2.x*boilD), v2.x*mistD);
-        // Pack water shading tier in airShare (<0.99 flags waterfall path in natVolumesMarch for sky/sun self-shadowing).
-        airShare = min(.98f, max(airBody, saturate(boilD*.85f+mistD*1.1f)));
-        // Clear dark glassy sheet at lip -> cool mid grey-blue shaded body -> crisp white only on sunlit packet edges & crests!
-        float3 darkClear = float3(.07f, .16f, .21f);
-        float3 midBody   = float3(.30f, .42f, .52f);
-        float3 whiteEdge = v3.xyz;
-        float whiteK = saturate(smoothstep(.46f, .88f, packetCrest)*smoothstep(.18f, .58f, airBody)+boilD*.68f+mistD*1.1f);
-        albedo = mix(mix(darkClear, midBody, smoothstep(.04f, .38f, airShare)), whiteEdge, whiteK);
-        g = mix(.82f, .32f, airShare);
-
-        if (v2.y>0.f && waterThick>.02f) {
-            float k = v2.y*waterThick*(1.10f-.46f*ucF);
-            emit = float3(1.25f*k, .28f*k*k, .032f*pow(max(k-.40f,0.f), 3.f))*2.35f;
-        }
-        return sigTotal>1e-4f ? sigTotal : 0.f;
-    }
 
     // Buoyant plumes (smoke, fire, chimney, steam, dust):
     // Keep hot flames standing upright in light wind near the wood; cooler smoke above bends gently with the wind.
@@ -779,12 +826,13 @@ inline bool natVolumeRefine(float3 eye, float3 way, float2 wind, float4 v0, floa
             if (t1<=t0) return false;
         } else if (abs(lM)>wSheet) return false;
     } else if ((t1-t0)>3.5f*v0.w) {
+        // Match full downwind plume bend and generous radius so drifting upper smoke is never clipped to a straight edge.
         float speed = max(length(v1.xyz), .25f);
         float3 up = v1.xyz/speed;
         float hug = (bits-32.f*floor(bits/32.f))/31.f;
-        float fBendK = v2.y>0.f ? .50f : 1.f;
-        float3 axis = normalize(up*H+float3(wind, 0.f)*(H/speed)*mix(.60f, .25f, hug)*fBendK);
-        float rCyl = (v0.w+v2.z*pow(H, .78f))*1.88f;
+        float wDrift = length(wind)*(H/speed);
+        float3 axis = normalize(up*H+float3(wind, 0.f)*(H/speed)*mix(.72f, .30f, hug));
+        float rCyl = (v0.w+v2.z*pow(H, .78f))*2.45f+.42f*wDrift;
         float3 oc = eye-v0.xyz;
         float3 dP = way-axis*dot(way, axis), oP = oc-axis*dot(oc, axis);
         float A = dot(dP, dP), B = dot(oP, dP), C = dot(oP, oP)-rCyl*rCyl;
@@ -840,17 +888,24 @@ inline void natVolumesMarch(float3 eye, float3 way, float away, float2 pixel, fl
     if (count<=0) return;
     float t = view.zenithAndTime.w, cap = min(away, 2500.f);
     float2 wind = view.climate.xy;
-    int plumeIds[8], nPlumes = 0, slabIds[8], nSlabs = 0;
-    float pT0[8], pT1[8], sT0[8], sT1[8];
+    int plumeIds[8], nPlumes = 0, slabIds[8], nSlabs = 0, fallIds[8], nFalls = 0;
+    float pT0[8], pT1[8], sT0[8], sT1[8], fT0[8], fT1[8];
     for (int i=0; i<count; ++i) {
         float t0, t1;
         float4 v0 = natRow(view, vStart+4*i), v1 = natRow(view, vStart+4*i+1), v2 = natRow(view, vStart+4*i+2), v3 = natRow(view, vStart+4*i+3);
-        if (natVolumeHit(eye, way, cap, wind, v0, v1, v2, v3, t0, t1) && natVolumeRefine(eye, way, wind, v0, v1, v2, v3, t0, t1)) {
-            if (v3.w<0.f) { slabIds[nSlabs] = i; sT0[nSlabs] = t0; sT1[nSlabs] = min(t1, t0+140.f); ++nSlabs; }
-            else { plumeIds[nPlumes] = i; pT0[nPlumes] = t0; pT1[nPlumes] = t1; ++nPlumes; }
+        if (v3.w<0.f) {
+            if (natVolumeHit(eye, way, cap, wind, v0, v1, v2, v3, t0, t1)) {
+                slabIds[nSlabs] = i; sT0[nSlabs] = t0; sT1[nSlabs] = min(t1, t0+140.f); ++nSlabs;
+            }
+        } else if (v3.w>=65536.f) {
+            if (natVolumeHit(eye, way, cap, wind, v0, v1, v2, v3, t0, t1)) {
+                fallIds[nFalls] = i; fT0[nFalls] = t0; fT1[nFalls] = t1; ++nFalls;
+            }
+        } else if (natVolumeHit(eye, way, cap, wind, v0, v1, v2, v3, t0, t1) && natVolumeRefine(eye, way, wind, v0, v1, v2, v3, t0, t1)) {
+            plumeIds[nPlumes] = i; pT0[nPlumes] = t0; pT1[nPlumes] = t1; ++nPlumes;
         }
     }
-    if (nPlumes==0 && nSlabs==0) return;
+    if (nPlumes==0 && nSlabs==0 && nFalls==0) return;
     for (int a=0; a<nPlumes-1; ++a) for (int b=a+1; b<nPlumes; ++b) if (pT0[b]<pT0[a]) {
         int ti = plumeIds[a]; plumeIds[a] = plumeIds[b]; plumeIds[b] = ti;
         float f0 = pT0[a]; pT0[a] = pT0[b]; pT0[b] = f0; float f1 = pT1[a]; pT1[a] = pT1[b]; pT1[b] = f1;
@@ -861,6 +916,125 @@ inline void natVolumesMarch(float3 eye, float3 way, float away, float2 pixel, fl
     bool hasLedges = (hdrFlags&2)!=0;
     float jitter = natNoise(pixel, turn, view.shutter.w);
     float camFy = length(float3(view.camera[0][1], view.camera[1][1], view.camera[2][1]))*.5f*max(view.viewportAndFlags.y, 360.f);
+
+    // Falling water: deterministic analytic front & back sheet crossings (zero speckle, zero contour lines)
+    // plus a small jittered march restricted strictly to the soft plunge boil & foot mist.
+    for (int fi=0; fi<nFalls && trans>.03f; ++fi) {
+        int idx = fallIds[fi];
+        float4 v0 = natRow(view, vStart+4*idx), v1 = natRow(view, vStart+4*idx+1), v2 = natRow(view, vStart+4*idx+2), v3 = natRow(view, vStart+4*idx+3);
+        float4 lRow = hasLedges ? natRow(view, ledgeBase+idx) : float4(0.f);
+        float bits = floor(v3.w+5e-4f);
+        float tmp2 = floor(bits/1024.f);
+        float lipR = 1.f+15.f*((tmp2-64.f*floor(tmp2/64.f))/63.f);
+        float dropK = floor(tmp2/64.f)/63.f;
+        float t0 = fT0[fi], t1 = fT1[fi];
+        float H = max(v1.w, .05f);
+        float3 segMid = eye+way*(.5f*(t0+t1));
+        float3 baseAmb = natAmbientLight(segMid, view);
+#if ASHEN_GL
+        CoreEmitter src = coreEmitter(segMid-view.cameraOrigin.xyz);
+#else
+        CoreEmitter src = coreEmitter(segMid, view);
+#endif
+        bool hasSun = max(src.energy.r, max(src.energy.g, src.energy.b))>1e-4f;
+
+        // Stage A: three deterministic analytic sheet layers (front, core, back — zero random start, zero speckle!).
+        float sCross, sHalf; float2 fwd2;
+        if (natFallsCross(eye, way, t0, t1, v0, v1, v2, wind, lRow, lipR, dropK, sCross, sHalf, fwd2)) {
+            float sEnter = max(t0, sCross-sHalf);
+            float sExit  = min(away, min(t1, sCross+sHalf));
+            if (sExit>sEnter+1e-4f) {
+                float depthSpan = sExit-sEnter;
+                float sideSign = dot(way.xy, fwd2)<0.f ? 1.f : -1.f;
+                float pixFoot = sCross/max(camFy, 180.f);
+                float probe = max(.36f, 1.55f*v0.w);
+                float lFrac[3] = {.18f, .50f, .82f};
+                float lPar[3]  = {1.f, 0.f, -1.f};
+                for (int layer=0; layer<3 && trans>.03f; ++layer) {
+                    float sL = mix(sEnter, sExit, lFrac[layer]);
+                    float dL = (1.f/3.f)*depthSpan;
+                    float3 pL = eye+way*sL;
+                    float3 emit, alb; float g, airS;
+                    float lSide = lPar[layer]*sideSign;
+                    float sig = natFallsSheetEval(pL, t, wind, pixFoot, v0, v1, v2, v3, lRow, lipR, dropK, lSide, emit, alb, g, airS);
+                    if (sig<=1e-4f && max(emit.r, max(emit.g, emit.b))<=1e-4f) continue;
+                    float3 inLight = baseAmb*(.56f+.44f*saturate((pL.z-v0.z)/H));
+                    float upTau = natVolDensityFast(pL+float3(0.f, 0.f, probe*.85f), t, wind, v0, v1, v2, v3)*(probe*.85f);
+                    float skyOcc = exp(-upTau*1.65f)*(.30f+.70f*trans);
+                    inLight *= mix(.16f, .88f, skyOcc);
+                    if (airS<.65f) {
+                        float glint = (1.f-airS)*(.25f+.75f*pow(saturate(1.f-abs(way.z)), 2.6f));
+                        inLight += baseAmb*(.85f*glint);
+                    }
+                    if (hasSun) {
+#if ASHEN_GL
+                        float vis = corePlainSun(pL-view.cameraOrigin.xyz);
+#else
+                        float vis = corePlainSun(pL, view, shadow);
+#endif
+                        if (vis>0.f) {
+                            float tau = natVolDensityFast(pL+src.direction*probe, t, wind, v0, v1, v2, v3)*probe;
+                            float hg = .079577f*(1.f-g*g)/pow(max(1.f+g*g-2.f*g*dot(way, src.direction), 1e-3f), 1.5f);
+                            float specW = airS<.65f ? (1.f-airS)*.55f*pow(saturate(dot(way, src.direction)*.5f+.5f), 10.f) : 0.f;
+                            float sunAtten = exp(-tau*2.05f)+.18f*alb.b*exp(-tau*.45f);
+                            inLight += src.energy*(vis*(1.45f*hg+.09f+specW))*sunAtten;
+                        }
+                    }
+                    if (nLamps>0) {
+                        for (int li=0; li<min(nLamps, 4); ++li) {
+                            CoreLamp L = view.lamps[li];
+                            float far2; float3 q = lampPoint(L, pL, .5f, .5f, far2);
+                            float3 dl = q-pL; float d2 = max(dot(dl, dl), .04f); float3 ldir = dl*rsqrt(d2);
+                            float3 le = lampLight(L, ldir, max(far2, .04f));
+                            if (max(le.r, max(le.g, le.b))>.003f) {
+                                float hgL = .079577f*(1.f-g*g)/pow(max(1.f+g*g-2.f*g*dot(way, ldir), 1e-3f), 1.5f);
+                                inLight += le*(1.45f*hgL+.08f)*exp(-sig*probe*.45f);
+                            }
+                        }
+                    }
+                    float stepT = exp(-sig*dL);
+                    scatter += trans*((alb*inLight)*(1.f-stepT)+emit*dL);
+                    trans *= stepT;
+                }
+            }
+        }
+
+        // Stage B: soft foot plunge-boil and base mist only (marched inside analytic foot ellipsoid).
+        float lPb, lAb, lSb;
+        float fLenB = length(v1.xy);
+        float2 fwdB = fLenB>1e-3f ? v1.xy/fLenB : float2(0.f, -1.f);
+        float2 latB = float2(-fwdB.y, fwdB.x);
+        float2 cBot = natFallsKinematics(v0.z-H, v0, v1, wind, lRow, dropK, fwdB, lPb, lAb, lSb);
+        float3 mBase = float3(cBot+wind*.55f, v0.z-H);
+        float wBot = v0.w*lipR*(1.f+.32f*lSb)+v2.z*pow(H, .85f)*.55f;
+        float tBot = v0.w*(.52f/sqrt(4.2f)+.55f+.48f*lAb)+v2.z*pow(H, .90f)*(.42f+.58f*dropK);
+        float3 mRad = float3(max(wBot*1.70f, .8f), max(tBot*2.2f+1.0f, 1.2f), max(.22f*H, 1.25f));
+        float3 mCtr = mBase+float3(0.f, 0.f, .22f*mRad.y);
+        float3 oc = eye-mCtr;
+        float3 oE = float3(dot(oc.xy, latB)/mRad.x, dot(oc.xy, fwdB)/mRad.y, oc.z/mRad.z);
+        float3 dE = float3(dot(way.xy, latB)/mRad.x, dot(way.xy, fwdB)/mRad.y, way.z/mRad.z);
+        float eA = dot(dE, dE), eB = dot(oE, dE), eC = dot(oE, oE)-1.f;
+        float eDisc = eB*eB-eA*eC;
+        if (eDisc>0.f && eA>1e-6f && trans>.03f) {
+            float eSq = sqrt(eDisc);
+            float m0 = max(t0, (-eB-eSq)/eA);
+            float m1 = min(away, min(t1, (-eB+eSq)/eA));
+            if (m1>m0+1e-4f) {
+                int mSteps = mirrored ? 4 : 8;
+                float mDt = (m1-m0)/float(mSteps);
+                float3 mistLit = baseAmb*.72f+(hasSun ? src.energy*.24f : float3(0.f));
+                for (int ms=0; ms<mSteps && trans>.03f; ++ms) {
+                    float3 pm = eye+way*(m0+(float(ms)+jitter)*mDt);
+                    float sigM = natFallsMistEval(pm, t, wind, mDt, v0, v1, v2, lRow, lipR, dropK, mBase, mRad, fwdB, latB);
+                    if (sigM>1e-4f) {
+                        float stepT = exp(-sigM*mDt);
+                        scatter += trans*(v3.xyz*mistLit)*(1.f-stepT);
+                        trans *= stepT;
+                    }
+                }
+            }
+        }
+    }
 
     int grpStart = 0;
     while (grpStart<nPlumes && trans>.035f) {
@@ -1051,7 +1225,7 @@ inline void natVolumesMarch(float3 eye, float3 way, float away, float2 pixel, fl
     }
 }
 
-// Reflect GPU volumes (waterfalls, fire, smoke) into planar lake/water reflections for both Metal and OpenGL.
+// Reflect GPU volumes (waterfalls via exact analytic sheet crossing with real strands & gaps; fire/smoke via fast march).
 inline void naturePlanarReflect(float3 from, float3 dir, float2 pixel, float turn, constant CoreView &view, thread float3 &reflected) {
     float4 hdr = natRow(view, 0);
     int vStart = 8+int(hdr.y+.5f), count = min(int(hdr.z+.5f), 8);
@@ -1062,16 +1236,41 @@ inline void naturePlanarReflect(float3 from, float3 dir, float2 pixel, float tur
     float dice = natNoise(pixel, turn, view.shutter.w);
     float3 sunE = view.sunlightAndAmbient.xyz*view.directionAndPower.w;
     float3 amb = view.sunlightAndAmbient.w*mix(pow(max(view.horizonAndFog.xyz, float3(0.f)), float3(2.2f))*.48f+.14f, float3(.72f, .84f, 1.04f), .5f);
+    int hdrFlags = int(hdr.w+.5f);
+    int ledgeBase = vStart+4*count+((hdrFlags&1)!=0 ? 256 : 0);
+    bool hasLedges = (hdrFlags&2)!=0;
+    float camFy = length(float3(view.camera[0][1], view.camera[1][1], view.camera[2][1]))*.5f*max(view.viewportAndFlags.y, 360.f);
     for (int i=0; i<count && vTrans>.06f; ++i) {
         float4 v0 = natRow(view, vStart+4*i), v1 = natRow(view, vStart+4*i+1), v2 = natRow(view, vStart+4*i+2), v3 = natRow(view, vStart+4*i+3);
         float t0, t1;
         if (v3.w<0.f || !natVolumeHit(from, dir, 2500.f, wind, v0, v1, v2, v3, t0, t1)) continue;
         float bits = floor(v3.w+5e-4f);
-        float dropK = floor(floor(bits/1024.f)/64.f)/63.f;
+        float tmp2 = floor(bits/1024.f);
+        float lipR = 1.f+15.f*((tmp2-64.f*floor(tmp2/64.f))/63.f);
+        float dropK = floor(tmp2/64.f)/63.f;
+        if (dropK>.01f) {
+            float4 lRow = hasLedges ? natRow(view, ledgeBase+i) : float4(0.f);
+            float sCross, sHalf; float2 fwd2;
+            if (natFallsCross(from, dir, t0, t1, v0, v1, v2, wind, lRow, lipR, dropK, sCross, sHalf, fwd2)) {
+                float3 pC = from+dir*sCross;
+                float pixFoot = (length(view.eyeAndPlane.xyz-from)+sCross)/max(camFy, 180.f);
+                float3 emit, alb; float g, airS;
+                float sideSign = dot(dir.xy, fwd2)<0.f ? 1.f : -1.f;
+                float sig = natFallsSheetEval(pC, t, wind, pixFoot, v0, v1, v2, v3, lRow, lipR, dropK, sideSign, emit, alb, g, airS);
+                if (sig>1e-4f || max(emit.r, max(emit.g, emit.b))>1e-4f) {
+                    float dPath = 1.75f*sHalf;
+                    float stepT = exp(-sig*dPath);
+                    float3 lit = amb*.62f+sunE*(.18f*saturate(.45f+.55f*airS));
+                    vScat += vTrans*((alb*lit)*(1.f-stepT)+emit*dPath);
+                    vTrans *= stepT;
+                }
+            }
+            continue;
+        }
         float dt = (t1-t0)*(1.f/6.f);
         for (int k=0; k<6 && vTrans>.06f; ++k) {
             float3 p = from+dir*(t0+(float(k)+dice)*dt);
-            float sig = natVolDensityFast(p, t, wind, v0, v1, v2, v3)*(dropK>.01f ? .68f : 1.f);
+            float sig = natVolDensityFast(p, t, wind, v0, v1, v2, v3);
             if (sig>1e-4f) {
                 float stepT = exp(-sig*dt);
                 float3 emit = float3(0.f);
@@ -1079,9 +1278,7 @@ inline void naturePlanarReflect(float3 from, float3 dir, float2 pixel, float tur
                     float u = clamp((p.z-v0.z)/max(v1.w,.2f), 0.f, 1.f);
                     emit = float3(1.8f, .62f, .09f)*(v2.y*(1.f-smoothstep(.08f, .50f, u))*2.4f);
                 }
-                float3 lit = amb*(dropK>.01f ? .56f : .85f)+sunE*(dropK>.01f ? .16f : .18f);
-                float3 col = dropK>.01f ? mix(float3(.26f, .38f, .48f), v3.xyz, smoothstep(.35f, 1.8f, sig)) : v3.xyz;
-                vScat += vTrans*(col*lit+emit)*(1.f-stepT);
+                vScat += vTrans*(v3.xyz*(amb*.85f+sunE*.18f)+emit)*(1.f-stepT);
                 vTrans *= stepT;
             }
         }

@@ -376,10 +376,10 @@ _LEDGE_CACHE = {}
 
 
 def _mesh_aabb(mesh):
-    """Cache local-space AABB per Mesh id to avoid multiplying dense vertex arrays every subframe."""
-    key = id(mesh)
-    entry = _MESH_AABB_CACHE.get(key)
+    """Cache local-space AABB keyed on positions array identity (holds array ref so id cannot be reused)."""
     pos = mesh.positions
+    key = id(pos)
+    entry = _MESH_AABB_CACHE.get(key)
     if entry is not None and entry[0] is pos:
         return entry[1], entry[2]
     lo, hi = pos.min(0).astype(float), pos.max(0).astype(float)
@@ -401,13 +401,14 @@ def _world_aabb(obj):
 
 
 def _sample_bathymetry(scene, z0, cx, cy, water):
-    """Build (and cache across static subframes) a 32x32 real-scene depth grid covering 84x84 m around (cx, cy)."""
+    """Build (and cache strictly by exact positions array identity + exact transforms) a 32x32 depth grid."""
     span = 84.
     ox, oy = cx - .5 * span, cy - .5 * span
     inv = 31. / span
-    # Build lightweight signature of relevant ground/terrain objects (skipping trees/plants and small boulders).
+    # Build pure-time signature keyed on exact array identity + exact float transform bytes (zero rounding).
     cands = []
-    sig = [round(z0, 3), cx, cy, water["shore"], round(water["slope"], 4)]
+    held_arrs = []
+    sig = [float(z0), float(cx), float(cy), water["shore"], float(water["slope"])]
     for obj in scene.objects:
         wd = getattr(obj, "_nature_tag", None)
         if wd in ("water", "snowcap") or getattr(obj, "unseen", False) or hasattr(obj, "records"):
@@ -421,11 +422,14 @@ def _sample_bathymetry(scene, z0, cx, cy, water):
             continue
         if max(hi[0] - lo[0], hi[1] - lo[1]) < 8.0:
             continue
+        pos_arr = obj.mesh.positions
         cands.append(obj)
-        sig.append((len(obj.mesh.positions), tuple(np.round(lo, 2)), tuple(np.round(hi, 2))))
+        held_arrs.append(pos_arr)
+        sig.append((id(pos_arr), np.asarray(obj.position, "f8").tobytes(), np.asarray(obj.transform, "f8").tobytes()))
     cache_key = tuple(sig)
-    if cache_key in _BATHY_CACHE:
-        return _BATHY_CACHE[cache_key]
+    entry = _BATHY_CACHE.get(cache_key)
+    if entry is not None and len(entry[0]) == len(held_arrs) and all(a is b for a, b in zip(entry[0], held_arrs)):
+        return entry[1]
 
     xs = np.linspace(ox, ox + span, 32)
     ys = np.linspace(oy, oy + span, 32)
@@ -487,7 +491,7 @@ def _sample_bathymetry(scene, z0, cx, cy, water):
     res = None if (not found_ground and water["shore"] is None) else ((ox, oy, inv, default_d), depth.ravel())
     if len(_BATHY_CACHE) > 64:
         _BATHY_CACHE.clear()
-    _BATHY_CACHE[cache_key] = res
+    _BATHY_CACHE[cache_key] = (tuple(held_arrs), res)
     return res
 
 
@@ -555,20 +559,21 @@ def _add_roof_snow_caps(scene, snow_w):
         sq = (np.abs(ct) ** 14 + np.abs(st) ** 14) ** (-1.0 / 14.0)
         bx, by = ct * sq, st * sq
         down_b = np.clip((bx * gl_xy[0] + by * gl_xy[1]) * .5 + .5, 0., 1.)
-        # Soft organic wind-sculpted overhang covering all edges cleanly, slightly plumper on the downslope eave.
-        soft_wave = .82 + .12 * np.sin(th * 3.0 + .6) + .06 * np.cos(th * 5.0 - 1.1)
-        over_scale = 1.0 + (.062 + .035 * down_b * soft_wave) * k_snow
-        # Smooth continuous dome + semicircular bullnose roll tucked cleanly into the roof top (zero sharp shoulder or dark underside line).
-        r_dom = np.linspace(0.04, 0.90, 9)
-        h_crown = (.25 + .06 * k_snow)
-        h_rim = (.15 + .035 * k_snow) * (.88 + .12 * down_b)
+        # Generous soft wind-sculpted overhang clearing the roof box's own snow-lifted bevel on all sides & corners
+        # (prevents lifted roof bevel edges or corners from poking through the snow cushion skirt).
+        soft_wave = .86 + .08 * np.sin(th * 3.0 + .6) + .06 * np.cos(th * 5.0 - 1.1)
+        over_scale = 1.0 + (.114 + .028 * down_b * soft_wave) * k_snow
+        # Smooth continuous dome + semicircular bullnose roll wrapping cleanly outside the roof edge before tucking under.
+        r_dom = np.linspace(0.04, 0.92, 9)
+        h_crown = (.26 + .06 * k_snow)
+        h_rim = (.16 + .035 * k_snow) * (.88 + .12 * down_b)
         bull_r = .5 * h_rim
-        tuck = -.022  # seats cleanly inside roof top surface so there is zero floating gap or dark line
-        # Top dome rings (r from 0.04 to 0.90) ending seamlessly at z = tuck + 2 * bull_r
+        tuck = -.052  # drapes cleanly below the roof top bevel outside the slab so zero dashes or corner scraps show
+        # Top dome rings (r from 0.04 to 0.92) ending seamlessly at z = tuck + 2 * bull_r
         rings_x, rings_y, rings_z = [], [], []
         z_rim_top = tuck + 2.0 * bull_r
         for rv in r_dom:
-            u_r = rv / 0.90
+            u_r = rv / 0.92
             arch = math.cos(.5 * math.pi * (u_r ** 1.6))
             px_r = cx_l + bx * (hx * over_scale * rv)
             py_r = cy_l + by * (hy * over_scale * rv)
@@ -579,10 +584,10 @@ def _add_roof_snow_caps(scene, snow_w):
             rings_y.append(py_r)
             rings_z.append(lz1 + z_m / z_scale)
         # 8-ring semicircular bullnose rim wrapping smoothly from z_rim_top (a=0) around equator (a=pi/2) to roof tuck (a=pi).
-        bull_ang = np.linspace(0.22, math.pi, 8)
+        bull_ang = np.linspace(0.20, math.pi, 8)
         for ang in bull_ang:
             s_a, c_a = math.sin(ang), math.cos(ang)
-            r_out = 0.90 + 0.10 * s_a - 0.04 * max(0., -c_a)
+            r_out = 0.92 + 0.08 * s_a - 0.02 * max(0., -c_a)
             px_r = cx_l + bx * (hx * over_scale * r_out)
             py_r = cy_l + by * (hy * over_scale * r_out)
             eave_drape = -.016 * down_b * k_snow * max(0., s_a)
@@ -746,7 +751,8 @@ def seen(scene, camera):
                 w_lim = max(r0 * lip_r * 1.35, 1.2)
                 f_lim = max(fl * math.sqrt(max(H, .5) * .204) + 3.2, 2.5)
                 l_cands = []
-                l_sig = [round(x0, 2), round(y0, 2), round(z0, 2), round(H, 2), round(w_lim, 2), round(f_lim, 2)]
+                l_held = []
+                l_sig = [float(x0), float(y0), float(z0), float(H), float(w_lim), float(f_lim)]
                 for obj in scene.objects:
                     if getattr(obj, "unseen", False) or getattr(obj, "_nature_tag", None) in ("water", "snowcap") or hasattr(obj, "records"):
                         continue
@@ -757,11 +763,15 @@ def seen(scene, camera):
                         continue
                     if hi[0] < x0 - w_lim - f_lim or lo[0] > x0 + w_lim + f_lim or hi[1] < y0 - w_lim - f_lim or lo[1] > y0 + w_lim + f_lim:
                         continue
+                    pos_arr = obj.mesh.positions
+                    nrm_arr = obj.mesh.normals
                     l_cands.append(obj)
-                    l_sig.append((len(obj.mesh.positions), tuple(np.round(lo, 2)), tuple(np.round(hi, 2))))
+                    l_held.append((pos_arr, nrm_arr))
+                    l_sig.append((id(pos_arr), id(nrm_arr), np.asarray(obj.position, "f8").tobytes(), np.asarray(obj.transform, "f8").tobytes()))
                 l_key = tuple(l_sig)
-                if l_key in _LEDGE_CACHE:
-                    lrow = list(_LEDGE_CACHE[l_key])
+                l_entry = _LEDGE_CACHE.get(l_key)
+                if l_entry is not None and len(l_entry[0]) == len(l_held) and all(a[0] is b[0] and a[1] is b[1] for a, b in zip(l_entry[0], l_held)):
+                    lrow = list(l_entry[1])
                 else:
                     hits_u = []
                     for obj in l_cands:
@@ -787,7 +797,7 @@ def seen(scene, camera):
                         lrow[3] = min(1.4, max(.25, .11 * H))
                     if len(_LEDGE_CACHE) > 64:
                         _LEDGE_CACHE.clear()
-                    _LEDGE_CACHE[l_key] = tuple(lrow)
+                    _LEDGE_CACHE[l_key] = (tuple(l_held), tuple(lrow))
         ledge_rows.append(lrow)
 
     # Pad wakes to 8 whenever water is active so 32-subframe sweep() always sees identical atmosphere shape.
