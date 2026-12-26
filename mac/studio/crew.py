@@ -26,7 +26,7 @@ from time import monotonic, process_time
 
 from ready import loading
 from . import once as files
-from .machine import Machine, cores, memory, seat, seats, union, weight
+from .machine import Machine, cores, memory, ran, seat, seats, union, weight
 from .once import once                        # for whoever takes both from here
 from .table import DONE, FAILED, Table
 from .wire import hear, pack, say, words
@@ -195,6 +195,7 @@ class Helper:
         self.owes = self.last = self.holds = 0                   # items without an answer, those of the last order, bytes
         self.shown = False                                       # whether it has made something, and so holds what that needs
         self.lends = False                                       # whether it is at somebody's list
+        self.ran = None                                          # how long it had calculated when it was last thought to hang
         trunks = files.packed()
         if trunks is not self.trunks: self.trunks, self.has = trunks, 0
         for file in (*trunks[self.has:], packed): socket.send_fds(self.link, [b"."], [file])
@@ -366,6 +367,9 @@ class Foreman(threading.Thread):
                 self.job.weigh(answer[2])
                 self.table.settle(*answer)
         for h in [h for h in self.crew if (h.owes or h.lends) and monotonic()-h.spoke > 10+10*self.longest]:
+            if h.ran != (now := ran(h.process.pid)):             # it is at something long
+                h.ran, h.spoke = now, monotonic()
+                continue
             self.most = len(self.crew)-1                         # it hangs
             self.part(h)
 

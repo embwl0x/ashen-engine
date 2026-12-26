@@ -68,6 +68,15 @@ def weight():
     return out[9] or resource.getrusage(resource.RUSAGE_SELF).ru_maxrss
 
 
+def ran(process):
+    """How long a process of this user has calculated, in a unit of the system. It only tells whether that goes on."""
+    if sys.platform != "darwin":
+        return Path(f"/proc/{process}/stat").read_text().rsplit(")", 1)[1].split()[11:13]
+    out = (ct.c_uint64*64)()
+    ct.CDLL(None).proc_pid_rusage(process, 0, out)
+    return out[2:4]
+
+
 def taken(k):
     """A core for a helper, if no other helper of this user has it. The system frees it when the file closes, however this process ends."""
     import fcntl
