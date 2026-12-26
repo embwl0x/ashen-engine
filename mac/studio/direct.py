@@ -545,8 +545,11 @@ class Stage:
             one = dict(zip(self.meshes,self.scene.objects)).get(key)
             if getattr(one,"studio_primitive",(None,))[0]!="terrain": raise ValueError("Add a named terrain before the town")
             ground = one.mesh,tuple(one.position-pos),tuple(one.transform.ravel())
+        # Keep the same cuts through a camera move, including the two ends of the shutter.
+        lens = getattr(self,"lenses",{}).setdefault(name or len(self.meshes),
+            (tuple(np.subtract(self.view.eye,pos)),2*np.tan(np.radians(self.view.fov*.5))/1080))
         mesh = city(size,height,seed,traffic,wet,snow,square,blocks,town,ground,
-                    tuple(self.meshes.items()) if town or blocks else ())
+                    tuple(self.meshes.items()) if town or blocks else (),lens)
         host = self.add(mesh,pos=pos,name=name,tag=tag)
         first = len(self.scene.objects)
         from .crowd import pavement
@@ -676,6 +679,7 @@ class Script:
 
     def frame(self, time, raw=False, *, calls=None):
         stage = Stage(time, self.data["duration"], self.grip)
+        stage.lenses = self.sites.setdefault("lenses",{})
         if calls is not None:
             stage.meshes = calls
         try:

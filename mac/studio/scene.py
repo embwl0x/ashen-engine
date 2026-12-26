@@ -342,6 +342,10 @@ class Shot:
                 try:
                     opts = {k:item[k] for k in ("seed",*fields) if k in item and k!="people"}
                     town = item.get("town")
+                    if town:
+                        camera = data["camera"]
+                        eye = rotate(*item.get("rotation",())).T @ np.subtract(camera["eye"],item.get("position",[0]*3))
+                        opts["lens"] = tuple(eye),2*np.tan(np.radians(camera.get("fov",45)*.5))/1080
                     if isinstance(town,dict) and (ground:=town.get("ground")):
                         site = data["objects"].get(ground,{})
                         if ground not in self.meshes or site.get("shape")!="terrain":

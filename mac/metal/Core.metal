@@ -2634,7 +2634,7 @@ inline void citySurface(CoreVaryings in, constant CoreView &view, float3 n, floa
         return;
     }
     base *= wear;
-    if (part==6 && n.z>0.f && (in.masonry>>7)) {
+    if (part==4 || part==5 || (part==6 && (in.masonry>>7))) {
         if (snow) base = mix(base,float3(.79f,.86f,.95f),smoothstep(.12f,.56f,n.z+.18f*(grain-.5f)));
         aglow = base*night*cool*.042f;
         return;
@@ -2697,15 +2697,16 @@ inline void citySurface(CoreVaryings in, constant CoreView &view, float3 n, floa
     float dice = cityDie(id+salt), shade = fract(dice*57.3f), tone = fract(dice*31.7f);
     float suite = cityDie(float2(floor(id.x/(mirrorGlass ? 5.f : 2.f)),id.y)+salt);
     float busy = shop ? .82f : .22f+.35f*fract(salt*.318f);
-    float on = step(mix(suite,dice,mirrorGlass ? .41f : .78f),busy);
+    float on = step(mix(suite,dice,mirrorGlass ? .41f : .78f),busy*(.55f+.65f*night));
     float3 lamp = mix(float3(1,.32f,.066f),cool,mirrorGlass ? .2f+.44f*fract(salt*.78f)+.35f*tone : tone*tone*.77f);
     float3 ray = float3(dot(-v,side),-v.z,max(dot(v,n),.035f));
-    float2 deep = g+ray.xy*(mirrorGlass ? .075f : .31f)*fine/(size*ray.z);
+    float2 deep = g+ray.xy*(paneOnly || storefront ? .015f : mirrorGlass ? .075f : .31f)*fine/(size*ray.z);
     float2 edge = min(w,.45f)*.57f;
     float2 hole = 1.f-smoothstep(opening-edge,opening+edge,abs(g));
     float2 inset = 1.f-smoothstep(opening-edge,opening+edge,abs(deep));
     float pane = hole.x*hole.y*inset.x*inset.y;
     if (broken>0.f) {
+        if (paneOnly) base = float3(.014f,.009f,.007f);
         float shards = coreGrain(float3(deep*8.f,salt));
         pane *= smoothstep(broken*.79f,broken*.79f+.08f,dice*.68f+.32f*shards);
         on *= step(broken,dice);
@@ -3316,15 +3317,76 @@ fragment CoreSurfaceResult coreSurface(CoreVaryings in [[stage_in]],
         n = reliefNormal(n,px,py,slope(.026f*coreGrain(water)+.009f*coreGrain(water*3.f)));
         roughness = .13f;
         base = in.albedo*(.55f+.63f*coreGrain(water));
-    } else if (recipeID>0 && recipeID<30 && footprint<.42f) {
+    } else if (recipeID<30 && footprint<.48f) {
+        int part = in.masonry&15;
         float age = float((in.masonry>>12)&15)/15.f;
-        Matter skin = coreMatter(recipeID,in.local,footprint,data,age,0.f);
-        float close = 1.f-smoothstep(.14f,.42f,footprint);
-        base *= mix(float3(1.f),skin.color*1.72f,close);
-        aglow += skin.glow;
-        roughness = mix(roughness,skin.rough,close);
-        metalness = skin.metal;
-        n = reliefNormal(n,px,py,close*(slope(skin.relief)+float2(dot(skin.gradient,px),dot(skin.gradient,py))));
+        float broken = float((in.masonry>>16)&15)/15.f;
+        float close = 1.f-smoothstep(.15f,.48f,footprint);
+        float3 q = in.local;
+        float3 side = normalize(float3(-n.y,n.x,0)+1e-6f);
+        float2 face = float2(dot(q,side),q.z);
+        float relief = 0.f;
+        float2 shift = 0.f;
+        // Measure up the pitch, so the laps stay parallel to the eaves on a hip.
+        if (part==4 || part==5) {
+            int rule = int(round(in.finish.y));
+            float2 unit = exp2((float2(rule&4095,rule>>12)-2048.f)/64.f);
+            bool sheet = (rule>>12)==0;
+            unit.y = sheet ? 8.f : unit.y;
+            if (part==4) face.y /= max(.04f,length(n.xy));
+            float detail = 1.f-smoothstep(.13f,.68f,footprint/min(unit.x,unit.y));
+            float grit = coreGrain(q*33.f)-.5f;
+            float2 uv = (face+.003f*grit+.009f*coreGrain(q*2.f))/unit;
+            uv.x += sheet ? 0.f : .5f*floor(uv.y);
+            float die = cityDie(floor(uv));
+            float2 tile = fract(uv);
+            float2 gap = min(tile,1.f-tile)*unit;
+            float joint = 1.f-smoothstep(.002f,.009f+footprint*.38f,sheet ? gap.x : min(gap.x,gap.y));
+            float lip = sheet ? 0.f : exp(-tile.y*7.f);
+            float wave = cos(tile.x*6.283185f);
+            float lost = smoothstep(.96f,.99f,die+.33f*broken);
+            float shade = .77f+.41f*die+.14f*grit-.46f*joint-.32f*lip-.57f*lost;
+            base *= mix(.89f,max(.09f,shade),detail);
+            relief = detail*(sheet ? .018f*joint : .005f*(die-joint)-.011f*tile.y-.024f*lost+.002f*wave);
+            if (part==4) {
+                float damp = coreGrain(q*1.7f)+grit*.24f+.28f*lip-.3f*dot(n,view.directionAndPower.xyz);
+                base = mix(base,float3(.066f,.089f,.017f)*(.9f+grit),age*smoothstep(.53f,.9f,damp));
+            }
+        }
+        if (recipeID>0) {
+            // Run grain along each piece of joinery, never across the post every six inches.
+            float3 wood = (part==12 || in.finish.y>.5f) ? q.zxy : float3(face.x,q.z,dot(q,n));
+            Matter skin = coreMatter(recipeID,recipeID==10 ? wood*float3(1,.1f,.1f) : q,footprint,data,age,0.f);
+            float3 tint = skin.color*1.72f;
+            if (recipeID==10) {
+                float fibre = coreGrain(wood*float3(2,71,71)+.7f*coreGrain(q*4.f));
+                float cut = smoothstep(.67f,.86f,fibre)*(1.f-smoothstep(.003f,.026f,footprint));
+                tint = float3(1.09f,.97f,.87f)*(.64f+.57f*coreGrain(wood*float3(.73f,13,13))+.19f*fibre-.48f*cut);
+                skin.relief = -.0012f*cut;
+            }
+            if (part==4 && recipeID!=22) tint = mix(float3(.96f),tint,.23f);
+            if (recipeID==13 || recipeID==14) {
+                float grit = coreGrain(q*38.f)-.5f;
+                float stain = coreGrain(q*.84f)+.33f*coreGrain(q*6.f)+.13f*grit;
+                float peel = smoothstep(1.19f,1.25f,stain+.48f*age);
+                float2 stone = (face+.033f*grit)/float2(.43f,.22f);
+                stone.x += .5f*floor(stone.y);
+                float2 edge = abs(fract(stone)-.5f);
+                float crack = smoothstep(.4f,.49f,max(edge.x,edge.y));
+                float mark = recipeID==13 ? smoothstep(.46f,.5f,edge.y) : 0.f;
+                base = mix(base,float3(.23f,.16f,.11f)*(.59f+.73f*cityDie(floor(stone))-.43f*crack),peel*close);
+                base *= 1.f-.27f*mark;
+                relief -= peel*(.012f+.009f*crack)+.0016f*mark;
+            }
+            base *= mix(float3(1.f),tint,close);
+            aglow += skin.glow;
+            roughness = mix(roughness,skin.rough,close);
+            metalness = skin.metal;
+            relief += skin.relief;
+            shift = float2(dot(skin.gradient,px),dot(skin.gradient,py));
+        }
+        if (recipeID>0 || part==4 || part==5)
+            n = reliefNormal(n,px,py,close*(slope(relief)+shift));
     }
 #endif
 #if ASHEN_MATTER
