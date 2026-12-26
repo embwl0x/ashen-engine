@@ -302,7 +302,7 @@ class Crowd:
                 if step:
                     self.size[ids,1] = 1 if together>1 else self.size[ids,2].mean()
                     step *= self.size[ids[0],1]
-                beat = None if w.get("moves") else 0 if w.get("pose") else beat*3+(0 if together>1 else 2.292*w["seed"])
+                beat = None if w.get("moves") else 0 if w.get("pose") else beat*3 if together>1 else beat*2.71+2.292*w["seed"]
             else: frames,period,step = loop(style,move,keys.get(style,""))
             if rate and step: period = step/rate
             self.speed[ids] = step/period
@@ -345,24 +345,24 @@ class Crowd:
     def draw(self,t,name,eye,R,T,target,shadow=True,tag=0,city=False,fov=45,pixels=1080):
         start,turn,lap = self.places(t,R,T,target)
         start,turn = start.reshape(-1,3),turn.reshape(-1,3,3)
-        # Measure the angle at the head, including the camera height and the size of each copy.
+        # A close camera can see a face long after the coat has left the frame.
         scale = self.size[np.arange(len(start))%self.count,2]
-        distance = np.linalg.norm(start+turn[:,:,2]*(1.55*scale[:,None])-eye,axis=1)
-        dots = pixels*scale*np.linalg.norm(turn[:,:,2],axis=1)/np.maximum(.001,2*distance*np.tan(np.radians(fov/2)))
-        level = np.searchsorted([-540,-235,-74],-dots)
+        up = turn[:,:,2]*scale[:,None]
+        focal = pixels*np.linalg.norm(up,axis=1)/(2*np.tan(np.radians(fov/2)))
+        def dots(z): return focal/np.maximum(.001,np.linalg.norm(start+up*z-eye,axis=1))
+        body = np.searchsorted([-515,-207,-65],-dots(.96))
+        level = 4*body+np.searchsorted([-650,-157,-57],-dots(1.55))
         if self.batches is None or not np.array_equal(level,self.level):
             self.level = level
             self.batches = []
             for ids,frames,period,phase,dye in self.groups:
                 own = (ids+self.count*np.arange(len(R))[:,None]).ravel()
-                levels = level[own] if callable(frames) else np.maximum(0,level[own]-1)
+                levels = level[own] if callable(frames) else np.maximum(0,body[own]-1)
                 if phase is None: levels[:] = 0
                 for k in np.unique(levels):
-                    poses = frames(k) if callable(frames) else frames[k]
+                    poses = frames(*divmod(k,4)) if callable(frames) else frames[k]
                     visible = own[levels==k]
-                    if k<2 and phase is not None and self.together==1 and hasattr(poses[0],"awake") and len(visible)>1:
-                        for j in range(len(visible)): self.batches.append((visible[j:j+1],poses,period,phase+j*.382,dye))
-                    else: self.batches.append((visible,poses,period,phase,dye))
+                    self.batches.append((visible,poses,period,phase,dye))
         look = np.zeros(len(start))
         if self.look:
             # A passing face holds attention while it is ahead and within conversational distance.

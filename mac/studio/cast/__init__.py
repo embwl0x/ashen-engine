@@ -101,7 +101,8 @@ def awake(v,frames,w):
     """Eyes, lids and breath run on the shot clock, independently of the feet."""
     seed = w["seed"]
     x,y,z = v[:,:3].T
-    head = np.flatnonzero(((v[:,9]==2)|(v[:,10]==2))&(z>1.45))
+    head = np.flatnonzero((v[:,9]==2)|(v[:,10]==2))
+    pull = np.where(v[head,9:10]==2,1,v[head,11:12])
     left = v[head,:3]*100
     lid = (human.blinks(left,1)+human.blinks(left,-1))*(v[head,12]!=-10)
     lids = head[lid>0]
@@ -124,8 +125,8 @@ def awake(v,frames,w):
         if look:
             turn = rotate(z=look)
             axis = R[2]@[0,.008,1.51,1]
-            p[head] = (p[head]-axis)@turn.T+axis
-            n[head] = n[head]@turn.T
+            p[head] += pull*((p[head]-axis)@(turn-np.eye(3)).T)
+            n[head] += pull*(n[head]@(turn-np.eye(3)).T)
     return act
 
 
@@ -228,11 +229,11 @@ def loop(style,move):
         frames.append(np.concatenate((np.concatenate((R,T[:,:,None]),2),free)))
     transforms = np.asarray(frames,"f4").transpose(1,3,0,2).reshape(-1,keys*3)
     @lru_cache(None)
-    def level(j):
-        v,t,panels,ties,hair = tailor(w,m,j)
+    def level(j,head):
+        v,t,panels,ties,hair = tailor(w,m,j,head)
         if child:
-            head = (v[:,9]==2)|(v[:,10]==2)
-            v[head,:3] += (v[head,:3]-[0,0,1.48])*(.36*child)
+            mask = (v[:,9]==2)|(v[:,10]==2)
+            v[mask,:3] += (v[mask,:3]-[0,0,1.48])*(.36*child)
         # Two weighted homogeneous points per vertex. Normals receive no translation.
         pos = np.column_stack((v[:,:3],np.ones(len(v),"f4")))
         normal = np.column_stack((v[:,3:6],np.zeros(len(v),"f4")))
@@ -296,6 +297,6 @@ def loop(style,move):
         if actions:
             # The root moves within the mesh on a timed walk. Keep its mark for focus.
             poses[0].travel = (np.asarray(frames)[:,0]@[0,.008,.88,1])*[1,1,0]
-        if j<2: poses[0].awake = awake(v,frames,w)
+        if head<3: poses[0].awake = awake(v,frames,w)
         return poses
     return level,period,step

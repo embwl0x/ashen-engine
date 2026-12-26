@@ -130,6 +130,7 @@ def person(value,i):
 
 
 def changed(base,q):
+    if isinstance(base.get("skin"),str) and isinstance(q.get("skin"),dict): q["skin"] = {"color":base["skin"],**q["skin"]}
     for k in ("hair","skin","face","body","shift","measures"):
         if isinstance(base.get(k),dict) and isinstance(q.get(k),dict): q[k] = {**base[k],**q[k]}
     return {**base,**q}

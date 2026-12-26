@@ -29,7 +29,7 @@ def colour(c):
     return [-1-("color","trousers","accent","hair").index(c),1,0]
 
 
-def tailor(w,m,j):
+def tailor(w,m,j,head):
     S,E,W = human.ARM(m)
     b,skin = m["build"],w["skin"]
     wear = w["wear"]
@@ -150,6 +150,11 @@ def tailor(w,m,j):
                      4*max(0,w["waist"]-1)*np.exp(-((z-103)/9)**2))*np.maximum(0,np.cos(a))
         if top>=135:
             p[:,:,2] += 1.05*around(z,136,6)*np.sin(a)**2
+            if not gap:
+                # Turn the knit in to meet the neck instead of leaving the shoulder ellipse open.
+                rim = p[-1]
+                rim[:,0] = (4.8+.48*m["male"]+.09*q.get("neck",2))*np.sin(a[-1])
+                rim[:,1] = 1.6-(5.1+.4*m["male"]+.23*q.get("neck",2))*np.cos(a[-1])
             seams[id(q)] = (p,size)
         start = size
         fabric(p,trunk,q,a,stress)
@@ -269,7 +274,7 @@ def tailor(w,m,j):
                     pin[-1] = 1
                     panels.append((start,size,q,limb,np.broadcast_to(pin,p.shape[:2]),True,size))
             if arm:
-                v,t = carving("hand",0 if j<2 else j)
+                v,t = carving("hand",j)
                 M = [sign,1,1]*human.WRIST(m).T
                 add(v[:,:3]@M+W*[sign,1,1],t[::sign],w.get("gloves",bare["color"]),5+off,-6 if prosthesis or "gloves" in w else v[:,9],n=v[:,3:6]@M)
             else:
@@ -284,8 +289,8 @@ def tailor(w,m,j):
                     for i in range(4):
                         patch(xyz(np.array([[-2,2],[-2,2]])+sign*ankle,-12+2*i+np.array([[0],[.5]]),6.3+.57*i), "#c9bca7",shoe)
     from .skin import face,comb
-    face(w,m,j,add)
-    hair = comb(w,j,add)
+    face(w,m,head,add)
+    hair = comb(w,head,add)
     if w["hair"].get("braid"):
         length = w["hair"].get("length",24)
         ring = np.linspace(0,2*np.pi,(10,8,6,4)[j]+1)
@@ -331,7 +336,7 @@ def tailor(w,m,j):
     v = np.vstack(rows).astype("f4")
     bare = (v[:,12]<-8.5)&(v[:,12]>-9.6)
     if skin.get("made") in MATTER: v[bare,12] = -33-MATTER.index(skin["made"])
-    elif j<2:
+    elif head<3:
         s = human.complexion(v[bare][:,[6,7,8,13,14,12]],v[bare,:3]*100,v[bare,3:6],m)
         v[bare,6:9],v[bare,13:15],v[bare,12] = s[:,:3],s[:,3:5],s[:,5]
     else: v[bare,12] = -1

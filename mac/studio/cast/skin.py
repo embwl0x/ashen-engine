@@ -1,6 +1,8 @@
 """The sculptor's body at rest. Comb once, then carry the strands on the head bone."""
 from functools import cache
 from pathlib import Path
+import hashlib
+import json
 
 import numpy as np
 from scipy.ndimage import map_coordinates
@@ -19,35 +21,46 @@ class Comb:
         return map_coordinates(kept("field"),((p-[-15,-16,120])*2).T,order=1,cval=127,output="f4")/30
 
 
+def grown(**opts):
+    # A haircut survives a new costume, move or dye. Keep both sides of each ribbon.
+    source = Path(__file__)
+    key = json.dumps([sculpture.CODE,source.stat().st_mtime_ns,source.with_suffix(".npz").stat().st_mtime_ns,opts],sort_keys=True)
+    folder = clay.held(hashlib.sha1(key.encode()).hexdigest()[:20])
+    try: return tuple(clay.read(folder/f"{k}.npy") for k in "pns")
+    except (OSError,ValueError,EOFError):
+        v = kept("v1")
+        f = human.hair(Comb(),(v[:,:3],v[:,3:6],None,kept("t1")),np.full(3,.3),**opts)
+        clay.keep(folder,dict(p=f.positions,n=f.normals,s=f.surface))
+        return f.positions,f.normals,f.surface
+
+
 def comb(w,j,add):
     hair = w["hair"]
     trim = min([q["trim"] for q in w["wear"] if "trim" in q]+[20])
     length = hair.get("length",8)
-    if not trim or not (length or hair.get("bun")): return
-    v = kept("v1")
+    if not trim or not (length or hair.get("bun") or hair.get("locks")): return
     opts = {k:hair[k] for k in ("volume","sweep","ponytail","bun","loose","locks","streaks") if k in hair}
     opts.update(length=length,part=hair.get("part",-1.9),wave=hair.get("wave",hair.get("curl",.3)*1.8))
     if hair.get("braid"): opts.update(length=8)
-    count,step = ((4700,2),(1550,3),(320,5),(320,5))[j]
-    f = human.hair(Comb(),(v[:,:3],v[:,3:6],None,kept("t1")),np.full(3,.3),count=count,seed=w["seed"],**opts)
+    count,step = ((3800,2),(910,4),(210,6),(210,6))[j]
+    p,n,s = grown(count=count,seed=w["seed"],**opts)
     if j==3:
         # Far away only the envelope of the same comb is visible.
         from . import locks, cluster
-        path = f.positions[::2]*100
+        path = p[::2]*100
         path[:,2] = np.minimum(human.EYES+trim,path[:,2])
         if w["age"]<17: path += (path-[0,0,148])*(.36*min(1,(17-w["age"])/14))
-        if np.max(np.ptp(path,axis=0))<100:
-            p,n,_,t = locks(path,scale=2)
-            if len(t):
-                own,N,T = cluster(p,n,t,3.3)
-                if len(T): return add(p[own],T,"hair",2,-3,n=N)
+        a,b,_,t = locks(path,scale=max(2,np.ptp(path,axis=0).max()/50))
+        if len(t):
+            own,N,T = cluster(a,b,t,3.3)
+            if len(T): return add(a[own],T,"hair",2,-3,n=N)
     rings = np.unique(np.r_[np.arange(0,26,step),25])
-    take = np.arange(len(f.positions)).reshape(-1,26,2)[:,rings].ravel()
-    p,n,s = f.positions[take],f.normals[take],f.surface[take]
+    take = np.arange(len(p)).reshape(-1,26,2)[:,rings].ravel()
+    p,n,s = p[take],n[take],s[take]
     p[:,2] = np.minimum(p[:,2],(human.EYES+trim)*.01)
     if hair.get("shaved"): p[:,2] += np.maximum(0,1.54-p[:,2])*hair["shaved"]
     # Preserve coverage as adjacent strands become one broad ribbon.
-    wider = (1.16,2.65,10,28)[j]
+    wider = (1.38,4.4,16,28)[j]
     side = norm(np.cross(n,np.where(abs(n[:,2:])<.95,[0,0,1],[0,1,0])))
     p += side*s[:,4:5]*(wider-1)
     s[:,4] *= wider
@@ -88,18 +101,19 @@ def face(w,m,j,add):
         neck = np.clip((-z-11)/5,0,1)
         shoulder = np.clip((-z-15)/5,0,1)
         q = p.copy()
-        q[:,0] += x*((m["jaw"]-1)*.64*jaw+.62*(m["cheeks"]-1)*cheek+(m["nose"]-1)*nose+.08*width*mouth)
+        q[:,0] += x*((m["jaw"]-1)*.85*jaw+.8*(m["cheeks"]-1)*cheek+(m["nose"]-1)*nose+.18*width*mouth)
         q[:,0] += np.tanh(1.4*x)*(.24*tilt*eye+.41*m["full"]*cheek+.33*male*jaw)+.085*skew*nose
         q[:,0] += x*(neck*(.23*male+.34*(m["build"]-1))*(1-shoulder)+shoulder*(m["shoulders"]-1))
         q[:,1] += .47*bridge*nose-.32*male*(nose+near(3,1.9,2.6,.9))-.48*m["full"]*cheek
-        q[:,1] -= .42*depth*jaw+.27*(m["lips"]-1)*mouth
+        q[:,1] -= .42*depth*jaw+.68*(m["lips"]-1)*mouth
         q[:,2] += (.16*slant*(a-3.1)-z*(.16*old+.075*tilt))*eye+(.26*brow-.34*male-.18*old)*near(3,2,2.6,.78)
         q[:,2] += (skin.get("ears",0)+.15*old*(z+1))*ear-.34*old*nose
-        q[:,2] += ((z+6.55)*(m["lips"]-1)+a*(.22*m["smile"]+.056*smile)+x*.032*skew)*mouth
+        q[:,2] += ((z+6.55)*(m["lips"]-1)+a*(.22*m["smile"]+.09*smile)+x*.032*skew+.26*width)*mouth
         q[:,2] += np.minimum(z+2,0)*(.072*depth-.17*child+.052*male)*jaw
-        q[:,0] += x*(.055*depth+.045*male)*np.exp(-((z+3.5)/6.5)**2)
+        q[:,0] += x*(.076*depth+.045*male)*np.exp(-((z+3.5)/6.5)**2)
         q[:,1] += .34*slant*near(0,0,1.3,2.6)
-        q[:,2] -= (.15*male+.21*old)*near(3,-1.15,2,.7)
+        q[:,2] -= (.15*male+.34*old)*near(3,-1.15,2,.7)
+        q[:,2] -= .57*old*cheek+.31*old*mouth
         return shift(q).astype("f4") if shift else q
 
     p = shape(v[:,:3]+v[:,3:6]*(old*v[:,10:11]))
