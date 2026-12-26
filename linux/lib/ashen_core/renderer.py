@@ -16,6 +16,7 @@ passes in place of rays: ambient occlusion, reflections of what is on screen and
 for "gi", one diffuse bounce. Glass goes over the result just as in film.
 """
 from contextlib import ExitStack
+from copy import copy
 from functools import lru_cache
 from hashlib import sha256
 import importlib.util
@@ -520,6 +521,7 @@ class Renderer:
             programs.update(SCREEN)
         kind = (("film",) if self._linear else ()) + (("screen",) if self._screen else ())
         self._parts, default = sections(source, kind), sections(stock)
+        self._stays = "// ASHEN_MOVE" in self._parts["surface.vert"]
         builtin = lambda *stages: all(stage_source(self._parts, stage) == stage_source(default, stage) for stage in stages)
         # A Python shot always brings the whole source. Only what changes how things are drawn
         # makes it custom: that code can read gl_PrimitiveID, tags, every map and other uniforms.
@@ -993,7 +995,7 @@ class Renderer:
         """Start a frame of one frozen pose. With subframes only the camera sample changes."""
         with self._lock:
             self._make_current()
-            geometry = self._geometry(scene, shadows)
+            geometry = self._geometry(scene, shadows, camera)
             for i in range(self._subframes):
                 result = self._sample(scene, camera, shadows, i, scene.surface_time, geometry)
             return lambda: result
@@ -1008,16 +1010,30 @@ class Renderer:
             for i in range(self._subframes):
                 scene, camera = next(it)
                 self._make_current()
-                result = self._sample(scene, camera, shadows, i, frame_time, self._geometry(scene, shadows))
+                result = self._sample(scene, camera, shadows, i, frame_time, self._geometry(scene, shadows, camera))
             return lambda: result
 
-    def _geometry(self, scene, shadows):
+    def _geometry(self, scene, shadows, camera=None):
         # Only immutable Studio geometry gets a token, as on the Mac. Every other
         # pose is packed again, and a frozen one stays on the GPU between subframes.
         stamp = getattr(scene, "_static_token", None)
         key = stamp, shadows
         if stamp is not None and self._geometry_key == key:
             return self._packed
+        # Each shutter sample has its own pose here. Keep shadows, reflections and
+        # anything a MOVE hook or a later camera could bring back into view.
+        if stamp is None and self._stays and camera is not None:
+            view = None
+            for i, item in enumerate(scene.objects):
+                if not hasattr(item, "records") or item.casts_shadow:
+                    continue
+                if view is None:
+                    view = camera.matrix(self.width / self.height)
+                    scene = copy(scene)
+                    scene.objects = list(scene.objects)
+                keep = _metal._seen(item, view, scene.reflection_z)
+                if not keep.all():
+                    scene.objects[i] = item.subset(keep)
         if any(hasattr(item.mesh, "rest") for item in scene.objects):
             from .deform import pose_scene
             scene = pose_scene(scene)
