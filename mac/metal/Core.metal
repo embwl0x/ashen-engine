@@ -510,13 +510,13 @@ inline float3 blade(float3 f) {
         x += .052f*sin(13.f*y);
         float u = abs(x), row = (y-u*(.23f+.084f*sin(11.f*y)))*6.f+.41f*sign(x);
         float j = floor(row), r = sin(14.3f*j+3.f*sign(x));
-        float reach = .81f+.11f*sin(1.3f*j)+.08f*r;
+        float reach = .76f+.14f*sin(1.3f*j)+.1f*r;
         float along = u/reach;
         float across = fract(row)-.5f+.11f*sin(8.f*along+r);
         twig = max(.022f*(1.f-y)-u,.043f*(1.f-along)-abs(across));
-        float pair = 3.8f*along+.23f*sign(across)+.17f*r-.74f*abs(across);
+        float pair = (3.8f+.78f*r)*along+.23f*sign(across)+.39f*r-(.56f+.31f*r)*abs(across);
         x = 1.64f*(fract(pair)-.5f);
-        y = abs(across)*(1.87f+.41f*sin(7.f*j+floor(pair)*11.f));
+        y = abs(across)*(1.76f+.64f*sin(7.f*j+floor(pair)*11.f));
         if (j<0.f || j>5.f || along>1.f) return float3(0.f,0.f,.022f*(1.f-f.y)-u);
     } else if (depth==1) {
         twig = .032f*(1.f-y)-abs(x);
@@ -540,7 +540,7 @@ inline float cutLeaf(float3 f, float2 width) {
     int depth = (leafCode(f.z)>>17)&3;
     if (depth==2 || depth==1) {
         float across = abs(f.x+.054f*sin(13.f*f.y));
-        float span = .72f-.49f*f.y*f.y+.081f*sin(27.f*f.y+2.f*sign(f.x));
+        float span = .67f-.44f*f.y*f.y+.14f*sin(31.f*f.y+2.f*sign(f.x));
         float pitch = max(width.x*.5f,width.y)*(depth==2 ? 8.f : 2.6f);
         if (pitch>=.62f) return span-across;
         return mix(blade(f).z,span-across,smoothstep(.11f,.62f,pitch));
