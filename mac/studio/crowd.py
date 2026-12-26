@@ -359,7 +359,9 @@ class Crowd:
                     if made and k%4<2 and all(index%self.count in self.seeds for index in visible):
                         asked.extend((np.array([index]),frames,(*divmod(k,4),self.seeds[index%self.count]),period,phase,dye) for index in visible)
                     else: asked.append((visible,frames,divmod(k,4) if made else k,period,phase,dye))
-            every(players.level,[frames.key(*seen) for _,frames,seen,*_ in asked if callable(frames)])
+            # Whoever stands near takes far longer than one that may lie on the disk. The crew judges a list by its first, so they are two.
+            keys = [frames.key(*seen) for _,frames,seen,*_ in asked if callable(frames)]
+            for far in (True,False): every(players.level,[key for key in keys if key[-1]==far])
             for visible,frames,seen,period,phase,dye in asked:
                 poses = frames(*seen) if callable(frames) else frames[seen]
                 if sys.platform=="darwin" and callable(frames) and not hasattr(poses[0],"parts"):
