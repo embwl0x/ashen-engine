@@ -82,11 +82,10 @@ def daylight(light):
     moon = z < -.12
     mass = 1/math.sqrt(max(0.,-z if moon else z)**2+.002)
     beam = np.exp(-mass*(np.array([.062,.129,.265])+.12*haze))
-    beam *= .025*(1-rise(-.22,-.12)) if moon else 4.5*rise(-.01,.012)
-    beam *= 1-.98*cloud**3
+    power = .025*(1-rise(-.22,-.12)) if moon else 4.5*rise(-.01,.012)
     light["direction"] = tuple(-way if moon else way)
-    light.setdefault("power",max(beam))
-    light.setdefault("color",tuple(beam/max(1e-8,max(beam))))
+    light.setdefault("power",power*max(beam)*(1-.98*cloud**3))
+    light.setdefault("color",tuple(beam/max(beam)))
     day = rise(-.105,.22)**.72
     gold = rise(-.14,-.02)*(1-rise(.0,.36))
     night = np.array([.0016,.003,.007])
@@ -96,7 +95,6 @@ def daylight(light):
     light.setdefault("zenith",tuple(((1-grey)*zenith+grey*.48*horizon)**(1/2.2)))
     light.setdefault("horizon",tuple(horizon**(1/2.2)))
     light.setdefault("stars",.68*(1-rise(-.19,-.045))*(1-cloud))
-    light.setdefault("ambient",.39)
     light.setdefault("fog",.000085+.00165*haze**1.55)
     return 1+haze
 

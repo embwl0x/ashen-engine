@@ -78,7 +78,7 @@ def validate(value, spec, path="$"):
         if type(value) != list or not lo <= len(value) <= hi:
             raise Problem(path, f"Expected an array with {lo} to {hi} entries")
         for i, item in enumerate(value):
-            validate(item, spec["items"], f"{path}[{i}]")
+            validate(item, spec["prefixItems"][i] if "prefixItems" in spec else spec["items"], f"{path}[{i}]")
     elif kind == "object":
         if type(value) != dict:
             raise Problem(path, "Expected a JSON object")
@@ -115,7 +115,7 @@ CAMERA = {"fly": FLY, "eye": XYZ, "target": XYZ, "fov": number(3, 140),
           "focus": {"anyOf":[number(.001,10000),{"type":"string"},{"type":"boolean","enum":[False]}],"description":"What the lens keeps sharp. auto follows whoever speaks, else whoever acts, else whoever the camera looks at. A name such as hero or hero.left_hand also tells inspect who matters and stays in focus after frame. Or metres, which can be animated for a focus pull. false keeps everything sharp."},
           "breathing": {**number(-.15,.15),"description":"Fractional focal length change at one metre, default zero."}}
 LIGHT = {"time": {**number(0,24),"description":"Solar hour. Sunrise 6, noon 12, sunset 18. Sets the sun, sky and air together."},
-         "sun": {**array(number(-3600,3600),2,2),"description":"Azimuth from +X toward +Y and height (-90 to 90) in degrees. Overrides time."},
+         "sun": {**array({},2,2),"prefixItems":[number(-3600,3600),number(-90,90)],"description":"Azimuth from +X toward +Y and height (-90 to 90) in degrees. Overrides time."},
          "real": {"type":"boolean","description":"Use daylight with direction. Already on with time or sun."},
          "haze": {**UNIT,"description":"Haze in daylight. 0 clear, 1 thick. Default .26."},
          "direction": array(number(-1, 1)), "power": number(0, 32),

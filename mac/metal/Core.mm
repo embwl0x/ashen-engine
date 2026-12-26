@@ -236,7 +236,8 @@ struct CoreRenderer {
     static constexpr int listed = 2097152; // rays meet a list of objects
     static constexpr int glossed = 4194304; // rays that mirror can meet a coat that does too
     static constexpr int shining = 8388608; // light itself, which adds to what is behind it and hides nothing
-    static constexpr int city = 16777216, day = 33554432, solar = 67108864;
+    static constexpr int city = 16777216;
+    static constexpr int day = 33554432, solar = 67108864; // day stores faces for the bounce pass, solar also lights mirrors
     static constexpr int alive(int kind) { return (kind & (painted - 1))/living; }
     int added = 0;            // what this frame adds to every kind
     int grounded = 0;         // and to the layers of a place, once something is there to throw a shadow or a light on them
@@ -1202,16 +1203,16 @@ struct CoreRenderer {
     }
 
     void drawLight(Command cmd, const float *view, Texture image, const unsigned *grid = nullptr) {
-        const int kind = anyTag | (grid ? day : 0) | (samples > 1 ? many : 0) | (built ? lamplit | (grounded & (among | glazed | listed)) : 0);
+        const int kind = anyTag | (grid ? day | solar : 0) | (samples > 1 ? many : 0) | (built ? lamplit | (grounded & (among | glazed | listed)) : 0);
         auto &with = air[kind];
         if (!with) {
             NSError *error = nil;
             auto code = compile(kind);
             with = [device newComputePipelineStateWithFunction:[code newFunctionWithName:grid ? @"coreIndirect" : @"coreAir"] error:&error];
-            check(with, "Could not create the pipeline for light in the air", error);
+            check(with, "Could not create the pipeline for light transport", error);
         }
         auto e = [cmd computeCommandEncoder];
-        check(e, "Could not encode light in the air");
+        check(e, "Could not encode light transport");
         [e setComputePipelineState:with];
         if (grid) {
             [e setBytes:grid length:4*sizeof(unsigned) atIndex:0];
@@ -1382,6 +1383,7 @@ struct CoreRenderer {
             if (!indirect) bounceTargets();
             reflectance = texture(MTLPixelFormatRGBA16Float, width, height);
             if (samples > 1) reflectanceMS = texture(MTLPixelFormatRGBA16Float, width, height, samples, true);
+            // At Film keep about a draft picture of rays per shutter sample. Cinema takes every pixel.
             spacing = flags & Bounce ? 1 : std::clamp<unsigned>(height/260,1,4);
             incoming = texture(colorFormat,(width+spacing-1)/spacing,(height+spacing-1)/spacing,1,false,MTLTextureUsageShaderWrite);
             across = texture(colorFormat,width,incoming.height,1,false,MTLTextureUsageShaderWrite);
@@ -1457,7 +1459,7 @@ struct CoreRenderer {
         Texture result = color;
         if (daylight) {
             unsigned rank = unsigned(view[19*4+2]);
-            unsigned grid[] = {rank%spacing, (rank*3+spacing/2)%spacing, spacing, 0};
+            unsigned grid[] = {rank%spacing, (spacing-1-rank%spacing+spacing/2)%spacing, spacing, 0};
             drawLight(cmd,view,incoming,grid);
             for (unsigned axis=0; axis<2; ++axis) {
                 grid[3] = axis;

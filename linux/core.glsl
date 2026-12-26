@@ -951,6 +951,7 @@ void citySurface(vec3 n, vec3 v, inout vec3 base, inout vec3 aglow, inout float 
     vec3 warm = vec3(1, .51, .21), cool = vec3(.71, .86, 1);
     vec3 reflected = reflect(-v, n);
     vec3 sky = mix(view.horizonAndFog.xyz, view.zenithAndTime.xyz, sqrt(saturate(reflected.z)));
+    if (view.daylight.x>0.0) sky = coreDaySky(reflected,false);
     float rim = pow(1.0-saturate(dot(n, v)), 4.0);
     int code = int(round(vFinish.z*128.0)), part = code % 16;
     bool wet = (code & 16) != 0, snow = (code & 32) != 0;
@@ -1366,6 +1367,11 @@ void main() {
         ambient = coreDaylight(n)*diffuse*crease;
         direct = lit*emitter.energy*(nl*diffuse+coreGloss(n,v,light,wide,face));
         sheen = mirrored*around;
+#if ASHEN_CITY
+        // Street level sees only a strip of sky. Use the city's existing estimate of openness.
+        ambient *= crease;
+        sheen *= crease;
+#endif
     }
     if (figure) {
         direct = figureSurface(base, vFinish, n, v, light, lit, emitter.energy, spread);

@@ -639,8 +639,8 @@ class Renderer:
                                 tuple(between(first.sun.color, last.sun.color)))
                 scene.ambient, scene.fog = float(between(first.ambient, last.ambient)), float(between(first.fog, last.fog))
                 scene.horizon, scene.zenith = tuple(between(first.horizon, last.horizon)), tuple(between(first.zenith, last.zenith))
-                for word in ("air", "clouds", "stars"):
-                    if hasattr(first, word):
+                for word in ("air", "clouds", "stars", "daylight"):
+                    if hasattr(first, word) and hasattr(last, word):
                         setattr(scene, word, float(between(getattr(first, word), getattr(last, word))))
                 if lamps[0].size:
                     scene.lamps = blend(*lamps, k)
