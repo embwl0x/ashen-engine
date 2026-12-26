@@ -296,6 +296,7 @@ class Moment:
 
     def __init__(self, shot, scene, camera, aspect, time):
         self.shot, self.time, self.lens = shot, time, Lens(camera, aspect)
+        self.focus = getattr(scene, "focused_on", None)
         self.things, items = {}, shot.data.get("objects", {})
         shader = re.search(rb"^\s*(GLSL_)?(MOVE|MATERIAL)\s*=", getattr(shot, "text", b""), re.M)
         names = [*shot.meshes, *[""]*(len(scene.objects)-len(shot.meshes))]
@@ -381,11 +382,8 @@ class Moment:
 
     def about(self):
         """The people and the thing this moment is about."""
-        view = self.shot.interval(self.time)[0] if hasattr(self.shot, "interval") else "camera"
-        look = self.shot.data.get("camera", {}) if view == "camera" else self.shot.data["views"][view]
-        named = look.get("focus")
-        named, part = ways.under(named, {*self.things, "auto"}) if isinstance(named, str) else ("", "")
-        if named == "auto":
+        named, part = ways.under(self.focus, {*self.things, "auto"}) if self.focus else ("", "")
+        if named == "auto" and hasattr(self.shot, "attention"):
             named = self.shot.attention.at(self.time)[0]
         T, wide = self.lens.target, 2*self.lens.away*np.tan(np.radians(self.lens.camera.fov)/2)
         at = {k: t for k, t in self.things.items() if t.size and (t.low-.1*t.size <= T).all() and (T <= t.high+.1*t.size).all()}

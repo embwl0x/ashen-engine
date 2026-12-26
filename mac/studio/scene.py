@@ -526,6 +526,7 @@ class Shot:
 
     def focused(self, scene, camera, word, time):
         if word:
+            scene.focused_on = word
             scene.focus_m, scene.aperture_mm = sharp(self,scene,camera,word,time)
         return scene, camera
 
@@ -651,11 +652,14 @@ def reframe(shot, subject, time, occupancy, aspect):
     eye = centre + distance * direction(np.subtract(camera.eye, camera.target), "camera.eye")
     if np.abs(eye).max() > 10000:
         raise Problem("subject", "Reduce subject scale or increase camera FOV. The camera would stand more than 10 km out")
+    view = shot.interval(time)[0]
+    now = pose(shot.data, time)
+    lens = now["camera"] if view == "camera" else now["views"][view]
     data = deepcopy(shot.written)
     data.pop("cuts",None)
     data.pop("views",None)
     data["tracks"] = {k:v for k,v in data.get("tracks",{}).items() if not k.startswith(("views.","camera."))}
-    data["camera"] = dict(eye=eye.round(6).tolist(), target=centre.round(6).tolist(), fov=camera.fov, **({"roll": camera.roll} if camera.roll else {}))
+    data["camera"] = dict(lens, eye=eye.round(6).tolist(), target=centre.round(6).tolist(), fov=lens.get("fov",45))
     return data
 
 

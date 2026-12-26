@@ -132,7 +132,7 @@ def lay(data, apart=()):
     by itself or is pointed at becomes an object of its own, such as bay.3.light."""
     tracks = data.get("tracks", {})
     if not any({"copies", "objects", "except"} & item.keys() for item in data["objects"].values()):
-        return data
+        return dict(data)
     from .agent import merge
     from .schema import ID, mapping, thing, validate
     out = dict(data, objects={}, groups={}, layout={}, paths={}, split={}, said={}, tracks={k: v for k, v in tracks.items() if not k.startswith("objects.")})
