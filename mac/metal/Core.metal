@@ -636,7 +636,13 @@ inline float3 coreDaySky(float3 d, constant CoreView &view, bool disc) {
     float path = exp(-z*(5.8f-2.f*haze+7.f*dusk));
     rim *= mix(float3(.57f,.68f,.82f),float3(1),dusk);
     float3 sky = mix(top,rim,path)*(.86f+.28f*mu*mu);
-    sky += float3(.05f,.225f,.15f)*dusk*path*(1.f-path)*3.f;
+    // The earth's shadow rises opposite the sun, with a rose band just above it.
+    float belt = z+view.directionAndPower.z*1.25f;
+    float3 blue = rim.r*float3(.21f,.28f,.48f);
+    float3 pink = rim.r*float3(.84f,.41f,.42f);
+    float3 east = mix(blue,pink,smoothstep(-.045f,.045f,belt))*exp(-7.f*max(0.f,belt-.045f));
+    float away = dusk*(1.f-smoothstep(.1f,.94f,mu));
+    sky = mix(sky,top*(1.f-path)+mix(blue*1.22f*path,east,smoothstep(-.58f,.89f,-mu)),away);
     float3 beam = view.sunlightAndAmbient.rgb*view.directionAndPower.w;
     float forward = 1.f/max(.022f,1.022f-mu);
     sky += beam*((.003f+.012f*haze)*forward*sqrt(forward));
@@ -672,7 +678,8 @@ inline float3 coreBeam(float3 p, constant CoreView &view) {
     float z = view.directionAndPower.z;
     float3 depth = float3(.062f,.129f,.265f)+.12f*(view.room.w-1.f);
     float above = (1.f-exp(-max(0.f,p.z)/8000.f))*rsqrt(z*z+.002f);
-    return view.sunlightAndAmbient.rgb*view.directionAndPower.w*exp(min(above*depth,1.5f))*coreCloudShade(p,view)*coreWaterBeam(p,view);
+    float light = view.groundLight.w>0.f ? smoothstep(-.007f,.006f,z+sqrt(max(0.f,p.z)*3.14e-7f)) : 1.f;
+    return view.sunlightAndAmbient.rgb*(light*view.directionAndPower.w)*exp(min(above*depth,1.5f))*coreCloudShade(p,view)*coreWaterBeam(p,view);
 }
 
 inline float3 coreOther(float3 n, constant CoreView &view) {
@@ -700,11 +707,16 @@ inline float3 coreDaylight(float3 p, float3 n, float sun, constant CoreView &vie
 inline float3 coreAerial(float3 a, float3 b, constant CoreView &view, thread float3 &through) {
     float3 ray = b-a;
     float distance = max(.0001f,length(ray));
-    float h = abs(ray.z)/1800.f;
-    float column = distance*exp(-max(-.5f,min(a.z,b.z)/1800.f))*(h < .002f ? 1.f : (1.f-exp(-h))/h);
-    float3 extinction = mix(float3(.78f,1.f,1.33f),float3(1.f),view.room.w-1.f);
+    float haze = view.room.w-1.f, scale = mix(1.f/6500.f,1.f/580.f,haze);
+    float h = abs(ray.z)*scale;
+    float column = distance*exp(-max(-.5f,min(a.z,b.z)*scale))*(h < .002f ? 1.f-.5f*h : (1.f-exp(-h))/h);
+    float3 extinction = mix(float3(.68f,1.f,1.42f),float3(1.f),haze);
     through = exp(-extinction*(view.horizonAndFog.w*column));
-    float3 scatter = (1.f-through)*coreDaySky(ray/distance,view);
+    // Nearby air sees the whole dome. Only forward scatter takes the sunset colour.
+    float mu = dot(ray/distance,view.directionAndPower.xyz);
+    float3 top = pow(view.zenithAndTime.rgb,float3(2.2f)), rim = pow(view.horizonAndFog.rgb,float3(2.2f));
+    float3 local = .46f*top+float3(.17f,.19f,.23f)*dot(rim,float3(.3f,.6f,.1f));
+    float3 scatter = (1.f-through)*mix(local,rim,smoothstep(.52f,1.f,mu));
     for (int i=0;i<int(view.sky.y);++i) {
         int row = 3*int(view.sky.x)+2*i;
         float4 ink = skyRow(view,row), layer = skyRow(view,row+1);
@@ -1123,7 +1135,8 @@ vertex CoreVaryings coreGeometry(uint i [[vertex_id]], uint id [[instance_id]],
     // Shadow maps and rays know a mesh without the hook. What throws a shadow gets its light there too,
     // or a dent would lie inside of it and be black.
     const bool casts = o.albedo.w >= 0.f;
-    return {coreProject(view.camera * p), p.xyz,
+    float4 clip = view.camera*p;
+    return {view.room.w>0 ? clip : coreProject(clip), p.xyz,
 #if ASHEN_RT
             s > 0.f || casts ? still : p.xyz,
 #endif
@@ -1636,7 +1649,7 @@ kernel void coreIndirect(texture2d<float,access::read> surface [[texture(0)]],
     float3 sum = 0;
     if (hit.w!=0 && dot(hit.xyz,hit.xyz)>.8f) {
         float2 ndc = (float2(p)+.5f)/view.viewportAndFlags.xy*float2(2,-2)+float2(-1,1);
-        float4 at = view.inverseCamera*float4(ndc,0,1);
+        float4 at = view.inverseCamera*float4(ndc,1,1);
         float3 eye = view.eyeAndPlane.xyz, n = normalize(hit.xyz);
         float3 from = eye+normalize(at.xyz/at.w-eye)*(abs(hit.w)+face.read(p).w);
         from += n*max(.001f,length(from)*.00001f);
@@ -2033,8 +2046,8 @@ inline bool passedBy(CoreLeft left, constant CoreView &view, texture2d<float,acc
         const float2 at = floor((clip.xy/clip.w*float2(.5f,-.5f)+.5f)*size);
         if (clip.w <= 0.f || any(at < 0.f) || any(at >= size)) continue;
         const float z = depth.read(uint2(at));
-        if (z >= 1.f) continue;
-        const float4 there = view.inverseCamera*float4((at+.5f)/size*float2(2.f,-2.f)+float2(-1.f,1.f),z*2.f-1.f,1.f);
+        if (view.room.w>0 ? z<=0.f : z>=1.f) continue;
+        const float4 there = view.inverseCamera*float4((at+.5f)/size*float2(2.f,-2.f)+float2(-1.f,1.f),view.room.w>0 ? z : z*2.f-1.f,1.f);
         const float along = dot(there.xyz/there.w-left.from,left.dir);
         if (along < near || along >= min(to,left.far)) continue;
         color = image.read(uint2(at)).rgb;
@@ -3917,12 +3930,12 @@ fragment CoreSurfaceResult coreSurface(CoreVaryings in [[stage_in]],
     if (ASHEN_SOLAR) {
         float3 veil = coreAerial(view.eyeAndPlane.xyz,p,view,throughAir);
         // Sample the sun maps along the eye ray. Sky still lights air in shade.
-        if (!ASHEN_SHINING && throughAir.g < .999f && view.directionAndPower.w>0.f && view.viewportAndFlags.z>0.f) {
+        if (!ASHEN_SHINING && throughAir.g < .999f && view.directionAndPower.w>0.f && view.viewportAndFlags.z>0.f && dot(-v,light)>.5f) {
             float seen = 0;
             float count = throughAir.g>.985f ? 1.f : 3.f;
             for (int i=0;i<int(count);++i)
                 seen += corePlainSun(mix(view.eyeAndPlane.xyz,p,(float(i)+(view.shutter.z+.5f)/max(1.f,view.shutter.w))/count),view,shadow);
-            veil *= mix(1.f,.24f+.76f*seen/count,smoothstep(.001f,.003f,1.f-throughAir.g));
+            veil *= 1.f-.67f*(1.f-seen/count)*smoothstep(.5f,1.f,dot(-v,light))*smoothstep(.001f,.003f,1.f-throughAir.g);
         }
         radiance = radiance*throughAir+(ASHEN_SHINING ? float3(0) : veil);
     }
@@ -4080,10 +4093,10 @@ kernel void coreAir(
 #endif
         if (far != prevFar) {
             prevFar = far;
-            float4 end = view.inverseCamera*float4(ndc,far*2.f-1.f,1.f);
+            float4 end = view.inverseCamera*float4(ndc,view.room.w>0 ? far : far*2.f-1.f,1.f);
             way = end.xyz/end.w-eye;
             away = length(way); way /= away;
-            if (far >= 1.f) away = 1e4f;
+            if (view.room.w>0 ? far<=0.f : far>=1.f) away = 1e4f;
         }
         // Each pixel starts elsewhere. Its own samples share the way evenly.
         const float all = max(1.f,view.shutter.w)*float(looks);

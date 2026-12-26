@@ -773,6 +773,9 @@ class Renderer:
             values[22,3] = getattr(scene,"daylight",0)
             if values[22,3]:
                 self._device["daylight"] = True
+                # Put infinity at zero. Form this row before rounding to float.
+                matrix = matrix.copy()
+                matrix[2] = .5*(matrix[3]-matrix[2])
             values[23:29] = levels
             values[29:29+4*len(lamps)] = lamps.reshape(-1, 4)
             values[:4] = matrix.T

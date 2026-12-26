@@ -14,6 +14,7 @@ _spec = importlib.util.spec_from_file_location("studio.metal_direct", _MAC)
 _metal = importlib.util.module_from_spec(_spec)
 _spec.loader.exec_module(_metal)
 Stage, primitive, Placed, OWN = _metal.Stage, _metal.primitive, _metal.Placed, _metal.OWN
+triangles = _metal.triangles
 
 CORE = Path(__file__).resolve().parents[2] / "core.glsl"
 HOOKS = ("COMMON", "SKY", "MOVE", "MATERIAL", "SURFACE", "POST")

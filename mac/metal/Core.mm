@@ -145,7 +145,7 @@ struct CoreRenderer {
     id<MTLCommandQueue> queue;
     id<MTLLibrary> library;
     NSString *shaders;
-    id<MTLDepthStencilState> depthWrite, depthMatch, depthRead;
+    id<MTLDepthStencilState> depthWrite[2], depthMatch[2], depthRead[2];
     std::unordered_map<int, id<MTLComputePipelineState>> air; // light that shows in the air, for each kind of pose
     id<MTLComputePipelineState> pack, bend, faces, facing, skinned, shaped;
     Buffer around;            // room for the same of a bent mesh
@@ -391,17 +391,16 @@ struct CoreRenderer {
                                                      error:&error];
         check(pack, "Could not create RGB packing pipeline", error);
         auto ds = [MTLDepthStencilDescriptor new];
-        ds.depthCompareFunction = MTLCompareFunctionLess;
-        ds.depthWriteEnabled = YES;
-        depthWrite = [device newDepthStencilStateWithDescriptor:ds];
-        check(depthWrite, "Could not create depth state");
-        ds.depthWriteEnabled = NO;
-        depthRead = [device newDepthStencilStateWithDescriptor:ds];
-        check(depthRead, "Could not create depth state");
-        ds.depthWriteEnabled = YES;
-        ds.depthCompareFunction = MTLCompareFunctionLessEqual;
-        depthMatch = [device newDepthStencilStateWithDescriptor:ds];
-        check(depthMatch, "Could not create depth state");
+        for (int i=0;i<2;++i) {
+            ds.depthCompareFunction = i ? MTLCompareFunctionGreater : MTLCompareFunctionLess;
+            ds.depthWriteEnabled = NO;
+            depthRead[i] = [device newDepthStencilStateWithDescriptor:ds];
+            ds.depthWriteEnabled = YES;
+            depthWrite[i] = [device newDepthStencilStateWithDescriptor:ds];
+            ds.depthCompareFunction = i ? MTLCompareFunctionGreaterEqual : MTLCompareFunctionLessEqual;
+            depthMatch[i] = [device newDepthStencilStateWithDescriptor:ds];
+            check(depthRead[i] && depthWrite[i] ? depthMatch[i] : nil, "Could not create depth state");
+        }
         sunSize = size;
         sunMaps(1);
         if (w != ow || h != oh) {
@@ -1168,8 +1167,8 @@ struct CoreRenderer {
         for (int late = 0; late < 2; ++late)
         for (const auto &run : runs) {
             if ((run.kind & shining) != (late ? shining : 0)) continue;
-            if (late && !light) [e setDepthStencilState:depthRead], light = true;
-            if (people && !late) [e setDepthStencilState:CoreRenderer::alive(run.kind) ? depthMatch : depthWrite];
+            if (late && !light) [e setDepthStencilState:depthRead[bool(added & solar)]], light = true;
+            if (people && !late) [e setDepthStencilState:CoreRenderer::alive(run.kind) ? depthMatch[bool(added & solar)] : depthWrite[bool(added & solar)]];
             Pipeline with = byKind ? byKind->at(run.kind | adds(run.kind, add & porous) | add) : run.kind & growth ? branchCaster : run.kind & veil ? veilCaster : caster;
             if (!within) { send(run, with); continue; }
             // Leave out what this map of the sun cannot see.
@@ -1211,7 +1210,7 @@ struct CoreRenderer {
         }
         pass.depthAttachment.texture = z;
         pass.depthAttachment.loadAction = MTLLoadActionClear;
-        pass.depthAttachment.clearDepth = 1;
+        pass.depthAttachment.clearDepth = target != slopes && (added & solar) ? 0 : 1;
         pass.depthAttachment.storeAction = storeDepth ? MTLStoreActionStore : MTLStoreActionDontCare;
         Encoder e = [cmd renderCommandEncoderWithDescriptor:pass];
         check(e, "Could not encode Core render pass");
@@ -1282,7 +1281,7 @@ struct CoreRenderer {
         }
         pass.depthAttachment.texture = passedDepth;
         pass.depthAttachment.loadAction = MTLLoadActionClear;
-        pass.depthAttachment.clearDepth = 1;
+        pass.depthAttachment.clearDepth = added & solar ? 0 : 1;
         pass.depthAttachment.storeAction = MTLStoreActionStore;
         Encoder e = [cmd renderCommandEncoderWithDescriptor:pass];
         check(e, "Could not encode what is seen through glass");
@@ -1294,7 +1293,7 @@ struct CoreRenderer {
 
     // What the code of every surface reads.
     void surround(Encoder e, Buffer from, Texture plane) {
-        [e setDepthStencilState:depthWrite];
+        [e setDepthStencilState:depthWrite[bool(added & solar)]];
         if (built) {
             [e useResource:world.tree usage:MTLResourceUsageRead stages:MTLRenderStageFragment];
             for (id<MTLAccelerationStructure> tree in trees) [e useResource:tree usage:MTLResourceUsageRead stages:MTLRenderStageFragment];
@@ -1475,7 +1474,7 @@ struct CoreRenderer {
                 Encoder e = begin(cmd, slopes, shadow, nil, true, level);
                 e.label = @"Core shadow and caster slope";
                 if (!casting.empty()) {
-                    [e setDepthStencilState:depthWrite];
+                    [e setDepthStencilState:depthWrite[0]];
                     [e setVertexBuffer:from offset:0 atIndex:1];
                     [e setVertexBytes:&level length:sizeof(level) atIndex:5];
                     drawRuns(e, casting, MTLRenderStageVertex, nullptr, 0, within, uint8_t(1u << level));

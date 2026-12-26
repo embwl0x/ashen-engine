@@ -123,7 +123,9 @@ def daylight(light):
     moon = bodies is None and z < -.12
     mass = 1/math.sqrt(max(0.,-z if moon else z)**2+.002)
     beam = np.exp(-mass*(np.array([.062,.129,.265])+.12*haze))
-    power = .038*(1-rise(-.22,-.12)) if moon else 4.5*rise(-.01,.012)
+    # The horizon dips as the square root of height. Keep the beam for high peaks.
+    natural = not moon and bodies is None and "power" not in light
+    power = .038*(1-rise(-.22,-.12)) if moon else 4.5*rise(-.065,-.045)
     light["direction"] = tuple(-way if moon else way)
     light.setdefault("power",power*max(beam)*(1-.98*cloud**3))
     # Adapt to the light on an open grey card. Leave some of the long evening path warm.
@@ -142,7 +144,7 @@ def daylight(light):
     # A black target against the horizon retains 2% contrast at the visibility limit.
     light.setdefault("fog",.000049+.00072*haze*haze)
     rows = [(len(bodies or ()),len(layers),water,math.radians(light.get("softness",.4 if moon else .27))),
-            (*ground,0),(*aurora,max(aurora))]
+            (*ground,float(natural)),(*aurora,max(aurora))]
     for i,b in enumerate(bodies or ()):
         a,h = np.radians(b.get("sun",(115,32)))
         d = (math.cos(a)*math.cos(h),math.sin(a)*math.cos(h),math.sin(h))
