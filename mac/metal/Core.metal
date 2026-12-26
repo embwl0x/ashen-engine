@@ -1670,7 +1670,7 @@ inline CoreMet firstHit(float3 from, float3 dir, CoreWorld sceneAS, const device
 }
 
 #if ASHEN_DAY
-// Pick a light by power softened by distance. Four rays even in a street of windows.
+// Pick a light by power softened by distance, even in a street of windows.
 inline float3 neighbourhood(float3 p, float3 n, float2 dice, const device CoreLamp *tree,
                              CoreWorld world, const device CoreObject *mesh) {
     float chance = 1.f, u = dice.x;
