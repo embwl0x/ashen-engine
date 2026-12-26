@@ -2,8 +2,7 @@
 takes/.live/PID.json with how far it is and PID.jpg with its newest frame. Both go when it ends.
 One that was killed leaves its number behind, and the next render clears it away.
 A picture that was only drawn to look at once stays a while in takes/.live/past, so that a person can
-go back to it. What a person who watches says about a picture waits in takes/.live/said, and the next
-answer the engine gives takes it along."""
+go back to it. What a person who watches says about a picture waits in takes/.live/said, see listen.py."""
 from hashlib import sha256
 import json
 import os
@@ -84,23 +83,6 @@ def ran(file, text):
         pass
 
 
-def heard():
-    """What the person who watches has said since the last time. Each word is handed over once."""
-    out = []
-    try:
-        for file in sorted((FOLDER/"said").glob("*.json")):
-            mine = file.with_suffix(f".{os.getpid()}")
-            try:
-                os.replace(file, mine)             # two agents at once: only one gets it
-                out.append(json.loads(mine.read_text()))
-                mine.unlink()
-            except (OSError, ValueError):
-                pass
-    except OSError:
-        pass
-    return out
-
-
 def shown(pixels):
     """A frame small enough to look at, from RGB or from the P010 of an HDR film."""
     from PIL import Image
@@ -137,7 +119,7 @@ class Live:
         if self.outer:
             self.about.update({k: self.outer.about[k] for k in ("doing", "name") if k in self.outer.about})
         try:
-            FOLDER.mkdir(parents=True, exist_ok=True)
+            (FOLDER/"said").mkdir(parents=True, exist_ok=True)      # who listens watches this one, and not every picture that passes
             sweep()
             self.write()
             if "folder" in self.about and (shot := Path(self.about["folder"])/"shot.py").is_file() and sha256(text := shot.read_bytes()).digest() in RAN:

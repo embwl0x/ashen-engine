@@ -1,6 +1,7 @@
 """Eyes and ears for an agent. A film becomes one picture that shows how it goes, and a
 list of what a person would notice: a jump, a hole, a dead stretch, a sound off its mark."""
 from pathlib import Path
+import json
 import math
 import sys
 
@@ -355,7 +356,14 @@ def grid(reel, shots):
     return n, rows_of, cell_w, cell_h, [[s["start"]+(s["end"]-s["start"])*(k+.5)/n for k in range(n)] for s in shots]
 
 
+def cells(movie, w, h, frames):
+    """Keep the position and second of each frame with the sheet, even when a film moves."""
+    movie = Path(movie)
+    return json.dumps(dict(movie=movie.name, stamp=movie.stat().st_mtime_ns, cell=[w,h], frames=frames)).encode()
+
+
 def sheet(path, reel, shots, found, info, cues, title=""):
+    frames = []
     n, rows_of, cell_w, cell_h, at = grid(reel, shots)
     pairs = [f for f in found if f.get("pair")][:3]
     frame = 1/reel.fps
@@ -389,6 +397,7 @@ def sheet(path, reel, shots, found, info, cues, title=""):
         draw.text((x0+8+draw.textlength(s["name"], font=face)+10, y0+3), f"{clock(s['start'])} to {clock(s['end'])}", fill=DIM, font=font(13))
         for k in range(n):
             out.paste(get(at[i][k]), (x0+k*cell_w, y0+label))
+            frames.append((x0+k*cell_w, y0+label, reel.near(at[i][k])))
     y = head+lines*(cell_h+label+gap)
     timeline(draw, (8, y, WIDE-8, y+graph-8), reel, shots, found, info, cues)
     y += graph
@@ -401,8 +410,9 @@ def sheet(path, reel, shots, found, info, cues, title=""):
                 x = k*(cell_w+4)
                 if x+cell_w <= WIDE:
                     out.paste(get(t), (x, y+label))
+                    frames.append((x, y+label, reel.near(t)))
             y += cell_h+label+gap
-    out.save(path, quality=88)
+    out.save(path, quality=88, comment=cells(reel.path, cell_w, cell_h, frames))
 
 
 def timeline(draw, box, reel, shots, found, info, cues):
@@ -503,4 +513,4 @@ def close(path, look, *, shot=None, at=None):
         words = f"{times[k]:.3f} s"
         draw.rectangle([x, y, x+draw.textlength(words, font=font(16))+12, y+24], fill=(16, 18, 22))
         draw.text((x+6, y+3), words, fill=INK, font=font(16))
-    out.save(look, quality=90)
+    out.save(look, quality=90, comment=cells(path, w, h, [(k%3*w, k//3*h, float(t)) for k,t in enumerate(times)]))

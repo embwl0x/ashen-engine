@@ -48,6 +48,10 @@ def put(path, what, **how):
         elif isinstance(what, bytes):
             new.write_bytes(what)
         else:
+            if "cells" in what.info and new.suffix == ".png":
+                from PIL.PngImagePlugin import PngInfo
+                how["pnginfo"] = PngInfo()
+                how["pnginfo"].add_text("cells", json.dumps(what.info["cells"]))
             what.save(new, **how)
 
 

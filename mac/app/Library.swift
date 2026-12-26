@@ -3,7 +3,7 @@ import Foundation
 /// A render that is running now, from takes/.live.
 struct Running: Equatable {
     var pid: Int32, began: Double, doing: String, folder: String, name: String?, piece: String?
-    var frame: Int, frames: Int, width: Int, height: Int, left: Double?
+    var frame: Int, frames: Int, fps: Double, width: Int, height: Int, left: Double?
     var picture: String, pictured: Double          // its newest frame, and when that was drawn
     var progress: Double { frames > 0 ? min(1, Double(frame)/Double(frames)) : 0 }
 }
@@ -20,6 +20,7 @@ struct Drawing: Equatable {
 final class Library {
     var changed: (([Work], Set<String>) -> Void)?          // the works, and the takes that are new since the last time
     var live: (([Running], [Drawing]) -> Void)?
+    var taken: (() -> Void)?                               // something moved where the notes for the agent wait
     var edited: ((String) -> Void)?                        // the name of a file somebody just changed
 
     private let queue = DispatchQueue(label: "ashen.library", qos: .userInitiated)
@@ -73,7 +74,7 @@ final class Library {
     }
 
     private func heard(_ paths: [String]) {
-        var dirty = Set<String>(), running = false, trees = false
+        var dirty = Set<String>(), running = false, trees = false, notes = false
         for path in paths {
             if path.hasPrefix(Folder.trees(of: home)) { trees = trees || path.hasSuffix("/gitdir"); continue }
             if let film = watchedFilms.first(where: { path.hasPrefix($0+"/") }) {
@@ -86,7 +87,7 @@ final class Library {
             let parts = path.dropFirst(root.count+7).split(separator: "/", maxSplits: 3).map(String.init)
             guard let first = parts.first else { continue }
             if first == ".live" {
-                if parts.count > 1, parts[1] == "past" { dirty.insert(root+"/takes/.live/past") } else { running = true }
+                if parts.count > 1, parts[1] == "past" { dirty.insert(root+"/takes/.live/past") } else if parts.count > 1, parts[1] == "said" { notes = true } else { running = true }
                 continue
             }
             if first.hasPrefix(".") || first == "scenes" { continue }
@@ -102,6 +103,7 @@ final class Library {
                 dirty.insert(root+"/takes/"+first)
             }
         }
+        if notes { DispatchQueue.main.async { self.taken?() } }
         if trees { find(); return }
         if running { look() }
         if !dirty.isEmpty { read(dirty) }
@@ -214,7 +216,7 @@ final class Library {
                       Library.lives(Int32(pid), since: began) else { continue }
                 let picture = "\(base)/\(pid).jpg"
                 let run = Running(pid: Int32(pid), began: began, doing: d["doing"] as? String ?? "", folder: d["folder"] as? String ?? "", name: d["name"] as? String,
-                                  piece: d["piece"] as? String, frame: d["frame"] as? Int ?? 0, frames: d["frames"] as? Int ?? 0, width: d["width"] as? Int ?? 0,
+                                  piece: d["piece"] as? String, frame: d["frame"] as? Int ?? 0, frames: d["frames"] as? Int ?? 0, fps: d["fps"] as? Double ?? 0, width: d["width"] as? Int ?? 0,
                                   height: d["height"] as? Int ?? 0, left: d["left"] as? Double, picture: picture, pictured: Reader.stamp(picture) ?? 0)
                 now.append(run)
                 if run.doing == "piece" { folders.insert(run.folder) }

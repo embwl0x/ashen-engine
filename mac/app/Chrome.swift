@@ -18,6 +18,7 @@ final class Looks: ObservableObject {
     @Published var hover: (String, String)?
     @Published var found: Found?
     @Published var said: String?                      // a word that goes away again
+    @Published var sent: Sent?                        // what became of the note for the agent
     @Published var folder: String?
     @Published var copied = false
     @Published var offer: Offer?                      // the one thing worth doing next
@@ -35,6 +36,13 @@ final class Looks: ObservableObject {
     var accept: () -> Void = {}, settle: () -> Void = {}, adopt: () -> Void = {}
     var update: () -> Void = {}, later: () -> Void = {}, hush: () -> Void = {}, again: () -> Void = {}
     var choose: () -> Void = {}, copy: () -> Void = {}, send: () -> Void = {}, drop: () -> Void = {}
+}
+
+/// A note on its way. While nobody has taken it, it can be pasted.
+enum Sent: String {
+    case off = "Sent"
+    case here = "Your agent has it"
+    case waits = "No agent has it yet. Copy the line"
 }
 
 /// What the status line suggests when nothing is being drawn.
@@ -78,10 +86,11 @@ struct Status: View {
     @ObservedObject var face: Looks
     private var does: String? { face.status ?? face.edited.map { "Changing \($0)" } }
     var body: some View {
-        let aside = face.said ?? (face.sharpening ? "Drawing this closer…" : face.offer == .wait || face.live && does == nil ? face.offer?.rawValue : nil)
+        let sent = face.sent == .waits && !face.bright ? nil : face.sent?.rawValue        // it stays, but out of the way
+        let aside = face.said ?? sent ?? (face.sharpening ? "Drawing this closer…" : face.offer == .wait || face.live && does == nil ? face.offer?.rawValue : nil)
         HStack(spacing: 8) {
             if let aside {
-                Button(action: { if face.said == nil, !face.sharpening { face.accept() } }) { Text(aside).capsule() }
+                Button(action: { if face.said == nil, sent != nil || !face.sharpening { face.accept() } }) { Text(aside).capsule() }
                     .buttonStyle(.plain).glass(Capsule()).transition(.opacity.combined(with: .scale(scale: 0.96)))
             }
             if face.bright || does != nil || face.waiting {

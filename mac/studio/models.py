@@ -376,6 +376,7 @@ def drawn(name, made):
         ImageDraw.Draw(im).text((320, 626), word if len(word) < 44 else word[:42]+"…", font=font(24, word), fill="white", stroke_width=3, stroke_fill="black", anchor="mb")
         pictures.append(im)
     page = Image.new("RGB", (2560, 640*((len(pictures)+3)//4)), "#8f9c98")
+    page.info["cells"] = [(k%4*640,k//4*640,640,640,word) for k,(word,_,_) in enumerate(tiles)]
     for k, im in enumerate(pictures):
         page.paste(im, (k%4*640, k//4*640))
     return page

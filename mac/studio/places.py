@@ -291,6 +291,7 @@ def views(name, place):
             with Image.open(place.here/f"layer-{n}.eye{i}.shut.png") as one: one = one.convert("RGBA").resize((max(1, round((ex1-ex0)*k)), max(1, round((ey1-ey0)*k))), Image.LANCZOS); whole.alpha_composite(one, (round((ex0-x0)*k), round((ey0-y0)*k)))
         e = np.concatenate([np.array(rounded(r)) for r in t.q["eyes"]]); c, r = (e.min(0)+e.max(0))/2, max(np.ptp(e[:, 0]), np.ptp(e[:, 1]))*1.1; one = whole.crop([round(v) for v in ((c[0]-r-x0)*k, (c[1]-r-y0)*k, (c[0]+r-x0)*k, (c[1]+r-y0)*k)]).resize((420, 420), Image.LANCZOS).convert("RGB"); ruled(one, c[0]-r, c[1]-r, c[0]+r, c[1]+r); note(ImageDraw.Draw(one), (210, 400), f"{n}, eyes shut", 20, "white", "mm"); faces.append(one)
     cols = 2 if aspect == "wide" else 4; W, H = out[0].size; page = Image.new("RGB", (W*cols, H*(4//cols)+(420 if faces else 0)))
+    page.info["cells"] = [(i%cols*W,i//cols*H,W,H,word) for i,word in enumerate(("original","left","right","close"))]
     for i, im in enumerate(out): page.paste(im, (i % cols*W, i//cols*H))
     for i, im in enumerate(faces[:page.width//420]): page.paste(im, (i*420, page.height-420))
     return page

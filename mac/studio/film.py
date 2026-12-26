@@ -25,7 +25,7 @@ import unicodedata
 import numpy as np
 
 from ashen_core import Renderer
-from . import live, sound
+from . import listen, live, sound
 from .quality import CODECS, OPTIONS, PRESETS, resolve
 from .render import SIZE, dimensions
 from .schema import Problem, array, choice, number, record, validate
@@ -1345,6 +1345,8 @@ def advance(name, change=None, final=False, near=None, wait=None, stop=False, wa
             if (note := read(noted(film))).get("run") == run:
                 done = note
             elif (running(folder) or {}).get("run") == run:
+                if listen.waiting():                          # a person who watches said something. The answer has it, and the film goes on
+                    break
                 time.sleep(.2)
             else:
                 with alone(work/"film", patience):            # so no run is about to start or to stop
@@ -1458,6 +1460,7 @@ def look(name, near=None, way="cli"):
             raise Problem("movie", f"There is no film called {name} yet. Pass the path of a movie, a take or a film")
     (ROOT/"takes").mkdir(exist_ok=True)
     folder = Path(tempfile.mkdtemp(prefix="watch-", dir=ROOT/"takes"))
+    write(folder/"source.json", dict(movie=str(movie)))
     about = media.info(movie)
     answer = dict(movie=str(movie), seconds=round(about["seconds"], 3), size=[about["width"], about["height"]], fps=about["fps"])
     if near is not None:

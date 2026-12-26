@@ -19,14 +19,15 @@ from PIL import Image
 from frame_rates import STUDIO_FPS
 from .ask import ask, method, methods, missing, names, nearest, recipe, shot
 from .audio import soundtrack
-from . import film as films, sound
+from . import film as films, point, sound
 from .direct import Script
-from .live import RAN, Live, heard
+from .listen import HOW, heard
+from .live import RAN, Live
 from .notice import look, seen
 from .quality import PRESETS, CODECS, OPTIONS, feature_report
 from .render import ROOT, TAKES, SIZE, dimensions, render
 from .scene import Shot, framing, reframe
-from .schema import SCENE, SHAPES, OBJECT, WAY, PERSON, ANIMATED, PERFORMANCE, Problem, array, choice, number, record, validate
+from .schema import SCENE, SHAPES, OBJECT, WAY, PERSON, ANIMATED, PERFORMANCE, POINT, Problem, array, choice, number, record, validate
 from .update import again, changed, notice, use
 
 STORE = TAKES/"scenes"
@@ -61,7 +62,7 @@ ACTIONS = {
     "read": ("Read a scene or revision as JSON.", {}),
     "validate": ("Check structure, camera paths, material references and geometry budget, and look through the shot for what a viewer would notice.", {}),
     "edit": ("Save an immutable scene revision. Use patch to change only selected fields.", {"dry_run":OPTIONS["dry_run"]}),
-    "inspect": ("See the shot without rendering. framing has projected bounds, with joints, foot contacts and active grasps of people. seen has how much of each object shows at this time and what hides it. found says what a viewer would notice over the whole shot, such as a face behind a pillar, a cut-off head or feet above the floor, and what to do.", TIME),
+    "inspect": ("See the shot without rendering. framing has projected bounds, with joints, foot contacts and active grasps of people. seen has how much of each object shows at this time and what hides it. found says what a viewer would notice over the whole shot, such as a face behind a pillar, a cut-off head or feet above the floor, and what to do. "+point.__doc__, {**TIME, **POINT}),
     "frame": ("Save a static camera. Use an object ID or a part of somebody, such as hero.head, eyes, chest, pelvis, left_hand or left_foot, or a limb such as dragon.tail. Keeps named focus and breathing, replacing camera tracks in the new revision.",
               {**TIME, "subject": {"type": "string"}, "fill": number(.05, 1), "dry_run":OPTIONS["dry_run"]}),
     "preview": ("Render one still, or one of each second in at with a sheet of all of them. Default 1280x720. FPS sets shutter timing. found says what a viewer would notice over the whole shot. With dry_run it draws nothing and counts what stands there.", {**TIMES, **QUALITY, **FPS}),
@@ -133,6 +134,7 @@ GUIDE = {
     "motion": "Four jittered subframes and 180 degree shutter. For product shots try aperture=4 mm, focus defaults to the camera target. Use shutter=0 for frozen motion. See STUDIO.md.",
     "titles": "Words on the picture: titles in a film or s.title in a Python shot. Letters that stand in the scene: shape text. See FILMS.md.",
     "light": "lamps beside light, up to 64, each a bulb, a tube with to, or a spotlight with aim and spread. show adds the bulb. light.air is dust that shows the beams. See STUDIO.md.",
+    "listen": HOW,
     "custom": "For original Python geometry and Metal use ./run.sh shot FILE.py locally. See AGENTS.md.",
 }
 
@@ -273,6 +275,8 @@ def inputs(action, script=False, local=False, *, backend=None):
     if local and action in ("score","sound","render"):
         fields.update(sound.LOCAL)
     required = [] if script or standalone else ["scene"]
+    if action == "inspect":
+        return record(TIME) if script else dict(record(fields), oneOf=[{"required":["take","spot"]},{"required":["scene"]}])
     if action=="sound":
         required = ["seconds"]
     elif action in ("sculpt","export","film","watch"):
@@ -290,6 +294,8 @@ def run(action, params, *args, **how):
         result = watched(action, params, *args, **how)
     if isinstance(result, dict) and (said := heard()):
         result["person_watching"] = said
+    if isinstance(result, dict) and not how.get("backend") and (said or action == "capabilities"):
+        result["listen"] = HOW
     if isinstance(result, dict) and (action == "capabilities" or action in ("render", "film") and ("file" in result or "movie" in result)) and (out := notice()):
         result["update"] = out
     return result
@@ -333,6 +339,12 @@ def act(action, params, script=None, *, local=False, film=None, backend=None, wa
     if action not in ACTIONS:
         raise Problem("action", "Choose " + ", ".join(ACTIONS))
     validate(params, inputs(action, script is not None, local, backend=backend), "arguments")
+    if action == "inspect" and not script and (POINT.keys() & params.keys() or "scene" not in params):
+        if {"scene","patch"} & params.keys() or "to" in params and "area" in params:
+            raise Problem("take","Give a scene, or a take and spot")
+        if not local and not re.fullmatch(r"[\w-]+",params["take"]):
+            raise Problem("take","Use a take ID or film name")
+        return point.point(**params, local=local)
     if action in ("score","sound"):
         if action=="score" and not film and not params.get("take"):
             raise Problem("film","Pass a movie path or the take ID returned by render")
@@ -383,7 +395,7 @@ def act(action, params, script=None, *, local=False, film=None, backend=None, wa
         guide = backend.guide(GUIDE) if backend else GUIDE
         return {**guide, "scene": dict(load("start"),light=dict(time=16.5,clouds=.3,reflection_z=0))}
     if action == "schema":
-        return {"schema": SCENE, "tracks": {**{k: list(fields) for k, fields in ANIMATED.items()},
+        return {"schema": SCENE, "point": POINT, "tracks": {**{k: list(fields) for k, fields in ANIMATED.items()},
                                            "views.ID":list(ANIMATED["camera"]),"objects.ID.person": list(PERFORMANCE)}}
     args = dict(params)
     if script:
@@ -616,10 +628,15 @@ def within(spec, word):
 def answer(text, *, backend=None):
     """The same answer to the same words, from describe, guide --ask, agent call and ashen_guide: a name of something here, or a question."""
     text = text.strip()
+    if text == "point":
+        return {"description":point.__doc__, "schema":record({**POINT, **TIME},"take","spot"),
+                "example":{"action":"inspect","take":"shot-…","spot":[.5,.5]}}
     if text in ("s","s.*","python"):
         return shot()
     if re.fullmatch(r"[\w.]+(?:, *[\w.]+)+", text):
         return {q.strip():answer(q, backend=backend) for q in text.split(",")}
+    if text == "listen" and not backend:
+        return {"description":HOW, "example":"./run.sh agent listen --wait 600"}
     if re.fullmatch(r"s\.\w+",text):
         word = text[2:]
         if word in methods(): return recipe(word)
@@ -662,8 +679,8 @@ def answer(text, *, backend=None):
             about = {"about":"One shot in the list of a film, see FILMS.md. For a Python shot use describe s"} if name=="shot" else {}
             return {"section":name,**about,"schema":fields}
         return {"description":ACTIONS[name][0],
-                "schema":record({"action":choice(name), **fields["properties"]},
-                                "action", *fields["required"])}
+                "schema":{**fields, **record({"action":choice(name), **fields["properties"]},
+                                "action", *fields["required"])}}
     holder, at = None, fields
     for word in rest:
         if not (found := within(at, word)):
@@ -682,9 +699,9 @@ def direct_request(argv, *, backend=None):
     if argv[0] == "describe":
         if len(argv) == 1:
             return {"actions": {name: entry[0] for name,entry in offered(backend).items()},
-                    "sections":list(SECTIONS),"examples":list(BUILTINS),"shapes":SHAPES,"material":"describe made for rock, wood, cloth and more","shape":"describe object bottle gives size, defaults and both shots",
+                    "sections":list(SECTIONS),"examples":list(BUILTINS),"shapes":SHAPES,"point":point.__doc__,"material":"describe made for rock, wood, cloth and more","shape":"describe object bottle gives size, defaults and both shots",
                     "python shot":"describe s lists all a shot can use, describe s.text one of them","ask":"describe \"how do I make letters glow\" answers a question in plain words",
-                    "example": {"action":"preview", "scene":"start"}}
+                    "example": {"action":"preview", "scene":"start"}, **({} if backend else {"listen":HOW})}
         return answer(" ".join(argv[1:]), backend=backend)
     if len(argv) != 1:
         raise Problem("arguments","Pipe one JSON object to ./run.sh agent call on stdin")
@@ -725,8 +742,14 @@ def main(argv, script=False, *, backend=None, launcher="./run.sh"):
         parser.add_argument("--film", help="score: the finished movie to put sound on. Every other take gets a folder of its own")
         parser.add_argument("action", choices=["preview","board","inspect","render","score"], nargs="?", default="preview")
     else:
-        parser.add_argument("action", choices=[*ACTIONS, "serve","call","describe"], nargs="?", default="guide")
-        parser.add_argument("scene", nargs="?", help="Scene or revision. For score use a movie path or take ID. For sound use seconds.")
+        parser.add_argument("action", choices=[*ACTIONS, "listen","serve","call","describe","point"], nargs="?", default="guide")
+        if argv[:1] == ["point"]:
+            parser.add_argument("take")
+            parser.add_argument("spot", nargs=2, type=float)
+            parser.add_argument("--to", nargs=2, type=float)
+            parser.add_argument("--area", type=decode)
+        else:
+            parser.add_argument("scene", nargs="?", help="Scene or revision. For score use a movie path or take ID. For sound use seconds.")
         parser.add_argument("--ask", help="guide: a question in plain words, or a name such as s.text or camera.focus")
         parser.add_argument("--replace-audio",action="store_true",default=None,help="Replace existing audio instead of mixing it")
         parser.add_argument("--patch", help="Inline JSON merge patch or @FILE")
@@ -786,6 +809,8 @@ def main(argv, script=False, *, backend=None, launcher="./run.sh"):
     try:
         args = {k:v for k,v in vars(parser.parse_args(argv)).items() if v is not None}
         action = args.pop("action")
+        if action=="point":
+            action = "inspect"
         film = called = None
         if "mix" in args:
             raw = args.pop("mix")

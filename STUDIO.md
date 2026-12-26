@@ -136,6 +136,22 @@ It speaks up when a person, a face, a busy hand or the thing the camera looks at
 
 Glass, smoke, dust, spray and water hide nothing. Pictures with clear parts, places made from a picture and surfaces with a `tag` that a `MATERIAL` or `MOVE` hook changes are taken as see-through too. It does not judge light, color, words on the picture or blur. A pass shorter than half a second is left out. When a scene is heavy or has very many cuts it looks less often and says so in `looked`. Python shots work the same with `inspect`, `preview` and `board`. Names from `s.add` make its sentences easier to read.
 
+### What they pointed at
+
+When a person leaves a note, read `on` in `person_watching`. Ask the same question yourself with a take ID, film name or file. Use fractions across and down from the top left. Try the fourth lamp in [Bays](examples/bays.json).
+
+```sh
+./run.sh agent preview examples/bays.json --size draft
+./run.sh agent point TAKE .68 .45
+./run.sh agent point TAKE .68 .45 --at .5 --to .5 .45
+```
+
+The first hit is `bay.3.light`. Follow its `change` to `$.objects.bay.objects.light.material` or to `only_this`, `$.objects.bay.except.3.objects.light.material`, to [change just that copy](#copies-and-groups). Python gives the file and line that put it there. Check `tracks`, `camera_tracks` and `cut` before editing. `world` and `distance` are metres, `box` the left, top, right and bottom of the part in the frame. Sky has no distance.
+
+For a movie give seconds. Read `shot`, `shot_at` and `scene_at` for a film. On a board or watch sheet point into the whole picture. `cell` counts from one in reading order, movie `frame` from zero. A second spot answers under `there`. To cover a patch use `--area '[[0.6,0.3],[0.8,0.3],[0.8,0.6],[0.6,0.6]]'`. It samples inside the outline and puts the largest shares first. The Mac app sends one spot.
+
+MCP uses `ashen_inspect` with `{"take":"TAKE","spot":[0.68,0.45],"at":0.5}` and optional `to` or `area`. Use the CLI for files and Python. Read up to three hits through glass or smoke. These are the surfaces at that instant, before blur, reflection, refraction or custom shaders. If the scene is missing or changed, read `why`. Notes wait at most two seconds for names. For a slow shot ask again with `point`.
+
 ### Overrides and planning
 
 | CLI flag | MCP field | Values |
@@ -561,6 +577,8 @@ Run [setup](ONBOARDING.md) on the rendering Mac. In the checkout, `pwd -P` gives
 
 The client starts the process. There is no network listener or background service to start separately. The server speaks [MCP over stdio](https://modelcontextprotocol.io/specification/2025-06-18/basic/transports) and handles one call at a time. Configure a timeout long enough for the film or use the CLI for long exports.
 
+When the user watches in the Mac app and points at something, the next answer of any tool has it under `person_watching`. To hear it at once, run `./run.sh agent listen` in the background from a terminal. It waits for notes from this folder and all its git worktrees, ends with the first and prints it as JSON. `--wait 600` ends it after ten minutes without one. Each note is handed over once. A film that is being waited for answers early when there is one and goes on drawing.
+
 ### First tool calls
 
 For setup alone, call `ashen_capabilities` with `{}` and `ashen_preview` with `{"scene":"start"}`. Show the thumbnail. A client with local file access can also open the PNG and verify the Metal receipt. For a requested Cinema film, the following example uses Halo.
@@ -593,6 +611,7 @@ The CLI column follows `./run.sh agent`. Replace `SCENE` with a built-in name, r
 | `ashen_sculpt` | `sculpt NAME` | A person, creature or thing [sculpted from plain strokes](SCULPTING.md). Send `set` until it looks right and `move` to see it walk, wave or fly. |
 | `ashen_export` | `export NAME` | A sculpture, a figure from pictures, a model or a scene as a [`.glb` or `.usdz` file](MODELS.md#open-it-somewhere-else) for Blender, a game engine, a web page or an iPhone, with its bones and moves. |
 | `ashen_inspect` | `inspect SCENE --at 1` | Projected bounds, how much of each object shows and [what a viewer would notice](#what-a-viewer-would-notice), without drawing |
+| `ashen_inspect` | `point TAKE .5 .5 --at 1` | [What they pointed at](#what-they-pointed-at) and where to change it |
 | `ashen_frame` | `frame SCENE --subject orb` | Static camera on an object. For a [character](CHARACTERS.md#frame-a-portrait), use `hero.head`, `hero.left_hand` or another [part](CHARACTERS.md#frame-a-portrait). |
 | `ashen_preview` | `preview SCENE --at 1` | One PNG and framing summary, or [several and a sheet](#look-at-several-moments-at-once) |
 | `ashen_board` | `board SCENE` | Six moments in reading order |

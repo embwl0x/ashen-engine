@@ -720,7 +720,9 @@ def moving(name, sculpture, do, tile=600):
     """The bones on rulers from the front and the right, and four moments of a move."""
     from .scene import Shot
     page = Image.new("RGB", (tile*3, tile*2)); bones, *_ = boned(sculpture.doc); mark = dict(stroke_width=3, stroke_fill="black"); at, wide = frame(sculpture, None); k = tile/wide; still = sculpture.still(); mover = sculpture.bones.mover
+    labels = [""]*6
     for i, side in enumerate(("front", "right")):
+        labels[i*3] = side
         im = draw(Shot(scene(name, still, *SIDES[side]), {name: still}), tile, lit=False); d = ImageDraw.Draw(im); _, across, tall = VIEWS[side]; said = []
         for n, q in bones.items():
             if q.get("as") in ("eye", "lid") or bones.get(q.get("on"), {}).get("as") == "arm": continue
@@ -735,6 +737,8 @@ def moving(name, sculpture, do, tile=600):
         t = round(float(first+1+i*pace/4+(pace if word in ("walk", "run") else 0)), 3); look = (28, 100)[i//2]; _, gone, face = mover.at(do, t, None, 1)
         s = scene(name, sculpture, look, 5, [*at[:2], at[2]+max(0, gone[2]*100-.1*wide), wide*1.3], fov=20., bright=2.3, ambient=.2, duration=t+1); s["objects"][name].update(do=do, position=(-rotate(0, 0, face) @ (gone*[1, 1, 0])).round(4).tolist()); im = draw(Shot(s, {name: sculpture}), tile, t)
         ImageDraw.Draw(im).text((tile/2, 8), f"{word}, {t:.2f} s", font=font(18), fill="white", anchor="ma", **mark); page.paste(im, (tile*(1+i % 2), tile*(i//2)))
+        labels[1+i%2+3*(i//2)] = f"{word} {t:.3f} s"
+    page.info["cells"] = [(i%3*tile,i//3*tile,tile,tile,label) for i,label in enumerate(labels)]
     return page
 
 
@@ -750,6 +754,7 @@ def sheet(name, sculpture, near=None, tile=600):
             for q in np.arange(np.ceil((v-wide/2)/step), (v+wide/2)/step)*step: y = tile/2-(q-v)*k; d.line([(0, y), (tile, y)], fill=(255, 255, 255, 70 if abs(q) < 1e-6 else 28)); d.text((2, y+1), f"{q:g}", font=font(12), fill=(255, 255, 255, 215), stroke_width=2, stroke_fill=(0, 0, 0, 170))
         axes = {"front": "x across, z up", "back": "-x across, z up", "right": "y across, z up", "left": "-y across, z up", "top": "x across, y up"}.get(side, "")
         d.text((tile/2, 8), f"{side}  {axes}", font=font(18), fill="white", stroke_width=3, stroke_fill="black", anchor="ma"); page.paste(im, (tile*(i % 3), tile*(i//3)))
+    page.info["cells"] = [(i%3*tile,i//3*tile,tile,tile,label) for i,label in enumerate((*SIDES, "lit"))]
     return page
 
 
