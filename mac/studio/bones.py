@@ -61,6 +61,10 @@ class Skeleton:
         self.up = [self.named[l.on] if l.on else -1 for l in limbs]
         self.order = sorted(range(len(limbs)), key=self.depth); self.start = np.cumsum([0]+[max(1, len(l.joints)-1) for l in limbs]); return self
 
+    def bare(self):
+        """The bones without the body on them, which is all a move needs and little to hand to another process."""
+        s = Skeleton(); s.__dict__.update({k: v for k, v in self.__dict__.items() if k in ("limbs", "height", "named", "up", "order", "start", "stance", "palms")}); return s
+
     def depth(self, i):
         d = 0
         while self.up[i] >= 0:

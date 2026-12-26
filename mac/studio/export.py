@@ -4,6 +4,7 @@ A sculpture or a figure from pictures gets a size other programs like, with its 
 pictures, its bones, and every move it can do as a clip. A model leaves the way it came. A scene takes everything in it
 along, moving as it does. What another program cannot show is said in a sentence."""
 from copy import copy
+from functools import partial
 from hashlib import sha256
 from itertools import count
 import json
@@ -20,6 +21,7 @@ from scipy.spatial import cKDTree
 from scipy.spatial.transform import Rotation
 
 from . import glb, usd
+from .crew import each
 from .glb import TURN, Clip, Piece, Stage, apart, eight, linear, quaternions, srgb
 from .lighter import Sheet, edges, facing, thin, told, unit
 from .pictures import DARK, MOVIES
@@ -174,7 +176,7 @@ class Rig:
             l, a = s.limbs[i], s.start[i]
             for k in range(s.start[i+1]-a): self.joints[a+k] = l.joints[k]; names[a+k] = l.name+(f"_{k}" if k else ""); above[a+k] = a+k-1 if k else s.start[s.up[i]]+s.grown[i] if s.up[i] >= 0 else -1
         loose = np.unique(np.concatenate([np.unique(b["bone"][(b["loose"] > .02)][b["weight"][(b["loose"] > .02)] > 3000]) for b in binds])).astype(int); self.loose = loose; self.above = np.r_[above, loose]; self.joints = np.r_[self.joints, self.joints[loose]]; names += [names[b]+"_swing" for b in loose]; self.swing = np.full(count, -1); self.swing[loose] = count+np.arange(len(loose))
-        self.nodes = {}; order = [s.start[i]+k for i in s.order for k in range(s.start[i+1]-s.start[i])]+[count+k for k in range(len(loose))]; M, R = self.locals(*[v[None] for v in self.stands(0.)])
+        self.nodes = {}; order = [s.start[i]+k for i in s.order for k in range(s.start[i+1]-s.start[i])]+[count+k for k in range(len(loose))]; M, R = self.locals(*[v[None] for v in self.stands(0., (), 0., pose)])
         for b in order: self.nodes[b] = stage.add(names[b], self.nodes[self.above[b]] if self.above[b] >= 0 else up, move=tuple(M[0, b]), turn=tuple(quaternions(R[:, b])[0]))
         self.order = order; binds_ = np.tile(np.eye(4), (len(order), 1, 1)); binds_[:, :3, 3] = -self.joints[order] @ TURN.T; stage.skins.append(([self.nodes[b] for b in order], binds_)); self.skin = len(stage.skins)-1; self.spot = np.argsort(order)
 
@@ -183,33 +185,20 @@ class Rig:
         w = bind["weight"].astype(float)/65535; l = np.where(bind["loose"] > .02, bind["loose"], 0)[:, None]; s = self.swing[bind["bone"]]; l = np.where(s >= 0, l, 0); b = np.concatenate((bind["bone"].astype(int), np.where(s >= 0, s, 0)), 1); w = np.concatenate((w*(1-l), w*l), 1)
         top = np.argsort(-w, 1, kind="stable")[:, :4]; w = shares(np.take_along_axis(w, top, 1)); b = np.take_along_axis(b, top, 1); return np.where(w > 0, self.spot[b], 0), w
 
-    def stands(self, t, do=(), life=0., pose=None, heading=None, stay=True):
-        """Every bone at a time as a turn and a place. A clip that will be played over and over stays on the spot."""
-        s = self.s; late = None; pose = pose or self.pose
-        if len(self.loose) and (do or isinstance(pose, list)): late, _, R, T = s.trailing(t, do, pose, life, heading); late = late[1]
-        else: R, T = s.standing(t, do, pose, life, heading)
-        went = np.array([*getattr(s.mover, "went", np.zeros(3))[:2], 0.])*stay; own = np.arange(len(R)); R, T = R.copy(), T-went
-        if len(self.loose):
-            Q, q = R[self.loose], T[self.loose]
-            if late is not None: q = q+late[self.loose, :, 3]; Q = apart(np.concatenate((Q+late[self.loose, :, :3], q[:, :, None]), 2))[1]
-            R, T = np.concatenate((R, Q)), np.concatenate((T, q))
-        J = self.joints; P = np.einsum("nij,nj->ni", R, J)+T
-        if late is not None and len(self.loose): j = J[len(own):]; P[len(own):] = np.einsum("nij,nj->ni", R[self.loose]+late[self.loose, :, :3], j)+T[self.loose]+late[self.loose, :, 3]
-        return P @ TURN.T, TURN @ R @ TURN.T
+    def stands(self, t, *how): return stands(self.s, self.loose, self.joints, t, *how)
 
     def locals(self, P, R):
         """Places and turns over time, each on the bone it grows from."""
         a = self.above; top = a < 0; U = np.where(top[None, :, None, None], np.eye(3), R[:, a]); O = np.where(top[None, :, None], 0., P[:, a]); return np.einsum("knji,knj->kni", U, P-O), U.transpose(0, 1, 3, 2) @ R
 
-    def clip(self, move):
-        """One move from start to end. What goes round ends where it began."""
-        m = self.s.mover; life = 0.
+    def plan(self, move):
+        """One move from start to end: how long it is, the times of its rows, and what the bones do at which times. What goes round ends where it began."""
+        m = self.s.mover
         if move in AROUND:
             long = getattr(m, AROUND[move]) if isinstance(AROUND[move], str) else AROUND[move]; rounds = max(1, round(1.6/long)) if move in ("flap", "fly", "hop") else 1; long *= rounds; first = np.ceil(4/long)*long; times = np.linspace(0, long, max(3, int(np.ceil(long*RATE))+1)); do = [{"move": move}]; at = first+times
-        elif move == "idle": long = 8.; times = np.linspace(0, long, int(long*RATE)+1); do = ()
+        elif move == "idle": long = 8.; times = np.linspace(0, long, int(long*RATE)+1); do = (); at = times
         else: long = ONCE[move]; do = [{"move": move, "from": .1, "to": long-.3}]; times = at = np.linspace(0, long, int(np.ceil(long*RATE))+1)
-        P, R = (np.stack(v) for v in zip(*([self.stands(t, (), float(np.sin(np.pi*t/long)**2)**.5) for t in times] if move == "idle" else [self.stands(t, do) for t in at])))
-        out = Clip(move, float(long), loop=move in AROUND or move == "idle", speed=round(float({"walk": m.pace, "run": m.dash}[move]), 3) if move in ("walk", "run") else 0.); self.play(out, times, P, R); return out
+        return float(long), times, (do, at, [float(np.sin(np.pi*t/long)**2)**.5 if move == "idle" else 0. for t in at])
 
     def play(self, clip, times, P, R):
         M, L = self.locals(P, R); times = times.astype("f4")
@@ -218,7 +207,31 @@ class Rig:
         for b in self.order: node = self.nodes[b]; track(clip, node, times, self.stage.nodes[node], M[:, b], quaternions(L[:, b]))
 
     def can(self): return [m for m in (self.s.mover.can() if hasattr(self.s, "mover") else []) if m in AROUND or m in ONCE or m == "idle" and hasattr(self.s, "alive")]
-    def clips(self): return [self.clip(m) for m in self.can()]
+    def clips(self):
+        moves, m = self.can(), self.s.mover if hasattr(self.s, "mover") else None; plans = [self.plan(q) for q in moves]; out = []
+        for move, (long, times, _), (P, R) in zip(moves, plans, each(partial(course, self.s.bare(), self.loose, self.joints, self.pose), [q[2] for q in plans]) if plans else ()):
+            out.append(Clip(move, long, loop=move in AROUND or move == "idle", speed=round(float({"walk": m.pace, "run": m.dash}[move]), 3) if move in ("walk", "run") else 0.)); self.play(out[-1], times, P, R)
+        return out
+
+
+def stands(s, loose, joints, t, do=(), life=0., pose=None, heading=None, stay=True):
+    """Every bone at a time as a turn and a place. A clip that will be played over and over stays on the spot."""
+    late = None
+    if len(loose) and (do or isinstance(pose, list)): late, _, R, T = s.trailing(t, do, pose, life, heading); late = late[1]
+    else: R, T = s.standing(t, do, pose, life, heading)
+    went = np.array([*getattr(s.mover, "went", np.zeros(3))[:2], 0.])*stay; own = np.arange(len(R)); R, T = R.copy(), T-went
+    if len(loose):
+        Q, q = R[loose], T[loose]
+        if late is not None: q = q+late[loose, :, 3]; Q = apart(np.concatenate((Q+late[loose, :, :3], q[:, :, None]), 2))[1]
+        R, T = np.concatenate((R, Q)), np.concatenate((T, q))
+    J = joints; P = np.einsum("nij,nj->ni", R, J)+T
+    if late is not None and len(loose): j = J[len(own):]; P[len(own):] = np.einsum("nij,nj->ni", R[loose]+late[loose, :, :3], j)+T[loose]+late[loose, :, 3]
+    return P @ TURN.T, TURN @ R @ TURN.T
+
+
+def course(s, loose, joints, pose, run):
+    """Every bone at each time of a move. The times of one move share most of their work, so it stays in one hand."""
+    do, times, lives = run; return tuple(np.stack(v) for v in zip(*[stands(s, loose, joints, t, do, life, pose) for t, life in zip(times, lives)]))
 
 
 def shares(w):
@@ -399,7 +412,7 @@ class Out:
             node = stage.add(key, ups[0], move=tuple(move[0]), turn=tuple(turn[0]), size=tuple(size[0])); track(clip, node, f, stage.nodes[node], move, turn, size)
             if shape in ("sculpture", "figure"):
                 body = shot.sculptures[key] if shape == "sculpture" else made; _, rig = getattr(self, shape)(body, key+"_"+item[shape], node, False); life = item.get("life", body.living if shape == "sculpture" else 1); do = item.get("do") or (); own = item.get("pose")
-                if rig and (do or life or own): own = [{**q, "pose": {**(rig.pose or {}), **(q.get("pose") or {})}} for q in own] if isinstance(own, list) else {**(rig.pose or {}), **(own or {})}; rig.play(clip, times, *(np.stack(v) for v in zip(*[rig.stands(float(t), do, life, own, shot.headings.get(key), False) for t in times])))
+                if rig and (do or life or own): own = [{**q, "pose": {**(rig.pose or {}), **(q.get("pose") or {})}} for q in own] if isinstance(own, list) else {**(rig.pose or {}), **(own or {})}; rig.play(clip, times, *(np.stack(v) for v in zip(*[rig.stands(float(t), do, life, own or rig.pose, shot.headings.get(key), False) for t in times])))
             elif shape == "model":
                 body = shot.models[key]; _, play = self.model(body, key+"_"+item["model"], node, False)
                 if play: play(clip, times, self.turned(body, item, there, times))
