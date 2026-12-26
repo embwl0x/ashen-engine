@@ -124,6 +124,8 @@ CALL touch(SHEET) {
         stay[3]=0;
         q+=stay;
     }
+    // Flesh gives way a little, and nothing is thrown out at once.
+    depth=min(depth*.3f,1.5e-3f);
     if (depth>0) {
         q+=normal*depth;
         float4 slide=q-old-moved/(sum*float(tick[1][3]));

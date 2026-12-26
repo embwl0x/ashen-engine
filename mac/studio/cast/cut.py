@@ -2,6 +2,7 @@
 from functools import partial
 
 import numpy as np
+from scipy.ndimage import gaussian_filter1d
 from scipy.spatial import cKDTree
 from scipy.ndimage import gaussian_filter
 from scipy.sparse import csr_matrix
@@ -315,7 +316,10 @@ def tailor(w,b,j,head,names):
         rows_ = np.linspace(hem,low,max(4,round((low-hem)/PITCH)+1))
         center,x,y,reach = tape(rows_)
         drop = np.linspace(1,0,len(rows_))
-        reach = np.maximum(reach,q.get("hang",.9)*np.maximum.accumulate(reach[::-1],axis=0)[::-1])
+        # It falls straight past the waist, and a cut has no bumps.
+        reach = np.maximum(reach,q.get("hang",.96)*np.maximum.accumulate(reach[::-1],axis=0)[::-1])
+        wider = np.maximum.reduce([np.roll(np.pad(reach,((9,9),(0,0)),mode="edge"),k,0)[9:-9] for k in range(-9,10,3)])
+        reach = gaussian_filter1d(wider,4,axis=0,mode="nearest")
         # What a skirt needs to clear the hips.
         reach = reach+ease+(q.get("flare",0)*scale*np.clip((waist-rows_)/max(1,waist-hem),0,1)**1.3)[:,None]
         if q.get("belt"): reach -= (ease-.4)*np.exp(-((rows_-waist)/(3*scale))**2)[:,None]
@@ -560,7 +564,7 @@ def tailor(w,b,j,head,names):
             around_ = np.minimum(around_,1.04*np.interp(fork-9*scale,drop,around_))
             wide = around_[-1]+2*np.pi*ease
             if "size" in q: wide = max(q["size"]*.6,around_[-1]+1)
-            cut = np.interp(drop,[ankle[2],knee[2],fork-12*scale,fork],[.7*wide,.75*wide,.94*wide,wide])+2*np.pi*q.get("flare",0)*scale*np.clip((fork-drop)/max(1,fork-hem),0,1)**2
+            cut = np.interp(drop,[ankle[2],knee[2],fork-12*scale,fork],[.72*wide,.8*wide,.95*wide,wide])+2*np.pi*q.get("flare",0)*scale*np.clip((fork-drop)/max(1,fork-hem),0,1)**2
             cut = np.maximum(cut,around_+(2 if cloth(q).get("stretch",0)<.4 else 0))
             columns = 2*round(cut.max()/1.4)+1
             u = np.linspace(0,1,columns)
@@ -581,7 +585,7 @@ def tailor(w,b,j,head,names):
             # Room to sit in, at the back.
             warp[n-1:] *= 1+.07*np.sin(np.pi*np.linspace(-.35,1.35,columns).clip(0,1))**2*(u>.4)
             pin = np.zeros(p.shape[:2])
-            pin[-6:] = .012
+            pin[-6:] = .003
             seams_ = [(slice(None,n),slice(n-1,None))]
             grid = size+np.arange(p.shape[0]*p.shape[1]).reshape(p.shape[:2])
             sewn_ = [(grid[:n,0],LEFT,grid[:n,-1],RIGHT)]
