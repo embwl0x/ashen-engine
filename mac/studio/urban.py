@@ -161,6 +161,9 @@ def lettering(b,spec,path,lo,h,spacing,r,pixel):
         label = spec.get("name",text or "sign")
         def add(mesh,material,shift,size=1):
             b.signs.append((b.marks[-1][2],label,mesh,material,pos+turn@shift,turn*size))
+        if spec.get("roof"):
+            for x in (-.36,.36):
+                b.tube(TRIM,IRON,[(*(pos[:2]+u*w*x),z,.053) for z in (lo-.22,pos[2])])
         if out>.32:
             b.tube(TRIM,IRON,[(*(pos[:2]-v*d),pos[2]+height*.5,.039) for d in (out,0)])
         if "back" in spec:
@@ -262,6 +265,11 @@ def house(b,r,s,xy=(0,0),turn=0,z=0):
         foot = paint("#968471","stone")
         strip(rim(p*1.013,z-.045),rim(p*1.013,z+.094),foot)
         strip(rim(p*1.013,z+.094),rim(p,z+.11),foot)
+    if s.get("soffit") and not court:
+        from .model import clip_ears
+        under = rim(p,z+lift)
+        ids = np.asarray(clip_ears(under))
+        b.faces.append((under[ids[:,[2,1,0,0]]],*cap,b.dice))
     if lift:
         for point in p+xy: b.box(*trim,*point,.28,.28,z,z+lift)
         if s["parts"] and len(p)==4:
@@ -494,6 +502,7 @@ def house(b,r,s,xy=(0,0),turn=0,z=0):
         addon = row(STACK,value) if isinstance(value,str) or value.get("like") in STACK else value
         if r.random()>=addon.get("chance",1): continue
         section = design(addon,r)
+        section["soffit"] = True
         at = np.array(addon.get("offset",[0,0,top+s["rise"]-z]),float)
         for i in range(addon.get("repeat",1)):
             house(b,r,section,xy+at[:2]@axes,turn+np.radians(addon.get("turn",0)),z+at[2])
@@ -658,7 +667,7 @@ def design(style,r,height=None,span=None):
         if "below" not in tier or h<tier["below"] or h/(span or s.get("width",8))<tier.get("slim",0):
             s = {**row(STYLES,r.choice(tier["styles"])),**s}
             break
-    if s.get("crowns") and (height or s.get("height",0))>42: s = {**r.choice(s["crowns"]),**s}
+    if "storeys" not in s and s.get("crowns") and (height or s.get("height",0))>42: s = {**r.choice(s["crowns"]),**s}
     if "front" in s or s.get("shops"):
         front = {**FRONT,**s.get("front",{})}
         bay,floor = front["bay"],front["floor"]
@@ -854,15 +863,37 @@ def plots(b,s,lines,edits,ground,seed):
     if "years" in s:
         s["abandoned" if s["years"]<0 else "age"] = min(1,abs(s["years"])/50)
     if ground:
-        mesh,offset,matrix = ground
+        mesh,offset,matrix,tile = ground
         from .world import TILE
         from scipy.ndimage import gaussian_filter1d
         # Work on a private copy. All six references to a grid corner get the same cut.
         b.land = copy(mesh)
         b.land.positions = mesh.positions.copy()
-        land = b.land.positions[:6*TILE*TILE]
-        world = land@np.array(matrix).reshape(3,3).T+offset
-        floor = Footing((mesh,np.array(offset),np.array(matrix).reshape(3,3)),[0]*3,np.eye(3),1,np.eye(3),np.zeros(3),1)
+        matrix = np.array(matrix).reshape(3,3)
+        if matrix[2,2]<=0 or np.linalg.norm(matrix[:2,2])>1e-6: raise ValueError("Keep ground upright and rotate it about Z")
+        land = b.land.positions
+        world = land@matrix.T+offset
+        if tile:
+            floor = Footing((mesh,np.array(offset),matrix),[0]*3,np.eye(3),1,np.eye(3),np.zeros(3),1).heights
+            top = np.arange(6*TILE*TILE)
+        else:
+            from scipy.interpolate import LinearNDInterpolator
+            top = np.flatnonzero(mesh.normals[:,2]>0)
+            if len(top)<3: raise ValueError("Give ground an upward surface or use terrain")
+            # Collapse shared vertices before triangulation. A regular survey needs no search.
+            from scipy.interpolate import RegularGridInterpolator
+            xyz = np.unique(world[top],axis=0)
+            x,y = (np.unique(q) for q in xyz[:,:2].T)
+            if len(x)*len(y)==len(xyz) and np.array_equal(xyz[:,1],np.tile(y,len(x))):
+                field = RegularGridInterpolator((x,y),xyz[:,2].reshape(len(x),len(y)),bounds_error=False)
+            else: field = LinearNDInterpolator(xyz[:,:2],xyz[:,2])
+            def floor(q):
+                z = field(q[:,:2])
+                if not np.isfinite(z).all(): raise ValueError("Enlarge the ground to hold the streets and plots")
+                return z
+        plan,vertex = np.unique(world[top,:2],axis=0,return_inverse=True)
+        tree = cKDTree(plan)
+        grade = np.full(len(plan),np.inf)
     sites,occupied,crossings = {},{},{}
     for name,points in lines.items():
         q = np.array(points)[:,:2]
@@ -875,20 +906,27 @@ def plots(b,s,lines,edits,ground,seed):
         distance = np.r_[0,np.cumsum(np.linalg.norm(np.diff(p[:,:2],axis=0),axis=1))]
         if np.any(np.diff(distance)<=0): raise ValueError(f"Give {name} distinct XY points along its length")
         length = distance[-1]
-        samples = np.unique(np.r_[distance,np.linspace(0,length,1+int(np.ceil(length/(.8 if ground else 3))))])
+        run = s.get("extend",0)
+        if run:
+            delta = np.diff(p,axis=0)
+            p = np.vstack((p[0]-run*delta[0]/distance[1],p,p[-1]+run*delta[-1]/(length-distance[-2])))
+            distance = np.r_[0,distance+run,length+2*run]
+        samples = np.unique(np.r_[distance,np.linspace(0,distance[-1],1+int(np.ceil(distance[-1]/(.8 if ground else 3))))])
         if b.lens and not ground and "streets" not in s:
             pixel = max(0,(abs(b.lens[0][2])-abs(p[0,2]))*b.lens[1])
-            samples = np.linspace(0,length,2+int(length/max(3,42*pixel)))
+            samples = np.linspace(0,distance[-1],2+int(distance[-1]/max(3,42*pixel)))
         path = np.column_stack([np.interp(samples,distance,u) for u in p.T])
         left = norm(np.gradient(path[:,:2],samples,axis=0))[:,::-1]*[-1,1]
         half = width/2
         canal = s.get("canal")
         if ground:
-            path[:,2] += gaussian_filter1d(floor.heights(path),width,mode="nearest")
-            dist,idx = cKDTree(path[:,:2]).query(world[:,:2])
-            blend = np.clip((half+walk+3-dist)/2,0,1)
+            path[:,2] += gaussian_filter1d(floor(path),width,mode="nearest")
+            if "water" in s: path[:,2] = np.maximum(path[:,2],s["water"]+.42)
+            dist,idx = cKDTree(path[:,:2]).query(plan)
             level = path[idx,2]-(1.25 if canal else .22)
-            land[:,2] += (level-land[:,2]*matrix[-1]-offset[-1])*blend/matrix[-1]
+            touch = dist<half+walk+1.4
+            target = (level[touch]-offset[-1])/matrix[2,2]
+            grade[touch] = np.minimum(grade[touch],target)
         others = [q for road,q in crossings.items() if road!=name]
         obstacles = np.vstack(others) if others else np.empty((0,2))
         nearby = cKDTree(obstacles)
@@ -949,13 +987,17 @@ def plots(b,s,lines,edits,ground,seed):
                 change = {**fields,**district(edits.pop(address,{}))}
                 if not change.get("plots",1): continue
                 r = np.random.default_rng([change.get("seed",seed),i,sign+1,j])
-                at = length*(j+.5)/lots
+                at = run+length*(j+.5)/lots
                 k = np.searchsorted(samples,at)
                 f = (at-samples[k-1])/(samples[k]-samples[k-1])
                 mid = (1-f)*path[k-1]+f*path[k]
                 away = sign*norm((1-f)*left[k-1]+f*left[k])
                 u = away[::-1]*[1,-1]
                 style = change.get("style",styles[r.integers(len(styles))])
+                fringe = s.get("edge",[])
+                if fringe and "style" not in change and r.random()<abs(2*(j+.5)/lots-1)**3:
+                    style = fringe[r.integers(len(fringe))]
+                    if not style: continue
                 height = change.get("height",s.get("height"))
                 fields_ = {k:v for source in (s,change) for k,v in source.items() if k in ("age","abandoned","broken","grown","years","sign","stack")}
                 rule = design({**row(STYLES,style),**fields_},r,height)
@@ -995,18 +1037,28 @@ def plots(b,s,lines,edits,ground,seed):
                 border = np.concatenate([np.linspace(a,c,2+int(np.linalg.norm(a-c))) for a,c in zip(corners,np.roll(corners,1,0))])
                 for cell in cells: occupied.setdefault(cell,[]).append((address,border))
                 z = mid[2]+(.21 if walk else .098)
+                if ground:
+                    # Keep the bench below both the sill and any road that meets it.
+                    ids = tree.query_ball_point(center,.5*np.hypot(w,d)+3)
+                    gap = (abs((plan[ids]-center)@axes.T)-[w/2,d/2]).max(1)
+                    inside = np.asarray(ids,int)[gap<1.35]
+                    grade[inside] = np.minimum(grade[inside],(z-.28-offset[-1])/matrix[2,2])
                 b.mark(address)
                 if ground or mid[2] or canal or walk and (not b.lens or np.linalg.norm(np.subtract(b.lens[0][:2],center))*b.lens[1]<.12):
-                    bottom = min(z-.25,floor.heights(corners).min()-.55 if ground else -1.23 if canal else -.04)
+                    bottom = min(z-.25,floor(corners).min()-.55 if ground else -1.23 if canal else -.04)
                     b.boards((pave,"#947f68"),center[None],(z+bottom)*.5,u[None],-away[None],np.array([w+.08]),d+.12,z-bottom)
                 sites[address] = ([*center,z],w)
                 b.dice = r.uniform(.35,.92)
                 house(b,r,rule,center,np.arctan2(*u[::-1]),z)
-                if rule.get("lift") and walk:
-                    n = int(np.ceil(rule["lift"]/.18))
+                if walk and (rule.get("lift") or ground):
+                    doorstep = center-away*d/2
+                    road_z = np.interp(at+sign*(hi+lo)*.5,samples,path[:,2])+.21
+                    rise = z+rule.get("lift",0)-road_z
+                    n = max(1,int(np.ceil(abs(rise)/.18)))
                     for step_ in range(n):
-                        h = rule["lift"]*(1-step_/n)
-                        b.boards((pave,"#b1a089"),(front-away*((step_+.5)*walk/n))[None],z+h/2,u[None],-away[None],np.array([1.7]),walk/n,h)
+                        h = road_z+rise*(1-step_/n)
+                        stride = min(walk/n,.34)
+                        b.boards((pave,"#b1a089"),(doorstep-away*((step_+.5)*stride))[None],h-.09,u[None],-away[None],np.array([min(w,1.7)]),stride,.21)
                 growth = max(rule["grown"],rule["abandoned"])
                 for t in np.arange(.1,growth,.14):
                     pt = center-away*(d/2+.14)+u*w*(.45-((t+b.dice)*3.7)%.9)
@@ -1018,6 +1070,19 @@ def plots(b,s,lines,edits,ground,seed):
                     b.box(TRIM,IRON,*post,.115,.115,z,z+3.48)
                     b.box(LAMP,LIGHT,*post,.33,.33,z+3.47,z+3.98)
                     b.box(TRIM,IRON,*post,.47,.47,z+3.98,z+4.08)
+    if ground:
+        changed = np.isfinite(grade[vertex])
+        land[top[changed],2] = grade[vertex[changed]]
+        # Average the new face normals at coincident corners just along the cut.
+        ids = getattr(mesh,"corners",np.arange(len(land))).reshape(-1,3)
+        changed = ids[(land[ids,2]!=mesh.positions[ids,2]).any(1)]
+        if len(changed):
+            a,c,d = land[changed].transpose(1,0,2)
+            q,indices = np.unique(land[changed.ravel()],axis=0,return_inverse=True)
+            normals = np.zeros_like(q)
+            np.add.at(normals,indices,np.repeat(np.cross(c-a,d-a),3,0))
+            b.land.normals = mesh.normals.copy()
+            b.land.normals[changed.ravel()] = norm(normals)[indices]
     return sites
 
 

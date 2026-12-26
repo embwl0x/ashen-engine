@@ -379,12 +379,12 @@ class Shot:
                     opts["lens"] = tuple(eye),2*np.tan(np.radians(camera.get("fov",45)*.5))/1080
                     if isinstance(town,dict) and (ground:=town.get("ground")):
                         site = data["objects"].get(ground,{})
-                        if ground not in self.meshes or site.get("shape")!="terrain":
-                            raise ValueError("Add a named terrain before the town")
+                        if not hasattr(self.meshes.get(ground),"positions"):
+                            raise ValueError("Add a named ground mesh before the town")
                         turn = rotate(*item.get("rotation",())).T
                         offset = turn @ np.subtract(site.get("position",[0]*3),item.get("position",[0]*3))
                         matrix = turn @ rotate(*site.get("rotation",()))*np.asarray(site.get("scale",1))
-                        opts["ground"] = self.meshes[ground],tuple(offset),tuple(matrix.ravel())
+                        opts["ground"] = self.meshes[ground],tuple(offset),tuple(matrix.ravel()),site.get("shape")=="terrain"
                     mesh = self.meshes[key] = make(**opts,models=tuple(self.meshes.items()))
                 except ValueError as e:
                     raise Problem(f"$.objects.{key}",str(e)) from None

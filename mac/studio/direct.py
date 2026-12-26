@@ -575,8 +575,8 @@ class Stage:
         ground = None
         if isinstance(town,dict) and (key:=town.get("ground")):
             one = dict(zip(self.meshes,self.scene.objects)).get(key)
-            if getattr(one,"studio_primitive",(None,))[0]!="terrain": raise ValueError("Add a named terrain before the town")
-            ground = one.mesh,tuple(one.position-pos),tuple(one.transform.ravel())
+            if one is None: raise ValueError("Add a named ground mesh before the town")
+            ground = one.mesh,tuple(one.position-pos),tuple(one.transform.ravel()),getattr(one,"studio_primitive",(None,))[0]=="terrain"
         # Keep the same cuts through a camera move, including the two ends of the shutter.
         pixels = getattr(self,"pixels",1080)
         lens = getattr(self,"lenses",{}).setdefault((name or len(self.meshes),pixels),
