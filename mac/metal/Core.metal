@@ -506,18 +506,9 @@ inline float3 blade(float3 f) {
     float x = f.x, y = f.y, twig = 0.f;
     if (depth==3) y -= 2.f*floor(y*.5f+.1f);
     if (depth==2) {
-        // Six shoots each side, three or four pairs on each shoot.
-        x += .052f*sin(13.f*y);
-        float u = abs(x), row = (y-u*(.23f+.084f*sin(11.f*y)))*6.f+.41f*sign(x);
-        float j = floor(row), r = sin(14.3f*j+3.f*sign(x));
-        float reach = .76f+.14f*sin(1.3f*j)+.1f*r;
-        float along = u/reach;
-        float across = fract(row)-.5f+.11f*sin(8.f*along+r);
-        twig = max(.022f*(1.f-y)-u,.043f*(1.f-along)-abs(across));
-        float pair = (3.8f+.78f*r)*along+.23f*sign(across)+.39f*r-(.56f+.31f*r)*abs(across);
-        x = 1.64f*(fract(pair)-.5f);
-        y = abs(across)*(1.76f+.64f*sin(7.f*j+floor(pair)*11.f));
-        if (j<0.f || j>5.f || along>1.f) return float3(0.f,0.f,.022f*(1.f-f.y)-u);
+        float edge = .88f-.48f*y*y+.13f*sin(21.f*y+3.f*x)+.09f*sin(39.f*y-4.f*x);
+        float holes = sin(35.f*x+21.f*y)*sin(54.f*y-13.f*x);
+        return float3(x,y,edge-abs(x)+.4f*holes);
     } else if (depth==1) {
         twig = .032f*(1.f-y)-abs(x);
         float u = y-abs(x)*(.31f+.057f*sin(13.f*y));
@@ -535,18 +526,7 @@ inline float3 blade(float3 f) {
     return float3(x,t,max(twig,max(.044f*(1.f-y),span)-abs(x)));
 }
 
-// Once several leaves fit in a pixel, keep the ragged edge of the spray.
-inline float cutLeaf(float3 f, float2 width) {
-    int depth = (leafCode(f.z)>>17)&3;
-    if (depth==2 || depth==1) {
-        float across = abs(f.x+.054f*sin(13.f*f.y));
-        float span = .67f-.44f*f.y*f.y+.14f*sin(31.f*f.y+2.f*sign(f.x));
-        float pitch = max(width.x*.5f,width.y)*(depth==2 ? 8.f : 2.6f);
-        if (pitch>=.62f) return span-across;
-        return mix(blade(f).z,span-across,smoothstep(.11f,.62f,pitch));
-    }
-    return blade(f).z;
-}
+inline float cutLeaf(float3 f, float2 width) { return blade(f).z; }
 
 inline float3 breeze(float3 p, float rise, float2 wind, float time, float3 f) {
     if (f.z<.19f && ((leafCode(f.z)>>17)&3)==3) {
@@ -3896,12 +3876,11 @@ fragment CoreSurfaceResult coreSurface(CoreVaryings in [[stage_in]],
         if (dot(n,v)<0.f) n = -n;
         roughness = (n.z>0.f ? .44f : .71f)*(1.f-.58f*data.w);
         if (in.finish.z < .19f) {
-            float canopy = ((leafCode(in.finish.z)>>17)&3)==2 ? smoothstep(.11f,.62f,max(fwidth(in.finish.x)*.5f,fwidth(in.finish.y))*8.f) : 0.f;
-            if (canopy>=1.f) {
-                base *= .71f+.31f*in.finish.y+.13f*abs(in.finish.x);
+            if (((leafCode(in.finish.z)>>17)&3)==2) {
+                base *= .64f+.29f*in.finish.y+.11f*abs(in.finish.x)+.67f*bed(in.local*18.f,footprint*18.f);
                 roughness = .86f;
             } else {
-                float3 leaf = mix(blade(in.finish),float3(in.finish.xy,0.f),canopy);
+                float3 leaf = blade(in.finish);
                 float x = saturate(abs(leaf.x)), t = saturate(leaf.y);
                 float width = max(.004f,fwidth(t));
                 float fine = leafCode(in.finish.z)>=1048576 ? 1.f-smoothstep(.018f,.084f,width) : 0.f;

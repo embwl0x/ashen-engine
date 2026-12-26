@@ -11,11 +11,7 @@ from .world import settle, sampler
 
 BASE = dict(scale=3600,relief=1850,reach=60000,angle=17,rough=.64,rain=.67,ice=.24,frost=.46,wind=.16,
             rock="#82776b",grass="#838246",wood="#354637",trees=890,forest=dict(like="fir",branching=41,litter=0),snow=1480,rivers=0,forms=[],detail=1,
-            underfoot=[dict(plant=GRAVEL,density=18,size=[.4,2.3]),dict(plant=dict(like="grass",height=.27,branching=19,
-                spread=.39,leaf_size=.024,litter=0,color="#8b943e"),density=36,size=[.37,1.38]),
-                dict(plant=dict(like="grass",height=.43,branching=7,litter=0,color="#c0ab5b"),density=3),
-                dict(plant=dict(height=.3,branching=4,leaf_size=.042,color="#ffe092",trunk=.003,bark="#5d672d",
-                    levels=[dict(angle=17,steps=3,sides=3,organ="petal",ring=7)]),density=1.3,patch=.93),
+            underfoot=[dict(plant=GRAVEL,density=18,size=[.4,2.3]),*GROUNDS["meadow"]["pieces"],
                 dict(plant=dict(like="boulder",height=.51,color="#60584f",body=dict(chips=0)),density=1.4,size=[.14,1.32],slope=[13,54]),*GROUNDS["shore"]["pieces"]])
 TROUGH = dict(path=[[500,-100000],[-430,-2900],[0,0],[230,1450],[-810,4250],[-3450,6650]],radius=2700,
               profile=[[0,0],[.05,.001],[.16,.023],[.4,.29],[.76,.78],[1,1]],mix=True,bend=.35)
@@ -126,17 +122,23 @@ class Land(Figure):
             a,b = piece["shore"]
             keep &= (z>=self.sea+a)&(z<=self.sea+b)
         elif self.sea is not None: keep &= z>self.sea+.035
-        if self.stream: keep &= wet<.93
+        if self.stream and "shore" not in piece: keep &= wet<.93
         high = np.clip((self.line-z)/max(h,.42*self.line),0,1) if not index else 1
         if not index: keep &= z>(self.sea or 0)+h*.21
-        patch = habitat(p,piece.get("patch",2*h),self.seed+index,self.trail,None,piece.get("damp"),wet,None,None,.68)
+        patch = habitat(p,piece.get("patch") if index else piece.get("patch",2*h),self.seed+index,self.trail,None,piece.get("damp"),wet,None,None,.68)
         keep &= rng.random(len(x))<high*patch*(1+.59*wet)
         scale = rng.uniform(*piece.get("size",[.55,1.32]),len(p))*(.44+.56*high)
+        if tree.rule[2].get("fill"):
+            scale = np.column_stack((scale,scale,scale))
+            scale[:,:2] *= np.clip(cKDTree(route).query(p)[0][:,None]/(pitch*self.lens*18),1,2.6)
+            if self.trail: scale[:,2] *= np.clip(distance_to(self.trail,p)-.35,.12,1)
         if "body" in tree.rule[2]:
             scale *= .65+np.clip(grade*.022,0,.74)
             p[:,2] -= h*scale*.31
-        return Swarm(tree,p[keep],turns([0,0,1],rng.uniform(0,6.28,keep.sum())),scale[keep],
+        many = Swarm(tree,p[keep],turns([0,0,1],rng.uniform(0,6.28,keep.sum())),scale[keep],
                      color=rng.uniform(.62,1.16,(keep.sum(),1))*np.ones(3))
+        many.nearest = cKDTree(route).query(p[keep]+many.records[:,2:12:4]*h*.5)[0]
+        return many
 
     def at(self,x,y):
         """Height in metres, slope in degrees, normal, soil, dampness and log upstream area."""

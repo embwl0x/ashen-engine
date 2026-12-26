@@ -349,16 +349,18 @@ class Stage:
             self.floor(size=size,name=name)
         self.covers.append(([],dict(on=on or name,ground=spec,floor=on is None)))
 
-    def cover(self, thing, *, on, count=500, slope=(0,60), height=(-1e9,1e9), clumps=.25, near=(), away=(),
+    def cover(self, thing, *, on=None, count=500, slope=(0,60), height=(-1e9,1e9), clumps=.25, near=(), away=(),
               size=(.8,1.25), seed=0, lean=0):
-        """Scatter a placed thing, group of parts or named object on a named surface. Count tries that many sites.
+        """Try s.cover("meadow") for a new floor or add on="land" to lay it on a solid.
+        Scatter a placed thing, group of parts or named object on a named surface. Count tries that many sites.
         Plants mix eight forms. Trees favour gullies and thin out high on a mountain. Set shelter=False in the row to stop this.
         Slope is degrees from level, height world Z metres, size a scale range. Lean 0 stands upright, 1 follows
         the slope. Clumps 0 to 1 leaves larger clearings. Near and away take names or a dict of names to metres."""
         from .schema import COVER,validate
         things = list(thing.values()) if isinstance(thing,dict) else list(thing) if isinstance(thing,(list,tuple)) else [thing]
         keys = [k for k,o in zip(self.meshes,self.scene.objects) if any(o is x or isinstance(x,str) and (k==x or k.startswith(x+".")) for x in things)]
-        if not keys: raise ValueError("Cover with a thing in the shot, such as s.plant('fir')")
+        if not keys: return self.ground(thing,on=on,seed=seed)
+        if on is None: raise ValueError("Name the ground for the copies, such as on='land'")
         opts = dict(on=on,count=count,slope=list(slope),height=list(height),clumps=clumps,size=list(size),seed=seed,lean=lean)
         for k,q in (("near",near),("away",away)):
             if q: opts[k] = list(q) if isinstance(q,tuple) else q
