@@ -279,6 +279,7 @@ class Stage:
         droop and leaf_size in heights. Branching counts limbs. Draw a leaf with outline pairs of
         [along,half width] or use lobed, round, heart, blade, needle or none. Made paints bark or stone.
         Change seed for another individual, age from 0 to 1 to grow it, season from 0 to 1 through hex colors.
+        A level can flare at the base (flare=1), lose limbs (loss=.1) or hang down (hang=.3).
         Use s.light(wind=(2,1)) to stir the branches, leaves and shadows.
         Takes scale, rot, tag and shadow like s.add."""
         from .grow import plant
@@ -296,6 +297,8 @@ class Stage:
     def ground(self, kind="forest floor", *, on=None, detail=None, size=120, seed=None, name="floor"):
         """Lay ground on a named solid or a new floor. Describe shore to copy its row. Layers go from below up.
         Each takes made, relief and pieces like {"plant":"fern","density":2,"shore":[0.1,0.6]}. Density is per square metre. Shore is metres above s.water().
+        Try farmland after s.city(town="hill") or {"fields":60,"crops":["#997938","#647432"]}.
+        Fields and furrow are metres. Pieces take plot and wild ranges in 0 to 1, edge in metres and rows=True for furrows.
         A path with points in XY and width in metres wears a trail. Raise detail for finer relief and more distant pieces."""
         from .grow import row,GROUNDS
         spec = row(kind,GROUNDS)

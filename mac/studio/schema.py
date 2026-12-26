@@ -377,6 +377,8 @@ CITY = {
 LEAF = {"anyOf":[{"type":"string"},{"type":"object","properties":{"outline":array(array(UNIT,2,2),2,2147483647),"through":UNIT}}],
         "description":"A name or a row with outline pairs [along,half width], fold, curl, veins, thickness and through."}
 LEVEL = {"type":"object","properties":{"parent":number(-1,2147483647,"integer"),"count":number(1,2147483647,"integer"),
+         "flare":{**POSITIVE,"description":"Widen the foot into the soil. Try 1."},"loss":{**UNIT,"description":"Chance of shortened growth, strongest low down."},
+         "hang":{**POSITIVE,"description":"Hanging length in heights."},"sprays":number(0,2147483647,"integer"),
          "at":{"anyOf":[UNIT,array(UNIT,2,2)],"description":"A fraction or two ends along the parent."},"color":HEX},
          "description":"Parent from zero or -1 for ground, turn and angle in degrees, length and taper as numbers or samples, radius, light, gravity, bend, twist, wander, steps, sides. Give organ a name or an object and size. Sprays make boughs, pairs make fronds and ring repeats petals. Lengths in heights."}
 GROW = {"type":"object","properties":{"like":choice(*KINDS),"levels":array(LEVEL,1,2147483647),
@@ -387,13 +389,16 @@ PLANT = {"kind":{"anyOf":[choice(*KINDS),GROW],"description":"Describe a plant n
          "trunk":number(.0001,2), "branching":number(1,2147483647,"integer"), "spread":number(.001,10),
          "droop":number(-2,2), "leaf":LEAF, "leaf_size":number(.0001,3), "color":MATERIAL["color"],
          "season":{**UNIT,"description":"Sample leaf colors in order."},"age":{**UNIT,"description":"Grow a plant from 0 to 1."}}
-PIECE = {"type":"object","properties":{"plant":PLANT["kind"],"object":WORD,"shore":{**array(number(-1e9,1e9),2,2),"description":"Metres above the water plane."},"damp":array(UNIT,2,2),"shade":array(UNIT,2,2)},
-         "description":"Use plant or object, density per square metre, size range, patch and lift in metres. Path takes points in XY and width."}
+PIECE = {"type":"object","properties":{"plant":PLANT["kind"],"object":WORD,"shore":{**array(number(-1e9,1e9),2,2),"description":"Metres above the water plane."},"damp":array(UNIT,2,2),"shade":array(UNIT,2,2),
+         "plot":array(UNIT,2,2),"wild":array(UNIT,2,2),"edge":array(POSITIVE,2,2),
+         "rows":either("Spacing in metres or true for the layer's furrow.",POSITIVE,{"type":"boolean","enum":[True]})},
+         "description":"Use plant or object, density per square metre, size range, patch and lift in metres. Path takes points in XY and width. With fields use plot and wild ranges in 0 to 1 or edge distances in metres."}
 TRAIL = record({"points":array(array(number(-3.4e38,3.4e38),2,2),2,2147483647),"width":METRES},"points")
-LAYER = {"type":"object","properties":{"made":MATERIAL["made"],"path":TRAIL,"relief":number(0,3.4e38),"pieces":array(PIECE,0,2147483647)},
+LAYER = {"type":"object","properties":{"made":MATERIAL["made"],"path":TRAIL,"fields":{**POSITIVE,"description":"Field width in metres, as in farmland."},
+         "furrow":{**POSITIVE,"description":"Spacing in metres, by default .68."},"crops":series(HEX,1),"relief":number(0,3.4e38),"pieces":array(PIECE,0,2147483647)},
          "description":"Relief in metres. Set wave for ripples or cells for hexagons. A path wears a strip through the layer. Each piece takes plant or object and density."}
 GROUND = {"anyOf":[choice(*GROUNDS),{"type":"object","properties":{**LAYER["properties"],"like":choice(*GROUNDS),"layers":array(LAYER,1,2147483647)}}],
-          "description":"A named ground or a row with like, detail and layers from below. Each has made, relief and pieces with plant or object, density per square metre, size, patch, slope, height, near, away, damp, shade, path or shore in metres above water."}
+          "description":"Try farmland or a row with fields in metres and crops in hex. Give like, detail and layers from below. Each has made, relief and pieces with plant or object, density per square metre, size, patch, slope, height, near, away, damp, shade, path or shore in metres above water."}
 DISTANCE = {"anyOf":[{"type":"string"},array({"type":"string"},1,128),mapping(number(0,10000),128)],
             "description":"A name, list of names or names with distances in metres."}
 COVER = {**record({"on":{"type":"string"},"count":number(1,2147483647,"integer"),"slope":array(number(0,90),2,2),

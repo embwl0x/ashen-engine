@@ -584,7 +584,7 @@ s.ground(dict(layers=[dict(made="moss",relief=.024,
     pieces=[dict(plant="fern",density=1.2,size=[.3,.7],patch=1.4)])]))
 ```
 
-Each level grows `count` stems on each previous stem. Set `parent=0` to go back to the trunk or `-1` to start at the ground. Give `at` as a fraction or interval along the parent. `turn` goes around it and `angle` leaves it, both in degrees. Give `length` and `angle` as numbers or evenly spaced samples across the children. `taper` samples the radius along each stem. Shape the path with `light`, `gravity`, `bend`, `twist` and `wander`. Raise `steps` for smoother turns or `sides` for a rounder stem.
+Each level grows `count` stems on each previous stem. Set `parent=0` to go back to the trunk or `-1` to start at the ground. Give `at` as a fraction or interval along the parent. `turn` goes around it and `angle` leaves it, both in degrees. Give `length` and `angle` as numbers or evenly spaced samples across the children. `taper` samples the radius along each stem. Shape the path with `light`, `gravity`, `bend`, `twist` and `wander`. Try `flare=1` on a trunk to spread its foot into the soil, `loss=.1` for broken limbs or `hang=.3` on the shoots of a weeping tree. Raise `steps` for smoother turns or `sides` for a rounder stem.
 
 Put an `organ` on the tip. Try `leaf` with `sprays` for boughs or `pairs` for fronds, `petal` with `ring` for flowers, `needle`, `thorn`, `ribbon`, `cap`, `fruit` or `{"object":"lamp","size":0.024}` to repeat a named object about its local origin. The original stays in the scene.
 
@@ -596,7 +596,11 @@ For `leaf` try `round`, `lobed`, `heart`, `blade`, `needle`, `none` or `{"outlin
 
 Each piece names an `object` or takes a `plant` name or row. `density` counts sites per square metre. Give `patch` and loose vertical scatter `lift` in metres. Try `path={"points":[[0,0],[3,2]],"width":1}` or the `slope`, `height`, `size`, `near` and `away` fields below. `damp` and `shade` take ranges within 0 to 1. Damp favours low patches and shade favours slopes facing away from the sun.
 
-On a [sloping bank](examples/shore.py) try `s.water()` and `s.ground("shore",on="bank")`. Give a piece `"shore":[0.1,0.3]` to keep it 10 to 30 cm above water. Raise the water and the wet strip, foam and reeds move uphill. Describe `shore` for the whole row. Change one field with `s.ground({"like":"shore","relief":.03},on="bank")`.
+Lay `s.ground("farmland")` by itself or after [a hill town](examples/farmland.py). It uses the town’s own land and keeps clear of roads and lots. In JSON put `"ground":"farmland"` on the city. Try `s.ground({"like":"farmland","fields":90})` or start with `s.ground({"fields":60,"crops":["#997938","#647432"]})`. Give field width and `furrow` spacing in metres. The colours follow the seasons.
+
+Run `./run.sh agent describe farmland` for the pieces. Each field draws one number from 0 to 1. Use `plot=[0,.5]` to plant about half the fields, `rows=True` to follow the furrows or `rows=6` for an orchard. Use `edge=[0,1]` for the first metre inside a boundary. High, steep or damp land and ground far from the streets favour `wild=[.5,1]`.
+
+On a [sloping bank](examples/shore.py) try `s.water()` and `s.ground("shore",on="bank")`. Give a piece `"shore":[0.1,0.3]` to keep it 10 to 30 cm above water. Foam washes up the bank and the sand dries behind it. Raise the water and the wet strip, foam and reeds move uphill. Describe `shore` for the whole row. Change one field with `s.ground({"like":"shore","relief":.03},on="bank")`.
 
 For a forest, name the ground `land`. It can be any single solid, including your own mesh.
 
