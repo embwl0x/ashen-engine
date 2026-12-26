@@ -148,7 +148,9 @@ def tailor(w,m,j):
         p = xyz((r+fold)*np.sin(a),(h+f)*.5-((h-f)*.5+fold)*np.cos(a),z-neck+.12*np.sin(5*a+.16*z))
         p[:,:,1] -= (.8*m["bust"]*np.exp(-((abs(p[:,:,0])-6)/5)**2-((z-121)/7)**2)+
                      4*max(0,w["waist"]-1)*np.exp(-((z-103)/9)**2))*np.maximum(0,np.cos(a))
-        if top>=135: seams[id(q)] = (p,size)
+        if top>=135:
+            p[:,:,2] += 1.05*around(z,136,6)*np.sin(a)**2
+            seams[id(q)] = (p,size)
         start = size
         fabric(p,trunk,q,a,stress)
         end = size
@@ -161,6 +163,7 @@ def tailor(w,m,j):
             inner = p[z[:,0]>=max(low,81)]
             under = inner[:,:1]*(1-path)+inner[:, -1:]*path
             under[:,:,1] += .15
+            under[:,:,2] -= 2.5*(path[0,:,0]*(1-path[0,:,0])*4)*around(inner[:,:1,2],137,6)
             if layer==0 and len(under)>1: patch(under,"#e8dfcf",trunk)
             if j<2:
                 for side in (0,-1):
@@ -244,18 +247,19 @@ def tailor(w,m,j):
                     u = np.sin(a[0])*sign
                     v = np.cos(a[0])
                     mid = np.argmax(sign*cloth_[:,:,0],axis=1)
-                    line = np.argmin(abs(cloth_[:,0,2,None]-(130+6*u)),axis=0)
+                    line = np.argmin(abs(cloth_[:,0,2,None]-(130+7.3*u)),axis=0)
                     col = np.clip(mid[line]-sign*np.rint(count*.09*v).astype(int),0,count)
                     edge = cloth_[line,col]
                     rise = np.clip((z-122)/16,0,1)
                     bend = np.sin(rise*np.pi*.5)
                     outer = p[np.argmin(abs(z-124))].copy()
-                    outer[:,0] -= sign*(.55+.35*ease)
+                    outer[:,0] -= sign*(.95+.4*ease)
                     outer[:,2] = 124
                     center = outer*(np.cos(rise*np.pi*.5)[:,:,None])+edge*(1-np.cos(rise*np.pi*.5)[:,:,None])
                     center[:,:,2] = 124+(edge[:,2]-124)*bend
                     p += np.clip(rise*4,0,1)[:,:,None]*(center-p)
-                    ties.append((size+p.size//3-len(line)+np.arange(len(line)),offset+line*(count+1)+col))
+                    cap = size+np.arange(p.size//3).reshape(p.shape[:2])[-max(3,int(len(p)*14/(top-cut))):].T
+                    ties.append((cap,offset+line*(count+1)+col))
                 if not arm:
                     p[:,:,:2] *= 1-.105*around(z[:,:,None],85,12)
                 start = size
@@ -279,8 +283,9 @@ def tailor(w,m,j):
                     patch(xyz(np.array([[-2.5,2.5]])+sign*ankle,np.array([[-13],[-6],[-4]]),np.array([[5.8],[8],[10]])),shoes.get("color","trousers"),shoe,-6,shade=1.5)
                     for i in range(4):
                         patch(xyz(np.array([[-2,2],[-2,2]])+sign*ankle,-12+2*i+np.array([[0],[.5]]),6.3+.57*i), "#c9bca7",shoe)
-    from .skin import face
+    from .skin import face,comb
     face(w,m,j,add)
+    hair = comb(w,j,add)
     if w["hair"].get("braid"):
         length = w["hair"].get("length",24)
         ring = np.linspace(0,2*np.pi,(10,8,6,4)[j]+1)
@@ -330,7 +335,7 @@ def tailor(w,m,j):
         s = human.complexion(v[bare][:,[6,7,8,13,14,12]],v[bare,:3]*100,v[bare,3:6],m)
         v[bare,6:9],v[bare,13:15],v[bare,12] = s[:,:3],s[:,3:5],s[:,5]
     else: v[bare,12] = -1
-    return v,np.concatenate(tri).astype("u4"),panels,ties
+    return v,np.concatenate(tri).astype("u4"),panels,ties,hair
 
 
 def around(z,h,d): return np.clip(.5+(z-h)/d,0,1)

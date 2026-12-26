@@ -400,13 +400,12 @@ class Crowd:
             group.reach = reach[:,0].astype("f4")
             group.low,group.high = (start[pick]-reach).min(0),(start[pick]+reach).max(0)
             if dye: group.records[:,30] = -21
-            group.owner, group.known_as, group.who = name,f"{name}.batch{i}",pick
+            group.owner, group.known_as, group.who = name,f"{name}.batch{pick[0]}",pick
             if hasattr(poses[0],"parts"):
-                order,parts,hair,heads = poses[0].parts
-                p,n = mesh.positions[order],mesh.normals[order]
+                parts,hair,heads = poses[0].parts
                 for kind,take,ink,corners in parts:
                     piece = group if kind==21 else group.subset(slice(None))
-                    piece.mesh = Figure(p[take],n[take],ink,corners)
+                    piece.mesh = Figure(mesh.positions[take],mesh.normals[take],ink,corners)
                     if kind!=21:
                         piece.records = group.records.copy()
                         piece.records[:,30] = -kind
@@ -423,7 +422,11 @@ class Crowd:
                         spin = ways.spin(np.array([look[pick[0]]]))[0]
                         a[:,3] += (np.eye(3)-spin)@a[:,:3]@[0,.008,1.51]
                         a[:,:3] = spin@a[:,:3]
-                    piece.placed(turn[pick]*self.size[own[pick],None,:],a)
+                    place = piece.records[:,:12].reshape(-1,3,4)
+                    normal = piece.records[:,12:24].reshape(-1,3,4)
+                    place[:,:,3] += place[:,:,:3]@a[:,3]
+                    place[:,:,:3] = place[:,:,:3]@a[:,:3]
+                    normal[:,:,:3] = normal[:,:,:3]@a[:,:3]
                     out.append(piece)
             else: out.append(group)
             if phase is None:
