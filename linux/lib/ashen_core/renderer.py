@@ -56,7 +56,7 @@ AT.origin = AT.shades + 1
 AT.camera, AT.inverse, AT.eye, AT.area, AT.ends = (AT.origin + k for k in (1, 5, 9, 10, 11))
 AT.near_shade = AT.ends + 2 * LAMPS
 AT.sun = AT.near_shade + LAMPS + 1
-VIEW_VECTORS = AT.sun + 5
+VIEW_VECTORS = AT.sun + 13
 VERTEX = "3f 3f 3f 3f 1f 1f 1f 1f"
 ATTRIBUTES = ("point", "normal", "albedo", "finish", "reflection", "emission", "tag", "optics")
 LOCAL = " 3f", ("local",)  # for city surfaces and hooks that read in.local
@@ -984,6 +984,7 @@ class Renderer:
         return self._scratch
 
     def _needs_air(self, main):
+        if main[-1,0] and main[18,0]: return True
         count, air = main[AT.room, :2]
         if not air > 0:
             return False
@@ -1332,15 +1333,15 @@ class Renderer:
         lamps, shade, shades, look = self._draw_lamps(lamps, area, geometry, i)
 
         sky = getattr(scene,"atmosphere",())
-        if len(sky)>3:
-            n = len(sky)-3
+        if len(sky)>11:
+            n = len(sky)-11
             height = (n+1023)//1024
             if not hasattr(self,"sky_rows") or self.sky_rows.height<height:
                 if height>self.ctx.info["GL_MAX_TEXTURE_SIZE"]:
                     raise ValueError("Sky rows exceed this GPU's texture height. Combine nearby bodies or layers")
                 self.sky_rows = self._keep(self.ctx.texture((1024,height),4,dtype="f4"))
             width = min(n,1024)
-            data = sky[3:] if n==width*height else np.pad(sky[3:],((0,width*height-n),(0,0)))
+            data = sky[11:] if n==width*height else np.pad(sky[11:],((0,width*height-n),(0,0)))
             self.sky_rows.write(data,viewport=(0,0,width,height))
             self.sky_rows.use(29)
         else:
@@ -1350,7 +1351,7 @@ class Renderer:
             # CoreView uses column-major matrices. Linux appends local camera data.
             values = np.zeros((VIEW_VECTORS, 4), "f4")
             values[-1,0] = getattr(scene,"daylight",0)
-            if len(sky): values[-4:-1] = sky[:3]
+            if len(sky): values[-12:-1] = sky[:11]
             values[AT.room] = len(lamps), getattr(scene, "air", 0), look, self._air_order[i]
             values[AT.level:AT.lamps] = levels
             values[AT.lamps:AT.lamps+4*len(lamps)] = lamps.reshape(-1, 4)
@@ -1387,6 +1388,7 @@ class Renderer:
                 (self._bloom, self._detail, frame_time, self._screen),
                 area,
             ]
+            if len(sky): values[18,3] *= abs(sky[6,3])
             return values
 
         main = view(vp, eye, int(reflection))
@@ -2061,19 +2063,21 @@ class Renderer:
             image = self.mean
         if i + 1 < total:
             return None
-        if self._film and main[-1,0]:
-            if self._gain is None:
-                # Only the first frame comes back for metering. Match the Metal grid.
-                pixels = np.frombuffer(image.read(), image.dtype).reshape(self.height,self.width,4)
-                x,y = ((np.arange(n)+.5)*size//n for n,size in ((32,self.width),(18,self.height)))
-                luma = pixels[y.astype(int)[:,None],x.astype(int),:3] @ [.2126,.7152,.0722]
-                weight = np.exp2(-15*((x/self.width-.5)**2+(y[:,None]/self.height-.46)**2))
-                if not self.depth.samples:
-                    depth = np.frombuffer(self.depth.read(), "f4").reshape(self.height,self.width)
-                    weight[depth[y.astype(int)[:,None],x.astype(int)] >= 1] *= .06
-                average = np.exp2(np.average(np.log2(luma.clip(.006,2)),weights=weight))
-                self._gain = np.clip((.15/average)**.68,.34,3.2)
-            main[18,3] *= self._gain
+        if self._film and main[-1,0] and main[-6,3]>0:
+            pixels = np.frombuffer(image.read(), image.dtype).reshape(self.height,self.width,4)
+            x,y = ((np.arange(n)+.5)*size//n for n,size in ((32,self.width),(18,self.height)))
+            luma = pixels[y.astype(int)[:,None],x.astype(int),:3] @ [.2126,.7152,.0722]
+            weight = np.exp2(-15*((x/self.width-.5)**2+(y[:,None]/self.height-.46)**2))
+            if not self.depth.samples:
+                depth = np.frombuffer(self.depth.read(), "f4").reshape(self.height,self.width)
+                weight[depth[y.astype(int)[:,None],x.astype(int)] >= 1] *= .06
+            mean = np.average(np.log2(luma.clip(.001,2)),weights=weight)
+            target = np.clip(.61*(np.log2(.15)-mean),-1.55,3.1)
+            time,cut = main[20,2],main[-2,1]
+            if self._gain is not None and cut==self._cut and time>self._time:
+                target += (self._gain-target)*np.exp(-3*(time-self._time))
+            self._gain,self._time,self._cut = target,time,cut
+            main[18,3] *= np.exp2(target)
             self.view_buffer.write(main.tobytes())
         if hasattr(self, "glow"):
             self.glow_target.use()

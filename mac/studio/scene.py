@@ -10,7 +10,7 @@ import numpy as np
 from ashen_core import Scene, Sun, Material
 from ashen_core.scene import Instance
 from .focus import PARTS, Attention, lacks, part, point, sharp, split
-from .schema import SKIES, check, CITY, PLANT, Problem, MATERIAL, MATTER, validate
+from .schema import SKIES, CLOUDS, check, CITY, PLANT, Problem, MATERIAL, MATTER, validate
 from .world import geometry, settle, Sparks
 from . import dynamics, ways
 from .pictures import MOVIES
@@ -86,7 +86,15 @@ def daylight(light):
     if like is not None:
         if like not in SKIES: raise Problem("light.like","Try "+", ".join(SKIES)+" or leave out like")
         for k,v in SKIES[like].items(): light.setdefault(k,v)
-    custom = any(k in light for k in ("bodies","layers","ground","aurora","water"))
+    cloud = light.get("clouds",0)
+    exposure = light.pop("exposure",None)
+    named = isinstance(cloud,(str,dict))
+    row = {"like":cloud} if isinstance(cloud,str) else cloud if named else {"cover":cloud}
+    name = row.get("like","cumulus")
+    if name not in CLOUDS: raise Problem("light.clouds.like","Try "+", ".join(CLOUDS)+" or leave out like")
+    bank = {**CLOUDS[name],**row}
+    cloud = light["clouds"] = bank["cover"]
+    custom = named or exposure is not None or any(k in light for k in ("bodies","layers","ground","aurora","water"))
     bodies,layers = light.pop("bodies",None),light.pop("layers",[])
     water,ground,aurora = light.pop("water",0),light.pop("ground",(0,0,0)),light.pop("aurora",(0,0,0))
     real, time, sun, haze = (light.pop(k, None) for k in ("real","time","sun","haze"))
@@ -115,7 +123,6 @@ def daylight(light):
     else:
         way = direction(light.get("direction",Sun.direction),"light.direction")
     z = way[2]
-    cloud = light.get("clouds",0)
     def rise(lo,hi):
         u = min(1.,max(0.,(z-lo)/(hi-lo)))
         return u*u*(3-2*u)
@@ -130,11 +137,11 @@ def daylight(light):
     light.setdefault("power",power*max(beam)*(1-.98*cloud**3))
     # Adapt to the light on an open grey card. Leave some of the long evening path warm.
     white = np.exp(np.array([0,.045,.119])*min(mass,4.))
-    light.setdefault("color",tuple(white*beam/max(beam)))
+    light.setdefault("color",(.59,.76,1.) if moon else tuple(white*beam/max(beam)))
     if bodies is not None and time is not None: z = .8660254*math.sin(math.pi*(time-6)/12)
     day = rise(-.105,.22)**.72
     gold = rise(-.14,-.02)*(1-rise(.0,.36))
-    night = np.array([.0015,.003,.006])
+    night = np.array([.0017,.0036,.008])*(1+1.8*rise(-.22,-.12)*(1-rise(-.11,.02)))
     zenith = night + day*np.array([.075,.218,.52]) + gold*np.array([.006,.03,.105])
     horizon = 2*night + day*np.array([1.14,1.32,1.47]) + gold*np.array([1.18,.38,.095])
     grey = .35*haze+.42*cloud
@@ -143,8 +150,24 @@ def daylight(light):
     light.setdefault("stars",.68*(1-rise(-.19,-.045))*(1-cloud))
     # A black target against the horizon retains 2% contrast at the visibility limit.
     light.setdefault("fog",.000049+.00072*haze*haze)
+    # The whole frame looks up into the same sky. Keep the long colour chains out of surface shaders.
+    top,rim = np.asarray([light["zenith"],light["horizon"]])**2.2
+    energy = np.asarray(light["color"])*light["power"]
+    mu = light["direction"][2]
+    dusk = min(1.,max(0.,(rim[0]-rim[2]-.03)/.45))
+    dusk = dusk*dusk*(3-2*dusk)
+    path = 5.8-2*haze+7*dusk
+    up = top*(.86+.28*mu*mu)+energy*((.003+.012*haze)/max(.022,1.022-mu)**1.5)
+    local = .46*top+np.array([.17,.19,.23])*(rim@[.3,.6,.1])
+    wind = light.get("wind",(0,0))
+    gain = 1 if exposure is None else .5 if exposure=="keep it dark" else -2**exposure
     rows = [(len(bodies or ()),len(layers),water,math.radians(light.get("softness",.4 if moon else .27))),
-            (*ground,float(natural)),(*aurora,max(aurora))]
+            (*ground,float(natural)),(*aurora,max(aurora)),
+            (*top,dusk),(*rim,path),(*energy,1/math.sqrt(mu*mu+.002)),(*up,gain),
+            (*local,(1-haze)/6500+haze/580),
+            (bank["base"],bank["height"],bank["scale"],bank["density"]),
+            (*(wind if any(wind) and "wind" not in row else bank["wind"]),bank["stretch"],bank["detail"]),
+            (0,0,0,1-rise(-.06,.15))]
     for i,b in enumerate(bodies or ()):
         a,h = np.radians(b.get("sun",(115,32)))
         d = (math.cos(a)*math.cos(h),math.sin(a)*math.cos(h),math.sin(h))

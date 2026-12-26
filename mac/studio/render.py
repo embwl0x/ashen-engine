@@ -206,7 +206,7 @@ class Drawing:
         prepare(shot,plan)
         self.keys = sorted({t for keys in shot.data.get("tracks",{}).values() for t,_ in keys})
         self.refine = Refinement(shot.data, plan["internal"][1]) if plan["geometry"] == "auto" else None
-        self.frozen, self.near, self.laid = None, {}, {}
+        self.frozen, self.near, self.laid, self.cut = None, {}, {}, 0.
         self.renderer = renderer_type(*size, 1024 if name == "draft" else 3072 if max(size) > 2600 else 2048,
                                       source=shot.source if isinstance(shot, Script) else None, **settings)
         self.report["shader"] = self.renderer.shader_sha256
@@ -243,6 +243,12 @@ class Drawing:
 
     def seen(self, scene, camera):
         """Sculptures as finely as the picture can show them."""
+        if getattr(scene,"daylight",0):
+            scene = copy(scene)
+            towns = [(*town.origin,town.mesh.size) for town in getattr(scene,"towns",{}).values()]
+            sky = scene.atmosphere = np.vstack((scene.atmosphere,towns)).astype("f4") if towns else scene.atmosphere.copy()
+            if self.plan.get("manual_exposure"): sky[6,3] = -1
+            sky[10,:2] = len(towns),self.cut
         growing = any(hasattr(o.mesh,"rule") or getattr(o,"covered",False) for o in scene.objects)
         if not self.refine and not growing:
             return scene, camera
@@ -275,6 +281,7 @@ class Drawing:
         lo,hi = 0.,self.duration
         if shot.data.get("cuts"):
             _,lo,hi = shot.interval(t)
+        self.cut = lo
         # Even a straight midpoint can miss a whole gesture between two keys.
         i = bisect_right(self.keys,t-interval/2)
         keyed = i<len(self.keys) and self.keys[i]<t+interval/2
@@ -424,6 +431,7 @@ def render(shot, action, args, revision, *, renderer_type=Renderer, writer=strea
     elif getattr(shot,"has_focus",False):
         options.setdefault("aperture",6)
     plan, settings = resolve_settings(options,action,size,w,h,frames,fps)
+    if "exposure" in args: plan["manual_exposure"] = True
     prepare(shot,plan)
     if getattr(shot, "soft", False) and "aperture" not in args and plan.get("subframes", 1) > 1:
         plan["aperture"] = "scene"

@@ -646,7 +646,7 @@ class Renderer:
                     if hasattr(first, word) and hasattr(last, word):
                         setattr(scene, word, float(between(getattr(first, word), getattr(last, word))))
                 if len(getattr(first,"atmosphere",())) and len(getattr(last,"atmosphere",())):
-                    if np.array_equal(first.atmosphere[0,:2],last.atmosphere[0,:2]):
+                    if first.atmosphere.shape==last.atmosphere.shape and np.array_equal(first.atmosphere[0,:2],last.atmosphere[0,:2]):
                         scene.atmosphere = between(first.atmosphere,last.atmosphere)
                 if lamps[0].size:
                     scene.lamps = blend(*lamps, k)
@@ -765,12 +765,12 @@ class Renderer:
         sky = getattr(scene,"atmosphere",())
         if len(sky):
             bodies,layers = sky[0,:2]
-            if min(bodies,layers)<0 or len(sky)!=3+3*int(bodies)+2*int(layers):
+            if min(bodies,layers)<0 or len(sky)!=11+3*int(bodies)+2*int(layers)+int(sky[10,0]):
                 raise ValueError("Sky counts disagree with the rows. Use s.light(bodies=..., layers=...)")
 
         def view(matrix, position, mirror_mode):
             # Layout matches CoreView in Core.metal, with column-major matrices.
-            values = np.zeros((285+max(3,len(sky)),4),"f4")
+            values = np.zeros((285+max(11,len(sky)),4),"f4")
             if len(sky): values[285:] = sky
             values[22, :2] = len(lamps), getattr(scene, "air", 0)
             values[22,3] = getattr(scene,"daylight",0)
@@ -796,6 +796,7 @@ class Renderer:
                 (self._bloom, self._detail, frame_time, moment),
                 (*getattr(scene,"area_position",(0,0,0)),getattr(scene,"area_radius",0)),
             ]
+            if len(sky): values[18,3] *= abs(sky[6,3])
             return np.vstack((values,lamps.reshape(-1,4))) if extra else values
 
         main = view(vp, eye, int(reflection))

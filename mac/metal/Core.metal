@@ -30,7 +30,8 @@ struct CoreView {
     float4 level[6]; // each sun map's scale XY and offset XY, from the whole scene down to what stands close
     CoreLamp lamps[64];
     float4 sky; // bodies, layers, water level, solar radius. Their rows follow the view.
-    float4 groundLight, aurora;
+    float4 groundLight, aurora, dome, rimLight, beam, skyUp, airLight;
+    float4 bank, drift, adaptation;
 };
 typedef depth2d_array<float, access::read> CoreShadow;
 typedef texture2d_array<float, access::read> CoreSlopes;
@@ -663,9 +664,8 @@ inline float3 coreOrbits(float3 sky, float3 d, constant CoreView &view) {
 // the narrow one is forward scatter from haze. Keep the disc out of diffuse rays.
 inline float3 coreDaySky(float3 d, constant CoreView &view, bool disc) {
     float z = saturate(d.z), mu = dot(d,view.directionAndPower.xyz), haze = view.room.w-1.f;
-    float3 top = pow(view.zenithAndTime.rgb,float3(2.2f)), rim = pow(view.horizonAndFog.rgb,float3(2.2f));
-    float dusk = smoothstep(.03f,.48f,rim.r-rim.b);
-    float path = exp(-z*(5.8f-2.f*haze+7.f*dusk));
+    float3 top = view.dome.rgb, rim = view.rimLight.rgb;
+    float dusk = view.dome.w, path = exp(-z*view.rimLight.w);
     rim *= mix(float3(.57f,.68f,.82f),float3(1),dusk);
     float3 sky = mix(top,rim,path)*(.86f+.28f*mu*mu);
     // The earth's shadow rises opposite the sun, with a rose band just above it.
@@ -675,7 +675,7 @@ inline float3 coreDaySky(float3 d, constant CoreView &view, bool disc) {
     float3 east = mix(blue,pink,smoothstep(-.045f,.045f,belt))*exp(-7.f*max(0.f,belt-.045f));
     float away = dusk*(1.f-smoothstep(.1f,.94f,mu));
     sky = mix(sky,top*(1.f-path)+rim.r*mix(blue*1.22f*path,east,smoothstep(-.58f,.89f,-mu)),away);
-    float3 beam = view.sunlightAndAmbient.rgb*view.directionAndPower.w;
+    float3 beam = view.beam.rgb;
     float forward = 1.f/max(.022f,1.022f-mu);
     sky += beam*((.003f+.012f*haze)*forward*sqrt(forward));
     if (disc && (view.sky.x>0.f || view.aurora.w>0.f)) sky = coreOrbits(sky,d,view);
@@ -688,13 +688,31 @@ inline float3 coreDaySky(float3 d, constant CoreView &view, bool disc) {
 
 inline float3 coreDaySky(float3 d, constant CoreView &view) { return coreDaySky(d,view,false); }
 
-// Project the same drifting cloud bank onto the ground along the sunlight.
+inline float3 cloudPoint(float3 p, constant CoreView &view) {
+    p.xy -= view.drift.xy*view.zenithAndTime.w;
+    p.x /= view.drift.z;
+    return p/view.bank.z;
+}
+
+// Four corners at once. The two Z planes share the same interpolation.
+inline float cloudNoise(float3 p) {
+    float3 cell = floor(p), f = fract(p);
+    f = f*f*(3.f-2.f*f);
+    float4 h = dot(cell,float3(1,157,113))+float4(0,1,157,158);
+    float4 v = mix(fract(sin(h)*4375.3f),fract(sin(h+113.f)*4375.3f),f.z);
+    return mix(mix(v.x,v.y,f.x),mix(v.z,v.w,f.x),f.y);
+}
+
+inline float cloudMass(float3 q) { return .72f*coreGrain(q)+.28f*coreGrain(q*2.3f); }
+
+// The middle of the same bank, projected along the beam.
 inline float coreCloudShade(float3 p, constant CoreView &view) {
-    if (view.weather.x<=0.f || p.z>1700.f) return 1.f;
+    float top = view.bank.x+view.bank.y;
+    if (view.weather.x<=0.f || p.z>=top) return 1.f;
     float3 sun = view.directionAndPower.xyz;
-    float3 q = (p+sun*((1560.f-p.z)/max(.08f,sun.z))+float3(6.f,1.f,0)*view.zenithAndTime.w)*.0012f;
-    float bank = .72f*coreGrain(q)+.28f*coreGrain(q*2.3f);
-    return 1.f-.87f*smoothstep(.66f,.82f,bank+.49f*view.weather.x);
+    float3 q = cloudPoint(p+sun*(max(0.f,top-.66f*view.bank.y-p.z)/max(.08f,sun.z)),view);
+    float edge = cloudMass(q)+.49f*view.weather.x;
+    return 1.f-(1.f-exp(-.22f*view.bank.w))*smoothstep(.62f,.86f,edge)*saturate((top-p.z)/view.bank.y);
 }
 
 inline float3 coreWaterBeam(float3 p, constant CoreView &view) {
@@ -709,9 +727,9 @@ inline float3 coreWaterBeam(float3 p, constant CoreView &view) {
 inline float3 coreBeam(float3 p, constant CoreView &view) {
     float z = view.directionAndPower.z;
     float3 depth = float3(.062f,.129f,.265f)+.12f*(view.room.w-1.f);
-    float above = (1.f-exp(-max(0.f,p.z)/8000.f))*rsqrt(z*z+.002f);
+    float above = (1.f-exp(-max(0.f,p.z)/8000.f))*view.beam.w;
     float light = view.groundLight.w>0.f ? smoothstep(-.007f,.006f,z+sqrt(max(0.f,p.z)*3.14e-7f)) : 1.f;
-    return view.sunlightAndAmbient.rgb*(light*view.directionAndPower.w)*exp(min(above*depth,1.5f))*coreCloudShade(p,view)*coreWaterBeam(p,view);
+    return view.beam.rgb*light*exp(min(above*depth,1.5f))*coreCloudShade(p,view)*coreWaterBeam(p,view);
 }
 
 inline float3 coreOther(float3 n, constant CoreView &view) {
@@ -727,7 +745,7 @@ inline float3 coreOther(float3 n, constant CoreView &view) {
 inline float3 coreDaylight(float3 p, float3 n, float sun, constant CoreView &view, float sky) {
     if (sky==0.f && sun==0.f) return view.groundLight.rgb*(.5f-.5f*n.z);
     float3 beam = coreBeam(p,view);
-    float3 up = coreDaySky(float3(0,0,1),view);
+    float3 up = view.skyUp.rgb;
     float3 down = .17f*(up+beam*saturate(view.directionAndPower.z));
     float3 fill = mix(down,up,.5f+.5f*n.z);
     return (sky>0.f ? coreOther(n,view) : view.groundLight.rgb*(.5f-.5f*n.z))+fill*(sky*view.sunlightAndAmbient.w/.39f)+beam*(sun*saturate(dot(n,view.directionAndPower.xyz)));
@@ -741,15 +759,14 @@ struct CoreAir { float3 light, through; };
 inline CoreAir coreAerial(float3 a, float3 b, constant CoreView &view) {
     float3 ray = b-a;
     float distance = max(.0001f,length(ray));
-    float haze = view.room.w-1.f, scale = mix(1.f/6500.f,1.f/580.f,haze);
+    float haze = view.room.w-1.f, scale = view.airLight.w;
     float h = abs(ray.z)*scale;
     float column = distance*exp(-max(-.5f,min(a.z,b.z)*scale))*(h < .002f ? 1.f-.5f*h : (1.f-exp(-h))/h);
     float3 extinction = mix(float3(.68f,1.f,1.42f),float3(1.f),haze);
     float3 through = exp(-extinction*(view.horizonAndFog.w*column));
     // Nearby air sees the whole dome. Only forward scatter takes the sunset colour.
     float mu = dot(ray/distance,view.directionAndPower.xyz);
-    float3 top = pow(view.zenithAndTime.rgb,float3(2.2f)), rim = pow(view.horizonAndFog.rgb,float3(2.2f));
-    float3 local = .46f*top+float3(.17f,.19f,.23f)*dot(rim,float3(.3f,.6f,.1f));
+    float3 local = view.airLight.rgb, rim = view.rimLight.rgb;
     float3 scatter = (1.f-through)*mix(local,rim,smoothstep(.52f,1.f,mu))*smoothstep(0.f,.003f,1.f-through.g);
     for (int i=0;i<int(view.sky.y);++i) {
         int row = 3*int(view.sky.x)+2*i;
@@ -770,6 +787,59 @@ inline CoreAir coreAerial(float3 a, float3 b, constant CoreView &view) {
     }
     return CoreAir{scatter,through};
 }
+
+// A street seen from far away acts as one broad warm source.
+inline float3 townLight(float3 p, constant CoreView &view) {
+    float glow = 0.f;
+    for (int i=0;i<int(view.adaptation.x);++i) {
+        float4 town = skyRow(view,3*int(view.sky.x)+2*int(view.sky.y)+i);
+        float3 d = (p-town.xyz)/max(1.f,town.w);
+        glow += 1.f/(1.f+dot(d,d)*4.f);
+    }
+    return float3(.136f,.046f,.014f)*(glow*view.adaptation.w);
+}
+
+// Clip the ray to both faces and the first solid. Step in metres, also when looking down.
+inline CoreAir coreCloud(float3 eye, float3 ray, float farthest, constant CoreView &view, bool mirror) {
+    float base = view.bank.x, depth = view.bank.y;
+    float dz = abs(ray.z)<.00001f ? .00001f : ray.z;
+    float a = (base-eye.z)/dz, b = (base+depth-eye.z)/dz;
+    float start = max(0.f,min(a,b)), stop = min(farthest,max(a,b));
+    float scale = view.bank.z, span = min(stop-start,scale*18.f);
+    if (span<=0.f || start>80000.f) return CoreAir{float3(0),float3(1)};
+    float3 sun = view.directionAndPower.xyz;
+    float mu = pow(saturate(dot(ray,sun)),12.f);
+    float pixel = max(start,depth)/view.viewportAndFlags.y;
+    float count = ceil(span/max(pixel,min(depth,scale)*.064f));
+    count = clamp(count,3.f,(mirror ? .42f : 2.5f)*sqrt(view.viewportAndFlags.y));
+    float stepM = span/count, spacing = max(pixel,stepM)/scale;
+    float middle = view.drift.w*.24f*(1.f-smoothstep(.08f,.24f,spacing));
+    float fine = view.drift.w*.13f*(1.f-smoothstep(.03f,.12f,spacing));
+    float offset = (view.shutter.z+.5f)/max(1.f,view.shutter.w);
+    float3 scatter = 0;
+    float trans = 1.f;
+    float3 fill = .71f*view.skyUp.rgb+.15f*view.rimLight.rgb;
+    for (int i=0;i<int(count) && trans>.008f;++i) {
+        float t = start+(float(i)+offset)*stepM;
+        float3 p = eye+t*ray, q = cloudPoint(p,view);
+        float z = (p.z-base)/depth;
+        float mass = cloudMass(q);
+        float edge = mass+.49f*view.weather.x-.697f-.29f*z*z;
+        if (edge<-.06f-.5f*(middle+fine)) continue;
+        edge += middle*(cloudNoise(q*6.3f)-.5f)+fine*(cloudNoise(q*16.1f)-.5f);
+        float gas = smoothstep(-.06f,.09f,edge)*smoothstep(0.f,.12f,z)*(1.f-smoothstep(.86f,1.f,z));
+        if (gas==0.f) continue;
+        float opacity = 1.f-exp(-gas*view.bank.w*stepM/depth);
+        float shade = coreGrain(q+.24f*sun);
+        float side = saturate(.12f+1.04f*z+2.7f*(mass-shade)-1.35f*edge);
+        float silver = mu*(1.f-smoothstep(.01f,.15f,edge));
+        float3 light = fill*(.29f+.79f*z)+view.beam.rgb*(.024f+.58f*side*side+.62f*silver)+townLight(p,view)*(1.f-z);
+        float clear = exp(-view.horizonAndFog.w*t*.53f);
+        scatter += trans*opacity*mix(view.rimLight.rgb*.72f,light,clear);
+        trans *= 1.f-opacity;
+    }
+    return CoreAir{scatter,float3(trans)};
+}
 // END DAYLIGHT
 
 // The sky as a rough mirror sees it, over ground of a middling grey in the same light.
@@ -779,7 +849,7 @@ inline float3 coreAround(float3 dir, float rough, constant CoreView &view) {
     float3 fill = view.sunlightAndAmbient.w*mix(float3(.50,.43,.39),float3(.81,.94,1.13),.5f+.5f*dir.z);
     float up = smoothstep(-.06f-.9f*rough,.06f+.9f*rough,dir.z);
     float3 ground = .4f*(fill+view.sunlightAndAmbient.xyz*view.directionAndPower.w*saturate(view.directionAndPower.z));
-    if (ASHEN_SOLAR) return mix(coreDaylight(view.eyeAndPlane.xyz,float3(0,0,1),1.f,view)*.18f,coreDaySky(dir,view),up);
+    if (ASHEN_SOLAR) return mix(.18f*(view.skyUp.rgb+view.beam.rgb*saturate(view.directionAndPower.z)),coreDaySky(dir,view),up);
     return mix(ground,max(sky,.7f*fill),up);
 }
 
@@ -909,45 +979,13 @@ inline float3 studioSky(float3 rgb, float3 ray, float2 span, constant CoreView &
         sparkle *= 1.f-smoothstep(.34f,.5f,d);
         rgb += view.weather.y * sparkle * mix(float3(.62,.8,1), float3(1,.82,.54), studioHash(c+1.f));
     }
-    if (view.weather.x <= 0 || ray.z < .005f) return rgb;
-    float3 light = view.directionAndPower.xyz;
+    if (view.weather.x <= 0) return rgb;
     if (view.room.w>0.f) {
-        float3 eye = view.eyeAndPlane.xyz, wind = float3(6.f,1.f,0)*t;
-        float3 along = ray/max(.065f,ray.z);
-        float3 sun = view.sunlightAndAmbient.xyz*view.directionAndPower.w;
-        float3 sky = pow(rgb,2.2f), fill = pow(view.horizonAndFog.rgb,2.2f);
-        float3 high = (eye+wind*2.f+along*(6500.f-eye.z))*float3(.00075f,.00018f,.001f);
-        float wisps = coreGrain(high+coreGrain(high*1.4f))+.31f*coreGrain(high*4.7f);
-        sky = mix(sky,.62f*fill+.24f*sun,.24f*view.weather.x*smoothstep(.62f,1.f,wisps));
-        float trans = 1.f, mu = saturate(dot(ray,light));
-        float3 scatter = 0;
-        // At grazing angles the march can step over a whole wisp.
-        int slices = mirrored ? 6 : 24;
-        float spacing = .744f*length(along)/float(slices);
-        // The thin ragged base crosses the ray just once, even along the horizon.
-        float3 base = (eye+wind+along*(1450.f-eye.z))*.0012f;
-        float fringe = .156f*(coreGrain(base*6.8f)-.5f)+.09f*(coreGrain(base*18.5f)-.5f)+.04f*(coreGrain(base*45.f)-.5f);
-        float middle = .18f*(1.f-smoothstep(.55f,1.4f,spacing*6.3f));
-        float fine = .085f*(1.f-smoothstep(.55f,1.4f,spacing*16.1f));
-        float offset = (view.shutter.z+.5f)/max(1.f,view.shutter.w);
-        for (int i=0;i<slices && trans>.01f;++i) {
-            float z = (float(i)+offset)/float(slices);
-            float h = 1400.f+620.f*z;
-            if (h<eye.z) continue;
-            float3 q = (eye+wind+along*(h-eye.z))*.0012f;
-            float bank = .72f*coreGrain(q)+.28f*coreGrain(q*2.3f);
-            float edge = bank+.49f*view.weather.x-.72f-.31f*z*z+fringe*(1.f-.62f*z);
-            if (edge<-.15f) continue;
-            edge += middle*(coreGrain(q*6.3f)-.5f)+fine*(coreGrain(q*16.1f)-.5f);
-            float gas = smoothstep(-.055f,.087f,edge)*smoothstep(0.f,.09f,z);
-            float opacity = 1.f-exp(-gas*11.f/(float(slices)*max(.18f,ray.z)));
-            float side = saturate(.26f+.78f*z+3.f*(bank-coreGrain(q+.23f*light))-.94f*edge);
-            float silver = pow(mu,12.f)*(1.f-smoothstep(.01f,.15f,edge));
-            scatter += trans*opacity*(fill*(.23f+.31f*z)+sun*(.029f+.57f*side+.62f*silver));
-            trans *= 1.f-opacity;
-        }
-        return mix(rgb,pow(scatter+sky*trans,1.f/2.2f),smoothstep(.03f,.19f,ray.z));
+        CoreAir cloud = coreCloud(view.eyeAndPlane.xyz,ray,80000.f,view,mirrored);
+        return pow(cloud.light+cloud.through*pow(rgb,2.2f),1.f/2.2f);
     }
+    if (ray.z < .005f) return rgb;
+    float3 light = view.directionAndPower.xyz;
     float3 p = view.eyeAndPlane.xyz * .018f + float3(.012f*t,0,0);
     float3 stepRay = ray / max(ray.z, .08f);
     p += stepRay * (1.2f - p.z);
@@ -4150,6 +4188,15 @@ fragment CoreSurfaceResult coreSurface(CoreVaryings in [[stage_in]],
                 seen += corePlainSun(mix(view.eyeAndPlane.xyz,p,(float(i)+(view.shutter.z+.5f)/max(1.f,view.shutter.w))/count),view,shadow);
             veil *= 1.f-.67f*(1.f-seen/count)*smoothstep(.5f,1.f,dot(-v,light))*smoothstep(.001f,.003f,1.f-throughAir.g);
         }
+        if (view.adaptation.x>0.f) {
+            float3 glow = townLight(p,view);
+            veil += glow*((1.f-throughAir)*2.f+.045f*diffuse*throughAir);
+        }
+        if (view.weather.x>0.f) {
+            CoreAir cloud = coreCloud(view.eyeAndPlane.xyz,-v,length(eyeVector),view,false);
+            veil = cloud.light+cloud.through*veil;
+            throughAir *= cloud.through;
+        }
         radiance = radiance*throughAir+(ASHEN_SHINING ? float3(0) : veil);
     }
 #if ASHEN_DAY
@@ -4400,25 +4447,29 @@ kernel void coreIntegrate(texture2d<float,access::read> image [[texture(0)]],
 }
 
 // A small log-average meter. Limit the lift so night stays night.
-kernel void coreMeter(device CoreView &view [[buffer(1)]], device float &gain [[buffer(2)]],
+kernel void coreMeter(device CoreView &view [[buffer(1)]], device float4 &meter [[buffer(2)]],
                       texture2d<float,access::read> image [[texture(0)]], texture2d<float,access::read> faces [[texture(1)]],
                       uint i [[thread_index_in_threadgroup]]) {
-    float held = simd_broadcast_first(i==0 ? gain : 0.f);
-    if (held == 0.f) {
-        float sum = 0, mass = 0;
-        for (int j=0;j<18;++j) {
-            float2 uv = (float2(i,j)+.5f)/float2(32,18), d = uv-float2(.5f,.54f);
-            float w = exp2(-15.f*dot(d,d));
-            if (faces.read(uint2(uv*float2(faces.get_width(),faces.get_height()))).w==0.f) w *= .06f;
-            float luma = dot(image.read(uint2(uv*view.viewportAndFlags.xy)).rgb,float3(.2126f,.7152f,.0722f));
-            sum += w*log2(clamp(luma,.006f,2.f));
-            mass += w;
-        }
-        float average = exp2(simd_sum(sum)/simd_sum(mass));
-        held = clamp(pow(.15f/average,.68f),.34f,3.2f);
-        if (i==0) gain = held;
+    if (view.skyUp.w<0.f) return;
+    float sum = 0, mass = 0;
+    for (int j=0;j<18;++j) {
+        float2 uv = (float2(i,j)+.5f)/float2(32,18), d = uv-float2(.5f,.54f);
+        float w = exp2(-15.f*dot(d,d));
+        if (faces.read(uint2(uv*float2(faces.get_width(),faces.get_height()))).w==0.f) w *= .06f;
+        float luma = dot(image.read(uint2(uv*view.viewportAndFlags.xy)).rgb,float3(.2126f,.7152f,.0722f));
+        sum += w*log2(clamp(luma,.001f,2.f));
+        mass += w;
     }
-    if (i==0) view.weather.w *= held;
+    float mean = simd_sum(sum)/simd_sum(mass);
+    if (i==0) {
+        // Adapt in stops. Cuts, seeks and a first frame start already adjusted.
+        float target = clamp(.61f*(log2(.15f)-mean),-1.55f,3.1f);
+        float dt = view.finish.z-meter.y;
+        if (meter.w>0.f && dt>0.f && meter.z==view.adaptation.y)
+            target = mix(target,meter.x,exp(-dt*3.f));
+        meter = float4(target,view.finish.z,view.adaptation.y,1);
+        view.weather.w *= exp2(target);
+    }
 }
 
 kernel void coreHighlights(constant CoreView &view [[buffer(1)]], texture2d<float,access::read> image [[texture(0)]],
