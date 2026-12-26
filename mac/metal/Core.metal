@@ -719,7 +719,14 @@ inline float3 studioSky(float3 rgb, float3 ray, float2 span, constant CoreView &
         sky = mix(sky,.62f*fill+.24f*sun,.24f*view.weather.x*smoothstep(.62f,1.f,wisps));
         float trans = 1.f, mu = saturate(dot(ray,light));
         float3 scatter = 0;
-        int slices = mirrored ? 6 : 16;
+        // At grazing angles the march can step over a whole wisp.
+        int slices = mirrored ? 6 : 24;
+        float spacing = .744f*length(along)/float(slices);
+        // The thin ragged base crosses the ray just once, even along the horizon.
+        float3 base = (eye+wind+along*(1450.f-eye.z))*.0012f;
+        float fringe = .156f*(coreGrain(base*6.8f)-.5f)+.09f*(coreGrain(base*18.5f)-.5f)+.04f*(coreGrain(base*45.f)-.5f);
+        float middle = .18f*(1.f-smoothstep(.55f,1.4f,spacing*6.3f));
+        float fine = .085f*(1.f-smoothstep(.55f,1.4f,spacing*16.1f));
         float offset = (view.shutter.z+.5f)/max(1.f,view.shutter.w);
         for (int i=0;i<slices && trans>.01f;++i) {
             float z = (float(i)+offset)/float(slices);
@@ -727,9 +734,9 @@ inline float3 studioSky(float3 rgb, float3 ray, float2 span, constant CoreView &
             if (h<eye.z) continue;
             float3 q = (eye+wind+along*(h-eye.z))*.0012f;
             float bank = .72f*coreGrain(q)+.28f*coreGrain(q*2.3f);
-            float edge = bank+.49f*view.weather.x-.72f-.31f*z*z;
+            float edge = bank+.49f*view.weather.x-.72f-.31f*z*z+fringe*(1.f-.62f*z);
             if (edge<-.15f) continue;
-            edge += .18f*(coreGrain(q*6.3f)-.5f)+.085f*(coreGrain(q*16.1f)-.5f);
+            edge += middle*(coreGrain(q*6.3f)-.5f)+fine*(coreGrain(q*16.1f)-.5f);
             float gas = smoothstep(-.055f,.087f,edge)*smoothstep(0.f,.09f,z);
             float opacity = 1.f-exp(-gas*11.f/(float(slices)*max(.18f,ray.z)));
             float side = saturate(.26f+.78f*z+3.f*(bank-coreGrain(q+.23f*light))-.94f*edge);

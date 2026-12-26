@@ -736,7 +736,12 @@ vec3 studioSky(vec3 rgb, vec3 ray) {
         sky = mix(sky,.62*fill+.24*sun,.24*view.weather.x*smoothstep(.62,1.,wisps));
         float trans = 1., mu = saturate(dot(ray,light));
         vec3 scatter = vec3(0);
-        int slices = 16;
+        int slices = 24;
+        float spacing = .744*length(along)/float(slices);
+        vec3 base = (eye+wind+along*(1450.-eye.z))*.0012;
+        float fringe = .156*(coreGrain(base*6.8)-.5)+.09*(coreGrain(base*18.5)-.5)+.04*(coreGrain(base*45.)-.5);
+        float middle = .18*(1.-smoothstep(.55,1.4,spacing*6.3));
+        float fine = .085*(1.-smoothstep(.55,1.4,spacing*16.1));
         float offset = (view.shutter.z+.5)/max(1.,view.shutter.w);
         for (int i=0;i<slices && trans>.01;++i) {
             float z = (float(i)+offset)/float(slices);
@@ -744,9 +749,9 @@ vec3 studioSky(vec3 rgb, vec3 ray) {
             if (h<eye.z) continue;
             vec3 q = (eye+wind+along*(h-eye.z))*.0012;
             float bank = .72*coreGrain(q)+.28*coreGrain(q*2.3);
-            float edge = bank+.49*view.weather.x-.72-.31*z*z;
+            float edge = bank+.49*view.weather.x-.72-.31*z*z+fringe*(1.-.62*z);
             if (edge<-.15) continue;
-            edge += .18*(coreGrain(q*6.3)-.5)+.085*(coreGrain(q*16.1)-.5);
+            edge += middle*(coreGrain(q*6.3)-.5)+fine*(coreGrain(q*16.1)-.5);
             float gas = smoothstep(-.055,.087,edge)*smoothstep(0.,.09,z);
             float opacity = 1.-exp(-gas*11./(float(slices)*max(.18,ray.z)));
             float side = saturate(.26+.78*z+3.*(bank-coreGrain(q+.23*light))-.94*edge);
