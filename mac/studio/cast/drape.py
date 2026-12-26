@@ -13,25 +13,14 @@ from scipy.spatial import cKDTree
 from scipy.sparse import csr_matrix
 from scipy.sparse.csgraph import connected_components
 
+from .. import clay
 from ..sculpt import norm
-from ..shared import whole, trim
 from .cut import cloth, LEFT, RIGHT, DOWN, UP
 
 HERE = Path(__file__).parent
 BUILD = HERE.parents[2]/".build"
 SOURCE = (HERE/"fall.h").read_bytes()
 KEY = sha256(SOURCE+(HERE/"fall.cpp").read_bytes()).hexdigest()[:16]
-CUT = sha256(Path(__file__).read_bytes()+KEY.encode()).digest()
-
-
-@cache
-def kept():
-    # Trim once on opening the wardrobe, not after every cut in a street.
-    import shutil
-    path = BUILD/"folds"
-    path.mkdir(parents=True,exist_ok=True)
-    trim(path,shutil.disk_usage(path).free//8)
-    return path
 
 
 @cache
@@ -123,6 +112,12 @@ def settle(panels,seams,home,mat,skin,times,wind,repeat,lead=0,floor=0,rest=.4):
         (np.pad(np.stack((points,normals),2),((0,0),(0,0),(0,0),(0,1))),"f4"),(ring,"i4"),(home,"f4"),(film,"f4"))]
     colours = np.r_[0,np.cumsum([len(t) for t in threads])].astype("i4")
     plan = np.array(plan).astype("i4").reshape(-1,4)
+    # The same cut on the same body and move falls the same way, so it falls once.
+    name = sha256(KEY.encode())
+    for a in (*data[:-1],load,plan): name.update(a)
+    folder = clay.held(name.hexdigest()[:20])
+    try: return clay.read(folder/"film.npy")
+    except (OSError,ValueError,EOFError): pass
     chip = native().drape(SOURCE if sys.platform=="darwin" else None,(ct.c_void_p*9)(*(a.ctypes.data for a in data)),
                           (ct.c_long*9)(*(a.nbytes for a in data)),load.ctypes.data_as(ct.c_void_p),plan.ctypes.data_as(ct.c_void_p),
                           len(plan)//2,colours.ctypes.data_as(ct.c_void_p),8,len(joined))
@@ -133,6 +128,7 @@ def settle(panels,seams,home,mat,skin,times,wind,repeat,lead=0,floor=0,rest=.4):
         a,b = long[:,:2].astype(int).T
         off = np.linalg.norm(film[:,a]-film[:,b],axis=2)/long[:,2]-1
         print("Metal" if chip else "CPU",n,"points",plan[::2,2].sum(),"steps, threads off by",np.percentile(off*100,[1,50,99,99.9]).round(2),"percent",file=sys.stderr)
+    clay.keep(folder,dict(film=film))
     return film
 
 
@@ -159,7 +155,16 @@ def finer(rest,up,p,n,t):
 
 
 def dress(b,p,n,v,panels,bones=None,period=1,wind=(0,0),repeat=True,lead=0):
-    if not bones: return
+    if not bones:
+        # One pose at a time knows no motion. Cloth settles where it is cut and its folds go with the skin.
+        parts,cut = panels,panels[0][2]
+        ids = np.concatenate([np.arange(a,z) for a,z,*_ in parts])
+        if "_hung" not in cut:
+            q,m = v[None,:,:3].copy(),v[None,:,3:6].copy()
+            dress(b,q,m,v,panels,[b],repeat=False)
+            cut["_hung"] = np.einsum("nij,nj->ni",frames(v[None,ids,:3],v[None,ids,3:6],parts)[0],q[0,ids]-v[ids,:3])
+        lie(p[:,ids]+np.einsum("fnij,ni->fnj",frames(p[:,ids],n[:,ids],parts),cut["_hung"]),parts,p,n,v,0)
+        return
     keys = len(p)-lead
     times = np.arange(keys+1)*period/keys if repeat else np.arange(keys)*period/max(1,keys-1)
     P,N = np.stack([f.points for f in bones]),np.stack([f.normals for f in bones])
@@ -189,8 +194,6 @@ def dress(b,p,n,v,panels,bones=None,period=1,wind=(0,0),repeat=True,lead=0):
     for panel in panels: layers.setdefault(panel[2]["_layer"],[]).append(panel)
     for _,parts in sorted(layers.items()):
         ids = np.concatenate([np.arange(a,b) for a,b,*_ in parts])
-        place = np.zeros(len(v),int)
-        place[ids] = np.arange(len(ids))
         q = parts[0][2]
         keep = cKDTree(v[ids,:3]).query(rest)[0]<.14
         skin = beneath(P[:,keep],N[:,keep],(rest[keep],up[keep]),.07)
@@ -200,40 +203,50 @@ def dress(b,p,n,v,panels,bones=None,period=1,wind=(0,0),repeat=True,lead=0):
         near = i[np.arange(len(ids)),off.argmin(1)]
         pin = np.concatenate([part[3].ravel() for part in parts])
         home = np.concatenate((p[:,ids],np.broadcast_to(pin[None,:,None],(len(p),len(ids),1))),2).astype("f4")
-        seams = [(place[a],da,place[b],db) for part in parts for a,da,b,db in part[2]["_seams"]]
         grids = [(p[0,a:b].reshape(*part[3].shape,3),part[2]["_weft"],part[2]["_warp"]) for part in parts for a,b in [part[:2]]]
-        film = settle(grids,seams,home,cloth(q),(*skin,near),times,wind,repeat,lead)
-        lie(film,parts,seams,p,n,v,lead)
+        film = settle(grids,stitched(parts),home,cloth(q),(*skin,near),times,wind,repeat,lead)
+        lie(film,parts,p,n,v,lead)
         cover(ids[::3],.05)
 
 
-def lie(film,parts,seams,p,n,v,lead):
+def stitched(parts):
+    """The seams of a garment, counted over its pieces laid end to end."""
+    starts = np.array([a for a,*_ in parts])
+    shift = np.cumsum([0]+[part[3].size for part in parts])[:-1]-starts
+    def at(line): return line+shift[np.searchsorted(starts,line,side="right")-1]
+    return [(at(a),da,at(b),db) for part in parts for a,da,b,db in part[2]["_seams"]]
+
+
+def frames(p,n,parts):
+    """Along the rows, across them and out of the cloth, at every point."""
+    x,up = np.empty((2,*n.shape),"f4")
+    first = 0
+    for *_,pin,closed,over in parts:
+        here = slice(first,first:=first+pin.size)
+        grid = p[:,here].reshape(-1,*pin.shape,3)
+        x[:,here] = (dx:=np.gradient(grid,axis=2)).reshape(len(p),-1,3)
+        normal = np.cross(dx,np.gradient(grid,axis=1)).reshape(len(p),-1,3)
+        up[:,here] = normal if (normal*n[:,here]).sum()>0 else -normal
+    up = norm(up)
+    for a,_,b,_ in stitched(parts): up[:,a] = up[:,b] = norm(up[:,a]+up[:,b])
+    x = norm(x-(x*up).sum(-1,keepdims=True)*up)
+    return np.stack((x,np.cross(up,x),up),-2)
+
+
+def lie(film,parts,p,n,v,lead):
     """Write what a garment settled to, with its normals, and carry collars, hems and buttons along with it."""
     p,n = p[lead:],n[lead:]
     ids = np.concatenate([np.arange(a,b) for a,b,*_ in parts])
     p[:,ids] = film
-    first = np.r_[0,np.cumsum([b-a for a,b,*_ in parts])]
-    def frames(p,n):
-        """Along the rows, across them and out of the cloth, at every point."""
-        x,up = np.empty((2,*n.shape),"f4")
-        for i,(*_,q,pin,closed,over) in zip(first,parts):
-            grid = p[:,i:i+pin.size].reshape(-1,*pin.shape,3)
-            x[:,i:i+pin.size] = (dx:=np.gradient(grid,axis=2)).reshape(len(p),-1,3)
-            normal = np.cross(dx,np.gradient(grid,axis=1)).reshape(len(p),-1,3)
-            up[:,i:i+pin.size] = normal if (normal*n[:,i:i+pin.size]).sum()>0 else -normal
-        up = norm(up)
-        for a,_,b,_ in seams: up[:,a] = up[:,b] = norm(up[:,a]+up[:,b])
-        x = norm(x-(x*up).sum(-1,keepdims=True)*up)
-        return np.stack((x,np.cross(up,x),up),-2)
-    F = frames(film,n[:,ids])
+    F = frames(film,n[:,ids],parts)
     n[:,ids] = F[:,:,2]
     trim = np.concatenate([np.arange(b,over) for _,b,*_,over in parts])
     if not len(trim): return
     # Each stitch keeps its place in the frame of the cloth around it.
     rest = v[ids,:3]
-    F0 = frames(rest[None],v[None,ids,3:6])[0]
+    F0 = frames(rest[None],v[None,ids,3:6],parts)[0]
     d,i = cKDTree(rest).query(v[trim,:3],24)
-    weights = 1/(d*d+d[:,:1]**2+1.e-7)
+    weights = 1/(d*d+d[:,:1]**2+1.e-7)**2
     weights = (weights/weights.sum(1,keepdims=True))[None,:,:,None]
     local = np.einsum("nkij,nkj->nki",F0[i],v[trim,None,:3]-rest[i])
     p[:,trim] = ((film[:,i]+np.einsum("fnkij,nki->fnkj",F[:,i],local))*weights).sum(2)
