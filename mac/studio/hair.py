@@ -118,6 +118,7 @@ def pelt(p, no, tri, field, rows, px, seed=11):
     rng = np.random.default_rng(seed); a, b, c = (p[tri[:, k]] for k in range(3)); area = np.linalg.norm(np.cross(b-a, c-a), axis=1)/2
     Lt, bt, whose = L[tri].mean(1), broad[tri].mean(1), own[tri[:, 0]]
     flat = bt >= .3; shows = Lt > np.where(flat, np.clip(5*px, .003, .008), np.clip(8*px, .0085, .012))      # shorter than that is only its sheen
+    shows &= bt < .75                                                                     # and a scale lies too tight to stand off it
     fine = float(np.clip(1.4*px, .0004, .0018))
     groups = [(shows & (whose == k), count, width) for k, (count, width) in rows.items() if count]
     rest = shows & ~np.isin(whose, [k for k, (count, _) in rows.items() if count])

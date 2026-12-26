@@ -1211,6 +1211,7 @@ def hide(text,color,detail,px):
             # Short on the face and down the legs, long underneath, at the throat and behind the thighs.
             scale *= .2+.8*smooth_(.02*h,.42*h,np.linalg.norm(v-nose,axis=1))
             if k in feet and row is not None: scale *= 1-.68*smooth_(.05,.8,far)
+            scale = np.maximum(scale,.6*min(1,q.get("vane",0)/q.get("length",2)))   # a scale stays a scale on a snout
             thick = q.get("fringe",.5)
             scale *= 1+thick*np.maximum(np.clip(-no[:,2],0,1),.7*np.clip(no[:,1],0,1)*(k in feet))
         out[:,0] = L*scale
@@ -1323,6 +1324,7 @@ def hide(text,color,detail,px):
                 if (no*np.repeat(face,13,0)).sum()*side_<0: no = -no
                 v = v.reshape(-1,3)
                 attr = np.tile(np.r_[dye,0,0,FABRIC],(len(v),1)).astype("f4")
+                if side_>0: attr[:,:3] *= np.tile(1-.55*(1-x*x),len(line))[:,None]        # an ear is dark down its hollow
                 f.parts.append((v,no,attr,quads.astype("u4")))
                 link = np.repeat(np.clip(np.arange(len(line))/6,0,n-1),13)
                 links.append(first+link)
