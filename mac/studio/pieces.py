@@ -1,5 +1,6 @@
 """The two sides of the same cut. Keep the skin, close the wound and move the solid about its own middle."""
 from copy import copy
+from itertools import product
 
 import numpy as np
 from scipy.sparse import coo_matrix
@@ -284,13 +285,17 @@ def times(build, breaks, path):
 def actions(data):
     groups = {}
     for key,item in data["objects"].items():
+        outer = None
         for name in [*(l for l in data.get("layout",{}).get(key,()) if isinstance(l,str)),key]:
             spec = item if name==key else data["groups"][name]
             if "build" in spec or "break" in spec:
                 where = data.get("paths",{}).get(name,"$.objects."+name)
+                if outer:
+                    raise Problem(where,f"{outer} builds or breaks the whole group, so leave build and break off its parts")
+                outer = data.get("origins",{}).get(name,(name,))[0]
                 if item["shape"] in ("person","figure","place","sparks","spray","reeds","dust","smoke","pool","picture","sculpture"):
                     raise Problem(where,"Give break or build a solid shape, text, or a closed model")
-                groups.setdefault(name,([],times(spec.get("build"),spec.get("break"),where)))[0].append(key)
+                groups.setdefault(outer,([],times(spec.get("build"),spec.get("break"),where)))[0].append(key)
     return groups
 
 
@@ -301,7 +306,7 @@ def matrices(one):
 
 
 class Pieces:
-    def __init__(self, objects, breaking, hit, rng):
+    def __init__(self, objects, breaking, hit, rng, origins):
         from .scene import corners
         self.objects,self.matrices = objects,[matrices(o) for o in objects]
         self.pieces,self.glass = [],None
@@ -314,6 +319,11 @@ class Pieces:
         if not units:
             raise Problem("pieces","Give a solid or at least one copy at the event time")
         box = np.array(boxes)
+        # A lens may single out one copy. Cut and throw them in the original order.
+        if origins:
+            ranks = [(name,number) for name,order in origins for number in product(*order)]
+            order = sorted(range(len(units)),key=ranks.__getitem__)
+            units,box = [units[i] for i in order],box[order]
         low,high = box.min((0,1)),box.max((0,1))
         self.hit = np.asarray(hit) if hit is not None else (low+high)/2
         self.span = max(1e-9,np.linalg.norm(high-low))
@@ -562,16 +572,19 @@ def prepare(shot,key,schedule,building):
         # A Python shot may compute the point of impact from a moving prop. Read it at the blow.
         indices,(start,seats,at,hit) = scene.actions[key]
         objects = [scene.objects[i] for i in indices]
+        layout = shot.data.get("origins",{})
+        origins = [layout.get(o.owner,(o.owner,())) for o in objects] if layout else []
+        split = {name for o,(name,_) in zip(objects,origins) if name!=o.owner}
         if token[-1]:
             from .surfaces import Refinement
             detail = Refinement(shot.data,token[-1])
             detail.levels.clear()          # keep copies in their original order
             if not building:
                 for o in objects:          # keep a pane flat and the cuts through crowds small
-                    o.in_pieces = hasattr(o,"records") or o.material.transmission>.2
+                    o.in_pieces = hasattr(o,"records") or o.material.transmission>.2 or layout.get(o.owner,(None,))[0] in split
             detail.apply(scene,getattr(shot,"meshes",()))
         rng = np.random.default_rng(735)
-        plan = Pieces(objects,not building,hit,rng)
+        plan = Pieces(objects,not building,hit,rng,origins if split else None)
         low = np.min([p.min(0) for p in plan.pieces],0)
         high = np.max([p.max(0) for p in plan.pieces],0)
         floor = min(0.,low[2])

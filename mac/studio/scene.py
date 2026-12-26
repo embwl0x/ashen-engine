@@ -381,6 +381,8 @@ class Shot:
         if self.actions:
             from .pieces import apply
             owners = [*self.meshes, *(o.owner for o in scene.objects[len(self.meshes):])]
+            for o,name in zip(scene.objects,owners):
+                o.owner = name
             scene.actions = {k:([i for i,name in enumerate(owners) if name in keys],spec) for k,(keys,spec) in self.actions.items()}
             if not raw:
                 apply(self,scene,self.lens(camera))

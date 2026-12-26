@@ -159,6 +159,8 @@ class Stage:
     def _pieces(self, name, start, build, breaks):
         if build is not None or breaks is not None:
             from .pieces import times
+            if any(parts.start>=start for parts,_ in self.scene.actions.values()):
+                raise ValueError("The outer group builds or breaks everything inside, so leave build and breaks off its parts")
             self.scene.actions[name] = (range(start,len(self.scene.objects)),times(build,breaks,name))
 
     @contextmanager
@@ -549,6 +551,9 @@ class Script:
         try:
             with redirect_stdout(sys.stderr):
                 self.build(stage, time)
+                if stage.scene.actions:
+                    for o,name in zip(stage.scene.objects,stage.meshes):
+                        o.owner = name
                 if raw:
                     return stage.scene,stage.view
                 if stage.flight:
