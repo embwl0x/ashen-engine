@@ -28,6 +28,9 @@
 #ifndef ASHEN_PAINT
 #define ASHEN_PAINT 0
 #endif
+#ifndef ASHEN_CITY
+#define ASHEN_CITY 0
+#endif
 #ifndef ASHEN_MANY
 #define ASHEN_MANY 0
 #endif
@@ -797,8 +800,13 @@ void main() {
     if (view.cameraOrigin.w > 0.0) vCameraPoint += pointError;
     vNormal = facing;
     vAlbedo = tint;
+#if ASHEN_CITY
+    vFinish = finish.z == -20.0 ? vec3(.27, 0, 13.0/128.0) : finish;
+    vReflection = (int(round(vFinish.z*128.0)) & 31) == 16 ? .77 : 0.0;
+#else
     vFinish = finish;
     vReflection = reflection;
+#endif
     vEmission = glow;
     vTag = tag;
     vOptics = optics;
@@ -876,6 +884,216 @@ struct CoreIn {
     vec4 lightClip;
     vec3 local;
 };
+
+#if ASHEN_CITY
+// Part numbers follow studio.urban. Each wall spans a whole number of window bays.
+float cityNight() {
+    return 1.0-smoothstep(.02, .20, view.directionAndPower.z)*smoothstep(.18, 1.12, view.directionAndPower.w);
+}
+
+float cityDie(vec2 id) {
+    vec3 a = fract(id.xyx*vec3(.1031, .1030, .0973));
+    a += dot(a, a.yzx+33.33);
+    return fract((a.x+a.y)*a.z);
+}
+
+// Look past the reveal to the first wall, ceiling or floor the eye meets.
+float cityRoom(vec2 pane, vec3 ray, float dice, float shade) {
+    vec2 side = (1.0-sign(ray.xy)*pane)/max(abs(ray.xy), .0001);
+    float back = 1.0/ray.z, at = min(back, min(side.x, side.y));
+    vec3 hit = vec3(pane, 0)+at*ray;
+    float room = .52+.24*hit.y;
+    if (at == back) room -= .34*step(hit.y, dice-.42)*step(abs(hit.x-shade+.5), .37);
+    else if (at == side.y) room = ray.y > 0.0 ? .75+2.0*step(abs(hit.x), .28)*step(abs(fract(hit.z*2.0)-.5), .23) : .12;
+    float blind = max(step(.81-.3*shade, abs(pane.x))*step(.42, dice), step(1.0-1.35*fract(dice*7.0), pane.y)*step(.62, shade));
+    return mix(room*(1.35-.67*hit.z), .46+.07*sin(pane.y*39.0), blind);
+}
+
+void citySurface(vec3 n, vec3 v, inout vec3 base, inout vec3 aglow, inout float rough, inout float crease) {
+    const int ROAD = 0, WALK = 1, SHOP = 2, BRICK = 3, STONE = 4, GLASS = 5, TRIM = 6, ROOF = 7;
+    const int LAMP = 8, SIGN = 9, AWNING = 10, SIGNAL = 11, TREE = 12, VEHICLE = 13;
+    vec3 q = vLocal;
+    float z = q.z, seed = vFinish.x, night = cityNight();
+    float px = max(length(dFdx(q)), length(dFdy(q)));
+    vec3 warm = vec3(1, .51, .21), cool = vec3(.71, .86, 1);
+    vec3 reflected = reflect(-v, n);
+    vec3 sky = mix(view.horizonAndFog.xyz, view.zenithAndTime.xyz, sqrt(saturate(reflected.z)));
+    float rim = pow(1.0-saturate(dot(n, v)), 4.0);
+    int code = int(round(vFinish.z*128.0)), part = code % 16;
+    bool wet = (code & 16) != 0, snow = (code & 32) != 0;
+    base = vAlbedo;
+    if (part == VEHICLE) {
+        if (shining == 1) {
+            float beyond = abs(q.y)-(vData.x > 1.5 ? 6.0 : 2.35);
+            float fall = smoothstep(-.44, .45, beyond)*exp(-max(0.0, beyond)*(q.y > 0 ? .29 : .85));
+            float across = exp(-q.x*q.x*.93)*(1.0-smoothstep(1.3, 2.0, abs(q.x)));
+            base = (q.y > 0 ? vec3(.46, .38, .29) : vec3(.36, .009, .003))*night*fall*across;
+            return;
+        }
+        bool bus = vData.x > 1.5;
+        float ax = abs(q.x), ay = abs(q.y), wheel = bus ? 3.65 : 1.45;
+        float r = bus ? .5 : vData.x > .5 ? .38 : .34;
+        float hub = length(vec2(ay-wheel, z-r))/r;
+        float belt = bus ? 1.20 : vData.x > .5 ? 1.02 : .94;
+        rough = .27;
+        aglow = sky*(.025+.28*rim)+night*base*(.075+.19*saturate(n.z))*warm;
+        if (ax > .7 && hub < 1.04) {
+            base = vec3(hub < .54 ? .23 : .009);
+            aglow *= .08;
+        } else if (z > belt && (n.z < .81 || ay > .24 && n.z < .97) && (!bus || z < 2.58) && (ay > .14 || ax < .6)) {
+            if (!bus || ay > 5.7 || abs(fract(q.y/1.52)-.5)>.047) {
+                base = vec3(.013, .023, .036);
+                aglow = sky*(.062+.26*rim)+(bus ? warm*.44*night : vec3(0));
+            }
+        }
+        if (bus && z < 1.16 && z > .8) base = vec3(.73, .68, .58);
+        if (!bus && ax > .82 && abs(z-.85)<.027) base *= .16;
+        if (!bus && ax > .88 && z < .94 && min(ay, abs(ay-1.1))<.014) base *= .32;
+        if (hub >= 1.04 && (z < .39 || (ax > .76 && abs(ay-wheel)<r && z < r*1.83))) { base *= .11; aglow *= .09; }
+        if (ay > (bus ? 5.74 : 2.04)) {
+            if (ax < .44 && z < .76 && q.y > 0.0) base = vec3(.013);
+            if (abs(z-.42)<.02) base = vec3(.022);
+            bool front = q.y > 0.0;
+            float spread = min(.40, .34*px);
+            float lamp = (1.0-smoothstep(.10, .21+spread, abs(ax-(bus ? .94 : .61))))*
+                         (1.0-smoothstep(.06, .15+spread, abs(z-(front ? .62 : .73))));
+            aglow += lamp*(front ? vec3(1, .90, .72)*(.33+night*7.0) : vec3(1, .018, .006)*(.55+night*2.3));
+            if (ax < .28 && abs(z-.47)<.088) base = vec3(.76, .73, .61);
+            if (bus && front && z > 2.62 && ax < .91) aglow += vec3(1, .48, .08);
+        }
+        return;
+    }
+    float grain = coreGrain(q*2.1), mottle = coreGrain(q*.146);
+    float wear = .72+.36*mottle+.21*grain;
+    rough = .74;
+    if (part == TREE) {
+        float leaf = coreGrain(q*10.0);
+        base *= (.42+1.28*grain+1.06*(leaf-.5))*(.46+.87*smoothstep(3.2, 6.9, z));
+        base += vec3(.14, .17, .042)*smoothstep(.6, .87, leaf);
+        if (snow) base = mix(base, vec3(.67, .73, .89), smoothstep(.49, .88, grain+n.z*.28));
+        aglow = warm*base*night*(.28+.62*mottle);
+        return;
+    }
+    float pitch = seed*128.0;
+    vec2 road = (fract(q.xy/pitch+((code & 64) != 0 ? 0.0 : .5))-.5)*pitch;
+    vec2 grid = abs(road);
+    if (part == ROAD) {
+        float a = min(grid.x, grid.y), b = max(grid.x, grid.y);
+        float track = abs(fract(a/3.8)-.5)*3.8;
+        float w = min(1.0, px*.42)+.015;
+        float line = 1.0-smoothstep(.06, .11+w, min(abs(a-.16), abs(a-7.57)));
+        float dash = (1.0-smoothstep(.05, .11+w, abs(a-3.8)))*step(.59, fract(b/7.0));
+        float crosswalk = step(abs(b-10.45), 1.62)*step(.43, fract(a/.94))*step(a, 7.55);
+        float stop = step(abs(b-13.0), .17)*step(a, 7.64);
+        float mark = max(max(stop, crosswalk), step(13.0, b)*max(line, dash)*.17/max(.17, w));
+        base *= (.77+.5*grain+.24*mottle)*(.78+.22*smoothstep(0.0, .39, abs(track-.81)));
+        base = mix(base, a < .52 && b > 13.0 ? vec3(.8, .45, .09) : vec3(.63, .62, .55), saturate(mark)*wear*(1.0-smoothstep(.3, 1.8, px)));
+        if (wet) {
+            base *= .59;
+            rough = .108 + .12*mottle + .086*grain;
+        }
+        if (snow) base = mix(base, vec3(.59, .62, .66), smoothstep(.51, .89, .50*mottle+.18*grain+.38*smoothstep(.12, .76, abs(track-.81))+.48*step(7.45, a)));
+        vec2 pool = vec2(a-6.7, b-pitch/3.0);
+        float lamp = exp(-dot(pool, pool)*.027);
+        aglow = night*wear*(warm*(.009+.46*lamp+.061*exp(-.012*b*b))+base*.23);
+        return;
+    }
+    base *= wear;
+    if (part == WALK || n.z > .6 || part == ROOF) {
+        vec2 tile = q.xy/(part == WALK ? 1.48 : 3.47);
+        vec2 joint = abs(fract(tile)-.5);
+        base *= .76+.25*mottle+.11*cityDie(floor(tile+.5));
+        base *= 1.0-.52*(1.0-smoothstep(.004, .019+px*.24, min(joint.x, joint.y)))*(1.0-smoothstep(.03, .35, px));
+        if (snow) base = mix(base, vec3(.72, .76, .81)*(.6+.56*mottle+.12*grain), smoothstep(.33, .68, n.z+.21*(mottle-.5)));
+        aglow = base*night*cool*.042;
+        if (part == WALK) {
+            vec2 pool = vec2(min(grid.x, grid.y)-6.7, max(grid.x, grid.y)-pitch/3.0);
+            aglow += warm*night*base*(.12+1.53*exp(-dot(pool, pool)*.033)+.14*mottle);
+        }
+        return;
+    }
+    if (part == LAMP || part == SIGN) { aglow = base*(part == LAMP ? 7.0 : 1.6)*(.09+night); return; }
+    if (part == SIGNAL) {
+        bool along = abs(road.x)<abs(road.y);
+        bool go = (fract(view.zenithAndTime.w*10.5/pitch+.25)<.5)==along;
+        vec2 light = vec2(abs(along ? road.x : road.y)-3.4, z-(go ? 4.56 : 5.55));
+        if ((along ? -n.y*road.x : n.x*road.y)>1.0 && length(light)<.18) aglow = go ? vec3(.02, 2.0, .74) : vec3(3, .02, .005);
+        return;
+    }
+    vec3 side = normalize(vec3(-n.y, n.x, 0)+1e-6);
+    float u = dot(q, side);
+    vec3 street = warm*night*(.62*exp(-z/12.0)+.08*exp(-z/45.0));
+    street += warm*night*(.035+.2*seed)*exp(-fract(z*.028)*6.0)*smoothstep(6.0, 22.0, z);
+    crease = .46+.54*smoothstep(0.0, 83.0, z);
+    aglow = street*base;
+    if (part == AWNING) { base *= .55+.45*step(.5, fract(u*2.7)); return; }
+    if (part == TRIM || n.z < -.6) return;
+
+    // Shops and upper floors share a wall shader.
+    bool shop = part == SHOP, brick = part == BRICK, office = part == GLASS;
+    vec2 size = shop ? vec2(3, 4.84) : office ? vec2(2.15, 4) : brick ? vec2(2.75, 3.7) : vec2(2.2, 3.85);
+    vec2 bay = vec2(vFinish.y*1024.0, (z-(shop ? 0.0 : 5.0))/size.y);
+    vec2 id = floor(bay), g = fract(bay)-.5, w = max(fwidth(bay), 1e-4);
+    vec2 opening = shop ? vec2(.46, .29) : office ? vec2(.456, .389) : brick ? vec2(.246, .30) : vec2(.31, .354);
+    if (shop) g.y += .115;
+    float foot = max(w.x, w.y), fine = 1.0-smoothstep(.066, .23, foot), blur = smoothstep(.28, .72, foot);
+    float salt = round(seed*1031.0)+round(atan(n.y, n.x)*4.0);
+    float dice = cityDie(id+salt), shade = fract(dice*57.3), tone = fract(dice*31.7);
+    float suite = cityDie(vec2(floor(id.x/(office ? 5.0 : 2.0)), id.y)+salt);
+    float busy = shop ? .82 : .22+.35*fract(salt*.318);
+    float on = step(mix(suite, dice, office ? .41 : .78), busy);
+    vec3 lamp = mix(vec3(1, .32, .066), cool, office ? .2+.44*fract(salt*.78)+.35*tone : tone*tone*.77);
+    vec3 ray = vec3(dot(-v, side), -v.z, max(dot(v, n), .035));
+    vec2 deep = g+ray.xy*(office ? .075 : .31)*fine/(size*ray.z);
+    vec2 edge = min(w, .45)*.57;
+    vec2 hole = 1.0-smoothstep(opening-edge, opening+edge, abs(g));
+    vec2 inset = 1.0-smoothstep(opening-edge, opening+edge, abs(deep));
+    float pane = hole.x*hole.y*inset.x*inset.y;
+    float room = 1.0;
+    if (fine > 0.0) {
+        room = mix(1.0, cityRoom(clamp(deep/opening, -1.0, 1.0), ray/vec3(opening*size, 3.0+3.0*dice), dice, shade), fine);
+        pane *= mix(1.0, smoothstep(.01, .03, abs(deep.x))*(office || shop ? 1.0 : smoothstep(.012, .034, abs(deep.y-.04))), fine);
+        vec2 block = vec2(u, z)/(brick ? vec2(.58, .22) : vec2(1.55, .78));
+        block.x += .5*step(.5, fract(block.y*.5));
+        vec2 seam = abs(fract(block)-.5);
+        base *= 1.0-fine*(.32*(1.0-smoothstep(.015, .063, min(seam.x, seam.y)))+.22*cityDie(floor(block+.5)));
+    }
+    vec3 wall = base*(office ? .52 : 1.0);
+    vec3 glass = vec3(.012, .023, .034);
+    float area = 4.0*opening.x*opening.y;
+    float windows = mix(pane, area, blur);
+    base = mix(wall, glass, windows);
+    base *= 1.0-.54*(hole.x*hole.y-pane)*fine;
+    rough = mix(.8, .28, windows);
+    float mirror = (.08+.46*rim)*(office ? 2.15 : .78)*(.24+.76*smoothstep(-.19, .35, reflected.z));
+    // Facing buildings cut into the reflection of the sky. A slight bend from pane to pane breaks the edges.
+    vec3 across = q+reflected*(34.0/max(.14, dot(reflected, n)));
+    vec2 other = vec2(dot(across, side), across.z)+vec2(dice, shade)*.86;
+    float block = cityDie(vec2(floor(other.x/27.0), salt));
+    float cover = 1.0-smoothstep(-2.0, 2.0, other.y-25.0-128.0*block*block);
+    vec2 rows = other/vec2(2.6, 3.85);
+    float show = 1.0-smoothstep(.21, .72, max(fwidth(rows).x, fwidth(rows).y));
+    float lit = step(.74, cityDie(floor(rows)))*step(abs(fract(rows.x)-.5), .32)*step(abs(fract(rows.y)-.5), .30);
+    vec3 opposite = vec3(.066, .095, .14)*(.32+block)+warm*mix(.1, lit, show)*(.41+night);
+    aglow = base*street+mix(sky, opposite, cover)*mirror*windows*(1.0-.35*night);
+    // Below a pixel keep the light of a group of rooms. No random points to sparkle in motion.
+    vec3 inside = lamp*room*on*(.085+1.82*shade*shade*shade)*pane;
+    vec3 distant = mix(warm, cool, office ? .52 : .17)*area*busy*(.11+.61*mottle);
+    aglow += mix(inside, distant, blur)*(.13+1.19*night)*(shop ? 1.72 : 1.0);
+    if (shop && fine > 0.0) {
+        float shelf = step(.68, fract(z*2.8))*step(z, 1.68);
+        aglow *= 1.0-fine*windows*(.58*shelf+.52*coreGrain(vec3(u*2.6, z*3.3, salt)));
+    }
+    if (shop && z > 3.61 && z < 4.54) {
+        vec3 sign = .54+.43*cos(6.28*(suite+vec3(0, .33, .67)));
+        vec2 letter = vec2(fract(bay.x*.5)*12.0, (z-3.81)*1.89);
+        vec2 edge = abs(fract(letter)-.5);
+        float stroke = step(edge.x, .36)*step(edge.y, .46)*step(.39, cityDie(floor(letter*vec2(3, 5))+salt));
+        aglow += sign*step(.58, suite)*stroke*step(abs(letter.y-.5), .5)*(.13+1.29*night);
+        base *= .44;
+    }
+}
+#endif
 
 void main() {
     vec3 vWorldPoint = vCameraPoint + view.cameraOrigin.xyz;
@@ -1038,6 +1256,10 @@ void main() {
     // A figure brought from a picture keeps the picture's own light.
     if (vFinish.z < -7.5 && vFinish.z > -8.5 && vFinish.x < .5) { unlit = true; base = onScreen(base); }
     // ASHEN_DATA vec4 data = vData;
+#if ASHEN_CITY
+    metalness = 0.0;
+    citySurface(n, v, base, aglow, roughness, crease);
+#endif
     // ASHEN_MATERIAL
     // Light adds to the picture, so a share of it is simply less of it. No pixel is dropped.
     float fades = 1.0 - saturate(clear);
