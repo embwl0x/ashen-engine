@@ -21,6 +21,7 @@ from scipy.ndimage import binary_dilation, binary_erosion, binary_opening, dista
 from scipy.spatial import cKDTree
 
 from .bring import bring, cut_out, part_from
+from .once import reads
 from .pictures import kept, opened
 from .schema import Problem
 from .shared import alone, font, local, put, read, said, slug
@@ -342,6 +343,7 @@ def load(name):
         return build(here, reading, *measure(reading, picture(here)))
 
 
+@reads
 @lru_cache(maxsize=4)
 def worn(here, _):
     from .sides import load

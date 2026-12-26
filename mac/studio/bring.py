@@ -28,6 +28,7 @@ from scipy.spatial import cKDTree
 from ashen_core import Material
 from .bones import BIND, SPAN, Bent, Limb, Skeleton, outer, smooth, told
 from .likeness import Lens, Light, Place, Warp, agree, borders, edge, fit, seen
+from .once import reads
 from .pictures import narrow
 from .sculpt import Figure
 from .shared import said, trim, whole
@@ -356,6 +357,7 @@ class Brought(Skeleton):
         out = Bent(rest, bind, told(R, T, swell=swell), some); out.joints = self.places(R, T); return out
 
 
+@reads
 @lru_cache(maxsize=8)
 def _brought(text, base):
     return Brought(json.loads(text), base)

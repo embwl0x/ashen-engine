@@ -27,6 +27,7 @@ from .bones import BIND, Bent, Binding, lumps, outer, smooth, told
 from .clay import LOOKS, VERBS, VIEWS, Clay, Skin, held, keep, normals, pieces, read as fetch
 from .figures import font
 from .moves import listed
+from .once import reads
 from .pictures import opened
 from .schema import Problem
 from . import face as features, head
@@ -490,6 +491,7 @@ def swings(line, run, tie, buns):
 def flat(f): return f.positions*100, f.normals, f.surface, np.asarray(f.corners, "u4").ravel()
 
 
+@reads
 @lru_cache(maxsize=6)
 def _build(text, seen=()):
     doc = json.loads(text); parts, m = expand(doc); c = None; out = {}; o = np.array([0, 0, human.EYES]); called = prints(doc, parts, m)
