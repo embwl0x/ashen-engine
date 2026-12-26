@@ -196,30 +196,48 @@ def piece(data,key):
     return learn(np.clip(m[:,:,:3],0,1)**(1/2.2),m[:,:,3],m[:,:,4])
 
 
-def displacement(value,q):
-    """The same corners and mirrors as printPiece, at the vertices already split for the lens."""
+def dice(x,y,step):
+    r = x.astype("i8").astype("u4")[:,None]+y.astype("i8").astype("u4")[:,None]*step+np.array([0,9,47,31] if step==317 else [0,317,113,79],"u4")
+    r ^= r>>16; r *= 0x7feb352d; r ^= r>>15; r *= 0x846ca68b; r ^= r>>16
+    return r.T/4294967296-.5
+
+
+def displacement(d,q):
+    """The same corners and mirrors as printPiece, on the plane facing the lens."""
     from scipy.ndimage import map_coordinates
-    d,_,_ = recipes[recipe(value)]
     size = d["across"]*d.get("scale",1)
-    if d["lay"]=="laid": return 0
     a = np.radians(d["angle"])
-    u,v = np.array([[np.cos(a),-np.sin(a)],[np.sin(a),np.cos(a)]])@q[:,:2].T/size
-    a,b = (u-.57735027*v)*1.6,v*1.84752086
-    x,y = np.floor(a),np.floor(b)
-    f,g = a-x,b-y
-    side = (f+g>1).astype(float)
-    w = np.array([abs(1-f-g),np.where(side,1-g,f),np.where(side,1-f,g)])
-    w /= np.linalg.norm(w,axis=0)
+    u,v = np.array([[np.cos(a),-np.sin(a)],[np.sin(a),np.cos(a)]])@q.T/size
     ranks,table = source(d["piece"])
-    h = 31.5
-    for i,j,k in ((side,side,0),(1,0,1),(0,1,2)):
-        r = (x+i).astype('i8').astype('u4')[:,None]+(y+j).astype('i8').astype('u4')[:,None]*12582917+np.array([0,317,113,79],'u4')
-        r ^= r>>16; r *= 0x7feb352d; r ^= r>>15; r *= 0x846ca68b; r ^= r>>16
-        l,m,s,t = r.T/4294967296-.5
-        turn = (d["lay"]=="free") & (l>0)
-        at = np.array([m+np.sign(t)*np.where(turn,u,v),l+np.sign(s)*np.where(turn,v,u)])
-        h += w[k]*(map_coordinates(ranks[3],at*256-.5,order=1,mode="grid-wrap",output=float)-31.5)
-    return np.interp(h,np.arange(64),table[0,:,3])*size*d["relief"]
+    def sample(x,y):
+        return map_coordinates(ranks[3],np.array([y,x])*256-.5,order=1,mode="grid-wrap",output=float)
+    depth = 0
+    if d["lay"]=="laid":
+        w,l = d["unit"]
+        x,y = u*size/w+.31,v*size/l+.18
+        x += .5*np.floor(y)
+        edge = np.minimum((.5-abs(x%1-.5))*w,(.5-abs(y%1-.5))*l)
+        joint = d["joint"]
+        depth = joint*.49*np.clip(1.34-edge/max(joint,1e-8),0,1)
+        m,n = dice(np.floor(x),np.floor(y),317)[:2]
+        u,v = u*np.sign(m)+m,v*np.sign(n)+n
+    if d["lay"]=="laid" and max(d["unit"])<=size:
+        h = sample(u,v)
+    elif isinstance(d["piece"],str) and "." in d["piece"]:
+        h = sample(u+.5,v+.5)
+    else:
+        a,b = (u-.57735027*v)*1.6,v*1.84752086
+        x,y = np.floor(a),np.floor(b)
+        f,g = a-x,b-y
+        side = (f+g>1).astype(float)
+        w = np.array([abs(1-f-g),np.where(side,1-g,f),np.where(side,1-f,g)])
+        w /= np.linalg.norm(w,axis=0)
+        h = 31.5
+        for i,j,k in ((side,side,0),(1,0,1),(0,1,2)):
+            l,m,s,t = dice(x+i,y+j,12582917)
+            turn = (d["lay"]=="free") & (l>0)
+            h += w[k]*(sample(l+np.sign(s)*np.where(turn,v,u),m+np.sign(t)*np.where(turn,u,v))-31.5)
+    return np.interp(h,np.arange(64),table[0,:,3])*size*d["relief"]-depth
 
 
 def maps():

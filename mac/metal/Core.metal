@@ -1243,7 +1243,7 @@ vertex CoreVaryings coreGeometry(uint i [[vertex_id]], uint id [[instance_id]],
             data
 #endif
 #if ASHEN_MATTER
-            , metres, abs(length(float3(o.points[i]))-1.f), deposit, max(0.f,-32.f-soil.z), int(o.finish.z)
+            , metres, length(cross(float3(o.points[i]),float3(o.normals[i]))), deposit, max(0.f,-32.f-soil.z), int(o.finish.z)
 #endif
 #if ASHEN_PAINT
             , float3(o.wrap[i]).xy, coreInk(o,i), id
@@ -3266,7 +3266,9 @@ inline Matter coreMatter(PIECES, int id, float3 q, float px, float up, float edg
             gap = 1.f-(1.f-joint.x)*(1.f-joint.y);
             rim = (1.f-smoothstep(.34f*unit.z,1.25f*unit.z+aa,min(d.x,d.y)))*fade.y*min(1.f,unit.z/aa);
             float4 seed = stoneHash(uint(int(floor(block.x)))+317u*uint(int(floor(block.y)))+uint4(0,9,47,31));
-            die = seed.z*sqrt(fade.x*fade.y);
+            // Keep the unresolved bevel shade and the variance of the bricks sharing the pixel.
+            rim += .53f*(1.f-fade.y);
+            die = seed.z*sqrt(fade.x*(.39f+.61f*fade.y));
             offset = seed.xy*spec.y;
             weight = float3(0.f);
         }

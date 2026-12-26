@@ -575,6 +575,32 @@ def parcels(q,n,layer,sun,water,seed,reserve):
     return plot,edge,wild,np.clip(soil,0,1),gap,width*(u*np.cos(angle)+v*np.sin(angle))
 
 
+def divide(tri,pitch):
+    chunks = []
+    while len(tri):
+        # Decide on each edge, so both faces share its midpoint even across a change of detail.
+        other = tri[:,[1,2,0]]
+        mid = (tri+other)*.5
+        split = np.linalg.norm((tri-other)[:,:,:3],axis=2)>pitch(mid[:,:,:3])
+        count = split.sum(1)
+        chunks.append(tri[count==0])
+        if len(tri)+count.sum()+sum(map(len,chunks))>ROOM:
+            raise ValueError(f"Keep each surface within {ROOM} working triangles. Lower detail or use a wider view")
+        parts = []
+        for n in (1,2,3):
+            i = np.flatnonzero(count==n)
+            if not len(i): continue
+            start = (split[i] if n==1 else ~split[i]).argmax(1)+(n==2)
+            j = (start[:,None]+np.arange(3))%3
+            a,b,c = tri[i[:,None],j].transpose(1,0,2)
+            d,e,f = mid[i[:,None],j].transpose(1,0,2)
+            faces = ([[a,d,c],[d,b,c]] if n==1 else [[a,d,c],[d,b,e],[d,e,c]] if n==2 else
+                     [[a,d,f],[d,b,e],[f,e,c],[d,e,f]])
+            parts.append(np.stack(faces,axis=1).transpose(2,1,0,3).reshape(-1,3,mid.shape[2]))
+        tri = np.concatenate(parts) if parts else []
+    return np.concatenate(chunks).reshape(-1,mid.shape[2])
+
+
 def surface(ground,layer,eye,detail,weather,water,sun,seed):
     """Split the nearest faces again. Keep the pitch of the relief fixed in world space."""
     from .scene import Surface
@@ -589,32 +615,12 @@ def surface(ground,layer,eye,detail,weather,water,sun,seed):
     if not len(tri): raise ValueError("Choose a ground with upward faces")
     scale = layer.get("wave",layer.get("cells",.47))
     if scale<=0: raise ValueError("Give positive cells or wave in metres, such as .25")
-    chunks = []
-    while len(tri):
-        # Decide on each edge, so both faces share its midpoint even across a change of detail.
-        other = tri[:,[1,2,0]]
-        mid = (tri+other)*.5
+    def spacing(mid):
         pitch = np.maximum(scale*.076,distance(mid,eye)*.074)/detail
         if farm: pitch *= .47+.53*np.clip(5/np.maximum(pitch,.01),0,1)
         if water is not None: pitch *= .29+.71*np.clip(abs(mid[:,:,2]-water)/.16,0,1)
-        split = np.linalg.norm(tri-other,axis=2)>pitch
-        count = split.sum(1)
-        chunks.append(tri[count==0])
-        if len(tri)+count.sum()+sum(map(len,chunks))>ROOM:
-            raise ValueError(f"Keep each ground layer within {ROOM} working triangles. Lower detail or widen the ripples")
-        parts = []
-        for n in (1,2,3):
-            i = np.flatnonzero(count==n)
-            if not len(i): continue
-            start = (split[i] if n==1 else ~split[i]).argmax(1)+(n==2)
-            j = (start[:,None]+np.arange(3))%3
-            a,b,c = tri[i[:,None],j].transpose(1,0,2)
-            d,e,f = mid[i[:,None],j].transpose(1,0,2)
-            faces = ([[a,d,c],[d,b,c]] if n==1 else [[a,d,c],[d,b,e],[d,e,c]] if n==2 else
-                     [[a,d,f],[d,b,e],[f,e,c],[d,e,f]])
-            parts.append(np.stack(faces,axis=1).transpose(2,1,0,3).reshape(-1,3,3))
-        tri = np.concatenate(parts) if parts else []
-    q = np.concatenate(chunks).reshape(-1,3)
+        return pitch
+    q = divide(tri,spacing)
     d = distance(q,eye)/detail
     level = bed(q,layer,eye,detail)
     reserve = None
@@ -630,13 +636,13 @@ def surface(ground,layer,eye,detail,weather,water,sun,seed):
         ridge = .5+.5*np.cos(6.283185*across/row_width)
         level = (.36*level+.64*ridge*np.clip(1-d*.077/row_width,0,1))*np.clip(gap-1,0,1)
     q[:,2] += .0006+layer.get("relief",0)*level
+    mat = Surface(layer.get("color","#ffffff"),made=layer.get("made","earth"),top="snow" if weather["snow"] else None)
     near = d<3
     if near.any() and layer.get("relief",0):
-        from .matter import displacement
-        q[near,2] += displacement(layer.get("made","earth"),q[near])*(1-d[near]/3)**2
+        from .matter import displacement,recipes
+        q[near,2] += displacement(recipes[mat.matter-32][0],q[near,:2])*(1-d[near]/3)**2
     a,b,c = q.reshape(-1,3,3).transpose(1,0,2)
     from ashen_core.scene import Instance
-    mat = Surface(layer.get("color","#ffffff"),made=layer.get("made","earth"),top="snow" if weather["snow"] else None)
     # Each piece gives back its share of the ground colour as it shrinks below the sampling pitch.
     normal = norm(np.cross(b-a,c-a)).repeat(3,0)
     if farm: normal = norm(normal+(n-normal)*np.clip(d[:,None]*.006,0,1))

@@ -193,10 +193,10 @@ def flatten(scene, shadows=True, local=False, optics=False, data=False, matter=F
             axes = item.records[:,:12].reshape(count,3,4)[:,:,:3] if swarm else np.broadcast_to(item.transform,(count,3,3))
             at = own+4*data
             block = chunk.reshape(count,-1,width)[...,at:at+4]
-            block[...,:3] = mesh.positions[pick]*np.linalg.norm(axes,axis=1)[:,None,:]
+            block[...,:3] = getattr(mesh,"flat",mesh.positions)[pick]*np.linalg.norm(axes,axis=1)[:,None,:]
             block[...,3] = code
         if local:
-            chunk.reshape(count, -1, width)[..., -3:] = mesh.positions[pick]
+            chunk.reshape(count, -1, width)[..., -3:] = getattr(mesh,"flat",mesh.positions)[pick]
         if code and hasattr(mesh,"damp"):
             dust = mesh.surface[pick]
             chunk[:,6:9] *= 1-.59*dust[:,3:4]
