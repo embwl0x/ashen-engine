@@ -111,7 +111,7 @@ GUIDE = {
     "connect": "No plugin required. Run ./run.sh agent describe for actions, describe preview for its schema. Pipe one JSON object to ./run.sh agent call, e.g. {\"action\":\"preview\",\"scene\":\"start\"}.",
     "loop": "capabilities, preview, patch by revision, board, render. Pass quality on each call. File paths are local. read returns editable JSON.",
     "units": "Metres, Z up. XYZ rotation in degrees. Vertical FOV. Seconds. Linear RGB light, hex materials.",
-    "shapes": "Unit radius sphere/ring, unit box/cylinder based at Z=0, terrain, city, sparks, person, mug, carrier, key, bottle, pool, spray, reeds, smoke, dust. Shape model draws a model file brought in with bring. Shape place draws a picture turned into a place. Shape text stands solid letters in any font, shape picture shows a PNG or JPEG as a print or a screen. Use agent describe object city, object text and object picture.",
+    "shapes": "Unit radius sphere/ring, unit box/cylinder based at Z=0, terrain, city, building, car, sparks, person, mug, carrier, key, bottle, pool, spray, reeds, smoke, dust. Shape model draws a model file brought in with bring. Shape place draws a picture turned into a place. Shape text stands solid letters in any font, shape picture shows a PNG or JPEG as a print or a screen. Use agent describe object city, object text and object picture.",
     "model": "To use a model made elsewhere run bring with its .glb, .gltf, .fbx, .obj, .stl or .ply file. It finds the pictures and answers with the clips it can play. In a scene use shape model with model and clip. See MODELS.md.",
     "picture": "To bring a drawing or photo to life use bring with its path, look at the sheet, then follow next until ready is true. A whole scene becomes a place to fly through, try bring citadel. One figure on a plain backdrop becomes a figure that walks, try bring fox. In a scene use shape place, or shape figure with do. See PICTURES.md.",
     "sculpture": "To make a person, a creature or any object from scratch use sculpt with a name, and start person for a woman, start man for a man, or start traveler for one in a jacket and boots. Look at the sheet, send set until it looks right. To make it look like a picture send set {\"match\": {\"face\": {\"picture\": \"face.jpg\"}}}, or body with a picture of the whole figure, and follow do. Try sculpt dragon. In a scene use shape sculpture. See SCULPTING.md.",
@@ -301,6 +301,10 @@ def watched(action, params, *args, **how):
         return act(action, params, *args, **how)
 
 
+def streets(scene):
+    return {"cities":{key:town.plan() for key,town in scene.towns.items()}} if hasattr(scene,"towns") else {}
+
+
 def act(action, params, script=None, *, local=False, film=None, backend=None, way="cli", called=None):
     if script and action == "score":
         validate(params, record({"film": {"type":"string"}}, "film"), "arguments")
@@ -390,7 +394,7 @@ def act(action, params, script=None, *, local=False, film=None, backend=None, wa
             scene, camera = shot.frame(at)
             w, h = dimensions(shot.data, "draft")
             flight = shot.flights.get(shot.interval(at)[1])
-            return {**({"flight":flight.inspect(at,camera)} if flight else {}), "triangles": shot.triangles, "framing": framing(shot, scene, camera, w/h),
+            return {**streets(scene), **({"flight":flight.inspect(at,camera)} if flight else {}), "triangles": shot.triangles, "framing": framing(shot, scene, camera, w/h),
                     "seen": seen(shot, scene, camera, w/h, at), **look(shot, w/h)}
     else:
         source = args.pop("scene")
@@ -423,7 +427,7 @@ def act(action, params, script=None, *, local=False, film=None, backend=None, wa
             scene,camera = shot.frame(at)
             if flight := shot.flights.get(shot.interval(at)[0]):
                 info["flight"] = flight.inspect(at,camera)
-            return {**info,"view":shot.interval(at)[0],"focus_m":scene.focus_m,
+            return {**info,**streets(scene),"view":shot.interval(at)[0],"focus_m":scene.focus_m,
                     "framing":framing(shot,scene,camera,w/h),
                     "seen":seen(shot,scene,camera,w/h,at), **look(shot,w/h)}
         if action == "frame":

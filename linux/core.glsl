@@ -930,42 +930,93 @@ void citySurface(vec3 n, vec3 v, inout vec3 base, inout vec3 aglow, inout float 
             base = (q.y > 0 ? vec3(.46, .38, .29) : vec3(.36, .009, .003))*night*fall*across;
             return;
         }
-        bool bus = vData.x > 1.5;
+        bool bus = vData.x>1.5, wagon = vData.x==1.0;
         float ax = abs(q.x), ay = abs(q.y), wheel = bus ? 3.65 : 1.45;
-        float r = bus ? .5 : vData.x > .5 ? .38 : .34;
-        float hub = length(vec2(ay-wheel, z-r))/r;
-        float belt = bus ? 1.20 : vData.x > .5 ? 1.02 : .94;
-        rough = .27;
-        aglow = sky*(.025+.28*rim)+night*base*(.075+.19*saturate(n.z))*warm;
-        if (ax > .7 && hub < 1.04) {
-            base = vec3(hub < .54 ? .23 : .009);
-            aglow *= .08;
-        } else if (z > belt && (n.z < .81 || ay > .24 && n.z < .97) && (!bus || z < 2.58) && (ay > .14 || ax < .6)) {
-            if (!bus || ay > 5.7 || abs(fract(q.y/1.52)-.5)>.047) {
-                base = vec3(.013, .023, .036);
-                aglow = sky*(.062+.26*rim)+(bus ? warm*.44*night : vec3(0));
+        float r = bus ? .5 : vData.x>.5 ? .38 : .34;
+        float hub = length(vec2(ay-wheel,z-r))/r;
+        float belt = bus ? 1.20 : vData.x>.5 ? 1.02 : .94;
+        // A strip of sky between the buildings travels across the clear coat and glass.
+        vec3 ray = reflected+.025*(vCameraPoint+view.cameraOrigin.xyz);
+        float az = atan(reflected.x,reflected.y)*3.0+dot(ray.xy,vec2(.61,.39));
+        float tower = cityDie(vec2(floor(az),4.0));
+        float level = reflected.z+.05*ray.z;
+        float gap = smoothstep(.12,.18,level-.65*tower*tower);
+        float panes = step(.79,fract(az*8.0))*step(.22,fract(level*13.0));
+        vec3 strip = mix(vec3(.035,.048,.065)+warm*night*.19*panes,sky,gap);
+        rough = .21;
+        base *= .55+.45*smoothstep(-.46,.44,n.z);
+        aglow = strip*(.078+.49*rim)+night*base*(.075+.19*saturate(n.z))*warm;
+        if (ax>.7 && hub<1.04) {
+            float travel = vData.z>0.0 ? vData.y : view.zenithAndTime.w*10.5;
+            float angle = atan(z-r,q.y-sign(q.y)*wheel)+travel/r;
+            float spoke = cos(7.0*angle+hub*1.3);
+            float face = mix(step(.2,spoke),.48,smoothstep(.012,.057,px));
+            float alloy = hub<.16 || (hub>.565 && hub<.635) ? .47 : .04+.4*face;
+            base = vec3(hub<.64 ? alloy : .008+.012*step(.88,hub));
+            aglow = base*(.13+strip*.62);
+            rough = hub<.64 ? .23 : .77;
+            return;
+        }
+        if (vData.x<0.0 && z>1.49) {
+            base = vec3(.95,.61,.1);
+            aglow = warm*(.3+night);
+            return;
+        }
+        if (z>belt && z<(bus ? 2.58 : wagon ? 1.61 : 1.36)) {
+            float t = (z-belt)/(wagon ? .59 : .42);
+            float end = q.y>0.0 ? 1.01-.72*t : wagon ? 2.13-.27*t : 1.54-.62*t;
+            float side = min(end-ay,abs(q.y+.16)-.068);
+            float seal = min(max(.71-.083*t-ax,side),min(t,1.0-t)*.42);
+            bool window = bus ? ay>5.7 || abs(fract(q.y/1.52)-.5)>.047 : ax<.91 && seal>0.0;
+            if (window) {
+                base = vec3(.006,.012,.019);
+                aglow = strip*(.23+.41*rim)+(bus ? warm*.44*night : vec3(0));
+                rough = .145;
+                if (!bus && seal<.028) aglow *= .12;
             }
         }
-        if (bus && z < 1.16 && z > .8) base = vec3(.73, .68, .58);
-        if (!bus && ax > .82 && abs(z-.85)<.027) base *= .16;
-        if (!bus && ax > .88 && z < .94 && min(ay, abs(ay-1.1))<.014) base *= .32;
-        if (hub >= 1.04 && (z < .39 || (ax > .76 && abs(ay-wheel)<r && z < r*1.83))) { base *= .11; aglow *= .09; }
-        if (ay > (bus ? 5.74 : 2.04)) {
-            if (ax < .44 && z < .76 && q.y > 0.0) base = vec3(.013);
-            if (abs(z-.42)<.02) base = vec3(.022);
-            bool front = q.y > 0.0;
-            float spread = min(.40, .34*px);
-            float lamp = (1.0-smoothstep(.10, .21+spread, abs(ax-(bus ? .94 : .61))))*
-                         (1.0-smoothstep(.06, .15+spread, abs(z-(front ? .62 : .73))));
-            aglow += lamp*(front ? vec3(1, .90, .72)*(.33+night*7.0) : vec3(1, .018, .006)*(.55+night*2.3));
-            if (ax < .28 && abs(z-.47)<.088) base = vec3(.76, .73, .61);
-            if (bus && front && z > 2.62 && ax < .91) aglow += vec3(1, .48, .08);
+        if (bus && z<1.16 && z>.8) base = vec3(.73,.68,.58);
+        if (!bus && ax>.81 && abs(z-.85)<.014) base *= .18;
+        if (!bus && ax>.88 && z<.94) {
+            if (min(abs(q.y+.16),abs(ay-1.1))<.009) base *= .19;
+            if (min(abs(q.y+.93),abs(q.y-.06))<.102 && abs(z-.79)<.021) base = vec3(.28);
+            if (vData.x<0.0 && abs(z-.7)<.064) base = vec3(.02+.76*step(.5,fract((q.y+z)/.13)));
+        }
+        if (z<.285 || (ax>.76 && hub<1.15)) { base *= .11; aglow *= .09; }
+        if (ay>(bus ? 5.74 : 2.04)) {
+            bool front = q.y>0.0;
+            float grille = max(ax-.41-(z-.55)*.24,abs(z-.535)-.145);
+            if (front && grille<.015) {
+                base = vec3(grille>0.0 ? .32 : .006+.046*step(.75,fract(z*31.0)));
+                aglow = strip*(grille>0.0 ? .32 : .024);
+            }
+            if (abs(z-.391)<.012 || (z<.354 && ax<.69)) base = vec3(.018);
+            vec2 lens = vec2(ax-(bus ? .94 : .63),z-(front ? .6 : .68)-.19*(ax-.6));
+            float edge = max(abs(lens.x)-.173,abs(lens.y)-.059);
+            if (edge<.017) {
+                base = front ? vec3(.087,.11,.14) : vec3(.42,.005,.002);
+                if (edge>0.0) base = vec3(.009);
+            }
+            float led = min(abs(edge+.014),length(vec2(abs(lens.x)-.078,lens.y))*.38);
+            float lamp = mix(1.0-smoothstep(.006,.02,led),.53,smoothstep(.003,.04,px));
+            lamp *= 1.0-smoothstep(.0,.019+min(.21,.52*px),edge);
+            // A subpixel headlamp should leave a streak in the wet road without scattered hot pixels.
+            if (view.viewportAndFlags.w<0.0) lamp *= .27+.73/(1.0+12.0*px);
+            aglow += lamp*(front ? vec3(1,.90,.72)*(.84+night*10.0) : vec3(1,.018,.006)*(.55+night*3.0));
+            if (ax<.235 && abs(z-.438)<.065) base = vec3(.71,.69,.62);
+            if (bus && front && z>2.62 && ax<.91) aglow += vec3(1,.48,.08);
         }
         return;
     }
     float grain = coreGrain(q*2.1), mottle = coreGrain(q*.146);
     float wear = .72+.36*mottle+.21*grain;
     rough = .74;
+    if (part==14) {
+        base *= .45+.72*mottle+.23*grain+.18*coreGrain(q*17.0);
+        if (snow) base = vec3(.74,.78,.86)*wear;
+        aglow = base*night*.13;
+        return;
+    }
     if (part == TREE) {
         float leaf = coreGrain(q*10.0);
         base *= (.42+1.28*grain+1.06*(leaf-.5))*(.46+.87*smoothstep(3.2, 6.9, z));
@@ -1084,13 +1135,69 @@ void citySurface(vec3 n, vec3 v, inout vec3 base, inout vec3 aglow, inout float 
         float shelf = step(.68, fract(z*2.8))*step(z, 1.68);
         aglow *= 1.0-fine*windows*(.58*shelf+.52*coreGrain(vec3(u*2.6, z*3.3, salt)));
     }
-    if (shop && z > 3.61 && z < 4.54) {
-        vec3 sign = .54+.43*cos(6.28*(suite+vec3(0, .33, .67)));
-        vec2 letter = vec2(fract(bay.x*.5)*12.0, (z-3.81)*1.89);
-        vec2 edge = abs(fract(letter)-.5);
-        float stroke = step(edge.x, .36)*step(edge.y, .46)*step(.39, cityDie(floor(letter*vec2(3, 5))+salt));
-        aglow += sign*step(.58, suite)*stroke*step(abs(letter.y-.5), .5)*(.13+1.29*night);
-        base *= .44;
+    if (shop) {
+        float x = (fract(.5*bay.x)-.5)*6.0;
+        float tint = fract(suite*9.37);
+        vec3 enamel = tint<.32 ? vec3(.02,.068,.074) : tint<.61 ? vec3(.18,.043,.023) :
+                        tint<.84 ? vec3(.024,.031,.064) : vec3(.36,.22,.08);
+        float offset = x+(suite<.29 ? 1.5 : suite>.72 ? -1.5 : 0.0);
+        if (z<3.54 && abs(offset)<.76) {
+            vec2 door = abs(vec2(offset,z-1.57));
+            float light = step(door.x,.49)*step(abs(z-1.94),tint<.5 ? .89 : 1.38)*step(.048,abs(z-2.47));
+            float stile = abs(door.x-.66);
+            base = mix(enamel,glass,light)*(.46+.54*smoothstep(.01,.055,stile));
+            base *= 1.0-.56*step(max(door.x-.48,abs(z-.62)-.25),0.0);
+            aglow = street*base+mix(warm,cool,suite)*(.024+.16*night)*light*(.46+.62*grain);
+            aglow += light*sky*(.09+.22*rim);
+            rough = mix(.65,.26,light);
+            if (abs(offset-.56)<.034 && abs(z-1.26)<.25) base = vec3(.82,.49,.18);
+        } else if (z<3.54 && (z<.74 || abs(x)>2.79 || (tint<.32 && abs(z-2.76)<.087))) {
+            base = enamel*wear;
+            aglow = base*street;
+        }
+        if (z>3.54) {
+            vec2 p = vec2(x,z-4.13);
+            // Four by six enamel letters. One nibble per row, from the top.
+            if (suite>.23) {
+                const uint signs[] = uint[](
+                    0x788887u,0x699f99u,0xf8e888u,0xf8e88fu, // CAFE
+                    0xe9e99eu,0x699f99u,0x9acaa9u,0xf8e88fu, // BAKE
+                    0xe9e99eu,0x699996u,0x699996u,0x9acaa9u, // BOOK
+                    0x999996u,0xf6666fu,0x9dbb99u,0xf8e88fu, // VINE
+                    0x699f99u,0xe99ea9u,0xf66666u,0x78e11eu, // ARTS
+                    0xe99ea9u,0x699996u,0x78e11eu,0xf8e88fu, // ROSE
+                    0xe9999eu,0xf8e88fu,0x88888fu,0xf6666fu, // DELI
+                    0x99f999u,0x699996u,0x9ff999u,0xf8e88fu  // HOME
+                );
+                float width = .34+.18*fract(suite*35.0);
+                vec2 cell = vec2(p.x/width+2.0,3.0-p.y*14.0);
+                int slot = int(clamp(cell.x,0.0,3.0));
+                int shopID = int(abs(salt))+3*int(floor(bay.x*.5));
+                uint glyph = signs[4*(shopID%8)+slot];
+                vec2 pixel = vec2(fract(cell.x)*6.0-1.0,cell.y);
+                int bit = int(clamp(floor(pixel.y),0.0,5.0))*4+int(clamp(pixel.x,0.0,3.0));
+                float ink = float((glyph>>uint(23-bit))&1u)*step(0.0,pixel.x)*step(pixel.x,4.0);
+                ink = mix(ink,.34,smoothstep(.027,.13,px))*step(abs(cell.x-2.0),2.0)*step(abs(p.y),.214);
+                float edge = max(abs(x)-(tint<.5 ? 2.93 : 2.0*width+.24),abs(p.y)-.41);
+                if (edge<0.0) {
+                    if (tint>.64) ink += .5*step(abs(edge+.064),.014);
+                    vec3 neon = tint<.61 ? warm : cool;
+                    base = mix(enamel,neon,ink);
+                    aglow = base*street+ink*neon*(.21+night*1.93);
+                }
+                return;
+            }
+            float edge = length(p)-.44;
+            base *= .55;
+            if (edge<0.0) {
+                float mark = suite<.1 ? abs(p.x)+abs(p.y) : length(p)+.065*cos(6.0*atan(p.y,p.x));
+                float line = min(abs(mark-.23),abs(edge+.062));
+                float wide = max(.009,.5*px);
+                float ink = (1.0-smoothstep(.023-wide,.035+wide,line))*min(1.0,.052/wide);
+                base = mix(enamel,vec3(.92,.76,.41),ink);
+                aglow = street*base+ink*mix(warm,cool,step(.33,suite)*.64)*(.21+1.7*night);
+            }
+        }
     }
 }
 #endif

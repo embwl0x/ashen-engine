@@ -2049,44 +2049,75 @@ inline void citySurface(CoreVaryings in, constant CoreView &view, float3 n, floa
         float r = bus ? .5f : in.data.x>.5f ? .38f : .34f;
         float hub = length(float2(ay-wheel,z-r))/r;
         float belt = bus ? 1.20f : in.data.x>.5f ? 1.02f : .94f;
-        rough = .27f;
-        aglow = sky*(.025f+.28f*rim)+night*base*(.075f+.19f*saturate(n.z))*warm;
+        // A strip of sky between the buildings travels across the clear coat and glass.
+        float3 ray = reflected+.025f*in.worldPoint;
+        float az = atan2(reflected.x,reflected.y)*3.f+dot(ray.xy,float2(.61f,.39f));
+        float tower = cityDie(float2(floor(az),4.f));
+        float level = reflected.z+.05f*ray.z;
+        float gap = smoothstep(.12f,.18f,level-.65f*tower*tower);
+        float panes = step(.79f,fract(az*8.f))*step(.22f,fract(level*13.f));
+        float3 strip = mix(float3(.035f,.048f,.065f)+warm*night*.19f*panes,sky,gap);
+        rough = .21f;
+        base *= .55f+.45f*smoothstep(-.46f,.44f,n.z);
+        aglow = strip*(.078f+.49f*rim)+night*base*(.075f+.19f*saturate(n.z))*warm;
         if (ax>.7f && hub<1.04f) {
-            float spoke = cos(7.f*(atan2(z-r,q.y-sign(q.y)*wheel)+view.zenithAndTime.w*10.5f/r));
-            float face = mix(step(.1f,spoke),.48f,smoothstep(.016f,.08f,px));
-            base = float3(hub<.59f ? (hub<.17f || hub>.48f ? .34f : .056f+.28f*face) : .009f);
-            aglow *= .08f;
-        } else if (z>belt && z<(bus ? 2.58f : wagon ? 1.61f : 1.36f)) {
+            float travel = in.data.z>0.f ? in.data.y : view.zenithAndTime.w*10.5f;
+            float angle = atan2(z-r,q.y-sign(q.y)*wheel)+travel/r;
+            float spoke = cos(7.f*angle+hub*1.3f);
+            float face = mix(step(.2f,spoke),.48f,smoothstep(.012f,.057f,px));
+            float alloy = hub<.16f || (hub>.565f && hub<.635f) ? .47f : .04f+.4f*face;
+            base = float3(hub<.64f ? alloy : .008f+.012f*step(.88f,hub));
+            aglow = base*(.13f+strip*.62f);
+            rough = hub<.64f ? .23f : .77f;
+            return;
+        }
+        if (in.data.x<0.f && z>1.49f) {
+            base = float3(.95f,.61f,.1f);
+            aglow = warm*(.3f+night);
+            return;
+        }
+        if (z>belt && z<(bus ? 2.58f : wagon ? 1.61f : 1.36f)) {
             float t = (z-belt)/(wagon ? .59f : .42f);
             float end = q.y>0.f ? 1.01f-.72f*t : wagon ? 2.13f-.27f*t : 1.54f-.62f*t;
-            bool windshield = ax<.71f-.083f*t;
-            bool window = bus ? ay>5.7f || abs(fract(q.y/1.52f)-.5f)>.047f :
-                          ax<.91f && (windshield || (ay<end && abs(q.y+.16f)>.068f));
+            float side = min(end-ay,abs(q.y+.16f)-.068f);
+            float seal = min(max(.71f-.083f*t-ax,side),min(t,1.f-t)*.42f);
+            bool window = bus ? ay>5.7f || abs(fract(q.y/1.52f)-.5f)>.047f : ax<.91f && seal>0.f;
             if (window) {
-                float shine = .065f+.38f*rim+.14f*smoothstep(.1f,.6f,reflected.z);
-                base = float3(.008f,.016f,.025f);
-                aglow = sky*shine+(bus ? warm*.44f*night : float3(0));
-                if (!bus && (z<belt+.04f || (!windshield && ay>end-.042f))) aglow *= .12f;
+                base = float3(.006f,.012f,.019f);
+                aglow = strip*(.23f+.41f*rim)+(bus ? warm*.44f*night : float3(0));
+                rough = .145f;
+                if (!bus && seal<.028f) aglow *= .12f;
             }
         }
         if (bus && z<1.16f && z>.8f) base = float3(.73f,.68f,.58f);
         if (!bus && ax>.81f && abs(z-.85f)<.014f) base *= .18f;
         if (!bus && ax>.88f && z<.94f) {
-            if (min(abs(q.y+.16f),abs(ay-1.1f))<.012f) base *= .25f;
+            if (min(abs(q.y+.16f),abs(ay-1.1f))<.009f) base *= .19f;
             if (min(abs(q.y+.93f),abs(q.y-.06f))<.102f && abs(z-.79f)<.021f) base = float3(.28f);
+            if (in.data.x<0.f && abs(z-.7f)<.064f) base = float3(.02f+.76f*step(.5f,fract((q.y+z)/.13f)));
         }
-        if (hub>=1.04f && (z<.285f || (ax>.76f && hub<1.15f))) { base *= .11f; aglow *= .09f; }
+        if (z<.285f || (ax>.76f && hub<1.15f)) { base *= .11f; aglow *= .09f; }
         if (ay>(bus ? 5.74f : 2.04f)) {
-            if (ax<.42f && z<.65f && q.y>0.f) base = float3(.012f+.034f*step(.72f,fract(z*27.f)));
-            if (abs(z-.42f)<.02f) base = float3(.022f);
             bool front = q.y>0.f;
-            float spread = min(.21f,.4f*px);
-            float lamp = (1.f-smoothstep(.13f,.21f+spread,abs(ax-(bus ? .94f : .61f))))*
-                         (1.f-smoothstep(.028f,.091f+spread,abs(z-(front ? .58f : .68f)-.16f*(ax-.6f))));
+            float grille = max(ax-.41f-(z-.55f)*.24f,abs(z-.535f)-.145f);
+            if (front && grille<.015f) {
+                base = float3(grille>0.f ? .32f : .006f+.046f*step(.75f,fract(z*31.f)));
+                aglow = strip*(grille>0.f ? .32f : .024f);
+            }
+            if (abs(z-.391f)<.012f || (z<.354f && ax<.69f)) base = float3(.018f);
+            float2 lens = float2(ax-(bus ? .94f : .63f),z-(front ? .6f : .68f)-.19f*(ax-.6f));
+            float edge = max(abs(lens.x)-.173f,abs(lens.y)-.059f);
+            if (edge<.017f) {
+                base = front ? float3(.087f,.11f,.14f) : float3(.42f,.005f,.002f);
+                if (edge>0.f) base = float3(.009f);
+            }
+            float led = min(abs(edge+.014f),length(float2(abs(lens.x)-.078f,lens.y))*.38f);
+            float lamp = mix(1.f-smoothstep(.006f,.02f,led),.53f,smoothstep(.003f,.04f,px));
+            lamp *= 1.f-smoothstep(.0f,.019f+min(.21f,.52f*px),edge);
             // A subpixel headlamp should leave a streak in the wet road without scattered hot pixels.
             if (view.viewportAndFlags.w<0.f) lamp *= .27f+.73f/(1.f+12.f*px);
-            aglow += lamp*(front ? float3(1,.90f,.72f)*(.33f+night*7.f) : float3(1,.018f,.006f)*(.55f+night*2.3f));
-            if (ax<.23f && abs(z-.438f)<.066f) base = float3(.53f,.53f,.51f);
+            aglow += lamp*(front ? float3(1,.90f,.72f)*(.84f+night*10.f) : float3(1,.018f,.006f)*(.55f+night*3.f));
+            if (ax<.235f && abs(z-.438f)<.065f) base = float3(.71f,.69f,.62f);
             if (bus && front && z>2.62f && ax<.91f) aglow += float3(1,.48f,.08f);
         }
         return;
@@ -2094,6 +2125,12 @@ inline void citySurface(CoreVaryings in, constant CoreView &view, float3 n, floa
     float grain = coreGrain(q*2.1f), patch = coreGrain(q*.146f);
     float wear = .72f+.36f*patch+.21f*grain;
     rough = .74f;
+    if (part==14) {
+        base *= .45f+.72f*patch+.23f*grain+.18f*coreGrain(q*17.f);
+        if (snow) base = float3(.74f,.78f,.86f)*wear;
+        aglow = base*night*.13f;
+        return;
+    }
     if (part==12) {
         bool leaf = base.g>base.r;
         if (leaf) {
@@ -2236,32 +2273,62 @@ inline void citySurface(CoreVaryings in, constant CoreView &view, float3 n, floa
         aglow *= 1.f-fine*windows*(.58f*shelf+.52f*coreGrain(float3(u*2.6f,z*3.3f,salt)));
     }
     if (shop) {
-        // One door and one enamel plaque for each pair of display windows.
         float x = (fract(.5f*bay.x)-.5f)*6.f;
-        float3 enamel = mix(float3(.02f,.068f,.074f),float3(.18f,.043f,.023f),step(.52f,suite));
-        if (z<3.54f && abs(x)<.76f) {
-            float2 door = abs(float2(x,z-1.57f));
-            float light = step(door.x,.49f)*step(abs(z-1.94f),.89f)*step(.048f,abs(z-2.47f));
+        float tint = fract(suite*9.37f);
+        float3 enamel = tint<.32f ? float3(.02f,.068f,.074f) : tint<.61f ? float3(.18f,.043f,.023f) :
+                        tint<.84f ? float3(.024f,.031f,.064f) : float3(.36f,.22f,.08f);
+        float offset = x+(suite<.29f ? 1.5f : suite>.72f ? -1.5f : 0.f);
+        if (z<3.54f && abs(offset)<.76f) {
+            float2 door = abs(float2(offset,z-1.57f));
+            float light = step(door.x,.49f)*step(abs(z-1.94f),tint<.5f ? .89f : 1.38f)*step(.048f,abs(z-2.47f));
             float stile = abs(door.x-.66f);
             base = mix(enamel,glass,light)*(.46f+.54f*smoothstep(.01f,.055f,stile));
             base *= 1.f-.56f*step(max(door.x-.48f,abs(z-.62f)-.25f),0.f);
             aglow = street*base+mix(warm,cool,suite)*(.024f+.16f*night)*light*(.46f+.62f*grain);
             aglow += light*sky*(.09f+.22f*rim);
             rough = mix(.65f,.26f,light);
-            if (abs(x-.56f)<.034f && abs(z-1.26f)<.25f) base = float3(.82f,.49f,.18f);
+            if (abs(offset-.56f)<.034f && abs(z-1.26f)<.25f) base = float3(.82f,.49f,.18f);
+        } else if (z<3.54f && (z<.74f || abs(x)>2.79f || (tint<.32f && abs(z-2.76f)<.087f))) {
+            base = enamel*wear;
+            aglow = base*street;
         }
         if (z>3.54f) {
             float2 p = float2(x,z-4.13f);
-            float border = max(abs(p.x)-(.91f+.63f*fract(9.f*suite)),abs(p.y)-.395f);
-            float edge = suite<.33f ? length(p)-.43f : border;
+            // Four by six enamel letters. One nibble per row, from the top.
+            if (suite>.23f) {
+                const uint signs[] = {
+                    0x788887u,0x699f99u,0xf8e888u,0xf8e88fu, // CAFE
+                    0xe9e99eu,0x699f99u,0x9acaa9u,0xf8e88fu, // BAKE
+                    0xe9e99eu,0x699996u,0x699996u,0x9acaa9u, // BOOK
+                    0x999996u,0xf6666fu,0x9dbb99u,0xf8e88fu, // VINE
+                    0x699f99u,0xe99ea9u,0xf66666u,0x78e11eu, // ARTS
+                    0xe99ea9u,0x699996u,0x78e11eu,0xf8e88fu, // ROSE
+                    0xe9999eu,0xf8e88fu,0x88888fu,0xf6666fu, // DELI
+                    0x99f999u,0x699996u,0x9ff999u,0xf8e88fu  // HOME
+                };
+                float width = .34f+.18f*fract(suite*35.f);
+                float2 cell = float2(p.x/width+2.f,3.f-p.y*14.f);
+                int slot = int(clamp(cell.x,0.f,3.f));
+                int shopID = int(abs(salt))+3*int(floor(bay.x*.5f));
+                uint glyph = signs[4*(shopID%8)+slot];
+                float2 pixel = float2(fract(cell.x)*6.f-1.f,cell.y);
+                int bit = int(clamp(floor(pixel.y),0.f,5.f))*4+int(clamp(pixel.x,0.f,3.f));
+                float ink = float((glyph>>uint(23-bit))&1u)*step(0.f,pixel.x)*step(pixel.x,4.f);
+                ink = mix(ink,.34f,smoothstep(.027f,.13f,px))*step(abs(cell.x-2.f),2.f)*step(abs(p.y),.214f);
+                float edge = max(abs(x)-(tint<.5f ? 2.93f : 2.f*width+.24f),abs(p.y)-.41f);
+                if (edge<0.f) {
+                    if (tint>.64f) ink += .5f*step(abs(edge+.064f),.014f);
+                    float3 neon = tint<.61f ? warm : cool;
+                    base = mix(enamel,neon,ink);
+                    aglow = base*street+ink*neon*(.21f+night*1.93f);
+                }
+                return;
+            }
+            float edge = length(p)-.44f;
             base *= .55f;
             if (edge<0.f) {
-                float radius = length(p);
-                float mark = suite<.33f ? abs(p.x)+abs(p.y) : suite<.66f ? radius :
-                             radius+.065f*cos(6.f*atan2(p.y,p.x));
-                float line = abs(mark-.23f);
-                if (suite>.33f) line = min(line,max(abs(p.y)-.004f,max(.45f-abs(x),edge+.22f)));
-                if (suite>.66f || suite<.15f) line = min(line,abs(edge+.062f));
+                float mark = suite<.1f ? abs(p.x)+abs(p.y) : length(p)+.065f*cos(6.f*atan2(p.y,p.x));
+                float line = min(abs(mark-.23f),abs(edge+.062f));
                 float wide = max(.009f,.5f*px);
                 float ink = (1.f-smoothstep(.023f-wide,.035f+wide,line))*min(1.f,.052f/wide);
                 base = mix(enamel,float3(.92f,.76f,.41f),ink);

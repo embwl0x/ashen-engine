@@ -115,7 +115,9 @@ def cut(tri, normal, at, glass, rough, rng, wrapped=False):
     face[:,:,3:6] = unit(normal+unit(np.cross(points[:,1]-points[:,0],points[:,2]-points[:,0])))[:,None]
     finish = face[:,:,6:]
     finish[:] = e[:,6:].mean(0)
-    if wrapped:
+    if wrapped=="building":
+        finish[:] = .025,.021,.019,.5,0,6/128
+    elif wrapped:
         finish[:,:,2:5] *= .68
     elif glass:
         finish[:,:,:3] = .35*finish[:,:,:3]+.65*np.array([.92,.97,1.])
@@ -177,6 +179,8 @@ def fragment(one, matrix, tri):
             mesh.map_uv = v[:,12:].astype("f4").reshape(len(v),-1,2)
     else:
         mesh.surface = np.ascontiguousarray(v[:,6:12],"f4")
+        if hasattr(one.mesh,"course"):
+            mesh.alive = one.mesh.alive
         mesh.surface.flags.writeable = False
         if v.shape[1]==13:
             mesh.tint = v[:,12].astype("f4")
@@ -245,7 +249,7 @@ def divide(parts, count, breaking, rng, wrapped):
             if tri is None or abs(d)>=.5*((b-a)@abs(n)) or (b-a).max()<size.max()*.23:
                 (left if d<0 else right).append((i,tri,a,b))
                 continue
-            pair = cut(tri,n,at,False,breaking,rng,i in wrapped)
+            pair = cut(tri,n,at,False,breaking,rng,wrapped.get(i))
             if pair is None:
                 if len(parts)==1:
                     break
@@ -347,7 +351,7 @@ class Pieces:
             for i in range(len(units)):
                 store([(i,None,None,None)])
             return
-        parts,wrapped = [],set()
+        parts,wrapped = [],{}
         # Keep a large row of windows in a single draw as it goes with the wall.
         budget = 750000
         whole = set()
@@ -365,7 +369,9 @@ class Pieces:
                 continue
             rgb = one.records[k,24:27] if hasattr(one,"records") else one.material.linear_rgb()
             if hasattr(one.mesh,"wrap") or hasattr(one.mesh,"skin"):
-                wrapped.add(i)
+                wrapped[i] = True
+            elif hasattr(one.mesh,"course"):
+                wrapped[i] = "building"
             tri = skin(one,m,rgb)
             if len(units)==1:
                 axes = unit(m[:,:3].T)
@@ -382,7 +388,11 @@ class Pieces:
                     if self.pieces:
                         return
                     self.glass = None
-                groups = separate(tri)
+                if hasattr(one.mesh,"course"):
+                    course = one.mesh.course
+                    groups = [tri[course==j] for j in np.unique(course)]
+                else:
+                    groups = separate(tri)
                 if len(groups)>1:
                     for part in groups:
                         count = (5 if len(groups)<40 else 2) if breaking and len(groups)<500 else 1

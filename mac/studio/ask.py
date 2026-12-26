@@ -36,7 +36,9 @@ EXAMPLES = {
     "picture": 's.picture("examples/places/citadel/picture.png", (0, 1, .5), 1.6, glow=1)',
     "floor": 's.floor("#8a8f96")',
     "water": "s.water(0)",
-    "city": "s.city(seed=8, wet=True)",
+    "city": 'town = s.city(seed=8, wet=True, blocks={"1,1":"park"})',
+    "building": 's.building(height=120, style="glass", seed=3)',
+    "car": 's.car(color="#be1b15")',
 }
 OWN = {"u": ("How far the shot has come, from 0 at its start to 1 at its end.", "s.camera((2-4*s.u, -8, 1.8), (0, 0, 1))"),
        "t": ("The time in seconds, the same t that build gets.", 's.add("sphere", pos=(0, 0, 1+.2*s.t))'),
@@ -185,7 +187,9 @@ SIZES = {
     "box": ("1 m cube, position at base centre. Scale is width X, depth Y, height Z.", 2.6, 1.3, .5),
     "cylinder": ("Upright drum, diameter and height 1 m, position at base centre.", 2.4, 1.3, .5),
     "terrain": ("2 m square, valley along Y at Z=0. Ridges rise toward X=±1. Look along +Y from inside the tile. Start with Z scale below half the X scale for an open sky.", 13, .62, 2.65),
-    "city": ("In JSON give one of size, height, traffic, wet, snow or square. Without them it is a small tile of plain towers, 2 m square.", 46, 2.1, 6),
+    "building": ("Stands on position. Use build or break, groups and copies.", 202, 42, 58),
+    "car": ("4.7 m long, 1.9 m wide. Use along on its position track.", 6, 1.4, .77),
+    "city": ("In JSON give one of size, height, traffic, wet, snow, square or blocks. Without them it is a small tile of plain towers, 2 m square.", 46, 2.1, 6),
     "sparks": ("Looping 1 s fountain from position toward +Z, about .5 m high. Give it emission.", 1.4, .38, .25),
     "mug": ("Hollow cup, base at position, .16 m high, radius .048 m, handle at +X.", .35, .18, .08),
     "carrier": ("Hollow bowl, base at position, .16 m high, radius .15 m, handles at ±X.", .55, .28, .07),
@@ -221,6 +225,8 @@ def recipe(name):
                         count={"city":225,"sparks":512}.get(kind,256), person={}, life=None if kind=="sculpture" else 1)
         out["fields"] = {k: "required" if k in ("shape","material",kind) and k!="person" else defaults.get(k)
                          for k in OBJECT if k!="objects" and k not in skip}
+        if kind in ("building","car"):
+            out["fields"]["material"] = None
         if about: out["about"] = about+(" "+out["about"] if kind in OWN else "")
         if call == "add":
             out.pop("shapes")
@@ -240,9 +246,11 @@ def recipe(name):
         line = 's.add("terrain", "#274249", (0,6,-.8), (24,30,9), seed=14)'
         extra = EXAMPLES["water"]
     if kind == "city":
-        item.update(seed=8,wet=True)
+        item.update(seed=8,wet=True,blocks={"1,1":"park"})
         extra = "s.light((-.6, .7, .04), 1, ambient=.12, horizon=(.05, .07, .16), zenith=(.01, .015, .05))"
         scene["light"] = dict(direction=[-.6,.7,.04],power=1,ambient=.12,horizon=[.05,.07,.16],zenith=[.01,.015,.05])
+    if kind=="building": item.update(height=120,style="glass",seed=3)
+    if kind=="car": item.update(color="#be1b15")
     if kind == "ring": material.update(color="#d8a24a", metallic=.9)
     if kind == "person": material.update(color="#286776")
     if kind == "text": material.update(color="#ffd9a0", metallic=1, roughness=.25)
@@ -281,7 +289,7 @@ def recipe(name):
     if name=="fly": extra = extra[:-1]+', name="hero")'
     camera = "" if name in ("camera","orbit","fly") else f"s.camera({eye}, {target}, {scene['camera']['fov']})"
     light = "" if name=="light" else "s.light()"
-    grounded = kind in ("mug","carrier","bottle","key","box","cylinder","person","sculpture","figure","reeds","text")
+    grounded = kind in ("car","building","mug","carrier","bottle","key","box","cylinder","person","sculpture","figure","reeds","text")
     wet = name=="water" or kind=="terrain"
     if grounded or name=="floor" or wet:
         scene["objects"]["base"] = dict(shape="box",material="base",position=[0,0,-.05],scale=[120,120,.05],casts_shadow=not wet)
