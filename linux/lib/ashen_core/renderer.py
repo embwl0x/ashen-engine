@@ -506,7 +506,6 @@ class Renderer:
         self._mirror = self._scratch = self._air = None
         self._uploads = ExitStack()
         self._blocks = {}
-        self._resources.callback(self._keep_blocks, {})
         self._geometry_key = self._packed = self._loaded = self._sunlit = self._lamplit = self._seen = None
         self._turns = (None,)                            # the maps each lamp needs, and which lamps share them
         self._paints = {}
@@ -541,6 +540,7 @@ class Renderer:
             self._resources.callback(self._lamp_resources.close)
             self.lamp_maps = None
             self._resources.callback(self._uploads.close)
+            self._resources.callback(self._keep_blocks, {})
             limit = ctx.info["GL_MAX_TEXTURE_SIZE"]
             self._shadow = shadow_size = min(shadow_size, limit // 3)      # three of its maps lie side by side
             if max(width, height) > limit:
