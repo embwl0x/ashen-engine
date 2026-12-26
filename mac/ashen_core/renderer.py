@@ -831,7 +831,7 @@ class Renderer:
                     raise RuntimeError("Collect an earlier frame before starting another")
                 output = self._outputs.pop()
             status = self._lib.ashen_core_draw(
-                self._handle, None if closing and known else records.ctypes.data,
+                self._handle, None if known and (closing or i and hasattr(scene,"wood")) else records.ctypes.data,
                 None if handles is None else handles.ctypes.data,
                 None if casts is None else casts.ctypes.data, len(records),
                 main.ctypes.data, None if reflected is None else reflected.ctypes.data,

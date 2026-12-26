@@ -88,19 +88,17 @@ class Land(Figure):
         if not isinstance(piece,dict) or "plant" not in piece: piece = dict(plant=piece)
         tree = plant(piece["plant"],seed=self.seed)
         h = tree.rule[2].get("height",3)
-        if "shore" in piece and self.water is None: return Swarm(tree,[])
         # Sample concentric strips along the flight. A bend can overlap itself, so only
         # the nearest station plants a given foot. Halve the rate in each dimension.
         density = piece.get("density",.024 if not index else .63/h**2)
         if density<0: raise ValueError("Use density=0 or a positive number of plants per square metre")
-        if not density: return Swarm(tree,[])
+        if not density or "shore" in piece and self.water is None: return Swarm(tree,[])
         pitch = 1/np.sqrt(density)
-        route = np.asarray(self.route or route,float)
-        sites = []
+        route,sites = np.asarray(self.route or route,float),[]
+        span = pitch*self.lens*(42 if not index else 18)
+        n = max(1,int(4*(span/pitch)**2))
         for k in range(max(1,int(np.ceil(np.log2(h*(23 if not index else 7)/pitch))))):
-            step = pitch*2**k
-            radius = step*self.lens*(42 if not index else 18)
-            n = max(1,int(4*(radius/step)**2))
+            radius = span*2**k
             stations = [route[0]]
             for a,b in zip(route,route[1:]):
                 steps = int(np.ceil(np.linalg.norm(b-a)/radius))
@@ -110,27 +108,24 @@ class Land(Figure):
             stations = stations[abs(self.at(*stations[:,:2].T)["height"]-stations[:,2])<radius*3]
             if not len(stations): continue
             if len(stations)*n>ROOM: raise ValueError("Too many planting sites along the flight. Lower density or split the move at a cut")
-            p = np.repeat(stations,n,axis=0)
-            xy = p[:,:2]+rng.uniform(-radius,radius,(len(p),2))
-            z = sampler(self.axes,*xy.T)[0](self.positions[:,2])
-            q = np.column_stack((xy,z))
+            xy = np.repeat(stations[:,:2],n,axis=0)+rng.uniform(-radius,radius,(len(stations)*n,2))
+            q = np.column_stack((xy,sampler(self.axes,*xy.T)[0](self.positions[:,2])))
             d,j = cKDTree(stations).query(q)
             sites.append(q[(d<radius)&(d>=radius*.5 if k else True)&(j==np.arange(len(q))//n)])
         if not sites: return Swarm(tree,[])
         p = np.vstack(sites)
-        x,y,z = p.T
-        site = self.at(x,y)
+        site,z = self.at(*p[:,:2].T),p[:,2]
         wet,grade = site["dampness"],site["slope"]
         lo,hi = piece.get("slope",(0,39))
         keep = (grade>=lo)&(grade<=hi)&site["solid"]
         if self.water is not None:
-            above = z-sampler(self.axes,x,y)[0](self.water)
+            above = z-sampler(self.axes,*p[:,:2].T)[0](self.water)
             a,b = piece.get("shore",(.034,np.inf))
             keep &= (above>=a)&(above<=b)
         high = np.clip((self.line-z)/max(h,.42*self.line),0,1) if not index else 1
         if not index: keep &= z>(self.sea or 0)+h*.21
-        patch = habitat(p,piece.get("patch") if index else piece.get("patch",2*h),self.seed+index,self.trail,None,piece.get("damp"),wet,None,None,.68)
-        keep &= rng.random(len(x))<high*patch*(1+.59*wet)
+        patch = habitat(p,piece.get("patch",None if index else 2*h),self.seed+index,self.trail,None,piece.get("damp"),wet,None,None,.68)
+        keep &= rng.random(len(p))<high*patch*(1+.59*wet)
         scale = rng.uniform(*piece.get("size",[.55,1.32]),len(p))*(.44+.56*high)
         if tree.rule[2].get("fill"):
             scale = np.column_stack((scale,scale,scale))
@@ -260,8 +255,7 @@ def survey(key,seed,n,center,fn,picture):
     normal = norm(xyz(-dx,-dy,1))
     bank = np.clip(hollow/np.maximum(pitch,scale*.006),-1,1)
     wet = np.clip(.11*r["rain"]*gaussian_filter(flow,1.4)+.23*bank+.17,0,1)
-    if water is not None:
-        wet = np.maximum(wet,np.clip(1-(z-water)*2.3,0,1))
+    if water is not None: wet = np.maximum(wet,np.clip(1-(z-water)*2.3,0,1))
     soil = np.clip(5.7*(normal[:,:,2]-.79)+bank*.23,0,1)
     if water is not None: soil *= np.clip((z-water)*4,0,1)
     line = max(1,scale*.093)
@@ -269,16 +263,14 @@ def survey(key,seed,n,center,fn,picture):
     if not r["forest"]: wood.fill(0)
     if trail:=r.get("trail"):
         worn = np.clip(1.4-distance_to(trail,xyz(x,y,z).reshape(-1,3)).reshape(z.shape),0,1)
-        soil *= 1-worn
-        wood *= 1-worn
+        soil,wood = soil*(1-worn),wood*(1-worn)
     cold = np.clip((z-r["snow"])/line+.39*bank+.45*normal[:,:,1]+.2*bend,-1,1)
     tint = pigment(r["rock"])+(pigment(r["grass"])-pigment(r["rock"]))*soil[...,None]
     tint += (pigment(r["wood"])-tint)*wood[...,None]
     tint *= np.maximum(.17,.85-.46*bank+.28*bend+.27*fault*soil)[...,None]
     paint = np.column_stack((tint.reshape(-1,3),wet.ravel()*.39,3+cold.ravel(),-33-soil.ravel())).astype("f4")
     mesh = Land(xyz(x,y,z).reshape(-1,3),normal.reshape(-1,3),paint,indices(len(z),len(z)))
-    mesh.route,mesh.lens = r.get("route"),n/266
-    mesh.trail,mesh.bottom = r.get("trail"),None
+    mesh.route,mesh.lens,mesh.trail,mesh.bottom = r.get("route"),n/266,r.get("trail"),None
     if bottom is not None:
         # At a crossing both skins share the same edge. Omit the empty cells on the other side.
         bottom[[0,-1],:] = z[[0,-1],:]
@@ -320,19 +312,17 @@ def survey(key,seed,n,center,fn,picture):
     start = max(z[n,i],sea if sea is not None else -np.inf)+.04*scale
     mesh.outlook = ((a+span[i],b,start+rise),(a,b+scale,.19*z.max()+rise)) if bottom is None else (
         (a+.52*scale,b-1.8*scale,start*.35),(a,b,.5*z.max()))
-    mesh.water,mesh.stream = None,None
+    mesh.water,mesh.stream = (None if water is None else water.ravel()),None
     if water is not None:
         # The same triangles above and below give a continuous, slanting waterline.
         deep = water-z if bottom is None else np.where(bottom>water,4,water-z)
-        mesh.water = water.ravel()
-        faces = indices(len(z),len(z)).reshape(-1,3)
+        faces = (mesh.corners if bottom is None else indices(len(z),len(z))).reshape(-1,3)
         ids = faces[(deep.ravel()[faces]>0).any(1)].ravel()
         if len(ids):
             dy,dx = np.gradient(water,*axes)
             slope = np.hypot(dx,dy)
             rush = gaussian_filter(np.clip(2.6*slope-.11,0,1),1.8)
-            rush = np.maximum(rush,gaussian_filter(np.minimum(slope,3),5)*.83)
-            froth = np.maximum(rush,.42*np.exp(-12*abs(deep)))
+            froth = np.maximum.reduce((rush,gaussian_filter(np.minimum(slope,3),5)*.83,.42*np.exp(-12*abs(deep))))
             dye = pigment(r["rock"])*(.7+.28*fault[...,None])
             paint = np.column_stack((dye.reshape(-1,3),np.zeros(z.size),6+deep.clip(0,4).ravel(),-32-froth.ravel())).astype("f4")
             mesh.stream = settle(Figure(xyz(x,y,water).reshape(-1,3),norm(xyz(-dx,-dy,1)).reshape(-1,3),paint,ids))

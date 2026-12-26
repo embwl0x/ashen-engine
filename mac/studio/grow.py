@@ -11,9 +11,9 @@ from .world import settle
 
 
 def tree(height, trunk, spread, branching, color, leaf_size, low, shoot, *, length=(1,.8,.52,.08),
-         angle=58, droop=.05, sprays=8, forks=14, litter=128, stem=None, limb=None, twig=None, **fields):
+         angle=58, droop=.05, whorl=4, divergence=137.51, sprays=8, forks=14, litter=128, stem=None, limb=None, twig=None, **fields):
     return dict(height=height,trunk=trunk,spread=spread,branching=branching,color=color,leaf_size=leaf_size,
-                droop=droop,litter=litter,whorl=fields.pop("whorl",4),divergence=137.51,levels=[
+                droop=droop,litter=litter,whorl=whorl,divergence=divergence,levels=[
         dict(length=1,taper=[1.16,.83,.66,.5,.32,.17,.01],wander=.019,steps=32,sides=20,flare=1) | (stem or {}),
         dict(reach=True,at=[low,.99],angle=angle,length=list(length),radius=trunk*.61,
              taper=[1.48,.82,.69,.53,.38,.26,.19,.1,.02],bend=.24,wander=.059,loss=.24,steps=12,sides=7) | (limb or {}),
@@ -27,7 +27,7 @@ def solid(height,spread,color,cut=10,**body):
 
 
 SPIRE = dict(stem=dict(wander=.005,sides=8),limb=dict(steps=4,sides=4,bend=.04,wander=.034),
-             twig=dict(light=.06,angle=51,steps=2,radius=.0012,through=.82,width=.23),whorl=8,leaf="needle",evergreen=1)
+             twig=dict(light=.06,angle=51,steps=2,radius=.0012,through=.64,width=.067,veins=0),whorl=8,leaf="needle",evergreen=1)
 KINDS = {
     "spruce":tree(21,.014,.19,96,"#314d40",.013,.083,.085,angle=99,**SPIRE),
     "bamboo":tree(7,.009,.16,19,"#789534",.024,.51,.09,angle=37,bark="#97a345",evergreen=1,
@@ -75,8 +75,8 @@ KINDS = {
 KINDS.update(shrub=KINDS["bush"],flower=KINDS["flowers"])
 
 # Widths at sixths along the midrib. Pack the samples with transmission, veins and branching depth.
-OUTLINES = dict(round=[5,6,6,5,3],lobed=[3,4,5,5,4],heart=[7,7,5,3,2],blade=[4,5,5,5,4],
-                needle=[3,3,3,3,2],petal=[2,4,6,7,6],thorn=[6,5,4,2,1])
+OUTLINES = dict(round=([5,6,6,5,3],0),lobed=([3,4,5,5,4],1),heart=([7,7,5,3,2],0),blade=([4,5,5,5,4],0),
+                needle=([3,3,3,3,2],0),petal=([2,4,6,7,6],0),thorn=([6,5,4,2,1],0))
 
 # The draw range travels as two floats. Allow space for the working arrays as well as the packed mesh.
 SITES = os.sysconf("SC_PHYS_PAGES")*os.sysconf("SC_PAGE_SIZE")//1024 if hasattr(os,"sysconf") else 1<<24
@@ -112,14 +112,12 @@ def season(value):
 
 
 def plant(kind="oak", *, seed=0, age=1, **fields):
-    spec = row(kind,KINDS)
-    spec.update({k:v for k,v in fields.items() if v is not None})
+    spec = row(kind,KINDS) | {k:v for k,v in fields.items() if v is not None}
     return growing(grown(json.dumps(spec),seed),age)
 
 
 def foliage(spec,weather):
-    get = spec.get
-    turn = weather["turn"]
+    get,turn = spec.get,weather["turn"]
     if colors:=get("colors"):
         return np.array([np.interp(get("season",turn),np.linspace(0,1,len(c)),c) for c in np.array(list(map(pigment,colors))).T])
     change = 1-get("evergreen",0)
@@ -131,10 +129,8 @@ def growing(mesh, age):
     if age == 1: return mesh
     if not 0 <= age <= 1: raise ValueError("Use age from 0 to 1")
     # Height comes first, then the limbs open out and the last leaves unfold.
-    m = copy(mesh)
-    p = mesh.positions.copy()
-    bud = np.clip((age-.48)/.52,0,1)
-    leaves = mesh.surface[:,5]<.19
+    m,p = copy(mesh),mesh.positions.copy()
+    bud,leaves = np.clip((age-.48)/.52,0,1),mesh.surface[:,5]<.19
     buds = p[leaves].reshape(-1,4,3)
     p[leaves] += (np.repeat(buds[:,:2].mean(1),4,0)-p[leaves])*(1-bud*bud*(3-2*bud))
     p *= np.array([max(age,.0001)**1.23]*2+[max(age,.0001)**.75])
@@ -157,6 +153,11 @@ def grown(key,seed):
     change = 1-get("evergreen",0)
     up = np.array([0.,0.,1.])
     def radial(a): return xyz(np.cos(a),np.sin(a),0)
+    def along_stem(path,j,u):
+        v = u[:,0]*(path.shape[1]-1)
+        k = np.minimum(v.astype(int),path.shape[1]-2)
+        axis = path[j,k+1]-path[j,k]
+        return path[j,k]+axis*(v-k)[:,None],norm(axis)
     def curve(value,t):
         return np.interp(t,np.linspace(0,1,len(value)),value) if isinstance(value,list) else value
     distant,far,wood,fine,attachments = [],[],[],[],[]
@@ -186,13 +187,13 @@ def grown(key,seed):
         if isinstance(shape,dict): level,shape = {**level,**shape},shape.get("like","round")
         outline = level.get("outline")
         if shape not in OUTLINES and not outline: raise ValueError("Draw a leaf with outline=[[0,0],[.4,1],[1,0]] or use "+", ".join(OUTLINES))
-        widths = OUTLINES.get(shape,OUTLINES["round"])
+        widths,lobes = OUTLINES.get(shape,OUTLINES["round"])
         if outline:
             u,w = np.asarray(outline).T
             widths = np.rint(7*np.clip(np.interp(np.arange(1,6)/6,u,w),0,1)).astype(int)
         thin = level.get("through",.55)/(1+level.get("thickness",0))
         code = sum(int(w)<<(3*i) for i,w in enumerate(widths))
-        code += (round(3*np.clip(thin,0,1))<<15)+(depth<<17)+(int(level.get("lobes",shape=="lobed"))<<19)+(int(level.get("veins",1)>0)<<20)
+        code += (round(3*np.clip(thin,0,1))<<15)+(depth<<17)+(int(level.get("lobes",lobes))<<19)+(int(level.get("veins",1)>0)<<20)
         if change and bud<1 and to is not wood: a,b = a*(1-change*(1-bud)),b*(1-change*(1-bud))
         curl = level.get("curl",.26)*np.cross(norm(a),b)
         q = np.stack((p-b,p+b,p+a-b+curl,p+a+b-curl),1)
@@ -245,8 +246,7 @@ def grown(key,seed):
     if "body" in spec: body(np.zeros((1,3)),get("body"),spread,green)
     levels = get("levels")
     if levels is None: levels = [] if "body" in spec else tree(h,trunk,spread,branches,"",size,.2,.17)["levels"]
-    paths,live = [],[]
-    room = ROOM-2*get("litter",0)
+    paths,live,room = [],[],ROOM-2*get("litter",0)
     for index,level in enumerate(levels):
         l = level.get
         parent = l("parent",index-1)
@@ -265,16 +265,12 @@ def grown(key,seed):
         copies = nodes*number+3 if shoots or pairs or ring else 1
         room -= 2*len(path)*count*(steps*(sides if l("radius",1) else 1)+copies)
         if room<0: raise ValueError(f"Keep a plant within {ROOM} working triangles. Reduce count, steps or sprays at level {index}, or use cover for copies")
-        j = np.repeat(np.arange(len(path)),count)
-        m = len(j)
+        m,j = len(path)*count,np.repeat(np.arange(len(path)),count)
         at = l("at",[.05,1] if parent>=0 else 0)
         u = (np.tile(np.linspace(*at,count),len(path)) if isinstance(at,list) else np.full(m,at))[:,None]
         if np.any((u<0)|(u>1)): raise ValueError("Give at in 0 to 1, for example [.25,1]")
-        v = u[:,0]*(path.shape[1]-1)
-        k = np.minimum(v.astype(int),path.shape[1]-2)
-        axis = path[j,k+1]-path[j,k]
-        p = path[j,k]+axis*(v-k)[:,None]
-        axis = norm(axis) if parent>=0 else np.broadcast_to(up,p.shape)
+        p,axis = along_stem(path,j,u)
+        if parent<0: axis = np.broadcast_to(up,p.shape)
         x = norm(np.cross(axis,np.eye(3)[abs(axis).argmin(1)]))
         a = np.radians(l("turn",137.51))*np.arange(m)+rand(0,6.28,(len(path),1))[j,0]+rand(-.21,.21,m)
         out = x*np.cos(a[:,None])+np.cross(axis,x)*np.sin(a[:,None])
@@ -392,11 +388,7 @@ def grown(key,seed):
             a = (phase*node+np.arange(len(i))%number*(2*np.pi/number)+rand(-.22,.22,len(i)))[:,None]
             u = np.ones_like(a) if ring else ((node+rand(.35,1,len(i)//number).repeat(number))/nodes)[:,None]
             if shoots: u = 1-(1-u)*(.38+.56*light[i,None])
-            v = u[:,0]*steps
-            j = np.minimum(v.astype(int),steps-1)
-            axis = path[i,j+1]-path[i,j]
-            root = path[i,j]+axis*(v-j)[:,None]
-            axis = norm(axis)
+            root,axis = along_stem(path,i,u)
             x = norm(np.cross(axis,out[i]))
             direction = x*np.cos(a)+np.cross(axis,x)*np.sin(a)
             direction += axis*(.38+.38*u)+up*rand(-.21,.29,u.shape)
@@ -420,9 +412,8 @@ def grown(key,seed):
         cards(p,(e+up*.09)*scale,np.cross(e,up)*scale*.48,pigment("#87542c")*rand(.41,1.36,(count,1)),leaf,{})
     if distant:
         # Hold a coarse spine through the last bough, while the detailed trunk grows up from its foot.
-        spine = paths[0][:,[0,-1]]
         ring = radial(np.arange(3)*2*np.pi/3)
-        q = spine[:,:,None]+ring*trunk*np.array([1,.09])[None,:,None,None]
+        q = paths[0][:,[0,-1],None]+ring*trunk*np.array([1,.09])[None,:,None,None]
         shell(q,bark,n=np.broadcast_to(ring,q.shape),to=distant)
     parts = distant+far+wood+fine
     if not parts: raise ValueError("Give at least one level with a radius or organ")
@@ -434,13 +425,11 @@ def grown(key,seed):
     if snow or wet:
         load = snow*np.clip(2*mesh.normals[:,2:3]-.17,0,1)
         mesh.surface[:,:3] = mesh.surface[:,:3]*(1-.36*wet)*(1-load)+load*[.79,.85,.91]
-        timber = mesh.surface[:,5]>=.25
-        mesh.surface[timber,3] *= 1-.58*wet
+        mesh.surface[mesh.surface[:,5]>=.25,3] *= 1-.58*wet
     if made:=get("made"):
         from .scene import Surface
         look = Surface("#ffffff",made=made)
-        mask = mesh.surface[:,5]>=.25
-        mesh.surface[mask] = [*(look.palette or (0,0,0,0)),look.matter,.5]
+        mesh.surface[mesh.surface[:,5]>=.25] = [*(look.palette or (0,0,0,0)),look.matter,.5]
     mesh.cuts = tuple(sum(len(q[3]) for q in group)//3 for group in (distant,far,wood,fine))
     mesh.radius = np.linalg.norm(mesh.positions[:,:2],axis=1).max()
     mesh.rule = key,seed,spec
@@ -800,7 +789,7 @@ def scatter(ground, barriers, radius, *, count=500, slope=(0,60), height=(-1e9,1
 
 def cover(scene, names, requests, cache, eye=None, fov=45, pixels=None):
     from hashlib import blake2b
-    from .scene import bounds, corners
+    from .scene import Surface, bounds, corners
     from .schema import Problem
     from .swarm import Swarm
     labeled = [*names, *(getattr(o,"owner",None) for o in scene.objects[len(names):])]
@@ -818,7 +807,6 @@ def cover(scene, names, requests, cache, eye=None, fov=45, pixels=None):
         made = getattr(o.material,"made",None)
         if hasattr(o.mesh,"grove"):
             if o.mesh.stream:
-                from .scene import Surface
                 water = copy(o)
                 water.mesh,water.material = o.mesh.stream,Surface("#ffffff",made="rock",reflection=.9 if o.mesh.sea is not None else 0,transmission=.78)
                 water.owner,water.part,water.casts_shadow = name,"water" if o.mesh.sea is not None else "river",False
@@ -852,7 +840,6 @@ def cover(scene, names, requests, cache, eye=None, fov=45, pixels=None):
         base = find(on)[0]
         ground = objects[base]
         if "ground" in opts:
-            from .scene import Surface
             spec = row(opts["ground"],GROUNDS)
             water = scene.reflection_z
             town = getattr(ground.mesh,"country",None)
@@ -882,9 +869,9 @@ def cover(scene, names, requests, cache, eye=None, fov=45, pixels=None):
                 default = FARM["pieces"] if "fields" in layer else ()
                 pieces = [dict(piece) for piece in layer.get("pieces",default)]
                 if weather["fall"] and not weather["snow"]: pieces.append(dict(plant=LITTER,density=320*weather["fall"]))
-                coastal = ["shore" in piece for piece in pieces]
                 for piece in pieces:
                     if "shore" in piece:
+                        piece["water"] = None
                         if water is None: raise ValueError("Add water for shore or give height in world metres")
                         piece["height"] = (np.asarray(piece.pop("shore"))+water).tolist()
                 layer = dict(layer,pieces=pieces,path=spec.get("path",layer.get("path")))
@@ -907,9 +894,8 @@ def cover(scene, names, requests, cache, eye=None, fov=45, pixels=None):
                 scene.objects[-1].owner = on
                 for j,piece in enumerate(pieces):
                     word = f"{name}.{j}"
-                    settings = dict(on=name,density=1,detail=detail,eye=anchor,seed=seed+j,clumps=0,lean=1,trail=layer["path"],sun=light) | piece
+                    settings = dict(on=name,water=water,density=1,detail=detail,eye=anchor,seed=seed+j,clumps=0,lean=1,trail=layer["path"],sun=light) | piece
                     if settings.get("rows") is True: settings["rows"] = layer.get("furrow",FARM["furrow"])
-                    settings["water"] = None if coastal[j] else water
                     if "object" in settings:
                         o = copy(objects[find(settings.pop("object"))[0]])
                         o.position = np.zeros(3)
@@ -962,27 +948,23 @@ def cover(scene, names, requests, cache, eye=None, fov=45, pixels=None):
             else: meshes = [o.mesh]
             box = np.vstack([corners(m) for m in meshes]) @ o.transform.T+o.position
             radius = max(radius,np.linalg.norm(box if opts.get("lean") else box[:,:2],axis=1).max())
-        key,m = tuple(keys),ground.mesh
-        source = m
-        if m.positions.flags.writeable:
+        key,source = tuple(keys),ground.mesh
+        if source.positions.flags.writeable:
             digest = blake2b(digest_size=16)
-            for a in (m.positions,getattr(m,"corners",())): digest.update(np.ascontiguousarray(a))
+            for a in (source.positions,getattr(source,"corners",())): digest.update(np.ascontiguousarray(a))
             source = digest.digest()
         signature = source,ground.position.tobytes(),ground.transform.tobytes(),repr((barriers,opts,radius,soil.get(on)))
         if key not in cache or cache[key][0]!=signature:
             sites = scatter(ground,barriers,radius,**opts)
             # Draw the same lottery on the original faces, then sink each root into the new bed.
-            if on in soil:
-                sites[0][:,2] += soil[on].get("relief",0)*bed(sites[0],soil[on],None,1)*.92
+            if on in soil: sites[0][:,2] += soil[on].get("relief",0)*bed(sites[0],soil[on],None,1)*.92
             cache[key] = signature,sites,{}
         _,(p,turn,tint,j),saved = cache[key]
         for i in ids:
             o = objects[i]
             state = id(o.mesh),o.position.tobytes(),o.transform.tobytes(),o.material,o.casts_shadow,getattr(o,"traced",True)
-            if i in saved and state==saved[i][0]:
-                many = copy(saved[i][1])
-            elif not len(j):
-                many = Swarm(o.mesh,[])
+            if i in saved and state==saved[i][0]: many = copy(saved[i][1])
+            elif not len(j): many = Swarm(o.mesh,[])
             else:
                 many = Swarm.of(o,turn,p)
                 many.records[:,24:27] *= tint
@@ -1027,8 +1009,7 @@ def seen(scene, camera, aspect, height):
         plant = hasattr(o.mesh,"rule")
         if not plant and not getattr(o,"covered",False): continue
         if not hasattr(o,"records"):
-            single = o
-            o = Swarm.of(single,np.eye(3)[None],np.zeros((1,3)))
+            single,o = o,Swarm.of(o,np.eye(3)[None],np.zeros((1,3)))
             o.owner = getattr(single,"owner",None)
             if route:=getattr(scene,"plant_eyes",None):
                 o.nearest = distance(o.records[:,3:12:4]+o.records[:,2:12:4]*o.mesh.rule[2].get("height",3)*.5,route)
@@ -1048,8 +1029,16 @@ def seen(scene, camera, aspect, height):
                 o.view["keep"] = keep | (edge > -2*o.reach[:,None]-np.minimum(9,.67*o.reach[:,None])).all(1)
             keep = o.view["keep"]
         # Group visible copies once, by growth form or by mesh detail.
-        mesh = o.mesh
-        weather = getattr(scene,"season",None)
+        mesh,weather = o.mesh,getattr(scene,"season",None)
+        # With fixed sites and lens the vertex stage alone stirs the wood.
+        reuse = plant and getattr(o,"covered",False) and hasattr(o,"nearest") and not mesh.attachments
+        if reuse:
+            stamp = i,height,camera.fov,weather,tuple(getattr(scene,"wind",()))
+            if old is keep and o.view.get("stamp")==stamp:
+                scene.objects[i],more = o.view["batch"]
+                scene.objects.extend(more)
+                continue
+            start = len(scene.objects)
         if plant:
             key_,seed,spec = mesh.rule
             if weather: key_ = json.dumps(dict(spec,weather=weather))
@@ -1066,6 +1055,7 @@ def seen(scene, camera, aspect, height):
             pick = np.flatnonzero(keep & (form==j))
             part = o.subset(pick)
             part.known_as = f"{'plant' if plant else 'cover'}.{i}.{j}"
+            if reuse: del part.view
             if j: scene.objects.append(part)
             else: scene.objects[i] = part
             if not plant:
@@ -1078,11 +1068,9 @@ def seen(scene, camera, aspect, height):
                 continue
             if not part.count: continue
             if j or weather: part.mesh = growing(grown(key_,seed+j),getattr(o.mesh,"age",1))
-            mesh,r = part.mesh,part.records
-            h = spec.get("height",3)
+            mesh,r,h = part.mesh,part.records,spec.get("height",3)
             d = o.nearest[pick] if hasattr(o,"nearest") else np.linalg.norm(r[:,3:12:4]+r[:,2:12:4]*h*.5-camera.eye,axis=1)
-            size = h*np.linalg.norm(r[:,2:12:4],axis=1)
-            dots = lens*size/np.maximum(.001,d)
+            dots = lens*(h*np.linalg.norm(r[:,2:12:4],axis=1))/np.maximum(.001,d)
             distant,far,wood,fine = mesh.cuts
             r[:,28:31] = weather["wet"] if weather else 0,0,-22
             r[:,32:34] = (0,0) if "body" in spec else getattr(scene,"wind",(0,0))
@@ -1125,3 +1113,4 @@ def seen(scene, camera, aspect, height):
                 bunch.owner = name
                 scene.objects.append(bunch)
             part.drawn = int(np.sum(r[:,35]-r[:,29],dtype=float))
+        if reuse: o.view["stamp"],o.view["batch"] = stamp,(scene.objects[i],scene.objects[start:])

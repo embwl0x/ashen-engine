@@ -14,9 +14,8 @@ def settle(mesh):
 
 
 def grid(points, normals):
-    h, w = points.shape[:2]
-    first = (np.arange(h - 1)[:, None] * w + np.arange(w - 1)).ravel()
-    ids = (first[:, None] + [0, 1, w, w, 1, w + 1]).ravel()
+    from .sculpt import indices
+    ids = indices(*points.shape[:2])
     return Mesh(points.reshape(-1, 3)[ids], normals.reshape(-1, 3)[ids])
 
 
