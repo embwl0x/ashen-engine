@@ -9,7 +9,7 @@ from .sculpt import Figure, norm, pigment, triangle_count
 from .swarm import Swarm, turns
 from .world import settle
 
-ROAD, WALK, SHOP, FACE, LAID, COURSE, TRIM, ROOF, LAMP, SIGN, AWNING, SIGNAL, DOOR, CAR, GRASS, PANE = range(16)
+ROAD, WALK, _, FACE, LAID, COURSE, TRIM, ROOF, LAMP, SIGN, AWNING, SIGNAL, DOOR, CAR, GRASS, PANE = range(16)
 QUADS = [[0,1,5,4],[1,2,6,5],[2,3,7,6],[3,0,4,7],[4,5,6,7],[3,2,1,0]]
 WATER = 7+128*31
 SLATE, IRON, LIGHT = "#424750", "#34343a", "#ffdfae"
@@ -280,6 +280,8 @@ def house(b,r,s,xy=(0,0),turn=0,z=0):
         if s["parts"] and len(p)==4:
             b.boards(trim,np.asarray(xy)[None],z+lift-.09,axes[:1],-axes[1:],np.array([w]),d,.18)
     rules = [row(PARTS,k) if not isinstance(k,str) or k in PARTS else dict(object=k) for k in s["parts"]]
+    if "awning" in s and not any("sag" in q for q in rules):
+        rules.append(dict(PARTS["shade"],chance=1))
     # A centred pane alone suffices for a new window.
     for part in rules:
         for x,y,t,l,m,n,*look in part.get("boards",[]):
@@ -305,7 +307,9 @@ def house(b,r,s,xy=(0,0),turn=0,z=0):
                      2*front.get("mirror",0)+4*front.get("small",0)))
     distant = (1-len(b.fronts),s["color"]) if any(k.get("cut") for k in rules) else wall
     # Gather unbroken runs of small floors into one wall. Keep the outline through the whole move.
-    detail = max(0,.039/scale-np.linalg.norm(np.subtract(eye[:2],xy))+.6*max(w,d))
+    # A tall, deeply cut opening still casts a long shadow across the square.
+    resolution = min(.084,.031+max(0,s["reveal"]-.24)*.22+max(0,pitch-3.8)*.01)
+    detail = max(0,(resolution+.008)/scale-np.linalg.norm(np.subtract(eye[:2],xy))+.6*max(w,d))
     cuts = set(int(i) for i in s.get("setbacks",{}))
     moving = s.get("twist") or s.get("shift") or s.get("taper")
     if moving: cuts.update(range(0,len(levels),max(1,int(pixel*11))))
@@ -328,7 +332,7 @@ def house(b,r,s,xy=(0,0),turn=0,z=0):
         f = g
         for path in ([p*f,inside[::-1]] if court else [p*f]):
             bottom = rim(path,lo)
-            if not rules or stops[index+1]>j+1 or pixel>.068:
+            if not rules or stops[index+1]>j+1 or pixel>max(.068,resolution):
                 strip(bottom,rim(path,hi),distant)
                 if s.get("curve"): b.smooth.append((len(b.faces)-1,len(b.faces),len(path)))
                 continue
@@ -339,7 +343,7 @@ def house(b,r,s,xy=(0,0),turn=0,z=0):
             if b.lens:
                 normal = norm(sides)[:,::-1]*[1,-1]
                 gap = ((eye[:2]-bottom[:,:2])*normal).sum(1)
-                simple = (gap<0)&(np.abs(gap)*scale>.006) | ((np.hypot(gap,lo-eye[2])*scale)>(.062 if not j else .031))
+                simple = (gap<0)&(np.abs(gap)*scale>.006) | ((np.hypot(gap,lo-eye[2])*scale)>(max(.062,resolution) if not j else resolution))
                 if simple.any():
                     a = bottom[simple]
                     c = np.roll(bottom,-1,0)[simple]
@@ -512,7 +516,6 @@ def house(b,r,s,xy=(0,0),turn=0,z=0):
         ids = np.array(clip_ears(last))
         b.faces.append((last[ids[:,[0,1,2,2]]],*cap,b.dice))
 
-
     for value in s.get("stack",[]):
         addon = dict(like=value) if isinstance(value,str) else value
         if addon.get("like") in STACK: addon = row(STACK,addon)
@@ -660,6 +663,10 @@ class Blocks:
 SLABS = [dict(fins=.73),dict(shift=.09),dict(sides=20),dict(rake=.81)]
 CROWNS = [dict(spire=.11),dict(spire=.21)]
 TALL = SLABS+[dict(braces=3),dict(sides=8,taper=.21)]
+STYLES["pier"] = dict(width=2.8,depth=10,storeys=[.12],parts=[],roof="flat",rise=.065,eaves=.04,lay=[],
+    wall="wood",tiles="wood",cap="#75523a",stack=[dict(offset=[2.65,1,-.91],chance=.76,
+    footprint=[[-.79,-2.5],[.79,-2.5],[.98,.9],[0,3],[-.98,.9]],parts=[],storeys=[.68],roof="flat",
+    wall="wood",color="#b34623",eaves=.05,rise=.06,lay=[],tiles="wood",cap="#644734")])
 STYLES = {k:{**HOME,**s} for k,s in STYLES.items()}
 HIGH = dict(width=30,depth=26,height=120,shops=True)
 FRONT = dict(bay=2.2,floor=3.85,opening=[.62,.708],sills=True,mirror=False,small=False)
@@ -720,7 +727,7 @@ def tower(height=None,width=None,depth=None,style="glass",color=None,seed=0,mode
     settings = dict(like=style) if isinstance(style,str) else dict(style)
     if sign is not None: settings["sign"] = sign
     if stack is not None: settings["stack"] = stack
-    return raised(height,width,depth,json.dumps(settings),color,seed,models if isinstance(style,dict) else (),lens)
+    return raised(height,width,depth,json.dumps(settings),color,seed,models if isinstance(style,dict) or stack else (),lens)
 
 
 @lru_cache(maxsize=32)
@@ -818,14 +825,13 @@ def block(b,r,x,y,pitch,h,empty,address,lots=None,style=None,color=None,height=N
         b.dice = r.uniform(.35,.92)
         high = edit.get("height",height)
         look = row(STYLES,look or "skyline")
-        if "front" in look or look.get("tiers"):
-            if "storeys" not in look: high = high or max(11,h*(1 if i==j==0 else r.uniform(.42,1.04)))
+        if "storeys" not in look and ("front" in look or look.get("tiers")):
+            high = high or max(11,h*(1 if i==j==0 else r.uniform(.42,1.04)))
         rule = design(look,r,high,a-.38)
         rule.update(fields)
         rule.update({k:edit[k] for k in ("sign","stack","years") if k in edit})
         if tint: rule["color"] = tint
-        if "front" in rule:
-            rule.setdefault("door",r.choice(CLOTH))
+        rule.setdefault("door",r.choice(CLOTH) if rule.get("shops") else rule["trim"])
         house(b,r,rule,(u,v),np.pi if j else 0,.16)
     for i in range(n):
         for j in range(n):
@@ -862,7 +868,7 @@ def paths(size,s):
     lines = {}
     for i in range(count or rows):
         a = i*2*np.pi/(count or 1)
-        t = np.linspace(0,1,max(3,round(size/3)))
+        t = np.linspace(0,1,max(3,round(size/3)) if s.get("winding") else 2)
         x = (.5*t if count else t-.5)*size
         y = (i-(rows-1)*.5)*size/rows if not count else 0
         y += s.get("winding",0)*np.sin(7*t+i)
@@ -910,9 +916,11 @@ def plots(b,s,lines,edits,ground,seed):
         tree = cKDTree(plan)
         grade = np.full(len(plan),np.inf)
     sites,occupied,crossings = {},{},{}
-    for name,points in lines.items():
-        q = np.array(points)[:,:2]
-        crossings[name] = np.concatenate([np.linspace(a,c,2+int(np.linalg.norm(a-c))) for a,c in zip(q,q[1:])])
+    parallel = not ("streets" in s or s.get("radial") or s.get("winding"))
+    if not parallel:
+        for name,points in lines.items():
+            q = np.array(points)[:,:2]
+            crossings[name] = np.concatenate([np.linspace(a,c,2+int(np.linalg.norm(a-c))) for a,c in zip(q,q[1:])])
     styles = s.get("style",{})
     if not isinstance(styles,list): styles = [styles]
     for i,(name,points) in enumerate(lines.items()):
@@ -1016,6 +1024,11 @@ def plots(b,s,lines,edits,ground,seed):
                 if fringe and "style" not in change and r.random()<abs(2*(j+.5)/lots-1)**3:
                     style = fringe[r.integers(len(fringe))]
                     if not style: continue
+                shore = s.get("shore",["pier","",""])
+                if ground and "water" in s and shore and "style" not in change and mid[2]<s["water"]+.51:
+                    if floor((mid[:2]+away*(half+walk+4))[None])[0]<s["water"]:
+                        style = shore[r.integers(len(shore))]
+                        if not style: continue
                 height = change.get("height",s.get("height"))
                 fields_ = {k:v for source in (s,change) for k,v in source.items() if k in ("age","abandoned","broken","grown","years","sign","stack")}
                 rule = design({**row(STYLES,style),**fields_},r,height)
@@ -1031,20 +1044,23 @@ def plots(b,s,lines,edits,ground,seed):
                 front = mid[:2]+away*(half+walk+.08)
                 axes = np.array([u,away])
                 # Clip the frontage against nearby streets and earlier plots in its own axes.
-                cells = [(x,y) for x in range(int((front[0]-w-d)//16),int((front[0]+w+d)//16)+1)
-                               for y in range(int((front[1]-w-d)//16),int((front[1]+w+d)//16)+1)]
-                lo,hi = -w/2,w/2
-                road = obstacles[nearby.query_ball_point(front,w+d+width+2*walk)]
-                neighbours = {key:q for cell in cells for key,q in occupied.get(cell,())}
-                for barrier,pad in [(road,half+walk)]+[(q,.1) for q in neighbours.values()]:
-                    X,Y = ((barrier-front)@axes.T).T
-                    hit = (X>lo-pad)&(X<hi+pad)&(Y>-pad)&(Y<d+pad)
-                    if not hit.any(): continue
-                    a,c,t = X[hit].min()-pad,X[hit].max()+pad,Y[hit].min()-pad
-                    if t>0 and t*(hi-lo)>d*max(hi-c,a-lo): d = t
-                    elif hi-c>a-lo: lo = c
-                    else: hi = a
-                if hi<=lo: continue
+                # Parallel rows meet halfway across their back yards.
+                if parallel and len(lines)>1: d = min(d,(length/len(lines)-width)/2-walk-.15)
+                lo,hi,cells = -w/2,w/2,[]
+                if not parallel:
+                    cells = [(x,y) for x in range(int((front[0]-w-d)//16),int((front[0]+w+d)//16)+1)
+                                   for y in range(int((front[1]-w-d)//16),int((front[1]+w+d)//16)+1)]
+                    road = obstacles[nearby.query_ball_point(front,w+d+width+2*walk)]
+                    neighbours = {key:q for cell in cells for key,q in occupied.get(cell,())}
+                    for barrier,pad in [(road,half+walk)]+[(q,.1) for q in neighbours.values()]:
+                        X,Y = ((barrier-front)@axes.T).T
+                        hit = (X>lo-pad)&(X<hi+pad)&(Y>-pad)&(Y<d+pad)
+                        if not hit.any(): continue
+                        a,c,t = X[hit].min()-pad,X[hit].max()+pad,Y[hit].min()-pad
+                        if t>0 and t*(hi-lo)>d*max(hi-c,a-lo): d = t
+                        elif hi-c>a-lo: lo = c
+                        else: hi = a
+                if hi<=lo or d<=0: continue
                 if min(hi-lo,d)<min(rule["bay"]*.55,w,d):
                     b.mark(address)
                     b.boards((pave,"#97836b"),(front+u*((lo+hi)/2)+away*d/2)[None],mid[2]+.11,u[None],-away[None],np.array([hi-lo]),d,.21)
@@ -1052,8 +1068,9 @@ def plots(b,s,lines,edits,ground,seed):
                 rule["width"],rule["depth"] = w,d = hi-lo,d
                 center = front+u*((lo+hi)/2)+away*d/2
                 corners = rect(w,d)@axes+center
-                border = np.concatenate([np.linspace(a,c,2+int(np.linalg.norm(a-c))) for a,c in zip(corners,np.roll(corners,1,0))])
-                for cell in cells: occupied.setdefault(cell,[]).append((address,border))
+                if cells:
+                    border = np.concatenate([np.linspace(a,c,2+int(np.linalg.norm(a-c))) for a,c in zip(corners,np.roll(corners,1,0))])
+                    for cell in cells: occupied.setdefault(cell,[]).append((address,border))
                 z = mid[2]+(.21 if walk else .098)
                 if ground:
                     # Keep the bench below both the sill and any road that meets it.

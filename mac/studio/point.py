@@ -192,6 +192,9 @@ def describe(shot, calls, key, one, i, vertex, q, faces, near, start, towns=()):
             look["name"] = item["material"]
         field = next((k for k in ("person","sculpture","place","model","figure","text","picture","drop","material") if k in item), "")
         if item.get("shape") in ("crowd","city","plant"): field = ""
+        if item.get("shape")=="building" and getattr(one,"part",None):
+            field = "sign" if "sign" in item else "style"
+            look.pop("name",None)
         if "ground" in item and (getattr(one,"part",None) or "").startswith("layer"):
             field = "ground"
             look.pop("name",None)

@@ -346,7 +346,7 @@ TOWN = either("A settlement name or fields. Try describe town village.",WORD,
               record(dict(**ATTACH,grid={"type":"boolean"},like=WORD,style=either("One style or a mix",STYLE,series(STYLE,1)),size=METRES,height=METRES,
                           streets={"type":"object","additionalProperties":STREET},rows=SEED,radial=SEED,winding=number(0,10000),
                           years=CM,age=UNIT,broken=UNIT,grown=UNIT,abandoned=UNIT,
-                          width=METRES,spacing=METRES,kerb=number(0,1000),paving=HEX,ground=WORD,extend=number(0,10000),water=CM,edge=series(STYLE),trees={},lamps={"type":"boolean"},
+                          width=METRES,spacing=METRES,kerb=number(0,1000),paving=HEX,ground=WORD,extend=number(0,10000),water=CM,shore=series(STYLE),edge=series(STYLE),trees={},lamps={"type":"boolean"},
                           walkers=record(dict(who=WHO,cast=CROWD["cast"],do=ACTS)),flow=either("Traffic on streets",FLOW,series(FLOW)),
                           trams={"type":"boolean"},canal={"type":"boolean"},sides=series(number(-1,1,"integer")),
                           colors=series(HEX,1),variation=UNIT,plots=SEED,terrace=number(-10000,10000))))
