@@ -2046,10 +2046,8 @@ def plots(b,s,lines,edits,ground,seed,size):
             b.land.surface[top,:3] *= (1+tilled*(shade-1))[:,None]
             cleared = cKDTree(plan[changed])
             @lru_cache(maxsize=len(mesh.plants))
-            def grove(index,route):
-                trees = ground_mesh.grove(index,route)
-                at = trees.records[:,3:12:4]@matrix.T+offset
-                return trees.subset(cleared.query(at[:,:2],distance_upper_bound=3)[0]>1.8)
+            def grove(index,route): return ground_mesh.grove(index,route,free)
+            def free(p): return cleared.query((p@matrix.T+offset)[:,:2],distance_upper_bound=3)[0]>1.8
             ground_mesh = ground[0]
             b.land.grove = grove
         # Average the new face normals at coincident corners just along the cut.
