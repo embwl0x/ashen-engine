@@ -360,6 +360,7 @@ class Crowd:
                             loops.setdefault(id(poses),(poses,[],[]))[1].append(visible)
                             loops[id(poses)][2].extend([(1/period,phase)]*len(visible))
                         else: self.batches.append((visible,poses,period,phase,dye))
+            self.clock = np.zeros((len(start),5))
             for poses,ids,times in loops.values():
                 base = poses[0]
                 if not hasattr(base,"loop"):
@@ -369,7 +370,10 @@ class Crowd:
                     base.loop = Figure(p,n,ink,base.corners)
                     base.loop.stride = len(base.positions)
                     base.loop.radius = np.sqrt(np.einsum("ij,ij->i",p,p).max())
-                self.batches.append((np.concatenate(ids),poses,np.asarray(times),0,True))
+                pick = np.concatenate(ids)
+                self.clock[pick,:2] = times
+                self.clock[pick,2:] = len(poses),base.loop.stride,base.loop.radius
+                self.batches.append((pick,poses,None,0,True))
         look,tilt = np.zeros((2,len(start)))
         if self.look:
             # A passing face holds attention while it is ahead and within conversational distance.
@@ -394,40 +398,46 @@ class Crowd:
         ids = np.arange(len(start))+len(start)*lap[own] if self.lanes and not self.lanes[0][-1] else None
         pool = Swarm(self.batches[0][1][0],start,turn,self.size[own],shadow=shadow,traced=False,ids=ids,tag=tag,data=self.dyes[own])
         scale = self.size.max(1)[own]
+        # The keys live on the GPU. Advance every clock in the same pass over the records.
+        rate,phase,count,stride,radius = self.clock.T
+        loop = count>0
+        if loop.any():
+            keys = count[loop]
+            j,u = np.divmod((rate[loop]*t+phase[loop])*keys,1)
+            pool.records[loop,24:27] = np.column_stack((j%keys*stride[loop],(j+1)%keys*stride[loop],u))
+            pool.records[loop,28:31] = [-1,0,-21]
+            pool.reach[loop] = radius[loop]*scale[loop]
         out = []
-        for i,(pick,poses,period,phase,dye) in enumerate(self.batches):
+        for pick,poses,period,phase,dye in self.batches:
             if density<1:
                 pick = pick[(pick*.618034+.37)%1<density]
                 if not len(pick): continue
             group = pool.subset(pick)
-            if hasattr(poses[0],"loop"):
-                mesh = group.mesh = poses[0].loop
-                if density<1: period = period[(self.batches[i][0]*.618034+.37)%1<density]
-                j,u = np.divmod((period[:,0]*t+period[:,1])*len(poses),1)
-                group.records[:,24],group.records[:,25],group.records[:,26] = j%len(poses)*mesh.stride,(j+1)%len(poses)*mesh.stride,u
-                group.records[:,28] = -1
-                radius = mesh.radius
-            else:
-                x = np.clip(t/period,0,1)*(len(poses)-1) if phase is None else (t/period+phase)*len(poses)
-                j,u = divmod(float(x),1)
-                mesh = poses[int(j)%len(poses)]
-                act = getattr(poses[0],"awake",None)
-                k = pick[0]
-                spin = rotate(tilt[k],0,look[k]) if act and not poses[0].reading and phase is not None and (look[k] or tilt[k]) else None
-                p,n = mesh.positions,mesh.normals
-                if u>1e-6 or act:
-                    b = poses[(int(j)+1)%len(poses)]
-                    p,n = mesh.positions+u*(b.positions-mesh.positions),mesh.normals+u*(b.normals-mesh.normals)
-                    if act: act(p,n,t,int(j)%len(poses),spin,u)
-                # Both keys enclose their linear blend. A gaze or breath can change the extent.
-                radius = mesh.radius if not act and hasattr(mesh,"radius") else np.sqrt(np.einsum("ij,ij->i",p,p).max())
+            group.owner,group.known_as,group.who = name,f"{name}.batch{pick[0]}",pick
+            if period is None:
+                group.mesh = poses[0].loop
+                reach = group.reach[:,None]
+                group.low,group.high = (start[pick]-reach).min(0),(start[pick]+reach).max(0)
+                out.append(group)
+                continue
+            x = np.clip(t/period,0,1)*(len(poses)-1) if phase is None else (t/period+phase)*len(poses)
+            j,u = divmod(float(x),1)
+            mesh = poses[int(j)%len(poses)]
+            act = getattr(poses[0],"awake",None)
+            k = pick[0]
+            spin = rotate(tilt[k],0,look[k]) if act and not poses[0].reading and phase is not None and (look[k] or tilt[k]) else None
+            p,n = mesh.positions,mesh.normals
+            if u>1e-6 or act:
+                b = poses[(int(j)+1)%len(poses)]
+                p,n = mesh.positions+u*(b.positions-mesh.positions),mesh.normals+u*(b.normals-mesh.normals)
+                if act: act(p,n,t,int(j)%len(poses),spin,u)
+            # Both keys enclose their linear blend. A gaze or breath can change the extent.
+            radius = mesh.radius if not act and hasattr(mesh,"radius") else np.sqrt(np.einsum("ij,ij->i",p,p).max())
             reach = radius*scale[pick,None]
             group.reach = reach[:,0].astype("f4")
             group.low,group.high = (start[pick]-reach).min(0),(start[pick]+reach).max(0)
             if dye: group.records[:,30] = -21
-            group.owner, group.known_as, group.who = name,f"{name}.batch{pick[0]}",pick
-            if hasattr(poses[0],"loop"): out.append(group)
-            elif hasattr(poses[0],"parts"):
+            if hasattr(poses[0],"parts"):
                 parts,hair,heads = poses[0].parts
                 for kind,take,ink,corners in parts:
                     piece = group if kind==21 else group.subset(slice(None))

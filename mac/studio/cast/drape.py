@@ -12,12 +12,24 @@ import numpy as np
 from scipy.ndimage import gaussian_filter, zoom
 
 from ..sculpt import norm
+from ..shared import whole, trim
 from .cut import cloth
 
 HERE = Path(__file__).parent
 BUILD = HERE.parents[2]/".build"
 SOURCE = (HERE/"fall.h").read_bytes()
-KEY = sha256(Path(__file__).read_bytes()+SOURCE+(HERE/"fall.cpp").read_bytes()).hexdigest()[:16]
+KEY = sha256(SOURCE+(HERE/"fall.cpp").read_bytes()).hexdigest()[:16]
+CUT = sha256(Path(__file__).read_bytes()+KEY.encode()).digest()
+
+
+@cache
+def kept():
+    # Trim once on opening the wardrobe, not after every cut in a street.
+    import shutil
+    path = BUILD/"folds"
+    path.mkdir(parents=True,exist_ok=True)
+    trim(path,shutil.disk_usage(path).free//8)
+    return path
 
 
 @cache
@@ -78,7 +90,6 @@ def solve(p,flat,pin,mat,plane,wind,repeat,closed=False,floor=0):
 
 def dress(p,n,v,panels,bones=None,period=1,wind=(0,0),repeat=True):
     from scipy.spatial import cKDTree
-    from ..shared import whole
     previous = []
     for start,end,q,pin,closed,over in sorted(panels,key=lambda part:part[2]["_layer"]):
         mat = cloth(q)
@@ -120,14 +131,13 @@ def dress(p,n,v,panels,bones=None,period=1,wind=(0,0),repeat=True):
             contact = plane.reshape(*shape[:-1],4)
             contact[:,:,0] = contact[:,:,-1] = .5*(contact[:,:,0]+contact[:,:,-1])
         previous.append((q["_layer"],np.arange(start,end)))
-        key = sha256(repr((KEY,mat,list(wind),repeat,closed)).encode())
+        key = sha256(CUT+repr((mat,list(wind),repeat,closed,shape)).encode())
         for data in (fit,plane,pin,q["_flat"]): key.update(np.ascontiguousarray(data))
-        path = BUILD/"folds"/(key.hexdigest()[:24]+".npy")
+        path = kept()/(key.hexdigest()[:24]+".npy")
         try: points = np.load(path,mmap_mode="r")
         except (OSError,ValueError,EOFError):
             points = solve(fit,q["_flat"],pin,mat,plane.reshape(*shape[:-1],4),wind,repeat,closed)
             if bones:
-                path.parent.mkdir(exist_ok=True)
                 with whole(path) as tmp: np.save(tmp,points)
         skin[:] = points.reshape(skin.shape)
         if over>end:

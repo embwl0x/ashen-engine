@@ -9,6 +9,7 @@ from scipy.sparse import csr_matrix
 
 from .. import clay, body, head as faces, face as features
 from ..sculpt import Figure, rotate, norm
+from ..shared import whole
 from .people import PEOPLE, PATTERN, row, person, garment
 from ..hair import HAIR
 from .cut import neckline, tailor
@@ -232,7 +233,6 @@ def loop(style,move):
     if actions: period = max((q.get("to",0) for q in actions if isinstance(q,dict)),default=0)
     if period<=0: raise ValueError("End the pose or move after zero, for instance at 2 seconds")
     stride = 2*w.get("step",0)
-    foot = None
     if not stride and (actions or move in ("walk","run")):
         # During flat contact the sole moves back exactly as fast as the person travels.
         foot = body.body(dict(who,missing=[]),pixels=125)
@@ -249,9 +249,10 @@ def loop(style,move):
             hair.pop("ink")
             return loop(json.dumps(dict(w,hair=hair,step=stride*.5)),move)[0](j,head)
         if keep:
-            folder = clay.held(hashlib.sha1((CODE+style+move+str((j,head))).encode()).hexdigest()[:20])
+            file = drape.kept()/(hashlib.sha1((CODE+style+move+str((j,head))).encode()).hexdigest()[:20]+".npz")
             try:
-                p,n,s,t = (clay.read(folder/(k+".npy")) for k in "pnst")
+                with np.load(file) as arrays: p,n,s,t = (arrays[k] for k in "pnst")
+                t.flags.writeable = s.flags.writeable = False
                 return [Figure(a,b,s,t) for a,b in zip(p,n)]
             except (OSError,ValueError,EOFError): pass
         person = w if seed is None else dict(w,seed=seed)
@@ -313,11 +314,12 @@ def loop(style,move):
             if screen: screen = back[screen].tolist()
         if keep and hair is None:
             surface = v[:,[6,7,8,10,11,12]].copy()
-            if j==3:
+            if j>=2:
                 # Keep pieces apart when two layers would land in one cell.
-                own,_,t = cluster(v[:,:3]+np.column_stack((v[:,6]*4,v[:,12],np.zeros(len(v)))),v[:,3:6],t,np.where(v[:,2:3]<.1*height,.031,.068)*height/1.7)
+                cells = np.where(v[:,2:3]<.1*height,.031,.068) if j==3 else np.where(v[:,2:3]>.8*height,.011,.024)
+                own,_,t = cluster(v[:,:3]+np.column_stack((v[:,6]*4,v[:,12],np.zeros(len(v)))),v[:,3:6],t,cells*height/1.7)
                 p,n,surface = p[:,own],n[:,own],surface[own]
-            clay.keep(folder,dict(p=p,n=n,s=surface,t=t))
+            with whole(file) as tmp: np.savez(tmp,p=p,n=n,s=surface,t=t)
             surface.flags.writeable = t.flags.writeable = False
             return [Figure(a,b,surface,t) for a,b in zip(p,n)]
         kinds = np.where((v[:,12]<-8.5)&(v[:,12]>-12),np.rint(-v[:,12]),21).astype(int)
