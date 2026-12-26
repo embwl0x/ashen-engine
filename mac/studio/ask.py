@@ -37,7 +37,7 @@ EXAMPLES = {
     "picture": 's.picture("examples/places/citadel/picture.png", (0, 1, .5), 1.6, glow=1)',
     "floor": 's.floor("#8a8f96")',
     "water": "s.water(0)",
-    "city": 'town = s.city(seed=8, wet=True, blocks={"1,1":"park"})',
+    "city": 's.land("fjord"); s.city(town="harbour")',
     "building": 's.building(height=120, style="glass", seed=3)',
     "car": 's.car(color="#be1b15")',
     "land": 's.land("alps")',
@@ -479,6 +479,16 @@ def ask(question, most=4):
         return dict(helper("studio.body"),schema=PHYSIQUE,rows=PEOPLE,grips=GRIP,bones=kit().bones)
     books = dict(body=PEOPLE,grip=GRIP,building=STYLES,town=TOWNS,roof=ROOFS,part=PARTS,block=DISTRICTS,sign=SIGNS,stack=STACK,flow=FLOW)
     where,_,key = question.lower().replace("."," ").partition(" ")
+    if where=="town" and not key:
+        return dict(python='s.land("fjord"); s.city(town="harbour")',more="describe town harbour",names=list(TOWNS))
+    if where=="town" and key not in TOWNS:
+        wish = set(re.findall(r"\w+",key))-{"a","the","of","by","on","in","for","with","town"}
+        def score(name):
+            town = TOWNS[name]
+            return len(wish & {name,*town.get("reasons",{}),*(word.lower() for word in town.get("trades",[]))})
+        name = max(TOWNS,key=score)
+        if score(name): key = name
+        else: return dict(use="town",row=dict(reasons={key:[0,0]},trades=[key.upper()]))
     for title,book in books.items():
         label = key if where==title else question
         if label in book:

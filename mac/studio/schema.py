@@ -377,7 +377,7 @@ FLOW = either("A vehicle or its parts. See describe flow cart.",WORD,record(dict
     seats=series(array(CM,3,4)),pedals=array(CM,4,4),who=WHO,hull=OUTLINE,tubes=series(series(XYZ,2)))))
 DRAW = either("Place a draw at XY or along a line of XY pairs.",XY,series(XY,2))
 TOWN = either("A settlement name or fields. Try describe town harbour.",WORD,
-              record(dict(**ATTACH,grid={"type":"boolean"},like=WORD,style=either("One style or a mix",STYLE,series(STYLE,1)),size=METRES,height=METRES,
+              record(dict(**ATTACH,hall={**STYLE,"description":"A building beside the strongest draw."},trades={**series(WORD),"description":"Shop names in the local script."},grid={"type":"boolean"},like=WORD,style=either("One style or a mix",STYLE,series(STYLE,1)),size=METRES,height=METRES,
                           reasons={"type":"object","additionalProperties":either("Named destination",DRAW,record(dict(at=DRAW,weight=METRES),"at"))},
                           gates={"type":"object","additionalProperties":XY},population=SEED,homes=SEED,wealth=number(0,10000),
                           periods={"type":"object","additionalProperties":STYLE},corner=STYLE,back=STYLE,yard=number(0,10000),parking={"type":"boolean"},
@@ -385,7 +385,7 @@ TOWN = either("A settlement name or fields. Try describe town harbour.",WORD,
                           ruler=UNIT,pitch=METRES,spokes=SEED,caps=series(HEX,1),roofs=series(STYLE["anyOf"][1]["properties"]["roof"],1),
                           through=series(record(dict(line=series(XY,2),set=BLOCK),"line","set")),fields=series(HEX,1),soil=HEX,streets={"type":"object","additionalProperties":STREET},rows=SEED,radial=SEED,winding=number(0,10000),
                           years=CM,age=UNIT,broken=UNIT,grown=UNIT,abandoned=UNIT,
-                          width=METRES,spacing=METRES,kerb=number(0,1000),paving=HEX,ground=WORD,extend=number(0,10000),water=CM,shore=series(STYLE),edge=series(STYLE),trees={},lamps={"type":"boolean"},
+                          width=METRES,spacing=METRES,kerb=number(0,1000),paving=HEX,ground={**WORD,"description":"Earlier mesh. Defaults to the last land."},extend=number(0,10000),water=CM,shore=series(STYLE),edge=series(STYLE),trees={},lamps={"type":"boolean"},
                           walkers=record(dict(who=WHO,cast=CROWD["cast"],do=ACTS)),flow=either("Traffic on streets",FLOW,series(FLOW)),
                           trams={"type":"boolean"},canal={"type":"boolean"},sides=series(number(-1,1,"integer")),
                           colors=series(HEX,1),variation=UNIT,plots=SEED,terrace=number(-10000,10000))))

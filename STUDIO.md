@@ -333,10 +333,12 @@ Hang a sign on a `side` and `storey` or set `roof=true`. Measure `across` from t
 
 `bay` is the desired width in metres. The bays share the face evenly. Try `{"like":"balcony","side":0,"storey":1,"rhythm":2,"chance":0.7}`. Side, storey and `at` (bay) count from zero. Or use `"at":"middle"`. Give an earlier mesh by name with `{"object":"crest","size":1,"up":0.8,"out":0.15}`. It takes the shape centred and scaled to that longest side in metres. Give it a `color`. To draw a part, give `boards`. Each row is centre across from the bay middle, out from the wall, up from the sill of the floor, then width, depth and height. Across and up use shares of the bay and floor. Out and depth are metres. A seventh entry can be a colour, an eighth the lean in degrees. For round goods try `describe part shelf`. Each `turned` row gives across, out, base height share, colour and a section of height and radius pairs in metres. Add a colour to a point to tint the band below it. Give a profile `sag` in metres to hang cloth.
 
-Grow a [harbour](examples/harbour.py) with `s.city(town="harbour")`. Try `hill`, `capital`, `camp`, `abbey`, `outpost`, `farm` or `yard`. Paste the row from `agent describe town harbour` or change a field with `town={"like":"hill","years":40}`.
+Write `s.land("fjord"); s.city(town="harbour")`. The last land sets the heights and sea level. A pin in the sea moves to a dry bank. Give `s.city` another `ground` by name, land object or function of x and y. In JSON put the name in `town.ground`.
+
+Try [the climb from a bath house](examples/spring_road.py) or [a harbour without land](examples/harbour.py). Ask `agent describe town` for names or `agent describe town iron` for a row. Write `town={"like":"mine","trades":["IRON","SALT"]}` to name shops in your own script. A `hall` takes a building style by the strongest draw.
 
 ```python
-s.city(town=dict(reasons={"forge":[0,0],"quay":{"at":[[-40,-20],[40,-16]],"weight":2}},
+s.city(town=dict(hall="barn",trades=["IRON","NETS"],reasons={"forge":[0,0],"quay":{"at":[[-40,-20],[40,-16]],"weight":2}},
                  gates={"pass":[0,100]},style="timber",population=220))
 ```
 
@@ -344,7 +346,7 @@ Give each reason a point or a line in XY metres. Trips share paths and wear wide
 
 Stand on [a hillside](examples/hillside.py) with `s.city(town={"like":"hill","bank":"meadow"})`. Lanes narrow where they pass at different heights. The upper walk holds the bank with stone. Give `bank` a ground name or write `{"made":"earth","pieces":[{"plant":"fern","density":2}]}`. Density is per square metre. Named terrain keeps its material. Try `bank={"like":"shore","detail":1.4}` near water. Use `pieces=[]` for bare soil. For a whole layer with furrows use [farmland](#plants-and-cover).
 
-Try `s.city(town="block")` for one block at `0,0`. Its roads stand at zero. To put a valley round it write `s.city(town=dict(like="block",ground=lambda x,y: .28*max(0,abs(x)-60)))`. Use `describe town block` for the row.
+Try `s.city(town="block")` for one block at `0,0`. On flat ground its roads stand at zero. To put a valley round it write `s.city(town=dict(like="block",ground=lambda x,y: .28*max(0,abs(x)-60)))`. Use `describe town block` for the row.
 
 Track `objects.place.town.years` from 5 to 400 on a city named place with `"town":{"like":"hill"}`. Streets come first. `population` allows a home per four people. Give `homes` directly for a farm or block. More `wealth` builds higher and renews sooner. Set `periods={"80":"brick","206":"glass"}` for new work, `corner` and `back` for special styles, `roofs` and `caps` for shapes and colours. Give `yard` in metres and `parking=true` for spaces and bins. Replace a street by name in `streets`. Paint nearby plots with `through=[{"line":[[-38,0],[38,0]],"set":{"style":"adobe"}}]`. Edits in `blocks` take precedence.
 
