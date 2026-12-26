@@ -198,7 +198,7 @@ ASPECT = "wide"
 
 def build(s, t):
     s.camera((2-4*s.u, -8+2*s.u, 1.8), (0, 0, 1.4), 36)
-    s.light((-.6, .7, .3), power=3, clouds=.48, stars=.4)
+    s.light(time=17.5, clouds=.35)
     s.water()
     s.add("sphere", "#267798", (0,0,1.4), .82, name="planet", tag=1)
     s.add("ring", "#ffc275", (0,0,1.4), 1.23, (67,15,40*t), metallic=.9)
@@ -224,7 +224,7 @@ Compute motion from time so a single preview matches the same instant in a film.
 | `CUTS` | The seconds at which the camera cuts to another view, as in `[2, 4.5]`. Each frame is then drawn from its own side of the cut. |
 | `build(s,t)` | Build one frame at time t in seconds. `s.u` goes from 0 at the start of the shot to 1 at its end, and `s.duration` is its length in seconds. Use `s.scene` for Core access and `s.view` for the current camera. |
 | `s.camera(eye,target,fov,near=.08,far=250,*,focus=None,roll=0)`, `s.orbit(radius,azimuth,elevation,target,fov)` | Metres, Z up, angles in degrees, vertical FOV. The default camera looks at the origin. `roll` leans it to the right, as an aircraft does in a right turn. `focus` keeps something sharp while the rest falls soft: metres, a point, what `s.add` or `s.person` returned, or a name such as `"hero"` or `"hero.left_hand"`. `False` keeps everything sharp. A scene larger than 250 metres is seen to its end without a setting. A `far` of your own cuts it off there. |
-| `s.light(direction,power,color,ambient,fog,horizon,zenith,clouds,stars,wind,area_position,area_radius,air,softness)` | Direction points toward the sun. Linear sun color, sky RGB, clouds and stars from 0 to 1. The disk in the sky takes the color of the light, so a pale blue light with a power under 1 is a moon. `air` is dust that shows [beams of light](#lamps). `softness` is how wide the sun is in degrees, .27 like the real one. `wind` moves [particles and reeds](DYNAMICS.md#share-a-breeze), and an `area_radius` above 0 replaces the sun with a [round lamp](OPTICS.md) at `area_position`. Use keyword arguments to change individual settings. |
+| `s.light(direction,power,color,ambient,fog,horizon,zenith,clouds,stars,wind,area_position,area_radius,air,softness,*,time,sun,real,haze)` | [Daylight](#daylight) sets the sky and air. Direction points toward the sun. Linear sun color, sky RGB, clouds and stars from 0 to 1. The disk in the sky takes the color of the light, so a pale blue light with a power under 1 is a moon. `air` is dust that shows [beams of light](#lamps). `softness` is how wide the sun is in degrees, .27 like the real one. `wind` moves [particles and reeds](DYNAMICS.md#share-a-breeze), and an `area_radius` above 0 replaces the sun with a [round lamp](OPTICS.md) at `area_position`. Use keyword arguments to change individual settings. |
 | `s.add(shape,color,pos,scale,rot,*,name=None,roughness=.55,...)` | Supply a Core Mesh or a shape name. Color is hex. Scale is scalar or XYZ. Rotate about X then Y then Z. Returns the Core instance. |
 | `s.person(motion="walk", name="hero")` | Add a procedural adult character. [Character controls and movement](CHARACTERS.md) |
 | `s.bring(figure,pos,do="wave",*,heading=0,scale=1)` | Add a figure [brought in from a picture](PICTURES.md) by its name. Takes the same `do`, `pose`, `life` and `lit` as a JSON scene, with `heading` in degrees. |
@@ -374,6 +374,12 @@ if (tag == 1.f) {
 """
 SURFACE = "if (tag == 1.f) mark = 1.f;"
 ```
+
+### Daylight
+
+Write `"light":{"time":17.5}` or `s.light(time=17.5)`. The sun rises at 6 on +X, passes through −Y at noon and sets at 18 on −X. After dusk come the moon and stars. To place the sun yourself use `sun=(135,12)` for azimuth from +X toward +Y and height in degrees. Or add `real=True` to a direction. Try `haze=.5` to soften distant hills or `clouds=.7` to dim the sun. Both go from 0 to 1. Explicit light settings win.
+
+Film on a ray tracing Mac follows two diffuse reflections, even [through a window](examples/window.py). It meters the first frame and holds that exposure. Use `--exposure -1` for one stop less. Without `time`, `sun` or `real` the old light stays.
 
 ### Lamps
 

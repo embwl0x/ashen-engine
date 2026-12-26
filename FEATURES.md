@@ -32,6 +32,7 @@
 | Drop a prop on a table | [Gravity, bounce and impact sound](DYNAMICS.md) | `./run.sh agent render keyfall --impacts` |
 | Shatter a pane or build a tower on the beat | [Build and break](DYNAMICS.md#build-and-break) | [Beacon](examples/beacon.json) · `./run.sh agent render beacon --impacts` |
 | Splash through water | [Wind, vegetation and spray](DYNAMICS.md#walk-into-shallow-water) | `./run.sh agent board shallows` |
+| Sun, sky and bounced light from one hour | [Daylight](STUDIO.md#daylight) with `s.light(time=17.5)` | [One window](examples/window.py) |
 | Glass and brushed metal | [Area light and refraction](OPTICS.md) | `./run.sh agent board glass --quality film` |
 | Hear the floor change under a voice | [Footsteps, dialogue, room and ducking](SOUND.md#dialogue-and-room-sound) | `./run.sh agent call < examples/foley.request.json` |
 | Music, effects or sound changes on an existing film | CLI or MCP with a preset, timed cues or original notes | [Sound guide](SOUND.md) · [Editable theme](examples/ashen_theme.json) |
