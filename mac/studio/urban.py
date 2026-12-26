@@ -34,12 +34,12 @@ HOME = dict(width=8,depth=9,storeys=[3.3,3],bay=2.6,wall="plaster",frame="wood",
             color="#ffebc6",trim="#6b4632",cap="#bb7051",roof="hip",rise=2.4,eaves=.32,
             parts=["window","door"],age=.18,abandoned=0,broken=0,grown=0)
 STYLES = dict(
-    timber=dict(parts=["window","door","column","beam","brace"],roof="gable",trim="#502e22",tiles="rock",cap="#636975"),
-    adobe=dict(roof="flat",rise=.48,wall="earth",tiles="earth",color="#ffbd83",cap="#ffc393",eaves=.03,parts=["window","door","joist"]),
+    timber=dict(parts=["window","door","column","beam","brace"],roof="gable",door="#337173",trim="#502e22",tiles="rock",cap="#636975"),
+    adobe=dict(roof="flat",rise=.48,wall="plaster",tiles="plaster",color="#ffbd83",cap="#ffc393",eaves=.03,parts=["window","door","joist"]),
     gothic=dict(storeys=[7,6],width=14,depth=24,bay=4,roof="gable",rise=7,wall="stone",frame="stone",tiles="rock",
                 parts=["window","door","arch","buttress"],trim="#decbae",cap="#495668"),
     deco=dict(storeys=[4]+[3.6]*9,setbacks={"5":.85,"8":.66},roof="flat",rise=1.3,parts=["window","door","column","beam"],tiles="concrete"),
-    japanese=dict(wall="wood",tiles="rock",roof="hip",eaves=.89,cap="#485161",parts=["window","door","column","beam","shutter","brow"]),
+    japanese=dict(door="#c16039",wall="wood",tiles="rock",roof="hip",eaves=.89,cap="#485161",parts=["window","door","column","beam","shutter","brow"]),
     concrete=dict(storeys=[3]*6,width=21,wall="concrete",frame="concrete",tiles="concrete",trim="#c6c5bc",roof="flat",rise=.36,parts=["window","door","balcony","pipe"]),
     barn=dict(storeys=[5],depth=16,bay=3,wall="wood",color="#a33d2c",roof="gable",rise=4,trim="#ffdead",tiles="rust",parts=["door","beam","column","brace"]),
     stilt=dict(storeys=[2.9],lift=2,wall="wood",tiles="grass",roof="thatch",eaves=.7,parts=["window","door","balcony","column"]))
@@ -64,11 +64,16 @@ PARTS = dict(
     window=dict(opening=True,boards=[[0,.02,.53,.52,.06,.56,"pane"],[0,.1,.235,.65,.34,.047],[0,.07,.825,.61,.21,.042],
                         *[[s*.27,.053,.53,.034,.14,.59] for s in (-1,1)]]),
     door=dict(entry=True,side=0,storey=0,at="middle",boards=[[0,.11,.36,.49,.26,.72],[0,.25,.34,.39,.06,.66,"panel"],
-              [0,.19,.738,.58,.42,.052],[0,.26,.023,.62,.68,.046,"#958672"],[.132,.32,.33,.028,.13,.034,"#e6ad54"]]),
+              [0,.19,.738,.58,.42,.052],[0,.26,.023,.62,.68,.046,"#958672"],[0,.205,.777,.63,.46,.016],
+              *[[k*.216,.267,.36,.028,.08,.68] for k in (-1,1)],
+              *[[k*.19,.285,.36,.012,.038,.68,"#332826"] for k in (-1,1)],
+              [0,.29,.688,.39,.03,.018,"#382b20"],[0,.285,.066,.39,.032,.019,"#60442b"],
+              [.148,.297,.337,.033,.031,.079,"#453128"],[.148,.35,.35,.016,.12,.015,"#a07637"],
+              [.126,.411,.35,.063,.03,.012,"#deab51"],[.148,.314,.323,.007,.014,.013,"#231c17"]]),
     column=dict(boards=[[-.478,.06,.5,.057,.24,1]]),beam=dict(boards=[[0,.06,.956,1.01,.2,.08]]),
     brace=dict(boards=[[.378,.06,.47,.041,.15,.89,None,9]]),joist=dict(boards=[[-.31,.14,.88,.069,.42,.06]]),
     brow=dict(boards=[[0,.32,.9,1.04,.82,.052,"cap"]]),pipe=dict(at=0,boards=[[-.4,.15,.5,.045,.12,1,"#494848"]]),
-    shutter=dict(boards=[[s*.377,.095,.53,.18,.09,.56,"panel"] for s in (-1,1)]),
+    shutter=dict(opening=True,boards=[[s*.377,.095,.53,.18,.09,.56,"panel"] for s in (-1,1)]),
     balcony=dict(boards=[[0,.54,.045,.98,1.21,.079],[0,1.09,.32,.98,.066,.033],
                          *[[i*.09,1.09,.19,.014,.036,.26] for i in range(-5,6)]]),
     buttress=dict(boards=[[-.47,.36,.42,.14,1.09,.84],[-.47,.2,.91,.117,.74,.18]]),
@@ -156,6 +161,9 @@ def house(b,r,s,xy=(0,0),turn=0,z=0):
                     mid = place+u*(width*x)[:,None]+v*y
                     b.boards(ink,mid,lo+t*h,u,v,width*l,m,n*h,look[1] if len(look)>1 else 0)
     # Draw the same section round every outline, including the eaves of the court.
+    # A fascia closes the shadow below the overhang.
+    eave = ((p*f@axes.T)*(1+2*s["eaves"]/np.array([w,d])))@axes
+    strip(rim(eave,heights[-1]-.17),rim(eave,heights[-1]+.018),trim)
     profile = s["roof"]
     if isinstance(profile,str):
         if profile not in ROOFS: raise ValueError("Give roof points [height,radius] or try hip")
@@ -165,11 +173,24 @@ def house(b,r,s,xy=(0,0),turn=0,z=0):
     for t,radius,*other in profile:
         scale = np.array([radius,other[0] if other else radius])
         edge = ((p*f@axes.T)*(1+2*s["eaves"]/np.array([w,d]))*scale)@axes
-        if court: edge = inside+(edge-inside*scale)*.5
+        if court: edge = (edge+p*f)*.5
         new = rim(edge,top+s["rise"]*t)
         strip(last,new,cap)
         last = new
-    strip(last,rim(inside,top if court else last[0,2]),cap)
+    if court:
+        # Match unequal rings by perimeter, starting at the closest pair of corners.
+        inner = np.roll(inside,-np.linalg.norm(inside-p[0],axis=1).argmin(),axis=0)
+        def around(q):
+            q = np.vstack((q,q[0]))
+            length = np.r_[0,np.cumsum(np.linalg.norm(np.diff(q,axis=0),axis=1))]
+            return length/length[-1],q
+        a,c = around(last),around(rim(inner,top))
+        knots = np.union1d(a[0],c[0])[:-1]
+        strip(*(np.column_stack([np.interp(knots,l,x) for x in q.T]) for l,q in (a,c)),cap)
+    elif radius>0:
+        from .model import clip_ears
+        ids = np.array(clip_ears(last))
+        b.faces.append((last[ids[:,[0,1,2,2]]],*cap,b.dice))
 
 
 def dye(paint):
@@ -181,7 +202,7 @@ class Blocks:
         self.models,self.marks = models or {},[(0,0,"")]
         self.course = course
         self.boxes, self.faces, self.dice = [], [], .5
-        self.trees, self.posts, self.grove = [], [], []
+        self.trees, self.posts, self.grove, self.tracks = [], [], [], []
 
     def box(self, kind, paint, x,y,w,d,lo,hi):
         for z in self.course:
@@ -232,7 +253,9 @@ class Blocks:
         points = np.empty((len(w),8,3))
         points[:,:,:2] = mid[:,None]+dx[:,:,None]*u[:,None]+(y*d)[:,None]*v[:,None]
         points[:,:,2] = z+dz
-        self.faces.append((points[:,QUADS].reshape(-1,4,3),*ink,self.dice))
+        # Glazing sits inside its surround. The back of a board is buried in the wall.
+        sides = QUADS[:1] if ink[0]%16 in (PANE,SHOP) else QUADS
+        self.faces.append((points[:,sides].reshape(-1,4,3),*ink,self.dice))
 
     def objects(self,part,at,u,v,lo,width,h):
         name = part["object"]
@@ -470,7 +493,7 @@ def raised(height,width,depth,style,color,seed,models):
     w,d = width or rule["width"],depth or rule["depth"]
     h = height or rule.get("height")
     if min(w,d,h or 1)<=0: raise ValueError("Use positive building dimensions")
-    commercial = rule.get("shops") and h>=12 and min(w,d)>=8 and isinstance(style,str)
+    commercial = rule.get("shops") and h>=12 and min(w,d)>=8 and rule in STYLES.values()
     course = tuple(np.arange(5,h-2,4*max(1,round(h/40)))) if commercial else ()
     b,r = Blocks(course,dict(models)),np.random.default_rng(seed)
     b.dice = r.uniform(.35,.92)
@@ -521,7 +544,7 @@ def posts(pitch,weather):
 def tree(snow,settings=True):
     from .grow import plant
     rule = dict(kind=settings) if isinstance(settings,str) else settings if isinstance(settings,dict) else {}
-    return plant(**{**dict(kind="birch",height=7,branching=10,spread=.21,seed=91),**rule,**(dict(leaf="none") if snow else {})})
+    return plant(**{**dict(kind="birch",height=7,branching=6,spread=.25,leaf_size=.018,seed=91),**rule,**(dict(leaf="none") if snow else {})})
 
 
 def park(b,r,x,y,width,color):
@@ -829,9 +852,12 @@ def plots(b,s,lines,edits,ground,seed):
             b.faces.append((np.stack((a[:-1],a[1:],c[1:],c[:-1]),1),kind,color,b.dice))
         half = width/2
         canal = s.get("canal")
-        band(edge(-half,.04),edge(half,.04),s.get("paving","#205565" if canal else "#a99986"),WATER if canal else ROOF)
+        cuts = np.linspace(-half,half,1+int(np.ceil(width/.5)) if ground else 2)
+        for a,c in zip(cuts,cuts[1:]):
+            band(edge(a,.098),edge(c,.098),s.get("paving","#205565" if canal else "#a99986"),WATER if canal else ROOF)
         if s.get("trams"):
-            for k in (-.74,.74): band(edge(k-.047,.064),edge(k+.047,.064),IRON)
+            for k in (-.74,.74): band(edge(k-.047,.109),edge(k+.047,.109),IRON)
+            b.tracks.append((samples,edge(0,.11)))
         count = s.get("plots",int(length/step))
         for sign in (-1,1):
             near,far = sign*half,sign*(half+walk)
@@ -878,14 +904,16 @@ def plots(b,s,lines,edits,ground,seed):
                 z = mid[2]
                 if ground:
                     samples_z = floor.heights(corners)
-                    z += samples_z.max()
-                    b.boards((TRIM,"#756453"),center[None],(z+samples_z.min())*.5,u[None],-away[None],np.array([w]),d,z-samples_z.min()+.16)
+                    z += np.median(samples_z)
+                    b.boards((TRIM+128*2,"#84766a"),center[None],(z+samples_z.min())*.5,u[None],-away[None],np.array([w]),d,z-samples_z.min()+.16)
                 sites[address] = ([*center,z],w)
                 b.mark(address)
                 b.dice = r.uniform(.35,.92)
                 house(b,r,rule,center,np.arctan2(*u[::-1]),z)
                 post = mid[:2]+away*(half+walk*.46)+u*w*.44
-                if s.get("trees") and j%2==0: b.trees.append((*post,z+.16,r.random()*6,.81,0))
+                if s.get("trees") and j%2==0:
+                    foot = mid[2]+(floor.heights(post) if ground else 0)
+                    b.trees.append((*post,foot+.16,r.random()*6,r.uniform(.74,1.28),0))
                 elif s.get("lamps"):
                     b.box(TRIM,IRON,*post,.115,.115,z,z+3.48)
                     b.box(LAMP,LIGHT,*post,.33,.33,z+3.47,z+3.98)
@@ -930,7 +958,7 @@ def streets(size,height,seed,traffic,wet,snow,square,changes,settlement,ground,m
     weather = int(wet or snow)+2*int(snow)+4*int(square)
     mesh = b.mesh(weather,None if lines else pitch)
     mesh.roads,mesh.pitch,mesh.centers = roads,pitch,centers
-    mesh.sites,mesh.lines = sites,lines
+    mesh.sites,mesh.lines,mesh.tracks = sites,lines,b.tracks
     mesh.addresses = list(json.loads(changes))
     mesh.names = {k:v["name"] for k,v in json.loads(changes).items() if isinstance(v,dict) and "name" in v}
     mesh.street = []
@@ -1008,6 +1036,21 @@ class Town:
                     **({} if aligned else dict(axes=self.turn[:,:2].T.round(6).tolist())))
 
 
+@lru_cache(maxsize=1)
+def tram():
+    b = Blocks()
+    b.box(TRIM,IRON,0,0,2.16,11,.04,.57)
+    b.box(TRIM,"#a5251b",0,0,2.54,11.9,.54,1.42)
+    b.box(TRIM,"#ffe9b5",0,0,2.49,11.8,1.42,3)
+    b.box(ROOF,SLATE,0,0,2.6,12,3,3.21)
+    for e in (-1,1):
+        for y in np.arange(-5,6,1.24):
+            b.box(PANE,"#354249",e*1.25,y,.06,1.1,1.48,2.77)
+        b.box(PANE,"#354249",0,e*5.93,2.24,.05,1.48,2.61)
+        b.box(LAMP,LIGHT,0,e*5.98,.28,.08,.73,.99)
+    return b.mesh(0)
+
+
 def drive(scene,host,t,name):
     mesh = host.mesh
     town = Town(host)
@@ -1034,6 +1077,17 @@ def drive(scene,host,t,name):
         scene.objects.append(part)
     town.traffic = []
     if not mesh.lines: host.people(scene,host,t,name)
+    if mesh.tracks:
+        at,angle = [],[]
+        for length,q in mesh.tracks:
+            along = (length[-1]*.26+t*7)%length[-1]
+            a,c = np.array([np.interp([along,along+1],length,x) for x in q.T]).T
+            at.append(a)
+            angle.append(np.arctan2(a[0]-c[0],c[1]-a[1]))
+        cars = Swarm(tram(),np.array(at)@host.transform.T+host.position,host.transform@turns([0,0,1],angle))
+        cars.owner,cars.known_as = name,name+".trams"
+        cars.records[:,30] = -20
+        scene.objects.append(cars)
     loop = mesh.size-16
     for car,east,way,fixed,start,paint,turn in mesh.lanes:
         travel = start+way*t*10.5
