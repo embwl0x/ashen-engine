@@ -360,7 +360,11 @@ def skeleton(b,u,walk,turn,grip,aim,rows,ground,track,adjust=None):
             seat = path.seated
             seat_at = np.array([0,.2*scale,path.move.seat*scale/1750])
         shift = (1-seat)*shift+seat*(seat_at-j["pelvis"]+[0,0,.041*scale])
-        lean += 25*4*seat*(1-seat)
+        if not deed: lean += 25*4*seat*(1-seat)
+    if deed:
+        _,dx,dy,roll,pitch,twist,pendulum,lag = rows[0][1]["_motion"]
+        shift[:2] += [dx,dy]
+        lean -= pitch
     if adjust is not None: shift += world.T@adjust
     # Let an outlying wrist draw the torso forward before the elbow runs out of reach.
     for suffix,_ in SIDE:
@@ -376,9 +380,10 @@ def skeleton(b,u,walk,turn,grip,aim,rows,ground,track,adjust=None):
              spine_03=rotate(.62*lean,-3*rock,2*yaw),neck_01=rotate(-.84*lean,rock,-.7*yaw))
     if deed:
         breath = get("breath")
-        R["spine_01"] = rotate(.25*lean,-rock,.54*yaw)
-        R["spine_02"] = rotate(.32*lean,-2*rock,.78*yaw)
-        R["spine_03"] = rotate(.43*lean-breath,-2*rock,.68*yaw)
+        yaw += 6*(twist-swing*pace)
+        R["spine_01"] = rotate(.32*lean,-rock+.28*roll,.54*yaw)
+        R["spine_02"] = rotate(.38*lean,-2*rock+.4*roll,.78*yaw)
+        R["spine_03"] = rotate(.30*lean-breath,-2*rock+.32*roll,.68*yaw)
     if any("gaze" in r for _,r in rows):
         for bone,share,lag in (("neck_01",.74,0),("spine_03",.26,.14)):
             keys = goals(track,u-lag) if isinstance(track,list) else rows
@@ -451,6 +456,8 @@ def skeleton(b,u,walk,turn,grip,aim,rows,ground,track,adjust=None):
         if any("knee"+suffix in r for _,r in rows): pole = get("knee"+suffix,pole)
         upper = hinge(np.zeros(3),d,pole,a,c)
         lap[suffix] = j["pelvis"]+shift+R["pelvis"]@(hip-j["pelvis"])+get("lap")*upper+[0,0,.078*scale]
+        if deed and seat:
+            lap[suffix] += [s*.044*scale,-.018*scale,.018*scale]
         thigh = frame(upper,[1,0,0])@frame(knee-hip,[1,0,0]).T
         calf = frame(d-upper,[1,0,0])@frame(heel-knee,[1,0,0]).T
         R["thigh"+suffix],R["calf"+suffix],R["foot"+suffix] = R["pelvis"].T@thigh,thigh.T@calf,calf.T@foot
@@ -472,6 +479,7 @@ def skeleton(b,u,walk,turn,grip,aim,rows,ground,track,adjust=None):
         collar,arm,elbow,wrist = (j[a+suffix] for a in ("clavicle","upperarm","lowerarm","hand"))
         a,c = np.linalg.norm(elbow-arm),np.linalg.norm(wrist-elbow)
         swing_arm = s*pace*(22+19*fast-6*tired-5*old)*swing
+        if deed: swing_arm = s*(22+19*fast-6*tired-5*old)*pendulum+.46*lag
         flex = 11+pace*(8+55*fast-7*s*np.sin(step)) + 6*child
         upper = rotate(swing_arm-lean+5,s*(-7-7*wide-8*child))@[0,0,-a]
         lower = rotate(swing_arm-lean+5-flex,s*(-4-5*wide))@[0,0,-c]
@@ -498,6 +506,8 @@ def skeleton(b,u,walk,turn,grip,aim,rows,ground,track,adjust=None):
                 if np.linalg.norm(goal)<1e-6: goal = np.array([0.,0.,-.001])
                 goal = norm(goal)*np.clip(np.linalg.norm(goal),max(abs(a-c),(.15 if deed else .25)*(a+c)),.998*(a+c))
                 pole = get("elbow"+suffix,[s*.55,.32,-1])
+                if deed and seat and not any("hand"+suffix in r for _,r in rows):
+                    pole = [s*.88,.43,-.32]
                 upper = chest.T@hinge(np.zeros(3),goal,pole,a,c)
                 lower = chest.T@goal-upper
                 hand = get("fingers"+suffix,norm(lower))

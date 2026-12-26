@@ -183,10 +183,64 @@ def climb(levels,place,facing,h):
     return beats
 
 
+@lru_cache(maxsize=128)
+def movement(key,path,seconds,seat0,seat1,load,gravity,tired,limp,drop):
+    from scipy.interpolate import CubicSpline
+    from .locomotion import balance
+    b = player(key)
+    j,q = b.joints,b.who
+    h = q["height"]*.01
+    old = np.clip((q["age"]-45)/40,0,1)
+    reserve = (1-.42*old-.21*tired)*np.sqrt(23/q["bmi"])
+    n = max(17,7*path.summary["steps"]+1,3*len(drop))
+    u = np.linspace(0,1,n)
+    dt = seconds/(n-1)
+    steps = [path.pose(t*path.starts[-1],1+.42*np.clip((q["bmi"]-22)/18,0,1)) for t in u]
+    feet = np.array([[p.feet[s][0][:2] for _,s in SIDE] for p in steps])*h/1750
+    planted = np.array([[p.feet[s][-1] for _,s in SIDE] for p in steps],float)
+    planted[:,1] *= 1-.86*limp
+    support = (feet*planted[:,:,None]).sum(1)/planted.sum(1)[:,None]
+    # During double support it costs less to stay near the middle of the stride.
+    support[:,1] *= .35
+    rise = np.array([p.move.rise*p.activity for p in steps])*h/1750
+    depth = np.interp(u,*zip(*drop))*h
+    hip = np.column_stack((np.zeros(n),.43*depth))
+    hip[:,1] -= .16*rise
+    free = np.ones(n)
+    seated = np.zeros(n)
+    if seat0 or seat1:
+        v = u if seat0 else 1-u
+        if seat0 and seat1: v = np.zeros(n)
+        # Take pressure off the seat before leaving it. On the way down the feet brake the fall.
+        off = np.clip((v-.21-.1*old)/(.79-.1*old),0,1)
+        seated = 1-off**2*(3-2*off)
+        free = np.clip((v-.07)/.26,0,1)
+        seat = np.array(seat0 or seat1)
+        hip += seated[:,None]*seat[:2]
+        depth += seated*(j["pelvis"][2]-seat[2]-.041*h)
+        support[:,1] -= .04*h*seated
+    # Segment centres along the fitted chain. Both upper arms hang from the shoulders.
+    length = j["head"][2]-j["pelvis"][2]
+    lever = sum(m*(j[k][2]-j["pelvis"][2]) for m,k in
+                ((.32,"spine_02"),(.10,"upperarm_l"),(.081,"head")))/length
+    cargo = np.array([0,-.2*h])*np.interp(u,*zip(*load))[:,None]/q["weight"]
+    shift,bend = balance(dt,gravity,.54*h-depth,lever,hip,support,cargo,reserve,free)
+    # Keep the hips pinned at full contact. Give the shoulders time to catch up to the pelvis.
+    envelope = np.minimum(1,5*np.minimum(u,1-u))[:,None]
+    shift = (shift-hip)*envelope*(1-seated[:,None]**4)
+    bend = np.degrees(np.arctan(bend/length))*envelope
+    bend[:,1] *= 1-.27*old
+    yaw = np.array([p.swing*p.activity for p in steps])
+    delayed = lambda v,s: np.interp(u-s/seconds,u,v)
+    return CubicSpline(u,np.column_stack((seated,shift,bend,delayed(yaw,.085),delayed(yaw,.16),
+                                          delayed(bend[:,1],.13)-bend[:,1])),bc_type="clamped")
+
+
 def perform(t,settings,seed,color,pos,heading,props):
     """Resolve named places on the original mesh, in its own units, before moving anything."""
-    who = settings.get("physique",dict(like="athlete",height=100*settings.get("height",1.75)))
-    b = player(json.dumps(dict(seed=seed)| (dict(like=who) if isinstance(who,str) else who)))
+    who = settings.get("who",settings.get("physique",dict(like="athlete",height=100*settings.get("height",1.75))))
+    key = json.dumps(dict(seed=seed)| (dict(like=who) if isinstance(who,str) else who))
+    b = player(key)
     h = b.who["height"]*.01
     size = h/1.75
     verbs = VERBS|{k:read(v) for k,v in settings.get("verbs",{}).items()}
@@ -195,6 +249,8 @@ def perform(t,settings,seed,color,pos,heading,props):
     place,seat,last,start = np.asarray(pos,float),None,None,0.
     for i,row in enumerate(rows):
         name = row.get("thing")
+        gravity = row.get("gravity",settings.get("gravity",9.81))
+        kg = 0
         if row.get("sitting"): name = name or last
         name = name or held
         if name:
@@ -202,6 +258,7 @@ def perform(t,settings,seed,color,pos,heading,props):
             obj = props[name]
             given = getattr(obj,"sites",{})
             spec = sites(obj.mesh)|given
+            kg = spec.get("kg",0)
             if site:=row.get("site"):
                 if site not in spec: raise ValueError(f"Give {name} a {site} point in sites, in local XYZ")
                 spec["hold"] = spec[site]
@@ -240,18 +297,18 @@ def perform(t,settings,seed,color,pos,heading,props):
         if "flight" in row:
             land = np.array(row.get("land",place),float)
             top = max(place[2],land[2])+row["flight"]
-            up,down = np.sqrt(2*(top-np.array([place[2],land[2]]))/9.81)
+            up,down = np.sqrt(2*(top-np.array([place[2],land[2]]))/gravity)
             air = up+down
             beats = [dict(at=0),dict(at=.31,drop=.1,lean=22),dict(at=.45),
                      dict(at=.45+up,reach_l=[.6,-.23,.48],reach_r=[-.67,-.23,.41]),
                      dict(at=.45+air),dict(at=.61+air,drop=.16,lean=32),dict(at=1.1+air)]
-        carry = place+facing@[0,-.38*size,.64*h]
+        carry = place+facing@[0,-(.38-.09*kg/(kg+4))*size,.64*h]
         if "release" in row:
             if not name: raise ValueError("Name a prop or take it first")
             velocity = facing@row.get("velocity",[0,0,0])
             at = carry-M@spec["hold"]
             bottom = at[2]+(obj.mesh.positions@M[2]).min()
-            fall = (velocity[2]+np.sqrt(velocity[2]**2+19.62*max(0,bottom-place[2])))/9.81
+            fall = (velocity[2]+np.sqrt(velocity[2]**2+2*gravity*max(0,bottom-place[2])))/gravity
             release = row["release"]
             beats = [dict(at=0,touch=1,grasp=1,carry=1),dict(at=release,touch=1,grasp=1,carry=1),
                      dict(at=release+max(.45,fall),lean=8)]
@@ -261,13 +318,15 @@ def perform(t,settings,seed,color,pos,heading,props):
         if approach: span = 1
         if beats and any(a["at"]>=b["at"] for a,b in zip(beats,beats[1:])): raise ValueError("Give beats increasing at times in seconds")
         speed = row.get("speed",1)*settings.get("tempo",1)
+        strain = np.clip((b.who["age"]-45)/40,0,1)+.64*row.get("tired",0)
+        speed /= 1+strain*(.72 if "sitting" in row else .24)+.65*kg/b.who["weight"]
         end = row.get("by",start+(approach+row.get("seconds",span))*np.sqrt(size)/speed)
         if end<=start or span<=0: raise ValueError("Give a positive duration or a later by in seconds")
         u = np.clip((t-start)/(end-start),0,1)
         if "release" in row:
             dt = np.clip(span*u-release,0,fall)
             if dt>0:
-                obj.position,obj.moved = at+velocity*dt-[0,0,4.905*dt*dt],True
+                obj.position,obj.moved = at+velocity*dt-[0,0,gravity*.5*dt*dt],True
                 held = None
         walked = step*u
         support = seat
@@ -297,15 +356,17 @@ def perform(t,settings,seed,color,pos,heading,props):
             heading += path.heading
         start = end
 
-    path = (path or plan_route(dict(route=[dict(wait=1)],height=h))).pose(walked,1+.42*np.clip((b.who["bmi"]-22)/18,0,1))
+    course = path or plan_route(dict(route=[dict(wait=1)],height=h))
+    path = course.pose(walked,1+.42*np.clip((b.who["bmi"]-22)/18,0,1))
     travel = facing@(path.origin*size*.001)
     place = place+travel
     heading += path.heading
     facing = rotate(z=heading)
     if "flight" in row:
         elapsed = np.clip(span*u-.45,0,air)
-        place += (land-place)*(elapsed/air)+[0,0,4.905*elapsed*(air-elapsed)]
+        place += (land-place)*(elapsed/air)+[0,0,gravity*.5*elapsed*(air-elapsed)]
     if "sitting" in row: beats = [dict(at=0),dict(at=span)]
+    carry = place+facing@[0,-(.38-.09*kg/(kg+4))*size,.64*h]
     if "transport" in row:
         if not name: raise ValueError("Give the object to move, as in move the sofa")
         if row["transport"]: P = P+travel
@@ -315,6 +376,14 @@ def perform(t,settings,seed,color,pos,heading,props):
         beats = [dict(at=0),dict(pose,at=.32*span),dict(pose,at=.76*span),dict(at=span)]
     if held==name and held and not any("touch" in q for q in beats):
         beats = [dict(touch=1,grasp=1,carry=1)|q for q in beats]
+    def local(point): return None if point is None else tuple(facing.T@(point-place))
+    load = tuple((r["at"]/span,kg*r.get("grasp",0)) for r in beats)
+    drop = tuple((r["at"]/span,r.get("drop",0)) for r in beats)
+    motion = movement(key,course,end-start,local(support),local(seat),load,gravity,row.get("tired",0),row.get("limp",0),drop)
+    state = motion(u)
+    if "sitting" in row:
+        amount = 1-state[0] if support is not None else state[0]
+        u = .5-np.sin(np.arcsin(np.clip(1-2*amount,-1,1))/3)
     samples = goals(beats,u*span)
     def val(k): return sum(w*q.get(k,0) for w,q in samples)
     def seated(p): return {} if p is None else dict(seat=p,lap=.72,lean=7)
@@ -324,16 +393,16 @@ def perform(t,settings,seed,color,pos,heading,props):
         attention = ease(u*5)*ease((1-u)*5)*(1-val("sip"))
         look += attention*(P+M@spec["hold"]-look)
     phase = 1.68*t+seed
-    look += facing@[.09*np.sin(phase*.64),0,.06*np.cos(phase)]
+    look += facing@[.09*np.sin(phase*.64)+.025*path.lead,0,.06*np.cos(phase)]
     if "sitting" in row: look[2] += .41*size*(1-u)*(1 if seat is not None else -1)
     look[2] += val("sip")*.53*size
-    base = dict(to=place+[0,0,val("lift")],heading=heading,_path=path,gaze=look,
+    base = dict(to=place+[0,0,val("lift")],heading=heading,_path=path,_motion=state,gaze=look,
                 breath=np.sin(phase),lean=.8*np.sin(phase)+row.get("lean",0)*np.sin(np.pi*u),
                 tired=row.get("tired",0),limp=row.get("limp",0),run=row.get("run",0))
     eyes_at = look.copy()
     if i+1<len(rows) and (target:=rows[i+1].get("thing")) in props:
         aim = props[target].position-look
-        eyes_at += ease(1+(t-end)/.35)*aim
+        eyes_at += ease(1+(t-end)/.48)*aim
         look += .32*ease(1+(t-end)/.20)*aim
     track = []
     for beat in beats:
@@ -364,7 +433,7 @@ def perform(t,settings,seed,color,pos,heading,props):
             rim = M@spec["opening"]+facing[:,1]*spec["rim"]*scale[1]
             at += val("sip")*(lip-D@rim-at)
             at -= facing[:,1]*(.18*size*val("sip")*(1-val("sip")))
-            at += val("carry")*(place+facing@[0,-.38*size,.64*h]-D@M@spec["hold"]-at)
+            at += val("carry")*(carry-D@M@spec["hold"]-at)
             angle = val("turns")*2*np.pi
             at += facing@[.047*np.sin(angle),.047*(1-np.cos(angle)),0]
             if val("offer"): at += val("offer")*(np.asarray(row["meet"])-D@M@spec["hold"]-at)
