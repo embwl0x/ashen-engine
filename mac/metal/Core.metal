@@ -3271,11 +3271,39 @@ inline float3 reliefNormal(float3 n, float3 x, float3 y, float2 h) {
     return normalize(n-g*rsqrt(1.f+dot(g,g)*.72f));
 }
 // Slide a window over fixed world octaves. A drift becomes a fleck long before it disappears.
-inline Matter deposits(Matter m, float3 p, float span, float3 dye, float area, float radius, float tide, float time) {
+inline Matter deposits(Matter m, float3 p, float span, float3 dye, float area, float radius, float tide, float time, float damp) {
     float3 x = dfdx(p), y = dfdy(p);
     if (area<=0.f && radius<=0.f) return m;
     float3 axis = float3(.424264f,.565685f,.707107f);
     float3 q = p-2.f*axis*dot(p,axis);
+    if (area<0.f) {
+        // Same farmsteads as parcels(). Filter the drill separately from the field.
+        float2 a = p.xy/-area;
+        float2 uv = float2(a.x+.23f*sin(.83f*a.y+.37f*a.x)+.13f*cos(1.7f*a.y-.4f*a.x),
+                           .75f*a.y+.18f*sin(1.32f*a.x+.41f*a.y));
+        float first = 8.f, second = 8.f, lot = 0.f;
+        for (int i=0; i<9; ++i) {
+            float2 c = floor(uv+.5f)+float2(i%3-1,i/3-1);
+            float k = dot(c,float2(7.17f,13.43f));
+            float2 delta = uv-c-.41f*sin(float2(k,3.8f*k));
+            float d = dot(delta,delta);
+            if (d<first) lot = k;
+            second = min(second,max(first,d));
+            first = min(first,d);
+        }
+        float edge = -.5f*area*(sqrt(second)-sqrt(first));
+        float angle = 1.5f*sin(lot*1.31f);
+        float across = -area*dot(uv,float2(cos(angle),sin(angle)));
+        float field = (1.f-saturate(damp/.42f))*(1.f-smoothstep(.09f,.48f,span/(-area)));
+        float ridge = cos(6.283185f*across/radius)*field*fades(span/radius)*smoothstep(.5f,2.f,edge);
+        float border = field*(1.f-smoothstep(.25f,1.45f+span,edge))*min(1.f,2.2f/span);
+        float grain = bed(q*1.8f,span*1.8f)+bed(q*.27f,span*.27f)+bed(q*.049f,span*.049f)+bed(q*.012f,span*.012f);
+        dye *= max(.12f,.87f+.56f*grain+.22f*ridge)*(1.f+field*sin(lot*5.2f)*float3(.49f,.31f,.22f));
+        dye = mix(dye,float3(.19f,.128f,.064f)*(1.f+grain),border*.72f*step(.56f,sin(lot)));
+        m.color = mix(m.color,dye*(1.f-.67f*border),.89f);
+        m.slope += float2(dfdx(ridge),dfdy(ridge))*radius*.038f;
+        return m;
+    }
     float lod = .5f*log2(max(radius*.53f,span)), fade = smoothstep(0.f,1.f,fract(lod));
     float freq = .33f*exp2(-2.f*floor(lod));
     float4 field = float4(0.f);
@@ -3720,7 +3748,7 @@ fragment CoreSurfaceResult coreSurface(CoreVaryings in [[stage_in]],
     float span = max(length(px),length(py))*.76f;
     float edge = saturate(length(fwidth(n))*.019f/max(span,1e-6f))+.84f*(1.f-smoothstep(.01f,.49f,p.z));
     Matter rock = strata(in.metres,span,in.recipe,data,base,n.z,edge);
-    rock = deposits(rock,in.metres,span,in.deposit.rgb*base,in.deposit.w,in.grainRadius,mirrorMode>0.f ? p.z-view.eyeAndPlane.w : 1.f,view.zenithAndTime.w);
+    rock = deposits(rock,in.metres,span,in.deposit.rgb*base,in.deposit.w,in.grainRadius,mirrorMode>0.f ? p.z-view.eyeAndPlane.w : 1.f,view.zenithAndTime.w,saturate((.7f-in.finish.x)/.34f));
     if (ASHEN_SOLAR && (in.recipe&31)==14) {
         rock.color = mix(base*float3(.793f,.706f,.55f),rock.color,.3f);
         rock.slope *= .4f;

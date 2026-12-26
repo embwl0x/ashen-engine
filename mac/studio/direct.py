@@ -301,6 +301,8 @@ class Stage:
         spec = row(kind,GROUNDS)
         if detail is not None: spec["detail"] = detail
         if seed is not None: spec["seed"] = seed
+        if on is None and "fields" in spec:
+            on = next((k for k,m in self.meshes.items() if hasattr(m,"country")),None)
         if on is None:
             self.floor(size=size,name=name)
         self.covers.append(([],dict(on=on or name,ground=spec,floor=on is None)))

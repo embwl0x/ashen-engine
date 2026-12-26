@@ -661,7 +661,7 @@ class Blocks:
         offsets = np.cumsum([len(q) for q in faces])
         normals = np.repeat(normal,4,0)
         if hasattr(self,"field"):
-            start,end = offsets[self.field_index:self.field_index+2]
+            start,end = start_field,end_field = offsets[self.field_index:self.field_index+2]
             l = round(len(self.field)**.5)
             # Average both tint and slope at the four copies of each field corner.
             for source,dest in ((self.field,finish[start:end,:,:3]),(normal[start:end],normals[4*start:4*end])):
@@ -688,6 +688,8 @@ class Blocks:
             normals[4*lo:4*hi] = np.stack((edge[:-1],around[:-1],around[1:],edge[1:]),2).reshape(-1,3)
         mesh = settle(Figure(p.reshape(-1,3),normals,finish.reshape(-1,6),ids.astype("u4").ravel()))
         mesh.alive = 20
+        if hasattr(self,"field"):
+            mesh.country = (4*start_field,4*end_field,*self.reserve)
         stops = {}
         for boxes,patches,name in self.marks:
             if boxes<len(self.boxes): stops[6*boxes] = name
@@ -1407,6 +1409,7 @@ def plots(b,s,lines,edits,ground,seed,size):
             if "water" in s:
                 foam = np.clip(1-(surface[:,0,2]-s["water"])*1.6,0,1)
                 b.field += (dye("#bfab7d")-b.field)*foam[:,None]
+        b.reserve = plan[np.isfinite(grade)],s.get("water")
         b.faces.append((surface,GRASS,fields[0],.5))
         if s.get("trees"):
             margin = (line<4)&(dist[:,0]<60)&(surface[:,0,2]>s.get("water",-np.inf))
@@ -1420,6 +1423,7 @@ def plots(b,s,lines,edits,ground,seed,size):
             v = u[::-1]*[1,-1]
             at = p+u*t+v*14*np.sin(t*.024)**2
             path = np.column_stack((at,floor(at)))
+            b.reserve = np.vstack((b.reserve[0],at)),b.reserve[1]
             band(path+[*v*1.75,.21],path-[*v*1.75,-.21],"#958264",GRASS)
         if "water" in s: b.box(WATER,"#205565",0,0,side*26,side*26,s["water"]-.1,s["water"])
     return sites,lines
