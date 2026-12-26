@@ -6,6 +6,7 @@ import json
 
 import numpy as np
 from scipy.sparse import csr_matrix
+from scipy.spatial.transform import Rotation
 
 from .. import clay, body, head as faces, face as features, hair, human, sculpt
 from ..crew import once
@@ -341,6 +342,23 @@ class Awake:
                 n[sl] = n[sl]@turn.T
 
 
+def dressing(b,f,keys=7):
+    """The way from the pose clothes are cut for to the first pose of a move, turning every joint in its socket."""
+    M = f.frames
+    joints = np.array(list(b.joints.values()))
+    to = np.array(list(f.joints.values()))
+    local = Rotation.from_matrix([M[h].T@R if h>=0 else R for R,h in zip(M,b.parent)]).as_rotvec()
+    way = []
+    for u in np.arange(keys)/keys:
+        u = u*u*(3-2*u)
+        turn = Rotation.from_rotvec(u*local).as_matrix()
+        at = joints+u*(to-joints)
+        for i,h in enumerate(b.parent):
+            if h>=0: turn[i],at[i] = turn[h]@turn[i],at[h]+turn[h]@(joints[i]-joints[h])
+        way.append(b.flesh(turn,at-(turn@joints[:,:,None])[:,:,0],[]))
+    return way
+
+
 def posed(style,move,pace,j,head,seed,shared):
     """Tailor one person and take them through the whole move. For a shared loop it gives the arrays alone."""
     w,(beat,period,stride) = json.loads(style),pace
@@ -371,13 +389,17 @@ def posed(style,move,pace,j,head,seed,shared):
             f.normals,f.frames = f.normals@spin.T,spin@f.frames
             f.joints = {k:spin@v+travel[-1] for k,v in f.joints.items()}
         frames.append(f)
+    lead = 0
+    if any("rows" not in q and "shoe" not in q for q in w["wear"]):
+        frames,lead = dressing(b,frames[0])+frames,7
+    keys += lead
     M = np.array([f.frames for f in frames],"f4")
     T = np.array([list(f.joints.values()) for f in frames],"f4")-(M@np.array(list(b.joints.values()))[:,:,None])[...,0]
     extra = [np.tile(np.eye(3,4),(keys,1,1))]
     for g in w["wear"]:
         if "swing" in g:
             at = np.array(g.get("offset",[0,0,0]))*.01
-            A = np.array([rotate(*(np.array(g["swing"])*np.sin(a+np.radians(g.get("phase",0))))) for a in np.arange(keys)*2*np.pi/keys])
+            A = np.array([rotate(*(np.array(g["swing"])*np.sin(a+np.radians(g.get("phase",0))))) for a in np.maximum(0,np.arange(-lead,keys-lead))*2*np.pi/(keys-lead)])
             extra.append(np.dstack((A,at-A@at)))
     transforms = np.concatenate((np.concatenate((M,T[...,None]),3),np.stack(extra,1)),1).astype("f4")
     v,t,panels,hair,play,place,bodyids,throat,screen = tailor(person,b,j,head,BONES)
@@ -394,7 +416,8 @@ def posed(style,move,pace,j,head,seed,shared):
     for a,f in enumerate(frames):
         p[a,:len(bodyids)],n[a,:len(bodyids)] = f.points[bodyids],f.normals[bodyids]
     close = neckline(b,bodyids,t,throat,height)
-    close(p,n,frames,period,np.array(w.get("wind",[0,0]))+[0,step/period],not actions)
+    close(p,n,frames,period,np.array(w.get("wind",[0,0]))+[0,step/period],not actions,lead)
+    p,n,transforms,frames,keys = p[lead:],n[lead:],transforms[lead:],frames[lead:],keys-lead
     if j and panels:
         # Threads that only carried the folds are not drawn from afar.
         used = np.ones(len(v),bool)

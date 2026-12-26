@@ -54,15 +54,15 @@ def neckline(b,ids,t,seams,height):
         blend = np.isin(band,throat).astype("f4")
         for _ in range(3): blend = np.maximum(blend,.56*(adj@blend>0))
         blend = blend[:,None]
-    close = partial(closed,v,panels,tuck,band,blend,mean,tri)
+    close = partial(closed,b,v,panels,tuck,band,blend,mean,tri)
     close.band = band
     return close
 
 
-def closed(v,panels,tuck,band,blend,mean,tri,p,n,*motion):
+def closed(b,v,panels,tuck,band,blend,mean,tri,p,n,*motion):
     """The poses p and normals n with cloth hung, skin tucked under it and the neck faired, all in place."""
     from .drape import dress
-    if panels: dress(p,n,v,panels,*motion)
+    if panels: dress(b,p,n,v,panels,*motion)
     p[:,:len(tuck)] -= tuck*(n[:,:len(tuck)]+[0,0,.53])
     if not len(band): return
     x = p[:,band].transpose(1,0,2).reshape(len(band),-1)
@@ -191,233 +191,350 @@ def tailor(w,b,j,head,names):
     if "gloves" in w: rgb[fingers[ids]],k[fingers[ids]] = pigment(w["gloves"]),-6
     add(points[ids],t,rgb,-ids-1,k,n=b.normals[ids])
 
-    def cut_panel(p,flat,bone,q,a,pin,closed,stitch=()):
+    def cut_panel(p,weft,warp,bone,q,a,pin,closed,seams=()):
+        """A piece of cloth where it is put on, with the length of its threads along the rows and between them."""
         start = size
-        fabric(p,bone,q,a,flat)
+        fabric(p,bone,q,a,xyz(*np.broadcast_arrays(np.pad(weft.cumsum(1),((0,0),(1,0))),np.pad(warp.mean(1).cumsum(),(1,0))[:,None]),0)[:,:,:2])
         end = size
+        out = rows[-1][:,3:6]
+        if ((p-p.mean(1,keepdims=True)).reshape(-1,3)*out).sum()<0: out *= -1
+        h,l = p.shape[:2]
+        grid = np.arange(start,end).reshape(h,l)
         if j:
             # The lens can lose threads without losing the normal at a retained stitch.
-            y,x = [np.rint(np.linspace(0,k-1,max(4,round((k-1)/(1,2,6,13)[j])+1))).astype(int) for k in p.shape[:2]]
-            tri[-1] = (start+(y[:,None]*len(p[0])+x).ravel()[indices(len(y),len(x))]).astype("u4")
-        if "path" in q:
-            axis = rows[-1][:,3:6]
-            axis *= np.where((axis*rows[-1][:,:3]*[1,1,0]).sum(1)<0,-1,1)[:,None]
+            y,x = [np.rint(np.linspace(0,k-1,max(4,round((k-1)/(1,2,6,13)[j])+1))).astype(int) for k in (h,l)]
+            tri[-1] = grid[y[:,None],x].ravel()[indices(len(y),len(x))].astype("u4")
         if j<2:
             dye = q.get("color","color")
-            normal = norm(np.cross(np.gradient(p,axis=1),np.gradient(p,axis=0)))
-            for edge in (0,-1):
+            normal = out.reshape(p.shape)
+            for edge in q.get("_hems",(0,-1)):
                 lip = p[edge]-normal[edge]*cloth(q).get("thickness",.16)
                 turn = q.get("hem",1.3)*norm(p[1 if edge==0 else -2]-p[edge])
                 patch(np.stack((lip+turn*.53-normal[edge]*.21,lip,p[edge])),dye,bone,shade=.82)
                 if not edge: cord(p[edge]+turn+normal[edge]*.06,.042,dye,bone)
             if q.get("seams",.65):
-                for col in (0,-1) if not closed else (len(p[0])//4,3*len(p[0])//4):
+                for col in (0,-1) if not closed else (l//4,3*l//4):
                     cord(p[:,col]+normal[:,col]*.05,.075,dye,bone)
-        pin = np.broadcast_to(pin,p.shape[:2]).copy()
-        h,l = pin.shape
-        if "pins" in q: pin[-1 if "around" in q else 0,np.rint(np.asarray(q["pins"])*(l-1)).astype(int)] = 1
-        if "sew" in q:
-            grid,stitch = np.arange(h*l).reshape(h,l),list(stitch)
-            if "around" in q: grid = grid[::-1]
-            for name,label in q["sew"].items():
-                edge = dict(top=grid[0],bottom=grid[-1],left=grid[:,0],right=grid[:,-1])[name]
-                if label in sewn:
-                    line = sewn.pop(label)
-                    t = np.linspace(0,len(line)-1,len(edge))
-                    i = np.minimum(t.astype(int),len(line)-2)
-                    stitch.append((edge,np.stack((line[i],line[i+1]),1),np.stack((1-t+i,t-i),1)))
-                else: sewn[label] = edge+start
-        panels.append((start,end,dict(q,_flat=flat*.01,_stitch=stitch),pin,closed,size))
+        if closed: seams = [(grid[:,0],LEFT,grid[:,-1],RIGHT),*seams]
+        panels.append((start,end,dict(q,_weft=weft*.01,_warp=warp*.01,_seams=seams),np.broadcast_to(pin,(h,l)).copy(),closed,size))
+        return grid
 
-    def wrap(q,path,mask,length,layer,opening=0,neckline=False):
-        # Unroll the measured surface into distance along the centreline and angle around it.
+    def measured(path,mask,level=False):
+        """A tape around the body at any distance along a path. Gives the middle and two axes of a section, and how far
+        the body reaches from there each way."""
         path = np.array(path)
         knots = np.r_[0,np.linalg.norm(np.diff(path,axis=0),axis=1).cumsum()]
         def axes(h):
             center = np.stack([np.interp(h,knots,col) for col in path.T],-1)
-            up = norm(np.stack([np.interp(h,knots,col) for col in np.gradient(path,knots,axis=0).T],-1))
+            up = [0,0,1] if level else norm(np.stack([np.interp(h,knots,col) for col in np.gradient(path,knots,axis=0).T],-1))
             x = norm(np.cross([0,1,0],up))
-            return center,x,np.cross(up,x)
+            return center,np.broadcast_to(x,center.shape),np.broadcast_to(np.cross(up,x),center.shape)
         cloud = points[mask]
-        h = knots[cKDTree(path).query(cloud)[1]]
-        for _ in range(2):
+        h = np.interp(cloud[:,2],path[:,2],knots) if level else knots[cKDTree(path).query(cloud)[1]]
+        for _ in range(0 if level else 2):
             center,x,y = axes(h)
             h = np.clip(h+((cloud-center)*np.cross(x,y)).sum(1),0,knots[-1])
         center,x,y = axes(h)
         dx,dy = (((cloud-center)*v).sum(1) for v in (x,y))
-        radius = np.hypot(dx,dy)
-        theta = np.arctan2(dx,-dy)
-        r = np.median(radius)
-        def tape(z,a): return xyz(z,r*np.sin(a),r*np.cos(a))
-        rows = max(4,round(length/.74)+1)
-        span = max(6,round((q.get("size",0) or 2*np.pi*(r+q.get("ease",1)*scale+.5*q.get("flare",0)*scale))/.74))
+        reach = dx[:,None]*np.sin(TURN)-dy[:,None]*np.cos(TURN)
+        def tape(l): return *axes(l),np.stack([(reach-(h-k)[:,None]**2/(7*scale)).max(0) for k in np.clip(l,0,knots[-1])])
+        return knots[-1],tape
+
+    def ring(center,x,y,reach,u,start=0,side=1):
+        """Points at even steps u around what the tape found, from an angle off the front."""
+        slope = (np.roll(reach,-1,1)-np.roll(reach,1,1))/(2*TURN[1])
+        s,c = np.sin(TURN),np.cos(TURN)
+        line = np.stack((reach*s+slope*c,slope*s-reach*c),-1)
+        line = np.roll(line,-round(start/TURN[1]),1)
+        line = np.concatenate((line,line[:,:1]),1)
+        far = np.pad(np.linalg.norm(np.diff(line,axis=1),axis=2).cumsum(1),((0,0),(1,0)))
+        out = np.stack([np.stack([np.interp(u*f[-1],f,k) for k in l.T],-1) for f,l in zip(far,line)])
+        return center[:,None]+side*out[:,:,:1]*x[:,None]+out[:,:,1:]*y[:,None]
+
+    def wrap(q,path,mask,length,layer,opening=0):
+        """A tube of cloth around a path. The width is what the tape says plus the ease, and never much less than above."""
         if length<=0: raise Problem("wear","Give a positive length or legs in cm")
         if q.get("size",1)<=0: raise Problem("wear.size","Give a positive circumference in cm or omit size to fit the wearer")
-        if rows*(span+1)*48>=2**31: raise Problem("wear","Cloth exceeds a 2 GB buffer. Split at a seam or shorten length")
-        u = np.linspace(0,1,span+1)
-        l = np.linspace(knots[-1]-length,knots[-1],rows)[:,None]
-        edge = np.arcsin(np.clip(opening*.5/max(.1,r),0,.91)) if opening else 0
-        a = edge+(2*np.pi-2*edge)*u+np.radians(q.get("side",0))
-        center,x,y = axes(l)
-        d,i = cKDTree(tape(h,theta)).query(tape(np.maximum(l,0),a),min(8,len(h)))
-        weight = 1/(d*d+scale**2)
-        rad = (radius[i]*weight).sum(2)/weight.sum(2)
-        rad = gaussian_filter(rad,(2.6/pitch,span/31),mode=("nearest","wrap"))
-        center += np.minimum(0,l)[:,:,None]*np.cross(x,y)
-        drop = np.linspace(1,0,rows)[:,None]
-        wet = q.get("wet",0)
-        # Cut straight from the fullest part down. Wet cloth clings in the hollows.
-        fill = np.maximum.accumulate(rad[::-1],axis=0)[::-1]
-        rad = np.maximum(rad,fill*(q.get("hang",.55)-.13*wet))
-        ease = (q.get("ease",1.05)*(1-.4*wet)+cloth(q).get("thickness",.14)+layer*.83)*scale
-        if neckline:
-            taper = around(l,knots[-1]-(top-shoulder)*.48,(top-shoulder)*.96)
-            rad += taper**2*(np.ptp(points[b.ring,0])*.53-rad)
-            center[:,:,1] += taper*(neck[1]-center[:,:,1])
-            ease *= 1-.8*(1-drop)**5
-        flare = q.get("flare",0)*scale*drop**2
-        if neckline:
-            ease += (1.65+layer*.75)*scale*around(waist-center[:,:,2],2,17)
-            flare *= around(waist-center[:,:,2],0,22)
-            # Carry the larger hip girth right through the skirt, clear of both thighs.
-            below = around(hip-center[:,:,2],-1,13)
-            rad += below*np.maximum(0,fill*1.09-rad)
-        out = np.sin(a)[:,None]*x-np.cos(a)[:,None]*y
-        p = center+(rad+ease+flare)[:,:,None]*out
-        if opening:
-            # Both fronts follow the same plumb line below the buttons.
-            offset = np.radians(q.get("side",0))
-            shift = np.sin(a-offset)*(r-rad-ease-flare)*np.maximum(0,1-np.minimum(u,1-u)*16)
-            p += shift[:,:,None]*(x*np.cos(offset)+y*np.sin(offset))
-        if not opening: p[:,-1] = p[:,0]
-        return p,a,drop
+        far,tape = measured(path,mask)
+        l = np.linspace(far-length,far,max(4,round(length/PITCH)+1))
+        center,x,y,reach = tape(l)
+        center = center+np.minimum(0,l)[:,None]*np.cross(x,y)
+        drop = np.linspace(1,0,len(l))
+        hang = q.get("hang",.55)-.13*q.get("wet",0)
+        reach = np.maximum(reach,hang*np.maximum.accumulate(reach[::-1],axis=0)[::-1])
+        ease = (q.get("ease",1.05)*(1-.4*q.get("wet",0))+cloth(q).get("thickness",.14)+layer*.6)*scale
+        reach = reach+(ease+q.get("flare",0)*scale*drop**1.3)[:,None]
+        girth = reach.mean(1)*2*np.pi
+        if "size" in q: girth = np.minimum(girth,q["size"])
+        columns = 2*round(max(6,girth.max())/(2*PITCH))+1
+        if len(l)*columns*48>=2**31: raise Problem("wear","Cloth exceeds a 2 GB buffer. Split at a seam or shorten length")
+        u = np.linspace(0,1,columns)
+        if opening: u = (u-.5)*(1-min(.9,opening/girth.min()))+.5
+        side = np.radians(q.get("side",0))
+        return ring(center,x,y,reach,u,side),girth,2*np.pi*u+side,drop
 
-    def make(q,p,a,drop,closed=True,stitch=(),bone=None):
-        # Leave slack along the grain at a joint, across it where a hem hangs free.
-        mat = cloth(q)
-        weft = np.linalg.norm(np.diff(p,axis=1),axis=2)
-        width = weft.sum(1)[:,None]
-        slack = q.get("folds",1)*(1-.7*mat.get("stretch",.08))
-        width *= 1+slack*(.019+.13*drop**2*min(1,q.get("flare",0)/10))
-        if "size" in q:
-            center = p.mean(1,keepdims=True)
-            p += (center-p)*np.clip(1-q["size"]/np.maximum(1e-8,width),0,.075)[:,:,None]
-            width = np.minimum(width,q["size"])
-        step = np.linalg.norm(np.diff(p,axis=0),axis=2)
-        # A free hem drops. Where it meets the shoe the same spare length piles up.
-        stop = around(p[0,:,2].mean(),scale*(shoes["shoe"]+1),-5*scale) if shoes["shoe"] else 0
-        extra = .022+.16*stop*drop**8+sum(.18*np.exp(-((drop-h)/.09)**2) for h in q.get("gathers",()))
-        flat = xyz(width*np.pad(weft.cumsum(1)/np.maximum(1e-8,weft.sum(1)[:,None]),((0,0),(1,0))),np.pad((step*(1+slack*extra[:-1])).cumsum(0),((1,0),(0,0))),0)[:,:,:2]
-        pin = .001+.09*(1-drop)**12+.11*stop*drop**28
-        if q.get("belt"): pin += .28*around(abs(p[:,:1,2]-waist),q["belt"]*.5,-3)
-        pin[-1] = .03 if "pins" in q else 1
-        if q.get("pleats",0)>0:
-            flat[:,:,0] += np.floor(np.linspace(0,q["pleats"],p.shape[1]))*width*.075/q["pleats"]
-        if not closed:
-            pin = np.broadcast_to(pin,p.shape[:2]).copy()
-            pin[:,[0,-1]] += .07
-        if q.get("buttons"):
-            pin = np.broadcast_to(pin,p.shape[:2]).copy()
-            pin[np.rint(np.linspace(.23,.79,q["buttons"])*(len(p)-1)).astype(int),:1] = 1
-            pin[:,-1] = pin[:,0]
-        cut_panel(p,flat,bone,q,a,pin,closed,stitch)
+    def sewn(p,girth=None):
+        """The lengths of the threads of a piece, along its rows and between them."""
+        weft,warp = (np.linalg.norm(np.diff(p,axis=k),axis=2) for k in (1,0))
+        if girth is not None: weft *= (girth/np.maximum(1e-6,weft.sum(1)))[:,None]
+        return weft,warp
+
+    def make(q,p,girth,a,drop,closed=True,bone=None,pin=0):
+        """A tube on its own, held at the top."""
+        weft,warp = sewn(p,girth)
+        weft = weft*(1+.6*bool(q.get("pleats",0)))
+        warp = warp*(1+sum(.18*np.exp(-((drop[1:]-h)/.09)**2) for h in q.get("gathers",())))[:,None]
+        pin = np.zeros(p.shape[:2])
+        if "pins" in q: pin[-1,np.rint(np.asarray(q["pins"])*(p.shape[1]-1)).astype(int)] = .3
+        else: pin[-4:] = .1
+        return cut_panel(p,weft,warp,bone,q,np.broadcast_to(a,p.shape[:2]),pin,closed)
 
     def surface(mask):
         pool = np.flatnonzero(mask)
         return pool,cKDTree(points[pool])
     trunk = bind = surface(core|leg)
-    seams = {}
-    throat,screen = np.searchsorted(ids,b.ring).tolist(),[]
-    for layer,q in enumerate(tops):
-        start = top+(q.get("top",140)-140)*scale
-        length = q["length"]*scale
-        gap = q.get("opening",0)
-        path = [[0,0,h] for h in np.linspace(min(hip-5*scale,start-1),start,6)]
-        p,a,drop = wrap(dict(q,hang=q.get("hang",.86)),path,core|(leg&(z>hip-8*scale)),length,layer,gap,q.get("top",140)>=135)
-        if q.get("top",140)>=135:
-            p[:,:,2] += scale*(1-drop)**12*(1.32*np.sin(a)**2-q.get("neck",3)*np.maximum(0,np.cos(a))**2)
-            seams[id(q)] = p,size
-        make(q,p,a,drop,not gap)
-        c = q.get("color","color")
-        if gap and not layer:
-            path = np.linspace(-.14,1.14,5)[None,:,None]
-            patch(p[:,0:1]*(1-path)+p[:,-1:]*path+[0,.22,0],c if gap<2 else "#e8dfcf",None)
-        if j<3:
-            if collar:=q.get("collar"):
-                out = xyz(np.sin(a),-np.cos(a),0)
-                front = np.maximum(0,np.cos(a))**9
-                lip = p[-1]+xyz(0,0,scale*collar*(.86-.36*front))
-                tip = lip+out*scale*collar*.57+xyz(np.sign(np.sin(a))*front*2,0,-scale*collar*(1+.51*front))
-                patch(np.stack((p[-1],lip,lip+.35*out,tip,tip-.13*out)),c,None,shade=.95)
-                cord(tip,.067,c,None)
-            if belt:=q.get("belt"):
-                h = waist+np.linspace(-belt*.5,belt*.5,4)
-                y = np.interp(h,p[:,0,2],np.arange(len(p)))
-                i = np.minimum(y.astype(int),len(p)-2)
-                band = p[i]+(p[i+1]-p[i])*(y-i)[:,None,None]
-                patch(band*[1.024,1.04,1],q.get("buttonsColor","#533428"),None,-6)
-            for i in np.linspace(.23,.79,q.get("buttons",0)):
-                r = np.array([.72,.65,.02])[:,None]
-                angle = np.linspace(0,np.pi*2,9)
-                patch(p[round(i*(len(p)-1)),0]+xyz(.36+r*np.cos(angle),-.84+.19*r,r*np.sin(angle)),q.get("buttonsColor","#473533"),None,-6)
-            for i in range(q.get("pockets",0)):
-                cols = (1-2*(i%2))*np.arange(1+p.shape[1]//20,2+p.shape[1]//6)
-                pocket = p[abs(p[:,0,2]-waist-(9+belt*.5 if belt else 4)-16*(i//2))<7][:,cols]*[1.052,1.065,1]
-                if len(pocket)>1:
-                    patch(pocket[:,::1-2*(i%2)],c,None,shade=np.repeat(.86+cloth(q).get("wear",.22)*np.linspace(0,1,len(pocket))**8,len(cols)))
-                    cord(pocket[-1],.32,c,None)
-        panels[-1] = (*panels[-1][:-1],size)
+    def bodice(q,layer):
+        """Front and back, sewn at the shoulders, with sleeves set into the holes between them."""
+        ease = (q.get("ease",1.05)*(1-.3*q.get("wet",0))+.4+layer*.6)*scale
+        gap = q.get("opening",0)*scale
+        tip = [abs(at["upperarm_l"][0])*1.0+layer*.4*scale,shoulder]
+        low = shoulder-(11.5+.5*q.get("ease",1.05)+layer*.6)*scale
+        hem = top-q["length"]*scale
+        torso = core|(leg&(z>hip-20*scale))
+        far,tape = measured([[0,0,0],[0,0,low]],torso,True)
+        rows_ = np.linspace(hem,low,max(4,round((low-hem)/PITCH)+1))
+        center,x,y,reach = tape(rows_)
+        drop = np.linspace(1,0,len(rows_))
+        reach = np.maximum(reach,q.get("hang",.9)*np.maximum.accumulate(reach[::-1],axis=0)[::-1])
+        # What a skirt needs to clear the hips.
+        reach = reach+ease+(q.get("flare",0)*scale*np.clip((waist-rows_)/max(1,waist-hem),0,1)**1.3)[:,None]
+        if q.get("belt"): reach -= (ease-.4)*np.exp(-((rows_-waist)/(3*scale))**2)[:,None]
+        girth = reach.mean(1)*2*np.pi
+        if "size" in q: girth *= q["size"]/girth[-1]
+        half = round(girth.max()/(2*PITCH))
+        columns = 2*half+1
+        u = np.linspace(0,1,columns)
+        u = (u-.5)*(1-min(.9,gap/girth.min()))+.5
+        p = ring(center,x,y,reach,u)
+        weft,warp = sewn(p,girth-gap)
+        tube_ = size+np.arange(p.size//3).reshape(p.shape[:2])
+        # The holes for the arms start a hand's breadth wide.
+        edge = p[-1]
+        wide = .87*tip[0]
+        f = max(6,int(np.argmax(edge[:,0]>wide)))
+        k = max(f+8,int(half-np.argmax(edge[:half][::-1][:,0]>wide)))
+        buttoned = gap<2.5*scale
+        seams = [(tube_[:,0],LEFT,tube_[:,-1],RIGHT)] if buttoned else []
+        pin = np.zeros(p.shape[:2])
+        cut_panel(p,weft,warp,None,dict(q,_hems=(0,)),2*np.pi*np.broadcast_to(u,p.shape[:2]),pin,False,seams)
+        # The line of the neck and that of the shoulders.
+        cloud = points[core|arms]
+        def ridge(x):
+            high = cloud[:,2]-((abs(cloud[:,0])-x[:,None])**2)/(5*scale)
+            i = high.argmax(1)
+            return high.max(1)+.5*scale,cloud[i,1]
+        def face(x,h,way):
+            d = (cloud[:,0]-x[...,None])**2+(cloud[:,2]-h[...,None])**2
+            return way*((way*cloud[:,1]-d/(7*scale)).max(-1)+ease*.8)
+        round_ = np.ptp(points[b.ring,0])*.5+(.9+layer*.5+.22*max(0,q.get("neck",3)-3))*scale
+        across = min(round((tip[0]-round_)/PITCH),f-3,(columns-2*k-3)//2)
+        up = max(8,round((shoulder+5*scale-low)/PITCH))
+        t = np.linspace(0,1,up+1)[:,None]
+        pieces = {}
+        def yoke(name,cols,way):
+            """From the armholes up to the shoulders and the neck. cols are the columns of the tube below."""
+            base = p[-1,cols]
+            n = len(cols)
+            both = name=="back"
+            neck_ = n-(1+both)*across
+            line = np.linspace(-1 if both else 0,1,neck_)
+            if name=="right": line = line[::-1]*-1
+            slope = np.linspace(0,1,across+1)[1:]
+            deep = q.get("neck",3)*scale if way<0 else .8*scale
+            xs = round_*np.sin(line*np.pi/2)
+            zs,ys = ridge(np.full(1,round_))
+            nz = zs[0]-(zs[0]-(top+1.3*scale-deep))*np.cos(line*np.pi/2)**1.5
+            ny = ys[0]+(neck[1]+way*round_-ys[0])*np.cos(line*np.pi/2)
+            sx = round_+slope*(tip[0]-round_)
+            sz,sy = ridge(sx)
+            right_ = np.stack((sx,sy,sz),1)
+            curve = np.stack((xs,ny,nz),1)
+            left = way if both else 0
+            if name=="left": curve = np.concatenate((curve,right_))
+            elif name=="right": curve = np.concatenate(((right_*[-1,1,1])[::-1],curve))
+            else: curve = np.concatenate((right_[::-1],curve[::-1],right_*[-1,1,1]))
+            g = base+(curve-base)*t[:,:,None]
+            # Cut in a little between chest and shoulder, where the arm needs room.
+            out = np.clip((abs(base[:,0])/wide-.55)/.45,0,1)**2
+            g[:,:,0] -= np.sign(g[:,:,0])*out*1.7*scale*np.sin(np.pi*t)**1
+            lie_ = face(g[:,:,0],g[:,:,2],way)
+            g[:,:,1] += (way*np.maximum(way*lie_,way*g[:,:,1])-g[:,:,1])*(1-t**6)*np.minimum(1,8*t)
+            grid = size+np.arange(g.size//3).reshape(g.shape[:2])
+            wf,wp = sewn(g)
+            join = [(tube_[-1,cols],UP,grid[0],DOWN)]
+            if name=="right":
+                g0 = pieces["left"][0]
+                if buttoned: join.append((g0[:,0],LEFT,grid[:,-1],RIGHT))
+            if both:
+                m = across+1
+                join += [(grid[-1,:m],UP,pieces["left"][0][-1,::-1][:m],UP),(grid[-1,-m:],UP,pieces["right"][0][-1,:m][::-1],UP)]
+            pieces[name] = grid,g
+            cut_panel(g,wf,wp,None,dict(q,_hems=(),seams=0,opening=0),np.broadcast_to(np.where(way<0,0,np.pi),g.shape[:2]),np.zeros(g.shape[:2]),False,join)
+        c = np.arange(columns)
+        yoke("left",c[:f+1],-1)
+        yoke("right",c[-f-1:],-1)
+        yoke("back",c[k:columns-k],1)
+        if q.get("sleeve",56)>0:
+            for d,suffix in sides:
+                if ("left_" if d>0 else "right_")+"arm" in w.get("missing",[]) or "upperarm"+suffix in b.who.get("missing",[]): continue
+                (fg,fp),(bg,bp) = pieces["left" if d>0 else "right"],pieces["back"]
+                # Around the hole from under the arm: forward, up the front, over the shoulder and down the back.
+                under_ = np.arange(f,k+1) if d>0 else columns-1-np.arange(f,k+1)
+                mid = len(under_)//2
+                ways = [(tube_[-1,under_[1:mid+1]][::-1],UP,p[-1,under_[1:mid+1]][::-1]),
+                        (fg[:,-1 if d>0 else 0],RIGHT if d>0 else LEFT,fp[:,-1 if d>0 else 0]),
+                        (bg[::-1,0 if d>0 else -1][1:],LEFT if d>0 else RIGHT,bp[::-1,0 if d>0 else -1][1:]),
+                        (tube_[-1,under_[mid:-1]][::-1],UP,p[-1,under_[mid:-1]][::-1])]
+                hole = np.concatenate([w_[2] for w_ in ways])
+                sleeve_in(q,d,suffix,layer,ways,hole)
+        front_ = np.concatenate((p[:,0],pieces["left"][1][1:,0]))
+        return front_,p,2*np.pi*u
 
+    def sleeve_in(q,d,suffix,layer,ways,hole):
+        bind_ = surface(arms&(d*points[:,0]>0))
+        nonlocal bind
+        keep_,bind = bind,bind_
+        path = [at[k_+suffix] for k_ in ("hand","lowerarm","upperarm")]
+        far,tape = measured(path,arms&(points[:,0]*d>0))
+        arm = np.linalg.norm(np.diff(path,axis=0),axis=1)
+        axis = norm(np.array(path[2])-path[1])
+        ends = arm[0]+(hole-path[1])@axis
+        cuff = far*(1-q.get("sleeve",56)/56)
+        long = q.get("sleeve",56)>45
+        dense = np.linspace(cuff,ends.max()+1,120)
+        center,x,y,reach = tape(np.minimum(dense,far-4*scale))
+        center += (np.maximum(0,dense-far+4*scale)[:,None]+np.minimum(0,dense)[:,None])*np.cross(x,y)
+        body_ = reach.mean(1)*2*np.pi
+        biceps = body_[np.argmin(abs(dense-(far-11*scale)))]+2*np.pi*(q.get("ease",1.05)*.75+.3+layer*.5)*scale
+        cut = biceps*np.interp(dense,[0,arm[0],far-10*scale],[.66,.84,1])
+        cut = np.maximum(cut,body_+(4 if cloth(q).get("stretch",0)<.4 else 2)*scale)
+        if long: cut = np.where(dense<cuff+5*scale,np.maximum(body_+3*scale,.6*biceps),cut)
+        n = len(hole)
+        u = np.linspace(0,1,n)
+        table = ring(center,x,y,reach+((cut-body_)/(2*np.pi))[:,None],u,-np.pi/2,d)
+        m = max(4,round((ends.max()-cuff)/PITCH)+1)
+        s_ = np.linspace(0,1,m)
+        # Rows are square to the arm at the cuff and follow the hole at the top.
+        elbow = min(max(cuff+1,arm[0]),ends.min()-2)
+        up_ = np.clip((elbow-cuff)/(np.median(ends)-cuff),.05,.9)
+        h = np.where(s_[:,None]<up_,cuff+(elbow-cuff)*s_[:,None]/up_,elbow+(ends-elbow)*(s_[:,None]-up_)/(1-up_))
+        g = np.stack([np.stack([np.interp(h[:,i],dense,table[:,i,c_]) for c_ in range(3)],1) for i in range(n)],1)
+        last = np.clip((s_-up_)/(1-up_),0,1)[:,None,None]**4
+        g += last*(hole-g[-1])
+        weft,warp = sewn(g)
+        wide_ = np.interp(h.mean(1),dense,cut)
+        to = np.clip((s_-.6*1)/.4,0,1)**2
+        weft *= ((1-to)*wide_/weft.sum(1)+to)[:,None]
+        # An arm needs length to bend.
+        warp *= 1+.05*long*(s_[1:]<up_)[:,None]
+        grid = size+np.arange(g.size//3).reshape(m,n)
+        join = [(grid[:,0],LEFT,grid[:,-1],RIGHT)]
+        start_ = 0
+        for ids_,side_,line_ in ways:
+            join.append((grid[-1,start_:start_+len(ids_)],UP,ids_,side_))
+            start_ += len(ids_)
+        cut_panel(g,weft,warp,None,dict(q,_hems=(0,),opening=0),np.pi*(2*u-.5)[None]*np.ones((m,1)),np.zeros((m,n)),False,join)
+        bind = keep_
+
+    def trimmings(q,front,p,a,c,layer): pass
+
+    throat,screen = np.searchsorted(ids,b.ring).tolist(),[]
+    import os
+    if os.getenv('ONLY'): tops = []
+    for layer,q in enumerate(tops):
+        gap = q.get("opening",0)
+        first = len(panels)
+        start = size
+        if q.get("top",140)<135:
+            begin = top+(q["top"]-140)*scale
+            p,girth,a,drop = wrap(dict(q,hang=q.get("hang",.86)),[[0,0,h] for h in np.linspace(min(hip-5*scale,begin-1),begin,6)],core|(leg&(z>hip-8*scale)),q["length"]*scale,layer,gap)
+            make(q,p,girth,a,drop,not gap)
+            front = p[:,0]
+        else: front,p,a = bodice(q,layer)
+        c = q.get("color","color")
+        trimmings(q,front,p,a,c,layer)
+        panels[-1] = (*panels[-1][:-1],size)
+    legs = [(d,k) for d,k in sides if ("left_" if d>0 else "right_")+"leg" not in w.get("missing",[]) and "thigh"+k not in b.who.get("missing",[])]
+    for layer,q in enumerate(pants):
+        # Cut each half in one piece from the inseam round the outside. Below the fork its two edges meet each other, above
+        # it those of the other half.
+        fork = z[(abs(points[:,0])<2.5*scale)&(core|leg)].min()-1.6*scale
+        ease = q.get("ease",1.05)*scale+layer*.5
+        top_ = waist-4.5*scale
+        _,trunk_ = measured([[0,0,0],[0,0,top_]],core|leg,True)
+        halves = []
+        for d,suffix in legs:
+            bind = surface((leg|core)&(d*points[:,0]>=-.1))
+            ankle,knee,thigh = [at[k+suffix] for k in ("foot","calf","thigh")]
+            path = np.array([ankle,knee,[knee[0]+(thigh-knee)[0]*(fork-knee[2])/(thigh-knee)[2],thigh[1],fork]])
+            hem = waist-(waist-ankle[2])*q["legs"]/85
+            _,limb = measured(path,leg&(points[:,0]*d>0),True)
+            def length(z): return np.interp(z,path[:,2],np.r_[0,np.linalg.norm(np.diff(path,axis=0),axis=1).cumsum()])
+            low = max(hem,ankle[2]+2.5*scale)
+            n = max(4,round((fork-hem)/.7)+1)
+            # A leg longer than the way to the shoe starts pushed together below the knee.
+            drop = np.linspace(hem,fork,n)
+            place_ = np.where(drop<knee[2],np.interp(drop,[hem,min(knee[2],fork)],[low,min(knee[2],fork)]),drop) if hem<knee[2] else drop
+            found = list(limb(length(place_)))
+            if shoes["shoe"] and not shoes.get("opening"):
+                # Over a shoe or the shaft of a boot, not through it.
+                foot = points[(points[:,0]*d>0)&(z<ankle[2]+1.4*scale),0]
+                shaft = (.5*np.ptp(foot)+.6)*(.86+.67*around(place_,14,8))+1.2
+                found[3] = np.where((place_<shoes["shoe"]*scale+1)[:,None],np.maximum(found[3],shaft[:,None]),found[3])
+            around_ = found[3].mean(1)*2*np.pi
+            wide = around_[-1]+2*np.pi*ease
+            if "size" in q: wide = max(q["size"]*.6,around_[-1]+1)
+            cut = np.interp(drop,[ankle[2],knee[2],fork-12*scale,fork],[.64*wide,.7*wide,.88*wide,wide])+2*np.pi*q.get("flare",0)*scale*np.clip((fork-drop)/max(1,fork-hem),0,1)**2
+            cut = np.maximum(cut,around_+(2 if cloth(q).get("stretch",0)<.4 else 0))
+            columns = 2*round(cut.max()/1.4)+1
+            u = np.linspace(0,1,columns)
+            lower = ring(*found[:3],found[3]+((cut-around_)/(2*np.pi))[:,None],u,-np.pi/2,d)
+            lower[:,:,0] = d*np.maximum(d*lower[:,:,0],.0)
+            rise = np.linspace(fork,top_,max(4,round((top_-fork)/.7)+1))[1:]
+            c,x,y,reach = trunk_(rise)
+            upper = ring(c,x,y,reach+np.interp(rise,[hip,top_],[.8*ease,.25])[:,None],u*.5,0,d)
+            upper[:,[0,-1],0] = 0
+            turn = np.sin(np.pi/2*np.clip((rise-fork)/(9*scale),0,1))[:,None,None]
+            flatly = lower[-1:]+(upper-lower[-1:])*turn
+            flatly[:,:,2] = rise[:,None]
+            p = np.concatenate((lower,flatly))
+            weft,warp = (np.linalg.norm(np.diff(p,axis=k),axis=2) for k in (1,0))
+            warp[:n-1] = np.maximum(warp[:n-1],((fork-hem)/(n-1)))
+            weft[:n] *= (cut/np.maximum(1e-6,weft[:n].sum(1)))[:,None]
+            # Room to sit in, at the back.
+            warp[n-1:] *= 1+.07*np.sin(np.pi*np.linspace(-.35,1.35,columns).clip(0,1))**2*(u>.4)
+            pin = np.zeros(p.shape[:2])
+            pin[-6:] = .05
+            seams_ = [(slice(None,n),slice(n-1,None))]
+            grid = size+np.arange(p.shape[0]*p.shape[1]).reshape(p.shape[:2])
+            sewn_ = [(grid[:n,0],LEFT,grid[:n,-1],RIGHT)]
+            halves.append((grid,n))
+            if len(halves)==2: sewn_ += [(halves[0][0][n-1:,k],side_,grid[n-1:,k],side_) for k,side_ in ((0,LEFT),(-1,RIGHT))]
+            cut_panel(p,weft,warp,None,q,np.pi*(2*u-.5)[None]*np.ones((len(p),1)),pin,False,sewn_)
     for d,suffix in sides:
         side = "left_" if d>0 else "right_"
         bind = surface(arms&(d*points[:,0]>0))
-        if side+"arm" not in w.get("missing",[]) and "upperarm"+suffix not in b.who.get("missing",[]):
-            path = [at[k+suffix] for k in ("hand","lowerarm","upperarm")]
-            for layer,q in enumerate(q for q in tops if id(q) in seams and q.get("sleeve",56)>0):
-                bodice,offset = seams[id(q)]
-                length = np.linalg.norm(np.diff(path,axis=0),axis=1).sum()*q.get("sleeve",56)/56
-                p,a,drop = wrap(dict(q,flare=0,ease=q.get("ease",1)*.58+.27),path,arms&(points[:,0]*d>0),length,layer)
-                along = d*np.sin(a)
-                y = np.interp(shoulder+scale*(6*along-4.2),bodice[:,:,2].max(1),np.arange(len(bodice)))
-                mid = np.argmax(d*bodice[:,:,0],axis=1)
-                col = np.clip(np.interp(y,np.arange(len(mid)),mid)-d*(bodice.shape[1]-1)*.081*np.cos(a),0,bodice.shape[1]-1)
-                seam = sample(bodice,offset,y,col)
-                edge = (bodice.reshape(-1,3)[seam[0]-offset]*seam[1][:,:,None]).sum(1)
-                u = around(drop*length,min(6*scale,.26*length),-min(12*scale,.52*length))
-                p += (u*u*(3-2*u))[:,:,None]*(edge-p[-1])
-                make(dict(q,flare=0,belt=0,buttons=0,size=q.get("size",np.inf)*.38),p,a,drop,stitch=[(np.arange(len(a))+(len(p)-1)*len(a),*seam)])
         if side+"leg" in w.get("missing",[]) or "thigh"+suffix in b.who.get("missing",[]): continue
         bind = surface((leg|core)&(d*points[:,0]>=0))
-        ankle,knee,thigh = [at[k+suffix] for k in ("foot","calf","thigh")]
-        path = [ankle,knee,thigh,[thigh[0],thigh[1],waist]]
-        for layer,q in enumerate(pants):
-            length = np.linalg.norm(np.diff(path,axis=0),axis=1).sum()*q["legs"]/85
-            # The part inside the shoe is hidden. Keep a turn-under at the rim.
-            length = min(length,max(scale,waist-max(ankle[2],(shoes["shoe"]-2)*scale)))
-            p,a,drop = wrap(q,path,leg&(points[:,0]*d>0),length,layer)
-            # Close the inseams at the fork and carry the outside threads up to the waistband.
-            seat = around(p[:,:1,2],hip-3*scale,14*scale)
-            outside = np.clip(((a*d+np.pi/2)%(2*np.pi)-np.pi)*.72,-np.pi/2,np.pi/2)
-            pelvis = points[(abs(z-hip)<10*scale)&(core|leg)]
-            lo,hi = pelvis.min(0),pelvis.max(0)
-            p[:,:,0] += seat*(d*(hi[0]+.25*scale)*np.cos(outside)-p[:,:,0])
-            p[:,:,1] += seat*((lo[1]+hi[1])*.5+((hi[1]-lo[1])*.5)*np.sin(outside)-p[:,:,1])
-            p[:,:,2] -= seat*4.6*scale
-            stitch = []
-            if id(q) in seams:
-                other,offset = seams[id(q)]
-                y,x = np.where((seat>.95)&(abs(p[:,:,0])<.1))
-                stitch = [(y*len(a)+x,*sample(other,offset,y*(len(other)-1)/(len(p)-1),(1-x/(len(a)-1))*(other.shape[1]-1)))]
-            seams[id(q)] = p,size
-            make(dict(q,size=q.get("size",np.inf)*.54),p,a,drop,stitch=stitch)
+        ankle,knee = at["foot"+suffix],at["calf"+suffix]
         shoe = anchors["foot"+suffix][0]
         foot = points[(points[:,0]*d>0)&(z<ankle[2]+1.4*scale)]
         low,high = foot.min(0),foot.max(0)
         height = shoes["shoe"]
         sole,heel = shoes.get("sole",1.65 if height else 0),shoes.get("heel",.85 if height else 0)
         dye,rubber = shoes.get("color","#413234"),shoes.get("rubber","#292329")
-        a = np.linspace(0,2*np.pi,max(5,count//2)+1)[None]
-        u = np.linspace(0,1,(19,13,8,4)[j])[:,None]
+        a = np.linspace(0,2*np.pi,55)[None]
+        u = np.linspace(0,1,19)[:,None]
         y = high[1]+1-u*(np.ptp(foot[:,1])+2.8)
         x = (low[0]+high[0])*.5
         r = (.5*np.ptp(foot[:,0])+.6)*np.maximum(.002,1-(2*u-1)**6)**.5*(.86+.15*u)
@@ -622,6 +739,11 @@ def sample(p,offset,y,x):
     u,v = y-i,x-j
     return ((offset+i*w+j).reshape(-1,1)+[0,1,w,w+1],
             np.stack(((1-u)*(1-v),(1-u)*v,u*(1-v),u*v),-1).reshape(-1,4))
+
+
+PITCH = .7                                   # cm from thread to thread, which carries a fold two fingers wide
+TURN = np.linspace(0,2*np.pi,97)[:-1]
+LEFT,RIGHT,DOWN,UP = range(4)                # the sides of a grid of cloth
 
 
 def around(z,h,d): return np.clip(.5+(z-h)/d,0,1)

@@ -30,7 +30,7 @@ def panel(on,rows,**q): return dict(on=on,rows=rows,**q)
 
 
 # Thread pitch in mm, thickness in cm, mass per area relative to linen.
-CLOTH = {name:dict(weave=u,thickness=t,weight=w,stiff=b,stretch=e,friction=.48,shine=g,rib=r,wear=a) for name,u,t,w,b,e,g,r,a in (
+CLOTH = {name:dict(weave=u,thickness=t,weight=w,stiff=b,stretch=e,friction=.3,shine=g,rib=r,wear=a) for name,u,t,w,b,e,g,r,a in (
     ("linen",1.1,.10,1,.23,.06,.09,.08,.16), ("cotton",1.3,.14,1.1,.19,.17,.06,.12,.25),
     ("denim",1.5,.23,1.9,.53,.06,.13,.32,.82), ("knit",3.8,.39,1.4,.12,.61,.05,.85,.31),
     ("wool",2.5,.48,1.7,.48,.19,.04,.23,.19), ("silk",.64,.05,.48,.09,.08,.67,.05,.06),
@@ -39,7 +39,7 @@ CLOTH = {name:dict(weave=u,thickness=t,weight=w,stiff=b,stretch=e,friction=.48,s
 PATTERN = dict(
     cape=dict(span=42,length=98,flare=19,made="wool",color="#932632"),
     mantle=dict(panels=[dict(path=[[-16,8,136],[0,16,137],[16,8,136]],fall=[0,.11,-1],outline=[[0,0,36],[87,-21,57]])],made="wool",color="accent"),
-    jeans=dict(legs=85,pockets=2,color="trousers",made="denim"),
+    jeans=dict(legs=89,ease=.7,pockets=2,color="trousers",made="denim"),
     shorts=dict(legs=22,color="trousers",made="linen"),
     tee=dict(length=52,sleeve=18,neck=4,made="cotton"), tank=dict(length=51,neck=10,sleeve=0),
     shirt=dict(length=56,opening=.45,collar=3,buttons=7,made="linen"),
