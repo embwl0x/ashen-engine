@@ -13,7 +13,7 @@ _MAC = Path(__file__).resolve().parents[3] / "mac" / "studio" / "direct.py"
 _spec = importlib.util.spec_from_file_location("studio.metal_direct", _MAC)
 _metal = importlib.util.module_from_spec(_spec)
 _spec.loader.exec_module(_metal)
-Stage, primitive = _metal.Stage, _metal.primitive
+Stage, primitive, Placed = _metal.Stage, _metal.primitive, _metal.Placed
 
 CORE = Path(__file__).resolve().parents[2] / "core.glsl"
 HOOKS = ("COMMON", "SKY", "MOVE", "MATERIAL", "SURFACE", "POST")

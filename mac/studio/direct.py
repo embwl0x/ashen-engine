@@ -1,4 +1,5 @@
 """Small, trusted Python shot interface. Only the local CLI loads scripts."""
+import ast
 from contextlib import redirect_stdout
 from functools import cached_property, lru_cache
 from pathlib import Path
@@ -66,7 +67,8 @@ class Stage:
 
     def camera(self, eye, target=(0, 0, 0), fov=45, near=.08, far=250, *, focus=None, roll=0):
         """`focus` keeps something sharp while the rest falls soft: what s.add, s.bring or s.person returned, a name
-        such as "hero" or "hero.left_hand", a point, or metres. False keeps everything sharp.
+        such as "hero" or "hero.left_hand", a point, or metres. A name also tells inspect who matters.
+        False keeps everything sharp.
         `roll` leans the camera in degrees, to the right above zero, as in a right turn."""
         if focus is False: focus = None
         self.sharp = focus if isinstance(focus, str) else None
@@ -101,12 +103,14 @@ class Stage:
             joints = getattr(one, "joints", None) or {}
             if one is not None and (not detail or part(joints, detail)):
                 view = self.view
+                self.scene.focused_on = self.sharp
                 return self.camera(view.eye, view.target, view.fov, view.near, view.far, roll=getattr(view, "roll", 0), focus=point(joints, detail) if detail else one)
             near = (name, joints, detail) if one is not None else near
         raise Problem("s.camera.focus", lacks(*near) if near else f"Nothing here is called {self.sharp}. Give what it looks at a name, as in s.person(name=\"hero\"). There is "+", ".join(dict.fromkeys(k.split(".")[0] for k in self.meshes)))
 
     def orbit(self, radius, azimuth, elevation=15, target=(0, 0, 0), fov=45):
-        self.view = Camera.orbit(target, radius, azimuth, elevation, fov)
+        """Set a fresh camera around the target, with everything sharp."""
+        self.camera(Camera.orbit(target, radius, azimuth, elevation, fov).eye, target, fov)
 
     def light(self, direction=Sun.direction, power=2, color=Sun.color,
               ambient=.39, fog=.009, horizon=Scene.horizon, zenith=Scene.zenith,
@@ -144,6 +148,7 @@ class Stage:
             *, name=None, tag=0, emission=0, roughness=.55, metallic=0, grain=0,
             reflection=0, shadow=True, seed=0, count=None, tube=.035,
             transmission=0, thickness=0, brush=0, splashes=None, traced=True, light=False):
+        """Give a thing a name to keep it in focus. When something replaces it, give that a different name."""
         key = name or f"item{len(self.meshes)}"
         if key in self.meshes:
             raise ValueError(f"Duplicate object name {key}")
@@ -360,11 +365,15 @@ class Script:
                 sys.path.append(str(file.parent))       # a shot can import what lies beside it
         ran(file, self.text)
         module = {"__file__": filename, "__name__": "__shot__"}
+        tree = ast.parse(self.text, filename)
         with redirect_stdout(sys.stderr):
-            exec(compile(self.text, filename, "exec"), module)
+            exec(compile(tree, filename, "exec"), module)
         self.build = module.get("build")
-        self.places = b".place(" in self.text           # a place wants more samples for its soft edges
-        self.soft = self.has_focus = bool(re.search(rb"\bfocus\s*=(?!=|\s*(False|None)\b)", self.text))      # and so does an open lens
+        # Only calls need extra samples for soft edges. A comment can say how to open the lens.
+        calls = [n for n in ast.walk(tree) if isinstance(n, ast.Call)]
+        self.places = any(getattr(c.func, "attr", None) == "place" for c in calls)
+        self.soft = self.has_focus = any(k.arg == "focus" and not (isinstance(k.value, ast.Constant) and k.value.value in (None, False))
+                                         for c in calls for k in c.keywords)
         self.score = module.get("score")
         self.soundtrack = module.get("SOUNDTRACK")
         if sound:

@@ -56,6 +56,9 @@ def cast(poses):
     if any(list(one) != list(lists[0]) for one in lists):
         if len({sum(isinstance(k, int) for k in one) for one in lists}) > 1:
             return poses                                                    # nobody can tell which one is new
+        for before, after in zip(lists, lists[1:]):
+            if before.keys()-after.keys() and after.keys()-before.keys():
+                raise ValueError("named objects replace one another")         # holding both would draw them on top of each other
         order = list(lists[0])
         for one in lists[1:]:
             at = 0
@@ -136,14 +139,14 @@ def bend(opening, middle, closing, u, height):
                 or (np.linalg.norm(wrong[:, 3], axis=1)*pixels > 1).any()):
             return "a lamp moves or flashes"
     for k, (x, y, z) in enumerate(zip(a.objects, m.objects, b.objects)):
+        if not hasattr(x, "records") == hasattr(y, "records") == hasattr(z, "records"):
+            return f"{called(y, k)} changes its kind"
         if hasattr(y, "records"):
-            if not getattr(x, "count", 1) == y.count == getattr(z, "count", 1):
+            if not x.count == y.count == z.count:
                 return f"{called(y, k)} comes and goes. Give its copies ids"
             move = off(x.records[:, :12], y.records[:, :12], z.records[:, :12]).reshape(-1, 3, 4)
             size, place = reach(y.mesh.positions), y.records[:, 3:12:4]
         else:
-            if hasattr(x, "records") or hasattr(z, "records"):
-                return f"{called(y, k)} changes its kind"
             move = np.column_stack((off(x.transform, y.transform, z.transform),
                                     off(x.position, y.position, z.position)))[None]
             size, place = reach(y.mesh.positions) if np.abs(move[0, :, :3]).max() > 1e-9 else 0, np.asarray(y.position)[None]
@@ -158,7 +161,7 @@ def bend(opening, middle, closing, u, height):
             p, q, r = (o.mesh.positions for o in (x, y, z))
             if not p.shape == q.shape == r.shape:
                 return f"{called(y, k)} changes its mesh"
-            gap = gap+reach(off(p, q, r))*np.abs(y.transform).max()
+            gap = gap+reach(off(p, q, r) @ y.transform.T)
         away = np.maximum(np.linalg.norm(place-eye, axis=1)-size, cm.near)
         # A pixel, and for what draws a long streak across the picture a small part of its length.
         turned = (z.records[:, :12]-x.records[:, :12]).reshape(-1, 3, 4)[:, :, :3] if hasattr(y, "records") else np.subtract(z.transform, x.transform)[None]
@@ -264,8 +267,9 @@ class Drawing:
         # Motion a line cannot follow takes a pose per sample, as does a changing cast.
         if total>8 and interval and not self.draft and hasattr(renderer,"sweep"):
             near, far = max(lo,t-interval/2), min(hi,t+interval/2)
-            ends = cast([pose_at(near), pose_at(near+.4*(far-near)), pose_at(far)])
+            poses = [pose_at(near), pose_at(near+.4*(far-near)), pose_at(far)]
             try:
+                ends = cast(poses)
                 if why := bend(*ends, .4, h):
                     raise ValueError(why)
                 frame = renderer.sweep(ends[0], ends[2], t)

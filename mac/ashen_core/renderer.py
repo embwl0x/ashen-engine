@@ -300,15 +300,25 @@ class _Sun:
         return base, levels, within
 
 
-def _seen(swarm, view, plane):
-    """Which copies can touch the frame, directly or in the water below them."""
+def _sides(swarm, view, plane):
+    """Which sides of the frame each copy clears, directly and in the water below it."""
     p, reach = swarm.records[:, 3:12:4], swarm.reach
     sides = np.array([view[3]+s*view[k] for k in (0, 1) for s in (1, -1)]+[view[3]+view[2]])
     sides = (sides/np.linalg.norm(sides[:, :3], axis=1, keepdims=True)).astype("f4")
-    inside = lambda q: ((q @ sides[:, :3].T + sides[:, 3]) > -1.05*reach[:, None]).all(axis=1)
-    keep = inside(p)
+    inside = lambda q: (q @ sides[:, :3].T + sides[:, 3]) > -1.05*reach[:, None]
+    yield inside(p)
     if plane is not None:                              # only what stands above the water shows in it
-        keep |= inside(p*np.float32([1, 1, -1])+np.float32([0, 0, 2*plane])) & (p[:, 2]+reach > plane)
+        yield np.column_stack((inside(p*np.float32([1, 1, -1])+np.float32([0, 0, 2*plane])), p[:, 2]+reach > plane))
+
+
+def _seen(swarm, view, plane, closing=None):
+    # A streak can start off one side and end off the other. Cull only beyond the same edge at both ends.
+    sides = _sides(swarm, view, plane)
+    if closing:
+        sides = (a | b for a, b in zip(sides, _sides(*closing, plane)))
+    keep = next(sides).all(axis=1)
+    if plane is not None:
+        keep |= next(sides).all(axis=1)
     return keep
 
 
@@ -677,7 +687,7 @@ class Renderer:
             if getattr(getattr(x.mesh, "rest", x.mesh), "paint", None) is not getattr(getattr(y.mesh, "rest", y.mesh), "paint", None):
                 raise ValueError("Pictures may not change during a swept exposure")
             if self._stays and hasattr(x, "records") and not x.casts_shadow:
-                starts[i], ends[i] = self._cut(_seen(x, views[0], plane) | _seen(y, views[1], plane), x, y)
+                starts[i], ends[i] = self._cut(_seen(x, views[0], plane, (y, views[1])), x, y)
         first, last = copy(first), copy(last)
         first.objects, last.objects = starts, ends
         head, tail = self._place(first, shadows), self._place(last, False)

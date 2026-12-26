@@ -284,7 +284,7 @@ class Shot:
                          made.moving and data["objects"][k].get("clip") != "none" for k,made in self.models.items())
         moving = moving or any(made.moving and data["objects"][k].get("life",1) for k,made in self.places.items())
         moving = moving or any(made.bones for made in self.sculptures.values()) and (any(data.get("light",{}).get("wind",())) or "light.wind" in data.get("tracks",{}))
-        self.static = (not self.drops and not moving and all(item["shape"] not in ("person","figure","sparks",*dynamics.SHAPES) and not str(item.get("picture","")).lower().endswith(MOVIES)
+        self.static = (not self.drops and not moving and all(item["shape"] not in ("person","figure","sparks",*dynamics.SHAPES[1:]) and not str(item.get("picture","")).lower().endswith(MOVIES)
                        for item in data["objects"].values()) and not any(
                        key.startswith(("objects.","groups.","materials.","light.direction","lamps.")) for key in data.get("tracks",{})))
         self.has_focus = (any(view.get("focus") for view in [data["camera"],*data.get("views",{}).values()])
@@ -526,6 +526,7 @@ class Shot:
 
     def focused(self, scene, camera, word, time):
         if word:
+            scene.focused_on = word
             scene.focus_m, scene.aperture_mm = sharp(self,scene,camera,word,time)
         return scene, camera
 
@@ -651,11 +652,16 @@ def reframe(shot, subject, time, occupancy, aspect):
     eye = centre + distance * direction(np.subtract(camera.eye, camera.target), "camera.eye")
     if np.abs(eye).max() > 10000:
         raise Problem("subject", "Reduce subject scale or increase camera FOV. The camera would stand more than 10 km out")
+    view = shot.interval(time)[0]
+    now = pose(shot.data, time)
+    lens = now["camera"] if view == "camera" else now["views"][view]
     data = deepcopy(shot.written)
     data.pop("cuts",None)
     data.pop("views",None)
     data["tracks"] = {k:v for k,v in data.get("tracks",{}).items() if not k.startswith(("views.","camera."))}
-    data["camera"] = dict(eye=eye.round(6).tolist(), target=centre.round(6).tolist(), fov=camera.fov, **({"roll": camera.roll} if camera.roll else {}))
+    data["camera"] = dict(lens, eye=eye.round(6).tolist(), target=centre.round(6).tolist(), fov=lens.get("fov",45))
+    if lens.get("focus") and not isinstance(lens["focus"], str):
+        del data["camera"]["focus"]                         # metres from the old eye no longer reach the subject
     return data
 
 
