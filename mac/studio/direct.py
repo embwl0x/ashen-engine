@@ -294,8 +294,8 @@ class Stage:
         return getattr(self.scene,"season",season("summer"))
 
     def ground(self, kind="forest floor", *, on=None, detail=None, size=120, seed=None, name="floor"):
-        """Lay ground on a named solid or a new floor. Describe meadow to copy its row. Layers go from below up.
-        Each takes made, relief in metres and pieces such as {"plant":"fern","density":2} per square metre.
+        """Lay ground on a named solid or a new floor. Describe shore to copy its row. Layers go from below up.
+        Each takes made, relief and pieces like {"plant":"fern","density":2,"shore":[0.1,0.6]}. Density is per square metre. Shore is metres above s.water().
         A path with points in XY and width in metres wears a trail. Raise detail for finer relief and more distant pieces."""
         from .grow import row,GROUNDS
         spec = row(kind,GROUNDS)
@@ -308,7 +308,7 @@ class Stage:
     def cover(self, thing, *, on, count=500, slope=(0,60), height=(-1e9,1e9), clumps=.25, near=(), away=(),
               size=(.8,1.25), seed=0, lean=0):
         """Scatter a placed thing, group of parts or named object on a named surface. Count tries that many sites.
-        Plants mix eight forms. Grass fills a field, firs favour gullies and shrink high on a mountain.
+        Plants mix eight forms. Trees favour gullies and thin out high on a mountain. Set shelter=False in the row to stop this.
         Slope is degrees from level, height world Z metres, size a scale range. Lean 0 stands upright, 1 follows
         the slope. Clumps 0 to 1 leaves larger clearings. Near and away take names or a dict of names to metres."""
         from .schema import COVER,validate
