@@ -617,6 +617,8 @@ def answer(text, *, backend=None):
         if word in names(): return method(word)
         if word in SHAPES: return {"note":missing(word), **recipe(word)}
         raise Problem("name",missing(word))
+    if text in ("made","wear","top"):
+        text = "material."+text
     words = text.split()
     name, *rest = text.replace(" ",".").split(".") if len(words) in (1,2) else [""]
     if not rest and name not in SECTIONS and name not in ACTIONS and name in (*SHAPES,*methods()):

@@ -91,7 +91,8 @@ def _finish(mat, casts, alive=0):
               + 65536*round(getattr(mat, 'thickness', 0)*1000))
     return (mat.reflection, getattr(mat, 'emission', 0), getattr(mat, 'tag', 0),
             *mat.linear_rgb(), packed if casts else -packed-1,
-            mat.roughness, mat.metallic, -float(alive) if alive else mat.grain, 0)
+            mat.roughness, mat.metallic, getattr(mat, "matter", 0) or (-float(alive) if alive else mat.grain), 0,
+            *(getattr(mat, "palette", ()) or (0,0,0,0)))
 
 
 def _rays(item):
@@ -518,7 +519,7 @@ class Renderer:
         grid = records[:, 12:24].reshape(count, 3, 4)
         grid[:, :, :3] = np.linalg.inv(turns).transpose(0, 2, 1)
         grid[:, :, 3] = finish[:, :3]
-        records[:, 24:32] = finish[:, 3:]
+        records[:, 24:] = finish[:, 3:]
         lit = np.flatnonzero(casts & 1) if shadows else ()
         sun = None
         if len(lit):

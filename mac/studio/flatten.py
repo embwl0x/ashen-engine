@@ -109,7 +109,7 @@ def _swarm(chunk, item, pick, optics):
         out[..., 6:15+optics] = material
 
 
-def flatten(scene, shadows=True, local=False, optics=False, data=False):
+def flatten(scene, shadows=True, local=False, optics=False, data=False, matter=False):
     """Return (vertices, casters).
 
     local adds three columns with each corner's position in its own mesh.
@@ -120,7 +120,7 @@ def flatten(scene, shadows=True, local=False, optics=False, data=False):
     materials and smoke is left out.
     """
     own = 15+optics
-    width = own+4*data+3*local
+    width = own+4*data+4*matter+3*local
     items = [item for item in scene.objects if optics or not hasattr(item.mesh, "smoke")]
     if not optics and any(getattr(item.mesh, "paint", None) for item in items):
         raise RuntimeError("Pictures need the Metal or the OpenGL renderer")
@@ -168,13 +168,23 @@ def flatten(scene, shadows=True, local=False, optics=False, data=False):
             _copies(chunk, items[i:stop], pick, optics)
         else:
             _single(chunk, item, pick, optics)
-        if hasattr(mesh, "surface"):
+        code = getattr(item.material, "matter", 0) if matter else 0
+        if hasattr(mesh, "surface") and not code:
             surface = np.asarray(mesh.surface, "f4") if optics else _figure(mesh.surface)
             chunk.reshape(count, -1, width)[..., 6:12] = surface[pick]
         if hasattr(mesh, "smoke"):
             chunk.reshape(count, -1, width)[..., 11] = 2+np.asarray(mesh.smoke, "f4")[pick]
         if data:
             chunk.reshape(count, -1, width)[..., own:own+4] = item.records[:, None, 32:36] if swarm else 0
+        if code:
+            chunk[:,11] = 0
+            if item.material.palette: chunk[:,own:own+4] = item.material.palette
+            # Like coreGeometry, keep the lengths of the three axes, without their turn.
+            axes = item.records[:,:12].reshape(count,3,4)[:,:,:3] if swarm else np.broadcast_to(item.transform,(count,3,3))
+            at = own+4*data
+            block = chunk.reshape(count,-1,width)[...,at:at+4]
+            block[...,:3] = mesh.positions[pick]*np.linalg.norm(axes,axis=1)[:,None,:]
+            block[...,3] = code
         if local:
             chunk.reshape(count, -1, width)[..., -3:] = mesh.positions[pick]
         start = end

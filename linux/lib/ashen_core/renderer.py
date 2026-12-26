@@ -108,7 +108,12 @@ def stage_source(parts, stage, defines=None):
         if not (name in LOOKING and stage == "surface.frag" and defines and defines["ASHEN_SCREEN"]):
             text += parts[name]
     text += parts[stage]
-    return text.replace("// ASHEN_DATA ", "") if defines and defines.get("ASHEN_CITY") else text
+    if defines and defines.get("ASHEN_MATTER") and stage=="surface.frag":
+        from studio.direct import metal_to_glsl
+        core = (SOURCE.parent.parent / "mac/metal/Core.metal").read_text()
+        fields = core.split("// BEGIN MATTER")[1].split("// END MATTER")[0]
+        text = text.replace("// ASHEN_FIELDS", metal_to_glsl(fields))
+    return text.replace("// ASHEN_DATA ", "") if defines and (defines.get("ASHEN_CITY") or defines.get("ASHEN_MATTER")) else text
 
 
 def _tube_stride(subframes):
@@ -804,6 +809,7 @@ class Renderer:
             if vertex is None:
                 vertex, fragment = (PROGRAMS | EXTRA)[name.split()[0]]
             defines = self._defines | dict(ASHEN_PAINT="paint" in name, ASHEN_MANY=name == "air" and self._samples > 1, ASHEN_TINT=name == "tint")
+            defines["ASHEN_MATTER"] = name == "surface matter"
             defines["ASHEN_CITY"] = name == "surface city"
             if name == "surface glass":
                 defines["ASHEN_SCREEN"] = False
@@ -1042,8 +1048,10 @@ class Renderer:
         items = [(item, getattr(item, "count", 1)) for item in scene.objects]
         town = [getattr(item.mesh, "alive", 0) == 20 for item, _ in items]
         streets = any(town)
-        local, data = self._local or streets, self._data or streets
-        vertices = flatten(scene, False, local, optics=True, data=data)[0]
+        made = [bool(getattr(item.material,"matter",0)) for item,_ in items]
+        matter = any(made)
+        local, data = self._local or streets, self._data or streets or matter
+        vertices = flatten(scene, False, local, optics=True, data=data, matter=matter)[0]
         each = [len(getattr(item.mesh, "corners", None) if getattr(item.mesh, "corners", None) is not None else item.mesh.positions) for item, _ in items]
         # A part is one object, or one copy in a swarm.
         counts = [n if size else 0 for (_, n), size in zip(items, each)]
@@ -1142,7 +1150,7 @@ class Renderer:
             light &= paint_keys < 0
         glass, shiny = glass & ~light, shiny & ~light
         geometry = SimpleNamespace(vertices=vertices, extra=extra, starts=starts, sizes=sizes, casts=casts, light=light, glass=glass, shiny=shiny, untraced=untraced,
-                                   city=city, local=local, data=data,
+                                   city=city, matter=np.repeat(made,counts) if matter else None, local=local, data=data,
                                    paint=paint_keys, paints=paints, palette=palette, palette_keys={k for _, k in palette.values()},
                                    caster_paint=caster_paint, spheres=spheres, sun=sun,
                                    solid=casts & ~tints, tints=tints, shades=casts & (clear < .5))
@@ -1302,14 +1310,15 @@ class Renderer:
             buffer = own(ctx.buffer(vertices))
             # GLSL can optimise out any input unused by the shot (e.g. tag
             # without a SURFACE hook). Keep its slot in the packed stride.
-            more = [one for one, used in ((DATA, geometry.data), (LOCAL, geometry.local)) if used]
+            more = [one for one, used in ((DATA, geometry.data), ((" 4f",("substance",)), geometry.matter is not None), (LOCAL, geometry.local)) if used]
             layout, names = VERTEX+"".join(f for f, _ in more), ATTRIBUTES+tuple(n for _, name in more for n in name)
             correction = []
             if geometry.errors is not None:
                 correction.append((own(ctx.buffer(geometry.errors)), "3f", "pointError"))
             content = [(buffer, layout, *names)] + correction
-            if geometry.city is not None:
-                self._vaos["surface city"] = own(ctx.vertex_array(self._program("surface city"), content, skip_errors=True))
+            for name, mask in (("surface city",geometry.city), ("surface matter",geometry.matter)):
+                if mask is not None:
+                    self._vaos[name] = own(ctx.vertex_array(self._program(name), content, skip_errors=True))
             if self._screen and (geometry.glass.any() or geometry.light.any()):
                 self._vaos["surface glass"] = own(ctx.vertex_array(self._program("surface glass"), content, skip_errors=True))
             if geometry.glass.any():
@@ -1400,10 +1409,12 @@ class Renderer:
         """Draw painted ranges exactly, then batch the remaining opaque casters when allowed."""
         if not chosen.any():
             return
-        if geometry.city is not None and name.startswith("surface"):
-            for first, count in _runs(chosen & geometry.city, geometry.starts, geometry.sizes):
-                self._vaos["surface city"].render(vertices=count, first=first)
-            chosen = chosen & ~geometry.city
+        if name.startswith("surface"):
+            for program, mask in (("surface city",geometry.city), ("surface matter",geometry.matter)):
+                if mask is None: continue
+                for first, count in _runs(chosen & mask, geometry.starts, geometry.sizes):
+                    self._vaos[program].render(vertices=count, first=first)
+                chosen = chosen & ~mask
         keys = geometry.paint if name == "surface" else geometry.caster_paint
         if keys is not None:
             bound = None
@@ -1751,7 +1762,7 @@ class Renderer:
         def draw_view(target, size, values, mirror, chosen, *, seen=0, fresh=True, name="surface"):
             target.use()
             self.view_buffer.write(values.tobytes())
-            for k in ("sky", "surface", "surface paint", "surface glass", "surface city"):
+            for k in ("sky", "surface", "surface paint", "surface glass", "surface city", "surface matter"):
                 if k in programs:
                     _set(programs[k], "targetSize", size)
                     _set(programs[k], "seen", seen)
@@ -1782,7 +1793,7 @@ class Renderer:
             target.use()
             self.view_buffer.write(values.tobytes())
             self.view_buffer.bind_to_uniform_block(0)
-            for k in (name, "surface city"):
+            for k in (name, "surface city", "surface matter"):
                 if k in programs:
                     _set(programs[k], "targetSize", size)
                     _set(programs[k], "seen", 0)
@@ -1795,8 +1806,8 @@ class Renderer:
             target.depth_mask = True
             ctx.enable_only(gl.DEPTH_TEST)
             _set(programs[name], "shining", 0)
-            if "surface city" in programs:
-                _set(programs["surface city"], "shining", 0)
+            for k in ("surface city", "surface matter"):
+                if k in programs: _set(programs[k], "shining", 0)
 
         mirrored = self.dummy
         if reflected is not None and not sky_only:
