@@ -241,13 +241,11 @@ class Foreman(threading.Thread):
         h.end()
 
     def hire(self):
-        """One more helper, if its share in what is left is more than its start costs. The first shows alone what a start
-        costs and what one holds. Then others come as long as there is memory for that much again. When its first item is a
-        long one, nobody waits for that: it holds what it does by then, or as much as whoever asked, who makes the same."""
+        """One more helper, if its share in what is left is more than its start costs, and as long as there is memory for as
+        much as the others hold. Until one of them has shown that, it is what whoever asked holds, who does the same."""
         n, shown = len(self.crew), [h.holds for h in self.crew if h.holds]
-        if n and not shown and monotonic()-(first := self.crew[0]).taken > 2*starts[first.kind]: shown = [max(weight(), weight(first.process.pid))]
         worth = self.job.worth() > starts["warm" if idle else "new"] and all(h.owes for h in self.crew)
-        if n and not shown or n and not worth and monotonic()-self.looked < .1: return
+        if n and not worth and monotonic()-self.looked < .1: return
         self.looked = monotonic()
         total, free = memory()
         if n and free < total//10:                               # rather one less than a machine that swaps
@@ -389,9 +387,10 @@ class Job:
         """Ask for help, if a second pair of hands would save more than its start costs."""
         with self.door:
             if self.asked or self.worth() < starts["warm" if idle else "new"] or not busy.acquire(blocking=False): return
-            self.asked = files.filing = True
+            self.asked = True
             try:
-                files.open_folder()                              # from here on nobody makes what another is making
+                files.open_folder()
+                files.filing = True                              # from here on nobody makes what another is making
                 self.foreman = Foreman(self)
                 sys.setswitchinterval(.0005)                     # the foreman needs little time, but soon
                 self.foreman.start()

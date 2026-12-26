@@ -1,7 +1,7 @@
 """Seek a list of deeds. The path, the fingers and the prop all read the same clock."""
-from functools import lru_cache
 import json
 import re
+from weakref import WeakKeyDictionary
 
 import numpy as np
 
@@ -76,7 +76,18 @@ def read(word,verbs=VERBS,notice=None):
     return verbs.get(verb,{})|q
 
 
-@lru_cache(maxsize=32)
+def beside(function):
+    """For what follows from a mesh and is wanted again: it is worked out once and lives as long as the mesh does."""
+    all_of = WeakKeyDictionary()
+
+    def found(mesh,*rest):
+        mine = all_of.setdefault(mesh,{})
+        if rest not in mine: mine[rest] = function(mesh,*rest)
+        return mine[rest]
+    return found
+
+
+@beside
 def sites(mesh):
     # Look down the local upright. A loop sticking out past the rim gives a second, thinner grip.
     p = mesh.positions
@@ -108,7 +119,7 @@ def sites(mesh):
     return out
 
 
-@lru_cache(maxsize=16)
+@beside
 def faces(mesh,scale):
     from scipy.spatial import cKDTree
     p = mesh.positions*scale
@@ -175,7 +186,6 @@ def project(p,i,ids,tri,edges,n,recent=None,key=None):
     return np.copysign(distance[hit],above[hit]),N[hit]
 
 
-@lru_cache(maxsize=64)
 def player(row):
     b = body(json.loads(row))
     # Round the outer edge of the bent elbow with the same fold weights as the armpit.
@@ -205,11 +215,10 @@ def climb(levels,place,facing,h):
     return beats
 
 
-@lru_cache(maxsize=128)
 def movement(key,path,seconds,seat0,seat1,load,gravity,tired,limp,drop,impairment):
     from scipy.interpolate import CubicSpline
     from .locomotion import balance
-    b = player(key)
+    b = once(player,key)
     j,q = b.joints,b.who
     h = q["height"]*.01
     old = np.clip((q["age"]-45)/40,0,1)
@@ -270,7 +279,7 @@ def movement(key,path,seconds,seat0,seat1,load,gravity,tired,limp,drop,impairmen
 def sewn(key,style,color):
     """The clothes, the head and the hair of a person, cut to size."""
     from .cast import BONES, dressed, person, tailor
-    b = player(key)
+    b = once(player,key)
     opts = json.loads(style)
     seed = b.who["seed"]
     q = person(opts.get("head",{}),0)
@@ -304,12 +313,11 @@ def sewn(key,style,color):
     return dye,w["height"],tailor(w,b,1,0 if opts.get("_close") else 1,BONES)
 
 
-@lru_cache(maxsize=64)
 def costume(key,style,color):
     """Stitches follow the skin at the cuff, rigid pieces follow a joint."""
     from .cast import neckline
     from .human import EYES
-    b = player(key)
+    b = once(player,key)
     opts = json.loads(style)
     locks = opts.get("locks",0)
     dye,height,(v,t,panels,hair,play,place,ids,throat,_) = once(sewn,key,style,color)
@@ -418,7 +426,7 @@ def casting(settings,seed,color):
     key = json.dumps(dict(seed=seed)|(dict(like=who) if isinstance(who,str) else who))
     style = {k:style[k] for k in ("head","hair","cut","skin","wear","eyes","trousers","shoes","locks","jaw","style","coat","_close") if k in style}
     if "speech" in settings: style["_close"] = True
-    return key,player(key),*costume(key,json.dumps(style),color)
+    return key,once(player,key),*once(costume,key,json.dumps(style),color)
 
 
 def acted(t,settings,seed,color,pos,heading,props,lens,wind):
@@ -622,7 +630,7 @@ def perform(t,settings,seed,color,pos,heading,props,lens=None,wind=(0,0)):
     if approach:
         if walked<step: seat = None
         else: duration *= 1-f
-    motion = movement(key,course,duration,local(support),local(seat),load,gravity,row.get("tired",0),row.get("limp",0),drop,impairment)
+    motion = once(movement,key,course,duration,local(support),local(seat),load,gravity,row.get("tired",0),row.get("limp",0),drop,impairment)
     state = motion(walked/step if approach and walked<step else u)
     if "sitting" in row and (seat is not None or support is not None):
         amount = 1-state[0] if support is not None else state[0]

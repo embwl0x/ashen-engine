@@ -59,13 +59,12 @@ def memory():
     return whole, free
 
 
-def weight(pid=None):
-    """What this process holds, on the chip too, or another one."""
-    pid = pid or os.getpid()
+def weight():
+    """What this process holds, on the chip too."""
     if sys.platform != "darwin":
-        return int(Path(f"/proc/{pid}/statm").read_text().split()[1])*mmap.PAGESIZE
+        return int(Path("/proc/self/statm").read_text().split()[1])*mmap.PAGESIZE
     out = (ct.c_uint64*64)()
-    ct.CDLL(None).proc_pid_rusage(pid, 0, out)
+    ct.CDLL(None).proc_pid_rusage(os.getpid(), 0, out)
     return out[9] or resource.getrusage(resource.RUSAGE_SELF).ru_maxrss
 
 
