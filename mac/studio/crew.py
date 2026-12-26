@@ -7,7 +7,8 @@
 Write the work on one item as a plain function of a module, or a functools.partial of one: arguments in, arrays out, its own
 seed, nothing shared written. Do not think about cores, sizes or batches. The first items are made here and timed, and only
 when the rest is worth it do other processes help. Arrays travel through shared memory. The first item that fails raises what
-the plain loop raises. A call from inside a helper is the plain loop. `flow` gives the results one by one and holds few."""
+the plain loop raises. A call from inside a helper is the plain loop. `flow` gives the results one by one and holds few.
+A library with threads of its own gets as many as hands() says."""
 from collections import deque
 from contextlib import suppress
 from functools import cache, partial
@@ -442,6 +443,11 @@ def every(function, items):
         new = {key: x for key, x in zip(names, items) if key and not files.here(key)}
         for (key, x), told in zip(new.items(), each(partial(files.offered, function), new.values())): files.accept(key, function, x, told)
     return [files.find(key, function, (x,)) for key, x in zip(names, items)]
+
+
+def hands():
+    """How many threads a library may start here, as in tree.query(p, workers=hands()): all cores, unless others are at work."""
+    return 1 if inside or busy.locked() else cores()
 
 
 def flow(work, items):

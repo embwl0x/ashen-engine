@@ -25,6 +25,7 @@ from scipy.spatial import cKDTree
 from . import bones as bones_, clay as clay_, human, match as match_, rig, hair as strands, whole as whole_
 from .bones import BIND, Bent, Binding, lumps, outer, smooth, told
 from .clay import LOOKS, VERBS, VIEWS, Clay, Skin, held, keep, normals, pieces, read as fetch
+from .crew import hands
 from .figures import font
 from .moves import listed
 from .once import reads
@@ -357,13 +358,13 @@ def layers(parts, names):
 
 def settled(q, below, gap):
     """Bring a garment out of the cloth it is worn over, as that cloth came to hang."""
-    p, n = q[0].copy(), q[1]; b, m = (np.concatenate([v[k] for v in below]) for k in (0, 1)); far, at = cKDTree(b).query(p, 5, workers=-1); short = np.zeros(len(p))
+    p, n = q[0].copy(), q[1]; b, m = (np.concatenate([v[k] for v in below]) for k in (0, 1)); far, at = cKDTree(b).query(p, 5, workers=hands()); short = np.zeros(len(p))
     for k in range(5): v = p-b[at[:, k]]; up = (v*m[at[:, k]]).sum(1); same = (m[at[:, k]]*n).sum(1) > 0; aside = np.linalg.norm(v-m[at[:, k]]*up[:, None], axis=1); short = np.maximum(short, np.where(same & (aside < .6), np.clip(gap-up, 0, 3.), 0))
     t = q[3].reshape(-1, 3); e = np.concatenate((t[:, [0, 1]], t[:, [1, 2]], t[:, [2, 0]])); A = csr_matrix((np.ones(2*len(e), "f4"), (np.r_[e[:, 0], e[:, 1]], np.r_[e[:, 1], e[:, 0]])), (len(p), len(p))); A = diags(1/np.maximum(np.asarray(A.sum(1)).ravel(), 1)) @ A; wide = short
     for _ in range(24): wide = np.maximum(short, A @ wide)
     piece = lumps(q[3], len(p)); size = np.bincount(piece); small = (size <= .2*size.max())[piece]; cloth = np.flatnonzero(~small)
     push = n*wide[:, None]
-    if small.any(): push[small] = push[cloth[cKDTree(q[0][cloth]).query(q[0][small], workers=-1)[1]]]
+    if small.any(): push[small] = push[cloth[cKDTree(q[0][cloth]).query(q[0][small], workers=hands())[1]]]
     p += push.astype("f4"); return (p, normals(p, t).astype("f4") if not small.any() else np.where(small[:, None], n, normals(p, t)).astype("f4"), *q[2:])
 
 
@@ -425,7 +426,7 @@ def bound(doc, made):
         """Cloth goes with what lies right under it, layer upon layer, so they never cross. Where it hangs free or
         spans a gap it evens out between the places that hold it."""
         p, n, _, corners, _ = made[name]; piece = lumps(corners, len(p)); size = np.bincount(piece); small = (size <= .2*size.max())[piece]; cloth, hem = np.flatnonzero(~small), np.flatnonzero(small)
-        q, m, b = (np.concatenate([v[k] for v in below]) for k in range(3)); far, at_ = cKDTree(q).query(p, 6, workers=-1); near = 1/(far+.05)**2*(np.einsum("nkj,nj->nk", m[at_], m[at_[:, 0]]) > .3); near = (near/near.sum(1, keepdims=True)).astype("f4")
+        q, m, b = (np.concatenate([v[k] for v in below]) for k in range(3)); far, at_ = cKDTree(q).query(p, 6, workers=hands()); near = 1/(far+.05)**2*(np.einsum("nkj,nj->nk", m[at_], m[at_[:, 0]]) > .3); near = (near/near.sum(1, keepdims=True)).astype("f4")
         W, foot = np.zeros((len(p), s.start[-1]), "f4"), np.zeros((len(p), 3)); loose = np.maximum(.5*smooth(1.2, 7, far[:, 0]), (b["loose"][at_]*near).sum(1)); rows = np.arange(len(p))
         for k in range(6):
             foot += b["middle"][at_[:, k]]*near[:, k:k+1]
@@ -439,7 +440,7 @@ def bound(doc, made):
         out_ = c[:, None]*V+(1-c[:, None])*wide
         for _ in range(30): out_ = c[:, None]*V+(1-c[:, None])*(A @ out_)
         W[:, used], foot, high = out_[:, :-4], out_[:, -4:-1], out_[:, -1]; root = np.arange(len(p))
-        if len(hem): root[hem] = cloth[cKDTree(p[cloth]).query(p[hem], workers=-1)[1]]      # a hem goes with the edge it is sewn to
+        if len(hem): root[hem] = cloth[cKDTree(p[cloth]).query(p[hem], workers=hands())[1]]      # a hem goes with the edge it is sewn to
         return binding(below[0][3]).bind(p, W[root], loose=loose[root], middle=foot[root], fall=np.maximum(high-p[:, 2], 0)[root])
     over = {n: [k for k in under(parts[n]) if k in made and parts[k].get("from") != "shoes"] for n in made}
     for n in layers(parts, made):
@@ -457,7 +458,7 @@ def bound(doc, made):
         if "eye" in q: sides = [k for k in s.named if s.limbs[s.named[k]].kind == "eye" and k in (n, "left_"+n, "right_"+n)]; W = np.zeros((len(p), s.start[-1]), "f4"); near = np.argmin([np.linalg.norm(p-s.limbs[s.named[k]].joints[0], axis=1) for k in sides], 0); W[np.arange(len(p)), np.array([at(k) for k in sides])[near]] = 1; out[n] = to.bind(p, W); continue
         if over[n]: out[n] = cover(n, [(*made[k][:2], out[k], k) for k in over[n]]); continue
         if q.get("on") in made and n not in homes and not any(l.of == n for l in s.limbs):      # each piece keeps its shape and goes with the spot it sits on
-            under_, piece = tree(q["on"]), lumps(corners, len(p)); far, near = under_.query(p, workers=-1); below = out[q["on"]] if q["on"] in out else to.bind(made[q["on"]][0], to.weights(made[q["on"]][0])); W = np.zeros((len(p), s.start[-1]), "f4")
+            under_, piece = tree(q["on"]), lumps(corners, len(p)); far, near = under_.query(p, workers=hands()); below = out[q["on"]] if q["on"] in out else to.bind(made[q["on"]][0], to.weights(made[q["on"]][0])); W = np.zeros((len(p), s.start[-1]), "f4")
             for k in range(piece.max()+1):
                 at_ = np.flatnonzero(piece == k); b = below[near[at_[np.argsort(far[at_])[:max(3, len(at_)//20)]]]*3]; w = np.zeros(s.start[-1], "f4"); np.add.at(w, b["bone"].ravel(), b["weight"].ravel().astype("f4")); W[at_] = w/w.sum()
             out[n] = to.bind(p, W); continue

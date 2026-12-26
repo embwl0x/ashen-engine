@@ -27,6 +27,7 @@ from scipy.spatial import cKDTree
 
 from ashen_core import Material
 from .bones import BIND, SPAN, Bent, Limb, Skeleton, outer, smooth, told
+from .crew import hands
 from .likeness import Lens, Light, Place, Warp, agree, borders, edge, fit, seen
 from .once import reads
 from .pictures import narrow
@@ -57,7 +58,7 @@ def cut_out(rgba, parts, found=None, core=.6, beyond=()):
     k = np.ptp(np.flatnonzero((found > .5).any(1)))/200; away = distance_transform_edt(found < .5); deep = distance_transform_edt(found > .5)
     sure, never, far = (rel < core) & ((away < 1) | (rel < .2)), rel > 2, (rel > 3) & (away > 7*k)
     if (ask := (away >= 1) & ~sure & ((rel < core) | (rel > 1.35) & (rel <= 2) & (away > 7*k))).any() and far.any():     # outside the outline, colour tells backdrop from a limb it missed
-        there = lambda m: np.concatenate((rgba[m][:, :3], np.argwhere(m)/tall*.15), 1); own = cKDTree(there(far)[::5]).query(there(ask), workers=-1)[0] > .07
+        there = lambda m: np.concatenate((rgba[m][:, :3], np.argwhere(m)/tall*.15), 1); own = cKDTree(there(far)[::5]).query(there(ask), workers=hands())[0] > .07
         sure[ask] = own & (rel[ask] < core); never[ask] = ~own & (rel[ask] > 1.35)
     return part_from(rgba, sure | (deep > 2.5*k) & (rel < .6), never, rel)
 
@@ -69,7 +70,7 @@ def part_from(rgba, sure, never, rel=None):
     pick = lambda m, n: feature[m][rng.permutation(m.sum())[:n]]
     a, b = pick(sure, 9000), pick(never, 14000); mask = sure.astype(float); band = ~sure & ~never
     if len(a) == 0 or len(b) == 0: raise ValueError("The circles cover all or none of the picture. Check that x and y are in its pixels")
-    d, i = cKDTree(np.vstack((a, b))).query(feature[band], 15, workers=-1); w = 1/(d+.01)**2
+    d, i = cKDTree(np.vstack((a, b))).query(feature[band], 15, workers=hands()); w = 1/(d+.01)**2
     odds = (w*(i < len(a))).sum(1); odds = odds/(w.sum(1)-odds+1e-3*w.sum(1))
     if rel is not None: odds *= np.exp(-1.5*np.maximum(rel[band]-1, 0))   # in doubt, what is far from every limb is not the figure
     mask[band] = odds/(1+odds); mask = gaussian_filter(mask, .8); name, n = label(mask > .5)
@@ -89,7 +90,7 @@ def mesh(field, lo, hi, h):
     c = c[np.abs(field(lo+(c+.5)*B*h)) < B*h*1.05]
     g = np.stack(np.meshgrid(*[np.arange(B+1)]*3, indexing="ij"), -1).reshape(-1, 3)
     def read(c):
-        with ThreadPoolExecutor() as pool: return np.concatenate(list(pool.map(lambda b: field(lo+((b[:, None]*B+g)*h).reshape(-1, 3)), np.array_split(c, len(c)//60+1)))).reshape(len(c), B+1, B+1, B+1)
+        with ThreadPoolExecutor(hands()) as pool: return np.concatenate(list(pool.map(lambda b: field(lo+((b[:, None]*B+g)*h).reshape(-1, 3)), np.array_split(c, len(c)//60+1)))).reshape(len(c), B+1, B+1, B+1)
     d = read(c); known = np.zeros(n, bool); known[tuple(c.T)] = True; fresh, new = c, d
     while len(fresh):                                                  # where the surface leaves a box it goes on in the next one
         more = []
@@ -126,7 +127,7 @@ def mesh(field, lo, hi, h):
         slope = lambda p, e: sum(w*field(p+e*w)[:, None] for w in ways)/(4*e)
         n = slope(p, h*.5); p = p-n*np.clip(field(p)/np.maximum((n*n).sum(1), .04), -.5*h, .5*h)[:, None]; n = slope(p, h*.8)
         return p, n/np.maximum(np.linalg.norm(n, axis=1, keepdims=True), 1e-9)
-    with ThreadPoolExecutor() as pool:
+    with ThreadPoolExecutor(hands()) as pool:
         done = list(pool.map(finish, np.array_split(p, len(p)//12000+1)))
     return np.concatenate([q[0] for q in done]), np.concatenate([q[1] for q in done]), faces
 
@@ -260,7 +261,7 @@ class Brought(Skeleton):
             own = self.who == i; blind = np.flatnonzero(own & (trust < 1)); known = np.flatnonzero(own & (trust > .9)); twin = self.parts[l.name].get("like"); shift = 0
             if len(known) < 60:                                          # a limb the picture hides looks like its twin, or like what is nearest
                 known = np.flatnonzero((trust > .9) & ((self.who == self.named[twin]) if twin else True)); shift = self.limbs[self.named[twin]].joints.mean(0)-l.joints.mean(0) if twin else 0
-            some = known[::1+len(known)//4000]; d, j = cKDTree(p[some]).query(p[blind]+shift, min(14, len(some)), workers=-1); w = 1/(d+.012*self.height)**2
+            some = known[::1+len(known)//4000]; d, j = cKDTree(p[some]).query(p[blind]+shift, min(14, len(some)), workers=hands()); w = 1/(d+.012*self.height)**2
             beside = (look[some][j]*w[..., None]).sum(1)/w.sum(1, keepdims=True)
             behind = self.behind(i, look, facing, trust, known, blind) if not twin or not np.any(shift) else beside
             back = smooth(.25, -.35, facing[blind])[:, None]; t = trust[blind][:, None]; colour[blind] = look[blind]*t+(beside*(1-back)+behind*back)*speck[blind]*(1-t)
@@ -268,7 +269,7 @@ class Brought(Skeleton):
             if self.up[c] < 0: continue
             share, who = self.meet(p).T; pair = who == c; a, b = np.flatnonzero(pair & (self.who == c)), np.flatnonzero(pair & (self.who == self.up[c]))
             if len(a) < 4 or len(b) < 4: continue
-            ca, cb = colour[a].copy(), colour[b].copy(); ta, tb = (np.maximum(trust[k], .02)[:, None] for k in (a, b)); j, k = cKDTree(p[b]).query(p[a], workers=-1), cKDTree(p[a]).query(p[b], workers=-1)
+            ca, cb = colour[a].copy(), colour[b].copy(); ta, tb = (np.maximum(trust[k], .02)[:, None] for k in (a, b)); j, k = cKDTree(p[b]).query(p[a], workers=hands()), cKDTree(p[a]).query(p[b], workers=hands())
             for at, mine, his, his_t, near_, own_t in ((a, ca, cb, tb, j, ta), (b, cb, ca, ta, k, tb)):
                 m = near_[0] < 3*self.k; w = own_t[m]/(own_t[m]+his_t[near_[1][m]]); colour[at[m]] = mine[m]*w+his[near_[1][m]]*(1-w)
         self.colour = colour.astype("f4")
@@ -281,7 +282,7 @@ class Brought(Skeleton):
         if "back" in self.parts[self.limbs[i].name]:
             return np.tile(Material(self.parts[self.limbs[i].name]["back"]).linear_rgb(), (len(blind), 1))
         if self.reading.get("mirror"):                                  # an animal seen from the side is the same on the other one
-            d, j = cKDTree(self.p[known][:, [0, 2]]).query(self.p[blind][:, [0, 2]], 6, workers=-1); w = 1/(d+.002*self.height)**2; return (look[known][j]*w[..., None]).sum(1)/w.sum(1, keepdims=True)
+            d, j = cKDTree(self.p[known][:, [0, 2]]).query(self.p[blind][:, [0, 2]], 6, workers=hands()); w = 1/(d+.002*self.height)**2; return (look[known][j]*w[..., None]).sum(1)/w.sum(1, keepdims=True)
         own = np.flatnonzero((self.who == i) & (trust > .55) & (facing < .8)); own = own if len(own) > 60 else known; whole = np.median(look[own], 0)
         long = self.long(i); a = long[own]; side = self.p[own, 0] > np.median(self.p[own, 0]); at = np.linspace(0, 1, 25); rows = []
         for u in at:
