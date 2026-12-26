@@ -1608,7 +1608,8 @@ class Around(Skeleton):
         self.still = np.array([[0, 0, .9*height, 0], [0, 0, .6*height, 0], [0, 0, 0, 1], [0, 0, 0, 1]], "f4"); self.rest.worn = SimpleNamespace(set=c, seen=o["seen"], cut=-1, features=0, still=self.still); self.skins = [dict(f=o["f"])]*2
         self.bind = made["bind"] if "bind" in made else self.tied(p, piece, made["field"], o["f"]); self.some = outer(p, self.bind, self.start[-1]); self.loose = bool(self.bind["loose"].max(initial=0) > 0)
         self.palms = self.facing(p[:o["skin"]], o["piece"]); self.stance = {"turns": self.at_ease()}; size = np.ptp(p[:o["skin"]], axis=0); self.pictures = []
-        self.rest.join = self.joined(p, o["n"], piece, o["colour"], made["bare"]) if self.whole else None
+        self.risen = {l.name: np.array([-.35*(np.sign(l.joints[1][0]-l.joints[0][0]) or 1), 0, 1.]) for l in self.limbs if "arm" in l.name}
+        self.rest.join = made["join"] if "join" in made else self.joined(p, o["n"], piece, o["colour"], made["bare"]) if self.whole else None
         if "bind" not in made: self.unstretched(o, s, bool(made["field"].sleeves))
         self.report = dict(notes=[] if "head" in self.named else ["No joints of a person were found in these pictures, so it moves as one piece."], outline=1., width_m=round(float(size[0]), 3), depth_m=round(float(size[1]), 3), joints={l.name: len(l.joints) for l in self.limbs}, triangles=len(o["f"]))
 
@@ -1625,18 +1626,24 @@ class Around(Skeleton):
         outside the trunk, and the broad colour of either. Where the two lay on each other no picture shows them, and they take that colour."""
         k = self.scale; arms = sorted((l for l in self.limbs if "arm" in l.name), key=lambda l: l.joints[0][0])
         if len(arms) != 2: return None
-        mid = self.limbs[0].joints[-1][0]; many = int(2*reach/step)+1; low, joint, lift, way, grids, tones, tags, hid = [], [], [], [], [], [], np.zeros(len(p), "u1"), np.zeros(len(p)); tags[piece == 0] = 1; self.risen = {}; rng = np.random.default_rng(0)
+        mid = self.limbs[0].joints[-1][0]; many = int(2*reach/step)+1; low, joint, lift, way, grids, tones, ends, tags, hid = [], [], [], [], [], [], [], np.zeros(len(p), "u1"), np.zeros(len(p)); tags[piece == 0] = 1; rng = np.random.default_rng(0)
         spots = lambda lo, count: lo+2*reach/(count-1)*np.stack(np.meshgrid(*[np.arange(count)]*3, indexing="ij"), -1).reshape(-1, 3); step = 2*reach/(many-1)
         for a, l in enumerate(arms):
-            at = l.joints[0]/k; side = np.sign(l.joints[1][0]-l.joints[0][0]) or 1; lo = at-reach; tags[(piece == 5) & ((p[:, 0]-mid)*side > 0)] = a+2; near = [np.flatnonzero((tags == tag) & (np.abs(p/k-at) < reach+6).all(1)) for tag in (a+2, 1)]; pair = []
-            for m, deep in zip(near, (10., 99.)): v, w = p[m]/k, n[m]; d, i = cKDTree(v).query(spots(lo, many), 8, workers=hands()); g = 1/(d+.1)**2; g /= g.sum(1, keepdims=True); s = (((spots(lo, many)[:, None]-v[i])*w[i]).sum(2)*g).sum(1); pair.append(gaussian_filter((np.where(d[:, 0] > deep, 1., np.sign(s))*np.where(d[:, 0] < 1, np.abs(s), d[:, 0])).reshape((many,)*3), .7).astype("f4"))
+            at = l.joints[0]/k; tags[(piece == 5) & ((p[:, 0]-mid)*(np.sign(l.joints[1][0]-l.joints[0][0]) or 1) > 0)] = a+2; x = spots(at-reach, many); ends += [(x, np.flatnonzero((tags == tag) & (np.abs(p/k-at) < reach+6).all(1)), deep) for tag, deep in ((a+2, 10.), (1, 99.))]
+        def edge(q):
+            x_, m, deep = q; v, w = p[m]/k, n[m]; tree = cKDTree(v)
+            def out(b): x = x_[b]; d, i = tree.query(x, 8); g = 1/(d+.1)**2; g /= g.sum(1, keepdims=True); s = (((x[:, None]-v[i])*w[i]).sum(2)*g).sum(1); return np.where(d[:, 0] > deep, 1., np.sign(s))*np.where(d[:, 0] < 1, np.abs(s), d[:, 0])
+            return gaussian_filter(np.concatenate(together(out, batches(many**3, 6000))).reshape((many,)*3), .7).astype("f4")
+        walls = together(edge, ends)
+        for a, l in enumerate(arms):
+            at = l.joints[0]/k; lo = at-reach; near, pair = [e[1] for e in ends[2*a:2*a+2]], walls[2*a:2*a+2]
             sewn, kinds = self.sewn(colour, np.concatenate(near)[np.linalg.norm(p[np.concatenate(near)]/k-at, axis=1) < 17])
             for m, other in zip(near, pair[::-1]):
                 far = map_coordinates(other, ((p[m]/k-lo)/step).T, order=1, mode="nearest"); odd = np.zeros(len(m), bool)
                 if sewn and other is pair[1]: c = colour[m]; much = c.sum(1); kind = cKDTree(kinds).query(c/np.maximum(much, 1e-4)[:, None])[1]; few_ = np.bincount(kind, minlength=2).argmin(); odd = ((kind == few_) & ((kind == few_).mean() < .3)) | (much < .4*np.median(much)); hid[m[odd]] = 1      # the edge of a shirt on the end of a bare arm is none of the arm's own
                 seen = m[(far > 2.5) & ~odd]; seen = seen if len(seen) > 100 else m; seen = seen[rng.permutation(len(seen))[:20000]]; d, i = cKDTree(p[seen]/k).query(spots(lo, few), 80, workers=hands()); g = np.exp(-((d-d[:, :1])/3.)**2); g /= g.sum(1, keepdims=True); paint = colour[seen][i]; g = g*(1+0*d if not sewn else np.exp(-(np.linalg.norm(paint-np.median(paint[:, :7], 1)[:, None], axis=2)/(.25*paint.mean((1, 2))[:, None]+1e-4))**2)); g /= g.sum(1, keepdims=True); light = np.log(np.maximum(colour[seen].sum(1), 1e-3)); light -= light[cKDTree(p[seen]/k).query(p[seen]/k, 40, workers=hands())[1]].mean(1); tones.append(np.c_[(paint*g[..., None]).sum(1), np.minimum(3*np.sqrt((light[i]**2*g).sum(1)), .5)])
                 if other is pair[1] or not bare: hid[m] = np.maximum(hid[m], 1-smooth(.3, 2.5, far))
-            grids += [g.ravel()*np.float32(k) for g in pair]; low.append([*(lo*k), 1/(step*k)]); joint.append([*l.joints[0], 14*k]); lift.append([-side*.35, 0, 1., 1.]); way.append([*((l.joints[1]-l.joints[0])/np.linalg.norm(l.joints[1]-l.joints[0])), sewn]); self.risen[l.name] = np.array(lift[-1][:3])
+            grids += [g.ravel()*np.float32(k) for g in pair]; low.append([*(lo*k), 1/(step*k)]); joint.append([*l.joints[0], 14*k]); lift.append([*self.risen[l.name], 1.]); way.append([*((l.joints[1]-l.joints[0])/np.linalg.norm(l.joints[1]-l.joints[0])), sewn])
         bones = [self.start[self.order[0]+1]-1, *(self.start[self.named[l.name]] for l in arms), 0]
         return b"".join((np.array([*low, *joint, *lift, *way], "f4").tobytes(), np.array([[many]*3+[few], bones], np.int32).tobytes(), *(g.astype("f4").tobytes() for g in (*grids, *tones)))), tags | (np.round(hid*63).astype("u1") << 2)*(tags > 0)
 
