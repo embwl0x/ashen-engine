@@ -75,9 +75,7 @@ def weights(w):
     from .schema import Problem
     b,I,_,_ = kit()
     seed = w["seed"]
-    draw = lambda k: np.random.default_rng(k).normal(size=len(I))
-    z = draw(seed)
-    z *= w.get("spread",1.24)
+    z = np.random.default_rng(seed).normal(size=len(I))*w.get("spread",1.24)
     young,old = np.clip([(18-w["age"])/14,(w["age"]-34)/51],0,1)
     sex = w["male"]*(1-young)-.5
     weight = (w["build"]-1)*5
@@ -270,7 +268,11 @@ def cut(j):
         groups = np.searchsorted([11248,14062,17039,19247,21451,23021,24591],take,side="right")
         p = b[take].copy()
         p[:,0] += 40*groups
-        ids,_,t = cluster(p,clay.normals(p,t),t,.47)
+        # A closed lip or lid must still be able to open.
+        x,y,z = (b[take]-[0,0,human.EYES]).T
+        seam = (take<end)&(y<-5)&(((abs(x)<3.3)&(abs(z+7)<1.2))|((abs(abs(x)-3)<2)&(abs(z)<1)))
+        p[seam,0] = 400+take[seam]
+        ids,_,t = cluster(p,clay.normals(b[take],t),t,.56)
         return take[ids],t.reshape(-1,3),None
     # Smooth the outside once, reusing the same linear map on each expression.
     e = np.concatenate([skin[:,[i,i-2]] for i in range(3)])
@@ -341,6 +343,13 @@ def fit_roots(p,m,rings):
 
 
 def face(w,m,j,add):
+    from .schema import Problem
+    for k in ("speech","feel"):
+        keys = w.get(k)
+        if isinstance(keys,(list,tuple)):
+            times = [q["at"] if k=="speech" else q[0] for q in keys]
+            if times[0]<0 or any(a>=b for a,b in zip(times,times[1:])):
+                raise Problem("who."+k,"Give increasing times in seconds starting at zero or later")
     b,_,tris,_ = kit()
     p = shape(w,m)
     # Cut the hat and comb for this vault.
@@ -418,10 +427,13 @@ def face(w,m,j,add):
     def play(time,lead,actor=w):
         d = motion(actor,p,time,lead)
         change = fit(d[take])
-        dn = np.zeros((len(take),3),"f4")
-        if not j and np.max(abs(d[:9409]))>.075:
-            dn[:11248] = clay.normals(p[:11248]+d[:11248],tris[:22288])-neutral
-        return np.vstack((change,d[roots])),fit(dn)
+        dn = np.empty((0,3),"f4")
+        if (not j or "feel" in actor or "speech" in actor or "mouth" in actor) and np.max(abs(d[:9409]))>.075:
+            diff = clay.normals(p[:11248]+d[:11248],tris[:22288])-neutral
+            dn = np.zeros((len(take),3),"f4")
+            dn[outer] = diff[take[outer]]
+            dn = fit(dn)
+        return np.vstack((change,d[roots])),dn
     return play
 
 
@@ -471,7 +483,7 @@ def speak(s,time,opts,seed,skin,hair,eyes,blink,gaze):
         a[k!=-10,3:5] = (p[:,[0,2]]-.37*p[:,1:2])[k!=-10]*10
         if len(d):
             p,d = p+d[:len(p)],d[len(p):]
-            if dn is not None: n,dn = n+dn,None
+            if len(dn): n,dn = n+dn,()
         if not index:
             low = human.smooth_(146,143,p[:,2])*human.smooth_(-9,-5,p[:,1])
             p = p+(np.array([0,1,144])-p)*low[:,None]
@@ -547,7 +559,8 @@ def sculpt(doc,out,body):
     pieces,play,m = parts(json.dumps(w))
     (p,n,s,t),fur,*extra = pieces
     d,dn = play(0,0)
-    p,n = p+d[:len(p)],n+dn
+    p = p+d[:len(p)]
+    if len(dn): n = n+dn
     def put(name,a):
         out[name] = (*(np.asarray(x,dt) for x,dt in zip(a,("f4","f4","f4","u4"))),np.empty((0,3),"f4"))
     eye = s[:,5]==-10
