@@ -5,12 +5,15 @@ Meshes stay on the GPU in their own coordinates. Each pose sends one short
 record per object, and the GPU places, shades and traces the shared meshes.
 """
 import ctypes as ct
+from contextlib import suppress
 from copy import copy
 from dataclasses import replace
 from functools import cache, lru_cache, partial
 from hashlib import sha256
 from itertools import product
+import os
 from pathlib import Path
+import shutil
 from threading import RLock
 from weakref import finalize, ref
 
@@ -84,6 +87,28 @@ def capabilities():
     flags = _library().ashen_core_features(name, len(name))
     return dict(device=name.value.decode(errors="replace"), ray_tracing=bool(flags & 1),
                 metalfx_spatial=bool(flags & 2), hevc_hardware_1080p=bool(flags & 4))
+
+
+@cache
+def _store():
+    """Where built shaders are kept for every later start, of this copy of Ashen or another. What was used longest ago
+    goes once it all passes a twentieth of the free disk, or 1.5 GB."""
+    folder = Path.home()/"Library/Caches/Ashen/shaders"           # the app keeps its own things beside this
+    try:
+        folder.mkdir(parents=True, exist_ok=True)
+        room = min(1.5e9, shutil.disk_usage(folder).free/20)
+    except OSError:
+        return _MAC.parent/".build"
+    files = []
+    for entry in os.scandir(folder):
+        with suppress(OSError):                                 # another process may tidy at the same time
+            files.append((entry.stat().st_mtime, entry.stat().st_size, entry.path))
+    for _, size, path in sorted(files, reverse=True):
+        room -= size
+        if room < 0:
+            with suppress(OSError):
+                os.unlink(path)
+    return folder
 
 
 @lru_cache(maxsize=4096)
@@ -392,7 +417,7 @@ class Renderer:
         # Code of a shot that moves things on the GPU can bring them into the frame from anywhere.
         self._stays = b"// ASHEN_MOVE" in (source.encode() if isinstance(source, str) else source)
         info = ct.create_string_buffer(16384)
-        cache = _MAC.parent / ".build" / ("metal-"+self.shader_sha256[:24])
+        cache = _store() / ("metal-"+self.shader_sha256[:24])
         self._handle = self._lib.ashen_core_create(*self._internal, shadow_size, samples,
                                                    source, info, len(info), width, height, flags, bytes(cache))
         name = info.value.decode(errors="replace")
