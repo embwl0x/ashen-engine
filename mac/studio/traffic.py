@@ -110,6 +110,7 @@ def wheel(scene,i,kind,metres,path):
 
 
 def reserve(scene):
+    if getattr(scene,"world",{}).get("years",0)<0: return
     for car,_ in scene.drivers:
         rows = car.records[:,:12].reshape(-1,3,4)
         at = rows[:,:,3].copy()
@@ -336,6 +337,15 @@ def ride(scene,host,t,name,town,daylight):
             scene.objects.append(cars)
     loop = mesh.size-16
     lost = max(0,-getattr(scene,"world",{}).get("years",0))
+    if lost and mesh.lanes:
+        # The parked cars settle into the verge as the tyres go down.
+        x,y = np.meshgrid(mesh.roads,mesh.roads[:-1]+mesh.pitch*.41)
+        p = np.column_stack((x.ravel()+6.55,y.ravel(),np.full(x.size,-.14*min(1,lost/9))))
+        wrecks = Swarm(CARS[0],p@host.transform.T+host.position,host.transform@turns([0,0,1],.13*np.sin(p[:,1])),
+                       color="#6d6652",traced=daylight)
+        wrecks.records[:,30] = -20
+        wrecks.owner,wrecks.known_as = name,f"{name}.parked"
+        scene.objects.append(wrecks)
     for car,east,way,fixed,start,paint,turn in mesh.lanes:
         travel = start if lost else start+way*t*10.5
         along = (travel+loop/2)%loop-loop/2

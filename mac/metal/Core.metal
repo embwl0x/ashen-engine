@@ -3727,12 +3727,16 @@ fragment CoreSurfaceResult coreSurface(CoreVaryings in [[stage_in]],
         if (part==0 || part==1 || part==5) {
             float2 seam = abs(fract(q.xy*.24f+.17f*patch+.033f*grit)-.5f);
             float crack = 1.f-smoothstep(.004f,.023f+footprint*.17f,min(seam.x,seam.y));
-            float soil = smoothstep(.57f,.95f,patch+.19f*grit+.47f*rooted+.32f*crack);
+            float soil = smoothstep(.63f,1.02f,patch+.22f*grit+.43f*rooted+.25f*crack);
             base = mix(base,float3(.088f,.119f,.026f)*(.22f+1.23f*grit),ruin*soil);
             base *= 1.f-ruin*(.22f+.68f*crack);
             float pool = ruin*(1.f-smoothstep(.26f,.32f,patch+.07f*grit));
             roughness = mix(roughness,.058f,pool);
-            topcoat.y = max(topcoat.y,pool);
+            if (years>0.f) {
+                in.reflection *= pool;
+                roughness = mix(.82f,.12f,pool);
+                topcoat.y = pool;
+            } else if (part==0) in.reflection *= saturate(view.climate.z*1.3f);
         } else if (years>0.f && part!=13 && part!=7) {
             float drip = coreGrain(q*float3(1.7f,1.7f,.32f)+1.4f*patch+.28f*grit);
             float vine = smoothstep(.86f,1.06f,drip+.24f*patch+.19f*grit+.28f*rooted);
@@ -3745,7 +3749,8 @@ fragment CoreSurfaceResult coreSurface(CoreVaryings in [[stage_in]],
             float cover = smoothstep(.18f,.64f,trail+.34f*patch+.15f*grit)*view.climate.w;
             base = mix(base,float3(.72f,.77f,.87f)*(.68f+.43f*grit),cover);
             roughness = mix(roughness,.76f,cover);
-            aglow += cover*.068f;
+            in.reflection *= 1.f-cover;
+            aglow += cover*.09f;
         }
         if (part!=0 && part!=15) {
             float wet = view.climate.z*saturate(n.z+.15f);

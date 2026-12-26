@@ -193,8 +193,10 @@ def falling(scene,camera):
     p = p[keep]
     if cold: p[:,0] += .16*np.sin(p[:,2]*2+points[keep,1])
     turn = turns([v[1],-v[0],0],np.arctan2(np.linalg.norm(v[:2]),-v[2]))
-    part = Swarm(drop(),p,turn,(.014,.014,.017) if cold else (.003,.003,.105),color="#d8e1ef",
-                 shadow=False,traced=False,emission=.18 if cold else .054,ids=np.flatnonzero(keep))
+    if cold: turn = turn@turns([1,1,0],points[keep,2]+t*2)
+    size = rng.uniform(.004,.014,len(points))[keep] if cold else (.002,.002,.063)
+    part = Swarm(drop(),p,turn,size,color="#d8e1ef",
+                 shadow=False,traced=False,emission=.18 if cold else .29,ids=np.flatnonzero(keep))
     part.owner = part.known_as = "snow" if cold else "rain"
     scene.objects.append(part)
 
@@ -229,6 +231,7 @@ class Drawing:
         may be a few pixels off where something curves."""
         self.running, self.draft = (running or draft) and hasattr(renderer_type, "sweep"), draft
         self.passed, self.alone, self.bent = {}, 0, 0
+        self.weather = {}
         self.shot, self.plan, self.size, self.action = shot, plan, size, action
         self.report = {} if report is None else report
         self.reusable = getattr(shot,"static",False) if reusable is None else reusable
@@ -274,7 +277,11 @@ class Drawing:
     def seen(self, scene, camera):
         """Sculptures as finely as the picture can show them."""
         growing = any(hasattr(o.mesh,"rule") or getattr(o,"covered",False) for o in scene.objects)
-        rain = getattr(scene,"world",{}).get("rain")
+        state = getattr(scene,"world",{})
+        rain = state.get("rain")
+        if state and self.action=="render" and (getattr(scene,"outdoors",False) or self.plan.get("sound")):
+            self.weather[scene.surface_time] = (rain if state["temperature"]>0 else 0,
+                min(1,float(np.linalg.norm(state["wind"]))/9),state["snow"],state["wet"])
         if not self.refine and not growing and not rain:
             return scene, camera
         objects = scene.objects
@@ -513,7 +520,7 @@ def render(shot, action, args, revision, *, renderer_type=Renderer, writer=strea
                revision=revision, at=at, geometry=plan["geometry"]) as live,
           Drawing(shot, plan, settings, (w, h), size, action=action, report=report, reusable=reusable, running=action == "render",
                   renderer_type=renderer_type) as draw):
-        renderer, draw = draw.renderer, live(draw)
+        renderer, weather, draw = draw.renderer, draw.weather, live(draw)
 
         if action == "render":
             codec = plan["codec"]
@@ -522,6 +529,9 @@ def render(shot, action, args, revision, *, renderer_type=Renderer, writer=strea
                    **({"hevc": True} if codec == "hevc" else {}))
             report["device"] = renderer.device
             report.update(frames=count, fps=fps, seconds=count/fps, codec=codec)
+            if weather and not custom and audio_args.get("soundtrack")!="off":
+                music = sound.outdoors(music,weather,count/fps)
+                if music: plan["sound"] = music
             if music or custom:
                 scored = directory/("scored"+dest.suffix)
                 # Keep a usable movie and receipt if an optional soundtrack fails.

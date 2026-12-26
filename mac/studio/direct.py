@@ -287,6 +287,7 @@ class Stage:
         Give numbers, keys [[0,12],[3,18]] or functions of seconds. Read s.world()["wind"]. Describe world storm for the row."""
         if value is not None or fields:
             self.climate = {**(dict(like=value) if isinstance(value,str) else value or {}),**fields}
+        self.scene.outdoors = self.climate is not None
         state = world(self.climate,self.sky,t=self.t,local=self.local)
         illuminate(self.scene,self.sky,state)
         return state

@@ -214,8 +214,11 @@ def lettering(b,spec,path,lo,h,spacing,r,pixel):
 def hang(scene,host,t,name):
     from .pictures import panel,playing
     from dataclasses import replace
+    lost = max(0,-getattr(scene,"world",{}).get("years",0))
     for i,(lot,label,mesh,look,at,turn) in enumerate(host.mesh.signs):
-        if getattr(scene,"world",{}).get("years",0)<0: look = replace(look,emission=0)
+        if lost:
+            fade = .21+.79*np.exp(-lost*.024)
+            look = replace(look,emission=0,color="#"+bytes(round(v*fade) for v in bytes.fromhex(look.color[1:])).hex())
         if isinstance(mesh,tuple):
             source,w,h,speed,start = mesh
             mesh = panel(playing(source,start+t*speed),w,h)
@@ -913,7 +916,7 @@ def city(size=None,height=None,seed=0,traffic=1,wet=False,snow=False,square=Fals
         if state.get("garland") and state["years"]>=0:
             if town is None: rule.update(TOWNS["city"])
             rule["garland"] = state["garland"]
-        wet,snow = state["wet"]>.08,state["snow"]>0
+        wet,snow = state["wet"]>.08 or state["years"]<0,state["snow"]>0
         if state["years"]: rule.setdefault("years",state["years"])
         if state["years"]>=0: traffic *= state["traffic"]
     if "years" in rule and rule.keys()<={"years"}: rule.update(TOWNS["city"])
@@ -1464,7 +1467,7 @@ def streets(size,height,seed,traffic,wet,snow,square,changes,settlement,ground,m
         if colors:=s.get("garland"):
             for x in roads:
                 for y in roads[:-1]:
-                    if lens and np.linalg.norm(lens[0][:2]-[x,y])*lens[1]>.31: continue
+                    if lens and np.linalg.norm(np.subtract(lens[0][:2],[x,y]))*lens[1]>.31: continue
                     for e in (1,2):
                         line = [(x+u,y+pitch*e/3,5.16+.021*u*u,.022) for u in np.linspace(-8.69,8.69,27)]
                         b.tube(TRIM,IRON,line,4)
@@ -1598,7 +1601,7 @@ def cracks(paths,lens,seed,half):
     for name,kind,height,keep,delay in (
         ("tufts","grass",.78,(pixel<.072)&(v[:,2]<.85),3),
         ("scrub","bush",1.4,(pixel<.16)&(v[:,2]<.055),28),
-        ("saplings","birch",10,v[:,2]<.013,95)):
+        ("saplings","birch",10,v[:,2]<.018,126)):
         if not keep.any(): continue
         a = v[keep]
         mesh = tree(False,dict(kind=kind,height=height,seed=31))
@@ -1640,7 +1643,7 @@ def drive(scene,host,t,name):
     if not daylight and scene.fog==.009:
         scene.fog = .00068
     lost = max(0,-getattr(scene,"world",{}).get("years",0))
-    if (mesh.wet or lost) and scene.reflection_z is None:
+    if mesh.wet and scene.reflection_z is None:
         scene.reflection_z = float(host.position[2])
     for label,group in mesh.street:
         part = copy(group)

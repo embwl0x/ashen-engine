@@ -104,7 +104,8 @@ def world(value, light=None, season=None, t=0, tracks=None, local=None):
     phase = (day+182*(lat<0))%365
     if value is not None:
         sky.setdefault("time",hour)
-        if state.keys() & {"latitude","longitude","day","tilt"}:
+        state.setdefault("tilt",23.44 if state.keys() & {"latitude","longitude","day"} else 0)
+        if state["tilt"] or "longitude" in state or lat!=30:
             # Rotate the planet's pole into the local sky. Hour is at the prime meridian.
             a = math.radians((hour-6)*15+state.get("longitude",0))
             d = math.radians(state.get("tilt",23.44))*math.sin((day-81)*math.tau/365)
@@ -585,6 +586,7 @@ class Shot:
             told = self.places[inside].sunlight
             inside = dict(told,direction=rotate(*p["objects"][inside].get("rotation",())) @ told["direction"])
         illuminate(scene,light,p.get("state"),inside)
+        scene.outdoors = "world" in p
         wind = scene.wind
         scene.lamps = [glow(**{k:v[k] for k in v if k!="show"}) for v in p.get("lamps",{}).values()]
         view = self.interval(time)[0]

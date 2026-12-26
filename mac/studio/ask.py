@@ -313,7 +313,7 @@ def recipe(name):
         out["rows"] = list(WORLDS)
         scene.update(world="after rain",camera=dict(eye=(-2,-40,1.9),target=(1,0,5.5),fov=42))
         scene.pop("light")
-        item.update(shape="city",seed=5,height=22)
+        scene["objects"]["subject"] = dict(shape="city",material="finish",seed=5,height=22)
         return dict(out,json=scene,python='DURATION = 2\ndef build(s,t):\n    s.camera((-2,-40,1.9),(1,0,5.5),42)\n    '+line+'\n    s.city(seed=5,height=22)')
     if name=="season":
         from .grow import SEASONS

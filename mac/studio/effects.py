@@ -2,7 +2,7 @@
 import numpy as np
 from .orchestra import RATE
 
-SURFACES = ("plain","stone","carpet","wood","gravel","water")
+SURFACES = ("plain","stone","carpet","wood","gravel","water","snow")
 
 # Default lengths in seconds. At is the onset except for a rise (end),
 # a pass (closest approach) and a reveal (impact after a moment of silence).
@@ -69,9 +69,10 @@ def synth(cue, seed):
             elif floor=="wood":
                 sound = .27*sound+.054*noise(290,2300)*np.exp(-10*u)
                 sound += (.088*voice(186)+.047*voice(393)+.023*voice(750))*np.exp(-7*u)
-            elif floor=="gravel":
-                crunch = np.minimum(2.,bursts(210,.006))
-                sound = .21*sound+.09*crunch*noise(340,6800)*np.exp(-3*u)
+            elif floor in ("gravel","snow"):
+                rate,low,high,heel = {"gravel":(210,340,6800,.21),"snow":(384,580,3900,.084)}[floor]
+                crunch = np.minimum(2.,bursts(rate,.006))
+                sound = heel*sound+.09*crunch*noise(low,high)*np.exp(-3*u)
             elif floor=="water":
                 spray = noise(900,8700)*np.minimum(2.,bursts(480,.005))
                 sound = .16*sound+.065*spray*np.exp(-3*u)+.062*noise(90,700)*toe
