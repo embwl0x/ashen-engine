@@ -474,6 +474,25 @@ void ashen_limb_near(const float *line, int stretches, float span, const float *
     });
 }
 
+// How far along a line of joints points are and how far from it, in a picture or in space. A row of `line` is where a stretch begins, how it
+// goes on, its length, how far along it begins and how far along it one can go. Every step is rounded as numpy does it.
+void ashen_path_near(const double *line, int stretches, const double *p, int64_t n, int dims, double *along, double *far) {
+    each((n+4095)/4096, [&](size_t part) {
+        #pragma clang fp contract(off)
+        for (int64_t i = part*4096, end = std::min<int64_t>(n, i+4096); i < end; ++i) {
+            double best = 1e9, arc = 0;
+            for (int k = 0; k < stretches; ++k) {
+                const double *a = line+k*(2*dims+3), *v = a+dims, *s = v+dims; double u[3], t = 0, e = 0;
+                for (int c = 0; c < dims; ++c) { u[c] = p[i*dims+c]-a[c]; const double uv = u[c]*v[c]; t = c ? t+uv : uv; }
+                t /= s[0]; t = t > 0 ? t : 0; t = t < s[2] ? t : s[2];
+                for (int c = 0; c < dims; ++c) { double w = t*v[c]; w /= s[0]; w = u[c]-w; const double ww = w*w; e = c ? e+ww : ww; }
+                e = std::sqrt(e); if (e < best) { best = e; arc = s[1]+t; }
+            }
+            along[i] = arc; far[i] = best;
+        }
+    });
+}
+
 // In how many of some directions each place can look out of a box of cells without meeting a full one, up to three.
 // Every sum stands alone, so none is rounded otherwise than numpy does it.
 void ashen_clay_seen(const uint8_t *full, const int64_t *dims, const double *lo, double size, const double *p, const double *n, int64_t count, const double *ways, int many, const double *far, int steps, uint8_t *clear) {
