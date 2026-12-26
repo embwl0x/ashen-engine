@@ -1801,7 +1801,7 @@ def dressed(pictures, tell=lambda *a: None, worn=()):
     for j, k in enumerate(order): e = -sheet[k].away/(2.6*np.exp(views[k].v[3])); e[int(sheet[k].floor or 1e9):] = 1; coats.append(np.uint8(np.dstack((full[j], np.sign(e)*np.sqrt(np.minimum(np.abs(e), 1))*.5+.5))*255+.5))
     start = np.array([[-side_now(views[k]), np.exp(views[k].v[3]), *size[j]] for j, k in enumerate(order)], "f4"); even = np.stack([np.pad(e, ((0, 0), (0, 1))) for e in even]).astype("f4"); differ = differing(p, n, put, order, pictures, views, sheet, field.low if heads else None); [differ[k].update(side=round(side_now(views[k]), 1)) for k in order]
     share = seen["face"].sum(0, dtype=float); some = np.sort(np.argsort(-share, kind="stable")[:min(MOST, max(4, int((share > 0).sum())))]); tell("worn", len(some), "of", len(order)); seen, start, even, coats = seen[:, some], start[some], even[some].reshape(-1, 4), [coats[j] for j in some]; even = even if glow is None else np.concatenate((even, glow.reshape(-1, 4)))      # only what it wears goes with it
-    return dict(p=np.concatenate(P).astype("f4"), n=np.concatenate(N).astype("f4"), f=np.concatenate(F).astype("u4"), colour=np.concatenate(C).astype("f4"), seen=seen, start=start, even=even, rings=np.array([len(some), glow is not None, 0, stiff]), skin=len(p), piece=piece, differ=differ, face=found["face"] if found["face"] is not None else np.zeros((0, 3)), limbs=limbs), coats, order, found, field
+    return dict(p=np.concatenate(P).astype("f4"), n=np.concatenate(N).astype("f4"), f=np.concatenate(F).astype("u4"), colour=np.concatenate(C).astype("f4"), seen=seen, start=start, even=even, rings=np.array([len(some), glow is not None, 0, stiff]), wears=[order[j] for j in some], skin=len(p), piece=piece, differ=differ, face=found["face"] if found["face"] is not None else np.zeros((0, 3)), limbs=limbs), coats, order, found, field
 
 
 def sheer(field, p, piece, pictures, views, order):
@@ -1919,13 +1919,13 @@ class Around(Skeleton):
 
     def __init__(self, made, height=1.7):
         k = height/TALL; o = made["out"]; piece = np.concatenate((o["piece"], np.full(len(o["p"])-o["skin"], 3))); piece[len(piece)-int(o["rings"][3]):] = 4; self.whole = bool((o["piece"] == 5).any()); self.string([Limb(l.name, dict(on=l.on), l.joints*k, l.radii*k) for l in o["limbs"]], height); self.scale = k
-        c = self.coat = Coat(); c.pictures, c.start, c.even, c.rings = made["coats"], o["start"], o["even"], np.array([*o["rings"][:2], round(1e6*k), o["rings"][3]]); p = o["p"]*np.float32(k); s = np.zeros((len(p), 6), "f4"); s[:, :3] = np.clip(o["colour"], 0, .97); s[:, 5] = -8
+        c = self.coat = Coat(); c.pictures, c.start, c.even, c.rings = made["coats"], o["start"], o["even"], np.array([*o["rings"][:2], round(1e6*k), round(1e3*float(o.get("crisp", 0)))]); p = o["p"]*np.float32(k); s = np.zeros((len(p), 6), "f4"); s[:, :3] = np.clip(o["colour"], 0, .97); s[:, 5] = -8
         self.rest = Figure(p, o["n"], s, o["f"].reshape(-1).astype("u4")); self.rest.alive = 0; [q.setflags(write=False) for q in (self.rest.positions, self.rest.normals, s, self.rest.corners)]
         self.still = np.array([[0, 0, .9*height, 0], [0, 0, .6*height, 0], [0, 0, 0, 1], [0, 0, 0, 1]], "f4"); self.rest.worn = SimpleNamespace(set=c, seen=o["seen"], cut=-1, features=0, still=self.still); self.skins = [dict(f=o["f"])]*2
         self.bind = made["bind"] if "bind" in made else self.tied(p, piece, made["field"], o["f"]); cloth = made.get("cloth")
         if "bind" not in made and (hung := drape.of(self, p, o["n"], o["f"], piece, self.bind)): cloth, self.bind = hung
         self.drape = drape.Drape(cloth, self) if cloth else None; self.some = outer(p, self.bind, self.start[-1]+(self.drape.many if cloth else 0)); self.loose = bool(self.bind["loose"].max(initial=0) > 0)
-        self.palms = self.facing(p[:o["skin"]], o["piece"]); self.stance = {"turns": self.at_ease(), "straight": True}; size = np.ptp(p[:o["skin"]], axis=0); self.pictures = []
+        self.lean = None; self.palms = self.facing(p[:o["skin"]], o["piece"]); self.stance = {"turns": self.at_ease(), "straight": True}; size = np.ptp(p[:o["skin"]], axis=0); self.pictures = []
         self.rest.join = self.joined(p, o["n"], piece, o["colour"], made["bare"]) if self.whole else None
         if "bind" not in made: self.unstretched(o, s, bool(made["field"].sleeves))
         self.report = dict(notes=[] if "head" in self.named else ["No joints of a person were found in these pictures, so it moves as one piece."], outline=1., width_m=round(float(size[0]), 3), depth_m=round(float(size[1]), 3), joints={l.name: len(l.joints) for l in self.limbs}, triangles=len(o["f"]))
@@ -2046,7 +2046,7 @@ class Around(Skeleton):
         B = self.told(t, R, T, late, swell, air, life)
         for b, v in broad.items(): B[b, 13, 1:] = v
         if self.drape: B = np.concatenate((B, told(*self.drape.bones(self.drape.at(t, do, pose, life, heading, wind, carry) if moving or pose else self.drape.lies(R, T)))))
-        out = Bent(self.rest, self.bind, B, self.some); out.joints = self.places(R, T); bones = (self.start[self.named["head"]] if "head" in self.named else 0, self.start[trunk+1]-1); turns = np.array(self.still)
+        out = Bent(self.rest, self.bind, B, self.some); out.kept = len(B); out.lean = self.lean and (self.lean, R, T); out.joints = self.places(R, T); bones = (self.start[self.named["head"]] if "head" in self.named else 0, self.start[trunk+1]-1); turns = np.array(self.still)
         for i, b in enumerate(bones): turns[i, :3] = R[b] @ self.still[i, :3]+T[b]; turns[2+i] = Rotation.from_matrix(R[b]).as_quat()
         up = [0., 0.]
         for l in self.limbs:                                           # how far each arm is raised off the body

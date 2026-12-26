@@ -15,7 +15,7 @@ from PIL import Image
 from ashen_core import Renderer, save_png
 from encode import stream
 from .audio import soundtrack
-from . import sound
+from . import lean, sound
 from .direct import Script
 from .live import Live
 from .scene import framing
@@ -218,7 +218,8 @@ class Drawing:
         return scene, camera
 
     def seen(self, scene, camera):
-        """Sculptures as finely as the picture can show them."""
+        """Figures as the camera looks at them, and sculptures as finely as the picture can show them."""
+        scene = lean.toward(scene, camera)
         if not self.refine:
             return scene, camera
         objects = scene.objects

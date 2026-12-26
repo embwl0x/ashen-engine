@@ -146,7 +146,19 @@ Every answer lays the figure over your own pictures, drawn from the exact camera
 | `fit` | The whole figure in numbers: `line` is how far the outlines lie apart in centimetres, `light` how far the brightness is off, `sharp` how much of the detail is there, `torn` how much of it shows edges your pictures do not have, `face` how far eyes, nose, mouth and jaw are off in centimetres |
 | `before`, `worse` | The figure as it was before your last change. `worse` appears when the change made it worse, with the way back. |
 
-Look at any place yourself with `./run.sh agent bring FOLDER --near 'front-0 jaw'`. It shows the picture, the figure from the same place, half of each, and both outlines.
+Look at any place yourself with `./run.sh agent bring FOLDER --near 'front-0 jaw'`. It shows the picture, the figure from the same place, half of each, and both outlines. Below them you see:
+
+| Tile | What it answers |
+| --- | --- |
+| Its shape, no paint | Is it the shape or the picture on it? What is wrong here is shape. What is wrong only above is paint. |
+| The figure before, its shape before | What your last change did, from the very same camera |
+| Which picture painted it | Which of your pictures to draw again or leave out. `painted` holds the same as numbers. |
+
+### Look right from every side
+
+Pictures of one character never agree to the last centimetre. An arm is a little longer in one, a jaw a little wider in the next. One solid can only lie between them. Ashen keeps the shift that is left for each picture, and the figure leans into the shift of the side the camera sees. Half way between two pictures it takes half of each. It does so for every part of the body by itself, so a turned head follows the pictures of a turned head. Nothing has to be set.
+
+What a figure wears was often taken from another side, and there it shows less of its folds and seams. Ashen measures how much of the detail is lost and raises it by that.
 
 A figure that glows in its pictures glows along its outline from every side, and along the edges inside it, such as a jaw before a dark neck. Ashen draws the figure from the camera of every picture, holds it against the picture and corrects the light and color of every spot until the two agree. A pale boot can shine more along its edge than the dark cloth above it.
 

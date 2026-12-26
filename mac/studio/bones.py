@@ -22,6 +22,7 @@ from .sculpt import rotate
 POOL = ThreadPoolExecutor()
 SPAN = 6                                         # samples between two joints
 BIND = np.dtype([("weight", "u2", 4), ("bone", "u1", 4), ("middle", "f4", 3), ("loose", "f4"), ("fall", "f2"), ("own", "u2")])      # CoreBind in Core.metal
+MARK = 7777.                                     # what tells the GPU that the last of the bones is no bone, coreLean in Core.metal
 smooth = lambda a, b, x: (lambda t: t*t*(3-2*t))(np.clip((x-a)/(b-a), 0, 1))
 
 
@@ -337,9 +338,17 @@ def told(R, T, late=None, swell=None):
     return out
 
 
+def leaned(p, bones):
+    """coreLean in Core.metal: points at rest shifted for the side a camera sees, and the bones without the rows that say how far."""
+    if len(bones) < 2 or bones[-1, 0, 0] != MARK: return p, bones
+    box = bones[-1].ravel(); n = box[1:4].astype(int); kept = len(bones)-1-int(box[8]); shift = bones[kept:-1].reshape(-1, 3); at = np.clip((p-box[4:7])*box[7], 0, n-1.001); i = at.astype(int); f = at-i; out = np.zeros_like(at)
+    for c in range(8): o = np.array([c & 1, c >> 1 & 1, c >> 2]); j = i+o; out += np.where(o, f, 1-f).prod(1, keepdims=True)*shift[(j[:, 0]*n[1]+j[:, 1])*n[2]+j[:, 2]]
+    return p+out, bones[:kept]
+
+
 def bent(p, bind, bones):
     """What the GPU does, for a few points."""
-    w = bind["weight"]/np.float32(65535); B = bones[bind["bone"]]; c = bind["middle"]; q = B[:, :, 3].copy(); flip = (q*q[:, :1]).sum(2) < 0; q[flip] *= -1; q = (q*w[..., None]).sum(1); q /= np.maximum(np.linalg.norm(q, axis=1, keepdims=True), 1e-9)
+    p, bones = leaned(p, bones); w = bind["weight"]/np.float32(65535); B = bones[bind["bone"]]; c = bind["middle"]; q = B[:, :, 3].copy(); flip = (q*q[:, :1]).sum(2) < 0; q[flip] *= -1; q = (q*w[..., None]).sum(1); q /= np.maximum(np.linalg.norm(q, axis=1, keepdims=True), 1e-9)
     turned = lambda q, v: v+q[:, 3:]*(t := 2*np.cross(q[:, :3], v))+np.cross(q[:, :3], t); s = 1+(w*B[:, :, 13, 0]).sum(1, keepdims=True); M = np.einsum("nk,nkij->nij", w, B[:, :, :3]); out = np.einsum("nij,nj->ni", M[:, :, :3], c)+M[:, :, 3]+turned(q, p-c)*s
     if len(m := np.flatnonzero((bind["loose"] > 0) & (bind["fall"] > 0))): out[m] = hung(p[m], bind[m], bones, out[m], turned(q[m], np.tile(np.float32([0, 0, -1]), (len(m), 1))))
     return out

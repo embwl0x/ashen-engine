@@ -5,6 +5,9 @@ marks of the face, the light and how sharp it is. What differs is gathered into 
 they lie on, the worst first. So nobody has to go looking for what is wrong, and nobody has to believe it either: every
 one of them can be looked at close, the picture and the figure side by side."""
 import json
+import re
+from colorsys import hsv_to_rgb as hsv
+from copy import copy
 from pathlib import Path
 
 import numpy as np
@@ -12,6 +15,7 @@ from PIL import Image, ImageDraw, ImageOps
 from scipy.ndimage import binary_erosion, distance_transform_edt, gaussian_filter, label, map_coordinates, maximum_filter, minimum_filter
 from scipy.spatial import cKDTree
 
+from . import lean, touch
 from .around import POOL, REACH, STEPS, brim, notice
 from .match import View
 from .schema import Problem
@@ -42,8 +46,8 @@ class Laid:
     def picture(self, n):
         w, h = self.size[self.names.index(n)]; im = ImageOps.exif_transpose(Image.open(self.here/"around"/n)).convert("RGB"); return np.asarray(im if im.size == (w, h) else im.resize((int(w), int(h)), Image.LANCZOS))
 
-    def drawn(self, names, most=1344):
-        """The figure from the cameras of these pictures, and where it covers the backdrop. One draw for all of them: nothing but the camera moves."""
+    def drawn(self, names, most=1344, other=None, clay=False):
+        """The figure from the cameras of these pictures, and where it covers the backdrop. One draw for all of them: nothing but the camera moves. `other` stands in for it, and as `clay` it shows its shape and no paint."""
         from .figures import load, stage
         from .quality import resolve
         from .render import Drawing
@@ -54,12 +58,17 @@ class Laid:
             keys["eye"].append([t, (eye*k).tolist()]); keys["target"].append([t, (mid*k).tolist()]); keys["fov"].append([t, float(np.degrees(2*np.arctan(max(w, h)/2/np.exp(v.v[3])/far)))]); keys["roll"].append([t, float(np.degrees(np.arctan2(-(own @ up), own @ right)))]); [q.append([t, [0, 0, 0] if i < K else [1, 1, 1]]) for q in back.values()]
         plan = stage(self.name, self.figure, [{"life": 0}], aspect="square", duration=at[-1]+1); plan["objects"].pop("ground"); plan["camera"] = {"eye": keys["eye"][0][1], "target": keys["target"][0][1], "fov": keys["fov"][0][1]}
         plan["light"] = {"direction": [0, -.6, .7], "power": .05, "ambient": .03, "fog": 0, "clouds": 0, "horizon": [0, 0, 0], "zenith": [0, 0, 0]}; plan["tracks"] = {**{f"camera.{a}": q for a, q in keys.items()}, **{f"light.{a}": q for a, q in back.items()}}
-        made = load(self.name); mover = made.mover; rest = made.stance, mover.stance; S = int(min(most, self.size.max())); options = {"quality": "film", "subframes": 2, "shutter": 0, "samples": 4, "bloom": 0, "detail": 0}; how, settings = resolve(options, "preview", "hd", S, S, 1, 60); out = {}      # as a film shows it, or thin cloth looks darker than it will
+        if clay: plan["light"].update(power=2.2, ambient=.22); plan["tracks"]["light.direction"] = [[t, (self.views[names[i % K]].turn.T @ [-.55, -.75, .6]).tolist()] for i, t in enumerate(at)]
+        made = other or load(self.name)
+        thin = (made.rest.worn.seen["own"][:, 0, 2] > 0).any()
+        if clay: made = copy(made); made.rest = copy(made.rest); look = np.zeros_like(made.rest.surface); look[:, :3] = .5; look[:, 3] = .8; look.setflags(write=False); made.rest.surface = look; made.rest.worn = None
+        mover = made.mover; rest = made.stance, mover.stance; S = int(min(most, self.size.max())); options = {"quality": "film", "subframes": 2, "shutter": 0, "samples": 4, "bloom": 0, "detail": 0}; how, settings = resolve(options, "preview", "hd", S, S, 1, 60); out = {}      # as a film shows it, or thin cloth looks darker than it will
         try:
             made.stance = mover.stance = {"turns": {}}                   # its arms where they were in the pictures
-            with Drawing(Shot(plan), how, settings, (S, S), action="preview") as draw: seen = [np.asarray(draw(t)()).copy() for t in at]
+            shot = Shot(plan); shot.meshes.update({k: made for k in shot.meshes if k.startswith("figure")})
+            with Drawing(shot, how, settings, (S, S), action="preview") as draw: seen = [np.asarray(draw(t)()).copy() for t in at]
         finally: made.stance, mover.stance = rest
-        most_ = .92 if (made.rest.worn.seen["own"][:, 0, 2] > 0).any() else .43      # through thin cloth some of the backdrop shows
+        most_ = .92 if thin and not clay else .43      # through thin cloth some of the backdrop shows
         def cut(i):
             n = names[i]; w, h = (int(q) for q in self.size[self.names.index(n)]); M = max(w, h); x, y = (M-w)//2, (M-h)//2; a, b = (np.asarray(Image.fromarray(q[..., :3]).resize((M, M), Image.LANCZOS))[y:y+h, x:x+w] for q in (seen[i], seen[i+K])); lit = (b.astype(int)-a).max(2); return n, (a, lit < most_*np.percentile(lit[::4, ::4], 99.5))
         return dict(POOL.map(cut, range(K)))
@@ -98,17 +107,21 @@ class Laid:
         gathered(torn > .025, 4*torn, "torn", .12)
         return n, fit, out
 
+    def found_on(self, im, many):
+        """The marks of the face in a drawing, or None where these eyes see none."""
+        from .eyes import NAMES
+        faces = notice(im/255.)[1].get("faces") or []
+        try: c = np.concatenate([np.asarray(faces[0]["marks"][a], float).reshape(-1, 2) for a in NAMES])
+        except (IndexError, KeyError, TypeError, ValueError): return None
+        return c if len(c) == many else None
+
     def faces(self, drawn):
         """The marks of the face as the same eyes find them in the drawing."""
         from .eyes import NAMES, PART
         out, off = [], []; words = {"contour": "jaw", "nose": "nose", "lips": "mouth", "left_eye": "eyes", "right_eye": "eyes", "left_brow": "brows", "right_brow": "brows"}
         for n, m in self.marks.items():
             if n not in drawn or -self.views[n].eye[1] < .55 or n not in self.head: continue      # from the side these eyes guess
-            faces = notice(drawn[n][0]/255.)[1].get("faces") or []
-            if not faces or not isinstance(faces[0].get("marks"), dict): continue
-            try: c = np.concatenate([np.asarray(faces[0]["marks"][a], float).reshape(-1, 2) for a in NAMES])
-            except (KeyError, ValueError): continue
-            if len(c) != len(m): continue
+            if (c := self.found_on(drawn[n][0], len(m))) is None: continue
             s = np.exp(self.views[n].v[3]); d = (c-m)/s; mid = np.median(d, 0); off.append(float(np.linalg.norm(d, axis=1).mean()))
             for i, a in enumerate(NAMES):
                 e = d[PART == i]
@@ -160,6 +173,17 @@ class Laid:
             step = np.log2(((a[j]*w).sum(1)+.02)/((b[j]*w).sum(1)+.02)); w = np.exp(-(far/.6)**2)+1e-6; much = np.clip(much+((step[at]*w).sum(1)/w.sum(1)), -2, 1.25); own[..., 3] = np.round(32*much)[:, None]
         return own[..., 3].copy()
 
+    def crisped(self):
+        """How much the detail of the pictures has to be raised for the figure to show as much of it as they do, for what a spot wears was mostly taken from another side."""
+        from .figures import load
+        coat = load(self.name).coat; level = [n for n in self.names if not n.startswith("over-") and abs(self.views[n].turn[1][2]) < .3]; names = [q[i] for near in (True, False) if (q := [n for n in level if (n in self.close) == near]) for i in np.unique(np.linspace(0, len(q)-1, min(3, len(q))).round().astype(int))]
+        def kept_(much):
+            coat.rings[3] = round(1000*much); drawn = self.drawn(names)
+            def told(n):
+                s = np.exp(self.views[n].v[3]); g, b = drawn[n]; m = distance_transform_edt(self.own[n] & b) > 1.5*s; fine = [np.std((gaussian_filter(c, .15*s)-gaussian_filter(c, .7*s))[m]) for c in (self.picture(n) @ GREY, g @ GREY)] if m.sum() > 500 else [1, 1]; return np.log(fine[1]/max(fine[0], 1e-3))
+            return float(np.mean(list(POOL.map(told, names))))
+        a, b = 0., .4; has, now = kept_(a), kept_(b); much = float(np.clip(b*(np.log(.9)-has)/max(now-has, 1e-3), 0, .6)); coat.rings[3] = round(1000*much); self.figure.coat.rings[3] = coat.rings[3]; self.kept = round(float(np.exp(has)), 2), round(float(np.exp(now)), 2); return much
+
     def relit(self, rounds=3):
         """How light and what colour every spot is, put right by what is seen: the figure is drawn from every camera and held against its picture, and a throat that came out as light as the face over it gets its own shade back. What it wears and its colours, or None where nothing is off."""
         from .figures import load
@@ -193,6 +217,18 @@ class Laid:
         from . import figures
         held = made.rest.worn.seen["see"]; made.rest.worn.seen["see"] = np.clip(np.round(see/2)*2, 0, 254).astype("u1") | held & 1; look = made.rest.surface; was = look.flags.writeable; look.setflags(write=True); look[:, :3] = tone; look.setflags(write=was)
 
+    def leans(self):
+        """What is left between the outline of the figure and that of every picture, kept as how the figure leans when it is looked at from there."""
+        f = self.figure; k = f.height/170; f.lean = None; names = [n for n in self.names if not n.startswith(touch.START)]; seen = self.drawn(names, 1100); p, n = f.rest.positions/k, f.rest.normals; arms = np.zeros(f.start[-1]+1, bool)
+        for l in f.limbs:
+            if "arm" in l.name: i = f.named[l.name]; arms[f.start[i]:f.start[i+1]] = True
+        arms = arms[np.minimum(f.bind["bone"][:, 0], f.start[-1])]; bare = lambda name: bool(re.search(r"bare|no.?arms", name, re.I)); own = np.flatnonzero(arms); grid, shift, tale = lean.fitted(p, n, {a: (self.views[a], self.own[a], seen[a][1], self.picture(a), seen[a][0]) for a in names}, lambda name: own if bare(name) else own[:0], firm={a: (c, m) for a, m in self.marks.items() if a in seen and a in self.head and -self.views[a].eye[1] > .55 and (c := self.found_on(seen[a][0], len(m))) is not None})
+        if len(shift) < 3: return None
+        names = list(shift); at = grid.at; chin = f.chin if self.close and f.chin is not None else 999.; high = np.clip((at[:, 2]-chin+10)/6, 0, 1); limb = arms[cKDTree(p[::9]).query(at, workers=-1)[1]*9]
+        counts = np.stack([high if a in self.close else (1-high)*(~limb if bare(a) else 1) for a in names]); d = dict(low=grid.low, n=grid.n, on=grid.on, counts=counts.astype("f4"), side=(side := np.stack([self.views[a].eye for a in names])), shift=lean.shared(np.stack([shift[a] for a in names]), counts, side).astype("f4"))
+        with whole(self.here/"lean.npz") as new: np.savez_compressed(new, names=json.dumps(names), **d)
+        f.lean = lean.Lean(d, f); return tale
+
     def judged(self):
         """The places, worst first, each with where it shows most, and the numbers for the whole."""
         some = self.names; self.last = drawn = self.drawn(some); spots = self.places(); each = list(POOL.map(lambda n: self.compared(n, drawn[n], spots), some)); marks, off = self.faces(drawn); every = [q for n, _, o in each for q in o if n in (self.head if q["place"] in self.above else self.body)]+marks; told = {}
@@ -225,6 +261,35 @@ class Laid:
         for r in rows: page.paste(r, (0, y)); y += r.height
         return page
 
+    def was(self):
+        """The figure before the last change, or None."""
+        from .sides import kept
+        old = self.here/"before"
+        if not (old/"worn.npz").is_file(): return None
+        with np.load(old/"worn.npz") as z: return kept(old, z, json.loads((self.here/"reading.json").read_text()))
+
+    def painted(self, n, box, many=640):
+        """Which picture every spot of a place wears, each in a color of its own, and how much of the place each has."""
+        v = self.views[n]; k = self.figure.height/170; p, f = self.figure.rest.positions/k, self.figure.rest.worn.seen["face"]; x, y, w = box; u = (v(p)-[x-w/2, y-w/2])/w; i = np.flatnonzero((u > 0).all(1) & (u < 1).all(1) & (self.figure.rest.normals @ v.turn[1] < 0)); cells = 100; at = (u[i]*cells).astype(int); at = at[:, 1]*cells+at[:, 0]; depth = (p[i]-v.mid) @ v.turn[1]; front = np.full(cells*cells, 1e9); np.minimum.at(front, at, depth); near_ = minimum_filter(front.reshape(cells, cells), 5).ravel(); i = i[depth < near_[at]+1.2]; best = np.where(f[i].max(1) > 60, f[i].argmax(1), -1)
+        g = (np.stack(np.meshgrid(np.arange(cells), np.arange(cells)), -1).reshape(-1, 2)+.5)/cells; d, j = cKDTree(u[i]).query(g); who = np.where(d < 2.5/cells, best[j], -2).reshape(cells, cells); names = self.wears(); tint = lambda a: (200, 200, 200) if a == -1 else tuple(int(255*c) for c in hsv(a*.381966 % 1, .65, .95)); seen, count = np.unique(who[who > -2], return_counts=True); order = seen[np.argsort(-count)]; im = np.zeros((cells, cells, 3), "u1")
+        for a in seen: im[who == a] = tint(a)
+        im = Image.fromarray(im).resize((many-4, many-4), Image.NEAREST); d = ImageDraw.Draw(im); called = lambda a: "no picture" if a == -1 else names[a]; much = {a: float(count[seen == a][0]/max(count.sum(), 1)) for a in order}; share = {n: round(sum(much[a] for a in order if called(a) == n), 2) for n in dict.fromkeys(map(called, order))}
+        for r, a in enumerate(order[:7]): word = f"{much[a]*100:.0f}% {called(a).split('.')[0][:34]}"; d.text((10, 10+24*r), word, font=font(18, word), fill=tint(a), stroke_width=3, stroke_fill="black", anchor="la")
+        return im, share
+
+    def wears(self):
+        """The names of the pictures a figure wears, as its coat numbers them."""
+        if getattr(self.figure, "wears", None): return self.figure.wears
+        sides = {n: np.degrees(np.arctan2(self.views[n].turn[1][0], self.views[n].turn[1][1])) for n in self.names}; way = min((1, -1), key=lambda w: sum(min(abs((w*b-a+180) % 360-180) for b in sides.values()) for a, *_ in self.figure.coat.start)); sides = {n: way*a for n, a in sides.items()}; return [min(sides, key=lambda n: abs((sides[n]-a+180) % 360-180)+20*abs(np.exp(self.views[n].v[3])/s-1)) for a, s, *_ in self.figure.coat.start]
+
+    def taken_apart(self, n, box, top):
+        """Under a place and its outlines: its shape without paint, the figure before with its own, and which picture painted what."""
+        x, y, w = box; old = self.was(); wide = 640; tiles = [("its shape, no paint", self.drawn([n], 2048, clay=True)[n][0])]
+        if old is not None: tiles += [("the figure before", self.drawn([n], 2048, old)[n][0]), ("its shape before", self.drawn([n], 2048, old, True)[n][0])]
+        row = Image.new("RGB", (4*wide, wide)); d = ImageDraw.Draw(row); im, self.share = self.painted(n, box); row.paste(im, (3*wide+2, 2)); d.text((3*wide+10, wide-12), "which picture painted it", font=font(20), fill="white", stroke_width=3, stroke_fill="black", anchor="lb")
+        for i, (word, a) in enumerate(tiles): row.paste(Image.fromarray(a).crop((int(x-w/2), int(y-w/2), int(x+w/2), int(y+w/2))).resize((wide-4, wide-4), Image.LANCZOS), (i*wide+2, 2)); d.text((i*wide+10, wide-12), word, font=font(20), fill="white", stroke_width=3, stroke_fill="black", anchor="lb")
+        page = Image.new("RGB", (4*wide, 2*wide)); page.paste(top, (0, 0)); page.paste(row, (0, wide)); return page
+
     def closer(self, near):
         """A place by name, in one picture or in those that see it best, as large as the page allows."""
         spots = self.places(); words = str(near).lower().strip(); stems = {Path(n).stem.lower(): n for n in self.names}; one = next((stems[s] for s in sorted(stems, key=len, reverse=True) if words.startswith(s)), None) or next((n for s, n in stems.items() if len(words.split()[0]) > 1 and s.startswith(words.split()[0])), None) if words else None
@@ -245,5 +310,5 @@ class Laid:
                 if len(some) == 4: break
             if not some: raise Problem("near", f"No picture shows the {place}")
         drawn = self.drawn([n for n, _ in some], 2048); wide = 960 if len(some) == 1 else 640; rows = [self.tile(n, box, wide, drawn) for n, box in some]; page = Image.new("RGB", (4*wide, sum(r.height for r in rows))); [page.paste(r, (0, i*r.height)) for i, r in enumerate(rows)]
-        if len(some) == 1: two = Image.new("RGB", (2*wide, 2*wide)); [two.paste(page.crop((i*wide, 0, (i+1)*wide, wide)), (i % 2*wide, i//2*wide)) for i in range(4)]; page = two
+        if len(some) == 1: page = self.taken_apart(*some[0], page.resize((2560, 640), Image.LANCZOS))
         return page, [n for n, _ in some]

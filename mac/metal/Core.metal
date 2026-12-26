@@ -69,7 +69,7 @@ struct CoreWorn {
     CoreWornPicture picture[coreWornMost]; // colour, and the distance to the outline
     float4 from[coreWornMost];             // the side it was taken from in degrees, pixels in a centimetre, width, height
     float4 even[(coreWornMost+3)*coreWornSteps]; // what takes the light along the outline away, every fifth of a centimetre. After those of the last one, what stays of a colour near the outline and the light that comes to it
-    int4 count;                            // how many there are, whether they agree on the light along the outline, and millionths of a metre in a centimetre of theirs
+    int4 count;                            // how many there are, whether they agree on the light along the outline, millionths of a metre in a centimetre of theirs, and in thousandths how much of their detail wearing them loses
 };
 struct CoreBind;
 struct CoreBone;
@@ -349,6 +349,20 @@ inline float3 coreJoined(float3 p, float3 rest, uint mark, const device CoreJoin
     return p;
 }
 
+// After the bones may come how far places round the figure at rest shift for the eye that looks at it, a box of them
+// three numbers each, and last what the box is: lean.py.
+inline float3 coreLean(const device CoreBone *bones, thread uint &count, float3 p) {
+    const device float *box = (const device float *)(bones+count-1);
+    if (count < 2 || box[0] != 7777.f) return p;
+    const int3 n = int3(box[1],box[2],box[3]); const uint many = uint(box[8]);
+    count -= many+1;
+    const device packed_float3 *shift = (const device packed_float3 *)(bones+count);
+    const float3 at = clamp((p-float3(box[4],box[5],box[6]))*box[7],float3(0),float3(n)-1.001f);
+    const int3 i = int3(at); const float3 f = at-float3(i); float3 sum = 0;
+    for (int c = 0; c < 8; ++c) { const int3 o = int3(c&1,c>>1&1,c>>2), j = i+o; const float3 w = mix(1.f-f,f,float3(o)); sum += w.x*w.y*w.z*float3(shift[(j.x*n.y+j.y)*n.z+j.z]); }
+    return p+sum;
+}
+
 kernel void coreBend(const device packed_float3 *points [[buffer(0)]], const device packed_float3 *normals [[buffer(1)]],
                      const device CoreBind *bind [[buffer(2)]], const device CoreBone *bones [[buffer(3)]],
                      device packed_float3 *bent [[buffer(4)]], device packed_float3 *turned [[buffer(5)]],
@@ -356,9 +370,10 @@ kernel void coreBend(const device packed_float3 *points [[buffer(0)]], const dev
                      const device CoreJoin &join [[buffer(8)]], const device float *grids [[buffer(9)]],
                      const device uchar *tags [[buffer(10)]], constant bool &joins [[buffer(11)]],
                      device float4 *tones [[buffer(12)]],
-                     constant uint &count [[buffer(13)]], uint i [[thread_position_in_grid]]) {
+                     constant uint &all [[buffer(13)]], uint i [[thread_position_in_grid]]) {
     const CoreBind b = bind[i];
-    const float3 p = points[i], middle = b.middle;
+    uint count = all;
+    const float3 p = coreLean(bones,count,points[i]), middle = b.middle;
     const float own = float(b.own)/65535.f, fall = float(b.fall);
     const bool hangs = b.loose > 0.f && fall > 0.f;
     // A long lock swings slowly and a short one fast. What holds it is that far above it.
@@ -766,7 +781,12 @@ inline float3 coreWorn(const CoreWornAt in, const device CoreWear &wear, float3 
         float edge = dot_.a*2.f-1.f; edge = edge*abs(edge)*2.6f*from.y;
         const float deep = clamp(edge/from.y*5.f-.5f,0.f,float(coreWornSteps-1)); const int low = min(int(deep),coreWornSteps-2);
         const float3 even = mix(set.even[k*coreWornSteps+low].xyz,set.even[k*coreWornSteps+low+1].xyz,deep-float(low));
-        sum += in.share[j]*float4(dot_.rgb*even*in.seen[j],1.f);
+        float crisp = 1.f;
+        if (set.count.w > 0) { // a fold is as dark beside the cloth round it as its picture has it
+            const float3 about = set.picture[k].sample(smooth,in.at[j]/from.zw,level(log2(max(1.f,2.f*from.y)))).rgb;
+            crisp = pow(clamp((dot(dot_.rgb,float3(1.f))+.02f)/(dot(about,float3(1.f))+.02f),.3f,3.f),float(set.count.w)*1e-3f);
+        }
+        sum += in.share[j]*float4(dot_.rgb*even*in.seen[j]*crisp,1.f);
         if (set.count.y) { // whether it is a light strand or the dark between two
             brink += in.share[j]*(1.f-smoothstep(1.f,2.6f,edge/from.y)); // where its own light along the outline was taken off, a picture tells how light a spot is and no longer its color
             const float3 round_ = set.picture[k].sample(smooth,in.at[j]/from.zw,level(log2(max(1.f,.35f*from.y)))).rgb;
