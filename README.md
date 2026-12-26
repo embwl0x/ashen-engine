@@ -1,18 +1,18 @@
 # Ashen Engine for Apple Silicon
 
-Make short films on a Mac with native Metal rendering. Give a local agent a brief, edit a JSON scene, or write a Python shot with custom Metal shaders and sound. This independent fork of [Nick’s Ashen Engine](https://github.com/nkieswetter/ashen-engine) includes the original Bridge flight.
+Make short films on a Mac with native Metal rendering, or on [Linux](LINUX.md) with OpenGL. Give a local agent a brief, edit a JSON scene, or write a Python shot with custom Metal shaders and sound. This independent fork of [Nick’s Ashen Engine](https://github.com/nkieswetter/ashen-engine) includes the original Bridge flight.
 
 [**Download Mac DMG**](https://github.com/embwl0x/ashen-engine/releases/latest/download/Ashen-Mac-Engine.dmg) · [**Engine ZIP**](https://github.com/embwl0x/ashen-engine/releases/latest/download/Ashen-Mac-Engine.zip) · [**Agent instructions**](AGENTS.md) · [**Features**](FEATURES.md) · [**Films**](FILMS.md) · [**Sound**](SOUND.md) · [**Mac setup**](ONBOARDING.md) · [**MCP tools**](STUDIO.md#connecting-an-mcp-client) · [**Python shots**](STUDIO.md#python-shots) · [Full source with Bridge](https://github.com/embwl0x/ashen-engine/archive/refs/heads/main.zip)
 
 [**Linux engine**](https://github.com/embwl0x/ashen-engine/releases/latest/download/Ashen-Linux-Engine.tar.gz) · [Linux setup](LINUX.md) · [Optional NVIDIA CUDA backend](gpu/README.md)
 
-## Astra 6.3 · The Tidal Engine
+## The Climb
 
-[![A traveler crosses a causeway under an eclipse, a brass instrument turns and the camera dives into a field of ice](docs/astra-tidal-engine.webp)](https://github.com/embwl0x/ashen-engine/releases/tag/astra-tidal-engine-4k60)
+[![Stained glass bursts, a tower builds itself while the camera races up it, and the sun rises over a city above the clouds](docs/the-climb.webp)](https://github.com/embwl0x/ashen-engine/releases/tag/the-climb-4k60)
 
-[**4K60 original · 310 MiB**](https://github.com/embwl0x/ashen-engine/releases/download/astra-tidal-engine-4k60/Astra-6.3-The-Tidal-Engine-4K60.mp4) · [**1080p60 download · 40 MiB**](https://github.com/embwl0x/ashen-engine/releases/download/astra-tidal-engine-4k60/Astra-6.3-The-Tidal-Engine-1080p60.mp4) · [Editable source](examples/astra_tidal_engine.py) · [Recreate the film](ASTRA.md)
+[**Watch in 4K60 with sound · 188 MiB**](https://github.com/embwl0x/ashen-engine/releases/download/the-climb-4k60/The-Climb-4K60.mp4) · [**1080p60 · 45 MiB**](https://github.com/embwl0x/ashen-engine/releases/download/the-climb-4k60/The-Climb-1080p60.mp4)
 
-The full 17.5-second film has a stereo score and 1,050 frames rendered on Apple Silicon. The silent animation above shows excerpts at about 15 fps. Listen for the mechanical pulse and the pause before the title. One Python shot builds the traveler, mechanism, ice field, eclipse and lettering. A single line selects the built-in `astra` score. The film uses no external art or audio files.
+The last 34 seconds of a film an agent made with Ashen on a Mac. The glass, the city, the tower and the sky are built in code and drawn by the engine. The animation is silent and shows excerpts.
 
 ## Give this repo to your agent
 
@@ -55,7 +55,7 @@ printf '%s\n' '{"action":"preview","scene":"reverse","at":1.2}' | ./run.sh agent
 
 ## Render on Linux
 
-The Linux launcher renders Core, Studio and Bridge headlessly through OpenGL and EGL. It can use a GPU or Mesa llvmpipe on the CPU. Install the [Linux prerequisites](LINUX.md#set-up), download the [Linux engine](https://github.com/embwl0x/ashen-engine/releases/latest/download/Ashen-Linux-Engine.tar.gz) and run `./run.sh setup`. It makes [whole films](FILMS.md) too, with lamps, beams of light, metal, glass and titles. `--quality film`, the default, gives the Mac's film look and `--quality high` adds screen-space occlusion, reflections and bounce light ([Linux quality](LINUX.md#quality)). For Core and Studio on NVIDIA workers, see the [CUDA guide](gpu/README.md). The Mac launcher continues to use Metal.
+The Linux launcher renders Core, Studio and Bridge headlessly through OpenGL and EGL. It can use a GPU or Mesa llvmpipe on the CPU. Install the [Linux prerequisites](LINUX.md#set-up), download the [Linux engine](https://github.com/embwl0x/ashen-engine/releases/latest/download/Ashen-Linux-Engine.tar.gz) and run `./run.sh setup`. It makes [whole films](FILMS.md) too, with lamps, beams of light, metal, glass and titles, and draws [your own 3D models](LINUX.md#import-a-model), [solid letters](LINUX.md#solid-letters) and [cloth in the wind](LINUX.md#cloth-and-strands). Turning pictures into figures or places and sculpting need a Mac. `--quality film`, the default, gives the Mac's film look and `--quality high` adds screen-space occlusion, reflections and bounce light ([Linux quality](LINUX.md#quality)). For Core and Studio on NVIDIA workers, see the [CUDA guide](gpu/README.md). The Mac launcher continues to use Metal.
 
 ## Manual setup
 
@@ -196,13 +196,19 @@ The first command renders the arch. The second saves `Bridge-60fps.mp4`, PNGs, s
 
 ## Credits
 
+Surface measurements come from [ambientCG](https://ambientcg.com/) (CC0 1.0).
+
+Head shapes for age, sex and weight come from [MakeHuman](https://www.makehumancommunity.org/) (CC0 1.0). The head model uses [ICT-FaceKit](https://github.com/ICT-VGL/ICT-FaceKit) from the USC Institute for Creative Technologies, under the [MIT license](mac/studio/head.LICENSE).
+
+The body mesh, shape targets and rig are from MakeHuman (CC0), gathered in Anny by NAVER LABS Europe.
+
 Nick created and directed Ashen Engine and Ashen Reach. This fork is an independent Mac adaptation. Eligible original code is covered by the [Apache License 2.0](Ashen%20Core/LICENSE.txt).
 
 What embw_l0x added is under the [Apache License 2.0](LICENSE) too. Use it, change it and sell what you make with it. If you share the code, pass on the license and the [notice](NOTICE). The films and pictures you make are yours.
 
 The Linux version is the work of two contributors:
 
-- [nirzaf](https://github.com/nirzaf) brought Ashen to Linux and NVIDIA CUDA, and added its Film and High quality.
+- [nirzaf](https://github.com/nirzaf) brought Ashen to Linux and NVIDIA CUDA, and added its Film and High quality, 3D models, solid letters and cloth.
 - [qxp1X](https://github.com/qxp1X) made movies keep their color with FFmpeg 8 and got X11 displays working.
 
 Their code is copyright of its authors.

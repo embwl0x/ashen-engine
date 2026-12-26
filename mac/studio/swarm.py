@@ -26,15 +26,18 @@ class Swarm:
 
     positions is N×3. rotation is None, 3×3 or N×3×3. scale is a number, a
     tuple (x, y, z) for all, an array of N or N×3. color is hex or N×3 linear
-    RGB. emission is a number or N.
+    RGB. emission is a number or N. data is a number, N or N×1 to N×4 for the hooks of
+    a shot, which read it as the float4 `data`. Nothing else looks at it.
     """
 
     def __init__(self, mesh, positions, rotation=None, scale=1, color="#ffffff", emission=0,
                  roughness=.55, metallic=0, grain=0, tag=0, shadow=True, traced=True,
-                 reflection=0, transmission=0, brush=0, thickness=0, ids=None):
+                 reflection=0, transmission=0, brush=0, thickness=0, ids=None, data=0, light=False, made=None, top=None, wear=0):
         p = np.asarray(positions, "f4").reshape(-1, 3)
         n = self.count = len(p)
         self.ids = None if ids is None else np.asarray(ids).reshape(-1)
+        if ids is not None and not len(self.ids):
+            self.ids = np.empty(0, int)                        # [] before the first copy arrives has no type of its own
         if ids is not None and (len(self.ids) != n or not np.issubdtype(self.ids.dtype, np.integer) or len(np.unique(self.ids)) != n):
             raise Problem("s.swarm.ids", f"Give each of the {n} copies a whole number of its own")
         size = np.asarray(scale, "f4")
@@ -46,10 +49,11 @@ class Swarm:
         if not (np.isfinite(p).all() and np.isfinite(size).all() and (size > 0).all()):
             raise ValueError("Swarm positions must be finite and scales positive")
         turn = np.broadcast_to(np.eye(3, dtype="f4") if rotation is None else np.asarray(rotation, "f4"), (n, 3, 3))
-        self.mesh, self.casts_shadow, self.traced = mesh, bool(shadow), traced
-        look = self.material = Surface("#ffffff" if not isinstance(color, str) else color, roughness, metallic, grain, reflection, 0, tag, transmission, brush, thickness)
-        rgb = Material(color).linear_rgb() if isinstance(color, str) else np.asarray(color, "f4")
-        r = self.records = np.zeros((n, 32), "f4")
+        shadow, traced = shadow and not light, traced and not light
+        self.mesh, self.casts_shadow, self.traced, self.light = mesh, bool(shadow), traced, bool(light)
+        look = self.material = Surface("#ffffff" if not isinstance(color, str) else color, roughness, metallic, grain, reflection, 0, tag, transmission, brush, thickness, made, top, wear)
+        rgb = look.linear_rgb() if isinstance(color, str) else np.asarray(color, "f4")
+        r = self.records = np.zeros((n, 36), "f4")
         place, normal = r[:, :12].reshape(n, 3, 4), r[:, 12:24].reshape(n, 3, 4)
         place[:, :, :3] = turn*size[:, None, :]
         place[:, :, 3] = p
@@ -60,7 +64,12 @@ class Swarm:
         r[:, 24:27] = rgb
         optics = round(look.transmission*255)+256*round(look.brush*255)+65536*round(look.thickness*1000)
         r[:, 27] = optics if shadow else -optics-1
-        r[:, 28:31] = roughness, metallic, grain
+        r[:, 28:31] = roughness, metallic, look.matter or grain
+        own = np.asarray(data, "f4")
+        own = own[:, None] if own.ndim == 1 else own
+        if own.ndim and (own.ndim != 2 or len(own) != n or not 1 <= own.shape[1] <= 4) or not np.isfinite(own).all():
+            raise Problem("s.swarm.data", f"Give one finite number, or an array with 1 to 4 of them for each of the {n} copies")
+        r[:, 32:32+(own.shape[1] if own.ndim else 1)] = own
         # A sphere around each copy is close enough to aim the shadow map.
         reach = np.linalg.norm(mesh.positions, axis=1).max()*size.max(axis=1, keepdims=True) if n else np.zeros((0, 1))
         self.reach = np.asarray(reach[:, 0], "f4")
@@ -74,9 +83,11 @@ class Swarm:
         own[:3, :3], spots = one.transform, places+turns @ one.position
         extra = {k: getattr(look, k, 0) for k in ("emission", "tag", "reflection", "transmission", "brush", "thickness")}
         many = cls(one.mesh, spots, color=look.color, roughness=look.roughness, metallic=look.metallic, grain=look.grain, shadow=one.casts_shadow,
-                   traced=getattr(one, "traced", True), **extra).placed(turns, own)
+                   traced=getattr(one, "traced", True), light=getattr(one, "light", False), **extra).placed(turns, own)
         many.material = look
-        if getattr(one.mesh, "alive", 0):
+        if getattr(look, "matter", 0):
+            many.records[:, 30] = look.matter
+        elif getattr(one.mesh, "alive", 0):
             many.records[:, 30] = -one.mesh.alive
         # The corners of each copy say how far it reaches, which keeps the shadow maps as sharp as for single things.
         p = one.mesh.positions

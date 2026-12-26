@@ -13,6 +13,7 @@ from publish import publish
 from . import ways
 from .effects import LENGTHS, SURFACES, layer
 from .dialogue import SAY, ROOMS, duck, finish, voiced
+from .machine import Machine
 from .orchestra import RATE, movements, notes
 from .schema import Problem, SEED, array, choice, number, record, validate
 from .sculpt import rotate
@@ -69,7 +70,7 @@ class Made(dict):
     """A cue the engine worked out from a scene, or one that was checked before with the shot it is from. There can be as many as it takes."""
 
 
-def heard(data, drops, seconds, contacts):
+def heard(data, drops, seconds, contacts, flights={}):
     """The cues of steps and landings as the camera of that moment hears them.
 
     Each contact is (second, object, point on it in metres before the scene places it, cues). In a shot of a whole
@@ -88,8 +89,12 @@ def heard(data, drops, seconds, contacts):
         turn,shift = ways.frames(data,name,p)
         at = item.get("position",(0,0,0))+rotate(*item.get("rotation",()))@(point*np.asarray(item.get("scale",1)))
         spots = turn@at+shift
-        view = next((c["view"] for c in reversed(data.get("cuts",[])) if c["at"]<=now),"camera")
-        view = p["camera"] if view=="camera" else p["views"][view]
+        shown = next((c["view"] for c in reversed(data.get("cuts",[])) if c["at"]<=now),"camera")
+        view = p["camera"] if shown=="camera" else p["views"][shown]
+        if shown in flights:
+            roll = view.get("roll",0) if "fly" in view else 0
+            view = dict(view,**flights[shown](now))
+            view["roll"] += roll
         camera = Camera(**{k:view[k] for k in ("eye","target","fov","roll") if k in view})
         x,_,_,depth = camera.matrix(aspect)@np.column_stack((spots,np.ones(len(spots)))).T
         # x equals the depth at the edge of the picture. Beside or behind the camera only the side counts.
@@ -106,6 +111,31 @@ def heard(data, drops, seconds, contacts):
                 out += [Made(c,at=round(float(t+late),5),pan=round(float(side),3),
                              gain=round(float(c["gain"]*level),4)) for c in cues]
     return out
+
+
+def outdoors(spec,weather,seconds):
+    # Use the shutter samples already taken, including cuts and Python functions.
+    t = sorted(weather)
+    rain,wind,snow,wet,roofs = np.array([weather[k] for k in t]).T
+    cues = list((spec or {}).get("cues",()))
+    for kind,level in (("wind",wind),("rain",rain)):
+        if any(c["kind"]==kind for c in cues): continue
+        beat = 1 if np.ptp(level)>.1 else 5
+        for start in np.arange(0,seconds,beat):
+            span = min(seconds-start,beat*1.09)
+            mid = start+span*.5
+            gain = float(np.interp(mid,t,level))
+            if not gain: continue
+            cue = Made(kind=kind,at=float(start),duration=span,gain=gain)
+            if kind=="rain": cue["pitch"] = -18*float(np.interp(mid,t,roofs))
+            cues.append(cue)
+    if not cues: return spec
+    if not (spec or {}).get("surfaces"):
+        for c in cues:
+            if c["kind"]!="footstep" or "material" in c: continue
+            if np.interp(c["at"],t,snow)>.05: c["material"] = "snow"
+            elif np.interp(c["at"],t,wet)>.6: c["material"] = "water"
+    return plan(dict(spec or {},cues=cues),seconds)
 
 
 def placements(spec):
@@ -383,8 +413,8 @@ def create(takes, action, args, *, film=None):
         return dict(report,dry_run=True)
     directory = Path(tempfile.mkdtemp(prefix=action+"-",dir=takes))
     dest = directory/(("scored" if source else "sound")+suffix)
-    produce(spec,dest,source)
+    with Machine() as machine: produce(spec,dest,source)
     receipt = directory/"receipt.json"
-    report.update(file=str(dest),receipt=str(receipt),take=directory.name,elapsed=round(perf_counter()-start,3))
+    report.update(file=str(dest),receipt=str(receipt),take=directory.name,machine=machine.told(),elapsed=round(perf_counter()-start,3))
     receipt.write_text(json.dumps(report,indent=2)+"\n")
     return dict(report,sound=summary(spec))

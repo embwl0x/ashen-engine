@@ -46,7 +46,7 @@ def treads(opts, seconds):
         period = cycle_seconds(motion,opts.get("tempo",1))
         stride = (1820 if motion=="run" else 1160)*opts.get("stride",1)*opts.get("leg_length",1)
         for side,phase in ((1,0),(-1,.5)):
-            foot = rotate(x=-incline)@step(0,motion,side,hips,stride)[3]["sole"]
+            foot = rotate(x=-incline)@step(0,motion,side,hips,stride)[0]
             first = (phase-opts.get("phase",0))%1*period
             for k in range(ceil((seconds-first)/period-1e-9)):
                 yield first+k*period,side,1 if motion=="run" else .8,foot
@@ -107,7 +107,7 @@ def footstep_cues(shot, seconds):
         contacts += [(t,name,point,[dict(kind="footstep",count=1,pitch=.55*side,gain=gain)]) for t,side,gain,point in steps]
     if not contacts:
         raise Problem("footsteps","Include a walk, run, turn or stairs with a landing before the cut")
-    return heard(shot.data,shot.drops,seconds,contacts)
+    return heard(shot.data,shot.drops,seconds,contacts,shot.flights)
 
 
 def ease(t):
@@ -179,7 +179,7 @@ def _plan(commands, height, tempo, leg_length, stride, path):
         else:
             if "walk" in spec:
                 distance = spec["walk"]/unit
-                n = max(1,ceil(distance/step_length-1e-9))
+                n = max(1,ceil(abs(distance)/step_length-1e-9))
                 kind,tread,rise = "walk",distance/n,0.
                 seconds = .52/tempo
             else:
@@ -225,6 +225,9 @@ class Route:
         # and velocity match the constant-speed middle and both rest poses.
         k = min(m.count-1,int(t*m.count))
         u = t*m.count-k
+        if m.rise:
+            # Wait over the new foot, then hurry the other one past the riser.
+            u -= .076*sin(2*pi*u)
         side = (-1 if m.angle<0 else 1)*(-1)**k
         progress = k-.5+u
         if k==0:
@@ -292,3 +295,36 @@ class Pose:
     lift: float = 0.
     lead: float = 0.
     seated: float = 0.
+
+
+def balance(dt,gravity,height,lever,hip,support,load,reserve,free,knee=None):
+    """Minimise support error and joint moments together. Distances are horizontal metres,
+    moments divided by body weight. The two unknowns at each knot are hip and trunk travel."""
+    from scipy.sparse import diags, eye, vstack
+    from scipy.linalg import solveh_banded
+    n = len(hip)
+    x,y = eye(2*n,format="csr")[::2],eye(2*n,format="csr")[1::2]
+    # Reflect the end samples for zero velocity. The pressure centre leads a falling mass.
+    d = diags([1.,-2.,1.],[-1,0,1],shape=(n,n),format="csr")
+    d[0,0] = d[-1,-1] = -1
+    acc = d/(dt*dt)
+    centre = x+lever*y
+    z = np.asarray(height).reshape(-1,1)
+    pressure = centre-(acc@centre).multiply(z/gravity)
+    # Angular acceleration and gravity both contribute to the moment about the hip.
+    torque = lever*(y-(acc@centre).multiply(.35*z/gravity))
+    anchor = np.asarray(free)[:,None]
+    costs = [(pressure, support-load, 6*anchor),
+             (torque, -load, 1.), (centre, support-load, 1.3*anchor/reserve),
+             (x, hip, 1.4+14*(1-anchor)),(y, 0, .42),
+             (acc@x,0,.022/reserve),(acc@y,0,.012/reserve)]
+    if knee is not None:
+        # Below the thigh, the knee carries the upper links and their load with a shorter lever.
+        costs.append((.86*centre-(acc@centre).multiply(.46*z/gravity),.86*knee-load,.9*anchor/reserve))
+    A = vstack([a.multiply(w) for a,_,w in costs],format="csr")
+    b = np.vstack([np.broadcast_to(v*w,hip.shape) for _,v,w in costs])
+    H = A.T@A
+    band = np.zeros((6,2*n))
+    for k,row in enumerate(band): row[:2*n-k] = H.diagonal(-k)
+    result = solveh_banded(band,A.T@b,lower=True)
+    return result[::2],result[1::2]

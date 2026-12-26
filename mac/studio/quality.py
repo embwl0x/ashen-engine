@@ -1,5 +1,5 @@
 """One set of image options for trusted shots, the JSON CLI and MCP."""
-from ashen_core.renderer import capabilities
+from ashen_core import renderer
 from frame_rates import STUDIO_FPS
 from .schema import Problem, choice, number
 
@@ -18,7 +18,7 @@ CODECS = {"h264": "H.264 SDR MP4", "hevc": "HEVC SDR MP4, about 60% of the H.264
 OPTIONS = {
     "quality": {**choice(*PRESETS), "description": "Film for shutter motion. Quick for MetalFX ray drafts. Cinema for native GI, 4 subframes and HDR. Master for 8 subframes and 24 diffuse rays."},
     "geometry": {**choice("auto","original"), "description": "Auto refines Studio sphere, ring, box and cylinder meshes with smooth curves and rounded edges. Original preserves the source facets."},
-    "subframes": {**number(1,128,"integer"), "description":"Scene samples per frame, combined in linear light. Above 8 in raster light, motion and lens blur are blended on the GPU from two poses and extra samples are cheap."},
+    "subframes": {**number(1,128,"integer"), "description":"Shutter samples for motion and focus. With daylight or lamps Metal Film lights one picture. Use samples=4 to light both sides of an edge."},
     "shutter": {**number(0,360), "description":"Shutter angle in degrees. Zero freezes motion."},
     "aperture": {**number(0,150), "description":"Lens opening diameter in mm. Zero keeps all depths sharp."},
     "focus": {**number(.001,10000), "description":"Focus distance in metres. Defaults to the camera target."},
@@ -29,12 +29,12 @@ OPTIONS = {
     "gi_samples": number(1, 64, "integer"),
     "exposure": {**number(-6, 6), "description": "Exposure in stops."},
     "samples": {"type": "integer", "enum": [1, 2, 4]},
-    "dry_run": {"type": "boolean", "description": "Return resolved settings without creating a take."},
+    "dry_run": {"type": "boolean", "description": "Return resolved settings without creating a take. preview and board also build their moments and count what stands there, or say what is wrong."},
 }
 
 
 def feature_report():
-    caps = capabilities()
+    caps = dict(renderer.capabilities(), hevc_hardware_1080p=renderer.hevc())
     suggested = {"quality": "cinema"}
     if not caps["ray_tracing"]:
         suggested["lighting"] = "raster"
@@ -62,14 +62,14 @@ def resolve(args, action, size, w, h, frames, fps):
     codec = args.get("codec", preset["codec"]) if action == "render" else None
     if "gi_samples" in args and lighting != "gi":
         raise Problem("gi_samples", "Choose lighting=gi or omit gi_samples")
-    caps = capabilities()
+    caps = renderer.capabilities()
     if not caps["device"]:
         raise Problem("device", "A Metal device is required")
     if lighting != "raster" and not caps["ray_tracing"]:
         raise Problem("lighting", "Metal ray tracing unavailable. Use lighting=raster and omit gi_samples")
     if scale != "native" and not caps["metalfx_spatial"]:
         raise Problem("scale", "MetalFX unavailable. Use scale=native")
-    if codec in ("hevc","hdr") and not caps["hevc_hardware_1080p"]:
+    if codec in ("hevc","hdr") and not renderer.hevc():
         raise Problem("codec", "Hardware HEVC unavailable. Use codec=h264")
     factor = {"native":1, "quality":.75, "performance":.5}[scale]
     settings = dict(lighting=lighting, scale=scale, exposure=args.get("exposure", 0),

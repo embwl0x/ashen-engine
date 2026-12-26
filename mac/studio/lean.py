@@ -13,6 +13,8 @@ from scipy.sparse.linalg import splu
 from scipy.spatial import cKDTree
 
 from .bones import MARK
+from .crew import hands
+from .threads import together
 
 STEP, MOST, NEAR = 3.5, 2.5, 20.      # centimetres between two places that shift, how far one may, and degrees over which pictures give way to each other
 
@@ -48,8 +50,7 @@ def matched(photo, drawn, own, shown, view, p, close):
     half = int(round((1. if close else 2.2)*fine)); wide = 2*half+1; mean = lambda q: uniform_filter(q, wide, mode="constant"); share = mean(both.astype("f4"))+1e-6; a, b = (np.where(both, q-mean(q*both)/share, 0) for q in (a, b)); va, vb = mean(a*a), mean(b*b)+1e-7; most = int(round((1.1 if close else 1.6)*fine)); n = 2*most+1; score = np.full((n, n, *a.shape), -1., "f4")
     def one(at):
         i, j = at; q, v = (np.roll(m, (most-i, most-j), (0, 1)) for m in (a, va)); score[i, j] = mean(q*b)/np.sqrt((v+1e-7)*vb)
-    from .around import POOL
-    list(POOL.map(one, [(i, j) for i in range(n) for j in range(n)])); step = max(2, int(round((.6 if close else 1.4)*fine))); y, x = (q.ravel() for q in np.mgrid[half:a.shape[0]-half:step, half:a.shape[1]-half:step]); ok = both[y, x] & (share[y, x] > .75) & (np.sqrt(np.minimum(va, vb)[y, x]) > .018); y, x = y[ok], x[ok]
+    together(one, [(i, j) for i in range(n) for j in range(n)]); step = max(2, int(round((.6 if close else 1.4)*fine))); y, x = (q.ravel() for q in np.mgrid[half:a.shape[0]-half:step, half:a.shape[1]-half:step]); ok = both[y, x] & (share[y, x] > .75) & (np.sqrt(np.minimum(va, vb)[y, x]) > .018); y, x = y[ok], x[ok]
     if not len(y): return np.zeros(0, int), np.zeros((0, 2)), np.zeros(0)
     c = score[:, :, y, x]; flat = c.reshape(n*n, -1); top = flat.argmax(0); i, j = np.divmod(top, n); best = flat[top, np.arange(len(y))]; inside = (i > 0) & (i < n-1) & (j > 0) & (j < n-1); i, j = np.clip(i, 1, n-2), np.clip(j, 1, n-2); o = np.arange(len(y))
     bow = lambda l, m, r: np.clip(.5*(l-r)/np.minimum(l-2*m+r, -1e-6), -.5, .5); dy = i-most+bow(c[i-1, j, o], c[i, j, o], c[i+1, j, o]); dx = j-most+bow(c[i, j-1, o], c[i, j, o], c[i, j+1, o]); far = np.hypot(np.arange(n)[:, None, None]-i, np.arange(n)[None, :, None]-j); second = np.where(far > .45*half+1, c, -1).reshape(n*n, -1).max(0)
@@ -99,7 +100,7 @@ class Lean:
     def __init__(self, d, figure):
         """`d` holds low, n, on, shift (pictures by places by 3, in centimetres), side (where each picture was taken from) and counts (how much a picture says about each place)."""
         self.d, k = d, figure.scale; self.low, self.n = np.asarray(d["low"], float)*k, np.asarray(d["n"]); self.on = d["on"]; self.shift = (d["shift"]*d["counts"][..., None]*k).astype("f4"); self.counts = d["counts"].astype("f4"); self.side = d["side"]; self.step = STEP*k
-        bones = figure.start[-1]; at = np.stack(np.unravel_index(self.on, self.n), 1)*self.step+self.low; p, b = figure.rest.positions[::9], figure.bind[::9]; near = cKDTree(p).query(at, 24, workers=-1)[1]; self.of = np.zeros((len(at), bones), "f4"); held = b["bone"] < bones
+        bones = figure.start[-1]; at = np.stack(np.unravel_index(self.on, self.n), 1)*self.step+self.low; p, b = figure.rest.positions[::9], figure.bind[::9]; near = cKDTree(p).query(at, 24, workers=hands())[1]; self.of = np.zeros((len(at), bones), "f4"); held = b["bone"] < bones
         for c in range(4): w = b["weight"][near, c]*held[near, c]; np.add.at(self.of, (np.arange(len(at))[:, None], np.minimum(b["bone"][near, c], bones-1)), w)
         bare = self.of.sum(1) < 1; self.of[bare, figure.start[figure.order[0]]] = 1; self.of /= self.of.sum(1, keepdims=True); self.used = np.flatnonzero(self.of.max(0) > 0); self.of = self.of[:, self.used]; self.mid = (self.of.T @ at)/self.of.sum(0)[:, None]; self.most = self.shift.shape[1]
 

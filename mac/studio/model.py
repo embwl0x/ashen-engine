@@ -385,7 +385,8 @@ class Clip:
 class Solid(Mesh):
     """Triangles with a picture wrapped round them. `wrap` holds where on the picture, and a colour."""
 
-    def __init__(self, positions, normals, wrap, corners, paint):
+    def __init__(self, positions, normals, wrap, corners, paint, map_uv=None):
+        self.map_uv = map_uv
         self.positions, self.normals, self.wrap, self.corners, self.paint = positions, normals, wrap, corners, paint
 
 
@@ -456,7 +457,7 @@ def hidden(names, above, dim, levels):
     return out
 
 
-def read(data, path, own=None):
+def read(data, path, own=None, *, map_transforms=False):
     """Everything a model file shows, as a dictionary to keep as JSON and one of arrays.
     `own` holds what the user set: turn, height, materials."""
     own = own or {}
@@ -475,7 +476,8 @@ def read(data, path, own=None):
     A, W = file.axes, joints.stand(nine[:, :3], joints.turns(nine[:, 3:6], file.base[-n:]), nine[:, 6:])
 
     # What is drawn, and with which material.
-    shelf, used, paints, slots, colored = paint.Shelf(path, own.get("pictures"), file.closed), {}, [], {}, {}
+    shelf = paint.Shelf(path, own.get("pictures"), file.closed, map_transforms=map_transforms)
+    used, paints, slots, colored = {}, [], {}, {}
     materials, called = own.get("materials", {}), set(file.materials.values()) or {"plain"}
     if unknown := [k for k in materials if k not in called | {"*"}]:
         raise ValueError(f"No material called {unknown[0]}. Here: "+", ".join(sorted(called)))
@@ -495,10 +497,11 @@ def read(data, path, own=None):
             continue
         skin, looks = form.skin, form.looks
         solid = skin is None and not looks and not stirred[where].any()
-        once = len(where) == 1
+        once = len(where) == 1 and where[0] not in file.instances
         first = next(iter(shape.sheets), "")
         for node in where:
-            polygons += shape.polygons
+            copies = file.instances[node][0] if node in file.instances else 1
+            polygons += shape.polygons*copies
             keys = one.wears(node) or [None]
             table = [material(k) for k in keys]
             slot = np.where((shape.slots >= 0) & (shape.slots < len(table)), shape.slots, 0).astype("i4")
@@ -531,6 +534,24 @@ def read(data, path, own=None):
                             p, n = p @ M[:3, :3].T+M[:3, 3], n @ np.linalg.pinv(M[:3, :3])
                             n /= np.maximum(np.linalg.norm(n, axis=1, keepdims=True), 1e-12)
                         arrays[f"{k}.p"], arrays[f"{k}.n"], arrays[f"{k}.w"], arrays[f"{k}.c"] = p.astype("f4"), n.astype("f4"), wrap, corners
+                        if q["sheets"]:
+                            # glTF indexes all sets together. Without supplied normals
+                            # the reader expands UVs per corner before welding faces.
+                            source = origin
+                            if shape.points is not None:
+                                source = np.empty(len(p), "i4")
+                                source[corners] = shape.tri[tri].reshape(-1)
+                            uses = ("packed" if "packed" in q["pictures"] else "ao", "normal", "glow")
+                            if "packed" in q["pictures"] and "ao" in q["sheets"]:
+                                uses += ("ao",)
+                            uv = np.empty((len(p), len(uses), 2), "f4")
+                            for j, use in enumerate(uses):
+                                if use in q["sheets"]:
+                                    uv[:, j] = shape.sheets[q["sheets"][use]][source]
+                                    uv[:, j, 1] = 1-uv[:, j, 1]
+                                else:
+                                    uv[:, j] = wrap[:, :2]
+                            arrays[f"{k}.uv"] = uv
                         if skin:
                             arrays[f"{k}.skin"], arrays[f"{k}.bones"], arrays[f"{k}.bind"] = skin[0][origin], skin[1], skin[2]
                         if looks:
@@ -555,11 +576,15 @@ def read(data, path, own=None):
                     if tile and len(pieces) > 1:
                         name += f".{tile}"
                     first_, k_ = name, again.get(name, 2)
-                    while name in taken:
-                        name, k_ = f"{first_}.{k_}", k_+1
+                    for copy in range(copies):
+                        while name in taken:
+                            name, k_ = f"{first_}.{k_}", k_+1
+                        taken.add(name)
+                        part = dict(name=name, mesh=k, node=int(node), paint=slots[kind], still=bool(solid and once), bent=bool(skin) or f"{k}.looks" in arrays)
+                        if node in file.instances:
+                            part["instance"] = copy
+                        parts.append(part)
                     again[first_] = k_
-                    taken.add(name)
-                    parts.append(dict(name=name, mesh=k, node=int(node), paint=slots[kind], still=bool(solid and once), bent=bool(skin) or f"{k}.looks" in arrays))
     if not parts:
         raise Broken("There is no surface to see in this file"+(". It only has "+", ".join(file.skipped) if file.skipped else ""))
     parts = gathered(parts, arrays)
@@ -575,6 +600,17 @@ def read(data, path, own=None):
     for k, v in T.items():
         arrays["tree."+k] = v
     arrays["tree.own"], arrays["tree.base"] = file.own, file.base
+    for node, (count, rows) in file.instances.items():
+        if node in unseen:
+            continue
+        local = np.tile(np.eye(4), (count, 1, 1))
+        if "ROTATION" in rows:
+            local[:, :3, :3] = matrix(rows["ROTATION"].astype(float))
+        if "SCALE" in rows:
+            local[:, :3, :3] *= rows["SCALE"][:, None, :]
+        if "TRANSLATION" in rows:
+            local[:, :3, 3] = rows["TRANSLATION"]
+        arrays[f"instances.{node}"] = local
     for i, c in enumerate(moves):
         for k in ("channel", "layer", "start", "t", "v", "mode", "slopes", "heavy"):
             arrays[f"clip{i}.{k}"] = c[k]
@@ -603,7 +639,9 @@ def gathered(parts, arrays):
             each = [p["mesh"] for p in group]
             begin = spans([len(arrays[f"{m}.p"]) for m in each])
             corners = np.concatenate([arrays[f"{m}.c"]+b for m, b in zip(each, begin)]).astype("u4")
-            for word in ("p", "n", "w"):
+            for word in ("p", "n", "w", "uv"):
+                if word == "uv" and f"{k}.uv" not in arrays:
+                    continue
                 arrays[f"{k}.{word}"] = np.concatenate([arrays[f"{m}.{word}"] for m in each])
             arrays[f"{k}.c"], arrays[f"{k}.nodes"], arrays[f"{k}.begin"] = corners, np.array([p["node"] for p in group]), begin
         out.append(dict(group[0], names=[p["name"] for p in group]))
@@ -649,7 +687,7 @@ class Model:
                     n = (n/np.linalg.norm(n, axis=1, keepdims=True)).astype("f4")
                     p.setflags(write=False)
                     n.setflags(write=False)
-                self.meshes[key] = Solid(p, n, w, c, paints[q["paint"]])
+                self.meshes[key] = Solid(p, n, w, c, paints[q["paint"]], arrays.get(f"{key[0]}.uv"))
         self.triangles = sum(len(self.solids[q["mesh"]][3])//3 for q in self.parts)
         self.moving = any(not q["still"] for q in self.parts) and bool(self.clips)
         self.main = max(range(len(self.parts)), key=lambda i: len(self.solids[self.parts[i]["mesh"]][0]))
@@ -760,6 +798,8 @@ class Model:
             mesh, M = self.meshes[k, q["paint"]], np.eye(4)
             if not q["still"]:
                 M = W[i] @ self.own[i]
+                if "instance" in q:
+                    M = M @ self.arrays[f"instances.{i}"][q["instance"]]
             elif pose and f"{k}.nodes" in self.arrays:         # many parts in one mesh, each with its own node
                 if k not in self.each:
                     self.each[k] = np.zeros((len(mesh.positions), 8), "u2")

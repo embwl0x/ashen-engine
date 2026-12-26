@@ -6,6 +6,7 @@ import numpy as np
 from scipy.ndimage import distance_transform_edt as beyond, gaussian_filter as blur, map_coordinates
 from scipy.spatial import cKDTree
 from . import knobs
+from .threads import together
 
 unit = lambda v: v/np.maximum(np.linalg.norm(v, axis=-1, keepdims=True), 1e-9)
 smooth = lambda a, b, x: (lambda t: t*t*(3-2*t))(np.clip((x-a)/(b-a), 0, 1))
@@ -88,7 +89,7 @@ def made(pictures, views, skin, normals, corners, ears, tell=lambda *_: None):
     return out, new, normals
 
 
-def painted_out(pictures, views, leaves, fill, pool, room=.3):
+def painted_out(pictures, views, leaves, fill, room=.3):
     """Pictures without the ears they show, and without what glasses have behind them, so that none is painted a second time on what lies there."""
     from PIL import Image, ImageDraw
     mid = np.mean([l[0][:, 0].mean() for l in leaves]) if leaves else 0
@@ -103,4 +104,4 @@ def painted_out(pictures, views, leaves, fill, pool, room=.3):
         if all_.any(): all_ = beyond(~all_) < room*s
         if getattr(q, "hook", None) is not None: all_ |= q.hook; q.hook = None
         if all_.any(): q.rgb = fill(q.rgb.astype(float), all_, ~all_ & (q.mask > .5)).astype("f4")
-    list(pool.map(clean, [k for k in pictures if k in views]))
+    together(clean, [k for k in pictures if k in views])

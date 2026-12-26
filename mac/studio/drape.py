@@ -14,6 +14,7 @@ from scipy.spatial import cKDTree
 from scipy.spatial.transform import Rotation
 
 from .cloth import Cloth, between
+from .crew import hands
 
 KNOTS, RATE, BEFORE = 200, 60, 150               # knots at most, looks a second, and how many of them it gets to settle before a scene
 HEAVY = 2.5                                       # kilograms a square metre, a coat that is lined
@@ -43,7 +44,7 @@ def made(p, n, f, mine, weights, legs, start, height, most=KNOTS):
     beside = np.unique(np.sort(np.concatenate((face[:, :2], face[:, 1:], face[:, ::2])), 1), axis=0); hop = csr_matrix((np.ones(2*len(beside)), (beside.ravel("F"), beside[:, ::-1].ravel("F"))), (len(k),)*2); two = ((hop @ hop) > 0).toarray() & ~(hop.toarray() > 0) & ~np.eye(len(k), dtype=bool); a, b = np.nonzero(np.triu(two)); straight = np.linalg.norm(s[k[a]]-s[k[b]], axis=1) > 1.45*gap; a, b = a[straight], b[straight]
     link = np.concatenate((beside, np.c_[a, b])); give = np.r_[np.full(len(beside), 2e-7), np.full(len(a), 6e-6)]; mix = np.random.default_rng(0).permutation(len(link)); x = s[k].astype("f4"); held = s[k][:, 2] > s[:, 2].max()-.012*height
     # each point goes with the four knots nearest along the cloth, and what the fifth would have is taken off them
-    j = np.argsort(D, 0, kind="stable")[:5]; d = np.take_along_axis(D, j, 0); d = np.where(np.isfinite(d), d, 9.); w = np.maximum(1-d[:4]/np.maximum(d[4:], 1e-6), 0)**2; back = cKDTree(s).query(q, workers=-1)[1]; which, share = j[:4].T[back], (w/np.maximum(w.sum(0), 1e-9)).T[back]
+    j = np.argsort(D, 0, kind="stable")[:5]; d = np.take_along_axis(D, j, 0); d = np.where(np.isfinite(d), d, 9.); w = np.maximum(1-d[:4]/np.maximum(d[4:], 1e-6), 0)**2; back = cKDTree(s).query(q, workers=hands())[1]; which, share = j[:4].T[back], (w/np.maximum(w.sum(0), 1e-9)).T[back]
     bodies, bone = [], []
     for l, (spots, begin) in legs:                                       # a leg is as wide and as deep as it is, in two rows of capsules
         for c in range(min(2, len(l.joints)-1)):
@@ -69,7 +70,7 @@ def of(skeleton, p, n, f, piece, bind):
 
     def hips(x):
         """What the body under each place moves with, so the edge that is held never leaves it."""
-        away, i = tree.query(x, 24, workers=-1); b = bind[on[i]]; w = b["weight"]/65535/(away[..., None]+.004); out = np.zeros((len(x), skeleton.start[-1])); np.add.at(out, (np.arange(len(x))[:, None, None], b["bone"]), w); return out/out.sum(1, keepdims=True)
+        away, i = tree.query(x, 24, workers=hands()); b = bind[on[i]]; w = b["weight"]/65535/(away[..., None]+.004); out = np.zeros((len(x), skeleton.start[-1])); np.add.at(out, (np.arange(len(x))[:, None, None], b["bone"]), w); return out/out.sum(1, keepdims=True)
     got = made(p, n, f, mine, hips, under, skeleton.start, skeleton.height, min(KNOTS, room))
     if got is None: return None
     d, at, which, share = got; bind = bind.copy(); bind["bone"][at] = skeleton.start[-1]+which; whole = np.round(share*65535).astype(int); whole[np.arange(len(at)), share.argmax(1)] += 65535-whole.sum(1); bind["weight"][at] = whole; bind["middle"][at] = p[at]

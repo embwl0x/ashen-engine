@@ -1,6 +1,21 @@
-# Drops, shallow water and wind
+# Pieces, drops, shallow water and wind
 
 All examples use built-in geometry in metres. Start at the engine root after [Mac setup](ONBOARDING.md). The CLI, JSON requests and MCP share the same scene fields. Use `./run.sh agent schema` to check the installed controls.
+
+## Build and break
+
+Put `"build": 2` on a solid, text, copies, a group or a model with a closed mesh. Pieces fly in from beyond the frame, heavy ones first in each course. At 2 seconds the original stands there. With `"break": 3` it comes apart a second later.
+
+```json
+{"shape":"box","material":"glass","scale":[2,0.04,1.6],
+ "build":{"from":0,"to":2,"beat":120},"break":{"at":3,"hit":[0.4,0,1]}}
+```
+
+`beat` is beats per minute, counted back from the last landing. For exact seconds give `"build":{"cues":[0.5,1,1.75]}`. The blow runs out from `hit` in world metres. Give a thin pane a material with `transmission`. For a tower put the windows and floors in the same group so they fall together. Try [Beacon](examples/beacon.json) with `./run.sh agent render beacon --size draft --impacts` to hear the landings.
+
+In Python use `s.add("sphere", "#bd6941", (0,0,1), .5, build=2, breaks=3)`. The same two arguments work on `s.mesh`, `s.text`, `s.swarm` and `s.model`, or around several calls with `with s.group(build=2, breaks=3):`.
+
+Pieces take their shape and placement at the last landing or the blow. They settle on a level floor and can overlap one another. Open shells may leave gaps.
 
 ## Drop a prop
 

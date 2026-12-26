@@ -68,6 +68,90 @@ class ImportedModels(unittest.TestCase):
             stub.start()
             self.addCleanup(stub.stop)
 
+    def test_gltf_instances_share_a_mesh_and_follow_the_parent(self):
+        from ashen_core import Renderer
+        from studio import models
+        from studio.scene import Shot
+        shots = []
+        for mode in ("copies", "nodes"):
+            folder = self.folder/mode
+            folder.mkdir()
+            path = panel(folder)
+            doc = json.loads(path.read_text())
+            del doc["skins"]
+            doc["nodes"] = [dict(mesh=0, name="panel", scale=[.5,1,1]), dict(children=[0])]
+            doc["scenes"][0]["nodes"] = [1]
+            positions = [[-2,0,0], [2,0,0]]
+            rotations = [[0,0,0,127], [0,0,127,0]]
+            scales = [[1,.5,1], [1.5,.75,1]]
+            if mode == "copies":
+                ext = "EXT_mesh_gpu_instancing"
+                doc["extensionsUsed"] = doc["extensionsRequired"] = [ext]
+                attrs = {}
+                doc["nodes"][0]["extensions"] = {ext: dict(attributes=attrs)}
+                with (folder/"panel.bin").open("ab") as raw:
+                    for key, data in (("TRANSLATION", positions), ("ROTATION", rotations), ("SCALE", scales)):
+                        turn = key == "ROTATION"
+                        values = np.asarray(data, "i1" if turn else "<f4")
+                        doc["bufferViews"].append(dict(buffer=0, byteOffset=raw.tell(), byteLength=values.nbytes))
+                        raw.write(values.tobytes())
+                        attrs[key] = len(doc["accessors"])
+                        doc["accessors"].append(dict(bufferView=len(doc["bufferViews"])-1, count=2, normalized=turn,
+                                                     type="VEC4" if turn else "VEC3", componentType=5120 if turn else 5126))
+                    doc["buffers"][0]["byteLength"] = raw.tell()
+            else:
+                del doc["nodes"][0]["mesh"]
+                doc["nodes"][0]["children"] = [2,3]
+                for t, r, s in zip(positions, rotations, scales):
+                    doc["nodes"].append(dict(mesh=0, translation=t, rotation=(np.array(r)/127).tolist(), scale=s))
+            path.write_text(json.dumps(doc))
+            name, saved = models.take_in(path, change={"keep_origin": True})
+            if mode == "copies":
+                saved["source"]["reader"] = 10                  # the last one that showed a single copy
+                (models.folder(name)/"model.json").write_text(json.dumps(saved))
+                with patch.object(models.model_, "read", wraps=models.model_.read) as read:
+                    models.take_in(path)
+                    models.take_in(path)
+                    self.assertEqual(read.call_count, 1)
+            made = models.load(name)
+            self.assertEqual((len(made.meshes), made.triangles, saved["report"]["polygons"]), (1,4,4))
+            parts, _ = made.at(.5, "slide")
+            self.assertIs(parts[0][1], parts[1][1])
+            np.testing.assert_allclose([m[0,3] for _, _, m in parts], [-.5,1.5])
+            shots.append(Shot(models.stage(name, ([-2,-.1,-2],[3,.1,2]), {"clip":"slide"})))
+        with Renderer(192,108,128,1) as r:
+            for t in (0, .5):
+                actual, reference = [r.render(*s.frame(t)) for s in shots]
+                np.testing.assert_array_equal(actual, reference)
+            self.assertEqual(r.ctx.error, "GL_NO_ERROR")
+
+    def test_gltf_instances_defaults_and_bad_attributes(self):
+        from studio import gltf, model
+        path = panel(self.folder)
+        doc = json.loads(path.read_text())
+        node = doc["nodes"][0]
+        ext = "EXT_mesh_gpu_instancing"
+        attrs = {"TRANSLATION": doc["animations"][0]["samplers"][0]["output"]}
+        node["extensions"] = {ext: dict(attributes=attrs)}
+        found = gltf.read(json.dumps(doc).encode(), path)           # it can do without its copies, so it opens with one
+        self.assertEqual(found.instances, {})
+        self.assertTrue([n for n in found.notes if "skinned" in n and n.endswith("Only one of each is here")])
+        doc["extensionsRequired"] = [ext]
+        with self.assertRaisesRegex(gltf.Broken, "skinned"):
+            gltf.read(json.dumps(doc).encode(), path)
+        del node["skin"], doc["animations"]
+        meta, arrays, _ = model.read(json.dumps(doc).encode(), path)
+        self.assertEqual(len(meta["parts"]), 2)
+        np.testing.assert_array_equal(arrays["instances.0"][:, :3, 3], [[0,0,0], [1,0,0]])
+        np.testing.assert_array_equal(arrays["instances.0"][1, :3, :3], np.eye(3))
+        attrs["_ID"] = 0
+        with self.assertRaisesRegex(gltf.Broken, "same positive number"):
+            gltf.read(json.dumps(doc).encode(), path)
+        del attrs["_ID"]
+        attrs["ROTATION"] = attrs["TRANSLATION"]
+        with self.assertRaisesRegex(gltf.Broken, "unsupported format"):
+            gltf.read(json.dumps(doc).encode(), path)
+
     def test_gltf_validates_each_table_once_per_file(self):
         from studio.gltf import File, Broken
 
@@ -173,10 +257,10 @@ class ImportedModels(unittest.TestCase):
         Image.new("RGBA", (8, 4)).save(self.folder/"large.png")
         Image.new("RGBA", (2, 2)).save(self.folder/"small.png")
         jobs = [("small.png", True), ("large.png", False)]
-        for room, limit in ((128, 1), (1024, 2), (8192, 8)):
+        for room, limit in ((128, 1), (1024, 2), (8192, 16)):
             with patch.object(paint, "ROOM", room):
-                _, workers = paint._map_plan(self.folder, jobs)
-                self.assertEqual(workers, limit)
+                _, most = paint._map_plan(self.folder, jobs)
+                self.assertEqual(most, limit)
 
     def test_packed_map_identity_and_color_spaces(self):
         from studio import paint
@@ -224,11 +308,11 @@ class ImportedModels(unittest.TestCase):
         self.assertEqual(meshes.scans, 2)  # one validation and one color index
 
     def test_plain_and_single_map_materials_need_no_loader_threads(self):
-        from studio import gltf, paint
+        from studio import gltf, paint, threads
         path = panel(self.folder)
         file = gltf.File(path.read_bytes(), path)
         plain = paint.gather(None, gltf.look(file, None, None), None, True, {})
-        with patch.object(paint, "ThreadPoolExecutor", side_effect=AssertionError("unexpected pool")):
+        with patch.object(threads, "ThreadPoolExecutor", side_effect=AssertionError("unexpected pool")):
             pictures, numbers = paint.pack(plain)
             self.assertEqual(pictures, [None]*4)
             plain["pictures"]["base"] = (self.folder/"base.png", "base.png")
@@ -620,6 +704,226 @@ class ImportedModels(unittest.TestCase):
             models.take_in(path)
             self.assertEqual(read.call_count, 1)
 
+    def test_independent_glow_transform_and_palette(self):
+        from ashen_core import Renderer
+        from ashen_core.renderer import _palette
+        from studio import models
+        from studio.scene import Shot
+        shots = []
+        for mode in ("plain", "transform", "baked"):
+            folder = self.folder/mode
+            folder.mkdir()
+            path = panel(folder)
+            doc = json.loads(path.read_text())
+            material = doc["materials"][0]
+            material["pbrMetallicRoughness"]["baseColorFactor"] = [.05, .05, .05, 1]
+            colors = np.zeros((16, 16, 3), "u1")
+            colors[:8] = [230, 25, 10]
+            colors[8:] = [10, 80, 230]
+            if mode == "transform":
+                doc["extensionsUsed"] = ["KHR_texture_transform"]
+                material["emissiveTexture"]["extensions"] = {
+                    "KHR_texture_transform": dict(rotation=np.pi/2, offset=[0, 1])}
+            elif mode == "baked":
+                colors = np.rot90(colors, -1)
+            Image.fromarray(colors).save(folder/"glow.png")
+            path.write_text(json.dumps(doc))
+            name, saved = models.take_in(path)
+            shots.append(Shot(models.stage(name, ([-1,-.1,0],[2,.1,2]), {"clip":"slide"})))
+            if mode == "transform":
+                from copy import copy
+                paint = next(iter(models.load(name).meshes.values())).paint
+                other = copy(paint)
+                other.uv_rows = paint.uv_rows[:2]*4
+                self.assertFalse(_palette([paint, other], 128))
+                self.assertIsNotNone(paint.pictures[3])
+                np.testing.assert_allclose(paint.uv_rows[6:], [[0,1,0],[-1,0,1]], atol=1e-6)
+        with Renderer(192,108,128,1) as r:
+            plain, actual, expected = [r.render(*shot.frame(.35)) for shot in shots]
+            self.assertGreater(np.count_nonzero(actual != plain), 100)
+            self.assertLess(np.abs(actual.astype(int)-expected).mean(), .1)
+
+    def test_independent_uv_sets_survive_pose_and_static_join(self):
+        from studio import models, model
+        from studio.scene import Shot
+        from ashen_core import Renderer
+        shots = []
+        for mode in ("baked", "skinned", "flat", "joined"):
+            folder = self.folder/mode
+            folder.mkdir()
+            path = panel(folder)
+            doc = json.loads(path.read_text())
+            part = doc["meshes"][0]["primitives"][0]
+            attrs = part["attributes"]
+            if mode == "baked":
+                with Image.open(folder/"glow.png") as im:
+                    im.transpose(Image.Transpose.FLIP_LEFT_RIGHT).save(folder/"glow.png")
+            else:
+                # A separate set overrides the texture info's default set.
+                coords = np.array([[1,1],[0,1],[0,0],[1,0]], "<f4")
+                with (folder/"panel.bin").open("ab") as raw:
+                    doc["bufferViews"].append(dict(buffer=0, byteOffset=raw.tell(), byteLength=coords.nbytes))
+                    raw.write(coords.tobytes())
+                    doc["buffers"][0]["byteLength"] = raw.tell()
+                attrs["TEXCOORD_7"] = len(doc["accessors"])
+                doc["accessors"].append(dict(bufferView=len(doc["bufferViews"])-1, count=4, type="VEC2", componentType=5126))
+                doc["extensionsUsed"] = ["KHR_texture_transform"]
+                doc["materials"][0]["emissiveTexture"]["extensions"] = {"KHR_texture_transform": {"texCoord": 7}}
+            if mode == "flat":
+                del attrs["NORMAL"]
+            if mode == "joined":
+                del doc["nodes"][0]["skin"], doc["skins"], doc["animations"]
+                doc["meshes"][0]["primitives"].append(part)
+            path.write_text(json.dumps(doc))
+            with patch.object(model, "MANY", 1):
+                name, _ = models.take_in(path)
+            made = models.load(name)
+            mesh = next(iter(made.meshes.values()))
+            if mode == "baked":
+                self.assertIsNone(mesh.map_uv)
+            else:
+                self.assertEqual(mesh.map_uv.shape, (8 if mode == "joined" else 4, 3, 2))
+                np.testing.assert_array_equal(mesh.map_uv[:, 2, 0], 1-mesh.wrap[:, 0])
+            if mode != "joined":
+                shots.append(Shot(models.stage(name, ([-1,-.1,0],[2,.1,2]), {"clip":"slide"})))
+        with Renderer(192,108,128,1) as r:
+            expected, skinned, flat, again = [r.render(*shot.frame(.35)) for shot in shots + shots[:1]]
+            self.assertEqual(r.ctx.error, "GL_NO_ERROR")
+            np.testing.assert_array_equal(expected, again)
+            for actual in (skinned, flat):
+                self.assertLess(np.abs(actual.astype(int)-expected).mean(), .1)
+
+    def test_chosen_picture_keeps_the_place_of_the_one_it_replaces(self):
+        from studio import models
+        path = panel(self.folder)
+        doc = json.loads(path.read_text())
+        doc["extensionsUsed"] = ["KHR_texture_transform"]
+        material = doc["materials"][0]
+        way = {"KHR_texture_transform": dict(rotation=np.pi/2, offset=[0, 1])}
+        material["pbrMetallicRoughness"]["baseColorTexture"]["extensions"] = way
+        path.write_text(json.dumps(doc))
+        _, saved = models.take_in(path)
+        rows = saved["paints"][0]["uv_rows"]
+        self.assertFalse(np.allclose(rows[:2], [[1, 0, 0], [0, 1, 0]]))
+        Image.new("RGB", (4, 4), "red").save(self.folder/"mine.png")
+        mine = str(self.folder/"mine.png")
+        _, saved = models.take_in(path, {"materials": {material["name"]: {"base": mine}}})
+        np.testing.assert_allclose(saved["paints"][0]["uv_rows"], rows)
+        # Finish and occlusion do not take each other's wrapping.
+        both = json.loads(path.read_text())
+        both["samplers"] = [dict(wrapS=33071), dict(wrapS=33648)]
+        both["textures"][1]["sampler"] = 0
+        both["textures"].append(dict(source=1, sampler=1))
+        both["materials"][0]["occlusionTexture"] = dict(index=len(both["textures"])-1)
+        path.write_text(json.dumps(both))
+        for use, wraps in (("packed", [10497, 33648]), ("ao", [33071, 10497])):
+            _, saved = models.take_in(path, {"materials": {material["name"]: {use: mine}}}, name=f"own-{use}")
+            self.assertEqual([saved["paints"][0]["samplers"][k][0] for k in (1, 4)], wraps)
+        # A finish the file never had lies with the first map.
+        del material["pbrMetallicRoughness"]["metallicRoughnessTexture"]
+        path.write_text(json.dumps(doc))
+        _, saved = models.take_in(path, {"materials": {material["name"]: {"base": None, "rough": mine}}})
+        np.testing.assert_allclose(saved["paints"][0]["uv_rows"][2:4], rows[:2])
+
+    def test_missing_uv_set_does_not_discard_transformed_occlusion(self):
+        from studio import models
+        path = panel(self.folder)
+        doc = json.loads(path.read_text())
+        material = doc["materials"][0]
+        material["normalTexture"]["texCoord"] = 1
+        material["occlusionTexture"] = dict(index=1, extensions={"KHR_texture_transform": {"scale": [2, 2]}})
+        path.write_text(json.dumps(doc))
+        _, saved = models.take_in(path)
+        self.assertIsNone(saved["paints"][0]["pictures"][2])
+        notes = " ".join(saved["meta"]["notes"])
+        self.assertIn("bump picture", notes)
+        self.assertNotIn("shading picture", notes)
+        self.assertEqual(saved["paints"][0]["uv_rows"][8:], [(2,0,0), (0,2,0)])
+
+    def test_packed_occlusion_uses_its_own_coordinates(self):
+        from ashen_core import Renderer
+        from studio import models
+        from studio.scene import Shot
+        shots = []
+        for mode in ("baked", "mirror", "second", "missing"):
+            folder = self.folder/mode
+            folder.mkdir()
+            path = panel(folder)
+            doc = json.loads(path.read_text())
+            material = doc["materials"][0]
+            info = dict(index=1, strength=.85)
+            if mode != "missing":
+                material["occlusionTexture"] = info
+            if mode == "mirror":
+                doc["extensionsUsed"] = ["KHR_texture_transform"]
+                info["extensions"] = {"KHR_texture_transform": dict(scale=[-1,1], offset=[1,0])}
+            if mode == "second":
+                info["texCoord"] = 2
+                coords = np.array([[1,1],[0,1],[0,0],[1,0]], "<f4")
+                with (folder/"panel.bin").open("ab") as raw:
+                    doc["bufferViews"].append(dict(buffer=0, byteOffset=raw.tell(), byteLength=coords.nbytes))
+                    raw.write(coords.tobytes())
+                    doc["buffers"][0]["byteLength"] = raw.tell()
+                doc["meshes"][0]["primitives"][0]["attributes"]["TEXCOORD_2"] = len(doc["accessors"])
+                doc["accessors"].append(dict(bufferView=len(doc["bufferViews"])-1, count=4, type="VEC2", componentType=5126))
+            data = np.empty((16,16,3), "u1")
+            data[:, :8], data[:, 8:] = [0,50,220], [255,185,25]
+            if mode == "baked":
+                data[:,:,0] = data[:,::-1,0].copy()
+            Image.fromarray(data).save(folder/"finish.png")
+            path.write_text(json.dumps(doc))
+            name, _ = models.take_in(path)
+            shots.append(Shot(models.stage(name, ([-1,-.1,0],[2,.1,2]), {"clip":"slide"})))
+        with Renderer(192,108,128,1) as r:
+            baked, mirror, second, missing, again = [r.render(*shot.frame(.35)).astype(int) for shot in shots + shots[:1]]
+            self.assertEqual(r.ctx.error, "GL_NO_ERROR")
+            self.assertGreater(np.count_nonzero(abs(baked-missing) > 1), 100)
+            np.testing.assert_array_equal(baked, again)
+            for actual in (mirror, second):
+                self.assertLess(np.abs(actual-baked).mean(), .1)
+
+    def test_occlusion_sampler_and_resolution(self):
+        from ashen_core import Renderer
+        from studio import models, paint
+        from studio.scene import Shot
+        shots, paints = [], []
+        for mode in ("reference", "shared", "small"):
+            folder = self.folder/mode
+            folder.mkdir()
+            path = panel(folder)
+            doc = json.loads(path.read_text())
+            doc["samplers"] = [dict(wrapS=33071, minFilter=9728, magFilter=9728), dict(magFilter=9729)]
+            doc["textures"][1]["sampler"] = 0 if mode == "reference" else 1
+            doc["textures"].append(dict(source=4 if mode == "small" else 1, sampler=0))
+            doc["materials"][0]["occlusionTexture"] = dict(index=4, extensions={
+                "KHR_texture_transform": {"scale": [3,1], "offset": [-1,0]}})
+            doc["extensionsUsed"] = ["KHR_texture_transform"]
+            data = np.full((8,16,3), [255,140,175], "u1")
+            data[:, :8, 0] = 0
+            if mode == "small":
+                doc["images"].append(dict(uri="ao.png"))
+                Image.fromarray(data[::2, ::2, 0]).save(folder/"ao.png")
+                data[:,:,0] = 255
+            Image.fromarray(data).save(folder/"finish.png")
+            path.write_text(json.dumps(doc))
+            name, saved = models.take_in(path)
+            self.assertFalse(any("filtering" in note for note in saved["meta"]["notes"]))
+            paints.append(next(iter(models.load(name).meshes.values())).paint)
+            shots.append(Shot(models.stage(name, ([-1,-.1,0],[2,.1,2]), {"clip":"slide"})))
+            legacy = paint.restore(models.HOME/name, saved["paints"])[0]
+            self.assertEqual(len(legacy.pictures), 4)
+        self.assertEqual(len(paints[0].pictures), 4)
+        self.assertIs(paints[1].pictures[1], paints[1].pictures[4])
+        self.assertEqual(paints[2].pictures[4].shape[:2], (4,8))
+        with Renderer(192,108,128,1) as r:
+            r._load_paints([paints[1]])
+            self.assertEqual(len(r._pictures), 4)
+            self.assertEqual(len(r._samplers), 1)
+            frames = [r.render(*s.frame(.35)).astype(int) for s in shots + shots[:1]]
+            self.assertEqual(r.ctx.error, "GL_NO_ERROR")
+            for frame in frames[1:]:
+                self.assertLess(abs(frame-frames[0]).mean(), .1)
+
     def test_textured_joint_clip(self):
         from ashen_core import Renderer
         from studio import models
@@ -641,6 +945,33 @@ class ImportedModels(unittest.TestCase):
                 centers.append(red.mean())
         self.assertGreater(centers[1] - centers[0], 10)
         self.assertEqual(centers[0], centers[2])
+
+    def test_secondary_parts_reuse_model_placement(self):
+        from ashen_core import Scene
+        from studio import models
+        from studio.scene import Shot, Surface
+        path = panel(self.folder)
+        doc = json.loads(path.read_text())
+        del doc["skins"]
+        doc["nodes"] = [dict(mesh=0, translation=[i,0,0]) for i in range(4)]
+        doc["scenes"][0]["nodes"] = list(range(4))
+        path.write_text(json.dumps(doc))
+        name, _ = models.take_in(path)
+        placement = dict(position=[1,-2,3], rotation=[18,30,65], scale=[.5,2,1], casts_shadow=False)
+        data = models.stage(name, ([-1,-.1,0],[4,.1,2]), dict(clip="slide", **placement))
+        data["materials"]["floor"]["emission"] = .15
+        shot = Shot(data)
+        for at in (0, .5):
+            scene, _ = shot.frame(at)
+            parts, _ = shot.models["model"].at(at, "slide")
+            self.assertEqual(len(scene.objects), 1+len(parts))
+            for actual, (_, mesh, transform) in zip(scene.objects[1:], parts):
+                ref = Scene().add(mesh, Surface("#ffffff", emission=.15), **placement)
+                self.assertIs(actual.material, scene.objects[1].material)
+                self.assertEqual(actual.material, ref.material)
+                self.assertFalse(actual.casts_shadow)
+                np.testing.assert_array_equal(actual.position, ref.transform @ transform[:3,3]+ref.position)
+                np.testing.assert_array_equal(actual.transform, ref.transform @ transform[:3,:3])
 
     def test_model_swarm_preserves_uvs_colors_and_shadow_membership(self):
         from ashen_core import Renderer
@@ -796,11 +1127,54 @@ class ImportedModels(unittest.TestCase):
             self.assertEqual(ranges(renderer, stages[0]), [(0, 0, 24)])
             for stage, reference in zip(stages, expected):
                 np.testing.assert_array_equal(renderer.render(stage.scene, stage.view), reference)
-            # Stochastic alpha coverage also relies on the primitive index.
+            # Legacy soft cutouts still depend on the per-draw primitive index.
             paint = next(iter(models.load(name).meshes.values())).paint
-            for veil in (1, 2):
-                with patch.object(paint, "veil", veil):
-                    self.assertEqual(len(ranges(renderer, pose(.3))), 4)
+            with patch.object(paint, "veil", 1):
+                self.assertEqual(len(ranges(renderer, pose(.3))), 4)
+
+    def test_repeated_alpha_materials_keep_coverage_and_shadow_gaps(self):
+        from ashen_core import Renderer
+        from ashen_core.renderer import _paint_runs
+        from studio import models
+        from studio.direct import Stage
+
+        stages = []
+        for mode in ("MASK", "BLEND"):
+            folder = self.folder/mode
+            folder.mkdir()
+            path = panel(folder)
+            doc = json.loads(path.read_text())
+            mat = doc["materials"][0]
+            mat.update(alphaMode=mode, alphaCutoff=.45)
+            mat["pbrMetallicRoughness"]["baseColorFactor"] = [1,1,1,.65]
+            path.write_text(json.dumps(doc))
+            with Image.open(folder/"base.png") as source:
+                image = source.convert("RGBA")
+            image.putalpha(Image.fromarray(np.tile(np.arange(16, dtype="u1")*17, (8,1))))
+            image.save(folder/"base.png")
+            name, _ = models.take_in(path)
+            stage = Stage(.3, 1)
+            stage.camera((0,-5,2), (0,0,.7), 40)
+            for i in range(5):
+                stage.model(name, (i*.55-1.3, i*.08, .1), scale=.65, clip="slide", shadow=i != 2)
+            stage.add("box", "#ababab", (0,0,-.1), (4,3,.1))
+            stages.append(stage)
+
+        def ranges(r, stage):
+            g = r._geometry(stage.scene, True)
+            return (list(_paint_runs(g.paint, ~g.glass, g.starts, g.sizes)),
+                    list(_paint_runs(g.caster_paint, g.casts, g.starts, g.sizes)))
+
+        with Renderer(192,108,128,1,subframes=4,source=full_path()) as r:
+            for stage in stages:
+                self.assertEqual([len(group) for group in ranges(r, stage)], [5,4])
+            expected = [r.render(s.scene, s.view) for s in stages]
+        self.assertFalse(np.array_equal(*expected))
+        with Renderer(192,108,128,1,subframes=4) as r:
+            for stage, reference in zip(stages, expected):
+                self.assertEqual(ranges(r, stage), ([(0,0,30)], [(0,0,12), (0,18,12)]))
+                np.testing.assert_array_equal(r.render(stage.scene, stage.view), reference)
+            self.assertEqual(r.ctx.error, "GL_NO_ERROR")
 
     def test_plain_palette_keeps_texture_and_coverage_boundaries(self):
         from copy import copy

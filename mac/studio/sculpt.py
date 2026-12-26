@@ -2,7 +2,7 @@
 from functools import lru_cache
 
 import numpy as np
-from scipy.interpolate import PchipInterpolator
+import scipy
 
 from ashen_core import Material, Mesh
 
@@ -129,7 +129,7 @@ class Sculpt:
             p = p @ rot.T
         self.patch(p + center, color, kind, loop=True)
 
-    def tube(self, points, radii, color, kind, steps=10, guide=(1, 0, 0), deform=None):
+    def tube(self, points, radii, color, kind, steps=10, guide=(1, 0, 0), deform=None, square=0):
         """Sweep elliptical rings along a continuous path, including bent limbs."""
         p = np.asarray(points, float)
         d = norm(np.gradient(p, axis=0))
@@ -139,7 +139,10 @@ class Sculpt:
         r = np.asarray(radii)
         if r.ndim == 1:
             r = np.column_stack((r, r))
-        grid = p[:, None] + (a*r[:, :1])[:, None]*np.cos(angles) + (b*r[:, 1:])[:, None]*np.sin(angles)
+        c, s = np.cos(angles), np.sin(angles)
+        if square:  # flatter sides and front, rounded corners
+            c, s = (np.sign(x)*np.abs(x)**(1/(1+square)) for x in (c, s))
+        grid = p[:, None] + (a*r[:, :1])[:, None]*c + (b*r[:, 1:])[:, None]*s
         if deform is not None:
             grid = deform(grid)
         self.patch(grid, color, kind, loop=True)
@@ -148,4 +151,4 @@ class Sculpt:
 def profile(table, samples=3):
     values = np.array(table)
     x = np.arange(len(table))
-    return PchipInterpolator(x, values)(np.linspace(0, x[-1], x[-1]*samples+1)).T
+    return scipy.interpolate.PchipInterpolator(x, values)(np.linspace(0, x[-1], x[-1]*samples+1)).T

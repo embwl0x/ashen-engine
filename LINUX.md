@@ -11,7 +11,7 @@ sudo apt install libegl1 libgl1-mesa-dri          # Debian, Ubuntu
 sudo dnf install mesa-libEGL mesa-dri-drivers      # Fedora
 ```
 
-Download the [Linux engine](https://github.com/embwl0x/ashen-engine/releases/latest/download/Ashen-Linux-Engine.tar.gz), 7 MB, or clone the full repository for the original Bridge flight:
+Download the [Linux engine](https://github.com/embwl0x/ashen-engine/releases/latest/download/Ashen-Linux-Engine.tar.gz), 12 MB, or clone the full repository for the original Bridge flight:
 
 ```sh
 curl -fL https://github.com/embwl0x/ashen-engine/releases/latest/download/Ashen-Linux-Engine.tar.gz | tar xz
@@ -26,7 +26,7 @@ On aarch64 the launcher builds ModernGL and glcontext from their pinned source r
 
 ### Cloth and strands
 
-In a current source checkout, install a C++17 compiler for shots that use `studio.cloth` (`sudo apt install g++` on Debian or Ubuntu, `sudo dnf install gcc-c++` on Fedora). Try [Standard](examples/standard.py), a windblown banner above a field of stones.
+Install a C++17 compiler for shots that use `studio.cloth` (`sudo apt install g++` on Debian or Ubuntu, `sudo dnf install gcc-c++` on Fedora). Try [Standard](examples/standard.py), a windblown banner above a field of stones.
 
 ```sh
 ./run.sh shot examples/standard.py preview --quality film --size 320x180 --at 2.2
@@ -68,9 +68,28 @@ Python shots, the data-only agent and MCP server, Core scenes, `./run.sh script`
 
 The launcher translates a subset of Metal in `COMMON`, `SKY`, `MOVE`, `MATERIAL`, `SURFACE` and `POST` hooks to GLSL. The translation handles the vector and matrix types, `constexpr`, `saturate`, `f` and `h` literal suffixes, scalar vector and array initialisers, `in.field` and `image.read`. It cannot translate everything Metal allows, such as comparisons between whole vectors. If a hook fails to compile, the error names the line. Add a `GLSL_SKY`, `GLSL_MOVE`, `GLSL_MATERIAL`, `GLSL_SURFACE`, `GLSL_POST` or `GLSL_COMMON` string to the shot with a GLSL version of that hook. Linux uses it and the Mac ignores it. In GLSL hooks write `vec3` and `fragIn.tag`, and read the frame with `imageRead(uvec2)`.
 
+### Plants and cover
+
+Try `./run.sh agent board growth`. OpenGL uses the same [plants and cover](STUDIO.md#plants-and-cover) as Metal. Both cut the leaf outlines in the picture and its shadows and move them with the wind. Keep groves small here as OpenGL expands the triangles of each copy.
+
+### City, flight and pieces
+
+[Daylight](STUDIO.md#daylight) uses the same sky rows, bodies and layers on OpenGL. The first body casts shadows. OpenGL estimates light in shade from the open sky.
+
+Try [Metropolis](examples/metropolis.json) at street level. A low sun lights the rooms. Set `snow` for tracks or `wet` for reflections. In Python use `s.city(seed=4, wet=True)`. OpenGL draws the reflected view at half width and height. For the NVIDIA Warp backend use the small tower tile with `count` or `scale`.
+
+```sh
+./run.sh agent preview metropolis --size draft --at .8
+./run.sh agent board flight --fps 24
+./run.sh agent render beacon --size draft --fps 24 --impacts
+./run.sh agent describe s.city,s.fly,object.build,object.break
+```
+
+[Flight](examples/flight.json) banks around a moving pillar. [Beacon](examples/beacon.json) assembles and breaks on cue. OpenGL poses each shutter sample separately, so [one name can replace another](examples/sunburst.py) during a frame. Before packing a moving swarm without shadows it drops copies outside both the picture and its reflection. Frozen geometry and shots with a `MOVE` hook keep every copy.
+
 ## Import a model
 
-From a current checkout, use [the model workflow](MODELS.md) with a local GLB, glTF, FBX, OBJ, STL or PLY file. Keep its textures beside it.
+Use [the model workflow](MODELS.md) with a local GLB, glTF, FBX, OBJ, STL or PLY file. Keep its textures beside it.
 
 ```sh
 ./run.sh agent bring robot.glb
@@ -89,11 +108,11 @@ OpenGL draws base color, roughness, metallic, occlusion, normal and glow maps. S
 
 [Films](FILMS.md) are made as on the Mac: the same list of shots, answers, sheet and `--stop`. A finished film draws 24 subframes a frame, which takes long without a GPU. Put `"look": {"subframes": 8}` in `film.json` for about a third of the time.
 
-Titles use the fonts in `/usr/share/fonts`, `/usr/local/share/fonts`, `~/.local/share/fonts` and `~/.fonts`, by name. A name close to one you have is an error that lists the close ones. A font with nothing like it here, such as Futura from a film made on a Mac, is replaced by a plain one such as Liberation Sans or DejaVu Sans, and a line on stderr says so (for a film, in `pieces/log.txt`). A computer with no fonts uses the one Pillow carries, which has English letters only. Arabic, Hebrew and Indic titles need FriBidi: `sudo apt install libfribidi0`.
+Titles use the fonts in `/usr/share/fonts`, `/usr/local/share/fonts`, `~/.local/share/fonts` and `~/.fonts`, by name. A name close to one you have is an error that lists the close ones. A font with nothing like it here, such as Futura from a film made on a Mac, is replaced by a plain one such as Liberation Sans or DejaVu Sans, and a line on stderr says so (for a film, in `pieces/log.txt`). A computer with no fonts uses the one Pillow carries, which has English letters only. For Arabic and Hebrew titles, the engine orders each line before adding letter spacing. Arabic letters in the same word and font stay joined. Arabic, Hebrew and Indic titles need FriBidi: `sudo apt install libfribidi0`.
 
 ### Solid letters
 
-Use the JSON shape `text` or Python's `s.text` for letters that stand in the scene, catch light and cast shadows. Use `s.title` for a flat caption. These examples need a checkout with the Linux solid lettering support.
+Use the JSON shape `text` or Python's `s.text` for letters that stand in the scene, catch light and cast shadows. Use `s.title` for a flat caption.
 
 ```sh
 ./run.sh agent preview examples/solid-letters.json --quality high --size 480x270
@@ -162,4 +181,4 @@ Bridge setup (terrain, visibility and shadow maps) takes about 12 seconds per ta
 
 ## Who made it
 
-[nirzaf](https://github.com/nirzaf) brought Ashen to Linux and NVIDIA CUDA ([pull request 3](https://github.com/embwl0x/ashen-engine/pull/3)) and added Film and High quality ([4](https://github.com/embwl0x/ashen-engine/pull/4)). [qxp1X](https://github.com/qxp1X) made movies keep their color tags with FFmpeg 8 ([5](https://github.com/embwl0x/ashen-engine/pull/5)) and got X11 displays working ([6](https://github.com/embwl0x/ashen-engine/pull/6)). To help, read the [contributing guide](CONTRIBUTING.md).
+[nirzaf](https://github.com/nirzaf) brought Ashen to Linux and NVIDIA CUDA ([pull request 3](https://github.com/embwl0x/ashen-engine/pull/3)) and added Film and High quality ([4](https://github.com/embwl0x/ashen-engine/pull/4)), then [much more](https://github.com/embwl0x/ashen-engine/pulls?q=is%3Apr+author%3Anirzaf+is%3Amerged): 3D models, solid letters, cloth, steadier lamps and faster drawing. [qxp1X](https://github.com/qxp1X) made movies keep their color tags with FFmpeg 8 ([5](https://github.com/embwl0x/ashen-engine/pull/5)) and got X11 displays working ([6](https://github.com/embwl0x/ashen-engine/pull/6)). To help, read the [contributing guide](CONTRIBUTING.md).

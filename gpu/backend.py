@@ -66,7 +66,7 @@ def _placements(objects):
                 or m.positions.flags.writeable or m.normals.flags.writeable):
             return None
         if hasattr(item, "records"):
-            if item.records.shape != (item.count, 32):
+            if item.records.shape != (item.count, 36):
                 return None
             # The last column of each normal row holds material values.
             position = item.records[:, :12]
@@ -150,6 +150,11 @@ class Renderer:
         # Studio shares one token only while geometry and materials are
         # frozen. Ordinary mutable scenes must be packed on every call.
         token = getattr(scene, "_static_token", None)
+        # A Python shot can add a city at any moment, even without traffic.
+        if any(getattr(item.mesh, "alive", 0) == 20 for item in scene.objects):
+            raise ValueError("Use the OpenGL or Metal renderer for a city with streets and rooms")
+        if any(getattr(item, "light", False) for item in scene.objects):
+            raise ValueError("light=True needs ./run.sh on a Mac or Linux. The CUDA backend draws solid things only")
         parts = _placements(scene.objects) if self._reuse_meshes and token is None else None
         if self._frozen is not None and self._frozen.shadows == shadows:
             if token is not None and self._frozen.token is token:

@@ -19,6 +19,33 @@ printf '%s\n' '{"action":"render","scene":"reverse","size":"draft","fps":24,"qua
 
 For a revision, use the returned `revision` as the scene. Keep the delivery flags. If a track controls the property you want, change [one key by its second](STUDIO.md#edit-without-losing-a-take) or replace the whole track. A failed request reports `path` and `message`. Ask for one field with `./run.sh agent describe material transmission`, for example, then correct the patch against the last good revision. See [editing](STUDIO.md#edit-without-losing-a-take).
 
+## Camera flight
+
+Give the camera a destination. It bends round things, banks into turns and keeps looking at `target`. For a moving subject, add its name, such as `"subject":"hero.head"`, inside `fly`.
+
+```json
+"camera":{"eye":[-11,-16,4.6],"target":[0,0,3.6],"fly":{"to":[6,-4,2.3]}}
+```
+
+In [Flight](examples/flight.json) the camera passes a moving pillar and reaches a mark at 1.5 seconds without stopping. Add `"via":[[1,-8,2.9]],"at":[1.5]` inside `fly`. Give one scene second per place, or leave out `at` for steady speed. Use `via` in place of an eye track. In a Python shot the same move is one line.
+
+```python
+s.fly((-11,-16,4.6), (6,-4,2.3), "moon", via=[(1,-8,2.9)], at=[1.5], fov=42)
+```
+
+In [Avenue](examples/avenue.json) the camera starts at car height and rises over the roofs. It looks for a way through before rounding the turns. A corner can hide the subject briefly. If a place is too close to a wall, copy the suggested coordinates into `eye`, `to` or the named entry in `via`.
+
+```python
+s.city(wet=True, height=57)
+s.fly((0,-130,1.7), (22,-49,69), (0,34,18), via=[(0,-103,3)], fov=55)
+```
+
+Run `./run.sh agent inspect examples/avenue.json --at 1` for speed, roll and `min_clearance_m`, the smallest sampled gap to an obstacle over the flight. Faster flights leave more room. Set `clearance` in metres to choose your own, or `bank` to 0 for a level horizon.
+
+The camera dodges arriving pieces, the finished building while it stands, then the fragments. Glass lets it see through. In [Orrery](examples/orrery.py) one flight sees the dial come together and the next sees it break. Give each Python flight its own cut. Use `focus="auto"` to keep the target sharp.
+
+Check the board at the size and geometry you will draw. Inspect uses the base mesh and a finer cut can throw pieces farther. Boxes can close a narrow gap. A quick change, an entrance that depends on the view or a move in a shader can escape the checks.
+
 ## Keep one clock across shots
 
 Use a single set of objects, tracks and character seeds. Add this fragment to a scene longer than two seconds. The initial view comes from the required `camera`.
@@ -36,7 +63,7 @@ Use a single set of objects, tracks and character seeds. Add this fragment to a 
 - Key `camera.eye`, `camera.target`, `camera.fov` or `views.NAME.eye` and equivalents in absolute scene seconds. Motion and sound continue through cuts. Smooth easing slows to a stop at each key. Omit it for linear movement.
 - `focus` is a distance in metres, a name such as `"hero"` or `"hero.left_hand"`, `"auto"` for whoever speaks or acts, or `false` to keep everything sharp. A scene with lens focus defaults to a 6 mm aperture and eight samples per frame, except with `--quality standard` or one subframe, which stay sharp. Unkeyed cameras without focus use the target distance. Use `--aperture 0` for a pinhole or a positive aperture with `--focus` to override focus for all views. Allow at least two subframes for blur.
 - `breathing` changes focal length with camera focus. A value of 0.02 adds 2% at 1 m and 1% at 2 m. The effect stops increasing below 0.5 m. Breathing follows the scene distance, even when a render flag overrides the blur.
-- Inspect `view`, `focus_m` and `framing` on each side. A null focus means the target. `agent frame` fits a single static camera from the selected angle and removes all cuts and view tracks in the new revision.
+- Inspect `view`, `focus_m` and `framing` on each side. A null focus means the target. `agent frame` fits a single static camera from the selected angle and removes all cuts and view tracks in the new revision. It keeps that view's named focus and breathing. A distance in metres gives way to the new target distance.
 
 ## Preserve detail on delivery
 

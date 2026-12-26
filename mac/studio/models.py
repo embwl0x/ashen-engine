@@ -20,6 +20,7 @@ from ashen_core import Renderer
 from . import model as model_, paint
 from .cloth import LIBRARY
 from .found import Broken, beside
+from .once import reads
 from .render import ROOT, TAKES
 from .schema import Problem
 from .shared import NEW, alone, font, local, put, said, slug
@@ -104,7 +105,7 @@ def same(source, more=False):
 def reader(path):
     """What reads a file. Goes up when it learns something, so the next use of a model reads its file again.
     The two renderers keep materials in their own ways, so each has its own number."""
-    return (10 if LOCAL_IMPORT else 15) if Path(path).suffix.lower() in (".gltf", ".glb") else 1
+    return (14 if LOCAL_IMPORT else 16) if Path(path).suffix.lower() in (".gltf", ".glb") else 1
 
 
 def near(path, own):
@@ -132,6 +133,7 @@ def stale(saved):
     return not current(saved) and same(saved["source"], more=True)
 
 
+@reads
 def load(name):
     """A model by its name, or by the path of its file."""
     if not LIBRARY.exists() and not LOCAL_IMPORT:
@@ -260,7 +262,8 @@ def taken_in(path, change, height, name):
     try:
         beside.asked.clear()
         data = path.read_bytes()
-        meta, arrays, paints = model_.read(data, path, {**own, "pictures": Path(own["pictures"]).expanduser().resolve()} if "pictures" in own else own)
+        options = {**own, "pictures": Path(own["pictures"]).expanduser().resolve()} if "pictures" in own else own
+        meta, arrays, paints = model_.read(data, path, options, map_transforms=LOCAL_IMPORT)
         plain = model_.Model(meta, {k: v.copy() for k, v in arrays.items()}, [None]*len(paints))
         place, size = stand(plain, own)
         if size.max() == 0:
@@ -272,10 +275,18 @@ def taken_in(path, change, height, name):
         packed = []
         for k, (q, tile) in enumerate(paints):
             mask = q["clear"] == "holes"
-            maps, numbers = paint.pack(q, tile, raw_mask=mask, raw_blend=q["clear"] == "blend")
+            maps, numbers = paint.pack(q, tile, raw_mask=mask, raw_blend=q["clear"] == "blend", independent_ao=LOCAL_IMPORT)
             if mask and not LOCAL_IMPORT and maps[0] is not None and maps[0].shape[2] == 4:
                 maps[0] = paint.bleed(maps[0])                   # the Mac mixes colors across the edge of a hole
             saved_paint = paint.store(fresh, k, maps, numbers, shared=shared, samplers=q.get("samplers"))
+            if q.get("transforms"):
+                uses = ("base", "packed" if "packed" in q["pictures"] else "ao", "normal", "glow")
+                # One texture can still need two lookups for its finish and occlusion.
+                if "packed" in q["pictures"] and "ao" in q["pictures"] and (
+                        q["sheets"].get("packed") != q["sheets"].get("ao") or
+                        q["transforms"].get("packed") != q["transforms"].get("ao")):
+                    uses += ("ao",)
+                saved_paint["uv_rows"] = [row for use in uses for row in q["transforms"].get(use, paint.IDENTITY_UV)]
             if mask:
                 # Test after texture filtering and vertex alpha interpolation.
                 saved_paint["cutoff"] = max(0., q["cutoff"])
@@ -350,7 +361,7 @@ def stage(name, box, looks, aspect="wide", duration=4.):
 
 def drawn(name, made):
     """Four sides and up to eight clips, drawn by the engine itself."""
-    from .render import glimpse
+    from .render import glimpses
     from .scene import Shot
     low, high = bounds(made, "none")
     tiles = []
@@ -362,11 +373,12 @@ def drawn(name, made):
         at = round(.6*rests(c)+.4*c.length, 4)
         tiles.append((f"{c.name}  {c.length:.1f} s", bounds(made, c.name, (at,)), {"clip": [{"clip": c.name, "start": at}]}))
     pictures = []
-    for word, box, looks in tiles:
-        im = glimpse(Shot(stage(name, box, looks, "square")), at=0, size="hd").resize((640, 640), Image.LANCZOS)
+    for (word, _, _), im in zip(tiles, glimpses((Shot(stage(name, box, looks, "square")), dict(size="hd")) for _, box, looks in tiles)):
+        im = im.resize((640, 640), Image.LANCZOS)
         ImageDraw.Draw(im).text((320, 626), word if len(word) < 44 else word[:42]+"…", font=font(24, word), fill="white", stroke_width=3, stroke_fill="black", anchor="mb")
         pictures.append(im)
     page = Image.new("RGB", (2560, 640*((len(pictures)+3)//4)), "#8f9c98")
+    page.info["cells"] = [(k%4*640,k//4*640,640,640,word) for k,(word,_,_) in enumerate(tiles)]
     for k, im in enumerate(pictures):
         page.paste(im, (k%4*640, k//4*640))
     return page

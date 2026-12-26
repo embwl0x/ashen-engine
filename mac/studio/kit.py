@@ -12,6 +12,7 @@ from scipy.spatial import ConvexHull, cKDTree
 from scipy.spatial.transform import Rotation
 from .schema import Problem
 from .bones import smooth
+from .crew import hands
 
 FIRST = 10                                                               # the number its first thing has among the pieces of a figure
 
@@ -97,7 +98,7 @@ class Kit:
         """How far a place is plain, for it is behind one of them in every picture."""
         out = np.zeros(len(p)); i = np.flatnonzero(self.hid) if self.hid is not None else []
         if len(i) < 100: return out
-        d, j = cKDTree(p[i]).query(p[i], 60, workers=-1); w = np.exp(-(d/.4)**2); out[i] = 1-smooth(.2, .7, (np.minimum(was[i], 1)[j]*w).sum(1)/w.sum(1)); return out
+        d, j = cKDTree(p[i]).query(p[i], 60, workers=hands()); w = np.exp(-(d/.4)**2); out[i] = 1-smooth(.2, .7, (np.minimum(was[i], 1)[j]*w).sum(1)/w.sum(1)); return out
 
     def laid(self, k, view, q, p, n, piece, got):
         """A picture paints a thing only where it was marked there, its face is all of one picture, and what lies behind one is not painted with it."""

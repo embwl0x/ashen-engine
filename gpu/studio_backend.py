@@ -2,6 +2,7 @@
 from functools import partial
 
 from studio.headless import HeadlessStudio
+from studio.render import render
 from backend import Renderer, device_for
 from video import stream
 
@@ -13,7 +14,12 @@ class WarpStudio(HeadlessStudio):
 
     def __init__(self, device):
         self.device = device
-        super().__init__(partial(Renderer, device=device), stream)
+
+    def render(self, shot, action, args, revision):
+        if getattr(shot, "cities", None):
+            raise ValueError("Use the OpenGL or Metal renderer for a city with streets and rooms")
+        return render(shot, action, args, revision, renderer_type=partial(Renderer, device=self.device),
+                      writer=stream, resolve_settings=self.resolve)
 
     def resolve(self, args, action, size, w, h, frames, fps):
         plan, settings = super().resolve(args, action, size, w, h, frames, fps)

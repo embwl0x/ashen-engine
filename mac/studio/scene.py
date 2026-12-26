@@ -1,15 +1,18 @@
 """Data-only shots. No evaluation of user code or paths."""
 from copy import deepcopy
-from dataclasses import dataclass, replace
-from functools import lru_cache
+from dataclasses import dataclass, field, replace
+from functools import lru_cache, partial
 from itertools import product
+import json
 import math
 from weakref import WeakKeyDictionary
 import numpy as np
 
 from ashen_core import Scene, Sun, Material
+from ashen_core.scene import Instance
+from .later import Later, Posed, finish
 from .focus import PARTS, Attention, lacks, part, point, sharp, split
-from .schema import check, Problem
+from .schema import SKIES, CLOUDS, check, CITY, PLANT, Problem, MATERIAL, validate
 from .world import geometry, settle, Sparks
 from . import dynamics, ways
 from .pictures import MOVIES
@@ -19,14 +22,31 @@ from .view import Camera
 
 @dataclass(frozen=True)
 class Surface(Material):
+    color: str = "#ffffff"
     emission: float = 0
     tag: float = 0
     transmission: float = 0
     brush: float = 0
     thickness: float = 0
+    made: object = field(default=None, hash=False)
+    top: object = field(default=None, hash=False)
+    wear: float = 0
+    matter: int = field(default=0, init=False)
 
     def __post_init__(self):
+        if isinstance(self.color, str) and len(self.color) == 4 and self.color[0] == "#":
+            object.__setattr__(self, "color", "#"+"".join(2*c for c in self.color[1:]))        # #a64 is #aa6644
+        for name in ("roughness", "metallic", "grain", "reflection"):
+            if np.ndim(getattr(self, name)) or not 0<=getattr(self, name)<=1:
+                raise Problem(name, f"Give one {name} from 0 to 1. Numbers of your own for each copy go in data of s.swarm, where the MOVE and MATERIAL hooks read them")
         super().__post_init__()
+        if self.made is not None or self.top is not None or self.wear:
+            for key in ("made","top","wear"):
+                if getattr(self,key) is not None:
+                    validate(getattr(self,key), MATERIAL[key], key)
+            from .matter import recipe
+            cover = recipe(self.top) if self.top else 0
+            object.__setattr__(self, "matter", 32+recipe(self.made,cover,self.wear))
         if not (0<=self.transmission<=1 and 0<=self.brush<=1 and 0<=self.thickness<=.255):
             raise Problem("material","Use transmission and brush in 0..1, thickness in 0..0.255 metres")
 
@@ -44,11 +64,194 @@ def sample(keys, t, smooth):
         return keys[0][1]
     for (start, a), (end, b) in zip(keys, keys[1:]):
         if t <= end:
+            if isinstance(a,(str,dict,bool)) or isinstance(a,list) and a and isinstance(a[0],str): return b if t==end else a
             f = (t-start)/(end-start)
             if smooth:
                 f = f*f*(3-2*f)
             return (np.asarray(a)*(1-f) + np.asarray(b)*f).tolist()
     return keys[-1][1]
+
+
+def world(value, light=None, season=None, t=0, tracks=None, local=None):
+    """Resolve a moment without consulting the last frame. A cut can visit the hours in any order."""
+    from .schema import WORLDS, WORLD, SEASONS
+    from .grow import row
+    given = dict(like=value) if isinstance(value,str) else dict(value or {})
+    for k,v in given.items():
+        if callable(v): given[k] = v(t)
+        elif isinstance(v,list) and v and isinstance(v[0],(list,tuple)):
+            given[k] = sample(v,t,False)
+            tracks = {**(tracks or {}),"world."+k:v}
+        validate(given[k],WORLD.get(k,{}),"world."+k)
+    if "like" in given: given["like"] = given["like"].lower()
+    state = row(given,WORLDS)
+    if season is not None:
+        state.update(row(season,SEASONS))
+    if local: state.update({k:int(v) if isinstance(v,bool) else v for k,v in local.items()})
+    sky = row(state.get("sky"),SKIES)
+    sky.update({k:state[k] for k in ("clouds","haze","wind") if k in state})
+    if "hour" in state: sky["time"] = state["hour"]
+    sky.update(row(light,SKIES))
+    hour,lat = sky.get("time",12),state.get("latitude",30)
+    day = state.get("day",12 if state.get("snow") else 172)
+    phase = (day+182*(lat<0))%365
+    if value is not None:
+        sky.setdefault("time",hour)
+        state.setdefault("tilt",23.44 if state.keys() & {"latitude","longitude","day"} else 0)
+        if state["tilt"] or "longitude" in state or lat!=30:
+            # Rotate the planet's pole into the local sky. Hour is at the prime meridian.
+            a = math.radians((hour-6)*15+state.get("longitude",0))
+            d = math.radians(state["tilt"])*math.sin((day-81)*math.tau/365)
+            b = math.radians(90-lat)
+            x,y,z = math.cos(d)*math.cos(a),-math.cos(d)*math.sin(a),math.sin(d)
+            sky.setdefault("sun",[math.degrees(math.atan2(y*math.cos(b)+z*math.sin(b),x)),
+                                  math.degrees(math.asin(z*math.cos(b)-y*math.sin(b)))])
+        for k in ("bud","turn","fall"):
+            state.setdefault(k,float(np.interp(phase,[64,101,145,245,285,330],
+                [SEASONS[q][k] for q in ("winter","spring","summer","summer","autumn","winter")])))
+    elif state.get("snow"):
+        for k in ("bud","turn","fall"): state.setdefault(k,SEASONS["winter"][k])
+    temp = state.get("temperature",-3 if state.get("snow") else round(26-.43*abs(lat)+.31*abs(lat)*math.cos((phase-190)*math.tau/365),2))
+    precipitation = state.get("rain",0)
+    snow = state.get("snow",precipitation if temp<=0 else 0) if temp<=0 else 0
+    if precipitation:
+        sky.setdefault("clouds",.7+.3*precipitation)
+        sky.setdefault("fog",.0025*precipitation**1.5)     # a downpour hides what is half a kilometre away
+    since = state.get("since")
+    rate = max(.08,.014*temp)
+    damp = 0 if since is None else math.exp(-since*rate)
+    if tracks and since is None and temp>0:
+        clock = tracks.get("world.hour") or tracks.get("light.time")
+        for a,r in tracks.get("world.rain",()):
+            if a>t: break
+            hours = (hour-sample(clock,a,False))%24 if clock else (t-a)/3600
+            damp = max(damp,math.sqrt(r)*math.exp(-hours*rate))
+    rain = precipitation if temp>0 else 0
+    wet = state.get("wet",max(damp,math.sqrt(rain),.18*snow))
+    years = state.get("years",0)
+    busy = float(np.interp(hour,[0,3,6,8,18,21,24],[.29,.055,.22,1,1,.73,.29]))
+    people = state.get("people",busy*(1-.62*precipitation)*max(0,1+min(0,years)/12)**2)
+    state.update(hour=hour,day=day,latitude=lat,temperature=temp,years=years,people=people,wet=wet,snow=snow,
+                 rain=precipitation,wind=sky.get("wind",[0,0]),sky=sky)
+    state.setdefault("traffic",min(1,people))
+    state.setdefault("lights",round(min(1,people*1.6),4))
+    if years<0: state.update(lights=0,traffic=0)
+    return {**SEASONS["summer"],**state}
+
+
+def illuminate(s, light, state=None, inside=None):
+    if state:
+        from .grow import SEASONS
+        s.world = state
+        season = {k:state[k] for k in SEASONS["summer"]}
+        if season!=SEASONS["summer"] or hasattr(s,"season"): s.season = season
+        light = dict(state["sky"])
+    s.daylight,s.atmosphere = daylight(light)
+    if inside and not s.daylight and not light.get("area_radius"):
+        for k,v in inside.items(): light.setdefault(k,v)
+    s.sun = Sun(**{k:light[k] for k in ("direction","power","color") if k in light})
+    for k,v in dict(clouds=0,stars=0,wind=(0,0),area_position=(0,0,0),area_radius=0,air=0,softness=.27,
+                    ambient=Scene.ambient,fog=Scene.fog,horizon=Scene.horizon,zenith=Scene.zenith).items():
+        setattr(s,k,light.get(k,v))
+    if "reflection_z" in light: s.reflection_z = light["reflection_z"]
+
+
+def daylight(light):
+    """Both renderers take the same rows. The first body also gets the shadow maps."""
+    cloud = light.get("clouds",0)
+    exposure = light.pop("exposure",None)
+    named = isinstance(cloud,(str,dict))
+    row = {"like":cloud} if isinstance(cloud,str) else cloud if named else {"cover":cloud}
+    name = row.get("like","cumulus")
+    if name not in CLOUDS: raise Problem("light.clouds.like","Try "+", ".join(CLOUDS)+" or leave out like")
+    bank = {**CLOUDS[name],**row}
+    cloud = light["clouds"] = bank["cover"]
+    custom = named or exposure is not None or any(k in light for k in ("bodies","layers","ground","aurora","water"))
+    bodies,layers = light.pop("bodies",None),light.pop("layers",[])
+    water,ground,aurora = light.pop("water",0),light.pop("ground",(0,0,0)),light.pop("aurora",(0,0,0))
+    real, time, sun, haze = (light.pop(k, None) for k in ("real","time","sun","haze"))
+    if not real and time is None and sun is None:
+        if not custom: return 0,()
+        time = 12
+    if time is not None and not 0 <= time <= 24: raise Problem("light.time","Give an hour from 0 to 24")
+    haze = .26 if haze is None else haze
+    if not 0 <= haze <= 1: raise Problem("light.haze","Use 0 to 1")
+    if bodies is not None:
+        if not bodies:
+            for key in ("horizon","zenith"): light.setdefault(key,(0,0,0))
+            light.setdefault("stars",0)
+        first = bodies[0] if bodies else {}
+        sun = first.get("sun",(115,32))
+        light.setdefault("color",first.get("color",(1,.87,.68)))
+        light.setdefault("power",first.get("power",3) if bodies else 0)
+        light.setdefault("softness",min(20,first.get("radius",.27)))
+    if sun is not None:
+        if len(sun)!=2 or not -90 <= sun[1] <= 90: raise Problem("light.sun","Give azimuth and height from -90 to 90 degrees")
+        a,h = np.radians(sun)
+        way = np.array([math.cos(a)*math.cos(h), math.sin(a)*math.cos(h), math.sin(h)])
+    elif time is not None:
+        a = math.pi*(time-6)/12
+        way = np.array([math.cos(a), -.5*math.sin(a), .8660254*math.sin(a)])
+    else:
+        way = direction(light.get("direction",Sun.direction),"light.direction")
+    z = way[2]
+    def rise(lo,hi):
+        u = min(1.,max(0.,(z-lo)/(hi-lo)))
+        return u*u*(3-2*u)
+    # Slant optical depth, bounded even through the long path at the horizon.
+    moon = bodies is None and z < -.12
+    mass = 1/math.sqrt(max(0.,-z if moon else z)**2+.002)
+    beam = np.exp(-mass*(np.array([.062,.129,.265])+.12*haze))
+    # The horizon dips as the square root of height. Keep the beam for high peaks.
+    natural = not moon and bodies is None and "power" not in light
+    power = .038*(1-rise(-.22,-.12)) if moon else 4.5*rise(-.065,-.045)
+    light["direction"] = tuple(-way if moon else way)
+    light.setdefault("power",power*max(beam)*(1-.98*cloud**3))
+    # Adapt to the light on an open grey card. Leave some of the long evening path warm.
+    white = np.exp(np.array([0,.045,.119])*min(mass,4.))
+    light.setdefault("color",(.59,.76,1.) if moon else tuple(white*beam/max(beam)))
+    if bodies is not None and time is not None: z = .8660254*math.sin(math.pi*(time-6)/12)
+    day = rise(-.105,.22)**.72
+    gold = rise(-.14,-.02)*(1-rise(.0,.36))
+    night = np.array([.0017,.0036,.008])*(1+1.8*rise(-.22,-.12)*(1-rise(-.11,.02)))
+    zenith = night + day*np.array([.075,.218,.52]) + gold*np.array([.006,.03,.105])
+    horizon = 2*night + day*np.array([1.14,1.32,1.47]) + gold*np.array([1.18,.38,.095])
+    grey = .35*haze+.42*cloud
+    light.setdefault("zenith",tuple(((1-grey)*zenith+grey*.48*horizon)**(1/2.2)))
+    light.setdefault("horizon",tuple(horizon**(1/2.2)))
+    light.setdefault("stars",.68*(1-rise(-.19,-.045))*(1-cloud))
+    # A black target against the horizon retains 2% contrast at the visibility limit.
+    light.setdefault("fog",.000049+.00072*haze*haze)
+    # The whole frame looks up into the same sky. Keep the long colour chains out of surface shaders.
+    top,rim = np.asarray([light["zenith"],light["horizon"]])**2.2
+    energy = np.asarray(light["color"])*light["power"]
+    mu = light["direction"][2]
+    dusk = min(1.,max(0.,(rim[0]-rim[2]-.03)/.45))
+    dusk = dusk*dusk*(3-2*dusk)
+    path = 5.8-2*haze+7*dusk
+    up = top*(.86+.28*mu*mu)+energy*((.003+.012*haze)/max(.022,1.022-mu)**1.5)
+    local = .46*top+np.array([.17,.19,.23])*(rim@[.3,.6,.1])
+    wind = light.get("wind",(0,0))
+    gain = 1 if exposure is None else .5 if exposure=="keep it dark" else -2**exposure
+    rows = [(len(bodies or ()),len(layers),water,math.radians(light.get("softness",.4 if moon else .27))),
+            (*ground,float(natural)),(*aurora,max(aurora)),
+            (*top,dusk),(*rim,path),(*energy,1/math.sqrt(mu*mu+.002)),(*up,gain),
+            (*local,(1-haze)/6500+haze/580),
+            (bank["base"],bank["height"],bank["scale"],bank["density"]),
+            (*(wind if any(wind) and "wind" not in row else bank["wind"]),bank["stretch"],bank["detail"]),
+            (0,0,0,1-rise(-.06,.15))]
+    for i,b in enumerate(bodies or ()):
+        a,h = np.radians(b.get("sun",(115,32)))
+        d = (math.cos(a)*math.cos(h),math.sin(a)*math.cos(h),math.sin(h))
+        color,power = (light["color"],light["power"]) if not i else (b.get("color",(1,.87,.68)),b.get("power",3))
+        rows.extend([(*d,math.radians(b.get("radius",.27))),(*color,power),
+                     (b.get("ring",1),math.radians(b.get("tilt",18)),b.get("glow",min(8,6*power)),b.get("shade",min(1,.1/max(.1,power))))])
+    for layer in layers:
+        rows.extend([(*layer.get("color",(.46,.57,.7)),layer.get("density",.04)),
+                     (layer.get("level",0),layer.get("height",2),0,0)])
+    sky = np.asarray(rows,"f4")
+    if not np.isfinite(sky).all(): raise Problem("light","Use finite numbers that fit in a 32-bit float")
+    return 1+haze,sky
 
 
 def glow(position, color="#ffd2a0", power=1, radius=.03, to=None, aim=None, spread=60, air=1):
@@ -80,7 +283,7 @@ def bulb(position, color="#ffd2a0", power=1, radius=.03, to=None, **_):
     return _bulb("cylinder" if long > 1e-6 else "sphere"),Surface(color,emission=min(12,.5+power)),a,turn
 
 
-def pose(data, time):
+def pose(data, time, *, weather=False):
     if not 0 <= time <= data["duration"]:
         raise Problem("at", f"Choose seconds from 0 to {data['duration']}")
     # Only copy the branches we animate. Large lists of actions and
@@ -102,6 +305,15 @@ def pose(data, time):
             group, key, _ = data.get("split",{}).get(name) or name.split(".")
             x, y, z = out[group][key].get("rotation", (0, 0, 0))
             out[group][key]["rotation"] = [x, y, z+turn]
+    if not weather: return out
+    value = out.get("world")
+    local = {}
+    for item in out["objects"].values():
+        if item["shape"]!="city": continue
+        local.update({k:item[k] for k in ("wet","snow","people") if k in item})
+        if isinstance(town:=item.get("town"),dict) and "years" in town: local["years"] = town["years"]
+    if value is not None or local or "season" in out or {"time","like","wind"} & out["light"].keys():
+        out["state"] = world(value,out["light"],out.get("season"),time,data.get("tracks"),local)
     return out
 
 
@@ -142,6 +354,8 @@ def check_axes(data):
     ends = [axes(pose(data, t)) for t in times]
     for a, b, *pair in zip(times, times[1:], ends, ends[1:]):
         for i, (field, x, y) in enumerate(zip(("camera.eye", "light.direction"), *pair)):
+            if not i and "fly" in data["camera"]:
+                continue
             d = y-x
             if data.get("ease") == "smooth" and field == "camera.eye" and all(k in tracks for k in names[:2]):
                 # Different key times give a cubic relative trajectory. Check
@@ -159,8 +373,8 @@ def check_axes(data):
 
 
 class Shot:
-    def __init__(self, data, ready=None, apart=()):
-        self.written, self.asking, self.spots, self.carriers, self.grips = data, [], {}, {}, {}
+    def __init__(self, data, ready=None, apart=(), *, defer=False):
+        self.written, self.asking, self.spots, self.carriers = data, [], {}, {}
         self.data = data = check(data, self.where, apart)       # as it is drawn, with every group and copy laid out
         by_way = [v for v in data.get("tracks",{}).values() if isinstance(v,ways.Track)]
         if not by_way:
@@ -169,23 +383,38 @@ class Shot:
         self.sculptures = {}
         self.models = {}
         self.places = {}
-        self.routes = {}
-        self.triangles = 0
+        self.cities,self.cars,self.crowds = {},{},{}
+        self.routes,self.deeds = {},[]
+        self.triangles = surveyed = 0
         cache, cost = {}, {}
+        if any(item["shape"] == "plant" for item in data["objects"].values()):
+            from .grow import plant, planted
+            finish((), {key: planted(**{k:item[k] for k in (*PLANT,"height","seed") if k in item and k!="age"}) for key, item in data["objects"].items() if item["shape"] == "plant"})
         for key, item in data["objects"].items():
             before = self.triangles
-            if item["shape"] == "person":
-                from .person import Person, figure_triangles
+            if item["shape"] == "land":
+                from .land import land
+                mesh = self.meshes[key] = land(item.get("land","alps"),seed=item.get("seed",0),eye=data["camera"]["eye"],fov=data["camera"].get("fov",45))
+                self.triangles += triangle_count(mesh)
+            elif item["shape"] == "plant":
+                mesh = self.meshes[key] = plant(**{k:item[k] for k in (*PLANT,"height","seed") if k in item and k!="age"})
+                self.triangles += triangle_count(mesh)
+            elif {"do","rig"} & item.get("person",{}).keys():
+                self.deeds.append(key)
+                self.meshes[key] = None
+            elif item["shape"] == "person":
+                from .person import Person
                 from .locomotion import plan_route
                 route = plan_route(item.get("person",{}),f"objects.{key}.person")
                 if route:
                     self.routes[key] = route
-                figure = Person(item, data["materials"][item["material"]]["color"])
+                figure = Person(item, data["materials"].get(item.get("material"),{}).get("color","#286776"))
                 self.meshes[key] = figure
-                opts = item.get("person",{})
-                self.triangles += figure_triangles(opts.get("cut","swept"),bool(opts.get("coat")),
-                                                  bool(opts.get("locks")),bool(opts.get("load_kg")),
-                                                  bool(opts.get("tailored")))
+            elif item["shape"] == "measured":
+                self.meshes[key] = None
+            elif item["shape"] == "crowd":
+                first = pose(data,0,weather=True)
+                self.meshes[key] = self.crowds[key] = self.company(key,item,first.get("state"),first.get("state",first["light"]).get("wind",(0,0)))
             elif item["shape"] == "figure":
                 from .figures import load
                 self.meshes[key] = load(item["figure"])
@@ -247,14 +476,50 @@ class Shot:
                 except ValueError as e:
                     raise Problem(f"$.objects.{key}", str(e)) from None
                 self.triangles += triangle_count(mesh)
+            elif item["shape"]=="car":
+                from .traffic import motor
+                self.cars[key] = len(self.meshes)
+                mesh = self.meshes[key] = motor(item.get("kind","car"))
+                self.triangles += triangle_count(mesh)
+            elif item["shape"]=="building" or item["shape"]=="city" and (CITY.keys() & item.keys() or any(hasattr(m,"axes") for m in self.meshes.values())):
+                from .urban import city, tower, terrain
+                make,fields = (tower,("height","width","depth","style","color","sign","stack")) if item["shape"]=="building" else (city,CITY)
+                try:
+                    opts = {k:item[k] for k in ("seed",*fields) if k in item and k!="people"}
+                    town = item.get("town")
+                    camera = data["camera"]
+                    eye = rotate(*item.get("rotation",())).T @ np.subtract(camera["eye"],item.get("position",[0]*3))
+                    opts["lens"] = tuple(eye),2*np.tan(np.radians(camera.get("fov",45)*.5))/1080
+                    if make is city and (ground:=terrain(town,self.meshes)):
+                        site = data["objects"].get(ground,{})
+                        if not hasattr(self.meshes.get(ground),"positions"):
+                            raise ValueError("Add a named ground mesh before the town")
+                        turn = rotate(*item.get("rotation",())).T
+                        offset = turn @ np.subtract(site.get("position",[0]*3),item.get("position",[0]*3))
+                        matrix = turn @ rotate(*site.get("rotation",()))*np.asarray(site.get("scale",1))
+                        opts["ground"] = self.meshes[ground],tuple(offset),tuple(matrix.ravel()),site.get("shape")=="terrain"
+                    opts["models"] = tuple(self.meshes.items())
+                    if make is city:
+                        keys = {k:v for k,v in data.get("tracks",{}).items() if k.startswith(("world.","light."))}
+                        opts["state"] = pose(dict(data,tracks=keys),0,weather=True).get("state")
+                    mesh = self.meshes[key] = make(**opts)
+                except ValueError as e:
+                    raise Problem(f"$.objects.{key}",str(e)) from None
+                if make is city:
+                    if mesh.land: self.meshes[ground] = mesh.land
+                    self.cities[key] = len(self.meshes)-1,opts
+                    self.triangles += mesh.cost
+                else:
+                    self.triangles += triangle_count(mesh)
             else:
                 signature = (item["shape"],item.get("seed"),item.get("count"),item.get("tube"),
                              repr(item.get("splashes")))
                 if signature not in cache:
                     cache[signature] = settle(geometry(item))
                 mesh = self.meshes[key] = cache[signature]
-                self.triangles += len(mesh.normals)//3
-            if self.triangles > 750000:
+                self.triangles += len(getattr(mesh,"corners",mesh.normals))//3
+            if item["shape"] in ("land","plant"): surveyed += self.triangles-before  # budgeted by the survey or grower
+            if self.triangles-surveyed > 750000:
                 raise Problem("$.objects." + key, "Reduce the scene to 750,000 triangles or fewer")
             cost[key] = self.triangles-before
         # A figure that walks and then turns stays where it walked to.
@@ -278,17 +543,54 @@ class Shot:
                          made.moving and data["objects"][k].get("clip") != "none" for k,made in self.models.items())
         moving = moving or any(made.moving and data["objects"][k].get("life",1) for k,made in self.places.items())
         moving = moving or any(made.bones for made in self.sculptures.values()) and (any(data.get("light",{}).get("wind",())) or "light.wind" in data.get("tracks",{}))
-        self.static = (not self.drops and not moving and all(item["shape"] not in ("person","figure","sparks",*dynamics.SHAPES) and not str(item.get("picture","")).lower().endswith(MOVIES)
+        self.pieces,self.actions = {},{}
+        if any("build" in v or "break" in v for group in ("objects","groups") for v in data.get(group,{}).values()):
+            from .pieces import actions
+            self.actions = actions(data)
+            for names,(_,_,at,_) in self.actions.values():
+                if at is not None:
+                    for name in self.drops.keys() & names:
+                        self.drops[name].fracture(at)
+        self.sites = {}
+        self.covers = [([k for k in self.meshes if k==key or k.startswith(key+".")],v["cover"])
+                       for group in ("objects","groups") for key,v in data.get(group,{}).items() if "cover" in v]
+        self.covers += [([],dict(on=k,ground=v["ground"])) for k,v in data["objects"].items() if "ground" in v]
+        moving = moving or "world" in data or self.covers or any(k in data for k in ("volumes","water","weather")) or any(v["shape"] in ("plant","land") for v in data["objects"].values())
+        self.static = (not self.crowds and not self.cities and not self.actions and not self.drops and not moving and all(item["shape"] not in ("person","measured","figure","sparks",*dynamics.SHAPES[1:]) and not str(item.get("picture","")).lower().endswith(MOVIES)
                        for item in data["objects"].values()) and not any(
-                       key.startswith(("objects.","groups.","materials.","light.direction","lamps.")) for key in data.get("tracks",{})))
+                       key.startswith(("world.","objects.","groups.","materials.","light.direction","lamps.")) for key in data.get("tracks",{})))
         self.has_focus = (any(view.get("focus") for view in [data["camera"],*data.get("views",{}).values()])
                           or any(k.endswith(".focus") for k in data.get("tracks",{})))
-        words = {path:view["focus"] for path,view in [("camera",data["camera"]),*((f"views.{k}",v) for k,v in data.get("views",{}).items())] if isinstance(view.get("focus"),str)}
-        self.soft = bool(words) and not any(k.endswith(".focus") for k in data.get("tracks",{}))      # the lens opens as far as looks right
-        if words:
+        self.words = {path:view["focus"] for path,view in [("camera",data["camera"]),*((f"views.{k}",v) for k,v in data.get("views",{}).items())] if isinstance(view.get("focus"),str)}
+        self.soft = bool(self.words) and not any(k.endswith(".focus") for k in data.get("tracks",{}))
+        if not defer:
+            self.direct(None)
+
+    def direct(self,height):
+        self.piece_detail = height
+        data = self.data
+        views = {"camera": data["camera"], **data.get("views", {})}
+        marks = [p for v in views.values() if "fly" in v for p in [*v["fly"].get("via",()),v["fly"]["to"]]]
+        if marks:
+            self.data = dict(data,flight_eyes=marks)
+        self.crowd_views = None
+        if self.crowds and len(views)==1 and not marks and all(k.startswith("camera.") for k in data.get("tracks",{})):
+            times = np.linspace(0,data["duration"],2+int(4*data["duration"]))
+            self.crowd_views = [(t,pose(data,t)["camera"]) for t in times]
+        self.flights = {}
+        for name, view in views.items():
+            if "fly" in view:
+                from .flight import through
+                self.flights[name] = through(self, name, view)
+        if self.flights:
+            self.data = dict(data, flight_eyes=np.vstack([f.eyes for f in self.flights.values()]))
+        if self.covers or any(hasattr(m,"grove") or hasattr(m,"rule") for m in self.meshes.values()):
+            times = sorted({*np.linspace(0,data["duration"],2+int(2*data["duration"])),*(t for t,_ in data.get("tracks",{}).get("camera.eye",()))})
+            self.sites["route"] = tuple(map(tuple,self.data["flight_eyes"])) if self.flights else tuple(tuple(pose(data,t)["camera"]["eye"]) for t in times)
+        if self.words:
             self.attention = Attention(data)
             scene, camera = self.frame(0)
-            for path,word in words.items():
+            for path,word in self.words.items():
                 sharp(self,scene,camera,word,0,f"$.{path}.focus")  # a wrong name is told at once
 
     def check_views(self):
@@ -300,6 +602,9 @@ class Shot:
                       if k.startswith(prefix)}
             check_axes(dict(data,camera=view,tracks=tracks))
 
+    def __reduce__(self):
+        return opened, (self.written, self.data["duration"], {k: v for k, v in self.sites.items() if k == "route"})
+
     def interval(self,time):
         view,lo,hi = "camera",0.,self.data["duration"]
         for cut in self.data.get("cuts",[]):
@@ -309,27 +614,27 @@ class Shot:
             view,lo = cut["view"],cut["at"]
         return view,lo,hi
 
-    def frame(self, time, frozen=None):
-        p = pose(self.data, time)
+    def frame(self, time, frozen=None, raw=False, still=False):
+        """The scene and the camera at a time. With `still` only the camera counts, and what is only written down is not made."""
+        p = pose(self.data, time, weather=True)
         dynamics.apply_drops(self.drops,p,time)
         light = p["light"]
         inside = next((k for k in self.places if (only := p["objects"][k].get("only")) is None or "room" in np.atleast_1d(only)), None)
-        if inside and not light.get("area_radius"):                       # what the scene leaves out about its light, the picture tells
+        scene = Scene(surface_time=time)
+        scene.still = still
+        if inside:
             told = self.places[inside].sunlight
-            for word, v in dict(told, direction=rotate(*p["objects"][inside].get("rotation",())) @ told["direction"]).items():
-                light.setdefault(word, v)
-        sun = Sun(**{k: light.pop(k) for k in ("direction", "power", "color") if k in light})
-        clouds, stars = light.pop("clouds", 0), light.pop("stars", 0)
-        wind = light.pop("wind",[0.,0.])
-        lamp = light.pop("area_position",(0,0,0)),light.pop("area_radius",0)
-        air, softness = light.pop("air",0), light.pop("softness",.27)
-        scene = Scene(sun=sun, surface_time=time, **light)
-        scene.clouds, scene.stars = clouds, stars
-        scene.area_position,scene.area_radius = lamp
-        scene.air, scene.softness = air, softness
+            inside = dict(told,direction=rotate(*p["objects"][inside].get("rotation",())) @ told["direction"])
+        illuminate(scene,light,p.get("state"),inside)
+        scene.outdoors = "world" in p
+        wind = scene.wind
         scene.lamps = [glow(**{k:v[k] for k in v if k!="show"}) for v in p.get("lamps",{}).values()]
         view = self.interval(time)[0]
         camera = dict(p["camera"] if view=="camera" else p["views"][view])
+        if camera.pop("fly", None) and not raw:
+            turn = camera.get("roll", 0)
+            camera.update(self.flights[view](time))
+            camera["roll"] += turn
         focus = camera.pop("focus",None)
         word = focus if isinstance(focus,str) else None
         scene.focus_m = None if word else focus or None      # false keeps everything sharp
@@ -339,11 +644,30 @@ class Shot:
             distance = scene.focus_m or np.linalg.norm(np.subtract(camera["eye"],camera["target"]))
             zoom = 1+breathing/max(.5,distance)
             camera["fov"] = math.degrees(2*math.atan(math.tan(math.radians(camera.get("fov",45))*.5)/zoom))
+        if not self.data.get("cuts"): scene.plant_eyes = self.sites.get("route")
         if frozen is not None:
             scene.objects = frozen.objects
             scene._static_token = frozen._static_token
         else:
-            self.stand(scene, p, time, wind)
+            self.stand(scene, p, time, wind, camera=camera)
+            if any(k in p for k in ("volumes","water","weather")):
+                from .nature import apply_json
+                apply_json(scene, p, time)
+            if still: return scene,self.lens(camera)
+            finish(scene.objects, {})
+            if self.covers or any(getattr(o.material,"made",None) for o in scene.objects):
+                from .grow import cover
+                cover(scene,self.meshes,self.covers,self.sites,camera["eye"],camera.get("fov",45),getattr(self,"piece_detail",None))
+        if self.actions:
+            from .pieces import apply
+            owners = [*self.meshes, *(o.owner for o in scene.objects[len(self.meshes):])]
+            for o,name in zip(scene.objects,owners):
+                o.owner = name
+            scene.actions = {k:([i for i,name in enumerate(owners) if name in keys],spec) for k,(keys,spec) in self.actions.items()}
+            if not raw:
+                apply(self,scene,self.lens(camera))
+        if raw:
+            return scene,self.lens(camera)
         return self.focused(scene, whole_view(scene, self.lens(camera)), word, time)
 
     def air(self, key, time, wind):
@@ -351,21 +675,68 @@ class Shot:
         if key not in self.carriers:
             self.carriers[key] = ways.carrier(self,key)
         carry = self.carriers[key]
-        if keys := self.data.get("tracks",{}).get("light.wind"):
+        if keys := self.data.get("tracks",{}).get("light.wind") or self.data.get("tracks",{}).get("world.wind"):
             from .bones import blown
             wind = blown(lambda t: sample(keys,t,self.data.get("ease")=="smooth"),time)
         return np.linalg.solve(carry(time)[0],[*wind,0.]) if any(wind) else None, carry if carry.moves else None
 
-    def stand(self, scene, p, time, wind, only=None, asked=False):
-        """Put everything into a scene as it is posed at a moment, or only one thing. When `asked`, it ends where a character reaches for something."""
-        materials = {k: Surface(**m) for k, m in p["materials"].items()}
+    def company(self, key, item, state, wind):
+        """The people of a crowd, dressed for the weather."""
+        from .crowd import company
+        if state and state["temperature"]<9 and "cast" not in item: item = {"who":"winter",**item}
+        return company(json.dumps({k:v for k,v in item.items() if k not in ("shape","position","rotation","scale","casts_shadow","material")}),key,tuple(wind))
+
+    def stand(self, scene, p, time, wind, only=None, camera=None):
+        """Put everything into a scene as it is posed at a moment, or only one thing."""
+        materials = {k: Surface(**({"roughness":.55} | m if "made" in m else m)) for k, m in p["materials"].items()}
         def transform(name):
             prop = p["objects"][name]
             matrix = rotate(*prop.get("rotation",()))*np.asarray(prop.get("scale",1))
             return np.asarray(prop.get("position",[0,0,0])),matrix
-        shaped, modeled, shown = {}, {}, {}
+        if camera is None: camera = p["camera"]
+        if self.cities and not only:
+            from .lens import view
+            from .urban import city, terrain
+            for key,(_,opts) in self.cities.items():
+                item = p["objects"][key]
+                at,turn = transform(key)
+                lens = view(self.sites.setdefault("lenses",{}),key,turn.T@np.subtract(camera["eye"],at),camera.get("fov",45),1080)
+                town = item.get("town")
+                if lens!=opts["lens"] or town!=opts.get("town") or p.get("state")!=opts["state"]:
+                    opts.update(lens=lens,town=town,state=p.get("state"))
+                    mesh = self.meshes[key] = city(**opts)
+                    if mesh.land: self.meshes[terrain(town,dict(opts["models"]))] = mesh.land
+        shaped, modeled, shown, groups = {}, {}, {}, []
+        actors,props = {},{}
+        for name in self.deeds:
+            entry = p["objects"][name]
+            from .act import acted
+            from types import SimpleNamespace
+            if not props:
+                for k,v in p["objects"].items():
+                    if hasattr(self.meshes[k],"positions"):
+                        at,M = transform(k)
+                        props[k] = SimpleNamespace(mesh=self.meshes[k],position=at,transform=M,sites=v.get("sites",{}))
+            pos = entry.get("position",[0,0,0])
+            lens = None
+            if camera:
+                lens = self.sites.setdefault("lenses",{}).setdefault(("actor",name),(np.subtract(camera["eye"],pos),getattr(self,"piece_detail",None) or 1080,camera.get("fov",45)))
+            actors[name] = acted(time,entry["person"],entry.get("seed",0),materials.get(entry.get("material"),Surface("#286776")).color,
+                                 pos,entry.get("rotation",[0,0,0])[2],props,lens,wind)
+        def target(name):
+            if name not in p["objects"]: raise Problem("toward",f"No object called {name}")
+            return self.where(name,time)
         for key, item in p["objects"].items() if only is None else [(only,p["objects"][only])]:
             mesh = self.meshes[key]
+            if key in self.crowds:
+                R,T = ways.frames(self.data,key,p)
+                at,turn = transform(key)
+                if state:=p.get("state"): mesh = self.company(key,item,state,wind)
+                first,*rest = mesh.draw(time,key,camera["eye"],R @ turn,R @ at+T,target,item.get("casts_shadow",True),fov=camera.get("fov",45),pixels=getattr(self,"piece_detail",None) or 1080,aim=camera["target"],lens=getattr(self,"crowd_views",None))
+                if only is not None: return first
+                scene.objects.append(first)
+                groups.extend(rest)
+                continue
             if isinstance(mesh, Sparks):
                 mesh = mesh.at(time)
             if item["shape"] == "figure":
@@ -376,29 +747,51 @@ class Shot:
                 mesh = parts[made.main]
             if item["shape"] in dynamics.SHAPES:
                 mesh = dynamics.animate(mesh,item,time,wind)
-            if item["shape"] == "person":
+            if key in actors:
+                mesh = actors[key]
+            elif item["shape"] == "person":
                 opts = item.get("person",{})
+                if p.get("state",{}).get("temperature",20)<9: opts = {"coat":.92,**opts}
                 holds = {}
                 if opts.get("grasp"):
                     from .grasp import targets
                     holds = targets(opts["grasp"],time,transform,item.get("position",[0,0,0]),
                                     rotate(*item.get("rotation",())),item.get("scale",1))
                 ground = opts.get("ground")
-                mesh = mesh.build(time,opts,holds,wind=wind,
-                                  ground=(self.meshes[ground],*transform(ground)) if ground else None,
-                                  position=item.get("position",[0,0,0]),rotation=rotate(*item.get("rotation",())),
-                                  scale=item.get("scale",1),grip=None if asked else self.grip(key))
+                from .person import built
+                mesh = Later((partial(built,wind=wind,ground=(self.meshes[ground],*transform(ground)) if ground else None,
+                                      position=item.get("position",[0,0,0]),rotation=rotate(*item.get("rotation",())),
+                                      scale=item.get("scale",1)),{"seed":mesh.seed},mesh.color,time,opts,holds))
             if item["shape"] == "model":
                 made = self.models[key]
-                parts, nodes = modeled[key] = made.at(time,item.get("clip"),item.get("shapes"),item.get("pose"))
+                parts, nodes = made.at(time,item.get("clip"),item.get("shapes"),item.get("pose"))
                 mesh = parts[made.main][1]
-            look = materials[item["material"]]
+            if item["shape"] == "measured":
+                dye = materials[item["material"]].color if "material" in item else "#355064"
+                from .person import measured
+                mesh = measured(time,item.get("physique","athlete"),item.get("goal"),dye)
+                look = Surface("#ffffff")
+            elif item["shape"] == "person":
+                look = replace(materials.get(item.get("material"),Surface()),color="#ffffff")
+            elif item["shape"] == "plant":
+                from .grow import growing, plant
+                if "season" in item and item["season"]!=mesh.rule[2].get("season"):
+                    _,seed,row = mesh.rule
+                    mesh = plant(row,seed=seed,season=item["season"])
+                mesh = growing(mesh,item.get("age",1))
+                look = materials.get(item.get("material"),Surface("#ffffff"))
+                if "glow" in item: look = replace(look,emission=item["glow"])
+            elif item["shape"]=="land":
+                look = materials.get(item.get("material"))
+                if not look or not look.matter: look = Surface(made="rock",roughness=.7)
+            else:
+                look = materials[item["material"]]
             if item["shape"] == "place":
                 made = self.places[key]
                 shown[key] = made.at(time,item.get("life",1),item.get("only"),item.get("without",()),item.get("blinks"))
                 (_, mesh, bright, shift), look = shown[key][0], None
                 look = pictured(bright, item.get("life",1), mesh.takes)
-            if item["shape"] == "model":                                  # it brings its own colours
+            if item["shape"] == "model" and not look.matter:              # it brings its own colours
                 look = Surface("#ffffff", emission=look.emission)
             if item["shape"] == "picture":
                 from .pictures import panel, playing, shine
@@ -406,32 +799,54 @@ class Shot:
                 if shows is not item["picture"] or f"materials.{item['material']}.roughness" in self.data.get("tracks",{}) or f"materials.{item['material']}.metallic" in self.data.get("tracks",{}):
                     mesh = panel(shows, **{k:item[k] for k in ("width","height","corner","depth") if k in item}, roughness=look.roughness, metallic=look.metallic)
                 look = Surface(**shine(item.get("glow",0)))
+            if key in self.cities or item["shape"]=="building":
+                look = Surface("#ffffff")
+            if key in self.cars:
+                look = Surface(item.get("color","#ffb52e" if item.get("kind")=="taxi" else "#40546a"))
             if item["shape"] == "text":
                 item = dict(item, scale=np.multiply(item.get("scale",1),item.get("size",1)))
             instance = scene.add(mesh, look,
                                  **{k: item[k] for k in ("position","rotation","scale","casts_shadow") if k in item})
+            instance.owner = key
+            if item["shape"]=="terrain": instance.studio_primitive = ("terrain",None)
             if hasattr(mesh, "smoke"):                                    # it is mostly air, so it neither shades nor shows up solid in a mirror
                 instance.casts_shadow = instance.traced = False
             if item["shape"] == "model":
+                instance.part = parts[made.main][0]
                 turn, at = instance.transform, instance.position
+                modeled[key] = parts, turn, at, look, instance.casts_shadow
                 instance.joints = {made.nodes[k]:turn @ nodes[k][:3,3]+at for k in made.bones}
                 instance.whole = np.concatenate([(m.positions if hasattr(m,"rest") else m.positions[::max(1,len(m.positions)//2000)]) @ M[:3,:3].T+M[:3,3] for _,m,M in parts]) @ turn.T+at
                 instance.transform, instance.position = turn @ parts[made.main][2][:3,:3], turn @ parts[made.main][2][:3,3]+at
             if item["shape"] == "place":
+                instance.part = shown[key][0][0]
                 instance.joints = {k:instance.transform @ v+instance.position for k,v in self.places[key].joints(item.get("only")).items()}
                 instance.position, instance.casts_shadow = instance.transform @ shift+instance.position, False
-            if item["shape"] == "figure":
+            if item["shape"] in ("figure","measured"):
                 instance.joints = {k:instance.transform @ v+instance.position for k,v in mesh.joints.items()}
+            if item["shape"] == "sculpture":
+                instance.part = made.main
             if item["shape"] == "sculpture" and places:
                 instance.joints = {k:instance.transform @ v+instance.position for k,v in places.items()}
             if item["shape"] == "sculpture" and len(parts) > 1:
                 instance.whole = np.concatenate([m.positions if hasattr(m,"rest") else m.positions[::max(1,len(m.positions)//2000)] for m in parts.values()]) @ instance.transform.T+instance.position
-            if item["shape"] == "person":
+            if getattr(props.get(key),"moved",False):
+                instance.position,instance.transform = props[key].position,props[key].transform
+            if key in actors:
+                instance.material,instance.position,instance.transform = Surface(),np.zeros(3),np.eye(3)
+                from .person import acting
+                instance.__class__,instance.known = Posed,acting
+            elif item["shape"] == "person":
                 from .person import rig
-                rig(instance)
-                dynamics.wet_shoes(instance,p,lambda k: ways.frames(self.data,k,p),key)
+                instance.__class__,instance.known = Posed,rig
+                if any(o["shape"]=="pool" for o in p["objects"].values()):
+                    mesh.surface = mesh.surface.copy()
+                    dynamics.wet_shoes(instance,p,lambda k: ways.frames(self.data,k,p),key)
         if only is not None:                                              # one part of it knows where all the joints are
             return ways.put(scene.objects[0],*ways.frames(self.data,only,p))
+        for o in list(scene.objects):
+            if getattr(o.mesh,"sea",None) is not None:
+                scene.reflection_z = o.position[2]+o.transform[2,2]*o.mesh.sea
         for key, lamp in p.get("lamps",{}).items():
             if lamp.get("show"):
                 mesh, look, at, turn = bulb(**lamp)
@@ -443,22 +858,51 @@ class Shot:
             for part, mesh in shaped[key][0].items():
                 if part != made.main:
                     scene.add(mesh, materials[item["material"]], **{k: item[k] for k in ("position","rotation","scale","casts_shadow") if k in item}).owner = key
+                    scene.objects[-1].part = part
         for key, made in self.models.items():
-            item = p["objects"][key]
-            for k, (_, mesh, M) in enumerate(modeled[key][0]):
+            # The main part already validated the placement and material. Keep
+            # secondary parts in draw order without rebuilding the same rotation.
+            parts, turn, at, look, shadow = modeled[key]
+            for k, (part, mesh, M) in enumerate(parts):
                 if k != made.main:
-                    one = scene.add(mesh, Surface("#ffffff", emission=materials[item["material"]].emission), **{k: item[k] for k in ("position","rotation","scale","casts_shadow") if k in item})
-                    one.transform, one.position, one.owner = one.transform @ M[:3,:3], one.transform @ M[:3,3]+one.position, key
+                    scene.objects.append(Instance(mesh, look, turn @ M[:3,3]+at, turn @ M[:3,:3], shadow))
+                    scene.objects[-1].owner = key
+                    scene.objects[-1].part = part
         for key in self.places:
             item = p["objects"][key]
-            for _, mesh, bright, shift in shown[key][1:]:
+            for part, mesh, bright, shift in shown[key][1:]:
                 one = scene.add(mesh, pictured(bright, item.get("life",1), mesh.takes), casts_shadow=False, **{k: item[k] for k in ("position","rotation","scale") if k in item})
                 one.position, one.owner = one.transform @ shift+one.position, key
+                one.part = part
         if "layout" in self.data:
             for i, (key, one) in enumerate(zip([*p["objects"], *(getattr(one, "owner", None) for one in scene.objects[len(p["objects"]):])], scene.objects)):
-                if key in self.data["layout"]:
+                if key in self.data["layout"] and key not in self.crowds:
                     scene.objects[i] = ways.put(one, *ways.frames(self.data, key, p))
                     scene.objects[i].owner = key
+                    if hasattr(one, "part"):
+                        scene.objects[i].part = one.part
+
+        scene.objects.extend(groups)
+        for key,host in zip(p["objects"],scene.objects):
+            if key not in self.cities and getattr(host.mesh,"signs",None):
+                from .urban import hang
+                hang(scene,host,time,key)
+        for key,(i,_) in self.cities.items():
+            from .urban import drive
+            drive(scene,scene.objects[i],time,key,p["objects"][key].get("seed",0),camera["eye"],camera.get("fov",45))
+        if self.cars:
+            from .traffic import wheel, reserve
+            for key,i in self.cars.items():
+                item = p["objects"][key]
+                keys = self.data.get("tracks",{}).get(f"objects.{key}.position")
+                at = item.get("position",[0,0,0])
+                path,metres = [scene.objects[i].position],0
+                if keys:
+                    times,path = zip(*keys)
+                    k = max(0,np.searchsorted(times,time)-1)
+                    metres = np.linalg.norm(np.diff(path[:k+1],axis=0),axis=1).sum()+np.linalg.norm(np.subtract(at,path[k]))
+                wheel(scene,i,item.get("kind","car"),metres,path)
+            reserve(scene)
 
     def found(self, scene, name):
         """What a name stands for: one thing, or everything in a group."""
@@ -496,27 +940,18 @@ class Shot:
                 self.asking.pop()
         return self.spots[name,t]
 
-    def alone(self, name, t, asked=False):
+    def alone(self, name, t):
         """One thing at a moment, with what it stands on and holds posed around it."""
         person = self.data["objects"][name].get("person",{})
         near = [*(f"objects.{k}." for k in (name,person.get("ground"),*(g["prop"] for g in person.get("grasp",[]))) if k),
                 *(f"groups.{k}." for k in self.data.get("layout",{}).get(name,()) if isinstance(k,str))]
-        p = pose(dict(self.data,tracks={k:v for k,v in self.data.get("tracks",{}).items() if k.startswith(("light.wind",*near))}),t)
+        p = pose(dict(self.data,tracks={k:v for k,v in self.data.get("tracks",{}).items() if k.startswith(("world.","light.wind",*near))}),t,weather=True)
         dynamics.apply_drops({k:v for k,v in self.drops.items() if f"objects.{k}." in near},p,t)
-        return self.stand(Scene(),p,t,p["light"].get("wind",[0.,0.]),name,asked)
-
-    def grip(self, name):
-        """How a character holds things through this shot."""
-        from .grasp import Asked, Grip
-        def ask(t):
-            try:
-                self.alone(name,min(max(t,0),self.data["duration"]),True)
-            except Asked as found:
-                return found.args
-        return self.grips.setdefault(name,Grip(ask))
+        return self.stand(Scene(),p,t,p.get("state",p["light"]).get("wind",[0.,0.]),name)
 
     def focused(self, scene, camera, word, time):
         if word:
+            scene.focused_on = word
             scene.focus_m, scene.aperture_mm = sharp(self,scene,camera,word,time)
         return scene, camera
 
@@ -547,6 +982,14 @@ def corners(mesh):
     if not p.flags.writeable:                                              # it stays as it is
         _corners[mesh] = box
     return box
+
+
+def opened(written, duration, sites):
+    """A shot as it is, in another process."""
+    shot = Shot(written, defer=True)
+    shot.data["duration"] = duration
+    shot.sites.update(sites)
+    return shot
 
 
 def whole_view(scene, camera, bends=False):
@@ -585,6 +1028,9 @@ def reached(instance):
     """Points in the world that show how far an object reaches."""
     if hasattr(instance, "whole"):
         return instance.whole
+    if hasattr(instance,"records"):
+        m = instance.records[:,:12].reshape(-1,3,4)
+        return (corners(instance.mesh) @ m[:,:,:3].transpose(0,2,1)+m[:,None,:,3]).reshape(-1,3)
     return instance.mesh.positions @ instance.transform.T + instance.position
 
 
@@ -642,11 +1088,18 @@ def reframe(shot, subject, time, occupancy, aspect):
     eye = centre + distance * direction(np.subtract(camera.eye, camera.target), "camera.eye")
     if np.abs(eye).max() > 10000:
         raise Problem("subject", "Reduce subject scale or increase camera FOV. The camera would stand more than 10 km out")
+    view = shot.interval(time)[0]
+    now = pose(shot.data, time)
+    lens = dict(now["camera"] if view == "camera" else now["views"][view])
     data = deepcopy(shot.written)
     data.pop("cuts",None)
     data.pop("views",None)
     data["tracks"] = {k:v for k,v in data.get("tracks",{}).items() if not k.startswith(("views.","camera."))}
-    data["camera"] = dict(eye=eye.round(6).tolist(), target=centre.round(6).tolist(), fov=camera.fov, **({"roll": camera.roll} if camera.roll else {}))
+    if lens.pop("fly", None):
+        lens["roll"] = camera.roll
+    data["camera"] = dict(lens, eye=eye.round(6).tolist(), target=centre.round(6).tolist(), fov=lens.get("fov",45))
+    if lens.get("focus") and not isinstance(lens["focus"], str):
+        del data["camera"]["focus"]                         # metres from the old eye no longer reach the subject
     return data
 
 
@@ -654,8 +1107,7 @@ def framing(shot, scene, camera, aspect):
     matrix = camera.matrix(aspect)
     report = {}
     for name, obj in zip(shot.meshes, scene.objects):
-        p = (obj.records[:,[3,7,11]] if hasattr(obj,"records") and not hasattr(obj,"whole") else
-             reached(obj))
+        p = reached(obj)
         if not len(p):
             report[name] = {"frame":"outside"}
             continue
@@ -671,6 +1123,7 @@ def framing(shot, scene, camera, aspect):
             record["drop"] = shot.drops[name].report(scene.surface_time)
         if hasattr(obj, "joints"):
             record["joints"] = {k:v.round(5).tolist() for k,v in obj.joints.items()}
+        if hasattr(obj.mesh,"deed"): record["deed"] = obj.mesh.deed
         if hasattr(obj, "contacts"):
             record["contacts"] = obj.contacts
             record["gait"] = obj.gait
@@ -678,8 +1131,7 @@ def framing(shot, scene, camera, aspect):
                 record["balance"] = obj.balance
             if hasattr(obj.mesh,"mouth"):
                 record["mouth"] = obj.mesh.mouth
-            if obj.grasps:
-                record["grasps"] = obj.grasps
+        if getattr(obj,"grasps",None): record["grasps"] = obj.grasps
         if w.min() > 1e-6:
             xy = clip[:, :2] / w * [.5, -.5] + .5
             record["box"] = np.concatenate((xy.min(0), xy.max(0))).round(3).tolist()

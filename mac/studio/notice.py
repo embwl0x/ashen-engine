@@ -5,13 +5,14 @@ Every object is laid on its own small picture of distances, with numpy alone, so
 Comparing the pictures tells how much of each object is seen and what stands in front of it. A thing is only said
 when it lasts and when it is about what the shot is about. Glass, smoke, dust and water hide nothing."""
 from collections import Counter
+from functools import partial, reduce
 import re
-from time import perf_counter
 from weakref import WeakKeyDictionary
 
 import numpy as np
 
 from . import ways
+from .crew import Work, each
 from .focus import spot
 from .scene import crate
 from .watch import clock, finding, runs
@@ -19,7 +20,7 @@ from .watch import clock, finding, runs
 DOTS = 32000                                      # in one picture of distances
 MANY = 200000                                     # triangles of one object, above which a sample of its points will do
 SOME = 8000
-EVERY, LEAST, MOST, BUDGET = .25, 8, 48, .8       # seconds between looks, how many looks, and seconds to spend on them
+EVERY, LEAST, MOST = .25, 8, 48                   # seconds between looks, and how many looks
 AIR = ("sparks", "spray", "pool", "dust", "smoke")
 _sampled = WeakKeyDictionary()
 
@@ -75,33 +76,44 @@ class Lens:
         self.dots = self.h/(2*np.tan(np.radians(camera.fov)/2))      # the size of a metre at a metre
         self.away = float(np.linalg.norm(self.target-self.eye))
 
+    def onto(self, p):
+        """Across and down times the distance, and the distance."""
+        return np.asarray(p) @ self.view[:, :3].T+self.view[:, 3]
+
     def see(self, p):
         """Across, down and how far away. What is behind the lens has no place."""
-        q = np.asarray(p) @ self.view[:, :3].T+self.view[:, 3]
+        return self.over(self.onto(p))
+
+    def over(self, q):
         far = np.where((q[..., 2] > self.near) & (q[..., 2] <= self.far), q[..., 2], np.nan)
         return q[..., 0]/far, q[..., 1]/far, far
 
 
-def fill(flat, lens, tri):
-    """Lay triangles, given as across, down and distance before the division, on a picture of distances."""
+def fill(flat, lens, q, corners):
+    """Lay triangles on a picture of distances. The points come as across, down and distance before the division."""
     w, h, near, far = lens.w, lens.h, lens.near, lens.far
-    ahead = tri[:, :, 2] > near
-    tri, ahead = tri[ahead.any(1)], ahead[ahead.any(1)]
-    if not len(tri):
-        return
-    x, y = (np.where(ahead, tri[:, :, k], np.nan)/tri[:, :, 2] for k in range(2))
+    ahead = q[:, 2] > near
+    x, y = (np.where(ahead, q[:, k], np.nan)/q[:, 2] for k in range(2))
+    if not ahead.any() or ahead.all() and (x.max() < .5 or x.min() > w-.5 or y.max() < .5 or y.min() > h-.5):
+        return                                        # all of it is beside the frame
+    corners = np.asarray(corners).reshape(-1, 3).T
+    x, y = ([v[k] for k in corners] for v in (x, y))
     if not ahead.all():                               # what reaches behind the lens is cut off at it
-        cut = np.flatnonzero(~ahead.all(1))
-        p, q = tri[cut], tri[cut][:, [1, 2, 0]]
+        ahead = ahead[corners]
+        cut = np.flatnonzero(ahead.any(0) & ~ahead.all(0))
+        a = q[corners[:, cut].T]
+        b = a[:, [1, 2, 0]]
         with np.errstate(divide="ignore", invalid="ignore"):
-            u = (near-p[:, :, 2:])/(q[:, :, 2:]-p[:, :, 2:])
-            ends = np.where((u > 0) & (u < 1), p+u*(q-p), np.nan)
-        x, y = (np.concatenate((a, np.full(a.shape, np.nan)), 1) for a in (x, y))
-        x[cut, 3:], y[cut, 3:] = ends[:, :, 0]/near, ends[:, :, 1]/near
-    x0, y0 = (np.clip(np.ceil(np.fmin.reduce(q, 1)-.5), 0, m) for q, m in ((x, w), (y, h)))
-    x1, y1 = (np.clip(np.floor(np.fmax.reduce(q, 1)-.5), -1, m-1) for q, m in ((x, w), (y, h)))
+            u = (near-a[:, :, 2:])/(b[:, :, 2:]-a[:, :, 2:])
+            ends = np.where((u > 0) & (u < 1), a+u*(b-a), np.nan)
+        for k, v in enumerate((x, y)):
+            for i in range(3):
+                v.append(np.full(len(corners[0]), np.nan))
+                v[-1][cut] = ends[:, i, k]/near
+    x0, y0 = (np.clip(np.ceil(reduce(np.fmin, v)-.5), 0, m) for v, m in ((x, w), (y, h)))
+    x1, y1 = (np.clip(np.floor(reduce(np.fmax, v)-.5), -1, m-1) for v, m in ((x, w), (y, h)))
     keep = np.flatnonzero((x1 >= x0) & (y1 >= y0))          # most triangles of a figure miss every dot
-    a, b, c = (tri[keep, k] for k in range(3))
+    a, b, c = (q[k[keep]] for k in corners)
     size = np.einsum("ij,ij->i", a, np.cross(b, c))
     some = np.abs(size) > 1e-12
     keep, a, b, c, size = keep[some], a[some], b[some], c[some], size[some, None]
@@ -131,9 +143,9 @@ def fill(flat, lens, tri):
         np.minimum.at(flat, v[inside]*w+u[inside], 1/total[inside])
 
 
-def dab(flat, lens, p, gap):
+def dab(flat, lens, q, gap):
     """Lay points on it, each as wide as the room between them."""
-    x, y, far = lens.see(p)
+    x, y, far = lens.over(q)
     ok = np.isfinite(far)
     x, y, far = x[ok], y[ok], far[ok]
     half = np.minimum(np.round((gap*lens.dots/far-1)/2), 9).clip(0).astype(int)
@@ -148,9 +160,17 @@ def dab(flat, lens, p, gap):
                 np.minimum.at(flat, ((v+j)*lens.w+u+i)[in_it], d[in_it])
 
 
+def ends(p):
+    """The least and the most of each column."""
+    return np.array([v.min() for v in p.T]), np.array([v.max() for v in p.T])
+
+
 def spread(place, p):
     """The points of a mesh in each of its copies."""
-    return (np.einsum("nij,kj->nki", place[:, :, :3], p)+place[:, None, :, 3]).reshape(-1, 3)
+    out = np.empty((len(place), len(p), 3), np.result_type(place, p))
+    for i in range(3):
+        out[:, :, i] = place[:, i, 0, None]*p[:, 0]+place[:, i, 1, None]*p[:, 1]+place[:, i, 2, None]*p[:, 2]+place[:, i, 3, None]
+    return out.reshape(-1, 3)
 
 
 class Thing:
@@ -160,6 +180,7 @@ class Thing:
         self.name, self.parts, self.shape, self.clear, self.water = name, [], None, True, False
         self.crowds = []                                  # all copies of a part, also those that are not laid
         self.panes = set()                                # which of its parts one looks through, as the windows of a car
+        self.plans = {}                                   # where the triangles of a part lie on the ground, once somebody stands near
         self.called = name
         self.joints, self.frames, self.one = {}, None, None
 
@@ -201,34 +222,33 @@ class Thing:
         """Its parts that may lie over or under a point, with every copy that does."""
         if (self.low[:2] <= p[:2]).all() and (p[:2] <= self.high[:2]).all():
             crowds = {k for k, *_ in self.crowds}
-            yield from (part for k, part in enumerate(self.parts) if k not in crowds)
+            for k, (q, corners, gap) in enumerate(self.parts):
+                if k in crowds: continue
+                if corners is not None and k not in self.plans: self.plans[k] = plan(q, corners)
+                yield q, corners, gap, self.plans.get(k)
         for _, place, reach, q, corners, gap in self.crowds:
             own = place[(np.abs(place[:, :2, 3]-p[:2]) < reach[:, None]).all(1)]
             box = spread(own, crate(q.min(0), q.max(0))).reshape(-1, 8, 3)[:, :, :2]
             own = own[((box.min(1) <= p[:2]) & (p[:2] <= box.max(1))).all(1)]
             if len(own):
-                yield (spread(own, q), None if corners is None else (np.asarray(corners)[None]+len(q)*np.arange(len(own))[:, None]).ravel(),
-                       gap*float(np.cbrt(np.abs(np.linalg.det(own[:, :, :3])).max())))
+                corners = None if corners is None else (np.asarray(corners)[None]+len(q)*np.arange(len(own))[:, None]).ravel()
+                q = spread(own, q)
+                yield q, corners, gap*float(np.cbrt(np.abs(np.linalg.det(own[:, :, :3])).max())), None if corners is None else plan(q, corners)
 
     def lay(self, lens):
         self.flat = np.full(lens.w*lens.h, np.inf)
-        ends = []
+        reach, box = [], []
         for k, (p, corners, gap) in enumerate(self.parts):
-            ends += [p.min(0), p.max(0)]
-            if k in self.panes and not self.clear:
-                continue
-            if corners is None:
-                dab(self.flat, lens, p, gap)
-            else:
-                fill(self.flat, lens, (p @ lens.view[:, :3].T+lens.view[:, 3])[corners].reshape(-1, 3, 3))
-        self.low, self.high = np.min(ends, 0) if ends else np.zeros(3), np.max(ends, 0) if ends else np.zeros(3)
+            q = lens.onto(p)
+            reach += ends(p)
+            box.append(ends(np.stack(lens.over(q), 1)))
+            if k not in self.panes or self.clear:
+                dab(self.flat, lens, q, gap) if corners is None else fill(self.flat, lens, q, corners)
+        self.low, self.high = np.min(reach, 0) if reach else np.zeros(3), np.max(reach, 0) if reach else np.zeros(3)
         self.dots = np.flatnonzero(np.isfinite(self.flat))
-        # Its box in the picture, also where it leaves it.
-        self.box = None
-        if ends:
-            x, y, far = (np.concatenate(q) for q in zip(*(lens.see(p) for p, _, _ in self.parts)))
-            if np.isfinite(far).all():
-                self.box = x.min(), y.min(), x.max(), y.max()
+        # Its box in the picture, also where it leaves it. A point without a place leaves it without one.
+        low, high = np.min([b[0] for b in box], 0) if box else np.full(3, np.nan), np.max([b[1] for b in box], 0) if box else 0
+        self.box = (low[0], low[1], high[0], high[1]) if np.isfinite(low).all() else None
 
     @property
     def size(self):
@@ -265,21 +285,27 @@ def inside(p, thing):
     return abs(total) > 2*np.pi
 
 
+def plan(q, corners):
+    """From where to where each triangle lies on the ground: its least x and y, and its greatest."""
+    a, b, c = (q[np.asarray(corners)[k::3], :2] for k in range(3))
+    return *np.minimum(np.minimum(a, b), c).T, *np.maximum(np.maximum(a, b), c).T
+
+
 def levels(p, things):
     """The heights of the tops of each thing over and under a point, or None if nobody can say."""
     out = {}
     for t in things:
         if t.clear:
             continue
-        for q, corners, gap in t.under(p):
+        for q, corners, gap, ground in t.under(p):
             if corners is None:
                 if (np.abs(q[:, :2]-p[:2]).max(1) < 2*gap).any():
                     return None
                 continue
-            tri = q[corners].reshape(-1, 3, 3)
+            x, y, right, back = ground
+            near = np.flatnonzero((x <= p[0]) & (right >= p[0]) & (y <= p[1]) & (back >= p[1]))
+            tri = q[np.asarray(corners).reshape(-1, 3)[near]]
             xy = tri[:, :, :2]-p[:2]
-            near = ((xy.min(1) <= 0) & (xy.max(1) >= 0)).all(1)
-            tri, xy = tri[near], xy[near]
             cross = lambda i, j: xy[:, i, 0]*xy[:, j, 1]-xy[:, i, 1]*xy[:, j, 0]
             share = np.stack((cross(1, 2), cross(2, 0), cross(0, 1)), 1)
             whole = share.sum(1)
@@ -296,6 +322,7 @@ class Moment:
 
     def __init__(self, shot, scene, camera, aspect, time):
         self.shot, self.time, self.lens = shot, time, Lens(camera, aspect)
+        self.focus = getattr(scene, "focused_on", None)
         self.things, items = {}, shot.data.get("objects", {})
         shader = re.search(rb"^\s*(GLSL_)?(MOVE|MATERIAL)\s*=", getattr(shot, "text", b""), re.M)
         names = [*shot.meshes, *[""]*(len(scene.objects)-len(shot.meshes))]
@@ -381,16 +408,13 @@ class Moment:
 
     def about(self):
         """The people and the thing this moment is about."""
-        view = self.shot.interval(self.time)[0] if hasattr(self.shot, "interval") else "camera"
-        look = self.shot.data.get("camera", {}) if view == "camera" else self.shot.data["views"][view]
-        named = look.get("focus")
-        named, part = ways.under(named, {*self.things, "auto"}) if isinstance(named, str) else ("", "")
-        if named == "auto":
+        named, part = ways.under(self.focus, {*self.things, "auto"}) if self.focus else ("", "")
+        if named == "auto" and hasattr(self.shot, "attention"):
             named = self.shot.attention.at(self.time)[0]
         T, wide = self.lens.target, 2*self.lens.away*np.tan(np.radians(self.lens.camera.fov)/2)
         at = {k: t for k, t in self.things.items() if t.size and (t.low-.1*t.size <= T).all() and (T <= t.high+.1*t.size).all()}
         people = [named] if named in self.people else sorted((k for k in at if k in self.people), key=lambda k: np.linalg.norm((self.things[k].low+self.things[k].high)/2-T))[:1]
-        thing = named if named in self.things and not people else None
+        thing = named if named in self.things and named not in self.people else None
         if not people and not thing:
             things = [t for t in at.values() if t.size < 1.5*wide and t.shape not in (*AIR, "place")]
             within = lambda t, o: o.size > t.size and not o.clear and (2*o.low < t.low+t.high).all() and (t.low+t.high < 2*o.high).all()
@@ -541,57 +565,68 @@ def halt(shot, start, end):
     return good, bad, why
 
 
+class Moments(Work):
+    """What is there to be seen in a shot at one time after another. No town is cut anew for this, so whoever looks sees the same."""
+    builds = True
+
+    def __init__(self, shot, aspect, lenses=None):
+        self.shot, self.aspect = shot, aspect
+        shot.sites["lenses"] = {**(lenses or shot.sites.get("lenses", {})), "still": True}
+
+    def __reduce__(self):
+        return Moments, (self.shot, self.aspect, self.shot.sites["lenses"])
+
+    def start(self, item):
+        return partial(self.see, *item)
+
+    def see(self, time, look=True):
+        """The facts of a moment, or only whether it can be drawn."""
+        try:
+            scene = self.shot.frame(time)
+            if not look: return
+            now = Moment(self.shot, *scene, self.aspect, time)
+            facts, people, thing = now.facts()
+            return dict(at=time, facts=facts, people=people, size={k: now.tall(now.things[k]) for k in {*people, thing}-{None}},
+                        shown={k: len(q.dots) > 0 and now.cover(q, q.dots, .1*q.size)[0] < .98 for k, q in now.people.items()},
+                        called={k: one.called for k, one in now.things.items()})
+        except Exception as problem:
+            raise RuntimeError(f"Stopped looking at {clock(time)}: {str(problem)[:200]}") from problem
+
+
 def look(shot, aspect, start=0., end=None):
     """Look through a shot, or through the part of it that a film shows. Gives `found`, a list as `watch` gives it, when there is something to say,
-    and `looked` when it could not look as often as it wanted to."""
-    end = shot.data["duration"] if end is None else end
-    stop, out = halt(shot, start, end), {}
-    if stop:                                          # a render would end there, so look at what comes before
-        end, at, why = stop
+    and `looked` when it did not look at all of it."""
+    end, out = shot.data["duration"] if end is None else end, {}
+    try:
+        return through(shot, aspect, start, end, out, True)
+    except RuntimeError as problem:
+        if not (stop := halt(shot, start, end)): return {"looked": str(problem)}
+        end, at, why = stop                           # a render would end there, so look at what comes before
         out["found"] = [finding("stops", at, f"The shot cannot be drawn from {at:.2f} s on, so a render stops there.", str(why)[:200].rstrip(".")+".")]
-        if end-start < .1:
-            return out
+    try:
+        return through(shot, aspect, start, end, out) if end-start >= .1 else out
+    except RuntimeError as problem:
+        return {**out, "looked": str(problem)}
+
+
+def through(shot, aspect, start, end, out, last=False):
+    """The looks themselves, and with `last` whether the last frame can be drawn."""
     length = end-start
     edges = [start, *[c["at"] for c in shot.data.get("cuts", []) if start < c["at"] < end], end]
-    want = float(np.clip(round(length/EVERY), LEAST, MOST))
-    t, looks, called = start, [], {}
-
-    def see(time):
-        now = Moment(shot, *shot.frame(time), aspect, time)
-        facts, people, thing = now.facts()
-        for k, one in now.things.items():
-            called.setdefault(k, one.called)
-        return dict(facts=facts, people=people, size={k: now.tall(now.things[k]) for k in {*people, thing}-{None}},
-                    shown={k: len(q.dots) > 0 and now.cover(q, q.dots, .1*q.size)[0] < .98 for k, q in now.people.items()})
-    try:
-        see(t)                                        # what is needed once is read in
-        began, t = perf_counter(), start+length*.5
-        see(t)
-        fit = BUDGET/(perf_counter()-began)
-        can = min(want, fit)
-        if can < 2:
-            return {**out, "looked": f"Did not look for faults, because one moment of this scene takes {perf_counter()-began:.1f} s."}
-        shots = [*zip(edges, edges[1:])]
-        plan = np.repeat(range(len(shots)), [max(2, round(can*(b-a)/length)) for a, b in shots])
-        if len(plan) > (most := int(min(MOST, fit))):                 # many cuts share the looks there are, and some shots go without
-            plan = plan[np.linspace(0, len(plan)-1, most).round().astype(int)]
-        parts = [(*shots[i], int(n)) for i, n in zip(*np.unique(plan, return_counts=True))]
-        for i, (a, b, n) in enumerate(parts):
-            for k in range(n):
-                if looks and perf_counter()-began > 2*BUDGET:       # later moments took longer than the first
-                    parts[i:] = [(a, a+(b-a)*k/n, k)] if k else []
-                    break
-                t = a+(b-a)*(k+.5)/n
-                looks.append(dict(see(t), part=i, at=t))
-        every = len(parts) == len(shots) and parts[-1][1] == end
-        if found := said(shot, parts, looks, see, called, every):
-            out["found"] = found+out.get("found", [])
-    except Exception as problem:
-        return {**out, "looked": f"Stopped looking at {clock(t)}: {str(problem)[:200]}"}
+    shots = [*zip(edges, edges[1:])]
+    plan = np.repeat(range(len(shots)), [max(2, round(np.clip(round(length/EVERY), LEAST, MOST)*(b-a)/length)) for a, b in shots])
+    if len(plan) > MOST:                              # many cuts share the looks there are, and some shots go without
+        plan = plan[np.linspace(0, len(plan)-1, MOST).round().astype(int)]
+    parts = [(*shots[i], int(n)) for i, n in zip(*np.unique(plan, return_counts=True))]
+    every = len(parts) == len(shots)
+    times = [(i, a+(b-a)*(k+.5)/n) for i, (a, b, n) in enumerate(parts) for k in range(n)]
+    moments = Moments(shot, aspect)
+    looks = [dict(one, part=i) for (i, _), one in zip(times, each(moments, [*([(max(start, end-1/60), False)] if last else []), *((t,) for _, t in times)])[last:])]
+    called = {k: name for one in reversed(looks) for k, name in one["called"].items()}
+    if found := said(shot, parts, looks, moments.see, called, every):
+        out["found"] = found+out.get("found", [])
     if not every:
-        out["looked"] = f"Looked at {len(looks)} moments{f' in {len(parts)} of {len(shots)} shots between cuts' if len(parts) < len(shots) else ''}, up to {clock(parts[-1][1])}. Faults in the rest can slip through."
-    elif can < .5*want:
-        out["looked"] = f"Only every {max((b-a)/n for a, b, n in parts):.2g} s, because this scene is heavy. Shorter faults can slip through."
+        out["looked"] = f"Looked at {len(looks)} moments in {len(parts)} of {len(shots)} shots between cuts, up to {clock(parts[-1][1])}. Faults in the rest can slip through."
     return out
 
 

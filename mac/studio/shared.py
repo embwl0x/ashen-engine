@@ -48,6 +48,10 @@ def put(path, what, **how):
         elif isinstance(what, bytes):
             new.write_bytes(what)
         else:
+            if "cells" in what.info and new.suffix == ".png":
+                from PIL.PngImagePlugin import PngInfo
+                how["pnginfo"] = PngInfo()
+                how["pnginfo"].add_text("cells", json.dumps(what.info["cells"]))
             what.save(new, **how)
 
 
@@ -192,8 +196,16 @@ def slug(text, other, most=40, *, capitals=False):
     return f"{(name or other)[:most-5]}-{sha256(text.encode()).hexdigest()[:4]}" if lost else name or other
 
 
+_trimmed = {}
+
+
 def trim(folder, room):
-    """Drop what was used longest ago once a folder holds more than `room` bytes. The newest always stays."""
+    """Drop what was used longest ago once a folder holds more than `room` bytes. The newest always stays. Looking through
+    it takes a while, so a process does that once and then every few minutes."""
+    now = time.monotonic()
+    if now-_trimmed.get(folder, -1e9) < 300:
+        return
+    _trimmed[folder] = now
     size = 0
     for k, old in enumerate(sorted(Path(folder).iterdir(), key=lambda q: -q.stat().st_mtime)):
         size += sum(q.stat().st_size for q in old.iterdir()) if old.is_dir() else old.stat().st_size

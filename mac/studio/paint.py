@@ -5,7 +5,6 @@ point at folders of another computer. So a picture is looked for in the file, th
 where the file says, then by its name beside the model, and last by its set: a
 material that has Robot_BaseColor also gets Robot_Normal and Robot_Roughness.
 """
-from concurrent.futures import ThreadPoolExecutor
 from hashlib import sha256
 from io import BytesIO
 from pathlib import Path, PureWindowsPath
@@ -15,6 +14,7 @@ import numpy as np
 from PIL import Image
 
 from .found import beside
+from .threads import together
 
 KINDS = (".png", ".jpg", ".jpeg", ".tga", ".tif", ".tiff", ".bmp", ".webp", ".psd", ".dds", ".gif")
 ROLES = ("base", "normal", "rough", "gloss", "metal", "ao", "glow", "opacity", "packed")
@@ -49,7 +49,8 @@ def told(stem):
 class Shelf:
     """The pictures lying beside a model."""
 
-    def __init__(self, file, folder=None, closed=False):
+    def __init__(self, file, folder=None, closed=False, *, map_transforms=False):
+        self.map_transforms = map_transforms
         here = file.parent
         near, self.closed, self.folder = [here], closed, folder
         if folder is not None:                             # the user said where they are
@@ -218,16 +219,22 @@ def gather(name, look, shelf, alone, own):
     rough, metal, opacity = (float(own.get(k, v)) for k, v in (("roughness", look["rough"]), ("metallic", look["metal"]), ("see_through", 1-look["opacity"])))
     if "glows" in own:
         glow = np.full(3, float(own["glows"])) if "glow" in pictures or not glow.any() else glow/glow.max()*float(own["glows"])
-    samplers = {use: settings for use, settings in look.get("samplers", {}).items() if linked(use)}
-    return dict(unlit=look.get("unlit", False), samplers=samplers, name="plain" if name is None else name, pictures=pictures, lost=lost, color=[float(v) for v in color], opacity=1-opacity, rough=float(np.clip(rough, .03, 1)), metal=float(np.clip(metal, 0, 1)),
+    # A chosen picture repeats and never takes the wrapping of the map it is packed beside.
+    samplers = {use: settings if linked(use) else DEFAULT_SAMPLER for use, settings in look.get("samplers", {}).items() if use in pictures}
+    # A picture the user chose lies where the file's own did. A new one follows the first map.
+    # A finish made of single pictures is placed as "ao".
+    ways = look.get("transforms")
+    transforms = {use: ways.get(use, ways["way"]) for use in (*pictures, "ao")} if ways else {}
+    sheets = {use: sheet for use, sheet in look.get("sheets", {}).items() if use in pictures}
+    return dict(unlit=look.get("unlit", False), sheets=sheets, transforms=transforms, samplers=samplers, name="plain" if name is None else name, pictures=pictures, lost=lost, color=[float(v) for v in color], opacity=1-opacity, rough=float(np.clip(rough, .03, 1)), metal=float(np.clip(metal, 0, 1)),
                 glow=[float(v) for v in glow], sheet=look["sheet"], scale=look["scale"], notes=list(look["notes"]), set={k: own[k] for k in ("roughness", "metallic") if k in own},
                 flip=own.get("normals", look["green"] if linked("normal") else None), bumps=look["bumps"] if linked("normal") else 1.,
                 times={c: v for c, v in look["times"].items() if not {"packed", *{"r": ("rough", "gloss"), "m": ("metal",), "a": ("ao",)}[c]} & {*own}}, exact=look["exact"],
                 **({"clear": None, "least": 0} if {"opacity", "see_through"} & {*own} or "base" in pictures and not linked("base") else {k: look[k] for k in ("clear", "least")}), cutoff=look["cutoff"])
 
 
-def pack(q, tile=None, *, raw_mask=False, raw_blend=False):
-    """The four pictures the GPU reads: colour with opacity, finish (roughness, metal, shade), normals and glow."""
+def pack(q, tile=None, *, raw_mask=False, raw_blend=False, independent_ao=False):
+    """Pack color, finish, normals and glow. Keep separate occlusion pixels when sizes differ."""
     notes = q["notes"]
 
     def load(use):
@@ -238,11 +245,14 @@ def pack(q, tile=None, *, raw_mask=False, raw_blend=False):
 
     got = dict.fromkeys(ROLES)
     linked = [use for use in ROLES if use in q["pictures"]]
-    if len(linked) == 1:
-        got[linked[0]] = load(linked[0])
-    elif linked:
-        with ThreadPoolExecutor(8) as pool:
-            got.update(zip(linked, pool.map(load, linked)))
+    # glTF can address the red channel of the same image with its own UVs.
+    shared_ao = ("ao" in linked and "packed" in linked and q["exact"] and
+                 q["pictures"]["ao"][0] == q["pictures"]["packed"][0])
+    if shared_ao:
+        linked.remove("ao")
+    got.update(zip(linked, together(load, linked)))
+    if shared_ao:
+        got["ao"] = got["packed"]
     base, opacity = got["base"], got["opacity"]
     alpha = None
     if opacity is not None:
@@ -299,6 +309,11 @@ def pack(q, tile=None, *, raw_mask=False, raw_blend=False):
         parts.pop("r", None)
     if "metallic" in q["set"]:
         parts.pop("m", None)
+    # Resampling a smaller map changes its texel boundaries even with nearest filtering.
+    ao = None
+    separate = independent_ao and "packed" in q["samplers"] and "ao" in q["samplers"] and "a" in parts
+    if separate and any(channel.shape != parts["a"].shape for channel in parts.values()):
+        ao = parts.pop("a")
     finish = None
     if parts:
         shape = max(p.shape for p in parts.values())
@@ -313,7 +328,8 @@ def pack(q, tile=None, *, raw_mask=False, raw_blend=False):
         normal = normal[..., :3]
         if np.abs(normal[..., 2].mean()-normal[..., 0].mean()) < 6:          # grey in three channels is a height map too
             q["pictures"]["normal"], got["normal"] = q["pictures"]["normal"], None
-            return pack(dict(q, pictures={**q["pictures"], "normal": (Image_bytes(normal), q["pictures"]["normal"][1])}), tile)
+            return pack(dict(q, pictures={**q["pictures"], "normal": (Image_bytes(normal), q["pictures"]["normal"][1])}), tile,
+                        raw_mask=raw_mask, raw_blend=raw_blend, independent_ao=independent_ao)
         flip = q["flip"] == "directx" if q["flip"] else upside(normal)
         if q["bumps"] != 1:
             n = normal.astype("f4")/127.5-1
@@ -327,9 +343,14 @@ def pack(q, tile=None, *, raw_mask=False, raw_blend=False):
             q = dict(q, glow=[0., 0., 0.])
     times = [q["times"].get(c, 1.) for c in "rma"]
     numbers = [*q["color"], solid,
-               times[0] if "r" in parts else q["rough"], times[1] if "m" in parts else q["metal"], times[2] if "a" in parts else 0., -1. if flip else 1.,
+               times[0] if "r" in parts else q["rough"], times[1] if "m" in parts else q["metal"], times[2] if "a" in parts or ao is not None else 0., -1. if flip else 1.,
                *q["glow"], float(veil), 0., 0., 0., 0.]
-    return [base, finish, normal, glow], numbers
+    maps = [base, finish, normal, glow]
+    if ao is not None:
+        maps.append(ao)
+    elif separate and q["samplers"]["ao"] != q["samplers"]["packed"]:
+        maps.append(finish)  # Same storage, independent sampler.
+    return maps, numbers
 
 
 def Image_bytes(a):
@@ -353,13 +374,15 @@ def tiles(path):
 
 # glTF wrapS, wrapT, minFilter, magFilter. Zero selects the renderer's filter.
 DEFAULT_SAMPLER = (10497, 10497, 0, 0)
+IDENTITY_UV = ((1., 0., 0.), (0., 1., 0.))
 
 
 class Paint:
-    """What covers a solid: up to four pictures, 16 numbers, and how light passes through it
+    """What covers a solid: four pictures and optional occlusion, 16 numbers, and how light passes through it
     (0 not at all, 1 through holes, 2 like glass or gauze, 3 straight alpha)."""
 
-    def __init__(self, pictures, numbers, samplers=None, unlit=False, cutoff=-1.):
+    def __init__(self, pictures, numbers, samplers=None, unlit=False, cutoff=-1., uv_rows=None):
+        self.uv_rows = tuple(map(tuple, uv_rows)) if uv_rows else IDENTITY_UV*4
         self.cutoff = cutoff
         self.unlit = unlit
         # Saved imports before filter support only have the two wrap modes.
@@ -370,7 +393,10 @@ class Paint:
 def store(here, k, pictures, numbers, *, shared=None, samplers=None):
     """Write the packed pictures of one paint. Returns what brings them back."""
     names = []
-    for word, a in zip(("base", "finish", "normal", "glow"), pictures):
+    for word, a in zip(("base", "finish", "normal", "glow", "ao"), pictures):
+        if word == "ao" and a is pictures[1]:
+            names.append(names[1])
+            continue
         if a is None:
             names.append(None)
             continue
@@ -390,6 +416,8 @@ def store(here, k, pictures, numbers, *, shared=None, samplers=None):
     if samplers:
         saved["samplers"] = [samplers.get(use, DEFAULT_SAMPLER) for use in
                           ("base", "packed" if "packed" in samplers else "ao", "normal", "glow")]
+        if len(names) == 5:
+            saved["samplers"].append(samplers["ao"])
     return saved
 
 
@@ -432,7 +460,7 @@ def _map_plan(here, jobs):
     # Leave space for conversion and reduction copies. Allow one very large
     # source even if its decoded pixels alone exceed a quarter of the budget.
     largest_bytes = -4*sizes[0][0]
-    workers = max(1, min(8, ROOM // (4*largest_bytes)))
+    most = max(1, ROOM // (4*largest_bytes))
     while pixels*4 > ROOM:
         # Reduce every tie together, even when the first would free enough.
         largest = -sizes[0][0]
@@ -442,14 +470,16 @@ def _map_plan(here, jobs):
             pixels -= largest - w*h
             steps[index] += 1
             heapq.heappush(sizes, (-w*h, index, w, h))
-    return steps, workers
+    return steps, most
 
 
 def restore(here, saved, *, share=False):
     """Read each texture once when the renderer can share it between paints."""
     jobs = {}
+    # The Metal renderer takes exactly four pictures, including for a Linux import.
+    table = [[None]*(len(s["pictures"]) if share else 4) for s in saved]
     for i, s in enumerate(saved):
-        for j, name in enumerate(s["pictures"]):
+        for j, name in enumerate(s["pictures"][:len(table[i])]):
             if name:
                 # Color and data use separate GPU formats. Other renderers
                 # may allocate a texture for every slot, even for the same file.
@@ -459,9 +489,10 @@ def restore(here, saved, *, share=False):
     if share and len(jobs) > 1:
         _merge_duplicate_maps(here, jobs)
 
-    steps, workers = _map_plan(here, jobs) if share else ([0]*len(jobs), 8)
+    steps, most = _map_plan(here, jobs) if share else ([0]*len(jobs), None)
 
-    def one(job, count):
+    def one(q):
+        job, count = q
         with Image.open(here/job[0]) as im:
             image = im.convert("RGBA")
         # Repeated halvings preserve Pillow's rounding and alpha handling.
@@ -469,16 +500,14 @@ def restore(here, saved, *, share=False):
             image = image.reduce(2)
         return np.asarray(image)
 
-    with ThreadPoolExecutor(workers) as pool:
-        read = list(pool.map(one, jobs, steps))
+    read = together(one, zip(jobs, steps), most)
     # Other renderers budget per slot after loading. Also cover files
     # replaced between the header pass and decode.
     while sum(a.nbytes for a in read) > ROOM:
         big = max(a.size for a in read)
         read = [np.asarray(Image.fromarray(a).reduce(2)) if a.size == big else a for a in read]
-    table = [[None]*4 for _ in saved]
     for slots, a in zip(jobs.values(), read):
         for i, j in slots:
             table[i][j] = a
-    return [Paint(p, s["numbers"], s.get("samplers", s.get("wraps")), s.get("unlit", False), s.get("cutoff", -1.))
+    return [Paint(p, s["numbers"], s.get("samplers", s.get("wraps")), s.get("unlit", False), s.get("cutoff", -1.), s.get("uv_rows"))
             for p, s in zip(table, saved)]

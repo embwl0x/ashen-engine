@@ -16,6 +16,7 @@ passes in place of rays: ambient occlusion, reflections of what is on screen and
 for "gi", one diffuse bounce. Glass goes over the result just as in film.
 """
 from contextlib import ExitStack
+from copy import copy
 from functools import lru_cache
 from hashlib import sha256
 import importlib.util
@@ -55,14 +56,15 @@ AT.origin = AT.shades + 1
 AT.camera, AT.inverse, AT.eye, AT.area, AT.ends = (AT.origin + k for k in (1, 5, 9, 10, 11))
 AT.near_shade = AT.ends + 2 * LAMPS
 AT.sun = AT.near_shade + LAMPS + 1
-VIEW_VECTORS = AT.sun + 1
+VIEW_VECTORS = AT.sun + 15
 VERTEX = "3f 3f 3f 3f 1f 1f 1f 1f"
 ATTRIBUTES = ("point", "normal", "albedo", "finish", "reflection", "emission", "tag", "optics")
-LOCAL = " 3f", ("local",)  # only for a hook that reads in.local
+LOCAL = " 3f", ("local",)  # for city surfaces and hooks that read in.local
+DATA = " 4f", ("data",)  # the numbers of each copy
 UNITS = dict(shadowMap=0, slopeMap=1, mirrorMap=2, lampMap=16, paintMap=17, litMap=18, depthMap=19, thickMap=20,
-             finishMap=21, normalMap=22, glowMap=23, paletteMap=24, tintMap=27)
+             finishMap=21, normalMap=22, glowMap=23, paletteMap=24, tintMap=27, paintAO=28, pieces=5, curves=6)
 GL_CLAMP_TO_EDGE, GL_MIRRORED_REPEAT = 33071, 33648
-PAINT_MAPS = ("paintMap", "finishMap", "normalMap", "glowMap")
+PAINT_MAPS = ("paintMap", "finishMap", "normalMap", "glowMap", "paintAO")
 
 
 GLASS_UNITS = dict(nearTiles=25, wideTiles=26)
@@ -91,6 +93,14 @@ def sections(source, kind=()):
     missing -= set(parts)
     if missing:
         raise ValueError(f"Core shader source is missing sections: {sorted(missing)}")
+    if "// CORE_DAYLIGHT" in parts["fragment"]:
+        from studio.direct import metal_to_glsl
+        core = (SOURCE.parent.parent / "mac/metal/Core.metal").read_text()
+        for section, name in (("fragment","DAYLIGHT"),("sky.frag","SKY")):
+            sky = core.split("// BEGIN "+name)[1].split("// END "+name)[0]
+            sky = sky.replace(", constant CoreView &view","").replace("skyRow(view,","skyRow(").replace(",view)",")").replace(",view,",",")
+            sky = sky.replace("view.room.w","view.daylight.x").replace("bool mirrored = false","bool mirrored")
+            parts[section] = parts[section].replace("// CORE_"+name,metal_to_glsl(sky))
     return parts
 
 
@@ -105,7 +115,33 @@ def stage_source(parts, stage, defines=None):
     for name in SHARED.get(stage, ()):
         if not (name in LOOKING and stage == "surface.frag" and defines and defines["ASHEN_SCREEN"]):
             text += parts[name]
-    return text + parts[stage]
+    text += parts[stage]
+    grow = defines and defines.get("ASHEN_GROW")
+    if grow or stage=="surface.frag" and defines and (defines.get("ASHEN_MATTER") or defines.get("ASHEN_CITY")):
+        from studio.direct import metal_to_glsl
+        core = (SOURCE.parent.parent / "mac/metal/Core.metal").read_text()
+        def field(name):
+            return metal_to_glsl(core.split("// BEGIN "+name)[1].split("// END "+name)[0])
+        if stage=="surface.frag":
+            text = text.replace("// ASHEN_FIELDS", field("MATTER"))
+            if grow: text = text.replace("// ASHEN_FOLIAGE", field("FOLIAGE"))
+        if grow: text = text.replace("// ASHEN_LEAVES", field("LEAVES"))
+    nat = defines and defines.get("ASHEN_NATURE")
+    if nat:
+        from studio.direct import metal_to_glsl
+        nat_src = (SOURCE.parent.parent / "mac/metal/Nature.metal").read_text()
+        def nat_block(name):
+            blk = nat_src.split("// BEGIN "+name)[1].split("// END "+name)[0]
+            blk = re.sub(r"\bthread\s+(\w+)\s*&", r"inout \1 ", blk)
+            blk = re.sub(r",\s*constant CoreView &view", "", blk)
+            blk = re.sub(r"constant CoreView &view\s*,\s*", "", blk)
+            blk = blk.replace("constant CoreView &view", "")
+            blk = blk.replace("skyRow(view,", "skyRow(").replace("(view, ", "(").replace(", view)", ")").replace(", view,", ",").replace("(view)", "()")
+            return metal_to_glsl(blk)
+        for tag in ("NATURE_COMMON", "NATURE_SKY", "NATURE_VOLS", "NATURE_WEATHER", "NATURE_SURF"):
+            if "// CORE_"+tag in text:
+                text = text.replace("// CORE_"+tag, nat_block(tag))
+    return text.replace("// ASHEN_DATA ", "") if grow or nat or defines and (defines.get("ASHEN_CITY") or defines.get("ASHEN_MATTER")) else text
 
 
 def _tube_stride(subframes):
@@ -126,6 +162,39 @@ def _lamp_sample(at, looks):
     z = 2*w-1
     ball = np.array([np.sqrt(1-z*z)*np.cos(6.2831853*v), np.sqrt(1-z*z)*np.sin(6.2831853*v), z])*(u*looks % 1)**(1/3)*.9*(looks > 1)
     return u, ball
+
+
+def _town_lamps(scene):
+    """The lamps a town throws light with and the dozen that matter to each cell of its plan, as rows of the sky's texture."""
+    lamps = np.reshape(getattr(scene,"glows",()),(-1,4,4))
+    if not len(lamps): return ()
+    more = []
+    for o in scene.objects:
+        glow = getattr(getattr(o,"material",None),"emission",0)
+        if not glow or not getattr(o,"traced",True) or hasattr(o,"records"): continue
+        # As much light as the sides of its box would send. Metal reads the same box.
+        p = np.asarray(o.mesh.positions)
+        lo,hi = p.min(0),p.max(0)
+        x,y,z = (hi-lo)*np.linalg.norm(o.transform,axis=0)
+        area,mid = .14*(x*y+y*z+z*x),o.position+o.transform@((lo+hi)/2)
+        more.append(((*mid,area**.5),(*mid,0),(*(np.array(o.material.linear_rgb())*glow*area),0),(0,0,0,-1)))
+    lamps = np.concatenate((lamps,np.reshape(more,(-1,4,4))))
+    lamps = lamps[lamps[:,2,:3].any(1)]
+    if not len(lamps): return ()
+    a,c = lamps[:,0,:2],lamps[:,1,:2]
+    low = np.minimum(a,c).min(0)-18
+    size = max(6,(np.maximum(a,c).max(0)+18-low).max()/96)
+    side = int(np.ceil((np.maximum(a,c).max(0)+18-low).max()/size))
+    at = low+size*(np.stack(np.meshgrid(np.arange(side),np.arange(side)),2).reshape(-1,1,2)+.5)
+    # From the middle of the cell to the nearest place on each lamp. A small sign counts most where it hangs.
+    way = c-a
+    along = np.clip(((at-a)*way).sum(2)/np.maximum(1e-9,(way*way).sum(1)),0,1)
+    far = np.maximum(0,np.sqrt(np.square(at-a-along[...,None]*way).sum(2))-size*.71)
+    worth = lamps[:,2,:3].sum(1)/(1+far*far)*(far<18)
+    pick = np.argsort(-worth,1,kind="stable")[:,:12]
+    book = np.where(np.take_along_axis(worth,pick,1)>0,pick,-1)
+    book = np.pad(book,((0,0),(0,12-book.shape[1])),constant_values=-1)
+    return np.vstack(((*low,1/size,side),book.reshape(-1,4),lamps.reshape(-1,4))).astype("f4")
 
 
 def _steady_lamps(sets, maps, room, power):
@@ -391,7 +460,7 @@ def _palette(paints, limit):
         seen.add(id(paint))
         if any(a is not None and a.flags.writeable for a in paint.pictures):
             continue
-        groups.setdefault((tuple(map(id, paint.pictures)), paint.samplers, paint.unlit), []).append(k)
+        groups.setdefault((tuple(map(id, paint.pictures)), paint.samplers, paint.unlit, paint.uv_rows), []).append(k)
     rows = {}
     for group in groups.values():
         if len(group) > 1 and len(rows)+len(group) <= limit:
@@ -486,6 +555,7 @@ class Renderer:
         self._samples = 1 if self._screen else samples
         self._rays = gi_samples if lighting == "gi" else 0
         self._exposure = 2.0 ** exposure
+        self._gain = None
         self._subframes, self._aperture, self._focus = subframes, aperture, focus
         rank = np.arange(subframes)
         order = lambda step: np.argsort(np.argsort((rank * step) % 1))
@@ -502,6 +572,7 @@ class Renderer:
         self._resources = ExitStack()
         self._mirror = self._scratch = self._air = None
         self._uploads = ExitStack()
+        self._blocks = {}
         self._geometry_key = self._packed = self._loaded = self._sunlit = self._lamplit = self._seen = None
         self._turns = (None,)                            # the maps each lamp needs, and which lamps share them
         self._paints = {}
@@ -519,6 +590,7 @@ class Renderer:
             programs.update(SCREEN)
         kind = (("film",) if self._linear else ()) + (("screen",) if self._screen else ())
         self._parts, default = sections(source, kind), sections(stock)
+        self._stays = "// ASHEN_MOVE" in self._parts["surface.vert"]
         builtin = lambda *stages: all(stage_source(self._parts, stage) == stage_source(default, stage) for stage in stages)
         # A Python shot always brings the whole source. Only what changes how things are drawn
         # makes it custom: that code can read gl_PrimitiveID, tags, every map and other uniforms.
@@ -535,6 +607,7 @@ class Renderer:
             self._resources.callback(self._lamp_resources.close)
             self.lamp_maps = None
             self._resources.callback(self._uploads.close)
+            self._resources.callback(self._keep_blocks, {})
             limit = ctx.info["GL_MAX_TEXTURE_SIZE"]
             self._shadow = shadow_size = min(shadow_size, limit // 3)      # three of its maps lie side by side
             if max(width, height) > limit:
@@ -567,7 +640,7 @@ class Renderer:
             self._anywhere = self._parts["surface.frag"].count("metalness") > default["surface.frag"].count("metalness")
             for name, stages in programs.items():
                 self._program(name, *stages)
-            self._local = self.programs["surface"].get("local", None) is not None
+            self._local, self._data = (self.programs["surface"].get(name, None) is not None for name in ("local", "data"))
             self.view_buffer = self._keep(ctx.buffer(reserve=VIEW_VECTORS * 16))
             # Only the stock screen-space passes are independent of world
             # coordinates. Replacement passes and hooks retain the main view.
@@ -652,11 +725,14 @@ class Renderer:
         self.color_target = self._keep(ctx.framebuffer([self.color], self.depth))
         self.resolved = self.camera_target = self.reflections = None
         self.screen_targets = {}
-        self.sky_panorama = self._keep(ctx.texture((512, 256), 4, dtype="f2"))
+        self._panorama()
+
+    def _panorama(self):
+        self.sky_panorama = self._keep(self.ctx.texture((512, 256), 4, dtype="f2"))
         self.sky_panorama.repeat_x, self.sky_panorama.repeat_y = True, False
         self.sky_panorama.build_mipmaps()
         self.sky_panorama.filter = gl.LINEAR_MIPMAP_LINEAR, gl.LINEAR
-        self.sky_target = self._keep(ctx.framebuffer([self.sky_panorama]))
+        self.sky_target = self._keep(self.ctx.framebuffer([self.sky_panorama]))
 
     def _reflection_target(self):
         # Air can be the first pass that needs this texture on an empty sky.
@@ -799,8 +875,13 @@ class Renderer:
         if name not in self.programs:
             if vertex is None:
                 vertex, fragment = (PROGRAMS | EXTRA)[name.split()[0]]
-            defines = self._defines | dict(ASHEN_PAINT="paint" in name, ASHEN_MANY=name == "air" and self._samples > 1, ASHEN_TINT=name == "tint")
-            if name == "surface glass":
+            defines = self._defines | dict(ASHEN_PAINT="paint" in name, ASHEN_MANY=name.startswith("air") and self._samples > 1, ASHEN_TINT=name == "tint")
+            defines["ASHEN_MATTER"] = "matter" in name or "land" in name
+            defines["ASHEN_LAND"] = "land" in name
+            defines["ASHEN_GROW"] = "grow" in name
+            defines["ASHEN_CITY"] = "city" in name
+            defines["ASHEN_NATURE"] = "nature" in name
+            if "glass" in name:
                 defines["ASHEN_SCREEN"] = False
             if name == "post" and self._builtin_finish:
                 defines["ASHEN_TOP_DOWN"] = True
@@ -815,12 +896,14 @@ class Renderer:
             self.programs[name] = self._keep(program)
             if program.get("CoreView", None) is not None:
                 program["CoreView"].binding = 0
+            _set(program,"skyRows",29)
+            _set(program,"skyMap",15)
             for uniform, unit_ in GLASS_UNITS.items():
                 _set(program, uniform, unit_)
-            if vertex != "screen.vert" or name == "air":
+            if vertex != "screen.vert" or name.startswith("air"):
                 for uniform, unit_ in UNITS.items():
                     _set(program, uniform, unit_)
-                if name == "air":
+                if name.startswith("air"):
                     _set(program, "tubeStride", float(_tube_stride(self._subframes)))
                 _set(program, "coverage_", self._samples)
                 _set(program, "sunTileSize", self._shadow)
@@ -952,6 +1035,8 @@ class Renderer:
         return self._scratch
 
     def _needs_air(self, main):
+        if main[-2,2] > 0: return True
+        if main[-1,0] and main[18,0]: return True
         count, air = main[AT.room, :2]
         if not air > 0:
             return False
@@ -992,7 +1077,7 @@ class Renderer:
         """Start a frame of one frozen pose. With subframes only the camera sample changes."""
         with self._lock:
             self._make_current()
-            geometry = self._geometry(scene, shadows)
+            geometry = self._geometry(scene, shadows, camera)
             for i in range(self._subframes):
                 result = self._sample(scene, camera, shadows, i, scene.surface_time, geometry)
             return lambda: result
@@ -1007,27 +1092,128 @@ class Renderer:
             for i in range(self._subframes):
                 scene, camera = next(it)
                 self._make_current()
-                result = self._sample(scene, camera, shadows, i, frame_time, self._geometry(scene, shadows))
+                result = self._sample(scene, camera, shadows, i, frame_time, None)
             return lambda: result
 
-    def _geometry(self, scene, shadows):
+    def _keep_blocks(self, blocks):
+        for token in self._blocks.keys()-blocks.keys():
+            self._blocks[token].resources.close()
+        self._blocks = blocks
+
+    def _block(self, item, size):
+        """Keep the city on the GPU. Only the bounds and finishes join traffic for each lighting pass."""
+        count = getattr(item, "count", 1)
+        vertices = flatten(SimpleNamespace(objects=[item]), False, True, optics=True, data=True)[0]
+        errors = _position_errors([(item, count)], [size], vertices)
+        starts = np.arange(count)*size
+        with ExitStack() as resources:
+            def own(obj):
+                resources.callback(obj.release)
+                return obj
+            buffer = own(self.ctx.buffer(vertices))
+            correction = [(own(self.ctx.buffer(errors)), "3f", "pointError")] if errors is not None else []
+            inputs = {"surface city": (buffer, VERTEX+DATA[0]+LOCAL[0], *ATTRIBUTES, *DATA[1], *LOCAL[1]),
+                      "caster": (buffer, f"3f {vertices.strides[0]-12}x", "point")}
+            vaos = {name: own(self.ctx.vertex_array(self._program(name), [fields]+correction, skip_errors=True))
+                    for name, fields in inputs.items()}
+            return SimpleNamespace(first=vertices[starts], bounds=_bounds(vertices, starts), corrected=errors is not None,
+                                   vaos=vaos, resources=resources.pop_all())
+
+    def _geometry(self, scene, shadows, camera=None, view=None):
         # Only immutable Studio geometry gets a token, as on the Mac. Every other
         # pose is packed again, and a frozen one stays on the GPU between subframes.
         stamp = getattr(scene, "_static_token", None)
         key = stamp, shadows
         if stamp is not None and self._geometry_key == key:
             return self._packed
+        # Each shutter sample has its own pose here. Keep shadows, reflections and
+        # anything a MOVE hook or a later camera could bring back into view.
+        if stamp is None and self._stays and camera is not None and (view is not None or self._subframes == 1):
+            scene = copy(scene)
+            scene.objects = list(scene.objects)
+            for i, item in enumerate(scene.objects):
+                if not hasattr(item, "records") or item.casts_shadow or getattr(item.mesh, "alive", 0) == 20:
+                    continue
+                if view is None:
+                    view = camera.matrix(self.width / self.height)
+                keep = _metal._seen(item, view, scene.reflection_z)
+                if not keep.all():
+                    scene.objects[i] = item.subset(keep)
         if any(hasattr(item.mesh, "rest") for item in scene.objects):
             from .deform import pose_scene
             scene = pose_scene(scene)
-        vertices = flatten(scene, False, self._local, optics=True)[0]
-        items = [(item, getattr(item, "count", 1)) for item in scene.objects]
+        # Flatten needs equal corner counts within a swarm. Group plants with the same visible sprays.
+        if any(hasattr(o,"drawn") for o in scene.objects):
+            scene = copy(scene)
+            parts = []
+            for o in scene.objects:
+                if not hasattr(o,"drawn"):
+                    parts.append(o)
+                    continue
+                ranges, level = np.unique(o.records[:,[29,35]].astype(int),axis=0,return_inverse=True)
+                for k,(start,end) in enumerate(ranges):
+                    part = o.subset(level.ravel()==k)
+                    part.records[:,35] = part.records[:,34]*np.linalg.norm(part.records[:,2:12:4],axis=1)
+                    part.mesh = copy(o.mesh)
+                    part.mesh.corners = o.mesh.corners[3*start:3*end]
+                    parts.append(part)
+            scene.objects = parts
+        moving, fixed, blocks = [], [], {}
+        for item in scene.objects:
+            mesh = item.mesh
+            if getattr(mesh, "alive", 0) != 20 or getattr(item, "in_pieces", False):
+                moving.append(item)
+                continue
+            if hasattr(mesh, "minimum") and camera is not None:
+                # Keep the broad branches everywhere. Only the extra leaves change at the boundary.
+                near = np.linalg.norm(item.records[:, 3:12:4]-camera.eye, axis=1) <= 90
+                thin = copy(item)
+                thin.mesh = copy(mesh)
+                thin.mesh.corners = mesh.corners[:3*mesh.minimum]
+                fixed.append((thin, mesh, 0))
+                if near.any():
+                    leaves = item.subset(near)
+                    leaves.mesh = copy(mesh)
+                    leaves.mesh.corners = mesh.corners[3*mesh.minimum:]
+                    fixed.append((leaves, mesh, mesh.minimum))
+            else:
+                fixed.append((item, mesh, 0))
+        if fixed:
+            scene = copy(scene)
+            scene.objects = moving
+        items = [(item, getattr(item, "count", 1)) for item in moving]
+        streets = bool(fixed) or any(getattr(item.mesh, "alive", 0) == 20 for item in moving)
+        made = [bool(getattr(o.material,"matter",0)) or (hasattr(o.mesh,"surface") and not hasattr(o.mesh,"damp")
+                and not hasattr(o,"drawn") and np.any(o.mesh.surface[:,5]<-32)) for o in moving]
+        matter = any(made)
+        plants = any(hasattr(item,"drawn") for item in moving)
+        nat = len(getattr(scene,"atmosphere",())) > 11 and float(scene.atmosphere[10,2]) > 0
+        local, data = self._local or streets or plants or matter, self._data or streets or matter or plants or nat
+        vertices = flatten(scene, False, local, optics=True, data=data, matter=matter)[0]
+        batches = []
+        for item, mesh, offset in fixed:
+            size = len(item.mesh.corners)
+            placement = item.records.tobytes() if hasattr(item, "records") else (tuple(item.position), item.transform.tobytes(), item.material)
+            token = mesh, offset, size, placement, item.casts_shadow
+            batch = blocks[token] = self._blocks.get(token) or blocks.get(token) or self._block(item, size)
+            batches.append(batch)
+            items.append((item, len(batch.first)))
+        self._keep_blocks(blocks)
+        made += [False]*len(fixed)
+        town = [getattr(item.mesh, "alive", 0) == 20 for item, _ in items]
         each = [len(getattr(item.mesh, "corners", None) if getattr(item.mesh, "corners", None) is not None else item.mesh.positions) for item, _ in items]
         # A part is one object, or one copy in a swarm.
-        sizes = np.repeat(each, [n for _, n in items]).astype(int)
-        sizes = sizes[sizes > 0]
+        counts = [n if size else 0 for (_, n), size in zip(items, each)]
+        sizes = np.repeat(each, counts).astype(int)
         starts = np.cumsum(sizes) - sizes
-        first = vertices[starts]
+        n = sum(counts[:len(moving)])
+        first = vertices[starts[:n], :16]
+        if batches:
+            first = np.vstack([first[:,:16], *(b.first[:,:16] for b in batches)])
+        # The city mesh carries a finish per corner. Its traffic carries the same
+        # surface number in the record instead, including the pools of light.
+        grow = np.repeat([hasattr(item,"drawn") for item,_ in items],counts) if plants else None
+        city = np.repeat(town, counts) | (first[:, 11] == -20) if streets else None
         clear = (np.where(first[:, 15] < 0, -1 - first[:, 15], first[:, 15]).astype(np.uint32) % 256) / 255
         paints, extra = [getattr(item.mesh, "paint", None) for item, _ in items], None
         palette = {}
@@ -1035,10 +1221,11 @@ class Renderer:
         glass = clear > 0
         shiny = (first[:, 11] >= 0) & ((first[:, 10] > 0) | (first[:, 12] > 0) | self._anywhere) & ~glass
         if any(paints):
-            owner = np.repeat(np.arange(len(items)), [n if size else 0 for (_, n), size in zip(items, each)])
+            owner = np.repeat(np.arange(len(items)), counts)
             if self._batch_paint and len(paints) > 1:
                 palette = _palette(paints, self.ctx.info["GL_MAX_TEXTURE_SIZE"])
-            extra = np.zeros((len(vertices), 3), "f4")
+            multiple = any(getattr(item.mesh, "map_uv", None) is not None for item, _ in items)
+            extra = np.zeros((len(vertices), 11 if multiple else 3), "f4")
             # A swarm repeats the same UV and vertex color rows. Expand
             # indexed corners once per item and broadcast to all its copies.
             start = 0
@@ -1047,18 +1234,32 @@ class Renderer:
                 if paint is not None and end > start:
                     mesh = item.mesh
                     rows = mesh.wrap[mesh.corners] if mesh.corners is not None else mesh.wrap
-                    extra[start:end].reshape(count, size, 3)[:] = rows
+                    block = extra[start:end].reshape(count, size, -1)
+                    block[:, :, :3] = rows
+                    if multiple:
+                        uv = getattr(mesh, "map_uv", None)
+                        coords = block[:, :, 3:].reshape(count, size, 4, 2)
+                        if uv is None:
+                            coords[:] = rows[:, None, :2]
+                        else:
+                            if mesh.corners is not None:
+                                uv = uv[mesh.corners]
+                            coords[:, :, :uv.shape[1]] = uv
+                            if uv.shape[1] == 3:
+                                coords[:, :, 3] = rows[:, :2]
                     if id(paint) in palette:
                         # Only custom hooks use tag. In built-in draws it can
                         # carry the flat row index without disturbing UVs.
                         vertices[start:end, 14] = palette[id(paint)][0]
                 start = end
-            # Adjacent opaque parts can share a draw even with different transforms
-            # and tints. Alpha coverage uses gl_PrimitiveID, so keep its boundaries.
+            # MASK compares a cutoff and translucent coverage uses the global
+            # triangle index. Only legacy cutouts seed coverage with gl_PrimitiveID,
+            # which starts over on every draw. Keep custom draws separate too.
             keys = np.full(len(paints), -1, dtype=int)
             for k, paint in enumerate(paints):
                 if paint is not None:
-                    merge = self._batch_paint and not paint.veil and k > 0 and paint is paints[k-1]
+                    merge = (self._batch_paint and k > 0 and paint is paints[k-1]
+                             and (paint.veil != 1 or paint.cutoff >= 0))
                     keys[k] = keys[k-1] if merge else k
                     if id(paint) in palette:
                         keys[k] = palette[id(paint)][1]
@@ -1087,21 +1288,35 @@ class Renderer:
             picture_levels = max(glass_levels, mirrored, levels(np.log2(self.height) - 4))
         sun = spheres = None
         if casts.any():
-            low, high = _bounds(vertices, starts)
+            low, high = _bounds(vertices, starts[:n]) if n else (np.empty((0,3)),)*2
+            if batches:
+                low, high = (np.vstack([a, *(b.bounds[k] for b in batches)]) for k,a in enumerate((low, high)))
             spheres = np.column_stack(((low + high) / 2, np.linalg.norm(high - low, axis=1) / 2)).astype(float)
             # A zero sphere still counts toward the camera's near and far
             # distances. Fit the sun maps to real casters only.
             pick = slice(None) if casts.all() else casts
             sun = _Sun(low[pick].min(axis=0), high[pick].max(axis=0), spheres[pick], sizes[pick] / 3)
-        untraced = np.repeat([not getattr(item, "traced", True) for item, _ in items], [n if size else 0 for (_, n), size in zip(items, each)]).astype(bool)
+        untraced = np.repeat([not getattr(item, "traced", True) for item, _ in items], counts).astype(bool)
         # Light goes on through glass that rays meet. The sun's maps hold the rest, and lamps still count half-clear things as solid.
         tints = casts & glass & ~untraced
-        geometry = SimpleNamespace(vertices=vertices, extra=extra, starts=starts, sizes=sizes, casts=casts, glass=glass, shiny=shiny, untraced=untraced,
+        # Light adds to what is behind it. A picture that shines is still drawn like any other.
+        light = np.repeat([bool(getattr(item, "light", False)) for item, _ in items], counts).astype(bool)
+        if paint_keys is not None:
+            light &= paint_keys < 0
+        glass, shiny = glass & ~light, shiny & ~light
+        geometry = SimpleNamespace(vertices=vertices, extra=extra, starts=starts, sizes=sizes, casts=casts, light=light, glass=glass, shiny=shiny, untraced=untraced,
+                                   city=city, grow=grow, matter=np.repeat(made,counts) if matter else None, local=local, data=data, nature=nat,
                                    paint=paint_keys, paints=paints, palette=palette, palette_keys={k for _, k in palette.values()},
                                    caster_paint=caster_paint, spheres=spheres, sun=sun,
                                    solid=casts & ~tints, tints=tints, shades=casts & (clear < .5))
-        geometry.errors = _position_errors(items, each, vertices)
-        geometry.corrected = geometry.errors is not None
+        # Land supplies the rock colour. Leave the full material library out of this pass.
+        geometry.land = None
+        if matter and any(hasattr(item.mesh,"grove") for item,_ in items):
+            geometry.land = geometry.matter & np.repeat([hasattr(item.mesh,"grove") for item,_ in items],counts)
+            geometry.matter &= ~geometry.land
+        geometry.errors = _position_errors(items[:len(moving)], each, vertices)
+        geometry.batches = batches
+        geometry.corrected = geometry.errors is not None or any(b.corrected for b in batches)
         self._geometry_key, self._packed = key, geometry if stamp is not None else None
         geometry.glass_levels, geometry.picture_levels = glass_levels, picture_levels
         return geometry
@@ -1140,6 +1355,8 @@ class Renderer:
                 vp[:, 3] -= vp[:, :3] @ delta
                 vp[:2] += np.outer(pupil * focal / distance, vp[3])
             vp[:2] -= np.outer(jitter, vp[3])
+        if geometry is None:
+            geometry = self._geometry(scene, shadows, camera, vp)
         reflection = scene.reflection_z is not None
         plane = float(scene.reflection_z) if reflection else 0.0
         if not np.isfinite([plane, scene.surface_time]).all():
@@ -1169,12 +1386,38 @@ class Renderer:
         sun = geometry.sun
         if self._builtin_lighting and (area[3] > 0 or dark):
             sun = None
+        if geometry.grow is not None and "caster grow" in self.programs:
+            _set(self.programs["caster grow"],"windTime",scene.surface_time)
+            if not i and any(getattr(scene,"wind",())): self._sunlit = self._lamplit = None
         light, levels = self._draw_sun(scene, camera, eye, geometry, i, sun)
         lamps, shade, shades, look = self._draw_lamps(lamps, area, geometry, i)
+
+        sky = getattr(scene,"atmosphere",())
+        if len(sky) and getattr(scene,"daylight",0) and len(rows:=_town_lamps(scene)):
+            sky = np.vstack((sky,rows))
+            sky[10,2] = len(sky)-11-len(rows)+1
+        if len(sky)>11:
+            n = len(sky)-11
+            height = (n+1023)//1024
+            if not hasattr(self,"sky_rows") or self.sky_rows.size[1]<height:
+                if height>self.ctx.info["GL_MAX_TEXTURE_SIZE"]:
+                    raise ValueError("Sky rows exceed this GPU's texture height. Combine nearby bodies or layers")
+                self.sky_rows = self._keep(self.ctx.texture((1024,height),4,dtype="f4"))
+            width = min(n,1024)
+            data = sky[11:] if n==width*height else np.pad(sky[11:],((0,width*height-n),(0,0)))
+            self.sky_rows.write(data,viewport=(0,0,width,height))
+            self.sky_rows.use(29)
+        else:
+            self.dummy.use(29)
 
         def view(matrix, position, mirror_mode):
             # CoreView uses column-major matrices. Linux appends local camera data.
             values = np.zeros((VIEW_VECTORS, 4), "f4")
+            state = getattr(scene,"world",{})
+            values[AT.sun+1:AT.sun+3] = [(*state.get("wind",(0,0)),state.get("wet",0),state.get("snow",0)),
+                                         (state.get("hour",12),state.get("day",172),state.get("temperature",20),state.get("rain",0))]
+            values[-1] = getattr(scene,"daylight",0),state.get("years",0),state.get("lights",1),state.get("wet",0)
+            if len(sky): values[-12:-1] = sky[:11]
             values[AT.room] = len(lamps), getattr(scene, "air", 0), look, self._air_order[i]
             values[AT.level:AT.lamps] = levels
             values[AT.lamps:AT.lamps+4*len(lamps)] = lamps.reshape(-1, 4)
@@ -1211,6 +1454,7 @@ class Renderer:
                 (self._bloom, self._detail, frame_time, self._screen),
                 area,
             ]
+            if len(sky): values[18,3] *= abs(sky[6,3])
             return values
 
         main = view(vp, eye, int(reflection))
@@ -1224,9 +1468,9 @@ class Renderer:
         # The built-in panorama is world-aligned. Only clouds and custom
         # shaders can make it depend on position, time or subframe jitter.
         sky_key = None
-        if self._screen and self._builtin_sky and not getattr(scene, "clouds", 0):
+        if self._screen and self._builtin_sky and not len(sky) and not getattr(scene, "clouds", 0):
             sky_key = (tuple(direction), tuple(horizon), tuple(zenith), getattr(scene, "stars", 0),
-                       tuple(color), scene.sun.power, total)
+                       tuple(color), scene.sun.power, total, main[-1,0])
         return self._draw(geometry, main, reflected, i, total, sky_key)
 
     def _load(self, geometry):
@@ -1256,33 +1500,66 @@ class Renderer:
             buffer = own(ctx.buffer(vertices))
             # GLSL can optimise out any input unused by the shot (e.g. tag
             # without a SURFACE hook). Keep its slot in the packed stride.
-            layout, names = (VERTEX+LOCAL[0], ATTRIBUTES+LOCAL[1]) if self._local else (VERTEX, ATTRIBUTES)
+            more = [one for one, used in ((DATA, geometry.data), ((" 4f",("substance",)), geometry.matter is not None), (LOCAL, geometry.local)) if used]
+            layout, names = VERTEX+"".join(f for f, _ in more), ATTRIBUTES+tuple(n for _, name in more for n in name)
             correction = []
             if geometry.errors is not None:
                 correction.append((own(ctx.buffer(geometry.errors)), "3f", "pointError"))
-            if geometry.glass.any():
-                content = [(buffer, layout, *names)] + correction
-                for name in ("thick", *(("tint",) if geometry.tints.any() else ()), *(("surface glass",) if self._screen else ())):
+            content = [(buffer, layout, *names)] + correction
+            for name, mask in (("surface city",geometry.city), ("surface land",geometry.land), ("surface matter",geometry.matter),
+                               ("surface grow",geometry.grow), ("caster grow",geometry.grow)):
+                if mask is not None:
                     self._vaos[name] = own(ctx.vertex_array(self._program(name), content, skip_errors=True))
-            inputs = {"caster": [(buffer, "3f 64x" if self._local else "3f 52x", "point")], "surface": [(buffer, layout, *names)]}
-            wrap = [(own(ctx.buffer(extra)), "2f 4f1", "wrap", "ink")] if extra is not None else None
+            if geometry.nature:
+                self._vaos["surface nature"] = own(ctx.vertex_array(self._program("surface nature"), content, skip_errors=True))
+                for base_n, mask in (("surface city",geometry.city), ("surface land",geometry.land), ("surface matter",geometry.matter), ("surface grow",geometry.grow)):
+                    if mask is not None:
+                        self._vaos[base_n+" nature"] = own(ctx.vertex_array(self._program(base_n+" nature", "surface.vert", "surface.frag"), content, skip_errors=True))
+                if self._screen and (geometry.glass.any() or geometry.light.any()):
+                    self._vaos["surface glass nature"] = own(ctx.vertex_array(self._program("surface glass nature", "surface.vert", "surface.frag"), content, skip_errors=True))
+            if self._screen and (geometry.glass.any() or geometry.light.any()):
+                self._vaos["surface glass"] = own(ctx.vertex_array(self._program("surface glass"), content, skip_errors=True))
+            if geometry.glass.any():
+                for name in ("thick", *(("tint",) if geometry.tints.any() else ())):
+                    self._vaos[name] = own(ctx.vertex_array(self._program(name), content, skip_errors=True))
+            inputs = {"caster": [(buffer, f"3f {vertices.strides[0]-12}x", "point")], "surface": [(buffer, layout, *names)]}
+            if extra is not None:
+                uv_buffer = own(ctx.buffer(extra))
+                multiple = extra.shape[1] == 11
+                _set(self._program("surface paint"), "separateUV", multiple)
             for name, content in inputs.items():
                 content += correction
                 self._vaos[name] = own(ctx.vertex_array(self._program(name), content, skip_errors=True))
-                if wrap and (name == "surface" or geometry.caster_paint is not None):
-                    self._vaos[name+" paint"] = own(ctx.vertex_array(self._program(name+" paint"), content+wrap, skip_errors=True))
+                if extra is not None and (name == "surface" or geometry.caster_paint is not None):
+                    fields = ("2f 4f1", "wrap", "ink")
+                    if multiple:
+                        # Shadow cutouts only sample base color. Skip the remaining coordinates.
+                        fields = (("2f 4f1 32x", "wrap", "ink") if name == "caster" else
+                                  ("2f 4f1 4f 4f", "wrap", "ink", "finishAndNormal", "glowAndAO"))
+                    self._vaos[name+" paint"] = own(ctx.vertex_array(self._program(name+" paint"), content+[(uv_buffer, *fields)], skip_errors=True))
+                    if name == "surface" and geometry.nature:
+                        _set(self._program("surface paint nature", "surface.vert", "surface.frag"), "separateUV", multiple)
+                        self._vaos["surface paint nature"] = own(ctx.vertex_array(self._program("surface paint nature", "surface.vert", "surface.frag"), content+[(uv_buffer, *fields)], skip_errors=True))
         # A cached pose reuses these GPU buffers. Only the draw ranges,
         # materials and lighting bounds are needed on the CPU from here.
         geometry.vertices = geometry.extra = geometry.palette = None
         self._loaded = geometry
         geometry.errors = None
 
-    def _bind_paint(self, name, paint):
-        program = self._program(name+" paint")
+    def _bind_paint(self, name, paint, suffix=""):
+        program = self._program(name+" paint"+suffix)
         for uniform, at in (("paintColor", 0), ("paintMatter", 4), ("paintLight", 8)):
             _set(program, uniform, tuple(paint.numbers[at:at+4]))
+        rows = program.get("paintUV", None)
+        if rows is not None:
+            uv = paint.uv_rows
+            _set(program, "separateAO", len(uv) == 10)
+            if rows.array_length > len(uv):
+                uv += uv[2:4]
+            rows.value = uv[:rows.array_length]
         maps = self._paints[id(paint)]
         _set(program, "hasNormalMap", maps[2] is not None)
+        _set(program, "hasAOMap", len(maps) == 5)
         _set(program, "paintUnlit", paint.unlit)
         # Perspective interpolation can round even constant vertex alpha
         # slightly down. Keep equal values on the opaque side in both passes.
@@ -1333,17 +1610,41 @@ class Renderer:
         """Draw painted ranges exactly, then batch the remaining opaque casters when allowed."""
         if not chosen.any():
             return
-        keys = geometry.paint if name == "surface" else geometry.caster_paint
+        if geometry.batches:
+            chosen = chosen.copy()
+            end = len(chosen)
+            for batch in reversed(geometry.batches):
+                start = end-len(batch.first)
+                for first, count in _runs(chosen[start:end], geometry.starts[start:end]-geometry.starts[start], geometry.sizes[start:end]):
+                    batch.vaos["surface city" if name.startswith("surface") else name].render(vertices=count, first=first)
+                chosen[start:end] = False
+                end = start
+            if not chosen.any(): return
+        suf = " nature" if name.endswith(" nature") else ""
+        if geometry.grow is not None and name!="tint":
+            program = "caster grow" if name=="caster" else ("surface grow"+suf)
+            for first,count in _runs(chosen & geometry.grow,geometry.starts,geometry.sizes):
+                self._vaos[program].render(vertices=count, first=first)
+            chosen = chosen & ~geometry.grow
+            if bridgeable is not None: bridgeable = bridgeable & ~geometry.grow
+        if name.startswith("surface"):
+            for program, mask in (("surface city"+suf,geometry.city), ("surface land"+suf,geometry.land), ("surface matter"+suf,geometry.matter)):
+                if mask is None: continue
+                for first, count in _runs(chosen & mask, geometry.starts, geometry.sizes):
+                    self._vaos[program].render(vertices=count, first=first)
+                chosen = chosen & ~mask
+        base_name = "surface" if name in ("surface", "surface nature") else name
+        keys = geometry.paint if base_name == "surface" else geometry.caster_paint
         if keys is not None:
             bound = None
             for k, first, count in _paint_runs(keys, chosen, geometry.starts, geometry.sizes):
                 paint = geometry.paints[k]
                 if paint is not bound:
-                    self._bind_paint(name, paint)
-                    if name == "surface" and self._batch_paint:
-                        _set(self.programs["surface paint"], "usePalette", k in geometry.palette_keys)
+                    self._bind_paint(base_name, paint, suf if base_name == "surface" else "")
+                    if base_name == "surface" and self._batch_paint:
+                        _set(self.programs["surface paint"+suf], "usePalette", k in geometry.palette_keys)
                     bound = paint
-                self._vaos[name+" paint"].render(vertices=count, first=first)
+                self._vaos[base_name+" paint"+(suf if base_name == "surface" else "")].render(vertices=count, first=first)
             plain = keys < 0
             chosen = chosen & plain
             if bridgeable is not None:
@@ -1354,7 +1655,7 @@ class Renderer:
             self._vaos[name].render(vertices=count, first=first)
 
     def _cast(self, geometry, eligible, visible, light, fit=(1, 1, 0, 0), origin=(0., 0., 0.), name="caster"):
-        for name_ in (name, name+" paint"):
+        for name_ in (name, name+" paint", name+" grow"):
             if name_ in self.programs:
                 _set(self.programs[name_], "casterOrigin", origin)
                 _set(self.programs[name_], "correctCaster", geometry.corrected and any(origin))
@@ -1669,44 +1970,92 @@ class Renderer:
         ctx.depth_func = "<"
         self.shadow.use(0)
         self.slopes.use(1)
+        if any(a is not None for a in (geometry.matter,geometry.city,geometry.grow)):
+            from studio import matter
+            if getattr(self,"_rows",0)!=len(matter.active):
+                pixels,table = matter.maps()
+                # A border on every tile gives the same repeat through the last visible mip.
+                w = int(np.ceil(np.sqrt(len(pixels))))
+                blocks = np.pad(pixels,((0,w*w-len(pixels)),(32,32),(32,32),(0,0)),mode="wrap")
+                sheet = blocks.reshape(w,w,320,320,4).transpose(0,2,1,3,4).copy()
+                self._pieces = self._keep(ctx.texture((320*w,320*w),4,sheet))
+                self._pieces.build_mipmaps(max_level=6)
+                self._curves = self._keep(ctx.texture((64,len(table)),4,table,dtype="f4"))
+                self._rows = len(matter.active)
+            self._pieces.use(UNITS["pieces"])
+            self._curves.use(UNITS["curves"])
         (self.dummy if self.tint_target is None else self.tint).use(UNITS["tintMap"])
         if self.lamp_maps is not None:
             self.lamp_maps.use(UNITS["lampMap"])
         if geometry.palette_keys:
             self._palette.use(UNITS["paletteMap"])
-        behind = ~geometry.glass
+        light = geometry.light
+        behind = ~geometry.glass & ~light
+
+        nat_on = main[-2,2] > 0
+        sky_name = "sky nature" if nat_on else "sky"
+        if nat_on and sky_name not in programs:
+            self.vaos[sky_name] = self._keep(ctx.vertex_array(self._program(sky_name, "sky.vert" if self._sky_last else "screen.vert", "sky.frag"), []))
+        sky_vao = self.vaos[sky_name] if nat_on else self.empty
 
         def draw_view(target, size, values, mirror, chosen, *, seen=0, fresh=True, name="surface"):
+            if nat_on and name in ("surface", "surface glass"):
+                name = name + " nature"
             target.use()
             self.view_buffer.write(values.tobytes())
-            for k in ("sky", "surface", "surface paint", "surface glass"):
-                if k in programs:
-                    _set(programs[k], "targetSize", size)
-                    _set(programs[k], "seen", seen)
+            for k, prog in programs.items():
+                if k.startswith(("sky", "surface")):
+                    _set(prog, "targetSize", size)
+                    _set(prog, "seen", seen)
+                    _set(prog, "shining", 0)
             if fresh:
                 target.clear(0, 0, 0, 0, depth=1)
                 if not self._sky_last:
                     ctx.disable(gl.DEPTH_TEST)
-                    self.empty.render(vertices=3)
+                    sky_vao.render(vertices=3)
             ctx.enable(gl.DEPTH_TEST)
             mirror.use(2)
-            if "surface paint" in programs:
-                # The planar mirror always has one sample per pixel.
-                _set(programs["surface paint"], "coverage_", self._samples if target is self.camera_target else 1)
+            for pk in ("surface paint", "surface paint nature"):
+                if pk in programs:
+                    # The planar mirror always has one sample per pixel.
+                    _set(programs[pk], "coverage_", self._samples if target is self.camera_target else 1)
             self._render(name, geometry, chosen)
             if fresh and self._sky_last:
                 # Shade the sky only where no surface wrote depth. Keep custom
                 # skies in their original pass so hooks still see the same z.
                 ctx.depth_func = "=="
-                self.empty.render(vertices=3)
+                sky_vao.render(vertices=3)
                 ctx.depth_func = "<"
 
-        mirrored = self.dummy
-        if reflected is not None and not sky_only:
-            texture, target = self._mirror_target()
-            draw_view(target, texture.size, reflected, self.dummy, np.ones(len(behind), bool))
-            mirrored = texture
-        if self._screen and not sky_only and (sky_key is None or self._sky_key != sky_key):
+        def shine(target, size, values, mirror):
+            """Light comes last, once everything that can stand in its way has."""
+            if not light.any():
+                return
+            name = "surface glass" if self._screen else "surface"
+            target.use()
+            self.view_buffer.write(values.tobytes())
+            self.view_buffer.bind_to_uniform_block(0)
+            for k in (name, "surface city", "surface land", "surface matter", "surface grow"):
+                if k in programs:
+                    _set(programs[k], "targetSize", size)
+                    _set(programs[k], "seen", 0)
+                    _set(programs[k], "shining", 1)
+            mirror.use(2)
+            ctx.enable_only(gl.DEPTH_TEST | gl.BLEND)
+            ctx.blend_func = gl.ONE, gl.ONE, gl.ZERO, gl.ONE
+            target.depth_mask = False
+            self._render(name, geometry, light)
+            target.depth_mask = True
+            ctx.enable_only(gl.DEPTH_TEST)
+            _set(programs[name], "shining", 0)
+            for k in ("surface city", "surface land", "surface matter", "surface grow"):
+                if k in programs: _set(programs[k], "shining", 0)
+
+        # Trace a missed reflection into one panorama. Drawing every orbit inside every
+        # glass ray exceeds the shader budget of some OpenGL drivers.
+        panorama = self._screen or main[-1,0]>0
+        if panorama and not sky_only and (sky_key is None or self._sky_key != sky_key):
+            if not hasattr(self,"sky_target"): self._panorama()
             self._sky_key = None
             self.sky_target.use()
             _set(programs["sky"], "targetSize", self.sky_panorama.size)
@@ -1717,6 +2066,13 @@ class Renderer:
             _set(programs["sky"], "panorama", 0)
             self.sky_panorama.build_mipmaps()
             self._sky_key = sky_key
+        (self.sky_panorama if panorama and not sky_only else self.dummy).use(15)
+        mirrored = self.dummy
+        if reflected is not None and not sky_only:
+            texture, target = self._mirror_target()
+            draw_view(target, texture.size, reflected, self.dummy, ~light)
+            shine(target, texture.size, reflected, self.dummy)
+            mirrored = texture
         # The screen-space passes find what opaque metal and mirrors show. Glass always looks at the picture without it.
         glass, shiny = geometry.glass, geometry.shiny & (not self._screen)
         name, target = ("surface glass", self.color_target) if self._screen else ("surface", self.camera_target)
@@ -1773,6 +2129,7 @@ class Renderer:
             ctx.depth_func = "<"
             if looking is shiny and apart.any():
                 draw_view(target, self._size, main, mirrored, apart, fresh=False)
+        shine(self.color_target if sky_only else target, self._size, main, mirrored)
         if self.resolved is not None:
             ctx.copy_framebuffer(self.resolved, self.camera_target)
         ctx.disable(gl.DEPTH_TEST)
@@ -1786,12 +2143,13 @@ class Renderer:
             else:
                 picture = self.color
                 image, finished = self._air_target()
-            if "air" not in programs:
-                self.vaos["air"] = self._keep(ctx.vertex_array(self._program("air"), []))
+            air_name = "air nature" if nat_on else "air"
+            if air_name not in programs:
+                self.vaos[air_name] = self._keep(ctx.vertex_array(self._program(air_name, *EXTRA["air"]), []))
             picture.use(UNITS["litMap"])
             self.depth.use(UNITS["depthMap"])
             finished.use()
-            self.vaos["air"].render(vertices=3)
+            self.vaos[air_name].render(vertices=3)
         if "integrate" in programs:
             self.mean_target.use()
             # The first built-in sample covers the whole target. Later
@@ -1807,6 +2165,22 @@ class Renderer:
             image = self.mean
         if i + 1 < total:
             return None
+        if self._film and main[-1,0] and main[-6,3]>0:
+            pixels = np.frombuffer(image.read(), image.dtype).reshape(self.height,self.width,4)
+            x,y = ((np.arange(n)+.5)*size//n for n,size in ((32,self.width),(18,self.height)))
+            luma = pixels[y.astype(int)[:,None],x.astype(int),:3] @ [.2126,.7152,.0722]
+            weight = np.exp2(-15*((x/self.width-.5)**2+(y[:,None]/self.height-.46)**2))
+            if not self.depth.samples:
+                depth = np.frombuffer(self.depth.read(), "f4").reshape(self.height,self.width)
+                weight[depth[y.astype(int)[:,None],x.astype(int)] >= 1] *= .06
+            mean = np.average(np.log2(luma.clip(.001,2)),weights=weight)
+            target = np.clip(.61*(np.log2(.15)-mean),-1.55,3.1)
+            time,cut = main[20,2],main[-2,1]
+            if self._gain is not None and cut==self._cut and time>self._time:
+                target += (self._gain-target)*np.exp(-3*(time-self._time))
+            self._gain,self._time,self._cut = target,time,cut
+            main[18,3] *= np.exp2(target)
+            self.view_buffer.write(main.tobytes())
         if hasattr(self, "glow"):
             self.glow_target.use()
             image.use(3)

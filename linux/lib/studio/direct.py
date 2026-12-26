@@ -13,7 +13,8 @@ _MAC = Path(__file__).resolve().parents[3] / "mac" / "studio" / "direct.py"
 _spec = importlib.util.spec_from_file_location("studio.metal_direct", _MAC)
 _metal = importlib.util.module_from_spec(_spec)
 _spec.loader.exec_module(_metal)
-Stage, primitive = _metal.Stage, _metal.primitive
+Stage, primitive, Placed, OWN = _metal.Stage, _metal.primitive, _metal.Placed, _metal.OWN
+triangles = _metal.triangles
 
 CORE = Path(__file__).resolve().parents[2] / "core.glsl"
 HOOKS = ("COMMON", "SKY", "MOVE", "MATERIAL", "SURFACE", "POST")
@@ -21,7 +22,7 @@ TYPES = [(r"\b(?:float|half)([234])x([234])\b", lambda m: "mat" + (m[1] if m[1] 
          (r"\b(?:float|half)([234])\b", r"vec\1"), (r"\bint([234])\b", r"ivec\1"),
          (r"\buint([234])\b", r"uvec\1"), (r"\bbool([234])\b", r"bvec\1"), (r"\bhalf\b", "float"),
          (r"\bconstexpr\s+(?:constant\s+)?", "const "),
-         (r"\b(?:inline|constant|thread|device)\s+", ""), (r"\bmetal::", ""), (r"\batan2\(", "atan("),
+         (r"\b(?:inline|SHARED|constant|thread|device)\s+", ""), (r"\bmetal::", ""), (r"\batan2\(", "atan("),
          (r"(?<![\w.])in\.", "fragIn."), (r"\bimage\.read\(", "imageRead("),
          (r"\bimage\.get_width\(\)", "uint(textureSize(coreImage, 0).x)"),
          (r"\bimage\.get_height\(\)", "uint(textureSize(coreImage, 0).y)"),
@@ -30,19 +31,21 @@ TYPES = [(r"\b(?:float|half)([234])x([234])\b", lambda m: "mat" + (m[1] if m[1] 
           r"\1 \2 = \1(\3);"),
          # GLSL 4.10 spells `int a[2] = {1, 2};` as a constructor.
          (r"\b(\w+)\s+(\w+)\s*\[(\d+)\]\s*=\s*\{([^{}]*)\}", r"\1 \2[\3] = \1[\3](\4)"),
+         # A struct is made with braces in Metal and with a call in GLSL.
+         (r"\breturn\s+([A-Z]\w*)\{([^{}]*)\};", r"return \1(\2);"),
          # GLSL float literals accept f but not h.
          (r"(\d(?:\.\d*)?|\.\d+)h\b", r"\1")]
 
 
 def _without_view(text):
     """The helpers of core.glsl read the view themselves. A shot can call something of its own `view`, so only their calls lose it."""
-    for call in reversed(list(re.finditer(r"\b(?:onScreen|coreAround|coreEmitter)\s*\(", text))):
+    for call in reversed(list(re.finditer(r"\b(?:onScreen|coreAround|coreEmitter|coreDaylight|coreDaySky|coreAerial)\s*\(", text))):
         depth = 1
         for part in re.finditer(r"[()]", text[call.end():]):
             depth += 1 if part[0] == "(" else -1
             if not depth:
                 end = call.end() + part.start()
-                text = re.sub(r",\s*view\s*$", "", text[:end]) + text[end:]
+                text = text[:call.end()]+re.sub(r",\s*view\s*(?=,|$)", "", text[call.end():end])+text[end:]
                 break
     return text
 
@@ -73,6 +76,8 @@ def shader(module, core_text=None):
                 extra = "vec2 uv = (vec2(xy) + .5) / view.viewportAndFlags.xy;"
             body = "{ float t = view.zenithAndTime.w; " + extra + "\n" + body + "\n}"
         source = source.replace("// ASHEN_" + name, f"// {name} from the shot\n{body}\n// end of {name}")
+        if name in ("MOVE", "MATERIAL", "SURFACE") and re.search(r"\bdata\b", body):
+            source = source.replace("// ASHEN_DATA ", "")
     return source
 
 

@@ -135,7 +135,7 @@ def _visual_runs(words, own):
         runs = list(_runs(words, own))
         # HarfBuzz can still shape a single right-to-left run.
         if rtl and (len(runs) > 1 or types.intersection({"L", "EN", "AN", "RLE", "RLO", "RLI"})):
-            raise ValueError("Mixed-direction solid text needs FriBidi. Install libfribidi0 on Debian or Ubuntu")
+            raise ValueError("Mixed-direction text needs FriBidi. Install libfribidi0 on Debian or Ubuntu")
         for start, which, chars in runs:
             yield start, which, chars, "ltr" if not rtl and "AN" in types else None
         return

@@ -16,10 +16,12 @@ from scipy.ndimage import binary_erosion, distance_transform_edt, gaussian_filte
 from scipy.spatial import cKDTree
 
 from . import lean, touch
-from .around import POOL, REACH, STEPS, brim, notice
+from .around import REACH, STEPS, brim, notice
 from .match import View
 from .schema import Problem
 from .shared import font, whole
+from .crew import hands
+from .threads import together
 
 GREY = np.array([.3, .5, .2]); LEAST = {"line": .5, "light": .07, "marks": .22, "sharp": .45, "torn": .1}      # what a viewer would notice: centimetres, a share of full light, centimetres on a face, and how much of the detail
 SHOWN = 6                                             # how many places an answer names
@@ -71,7 +73,7 @@ class Laid:
         most_ = .92 if thin and not clay else .43      # through thin cloth some of the backdrop shows
         def cut(i):
             n = names[i]; w, h = (int(q) for q in self.size[self.names.index(n)]); M = max(w, h); x, y = (M-w)//2, (M-h)//2; a, b = (np.asarray(Image.fromarray(q[..., :3]).resize((M, M), Image.LANCZOS))[y:y+h, x:x+w] for q in (seen[i], seen[i+K])); lit = (b.astype(int)-a).max(2); return n, (a, lit < most_*np.percentile(lit[::4, ::4], 99.5))
-        return dict(POOL.map(cut, range(K)))
+        return dict(together(cut, range(K)))
 
     def places(self):
         """Points on the body with a name, in centimetres."""
@@ -162,14 +164,14 @@ class Laid:
         if not made.coat.rings[1]: return None
         own = made.rest.worn.seen["own"]; own[..., 3] = 0; k = np.float32(170/self.figure.height); p, n = made.rest.positions*k, made.rest.normals; even = made.coat.even; most = even[-3*STEPS:-3*STEPS+3, 3].astype("f4"); names = [a for a in self.names if not a.startswith("over-")]; light = lambda c: np.where(c < .04045, c/12.92, ((c+.055)/1.055)**2.4).astype("f4"); bare = lambda c: -most*np.log(1-np.minimum(c/most, .97))
         dark = even.copy(); dark[-3*STEPS:, :3] = 0; made.coat.even = dark; plain = self.drawn(names); made.coat.even = even; much = np.zeros(len(p), "f4")
-        some = np.arange(0, len(p), 6); far, at = cKDTree(np.c_[p[some], 1.5*n[some]]).query(np.c_[p, 1.5*n], 4, workers=-1)
+        some = np.arange(0, len(p), 6); far, at = cKDTree(np.c_[p[some], 1.5*n[some]]).query(np.c_[p, 1.5*n], 4, workers=hands())
         for r in range(rounds):
             seen = self.drawn(names)
             def told(a):
                 v = self.views[a]; s = np.exp(v.v[3]); g, b = seen[a]; H = max(1, int(.1*s)); mine, his = (brim(c/255., m, s)[::H, ::H] for c, m in ((self.picture(a), self.own[a]), (g, b))); rim = (np.minimum(mine, his) > .12) & (np.maximum(mine, his) < 1.4) & (np.abs(mine-his) < .5); q, g, o = (bare(light(c[::H, ::H]/255.)) for c in (self.picture(a), g, plain[a][0])); want, has = (gaussian_filter(np.where(rim, np.maximum(c-o, 0).sum(2), 0), .5*s/H) for c in (q, g)); u = v(p); square = -(n @ v.turn[1]); d = (p-v.mid) @ v.turn[1]; h, w = self.own[a].shape; i = np.flatnonzero((square > -.1) & (square < .85) & (u > 1).all(1) & (u < [w-2, h-2]).all(1)); c = max(1., .4*s); cell = (u[i]/c).astype(int); wide = int(w/c)+1; cell = cell[:, 1]*wide+cell[:, 0]; front = np.full(wide*(int(h/c)+1), 1e9); np.minimum.at(front, cell, d[i]); i = i[d[i] < front[cell]+1.5]; at_ = [u[i, 1]/H-.5, u[i, 0]/H-.5]; return i, *(map_coordinates(m, at_, order=1, mode="nearest") for m in (want, has))
             up, down = np.zeros(len(p), "f4"), np.zeros(len(p), "f4")
-            for i, a, b in POOL.map(told, names): up[i] += a; down[i] += b
-            a, b = up[some], down[some]; tree_ = cKDTree(np.c_[p[some], 1.5*n[some]]); d, j = tree_.query(np.c_[p[some], 1.5*n[some]], 48, workers=-1); w = np.exp(-(d/1.2)**2)
+            for i, a, b in together(told, names): up[i] += a; down[i] += b
+            a, b = up[some], down[some]; tree_ = cKDTree(np.c_[p[some], 1.5*n[some]]); d, j = tree_.query(np.c_[p[some], 1.5*n[some]], 48, workers=hands()); w = np.exp(-(d/1.2)**2)
             step = np.log2(((a[j]*w).sum(1)+.02)/((b[j]*w).sum(1)+.02)); w = np.exp(-(far/.6)**2)+1e-6; much = np.clip(much+((step[at]*w).sum(1)/w.sum(1)), -2, 1.25); own[..., 3] = np.round(32*much)[:, None]
         return own[..., 3].copy()
 
@@ -181,7 +183,7 @@ class Laid:
             coat.rings[3] = round(1000*much); drawn = self.drawn(names)
             def told(n):
                 s = np.exp(self.views[n].v[3]); g, b = drawn[n]; m = distance_transform_edt(self.own[n] & b) > 1.5*s; fine = [np.std((gaussian_filter(c, .15*s)-gaussian_filter(c, .7*s))[m]) for c in (self.picture(n) @ GREY, g @ GREY)] if m.sum() > 500 else [1, 1]; return np.log(fine[1]/max(fine[0], 1e-3))
-            return float(np.mean(list(POOL.map(told, names))))
+            return float(np.mean(together(told, names)))
         a, b = 0., .4; has, now = kept_(a), kept_(b); much = float(np.clip(b*(np.log(.9)-has)/max(now-has, 1e-3), 0, .6)); coat.rings[3] = round(1000*much); self.figure.coat.rings[3] = coat.rings[3]; self.kept = round(float(np.exp(has)), 2), round(float(np.exp(now)), 2); return much
 
     def relit(self, rounds=3):
@@ -192,9 +194,9 @@ class Laid:
         def spots(a):
             """Which places a picture shows, where, and how squarely. Thin cloth hides nothing, and counts where nothing lies behind it. The cut side of a collar is in none."""
             v = self.views[a]; s = np.exp(v.v[3]); h, w = self.own[a].shape; u = v(p); d = (p-v.mid) @ v.turn[1]; square = np.where(cut, 0, -(n @ v.turn[1])); i = np.flatnonzero((square > .25) & (u > 1).all(1) & (u < [w-2, h-2]).all(1)); c = max(1., .3*s); cell = (u[i]/c).astype(int); wide = int(w/c)+1; at = cell[:, 1]*wide+cell[:, 0]; front = np.full(wide*(int(h/c)+1), 1e9); under = ~thin[i]; np.minimum.at(front, at[under], d[i][under]); ahead = minimum_filter(front.reshape(-1, wide), 2*int(np.ceil(1.2*s/c))+1).ravel(); keep = np.where(under, (d[i] < front[at]+.5) & (d[i] < ahead[at]+3.5), front[at] > 1e8); i = i[keep]; return i, u[i].astype("f4"), square[i]      # right beside an arm nobody can tell whose light it is
-        where = dict(zip(names, POOL.map(spots, names)))
+        where = dict(zip(names, together(spots, names)))
         # light lies on a surface in broad patches, so spots that lie together and face one way change together
-        at_ = np.c_[p, 2.*n]; cell = np.unique(np.floor(np.c_[p/.5, 1.5*n, seen["own"][:, 0, 2] > 0]).astype(int), axis=0, return_inverse=True)[1].ravel(); many_ = np.bincount(cell); mid = np.stack([np.bincount(cell, at_[:, j])/many_ for j in range(6)], 1); tree = cKDTree(mid); d, near = tree.query(mid, 40, workers=-1); wide = np.exp(-(d/1.1)**2); d, to = tree.query(at_, 6, workers=-1); fine = 1/(d+.15)**2; fine /= fine.sum(1, keepdims=True)
+        at_ = np.c_[p, 2.*n]; cell = np.unique(np.floor(np.c_[p/.5, 1.5*n, seen["own"][:, 0, 2] > 0]).astype(int), axis=0, return_inverse=True)[1].ravel(); many_ = np.bincount(cell); mid = np.stack([np.bincount(cell, at_[:, j])/many_ for j in range(6)], 1); tree = cKDTree(mid); d, near = tree.query(mid, 40, workers=hands()); wide = np.exp(-(d/1.1)**2); d, to = tree.query(at_, 6, workers=hands()); fine = 1/(d+.15)**2; fine /= fine.sum(1, keepdims=True)
         def broad(step, much): W = np.bincount(cell, much); V = np.stack([np.bincount(cell, much*step[:, j]) for j in range(3)], 1); w = (W[near]*wide).sum(1); V = (V[near]*wide[..., None]).sum(1)/np.maximum(w, 1e-6)[:, None]*np.clip(w/(many_[near]*wide).sum(1)/.3, 0, 1)[:, None]; return (V[to]*fine[..., None]).sum(1).astype("f4")
         for r in range(rounds+1):
             drawn = self.drawn(names)
@@ -202,7 +204,7 @@ class Laid:
                 s = np.exp(self.views[a].v[3]); g, b = drawn[a]; H = max(1, int(.12*s)); q, g = light(self.picture(a)[::H, ::H]/255.), light(g[::H, ::H]/255.); both = (self.own[a] & b)[::H, ::H]; s = s/H; deep = distance_transform_edt(both) > .9*s; soft = lambda c: gaussian_filter(c*deep, .55*s); many = soft(np.ones(deep.shape, "f4")); step = np.stack([np.log((soft(q[..., j])+.004*many+1e-6)/(soft(g[..., j])+.004*many+1e-6)) for j in range(3)], -1); i, u, square = where[a]; at = [u[:, 1]/H-.5, u[:, 0]/H-.5]
                 return i, square**2*np.clip(map_coordinates(many, at, order=1, mode="nearest")*2, 0, 1), np.stack([map_coordinates(step[..., j], at, order=1, mode="nearest") for j in range(3)], 1)
             total, much, apart = np.zeros((len(p), 3), "f4"), np.zeros(len(p), "f4"), np.zeros(len(p), "f4")
-            for i, w, step in POOL.map(told, names): step = np.clip(step, -1.2, 1.2); total[i] += w[:, None]*step; much[i] += w; apart[i] += w*step.mean(1)**2
+            for i, w, step in together(told, names): step = np.clip(step, -1.2, 1.2); total[i] += w[:, None]*step; much[i] += w; apart[i] += w*step.mean(1)**2
             step = total/np.maximum(much, 1e-3)[:, None]*np.clip(much/.6, 0, 1)[:, None]; off = float(np.abs(step[much > .6]).mean()); self.off.append(round(off, 3))
             if best is None or off < best[0]: best = off, seen["see"].copy(), look[:, :3].copy()
             if r == rounds: break
@@ -224,14 +226,14 @@ class Laid:
             if "arm" in l.name: i = f.named[l.name]; arms[f.start[i]:f.start[i+1]] = True
         arms = arms[np.minimum(f.bind["bone"][:, 0], f.start[-1])]; bare = lambda name: bool(re.search(r"bare|no.?arms", name, re.I)); own = np.flatnonzero(arms); grid, shift, tale = lean.fitted(p, n, {a: (self.views[a], self.own[a], seen[a][1], self.picture(a), seen[a][0]) for a in names}, lambda name: own if bare(name) else own[:0], firm={a: (c, m) for a, m in self.marks.items() if a in seen and a in self.head and -self.views[a].eye[1] > .55 and (c := self.found_on(seen[a][0], len(m))) is not None})
         if len(shift) < 3: return None
-        names = list(shift); at = grid.at; chin = f.chin if self.close and f.chin is not None else 999.; high = np.clip((at[:, 2]-chin+10)/6, 0, 1); limb = arms[cKDTree(p[::9]).query(at, workers=-1)[1]*9]
+        names = list(shift); at = grid.at; chin = f.chin if self.close and f.chin is not None else 999.; high = np.clip((at[:, 2]-chin+10)/6, 0, 1); limb = arms[cKDTree(p[::9]).query(at, workers=hands())[1]*9]
         counts = np.stack([high if a in self.close else (1-high)*(~limb if bare(a) else 1) for a in names]); d = dict(low=grid.low, n=grid.n, on=grid.on, counts=counts.astype("f4"), side=(side := np.stack([self.views[a].eye for a in names])), shift=lean.shared(np.stack([shift[a] for a in names]), counts, side).astype("f4"))
         with whole(self.here/"lean.npz") as new: np.savez_compressed(new, names=json.dumps(names), **d)
         f.lean = lean.Lean(d, f); return tale
 
     def judged(self):
         """The places, worst first, each with where it shows most, and the numbers for the whole."""
-        some = self.names; self.last = drawn = self.drawn(some); spots = self.places(); each = list(POOL.map(lambda n: self.compared(n, drawn[n], spots), some)); marks, off = self.faces(drawn); every = [q for n, _, o in each for q in o if n in (self.head if q["place"] in self.above else self.body)]+marks; told = {}
+        some = self.names; self.last = drawn = self.drawn(some); spots = self.places(); each = together(lambda n: self.compared(n, drawn[n], spots), some); marks, off = self.faces(drawn); every = [q for n, _, o in each for q in o if n in (self.head if q["place"] in self.above else self.body)]+marks; told = {}
         for q in every: told.setdefault((q["kind"], q["place"], q["sign"]), []).append(q)
         weigh = lambda q: q["off"]/LEAST[q["kind"]]*min(3., q["size"]**.5); worth = {"line": 1., "marks": 1.6, "light": .7, "sharp": .5, "torn": 1.6}; face = {"chin", "mouth", "nose", "eyes", "brows", "jaw", "right jaw", "left jaw", "forehead"}
         out = []

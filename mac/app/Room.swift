@@ -48,7 +48,8 @@ final class Room: NSView {
     private var arrived = Date.distantPast, next: Timer?, until = Date.distantPast
     private var clock: Timer?, hide: Timer?, minute: Timer?, ticks: (AVPlayer, Any)?
     private var bright = false, pointer = false, resume = false
-    private var mark: (spot: CGPoint, at: Double?, take: Take)?
+    private var mark: (spot: CGPoint, at: Double?, take: Take, drawn: CGImage?)?          // drawn: the frame, when it was pointed at while being drawn
+    private var sent: [(file: String, line: String)] = []                          // notes no agent has taken yet
 
     override init(frame: NSRect) {
         super.init(frame: frame)
@@ -114,13 +115,14 @@ final class Room: NSView {
         library.live = { [weak self] runs, films in self?.live(runs, films) }
         stage.pointed = { [weak self] spot, p in self?.point(spot, p) }
         stage.framed = { [weak self] in self?.settle(); self?.nearer() }
+        library.taken = { [weak self] in self?.taken() }
         library.edited = { [weak self] name in self?.edited(name) }
         stage.finished = { [weak self] in self?.looks.playing = false; self?.strip.set(time: 0) }
         strip.picked = { [weak self] take, both in
             guard let self else { return }
             if both || (self.beside != nil && take.path != self.take?.path) { self.lay(beside: take) } else { self.choose(take) }
         }
-        strip.growing = { [weak self] g in self?.following = true; self?.watch(g.id) }
+        strip.growing = { [weak self] g in self?.unpoint(); self?.following = true; self?.watch(g.id) }
         strip.scrub = { [weak self] t, kind in self?.scrub(t, kind) }
         strip.hovered = { [weak self] h in
             guard let self, self.looks.hover?.0 != h?.0 || self.looks.hover?.1 != h?.1 else { return }
@@ -136,7 +138,7 @@ final class Room: NSView {
         looks.adopt = { [weak self] in if let one = self?.looks.here.first { self?.adopt(one.folder) } }
         looks.accept = { [weak self] in self?.accept() }
         looks.send = { [weak self] in self?.send() }
-        looks.drop = { [weak self] in self?.unpoint() }
+        looks.drop = { [weak self] in self?.leave() }
     }
 
     // The folder.
@@ -222,6 +224,8 @@ final class Room: NSView {
     }
 
     private func accept() {
+        if looks.sent == .waits, let line = sent.last?.line { Room.copy(line); say("Copied. Paste it to your agent"); return }
+        if looks.sent != nil { return }
         guard let folder = looks.folder else { return }
         switch looks.offer {
         case .ask: copyInvite(); copiedFor = folder; suggest()
@@ -444,7 +448,7 @@ final class Room: NSView {
         }
         else if new.isEmpty, following, case .take = on, let now = take, let newest, newest.path != now.path, newest.date > now.date { show(newest, .arrive) }   // made while the app was closed
         else if !new.isEmpty, let fresh = works.flatMap({ $0.takes.prefix(new.count) }).filter({ new.contains($0.path) && !$0.isCheck }).max(by: { $0.date < $1.date }) {
-            if following || on == .live(fresh.path) { arrive(fresh) } else { looks.waiting = true }
+            if mark == nil, following || on == .live(fresh.path) { arrive(fresh) } else { looks.waiting = true }
         }
         refresh(calm: false)
     }
@@ -761,16 +765,18 @@ final class Room: NSView {
     // Pointing at something.
 
     private func point(_ at: CGPoint, _ p: CGPoint) {
-        if pointed != nil || at.x < 0 { let busy = pointed != nil; unpoint(); if busy || at.x < 0 { return } }
-        guard looks.step == nil, let pane = stage.pane(at: p), let take = pane.take else { return }
-        var second: Double?
+        if pointed != nil || at.x < 0 { let busy = pointed != nil; leave(); if busy || at.x < 0 { return } }
+        guard looks.step == nil, let pane = stage.pane(at: p) else { return }
+        var second: Double?, drawn: CGImage?
+        if pane.take == nil { (drawn, second) = hold() }
+        guard let take = pane.take ?? drawn.flatMap(running) else { return }
         if take.isFilm {
             if looks.playing { looks.playing = false; stage.play(false) }
             second = pane.frame
             if pane === stage.pane { strip.set(time: pane.frame) }
         }
         following = false
-        mark = (at, second, take)
+        mark = (at, second, take, drawn)
         looks.note = ""
         let field = Float(rootView: Pointed(face: looks))
         addSubview(field)
@@ -781,6 +787,27 @@ final class Room: NSView {
         spot.add(CAAnimation.fade(0, 1, 0.2), forKey: "in")
         window?.makeFirstResponder(field)
         window?.makeKey()
+    }
+
+    /// Keep the frame that is being drawn now where it is, and say at which second of the film it stands.
+    private func hold() -> (CGImage?, Double?) {
+        guard case .live(let path) = on, let frame = stage.pause() else { return (nil, nil) }
+        let run = runs.first { $0.folder == path && $0.piece == piece }, start = films.first { $0.folder == path }?.parts.first { $0.key == piece }?.start ?? 0
+        return (frame, run.flatMap { $0.fps > 0 && $0.frame > 0 ? Double(start+$0.frame-1)/$0.fps : nil })
+    }
+
+    /// That frame as a take. It is written down only when there is something to say about it.
+    private func running(_ frame: CGImage) -> Take? {
+        guard case .live(let path) = on else { return nil }
+        return Take(path: path, media: "", kind: .still, date: Date(), width: frame.width, height: frame.height)
+    }
+
+    /// Done with pointing. What was being drawn goes on.
+    private func leave() {
+        let drawn = mark?.drawn != nil
+        unpoint()
+        guard drawn, case .live(let path) = on else { return }
+        if growing().contains(where: { $0.id == "live:"+path }) { following = true; watch("live:"+path) } else { newest() }
     }
 
     /// The dot stays on its spot while the picture moves, and the words beside it.
@@ -801,31 +828,62 @@ final class Room: NSView {
     private func send() {
         let says = looks.note.trimmingCharacters(in: .whitespacesAndNewlines)
         guard let mark, !says.isEmpty else { return }
-        let take = mark.take
-        Room.copy(Words.note(says, take, mark.spot, at: mark.at))
-        var note: [String: Any] = ["says": says, "spot": [(mark.spot.x*1e4).rounded()/1e4, (mark.spot.y*1e4).rounded()/1e4], "file": (take.media as NSString).lastPathComponent,
-                                   "when": ISO8601DateFormatter().string(from: Date())]
+        var take = mark.take
+        let said = place(for: take), name = said+"/\(Int(Date().timeIntervalSince1970*1000))"
+        try? FileManager.default.createDirectory(atPath: said, withIntermediateDirectories: true)
+        if let frame = mark.drawn {
+            take.media = name+"-frame.jpg"
+            try? Pixels.jpeg(frame)?.write(to: URL(fileURLWithPath: take.media))
+        }
+        let line = Words.note(says, take, mark.spot, at: mark.at, drawn: mark.drawn != nil)
+        Room.copy(line)
+        var note: [String: Any] = ["says": says, "spot": [(mark.spot.x*1e4).rounded()/1e4, (mark.spot.y*1e4).rounded()/1e4], "when": ISO8601DateFormatter().string(from: Date())]
+        if mark.drawn == nil { note["file"] = (take.media as NSString).lastPathComponent }
         if let at = mark.at { note["at"] = (at*1000).rounded()/1000 }
         let kept = Reader.keep(note, take)
-        let told = tell(agent: note, take)
-        unpoint()
+        if mark.drawn != nil { note["drawing"] = take.path }
+        let file = tell(agent: note, take, name)
+        leave()
         refresh(calm: false)
-        say(told ? "Your agent gets this with its next picture" : kept ? "Copied. Paste it to your agent" : "Copied, but the note could not be kept beside the take")
+        if let file {
+            sent.append((file, line))
+            looks.said = nil; looks.sent = .off
+            DispatchQueue.main.asyncAfter(deadline: .now()+1.8) { [weak self] in          // whoever listens has it by then
+                guard let self else { return }
+                self.taken()
+                if self.looks.sent == .off, !self.sent.isEmpty { self.looks.sent = .waits; self.chrome(true, for: 7) }
+            }
+        } else { say(kept ? "Copied. Paste it to your agent" : "Copied, but the note could not be kept beside the take") }
     }
 
-    /// Leave a note where the engine picks it up for the agent that calls next, with a picture of what the person saw.
-    private func tell(agent note: [String: Any], _ take: Take) -> Bool {
-        guard let r = take.path.range(of: "/takes/"), Closer.able(String(take.path[..<r.lowerBound])) else { return false }
-        let said = String(take.path[..<r.upperBound])+".live/said", name = "\(Int(Date().timeIntervalSince1970*1000))"
+    /// The engine moves a note away when it hands it to an agent.
+    private func taken() {
+        let before = sent.count
+        sent.removeAll { !FileManager.default.fileExists(atPath: $0.file) }
+        guard sent.count < before else { return }
+        looks.sent = .here
+        DispatchQueue.main.asyncAfter(deadline: .now()+3) { [weak self] in
+            guard let self, self.looks.sent == .here else { return }
+            self.looks.sent = self.sent.isEmpty ? nil : .waits
+        }
+    }
+
+    /// Where the engine picks up what is said about a take: in the checkout it is from, or in the Ashen folder for a film that lies somewhere else.
+    private func place(for take: Take) -> String {
+        (take.path.range(of: "/takes/").map { String(take.path[..<$0.lowerBound]) } ?? Folder.last.map(Folder.main) ?? "")+"/takes/.live/said"
+    }
+
+    /// Leave a note there for an agent, with a picture of what the person saw.
+    private func tell(agent note: [String: Any], _ take: Take, _ name: String) -> String? {
         var note = note
         note["file"] = take.media
         note["pixel"] = [Int((mark!.spot.x*Double(take.width)).rounded()), Int((mark!.spot.y*Double(take.height)).rounded())]
-        try? FileManager.default.createDirectory(atPath: said, withIntermediateDirectories: true)
-        if let image = stage.snapshot(mark!.spot, mark!.at, take), let data = Pixels.jpeg(image), (try? data.write(to: URL(fileURLWithPath: said+"/\(name).jpg"))) != nil {
-            note["seen"] = said+"/\(name).jpg"          // the dot is where the person pointed
+        if let image = stage.snapshot(mark!.spot, mark!.drawn == nil ? mark!.at : nil, take), let data = Pixels.jpeg(image), (try? data.write(to: URL(fileURLWithPath: name+".jpg"))) != nil {
+            note["seen"] = name+".jpg"                  // the dot is where the person pointed
         }
-        guard let data = try? JSONSerialization.data(withJSONObject: note, options: [.withoutEscapingSlashes]) else { return false }
-        return (try? data.write(to: URL(fileURLWithPath: said+"/\(name).json"), options: .atomic)) != nil
+        guard let data = try? JSONSerialization.data(withJSONObject: note, options: [.withoutEscapingSlashes]),
+              (try? data.write(to: URL(fileURLWithPath: name+".json"), options: .atomic)) != nil else { return nil }
+        return name+".json"
     }
 
     static func copy(_ words: String) {
@@ -904,7 +962,7 @@ final class Room: NSView {
         case 126: leap(-1)
         case 125: leap(1)
         case 53:
-            if pointed != nil { unpoint() } else if beside != nil { compare() } else if stage.zoom > 1 { whole() } else { super.keyDown(with: event) }
+            if pointed != nil { leave() } else if beside != nil { compare() } else if stage.zoom > 1 { whole() } else { super.keyDown(with: event) }
         case 115: newest()
         default:
             switch event.charactersIgnoringModifiers {

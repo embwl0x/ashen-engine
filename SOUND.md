@@ -22,7 +22,9 @@ Use the returned `file`. Each run creates a fresh take. The `receipt` keeps the 
 
 ## Follow a character
 
-Use `--footsteps` on a JSON render or `"footsteps":true` in a render request. Ashen places a synthesized step at each landing in a continuous walk, run or [route](CHARACTERS.md#direct-a-route). Sculptures and figures that `walk`, `run` or `turn` with `do` are heard too. Left and right feet differ a little in pitch, turns are softer and pauses are silent. Use `--soundtrack ambient` to include music. With only footsteps, the rest of the track is silent.
+Try `./run.sh shot examples/last_step.py render --size draft --footsteps --impacts`. In Python, automatic sounds take the cast, routes, starting positions and camera from second zero. Keep them present then. Use `--cue` for events you animate yourself. Both paths take `--soundtrack`, `--cue` and `--mix`.
+
+Use `--footsteps` on a JSON or Python render or `"footsteps":true` in a render request. Ashen places a synthesized step at each landing in a continuous walk, run or [route](CHARACTERS.md#direct-a-route). Sculptures and figures that `walk`, `run` or `turn` with `do` are heard too. Left and right feet differ a little in pitch, turns are softer and pauses are silent. Use `--soundtrack ambient` to include music. A [world](STUDIO.md#world) adds wind and rain, with a lower patter near roofs, and gives steps a crunch on snow or a splash on wet ground. Use `--soundtrack off` for silence.
 
 Every step and every [impact](DYNAMICS.md#drop-a-prop) is heard from where the camera is at that moment, after cuts, groups and copies. A foot that lands on the left of the picture sounds from the left. In a shot of a whole person or closer, steps have their full level. In a wider shot they get quieter, down to a tenth, and never go silent. Copies that move in step land up to 50 ms apart, the same way each time.
 
@@ -36,7 +38,7 @@ The [rug crossing](examples/foley.request.json) places the first two steps on st
 ./run.sh agent render person --footsteps --fps 30 --mix '{"room":"studio","surfaces":[{"at":0,"material":"stone"},{"at":0.95,"material":"carpet"}]}' --dry-run
 ```
 
-Use `plain`, `stone`, `carpet`, `wood`, `gravel` or `water`. Start at zero and give up to 64 changes in increasing time order. To override the timeline on a particular cue, set `"material":"wood"` on that `footstep`. Inspect `footfall_counts` under `plan.sound` for the number of steps on each surface, including repeats.
+Use `plain`, `stone`, `carpet`, `wood`, `gravel`, `snow` or `water`. Start at zero and give up to 64 changes in increasing time order. To override the timeline on a particular cue, set `"material":"wood"` on that `footstep`. Inspect `footfall_counts` under `plan.sound` for the number of steps on each surface, including repeats.
 
 ### Dialogue and room sound
 

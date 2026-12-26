@@ -7,6 +7,7 @@ import numpy as np
 from ashen_core import Mesh, box, cylinder, ring
 
 SHAPES = ("key", "pool", "spray", "reeds", "dust", "smoke")
+RIGID = ("box","cylinder","sphere","ring","key","mug","carrier","bottle")
 G = 9.81
 
 
@@ -35,7 +36,7 @@ def check(data):
             spec = item["drop"]
             support = spec["support"]
             contact = objects.get(support,{})
-            if shape not in ("box","cylinder","sphere","ring","key","mug","carrier","bottle") or moves(name):
+            if shape not in RIGID or moves(name):
                 raise Problem(path+".drop","Use a rigid primitive without transform tracks")
             if support in laid or contact.get("shape")!="box" or "drop" in contact or moves(support) or any(contact.get("rotation",[])):
                 raise Problem(path+".drop.support","Choose a stationary box with no rotation or drop")
@@ -65,6 +66,12 @@ class Flight:
 
 class Drop:
     """Rigid translation against the top of a stationary box, with fixed orientation."""
+    broken = float("inf")
+
+    def fracture(self, at):
+        self.broken = at
+        self.hits = [h for h in self.hits if h["at"]<at]
+
     def __init__(self, item, mesh, support, path="drop", until=float("inf")):
         from .schema import Problem
         from .sculpt import rotate
@@ -137,6 +144,8 @@ class Drop:
                 (1-u)*self.slide.velocity,"slide" if t<self.settle else "rest")
 
     def report(self,t):
+        if t>=self.broken:
+            return dict(phase="broken",impacts=self.hits)
         p,v,phase = self.state(t)
         return dict(phase=phase,position_m=p.round(6).tolist(),velocity_m_s=v.round(6).tolist(),
                     mass_kg=self.mass,rest_s=round(self.settle,7),impacts=self.hits)
@@ -168,10 +177,18 @@ def apply_drops(drops,p,time):
         p["objects"][name]["position"] = drop.state(time)[0].tolist()
 
 
-def impact_cues(drops,seconds):
+def impact_cues(shot,seconds):
     from .schema import Problem
     from .sound import heard
-    contacts = []
+    contacts, hits, stage = [], [], shot
+    if hasattr(shot,"drops"):
+        drops,actions = shot.drops,shot.actions
+    else:
+        stage = shot.contacts()        # a Python shot says what falls as it is built
+        drops,actions = stage.drops,stage.scene.actions
+    if actions:
+        from .pieces import impacts
+        hits = impacts(shot,seconds,actions)
     for name,drop in drops.items():
         for hit in drop.hits:
             if hit["at"]>=seconds:
@@ -179,9 +196,11 @@ def impact_cues(drops,seconds):
             gain = min(1.8,sqrt(hit["impulse_ns"]))
             contacts.append((hit["at"],name,np.zeros(3),[dict(kind="tick",gain=gain,pitch=-5,duration=.14),
                                                          dict(kind="impact",gain=gain*.4,pitch=10,duration=.22)]))
-    if not contacts:
-        raise Problem("impacts","Include a dropped prop that lands before the cut")
-    return heard(drops.data,drops,seconds,contacts)
+    if contacts:
+        hits += heard(drops.data,drops,seconds,contacts,stage.flights)
+    if not hits:
+        raise Problem("impacts","Include a drop, break or build that lands before the cut")
+    return hits
 
 
 def key_mesh():

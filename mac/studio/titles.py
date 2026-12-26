@@ -4,7 +4,7 @@ from functools import lru_cache
 import unicodedata
 
 import numpy as np
-from scipy.ndimage import gaussian_filter
+import scipy
 
 FONT = "Helvetica Neue Bold"
 PLACES = {f"{y} {x}".strip(): (h, v) for y, v in (("top", .07), ("", .5), ("bottom", .93)) for x, h in (("left", .055), ("", .5), ("right", .945))}
@@ -24,7 +24,7 @@ def _cut(text, font, align, spacing, line, high):
 def _shade(text, font, align, spacing, line, high):
     a = _cut(text, font, align, spacing, line, high)[0]
     room = max(2, round(high*.5))
-    soft = gaussian_filter(np.pad(a, room), high*.14)
+    soft = scipy.ndimage.gaussian_filter(np.pad(a, room), high*.14)
     return np.minimum(1, soft*1.25), room
 
 

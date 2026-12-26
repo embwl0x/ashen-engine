@@ -1,0 +1,13 @@
+{
+  "version":"1","duration":2,
+  "camera":{"eye":[0.35,-2.8,1.27],"target":[0,0,1.04],"fov":35},
+  "light":{"direction":[-0.72,-0.55,0.34],"power":3.2,"ambient":0.45,"horizon":[0.19,0.26,0.32]},
+  "materials":{"ground":{"color":"#847568"}},
+  "objects":{"ground":{"shape":"box","scale":[40,40,0.1],"position":[0,0,-0.1],"material":"ground"},"pair":{"shape":"crowd","places":[[-0.43,0,0,24],[0.43,0,0,-17]],"who":[
+    {"like":13,"wear":"a long raincoat, too big, soaked"},
+    {"like":1,"color":"#435364","wear":["tee",{"color":"#8a3935","made":"wool","panels":[
+      {"around":["lowerarm_l","hand_l"],"length":25,"ease":2.4,"flare":2},
+      {"path":[[-15,-18,132],[15,-18,132]],"outline":[[0,0,30],[62,-6,36]],"pins":[0,0.5,1]}
+    ]}]}
+  ]}}
+}

@@ -10,10 +10,10 @@ import re
 
 import numpy as np
 from PIL import Image, ImageDraw
-from scipy.sparse.csgraph import connected_components
 
 from ashen_core import Mesh
 from .cloth import LIBRARY
+from .crew import once
 from .world import settle
 
 FONT = "Helvetica Neue Bold"
@@ -38,7 +38,6 @@ def plain(name):
     return re.sub(r"^(sfpro(display|text)|sanfrancisco)", "sfpro", re.sub(r"[\W_]+", "", name.lower()))
 
 
-@cache
 def fonts():
     """Every font on this Mac by the names it goes by, and the full names of each family."""
     rows = [r.split("\t") for r in _native().ashen_fonts().decode().splitlines()]
@@ -55,7 +54,7 @@ def fonts():
 @cache
 def face(name):
     """Open a font by the name a person would type. Returns its number, and its own size when capitals are 1 high."""
-    named, families = fonts()
+    named, families = once(fonts)
     want = plain(name)
     if want not in named:
         family = max((f for f in families if f and want.startswith(f)), key=len, default=None)
@@ -75,16 +74,17 @@ def lay(text, font, align, spacing, line):
         who, where = np.empty((most, 5), "i4"), np.empty((most, 6))
         n = _native().ashen_line(words.encode(), number, spacing, most, who.ctypes.data, where.ctypes.data, wide)
         where[:n] += np.tile([-wide.value*{"left": 0, "center": .5, "right": 1}[align], -row*line*em], 3)
-        letters, written = {}, words.encode("utf-16-le")
+        letters, written, chars = {}, words.encode("utf-16-le"), {}
         for (own, glyph, first, count, lost), at in zip(who[:n].tolist(), where[:n]):
             if lost:
                 missing.append(written[2*first:2*(first+count)].decode("utf-16-le"))
             if at[2] < at[4]:
+                chars[first] = written[2*first:2*(first+count)].decode("utf-16-le")
                 letters.setdefault(first, []).append((own, glyph, at))
         for first in sorted(letters):                                    # an accent belongs to its letter
             some = letters[first]
             box = np.array([at[2:] for *_, at in some])
-            out.append(([(own, glyph, at[0], at[1]) for own, glyph, at in some], np.r_[box[:, :2].min(0), box[:, 2:].max(0)]))
+            out.append(([(own, glyph, at[0], at[1]) for own, glyph, at in some], np.r_[box[:, :2].min(0), box[:, 2:].max(0)], chars[first]))
     if missing:
         raise ValueError(f"No font on this Mac draws {' '.join(dict.fromkeys(missing))} with an outline. Show it with a picture instead")
     return out
@@ -95,7 +95,7 @@ class Letters(Mesh):
 
     def __init__(self, positions, normals, corners):
         self.positions, self.normals, self.corners = positions, normals, corners
-        settle(self).corners.flags.writeable = False
+        settle(self)
 
 
 @lru_cache(maxsize=1024)
@@ -128,7 +128,7 @@ def checked(text, font, depth, bevel, align, spacing, line):
 def singles(text, font=FONT, depth=.12, bevel=.012, align="center", spacing=0, line=1.25):
     """Every letter as its own mesh around its own middle, and where that middle goes, for capitals one metre high."""
     text, font, depth, bevel, *rest = checked(text, font, depth, bevel, align, spacing, line)
-    return [(cast(glyphs, depth, bevel), middle) for glyphs, middle in (around(*one) for one in lay(text, font, *rest))]
+    return [(cast(glyphs, depth, bevel), middle, char) for g,b,char in lay(text, font, *rest) for glyphs,middle in [around(g,b)]]
 
 
 @lru_cache(maxsize=64)
@@ -136,18 +136,22 @@ def _solid(text, font, depth, bevel, *rest):
     letters = lay(text, font, *rest)
     if not letters:                                                      # nothing typed yet: a speck too small to see
         return Letters(np.eye(3, dtype="f4")*1e-6, np.tile(np.float32([0, -1, 0]), (3, 1)), np.arange(3, dtype="u4"))
-    boxes = np.array([box for _, box in letters])
+    boxes = np.array([box for _, box, _ in letters])
     touch = (boxes[:, None, :2] <= boxes[None, :, 2:]).all(-1)
+    from scipy.sparse.csgraph import connected_components
     count, whose = connected_components(touch & touch.T, directed=False)
-    P, N, C, start = [], [], [], 0
+    P, N, C, start, regions = [], [], [], 0, {}
     for k in range(count):                                               # letters that run into each other become one
         some = np.flatnonzero(whose == k)
+        regions[start] = (int(some[0]), "".join(letters[i][2] for i in some))
         box = np.r_[boxes[some, :2].min(0), boxes[some, 2:].max(0)]
         glyphs, middle = around([g for i in some for g in letters[i][0]], box)
         mesh = cast(glyphs, depth, bevel)
         P.append(mesh.positions+middle.astype("f4")), N.append(mesh.normals), C.append(mesh.corners+np.uint32(start))
         start += len(mesh.positions)
-    return Letters(np.concatenate(P), np.concatenate(N), np.concatenate(C))
+    out = Letters(np.concatenate(P), np.concatenate(N), np.concatenate(C))
+    out.regions = regions
+    return out
 
 
 def solid(text, font=FONT, depth=.12, bevel=.012, align="center", spacing=0, line=1.25):
