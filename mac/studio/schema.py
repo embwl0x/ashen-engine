@@ -345,6 +345,8 @@ FOLK = dict(wish={"type":"object","additionalProperties":either("Spreads or [lan
     pose={"anyOf":[POSE,several(record(dict(at=number(0,3600),pose=POSE,hold=CM,heading=CM),"at","pose"))],"description":"Joint turns or repeating keys with at and pose."},
     carry=several(GARMENT),wear={"anyOf":[*GARMENT["anyOf"],several(GARMENT)],"description":"One pattern or a list, inside first."})
 ROW = {"anyOf":[WORD,SEED,record(FOLK)],"description":"Name, street number or person fields."}
+PERSON["properties"]["head"] = either("A measured head. Try 45 or {like:45,wish:{jaw:2}}.",SEED,
+    record({k:FOLK[k] for k in ("like","seed","age","weight","male","skin","hair","face","wish","blend","spread","tolerance","shift")}))
 WHO = {"anyOf":[*ROW["anyOf"][:2],record(dict(**FOLK,mix=several(ROW))),several(ROW)],
        "description":"Try 45, a person sculpture, winter, a list, or {\"like\":45,\"face\":{\"jaw\":\"wide\"}}. See describe who 45 and describe winter."}
 CROWD = {

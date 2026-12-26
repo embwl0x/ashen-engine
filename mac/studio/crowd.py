@@ -429,7 +429,7 @@ class Crowd:
             if u>1e-6 or act:
                 b = poses[(int(j)+1)%len(poses)]
                 p,n = mesh.positions+u*(b.positions-mesh.positions),mesh.normals+u*(b.normals-mesh.normals)
-                if act: act(p,n,t,int(j)%len(poses),spin)
+                if act: act(p,n,t,int(j)%len(poses),spin,u)
                 mesh = Figure(p,n,mesh.surface,mesh.corners)
             group = pool.subset(pick)
             group.mesh = mesh

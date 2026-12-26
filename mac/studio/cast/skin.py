@@ -9,7 +9,7 @@ from scipy.ndimage import map_coordinates
 
 from .. import clay, human, sculpture, face as features
 from ..sculpt import Figure, norm, indices
-from ..head import face
+from ..head import face, fit_roots
 
 
 @cache
@@ -61,7 +61,7 @@ def comb(w,m,j,add):
     rings = np.unique(np.r_[np.arange(0,26,step),25])
     take = np.arange(len(p)).reshape(-1,26,2)[:,rings].ravel()
     p,n,s = p[take],n[take],s[take]
-    p = features.skull(p*100,m)*.01
+    p = fit_roots(p*100,m,len(rings))*.01
     p[:,2] = np.minimum(p[:,2],(human.EYES+trim)*.01)
     if hair.get("shaved"): p[:,2] += np.maximum(0,1.54-p[:,2])*hair["shaved"]
     # Preserve coverage as adjacent strands become one broad ribbon.

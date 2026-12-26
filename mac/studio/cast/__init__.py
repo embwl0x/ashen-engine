@@ -117,18 +117,27 @@ def awake(v,frames,w,back,child,start,play):
     x,y,z = v[:,:3].T
     head = np.flatnonzero((v[:,9]==2)|(v[:,10]==2))
     pull = np.where(v[head,9:10]==2,1,v[head,11:12])
+    # Sorting by material leaves the skin, corneas and strands in contiguous runs.
     target = back[start:]
+    cuts = np.r_[0,np.flatnonzero(np.diff(target)!=1)+1,len(target)]
+    runs = [(slice(a,b),slice(target[a],target[a]+b-a)) for a,b in zip(cuts,cuts[1:])]
     chest = np.flatnonzero((z>1.05)&(z<1.34)&(y<0)&(abs(x)<.16))
     rise = np.exp(-((z[chest]-1.19)/.08)**2)[:,None]
-    def act(p,n,t,j,turn):
+    def act(p,n,t,j,turn,u):
         R = frames[j]
         breath = .003*np.sin(1.93*t+seed)
         p[chest] += rise*R[1,:,1]*breath
         if play:
-            lead = 0 if turn is None else 9*turn[1,0]
+            after = frames[(j+1)%len(frames)][2,:,:3]
+            axis = R[2,:,:3]
+            lead = 38*(after[1,0]-axis[1,0])+(0 if turn is None else 9*turn[1,0])
+            spin = (axis+u*(after-axis)).T.astype("f4")
             d,dn = play(t,lead)
-            n[target[:len(dn)]] += dn@R[2,:,:3].T
-            p[target[:len(d)]] += d@R[2,:,:3].T*(.01*(1+.36*child))
+            for src,dst in runs:
+                if src.start>=len(d): break
+                a,b = d[src],dn[src]
+                p[dst.start:dst.start+len(a)] += a@spin*np.float32(.01*(1+.36*child))
+                if len(b): n[dst.start:dst.start+len(b)] += b@spin
         if turn is not None:
             axis = R[2]@[0,.008,1.51,1]
             p[head] += pull*((p[head]-axis)@(turn-np.eye(3)).T)
@@ -319,6 +328,6 @@ def loop(style,move):
         if actions:
             # The root moves within the mesh on a timed walk. Keep its mark for focus.
             poses[0].travel = (np.asarray(frames)[:,0]@[0,.008,.88,1])*[1,1,0]
-        if head<2 or "look" in w: poses[0].awake = awake(v,frames,person,back,child,*measure["_face"])
+        if measure["_face"][1] or "look" in w: poses[0].awake = awake(v,frames,person,back,child,*measure["_face"])
         return poses
     return level,period,step
