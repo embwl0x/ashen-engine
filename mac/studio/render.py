@@ -16,7 +16,6 @@ from time import perf_counter
 import numpy as np
 from PIL import Image
 from ashen_core import Renderer, save_png
-from ashen_core.renderer import lights_once
 from encode import stream
 from .audio import soundtrack
 from .crew import Work, flow
@@ -573,8 +572,10 @@ def planned(shot, action, args, size, wide, frames, fps, resolve_settings=resolv
     elif getattr(shot,"has_focus",False):
         options.setdefault("aperture",6)
     plan, settings = resolve_settings(options,action,size,*wide,frames,fps)
-    if resolve_settings is resolve and "samples" not in args and plan.get("subframes",1)>8 and plan["lighting"]=="raster" and lights_once(shot.source if isinstance(shot,Script) else None):
-        plan["samples"] = settings["samples"] = 4     # one picture, so nothing but these smooths an edge
+    if resolve_settings is resolve and "samples" not in args and plan.get("subframes",1)>1 and plan["lighting"]=="raster":
+        from ashen_core.renderer import lights_once   # Metal's alone
+        if lights_once(shot.source if isinstance(shot,Script) else None):
+            plan["samples"] = settings["samples"] = 4 # one picture, so nothing but these smooths an edge
     if "exposure" in args: plan["manual_exposure"] = True
     prepare(shot,plan)
     if getattr(shot, "soft", False) and "aperture" not in args and plan.get("subframes", 1) > 1:
