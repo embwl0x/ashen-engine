@@ -692,6 +692,7 @@ class Blocks:
         span = np.linalg.norm(p[wall,1]-p[wall,0],axis=1)
         finish[wall,:,4] = np.maximum(1,np.round(span/width))[:,None]*np.array([0,1,1,0])/1024
         kind = look[:,4].astype(int)%16
+        finish[(kind==ROAD)&(look[:,3]<0),:,4] = [-1,-1,1,1]  # Across a road that bends, from gutter to gutter.
         offsets = np.cumsum([len(q) for q in faces])
         for a,c in self.kept: finish[offsets[a]:offsets[c],:,5] *= -1
         finish[kind==GRASS,:,5] = -abs(finish[kind==GRASS,:,5])
@@ -1467,7 +1468,7 @@ def plots(b,s,lines,edits,ground,seed,size):
             q[:,2] += up
             return q
         def band(a,c,color,kind=ROOF):
-            b.faces.append((np.stack((a[:-1],a[1:],c[1:],c[:-1]),1),kind,color,b.dice))
+            b.faces.append((np.stack((a[:-1],a[1:],c[1:],c[:-1]),1),kind,color,-half if kind%16==ROAD else b.dice))
         level = .018 if canal else .098
         wear = (round(max(s.get("age",0),s.get("abandoned",0))*15)<<12)+(round(max(s.get("grown",0),s.get("abandoned",0))*15)<<20)
         pave = TRIM+128*2+wear

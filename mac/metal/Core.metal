@@ -2994,14 +2994,14 @@ inline void citySurface(CoreVaryings in, constant CoreView &view, float3 n, floa
     float2 road = (fract(q.xy/pitch+((code&64) ? 0.f : .5f))-.5f)*pitch;
     float2 grid = abs(road);
     if (part==0) {
-        float a = min(grid.x,grid.y), b = max(grid.x,grid.y);
-        float track = abs(fract(a/3.8f)-.5f)*3.8f;
+        float a = seed<0.f ? abs(seed*in.finish.y) : min(grid.x,grid.y), b = max(grid.x,grid.y);
+        float track = seed<0.f ? abs(a+.5f*seed) : abs(fract(a/3.8f)-.5f)*3.8f;
         float w = min(1.f,px*.42f)+.015f;
         float line = 1.f-smoothstep(.06f,.11f+w,min(abs(a-.16f),abs(a-7.57f)));
         float dash = (1.f-smoothstep(.05f,.11f+w,abs(a-3.8f)))*step(.59f,fract(b/7.f));
         float crosswalk = step(abs(b-10.45f),1.62f)*step(.43f,fract(a/.94f))*step(a,7.55f);
         float stop = step(abs(b-13.f),.17f)*step(a,7.64f);
-        float mark = max(max(stop,crosswalk),step(13.f,b)*max(line,dash)*.17f/max(.17f,w));
+        float mark = seed<0.f ? 0.f : max(max(stop,crosswalk),step(13.f,b)*max(line,dash)*.17f/max(.17f,w));
         float tracks = .78f+.22f*smoothstep(0.f,.39f,abs(track-.81f));
         if (ASHEN_SOLAR && !wet) {
             // Open aggregate traps light. Keep the white stripes and the grit on top.
@@ -3016,7 +3016,8 @@ inline void citySurface(CoreVaryings in, constant CoreView &view, float3 n, floa
             if (ASHEN_SOLAR && !ASHEN_TRACE) {
                 // Wheel ruts and gutter lows hold water after the crown has drained.
                 float rut = exp(-8.f*abs(track-.81f));
-                float damp = .39f*patch+.21f*grain+.29f*coreGrain(q*float3(.96f,.37f,1.f))+.18f*rut+.16f*smoothstep(6.4f,7.8f,a);
+                float gutter = seed<0.f ? abs(in.finish.y) : a/8.f;
+                float damp = .38f*patch+.19f*grain+.26f*coreGrain(q*float3(.96f,.37f,1.f))+.2f*rut+.22f*smoothstep(.78f,.98f,gutter);
                 rough = mix(.35f,.048f,smoothstep(.47f,.73f,damp));
                 coat.y = smoothstep(.35f,.56f,damp);
             }
@@ -3024,7 +3025,7 @@ inline void citySurface(CoreVaryings in, constant CoreView &view, float3 n, floa
         if (snow) base = mix(base,float3(.59f,.62f,.66f),smoothstep(.51f,.89f,.50f*patch+.18f*grain+.38f*smoothstep(.12f,.76f,abs(track-.81f))+.48f*step(7.45f,a)));
         float2 pool = float2(a-6.7f,b-pitch/3.f);
         float lamp = exp(-dot(pool,pool)*.027f);
-        aglow = night*wear*(warm*(.009f+.46f*lamp+.061f*exp(-.012f*b*b))+base*.23f)*(wet && ASHEN_TRACE ? .41f : 1.f);
+        aglow = night*wear*(warm*step(0.f,seed)*(.009f+.46f*lamp+.061f*exp(-.012f*b*b))+base*.23f)*(wet && ASHEN_TRACE ? .41f : 1.f);
         return;
     }
     base *= wear;
