@@ -150,6 +150,8 @@ class Renderer:
         # Studio shares one token only while geometry and materials are
         # frozen. Ordinary mutable scenes must be packed on every call.
         token = getattr(scene, "_static_token", None)
+        if any(getattr(item, "light", False) for item in scene.objects):
+            raise ValueError("light=True needs ./run.sh on a Mac or Linux. The CUDA backend draws solid things only")
         parts = _placements(scene.objects) if self._reuse_meshes and token is None else None
         if self._frozen is not None and self._frozen.shadows == shadows:
             if token is not None and self._frozen.token is token:

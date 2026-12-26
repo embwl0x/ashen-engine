@@ -39,6 +39,7 @@
 | A sign, a logo, a poster or a screen that plays a movie | [Solid letters in any font, and pictures on panels](STUDIO.md#letters-and-pictures) in Python or JSON | [Titles](examples/titles.py) · `./run.sh shot examples/titles.py board --quality film` |
 | Wind through a field, waves or anything that bends | [`MOVE` in Metal](STUDIO.md#custom-metal) in Python | [Meadow](examples/meadow.py) |
 | Beams of light through dust, fog or a dark night | [`aim` on a lamp and `air` on the light](STUDIO.md#lamps) | [The Lightkeeper](examples/lightkeeper) |
+| Glows, halos, beams, sparks and fire that stay smooth at any quality | [`light=True`](STUDIO.md#things-made-of-light) in Python | [Short shot](STUDIO.md#things-made-of-light) |
 | A room lit by lamps, or a hologram, ghost or other see-through figure | [`lamps`](STUDIO.md#lamps) in JSON, [`MATERIAL` in Metal](STUDIO.md#custom-metal) in Python | [Short shot](STUDIO.md#custom-metal) |
 | A multi-shot title sequence with a score | One Python timeline for geometry, lens, shaders and music | [Astra 6.3 guide](ASTRA.md) · [Source](examples/astra_tidal_engine.py) |
 | A custom rendering loop, PNG sequence or reusable mesh | [Core](MAC.md#core-and-custom-scenes) | [Constructors](Ashen%20Core/API.md#constructors-and-limits) |
