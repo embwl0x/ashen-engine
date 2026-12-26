@@ -659,6 +659,7 @@ class Stage:
         Ask the result for plan(), block("1,1"), corner("1,1","sw") or lane("north",-30)."""
         from .urban import city, drive, view, terrain, landing, row, TOWNS
         key = terrain(town,self.meshes,ground)
+        eye = self.view.eye
         ground = None
         if key is not None:
             if callable(key): ground = key
@@ -672,9 +673,11 @@ class Stage:
                     x,y = centre[:2,None]+extent*.69*np.array([np.sin(a),-np.cos(a)])
                     i = np.argmin(one.mesh.at(x,y)["height"])
                     self.camera((x[i],y[i],centre[2]+.36*extent),centre+[0,0,.05*extent],43,far=one.mesh.reach)
+                    # A shot may still put its camera on the street after asking the land for its height.
+                    eye = centre+[0,-extent*.42,2]
         if isinstance(town,dict) and "ground" in town: town = {k:v for k,v in town.items() if k!="ground"}
         pixels = getattr(self,"pixels",1080)
-        lens = view(getattr(self,"lenses",{}),name or len(self.meshes),np.subtract(self.view.eye,pos),self.view.fov,pixels)
+        lens = view(getattr(self,"lenses",{}),name or len(self.meshes),np.subtract(eye,pos),self.view.fov,pixels)
         change = {k:v for k,v in dict(people=people,wet=wet,snow=snow).items() if v is not None}
         if isinstance(town,dict) and "years" in town: change["years"] = town["years"]
         self.local.update(change)
@@ -810,6 +813,7 @@ class Script:
     def frame(self, time, raw=False, *, calls=None):
         stage = Stage(time, self.data["duration"], self.grip)
         stage.lenses = self.sites.setdefault("lenses",{})
+        stage.scene.streetlights = []
         stage.pixels = getattr(self,"piece_detail",None) or 1080
         if calls is not None:
             stage.meshes = calls
@@ -829,6 +833,9 @@ class Script:
                             eyes.extend(map(tuple,[*sample.flight[0]["via"],sample.flight[0]["to"]]))
                             break
                     self.sites["route"] = tuple(p for i,p in enumerate(eyes) if not i or p!=eyes[i-1])
+                if stage.scene.streetlights:
+                    from .urban import streetlights
+                    for host in stage.scene.streetlights: streetlights(stage.scene,host,stage.view.eye,stage.view.fov,stage.pixels)
                 if hasattr(stage.scene,"drivers"):
                     from .traffic import reserve
                     reserve(stage.scene)

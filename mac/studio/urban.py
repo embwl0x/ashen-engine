@@ -1259,21 +1259,35 @@ def refine(mesh,offset,turn,size):
     return land,top,faces
 
 
-def way_out(p,floor,water,length):
-    # Price a fan of short continuations, looking two bends ahead to miss a ravine.
-    direction = norm(p)
-    points = [p]
-    a = np.linspace(-.81,.81,15)
-    for _ in range(int(length/23)+1):
-        fan = np.column_stack((np.cos(a),np.sin(a)))@np.array([direction,direction[::-1]*[-1,1]])
-        here = points[-1]
-        z = floor(here[None])[0]
-        high,ahead = floor(here+np.vstack((fan*23,fan*58))).reshape(2,-1)
-        cost = abs(high-z)+.42*abs(ahead-z)+4*a*a+30*(high<water)+12*(ahead<water)-fan@norm(here)*4
-        direction = fan[cost.argmin()]
-        points.append(here+direction*23)
-    q = np.array(points)
-    for _ in range(3): q[1:-1] += .23*np.diff(q,n=2,axis=0)
+def way_out(p,floor,water,length,grade):
+    # A road can spend distance on the contour. Price the work between survey
+    # points too, so a short bridge can beat the long way round a gully.
+    from scipy.sparse import csr_matrix
+    from scipy.sparse.csgraph import dijkstra
+    step = max(12,length/112)
+    n = round(length/step)
+    y,x = np.mgrid[-(n//3):n//3+1,:n+1]
+    axis = norm(p)
+    xy = p+step*np.column_stack((x.ravel(),y.ravel()))@np.array([axis,axis[::-1]*[-1,1]])
+    z = floor(xy)
+    nodes = np.arange(len(z)).reshape(x.shape)
+    pairs = []
+    for i,j in ((1,0),(0,1),(1,1),(2,1),(1,2),(4,0),(4,4),(0,4)):
+        for grid in (nodes,nodes[::-1]) if i*j else (nodes,):
+            pairs.append([grid[:len(y)-j,:n+1-i].ravel(),grid[j:,i:].ravel()])
+    a,c = np.hstack(pairs)
+    run = np.linalg.norm(xy[a]-xy[c],axis=1)
+    rise = abs(z[c]-z[a])/run
+    earth = z[(a+c)//2]-.5*(z[a]+z[c])
+    earth[run<step*3] = 0
+    price = run*(1+18*rise**2+750*np.maximum(0,rise-grade)**2+9*(np.minimum(z[a],z[c])<water))
+    price += np.minimum(8*earth**2,run*np.where(earth>0,7,4))
+    start = nodes[len(y)//2,0]
+    cost,prev = dijkstra(csr_matrix((price,(a,c)),shape=(len(z),)*2),directed=False,indices=start,return_predecessors=True)
+    path = [nodes[np.argmin(cost[nodes[:,-1]]+abs(y[:,0])*step*.42),-1]]
+    while path[-1]!=start: path.append(prev[path[-1]])
+    q = xy[path[::-1]]
+    for _ in range(4): q[1:-1] += .22*np.diff(q,n=2,axis=0)
     return q.tolist()
 
 
@@ -1350,6 +1364,16 @@ def plots(b,s,lines,edits,ground,seed,size):
             plan = world[top,:2]
             first = vertex = np.arange(len(plan))
         else: plan,first,vertex = np.unique(world[top,:2],axis=0,return_index=True,return_inverse=True)
+    elif s.get("relief") or field_fn:
+        # Outside the town a single triangle may span a hill. Route on what
+        # was actually meshed, even where the underlying function dips away.
+        heights = floor(plan).reshape(len(span),-1)
+        def floor(q):
+            x,y = q[:,:2].T
+            i,j = np.clip(np.searchsorted(span,[x,y])-1,0,len(span)-2)
+            a,c = (x-span[i])/(span[i+1]-span[i]),(y-span[j])/(span[j+1]-span[j])
+            h,l,m,n = heights[j,i],heights[j,i+1],heights[j+1,i],heights[j+1,i+1]
+            return h+a*(l-h)+c*(m-h)+np.minimum(a,c)*(h+n-l-m)
     if growing: lines,widths,gates,rank = grow(size,s,seed,floor)
     if grid:
         cross = b.roads[len(b.roads)//2]
@@ -1358,6 +1382,8 @@ def plots(b,s,lines,edits,ground,seed,size):
         gates = {k:np.asarray(p[-1][:2] if np.any(p[-1][:2]) else p[0][:2]) for k,p in lines.items()}
     if gates: exits = cKDTree(list(gates.values()))
     approaches = set()
+    climb = s.get("grade",.14)
+    if climb<=0: raise ValueError("Give a positive grade, such as .08 for an eight percent climb")
     if (surveyed or not ground) and gates:
         lines = dict(lines)
         for k,p in gates.items():
@@ -1365,7 +1391,7 @@ def plots(b,s,lines,edits,ground,seed,size):
             label = str(k)+" road"
             if label in lines: continue
             run = max(1250,4*size)
-            lines[label] = (way_out(p,floor,s.get("water",-np.inf),run) if ground or field_fn or s.get("relief") or s.get("incline")
+            lines[label] = (way_out(p,floor,s.get("water",-np.inf),run,climb) if ground or field_fn or s.get("relief") or s.get("incline")
                             else [p,p+norm(p)*run])
             approaches.add(label)
 
@@ -1474,15 +1500,16 @@ def plots(b,s,lines,edits,ground,seed,size):
             path[:,2] = b.street_z(path[:,:2]) if b.street_z else 0
         if outside:
             if b.street_z: path[0,2] = b.street_z(path[0,:2])[0]
-            climb = .14*samples
-            # Beyond the cut, carry the road above both shoulders of the old survey.
-            if surveyed:
-                shoulder = np.maximum(*(floor(path[:,:2]+left*d) for d in (-half,half)))
-                bed = np.maximum(z,shoulder)
-                bed = np.maximum.accumulate((bed-climb)[::-1])[::-1]+climb
-                path[:,2] += np.clip((samples-18)/32,0,1)*np.clip(bed-path[:,2]+.06,0,2)
-            path[:,2] = np.minimum.accumulate(path[:,2]-climb)+climb
-            path[:,2] = np.maximum.accumulate(path[:,2]+climb)-climb
+            # Balance cuts against fills between the steepest feasible profiles.
+            limit = climb*samples
+            bed = path[:,2]
+            shoulder = np.maximum(*(floor(path[:,:2]+left*d) for d in (-half,half)))
+            bed += np.clip((samples-10)/30,0,1)*np.clip(shoulder-bed+.04,0,1.6)
+            low = np.minimum.accumulate(bed-limit)+limit
+            high = np.maximum.accumulate(bed+limit)-limit
+            low = np.minimum.accumulate((low+limit)[::-1])[::-1]-limit
+            high = np.maximum.accumulate((high-limit)[::-1])[::-1]+limit
+            bed[:] = np.clip((low+high)*.5,bed[0]-limit,bed[0]+limit)
             walk = 0
         others = [q for road,q in crossings.items() if road!=name]
         obstacles = np.vstack(others) if others else np.empty((0,2))
@@ -1501,7 +1528,7 @@ def plots(b,s,lines,edits,ground,seed,size):
         dist,idx = cKDTree(path[:,:2]).query(plan[patch],distance_upper_bound=half+walk+1)
         idx = np.minimum(idx,len(path)-1)
         touch = (dist<reach[idx]+.52) & (not grid or outside)
-        if outside: touch &= z[idx]<path[idx,2]+5.6
+        if outside: touch &= abs(raw[patch]-path[idx,2])<2.1
         local = patch[touch]
         level = minimum_filter1d(path[:,2],3)[idx[touch]]-(1.25 if canal else .08)
         grade[local] = np.minimum(grade[local],level)
@@ -1518,7 +1545,7 @@ def plots(b,s,lines,edits,ground,seed,size):
         pave = TRIM+128*2+wear
         road = s.get("paving","#205565" if canal else "#ae9c87")
         a,c = edge(-half,level),edge(half,level)
-        if not canal:
+        if not canal and not outside:
             # Replace a steep run with level treads, closing the vertical face of each.
             runs = np.diff(path[:,2])
             count = np.where(abs(runs)>.31*np.diff(samples),np.ceil(abs(runs)/.17),1).astype(int)
@@ -1558,24 +1585,29 @@ def plots(b,s,lines,edits,ground,seed,size):
                     b.tube(TRIM,IRON,line,3)
                 last,base = pt,h
             for sign in (-1,1):
-                rim = edge(sign*half,.097)
-                band(rim,edge(sign*half,-.47),"#897363",pave)
-                bank = edge(sign*(half+1.7),0)
-                bank[:,2] = floor(bank)-.3
-                bridge = path[:,2]-bank[:,2]>2.7
-                bank[bridge] = rim[bridge]-[0,0,.57]
-                band(edge(sign*half,-.38),bank,"#927e65",pave)
-                for k in np.searchsorted(samples,np.cumsum(r.uniform(13,27,round(size**.5)))):
-                    if k>=len(path) or r.random()>np.exp(-samples[k]/88): continue
-                    pt = path[k,:2]+left[k]*sign*(half+r.uniform(6,12))
+                rim = edge(sign*half,.098)
+                fill = np.clip(rim[:,2]-floor(rim),-2,2)
+                bank = edge(sign*(half+.8+abs(fill)*1.65),0)
+                bank[:,2] = np.clip(floor(bank)-.18,rim[:,2]-2.2,rim[:,2]+2)
+                bank[path[:,2]-z>2] = rim[path[:,2]-z>2]-[0,0,.48]
+                band(rim[::sign],bank[::sign],"#77703e",GRASS)
+                for k in np.searchsorted(samples,np.cumsum(r.uniform(16,43,round(size**.5)))):
+                    if k>=len(path) or r.random()>np.exp(-samples[k]/66): continue
+                    if abs(z[k]-path[k,2])>1.8: continue
+                    pt = path[k,:2]+left[k]*sign*(half+r.uniform(8,26))
                     pad = floor((pt+rect(9,9)))
                     if pad.min()<s.get("water",-np.inf) or np.ptp(pad)>4: continue
+                    yard = s.get("edge") or ["timber","barn","adobe"]
+                    style = s.get("back",yard[r.integers(len(yard))])
+                    if not style: continue
                     high = pad.mean()+.35
                     b.mark(f"{name}/{sign*k}")
                     b.box(pave,"#948777",*pt,9,9,pad.min()-.5,high)
-                    shed = design(s.get("back",dict(like="barn",storeys=[3.2],rise=1.65,cap=SLATE)),r)
-                    shed.update(width=r.uniform(4,7),depth=7)
-                    house(b,r,shed,pt,np.arctan2(*left[k,::-1])-np.pi/2,high)
+                    shed = design(style,r)
+                    shed.update(width=r.uniform(4,7),depth=6,storeys=[r.uniform(2.7,3.8)]*r.integers(1,3),
+                                rise=r.uniform(.8,2.5),cap=r.choice(s.get("caps",[SLATE,"#805445","#71655a"])),
+                                color=r.choice(s.get("colors",["#d5bba1","#b99576","#d8d1b7","#9c5740"])))
+                    house(b,r,shed,pt,np.arctan2(*left[k,::-1])-sign*np.pi/2+r.uniform(-.22,.22),high)
                     if s.get("trees"): b.trees.append((*(pt+[4,3]),high,r.random()*6,1,0))
             for q,h in zip(path[::5],z[::5]):
                 if q[2]-h>2: b.box(pave,"#928375",*q[:2],1.5,1.5,h-2,q[2])
@@ -1897,10 +1929,14 @@ def plots(b,s,lines,edits,ground,seed,size):
         weight = gaussian_filter(taken.reshape(l,l).astype(float),1.26)
         bed = raw+(gaussian_filter(change,1.26)/np.maximum(.31,weight)).ravel()
         bed = np.minimum(grade,bed).reshape(l,l)
+        # The last survey cells can be hundreds of metres wide. Never spread
+        # a one-metre cut by a whole cell into the next hill.
         limit = grade.reshape(l,l)
         for _ in range(3): limit = np.minimum(limit,minimum_filter(limit,3)+.88*(span[l//2+1]-span[l//2]))
         bed = np.minimum(bed,limit)
         bed = np.minimum(limit,np.where(weight>.04,gaussian_filter(bed,.9),bed))
+        outside = (abs(plan).max(1)>side-6).reshape(l,l)
+        bed = np.where(outside,np.where(taken,grade,raw).reshape(l,l),bed)
         if grid: bed = np.where(taken,grade,bed.ravel())
         land = np.column_stack((plan,bed.ravel())).reshape(l,l,3)
         surface = np.stack((land[:-1,:-1],land[:-1,1:],land[1:,1:],land[1:,:-1]),2)
@@ -2023,7 +2059,7 @@ def streets(size,height,seed,traffic,wet,snow,square,changes,settlement,ground,m
         for x,y,_,a in b.posts:
             for u in (-pitch/6,pitch/6):
                 q = [x,y]+np.array([u,pitch/2-6.69])@np.array([[np.cos(a),np.sin(a)],[-np.sin(a),np.cos(a)]])
-                fires.append((*q,6.3+(b.street_z(q)[0] if b.street_z else 0),34))
+                fires.append((*q,6.18+(b.street_z(q)[0] if b.street_z else 0),15))
     fires.extend((*p,6*look.emission) for _,_,_,look,p,_ in mesh.signs if look.emission>0)
     mesh.fires = np.asarray(fires)
     mesh.roads,mesh.pitch,mesh.centers = roads,pitch,centers
@@ -2190,6 +2226,22 @@ def wild(scene,host,t,name,years,daylight):
         scene.objects.append(part)
 
 
+def streetlights(scene,host,eye,fov,pixels=1080):
+    from .scene import glow
+    sun,fires = scene.sun,host.mesh.fires
+    dusk = 1-np.clip((sun.direction[2]-.02)/.18,0,1)*np.clip((sun.power-.18)/.94,0,1)
+    strength = dusk*getattr(scene,"world",{}).get("lights",1)
+    if strength<=0: return
+    # Once a bulb is smaller than a pixel the street already carries its pool.
+    lamps = scene.lamps = getattr(scene,"lamps",[])
+    points = fires[:,:3]@host.transform.T+host.position
+    distance = np.linalg.norm(points-eye,axis=1)
+    power = fires[:,3]*strength*np.clip(2-distance*(2*np.tan(np.radians(fov/2))/pixels)/.115,0,1)
+    for k in np.argsort(-power/(1+distance**2))[:max(0,64-len(lamps))]:
+        if power[k]<=0: break
+        lamps.append(glow(points[k],LIGHT,power[k],.34,aim=points[k]-host.transform[:,2],spread=152,air=0))
+
+
 def drive(scene,host,t,name,seed,eye,fov):
     mesh = host.mesh
     host.position = host.position+host.transform@mesh.origin
@@ -2203,19 +2255,8 @@ def drive(scene,host,t,name,seed,eye,fov):
     if mesh.wet and scene.reflection_z is None:
         scene.reflection_z = float(host.position[2])
     if daylight and mesh.fires.size and not lost:
-        from .scene import glow
-        sun = scene.sun
-        dusk = 1-np.clip((sun.direction[2]-.02)/.18,0,1)*np.clip((sun.power-.18)/.94,0,1)
-        strength = dusk*getattr(scene,"world",{}).get("lights",1)
-        if strength>0:
-            lamps = scene.lamps = getattr(scene,"lamps",[])
-            points = mesh.fires[:,:3]@host.transform.T+host.position
-            power = mesh.fires[:,3]*strength
-            # Spend the portable lamp buffer on sources that light the largest patch in frame.
-            distance = ((points-eye)**2).sum(1)/power
-            order = np.argsort(distance)
-            for k in order[:max(0,64-len(lamps))]:
-                lamps.append(glow(points[k],LIGHT,power[k],.26,air=.09))
+        if hasattr(scene,"streetlights"): scene.streetlights.append(host)
+        else: streetlights(scene,host,eye,fov)
     for label,group in mesh.street:
         part = copy(group)
         if daylight: part.traced = True
