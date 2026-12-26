@@ -3621,6 +3621,12 @@ inline float3 reliefNormal(float3 n, float3 x, float3 y, float2 h) {
     float3 g = (u*h.x+v*h.y)*sign(det)/max(abs(det),1e-16f);
     return normalize(n-g*rsqrt(1.f+dot(g,g)*.72f));
 }
+// Rough at every distance: four octaves that follow the width of a dot, each fading in before the last is gone.
+inline float ragged(float3 p, float span) {
+    float e = log2(.35f/max(span,1e-5f)), k = floor(e), part = e-k, sum = 0.f;
+    for (int i=0; i<5; ++i) sum += (i==0 ? part : i==4 ? 1.f-part : 1.f)*bed(p*exp2(k-float(i))+float(i)*7.3f,0.f);
+    return sum;
+}
 inline Matter outcrop(Matter m, float3 p, float span, float3 dye, float area, float radius, float up) {
     float soil = saturate(radius-1.f);
     float3 x = dfdx(p), y = dfdy(p);
@@ -3653,7 +3659,10 @@ inline Matter outcrop(Matter m, float3 p, float span, float3 dye, float area, fl
     }
     float hold = up+.17f*m.depth+.22f*band-.26f*seam+.17f*grit.x+.13f*fold+.16f*shelf;
     float snow = smoothstep(.43f,.72f,hold+.086f*(area-3.f))*smoothstep(2.52f,3.42f,area+.35f*band-.35f*seam);
-    float stain = .86f+.42f*fold+.35f*band+.27f*seam+.47f*grit.x;
+    // Snow lies or it does not. What was a haze between the two is how likely it is.
+    float torn = ragged(float3(strata.xy,strata.z*1.8f),span);
+    snow = smoothstep(.36f,.64f,snow+.62f*torn*smoothstep(0.f,.3f,snow));
+    float stain = .86f+.42f*fold+.35f*band+.27f*seam+.47f*grit.x+.3f*torn*(1.f-soil);
     float face = max(.14f,1.f+.51f*flakes+.76f*shelf-.65f*split);
     float turf = bed(p*7.f,span*7.f)+bed(p*39.f,span*39.f);
     float hay = bed(p*.067f,span*.067f)+bed(p*.016f,span*.016f);

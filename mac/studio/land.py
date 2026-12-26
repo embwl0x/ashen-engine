@@ -52,7 +52,9 @@ def lift(x,y,r,rng):
     z = .52+.4*rock(u*.74,v*.63)
     for k in range(7):
         slip = rock(u*1.38,v*.85)
-        z += (.46**k)*(.41-abs(slip))*(1 if not k else r["rough"]*1.3)
+        # A fold narrower than two cells of the survey would only comb the slopes it cannot show.
+        cell = np.maximum(*(np.hypot(np.gradient(u,axis=i),np.gradient(v,axis=i)) for i in (0,1)))
+        z += (.46**k)*(.41-abs(slip))*(1 if not k else r["rough"]*1.3)*np.clip(2-2*cell,0,1)
         u,v = 1.82*u+.71*v+.13*slip,1.82*v-.71*u
     return (.02+np.maximum(0,z)**1.24)*r["relief"],bend
 
