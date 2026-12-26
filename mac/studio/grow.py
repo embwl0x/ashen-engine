@@ -167,6 +167,7 @@ def grown(kind, seed, h, trunk, spread, branches, droop, leaf, length, color):
         reach = spread*run*out
         lift = rand(.71,1.12,(branches,1))*(.36 if palm else 1)
         path = root+t*reach[:,None]*(.42+.58*t)+up*t*(lift[:,None]-droop*run[:,None]*t)
+        if palm: path += up*(.31*t-.52*t*t)*run[:,None]
         if kind=="fern":
             path += up*(.45*t-.85*t*t)*run[:,None]
         if grass:
@@ -215,7 +216,7 @@ def grown(kind, seed, h, trunk, spread, branches, droop, leaf, length, color):
                 leaves(p,d*size,norm(np.cross(side[j],np.cross(d,tangent)))*size*(.14 if palm else .25),
                        green*rand(.42,1.18,(len(j),1)),4 if palm else 16)
     else:
-        low = {"oak":.22,"bush":.024,"fir":.07,"pine":.48,"coral":.11,"vine":.01}.get(kind,.26)
+        low = {"oak":.22,"bush":.024,"fir":.07,"pine":.48,"willow":.33,"coral":.11,"vine":.01}.get(kind,.26)
         z = np.linspace(low,.98,branches)[:,None]
         # A few long turns and a finer one, carried through the forks.
         phase = rand(0,6,3)
@@ -227,22 +228,27 @@ def grown(kind, seed, h, trunk, spread, branches, droop, leaf, length, color):
         roots = bole(z)
         if kind=="vine": roots = z*up+out*spread
         reach = (1-z)**(.87 if conifer else .48)*rand(.66,1.21,z.shape)
-        if kind=="pine": reach *= 1.74
+        if kind=="pine": reach = 1.2*np.sqrt(reach)
         if kind=="oak": reach = np.minimum(reach,.78)*(1-.18*np.exp(-((z-.29)/.12)**2))
         if kind=="birch": reach *= .8
         width = spread*reach*out
         lift = (1-z)*rand(.28,.8,z.shape)
         if kind=="oak": lift *= .69
         if kind=="birch": lift *= 1.18
-        if conifer: lift *= .12
+        if conifer: lift *= .49 if kind=="pine" else .12
         t = np.linspace(0,1,6 if conifer else 21)[None,:,None]
         bend = side*reach*rand(-.14,.14,z.shape)+up*(rand(-.31,.24,z.shape)*lift-droop*reach*.64)
+        if kind=="willow":
+            # Long arches carry short, nearly vertical sprays at their outer ends.
+            bend += up*(1-z)*droop*.89
+            lift += droop*reach*.21
         wave = normal(size=(branches,3))*(.009 if conifer else .027)*reach
         limbs = roots[:,None]+t*(width+up*(lift-droop*reach*.21))[:,None]+4*t*(1-t)*bend[:,None]
         limbs += np.sin(t*8)*wave[:,None]+np.sin(t*17)*np.roll(wave,1,0)[:,None]*.33
         # Lateral shoots leave both sides of each limb.
         j = np.repeat(np.arange(branches),7 if conifer else 14)
         u = rand(.09 if conifer else .34,1,(len(j),1))
+        if kind=="willow": u = .43+.57*u
         where = u*(limbs.shape[1]-1)
         k = where[:,0].astype(int)
         p = limbs[j,k]+(limbs[j,k+1]-limbs[j,k])*(where-k[:,None])
@@ -254,7 +260,11 @@ def grown(kind, seed, h, trunk, spread, branches, droop, leaf, length, color):
             step *= [.55,.55,.52]
             size *= .64
         if conifer: step = (.74*fan+.69*out[j]+up*rand(-.78,.24,u.shape))*size
+        if kind=="pine": step += up*size*.67
+        if kind=="willow": step *= [.82,.82,.64]
         tips = p+step
+        if kind=="willow":
+            fall = np.minimum(droop*rand(.22,1,u.shape),np.maximum(0,tips[:,2:]-.19))
         if leaf!="none":
             tubes(np.array([[-.025*up,roots[-1]]]),[trunk,.002],3)
             if conifer:
@@ -266,14 +276,17 @@ def grown(kind, seed, h, trunk, spread, branches, droop, leaf, length, color):
             else:
                 k = rng.permutation(len(j))
                 for group in (k[:48],k[48:]):
-                    leaves(tips[group]-up*size[group]*.7,up*size[group]*1.37,fan[group]*size[group]*.8,green*.77,18)
+                    if kind=="willow":
+                        leaves(tips[group],-up*fall[group],fan[group]*size[group]*.29,green*.77,14)
+                    else:
+                        leaves(tips[group]-up*size[group]*.7,up*size[group]*1.37,fan[group]*size[group]*.8,green*.77,18)
                     cut()
             if not conifer:
                 tubes(limbs[:,::5],trunk*(1-z)**.91*[.47,.32,.2,.12,.018],3)
             k = rng.permutation(len(j))
             cross = norm(np.cross(step[k],up)+.024*up)*size[k]
             leaves(p[k],1.24*step[k],cross*.52,green*rand(.45,1.08,u.shape),15 if conifer else 18)
-            if not conifer:
+            if not conifer and kind!="willow":
                 for sign in (-1,1):
                     leaves(tips[k],.67*step[k]+sign*.54*cross,cross*.47,green*rand(.51,1.12,u.shape),18)
             cut()
@@ -302,13 +315,15 @@ def grown(kind, seed, h, trunk, spread, branches, droop, leaf, length, color):
         tips = shoots[:,-1]
         tubes(shoots,size*(.13 if kind=="coral" else .047)*(1-.92*v[:,:,0]),3 if conifer else 5)
         if kind=="willow":
-            tips = tips-up*droop*rand(.32,1,u.shape)
+            tips = tips-up*fall
             tubes(np.stack((shoots[:,-1],tips),1),[.0016,.0004],3)
         if leaf!="none":
             i = np.repeat(np.arange(len(j)),3 if conifer or kind=="bush" else 5 if kind=="birch" else 8)
             delta = norm(normal(size=(len(i),3))+up*.19)*size[i]*rand(.18,.64,(len(i),1))
             start = tips[i]+(shoots[i,-2]-tips[i])*rand(0,1,(len(i),1))
-            if kind=="willow": start = tips[i]+(shoots[i,-1]-tips[i])*rand(0,1,(len(i),1))
+            if kind=="willow":
+                start = tips[i]+(shoots[i,-1]-tips[i])*rand(0,1,(len(i),1))
+                delta = .39*delta-up*size[i]*.28
             if kind=="oak": delta += size[i]*(.16*up+.12*out[j[i]])
             if conifer: delta *= [.84,.84,.54]
             tubes(np.stack((start,start+delta),1),size[i]*[.009,.001],3)
@@ -319,6 +334,10 @@ def grown(kind, seed, h, trunk, spread, branches, droop, leaf, length, color):
             a = norm(normal(size=center.shape)+norm(delta[k])*.91-up*droop)
             b = norm(np.cross(a,normal(size=a.shape)))
             scale = length*rand(1.62,3.03,(len(k),1))*(.53 if kind=="bush" else 1)
+            if kind=="fir": scale *= 1.53
+            if kind=="willow":
+                a = norm(a-1.6*up)
+                scale *= .73
             tint = green*rand(.43,1.24,(len(k),1))*(.52+center[:,2:]*.71)
             tint[:,0] *= rand(.65,1.36,len(k))
             tint[rand(0,1,len(k))<.025] *= [1.84,.54,.32]
@@ -617,9 +636,9 @@ def seen(scene, camera, aspect, height):
             if len(cuts)==5:
                 # Overlap the two trunks until the finer one has reached the crown.
                 far,middle,coarse,wood,full = cuts
-                if kind in ("fir","pine"): dots *= .56
-                elif not getattr(o,"covered",False): dots *= 3
-                elif kind=="bush": dots *= 1.53
+                if not getattr(o,"covered",False): dots *= 5
+                elif kind in ("fir","pine"): dots *= .56
+                elif kind in ("bush","willow"): dots *= 1.53
                 elif kind=="birch": dots *= 1.17
                 r[:,35] = 2*np.ceil(np.interp(dots,[24,102,215,365,690],[far,middle,coarse,wood,full])*.5)
                 r[:,29] = 2*np.floor(np.interp(dots,[293,420,670],[6,middle,coarse],left=0)*.5)
