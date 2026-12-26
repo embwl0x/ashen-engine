@@ -366,7 +366,7 @@ class Renderer:
         order = lambda step: np.argsort(np.argsort((rank*step) % 1))
         self._offsets = (np.column_stack((order(.754877666),order(.569840291)))+.5)/subframes-.5
         self._bloom, self._detail = bloom or 0, detail
-        film = subframes>1 or bloom is not None or detail>0
+        film = self._film = subframes>1 or bloom is not None or detail>0
         linear = film or self._trace or hdr or scale != "native" or exposure != 0
         flags = int(self._trace) | (2 if self._gi else 0) | (4 if linear else 0) | (8 if hdr else 0)
         flags |= (16 if film else 0) | (32 if subframes>1 else 0)
@@ -759,7 +759,7 @@ class Renderer:
         if not np.isfinite(lamps).all():
             raise ValueError("Use finite lamp settings")
         extra = len(lamps) if len(lamps)>64 else 0
-        if extra and not (getattr(scene,"daylight",0) and capabilities()["ray_tracing"] and self._subframes>1):
+        if extra and not (getattr(scene,"daylight",0) and self._film and capabilities()["ray_tracing"]):
             raise ValueError("For more than 64 lamps use s.light(time=21) and Film on a ray tracing Mac, or use emission")
 
         sky = getattr(scene,"atmosphere",())

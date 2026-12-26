@@ -1376,6 +1376,9 @@ void main() {
     // Exclude coplanar geometry without clipping a fixed strip above the
     // mirror. Allow for interpolation error at the local plane height.
     float plane = view.localEyeAndPlane.w;
+    // At a few kilometres both faces of a sheet of water can land at the same depth.
+    if (view.daylight.x>0. && mirrorMode>0. && vReflection>0. && vNormal.z<-.9 && coreLocalEye().z>plane && vCameraPoint.z<plane)
+        discard;
     if (mirrorMode < 0.0 && (vCameraPoint.z <= plane + 1e-6 * abs(plane) || pool))
         discard;
     vec3 n = normalize(vNormal);

@@ -179,11 +179,12 @@ class Stage:
             raise ValueError("Aim a lamp at a point (x, y, z) and open it from 1 to 175 degrees")
         if not 0 <= air <= 100:
             raise ValueError("Use air from 0 to 100 for a lamp")
-        lamps = getattr(self.scene, "lamps", [])
-        self.scene.lamps = lamps+[glow(ends[0], color, power, radius, ends[1], aim, spread, air)]
+        if not hasattr(self.scene,"lamps"): self.scene.lamps = []
+        lamps = self.scene.lamps
+        lamps.append(glow(ends[0], color, power, radius, ends[1], aim, spread, air))
         if show:
             mesh, look, at, turn = bulb(ends[0], color, power, radius, ends[1])
-            one = self.add(mesh, color, at, name=f"lamp{len(lamps)}", emission=look.emission, shadow=False, traced=False)
+            one = self.add(mesh, color, at, name=f"lamp{len(lamps)-1}", emission=look.emission, shadow=False, traced=False)
             one.transform = turn
 
     def _pieces(self, name, start, build, breaks):

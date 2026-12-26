@@ -114,6 +114,22 @@ struct Mesh {
     const Worn *worn = nullptr;
     Buffer spots, wear;        // where every vertex is on the pictures it wears, and how the figure has turned since
     const Mesh &shared() const { return rest ? *rest : *this; }
+    // Distant plants draw the first few faces. Give their rays the same indices,
+    // rounding up so all the trees on a hillside share a handful of builds.
+    std::unordered_map<NSUInteger,std::unique_ptr<Mesh>> prefixes;
+    Mesh *prefix(NSUInteger faces) {
+        NSUInteger n = 3;
+        while (n<corners && n<3*faces) n *= 2;
+        if (n>=corners) return this;
+        auto &part = prefixes[n];
+        if (!part) {
+            part = std::make_unique<Mesh>();
+            part->memory.data = memory.data;
+            part->cornerOffset = cornerOffset;
+            part->corners = n;
+        }
+        return part.get();
+    }
     float surface() {
         if (rest) return rest->surface();
         if (area >= 0) return area;
@@ -889,11 +905,13 @@ struct CoreRenderer {
             e.options = MTLAccelerationStructureInstanceOptionOpaque;
             if (absent(i)) continue;                   // it keeps its place in the order, and with a mask of 0 no ray meets it
             e.mask = 0xFF;
-            const auto [at, added] = known.try_emplace(order[i], uint32_t(met.size()));
+            Mesh *mesh = order[i];
+            if (daylight && pose[i].finish[2]==-22.f) mesh = mesh->prefix(pose[i].data[3]);
+            const auto [at, added] = known.try_emplace(mesh, uint32_t(met.size()));
             e.accelerationStructureIndex = at->second;
             if (!added) continue;
-            met.push_back(order[i]);
-            if (!order[i]->tree) fresh.push_back(order[i]);
+            met.push_back(mesh);
+            if (!mesh->tree) fresh.push_back(mesh);
         }
         growTrees(cmd, fresh);
         for (Mesh *mesh : met) [trees addObject:mesh->tree];
@@ -967,6 +985,7 @@ struct CoreRenderer {
             std::memcpy(key, name, sizeof(key));
             now.insert(now.end(), key, key + 2);
             now.insert(now.end(), pose[i].place, pose[i].place + 12);
+            if (daylight && pose[i].finish[2]==-22.f) now.push_back(std::ceil(std::log2(std::max(1.f,pose[i].data[3]))));
         }
         const bool same = world.tree && worldCount == count && now.size() == traced.size() &&
                           !std::memcmp(now.data(), traced.data(), now.size()*sizeof(float));
