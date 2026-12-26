@@ -7,7 +7,9 @@ from ashen_core import Mesh, box, cylinder, ring
 def settle(mesh):
     """Mark a shared mesh read-only. The renderer then trusts its GPU copy."""
     if isinstance(mesh, Mesh):
-        mesh.positions.flags.writeable = mesh.normals.flags.writeable = False
+        for name in ("positions", "normals", "surface", "corners"):
+            if (array := getattr(mesh, name, None)) is not None:
+                array.flags.writeable = False
     return mesh
 
 
@@ -93,13 +95,20 @@ def vessel(wide):
     obj = Sculpt()
     obj.patch(xyz(radius[:,None]*np.cos(a),radius[:,None]*np.sin(a),z[:,None]),
               [1,1,1],0,loop=True)
+    caps, normals = [], []
     for side in ((1,-1) if wide else (1,)):
         x,y,z = profile([(r-.005,0,.016),(grasp-.019,0,.016),(grasp-.005,0,.021),
                          (grasp,0,.034),(grasp,0,.126),(grasp-.005,0,.139),
                          (grasp-.019,0,.144),(r-.005,0,.144)],6)
         obj.tube(xyz(side*x,y,z),np.full(len(x),.009),[1,1,1],0,24,(0,1,0))
+        # Even inside the wall a ray through glass can find the open end. Both ends face the cup.
+        rings = obj.parts[-1][0].reshape(len(x),-1,3)
+        for rim in (rings[0,::-1], rings[-1]):
+            centre = np.broadcast_to(rim[:-1].mean(0),rim[:-1].shape)
+            caps.append(np.stack((centre,rim[:-1],rim[1:]),1).reshape(-1,3))
+            normals.append(np.tile((-side,0,0),(len(caps[-1]),1)))
     p,n,_ = obj.arrays()
-    return Mesh(p,n)
+    return Mesh(np.vstack([p,*caps]),np.vstack([n,*normals]))
 
 
 def geometry(item):

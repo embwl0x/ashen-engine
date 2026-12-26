@@ -95,7 +95,7 @@ class Letters(Mesh):
 
     def __init__(self, positions, normals, corners):
         self.positions, self.normals, self.corners = positions, normals, corners
-        settle(self).corners.flags.writeable = False
+        settle(self)
 
 
 @lru_cache(maxsize=1024)
