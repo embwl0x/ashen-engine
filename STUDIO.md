@@ -225,7 +225,7 @@ Compute motion from time so a single preview matches the same instant in a film.
 | `build(s,t)` | Build one frame at time t in seconds. `s.u` goes from 0 at the start of the shot to 1 at its end, and `s.duration` is its length in seconds. Use `s.scene` for Core access and `s.view` for the current camera. |
 | `s.camera(eye,target,fov,near=.08,far=250,*,focus=None,roll=0)`, `s.orbit(radius,azimuth,elevation,target,fov)` | Metres, Z up, angles in degrees, vertical FOV. The default camera looks at the origin. `roll` leans it to the right, as an aircraft does in a right turn. `focus` keeps something sharp while the rest falls soft: metres, a point, what `s.add` or `s.person` returned, or a name such as `"hero"` or `"hero.left_hand"`. `False` keeps everything sharp. A scene larger than 250 metres is seen to its end without a setting. A `far` of your own cuts it off there. |
 | `s.light(direction,power,color,ambient,fog,horizon,zenith,clouds,stars,wind,area_position,area_radius,air,softness)` | Direction points toward the sun. Linear sun color, sky RGB, clouds and stars from 0 to 1. The disk in the sky takes the color of the light, so a pale blue light with a power under 1 is a moon. `air` is dust that shows [beams of light](#lamps). `softness` is how wide the sun is in degrees, .27 like the real one. `wind` moves [particles and reeds](DYNAMICS.md#share-a-breeze), and an `area_radius` above 0 replaces the sun with a [round lamp](OPTICS.md) at `area_position`. Use keyword arguments to change individual settings. |
-| `s.add(shape,color,pos,scale,rot,*,name=None,roughness=.55,...)` | Supply a Core Mesh or a shape name. Color is hex. Scale is scalar or XYZ. Rotate about X then Y then Z. Returns the Core instance. |
+| `s.add(shape,color,pos,scale,rot,*,name=None,roughness=.55,...)` | Supply a Core Mesh or a shape name. Give a hex color or use [`made`](#what-things-are-made-of). Scale is scalar or XYZ. Rotate about X then Y then Z. Returns the Core instance. |
 | `s.person(motion="walk", name="hero")` | Add a procedural adult character. [Character controls and movement](CHARACTERS.md) |
 | `s.bring(figure,pos,do="wave",*,heading=0,scale=1)` | Add a figure [brought in from a picture](PICTURES.md) by its name. Takes the same `do`, `pose`, `life` and `lit` as a JSON scene, with `heading` in degrees. |
 | `s.model(model,pos,clip="Walk",*,heading=0,scale=1)` | Add a [model](MODELS.md) by its name, or by the path of its `.glb`, `.gltf`, `.fbx`, `.obj`, `.stl` or `.ply` file. Takes `clip`, `shapes`, `pose`, `heading` and `scale`. N positions make a crowd. Returns its parts by name, each with the places of its `joints`. |
@@ -245,6 +245,20 @@ Compute motion from time so a single preview matches the same instant in a film.
 | `score(t)` | Optional NumPy function receiving a vector of absolute sample times at 48 kHz in blocks of up to one second. Return mono or N×2 stereo in −1 to 1. The movie gets it as AAC and its picture stays untouched. |
 
 Shapes include `sphere` and `ring` of radius 1, a unit `box` and `cylinder` that stand on their position, a two-metre `terrain` or `city` tile, where `terrain` is a valley that rises toward x = −1 and x = 1 and ends in steep sides, and ballistic `sparks`. Set `tube` on rings, `count` on cities or sparks, and `seed` on procedural shapes. What stands after `*` in the table goes by its name, as in `roll=15`. Material options include `metallic`, `roughness`, `grain`, `reflection`, `emission`, `transmission`, `thickness`, `brush` and `shadow`. Pass `traced=False` to keep an object out of reflections, bounced light and traced shadows. Traced geometry that stands still is prepared once, so leaving out small moving parts saves time on every frame. Give subjects a `name` for inspection and a numeric `tag` to distinguish surfaces in Metal.
+
+### What things are made of
+
+Put `{"made":"rock","top":"snow"}` in materials or write `s.add(mesh, made="rock", top="snow")`. Color tints it. The grain runs through the solid in metres and turns with it. Try `s.text("NORTH", made="paint", wear=.7)`. Wear goes from 0 to 1 and gathers on bends and near Z = 0. Any of these can lie on top, on faces that point up.
+
+`rock` (cliff), `stone` (dressed), `earth`, `sand`, `grass`, `moss`, `snow`, `ice`, `bark`, `wood`, `leaf`, `brick`, `concrete`, `plaster`, `rust`, `paint` (painted metal), `cloth`, `leather`, `skin`, `scales`, `lava`.
+
+Or invent one as in [The amber fault](examples/fault.py). Give two to four hex colors. The first two mix, the third picks out veins and the last lights the cracks. Larger scale spreads them apart. Run `./run.sh agent describe made` for ranges.
+
+```python
+s.floor(made=dict(colors=["#07192a","#126780","#45bcba","#ff711f"], scale=2, veins=.4, cracks=.8, glow=6))
+```
+
+Bumps change the light and leave the outline alone. Traced reflections and bounces see the underlying Core material. An invented palette uses the four numbers of `s.swarm`'s `data`. Named materials leave them free.
 
 ### City
 
@@ -430,7 +444,7 @@ Use `./run.sh agent frame start --subject orb --fill .75` for a static camera fi
 
 ### Scene format
 
-- Use the string `"1"` for `version`. Include `duration` in seconds, a camera with `eye` and `target`, named materials and named objects. Coordinates use metres with Z up. Angles are degrees. A material needs a hex color. Each object names a shape and a material.
+- Use the string `"1"` for `version`. Include `duration` in seconds, a camera with `eye` and `target`, named materials and named objects. Coordinates use metres with Z up. Angles are degrees. Give each material a hex `color`, [`made`](#what-things-are-made-of) or both. Each object names a shape and a material.
 - Use `wide`, `portrait` or `square` for `aspect`. Use XYZ arrays for position, rotation and scale. Set a seed on procedural shapes to repeat a result.
 - Tracks use dotted property names such as `objects.orb.position` and ordered pairs of seconds and values. Set `"ease":"smooth"` for easing. Linear interpolation is the default. Values hold outside the key range. A track overrides the static field.
 - For exact field names and ranges, request `schema`. Run `validate` for timeline and material checks. The data interface allows 1 MiB, 128 named objects, 750,000 triangles and up to 60 seconds per film. A row of copies counts once toward both limits. A copy with its own `except` or track counts as one more object.
