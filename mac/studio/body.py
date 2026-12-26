@@ -447,7 +447,9 @@ def skeleton(b,u,walk,turn,grip,aim,rows,ground,track,adjust=None):
     lap = {}
     for suffix,s,hip,knee,heel,foot,bend,d,a,c,_ in legs:
         d[2] -= dz
-        upper = hinge(np.zeros(3),d,[s*(.13+get("drop")),-1,0],a,c)
+        pole = [s*(.13+get("drop")),-1,0]
+        if any("knee"+suffix in r for _,r in rows): pole = get("knee"+suffix,pole)
+        upper = hinge(np.zeros(3),d,pole,a,c)
         lap[suffix] = j["pelvis"]+shift+R["pelvis"]@(hip-j["pelvis"])+get("lap")*upper+[0,0,.078*scale]
         thigh = frame(upper,[1,0,0])@frame(knee-hip,[1,0,0]).T
         calf = frame(d-upper,[1,0,0])@frame(heel-knee,[1,0,0]).T

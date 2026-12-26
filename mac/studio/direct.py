@@ -399,7 +399,8 @@ class Stage:
 
     def measured(self,goal=None,physique="athlete",*,color="#355064",skin="#b67953",pos=(0,0,0),heading=0,name=None,ground=None):
         """A measured body in a smooth suit. Try wave, folded or a row like dict(hand_l=[.35,-.4,1.3]).
-        Give a list of rows with at in seconds. See describe goal and describe body. Ground takes x,y in local metres."""
+        Give a list of rows with at in seconds. Point a bent knee with knee_l=[1,-1,0].
+        See describe goal and describe body. Ground takes x,y in local metres."""
         import json
         from .body import fitted
         p = fitted(json.dumps(physique)).pose(self.t,do=goal,ground=ground)

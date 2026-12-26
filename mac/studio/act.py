@@ -157,17 +157,20 @@ def player(row):
 def climb(levels,place,facing,h):
     # Keep three points planted while the next foot or hand goes up.
     feet = [place+facing@[s*.052*h,0,0] for _,s in SIDE]
-    hands = [min(levels,key=lambda r:abs(r[2]-place[2]-.79*h))+facing@[s*.11*h,.05*h,0] for _,s in SIDE]
+    def grip(z,s):
+        return min(levels,key=lambda r:abs(r[2]-z-.82*h))+facing@[s*.11*h,.053*h,.021*h]
+    hands = [grip(place[2],s) for _,s in SIDE]
     beats = [dict(at=0)]
     steps = [r for r in levels if r[2]<=levels[-1][2]-.72*h] or levels[:1]
     for i,rung in enumerate([*steps,steps[-1]]):
         a = i%2
-        hands[1-a] = min(levels,key=lambda r:abs(r[2]-rung[2]-.82*h))+facing@[(2*a-1)*.11*h,.05*h,0]
-        foot = rung+facing@[(1-2*a)*.052*h,.078*h,0]
+        hands[1-a] = grip(rung[2],2*a-1)
+        foot = rung+facing@[(1-2*a)*.052*h,.09*h,0]
         for spot in (feet[a],(feet[a]+foot)*.5+facing@[0,.06*h,.06*h],foot):
             feet[a] = spot
-            beats.append(dict(at=.23*len(beats),foot_l=feet[0],foot_r=feet[1],to=np.mean(feet,0)+facing@[0,.075*h,-.07*h],
-                              hand_l=hands[0],hand_r=hands[1],grip_l="handle",grip_r="handle",lean=-8))
+            beats.append(dict(at=.23*len(beats),foot_l=feet[0],foot_r=feet[1],to=np.mean(feet,0)+facing@[0,.127*h,-.07*h],
+                              knee_l=[1.4,-1,0],knee_r=[-1.4,-1,0],hand_l=hands[0],hand_r=hands[1],lean=6,
+                              fingers_l=[0,-1,.15],fingers_r=[0,-1,.15],edge_l=[-1,0,0],edge_r=[1,0,0],grip_l="handle",grip_r="handle"))
     beats.append(dict(at=beats[-1]["at"]+.33,to=np.mean(feet,0)))
     return beats
 

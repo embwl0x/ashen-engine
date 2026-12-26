@@ -279,7 +279,7 @@ HOLD = record(dict(center=XYZ,half=XYZ,radius={"type":"number","minimum":0}),"ce
 GOAL = record(dict(like=WORD,route=series(PERSON["properties"]["route"]["items"],1),period={"type":"number","exclusiveMinimum":0},
                    lap=UNIT,run=UNIT,tired=UNIT,limp=UNIT,seat=XYZ,to=XYZ,gaze=XYZ,
                    **dict.fromkeys("at travel turn heading lean drop sway beat wave".split(),{"type":"number"}),
-                   **{f+"_"+s:XYZ for f in "hand reach foot elbow fingers edge".split() for s in "lr"},
+                   **{f+"_"+s:XYZ for f in "hand reach foot elbow knee fingers edge".split() for s in "lr"},
                    **{"hold_"+s:HOLD for s in "lr"},
                    **{"grip_"+s:either("Name or five curls from thumb to little finger",WORD,array(UNIT,5,5)) for s in "lr"}))
 BEATS = series({**GOAL,"required":["at"]},1)
