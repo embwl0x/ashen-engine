@@ -179,7 +179,7 @@ SIZES = {
     "ring": ("Horizontal torus in XY, radius 1 m to the tube centre. Rotate 90 about X to stand it up.", 3, 2, 0),
     "box": ("1 m cube, position at base centre. Scale is width X, depth Y, height Z.", 2.6, 1.3, .5),
     "cylinder": ("Upright drum, diameter and height 1 m, position at base centre.", 2.4, 1.3, .5),
-    "terrain": ("2 m square centred on XY zero. Valley along Y at Z=0, ridges rise toward X=±1. Scale Z for relief.", 2.3, .86, .22),
+    "terrain": ("2 m square, valley along Y at Z=0. Ridges rise toward X=±1. Look along +Y from inside the tile. Start with Z scale below half the X scale for an open sky.", 13, .62, 2.65),
     "city": ("Towers on a 2 m square grid centred on XY zero. Bases at Z=0, tallest near the middle, up to 1.1 m.", 3.2, 1.4, .32),
     "sparks": ("Looping 1 s fountain from position toward +Z, about .5 m high. Give it emission.", 1.4, .38, .25),
     "mug": ("Hollow cup, base at position, .16 m high, radius .048 m, handle at +X.", .35, .18, .08),
@@ -222,11 +222,17 @@ def recipe(name):
             out["example"] = f's.add("{kind}", "#456680")'
     eye, target = (round(.23*back,3), -back, high), (0, 0, aim)
     if kind == "place": target = (0, 8, aim)
+    if kind == "terrain": eye, target = (0,-back,high), (0,14,aim)
     material = dict(color="#456680",roughness=.55)
     item = dict(shape=kind, material="finish")
     scene = dict(version="1", duration=2, camera=dict(eye=eye, target=target, fov=38),
                  materials=dict(finish=material), objects=dict(subject=item))
     line, extra = out["example"], ""
+    if kind == "terrain":
+        item.update(position=[0,6,-.8],scale=[24,30,9],seed=14)
+        material.update(color="#274249")
+        line = 's.add("terrain", "#274249", (0,6,-.8), (24,30,9), seed=14)'
+        extra = EXAMPLES["water"]
     if kind == "ring": material.update(color="#d8a24a", metallic=.9)
     if kind == "person": material.update(color="#286776")
     if kind == "text": material.update(color="#ffd9a0", metallic=1, roughness=.25)
@@ -262,10 +268,11 @@ def recipe(name):
     camera = "" if name in ("camera","orbit") else f"s.camera({eye}, {target}, {scene['camera']['fov']})"
     light = "" if name=="light" else "s.light()"
     grounded = kind in ("mug","carrier","bottle","key","box","cylinder","person","sculpture","figure","city","reeds","text")
-    if grounded or name in ("floor","water"):
-        scene["objects"]["base"] = dict(shape="box",material="base",position=[0,0,-.05],scale=[120,120,.05],casts_shadow=name!="water")
+    wet = name=="water" or kind=="terrain"
+    if grounded or name=="floor" or wet:
+        scene["objects"]["base"] = dict(shape="box",material="base",position=[0,0,-.05],scale=[120,120,.05],casts_shadow=not wet)
         scene["materials"]["base"] = dict(color="#384453" if grounded else "#8a8f96",roughness=.55)
-        if name=="water":
+        if wet:
             scene["materials"]["base"] = dict(color="#072439",reflection=1,roughness=.55)
             scene["light"] = dict(reflection_z=0)
         if grounded: light = 's.floor("#384453")'
@@ -331,8 +338,8 @@ def short(text, most):
 def library():
     """All there is to know, as (kind, name, words, answer)."""
     from .agent import ACTIONS, SECTIONS, inputs
-    out = []
     from .schema import SHAPES
+    out = []
     for name in SHAPES:
         q = recipe(name)
         out.append(("shape", name, f"{name} {name} {name} {q['about']}", {"about":q["about"], "example":q["example"], "more":"./run.sh agent describe object "+name}))
@@ -441,4 +448,6 @@ def missing(name):
     near = nearest(name)
     if not near:
         near = next((q["name"][2:] for q in ask(name.replace("_", " "), 6)["answers"] if q["name"].startswith("s.") and q["name"][2:] in methods()), "add")
-    return f"s has no {name}. Try {recipe(near)['example']}"
+    line = {"run": 's.person(motion="run")', "walk": 's.person(motion="walk")',
+            "wind": 's.light(wind=(2,0))', "fog": 's.light(fog=.03)'}.get(name) or recipe(near)["example"]
+    return f"s has no {name}. Try {line}"

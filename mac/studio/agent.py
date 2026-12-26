@@ -48,6 +48,9 @@ TIME = {"at": number(0, 3600)}
 TIMES = {"at": {"anyOf":[number(0, 3600), array(number(0, 3600), 1, 12)],
                 "description":"A second, or a list of up to 12, such as [0.5, 2, 3.25], for a still of each and one labelled sheet of all of them. On the command line 0.5,2,3.25."}}
 QUALITY = {"size": SIZE, **OPTIONS}
+SOUND_FLAGS = {"cue": {"example":"--cue .3:whoosh", "about":"Repeat SECONDS:EFFECT[:GAIN]. List effects with agent capabilities."},
+               "mix": {"example":"--mix @examples/dialogue.mix.json", "about":"Sound settings as JSON or @FILE. Direct flags win. See SOUND.md."},
+               "clip": {"example":"--clip 0:voice.wav", "about":"Repeat SECONDS:LOCAL_AUDIO_FILE to mix recordings."}}
 FPS = {"fps": {"type":"integer", "enum":list(STUDIO_FPS), "default":60,
                "description":"Output frames per second. Sets shutter timing on boards and previews. 120 samples motion twice as often as 60 at the same duration."}}
 ACTIONS = {
@@ -65,9 +68,9 @@ ACTIONS = {
     "board": ("Render a six-frame contact sheet in time order. found says what a viewer would notice over the whole shot. Default draft.", {**FPS, **QUALITY}),
     "render": ("Export a movie. Add soundtrack=auto for music and cut detection. Defaults to silent full HD 60.",
                {**QUALITY, **FPS, **sound.OPTIONS, "codec": choice(*CODECS),
-                "impacts":{"type":"boolean","description":"Score landings and bounces of dropped props."},
+                "impacts":{"type":"boolean","description":'Score landings and bounces of dropped props. In Python use s.floor() then s.add("key", pos=(0,0,1), drop={"support":"floor"}).'},
                 "reuse":{"type":"boolean","default":True,"description":"Reuse static geometry and shadows across camera samples."},
-                "footsteps":{"type":"boolean","description":"Add sound at each character's foot contacts. Optional with music."}}),
+                "footsteps":{"type":"boolean","description":'Hear the steps of people, figures and sculptures. In Python start with s.person(motion="walk").'}}),
     "bring": ("Bring in a 3D model (.glb, .gltf, .fbx, .obj, .stl or .ply) with its pictures, bones and clips, or turn a picture into a place a camera flies through with everyone in it alive, or a picture of one figure on a plain backdrop into a figure that walks and waves. Pictures of one person or character from several sides become a figure that matches them all: on the command line pass their folder, with every file named by its side, such as front-0.jpg, right-90.jpg and back-180.jpg. A folder whose names say no sides becomes a film, unless kind is person. Pass the file, then run the `next` it answers with until ready is true. Every answer has the same fields.",
               {"picture":{"type":"string","description":"Path of a PNG, JPEG or WebP, on the command line also of a folder of them, or the name of a figure or place already brought in."},
                "model":{"type":"string","description":"Path of a .glb, .gltf, .fbx, .obj, .stl or .ply file, or the name of a model already brought in."},
@@ -608,11 +611,14 @@ def answer(text, *, backend=None):
         word = text[2:]
         if word in methods(): return recipe(word)
         if word in names(): return method(word)
+        if word in SHAPES: return {"note":missing(word), **recipe(word)}
         raise Problem("name",missing(word))
     words = text.split()
     name, *rest = text.replace(" ",".").split(".") if len(words) in (1,2) else [""]
     if not rest and name not in SECTIONS and name not in ACTIONS and name in (*SHAPES,*methods()):
         return recipe(name)
+    if name in ("render","score","sound") and len(rest)==1 and rest[0] in SOUND_FLAGS:
+        return SOUND_FLAGS[rest[0]]
     if name in ("object","shape") and len(rest)==1:
         word = rest[0]
         if word in SHAPES or word in methods():
@@ -719,8 +725,8 @@ def main(argv, script=False, *, backend=None, launcher="./run.sh"):
         parser.add_argument("--model", help="bring: a model file or a model by name, the same as giving it first")
         parser.add_argument("--subject")
         parser.add_argument("--fill", type=float)
-    parser.add_argument("--footsteps",action="store_true",default=None,help="Hear every step of the people, figures and sculptures that walk or run")
-    parser.add_argument("--impacts",action="store_true",default=None,help="Score contact times of dropped props")
+    for key in ("footsteps","impacts"):
+        parser.add_argument("--"+key, action="store_true", default=None, help=ACTIONS["render"][1][key]["description"])
     parser.add_argument("--no-reuse",dest="reuse",action="store_false",default=None,help="Rebuild static geometry on each pose")
     parser.add_argument("--size", help=SIZE["description"])
     parser.add_argument("--samples", type=int)
@@ -752,9 +758,8 @@ def main(argv, script=False, *, backend=None, launcher="./run.sh"):
     parser.add_argument("--dry-run", action="store_true", default=None, help="Show the resolved plan without rendering. preview and board also build their moments and count what stands there")
     parser.add_argument("--at", type=seconds, help="A second. preview also takes several, such as 0.5,2,3.25, and answers with a still of each and one sheet")
     parser.add_argument("--soundtrack", choices=sound.STYLES,help=sound.OPTIONS["soundtrack"]["description"])
-    parser.add_argument("--cue", action="append", help="Repeat SECONDS:EFFECT[:GAIN]. List effects with agent capabilities")
-    parser.add_argument("--clip", action="append", help="Repeat SECONDS:LOCAL_AUDIO_FILE to mix recordings")
-    parser.add_argument("--mix", help="Audio options as JSON or @FILE. Direct flags take precedence")
+    for key, info in SOUND_FLAGS.items():
+        parser.add_argument("--"+key, action="store" if key=="mix" else "append", help=info["about"])
     parser.add_argument("--music", type=float, help="Music level 0 to 2")
     parser.add_argument("--effects", type=float, help="Generated effects level 0 to 2")
     parser.add_argument("--sound-seed", type=int)

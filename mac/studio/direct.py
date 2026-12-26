@@ -115,7 +115,8 @@ class Stage:
     def light(self, direction=Sun.direction, power=2, color=Sun.color,
               ambient=.39, fog=.009, horizon=Scene.horizon, zenith=Scene.zenith,
               clouds=0, stars=0, wind=(0,0), area_position=(0,0,0), area_radius=0, air=0, softness=.27):
-        """Sky and sun. Direction points toward the sun. Linear RGB, XY wind in m/s, clouds and stars from 0 to 1. `air` is dust that shows beams of light, about 1 in a hazy room. `softness` is how wide the sun is, in degrees."""
+        """Sky and sun. Direction points toward the sun. Linear RGB, XY wind in m/s, clouds and stars from 0 to 1. Lower fog if distant shapes fade.
+        Air shows beams of light, about .1 outdoors or 1 in a hazy room. Softness is the width of the sun in degrees."""
         if not 0 <= air <= 50 or not 0 <= softness <= 20:
             raise ValueError("Use air from 0 to 50 and softness from 0 to 20 degrees")
         s = self.scene
