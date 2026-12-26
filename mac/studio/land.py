@@ -337,8 +337,12 @@ def survey(key,seed,n,center,fn,picture):
     if water is not None: wet = np.maximum(wet,np.clip(1-(z-water)*2.3,0,1))
     soil = np.clip(5.7*(normal[:,:,2]-.79)+bank*.23,0,1)
     if water is not None: soil *= np.clip((z-water)*4,0,1)
+    # Waves wash the earth off a shore and leave the stones.
+    if sea is not None: soil *= np.clip((z-sea-.5-.6*np.clip(fault,-.8,1))/1.3,0,1)
     line = max(1,scale*.093)
-    wood = np.clip((r["trees"]-z)/line+.36*bend+wet,0,1)*soil*np.clip((z-3)/19,0,1)
+    # By a lake or the sea the trees come down to where the ground floods, further in one bay than in the next.
+    dry = np.clip((z-3)/19,0,1) if sea is None else np.clip((z-sea-.7-.9*np.maximum(0,bend+.5*fault))/1.6,0,1)
+    wood = np.clip((r["trees"]-z)/line+.36*bend+wet,0,1)*soil*dry
     if not r["forest"]: wood.fill(0)
     if trail:=r.get("trail"):
         worn = np.clip(1.4-distance_to(trail,xyz(x,y,z).reshape(-1,3)).reshape(z.shape),0,1)
