@@ -1289,7 +1289,10 @@ inline float3 hitLight(CoreMet hit, CoreHit surface, float3 wp, float3 normal, f
     float3 irradiance = diffuse*source.energy;
     if (diffuse > 0.f && source.spread > 0.f) {
         irradiance *= emitterRay(wp+normal*.00065f,view.lamp.xyz,sceneAS,mesh);
-    } else if (diffuse > 0.f) irradiance *= corePlainSun(wp+normal*.003f,view,shadow)*sunThrough(wp+normal*.003f,view,sceneAS,mesh);
+    } else if (diffuse > 0.f) {
+        float sunVis = corePlainSun(wp+normal*.003f,view,shadow);
+        irradiance *= sunVis > 0.f ? sunVis*sunThrough(wp+normal*.003f,view,sceneAS,mesh) : float3(0.f);
+    }
     float3 finish = coreFinish(o,surface.corner.x);
     float metallic = finish.z < 0 ? 0.f : finish.y;
     float glow = o.turn[1].w;
@@ -1942,7 +1945,7 @@ inline float3 placeLight(float3 base, float shade, float3 p, float3 n, float lit
     float3 more = float3(0);
 #if ASHEN_RT
     if (emitter.spread > 0.f) lit = slant > 0.f ? dot(emitterVisibility(p,n,emitter.direction,pixel,view,sceneAS,mesh),tone) : 1.f;
-    else lit *= dot(sunThrough(p+n*.003f,view,sceneAS,mesh),tone);
+    else if (lit > 0.f) lit *= dot(sunThrough(p+n*.003f,view,sceneAS,mesh),tone);
     const int looks = view.shutter.w > 8.f ? 2 : view.shutter.w > 2.f ? 8 : 64, glows = min(looks,24);
     const float far = 3.f; // metres. What is further off than this takes away too little light to see
     const float3 reach = far*float3(length(float3(view.sunMatrix[0].x,view.sunMatrix[1].x,view.sunMatrix[2].x)),
@@ -2174,7 +2177,7 @@ fragment CoreSurfaceResult coreSurface(CoreVaryings in [[stage_in]],
     // Light adds to the picture, so a share of it is simply less of it. No pixel is dropped.
     const float3 fades = float3(1.f-saturate(clear));
     unlit = true; clear = 0.f;
-#else
+#elif ASHEN_VEILED
     if (clear > 0.f && coreShuffle(in.position.xy,view.shutter.z) < clear) { discard_fragment(); unlit = true; }
 #endif
     CoreEmitter emitter = coreEmitter(p,view);
@@ -2382,7 +2385,7 @@ fragment CoreSurfaceResult coreSurface(CoreVaryings in [[stage_in]],
     const float sharp_ = share_*(1.f-smoothstep(.5f,.85f,roughness))*smoothstep(.06f,.14f,most);
     const float coat = max(pool ? 0.f : coreCoat(in.reflection,saturate(abs(dot(n,v)))),transmission*fresnel);
 #endif
-    if (!unlit && max(sharp_,coat) > .001f) {
+    if (!unlit && (!ASHEN_COPIES || mirrorMode >= 0.f || roughness <= .25f) && max(sharp_,coat) > .001f) {
         const int rays = transmission > 0.f ? min(2,mirrorRays(view)) : mirrorRays(view); // the face of glass is smooth
         float3 axis = abs(facing.z)<.995f ? float3(0,0,1) : float3(0,1,0);
         float3 tangent = normalize(cross(axis,facing)), bitangent = cross(facing,tangent), reflected = 0;
@@ -2547,7 +2550,7 @@ fragment CoreSurfaceResult coreSurface(CoreVaryings in [[stage_in]],
     // ASHEN_SURFACE
     // Every layer at a pixel draws the same number, so a veil shows what is
     // behind it and never its own far side. The exposure adds the layers up.
-#if !ASHEN_SHINING
+#if ASHEN_VEILED && !ASHEN_SHINING
     if (clear > 0.f && coreShuffle(in.position.xy,view.shutter.z) < clear) discard_fragment();
 #endif
 #if ASHEN_HIDDEN
@@ -2590,10 +2593,14 @@ kernel void coreAir(
                     CoreWorld sceneAS [[buffer(2)]], const device CoreObject *mesh [[buffer(3)]],
 #endif
                     uint2 at [[thread_position_in_grid]]) {
+    if (at.x >= image.get_width() || at.y >= image.get_height()) return;
     const float thick = .03f*view.room.y;
     const float2 size = view.viewportAndFlags.xy, ndc = (float2(at)+.5f)/size*float2(2.f,-2.f)+float2(-1.f,1.f);
     const int looks = view.shutter.w > 8.f ? 1 : view.shutter.w > 2.f ? 4 : 16;
     const float reach = 2.f/length(float3(view.sunMatrix[0].x,view.sunMatrix[1].x,view.sunMatrix[2].x));
+    const float3 eye = view.eyeAndPlane.xyz;
+    float prevFar = -1.f, away = 1e4f;
+    float3 way = float3(0, 1, 0);
     float3 sum = 0.f;
     for (int k=0; k<looks; ++k) {
         const float turn = view.shutter.z*float(looks)+float(k);
@@ -2602,10 +2609,13 @@ kernel void coreAir(
 #else
         const float far = depth.read(at);
 #endif
-        float4 end = view.inverseCamera*float4(ndc,far*2.f-1.f,1.f);
-        float3 eye = view.eyeAndPlane.xyz, way = end.xyz/end.w-eye;
-        float away = length(way); way /= away;
-        if (far >= 1.f) away = 1e4f;
+        if (far != prevFar) {
+            prevFar = far;
+            float4 end = view.inverseCamera*float4(ndc,far*2.f-1.f,1.f);
+            way = end.xyz/end.w-eye;
+            away = length(way); way /= away;
+            if (far >= 1.f) away = 1e4f;
+        }
         // Each pixel starts elsewhere. Its own samples share the way evenly.
         const float all = max(1.f,view.shutter.w)*float(looks);
         const float share = fract((turn+coreShuffle(float2(at),0.f))/all+coreShuffle(float2(at.yx)+11.f,0.f));
@@ -2614,12 +2624,15 @@ kernel void coreAir(
         const float full = 1.f-exp(-thick*min(away,reach)), s = -log(max(1e-6f,1.f-share*full))/thick;
         const float3 sun = view.lamp.w > 0.f ? float3(0.f) : view.directionAndPower.w*view.sunlightAndAmbient.xyz;
         const float g = .5f, c = dot(way,view.directionAndPower.xyz);
-        if (view.viewportAndFlags.z > 0.f && max(sun.r,max(sun.g,sun.b)) > 0.f)
-            sum += sun*(.25f*full*(1.f-g*g)/pow(1.f+g*g-2.f*g*c,1.5f))*corePlainSun(eye+way*s,view,shadow)
+        if (view.viewportAndFlags.z > 0.f && max(sun.r,max(sun.g,sun.b)) > 0.f) {
+            const float sunVis = corePlainSun(eye+way*s,view,shadow);
+            if (sunVis > 0.f)
+                sum += sun*(.25f*full*(1.f-g*g)/pow(1.f+g*g-2.f*g*c,1.5f))*sunVis
 #if ASHEN_RT
-                *sunThrough(eye+way*s,view,sceneAS,mesh)
+                    *sunThrough(eye+way*s,view,sceneAS,mesh)
 #endif
-                ;
+                    ;
+        }
         // Lamps. The places gather where a lamp is near, so its light needs no weighing.
         float total = 0.f, chance = 0.f, dice = coreShuffle(float2(at)+53.f,turn);
         float3 drawn = 0.f, place = eye, lit = eye;

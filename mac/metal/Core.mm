@@ -186,7 +186,6 @@ struct CoreRenderer {
     NSMutableArray<id<MTLAccelerationStructure>> *trees; // of every mesh that rays can meet in this pose
     float sunMatrix[16], sunFit[4 * sunLevels];
     NSUInteger sunSize = 0;
-    size_t spent = 0;         // triangles of copies that were built again so far
     bool copies = false;      // whether rays meet a list of objects, and not all of them in one tree
     bool posed = false, pictures = false, built = false, metal = false, coated = false, glass = false, sharp = false; // built: rays can meet this pose
     bool aged = true, shaded = false; // the world has moved since it was built, and holds only what throws a shadow
@@ -259,6 +258,7 @@ struct CoreRenderer {
         macros[@"ASHEN_WORN"] = @(kind & dressed ? 1 : 0);
         macros[@"ASHEN_PLACE"] = @(kind & scenery ? 1 : 0);
         macros[@"ASHEN_VEIL"] = @(kind & veil ? 1 : 0);
+        macros[@"ASHEN_VEILED"] = @(veiled ? 1 : 0);
         macros[@"ASHEN_AMONG"] = @(kind & among ? 1 : 0);
         macros[@"ASHEN_GLASS"] = @(kind & glazed ? 1 : 0);
         macros[@"ASHEN_COPIES"] = @(kind & listed ? 1 : 0);
@@ -360,11 +360,11 @@ struct CoreRenderer {
         check(queue, "Could not create Metal queue");
         NSError *error = nil;
         shaders = [NSString stringWithUTF8String:source];
+        tagged = std::strstr(source, "tag = CORE_TAG(");
+        veiled = std::strstr(source, "// ASHEN_VEILED");
         library = compile();
         caster = pipeline(@"coreCaster", @"coreSlope", slopeFormat, 1);
         sky = pipeline(@"coreBackground", @"coreSky", colorFormat, samples);
-        tagged = std::strstr(source, "tag = CORE_TAG(");
-        veiled = std::strstr(source, "// ASHEN_VEILED");
         if (!tagged) surfaces[0][anyTag] = pipeline(@"coreGeometry", @"coreSurface", colorFormat, samples);
         pack = [device newComputePipelineStateWithFunction:[library newFunctionWithName:@"corePack"]
                                                      error:&error];
@@ -457,7 +457,7 @@ struct CoreRenderer {
         const uint64_t done = finished->load();
         size_t total = 0;
         for (const auto &old : spare) total += old.data.length + old.tree.size;
-        for (size_t i = 0; (spare.size() > 96 || total > (1ul << 30)) && i < spare.size();) {
+        for (size_t i = 0; (spare.size() > 24 || total > (64ul << 20)) && i < spare.size();) {
             if (spare[i].lastUse > done) { ++i; continue; }
             total -= spare[i].data.length + spare[i].tree.size;
             spare.erase(spare.begin() + i);
@@ -947,16 +947,17 @@ struct CoreRenderer {
         traced = std::move(now);
         worldCount = count;
         // Rays cross one tree in world space faster than they enter every object they pass. But it builds each
-        // copy of a mesh again. When things move and that is more triangles than the picture has pixels, a
-        // list of objects is quicker. Mirrors send more rays, so they take more, and with rays for all light
-        // the one tree always wins. A list needs shaders of its own, so a still picture is done before it pays.
-        size_t again = 0;
+        // copy of a mesh again. Where many copies stand, or they come to more triangles than the picture has
+        // pixels, a list of objects is quicker. Mirrors send more rays, so they take more, and with rays for
+        // all light the one tree always wins.
+        size_t again = 0, repeats = 0;
         std::unordered_set<const Mesh *> met;
         for (NSUInteger i = 0; i < count; ++i)
-            if (!absent(i) && !met.insert(order[i]).second) again += (order[i]->corners ?: order[i]->count) / 3;
-        const bool heavy = !(flags & Trace) && again > (metal || coated ? 4 : 1) * width * height;
-        if (heavy) spent += again;
-        copies = heavy && spent > 100000000;
+            if (!absent(i) && !met.insert(order[i]).second) {
+                ++repeats;
+                again += (order[i]->corners ?: order[i]->count) / 3;
+            }
+        copies = !(flags & Trace) && (repeats >= 128 || again > (metal || coated ? 4 : 1) * width * height);
         trees = nil;
         recycle(world);
         for (const auto &one : meshes)                 // only what rays can meet now keeps a tree
@@ -1034,7 +1035,9 @@ struct CoreRenderer {
         objects = reserve(total*sizeof(Object));
         if (closing)
             for (NSUInteger i = 0; i < count; ++i)
-                pose[i].later = objects.data.gpuAddress + (count + i)*sizeof(Object);
+                if (closingOrder[i] != order[i] || std::memcmp(pose[i].place, pose[count + i].place, 12*sizeof(float)) ||
+                    pose[i].turn[7] != pose[count + i].turn[7])
+                    pose[i].later = objects.data.gpuAddress + (count + i)*sizeof(Object);
         std::memcpy(objects.data.contents, pose.data(), total*sizeof(Object));
         // Keep the draw order. It settles ties between coplanar surfaces.
         auto extend = [&](std::vector<Run> &runs, NSUInteger i, int kind) {

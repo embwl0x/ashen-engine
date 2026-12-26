@@ -216,7 +216,7 @@ class Face:
         y,level = self.hinge(y,rest,self.drop(y,rest,opening))
         return np.stack([np.interp(*p) for p in zip(z.T,level.T,y.T)],1)
 
-    @lru_cache(maxsize=6)
+    @lru_cache(maxsize=16)
     def cheek_surface(self, smile, smirk, opening, width, raises=(0,0)):
         surface = Sculpt()
         expression = smile + smirk*np.tanh(self.rest[...,0]/21)
@@ -354,7 +354,7 @@ class Face:
                     uv=(xx+zz*.6, zz), flip=side<0)
 
 
-@lru_cache(maxsize=6)
+@lru_cache(maxsize=128)
 def portrait(seed, jaw, style, skin, hair, eyes, cut):
     face = Face(seed, jaw, style, skin, hair, eyes)
     piece = Sculpt()

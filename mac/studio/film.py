@@ -646,7 +646,7 @@ class _Drawn:
             look.setdefault("aperture", 6)
         plan, settings = resolve(dict(look, codec=job["codec"]), "render", job["name"], w, h, 1, self.fps)
         shot.data["duration"] = max(shot.data["duration"], self.first+draw.get("seconds", 0))
-        self.draw = Drawing(shot, plan, settings, (w, h), job["name"], running=draw.get("draft", False))
+        self.draw = Drawing(shot, plan, settings, (w, h), job["name"], running=True, draft=draw.get("draft", False))
         self.draw.__enter__()
         open_.append(self.draw)
 

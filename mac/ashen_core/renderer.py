@@ -138,6 +138,8 @@ class _Upload:
             renderer._lib.ashen_mesh_paint(self.handle, self.paint)
         if getattr(mesh, "worn", None) is not None:
             _wear(renderer, self.handle, mesh.worn, mesh.worn.still, mesh.worn.seen)
+        if self.fixed:
+            self.data = [self.data[0], None, None, None]
 
     def _read(self):
         # Keep the converted arrays. The bounds scan reads the points again.

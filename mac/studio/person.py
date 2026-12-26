@@ -55,7 +55,7 @@ def limb(s, a, joint, b, sections, color, kind, guide=(1, 0, 0), seat=None):
     s.tube(path, np.column_stack((w,h)), color, kind, 24, guide, deform=folds)
 
 
-@lru_cache(maxsize=24)
+@lru_cache(maxsize=256)
 def hand(side, skin, digits, wrap=0., opening=0.):
     palm = Sculpt()
     color = pigment(skin)
@@ -127,7 +127,7 @@ def outsole():
     return y,w,h,z,arc-np.interp(0,y,arc)
 
 
-@lru_cache(maxsize=16)
+@lru_cache(maxsize=128)
 def shoe(color):
     boot = Sculpt()
     sole = pigment("#24242a")

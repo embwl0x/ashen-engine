@@ -174,9 +174,11 @@ def bend(opening, middle, closing, u, height):
 class Drawing:
     """One shot at one size. Call it with a time to start a frame, and call what it gives back for the pixels."""
 
-    def __init__(self, shot, plan, settings, size, name="full", *, action="render", report=None, reusable=None, running=False, renderer_type=Renderer):
-        """`running` says that frames are asked for one after another, so each can share its poses with the next."""
-        self.running, self.passed = running and hasattr(renderer_type, "sweep"), {}
+    def __init__(self, shot, plan, settings, size, name="full", *, action="render", report=None, reusable=None, running=False, draft=False, renderer_type=Renderer):
+        """`running` says that frames are asked for one after another, so each can share its poses with the next. A `draft`
+        may be a few pixels off where something curves."""
+        self.running, self.draft = (running or draft) and hasattr(renderer_type, "sweep"), draft
+        self.passed, self.alone, self.bent = {}, 0, 0
         self.shot, self.plan, self.size, self.action = shot, plan, size, action
         self.report = {} if report is None else report
         self.reusable = getattr(shot,"static",False) if reusable is None else reusable
@@ -247,12 +249,20 @@ class Drawing:
         lo,hi = 0.,self.duration
         if shot.data.get("cuts"):
             _,lo,hi = shot.interval(t)
-        if self.running and total>1 and interval:
-            with suppress(ValueError):                           # something comes, goes, hops or changes its shape
-                return self.follow(t, lo, hi, interval)
+        if self.running and interval and (total>1 if self.draft else 1<total<9):   # with more samples, two poses of its own make a frame
+            if self.alone:
+                self.alone -= 1
+            else:
+                with suppress(ValueError):                       # something comes, goes, hops or changes its shape
+                    if (frame := self.follow(t, lo, hi, interval)) is not None:
+                        self.bent = 0
+                        return frame
+                # What moves on a curve will most likely do so for a while. Each look costs a pose.
+                self.bent = min(6, self.bent+1)
+                self.alone, self.passed = 0 if self.draft else 2**self.bent-1, {}
         # Many samples of smooth motion: two poses go up, the GPU makes the rest.
         # Motion a line cannot follow takes a pose per sample, as does a changing cast.
-        if total>8 and interval and not self.running and hasattr(renderer,"sweep"):
+        if total>8 and interval and not self.draft and hasattr(renderer,"sweep"):
             near, far = max(lo,t-interval/2), min(hi,t+interval/2)
             ends = cast([pose_at(near), pose_at(near+.4*(far-near)), pose_at(far)])
             try:
@@ -290,8 +300,9 @@ class Drawing:
 
     def follow(self, t, lo, hi, interval):
         """A frame of a film that runs, with its motion blur, for one new pose. The poses stand halfway between the frames
-        and each serves the frame before it and the one after. Where three in a row are not on a line, it takes three of
-        its own, and blends between them or, where something hops or spins fast, shows each for a third of the time."""
+        and each serves the frame before it and the one after. Where three in a row are not on a line, a draft takes three of
+        its own, and blends between them or, where something hops or spins fast, shows each for a third of the time. A film
+        that is to keep gets nothing from here then, and takes the poses it needs."""
         step, total, high = 1/self.plan["fps"], self.plan["subframes"], self.size[1]
         times = lambda *q: [min(hi, max(lo, t+k)) for k in q]
 
@@ -303,8 +314,10 @@ class Drawing:
         self.passed = {round(k, 6): self.passed.get(round(k, 6)) or self.pose_at(k) for k in near}
         near = [self.passed[round(k, 6)] for k in near]
         there = [[getattr(o, "known_as", None) for o in scene.objects] for scene, _ in near]
-        if there[0] == there[1] == there[2] and straight(near, high/12):      # over twice the time a curve strays four times as far, so this is off by three pixels at most
+        if there[0] == there[1] == there[2] and straight(near, high/(12 if self.draft else 4)):      # over twice the time a curve strays four times as far, so this is off by a pixel at most, or three in a draft
             ends, within = cast(near[1:]), min(1, interval/step)              # without the oldest, which may hold what is gone by now
+        elif not self.draft:
+            return None
         else:
             near = [self.pose_at(k) for k in times(-interval/2, 0, interval/2)]
             line, within = straight(near, high/3), 1
@@ -428,7 +441,7 @@ def render(shot, action, args, revision, *, renderer_type=Renderer, writer=strea
     if name:
         report["name"] = name
     with (Live(keep=revision == "0"*20, doing=action, folder=str(directory), name=name, width=w, height=h, frames=frames, fps=fps) as live,
-          Drawing(shot, plan, settings, (w, h), size, action=action, report=report, reusable=reusable,
+          Drawing(shot, plan, settings, (w, h), size, action=action, report=report, reusable=reusable, running=action == "render",
                   renderer_type=renderer_type) as draw):
         renderer, draw = draw.renderer, live(draw)
 
