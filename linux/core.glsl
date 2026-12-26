@@ -37,6 +37,10 @@
 #ifndef ASHEN_TINT
 #define ASHEN_TINT 0
 #endif
+#ifndef ASHEN_NATURE
+#define ASHEN_NATURE 0
+#endif
+#define ASHEN_GL 1
 
 // A lamp is a glowing capsule. A point has both ends in one place.
 struct CoreLamp {
@@ -74,6 +78,7 @@ layout(std140) uniform CoreView {
     vec4 localLampEnds[128]; // two camera-relative endpoints per lamp
     vec4 localShade[65];
     vec4 localSunOffset;
+    vec4 climate, calendar;
     vec4 sky, groundLight, aurora, dome, rimLight, beam, skyUp, airLight, bank, drift, adaptation, daylight;
 } view;
 
@@ -157,6 +162,9 @@ vec4 skyRow(int i) {
 }
 
 // CORE_DAYLIGHT
+#if ASHEN_NATURE
+// CORE_NATURE_COMMON
+#endif
 
 CoreEmitter coreEmitter(vec3 point) {
     vec3 energy = view.directionAndPower.w * view.sunlightAndAmbient.xyz;
@@ -713,6 +721,9 @@ struct SkyIn {
 };
 
 // CORE_SKY
+#if ASHEN_NATURE
+// CORE_NATURE_SKY
+#endif
 
 void main() {
     vec4 farPoint = view.inverseLocalCamera * vec4(ndc, 1.0, 1.0);
@@ -732,6 +743,9 @@ void main() {
          * own * pow(min(1.0, view.directionAndPower.w), .45);
     if (view.daylight.x>0.0) sky = coreGamma(coreDaySky(ray,true));
     sky = studioSky(sky,ray,vec2(length(dFdx(ray)),length(dFdy(ray))),panorama==1);
+#if ASHEN_NATURE
+    { bool natUnder = false; natureSky(ray, sky, natUnder); if (natUnder) { fragColor = vec4(ASHEN_LINEAR != 0 ? coreLinear(sky) : sky, 1.0); return; } }
+#endif
     if (view.sky.z>0. || view.sky.y>0.) sky = coreGamma(coreAerial(coreLinear(sky),ray*3000.,view.eyeAndPlane.z,false,1.));
     // inverseCamera already includes the subframe jitter; hooks get the same sample.
     SkyIn fragIn = SkyIn(vec4(gl_FragCoord.x, targetSize.y - gl_FragCoord.y, gl_FragCoord.zw), ndc + view.shutter.xy);
@@ -748,6 +762,17 @@ void main() {
 //// surface.vert
 #if ASHEN_GROW
 // ASHEN_LEAVES
+#endif
+#if ASHEN_NATURE
+uniform sampler2D skyRows;
+vec4 skyRow(int i) { return texelFetch(skyRows, ivec2(i & 1023, i >> 10), 0); }
+float studioHash(vec3 p) { p = fract(p * vec3(.1031, .11369, .13787)); p += dot(p, p.yzx + 19.19); return fract((p.x + p.y) * p.z); }
+float coreGrain(vec3 p) {
+    vec3 cell = floor(p), f = fract(p); f = f * f * (3.0 - 2.0 * f); float r = 0.0;
+    for (int i = 0; i < 8; ++i) { vec3 o = vec3(ivec3(i & 1, (i >> 1) & 1, (i >> 2) & 1)), k = mix(1.0 - f, f, o), h = fract((cell + o) * vec3(.1031, .11369, .13787)); h += dot(h, h.yzx + 19.19); r += k.x * k.y * k.z * fract((h.x + h.y) * h.z); }
+    return r;
+}
+// CORE_NATURE_COMMON
 #endif
 #if ASHEN_MATTER
 in vec4 substance;
@@ -797,6 +822,23 @@ void main() {
 #endif
     float glow = emission;
     vLies = normal.z > .9 && abs(point.z - view.eyeAndPlane.w) < .06 ? 1.0 : 0.0;
+#if ASHEN_NATURE
+    if (natRow(0).x > 0.0 && data.w < -13.8 && data.w > -14.2) {
+        float vFoot = max(.08, length(view.eyeAndPlane.xyz - at) * 1.6 / max(view.viewportAndFlags.y, 360.0));
+        float fF, fC, fD;
+        at = natWaterDisplace(at, view.zenithAndTime.w, vFoot, facing, fF, fC, fD);
+    } else if (view.climate.w > .01 && finish.z >= 0.0 && (int(optics < 0.0 ? -1.0 - optics : optics) & 255) < 12 && !(data.w < -13.5)) {
+#if ASHEN_GROW
+        if (finish.z >= .25) {
+            float lift = natSnowLift(at, facing) * .55;
+            at += normalize(vec3(0.0, 0.0, 1.0) + .28 * facing) * lift;
+        }
+#else
+        float lift = natSnowLift(at, facing);
+        at += normalize(vec3(0.0, 0.0, 1.0) + .28 * facing) * lift;
+#endif
+    }
+#endif
     {
         // Attributes are read-only. Give a hook copies under the same names.
         vec3 normal = facing, albedo = tint;
@@ -862,6 +904,10 @@ flat in int recipe;
 #endif
 #if ASHEN_MATTER || ASHEN_GROW
 // ASHEN_FIELDS
+#endif
+#if ASHEN_NATURE
+// CORE_NATURE_VOLS
+// CORE_NATURE_SURF
 #endif
 in vec3 vCameraPoint;
 in vec3 vNormal;
@@ -1369,6 +1415,14 @@ void main() {
     data.w = 0.0;
     // ASHEN_FOLIAGE
 #endif
+#if ASHEN_NATURE
+    float natFoam = 0.0, natCrest = 0.0, natRefl = vReflection; bool natOcean = false;
+    natureSurface(p, p, v, px, py, footprint, vData, vFinish, figure, smoke, transmission, mirrorMode, vLies,
+                  n, base, roughness, metalness, natRefl, unlit, natFoam, natCrest, natOcean);
+    pool = pool || (mirrorMode > 0.0 && natRefl > 0.0 && vLies > .5);
+#else
+    float natRefl = vReflection;
+#endif
     // ASHEN_MATERIAL
     // Light adds to the picture, so a share of it is simply less of it. No pixel is dropped.
     float fades = 1.0 - saturate(clear);
@@ -1388,6 +1442,9 @@ void main() {
         lit = !unlit && facingLight > -max(.4, spread) ?
               lampSeen(64, vCameraPoint, facet, vec2(coreShuffle(fragIn.position.xy + 11.0, view.shutter.z), coreShuffle(fragIn.position.yx + 23.0, view.shutter.z)), 12) : 1.0;
     } else if (!unlit && lit > 0.0) emitter.energy *= sunThrough(vCameraPoint + n * .003);
+#if ASHEN_NATURE
+    if (!unlit && spread <= 0.0 && lit > 0.0) lit *= natureVolumeShadow(p + n * .01, light);
+#endif
 #if ASHEN_PAINT
     // A coarse face that turns from the light goes dark by itself, before its rounded normal says so.
     lit *= smoothstep(0.0, .16, dot(facet, light));
@@ -1543,7 +1600,12 @@ void main() {
     if (view.daylight.x>0.0) aglow *= mix(.24,1.0,smoothstep(.17,.85,max(aglow.r,max(aglow.g,aglow.b))));
 #endif
     direct += emission * base + aglow;
+#if ASHEN_NATURE
+    if (natOcean) direct += natureCrestLight(light, v, emitter.energy, lit, natFoam, natCrest);
+    bool water = natOcean ? (natFoam < .35) : (abs(roughness - .55) < 1e-4 || abs(roughness - .7) < 1e-4);
+#else
     bool water = abs(roughness - .55) < 1e-4 || abs(roughness - .7) < 1e-4; // a mirror nobody called rough or smooth
+#endif
     vec3 radiance = ambient + direct + sheen + through;
     if (unlit) radiance = base + emission * base + aglow;
     // What is on the picture takes the place of the guess, as far as the lobe is narrow enough to look for it:
@@ -1551,9 +1613,9 @@ void main() {
     float sharp_ = share_ * (1.0 - smoothstep(.5, .85, roughness)) * smoothstep(.06, .14, max(mirrored.r, max(mirrored.g, mirrored.b)));
     float slant = 1.0 - saturate(abs(dot(n, v)));
 #if ASHEN_SCREEN
-    float coat = pool ? 0.0 : vReflection * (.46 + .54 * slant * slant * slant); // as with traced rays
+    float coat = pool ? 0.0 : natRefl * (.46 + .54 * slant * slant * slant); // as with traced rays
 #else
-    float coat = pool ? 0.0 : vReflection * (.20 + .79 * slant * slant);
+    float coat = pool ? 0.0 : natRefl * (.20 + .79 * slant * slant);
 #endif
     if (!unlit && max(sharp_, coat) > .001) {
         vec3 ideal = reflect(-v, facing), found = mix(around / max(crease, 1e-3), coreOpen(vCameraPoint, ideal), smoothstep(-.04, .04, ideal.z));
@@ -1591,7 +1653,11 @@ void main() {
         // sign to Metal's top-down version. Both move the image the same way.
         vec2 ripple = vec2(.0018 * (w1 + w2 * .44), .0052 * (w1 + w2 * .62)) / (1.0 + .025 * length(eyeVector));
         // Splashes and rings that the mesh itself has bend what is seen in it.
+#if ASHEN_NATURE
+        vec3 up = normalize(natOcean ? n : vNormal);
+#else
         vec3 up = normalize(vNormal);
+#endif
         if (up.z < .99999) {
             vec3 back = reflect(-v, up);
             vec4 there = view.localCamera * vec4(vCameraPoint + vec3(back.xy, -abs(back.z)) * (.5 * length(eyeVector)), 1.0);
@@ -1613,7 +1679,7 @@ void main() {
         reflected = coreGamma(reflected);
 #endif
         float grazing = 1.0 - abs(dot(n, v));
-        mirrorWeight = vReflection * (.20 + .79 * grazing * grazing);
+        mirrorWeight = natRefl * (.20 + .79 * grazing * grazing);
         if (view.daylight.x>0. && !water) {
             vec4 close = textureLod(mirrorMap,uv,0.);
             float contact = 1.-smoothstep(.006,.11,close.a);
@@ -2257,6 +2323,10 @@ uniform int coverage_; // samples a pixel
 uniform sampler2D depthMap;
 #endif
 uniform sampler2D litMap; // the picture so far
+#if ASHEN_NATURE
+// CORE_NATURE_VOLS
+// CORE_NATURE_WEATHER
+#endif
 void main() {
     ivec2 g = ivec2(gl_FragCoord.xy);
     vec2 size = view.viewportAndFlags.xy, at = vec2(gl_FragCoord.x, size.y - gl_FragCoord.y);
@@ -2273,13 +2343,13 @@ void main() {
             vec3 color = cloud.light+cloud.through*(ASHEN_LINEAR!=0 ? c.rgb : coreLinear(c.rgb));
             c.rgb = ASHEN_LINEAR!=0 ? color : coreGamma(color);
         }
-        if (view.room.y<=0.) { fragColor = c; return; }
+        if (view.room.y<=0. && ASHEN_NATURE==0) { fragColor = c; return; }
     }
     float thick = .03 * view.room.y;
     int looks = view.shutter.w > 8.0 ? 1 : view.shutter.w > 2.0 ? 4 : 16;
     float reach = sunAcross();
     vec3 sum = vec3(0.0);
-    for (int k = 0; k < looks; ++k) {
+    for (int k = 0; thick > 0.0 && k < looks; ++k) {
         float turn = view.shutter.z * float(looks) + float(k);
 #if ASHEN_MANY
         float far = texelFetch(depthMap, g, int(turn) % coverage_).r;
@@ -2380,6 +2450,21 @@ void main() {
     c.rgb += sum;
 #else
     c.rgb = pow(1.0 - (1.0 - pow(min(c.rgb, .9999), vec3(2.2))) * exp(-sum), vec3(1.0 / 2.2));
+#endif
+#if ASHEN_NATURE
+    {
+#if ASHEN_MANY
+        float zN = texelFetch(depthMap, g, int(view.shutter.z) % coverage_).r;
+#else
+        float zN = texelFetch(depthMap, g, 0).r;
+#endif
+        vec3 eL = coreLocalEye(), wN = coreLocalAt(gl_FragCoord.xy / size, zN) - eL;
+        float dN = length(wN); wN /= max(dN, 1e-6);
+        if (zN >= 1.0) dN = 1e4;
+        vec3 rgbN = c.rgb;
+        natureAir(view.eyeAndPlane.xyz, wN, dN, at, view.shutter.z, rgbN);
+        c.rgb = rgbN;
+    }
 #endif
     fragColor = c;
 }
