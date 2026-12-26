@@ -141,13 +141,21 @@ inline float coreMoment(const device CoreObject &o, constant CoreView &view) {
     return o.later && view.adaptation.z==0.f ? view.finish.w : 0.f;
 }
 
+// A crowd loop stores its keys consecutively. Dye lives in data, leaving RGB
+// for two vertex offsets and a fraction, including in shadows and shutter motion.
+inline float3 coreKey(const device CoreObject &o, const device packed_float3 *v, uint i) {
+    if (o.finish.z == -21.f && o.finish.x < 0.f)
+        return mix(float3(v[i+uint(o.albedo.x)]),float3(v[i+uint(o.albedo.y)]),o.albedo.z);
+    return v[i];
+}
+
 inline float3 corePoint(const device CoreObject &o, uint i) {
-    float4 p = float4(float3(o.points[i]),1.f);
+    float4 p = float4(coreKey(o,o.points,i),1.f);
     return float3(dot(o.place[0],p),dot(o.place[1],p),dot(o.place[2],p));
 }
 
 inline float3 coreNormal(const device CoreObject &o, uint i) {
-    float3 n = o.normals[i];
+    float3 n = coreKey(o,o.normals,i);
     return normalize(float3(dot(o.turn[0].xyz,n),dot(o.turn[1].xyz,n),dot(o.turn[2].xyz,n)));
 }
 

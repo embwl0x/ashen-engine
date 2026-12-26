@@ -65,7 +65,7 @@ def comb(w,m,j,add):
         r *= 1+.043*np.sin(8*a+.23*z)*(1-u)-.18*np.clip(-z/13,0,1)
         p = np.stack((r*(7.7+curl)*np.sin(a),.7-r*(10+curl)*np.cos(a),np.minimum(z,trim)+human.EYES),2)
         q = features.skull(p.reshape(-1,3),m)
-        ink = (1+.15*tips*(1-u))[:,:,None]*hair["tone"]
+        ink = np.stack((np.full_like(z,-4),1+.15*tips*(1-u),np.zeros_like(z)),2)
         return add(q,indices(*p.shape[:2]),ink.reshape(-1,3),2,-3,n=norm((q-[0,1,159])*[1,.75,.56]))
     j = min(j,1)
     opts = {k:hair[k] for k in ("volume","sweep","ponytail","bun","loose","locks","streaks","hairline","recession") if k in hair}

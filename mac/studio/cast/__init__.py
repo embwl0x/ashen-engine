@@ -230,6 +230,11 @@ def loop(style,move):
     @lru_cache(None)
     def level(j,head,seed=None):
         keep = j>=2 and head>=2 and not actions and not any(k in w for k in ("mouth","feel","speech","look")) and not any("sculpture" in q for q in w["wear"])
+        if keep and "ink" in w["hair"] and head>=2 and not any(w["hair"].get(k) for k in ("ponytail","bun","locks")):
+            # The distant ribbon takes its dye from the instance. Share the same bake.
+            hair = dict(w["hair"],tone=[.055,.037,.029])
+            hair.pop("ink")
+            return loop(json.dumps(dict(w,hair=hair)),move)[0](j,head)
         if keep:
             folder = clay.held(hashlib.sha1((CODE+style+move+str((j,head))).encode()).hexdigest()[:20])
             try:
