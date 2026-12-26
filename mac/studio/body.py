@@ -1543,7 +1543,7 @@ def hide(text,color,detail,px):
 
 def creature(text,rows,t,origin,heading,color,gravity,lens=None,wind=(0,0)):
     from .person import hinge
-    from .model import Waiting
+    from .later import Later
     base,parts,feet,centre,h = jointed(text)
     start = 0
     world = rotate(z=heading)
@@ -1659,7 +1659,14 @@ def creature(text,rows,t,origin,heading,color,gravity,lens=None,wind=(0,0)):
         # What one dot of the picture covers on the nearest joint says how fine the coat has to be.
         near = np.linalg.norm(eye-np.vstack([r["p"] for r in parts.values()])@world.T,axis=1).min()
         px = float(2**(np.round(2*np.log2(2*max(.02,near)*np.tan(np.radians(fov*.5))/pixels))/2))
-    mesh = Waiting(np.concatenate((M,shift[:,:,None]),2).astype("f4"),partial(once,hide,text,color,detail,px))
-    mesh.joints,mesh.grasps = joints,{}
-    mesh.deed = dict(start=start,end=end,planted=planted)
+    return Later((once,hide,text,color,detail,px),partial(coated,np.concatenate((M,shift[:,:,None]),2).astype("f4")),
+                 joints=joints,grasps={},deed=dict(start=start,end=end,planted=planted))
+
+
+def coated(bones,cut):
+    """A creature that was cut, on its bones."""
+    from .model import Moved,bent
+    rest,skin,reach,alive = cut
+    mesh = Moved(rest,skin,bones,None,[],bent(rest.positions[reach],skin[reach],bones))
+    mesh.alive = alive
     return mesh

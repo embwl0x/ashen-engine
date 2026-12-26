@@ -21,6 +21,8 @@ from scipy.ndimage import binary_dilation, binary_erosion, binary_opening, dista
 from scipy.spatial import cKDTree
 
 from .bring import bring, cut_out, part_from
+from .crew import hands
+from .once import reads
 from .pictures import kept, opened
 from .schema import Problem
 from .shared import alone, font, local, put, read, said, slug
@@ -57,7 +59,7 @@ def outline(rgba):
     if rgba[..., 3].min() < .5: return rgba[..., 3]
     tall, wide = rgba.shape[:2]; k = max(1, round(tall/260)); small = np.stack([gaussian_filter(rgba[..., c], k*.6)[::k, ::k] for c in range(3)], -1); h, w = small.shape[:2]
     y, x = np.mgrid[:h, :w]; feature = np.concatenate((small, np.stack((x, y), -1)/h*.35), -1); rim = np.zeros((h, w), bool); e = max(2, round(.03*h)); rim[:e] = rim[:, :e] = rim[:, -e:] = True
-    d = cKDTree(feature[rim]).query(feature.reshape(-1, 5), 5, workers=-1)[0].mean(1).reshape(h, w)
+    d = cKDTree(feature[rim]).query(feature.reshape(-1, 5), 5, workers=hands())[0].mean(1).reshape(h, w)
     middle = np.exp(-(((x-w/2)/(.33*w))**2+((y-h*.52)/(.42*h))**2)**2); score = d*(.25+.75*middle); v = np.sort(score.ravel()); c = np.cumsum(v); n = np.arange(1, len(v)+1)
     split = v[np.argmax(n[:-1]*(n[-1]-n[:-1])*(c[:-1]/n[:-1]-(c[-1]-c[:-1])/(n[-1]-n[:-1]))**2)]; mask = score > split      # Otsu
     for _ in range(3):
@@ -168,7 +170,7 @@ def draft(rgba, kind):
     loose, soft = np.full(len(P), .16), np.full(len(P), .4); body = at["body"]; loose[body] = .08; near = lambda Q, n: body.start+int(np.hypot(*(Q[body]-Q[at[n].start]).T).argmin())
     ties = [[(near(Q, n), at[n].start) for n in usual if n != "body"] for Q, _ in starts]
     odd = lambda i: 1.3 if kind == "person" and i >= 25 else 1.          # big heads have to earn it
-    with ThreadPoolExecutor() as pool:
+    with ThreadPoolExecutor(hands()) as pool:
         first = sorted(pool.map(lambda q: (*settle(f.grid, *q[1], bones, loose, soft, (3,), (.07,), .06, q[2], f.off), q[1:], q[0]), zip(range(len(starts)), starts, ties)), key=lambda r: r[2]*odd(r[4]))[:6]
         P, R, *_ = min(pool.map(lambda r: settle(f.grid, *r[3][0], bones, loose, soft, rigid=.06, ties=r[3][1], off=f.off)+(r[4],), first), key=lambda r: r[2]*odd(r[3]))
     P = f.out(P); reading = {"kind": kind, "height": {"person": 1.7, "animal": .7, "thing": .5}[kind], "parts": {}}
@@ -342,6 +344,7 @@ def load(name):
         return build(here, reading, *measure(reading, picture(here)))
 
 
+@reads
 @lru_cache(maxsize=4)
 def worn(here, _):
     from .sides import load

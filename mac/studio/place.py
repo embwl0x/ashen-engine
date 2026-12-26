@@ -20,6 +20,7 @@ from scipy.ndimage import binary_dilation, distance_transform_edt, gaussian_filt
 
 from .bring import part_from
 from .model import Moved, Solid
+from .once import reads
 from .paint import Paint, bleed
 from .schema import Problem
 from .shared import alone, put, read, said
@@ -582,6 +583,7 @@ def lids(t, blinks, name):
 def stamp(reading): return sha1(json.dumps(reading, sort_keys=True).encode()+Path(__file__).read_bytes()).hexdigest()
 
 
+@reads
 @lru_cache(maxsize=6)
 def _ready(here, key):
     here = Path(here); place = Place(said(here/"reading.json"), here)

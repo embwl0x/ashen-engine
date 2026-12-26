@@ -16,19 +16,23 @@ from collections import OrderedDict
 from contextlib import contextmanager, suppress
 import atexit
 import fcntl
+from functools import wraps
 from hashlib import blake2b
 import io
 from itertools import pairwise
 import os
 from pathlib import Path
 import shutil
+import sys
 import tempfile
 import threading
 from time import perf_counter
+from types import FunctionType
 
 from . import wire
 from .machine import memory
 
+OURS = (os.path.dirname(os.path.dirname(os.path.abspath(__file__)))+os.sep, sys.base_prefix, sys.prefix)
 folder = guard = None                        # where the files lie, and the open file whose bytes stand for what is being made
 filing = False                               # whether others are at work who may want what is made here
 least = 0.                                   # seconds to file and fetch something small, as measured here
@@ -60,6 +64,8 @@ class Kept:
 
 class Namer(wire.Pickler):
     def reducer_override(self, thing):
+        if type(thing) in (FunctionType, type) and not (file := getattr(sys.modules.get(thing.__module__), "__file__", None) or OURS).startswith(OURS):
+            return str, (f"{thing.__qualname__} {file} {os.stat(file).st_mtime_ns}",)        # another shot may have one of the same name
         return known.get(id(thing), NotImplemented)
 
 
@@ -83,6 +89,23 @@ def hangs(function, *args):
     answer = function(*args)
     if getattr(trail, "asked", None): trail.asked[-1][function, args] = answer
     return answer
+
+
+def reads(function):
+    """For a function that opens files and has a cache of another kind. Whoever gets what it kept hangs on those files as well."""
+    told = {}
+
+    @wraps(function)
+    def again(*args):
+        trail.asked = [*getattr(trail, "asked", ()), {}]
+        try:
+            value = function(*args)
+        finally:
+            *trail.asked, asked = trail.asked
+        told[args] = asked or told.get(args, {})
+        for what, about in told[args]: hangs(what, *about)
+        return value
+    return again
 
 
 @contextmanager
@@ -114,6 +137,7 @@ def find(key, function, args, wait=True, tell=True):
     """once(), when the name is known. Without waiting it gives nothing if somebody else is making it. What need not be told
     to the others is not filed."""
     if key is None: return function(*args)
+    args = tuple(args)
     if not (one := kept.get(key)):
         with alone(key, wait) as free:
             if not free: return None
@@ -171,17 +195,19 @@ def here(key):
     return key in kept or folder and isinstance(key, str) and os.path.exists(f"{folder}/{key}")
 
 
-def offered(function, item):
+def offered(call):
     """Makes it, and gives whoever asked for it all there is to know. That goes with other answers, which is quicker than a file."""
-    key = name(function, (item,))
-    find(key, function, (item,), tell=False)
+    function, *args = call
+    if function is not once: return function(*args)
+    key = name(args[0], args[1:])
+    find(key, args[0], args[1:], tell=False)
     one = kept.get(key)
     return one and not one.filed and one.told()
 
 
-def accept(key, function, item, told):
+def accept(key, call, told):
     if told and key not in kept:
-        one = Kept((once, (function, item)), *told)
+        one = Kept((once, tuple(call[1:])), *told)
         if one.seal() and one.right(): keep(key, one)
 
 

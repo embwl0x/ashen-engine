@@ -285,7 +285,7 @@ def pavement(scene,host,t,name,seed,eye,fov):
     from .crowd import streets
     state = getattr(scene,"world",{})
     density = state.get("people",1)
-    if not density or not host.mesh.lines and not any(k=="posts" for k,_ in host.mesh.street): return
+    if getattr(scene,"still",False) or not density or not host.mesh.lines and not any(k=="posts" for k,_ in host.mesh.street): return
     make = walkers if host.mesh.lines else streets
     full = np.ceil(density)
     if people:=make(host.mesh,full,seed,state.get("temperature",20)<9,tuple(state.get("wind",(0,0)))):

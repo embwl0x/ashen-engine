@@ -20,6 +20,7 @@ from ashen_core import Renderer
 from . import model as model_, paint
 from .cloth import LIBRARY
 from .found import Broken, beside
+from .once import reads
 from .render import ROOT, TAKES
 from .schema import Problem
 from .shared import NEW, alone, font, local, put, said, slug
@@ -132,6 +133,7 @@ def stale(saved):
     return not current(saved) and same(saved["source"], more=True)
 
 
+@reads
 def load(name):
     """A model by its name, or by the path of its file."""
     if not LIBRARY.exists() and not LOCAL_IMPORT:
