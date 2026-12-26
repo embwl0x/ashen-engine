@@ -37,7 +37,7 @@ CLOTH = dict(denim=dict(weave=1.4,stiff=.6), wool=dict(weave=2.7,weight=1.65,thi
              knit=dict(weave=4,rib=.8), plate=dict(stiff=1,shine=1,thickness=1.2), straw=dict(weave=3,rib=.45,stiff=.9))
 PATTERN = dict(
     cape=dict(span=42,length=98,flare=19,made="wool",color="#932632"),
-    mantle=dict(panels=[dict(path=[[-16,7,136],[0,13,134],[16,7,136]],outline=[[0,0,34],[87,-26,60]])],made="wool",color="accent"),
+    mantle=dict(panels=[dict(path=[[-16,8,136],[0,16,137],[16,8,136]],fall=[0,.11,-1],outline=[[0,0,36],[87,-21,57]])],made="wool",color="accent"),
     jeans=dict(legs=85,pockets=2,color="trousers",made="denim"),
     shorts=dict(legs=22,color="trousers",made="linen"),
     tee=dict(length=52,sleeve=18), tank=dict(length=51,neck=10,sleeve=0),

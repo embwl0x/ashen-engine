@@ -151,8 +151,13 @@ def fit_clothes(p,n,v,panels,bones,period,wind,repeat):
         if "_space" in q:
             axis = normals(fit,closed)
             mat["plane"] = np.concatenate((axis,((axis*fit).sum(3)-q["_space"])[...,None]),3)
-        if "panels" in q: mat.update(bias=True,anchor=0)
+        if "panels" in q:
+            mat.update(bias=True,anchor=0)
+            # A free panel can wrap all the way round. Keep it on its side of the body.
+            axis = q["_axis"]
+            mat["plane"] = np.concatenate((np.broadcast_to(axis,shape),((axis*fit).sum(3)-.009)[...,None]),3)
         if "span" in q: mat["anchor"] = 0
+        if zone.endswith(("arm","leg")): mat["anchor"] = len(pin)-1
         if zone=="body" and rest[0,0,2]<.88: mat["anchor"] = np.argmin(abs(rest[:,0,2]-.96))
         body = bones.get(zone,np.empty((len(p),0,4)))
         if zone=="body" and rest[0,0,2]<.88 and body.size:
@@ -175,7 +180,8 @@ def fit_clothes(p,n,v,panels,bones,period,wind,repeat):
             ids = np.concatenate(layers)
             d,i = cKDTree(v[ids,:3]).query(v[start:end,:3])
             inside,axis = p[:,ids[i]],n[:,ids[i]]
-            gap = .007+.01*mat.get("thickness",.24)
+            if "panels" in q: axis = np.broadcast_to(q["_axis"].reshape(-1,3),inside.shape)
+            gap = .012+.01*mat.get("thickness",.24)
             plane = np.concatenate((axis,((inside*axis).sum(2)+gap)[...,None]),2).reshape((*shape[:-1],4))
             mat["plane"] = np.where((d<.062).reshape(*pin.shape,1),plane,mat.get("plane",0))
         points = solve(fit,flat,closed,pin,mat,body,period,wind,repeat)
