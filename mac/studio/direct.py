@@ -416,10 +416,11 @@ class Stage:
         return self.add("box", color, (0,0,z-.05), (size,size,.05), name=name, **look)
 
     def city(self, pos=(0,0,0), size=720, height=190, *, seed=0, traffic=1, wet=False, snow=False, square=False, name=None, tag=0):
-        """A city in metres. Avenues cross at pos. Look along +Y from (0,-90,3), or down from above the roofs.
+        """A city in metres from pos. Streets run along x=0 and y=0. Look from (0,-46,2.1) to (0,0,6).
         Size spans 144 to 1000, height 12 to 500. Seed changes the streetscape. Traffic runs from 0 to 2.
-        A low or dim sun lights the rooms and shops. Wet streets reflect them. Snow settles on roofs and walks.
-        With square=True and size at least 196 the middle block is free for your own building at z=.16."""
+        A low or dim sun lights the rooms and shops. Wet streets reflect them. Snow leaves the trees bare and settles on their branches.
+        With square=True (size at least 196) build on the middle block at z=.16. Streets run half a block
+        either side. At size 720 look down x=39.11 from (39.11,-90,3) to (39.11,0,9)."""
         from .urban import city, drive
         mesh = city(size,height,seed,traffic,wet,snow,square)
         host = self.add(mesh,pos=pos,name=name,tag=tag)

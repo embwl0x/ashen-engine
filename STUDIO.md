@@ -250,9 +250,13 @@ Shapes include `sphere` and `ring` of radius 1, a unit `box` and `cylinder` that
 
 Put `{"shape":"city","material":"stone","seed":4,"wet":true}` in objects, or write `s.city(seed=4, wet=True)`. Use any material name from your scene. The buildings keep their colours. Try `./run.sh agent board metropolis` for [a drive at night](examples/metropolis.json).
 
-Two avenues cross at the origin. Look from `[0,-90,3]` to `[0,0,7]`. The city is 720 metres across (`size`), with a skyline up to about 190 metres (`height`). Set `traffic` from 0 to 2. A low or dim sun switches on the lights. On Metal, `wet` reflects the street and `snow` leaves tracks in it. Film shows the rooms and cars in the wet road too. The city uses the default fog more sparingly and takes the mirror plane at street level if it is free.
+Street centres run along x = 0 and y = 0, measured from the city’s position. Look from `[0,-46,2.1]` to `[0,0,6]` at 38 degrees. At the default width (`size` 720) the next street is 70.4 metres away. The skyline reaches about 190 metres (`height`).
 
-Set `square` to true to leave the middle block free at z = 0.16. Use size 196 or more. Give the city its own object outside groups. Leave out `scale` and `count`, which select the two-metre tile. See `agent describe object city` or `agent describe s.city`.
+With `square` true the centre is a free block at z = 0.16. Streets pass half a block to either side. At size 720 look from `[39.11,-90,3]` to `[39.11,0,9]`. For other sizes divide `size - 16` by the block count to get the spacing. The engine chooses the count giving spacing closest to 72 m, at least 60 m, from 2, 4, …, 12 or, with a square, 3, 5, …, 11. Use size 196 or more for a square.
+
+Set `traffic` from 0 to 2. A low or dim sun lights the rooms and shop signs. On Metal, `wet` reflects the street and `snow` leaves tracks in it and snow on the bare branches. The city uses the default fog more sparingly and takes the mirror plane at street level if it is free.
+
+Give the city its own object outside groups. Leave out `scale` and `count`, which select the two-metre tile. See `agent describe object city` or `agent describe s.city`.
 
 ### Letters and pictures
 
