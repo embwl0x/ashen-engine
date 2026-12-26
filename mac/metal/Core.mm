@@ -368,7 +368,8 @@ struct CoreRenderer {
     // Ashen with the same shader. A file holds the library and the code for this chip, so loading it needs no compiler.
     NSString *cache;
     struct Kept { id<MTLLibrary> library; id<MTLBinaryArchive> code; NSURL *file; };
-    Kept kept(NSString *functions, int kind, bool depthOnly) {
+    // `way` is how much of the code its parts share, see SHARED_TRACE. Whichever could be built is kept under the same name.
+    Kept kept(NSString *functions, int kind, bool depthOnly, int way = 0) {
         auto options = recipe(kind, depthOnly);
         NSMutableString *words = [NSMutableString stringWithFormat:@"%lu %d", (unsigned long)options.languageVersion, options.preserveInvariance];
         for (NSString *name in [options.preprocessorMacros.allKeys sortedArrayUsingSelector:@selector(compare:)])
@@ -380,9 +381,18 @@ struct CoreRenderer {
         auto d = [MTLBinaryArchiveDescriptor new];
         d.url = result.file;
         result.code = [device newBinaryArchiveWithDescriptor:d error:nullptr];
-        if (result.code) result.library = [device newLibraryWithURL:result.file error:nullptr];
+        if (result.code && !way) result.library = [device newLibraryWithURL:result.file error:nullptr];
         if (result.library) utimes(result.file.fileSystemRepresentation, nullptr); // what was used longest ago goes first
-        else result.library = compile(words.UTF8String, options), result.code = nil;
+        else {
+            if (way) {
+                [words appendFormat:@" way %d", way];
+                auto macros = [options.preprocessorMacros mutableCopy];
+                macros[@"ASHEN_WAY"] = @(way);
+                options.preprocessorMacros = macros;
+            }
+            result.library = compile(words.UTF8String, options);
+            result.code = nil;
+        }
         return result;
     }
 
@@ -403,9 +413,6 @@ struct CoreRenderer {
                       int kind = anyTag, bool depthOnly = false) {
         auto desc = [MTLRenderPipelineDescriptor new];
         desc.label = kind == anyTag || !fragment ? fragment ?: vertex : [fragment stringByAppendingFormat:@" kind %d", kind];
-        const Kept from = kept([NSString stringWithFormat:@"%@-%@-%lu", vertex, fragment, count], kind, depthOnly);
-        desc.vertexFunction = [from.library newFunctionWithName:vertex];
-        desc.fragmentFunction = fragment ? [from.library newFunctionWithName:fragment] : nil;
         desc.colorAttachments[0].pixelFormat = format;
         if (depthOnly) desc.colorAttachments[0].writeMask = MTLColorWriteMaskNone;
         if (kind & shining) {
@@ -434,8 +441,15 @@ struct CoreRenderer {
         desc.depthAttachmentPixelFormat = depthFormat;
         desc.rasterSampleCount = count;
         NSError *error = nil;
-        keep(from, desc);
-        Pipeline result = [device newRenderPipelineStateWithDescriptor:desc error:&error];
+        Pipeline result = nil;
+        for (int way = 0; !result && way < (kind & solar ? 4 : 1); ++way) {
+            const Kept from = kept([NSString stringWithFormat:@"%@-%@-%lu", vertex, fragment, count], kind, depthOnly, way);
+            desc.vertexFunction = [from.library newFunctionWithName:vertex];
+            desc.fragmentFunction = fragment ? [from.library newFunctionWithName:fragment] : nil;
+            desc.binaryArchives = nil;
+            keep(from, desc);
+            result = [device newRenderPipelineStateWithDescriptor:desc error:&error];
+        }
         check(result, "Could not create Core render pipeline", error);
         return result;
     }
