@@ -2390,9 +2390,9 @@ inline Arrival coming(float3 p, float3 n, float wrap, float4 dice, constant Core
     }
     // When we have enough samples, visit every light in turn. A red and a blue
     // lamp otherwise leave coloured grain across a face where the two meet.
-    if (ASHEN_SOLAR && view.room.x>0.f && view.room.x<view.shutter.w) {
-        float count = view.room.x+1.f;
-        int i = int(dice.z*count)-1;
+    if (dice.w<0.f) {
+        float count = -dice.w;
+        int i = int(dice.z)-1;
         if (i<0) return {way,e.energy*count,target};
         float far2;
         target = lampPoint(view.lamps[i],p,dice.x,dice.y,far2);
@@ -2432,7 +2432,13 @@ inline float4 lifeDice(float2 pixel, float index) {
 
 inline float4 lampDice(float2 pixel, int k, int looks, constant CoreView &view) {
     float4 dice = lifeDice(pixel,view.shutter.z*looks+k);
-    if (ASHEN_SOLAR) dice.z = (k+(view.shutter.z+dice.z)/view.shutter.w)/looks;
+    float count = view.room.x+1.f, total = view.shutter.w*looks;
+    if (ASHEN_SOLAR && count<=total) {
+        // Whole draws per lamp, including the remainder when the shutter doesn't divide evenly.
+        float j = view.shutter.z*looks+k, i = fmod(j,count);
+        float visits = ceil((total-i)/count);
+        dice.zw = float2(i+(floor(j/count)+.5f)/visits,-total/visits);
+    } else if (ASHEN_SOLAR) dice.z = (k+(view.shutter.z+dice.z)/view.shutter.w)/looks;
     return dice;
 }
 
@@ -2524,6 +2530,16 @@ inline float3 living(CoreVaryings in, float3 n, float3 v, float3 p, thread float
         int c = min(2,int(other.x*3.f)); float d = deep[c]*(other.y < .25f ? 1.f : 3.f), r = min(-d*log(max(1e-4f,1.f-other.z)),.022f), turn = 6.2831853f*other.w;
         float3 t = brushAxis(n), b = cross(n,t), q = p, m = nd; float up = max(r,.0015f);
         float3 share = .25f*exp(-r/deep)/deep+.75f*exp(-r/(3.f*deep))/(3.f*deep); share /= max(dot(share,float3(1.f/3.f)),1e-9f);
+        // Integrate each colour over its ring. A flat, evenly lit cheek keeps exactly its colour.
+        if (dice.w<0.f) {
+            float width = -dice.w/(view.shutter.w*looks);
+            float lo = max(0.f,fract(dice.z)-.5f*width), hi = min(1.f,lo+width);
+            float3 rate = .002f/deep;
+            share = (.25f*(pow(float3(1.f-lo),rate)-pow(float3(1.f-hi),rate))+
+                     .75f*(pow(float3(1.f-lo),rate/3.f)-pow(float3(1.f-hi),rate/3.f)))/width;
+            r = -.002f*log(1.f-fract(dice.z));
+            up = max(r,.0015f);
+        }
         ray probe; probe.origin = p+(cos(turn)*t+sin(turn)*b)*r+n*up; probe.direction = -n; probe.min_distance = 0.f; probe.max_distance = 2.5f*up;
         auto hit = coreMeet(probe,sceneAS);
         if (r > .0004f && hit.type != intersection_type::none) {
@@ -3967,7 +3983,8 @@ fragment CoreSurfaceResult coreSurface(CoreVaryings in [[stage_in]],
         if (thin>0.f) sun *= mix(float3(1),float3(1.28f,1.06f,.61f),saturate(-dot(n,light)));
         radiance = diffuse*(fill*crease+sun*wrap)+sun*coreGloss(n,v,light,wide,face);
         // Broad dielectric reflections see much the same hemisphere as the diffuse lobe.
-        if (ASHEN_DAY) soft = saturate(mirrored)*(1.f-metalness);
+        // At grazing angles a rough face masks its own broad reflection.
+        if (ASHEN_DAY) soft = saturate(mirrored)*(1.f-metalness)*mix(1.f,saturate(2.f*abs(dot(n,v))),roughness);
         if (!ASHEN_DAY || metalness>0.f) radiance += (mirrored-soft)*coreAround(reflect(-v,n),roughness,view)*crease;
     }
     if (figure) {
