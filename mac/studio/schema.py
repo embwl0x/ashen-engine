@@ -282,7 +282,8 @@ GOAL = record(dict(like=WORD,route=series(PERSON["properties"]["route"]["items"]
                    **{f+"_"+s:XYZ for f in "hand reach foot elbow fingers edge".split() for s in "lr"},
                    **{"hold_"+s:HOLD for s in "lr"},
                    **{"grip_"+s:either("Name or five curls from thumb to little finger",WORD,array(UNIT,5,5)) for s in "lr"}))
-INTENT = either("Try describe goal wave. Give a name, a goal or rows at increasing seconds. Hand, foot, seat, gaze and to in metres. Reach from shoulder in arm lengths.",WORD,GOAL,series({**GOAL,"required":["at"]},1))
+BEATS = series({**GOAL,"required":["at"]},1)
+INTENT = either("Try describe goal wave. Give a name, a goal or rows at increasing seconds. Hand, foot, seat, gaze and to in metres. Reach from shoulder in arm lengths.",WORD,record({**GOAL["properties"],"beats":BEATS}),BEATS)
 
 XY = array(number(-10000,10000),2,2)
 OUTLINE = series(XY,3)

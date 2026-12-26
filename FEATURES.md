@@ -23,6 +23,7 @@
 | The pose, build and clothes colors of a person in a picture | [Mark the joints and draw the outline, and the figure stands and fills out the same way](SCULPTING.md#the-whole-figure) | `./run.sh agent sculpt sam --set '{"match": {"body": {"picture": "standing.jpg"}}}'` |
 | A sculpture, a figure, a model or a scene in Blender, a game engine, a web page or on an iPhone, with its bones and moves | [One `.glb` or `.usdz` file](MODELS.md#open-it-somewhere-else) | `./run.sh agent export sam` |
 | Crowds with editable people, draped clothing, companions and timed moves | [Flying cape](examples/mantle.py) · [Winter street](examples/folk.json) · [Crowds](CHARACTERS.md#crowds) · [Pavement](examples/pavement.json) · [400 walkers](examples/crowd.json) | `./run.sh agent board crowd` |
+| Give a measured body a seat, a step or a hand target | [Measured bodies](CHARACTERS.md#measured-bodies) · [A salute](examples/salute.json) | `./run.sh agent describe goal.wave` |
 | Fit a body in centimetres and kilograms, pose it or share a walk cycle | [Measured bodies](CHARACTERS.md#measured-bodies) · [Four walkers](examples/body.py) | `./run.sh agent describe body athlete` |
 | Cut clothes, fit shoes and tie up hair | [A pair](examples/tailor.json) · [Crowds](CHARACTERS.md#crowds) | `./run.sh agent describe wear trainers` |
 | Draw a face by number, change its proportions or follow it through life | [Close up](examples/faces.json) · [Crowds](CHARACTERS.md#crowds) | `./run.sh agent describe who 45` |
