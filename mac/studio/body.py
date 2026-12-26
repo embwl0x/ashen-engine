@@ -1072,7 +1072,8 @@ def mantle(rows,step):
 @lru_cache(maxsize=16)
 def hide(text,color,detail):
     """Cut once along the bones. A root and all its fibres share the same skin weights."""
-    from .sculpt import Sculpt,pigment,indices,FABRIC,LEATHER,EYE
+    from .sculpt import Figure,Sculpt,pigment,indices,FABRIC,LEATHER,EYE
+    from .model import outer
     from .hair import COATS,fur
     from .head import kit
     from .matter import recipe
@@ -1274,17 +1275,23 @@ def hide(text,color,detail):
             w = vstack((w,w[off+roots]),format="csr")
         s,t = s.astype("f4"),t.astype("u4")
     w.eliminate_zeros()
-    def apply(p):
-        return csr_matrix(((w.data[:,None]*np.repeat(p,np.diff(w.indptr),0)).ravel(),
-                           (w.indices[:,None]*p.shape[1]+np.arange(p.shape[1])).ravel(),w.indptr*p.shape[1]),
-                          shape=(len(v),first*p.shape[1]))
-    s.flags.writeable = t.flags.writeable = False
-    return apply(bind[:,:4]),apply(bind[:,4:]),s,t
+    # The GPU bends it: the four heaviest joints of each vertex, as coreSkin reads them.
+    w = w.tocoo()
+    order = np.lexsort((-w.data,w.row))
+    r,c,d = w.row[order],w.col[order],w.data[order]
+    rank = np.arange(len(r))-np.searchsorted(r,r)
+    keep = rank<4
+    skin,share = np.zeros((len(v),8),"u2"),np.zeros((len(v),4),"f4")
+    skin[r[keep],rank[keep]],share[r[keep],rank[keep]] = c[keep],d[keep]
+    skin[:,4:] = np.rint(share/share.sum(1,keepdims=True)*65535)
+    rest = Figure(v.astype("f4"),no.astype("f4"),s.astype("f4"),t.astype("u4"))
+    for a in (rest.positions,rest.normals,rest.surface,rest.corners,skin): a.flags.writeable = False
+    return rest,skin,outer(rest.positions,skin[:,0],first)
 
 
 def creature(text,rows,t,origin,heading,color,gravity,lens=None,wind=(0,0)):
     from .person import hinge
-    from .sculpt import Figure
+    from .model import Moved,bent
     base,parts,feet,centre,h = jointed(text)
     start = 0
     world = rotate(z=heading)
@@ -1397,9 +1404,9 @@ def creature(text,rows,t,origin,heading,color,gravity,lens=None,wind=(0,0)):
         eye,pixels,fov = lens
         span = np.linalg.norm(eye-world@centre)*np.tan(np.radians(fov*.5))
         detail = max(1,round((pixels*h/max(h*.1,span)/500)**.5))
-    v,n,s,t = hide(text,color,detail)
-    mesh = Figure(v@np.concatenate((M,shift[:,:,None]),2).transpose(0,2,1).reshape(-1,3).astype("f4"),
-                  n@M.transpose(0,2,1).reshape(-1,3).astype("f4"),s,t)
+    rest,skin,some = hide(text,color,detail)
+    bones = np.concatenate((M,shift[:,:,None]),2).astype("f4")
+    mesh = Moved(rest,skin,bones,None,[],bent(rest.positions[some],skin[some],bones))
     if "made" in base or any("made" in r for r in parts.values()): mesh.alive = 21
     mesh.joints,mesh.grasps = joints,{}
     mesh.deed = dict(start=start,end=end,planted=planted)
