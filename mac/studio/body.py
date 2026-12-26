@@ -5,7 +5,7 @@ from pathlib import Path
 from types import SimpleNamespace
 
 import numpy as np
-from scipy.sparse import csr_matrix
+from scipy.sparse import csr_matrix,diags
 from scipy.spatial import cKDTree
 from scipy.spatial.transform import Rotation
 
@@ -948,8 +948,8 @@ RIGS = dict(
         forelock=dict(path=[[0,-1.205,1.995,.016],[0,-1.268,1.99,.012]],color="#140e0d",join=False,
                       coat=dict(length=17,width=.3,count=2600,spread=0,tuft=.15,lie=[.02,-1,-.55])),
         head=dict(level=1,square=.55,under=dict(vein=dict(at=2,size=.6)),path=[[0,-1.102,1.877,.072],[0,-1.263,1.81,.122,.19],[0,-1.39,1.71,.108,.162],[0,-1.518,1.545,.074,.103],[0,-1.615,1.44,.075,.098],[0,-1.672,1.385,.055,.055]]),
-        tail=dict(path=[[0,.9,1.42,.045],[0,1.02,1.35,.038],[0,1.11,1.15,.028],[0,1.15,.94,.012]],color="#1a1210",join=False,
-                  coat=dict(length=64,width=.3,count=12000,spread=.05,tuft=.7,curl=.07,lie=[0,.14,-1]),swing=[8,15,4],lag=.31),
+        tail=dict(path=[[0,.95,1.42,.045],[0,1.09,1.36,.038],[0,1.18,1.17,.028],[0,1.22,.96,.012]],color="#1a1210",join=False,
+                  coat=dict(length=64,width=.3,count=12000,spread=.03,tuft=.7,curl=.07,lie=[0,.42,-1]),swing=[8,11,4],lag=.31),
         **pair("ear",[[.07,-1.21,1.945,.042,.028],[.1,-1.213,2.03,.052,.022],[.092,-1.243,2.105,.004,.008]],cup=.85,open=[.3,-1,0],inner="#3b2117",swing=[5,0,7],lag=.2),
         **pair("lip",[[.026,-1.70,1.388,.0025],[.066,-1.668,1.382,.006],[.084,-1.625,1.386,.0045],[.088,-1.59,1.392,.002]],color="#2e1c16",mouth=True),
         muzzle=dict(color="#452418",join=True,square=.75,path=[[0,-1.575,1.475,.082,.1],[0,-1.668,1.385,.066,.062]]),
@@ -1448,7 +1448,8 @@ def hide(text,color,detail,px):
         s[:,:3] *= (1+.09*np.sin(z@[9,4,7]+2*np.sin(z@[3,11,5]))+.06*np.sin(z@[31,19,23]+3*np.sin(z@[17,29,13])))[:,None]
         links.append(first+link)
         put(k,horn(p[0],p[-1],row.get("wet",.3)) if row.get("horn") else lies(v,no,q,link,k=k,row=row,wet=row.get("wet",0)),skin)
-        inside = row.get("join","color" not in row and not row.get("flap") and not row.get("swing") and r.max()>.09*h and r.min()>.028*h)
+        # A leg that is broad at the root shares the skin however thin its shin.
+        inside = row.get("join","color" not in row and not row.get("flap") and not row.get("swing") and r.max()>.09*h and r.min()>(.016 if row.get("foot") else .028)*h)
         if inside: joined.append((row,len(f.parts)-1))
         if k in feet:
             foot = pattern("sole" if row["foot"] is True else row["foot"],PADS)
@@ -1466,6 +1467,8 @@ def hide(text,color,detail,px):
                 tall,thick = max(end[2],.002),r[-1,0]
                 run,back = (1/np.tan(np.radians(np.clip(wall[x],20,89))) for x in ("slope","heel"))
                 wide = foot.get("width",1.45)
+                # The band's hair hangs over the top of the wall, so the horn comes out from under it.
+                fringe = q and dict(q,length=max(q.get("length",2)*.75,60*thick),count=None)
                 turn = np.linspace(0,2*np.pi,29)
                 c,s_ = np.cos(turn),np.sin(turn)
                 c,s_ = np.sign(c)*np.abs(c)**.85,np.sign(s_)*np.abs(s_)**.85
@@ -1481,9 +1484,9 @@ def hide(text,color,detail,px):
                 for i in range(toes):
                     x = (2*i+1-toes)*thick*wide*.5
                     half = thick if toes==1 else thick*.62
-                    f.patch(cone(x,half,(1.2,1.03,.9),(.9,1.05,1.035)),ink*.9,LEATHER,loop=True)
+                    f.patch(cone(x,half,(1.2,1.03,.9),(.9,1.09,1.05)),ink*.9,LEATHER,loop=True)
                     links.append(np.full(len(f.parts[-1][0]),first+n-1))
-                    put(k,lies(*f.parts[-1][:2],fur_,along=np.array([0,-.3,-1.])/1.044,k=k),skin)
+                    put(k,lies(*f.parts[-1][:2],fringe,along=np.array([0,-.3,-1.])/1.044,k=k),skin)
                     sole = cone(x,half,(.95,.86,.55,.25,.08,0),(1,1.02,1.01,1.005,.99,.94))
                     f.patch(np.concatenate((sole,sole[-1:]*.02+sole[-1:].mean(1,keepdims=True)*.98)),dye,LEATHER,loop=True)
                     links.append(np.full(len(f.parts[-1][0]),first+n-1))
@@ -1561,6 +1564,14 @@ def hide(text,color,detail,px):
         # Share each joint's pull along the skin, without pulling a leg towards its neighbour.
         mix = mix.astype("f4")
         for _ in range(3): mix = (mix+adj@mix)*.5
+        # Where a limb meets the body the skin gives over a hand's width, or a swung leg crumples it.
+        reach = max(1,round(.06*h/step))
+        of = np.repeat(np.arange(len(mine)),np.diff(adj.indptr))
+        near = np.zeros(len(mine),bool)
+        near[of[mine[of]!=mine[adj.indices]]] = True
+        for _ in range(reach): near |= adj@near.astype("f4")>0
+        keep,move = diags((~near).astype("f4")),diags(near.astype("f4"))
+        for _ in range(2*reach*reach): mix = keep@mix+move@((mix+adj@mix)*.5)
         # A hundredth of a joint moves nothing anyone can see and costs as much as a whole one.
         mix.data[mix.data<.04] = 0
         mix.eliminate_zeros()

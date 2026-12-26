@@ -2806,7 +2806,7 @@ inline float3 living(CoreVaryings in, float3 n, float3 v, float3 p, thread float
             const float3 d = lie/max(L,1e-6f);
             const float fade = 1.f-smoothstep(.0008f,.003f,length(fwidth(in.rest)));
             worn = saturate((L-.002f)/.006f); L = 0.f;
-            base *= 1.f+fade*(.5f*(coreGrain((in.rest-d*(dot(in.rest,d)*.95f))*650.f)-.5f)+.3f*(coreGrain(d*(dot(in.rest,d)*380.f))-.5f));
+            base *= 1.f+fade*(.5f*(coreGrain((in.rest-d*(dot(in.rest,d)*.95f))*650.f)-.5f)+.3f*(coreGrain(d*(dot(in.rest,d)*380.f))-.5f)+.34f*(coreGrain(d*(dot(in.rest,d)*120.f))-.5f));
         } else if (L > 1e-4f) {
             const float3 d = lie/L;
             // The lie at rest, taken to where the skin is now by how both run over the screen.
