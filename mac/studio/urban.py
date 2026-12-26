@@ -44,7 +44,6 @@ def row(book, value):
 
 
 def lettering(b,spec,path,lo,h,spacing,r,pixel):
-    from .letters import solid
     from ashen_core import Mesh
     from .sculpt import Sculpt, rotate
     from .scene import _bulb, Surface
@@ -60,7 +59,7 @@ def lettering(b,spec,path,lo,h,spacing,r,pixel):
     positions = range(0,count,spec["rhythm"]) if "rhythm" in spec else [count//2 if at=="middle" else at]
     w = spec.get("width",min(4,bay*.82))
     height = spec.get("height",min(.79,h*.164))
-    if height<pixel*14: return
+    if height<pixel*5: return
     depth = spec.get("depth",.074)
     out = spec.get("out",.23)
     glow = spec.get("glow",0)
@@ -85,11 +84,13 @@ def lettering(b,spec,path,lo,h,spacing,r,pixel):
             b.tube(TRIM,IRON,[(*(pos[:2]-v*d),pos[2]+height*.5,.039) for d in (out,0)])
         if "back" in spec:
             back = spec["back"]
-            add(_bulb("box"),Surface(back[k%len(back)] if isinstance(back,list) else back,roughness=.32,emission=0 if text or "picture" in spec or "tubes" in spec else glow),
-                [0,0,-height/2],[w,depth,height])
+            color = back[k%len(back)] if isinstance(back,list) else back
+            if text or "picture" in spec or "tubes" in spec:
+                b.boards((TRIM,color),pos[None,:2],pos[2],turn[None,:2,0],-turn[None,:2,1],np.array([w]),depth,height)
+            else: add(_bulb("box"),Surface(color,roughness=.32,emission=glow),[0,0,-height/2],[w,depth,height])
         ink = Surface(spec.get("color","#ffe6bc"),emission=glow)
-        if glow: b.lights.append((*(pos[:2]+v*.23),pos[2],glow*1.6,ink.color))
         if text:
+            from .letters import solid
             letters = solid(text,**{k:spec[k] for k in ("font","spacing") if k in spec},bevel=0,depth=.04)
             p = letters.positions
             size = min(w*.83/max(.01,np.ptp(p[:,0])),height*.68/max(.01,np.ptp(p[:,2])))
@@ -99,7 +100,7 @@ def lettering(b,spec,path,lo,h,spacing,r,pixel):
             add((spec["picture"],w,height,spec.get("speed",1),spec.get("start",0)),Surface(**shine(glow)),[0,-depth/2-.008,-height/2])
         wire = Sculpt()
         for line in spec.get("tubes",[]):
-            wire.tube([[x,0,z] for x,z in line],[spec.get("radius",.032)]*len(line),1,0,guide=(0,1,0))
+            wire.tube([[x,0,z] for x,z in line],[spec.get("radius",.032)]*len(line),1,0,steps=max(4,round(8/(1+pixel*60))),guide=(0,1,0))
         if gap:=spec.get("bulbs"):
             for e in (-1,1):
                 for x in np.linspace(-.46*w,.46*w,1+int(w/gap)):
@@ -362,7 +363,9 @@ def house(b,r,s,xy=(0,0),turn=0,z=0):
                 normal = norm(sides)[:,::-1]*[1,-1]
                 gap = ((eye[:2]-bottom[:,:2])*normal).sum(1)
                 simple = (gap<0)&(np.abs(gap)*scale>.006)
-                if not drawn: simple |= np.hypot(gap,lo-eye[2])*scale>(max(.062,resolution) if not j else resolution)
+                # A grazing wall can be a long way down the street even with a small normal gap.
+                end = np.maximum(0,abs(((eye[:2]-bottom[:,:2])*norm(sides)).sum(1)-widths*.5)-widths*.5)
+                if not custom: simple |= np.hypot(np.hypot(gap,end),lo-eye[2])*scale> (max(.068,resolution) if not j else resolution)
                 if simple.any():
                     a = bottom[simple]
                     c = np.roll(bottom,-1,0)[simple]
@@ -473,7 +476,7 @@ def house(b,r,s,xy=(0,0),turn=0,z=0):
                     if abandoned and n*h<.04 and l>.9 and m<.05:
                         for a,c in zip(mid,u*width[:,None]*l):
                             b.tube(*ink,[(*(a+c*k),lo+t*h-.57*(1-4*k*k),.014) for k in np.linspace(-.5,.5,9)],4)
-                    else: b.boards(ink,mid,lo+t*h,u,v,width*l,m,n*h,look[1] if len(look)>1 else 0)
+                    else: b.boards(ink,mid,lo+t*h,u,v,width*l,m if m>pixel else 0,n*h,look[1] if len(look)>1 else 0)
             keep = ~occupied
             if keep.any():
                 u,v = along[keep],out[keep]
@@ -1779,7 +1782,7 @@ def plots(b,s,lines,edits,ground,seed,size):
                         end = center-away*d/2+u*w*.38
                         b.tube(TRIM,IRON,[(*(post+(end-post)*f),z+3.3-f*1.5*(1-f),.019) for f in np.linspace(0,1,7)],4)
                     b.box(TRIM,IRON,*post,.115,.115,z,z+3.48)
-                    b.box(LAMP,LIGHT,*post,.33,.33,z+3.47,z+3.98)
+                    b.lights.append((*post,z+3.47))
                     b.box(TRIM,IRON,*post,.47,.47,z+3.98,z+4.08)
     if surveyed and "water" in s and s.get("shore"):
         # Follow the actual waterline, including stretches with no street at the edge.
@@ -1998,7 +2001,13 @@ def streets(size,height,seed,traffic,wet,snow,square,changes,settlement,ground,m
             for u in (-pitch/6,pitch/6):
                 q = [x,y]+np.array([u,pitch/2-6.69])@np.array([[np.cos(a),np.sin(a)],[-np.sin(a),np.cos(a)]])
                 fires.append((*q,6.18+(b.street_z(q)[0] if b.street_z else 0),15,LIGHT))
-    fires.extend(b.lights)
+    # Film samples glowing glass in its light tree. A second point source at each
+    # sign or lantern would also trace every one of them in the wet mirror.
+    if b.lights:
+        from .scene import _bulb
+        bulbs = Swarm(_bulb("box"),b.lights,scale=(.33,.33,.51),color=LIGHT,emission=80)
+        bulbs.dimmer = dusk
+        b.street.append(("lanterns",bulbs))
     mesh.fires = np.array([f[:4] for f in fires])
     mesh.inks = np.array([tint(f[4]) for f in fires])
     mesh.roads,mesh.pitch,mesh.centers = roads,pitch,centers
@@ -2165,10 +2174,14 @@ def wild(scene,host,t,name,years,daylight):
         scene.objects.append(part)
 
 
+def dusk(scene):
+    sun = scene.sun
+    return (1-np.clip((sun.direction[2]-.02)/.18,0,1)*np.clip((sun.power-.18)/.94,0,1))*getattr(scene,"world",{}).get("lights",1)
+
+
 def streetlights(scene,host,eye,fov,pixels=1080):
-    sun,fires = scene.sun,host.mesh.fires
-    dusk = 1-np.clip((sun.direction[2]-.02)/.18,0,1)*np.clip((sun.power-.18)/.94,0,1)
-    strength = dusk*getattr(scene,"world",{}).get("lights",1)
+    fires = host.mesh.fires
+    strength = dusk(scene)
     if strength<=0: return
     # Beyond the range of individual pools the street already carries their light.
     lamps = scene.lamps = getattr(scene,"lamps",[])
@@ -2206,8 +2219,10 @@ def drive(scene,host,t,name,seed,eye,fov):
         part = copy(group)
         if daylight: part.traced = True
         moved = np.any(host.position) or not np.array_equal(host.transform,np.eye(3))
-        if moved or host.material.tag or not host.casts_shadow:
+        dimmer = getattr(group,"dimmer",None)
+        if moved or host.material.tag or not host.casts_shadow or dimmer:
             part.records = group.records.copy()
+            if dimmer: part.records[:,19] *= dimmer(scene)
             part.records[:,23] = host.material.tag
             part.records[:,27] = 0 if host.casts_shadow else -1
         if moved:
