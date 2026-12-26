@@ -130,6 +130,9 @@ def house(b,r,s,xy=(0,0),turn=0,z=0):
     damage = sum(round(np.clip(v,0,1)*15)<<i for v,i in zip((age,broken,grown),(12,16,20)))
     def paint(color,made=None,part=TRIM):
         from .scene import Surface
+        from .schema import MATTER
+        if made is None or isinstance(made,str) and made in MATTER:
+            return part+damage+(128*(1+MATTER.index(made)) if made else 0),color
         mat = Surface(made=made)
         # The palette uses the slot which holds a panel's vertical coordinate.
         if mat.palette and part==DOOR: part = TRIM
@@ -144,19 +147,27 @@ def house(b,r,s,xy=(0,0),turn=0,z=0):
         return np.column_stack((xy+f,np.full(len(f),h)))
     def laid(ink,unit,part):
         if not unit: return ink
-        a,c = unit
-        if a<=0 or c<0: raise ValueError("Use [width, lap] in metres, [width,0] for seams or [] for a plain face")
+        if len(unit)!=2 or unit[0]<=0 or unit[1]<0: raise ValueError("Use [width, lap] in metres, [width,0] for seams or [] for a plain face")
         key = len(b.units)+1
         b.units[key] = [round(2048+64*np.log2(x)) if x else 0 for x in unit]
         return ink[0]-TRIM+part+key*2**24,ink[1]
     wall = laid(wall,s.get("courses"),COURSE)
-    if s["parts"] and not lift and pixel<.12:
+    if s["parts"] and not lift and pixel<.075:
         foot = paint("#968471","stone")
         strip(rim(p*1.013,z-.045),rim(p*1.013,z+.094),foot)
         strip(rim(p*1.013,z+.094),rim(p,z+.11),foot)
     if lift:
         for point in p+xy: b.box(*trim,*point,.28,.28,z,z+lift)
+        if s["parts"] and len(p)==4:
+            b.boards(trim,np.asarray(xy)[None],z+lift-.09,axes[:1],-axes[1:],np.array([w]),d,.18)
     rules = [row(PARTS,k) if not isinstance(k,str) or k in PARTS else dict(object=k) for k in s["parts"]]
+    # A centred pane alone suffices for a new window.
+    for part in rules:
+        for x,y,t,l,m,n,*look in part.get("boards",[]):
+            if look and look[0]=="pane" and x==0 and "cut" not in part:
+                part["cut"] = [l,t-n/2,t+n/2]
+    pitch = np.mean(levels)
+    if pixel>.084 and not s.get("setbacks"): heights = heights[[0,-1]]
     f = 1
     for j,(lo,hi) in enumerate(zip(heights,heights[1:])):
         g = s.get("setbacks",{}).get(str(j),f)
@@ -167,7 +178,7 @@ def house(b,r,s,xy=(0,0),turn=0,z=0):
             if not rules or pixel>.084:
                 exterior = wall
                 if rules and any(k.get("cut") for k in rules):
-                    b.fronts.append((s["bay"],hi-lo,.52,.56,1,0))
+                    b.fronts.append((s["bay"],pitch,.52,.56,1,0))
                     exterior = (1-len(b.fronts),s["color"])
                 strip(bottom,rim(path,hi),exterior)
                 if s.get("curve"): b.smooth.append((len(b.faces)-1,len(b.faces),len(path)))
@@ -203,15 +214,18 @@ def house(b,r,s,xy=(0,0),turn=0,z=0):
                     occupied |= keep
                     if part.get("entry"): doors |= keep
                     wide,sill,head = cut
+                    if not (0<wide<=1 and 0<=sill<head<=1): raise ValueError("Use cut=[width,sill,head] in shares, such as [.5,.25,.8]")
                     def opening(w,a,c,y):
                         q = np.empty((len(width),4,3))
                         q[:,:,:2] = (place+v*y)[:,None]+u[:,None]*width[:,None,None]*w*np.array([-.5,.5,.5,-.5])[:,None]
                         q[:,:,2] = lo+h*np.array([a,a,c,c])
                         return q
                     deep = min(s["reveal"],.24*min(w,d))
-                    last = opening(1,0,1,0)
+                    outer = last = opening(1,0,1,0)
                     for edge in (opening(wide,sill,head,0),opening(wide,sill,head,-deep)):
                         q = np.stack((last,np.roll(last,-1,1),np.roll(edge,-1,1),edge),2)
+                        if s.get("curve") and not court and last is outer:
+                            b.rounded.append((len(b.faces),xy,axes.T@np.diag([w**-2,d**-2])@axes))
                         b.faces.append((q.reshape(-1,4,3),*wall,b.dice))
                         last = edge
                 if "object" in part: b.objects(part,place,u,v,lo,width,h)
@@ -227,16 +241,20 @@ def house(b,r,s,xy=(0,0),turn=0,z=0):
                     if min(width.max()*l,n*h)<pixel*1.25 and not cut: continue
                     # Hardware travels with the leaf, lintels stay at the outer face.
                     inset = cut and (y<=0 or part.get("entry") and t+n/2<=head and t-n/2>=sill-.008 and abs(x)+l/2<=wide/2+.001)
-                    mid = place+u*(width*x)[:,None]+v*(y-(deep if inset else 0))
+                    depth = -deep-m/2 if cut and dye=="pane" else y-(deep if inset else 0)
+                    mid = place+u*(width*x)[:,None]+v*depth
                     b.boards(ink,mid,lo+t*h,u,v,width*l,m,n*h,look[1] if len(look)>1 else 0)
             keep = ~occupied
             if keep.any():
                 u,v = along[keep],out[keep]
+                if s.get("curve") and not court:
+                    b.rounded.append((len(b.faces),xy,axes.T@np.diag([w**-2,d**-2])@axes))
                 b.boards(wall,at[keep],lo+h/2,u,v,span[keep],0,h)
     # Draw the same section round every outline, including the eaves of the court.
     # A fascia closes the shadow below the overhang.
-    eave = ((p*f@axes.T)*(1+2*s["eaves"]/np.array([w,d])))@axes
-    strip(rim(eave,heights[-1]-.17),rim(eave,heights[-1]+.018),trim)
+    spread = 1+2*s["eaves"]/np.array([w,d]) if pixel<.12 else 1
+    eave = ((p*f@axes.T)*spread)@axes
+    if pixel<.12: strip(rim(eave,heights[-1]-.17),rim(eave,heights[-1]+.018),trim)
     profile = s["roof"]
     if isinstance(profile,str):
         if profile not in ROOFS: raise ValueError("Give roof points [height,radius] or try hip")
@@ -244,21 +262,21 @@ def house(b,r,s,xy=(0,0),turn=0,z=0):
     top = heights[-1]
     lay = s["lay"] if not s.get("curve") else []
     tiles = laid(cap,lay,LAID)
-    if lay and pixel<.09 and rules:
+    if lay and pixel<.06 and rules:
         for a,c in zip(eave,np.roll(eave,-1,0)):
             if np.linalg.norm(a-c)>.3: b.tube(TRIM,IRON,[(*q,top-.076,.071) for q in (a+xy,c+xy)])
     last = rim(p*f,top-.17)
     start = len(b.faces)
     for t,radius,*other in profile:
         scale = np.array([radius,other[0] if other else radius])
-        edge = ((p*f@axes.T)*(1+2*s["eaves"]/np.array([w,d]))*scale)@axes
+        edge = ((p*f@axes.T)*spread*scale)@axes
         if court: edge = (edge+p*f)*.5
         new = rim(edge,top+s["rise"]*t)
         if t==0:
-            strip(last,rim(edge,top-.17),trim)
+            if pixel<.12: strip(last,rim(edge,top-.17),trim)
             start = len(b.faces)
         else:
-            if not radius and other and other[0] and len(p)==4 and not court and len(profile)==2 and "footprint" not in s:
+            if not radius and other and other[0]==1 and len(p)==4 and not court and len(profile)==2 and "footprint" not in s:
                 # Gable ends belong to the wall. Set the verge ahead of the plaster.
                 ends = rim(p*f,top)
                 peaks = rim(((p*f@axes.T)*[0,other[0]])@axes,top+s["rise"]*t)
@@ -266,21 +284,34 @@ def house(b,r,s,xy=(0,0),turn=0,z=0):
                 b.faces[-1] = (b.faces[-1][0][::2],*wall,b.dice)
                 strip(last,new,tiles)
                 b.faces[-1] = (b.faces[-1][0][1::2],*tiles,b.dice)
-                for i in (0,2):
-                    for k in (i,i+1):
-                        b.tube(*trim,[(*last[k],.085),(*new[k],.085)])
+                if pixel<.065:
+                    for k in range(4): b.tube(*trim,[(*last[k],.085),(*new[k],.085)])
             else: strip(last,new,tiles if radius<1 else cap)
         last = new
+    # For a lip larger than a pixel, carry the lower edge over the course below it.
+    if lay and lay[1]>pixel and lay[1]>0 and pixel<.018 and len(profile)==2 and not court and radius<1:
+        for k in range(start,len(b.faces)):
+            faces,kind,color,dice = b.faces[k]
+            if kind!=tiles[0]: continue
+            bands = []
+            for a,c,g,h in faces:
+                span = np.linalg.norm((h+g-a-c)/2)
+                rows = np.linspace(0,1,1+max(1,round(span/lay[1])))[:,None]
+                left,right = a+rows*(h-a),c+rows*(g-c)
+                lip = np.array([0,0,min(.024,lay[1]*.15)])*min(1,(.018-pixel)/.01)
+                bands.extend([np.stack((left[:-1]+lip,right[:-1]+lip,right[1:],left[1:]),1),
+                              np.stack((left[:-1],right[:-1],right[:-1]+lip,left[:-1]+lip),1)])
+            b.faces[k] = (np.concatenate(bands),kind,color,dice)
     if lay and not radius and other and other[0] and pixel<.15 and len(p)==4:
         ridge = new[[0,2]]
         b.tube(*cap,[(*q,.12) for q in ridge],8)
-    if rules and not court and not s.get("curve") and pixel<.16 and (b.dice*13)%1<s["chimney"]:
+    if rules and not court and not s.get("curve") and pixel<.13 and (b.dice*13)%1<s["chimney"]:
         pos = xy+np.array([.13*w,.24*d])@axes
         flue = paint("#b88868","brick")
         peak = top+s["rise"]+.5+b.dice
         for a,c,l,ink in ((top-.1,peak,.62,flue),(peak-.2,peak,.78,trim),(peak,peak+.31,.38,flue),(peak+.31,peak+.34,.32,(TRIM,"#231e1b"))):
             b.box(*ink,*pos,l,l,a,c)
-    if s.get("curve") and len(profile)>2:
+    if s.get("curve") and len(profile)>2 and len(b.faces)>start:
         b.smooth.append((start,len(b.faces),len(p)))
     if court:
         # Match unequal rings by perimeter, starting at the closest pair of corners.
@@ -304,9 +335,9 @@ def dye(paint):
 
 class Blocks:
     def __init__(self,course=(),models=None,lens=None):
-        self.lens,self.units = lens,{}
+        self.lens,self.units,self.weeds = lens,{},[]
         self.models,self.marks,self.sites = models or {},[(0,0,"")],{}
-        self.course,self.smooth = course,[]
+        self.course,self.smooth,self.rounded = course,[],[]
         self.fronts = [(0,0,0,0,0,0)]
         self.boxes, self.faces, self.dice = [], [], .5
         self.trees,self.posts,self.grove,self.tracks,self.walks = [],[],[],[],[]
@@ -453,12 +484,15 @@ class Blocks:
         normals = np.repeat(normal,4,0)
         offsets = np.cumsum([len(q) for q in faces])
         timber = ((look[:,4].astype(int)>>7)&31)==10
-        timber &= ~panes
+        timber &= ~(panes|wall)
         finish[timber,:,4] = (np.ptp(p[timber,:,2],axis=1)>np.linalg.norm(p[timber,1,:2]-p[timber,0,:2],axis=1))[:,None]
         for i,(a,c) in units:
             finish[offsets[i-1]:offsets[i],:,4] = a+4096*c
+        for i,xy,matrix in self.rounded:
+            lo,hi = offsets[i:i+2]
+            normals[4*lo:4*hi,:2] = norm((p[lo:hi,:,:2]-xy)@matrix).reshape(-1,2)
         for start,end,n in self.smooth:
-            lo,hi = offsets[[start+1,end]]
+            lo,hi = offsets[[start,end]]
             q = normal[lo:hi].reshape(-1,n,3)
             side = norm(q+np.roll(q,1,1))
             edge = norm(np.concatenate((side[:1],side[1:]+side[:-1],side[-1:])))
@@ -840,11 +874,13 @@ def paths(size,s):
 
 def plots(b,s,lines,edits,ground,seed):
     from .movement import Footing
+    from scipy.spatial import cKDTree
     width,step,walk = s.get("width",6),s.get("spacing",11),s.get("kerb",1.35)
+    if "years" in s:
+        s["abandoned" if s["years"]<0 else "age"] = min(1,abs(s["years"])/50)
     if ground:
         mesh,offset,matrix = ground
         from .world import TILE
-        from scipy.spatial import cKDTree
         from scipy.ndimage import gaussian_filter1d
         # Work on a private copy. All six references to a grid corner get the same cut.
         b.land = copy(mesh)
@@ -865,6 +901,9 @@ def plots(b,s,lines,edits,ground,seed):
         if np.any(np.diff(distance)<=0): raise ValueError(f"Give {name} distinct XY points along its length")
         length = distance[-1]
         samples = np.unique(np.r_[distance,np.linspace(0,length,1+int(np.ceil(length/(.8 if ground else 3))))])
+        if b.lens and not ground and "streets" not in s:
+            pixel = max(0,(abs(b.lens[0][2])-abs(p[0,2]))*b.lens[1])
+            samples = np.linspace(0,length,2+int(length/max(3,42*pixel)))
         path = np.column_stack([np.interp(samples,distance,u) for u in p.T])
         left = norm(np.gradient(path[:,:2],samples,axis=0))[:,::-1]*[-1,1]
         half = width/2
@@ -874,9 +913,10 @@ def plots(b,s,lines,edits,ground,seed):
             dist,idx = cKDTree(path[:,:2]).query(world[:,:2])
             blend = np.clip((half+walk+3-dist)/2,0,1)
             level = path[idx,2]-(1.25 if canal else .22)
-            land[:,2] += (level-world[:,2])*blend/matrix[-1]
+            land[:,2] += (level-land[:,2]*matrix[-1]-offset[-1])*blend/matrix[-1]
         others = [q for road,q in crossings.items() if road!=name]
         obstacles = np.vstack(others) if others else np.empty((0,2))
+        nearby = cKDTree(obstacles)
         b.mark(name)
         def edge(across,up):
             q = path.copy()
@@ -886,28 +926,39 @@ def plots(b,s,lines,edits,ground,seed):
         def band(a,c,color,kind=ROOF):
             b.faces.append((np.stack((a[:-1],a[1:],c[1:],c[:-1]),1),kind,color,b.dice))
         level = .018 if canal else .098
-        wear = round(max(s.get("age",0),s.get("abandoned",0))*15)<<12
+        wear = (round(max(s.get("age",0),s.get("abandoned",0))*15)<<12)+(round(max(s.get("grown",0),s.get("abandoned",0))*15)<<20)
         pave = TRIM+128*2+wear
-        band(edge(-half,level),edge(half,level),s.get("paving","#205565" if canal else "#ae9c87"),WATER if canal else pave)
+        road = s.get("paving","#205565" if canal else "#ae9c87")
+        a,c = edge(-half,level),edge(half,level)
+        if not canal:
+            # Replace a steep run with level treads, closing the vertical face of each.
+            runs = np.diff(path[:,2])
+            count = np.where(abs(runs)>.31*np.diff(samples),np.ceil(abs(runs)/.17),1).astype(int)
+            if max(count)>1:
+                def steps(q):
+                    t = np.repeat(np.arange(len(count)),count)
+                    f = (np.arange(len(t))-np.repeat(np.cumsum(count)-count,count))/count[t]
+                    low = q[t]+(q[t+1]-q[t])*f[:,None]
+                    high = np.vstack((low[1:],q[-1]))
+                    high[:,2] = np.where(count[t]>1,low[:,2],high[:,2])
+                    return np.vstack((np.stack((low,high),1).reshape(-1,3),q[-1]))
+                a,c = steps(a),steps(c)
+        band(a,c,road,WATER if canal else COURSE+wear)
         if s.get("trams"):
             for k in (-.74,.74): band(edge(k-.047,.109),edge(k+.047,.109),IRON)
         b.tracks.append((name,samples,edge(0,level+.012),left))
-        if walk:
-            for e in (-1,1): b.walks.append(edge(e*(half+walk*.66),.21))
         count = s.get("plots",int(length/step))
         for sign in (-1,1):
             near,far = sign*half,sign*(half+walk)
             if walk:
                 # End the kerb at the mouth of a crossing.
                 lip = edge(near,.21)
-                open_ = np.zeros(len(path),bool)
-                if len(obstacles):
-                    from scipy.spatial import cKDTree
-                    open_ = cKDTree(obstacles).query(lip[:,:2])[0]<half+.33
+                open_ = nearby.query(lip[:,:2])[0]<half+.33
                 def walk_edge(x,z):
                     q = edge(x,z)
                     q[open_,2] = path[open_,2]+.096
                     return q
+                b.walks.append(walk_edge(sign*(half+walk*.66),.21)[::sign])
                 band(walk_edge(near,-1.3 if ground or canal else -.04),walk_edge(near,.21),"#75634d",pave)
                 band(walk_edge(min(near,far),.21),walk_edge(max(near,far),.21),"#cabb9e",pave)
                 band(walk_edge(far,.21),walk_edge(far,-2 if ground or canal else -.24),"#887365",pave)
@@ -949,32 +1000,46 @@ def plots(b,s,lines,edits,ground,seed):
                 cells = [(x,y) for x in range(int((front[0]-w-d)//16),int((front[0]+w+d)//16)+1)
                                for y in range(int((front[1]-w-d)//16),int((front[1]+w+d)//16)+1)]
                 lo,hi = -w/2,w/2
-                for barrier,pad in [(obstacles,half+walk)]+[(q,.1) for cell in cells for q in occupied.get(cell,())]:
+                road = obstacles[nearby.query_ball_point(front,w+d+width+2*walk)]
+                neighbours = {key:q for cell in cells for key,q in occupied.get(cell,())}
+                for barrier,pad in [(road,half+walk)]+[(q,.1) for q in neighbours.values()]:
                     X,Y = ((barrier-front)@axes.T).T
                     hit = (X>lo-pad)&(X<hi+pad)&(Y>-pad)&(Y<d+pad)
                     if not hit.any(): continue
                     a,c,t = X[hit].min()-pad,X[hit].max()+pad,Y[hit].min()-pad
-                    if t>2 and t*(hi-lo)>d*max(hi-c,a-lo): d = t
+                    if t>0 and t*(hi-lo)>d*max(hi-c,a-lo): d = t
                     elif hi-c>a-lo: lo = c
                     else: hi = a
-                if hi-lo<1.8: continue
+                if hi<=lo: continue
+                if min(hi-lo,d)<min(rule["bay"]*.55,w,d):
+                    b.mark(address)
+                    b.boards((pave,"#97836b"),(front+u*((lo+hi)/2)+away*d/2)[None],mid[2]+.11,u[None],-away[None],np.array([hi-lo]),d,.21)
+                    continue
                 rule["width"],rule["depth"] = w,d = hi-lo,d
                 center = front+u*((lo+hi)/2)+away*d/2
                 corners = rect(w,d)@axes+center
                 border = np.concatenate([np.linspace(a,c,2+int(np.linalg.norm(a-c))) for a,c in zip(corners,np.roll(corners,1,0))])
-                for cell in cells: occupied.setdefault(cell,[]).append(border)
+                for cell in cells: occupied.setdefault(cell,[]).append((address,border))
                 z = mid[2]+(.21 if walk else .098)
                 b.mark(address)
-                if ground or mid[2] or canal:
-                    bottom = min(z-.25,floor.heights(corners).min()-.55 if ground else -1.23)
+                if ground or mid[2] or canal or walk and (not b.lens or np.linalg.norm(np.subtract(b.lens[0][:2],center))*b.lens[1]<.12):
+                    bottom = min(z-.25,floor.heights(corners).min()-.55 if ground else -1.23 if canal else -.04)
                     b.boards((pave,"#947f68"),center[None],(z+bottom)*.5,u[None],-away[None],np.array([w+.08]),d+.12,z-bottom)
                 sites[address] = ([*center,z],w)
                 b.dice = r.uniform(.35,.92)
                 house(b,r,rule,center,np.arctan2(*u[::-1]),z)
+                if rule.get("lift") and walk:
+                    n = int(np.ceil(rule["lift"]/.18))
+                    for step_ in range(n):
+                        h = rule["lift"]*(1-step_/n)
+                        b.boards((pave,"#b1a089"),(front-away*((step_+.5)*walk/n))[None],z+h/2,u[None],-away[None],np.array([1.7]),walk/n,h)
+                growth = max(rule["grown"],rule["abandoned"])
+                for t in np.arange(.1,growth,.14):
+                    pt = center-away*(d/2+.14)+u*w*(.45-((t+b.dice)*3.7)%.9)
+                    b.weeds.append((*pt,z,b.dice*7,(.37+.86*t)*growth,0))
                 post = mid[:2]+away*(half+walk*.46)+u*w*.44
                 if s.get("trees") and j%2==0:
-                    foot = z-.16
-                    b.trees.append((*post,foot+.16,r.random()*6,r.uniform(.74,1.28),0))
+                    b.trees.append((*post,z,r.random()*6,r.uniform(.74,1.28),0))
                 elif s.get("lamps"):
                     b.box(TRIM,IRON,*post,.115,.115,z,z+3.48)
                     b.box(LAMP,LIGHT,*post,.33,.33,z+3.47,z+3.98)
@@ -1019,7 +1084,7 @@ def streets(size,height,seed,traffic,wet,snow,square,changes,settlement,ground,m
     if edits: raise ValueError(f"Unknown address {next(iter(edits))}. Try {next(iter(sites),'1,1')} or read plan()")
     weather = int(wet or snow)+2*int(snow)+4*int(square)
     mesh = b.mesh(weather,None if lines else pitch)
-    mesh.land = (ground[0],settle(b.land)) if ground else None
+    mesh.land = settle(b.land) if ground else None
     mesh.roads,mesh.pitch,mesh.centers = roads,pitch,centers
     mesh.sites,mesh.lines = sites,lines
     mesh.tracks = list(routes(b,s,traffic)) if lines else []
@@ -1031,10 +1096,10 @@ def streets(size,height,seed,traffic,wet,snow,square,changes,settlement,ground,m
         parent = key.rstrip("0123456789") if lines else key.split("/")[0]
         if parent in mesh.names: mesh.names.setdefault(key,mesh.names[parent]+key[len(parent):])
     mesh.street = []
-    for name,places in (("trees",b.trees),("grove",b.grove),("posts",b.posts)):
-        if not places or not s.get("lamps" if name=="posts" else "trees",True):
+    for name,places in (("trees",b.trees),("grove",b.grove),("posts",b.posts),("weeds",b.weeds)):
+        if not places or name!="weeds" and not s.get("lamps" if name=="posts" else "trees",True):
             continue
-        model = posts(pitch,weather) if name=="posts" else tree(snow,s.get("trees",True))
+        model = posts(pitch,weather) if name=="posts" else tree(snow,dict(kind="vine",height=2.7,leaf_size=.022,branching=25) if name=="weeds" else s.get("trees",True))
         a = np.asarray(places)
         size_ = a[:,4] if name!="posts" else 1
         data = np.zeros((len(a),4))
@@ -1050,7 +1115,7 @@ def streets(size,height,seed,traffic,wet,snow,square,changes,settlement,ground,m
     mesh.size, mesh.wet = size, wet or snow or s.get("canal",False)
     # Studio counts a swarm once against its geometry budget. The receipt counts every copy.
     mesh.cost = triangle_count(mesh)+sum(triangle_count(group.mesh) for _,group in mesh.street)
-    mesh.cost += sum(triangle_count(model) for model,*_ in mesh.tracks)
+    mesh.cost += sum(triangle_count(model) for pieces,*_ in mesh.tracks for model,_ in pieces)
     mesh.cost += sum(triangle_count(CARS[row[0]])+2 for row in mesh.lanes)
     return mesh
 
@@ -1107,11 +1172,6 @@ class Town:
 def drive(scene,host,t,name):
     mesh = host.mesh
     town = Town(host)
-    if mesh.land:
-        for one in scene.objects:
-            if one.mesh is mesh.land[0]:
-                one.mesh = mesh.land[1]
-                break
     host.block,host.corner,host.lane,host.pitch,host.plan = town.block,town.corner,town.lane,town.pitch,town.plan
     scene.towns = {**getattr(scene,"towns",{}),name:town}
     daylight = bool(getattr(scene,"daylight",0))

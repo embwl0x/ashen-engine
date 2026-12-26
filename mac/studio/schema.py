@@ -321,7 +321,7 @@ FLOW = either("A vehicle or its parts. See describe flow cart.",WORD,record(dict
 TOWN = either("A settlement name or fields. Try describe town village.",WORD,
               record(dict(grid={"type":"boolean"},like=WORD,style=either("One style or a mix",STYLE,series(STYLE,1)),size=METRES,height=METRES,
                           streets={"type":"object","additionalProperties":STREET},rows=SEED,radial=SEED,winding=number(0,10000),
-                          age=UNIT,broken=UNIT,grown=UNIT,abandoned=UNIT,
+                          years=CM,age=UNIT,broken=UNIT,grown=UNIT,abandoned=UNIT,
                           width=METRES,spacing=METRES,kerb=number(0,1000),paving=HEX,ground=WORD,trees={},lamps={"type":"boolean"},
                           walkers=record(dict(who=WHO,cast=CROWD["cast"],do=ACTS)),flow=either("Traffic on streets",FLOW,series(FLOW)),
                           trams={"type":"boolean"},canal={"type":"boolean"},sides=series(number(-1,1,"integer")),

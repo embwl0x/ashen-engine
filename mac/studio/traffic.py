@@ -180,9 +180,13 @@ FLOW = dict(
               *[["lamp",0,e*5.98,.28,.08,.73,.99] for e in (-1,1)]]),
     boat=dict(speed=2,gap=43,hull=[[-.46,-2],[.46,-2],[.69,-1],[.56,1.4],[0,2.6],[-.56,1.4],[-.69,-1]],
               boxes=[["#855135",0,y,1.08,.29,.41,.48] for y in (-1,.1,.95)]),
-    cart=dict(speed=1.5,gap=51,wheels=[[x,0,.53] for x in (-.78,.78)],
-              boxes=[["#845634",0,0,1.43,2.4,.48,.64],*[["#9a6941",e*.67,0,.08,2.4,.64,1.14] for e in (-1,1)],
-                     *[["#604631",0,e*1.16,1.36,.08,.64,1.12] for e in (-1,1)]]),
+    cart=dict(speed=1.5,gap=51,wheels=[[x,-.19,.59] for x in (-.79,.79)],
+              boxes=[["#845634",0,0,1.39,2.1,.57,.69],["#31291e",0,-.19,1.82,.12,.53,.65],
+                     *[["#865535",x,.95,.078,3.42,.52,.61] for x in (-.44,.44)],
+                     *[[c,e*.65,0,.08,2.14,z,z+.131] for e in (-1,1) for z,c in zip([.69,.84,.99],["#90582c","#a56935","#a46a40"])],
+                     *[["#623d21",e*.69,y,.076,.1,.55,1.22] for e in (-1,1) for y in (-.93,.91)],
+                     *[["#976039",0,e*1.02,1.28,.08,z,z+.131] for e in (-1,1) for z in (.69,.84,.99)],
+                     *[["#3c3630",x,-1.08,.061,.04,.56,1.13] for x in (-.51,.51)]]),
     bicycle=dict(speed=4,gap=38,wheels=[[0,y,.35] for y in (-.57,.57)],
               tubes=[[[0,-.57,.35],[0,-.24,.82],[0,.39,.84],[0,0,.33],[0,-.57,.35]],
                      [[0,-.24,.82],[0,0,.33]],[[0,.57,.35],[0,.32,1.04]], [[-.26,.32,1.04],[.26,.32,1.04]]],
@@ -203,11 +207,16 @@ def routes(b,s,density):
             hull = np.array(rule["hull"])
             body.loft(TRIM,"#82412b",0,0,hull*.81,hull,-.22,.39)
             body.loft(TRIM,"#c69966",0,0,hull*1.04,hull*1.04,.39,.43)
+        pieces = [(body.mesh(0),None)] if body.boxes or body.faces else []
         for x,y,r in rule.get("wheels",[]):
-            q = ring(24,r)+[y,r]
-            body.tube(TRIM,IRON,[(x,*v,.035) for v in [*q,q[0]]])
-            for a,c in zip(q[:12:2],q[12::2]): body.tube(TRIM,IRON,[(x,*a,.009),(x,*c,.009)],4)
-        if not body.boxes and not body.faces: raise ValueError("Give flow boxes, tubes, wheels or a hull, or try cart")
+            if r<=0: raise ValueError("Give a wheel as [x,y,positive radius] in metres")
+            hub,q = Blocks(),ring(32,r*.953)
+            hub.tube(TRIM,IRON,[(0,*v,.047*r) for v in [*q,q[0]]])
+            hub.tube(TRIM,IRON,[(-.12*r,0,0,.11*r),(.12*r,0,0,.11*r)])
+            for a,c in zip(q[:16:2],q[16::2]): hub.tube(TRIM,IRON,[(0,*a,.026*r),(0,*c,.026*r)],4)
+            pieces.append((hub.mesh(0),[x,y,r]))
+        if not pieces: raise ValueError("Give flow boxes, tubes, wheels or a hull, or try cart")
+        if rule.get("gap",50)<=0: raise ValueError("Use a positive gap between vehicles, such as 25 metres")
         paths = []
         for label,length,p,left in b.tracks:
             if rule.get("street",label)!=label: continue
@@ -215,7 +224,7 @@ def routes(b,s,density):
             q[:,:2] += left*rule.get("across",0)
             n = max(1,round(density*length[-1]/rule.get("gap",50)))
             paths.append((length,q,(np.arange(n)+.26)*length[-1]/n))
-        if paths: yield body.mesh(0),rule.get("speed",3),paths
+        if paths: yield pieces,rule.get("speed",3),paths
 
 
 @lru_cache(maxsize=6)
@@ -249,7 +258,7 @@ def pavement(density,seed,eye,fov):
 
 def ride(scene,host,t,name,town,daylight):
     mesh = host.mesh
-    for i,(body,speed,paths) in enumerate(mesh.tracks):
+    for i,(pieces,speed,paths) in enumerate(mesh.tracks):
         at,angle,pitch,ids = [],[],[],[]
         for length,q,start in paths:
             along = (start+t*speed)%length[-1]
@@ -260,11 +269,18 @@ def ride(scene,host,t,name,town,daylight):
             pitch.extend(np.arctan2(delta[:,2],np.linalg.norm(delta[:,:2],axis=1)))
             ids.extend(np.floor((start+t*speed)/length[-1]))
         turn = turns([0,0,1],angle)@turns([1,0,0],pitch)
-        cars = Swarm(body,np.array(at)@host.transform.T+host.position,host.transform@turn,
-                     ids=np.arange(len(at))+len(at)*np.array(ids,int),tag=host.material.tag)
-        cars.owner,cars.known_as = name,f"{name}.flow{i}"
-        cars.records[:,30] = -20
-        scene.objects.append(cars)
+        at = np.array(at)@host.transform.T+host.position
+        turn = host.transform@turn
+        ids = np.arange(len(at))+len(at)*np.array(ids,int)
+        for j,(body,axle) in enumerate(pieces):
+            pos,rot = at,turn
+            if axle:
+                pos = at+turn@axle
+                rot = turn@turns([1,0,0],-t*abs(speed)/axle[2])
+            cars = Swarm(body,pos,rot,ids=ids,tag=host.material.tag,shadow=host.casts_shadow)
+            cars.owner,cars.known_as = name,f"{name}.flow{i}.{j}"
+            cars.records[:,30] = -20
+            scene.objects.append(cars)
     loop = mesh.size-16
     for car,east,way,fixed,start,paint,turn in mesh.lanes:
         travel = start+way*t*10.5

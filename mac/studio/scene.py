@@ -358,6 +358,7 @@ class Shot:
                 except ValueError as e:
                     raise Problem(f"$.objects.{key}",str(e)) from None
                 if make is city:
+                    if mesh.land: self.meshes[ground] = mesh.land
                     self.cities[key] = len(self.meshes)-1
                     self.triangles += mesh.cost
                 else:
