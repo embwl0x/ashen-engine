@@ -624,7 +624,7 @@ def dye(paint):
 
 class Blocks:
     def __init__(self,models=None,lens=None):
-        self.street_z = None
+        self.street_z = self.limit = None
         self.lens,self.units,self.weeds,self.street = lens,{},[],[]
         self.models,self.marks,self.sites = models or {},[(0,0,"")],{}
         self.smooth,self.rounded = [],[]
@@ -642,6 +642,7 @@ class Blocks:
         if kind==ROAD:
             lane = abs((span[1:]+span[:-1])*.5-self.roads[:,None]).min(0)<8
             tiles = tiles[lane[:,None]|lane]
+            if self.limit: tiles = tiles[self.limit(tiles[:,:,:2].mean(1))<=0]
         self.faces.append((tiles.reshape(-1,4,3),kind,color,self.dice))
         if z:
             for edge in (p[0],p[:,-1],p[-1,::-1],p[::-1,0]):
@@ -900,24 +901,30 @@ def tree(settings):
 
 def park(b,r,x,y,width,color):
     # Four lawns with a gravel walk between them and seats facing the walk.
-    b.box(TRIM,"#c1ab8b",x,y,width,width,.16,.18)
+    def box(kind,ink,u,v,w,d,lo,hi):
+        if b.street_z and w==d and w>1:
+            b.pave(np.linspace(-w/2,w/2,9),kind,ink,hi,u,v)
+        else:
+            z = b.street_z([u,v])[0] if b.street_z else 0
+            b.box(kind,ink,u,v,w,d,lo+z,hi+z)
+    box(TRIM,"#c1ab8b",x,y,width,width,.16,.18)
     a = width/2-1.65
     for i in (-1,1):
         for j in (-1,1):
             u,v = x+i*(a/2+1.65),y+j*(a/2+1.65)
-            b.box(GRASS,color or "#70873c",u,v,a,a,.18,.28)
+            box(GRASS,color or "#70873c",u,v,a,a,.18,.28)
             for dx,dy in ((-.28,-.27),(.25,-.26),(.17,.24),(-.29,.21)):
                 at = np.array([u,v])+a*([dx,dy]+r.uniform(-.085,.085,2))
-                b.grove.append((*at,.16,r.uniform(0,6.28),r.uniform(1.35,2.35),r.integers(3)))
-            b.box(TRIM,IRON,x+i*1.84,y+j*1.84,.17,.17,.28,1.04)
-            b.box(LAMP,LIGHT,x+i*1.84,y+j*1.84,.16,.16,1.04,1.28)
-            b.box(TRIM,IRON,x+i*1.84,y+j*1.84,.2,.2,1.28,1.34)
+                b.grove.append((*at,.16+(b.street_z(at)[0] if b.street_z else 0),r.uniform(0,6.28),r.uniform(1.35,2.35),r.integers(3)))
+            box(TRIM,IRON,x+i*1.84,y+j*1.84,.17,.17,.28,1.04)
+            box(LAMP,LIGHT,x+i*1.84,y+j*1.84,.16,.16,1.04,1.28)
+            box(TRIM,IRON,x+i*1.84,y+j*1.84,.2,.2,1.28,1.34)
             for e in (-.7,.7):
-                b.box(TRIM,IRON,u+e,y+j*1.23,.08,.54,.18,.62)
-                b.box(TRIM,IRON,u+e,y+j*1.48,.08,.06,.62,1.08)
+                box(TRIM,IRON,u+e,y+j*1.23,.08,.54,.18,.62)
+                box(TRIM,IRON,u+e,y+j*1.48,.08,.06,.62,1.08)
             for k in range(4):
-                b.box(TRIM,"#aa683c",u,y+j*(1.02+.13*k),1.96,.11,.62,.68)
-                b.box(TRIM,"#985032",u,y+j*1.43,1.96,.06,.76+.1*k,.84+.1*k)
+                box(TRIM,"#aa683c",u,y+j*(1.02+.13*k),1.96,.11,.62,.68)
+                box(TRIM,"#985032",u,y+j*1.43,1.96,.06,.76+.1*k,.84+.1*k)
 
 
 def block(b,r,x,y,pitch,h,empty,address,lots=None,style=None,color=None,height=None,plots=None,lawn=False,paving=None,name=None,**fields):
@@ -944,7 +951,8 @@ def block(b,r,x,y,pitch,h,empty,address,lots=None,style=None,color=None,height=N
     if plots==0 or empty and not (height or style or plots):
         return
     h = height or h
-    n = plots or (1 if h>78 and width<55 else max(2,round(width/22)))
+    frontage = r.uniform(17,29) if b.street_z else 22
+    n = plots or (1 if h>78 and width<55 else max(2,round(width/frontage)))
     if n*n*12>750000: raise ValueError("Use fewer plots per block to fit 750000 triangles")
     def lot(r,edit):
         look = edit.get("style",style)
@@ -1377,15 +1385,33 @@ def plots(b,s,lines,edits,ground,seed,size):
                     excess = slope-np.clip(slope,-.11*np.diff(axis)[:,None],.11*np.diff(axis)[:,None])
                     v += np.diff(excess,axis=0,prepend=0,append=0)*.5
             b.street_z = RegularGridInterpolator((axis,axis),np.maximum(knots.T,s.get("water",-np.inf)+.7),bounds_error=False,fill_value=None)
+        if surveyed:
+            # Leave the expensive corners of the survey unbuilt. A through street
+            # still needs a bank on the way to each gate.
+            pitch = b.roads[1]-b.roads[0]
+            axis = b.roads[:-1]+pitch/2
+            centres = np.array(np.meshgrid(axis,axis)).reshape(2,-1).T
+            site = floor.at(centres)
+            cost = np.linalg.norm(centres,axis=1)/size+site["slope"]/130+.08*site["dampness"]
+            cost += np.random.default_rng(seed).uniform(-.064,.064,len(cost))
+            keep = (cost<.5)|(abs(centres).min(1)<pitch*.6)
+            if edits:
+                fixed = {key.split("/")[0] for key in edits}
+                keep |= [f"{i},{j}" in fixed for j in b.centers for i in b.centers]
+            if not keep.all():
+                built = cKDTree(centres[keep])
+                b.limit = lambda q: built.query(q,p=np.inf)[0]-pitch/2-8
         lanes = np.ravel(np.column_stack((b.roads-8,b.roads+8)))
         if b.street_z: lanes = np.unique(np.r_[lanes,np.linspace(-size/2,size/2,1+int(size/5))])
         b.pave(lanes,ROAD,"#36383d",0)
         x,y = plan.T
         rim = np.linalg.norm(np.maximum(0,abs(plan)-size/2+15),axis=1)-11
         rim += 1.8*np.sin(x*.078+y*.134)+1.25*np.sin(y*.166-x*.091)
+        if b.limit: rim = np.maximum(rim,b.limit(plan)+2.6+2*np.sin(y*.123+x*.081))
         mouth = np.min([np.linalg.norm((plan-p)*np.where(abs(p)>size/2-1,.34,1),axis=1) for p in gates.values()],0)
         verge = np.minimum(rim,mouth-3.2)
         cover = abs(plan).max(1)<size/2+3
+        if b.limit: cover &= verge<10
         grade[cover] = np.clip(.12*verge[cover],-.32,.23)
         if b.street_z: grade[cover] += b.street_z(plan[cover])
         if s.get("trees",True):
@@ -1394,6 +1420,7 @@ def plots(b,s,lines,edits,ground,seed,size):
                 u = norm(c-a)
                 for k in np.arange(8,size,6):
                     pos = a+u*k+u[::-1]*[-1,1]*r.uniform(23,46)
+                    if b.limit and b.limit(pos)>48: continue
                     if exits.query(pos)[0]<12 or r.random()<.43: continue
                     h = floor(pos[None])[0]
                     if h>s.get("water",-np.inf): b.trees.append((*pos,h,r.random()*6,r.uniform(.7,1.8),0))
@@ -1604,6 +1631,7 @@ def plots(b,s,lines,edits,ground,seed,size):
                 f = (at-samples[k-1])/(samples[k]-samples[k-1])
                 mid = (1-f)*path[k-1]+f*path[k]
                 if grid and (exits.query(mid[:2])[0]<12 or abs(mid[0])+abs(mid[1])>size-11): continue
+                if b.limit and b.limit(mid[:2])>1: continue
                 away = sign*norm((1-f)*left[k-1]+f*left[k])
                 u = away[::-1]*[1,-1]
                 for start,delta,edit in strokes:
@@ -1955,20 +1983,21 @@ def streets(size,height,seed,traffic,wet,snow,square,changes,settlement,ground,m
         roads = (np.arange(n+1)-n*.5)*pitch
         b.dice = pitch/128
         b.roads = roads
+        numbers = [k for k in range(-(n//2),n//2+1) if k or square]
+        centers = b.centers = dict(zip(numbers,roads[:-1]+pitch/2))
         fringe,_ = plots(b,s,{},edits,ground,seed,size)
         b.sites.update(fringe)
         b.edge = len(b.trees)
         if colors:=s.get("garland"):
             for x in roads:
                 for y in roads[:-1]:
+                    if b.limit and b.limit([x,y+pitch/2])>0: continue
                     if lens and np.linalg.norm(np.subtract(lens[0][:2],[x,y]))*lens[1]>.31: continue
                     for e in (1,2):
                         line = [(x+u,y+pitch*e/3,5.16+.021*u*u,.022) for u in np.linspace(-8.69,8.69,27)]
                         b.tube(TRIM,IRON,line,4)
                         for j,(a,c,z,_) in enumerate(line[1:-1]):
                             b.tube(SIGN,colors[j%len(colors)],[(a,c,z-.33,.045),(a,c,z-.23,.13),(a,c,z-.09,.11),(a,c,z,.033)],7)
-        numbers = [k for k in range(-(n//2),n//2+1) if k or square]
-        centers = dict(zip(numbers,roads[:-1]+pitch/2))
         sites = b.sites
         for i,x in centers.items():
             for j,y in centers.items():
@@ -1978,6 +2007,10 @@ def streets(size,height,seed,traffic,wet,snow,square,changes,settlement,ground,m
                 change = {**{k:s[k] for k in ("style","plots","paving","years","age","grown","abandoned","broken","sign","stack") if k in s and s[k]!=TOWNS["city"].get(k)},**district(edits.pop(address,{}))}
                 lots = {k:district(edits.pop(k)) for k in list(edits) if k.startswith(address+"/")}
                 local = np.random.default_rng(change.pop("seed",r.integers(2**32)))
+                if b.limit and b.limit([x,y])>0: continue
+                if b.street_z and not change and not lots and radius>.27 and radius>local.uniform(.27,.49):
+                    edge = s.get("edge") or ["timber","brick","barn"]
+                    change.update(style=edge[local.integers(len(edge))] or "timber",height=local.uniform(5,11),paving="#817765")
                 block(b,local,x,y,pitch,h,i==j==0 and n>1,address,lots,**change)
                 edits.update(lots)
     if edits: raise ValueError(f"Unknown address {next(iter(edits))}. Try {next(iter(sites),'1,1')} or read plan()")
@@ -2033,6 +2066,13 @@ def streets(size,height,seed,traffic,wet,snow,square,changes,settlement,ground,m
         group.records[:,30] = -22 if group.covered else -20
         mesh.street.append((name,group))
     mesh.lanes = lanes(r,roads,pitch,traffic) if traffic and not lines else ()
+    if b.limit:
+        # Traffic loops need an unbroken street. Keep short streets for walkers.
+        mesh.lanes = [(car,*(a[keep] for a in group)) for car,*group in mesh.lanes
+                      if (keep:=abs(group[2])<pitch/2+8).any()]
+        # The pavement builder derives pitch from the number of occupied blocks.
+        mesh.pavement = copy(mesh)
+        mesh.pavement.size = 16+pitch*np.sqrt(len(b.posts)/4)
     mesh.size, mesh.wet = size, wet or snow or s.get("canal",False)
     # Studio counts a swarm once against its geometry budget. The receipt counts every copy.
     mesh.cost = triangle_count(mesh)+sum(triangle_count(group.mesh) for _,group in mesh.street)
@@ -2196,7 +2236,11 @@ def drive(scene,host,t,name,seed,eye,fov):
     hang(scene,host,t,name)
     town.traffic = []
     first = len(scene.objects)
-    pavement(scene,host,t,name,seed,eye,fov)
+    foot = host
+    if hasattr(mesh,"pavement"):
+        foot = copy(host)
+        foot.mesh = mesh.pavement
+    pavement(scene,foot,t,name,seed,eye,fov)
     ride(scene,host,t,name,town,daylight)
     if mesh.street_z:
         for group in scene.objects[first:]:
