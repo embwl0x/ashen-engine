@@ -3147,6 +3147,19 @@ inline float3 reliefNormal(float3 n, float3 x, float3 y, float2 h) {
     float3 g = (u*h.x+v*h.y)*sign(det)/max(abs(det),1e-16f);
     return normalize(n-g*rsqrt(1.f+dot(g,g)*.72f));
 }
+// Pieces too small to draw still gather in beds. Lose the grains first, then the banks.
+inline Matter deposits(Matter m, float3 p, float span, float3 dye, float area) {
+    float3 x = dfdx(p), y = dfdy(p);
+    if (area<=0.f) return m;
+    float bank = bed(p*.11f,span*.11f)+.72f*bed(p*.64f,span*.64f);
+    float4 bits = bedSlope(p*13.f,span*13.f);
+    float grain = bits.x+.66f*bed(p*4.f,span*4.f);
+    float cover = saturate(area*(1.f+.84f*bank+1.42f*grain));
+    m.color = mix(m.color,dye*(.87f+.61f*grain),cover)*(1.f+.39f*area*bank);
+    m.slope += .32f*cover*float2(dot(bits.yzw,x),dot(bits.yzw,y));
+    m.rough = mix(m.rough,.79f+.15f*grain,cover);
+    return m;
+}
 // END MATTER
 #endif
 
@@ -3385,8 +3398,7 @@ fragment CoreSurfaceResult coreSurface(CoreVaryings in [[stage_in]],
     float span = max(length(px),length(py))*.76f;
     float edge = saturate(length(fwidth(n))*.019f/max(span,1e-6f))+.84f*(1.f-smoothstep(.01f,.49f,p.z));
     Matter rock = strata(in.metres,span,in.recipe,data,base,n.z,edge);
-    rock.color = mix(rock.color,in.deposit.rgb*base,in.deposit.w);
-    rock.rough = mix(rock.rough,.79f,in.deposit.w);
+    rock = deposits(rock,in.metres,span,in.deposit.rgb*base,in.deposit.w);
     if (ASHEN_SOLAR && (in.recipe&31)==14) {
         rock.color = mix(base*float3(.793f,.706f,.55f),rock.color,.3f);
         rock.slope *= .4f;

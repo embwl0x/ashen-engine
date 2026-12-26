@@ -344,8 +344,8 @@ PLANT = {"kind":{"anyOf":[choice(*KINDS),GROW],"description":"Describe a plant n
          "season":{**UNIT,"description":"Sample leaf colors in order."},"age":{**UNIT,"description":"Grow a plant from 0 to 1."}}
 PIECE = {"type":"object","properties":{"plant":PLANT["kind"],"object":{"type":"string"},"damp":array(UNIT,2,2),"shade":array(UNIT,2,2)},
          "description":"Use plant or object, density per square metre, size range, patch and lift in metres. Path takes points in XY and width."}
-TRAIL = record({"points":array(array(number(-1e6,1e6),2,2),2,2147483647),"width":METRES},"points")
-LAYER = {"type":"object","properties":{"made":MATERIAL["made"],"path":TRAIL,"relief":number(0,1e6),"pieces":array(PIECE,0,2147483647)},
+TRAIL = record({"points":array(array(number(-3.4e38,3.4e38),2,2),2,2147483647),"width":METRES},"points")
+LAYER = {"type":"object","properties":{"made":MATERIAL["made"],"path":TRAIL,"relief":number(0,3.4e38),"pieces":array(PIECE,0,2147483647)},
          "description":"Relief in metres. Set wave for ripples or cells for hexagons. A path wears a strip through the layer. Each piece takes plant or object and density."}
 GROUND = {"anyOf":[choice(*GROUNDS),{"type":"object","properties":{**LAYER["properties"],"like":choice(*GROUNDS),"layers":array(LAYER,1,2147483647)}}],
           "description":"A named ground or a row with like, detail and layers from below. Each has made, relief and pieces with plant or object, density per square metre, size, patch, slope, height, near, away, damp, shade or path."}

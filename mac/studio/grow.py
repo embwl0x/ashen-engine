@@ -537,7 +537,7 @@ def surface(ground,layer,eye,detail,weather):
         density = piece.get("density",1)
         width = plant.get("footprint",plant.get("height",3)*plant.get("spread",.56))*np.mean(piece.get("size",[.8,1.25]))
         if density<0: raise ValueError("Use density 0 to leave out a piece, or a positive count per square metre")
-        area = min(1,density*width**2*2)
+        area = 1-np.exp(-np.pi*density*width**2)
         loss = area*np.clip(1-(20/np.maximum(.01,d*np.sqrt(density)))**2,0,1)
         tint += loss[:,None]*pigment(plant.get("color","#779437"))
         cover += loss

@@ -1509,8 +1509,8 @@ void main() {
     float span = max(length(px),length(py))*.76;
     float edge = saturate(length(fwidth(n))*.019/max(span,1e-6))+.84*(1.0-smoothstep(.01,.49,p.z));
     Matter rock = strata(metres,span,recipe,data,base,n.z,edge);
-    base = mix(rock.color,vLocal*base,vFinish.z); aglow += rock.glow;
-    rock.rough = mix(rock.rough,.79,vFinish.z);
+    rock = deposits(rock,metres,span,vLocal*base,vFinish.z);
+    base = rock.color; aglow += rock.glow;
     roughness = clamp(roughness+rock.rough-.55,.05,1.0);
     metalness = max(metalness,rock.metal);
     n = reliefNormal(n,px,py,rock.slope);
