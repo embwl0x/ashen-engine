@@ -3370,18 +3370,21 @@ inline Matter outcrop(Matter m, float3 p, float span, float3 dye, float area, fl
     float3 g = sign(seam)*(.62f*crack.yzw+.46f*chip.yzw+.36f*grit.yzw);
     float flakes = bed(wall*.62f,span*.62f)+bed(wall*2.7f,span*2.7f);
     float3 block = wall*float3(.41f,.31f,.78f)+.46f*grit.x+.13f*flakes;
-    float split = joint(block,span*.78f,.058f)+joint(block*.087f,span*.067f,.038f);
+    float split = joint(block,span*.78f,.031f)*smoothstep(-.28f,.21f,grit.x+.4f*flakes)
+                +joint(block*.087f,span*.067f,.026f)*smoothstep(-.19f,.23f,chip.x-.57f*band);
     float shelf = bed(float3(wall.xy*.19f,wall.z*3.f)+.47f*flakes,span*3.f);
     float hold = up+.28f*band-.31f*seam+.19f*grit.x+.11f*fold-.18f*split;
     float snow = smoothstep(.64f,.85f,hold+.064f*(area-3.f))*smoothstep(2.53f,3.55f,area+.35f*band-.35f*seam);
     float stain = .85f+.42f*fold+.35f*band+.27f*seam+.47f*grit.x;
     float face = (.75f+.37f*smoothstep(.012f,.099f,abs(seam))+.49f*flakes+.49f*shelf)*max(.17f,1.f-.68f*split);
     float turf = bed(p*7.f,span*7.f)+bed(p*39.f,span*39.f);
-    float field = max(.21f,1.f+.7f*flakes+.75f*turf);
+    float hay = bed(p*.067f,span*.067f)+bed(p*.016f,span*.016f);
+    float field = max(.18f,.98f+.81f*flakes+.71f*turf+.53f*hay);
+    m.rough = mix(m.rough,.86f+.12f*turf,soil);
     m.color = mix(dye*max(.19f,stain)*mix(face,field,soil)*(.54f+1.84f*m.color),
                   float3(.76f,.845f,.97f)*(.85f+.38f*seam+.22f*band+.19f*grit.x),snow);
-    m.slope = mix(m.slope+float2(dot(x,g),dot(y,g))*.58f+slope(.061f*shelf-.072f*split),
-                  slope(turf)*.013f,soil)*(1.f-.78f*snow);
+    m.slope = mix(m.slope+float2(dot(x,g),dot(y,g))*.58f+slope(.048f*shelf-.034f*split),
+                  slope(turf)*.009f+slope(flakes)*.065f,soil)*(1.f-.78f*snow);
     return m;
 }
 
@@ -3941,9 +3944,11 @@ fragment CoreSurfaceResult coreSurface(CoreVaryings in [[stage_in]],
                 base *= 1.f-.73f*smoothstep(.18f,.42f,scar);
             }
             if (stone) {
-                float fissure = joint(q*float3(8,11,17)+.28f*bed(q*28.f,footprint*28.f),footprint*17.f,.044f);
-                base *= 1.f-.83f*fissure;
-                skin.relief -= .0023f*fissure;
+                float fault = bed(q*19.f,footprint*19.f);
+                float fissure = joint(q*float3(5,7,11)+.18f*fault,footprint*11.f,.023f)*smoothstep(-.16f,.24f,fault);
+                base *= .74f+.35f*fault+.22f*n.z;
+                base *= 1.f-.65f*fissure;
+                skin.relief -= .0014f*fissure;
             }
             float moss = smoothstep(-.22f,.38f,bed(q*2.f,footprint*2.f)+.6f*bed(q*17.f,footprint*17.f)
                           +.54f*bed(q*78.f,footprint*78.f)-.43f*dot(n,view.directionAndPower.xyz));

@@ -800,7 +800,7 @@ class Script:
             with redirect_stdout(sys.stderr):
                 self.build(stage, time)
                 if "route" not in self.sites and (any(hasattr(m,"grove") and not m.route for m in stage.meshes.values())
-                        or any("ground" in opts for _,opts in stage.covers) or any(getattr(o,"floor",False) and o.material.made for o in stage.scene.objects)):
+                        or stage.covers or any(getattr(o,"floor",False) and getattr(o.material,"made",None) for o in stage.scene.objects)):
                     # Keep all feet fixed for the shot, including bends between the two ends.
                     eyes = []
                     for t in np.linspace(0,stage.duration,2+int(stage.duration*2)):
@@ -808,7 +808,9 @@ class Script:
                         sample.lenses,sample.pixels = stage.lenses,stage.pixels
                         self.build(sample,t)
                         eyes.append(tuple(sample.view.eye))
-                        if sample.flight: eyes.extend(map(tuple,[*sample.flight[0]["via"],sample.flight[0]["to"]]))
+                        if sample.flight:
+                            eyes.extend(map(tuple,[*sample.flight[0]["via"],sample.flight[0]["to"]]))
+                            break
                     self.sites["route"] = tuple(p for i,p in enumerate(eyes) if not i or p!=eyes[i-1])
                 if hasattr(stage.scene,"drivers"):
                     from .traffic import reserve

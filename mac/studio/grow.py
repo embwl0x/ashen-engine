@@ -27,7 +27,7 @@ def solid(height,spread,color,cut=10,**body):
 
 
 SPIRE = dict(stem=dict(wander=.005,sides=8),limb=dict(steps=4,sides=4,bend=.04,wander=.034),
-             twig=dict(light=-.055,angle=47,steps=1,radius=0,through=.82),leaf="needle",evergreen=1)
+             twig=dict(light=-.055,angle=47,steps=1,radius=.0012,through=.82),leaf="needle",evergreen=1)
 KINDS = {
     "oak":tree(10,.024,.72,21,"#506631",.009,.22,.19,length=[.66,.81,.71,.48,.08],angle=[68,65,59,51],sprays=15,forks=23,
                bark="#49372b",grain=.84,spacing=.41,leaf="lobed"),
@@ -139,7 +139,7 @@ def grown(key,seed):
     spec = json.loads(key)
     get = spec.get
     h,trunk,spread = get("height",3),get("trunk",.023),get("spread",.56)
-    branches,leaf,size = get("branching",17),get("leaf","round"),get("leaf_size",.032)
+    branches,leaf,size = get("branching",17),get("leaf","round"),get("leaf_size",min(.042,.07/max(.001,h)))
     if h<=0 or branches<1: raise ValueError("Give positive height and branching")
     rng = np.random.default_rng(seed)
     rand,normal = rng.uniform,rng.normal
@@ -225,6 +225,7 @@ def grown(key,seed):
             q = q @ rotate(y=lay).T
         # Fracture along planes, keeping the shared edges of the new faces closed.
         if b.get("fractures",0):
+            if not isinstance(b["fractures"],int) or b["fractures"]<0: raise ValueError("Give a whole number of fractures, such as 9")
             for axis in norm(normal(size=(b["fractures"],3))):
                 q -= np.maximum(0,q@axis-.86*np.linalg.norm(axis*[r,r,1]))[:,:,None]*axis
         if width[-1]: q = np.concatenate((q,q[-1:].mean(1,keepdims=True)+0*ring))
@@ -251,7 +252,7 @@ def grown(key,seed):
         path = paths[parent] if parent>=0 else np.zeros((1,2,3))
         steps,sides = l("steps",7),l("sides",6)
         if steps<1 or sides<3: raise ValueError("Use at least one step and three sides for a stem")
-        copies = max(l("sprays",0)+2,l("pairs",0),l("ring",0))
+        copies = max(l("sprays",0)+3,l("pairs",0),l("ring",0))
         room -= 2*len(path)*count*(steps*(sides if l("radius",1) else 1)+copies)
         if room<0: raise ValueError(f"Keep a plant within {ROOM} working triangles. Reduce count, steps or sprays at level {index}, or use cover for copies")
         j = np.repeat(np.arange(len(path)),count)
@@ -348,17 +349,22 @@ def grown(key,seed):
             # Keep the same nodes at all distances. Fold neighbouring shoots into the bough
             # when they share a pixel, with the outer needles still catching the sky.
             limb = paths[parent] if parent>=0 else path
-            k = rng.permutation(len(limb))[::max(1,round(np.sqrt(len(limb))*.57))]
+            k = rng.permutation(len(limb))[::max(1,round(np.sqrt(len(limb))*.51))]
             span = length[k*count if parent>=0 else k]
             base = limb[k,0]
             reach = limb[k,-1]-base
             wing = norm(np.cross(reach,up)+up*rand(-.83,.83,span.shape))
-            cards(base,reach+norm(reach)*span,wing*span*1.68,tint*(.62+.54*base[:,2:]),organ,level,2,distant)
+            cards(base,reach+norm(reach)*span,wing*span*1.83,tint*(.62+.54*base[:,2:]),organ,level,2,distant)
             k = rng.permutation(m)
             axis = norm(tip-p)
             dye = tint*rand(.64,1.25,(m,1))*(.52+.56*tip[:,2:].clip(0,1))
             wing = norm(np.cross(axis,up+normal(0,.71,axis.shape)))
-            cards(p[k],(tip-p)[k]*1.24,(wing*np.minimum(length*.39,size*6.7))[k],dye[k],organ,level,2,far)
+            # A folded pair holds its volume even edge on.
+            arm = (tip-p)[k]
+            width = np.minimum(length[k]*.39,size*8.3)
+            cards(np.repeat(p[k],2,0),np.repeat(arm*1.15,2,0),
+                  (np.stack((wing[k],np.cross(axis[k],wing[k])),1)*width[:,None]).reshape(-1,3),
+                  np.repeat(dye[k],2,0),organ,level,2,far)
             i = np.repeat(k,sprays)
             v = np.tile(np.linspace(.13,.999,sprays),m)*steps
             j = v.astype(int)
@@ -367,7 +373,7 @@ def grown(key,seed):
             d = norm(axis[i]*.81+side[i]*np.cos(turn)+out[i]*np.sin(turn)+up*(.18-get("droop",0)))
             if hang: d = norm(.49*d-up)
             w = norm(np.cross(d,up+normal(0,.73,d.shape)))
-            scale = size*10.5*rand(.76,1.24,(len(i),1))
+            scale = size*9.7*rand(.76,1.24,(len(i),1))
             cards(center,d*scale,w*scale*.39,dye[i]*rand(.69,1.23,scale.shape),organ,level,2,fine)
         elif pairs:=l("pairs"):
             cards(p,tip-p,side*size*.73,tint*.72,organ,level,2,far)
@@ -955,6 +961,9 @@ def cover(scene, names, requests, cache, eye=None, fov=45, pixels=None):
                 many = Swarm.of(o,turn,p)
                 many.records[:,24:27] *= tint
                 many.ids,many.view = j,{}
+                if "route" in cache and hasattr(o.mesh,"rule") and o.mesh.cuts[0]:
+                    h = o.mesh.rule[2].get("height",3)
+                    many.nearest = distance(many.records[:,3:12:4]+many.records[:,2:12:4]*h*.5,cache["route"])
                 saved[i] = state,many
             if hasattr(o,"studio_primitive"): many.studio_primitive = o.studio_primitive
             many.owner,many.covered = labeled[i],True
@@ -1040,9 +1049,11 @@ def seen(scene, camera, aspect, height):
             if j or weather: part.mesh = growing(grown(key_,seed+j),getattr(o.mesh,"age",1))
             mesh,r = part.mesh,part.records
             h = spec.get("height",3)
-            delta = r[:,3:12:4]+r[:,2:12:4]*h*.5-camera.eye
+            # Small moves keep one set of sprays, and the same ray structure, through the shutter.
+            d = np.linalg.norm(r[:,3:12:4]+r[:,2:12:4]*h*.5-camera.eye,axis=1)
+            if hasattr(o,"nearest"): d = np.maximum(.94*d,o.nearest[pick])
             size = h*np.linalg.norm(r[:,2:12:4],axis=1)
-            dots = lens*size/np.maximum(.001,np.linalg.norm(delta,axis=1))
+            dots = lens*size/np.maximum(.001,d)
             distant,far,wood,fine = mesh.cuts
             r[:,28:31] = weather["wet"] if weather else 0,0,-22
             r[:,32:34] = (0,0) if "body" in spec else getattr(scene,"wind",(0,0))
