@@ -39,7 +39,7 @@ CLOTH = {name:dict(weave=u,thickness=t,weight=w,stiff=b,stretch=e,friction=.3,sh
 PATTERN = dict(
     cape=dict(span=42,length=98,flare=19,made="wool",color="#932632"),
     mantle=dict(panels=[dict(path=[[-16,8,136],[0,16,137],[16,8,136]],fall=[0,.11,-1],outline=[[0,0,36],[87,-21,57]])],made="wool",color="accent"),
-    jeans=dict(legs=88,ease=1.1,pockets=2,color="trousers",made="denim"),
+    jeans=dict(legs=86,ease=1.1,pockets=2,color="trousers",made="denim"),
     shorts=dict(legs=22,color="trousers",made="linen"),
     tee=dict(length=52,sleeve=18,neck=4,made="cotton"), tank=dict(length=51,neck=10,sleeve=0),
     shirt=dict(length=56,opening=.45,collar=3,buttons=7,made="linen"),

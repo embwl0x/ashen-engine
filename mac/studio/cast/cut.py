@@ -166,6 +166,8 @@ def tailor(w,b,j,head,names):
     depth = max([3]+[q.get("neck",3) for q in tops])
     show = fingers|((z>top-(depth+2)*scale)&(abs(points[:,0])<.57*np.ptp(points[b.ring,0])))
     if not sleeve: show |= core&(z>shoulder-5*scale)
+    # An open jacket covers no chest.
+    if not any(q.get("top",140)>=135 and q.get("opening",0)<2.5 for q in tops): show |= core&(z>waist-8*scale)
     show[b.ring] = True
     under = np.zeros(len(points))
     for d,suffix in sides:
@@ -235,7 +237,7 @@ def tailor(w,b,j,head,names):
         panels.append((start,end,dict(q,_weft=weft*.01,_warp=warp*.01,_seams=seams),np.broadcast_to(pin,(h,l)).copy(),closed,size))
         return grid
 
-    def measured(path,mask,level=False,part=None):
+    def measured(path,mask,level=False,part=None,near=7):
         """A tape around the body at any distance along a path. Gives the middle and two axes of a section, and how far
         the body reaches from there each way, with what it already wears on that part."""
         path = np.array(path)
@@ -246,14 +248,16 @@ def tailor(w,b,j,head,names):
             x = norm(np.cross([0,1,0],up))
             return center,np.broadcast_to(x,center.shape),np.broadcast_to(np.cross(up,x),center.shape)
         cloud = np.concatenate((points[mask],*[x for k,x in laid if k==part]))
-        h = np.interp(cloud[:,2],path[:,2],knots) if level else knots[cKDTree(path).query(cloud)[1]]
+        # What lies past the ends of the path stays past them.
+        z = cloud[:,2]
+        h = np.interp(z,path[:,2],knots)+z-np.clip(z,path[0,2],path[-1,2]) if level else knots[cKDTree(path).query(cloud)[1]]
         for _ in range(0 if level else 2):
             center,x,y = axes(h)
             h = np.clip(h+((cloud-center)*np.cross(x,y)).sum(1),0,knots[-1])
         center,x,y = axes(h)
         dx,dy = (((cloud-center)*v).sum(1) for v in (x,y))
         reach = dx[:,None]*np.sin(TURN)-dy[:,None]*np.cos(TURN)
-        def tape(l): return *axes(l),np.stack([(reach-(h-k)[:,None]**2/(7*scale)).max(0) for k in np.clip(l,0,knots[-1])])
+        def tape(l): return *axes(l),np.stack([(reach-(h-k)[:,None]**2/(near*scale)).max(0) for k in np.clip(l,0,knots[-1])])
         return knots[-1],tape
 
     def ring(center,x,y,reach,u,start=0,side=1):
@@ -549,7 +553,7 @@ def tailor(w,b,j,head,names):
         fork = z[(abs(points[:,0])<2.5*scale)&(core|leg)].min()-1.6*scale
         ease = q.get("ease",1.05)*scale+layer*.5
         band = waist-4.5*scale
-        _,seat_tape = measured([[0,0,0],[0,0,band]],core|leg,True)
+        _,seat_tape = measured([[0,0,0],[0,0,band]],core|leg,True,near=2.5)
         halves = []
         for d,suffix in legs:
             bind = surface((leg|core)&(d*points[:,0]>=-.1))
@@ -582,7 +586,8 @@ def tailor(w,b,j,head,names):
             lower[:,:,0] = d*np.maximum(d*lower[:,:,0],.0)
             rise = np.linspace(fork,band,max(4,round((band-fork)/.7)+1))[1:]
             c,x,y,reach = seat_tape(rise)
-            upper = ring(c,x,y,reach+np.interp(rise,[hip,band],[.8*ease,.25])[:,None],u*.5,0,d)
+            reach = gaussian_filter1d(gaussian_filter1d(reach,4,axis=0,mode="nearest"),3,axis=1,mode="wrap")
+            upper = ring(c,x,y,reach+np.interp(rise,[hip,band],[.8*ease,0])[:,None],u*.5,0,d)
             upper[:,[0,-1],0] = 0
             turn = np.sin(np.pi/2*np.clip((rise-fork)/(9*scale),0,1))[:,None,None]
             flatly = lower[-1:]+(upper-lower[-1:])*turn
