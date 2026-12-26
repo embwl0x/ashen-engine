@@ -2052,8 +2052,9 @@ inline void citySurface(CoreVaryings in, constant CoreView &view, float3 n, floa
         rough = .27f;
         aglow = sky*(.025f+.28f*rim)+night*base*(.075f+.19f*saturate(n.z))*warm;
         if (ax>.7f && hub<1.04f) {
-            float spoke = cos(7.f*atan2(z-r,ay-wheel));
-            base = float3(hub<.59f ? (hub<.17f || hub>.48f || spoke>.1f ? .34f : .056f) : .009f);
+            float spoke = cos(7.f*(atan2(z-r,q.y-sign(q.y)*wheel)+view.zenithAndTime.w*10.5f/r));
+            float face = mix(step(.1f,spoke),.48f,smoothstep(.016f,.08f,px));
+            base = float3(hub<.59f ? (hub<.17f || hub>.48f ? .34f : .056f+.28f*face) : .009f);
             aglow *= .08f;
         } else if (z>belt && z<(bus ? 2.58f : wagon ? 1.61f : 1.36f)) {
             float t = (z-belt)/(wagon ? .59f : .42f);
@@ -2082,6 +2083,8 @@ inline void citySurface(CoreVaryings in, constant CoreView &view, float3 n, floa
             float spread = min(.21f,.4f*px);
             float lamp = (1.f-smoothstep(.13f,.21f+spread,abs(ax-(bus ? .94f : .61f))))*
                          (1.f-smoothstep(.028f,.091f+spread,abs(z-(front ? .58f : .68f)-.16f*(ax-.6f))));
+            // A subpixel headlamp should leave a streak in the wet road without scattered hot pixels.
+            if (view.viewportAndFlags.w<0.f) lamp *= .27f+.73f/(1.f+12.f*px);
             aglow += lamp*(front ? float3(1,.90f,.72f)*(.33f+night*7.f) : float3(1,.018f,.006f)*(.55f+night*2.3f));
             if (ax<.23f && abs(z-.438f)<.066f) base = float3(.53f,.53f,.51f);
             if (bus && front && z>2.62f && ax<.91f) aglow += float3(1,.48f,.08f);
@@ -2243,7 +2246,8 @@ inline void citySurface(CoreVaryings in, constant CoreView &view, float3 n, floa
             base = mix(enamel,glass,light)*(.46f+.54f*smoothstep(.01f,.055f,stile));
             base *= 1.f-.56f*step(max(door.x-.48f,abs(z-.62f)-.25f),0.f);
             aglow = street*base+mix(warm,cool,suite)*(.024f+.16f*night)*light*(.46f+.62f*grain);
-            aglow += light*.16f*mix(sky,opposite,cover);
+            aglow += light*sky*(.09f+.22f*rim);
+            rough = mix(.65f,.26f,light);
             if (abs(x-.56f)<.034f && abs(z-1.26f)<.25f) base = float3(.82f,.49f,.18f);
         }
         if (z>3.54f) {
