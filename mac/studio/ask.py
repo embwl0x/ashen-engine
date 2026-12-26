@@ -28,6 +28,7 @@ EXAMPLES = {
     "text": 's.text("ASHEN", (0, 0, 0), .6, color="#ffd9a0", metallic=1, roughness=.25)',
     "title": 's.title("Chapter one", "bottom left", .04, opacity=min(1, t))',
     "picture": 's.picture("/path/to/poster.jpg", (0, 1, .5), 1.6, glow=1)',
+    "floor": 's.floor("#8a8f96")',
     "water": "s.water(0)",
 }
 OWN = {"u": ("How far the shot has come, from 0 at its start to 1 at its end.", "s.camera((2-4*s.u, -8, 1.8), (0, 0, 1))"),

@@ -7,6 +7,7 @@ import numpy as np
 from ashen_core import Mesh, box, cylinder, ring
 
 SHAPES = ("key", "pool", "spray", "reeds", "dust", "smoke")
+RIGID = ("box","cylinder","sphere","ring","key","mug","carrier","bottle")
 G = 9.81
 
 
@@ -35,7 +36,7 @@ def check(data):
             spec = item["drop"]
             support = spec["support"]
             contact = objects.get(support,{})
-            if shape not in ("box","cylinder","sphere","ring","key","mug","carrier","bottle") or moves(name):
+            if shape not in RIGID or moves(name):
                 raise Problem(path+".drop","Use a rigid primitive without transform tracks")
             if support in laid or contact.get("shape")!="box" or "drop" in contact or moves(support) or any(contact.get("rotation",[])):
                 raise Problem(path+".drop.support","Choose a stationary box with no rotation or drop")

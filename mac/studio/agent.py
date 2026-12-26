@@ -62,7 +62,7 @@ ACTIONS = {
     "frame": ("Save a static camera. Use an object ID or a part of somebody, such as hero.head, eyes, chest, pelvis, left_hand or left_foot, or a limb such as dragon.tail. Replaces camera tracks in the new revision.",
               {**TIME, "subject": {"type": "string"}, "fill": number(.05, 1), "dry_run":OPTIONS["dry_run"]}),
     "preview": ("Render one still, or one of each second in at with a sheet of all of them. Default 1280x720. FPS sets shutter timing. found says what a viewer would notice over the whole shot. With dry_run it draws nothing and counts what stands there.", {**TIMES, **QUALITY, **FPS}),
-    "board": ("Render a six-frame contact sheet in time order. found says what a viewer would notice over the whole shot.", {**FPS, **OPTIONS}),
+    "board": ("Render a six-frame contact sheet in time order. found says what a viewer would notice over the whole shot. Default draft.", {**FPS, **QUALITY}),
     "render": ("Export a movie. Add soundtrack=auto for music and cut detection. Defaults to silent full HD 60.",
                {**QUALITY, **FPS, **sound.OPTIONS, "codec": choice(*CODECS),
                 "impacts":{"type":"boolean","description":"Score landings and bounces of dropped props."},
@@ -260,10 +260,6 @@ def inputs(action, script=False, local=False, *, backend=None):
         return record({})
     standalone = action in ("score","sound","bring","sculpt","export","film","watch")
     fields = {**({} if script or standalone else SOURCE), **ACTIONS[action][1]}
-    if script:
-        fields.pop("footsteps",None)
-        fields.pop("impacts",None)
-        fields.pop("reuse",None)
     if backend and action in ("preview", "board", "render"):
         fields = {k: v for k, v in fields.items() if k not in OPTIONS}
         fields.update(backend.options)
@@ -706,9 +702,9 @@ def main(argv, script=False, *, backend=None, launcher="./run.sh"):
         parser.add_argument("--model", help="bring: a model file or a model by name, the same as giving it first")
         parser.add_argument("--subject")
         parser.add_argument("--fill", type=float)
-        parser.add_argument("--footsteps",action="store_true",default=None,help="Hear every step of the people, figures and sculptures that walk or run")
-        parser.add_argument("--impacts",action="store_true",default=None,help="Score contact times of dropped props")
-        parser.add_argument("--no-reuse",dest="reuse",action="store_false",default=None,help="Rebuild static geometry on each pose")
+    parser.add_argument("--footsteps",action="store_true",default=None,help="Hear every step of the people, figures and sculptures that walk or run")
+    parser.add_argument("--impacts",action="store_true",default=None,help="Score contact times of dropped props")
+    parser.add_argument("--no-reuse",dest="reuse",action="store_false",default=None,help="Rebuild static geometry on each pose")
     parser.add_argument("--size", help=SIZE["description"])
     parser.add_argument("--samples", type=int)
     parser.add_argument("--fps", type=int, choices=STUDIO_FPS, help="Output frame rate and shutter timing (default 60)")

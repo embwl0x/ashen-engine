@@ -55,6 +55,7 @@ class Stage:
         self.scene = Scene(surface_time=t)
         self.first_sun = self.scene.sun = Sun()
         self.meshes = {}
+        self.recording = False
         self.sharp = None                               # who the camera keeps sharp, by name
         self.camera((0, -6, 2))
 
@@ -143,7 +144,9 @@ class Stage:
     def add(self, shape, color="#ffffff", pos=(0, 0, 0), scale=1, rot=(0, 0, 0),
             *, name=None, tag=0, emission=0, roughness=.55, metallic=0, grain=0,
             reflection=0, shadow=True, seed=0, count=None, tube=.035,
-            transmission=0, thickness=0, brush=0, splashes=None, traced=True, light=False):
+            transmission=0, thickness=0, brush=0, splashes=None, traced=True, light=False, drop=None):
+        """Place a shape or a Core mesh. Scale by one number or XYZ, rotate in XYZ degrees. Returns the instance.
+        To drop a prop, first add s.floor(), then give drop={"support":"floor"} and a fixed starting pos above it."""
         key = name or f"item{len(self.meshes)}"
         if key in self.meshes:
             raise ValueError(f"Duplicate object name {key}")
@@ -158,6 +161,22 @@ class Stage:
             mesh = dynamics.animate(mesh,dict(shape=shape,scale=scale),self.t,getattr(self.scene,"wind",(0,0)))
         if isinstance(mesh, Sparks):
             mesh = mesh.at(self.t)
+        if drop is not None:
+            from .schema import OBJECT, Problem, validate
+            validate(drop, OBJECT["drop"], "drop")
+            if drop.get("at",0) >= self.duration:
+                raise Problem("drop.at", "Release before the end of the shot")
+            support = dict(zip(self.meshes, self.scene.objects)).get(drop["support"])
+            if not isinstance(shape, str) or shape not in dynamics.RIGID:
+                raise Problem("drop", "Drop a "+", ".join(dynamics.RIGID))
+            if not hasattr(support, "top_box"):
+                raise Problem("drop.support", 'First add s.floor() or a named, level box')
+            item = dict(shape=shape, position=pos, rotation=rot, scale=scale, drop=drop)
+            path = dynamics.Drop(item, mesh, support.top_box, until=self.duration)
+            pos = path.state(self.t)[0]
+            if self.recording:
+                self.data["objects"][key] = item
+                self.drops[key] = path
         mat = Surface(color, roughness, metallic, grain, reflection, emission, tag,transmission,brush,thickness)
         self.meshes[key] = mesh
         instance = self.scene.add(mesh, mat, pos, rot, scale, shadow)
@@ -170,6 +189,10 @@ class Stage:
             instance.casts_shadow = instance.traced = False
         if isinstance(shape, str):
             instance.studio_primitive = (shape, tube)
+            if shape == "box" and name and drop is None and not any(rot):
+                instance.top_box = dict(position=instance.position, scale=instance.transform.diagonal())
+            if self.recording and shape == "terrain":
+                self.data["objects"][key] = dict(shape=shape, position=pos, scale=scale, rotation=rot)
         return instance
 
     def swarm(self, shape, positions, rotation=None, scale=1, color="#ffffff", *, name=None,
@@ -228,6 +251,8 @@ class Stage:
                 raise Problem("person.ground","Add a named terrain before this character")
             ground = (obj.mesh,obj.position,obj.transform)
         key = name or f"item{len(self.meshes)}"
+        if self.recording:
+            self.data["objects"][key] = dict(shape="person", position=pos, rotation=(0,0,heading), person=settings)
         model = Person({"seed":seed}, color).build(self.t,settings,holds,ground=ground,position=pos,
                     rotation=rotate(z=heading),wind=getattr(self.scene,"wind",(0,0)),grip=self.grip(key))
         return rig(self.add(model, color, pos, rot=(0,0,heading), name=name, shadow=shadow, tag=tag))
@@ -244,6 +269,10 @@ class Stage:
         from .bring import bring
         from .figures import load
         figure = load(figure) if isinstance(figure, str) and not figure.endswith(".json") else bring(figure)
+        if self.recording and do:
+            key = name or f"item{len(self.meshes)}"
+            self.data["objects"][key] = dict(shape="figure", position=pos, rotation=(0,0,heading), scale=scale, do=do, pose=pose)
+            self.figures[key] = figure
         mesh = figure.mesh(pose, self.t, life, lit, do, coarse, wind=self.breeze(heading, scale))
         instance = self.add(mesh, "#ffffff", pos, scale, (0,0,heading), name=name, shadow=shadow, tag=tag)
         instance.joints = {k: instance.transform @ p+instance.position for k,p in mesh.joints.items()}
@@ -274,6 +303,9 @@ class Stage:
         from .sculpture import build, load
         made = load(sculpture) if isinstance(sculpture, str) else build(sculpture if "parts" in sculpture else {"parts": sculpture})
         parts, places = made.at(self.t, do, pose, life, wind=self.breeze(heading, scale)); name = name or self.fresh(sculpture if isinstance(sculpture, str) else "sculpture", parts); out = {part: self.add(mesh, "#ffffff", pos, scale, (0,0,heading), name=f"{name}.{part}", shadow=shadow, tag=tag.get(part, 0) if isinstance(tag, dict) else tag) for part, mesh in parts.items()}
+        if self.recording and do:
+            self.data["objects"][name] = dict(shape="sculpture", position=pos, rotation=(0,0,heading), scale=scale, do=do, pose=pose)
+            self.sculptures[name] = made
         for one in out.values(): one.joints = {k: one.transform @ p+one.position for k,p in places.items()}
         return out
 
@@ -336,6 +368,10 @@ class Stage:
         source = playing(source, start+self.t*speed)
         return self.add(panel(source, width, height, corner, depth, roughness, metallic), pos=pos, rot=(*rot[:2], rot[2]+heading),
                         name=name, shadow=shadow, tag=tag, traced=traced, **shine(glow))
+
+    def floor(self, color="#8a8f96", z=0, size=120, *, name="floor", **look):
+        """A level square centred on X=Y=0, size metres across, top at z. Takes the finish of s.add."""
+        return self.add("box", color, (0,0,z-.05), (size,size,.05), name=name, **look)
 
     def water(self, z=0, size=120, color="#072439", **kwargs):
         self.scene.reflection_z = z
@@ -429,6 +465,19 @@ class Script:
         with redirect_stdout(sys.stderr):
             self.build(stage, 0)
         return list(stage.meshes)
+
+    def contacts(self):
+        """Read the cast, drop paths and listening position once, only for automatic sound."""
+        stage = Stage(0, self.data["duration"], self.grip)
+        stage.recording = True
+        stage.data = dict(self.data, objects={})
+        stage.drops = dynamics.Drops(stage.data)
+        stage.sculptures, stage.figures, stage.headings = {}, {}, {}
+        with redirect_stdout(sys.stderr):
+            self.build(stage, 0)
+        stage.data["camera"] = vars(stage.view)
+        stage.meshes.update(stage.figures)
+        return stage
 
     def frame(self, time):
         stage = Stage(time, self.data["duration"], self.grip)
