@@ -64,6 +64,7 @@ class Stage:
         self.recording = False
         self.sharp = None                               # who the camera keeps sharp, by name
         self.camera((0, -6, 2))
+        self.opening = self.view
 
     def __getattr__(self, name):
         if name.startswith("__"):
@@ -277,11 +278,13 @@ class Stage:
         Try {"like":"alps","snow":950} or scale=3600, relief=1800, angle=30 in metres and degrees.
         Give forms=[dict(at=[0,3500],height=1700,radius=2500)] or path of XY points.
         Profile pairs give distance in radii and height in shares. With mix=True blend from height to the old surface.
+        Try step=50 for ledges, spacing=140 for dunes, sea=14 for water or rivers=1250 for streams.
         Give fn(x,y) on arrays or picture for height. Ask land.at(x,y) for height, slope, normal, soil, dampness and flow."""
         from .land import land
         if not self.sky and not self.climate: self.light(time=10)
         eye,pixels,fov = getattr(self,"lenses",{}).setdefault(("land",name),(self.view.eye,getattr(self,"pixels",1080),self.view.fov))
         mesh = land(kind,eye=eye,pixels=pixels,fov=fov,**fields)
+        if self.view is self.opening and not self.scene.objects: self.camera(*mesh.outlook)
         self.add(mesh,name=name,made="rock",roughness=.7)
         if mesh.sea is not None: self.water(mesh.sea,mesh.reach*2,name=name+".water")
         return mesh

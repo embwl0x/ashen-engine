@@ -572,6 +572,22 @@ Use `./run.sh agent frame start --subject orb --fill .75` for a static camera fi
 - For exact field names and ranges, request `schema`. Run `validate` for timeline and material checks. The data interface allows 1 MiB, 128 named objects, 750,000 triangles and up to 60 seconds per film. A row of copies counts once toward both limits. A copy with its own `except` or track counts as one more object.
 - Framing boxes are normalized left, top, right and bottom edges. Coordinates outside 0 to 1 indicate cropping. An object crossing the camera plane may lack a box. Read `found` for hidden faces and other [faults a viewer would notice](#what-a-viewer-would-notice), and inspect the preview for composition.
 
+### Land
+
+Try `s.land("alps")` or `"inlet":{"shape":"land","land":{"like":"fjord","snow":940}}` in `objects`. Run `./run.sh agent describe land` for a camera or `./run.sh agent describe alps` for the whole row. As the first object, Python land sets a view if you have yet to choose one.
+
+```python
+s.camera((0,-600,410),(0,2500,260),42)
+land = s.land(dict(scale=1400,relief=290,step=64), forms=[
+    dict(at=[0,3600],height=1300,radius=2100),
+    dict(path=[[-300,0],[240,800]],height=40,radius=180,mix=True)])
+s.plant("oak",(0,300,land.at(0,300)["height"]))
+```
+
+`scale` sets the width of the folds, `relief` their rise in metres and `angle` their direction in degrees. Add a height with `fn(x,y)` on arrays or `picture` (rows from north to south, 0 to 1 over a square of side `scale`, multiplied by `rise`). Python also takes a picture path. Give a peak an `at`, a ridge a `path` and a cut a negative height. A `profile` like `[[0,.6],[.2,1],[1,0]]` gives height fractions at distances in radii. A negative first distance keeps the two sides of a path distinct. With `mix=True`, zero holds the given height and one keeps the old ground. Use it for a shelf or pass.
+
+Try `step` for ledges, `spacing` for dunes, `rain`, `ice`, `wind` and `frost` for wear. `sea`, `trees` and `snow` are levels in metres. Try `rivers=1250` for pools and streams fed by that many survey cells. Give `forest` one plant and `underfoot` a list. Use `False` and `[]` to clear them. Ask `land.at(x,y)` for height, normal, slope in degrees, soil, dampness and flow (log of upstream cell count). The survey extends `reach` metres each way around the first eye or `center=[x,y]`. For a close view put the camera first. Raise `detail` to fit more points. The mesh stays put through a move.
+
 ### Plants and cover
 
 Stand one tree with `s.plant("oak")` or `{"shape":"plant","kind":"oak"}`. Its root is at the origin. Watch [an oak grow in three seconds](examples/growth.json) with `./run.sh agent board growth`. To grow your own, animate `objects.tree.age` from 0 to 1 or write `s.plant("oak", age=s.u)`.

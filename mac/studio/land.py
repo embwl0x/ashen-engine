@@ -218,6 +218,14 @@ def survey(key,seed,n,center,fn,picture):
     paint = np.column_stack((tint.reshape(-1,3),wet.ravel()*.39,3+cold.ravel(),-33-soil.ravel())).astype("f4")
     mesh = Land(xyz(x,y,z).reshape(-1,3),normal.reshape(-1,3),paint,indices(len(z),len(z)))
     mesh.axes,mesh.wet,mesh.soil,mesh.flow,mesh.sea,mesh.reach = axes,wet.ravel(),soil.ravel(),flow.ravel(),sea,reach
+    a,b = center
+    # From a dry headland move out over the water to see the cliff.
+    i = n
+    if sea is not None and z[n,n]>sea and (z[n]<sea).any():
+        i = np.where(z[n]<sea,abs(abs(span)-.5*scale),np.inf).argmin()
+    rise = .29*max(0,z.max()-3*r["relief"])
+    start = max(z[n,i],sea if sea is not None else -np.inf)+.04*scale
+    mesh.outlook = (a+span[i],b,start+rise),(a,b+scale,.19*z.max()+rise)
     mesh.stream = stream
     mesh.damp = mesh.wet[mesh.corners[::3]]
     mesh.plants,mesh.line,mesh.seed = [r["forest"],*r["underfoot"]],r["trees"],seed
