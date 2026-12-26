@@ -4,7 +4,6 @@ A town is surveyed once: land, roads, plots, who lives there and the lamps. What
 house is drawn, waits as parts of their own. Each is drawn once for each thing the lens can ask of it, and a town is
 those parts joined to the rest."""
 import json
-from math import dist
 from copy import copy
 from functools import lru_cache, partial
 from types import SimpleNamespace
@@ -25,7 +24,7 @@ SLATE, IRON, LIGHT = "#424750", "#34343a", "#ffdfae"
 
 CLOTH = ["#7c2525","#245c52","#404b60","#bd7928","#e0c6a0"]
 # What a part of a town hands on besides its faces, in the order it was drawn.
-LISTS = "signs","asked","weeds","steam","roots","roofs"
+LISTS = "signs","weeds","steam","roots","roofs"
 
 
 def rect(w,d):
@@ -50,7 +49,7 @@ def row(book, value):
     return {**book[base],**fields}
 
 
-def lettering(b,spec,path,lo,h,spacing,r,pixel):
+def lettering(b,spec,path,lo,h,spacing,r,pixel,number):
     from ashen_core import Mesh
     from .sculpt import Sculpt, rotate
     from .scene import _bulb, Surface
@@ -72,13 +71,12 @@ def lettering(b,spec,path,lo,h,spacing,r,pixel):
         x = spec.get("across",(k+.5)*bay-length/2 if "rhythm" in spec or "at" in spec else 0)
         pos = np.r_[(a+c)*.5+u*x+v*out,lo+h*spec.get("up",.79)]
         text = spec.get("text")
-        if isinstance(text,list):
-            text = tuple(pos),tuple(text),r.integers(len(text))     # named once the words of the neighbours are known
-            b.asked.append(text)
+        if isinstance(text,list): text = text[number*1009%len(text)]     # next door takes another word, with no memory of this one
         label = spec.get("name",text or "sign")
-        def add(mesh,material,shift=(0,0,0),size=1,both=False):
+        def add(mesh,material,shift,size=1,both=False):
             for e in ((1,-1) if both and abs(spec.get("turn",0))==90 else (1,)):
-                b.signs.append((b.marks[-1][2],label,mesh,material,pos,turn*[e,e,1],shift,size))
+                face = turn*[e,e,1]
+                b.signs.append((b.marks[-1][2],label,mesh,material,pos+face@shift,face*size))
         if spec.get("roof"):
             for x in (-.36,.36):
                 b.tube(TRIM,IRON,[(*(pos[:2]+u*w*x),z,.053) for z in (lo-.22,pos[2])])
@@ -90,7 +88,11 @@ def lettering(b,spec,path,lo,h,spacing,r,pixel):
             else: add(_bulb("box"),Surface(color,roughness=.32,emission=glow),[0,0,-height/2],[w,depth,height])
         ink = Surface(spec.get("color","#ffe6bc"),emission=glow)
         if text and height>pixel*8:
-            add(dict(text=text,room=(w,height,depth),font={k:spec[k] for k in ("font","spacing") if k in spec}),ink,both=True)
+            from .letters import solid
+            letters = solid(text,**{k:spec[k] for k in ("font","spacing") if k in spec},bevel=0,depth=.04)
+            p = letters.positions
+            size = min(w*.83/max(.01,np.ptp(p[:,0])),height*.68/max(.01,np.ptp(p[:,2])))
+            add(letters,ink,-(p.min(0)+p.max(0))*.5*size-[0,depth/2+.025,0],size,True)
         if "picture" in spec:
             from .pictures import shine
             add((spec["picture"],w,height,spec.get("speed",1),spec.get("start",0)),Surface(**shine(glow)),[0,-depth/2-.008,-height/2])
@@ -105,27 +107,6 @@ def lettering(b,spec,path,lo,h,spacing,r,pixel):
         if wire.parts:
             p,n,_ = wire.arrays()
             add(settle(Mesh(p,n)),ink,[0,-depth/2-.04,0],both=True)
-
-
-def lettered(part,words,shops):
-    """Name the shops a part asks about and cut its letters. A word is kept as far from itself as it can be."""
-    for key in part.asked:
-        point,names,start = key
-        if key not in words: words[key] = max(names[start:]+names[:start],key=lambda word:min((dist(point,q) for q in shops.get(word,())),default=np.inf))
-        shops.setdefault(words[key],[]).append(point)
-    signs = []
-    for lot,label,mesh,look,pos,face,shift,size in part.signs:
-        if isinstance(mesh,dict):
-            from .letters import solid
-            text,(w,height,depth) = words.get(mesh["text"],mesh["text"]),mesh["room"]
-            if not text: continue
-            mesh = solid(text,**mesh["font"],bevel=0,depth=.04)
-            p = mesh.positions
-            size = min(w*.83/max(.01,np.ptp(p[:,0])),height*.68/max(.01,np.ptp(p[:,2])))
-            shift = -(p.min(0)+p.max(0))*.5*size-[0,depth/2+.025,0]
-        signs.append((lot,words.get(label,label) or "sign",mesh,look,pos+face@shift,face*size))
-    part.signs = signs
-    return part
 
 
 def hang(scene,host,t,name):
@@ -272,6 +253,7 @@ def house(b,seed,s,xy,turn,z,sight):
     near,front = (None if q is None else np.frombuffer(q,bool) for q in (near,front))
     p,inside,axes,levels,resolution = footprint(s,turn)
     w,d,court,wing = s["width"],s["depth"],s.get("court"),s.get("wings",0)
+    number = s.setdefault("number",seed)                   # which shop of the street this is
     if low is None: low,high,ground = 0,len(levels)*(pixel<=resolution),pixel<=max(.068,resolution)   # an addition takes its owner's pixel
     lift = s.get("lift",0)
     heights = np.r_[0,np.cumsum(levels)]+z+lift
@@ -347,7 +329,7 @@ def house(b,seed,s,xy,turn,z,sight):
         spacing = next((q["bay"] for q in rules if "bay" in q and q.get("storey",j)==j),s["bay"])
         origin = heights[-1]+s["rise"] if roof else heights[j]
         if roof: spec.setdefault("out",-.12)
-        lettering(b,spec,p+xy,origin,1 if roof else levels[j],spacing,r,pixel)
+        lettering(b,spec,p+xy,origin,1 if roof else levels[j],spacing,r,pixel,number)
     pitch = np.mean(levels)
     front = s.get("front",{})
     b.fronts.append((s["bay"],pitch,*front.get("opening",[.52,.56]),front.get("sills",1),
@@ -406,7 +388,7 @@ def house(b,seed,s,xy,turn,z,sight):
                         sign = row(SIGNS,choice)
                         if s.get("trades") and isinstance(sign.get("text"),list): sign["text"] = s["trades"]
                         if not opened: sign["glow"] = 0
-                        lettering(b,sign,path+xy,lo,hi-lo,spacing,r,pixel)
+                        lettering(b,sign,path+xy,lo,hi-lo,spacing,r,pixel,number)
             counts = np.maximum(1,np.rint(widths/spacing).astype(int))
             if simple.any():
                 a,c = bottom[simple],np.roll(bottom,-1,0)[simple]
@@ -620,7 +602,7 @@ def house(b,seed,s,xy,turn,z,sight):
         if addon.get("like") in STACK: addon = row(STACK,addon)
         if r.random()>=addon.get("chance",1): continue
         section = design(addon,r)
-        section["soffit"] = True
+        section.update(soffit=True,number=number)
         at = np.array(addon.get("offset",[0,0,top+s["rise"]-z]),float)
         for i in range(addon.get("repeat",1)):
             house(b,r.integers(2**32),section,xy+at[:2]@axes,turn+np.radians(addon.get("turn",0)),z+at[2],
@@ -642,7 +624,7 @@ class Blocks:
         self.models,self.marks,self.sites = models or {},[(0,0,"")],{}
         self.smooth,self.rounded = [],[]
         self.signs,self.kept,self.roofs,self.lights,self.steam = [],[],[],[],[]
-        self.asked,self.roots,self.made = [],[],[]
+        self.roots,self.made = [],[]
         self.fronts = [(0,0,0,0,0,0)]
         self.boxes, self.faces, self.dice = [], [], .5
         self.trees,self.posts,self.grove,self.tracks,self.walks = [],[],[],[],[]
@@ -721,10 +703,10 @@ class Blocks:
         """A house waits until the lens says how finely to draw it. Its dice are thrown now."""
         if "years" in s: s["abandoned" if s["years"]<0 else "age"] = min(1,abs(s["years"])/50)     # the street asks after this
         self.later(lambda lens,hour,q=shape(s,xy,turn,z):sight(lens,hour,*q),
-                   partial(house,seed=r.integers(2**32),s=dict(s),xy=xy,turn=turn,z=z))
+                   partial(house,seed=r.integers(2**32),s=dict(s,number=s.get("lot",len(self.waits))),xy=xy,turn=turn,z=z))
 
     def mesh(self, weather):
-        return join([lettered(self.arrays(weather),{},{})])
+        return join([self.arrays(weather)])
 
     def arrays(self, weather):
         """Every face with its corners, normals and finish, boxes first, and where each patch starts after them."""
@@ -2122,7 +2104,6 @@ class Survey:
         self.jobs = [job for _,job in b.waits]
         self.reserve,self.banks = getattr(b,"reserve",()),b.banks
         self.pieces = [{} for _ in self.jobs]
-        self.words,self.shops,self.seen = {},{},False
         self.towns,self.cuts = {},{}
 
     def cut(self,lens,hour):
@@ -2151,11 +2132,8 @@ class Survey:
         for (i,key),job,part in zip(new,jobs,[built(q) for q in jobs]):
             # A material's number is this process's own. A house drawn elsewhere is asked about here, and redrawn if they differ.
             if any(recipe(made)!=code for made,code in part.made): part = built(job)
-            # Shops met on the first look know one another. Later ones avoid those words and their own.
-            shops = self.shops if not self.seen else {word:list(q) for word,q in self.shops.items()}
-            self.pieces[i][key] = lettered(part,self.words,shops)
-            self.pieces[i][key].job = i
-        self.seen = True
+            part.job = i
+            self.pieces[i][key] = part
         mesh = join([q for i,key in enumerate(keys) for q in (self.parts[i],self.pieces[i][key])]+self.parts[-1:],self.reserve)
         for store in self.pieces:
             while len(store)>6: store.pop(next(iter(store)))
