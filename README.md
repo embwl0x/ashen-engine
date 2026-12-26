@@ -196,7 +196,7 @@ The first command renders the arch. The second saves `Bridge-60fps.mp4`, PNGs, s
 
 ## Credits
 
-The head model uses [ICT-FaceKit](https://github.com/ICT-VGL/ICT-FaceKit) from the USC Institute for Creative Technologies, under the [MIT license](mac/studio/head.LICENSE).
+Head shapes for age, sex and weight come from [MakeHuman](https://www.makehumancommunity.org/) (CC0 1.0). The head model uses [ICT-FaceKit](https://github.com/ICT-VGL/ICT-FaceKit) from the USC Institute for Creative Technologies, under the [MIT license](mac/studio/head.LICENSE).
 
 Nick created and directed Ashen Engine and Ashen Reach. This fork is an independent Mac adaptation. Eligible original code is covered by the [Apache License 2.0](Ashen%20Core/LICENSE.txt).
 

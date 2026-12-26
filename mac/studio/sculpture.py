@@ -165,7 +165,7 @@ def main(doc, made): return person(doc) or max((n for n in made if not doc["part
 
 def places(doc, made, m):
     """Named places a picture can be marked with: those of a face, and any the sculpture names itself."""
-    out = (head.marks(made[person(doc)][0]) if "wish" in doc.get("who",{}) else human.spots(made[person(doc)][0], m)) if person(doc) else {}
+    out = (head.marks(made[person(doc)][0]) if "who" in doc else human.spots(made[person(doc)][0], m)) if person(doc) else {}
     return {**out, **{k: np.array(v, float) for k, v in (doc.get("spots") or {}).items()}}
 
 
@@ -525,7 +525,7 @@ def _build(text, seen=()):
         if not len(q[3]): raise ValueError(f"Nothing came of {n}. Give it more, or take it away with null")
         return q if len(q) == 5 else (*q, np.zeros((0, 3), "f4"))
     for n in layers(parts, parts):
-        if "wish" in who and ("eye" in parts[n] or parts[n].get("grow") in ("lashes","brows","hair")): continue
+        if who and ("eye" in parts[n] or parts[n].get("grow") in ("lashes","brows","hair")): continue
         kept = held(called[n])
         try: out[n] = tuple(fetch(kept/f"{k}.npy") for k in "pqsic"); continue
         except (OSError, ValueError, EOFError): pass
@@ -533,8 +533,8 @@ def _build(text, seen=()):
         except Problem: raise
         except ValueError as e: raise Problem(f"set.{n}", str(e)) from None
         keep(kept, dict(zip("pqsic", out[n])))
-    if "wish" in who: head.sculpt(doc,out,person(doc))
-    key = hashlib.sha1(json.dumps([list(called.values()), doc.get("measures"), doc.get("bones"), doc.get("match") if "wish" in who else None, CODE]).encode()).hexdigest()[:20]; done = whole_.embodied(doc, out, key) or Sculpture(doc, out, key); done.key = key; return done
+    if who: head.sculpt(doc,out,person(doc))
+    key = hashlib.sha1(json.dumps([list(called.values()), doc.get("measures"), doc.get("bones"), doc.get("match") if who else None, CODE]).encode()).hexdigest()[:20]; done = whole_.embodied(doc, out, key) or Sculpture(doc, out, key); done.key = key; return done
 
 
 def along(bone, move):
@@ -547,10 +547,6 @@ class Sculpture:
 
     def __init__(self, doc, made, key="", known=()):
         self.doc, self.made, self.known, m = doc, made, known, human.settled({**human.MEASURES, **doc.get("measures", {})}); shape, self.views, self.misses = matched(doc, made, m); self.shape = shape; made = tinted(doc, made, shape, self.views, known) if shape else made; self.push = match_.Mover(shape, sent(doc, made, m, shape, self.views), pushes(doc))      # bones are tied to the shape as it was before the pushes
-        if "who" in doc and "wish" not in doc["who"]:
-            w = doc["who"]
-            profile = dict(w["face"],male=w["male"]*np.clip((w["age"]-3)/14,0,1),age=np.clip((w["age"]-34)/51,0,1),muscle=w["body"]["muscle"])
-            self.push.steps.insert(0,lambda p: features.head(np.atleast_2d(p),profile))
         bones, stance, palms = boned(doc)
         if self.push:
             for q in bones.values(): along(q, self.push)
@@ -849,7 +845,6 @@ def merge(doc, change):
             from .cast.people import person as row
             validate(q,ROW,"set.who")
             w = doc["who"] = resolved(row(q,0),0)
-            w.setdefault("wish",{})
             body,hair = w["body"],w["hair"]
             doc["proportions"] = dict(arms=body["arms"],legs=body["legs"],head=1+.36*np.clip((17-w["age"])/14,0,1))
             doc["measures"] = dict(build=w["build"],waist=w["waist"],age=max(0,(w["age"]-34)/51),

@@ -40,7 +40,7 @@ def kit():
         b,t,I = f["base"],f["tri"].astype("i4"),f["modes"]*f["scale"]
         # The file is sparse. Dense rows avoid a scatter for each active muscle.
         moves = {}
-        for k in f.files[6:]:
+        for k in f.files[6:-2]:
             row = f[k]
             moves[k] = np.zeros_like(b)
             moves[k][row[:,0]] = row[:,1:]/4000
@@ -76,15 +76,10 @@ def weights(w):
     b,I,_,_ = kit()
     seed = w["seed"]
     z = np.random.default_rng(seed).normal(size=len(I))*w.get("spread",1.24)
-    young,old = np.clip([(18-w["age"])/14,(w["age"]-34)/51],0,1)
-    sex = w["male"]*(1-young)-.5
-    weight = (w["build"]-1)*5
-    # Soft observations leave room for the individual. Explicit wishes take precedence.
-    want = {k:1.6*sex*FACE[k][1]/FACE[k][2] for k in ("jaw","length","cheeks","nose","mouth","ridge","lips","chinFront","open")}
-    want.update(full=weight*2.2+1.6*young, noseLength=.52*old-1.6*young+.55*sex)
-    want["lips"] -= old
-    want["open"] += young-.68*old
-    want["length"] -= 1.5*young
+    young = np.clip((18-w["age"])/15,0,1)
+    sex = (w["male"]-.5)*(1-young)
+    want = dict(jaw=2.6*sex-1.45*young,chinWidth=2*sex-young,ridge=2.3*sex-young,
+                open=-.8*sex+.65*young,lips=-1.1*sex-.66*np.clip((w["age"]-34)/51,0,1),noseLength=sex-1.6*young)
     explicit = {k:(v-FACE[k][0])/FACE[k][2] for k,v in w["face"].items() if k in MEASURES}
     explicit.update(w.get("wish",{}))
     rows,values,errors = [],[],[]
@@ -98,7 +93,7 @@ def weights(w):
         if not np.any(row): raise Problem("who.wish."+k,"Those landmarks move together on this axis. Try [12,4,0,2].")
         rows.append(row/np.linalg.norm(row))
         values.append((-1.8 if v in ("short","narrow","low","thin","small") else 1.8) if isinstance(v,str) else v)
-        errors.append(w.get("tolerance",.38) if k in explicit else 1.95)
+        errors.append(w.get("tolerance",.38) if k in explicit else 1.22)
     for points in w.get("_photos",[]):
         from .match import seat
         home = marks(b)
@@ -127,23 +122,30 @@ def weights(w):
 
 def shape(w,m):
     b,I,_,_ = kit()
-    p = b+(weights(w)@I.reshape(len(I),-1)).reshape(b.shape)
+    age,sex = w["age"],w["male"]
+    young,old = np.clip([(18-age)/15,(age-34)/51],0,1)
+    weight = w.get("weight",(w["build"]-1)*4+(w["waist"]-1)*2)
+    def blend(v,u):
+        i = min(len(v)-2,int(u))
+        return v[i]+(u-i)*(v[i+1]-v[i])
+    v = blend(detail("ages"),np.interp(age,[1,10,22,80],range(4)))
+    v = blend(blend(v,sex),np.clip(w["body"]["muscle"]*2,0,2))
+    gain = blend(v,np.clip(weight*(1-.54*young)+1+.32*young,0,2)).astype("f4")
+    p = b+(weights(w)@I.reshape(len(I),-1)).reshape(b.shape)*(1-.33*young)
+    p += (gain@detail("growth").reshape(len(gain),-1)).reshape(b.shape)
     x,y,z = (b-[0,0,human.EYES]).T
-    young,old = np.clip([(18-w["age"])/14,(w["age"]-34)/51],0,1)
-    # The scans stop at adulthood. Round the vault above a growing lower face.
     front = np.clip((-y-1)/4,0,1)
     ear = np.clip((abs(x)-6.8)/1.42,0,1)*np.exp(-((z+1)/4)**4-((y-.8)/3)**4)
-    p[:,0] += np.sign(x)*ear*.41*m["point"]
-    p[:,2] += ear*m["point"]*np.clip((z+1)/2,0,1)
-    cheek = np.exp(-((abs(x)-4.5)/2.1)**2-((z+4.7)/2.6)**2)*front
-    p[:,2] -= 1.32*old*cheek+.34*old*np.exp(-((z+3.7)/1.4)**2-(x/1.6)**2)*front
-    p[:,1] += young*(.19*np.minimum(-z,6).clip(0)*front-.73*cheek)
-    p[:,2] += young*(.135*np.maximum(z,0)-.21*np.minimum(z,0)*front)
-    # Pull the bottom of the bust inside the neckline. Leave the jaw free.
-    throat = human.smooth_(-9,-15,z)*human.smooth_(-8,-4,y)
-    throat = np.maximum(throat,human.smooth_(-12,-17,z))
+    p[:,0] += np.sign(x)*ear*(.41*m["point"]-.58)
+    p[:,2] += ear*(m["point"]*np.clip((z+1)/2,0,1)+.13*old*(z+1))
+    # The cords converge above the hollow between the collarbones.
+    throat = np.maximum(human.smooth_(-7,-13,z)*human.smooth_(-8,-4,y),human.smooth_(-12,-17,z))
     r = np.hypot(p[:,0],p[:,1]-1.6)
-    narrow = throat*np.maximum(0,1-(4.34+.53*m["male"]+.21*np.maximum(0,143-p[:,2]))/np.maximum(.01,r))
+    width = 4.25+.64*sex-.75*young+.56*np.clip(weight,-1,1)+.048*(z+13)**2
+    cord = np.exp(-((abs(x)-.37*(z+17))/.64)**2)
+    pit = np.exp(-(x/1.6)**2-((z+16)/2)**2)
+    width += (.32*cord-.59*pit)*human.smooth_(1,-2,y)
+    narrow = throat*(1-width/np.maximum(.1,r))
     p[:,0] *= 1-narrow
     p[:,1] += (1.6-p[:,1])*narrow
     p[:,2] -= throat**2*(4+np.maximum(0,p[:,2]-b[:,2]))
@@ -154,6 +156,7 @@ def shape(w,m):
     distance = np.maximum(0,p[L[62],2]-p[L[66],2])
     p[:,2] -= (.035+.5*distance)*np.tanh((z+6.96)*16)*np.exp(-((z+6.96)/.63)**2-(x/2.34)**4)*front
     p[:,1] += old*creases()
+    p[:,2] -= .41*old*np.exp(-((abs(x)-4.7)/2)**2-((z+4)/2.4)**2)*front
     if w.get("shift"):
         from .match import shifted
         from .schema import Problem
@@ -356,7 +359,8 @@ def face(w,m,j,add):
     vault = p[:11248]-[0,0,human.EYES]
     cap = vault[(vault[:,2]>2)&(abs(b[:11248,0])<7.64)]
     m.update(width=np.ptp(cap[:,0])/14.6,depth=np.ptp(cap[:,1])/18.6,forehead=cap[:,2].max()/10.8,slope=1)
-    m.update(_vault=p[:11248],spacing=abs(p[21451:22221,0].mean())/3.35)     # glasses sit in front of these eyes
+    brow = (vault[:,2]>.3)&(vault[:,2]<2.6)&(abs(vault[:,0])<5)
+    m.update(_vault=p[:11248],spacing=(p[21451,0]-p[23021,0])/6.7,_brow=vault[brow,1].min())     # glasses sit in front of these eyes
     hair,skin = w["hair"],w["skin"]
     take,t,M = cut(j)
     def fit(a): return a if M is None else M@a
