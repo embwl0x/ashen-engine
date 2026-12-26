@@ -276,13 +276,18 @@ def close(j,suffix,s,H,at,curls,hold,steps_per_curl):
     segments = np.concatenate((segments,segments[:,1:]*.90),1)
     pad = np.linalg.norm(palm)*np.array([.105,.082,.085,.079,.069])
     point = joints[:,0]-wrist
-    parent = np.broadcast_to(np.eye(3),(5,3,3))
+    # The bind hand is splayed. A closing hand brings its fingers side by side, an open one keeps a small fan.
+    n = norm(np.cross(across,palm))
+    flat = segments[1:,0]-np.outer(segments[1:,0]@n,n)
+    fan = np.arctan2(np.cross(along,flat)@n,flat@along)
+    abduct = np.zeros((5,3))
+    abduct[1:] = (np.radians([-4,0,3,7])*np.clip(1-1.4*curls[1:],0,1)-fan)[:,None]*n
+    parent = Rotation.from_rotvec(abduct).as_matrix()
+    axis = np.einsum("fi,fij->fj",axis,parent)
     out = {}
     steps = np.linspace(0,1,max(9,int(steps_per_curl))) if hold is not None else np.ones(1)
     for i in range(3):
         v = np.radians(angles[:,i]*curls)[:,None]*axis
-        if i==0:
-            v[1:] += np.array([.14,-.035,-.15,-.24] if hold else [.09,-.045,-.19,-.25])[:,None]*norm(np.cross(across,palm))
         rot = Rotation.from_rotvec((steps[:,None,None]*v).reshape(-1,3)).as_matrix().reshape(-1,5,3,3)
         if hold is not None:
             d = ((parent@rot)@segments[:,i,:,None])[...,0]
@@ -294,7 +299,7 @@ def close(j,suffix,s,H,at,curls,hold,steps_per_curl):
         else: rot = rot[0]
         parent = parent@rot
         point = point+(parent@segments[:,i,:,None])[...,0]
-        out.update({f+str(i+1)+suffix:m for f,m in zip(names,rot)})
+        out.update({f+str(i+1)+suffix:m for f,m in zip(names,rot if i else Rotation.from_rotvec(abduct).as_matrix()@rot)})
         axis[0] = norm(np.cross(across,palm))
     return out
 
