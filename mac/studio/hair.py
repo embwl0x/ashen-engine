@@ -124,6 +124,7 @@ def pelt(p, no, tri, field, rows, px, seed=11):
     rest = shows & ~np.isin(whose, [k for k, (count, _) in rows.items() if count])
     widths = np.array([rows.get(k, (0, 0))[1] or 0 for k in range(int(own.max())+1)])
     groups += [(rest & ~flat, None, None), (rest & flat, None, None)]
+    skinned, skin_ = np.unique(tri), None
     for pick, count, width in groups:
         ids = np.flatnonzero(pick)
         if not len(ids): continue
@@ -157,6 +158,13 @@ def pelt(p, no, tri, field, rows, px, seed=11):
         if not broad_:
             guides = rng.choice(n, max(1, n//14), replace=False); g = guides[cKDTree(r[guides]).query(r)[1]]
             path = path+(path[g]-path)*(at(tuft)[:, None]*u*u)[..., None]
+        hang = np.flatnonzero(long >= .05)
+        if len(hang) and not broad_:
+            # Long hair lies over whatever it falls against, so a mane is a sheet on the neck and not wire through it.
+            if skin_ is None: skin_ = cKDTree(p[skinned])
+            far, i = skin_.query(path[hang])
+            i = skinned[i]
+            path[hang] += no[i]*(np.maximum(0, .004+.012*u[None]-((path[hang]-p[i])*no[i]).sum(2))*(far < .09)*np.minimum(1, 4*u[None]))[..., None]
         short = long < .05
         under = np.minimum(0, ((path-r[:, None])*nr[:, None]).sum(2)-.0004*u)*short[:, None]
         path = path-under[..., None]*nr[:, None]

@@ -307,6 +307,11 @@ vec3 figureSurface(inout vec3 albedo, vec3 finish, vec3 n, vec3 v, vec3 light,
         diffuse = vec3(saturate((dot(round_,light)+.55)/1.55)*(.45+.55*across));
         spec = .03*sqrt(base)*pow(across,24.0);
         extra = base*.2*rim;
+    } else if (part == 21) {
+        // Horn, beak, claw and hoof: the lie's length says how far from the root, dull there and polished at the tip.
+        float worn = saturate((length(vec3(finish.xy, (finish.z+21.0)*2.5))-.002)/.006);
+        diffuse = saturate((nl+.15)/1.15) + vec3(.34,.2,.1)*saturate(.35-nl);
+        spec = vec3(mix(.02,.06,worn)*pow(nh, mix(12.0,45.0,worn)));
     } else if (part >= 13 && part <= 18) {
         // Skin under a coat: soft light, the satin of a short lie, or the shine of bare wet leather.
         float shown = step(1e-4, length(finish.xy));
