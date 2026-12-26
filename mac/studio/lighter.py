@@ -3,14 +3,17 @@
 A sculpture has a point every millimetre. Other programs want a tenth of that and a picture.
 `thin` leaves out the points that tell the least, `unwrap` lays the surface flat in one square,
 and `Sheet` paints there what the full surface shows: colour, finish and the fine shape."""
+from functools import cached_property
+
 import numpy as np
 from scipy.ndimage import distance_transform_edt, maximum_filter1d
 from scipy.sparse import coo_matrix
 from scipy.sparse.csgraph import connected_components
 from scipy.spatial import cKDTree
 
-from .crew import each
+from .crew import each, hands
 from .schema import Problem
+from .threads import batches, together
 
 AXES = np.concatenate((np.eye(3), -np.eye(3)))
 ACROSS = np.array([[0, 1, 0], [-1, 0, 0], [1, 0, 0], [0, -1, 0], [1, 0, 0], [-1, 0, 0]], float)     # which way is right, and
@@ -37,11 +40,11 @@ PIECE = 200000                                                                  
 
 def pieces(p, f, many):
     """Which of `many` pieces each triangle belongs to, halved again and again where they are longest."""
-    c = p[f].mean(1).astype("f4"); out = np.zeros(len(f), np.int32); todo = [(np.arange(len(f)), many)]; done = 0
-    while todo:
-        i, n = todo.pop()
-        if n == 1: out[i] = done; done += 1; continue
-        x = c[i, np.argmax(np.ptp(c[i], axis=0))]; low = n//2; cut = np.argpartition(x, len(i)*low//n); todo += [(i[cut[:len(i)*low//n]], low), (i[cut[len(i)*low//n:]], n-low)]
+    c = np.concatenate(together(lambda i: p[f[i]].mean(1).astype("f4"), batches(len(f), 200000))); out = np.zeros(len(f), np.int32)
+    def halved(i, n):
+        if n == 1: return [i]
+        x = c[i, np.argmax(np.ptp(c[i], axis=0))]; low = n//2; at = len(i)*low//n; cut = np.argpartition(x, at); return sum(together(lambda q: halved(*q), [(i[cut[at:]], n-low), (i[cut[:at]], low)]), [])
+    for k, i in enumerate(halved(np.arange(len(f)), many)): out[i] = k
     return out
 
 
@@ -52,10 +55,11 @@ def thin(p, f, want, weight=None, even=2e-3):
     if len(f) <= want: return f
     p = p-p.mean(0); p = p/np.abs(p).max(); weight = np.ones(N) if weight is None else np.asarray(weight); many = len(f)//PIECE
     if many > 1 and len(f) > 6*want:                                     # first piece by piece on all cores, down to three times that, while the seams stay
-        own = pieces(p, f, many); jobs, whose = [], []; seen = np.zeros(N, np.int32)
-        for k in range(many): on = np.zeros(N, bool); on[f[own == k]] = True; whose.append(np.flatnonzero(on)); seen += on
-        for k, who in enumerate(whose): new = np.empty(N, np.int64); new[who] = np.arange(len(who)); mine = new[f[own == k]]; jobs.append((p[who], mine, 3*want*len(mine)//len(f), weight[who], even, seen[who] > 1))
-        Q = np.zeros((N, 10)); full = np.linalg.norm(facing(p, f), axis=1); share = (full*weight[f].mean(1)).sum()/N; f = []
+        own = pieces(p, f, many)
+        def cut(k): g = f[own == k]; on = np.zeros(N, bool); on[g] = True; who = np.flatnonzero(on); new = np.empty(N, np.int64); new[who] = np.arange(len(who)); return who, new[g]
+        cuts = together(cut, range(many)); whose = [who for who, _ in cuts]; seen = np.bincount(np.concatenate(whose), minlength=N)
+        jobs = together(lambda q: (p[q[0]], q[1], 3*want*len(q[1])//len(f), weight[q[0]], even, seen[q[0]] > 1), cuts)
+        Q = np.zeros((N, 10)); full = np.concatenate(together(lambda i: np.linalg.norm(facing(p, f[i]), axis=1), batches(len(f), 200000))); share = (full*weight[f].mean(1)).sum()/N; f = []
         for who, (g, q) in zip(whose, each(piece, jobs)): f.append(who[g]); Q[who] += q
         f = np.concatenate(f)
     return thinned(p, f, want, weight, even, np.zeros(N, bool), Q, share)[0]
@@ -115,7 +119,7 @@ def charts(p, f, over):
     n = unit(facing(p, f)); see = n @ AXES.T; T = len(f); N = len(p); a = f[:, [0, 1, 2]].T.ravel(); b = f[:, [1, 2, 0]].T.ravel(); key = np.minimum(a, b).astype(np.int64)*N+np.maximum(a, b); order = np.argsort(key, kind="stable"); same = key[order][1:] == key[order][:-1]; i, j = order[:-1][same] % T, order[1:][same] % T
     axis = see.argmax(1)
     for _ in range(12):                                                  # neighbours agree, so that pieces are few and their rims short
-        vote = np.zeros((T, 6)); np.add.at(vote, (i, axis[j]), 1); np.add.at(vote, (j, axis[i]), 1); new = np.where(see > .25, see+.45*vote, see-9).argmax(1)
+        vote = np.bincount(np.r_[i*6+axis[j], j*6+axis[i]], minlength=6*T).reshape(T, 6); new = np.where(see > .25, see+.45*vote, see-9).argmax(1)
         if (new == axis).all(): break
         axis = new
     join = (axis[i] == axis[j]) & (over[i] == over[j]); piece = connected_components(coo_matrix((np.ones(join.sum(), "u1"), (i[join], j[join])), (T, T)), directed=False)[1]; return piece.astype(np.int64), axis
@@ -136,11 +140,11 @@ def cover(q, f, size):
     """The dots each triangle covers in a square, as (dot, triangle, how much of each corner)."""
     q = q[f]; lo = np.floor(q.min(1)-.5).astype(int); hi = np.ceil(q.max(1)-.5).astype(int); span = np.maximum(hi-lo+1, 1); d = q-q[:, :1]; det = d[:, 1, 0]*d[:, 2, 1]-d[:, 1, 1]*d[:, 2, 0]; ok = np.abs(det) > 1e-12; W, H = (2**np.ceil(np.log2(span[:, k])).astype(int) for k in (0, 1)); out = []
     for w, h in np.unique(np.c_[W, H][ok], axis=0):
-        some = np.flatnonzero(ok & (W == w) & (H == h)); x, y = np.meshgrid(np.arange(w), np.arange(h)); x, y = x.ravel(), y.ravel()
-        for s in np.array_split(some, max(1, len(some)*w*h//4000000+1)):
-            X, Y = lo[s, :1]+x, lo[s, 1:]+y; u, v = X+.5-q[s, 0, :1], Y+.5-q[s, 0, 1:]; b = (u*d[s, 2, 1:2]-v*d[s, 2, :1])/det[s, None]; c = (v*d[s, 1, :1]-u*d[s, 1, 1:2])/det[s, None]; i, j = np.nonzero((b >= -1e-6) & (c >= -1e-6) & (b+c <= 1+1e-6) & (X >= 0) & (Y >= 0) & (X < size) & (Y < size))
-            out.append((Y[i, j]*size+X[i, j], s[i], np.stack((1-b[i, j]-c[i, j], b[i, j], c[i, j]), 1).astype("f4")))
-    return tuple(np.concatenate(a) for a in zip(*out)) if out else (np.zeros(0, int), np.zeros(0, int), np.zeros((0, 3), "f4"))
+        some = np.flatnonzero(ok & (W == w) & (H == h)); x, y = np.meshgrid(np.arange(w), np.arange(h)); out += [(s, x.ravel(), y.ravel()) for s in np.array_split(some, len(some)*w*h//400000+1)]
+    def dots(job):
+        s, x, y = job; X, Y = lo[s, :1]+x, lo[s, 1:]+y; u, v = X+.5-q[s, 0, :1], Y+.5-q[s, 0, 1:]; b = (u*d[s, 2, 1:2]-v*d[s, 2, :1])/det[s, None]; c = (v*d[s, 1, :1]-u*d[s, 1, 1:2])/det[s, None]; i, j = np.nonzero((b >= -1e-6) & (c >= -1e-6) & (b+c <= 1+1e-6) & (X >= 0) & (Y >= 0) & (X < size) & (Y < size))
+        return Y[i, j]*size+X[i, j], s[i], np.stack((1-b[i, j]-c[i, j], b[i, j], c[i, j]), 1).astype("f4")
+    return tuple(np.concatenate(a) for a in zip(*together(dots, out))) if out else (np.zeros(0, int), np.zeros(0, int), np.zeros((0, 3), "f4"))
 
 
 class Sheet:
@@ -177,19 +181,27 @@ class Sheet:
 
     def spread(self, some, *values):
         """What the corners hold, at every dot of some triangles."""
-        c = self.f[self.face[some]]; return [np.einsum("ij,ijk->ik", self.part[some], np.asarray(v, "f4")[c]) for v in values]
+        values = [np.asarray(v, "f4") for v in values]; out = [np.empty((len(some), v.shape[1]), "f4") for v in values]
+        def fill(i):
+            c, part = self.f[self.face[some[i]]], self.part[some[i]]
+            for o, v in zip(out, values): o[i] = np.einsum("ij,ijk->ik", part, v[c])
+        together(fill, batches(len(some), 200000)); return out
+
+    @cached_property
+    def near(self):
+        """The dot beside every place in the picture that has none."""
+        bare = np.ones(self.size*self.size, bool); bare[self.dot] = False; return distance_transform_edt(bare.reshape(self.size, -1), return_distances=False, return_indices=True).astype("i4")
 
     def filled(self, value, kind="u1"):
         """A picture from the dots, carried on past every rim so that nothing bleeds in."""
         out = np.zeros((self.size*self.size, value.shape[1]), kind); out[self.dot] = value; out = out.reshape(self.size, self.size, -1)
-        if not hasattr(self, "near"): bare = np.ones(self.size*self.size, bool); bare[self.dot] = False; self.near = distance_transform_edt(bare.reshape(self.size, -1), return_distances=False, return_indices=True).astype("i4")
-        return out[tuple(self.near)]
+        return np.concatenate(together(lambda i: out[tuple(self.near[:, i])], batches(self.size, 256)))
 
 
 def told(full, normal, p, n, *values, near=4):
     """What the full surface holds at some places, from the points beside them that face the same way."""
     tree = cKDTree(full, balanced_tree=False, compact_nodes=False); out = [np.empty((len(p), v.shape[1]), "f4") for v in values]
     for k in range(0, len(p), 1000000):
-        c = slice(k, k+1000000); d, i = tree.query(p[c], near, workers=-1); w = np.maximum((normal[i]*n[c, None]).sum(2), .02)/(d*d+(.05*d[:, -1:])**2+1e-16); w /= w.sum(1, keepdims=True)
+        c = slice(k, k+1000000); d, i = tree.query(p[c], near, workers=hands()); w = np.maximum((normal[i]*n[c, None]).sum(2), .02)/(d*d+(.05*d[:, -1:])**2+1e-16); w /= w.sum(1, keepdims=True)
         for o, v in zip(out, values): o[c] = np.einsum("ij,ijk->ik", w, v[i])
     return out

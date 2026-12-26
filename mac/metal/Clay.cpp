@@ -452,4 +452,23 @@ void ashen_clay_spread(float *w, const float *flow, const int64_t *dims, int rou
         for (int64_t i = 0; i < n; ++i) w[i] += add[i];
     }
 }
+
+// In how many of some directions each place can look out of a box of cells without meeting a full one, up to three.
+// Every sum stands alone, so none is rounded otherwise than numpy does it.
+void ashen_clay_seen(const uint8_t *full, const int64_t *dims, const double *lo, double size, const double *p, const double *n, int64_t count, const double *ways, int many, const double *far, int steps, uint8_t *clear) {
+    each((count+1023)/1024, [&](size_t part) {
+        for (int64_t i = part*1024, end = std::min<int64_t>(count, i+1024); i < end; ++i) for (int w = 0; w < many && clear[i] < 3; ++w) {
+            const double *way = ways+3*w, *a = p+3*i, *b = n+3*i, x = b[0]*way[0], y = b[1]*way[1], z = b[2]*way[2]; double lean = x+y; lean += z;
+            if (!(lean > .15)) continue;
+            bool open = true;
+            for (int s = 0; s < steps; ++s) {
+                int64_t c[3]; bool out = false;
+                for (int k = 0; k < 3; ++k) { double d = way[k]*far[s]; d *= size; d += a[k]; d -= lo[k]; d /= size; c[k] = int64_t(d)+1; out |= c[k] < 0 || c[k] >= dims[k]; }
+                if (out) break;
+                if (full[(c[0]*dims[1]+c[1])*dims[2]+c[2]]) { open = false; break; }
+            }
+            clear[i] += open;
+        }
+    });
+}
 }
