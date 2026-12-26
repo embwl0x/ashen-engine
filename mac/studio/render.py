@@ -231,7 +231,7 @@ class Drawing:
         may be a few pixels off where something curves."""
         self.running, self.draft = (running or draft) and hasattr(renderer_type, "sweep"), draft
         self.passed, self.alone, self.bent = {}, 0, 0
-        self.weather, self.paths, self.lenses, self.next_pose = {}, {}, {}, None
+        self.weather, self.paths, self.lenses, self.window = {}, {}, {}, {}
         self.shot, self.plan, self.size, self.action = shot, plan, size, action
         self.report = {} if report is None else report
         self.reusable = getattr(shot,"static",False) if reusable is None else reusable
@@ -240,8 +240,19 @@ class Drawing:
         self.keys = sorted({t for keys in shot.data.get("tracks",{}).values() for t,_ in keys})
         self.refine = Refinement(shot.data, plan["internal"][1]) if plan["geometry"] == "auto" else None
         self.frozen, self.near, self.laid, self.cut = None, {}, {}, 0.
+        source = shot.source if isinstance(shot, Script) else None
+        self.memory = 0
+        if hasattr(renderer_type,"remembers") and renderer_type.remembers(settings,source):
+            scene,camera = self.pose_at(0.)
+            if (getattr(scene,"daylight",0) or len(getattr(scene,"lamps",())) or hasattr(scene,"wood")
+                    or any(getattr(o.mesh,"alive",0) or getattr(o.material,"made",None) for o in scene.objects)):
+                movie = action=="render"
+                self.memory = (2 if name=="draft" else 4) if movie else 0
+                looks = self.memory*2+1 if movie else max(settings["subframes"],8 if name=="draft" else 32)
+                settings = dict(settings,samples=1,subframes=looks)
+                plan.update(samples=1,subframes=looks,scene_samples=plan["frames"]*(1 if movie else looks))
         self.renderer = renderer_type(*size, 1024 if name == "draft" else 3072 if max(size) > 2600 else 2048,
-                                      source=shot.source if isinstance(shot, Script) else None, **settings)
+                                      source=source, **settings)
         self.report["shader"] = self.renderer.shader_sha256
 
     def __enter__(self):
@@ -336,34 +347,36 @@ class Drawing:
         if shot.data.get("cuts"):
             _,lo,hi = shot.interval(t)
         self.cut = lo
-        if total>1 and getattr(renderer,"surface_light",False):
+        if self.memory:
             fps = self.plan["sampling_fps"]
             if lo not in self.paths:
                 shot.sites.pop("lenses",None)
-                here = pose_at(lo)
-                scene,camera = here
-                self.paths[lo] = []
-                if getattr(scene,"daylight",0) or len(getattr(scene,"lamps",())):
-                    times = sorted(set(np.linspace(lo,hi,2+int((hi-lo)*2))) | {k for k in self.keys if lo<k<hi})
-                    views = {}
-                    for k in times:
-                        v = camera if k==lo else shot.frame(k)[1]
-                        if shot.sites.get("lenses"): views[k] = shot.sites["lenses"].copy()
-                        self.paths[lo].append((*v.eye,2*np.tan(np.radians(v.fov/2))/self.plan["internal"][1]))
-                    if views: self.lenses[lo] = views
-                    self.next_pose = lo,here
+                times = sorted(set(np.linspace(lo,hi,2+int((hi-lo)*2))) | {k for k in self.keys if lo<k<hi})
+                self.paths[lo],views = [],{}
+                for k in times:
+                    v = shot.frame(k)[1]
+                    if shot.sites.get("lenses"): views[k] = shot.sites["lenses"].copy()
+                    self.paths[lo].append((*v.eye,2*np.tan(np.radians(v.fov/2))/self.plan["internal"][1]))
+                if views: self.lenses[lo] = views
+            # Address the ring by film time, even if the first request is halfway through a cut.
+            frame = round(t*fps)
+            origin = round(t-frame/fps,10)
+            first = min(frame,max(int(np.ceil((lo-origin)*fps)),frame-self.memory))
+            last = max(frame,min(int(np.ceil((hi-origin)*fps))-1,frame+self.memory))
+            for i in range(first,last+1):
+                slot = i%total
+                at = origin+i/fps
+                if self.window.get(slot,(None,))[0]==at: continue
+                if getattr(self,"next_time",None)!=at or self.next_cut!=lo:
+                    self.next_pose = pose_at(at)
+                here = self.next_pose
                 self.near = {}
-            if self.paths[lo]:
-                here = self.next_pose[1] if self.next_pose and abs(t-self.next_pose[0])<1.e-10 else pose_at(t)
-                scene,camera = here
-                if scene.objects and (getattr(scene,"daylight",0) or len(getattr(scene,"lamps",()))):
-                    if preview: self.report["framing"] = framing(shot,scene,camera,w/h)
-                    then = min(hi,(round(t*fps)+1)/fps if abs(t*fps-round(t*fps))<1.e-8 else t+1/fps) if interval else t
-                    self.near = {}
-                    later = pose_at(then) if then>t else here
-                    self.next_pose = then,later
-                    self.words = getattr(scene,"titles",())
-                    return renderer.shutter(here,later,interval*fps,self.paths[lo])
+                self.next_time,self.next_cut = origin+(i+1)/fps,lo
+                self.next_pose = pose_at(self.next_time) if self.next_time<hi else here
+                renderer.look(here,self.next_pose,slot,interval*fps,self.paths[lo])
+                self.window[slot] = at,getattr(here[0],"titles",())
+            self.words = self.window[frame%total][1]
+            return renderer.gather(frame%total,frame-first,last-frame)
         # Even a straight midpoint can miss a whole gesture between two keys.
         i = bisect_right(self.keys,t-interval/2)
         keyed = i<len(self.keys) and self.keys[i]<t+interval/2

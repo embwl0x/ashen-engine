@@ -201,7 +201,10 @@ struct CoreRenderer {
     Pipeline daySky;
     id<MTLComputePipelineState> meter;
     Texture travel, travelMS;
-    id<MTLComputePipelineState> shutter;
+    struct Look { Texture image, direct, hit, way; Buffer view; };
+    Look ring[9];
+    id<MTLComputePipelineState> gather;
+    std::atomic<unsigned> micros[2] = {};
     bool daylight = false;
     unsigned builds = 0, tracedFrames = 0;
     std::unordered_map<Mesh *, std::unique_ptr<Mesh>> meshes;
@@ -1490,7 +1493,7 @@ struct CoreRenderer {
         [e endEncoding];
     }
 
-    void submit(Command cmd) {
+    void submit(Command cmd, int pass=0) {
         auto done = finished;
         auto bad = broken;
         auto gate = slots;
@@ -1500,6 +1503,7 @@ struct CoreRenderer {
         [cmd addCompletedHandler:^(Command result) {
             ashen::Turns::shared().give(turn);
             (void)held;
+            micros[pass] += unsigned((result.GPUEndTime-result.GPUStartTime)*1.e6);
             if (result.status != MTLCommandBufferStatusCompleted) bad->store(true);
             done->store(mine);
             dispatch_semaphore_signal(gate);
@@ -1568,14 +1572,14 @@ struct CoreRenderer {
                 }
             }
         }
-        daylight = (view[91] > 0 || view[88] > 0 || view[90] > 0) && (flags & (Film | Bounce)) && device.supportsRaytracingFromRender && count;
+        const bool keep = view[viewBytes/4+42]>0;
+        daylight = keep || ((view[91] > 0 || view[88] > 0 || view[90] > 0) && (flags & (Film | Bounce)) && device.supportsRaytracingFromRender && count);
         if (daylight && !daySky) {
             if (!indirect) bounceTargets();
             reflectance = texture(MTLPixelFormatRGBA16Float,width,height,samples);
             if (indirectMS.storageMode == MTLStorageModeMemoryless) indirectMS = texture(MTLPixelFormatRGBA16Float,width,height,samples);
             travel = texture(colorFormat,width,height);
             if (samples>1) travelMS = texture(colorFormat,width,height,samples,true);
-            if (integrate && !(flags & Trace)) shutter = kernel(@"coreShutter");
             // Gather a little over a hundred thousand places per frame.
             spacing = std::max<unsigned>(flags & Bounce ? 1 : 2, (height+239)/240);
             incoming = texture(colorFormat,(width+spacing-1)/spacing,(height+spacing-1)/spacing,1,false,MTLTextureUsageShaderWrite);
@@ -1603,6 +1607,18 @@ struct CoreRenderer {
         }
         const bool moved = place(records, order, casts, count, known, closing, closingOrder);
         if (daylight) sources(view, order, count);
+        if (keep) {
+            if (view[78]>=9) throw std::runtime_error("Use at most nine neighbours for a movie");
+            auto &a = ring[int(view[78])];
+            if (!a.image || a.image==a.direct) {
+                a.image = texture(colorFormat,width,height,1,false,MTLTextureUsageShaderWrite);
+                a.direct = texture(colorFormat,width,height,1,false,MTLTextureUsageShaderWrite);
+                a.hit = texture(colorFormat,width,height);
+                a.way = texture(colorFormat,width,height);
+            }
+            combined = a.image; color = a.direct; indirect = a.hit; travel = a.way;
+            a.view = viewed(view);
+        }
         // What stands in a place darkens the picture round its feet, which only rays can tell. Nothing else asks for them then.
         const bool stands = !casting.empty() && std::any_of(drawn.begin(), drawn.end(), [](const Run &r) { return r.kind & scenery; });
         const bool trace = (flags & Trace || ((daylight || rays || stands) && device.supportsRaytracingFromRender)) && count;
@@ -1626,7 +1642,7 @@ struct CoreRenderer {
         aged |= moved || other;
         // The dark under a foot is soft, so where things stood as the shutter opened will do for the whole frame.
         const bool diffuse = daylight && layout && !sharp && !glass && !(flags & Trace);
-        if (trace && aged && (!(shades || diffuse) || other || !world.tree || worldCount != count || view[19*4+2] < .5f)) {
+        if (trace && aged && (keep || !(shades || diffuse) || other || !world.tree || worldCount != count || view[19*4+2] < .5f)) {
             buildWorld(cmd, order, casts, count, shades);
             aged = false;
         }
@@ -1675,7 +1691,8 @@ struct CoreRenderer {
         drawView(cmd, view, false);
 
         Texture result = color;
-        if (daylight) {
+        if (daylight && count) {
+            if (keep) changes.stable = ++changes.epoch; // a seek must see the same light
             unsigned rank = unsigned(view[19*4+2]);
             unsigned row = (spacing/2+rank*(spacing>2 && spacing%2 ? 2 : spacing-1))%spacing;
             unsigned grid[] = {rank%spacing, row, spacing, mask};
@@ -1698,16 +1715,12 @@ struct CoreRenderer {
             result = combined;
         }
         if (view[22*4+1] > 0) drawLight(cmd, view, result);
-        if (daylight && view[viewBytes/4+42]>0) {
-            auto e = [cmd computeCommandEncoder];
-            [e setComputePipelineState:shutter];
-            [e setBuffer:viewed(view) offset:0 atIndex:1];
-            [e setTexture:result atIndex:0];
-            [e setTexture:travel atIndex:1];
-            [e setTexture:average atIndex:2];
-            [e dispatchThreads:MTLSizeMake(width,height,1) threadsPerThreadgroup:MTLSizeMake(16,16,1)];
-            [e endEncoding];
-            result = average;
+        if (keep) {
+            if (!count) ring[int(view[78])].image = result;
+            slot.held = false;
+            submit(cmd);
+            posed = true;
+            return;
         } else if (integrate) {
             auto acc = [cmd computeCommandEncoder];
             check(acc, "Could not encode shutter integration");
@@ -1726,6 +1739,40 @@ struct CoreRenderer {
                 return;
             }
         }
+        finish(cmd,slot,view,result,indirect,output);
+    }
+
+    void develop(int output, int centre, int before, int after) {
+        Slot slot(slots);
+        ++serial;
+        Command cmd = [queue commandBuffer];
+        if (!gather) gather = kernel(@"coreMemory");
+        auto e = [cmd computeCommandEncoder];
+        [e setComputePipelineState:gather];
+        auto &now = ring[centre];
+        const float *view = static_cast<const float *>(now.view.contents);
+        int count = int(view[79]);
+        int span[] = {before,after};
+        [e setBytes:span length:sizeof(span) atIndex:0];
+        [e setBuffer:now.view offset:0 atIndex:1];
+        simd_float2 offsets[9];
+        for (int k=-4;k<=4;++k) {
+            auto &a = k < -before || k > after ? now : ring[(centre+count+k)%count];
+            const float *v = static_cast<const float *>(a.view.contents);
+            offsets[4+k] = {v[76]*width*.5f,-v[77]*height*.5f};
+            [e setTexture:a.image atIndex:4+k];
+            [e setTexture:a.direct atIndex:13+k];
+            [e setTexture:a.hit atIndex:22+k];
+            [e setTexture:a.way atIndex:31+k];
+        }
+        [e setBytes:offsets length:sizeof(offsets) atIndex:2];
+        [e setTexture:average atIndex:36];
+        [e dispatchThreads:MTLSizeMake(width,height,1) threadsPerThreadgroup:MTLSizeMake(16,16,1)];
+        [e endEncoding];
+        finish(cmd,slot,view,average,now.hit,output,true);
+    }
+
+    void finish(Command cmd, Slot &slot, const float *view, Texture result, Texture faces, int output, bool gathered=false) {
         if (scaler) {
             scaler.colorTexture = result;
             [scaler encodeToCommandBuffer:cmd];
@@ -1749,7 +1796,7 @@ struct CoreRenderer {
             [e setComputePipelineState:meter];
             [e setBuffer:grade offset:0 atIndex:1];
             [e setTexture:result atIndex:0];
-            [e setTexture:daylight ? indirect : result atIndex:1];
+            [e setTexture:daylight ? faces : result atIndex:1];
             [e dispatchThreads:MTLSizeMake(32,1,1) threadsPerThreadgroup:MTLSizeMake(32,1,1)];
             [e endEncoding];
         }
@@ -1782,7 +1829,7 @@ struct CoreRenderer {
            threadsPerThreadgroup:MTLSizeMake(16, 16, 1)];
         [compute endEncoding];
         slot.held = false;
-        submit(cmd);
+        submit(cmd,gathered);
         pending[output] = cmd;
         posed = true;
     }
@@ -2016,6 +2063,18 @@ extern "C" int ashen_core_draw(void *handle, const float *records, void *const *
     }
 }
 
+extern "C" int ashen_core_gather(void *handle, unsigned output, unsigned centre, unsigned before, unsigned after, char *error, size_t length) {
+    @autoreleasepool {
+        try {
+            static_cast<CoreRenderer *>(handle)->develop(output,centre,before,after);
+            return 0;
+        } catch (const std::exception &e) {
+            std::snprintf(error, length, "%s", e.what());
+            return -1;
+        }
+    }
+}
+
 extern "C" int ashen_core_read(void *handle, unsigned output, unsigned char *rgb, char *error, size_t length) {
     @autoreleasepool {
         try {
@@ -2054,4 +2113,6 @@ extern "C" void ashen_core_stats(void *handle, unsigned *stats) {
     auto core = static_cast<CoreRenderer *>(handle);
     stats[0] = core->builds;
     stats[1] = core->tracedFrames;
+    stats[2] = core->micros[0];
+    stats[3] = core->micros[1];
 }

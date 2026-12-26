@@ -548,10 +548,10 @@ inline float3 breeze(float3 p, float rise, float2 wind, float time, float3 f) {
 #endif
 
 #if ASHEN_GROW
-inline float3 blown(const device CoreObject &o, uint i, float3 p, constant CoreView &view) {
+inline float3 blown(const device CoreObject &o, uint i, float3 p, float time) {
     float h = max(.001f,o.data.z);
     float scale = length(float3(o.place[0].z,o.place[1].z,o.place[2].z));
-    p += h*scale*breeze(p,saturate(o.points[i].z/h),o.data.xy,view.zenithAndTime.w,coreFinish(o,i));
+    p += h*scale*breeze(p,saturate(o.points[i].z/h),o.data.xy,time,coreFinish(o,i));
     return p;
 }
 #endif
@@ -561,7 +561,7 @@ inline float4 coreCast(const device CoreObject &o, uint i, constant CoreView &vi
     float3 at = corePoint(o,i);
     if (s > 0.f) at = mix(at,corePoint(*o.later,i),s);
 #if ASHEN_GROW
-    at = blown(o,i,at,view);
+    at = blown(o,i,at,view.zenithAndTime.w);
 #endif
     float4 p = coreProject(view.sunMatrix * float4(at, 1));
     // Shadow UVs grow upward in light space. Keep the corresponding rows in
@@ -1148,13 +1148,24 @@ inline float3 coreWorn(const CoreWornAt in, const device CoreWear &wear, float3 
 // A cut carries the next projection followed by the route of its lens.
 inline int route(constant CoreView &v) { return int(3*v.sky.x+2*v.sky.y+v.adaptation.x); }
 #if ASHEN_DAY
-inline float4 motion(float3 later, constant CoreView &v) {
+inline float4 motion(const device CoreObject &o, uint id, uint corner, constant CoreView &v) {
     if (v.adaptation.z==0.f) return 0;
     int i = route(v);
-    float4 q = float4x4(skyRow(v,i),skyRow(v,i+1),skyRow(v,i+2),skyRow(v,i+3))*float4(later,1);
-    float4 lens = skyRow(v,i+4);
-    float focus = length(float3(v.camera[0].y,v.camera[1].y,v.camera[2].y))*v.viewportAndFlags.y*.5f;
-    return float4(q.xy,q.w,lens.y*focus*(1.f-q.w/lens.z));
+    const device CoreObject &end = o.later ? *o.later : o;
+    float3 p = corePoint(end,corner);
+    float t = skyRow(v,i+4).y;
+#if ASHEN_GROW
+    p = blown(end,corner,p,t);
+#elif ASHEN_MATTER
+    if (end.surface && end.surface[2*corner+1].y>=5.f)
+        p.z += .084f*saturate(-33.f-end.surface[2*corner+1].z)*sin(dot(p.xy,float2(3,5))+t*5.f);
+#elif ASHEN_LIFE == 3
+    p = strandPoint(end,corner,v,coreNormal(end,corner));
+    float3 lock = coreFinish(end,corner);
+    if (lock.z < -11.42f) p.xy += lock.x*lock.x*(end.data.zw+.019f*end.data.xy*(1.f+.28f*sin(5.f*t+p.z*18.f)));
+#endif
+    float4 q = float4x4(skyRow(v,i),skyRow(v,i+1),skyRow(v,i+2),skyRow(v,i+3))*float4(p,1);
+    return float4(q.xy,q.w,float(as_type<half>(ushort(1024+id%30720))));
 }
 #endif
 
@@ -1201,7 +1212,7 @@ vertex CoreVaryings coreGeometry(uint i [[vertex_id]], uint id [[instance_id]],
     }
     const float lies = normal.z > .9f && abs(at.z-view.eyeAndPlane.w) < .06f ? 1.f : 0.f;
 #if ASHEN_GROW
-    at = blown(o,i,at,view);
+    at = blown(o,i,at,view.zenithAndTime.w);
     if (coreFinish(o,i).z != .5f) albedo *= o.albedo.xyz;
 #endif
     float4 data = s > 0.f ? mix(o.data,o.later->data,s) : o.data;
@@ -1237,7 +1248,7 @@ vertex CoreVaryings coreGeometry(uint i [[vertex_id]], uint id [[instance_id]],
     float4 clip = view.camera*p;
     return {view.room.w>0 ? clip : coreProject(clip), p.xyz,
 #if ASHEN_DAY
-            motion(o.later ? corePoint(*o.later,i) : p.xyz,view),
+            motion(o,id,i,view),
 #endif
 #if ASHEN_RT
             s > 0.f || casts ? still : p.xyz,
@@ -4517,8 +4528,8 @@ fragment CoreSurfaceResult coreSurface(CoreVaryings in [[stage_in]],
     // Alpha carries the mask upside down, so the sky and older shots stay unmarked.
     return {float4(rgb,1.f-saturate(mark)),
 #if ASHEN_DAY
-            hit,receiver,float4(((in.later.xy/max(.0001f,in.later.z)*float2(.5f,-.5f)+.5f)*view.viewportAndFlags.xy-in.position.xy)*view.finish.w,
-                                in.position.w,in.later.w*in.position.w)
+            hit,receiver,float4(((in.later.xy/max(.0001f,in.later.z)*float2(.5f,-.5f)+.5f)*view.viewportAndFlags.xy-in.position.xy),
+                                in.later.z*in.position.w,in.later.w)
 #else
             float4(bounce,length(eyeVector))
 #endif
@@ -4647,35 +4658,53 @@ kernel void coreAir(
 
 #if ASHEN_FILM
 // Each pixel owns its running mean. No history is shared across frames.
-// Follow a surface back to the lit picture. Near an edge try the foreground
-// velocity too, but only if that surface actually travels over this sample.
-kernel void coreShutter(texture2d<float> image [[texture(0)]], texture2d<float> travel [[texture(1)]],
-                        texture2d<float,access::write> out [[texture(2)]], constant CoreView &v [[buffer(1)]],
-                        uint2 p [[thread_position_in_grid]]) {
-    constexpr sampler point(coord::pixel,filter::nearest,address::clamp_to_edge);
-    constexpr sampler linear(coord::pixel,filter::linear,address::clamp_to_edge);
-    float2 here = float2(p)+.5f;
-    float4 speed = travel.read(p), near = speed;
-    for (int j=0;j<4;++j) {
-        float4 q = travel.sample(point,here+float2(j&1 ? 2 : -2,j&2 ? 2 : -2));
-        if (q.z>near.z) near=q;
+// Step from pose to pose. In reverse, check that the other point lands back here.
+// Direct light can change while the light filling the same corner stays put.
+kernel void coreMemory(array<texture2d<half>,9> image [[texture(0)]],
+                       array<texture2d<half>,9> direct [[texture(9)]],
+                       array<texture2d<half>,9> hit [[texture(18)]],
+                       array<texture2d<half>,9> way [[texture(27)]],
+                       texture2d<float,access::write> out [[texture(36)]],
+                       constant int2 &span [[buffer(0)]], constant CoreView &v [[buffer(1)]],
+                       constant float2 *offset [[buffer(2)]], uint2 p [[thread_position_in_grid]]) {
+    float4 base = float4(image[4].read(p)), sun = float4(direct[4].read(p));
+    float4 face = float4(hit[4].read(p)), speed = float4(way[4].read(p));
+    float2 size = v.viewportAndFlags.xy, here = float2(p)+.5f;
+    float3 beam = sun.rgb, fill = base.rgb-sun.rgb;
+    float light = 1, mass = 1;
+    float2 travel = speed.xy-offset[4];
+    float shutter = skyRow(v,route(v)+4).x;
+    for (int sign=-1;sign<=1;sign+=2) {
+        float2 at = here, step = travel;
+        float depth = face.w, scale = speed.z;
+        for (int j=1;j<=(sign<0 ? span.x : span.y);++j) {
+            int k = 4+sign*j;
+            float2 to = at+float(sign)*step;
+            if (sign<0) {
+                float4 m = float4(way[k].read(uint2(clamp(to-offset[k],0.f,size-1))));
+                if (m.w!=speed.w) break;
+                to = at-m.xy+offset[k];
+                scale = 1.f/max(.001f,m.z);
+            }
+            float time = (fract(.5f+float(sign*j)*.618034f)-.5f)*shutter;
+            float2 sample = to-offset[k]-time*travel;
+            if (any(sample<0.f) || any(sample>=size)) break;
+            uint2 q = uint2(sample);
+            float4 move = float4(way[k].read(q)), other = float4(hit[k].read(q));
+            if (move.w!=speed.w || abs(other.w-depth*scale)>.012f*abs(depth) ||
+                (face.w!=0 && dot(other.xyz,face.xyz)<.85f)) break;
+            float2 delta = move.xy-offset[k];
+            if (sign<0 && length(to+delta-at)>.75f) break;
+            at = to; step = delta; scale = move.z; depth = other.w;
+            float3 d = float3(direct[k].read(q).rgb), b = float3(image[k].read(q).rgb)-d;
+            float3 change = abs(d-sun.rgb)/(.035f+d+sun.rgb);
+            float w = 1.f-smoothstep(.23f,.65f,max3(change.r,change.g,change.b));
+            beam += w*d; light += w;
+            float f = other.w<0 ? w : 1.f-smoothstep(.3f,.8f,length((b-(base.rgb-sun.rgb))/(abs(b)+abs(base.rgb-sun.rgb)+.05f)));
+            fill += f*b; mass += f;
+        }
     }
-    float4 sum = 0;
-    float count = skyRow(v,route(v)+4).w;
-    if (max(length(speed.xy)+abs(speed.w),length(near.xy)+abs(near.w))<.25f) {
-        out.write(image.read(p),p); return;
-    }
-    for (int i=0;i<int(count);++i) {
-        float time = (float(i)+.5f)/count-.5f;
-        float a = float(i/2)*2.39996323f;
-        float2 lens = float2(cos(a),sin(a))*sqrt((float(i/2)+.5f)/ceil(count*.5f))*(i%2 ? -1.f : 1.f);
-        float2 source = here-time*speed.xy-lens*speed.w;
-        float2 q = here-time*near.xy-lens*near.w;
-        float4 there = travel.sample(point,q);
-        if (there.z>speed.z && length(q+time*there.xy+lens*there.w-here)<.8f) source=q;
-        sum += clamp(image.sample(linear,source),0.f,65504.f);
-    }
-    out.write(sum/count,p);
+    out.write(float4(clamp(beam/light+fill/mass,0.f,65504.f),base.a),p);
 }
 
 kernel void coreIntegrate(texture2d<float,access::read> image [[texture(0)]],

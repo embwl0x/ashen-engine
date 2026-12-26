@@ -35,6 +35,7 @@ def _library():
     lib.ashen_matter.argtypes = [ptr, ptr, uint, ptr, uint]
     lib.ashen_core_draw.argtypes = [ptr, ptr, ptr, ptr, size, ptr, ptr, ct.c_int, ptr, ptr, ptr, char, size]
     lib.ashen_core_draw.restype = ct.c_int
+    lib.ashen_core_gather.argtypes = [ptr, uint, uint, uint, uint, char, size]
     lib.ashen_core_read.argtypes = [ptr, uint, ptr, char, size]
     lib.ashen_core_read.restype = ct.c_int
     lib.ashen_mesh_create.argtypes = [ptr, ptr, ptr, ptr, ptr, uint, size, size, char, size]
@@ -339,6 +340,11 @@ def blend(x, y, k):
 class Renderer:
     """Offscreen Metal renderer. Returns top-down RGB8, or packed P010 for HDR video."""
 
+    @staticmethod
+    def remembers(settings, source):
+        return (settings.get("subframes",1)>1 and settings["lighting"]=="raster" and
+                (not source or b"// ASHEN_MOVE" in source and b"// ASHEN_VEILED" not in source) and capabilities()["ray_tracing"])
+
     def __init__(self, width=1280, height=720, shadow_size=1536, samples=4, *, source=None,
                  lighting="raster", gi_samples=8, scale="native", hdr=False, exposure=0,
                  subframes=1, aperture=None, focus=None, bloom=None, detail=0):
@@ -397,8 +403,6 @@ class Renderer:
         if not self._handle:
             raise RuntimeError(name)
         self._release = finalize(self, self._lib.ashen_core_close, self._handle)
-        # A clear hook drops different fragments at each shutter sample.
-        self.surface_light = film and not self._trace and self._stays and b"// ASHEN_VEILED" not in source and capabilities()["ray_tracing"]
         self._device = dict(backend="Metal", name=name, samples=samples, shadow_size=shadow_size,
                             lighting=lighting, gi_samples=self._gi, exposure=exposure,
                             scene_format="RGBA16Float" if linear else "RGBA8Unorm",
@@ -421,9 +425,10 @@ class Renderer:
     def device(self):
         with self._lock:
             if self._release.alive and (self._trace or self._device.get("daylight")):
-                stats = (ct.c_uint * 2)()
+                stats = (ct.c_uint * 4)()
                 self._lib.ashen_core_stats(self._handle, stats)
-                self._device.update(acceleration_builds=stats[0], ray_pass_frames=stats[1])
+                self._device.update(acceleration_builds=stats[0], ray_pass_frames=stats[1],
+                                    draw_gpu_ms=stats[2]/1000, gather_finish_gpu_ms=stats[3]/1000)
             return self._device.copy()
 
     def close(self):
@@ -624,7 +629,7 @@ class Renderer:
                 result = self._sample(scene,camera,shadows,i,frame_time,geometry)
             return result
 
-    def shutter(self, now, later, span, path):
+    def look(self, now, later, slot, span, path):
         """Light the middle of the exposure. The next pose only gives the speed of each vertex."""
         scene, camera = now
         end, view = later
@@ -633,10 +638,17 @@ class Renderer:
                 geometry = self._prepare(self._framed(scene,camera),True)
             else:
                 geometry = self._pair(scene,end,camera,view,True,motion=True)
-            lens = self._aperture if self._aperture is not None else getattr(scene,"aperture_mm",0)
-            focus = self._focus or getattr(scene,"focus_m",None) or np.linalg.norm(np.subtract(camera.target,camera.eye))
-            travel = np.vstack((view.matrix(self.width/self.height).T, (span,.0005*lens,focus,self._subframes), path))
-            return self._sample(scene,camera,True,0,scene.surface_time,geometry,span,travel=travel)
+            travel = np.vstack((view.matrix(self.width/self.height).T, (span,end.surface_time,0,0), path))
+            self._sample(scene,camera,True,slot,scene.surface_time,geometry,travel=travel)
+
+    def gather(self, slot, before, after):
+        with self._lock:
+            error = ct.create_string_buffer(4096)
+            output = self._outputs.pop()
+            if self._lib.ashen_core_gather(self._handle,output,slot,before,after,error,len(error)):
+                self._outputs.append(output)
+                raise RuntimeError(error.value.decode(errors="replace"))
+            return partial(self._collect, output)
 
     def sweep(self, opening, closing, frame_time, *, within=1, shadows=True):
         """Start a frame from the two poses at either end of its exposure.
@@ -750,7 +762,7 @@ class Renderer:
         color = vector(scene.sun.color, "sun color")
         vp = camera.matrix(self.width / self.height)
         eye = vector(camera.eye, "eye")
-        total = self._subframes if travel is None else 1
+        total = self._subframes
         jitter = np.zeros(2)
         if total > 1:
             # A centred, fixed pattern avoids introducing noise between frames.
@@ -779,9 +791,8 @@ class Renderer:
         if not np.isfinite([plane, scene.surface_time]).all():
             raise ValueError("reflection_z and surface_time must be finite")
         records, handles, casts, shaded, sun, _, *closing = geometry
-        if not i:
-            self._sunlit, self._parts = None, 0
-        if total==1: self._parts = 1
+        if not i: self._sunlit,self._parts = None,0
+        if travel is not None or total==1: self._parts,self._sunlit = total,None
         elif sun and not self._parts:
             # Draw the shadows again and again through the exposure, each time from another
             # point of the sun and another moment, as often as the size of the scene allows.
@@ -865,7 +876,7 @@ class Renderer:
                 raise RuntimeError("Renderer has been closed")
             self._uploaded = None
             output = -1
-            if i+1==total:
+            if travel is None and i+1==total:
                 if not self._outputs:
                     raise RuntimeError("Collect an earlier frame before starting another")
                 output = self._outputs.pop()
@@ -891,7 +902,7 @@ class Renderer:
                 self._outputs.append(output)
             raise RuntimeError(error.value.decode(errors="replace"))
         # Retain a reference only when a later sample can reuse this pose.
-        if self._packed is geometry or i+1<total:
+        if self._packed is geometry or travel is None and i+1<total:
             self._uploaded = geometry
         return partial(self._collect, output) if output >= 0 else None
 
