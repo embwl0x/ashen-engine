@@ -1,5 +1,5 @@
 """One set of image options for trusted shots, the JSON CLI and MCP."""
-from ashen_core.renderer import capabilities
+from ashen_core import renderer
 from frame_rates import STUDIO_FPS
 from .schema import Problem, choice, number
 
@@ -34,7 +34,7 @@ OPTIONS = {
 
 
 def feature_report():
-    caps = capabilities()
+    caps = dict(renderer.capabilities(), hevc_hardware_1080p=renderer.hevc())
     suggested = {"quality": "cinema"}
     if not caps["ray_tracing"]:
         suggested["lighting"] = "raster"
@@ -62,14 +62,14 @@ def resolve(args, action, size, w, h, frames, fps):
     codec = args.get("codec", preset["codec"]) if action == "render" else None
     if "gi_samples" in args and lighting != "gi":
         raise Problem("gi_samples", "Choose lighting=gi or omit gi_samples")
-    caps = capabilities()
+    caps = renderer.capabilities()
     if not caps["device"]:
         raise Problem("device", "A Metal device is required")
     if lighting != "raster" and not caps["ray_tracing"]:
         raise Problem("lighting", "Metal ray tracing unavailable. Use lighting=raster and omit gi_samples")
     if scale != "native" and not caps["metalfx_spatial"]:
         raise Problem("scale", "MetalFX unavailable. Use scale=native")
-    if codec in ("hevc","hdr") and not caps["hevc_hardware_1080p"]:
+    if codec in ("hevc","hdr") and not renderer.hevc():
         raise Problem("codec", "Hardware HEVC unavailable. Use codec=h264")
     factor = {"native":1, "quality":.75, "performance":.5}[scale]
     settings = dict(lighting=lighting, scale=scale, exposure=args.get("exposure", 0),

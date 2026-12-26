@@ -126,7 +126,7 @@ def life():
 class Helper:
     def __init__(self):
         self.link, theirs = socket.socketpair()
-        code = "import sys; sys.path[:] = {!r}; from studio.crew import serve; serve({}, {})"
+        code = "import sys; sys.path[:] = {!r}; import ready; from studio.crew import serve; serve({}, {})"
         one = dict.fromkeys(("OMP_NUM_THREADS", "OPENBLAS_NUM_THREADS", "VECLIB_MAXIMUM_THREADS"), "1")
         self.seat = self.process = None
         try:

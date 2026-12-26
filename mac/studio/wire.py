@@ -21,7 +21,7 @@ def words(thing):
     """What a thing is made of: its arrays, and the rest as bytes."""
     raws, out = [], io.BytesIO()
     Pickler(out, 5, buffer_callback=lambda b: raws.append(b.raw())).dump(thing)
-    return raws, out.getbuffer()
+    return raws, out.getvalue()
 
 
 def lay(raws, rest, room):

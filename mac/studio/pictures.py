@@ -5,7 +5,7 @@ from weakref import ref
 
 import numpy as np
 from PIL import Image, ImageOps
-from scipy.ndimage import maximum_filter, minimum_filter
+import scipy
 
 from .model import Solid
 from .paint import MOST, ROOM, Paint, bleed, straight
@@ -21,7 +21,7 @@ class Held:
         clear, veil = rgba[..., 3], 0
         if clear.min() < 250:
             # A cut-out has edges a dot or two wide. Smoke, glass and soft shadows fade over many.
-            near = maximum_filter(clear, 5).astype(int)-minimum_filter(clear, 5)
+            near = scipy.ndimage.maximum_filter(clear, 5).astype(int)-scipy.ndimage.minimum_filter(clear, 5)
             soft = (clear > 13) & (clear < 242) & (near < 200)
             veil = 2 if soft.sum() > .01*(clear > 13).sum() else 1
             rgba = bleed(rgba)

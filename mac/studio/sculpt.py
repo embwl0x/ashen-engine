@@ -2,7 +2,7 @@
 from functools import lru_cache
 
 import numpy as np
-from scipy.interpolate import PchipInterpolator
+import scipy
 
 from ashen_core import Material, Mesh
 
@@ -148,4 +148,4 @@ class Sculpt:
 def profile(table, samples=3):
     values = np.array(table)
     x = np.arange(len(table))
-    return PchipInterpolator(x, values)(np.linspace(0, x[-1], x[-1]*samples+1)).T
+    return scipy.interpolate.PchipInterpolator(x, values)(np.linspace(0, x[-1], x[-1]*samples+1)).T

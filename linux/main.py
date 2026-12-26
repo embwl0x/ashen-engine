@@ -67,6 +67,7 @@ def main(args):
         sys.path[1:1] = [str(LINUX / "lib"), str(PACK)]
     # Shared Mac modules such as frame_rates come last, so linux/ wins on names both have.
     sys.path.append(str(MAC))
+    import ready
     from studio import crew
     crew.begin.append(gl.install)
     from studio.update import use
