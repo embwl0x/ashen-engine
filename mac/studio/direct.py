@@ -415,13 +415,19 @@ class Stage:
             one.position = one.transform @ shift+one.position
         return out
 
-    def sculpt(self, sculpture, pos=(0,0,0), do=(), *, pose=None, life=None, heading=0, scale=1, name=None, shadow=True, tag=0, color="#ffffff", **look):
+    def sculpt(self, sculpture, pos=(0,0,0), do=(), *, wear=None, pose=None, life=None, heading=0, scale=1, name=None, shadow=True, tag=0, color="#ffffff", **look):
         """Add a sculpture made with `./run.sh agent sculpt NAME`, by its name or as its dictionary. `do`, `pose` and
         `life` move its bones as in `bring`. `tag` can be a dictionary with one for each part. Returns its parts by name,
-        each with the places of its `joints`. Use made="stone" to carve all parts from stone."""
+        each with the places of its `joints`. Give wear="cape" or {"span":42,"length":95,"on":"body"} to hang
+        a panel from a bone for the whole shot. Measurements and offset are in cm. Use made="stone" to carve all parts from stone."""
         from .sculpture import build, load
         made = load(sculpture) if isinstance(sculpture, str) else build(sculpture if "parts" in sculpture else {"parts": sculpture})
         parts, places = made.at(self.t, do, pose, life, wind=self.breeze(heading, scale)); name = name or self.fresh(sculpture if isinstance(sculpture, str) else "sculpture", parts); out = {part: self.add(mesh, color, pos, scale, (0,0,heading), name=f"{name}.{part}", shadow=shadow, tag=tag.get(part, 0) if isinstance(tag, dict) else tag, **look) for part, mesh in parts.items()}
+        if wear is not None:
+            from .cast.drape import worn
+            air = self.breeze(heading,scale)
+            panel = worn(made,wear,do,pose,life,self.duration,(0,0) if air is None else air[:2],self.t)
+            out["cape"] = self.add(panel,pos=pos,scale=scale,rot=(0,0,heading),name=name+".cape",shadow=shadow)
         if self.recording and do:
             self.data["objects"][name] = dict(shape="sculpture", position=pos, rotation=(0,0,heading), scale=scale, do=do, pose=pose)
             self.sculptures[name] = made
@@ -498,20 +504,22 @@ class Stage:
         return self.add("box", color or ("#ffffff" if look.get("made") else "#8a8f96"), (0,0,z-.05), (size,size,.05), name=name, **look)
 
     def crowd(self, count=None, *, area=None, path=None, width=3.6, places=None, do=None,
-              toward=None, cast=None, who=None, seed=0, except_=None, name="crowd", shadow=True, tag=0):
+              toward=None, cast=None, who=None, together=1, seed=0, except_=None, name="crowd", shadow=True, tag=0):
         """Space people in an XY rectangle, stream both ways along path points within width, or give places [x,y,z,heading].
         Repeat the first point to close a path. Mix walk (default on paths), run, idle (elsewhere), talk, cheer, clap,
         dance, wave and sit in do. Face a point or name with toward. Give who="winter", {"like":"street","age":[60,85]} or a list.
         Try who={"wear":["jeans",{"like":"coat","length":77}],"hair":23}. See describe who, describe coat.
+        A step of .68 is 68 cm. Try rhythm=1.1, mood=.6 in who, or together=2 on the crowd.
+        Give who={"moves":[{"move":"walk","to":3}]} to walk once and stop. Light wind stirs the hair and hems.
         Omit who and cast for street clothes.
         Try cast=[0,6,17] for a bag, phone and backpack. Mix 0 to 23, person settings and sculpture or model names.
         Change one with except_={2: {"do":"wave"}, 5:False} (except in JSON). Focus on crowd.2."""
         import json
         from .crowd import company
-        options = dict(count=count,area=area,path=path,width=width,places=places,do=do,toward=toward,cast=cast,who=who,seed=seed)
+        options = dict(count=count,area=area,path=path,width=width,places=places,do=do,toward=toward,cast=cast,who=who,together=together,seed=seed)
         options["except"] = except_
         item = json.dumps({k:v for k,v in options.items() if v is not None},default=lambda x:x.tolist())
-        crowd = company(item,name)
+        crowd = company(item,name,tuple(getattr(self.scene,"wind",(0,0))))
         def target(key):
             from .schema import Problem
             for k,one in zip(self.meshes,self.scene.objects):

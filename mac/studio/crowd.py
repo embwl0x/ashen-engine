@@ -140,13 +140,23 @@ def loop(style, move, key):
     return frames,float(period),float(step)
 
 
-def road(points, width, n, rng, blocks=None):
+def road(points, width, n, rng, blocks=None, together=1):
     """Separate the two streams. Measure each lane along its own bends."""
     line = ways.line(tuple(tuple(p)+((0,) if len(p)==2 else ()) for p in points),True)
     if line is None: raise Problem("path","Give two different points")
     p, distance, heading, closed = line
     angle = np.radians(np.interp(distance,(distance[1:]+distance[:-1])/2,heading))
     across = np.stack((np.cos(angle),np.sin(angle),angle*0),1)
+    if together>1:
+        if together*.76>width: raise Problem("width",f"Give {together} abreast at least {together*.76:.2f} m")
+        for group,lane,d,a,start,sign,closed in road(points,width/together,(n+together-1)//together,rng):
+            middle = p+(lane-p)*together
+            for k in range(together):
+                ids = group*together+k
+                way = middle+across*(.76*(k-(together-1)/2))
+                keep = ids<n
+                if keep.any(): yield ids[keep],way,d,a,start[keep],sign,closed
+        return
     lanes = max(1,min(n,int(width/.81)))
     first = len(blocks[1]) if blocks else 0
     for k, ids in enumerate(np.array_split(rng.permutation(n-first)+first,lanes)):
@@ -186,13 +196,14 @@ def field(area,n,rng):
 
 
 class Crowd:
-    def __init__(self, item, blocks=None):
+    def __init__(self, item, blocks=None,wind=(0,0)):
         rng = np.random.default_rng(item.get("seed",0))
         n = self.count = item.get("count",len(item.get("places",())) or 40)
         self.lanes, self.toward = [], {}
         self.base = np.zeros((n,4))
+        together = self.together = min(n,item.get("together",1))
         if "path" in item:
-            self.lanes = list(road(item["path"],item.get("width",3.6),n,rng,blocks))
+            self.lanes = list(road(item["path"],item.get("width",3.6),n,rng,blocks,together))
         elif "places" in item:
             for i,p in enumerate(item["places"]): self.base[i,:len(p)] = p
         else:
@@ -242,6 +253,9 @@ class Crowd:
             beats %= 2
         elif self.lanes:
             pace[:] = 1.16
+        if together>1:
+            pace[:] = 1.16
+            beats = (np.arange(n)//together)%2
         self.speed, self.groups = np.zeros(n), []
         groups, change = {}, item.get("except",{})
         self.present = np.ones(n,bool)
@@ -260,6 +274,8 @@ class Crowd:
                 value = q.get("who",who if "cast" in q else item.get("who",who))
                 base = int(who) if isinstance(who,int) else i%len(WARDROBE)
                 w,height = players.dressed(value,i,base,self.dyes[i],rng,sizes[i,0])
+                if any(wind): w.setdefault("wind",list(wind))
+                if together>1: w["together"] = True
                 if w.pop("ranks",False) and not self.lanes and "places" not in item:
                     cols = int(np.ceil(np.sqrt(n)))
                     a,b = np.sort(item.get("area",[[-cols/2]*2,[cols/2]*2]),axis=0)
@@ -284,13 +300,13 @@ class Crowd:
                 w = who["dressed"]
                 frames,period,step = players.loop(json.dumps(w),move)
                 if step:
-                    self.size[ids,1] = self.size[ids,2].mean()
+                    self.size[ids,1] = 1 if together>1 else self.size[ids,2].mean()
                     step *= self.size[ids[0],1]
-                beat = 0 if w.get("pose") else beat*3+2.292*w["seed"]
+                beat = None if w.get("moves") else 0 if w.get("pose") else beat*3+(0 if together>1 else 2.292*w["seed"])
             else: frames,period,step = loop(style,move,keys.get(style,""))
             if rate and step: period = step/rate
             self.speed[ids] = step/period
-            self.groups.append((np.array(ids),frames,period,beat/6,not isinstance(who,str)))
+            self.groups.append((np.array(ids),frames,period,None if beat is None else beat/6,not isinstance(who,str)))
         if not self.lanes and "places" not in item:
             chat = np.flatnonzero((moves=="talk")&self.present)
             if len(chat)>1:
@@ -303,6 +319,7 @@ class Crowd:
         self.headings = [int(k) for k,v in change.items() if v and "heading" in v]
         self.straight = self.fixed if self.lanes else slice(None)
         self.batches = None
+        self.look = any(m in ("walk","run","talk") for m in moves) and n>1
 
     def places(self,t,R,T,target):
         at, heading = self.base[:,:3].copy(), self.base[:,3].copy()
@@ -337,23 +354,56 @@ class Crowd:
             for ids,frames,period,phase,dye in self.groups:
                 own = (ids+self.count*np.arange(len(R))[:,None]).ravel()
                 levels = level[own] if callable(frames) else np.maximum(0,level[own]-1)
+                if phase is None: levels[:] = 0
                 for k in np.unique(levels):
                     poses = frames(k) if callable(frames) else frames[k]
-                    self.batches.append((own[levels==k],poses,period,phase,dye))
+                    visible = own[levels==k]
+                    if k<2 and phase is not None and self.together==1 and hasattr(poses[0],"awake") and len(visible)>1:
+                        for j in range(len(visible)): self.batches.append((visible[j:j+1],poses,period,phase+j*.382,dye))
+                    else: self.batches.append((visible,poses,period,phase,dye))
+        look = np.zeros(len(start))
+        if self.look:
+            # A passing face holds attention while it is ahead and within conversational distance.
+            focus = [pick[0] for pick,poses,*_ in self.batches if hasattr(poses[0],"awake")]
+            if focus:
+                d,near = cKDTree(start).query(start[focus],2)
+                delta = start[near[:,1]]-start[focus]
+                across,ahead = np.einsum("ni,nij->nj",delta,turn[focus])[:,:2].T
+                if self.together>1: look[focus] = 14*np.sign(across)*(.6+.4*np.sin(t*2+np.asarray(focus)))
+                if self.lanes and self.together==1:
+                    # Make room as opposite streams pass.
+                    close = np.clip(1.05-d[:,1],0,.22)*np.clip(.62-ahead,0,1)
+                    aside = (turn[focus,:,1]*turn[near[:,1],:,1]).sum(1)<0
+                    start[focus] -= turn[focus,:,0]*(aside*close*np.sign(across)*.49)[:,None]
+                look[focus] += 20*np.tanh(2*across)*np.clip(2.15-d[:,1],0,1)*np.clip(.72-ahead,0,1)
+        # Pack the placements once. Only a batch's pose and shadow bounds differ.
+        own = np.arange(len(start))%self.count
+        ids = np.arange(len(start))+len(start)*lap[own] if self.lanes and not self.lanes[0][-1] else None
+        pool = Swarm(self.batches[0][1][0],start,turn,self.size[own],shadow=shadow,traced=False,ids=ids,tag=tag,data=self.dyes[own])
+        scale = self.size.max(1)[own]
         out = []
         for i,(pick,poses,period,phase,dye) in enumerate(self.batches):
-            x = (t/period+phase)*len(poses)
+            x = np.clip(t/period,0,1)*(len(poses)-1) if phase is None else (t/period+phase)*len(poses)
             j,u = divmod(x,1)
             mesh = poses[int(j)%len(poses)]
-            if u>1e-6:
+            act = getattr(poses[0],"awake",None)
+            if u>1e-6 or act:
                 b = poses[(int(j)+1)%len(poses)]
-                mesh = Figure(mesh.positions+u*(b.positions-mesh.positions),mesh.normals+u*(b.normals-mesh.normals),mesh.surface,mesh.corners)
-            own = pick%self.count
-            ids = pick+len(start)*lap[own] if self.lanes and not self.lanes[0][-1] else None
-            group = Swarm(mesh,start[pick],turn[pick],self.size[own],shadow=shadow,traced=False,ids=ids,tag=tag,data=self.dyes[own])
+                p,n = mesh.positions+u*(b.positions-mesh.positions),mesh.normals+u*(b.normals-mesh.normals)
+                if act: act(p,n,t,int(j)%len(poses),look[pick[0]] if phase is not None else 0)
+                mesh = Figure(p,n,mesh.surface,mesh.corners)
+            group = pool.subset(pick)
+            group.mesh = mesh
+            reach = np.sqrt(np.einsum("ij,ij->i",mesh.positions,mesh.positions).max())*scale[pick,None]
+            group.reach = reach[:,0].astype("f4")
+            group.low,group.high = (start[pick]-reach).min(0),(start[pick]+reach).max(0)
             if dye: group.records[:,30] = -21
             group.owner, group.known_as, group.who = name,f"{name}.batch{i}",pick
             out.append(group)
+            if phase is None:
+                path = poses[0].travel
+                at = (1-u)*path[int(j)]+u*path[(int(j)+1)%len(path)]
+                start[pick] += (turn[pick]@(at*self.size[own[pick]])[:,:,None])[:,:,0]
         if not city:
             main = out[0]
             feet = start.reshape(len(R),-1,3)
@@ -366,12 +416,12 @@ class Crowd:
 
 
 @lru_cache(maxsize=12)
-def company(options,name):
+def company(options,name,wind):
     from .schema import OBJECT,validate,check_crowd
     item = json.loads(options)
     for k,v in item.items(): validate(v,OBJECT[k],"crowd."+k)
     check_crowd(item,"crowd")
-    return Crowd(item)
+    return Crowd(item,wind=wind)
 
 
 @lru_cache(maxsize=6)

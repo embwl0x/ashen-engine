@@ -25,13 +25,26 @@ one = dict(age=63, height=1.74, hair=dict(length=20, curl=.7), wear=outfit)
 s.crowd(12, who=[one, "winter"], path=[[-6,0],[6,0]])
 ```
 
-Height is in metres. Age is in years, `load` in kg, `posture` a forward bend in degrees. Try `body={"hips":1.1,"shoulders":1.2}`, `face={"jaw":1.1,"eyes":"#638485"}`, `skin={"color":"#288ab7","ears":4,"freckles":.7}`. Skin paint takes a list of `at`, `size` and `color` patches in cm from the centre between the ears at eye height. For horns or jewellery give a pattern on the head. Hair takes length in cm, curl, shaved, braid, beard and color. `missing=["left_arm"]` leaves the arm off. `prosthesis={"right_leg":"#697c88"}` replaces bare skin on that leg.
+Height is in metres. Age is in years, `load` in kg, `posture` a forward bend in degrees. Try `body={"hips":1.1,"shoulders":1.2}`, `face={"jaw":1.1,"eyes":"#638485"}`, `skin={"color":"#288ab7","ears":4,"freckles":.7}`. Skin paint takes a list of `at`, `size` and `color` patches in cm from the centre between the ears at eye height. For horns or jewellery give a pattern on the head. Hair takes length in cm, part in degrees from the front, curl, shaved, braid, beard and color. `missing=["left_arm"]` leaves the arm off. `prosthesis={"right_leg":"#697c88"}` replaces bare skin on that leg.
 
 Give `wear` inside first. The pattern uses cm on a 169 cm figure and grows with it. Length hangs from `top` (140 at the shoulders), `legs` from 94, `shoe` rises from the ground. Add ease, flare, neck depth, opening width, side in degrees, sleeve length, hem, seams, collar, folds, pockets, buttons and belt as needed. For stripes give the width of one band. Try `made={"like":"knit","weave":3,"rib":.6,"stiff":.2,"shine":.1,"thickness":.4}` or print bands with `made={"colors":["#143344","#cc8645"],"scale":2}`. Use a hex colour or pick up `color`, `trousers`, `accent` or `hair` from the wearer.
 
 For a piece of your own, try `carry=[{"on":"head","rows":[[4,10,-12,12],[10,9,-10,11],[14,.1,0,.1]]}]`. Each ring gives height, half width, front, back and optional centre X. Add `mirror`, `offset` in cm or `turn` in degrees. Instead of rows give a `shape` such as bottle or a `sculpture` name with optional scale. Attach at head, neck, chest, waist, ground or either shoulder, elbow, hand, knee or foot, as in `left_hand`. Ground follows the person without the bob of a step. Give a ground piece `swing` in XYZ degrees and a phase in degrees. See `describe dog`, `describe cart` and `describe wheelchair`.
 
-A person can have a `do` and a `pose` like a sculpture. Try `"pose":{"head":[0,0,30]}` or a list of `{"at":0,"pose":{...}}` keys ending at a positive second. The last key sets the loop length. Keep the first and last pose alike. `wind` on a person is an XY pair in the person's frame. Check hands against props and long hems against moving legs. The cloth bends with the joints and has no collision solver.
+A person can have a `do` and a `pose` like a sculpture. Try `"pose":{"head":[0,0,30]}` or a list of `{"at":0,"pose":{...}}` keys ending at a positive second. The last key sets the loop length. Keep the first and last pose alike. `wind` on a person is an XY pair in the person's frame. Check hands against props and long hems against moving legs. In Python `s.light(wind=(3,0))` sets the breeze before the crowd enters. In JSON give `wind` in `who`.
+
+For a pair try `s.crowd(2, path=[[-5,0],[5,0]], together=2, who="coat")`. Allow .76 m across for each companion. In `who`, `step` is metres per step at the pattern height, `rhythm` multiplies cadence and `mood` runs from −1 to 1. Walkers on a path keep lane speed. For a single performance give `places` and put timed moves in the row. The last `to` ends the performance.
+
+```python
+s.crowd(places=[[0,3]], who=dict(wear=["jeans","shirt",dict(like="coat",opening=10)],
+        moves=[{"move":"walk","to":3},{"move":"turn","from":1.8,"to":2.8,"by":160}]))
+```
+
+Cloth settles over moving limbs once. The step repeats from disk. Timed moves carry the cloth through stops and turns. In `made`, try `stretch` and `lining` from 0 to 1. The solver keeps loose hems off tapered limbs, checks points on the triangles between poses and gives outer layers room. Thin edges can still cross, especially at the fingers, trim and between layers. Distant people use simpler cuts. Accessories such as hats and scarves stay on their joint.
+
+On a sculpture hang a back panel with `s.sculpt("dragon",do="fly",wear="cape")`. Try `wear={"span":28,"length":56}`. Span is the top width in cm. The last joint of the trunk carries the top. Give `on` to choose another bone. See [a flying cape](examples/mantle.py).
+
+Put `ASHEN_FIT=1` before a draw to see which pieces came from disk. On a new cut it reports the deepest sampled crossing in mm against the tapered shapes around the bones, before packing or smoothing.
 
 Omit both `who` and `cast` for street clothes. Change `seed` for a new mix. Try the [walk past the shops](examples/pavement.json) or choose `cast=[0,6,17]` for a bag, phone and backpack. Mix numbers [0 to 23](mac/studio/cast/people.py), person settings and names of sculptures or models. Ashen keeps the reduced loops of imported characters on disk.
 
