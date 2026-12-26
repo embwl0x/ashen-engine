@@ -153,9 +153,13 @@ def fitted(here, name, figure, say):
     file, page = here/"fit.json", here/"overlay.png"; now = said(file) if file.is_file() and page.is_file() else None
     if now is None:
         laid = overlay.Laid(here, name, figure)
-        if (even := laid.lit()) is not None:
+        shades, even, glow = laid.relit(), laid.lit(), laid.rimmed()
+        if shades is not None or even is not None or glow is not None:
             with np.load(here/"worn.npz") as z: all_ = {k: z[k] for k in z.files}
-            with whole(here/"worn.npz") as new: np.savez(new, **{**all_, "even": even})
+            if shades is not None: all_["seen"]["see"], all_["colour"] = np.round(shades[0]), shades[1]
+            if even is not None: all_["even"] = even
+            if glow is not None: all_["seen"]["own"][..., 3] = glow
+            with whole(here/"worn.npz") as new: np.savez(new, **all_)
         found, fit = laid.judged(); put(page, laid.page(found)); now = dict(fit=fit, each=laid.each, found=found, around={n: a for n, a in said(here/"reading.json")["around"].items()}); put(file, json.dumps(now)+"\n")
     out = dict(fit=now["fit"], found=[{k: v for k, v in q.items() if k != "at"} | {"closer": say(near=q["near"])} for q in now["found"]], overlay=str(page)); [q.pop("near") for q in out["found"]]; old = here/"before"/"fit.json"
     if old.is_file():

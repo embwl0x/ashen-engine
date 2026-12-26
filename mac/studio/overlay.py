@@ -9,7 +9,8 @@ from pathlib import Path
 
 import numpy as np
 from PIL import Image, ImageDraw, ImageOps
-from scipy.ndimage import binary_erosion, distance_transform_edt, gaussian_filter, label, maximum_filter
+from scipy.ndimage import binary_erosion, distance_transform_edt, gaussian_filter, label, map_coordinates, maximum_filter, minimum_filter
+from scipy.spatial import cKDTree
 
 from .around import POOL, REACH, STEPS, notice
 from .match import View
@@ -53,13 +54,14 @@ class Laid:
             keys["eye"].append([t, (eye*k).tolist()]); keys["target"].append([t, (mid*k).tolist()]); keys["fov"].append([t, float(np.degrees(2*np.arctan(max(w, h)/2/np.exp(v.v[3])/far)))]); keys["roll"].append([t, float(np.degrees(np.arctan2(-(own @ up), own @ right)))]); [q.append([t, [0, 0, 0] if i < K else [1, 1, 1]]) for q in back.values()]
         plan = stage(self.name, self.figure, [{"life": 0}], aspect="square", duration=at[-1]+1); plan["objects"].pop("ground"); plan["camera"] = {"eye": keys["eye"][0][1], "target": keys["target"][0][1], "fov": keys["fov"][0][1]}
         plan["light"] = {"direction": [0, -.6, .7], "power": .05, "ambient": .03, "fog": 0, "clouds": 0, "horizon": [0, 0, 0], "zenith": [0, 0, 0]}; plan["tracks"] = {**{f"camera.{a}": q for a, q in keys.items()}, **{f"light.{a}": q for a, q in back.items()}}
-        made = load(self.name); mover = made.mover; rest = made.stance, mover.stance; S = int(min(most, self.size.max())); options = {"quality": "standard", "samples": 4}; how, settings = resolve(options, "preview", "hd", S, S, 1, 60); out = {}
+        made = load(self.name); mover = made.mover; rest = made.stance, mover.stance; S = int(min(most, self.size.max())); options = {"quality": "film", "subframes": 2, "shutter": 0, "samples": 4, "bloom": 0, "detail": 0}; how, settings = resolve(options, "preview", "hd", S, S, 1, 60); out = {}      # as a film shows it, or thin cloth looks darker than it will
         try:
             made.stance = mover.stance = {"turns": {}}                   # its arms where they were in the pictures
             with Drawing(Shot(plan), how, settings, (S, S), action="preview") as draw: seen = [np.asarray(draw(t)()).copy() for t in at]
         finally: made.stance, mover.stance = rest
+        most_ = .92 if (made.rest.worn.seen["own"][:, 0, 2] > 0).any() else .43      # through thin cloth some of the backdrop shows
         def cut(i):
-            n = names[i]; w, h = (int(q) for q in self.size[self.names.index(n)]); M = max(w, h); x, y = (M-w)//2, (M-h)//2; a, b = (np.asarray(Image.fromarray(q[..., :3]).resize((M, M), Image.LANCZOS))[y:y+h, x:x+w] for q in (seen[i], seen[i+K])); return n, (a, (b.astype(int)-a).max(2) < 110)
+            n = names[i]; w, h = (int(q) for q in self.size[self.names.index(n)]); M = max(w, h); x, y = (M-w)//2, (M-h)//2; a, b = (np.asarray(Image.fromarray(q[..., :3]).resize((M, M), Image.LANCZOS))[y:y+h, x:x+w] for q in (seen[i], seen[i+K])); lit = (b.astype(int)-a).max(2); return n, (a, lit < most_*np.percentile(lit[::4, ::4], 99.5))
         return dict(POOL.map(cut, range(K)))
 
     def places(self):
@@ -139,6 +141,57 @@ class Laid:
                 add = np.stack([np.nan_to_num(np.nanmean([bare(np.clip(q[i], 0, .97)) for q in off[near]], 0)) if np.isfinite([q[i] for q in off[near]]).any() else np.zeros((STEPS, 3)) for i in (0, 1)]); add = add[0]-add[1]; add -= add[-1]*np.linspace(0, 1, STEPS)[:, None]**2; add[0] = add[1]
                 for j in tables: now[j, :, :3] = np.maximum(0, now[j, :, :3]+.8*add)
         made.coat.even = self.figure.coat.even = np.concatenate((even[:-3*STEPS], best[1].reshape(-1, 4))).astype(even.dtype); return None if best[1] is first else made.coat.even
+
+    def rimmed(self, rounds=2):
+        """How strong the light along the outline is at every spot, put right by what is seen. A pale boot shines far more along its edge than the dark cloth over it. In steps of 32 for twice as much, or None where nothing glows."""
+        from .figures import load
+        made = load(self.name)
+        if not made.coat.rings[1]: return None
+        own = made.rest.worn.seen["own"]; own[..., 3] = 0; k = np.float32(170/self.figure.height); p, n = made.rest.positions*k, made.rest.normals; even = made.coat.even; most = even[-3*STEPS:-3*STEPS+3, 3].astype("f4"); names = [a for a in self.names if not a.startswith("over-")]; light = lambda c: np.where(c < .04045, c/12.92, ((c+.055)/1.055)**2.4).astype("f4"); bare = lambda c: -most*np.log(1-np.minimum(c/most, .97))
+        dark = even.copy(); dark[-3*STEPS:, :3] = 0; made.coat.even = dark; plain = self.drawn(names); made.coat.even = even; much = np.zeros(len(p), "f4")
+        some = np.arange(0, len(p), 6); far, at = cKDTree(np.c_[p[some], 1.5*n[some]]).query(np.c_[p, 1.5*n], 4, workers=-1)
+        for r in range(rounds):
+            seen = self.drawn(names)
+            def told(a):
+                v = self.views[a]; s = np.exp(v.v[3]); g, b = seen[a]; H = max(1, int(.1*s)); mine, his = (distance_transform_edt(m)[::H, ::H]/s for m in (self.own[a], b)); rim = (np.minimum(mine, his) > .12) & (np.maximum(mine, his) < 1.4) & (np.abs(mine-his) < .5); q, g, o = (bare(light(c[::H, ::H]/255.)) for c in (self.picture(a), g, plain[a][0])); want, has = (gaussian_filter(np.where(rim, np.maximum(c-o, 0).sum(2), 0), .5*s/H) for c in (q, g)); u = v(p); square = -(n @ v.turn[1]); d = (p-v.mid) @ v.turn[1]; h, w = self.own[a].shape; i = np.flatnonzero((square > -.1) & (square < .85) & (u > 1).all(1) & (u < [w-2, h-2]).all(1)); c = max(1., .4*s); cell = (u[i]/c).astype(int); wide = int(w/c)+1; cell = cell[:, 1]*wide+cell[:, 0]; front = np.full(wide*(int(h/c)+1), 1e9); np.minimum.at(front, cell, d[i]); i = i[d[i] < front[cell]+1.5]; at_ = [u[i, 1]/H-.5, u[i, 0]/H-.5]; return i, *(map_coordinates(m, at_, order=1, mode="nearest") for m in (want, has))
+            up, down = np.zeros(len(p), "f4"), np.zeros(len(p), "f4")
+            for i, a, b in POOL.map(told, names): up[i] += a; down[i] += b
+            a, b = up[some], down[some]; tree_ = cKDTree(np.c_[p[some], 1.5*n[some]]); d, j = tree_.query(np.c_[p[some], 1.5*n[some]], 48, workers=-1); w = np.exp(-(d/1.2)**2)
+            step = np.log2(((a[j]*w).sum(1)+.02)/((b[j]*w).sum(1)+.02)); w = np.exp(-(far/.6)**2)+1e-6; much = np.clip(much+((step[at]*w).sum(1)/w.sum(1)), -2, 2.5); own[..., 3] = np.round(32*much)[:, None]
+        return own[..., 3].copy()
+
+    def relit(self, rounds=3):
+        """How light and what colour every spot is, put right by what is seen: the figure is drawn from every camera and held against its picture, and a throat that came out as light as the face over it gets its own shade back. What it wears and its colours, or None where nothing is off."""
+        from .figures import load
+        made = load(self.name); seen, look = made.rest.worn.seen, made.rest.surface; k = np.float32(170/self.figure.height); p, n = made.rest.positions*k, made.rest.normals; names = [a for a in self.names if not a.startswith("over-")]; light = lambda c: np.where(c < .04045, c/12.92, ((c+.055)/1.055)**2.4).astype("f4")
+        thin, cut = seen["own"][:, 0, 2] > 0, seen["own"][:, 0, 0] > 0; first = seen["see"].copy(), look[:, :3].copy(); see, tone = seen["see"].astype("f4"), first[1].copy(); best = None; self.off = []; hue, bright = np.zeros((len(p), 3), "f4"), np.zeros((len(p), 1), "f4")
+        def spots(a):
+            """Which places a picture shows, where, and how squarely. Thin cloth hides nothing, and counts where nothing lies behind it. The cut side of a collar is in none."""
+            v = self.views[a]; s = np.exp(v.v[3]); h, w = self.own[a].shape; u = v(p); d = (p-v.mid) @ v.turn[1]; square = np.where(cut, 0, -(n @ v.turn[1])); i = np.flatnonzero((square > .25) & (u > 1).all(1) & (u < [w-2, h-2]).all(1)); c = max(1., .3*s); cell = (u[i]/c).astype(int); wide = int(w/c)+1; at = cell[:, 1]*wide+cell[:, 0]; front = np.full(wide*(int(h/c)+1), 1e9); under = ~thin[i]; np.minimum.at(front, at[under], d[i][under]); ahead = minimum_filter(front.reshape(-1, wide), 2*int(np.ceil(1.2*s/c))+1).ravel(); keep = np.where(under, (d[i] < front[at]+.5) & (d[i] < ahead[at]+3.5), front[at] > 1e8); i = i[keep]; return i, u[i].astype("f4"), square[i]      # right beside an arm nobody can tell whose light it is
+        where = dict(zip(names, POOL.map(spots, names)))
+        # light lies on a surface in broad patches, so spots that lie together and face one way change together
+        at_ = np.c_[p, 2.*n]; cell = np.unique(np.floor(np.c_[p/.5, 1.5*n, seen["own"][:, 0, 2] > 0]).astype(int), axis=0, return_inverse=True)[1].ravel(); many_ = np.bincount(cell); mid = np.stack([np.bincount(cell, at_[:, j])/many_ for j in range(6)], 1); tree = cKDTree(mid); d, near = tree.query(mid, 40, workers=-1); wide = np.exp(-(d/1.1)**2); d, to = tree.query(at_, 6, workers=-1); fine = 1/(d+.15)**2; fine /= fine.sum(1, keepdims=True)
+        def broad(step, much): W = np.bincount(cell, much); V = np.stack([np.bincount(cell, much*step[:, j]) for j in range(3)], 1); w = (W[near]*wide).sum(1); V = (V[near]*wide[..., None]).sum(1)/np.maximum(w, 1e-6)[:, None]*np.clip(w/(many_[near]*wide).sum(1)/.3, 0, 1)[:, None]; return (V[to]*fine[..., None]).sum(1).astype("f4")
+        for r in range(rounds+1):
+            drawn = self.drawn(names)
+            def told(a):
+                s = np.exp(self.views[a].v[3]); g, b = drawn[a]; H = max(1, int(.12*s)); q, g = light(self.picture(a)[::H, ::H]/255.), light(g[::H, ::H]/255.); both = (self.own[a] & b)[::H, ::H]; s = s/H; deep = distance_transform_edt(both) > .9*s; soft = lambda c: gaussian_filter(c*deep, .55*s); many = soft(np.ones(deep.shape, "f4")); step = np.stack([np.log((soft(q[..., j])+.004*many+1e-6)/(soft(g[..., j])+.004*many+1e-6)) for j in range(3)], -1); i, u, square = where[a]; at = [u[:, 1]/H-.5, u[:, 0]/H-.5]
+                return i, square**2*np.clip(map_coordinates(many, at, order=1, mode="nearest")*2, 0, 1), np.stack([map_coordinates(step[..., j], at, order=1, mode="nearest") for j in range(3)], 1)
+            total, much, apart = np.zeros((len(p), 3), "f4"), np.zeros(len(p), "f4"), np.zeros(len(p), "f4")
+            for i, w, step in POOL.map(told, names): step = np.clip(step, -1.2, 1.2); total[i] += w[:, None]*step; much[i] += w; apart[i] += w*step.mean(1)**2
+            step = total/np.maximum(much, 1e-3)[:, None]*np.clip(much/.6, 0, 1)[:, None]; off = float(np.abs(step[much > .6]).mean()); self.off.append(round(off, 3))
+            if best is None or off < best[0]: best = off, seen["see"].copy(), look[:, :3].copy()
+            if r == rounds: break
+            mean = total.mean(1)/np.maximum(much, 1e-3); apart = np.maximum(apart/np.maximum(much, 1e-3)-mean**2, 0); step *= (mean**2+.002)[:, None]/(mean**2+.002+2*apart)[:, None]      # no two pictures have the feet in one spot, and where they do not agree what is painted stays
+            step = broad(step, np.minimum(much, 1.)); step[thin] = step[thin].mean(1, keepdims=True); step = .7*np.clip(step, -.5, .5);      # cloth has the backdrop in it, whose color is not its own
+            mean = step.mean(1, keepdims=True); hue = np.clip(hue+step-mean, -.2, .2)      # in what is nearly black a trace of another color would grow into a stain
+            see = np.clip(see*np.exp(mean), 0, 255); bright = bright+mean; tone = first[1]*np.exp(bright+hue); tone /= np.maximum(tone.max(1, keepdims=True)/.97, 1); self.put(made, see, tone)
+        self.put(made, best[1], best[2]); return None if best[0] >= self.off[0] else (best[1], best[2])
+
+    def put(self, made, see, tone):
+        """What a figure wears, changed in place. The last bit of how light a spot is tells whether a raised arm pulls it out of the armpit, and stays."""
+        from . import figures
+        held = made.rest.worn.seen["see"]; made.rest.worn.seen["see"] = np.clip(np.round(see/2)*2, 0, 254).astype("u1") | held & 1; look = made.rest.surface; was = look.flags.writeable; look.setflags(write=True); look[:, :3] = tone; look.setflags(write=was)
 
     def judged(self):
         """The places, worst first, each with where it shows most, and the numbers for the whole."""

@@ -110,6 +110,7 @@ struct Mesh {
     std::vector<Change> changes;
     const Paint *paint = nullptr;
     const Worn *worn = nullptr;
+    bool sheer = false;
     Buffer spots, wear;        // where every vertex is on the pictures it wears, and how the figure has turned since
     const Mesh &shared() const { return rest ? *rest : *this; }
     float surface() {
@@ -190,9 +191,9 @@ struct CoreRenderer {
     bool posed = false, pictures = false, built = false, metal = false, coated = false, glass = false, sharp = false; // built: rays can meet this pose
     bool aged = true, shaded = false; // the world has moved since it was built, and holds only what throws a shadow
     NSUInteger wet = 0;       // things with a coat that mirrors, for rays
-    Texture outline, outlineDepth;           // how far the dots of a figure lie from its outline
+    Texture outline, outlineDepth, underDepth;           // how far the dots of a figure lie from its outline
     id<MTLComputePipelineState> outlining;
-    Pipeline standing;
+    Pipeline standing, uncovered;
     bool outlined = false;
     NSUInteger worldCount = 0, glowing = 0; // glowing: how many things a shader can look for
     // Command buffers complete in order, so one counter covers every resource.
@@ -608,6 +609,7 @@ struct CoreRenderer {
             mesh->spots = [device newBufferWithLength:bytes options:MTLResourceStorageModeShared];
             check(mesh->spots, "Not enough memory for what this figure wears");
             copy(static_cast<char *>(mesh->spots.contents), seen, bytes);
+            for (NSUInteger at = 8; at < bytes && !mesh->sheer; at += 10*kind[2]) mesh->sheer = static_cast<const int8_t *>(seen)[at] > 0; // thin cloth that shows what is under it
         }
         if (!rest.worn) throw std::runtime_error("This mesh wears no pictures");
         const bool bends = mesh->rest && rest.bind;
@@ -1213,33 +1215,41 @@ struct CoreRenderer {
         outlined = reach > 0;
         if (!outlined) return;
         if (!outline) {
-            outline = texture(MTLPixelFormatRG16Float, width, height, 1, false, MTLTextureUsageShaderWrite);
+            outline = texture(MTLPixelFormatRGBA16Float, width, height, 1, false, MTLTextureUsageShaderWrite);
             outlineDepth = texture(depthFormat, width, height);
             outlining = kernel(@"coreOutline");
             standing = pipeline(@"coreGeometry", nil, MTLPixelFormatInvalid, 1);
+            uncovered = pipeline(@"coreUncovered", nil, MTLPixelFormatInvalid, 1);
         }
-        auto pass = [MTLRenderPassDescriptor renderPassDescriptor];
-        pass.depthAttachment.texture = outlineDepth;
-        pass.depthAttachment.loadAction = MTLLoadActionClear;
-        pass.depthAttachment.clearDepth = 1;
-        pass.depthAttachment.storeAction = MTLStoreActionStore;
+        bool sheer = false;
         std::vector<Run> figures;
-        for (const Run &run : drawn) if (const Worn *worn = run.mesh->shared().worn; worn && worn->reach > 0) figures.push_back(run);
-        std::unordered_map<int, Pipeline> with;
-        for (const Run &run : figures) with[run.kind | adds(run.kind, false)] = standing;
-        Encoder e = [cmd renderCommandEncoderWithDescriptor:pass];
-        check(e, "Could not encode the outline of a figure");
-        e.label = @"Core outline of figures";
+        for (const Run &run : drawn) if (const Worn *worn = run.mesh->shared().worn; worn && worn->reach > 0) { figures.push_back(run); sheer = sheer || run.mesh->shared().sheer; }
+        if (sheer && !underDepth) underDepth = texture(depthFormat, width, height);
         Buffer from = viewed(view);
-        [e setDepthStencilState:depthWrite];
-        [e setVertexBuffer:from offset:0 atIndex:1];
-        drawRuns(e, figures, MTLRenderStageVertex, &with);
-        [e endEncoding];
+        for (int under = 0; under < (sheer ? 2 : 1); ++under) { // once more without thin cloth
+            auto pass = [MTLRenderPassDescriptor renderPassDescriptor];
+            pass.depthAttachment.texture = under ? underDepth : outlineDepth;
+            pass.depthAttachment.loadAction = MTLLoadActionClear;
+            pass.depthAttachment.clearDepth = 1;
+            pass.depthAttachment.storeAction = MTLStoreActionStore;
+            std::unordered_map<int, Pipeline> with;
+            for (const Run &run : figures) with[run.kind | adds(run.kind, false)] = under ? uncovered : standing;
+            Encoder e = [cmd renderCommandEncoderWithDescriptor:pass];
+            check(e, "Could not encode the outline of a figure");
+            e.label = @"Core outline of figures";
+            [e setDepthStencilState:depthWrite];
+            [e setVertexBuffer:from offset:0 atIndex:1];
+            drawRuns(e, figures, MTLRenderStageVertex, &with);
+            [e endEncoding];
+        }
         auto k = [cmd computeCommandEncoder];
         check(k, "Could not encode the outline of a figure");
         [k setComputePipelineState:outlining];
         [k setTexture:outlineDepth atIndex:0];
         [k setTexture:outline atIndex:1];
+        [k setTexture:sheer ? underDepth : outlineDepth atIndex:2];
+        const uint32_t twice = sheer;
+        [k setBytes:&twice length:sizeof(twice) atIndex:3];
         [k setBuffer:from offset:0 atIndex:1];
         [k setBytes:&reach length:sizeof(reach) atIndex:2];
         [k dispatchThreads:MTLSizeMake(width, height, 1) threadsPerThreadgroup:MTLSizeMake(8, 8, 1)];

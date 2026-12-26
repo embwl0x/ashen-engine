@@ -58,7 +58,7 @@ constant float coreGlow = 2.4f; // how many centimetres in from an outline its l
 struct CoreSeen {            // where a vertex lies on one picture
     packed_ushort2 at;       // -.5 to 1.5 of its width and height
     uchar seen, share;       // how much of the light there is its own, and how much of its coat is this picture
-    packed_char4 own;        // -127 where it wears its own colour
+    packed_char4 own;        // -127 where it wears its own colour, how much it lies in a hollow, how solid a thin cloth is, 0 for all that is no such cloth, and how strong the light along an outline is there, 32 for twice as much
 };
 #if ASHEN_WORN
 #define CoreWornPicture texture2d<float>
@@ -723,7 +723,7 @@ inline float3 strandPoint(const device CoreObject &o, uint i, constant CoreView 
 
 #if ASHEN_WORN
 constant float coreWornLit = 1.6f; // LIT in around.py
-struct CoreWornAt { float2 at[4]; float4 seen, share; int4 which; float plain, hollow; bool own; };
+struct CoreWornAt { float2 at[4]; float4 seen, share; int4 which; float plain, hollow, sheer, glow; bool own; };
 inline CoreWornAt coreWornAt(const device CoreObject &o, uint facet, float3 where) {
     const device CoreWear &wear = *o.wear;
     const device CoreWorn &set = *wear.set;
@@ -735,6 +735,8 @@ inline CoreWornAt coreWornAt(const device CoreObject &o, uint facet, float3 wher
     for (int c=0; c<3; ++c) if (char4(mine[c]->own).x == -127) own += where[c]; // where no picture ever saw it, a hand, or a lock of loose hair
     out.own = own > .5f;
     for (int c=0; c<3; ++c) out.hollow += where[c]*max(0.f,float(char4(mine[c]->own).y))/127.f;
+    for (int c=0; c<3; ++c) out.sheer += where[c]*float(char4(mine[c]->own).z)/127.f;
+    for (int c=0; c<3; ++c) out.glow += where[c]*exp2(float(char4(mine[c]->own).w)/32.f);
     const float raised = wear.middle[1].w, up = floor(raised+1e-3f);
     if (raised > 0.f) for (int c=0; c<3; ++c) { // skin that a raised arm pulls out of the armpit
         const int grade = (mine[c][0].seen&1)|(mine[c][1].seen&1)<<1|(mine[c][2].seen&1)<<2|(mine[c][3].seen&1)<<3;
@@ -785,7 +787,7 @@ inline float3 coreWorn(const CoreWornAt in, const device CoreWear &wear, float3 
             const float in_ = deep_[k]*(k ? 1.8f : 1.f), to = float(coreWornSteps-1)*sqrt(in_/coreGlow), on = k ? .8f : 1.f; const int low = min(int(to),coreWornSteps-2);
             const float part = to-float(low); if (in_ >= coreGlow) continue;
             const auto at = [&](const device float4 *a) { return mix(a[low].xyz,a[low+1].xyz,part); };
-            const float3 lit = bare+mix(mix(at(dark),at(half_),to_half),at(light),to_light)*strand;
+            const float3 lit = bare+mix(mix(at(dark),at(half_),to_half),at(light),to_light)*strand*in.glow;
             best = max(best,mix(own,full*(1.f-exp(-lit/full)),on)); // it comes near how bright it can get and never passes it
         }
         return min(best,.97f);
@@ -1986,7 +1988,7 @@ inline float3 placeLight(float3 base, float shade, float3 p, float3 n, float lit
 }
 #endif
 
-#if ASHEN_PAINT && ASHEN_VEIL
+#if (ASHEN_PAINT && ASHEN_VEIL) || ASHEN_WORN
 #define ASHEN_PARTLY 1
 // Which of the samples of a pixel a see-through surface covers.
 struct CoreVeilResult {
@@ -2157,19 +2159,35 @@ fragment CoreSurfaceResult coreSurface(CoreVaryings in [[stage_in]],
 #endif
     // A figure brought from a picture keeps the picture's own light.
 #if ASHEN_WORN
+    uint covered = ~0u;
     {
         const device CoreObject &who = painted[in.wornBy];
         const float3 along = dfdx(p), down = dfdy(p);
         const float step = .8f*sqrt(length(who.turn[0].xyz*along.x+who.turn[1].xyz*along.y+who.turn[2].xyz*along.z)*length(who.turn[0].xyz*down.x+who.turn[1].xyz*down.y+who.turn[2].xyz*down.z));
         float3 on = max(where,0.f); on /= on.x+on.y+on.z; // a facet smaller than a dot of the screen is asked about places beside it
         const uint a = who.corners[3*facet], b = who.corners[3*facet+1], c = who.corners[3*facet+2];
-        const float unit = max(1.f,float(who.wear->set->count.z))*1e-6f; const float2 deep = mirrorMode < 0.f ? float2(9.f) : outline.sample(sampler(filter::linear),in.position.xy/view.viewportAndFlags.xy).xy*length(float3(who.turn[0].x,who.turn[1].x,who.turn[2].x))/unit;
-        base = coreWorn(coreWornAt(who,facet,on),*who.wear,coreAlbedo(who,a)*on.x+coreAlbedo(who,b)*on.y+coreAlbedo(who,c)*on.z,1.f-abs(dot(n,v)),step/unit,deep);
+        const CoreWornAt at_ = coreWornAt(who,facet,on); const float4 edges = outline.sample(sampler(filter::linear),in.position.xy/view.viewportAndFlags.xy);
+        const float unit = max(1.f,float(who.wear->set->count.z))*1e-6f; const float2 deep = mirrorMode < 0.f ? float2(9.f) : (at_.sheer > 0.f ? edges.xy : edges.zw)*length(float3(who.turn[0].x,who.turn[1].x,who.turn[2].x))/unit;
+        base = coreWorn(at_,*who.wear,coreAlbedo(who,a)*on.x+coreAlbedo(who,b)*on.y+coreAlbedo(who,c)*on.z,1.f-abs(dot(n,v)),step/unit,deep);
         if (who.wear->tone) {
             const device float4 *tone = who.wear->tone; const float4 cloth = on.x*tone[a]+on.y*tone[b]+on.z*tone[c];
             base = base*(1.f-saturate(cloth.w))+cloth.xyz;
         }
+        float part = at_.sheer > 0.f ? at_.sheer : 1.f;
+        if (at_.sheer > 0.f) { // thin cloth covers only some of the samples, and the figure shows in the others
+            const uint total = get_num_samples(); const float die = coreShuffle(in.position.xy,view.shutter.z); const uint first = uint(fract(die*float(total)*7.f)*float(total))%total;
+            const float solid_ = at_.sheer*(1.f-at_.hollow)*(edges.z > 0.f ? .3f : 1.f);
+            base *= min(1.f,.85f/max(max3(base.x,base.y,base.z),1e-3f)); if (edges.z > 0.f) { base *= .1f; part *= .3f; } // what lies under it was painted as it shows through it
+            const uint some = (1u<<uint(clamp(ceil(solid_*float(total)-die),0.f,float(total))))-1u;
+            covered = dot(n,v) < 0.f ? 0u : ((some<<first)|(some>>(total-first)))&((1u<<total)-1u);
+        }
+        // its pictures show thin cloth before nothing, with all the light that comes of it
+#if ASHEN_LINEAR
+        unlit = true; base = onScreen(base,view)/part;
+#else
+        if (part < 1.f) { base = pow(max(base,0.f),float3(1.f/2.2f))/part; base = pow(base*min(1.f,.98f/max(max3(base.x,base.y,base.z),1e-3f)),float3(2.2f)); } // samples meet on screen here, and none is brighter than white
         unlit = true; base = onScreen(base,view);
+#endif
     }
 #else
     if (in.finish.z < -7.5f && in.finish.z > -8.5f && in.finish.x < .5f) { unlit = true; base = onScreen(base,view); }
@@ -2746,11 +2764,20 @@ inline float3 filmFinish(float3 c, constant CoreView &view, texture2d<float,acce
 }
 #endif
 
+// The same figure without its thin cloth, which hides nothing.
+vertex float4 coreUncovered(uint i [[vertex_id]], uint id [[instance_id]], const device CoreObject *objects [[buffer(0)]], constant CoreView &view [[buffer(1)]]) {
+    const device CoreObject &o = objects[id];
+    if (o.wear && char4(o.wear->seen[i*uint(o.wear->kind.z)].own).z > 0) return float4(NAN);
+    const float s = coreMoment(o,view); float3 at = corePoint(o,i);
+    if (s > 0.f) at = mix(at,corePoint(*o.later,i),s);
+    return coreProject(view.camera*float4(at,1.f));
+}
+
 // How far every dot of a figure lies from its outline, in metres. First the outline of all of it, then that of a part with more of it well behind.
-kernel void coreOutline(depth2d<float,access::read> depth [[texture(0)]], texture2d<float,access::write> image [[texture(1)]],
-                        constant CoreView &view [[buffer(1)]], constant float &reach [[buffer(2)]], uint2 at [[thread_position_in_grid]]) {
+// Then both once more for what lies under thin cloth.
+inline float2 coreReached(depth2d<float,access::read> depth, constant CoreView &view, float reach, uint2 at) {
     const float far = depth.read(at);
-    if (far >= 1.f) { image.write(float4(0.f),at); return; }
+    if (far >= 1.f) return float2(0.f);
     const float2 size = float2(depth.get_width(),depth.get_height());
     const float2 ndc = (float2(at)+.5f)/size*float2(2.f,-2.f)+float2(-1.f,1.f);
     const auto point = [&](float2 where, float z) { const float4 p = view.inverseCamera*float4(where,z*2.f-1.f,1.f); return p.xyz/p.w; };
@@ -2765,7 +2792,7 @@ kernel void coreOutline(depth2d<float,access::read> depth [[texture(0)]], textur
                 if (any(q < 0) || any(q >= int2(size))) return false;
                 const float z = depth.read(uint2(q));
                 if (z >= 1.f) return true;
-                return side_ == 1 && distance(point((float2(q)+.5f)/size*float2(2.f,-2.f)+float2(-1.f,1.f),z),view.eyeAndPlane.xyz)-away > 1.6f*reach;
+                return side_ == 1 && distance(point((float2(q)+.5f)/size*float2(2.f,-2.f)+float2(-1.f,1.f),z),view.eyeAndPlane.xyz)-away > .85f*reach;
             };
             float in = 0.f; const float most = min(wide,best[side_]/dot_);
             for (int j=1; j<=12; ++j) {
@@ -2777,7 +2804,12 @@ kernel void coreOutline(depth2d<float,access::read> depth [[texture(0)]], textur
             }
         }
     }
-    image.write(float4(best,0.f,0.f),at);
+    return best;
+}
+
+kernel void coreOutline(depth2d<float,access::read> depth [[texture(0)]], texture2d<float,access::write> image [[texture(1)]], depth2d<float,access::read> under [[texture(2)]],
+                        constant CoreView &view [[buffer(1)]], constant float &reach [[buffer(2)]], constant uint &twice [[buffer(3)]], uint2 at [[thread_position_in_grid]]) {
+    const float2 all = coreReached(depth,view,reach,at); image.write(float4(all,twice ? coreReached(under,view,reach,at) : all),at);
 }
 
 #if ASHEN_LINEAR

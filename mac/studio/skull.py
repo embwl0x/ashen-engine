@@ -96,6 +96,23 @@ class Lug:
         q = p[:, 1:].copy(); q[:, 0] = self.front+(q[:, 0]-self.front)/1.15; c = ((q-self.lo)/self.STEP-.5).T; e = map_coordinates(self.edge, c, order=1, mode="nearest"); x = (p[:, 0]-self.mid)*self.side-map_coordinates(self.out, c, order=1, mode="nearest"); past = np.maximum(np.maximum(-c, c-np.array(self.out.shape)[:, None]+1), 0).max(0)*self.STEP; a, b = e+past+.1, np.abs(x+thick/2)-thick/2+.35; return np.minimum(np.maximum(a, b), 0)+np.hypot(np.maximum(a, 0), np.maximum(b, 0))-.35      # with a round edge
 
 
+def locks(face, pictures, views, pool=map):
+    """Locks that hang before a temple or a cheek: a place is in one where no picture that looks at it shows skin. Gives how far places lie outside of them, by the way the skin under each looks."""
+    marks = np.concatenate([face[EYES], face[24:32], face[MOUTH], face[BROWS]]); wide = np.r_[np.full(len(face[EYES]), 1.9), np.full(8, 1.6), np.full(len(face[MOUTH]), 1.6), np.full(len(face[BROWS]), .7)]; brow = face[BROWS].mean(0)
+    def one(k):
+        q, v = pictures[k], views[k]; s = float(np.exp(v.v[3])); on = hair(q, v, brow); u = v(marks); y, x = np.mgrid[:q.tall, :q.wide]
+        for (a, b), w in zip(u, wide): on &= np.hypot(x-a, y-b) > w*s
+        on = distance_transform_edt(~(distance_transform_edt(on) > .3*s)) < .3*s      # a frame of glasses and the line of a jaw are thin
+        skin = (q.mask > .5) & ~on; return gaussian_filter((distance_transform_edt(skin)-distance_transform_edt(~skin)).astype("f4"), .1*s)/s
+    some = [k for k in pictures if pictures[k].close and not pictures[k].tip and pictures[k].over is None and views[k].eye[1] < .25]; maps = dict(zip(some, pool(one, some)))
+    def far(p, n):
+        out = np.full(len(p), -9., "f4"); many = np.zeros(len(p))
+        for k in some:
+            q, v = pictures[k], views[k]; u = v(p); d = map_coordinates(maps[k], [u[:, 1]-.5, u[:, 0]-.5], order=1, mode="constant", cval=-9); see = n @ v.eye > .15; many += see; out = np.where(see, np.maximum(out, d), out)
+        return np.where(many > 1, out, 9.)
+    return far
+
+
 def standing(p, pictures, views):
     """How far places lie outside the hair. No two pictures have it quite alike, so what those from about the same side say is put together first: where the tightest of them all decided, hair in front of a forehead would be gone."""
     from . import around as A
@@ -119,6 +136,8 @@ def under(field, head, cover, face, shape, pictures=None, views=None):
     fold = ~ear & (n[:, 0]*np.sign(p[:, 0]-face[:, 0].mean()) < -.1) & (lugs.query(p)[0] < 2.5) if lugs else np.zeros(len(p), bool)      # skin tucked in behind an ear looks into the head
     plain = ~ear & ~fold; bone, boned = p[plain], n[plain]; scalp_ = cKDTree(bone)      # hair lies on the head, not on an ear
     lo, hi = np.array([p[:, 0].min(), p[:, 1].min(), chin-1.]), np.array([0, ears+3, brow+11.]); wide = np.abs(p[ear, 0]).max()+1.5 if ear.any() else 10.; mid = face[:, 0].mean(); lo[0], hi[0] = mid-wide, mid+wide; lo[1] = min(face[:, 1].min(), p[p[:, 2] > chin, 1].min())-2.5; box = A.Grid(lo, hi, .12); F0 = field(box.at).reshape(box.n).astype("f4"); new = [(box, F0)]
+    lock = locks(face, pictures, views, A.POOL.map) if pictures else None
+
     def told(grid, values, i):
         """What some of the cells become, and how softly."""
         q = grid.at[i]; d, j = tree.query(q, 8, distance_upper_bound=4.5, workers=1); m = np.isfinite(d).all(1); i, q, d, j = i[m], q[m], d[m], j[m]; g = 1/(d+.08)**2; g /= g.sum(1, keepdims=True); d2, j2 = scalp_.query(q, 12, workers=1); g2 = 1/(d2+.25)**2; g2 /= g2.sum(1, keepdims=True); up = (((q[:, None]-bone[j2])*boned[j2]).sum(2)*g2).sum(1); up = np.maximum(up, values[i]-1.2); e = (edge[plain][j2]*g2).sum(1); beside = lugs.query(q, distance_upper_bound=9, workers=1)[0] if lugs else np.full(len(q), 99.); beside = np.minimum(beside, 99.); S = values[i]
@@ -128,7 +147,14 @@ def under(field, head, cover, face, shape, pictures=None, views=None):
         thick = np.where(e > 0, .1+1.5*(1-np.exp(-np.maximum(e, 0)/.7))+1.3*np.maximum(e-.3, 0), .1+2.*e)*(1+.8*front)*(.2+.8*np.clip((q[:, 2]-(low := face[EYES][:, 2].mean()-1.5))/(brow+4.5-low), 0, 1)); thick = np.minimum(thick, .1+.9*np.maximum(beside-.35, 0)); leaf = np.min([l(q) for l in leaves], 0) if leaves else np.full(len(q), 9.); t = np.clip(.5+.5*(up-leaf)/.35, 0, 1); skin = up+(leaf-up)*t-.35*t*(1-t); new_ = np.minimum(skin, np.maximum(S, up-thick))
         r = smooth(chin-1, chin+2, q[:, 2])*(1-smooth(ears+2.5, ears+5, q[:, 1])*(1-smooth(brow, brow+3, q[:, 2])))*(1-smooth(3., 4.5, d[:, 0]))      # the neck and the nape stay as the outlines have them
         if known is not None: r *= 1-(1-smooth(.4, 2.2, known.query(q, workers=1)[0]))*(1-smooth(brow-.5, brow+1.5, q[:, 2]))*(1-smooth(-.5, .3, e))      # and the face as it is
-        return i, r*(np.clip(new_, -3, 3)-np.clip(S0, -3, 3)), smooth(.3, 1., e)*(beside > .5)
+        add = r*(np.clip(new_, -3, 3)-np.clip(S0, -3, 3))
+        if lock is not None:
+            now = np.clip(S0, -3, 3)+add; k = np.flatnonzero((now > -.3) & (up < 2.6) & (up > -.5) & (q[:, 1] < ears) & (q[:, 2] > face[MOUTH][:, 2].min()) & (q[:, 2] < brow+4) & (beside > .4)); l = lock(q[k], boned[j2[k, 0]]); m = l < .3; k, l = k[m], l[m]
+            lies = np.zeros(len(q))
+            if len(k):      # thinner towards its edge, as hair is
+                thick = 1.1*(1-np.exp(-np.maximum(.25-l, 0)/.7))*smooth(face[MOUTH][:, 2].min(), face[EYES][:, 2].min()-1, q[k, 2])*smooth(.4, 1.6, beside[k]); add[k] += np.minimum(np.maximum(up[k]-thick, standing(q[k], pictures, views)+.1)-now[k], 0)*(thick > .08); lies[k] = smooth(.1, .4, thick)
+        else: lies = 0
+        return i, add, np.maximum(smooth(.3, 1., e), lies)*(beside > .5)
     for grid, F in [field.body, *([field.top] if field.top else []), *new]:
         i = np.flatnonzero((np.abs(F.ravel()) < 3) & (grid.at[:, 2] > chin-1) & (grid.at[:, 2] < p[:, 2].max()+4))
         if grid is box:                                                  # where its surface is now the coarser one knows already, and further off that will do
