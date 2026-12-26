@@ -114,7 +114,7 @@ def faces(mesh,scale):
     for power in np.unique(bins[ok]):
         ids = np.flatnonzero(ok & (bins==power))
         groups.append((cKDTree(centers[ids]),ids,2.**power))
-    return groups,tri,edges,norm(normal)
+    return groups,tri,edges,norm(normal),tri.min(1),tri.max(1)
 
 
 def contact(obj,points):
@@ -122,21 +122,29 @@ def contact(obj,points):
     scale = np.linalg.norm(obj.transform,axis=0)
     axes = obj.transform/scale
     p = (points-obj.position)@axes
-    groups,tri,edges,n = faces(obj.mesh,tuple(scale))
+    groups,tri,edges,n,lo,hi = faces(obj.mesh,tuple(scale))
     bound = np.minimum.reduce([tree.query(p)[0] for tree,_,_ in groups])
     pairs = []
     for tree,index,radius in groups:
         near = tree.query_ball_point(p,bound+radius)
         pairs.append((np.repeat(np.arange(len(p)),list(map(len,near))),index[np.concatenate(near).astype(int)]))
     i,ids = map(np.concatenate,zip(*pairs))
+    # A long handle can have hundreds of narrow triangles with the same bounding sphere.
+    # Reject their boxes before making the three edge vectors for every pad sample.
+    keep = np.ones(len(i),bool)
+    for axis in range(3):
+        keep &= (lo[ids,axis]<=p[i,axis]+bound[i]) & (hi[ids,axis]>=p[i,axis]-bound[i])
+    i,ids = i[keep],ids[keep]
     e,N = edges[ids],n[ids]
     d = p[i,None]-tri[ids]
     above = (d[:,0]*N).sum(-1)
     inside = (np.cross(e,d)*N[:,None]).sum(-1).min(-1)>=0
     along = np.clip((d*e).sum(-1)/(e*e).sum(-1),0,1)
     distance = np.where(inside,abs(above),np.linalg.norm(d-e*along[...,None],axis=-1).min(-1))
-    order = np.lexsort((distance,i))
-    hit = order[np.r_[True,np.diff(i[order])!=0]]
+    best = np.full(len(p),np.inf)
+    np.minimum.at(best,i,distance)
+    hit = np.flatnonzero(distance==best[i])
+    hit = hit[np.unique(i[hit],return_index=True)[1]]
     return np.copysign(distance[hit],above[hit]),N[hit]@axes.T
 
 
