@@ -68,7 +68,7 @@
 | Fire, smoke, waterfalls, breaking surf, rain, lightning or settled snow | [Fire, water and weather](STUDIO.md#fire-water-and-weather) with `s.volume`, `s.water`, `s.weather` | [Storm cove](examples/storm_cove.py) · `./run.sh agent describe volume campfire` |
 | Sun, sky and bounced light from one hour | [Daylight](STUDIO.md#daylight) with `s.light(time=17.5)` | [One window](examples/window.py) |
 | From streetlights to a sea of clouds | [Daylight](STUDIO.md#daylight) adapts in Film. Try `s.light(time=7, clouds="cumulus")` or `./run.sh agent describe cloud` | [Cloud sea](examples/cloud_sea.py) |
-| Passing clouds, clear hills or a wet street at dusk | [Daylight](STUDIO.md#daylight) with `s.light(time=18.2, clouds=.3)` | [After rain](examples/after_rain.py) |
+| Passing clouds, clear hills or a street from damp to puddles | [Daylight](STUDIO.md#daylight) with `s.light(time=18.2, clouds=.3)` · [Wet roads](STUDIO.md#city) | [After rain](examples/after_rain.py) |
 | Glass and brushed metal | [Area light and refraction](OPTICS.md) | `./run.sh agent board glass --quality film` |
 | Hear the floor change under a voice | [Footsteps, dialogue, room and ducking](SOUND.md#dialogue-and-room-sound) | `./run.sh agent call < examples/foley.request.json` |
 | Music, effects or sound changes on an existing film | CLI or MCP with a preset, timed cues or original notes | [Sound guide](SOUND.md) · [Editable theme](examples/ashen_theme.json) |

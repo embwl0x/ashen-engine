@@ -784,7 +784,7 @@ CITY = {
     "size": {**METRES,"description":"Width of the city in metres. Default 720."},
     "height": {**METRES,"description":"Height of the skyline in metres. Default 190."},
     "traffic": {"anyOf":[number(0,2),{"type":"boolean"}],"description":"Moving cars and buses, from 0 for empty streets to 2 for rush hour. Default 1."},
-    "wet": {"type":"boolean","description":"Reflect the city in wet asphalt."},
+    "wet": {"type":"boolean","description":"Wet asphalt: streaks on the film, sharp puddles in ruts and gutter. world.wet from 0 to 1 says how wet."},
     "snow": {"type":"boolean","description":"Snow on roofs and pavements, tracks on wet streets."},
     "square": {"type":"boolean","description":"Leave the middle block free among its neighbours. Use size 196 or more for nine blocks. Its pavement stands at z = 0.16."}}
 LEAF = {"anyOf":[{"type":"string"},{"type":"object","properties":{"outline":array(array(UNIT,2,2),2,2147483647),"through":UNIT}}],
