@@ -28,7 +28,7 @@ from . import once as files
 from .machine import Machine, cores, memory, seat, seats, union, weight
 from .once import once                        # for whoever takes both from here
 from .table import DONE, FAILED, Table
-from .wire import hear, pack, say
+from .wire import hear, pack, say, words
 
 starts = {"warm": 0.}                         # seconds until a helper can work, once one has shown it
 bare = process_time()-loading()              # what this process needed to come here, but for loading
@@ -214,6 +214,18 @@ def dismiss():
         busy.release()
 
 
+def unsent(work, items):
+    """The name of what cannot be pickled, or is given something that cannot."""
+    f = getattr(work, "function", work)
+    for one in items:
+        try: words(one)
+        except Exception:
+            if isinstance(one, tuple) and callable(one[0]): f = one[one[0] is once]
+            break
+    f = getattr(f, "func", f)
+    return getattr(f, "__qualname__", type(f).__name__)
+
+
 class Foreman(threading.Thread):
     """Hires helpers, hands them items and hears what came of those. Nobody else knows them. However it ends, what they had is
     nobody's again, and whoever asked goes on alone."""
@@ -235,7 +247,7 @@ class Foreman(threading.Thread):
                     self.part(h, warm=True)                      # its core is free for others, until somebody posts a list
                 self.weigh()
         except pickle.PicklingError:                             # what cannot be sent is done where it is
-            pass
+            print(f"{unsent(self.job.work, self.job.items)} is done in one process. It or what it is given cannot be sent to another one", file=sys.stderr)
         except Exception as wrong:
             print(f"The rest is done in one process. {type(wrong).__name__}: {wrong}", file=sys.stderr)
         finally:

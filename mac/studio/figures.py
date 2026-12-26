@@ -312,11 +312,11 @@ def stage(name, figure, spots, at=0., aspect="wide", duration=4.):
 
 def views(name, figure, moves):
     """Four sides, then the moves, drawn by the engine itself."""
-    from .render import glimpse
+    from .render import glimpses
     from .scene import Shot
-    out = []
-    for spots, words, at in (([{"rotation": [0, 0, a], "life": 0} for a in (0, 45, 90, 180)], ("front", "turned", "side", "back"), 0), ([{"do": m, "position": (-figure.mover.at(m, .42)[1]*[1, 1, 0]).round(4).tolist()} for m in moves], moves, .42)):
-        im = glimpse(Shot(stage(name, figure, spots)), at=at, size="hd", quality="film"); d = ImageDraw.Draw(im)
+    out = []; sets = (([{"rotation": [0, 0, a], "life": 0} for a in (0, 45, 90, 180)], ("front", "turned", "side", "back"), 0), ([{"do": m, "position": (-figure.mover.at(m, .42)[1]*[1, 1, 0]).round(4).tolist()} for m in moves], moves, .42))
+    for (_, words, _), im in zip(sets, glimpses((Shot(stage(name, figure, spots)), dict(at=at, size="hd", quality="film")) for spots, _, at in sets)):
+        d = ImageDraw.Draw(im)
         for i, word in enumerate(words): d.text((im.width*(i+.5)/len(words), im.height-16), word, font=font(26, word), fill="white", stroke_width=3, stroke_fill="black", anchor="mb")
         out.append(im)
     return out

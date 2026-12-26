@@ -747,21 +747,37 @@ def scene(name, sculpture, look, up=(0, 0), near=None, aspect="square", fov=6., 
 SIDES = {"front": (0, 0), "right": (90, 0), "back": (180, 0), "left": (-90, 0), "top": (0, 89.9)}
 
 
-def draw(shot, tile, at=0., lit=True):
+def drawn(stills):
+    """Pictures of shots, one after another. Each comes with the size of its tile, the time and whether light bounces in it."""
     from ashen_core.renderer import capabilities
-    from .render import glimpse
-    lit = lit and capabilities()["ray_tracing"]          # a virtual Mac has no rays to bounce light with
-    return glimpse(shot, at=at, size="hd", **(dict(quality="cinema", lighting="gi", subframes=8) if lit else dict(quality="film"))).resize((tile, tile), Image.LANCZOS)
+    from .render import glimpses
+    rays, tiles = capabilities()["ray_tracing"], []      # a virtual Mac has no rays to bounce light with
+
+    def each():
+        for shot, tile, at, lit in stills: tiles.append(tile); yield shot, dict(at=at, size="hd", **(dict(quality="cinema", lighting="gi", subframes=8) if lit and rays else dict(quality="film")))
+    for k, im in enumerate(glimpses(each())): yield im.resize((tiles[k], tiles[k]), Image.LANCZOS)
+
+
+def draw(shot, tile, at=0., lit=True):
+    picture, = drawn([(shot, tile, at, lit)]); return picture
 
 
 def moving(name, sculpture, do, tile=600):
     """The bones on rulers from the front and the right, and four moments of a move."""
     from .scene import Shot
     page = Image.new("RGB", (tile*3, tile*2)); bones, *_ = boned(sculpture.doc); mark = dict(stroke_width=3, stroke_fill="black"); at, wide = frame(sculpture, None); k = tile/wide; still = sculpture.still(); mover = sculpture.bones.mover
-    labels = [""]*6
+    labels = [""]*6; do = listed(do); word = "+".join(q["move"] for q in do); pace = mover.quick_round if "run" in word else mover.round if "walk" in word else 1.2; first = min([q.get("from", 0) for q in do] or [0])
+    times = [round(float(first+1+i*pace/4+(pace if word in ("walk", "run") else 0)), 3) for i in range(4)]
+
+    def shots():
+        for side in ("front", "right"): yield Shot(scene(name, still, *SIDES[side]), {name: still}), tile, 0., False
+        for t, look in zip(times, (28, 28, 100, 100)):
+            _, gone, face = mover.at(do, t, None, 1); s = scene(name, sculpture, look, 5, [*at[:2], at[2]+max(0, gone[2]*100-.1*wide), wide*1.3], fov=20., bright=2.3, ambient=.2, duration=t+1)
+            s["objects"][name].update(do=do, position=(-rotate(0, 0, face) @ (gone*[1, 1, 0])).round(4).tolist()); yield Shot(s, {name: sculpture}), tile, t, True
+    pictures = drawn(shots())
     for i, side in enumerate(("front", "right")):
         labels[i*3] = side
-        im = draw(Shot(scene(name, still, *SIDES[side]), {name: still}), tile, lit=False); d = ImageDraw.Draw(im); _, across, tall = VIEWS[side]; said = []
+        im = next(pictures); d = ImageDraw.Draw(im); _, across, tall = VIEWS[side]; said = []
         for n, q in bones.items():
             if q.get("as") in ("eye", "lid") or bones.get(q.get("on"), {}).get("as") == "arm": continue
             line = [(float((np.array(p[:3])-at) @ across)*k+tile/2, tile/2-float((np.array(p[:3])-at) @ tall)*k) for p in q["points"]]; d.line(line, fill="black", width=6); d.line(line, fill="#ffd23c", width=3)
@@ -770,10 +786,7 @@ def moving(name, sculpture, do, tile=600):
             while any(abs(x-a) < 100 and abs(y-b) < 16 for a, b in said): y += 16
             said.append((x, y)); d.text((min(max(x, 45), tile-45), min(y+7, tile-20)), n, font=font(15), fill="white", anchor="ma", **mark)
         d.text((tile/2, 8), f"bones, {side}", font=font(18), fill="white", anchor="ma", **mark); page.paste(im, (0, tile*i))
-    do = listed(do); word = "+".join(q["move"] for q in do); pace = mover.quick_round if "run" in word else mover.round if "walk" in word else 1.2; first = min([q.get("from", 0) for q in do] or [0])
-    for i in range(4):
-        t = round(float(first+1+i*pace/4+(pace if word in ("walk", "run") else 0)), 3); look = (28, 100)[i//2]; _, gone, face = mover.at(do, t, None, 1)
-        s = scene(name, sculpture, look, 5, [*at[:2], at[2]+max(0, gone[2]*100-.1*wide), wide*1.3], fov=20., bright=2.3, ambient=.2, duration=t+1); s["objects"][name].update(do=do, position=(-rotate(0, 0, face) @ (gone*[1, 1, 0])).round(4).tolist()); im = draw(Shot(s, {name: sculpture}), tile, t)
+    for i, (t, im) in enumerate(zip(times, pictures)):
         ImageDraw.Draw(im).text((tile/2, 8), f"{word}, {t:.2f} s", font=font(18), fill="white", anchor="ma", **mark); page.paste(im, (tile*(1+i % 2), tile*(i//2)))
         labels[1+i%2+3*(i//2)] = f"{word} {t:.3f} s"
     page.info["cells"] = [(i%3*tile,i//3*tile,tile,tile,label) for i,label in enumerate(labels)]
@@ -784,8 +797,12 @@ def sheet(name, sculpture, near=None, tile=600):
     """Five sides with rulers in centimetres as it was sculpted, and one lit view as it stands."""
     from .scene import Shot
     at, wide = frame(sculpture, near); still = sculpture.still(); k = tile/wide; step = next((s for s in (.25, .5, 1, 2, 5, 10, 20, 50, 100, 200) if wide/s <= 12), 500); page = Image.new("RGB", (tile*3, tile*2))
-    for i, (side, (look, up)) in enumerate((*SIDES.items(), ("lit", (28, 6)))):
-        lit = side == "lit"; this = sculpture if lit else still; im = draw(Shot(scene(name, this, look, up, near, fov=20. if lit else 6., bright=2.3 if lit else 1.1, ambient=.2 if lit else .5), {name: this}), tile, lit=lit); d = ImageDraw.Draw(im, "RGBA")
+    sides = (*SIDES.items(), ("lit", (28, 6)))
+
+    def shots():
+        for side, (look, up) in sides: lit = side == "lit"; this = sculpture if lit else still; yield Shot(scene(name, this, look, up, near, fov=20. if lit else 6., bright=2.3 if lit else 1.1, ambient=.2 if lit else .5), {name: this}), tile, 0., lit
+    for i, ((side, _), im) in enumerate(zip(sides, drawn(shots()))):
+        lit = side == "lit"; d = ImageDraw.Draw(im, "RGBA")
         if not lit:
             _, across, tall = VIEWS[side]; u, v = float(at @ across), float(at @ tall)
             for q in np.arange(np.ceil((u-wide/2)/step), (u+wide/2)/step)*step: x = (q-u)*k+tile/2; d.line([(x, 0), (x, tile)], fill=(255, 255, 255, 70 if abs(q) < 1e-6 else 28)); d.text((x+2, tile-15), f"{q:g}", font=font(12), fill=(255, 255, 255, 215), stroke_width=2, stroke_fill=(0, 0, 0, 170))
@@ -819,8 +836,9 @@ def matching(name, sculpture, tile=700):
             for k_, (x, y) in marks.items(): x0, y0, k = a.info["at"]; x, y = (x-x0)*k, (y-y0)*k; d = ImageDraw.Draw(a); d.ellipse((x-3, y-3, x+3, y+3), outline="yellow"); d.text((x+5, y-7), k_, font=font(11), fill="yellow", stroke_width=2, stroke_fill="black")
             body = whole_.shows(n, q) == "body" and sculpture.bones is not None; spots_ = {k_: np.asarray(sculpture.bones.limbs[sculpture.bones.named[v.split(".")[0]]].joints[int((v+".0").split(".")[1])], float)*100-[0, 0, sculpture.lift] for k_, v in match_.JOINTS.items() if v.split(".")[0] in sculpture.bones.named} if body else {k_: sculpture.push(v)[0] if sculpture.push else v for k_, v in home.items()}
             where = np.array(list(spots_.values())); mid = (where.min(0)+where.max(0))/2; wide = 1.3*float(np.ptp(where, axis=0).max()); sides = []; mid, wide = frame(sculpture, None) if body else (mid, wide)
-            for look in (0, 50):
-                b = draw(Shot(scene(name, still, look, 0, [*mid, wide], fov=6.), {name: still}), tile, lit=False); d = ImageDraw.Draw(b); c, t = np.cos(np.radians(look)), np.sin(np.radians(look))
+            looks = 0, 50
+            for look, b in zip(looks, drawn((Shot(scene(name, still, look, 0, [*mid, wide], fov=6.), {name: still}), tile, 0., False) for look in looks)):
+                d = ImageDraw.Draw(b); c, t = np.cos(np.radians(look)), np.sin(np.radians(look))
                 for i, (k_, v) in enumerate(spots_.items()):
                     x, y = tile/2+((v-mid) @ [c, t, 0])*tile/wide, tile/2-(v-mid)[2]*tile/wide
                     if body or (v-mid) @ [t, -c, 0] > -.1*wide: d.ellipse((x-3, y-3, x+3, y+3), fill="yellow", outline="black"); d.text((x+5, y-7), k_.replace("left ", "L ").replace("right ", "R "), font=font(11), fill="white", stroke_width=2, stroke_fill="black")
@@ -830,9 +848,10 @@ def matching(name, sculpture, tile=700):
         a = seen.transform((tile, tile), Image.AFFINE, (1/k, 0, mid[0]-span/2, 0, 1/k, mid[1]-span/2), Image.BICUBIC) if seen else Image.new("RGB", (tile, tile), "#222")
         R = view.turn; e = R.T @ [0, -1., 0]; look, up = float(np.degrees(np.arctan2(e[0], -e[1]))), float(np.degrees(np.arcsin(np.clip(e[2], -1, 1)))); size = np.exp(view.v[3]); shape = sculpture.shape
         now_ = {k_: np.array(v) for k_, v in sculpture.stood[n]["places"].items()} if body else {k_: shape(v)[0] for k_, v in home.items()}; w = np.array(list(now_.values())); c = (w.min(0)+w.max(0))/2; wide = 1.5*float(np.ptp(w, axis=0).max()); fov = float(2*np.degrees(np.arctan(wide/2/view.far))); la, lu = np.radians(look), np.radians(up); side = np.array([np.cos(la), np.sin(la), 0]); tall = np.cross(e, side); m = 2*tile
-        show = whole_.standing(sculpture, n) if body else sculpture.seen if q.get("paint") else sculpture.shaped; low = np.array([0, 0, sculpture.low if body and not doc.get("floats") else 0.]); b = draw(Shot(scene(name, show, look, up, [*(c+low), wide], fov=fov, bright=1.6 if q.get("paint") else 2.3, ambient=.6 if q.get("paint") else .25), {name: show}), m); far = view.far
+        show = whole_.standing(sculpture, n) if body else sculpture.seen if q.get("paint") else sculpture.shaped; low = np.array([0, 0, sculpture.low if body and not doc.get("floats") else 0.]); light = dict(bright=1.6, ambient=.6) if q.get("paint") else dict(bright=2.3, ambient=.25)
+        b, other = drawn((Shot(scene(name, show, *way, [*(c+low), wide], fov=f, **light), {name: show}), size_, 0., True) for way, f, size_ in (((look, up), fov, m), ((look-70 if look > 0 else look+70, 0), 6., tile)))
         there = lambda v: np.array([m/2+(v-c) @ side*m/wide, m/2-(v-c) @ tall*m/wide]); p3 = [c, c+side*wide*.3, c+tall*wide*.3]; A = np.array([[*there(v), 1] for v in p3]); B = np.array([[*at(view(v[None])[0]), 1] for v in p3]); T = np.linalg.solve(B, A)
-        b = b.transform((tile, tile), Image.AFFINE, (*T[:, 0], *T[:, 1]), Image.BICUBIC); other = draw(Shot(scene(name, show, look-70 if look > 0 else look+70, 0, [*(c+low), wide], fov=6., bright=1.6 if q.get("paint") else 2.3, ambient=.6 if q.get("paint") else .25), {name: show}), tile)
+        b = b.transform((tile, tile), Image.AFFINE, (*T[:, 0], *T[:, 1]), Image.BICUBIC)
         for im, now in ((a, False), (b, True)) if not q.get("paint") else ():
             d = ImageDraw.Draw(im)
             for l in lines: d.line([tuple(at(v)) for v in l], fill="yellow", width=1)

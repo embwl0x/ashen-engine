@@ -1,5 +1,6 @@
 """Preview and stream the same camera samples through the selected renderer."""
 from bisect import bisect_right
+from collections import deque
 from contextlib import closing, redirect_stdout, suppress
 from copy import copy
 from itertools import combinations
@@ -556,13 +557,62 @@ def contact(pictures, words):
     return sheet
 
 
+def planned(shot, action, args, size, wide, frames, fps, resolve_settings=resolve):
+    """How a shot is to be drawn: the plan, the settings of the renderer, and whether what it shows stands still."""
+    options = dict(args)
+    if getattr(shot,"places",None) and args.get("quality","film")=="film":
+        options.setdefault("subframes",48)            # soft edges of a cut-out add up from many samples
+    if args.get("subframes")==1 or args.get("quality")=="standard" and not any(args.get(k) for k in ("subframes","shutter","aperture","focus")):
+        pass                                          # one sharp pass is what was asked for
+    elif getattr(shot,"soft",False):
+        options.setdefault("subframes",32 if options.get("quality","film") == "film" else 12)      # a soft edge is many sharp ones
+    elif getattr(shot,"has_focus",False):
+        options.setdefault("aperture",6)
+    plan, settings = resolve_settings(options,action,size,*wide,frames,fps)
+    if "exposure" in args: plan["manual_exposure"] = True
+    prepare(shot,plan)
+    if getattr(shot, "soft", False) and "aperture" not in args and plan.get("subframes", 1) > 1:
+        plan["aperture"] = "scene"
+    if getattr(shot, "has_focus", False) and plan.get("aperture") and "focus" not in args:
+        plan["focus"] = "scene"
+    if shot.data.get("cuts"):
+        plan["cuts"] = shot.data["cuts"]
+    reusable = getattr(shot,"static",False) and args.get("reuse",True)
+    plan["reuse_geometry"] = reusable
+    return plan, settings, reusable
+
+
+def glimpses(stills):
+    """The pictures of a sheet, from pairs of a shot and its options. Whoever reads them one by one has the next ones laid out
+    while the chip still draws. Nothing of them stays on disk."""
+    begun = deque()
+
+    def finish():
+        shot, plan, at, draw, pixels = begun[0]
+        with Live(keep=True, doing="preview", name=getattr(shot, "name", None), width=draw.size[0], height=draw.size[1], frames=1, fps=60,
+                  revision="0"*20, at=at, geometry=plan["geometry"]) as live:
+            live.notice(out := pixels())
+        begun.popleft()
+        draw.close()
+        return Image.fromarray(out)
+    try:
+        for shot, args in stills:
+            size, at = args.get("size", "hd"), args.get("at", 0)
+            wide = dimensions(shot.data, size)
+            plan, settings, reusable = planned(shot, "preview", args, size, wide, 1, 60)
+            draw = Drawing(shot, plan, settings, wide, size, action="preview", reusable=reusable)
+            draw.open()
+            begun.append((shot, plan, at, draw, None))
+            begun[-1] = (shot, plan, at, draw, draw(at))
+            if len(begun) == Drawing.ahead: yield finish()
+        while begun: yield finish()
+    finally:
+        for *_, draw, _ in begun: draw.close()
+
+
 def glimpse(shot, **args):
-    """One still for a sheet. Nothing of it stays on disk."""
-    take = Path(render(shot, "preview", args, "0"*20)["file"])
-    with Image.open(take) as im:
-        out = im.convert("RGB")
-    shutil.rmtree(take.parent, ignore_errors=True)
-    return out
+    picture, = glimpses([(shot, args)])
+    return picture
 
 
 def render(shot, action, args, revision, *, renderer_type=Renderer, writer=stream, resolve_settings=resolve):
@@ -575,26 +625,7 @@ def render(shot, action, args, revision, *, renderer_type=Renderer, writer=strea
     several = action == "preview" and isinstance(at, list)
     times = [float(t) for t in np.linspace(0, max(0, duration - 1/fps), 6)] if action == "board" else list({round(t, 4): t for t in at}.values()) if several else [at]
     frames = count if action == "render" else len(times)
-    options = dict(args)
-    if getattr(shot,"places",None) and args.get("quality","film")=="film":
-        options.setdefault("subframes",48)            # soft edges of a cut-out add up from many samples
-    if args.get("subframes")==1 or args.get("quality")=="standard" and not any(args.get(k) for k in ("subframes","shutter","aperture","focus")):
-        pass                                          # one sharp pass is what was asked for
-    elif getattr(shot,"soft",False):
-        options.setdefault("subframes",32 if options.get("quality","film") == "film" else 12)      # a soft edge is many sharp ones
-    elif getattr(shot,"has_focus",False):
-        options.setdefault("aperture",6)
-    plan, settings = resolve_settings(options,action,size,w,h,frames,fps)
-    if "exposure" in args: plan["manual_exposure"] = True
-    prepare(shot,plan)
-    if getattr(shot, "soft", False) and "aperture" not in args and plan.get("subframes", 1) > 1:
-        plan["aperture"] = "scene"
-    if getattr(shot, "has_focus", False) and plan.get("aperture") and "focus" not in args:
-        plan["focus"] = "scene"
-    if shot.data.get("cuts"):
-        plan["cuts"] = shot.data["cuts"]
-    reusable = getattr(shot,"static",False) and args.get("reuse",True)
-    plan["reuse_geometry"] = reusable
+    plan, settings, reusable = planned(shot, action, args, size, (w, h), frames, fps, resolve_settings)
     music = None
     custom = None
     if action=="render":
