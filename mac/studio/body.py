@@ -1330,7 +1330,8 @@ def creature(text,rows,t,origin,heading,color,gravity,lens=None,wind=(0,0)):
             left = 0 if a<=0 else a+delay
             right = 0 if a<0 else span if a==count-1 else a+1+delay
             if a>=count: left = right = span
-            pad[1] += travel*(u-(left+(right-left)*x*x*(3-2*x))/span)
+            # A foot left behind past a leg's reach is drawn along, and never pulls its hip out of the body.
+            pad[1] += np.clip(travel*(u-(left+(right-left)*x*x*(3-2*x))/span),-.42*h,.42*h)
         pads[k] = pad
     beat = phase*(1 if gait.get("pair",.5)<.4 else 2)
     lift = h*(.005*np.sin(2*t)+active*gait.get("bounce",.03)*(.27-np.cos(beat)))
