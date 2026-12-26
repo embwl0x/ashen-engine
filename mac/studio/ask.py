@@ -23,6 +23,7 @@ EXAMPLES = {
     "light": "s.light((.6, -.5, .6), 2.4, (1, .9, .78), ambient=.4, horizon=(.8, .6, .5), zenith=(.15, .25, .5), stars=.3)",
     "lamp": 's.lamp((1, -1, 2.4), "#ffb070", 12, aim=(0, 0, 1), spread=50, show=True)',
     "add": 's.add("sphere", "#d8a24a", (0, 0, 1), .5, roughness=.2, metallic=1)',
+    "group": 'with s.group(build=1, breaks=2): s.add("box")',
     "swarm": 's.swarm("sphere", [(x, y, .1) for x in range(-5, 6) for y in range(12)], scale=.1, color="#7fd0ff", emission=2)',
     "mesh": 's.mesh([(0, 0, 0), (1, 0, 0), (0, 0, 1)], [(0, 1, 2)], "#ffffff")',
     "person": 's.person((0, 0, 0), heading=20, cut="bun", smile=.4)',
@@ -88,6 +89,7 @@ SHOT = {
     "SOUNDTRACK": "Sound that belongs to this shot, as in --mix.",
 }
 ALIKE = {"word": "text title", "words": "text title", "letter": "text", "logo": "picture text", "caption": "title", "subtitle": "title", "credit": "title",
+         "shatter": "break hit", "fracture": "break pieces", "assemble": "build pieces beat", "collapse": "break pieces",
          "photo": "picture", "image": "picture", "jpg": "picture", "png": "picture", "screen": "picture glow", "video": "movie film", "blur": "focus aperture lens",
          "longer": "whole shots", "chrome": "metallic roughness", "bokeh": "focus aperture lens", "dof": "focus aperture lens", "depth": "focus aperture", "glow": "emission bloom", "shine": "emission metallic roughness", "neon": "emission lamp",
          "fog": "fog air", "haze": "air fog", "beam": "air lamp", "hologram": "clear material", "transparent": "transmission clear glass", "see-through": "transmission clear glass",

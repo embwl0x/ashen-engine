@@ -174,7 +174,7 @@ class Refinement:
                 kind, tube = item["shape"], item.get("tube",.035)
             else:
                 kind, tube = getattr(obj,"studio_primitive",(None,None))
-            if kind not in ("ring","cylinder","sphere","box") or not many(obj):
+            if getattr(obj,"in_pieces",False) or kind not in ("ring","cylinder","sphere","box") or not many(obj):
                 continue
             scale, crowd = (), not self.objects and hasattr(obj, "records")
             if kind in ("box","cylinder"):

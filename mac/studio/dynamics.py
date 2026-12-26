@@ -169,10 +169,14 @@ def apply_drops(drops,p,time):
         p["objects"][name]["position"] = drop.state(time)[0].tolist()
 
 
-def impact_cues(drops,seconds):
+def impact_cues(shot,seconds):
     from .schema import Problem
     from .sound import heard
-    contacts = []
+    contacts, hits = [], []
+    drops = shot.drops if hasattr(shot,"drops") else shot.contacts().drops        # a Python shot says what falls as it is built
+    if getattr(shot,"actions",None) or not hasattr(shot,"drops"):
+        from .pieces import impacts
+        hits = impacts(shot,seconds)
     for name,drop in drops.items():
         for hit in drop.hits:
             if hit["at"]>=seconds:
@@ -180,9 +184,11 @@ def impact_cues(drops,seconds):
             gain = min(1.8,sqrt(hit["impulse_ns"]))
             contacts.append((hit["at"],name,np.zeros(3),[dict(kind="tick",gain=gain,pitch=-5,duration=.14),
                                                          dict(kind="impact",gain=gain*.4,pitch=10,duration=.22)]))
-    if not contacts:
-        raise Problem("impacts","Include a dropped prop that lands before the cut")
-    return heard(drops.data,drops,seconds,contacts)
+    if contacts:
+        hits += heard(drops.data,drops,seconds,contacts)
+    if not hits:
+        raise Problem("impacts","Include a drop, break or build that lands before the cut")
+    return hits
 
 
 def key_mesh():

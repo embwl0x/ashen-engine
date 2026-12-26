@@ -187,6 +187,7 @@ class Drawing:
         self.reusable = getattr(shot,"static",False) if reusable is None else reusable
         self.duration = shot.data["duration"]
         self.refine = Refinement(shot.data, plan["internal"][1]) if plan["geometry"] == "auto" else None
+        shot.piece_detail = self.refine.height if self.refine else None
         self.frozen, self.near, self.laid = None, {}, {}
         self.renderer = renderer_type(*size, 1024 if name == "draft" else 3072 if max(size) > 2600 else 2048,
                                       source=shot.source if isinstance(shot, Script) else None, **settings)
@@ -407,16 +408,15 @@ def render(shot, action, args, revision, *, renderer_type=Renderer, writer=strea
         default = getattr(shot,"soundtrack",None)
         if default is not None and "soundtrack" not in audio_args:
             audio_args = {**sound.defaults(default),**audio_args}
-        if args.get("impacts") or args.get("footsteps"):
-            source = shot.contacts() if isinstance(shot, Script) else shot
         if args.get("impacts"):
             from .dynamics import impact_cues
-            hits = impact_cues(source.drops,count/fps)
+            shot.piece_detail = plan["internal"][1] if plan["geometry"]=="auto" else None
+            hits = impact_cues(shot,count/fps)
             plan["impact_cues"] = len(hits)
             audio_args["cues"] = [*audio_args.get("cues",[]),*hits]
         if args.get("footsteps"):
             from .locomotion import footstep_cues
-            contacts = footstep_cues(source,count/fps)
+            contacts = footstep_cues(shot.contacts() if isinstance(shot, Script) else shot,count/fps)
             plan["footsteps"] = sum(c["count"] for c in contacts)
             audio_args["cues"] = [*audio_args.get("cues",[]),*contacts]
         if audio_args:

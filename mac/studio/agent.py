@@ -35,7 +35,7 @@ REVISION = r"^[a-f0-9]{20}$"
 SECOND = r"^(\d+(\.\d*)?|\.\d+)$"
 TIMED = ("cuts", "speech", "pushes")                # lists of {"at": second}
 LIMIT = 1 << 20
-BUILTINS = ("start","halo","person","arrival","pickup","windwalk","dialogue","keyfall","shallows","glass","reverse","daybreak","flight")
+BUILTINS = ("start","halo","person","arrival","pickup","windwalk","dialogue","keyfall","shallows","glass","reverse","daybreak","flight","beacon")
 SECTIONS = {"person":PERSON, "scene":SCENE,
             "camera":SCENE["properties"]["camera"], "light":SCENE["properties"]["light"],
             "lamp":SCENE["properties"]["lamps"]["additionalProperties"],
@@ -68,7 +68,7 @@ ACTIONS = {
     "board": ("Render a six-frame contact sheet in time order. found says what a viewer would notice over the whole shot. Default draft.", {**FPS, **QUALITY}),
     "render": ("Export a movie. Add soundtrack=auto for music and cut detection. Defaults to silent full HD 60.",
                {**QUALITY, **FPS, **sound.OPTIONS, "codec": choice(*CODECS),
-                "impacts":{"type":"boolean","description":'Score landings and bounces of dropped props. In Python use s.floor() then s.add("key", pos=(0,0,1), drop={"support":"floor"}).'},
+                "impacts":{"type":"boolean","description":'Hear dropped props and broken or built pieces land. In Python use s.floor() then s.add("key", pos=(0,0,1), drop={"support":"floor"}).'},
                 "reuse":{"type":"boolean","default":True,"description":"Reuse static geometry and shadows across camera samples."},
                 "footsteps":{"type":"boolean","description":'Hear the steps of people, figures and sculptures. In Python start with s.person(motion="walk").'}}),
     "bring": ("Bring in a 3D model (.glb, .gltf, .fbx, .obj, .stl or .ply) with its pictures, bones and clips, or turn a picture into a place a camera flies through with everyone in it alive, or a picture of one figure on a plain backdrop into a figure that walks and waves. Pictures of one person or character from several sides become a figure that matches them all: on the command line pass their folder, with every file named by its side, such as front-0.jpg, right-90.jpg and back-180.jpg. A folder whose names say no sides becomes a film, unless kind is person. Pass the file, then run the `next` it answers with until ready is true. Every answer has the same fields.",
