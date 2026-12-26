@@ -1,16 +1,16 @@
 """One loop per costume and move. A group keeps its members, even through the shutter."""
 from copy import copy
-from functools import lru_cache
 from pathlib import Path
 import hashlib
 import json
 import sys
+from weakref import WeakKeyDictionary
 
 import numpy as np
 from scipy.spatial import cKDTree
 
 from . import clay, ways
-from .crew import every
+from .crew import every, once
 from .schema import Problem
 from . import cast as players
 from .sculpt import Figure, norm, rotate
@@ -22,6 +22,7 @@ COLOURS = ("263447 253835 333237 92765d 8e3e31 663245 c38332 a9a495 496277 2e526
            "784332 af6945 e3a67b d28d63 f1ba94 613929 be8057",
            "201a1a 342321 502f20 191517 46322a b78452 843f2a 706760")
 CODE = hashlib.sha1(Path(__file__).read_bytes()).hexdigest()
+outside = WeakKeyDictionary()                # the people of each town
 
 
 def actor(q):
@@ -67,7 +68,6 @@ def reduction(f,dot):
     return order.astype("u4"),own[used]
 
 
-@lru_cache(maxsize=48)
 def loop(style, move, key):
     """Thin the first pose. All later poses take exactly those vertices, in that order."""
     folder = clay.held(hashlib.sha1((CODE+style+move+key).encode()).hexdigest()[:20])
@@ -277,7 +277,7 @@ class Crowd:
                     self.size[ids,1] = 1 if together>1 else self.size[ids,2].mean()
                     step *= self.size[ids[0],1]
                 beat = None if w.get("moves") else 0 if w.get("pose") else beat*3 if together>1 else beat*2.71+2.292*w["seed"]
-            else: frames,period,step = loop(style,move,keys.get(style,""))
+            else: frames,period,step = once(loop,style,move,keys.get(style,""))
             if rate and step: period = step/rate
             self.speed[ids] = step/period
             self.groups.append((np.array(ids),frames,period,None if beat is None else beat/6,not isinstance(who,str)))
@@ -294,6 +294,10 @@ class Crowd:
         self.straight = self.fixed if self.lanes else slice(None)
         self.batches = self.lens = None
         self.look = any(m in ("walk","run","talk") for m in moves) and n>1
+
+    def __getstate__(self):
+        """What it was last drawn with is not part of who they are."""
+        return self.__dict__ | dict(batches=None,lens=None)
 
     def places(self,t,R,T,target):
         at, heading = self.base[:,:3].copy(), self.base[:,3].copy()
@@ -480,8 +484,12 @@ class Crowd:
         return out
 
 
-@lru_cache(maxsize=12)
 def company(options,name,wind):
+    """The same people for every frame. `name` keeps two alike crowds apart, which may be seen from different distances."""
+    return once(gathered,options,name,wind)
+
+
+def gathered(options,name,wind):
     from .schema import OBJECT,validate,check_crowd
     item = json.loads(options)
     for k,v in item.items(): validate(v,OBJECT[k],"crowd."+k)
@@ -489,8 +497,14 @@ def company(options,name,wind):
     return Crowd(item,wind=wind)
 
 
-@lru_cache(maxsize=6)
 def streets(mesh,density,seed,cold,wind):
+    """The people on the pavements of a town, for as long as there is that town and until the weather turns."""
+    mine,now = outside.setdefault(mesh,{}),(cold,wind)
+    if mine.get((density,seed),(None,))[0]!=now: mine[density,seed] = now,strolling(mesh,density,seed,cold,wind)
+    return mine[density,seed][1]
+
+
+def strolling(mesh,density,seed,cold,wind):
     """Each set of four lamp posts gives one block. Stay between the trees and the shop fronts."""
     posts = next(group for k,group in mesh.street if k=="posts")
     centres = posts.records[::4,3:12:4]
