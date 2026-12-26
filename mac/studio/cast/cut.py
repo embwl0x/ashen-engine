@@ -285,7 +285,7 @@ def tailor(w,b,j,head,names):
         if not opening: p[:,-1] = p[:,0]
         return p,a,drop
 
-    def make(q,p,a,drop,closed=True,stitch=()):
+    def make(q,p,a,drop,closed=True,stitch=(),bone=None):
         # Leave slack along the grain at a joint, across it where a hem hangs free.
         mat = cloth(q)
         weft = np.linalg.norm(np.diff(p,axis=1),axis=2)
@@ -294,18 +294,18 @@ def tailor(w,b,j,head,names):
         width *= 1+slack*(.019+.13*drop**2*min(1,q.get("flare",0)/10))
         if "size" in q:
             center = p.mean(1,keepdims=True)
-            p += (center-p)*np.clip(1-q["size"]/width,0,.075)[:,:,None]
+            p += (center-p)*np.clip(1-q["size"]/np.maximum(1e-8,width),0,.075)[:,:,None]
             width = np.minimum(width,q["size"])
         step = np.linalg.norm(np.diff(p,axis=0),axis=2)
         # A free hem drops. Where it meets the shoe the same spare length piles up.
         stop = around(p[0,:,2].mean(),scale*(shoes["shoe"]+1),-5*scale) if shoes["shoe"] else 0
         extra = .022+.16*stop*drop**8+sum(.18*np.exp(-((drop-h)/.09)**2) for h in q.get("gathers",()))
-        flat = xyz(width*np.pad(weft.cumsum(1)/weft.sum(1)[:,None],((0,0),(1,0))),np.pad((step*(1+slack*extra[:-1])).cumsum(0),((1,0),(0,0))),0)[:,:,:2]
+        flat = xyz(width*np.pad(weft.cumsum(1)/np.maximum(1e-8,weft.sum(1)[:,None]),((0,0),(1,0))),np.pad((step*(1+slack*extra[:-1])).cumsum(0),((1,0),(0,0))),0)[:,:,:2]
         pin = .001+.09*(1-drop)**12+.11*stop*drop**28
         if q.get("belt"): pin += .28*around(abs(p[:,:1,2]-waist),q["belt"]*.5,-3)
         pin[-1] = .03 if "pins" in q else 1
         if q.get("pleats",0)>0:
-            flat[:,:,0] += np.floor(np.linspace(0,q["pleats"],len(a)))*width*.075/q["pleats"]
+            flat[:,:,0] += np.floor(np.linspace(0,q["pleats"],p.shape[1]))*width*.075/q["pleats"]
         if not closed:
             pin = np.broadcast_to(pin,p.shape[:2]).copy()
             pin[:,[0,-1]] += .07
@@ -313,7 +313,7 @@ def tailor(w,b,j,head,names):
             pin = np.broadcast_to(pin,p.shape[:2]).copy()
             pin[np.rint(np.linspace(.23,.79,q["buttons"])*(len(p)-1)).astype(int),:1] = 1
             pin[:,-1] = pin[:,0]
-        cut_panel(p,flat,None,q,a,pin,closed,stitch)
+        cut_panel(p,flat,bone,q,a,pin,closed,stitch)
 
     def surface(mask):
         pool = np.flatnonzero(mask)
@@ -440,8 +440,9 @@ def tailor(w,b,j,head,names):
             patch(xyz(x+r.max()*np.sin(a),ankle[1]+strap+np.array([[-1],[1]]),sole+ankle[2]*np.maximum(0,-np.cos(a))),dye,shoe,-6)
     def tube(pos,bone,q,steps=count,angle=0):
         # Height, radius, front and back of each ring in the resting pose.
-        a = np.linspace(0,2*np.pi,steps+1)[None,:]+angle
         z,r,f,h,x = np.array(pos).T[:,:,None]
+        if q.get("folds"): steps = max(6,round(2*np.pi*r.max()/pitch))
+        a = np.linspace(0,2*np.pi,steps+1)[None,:]+angle
         if gap:=q.get("gap"):
             if len(gap)!=len(pos): raise Problem("wear.gap","Give one angle from the front for each row")
             edge = np.radians(gap)[:,None]
@@ -451,21 +452,21 @@ def tailor(w,b,j,head,names):
             if q["on"]=="head":
                 p *= [m["width"],max(1,m["depth"]),1+.58*(m["forehead"]-1)]
             else: p *= [scale,scale,1]
-            if "trim" in q or "brim" in q or q["on"]=="neck":
-                if j<2:
-                    from scipy.interpolate import PchipInterpolator
-                    p = PchipInterpolator(np.arange(len(p)),p)(np.linspace(0,len(p)-1,4*len(p)-3))
-                z = p[:,:,2]
-                a = np.arctan2(p[:,:,0],.8-p[:,:,1])%(2*np.pi)
-                if brim:=q.get("brim"):
-                    u = np.linspace(-1,1,steps+1)
-                    line = xyz(8.6*u,1-11*np.sqrt(1-.89*u*u),4.3-.54*u*u)
-                    lip = line+xyz(0,-brim*(1-u**4),-1+.45*u*u)
-                    patch(attach(np.stack((line,lip,lip+[0,0,.36],line+[0,0,.36]))),q.get("color","color"),bone)
-        if q.get("on"):
-            p = attach(p)
-        fabric(p,bone,q,a)
-        if q.get("mirror"): fabric(p[:,::-1]*[-1,1,1],bone,q,a)
+            if brim:=q.get("brim"):
+                u = np.linspace(-1,1,steps+1)
+                line = xyz(8.6*u,1-11*np.sqrt(1-.89*u*u),4.3-.54*u*u)
+                lip = line+xyz(0,-brim*(1-u**4),-1+.45*u*u)
+                patch(attach(np.stack((line,lip,lip+[0,0,.36],line+[0,0,.36]))),q.get("color","color"),bone)
+        if q.get("folds") or j<2 and "trim" in q:
+            from scipy.interpolate import PchipInterpolator
+            distance = np.r_[0,np.linalg.norm(np.diff(p,axis=0),axis=2).mean(1).cumsum()]
+            distance += np.arange(len(p))*1e-6
+            p = PchipInterpolator(distance,p)(np.linspace(0,distance[-1],max(4,round(distance[-1]/pitch)+1)))
+            a = np.arctan2(p[:,:,0],.8-p[:,:,1])%(2*np.pi)
+        p = attach(p)
+        for panel in ([p,p[:,::-1]*[-1,1,1]] if q.get("mirror") else [p]):
+            if q.get("folds"): make(q,panel,a,np.linspace(1,0,len(p))[:,None],not gap,bone=bone)
+            else: fabric(panel,bone,q,a)
 
 
     skull = anchors["head"][0]
