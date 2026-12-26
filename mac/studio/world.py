@@ -30,13 +30,11 @@ TILE = 128          # the cells along a side of the terrain, whose top comes fir
 
 
 def terrain(rng):
-    from scipy.ndimage import zoom
-    # Ridged noise on a two-metre tile. Leave a valley along its centre.
+    from .land import lift, BASE
     n = TILE + 1
     x, y = np.meshgrid(*[np.linspace(-1, 1, n)] * 2)
-    noise = sum(zoom(rng.normal(size=(q, q)), n/q) * .53**i
-                for i, q in enumerate((5, 10, 20, 40, 80)))
-    z = np.maximum(0, np.abs(x + .07*np.sin(6*y)) - .14)**.75 * (.58 + .24*noise)
+    hills,bend = lift(x,y,dict(BASE,scale=1.2,relief=.7),rng)
+    z = np.maximum(0,abs(x+.08*bend)-.14)**.75*(.23+hills)
     dy, dx = np.gradient(z, 2/(n-1))
     normals = np.stack([-dx, -dy, np.ones_like(x)], axis=-1)
     normals /= np.linalg.norm(normals, axis=2, keepdims=True)

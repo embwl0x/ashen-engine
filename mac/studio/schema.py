@@ -225,7 +225,7 @@ PERSON_DEFAULTS = dict(motion="idle", tempo=1, phase=0, in_place=False, height=1
 for field, spec in PERSON["properties"].items():
     if field in PERSON_DEFAULTS or spec["type"] == "number" and field not in ("blink","left_grip","right_grip"):
         PERSON["properties"][field] = dict(spec, default=PERSON_DEFAULTS.get(field, 0))
-SHAPES = ("plant", "sphere", "ring", "box", "cylinder", "terrain", "city", "building", "car", "sparks", "person", "crowd", "mug", "carrier", "bottle", "figure", "sculpture", "model", "place", "text", "picture", *dynamics.SHAPES)
+SHAPES = ("land", "plant", "sphere", "ring", "box", "cylinder", "terrain", "city", "building", "car", "sparks", "person", "crowd", "mug", "carrier", "bottle", "figure", "sculpture", "model", "place", "text", "picture", *dynamics.SHAPES)
 MOVES = ("idle", "walk", "run", "turn", "wave", "cheer", "point", "bow", "look", "nod", "hop", "dance", "sway", "flap", "fly")
 MOVE = {"description":"Choose a move or give its name with from and to.", "anyOf":[choice(*MOVES), record({"move":choice(*MOVES), "from":number(0,60), "to":number(0,60), "by":{**number(-1080,1080),"description":"For turn: degrees, counterclockwise from above."}}, "move")]}
 WAY = array(number(-1,1),3,3)
@@ -426,7 +426,13 @@ COVER = {**record({"on":{"type":"string"},"count":number(1,2147483647,"integer")
                    "lean":UNIT,"clumps":UNIT,"near":DISTANCE,"away":DISTANCE},"on"),
          "description":"Scatter copies on a named surface. Try count sites, slope in degrees, height in world metres. Lean 1 follows the slope. Plants mix eight forms. High on a mountain trees thin out."}
 MOTORS = ("car","taxi","van","bus")
-OBJECT = {**TRANSFORM, **PLANT, "ground":GROUND, "cover":COVER, "material": {"type": "string", "pattern": ID},
+PAIR = array({"type":"number"},2,2)
+FORM = record(dict(at=PAIR,path=series(PAIR,2),profile=series(PAIR,2),mix={"type":"boolean"},radius=POSITIVE,height={"type":"number"},bend={"type":"number"}))
+LAND = either("Try alps or a row. Describe land alps for the fields in metres.",WORD,record(dict(like=WORD,
+    **dict.fromkeys("reach scale relief angle rough rain ice frost wind trees snow sea step spacing detail rise rivers".split(),{"type":"number"}),
+    rock=HEX,grass=HEX,wood=HEX,forest=either("A plant or false",WORD,GROW,{"type":"boolean","enum":[False]}),
+    forms=series(FORM),underfoot=series(PLANT["kind"]),center=PAIR,picture=series(series(UNIT,2),2))))
+OBJECT = {"land":LAND,**TRANSFORM, **PLANT, "ground":GROUND, "cover":COVER, "material": {"type": "string", "pattern": ID},
           "copies": {"anyOf":[COPIES, array(COPIES,1,3)], "description":"Say a thing once and how it repeats: {\"count\": 7, \"step\": [0, 3.4, 0]} is a row, {\"count\": 12, \"around\": [0, 0, 0]} a ring, {\"count\": 40, \"along\": [[6, 0, 0], [6, 9, 0]]} a path. The first copy, 0, stands as written. A list repeats again what the one before made: a row of rows is a grid. Hundreds cost little."},
           "except": {**mapping({"anyOf":[{"type":"object"},{"type":"boolean","enum":[False]}],"description":"Fields for this copy, or false to leave it out"},128,r"^\d+(\.\d+)*$"), "description":"Override position, heading, do, cast or toward for one crowd member. For copies give object fields, by number from 0: {\"3\": {\"material\": \"red\"}, \"5\": false}. false leaves a copy out. In a list of copies the number is 2.0, the last way last. Write a copy as if it were the first one. Tracks move one copy as objects.NAME.3.position."},
           "objects": {**mapping({},128,minimum=1), "description":"A group: named objects that belong together, instead of shape and material. The position, rotation, scale and copies of the group hold for all of them. A part is called GROUP.PART, and GROUP.3.PART in one copy."},
@@ -455,7 +461,7 @@ OBJECT = {**TRANSFORM, **PLANT, "ground":GROUND, "cover":COVER, "material": {"ty
                     "description":"Land the pieces from the ground up. Give the last second, {from, to, beat} in seconds and beats per minute, or {cues: [0.5, 1, 1.5]} for exact landing times."},
           "person": PERSON, **dynamics.FIELDS(array,number,record,ID)}
 SCATTERED = ("crowd","sparks","city","reeds","dust","smoke","spray")
-USED_BY = {**dict.fromkeys(ATTACH, ("building",)),**dict.fromkeys(PLANT, ("plant",)), "tube": ("ring",), "count": SCATTERED, "seed": ("plant","terrain","person","building",*SCATTERED),
+USED_BY = {"land":("land",),**dict.fromkeys(ATTACH, ("building",)),**dict.fromkeys(PLANT, ("plant",)), "tube": ("ring",), "count": SCATTERED, "seed": ("land","plant","terrain","person","building",*SCATTERED),
            "person": ("person",), "sculpture": ("sculpture",), "figure": ("figure",), "lit": ("figure",),
            "model": ("model",), "clip": ("model",), "shapes": ("model",), "pose": ("figure","sculpture","model"),
            "do": ("figure","sculpture","crowd"), "life": ("figure","sculpture","place"), "depth": ("text","picture","building"),
@@ -464,7 +470,7 @@ USED_BY = {**dict.fromkeys(ATTACH, ("building",)),**dict.fromkeys(PLANT, ("plant
            "size": ("text","city"), "glow": ("picture","plant"), "height": ("picture","plant","city","building"), "width": ("picture","building","crowd"),
            **{k:("crowd",) for k in CROWD}, "color": ("building","car","plant"), "kind": ("car","plant"), "style": ("building",),
            "drop": dynamics.RIGID, "splashes": ("pool","spray")}
-thing = {**record(OBJECT), "oneOf": [{"required":["objects"]}, {"required":["shape"],"anyOf":[{"required":["material"]},{"properties":{"shape":choice("building","car","crowd","plant")}}]}]}
+thing = {**record(OBJECT), "oneOf": [{"required":["objects"]}, {"required":["shape"],"anyOf":[{"required":["material"]},{"properties":{"shape":choice("building","car","crowd","plant","land")}}]}]}
 WORLDS = {
     "clear evening":dict(hour=17.8,wind=[1,.3]),
     "after rain":dict(hour=18.2,since=.35,clouds=.46,wind=[1.4,.3]),
@@ -635,7 +641,7 @@ def check(data, where=None, apart=()):
             check_crowd(item,path)
         elif "count" in item:
             validate(item["count"],number(1,4000,"integer"),path+".count")
-        if "material" not in item and item["shape"] not in ("crowd","plant"):
+        if "material" not in item and item["shape"] not in ("crowd","plant","land"):
             if item["shape"] not in ("building","car"):
                 raise Problem(path+".material","Missing required field")
             data["objects"][name] = item = dict(item,material=next(iter(data["materials"])))

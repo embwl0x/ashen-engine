@@ -40,6 +40,7 @@ EXAMPLES = {
     "city": 'town = s.city(seed=8, wet=True, blocks={"1,1":"park"})',
     "building": 's.building(height=120, style="glass", seed=3)',
     "car": 's.car(color="#be1b15")',
+    "land": 's.land("alps")',
     "plant": 's.plant("oak")',
     "season": 's.season("autumn")',
     "world": 's.world("after rain")',
@@ -249,6 +250,15 @@ def recipe(name):
     scene = dict(version="1", duration=2, light=dict(time=15), camera=dict(eye=eye, target=target, fov=38),
                  materials=dict(finish=material), objects=dict(subject=item))
     line, extra = out["example"], ""
+    if kind == "land":
+        from .land import LANDS
+        out["rows"] = list(LANDS)
+        out["fields"].update(material=None,land="alps")
+        eye,target = (0,-90,3),(0,2600,700)
+        scene["camera"].update(eye=eye,target=target)
+        scene["light"].update(time=10)
+        item.pop("material")
+        item.update(land="alps")
     if kind == "plant":
         item.pop("material")
         item.update(kind="oak")
@@ -531,7 +541,7 @@ def ask(question, most=4):
 
 LIKE = {"ground":"floor", "plane":"floor", "cube":"box", "ball":"sphere", "torus":"ring", "disc":"cylinder",
         "waves":"water", "wave":"water", "ocean":"water", "lake":"water", "sea":"water", "grass":"reeds",
-        "mountains":"terrain", "land":"terrain", "sky":"light", "sun":"light", "fog":"light", "wind":"light",
+        "mountains":"land", "sky":"light", "sun":"light", "fog":"light", "wind":"light",
         "spotlight":"lamp", "point_light":"lamp", "human":"person", "character":"person", "walk":"person",
         "run":"person", "image":"picture", "logo":"picture", "label":"text", "caption":"title", "particles":"swarm"}
 

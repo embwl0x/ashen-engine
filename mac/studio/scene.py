@@ -398,7 +398,11 @@ class Shot:
         cache, cost = {}, {}
         for key, item in data["objects"].items():
             before = self.triangles
-            if item["shape"] == "plant":
+            if item["shape"] == "land":
+                from .land import land
+                mesh = self.meshes[key] = land(item.get("land","alps"),seed=item.get("seed",0),eye=data["camera"]["eye"],fov=data["camera"].get("fov",45))
+                self.triangles += triangle_count(mesh)
+            elif item["shape"] == "plant":
                 from .grow import plant
                 mesh = self.meshes[key] = plant(**{k:item[k] for k in (*PLANT,"height","seed") if k in item and k!="age"})
                 self.triangles += triangle_count(mesh)
@@ -556,7 +560,7 @@ class Shot:
         self.covers = [([k for k in self.meshes if k==key or k.startswith(key+".")],v["cover"])
                        for group in ("objects","groups") for key,v in data.get(group,{}).items() if "cover" in v]
         self.covers += [([],dict(on=k,ground=v["ground"])) for k,v in data["objects"].items() if "ground" in v]
-        moving = moving or "world" in data or self.covers or any(v["shape"]=="plant" for v in data["objects"].values())
+        moving = moving or "world" in data or self.covers or any(v["shape"] in ("plant","land") for v in data["objects"].values())
         self.static = (not self.crowds and not self.cities and not self.actions and not self.drops and not moving and all(item["shape"] not in ("person","figure","sparks",*dynamics.SHAPES[1:]) and not str(item.get("picture","")).lower().endswith(MOVIES)
                        for item in data["objects"].values()) and not any(
                        key.startswith(("world.","objects.","groups.","materials.","light.direction","lamps.")) for key in data.get("tracks",{})))
@@ -642,7 +646,7 @@ class Shot:
             scene._static_token = frozen._static_token
         else:
             self.stand(scene, p, time, wind, camera=camera)
-            if self.covers or any("made" in m for m in p["materials"].values()):
+            if self.covers or any(getattr(o.material,"made",None) for o in scene.objects):
                 from .grow import cover
                 cover(scene,self.meshes,self.covers,self.sites,camera["eye"],camera.get("fov",45),getattr(self,"piece_detail",None))
         if self.actions:
@@ -740,6 +744,9 @@ class Shot:
                 mesh = growing(mesh,item.get("age",1))
                 look = materials.get(item.get("material"),Surface("#ffffff"))
                 if "glow" in item: look = replace(look,emission=item["glow"])
+            elif item["shape"]=="land":
+                look = materials.get(item.get("material"))
+                if not look or not look.matter: look = Surface(made="rock",roughness=.7)
             else:
                 look = materials[item["material"]]
             if item["shape"] == "place":
@@ -792,6 +799,10 @@ class Shot:
                 dynamics.wet_shoes(instance,p,lambda k: ways.frames(self.data,k,p),key)
         if only is not None:                                              # one part of it knows where all the joints are
             return ways.put(scene.objects[0],*ways.frames(self.data,only,p))
+        for o in list(scene.objects):
+            if getattr(o.mesh,"sea",None) is not None:
+                z = scene.reflection_z = o.position[2]+o.transform[2,2]*o.mesh.sea
+                scene.add(geometry(dict(shape="box")),Surface("#072439",reflection=1),(*o.position[:2],z-.05),scale=(*np.linalg.norm(o.transform[:2,:2],axis=0)*o.mesh.reach*2,.05),casts_shadow=False).owner = o.owner
         for key, lamp in p.get("lamps",{}).items():
             if lamp.get("show"):
                 mesh, look, at, turn = bulb(**lamp)

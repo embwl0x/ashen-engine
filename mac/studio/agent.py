@@ -646,7 +646,8 @@ def answer(text, *, backend=None):
         if word in SHAPES: return {"note":missing(word), **recipe(word)}
         raise Problem("name",missing(word))
     from .grow import KINDS, GROUNDS, SEASONS
-    for field,rows in (("plant",KINDS),("ground",GROUNDS),("season",SEASONS)):
+    from .land import LANDS
+    for field,rows in (("land",LANDS),("plant",KINDS),("ground",GROUNDS),("season",SEASONS)):
         word = text.removeprefix(field+" ").removeprefix(field+".").replace("_"," ")
         if word in rows:
             return {"row":rows[word],"python":f"s.{field}({rows[word]!r})"}
