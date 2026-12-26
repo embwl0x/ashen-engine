@@ -573,27 +573,42 @@ inline float4 coreCast(const device CoreObject &o, uint i, constant CoreView &vi
     return p;
 }
 
-vertex float4 coreCaster(uint i [[vertex_id]], uint id [[instance_id]],
-                         const device CoreObject *objects [[buffer(0)]],
-                         constant CoreView &view [[buffer(1)]], constant uint &level [[buffer(5)]]) {
-    return coreCast(objects[id],i,view,level);
+// How the depth of a caster's own triangle runs, a texel across and a texel down. It is read off that triangle and
+// never off the pixels beside it: in a block of four that two triangles share, a derivative of depth came out
+// otherwise on a renderer's first picture than on every later one.
+typedef interpolant<float, interpolation::no_perspective> CoreDepth;
+inline float2 coreSlant(CoreDepth depth) {
+    const float2 there = float2(depth.interpolate_at_offset(float2(.9375f,0.f)),
+                                depth.interpolate_at_offset(float2(0.f,.9375f)));
+    return clamp((there-depth.interpolate_at_offset(float2(0.f)))/.9375f,float2(-1),float2(1));
+}
+
+struct CoreSlant { float4 position [[position]]; float depth [[center_no_perspective]]; };
+vertex CoreSlant coreCaster(uint i [[vertex_id]], uint id [[instance_id]],
+                            const device CoreObject *objects [[buffer(0)]],
+                            constant CoreView &view [[buffer(1)]], constant uint &level [[buffer(5)]]) {
+    const float4 p = coreCast(objects[id],i,view,level);
+    return {p,p.z};
 }
 
 #if ASHEN_GROW
-struct Branch { float4 position [[position]]; float3 finish; };
+struct Branch { float4 position [[position]]; float3 finish; float depth [[center_no_perspective]]; };
+struct Branched { float3 finish; CoreDepth depth; };
 vertex Branch branchCaster(uint i [[vertex_id]], uint id [[instance_id]],
                            const device CoreObject *objects [[buffer(0)]],
                            constant CoreView &view [[buffer(1)]], constant uint &level [[buffer(5)]]) {
-    return {coreCast(objects[id],i,view,level),coreFinish(objects[id],i)};
+    const float4 p = coreCast(objects[id],i,view,level);
+    return {p,coreFinish(objects[id],i),p.z};
 }
-fragment float2 branchSlope(Branch b [[stage_in]]) {
+fragment float2 branchSlope(Branched b [[stage_in]]) {
     if (b.finish.z < .19f && cutLeaf(b.finish,fwidth(b.finish.xy)) <= 0.f) discard_fragment();
-    return clamp(float2(dfdx(b.position.z),dfdy(b.position.z)),float2(-1),float2(1));
+    return coreSlant(b.depth);
 }
 #endif
 
-fragment float2 coreSlope(float4 p [[position]]) {
-    return clamp(float2(dfdx(p.z), dfdy(p.z)), float2(-1), float2(1));
+struct CoreSlanted { CoreDepth depth; };
+fragment float2 coreSlope(CoreSlanted p [[stage_in]]) {
+    return coreSlant(p.depth);
 }
 
 // The share of everything around that a surface mirrors, over the whole lobe.
@@ -928,21 +943,23 @@ inline float3 coreGloss(float3 n, float3 v, float3 l, float wide, float3 face) {
 }
 
 #if ASHEN_PAINT && ASHEN_VEIL
-struct CoreCast { float4 position [[position]]; float2 wrap; float4 ink; uint own [[flat]]; };
+struct CoreCast { float4 position [[position]]; float2 wrap; float4 ink; uint own [[flat]]; float depth [[center_no_perspective]]; };
+struct CoreCaught { float4 position [[position]]; float2 wrap; float4 ink; uint own [[flat]]; CoreDepth depth; };
 
 // Leaves and lace throw shadows with holes in them, and gauze a thin one.
 vertex CoreCast coreVeilCaster(uint i [[vertex_id]], uint id [[instance_id]],
                                const device CoreObject *objects [[buffer(0)]], constant CoreView &view [[buffer(1)]],
                                constant uint &level [[buffer(5)]]) {
-    return {coreCast(objects[id],i,view,level),float3(objects[id].wrap[i]).xy,coreInk(objects[id],i),id};
+    const float4 p = coreCast(objects[id],i,view,level);
+    return {p,float3(objects[id].wrap[i]).xy,coreInk(objects[id],i),id,p.z};
 }
 
-fragment float2 coreVeilSlope(CoreCast in [[stage_in]], const device CoreObject *objects [[buffer(4)]]) {
+fragment float2 coreVeilSlope(CoreCaught in [[stage_in]], const device CoreObject *objects [[buffer(4)]]) {
     const device CorePaint &q = *objects[in.own].paint;
     float solid = coreLook(q,in.wrap,in.ink,bias(0.f)).opacity;
     uint2 cell = uint2(in.position.xy) & 3u;
     const float order[16] = {0,8,2,10,12,4,14,6,3,11,1,9,15,7,13,5};
-    float2 slope = clamp(float2(dfdx(in.position.z),dfdy(in.position.z)),float2(-1),float2(1));
+    const float2 slope = coreSlant(in.depth); // before anything is thrown away
     if (solid < (q.light.w > 1.5f ? (order[4*cell.y+cell.x]+.5f)/16.f : q.way.y)) discard_fragment();
     return slope;
 }
