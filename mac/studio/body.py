@@ -648,6 +648,10 @@ class Body(SimpleNamespace):
         """For do give a goal name, a row or rows with at in seconds. Ground takes x,y and returns height in metres.
         Give hold_l or hold_r a signed distance on rows of XYZ points, or a center with half sizes and radius.
         Without do, u is one turn of a walk or a quiet breath. Add local XYZ degrees by bone. Grip takes five curls from thumb to little finger, or l and r rows. For aim give l or r four directions along the upper arm, forearm, fingers and toward the index finger."""
+        return self.flesh(*self.stand(u,walk=walk,turn=turn,grip=grip,aim=aim,do=do,ground=ground))
+
+    def stand(self,u=0,*,walk=False,turn=None,grip="relaxed",aim=None,do=None,ground=None):
+        """The bones alone, as flesh() takes them. They cost little, so a prop can follow a hand before the body is made."""
         if isinstance(do,list): do = [intention(r) for r in do]
         elif do is not None:
             do = intention(do)
@@ -664,6 +668,11 @@ class Body(SimpleNamespace):
                     obj = {k:a*np.asarray(left[key].get(k,0))+b*np.asarray(right[key].get(k,0)) for k in left[key].keys()|right[key].keys()}
                     left[key] = right[key] = obj
         M,T = skeleton(self,u,walk,turn or {},grip,aim or {},rows,ground,do)
+        told = [(w,{k:v for k,v in r.items() if k.startswith(("reach","hand","hold")) or k in ("lap","touch","grasp","seat")}) for w,r in rows]
+        return M,T,told,bool(do),bool(ground),4*np.pi*u if walk else None
+
+    def flesh(self,M,T,rows,do=True,ground=True,swing=None):
+        """The body round bones that stand already."""
         p = skin(self,M,T)
         if do:
             clear(self,p,rows)
@@ -672,7 +681,7 @@ class Body(SimpleNamespace):
                 h = row["seat"][2]
                 contact = self.sitting
                 p[contact,2] += np.maximum(0,h-p[contact,2])*weight
-        if walk: p[:,2] += self.soft*np.sin(4*np.pi*u-.9)
+        if swing is not None: p[:,2] += self.soft*np.sin(swing-.9)
         j = dict(zip(self.joints,(M@np.array(list(self.joints.values()))[:,:,None])[:,:,0]+T))
         floor = p[self.feet,2].min() if not do and not ground and self.feet.any() else 0
         p[:,2] -= floor
