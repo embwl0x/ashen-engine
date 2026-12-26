@@ -1000,7 +1000,7 @@ RIGS = dict(
         **pair("fluke",[[.001,3.213,1.65,.09,.5],[.618,3.38,1.67,.07,.44],[1.481,3.997,1.81,.015,.04]],swing=[18,0,0],lag=.26))))
 
 
-PADS = dict(sole=dict(toes=1,length=2,width=1.12),toes=dict(toes=4,length=1.75,width=1.25,nail=.28,pad=.6),
+PADS = dict(sole=dict(toes=1,length=2,width=1.12),toes=dict(toes=4,length=1.55,width=1.2,nail=.25,pad=.74),
             hoof=dict(toes=1,length=.7,width=1.6,wall=1.2,color="#332b27"),claw=dict(toes=3,length=5,width=3.4,thick=.5,nail=1.6))
 PACES = dict(walk=dict(duty=.63,stride=1.14,offset=.23,bounce=.026),
              trot=dict(duty=.48,stride=1.62,offset=.5,bounce=.057),
@@ -1382,7 +1382,7 @@ def hide(text,color,detail,px):
                 d = length*(1-.23*abs(x))
                 tip = end+[x*span,-d,-.4*z]
                 f.tube([end+[0,.45*z,0],end+[x*span*.57,-.49*d,-.16*z],tip,tip+[0,-.41*z,0]],
-                       np.array([[span*.54,z*.9],[1.17*span/toes,z*.84],[span/toes,.56*z],[.001,.001]])*[[1,1],*[[foot.get("thick",1)]*2]*3],dye,kind if made else LEATHER,12)
+                       np.array([[span*.54,z*.9],[1.35*span/toes,z*.84],[1.18*span/toes,.6*z],[.001,.001]])*[[1,1],*[[foot.get("thick",1)]*2]*3],dye,kind if made else LEATHER,12)
                 if made and not q: f.parts[-1][2][:,3:5] *= 1000
                 links.append(np.full(len(f.parts[-1][0]),first+n-1))
                 # Toes wear a short coat of their own, lying forward.
