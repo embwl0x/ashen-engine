@@ -7,6 +7,7 @@ from __future__ import annotations
 from copy import copy
 
 import numpy as np
+from scipy.interpolate import PchipInterpolator
 from scipy.ndimage import distance_transform_edt, gaussian_filter, map_coordinates
 from scipy.optimize import least_squares
 
@@ -27,6 +28,12 @@ class Leg:
         self.name, self.z = limb.name, LEVELS[LEVELS < top+4]; n = len(self.z); J, z = limb.joints, self.z; way = J[3]-J[2]; self.turn = self.out = .14*np.sign(J[2][0]); self.toe = np.sign(way[1]) or -1.
         self.c = np.stack([np.interp(-z, -J[:3, 2], J[:3, i]) for i in (0, 1)], 1); self.a = np.interp(-z, -J[:3, 2], limb.radii[:3]); self.b = self.a.copy(); low = 1-smooth(3, 12, z); self.c[:, 1] += 5.5*self.toe*low; self.b += 7*low; self.a = np.maximum(self.a, 4.)
 
+    def stands(self, z):
+        """The height of a slice in the world. The soles are lifted to where they stand, the hips are where the pictures have them, and in between it goes over."""
+        return z+self.up*(1-smooth(self.high-25, self.high, z))
+
+    def own(self, z): e = np.linspace(-9, self.high+30, 1200); return np.interp(z, self.stands(e), e)
+
     def numbers(self): return np.r_[self.c.ravel(), self.a, self.b, 10*self.turn]
 
     def told(self, x): n = len(self.z); self.c, self.a, self.b, self.turn = x[:2*n].reshape(n, 2), np.maximum(x[2*n:3*n], .8), np.maximum(x[3*n:4*n], .8), x[4*n]/10; return self
@@ -37,7 +44,7 @@ class Leg:
 
     def outside(self, p):
         """How far places lie outside it, on one height."""
-        s, c = np.sin(self.turn), np.cos(self.turn); at = lambda v: np.interp(p[:, 2], self.z, v); x, y = p[:, 0]-at(self.c[:, 0]), p[:, 1]-at(self.c[:, 1]); X, Y, a, b = np.abs(x*c+y*s), np.abs(-x*s+y*c), at(self.a), at(self.b); e = corners(p[:, 2]); r = ((X/a)**e+(Y/b)**e)**(1/e); g = np.hypot((X/a)**(e-1)/a, (Y/b)**(e-1)/b)/np.maximum(r, 1e-6)**(e-1); return (r-1)/np.maximum(g, 1e-3)
+        s, c = np.sin(self.turn), np.cos(self.turn); at = lambda v: PchipInterpolator(self.z, v)(np.clip(p[:, 2], self.z[0], self.z[-1])); x, y = p[:, 0]-at(self.c[:, 0]), p[:, 1]-at(self.c[:, 1]); X, Y, a, b = np.abs(x*c+y*s), np.abs(-x*s+y*c), at(self.a), at(self.b); e = corners(p[:, 2]); r = ((X/a)**e+(Y/b)**e)**(1/e); g = np.hypot((X/a)**(e-1)/a, (Y/b)**(e-1)/b)/np.maximum(r, 1e-6)**(e-1); return (r-1)/np.maximum(g, 1e-3)
 
 
 def found(limbs, pictures, views, top, hem=None, tell=lambda *a: None, through=False):
@@ -122,7 +129,7 @@ def found(limbs, pictures, views, top, hem=None, tell=lambda *a: None, through=F
     x = start.copy(); least = np.full(len(x), -np.inf)
     for i in range(2): least[i*(N+M)+2*n:i*(N+M)+4*n] = .5*np.tile(own[i], 2)
     x = np.maximum(x, least+.01); res = least_squares(off, x, jac=slope, bounds=(least, np.inf), method="trf", loss="soft_l1", f_scale=.6, max_nfev=35, x_scale="jac")
-    for i, l in enumerate(legs): l.fork = fork; l.up = -float(np.mean([res.x[j*(N+M)+N:(j+1)*(N+M)].reshape(-1, 2)[:, 1].mean() for j in (0, 1)]))
+    for i, l in enumerate(legs): l.fork = fork; l.high = top; l.up = -float(np.mean([res.x[j*(N+M)+N:(j+1)*(N+M)].reshape(-1, 2)[:, 1].mean() for j in (0, 1)]))
     e0, e1 = np.abs(off(x)).mean(), np.abs(off(res.x)).mean(); 
     for i, l in enumerate(legs):
         l.told(res.x[i*(N+M):]); t = res.x[i*(N+M)+N:(i+1)*(N+M)].reshape(-1, 2); by = np.linalg.lstsq(across, t[:, 0], rcond=None)[0]; l.c = l.c+by; t[:, 0] -= across @ by; t[:, 1] += l.up; low = l.z < 4; j = np.argmax(np.where(low, l.a*l.b, 0))
@@ -166,10 +173,11 @@ def follow(q, v, mid, across, hem, top, arms=(), reach_=10):
 def solid(legs, top, h=.2):
     """Both legs as a fine box of cells."""
     from . import around as A
-    reach = np.array([[l.c[:, i]-np.maximum(l.a, l.b), l.c[:, i]+np.maximum(l.a, l.b)] for l in legs for i in (0, 1)]).reshape(2, 2, 2, -1); lo, hi = reach[:, :, 0].min((0, 2))-1.5, reach[:, :, 1].max((0, 2))+1.5; up = legs[0].up; grid = A.Grid((*lo, up-1.2), (*hi, top+1), h); at = grid.at-[0, 0, up]; d = np.min([l.outside(at) for l in legs], 0)
-    if legs[0].fork and legs[0].z[-1] > legs[0].fork+6:      # over where they meet they are one body, with no groove down its middle
-        a, b = legs; i = np.flatnonzero(at[:, 2] > a.fork); shut = 9*(1-smooth(a.fork-2, a.fork+7, at[i, 2]))**1.5
-        for t in (.15, .3, .5, .7, .85): mid = copy(a); mid.c, mid.a, mid.b, mid.turn = (getattr(a, k)*(1-t)+getattr(b, k)*t for k in ("c", "a", "b", "turn")); d[i] = np.minimum(d[i], mid.outside(at[i])+shut)
+    reach = np.array([[l.c[:, i]-np.maximum(l.a, l.b), l.c[:, i]+np.maximum(l.a, l.b)] for l in legs for i in (0, 1)]).reshape(2, 2, 2, -1); lo, hi = reach[:, :, 0].min((0, 2))-1.5, reach[:, :, 1].max((0, 2))+1.5; up = legs[0].up; grid = A.Grid((*lo, up-1.2), (*hi, top+1), h); at = np.c_[grid.at[:, :2], legs[0].own(grid.at[:, 2])]; one, two = (l.outside(at) for l in legs); d = np.minimum(one, two)
+    if legs[0].fork and legs[0].z[-1] > legs[0].fork+6:      # over where they meet they grow into one body: two round halves with a furrow that closes little by little
+        i = np.flatnonzero(at[:, 2] > legs[0].fork-1.5); span = d[i].copy()
+        for t in np.arange(1, 12)/12: mid = copy(legs[0]); mid.c, mid.a, mid.b, mid.turn = (getattr(legs[0], n)*(1-t)+getattr(legs[1], n)*t for n in ("c", "a", "b", "turn")); span = np.minimum(span, mid.outside(at[i]))
+        u = np.clip((at[i, 2]-legs[0].fork+1.5)/8.5, 0, 1); d[i] = span+(d[i]-span)*(1-u)**3*(1+3*u)
     full = (d < 0).reshape(grid.n); low = grid.at[:, 2].reshape(grid.n)[0, 0] < up+18; shoe = np.pad(full[:, :, low], ((1, 1), (1, 1), (0, 0))); ball = 2.2/h
     core = distance_transform_edt(np.concatenate([np.repeat(shoe[:, :, :1], int(ball)+2, 2), shoe], 2)) > ball; full[:, :, low] &= (distance_transform_edt(~core) <= ball+.5)[1:-1, 1:-1, int(ball)+2:] | (at[:, 2].reshape(grid.n)[:, :, low] > 12)      # slices leave a toe with a flat top, and a toe is round
-    full &= (grid.at[:, 2] > up).reshape(grid.n); F = (distance_transform_edt(~full)-distance_transform_edt(full)).astype("f4")*h; return grid, gaussian_filter(F, .3/h)
+    full &= (grid.at[:, 2] > up).reshape(grid.n); F = (distance_transform_edt(~full)-distance_transform_edt(full)).astype("f4")*h; w = smooth(up+18, up+22, grid.at[:, 2]).reshape(grid.n); F = (F+w*(np.clip(d, -9, 9).reshape(grid.n)-F)).astype("f4"); return grid, gaussian_filter(F, .3/h)

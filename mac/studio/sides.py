@@ -133,7 +133,7 @@ def load(here, reading, tell=lambda *a: None):
     overlay.written(here, code, some, found); list(POOL.map(lambda i: put(here/f"coat-{i:02d}.png", Image.fromarray(coats[i]), compress_level=1), range(len(coats)))); limbs = [dict(name=l.name, on=l.on, joints=l.joints.tolist(), radii=l.radii.tolist()) for l in out["limbs"]]
     seen = [dict(name=n, side=out["differ"][n].pop("side"), close=bool(some[n].close), differ=out["differ"][n], **({"above": True} if some[n].tip or some[n].over else {})) for n in order]
     chin = float(out["face"][:, 2].min()) if len(out["face"]) else np.nan
-    with whole(file) as new: np.savez(new, key=code, chin=chin, limbs=json.dumps(limbs), pictures=json.dumps(seen), bind=figure.bind, **{k: out[k] for k in ("p", "n", "f", "colour", "seen", "start", "even", "rings", "skin", "piece")})
+    with whole(file) as new: np.savez(new, key=code, chin=chin, limbs=json.dumps(limbs), pictures=json.dumps(seen), bind=figure.bind, **({f"cloth.{k}": v for k, v in figure.drape.d.items()} if figure.drape else {}), **{k: out[k] for k in ("p", "n", "f", "colour", "seen", "start", "even", "rings", "skin", "piece")})
     figure.pictures = seen; figure.chin = chin if chin == chin else None
     return figure
 
@@ -172,7 +172,7 @@ def fitted(here, name, figure, say):
 
 def kept(here, z, reading):
     out = {k: z[k] for k in ("p", "n", "f", "colour", "seen", "start", "even", "rings", "piece")}; out["skin"] = int(z["skin"]); out["limbs"] = [Limb(q["name"], dict(on=q["on"]), np.array(q["joints"]), np.array(q["radii"])) for q in json.loads(str(z["limbs"]))]
-    figure = Around(dict(out=out, coats=list(POOL.map(lambda p: np.asarray(Image.open(p)), sorted(here.glob("coat-*.png")))), bind=z["bind"], bare=any(re.search(r"bare|no.?arms", q["name"], re.I) for q in json.loads(str(z["pictures"])))), reading.get("height", 1.7)); figure.pictures = json.loads(str(z["pictures"])); chin = float(z["chin"]) if "chin" in z else np.nan; figure.chin = chin if chin == chin else None; return figure
+    figure = Around(dict(out=out, coats=list(POOL.map(lambda p: np.asarray(Image.open(p)), sorted(here.glob("coat-*.png")))), bind=z["bind"], cloth={k[6:]: z[k] for k in z.files if k.startswith("cloth.")} if hasattr(z, "files") else None, bare=any(re.search(r"bare|no.?arms", q["name"], re.I) for q in json.loads(str(z["pictures"])))), reading.get("height", 1.7)); figure.pictures = json.loads(str(z["pictures"])); chin = float(z["chin"]) if "chin" in z else np.nan; figure.chin = chin if chin == chin else None; return figure
 
 
 def gaps(pictures, close):

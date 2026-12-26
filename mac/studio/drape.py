@@ -1,0 +1,141 @@
+"""What hangs round the legs of a figure, a coat or a skirt, as cloth.
+
+The piece itself says what it is: knots are spread over it along its own surface, so a slit stays a slit, and each is tied to the
+ones beside it. Its top edge is held by the hips. Legs push it and never carry it. One run of the cloth serves every moment of a
+scene, and each knot moves the points round it as a bone does."""
+from __future__ import annotations
+
+import json
+
+import numpy as np
+from scipy.sparse import csr_matrix
+from scipy.sparse.csgraph import connected_components, dijkstra
+from scipy.spatial import cKDTree
+from scipy.spatial.transform import Rotation
+
+from .cloth import Cloth, between
+
+KNOTS, RATE, BEFORE = 200, 60, 150               # knots at most, looks a second, and how many of them it gets to settle before a scene
+HEAVY = 2.5                                       # kilograms a square metre, a coat that is lined
+SOFT, CALM = .05, 5.                             # how gently it is drawn to the way it hung in the pictures, and how soon a swing dies down
+
+
+def smooth(a, b, x): t = np.clip((x-a)/(b-a), 0, 1); return t*t*(3-2*t)
+
+
+def made(p, n, f, mine, weights, legs, start, height, most=KNOTS):
+    """The knots, ties and legs of what hangs. `mine` are its points, `weights` tells which bones hold a place on the hips, `legs` are the limbs under it with the points of each."""
+    at = np.flatnonzero(mine); q, m = p[at], n[at]; name = np.full(len(p), -1); name[at] = np.arange(len(at)); tri = name[f[mine[f].all(1)]]
+    axis = np.mean([l.joints[0][:2] for l, _ in legs], 0); outer = ((q[:, :2]-axis)*m[:, :2]).sum(1) > 0; edge = np.unique(np.sort(np.concatenate((tri[:, :2], tri[:, 1:], tri[:, ::2])), 1), axis=0)
+    e = edge[outer[edge].all(1)]; long = np.linalg.norm(q[e[:, 0]]-q[e[:, 1]], axis=1); web = csr_matrix((np.r_[long, long], (np.r_[e[:, 0], e[:, 1]], np.r_[e[:, 1], e[:, 0]])), (len(q),)*2)
+    part = connected_components(web, False)[1]; one = np.flatnonzero(part == np.bincount(part[outer]).argmax()); web = web[one][:, one]; s = q[one]
+    if len(s) < 500: return None
+    top = s[:, 2] > s[:, 2].max()-.008*height; t = tri[outer[tri].all(1)]; name = np.full(len(q), -1); name[one] = np.arange(len(one)); t = name[t]; t = t[(t >= 0).all(1)]; area = .5*np.linalg.norm(np.cross(s[t[:, 1]]-s[t[:, 0]], s[t[:, 2]]-s[t[:, 0]]), axis=1).sum(); gap = np.sqrt(area/most/.75)
+    # first along the edge that is held, then always the place that is furthest from all others
+    knots, far = [], np.full(len(s), np.inf)
+    for some in (np.flatnonzero(top), np.arange(len(s))):
+        while len(knots) < most:
+            i = some[np.argmax(np.where(np.isfinite(far[some]), far[some], 1e3))] if knots else some[0]
+            if far[i] < (gap if some is not None and len(some) < len(s) else .7*gap): break
+            knots.append(i); far = np.minimum(far, dijkstra(web, False, i, limit=np.inf if len(knots) < 2 else float(np.nanmax(np.where(np.isfinite(far), far, 0)))+1e-6))
+    k = np.array(knots); D = dijkstra(web, False, k, limit=4*gap); near = np.sort(np.where(np.eye(len(k), dtype=bool), 9, D[:, k]), 1)[:, :6]; gap = float(np.median(near[:, :4])); own = D.argmin(0); own[~np.isfinite(D.min(0))] = -1
+    corner = own[t]; corner = corner[(corner >= 0).all(1) & (corner[:, 0] != corner[:, 1]) & (corner[:, 1] != corner[:, 2]) & (corner[:, 0] != corner[:, 2])]; face = corner[np.unique(np.sort(corner, 1), axis=0, return_index=True)[1]]
+    beside = np.unique(np.sort(np.concatenate((face[:, :2], face[:, 1:], face[:, ::2])), 1), axis=0); hop = csr_matrix((np.ones(2*len(beside)), (beside.ravel("F"), beside[:, ::-1].ravel("F"))), (len(k),)*2); two = ((hop @ hop) > 0).toarray() & ~(hop.toarray() > 0) & ~np.eye(len(k), dtype=bool); a, b = np.nonzero(np.triu(two)); straight = np.linalg.norm(s[k[a]]-s[k[b]], axis=1) > 1.45*gap; a, b = a[straight], b[straight]
+    link = np.concatenate((beside, np.c_[a, b])); give = np.r_[np.full(len(beside), 2e-7), np.full(len(a), 6e-6)]; mix = np.random.default_rng(0).permutation(len(link)); x = s[k].astype("f4"); held = s[k][:, 2] > s[:, 2].max()-.012*height
+    # each point goes with the four knots nearest along the cloth, and what the fifth would have is taken off them
+    j = np.argsort(D, 0, kind="stable")[:5]; d = np.take_along_axis(D, j, 0); d = np.where(np.isfinite(d), d, 9.); w = np.maximum(1-d[:4]/np.maximum(d[4:], 1e-6), 0)**2; back = cKDTree(s).query(q, workers=-1)[1]; which, share = j[:4].T[back], (w/np.maximum(w.sum(0), 1e-9)).T[back]
+    bodies, bone = [], []
+    for l, (spots, begin) in legs:                                       # a leg is as wide and as deep as it is, in two rows of capsules
+        for c in range(min(2, len(l.joints)-1)):
+            A, B = l.joints[c], l.joints[c+1]; way = (B-A)/np.linalg.norm(B-A); size = np.linalg.norm(B-A); deep = np.array([0, 1., 0])-way*way[1]; deep /= np.linalg.norm(deep); wide = np.cross(way, deep); u = (spots-A) @ way/size; r = []
+            for h in (0., .33, .67, 1.):
+                v = spots[(np.abs(u-h) < .06) & (np.linalg.norm(spots-A-(u[:, None]*size)*way, axis=1) < .11*height)]-A
+                if len(v) < 20: r.append(None); continue
+                (x0, x1), (y0, y1) = (np.percentile(v @ e_, (1, 99)) for e_ in (wide, deep)); r.append((A+way*h*size+wide*(x0+x1)/2+deep*(y0+y1)/2, (x1-x0)/2, (y1-y0)/2))
+            for g, h in zip(r[:-1], r[1:]):
+                if g is None or h is None: continue
+                for side in (-1, 1): ends = [(c_+side*max(b_-a_, 0)*deep+side*max(a_-b_, 0)*wide, min(a_, b_)) for c_, a_, b_ in (g, h)]; bodies.append(np.r_[ends[0][0], ends[0][1], ends[1][0], ends[1][1]]); bone.append(begin+c)
+    bodies = np.array(bodies, "f4").reshape(-1, 8)
+    for b in bodies:                                                      # where it lies close to a leg in the pictures, it lies on it
+        v = b[4:7]-b[:3]; u = np.clip((x-b[:3]) @ v/max(v @ v, 1e-9), 0, 1); room = np.linalg.norm(x-b[:3]-u[:, None]*v, axis=1)-(b[3]+(b[7]-b[3])*u); b[[3, 7]] += np.clip(room.min()-.002, -.03, .006)
+    hip = weights(x); out = dict(knots=x, links=link[mix].astype("u4"), give=give[mix].astype("f4"), faces=face.astype("u4"), held=held, hip=hip.astype("f4"), bodies=bodies, bone=np.array(bone, int)); out["pull"] = settled(out); return out, at, which, share
+
+
+def of(skeleton, p, n, f, piece, bind):
+    """The cloth of a figure and its points tied to it, or nothing where nothing hangs round its legs."""
+    legs = [l for l in skeleton.limbs if "leg" in l.name]; mine = piece == 1; room = 255-skeleton.start[-1]
+    if len(legs) != 2 or mine.sum() < 500 or room < 60: return None
+    on = np.flatnonzero(piece == 0); d = np.stack([l.near(p[on])[0] for l in legs]); far = d.argmin(0); under = [(l, (p[on[far == i]], skeleton.start[skeleton.named[l.name]])) for i, l in enumerate(legs)]; tree = cKDTree(p[on])
+
+    def hips(x):
+        """What the body under each place moves with, so the edge that is held never leaves it."""
+        away, i = tree.query(x, 24, workers=-1); b = bind[on[i]]; w = b["weight"]/65535/(away[..., None]+.004); out = np.zeros((len(x), skeleton.start[-1])); np.add.at(out, (np.arange(len(x))[:, None, None], b["bone"]), w); return out/out.sum(1, keepdims=True)
+    got = made(p, n, f, mine, hips, under, skeleton.start, skeleton.height, min(KNOTS, room))
+    if got is None: return None
+    d, at, which, share = got; bind = bind.copy(); bind["bone"][at] = skeleton.start[-1]+which; whole = np.round(share*65535).astype(int); whole[np.arange(len(at)), share.argmax(1)] += 65535-whole.sum(1); bind["weight"][at] = whole; bind["middle"][at] = p[at]
+    for k in ("loose", "fall", "own"): bind[k][at] = 0
+    return d, bind
+
+
+def cloth(d, x, pull):
+    """The knots, and beside each a place that draws it gently."""
+    n = len(x); k = d["knots"][d["faces"]]; wide = .5*np.linalg.norm(np.cross(k[:, 1]-k[:, 0], k[:, 2]-k[:, 0]), axis=1).sum()
+    return Cloth(np.concatenate((x, pull)), np.concatenate((d["links"], np.c_[np.arange(n), n+np.arange(n)])), faces=d["faces"], freedom=np.r_[np.where(d["held"], 0, 1), np.zeros(n)], give=np.r_[d["give"], np.full(n, SOFT)], weight=HEAVY*wide/n, damping=.3, grip=.12)
+
+
+def lengths(c, d): c.rest[:len(d["links"])] = np.linalg.norm(d["knots"][d["links"][:, 0]]-d["knots"][d["links"][:, 1]], axis=1); c.rest[len(d["links"]):] = 0; return c
+
+
+def settled(d):
+    """Where it has to be drawn to so that, left alone, it hangs as in the pictures."""
+    x = d["knots"]; pull = x.copy(); c = lengths(cloth(d, x, pull), d)
+    for r in range(14):
+        for _ in range(30): c.step(0, 1/RATE, pins=np.concatenate((x, pull)), bodies=d["bodies"], steps=16); c.v *= .8
+        off = x-c.p[:len(x)]; pull = (pull+.8*off).astype("f4") if r else (pull+np.float32([0, 0, 9.81*SOFT])).astype("f4")
+    return pull
+
+
+class Drape:
+    """It in motion: where every knot is at any time of a scene."""
+
+    def __init__(self, d, skeleton):
+        self.d, self.s = d, skeleton; x = d["knots"].astype(float); n = len(x); link = d["links"][d["give"] < 1e-5]; self.runs = {}; a, b = np.r_[link[:, 0], link[:, 1]], np.r_[link[:, 1], link[:, 0]]; self.pair = a, b; v = x[b]-x[a]; self.wide = v; self.many = n
+        face = d["faces"]; self.normal = self.normals(x); G = np.zeros((n, 3, 3)); np.add.at(G, a, v[:, :, None]*v[:, None]); size = np.trace(G, axis1=1, axis2=2)/2; self.size = size; G += (size[:, None]*self.normal)[:, :, None]*self.normal[:, None]; self.inverse = np.linalg.inv(G+1e-9*np.eye(3))
+
+    def normals(self, x):
+        f = self.d["faces"]; m = np.cross(x[f[:, 1]]-x[f[:, 0]], x[f[:, 2]]-x[f[:, 0]]); out = np.zeros_like(x); [np.add.at(out, f[:, i], m) for i in range(3)]; return out/np.maximum(np.linalg.norm(out, axis=1, keepdims=True), 1e-12)
+
+    def bones(self, x):
+        """Every knot as a bone: how the cloth round it has turned, and where it went."""
+        a, b = self.pair; m = self.normals(x); M = np.zeros((self.many, 3, 3)); np.add.at(M, a, (x[b]-x[a])[:, :, None]*self.wide[:, None]); M += (self.size[:, None]*m)[:, :, None]*self.normal[:, None]; u, _, v = np.linalg.svd(M @ self.inverse); u[:, :, 2] *= np.sign(np.linalg.det(u @ v))[:, None]; R = u @ v; return R, x-np.einsum("nij,nj->ni", R, self.d["knots"])
+
+    def placed(self, R, T):
+        """What holds it, what draws it and what it lies on, with the bones there."""
+        d = self.d; M = np.einsum("nb,bij->nij", d["hip"], R); t = d["hip"] @ T; x = np.einsum("nij,nj->ni", M, d["knots"])+t; b = d["bone"]; h = self.s.start[self.s.order[0]]; out = d["bodies"].copy(); out[:, :3] = np.einsum("nij,nj->ni", R[b], out[:, :3])+T[b]; out[:, 4:7] = np.einsum("nij,nj->ni", R[b], out[:, 4:7])+T[b]; return np.concatenate((x, d["pull"] @ R[h].T+T[h])).astype("f4"), out.astype("f4")
+
+    def lies(self, R, T):
+        """The knots of a figure that only stands there."""
+        b = self.s.start[self.s.order[0]]; return self.d["knots"] @ R[b].T+T[b]
+
+    def at(self, t, do=(), pose=None, life=0., heading=None, wind=None, carry=None):
+        """The knots at a time, in the figure's own frame."""
+        air = None if wind is None else tuple(np.asarray(wind, float).round(3)) if not callable(wind) else wind; key = json.dumps([do, pose, life]), heading, carry, air; run = self.runs.setdefault(key, dict(frames=[], cloth=None)); last = int(np.floor(t*RATE))+2+BEFORE//2; s = self.s; frames = run["frames"]
+
+        def stands(k):
+            R, T = s.standing(k/RATE, do, pose, life, heading)
+            if carry:
+                if k >= 0: C, c = carry(k/RATE)
+                else: (C, a), (_, b) = carry(0.), carry(-k/RATE); c = 2*np.asarray(a)-b      # it was already on its way when the scene began
+                R, T = C @ R, T @ C.T+c
+            return R, T
+        while len(frames) <= last:
+            k = len(frames)-BEFORE//2; pins, bodies = self.placed(*stands(k))
+            if run["cloth"] is None:                                      # it comes from the way it hangs at rest to where the scene has it
+                h = s.start[s.order[0]]; R, T = stands(k); A, a = self.placed(np.repeat(R[h][None], len(R), 0), np.repeat(T[h][None], len(R), 0)); c = lengths(cloth(self.d, (self.d["knots"] @ R[h].T+T[h]).astype("f4"), A[self.many:]), self.d); c.pins, c.bodies = A, a; run["cloth"] = c
+                for i in range(BEFORE//2): u = float(smooth(0, 1, (i+1)/(.6*BEFORE//2))); c.step(0, 1/RATE, pins=(A+(pins-A)*u).astype("f4"), bodies=(a+(bodies-a)*u).astype("f4"), steps=20); c.v *= .92
+                run["hip"] = pins[self.many:]
+            c, n = run["cloth"], self.many; c.step(k/RATE, 1/RATE, pins=pins, bodies=bodies, wind=(0, 0, 0) if air is None else (carry(max(k, 0)/RATE)[0] @ np.asarray(air) if carry else air), steps=20)
+            go = (pins[n:]-run["hip"])*RATE; run["hip"] = pins[n:]; c.v[:n] = go+(c.v[:n]-go)*np.float32(np.exp(-CALM/RATE)); frames.append(c.p[:n].copy())
+        x = between(frames, t*RATE+BEFORE//2).astype(float)
+        if carry: C, c = carry(t); x = (x-c) @ np.asarray(C)
+        return x

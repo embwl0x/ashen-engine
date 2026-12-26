@@ -2179,7 +2179,8 @@ fragment CoreSurfaceResult coreSurface(CoreVaryings in [[stage_in]],
             const float solid_ = at_.sheer*(1.f-at_.hollow)*(edges.z > 0.f ? .3f : 1.f);
             base *= min(1.f,.85f/max(max3(base.x,base.y,base.z),1e-3f)); if (edges.z > 0.f) { base *= .1f; part *= .3f; } // what lies under it was painted as it shows through it
             const uint some = (1u<<uint(clamp(ceil(solid_*float(total)-fract(.5f+.618034f*view.shutter.z)),0.f,float(total))))-1u; // as many everywhere in one drawing, or it is a sieve
-            covered = dot(n,v) < 0.f ? 0u : ((some<<first)|(some>>(total-first)))&((1u<<total)-1u);
+            const float3 bx = dfdx(where), by = dfdy(where); // the facet itself says which side of the cloth shows, for along a hem its normals point past both
+            covered = dot(cross(along,down),v)*(bx.y*by.z-bx.z*by.y) < 0.f ? 0u : ((some<<first)|(some>>(total-first)))&((1u<<total)-1u);
         }
         // its pictures show thin cloth before nothing, with all the light that comes of it
 #if ASHEN_LINEAR

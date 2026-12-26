@@ -173,14 +173,14 @@ class Rig:
         for i in s.order:
             l, a = s.limbs[i], s.start[i]
             for k in range(s.start[i+1]-a): self.joints[a+k] = l.joints[k]; names[a+k] = l.name+(f"_{k}" if k else ""); above[a+k] = a+k-1 if k else s.start[s.up[i]]+s.grown[i] if s.up[i] >= 0 else -1
-        loose = np.unique(np.concatenate([np.unique(b["bone"][(b["loose"] > .02)][b["weight"][(b["loose"] > .02)] > 3000]) for b in binds])).astype(int); self.loose = loose; self.above = np.r_[above, loose]; self.joints = np.r_[self.joints, self.joints[loose]]; names += [names[b]+"_swing" for b in loose]; self.swing = np.full(count, -1); self.swing[loose] = count+np.arange(len(loose))
-        self.nodes = {}; order = [s.start[i]+k for i in s.order for k in range(s.start[i+1]-s.start[i])]+[count+k for k in range(len(loose))]; M, R = self.locals(*[v[None] for v in self.stands(0.)])
+        loose = np.unique(np.concatenate([np.unique(b["bone"][(b["loose"] > .02)][b["weight"][(b["loose"] > .02)] > 3000]) for b in binds])).astype(int); self.loose = loose; self.above = np.r_[above, loose]; self.joints = np.r_[self.joints, self.joints[loose]]; names += [names[b]+"_swing" for b in loose]; self.swing = np.full(count, -1); self.drape = getattr(s, "drape", None); knots = self.drape.d["knots"] if self.drape else np.zeros((0, 3)); self.above = np.r_[self.above, np.full(len(knots), -1)]; self.joints = np.r_[self.joints, knots]; names += [f"cloth_{k}" for k in range(len(knots))]; self.swing[loose] = count+np.arange(len(loose))
+        self.nodes = {}; order = [s.start[i]+k for i in s.order for k in range(s.start[i+1]-s.start[i])]+[count+k for k in range(len(loose)+len(knots))]; M, R = self.locals(*[v[None] for v in self.stands(0.)])
         for b in order: self.nodes[b] = stage.add(names[b], self.nodes[self.above[b]] if self.above[b] >= 0 else up, move=tuple(M[0, b]), turn=tuple(quaternions(R[:, b])[0]))
         self.order = order; binds_ = np.tile(np.eye(4), (len(order), 1, 1)); binds_[:, :3, 3] = -self.joints[order] @ TURN.T; stage.skins.append(([self.nodes[b] for b in order], binds_)); self.skin = len(stage.skins)-1; self.spot = np.argsort(order)
 
     def held(self, bind):
         """Four bones for every point, those that swing with it among them."""
-        w = bind["weight"].astype(float)/65535; l = np.where(bind["loose"] > .02, bind["loose"], 0)[:, None]; s = self.swing[bind["bone"]]; l = np.where(s >= 0, l, 0); b = np.concatenate((bind["bone"].astype(int), np.where(s >= 0, s, 0)), 1); w = np.concatenate((w*(1-l), w*l), 1)
+        w = bind["weight"].astype(float)/65535; l = np.where(bind["loose"] > .02, bind["loose"], 0)[:, None]; b = bind["bone"].astype(int); own = b < len(self.swing); s = np.where(own, self.swing[np.where(own, b, 0)], -1); l = np.where(s >= 0, l, 0); b = np.concatenate((np.where(own, b, b+len(self.loose)), np.where(s >= 0, s, 0)), 1); w = np.concatenate((w*(1-l), w*l), 1)
         top = np.argsort(-w, 1, kind="stable")[:, :4]; w = shares(np.take_along_axis(w, top, 1)); b = np.take_along_axis(b, top, 1); return np.where(w > 0, self.spot[b], 0), w
 
     def stands(self, t, do=(), life=0., pose=None, heading=None, stay=True):
@@ -193,8 +193,9 @@ class Rig:
             Q, q = R[self.loose], T[self.loose]
             if late is not None: q = q+late[self.loose, :, 3]; Q = apart(np.concatenate((Q+late[self.loose, :, :3], q[:, :, None]), 2))[1]
             R, T = np.concatenate((R, Q)), np.concatenate((T, q))
-        J = self.joints; P = np.einsum("nij,nj->ni", R, J)+T
+        J = self.joints[:len(R)]; P = np.einsum("nij,nj->ni", R, J)+T
         if late is not None and len(self.loose): j = J[len(own):]; P[len(own):] = np.einsum("nij,nj->ni", R[self.loose]+late[self.loose, :, :3], j)+T[self.loose]+late[self.loose, :, 3]
+        if self.drape: x = self.drape.at(t, do, pose, life, heading) if do or life or isinstance(pose, list) else self.drape.lies(R, T+went); P, R = np.concatenate((P, x-went)), np.concatenate((R, self.drape.bones(x)[0]))      # every knot of a cloth goes its own way
         return P @ TURN.T, TURN @ R @ TURN.T
 
     def locals(self, P, R):
