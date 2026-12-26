@@ -533,15 +533,15 @@ inline float3 blade(float3 f) {
 
 // Once several leaves fit in a pixel, keep the ragged edge of the spray.
 inline float cutLeaf(float3 f, float2 width) {
-    float edge = blade(f).z;
     int depth = (leafCode(f.z)>>17)&3;
     if (depth==2 || depth==1) {
         float across = abs(f.x+.054f*sin(13.f*f.y));
         float span = .72f-.49f*f.y*f.y+.081f*sin(27.f*f.y+2.f*sign(f.x));
         float pitch = max(width.x*.5f,width.y)*(depth==2 ? 8.f : 2.6f);
-        edge = mix(edge,span-across,smoothstep(.16f,.87f,pitch));
+        if (pitch>=.62f) return span-across;
+        return mix(blade(f).z,span-across,smoothstep(.11f,.62f,pitch));
     }
-    return edge;
+    return blade(f).z;
 }
 
 inline float3 breeze(float3 p, float rise, float2 wind, float time, float3 f) {
@@ -3337,11 +3337,38 @@ inline float3 reliefNormal(float3 n, float3 x, float3 y, float2 h) {
     return normalize(n-g*rsqrt(1.f+dot(g,g)*.72f));
 }
 // Slide a window over fixed world octaves. A drift becomes a fleck long before it disappears.
-inline Matter deposits(Matter m, float3 p, float span, float3 dye, float area, float radius, float tide, float time, float damp) {
+inline Matter deposits(Matter m, float3 p, float span, float3 dye, float area, float radius, float tide, float time, float damp, float up) {
     float3 x = dfdx(p), y = dfdy(p);
     if (area<=0.f && radius<=0.f) return m;
     float3 axis = float3(.424264f,.565685f,.707107f);
     float3 q = p-2.f*axis*dot(p,axis);
+    if (area>1.f) {
+        // Bedding cuts across the joints. A gully shelters snow down past the snow line.
+        float soil = radius-1.f;
+        float3 strata = float3(p.xy,p.z+.17f*p.x-.07f*p.y);
+        float fold = bed(strata*float3(.001f,.001f,.004f),span*.004f);
+        float band = bed(strata*float3(.003f,.003f,.041f)+fold,span*.041f);
+        float3 wall = p*float3(1.f,1.f,.34f)+float3(.16f,-.24f,0.f)*p.z;
+        float4 crack = bedSlope(wall*.009f,span*.009f);
+        float4 chip = bedSlope(wall*.043f+.6f*crack.x,span*.043f);
+        float4 grit = bedSlope(wall*.19f+.6f*chip.x,span*.19f);
+        float seam = crack.x+.48f*chip.x+.26f*grit.x;
+        float ledge = smoothstep(.022f,.18f,abs(seam));
+        float3 g = sign(seam)*(.62f*crack.yzw+.46f*chip.yzw+.36f*grit.yzw);
+        float flakes = bed(wall*.62f,span*.62f)+bed(wall*2.7f,span*2.7f);
+        float4 split = bedSlope(wall*.081f+chip.x,span*.081f);
+        float rift = split.x+.37f*grit.x+.16f*flakes;
+        float hold = up+.27f*band-.26f*seam+.17f*rift+.08f*fold;
+        g += sign(rift)*split.yzw+.28f*grit.yzw;
+        g.z *= .41f;
+        float snow = smoothstep(.64f,.81f,hold+.105f*(area-3.f))*smoothstep(2.48f,3.44f,area+.28f*band-.31f*seam);
+        float stain = .83f+.42f*fold+.35f*band+.21f*seam+.47f*grit.x;
+        float face = mix(.73f,1.14f,ledge)*(.46f+.64f*smoothstep(.007f,.057f,abs(rift))+.65f*flakes);
+        m.color = mix(dye*max(.19f,stain)*mix(face,1.f+.57f*flakes,soil)*(.67f+1.58f*m.color),
+                      float3(.8f,.875f,.99f)*(.87f+.26f*seam+.14f*band),snow);
+        m.slope = m.slope*(1.f-.88f*snow)+float2(dot(x,g),dot(y,g))*(1.f-.61f*soil)*(1.f-.82f*snow);
+        return m;
+    }
     if (area<0.f) {
         // Same farmsteads as parcels(). Filter the drill separately from the field.
         float2 a = p.xy/-area;
@@ -3364,9 +3391,12 @@ inline Matter deposits(Matter m, float3 p, float span, float3 dye, float area, f
         float ridge = cos(6.283185f*across/radius)*field*fades(span/radius)*smoothstep(.5f,2.f,edge);
         float border = field*(1.f-smoothstep(.25f,1.45f+span,edge))*min(1.f,2.2f/span);
         float grain = bed(q*1.8f,span*1.8f)+bed(q*.27f,span*.27f)+bed(q*.049f,span*.049f)+bed(q*.012f,span*.012f);
-        dye *= max(.12f,.87f+.56f*grain+.22f*ridge)*(1.f+field*sin(lot*5.2f)*float3(.49f,.31f,.22f));
+        dye *= max(.12f,.87f+.56f*grain+.22f*ridge)*(1.f+field*sin(lot*5.2f)*float3(.16f,.13f,.09f));
         dye = mix(dye,float3(.19f,.128f,.064f)*(1.f+grain),border*.72f*step(.56f,sin(lot)));
-        m.color = mix(m.color,dye*(1.f-.67f*border),.89f);
+        float grain_ = bed(q*.025f,span*.025f)+bed(q*.005f,span*.005f);
+        float fallow = smoothstep(.16f,.46f,grain_+.31f*damp);
+        dye = mix(dye,float3(.062f,.075f,.029f),.63f*fallow);
+        m.color = mix(m.color,dye*(1.f-.52f*border),.86f);
         m.slope += float2(dfdx(ridge),dfdy(ridge))*radius*.038f;
         return m;
     }
@@ -3862,7 +3892,7 @@ fragment CoreSurfaceResult coreSurface(CoreVaryings in [[stage_in]],
     float span = max(length(px),length(py))*.76f;
     float edge = saturate(length(fwidth(n))*.019f/max(span,1e-6f))+.84f*(1.f-smoothstep(.01f,.49f,p.z));
     Matter rock = strata(in.metres,span,in.recipe,data,base,n.z,edge);
-    rock = deposits(rock,in.metres,span,in.deposit.rgb*base,in.deposit.w,in.grainRadius,mirrorMode>0.f ? p.z-view.eyeAndPlane.w : 1.f,view.zenithAndTime.w,saturate((.7f-in.finish.x)/.34f));
+    rock = deposits(rock,in.metres,span,in.deposit.rgb*base,in.deposit.w,in.grainRadius,mirrorMode>0.f ? p.z-view.eyeAndPlane.w : 1.f,view.zenithAndTime.w,saturate((.7f-in.finish.x)/.34f),n.z);
     if (ASHEN_SOLAR && (in.recipe&31)==14) {
         rock.color = mix(base*float3(.793f,.706f,.55f),rock.color,.3f);
         rock.slope *= .4f;
@@ -3879,23 +3909,29 @@ fragment CoreSurfaceResult coreSurface(CoreVaryings in [[stage_in]],
         if (dot(n,v)<0.f) n = -n;
         roughness = (n.z>0.f ? .44f : .71f)*(1.f-.58f*data.w);
         if (in.finish.z < .19f) {
-            float3 leaf = blade(in.finish);
-            float x = saturate(abs(leaf.x)), t = saturate(leaf.y);
-            float width = max(.004f,fwidth(t));
-            float fine = leafCode(in.finish.z)>=1048576 ? 1.f-smoothstep(.018f,.084f,width) : 0.f;
-            float vein = abs(fract((t-.15f*x-.042f*x*x)*5.2f+.51f+.058f*leaf.x)-.5f);
-            float net = (1.f-smoothstep(0.f,.058f+width,vein))*(1.f-.78f*x);
-            float rib = 1.f-smoothstep(0.f,.061f-.033f*t,x);
-            float grain = bed(in.local*89.f,footprint*89.f)+.62f*bed(in.local*401.f,footprint*401.f);
-            float fleck = bed(in.local*16.f,footprint*16.f);
-            base *= (.65f+.32f*t+.15f*x+.11f*clamp(leaf.x,-1.f,1.f)+.37f*grain+.45f*fleck);
-            base += float3(.082f,.075f,.017f)*(rib+.53f*net)*fine;
-            float turn = sin(5.f*leaf.y+2.f*leaf.x);
-            n = normalize(n+.18f*fine*float3(turn,-turn,.2f));
-            float curve = .17f*x+.52f*t*(1.f-t)+.018f*rib+.006f*net+.009f*grain;
-            float span = min(.12f,footprint/width)*(1.f-smoothstep(.035f,.35f,width));
-            n = reliefNormal(n,px,py,slope(curve)*span*.85f);
-            roughness = clamp(roughness+.16f*fleck+.33f*smoothstep(.015f,.2f,width),.31f,.93f);
+            float canopy = ((leafCode(in.finish.z)>>17)&3)==2 ? smoothstep(.11f,.62f,max(fwidth(in.finish.x)*.5f,fwidth(in.finish.y))*8.f) : 0.f;
+            if (canopy>=1.f) {
+                base *= .71f+.31f*in.finish.y+.13f*abs(in.finish.x);
+                roughness = .86f;
+            } else {
+                float3 leaf = mix(blade(in.finish),float3(in.finish.xy,0.f),canopy);
+                float x = saturate(abs(leaf.x)), t = saturate(leaf.y);
+                float width = max(.004f,fwidth(t));
+                float fine = leafCode(in.finish.z)>=1048576 ? 1.f-smoothstep(.018f,.084f,width) : 0.f;
+                float vein = abs(fract((t-.15f*x-.042f*x*x)*5.2f+.51f+.058f*leaf.x)-.5f);
+                float net = (1.f-smoothstep(0.f,.058f+width,vein))*(1.f-.78f*x);
+                float rib = 1.f-smoothstep(0.f,.061f-.033f*t,x);
+                float grain = bed(in.local*89.f,footprint*89.f)+.62f*bed(in.local*401.f,footprint*401.f);
+                float fleck = bed(in.local*16.f,footprint*16.f);
+                base *= (.65f+.32f*t+.15f*x+.11f*clamp(leaf.x,-1.f,1.f)+.37f*grain+.45f*fleck);
+                base += float3(.082f,.075f,.017f)*(rib+.53f*net)*fine;
+                float turn = sin(5.f*leaf.y+2.f*leaf.x);
+                n = normalize(n+.18f*fine*float3(turn,-turn,.2f));
+                float curve = .17f*x+.52f*t*(1.f-t)+.018f*rib+.006f*net+.009f*grain;
+                float span = min(.12f,footprint/width)*(1.f-smoothstep(.035f,.35f,width));
+                n = reliefNormal(n,px,py,slope(curve)*span*.85f);
+                roughness = clamp(roughness+.16f*fleck+.33f*smoothstep(.015f,.2f,width),.31f,.93f);
+            }
         }
     } else if ((in.finish.z>.45f && in.finish.z<.55f) || (in.finish.z>.6f && in.finish.z<.99f)) {
         // One material lookup for bark, stone or a painted stem. Plants have one coat.

@@ -33,7 +33,7 @@ KINDS = {
                bark="#49372b",grain=.84,spacing=.41,leaf="lobed"),
     "beech":tree(15,.022,.43,26,"#46602d",.012,.19,.16,sprays=19,forks=21,angle=[66,59,42],bark="#857e72",leaf="round",
                  spacing=.42,grain=.88,stem=dict(wander=.009),twig=dict(light=.24,turn=174)),
-    "birch":tree(12,.014,.22,24,"#708839",.009,.26,.11,angle=39,droop=.18,sprays=5,
+    "birch":tree(12,.014,.22,24,"#708839",.009,.26,.11,angle=39,droop=.18,sprays=12,
                  bark="#dddbca",grain=.95,spacing=.2,stem=dict(wander=.006),limb=dict(wander=.014,bend=.14),twig=dict(wander=.039)),
     "fir":tree(13,.015,.234,85,"#234735",.009,.032,.083,length=[1,.74,.46,.23,.035],angle=91,
                sprays=7,forks=11,spacing=.27,young=.15,bare=.05,**SPIRE),
@@ -342,20 +342,20 @@ def grown(key,seed):
             # Across a valley adjacent limbs overlap. Carry their depth on a wider fan.
             limb = paths[parent] if parent>=0 else path
             # Keep limbs all the way up the stem. Each fan spans the shoots around it.
-            k = np.arange(0,len(limb),max(1,round(np.sqrt(len(limb))*.34)))
+            k = np.arange(0,len(limb),max(1,round(np.sqrt(len(limb))*.54)))
             rng.shuffle(k)
             base = limb[k,0]
             reach = limb[k,-1]-base
             span = length[k*count if parent>=0 else k]
-            wing = norm(np.cross(reach,up)+.08*span)+.35*up*np.sin(k[:,None]*1.83)
-            wing *= .71*np.linalg.norm(reach,axis=1,keepdims=True)+span
+            wing = norm(np.cross(reach,up)+.08*span)+.68*up*np.sin(k[:,None]*1.83)
+            wing *= .83*np.linalg.norm(reach,axis=1,keepdims=True)+span
             cards(base,reach*1.26+norm(reach)*span,wing,tint*(.42+.68*base[:,2:]),organ,level,2,distant)
             k = rng.permutation(m)
             span = length[k]
             axis = norm((tip-p)[k])
             dye = tint*rand(.48,1.05,(m,1))*(.38+.62*tip[k,2:].clip(0,1))
             # In the middle distance three fans turn about the shoot. Nearer, each
-            # leaf and its two pairs of neighbours grow from a node on the same curve.
+            # spray and its terminal leaf grow from a node on the same curve.
             for count_,group in ((3,far),(sprays,fine)):
                 i = np.repeat(np.arange(m),count_)
                 u = np.tile(np.linspace(.17,.99,count_),m)[:,None]
@@ -367,10 +367,10 @@ def grown(key,seed):
                 d = norm(axis[i]*(.45+.56*u)+lateral+normal(0,.34,center.shape)+up*(.32-get("droop",0)-.38*u))
                 if hang: d = norm(.49*d-up)
                 w = norm(np.cross(d,up+normal(0,.58,d.shape)))
-                scale = rand(.69,1.18,u.shape)*(span[i]*.86 if group is far else size*2.65)
+                scale = rand(.69,1.18,u.shape)*(span[i]*.86 if group is far else size*2.35)
                 paint = dye[i]*rand(.6,1.28,u.shape)
-                cards(center,d*scale,w*(span[i]*.27 if hang else scale*.47),paint,organ,level,2 if group is far else 1,group)
-            cards(center+.59*d*scale,norm(d+.48*w-.35*up)*scale*.48,w*scale*.17,paint,organ,level,0,fine)
+                cards(center,d*scale,w*(span[i]*.27 if hang else scale*.47),paint,organ,level,2,group)
+            cards(center+.59*d*scale,norm(d+.48*w-.35*up)*scale*.21,w*scale*.087,paint,organ,level,0,fine)
             # Each bough gives way to its own shoots, including the single leaves at their ends.
             left,right = fine[-2:]
             order = np.column_stack((left[3].reshape(m,-1),right[3].reshape(m,-1)+len(left[0])))
@@ -413,9 +413,9 @@ def grown(key,seed):
             cards(p,scale*(e*3.7+up*rand(.6,4.3,(count,1))),scale*np.cross(e,up),pigment("#5c7726")*rand(.41,1.3,(count,1)),"blade",{},1)
     if distant:
         # Hold a coarse spine through the last bough, while the detailed trunk grows up from its foot.
-        spine = paths[0][:,np.linspace(0,paths[0].shape[1]-1,4).astype(int)]
+        spine = paths[0][:,[0,-1]]
         ring = radial(np.arange(3)*2*np.pi/3)
-        q = spine[:,:,None]+ring*trunk*np.array([1,.68,.35,.01])[None,:,None,None]
+        q = spine[:,:,None]+ring*trunk*np.array([1,.09])[None,:,None,None]
         shell(q,bark,n=np.broadcast_to(ring,q.shape),to=distant)
     parts = distant+far+wood+fine
     if not parts: raise ValueError("Give at least one level with a radius or organ")
@@ -781,6 +781,12 @@ def cover(scene, names, requests, cache, eye=None, fov=45, pixels=None):
     explicit = {opts["on"] for _,opts in work}
     for name,o in zip(labeled,objects):
         made = getattr(o.material,"made",None)
+        if hasattr(o.mesh,"forest"):
+            if o.mesh.forest and name not in explicit:
+                trees = copy(o.mesh.grove())
+                trees.owner,trees.part = name,"forest"
+                scene.objects.append(trees)
+            continue
         if made is None or not name or name in explicit or hasattr(o,"records"): continue
         if getattr(o,"floor",False) or name in ("land","floor") or getattr(o,"studio_primitive",(None,))[0]=="terrain":
             layer = GROUNDS.get(made) if isinstance(made,str) else None
@@ -1035,16 +1041,16 @@ def seen(scene, camera, aspect, height):
                 if scene.reflection_z is None and part.count>1:
                     rim = distance[pick]+.5*h*(r[:,2:12:4] @ sides[:,:3].T)
                     dots *= np.clip(1.25+rim.min(1)/np.maximum(.001,size),.025,1)
-                close = np.clip((dots-43)/113,0,1)**1.56
-                open_ = np.clip((dots*spec.get("leaf_size",.032)-1.4)/2.45,0,1)*np.clip((dots-165)/60,0,1)
+                close = np.clip((dots-64)/160,0,1)**1.56
+                open_ = np.clip((dots*spec.get("leaf_size",.032)-1.4)/2.45,0,1)*np.clip((dots-224)/98,0,1)
                 r[:,29] = 2*np.floor((close*distant+open_*far)*.5)
-                r[:,35] = distant+2*np.ceil((far*close+wood*np.clip((dots-112)/53,0,1)**2+fine*open_)*.5)
+                r[:,35] = distant+2*np.ceil((far*close+wood*np.clip((dots-154)/70,0,1)**2+fine*open_)*.5)
                 if not far:
                     r[:,29] = 0
                     r[:,35] = distant+2*np.ceil(wood*.5*np.clip(dots/180,0,1)**2)
                 if spec.get("bare") and o.count>1:
                     bare = np.mod((part.ids if part.ids is not None else np.arange(part.count))*.61803399,1)<spec["bare"]
-                    r[bare,29],r[bare,35] = distant-18,distant
+                    r[bare,29],r[bare,35] = distant-6,distant
                     bare &= dots>48
                     r[bare,29] = distant+far
                     r[bare,35] = distant+far+2*np.ceil(wood*.5*np.clip((dots[bare]-48)/152,.02,1))

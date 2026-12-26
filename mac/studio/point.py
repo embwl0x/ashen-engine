@@ -190,7 +190,7 @@ def describe(shot, calls, key, one, i, vertex, q, faces, near, start, towns=()):
         path = data.get("paths", {}).get(key, "$.objects."+key)
         if "material" in item and "linear_rgb" not in look:
             look["name"] = item["material"]
-        field = next((k for k in ("person","sculpture","place","model","figure","text","picture","drop","material") if k in item), "")
+        field = next((k for k in ("person","sculpture","place","model","figure","text","picture","drop","land","material") if k in item), "")
         if item.get("shape") in ("crowd","city","plant"): field = ""
         if item.get("shape")=="building" and getattr(one,"part",None):
             field = "sign" if "sign" in item else "style"

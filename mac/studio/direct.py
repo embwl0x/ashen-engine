@@ -18,7 +18,7 @@ from .sculpt import rotate, triangle_count
 from .swarm import Swarm
 from .view import Camera
 
-OWN = {"plant":"plant", "crowd":"crowd", "person": "person", "figure": "bring", "sculpture": "sculpt", "model": "model", "place": "place", "text": "text", "picture": "picture", "city": "city", "building":"building", "car":"car"}      # shapes with a call of their own
+OWN = {"land":"land","plant":"plant", "crowd":"crowd", "person": "person", "figure": "bring", "sculpture": "sculpt", "model": "model", "place": "place", "text": "text", "picture": "picture", "city": "city", "building":"building", "car":"car"}      # shapes with a call of their own
 CORE = Path(__file__).resolve().parents[1] / "metal/Core.metal"
 
 
@@ -271,6 +271,19 @@ class Stage:
     box = partialmethod(add, "box")
     cylinder = partialmethod(add, "cylinder")
     ring = partialmethod(add, "ring")
+
+    def land(self, kind="alps", *, name="land", **fields):
+        """Raise a range. Describe alps, fjord, badlands, coast or volcano for a row.
+        Try {"like":"alps","snow":950} or scale=3600, relief=1800, angle=30 in metres and degrees.
+        Give forms=[dict(at=[0,3500],height=1700,radius=2500)] or path of XY points.
+        Profile pairs give distance in radii and height in shares. With mix=True blend from height to the old surface.
+        Give fn(x,y) on arrays or picture for height. Ask land.at(x,y) for height, slope, normal, soil, dampness and flow."""
+        from .land import land
+        eye,pixels,fov = getattr(self,"lenses",{}).setdefault(("land",name),(self.view.eye,getattr(self,"pixels",1080),self.view.fov))
+        mesh = land(kind,eye=eye,pixels=pixels,fov=fov,**fields)
+        self.add(mesh,name=name,made="rock",roughness=.7)
+        if mesh.sea is not None: self.water(mesh.sea,mesh.reach*2,name=name+".water")
+        return mesh
 
     def plant(self, kind="oak", pos=(0,0,0), *, height=None, trunk=None, branching=None, spread=None, droop=None,
               leaf=None, leaf_size=None, color=None, glow=0, age=1, seed=0, season=None, made=None, name=None, **look):
