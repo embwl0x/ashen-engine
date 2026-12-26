@@ -25,16 +25,16 @@ VOLUME_BASE = dict(radius=.38, height=3.0, sigma=1.2, heat=0., spread=.28, color
                    flow=(0., 0., 1.6), scatter=.24, wisp=0., hug=0., soot=.36, lip=1., drop=0.,
                    slab=False, power=0., fire_color="#ff8e32")
 VOLUMES = {
-    "campfire": dict(radius=.28, height=2.25, sigma=.54, heat=1.32, spread=.22, color=(.34, .39, .46), flow=(0., 0., 1.75), scatter=.24, soot=.34, power=11.),
-    "fire":     dict(radius=.48, height=3.50, sigma=1.18, heat=1.38, spread=.28, color=(.22, .24, .28), flow=(0., 0., 2.15), scatter=.24, soot=.36, power=22.),
-    "inferno":  dict(radius=1.65, height=13.0, sigma=5.20, heat=1.58, spread=.42, color=(.032, .030, .034), flow=(0., 0., 3.20), scatter=.24, soot=.98, power=155.),
-    "burning":  dict(radius=1.65, height=13.0, sigma=5.20, heat=1.58, spread=.42, color=(.032, .030, .034), flow=(0., 0., 3.20), scatter=.24, soot=.98, power=155.),
+    "campfire": dict(radius=.28, height=2.25, sigma=.54, heat=1.18, spread=.22, color=(.34, .39, .46), flow=(0., 0., 1.75), scatter=.24, soot=.34, power=2.8, fire_color="#ff7820"),
+    "fire":     dict(radius=.48, height=3.50, sigma=1.18, heat=1.28, spread=.28, color=(.22, .24, .28), flow=(0., 0., 2.15), scatter=.24, soot=.36, power=8.5, fire_color="#ff7820"),
+    "inferno":  dict(radius=1.65, height=13.0, sigma=5.20, heat=1.46, spread=.42, color=(.032, .030, .034), flow=(0., 0., 3.20), scatter=.24, soot=.98, power=95., fire_color="#ff721c"),
+    "burning":  dict(radius=1.65, height=13.0, sigma=5.20, heat=1.46, spread=.42, color=(.032, .030, .034), flow=(0., 0., 3.20), scatter=.24, soot=.98, power=95., fire_color="#ff721c"),
     "chimney":  dict(radius=.16, height=6.80, sigma=2.65, heat=0.0, spread=.28, color=(.44, .47, .52), flow=(0., 0., 1.45), scatter=.24),
     "smoke":    dict(radius=.62, height=8.80, sigma=3.90, heat=0.0, spread=.38, color=(.13, .14, .16), flow=(0., 0., 1.75), scatter=.24),
     "steam":    dict(radius=.028, height=.38, sigma=1.35, heat=0.0, spread=.065, color=(.92, .95, 1.0), flow=(0., 0., .38), scatter=.55, wisp=1.0),
     "dust":     dict(radius=.48, height=8.20, sigma=2.45, heat=0.0, spread=.38, color=(.58, .47, .35), flow=(0., 3.4, .34), scatter=.48, hug=1.0),
     "fog":      dict(radius=500., height=2.10, sigma=.020, heat=0.0, spread=500., color=(.82, .86, .92), flow=(0., 0., .12), scatter=.52, slab=True),
-    "falls":    dict(radius=.26, height=8.0, sigma=2.85, heat=0.0, spread=.16, color=(.86, .92, .98), flow=(0., -.85, -6.5), scatter=.62, lip=6.5, drop=.85),
+    "falls":    dict(radius=.26, height=8.0, sigma=2.60, heat=0.0, spread=.15, color=(.88, .94, .99), flow=(0., -1.15, -6.5), scatter=.64, lip=6.5, drop=.85),
 }
 
 # Open rows of one continuous GPU liquid and wave law.
@@ -229,18 +229,18 @@ def add_volume(scene, t, kind=None, pos=(0, 0, 0), size=1., *, like=None, radius
     packed_seed = float(int(seed) % 1024) + soot_k
     st["vols"].append(np.array([(*pos, r_base), (*axis, v_height), (sig_v, temp, v_spread, packed_seed), (*albedo, packed_shape)], "f4"))
 
-    pwr0 = float(row["power"]) if row["power"] else (18. if temp > .05 and base_name is None else 0.)
-    emit_power = (pwr0 * (r_base / max(r0, 1e-3)) ** 1.75 * (temp / 1.32)) if power is None else float(power)
+    pwr0 = float(row["power"]) if row["power"] else (12. if temp > .05 and base_name is None else 0.)
+    emit_power = (pwr0 * (r_base / max(r0, 1e-3)) ** 1.15 * (temp / 1.22)) if power is None else float(power)
     lamps = list(getattr(scene, "lamps", ()))
     if temp > .05 and emit_power > 0. and len(lamps) < 64:
         s1, s2, s3 = seed * 1.7 + .3, seed * 2.9 + 1.1, seed * 4.3 + 2.4
-        flick = 1. + .13 * math.sin(7.3 * t + s1) + .08 * math.sin(13.7 * t + s2) + .05 * math.sin(22.9 * t + s3)
-        sway = r_base * .08 * np.array([math.sin(5.1 * t + s2), math.cos(6.3 * t + s1), .4 * math.sin(9.1 * t + s3)])
+        flick = 1. + .11 * math.sin(7.3 * t + s1) + .07 * math.sin(13.7 * t + s2) + .04 * math.sin(22.9 * t + s3)
+        sway = r_base * .07 * np.array([math.sin(5.1 * t + s2), math.cos(6.3 * t + s1), .4 * math.sin(9.1 * t + s3)])
         up = axis / max(float(np.linalg.norm(axis)), 1e-6)
         f_col = row["fire_color"]
-        lamps.append(_glow(pos + up * (.20 * v_height if soot_k > .7 else .26 * v_height) + sway, f_col, emit_power * flick, min(9.5, max(.06, .52 * r_base)), air=.30))
+        lamps.append(_glow(pos + up * (.24 * v_height if soot_k > .7 else .36 * v_height) + sway, f_col, emit_power * flick, min(9.5, max(.24, 1.05 * r_base)), air=.22))
         if soot_k > .7 and len(lamps) < 64:
-            lamps.append(_glow(pos + up * (.46 * v_height) + sway * 1.4, f_col, .42 * emit_power * flick, min(9.5, max(.25, .95 * r_base)), air=.45))
+            lamps.append(_glow(pos + up * (.48 * v_height) + sway * 1.4, f_col, .38 * emit_power * flick, min(9.5, max(.32, 1.15 * r_base)), air=.38))
         scene.lamps = lamps
 
     if is_slab:
@@ -401,6 +401,9 @@ def _sample_bathymetry(scene, z0, cx, cy, water):
             continue
         if lo[2] > z0 + 18. or hi[2] < z0 - 22.:
             continue
+        # Small sea rocks and boulders are parted smoothly via wakes; keep bathymetry for broad seabed/beach slopes.
+        if max(hi[0] - lo[0], hi[1] - lo[1]) < 8.0:
+            continue
         # Sample triangles for coarse meshes (tilted boxes / shore banks) and vertices for dense meshes.
         corners = getattr(mesh, "corners", None)
         tris = pts[corners.reshape(-1, 3)] if corners is not None and len(corners) else pts.reshape(-1, 3, 3)
@@ -445,12 +448,115 @@ def _sample_bathymetry(scene, z0, cx, cy, water):
     return (ox, oy, inv, default_d), depth.ravel()
 
 
+def _add_roof_snow_caps(scene, snow_w):
+    """Build soft, rounded, eave-sagging subdivided snow blankets over elevated roof slabs."""
+    if snow_w <= .05 or getattr(scene, "_nature_snowcaps", False):
+        return
+    from ashen_core.scene import Instance
+    scene._nature_snowcaps = True
+    # Pre-collect world AABBs to avoid placing snow caps on walls hidden under an overhanging roof.
+    boxes = []
+    for obj in scene.objects:
+        if getattr(obj, "unseen", False) or hasattr(obj, "records") or getattr(obj, "_nature_tag", None):
+            continue
+        pts = obj.mesh.positions @ obj.transform.T + obj.position
+        boxes.append((obj, pts.min(0), pts.max(0)))
+    added = []
+    for obj, lo, hi in boxes:
+        if getattr(obj.mesh, "rule", None) is not None or len(obj.mesh.positions) > 4096:
+            continue
+        sx, sy, sz = float(hi[0] - lo[0]), float(hi[1] - lo[1]), float(hi[2] - lo[2])
+        if min(sx, sy) < .75 or max(sx, sy) > 26. or hi[2] < .65 or sz > 3.2:
+            continue
+        T = np.asarray(obj.transform, float)
+        w_up = T @ np.array([0., 0., 1.])
+        w_up_len = float(np.linalg.norm(w_up))
+        if w_up_len < 1e-5 or (w_up[2] / w_up_len) < .58:
+            continue
+        # Skip if another object hovers directly above this object's top center (e.g. cabin walls beneath a roof).
+        cx, cy = .5 * (lo[0] + hi[0]), .5 * (lo[1] + hi[1])
+        covered = False
+        for other, olo, ohi in boxes:
+            if other is obj:
+                continue
+            if olo[0] <= cx <= ohi[0] and olo[1] <= cy <= ohi[1] and olo[2] >= hi[2] - .35 and ohi[2] > hi[2] + .04:
+                covered = True
+                break
+        if covered:
+            continue
+        lp = np.asarray(obj.mesh.positions, float)
+        lx0, lx1 = float(lp[:, 0].min()), float(lp[:, 0].max())
+        ly0, ly1 = float(lp[:, 1].min()), float(lp[:, 1].max())
+        lz1 = float(lp[:, 2].max())
+        if (lx1 - lx0) < .4 or (ly1 - ly0) < .4:
+            continue
+        # Downslope direction in local XY so snow sags heaviest along the lower eave.
+        g_loc = np.linalg.solve(T, np.array([0., 0., -1.]))
+        gl_xy = g_loc[:2]
+        gl_n = float(np.linalg.norm(gl_xy))
+        if gl_n > 1e-4:
+            gl_xy = gl_xy / gl_n
+        else:
+            gl_xy = np.array([0., 0.])
+        nu, nv = 22, 22
+        u = np.linspace(-1., 1., nu)
+        v = np.linspace(-1., 1., nv)
+        uu, vv = np.meshgrid(u, v, indexing="xy")
+        # Smooth rounded pillow profile: swells plump across interior, rolls smoothly over edges, sags at eaves.
+        edge = np.maximum(np.abs(uu), np.abs(vv))
+        rad = np.sqrt(np.clip(uu * uu + vv * vv, 0., 2.))
+        # Gently round the rectangle corners and bulge slightly past eaves (+4..6% overhang).
+        over = 1.0 + .055 * np.clip((edge - .65) / .35, 0., 1.) ** 1.4
+        ex = .5 * (lx1 - lx0) * over
+        ey = .5 * (ly1 - ly0) * over
+        px = .5 * (lx0 + lx1) + uu * ex
+        py = .5 * (ly0 + ly1) + vv * ey
+        # Organic multi-harmonic wind drift undulation (zero flat plane!).
+        drift = (.55 + .22 * np.sin(uu * 2.7 + vv * 1.9 + .6) + .14 * np.cos(uu * 4.9 - vv * 3.6 + 1.4)
+                 + .09 * np.sin(uu * 8.1 + vv * 6.3))
+        k_snow = min(float(snow_w), 1.4)
+        # Plump domed snow blanket (~16..24 cm thick), rolling gently down at outer perimeter.
+        rim_t = np.clip((1. - edge) / .24, 0., 1.)
+        dome = np.sqrt(np.clip(rim_t * (2. - rim_t), 0., 1.))
+        down_bias = np.clip((uu * gl_xy[0] + vv * gl_xy[1]) * .5 + .5, 0., 1.)
+        # Soft sagging cornice droop past the roof edges (extra heavy on downslope eave).
+        lip_ring = np.clip((edge - .82) / .18, 0., 1.) ** 1.7
+        scallop = .78 + .22 * np.sin(uu * 7.5 + vv * 6.2 + .9)
+        sag = lip_ring * (.065 + .075 * down_bias) * scallop * k_snow
+        # Thick upper snow body + rounded rolled skirt tucking beneath the top edge.
+        thick = (.16 + .12 * drift + .05 * down_bias) * k_snow * dome - sag
+        # Local Z scale factor so thickness is in real world metres regardless of box scale!
+        z_scale = max(float(np.linalg.norm(T[:, 2])), 1e-3)
+        pz = lz1 + (thick / z_scale)
+        pos_grid = np.stack([px, py, pz], axis=-1).reshape(-1, 3).astype("f4")
+        # Build triangle indices for the (nu x nv) pillow grid.
+        idx = np.arange(nu * nv, dtype=np.int32).reshape(nv, nu)
+        a, b, c, d = idx[:-1, :-1].ravel(), idx[:-1, 1:].ravel(), idx[1:, 1:].ravel(), idx[1:, :-1].ravel()
+        tris = np.concatenate([np.stack([a, b, c], 1), np.stack([a, c, d], 1)], 0)
+        # Smooth averaged vertex normals (non-indexed Mesh(positions, normals)).
+        e1 = pos_grid[tris[:, 1]] - pos_grid[tris[:, 0]]
+        e2 = pos_grid[tris[:, 2]] - pos_grid[tris[:, 0]]
+        fn = np.cross(e1, e2)
+        vn = np.zeros_like(pos_grid)
+        for k in range(3):
+            np.add.at(vn, tris[:, k], fn)
+        vn /= np.maximum(np.linalg.norm(vn, axis=1, keepdims=True), 1e-6)
+        flat = tris.ravel()
+        cap_mesh = Mesh(pos_grid[flat], vn[flat].astype("f4"))
+        cap_surf = _surface("#dce6f4", roughness=.68)
+        cap_inst = Instance(cap_mesh, cap_surf, np.asarray(obj.position, float).copy(), T.copy(), True)
+        cap_inst._nature_tag = "snowcap"
+        added.append(cap_inst)
+    scene.objects.extend(added)
+
+
 def seen(scene, camera):
     """Pack volumes, water, wakes/rocks, bathymetry and weather into scene.atmosphere rows for both renderers."""
     st = getattr(scene, "_nature", None)
     w_state = getattr(scene, "world", None) or {}
+    clim = getattr(scene, "climate", None)
     rain_w = float(w_state.get("rain", 0.))
-    snow_w = float(w_state.get("snow", 0.))
+    snow_w = max(float(w_state.get("snow", 0.)), float(clim[3]) if clim is not None and len(clim) >= 4 else 0.)
     wet_w = float(w_state.get("wet", 0.))
     has_world_wx = rain_w > 0. or snow_w > 0. or wet_w > 0.
     if st is None and not has_world_wx:
@@ -481,6 +587,8 @@ def seen(scene, camera):
                 lamps.append(_glow((bdir[0] * 180., bdir[1] * 180., max(65., bdir[2] * 260.)), "#cfe2ff", 85000. * flash, 8.5, air=.08))
                 scene.lamps = lamps
 
+    if snow_w > .05:
+        _add_roof_snow_caps(scene, snow_w)
     bathy_pack = None
     if water is not None:
         z0, hs = water["z"], water["waves"]
@@ -536,12 +644,59 @@ def seen(scene, camera):
         if water["chan"] <= .5:
             bathy_pack = _sample_bathymetry(scene, z0, cx, cy, water)
 
+    # Probe real rock ledges under any falling-water volume so cascades bounce, split and aerate on actual geometry.
+    ledge_rows = []
+    has_ledges = 0
+    for vr in vols:
+        lrow = [0., 0., 0., 0.]
+        if float(vr[3, 3]) >= 0.:
+            bits = int(math.floor(float(vr[3, 3]) + 5e-4))
+            drop_k = (bits >> 16) / 63.
+            lip_r = 1. + 15. * (((bits >> 10) & 63) / 63.)
+            if drop_k > .01:
+                has_ledges = 1
+                x0, y0, z0, r0 = (float(x) for x in vr[0])
+                fx, fy, _, H = (float(x) for x in vr[1])
+                fl = math.hypot(fx, fy)
+                fwd = np.array([fx / fl, fy / fl]) if fl > 1e-3 else np.array([0., -1.])
+                lat = np.array([-fwd[1], fwd[0]])
+                w_lim = max(r0 * lip_r * 1.35, 1.2)
+                f_lim = max(fl * math.sqrt(max(H, .5) * .204) + 3.2, 2.5)
+                hits_u = []
+                for obj in scene.objects:
+                    if getattr(obj, "unseen", False) or getattr(obj, "_nature_tag", None) == "water" or hasattr(obj, "records"):
+                        continue
+                    pts = obj.mesh.positions @ obj.transform.T + obj.position
+                    if pts[:, 2].max() < z0 - H + .3 or pts[:, 2].min() > z0 - .25:
+                        continue
+                    rel = pts[:, :2] - np.array([x0, y0])
+                    al, af = np.abs(rel @ lat), rel @ fwd
+                    u = (z0 - pts[:, 2]) / max(H, .1)
+                    nrm = obj.mesh.normals @ obj.transform.T
+                    n_up = nrm[:, 2] / np.maximum(np.linalg.norm(nrm, axis=1), 1e-5)
+                    m = (al < w_lim) & (af > -.6) & (af < f_lim) & (u > .14) & (u < .86) & (n_up > .38)
+                    if m.any():
+                        hits_u.extend(u[m].tolist())
+                if hits_u:
+                    hits_u.sort()
+                    picked = []
+                    for uh in hits_u:
+                        if not picked or uh - picked[-1] > .15:
+                            picked.append(uh)
+                            if len(picked) == 3:
+                                break
+                    for k, uh in enumerate(picked):
+                        lrow[k] = float(uh)
+                    lrow[3] = min(1.4, max(.35, .14 * H))
+        ledge_rows.append(lrow)
+
     # Pad wakes to 8 whenever water is active so 32-subframe sweep() always sees identical atmosphere shape.
     n_wakes = 8 if water is not None else 0
     has_bathy = 1 if bathy_pack is not None else 0
-    n_rows = 8 + n_wakes + 4 * len(vols) + (256 if has_bathy else 0)
+    n_ledge = len(vols) if has_ledges else 0
+    n_rows = 8 + n_wakes + 4 * len(vols) + (256 if has_bathy else 0) + n_ledge
     rows = np.zeros((n_rows, 4), "f4")
-    rows[0] = (water["waves"] if water else 0., float(n_wakes), float(len(vols)), float(has_bathy))
+    rows[0] = (water["waves"] if water else 0., float(n_wakes), float(len(vols)), float(has_bathy + 2 * has_ledges))
     if water:
         rows[1] = (water["chop"], water["z"], water["gravity"], water["foam"])
         rows[2] = (water["flow"][0], water["flow"][1], water["chan"], water["clarity"])
@@ -549,7 +704,10 @@ def seen(scene, camera):
             rows[8 + i] = wk
     if bathy_pack is not None:
         rows[3] = bathy_pack[0]
-        rows[8 + n_wakes + 4 * len(vols):] = bathy_pack[1].reshape(256, 4)
+        rows[8 + n_wakes + 4 * len(vols):8 + n_wakes + 4 * len(vols) + 256] = bathy_pack[1].reshape(256, 4)
+    if has_ledges:
+        l_off = 8 + n_wakes + 4 * len(vols) + (256 if has_bathy else 0)
+        rows[l_off:l_off + n_ledge] = np.asarray(ledge_rows, "f4")
     if wx:
         rows[4] = (wx["fall"], wx["size"], wx["streak"], wx["flutter"])
         rows[5] = (*wx["vel"], wx["glow"])

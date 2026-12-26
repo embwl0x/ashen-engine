@@ -12,14 +12,10 @@ inline float4 natRow(constant CoreView &view, int k) {
     return skyRow(view, natBase(view)+k);
 }
 
-// White-spectrum 32-bit integer hash per pixel and sample: avoids the diagonal weave of screen patterns in dark volumes.
-inline float natNoise(float2 pixel, float turn) {
-    uint2 q = uint2(max(pixel, float2(0.f)));
-    uint h = q.x*0x9e3779b9u ^ q.y*0x85ebca6bu ^ uint(max(turn, 0.f)*131.f+1.f)*0xc2b2ae35u;
-    h ^= h >> 16u; h *= 0x7feb352du;
-    h ^= h >> 15u; h *= 0x846ca68bu;
-    h ^= h >> 16u;
-    return float(h)*(1.f/4294967296.f);
+// Interleaved gradient noise with exact subframe stratification: eliminates dot grain and diagonal IGN hatch.
+inline float natNoise(float2 pixel, float turn, float nSub) {
+    float ign = fract(52.9829189f*fract(dot(pixel, float2(.06711056f, .00583715f))));
+    return fract(ign+(turn+.5f)/max(1.f, nSub));
 }
 
 inline float natZig(float x, float seed) {
@@ -44,7 +40,7 @@ inline float natBathyAt(float2 xy, constant CoreView &view, int bStart, float4 b
 inline float natDepth(float2 xy, constant CoreView &view, thread float2 &gradD) {
     float4 hdr = natRow(view, 0);
     gradD = float2(0.f);
-    if (hdr.w<.5f) return 30.f;
+    if ((int(hdr.w+.5f)&1)==0) return 30.f;
     float4 bBox = natRow(view, 3);
     int bStart = 8+int(hdr.y+.5f)+4*int(hdr.z+.5f);
     float d = natBathyAt(xy, view, bStart, bBox);
@@ -76,12 +72,12 @@ inline float3 natWaterDisplace(float3 p0, float t, float foot, constant CoreView
     float depth = hasChan ? 2.2f : natDepth(p0.xy, view, gradD);
     outDepth = max(0.f, depth);
     float gLen = length(gradD);
-    bool nearBed = !hasChan && hdr.w>.5f && depth<max(4.5f*hs, 2.2f);
+    bool nearBed = !hasChan && ((int(hdr.w+.5f)&1)!=0) && depth<max(4.8f*hs, 2.4f);
     float2 shoreDir = gLen>1e-4f ? -gradD/gLen : ahead; // upslope toward shallow ground or bank
     float2 alongShore = float2(-shoreDir.y, shoreDir.x);
 
-    // Rock wave-parting: accumulate crest deflection, phase bend, leeward wave shadow and bow surge.
-    float rockShadow = 1.f, rockPhase = 0.f, rockFoam = 0.f;
+    // Rock wave-parting: accumulate crest deflection, phase bend, leeward wave shadow, bow surge and safe clearance.
+    float rockShadow = 1.f, rockClear = 1.f, rockPhase = 0.f, rockFoam = 0.f;
     float2 rockDeflect = float2(0.f);
     float3 disp = float3(0.f);
     float2 grad = float2(0.f);
@@ -91,15 +87,16 @@ inline float3 natWaterDisplace(float3 p0, float t, float foot, constant CoreView
         if (wk.z<=0.f || wk.w<=0.f) continue;
         float2 rel = p0.xy-wk.xy;
         float r = length(rel), R = wk.z, dr = r-R;
+        rockClear = min(rockClear, smoothstep(-.05f, .65f, dr));
         if (dr>-.4f && dr<7.f*R+5.f*hs+2.f) {
             float2 rdir = r>1e-3f ? rel/r : float2(0.f, 1.f);
             float down = dot(rel, ahead), lat = dot(rel, right), alat = abs(lat);
             // Incoming crest parts smoothly around left and right flanks of the rock.
             float wrap = exp(-pow(max(dr, 0.f)/max(1.8f*R+1.2f*hs, .55f), 2.f));
             float flank = smoothstep(-.4f*R, .6f*R, down+R);
-            rockPhase += wrap*1.45f*(1.f-.45f*saturate(abs(dot(rdir, right))));
-            float sLat = lat>=0.f ? 1.f : -1.f;
-            rockDeflect += right*(sLat*wrap*.85f*exp(-pow((down+.25f*R)/max(1.6f*R, .5f), 2.f)));
+            rockPhase += wrap*1.15f*(1.f-.45f*saturate(abs(dot(rdir, right))));
+            float sLat = clamp(lat/max(.55f*R, .25f), -1.f, 1.f);
+            rockDeflect += right*(sLat*wrap*.55f*exp(-pow((down+.25f*R)/max(1.6f*R, .5f), 2.f)));
             // Sheltered V-wake in the lee of the rock where primary swell parts and drops.
             if (down>-.15f*R) {
                 float leeW = R*(.92f+.22f*max(down, 0.f)/max(R, .3f));
@@ -116,13 +113,13 @@ inline float3 natWaterDisplace(float3 p0, float t, float foot, constant CoreView
             float c2 = coreGrain(float3(p0.xy*3.4f-ahead*1.3f*t+5.f, .75f*t));
             float collar = exp(-max(dr, 0.f)/max((.22f+.42f*hs)*(.45f+.85f*upFace), .12f))*wk.w*(.45f+.80f*upFace);
             float surge = exp(-max(dr, 0.f)/(.50f+.55f*hs))*wk.w*upFace;
-            disp.z += surge*(.06f+.19f*hs)*(.6f+.4f*sin(2.5f*t-2.1f*max(dr, 0.f)))*flank;
-            grad += rdir*(-surge*(.14f+.24f*hs));
+            disp.z += surge*(.05f+.16f*hs)*(.6f+.4f*sin(2.5f*t-2.1f*max(dr, 0.f)))*flank*smoothstep(-.25f, .05f, dr);
+            grad += rdir*(-surge*(.12f+.20f*hs));
             rockFoam = max(rockFoam, smoothstep(.32f, .74f, collar*(.48f+.85f*c2))*smoothstep(-.22f, .04f, dr));
         }
     }
 
-    // Bathymetry shoaling, sectional wave-group breaking, and smooth hand-off to ground shore wash (tide < 0.17 m).
+    // Bathymetry shoaling, sectional plunging/spilling wave-group breaking, and smooth swash run-up on wet sand.
     float shoal = 1.f, curl = 0.f, bankFoam = 0.f, shoreTap = 1.f;
     if (hasChan) {
         float hw = max(chanHW, 1.5f), edge = abs(p0.y)/hw;
@@ -130,50 +127,65 @@ inline float3 natWaterDisplace(float3 p0, float t, float foot, constant CoreView
         outDepth = 2.2f*(1.f-.82f*edge*edge);
         bankFoam = .48f*smoothstep(.88f, .995f, edge);
     } else if (nearBed) {
-        shoreTap = smoothstep(-.03f, .28f, depth);
+        shoreTap = smoothstep(-.03f, .30f, depth);
         float dEff = max(depth, .14f);
-        shoal = depth>0.f ? clamp(pow(1.95f*hs/dEff, .34f), 1.f, 2.15f)*smoothstep(0.f, .24f, depth) : 0.f;
+        shoal = depth>0.f ? clamp(pow(2.20f*hs/dEff, .38f), 1.f, 2.35f)*smoothstep(0.f, .24f, depth) : 0.f;
         // Crossing along-shore wave groups break the surf into peeling 8..22 m sections instead of one straight line.
         float sAlong = dot(p0.xy, alongShore);
         float section = .54f+.28f*sin(sAlong*.21f+.48f*t+.8f*sin(sAlong*.07f))+.18f*cos(sAlong*.11f-.33f*t+1.4f);
         float hLoc = hs*max(shoal, .85f)*(.72f+.56f*section);
-        // Break where ground depth drops near the Miche depth limit (~0.85 * H_local), further parted by rockShadow.
-        curl = smoothstep(.04f, .25f, depth)*exp(-pow((depth-.88f*hLoc)/max(.38f*hs, .16f), 2.f))*smoothstep(.42f, .82f, section)*rockShadow;
-        // Synchronised thin swash edge meeting deposits() foam at tide = 0..0.17 m.
+        // Break where ground depth drops near the Miche depth limit (~0.95 * H_local), further parted by rockShadow.
+        curl = smoothstep(.06f, .30f, depth)*exp(-pow((depth-.95f*hLoc)/max(.44f*hs, .20f), 2.f))*smoothstep(.36f, .78f, section)*rockShadow;
+        // Swash run-up surging smoothly up and receding down the wet beach, synced with deposits() shore foam.
         float swashK = smoothstep(.16f, .46f, hs);
-        if (swashK>.01f && depth<.32f && depth>-.12f) {
-            float ph = t*2.7f+coreGrain(float3(p0.xy*1.4f, 1.f))*1.6f+.31f*sin(t*4.7f+p0.y);
-            float wash = (.024f+.020f*sin(ph))*swashK;
-            disp.z += wash*(1.f-shoreTap)*smoothstep(-.12f, .02f, depth);
-            float laceN = coreGrain(float3(p0.xy*4.2f, .6f*t))*.65f+coreGrain(float3(p0.xy*9.5f+7.f, .9f*t))*.35f;
-            float rim = exp(-pow((depth-.04f)/.085f, 2.f))*smoothstep(.34f, .76f, laceN)*swashK;
-            bankFoam = max(bankFoam, saturate(rim*.92f*smoothstep(-.06f, .02f, depth)));
+        if (swashK>.01f && depth<.45f && depth>-.22f) {
+            float ph = t*2.4f+coreGrain(float3(p0.xy*1.1f, 1.f))*1.8f+.35f*sin(t*3.9f+sAlong*.25f);
+            float surgeUp = .5f+.5f*sin(ph);
+            float runup = (.018f+.055f*surgeUp)*swashK;
+            disp.z += runup*(1.f-shoreTap)*smoothstep(-.22f, .06f, depth);
+            float laceN = coreGrain(float3(p0.xy*3.8f, .55f*t))*.65f+coreGrain(float3(p0.xy*8.8f+7.f, .85f*t))*.35f;
+            float rim = exp(-pow((depth-.05f+.08f*surgeUp)/.11f, 2.f))*smoothstep(.30f, .74f, laceN)*swashK;
+            bankFoam = max(bankFoam, saturate(rim*.96f*smoothstep(-.14f, .02f, depth)));
         }
     }
 
     float jacobian = 0.f;
-    float2 refractDir = normalize(ahead+rockDeflect+float2(1e-6f, 0.f));
+    // Keep wave vector kd spatially constant inside dot(kd, p0.xy) so rock/shore refraction never folds triangles into black shards.
     for (int i=0; i<6; ++i) {
-        float2 kd = dirs[i].x*right+dirs[i].y*refractDir;
-        if (nearBed) kd = normalize(mix(kd, shoreDir, .74f*saturate(1.f-outDepth/max(3.6f*hs, 1.2f))));
+        float2 kd = dirs[i].x*right+dirs[i].y*ahead;
         float k = 6.2831853f/(wlens[i]*lscale);
         float filt = 1.f/(1.f+1.9f*(k*foot)*(k*foot));
         float amp = .52f*hs*wts[i]*shoal*filt*mix(rockShadow, 1.f, .25f*float(i)/5.f);
         float om = sqrt(grav*k);
-        float shallowLag = nearBed ? 2.2f*log(1.f+max(0.f, 2.8f*hs-outDepth)) : 0.f;
+        float shallowLag = nearBed ? .95f*log(1.f+max(0.f, 2.4f*hs-outDepth))*smoothstep(-.05f, .35f, depth) : 0.f;
         float ph = k*dot(kd, p0.xy)-om*t+float(i)*1.71f-shallowLag-rockPhase;
         float sn = sin(ph), cs = cos(ph);
-        float q = min(.86f, chop*(.40f+.32f*curl)/max(k*amp*5.6f, .18f));
+        float q = min(.72f, chop*(.38f+.26f*curl)/max(k*amp*5.8f, .20f))*rockClear;
         disp.xy -= kd*(q*amp*sn)*shoreTap;
         disp.z += amp*cs;
-        if (i<2 && curl>.02f) {
-            float crestPush = max(0.f, cs), faceSteep = saturate(cs*.65f+.35f);
-            disp.xy += shoreDir*(curl*hs*(.56f-.16f*float(i))*crestPush*crestPush);
-            disp.z += curl*amp*.48f*cs*faceSteep;
-            grad -= shoreDir*(curl*amp*k*.85f*crestPush*smoothstep(0.f, .7f, -sn));
-        }
         grad -= kd*(amp*k*sn);
         jacobian += q*amp*k*cs;
+    }
+    // Coherent shoaling shore-breaker train aligned smoothly to beach bathymetry: rises, steepens, curls forward and peels.
+    if (nearBed && !hasChan && hs>.20f && gLen>.02f) {
+        float shoreDist = clamp(max(depth, 0.f)/max(gLen, .07f), 0.f, 36.f);
+        float sAlong = dot(p0.xy, alongShore);
+        float peel = .55f+.28f*sin(sAlong*.18f+.42f*t)+.17f*cos(sAlong*.31f-.29f*t+1.2f);
+        float kB = 6.2831853f/max(7.5f, 11.5f*hs);
+        float omB = sqrt(grav*kB)*.86f;
+        float bendB = .45f*sin(sAlong*.11f+.7f)+.25f*cos(sAlong*.23f);
+        float phB = kB*shoreDist+omB*t+bendB-rockPhase*.55f;
+        float csB = cos(phB), snB = sin(phB);
+        float zone = smoothstep(.10f, .48f, depth)*exp(-pow((depth-1.15f*hs)/max(.85f*hs, .48f), 2.f))*rockShadow*rockClear;
+        float rise = zone*hs*(.92f+.45f*peel);
+        // Steep asymmetric shoreward wall + curling forward-pitched lip right over the trough!
+        float crestW = pow(max(0.f, csB), 1.35f);
+        float lipCurl = pow(max(0.f, csB), 2.15f);
+        disp.z += rise*(.85f*csB+.48f*lipCurl)-zone*hs*.28f*max(0.f, -csB);
+        disp.xy += shoreDir*(rise*(1.25f*lipCurl+.38f*crestW)*shoreTap);
+        grad += shoreDir*(rise*kB*(.95f*snB+1.55f*crestW*smoothstep(-.25f, .75f, snB)));
+        jacobian += rise*kB*(.60f*crestW+.95f*lipCurl);
+        curl = max(curl, zone*(.62f+.72f*lipCurl)*smoothstep(.12f, .72f, csB));
     }
     if (hasChan) {
         float2 rq = p0.xy*.95f-flow*(.8f*t);
@@ -224,9 +236,10 @@ inline float3 natWaterDisplace(float3 p0, float t, float foot, constant CoreView
         }
     }
 
-    if (nearBed && depth<.24f) disp.z *= smoothstep(-.02f, .24f, depth);
-    else if (nearBed && depth<.48f) disp.z = max(disp.z, -.22f*max(depth, 0.f));
-    outCrest = (hs>.22f && clarity>.01f) ? clarity*saturate((disp.z-.10f*min(hs,1.f))/max(.40f*hs,.16f)*.72f+.28f*max(jacobian,0.f)) : 0.f;
+    if (nearBed && depth<.28f) disp.z *= smoothstep(-.02f, .28f, depth);
+    else if (nearBed && depth<.55f) disp.z = max(disp.z, -.24f*max(depth, 0.f));
+    if (rockClear<.99f) disp.z = max(disp.z, -.18f*hs*rockClear);
+    outCrest = (hs>.22f && clarity>.01f) ? clarity*saturate((disp.z-.08f*min(hs,1.f))/max(.36f*hs,.15f)*.70f+.30f*max(jacobian,0.f)+.38f*curl) : 0.f;
     float whitecap = 0.f;
     if (hs>.28f && foamScale>.01f) {
         float2 wuv = float2(dot(p0.xy, right)*.75f, dot(p0.xy, ahead)*.16f-.42f*t);
@@ -236,15 +249,18 @@ inline float3 natWaterDisplace(float3 p0, float t, float foot, constant CoreView
         whitecap = max(smoothstep(.24f, .66f, jacobian*(.85f+.55f*chop)+.42f*crestBreak), spume*saturate(.35f+.65f*disp.z/hs));
     }
     float lipCascade = .65f+.55f*coreGrain(float3(p0.x*1.9f, p0.y*.7f+1.8f*t, .4f*t));
-    float breakerFoam = curl*smoothstep(.12f, .52f, (disp.z/max(hs,.1f))*lipCascade+.22f*jacobian+.18f);
+    float breakerFoam = curl*smoothstep(.08f, .44f, (disp.z/max(hs,.1f))*lipCascade+.26f*jacobian+.22f);
     outFoam = saturate(foamScale*max(max(whitecap, breakerFoam), max(wakeFoam, bankFoam)));
+    // Keep normal strictly upward-hemisphere so displaced water never flips into black shards at rock/shore seams.
+    float gMax = length(grad);
+    if (gMax>2.6f) grad *= (2.6f/gMax);
     outNormal = normalize(float3(-grad.x, -grad.y, 1.f));
     return p0+disp;
 }
 
 inline float natSnowLift(float3 at, float3 n, constant CoreView &view) {
     float snow = view.climate.w;
-    if (snow<=.01f || n.z<.12f) return 0.f;
+    if (snow<=.01f || n.z<.04f) return 0.f;
     float drift = .65f*coreGrain(at*1.15f+float3(3.7f,1.9f,0.f))+.35f*coreGrain(at*3.4f+9.1f);
     // Keep fire clearings flat and un-drifted.
     float4 hdr = natRow(view, 0);
@@ -257,7 +273,8 @@ inline float natSnowLift(float3 at, float3 n, constant CoreView &view) {
             keep *= smoothstep(rM*.6f, rM*1.15f, length(at-v0.xyz));
         }
     }
-    return (.036f+.044f*drift)*min(snow, 1.45f)*smoothstep(.08f, .52f, n.z)*keep;
+    // Subtle 3D snow thickness on terrain, ledges and branches (elevated roofs also get subdivided sagging caps).
+    return (.034f+.036f*drift)*min(snow, 1.45f)*smoothstep(.08f, .52f, n.z)*keep;
 }
 // END NATURE_COMMON
 
@@ -304,6 +321,35 @@ inline void natureSky(float3 ray, constant CoreView &view, thread float3 &sky, t
         under = true;
         return;
     }
+    // Continue horizon cloud layer smoothly past coreCloud's 80 km clip angle with zero hard band or vertical cumulus streaks.
+    if (view.weather.x>0.f) {
+        float zCut = max(.014f, (view.bank.x-view.eyeAndPlane.z)/74000.f);
+        if (ray.z<zCut+.020f) {
+            float blend = smoothstep(zCut+.018f, zCut-.004f, ray.z);
+            float muH = saturate(dot(normalize(float3(ray.xy, .02f)), view.directionAndPower.xyz)*.5f+.5f);
+            float3 hazeLin = mix(view.airLight.rgb, view.rimLight.rgb, .30f+.42f*muH);
+            float3 hazeRgb = pow(max(hazeLin, float3(0.f)), float3(1.f/2.2f));
+            float overcastK = smoothstep(.42f, .88f, view.weather.x);
+            float3 targetHz = hazeRgb;
+            if (overcastK>.01f) {
+                float3 hzRay = normalize(float3(ray.xy, zCut+.024f));
+#if ASHEN_GL
+                if (view.daylight.x>0.f) {
+                    CoreAir hzC = coreCloud(view.eyeAndPlane.xyz, hzRay, 80000.f, true);
+                    float3 hzCol = pow(max(hzC.light+hzC.through*pow(max(sky, float3(0.f)), float3(2.2f)), float3(0.f)), float3(1.f/2.2f));
+                    targetHz = mix(hazeRgb, hzCol, overcastK);
+                }
+#else
+                if (view.room.w>0.f) {
+                    CoreAir hzC = coreCloud(view.eyeAndPlane.xyz, hzRay, 80000.f, view, true);
+                    float3 hzCol = pow(max(hzC.light+hzC.through*pow(max(sky, float3(0.f)), float3(2.2f)), float3(0.f)), float3(1.f/2.2f));
+                    targetHz = mix(hazeRgb, hzCol, overcastK);
+                }
+#endif
+            }
+            sky = mix(sky, targetHz, blend*smoothstep(.15f, .45f, view.weather.x));
+        }
+    }
     float4 bolt = natRow(view, 7);
     if (bolt.w>.01f) {
         float3 bDir = normalize(bolt.xyz+float3(0.f, 0.f, 1e-5f));
@@ -336,7 +382,12 @@ inline float3 natureVertex(const device CoreObject &o, float3 at, thread float3 
 #if ASHEN_GROW
         lift *= .55f;
 #endif
-        at += normalize(float3(0.f, 0.f, 1.f)+.28f*normal)*lift;
+        // Soft rounded snow blanket that thickens upward and bulges/sags slightly over roof eaves and bevels.
+        float eaveBand = smoothstep(.06f, .35f, normal.z)*(1.f-smoothstep(.58f, .92f, normal.z));
+        float3 push = normalize(float3(0.f, 0.f, 1.f)+.32f*normal)*lift;
+        push.xy += normal.xy*(.55f*lift*eaveBand);
+        push.z -= .22f*lift*eaveBand;
+        at += push;
     }
     return at;
 }
@@ -369,10 +420,11 @@ inline float natVolDensityFast(float3 p, float t, float2 wind, float4 v0, float4
     return v2.x*smoothstep(.15f,.68f,(1.f-r*.92f)+(n-.46f)*1.3f)*smoothstep(-.05f,.05f,u)*(1.f-smoothstep(.60f,1.02f,u));
 }
 
-// Unified continuous volume law: fire, campfire, inferno, smoke (no cone edge), steam, dust, fog, and waterfalls.
-inline float natVolumeField(float3 p, float t, float2 wind, float4 v0, float4 v1, float4 v2, float4 v3,
-                            thread float3 &emit, thread float3 &albedo, thread float &g) {
-    emit = float3(0.f); albedo = v3.xyz;
+// Unified continuous volume law: fire, campfire, inferno, smoke (no cone edge), steam, dust, fog, and physical waterfalls.
+// For waterfalls (dropK > 0.01), outputs water thickness & air entrainment share in `airShare` and `waterGlint` so light follows real optics.
+inline float natVolumeField(float3 p, float t, float2 wind, float dtStep, float4 v0, float4 v1, float4 v2, float4 v3, float4 ledgeRow,
+                            thread float3 &emit, thread float3 &albedo, thread float &g, thread float &airShare) {
+    emit = float3(0.f); albedo = v3.xyz; airShare = 1.f;
     if (v3.w<0.f) {
         g = clamp(-v3.w, .02f, .95f);
         float3 rel = p-v0.xyz;
@@ -382,7 +434,8 @@ inline float natVolumeField(float3 p, float t, float2 wind, float4 v0, float4 v1
         if (ex*ey<=1e-4f || hz<-.25f || hz>1.25f) return 0.f;
         float prof = smoothstep(-.22f,.05f,hz)*exp(-max(hz,0.f)*2.35f)*(1.f-smoothstep(.75f,1.22f,hz));
         float3 q = p*(.85f/max(v1.w,.6f))-float3(wind*(.22f*t)+float2(.06f*t,.03f*t),.03f*t)+floor(v2.w+5e-4f)*13.7f;
-        float n = .54f*coreGrain(q)+.30f*coreGrain(q*2.17f+7.1f)+.16f*coreGrain(q*4.63f+19.3f);
+        float hf = 1.f/(1.f+pow(dtStep*2.2f/max(v1.w,.6f), 2.f));
+        float n = .58f*coreGrain(q)+.30f*coreGrain(q*2.17f+7.1f)+.12f*hf*coreGrain(q*4.2f+19.3f);
         return v2.x*ex*ey*prof*smoothstep(.30f,.78f,n+.18f*(1.f-saturate(hz)));
     }
     g = clamp(fract(v3.w), .02f, .95f);
@@ -402,57 +455,132 @@ inline float natVolumeField(float3 p, float t, float2 wind, float4 v0, float4 v1
     float uc = clamp(u, 0.f, 1.05f);
     float3 s1 = brushAxis(up), s2 = cross(up, s1);
 
-    // Waterfalls (dropK > 0, lipR > 1): compact arched sheet at the lip, accelerating straight down under gravity,
-    // spreading into falling droplet streaks, and drifting into a billowing mist cloud at the base.
+    // Physical falling water (dropK > 0):
+    // 1. Clear smooth sheet bending over the lip (low airShare, rock visible behind).
+    // 2. Continuity thinning + Rayleigh-Taylor tearing into multi-speed tumbling ropes & clumps.
+    // 3. Real rock ledge impacts kick water outward, split streams and spike airShare to white foam.
+    // 4. Churning plunge boil and billowing translucent base mist cloud.
     if (dropK>.01f) {
-        // Horizontal lip axis runs perpendicular to flow.xy; gravity plunges along -Z.
         float2 fXY = v1.xy; float fLen = length(fXY);
         float2 fwd2 = fLen>1e-3f ? fXY/fLen : float2(0.f, -1.f);
         float3 fwd = float3(fwd2, 0.f), lat = float3(-fwd2.y, fwd2.x, 0.f);
-        float fall = v0.z-p.z; // positive metres dropped below the lip
+        float fall = v0.z-p.z;
         float uFall = fall/H;
-        if (uFall<-.04f || uFall>1.16f) return 0.f;
+        if (uFall<-.04f || uFall>1.18f) return 0.f;
         float ucF = clamp(uFall, 0.f, 1.05f);
-        // Parabolic free-fall trajectory forward from the lip (x_fwd ~ v_fwd * sqrt(2*fall/g)) + gentle wind drift on atomized spray.
-        float tFall = sqrt(max(fall, 0.f)*.204f); // sqrt(2*z/9.81)
-        float launch = fLen*tFall*(.72f+.24f*dropK);
-        float3 drift = float3(wind, 0.f)*(pow(ucF, 2.0f)*tFall*(.18f+.34f*dropK));
+        float tFall = sqrt(max(fall, 0.f)*.204f);
+
+        // Accumulate outward bounces, lateral splits and aeration bursts from detected rock ledges.
+        float ledgePush = 0.f, ledgeAerate = 0.f, ledgeSplit = 0.f;
+        float lStep = ledgeRow.w;
+        for (int li=0; li<3; ++li) {
+            float uL = li==0 ? ledgeRow.x : (li==1 ? ledgeRow.y : ledgeRow.z);
+            if (uL>.08f && uL<.92f) {
+                float after = smoothstep(uL-.03f, uL+.11f, ucF);
+                float hitBand = exp(-pow((ucF-uL)/.065f, 2.f));
+                ledgePush += after*lStep*(.45f+.25f*float(li==0));
+                ledgeAerate = max(ledgeAerate, hitBand*.82f+after*.24f);
+                ledgeSplit += after*(.42f+.18f*float(li));
+            }
+        }
+
+        float launch = fLen*tFall*(.78f+.22f*dropK)+ledgePush;
+        float3 drift = float3(wind, 0.f)*(pow(ucF, 1.9f)*tFall*(.16f+.32f*dropK));
         float3 center = float3(v0.x, v0.y, p.z)+fwd*launch+drift;
         float3 rel = p-center;
-        // Compact lip width & thickness at uFall=0, spreading gracefully as entrained air widens the plume.
-        float wHalf = v0.w*lipR+v2.z*pow(max(fall,0.f), .82f)*.55f;
-        float tHalf = v0.w*(.58f+.38f*smoothstep(0.f,.28f,ucF))+v2.z*pow(max(fall,0.f), .88f)*(.42f+.62f*ucF*dropK);
-        float rx = dot(rel, lat)/max(wHalf, 1e-3f);
-        float ry = dot(rel, fwd)/max(tHalf, 1e-3f);
+        float latPos = dot(rel, lat), fwdPos = dot(rel, fwd);
+
+        // Sheet thins initially as gravity accelerates it, then widens as entrained air & ledge splits spread it out.
+        float wHalf = v0.w*lipR*(1.f+.32f*ledgeSplit)+v2.z*pow(max(fall,0.f), .85f)*.55f;
+        float thinFactor = 1.f/sqrt(1.f+3.2f*smoothstep(0.f, .24f, ucF));
+        float tHalf = v0.w*(.52f*thinFactor+.55f*smoothstep(.12f, .78f, ucF)+.48f*ledgeAerate)+v2.z*pow(max(fall,0.f), .90f)*(.42f+.58f*ucF*dropK);
+
+        // Domain-warped organic lateral curvature & ledge stream-splitting (never parallel straight bars).
+        float lScale = max(.35f, v0.w*1.5f);
+        float rx = latPos/max(wHalf, 1e-3f), ry = fwdPos/max(tHalf, 1e-3f);
+        // Carve natural channel splits below rock ledges so the waterfall forks into distinct tumbling cascades.
+        float splitCarve = 0.f;
+        if (ledgeSplit>.05f) {
+            float ch = coreGrain(float3(latPos/(wHalf*.48f)+seed*3.1f, ucF*2.4f, 1.7f));
+            splitCarve = saturate(ledgeSplit*.75f)*smoothstep(.52f, .82f, ch)*smoothstep(.15f, .65f, 1.f-abs(rx));
+        }
         float rLip = sqrt(rx*rx+ry*ry);
-        float mistMask = smoothstep(.58f, .94f, ucF)*(1.f-smoothstep(.98f, 1.16f, uFall));
-        float3 mistDrift = float3(wind, 0.f)*(.55f*ucF);
-        float3 mRel = p-(float3(v0.x,v0.y,v0.z-H)+fwd*(fLen*sqrt(H*.204f))+mistDrift);
-        float rMist = length(float3(dot(mRel,lat)/(wHalf*1.65f), dot(mRel,fwd)/(tHalf*2.1f), (mRel.z-.30f*tHalf)/max(.30f*H, 1.35f)));
-        if (rLip>1.45f && (mistMask<.01f || rMist>1.0f)) return 0.f;
-        float vDown = max(abs(v1.z), 4.0f)+4.2f*dropK*sqrt(max(fall, .05f));
-        float stretch = 1.f/(1.f+3.6f*dropK*smoothstep(.02f, .52f, ucF));
-        // Curtain ribbons stretched vertically, breaking into fine aerated streams and droplets further down.
-        float3 q = float3(dot(rel,lat)/(v0.w*1.15f), dot(rel,fwd)/(v0.w*1.25f), (fall-vDown*t)*stretch/(v0.w*2.6f))+seed*float3(7.1f,13.3f,5.7f);
-        float n1 = coreGrain(q), n2 = coreGrain(q*float3(2.8f,2.3f,1.4f)+9.1f), n3 = coreGrain(q*float3(6.2f,4.8f,2.0f)+21.f);
-        float breakup = smoothstep(.04f, .68f, ucF)*dropK;
-        float ribbon = pow(saturate(1.f-abs(2.f*n1-1.f)), 1.65f)*(.48f+.82f*n2)+.34f*n3;
-        float sheetCore = smoothstep(.18f+.38f*breakup, .64f+.18f*breakup, (1.f-rLip*.94f)+(ribbon-.46f)*(.48f+1.55f*breakup));
-        // Thin out slightly as water aerates and widens downward so dark wet cliff peeks through the edges.
-        float sheetD = sheetCore*(1.f-.38f*breakup)*smoothstep(-.02f, .04f, uFall)*(1.f-smoothstep(.88f, 1.04f, uFall));
+
+        // Plunge boil & rising base mist cloud.
+        float boilMask = smoothstep(.76f, .96f, ucF)*(1.f-smoothstep(.97f, 1.09f, uFall));
+        float mistMask = smoothstep(.54f, .92f, ucF)*(1.f-smoothstep(.99f, 1.18f, uFall));
+        float3 mistDrift = float3(wind, 0.f)*(.60f*ucF);
+        float3 mBase = float3(v0.x, v0.y, v0.z-H)+fwd*(fLen*sqrt(H*.204f)+ledgePush)+mistDrift;
+        float3 mRel = p-mBase;
+        float rMist = length(float3(dot(mRel,lat)/(wHalf*1.75f), dot(mRel,fwd)/(tHalf*2.3f+1.1f), (mRel.z-.32f*max(tHalf,1.f))/max(.32f*H, 1.45f)));
+        if (rLip>1.55f && (mistMask<.01f || rMist>1.0f)) return 0.f;
+
+        // Band-limit turbulence against raymarch step dtStep so 3m, 20m and 200m views are smooth without dot grain.
+        float vCore = max(abs(v1.z), 4.6f)+4.8f*dropK*sqrt(max(fall, .04f));
+        float vOuter = vCore*.56f; // air-dragged outer plumes trail noticeably slower than heavy falling liquid clumps
+        float breakup = saturate(smoothstep(.06f, .52f, ucF)*dropK+.60f*ledgeAerate);
+        // Fine anisotropic scales stretched vertically by gravity (real tearing ropes & falling clumps, never round cloud puffs).
+        float rScale = max(.16f, v0.w*.78f);
+        float hf = 1.f/(1.f+pow(dtStep/(rScale*.85f), 2.f));
+        float zStretch = 1.65f+2.35f*sqrt(max(ucF, .02f));
+
+        // 3D domain-warped coordinates so ropes curve, braid and split organically instead of straight vertical bars.
+        float3 qWarp = float3(latPos/(rScale*3.2f), fwdPos/(rScale*2.6f), (fall-vCore*t*.70f)/(rScale*5.5f))+seed*float3(4.7f,9.1f,3.3f);
+        float2 wLat = (float2(coreGrain(qWarp), coreGrain(qWarp+float3(13.7f,5.3f,19.1f)))-.5f)*(1.45f*breakup+.22f);
+
+        // Fast heavy liquid clumps/slugs (sharply ridged & vertically elongated) + slower trailing lacy whitewater ropes.
+        float3 qClump = float3((latPos/rScale)+wLat.x, (fwdPos/(rScale*.95f))+wLat.y, (fall-vCore*t)/(rScale*zStretch))+seed*float3(7.1f,13.3f,5.7f);
+        float3 qPlume = float3((latPos/(rScale*1.35f))+wLat.x*1.35f, (fwdPos/(rScale*1.15f))+wLat.y, (fall-vOuter*t)/(rScale*(zStretch*.78f)))+seed*float3(17.3f,2.9f,11.7f);
+
+        float c1 = coreGrain(qClump), c2 = coreGrain(qClump*float3(2.1f,2.0f,1.45f)+6.7f);
+        float p1 = coreGrain(qPlume), p2 = coreGrain(qPlume*float3(2.3f,2.1f,1.6f)+11.3f);
+        float ridgeC = pow(saturate(1.f-abs(2.f*c1-1.f)), 1.35f);
+        float clumps = smoothstep(.22f, .74f, .62f*ridgeC+.38f*hf*c2);
+        float ropes  = smoothstep(.18f, .72f, .58f*p1+.42f*hf*p2);
+
+        // Smooth glassy continuous bending sheet at the lip (rock visible behind) tearing into distinct falling ropes & clumps.
+        float lipSmooth = 1.f-smoothstep(.04f, .24f, ucF);
+        float lipStri = .88f+.18f*sin(latPos/(rScale*.52f)+wLat.x*2.6f);
+        float coreField = mix(lipStri*(.92f-.12f*c1), .64f*clumps+.36f*ropes, breakup);
+        float radialEnv = smoothstep(1.16f, .16f, rLip+splitCarve*1.05f-.34f*breakup*(coreField-.45f));
+        float sheetMask = radialEnv*smoothstep(-.022f, .032f, uFall)*(1.f-smoothstep(.90f, 1.04f, uFall));
+        // Thick liquid clumps & braided ropes stay crisp with real negative-space gaps revealing wet rock behind!
+        float waterThick = sheetMask*mix(.82f, smoothstep(.24f+.16f*breakup, .72f, coreField+.24f*(1.f-rLip)), breakup);
+
+        // Physical air entrainment: clear glassy water at lip (~0.04), frothy whitewater on ropes/clumps/ledge hits/boil.
+        float edgeAerate = smoothstep(.22f, .92f, rLip)*.38f;
+        float airBody = saturate(.04f+breakup*(.50f+.46f*ropes)+ledgeAerate*.80f+edgeAerate*breakup+boilMask*.88f);
+        airBody *= (1.f-.86f*lipSmooth);
+
+        // Churning whitewater boil right at impact + billowing translucent spray mist.
+        float boilD = 0.f;
+        if (boilMask>.01f && rLip<1.45f) {
+            float3 qb = (p-float3(0.f,0.f,1.1f*t))*(1.55f/max(tHalf,.42f))+seed*5.1f;
+            float nb = .62f*coreGrain(qb)+.38f*hf*coreGrain(qb*2.2f+8.3f);
+            boilD = boilMask*smoothstep(1.38f, .22f, rLip)*smoothstep(.22f, .74f, nb+.32f)*.92f;
+        }
         float mistD = 0.f;
         if (mistMask>.01f && rMist<1.0f) {
-            float3 qm = (p-mistDrift*.45f-float3(0.f,0.f,.55f*t))*(.90f/max(tHalf, .35f))+seed*11.3f;
-            float nm = .56f*coreGrain(qm)+.44f*coreGrain(qm*2.3f+7.f);
-            float envM = pow(saturate(1.f-rMist), 1.45f);
-            mistD = mistMask*envM*smoothstep(.16f, .74f, nm+.35f*(1.f-rMist))*.48f;
+            float3 qm = (p-mistDrift*.45f-float3(0.f,0.f,.55f*t))*(.95f/max(tHalf, .45f))+seed*11.3f;
+            float nm = .64f*coreGrain(qm)+.36f*hf*coreGrain(qm*2.1f+7.f);
+            float envM = pow(saturate(1.f-rMist), 1.65f);
+            mistD = mistMask*envM*smoothstep(.22f, .76f, nm+.28f*(1.f-rMist))*.36f;
         }
-        float dens = max(sheetD, mistD);
-        if (v2.y>0.f && sheetD>.02f) {
-            float k = v2.y*sheetD*(1.35f-.55f*ucF);
-            emit = float3(1.55f*k, .42f*k*k, .07f*pow(max(k-.35f,0.f), 3.f))*5.2f;
+
+        // Optical extinction scales smoothly from low-opacity glassy water at lip (rock clearly visible behind!) to bright aerated whitewater.
+        float clearSigma = .13f+.16f*waterThick;
+        float foamSigma  = v2.x*(.55f+.85f*airBody)*waterThick;
+        float sigBody = mix(clearSigma, foamSigma, smoothstep(.05f, .60f, airBody))*smoothstep(.01f, .10f, waterThick);
+        float sigTotal = max(max(sigBody, v2.x*boilD), v2.x*mistD);
+        airShare = max(airBody, saturate(boilD+mistD*1.5f));
+        albedo = mix(float3(.20f,.44f,.50f), v3.xyz, smoothstep(.07f, .58f, airShare));
+        g = mix(.80f, .34f, airShare);
+
+        if (v2.y>0.f && waterThick>.02f) {
+            float k = v2.y*waterThick*(1.10f-.46f*ucF);
+            emit = float3(1.25f*k, .28f*k*k, .032f*pow(max(k-.40f,0.f), 3.f))*2.35f;
         }
-        return dens>1e-4f ? v2.x*dens : 0.f;
+        return sigTotal>1e-4f ? sigTotal : 0.f;
     }
 
     // Buoyant plumes (smoke, fire, chimney, steam, dust):
@@ -470,27 +598,45 @@ inline float natVolumeField(float3 p, float t, float2 wind, float4 v0, float4 v1
     float dist = length(rv), r = dist/max(Rs, 1e-3f);
     if (r>mix(1.78f, 2.05f, wispK)) return 0.f;
 
-    float3 q = (p-up*(speed*t)-bend*.42f)*(mix(1.55f, 2.60f, wispK)/max(.55f*Rs0+.45f*v0.w, .01f))+seed*float3(17.3f,29.1f,11.7f);
+    float qScale = mix(1.55f, 2.60f, wispK)/max(.55f*Rs0+.45f*v0.w, .01f);
+    float hf = 1.f/(1.f+pow(dtStep*qScale*1.55f, 2.f)); // Nyquist band-limit prevents sub-step dot grain!
+    float3 q = (p-up*(speed*t)-bend*.42f)*qScale+seed*float3(17.3f,29.1f,11.7f);
     float lobe = coreGrain(q*.44f+float3(7.3f, 15.1f, 3.9f)); // coarse cauliflower lobes breaking the silhouette
     float wWarp = lobe-.5f;
     q += float3(wWarp, coreGrain(q*.48f+31.7f)-.5f, .55f*wWarp)*mix(1.55f, 2.20f, wispK);
-    float g1 = coreGrain(q), g2 = coreGrain(q*2.35f+5.7f);
+    float g1 = coreGrain(q), g2 = coreGrain(q*2.25f+5.7f);
     float r1 = 1.f-abs(2.f*g1-1.f), r2 = 1.f-abs(2.f*g2-1.f);
-    float billow = .62f*r1+.38f*r2, fbm = .64f*g1+.36f*g2;
+    float billow = mix(r1, .64f*r1+.36f*r2, hf), fbm = mix(g1, .66f*g1+.34f*g2, hf);
     float axial = smoothstep(mix(-.05f, -.005f, wispK), .05f, u)*(1.f-smoothstep(.54f, 1.02f, u));
     float flameSoot = 1.f;
     if (v2.y>0.f) {
         float ftop = mix(.38f, .52f, sootK), uf = uc/ftop;
         if (uf<1.32f) {
-            float3 qf = (p-up*(1.65f*speed*t)-bend*.35f)*(2.55f/max(v0.w,.02f))+seed*23.1f;
-            float fwx = coreGrain(qf*.55f)-.5f;
-            qf += float3(fwx, .75f*sin(qf.z*1.7f+qf.x)*.5f, .5f*fwx)*1.45f;
-            float tongues = .66f*pow(1.f-abs(2.f*coreGrain(qf)-1.f), 1.65f)+.34f*pow(1.f-abs(2.f*coreGrain(qf*2.35f+9.1f)-1.f), 1.45f);
-            float rf = dist/max(v0.w*max(.14f, 1.05f-.74f*saturate(uf)), 1e-3f);
-            float T = v2.y*(1.f-smoothstep(.04f, 1.18f, uf))*(1.14f-.80f*rf)*(.26f+1.28f*tongues);
-            if (T>.25f && u>-.03f) {
-                float k = (T-.25f)*1.68f;
-                emit = float3(1.55f*k, .47f*k*k, .092f*pow(max(k-.30f,0.f), 3.f))*mix(5.6f, 7.6f, sootK)*smoothstep(.25f,.48f,T)*smoothstep(-.03f,.03f,u);
+            float fScale = 2.45f/max(v0.w, .02f);
+            float fhf = 1.f/(1.f+pow(dtStep*fScale*1.45f, 2.f));
+            float3 qf = (p-up*(1.75f*speed*t)-bend*.35f)*fScale+seed*23.1f;
+            float fwx = coreGrain(qf*.52f)-.5f, fwy = coreGrain(qf*.52f+19.3f)-.5f;
+            qf += float3(fwx, fwy, .45f*(fwx-fwy))*1.55f;
+            // Sculpt distinct licking tongues with crisp dark gaps between fingers.
+            float tg1 = pow(1.f-abs(2.f*coreGrain(qf)-1.f), 2.15f);
+            float tg2 = pow(1.f-abs(2.f*coreGrain(qf*2.25f+9.1f)-1.f), 1.75f);
+            float tongues = mix(tg1, .66f*tg1+.34f*tg2, fhf);
+            float rf = dist/max(v0.w*max(.16f, 1.04f-.80f*saturate(uf)), 1e-3f);
+            float T = v2.y*(1.f-smoothstep(.02f, 1.06f, uf))*smoothstep(1.18f, .04f, rf)*(.12f+1.45f*tongues);
+            if (T>.26f && u>-.03f) {
+                // Saturated physical blackbody ramp: crimson tips -> vivid orange -> golden tongues -> tiny hot base core.
+                float tn = saturate((T-.26f)/1.12f);
+                float3 deepRed = float3(.72f, .052f, .003f);
+                float3 amber   = float3(1.32f, .27f,  .014f);
+                float3 gold    = float3(1.82f, .76f,  .075f);
+                float3 coreW   = float3(2.25f, 1.48f, .52f);
+                float3 bb = tn<.38f ? mix(deepRed, amber, tn/.38f)
+                          : (tn<.78f ? mix(amber, gold, (tn-.38f)/.40f)
+                                     : mix(gold, coreW, pow((tn-.78f)/.22f, 1.7f)));
+                // Confine hottest yellow-white heart strictly to the small central base so tongues stay richly orange/gold.
+                float heart = (1.f-smoothstep(.04f, .24f, uf))*(1.f-smoothstep(.08f, .36f, rf));
+                bb = mix(min(bb, gold), bb, heart);
+                emit = bb*mix(.76f, 1.38f, sootK)*smoothstep(.26f, .54f, T)*smoothstep(-.03f, .035f, u);
             }
             flameSoot = mix(.02f, sootK, smoothstep(.82f, .18f, T))*smoothstep(mix(.22f,.04f,sootK), mix(.52f,.24f,sootK), uc);
         } else flameSoot = sootK;
@@ -531,22 +677,36 @@ inline bool natVolumeHit(float3 eye, float3 way, float limit, float2 wind, float
         float hug = (bits-32.f*floor(bits/32.f))/31.f;
         float tmp1 = floor(bits/32.f), wispK = (tmp1-32.f*floor(tmp1/32.f))/31.f;
         float tmp2 = floor(tmp1/32.f), lipR = 1.f+15.f*((tmp2-64.f*floor(tmp2/64.f))/63.f), dropK = floor(tmp2/64.f)/63.f;
-        float speed = max(length(v1.xyz), .25f), H = max(v1.w, .05f), reach = mix(2.05f, 2.55f, wispK)*(dropK>.01f ? 1.85f : 1.f);
+        float speed = max(length(v1.xyz), .25f), H = max(v1.w, .05f), reach = mix(2.05f, 2.55f, wispK);
         float3 up = dropK>.01f ? float3(0.f, 0.f, -1.f) : v1.xyz/speed;
-        float n0 = t1, n1 = t0, stepSpan = (t1-t0)/7.f;
-        for (int k=0; k<=7; ++k) {
-            float tk = mix(t0, t1, float(k)/7.f);
+        float fLenH = length(v1.xy);
+        float3 fwdH = fLenH>1e-3f ? float3(v1.x/fLenH, v1.y/fLenH, 0.f) : float3(0.f, -1.f, 0.f);
+        float3 latH = float3(-fwdH.y, fwdH.x, 0.f);
+        float n0 = t1, n1 = t0;
+        int nRef = dropK>.01f ? 14 : 7;
+        float stepSpan = (t1-t0)/float(nRef);
+        for (int k=0; k<=14; ++k) {
+            if (k>nRef) break;
+            float tk = mix(t0, t1, float(k)/float(nRef));
             float3 pk = eye+way*tk;
             float s = dot(pk-v0.xyz, up), u = s/H, uc = clamp(u, 0.f, 1.05f);
             if (u<-.08f || u>1.20f) continue;
-            float3 bend = dropK>.01f
-                ? float3(v1.xy, 0.f)*sqrt(max(s,0.f)*.204f)+float3(wind,0.f)*(.65f*uc)
-                : float3(wind,0.f)*(max(s,0.f)/speed)*mix(.26f+.74f*pow(uc,.75f),.32f,hug);
-            float rLim = (v0.w*max(lipR,1.f)+v2.z*pow(max(s,0.f),.82f))*reach+(dropK>.01f ? .30f*H*smoothstep(.55f,1.f,uc) : 0.f)+.65f*stepSpan;
-            if (length(pk-(v0.xyz+up*s+bend))<=rLim) { n0 = min(n0, tk); n1 = max(n1, tk); }
+            if (dropK>.01f) {
+                float tF = sqrt(max(s,0.f)*.204f);
+                float3 ctr = float3(v0.x, v0.y, pk.z)+fwdH*(fLenH*tF+min(1.4f,.14f*H)*uc)+float3(wind,0.f)*(.65f*uc);
+                float3 dP = pk-ctr;
+                float wLim = (v0.w*lipR*1.65f+v2.z*pow(max(s,0.f),.85f)*.75f)*(1.f+.85f*smoothstep(.55f,1.f,uc))+.75f*stepSpan;
+                float tLim = (v0.w*1.75f+v2.z*pow(max(s,0.f),.90f)*1.1f+min(1.4f,.14f*H)*.7f)*(1.f+1.1f*smoothstep(.55f,1.f,uc))+.75f*stepSpan;
+                if (abs(dot(dP, latH))<=wLim && abs(dot(dP, fwdH))<=tLim) { n0 = min(n0, tk); n1 = max(n1, tk); }
+            } else {
+                float3 bend = float3(wind,0.f)*(max(s,0.f)/speed)*mix(.26f+.74f*pow(uc,.75f),.32f,hug);
+                float rLim = (v0.w*max(lipR,1.f)+v2.z*pow(max(s,0.f),.82f))*reach+.65f*stepSpan;
+                if (length(pk-(v0.xyz+up*s+bend))<=rLim) { n0 = min(n0, tk); n1 = max(n1, tk); }
+            }
         }
         if (n1<n0) return false;
-        float pad = max(1.4f*v0.w, .9f*stepSpan); t0 = max(t0, n0-pad); t1 = min(t1, n1+pad);
+        float pad = dropK>.01f ? max(.45f*v0.w, .75f*stepSpan) : max(1.4f*v0.w, .9f*stepSpan);
+        t0 = max(t0, n0-pad); t1 = min(t1, n1+pad);
     }
     return t1>t0;
 }
@@ -587,12 +747,12 @@ inline void natVolumesMarch(float3 eye, float3 way, float away, float2 pixel, fl
 #endif
                             , thread float3 &scatter, thread float &trans) {
     float4 hdr = natRow(view, 0);
-    int vStart = 8+int(hdr.y+.5f), count = min(int(hdr.z+.5f), 16);
+    int vStart = 8+int(hdr.y+.5f), count = min(int(hdr.z+.5f), 8);
     if (count<=0) return;
     float t = view.zenithAndTime.w, cap = min(away, 2500.f);
     float2 wind = view.climate.xy;
-    int plumeIds[16], nPlumes = 0, slabIds[16], nSlabs = 0;
-    float pT0[16], pT1[16], sT0[16], sT1[16];
+    int plumeIds[8], nPlumes = 0, slabIds[8], nSlabs = 0;
+    float pT0[8], pT1[8], sT0[8], sT1[8];
     for (int i=0; i<count; ++i) {
         float t0, t1;
         float4 v0 = natRow(view, vStart+4*i), v1 = natRow(view, vStart+4*i+1), v2 = natRow(view, vStart+4*i+2), v3 = natRow(view, vStart+4*i+3);
@@ -606,11 +766,14 @@ inline void natVolumesMarch(float3 eye, float3 way, float away, float2 pixel, fl
         int ti = plumeIds[a]; plumeIds[a] = plumeIds[b]; plumeIds[b] = ti;
         float f0 = pT0[a]; pT0[a] = pT0[b]; pT0[b] = f0; float f1 = pT1[a]; pT1[a] = pT1[b]; pT1[b] = f1;
     }
-    int baseSteps = mirrored ? 5 : (view.shutter.w>2.f ? 7 : 16), nLamps = int(view.room.x);
-    float jitter = natNoise(pixel, turn);
+    int baseSteps = mirrored ? 8 : (view.shutter.w>2.f ? 26 : 36), nLamps = int(view.room.x);
+    int hdrFlags = int(hdr.w+.5f);
+    int ledgeBase = vStart+4*count+((hdrFlags&1)!=0 ? 256 : 0);
+    bool hasLedges = (hdrFlags&2)!=0;
+    float jitter = natNoise(pixel, turn, view.shutter.w);
 
     int grpStart = 0;
-    while (grpStart<nPlumes && trans>.02f) {
+    while (grpStart<nPlumes && trans>.015f) {
         float seg0 = pT0[grpStart], seg1 = pT1[grpStart], minR = natRow(view, vStart+4*plumeIds[grpStart]).w;
         int grpEnd = grpStart+1;
         while (grpEnd<nPlumes && pT0[grpEnd]<=seg1) {
@@ -620,10 +783,10 @@ inline void natVolumesMarch(float3 eye, float3 way, float away, float2 pixel, fl
         }
         float span = seg1-seg0;
         if (span>1e-4f) {
-            int maxS = view.shutter.w>2.f ? 10 : 20;
-            int steps = min(maxS, max(baseSteps, int(ceil(span/max(.28f, 1.05f*minR)))));
+            int maxS = mirrored ? 12 : (view.shutter.w>2.f ? (hasLedges ? 44 : 36) : 52);
+            int steps = min(maxS, max(baseSteps, int(ceil(span/max(.07f, .22f*minR)))));
             float dt = span/float(steps);
-            for (int s=0; s<steps && trans>.02f; ++s) {
+            for (int s=0; s<steps && trans>.015f; ++s) {
                 float cur = seg0+(float(s)+jitter)*dt;
                 float3 p = eye+way*cur;
                 float sigTot = 0.f; float3 scatterStep = float3(0.f), emitTot = float3(0.f);
@@ -631,13 +794,19 @@ inline void natVolumesMarch(float3 eye, float3 way, float away, float2 pixel, fl
                     if (cur<pT0[m] || cur>pT1[m]) continue;
                     int idx = plumeIds[m];
                     float4 v0 = natRow(view, vStart+4*idx), v1 = natRow(view, vStart+4*idx+1), v2 = natRow(view, vStart+4*idx+2), v3 = natRow(view, vStart+4*idx+3);
-                    float3 emit, alb; float g;
-                    float sig = natVolumeField(p, t, wind, v0, v1, v2, v3, emit, alb, g);
+                    float4 lRow = hasLedges ? natRow(view, ledgeBase+idx) : float4(0.f);
+                    float3 emit, alb; float g, airS;
+                    float sig = natVolumeField(p, t, wind, dt, v0, v1, v2, v3, lRow, emit, alb, g, airS);
                     if (sig<=1e-4f && max(emit.r, max(emit.g, emit.b))<=1e-4f) continue;
                     emitTot += emit;
                     if (sig>1e-4f) {
-                        float probe = max(.024f, .50f*v0.w);
-                        float3 inLight = natAmbientLight(p, view)*(.52f+.48f*saturate((p.z-v0.z)/max(v1.w,.2f)));
+                        float probe = max(.024f, .45f*v0.w);
+                        float3 inLight = natAmbientLight(p, view)*(.56f+.44f*saturate((p.z-v0.z)/max(v1.w,.2f)));
+                        // Glossy grazing Fresnel glint on clear glassy waterfall lips (low airShare).
+                        if (airS<.85f) {
+                            float glint = (1.f-airS)*(.32f+.68f*pow(saturate(1.f-abs(way.z)), 2.4f));
+                            inLight += natAmbientLight(p, view)*(1.1f*glint);
+                        }
 #if ASHEN_GL
                         CoreEmitter src = coreEmitter(p-view.cameraOrigin.xyz);
 #else
@@ -652,30 +821,26 @@ inline void natVolumesMarch(float3 eye, float3 way, float away, float2 pixel, fl
                             if (vis>0.f) {
                                 float tau = natVolDensityFast(p+src.direction*probe, t, wind, v0, v1, v2, v3)*probe;
                                 float hg = .079577f*(1.f-g*g)/pow(max(1.f+g*g-2.f*g*dot(way, src.direction), 1e-3f), 1.5f);
-                                inLight += src.energy*(vis*(1.45f*hg+.08f))*(exp(-tau*.90f)+.28f*alb*exp(-tau*.23f));
+                                float specW = airS<.75f ? (1.f-airS)*.45f*pow(saturate(dot(way, src.direction)*.5f+.5f), 8.f) : 0.f;
+                                inLight += src.energy*(vis*(1.45f*hg+.09f+specW))*(exp(-tau*.90f)+.30f*alb*exp(-tau*.23f));
                             }
                         }
                         if (v2.y>0.f) {
-                            float3 fsrc = v0.xyz+normalize(v1.xyz+float3(1e-5f))*(.16f*v1.w), df = p-fsrc;
+                            float3 fsrc = v0.xyz+normalize(v1.xyz+float3(1e-5f))*(.18f*v1.w), df = p-fsrc;
                             float selfTau = natVolDensityFast(p-normalize(df+float3(1e-5f))*probe, t, wind, v0, v1, v2, v3)*probe;
                             float curlShade = .36f+.82f*exp(-sig*v0.w*.68f);
-                            inLight += float3(1.f,.32f,.055f)*(v2.y*v2.y*mix(3.2f,34.f,clamp(fract(v2.w),0.f,1.f))*v0.w*v0.w/(dot(df,df)+1.15f*v0.w*v0.w))*(exp(-selfTau*1.05f)+.28f*exp(-selfTau*.30f))*curlShade;
+                            inLight += float3(1.f,.34f,.055f)*(v2.y*v2.y*mix(2.6f,26.f,clamp(fract(v2.w),0.f,1.f))*v0.w*v0.w/(dot(df,df)+1.25f*v0.w*v0.w))*(exp(-selfTau*1.05f)+.28f*exp(-selfTau*.30f))*curlShade;
                         }
                         if (nLamps>0) {
-                            // Importance-stratified lamp evaluation keeps multi-lamp smoke well within 1080p60 budget.
-                            int evals = min(nLamps, 2);
-                            int startL = nLamps<=2 ? 0 : int(fract(jitter*13.f+float(s)*.618034f)*float(nLamps));
+                            // Deterministic lamp loop avoids per-pixel stochastic lamp speckle.
+                            int evals = min(nLamps, 4);
                             for (int li=0; li<evals; ++li) {
-                                int pick = (startL+li)%nLamps;
-                                CoreLamp L = view.lamps[pick];
+                                CoreLamp L = view.lamps[li];
                                 float far2;
-                                float3 q = lampPoint(L, p, fract(jitter*7.f+float(li)*.37f), fract(jitter*11.f), far2);
-                                float3 dl = q-p; float d2 = max(dot(dl,dl), .02f); float3 ldir = dl*rsqrt(d2);
-                                float3 le = lampLight(L, ldir, max(far2, .02f))*(float(nLamps)/float(evals));
+                                float3 q = lampPoint(L, p, .5f, .5f, far2);
+                                float3 dl = q-p; float d2 = max(dot(dl,dl), .04f); float3 ldir = dl*rsqrt(d2);
+                                float3 le = lampLight(L, ldir, max(far2, .04f));
                                 if (max(le.r, max(le.g, le.b))>.003f) {
-#if !ASHEN_GL && ASHEN_RT
-                                    if (!mirrored && v2.y<=0.f && (s&1)==0 && d2>.04f) le *= emitterRay(p, q, sceneAS, mesh);
-#endif
                                     float hgL = .079577f*(1.f-g*g)/pow(max(1.f+g*g-2.f*g*dot(way, ldir), 1e-3f), 1.5f);
                                     inLight += le*(1.45f*hgL+.08f)*exp(-sig*probe*.45f);
                                 }
@@ -701,12 +866,12 @@ inline void natVolumesMarch(float3 eye, float3 way, float away, float2 pixel, fl
     for (int m=0; m<nSlabs && trans>.02f; ++m) {
         int idx = slabIds[m];
         float4 v0 = natRow(view, vStart+4*idx), v1 = natRow(view, vStart+4*idx+1), v2 = natRow(view, vStart+4*idx+2), v3 = natRow(view, vStart+4*idx+3);
-        int steps = mirrored ? 6 : (view.shutter.w>2.f ? 10 : 16);
+        int steps = mirrored ? 6 : (view.shutter.w>2.f ? 14 : 20);
         float dt = (sT1[m]-sT0[m])/float(steps);
         for (int s=0; s<steps && trans>.02f; ++s) {
             float3 p = eye+way*(sT0[m]+(float(s)+jitter)*dt);
-            float3 emit, alb; float g;
-            float sig = natVolumeField(p, t, wind, v0, v1, v2, v3, emit, alb, g);
+            float3 emit, alb; float g, airS;
+            float sig = natVolumeField(p, t, wind, dt, v0, v1, v2, v3, float4(0.f), emit, alb, g, airS);
             if (sig<=1e-5f) continue;
             float3 inLight = natAmbientLight(p, view)*.9f;
 #if ASHEN_GL
@@ -737,9 +902,32 @@ inline void natVolumesMarch(float3 eye, float3 way, float away, float2 pixel, fl
 inline void natureReflect(float3 from, float3 dir, float dist, float dice, constant CoreView &view,
                           CoreShadow shadow, CoreWorld sceneAS, const device CoreObject *mesh, thread float3 &endLight) {
     float4 hdr = natRow(view, 0);
-    if (hdr.z<=0.f) return;
+    int vStart = 8+int(hdr.y+.5f), count = min(int(hdr.z+.5f), 8);
+    if (count<=0) return;
+    float t = view.zenithAndTime.w, cap = min(dist, 2500.f);
+    float2 wind = view.climate.xy;
     float vTrans = 1.f; float3 vScat = float3(0.f);
-    natVolumesMarch(from, dir, dist, float2(dice*512.f, fract(dice*37.f)*512.f), view.shutter.z, true, view, shadow, sceneAS, mesh, vScat, vTrans);
+    float3 amb = natAmbientLight(from+dir*4.f, view);
+    for (int i=0; i<count && vTrans>.04f; ++i) {
+        float4 v0 = natRow(view, vStart+4*i), v1 = natRow(view, vStart+4*i+1), v2 = natRow(view, vStart+4*i+2), v3 = natRow(view, vStart+4*i+3);
+        float t0, t1;
+        if (v3.w<0.f || !natVolumeHit(from, dir, cap, wind, v0, v1, v2, v3, t0, t1, true)) continue;
+        float dt = (t1-t0)*(1.f/6.f);
+        for (int k=0; k<6 && vTrans>.04f; ++k) {
+            float3 p = from+dir*(t0+(float(k)+dice)*dt);
+            float sig = natVolDensityFast(p, t, wind, v0, v1, v2, v3);
+            if (sig>1e-4f) {
+                float stepT = exp(-sig*dt);
+                float3 emit = float3(0.f);
+                if (v2.y>0.f) {
+                    float u = clamp((p.z-v0.z)/max(v1.w,.2f), 0.f, 1.f);
+                    emit = float3(1.8f, .62f, .09f)*(v2.y*(1.f-smoothstep(.08f, .55f, u))*2.4f);
+                }
+                vScat += vTrans*(v3.xyz*amb+emit)*(1.f-stepT);
+                vTrans *= stepT;
+            }
+        }
+    }
     endLight = endLight*vTrans+vScat;
 }
 #endif
@@ -770,7 +958,18 @@ inline void natWeatherMarch(float3 eye, float3 way, float away, float2 pixel, fl
     int nLamps = int(view.room.x);
     float3 skyAmb = natAmbientLight(eye+way*6.f, view);
 
-    // Four distance bands to 62 m: keeps 1080p60 storm under 25 ms while rain fades smoothly into the base rain fog.
+    float4 hdrW = natRow(view, 0);
+    int vStartW = 8+int(hdrW.y+.5f), nVolsW = min(int(hdrW.z+.5f), 16);
+    // Hoist nearest/strongest fire volume once outside the DDA loop so rain catches warm fire glint cleanly.
+    float4 fireV0 = float4(0.f); float fireHeat = 0.f;
+    for (int vi=0; vi<nVolsW; ++vi) {
+        float4 fv0 = natRow(view, vStartW+4*vi), fv2 = natRow(view, vStartW+4*vi+2);
+        if (fv2.y>fireHeat) { fireHeat = fv2.y; fireV0 = fv0; }
+    }
+    int nSub = max(1, int(view.shutter.w+.5f)), curSub = int(view.shutter.z+.5f);
+    bool stratStreak = streakK>.25f && nSub>1;
+    float subGain = stratStreak ? float(nSub) : 1.f;
+    // Four distance bands to 62 m: keeps 1080p60 storm fast while rain fades smoothly into the base rain fog.
     float cBase[4] = {.36f, .86f, 2.05f, 4.90f};
     float sStarts[4] = {.40f, 2.4f, 7.6f, 20.5f};
     float sEnds[4] = {3.2f, 9.6f, 25.0f, 62.0f};
@@ -802,9 +1001,13 @@ inline void natWeatherMarch(float3 eye, float3 way, float away, float2 pixel, fl
             float3 cf = float3(cell);
             float h0 = studioHash(cf+float3(seed, float(lvl)*19.f, 3.7f));
             if (h0<prob) {
+                float h3 = studioHash(cf+float3(37.7f,23.9f,11.1f));
+                // Stratified subframe ownership: each raindrop draws ONE continuous soft streak over the whole exposure,
+                // eliminating parallel multi-subframe ghost bundles during camera motion.
+                int owner = min(nSub-1, int(floor(h3*float(nSub))));
+                if (!stratStreak || owner==curSub) {
                 float h1 = studioHash(cf+float3(7.1f,13.3f,29.7f));
                 float h2 = studioHash(cf+float3(19.9f,3.1f,41.3f));
-                float h3 = studioHash(cf+float3(37.7f,23.9f,11.1f));
                 float h4 = studioHash(cf+float3(53.1f,11.7f,23.3f));
                 float3 cLoc = float3(.20f+.60f*h1, .20f+.60f*h2, .24f+.52f*h3);
                 if (flutter>1e-4f) {
@@ -813,10 +1016,10 @@ inline void natWeatherMarch(float3 eye, float3 way, float away, float2 pixel, fl
                 }
                 float3 cWorld = (cf+cLoc)*cs3+vel*t-off;
                 float sHit0 = dot(cWorld-eye, way);
-                // Per-drop size distribution drives both physical radius and streak length.
+                // Per-drop size distribution drives both physical radius and streak length; enforce >=1.45px soft width to kill pixel dashing.
                 float sizeVar = .38f+1.45f*h4*h4;
                 float rPhys = rBase*sizeVar*(1.f+.42f*float(lvl));
-                float rPix = max(sHit0*pixAng*mix(.84f, .58f, streakK), .00055f);
+                float rPix = max(sHit0*pixAng*mix(.92f, 1.48f, streakK), .0008f);
                 float rBokeh = (1.f-.88f*streakK)*(sHit0<1.45f ? .015f*saturate((1.45f-sHit0)/1.05f) : 0.f);
                 float rEff = max(max(rPhys, rPix), rBokeh);
                 float lenVar = .26f+1.55f*h1*h1;
@@ -831,22 +1034,24 @@ inline void natWeatherMarch(float3 eye, float3 way, float away, float2 pixel, fl
                 float dPerp = (hL>.02f || rBokeh>rPhys) ? length(miss) : sqrt(max(0.f, dot(miss,miss)-.45f*alongV*alongV));
                 float alpha = 0.f;
                 if (sHit>.36f && sHit<away && dPerp<rEff) {
-                    // Motion-blurred drop has a slightly denser leading head and soft feathered tail.
-                    float endTaper = hL>.01f ? (1.f-smoothstep(.28f*hL, hL, abs(uSeg)))*(.72f+.28f*smoothstep(-hL, hL*.4f, uSeg)) : 1.f;
+                    // Smooth cosine longitudinal taper + C2 bell-curve cross-section (never checkerboard dashed).
+                    float uEnd = hL>.01f ? saturate(abs(uSeg)/hL) : 0.f;
+                    float endTaper = hL>.01f ? cos(1.570796f*uEnd)*(.74f+.26f*smoothstep(-hL, hL*.4f, uSeg)) : 1.f;
                     float nearFade = smoothstep(.36f+18.f*rBase, .82f+42.f*rBase, sHit);
                     float area2D = min(.92f, 1.35f*saturate((rPhys*rPhys)/max(rEff*rEff, 1e-8f)))*nearFade;
-                    float line1D = (.18f+.34f*sizeVar)*saturate(rPhys/rEff)*smoothstep(.38f, 1.7f, sHit);
+                    float line1D = (.36f+.54f*sizeVar)*saturate(rPhys/rEff)*smoothstep(.38f, 1.6f, sHit);
+                    float uR = dPerp/max(rEff, 1e-6f);
                     float prof = (rBokeh>rPhys) ? (.35f+.65f*smoothstep(rEff, rEff*.45f, dPerp))*smoothstep(rEff, rEff*.72f, dPerp)
-                                                : pow(smoothstep(rEff, rEff*.10f, dPerp), mix(1.f, 1.38f, streakK));
+                                                : pow(saturate(1.f-uR*uR), mix(1.25f, 1.85f, streakK));
                     // Rain streaks fade with distance into atmospheric haze; snow keeps visibility further out.
                     float distFade = mix(1.f/(1.f+.018f*sHit), exp(-sHit*.040f)/(1.f+.058f*sHit), streakK);
                     alpha = mix(area2D, line1D, streakK)*prof*endTaper*distFade;
                 }
-                if (alpha>.0025f) {
+                if (alpha>.002f) {
                     float3 wHit = eye+way*sHit;
                     float shelter = 1.f;
 #if !ASHEN_GL && ASHEN_RT
-                    if (sHit<9.f && wHit.z<7.f && alpha>.035f) {
+                    if (sHit<9.f && wHit.z<7.f && alpha>.03f) {
                         float reachS = uVel.z<-.05f ? 12.f : min(9.f, max(0.f, wHit.z-.08f));
                         if (reachS>.12f) {
                             float3 roofVis = emitterRay(wHit, wHit-uVel*reachS, sceneAS, mesh);
@@ -857,8 +1062,10 @@ inline void natWeatherMarch(float3 eye, float3 way, float away, float2 pixel, fl
                     if (shelter>.05f) {
                         float bandFade = smoothstep(s0*.85f, s0*1.18f, sHit)*(lvl==3 ? (1.f-smoothstep(48.f, 66.f, sHit)) : (1.f-smoothstep(sEnds[lvl]*.76f, sEnds[lvl], sHit)));
                         alpha *= shelter*bandFade;
-                        if (alpha>.002f) {
-                            float3 pLight = skyAmb*mix(.92f, .52f, streakK)+glow*2.2f;
+                        if (alpha>.0018f) {
+                            // Keep faint silvery sky rim scatter on rain even between lightning flashes at dusk/night.
+                            float3 skyRim = max(skyAmb, float3(.062f, .080f, .118f)*(.55f+.45f*saturate(way.z+.35f)));
+                            float3 pLight = mix(skyAmb*.92f, skyRim*.74f, streakK)+glow*2.2f;
 #if ASHEN_GL
                             CoreEmitter src = coreEmitter(wHit-view.cameraOrigin.xyz);
 #else
@@ -883,15 +1090,21 @@ inline void natWeatherMarch(float3 eye, float3 way, float away, float2 pixel, fl
                                 float3 ldir = dl*rsqrt(d2);
                                 float3 le = lampLight(L, ldir, max(far2, .04f));
                                 // Glint brightening as rain drops pass through a lamp's near field.
-                                float nearBoost = mix(1.f, 1.f+2.4f*exp(-d2*.08f), streakK);
-                                float lPh = mix(.65f, .35f+2.2f*pow(saturate(dot(way, -ldir)*.5f+.5f), 4.5f), streakK);
+                                float nearBoost = mix(1.f, 1.f+2.8f*exp(-d2*.07f), streakK);
+                                float lPh = mix(.65f, .38f+2.2f*pow(saturate(dot(way, -ldir)*.5f+.5f), 4.5f), streakK);
                                 pLight += le*(lPh*nearBoost);
                             }
-                            float brightVar = mix(.82f+.36f*h2, .48f+1.15f*h2*h2, streakK);
-                            scatter += trans*alpha*(tint*pLight*brightVar);
-                            trans *= (1.f-alpha*mix(.74f, .30f, streakK));
+                            // Catch warm amber glint on rain falling in front of a fire volume.
+                            if (fireHeat>.1f) {
+                                float3 df = fireV0.xyz-wHit; float d2f = max(dot(df,df), .18f);
+                                pLight += float3(1.f,.44f,.12f)*(fireHeat*2.8f*fireV0.w/(d2f*.35f+1.f));
+                            }
+                            float brightVar = mix(.82f+.36f*h2, .52f+1.10f*h2*h2, streakK);
+                            scatter += trans*(alpha*subGain)*(tint*pLight*brightVar);
+                            trans *= (1.f-min(.92f, alpha*subGain)*mix(.74f, .28f, streakK));
                         }
                     }
+                }
                 }
             }
             sCur = sNext;
@@ -1015,7 +1228,7 @@ inline float3 natWetGlassNormal(float3 n, float3 p, float t, float foot, float r
                 float rad = .0072f, invR2 = 1.f/(rad*rad);
                 float q2 = (du*du+(dy*sy)*(dy*sy))*invR2;
                 if (q2<1.f) {
-                    float dHdq = -1.45f*pow(1.f-q2, .45f)*.0038f*fadeR;
+                    float dHdq = -2.2f*pow(1.f-q2, 1.2f)*.0034f*fadeR;
                     float ddu = 2.f*du*invR2;
                     float ddy = 2.f*dy*sy*sy*invR2*(-1.f) - ddu*dzigDy;
                     gradG += float2(dHdq*ddu, dHdq*ddy);
@@ -1026,9 +1239,9 @@ inline float3 natWetGlassNormal(float3 n, float3 p, float t, float foot, float r
                 float qT = (du*du)/(wTrail*wTrail);
                 float wakeEnv = smoothstep(.82f*cyc, .02f, above)*smoothstep(.004f, .028f, above);
                 if (qT<1.f && wakeEnv>.005f) {
-                    float hAmp = .0016f*wakeEnv*(.38f+.62f*beadChain)*fadeR;
-                    float dhdu = hAmp*(-1.35f*pow(1.f-qT, .35f))*(2.f*du/(wTrail*wTrail));
-                    float dhdy = -dhdu*dzigDy + (.0016f*wakeEnv*fadeR*.62f*.5f*115.f*cos(yG*115.f+col*7.3f))*pow(1.f-qT, 1.35f)*.12f;
+                    float hAmp = .00095f*wakeEnv*(.38f+.62f*beadChain)*fadeR;
+                    float dhdu = hAmp*(-2.0f*pow(1.f-qT, 1.0f))*(2.f*du/(wTrail*wTrail));
+                    float dhdy = -dhdu*dzigDy + (.00095f*wakeEnv*fadeR*.62f*.5f*115.f*cos(yG*115.f+col*7.3f))*pow(1.f-qT, 2.0f)*.12f;
                     gradG += float2(dhdu, dhdy);
                 }
                 wiped = max(wiped, exp(-pow(du/.009f, 2.f))*smoothstep(.75f*cyc, .01f, above));
@@ -1036,23 +1249,24 @@ inline float3 natWetGlassNormal(float3 n, float3 p, float t, float foot, float r
         }
     }
 
-    // Three scales of stationary contact-angle droplets with analytical gradients.
-    float scalesG[3] = {26.f, 56.f, 112.f};
+    // Contact-angle droplets with C2-smooth domes (slope -> 0 at rim) and smooth lens scale:
+    // eliminates square-crumb lamp breakup while keeping glossy round refracting raindrops.
+    float scalesG[3] = {18.f, 34.f, 56.f};
     for (int dk=0; dk<3; ++dk) {
         float sc = scalesG[dk];
-        float fadeD = 1.f-smoothstep(.01f, .09f, foot*sc*.22f);
+        float fadeD = 1.f-smoothstep(.0020f, .011f, foot*sc*.24f);
         if (fadeD<=.005f) continue;
         float2 guv = float2(uG, yG)*sc+float(dk)*19.7f, dc = floor(guv);
         float hd = studioHash(float3(dc, 41.f+float(dk)*13.f));
-        if (hd<(.52f+.10f*float(dk))*saturate(rainWet)*(1.f-.85f*wiped)) {
+        if (hd<(.50f+.08f*float(dk))*saturate(rainWet)*(1.f-.85f*wiped)) {
             float2 ctr = .24f+.52f*float2(studioHash(float3(dc,3.7f)), studioHash(float3(dc,8.9f)));
             float2 d = fract(guv)-ctr;
-            float sy = d.y>0.f ? 1.18f : .78f;
-            float rad = .17f+.17f*hd, invR2 = 1.f/(rad*rad);
+            float sy = d.y>0.f ? 1.15f : .84f;
+            float rad = .20f+.15f*hd, invR2 = 1.f/(rad*rad);
             float r2 = (d.x*d.x+(d.y*sy)*(d.y*sy))*invR2;
             if (r2<1.f) {
-                float amp = (.0072f/sc)*(dk==2 ? .48f : 1.f)*fadeD;
-                float dH = -1.4f*pow(1.f-r2, .4f)*amp;
+                float amp = (.0034f/sc)*(dk==2 ? .42f : 1.f)*fadeD;
+                float dH = -2.35f*pow(1.f-r2, 1.35f)*amp;
                 gradG += float2(dH*(2.f*d.x*invR2*sc), dH*(2.f*d.y*sy*sy*invR2*sc));
             }
         }
@@ -1075,6 +1289,7 @@ inline void natureSurface(float3 p, float3 ground, float3 v, float3 px, float3 p
     float oceanDepth = 30.f;
     bool underWater = view.viewportAndFlags.w>=0.f && hdr.x>0.f && view.eyeAndPlane.z<w0.y-.005f;
 
+#if ASHEN_GL || !ASHEN_MATTER
     if (isOcean) {
         float3 wNorm = n;
         if (foot<.48f) {
@@ -1085,19 +1300,23 @@ inline void natureSurface(float3 p, float3 ground, float3 v, float3 px, float3 p
         float3 smoothN = normalize(mix(n, wNorm, .88f));
         float t = view.zenithAndTime.w, chopK = .45f+.65f*w0.x;
         float2 wf = w1.xy;
-        // Analytical directional capillary wavelets: smooth C1 normals with zero finite-difference noise overhead.
-        float f0 = 1.f/(1.f+5.f*foot*foot), f1 = 1.f/(1.f+24.f*foot*foot);
-        float wS = min(hdr.x*1.4f, 1.3f)*chopK;
+        // Domain-warped irrational-angle capillary wavelets: organic wind-ruffled water with ZERO comb pattern on calm lakes.
+        float f0 = 1.f/(1.f+6.f*foot*foot), f1 = 1.f/(1.f+28.f*foot*foot);
+        float calmTap = smoothstep(.04f, .36f, hdr.x);
+        float wS = (.16f+.84f*calmTap)*min(hdr.x*1.35f, 1.25f)*chopK;
         float2 gCap = float2(0.f);
-        if (f0>.01f) {
-            float2 k0 = float2(2.6f, 1.5f), k1 = float2(-1.9f, 3.1f), k2 = float2(5.4f, -3.8f), k3 = float2(-4.7f, -6.2f);
-            float2 xy0 = p.xy-wf*(.35f*t);
-            gCap += k0*(cos(dot(k0, xy0)-3.4f*t)*(.012f*wS*f0))
-                  + k1*(cos(dot(k1, xy0)+2.9f*t)*(.010f*wS*f0));
-            if (f1>.01f) {
-                float2 xy1 = p.xy-wf*(.60f*t);
-                gCap += k2*(cos(dot(k2, xy1)-5.8f*t)*(.0046f*chopK*f1))
-                      + k3*(cos(dot(k3, xy1)+6.4f*t)*(.0038f*chopK*f1));
+        if (f0>.01f && wS>.005f) {
+            float2 xy0 = p.xy-wf*(.32f*t);
+            float phW0 = .85f*sin(dot(float2(.41f, -.29f), xy0)+.7f*t)+.55f*cos(dot(float2(-.23f, .53f), xy0)-.5f*t);
+            float2 k0 = float2(1.93f, 1.27f), k1 = float2(-1.41f, 2.31f), k2 = float2(2.77f, -1.89f);
+            gCap += k0*(cos(dot(k0, xy0)+phW0-3.1f*t)*(.0085f*wS*f0))
+                  + k1*(cos(dot(k1, xy0)-phW0*.8f+2.6f*t)*(.0072f*wS*f0))
+                  + k2*(cos(dot(k2, xy0)+phW0*1.1f-2.3f*t)*(.0054f*wS*f0));
+            if (f1>.01f && calmTap>.05f) {
+                float2 xy1 = p.xy-wf*(.55f*t);
+                float2 k3 = float2(4.63f, -3.17f), k4 = float2(-3.91f, -5.29f);
+                gCap += k3*(cos(dot(k3, xy1)+phW0-5.4f*t)*(.0034f*calmTap*chopK*f1))
+                      + k4*(cos(dot(k4, xy1)-phW0+6.1f*t)*(.0028f*calmTap*chopK*f1));
             }
         }
         n = normalize(smoothN-float3(gCap.x, gCap.y, 0.f));
@@ -1149,6 +1368,7 @@ inline void natureSurface(float3 p, float3 ground, float3 v, float3 px, float3 p
         roughness = mix(max(finishIn.x, sqrt(distVar)), .62f, oceanFoam);
         refl *= (1.f-.88f*oceanFoam);
     }
+#endif
 
     if (unlit || smoke) return;
     float snowCover = view.climate.w, rainWet = view.climate.z;
@@ -1163,12 +1383,12 @@ inline void natureSurface(float3 p, float3 ground, float3 v, float3 px, float3 p
         float3 driftPush = float3(0.f);
         // Rounded snow cornice roll right at sharp upper edges (roof eaves, box tops, branches).
         float edgeCurv = saturate(length(fwidth(n))*.024f/max(foot, 1e-4f));
-#if !ASHEN_GL && ASHEN_RT
+#if !ASHEN_GL && ASHEN_RT && !ASHEN_MATTER
         float2 swirl = (float2(driftN, coreGrain(p*1.8f+17.f))-.5f)*.52f;
         float2 wTilt = float2(-.22f*wWind.x, -.22f*wWind.y);
         float3 upA = normalize(float3(wTilt.x+.42f+swirl.x, wTilt.y+.24f+swirl.y, 1.f));
-        float3 upB = normalize(float3(wTilt.x-.38f-swirl.y, wTilt.y-.32f+swirl.x, 1.f));
         float3 sVisA = emitterRay(ground+n*.015f, ground+n*.015f+upA*18.f, sceneAS, mesh);
+        float3 upB = normalize(float3(wTilt.x-.38f-swirl.y, wTilt.y-.32f+swirl.x, 1.f));
         float3 sVisB = emitterRay(ground+n*.015f, ground+n*.015f+upB*18.f, sceneAS, mesh);
         shelter = .52f*max(sVisA.r, max(sVisA.g, sVisA.b))+.48f*max(sVisB.r, max(sVisB.g, sVisB.b));
         if (n.z>.28f) {
@@ -1263,7 +1483,10 @@ inline void natureSurface(float3 p, float3 ground, float3 v, float3 px, float3 p
         float t = view.zenithAndTime.w;
         float rainRate = max(view.calendar.w, natRow(view, 4).x);
         if (transmission>.08f) {
+#if ASHEN_GL || !ASHEN_MATTER
             n = natWetGlassNormal(n, p, t, foot, rainWet);
+            roughness = max(roughness, .048f*saturate(rainWet));
+#endif
         } else if (isOcean) {
             if (rainRate>.01f) {
                 float2 rg = natRainRingsGrad(p.xy, t, foot, rainRate)*(1.f-.8f*oceanFoam);
@@ -1271,7 +1494,7 @@ inline void natureSurface(float3 p, float3 ground, float3 v, float3 px, float3 p
             }
         } else {
             float rShelter = 1.f;
-#if !ASHEN_GL && ASHEN_RT
+#if !ASHEN_GL && ASHEN_RT && !ASHEN_MATTER
             if (n.z>.65f && length(view.eyeAndPlane.xyz-p)<22.f) {
                 float3 upRain = normalize(float3(-.12f*wWind.x, -.12f*wWind.y, 1.f));
                 float3 rVis = emitterRay(ground+n*.012f, ground+n*.012f+upRain*16.f, sceneAS, mesh);
