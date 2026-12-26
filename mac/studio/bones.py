@@ -3,7 +3,6 @@
 A skeleton is a set of named limbs. A limb is a line of joints that grows on another limb, and the
 one that grows on nothing is the trunk. Every point of a body follows the bones it lies along, so
 skin, clothes, hair, horns and eyes all move by the same rule."""
-from concurrent.futures import ThreadPoolExecutor
 from copy import copy
 from functools import partial
 from hashlib import sha256
@@ -20,8 +19,8 @@ from ashen_core import Mesh
 from .crew import each
 from .moves import Mover, steered
 from .sculpt import rotate
+from .threads import batches, together
 
-POOL = ThreadPoolExecutor()
 SPAN = 6                                         # samples between two joints
 BIND = np.dtype([("weight", "u2", 4), ("bone", "u1", 4), ("middle", "f4", 3), ("loose", "f4"), ("fall", "f2"), ("own", "u2")])      # CoreBind in Core.metal
 smooth = lambda a, b, x: (lambda t: t*t*(3-2*t))(np.clip((x-a)/(b-a), 0, 1))
@@ -265,7 +264,7 @@ class Binding:
         total = np.maximum(sum(out.values()), 1e-6); soft = ~inside
 
         def beyond(b): w = (out[b]/total)[tuple(index)]; g = gaussian_filter(w, 1.); return b, np.where(soft, g, w).astype("f4")      # cloth and hair outside follow the flesh nearest to them
-        return dict(POOL.map(beyond, names)), mid, h
+        return dict(together(beyond, names)), mid, h
 
     @staticmethod
     def sample(level, p, bones=None):
@@ -273,7 +272,7 @@ class Binding:
 
     def weights(self, p):
         """The four bones that move each point the most, and how they share it."""
-        W = np.zeros((len(p), self.s.start[-1]), "f4"); cut = [slice(i, i+60000) for i in range(0, len(p), 60000)]
+        W = np.zeros((len(p), self.s.start[-1]), "f4")
 
         def some(c):
             q, w = p[c], W[c]
@@ -294,7 +293,7 @@ class Binding:
                     if l.kind == "wing": U, u = out[l.name]; far = np.maximum(np.maximum(U[:-1]-u[:, None], u[:, None]-np.r_[U[1:-1], np.inf]), 0)/(U[-1]/(len(U)-1)); k.append(np.exp(-far/.4)); continue
                     a, b = l.joints[:-1], l.joints[1:]; d = np.linalg.norm(v[:, None]-(a+b)/2, axis=2); near = np.exp(-(d-d.min(1, keepdims=True))/(.5*np.linalg.norm(b-a, axis=1).mean())); k.append(near/near.sum(1, keepdims=True)*np.exp(-past/.4)[:, None])
                 k = np.concatenate(k, 1); w[np.ix_(some_, held)] = have[some_, None]*k/np.maximum(k.sum(1, keepdims=True), 1e-12)
-        list(POOL.map(some, cut)); return W
+        together(some, batches(len(p), 30000)); return W
 
     def bind(self, p, W=None, loose=0., whole=None, middle=None, fall=0., own=.5, bends=None):
         """Everything the GPU needs to move these points. `whole` numbers pieces that are too hard to bend,
@@ -304,12 +303,15 @@ class Binding:
         if whole is not None:
             n = whole.max()+1; size = np.maximum(np.bincount(whole, minlength=n), 1); mean = np.stack([np.bincount(whole, W[:, b], n) for b in range(W.shape[1])], 1)/size[:, None]; stiff = ~(self.jointed(p, whole, n, mean) if bends is None else bends); some = stiff[whole]; W = W.copy(); W[some] = mean[whole[some]]
         if W.shape[1] < 4: W = np.pad(W, ((0, 0), (0, 4-W.shape[1])))
-        top = np.argpartition(-W, 3, axis=1)[:, :4]; w = np.take_along_axis(W, top, 1); w = w-np.partition(W, -5, axis=1)[:, -5:-4] if W.shape[1] > 4 else w; w[w < .002] = 0;   # what the fifth has is taken off the four, so none ever drops out at once
-        w /= np.maximum(w.sum(1, keepdims=True), 1e-6)
-        A, B = self.ends(); top = np.minimum(top, len(A)-1); out = np.zeros(len(p), BIND); out["bone"] = top; out["weight"] = np.round(w*65535); c = np.zeros((len(p), 3), "f4")
-        for k in range(4):                                               # the middle of the limb beside each point
-            a, v = A[top[:, k]], (B-A)[top[:, k]]; u = np.clip(((p-a)*v).sum(1)/np.maximum((v*v).sum(1), 1e-9), 0, 1)[:, None]; c += w[:, k:k+1]*(a+u*v)
-        out["middle"] = c if middle is None else np.where(np.isfinite(middle), middle, c); out["loose"] = loose; out["fall"] = fall; out["own"] = np.round(np.multiply(own, 65535)); return out
+        A, B = self.ends(); out = np.zeros(len(p), BIND); middle = None if middle is None else np.broadcast_to(middle, p.shape)
+
+        def some(c):
+            q, v = p[c], W[c]; top = np.argpartition(-v, 3, axis=1)[:, :4]; w = np.take_along_axis(v, top, 1); w = w-np.partition(v, -5, axis=1)[:, -5:-4] if v.shape[1] > 4 else w; w[w < .002] = 0;   # what the fifth has is taken off the four, so none ever drops out at once
+            w /= np.maximum(w.sum(1, keepdims=True), 1e-6); top = np.minimum(top, len(A)-1); out["bone"][c] = top; out["weight"][c] = np.round(w*65535); m = np.zeros((len(q), 3), "f4")
+            for k in range(4):                                           # the middle of the limb beside each point
+                a, v = A[top[:, k]], (B-A)[top[:, k]]; u = np.clip(((q-a)*v).sum(1)/np.maximum((v*v).sum(1), 1e-9), 0, 1)[:, None]; m += w[:, k:k+1]*(a+u*v)
+            out["middle"][c] = m if middle is None else np.where(np.isfinite(middle[c]), middle[c], m)
+        together(some, batches(len(p), 30000)); out["loose"] = loose; out["fall"] = fall; out["own"] = np.round(np.multiply(own, 65535)); return out
 
     def ends(self):
         A, B = [], []
