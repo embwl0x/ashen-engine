@@ -108,12 +108,17 @@ def stage_source(parts, stage, defines=None):
         if not (name in LOOKING and stage == "surface.frag" and defines and defines["ASHEN_SCREEN"]):
             text += parts[name]
     text += parts[stage]
-    if defines and defines.get("ASHEN_MATTER") and stage=="surface.frag":
+    grow = defines and defines.get("ASHEN_GROW")
+    if grow or defines and defines.get("ASHEN_MATTER") and stage=="surface.frag":
         from studio.direct import metal_to_glsl
         core = (SOURCE.parent.parent / "mac/metal/Core.metal").read_text()
-        fields = core.split("// BEGIN MATTER")[1].split("// END MATTER")[0]
-        text = text.replace("// ASHEN_FIELDS", metal_to_glsl(fields))
-    return text.replace("// ASHEN_DATA ", "") if defines and (defines.get("ASHEN_CITY") or defines.get("ASHEN_MATTER")) else text
+        def field(name):
+            return metal_to_glsl(core.split("// BEGIN "+name)[1].split("// END "+name)[0])
+        if stage=="surface.frag":
+            text = text.replace("// ASHEN_FIELDS", field("MATTER"))
+            if grow: text = text.replace("// ASHEN_FOLIAGE", field("FOLIAGE"))
+        if grow: text = text.replace("// ASHEN_LEAVES", field("LEAVES"))
+    return text.replace("// ASHEN_DATA ", "") if grow or defines and (defines.get("ASHEN_CITY") or defines.get("ASHEN_MATTER")) else text
 
 
 def _tube_stride(subframes):
@@ -812,6 +817,7 @@ class Renderer:
                 vertex, fragment = (PROGRAMS | EXTRA)[name.split()[0]]
             defines = self._defines | dict(ASHEN_PAINT="paint" in name, ASHEN_MANY=name == "air" and self._samples > 1, ASHEN_TINT=name == "tint")
             defines["ASHEN_MATTER"] = name == "surface matter"
+            defines["ASHEN_GROW"] = name.endswith(" grow")
             defines["ASHEN_CITY"] = name == "surface city"
             if name == "surface glass":
                 defines["ASHEN_SCREEN"] = False
@@ -1070,7 +1076,7 @@ class Renderer:
         if any(hasattr(item.mesh, "rest") for item in scene.objects):
             from .deform import pose_scene
             scene = pose_scene(scene)
-        # Flatten needs equal corner counts within a swarm. Round plant detail to the nearest spray.
+        # Flatten needs equal corner counts within a swarm. Group plants with the same visible sprays.
         if any(hasattr(o,"drawn") for o in scene.objects):
             scene = copy(scene)
             parts = []
@@ -1078,16 +1084,12 @@ class Renderer:
                 if not hasattr(o,"drawn"):
                     parts.append(o)
                     continue
-                cuts = np.asarray(o.mesh.cuts)
-                grass = o.mesh.rule[0]=="grass"
-                if grass:
-                    cuts = 12*np.ceil(cuts[-1]/12*np.array([.32,.5,.75,1])).astype(int)
-                level = np.abs(o.records[:,35:36]-cuts).argmin(1)
-                for k in np.unique(level):
-                    part = o.subset(level==k)
+                ranges, level = np.unique(o.records[:,[29,35]].astype(int),axis=0,return_inverse=True)
+                for k,(start,end) in enumerate(ranges):
+                    part = o.subset(level.ravel()==k)
+                    part.records[:,35] = part.records[:,34]*np.linalg.norm(part.records[:,2:12:4],axis=1)
                     part.mesh = copy(o.mesh)
-                    start = 0 if grass or k<2 else cuts[k-2]
-                    part.mesh.corners = o.mesh.corners[3*start:3*cuts[k]]
+                    part.mesh.corners = o.mesh.corners[3*start:3*end]
                     parts.append(part)
             scene.objects = parts
         moving, fixed, blocks = [], [], {}
@@ -1116,7 +1118,8 @@ class Renderer:
         items = [(item, getattr(item, "count", 1)) for item in moving]
         streets = bool(fixed) or any(getattr(item.mesh, "alive", 0) == 20 for item in moving)
         matter = any(getattr(item.material,"matter",0) for item in moving)
-        local, data = self._local or streets, self._data or streets or matter
+        plants = any(hasattr(item,"drawn") for item in moving)
+        local, data = self._local or streets or plants, self._data or streets or matter or plants
         vertices = flatten(scene, False, local, optics=True, data=data, matter=matter)[0]
         batches = []
         for item, mesh, offset in fixed:
@@ -1140,6 +1143,7 @@ class Renderer:
             first = np.vstack([first, *(b.first for b in batches)])
         # The city mesh carries a finish per corner. Its traffic carries the same
         # surface number in the record instead, including the pools of light.
+        grow = np.repeat([hasattr(item,"drawn") for item,_ in items],counts) if plants else None
         city = np.repeat(town, counts) | (first[:, 11] == -20) if streets else None
         clear = (np.where(first[:, 15] < 0, -1 - first[:, 15], first[:, 15]).astype(np.uint32) % 256) / 255
         paints, extra = [getattr(item.mesh, "paint", None) for item, _ in items], None
@@ -1232,7 +1236,7 @@ class Renderer:
             light &= paint_keys < 0
         glass, shiny = glass & ~light, shiny & ~light
         geometry = SimpleNamespace(vertices=vertices, extra=extra, starts=starts, sizes=sizes, casts=casts, light=light, glass=glass, shiny=shiny, untraced=untraced,
-                                   city=city, matter=np.repeat(made,counts) if matter else None, local=local, data=data,
+                                   city=city, grow=grow, matter=np.repeat(made,counts) if matter else None, local=local, data=data,
                                    paint=paint_keys, paints=paints, palette=palette, palette_keys={k for _, k in palette.values()},
                                    caster_paint=caster_paint, spheres=spheres, sun=sun,
                                    solid=casts & ~tints, tints=tints, shades=casts & (clear < .5))
@@ -1308,6 +1312,9 @@ class Renderer:
         sun = geometry.sun
         if self._builtin_lighting and (area[3] > 0 or dark):
             sun = None
+        if geometry.grow is not None and "caster grow" in self.programs:
+            _set(self.programs["caster grow"],"windTime",scene.surface_time)
+            if not i and any(getattr(scene,"wind",())): self._sunlit = self._lamplit = None
         light, levels = self._draw_sun(scene, camera, eye, geometry, i, sun)
         lamps, shade, shades, look = self._draw_lamps(lamps, area, geometry, i)
 
@@ -1401,7 +1408,8 @@ class Renderer:
             if geometry.errors is not None:
                 correction.append((own(ctx.buffer(geometry.errors)), "3f", "pointError"))
             content = [(buffer, layout, *names)] + correction
-            for name, mask in (("surface city",geometry.city), ("surface matter",geometry.matter)):
+            for name, mask in (("surface city",geometry.city), ("surface matter",geometry.matter),
+                               ("surface grow",geometry.grow), ("caster grow",geometry.grow)):
                 if mask is not None:
                     self._vaos[name] = own(ctx.vertex_array(self._program(name), content, skip_errors=True))
             if self._screen and (geometry.glass.any() or geometry.light.any()):
@@ -1504,6 +1512,12 @@ class Renderer:
                 chosen[start:end] = False
                 end = start
             if not chosen.any(): return
+        if geometry.grow is not None and name!="tint":
+            program = "caster grow" if name=="caster" else "surface grow"
+            for first,count in _runs(chosen & geometry.grow,geometry.starts,geometry.sizes):
+                self._vaos[program].render(vertices=count, first=first)
+            chosen = chosen & ~geometry.grow
+            if bridgeable is not None: bridgeable = bridgeable & ~geometry.grow
         if name.startswith("surface"):
             for program, mask in (("surface city",geometry.city), ("surface matter",geometry.matter)):
                 if mask is None: continue
@@ -1531,7 +1545,7 @@ class Renderer:
             self._vaos[name].render(vertices=count, first=first)
 
     def _cast(self, geometry, eligible, visible, light, fit=(1, 1, 0, 0), origin=(0., 0., 0.), name="caster"):
-        for name_ in (name, name+" paint"):
+        for name_ in (name, name+" paint", name+" grow"):
             if name_ in self.programs:
                 _set(self.programs[name_], "casterOrigin", origin)
                 _set(self.programs[name_], "correctCaster", geometry.corrected and any(origin))
@@ -1857,7 +1871,7 @@ class Renderer:
         def draw_view(target, size, values, mirror, chosen, *, seen=0, fresh=True, name="surface"):
             target.use()
             self.view_buffer.write(values.tobytes())
-            for k in ("sky", "surface", "surface paint", "surface glass", "surface city", "surface matter"):
+            for k in ("sky", "surface", "surface paint", "surface glass", "surface city", "surface matter", "surface grow"):
                 if k in programs:
                     _set(programs[k], "targetSize", size)
                     _set(programs[k], "seen", seen)
@@ -1888,7 +1902,7 @@ class Renderer:
             target.use()
             self.view_buffer.write(values.tobytes())
             self.view_buffer.bind_to_uniform_block(0)
-            for k in (name, "surface city", "surface matter"):
+            for k in (name, "surface city", "surface matter", "surface grow"):
                 if k in programs:
                     _set(programs[k], "targetSize", size)
                     _set(programs[k], "seen", 0)
@@ -1901,7 +1915,7 @@ class Renderer:
             target.depth_mask = True
             ctx.enable_only(gl.DEPTH_TEST)
             _set(programs[name], "shining", 0)
-            for k in ("surface city", "surface matter"):
+            for k in ("surface city", "surface matter", "surface grow"):
                 if k in programs: _set(programs[k], "shining", 0)
 
         mirrored = self.dummy

@@ -76,6 +76,8 @@ layout(std140) uniform CoreView {
     vec4 localSunOffset;
 } view;
 
+#define saturate(x) clamp((x), 0.0, 1.0)
+
 //// fragment
 #if ASHEN_PAINT
 // Each draw restarts gl_PrimitiveID. Seed from the triangle's position
@@ -92,7 +94,6 @@ uint coverageBits(uvec2 pixel, uint group) {
 }
 #endif
 // Helpers that Python shots written for Metal may call from their hooks.
-#define saturate(x) clamp((x), 0.0, 1.0)
 #define rsqrt inversesqrt
 #define atan2 atan
 #define dfdx dFdx
@@ -392,6 +393,13 @@ vec3 coreGloss(vec3 n, vec3 v, vec3 l, float wide, vec3 face) {
 // ASHEN_COMMON
 
 //// caster.vert
+#if ASHEN_GROW
+// ASHEN_LEAVES
+in vec3 local, finish;
+in vec4 data;
+uniform float windTime;
+out vec3 vFinish;
+#endif
 in vec3 point;
 uniform vec3 casterOrigin;
 uniform bool correctCaster;
@@ -414,6 +422,10 @@ flat out float vOptics;
 #endif
 void main() {
     vec3 localPoint = point - casterOrigin;
+#if ASHEN_GROW
+    vFinish = finish;
+    localPoint.xy += data.w*breeze(point,saturate(local.z/data.z),data.xy,windTime,finish);
+#endif
     if (correctCaster) localPoint += pointError;
     gl_Position = light * vec4(localPoint, 1.0);
     gl_Position.xy = gl_Position.xy * fit.xy + fit.zw * gl_Position.w;
@@ -431,6 +443,10 @@ void main() {
 }
 
 //// caster.frag
+#if ASHEN_GROW
+// ASHEN_LEAVES
+in vec3 vFinish;
+#endif
 // Per-texel slope of the caster that won the depth test. OpenGL window rows
 // already grow with shadow-map V, so no flip is needed here.
 out vec2 slope;
@@ -444,6 +460,9 @@ uniform float paintCutoff;
 const float order[16] = float[16](0., 8., 2., 10., 12., 4., 14., 6., 3., 11., 1., 9., 15., 7., 13., 5.);
 #endif
 void main() {
+#if ASHEN_GROW
+    if (vFinish.z < .19 && blade(vFinish).z <= 0.0) discard;
+#endif
     slope = clamp(vec2(dFdx(gl_FragCoord.z), dFdy(gl_FragCoord.z)), vec2(-1.0), vec2(1.0));
 #if ASHEN_PAINT
     ivec2 cell = ivec2(gl_FragCoord.xy) & 3;
@@ -747,6 +766,9 @@ void main() {
 }
 
 //// surface.vert
+#if ASHEN_GROW
+// ASHEN_LEAVES
+#endif
 #if ASHEN_MATTER
 in vec4 substance;
 out vec3 metres;
@@ -789,6 +811,9 @@ out float vLies;  // 1 where it lies in the mirror plane, before a MOVE hook rai
 centroid out vec4 vLightClip;
 void main() {
     vec3 at = point, facing = normal, tint = albedo;
+#if ASHEN_GROW
+    at.xy += data.w*breeze(point,saturate(local.z/data.z),data.xy,view.zenithAndTime.w,finish);
+#endif
     float glow = emission;
     vLies = normal.z > .9 && abs(point.z - view.eyeAndPlane.w) < .06 ? 1.0 : 0.0;
     {
@@ -843,6 +868,11 @@ void main() {
 #if ASHEN_MATTER
 in vec3 metres;
 flat in int recipe;
+#endif
+#if ASHEN_GROW
+// ASHEN_LEAVES
+#endif
+#if ASHEN_MATTER || ASHEN_GROW
 // ASHEN_FIELDS
 #endif
 in vec3 vCameraPoint;
@@ -1221,6 +1251,9 @@ void citySurface(vec3 n, vec3 v, inout vec3 base, inout vec3 aglow, inout float 
 #endif
 
 void main() {
+#if ASHEN_GROW
+    if (vFinish.z < .19 && blade(vFinish).z <= 0.0) discard;
+#endif
     vec3 vWorldPoint = vCameraPoint + view.cameraOrigin.xyz;
     CoreIn fragIn = CoreIn(vec4(gl_FragCoord.x, targetSize.y - gl_FragCoord.y, gl_FragCoord.z, gl_FragCoord.w),
                            vWorldPoint, vNormal, vAlbedo, vFinish, vReflection, vEmission, vTag, vLightClip, vLocal);
@@ -1394,6 +1427,9 @@ void main() {
     metalness = max(metalness,rock.metal);
     n = reliefNormal(n,px,py,rock.slope);
 #endif
+#if ASHEN_GROW
+    // ASHEN_FOLIAGE
+#endif
     // ASHEN_MATERIAL
     // Light adds to the picture, so a share of it is simply less of it. No pixel is dropped.
     float fades = 1.0 - saturate(clear);
@@ -1460,6 +1496,9 @@ void main() {
     vec3 direct = lit * emitter.energy * nl * (base + 2.8 * .055 * (1.0 - .72 * roughness) * shine);
     if (share_ > 0.0)
         direct = mix(direct, lit * emitter.energy * (brush > 0.0 ? base * (1.0 - .72 * roughness) * shine * nl * 2.8 : coreGloss(n, v, light, wide, face)), share_);
+#endif
+#if ASHEN_GROW
+    if (vFinish.z < .25) direct += base*vec3(1.2,.98,.71)*emitter.energy*lit*(.09+.68*saturate(-dot(n,light)));
 #endif
     vec3 sheen = mirrored * around * share_;
     if (figure) {

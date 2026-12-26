@@ -2926,6 +2926,7 @@ fragment CoreSurfaceResult coreSurface(CoreVaryings in [[stage_in]],
     n = reliefNormal(n,px,py,rock.slope);
 #endif
 #if ASHEN_GROW
+// BEGIN FOLIAGE
     if (in.finish.z < .25f) {
         metalness = 0.f;
         if (dot(n,v)<0.f) n = -n;
@@ -2961,6 +2962,7 @@ fragment CoreSurfaceResult coreSurface(CoreVaryings in [[stage_in]],
         float fleck = coreGrain(in.local*340.f);
         base = mix(base,float3(.8f,.62f,.39f),smoothstep(.75f,.84f,fleck)*(1.f-smoothstep(.001f,.004f,footprint)));
     }
+// END FOLIAGE
 #endif
     // ASHEN_MATERIAL
 #if ASHEN_SHINING
