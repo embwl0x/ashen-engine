@@ -29,12 +29,12 @@ def colour(c):
     return [-1-("color","trousers","accent","hair").index(c),1,0]
 
 
-def tailor(w,m,j):
+def tailor(w,m,j,head):
     S,E,W = human.ARM(m)
     b,skin = m["build"],w["skin"]
     wear = w["wear"]
-    close = j==0
-    count = (48,28,10,6)[j]
+    seams = {}
+    count = (48,28,16,6)[j]
     rows,tri,size,panels = [],[],0,[]
     def add(p,t,c,bone,k=-5,uv=None,n=None,shade=1):
         nonlocal size
@@ -56,7 +56,7 @@ def tailor(w,m,j):
         rgb[~dye] *= shade[~dye,None]
         rgb[dye,1] *= shade[dye]
         rows.append(np.column_stack((p*.01,n,rgb,bind,np.broadcast_to(k,x.shape),uv.reshape(-1,2))))
-        tri.append(t+size)
+        tri.append(t.astype("u4",copy=False)+size)
         size += len(p)
 
     def patch(p,*args,**kw):
@@ -91,7 +91,7 @@ def tailor(w,m,j):
             shade += .33*np.cos(z*np.pi/stripes)
         if mat.get("weave"): uv *= 2/mat["weave"]
         if q is skincloth:
-            k,shade = -1,np.ones_like(z)
+            k,shade = -9,np.ones_like(z)
         if "surface" in mat:
             k = -33-MATTER.index(mat["surface"])
             c = q.get("color","#ffffff")
@@ -117,7 +117,10 @@ def tailor(w,m,j):
     for layer,q in enumerate(body):
         top = q.get("top",140)
         low = top-q["length"]
-        z = np.linspace(low,top,max(4,int((top-low)/(1.25,2.35,8,14)[j])))[:,None]
+        z = np.linspace(low,top,max(4,int((top-low)/(1.25,2.35,5,14)[j])))[:,None]
+        if j>=2 and top>=135:
+            # Keep a ring at the shoulder even on a long coat.
+            z = np.unique(np.r_[z[:,0],np.arange(top-3,max(low,top-14),-3)])[:,None]
         a = np.linspace(0,2*np.pi,count+1)[None,:]
         mat = cloth(q)
         ease = q.get("ease",1.05)+mat.get("thickness",.24)+layer*.48
@@ -127,22 +130,36 @@ def tailor(w,m,j):
         # Cut across the clavicle. The sleeve cap ends at this slope.
         loose = np.clip(ease*.28,0,.85)
         r += ease*.67+flare*.64+loose*np.maximum(0,16*b-r)
-        r = np.where(z>126,np.interp(z,[126,132,135,137,140],[np.interp(126,u,width)+ease,S[0]+1+ease*.52,S[0]+ease*.45,S[0]-3,6.5]),r)
+        r = np.where(z>126,np.interp(z,[126,132,135,137,140],[np.interp(126,u,width)+ease,S[0]+.2+ease*.47,S[0]+.15+ease*.33,S[0]-1,6.2]),r)
         f -= ease*.78+flare*.48+np.interp(z,[82,103,119,126,136,140],[1,0,1.3+2*m["bust"],1.5,1.1,1])
         h += ease*.7+flare*.45
+        high = around(z,136,8)
+        f -= high*(1.25+.4*m["male"])
+        h += high*1.25
         loose = np.clip((93-z)/20,0,1)
         r += loose*(17.4*b-np.interp(79,u,width))
         f -= loose*3.4
         h += loose*1.7
         gap = q.get("opening",0)
         if gap:
-            edge = np.arcsin(np.clip((gap*.5+np.maximum(0,z-118)*.32)/r,0,.94))
+            edge = np.arcsin(np.clip((gap*.5+np.maximum(0,z-118)*.21)/r,0,.84))
             a = edge+a*(1-edge/np.pi)+np.radians(q.get("side",0))
         stress = (np.sin(11*a+.08*z)+.44*np.cos(16*a-.21*z))*(.41+flare*.12)
         stress += np.cos(.86*z+3*np.sin(a))*np.exp(-((z-104)/7)**2)+np.sin(z+4*a)*np.exp(-((z-126)/6)**2)*np.sin(a)**4
         fold = stress*q.get("folds",.84)*(1-mat.get("stiff",.35))
-        neck = np.maximum(0,np.cos(a))**2*q.get("neck",2)*around(z,137,6)
+        drop = q.get("neck",2)
+        neck = np.maximum(0,np.cos(a))**2*drop*around(z,138-drop*.5,4+drop)
         p = xyz((r+fold)*np.sin(a),(h+f)*.5-((h-f)*.5+fold)*np.cos(a),z-neck+.12*np.sin(5*a+.16*z))
+        p[:,:,1] -= (.8*m["bust"]*np.exp(-((abs(p[:,:,0])-6)/5)**2-((z-121)/7)**2)+
+                     4*max(0,w["waist"]-1)*np.exp(-((z-103)/9)**2))*np.maximum(0,np.cos(a))
+        if top>=135:
+            p[:,:,2] += 1.05*around(z,136,6)*np.sin(a)**2
+            if not gap:
+                # Turn the knit in to meet the neck instead of leaving the shoulder ellipse open.
+                rim = p[-1]
+                rim[:,0] = (4.8+.48*m["male"]+.09*drop)*np.sin(a[-1])
+                rim[:,1] = 1.6-(5.1+.4*m["male"]+.23*drop)*np.cos(a[-1])
+            seams[id(q)] = (p,size)
         start = size
         fabric(p,trunk,q,a,stress)
         end = size
@@ -155,28 +172,37 @@ def tailor(w,m,j):
             inner = p[z[:,0]>=max(low,81)]
             under = inner[:,:1]*(1-path)+inner[:, -1:]*path
             under[:,:,1] += .15
+            under[:,:,2] -= 2.5*(path[0,:,0]*(1-path[0,:,0])*4)*around(inner[:,:1,2],137,6)
             if layer==0 and len(under)>1: patch(under,"#e8dfcf",trunk)
-            if j<2:
+            if j<3:
                 for side in (0,-1):
                     line = p[:,side]
                     dx = np.interp(z[:,0],[110,127,130,138],[1.1,5,2,4])*(1+2*side)
                     patch(np.stack((line,line+xyz(.32*np.sign(dx),-.45,0),line+xyz(dx,-1.1,.45)),1)[:,::1+2*side],q.get("color","color"),trunk,shade=1.28)
         if belt:=q.get("belt"):
-            band = p[np.argmin(abs(z-99)):np.argmin(abs(z-99-belt))+1]
-            if len(band)>1: patch(band*[1.064,1.083,1],"#533428",trunk,-6)
+            # The belt keeps its width even when it fits between two rows.
+            if low<99+belt and top>99:
+                inside = z[(z>99)&(z<99+belt)]
+                at = np.interp(np.r_[99,inside,99+belt],z[:,0],np.arange(len(z)))
+                i = np.minimum(at.astype(int),len(p)-2)
+                band = p[i]+(p[i+1]-p[i])*(at-i)[:,None,None]
+                patch(band*[1.064,1.083,1],"#533428",trunk,-6)
         if collar:=q.get("collar"):
             theta = np.linspace(.52,2*np.pi-.52,count+1)[None,:]
-            high = np.array([0,.88,1,.93,.04])[:,None]
-            radius = np.array([6,6.3,6.65,7,9.8])[:,None]
+            high = np.array([0,.88,1,.93,.04,.04,.93])[:,None]
+            radius = np.array([6,6.3,6.65,7,9.8,9.48,6.72])[:,None]
             patch(xyz(radius*np.sin(theta),1-radius*1.23*np.cos(theta),139+collar*high-3*np.cos(theta)**3),
                   q.get("color","color"),1,shade=1.13)
-        if j<2:
+        if j<3:
             for at in np.linspace(max(low+5,92),118,q.get("buttons",0)):
                 x,y,z0 = p[np.argmin(abs(z-at)),0]
-                tube([[z0+d,.87*width,y-.6*width,y+.15*width,x] for d,width in ((-.9,.1),(0,1),(.9,.1))],trunk,dict(color="#a78350",made="plate"),8)
+                theta = np.linspace(0,2*np.pi,(17,10,6)[j])[None,:]
+                r = np.array([.03,.68,.78,.78,.68,.03])[:,None]
+                depth = np.array([0,.04,.1,.33,.39,.42])[:,None]
+                patch(xyz(x+1+r*np.cos(theta),y-.55-depth,z0+r*np.sin(theta)),"#946945",trunk,-6)
             if q.get("pockets"):
                 for sign in (-1,1):
-                    idx = np.arange(1,max(4,count//9))*sign
+                    idx = np.arange(1,max(3,count//8))*sign
                     pocket = p[(z[:,0]>97)&(z[:,0]<110)][:,idx].copy()
                     if len(pocket)>1:
                         pocket[:,:,1] -= .62
@@ -189,10 +215,7 @@ def tailor(w,m,j):
             pin[-1] = 1
             panels.append((start,end,q,"body",np.broadcast_to(pin,p.shape[:2]),not gap,size))
 
-    # Neck, shoulder line and any skin left between garments.
-    start = max((q.get("top",140)-q.get("neck",2) for q in body),default=88)
-    tube([[z,r*b,f*b,h*b,0] for z,r,f,h in human.trunk(m) if z>start-9 and z<132]+
-         [[130,S[0]-.6,-8*b,9*b,0],[134,S[0],-5,8,0],[136,S[0]-2,-4,7,0],[139,7,-3.6,6.7,0],[141,5,-3.7,6.7,0],[150,4.8,-4,6,0],[154,4,-4,5,0]],(False,[88,112,141,150],[0,1,1,2]),skincloth)
+    ties = []
     for sign,side,off in ((1,"left_",0),(-1,"right_",7)):
         for arm in (True,False):
             limb = side+("arm" if arm else "leg")
@@ -227,11 +250,30 @@ def tailor(w,m,j):
                 ease = 0 if q is bare else q.get("ease",1.45)*.72+cloth(q).get("thickness",.32)
                 radius = np.interp(z,profile,width)*b+ease*(1+.29*stress*(1-cloth(q).get("stiff",.35)))
                 if arm:
-                    x -= np.maximum(0,z-133)*.75
+                    x -= np.maximum(0,z-133)*.52
                     radius *= 1-.89*around(z,136,4)
                 elif q is not bare:
                     radius = np.maximum(radius,4.9*b+ease*.64+.48*stress)
                 p = xyz(x*sign+radius*np.sin(a),y-radius*np.cos(a)*(1+.29*around(z,69,25)*(not arm)),z)
+                if arm and q is not bare and j<2:
+                    # Sew the cap to the bodice along an oval from the armpit to the shoulder.
+                    cloth_,offset = seams[id(q)]
+                    u = np.sin(a[0])*sign
+                    v = np.cos(a[0])
+                    mid = np.argmax(sign*cloth_[:,:,0],axis=1)
+                    line = np.argmin(abs(cloth_[:,0,2,None]-(130+7.3*u)),axis=0)
+                    col = np.clip(mid[line]-sign*np.rint(count*.09*v).astype(int),0,count)
+                    edge = cloth_[line,col]
+                    rise = np.clip((z-122)/16,0,1)
+                    bend = np.sin(rise*np.pi*.5)
+                    outer = p[np.argmin(abs(z-124))].copy()
+                    outer[:,0] -= sign*(.95+.4*ease)
+                    outer[:,2] = 124
+                    center = outer*(np.cos(rise*np.pi*.5)[:,:,None])+edge*(1-np.cos(rise*np.pi*.5)[:,:,None])
+                    center[:,:,2] = 124+(edge[:,2]-124)*bend
+                    p += np.clip(rise*4,0,1)[:,:,None]*(center-p)
+                    cap = size+np.arange(p.size//3).reshape(p.shape[:2])[-max(3,int(len(p)*14/(top-cut))):].T
+                    ties.append((cap,offset+line*(count+1)+col))
                 if not arm:
                     p[:,:,:2] *= 1-.105*around(z[:,:,None],85,12)
                 start = size
@@ -241,9 +283,9 @@ def tailor(w,m,j):
                     pin[-1] = 1
                     panels.append((start,size,q,limb,np.broadcast_to(pin,p.shape[:2]),True,size))
             if arm:
-                v,t = carving("hand",0 if j<2 else j)
+                v,t = carving("hand",j)
                 M = [sign,1,1]*human.WRIST(m).T
-                add(v[:,:3]@M+W*[sign,1,1],t[::sign],w.get("gloves",bare["color"]),5+off,-6 if prosthesis or "gloves" in w else -1,n=v[:,3:6]@M)
+                add(v[:,:3]@M+W*[sign,1,1],t[::sign],w.get("gloves",bare["color"]),5+off,-6 if prosthesis or "gloves" in w else v[:,9],n=v[:,3:6]@M)
             else:
                 ankle = 7.7+.52*(m["hips"]-1)
                 def shoe(x,y,z):
@@ -255,7 +297,22 @@ def tailor(w,m,j):
                     patch(xyz(np.array([[-2.5,2.5]])+sign*ankle,np.array([[-13],[-6],[-4]]),np.array([[5.8],[8],[10]])),shoes.get("color","trousers"),shoe,-6,shade=1.5)
                     for i in range(4):
                         patch(xyz(np.array([[-2,2],[-2,2]])+sign*ankle,-12+2*i+np.array([[0],[.5]]),6.3+.57*i), "#c9bca7",shoe)
-    face(w,j,add,patch,panels,lambda:size)
+    from .skin import face,comb
+    face(w,m,head,add)
+    hair = comb(w,head,add)
+    if w["hair"].get("braid"):
+        length = w["hair"].get("length",24)
+        ring = np.linspace(0,2*np.pi,(10,8,6,4)[j]+1)
+        t = np.linspace(0,1,(46,22,10,6)[j])[:,None]
+        for strand in range(3):
+            twist = strand*2*np.pi/3+length*.47*t
+            r = 1.43*(1-.72*t**3)
+            start = size
+            patch(xyz((1.35*np.cos(twist)+np.sin(ring))*r,10+6*t+r*(.56*np.sin(2*twist)-np.cos(ring)),157-length*t)[::-1],"hair",2,-3)
+            if j<2:
+                pin = np.broadcast_to(.015+.985*around(t[::-1],.14,-.21),(len(t),len(ring)))
+                panels.append((start,size,dict(made=dict(stiff=.55)),f"braid{strand}",pin,True,size))
+
     swing = 19
     for q in wear:
         if "span" in q:
@@ -285,106 +342,14 @@ def tailor(w,m,j):
                 if np.any(scale<=0): raise Problem("who.wear.scale","Use a positive scale, such as 0.3")
                 p = (part.positions*scale*100)@R+at+np.asarray(q.get("offset",0))
                 add(p,getattr(part,"corners",np.arange(len(p))),q.get("color","accent"),bone,-6,n=norm(part.normals/scale)@R)
-    return np.vstack(rows).astype("f4"),np.concatenate(tri).astype("u4"),panels
-
-
-def face(w,j,add,patch,panels,size):
-    skin,hair,m = w["skin"],w["hair"],w.get("face",{})
-    v,t = carving(f"face{int(w['male']>.5)+2*int(w['age']>=58)}",j)
-    p = v[:,:3].copy()
-    x,y,z = p.T
-    seed = w["seed"]
-    young = np.clip((17-w["age"])/14,0,1)
-    old = np.clip((w["age"]-47)/33,0,1)
-    jaw,lips,brow0 = np.random.default_rng(seed).uniform(-1,1,3)
-    cheek = np.exp(-((abs(x)-3.6)/2)**2-((z+3.8)/2)**2)*(y<-4)
-    x += np.sign(x)*cheek*(.43*young-.22*old+.14*jaw)
-    y += cheek*(.23*old-.64*young)
-    z += np.minimum(z+2,0)*(.055*jaw-.19*young+.035*old)
-    lip = np.exp(-((z+6.4)/1.26)**2-(x/2.8)**4)*(y<-7)
-    z += lip*(abs(x)*(.13*w.get("mood",0)+.091*lips)-.07)
-    y -= lip*(.15*lips-.12*old)
-    z += .24*brow0*np.exp(-((z-2.4)/1.4)**2)*(y<-6)
-    x *= 1+(m.get("jaw",.92+.04*(seed%5))-1)*around(-z,6,5)+(m.get("cheeks",1.06-.04*(seed%4))-1)*around(abs(x),4,3)
-    y += (m.get("nose",.86+.05*(seed%6))-1)*np.minimum(0,y+9)*around(z,-4,1)
-    z += skin.get("ears",0)*around(abs(x),6,1.5)*around(z,1,3)
-    rgb = pigment(skin["color"])*v[:,6:9]
-    rgb *= (1-.37*np.exp(-((abs(x)-3.12)**2/4+z*z/1.6))*(y<-5))[:,None]
-    brow = np.exp(-((z-1.72+.14*(abs(x)-3.24)**2)/.36)**2-((abs(x)-3.15)/1.82)**6)*(y<-4)
-    rgb *= (1-.95*brow)[:,None]
-    for mark in skin.get("paint",[]):
-        d = np.linalg.norm((p-mark["at"])/mark["size"],axis=1)
-        rgb += (pigment(mark["color"])-rgb)*np.clip((1-d)*6,0,1)[:,None]
-    k = np.where(v[:,9]<-9.1,-2,-1-.4*skin.get("freckles",.18))
-    if skin.get("made") in MATTER: k = -33-MATTER.index(skin["made"])
-    if hair.get("length",8):
-        rgb = human.scalp(np.column_stack((rgb,np.zeros_like(rgb))),p,[.035,.027,.025],(0,0,0),.65)[:,:3]
-    add(p+[0,0,156.8],t,rgb,2,k,n=v[:,3:6])
-    if j<2:
-        a = np.linspace(0,2*np.pi,21 if not j else 10)[None,:]
-        r = np.linspace(.001,1.45,9 if not j else 4)[:,None]
-        for sign in (-1,1):
-            eye = xyz(r*np.cos(a),-np.sqrt(1.46**2-r*r),r*np.sin(a))
-            patch(eye+[sign*3.12,-6.95,156.8],m.get("eyes","#493528"),2,-4,eye[:,:,[0,2]]/.59,n=norm(eye).reshape(-1,3))
-            for line,d in (([[1.2,1.45],[2.7,1.85],[3.9,1.9],[5,1.4]],.42),(human.EYE[:7],.11)):
-                u,h = np.array(line).T
-                f = np.interp(u,[1.2,2,3,4,5],[-9.6,-9.35,-9,-8.4,-7])
-                if d<.2: f = -7-np.sqrt(np.maximum(.05,1.54**2-(u-3.12)**2-h*h))
-                patch(xyz(sign*u,f,h+156.8+np.array([[0],[d]]))[:,::sign],"#36201c",2,-3)
-    length = hair.get("length",8)
-    trim = min([q["trim"] for q in w["wear"] if "trim" in q]+[20])
-    if length and trim:
-        a = np.linspace(0,2*np.pi,(128,72,14,9)[j]+1)[None,:]
-        u = np.linspace(0,1,(28,18,7,5)[j])[:,None]
-        front = np.cos(a)
-        fall = np.clip((.78-front)*1.8,0,1)
-        long = max(0,length-10)*fall*(1-hair.get("shaved",0))
-        if hair.get("braid"):
-            long *= 0
-            ring = np.linspace(0,2*np.pi,(10,8,6,4)[j]+1)
-            t = np.linspace(0,1,(46,22,10,6)[j])[:,None]
-            for strand in range(3):
-                twist = strand*2*np.pi/3+length*.47*t
-                r = 1.43*(1-.72*t**3)
-                start = size()
-                patch(xyz((1.35*np.cos(twist)+np.sin(ring))*r,10+6*t+r*(.56*np.sin(2*twist)-np.cos(ring)),157-length*t)[::-1],"hair",2,-3)
-                if j<2:
-                    pin = np.broadcast_to(.015+.985*around(t[::-1],.14,-.21),(len(t),len(ring)))
-                    panels.append((start,size(),dict(made=dict(stiff=.55)),f"braid{strand}",pin,True,size()))
-        line = np.interp(np.degrees(np.arccos(front)),*human.LINE.T)
-        part = np.radians(hair.get("part",-17))
-        div = np.exp(-((np.sin(a-part))/.088)**2)*np.maximum(front,0)
-        end = np.arccos(np.clip((line-3.1)/9.2,-1,1))
-        angle = np.minimum((1-u)*(end+long/9),end)
-        tip = np.maximum(0,(1-u)*long-u*end*9)
-        z = 3.1+9.2*np.cos(angle)-tip
-        z += (.26*np.sin(19*a)+.18*np.sin(41*a+1))*(1-u)**3*(1+fall)
-        curl = hair.get("curl",.3)
-        phi = a+.47*u**1.3+.032*np.sin(6*a+u*12)+curl*.12*np.sin(z*(.32+.65*curl)+a*3)
-        ripple = .46*np.sin(a*14+z*.13)+.21*np.sin(27*a)+.16*np.sin(43*a+u*6)
-        rad = np.maximum(np.sin(angle),around(angle,1.79,.42)*.95)*(1+min(10,length)*.011+.092*ripple-.065*div)
-        rad += np.maximum(0,-z-5)*.017+.087*fall*np.exp(-((z-1)/4)**2)
-        p = xyz(7.58*rad*np.sin(phi)+np.sin(part)*2*u**3,-9.65*rad*np.cos(phi)+.34+.13*tip,
-                np.minimum(trim,z-.65*div)+156.8)
-        uv = np.stack(np.broadcast_arrays(a*84,z*10),2)
-        start = size()
-        patch(p,"hair",2,-3,uv,shade=(.83+.49*ripple-.21*div).ravel())
-        end = size()
-        if j<2:
-            locks = p[:,::2].copy()
-            locks[:,:,:2] *= 1.025
-            locks[0,:,2] -= .48+.41*np.sin(a[0,::2]*23)
-            locks[0,:,0] += .48*np.sin(a[0,::2]*31)
-            width = np.array([.12,.075,.012])*(.21+np.sin(u*np.pi)**.55)[:,:,None]
-            strip = np.stack((locks-width,locks+width),2).transpose(1,0,2,3)
-            add(strip,indices(len(p),2,strips=strip.shape[0]),"hair",2,-3)
-            if long.max()>0:
-                pin = 1-.983*around(tip,6,9)
-                panels.append((start,end,dict(made=dict(stiff=.18)),"hair",pin,True,size()))
-    if beard:=hair.get("beard"):
-        a = np.linspace(-1.52,1.52,(25,13,7,5)[j])[None,:]
-        u = np.linspace(0,1,6)[:,None]
-        patch(xyz((4+2*u)*np.sin(a),-(7+2*u)*np.cos(a)-.8,145-beard+(4+beard+7*np.sin(a)**2)*u),"hair",2,-3)
+    v = np.vstack(rows).astype("f4")
+    bare = (v[:,12]<-8.5)&(v[:,12]>-9.6)
+    if skin.get("made") in MATTER: v[bare,12] = -33-MATTER.index(skin["made"])
+    elif head<3:
+        s = human.complexion(v[bare][:,[6,7,8,13,14,12]],v[bare,:3]*100,v[bare,3:6],m)
+        v[bare,6:9],v[bare,13:15],v[bare,12] = s[:,:3],s[:,3:5],s[:,5]
+    else: v[bare,12] = -1
+    return v,np.concatenate(tri).astype("u4"),panels,ties,hair
 
 
 def around(z,h,d): return np.clip(.5+(z-h)/d,0,1)

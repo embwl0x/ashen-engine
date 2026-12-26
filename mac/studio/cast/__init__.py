@@ -13,17 +13,18 @@ from .cut import tailor
 from . import drape
 
 
-def locks(p):
+def locks(p,scale=1):
     """Keep the outline of the mass of strands. Individual ribbons vanish when clustered."""
     from scipy.ndimage import gaussian_filter, map_coordinates
     from .. import cloth
+    p = p/scale
     lo = p.min(0)-4
     grid = np.zeros(np.ceil(p.max(0)-lo+5).astype(int))
     np.add.at(grid,tuple((p-lo).round().astype(int).T),1)
     field = gaussian_filter(grid,.84)
     q,f = cloth.surface_nets(lambda x: 1.35-map_coordinates(field,(x-lo).T,order=1),lo,lo+grid.shape,1.2)
     t = cloth.triangles(f)
-    return q,clay.normals(q,t),np.ones((len(q),6)),t.ravel()
+    return q*scale,clay.normals(q,t),np.ones((len(q),6)),t.ravel()
 
 
 def cluster(p,n,c,cell):
@@ -92,20 +93,22 @@ def dressed(value,index,base,dyes,rng,scale):
     w["wear"].extend(row(g,PATTERN) for g in w.pop("carry",[]))
     w["age"] = round(age)
     h = w.pop("height")/1.69
-    return w,h if isinstance(value,dict) and "height" in value else h*(.96+.08*scale)*(1-.44*np.clip((17-age)/14,0,1))
+    fixed = "height" in value if isinstance(value,dict) else isinstance(value,str) and "height" in q
+    return w,h if fixed else h*(.96+.08*scale)*(1-.44*np.clip((17-age)/14,0,1))
 
 
 def awake(v,frames,w):
     """Eyes, lids and breath run on the shot clock, independently of the feet."""
     seed = w["seed"]
     x,y,z = v[:,:3].T
-    head = np.flatnonzero((v[:,9]==2)&(z>1.45))
+    head = np.flatnonzero((v[:,9]==2)|(v[:,10]==2))
+    pull = np.where(v[head,9:10]==2,1,v[head,11:12])
     left = v[head,:3]*100
-    lid = (human.blinks(left,1)+human.blinks(left,-1))*(v[head,12]!=-4)
+    lid = (human.blinks(left,1)+human.blinks(left,-1))*(v[head,12]!=-10)
     lids = head[lid>0]
     hinge = np.column_stack((np.sign(x[lids])*.0312,np.full(len(lids),-.07),np.full(len(lids),1.568)))
     shut = (v[lids,:3]-hinge)@(rotate(45)-np.eye(3)).T*lid[lid>0,None]
-    iris = np.flatnonzero(v[:,12]==-4)
+    iris = np.flatnonzero(v[:,12]==-10)
     chest = np.flatnonzero((z>1.05)&(z<1.34)&(y<0)&(abs(x)<.16))
     rise = np.exp(-((z[chest]-1.19)/.08)**2)[:,None]
     lips = np.flatnonzero((abs(x)<.028)&(abs(z-1.5)<.007)&(y<-.088))
@@ -122,8 +125,8 @@ def awake(v,frames,w):
         if look:
             turn = rotate(z=look)
             axis = R[2]@[0,.008,1.51,1]
-            p[head] = (p[head]-axis)@turn.T+axis
-            n[head] = n[head]@turn.T
+            p[head] += pull*((p[head]-axis)@(turn-np.eye(3)).T)
+            n[head] += pull*(n[head]@(turn-np.eye(3)).T)
     return act
 
 
@@ -133,8 +136,12 @@ def loop(style,move):
     w = json.loads(style)
     i,age,b = w["seed"],w["age"],w["build"]
     child,old = np.clip([(17-age)/14,(age-49)/33],0,1)
-    m = human.settled(dict(male=w["male"],age=(age-20)/60,build=b,waist=w["waist"],
-                           shoulders=.93+.52*(b-1)-.1*child,bust=1-child,hips=1-.075*child) | w.get("body",{}))
+    jaw,cheeks,nose,lips,full = np.random.default_rng([i,37]).uniform(-1,1,5)
+    m = human.settled(dict(jaw=1+.14*jaw,cheeks=1+.14*cheeks,nose=1+.23*nose,lips=1+.25*lips,
+                           full=.35+.32*full+.42*child+.6*(b-1)-.28*old,male=w["male"],age=max(0,(age-20)/60),build=b,waist=w["waist"],
+                           shoulders=.93+.52*(b-1)-.1*child,bust=1-child,hips=1-.075*child,
+                           freckles=w["skin"].get("freckles",.18),smile=.32*w.get("mood",0)) |
+                      w.get("measures",{}) | w.get("body",{}) | {k:v for k,v in w.get("face",{}).items() if k in human.MEASURES})
     held = {q["on"]:q for q in w["wear"] if "on" in q}
     bones = {k:q for k,q in human.bones(m).items() if q["as"] not in ("finger","lid")}
     body = rig.skeleton(bones,.01,0,human.stance(m),human.palms(m))
@@ -180,7 +187,7 @@ def loop(style,move):
             a = 2*np.pi*(period*u/mover.round+.15)
             s,c = np.sin(a),np.cos(a)
             pose["body.1"] = pose.get("body.1",np.eye(3)) @ rotate(1+8*old+burden*.19+lean*2,2*s*lean,4*c*swing)
-            pose["head"] = pose.get("head",np.eye(3)) @ rotate(-4*old-5*feel+1.5*np.sin(2*a),lean,3*s-3*c*swing)
+            pose["head"] = pose.get("head",np.eye(3)) @ rotate(-1-7*old-4*feel+.65*np.sin(2*a),lean*(1-2*s),2*s-4*c*swing)
         elif act=="idle":
             pose["head"] = rotate(6*np.sin(2*a),2*c,5*s if move=="talk" else 19*s)
             pose["body.1"] = rotate(1.8*c,3*s,4*c)
@@ -222,11 +229,11 @@ def loop(style,move):
         frames.append(np.concatenate((np.concatenate((R,T[:,:,None]),2),free)))
     transforms = np.asarray(frames,"f4").transpose(1,3,0,2).reshape(-1,keys*3)
     @lru_cache(None)
-    def level(j):
-        v,t,panels = tailor(w,m,j)
+    def level(j,head):
+        v,t,panels,ties,hair = tailor(w,m,j,head)
         if child:
-            head = (v[:,9]==2)|(v[:,10]==2)
-            v[head,:3] += (v[head,:3]-[0,0,1.48])*(.36*child)
+            mask = (v[:,9]==2)|(v[:,10]==2)
+            v[mask,:3] += (v[mask,:3]-[0,0,1.48])*(.36*child)
         # Two weighted homogeneous points per vertex. Normals receive no translation.
         pos = np.column_stack((v[:,:3],np.ones(len(v),"f4")))
         normal = np.column_stack((v[:,3:6],np.zeros(len(v),"f4")))
@@ -260,12 +267,36 @@ def loop(style,move):
                 over["body"][:,3::4,3] += .013
             wind = np.array(w.get("wind",[0,0]))+[0,step/period]
             drape.dress(p,n,v,panels,over,period,wind,not actions)
+        for cap,seam in ties:
+            # The last few rows bend over the deltoid. Blend the pull of the stitch into the sleeve.
+            rim = cap[:,-1]
+            p[:,rim] = p[:,seam]
+            n[:,rim] = n[:,seam]
+            for _ in range(3):
+                for field in (p,n):
+                    arc = field[:,cap]
+                    field[:,cap[:,1:-1]] = (arc[:,:,:-2]+2*arc[:,:,1:-1]+arc[:,:,2:])*.25
+        # A draw has one shader. Keep each surface contiguous so poses can share it.
+        kinds = np.where((v[:,12]<-8.5)&(v[:,12]>-12),np.rint(-v[:,12]),21).astype(int)
+        order = np.argsort(-kinds,kind="stable")
+        back = np.empty_like(order)
+        back[order] = np.arange(len(order))
+        t = back[t].astype("u4")
+        v = v[order]
         surface = v[:,[6,7,8,13,14,12]].copy()
         t.flags.writeable = surface.flags.writeable = False
-        poses = [Figure(x,y,surface,t) for x,y in zip(p,n)]
+        parts = []
+        for kind in np.unique(kinds)[::-1]:
+            ids = np.flatnonzero(kinds[order]==kind)
+            take = slice(ids[0],ids[-1]+1)
+            corners = t[(t>=ids[0])&(t<=ids[-1])]-np.uint32(ids[0])
+            corners.flags.writeable = False
+            parts.append((kind,take,surface[take],corners))
+        poses = [Figure(x[order],y[order],surface,t) for x,y in zip(p,n)]
+        poses[0].parts = parts,hair,np.asarray(frames,"f4")[:,2]
         if actions:
             # The root moves within the mesh on a timed walk. Keep its mark for focus.
             poses[0].travel = (np.asarray(frames)[:,0]@[0,.008,.88,1])*[1,1,0]
-        if j<2: poses[0].awake = awake(v,frames,w)
+        if head<3: poses[0].awake = awake(v,frames,w)
         return poses
     return level,period,step

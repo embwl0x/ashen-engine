@@ -326,15 +326,18 @@ FOLK = dict(like=WORD,seed=SEED,age={"anyOf":[number(0,10000),array(number(0,100
     step=number(.01,10),rhythm=number(.01,10),mood=number(-1,1),
     moves={**several(MOVE),"description":"Play once through the last to time. Try [{\"move\":\"walk\",\"to\":3}]."},
     height=number(.01,10000),build=number(.01,10000),waist=number(.01,10000),male=UNIT,posture=CM,load=number(0,10000),body=mapping(CM,100),
-    face=record(dict(eyes=HEX,nose=CM,cheeks=CM,jaw=CM)),missing=array(WORD,0,4),prosthesis=mapping(HEX,4),
+    measures=record({k:CM for k in "male jaw cheeks lips nose build waist hips shoulders bust muscle smile open full age freckles pores oil".split()}),
+    shift={"type":"object","additionalProperties":XYZ,"description":"Move named places on the face in cm, as in a sculpture."},
+    face=record(dict(eyes=HEX,iris=number(.01,10),nose=CM,cheeks=CM,jaw=CM,lips=CM,full=CM,smile=CM)),missing=array(WORD,0,4),prosthesis=mapping(HEX,4),
     skin={"anyOf":[HEX,record(dict(color=HEX,made=choice(*MATTER),freckles=UNIT,ears=CM,paint=several(record(dict(at=XYZ,size=XYZ,color=HEX),"at","size","color"))))],"description":"Skin colour, freckles, ear tips and paint around the face."},
-    hair={"anyOf":[HEX,CM,record(dict(color=DYE,length=CM,part=CM,curl=CM,beard=CM,shaved=UNIT,braid={"type":"boolean"}))],"description":"Colour, length in cm, or hair fields."},
+    hair={"anyOf":[HEX,CM,record(dict(color=DYE,length=CM,part=CM,curl=CM,wave=CM,volume=CM,sweep=CM,loose=CM,streaks=CM,ponytail=XYZ,
+        bun=either("A bun or several at [x,y,z,radius]",array(CM,4,4),several(array(CM,4,4))),locks=several(several(array(CM,4,4))),beard=CM,shaved=UNIT,braid={"type":"boolean"}))],"description":"Colour, length in cm, or hair fields."},
     color=DYE,trousers=DYE,accent=DYE,gloves=HEX,wind=array(CM,2,2),ranks={"type":"boolean"},do=ACT,
     pose={"anyOf":[POSE,several(record(dict(at=number(0,3600),pose=POSE,hold=CM,heading=CM),"at","pose"))],"description":"Joint turns or repeating keys with at and pose."},
     carry=several(GARMENT),wear={"anyOf":[*GARMENT["anyOf"],several(GARMENT)],"description":"One pattern or a list, inside first."})
 ROW = {"anyOf":[WORD,number(0,23,"integer"),record(FOLK)],"description":"Name, street number or person fields."}
 WHO = {"anyOf":[*ROW["anyOf"][:2],record(dict(**FOLK,mix=several(ROW))),several(ROW)],
-       "description":"Try winter, a list, or {\"like\":\"street\",\"age\":[60,85]}. See describe who and describe winter."}
+       "description":"Try a person sculpture, winter, a list, or {\"like\":\"street\",\"age\":[60,85]}. See describe who and describe winter."}
 CROWD = {
     "who":WHO,
     "together":{**number(1,10000,"integer"),"description":"How many walk abreast in step. Give a path or places."},

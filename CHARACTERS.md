@@ -18,6 +18,8 @@ A path fills in lanes. Allow about a metre across per lane and a metre along per
 
 Try [a winter street](examples/folk.json) or write `s.crowd(20, who="winter")`. Run `./run.sh agent describe who` for names, `describe winter`, `describe coat` or `describe who 4` for the rows and `describe crowd.who` for fields. A list deals its rows in turn. Give the same fields to everyone outside `mix`. Try `"who":{"like":"street","age":[60,85]}` or `"who":["street","raincoat"]`.
 
+Try `s.crowd(places=[[0,0]], who="person")` or give the name of a sculpture with a body. Run `./run.sh agent describe who person` to get the row. For [a closer look](examples/portrait.py) try `"who":{"like":"person","shift":{"chin":[0,-0.25,-0.4]},"wear":"tee"}`. The walker uses the sculpture's measures, face shifts, eyes, hair and matching clothes on a shared cut of the body. Keep `s.sculpt` for hand-cut strokes, picture matches and exact likeness.
+
 ```python
 coat = dict(length=78, sleeve=54, flare=8, collar=4, buttons=6, made="wool")
 outfit = ["jeans", coat, "boots", "scarf"]
@@ -25,7 +27,7 @@ one = dict(age=63, height=1.74, hair=dict(length=20, curl=.7), wear=outfit)
 s.crowd(12, who=[one, "winter"], path=[[-6,0],[6,0]])
 ```
 
-Height is in metres. Age is in years, `load` in kg, `posture` a forward bend in degrees. Try `body={"hips":1.1,"shoulders":1.2}`, `face={"jaw":1.1,"eyes":"#638485"}`, `skin={"color":"#288ab7","ears":4,"freckles":.7}`. Skin paint takes a list of `at`, `size` and `color` patches in cm from the centre between the ears at eye height. For horns or jewellery give a pattern on the head. Hair takes length in cm, part in degrees from the front, curl, shaved, braid, beard and color. `missing=["left_arm"]` leaves the arm off. `prosthesis={"right_leg":"#697c88"}` replaces bare skin on that leg.
+Height is in metres. Age is in years, `load` in kg, `posture` a forward bend in degrees. Try `body={"hips":1.1,"shoulders":1.2}`, `face={"jaw":1.1,"eyes":"#638485"}`, `skin={"color":"#288ab7","ears":4,"freckles":.7}`. Skin paint takes a list of `at`, `size` and `color` patches in cm from the centre between the ears at eye height. For horns or jewellery give a pattern on the head. Hair takes length and part in cm, wave or curl, volume, sweep, shaved, braid, beard and color. A ponytail starts at a point in cm from the feet. `missing=["left_arm"]` leaves the arm off. `prosthesis={"right_leg":"#697c88"}` replaces bare skin on that leg.
 
 Give `wear` inside first. The pattern uses cm on a 169 cm figure and grows with it. Length hangs from `top` (140 at the shoulders), `legs` from 94, `shoe` rises from the ground. Add ease, flare, neck depth, opening width, side in degrees, sleeve length, hem, seams, collar, folds, pockets, buttons and belt as needed. For stripes give the width of one band. Try `made={"like":"knit","weave":3,"rib":.6,"stiff":.2,"shine":.1,"thickness":.4}` or print bands with `made={"colors":["#143344","#cc8645"],"scale":2}`. Use a hex colour or pick up `color`, `trousers`, `accent` or `hair` from the wearer.
 
