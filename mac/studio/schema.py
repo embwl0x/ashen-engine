@@ -261,13 +261,15 @@ def several(item):
 WORD, CM = {"type":"string"}, number(-10000,10000)
 DYE = {"anyOf":[HEX,several(HEX)],"description":"A colour or colours to pick from."}
 GARMENT = {"anyOf":[WORD,record({
-    "like":WORD,"color":WORD,"made":{"anyOf":[WORD,record(dict(like=WORD,stiff=UNIT,shine=UNIT,rib=UNIT,weave=number(.01,100),thickness=CM,colors=INVENT["properties"]["colors"],scale=INVENT["properties"]["scale"],veins=UNIT))],"description":"A fabric or its fields."},
+    "like":WORD,"color":WORD,"made":{"anyOf":[WORD,record(dict(like=WORD,stiff=UNIT,stretch=UNIT,lining=UNIT,shine=UNIT,rib=UNIT,weave=number(.01,100),thickness=CM,colors=INVENT["properties"]["colors"],scale=INVENT["properties"]["scale"],veins=UNIT))],"description":"A fabric or its fields."},
     **{k:CM for k in "top length legs shoe sleeve neck ease flare opening side hem seams collar folds belt stripes trim".split()},
     "buttons":number(0,1000,"integer"),"pockets":number(0,2,"integer"),"laces":{"type":"boolean"},
     "on":WORD,"swing":XYZ,"phase":CM,"tube":number(.002,.99),"offset":XYZ,"turn":XYZ,"mirror":{"type":"boolean"},"shape":WORD,"sculpture":WORD,
     "scale":{"anyOf":[XYZ,CM],"description":"One scale or XYZ."},"rows":array(array(CM,4,5),2,10000)
 })],"description":"A pattern name or measurements in cm. Give length down from the shoulders, legs from waist, shoe height or on and rows."}
 FOLK = dict(like=WORD,seed=SEED,age={"anyOf":[number(0,10000),array(number(0,10000),2,2)],"description":"Years or [youngest,oldest]."},
+    step=number(.01,10),rhythm=number(.01,10),mood=number(-1,1),
+    moves={**several(MOVE),"description":"Play once through the last to time. Try [{\"move\":\"walk\",\"to\":3}]."},
     height=number(.01,10000),build=number(.01,10000),waist=number(.01,10000),male=UNIT,posture=CM,load=number(0,10000),body=mapping(CM,100),
     face=record(dict(eyes=HEX,nose=CM,cheeks=CM,jaw=CM)),missing=array(WORD,0,4),prosthesis=mapping(HEX,4),
     skin={"anyOf":[HEX,record(dict(color=HEX,made=choice(*MATTER),freckles=UNIT,ears=CM,paint=several(record(dict(at=XYZ,size=XYZ,color=HEX),"at","size","color"))))],"description":"Skin colour, freckles, ear tips and paint around the face."},

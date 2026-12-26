@@ -1,0 +1,182 @@
+"""Lay out flat gores, stitch their common edges and keep the motion of each cut."""
+import ctypes as ct
+from functools import cache
+from hashlib import sha256
+from pathlib import Path
+import os
+import subprocess
+import sys
+import tempfile
+
+import numpy as np
+
+from ..sculpt import norm
+from .cut import cloth
+
+HERE = Path(__file__).parent
+BUILD = HERE.parents[2]/".build"
+SOURCE = (HERE/"fall.h").read_bytes()
+KEY = sha256(SOURCE+(HERE/"fall.cpp").read_bytes()).hexdigest()[:16]
+
+
+@cache
+def native():
+    lib = BUILD/f"fall-{KEY}.so"
+    if not lib.exists():
+        BUILD.mkdir(exist_ok=True)
+        metal = ["-x","objective-c++","-fobjc-arc","-framework","Metal","-framework","Foundation"] if sys.platform=="darwin" else []
+        with tempfile.TemporaryDirectory(dir=BUILD) as tmp:
+            target = Path(tmp)/lib.name
+            subprocess.run(["c++","-std=c++17","-O3","-shared","-fPIC",*metal,HERE/"fall.cpp","-o",target],check=True)
+            target.replace(lib)
+    return ct.CDLL(str(lib)).drape
+
+
+def seams(pattern,closed,start,mat):
+    """Two neighbours along each thread, diagonals for shear, second neighbours for bending."""
+    h,w = pattern.shape[:2]
+    y,x = np.indices((h,w))
+    strength = .19-.1*mat.get("stretch",.08)
+    bend = .012+.045*mat.get("stiff",.35)+.012*mat.get("lining",0)
+    links = []
+    for dy,dx,k in ((1,0,strength),(0,1,strength),(1,1,.077),(1,-1,.077),(2,0,bend),(0,2,bend)):
+        j,i = y+dy,x+dx
+        take = (j<h)&(closed|((i>=0)&(i<w)))
+        a,b = (y*w+x)[take],(j*w+i%w)[take]
+        d = pattern[j[take],i[take]%w]-pattern[take]
+        # A dart changes the width from row to row, not the length of the outermost thread.
+        d[:,0] = dx*(pattern[y[take],-1,0]+pattern[j[take],-1,0])/(2*(w-1))
+        length = np.linalg.norm(d,axis=1)
+        links.append(np.column_stack((a,b+start,length,np.full(len(a),k))))
+        links.append(np.column_stack((b,a+start,length,np.full(len(a),k))))
+    links = np.vstack(links)
+    return links[links[:,0].argsort()]
+
+
+def solve(parts,seconds,wind,repeat=True,floor=0):
+    frames = len(parts[0][0])
+    dt = seconds/(frames if repeat else frames-1)
+    air = np.zeros((frames,4),"f4")
+    air[:,:2] = np.asarray(wind)*1.75
+    air[:,2:] = -9.81,dt
+    sizes,cut,links,fit,bodies = [],[],[],[],[]
+    n = bones = edges = 0
+    for p,pattern,closed,pin,mat,over in parts:
+        if closed: p,pattern,pin = p[:,:,:-1],pattern[:,:-1],pin[:,:-1]
+        link = seams(pattern,closed,n,mat)
+        fit.append(p.reshape(frames,-1,3))
+        end = n+fit[-1].shape[1]
+        offsets = np.searchsorted(link[:,0],np.arange(end-n+1))+edges
+        gap = .007+.01*mat.get("thickness",.2)+.003*mat.get("lining",0)
+        cut.append(np.column_stack((pin.ravel(),offsets[:-1],offsets[1:],np.full(end-n,gap))))
+        links.append(np.column_stack((link[:,1:],np.zeros(len(link)))))
+        bodies.append(over)
+        sizes.append([n,end,bones,bones+over.shape[1]])
+        n,bones,edges = end,bones+over.shape[1],edges+len(link)
+    target = np.zeros((frames,n,4),"f4")
+    target[:,:,:3] = np.concatenate(fit,1)
+    params = [[n,frames,max(1,int(np.ceil(dt*80))),repeat],[floor,0,bones,0],*sizes]
+    film = np.empty_like(target)
+    data = [np.ascontiguousarray(q,"f4") for q in (np.empty((3,n,4),"f4"),np.vstack(cut),np.vstack(links),
+                                                   np.concatenate(bodies,1),target,film,params,air)]
+    if max(q.nbytes for q in data)>=2**31 or edges>=2**24:
+        raise ValueError("Cloth buffer too large. Use a shorter shot or a wider space between stitches")
+    gpu = native()(SOURCE,len(parts),(ct.c_void_p*8)(*(q.ctypes.data for q in data)),(ct.c_int*8)(*(q.nbytes for q in data)))
+    if os.getenv("ASHEN_FIT"): print("Metal" if gpu else "CPU",len(parts),"pieces",n,"points",file=sys.stderr)
+    for (p,_,closed,*_), (a,b,_,_) in zip(parts,sizes):
+        q = film[:,a:b,:3].reshape(frames,p.shape[1],-1,3)
+        yield np.concatenate((q,q[:,:,:1]),2) if closed else q
+
+
+def normals(q,closed):
+    d = np.gradient(q,axis=2)
+    if closed: d[:,:,0] = d[:,:,-1] = q[:,:,1]-q[:,:,-2]
+    return norm(np.cross(d,np.gradient(q,axis=1)))
+
+
+def dress(p,n,v,panels,bones,period,wind,repeat):
+    # Cache only the moving cloth. Half precision offsets retain fine folds far from the origin.
+    take = np.concatenate([np.arange(a,b) for a,_,_,_,_,_,b in panels])
+    before = p[:,take]
+    key = sha256(KEY.encode()+Path(__file__).read_bytes())
+    key.update(repr((period,wind,repeat)).encode())
+    for a,end,q,zone,pin,closed,b in panels:
+        key.update(str((a,end,cloth(q),zone,closed,b)).encode())
+        key.update(pin.tobytes())
+    for data in (v[take,:3],before,*bones.values()): key.update(data.tobytes())
+    file = BUILD/("cut-"+key.hexdigest()[:24]+".npy")
+    if repeat and file.exists():
+        d,m = np.load(file,mmap_mode="r")
+        p[:,take],n[:,take] = before+d,m
+        if os.getenv("ASHEN_FIT"): print("Kept",file.name,file=sys.stderr)
+        return
+    fit_clothes(p,n,v,panels,bones,period,wind,repeat)
+    if repeat:
+        packed = np.array([p[:,take]-before,n[:,take]],"f2")
+        with tempfile.NamedTemporaryFile(dir=BUILD,delete=False) as new: np.save(new,packed)
+        os.replace(new.name,file)
+        p[:,take],n[:,take] = before+packed[0],packed[1]
+
+
+def fit_clothes(p,n,v,panels,bones,period,wind,repeat):
+    if not panels: return
+    pieces,previous = [],{}
+    covered = min((v[a:b,2].min() for a,b,_,zone,*_ in panels if zone=="body"),default=1.4)
+    for start,end,q,zone,pin,closed,over in panels:
+        mat = cloth(q)
+        shape = (len(p),*pin.shape,3)
+        fit = p[:,start:end].reshape(shape)
+        rest = v[start:end,:3].reshape(shape[1:])
+        # Cut the width from the fitting, but leave slack lengthwise for the elbow and boot.
+        width = np.linalg.norm(np.diff(rest,axis=1),axis=2).sum(1)
+        length = np.linalg.norm(np.diff(rest,axis=0),axis=2).mean(1)
+        flat = np.stack(np.broadcast_arrays(width[:,None]*np.linspace(0,1,len(rest[0])),np.r_[0,length.cumsum()][:,None]),2)
+        pieces.append((fit,flat,closed,pin,mat,bones.get(zone,np.empty((len(p),0,4)))))
+    for panel,part,points in zip(panels,pieces,solve(pieces,period,wind,repeat)):
+        start,end,q,zone,pin,closed,over = panel
+        fit,_,_,_,mat,body = part
+        if zone.endswith("leg") and covered<.95:
+            rest = v[start:end,:3].reshape(fit.shape[1:])
+            # Where the trousers run under another layer, constrain them to its lining.
+            near = np.inf
+            shift = 0
+            for d,axis in clearance(points,body):
+                shift = np.where((d<near)[...,None],axis*np.maximum(0,d-.011)[...,None],shift)
+                near = np.minimum(d,near)
+            points -= shift*np.clip((rest[:,:,2:3]-covered+.055)/.055,0,1)
+        if zone in previous:
+            from scipy.spatial import cKDTree
+            a,b = previous[zone]
+            d,i = cKDTree(v[a:b,:3]).query(v[start:end,:3])
+            inside = p[:,a+i]
+            outward = n[:,a+i]
+            delta = points.reshape(len(p),-1,3)-inside
+            gap = .003+.01*mat.get("thickness",.24)
+            lift = np.maximum(0,gap-(delta*outward).sum(2))*(d<.06)
+            points += (outward*lift[:,:,None]).reshape(points.shape)
+        previous[zone] = start,end
+        if over>end:
+            from scipy.spatial import cKDTree
+            own = cKDTree(v[start:end,:3]).query(v[end:over,:3])[1]
+            p[:,end:over] += (points-fit).reshape(len(p),-1,3)[:,own]
+        p[:,start:end] = points.reshape(len(p),-1,3)
+        n[:,start:end] = normals(points,closed).reshape(len(p),-1,3)
+        if os.getenv("ASHEN_FIT") and body.size:
+            # Inspect both triangle centres and vertices, also halfway between poses.
+            q = points
+            worst = 0.
+            for x,y in ((q,body),((q[1:]+q[:-1])*.5,(body[1:]+body[:-1])*.5)):
+                mid = x[:,1:,:-1]+x[:,:-1,1:]
+                for sample in (x,(mid+x[:,1:,1:])/3,(mid+x[:,:-1,:-1])/3):
+                    worst = max(worst,*(-d.min() for d,_ in clearance(sample,y)))
+            print(zone,"worst against capsules",round(worst*1000,3),"mm",file=sys.stderr)
+
+
+def clearance(points,body):
+    for a,b in zip(body[:,::2].transpose(1,0,2),body[:,1::2].transpose(1,0,2)):
+        h = (b-a)[:,None,None]
+        d = points-a[:,None,None,:3]
+        u = np.clip((d*h[...,:3]).sum(3)/np.maximum(1.e-9,(h[...,:3]**2).sum(3)),0,1)
+        axis = d-u[...,None]*h[...,:3]
+        r = np.maximum(1.e-9,np.linalg.norm(axis,axis=3))
+        yield r-a[:,3,None,None]-u*h[...,3],axis/r[...,None]

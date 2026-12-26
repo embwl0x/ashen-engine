@@ -286,11 +286,11 @@ class Crowd:
                 if step:
                     self.size[ids,1] = self.size[ids,2].mean()
                     step *= self.size[ids[0],1]
-                beat = 0 if w.get("pose") else beat*3+2.292*w["seed"]
+                beat = None if w.get("moves") else 0 if w.get("pose") else beat*3+2.292*w["seed"]
             else: frames,period,step = loop(style,move,keys.get(style,""))
             if rate and step: period = step/rate
             self.speed[ids] = step/period
-            self.groups.append((np.array(ids),frames,period,beat/6,not isinstance(who,str)))
+            self.groups.append((np.array(ids),frames,period,None if beat is None else beat/6,not isinstance(who,str)))
         if not self.lanes and "places" not in item:
             chat = np.flatnonzero((moves=="talk")&self.present)
             if len(chat)>1:
@@ -337,12 +337,13 @@ class Crowd:
             for ids,frames,period,phase,dye in self.groups:
                 own = (ids+self.count*np.arange(len(R))[:,None]).ravel()
                 levels = level[own] if callable(frames) else np.maximum(0,level[own]-1)
+                if phase is None: levels[:] = 0
                 for k in np.unique(levels):
                     poses = frames(k) if callable(frames) else frames[k]
                     self.batches.append((own[levels==k],poses,period,phase,dye))
         out = []
         for i,(pick,poses,period,phase,dye) in enumerate(self.batches):
-            x = (t/period+phase)*len(poses)
+            x = np.clip(t/period,0,1)*(len(poses)-1) if phase is None else (t/period+phase)*len(poses)
             j,u = divmod(x,1)
             mesh = poses[int(j)%len(poses)]
             if u>1e-6:
