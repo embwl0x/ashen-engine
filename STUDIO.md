@@ -239,11 +239,20 @@ Compute motion from time so a single preview matches the same instant in a film.
 | `s.lamp(pos,color,power,radius,to=None,aim=None,spread=60,air=1,show=False)` | [Light the scene](#lamps) from a glowing ball, from a tube that ends at `to`, or from a spotlight pointed at `aim`. Up to 64 per frame, positions and radius in metres. A larger radius gives softer shadows. `show=True` adds the bulb itself. |
 | `s.floor("#8a8f96")` | A level square 120 metres across, top at zero. Change `z`, `size` or the finish. For a landing use `s.add("key", pos=(0,0,1), drop={"support":"floor"})`. [The last step](examples/last_step.py) uses both `--impacts` and `--footsteps`. |
 | `s.box()`, `s.sphere()`, `s.ring()`, `s.cylinder()` | As in `s.add`, starting with color. |
+| `s.city(seed=4, wet=True)` | [A city in metres](#city), with moving traffic. |
 | `s.water(z=0,size=120)` | Add water with small waves. Give it a `roughness` for a still, wet or polished floor instead, from 0 for a mirror to about .5 for damp stone. Use one height per shot. |
 | `SOUNDTRACK` | Optional preset name or [mix dictionary](SOUND.md). For example, `SOUNDTRACK = "astra"`. |
 | `score(t)` | Optional NumPy function receiving a vector of absolute sample times at 48 kHz in blocks of up to one second. Return mono or N×2 stereo in −1 to 1. The movie gets it as AAC and its picture stays untouched. |
 
 Shapes include `sphere` and `ring` of radius 1, a unit `box` and `cylinder` that stand on their position, a two-metre `terrain` or `city` tile, where `terrain` is a valley that rises toward x = −1 and x = 1 and ends in steep sides, and ballistic `sparks`. Set `tube` on rings, `count` on cities or sparks, and `seed` on procedural shapes. What stands after `*` in the table goes by its name, as in `roll=15`. Material options include `metallic`, `roughness`, `grain`, `reflection`, `emission`, `transmission`, `thickness`, `brush` and `shadow`. Pass `traced=False` to keep an object out of reflections, bounced light and traced shadows. Traced geometry that stands still is prepared once, so leaving out small moving parts saves time on every frame. Give subjects a `name` for inspection and a numeric `tag` to distinguish surfaces in Metal.
+
+### City
+
+Put `{"shape":"city","material":"stone","seed":4,"wet":true}` in objects, or write `s.city(seed=4, wet=True)`. Use any material name from your scene. The buildings keep their colours. Try `./run.sh agent board metropolis` for [a drive at night](examples/metropolis.json).
+
+Two avenues cross at the origin. Look from `[0,-90,3]` to `[0,0,7]`. The city is 720 metres across (`size`), with a skyline up to about 190 metres (`height`). Set `traffic` from 0 to 2. A low or dim sun switches on the lights. On Metal, `wet` reflects the street and `snow` leaves tracks in it. Film shows the rooms and cars in the wet road too. The city uses the default fog more sparingly and takes the mirror plane at street level if it is free.
+
+Set `square` to true to leave the middle block free at z = 0.16. Use size 196 or more. Give the city its own object outside groups. Leave out `scale` and `count`, which select the two-metre tile. See `agent describe object city` or `agent describe s.city`.
 
 ### Letters and pictures
 

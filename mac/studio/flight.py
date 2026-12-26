@@ -43,8 +43,15 @@ def boxes(one, shape):
     """Keep the holes in arches, gaps between buildings and valleys in the ground."""
     from .notice import points
     from .world import TILE
-    p, corners, _ = points(one.mesh)
-    if shape == "terrain":
+    if getattr(one.mesh,"alive",0) == 20:                                # a city is streets: every wall counts, a lamp post does not
+        q = one.mesh.positions.reshape(-1,4,3)
+        q = q[np.ptp(q,1).max(1) > 2.5]
+        low, high = q.min(1), q.max(1)
+    else:
+        p, corners, _ = points(one.mesh)
+    if getattr(one.mesh,"alive",0) == 20:
+        pass
+    elif shape == "terrain":
         p = p[:TILE*TILE*6].reshape(TILE//4,4,TILE//4,4,6,3).swapaxes(1,2).reshape(-1,96,3)
         low, high = p.min(1), p.max(1)
         low[:,2] = min(-.01, low[:,2].min()-.01)

@@ -36,6 +36,7 @@ EXAMPLES = {
     "picture": 's.picture("examples/places/citadel/picture.png", (0, 1, .5), 1.6, glow=1)',
     "floor": 's.floor("#8a8f96")',
     "water": "s.water(0)",
+    "city": "s.city(seed=8, wet=True)",
 }
 OWN = {"u": ("How far the shot has come, from 0 at its start to 1 at its end.", "s.camera((2-4*s.u, -8, 1.8), (0, 0, 1))"),
        "t": ("The time in seconds, the same t that build gets.", 's.add("sphere", pos=(0, 0, 1+.2*s.t))'),
@@ -184,7 +185,7 @@ SIZES = {
     "box": ("1 m cube, position at base centre. Scale is width X, depth Y, height Z.", 2.6, 1.3, .5),
     "cylinder": ("Upright drum, diameter and height 1 m, position at base centre.", 2.4, 1.3, .5),
     "terrain": ("2 m square, valley along Y at Z=0. Ridges rise toward X=±1. Look along +Y from inside the tile. Start with Z scale below half the X scale for an open sky.", 13, .62, 2.65),
-    "city": ("Towers on a 2 m square grid centred on XY zero. Bases at Z=0, tallest near the middle, up to 1.1 m.", 3.2, 1.4, .32),
+    "city": ("With count or scale it is the small tile of plain towers, 2 m square, for a model or a far skyline.", 90, 3, 9),
     "sparks": ("Looping 1 s fountain from position toward +Z, about .5 m high. Give it emission.", 1.4, .38, .25),
     "mug": ("Hollow cup, base at position, .16 m high, radius .048 m, handle at +X.", .35, .18, .08),
     "carrier": ("Hollow bowl, base at position, .16 m high, radius .15 m, handles at ±X.", .55, .28, .07),
@@ -226,6 +227,7 @@ def recipe(name):
             out["example"] = f's.add("{kind}", "#456680")'
     eye, target = (round(.23*back,3), -back, high), (0, 0, aim)
     if kind == "place": target = (0, 8, aim)
+    if kind == "city": eye, target = (0,-back,high), (0,0,aim)
     if kind == "terrain": eye, target = (0,-back,high), (0,14,aim)
     material = dict(color="#456680",roughness=.55)
     item = dict(shape=kind, material="finish")
@@ -237,6 +239,10 @@ def recipe(name):
         material.update(color="#274249")
         line = 's.add("terrain", "#274249", (0,6,-.8), (24,30,9), seed=14)'
         extra = EXAMPLES["water"]
+    if kind == "city":
+        item.update(seed=8,wet=True)
+        extra = "s.light((-.6, .7, .04), 1, ambient=.12, horizon=(.05, .07, .16), zenith=(.01, .015, .05))"
+        scene["light"] = dict(direction=[-.6,.7,.04],power=1,ambient=.12,horizon=[.05,.07,.16],zenith=[.01,.015,.05])
     if kind == "ring": material.update(color="#d8a24a", metallic=.9)
     if kind == "person": material.update(color="#286776")
     if kind == "text": material.update(color="#ffd9a0", metallic=1, roughness=.25)
@@ -271,7 +277,7 @@ def recipe(name):
             out["alternative"] = "Python only. JSON shows "+{"title":"solid letters","mesh":"a stock shape","swarm":"a row with copies"}[name]+"."
     camera = "" if name in ("camera","orbit") else f"s.camera({eye}, {target}, {scene['camera']['fov']})"
     light = "" if name=="light" else "s.light()"
-    grounded = kind in ("mug","carrier","bottle","key","box","cylinder","person","sculpture","figure","city","reeds","text")
+    grounded = kind in ("mug","carrier","bottle","key","box","cylinder","person","sculpture","figure","reeds","text")
     wet = name=="water" or kind=="terrain"
     if grounded or name=="floor" or wet:
         scene["objects"]["base"] = dict(shape="box",material="base",position=[0,0,-.05],scale=[120,120,.05],casts_shadow=not wet)

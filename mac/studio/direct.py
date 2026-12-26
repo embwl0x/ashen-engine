@@ -18,7 +18,7 @@ from .sculpt import rotate, triangle_count
 from .swarm import Swarm
 from .view import Camera
 
-OWN = {"person": "person", "figure": "bring", "sculpture": "sculpt", "model": "model", "place": "place", "text": "text", "picture": "picture"}      # shapes with a call of their own
+OWN = {"person": "person", "figure": "bring", "sculpture": "sculpt", "model": "model", "place": "place", "text": "text", "picture": "picture", "city": "city"}      # shapes with a call of their own
 CORE = Path(__file__).resolve().parents[1] / "metal/Core.metal"
 
 
@@ -414,6 +414,23 @@ class Stage:
     def floor(self, color="#8a8f96", z=0, size=120, *, name="floor", **look):
         """A level square centred on X=Y=0, size metres across, top at z. Takes the finish of s.add."""
         return self.add("box", color, (0,0,z-.05), (size,size,.05), name=name, **look)
+
+    def city(self, pos=(0,0,0), size=720, height=190, *, seed=0, traffic=1, wet=False, snow=False, square=False, name=None, tag=0):
+        """A city in metres. Avenues cross at pos. Look along +Y from (0,-90,3), or down from above the roofs.
+        Size spans 144 to 1000, height 12 to 500. Seed changes the streetscape. Traffic runs from 0 to 2.
+        A low or dim sun lights the rooms and shops. Wet streets reflect them. Snow settles on roofs and walks.
+        With square=True and size at least 196 the middle block is free for your own building at z=.16."""
+        from .urban import city, drive
+        mesh = city(size,height,seed,traffic,wet,snow,square)
+        host = self.add(mesh,pos=pos,name=name,tag=tag)
+        first = len(self.scene.objects)
+        drive(self.scene,host,self.t,next(reversed(self.meshes)))
+        # Keep names in draw order so a camera can focus on what comes after the city.
+        for part in self.scene.objects[first:]:
+            if part.known_as in self.meshes:
+                raise ValueError(f"Duplicate object name {part.known_as}")
+            self.meshes[part.known_as] = part.mesh
+        return host
 
     def water(self, z=0, size=120, color="#072439", **kwargs):
         """A square of rippling water centred on X=Y=0, size metres across at z. One height per shot.
