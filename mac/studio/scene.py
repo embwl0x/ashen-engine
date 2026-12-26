@@ -476,7 +476,7 @@ class Shot:
             scene.objects = frozen.objects
             scene._static_token = frozen._static_token
         else:
-            self.stand(scene, p, time, wind, eye=camera["eye"])
+            self.stand(scene, p, time, wind, camera=camera)
             if self.covers:
                 from .grow import cover
                 cover(scene,self.meshes,self.covers,self.sites)
@@ -502,14 +502,14 @@ class Shot:
             wind = blown(lambda t: sample(keys,t,self.data.get("ease")=="smooth"),time)
         return np.linalg.solve(carry(time)[0],[*wind,0.]) if any(wind) else None, carry if carry.moves else None
 
-    def stand(self, scene, p, time, wind, only=None, asked=False, eye=None):
+    def stand(self, scene, p, time, wind, only=None, asked=False, camera=None):
         """Put everything into a scene as it is posed at a moment, or only one thing. When `asked`, it ends where a character reaches for something."""
         materials = {k: Surface(**({"roughness":.55} | m if "made" in m else m)) for k, m in p["materials"].items()}
         def transform(name):
             prop = p["objects"][name]
             matrix = rotate(*prop.get("rotation",()))*np.asarray(prop.get("scale",1))
             return np.asarray(prop.get("position",[0,0,0])),matrix
-        if eye is None: eye = p["camera"]["eye"]
+        if camera is None: camera = p["camera"]
         shaped, modeled, shown, groups = {}, {}, {}, []
         def target(name):
             if name not in p["objects"]: raise Problem("toward",f"No object called {name}")
@@ -519,7 +519,7 @@ class Shot:
             if key in self.crowds:
                 R,T = ways.frames(self.data,key,p)
                 at,turn = transform(key)
-                first,*rest = mesh.draw(time,key,eye,R @ turn,R @ at+T,target,item.get("casts_shadow",True))
+                first,*rest = mesh.draw(time,key,camera["eye"],R @ turn,R @ at+T,target,item.get("casts_shadow",True),fov=camera.get("fov",45))
                 if only is not None: return first
                 scene.objects.append(first)
                 groups.extend(rest)
@@ -646,7 +646,7 @@ class Shot:
             from .crowd import pavement
             item = p["objects"][key]
             host = scene.objects[i]
-            host.people = pavement(item.get("people",1),item.get("seed",0),eye)
+            host.people = pavement(item.get("people",1),item.get("seed",0),camera["eye"],camera.get("fov",45))
             drive(scene,host,time,key)
         if self.cars:
             from .urban import wheel, reserve
