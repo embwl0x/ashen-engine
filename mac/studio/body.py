@@ -363,7 +363,7 @@ def skeleton(b,u,walk,turn,grip,aim,rows,ground,track,adjust=None):
         shift = (1-seat)*shift+seat*(seat_at-j["pelvis"]+[0,0,.041*scale])
         if not deed: lean += 25*4*seat*(1-seat)
     if deed:
-        _,dx,dy,roll,pitch,twist,pendulum,lag = rows[0][1]["_motion"]
+        _,dx,dy,roll,pitch,twist,pendulum,follow = rows[0][1]["_motion"]
         shift[:2] += [dx,dy]
         lean -= pitch
     if adjust is not None: shift += world.T@adjust
@@ -491,7 +491,7 @@ def skeleton(b,u,walk,turn,grip,aim,rows,ground,track,adjust=None):
         collar,arm,elbow,wrist = (j[a+suffix] for a in ("clavicle","upperarm","lowerarm","hand"))
         a,c = np.linalg.norm(elbow-arm),np.linalg.norm(wrist-elbow)
         swing_arm = s*pace*(22+19*fast-6*tired-5*old)*swing
-        if deed: swing_arm = s*(22+19*fast-6*tired-5*old)*pendulum+.46*lag
+        if deed: swing_arm = s*(22+19*fast-6*tired-5*old)*pendulum+.46*follow
         flex = 11+pace*(8+55*fast-7*s*np.sin(step)) + 6*child
         upper = rotate(swing_arm-lean+5,s*(-7-7*wide-8*child))@[0,0,-a]
         lower = rotate(swing_arm-lean+5-flex,s*(-4-5*wide))@[0,0,-c]
