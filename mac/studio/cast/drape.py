@@ -331,7 +331,7 @@ def worn(made,wear,do,pose,life,duration,wind,t):
         points,normals = skin
         home = np.dstack((fit.reshape(n+1,-1,3),np.broadcast_to(pins.ravel(),(n+1,h*w))))
         near = cKDTree(points[0]).query(home[0,:,:3])[1]
-        points = settle([(fit[0],weft,warp)],[],home,mat,(*beneath(points,normals,(points[0],normals[0]),.1),near),np.linspace(0,duration,n+1),wind,False,floor=-1.e8)
+        points = settle([(fit[0],weft,warp)],[],home,mat,(*beneath(points,normals,(points[0],normals[0]),.1),near),np.arange(n+2)*duration/n,wind,False,floor=-1.e8)
         made.panels = np.pad(points.reshape(n+1,-1,3),((1,1),(0,0),(0,0)),mode="edge")
         made.fabric = Fabric(sheet(1,1,w,h)[1],h*w,rounds=1,thickness=mat.get("thickness",.28)*.01)
         made.dressed = key
