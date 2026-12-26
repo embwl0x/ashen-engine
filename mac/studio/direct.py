@@ -141,7 +141,7 @@ class Stage:
               aurora=None, water=None, exposure=None):
         """Try time=17.5 for late sun, sun=(135,12) for azimuth from +X toward +Y and height in degrees, or real=True with direction.
         Start with s.light("storm") or like="moonlit". Change bodies=[dict(sun=(85,16),radius=8,ring=2,power=.1)].
-        Each body casts a shadow in Film on a ray tracing Mac.
+        Each body casts a shadow in Film on a ray tracing Mac. With time, movies gather looks up to four frames each way.
         Add layers=[dict(level=0,height=2,density=.04)], water=10, ground or aurora in linear RGB. See describe sky.
         Sunrise at 6, noon at 12, sunset at 18. Higher peaks see it longer. See about 40 km by day, 80 with haze=0 or 5 with haze=1.
         Try clouds=.4, clouds="cirrus" or clouds=dict(like="cumulus",base=350). See describe cloud.
