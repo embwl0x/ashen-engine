@@ -179,6 +179,7 @@ def tailor(w,b,j,head,names):
         ankle = at["foot"+suffix][2]
         hem = min([waist]+[waist-(waist-ankle)*q["legs"]/85 for q in pants]+[top+(q.get("top",140)-140-q["length"])*scale for q in tops])
         show |= side&leg&(z<hem+6*scale)&(z>scale*(shoes["shoe"]-2))
+        if pants: under += side*leg*np.clip(.2*(z-hem)+.15*scale,0,.6*scale)*(z<hem+12*scale)
         if not shoes["shoe"] or shoes.get("opening"): show |= side&(z<ankle+2*scale)
         if shoes.get("opening"): show &= ~(side&(points[:,1]<at["foot"+suffix][1]-shoes["opening"]*.6*scale)&(z<ankle))
         if shoes["shoe"] and not shoes.get("opening"): show &= ~(side&(z<ankle-scale))
@@ -198,8 +199,9 @@ def tailor(w,b,j,head,names):
         """The threads that are drawn from afar, with those at the ends of every stretch, so pieces still meet."""
         return np.unique(np.concatenate([np.rint(np.linspace(a,b,max(2,round((b-a)/(1,2,6,13)[j])+1))).astype(int) for a,b in zip(ends,ends[1:])]))
 
-    def cut_panel(p,weft,warp,bone,q,a,pin,closed,seams=(),keep=None,origin=(0,0)):
-        """A piece of cloth where it is put on, with the length of its threads along the rows and between them."""
+    def cut_panel(p,weft,warp,bone,q,a,pin,closed,seams=(),keep=None,origin=(0,0),faced=0):
+        """A piece of cloth where it is put on, with the length of its threads along the rows and between them. faced says
+        how much stiffer it is where it lies in several layers."""
         start = size
         fabric(p,bone,q,a,xyz(*np.broadcast_arrays(np.pad(weft.cumsum(1),((0,0),(1,0))),np.pad(warp.mean(1).cumsum(),(1,0))[:,None]),0)[:,:,:2]+origin)
         end = size
@@ -232,7 +234,7 @@ def tailor(w,b,j,head,names):
                 (many,wa),(few,wb) = sorted((partner.pop(label),(edge,way)),key=lambda e:-len(e[0]))
                 seams = [*seams,(many,wa,few[np.rint(np.linspace(0,len(few)-1,len(many))).astype(int)],wb)]
         if closed: seams = [(grid[:,0],LEFT,grid[:,-1],RIGHT),*seams]
-        panels.append((start,end,dict(q,_weft=weft*.01,_warp=warp*.01,_seams=seams),np.broadcast_to(pin,(h,l)).copy(),closed,size))
+        panels.append((start,end,dict(q,_weft=weft*.01,_warp=warp*.01,_seams=seams,_faced=np.broadcast_to(faced,(h,l)).astype("f4")),np.broadcast_to(pin,(h,l)).copy(),closed,size))
         return grid
 
     def measured(path,mask,level=False,part=None,near=7):
@@ -290,6 +292,16 @@ def tailor(w,b,j,head,names):
         if opening: u = (u-.5)*(1-min(.9,opening/girth.min()))+.5
         side = np.radians(q.get("side",0))
         return ring(center,x,y,reach,u,side),girth,2*np.pi*u+side,drop
+
+    def spanned(reach):
+        """Cloth goes straight from one height to the next that carries it."""
+        i = np.arange(len(reach))
+        a,b,at = np.meshgrid(i,i,i,indexing="ij")
+        k = (a<=at)&(at<=b)&(a<b)
+        u = ((at-a)[k]/(b-a)[k])[:,None]
+        out = reach.copy()
+        np.maximum.at(out,at[k],reach[a[k]]*(1-u)+reach[b[k]]*u)
+        return out
 
     def sewn(p,girth=None):
         """The lengths of the threads of a piece, along its rows and between them."""
@@ -555,7 +567,7 @@ def tailor(w,b,j,head,names):
     for layer,q in enumerate(pants):
         # Cut each half in one piece from the inseam round the outside. Below the fork its two edges meet each other, above
         # it those of the other half.
-        fork = z[(abs(points[:,0])<2.5*scale)&(core|leg)].min()-1.6*scale
+        fork = z[(abs(points[:,0])<2.5*scale)&(core|leg)].min()-2.3*scale
         ease = q.get("ease",1.05)*scale+layer*.5
         band = waist-4.5*scale
         _,seat_tape = measured([[0,0,0],[0,0,band]],core|leg,True,near=2.5)
@@ -591,7 +603,8 @@ def tailor(w,b,j,head,names):
             lower[:,:,0] = d*np.maximum(d*lower[:,:,0],.0)
             rise = np.linspace(fork,band,max(4,round((band-fork)/.7)+1))[1:]
             c,x,y,reach = seat_tape(rise)
-            reach = gaussian_filter1d(gaussian_filter1d(reach,4,axis=0,mode="nearest"),3,axis=1,mode="wrap")
+            about = reach.mean(1)*np.pi+np.interp(rise,[hip,band],[.8*ease,0])*np.pi
+            reach = gaussian_filter1d(gaussian_filter1d(spanned(reach),4,axis=0,mode="nearest"),3,axis=1,mode="wrap")
             upper = ring(c,x,y,reach+np.interp(rise,[hip,band],[.8*ease,0])[:,None],u*.5,0,d)
             upper[:,[0,-1],0] = 0
             turn = np.sin(np.pi/2*np.clip((rise-fork)/(9*scale),0,1))[:,None,None]
@@ -602,8 +615,10 @@ def tailor(w,b,j,head,names):
             warp[:n-1] = np.maximum(warp[:n-1],((fork-hem)/(n-1)))
             wide = np.pad(cut,(0,len(rise)),mode="edge")/np.maximum(1e-6,weft.sum(1))
             weft *= (wide+(1-wide)*np.pad(turn.ravel(),(n,0)))[:,None]
-            # Room to sit in, at the back.
-            warp[n-1:] *= 1+.07*np.sin(np.pi*np.linspace(-.35,1.35,columns).clip(0,1))**2*(u>.4)
+            # Straight does not mean wider.
+            weft[n:] *= np.minimum(1,1.03*about/weft[n:].sum(1)*(1+3*(1-turn.ravel())))[:,None]
+            # Room to sit in, from the side seam to the middle of the back.
+            warp[n-1:] *= 1+.1*np.clip(2*u-1,0,1)**1.5
             pin = np.zeros(p.shape[:2])
             pin[-6:] = .003
             grid = size+np.arange(p.shape[0]*p.shape[1]).reshape(p.shape[:2])
@@ -611,7 +626,11 @@ def tailor(w,b,j,head,names):
             halves.append((grid,n))
             laid.append((0,p[p[:,:,2]>hip-20*scale]))
             if len(halves)==2: joins += [(halves[0][0][n-1:,k],facing,grid[n-1:,k],facing) for k,facing in ((0,LEFT),(-1,RIGHT))]
-            cut_panel(p,weft,warp,None,q,np.pi*(2*u-.5)[None]*np.ones((len(p),1)),pin,False,joins)
+            # The band and the facing of the fly.
+            faced = np.zeros(p.shape[:2])
+            faced[-6:] = 12
+            faced[n+4:] += 4*np.clip(1-np.arange(columns)*PITCH/(5*scale),0,1)
+            cut_panel(p,weft,warp,None,q,np.pi*(2*u-.5)[None]*np.ones((len(p),1)),pin,False,joins,faced=faced)
             if j<3:
                 dye = q.get("color","color")
                 onto(p,np.arange(len(p)-6,len(p)),np.arange(columns),.14,dye,.05)

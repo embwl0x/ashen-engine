@@ -44,7 +44,8 @@ CALL fall(SHEET) {
     float4 fall=load[0], q;
     float drag=load[1][3], limit=load[1][2], bend=load[1][0];
     fall[3]=0;
-    vel=vel*(1-drag)+fall+push*bend;
+    // Where cloth lies in several layers it bends less. The fourth number of a point says how much.
+    vel=vel*(1-drag)+fall+push*min(.1f,bend*(1+p[3]));
     vel[3]=0;
     float speed=sqrt(dot3(vel,vel)+1.e-20f);
     q=p+vel*min(1.f,limit/speed);

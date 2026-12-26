@@ -44,7 +44,7 @@ KEYS,LONG,OVER = 30,120,12                   # keys in a second, in one stretch 
 
 def settle(panels,seams,home,mat,skin,times,wind,repeat=False,lead=0,floor=0,rest=.4,going=None,start=None,onto=None):
     """Let a garment fall on a moving body. panels are grids of points at the first key with the lengths of their threads
-    along the rows and between them. seams join two lines of points, each with the side it is open to. home holds the
+    along the rows and between them, and how many times stiffer each point is than the cloth alone. seams join two lines of points, each with the side it is open to. home holds the
     places of all points at every key and how firmly they are held there. skin is points and normals at every key, the
     neighbours of each, and which ones each stitch starts on, one of the body and one of the head or none. going is where the place all is measured from stands at every key, so somebody may go far.
     Gives the points at every key and the state they were left in, from which another call can start. The last keys come
@@ -57,7 +57,7 @@ def settle(panels,seams,home,mat,skin,times,wind,repeat=False,lead=0,floor=0,res
     spare = 1/RATE**2
     weight = .16*mat.get("weight",1)
     pitch = []
-    for begin,(p,weft,warp) in zip(starts,panels):
+    for begin,(p,weft,warp,_) in zip(starts,panels):
         h,w = p.shape[:2]
         at = begin+np.arange(h*w).reshape(h,w)
         beside[at[:,1:],LEFT],beside[at[:,:-1],RIGHT] = at[:,:-1],at[:,1:]
@@ -118,6 +118,7 @@ def settle(panels,seams,home,mat,skin,times,wind,repeat=False,lead=0,floor=0,res
     air[:,1,:3] = -np.diff(go,axis=0,prepend=start[2] if start else go[:1])
     state = np.zeros((3,n,4),"f4")
     state[...,:3] = np.concatenate([p.reshape(-1,3) for p,*_ in panels])
+    state[...,3] = np.concatenate([faced.ravel() for *_,faced in panels])
     film = np.zeros((keys+over+1,n,4),"f4")
     mates = np.concatenate((near[0],np.full(2*n,-1),near[1]))
     if start: state[:2],mates[:2*n],mates[3*n:],film[0] = start[0],*np.split(start[1],[2*n]),start[0][1]
@@ -254,7 +255,7 @@ def dress(b,v,panels,crown,bodies,carried,times,wind,repeat=False,lead=0,start=N
         pin = np.concatenate([part[3].ravel() for part in parts])
         home = np.concatenate((p,np.broadcast_to(pin[None,:,None],(len(p),len(ids),1))),2).astype("f4")
         sizes = np.cumsum([0]+[part[3].size for part in parts])
-        grids = [(p[0,a:z].reshape(*part[3].shape,3),part[2]["_weft"],part[2]["_warp"]) for part,a,z in zip(parts,sizes,sizes[1:])]
+        grids = [(p[0,a:z].reshape(*part[3].shape,3),part[2]["_weft"],part[2]["_warp"],part[2]["_faced"]) for part,a,z in zip(parts,sizes,sizes[1:])]
         film,state = settle(grids,stitched(parts),home,cloth(parts[0][2]),(*skin,near),times,wind,repeat,lead,low,going=None if repeat else going[lead:,0],
                             start=start and start[k][2],onto=onto and onto[k][1]-going[-1-OVER:])
         done.append((parts,film+going[lead:],state))
@@ -393,7 +394,7 @@ def worn(made,wear,do,pose,life,duration,wind,t):
         points,normals = skin
         home = np.dstack((fit.reshape(n+1,-1,3),np.broadcast_to(pins.ravel(),(n+1,h*w))))
         near = cKDTree(points[0]).query(home[0,:,:3])[1]
-        points,_ = settle([(fit[0],weft,warp)],[],home,mat,(points,normals,beneath(points[0],normals[0],.1),(near,np.full(h*w,-1))),np.arange(n+2)*duration/n,wind,floor=-1.e8)
+        points,_ = settle([(fit[0],weft,warp,np.zeros((h,w)))],[],home,mat,(points,normals,beneath(points[0],normals[0],.1),(near,np.full(h*w,-1))),np.arange(n+2)*duration/n,wind,floor=-1.e8)
         made.panels = np.pad(points.reshape(n+1,-1,3),((1,1),(0,0),(0,0)),mode="edge")
         made.fabric = Fabric(sheet(1,1,w,h)[1],h*w,rounds=1,thickness=mat.get("thickness",.28)*.01)
         made.dressed = key
