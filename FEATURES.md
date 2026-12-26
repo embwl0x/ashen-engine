@@ -24,7 +24,7 @@
 | A sculpture, a figure, a model or a scene in Blender, a game engine, a web page or on an iPhone, with its bones and moves | [One `.glb` or `.usdz` file](MODELS.md#open-it-somewhere-else) | `./run.sh agent export sam` |
 | Crowds with editable people, draped clothing, companions and timed moves | [Flying cape](examples/mantle.py) · [Winter street](examples/folk.json) · [Crowds](CHARACTERS.md#crowds) · [Pavement](examples/pavement.json) · [400 walkers](examples/crowd.json) | `./run.sh agent board crowd` |
 | Balance a clothed person through a lift, drink from a named cup or write a deed | [Deeds](CHARACTERS.md#deeds) · [Interval](examples/interval.py) | `./run.sh agent describe verb drink` |
-| Give a jointed body its own feet and stride | [Other joints](CHARACTERS.md#other-joints) · [Paces](examples/paces.py) | `./run.sh agent describe rig dog` |
+| Give an animal a spine, feet, coat and gait | [Other joints](CHARACTERS.md#other-joints) · [Hound](examples/hound.py) · [Paces](examples/paces.py) | `./run.sh agent describe rig dog` |
 | Give a measured body a seat, a step or a hand target | [Measured bodies](CHARACTERS.md#measured-bodies) · [A salute](examples/salute.json) | `./run.sh agent describe goal.wave` |
 | Fit a body in centimetres and kilograms, pose it or share a walk cycle | [Measured bodies](CHARACTERS.md#measured-bodies) · [Four walkers](examples/body.py) | `./run.sh agent describe body athlete` |
 | Cut a cloth from its weight, weave and bend | [Two walkers](examples/twill.py) · [Fabrics](CHARACTERS.md#dressing-a-walker) | `./run.sh agent describe fabric denim` |

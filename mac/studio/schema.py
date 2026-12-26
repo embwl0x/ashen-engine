@@ -92,7 +92,7 @@ def validate(value, spec, path="$"):
             raise Problem(path, f"Expected {spec['minProperties']} to {spec['maxProperties']} entries")
         props = spec.get("properties", {})
         needs = [one["required"] for one in spec.get("oneOf", spec.get("anyOf", [spec])) if "required" in one]
-        if props is OBJECT and value.get("shape") in ("crowd","measured"): needs = [["shape"]]
+        if props is OBJECT and value.get("shape") in ("crowd","measured","person"): needs = [["shape"]]
         for k in next((n for n in needs if n and n[0] in value), needs[-1] if needs else []):
             if k not in value:
                 raise Problem(path + "." + k, "Missing required field")
@@ -219,7 +219,7 @@ PERSON = record({
     "build": number(.72,1.48), "shoulders": number(.75,1.32), "hips": number(.75,1.32),
     "muscle": UNIT, "waist": number(.8,1.25), "leg_length": number(.94,1.06),
     "stride": number(.65,1.15),
-    "jaw": number(-1,1), "style": UNIT, "cut": choice("swept","bun","none"),
+    "jaw": number(-1,1), "style": UNIT, "cut": {"type":"string","description":"Try bun, swept, none or describe hair."},
     "tailored": {"type":"boolean","description":"Sloped shoulders, a low collar and a shaped neck."},
     **{k:MATERIAL["color"] for k in ("skin","hair","eyes","trousers","shoes")},
     **PERFORMANCE})
@@ -297,11 +297,22 @@ DEED = record(dict(GOAL["properties"],**CONTACT,impaired=UNIT,gravity={"type":"n
                    release={"type":"number","exclusiveMinimum":0},velocity=XYZ,flight={"type":"number","exclusiveMinimum":0},land=XYZ,rungs={"type":"boolean"},transport={"type":"boolean"},handles=array(WORD,2,2),meet=XYZ,thing=WORD,site=WORD,hand=choice("left","right","both"),sitting={"type":"boolean"},
                    approach={"type":"number"},by={"type":"number"},seconds={"type":"number","exclusiveMinimum":0},
                    speed={"type":"number","exclusiveMinimum":0},beats=series(record(GOAL["properties"]|CONTACT,"at"),1)))
-PERSON["properties"].update(verbs={"type":"object","additionalProperties":DEED},do=series(either("Try drink from the cup or describe verb",WORD,DEED),1),
+PERSON["properties"].update(pose={"type":"object","additionalProperties":XYZ,"description":"Local XYZ turns in degrees by bone, as in head or upperarm_l."},
+                            verbs={"type":"object","additionalProperties":DEED},do=series(either("Try drink from the cup or describe verb",WORD,DEED),1),
                             physique=either("Try athlete or a row from describe body",WORD,PHYSIQUE))
-CHAIN = series(array({"type":"number"},4,4),2)
-SEGMENT = either("Joint centres and radius in metres",CHAIN,record(dict(path=CHAIN,foot={"type":"boolean"},phase=UNIT,kg=METRES,color=HEX,swing=XYZ),"path"))
-RIG = record(dict(like=WORD,color=HEX,segments={"type":"object","additionalProperties":SEGMENT}))
+LENGTH_M = {"type":"number","exclusiveMinimum":0}
+CHAIN = series(array({"type":"number"},4,5),2)
+FUR = either("Try fur, feathers or false for bare skin",{"type":"boolean"},WORD,record(dict(like=WORD,lie=XYZ,length=LENGTH_M,width=LENGTH_M,vane=LENGTH_M,
+             count={"type":"integer","minimum":1},curl={"type":"number"},spread=LENGTH_M,color=array(UNIT),seed=SEED)))
+PAD = either("Try sole, toes, hoof or claw",WORD,record(dict(like=WORD,toes={"type":"integer","minimum":1},
+             length=LENGTH_M,width=LENGTH_M,nail=LENGTH_M,color=HEX)))
+PACE = either("Try describe gait",WORD,record(dict(like=WORD,duty={"type":"number","minimum":0,"exclusiveMaximum":1},
+              stride=LENGTH_M,offset=UNIT,pair=UNIT,bounce=UNIT,bend=UNIT,wing=UNIT)))
+DEED["properties"]["gait"] = PACE
+SEGMENT = either("Joint centres, radius and optional depth in metres",CHAIN,record(dict(path=CHAIN,
+          foot=either("Try toes or hoof",{"type":"boolean"},PAD),phase=UNIT,kg=LENGTH_M,color=HEX,swing=XYZ,join={"type":"boolean"},level=UNIT,
+          coat=FUR,swell=series({"type":"number","minimum":-.9,"maximum":3}),made=MADE,lag=UNIT,flap=UNIT,eye=HEX,lid={"type":"boolean"})))
+RIG = record(dict(like=WORD,color=HEX,belly=HEX,kg=LENGTH_M,coat=FUR,gait=PACE,made=MADE,segments={"type":"object","additionalProperties":SEGMENT}))
 PERSON["properties"].update(rig=either("Try describe rig dog or give segments",WORD,RIG),who=PERSON["properties"]["physique"],gravity=DEED["properties"]["gravity"])
 SITES = record(dict(rungs=series(XYZ,1),seat=XYZ,opening=XYZ,hinge=XYZ,hold=XYZ,hold_l=XYZ,hold_r=XYZ,kg={"type":"number","minimum":0},radius=METRES,rim=METRES))
 SITES["additionalProperties"] = XYZ
@@ -751,7 +762,7 @@ USED_BY = {"land":("land",),**dict.fromkeys(ATTACH, ("building",)),**dict.fromke
            "size": ("text","city"), "glow": ("picture","plant"), "height": ("picture","plant","city","building"), "width": ("picture","building","crowd"),
            **{k:("crowd",) for k in CROWD}, "color": ("building","car","plant"), "kind": ("car","plant"), "style": ("building",),
            "drop": dynamics.RIGID, "splashes": ("pool","spray")}
-thing = {**record(OBJECT), "oneOf": [{"required":["objects"]}, {"required":["shape"],"anyOf":[{"required":["material"]},{"properties":{"shape":choice("building","car","crowd","plant","land","measured")}}]}]}
+thing = {**record(OBJECT), "oneOf": [{"required":["objects"]}, {"required":["shape"],"anyOf":[{"required":["material"]},{"properties":{"shape":choice("building","car","crowd","plant","land","measured","person")}}]}]}
 WORLDS = {
     "clear evening":dict(hour=17.8,wind=[1,.3]),
     "after rain":dict(hour=18.2,since=.35,clouds=.46,wind=[1.4,.3]),
@@ -922,7 +933,7 @@ def check(data, where=None, apart=()):
             check_crowd(item,path)
         elif "count" in item:
             validate(item["count"],number(1,4000,"integer"),path+".count")
-        if "material" not in item and item["shape"] not in ("crowd","plant","land","measured"):
+        if "material" not in item and item["shape"] not in ("crowd","plant","land","measured","person"):
             if item["shape"] not in ("building","car"):
                 raise Problem(path+".material","Missing required field")
             data["objects"][name] = item = dict(item,material=next(iter(data["materials"])))
