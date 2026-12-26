@@ -143,8 +143,18 @@ struct CoreEmitter {
     float spread;
 };
 
+// Project the same drifting cloud bank onto the ground along the sunlight.
+float coreCloudShade(vec3 p) {
+    if (view.weather.x<=0. || p.z>1700.) return 1.;
+    vec3 sun = view.directionAndPower.xyz;
+    vec3 q = (p+sun*((1560.-p.z)/max(.08,sun.z))+vec3(6.,1.,0)*view.zenithAndTime.w)*.0012;
+    float bank = .72*coreGrain(q)+.28*coreGrain(q*2.3);
+    return 1.-.87*smoothstep(.66,.82,bank+.49*view.weather.x);
+}
+
 CoreEmitter coreEmitter(vec3 point) {
     vec3 energy = view.directionAndPower.w * view.sunlightAndAmbient.xyz;
+    if (view.daylight.x>0.0 && view.lamp.w<=0.0) energy *= coreCloudShade(point+view.cameraOrigin.xyz);
     if (view.lamp.w <= 0.0) return CoreEmitter(view.directionAndPower.xyz, energy, 0.0);
     vec3 d = view.localArea.xyz - point;
     float d2 = dot(d, d), radius = view.lamp.w;
@@ -366,11 +376,14 @@ vec3 coreMirrored(vec3 face, float rough, float nv) {
 // where the screen cannot tell what stands between a surface and the sky.
 vec3 coreDaySky(vec3 d, bool disc) {
     float haze = view.daylight.x-1.0, mu = dot(d,view.directionAndPower.xyz);
-    vec3 sky = mix(coreLinear(view.zenithAndTime.rgb),coreLinear(view.horizonAndFog.rgb),
-                   exp(-saturate(d.z)*(5.0-2.0*haze)))*(.84+.32*mu*mu);
+    vec3 rim = coreLinear(view.horizonAndFog.rgb);
+    float dusk = smoothstep(.03,.48,rim.r-rim.b);
+    float path = exp(-saturate(d.z)*(5.8-2.0*haze+7.0*dusk));
+    vec3 sky = mix(coreLinear(view.zenithAndTime.rgb),rim,path)*(.86+.28*mu*mu);
+    sky += vec3(.05,.225,.15)*dusk*path*(1.0-path)*3.0;
     vec3 beam = view.directionAndPower.w*view.sunlightAndAmbient.rgb;
     float forward = 1.0/max(.022,1.022-mu);
-    sky += beam*((.006+.023*haze)*forward*sqrt(forward));
+    sky += beam*((.003+.012*haze)*forward*sqrt(forward));
     if (disc && view.lamp.w <= 0.0) {
         float radius = view.directionAndPower.w < .04 ? .007 : .00465;
         sky += beam*540.0*(1.0-smoothstep(radius*.7,radius*1.3,length(d-view.directionAndPower.xyz)));
@@ -384,11 +397,11 @@ vec3 coreDaylight(vec3 n) {
     return mix(down,up,.5+.5*n.z)*(view.sunlightAndAmbient.w/.39);
 }
 
-vec3 coreAerial(vec3 c, vec3 ray, float height, bool shining) {
-    float d = max(.0001,length(ray)), h = abs(ray.z)/760.0;
-    float column = d*exp(-max(-.5,(height+min(0.0,ray.z))/760.0))*(h < .002 ? 1.0 : (1.0-exp(-h))/h);
-    vec3 extinction = mix(vec3(.48,.87,1.63),vec3(1),view.daylight.x-1.0);
-    return mix(shining ? vec3(0) : coreDaySky(ray/d,false),c,exp(-extinction*(view.horizonAndFog.w*column)));
+vec3 coreAerial(vec3 c, vec3 ray, float height, bool shining, float seen) {
+    float d = max(.0001,length(ray)), h = abs(ray.z)/1800.0;
+    float column = d*exp(-max(-.5,(height+min(0.0,ray.z))/1800.0))*(h < .002 ? 1.0 : (1.0-exp(-h))/h);
+    vec3 extinction = mix(vec3(.78,1.0,1.33),vec3(1),view.daylight.x-1.0);
+    return mix(shining ? vec3(0) : coreDaySky(ray/d,false)*seen,c,exp(-extinction*(view.horizonAndFog.w*column)));
 }
 
 // The sky as a rough mirror sees it, over ground of a middling grey in the same light.
@@ -732,6 +745,41 @@ vec3 studioSky(vec3 rgb, vec3 ray) {
     }
     if (view.weather.x <= 0.0 || ray.z < .005) return rgb;
     vec3 light = view.directionAndPower.xyz;
+    if (view.daylight.x>0.) {
+        vec3 eye = view.eyeAndPlane.xyz, wind = vec3(6.,1.,0)*t;
+        vec3 along = ray/max(.065,ray.z);
+        vec3 sun = view.sunlightAndAmbient.xyz*view.directionAndPower.w;
+        vec3 sky = coreLinear(rgb), fill = coreLinear(view.horizonAndFog.rgb);
+        vec3 high = (eye+wind*2.+along*(6500.-eye.z))*vec3(.00075,.00018,.001);
+        float wisps = coreGrain(high+coreGrain(high*1.4))+.31*coreGrain(high*4.7);
+        sky = mix(sky,.62*fill+.24*sun,.24*view.weather.x*smoothstep(.62,1.,wisps));
+        float trans = 1., mu = saturate(dot(ray,light));
+        vec3 scatter = vec3(0);
+        int slices = 24;
+        float spacing = .744*length(along)/float(slices);
+        vec3 base = (eye+wind+along*(1450.-eye.z))*.0012;
+        float fringe = .156*(coreGrain(base*6.8)-.5)+.09*(coreGrain(base*18.5)-.5)+.04*(coreGrain(base*45.)-.5);
+        float middle = .18*(1.-smoothstep(.55,1.4,spacing*6.3));
+        float fine = .085*(1.-smoothstep(.55,1.4,spacing*16.1));
+        float offset = (view.shutter.z+.5)/max(1.,view.shutter.w);
+        for (int i=0;i<slices && trans>.01;++i) {
+            float z = (float(i)+offset)/float(slices);
+            float h = 1400.+620.*z;
+            if (h<eye.z) continue;
+            vec3 q = (eye+wind+along*(h-eye.z))*.0012;
+            float bank = .72*coreGrain(q)+.28*coreGrain(q*2.3);
+            float edge = bank+.49*view.weather.x-.72-.31*z*z+fringe*(1.-.62*z);
+            if (edge<-.15) continue;
+            edge += middle*(coreGrain(q*6.3)-.5)+fine*(coreGrain(q*16.1)-.5);
+            float gas = smoothstep(-.055,.087,edge)*smoothstep(0.,.09,z);
+            float opacity = 1.-exp(-gas*11./(float(slices)*max(.18,ray.z)));
+            float side = saturate(.26+.78*z+3.*(bank-coreGrain(q+.23*light))-.94*edge);
+            float silver = pow(mu,12.)*(1.-smoothstep(.01,.15,edge));
+            scatter += trans*opacity*(fill*(.23+.31*z)+sun*(.029+.57*side+.62*silver));
+            trans *= 1.-opacity;
+        }
+        return mix(rgb,coreGamma(scatter+sky*trans),smoothstep(.03,.19,ray.z));
+    }
     vec3 p = view.eyeAndPlane.xyz * .018 + vec3(.012 * t, 0.0, 0.0);
     vec3 stepRay = ray / max(ray.z, .08);
     p += stepRay * (1.2 - p.z);
@@ -1115,7 +1163,12 @@ void citySurface(vec3 n, vec3 v, inout vec3 base, inout vec3 aglow, inout float 
         float crosswalk = step(abs(b-10.45), 1.62)*step(.43, fract(a/.94))*step(a, 7.55);
         float stop = step(abs(b-13.0), .17)*step(a, 7.64);
         float mark = max(max(stop, crosswalk), step(13.0, b)*max(line, dash)*.17/max(.17, w));
-        base *= (.77+.5*grain+.24*mottle)*(.78+.22*smoothstep(0.0, .39, abs(track-.81)));
+        float tracks = .78+.22*smoothstep(0.0, .39, abs(track-.81));
+        if (view.daylight.x>0.0 && !wet) {
+            float grit = coreGrain(q*32.0+q.yxz*9.0)-.5;
+            base *= tracks*(.53+.1*grain+.08*mottle+.28*grit*(1.0-smoothstep(.01,.12,px)));
+            rough = .85;
+        } else base *= (.77+.5*grain+.24*mottle)*tracks;
         base = mix(base, a < .52 && b > 13.0 ? vec3(.8, .45, .09) : vec3(.63, .62, .55), saturate(mark)*wear*(1.0-smoothstep(.3, 1.8, px)));
         if (wet) {
             base *= .59;
@@ -1517,6 +1570,9 @@ void main() {
     vec3 ambient = view.sunlightAndAmbient.w * sky * base * crease;
     // Metal has no colour of its own but what it mirrors. The rest is lit as paint is.
     vec3 face = mix(vec3(.04), base, metalness);
+#if ASHEN_CITY
+    if (view.daylight.x>0.0 && (int(round(vFinish.z*128.0))&31)==0) face = vec3(.009);
+#endif
     float wide = min(1.0, max(roughness * roughness * roughness * roughness, 2e-5) + min(.18, 2.0 * variance));
     vec3 mirrored = coreMirrored(face, roughness, saturate(abs(dot(n, v))));
     vec3 around = surroundings * crease;
@@ -1652,7 +1708,16 @@ void main() {
 #else
     vec3 rgb = pow(1.0 - exp(-max(radiance, vec3(0.0))), vec3(1.0 / 2.2));
 #endif
-    if (view.daylight.x>0.0) rgb = coreGamma(coreAerial(coreLinear(rgb),-eyeVector,view.eyeAndPlane.z,shining == 1));
+    if (view.daylight.x>0.0) {
+        float seen = 1.0;
+        float path = length(eyeVector)*view.horizonAndFog.w;
+        if (path>.0005 && view.directionAndPower.w>0.0 && shining!=1) {
+            float sun = 0.0;
+            for (int i=0;i<6;++i) sun += corePlainSun(coreLocalEye()-eyeVector*((float(i)+.5)/6.0));
+            seen = mix(1.0,.24+.76*sun/6.0,smoothstep(.0005,.003,path));
+        }
+        rgb = coreGamma(coreAerial(coreLinear(rgb),-eyeVector,view.eyeAndPlane.z,shining == 1,seen));
+    }
     else rgb = mix(shining == 1 ? vec3(0.0) : view.horizonAndFog.xyz, rgb, exp(-view.horizonAndFog.w * length(eyeVector)));
     vec3 reflected = vec3(0.0);
     float mirrorWeight = 0.0;
@@ -2312,7 +2377,7 @@ void main() {
     color = mix(color, found, max(0.0, -mirror.a));
     // Fog and the planar water mirror, as the standard pass applies them.
     vec3 rgb = coreGamma(color);
-    if (view.daylight.x>0.0) rgb = coreGamma(coreAerial(color,-v*ambient.a,view.eyeAndPlane.z,false));
+    if (view.daylight.x>0.0) rgb = coreGamma(coreAerial(color,-v*ambient.a,view.eyeAndPlane.z,false,1.0));
     else rgb = mix(view.horizonAndFog.xyz, rgb, exp(-view.horizonAndFog.w * ambient.a));
     rgb = mix(rgb, coreGamma(mirror.rgb), max(0.0, mirror.a));
     fragColor = vec4(coreLinear(lean.rgb * rgb + texelFetch(hookMap, g, 0).rgb), drawn.a);
@@ -2559,8 +2624,10 @@ vec3 coreGrade(ivec2 g) {
     c = clamp(c * view.weather.w, 0.0, 4096.0);
     if (view.daylight.x>0.0) {
         float peak = max(c.r,max(c.g,c.b));
-        vec3 x = c*c/(c+.028);
-        return coreGamma(mix(x/(.68+peak),x/(.68+x),.52+.48*smoothstep(1.0,8.0,peak)));
+        vec3 x = c*(1.75*c+.035);
+        vec3 printColor = x/(x+.52*c+.19);
+        vec3 hue = c*((1.75*peak+.035)/(peak*(1.75*peak+.555)+.19));
+        return coreGamma(mix(hue,printColor,.58+.42*smoothstep(.8,5.0,peak)));
     }
     // Keep shadow levels and compress bright colors toward white gradually.
     float peak = max(c.r, max(c.g, c.b));

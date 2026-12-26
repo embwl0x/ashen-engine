@@ -424,9 +424,17 @@ SURFACE = "if (tag == 1.f) mark = 1.f;"
 
 ### Daylight
 
-Write `"light":{"time":17.5}` or `s.light(time=17.5)`. The sun rises at 6 on +X, passes through −Y at noon and sets at 18 on −X. After dusk come the moon and stars. To place the sun yourself use `sun=(135,12)` for azimuth from +X toward +Y and height in degrees. Or add `real=True` to a direction. Try `haze=.5` to soften distant hills or `clouds=.7` to dim the sun. Both go from 0 to 1. Explicit light settings win.
+Write `"light":{"time":17.5}` or `s.light(time=17.5)`. The sun rises at 6 on +X, passes through −Y at noon and sets at 18 on −X. After dusk come the moon and stars. To place the sun yourself use `sun=(135,12)` for azimuth from +X toward +Y and height in degrees. Or add `real=True` to a direction. See about 40 km on level ground, 80 with `haze=0` or 5 with `haze=1`. Try `clouds=.4` for passing shade or `clouds=1` for overcast. Explicit light settings win.
 
-Film on a ray tracing Mac follows two diffuse reflections, even [through a window](examples/window.py). It meters the first frame and holds that exposure. Use `--exposure -1` for one stop less. Without `time`, `sun` or `real` the old light stays.
+Film on a ray tracing Mac follows two diffuse reflections, even [through a window](examples/window.py). It meters the middle of the first frame, gives the sky little weight and holds that exposure. Try the [wet street at dusk](examples/after_rain.py). Use `--exposure -1` for one stop less. Without `time`, `sun` or `real` the old light stays.
+
+In a Metal `MATERIAL` hook with daylight, use these in linear color. Directions and normals have length one.
+
+| Call | What it gives |
+| --- | --- |
+| `coreDaylight(p,n,1.f,view)` | Sun and sky on an open white face. Pass `0.f` for shade or `lit` for the surface shadow. |
+| `coreAerial(a,b,view,through)` | Light scattered between two world points. Declare `float3 through` first. Add `through*colorAtB` to see the far end from `a`. |
+| `coreDaySky(d,view,true)` | Clear sky along `d`. Omit `true` to leave out the disk. |
 
 ### Lamps
 
