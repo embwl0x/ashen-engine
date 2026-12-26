@@ -172,7 +172,7 @@ MATERIAL = {"color": HEX,
             "emission": {**number(0,16),"description":"With daylight in Metal Film a glowing solid lights nearby surfaces in its color. Try 4."}}
 LAMP = {"position": XYZ, "to": {**XYZ,"description":"Other end of a tube light. Leave out for a round bulb."},
         "color": MATERIAL["color"], "power": number(0,1000),
-        "radius": {**number(.001,10),"description":"Bulb or tube radius in metres. Larger gives softer shadows. Film on a ray tracing Mac also bounces the light."},
+        "radius": {**number(.001,10),"description":"Bulb or tube radius in metres. Try .05 for a sharp shadow or .2 for soft light. Film on a ray tracing Mac shares light across shutter samples."},
         "aim": {**XYZ,"description":"A point to shine at, which makes the lamp a spotlight. Leave out to shine all round."},
         "spread": {**number(1,175),"description":"How wide a spotlight opens, in degrees. Default 60."},
         "air": {**number(0,100),"description":"How much this lamp shows in the air when light.air is above zero. Default 1."},

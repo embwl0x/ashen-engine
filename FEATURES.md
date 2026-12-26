@@ -41,6 +41,7 @@
 | Splash through water | [Wind, vegetation and spray](DYNAMICS.md#walk-into-shallow-water) | `./run.sh agent board shallows` |
 | A tree growing, a forest or a hillside covered in stones | [Plants and cover](STUDIO.md#plants-and-cover) · [Oak at sunset](examples/growth.json) · [A walk through birches](examples/birches.json) | `./run.sh agent describe s.plant,s.cover` |
 | Draw a leaf, grow your own tree or layer the ground under it | [Plants and cover](STUDIO.md#plants-and-cover) · [Copper leaves over ferns](examples/copse.json) | `./run.sh agent describe fir,meadow,s.ground` |
+| Small bulbs and broad pools of colour | [Film shutter](STUDIO.md#fast-motion) with light shared across its samples on a ray tracing Mac | [A passing shadow](examples/lamplight.py) |
 | Coloured light bouncing off walls | [Lamps](STUDIO.md#lamps) in Film on a ray tracing Mac | [A flickering light](examples/embers.py) |
 | Hundreds of glowing things | [Lamplight](STUDIO.md#lamps) from `emission=4` in daylight | [Lanterns](examples/lanterns.py) |
 | Two suns, a ringed planet, low mist or light under water | [Write a sky](STUDIO.md#daylight) with `s.light(bodies=...)` or start at `./run.sh agent describe sky` | [Orbit](examples/orbit.py) |
@@ -124,7 +125,7 @@ The commands below follow `./run.sh agent`. Substitute a scene name, JSON file o
 | Read, validate or [revise](STUDIO.md#edit-without-losing-a-take) | `read SCENE`, `validate SCENE`, `edit SCENE --patch @changes.json`. Keep the returned revision for the next call. |
 | Check composition | `inspect SCENE --at 1` projects bounds, shows how much of each object is hidden and tells [what a viewer would notice](STUDIO.md#what-a-viewer-would-notice), such as a face behind a pillar. `frame start --subject orb --fill .75` saves a static camera in a new revision. |
 | Check motion and fine detail | `board SCENE` shows six moments. `preview SCENE --at 1 --size hd` shows one. Choose a time within the shot. Both are SDR. |
-| Control motion and focus | [Film](STUDIO.md#film-and-focus) is the default at every size, with four scene samples per frame. Set shutter angle, lens opening, focus distance, bloom and detail. [Moving focus example](examples/escapement.py) |
+| Control motion and focus | [Film](STUDIO.md#film-and-focus) is the default at every size, with four shutter samples per frame. Set shutter angle, lens opening, focus distance, bloom and detail. [Moving focus example](examples/escapement.py) |
 | Break one thing into many | [Sunburst](examples/sunburst.py) swaps a falling sphere for a spray of gold. [Name both](STUDIO.md#fast-motion) so each shows for its part of the exposure. |
 | [Smooth curves and round edges](STUDIO.md#automatic-geometry) | Applied automatically to Studio spheres, rings, boxes and cylinders. Use `--geometry original` for a faceted look. |
 | Choose [lighting and quality](STUDIO.md#choosing-render-quality) | `standard` for fast native raster. For ray reflections and one diffuse bounce choose `quick` (50% per axis with MetalFX), `cinema` (4 native samples) or `master` (8 native samples). |
