@@ -142,7 +142,7 @@ def fit_clothes(p,n,v,panels,bones,period,wind,repeat):
         width = np.linalg.norm(np.diff(rest,axis=1),axis=2).sum(1)
         length = np.linalg.norm(np.diff(rest,axis=0),axis=2).mean(1)
         flat = np.stack(np.broadcast_arrays(width[:,None]*np.linspace(0,1,len(rest[0])),np.r_[0,length.cumsum()][:,None]),2)
-        if zone=="hair": flat = rest
+        if zone=="hair" or zone.startswith("braid"): flat = rest
         if "span" in q: mat["anchor"] = 0
         if zone=="body" and rest[0,0,2]<.88: mat["anchor"] = np.argmin(abs(rest[:,0,2]-.96))
         body = bones.get(zone,np.empty((len(p),0,4)))
@@ -228,6 +228,7 @@ def worn(made,wear,do,pose,life,duration,wind,t):
     from .people import row, PATTERN
     validate(wear,GARMENT,"wear")
     q = row(wear,PATTERN)
+    if "span" not in q: raise Problem("wear","Give the panel a span in cm or try cape")
     key = repr((q,do,pose,life,duration,wind))
     if getattr(made,"dressed",None)!=key:
         bones = made.bones

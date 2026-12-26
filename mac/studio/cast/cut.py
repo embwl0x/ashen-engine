@@ -184,7 +184,7 @@ def tailor(w,m,j):
 
         if j<3:
             pin = .105+.79*around(z,128,17)
-            pin = pin*(1-loose)+loose*(.012+.017*mat.get("stiff",.35))
+            pin = pin*(1-loose)+loose*(.023+.023*mat.get("stiff",.35))
             if q.get("belt"): pin[abs(z-99)<2] = .75
             pin[-1] = 1
             panels.append((start,end,q,"body",np.broadcast_to(pin,p.shape[:2]),not gap,size))
@@ -346,7 +346,11 @@ def face(w,j,add,patch,panels,size):
             for strand in range(3):
                 twist = strand*2*np.pi/3+length*.47*t
                 r = 1.43*(1-.72*t**3)
+                start = size()
                 patch(xyz((1.35*np.cos(twist)+np.sin(ring))*r,10+6*t+r*(.56*np.sin(2*twist)-np.cos(ring)),157-length*t)[::-1],"hair",2,-3)
+                if j<2:
+                    pin = np.broadcast_to(.015+.985*around(t[::-1],.14,-.21),(len(t),len(ring)))
+                    panels.append((start,size(),dict(made=dict(stiff=.55)),f"braid{strand}",pin,True,size()))
         line = np.interp(np.degrees(np.arccos(front)),*human.LINE.T)
         part = np.radians(hair.get("part",-17))
         div = np.exp(-((np.sin(a-part))/.088)**2)*np.maximum(front,0)
@@ -359,7 +363,7 @@ def face(w,j,add,patch,panels,size):
         phi = a+.47*u**1.3+.032*np.sin(6*a+u*12)+curl*.12*np.sin(z*(.32+.65*curl)+a*3)
         ripple = .46*np.sin(a*14+z*.13)+.21*np.sin(27*a)+.16*np.sin(43*a+u*6)
         rad = np.maximum(np.sin(angle),around(angle,1.79,.42)*.95)*(1+min(10,length)*.011+.092*ripple-.065*div)
-        rad += np.maximum(0,-z-5)*.017
+        rad += np.maximum(0,-z-5)*.017+.087*fall*np.exp(-((z-1)/4)**2)
         p = xyz(7.58*rad*np.sin(phi)+np.sin(part)*2*u**3,-9.65*rad*np.cos(phi)+.34+.13*tip,
                 np.minimum(trim,z-.65*div)+156.8)
         uv = np.stack(np.broadcast_arrays(a*84,z*10),2)

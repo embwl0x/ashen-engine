@@ -2010,15 +2010,18 @@ inline float3 figureSurface(thread float3 &base, float3 finish, float3 n, float3
         float yarn = mix(warp*weft,warp,rib);
         float seam = (1.f-smoothstep(.3f,1.1f,abs(uv.y-4.f)))*(.65f+.35f*sin(uv.x*2.f));
         base *= 1.f+fine*(.22f*yarn+.39f*fuzz-.4f*seam)+.15f*(coreGrain(float3(uv*.08f,7.f))-.5f);
-        spec = float3((.009f+.26f*gloss)*pow(nh,11.f+62.f*gloss));
+        // A brushed thread catches light across the warp, even on a broad flat fold.
+        float3 across = dfdx(n)*dfdy(uv.y)-dfdy(n)*dfdx(uv.y);
+        float tilt = dot(h,across)*rsqrt(max(dot(across,across),1.e-12f));
+        spec = (.008f+gloss*(.042f+base*.09f))*pow(nh,9.f+47.f*gloss)*(.5f+.5f*exp(-14.f*tilt*tilt));
         extra = rim*(base*.27f+.011f)*(1.f-gloss*.65f);
     } else if (part==3) {
         float w = 1.f-smoothstep(.62f,3.2f,footprint);
         float strand = sin(uv.x*2.6f+1.5f*sin(uv.y*.05f)+coreGrain(float3(uv*.12f,19.f)));
         float3 along = dfdx(n)*dfdy(uv.x)-dfdy(n)*dfdx(uv.x);
         float tilt = dot(h,along)*rsqrt(max(dot(along,along),1.e-12f));
-        base *= .83f+.22f*w*strand;
-        spec = (.04f+base*.14f)*exp(-18.f*tilt*tilt)*nh;
+        base *= .86f+.17f*w*strand;
+        spec = (.023f+base*.11f)*exp(-12.f*tilt*tilt)*nh;
         extra = (.024f+base*.42f)*rim;
     } else
 #endif

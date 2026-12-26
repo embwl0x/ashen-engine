@@ -108,6 +108,7 @@ def awake(v,frames,w):
     iris = np.flatnonzero(v[:,12]==-4)
     chest = np.flatnonzero((z>1.05)&(z<1.34)&(y<0)&(abs(x)<.16))
     rise = np.exp(-((z[chest]-1.19)/.08)**2)[:,None]
+    lips = np.flatnonzero((abs(x)<.028)&(abs(z-1.5)<.007)&(y<-.088))
     def act(p,n,t,j,look):
         R = frames[j]
         breath = .003*np.sin(1.93*t+seed)
@@ -116,6 +117,8 @@ def awake(v,frames,w):
         if blink: p[lids] += blink*shut@R[2,:,:3].T
         dart = .0011*np.tanh(6*np.sin(3*t+seed))+.0001*look
         p[iris] += R[2,:,:3]@[dart,0,.0005*np.sin(4*t+seed)]
+        if w.get("together") and np.sin(t*2+seed)>.1:
+            p[lips] -= R[2,:,2]*(.002+.002*np.sin(t*23+seed))
         if look:
             turn = rotate(z=look)
             axis = R[2]@[0,.008,1.51,1]
@@ -137,12 +140,14 @@ def loop(style,move):
     body = rig.skeleton(bones,.01,0,human.stance(m),human.palms(m))
     mover = body.mover
     actions = w.get("moves")
+    clearance = max((min(8,(q.get("length",0)-52)*.15) for q in w["wear"] if "span" not in q),default=0)
     walk = move in ("walk","run") or bool(actions)
     burden = w.get("load",0)+sum(q.get("shoe",0)*.09 for q in w["wear"])
     feel = w.get("mood",0)
     stride,beat,swing,lean = np.random.default_rng(i).uniform(-1,1,4)
     mover.round *= (1+.073*beat+.1*old-.19*child+.003*burden-.07*feel)/w.get("rhythm",1)
     mover.pace = w.get("step",.635+.055*stride-.11*old-.06*child+.05*feel)*2/mover.round/(1+.007*burden)
+    if w.get("together"): mover.pace = 1.26/mover.round
     mover.gait = copy(mover.gait)
     mover.gait.duty += .022*lean+.038*old-.018*feel
     mover.gait.lift *= 1.65+.56*swing+.66*child-.57*old
@@ -190,7 +195,7 @@ def loop(style,move):
             elif act=="idle" or walk:
                 if arm.replace("arm","hand") in held: aim = [(sign*.32,.08*s,-1),(.02,.13,-1),(0,0,-1)]
                 elif move=="sit": aim = [(sign*.3,.34,-1),(-sign*.36,1,-.2),(0,1,-.3)]
-                else: pose[arm] = pose.get(arm,np.eye(3)) @ rotate(sign*(8*swing+5*feel-.36*burden)*c if walk else 3*s,sign*(-3-(b-1)*13))
+                else: pose[arm] = pose.get(arm,np.eye(3)) @ rotate(sign*(8*swing+5*feel-.36*burden)*c if walk else 3*s,sign*(-3-max(0,clearance)-(b-1)*13))
             if aim: pose.update(mover.reach(arm,aim,1))
         pose["body.1"] = pose.get("body.1",np.eye(3)) @ rotate(w.get("posture",0))
         if track:

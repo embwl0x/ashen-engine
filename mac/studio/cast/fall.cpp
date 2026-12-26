@@ -47,7 +47,7 @@ extern "C" float finish_fit(float *points,int frames,int h,int w,float4 *bones,i
     int size=h*w;
     auto get=[](float *x)->float4 { return float4{x[0],x[1],x[2],0}; };
     float worst=0;
-    for (int pass=0;pass<6;++pass) {
+    for (int pass=0;pass<16;++pass) {
         worst=0;
         for (int f=0;f<frames;++f) for (int mid=0;mid<2;++mid) {
             if (mid && !loop && f+1==frames) continue;
@@ -69,7 +69,7 @@ extern "C" float finish_fit(float *points,int frames,int h,int w,float4 *bones,i
                         if (len>=r*r) return;
                         len=sqrt(len+1.e-14f);
                         worst=max(worst,r-len);
-                        if (pass==5) return;
+                        if (pass==15) return;
                         float4 shift=ray*((r+.002f)/len-1);
                         for (int k=0;k<n;++k) for (int l=0;l<=mid;++l) {
                             int key=l ? g : f, vertex=k==0 ? u : k==1 ? v : z;

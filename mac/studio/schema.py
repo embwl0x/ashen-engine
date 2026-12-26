@@ -283,6 +283,7 @@ WHO = {"anyOf":[*ROW["anyOf"][:2],record(dict(**FOLK,mix=several(ROW))),several(
        "description":"Try winter, a list, or {\"like\":\"street\",\"age\":[60,85]}. See describe who and describe winter."}
 CROWD = {
     "who":WHO,
+    "together":{**number(1,10000,"integer"),"description":"How many walk abreast in step. Give a path or places."},
     "area": {**array(array(number(-10000,10000),2,2),2,2),"description":"Two opposite XY corners. People stand apart in this rectangle."},
     "places": {**array(array(number(-10000,10000),2,4),1,10000),"description":"One [x,y,z,heading] per person. Z and heading in degrees default to zero."},
     "path": {**array(SPOT,2,128),"description":"Walk both ways through XY or XYZ points. End on the first to go round."},
