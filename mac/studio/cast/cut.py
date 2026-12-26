@@ -406,7 +406,8 @@ def tailor(w,b,j,head,names):
             high = (.49+.54*around(u,.46,-.28))*ankle[2]*np.maximum(.001,1-(2*u-1)**8)**.5
             if opening:=shoes.get("opening"): high *= around(u,opening/25,.12)
             patch(xyz(x+r*np.sin(a),y,lift+.8*sole+high*np.maximum(0,-np.cos(a))),dye,shoe,-6)
-            if not shoes.get("opening"):
+            # Trousers go over a boot or into it, never both: a long leg hides the shaft.
+            if not shoes.get("opening") and min([waist]+[waist-(waist-ankle[2])*q["legs"]/85 for q in pants])>.6*height*scale:
                 h = np.linspace(sole+2,max(ankle[2]+1,height*scale),5)[:,None]
                 rad = r.max()*(.86+.24*around(h,16,12))
                 patch(xyz(ankle[0]+rad*np.sin(a),ankle[1]-rad*1.25*np.cos(a),h),dye,shoe,-6)

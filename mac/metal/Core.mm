@@ -290,7 +290,7 @@ struct CoreRenderer {
         const float tag = o.turn[11];
         return (tagged && tag >= 0 && tag < 64 && tag == std::floor(tag) ? int(tag) : anyTag)
              + (o.finish[2] >= 32.f ? matter : 0) + (o.smoke ? porous : 0) + (o.finish[2] == -20.f ? city : o.finish[2] == -22.f ? growth : o.finish[2] == -21.f ? folk : 0)
-             + (o.finish[2] < -8.5f && o.finish[2] > -12.5f ? living*int(-o.finish[2]-7.5f) : 0)
+             + (o.finish[2] < -8.5f && o.finish[2] > -13.5f ? living*int(-o.finish[2]-7.5f) : 0)
              + (paint ? painted + (paint->veil ? veil : 0) : 0) + (worn ? dressed : 0)
              + (paint && o.finish[2] < -7.5f && o.finish[2] > -8.5f ? scenery : 0);
     }

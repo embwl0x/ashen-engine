@@ -487,11 +487,13 @@ def ask(question, most=4):
             row = read(question[5:],notice=notice)
             return dict(row=row,read_as=notice) if notice else dict(row=row)
         return dict(schema=DEED,sites=SITES,rows=VERBS,pace=PACE,python='s.person(do=["sit on the stool","drink from the cup"])')
-    if question=="rig" or question.startswith("rig "):
-        from .body import RIGS, jointed
-        from .schema import RIG
-        if question[4:] in RIGS: return dict(row=RIGS[question[4:]])
-        return dict(schema=RIG,rows=RIGS,about=jointed.__doc__,python='s.person(rig="dog",do=["walk"])')
+    from .body import RIGS, PACES, PADS, jointed
+    from .schema import RIG, PACE as GAIT, PAD
+    from .hair import COATS
+    for key,rows,schema in (("rig",RIGS,RIG),("gait",PACES,GAIT),("pad",PADS,PAD)):
+        if question==key: return dict(schema=schema,rows=rows,about=jointed.__doc__,python='s.person(rig="dog",do=["walk"])',**(dict(coats=COATS) if key=="rig" else {}))
+        if question.startswith(key+" ") and question[len(key)+1:] in rows: return dict(row=rows[question[len(key)+1:]])
+    if question in RIGS: return dict(row=RIGS[question],python=f's.person(rig="{question}")')
     if question=="goal":
         from .schema import INTENT
         return dict(schema=INTENT,rows=GOALS,python='s.measured("wave")',json=dict(shape="measured",goal="wave"))
@@ -526,7 +528,7 @@ def ask(question, most=4):
     from .cast.people import WHO, PATTERN, CLOTH, portrait, person, garment
     from . import hair
     HAIR = hair.HAIR
-    if question in hair.COATS: return dict(use=hair.fur.__doc__,row=hair.COATS[question])
+    if question in hair.COATS: return dict(use=hair.fur.__doc__,rig=f'coat="{question}" or coat=dict(like="{question}",length=3) on a rig or a segment',row=hair.COATS[question])
     if where=="hair" and not key: return dict(use=hair.__doc__,rows=HAIR)
     patterns = dict(who=WHO,wear=PATTERN,made=CLOTH,hair=HAIR)
     field = "made" if where=="fabric" else where

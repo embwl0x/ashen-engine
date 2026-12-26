@@ -300,7 +300,20 @@ vec3 figureSurface(inout vec3 albedo, vec3 finish, vec3 n, vec3 v, vec3 light,
     vec3 spec = vec3(.02 * pow(nh, 22.0));
     vec3 extra = vec3(0.0);
     float footprint = max(length(dFdx(uv)), length(dFdy(uv)));
-    if (part == 1 || part == 2) {
+    if (part == 19) {
+        // A strand of a coat: n runs along it, and it takes the light as something round that faces the eye.
+        vec3 T = n, round_ = normalize(v - T*dot(v,T));
+        float across = sqrt(saturate(1.0 - dot(T,light)*dot(T,light)));
+        diffuse = vec3(saturate((dot(round_,light)+.55)/1.55)*(.45+.55*across));
+        spec = .03*sqrt(base)*pow(across,24.0);
+        extra = base*.2*rim;
+    } else if (part >= 13 && part <= 18) {
+        // Skin under a coat: soft light, the satin of a short lie, or the shine of bare wet leather.
+        float shown = step(1e-4, length(finish.xy));
+        diffuse = vec3(saturate((nl+.34*shown)/(1.0+.34*shown)));
+        spec = vec3(mix(.02+.04*float(part-13)/5.0, .012, shown)*pow(nh, mix(30.0+20.0*float(part-13), 14.0, shown)));
+        extra = base*.2*rim*shown;
+    } else if (part == 1 || part == 2) {
         // Wavelength-dependent wrap and a broader secondary specular lobe.
         vec3 wrap = vec3(.38, .22, .16);
         diffuse = saturate((nl + wrap) / (1.0 + wrap));
@@ -816,6 +829,11 @@ void main() {
     }
     // Keep fine locks visible edge on. The signed half width runs across the strand.
     if (abs(finish.z+11.35)<.5) at += finish.y*normalize(cross(facing,view.eyeAndPlane.xyz-at)+vec3(1e-15));
+    // A strand of a coat turns about its own line, which its normal runs along.
+    if (finish.z == -19.0) {
+        vec3 side = normalize(cross(facing,abs(facing.z)<.95 ? vec3(0,0,1) : vec3(0,1,0)));
+        at += finish.y*(normalize(cross(facing,view.eyeAndPlane.xyz-at)+vec3(1e-15))-side);
+    }
     vCameraPoint = at - view.cameraOrigin.xyz;
     // Only distant poses bind the low bits. Add them after subtracting the origin.
     if (view.cameraOrigin.w > 0.0) vCameraPoint += pointError;
